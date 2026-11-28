@@ -55,7 +55,7 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
         notificationsUI.invalidateNavigation();notificationsUI.stopLarkChatSearch();$("notification-detail").close();
         // Workspace operation recovery keeps its durable key; notification forms
         // and requests must start afresh across manager or Room service epochs.
-        for(const field of Object.keys(workspaceView))if(field!=="platformsRead" && /^(notification|gitlab|lark|events|todos|messages|memberSource|memberPlatform|memberTool|platforms|repositoryPlatforms)/.test(field))delete workspaceView[field];
+        for(const field of Object.keys(workspaceView))if(field!=="platformsRead" && /^(notification|gitlab|lark|scion|events|todos|messages|memberSource|memberPlatform|memberTool|platforms|repositoryPlatforms)/.test(field))delete workspaceView[field];
         delete workspaceView.allSubscriptions;delete workspaceView.retiredSources;
         delete workspaceView.allPlatforms;membersUI.resetTools();
         workspaceView.notificationEpoch=notificationEpoch;

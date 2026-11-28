@@ -18,6 +18,7 @@ import (
 )
 
 type notificationView struct {
+	Workspace       *scionWorkspaceLink      `json:"workspace,omitempty"`
 	PlatformID      string                   `json:"platform_id,omitempty"`
 	Target          notification.Target      `json:"target"`
 	TargetErrorCode string                   `json:"target_error_code,omitempty"`
@@ -272,6 +273,10 @@ func (m *roomManager) servePlatformNotifications(w http.ResponseWriter, r *http.
 		return
 	}
 	var req struct {
+		Workspace *struct {
+			scionWorkspaceChoice
+			OperationID string `json:"operation_id"`
+		} `json:"workspace,omitempty"`
 		ServiceEpoch string `json:"service_epoch"`
 		RoomIdentity
 		notification.SourceID
@@ -302,6 +307,10 @@ func (m *roomManager) servePlatformNotifications(w http.ResponseWriter, r *http.
 		return
 	}
 	key := notification.Key{Owner: req.RoomIdentity, Source: req.SourceID, SubscriptionID: req.SubscriptionID}
+	if req.Workspace != nil && (req.SourceID != scion.WorkitemsSourceID || r.URL.Path != "/v1/platform/notifications/configure" || req.SubscriptionID != "" || *req.Version != 0 || !req.Workspace.Enabled) {
+		writeAPIError(w, ErrRequest)
+		return
+	}
 	var err error
 	if r.URL.Path == "/v1/platform/notifications/configure" || r.URL.Path == "/v1/platform/notifications/verify" {
 		if req.Target != nil || !notificationConfigHasTarget(req.Config) {
@@ -325,10 +334,30 @@ func (m *roomManager) servePlatformNotifications(w http.ResponseWriter, r *http.
 				_ = json.NewEncoder(w).Encode(map[string]any{"repository": repo})
 				return
 			}
+			if req.Workspace != nil {
+				m.mu.Lock()
+				e := m.reserveScionWorkspaceLocked(r.Context(), req.Workspace.OperationID, "", req.RoomIdentity, req.Caller.Author, cfg, req.Workspace.scionWorkspaceChoice)
+				m.mu.Unlock()
+				if e != nil {
+					writeAPIError(w, e)
+					return
+				}
+			}
 			next, e := m.configureScionSubscription(r.Context(), key, *req.Version, cfg)
 			err = e
 			if e == nil {
 				key = next.Metadata().Key
+				m.mu.Lock()
+				m.startConnectNotificationsLocked()
+				m.wakeConnectNotificationsLocked()
+				m.mu.Unlock()
+			} else if req.Workspace != nil {
+				m.mu.Lock()
+				if in, readErr := m.readScionWorkspaceIntentLocked(req.Workspace.OperationID); readErr == nil {
+					in.Status, in.ErrorCode = "failed", "notification_unconfirmed"
+					_ = m.saveScionWorkspaceIntentLocked(in)
+				}
+				m.mu.Unlock()
 			}
 		} else {
 			if r.URL.Path != "/v1/platform/notifications/configure" {

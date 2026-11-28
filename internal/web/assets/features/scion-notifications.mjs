@@ -1,3 +1,5 @@
+import {randomUUID} from "../random-id.mjs";
+import {scionWorkspaceHelp,scionWorkspaceStatus,canRetryScionWorkspace} from "./scion-workspace.mjs";
 // Scion's first delivery exposes only open Issue creation, using the shared editor.
 export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roomsUI,render,scopeKey,sameTarget,beginWrite}) {
   const {state,$,notice}=runtime, {request,document,setTimeout:delay,clearTimeout:clearDelay}=env;
@@ -6,16 +8,16 @@ export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roo
   function select(ws,id,target) {
     const key=scopeKey(target,id), saved=ws.scionSources?.find(v=>v.platform_id===id && sameTarget(v.config.target,target));
     const old=ws.scionDrafts?.get(key);
-    if(old){ws.scion=old;return;}
+    if(old){ws.scion=old;accept(ws);return;}
     const binding=ws.data?.workspace?.binding;
     const config=saved?.config || {enabled:true,platform_id:id,target:structuredClone(target),repository:binding?.provider==="scion" && binding.platform_id===id ? binding.project : "",object_types:["issue"],interval_seconds:60,backfill_seconds:0};
     ws.scion={key,view:saved || {subscription_id:"",subscription_version:0,config,status:"disabled"},draft:structuredClone(config),dirty:false,error:"",feedback:""};
     (ws.scionDrafts ||= new Map()).set(key,ws.scion);
   }
   function accept(ws) {
-    const s=ws.scion;if(!s || s.dirty || s.busy)return;
+    const s=ws.scion;if(!s || s.busy)return;
     const next=ws.scionSources?.find(v=>v.platform_id===s.draft.platform_id && sameTarget(v.config.target,s.draft.target));
-    if(next){s.view=next;s.draft=structuredClone(next.config);}
+    if(next){if(s.dirty){s.view={...s.view,workspace:next.workspace};}else{s.view=next;s.draft=structuredClone(next.config);}}
   }
   function fill() {
     const ws=active(),s=ws?.scion;if(!s)return;
@@ -28,6 +30,7 @@ export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roo
     const s=active()?.scion;if(!s || s.busy)return;
     try {
       const mode=$("scion-backfill").value;
+      if(s.draft.repository!==$("scion-repository").value.trim())delete s.workspaceOperationID;
       s.draft={...s.draft,enabled:$("scion-enabled").checked,repository:$("scion-repository").value.trim(),interval_seconds:Number($("scion-interval").value),backfill_seconds:mode==="custom" ? 0 : Number(mode)};
       delete s.draft.backfill_start;if(mode==="custom")s.draft.backfill_start=settingsUI.readTimeInput("scion-backfill-start");
       s.error="";s.feedback="";s.dirty=configKey(s.draft)!==configKey(s.view.config);s.filled=s.draft;
@@ -85,6 +88,13 @@ export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roo
     panel.hidden=!visible;if(!visible)return;
     fill();const locked=!!s.view.subscription_id,busy=!!s.busy || !ws.notificationsConnected || roomsUI.managementBusy();
     showRepositories(ws,s,busy,locked);
+    const offer=ws.data?.scion_workspace_offer,workspaceOption=!locked && s.draft.enabled && !!offer;
+    if(workspaceOption && !s.workspaceChoice)s.workspaceChoice={enabled:true,workspace_version:offer.workspace_version};
+    $("scion-workspace-option").hidden=!workspaceOption;
+    $("scion-workspace-enabled").checked=!!s.workspaceChoice?.enabled;$("scion-workspace-enabled").disabled=busy;
+    $("scion-workspace-help").textContent=offer ? scionWorkspaceHelp(offer.members) : "";
+    $("scion-workspace-status").textContent=scionWorkspaceStatus(s.view.workspace);$("scion-workspace-status").hidden=!s.view.workspace;
+    $("scion-workspace-retry").hidden=!canRetryScionWorkspace(s.view.workspace);$("scion-workspace-retry").disabled=busy;
     $("scion-repository").disabled=locked || busy;$("scion-backfill").disabled=locked || busy;$("scion-backfill-start").disabled=locked || busy;$("scion-interval").disabled=busy;$("scion-enabled").disabled=busy;
     $("scion-backfill-custom").hidden=locked || $("scion-backfill").value!=="custom";
     $("scion-backfill-start").max=settingsUI.systemTime.local(Date.now());
@@ -117,6 +127,10 @@ export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roo
     try {
       const body={service_epoch:epoch,...ws.room,caller:{kind:"human",id:ws.operator},provider:"scion",channel:"workitems",subscription_id:source.subscription_id || "",subscription_version:source.subscription_version || 0};
       if(action==="sync")body.target=source.config.target;else body.config=cfg;
+      if(action==="configure" && !view && !source.subscription_id && cfg.enabled && ws.data?.scion_workspace_offer && s.workspaceChoice?.enabled) {
+        s.workspaceOperationID ||= randomUUID().replaceAll("-","");
+        body.workspace={...s.workspaceChoice,operation_id:s.workspaceOperationID};
+      }
       const next=await request(`/v1/platform/notifications/${action}`,body,undefined,50000);
       if(!current())return;
       if(action==="verify"){if(original===ws.scion && original.key===ws.notificationScope)original.feedback=`仓库已验证：${next.repository.name}`;return;}
@@ -129,6 +143,14 @@ export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roo
   }
   async function reload(){const ws=active(),s=ws?.scion,epoch=state.catalog?.service_epoch;if(!s || s.busy)return;s.busy="reload";render();try{await runtime.observe("notifications");if(active()!==ws || state.catalog?.service_epoch!==epoch || ws.scion!==s)return;if(!ws.notificationsConnected)throw Error("状态暂不可读，请稍后重试。");const next=ws.scionSources?.find(v=>v.platform_id===s.draft.platform_id && sameTarget(v.config.target,s.draft.target));if(next){s.view=next;s.draft=structuredClone(next.config);}s.error="";s.dirty=false;s.feedback="已重新读取保存状态";}catch(error){s.error=error.message;}finally{s.busy="";render();}}
   function mount(){
+    $("scion-workspace-enabled").addEventListener("change",()=>{const s=active()?.scion;if(!s || s.busy || !s.workspaceChoice)return;s.workspaceChoice={...s.workspaceChoice,enabled:$("scion-workspace-enabled").checked};render();});
+    $("scion-workspace-retry").addEventListener("click",async()=>{
+      const ws=active(),s=ws?.scion,link=s?.view.workspace,epoch=state.catalog?.service_epoch;if(!s || s.busy || !canRetryScionWorkspace(link))return;
+      s.busy="workspace";s.error="";render();
+      try {const next=await request("/v1/platform/scion/workspace/retry",{service_epoch:epoch,...ws.room,caller:{kind:"human",id:ws.operator},operation_id:link.operation_id});if(active()===ws && ws.scion===s && state.catalog?.service_epoch===epoch)s.view={...s.view,workspace:next};}
+      catch(error){if(active()===ws && ws.scion===s)s.error=error.code==="conflict" ? "工作区或连接已变化，请到工作目录中核对仓库设置。" : "工作仓库重试结果待确认，请重新读取状态。";}
+      finally{s.busy="";if(active()===ws)render();}
+    });
     $("scion-repository-summary").addEventListener("click",event=>{const ws=active(),s=ws?.scion;if(!s || s.busy || roomsUI.managementBusy() || !ws.notificationsConnected || directory(ws,s).connection?.validation?.status!=="valid")event.preventDefault();});
     $("scion-repository-picker").addEventListener("toggle",()=>{const ws=active(),s=ws?.scion;if(s && $("scion-repository-picker").open && !directory(ws,s).loaded)void loadRepositories();});
     $("scion-repository-search").addEventListener("input",()=>{

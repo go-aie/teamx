@@ -71,6 +71,15 @@ verified chats; project `draft.project_id`, `draft.project_path` with the verifi
 project and optional events filter; Scion repository `draft.repository.name` and
 `draft.repository.created_at_ms`, reverified on submission against the pinned account. Display names are not substitute IDs.
 
+The first Scion repository card can include a human-only “同时设为工作仓库”
+choice. `draft.workspace` records that choice; do not set, remove or change it
+through Agent draft updates. The server independently prepares the Room's member
+workspaces after matching notifications are saved and current turns settle.
+Continue the authorized notification/tool setup normally. Report the actual
+`workspace.status` separately; a completed selection does not mean cloning is
+complete. Workspace failures retain notification settings and expose a human
+retry button on the card and notification detail.
+
 For a card-only request, `status=completed` plus verified submitted values finishes
 the choice. Do not read member configuration, connect the account or change
 notifications/tools. An earlier enable request, an Agent offer or unchecked card

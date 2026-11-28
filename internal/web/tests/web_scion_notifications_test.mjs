@@ -18,6 +18,59 @@ function scionFixture(){
 }
 const row=ui=>ui.el("member-notification-platforms").children.find(r=>r.dataset.platformId==="scion");
 async function open(ui,member="member-a"){await openMemberInbox(ui,member);await ui.el("agent-tab-platforms").emit("click");await settle();await row(ui).children[0].emit("click");await settle();}
+for(const [members,optOut] of [[1,false],[2,false],[2,true]])test(`Scion first subscription offers a shared workspace choice for ${members} members, opt-out ${optOut}`,async()=>{
+ const api=scionFixture(),hook=api.hook;
+ api.hook=(path,body)=>path.startsWith("/v1/workspace?") ? {workspace:{root:"workspaces"},workspace_version:1,members:[],scion_workspace_offer:{workspace_version:1,members}} : hook(path,body);
+ const ui=await launch(api);await open(ui);
+ assert.equal(ui.el("scion-workspace-option").hidden,false);assert.equal(ui.el("scion-workspace-enabled").checked,true);
+ assert.match(ui.el("scion-workspace-help").textContent,members===1 ? /助理准备工作副本/ : /所有 Agent 准备独立工作副本/);
+ if(optOut){ui.el("scion-workspace-enabled").checked=false;await ui.el("scion-workspace-enabled").emit("change");await ui.refresh();assert.equal(ui.el("scion-workspace-enabled").checked,false);}
+ ui.el("scion-repository").value="Owner/repo";await ui.el("scion-repository").emit("input");await ui.el("scion-save").emit("click");await settle();
+ const body=api.calls.find(c=>c.path==="/v1/platform/notifications/configure").body;
+ assert.equal(!!body.workspace,!optOut);
+ if(!optOut){assert.equal(body.workspace.enabled,true);assert.equal(body.workspace.workspace_version,1);assert.match(body.workspace.operation_id,/^[a-f0-9]{32}$/);}
+ assert.equal(ui.el("scion-workspace-option").hidden,true);
+});
+
+test("Scion repository initialization status and retry are independent of saved notifications",async()=>{
+ const api=scionFixture(),hook=api.hook,link={operation_id:"e".repeat(32),status:"pending"};
+ api.hook=(path,body)=>{
+  if(path.startsWith("/v1/workspace?"))return {workspace:{root:"workspaces"},workspace_version:1,members:[],scion_workspace_offer:{workspace_version:1,members:2}};
+  if(path==="/v1/platform/scion/workspace/retry"){assert.equal(body.operation_id,link.operation_id);return {...link,status:"running"};}
+  const result=hook(path,body);if(path==="/v1/platform/notifications/configure"){result.workspace={...link};api.scion[0].workspace={...link};}return result;
+ };
+ const ui=await launch(api);await open(ui);ui.el("scion-repository").value="Owner/repo";await ui.el("scion-repository").emit("input");await ui.el("scion-save").emit("click");await settle();
+ assert.match(ui.el("scion-workspace-status").textContent,/通知已保存/);
+ api.scion[0].workspace={...link,status:"failed",error_code:"preparation_failed"};await ui.refresh();
+ assert.match(ui.el("scion-workspace-status").textContent,/通知配置保留/);assert.equal(ui.el("scion-workspace-retry").hidden,false);
+ await ui.el("scion-workspace-retry").emit("click");await settle();
+ assert.match(ui.el("scion-workspace-status").textContent,/正在初始化/);
+ assert.equal(api.calls.filter(c=>c.path==="/v1/platform/notifications/configure").length,1);
+ assert.equal(api.calls.filter(c=>c.path==="/v1/platform/scion/workspace/retry").length,1);
+ api.scion[0].workspace={...link,status:"completed"};await ui.refresh();assert.match(ui.el("scion-workspace-status").textContent,/已设为工作仓库/);assert.equal(ui.el("scion-workspace-retry").hidden,true);
+});
+
+test("Scion cached member drafts reconcile workspace completion when reopened and while editing",async()=>{
+ const api=scionFixture();api.tools.bindings.push({agent_id:"b",membership_id:"member-b",tool:"scion",platform_id:"scion"});
+ const source=member=>({provider:"scion",channel:"workitems",platform_id:"scion",subscription_id:`issue-${member}`,subscription_version:1,status:"running",config:{enabled:true,platform_id:"scion",repository:"Owner/repo",target:target(member),object_types:["issue"],interval_seconds:60,backfill_seconds:0},workspace:{operation_id:"e".repeat(32),status:"pending"},scion:{}});
+ api.scion=[source("a"),source("b")];const ui=await launch(api);await open(ui);
+ assert.match(ui.el("scion-workspace-status").textContent,/等待当前执行/);
+ await ui.el("close-notification").emit("click");await open(ui,"member-b");
+ api.scion[0].workspace.status="completed";
+ await ui.el("close-notification").emit("click");await open(ui,"member-a");
+ assert.match(ui.el("scion-workspace-status").textContent,/已设为工作仓库/);
+ ui.el("scion-interval").value="180";await ui.el("scion-interval").emit("input");api.scion[0].workspace={...api.scion[0].workspace,status:"failed",error_code:"preparation_failed"};await ui.refresh();
+ assert.equal(ui.el("scion-interval").value,"180");assert.match(ui.el("scion-workspace-status").textContent,/通知配置保留/);
+});
+
+test("Scion runtime switches discard the previous workspace choice and member draft",async()=>{
+ const api=scionFixture(),ui=await launch(api);await open(ui);
+ ui.el("scion-repository").value="Owner/previous";await ui.el("scion-repository").emit("input");
+ api.runtimeEpoch="new-workspace-runtime";await ui.refresh();
+ assert.equal(ui.el("notification-detail").open,false);
+ await open(ui);assert.equal(ui.el("scion-repository").value,"");
+ assert.equal(api.calls.some(c=>c.path==="/v1/platform/notifications/configure"),false);
+});
 test("Scion reuses the member platform row, saves only Issue notifications and locks the initial range",async()=>{
  const api=scionFixture(),ui=await launch(api);await open(ui);
  assert.equal(ui.el("notification-panel-workitems").hidden,false);assert.equal(ui.el("notification-panel-gitlab").hidden,true);assert.equal(ui.el("notification-panel-messages").hidden,true);

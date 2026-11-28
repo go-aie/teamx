@@ -12,6 +12,8 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),path
    await page.locator(`#member-notification-add-options [data-platform-id="${input.platform_id}"] [data-action="settings"]`).click();
    await page.locator('#scion-repository-summary').click();await page.locator('#scion-repository-search').fill('OpenCSG/scion');await page.locator('#scion-repository-options input[value="OpenCSG/scion"]').check();await page.locator('#scion-advanced-settings > summary').click();await page.locator('#scion-backfill').selectOption('86400');
    const verify=page.waitForResponse(r=>r.url().endsWith('/v1/platform/notifications/verify'));await page.locator('#scion-verify').click();assert.equal((await verify).status(),200);
+   // This acceptance deliberately exercises real read-only notifications only.
+   if(await page.locator('#scion-workspace-option').isVisible())await page.locator('#scion-workspace-enabled').uncheck();
    const save=page.waitForResponse(r=>r.url().endsWith('/v1/platform/notifications/configure'));await page.locator('#scion-save').click();const result=await save;assert.equal(result.status(),200,await result.text());
   }else await page.getByRole('button',{name:'编辑 Scion 的通知设置',exact:true}).click();
   await page.locator('#scion-advanced-settings').evaluate(e=>{e.open=true;});

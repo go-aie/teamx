@@ -9,6 +9,8 @@
 .platform-selection-fields { display: grid; gap: 10px; margin: 12px 0; }
 .platform-selection-fields label { display: grid; gap: 5px; font-size:var(--font-body); }
 .platform-selection-fields input, .platform-selection-fields select { width: 100%; min-width: 0; }
+.platform-selection-fields .workspace-check { display: flex; align-items: center; gap: 8px; }
+.platform-selection-fields .workspace-check input { width: auto; flex: none; }
 .platform-selection-candidates { display: grid; gap: 8px; max-height: 240px; overflow-y: auto; margin: 12px 0; }
 .platform-selection-candidates label { display: flex; align-items: start; gap: 8px; font-size:var(--font-body); line-height: 1.6; overflow-wrap: anywhere; cursor: pointer; }
 .platform-selection-candidates input { flex: none; margin-top: 4px; }

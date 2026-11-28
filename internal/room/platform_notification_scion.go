@@ -323,6 +323,7 @@ func (m *roomManager) scionNotificationViewLocked(owner RoomIdentity, s *scion.S
 	m.setNotificationTargetViewLocked(&v, s.Config.Target)
 	v.PlatformID = s.Binding.PlatformID
 	v.SubscriptionID = s.SubscriptionID
+	v.Workspace = m.scionSubscriptionWorkspaceLocked(owner, *s)
 	v.Version = s.SubscriptionVersion
 	v.Config = s.Config
 	v.Status = s.Status

@@ -371,6 +371,7 @@
                   </details>
                   <button id="scion-verify" class="text-button" type="button">验证仓库</button>
                   <p class="quiet">保存后仓库固定。</p>
+                  <div id="scion-workspace-option" hidden><label class="workspace-check"><input id="scion-workspace-enabled" type="checkbox" aria-describedby="scion-workspace-help">同时设为工作仓库</label><p id="scion-workspace-help" class="quiet"></p></div>
                 </section>
               </details>
               <div id="scion-attention-slot"></div>
@@ -385,6 +386,7 @@
               </details>
               <p id="scion-unsaved" class="quiet"></p>
               <div class="gitlab-events-actions notification-settings-actions form-actions"><button id="scion-save" class="primary" type="button">保存设置</button><p id="scion-feedback" class="quiet" role="status" aria-live="polite"></p></div>
+              <p id="scion-workspace-status" class="quiet" role="status" hidden></p><button id="scion-workspace-retry" class="text-button" type="button" hidden>重试工作仓库</button>
               <p id="scion-error" class="form-error" role="alert" hidden></p>
               <details id="scion-sync-status" class="gitlab-events-records"><summary>同步与诊断</summary><button id="scion-sync" class="text-button" type="button">立即同步</button>
                 <p id="scion-status" class="quiet" role="status"></p><p id="scion-expiry" class="quiet"></p>

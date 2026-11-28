@@ -811,6 +811,10 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.serveScionRepositories(w, r)
 		return
 	}
+	if r.URL.Path == "/v1/platform/scion/workspace/retry" {
+		m.serveScionWorkspaceRetry(w, r)
+		return
+	}
 	if r.URL.Path == "/v1/platform/attachments" {
 		m.servePlatformAttachment(w, r)
 		return

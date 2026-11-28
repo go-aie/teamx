@@ -21,6 +21,9 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
    },input.feedback_seq),true);
   };
   await card.getByText('选择 Scion 仓库',{exact:true}).waitFor();await separateRows();
+  const workspace=card.getByRole('checkbox',{name:'同时设为工作仓库',exact:true});
+  await workspace.waitFor();assert.equal(await workspace.isChecked(),true);assert.match(await card.textContent(),/所有 Agent 准备独立工作副本/);
+  await workspace.uncheck();await workspace.check();
   await card.locator('.platform-selection-candidates input[value="Owner/repo"]').check();
   await card.getByRole('button',{name:'加载更多',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('.platform-selection-candidates input').length===101);assert.equal(await card.locator('.platform-selection-candidates input').count(),101);
   assert.equal(await card.locator('select').count(),0);
@@ -31,6 +34,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
   await card.getByRole('button',{name:'提交选择',exact:true}).click();await card.getByText('选择已保存',{exact:true}).waitFor();
   if(out)await page.screenshot({path:path.join(out,'card-mobile.png')});
   await page.reload();await card.getByText('选择已保存',{exact:true}).waitFor();await separateRows();assert.match(await card.textContent(),/已选仓库：Owner\/repo/);
+  await card.getByText('工作仓库：等待通知配置完成。',{exact:true}).waitFor();
   await page.setViewportSize({width:1440,height:1050});
   await page.locator('.member-summary').first().click();await page.locator('#agent-tab-platforms').click();await page.locator('#member-notification-add-toggle').click();
   const option=page.locator(`#member-notification-add-options [data-platform-id="${input.platform_id}"]`);await option.hover();await option.locator('[data-action="settings"]').click();

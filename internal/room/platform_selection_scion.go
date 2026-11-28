@@ -24,6 +24,9 @@ func validScionSelectionInput(in platformSelectionInput) bool {
 }
 
 func validScionSelectionDraft(in platformSelectionInput, d platformSelectionDraft) bool {
+	if d.Workspace != nil && (in.Kind != "repositories" || d.Workspace.Version == 0) {
+		return false
+	}
 	if len(d.ChatIDs) != 0 || d.GroupMessageMode != "" || d.ProjectID != 0 || d.ProjectPath != "" || d.EventsFilter != nil {
 		return false
 	}
@@ -65,6 +68,13 @@ func (m *roomManager) submitScionRepositorySelection(ctx context.Context, req pl
 	}
 	if err != nil {
 		return s, err
+	}
+	if s.Draft.Workspace != nil && s.Draft.Workspace.Enabled {
+		cfg := scion.DefaultConfig(s.Input.PlatformID)
+		cfg.Repository, cfg.Target = s.Draft.Repository.Name, platformMemberTarget(s.MemberIdentity)
+		if err := m.reserveScionWorkspaceLocked(ctx, s.ID, s.ID, s.RoomIdentity, req.Caller.Author, cfg, *s.Draft.Workspace); err != nil {
+			return s, err
+		}
 	}
 	s.Status = "completed"
 	s.ResultVersion = 1

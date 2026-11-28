@@ -29,6 +29,18 @@ const editor=ui=>card(ui).children[2].children[0];
 const password=ui=>editor(ui).children[2];
 const writes=api=>api.calls.filter(c=>/\/(update|submit|cancel)$/.test(c.path));
 
+for(const enabled of [true,false])test(`Scion repository selection records the human workspace choice ${enabled}`,async()=>{
+ const api=fixture('repositories');api.op.input={kind:'repositories',provider:'scion',platform_id:'scion',platform_version:3};api.op.draft={};api.op.workspace_offer={workspace_version:4,members:3};
+ api.hook=path=>path.endsWith('/candidates') ? {repositories:[{name:'Owner/repo',created_at_ms:100,description:''}],truncated:false} : undefined;
+ const ui=await launch(api);await settle();const el=card(ui),option=el.children[2].children[1],check=option.children[0].children[0];
+ assert.equal(option.hidden,false);assert.equal(check.checked,true);assert.match(option.children[1].textContent,/所有 Agent/);
+ if(!enabled){check.checked=false;await check.emit('change');await ui.refresh();assert.equal(check.checked,false);}
+ const repo=candidates(el).children[0].children[0];repo.checked=true;await repo.emit('change');await controls(el)[0].emit('click');await settle();
+ assert.deepEqual(api.op.draft.workspace,{enabled,workspace_version:4});assert.equal(option.hidden,true);
+ const restored=await launch(api);await settle();assert.deepEqual(api.op.draft.workspace,{enabled,workspace_version:4});assert.equal(card(restored).children[2].children[1].hidden,true);
+ assert.equal(api.calls.some(c=>c.path==='/v1/workspace/apply'),false);
+});
+
 test('Scion account and repository cards keep separate chronological rows across receipt refresh and reload',async()=>{
  const api=scionLoginFixture(),account=api.op;
  account.created_at='2026-11-11T01:00:01Z';
@@ -414,7 +426,7 @@ test('Scion repository cards share selection receipts and preserve exact reposit
  const one={name:'Owner/repo',created_at_ms:100,description:'Issue tracker'},two={name:'Owner/other',created_at_ms:200,description:''};
  api.hook=(path,body)=>path.endsWith('/candidates') ? {repositories:body.page_token ? [one,two] : [one],truncated:!body.page_token,next_page_token:body.page_token ? '' : '200'} : undefined;
  const ui=await launch(api);await settle();const el=card(ui);
- assert.equal(el.children[0].textContent,'选择 Scion 仓库');assert.equal(el.children[2].children.length,1);assert.match(el.children[9].textContent,/尚未读全/);
+ assert.equal(el.children[0].textContent,'选择 Scion 仓库');assert.equal(el.children[2].children.length,2);assert.match(el.children[9].textContent,/尚未读全/);
  const choice=candidates(el).children[0].children[0];assert.equal(choice.type,'radio');choice.checked=true;await choice.emit('change');
  await el.children[5].emit('click');await settle();assert.equal(candidates(el).children.length,2);assert.equal(choice.checked,true);
  assert.equal(api.calls.filter(c=>c.path.endsWith('/candidates')).at(-1).body.page_token,'200');

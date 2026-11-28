@@ -216,6 +216,7 @@ func (m *roomManager) startConnectNotificationsLocked() {
 		defer ticker.Stop()
 		for {
 			m.deliverConnectNotifications(ctx)
+			m.advanceScionWorkspaces(ctx)
 			select {
 			case <-ctx.Done():
 				return

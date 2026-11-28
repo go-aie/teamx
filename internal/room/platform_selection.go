@@ -33,6 +33,7 @@ type platformSelectionInput struct {
 	Query           string `json:"query,omitempty"`
 }
 type platformSelectionDraft struct {
+	Workspace        *scionWorkspaceChoice     `json:"workspace,omitempty"`
 	Repository       *scion.RepositoryEvidence `json:"repository,omitempty"`
 	PlatformID       string                    `json:"platform_id,omitempty"`
 	PlatformVersion  uint64                    `json:"platform_version,omitempty"`
@@ -77,6 +78,8 @@ type platformSelectionRequest struct {
 	PageToken     string                  `json:"page_token,omitempty"`
 }
 type platformSelectionView struct {
+	WorkspaceOffer *scionWorkspaceOffer `json:"workspace_offer,omitempty"`
+	Workspace      *scionWorkspaceLink  `json:"workspace,omitempty"`
 	platformSelection
 	SourceSeq       uint64                        `json:"source_seq"`
 	Interaction     platformConnectInteraction    `json:"interaction"`
@@ -91,7 +94,7 @@ func validSelectionDraft(in platformSelectionInput, d platformSelectionDraft) bo
 	if selectionProvider(in) == "scion" {
 		return validScionSelectionDraft(in, d)
 	}
-	if d.Repository != nil {
+	if d.Repository != nil || d.Workspace != nil {
 		return false
 	}
 	if selectionProvider(in) == "gitlab" {
@@ -260,7 +263,16 @@ func (m *roomManager) selectionViewLocked(s platformSelection) (platformSelectio
 		return platformSelectionView{}, err
 	}
 	continuation, err := m.operationContinuationLocked(s.MemberIdentity, s.Status != "waiting", n)
-	return platformSelectionView{platformSelection: s, SourceSeq: s.Source.Seq, Interaction: platformConnectInteraction{ID: s.ID, Kind: "platform_" + s.Input.Kind}, TargetAvailable: available, Continuation: continuation}, err
+	v := platformSelectionView{platformSelection: s, SourceSeq: s.Source.Seq, Interaction: platformConnectInteraction{ID: s.ID, Kind: "platform_" + s.Input.Kind}, TargetAvailable: available, Continuation: continuation}
+	if s.Input.Provider == "scion" && s.Input.Kind == "repositories" {
+		if s.Status == "waiting" {
+			v.WorkspaceOffer = m.scionWorkspaceOfferLocked(s.RoomIdentity)
+		}
+		if in, e := m.readScionWorkspaceIntentLocked(s.ID); e == nil {
+			v.Workspace = m.scionWorkspaceLinkLocked(in)
+		}
+	}
+	return v, err
 }
 func (m *roomManager) checkSelectionCallerLocked(ctx context.Context, req platformSelectionRequest, s *platformSelection, human bool) error {
 	if !human {
@@ -293,7 +305,7 @@ func (m *roomManager) startPlatformSelectionLocked(ctx context.Context, req plat
 	if req.Draft != nil {
 		d = *req.Draft
 	}
-	if !validSelectionDraft(*req.Input, d) {
+	if !validSelectionDraft(*req.Input, d) || d.Workspace != nil {
 		return s, ErrRequest
 	}
 	prior, err := m.readPlatformSelectionLocked(req.OperationID)
@@ -586,6 +598,10 @@ func (m *roomManager) servePlatformSelection(w http.ResponseWriter, r *http.Requ
 				if action == "update" {
 					if req.Draft == nil || !validSelectionDraft(s.Input, *req.Draft) {
 						err = ErrRequest
+						break
+					}
+					if !human && !reflect.DeepEqual(req.Draft.Workspace, s.Draft.Workspace) {
+						err = ErrIdentity
 						break
 					}
 					s.Draft = *req.Draft

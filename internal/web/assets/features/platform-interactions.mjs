@@ -1,6 +1,7 @@
 import { pageSpaceID } from "../space-context.mjs";
 import {imageUploadStatus} from "./lark-capabilities.mjs";
 import {createScionAccountLogin} from "./scion-account-login.mjs";
+import {scionWorkspaceHelp,scionWorkspaceStatus,canRetryScionWorkspace} from "./scion-workspace.mjs";
 // Durable connection and selection cards rendered inside conversations.
 export function createPlatformInteractions({ env, runtime, conversationUI, settingsUI, connectionsUI, gitlabUI, roomsUI }) {
   const { document, window, request } = env;
@@ -303,6 +304,16 @@ export function createPlatformInteractions({ env, runtime, conversationUI, setti
     if(scionAccountSelection(op))actions.insertBefore(login,submit);else actions.append(login);
     const loginChoices=document.createElement("div");loginChoices.className="platform-connect-actions";loginChoices.hidden=true;el.append(loginChoices);
     const card={el,op,heading,status,fields,candidates,feedback,actions,hint,name,query,search,more,mode,selected,submit,cancel,reload,login,loginChoices,dirty:false,editVersion:0,draft:null,rows:new Map(),chatNames:new Map(),searchGeneration:0,searchBusy:false,candidatesReady:false,queryValue:"",pageToken:"",loaded:false};
+    const workspaceOption=document.createElement("div"),workspaceLabel=document.createElement("label"),workspaceCheck=document.createElement("input"),workspaceHelp=document.createElement("p"),workspaceStatus=document.createElement("p"),workspaceRetry=document.createElement("button");
+    workspaceOption.hidden=true;workspaceLabel.className="workspace-check";workspaceCheck.type="checkbox";workspaceCheck.setAttribute("aria-label","同时设为工作仓库");const workspaceTitle=document.createElement("span");workspaceTitle.textContent="同时设为工作仓库";workspaceLabel.append(workspaceCheck,workspaceTitle);workspaceHelp.className="quiet";workspaceHelp.id=`scion-workspace-help-${op.operation_id}`;workspaceCheck.setAttribute("aria-describedby",workspaceHelp.id);workspaceOption.append(workspaceLabel,workspaceHelp);workspaceStatus.className="quiet";workspaceStatus.setAttribute("role","status");workspaceRetry.type="button";workspaceRetry.className="text-button";workspaceRetry.textContent="重试工作仓库";workspaceRetry.hidden=true;
+    if(repository)fields.append(workspaceOption);el.append(workspaceStatus,workspaceRetry);Object.assign(card,{workspaceOption,workspaceCheck,workspaceHelp,workspaceStatus,workspaceRetry});
+    workspaceCheck.addEventListener("change",()=>{if(!card.op.workspace_offer || card.op.status!=="waiting")return;card.draft.workspace={enabled:workspaceCheck.checked,workspace_version:card.op.workspace_offer.workspace_version};card.dirty=true;});
+    workspaceRetry.addEventListener("click",async()=>{
+      const s=platformInteractionState,id=card.op.operation_id,generation=s.generation;if(s.busy.has(id) || !canRetryScionWorkspace(card.op.workspace))return;s.busy.add(id);card.workspaceError="";updateSelectionInteraction(card,card.op);
+      try {await request("/v1/platform/scion/workspace/retry",{service_epoch:state.catalog?.service_epoch,room_id:card.op.room_id,room_instance:card.op.room_instance,caller:{kind:"human",id:state.operator},operation_id:card.op.workspace.operation_id});}
+      catch(error){if(generation===s.generation)card.workspaceError=error.code==="conflict" ? "工作区或连接已变化，请到工作目录中核对仓库设置。" : "重试结果待确认，请刷新后核对。";}
+      finally{if(generation===s.generation){s.busy.delete(id);void refreshPlatformInteractions();}}
+    });
     if(scionAccountSelection(op))scionLogin.attach(card);
     login.addEventListener("click",()=>card.scionLogin?.open ? scionLogin.start(card) : scionLogin.open(card,card.loginConnections?.length===1 && !card.rows.size ? card.loginConnections[0] : null));
     const dirty=()=>{card.dirty=true;};
@@ -336,6 +347,11 @@ export function createPlatformInteractions({ env, runtime, conversationUI, setti
     card.selected.title=account || project || repository ? "" : (card.draft.chat_ids || []).join("、");
     card.selected.textContent=account ? (card.draft.platform_id ? `已选连接：${card.draft.name || card.draft.platform_id}` : op.input.provider==="scion" ? `请选择${op.input.origin ? ` ${op.input.origin} 的` : ""}已核验 Scion 账号；没有账号请打开完整设置登录` : gitlab ? `请选择 ${op.input.origin} 的已核验账号` : "使用新连接，请填写名称") : repository ? (card.draft.repository ? `已选仓库：${card.draft.repository.name}` : "请选择一个仓库") : project ? (card.draft.project_id ? `已选项目：${card.draft.project_path} · #${card.draft.project_id}${card.draft.events_filter ? `；筛选：${card.draft.events_filter.types?.join("、") || "全部活动"}` : ""}` : "请选择一个项目") : `已选 ${card.draft.chat_ids?.length || 0} 个群：${(card.draft.chat_ids || []).map(id=>card.chatNames.get(id) || `群聊 · ${id}`).join("、")}`;
     const active=waiting && op.target_available;
+    card.workspaceOption.hidden=!repository || !active || !op.workspace_offer;
+    card.workspaceCheck.checked=card.draft.workspace?.enabled ?? true;card.workspaceCheck.disabled=!active || busy;
+    card.workspaceHelp.textContent=op.workspace_offer ? scionWorkspaceHelp(op.workspace_offer.members) : "";
+    card.workspaceStatus.textContent=scionWorkspaceStatus(op.workspace);card.workspaceStatus.hidden=!op.workspace;
+    card.workspaceRetry.hidden=!canRetryScionWorkspace(op.workspace);card.workspaceRetry.disabled=busy;
     for(const field of [card.name,card.query,card.mode,card.search,card.more,card.submit,card.cancel])if(field)field.disabled=!active || busy || card.searchBusy && (field===card.search || field===card.more);
     for(const [id,row] of card.rows){row.control.disabled=!active || busy;row.control.checked=account ? card.draft.platform_id===id : repository ? card.draft.repository?.name===id : project ? card.draft.project_id===id : (card.draft.chat_ids || []).includes(id);}
     card.fields.hidden=!waiting || !card.fields.children.length;card.candidates.hidden=!waiting || !card.rows.size;card.search.hidden=account && !scionAccount || !waiting;card.search.textContent=scionAccount ? "刷新账号" : "搜索";card.more.hidden=!waiting || !card.pageToken;
@@ -368,7 +384,7 @@ export function createPlatformInteractions({ env, runtime, conversationUI, setti
     card.hint.textContent=!op.target_available ? "原 Agent 已移除或替换，选择不会转交新成员。" : waiting ? "提交后由 Agent 核验并继续处理。可打开完整设置；关闭设置不会取消此选择。" : continuation?.state==="handled" ? "Agent 已核对选择；实际连接和关注结果以对话反馈为准。" : `选择结果已保存，${continuation?.mode==="inbox" ? "等待 Agent 接续" : "可发消息请 Agent 继续"}。${continuation?.blocked_reason ? `${reasons[continuation.blocked_reason] || "接续暂受阻"}。${continuation.blocked_reason === "session_recovering" ? "恢复后将自动接续。" : "可发消息主动继续。"}` : ""}`;
     if(op.target_available && continuation?.state==="page_only") card.hint.textContent="选择结果已保存，仅在页面提示，不会自动接续。";
     if(scionAccount && active)card.hint.textContent="可直接填写 PAT 登录并继续接入，也可打开完整设置。";
-    card.feedback.textContent=platformInteractionState.errors.get(op.operation_id) || card.scionLogin?.error || (card.dirty && card.editVersion!==op.version ? "草稿已在其他位置更新。你的输入仍保留，请核对后载入最新草稿。" : waiting ? card.candidateFeedback || "" : "");
+    card.feedback.textContent=card.workspaceError || platformInteractionState.errors.get(op.operation_id) || card.scionLogin?.error || (card.dirty && card.editVersion!==op.version ? "草稿已在其他位置更新。你的输入仍保留，请核对后载入最新草稿。" : waiting ? card.candidateFeedback || "" : "");
     scionLogin.render(card);
     if(!card.loaded && active && !busy){card.loaded=true;void loadSelectionCandidates(card,false);}
   }
@@ -433,6 +449,7 @@ export function createPlatformInteractions({ env, runtime, conversationUI, setti
     if(!cancel && scionAccountSelection(card.op) && (card.searchBusy || !card.candidatesReady || !card.draft.platform_id || card.rows.get(card.draft.platform_id)?.version!==card.draft.platform_version))return;
     const generation=s.generation,identity={...state.info,caller:{kind:"human",id:state.operator},operation_id:id};
     let version=card.editVersion;
+    if(!cancel && card.op.input.kind==="repositories" && card.op.workspace_offer && !card.draft.workspace){card.draft.workspace={enabled:card.workspaceCheck.checked,workspace_version:card.op.workspace_offer.workspace_version};card.dirty=true;}
     s.busy.add(id);s.errors.delete(id);renderPlatformInteractions();
     try {
       if(!cancel && card.dirty){const updated=await request("/v1/platforms/selection-interactions/update",{...identity,version,draft:structuredClone(card.draft)},undefined,5000);version=updated.version;card.editVersion=version;card.dirty=false;}

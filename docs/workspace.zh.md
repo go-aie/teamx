@@ -75,6 +75,8 @@ standard 包未附带 Git，使用 Git 仓库前需在服务机器安装。Scion
 
 团队模板中的仓库字段只用于预填，不会在新建房间时自动克隆。Scion 分支留空时核实并使用仓库默认分支，分支须存在且有提交。
 
+首次接入 Scion 通知且会话尚无工作仓库、所有成员使用默认目录时，也可以在仓库选择卡片或通知详情保留「同时设为工作仓库」勾选，一次选择完成通知和仓库配置。群聊为全体成员准备独立副本；通知保存后再初始化仓库，两项分别反馈结果，仓库失败可以单独重试。
+
 Workspace 使用的连接与成员平台工具分别配置。要让成员调用 GitLab 或 Scion 工具，还需在「成员详情 → 平台」启用工具；应用 Workspace 不会开启通知或授予业务操作权限。
 
 GitLab HTTPS 拉取和推送需要连接的 `write_repository` 权限；成员使用 `teamx workspace-git fetch/push/ls-remote` 执行网络 Git，本地 diff／commit 使用 Git。账号权限与配置见[GitLab 指南](gitlab.zh.md)。

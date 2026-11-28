@@ -31,7 +31,8 @@ type workspaceApplyRequest struct {
 }
 
 type workspaceResponse struct {
-	ManagedRepositories bool `json:"managed_repositories"`
+	ScionWorkspaceOffer *scionWorkspaceOffer `json:"scion_workspace_offer,omitempty"`
+	ManagedRepositories bool                 `json:"managed_repositories"`
 	RoomIdentity
 	Scheduling       schedulingMode                   `json:"scheduling"`
 	Workspace        *workspaceConfig                 `json:"workspace"`
@@ -60,6 +61,7 @@ func (m *roomManager) workspaceStatus(id RoomIdentity, operationID string) (work
 		return workspaceResponse{}, err
 	}
 	result := workspaceResponse{ManagedRepositories: !m.config.hostTools.restricted, RoomIdentity: id, Scheduling: mode, Workspace: saved.Workspace, Version: saved.WorkspaceVersion, CredentialStatus: "missing"}
+	result.ScionWorkspaceOffer = m.scionWorkspaceOfferLocked(id)
 	if _, err := m.normalizeWorkspaceDirectories(saved, *saved.Workspace, true); err != nil {
 		var directory workspaceDirectoryError
 		if errors.As(err, &directory) {

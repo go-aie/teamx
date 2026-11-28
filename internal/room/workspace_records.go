@@ -283,6 +283,10 @@ func (m *roomManager) saveWorkspaceOperationLocked(op workspaceOperation) (resul
 				resultErr = m.config.directoryClaims.settled(m.config.access.space.SpaceID, op.RoomIdentity, op.Target.MemberDirectories)
 			}
 			m.invalidateRoomLocked("workspace", MemberIdentity{RoomIdentity: op.RoomIdentity})
+			if in, err := m.readScionWorkspaceIntentLocked(op.OperationID); err == nil && in.RoomIdentity == op.RoomIdentity {
+				m.invalidateRoomLocked("notifications", in.MemberIdentity)
+				m.invalidateRoomLocked("interactions", in.MemberIdentity)
+			}
 		}
 	}()
 	if m.closing {
