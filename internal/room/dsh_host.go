@@ -277,6 +277,18 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 			notification += "\nPending Calendar work (JSON):\n" + string(b) + "\nRead latest human intent, then read \"$TEAMX_CLI\" calendar --help and use calendar claim/finish with --turn current_turn. Claim at most one; never also send the report."
 		}
 	}
+	identityDigest := ""
+	if s.backend.platformIdentities != nil {
+		identities, e := s.backend.platformIdentities(ctx, s.opts.MemberIdentity)
+		if e != nil {
+			return nil, dshFailure(e)
+		}
+		text, digest := platformIdentityContext(identities)
+		identityDigest = digest
+		if s.platformIdentityDigest != digest {
+			notification += "\n" + text
+		}
+	}
 	notification += s.backend.computerMembers().turnNotice(s.opts.MemberIdentity)
 	prompt := []dsh.ContentBlock{{Type: "text", Text: "Member policy context (JSON):\n" + string(body) + "\n\n" + dshTimeContext(settings, started, s.timeZone) + "\n" + notification}}
 	var materials *dshMaterials
@@ -354,9 +366,11 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 			s.recoverySupplied = true
 			s.policyToken = policy.PolicyToken
 			s.timeZone = settings.TimeZone
+			s.platformIdentityDigest = identityDigest
 		} else {
 			// A failed prompt is not evidence that its body remains in context.
 			s.policyToken = ""
+			s.platformIdentityDigest = ""
 		}
 		// Keep only the last bounded private result. It is never a Room message,
 		// and this file has no scheduling or backend recovery authority.

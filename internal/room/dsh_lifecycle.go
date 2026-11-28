@@ -203,6 +203,7 @@ func (s *service) memberBackend(runner RunnerConfig) dshBackend {
 	backend.profile, backend.turnTimeout = s.dshProfiles[runner.Profile], s.dshTurnTimeout
 	backend.environment = s.environment
 	backend.prepare, backend.recoveryContext = s.prepareRoomMaterials, s.prepareDSHRecoveryContext
+	backend.platformIdentities = s.platformIdentities
 
 	if s.unifiedInputs {
 		backend.prepare = nil

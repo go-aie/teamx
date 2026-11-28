@@ -134,6 +134,7 @@ type service struct {
 
 	maintainShared            atomic.Pointer[sharedInboxMaintenance]
 	checkWorkspace            func(string) error
+	platformIdentities        func(context.Context, MemberIdentity) ([]platformHumanIdentity, error)
 	inputAdapters             map[notification.SourceID]notificationAdapter
 	unifiedInputs             bool
 	updates                   *uiUpdateHub
@@ -323,6 +324,7 @@ func startConfiguredService(dir, roomID string, config serviceConfig, assemble f
 		agentNames:           config.agentNames,
 		access:               config.access,
 		settings:             config.settings,
+		platformIdentities:   config.platformIdentities,
 		workspaceOperationID: config.workspaceOperationID,
 		info:                 ServiceInfo{RoomIdentity: state.RoomIdentity, ServiceEpoch: epoch}, isDirect: state.IsDirect, store: store,
 		rt: rt, room: addr, scheduler: scheduler, ctx: ctx, cancel: cancel,

@@ -191,6 +191,16 @@ func (m *Manager) StatesLocked(owner platform.RoomIdentity) []State {
 	s := &sourceStore{Manager: m, states: m.projection(owner)}
 	return s.StatesLocked(owner)
 }
+
+// MetadataLocked reads the published subscription headers without cloning
+// retained notification bodies. Callers must hold their configuration gate.
+func (m *Manager) MetadataLocked(owner platform.RoomIdentity) []Metadata {
+	out := []Metadata{}
+	for _, saved := range m.projection(owner) {
+		out = append(out, saved.state.Metadata())
+	}
+	return out
+}
 func (m *Manager) StatePathLocked(key Key) (string, error) {
 	return (&sourceStore{Manager: m}).StatePathLocked(key)
 }

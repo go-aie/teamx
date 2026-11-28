@@ -104,14 +104,15 @@ type dshBackend struct {
 	credentials        *modelCredentials
 	access             *serverAccess
 	// Nil only for explicit CLI compatibility or isolated adapter tests.
-	inboxMCP        *service
-	store           *Store
-	settings        *systemSettings
-	prepare         func(context.Context, UnreadChanged, uint64, bool) (*dshMaterials, error)
-	recoveryContext func(context.Context, UnreadChanged, uint64) (*dshRecoveryContext, error)
-	profile         dshProfile
-	turnTimeout     time.Duration // Service policy; not part of the frozen Room runtime.
-	recover         bool          // Only set by startup after checking normal shutdown evidence.
+	inboxMCP           *service
+	store              *Store
+	settings           *systemSettings
+	prepare            func(context.Context, UnreadChanged, uint64, bool) (*dshMaterials, error)
+	recoveryContext    func(context.Context, UnreadChanged, uint64) (*dshRecoveryContext, error)
+	platformIdentities func(context.Context, MemberIdentity) ([]platformHumanIdentity, error)
+	profile            dshProfile
+	turnTimeout        time.Duration // Service policy; not part of the frozen Room runtime.
+	recover            bool          // Only set by startup after checking normal shutdown evidence.
 	// A narrow seam for offline adapter tests; production uses the selected factory.
 	open func(context.Context, dsh.Options) (dshComponent, error)
 }
@@ -357,9 +358,10 @@ type dshSession struct {
 	backend            dshBackend
 	opts               SessionOptions
 	// In-memory only: opening, resuming or rotating creates a new supply scope.
-	policyToken      string
-	recoverySupplied bool   // Only a successful RunPrompt clears first-supply work.
-	timeZone         string // Last successfully supplied zone; independent of policy.
+	policyToken            string
+	recoverySupplied       bool   // Only a successful RunPrompt clears first-supply work.
+	timeZone               string // Last successfully supplied zone; independent of policy.
+	platformIdentityDigest string // Last successfully supplied human/platform mapping.
 }
 
 func dshTimeContext(settings settingsSnapshot, now time.Time, previous string) string {
