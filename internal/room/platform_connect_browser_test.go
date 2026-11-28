@@ -78,7 +78,7 @@ func platformConnectionBrowser(t *testing.T, assistant bool, samePage ...bool) {
 	if out, err := skill.CombinedOutput(); err != nil || !strings.Contains(string(out), "Connect platforms") {
 		t.Fatal("standalone Skill discovery", err)
 	}
-	start := exec.Command(binary, "platforms", "connect", "start", "--provider", "lark", "--name", req.Input.Name, "--operation-id", req.OperationID, "--source-seq", "1")
+	start := exec.Command(binary, "platforms", "connect", "start", "--provider", "lark", "--name", req.Input.Name, "--operation-id", req.OperationID, "--source-seq", "1", "--message", "请在下方卡片连接 **飞书**，完成后我会继续配置。")
 	start.Env = cliEnv
 	if out, err := start.CombinedOutput(); err != nil {
 		t.Fatal(err, string(out))

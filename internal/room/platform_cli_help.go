@@ -34,23 +34,25 @@ const platformSelectionHelp = `Usage: teamx platforms selection COMMAND [--help]
 Use teamx platforms selection COMMAND --help for parameters and recovery.
 `
 
+const platformInteractionMessageHelp = "--message: concise Markdown guidance saved with this operation and displayed above its card (up to 16 KiB); do not include credentials or live authorization URLs. Keep it unchanged on retries; no separate send is needed for this guidance. "
+
 const platformOperationIdentity = "Requires current bound member identity. Operation IDs are stable 32-character hexadecimal values; changed input under an existing ID conflicts. "
 
 var platformConnectCommandHelps = map[string]referenceCommandHelp{
 	"start": {
-		"platforms connect start --provider PROVIDER --name NAME --operation-id ID --source-seq SEQ [--origin URL --application-id ID --account-username USER] [--platform-id ID --platform-version V] [--notify inbox|none]",
+		"platforms connect start --provider PROVIDER --name NAME --operation-id ID --source-seq SEQ [--origin URL --application-id ID --account-username USER] [--platform-id ID --platform-version V] [--message TEXT] [--notify inbox|none]",
 		"Connect an account, or reuse an explicit existing connection.",
-		"--provider: selected connection provider; --name: connection name; --operation-id: stable ID; --source-seq: real human request. --platform-id/--platform-version: observed connection to reuse. --notify inbox: resume through normal input after completion. --json is optional; output is JSON.",
+		platformInteractionMessageHelp + "--provider: selected connection provider; --name: connection name; --operation-id: stable ID; --source-seq: real human request. --platform-id/--platform-version: observed connection to reuse. --notify inbox: resume through normal input after completion. --json is optional; output is JSON.",
 		"Operation ID, stage/status, public setup/authorization link and continuation. Only completed means connected; no credentials are returned.",
-		"teamx platforms connect start --provider lark --name Work --operation-id ID --source-seq SEQ --notify inbox",
+		"teamx platforms connect start --provider lark --name Work --operation-id ID --source-seq SEQ --message 'Please complete this step in the card below.' --notify inbox",
 		platformOperationIdentity + "Same ID and unchanged input recover the receipt. For GitLab use canonical --origin; choose a compatible --application-id or omit it for the original human's Configure application flow. --account-username checks the expected account. Feishu login requests the app's current full permission set. Authorization URLs are live only. Connecting alone enables no notifications, tools or external writes. After confirming the receipt/subscription, end the turn; continue when the result arrives. For repair use authorize --help; for lost IDs use status --help.",
 	},
 	"authorize": {
-		"platforms connect authorize --platform-id ID --platform-version V --operation-id ID --source-seq SEQ [--notify inbox|none]",
+		"platforms connect authorize --platform-id ID --platform-version V --operation-id ID --source-seq SEQ [--message TEXT] [--notify inbox|none]",
 		"Repair authorization on an exact existing Feishu account/application/profile.",
-		"--platform-id/--platform-version: exact observed connection; --operation-id: stable ID; --source-seq: real human request; --notify inbox: resume through normal input. --json is optional.",
+		platformInteractionMessageHelp + "--platform-id/--platform-version: exact observed connection; --operation-id: stable ID; --source-seq: real human request; --notify inbox: resume through normal input. --json is optional.",
 		"Operation stage/status and public authorization flow; existing connection identity and grants remain associated.",
-		"teamx platforms connect authorize --platform-id ID --platform-version V --operation-id OP --source-seq SEQ --notify inbox",
+		"teamx platforms connect authorize --platform-id ID --platform-version V --operation-id OP --source-seq SEQ --message 'Please complete this step in the card below.' --notify inbox",
 		platformOperationIdentity + "Keep the same account, tool entries, grants and notification progress. A repair does not grant sending authority. Same intent/target/source cannot restart under a new ID. End the turn after the receipt; recover with status --source-seq SEQ --intent authorize --platform-id ID. No cookies, state or PKCE material are returned.",
 	},
 	"status": {
@@ -91,11 +93,11 @@ var platformConnectCommandHelps = map[string]referenceCommandHelp{
 
 var platformSelectionCommandHelps = map[string]referenceCommandHelp{
 	"start": {
-		"platforms selection start --kind account|groups|projects|repositories --operation-id ID --source-seq SEQ [--provider PROVIDER --origin URL] [--platform-id ID --platform-version V --query NAME] [--name NAME] [--notify inbox|none]",
+		"platforms selection start --kind account|groups|projects|repositories --operation-id ID --source-seq SEQ [--provider PROVIDER --origin URL] [--platform-id ID --platform-version V --query NAME] [--name NAME] [--message TEXT] [--notify inbox|none]",
 		"Show an account, group, project or repository selection card for the original human.",
-		"--kind: form kind; --operation-id: stable ID; --source-seq: real human request. Group/project/repository forms require exact --platform-id/--platform-version; --query is initial search; --name is the initial connection name. --provider defaults to lark. GitLab account choice requires --provider gitlab --origin URL; projects require --provider gitlab. Scion repositories use --provider scion --kind repositories, with bounded keyword filtering or an exact organization/repository prefix. Scion existing account choice uses --provider scion --kind account with optional --origin URL; missing accounts use Settings → Platforms → Scion login, never a PAT in chat. Selection alone enables no tools or notifications.",
+		platformInteractionMessageHelp + "--kind: form kind; --operation-id: stable ID; --source-seq: real human request. Group/project/repository forms require exact --platform-id/--platform-version; --query is initial search; --name is the initial connection name. --provider defaults to lark. GitLab account choice requires --provider gitlab --origin URL; projects require --provider gitlab. Scion repositories use --provider scion --kind repositories, with bounded keyword filtering or an exact organization/repository prefix. Scion existing account choice uses --provider scion --kind account with optional --origin URL; missing accounts use the protected PAT login in that same card, never a PAT in chat. Selection alone enables no tools or notifications.",
 		"Selection ID/status/version, draft, card and continuation. Output is already JSON; omit --json.",
-		"teamx platforms selection start --kind groups --platform-id ID --platform-version V --operation-id OP --source-seq SEQ --notify inbox",
+		"teamx platforms selection start --kind groups --platform-id ID --platform-version V --operation-id OP --source-seq SEQ --message 'Please complete this step in the card below.' --notify inbox",
 		platformOperationIdentity + "Read platforms skill --topic selection directly for the card workflow and result recovery. Let the component search/paginate; do not enumerate candidates first or replace the card with text. Only the original human submits. A submitted selection is not a connection or notification change; verify latest intent and use existing connect/member commands afterward. Same ID/input recover the receipt; unknown requires status, never a replacement. After confirming receipt/subscription, end the turn without polling for clicks. Forms expire after 24h.",
 	},
 	"status": {

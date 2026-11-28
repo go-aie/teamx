@@ -5,5 +5,5 @@ export function interactionView(op) {
   const kind=selection ? op.input.kind : op.interaction?.kind;
   return {id:op.operation_id,operationType:selection ? "selection" : "connect",provider,kind,
     agentID:op.agent_id,membershipID:op.membership_id,sourceSeq:op.source_seq,
-    sourceAuthor:op.source_author,createdAt:op.created_at,data:op};
+    sourceAuthor:op.source_author,createdAt:op.created_at,message:typeof op.message==="string" ? op.message : "",data:op};
 }

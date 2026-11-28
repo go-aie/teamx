@@ -17,7 +17,10 @@ Only `operation_not_found` establishes absence; failed/partial reads do not. Eac
 new selection step uses its own stable 32-character hexadecimal PICK_ID. Groups,
 projects and repositories require exact verified account ID/version from retained
 context or platforms list. Every start includes
-`--operation-id PICK_ID --source-seq SEQ --notify inbox`:
+`--operation-id PICK_ID --source-seq SEQ --message "GUIDANCE" --notify inbox`.
+Write concise Markdown explaining this step and what happens next; the operation
+saves and displays it above the card. Never include credentials or live authorization
+URLs. Keep the text unchanged when retrying the same ID:
 
 | Choice | Fields after `platforms selection start` |
 | --- | --- |
@@ -31,7 +34,7 @@ context or platforms list. Every start includes
 For example:
 
 ```sh
-teamx platforms selection start --provider scion --kind repositories --platform-id ID --platform-version V --operation-id PICK_ID --source-seq SEQ --notify inbox
+teamx platforms selection start --provider scion --kind repositories --platform-id ID --platform-version V --operation-id PICK_ID --source-seq SEQ --message "请选择要关注的 Scion 仓库，确认后我会继续配置通知。" --notify inbox
 ```
 
 Let the component search, paginate and retain choices. Scion keyword filtering is
@@ -48,13 +51,13 @@ before further login. If platforms list says `scion_enabled=false`, stop and exp
 deployment unavailability; do not offer login. Other missing connections use the
 complete `platforms skill`, reusing it if already available.
 
-Cards are separate messages from the original Agent with their own prompts and
-controls; completed/cancelled/expired cards show read-only results.
+Each operation appears as one reply from the original Agent: saved guidance above
+the card controls; completed/cancelled/expired cards show read-only results.
 Only the original human submits; natural-language choices may edit a draft but
 do not replace human confirmation. Verify creation and `continuation.mode=inbox`,
-briefly point to the card and end the turn without waiting for clicks. No extra
-notify, draft update or polling is needed. Completed cards collapse to their saved
-choice; expand for read-only details. Settings and authorization returns reconcile
+end the turn without waiting for clicks. Do not send a second message repeating
+the guidance or announcing the card. No extra notify, draft update or polling is
+needed. Completed cards collapse to their saved choice; expand for read-only details. Settings and authorization returns reconcile
 the same original operation before further work. Closing or reopening settings
 does not cancel or create another operation.
 

@@ -31,6 +31,7 @@ type platformConnectRequest struct {
 	Caller        Caller                `json:"caller"`
 	Topic         string                `json:"topic,omitempty"`
 	OperationID   string                `json:"operation_id,omitempty"`
+	Message       string                `json:"message,omitempty"`
 	SourceSeq     uint64                `json:"source_seq,omitempty"`
 	Input         *platformConnectInput `json:"input,omitempty"`
 	Notify        *string               `json:"notify,omitempty"`
@@ -46,8 +47,9 @@ type platformConnectInteraction struct {
 	QRCodeURL string `json:"qrcode_url,omitempty"`
 }
 type platformConnectOperation struct {
-	Schema int    `json:"schema"`
-	ID     string `json:"operation_id"`
+	Schema  int    `json:"schema"`
+	ID      string `json:"operation_id"`
+	Message string `json:"message,omitempty"`
 	MemberIdentity
 	Caller                 Caller                         `json:"caller"`
 	Source                 RoomMessage                    `json:"source"`
@@ -95,7 +97,7 @@ func (m *roomManager) connectPath(id string) string {
 	return filepath.Join(m.store.dir, "platform-connect", id+".json")
 }
 func validPlatformConnect(op platformConnectOperation) bool {
-	if op.Continuation != nil || op.Setup != nil {
+	if op.Continuation != nil || op.Setup != nil || !validInteractionMessage(op.Message) {
 		return false
 	}
 	if (op.Schema != 1 && op.Schema != 2) || !tool.OpaqueID(op.ID) || !tool.OpaqueID(op.PlatformID) || !tool.OpaqueID(op.RoomInstance) || !safeMembershipID(op.MembershipID) || !validText(op.RoomID) || !validText(op.AgentID) || op.Caller != agentCallerIdentity(op.MemberIdentity) || !validHumanEvidence(op.Source) || !validText(op.Input.Name) || len(op.Input.Name) > 128 || op.Version == 0 || op.CreatedAt.IsZero() || op.UpdatedAt.Before(op.CreatedAt) || op.Interaction.ID != op.ID || op.Interaction.URL != "" || op.Interaction.QRCodeURL != "" {

@@ -190,6 +190,7 @@
   transition:background var(--motion-fast);
 }
 .message-interactions:empty { display:none; }
+.message-text:not(:empty) + .message-interactions:not(:empty) { margin-top:12px; }
 .message-content .message-reference {
   min-height:0;
   margin:0 0 10px;

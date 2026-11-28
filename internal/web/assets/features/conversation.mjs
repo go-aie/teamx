@@ -897,17 +897,21 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
       (state.messages.has(entry.sourceSeq) || time>=interactionInstant(messages[0].created_at));
   }
 
-  // Only row metadata crosses this boundary. Cards are owned by the coordinator.
+  // Row metadata and saved guidance cross this boundary. Cards stay with the coordinator.
   function renderInteractionMessages(entries) {
     if(!entries.length && !interactionNodes.size)return new Map();
     const hosts=new Map(),visible=new Set(),messages=[...state.messages.values()].sort((a,b)=>a.seq-b.seq);
     const key=renderingKey();
     for(const entry of entries) {
       if(!interactionVisible(entry,messages))continue;
-      const message={author:{kind:"agent",id:entry.agentID},author_membership_id:entry.membershipID,text:"",created_at:entry.createdAt};
+      const message={author:{kind:"agent",id:entry.agentID},author_membership_id:entry.membershipID,text:entry.message || "",created_at:entry.createdAt};
       let row=interactionNodes.get(entry.id);
       if(!row){row={element:messageElement(message,false,entry.id)};interactionNodes.set(entry.id,row);}
       row.entry=entry;
+      if(row.message!==message.text || row.key!==key) {
+        renderMessageBody(row.element.querySelector(".message-text"),message.text,state.operator,messageOptions(message));
+        row.message=message.text;
+      }
       if(row.key!==key) {
         row.element.querySelector(".author").textContent=authorName(message.author,message);
         renderAvatar(document,row.element.querySelector(".avatar"),{kind:"agent",id:entry.agentID,name:authorName(message.author,message),roomID:state.info?.room_id,direct:roomsUI.isDirect(),defaultAssistant:roomsUI.isDefaultAssistant()});

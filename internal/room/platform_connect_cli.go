@@ -65,6 +65,9 @@ func runPlatformConnectWithClient(ctx context.Context, args []string, stdout, st
 	if action == "start" || action == "authorize" || action == "status" {
 		f.Uint64Var(&req.SourceSeq, "source-seq", 0, "original human Room message sequence")
 	}
+	if action == "start" || action == "authorize" {
+		f.StringVar(&req.Message, "message", "", "Agent guidance displayed above the card (Markdown; no credentials)")
+	}
 	if action == "authorize" {
 		input.Intent, input.Provider = "authorize", "lark"
 		f.StringVar(&notify, "notify", "", "result notification: inbox or none")

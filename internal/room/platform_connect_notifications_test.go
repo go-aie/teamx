@@ -19,6 +19,7 @@ import (
 
 func connectObservation(req platformConnectRequest) platformConnectRequest {
 	req.Input, req.Notify, req.SourceSeq = nil, nil, 0
+	req.Message = ""
 	return req
 }
 

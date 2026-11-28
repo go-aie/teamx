@@ -86,7 +86,7 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
       if(!valid)invalid=true;
       return valid && view.sourceAuthor.id===state.operator;
     });
-    const hosts=conversationUI.renderInteractionMessages(views.map(({id,agentID,membershipID,sourceSeq,createdAt})=>({id,agentID,membershipID,sourceSeq,createdAt})));
+    const hosts=conversationUI.renderInteractionMessages(views.map(({id,agentID,membershipID,sourceSeq,createdAt,message})=>({id,agentID,membershipID,sourceSeq,createdAt,message})));
     for(const view of views) {
       const op=view.data,host=hosts.get(view.id);
       if(!host)continue;

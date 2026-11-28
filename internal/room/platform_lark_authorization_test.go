@@ -22,6 +22,7 @@ func waitConnectionResult(t *testing.T, m *roomManager, req platformConnectReque
 func waitConnectionObservation(t *testing.T, m *roomManager, req platformConnectRequest, accept func(platformConnectOperation) bool) platformConnectOperation {
 	t.Helper()
 	req.Input, req.SourceSeq, req.Notify = nil, 0, nil
+	req.Message = ""
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		op := connectHTTP(t, m, "status", req)
@@ -130,17 +131,18 @@ func TestLarkAuthorizationKeepsExactSharedConnectionsAndReceipts(t *testing.T) {
 func TestLarkAuthorizationCLIUsesOriginalMemberWithoutToolBinding(t *testing.T) {
 	parallelFixtureTest(t)
 	m, req, c, dir := larkAuthorizationWithFixture(t, assistantConnectFixture)
+	req.Message = "请在下方卡片补全飞书授权，完成后我会核对原配置。"
 	svc, _ := m.runtimeServiceLocked(req.RoomIdentity)
 	server := httptest.NewServer(m)
 	defer server.Close()
 	env := cliToolEnv(server.URL, svc, MemberState{AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID})
 	var output bytes.Buffer
-	args := []string{"connect", "authorize", "--platform-id", c.ID, "--platform-version", "2", "--operation-id", req.OperationID, "--source-seq", "1", "--notify", "inbox"}
+	args := []string{"connect", "authorize", "--platform-id", c.ID, "--platform-version", "2", "--operation-id", req.OperationID, "--source-seq", "1", "--message", req.Message, "--notify", "inbox"}
 	if err := runPlatformConnectWithClient(context.Background(), args, &output, &output, env, server.Client()); err != nil {
 		t.Fatal(err, output.String())
 	}
 	var op platformConnectOperation
-	if json.Unmarshal(output.Bytes(), &op) != nil || op.Input.Intent != "authorize" || op.PlatformID != c.ID || op.MemberIdentity.AgentID != req.Caller.ID {
+	if json.Unmarshal(output.Bytes(), &op) != nil || op.Input.Intent != "authorize" || op.PlatformID != c.ID || op.MemberIdentity.AgentID != req.Caller.ID || op.Message != req.Message {
 		t.Fatal(output.String())
 	}
 	if err := os.WriteFile(filepath.Join(dir, "auth-release"), []byte("yes"), 0600); err != nil {

@@ -70,7 +70,7 @@ func gitlabConnectConversationBrowser(t *testing.T, fixture platformConnectionFi
 	for _, key := range []string{"TEAMX_ENDPOINT", "TEAMX_ROOM_ID", "TEAMX_ROOM_INSTANCE", "TEAMX_SERVICE_EPOCH", "TEAMX_AGENT_ID", "TEAMX_MEMBERSHIP_ID"} {
 		cliEnv = append(cliEnv, key+"="+env(key))
 	}
-	start := exec.Command(binary, "platforms", "connect", "start", "--provider", "gitlab", "--name", req.Input.Name, "--origin", req.Input.Origin, "--application-id", req.Input.ApplicationID, "--account-username", "tester", "--operation-id", req.OperationID, "--source-seq", "1", "--notify", "inbox")
+	start := exec.Command(binary, "platforms", "connect", "start", "--provider", "gitlab", "--name", req.Input.Name, "--origin", req.Input.Origin, "--application-id", req.Input.ApplicationID, "--account-username", "tester", "--operation-id", req.OperationID, "--source-seq", "1", "--message", "请在下方卡片授权 **GitLab**，完成后我会继续配置。", "--notify", "inbox")
 	start.Env = cliEnv
 	if out, err := start.CombinedOutput(); err != nil {
 		t.Fatal(err, string(out))

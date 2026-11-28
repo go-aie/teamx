@@ -4,9 +4,9 @@
 
 飞书连接／补权／账号／群、GitLab 连接／账号／项目、Scion 账号／仓库均显示为原 Agent 的独立交互消息。原 human `source_seq` 仍是授权依据；卡片没有虚构 Seq，不发送新消息、不改变已读或创建模型输入。一个请求的连接、账号和对象选择分别保留各自记录。
 
-连接视图增加 `created_at`、`source_author`，选择视图增加同名原操作人；字段来自持久操作，仅增补 HTTP 页面视图，磁盘格式不变。前端在一个边界规范化，明确支持的平台／kind；未知交互只显示不可操作提示，缺少元数据时提示刷新，不猜测历史身份或时间。
+K1 在连接视图增加 `created_at`、`source_author`，选择视图增加同名原操作人；这些元数据来自持久操作，当时仅增补 HTTP 页面视图。引导文字的可选持久字段见下文。前端在一个边界规范化，明确支持的平台／kind；未知交互只显示不可操作提示，缺少元数据时提示刷新，不猜测历史身份或时间。
 
-`conversation` 只接收行 ID、Agent 身份、原 source Seq 和创建时间。`application` 装配普通时间线变化回调；消息模块不再调用卡片模块。按创建时间保留纳秒精度，相同时间按稳定 ID 排序；普通消息继续按 Seq。来源不在当前连续历史页时，只展示创建时间落入窗口的操作。清空后不恢复旧 source 的卡片；授权返回仍补读连续历史范围并定位原操作。
+`conversation` 只接收行 ID、Agent 身份、原 source Seq、创建时间和保存的引导文字。`application` 装配普通时间线变化回调；消息模块不再调用卡片模块。按创建时间保留纳秒精度，相同时间按稳定 ID 排序；普通消息继续按 Seq。来源不在当前连续历史页时，只展示创建时间落入窗口的操作。清空后不恢复旧 source 的卡片；授权返回仍补读连续历史范围并定位原操作。
 
 刷新、完整消息对账和历史补载复用活控件；旧日期分隔线先清理，保留本次“新消息”分隔线，防止重新排列时连带摘下正在输入的卡片；私信自动打开成员详情时保留正在编辑的对话控件焦点。阅读位置可以用真实消息或稳定交互行作为锚点。作用域包含 Space、安装、operator、Room/service 身份；命令结果和不确定结果经既有 `supersede("interactions")`／`observe("interactions")` 核对，迟到观察不能覆盖新结果。原 Agent 移除或替换后仍允许原人类取消等待中的选择，禁止继续提交或授权，不转交新成员。同版本视图仍更新 continuation 和授权资料；观察失败撤下活授权入口并保留回执与草稿。沿用原单一 SSE。
 
@@ -15,6 +15,35 @@
 新 Room 结果事件仅包含平台、步骤及真实结果，核验后的群数量可以进入摘要；不公开私有账号、群名、项目路径、仓库名或凭据。首次发布沿用原保存动作冻结 `RoomSummary`；已冻结旧摘要在升级、回执丢失和重试时原样使用，event ID、digest、Seq 和受众不变。旧 Inbox 路径仍只交付原结构化结果，取消／过期不增加唤醒。
 
 本记录更新了[Scion 对话配置](scion-conversation-configuration.zh.md)中“仅 Scion 独立、不收起”的呈现描述，以及[平台选择](platform-notification-selection.zh.md)的当前入口；历史真实平台／模型证据保持原范围。平台指南同步独立卡片、原操作恢复、文字仅编辑草稿和用户最终确认的边界。
+
+## 操作自带引导文字
+
+选择卡片的 `platforms selection start`，以及连接／补权的 `platforms connect start|authorize`，统一支持 `--message TEXT`。Agent 用一句简短 Markdown 说明当前步骤和下一步，与原操作一起创建；页面在同一 Agent 消息框内先显示文字，再显示表单，共用头像和名称。Scion 的账号／PAT 登录与仓库选择各自保存自己的引导，GitLab、飞书沿用同一公共规则。Agent 不再另行 `send` 重复的卡片说明；实际配置完成后的结果仍通过普通消息报告。
+
+`message` 是操作和创建请求的可选顶层字段，上限沿用 Room 文本的 16 KiB，空白文字拒绝。文字与创建参数一样不可修改，同 ID 重试必须保留原文，变化返回冲突；status、草稿编辑、人类提交、取消及通知策略请求不能改写引导。文字不进入选择草稿、授权参数或结果事件摘要，现有原 Human `source_seq`、成员身份校验与单一路径接续保持不变。凭据和临时授权链接继续只出现在受保护控件中，不能放进引导。
+
+操作文件直接持久化这段文字，创建时不额外写入 `RoomMessage`，也不增加 Seq、模型输入、已读或提醒事件。页面使用原 Markdown 渲染器，按原创建时间在聊天流中展示；对账保留原卡片 DOM、输入与焦点，完成后卡片按原规则收起，文字保留。刷新／重启从同一操作恢复，无需再匹配文字消息。纯文本消息历史／导出本轮不扩展。
+
+旧操作缺少 `message` 时读作空文字，并保持原来的独立卡片；沿用现有 schema，不需要历史数据迁移，也不猜测或合并旧的 Agent 说明。以下 K1–K3 历史记录中的“磁盘字段不变”和“文字独立发送”只描述当时范围。
+
+```sh
+teamx platforms selection start --provider scion --kind account \
+  --operation-id PICK_ID --source-seq HUMAN_SEQ \
+  --message "请先登录 Scion，完成后我会继续帮你选择仓库。" --notify inbox
+```
+
+本轮验证：前端全量 980 项、嵌入资源／模块图及平台 Skill 检查通过；平台连接／选择／操作、GitLab、Scion、飞书补权及接续的定向 integration race 通过（84.2 秒）。新覆盖包括三平台 CLI 携带文字、同 ID 重试／文字冲突、非创建请求拒绝改写、HTTP 页面视图、取消终态与服务重启恢复、旧记录缺字段，以及创建不增加聊天消息。共享 Agent 指引与平台 workflow 的有效内容检查包含新规则。
+
+Chromium＋真实 TeamX HTTP／CLI，使用隔离模拟平台，验证飞书授权、GitLab OAuth、Scion 登录／重新登录和账号→仓库两步；引导 Markdown 与表单共用消息框，1440／390／320 宽度、重载恢复、原控件／焦点和 PAT 清空检查通过，页面错误为 0。截图在 `.local/interaction-guidance/`；未部署，未使用真实平台授权或真实模型验证。复现入口：
+
+```sh
+node --test internal/web/tests/web*_test.mjs
+NODE_PATH="$PWD/packaging/verifier/node_modules" \
+TEAMX_CONNECT_BROWSER=1 TEAMX_SELECTION_BROWSER=1 \
+go test -tags=e2e ./internal/room \
+  -run '^(TestPlatformConnectConversationBrowser|TestGitLabConnectConversationBrowser|TestScionAccountSelectionLoginBrowser|TestScionRepositorySelectionBrowser)$' \
+  -count=1 -v -timeout=6m
+```
 
 ## 前端职责与新增卡片
 

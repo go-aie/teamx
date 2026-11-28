@@ -33,6 +33,7 @@ func runPlatformSelectionCLI(ctx context.Context, args []string, stdout, stderr 
 	f.StringVar(&req.OperationID, "operation-id", "", "stable selection ID")
 	switch action {
 	case "start":
+		f.StringVar(&req.Message, "message", "", "Agent guidance displayed above the card (Markdown; no credentials)")
 		f.Uint64Var(&req.SourceSeq, "source-seq", 0, "real human request seq")
 		f.StringVar(&in.Provider, "provider", "", "lark (default), gitlab or scion")
 		f.StringVar(&in.Origin, "origin", "", "canonical GitLab instance (required) or Scion instance (optional) for account choice")

@@ -20,6 +20,26 @@ function fixture(){
  return api;
 }
 const card=ui=>ui.el('messages').children.find(el=>el.id?.startsWith('platform-interaction-'))?.querySelector('.message-interactions').children[0];
+
+for(const provider of ['lark','gitlab'])test(`${provider} connection guidance shares the card reply through completion and reload`,async()=>{
+ const api=fixture();
+ api.op.message='请在下方卡片完成 **账号授权**，我会在完成后继续配置。';
+ if(provider==='gitlab'){api.op.provider=provider;api.op.origin='https://gitlab.example';api.op.interaction={id:api.op.operation_id,kind:'gitlab_authorization'};}
+ const ui=await launch(api);await settle();
+ const row=ui.document.getElementById(`platform-interaction-${api.op.operation_id}`),first=card(ui);
+ assert.equal(row.querySelector('.message-text').textContent,api.op.message);
+ assert.equal(row.querySelector('.message-interactions').children[0]===first,true);
+ assert.equal(row.querySelector('.message-text').markdownOptions.memberNames.includes('a'),true);
+ assert.equal(ui.el('messages').children.filter(el=>el.id?.startsWith('message-')).length,1);
+ api.op.status='completed';api.op.connection.status='connected';api.op.authorization.status='applied';api.op.result_version=1;api.op.version++;
+ await ui.refresh();await settle();
+ assert.equal(card(ui),first);assert.equal(row.querySelector('.message-text').textContent,api.op.message);
+ assert.equal(first.children.at(-1).hidden,false);
+ const restored=await launch(api,ui.saved);await settle();
+ assert.equal(restored.document.getElementById(row.id).querySelector('.message-text').textContent,api.op.message);
+ assert.equal(card(restored).children.at(-1).hidden,false);
+ assert.equal(api.calls.some(c=>c.path==='/v1/send'),false);
+});
 const link=card=>card.children[5].children[0];
 const cancel=card=>card.children[5].children[1];
 const writes=api=>api.calls.filter(c=>c.path==='/v1/platforms/interactions/cancel');

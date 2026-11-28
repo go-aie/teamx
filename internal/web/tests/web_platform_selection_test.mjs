@@ -74,6 +74,44 @@ test('Scion account and repository cards keep separate chronological rows across
  assert.equal(card(reloaded).children[1].textContent,'选择已保存');
 });
 
+test('Scion login and repository guidance belong to their cards without extra Agent messages',async()=>{
+ const api=scionLoginFixture(),account=api.op;
+ account.message='请先登录 **Scion**，完成后我会继续帮你选择仓库。';
+ const original=api.request.bind(api);let repository;
+ api.request=async(path,body,...rest)=>{
+  if(path==='/v1/platforms/interactions/list')return {interactions:[],selections:[...(repository ? [structuredClone(repository)] : []),structuredClone(account)]};
+  if(repository && path.endsWith('/selection-interactions/candidates') && body.operation_id===repository.operation_id)return {repositories:[{name:'Owner/repo',created_at_ms:100,description:''}],truncated:false};
+  return original(path,body,...rest);
+ };
+ const ui=await launch(api);await settle();
+ const row=id=>ui.document.getElementById(`platform-interaction-${id}`);
+ const accountRow=row(account.operation_id),accountCard=card(ui),input=password(ui);
+ assert.equal(accountRow.querySelector('.message-text').textContent,account.message);
+ assert.equal(accountRow.querySelector('.message-interactions').children[0]===accountCard,true);
+ assert.equal(ui.document.getElementById('message-1').querySelector('.message-text').textContent,api.messages[0].text);
+ input.value='unfinished-pat';input.focus();
+ await ui.refresh();await settle();
+ assert.equal(password(ui),input);assert.equal(input.value,'unfinished-pat');assert.equal(ui.document.activeElement,input);
+ await loginFromCard(ui);
+ repository={...structuredClone(account),operation_id:'c'.repeat(32),created_at:'2026-11-11T01:00:03Z',message:'账号已登录，请选择要关注的仓库。',input:{provider:'scion',kind:'repositories',platform_id:account.draft.platform_id,platform_version:account.draft.platform_version},draft:{},status:'waiting',version:1,result_version:0};
+ await ui.refresh();await settle();
+ const repositoryRow=row(repository.operation_id),repositoryCard=repositoryRow.querySelector('.message-interactions').children[0];
+ assert.equal(repositoryRow.querySelector('.message-text').textContent,repository.message);
+ assert.equal(accountRow.querySelector('.message-text').textContent,account.message);
+ assert.equal(repositoryRow.querySelector('.author').textContent,accountRow.querySelector('.author').textContent);
+ assert.equal(repositoryRow.classList.contains('own'),false);
+ assert.deepEqual(ui.el('messages').children.map(el=>el.id).filter(Boolean),['message-1',accountRow.id,repositoryRow.id]);
+ assert.equal(api.messages.length,1);
+ assert.equal(repositoryCard.children[0].textContent,'选择 Scion 仓库');
+ assert.equal(accountCard.children.find(el=>el.className==='platform-interaction-result').hidden,false);
+ // A new page restores saved guidance; no password is reconstructed from it.
+ const restored=await launch(api,ui.saved);await settle();
+ assert.equal(restored.document.getElementById(accountRow.id).querySelector('.message-text').textContent,account.message);
+ assert.equal(restored.document.getElementById(repositoryRow.id).querySelector('.message-text').textContent,repository.message);
+ assert.equal(card(restored).children[1].textContent,'选择已保存');
+ assert.equal(JSON.stringify(api.messages).includes('unfinished-pat'),false);
+});
+
 test('Scion account choices carry exact connection versions and lead missing accounts to settings',async()=>{
  const api=fixture('account');api.op.input={provider:'scion',kind:'account'};api.op.draft={};
  api.hook=path=>path.endsWith('/candidates') ? [{id:'account1',name:'工作',version:7,account:{id:{value:'alice'},instance:'https://one.example'}},{id:'account2',name:'工作',version:9,account:{id:{value:'alice'},instance:'https://two.example'}}] : undefined;

@@ -22,7 +22,7 @@ current Space's connection IDs and credentials isolated.
 When the account is missing or ambiguous, use its account card:
 
 ```sh
-teamx platforms selection start --provider scion --kind account --operation-id PICK_ID --source-seq SEQ --notify inbox
+teamx platforms selection start --provider scion --kind account --operation-id PICK_ID --source-seq SEQ --message "请先在下方卡片登录或选择 Scion 账号，完成后我会继续配置。" --notify inbox
 ```
 
 Add `--origin URL` only when known. Empty/invalid account candidates expose the
@@ -65,7 +65,7 @@ formal input reading is separate from configuration.
 Reuse a verified connection with its ID/version/name, or start one:
 
 ```sh
-teamx platforms connect start --provider lark --name NAME --operation-id ID --source-seq SEQ --notify inbox
+teamx platforms connect start --provider lark --name NAME --operation-id ID --source-seq SEQ --message "请在下方卡片完成账号连接，完成后我会继续配置通知和工具。" --notify inbox
 ```
 
 For reuse, add `--platform-id ID --platform-version V`. Follow the original
@@ -78,7 +78,7 @@ Reuse may briefly remain running during its bounded capability check.
 For an explicitly requested repair of an existing account:
 
 ```sh
-teamx platforms connect authorize --platform-id ID --platform-version V --operation-id AUTH_ID --source-seq SEQ --notify inbox
+teamx platforms connect authorize --platform-id ID --platform-version V --operation-id AUTH_ID --source-seq SEQ --message "请通过下方卡片补全飞书授权，完成后我会核对原有配置。" --notify inbox
 ```
 
 This preserves the account/application, name, tool entry, notification scope and
@@ -202,9 +202,9 @@ field. Application IDs, connection IDs and native account identities are distinc
 
 ```sh
 # Reuse the exact verified account.
-teamx platforms connect start --provider gitlab --origin URL --name NAME --platform-id PLATFORM_ID --platform-version V --account-username USER --operation-id OP_ID --source-seq SEQ --notify inbox
+teamx platforms connect start --provider gitlab --origin URL --name NAME --platform-id PLATFORM_ID --platform-version V --account-username USER --operation-id OP_ID --source-seq SEQ --message "请在下方卡片完成账号连接，完成后我会继续配置通知和工具。" --notify inbox
 # New account with an explicitly chosen compatible application.
-teamx platforms connect start --provider gitlab --origin URL --name NAME --application-id APP_ID --account-username USER --operation-id OP_ID --source-seq SEQ --notify inbox
+teamx platforms connect start --provider gitlab --origin URL --name NAME --application-id APP_ID --account-username USER --operation-id OP_ID --source-seq SEQ --message "请在下方卡片完成账号连接，完成后我会继续配置通知和工具。" --notify inbox
 ```
 
 A unique compatible application needs no redundant approval. For personal setup

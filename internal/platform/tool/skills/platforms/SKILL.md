@@ -51,9 +51,12 @@ original connection ID, or `connect status --source-seq SEQ`, before starting a
 replacement. Failed/partial reads do not establish absence. Newer human intent
 must be checked before continuing any asynchronous result.
 
-Start human interactions with `--notify inbox`. Confirm the creation receipt and
-result subscription, briefly point to the independent card from the original Agent
-and end the turn. Completed cards collapse to a saved result with read-only details;
+Start human interactions with `--message "GUIDANCE" --notify inbox`. Use concise
+Markdown explaining this step and its next action; it is saved with the operation
+and displayed above its card as one Agent reply. Keep the text unchanged on retries;
+never include credentials or live authorization URLs. Confirm the creation receipt
+and result subscription, then end the turn without a separate `send` announcing
+the card or repeating its guidance. Completed cards collapse to a saved result with read-only details;
 that summary proves only its own connection or selection step. Do not poll for
 clicks or keep a turn alive. `connect wait` is allowed at most once per
 turn for explicit brief waiting or bounded recovery/diagnosis. Closing settings,

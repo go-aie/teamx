@@ -73,6 +73,9 @@ func (m *roomManager) publicPlatformConnectLocked(op platformConnectOperation) (
 }
 func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platformConnectRequest) (platformConnectOperation, error) {
 	var op platformConnectOperation
+	if !validInteractionMessage(req.Message) {
+		return op, ErrRequest
+	}
 	if req.Input == nil || !tool.OpaqueID(req.OperationID) || req.SourceSeq == 0 || (req.Input.Provider != "lark" && req.Input.Provider != "gitlab") || (connectIntent(*req.Input) != "authorize" && !validText(req.Input.Name)) || len(req.Input.Name) > 128 {
 		return op, ErrRequest
 	}
@@ -89,7 +92,7 @@ func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platfo
 			input.Name = prior.Input.Name
 			req.Input = &input
 		}
-		if prior.Source.Seq != req.SourceSeq || prior.Input != *req.Input {
+		if prior.Source.Seq != req.SourceSeq || prior.Message != req.Message || prior.Input != *req.Input {
 			return op, ErrConflict
 		}
 		return m.publicPlatformConnectLocked(prior)
@@ -154,7 +157,7 @@ func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platfo
 	if err != nil {
 		return op, err
 	}
-	op = platformConnectOperation{Schema: 1, ID: req.OperationID, MemberIdentity: MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, Caller: req.Caller, Source: source, Input: *req.Input, Status: "running", Stage: "application", PlatformID: id, Application: onboardingStep{Status: "pending"}, Authorization: onboardingStep{Status: "pending"}, Connection: onboardingStep{Status: "pending"}, Interaction: platformConnectInteraction{ID: req.OperationID}, CreatedAt: time.Now().UTC()}
+	op = platformConnectOperation{Schema: 1, ID: req.OperationID, Message: req.Message, MemberIdentity: MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, Caller: req.Caller, Source: source, Input: *req.Input, Status: "running", Stage: "application", PlatformID: id, Application: onboardingStep{Status: "pending"}, Authorization: onboardingStep{Status: "pending"}, Connection: onboardingStep{Status: "pending"}, Interaction: platformConnectInteraction{ID: req.OperationID}, CreatedAt: time.Now().UTC()}
 	if req.Input.Provider == "gitlab" {
 		return m.startGitLabConnectLocked(op)
 	}
@@ -183,6 +186,10 @@ func (m *roomManager) servePlatformConnect(w http.ResponseWriter, r *http.Reques
 	}
 	if r.URL.Path == "/v1/platforms/list" {
 		action = "list"
+	}
+	if req.Message != "" && action != "start" && action != "authorize" {
+		writeAPIError(w, ErrRequest)
+		return
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -47,6 +47,7 @@ func TestSharedGuidanceInEffectiveSessionInstructions(t *testing.T) {
 				`"$TEAMX_CLI" platforms skill --topic selection`,
 				"platforms/selection/ID",
 				"platforms/connect/ID",
+				"--message \"GUIDANCE\"",
 				"Reuse guidance already available",
 				"Read the chosen workflow completely without head/tail filters",
 				"Connections, notification subscriptions, tool grants and business writes are separate",
@@ -158,9 +159,9 @@ func TestTaskGuidanceKeepsRecoveryAndReuseContracts(t *testing.T) {
 		case "tools":
 			want = append(want, "GitLab, Feishu or Scion", "Do not first read member get/status", "only saved grants", "--binding-revision N", "--action message.send_self", "user_authorization_required", "completed save needs no acknowledge or extra get", "never retry unknown work under a new source or ID", "complete `platforms skill`")
 		case "selection":
-			want = append(want, "--notify inbox", "end the turn without waiting for clicks", "original human request, latest intent", "continuation.handled_version", "--result-version RESULT_VERSION", "Do not read member configuration", "draft.workspace", "complete platforms skill only if missing", "selection update --help", "terminal")
+			want = append(want, "--notify inbox", "--message \"GUIDANCE\"", "Do not send a second message", "end the turn without waiting for clicks", "original human request, latest intent", "continuation.handled_version", "--result-version RESULT_VERSION", "Do not read member configuration", "draft.workspace", "complete platforms skill only if missing", "selection update --help", "terminal")
 		default:
-			want = append(want, "source/tool customization", "observed versions", "60 seconds", "Unchecked is not ready", "connect authorize --platform-id ID", "image.upload", "unsupported host cannot send", "“只接收这个群”", "“群只接收这个群，其他设置保留”", "--private-enabled false")
+			want = append(want, "--message \"GUIDANCE\"", "without a separate `send`", "source/tool customization", "observed versions", "60 seconds", "Unchecked is not ready", "connect authorize --platform-id ID", "image.upload", "unsupported host cannot send", "“只接收这个群”", "“群只接收这个群，其他设置保留”", "--private-enabled false")
 		}
 		for _, contract := range want {
 			if !strings.Contains(text, contract) {

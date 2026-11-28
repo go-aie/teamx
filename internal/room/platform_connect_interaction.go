@@ -15,6 +15,7 @@ import (
 type platformConnectInteractionView struct {
 	CreatedAt    time.Time             `json:"created_at"`
 	SourceAuthor Author                `json:"source_author"`
+	Message      string                `json:"message,omitempty"`
 	Intent       string                `json:"intent,omitempty"`
 	Affected     []larkAuthPlatform    `json:"affected,omitempty"`
 	Permissions  *lark.PermissionCheck `json:"permissions,omitempty"`
@@ -62,7 +63,7 @@ func (m *roomManager) platformConnectInteractionLocked(op platformConnectOperati
 		}
 	}
 	return platformConnectInteractionView{
-		CreatedAt: op.CreatedAt, SourceAuthor: op.Source.Author, Intent: op.Input.Intent, Affected: op.AuthorizationImpact, Permissions: op.Permissions, MemberIdentity: op.MemberIdentity, Setup: op.Setup, OperationID: op.ID, SourceSeq: op.Source.Seq,
+		CreatedAt: op.CreatedAt, SourceAuthor: op.Source.Author, Message: op.Message, Intent: op.Input.Intent, Affected: op.AuthorizationImpact, Permissions: op.Permissions, MemberIdentity: op.MemberIdentity, Setup: op.Setup, OperationID: op.ID, SourceSeq: op.Source.Seq,
 		Provider: op.Input.Provider, Origin: connectOrigin(op.Input), AccountUsername: op.Input.AccountUsername, Name: op.Input.Name, Version: op.Version, ResultVersion: op.ResultVersion,
 		Status: op.Status, Stage: op.Stage, ErrorCode: op.ErrorCode, TargetAvailable: available,
 		AccountID: op.Account.ID.Value, Application: op.Application, Authorization: op.Authorization,

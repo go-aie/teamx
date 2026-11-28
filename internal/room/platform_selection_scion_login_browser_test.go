@@ -100,7 +100,7 @@ func TestScionAccountSelectionLoginBrowser(t *testing.T) {
 			}
 			id, _ := newOpaqueID()
 			mode := "inbox"
-			selectionCall(t, m, "start", platformSelectionRequest{ServiceInfo: h.svc.info, Caller: member.Caller, OperationID: id, SourceSeq: source.Seq, Input: &platformSelectionInput{Provider: "scion", Kind: "account", Origin: "https://scion.invalid"}, Notify: &mode}, false)
+			selectionCall(t, m, "start", platformSelectionRequest{ServiceInfo: h.svc.info, Caller: member.Caller, OperationID: id, SourceSeq: source.Seq, Message: "请先登录 **Scion**，完成后我会继续帮你选择仓库。", Input: &platformSelectionInput{Provider: "scion", Kind: "account", Origin: "https://scion.invalid"}, Notify: &mode}, false)
 			server := browserTestServer(t, m)
 			defer server.Close()
 			out := os.Getenv("TEAMX_SCION_LOGIN_OUTPUT")
@@ -110,7 +110,7 @@ func TestScionAccountSelectionLoginBrowser(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			input, _ := json.Marshal(map[string]any{"room_id": h.room.RoomID, "room_instance": h.room.RoomInstance, "operation_id": id, "relogin": relogin})
+			input, _ := json.Marshal(map[string]any{"room_id": h.room.RoomID, "room_instance": h.room.RoomInstance, "operation_id": id, "guidance": true, "relogin": relogin})
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "node", "testdata/scion_account_login_browser.cjs", server.URL, string(input), out)

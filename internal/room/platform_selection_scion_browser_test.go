@@ -16,24 +16,22 @@ func TestScionRepositorySelectionBrowser(t *testing.T) {
 		t.Skip("optional local Chromium acceptance")
 	}
 	t.Setenv("USER", humanCaller.ID)
-	m, svc, selection, req, _ := scionRepositorySelectionFixture(t)
+	m, _, selection, req, _ := scionRepositorySelectionFixture(t)
 	accountID, _ := newOpaqueID()
 	account := selection
 	account.OperationID = accountID
 	account.Input = &platformSelectionInput{Provider: "scion", Kind: "account"}
 	account.Draft = &platformSelectionDraft{PlatformID: selection.Input.PlatformID, PlatformVersion: selection.Input.PlatformVersion}
+	account.Message = "请先确认 **Scion 账号**，随后选择仓库。"
 	started := selectionCall(t, m, "start", account, false)
 	submit := selectionQuery(account, true)
 	submit.Version = started.Version
 	selectionCall(t, m, "submit", submit, true)
-	feedback, err := svc.room.Call[PostReceipt](t.Context(), PostMessage{RoomIdentity: req.RoomIdentity, Caller: selection.Caller, ClientMessageID: "scion-account-ready", Text: "Scion 账号已确认，接下来选择仓库。"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	selection.Message = "账号已确认，请选择要关注的 **Scion 仓库**。"
 	selectionCall(t, m, "start", selection, false)
 	server := browserTestServer(t, m)
 	defer server.Close()
-	input, _ := json.Marshal(map[string]any{"room_id": req.RoomID, "room_instance": req.RoomInstance, "operation_id": selection.OperationID, "platform_id": req.PlatformID, "account_operation_id": accountID, "source_seq": selection.SourceSeq, "feedback_seq": feedback.Seq})
+	input, _ := json.Marshal(map[string]any{"room_id": req.RoomID, "room_instance": req.RoomInstance, "operation_id": selection.OperationID, "platform_id": req.PlatformID, "account_operation_id": accountID, "source_seq": selection.SourceSeq})
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/scion_repository_picker_browser.cjs", server.URL, string(input), os.Getenv("TEAMX_SCION_PICKER_OUTPUT"))
@@ -45,7 +43,7 @@ func TestScionRepositorySelectionBrowser(t *testing.T) {
 	m.mu.Lock()
 	done, err := m.readPlatformSelectionLocked(selection.OperationID)
 	m.mu.Unlock()
-	if err != nil || done.Status != "completed" || done.Draft.Repository == nil || done.Draft.Repository.Name != "Owner/repo" || done.Draft.Workspace == nil || !done.Draft.Workspace.Enabled {
+	if err != nil || done.Status != "completed" || done.Message != selection.Message || done.Draft.Repository == nil || done.Draft.Repository.Name != "Owner/repo" || done.Draft.Workspace == nil || !done.Draft.Workspace.Enabled {
 		t.Fatal(done, err)
 	}
 }

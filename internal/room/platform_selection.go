@@ -48,6 +48,7 @@ type platformSelection struct {
 	Schema      int    `json:"schema"`
 	MemberIdentity
 	ID               string                   `json:"operation_id"`
+	Message          string                   `json:"message,omitempty"`
 	Source           RoomMessage              `json:"source"`
 	Input            platformSelectionInput   `json:"input"`
 	InitialDraft     platformSelectionDraft   `json:"initial_draft"`
@@ -67,6 +68,7 @@ type platformSelectionRequest struct {
 	ServiceInfo
 	Caller        Caller                  `json:"caller"`
 	OperationID   string                  `json:"operation_id,omitempty"`
+	Message       string                  `json:"message,omitempty"`
 	SourceSeq     uint64                  `json:"source_seq,omitempty"`
 	Version       uint64                  `json:"version,omitempty"`
 	ResultVersion uint64                  `json:"result_version,omitempty"`
@@ -112,7 +114,7 @@ func (m *roomManager) readPlatformSelectionLocked(id string) (platformSelection,
 	if err = readSnapshot(m.selectionPath(id), &s, 128<<10); err != nil {
 		return s, err
 	}
-	if s.Schema != 1 || s.ID != id || !tool.OpaqueID(s.RoomInstance) || !safeMembershipID(s.MembershipID) || !validText(s.RoomID) || !validText(s.AgentID) || !validHumanEvidence(s.Source) || s.Version == 0 || s.CreatedAt.IsZero() || !s.ExpiresAt.After(s.CreatedAt) || !validSelectionInput(s.Input) || !validSelectionDraft(s.Input, s.Draft) || !validSelectionDraft(s.Input, s.InitialDraft) {
+	if s.Schema != 1 || s.ID != id || !validInteractionMessage(s.Message) || !tool.OpaqueID(s.RoomInstance) || !safeMembershipID(s.MembershipID) || !validText(s.RoomID) || !validText(s.AgentID) || !validHumanEvidence(s.Source) || s.Version == 0 || s.CreatedAt.IsZero() || !s.ExpiresAt.After(s.CreatedAt) || !validSelectionInput(s.Input) || !validSelectionDraft(s.Input, s.Draft) || !validSelectionDraft(s.Input, s.InitialDraft) {
 		return s, ErrInvalid
 	}
 	if s.ResultActor != (Author{}) && (s.ResultActor.Kind != "human" || !validText(s.ResultActor.ID)) {
@@ -236,7 +238,7 @@ func (m *roomManager) checkSelectionCallerLocked(ctx context.Context, req platfo
 }
 func (m *roomManager) startPlatformSelectionLocked(ctx context.Context, req platformSelectionRequest) (platformSelection, error) {
 	var s platformSelection
-	if req.Input == nil || !validSelectionInput(*req.Input) || !tool.OpaqueID(req.OperationID) || req.SourceSeq == 0 {
+	if req.Input == nil || !validSelectionInput(*req.Input) || !tool.OpaqueID(req.OperationID) || req.SourceSeq == 0 || !validInteractionMessage(req.Message) {
 		return s, ErrRequest
 	}
 	d := platformSelectionDraft{}
@@ -251,7 +253,7 @@ func (m *roomManager) startPlatformSelectionLocked(ctx context.Context, req plat
 		if prior.MemberIdentity != (MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}) {
 			return s, ErrIdentity
 		}
-		if prior.Source.Seq != req.SourceSeq || prior.Input != *req.Input || !reflect.DeepEqual(prior.InitialDraft, d) {
+		if prior.Source.Seq != req.SourceSeq || prior.Message != req.Message || prior.Input != *req.Input || !reflect.DeepEqual(prior.InitialDraft, d) {
 			return s, ErrConflict
 		}
 		return prior, nil
@@ -287,7 +289,7 @@ func (m *roomManager) startPlatformSelectionLocked(ctx context.Context, req plat
 		return s, ErrIdentity
 	}
 	now := time.Now().UTC()
-	s = platformSelection{Schema: 1, MemberIdentity: MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, ID: req.OperationID, Source: source, Input: *req.Input, InitialDraft: d, Draft: d, Version: 1, Status: "waiting", CreatedAt: now, ExpiresAt: now.Add(24 * time.Hour)}
+	s = platformSelection{Schema: 1, MemberIdentity: MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, ID: req.OperationID, Message: req.Message, Source: source, Input: *req.Input, InitialDraft: d, Draft: d, Version: 1, Status: "waiting", CreatedAt: now, ExpiresAt: now.Add(24 * time.Hour)}
 	h, _ := selectionHandler(s.Input)
 	if err := h.prepareLocked(m, ctx, &s, s.memberRequest(req.ServiceInfo)); err != nil {
 		return s, err
@@ -396,6 +398,10 @@ func (m *roomManager) servePlatformSelection(w http.ResponseWriter, r *http.Requ
 		prefix = "/v1/platforms/selection-interactions/"
 	}
 	action := strings.TrimPrefix(r.URL.Path, prefix)
+	if req.Message != "" && action != "start" {
+		writeAPIError(w, ErrRequest)
+		return
+	}
 	// Reject irrelevant fields instead of silently interpreting malformed requests.
 	if req.Input != nil && action != "start" || req.Draft != nil && action != "start" && action != "update" || req.Notify != nil && action != "start" && action != "notify" || req.ResultVersion != 0 && action != "acknowledge" || (req.Query != "" || req.PageToken != "") && action != "candidates" || req.Version != 0 && action != "update" && action != "submit" && action != "cancel" || req.SourceSeq != 0 && action != "start" && action != "status" || human && (action == "start" || action == "notify" || action == "acknowledge" || action == "status") || !human && (action == "submit" || action == "list" || action == "candidates") {
 		writeAPIError(w, ErrRequest)

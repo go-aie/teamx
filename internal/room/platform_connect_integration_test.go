@@ -19,6 +19,7 @@ func connectWait(t *testing.T, m *roomManager, req platformConnectRequest, predi
 	t.Helper()
 	req.Input = nil
 	req.SourceSeq = 0
+	req.Message = ""
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		op := connectHTTP(t, m, "status", req)
@@ -32,13 +33,14 @@ func connectWait(t *testing.T, m *roomManager, req platformConnectRequest, predi
 }
 func TestPlatformConnectNativeSetupAndCLIProcessLifetime(t *testing.T) {
 	m, svc, member, req := connectFixture(t)
+	req.Message = "请在下方卡片完成飞书连接，我会在授权后继续。"
 	bin, dir := roomSetupFixture(t, "block")
 	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	server := httptest.NewServer(m)
 	defer server.Close()
 	binary := productionFixtureCLI(t)
 	env := cliToolEnv(server.URL, svc, member)
-	command := exec.Command(binary, "platforms", "connect", "start", "--provider", "lark", "--name", req.Input.Name, "--operation-id", req.OperationID, "--source-seq", "1", "--notify", "inbox")
+	command := exec.Command(binary, "platforms", "connect", "start", "--provider", "lark", "--name", req.Input.Name, "--operation-id", req.OperationID, "--source-seq", "1", "--message", req.Message, "--notify", "inbox")
 	command.Env = os.Environ()
 	for _, key := range []string{"TEAMX_ENDPOINT", "TEAMX_ROOM_ID", "TEAMX_ROOM_INSTANCE", "TEAMX_SERVICE_EPOCH", "TEAMX_AGENT_ID", "TEAMX_MEMBERSHIP_ID"} {
 		command.Env = append(command.Env, key+"="+env(key))
@@ -48,7 +50,7 @@ func TestPlatformConnectNativeSetupAndCLIProcessLifetime(t *testing.T) {
 		t.Fatal(err, string(output))
 	}
 	var started platformConnectOperation
-	if json.Unmarshal(output, &started) != nil || started.ID != req.OperationID {
+	if json.Unmarshal(output, &started) != nil || started.ID != req.OperationID || started.Message != req.Message {
 		t.Fatal(string(output))
 	}
 	// start's real CLI process has exited, while service-owned authorization waits.
@@ -99,7 +101,7 @@ func TestPlatformConnectNativeSetupAndCLIProcessLifetime(t *testing.T) {
 	reopened.mu.Lock()
 	restored, err := reopened.readPlatformConnectLocked(req.OperationID)
 	reopened.mu.Unlock()
-	if err != nil || restored.Status != "completed" || restored.PlatformID != done.PlatformID {
+	if err != nil || restored.Status != "completed" || restored.PlatformID != done.PlatformID || restored.Message != req.Message {
 		t.Fatal("durable result lost", err)
 	}
 }

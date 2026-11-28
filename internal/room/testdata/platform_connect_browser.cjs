@@ -18,6 +18,10 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),{wri
   // Room order is activity based. Select by stable room entry metadata if needed.
   if(!(await card.count())){const buttons=page.locator('#room-list .room-choice');if(await buttons.count())await buttons.filter({hasText:current.name}).first().click();}
   await card.waitFor();await link.waitFor({state:'visible'});await qr.waitFor({state:'visible'});
+  const guidance=page.locator(`#platform-interaction-${id} .message-text`);
+  assert.equal(await guidance.locator('strong').textContent(),'飞书');
+  assert.equal(await page.locator(`#platform-interaction-${id} .message-content [data-interaction-id="${id}"]`).count(),1);
+
   await page.waitForFunction(id=>{const img=document.querySelector(`[data-interaction-id="${id}"] img`);return img?.complete && img.naturalWidth>0;},id);
   assert.match(await link.getAttribute('href'),/^https:\/\/open\.feishu\.cn\/page\/cli\?/);
   await capture(page,'application-authorization');
@@ -49,7 +53,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),{wri
    trace('release authorization');await writeFile(join(fixture,'auth-release'),'yes');
   }
   trace('observe saved account');await card.locator('.platform-interaction-result summary').waitFor();assert.equal(await link.isVisible(),false);assert.equal(await qr.isVisible(),false);
-  await page.reload();await card.locator('.platform-interaction-result summary').waitFor();
+  await page.reload();await card.locator('.platform-interaction-result summary').waitFor();assert.equal(await guidance.locator('strong').textContent(),'飞书');
   try {const title=card.locator('.platform-interaction-result summary > span').first();await title.waitFor();assert.match(await title.textContent(),/飞书账号已连接/);}catch(error){console.error(JSON.stringify({html:await card.innerHTML()}));throw error;}
   if(page.viewportSize().width<=640 && await page.locator('#workspace').evaluate(el=>!el.classList.contains('rooms-collapsed')))await page.locator('#room-list .room-choice').filter({hasText:current.name}).click();
   const receipt=card.locator('.platform-interaction-result');assert.equal(await receipt.evaluate(el=>el.open),false);

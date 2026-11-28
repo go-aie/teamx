@@ -11,6 +11,9 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),path
   await page.goto(endpoint+(input.space_id ? `/s/${input.space_id}/` : ''));
   const card=page.locator(`#messages [data-interaction-id="${input.operation_id}"]`),login=card.getByRole('button',{name:'登录并继续',exact:true}),pat=card.locator('.scion-card-login input[type="password"]');
   await pat.waitFor();await login.waitFor();
+  const guidance=page.locator(`#platform-interaction-${input.operation_id} .message-text`);
+  if(input.guidance){assert.equal(await guidance.locator('strong').textContent(),'Scion');assert.equal(await page.locator(`#platform-interaction-${input.operation_id} .message-content .scion-card-login`).count(),1);}
+
   assert.equal(await card.locator('.platform-selection-candidates input').count(),0);
   assert.deepEqual(await card.getByRole('button').allTextContents(),['登录并继续','完整设置']);
   assert.equal(await card.getByRole('link',{name:'查看／创建 PAT ↗'}).getAttribute('href'),'https://scion.invalid/profile?tab=tokens');
@@ -23,6 +26,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),path
   await pat.click();await pat.fill('unsubmitted-pat');assert.equal(await pat.inputValue(),'unsubmitted-pat');await page.reload();await pat.waitFor();
   await page.waitForFunction(()=>document.getElementById('connection')?.textContent==='服务已连接');
   assert.equal(await pat.inputValue(),'');
+  if(input.guidance)assert.equal(await guidance.locator('strong').textContent(),'Scion');
   assert.equal(writes.length,0);
   await page.setViewportSize({width:1440,height:1050});
   await page.waitForFunction(()=>!document.getElementById('workspace').inert && !document.getElementById('conversation').inert);
@@ -45,7 +49,8 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),path
   try{await card.locator('.platform-interaction-result summary').waitFor();}catch(error){
    console.error(JSON.stringify({card:await card.textContent(),same_control:await pat.evaluate(el=>el===window.originalPATControl),responses,writes,errors}));throw error;
   }
-  assert.equal(await pat.inputValue(),'');assert.equal(await page.locator('#settings-dialog').evaluate(el=>el.open),false);
+  assert.equal(await pat.inputValue(),'');
+  if(input.guidance)assert.equal(await guidance.locator('strong').textContent(),'Scion');assert.equal(await page.locator('#settings-dialog').evaluate(el=>el.open),false);
   assert.equal(await pat.evaluate(el=>el===window.originalPATControl),true);
   assert.equal(writes.length,2);assert.equal(writes.every(w=>w.operation_id===input.operation_id),true);
   assert.equal(JSON.stringify(writes).includes('alice-pat'),false);

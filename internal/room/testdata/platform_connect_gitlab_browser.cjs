@@ -15,6 +15,9 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),{mkd
   await page.goto(endpoint);
   const card=page.locator(`#messages [data-interaction-id="${id}"]`),link=card.locator('a').first();
   try {await card.waitFor();} catch(error) {console.error(JSON.stringify({body:await page.locator('body').innerText(),errors}));throw error;}await link.waitFor({state:'visible'});assert.match(await card.textContent(),/GitLab/);assert.equal(await card.locator('img').isVisible(),false);
+  const guidance=page.locator(`#platform-interaction-${id} .message-text`);
+  assert.equal(await guidance.locator('strong').textContent(),'GitLab');
+  assert.equal(await page.locator(`#platform-interaction-${id} .message-content [data-interaction-id="${id}"]`).count(),1);
   await card.evaluate(el=>{window.originalGitlabCard=el;});
   await page.locator('#user-menu-toggle').click();await page.locator('#open-settings').click();await page.locator('#settings-tab-platforms').click();await page.locator("#platforms-list-view").waitFor({state:"visible"});assert.equal(await page.locator("#settings-dialog [data-interaction-id]").count(),0);await page.locator('#close-settings').click();
   assert.equal(await card.evaluate(el=>el===window.originalGitlabCard),true);
@@ -47,7 +50,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),{mkd
   await popup.getByText('Authorize fixture',{exact:true}).click();await popup.waitForURL(/\/gitlab\/complete(?:\?.*)?$/);await popup.close();
   }
   await card.locator('.platform-interaction-result summary').waitFor();assert.equal(await link.isVisible(),false);
-  await page.reload();await card.locator('.platform-interaction-result summary').waitFor();
+  await page.reload();await card.locator('.platform-interaction-result summary').waitFor();assert.equal(await guidance.locator('strong').textContent(),'GitLab');
   if(artifacts)await page.screenshot({path:join(artifacts,firstApplication==='true' ? 'first-application-connected.png' : 'gitlab-connected.png'),fullPage:true});
   await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth);assert.equal(await card.isVisible(),true);
   if(artifacts)await page.screenshot({path:join(artifacts,firstApplication==='true' ? 'first-application-mobile.png' : 'gitlab-mobile.png'),fullPage:true});
