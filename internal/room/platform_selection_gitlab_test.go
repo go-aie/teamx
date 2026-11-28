@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/go-aie/teamx/internal/platform/gitlab"
@@ -322,5 +323,49 @@ func TestGitLabProjectSelectionReceiptSurvivesRestart(t *testing.T) {
 	got := selectionCall(t, reopened, "status", q, false)
 	if !reflect.DeepEqual(got.platformSelection, saved.platformSelection) {
 		t.Fatal("restart changed exact project receipt", got)
+	}
+}
+
+func TestGitLabProjectSelectionConcurrentSubmitAndCancelKeepReceipt(t *testing.T) {
+	for _, action := range []string{"submit", "cancel"} {
+		t.Run(action, func(t *testing.T) {
+			m, _, _, _, selection := gitlabProjectSelectionFixture(t)
+			v := selectionCall(t, m, "start", selection, false)
+			q := selectionQuery(selection, true)
+			q.Version, q.Draft = v.Version, &platformSelectionDraft{ProjectID: 7, ProjectPath: "team/project"}
+			v = selectionCall(t, m, "update", q, true)
+			q.Version, q.Draft = v.Version, nil
+			original := m.platformHTTP
+			var intervened atomic.Bool
+			var winner platformSelectionView
+			m.platformHTTP = workspaceHTTPFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path == "/api/v4/projects/7" && intervened.CompareAndSwap(false, true) {
+					winner = selectionCall(t, m, action, q, true)
+				}
+				return original.RoundTrip(r)
+			})
+			outer := managerHTTP(m, "/v1/platforms/selection-interactions/submit", q)
+			if action == "submit" {
+				var result platformSelectionView
+				if outer.Code != 200 || json.Unmarshal(outer.Body.Bytes(), &result) != nil || !reflect.DeepEqual(result, winner) {
+					t.Fatal("duplicate submission changed receipt", outer.Code, outer.Body.String())
+				}
+			} else if outer.Code != 409 {
+				t.Fatal("cancelled submission revived", outer.Code, outer.Body.String())
+			}
+			disk, err := m.readPlatformSelectionLocked(selection.OperationID)
+			if err != nil || disk.ResultActor != q.Caller.Author || disk.ResultVersion != 1 || disk.SubmittedVersion != q.Version || disk.ResultAt.IsZero() || !reflect.DeepEqual(disk, winner.platformSelection) {
+				t.Fatal("winner changed", disk, err)
+			}
+			before, err := os.ReadFile(m.selectionPath(selection.OperationID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			selectionCall(t, m, action, q, true)
+			after, err := os.ReadFile(m.selectionPath(selection.OperationID))
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatal("retry rewrote terminal result", err)
+			}
+		})
 	}
 }

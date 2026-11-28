@@ -425,6 +425,7 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
   }
 
   function openMemberActivity(member, opener, tab = "profile", { readingView = null, fromConversation = false, automatic = false } = {}) {
+    const conversationFocus=automatic && document.activeElement?.closest?.("#conversation") ? document.activeElement : null;
     layoutUI.showMemberContent?.();
     notice("notification-next-step", "");
     notificationsUI.invalidateNavigation();
@@ -454,10 +455,11 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
     readingView?.();
     const selected = selectAgentTab(tab);
     if(state.managed)void openMemberTools(current, { automatic });
-    if (compactViewport(window)) {
+    if (compactViewport(window) && !conversationFocus) {
       $("activity-dialog").scrollIntoView({ block: "start" });
       $("close-activity").focus({preventScroll:true});
     }
+    if(conversationFocus?.isConnected)conversationFocus.focus({preventScroll:true});
     return selected;
   }
 

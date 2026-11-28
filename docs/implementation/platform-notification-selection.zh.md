@@ -1,5 +1,7 @@
 # 平台通知卡片与真实验收
 
+当前卡片位置与终态呈现见 [统一交互卡片 K1](conversation-interaction-cards.zh.md)：飞书、GitLab、Scion 均为原 Agent 的独立消息行，按操作创建时间排序，完成后收起为结果及只读详情。本页既有真实平台／模型证据保持其原验收范围。
+
 日期：2026-11-19。对应[平台通知默认值与对话选择方案](../PLATFORM-NOTIFICATION-DEFAULTS-AND-SELECTION-PLAN.zh.md)第 3 步。公共指导、帮助与验收入口已实施；本次验证结果与未运行门槛如下。
 
 ## 2026-11-19 重试结果

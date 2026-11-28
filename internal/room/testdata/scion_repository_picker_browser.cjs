@@ -9,7 +9,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
   await page.goto(endpoint);const card=page.locator(`[data-interaction-id="${input.operation_id}"]`);
   const account=page.locator(`[data-interaction-id="${input.account_operation_id}"]`);
   const separateRows=async()=>{
-   await account.getByText('选择已保存',{exact:true}).waitFor();
+   await account.locator('.platform-interaction-result summary').waitFor();
    assert.equal(await page.locator(`#message-${input.source_seq} .platform-selection`).count(),0);
    assert.equal(await account.evaluate((el,feedback)=>{
     const row=el.closest('article.message'),text=document.getElementById(`message-${feedback}`);
@@ -31,9 +31,9 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
   assert.match(await card.textContent(),/已选仓库：Owner\/repo/);
   if(out)await page.screenshot({path:path.join(out,'card-desktop.png')});
   await page.setViewportSize({width:390,height:844});assert.equal(await card.evaluate(e=>e.scrollWidth>e.clientWidth+1),false);
-  await card.getByRole('button',{name:'提交选择',exact:true}).click();await card.getByText('选择已保存',{exact:true}).waitFor();
+  await card.getByRole('button',{name:'提交选择',exact:true}).click();await card.locator('.platform-interaction-result summary').waitFor();
   if(out)await page.screenshot({path:path.join(out,'card-mobile.png')});
-  await page.reload();await card.getByText('选择已保存',{exact:true}).waitFor();await separateRows();assert.match(await card.textContent(),/已选仓库：Owner\/repo/);
+  await page.reload();await card.locator('.platform-interaction-result summary').waitFor();await separateRows();assert.match(await card.textContent(),/已选仓库：Owner\/repo/);
   await card.getByText('工作仓库：等待通知配置完成。',{exact:true}).waitFor();
   await page.setViewportSize({width:1440,height:1050});
   await page.locator('.member-summary').first().click();await page.locator('#agent-tab-platforms').click();await page.locator('#member-notification-add-toggle').click();
@@ -54,6 +54,8 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
   await page.getByRole('button',{name:'编辑 Scion 的通知设置',exact:true}).click();await page.locator('#scion-repository').waitFor();
   assert.equal(await page.locator('#notification-detail').evaluate(e=>e.scrollWidth>e.clientWidth+1),false);
   if(out)await page.screenshot({path:path.join(out,'settings-mobile.png')});
+  await page.setViewportSize({width:320,height:844});await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth);
+  assert.equal(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
   assert.deepEqual(errors,[]);console.log(JSON.stringify({browser:'Chromium',real_teamx:true,native_fixture:true,card:true,settings:true,desktop:true,mobile:true,reload:true,bounded_more:true,filter_selection_preserved:true,page_errors:errors}));
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

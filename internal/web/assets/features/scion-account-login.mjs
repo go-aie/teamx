@@ -1,13 +1,6 @@
+import {startScionLogin,readScionLogin,scionLoginSucceeded,scionPATURL} from "./scion-authorization.mjs";
 import { randomUUID } from "../random-id.mjs";
 import { DEFAULT_SCION_ORIGIN, createScionInstanceOptions } from "./scion-instance.mjs";
-
-export function scionPATURL(value) {
-  try {
-    const url=new URL(value);
-    if(url.protocol==="https:" && !url.username && !url.password && url.pathname==="/" && !url.search && !url.hash && !/[\s\\?#]/.test(value))return `${url.origin}/profile?tab=tokens`;
-  } catch {}
-  return "";
-}
 
 // The password belongs only to the live control and the one login request.
 // Auth/session/profile references never enter the conversation selection draft.
@@ -80,13 +73,10 @@ export function createScionAccountLogin({env,runtime,connectionsUI,current,onSav
         if(!latest || latest.version!==flow.version){pat="";fail(card,"连接已变化，请刷新账号后重试。");return;}
       }
       try {
-        await request("/v1/platforms/scion/login",{...flow.identity,session_id:flow.session_id,url:flow.url,pat,...(flow.connection && !card.scionManaged ? {executable:flow.connection.cli_profile.executable} : {})},undefined,15000);
+        await startScionLogin(request,{...flow.identity,session_id:flow.session_id,url:flow.url,pat,...(flow.connection && !card.scionManaged ? {executable:flow.connection.cli_profile.executable} : {})});
       } catch(error) {
         if(!isCurrent(card,flow))return;
-        if(["request","identity","forbidden","capacity","busy","cli_unavailable","cli_version_mismatch"].includes(error.code)) {
-          fail(card,connectionsUI.connectionValidationErrors[error.code] || "登录未开始，请核对实例和 PAT 后重试。");return;
-        }
-        // Read the owned session after an uncertain start. Never replay the PAT.
+        fail(card,connectionsUI.connectionValidationErrors[error.code] || "登录未开始，请核对实例和 PAT 后重试。");return;
       } finally {pat="";}
       if(isCurrent(card,flow)){flow.stage="login";await runtime.observe("authorization:scion-card");}
     } catch(error) {
@@ -141,10 +131,10 @@ export function createScionAccountLogin({env,runtime,connectionsUI,current,onSav
       flow.reading=true;
       try {
         if(flow.stage.startsWith("login")) {
-          const result=await request("/v1/platforms/scion/status",{...flow.identity,session_id:flow.session_id});
+          const result=await readScionLogin(request,flow.identity,flow.session_id);
           if(!isCurrent(card,flow) || !observationCurrent())return;
           if(result.status==="starting")return;
-          if(result.status!=="succeeded" || !result.cli_profile){fail(card,connectionsUI.connectionValidationErrors[result.error_code] || "PAT 登录失败，请核对令牌后重试。");return;}
+          if(!scionLoginSucceeded(result)){fail(card,connectionsUI.connectionValidationErrors[result.error_code] || "PAT 登录失败，请核对令牌后重试。");return;}
           await save(card,flow,result.cli_profile);
         } else {
           const data=await runtime.platformRead.read();
@@ -163,8 +153,6 @@ export function createScionAccountLogin({env,runtime,connectionsUI,current,onSav
       } finally {flow.reading=false;}
     }));
   }
-  function reset() {for(const card of editors){card.scionLogin.pat.value="";card.scionLogin.flow=null;}editors.clear();}
-  function detach(card) {if(!card.scionLogin)return;card.scionLogin.pat.value="";if(!card.scionLogin.flow)editors.delete(card);}
-  function clearPasswords() {for(const card of editors)card.scionLogin.pat.value="";}
-  return {attach,open,render,start,busy,pending,read,reset,detach,clearPasswords};
+  function detach(card) {if(!card.scionLogin)return;card.scionLogin.pat.value="";card.scionLogin.flow=null;editors.delete(card);}
+  return {attach,open,render,start,busy,pending,read,detach};
 }

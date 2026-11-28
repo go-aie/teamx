@@ -3,6 +3,14 @@
 .platform-connect-interaction { margin: 12px 0; padding: 16px; border: 1px solid var(--line, #ddd); border-radius:var(--radius-dialog); max-width: 520px; background: var(--surface, #fff); }
 .platform-connect-interaction p { margin: 8px 0; font-size:var(--font-body); line-height: 1.6; overflow-wrap: anywhere; }
 .platform-connect-interaction[data-status="completed"] { border-color: #61977c; }
+.platform-connect-interaction { min-width: 0; overflow-wrap: anywhere; }
+.platform-connect-interaction.is-terminal > :not(.platform-interaction-result):not(.interaction-feedback):not(.interaction-workspace-status):not(.interaction-workspace-action) { display: none; }
+.platform-connect-interaction.is-terminal { display: flex; flex-direction: column; }
+.platform-interaction-result { order: -1; min-width: 0; width: 100%; }
+.platform-interaction-result[hidden] { display: none; }
+.platform-interaction-result summary { display: block; cursor: pointer; line-height: 1.6; }
+.interaction-result-continuation { display: block; color: var(--muted); font-size: var(--font-small); font-weight: normal; margin-top: 6px; }
+.interaction-details-toggle { display: inline-block; margin-left: 12px; color: var(--accent); text-decoration: underline; font-size: var(--font-small); }
 .platform-connect-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 12px; }
 .platform-connect-qr { display: block; width: 160px; height: 160px; object-fit: contain; margin: 12px 0; background: white; }
 .platform-connect-qr[hidden], .platform-connect-actions [hidden] { display: none; }

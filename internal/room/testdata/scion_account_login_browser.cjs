@@ -18,6 +18,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),path
   await page.setViewportSize({width:390,height:844});
   if(out)await page.screenshot({path:path.join(out,'empty-mobile.png'),fullPage:true});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+  await page.setViewportSize({width:320,height:844});await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth);assert.equal(await login.isVisible(),true);
   // A draft PAT is a live password control, never part of saved chat history.
   await pat.click();await pat.fill('unsubmitted-pat');assert.equal(await pat.inputValue(),'unsubmitted-pat');await page.reload();await pat.waitFor();
   await page.waitForFunction(()=>document.getElementById('connection')?.textContent==='服务已连接');
@@ -25,16 +26,30 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),path
   assert.equal(writes.length,0);
   await page.setViewportSize({width:1440,height:1050});
   await page.waitForFunction(()=>!document.getElementById('workspace').inert && !document.getElementById('conversation').inert);
+  await pat.click();await pat.fill('draft-before-timezone');
+  const originalClock=await card.locator('xpath=ancestor::article').locator('time').getAttribute('title');
+  await pat.evaluate(el=>{window.livePAT=el;window.detachedPAT=false;window.patRemovals=[];const row=el.closest('article');window.patObserver=new MutationObserver(records=>{for(const r of records)for(const n of r.removedNodes)if(n===row || n.contains?.(el)){window.detachedPAT=true;window.patRemovals.push({tag:n.tagName,id:n.id,cls:n.className});}});window.patObserver.observe(document.getElementById('messages'),{childList:true,subtree:true});el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:'输入中'}));});
+  await page.evaluate(async()=>{
+    const prefix=location.pathname.startsWith('/s/') ? location.pathname.replace(/\/$/,'') : '';
+    const settings=await (await fetch(prefix+'/v1/settings')).json(),rooms=await (await fetch(prefix+'/v1/rooms')).json();
+    const response=await fetch(prefix+'/v1/settings/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({service_epoch:rooms.service_epoch,caller:{kind:'human',id:rooms.operator},expected_version:settings.settings_version,time_zone:settings.time_zone==='Pacific/Honolulu' ? 'Asia/Shanghai' : 'Pacific/Honolulu'})});
+    if(!response.ok)throw Error(await response.text());
+  });
+  await page.waitForFunction(({id,clock})=>document.getElementById('platform-interaction-'+id).querySelector('time').title!==clock,{id:input.operation_id,clock:originalClock});
+  const controlState=await pat.evaluate(el=>({same:el===window.livePAT,focused:document.activeElement===el,detached:window.detachedPAT,active:document.activeElement?.outerHTML.slice(0,120),removals:window.patRemovals}));
+  assert.equal(controlState.same && controlState.focused && !controlState.detached,true,JSON.stringify(controlState));
+  assert.equal(await pat.inputValue(),'draft-before-timezone');
+  await pat.evaluate(el=>{el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'输入中'}));window.patObserver.disconnect();});
   await pat.click();await pat.fill('alice-pat');assert.equal(await pat.inputValue(),'alice-pat');
   await pat.evaluate(el=>{window.originalPATControl=el;});await login.click();
-  try{await card.getByText('选择已保存',{exact:true}).waitFor();}catch(error){
+  try{await card.locator('.platform-interaction-result summary').waitFor();}catch(error){
    console.error(JSON.stringify({card:await card.textContent(),same_control:await pat.evaluate(el=>el===window.originalPATControl),responses,writes,errors}));throw error;
   }
   assert.equal(await pat.inputValue(),'');assert.equal(await page.locator('#settings-dialog').evaluate(el=>el.open),false);
   assert.equal(await pat.evaluate(el=>el===window.originalPATControl),true);
   assert.equal(writes.length,2);assert.equal(writes.every(w=>w.operation_id===input.operation_id),true);
   assert.equal(JSON.stringify(writes).includes('alice-pat'),false);
-  await page.reload();await card.getByText('选择已保存',{exact:true}).waitFor();
+  await page.reload();await card.locator('.platform-interaction-result summary').waitFor();
   if(out)await page.screenshot({path:path.join(out,'completed-desktop.png'),fullPage:true});
   assert.deepEqual(errors,[]);console.log(JSON.stringify({status:'passed',relogin:input.relogin,page_errors:errors,selection_writes:writes.length}));
  }finally{await browser.close();}

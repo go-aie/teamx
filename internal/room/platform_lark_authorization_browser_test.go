@@ -4,6 +4,7 @@ package room
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,7 +48,7 @@ mode=open(base+'/mode').read()`, 1)
 			server := browserTestServer(t, m)
 			defer server.Close()
 			m.config.endpoint = server.URL
-			connectHTTP(t, m, "authorize", req)
+			browserConnectCall(t, m, "authorize", req)
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
 			browser := exec.CommandContext(ctx, "node", "testdata/lark_authorization_browser.cjs", server.URL, dir, req.OperationID, req.RoomInstance, c.ID, viewport, runtime.GOOS)
@@ -56,7 +57,7 @@ mode=open(base+'/mode').read()`, 1)
 				t.Fatalf("browser: %v\n%s", err, out)
 			}
 			t.Log(strings.TrimSpace(string(out)))
-			done := waitConnectionResult(t, m, req)
+			done := browserConnectCall(t, m, "status", connectObservation(req))
 			if done.Status != "completed" || done.Account != c.Validation.Account {
 				t.Fatal("original authorization did not finish", done)
 			}
@@ -66,10 +67,25 @@ mode=open(base+'/mode').read()`, 1)
 			if err != nil || len(after.Bindings) != 1 || after.Revision != before.Revision+1 || after.Bindings[0].ActionAuthorization == nil || len(after.Bindings[0].ActionAuthorization.Grants) != 3 {
 				t.Fatal("repair did not upgrade the exact read-only member", err, after)
 			}
-			replay := connectHTTP(t, m, "authorize", req)
+			replay := browserConnectCall(t, m, "authorize", req)
 			if !reflect.DeepEqual(done, replay) {
 				t.Fatal("browser authorization retry changed its historical receipt")
 			}
 		})
 	}
+}
+
+func browserConnectCall(t *testing.T, m *roomManager, action string, req platformConnectRequest) platformConnectOperation {
+	t.Helper()
+	token, revoke, err := m.config.access.issueExecution(executionBinding{ServiceInfo: req.ServiceInfo, Caller: req.Caller})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer revoke()
+	response := platformOnboardingHTTP(t, m, "/v1/platforms/connect/"+action, req, token)
+	var op platformConnectOperation
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &op) != nil {
+		t.Fatal(response.Code, response.Body.String())
+	}
+	return op
 }

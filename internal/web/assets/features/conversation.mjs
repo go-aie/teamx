@@ -10,7 +10,7 @@ import { createMentionPicker } from "../mention-picker.mjs";
 import { roomEventDisplayText } from "../room-events.mjs";
 
 // Messages, drafts, mentions and the send/restart lifecycle.
-export function createConversation({ env, runtime, roomsUI, membersUI, settingsUI, interactionsUI, workspaceUI, layoutUI, userMenuUI, calendarUI, filesUI }) {
+export function createConversation({ env, runtime, roomsUI, membersUI, settingsUI, onTimelineChanged = () => {}, workspaceUI, layoutUI, userMenuUI, calendarUI, filesUI }) {
   const { document, window, requestAnimationFrame, performance, setTimeout, ResizeObserver, renderMessageBody } = env;
   const { state, $, notice, rpc, currentView, refresh, discussionBusy, reconcileChildren, storage, confirmAction } = runtime;
 
@@ -189,20 +189,28 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
   }
 
   function capturePosition(retained) {
-    if (nearBottom() || !messageOrder.length) return { bottom: true };
-    const root = $("timeline"), top = root.getBoundingClientRect().top;
-    const seq = messageOrder[firstVisible(top)];
-    // A bounded recent window cannot reproduce a position in older history.
-    if (!seq || retained && !retained.has(seq)) return null;
-    return { seq, offset: messageNodes.get(seq).element.getBoundingClientRect().top - top, scrollTop: root.scrollTop };
+    if (nearBottom() && ![...interactionNodes.values()].some(row=>row.element.contains(document.activeElement))) return { bottom: true };
+    const root=$("timeline"), top=root.getBoundingClientRect().top;
+    let element=messageNodes.get(messageOrder[firstVisible(top)])?.element;
+    for(const row of interactionNodes.values()) {
+      const rect=row.element.getBoundingClientRect();
+      if(rect.bottom>top && (!element || rect.top<element.getBoundingClientRect().top))element=row.element;
+    }
+    if(!element)return null;
+    const seq=Number(element.id.replace("message-",""));
+    if(retained && (!seq || !retained.has(seq)))return null;
+    return {rowID:element.id,seq:seq || undefined,offset:element.getBoundingClientRect().top-top,scrollTop:root.scrollTop};
   }
 
   function restorePosition(position) {
-    if (!position || position.bottom || !messageNodes.has(position.seq)) { bottom(); return; }
-    const root = $("timeline");
-    root.scrollTop = position.scrollTop;
-    root.scrollTop += messageNodes.get(position.seq).element.getBoundingClientRect().top - root.getBoundingClientRect().top - position.offset;
-    $("jump-latest").hidden = false;
+    if(!position)return;
+    if(position.bottom){bottom();return;}
+    const element=document.getElementById(position.rowID || `message-${position.seq}`);
+    if(!element)return;
+    const root=$("timeline");
+    root.scrollTop=position.scrollTop;
+    root.scrollTop+=element.getBoundingClientRect().top-root.getBoundingClientRect().top-position.offset;
+    $("jump-latest").hidden=false;
   }
 
   function unreadMentions() {
@@ -440,7 +448,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
         }
         $("messages").append(fragment);
         messageOrder.push(...added.map(message => message.seq));
-        interactionsUI.renderPlatformInteractions();
+        onTimelineChanged();
         if (!state.oldest) state.oldest = added[0]?.seq || 0;
         finishMessages();
         return;
@@ -488,8 +496,9 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
       nodes.push(el);
     }
     for(const seq of messageNodes.keys())if(!state.messages.has(seq))messageNodes.delete(seq);
-    reconcileChildren($("messages"),nodes);
-    interactionsUI.renderPlatformInteractions();
+    // Keep interaction rows attached during complete message reconciliation.
+    reconcileTimeline(interactionNodes.size ? timelineNodes(messages) : nodes);
+    onTimelineChanged();
     state.oldest = messages[0]?.seq || 0;
     messageOrder = messages.map(message => message.seq);
     renderedKey = memberNamesKey;
@@ -602,7 +611,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
       renderDivider();
       if (anchor) timeline.scrollTop += anchor.getBoundingClientRect().top - offset;
       else timeline.scrollTop = scroll + timeline.scrollHeight - height;
-      interactionsUI.renderPlatformInteractions();
+      onTimelineChanged();
       finishMessages();
     } finally {
       requestAnimationFrame(() => { viewingPaused = false; scheduleMessageViewing(); });
@@ -846,65 +855,70 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     interactionNodes.clear();
   }
 
-  // These rows project existing operations; they are not Room messages or new
-  // human authority. Keep their live controls when history/receipts refresh.
-  function renderInteractionMessages(operations) {
-    const hosts = new Map(), visible = new Set(), rows = [];
-    if (!operations.length) {
-      for (const row of interactionNodes.values()) row.element.remove();
-      interactionNodes.clear();
-      return hosts;
-    }
-    // Room timestamps retain nanoseconds; Date.parse alone would reorder steps
-    // created in the same millisecond. Normalize to comparable UTC strings.
-    const instant = value => {
-      const date = new Date(value);
-      if (!Number.isFinite(date.getTime())) return "";
-      const fraction = (value.match(/\.(\d+)/)?.[1] || "").padEnd(9,"0").slice(0,9);
-      return `${date.toISOString().slice(0,19)}.${fraction}Z`;
-    };
-    const messages = [...state.messages.values()].sort((a,b) => a.seq-b.seq);
-    const key = renderingKey();
-    for (const op of operations) {
-      const createdAt = op.created_at || op.source?.created_at || state.messages.get(op.source_seq)?.created_at;
-      const time = instant(createdAt);
-      if (!messages.length || op.source_seq <= state.clearedThrough || !time ||
-        !state.messages.has(op.source_seq) && time < instant(messages[0].created_at)) continue;
-      const message = {author:{kind:"agent",id:op.agent_id},author_membership_id:op.membership_id,text:"",created_at:createdAt};
-      let row = interactionNodes.get(op.operation_id);
-      if (!row) {
-        row = {element:messageElement(message,false,op.operation_id)};
-        interactionNodes.set(op.operation_id,row);
-      }
-      if (row.key !== key) {
-        row.element.querySelector(".author").textContent = authorName(message.author,message);
-        renderAvatar(document,row.element.querySelector(".avatar"),{kind:"agent",id:op.agent_id,name:authorName(message.author,message),roomID:state.info?.room_id,direct:roomsUI.isDirect(),defaultAssistant:roomsUI.isDefaultAssistant()});
-        const clock = row.element.querySelector("time");
-        clock.textContent = settingsUI.formatDate(createdAt,{hour:"2-digit",minute:"2-digit"});
-        clock.title = settingsUI.formatDate(createdAt);
-        row.key = key;
-      }
-      rows.push({op,time,createdAt,element:row.element}); visible.add(op.operation_id);
-      hosts.set(op.operation_id,row.element.querySelector(".message-interactions"));
-    }
-    for (const [id,row] of interactionNodes) if (!visible.has(id)) { row.element.remove(); interactionNodes.delete(id); }
-    rows.sort((a,b) => a.time.localeCompare(b.time) || a.op.operation_id.localeCompare(b.op.operation_id));
-    const parent = $("messages");
-    // Place from the end so unchanged rows never move, preserving password focus.
-    for (let i=rows.length-1;i>=0;i--) {
-      const row = rows[i], next = messages.find(message => message.seq > row.op.source_seq && instant(message.created_at) >= row.time);
-      let before = next ? messageNodes.get(next.seq)?.element : null;
-      if (next && messageDay(next) !== messageDay({created_at:row.createdAt})) before = dayNodes.get(messageDay(next)) || before;
-      const nextRow = rows[i+1];
-      if (nextRow && (!next || nextRow.time <= instant(next.created_at))) before = nextRow.element;
-      const children = [...parent.children], index = children.indexOf(row.element);
-      if (index < 0 || (children[index+1] || null) !== before) parent.insertBefore(row.element,before);
-    }
-    return hosts;
+  // UTC strings retain nanoseconds so steps created in one millisecond sort exactly.
+  function interactionInstant(value) {
+    const date=new Date(value);
+    if(!Number.isFinite(date.getTime()))return "";
+    const fraction=(String(value).match(/\.(\d+)/)?.[1] || "").padEnd(9,"0").slice(0,9);
+    return `${date.toISOString().slice(0,19)}.${fraction}Z`;
   }
 
-  function interactionHost(seq) {
-    return messageNodes.get(seq)?.element.querySelector(".message-interactions");
+  function reconcileTimeline(nodes) {
+    // Remove obsolete dividers first. Otherwise positional reconciliation moves
+    // every following live row ahead of them, detaching focused form controls.
+    const retained=new Set(nodes),parent=$("messages");
+    for(const child of [...parent.children])if(!retained.has(child))child.remove();
+    reconcileChildren(parent,nodes);
+  }
+
+  function timelineNodes(messages) {
+    const rows=[...interactionNodes.values()].filter(row=>interactionVisible(row.entry,messages))
+      .sort((a,b)=>interactionInstant(a.entry.createdAt).localeCompare(interactionInstant(b.entry.createdAt)) || a.entry.id.localeCompare(b.entry.id));
+    const merged=messages.map(message=>({element:messageNodes.get(message.seq)?.element,created_at:message.created_at,seq:message.seq}));
+    for(const row of rows) {
+      const entry=row.entry,time=interactionInstant(entry.createdAt);
+      const index=merged.findIndex(item=>item.seq>entry.sourceSeq && interactionInstant(item.created_at)>=time);
+      const item={element:row.element,created_at:entry.createdAt};
+      if(index<0)merged.push(item);else merged.splice(index,0,item);
+    }
+    const nodes=[];let day="";
+    const dividerTarget=visit?.dividerSeq && messageNodes.get(visit.dividerSeq)?.element;
+    for(const item of merged) {
+      if(messageDay(item)!==day){day=messageDay(item);nodes.push(dayElement(item,day));}
+      if(item.element===dividerTarget)nodes.push(newDivider);
+      if(item.element)nodes.push(item.element);
+    }
+    return nodes;
+  }
+
+  function interactionVisible(entry,messages) {
+    const time=interactionInstant(entry.createdAt);
+    return messages.length && entry.sourceSeq>state.clearedThrough && time &&
+      (state.messages.has(entry.sourceSeq) || time>=interactionInstant(messages[0].created_at));
+  }
+
+  // Only row metadata crosses this boundary. Cards are owned by the coordinator.
+  function renderInteractionMessages(entries) {
+    if(!entries.length && !interactionNodes.size)return new Map();
+    const hosts=new Map(),visible=new Set(),messages=[...state.messages.values()].sort((a,b)=>a.seq-b.seq);
+    const key=renderingKey();
+    for(const entry of entries) {
+      if(!interactionVisible(entry,messages))continue;
+      const message={author:{kind:"agent",id:entry.agentID},author_membership_id:entry.membershipID,text:"",created_at:entry.createdAt};
+      let row=interactionNodes.get(entry.id);
+      if(!row){row={element:messageElement(message,false,entry.id)};interactionNodes.set(entry.id,row);}
+      row.entry=entry;
+      if(row.key!==key) {
+        row.element.querySelector(".author").textContent=authorName(message.author,message);
+        renderAvatar(document,row.element.querySelector(".avatar"),{kind:"agent",id:entry.agentID,name:authorName(message.author,message),roomID:state.info?.room_id,direct:roomsUI.isDirect(),defaultAssistant:roomsUI.isDefaultAssistant()});
+        const clock=row.element.querySelector("time");clock.textContent=settingsUI.formatDate(entry.createdAt,{hour:"2-digit",minute:"2-digit"});clock.title=settingsUI.formatDate(entry.createdAt);row.key=key;
+      }
+      visible.add(entry.id);hosts.set(entry.id,row.element.querySelector(".message-interactions"));
+    }
+    for(const [id,row] of interactionNodes)if(!visible.has(id)){row.element.remove();interactionNodes.delete(id);}
+    reconcileTimeline(timelineNodes(messages));
+    renderDivider();
+    return hosts;
   }
 
   function mount() {
@@ -1058,7 +1072,6 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     mount,
     resetRestartNotice,
     resetMessageNodes,
-    interactionHost,
     renderInteractionMessages,
     locateMessage,
     renderMessages,

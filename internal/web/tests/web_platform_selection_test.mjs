@@ -2,10 +2,10 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {launch,settle} from './web_app_harness.mjs';
 import {fixture as baseFixture} from './web_member_platform_fixture.mjs';
-import {scionPATURL} from '../assets/features/scion-account-login.mjs';
+import {scionPATURL} from '../assets/features/scion-authorization.mjs';
 function fixture(kind='groups') {
  const api=baseFixture(),original=api.request.bind(api);
- api.op={operation_id:'b'.repeat(32),room_id:'R',room_instance:'instance-R',agent_id:'a',membership_id:'member-a',source_seq:1,source:{seq:1},input:kind==='account' ? {kind} : {kind,platform_id:'lark',platform_version:1,query:'产品'},draft:kind==='account' ? {name:'工作飞书'} : {},version:1,result_version:0,status:'waiting',target_available:true,interaction:{id:'b'.repeat(32),kind:'platform_'+kind},continuation:{mode:'inbox',state:'waiting_result'}};
+ api.op={operation_id:'b'.repeat(32),room_id:'R',room_instance:'instance-R',agent_id:'a',membership_id:'member-a',source_seq:1,source_author:{kind:'human',id:'tester'},created_at:'2026-11-11T01:00:00.000000001Z',source:{seq:1},input:kind==='account' ? {kind} : {kind,platform_id:'lark',platform_version:1,query:'产品'},draft:kind==='account' ? {name:'工作飞书'} : {},version:1,result_version:0,status:'waiting',target_available:true,interaction:{id:'b'.repeat(32),kind:'platform_'+kind},continuation:{mode:'inbox',state:'waiting_result'}};
  api.messages=[{seq:1,author:{kind:'human',id:'tester'},text:'连接飞书并关注产品讨论群',created_at:'2026-11-11T01:00:00Z'}];
  api.request=async(path,body,...rest)=>{
   if(path==='/v1/read')return {messages:api.messages.filter(m=>m.seq>(body.after||0)),snapshot_seq:api.messages.length,cleared_through:0,has_more:false};
@@ -22,7 +22,7 @@ function fixture(kind='groups') {
  };
  return api;
 }
-const card=ui=>(ui.el('messages').children.find(el=>el.id?.startsWith('platform-interaction-')) || ui.document.getElementById('message-1')).querySelector('.message-interactions').children[0];
+const card=ui=>ui.el('messages').children.find(el=>el.id?.startsWith('platform-interaction-'))?.querySelector('.message-interactions').children[0];
 const candidates=el=>el.children[4];
 const controls=el=>{const buttons=[...el.children[7].children],login=buttons.find(b=>b.dataset.scionLogin);return [...buttons.filter(b=>b!==login),login];};
 const editor=ui=>card(ui).children[2].children[0];
@@ -439,4 +439,48 @@ test('Scion repository cards share selection receipts and preserve exact reposit
  assert.equal(el.children[9].textContent,'');
  assert.equal(api.calls.some(c=>/member\/(tool|notifications)|connect\/start/.test(c.path)),false);
  const restored=await launch(api);await settle();assert.equal(card(restored).children[6].textContent,'已选仓库：Owner/repo');
+});
+
+test('all selection kinds collapse to saved facts with read-only details and keep same-version continuation updates',async()=>{
+ for(const [provider,kind,draft,label] of [
+  ['lark','account',{platform_id:'account1',platform_version:7,name:'工作账号'},'工作账号'],
+  ['lark','groups',{chat_ids:['oc_one','oc_two']},'oc_one'],
+  ['gitlab','account',{platform_id:'gitlab',platform_version:7,name:'GitLab 账号'},'GitLab 账号'],
+  ['gitlab','projects',{project_id:7,project_path:'team/project'},'team/project'],
+  ['scion','account',{platform_id:'scion',platform_version:7,name:'Scion 账号'},'Scion 账号'],
+  ['scion','repositories',{repository:{name:'Owner/repo',created_at_ms:100}},'Owner/repo'],
+ ]) {
+  const api=fixture(kind);Object.assign(api.op,{status:'completed',result_version:1,draft,input:{provider,kind}});
+  const ui=await launch(api);await settle();const el=card(ui),result=el.children.at(-1);
+  assert.equal(ui.document.getElementById('message-1').querySelector('.message-interactions').children.length,0);
+  assert.equal(el.classList.contains('is-terminal'),true);assert.equal(result.hidden,false);assert.equal(result.open,false);
+  assert.match(result.children[0].children[0].textContent,new RegExp(label));
+  assert.doesNotMatch(result.children[0].children[0].textContent,/通知已开启|已配置/);
+  assert.equal(result.children[1].children.length,0);assert.equal(controls(el)[0].hidden,true);
+  api.op.continuation={mode:'inbox',state:'handled',handled_version:1};await ui.refresh();await settle();
+  assert.equal(card(ui),el);assert.match(el.children[8].textContent,/已核对/);assert.equal(writes(api).length,0);
+ }
+});
+
+
+test('the original human can cancel a waiting selection after its Agent is removed',async()=>{
+ for(const kind of ['groups','account']) {
+  const api=fixture(kind);if(kind==='account')api.op.input.provider='scion';api.op.target_available=false;
+  const ui=await launch(api);await settle();const el=card(ui),buttons=controls(el);
+  assert.equal(buttons[0].disabled,true);assert.equal(buttons[1].hidden,false);assert.equal(buttons[1].disabled,false);
+  await buttons[1].emit('click');await settle();assert.equal(api.op.status,'cancelled');
+  assert.deepEqual(writes(api).map(c=>c.path),['/v1/platforms/selection-interactions/cancel']);
+ }
+});
+
+test('disposing a Scion login card releases its observer and ignores a late owned-session result',async()=>{
+ const api=scionLoginFixture(),hook=api.hook,request=api.request.bind(api);let resolveStatus,visible=true;
+ api.hook=(path,body)=>path.endsWith('/scion/status') ? new Promise(resolve=>resolveStatus=resolve) : hook(path,body);
+ api.request=async(path,body,...args)=>path==='/v1/platforms/interactions/list' && !visible ? {interactions:[],selections:[]} : request(path,body,...args);
+ const ui=await launch(api);await settle();const original=card(ui),input=password(ui);
+ input.value='private-test-pat';const pending=controls(original)[4].emit('click');await settle();assert.equal(typeof resolveStatus,'function');
+ visible=false;await ui.reads.interactions();await settle();assert.equal(card(ui),undefined);assert.equal(input.value,'');
+ resolveStatus(structuredClone(api.loginResult));await pending;await settle();await ui.clock.advance(1000);
+ assert.equal(api.calls.filter(c=>c.path==='/v1/platforms/save').length,0);assert.equal(writes(api).length,0);
+ assert.equal(api.calls.filter(c=>c.path.endsWith('/scion/cancel')).length,0);assert.equal(api.calls.filter(c=>c.path.endsWith('/scion/status')).length,1);
 });

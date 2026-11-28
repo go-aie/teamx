@@ -1,0 +1,461 @@
+[
+  {
+    "name": "lark-connection",
+    "connection": {
+      "room_id": "legacy-room",
+      "room_instance": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "agent_id": "legacy-agent",
+      "membership_id": "legacy-member",
+      "schema": 1,
+      "operation_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "caller": {
+        "kind": "agent",
+        "id": "legacy-agent",
+        "membership_id": "legacy-member"
+      },
+      "source": {
+        "seq": 3,
+        "client_message_id": "legacy-request",
+        "author": {
+          "kind": "human",
+          "id": "legacy-user"
+        },
+        "text": "请选择原账号和对象",
+        "created_at": "2026-11-01T00:00:00Z"
+      },
+      "input": {
+        "provider": "lark",
+        "name": "旧账号"
+      },
+      "version": 4,
+      "result_version": 1,
+      "status": "completed",
+      "stage": "complete",
+      "platform_id": "cccccccccccccccccccccccccccccccc",
+      "account": {
+        "provider": "lark",
+        "instance": "https://open.feishu.cn",
+        "id": {
+          "namespace": "open_id",
+          "value": "legacy-user"
+        },
+        "tenant": {
+          "namespace": "tenant_key",
+          "value": "legacy-tenant"
+        }
+      },
+      "application": {
+        "status": "reused"
+      },
+      "authorization": {
+        "status": "reused"
+      },
+      "connection": {
+        "status": "connected",
+        "version": 2
+      },
+      "interaction": {
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "kind": "lark_authorization"
+      },
+      "created_at": "2026-11-01T00:00:00Z",
+      "updated_at": "2026-11-01T00:01:00Z"
+    },
+    "notification": {
+      "room_id": "legacy-room",
+      "room_instance": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "agent_id": "legacy-agent",
+      "membership_id": "legacy-member",
+      "schema": 1,
+      "operation_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "mode": "inbox",
+      "event": {
+        "event_id": "platform-connect:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:1",
+        "operation_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "result_version": 1,
+        "source_seq": 3,
+        "event_type": "operation_completed",
+        "result_ref": "platforms/connect/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "created_at": "2026-11-01T00:01:00Z"
+      }
+    }
+  },
+  {
+    "name": "gitlab-connection",
+    "connection": {
+      "room_id": "legacy-room",
+      "room_instance": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "agent_id": "legacy-agent",
+      "membership_id": "legacy-member",
+      "schema": 1,
+      "operation_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "caller": {
+        "kind": "agent",
+        "id": "legacy-agent",
+        "membership_id": "legacy-member"
+      },
+      "source": {
+        "seq": 3,
+        "client_message_id": "legacy-request",
+        "author": {
+          "kind": "human",
+          "id": "legacy-user"
+        },
+        "text": "请选择原账号和对象",
+        "created_at": "2026-11-01T00:00:00Z"
+      },
+      "input": {
+        "provider": "gitlab",
+        "name": "旧账号",
+        "origin": "https://gitlab.example",
+        "application_id": "dddddddddddddddddddddddddddddddd"
+      },
+      "version": 4,
+      "result_version": 1,
+      "status": "completed",
+      "stage": "complete",
+      "platform_id": "cccccccccccccccccccccccccccccccc",
+      "account": {
+        "provider": "gitlab",
+        "instance": "https://gitlab.example",
+        "id": {
+          "namespace": "user_id",
+          "value": "legacy-user"
+        }
+      },
+      "application": {
+        "status": "reused"
+      },
+      "authorization": {
+        "status": "reused"
+      },
+      "connection": {
+        "status": "connected",
+        "version": 2
+      },
+      "interaction": {
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "kind": "gitlab_authorization"
+      },
+      "created_at": "2026-11-01T00:00:00Z",
+      "updated_at": "2026-11-01T00:01:00Z",
+      "application_fingerprint": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    },
+    "notification": {
+      "room_id": "legacy-room",
+      "room_instance": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "agent_id": "legacy-agent",
+      "membership_id": "legacy-member",
+      "schema": 1,
+      "operation_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "mode": "inbox",
+      "event": {
+        "event_id": "platform-connect:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:1",
+        "operation_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "result_version": 1,
+        "source_seq": 3,
+        "event_type": "operation_completed",
+        "result_ref": "platforms/connect/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "created_at": "2026-11-01T00:01:00Z"
+      }
+    }
+  },
+  {
+    "name": "lark-account",
+    "selection": {
+      "room_id": "legacy-room",
+      "room_instance": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "agent_id": "legacy-agent",
+      "membership_id": "legacy-member",
+      "schema": 1,
+      "operation_id": "ffffffffffffffffffffffffffffffff",
+      "source": {
+        "seq": 3,
+        "client_message_id": "legacy-request",
+        "author": {
+          "kind": "human",
+          "id": "legacy-user"
+        },
+        "text": "请选择原账号和对象",
+        "created_at": "2026-11-01T00:00:00Z"
+      },
+      "input": {
+        "kind": "account"
+      },
+      "initial_draft": {},
+      "draft": {
+        "name": "旧账号"
+      },
+      "version": 3,
+      "submitted_version": 2,
+      "result_version": 1,
+      "status": "completed",
+      "account": {
+        "provider": "lark",
+        "instance": "https://open.feishu.cn",
+        "id": {
+          "namespace": "open_id",
+          "value": "legacy-user"
+        },
+        "tenant": {
+          "namespace": "tenant_key",
+          "value": "legacy-tenant"
+        }
+      },
+      "created_at": "2026-11-01T00:00:00Z",
+      "expires_at": "2026-11-02T00:00:00Z",
+      "result_at": "2026-11-01T00:01:00Z"
+    },
+    "notification": {
+      "room_id": "legacy-room",
+      "room_instance": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "agent_id": "legacy-agent",
+      "membership_id": "legacy-member",
+      "schema": 1,
+      "operation_id": "ffffffffffffffffffffffffffffffff",
+      "mode": "inbox",
+      "event": {
+        "event_id": "platform-selection:ffffffffffffffffffffffffffffffff:1",
+        "operation_id": "ffffffffffffffffffffffffffffffff",
+        "result_version": 1,
+        "source_seq": 3,
+        "event_type": "user_selection",
+        "result_ref": "platforms/selection/ffffffffffffffffffffffffffffffff",
+        "created_at": "2026-11-01T00:01:00Z"
+      }
+    }
+  },
+  {
+    "name": "lark-groups",
+    "selection": {
+      "room_id": "legacy-room",
+      "room_instance": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "agent_id": "legacy-agent",
+      "membership_id": "legacy-member",
+      "schema": 1,
+      "operation_id": "ffffffffffffffffffffffffffffffff",
+      "source": {
+        "seq": 3,
+        "client_message_id": "legacy-request",
+        "author": {
+          "kind": "human",
+          "id": "legacy-user"
+        },
+        "text": "请选择原账号和对象",
+        "created_at": "2026-11-01T00:00:00Z"
+      },
+      "input": {
+        "kind": "groups",
+        "platform_id": "cccccccccccccccccccccccccccccccc",
+        "platform_version": 2
+      },
+      "initial_draft": {},
+      "draft": {
+        "chat_ids": [
+          "oc_one",
+          "oc_two"
+        ],
+        "group_message_mode": "mentions"
+      },
+      "version": 3,
+      "submitted_version": 2,
+      "result_version": 1,
+      "status": "completed",
+      "account": {
+        "provider": "lark",
+        "instance": "https://open.feishu.cn",
+        "id": {
+          "namespace": "open_id",
+          "value": "legacy-user"
+        },
+        "tenant": {
+          "namespace": "tenant_key",
+          "value": "legacy-tenant"
+        }
+      },
+      "created_at": "2026-11-01T00:00:00Z",
+      "expires_at": "2026-11-02T00:00:00Z",
+      "result_at": "2026-11-01T00:01:00Z",
+      "chats": [
+        {
+          "chat_id": "oc_one",
+          "chat_mode": "group",
+          "name": "第一群",
+          "tenant_key": "legacy-tenant"
+        },
+        {
+          "chat_id": "oc_two",
+          "chat_mode": "topic",
+          "name": "第二群",
+          "tenant_key": "legacy-tenant"
+        }
+      ]
+    },
+    "notification": {
+      "room_id": "legacy-room",
+      "room_instance": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "agent_id": "legacy-agent",
+      "membership_id": "legacy-member",
+      "schema": 1,
+      "operation_id": "ffffffffffffffffffffffffffffffff",
+      "mode": "inbox",
+      "event": {
+        "event_id": "platform-selection:ffffffffffffffffffffffffffffffff:1",
+        "operation_id": "ffffffffffffffffffffffffffffffff",
+        "result_version": 1,
+        "source_seq": 3,
+        "event_type": "user_selection",
+        "result_ref": "platforms/selection/ffffffffffffffffffffffffffffffff",
+        "created_at": "2026-11-01T00:01:00Z"
+      }
+    }
+  },
+  {
+    "name": "gitlab-projects",
+    "selection": {
+      "room_id": "legacy-room",
+      "room_instance": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "agent_id": "legacy-agent",
+      "membership_id": "legacy-member",
+      "schema": 1,
+      "operation_id": "ffffffffffffffffffffffffffffffff",
+      "source": {
+        "seq": 3,
+        "client_message_id": "legacy-request",
+        "author": {
+          "kind": "human",
+          "id": "legacy-user"
+        },
+        "text": "请选择原账号和对象",
+        "created_at": "2026-11-01T00:00:00Z"
+      },
+      "input": {
+        "kind": "projects",
+        "provider": "gitlab",
+        "platform_id": "cccccccccccccccccccccccccccccccc",
+        "platform_version": 2
+      },
+      "initial_draft": {},
+      "draft": {
+        "project_id": 7,
+        "project_path": "team/project",
+        "events_filter": {
+          "types": [
+            "note",
+            "push",
+            "merge_request.opened"
+          ]
+        }
+      },
+      "version": 3,
+      "submitted_version": 2,
+      "result_version": 1,
+      "status": "completed",
+      "account": {
+        "provider": "gitlab",
+        "instance": "https://gitlab.example",
+        "id": {
+          "namespace": "user_id",
+          "value": "legacy-user"
+        }
+      },
+      "created_at": "2026-11-01T00:00:00Z",
+      "expires_at": "2026-11-02T00:00:00Z",
+      "result_at": "2026-11-01T00:01:00Z",
+      "project": {
+        "id": 7,
+        "name": "Project",
+        "path_with_namespace": "team/project"
+      }
+    },
+    "notification": {
+      "room_id": "legacy-room",
+      "room_instance": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "agent_id": "legacy-agent",
+      "membership_id": "legacy-member",
+      "schema": 1,
+      "operation_id": "ffffffffffffffffffffffffffffffff",
+      "mode": "inbox",
+      "event": {
+        "event_id": "platform-selection:ffffffffffffffffffffffffffffffff:1",
+        "operation_id": "ffffffffffffffffffffffffffffffff",
+        "result_version": 1,
+        "source_seq": 3,
+        "event_type": "user_selection",
+        "result_ref": "platforms/selection/ffffffffffffffffffffffffffffffff",
+        "created_at": "2026-11-01T00:01:00Z"
+      }
+    }
+  },
+  {
+    "name": "scion-repositories",
+    "selection": {
+      "room_id": "legacy-room",
+      "room_instance": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "agent_id": "legacy-agent",
+      "membership_id": "legacy-member",
+      "schema": 1,
+      "operation_id": "ffffffffffffffffffffffffffffffff",
+      "source": {
+        "seq": 3,
+        "client_message_id": "legacy-request",
+        "author": {
+          "kind": "human",
+          "id": "legacy-user"
+        },
+        "text": "请选择原账号和对象",
+        "created_at": "2026-11-01T00:00:00Z"
+      },
+      "input": {
+        "kind": "repositories",
+        "provider": "scion",
+        "platform_id": "cccccccccccccccccccccccccccccccc",
+        "platform_version": 2
+      },
+      "initial_draft": {},
+      "draft": {
+        "repository": {
+          "name": "Owner/repository",
+          "created_at_ms": 1234567
+        },
+        "workspace": {
+          "enabled": false,
+          "workspace_version": 2
+        }
+      },
+      "version": 3,
+      "submitted_version": 2,
+      "result_version": 1,
+      "status": "completed",
+      "account": {
+        "provider": "scion",
+        "instance": "https://scion.example",
+        "id": {
+          "namespace": "user_id",
+          "value": "legacy-user"
+        }
+      },
+      "created_at": "2026-11-01T00:00:00Z",
+      "expires_at": "2026-11-02T00:00:00Z",
+      "result_at": "2026-11-01T00:01:00Z"
+    },
+    "notification": {
+      "room_id": "legacy-room",
+      "room_instance": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "agent_id": "legacy-agent",
+      "membership_id": "legacy-member",
+      "schema": 1,
+      "operation_id": "ffffffffffffffffffffffffffffffff",
+      "mode": "inbox",
+      "event": {
+        "event_id": "platform-selection:ffffffffffffffffffffffffffffffff:1",
+        "operation_id": "ffffffffffffffffffffffffffffffff",
+        "result_version": 1,
+        "source_seq": 3,
+        "event_type": "user_selection",
+        "result_ref": "platforms/selection/ffffffffffffffffffffffffffffffff",
+        "created_at": "2026-11-01T00:01:00Z"
+      }
+    }
+  }
+]

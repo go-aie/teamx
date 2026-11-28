@@ -12,57 +12,52 @@ import (
 
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/gitlab"
-	"github.com/go-aie/teamx/internal/platform/lark"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
-func connectOrigin(in platformConnectInput) string {
-	if in.Provider == "lark" {
-		return lark.Origin("feishu")
+func validGitLabConnectInput(in platformConnectInput) bool {
+	if in.Intent != "" {
+		return false
 	}
-	return in.Origin
+	_, origin, err := registry.Normalize(in.Name, in.Origin)
+	return err == nil && origin == in.Origin && (in.ApplicationID == "" || tool.OpaqueID(in.ApplicationID)) &&
+		(in.AccountUsername == "" || validText(in.AccountUsername) && len(in.AccountUsername) <= 255 && !strings.ContainsAny(in.AccountUsername, " /\\\t\n"))
 }
-func validConnectInput(in platformConnectInput) bool {
-	if connectIntent(in) != "connect" && connectIntent(in) != "authorize" {
+func validGitLabConnect(op platformConnectOperation) bool {
+	if op.Schema != 1 || op.Interaction.Kind != "gitlab_authorization" || op.Profile != nil || len(op.AuthorizationTargets) != 0 || len(op.AuthorizationImpact) != 0 || op.Permissions != nil {
 		return false
 	}
-	if connectIntent(in) == "authorize" && (in.Provider != "lark" || !tool.OpaqueID(in.PlatformID) || in.PlatformVersion == 0) {
+	if op.BoundApplicationID != "" && (!tool.OpaqueID(op.BoundApplicationID) || op.Input.ApplicationID != "" || op.Input.PlatformID != "") || op.ApplicationImport && op.BoundApplicationID == "" {
 		return false
 	}
-	switch in.Provider {
-	case "lark":
-		return in.Origin == "" && in.ApplicationID == "" && in.AccountUsername == ""
-	case "gitlab":
-		if in.Intent != "" {
-			return false
-		}
-		_, origin, err := registry.Normalize(in.Name, in.Origin)
-		return err == nil && origin == in.Origin && (in.ApplicationID == "" || tool.OpaqueID(in.ApplicationID)) &&
-			(in.AccountUsername == "" || validText(in.AccountUsername) && len(in.AccountUsername) <= 255 && !strings.ContainsAny(in.AccountUsername, " /\\\t\n"))
+	if op.ApplicationFingerprint == "" {
+		return op.Input.ApplicationID == "" && op.Input.PlatformID == "" && op.BoundApplicationID == "" && op.Stage == "application" && (op.Status == "waiting" || op.CancelRequested)
 	}
-	return false
+	return len(op.ApplicationFingerprint) == 64 && (op.Input.ApplicationID != "" || op.Input.PlatformID != "" || op.BoundApplicationID != "")
 }
-func validConnectProvider(op platformConnectOperation) bool {
-	if !validConnectInput(op.Input) {
-		return false
+func (m *roomManager) publicGitLabConnectLocked(op platformConnectOperation) (platformConnectOperation, error) {
+	if op.ApplicationFingerprint == "" && !connectTerminal(op.Status) {
+		var err error
+		op.Setup, err = m.gitlabConnectSetupLocked(op)
+		if err != nil {
+			return op, err
+		}
 	}
-	switch op.Input.Provider {
-	case "lark":
-		return op.Interaction.Kind == "lark_authorization" && op.ApplicationFingerprint == "" && op.BoundApplicationID == "" && !op.ApplicationImport
-	case "gitlab":
-		if op.Interaction.Kind != "gitlab_authorization" || op.Profile != nil {
-			return false
-		}
-		if op.BoundApplicationID != "" && (!tool.OpaqueID(op.BoundApplicationID) || op.Input.ApplicationID != "" || op.Input.PlatformID != "") || op.ApplicationImport && op.BoundApplicationID == "" {
-			return false
-		}
-		if op.ApplicationFingerprint == "" {
-			return op.Input.ApplicationID == "" && op.Input.PlatformID == "" && op.BoundApplicationID == "" && op.Stage == "application" && (op.Status == "waiting" || op.CancelRequested)
-		}
-		return len(op.ApplicationFingerprint) == 64 && (op.Input.ApplicationID != "" || op.Input.PlatformID != "" || op.BoundApplicationID != "")
+	if s := m.gitlabConnectSessionLocked(op.ID); s != nil && s.connectErr != nil {
+		return op, s.connectErr
 	}
-	return false
+	return op, nil
+}
+func (m *roomManager) cancelGitLabConnectLocked(op platformConnectOperation) (platformConnectOperation, error) {
+	if s := m.gitlabConnectSessionLocked(op.ID); s != nil {
+		m.cancelGitLabAuthLocked(s)
+	} else {
+		if _, err := m.finishConnectCancellationLocked(op); err != nil {
+			return op, err
+		}
+	}
+	return m.readPlatformConnectLocked(op.ID)
 }
 
 type gitlabConnectApplication struct {
@@ -418,4 +413,8 @@ func (m *roomManager) gitlabConnectSetupLocked(op platformConnectOperation) (*gi
 		}
 	}
 	return setup, nil
+}
+
+func gitlabConnectResultSummary(op platformConnectOperation) string {
+	return connectionOutcomeSummary(op, "GitLab ")
 }

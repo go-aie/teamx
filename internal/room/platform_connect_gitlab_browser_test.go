@@ -4,10 +4,10 @@ package room
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strings"
@@ -36,7 +36,7 @@ func gitlabConnectConversationBrowser(t *testing.T, fixture platformConnectionFi
 	t.Setenv("USER", humanCaller.ID)
 	g, svc, member, req := gitlabConnectFixtureFor(t, fixture)
 	m := g.h.m
-	server := httptest.NewServer(m)
+	server := browserTestServer(t, m)
 	defer server.Close()
 	m.config.endpoint = server.URL
 	m.mu.Lock()
@@ -61,7 +61,12 @@ func gitlabConnectConversationBrowser(t *testing.T, fixture platformConnectionFi
 	}
 	binary := productionFixtureCLI(t)
 	env := cliToolEnv(server.URL, svc, member)
-	cliEnv := os.Environ()
+	token, revoke, tokenErr := m.config.access.issueExecution(executionBinding{ServiceInfo: svc.info, Caller: req.Caller})
+	if tokenErr != nil {
+		t.Fatal(tokenErr)
+	}
+	defer revoke()
+	cliEnv := append(os.Environ(), "TEAMX_EXECUTION_TOKEN="+token)
 	for _, key := range []string{"TEAMX_ENDPOINT", "TEAMX_ROOM_ID", "TEAMX_ROOM_INSTANCE", "TEAMX_SERVICE_EPOCH", "TEAMX_AGENT_ID", "TEAMX_MEMBERSHIP_ID"} {
 		cliEnv = append(cliEnv, key+"="+env(key))
 	}
@@ -79,7 +84,11 @@ func gitlabConnectConversationBrowser(t *testing.T, fixture platformConnectionFi
 	} else {
 		t.Log(string(out))
 	}
-	done := connectHTTP(t, m, "status", connectObservation(req))
+	var done platformConnectOperation
+	response := platformOnboardingHTTP(t, m, "/v1/platforms/connect/status", connectObservation(req), token)
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &done) != nil {
+		t.Fatal(response.Code, response.Body.String())
+	}
 	if done.Status != "completed" || g.posts.Load() != 1 {
 		t.Fatal(done)
 	}

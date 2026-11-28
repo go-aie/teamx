@@ -12,29 +12,44 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/lark"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
+func connectOrigin(in platformConnectInput) string {
+	if in.Provider == "lark" {
+		return larkConnectOrigin()
+	}
+	return in.Origin
+}
+func validConnectInput(in platformConnectInput) bool {
+	if connectIntent(in) != "connect" && connectIntent(in) != "authorize" {
+		return false
+	}
+	switch in.Provider {
+	case "lark":
+		return validLarkConnectInput(in)
+	case "gitlab":
+		return validGitLabConnectInput(in)
+	}
+	return false
+}
+func validConnectProvider(op platformConnectOperation) bool {
+	if !validConnectInput(op.Input) {
+		return false
+	}
+	switch op.Input.Provider {
+	case "lark":
+		return validLarkConnect(op)
+	case "gitlab":
+		return validGitLabConnect(op)
+	}
+	return false
+}
+
 var errPlatformConnectNotFound = errors.New("connection operation not found")
 
-func (m *roomManager) connectSessionLocked(id string) *larkAuthSession {
-	for _, s := range m.larkAuthSessions {
-		if s.operationID == id {
-			return s
-		}
-	}
-	return nil
-}
 func (m *roomManager) publicPlatformConnectLocked(op platformConnectOperation) (platformConnectOperation, error) {
-	if op.Input.Provider == "gitlab" && op.ApplicationFingerprint == "" && !connectTerminal(op.Status) {
-		var err error
-		op.Setup, err = m.gitlabConnectSetupLocked(op)
-		if err != nil {
-			return op, err
-		}
-	}
 	v, err := m.connectContinuationLocked(op)
 	if err != nil {
 		return op, err
@@ -48,171 +63,13 @@ func (m *roomManager) publicPlatformConnectLocked(op platformConnectOperation) (
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return op, err
 	}
-	if s := m.gitlabConnectSessionLocked(op.ID); s != nil && s.connectErr != nil {
-		return op, s.connectErr
+	switch op.Input.Provider {
+	case "lark":
+		return m.publicLarkConnectLocked(op)
+	case "gitlab":
+		return m.publicGitLabConnectLocked(op)
 	}
-	if s := m.connectSessionLocked(op.ID); s != nil {
-		if s.connectErr != nil {
-			return op, s.connectErr
-		}
-		if !connectTerminal(op.Status) && !op.CancelRequested {
-			v := m.publicLarkAuthView(s)
-			op.Interaction.URL, op.Interaction.QRCodeURL = v.URL, v.QRCodeURL
-		}
-	}
-	return op, nil
-}
-func (m *roomManager) checkpointPlatformConnectLocked(s *larkAuthSession) {
-	m.authorizationChanged(s.owner)
-	if s.operationID == "" {
-		return
-	}
-	op, err := m.readPlatformConnectLocked(s.operationID)
-	if err != nil {
-		s.connectErr = err
-		s.cancel()
-		return
-	}
-	if connectTerminal(op.Status) || op.CancelRequested {
-		return
-	}
-	op.Stage = s.Stage
-	op.Status = "running"
-	if s.Status == "waiting" {
-		op.Status = "waiting"
-	}
-	if s.ConfigurationFound {
-		if connectIntent(op.Input) != "authorize" {
-			op.Application = onboardingStep{Status: "applied"}
-		}
-		p := s.profile
-		op.Profile = &p
-	}
-	if err = m.savePlatformConnectLocked(&op); err != nil {
-		s.connectErr = err
-		s.cancel()
-	}
-}
-
-// Called under mu after the native process has settled. The session reservation
-// and the operation's cancellation fence cover the entire connection commit.
-func (m *roomManager) finishPlatformConnectLocked(s *larkAuthSession) {
-	m.authorizationChanged(s.owner)
-	if s.operationID == "" {
-		return
-	}
-	op, err := m.readPlatformConnectLocked(s.operationID)
-	if err != nil {
-		s.connectErr = err
-		return
-	}
-	if connectTerminal(op.Status) {
-		return
-	}
-	if s.ConfigurationFound {
-		if connectIntent(op.Input) != "authorize" {
-			op.Application = onboardingStep{Status: "applied"}
-		}
-		p := s.profile
-		op.Profile = &p
-	}
-	cancelled := op.CancelRequested
-	if cancelled {
-		op.Status, op.ErrorCode = "cancelled", "cancelled"
-	}
-	if !cancelled {
-		op.Status, op.ErrorCode = s.Status, s.ErrorCode
-		switch s.Status {
-		case "succeeded":
-			op.Status = "running"
-		case "failed", "cancelled", "expired":
-		default:
-			op.Status = "unknown"
-		}
-	}
-	if s.validation.Status == "valid" && (connectIntent(op.Input) != "authorize" || s.validation.Account == op.Account) {
-		op.Authorization = onboardingStep{Status: "applied"}
-		if connectIntent(op.Input) != "authorize" {
-			op.Account = s.validation.Account
-		}
-	}
-	if op.Schema == 2 && s.Permissions != nil && s.Permissions.Account == op.Account {
-		op.Permissions = s.Permissions
-	}
-	if op.Status == "running" {
-		// Check the original membership again after the long authorization wait.
-		checkCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		err = m.checkOnboardingTargetLocked(checkCtx, platformOnboardingSpec{MemberIdentity: op.MemberIdentity})
-		cancel()
-		if m.closing {
-			err = ErrClosing
-		}
-		if err != nil {
-			op.Status, op.ErrorCode = "failed", "target_changed"
-		} else {
-			op.Stage = "connection"
-			// Persist exact account/profile evidence before touching connection state.
-			err = m.savePlatformConnectLocked(&op)
-			if err == nil {
-				if connectIntent(op.Input) == "authorize" {
-					err = m.commitLarkAuthorizeLocked(&op, s.validation)
-				} else {
-					err = m.commitPlatformConnectLocked(&op, s.validation)
-				}
-			}
-			if err != nil {
-				op.Status, op.ErrorCode = "unknown", "connection_unconfirmed"
-			} else {
-				op.Status, op.Stage, op.ErrorCode = "completed", "complete", ""
-			}
-		}
-	}
-	if op.Status == "failed" || op.Status == "expired" {
-		if s.Stage == "application" && op.Application.Status == "pending" {
-			op.Application = onboardingStep{Status: "failed", ErrorCode: op.ErrorCode}
-		}
-		if s.Stage == "authorization" && op.Authorization.Status == "pending" {
-			op.Authorization = onboardingStep{Status: "failed", ErrorCode: op.ErrorCode}
-		}
-	}
-	if op.Status == "unknown" && op.Stage == "connection" {
-		op.Connection = onboardingStep{Status: "unknown", ErrorCode: op.ErrorCode}
-	}
-	op.ResultVersion++
-	if saveErr := m.savePlatformConnectLocked(&op); saveErr != nil {
-		s.connectErr = saveErr
-	}
-	m.wakeConnectNotificationsLocked()
-}
-func (m *roomManager) commitPlatformConnectLocked(op *platformConnectOperation, validation platform.Validation) error {
-	// New-only target and fresh profile have no shared references to rotate.
-	file, err := m.platforms.Load()
-	if err != nil {
-		return err
-	}
-	for _, c := range file.Platforms {
-		if c.ID == op.PlatformID || c.Provider == "lark" && c.CLIProfile != nil && op.Profile != nil && c.CLIProfile.Profile == op.Profile.Profile {
-			return ErrConflict
-		}
-	}
-	change, err := m.platforms.Plan(registry.Request{ID: op.PlatformID, Name: op.Input.Name, Provider: "lark", URL: lark.Origin("feishu"), CLIProfile: op.Profile}, false)
-	if err != nil {
-		return managedPlatformError(err)
-	}
-	c, err := m.platforms.Commit(change)
-	if err != nil {
-		return err
-	}
-	ticket, err := m.platforms.BeginVerification(c.ID, c.Version)
-	if err != nil {
-		return err
-	}
-	c, err = m.platforms.CompleteVerification(ticket, validation)
-	if err != nil {
-		return err
-	}
-	op.Connection = onboardingStep{Status: "connected", Version: c.Version}
-	return m.applyLarkAccountCheckLocked(*op.Profile, validation.Account, op.Permissions)
+	return op, ErrInvalid
 }
 func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platformConnectRequest) (platformConnectOperation, error) {
 	var op platformConnectOperation
@@ -297,60 +154,11 @@ func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platfo
 	if err != nil {
 		return op, err
 	}
-	op = platformConnectOperation{Schema: 1, ID: req.OperationID, MemberIdentity: MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, Caller: req.Caller, Source: source, Input: *req.Input, Status: "running", Stage: "application", PlatformID: id, Application: onboardingStep{Status: "pending"}, Authorization: onboardingStep{Status: "pending"}, Connection: onboardingStep{Status: "pending"}, Interaction: platformConnectInteraction{ID: req.OperationID, Kind: "lark_authorization"}, CreatedAt: time.Now().UTC()}
+	op = platformConnectOperation{Schema: 1, ID: req.OperationID, MemberIdentity: MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, Caller: req.Caller, Source: source, Input: *req.Input, Status: "running", Stage: "application", PlatformID: id, Application: onboardingStep{Status: "pending"}, Authorization: onboardingStep{Status: "pending"}, Connection: onboardingStep{Status: "pending"}, Interaction: platformConnectInteraction{ID: req.OperationID}, CreatedAt: time.Now().UTC()}
 	if req.Input.Provider == "gitlab" {
 		return m.startGitLabConnectLocked(op)
 	}
-	op.Schema = 2
-	if connectIntent(op.Input) == "authorize" {
-		return m.startLarkAuthorizeLocked(ctx, op)
-	}
-	if req.Input.PlatformID != "" {
-		file, e := m.platforms.Load()
-		if e != nil {
-			return op, e
-		}
-		for _, c := range file.Platforms {
-			if c.ID == req.Input.PlatformID && c.Version == req.Input.PlatformVersion && c.Provider == "lark" && c.Name == req.Input.Name {
-				a, _, e := registry.ResolveAccessAccount(file, c)
-				if e != nil {
-					return op, ErrConflict
-				}
-				op.PlatformID = c.ID
-				op.Account = a.Identity
-				op.Stage = "authorization"
-				op.Application.Status, op.Authorization.Status = "reused", "reused"
-				op.Connection = onboardingStep{Status: "connected", Version: c.Version}
-				if err := m.savePlatformConnectLocked(&op); err != nil {
-					return op, err
-				}
-				checkCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-				call := &platformCall{operationID: op.ID, owner: op.RoomIdentity, platformID: c.ID, agentID: op.AgentID, membershipID: op.MembershipID, tool: "lark"}
-				call.Call = m.platformCalls.Register(call, cancel)
-				go m.checkReusedLarkConnection(checkCtx, op, c, call)
-				return op, nil
-			}
-		}
-		return op, ErrConflict
-	}
-	if req.Input.PlatformVersion != 0 {
-		return op, ErrRequest
-	}
-	// Resolve the official executable server-side. Agent input cannot choose code
-	// to execute, an existing profile to overwrite, or credentials.
-	s, runCtx, err := m.prepareLarkSetupLocked(larkAuthRequest{Caller: Caller{Kind: "human", ID: source.Author.ID}, Brand: "feishu"})
-	if err != nil {
-		return op, err
-	}
-	s.operationID = op.ID
-	if err = m.savePlatformConnectLocked(&op); err != nil {
-		s.cancel()
-		close(s.done)
-		delete(m.larkAuthSessions, s.SessionID)
-		return op, err
-	}
-	go m.runLarkSetup(runCtx, s, "", "feishu")
-	return op, nil
+	return m.startLarkConnectLocked(ctx, op)
 }
 func (m *roomManager) servePlatformConnect(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -532,35 +340,25 @@ func (m *roomManager) cancelPlatformConnectLocked(ctx context.Context, op platfo
 			return op, err
 		}
 	}
-	if op.Input.Provider == "gitlab" {
-		if s := m.gitlabConnectSessionLocked(op.ID); s != nil {
-			m.cancelGitLabAuthLocked(s)
-		} else {
-			op.Status, op.ErrorCode, op.ResultVersion = "cancelled", "cancelled", 1
-			if err := m.savePlatformConnectLocked(&op); err != nil {
-				return op, err
-			}
-			m.wakeConnectNotificationsLocked()
-		}
-		return m.readPlatformConnectLocked(op.ID)
+	switch op.Input.Provider {
+	case "lark":
+		return m.cancelLarkConnectLocked(ctx, op)
+	case "gitlab":
+		return m.cancelGitLabConnectLocked(op)
 	}
-	if s := m.connectSessionLocked(op.ID); s != nil {
-		s.cancel()
-		m.mu.Unlock()
-		timer := time.NewTimer(3 * time.Second)
-		select {
-		case <-s.done:
-		case <-ctx.Done():
-		case <-timer.C:
-		}
-		timer.Stop()
-		m.mu.Lock()
-		return m.readPlatformConnectLocked(op.ID)
-	}
-	pending := m.cancelPlatformCallsLocked(func(c *platformCall) bool { return c.operationID == op.ID })
-	if err := m.settlePlatformCallsLocked(pending); err != nil {
+	return op, ErrInvalid
+}
+
+func (m *roomManager) finishConnectCancellationLocked(op platformConnectOperation) (platformConnectOperation, error) {
+	// Settlement may release mu; preserve the original operation's late effects.
+	current, err := m.readPlatformConnectLocked(op.ID)
+	if err != nil {
 		return op, err
 	}
+	if connectTerminal(current.Status) {
+		return current, nil
+	}
+	op = current
 	op.Status, op.ErrorCode, op.ResultVersion = "cancelled", "cancelled", 1
 	if err := m.savePlatformConnectLocked(&op); err != nil {
 		return op, err

@@ -499,16 +499,13 @@ func TestGitLabConnectCallbackAutomaticallyContinuesThroughOrdinaryInbox(t *test
 	case <-ctx.Done():
 		t.Fatal("no automatic GitLab callback continuation")
 	}
-	if err := svc.store.initReferenceFollowups(id); err != nil {
-		t.Fatal(err)
+	// The original receipt may share checkpoint admission with the Inbox's
+	// asynchronous warmup. Use the existing bounded busy-only consumption helper.
+	page := consumeConnectTestInbox(t, svc, id, 1)
+	if len(page.Entries) != 1 || page.Entries[0].TaskEvent.OperationID != op.ID {
+		t.Fatal(page)
 	}
-	page, err := svc.readReferenceInbox(ctx, id, 1, 25, nil)
-	if err != nil || len(page.Entries) != 1 || page.Entries[0].TaskEvent.OperationID != op.ID {
-		t.Fatal(err, page)
-	}
-	if _, err = svc.inboxes[id.MembershipID].Call[InboxStatus](ctx, ConfirmInboxBatch{MemberIdentity: id, TurnNumber: 1, Receipt: page.Batch.Receipt}); err != nil {
-		t.Fatal(err)
-	}
+
 	b.finish <- nil
 	waitMember(t, ctx, member, id, func(s MemberStatus) bool {
 		return !s.Active && s.Inbox != nil && s.Inbox.ConsumedThrough == 1

@@ -14,7 +14,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),{mkd
   await context.addInitScript(selection=>sessionStorage.setItem('teamx.selected-room',JSON.stringify(selection)),{room_id:current.room_id,room_instance:room});
   await page.goto(endpoint);
   const card=page.locator(`#messages [data-interaction-id="${id}"]`),link=card.locator('a').first();
-  await card.waitFor();await link.waitFor({state:'visible'});assert.match(await card.textContent(),/GitLab/);assert.equal(await card.locator('img').isVisible(),false);
+  try {await card.waitFor();} catch(error) {console.error(JSON.stringify({body:await page.locator('body').innerText(),errors}));throw error;}await link.waitFor({state:'visible'});assert.match(await card.textContent(),/GitLab/);assert.equal(await card.locator('img').isVisible(),false);
   await card.evaluate(el=>{window.originalGitlabCard=el;});
   await page.locator('#user-menu-toggle').click();await page.locator('#open-settings').click();await page.locator('#settings-tab-platforms').click();await page.locator("#platforms-list-view").waitFor({state:"visible"});assert.equal(await page.locator("#settings-dialog [data-interaction-id]").count(),0);await page.locator('#close-settings').click();
   assert.equal(await card.evaluate(el=>el===window.originalGitlabCard),true);
@@ -36,7 +36,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),{mkd
    await page.getByText('Authorize fixture',{exact:true}).click();await page.waitForURL(/\/gitlab\/complete(?:\?.*)?$/);
    assert.equal(await page.locator('meta[name=viewport]').count(),1);
    await page.getByText('返回 TeamX 查看结果',{exact:true}).click();
-   await card.getByText('已连接',{exact:true}).waitFor();
+   await card.locator('.platform-interaction-result summary').waitFor();
    assert.equal(new URL(page.url()).hash,'');
    assert.equal(await page.evaluate(()=>sessionStorage.getItem('teamx.platform-return')),null);
   } else {
@@ -46,11 +46,13 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),{mkd
   const secondWait=page.waitForEvent('popup');await link.click();const second=await secondWait;await second.getByText('Authorize fixture',{exact:true}).waitFor();await second.close();
   await popup.getByText('Authorize fixture',{exact:true}).click();await popup.waitForURL(/\/gitlab\/complete(?:\?.*)?$/);await popup.close();
   }
-  await card.getByText('已连接',{exact:true}).waitFor();assert.equal(await link.isVisible(),false);
-  await page.reload();await card.getByText('已连接',{exact:true}).waitFor();
+  await card.locator('.platform-interaction-result summary').waitFor();assert.equal(await link.isVisible(),false);
+  await page.reload();await card.locator('.platform-interaction-result summary').waitFor();
   if(artifacts)await page.screenshot({path:join(artifacts,firstApplication==='true' ? 'first-application-connected.png' : 'gitlab-connected.png'),fullPage:true});
   await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth);assert.equal(await card.isVisible(),true);
   if(artifacts)await page.screenshot({path:join(artifacts,firstApplication==='true' ? 'first-application-mobile.png' : 'gitlab-mobile.png'),fullPage:true});
+  await page.setViewportSize({width:320,height:844});await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth);
+  assert.equal(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
   assert.deepEqual(errors,[]);console.log(samePage==='true' ? 'PASS: GitLab blocked popup, same-page OAuth, cookie callback, fixed completion link, original operation return, reference cleanup and reload at 390px. Remote OAuth simulated.' : firstApplication==='true' ? 'PASS: GitLab first application settings return, close/reopen, secure import, owner verification, original callback save, reload and mobile. Remote OAuth simulated.' : 'PASS: GitLab browser bridge, repeated click/tab, settings close, refresh, callback save, result and mobile. Remote OAuth simulated.');
  } finally {await browser.close();}
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

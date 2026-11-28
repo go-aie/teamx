@@ -19,6 +19,10 @@ import { createInbox } from "./features/inbox.mjs";
 import { createCalendar } from "./features/calendar.mjs";
 import { createDateTimePicker } from "./date-time-picker.mjs";
 import { createConversation } from "./features/conversation.mjs";
+import {createLarkCards} from "./features/interaction-cards/lark.mjs";
+import {createGitLabCards} from "./features/interaction-cards/gitlab.mjs";
+import {createScionCards} from "./features/interaction-cards/scion.mjs";
+import {createGitLabInteractionAuthorization} from "./features/gitlab-authorization.mjs";
 import { createPlatformInteractions } from "./features/platform-interactions.mjs";
 import { createConnections } from "./features/connections.mjs";
 import { createOnboarding } from "./features/onboarding.mjs";
@@ -593,10 +597,16 @@ export async function createApp(overrides = {}) {
   }));
   install(conversationUI, createConversation({
     calendarUI, filesUI,
-    env, runtime, roomsUI, membersUI, settingsUI, interactionsUI, workspaceUI, layoutUI, userMenuUI
+    env, runtime, roomsUI, membersUI, settingsUI, onTimelineChanged:() => interactionsUI.renderPlatformInteractions(), workspaceUI, layoutUI, userMenuUI
   }));
+  let scionCards,interactionAuthorization;
   install(interactionsUI, createPlatformInteractions({
-    env, runtime, conversationUI, settingsUI, connectionsUI, gitlabUI, roomsUI
+    env, runtime, conversationUI, settingsUI, roomsUI,
+    cardFactories(context){
+      interactionAuthorization=createGitLabInteractionAuthorization(context);
+      scionCards=createScionCards({...context,connectionsUI});
+      return [...createLarkCards(context),...createGitLabCards({...context,settingsUI,connectionsUI,gitlabUI,authorization:interactionAuthorization}),...scionCards.factories];
+    }
   }));
   install(connectionsUI, createConnections({
     env, settingsUI, runtime, scionUI, gitlabUI, larkUI, onboardingUI, workspaceUI, notificationsUI, membersUI
@@ -605,7 +615,7 @@ export async function createApp(overrides = {}) {
     env, runtime, connectionsUI, larkUI, settingsUI, roomsUI, workspaceUI, notificationsUI, membersUI, gitlabUI, scionUI
   }));
   install(gitlabUI, createGitLabConnection({
-    env, connectionsUI, runtime, settingsUI, onboardingUI, interactionsUI
+    env, connectionsUI, runtime, settingsUI, onboardingUI, interactionAuthorization
   }));
   install(larkUI, createLarkConnection({
     env, runtime, connectionsUI, settingsUI, onboardingUI
@@ -718,7 +728,7 @@ export async function createApp(overrides = {}) {
       $("settings-dialog").open && settingsUI.settingsTab === "platforms" ? connectionsUI.loadPlatforms(options) : undefined]);
     if (options.current()) {
       notificationsUI.renderNotificationPlatforms();
-      await interactionsUI.refreshScionAccountSelections();
+      await interactionsUI.refreshEditableCards();
     }
   }, () => active() && !!state.catalog, globalScope);
   register("models", settingsUI.readModels, () => active() && settingsUI.modelsNeedRead(), globalScope);
@@ -726,7 +736,7 @@ export async function createApp(overrides = {}) {
     register(`authorization:${provider}`, feature.readAuthorization, () => active() && !!connectionsUI.platforms[field],
       () => [...globalScope(), connectionsUI.platforms[field]?.session_id, connectionsUI.platforms.formVersion]);
   }
-  register("authorization:scion-card",interactionsUI.readScionCardLogins,()=>active() && chatReadable() && interactionsUI.scionCardLoginPending(),roomScope);
+  register("authorization:scion-card",scionCards.read,()=>active() && chatReadable() && scionCards.pending(),roomScope);
   function refreshDetails() {
     for (const topic of ["activity", "inbox", "policy"])
       if (resources[topic]) void resources[topic].refresh().catch(() => {});

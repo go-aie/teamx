@@ -1,5 +1,5 @@
+import {startScionLogin as requestScionLogin,readScionLogin,scionLoginSucceeded,scionPATURL} from "./scion-authorization.mjs";
 import { randomUUID } from "../random-id.mjs";
-import { scionPATURL } from "./scion-account-login.mjs";
 // Scion account discovery, PAT login and logout lifecycle.
 export function createScionConnection({ env, runtime, connectionsUI, settingsUI, onboardingUI }) {
   const { Option, request } = env;
@@ -105,13 +105,11 @@ export function createScionConnection({ env, runtime, connectionsUI, settingsUI,
     connectionsUI.platforms.scionAuth = auth; renderScionAccount();
     connectionsUI.connectionFeedback("正在通过 Scion CLI 登录…");
     try {
-      await request("/v1/platforms/scion/login", connectionsUI.connectionPayload({session_id:auth.session_id,url:$("connection-url").value.trim(),...discoveryExecutable(),pat}), undefined, 15000);
+      await requestScionLogin(request, connectionsUI.connectionPayload({session_id:auth.session_id,url:$("connection-url").value.trim(),...discoveryExecutable(),pat}));
     } catch (error) {
       if (connectionsUI.platforms.scionAuth !== auth) return;
-      const rejected = {cli_unavailable:connectionsUI.connectionValidationErrors.cli_unavailable,request:"请填写有效的 HTTPS 实例地址和 PAT。", identity:"服务身份已变化，请刷新页面。", capacity:"登录操作已达上限，请稍后刷新账号。", busy:"服务正忙，请稍后重试登录。"};
-      if (rejected[error.code]) { connectionsUI.platforms.scionAuth=null; renderScionAccount(); connectionsUI.connectionFeedback(rejected[error.code],"error"); return; }
-      // A lost start response is recovered by ID through status, never by sending
-      // the PAT or login again. The operator still owns cancellation on close.
+      connectionsUI.platforms.scionAuth=null;renderScionAccount();
+      connectionsUI.connectionFeedback(connectionsUI.connectionValidationErrors[error.code] || ({request:"请填写有效的 HTTPS 实例地址和 PAT。",identity:"服务身份已变化，请刷新页面。",forbidden:"当前用户无权登录，请核对权限。",capacity:"登录操作已达上限，请稍后刷新账号。",busy:"服务正忙，请稍后重试登录。"})[error.code] || "登录未开始，请核对实例和 PAT 后重试。","error");return;
     }
     if (connectionsUI.platforms.scionAuth === auth) await refreshAuthorization();
   }
@@ -121,10 +119,10 @@ export function createScionConnection({ env, runtime, connectionsUI, settingsUI,
     const auth = connectionsUI.platforms.scionAuth;
     if (!auth) return;
     try {
-      const result = await request("/v1/platforms/scion/status", connectionsUI.connectionPayload({session_id:auth.session_id}));
+      const result = await readScionLogin(request,connectionsUI.connectionPayload({}),auth.session_id);
       if (!current() || connectionsUI.platforms.scionAuth !== auth || connectionsUI.platforms.formVersion !== auth.version) return;
       if (result.status === "starting") {  return; }
-      connectionsUI.platforms.scionAuth = null; if (result.status === "succeeded" && result.cli_profile) {
+      connectionsUI.platforms.scionAuth = null; if (scionLoginSucceeded(result)) {
         const profile = result.cli_profile;
         const data = {origin:auth.origin, executable:profile.executable, profiles:(connectionsUI.platforms.scionDiscovery?.profiles || []).filter(p => p.profile !== profile.profile), unavailable:0};
         data.profiles.push({profile:profile.profile,username:result.username});

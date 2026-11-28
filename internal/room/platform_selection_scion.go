@@ -2,7 +2,6 @@ package room
 
 import (
 	"context"
-	"time"
 
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/scion"
@@ -56,18 +55,9 @@ func (m *roomManager) submitScionRepositorySelection(ctx context.Context, req pl
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	current, err := m.readPlatformSelectionLocked(s.ID)
-	if err == nil {
-		err = m.checkSelectionCallerLocked(ctx, req, &current, true)
-	}
-	if err == nil && current.Status == "completed" && current.SubmittedVersion == req.Version {
-		return current, nil
-	}
-	if err == nil {
-		err = m.checkProjectSelectionCurrentLocked(ctx, req, s, member)
-	}
-	if err != nil {
-		return s, err
+	current, err := m.selectionAfterReadLocked(ctx, req, s, member)
+	if err != nil || current.Status == "completed" {
+		return current, err
 	}
 	if s.Draft.Workspace != nil && s.Draft.Workspace.Enabled {
 		cfg := scion.DefaultConfig(s.Input.PlatformID)
@@ -76,15 +66,36 @@ func (m *roomManager) submitScionRepositorySelection(ctx context.Context, req pl
 			return s, err
 		}
 	}
-	s.Status = "completed"
-	s.ResultVersion = 1
-	s.ResultActor = req.Caller.Author
-	s.SubmittedVersion = s.Version
-	s.Version++
-	s.ResultAt = time.Now().UTC()
-	err = m.savePlatformSelectionLocked(s)
-	if err == nil {
-		m.wakeConnectNotificationsLocked()
+	return m.finishSelectionLocked(current, "completed", req.Caller.Author)
+}
+func validScionSelectionResult(s platformSelection) bool {
+	if s.Project != nil || len(s.Chats) != 0 {
+		return false
 	}
-	return s, err
+	if s.Status != "completed" {
+		return true
+	}
+	if !s.Account.Valid() || s.Account.Provider != "scion" {
+		return false
+	}
+	if s.Input.Kind == "account" {
+		return s.Draft.PlatformID != "" && (s.Input.Origin == "" || s.Account.Instance == s.Input.Origin) && validText(s.Draft.Name)
+	}
+	return s.Draft.Repository != nil
+}
+func (m *roomManager) scionSelectionCandidatesLocked(ctx context.Context, req platformSelectionRequest, s platformSelection, member platformMemberRequest) (any, error) {
+	q := member.repositoriesRequest()
+	q.Query, q.PageToken = req.Query, req.PageToken
+	m.mu.Unlock()
+	page, err := m.listScionRepositories(ctx, q)
+	m.mu.Lock()
+	if err == nil {
+		err = m.checkSelectionCurrentLocked(ctx, req, s, member)
+	}
+	return page, err
+}
+
+func scionSelectionResultSummary(s platformSelection) string {
+	object := map[string]string{"account": "账号", "repositories": "仓库"}[s.Input.Kind]
+	return selectionOutcomeSummary(s, "Scion ", object)
 }

@@ -75,6 +75,8 @@ func TestScionAccountSelectionLoginBrowser(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h, member := platformMemberHarness(t)
 			m := h.m
+			m.settings = settingsFromFile(t, writeStartupConfig(t, t.TempDir(), ""), true)
+			m.settings.observe = func() { m.updates.mark(uiUpdate{Topic: "settings"}) }
 			exe := scionAuthProgram(t)
 			m.config.environment = append(m.config.environment, "TEAMX_SCION_BIN="+exe)
 			var old managedPlatform

@@ -19,7 +19,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),path
    await page.screenshot({path:path.join(out,'account-before.png'),fullPage:true});
    await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(out,'account-mobile.png'),fullPage:true});await page.setViewportSize({width:1440,height:1050});
    await card.locator(`.platform-selection-candidates input[value="${input.platform_id}"]`).check();
-   await card.getByRole('button',{name:'提交选择',exact:true}).click();await card.getByText('选择已保存',{exact:true}).waitFor();
+   await card.getByRole('button',{name:'提交选择',exact:true}).click();await card.locator('.platform-interaction-result summary').waitFor();
   }else{
    await page.locator('#agent-tab-platforms').click();
    await page.getByRole('button',{name:'编辑 Scion 的通知设置',exact:true}).click();

@@ -4,8 +4,8 @@ package room
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,12 +57,17 @@ func platformConnectionBrowser(t *testing.T, assistant bool, samePage ...bool) {
 	eventLiveService(t, &eventHarness{m: m, room: other})
 	bin, dir := roomSetupFixture(t, "block")
 	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
-	server := httptest.NewServer(m)
+	server := browserTestServer(t, m)
 	defer server.Close()
 	m.config.endpoint = server.URL
 	binary := productionFixtureCLI(t)
 	env := cliToolEnv(server.URL, svc, member)
-	cliEnv := os.Environ()
+	token, revoke, tokenErr := m.config.access.issueExecution(executionBinding{ServiceInfo: svc.info, Caller: req.Caller})
+	if tokenErr != nil {
+		t.Fatal(tokenErr)
+	}
+	defer revoke()
+	cliEnv := append(os.Environ(), "TEAMX_EXECUTION_TOKEN="+token)
 	for _, key := range []string{"TEAMX_ENDPOINT", "TEAMX_ROOM_ID", "TEAMX_ROOM_INSTANCE", "TEAMX_SERVICE_EPOCH", "TEAMX_AGENT_ID", "TEAMX_MEMBERSHIP_ID"} {
 		cliEnv = append(cliEnv, key+"="+env(key))
 	}
@@ -70,7 +75,7 @@ func platformConnectionBrowser(t *testing.T, assistant bool, samePage ...bool) {
 	// saved connection or tool binding in this temporary data directory.
 	skill := exec.Command(binary, "platforms", "skill")
 	skill.Dir, skill.Env = t.TempDir(), cliEnv
-	if out, err := skill.CombinedOutput(); err != nil || !strings.Contains(string(out), "Connect Feishu") {
+	if out, err := skill.CombinedOutput(); err != nil || !strings.Contains(string(out), "Connect platforms") {
 		t.Fatal("standalone Skill discovery", err)
 	}
 	start := exec.Command(binary, "platforms", "connect", "start", "--provider", "lark", "--name", req.Input.Name, "--operation-id", req.OperationID, "--source-seq", "1")
@@ -96,7 +101,11 @@ func platformConnectionBrowser(t *testing.T, assistant bool, samePage ...bool) {
 		t.Fatalf("browser: %v\n%s", err, out)
 	}
 	t.Log(strings.TrimSpace(string(out)))
-	done := connectWait(t, m, req, func(op platformConnectOperation) bool { return connectTerminal(op.Status) })
+	var done platformConnectOperation
+	response := platformOnboardingHTTP(t, m, "/v1/platforms/connect/status", connectObservation(req), token)
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &done) != nil {
+		t.Fatal(response.Code, response.Body.String())
+	}
 	if done.Status != "completed" || done.Connection.Status != "connected" {
 		t.Fatal(done)
 	}

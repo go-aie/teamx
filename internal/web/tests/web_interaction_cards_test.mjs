@@ -1,0 +1,87 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {launch,settle} from './web_app_harness.mjs';
+import {fixture} from './web_member_platform_fixture.mjs';
+import {createPlatformInteractions} from '../assets/features/platform-interactions.mjs';
+import {createLarkCards} from '../assets/features/interaction-cards/lark.mjs';
+import {createGitLabInteractionAuthorization} from '../assets/features/gitlab-authorization.mjs';
+
+const operation=(id,kind)=>({operation_id:id,provider:'lark',agent_id:'a',membership_id:'member-a',source_seq:1,
+  source_author:{kind:'human',id:'tester'},created_at:'2026-11-28T01:00:00Z',version:1,status:'waiting',target_available:true,
+  interaction:{id,kind},application:{status:'pending'},authorization:{status:'pending'},connection:{status:'pending'}});
+
+test('an additional registered card coexists with a platform card, updates in place and releases its own resources',async()=>{
+  const ui=await launch(fixture()),hosts=new Map(),created=[],disposed=[],updates=[];
+  const native=operation('native','lark_authorization'),extra=operation('extra','test_progress');
+  let operations=[native,extra];
+  const state={managed:true,operator:'tester',installationID:'install',catalog:{service_epoch:'manager'},info:{room_id:'R',room_instance:'one',service_epoch:'runtime'}};
+  const runtime={state,notice(){},$:ui.el,supersede(){},observe:async()=>{}};
+  const env={document:ui.document,window:ui.window,request:async()=>({interactions:structuredClone(operations)})};
+  const conversationUI={capturePosition(){},restorePosition(){},renderInteractionMessages(entries){
+    for(const entry of entries)if(!hosts.has(entry.id))hosts.set(entry.id,ui.document.createElement('div'));
+    for(const [id] of hosts)if(!entries.some(entry=>entry.id===id))hosts.delete(id);
+    return hosts;
+  }};
+  const extraFactory=op=>{
+    const element=ui.document.createElement('section');created.push(element);
+    return {element,update(view){element.textContent=view.data.continuation?.state || view.data.status;updates.push(view.id);},dispose(){disposed.push(op.operation_id);element.remove();}};
+  };
+  const cards=createPlatformInteractions({env,runtime,conversationUI,settingsUI:{},roomsUI:{},cardFactories:context=>[
+    ...createLarkCards(context),['lark','connect','test_progress',extraFactory]
+  ]});
+  await cards.refreshPlatformInteractions();
+  const first=hosts.get('extra').children[0],nativeElement=hosts.get('native').children[0];
+  assert.equal(created.length,1);assert.equal(first.textContent,'waiting');
+  extra.continuation={state:'handled'};await cards.refreshPlatformInteractions();
+  assert.equal(hosts.get('extra').children[0],first);assert.equal(first.textContent,'handled');
+  assert.equal(hosts.get('native').children[0],nativeElement);
+  assert.equal(updates.length,2);
+  // Same ID with an unsupported kind must release the old active implementation.
+  extra.interaction.kind='unsupported';await cards.refreshPlatformInteractions();
+  assert.deepEqual(disposed,['extra']);assert.match(hosts.get('extra').children[0].textContent,/不支持此交互/);
+  extra.interaction.kind='test_progress';await cards.refreshPlatformInteractions();assert.equal(created.length,2);
+  // Changed operator/Room/Space installation ownership destroys prior editors.
+  state.operator='another';state.installationID='new-space-install';state.info={...state.info,room_instance:'two'};
+  operations=[];await cards.refreshPlatformInteractions();assert.deepEqual(disposed,['extra','extra']);assert.equal(hosts.size,0);
+  operations=[{...extra,source_author:{kind:'human',id:'another'}}];await cards.refreshPlatformInteractions();
+  assert.equal(created.length,3);cards.resetPlatformInteractions();assert.deepEqual(disposed,['extra','extra','extra']);
+});
+
+test('duplicate registration fails explicitly instead of replacing an existing implementation',()=>{
+  const state={};
+  assert.throws(()=>createPlatformInteractions({env:{},runtime:{state},cardFactories:()=>[
+    ['sample','connect','choice',()=>{}],['sample','connect','choice',()=>{}]
+  ]}),/duplicate interaction factory/);
+});
+
+for(const change of ['version','membership','operator','service'])test(`GitLab explicit authorization context fences a late ${change} change`,async()=>{
+  const op={...operation('gitlab','gitlab_authorization'),provider:'gitlab',origin:'https://gitlab.example',room_id:'R',room_instance:'one'};
+  let generation=0,resolveRead,writeCount=0,navigated=0,closed=0;
+  const errors=[],state={info:{room_id:'R',room_instance:'one',service_epoch:'runtime'}};
+  const scope={generation:()=>generation,current:g=>g===generation,busy:()=>false,begin(){},end(){},setError:(_,e)=>errors.push(e)};
+  const actions={readOperation:()=>new Promise(resolve=>resolveRead=resolve),identity:()=>({}),rememberAuthorization(){},reconcile:async()=>{}};
+  const env={window:{},request:async()=>{writeCount++;return {authorization_url:'https://gitlab.example/oauth/authorize'};}};
+  const authorization=createGitLabInteractionAuthorization({env,runtime:{state},scope,actions});
+  const pending=authorization.authorize(authorization.context(op),{application_id:'exact-app'},{opener:{},location:{replace(){navigated++;}},close(){closed++;}});
+  if(change==='version')op.version++;
+  else if(change==='membership')op.membership_id='replacement';
+  else if(change==='operator')generation++;
+  else state.info={...state.info,service_epoch:'replacement'};
+  resolveRead(op);await pending;await settle();
+  assert.equal(writeCount,0);assert.equal(navigated,0);assert.equal(closed,1);
+  assert.equal(errors.length,change==='version' || change==='membership' ? 1 : 0);
+});
+
+test('a late GitLab authorization receipt cannot navigate after leaving its owning scope',async()=>{
+  const op={...operation('gitlab','gitlab_authorization'),provider:'gitlab',origin:'https://gitlab.example',room_id:'R',room_instance:'one'};
+  let generation=0,resolveWrite,navigated=0,closed=0;
+  const state={info:{room_id:'R',room_instance:'one',service_epoch:'runtime'}};
+  const scope={generation:()=>generation,current:g=>g===generation,busy:()=>false,begin(){},end(){},setError(){assert.fail('a stale callback updated errors');}};
+  const actions={readOperation:async()=>op,identity:()=>({}),rememberAuthorization(){},reconcile:async()=>{}};
+  const env={window:{location:{assign(){navigated++;}}},request:()=>new Promise(resolve=>resolveWrite=resolve)};
+  const authorization=createGitLabInteractionAuthorization({env,runtime:{state},scope,actions});
+  const pending=authorization.authorize(authorization.context(op),{application_id:'exact-app'},{location:{replace(){navigated++;}},close(){closed++;}});
+  await settle();assert.equal(typeof resolveWrite,'function');generation++;
+  resolveWrite({authorization_url:'https://gitlab.example/oauth/authorize?state=old'});await pending;
+  assert.equal(navigated,0);assert.equal(closed,1);
+});

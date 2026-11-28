@@ -37,8 +37,8 @@ const {join}=require('node:path');
   assert.equal(receipt.operation_id,id);assert.equal(receipt.status,'completed');
   if(provider==='lark')assert.deepEqual(receipt.draft.chat_ids,['oc_group_three']);
   else {assert.equal(receipt.project.id,8);assert.equal(receipt.project.path_with_namespace||receipt.project.path,'other/project');}
-  await card.getByText('选择已保存',{exact:true}).waitFor();
-  await page.reload();await card.getByText('选择已保存',{exact:true}).waitFor();
+  await card.locator('.platform-interaction-result summary').waitFor();
+  await page.reload();await card.locator('.platform-interaction-result summary').waitFor();
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({status:'passed',component_visible_ms:visibleMs,component_visible_at_ms:visibleAtMS,operation_id:id,result_version:receipt.result_version,search:true,pagination:true,mobile:true,reload:true}));
  } finally {await browser.close();}

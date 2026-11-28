@@ -31,10 +31,7 @@ func testGitLabSelectionBrowser(t *testing.T, realRead func(*testing.T, *httptes
 	m, svc, member, settings, req := gitlabProjectSelectionFixtureFor(t, func(t *testing.T) (*roomManager, *service, MemberState, platformConnectRequest) {
 		return connectFixtureWithMembers(t, true, "请在 GitLab 选择用于只读检查的项目。不要评论、合并或更改通知。", 2)
 	})
-	server := browserTestServer(t, m)
-	defer server.Close()
-	m.config.endpoint = server.URL
-	svc.endpoint, svc.cliPath = server.URL, os.Args[0]
+	svc.endpoint, svc.cliPath = m.config.endpoint, os.Args[0]
 	initial, err := svc.store.LoadRoom()
 	if err != nil {
 		t.Fatal(err)
@@ -67,6 +64,10 @@ func testGitLabSelectionBrowser(t *testing.T, realRead func(*testing.T, *httptes
 	mode := "inbox"
 	req.Notify = &mode
 	selectionCall(t, m, "start", req, false)
+	server := browserTestServer(t, m)
+	defer server.Close()
+	m.config.endpoint = server.URL
+	svc.endpoint, svc.cliPath = server.URL, os.Args[0]
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	browser := exec.CommandContext(ctx, "node", "testdata/platform_selection_gitlab_browser.cjs", server.URL, req.OperationID, req.RoomInstance, id.MembershipID)
@@ -75,7 +76,7 @@ func testGitLabSelectionBrowser(t *testing.T, realRead func(*testing.T, *httptes
 	} else {
 		t.Log(string(out))
 	}
-	receipt := selectionCall(t, m, "status", selectionQuery(req, false), false)
+	receipt := browserSelectionCall(t, m, "status", selectionQuery(req, false))
 	if receipt.Status != "completed" || receipt.Project == nil || receipt.Project.ID != 8 || receipt.Project.Path != "other/project" {
 		t.Fatal(receipt)
 	}
@@ -101,7 +102,7 @@ func testGitLabSelectionBrowser(t *testing.T, realRead func(*testing.T, *httptes
 	wrong := selectionQuery(req, false)
 	other := state.Members[1]
 	wrong.Caller = agentCaller(other.AgentID, other.MembershipID)
-	if w := managerHTTP(m, "/v1/platforms/selection/status", wrong); w.Code != http.StatusForbidden {
+	if w := browserSelectionResponse(t, m, "status", wrong); w.Code != http.StatusForbidden {
 		t.Fatal("another member could inspect the private operation", w.Code)
 	}
 	if err := svc.store.SaveAgent(AgentSnapshot{Version: formatVersion, MemberIdentity: id, InputStateRef: "input-state.json",
@@ -161,13 +162,13 @@ func testGitLabSelectionBrowser(t *testing.T, realRead func(*testing.T, *httptes
 			t.Fatal("the original agent did not read the exact selection result")
 		}
 	}
-	status := selectionCall(t, m, "status", selectionQuery(req, false), false)
+	status := browserSelectionCall(t, m, "status", selectionQuery(req, false))
 	if status.Continuation.State != "consumed" || status.Project == nil || status.Project.ID != receipt.Project.ID {
 		t.Fatal("selection status did not reflect the agent read", status.Continuation)
 	}
 	ack := selectionQuery(req, false)
 	ack.ResultVersion = status.ResultVersion
-	if acked := selectionCall(t, m, "acknowledge", ack, false); acked.Continuation.State != "handled" {
+	if acked := browserSelectionCall(t, m, "acknowledge", ack); acked.Continuation.State != "handled" {
 		t.Fatal("the acknowledged version was not handled", acked.Continuation)
 	}
 	server.Close()
@@ -191,4 +192,24 @@ func testGitLabSelectionBrowser(t *testing.T, realRead func(*testing.T, *httptes
 	if err != nil || after.LatestSeq != state.LatestSeq {
 		t.Fatal("restart changed the Room event sequence", err)
 	}
+}
+
+func browserSelectionCall(t *testing.T, m *roomManager, action string, req platformSelectionRequest) platformSelectionView {
+	t.Helper()
+	response := browserSelectionResponse(t, m, action, req)
+	var view platformSelectionView
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &view) != nil {
+		t.Fatal(response.Code, response.Body.String())
+	}
+	return view
+}
+
+func browserSelectionResponse(t *testing.T, m *roomManager, action string, req platformSelectionRequest) *httptest.ResponseRecorder {
+	t.Helper()
+	token, revoke, err := m.config.access.issueExecution(executionBinding{ServiceInfo: req.ServiceInfo, Caller: req.Caller})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer revoke()
+	return platformOnboardingHTTP(t, m, "/v1/platforms/selection/"+action, req, token)
 }

@@ -37,7 +37,7 @@ func TestPlatformConnectInteractionProjectionAndBoundaries(t *testing.T) {
 	human := interactionRequest(svc, op)
 	before, _ := os.ReadFile(m.connectPath(op.ID))
 	views := interactionList(t, m, human)
-	if len(views) != 1 || views[0].SourceSeq != op.Source.Seq || views[0].MemberIdentity != op.MemberIdentity || views[0].Interaction.URL != s.URL || views[0].Interaction.QRCodeURL == "" {
+	if len(views) != 1 || views[0].SourceSeq != op.Source.Seq || !views[0].CreatedAt.Equal(op.CreatedAt) || views[0].SourceAuthor != op.Source.Author || views[0].MemberIdentity != op.MemberIdentity || views[0].Interaction.URL != s.URL || views[0].Interaction.QRCodeURL == "" {
 		t.Fatal(views)
 	}
 	after, _ := os.ReadFile(m.connectPath(op.ID))

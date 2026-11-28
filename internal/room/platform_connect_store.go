@@ -104,13 +104,7 @@ func validPlatformConnect(op platformConnectOperation) bool {
 	if op.Schema == 1 && (op.Input.Intent != "" || len(op.AuthorizationTargets) != 0 || len(op.AuthorizationImpact) != 0 || op.Permissions != nil) {
 		return false
 	}
-	if !validLarkAuthorizationTargets(op) {
-		return false
-	}
 	if !validConnectProvider(op) {
-		return false
-	}
-	if op.Profile != nil && (!lark.ValidProfile(*op.Profile) || op.Profile.Brand != "feishu") {
 		return false
 	}
 	if op.Account != (platform.AccountIdentity{}) && (!op.Account.Valid() || op.Account.Provider != op.Input.Provider || op.Account.Instance != connectOrigin(op.Input)) {

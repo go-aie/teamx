@@ -1,6 +1,6 @@
 import { spaceURL, spaceCapabilities } from "../space-context.mjs";
 // GitLab application setup and OAuth authorization lifecycle.
-export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI, onboardingUI, interactionsUI }) {
+export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI, onboardingUI, interactionAuthorization }) {
   const { document, window, Option, request } = env;
   const { state, $, setSelectOptions } = runtime;
 
@@ -252,10 +252,8 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
       if(JSON.stringify(state.info)!==JSON.stringify(op.service)){popup?.close();connectionsUI.connectionFeedback("会话已变化，请返回原对话继续。","error");return;}
       const prepared=candidate || await prepareGitLabPlatform();
       if(!prepared || !["ready","owner_verification_required"].includes(prepared.status)){popup?.close();connectionsUI.connectionFeedback("请先选择或配置兼容应用。","error");return;}
-      const current=interactionsUI.platformInteractionState.operations.find(v=>v.operation_id===op.operation_id);
-      if(!current){popup?.close();return;}
-      const card={op:current};
-      await interactionsUI.authorizeGitLabInteraction(card,prepared.client_import_id ? {client_import_id:prepared.client_import_id} : {application_id:prepared.application_id},popup);
+      await interactionAuthorization.authorize(op,prepared.client_import_id ? {client_import_id:prepared.client_import_id} : {application_id:prepared.application_id},popup);
+      if(!interactionAuthorization.isCurrent(op))return;
       connectionsUI.showPlatformList();await connectionsUI.loadPlatforms();
       return;
     }

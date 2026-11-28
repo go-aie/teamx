@@ -4,20 +4,12 @@ import (
 	"context"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/go-aie/teamx/internal/platform/gitlab"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
-// Empty provider is the persisted Feishu selection contract.
-func selectionProvider(in platformSelectionInput) string {
-	if in.Provider == "" {
-		return "lark"
-	}
-	return in.Provider
-}
 func validGitLabSelectionInput(in platformSelectionInput) bool {
 	if !gitlab.ValidProjectSearch(in.Query) {
 		return false
@@ -29,7 +21,7 @@ func validGitLabSelectionInput(in platformSelectionInput) bool {
 	return in.Kind == "projects" && in.Origin == "" && tool.OpaqueID(in.PlatformID) && in.PlatformVersion > 0
 }
 func validGitLabSelectionDraft(in platformSelectionInput, d platformSelectionDraft) bool {
-	if len(d.ChatIDs) != 0 || d.GroupMessageMode != "" {
+	if d.Repository != nil || d.Workspace != nil || len(d.ChatIDs) != 0 || d.GroupMessageMode != "" {
 		return false
 	}
 	if in.Kind == "account" {
@@ -61,25 +53,6 @@ func selectionProjectPage(token string) (int, error) {
 	return n, nil
 }
 
-// Called after every remote candidate read; account and member are checked again
-// even when another tab has submitted or cancelled the form during the read.
-func (m *roomManager) checkProjectSelectionCurrentLocked(ctx context.Context, req platformSelectionRequest, s platformSelection, member platformMemberRequest) error {
-	current, err := m.readPlatformSelectionLocked(s.ID)
-	if err == nil {
-		err = m.checkSelectionCallerLocked(ctx, req, &current, true)
-	}
-	if err == nil && (current.Status != "waiting" || current.Version != s.Version || !time.Now().Before(current.ExpiresAt)) {
-		err = ErrConflict
-	}
-	if err != nil {
-		return err
-	}
-	a, err := m.platformMemberAccountLocked(ctx, member)
-	if err == nil && a.Identity != s.Account {
-		err = ErrConflict
-	}
-	return err
-}
 func (m *roomManager) submitGitLabProjectSelection(ctx context.Context, req platformSelectionRequest, s platformSelection, member platformMemberRequest) (platformSelection, error) {
 	if s.Draft.ProjectID <= 0 {
 		return s, ErrRequest
@@ -92,28 +65,48 @@ func (m *roomManager) submitGitLabProjectSelection(ctx context.Context, req plat
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	current, err := m.readPlatformSelectionLocked(s.ID)
+	current, err := m.selectionAfterReadLocked(ctx, req, s, member)
+	if err != nil || current.Status == "completed" {
+		return current, err
+	}
+	current.Project = &page.Projects[0]
+	return m.finishSelectionLocked(current, "completed", req.Caller.Author)
+}
+func validGitLabSelectionResult(s platformSelection) bool {
+	if len(s.Chats) != 0 || s.Input.Kind != "projects" && s.Project != nil {
+		return false
+	}
+	if s.Status != "completed" {
+		return true
+	}
+	if !s.Account.Valid() || s.Account.Provider != "gitlab" {
+		return false
+	}
+	if s.Input.Kind == "account" {
+		return s.Draft.PlatformID != "" && s.Account.Instance == s.Input.Origin && validText(s.Draft.Name)
+	}
+	return s.Project != nil && s.Project.ID == s.Draft.ProjectID && s.Project.Path == s.Draft.ProjectPath && s.Project.Name != ""
+}
+func (m *roomManager) gitlabSelectionCandidatesLocked(ctx context.Context, req platformSelectionRequest, s platformSelection, member platformMemberRequest) (any, error) {
+	q := member.projectsRequest()
+	q.Search = req.Query
+	if req.PageToken != "" {
+		n, err := selectionProjectPage(req.PageToken)
+		if err != nil {
+			return nil, err
+		}
+		q.Page = n
+	}
+	m.mu.Unlock()
+	page, err := m.listGitLabProjects(ctx, q)
+	m.mu.Lock()
 	if err == nil {
-		err = m.checkSelectionCallerLocked(ctx, req, &current, true)
+		err = m.checkSelectionCurrentLocked(ctx, req, s, member)
 	}
-	if err == nil && current.Status == "completed" && current.SubmittedVersion == req.Version {
-		return current, nil
-	}
-	if err == nil {
-		err = m.checkProjectSelectionCurrentLocked(ctx, req, s, member)
-	}
-	if err != nil {
-		return s, err
-	}
-	s.Project = &page.Projects[0]
-	s.Status = "completed"
-	s.ResultVersion = 1
-	s.SubmittedVersion = s.Version
-	s.Version++
-	s.ResultAt = time.Now().UTC()
-	err = m.savePlatformSelectionLocked(s)
-	if err == nil {
-		m.wakeConnectNotificationsLocked()
-	}
-	return s, err
+	return page, err
+}
+
+func gitlabSelectionResultSummary(s platformSelection) string {
+	object := map[string]string{"account": "账号", "projects": "项目"}[s.Input.Kind]
+	return selectionOutcomeSummary(s, "GitLab ", object)
 }

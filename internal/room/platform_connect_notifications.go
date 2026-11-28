@@ -287,7 +287,7 @@ func (m *roomManager) deliverConnectResultLocked(ctx context.Context, op platfor
 		}
 	}
 	m.deliverOperationResultLocked(ctx, op.MemberIdentity, n, m.saveConnectNotificationLocked, roomOperationDelivery{
-		Actor: Author{Kind: "system", ID: "system"}, Summary: "连接结果已更新",
+		Actor: Author{Kind: "system", ID: "system"}, Summary: connectResultSummary(op),
 		Notify: n.Mode == "inbox" && !handled && op.Status != "cancelled" && op.Status != "expired",
 	})
 }

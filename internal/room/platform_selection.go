@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"time"
 
@@ -78,6 +77,7 @@ type platformSelectionRequest struct {
 	PageToken     string                  `json:"page_token,omitempty"`
 }
 type platformSelectionView struct {
+	SourceAuthor   Author               `json:"source_author"`
 	WorkspaceOffer *scionWorkspaceOffer `json:"workspace_offer,omitempty"`
 	Workspace      *scionWorkspaceLink  `json:"workspace,omitempty"`
 	platformSelection
@@ -91,38 +91,8 @@ func (m *roomManager) selectionPath(id string) string {
 	return filepath.Join(m.store.dir, "platform-selections", id+".json")
 }
 func validSelectionDraft(in platformSelectionInput, d platformSelectionDraft) bool {
-	if selectionProvider(in) == "scion" {
-		return validScionSelectionDraft(in, d)
-	}
-	if d.Repository != nil || d.Workspace != nil {
-		return false
-	}
-	if selectionProvider(in) == "gitlab" {
-		return validGitLabSelectionDraft(in, d)
-	}
-	if d.ProjectID != 0 || d.ProjectPath != "" || d.EventsFilter != nil {
-		return false
-	}
-	if in.Kind == "account" {
-		if d.Name != "" {
-			name, _, err := registry.Normalize(d.Name, lark.Origin("feishu"))
-			if err != nil || name != d.Name {
-				return false
-			}
-		}
-		return len(d.ChatIDs) == 0 && d.GroupMessageMode == "" && len(d.Name) <= 128 && (d.Name == "" || validText(d.Name)) && (d.PlatformID == "" && d.PlatformVersion == 0 || tool.OpaqueID(d.PlatformID) && d.PlatformVersion > 0)
-	}
-	if in.Kind != "groups" || d.PlatformID != "" || d.PlatformVersion != 0 || d.Name != "" || len(d.ChatIDs) > 32 || d.GroupMessageMode != "" && d.GroupMessageMode != "all" && d.GroupMessageMode != "mentions" {
-		return false
-	}
-	seen := map[string]bool{}
-	for _, id := range d.ChatIDs {
-		if !(lark.Chat{ID: id, Mode: "group"}).Valid() || seen[id] {
-			return false
-		}
-		seen[id] = true
-	}
-	return true
+	h, ok := selectionHandler(in)
+	return ok && h.validDraft(in, d)
 }
 func (m *roomManager) readPlatformSelectionLocked(id string) (platformSelection, error) {
 	var s platformSelection
@@ -155,47 +125,15 @@ func (m *roomManager) readPlatformSelectionLocked(id string) (platformSelection,
 	} else if s.Status != "completed" && s.Status != "cancelled" && s.Status != "expired" || s.ResultVersion != 1 || s.ResultAt.IsZero() || s.SubmittedVersion == 0 {
 		return s, ErrInvalid
 	}
-	if s.Input.Kind != "projects" && s.Project != nil || (selectionProvider(s.Input) == "gitlab" || selectionProvider(s.Input) == "scion") && len(s.Chats) != 0 {
+	if h, ok := selectionHandler(s.Input); !ok || !h.validResult(s) {
 		return s, ErrInvalid
 	}
-	if s.Status == "completed" {
-		if selectionProvider(s.Input) == "scion" && (!s.Account.Valid() || s.Input.Kind == "account" && (s.Draft.PlatformID == "" || s.Input.Origin != "" && s.Account.Instance != s.Input.Origin) || s.Input.Kind == "repositories" && s.Draft.Repository == nil) {
-			return s, ErrInvalid
-		}
-		if selectionProvider(s.Input) == "gitlab" && s.Input.Kind == "account" && (s.Draft.PlatformID == "" || !s.Account.Valid() || s.Account.Instance != s.Input.Origin) {
-			return s, ErrInvalid
-		}
-		if s.Input.Kind == "projects" && (s.Account.Provider != "gitlab" || !s.Account.Valid() || s.Project == nil || s.Project.ID != s.Draft.ProjectID || s.Project.Path != s.Draft.ProjectPath || s.Project.Name == "") {
-			return s, ErrInvalid
-		}
-		if s.Account.Valid() && s.Account.Provider != selectionProvider(s.Input) {
-			return s, ErrInvalid
-		}
-		if s.Input.Kind == "groups" && (!s.Account.Valid() || len(s.Chats) != len(s.Draft.ChatIDs) || len(s.Chats) == 0) {
-			return s, ErrInvalid
-		}
-		for i, c := range s.Chats {
-			if !c.Valid() || c.Mode == "p2p" || c.ID != s.Draft.ChatIDs[i] {
-				return s, ErrInvalid
-			}
-		}
-		if s.Input.Kind == "account" && (s.Draft.PlatformID != "" && !s.Account.Valid() || !validText(s.Draft.Name)) {
-			return s, ErrInvalid
-		}
-	}
+
 	return s, nil
 }
 func validSelectionInput(in platformSelectionInput) bool {
-	if selectionProvider(in) == "scion" {
-		return validScionSelectionInput(in)
-	}
-	if selectionProvider(in) == "gitlab" {
-		return validGitLabSelectionInput(in)
-	}
-	if in.Provider != "" && in.Provider != "lark" || in.Origin != "" {
-		return false
-	}
-	return len(in.Query) <= 256 && !strings.ContainsAny(in.Query, "\x00\r\n") && (in.Kind == "account" && in.PlatformID == "" && in.PlatformVersion == 0 && in.Query == "" || in.Kind == "groups" && tool.OpaqueID(in.PlatformID) && in.PlatformVersion > 0)
+	h, ok := selectionHandler(in)
+	return ok && h.validInput(in)
 }
 func (m *roomManager) savePlatformSelectionLocked(s platformSelection) error {
 	if err := m.store.check(true); err != nil {
@@ -263,7 +201,7 @@ func (m *roomManager) selectionViewLocked(s platformSelection) (platformSelectio
 		return platformSelectionView{}, err
 	}
 	continuation, err := m.operationContinuationLocked(s.MemberIdentity, s.Status != "waiting", n)
-	v := platformSelectionView{platformSelection: s, SourceSeq: s.Source.Seq, Interaction: platformConnectInteraction{ID: s.ID, Kind: "platform_" + s.Input.Kind}, TargetAvailable: available, Continuation: continuation}
+	v := platformSelectionView{platformSelection: s, SourceAuthor: s.Source.Author, SourceSeq: s.Source.Seq, Interaction: platformConnectInteraction{ID: s.ID, Kind: "platform_" + s.Input.Kind}, TargetAvailable: available, Continuation: continuation}
 	if s.Input.Provider == "scion" && s.Input.Kind == "repositories" {
 		if s.Status == "waiting" {
 			v.WorkspaceOffer = m.scionWorkspaceOfferLocked(s.RoomIdentity)
@@ -350,23 +288,11 @@ func (m *roomManager) startPlatformSelectionLocked(ctx context.Context, req plat
 	}
 	now := time.Now().UTC()
 	s = platformSelection{Schema: 1, MemberIdentity: MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, ID: req.OperationID, Source: source, Input: *req.Input, InitialDraft: d, Draft: d, Version: 1, Status: "waiting", CreatedAt: now, ExpiresAt: now.Add(24 * time.Hour)}
-	if s.Input.Kind == "projects" || s.Input.Kind == "repositories" {
-		a, err := m.platformMemberAccountLocked(ctx, s.memberRequest(req.ServiceInfo))
-		if err != nil {
-			return s, err
-		}
-		if a.Identity.Provider != selectionProvider(s.Input) {
-			return s, ErrRequest
-		}
-		s.Account = a.Identity
+	h, _ := selectionHandler(s.Input)
+	if err := h.prepareLocked(m, ctx, &s, s.memberRequest(req.ServiceInfo)); err != nil {
+		return s, err
 	}
-	if s.Input.Kind == "groups" {
-		a, err := m.checkLarkChatsLocked(ctx, s.memberRequest(req.ServiceInfo).chatsRequest(), nil)
-		if err != nil {
-			return s, err
-		}
-		s.Account = a.Identity
-	}
+
 	return s, m.savePlatformSelectionLocked(s)
 }
 
@@ -374,26 +300,23 @@ func (m *roomManager) startPlatformSelectionLocked(ctx context.Context, req plat
 // rechecks the exact draft version before saving the single immutable result.
 func (m *roomManager) submitPlatformSelection(ctx context.Context, req platformSelectionRequest) (platformSelection, error) {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	s, err := m.readPlatformSelectionLocked(req.OperationID)
 	if err == nil {
 		err = m.checkSelectionCallerLocked(ctx, req, &s, true)
 	}
 	if err != nil {
-		m.mu.Unlock()
 		return s, err
 	}
 	if s.Status == "completed" && s.SubmittedVersion == req.Version {
-		m.mu.Unlock()
 		return s, nil
 	}
-	if s.Status != "waiting" || s.Version != req.Version || !time.Now().Before(s.ExpiresAt) {
-		m.mu.Unlock()
-		return s, ErrConflict
+	if err := selectionWaitingVersion(s, req.Version); err != nil {
+		return s, err
 	}
 	svc, _ := m.runtimeServiceLocked(s.RoomIdentity)
 	member := s.memberRequest(svc.info)
-	if err = m.checkToolMemberLocked(ctx, toolsRequest{ServiceInfo: member.ServiceInfo, Caller: member.Caller}); err != nil {
-		m.mu.Unlock()
+	if err := m.checkToolMemberLocked(ctx, toolsRequest{ServiceInfo: member.ServiceInfo, Caller: member.Caller}); err != nil {
 		return s, err
 	}
 	if s.Input.Kind == "account" {
@@ -429,69 +352,25 @@ func (m *roomManager) submitPlatformSelection(ctx context.Context, req platformS
 			if !found {
 				err = ErrConflict
 			}
-		} else if selectionProvider(s.Input) == "gitlab" || selectionProvider(s.Input) == "scion" || !validText(s.Draft.Name) {
+		} else if !validText(s.Draft.Name) {
+			err = ErrRequest
+		}
+		result := s
+		result.Status = "completed"
+		h, _ := selectionHandler(s.Input)
+		if err == nil && !h.validResult(result) {
 			err = ErrRequest
 		}
 		if err != nil {
-			m.mu.Unlock()
 			return s, err
 		}
-	} else if s.Input.Kind == "repositories" {
-		m.mu.Unlock()
-		return m.submitScionRepositorySelection(ctx, req, s, member)
-	} else if s.Input.Kind == "projects" {
-		m.mu.Unlock()
-		return m.submitGitLabProjectSelection(ctx, req, s, member)
-	} else {
-		if len(s.Draft.ChatIDs) == 0 {
-			m.mu.Unlock()
-			return s, ErrRequest
-		}
-		q := member.chatsRequest()
-		q.verifyIDs = s.Draft.ChatIDs
-		m.mu.Unlock()
-		page, e := m.listLarkChats(ctx, q)
-		m.mu.Lock()
-		if e != nil {
-			m.mu.Unlock()
-			return s, e
-		}
-		current, e := m.readPlatformSelectionLocked(s.ID)
-		if e == nil {
-			e = m.checkSelectionCallerLocked(ctx, req, &current, true)
-		}
-		if e == nil && current.Status == "completed" && current.SubmittedVersion == req.Version {
-			m.mu.Unlock()
-			return current, nil
-		}
-		if e == nil && (current.Status != "waiting" || current.Version != req.Version || !time.Now().Before(current.ExpiresAt)) {
-			e = ErrConflict
-		}
-		if e == nil {
-			a, checkErr := m.checkLarkChatsLocked(ctx, q, nil)
-			e = checkErr
-			if e == nil && a.Identity != s.Account {
-				e = ErrConflict
-			}
-		}
-		if e != nil {
-			m.mu.Unlock()
-			return s, e
-		}
-		s.Chats = page.Chats
+		return m.finishSelectionLocked(s, "completed", req.Caller.Author)
 	}
-	s.Status = "completed"
-	s.ResultVersion = 1
-	s.ResultActor = req.Caller.Author
-	s.SubmittedVersion = s.Version
-	s.Version++
-	s.ResultAt = time.Now().UTC()
-	err = m.savePlatformSelectionLocked(s)
-	if err == nil {
-		m.wakeConnectNotificationsLocked()
-	}
+	h, _ := selectionHandler(s.Input)
 	m.mu.Unlock()
-	return s, err
+	result, err := h.submit(m, ctx, req, s, member)
+	m.mu.Lock()
+	return result, err
 }
 
 func (m *roomManager) servePlatformSelection(w http.ResponseWriter, r *http.Request) {
@@ -591,8 +470,7 @@ func (m *roomManager) servePlatformSelection(w http.ResponseWriter, r *http.Requ
 				if action == "cancel" && s.Status == "cancelled" && s.SubmittedVersion == req.Version {
 					break
 				}
-				if s.Status != "waiting" || s.Version != req.Version || !time.Now().Before(s.ExpiresAt) {
-					err = ErrConflict
+				if err = selectionWaitingVersion(s, req.Version); err != nil {
 					break
 				}
 				if action == "update" {
@@ -606,17 +484,15 @@ func (m *roomManager) servePlatformSelection(w http.ResponseWriter, r *http.Requ
 					}
 					s.Draft = *req.Draft
 				} else {
-					s.ResultActor = req.Caller.Author
-					s.Status = "cancelled"
-					s.ResultVersion = 1
-					s.SubmittedVersion = s.Version
-					s.ResultAt = time.Now().UTC()
+					s, err = m.finishSelectionLocked(s, "cancelled", req.Caller.Author)
+					break
 				}
 				s.Version++
 				err = m.savePlatformSelectionLocked(s)
 				if err == nil {
 					m.wakeConnectNotificationsLocked()
 				}
+
 			case "acknowledge":
 				if s.ResultVersion == 0 || req.ResultVersion != s.ResultVersion {
 					err = ErrConflict
@@ -645,55 +521,9 @@ func (m *roomManager) servePlatformSelection(w http.ResponseWriter, r *http.Requ
 				}
 				if s.Input.Kind == "account" {
 					result, err = m.selectionAccountsForInputLocked(s.Input)
-				} else if s.Input.Kind == "repositories" {
-					q := member.repositoriesRequest()
-					q.Query, q.PageToken = req.Query, req.PageToken
-					m.mu.Unlock()
-					var page scion.RepositoryPage
-					page, err = m.listScionRepositories(r.Context(), q)
-					m.mu.Lock()
-					if err == nil {
-						err = m.checkProjectSelectionCurrentLocked(r.Context(), req, s, member)
-					}
-					result = page
-				} else if s.Input.Kind == "projects" {
-					q := member.projectsRequest()
-					q.Search = req.Query
-					var page gitlab.ProjectPage
-					if req.PageToken != "" {
-						n, e := selectionProjectPage(req.PageToken)
-						err = e
-						q.Page = n
-					}
-					if err == nil {
-						m.mu.Unlock()
-						page, err = m.listGitLabProjects(r.Context(), q)
-						m.mu.Lock()
-						if err == nil {
-							err = m.checkProjectSelectionCurrentLocked(r.Context(), req, s, member)
-						}
-					}
-					result = page
 				} else {
-					q := member.chatsRequest()
-					q.Query = req.Query
-					q.PageToken = req.PageToken
-					m.mu.Unlock()
-					var page lark.ChatPage
-					page, err = m.listLarkChats(r.Context(), q)
-					m.mu.Lock()
-					if err == nil {
-						var current platformSelection
-						current, err = m.readPlatformSelectionLocked(s.ID)
-						if err == nil {
-							err = m.checkSelectionCallerLocked(r.Context(), req, &current, true)
-						}
-						if err == nil && (current.Status != "waiting" || !time.Now().Before(current.ExpiresAt)) {
-							err = ErrConflict
-						}
-					}
-					page.Chats = slices.DeleteFunc(page.Chats, func(c lark.Chat) bool { return c.Mode == "p2p" })
-					result = page
+					h, _ := selectionHandler(s.Input)
+					result, err = h.candidatesLocked(m, r.Context(), req, s, member)
 				}
 			default:
 				err = ErrRequest
@@ -792,12 +622,8 @@ func (m *roomManager) deliverPlatformSelectionLocked(ctx context.Context, id str
 		return
 	}
 	if s.Status == "waiting" && !time.Now().Before(s.ExpiresAt) {
-		s.Status = "expired"
-		s.SubmittedVersion = s.Version
-		s.Version++
-		s.ResultVersion = 1
-		s.ResultAt = time.Now().UTC()
-		if m.savePlatformSelectionLocked(s) != nil {
+		s, err = m.finishSelectionLocked(s, "expired", Author{})
+		if err != nil {
 			return
 		}
 	}
@@ -825,7 +651,7 @@ func (m *roomManager) deliverPlatformSelectionLocked(ctx context.Context, id str
 		actor = Author{Kind: "system", ID: "system"}
 	}
 	m.deliverOperationResultLocked(ctx, s.MemberIdentity, n, m.saveSelectionNotificationLocked, roomOperationDelivery{
-		Actor: actor, Summary: "选择结果已更新",
+		Actor: actor, Summary: selectionResultSummary(s),
 		Notify: n.Mode == "inbox" && !handled && s.Status != "cancelled" && s.Status != "expired",
 	})
 }
