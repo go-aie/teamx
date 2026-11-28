@@ -24,6 +24,153 @@ function roomFixture() {
   return api;
 }
 
+const openCount = api => api.calls.filter(call => call.path === "/v1/rooms/open").length;
+const savedSelection = room => new Map([["teamx.selected-room", JSON.stringify({ room_id: room.room_id, room_instance: room.room_instance })]]);
+function completeOpen(api, room, body) {
+  room.runtime_status = "ready"; delete room.runtime_error;
+  room.service = { room_id: room.room_id, room_instance: room.room_instance, service_epoch: `runtime-${room.room_id}` };
+  return { ...body, status: "completed", service: room.service };
+}
+
+for (const direct of [false, true]) {
+  test(`reload automatically opens the selected closed ${direct ? "direct" : "group"} conversation once`, async () => {
+    const api = roomFixture(), room = api.rooms[1];
+    room.is_direct = direct; room.runtime_status = "closed"; delete room.service;
+    if (direct) api.members.splice(1);
+    api.roomHook = (path, body) => path === "/v1/rooms/open" ? completeOpen(api, room, body) : undefined;
+    const ui = await launch(api, savedSelection(room));
+    assert.equal(ui.el("room-name").textContent, "S");
+    assert.equal(ui.el("message-input").disabled, false);
+    await ui.draft("Continue");
+    assert.equal(ui.el("send").disabled, false);
+    assert.equal(ui.el("direct-settings-loading").hidden, true);
+    assert.equal(ui.el("activity-dialog").open, direct);
+    assert.equal(messageText(ui, 1), "Message S");
+    await ui.refresh(); await ui.refresh();
+    assert.equal(openCount(api), 1);
+    assert.equal(count(api, "/v1/send"), 0);
+    assert.equal(count(api, "/v1/member/run"), 0);
+  });
+
+  test(`reload waits for the selected ${direct ? "direct" : "group"} recovery and presents failure with an explicit retry`, async () => {
+    const api = roomFixture(), room = api.rooms[0];
+    room.is_direct = direct; room.runtime_status = "opening"; room.busy = true; delete room.service;
+    if (direct) api.members.splice(1);
+    const ui = await launch(api, savedSelection(room));
+    assert.equal(ui.el("empty").querySelector("h2").textContent, "正在恢复会话…");
+    assert.equal(ui.el("member-list-view").hidden, false);
+    assert.equal(ui.el("member-list-view").dataset.unavailable, "true");
+    assert.equal(ui.el("retry-room-open").hidden, true);
+    assert.equal(ui.el("message-input").disabled, true);
+    assert.equal(ui.el("workspace").inert, false);
+    assert.equal(openCount(api), 0);
+    room.runtime_status = "failed"; room.busy = false; room.runtime_error = "previous Room shutdown requires inspection";
+    await ui.refresh();
+    assert.equal(ui.el("empty").querySelector("h2").textContent, "会话恢复失败");
+    assert.equal(ui.el("empty").querySelector("p").textContent, room.runtime_error);
+    assert.match(ui.el("direct-settings-loading").textContent, /会话恢复失败/);
+    assert.equal(ui.el("retry-room-open").hidden, false);
+    await ui.refresh();
+    assert.equal(openCount(api), 0);
+    api.roomHook = (path, body) => path === "/v1/rooms/open" ? completeOpen(api, room, body) : undefined;
+    await ui.el("retry-room-open").emit("click"); await settle();
+    assert.equal(openCount(api), 1);
+    assert.equal(ui.el("message-input").disabled, false);
+    assert.equal(ui.el("direct-settings-loading").hidden, true);
+    assert.equal(ui.el("retry-room-open").hidden, true);
+  });
+}
+
+test("a selection waits for backend startup recovery without another open", async () => {
+  const api = roomFixture(), room = api.rooms[0];
+  room.runtime_status = "opening"; delete room.service;
+  const ui = await launch(api, savedSelection(room));
+  completeOpen(api, room, {});
+  await ui.refresh(); await settle(); await ui.draft("Continue");
+  assert.equal(ui.el("send").disabled, false);
+  assert.equal(ui.el("direct-settings-loading").hidden, true);
+  assert.equal(openCount(api), 0);
+});
+
+test("failed automatic opening stops retrying and retains an actionable error even before catalog convergence", async () => {
+  const api = roomFixture(), room = api.rooms[0];
+  room.runtime_status = "closed"; delete room.service;
+  api.roomHook = (path, body) => path === "/v1/rooms/open" ? { ...body, status: "failed", error: "settlement unverified" } : undefined;
+  const ui = await launch(api, savedSelection(room));
+  await ui.refresh(); await ui.refresh();
+  assert.equal(openCount(api), 1);
+  assert.equal(ui.el("empty").querySelector("h2").textContent, "会话恢复失败");
+  assert.equal(ui.el("empty").querySelector("p").textContent, "settlement unverified");
+  assert.equal(ui.el("retry-room-open").hidden, false);
+  assert.equal(ui.el("message-input").disabled, true);
+});
+
+test("a definitive rejection of automatic opening shows its error and permits explicit retry", async () => {
+  const api = roomFixture(), room = api.rooms[0];
+  room.runtime_status = "closed"; delete room.service;
+  api.roomHook = path => { if (path === "/v1/rooms/open") throw Object.assign(Error("capacity reached"), { code: "capacity" }); };
+  const ui = await launch(api, savedSelection(room));
+  await ui.refresh();
+  assert.equal(openCount(api), 1);
+  assert.equal(ui.el("empty").querySelector("h2").textContent, "会话恢复失败");
+  assert.equal(ui.el("empty").querySelector("p").textContent, "capacity reached");
+  assert.equal(ui.el("retry-room-open").hidden, false);
+});
+
+test("a catalog update after service restart clears stale runtime views and presents recovery failure", async () => {
+  const api = roomFixture(), room = api.rooms[0], ui = await launch(api);
+  delete room.service; room.runtime_status = "failed"; room.runtime_error = "settlement unverified";
+  ui.invalidate("catalog"); await ui.clock.advance(1500); await settle();
+  assert.equal(ui.el("message-input").disabled, true);
+  assert.equal(ui.el("messages").children.some(node => node.id === "message-1"), false);
+  assert.equal(ui.el("empty").querySelector("h2").textContent, "会话恢复失败");
+  assert.match(ui.el("direct-settings-loading").textContent, /会话恢复失败/);
+  assert.equal(ui.el("retry-room-open").hidden, false);
+  assert.equal(openCount(api), 0);
+});
+
+test("late automatic opening cannot replace a newer selection", async () => {
+  const api = roomFixture(), room = api.rooms[0], opening = deferred();
+  room.runtime_status = "closed"; delete room.service;
+  let original;
+  api.roomHook = (path, body) => {
+    if (path === "/v1/rooms/open") { original = body; return opening.promise; }
+    if (path.startsWith("/v1/rooms/open?")) return { ...original, status: "running" };
+  };
+  const ui = await launch(api, savedSelection(room));
+  await ui.select("S");
+  opening.resolve(completeOpen(api, room, original)); await settle();
+  assert.equal(ui.el("room-name").textContent, "S");
+  await ui.draft("Continue");
+  assert.equal(ui.el("send").disabled, false);
+  assert.equal(openCount(api), 1);
+});
+
+test("uncertain automatic opening keeps its receipt across reload and explicit retry", async () => {
+  const api = roomFixture(), room = api.rooms[0];
+  room.runtime_status = "closed"; delete room.service;
+  let original, lost = true;
+  api.roomHook = (path, body) => {
+    if (path === "/v1/rooms/open") {
+      original ||= body;
+      assert.equal(body.open_id, original.open_id);
+      if (lost) throw Error("response lost");
+      return completeOpen(api, room, body);
+    }
+    if (path.startsWith("/v1/rooms/open?")) throw Error("receipt temporarily unavailable");
+  };
+  const ui = await launch(api, savedSelection(room));
+  const reloaded = await launch(api, ui.saved);
+  assert.equal(openCount(api), 1);
+  assert.equal(reloaded.el("empty").querySelector("h2").textContent, "会话打开结果待确认");
+  assert.equal(reloaded.el("retry-room-open").hidden, false);
+  lost = false;
+  await reloaded.el("retry-room-open").emit("click"); await settle();
+  assert.equal(openCount(api), 2);
+  await reloaded.draft("Continue");
+  assert.equal(reloaded.el("send").disabled, false);
+});
+
 test("first entry reveals the verified conversation without waiting for auxiliary configuration", async () => {
   const api = roomFixture(); api.members.splice(1);
   for (const room of api.rooms) { room.is_direct = true; room.name = "个人助理"; }

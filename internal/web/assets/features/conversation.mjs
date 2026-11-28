@@ -753,19 +753,21 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
   // Keep welcome content stable across polling and composer updates. In
   // particular, never show temporary room copy while a direct read is pending.
   function renderEmptyConversation(direct) {
+    const availability = roomsUI.conversationAvailability();
+    $("retry-room-open").hidden = !availability?.retry;
     const suggestions = $("direct-suggestions");
     const hidden = !direct || !state.info || state.messages.size > 0;
     if (suggestions.hidden !== hidden) suggestions.hidden = hidden;
     $("platform-suggestions").hidden = !state.managed || !state.info || state.messages.size > 0;
-    const key = JSON.stringify([direct, !!state.info]);
+    const key = JSON.stringify([direct, !!state.info, availability]);
     if (key === emptyConversationKey) return;
     emptyConversationKey = key;
     const icon = $("empty-conversation-icon");
     icon.hidden = direct || !state.info;
     if (!icon.hidden) icon.textContent = "#";
-    $("empty").querySelector("h2").textContent = !state.info ? "开始一个新任务"
+    $("empty").querySelector("h2").textContent = availability ? availability.title : !state.info ? "开始一个新任务"
       : direct ? "想先处理什么？" : "从一条消息开始";
-    $("empty").querySelector("p").textContent = !state.info ? "从左侧新建私信与助理交流，或新建房间与团队协作。"
+    $("empty").querySelector("p").textContent = availability ? availability.message : !state.info ? "从左侧新建私信与助理交流，或新建房间与团队协作。"
       : direct ? "告诉我你想处理的事，也可以粘贴一段内容。" : "发送任务或想法，让房间里的 Agent 一起参与。";
     $("platform-suggestions-hint").textContent = direct
       ? "接入飞书或 GitLab，让助理帮你跟进消息与项目。"

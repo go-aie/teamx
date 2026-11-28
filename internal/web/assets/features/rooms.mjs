@@ -39,8 +39,47 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
   const selectionKey = "teamx.selected-room";
 
   let selectedRoom = null, selectionVersion = 0, selectionLoaded = false, awaitDefaultSelection = false;
+  const recoveryAttempts = new Set();
+  let openFailure = null;
   let revealedRoom = "", suppressedRoomClick = "", roomPress = null;
   const roomKey = room => JSON.stringify([room.room_id, room.room_instance]);
+  const recoveryKey = room => JSON.stringify([state.installationID, state.catalog?.service_epoch, state.catalog?.operator, roomKey(room)]);
+
+  function conversationAvailability() {
+    const room = selectedEntry();
+    if (!state.managed || !room || state.info) return null;
+    const operation = state.management;
+    const opening = operation?.kind === "open" && roomKey(operation.payload) === roomKey(room);
+    const retry = state.catalogConnected && !state.catalog.busy && !state.catalog.write_error && !room.busy &&
+      !state.managementSending && (!operation || opening) && room.status === "ready";
+    if (opening) return { title: state.managementError ? "会话打开结果待确认" : "正在恢复会话…",
+      message: state.managementError || "正在打开会话，消息和设置将在就绪后自动显示。", retry };
+    const error = openFailure?.key === recoveryKey(room) ? openFailure.error : room.runtime_error;
+    if (error || room.runtime_status === "failed") return { title: "会话恢复失败",
+      message: error || "暂时无法打开会话，请重试。", retry };
+    if (room.status !== "ready") return { title: "会话暂不可用", message: "会话操作尚未完成，请核对左侧列表。", retry: false };
+    if (room.runtime_status === "closed" && recoveryAttempts.has(recoveryKey(room))) return {
+      title: "会话尚未打开", message: "消息和历史已保留，请重试打开会话。", retry };
+    return { title: "正在恢复会话…", message: "消息和设置将在会话就绪后自动显示。", retry: false };
+  }
+
+  function recoverSelection() {
+    const room = selectedEntry();
+    // Failed recovery requires an explicit retry. A normal lazy Room may open
+    // once per service epoch, through the same receipt and settlement guards.
+    if (state.suspended || !state.catalogConnected || state.catalog.busy || state.catalog.write_error ||
+      state.management || state.managementSending || !room || room.status !== "ready" || room.busy ||
+      room.service || room.runtime_status !== "closed" || room.runtime_error ||
+      openFailure?.key === recoveryKey(room) || recoveryAttempts.has(recoveryKey(room))) return;
+    recoveryAttempts.add(recoveryKey(room));
+    startSelection(room);
+  }
+
+  function retrySelectedRoom() {
+    if (!conversationAvailability()?.retry) return;
+    if (state.management?.kind === "open") void runManagement();
+    else startSelection(selectedEntry());
+  }
 
   function cancelRoomPress() {
     if (roomPress) clearTimeout(roomPress.timer);
@@ -262,6 +301,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
 
   function finishOpen(op, receipt) {
     if (state.management !== op || receipt.status === "running") return;
+    if (receipt.status === "failed") openFailure = { key: recoveryKey(op.payload), error: receipt.error || "暂时无法打开会话，请重试。" };
     state.managementError = receipt.status === "failed" ? `打开失败，历史已保留。${receipt.error}` : "";
     if (receipt.status === "completed" && receipt.service && op.selectOnComplete !== false && op.selectionVersion === selectionVersion) {
       selectRoom({ ...op.room, ...receipt, service: receipt.service });
@@ -467,6 +507,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
         // A definitive rejection has no execution to recover. Other failures keep
         // the original ID, including a create interrupted after index publication.
         if (["request", "identity", "conflict", "capacity"].includes(error.code)) {
+          if (op.kind === "open") openFailure = { key: recoveryKey(op.payload), error: error.message };
           state.management = null; saveManagement();
         }
       }
@@ -490,6 +531,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
       selectRoom(room); runtime.enterRoom(); void refresh(); return;
     }
     selectionVersion++; awaitDefaultSelection = false;
+    openFailure = null;
     state.management = { kind: "open", selectOnComplete: true, selectionVersion, operator: state.operator, payload: {
       open_id: randomUUID(), room_id: room.room_id, room_instance: room.room_instance } };
     saveManagement(); void runManagement();
@@ -825,6 +867,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     });
 
     $("retry-management").addEventListener("click", () => { void runManagement(); });
+    $("retry-room-open").addEventListener("click", retrySelectedRoom);
 
     $("dismiss-management").addEventListener("click", () => {
       if (state.catalog?.busy || state.managementSending) return;
@@ -836,6 +879,8 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     mount,
     acceptCatalog,
     initializeSelection,
+    recoverSelection,
+    conversationAvailability,
     restoreManagement,
     renderRooms,
     renderConversationFilter,

@@ -313,6 +313,7 @@ export async function createApp(overrides = {}) {
     roomsUI.initializeSelection(catalog);
     const room = roomsUI.selectedEntry(catalog);
     if (room?.service) selectView(room.service, catalog.operator);
+    else if (state.info && !workspaceUI.workspaceObservation()) selectView(null, catalog.operator);
     roomsUI.renderTeams(catalog.teams || []); roomsUI.renderRooms();
     if (!state.info) state.operator = catalog.operator;
     return catalog;
@@ -493,7 +494,9 @@ export async function createApp(overrides = {}) {
     if (state.suspended || document.hidden || window.navigator?.onLine === false) return Promise.resolve();
     if (!refreshTask) {
       const round = {};
-      refreshTask = sync(round, reuse).then(() => round).finally(() => { refreshTask = null; updateConnection?.ensure(); });
+      refreshTask = sync(round, reuse).then(() => round).finally(() => {
+        refreshTask = null; updateConnection?.ensure(); roomsUI.recoverSelection();
+      });
       refreshResult = refreshTask.then(() => round.configuration);
     }
     return background ? refreshTask : refreshResult;
@@ -676,6 +679,7 @@ export async function createApp(overrides = {}) {
       if (before !== viewVersion || !workspaceUI.workspaceView?.connected || !state.connected) {
         resources.workspace.invalidate(); observeChat();
       }
+      roomsUI.recoverSelection();
     }
     return result;
   }, () => active() && state.managed, globalScope);

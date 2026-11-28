@@ -882,8 +882,11 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
 
   function renderContextViews() {
     const loading = $("direct-settings-loading");
-    loading.hidden = !roomsUI.isDirect() || $("activity-dialog").open || $("notification-detail").open;
-    loading.textContent = state.recovering ? "正在重新连接，设置就绪后会自动显示。" : "正在读取助理设置…";
+    const availability = roomsUI.conversationAvailability();
+    loading.hidden = (!availability && !roomsUI.isDirect()) || $("activity-dialog").open || $("notification-detail").open;
+    loading.textContent = availability ? `${availability.title} 请在会话中查看状态。`
+      : state.recovering ? "正在重新连接，设置就绪后会自动显示。" : "正在读取助理设置…";
+    $("member-list-view").dataset.unavailable = String(!!availability);
     $("member-list-view").hidden = $("activity-dialog").open || $("notification-detail").open;
     $("member-list-view").inert = $("member-list-view").hidden || !layoutUI.membersPanelOpen();
     $("member-list-view").setAttribute("aria-hidden", String($("member-list-view").inert));
