@@ -108,11 +108,15 @@ func TestScionWorkitemsBoundariesRestartAndCodec(t *testing.T) {
 		t.Fatal(e)
 	}
 	h.s = decoded.(State)
-	h.now = h.now.Add(time.Minute)
+	h.now = h.now.Add(9 * time.Second)
 	r = source.NewRunner(h)
+	if wait, _ := r.Step(context.Background()); wait != time.Second || len(*calls) != 2 {
+		t.Fatal("polled before the default interval", wait, *calls)
+	}
+	h.now = h.now.Add(time.Second)
 	r.Step(context.Background())
 	r.Step(context.Background())
-	if len(h.s.Observed) != len(before.Observed) || h.s.Metrics.NewItems != before.Metrics.NewItems {
+	if len(*calls) != 4 || len(h.s.Observed) != len(before.Observed) || h.s.Metrics.NewItems != before.Metrics.NewItems {
 		t.Fatal("restart/reopen replayed creation")
 	}
 	h.fail = true

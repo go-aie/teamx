@@ -53,7 +53,7 @@ func runPlatformConnectWithClient(ctx context.Context, args []string, stdout, st
 	}
 	req := platformConnectRequest{}
 	if action == "skill" {
-		f.StringVar(&req.Topic, "topic", "", "notifications or selection; omit for complete setup guidance")
+		f.StringVar(&req.Topic, "topic", "", "notifications, tools or selection; omit for complete setup guidance")
 	}
 	input := platformConnectInput{}
 	notify := ""

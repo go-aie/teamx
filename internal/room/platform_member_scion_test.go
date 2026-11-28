@@ -11,7 +11,7 @@ func TestScionMemberInputBoundaries(t *testing.T) {
 	on := true
 	repo := "Owner/repo"
 	types := []string{"issue"}
-	interval := 60
+	interval := 10
 	valid := platformMemberInput{PlatformID: "dddddddddddddddddddddddddddddddd", PlatformVersion: 1, Enabled: &on, Scion: &platformMemberScionPatch{Repository: &repo, ObjectTypes: &types, IntervalSeconds: &interval}}
 	if !validPlatformMemberInput("notifications", valid) || !validPlatformMemberProviderInput("scion", "notifications", valid) || valid.pureNotificationToggle() {
 		t.Fatal(valid)
@@ -19,7 +19,14 @@ func TestScionMemberInputBoundaries(t *testing.T) {
 	if validPlatformMemberInput("tool", valid) || validPlatformMemberProviderInput("lark", "notifications", valid) || validPlatformMemberProviderInput("gitlab", "notifications", valid) {
 		t.Fatal("cross-provider fields accepted")
 	}
-	for _, raw := range []platformMemberScionPatch{{}, {ObjectTypes: &[]string{}}, {ObjectTypes: &[]string{"review"}}, {IntervalSeconds: new(int)}, {BackfillSeconds: new(int(-1))}, {BackfillStart: new(time.Time)}} {
+	for _, seconds := range []int{3, 10, 60, 3600} {
+		in := valid
+		in.Scion = &platformMemberScionPatch{IntervalSeconds: &seconds}
+		if !validPlatformMemberInput("notifications", in) {
+			t.Fatal("valid Scion interval rejected", seconds)
+		}
+	}
+	for _, raw := range []platformMemberScionPatch{{}, {ObjectTypes: &[]string{}}, {ObjectTypes: &[]string{"review"}}, {IntervalSeconds: new(int)}, {IntervalSeconds: new(int(2))}, {IntervalSeconds: new(int(3601))}, {BackfillSeconds: new(int(-1))}, {BackfillStart: new(time.Time)}} {
 		in := valid
 		in.Scion = &raw
 		if validPlatformMemberInput("notifications", in) {

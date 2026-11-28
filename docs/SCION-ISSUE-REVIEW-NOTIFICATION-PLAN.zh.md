@@ -122,7 +122,7 @@ internal/web/assets/features/scion-notifications.mjs
   "target": {"mode": "inbox", "agent_id": "接收成员ID", "membership_id": "准确成员身份ID"},
   "repository": "OpenCSG/scion",
   "object_types": ["issue", "review"],
-  "interval_seconds": 60,
+  "interval_seconds": 10,
   "backfill_seconds": 0,
   "backfill_start": "2026-11-27T12:00:00Z"
 }
@@ -133,7 +133,7 @@ internal/web/assets/features/scion-notifications.mjs
 - 状态范围固定为 `open`，由 Scion 查询构造器明确传入 `--state open`；不增加通用状态筛选框架或首期状态选择项。
 - 默认从首次启用时开始；可选“最近一天”或自定义开始时间。复用 `NormalizeBackfill/BackfillBaseline`，相对选项只解析一次并冻结为 UTC 秒，不能每次启动重新算“最近一天”。
 - 展示使用已有用户时区，提交显式时区／UTC；不得将浏览器无时区字符串直接存为服务器本地时间。不支持未来起点。
-- 轮询间隔默认 60 秒，建议范围 30—3600 秒。它表示发现任务的目标间隔，不是每个对象所有动态的保证延迟。
+- 轮询间隔默认 10 秒，可设范围 3—3600 秒；已有保存间隔继续沿用。它表示发现任务的目标间隔，不是每个对象所有动态的保证延迟。
 - N1 支持初次选择类型、开关和间隔；仓库、类型和开始时间在首次保存后固定，范围修改返回明确“不支持本期修改”的结果，不清空进度或偷偷重建。后续按 §4.3、§8.2 增加类型原地编辑和仓库替换，不引入新的用户退役流程。
 - 首次接收起点建立后锁定，沿用 GitLab／飞书现有规则；本期不另增重置起点入口。账号身份变化阻止旧源继续运行；同账号已验证凭据恢复仍复用原进度，不能因简化首期而放宽身份门槛。
 - 目标使用现有 `mode=inbox + AgentID + MembershipID`。一次订阅只投递该成员，不复制到 Room。多名成员分别订阅时有各自的进度和正文，不宣称共享一份采集／正文；同原生账号的请求预算跨连接／profile／Room 共用。

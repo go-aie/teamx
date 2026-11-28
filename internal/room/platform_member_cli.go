@@ -27,7 +27,8 @@ Tools restore exact saved grants only; initial setup/expanded grants use tool --
 GitLab/Feishu first enable uses manual defaults; Scion requires a repository first.
 For source/range/filter edits, see notifications --help. Selection cards use
 platforms skill --topic selection. Notification switches use platforms skill
---topic notifications; tool switches, setup and complex edits use platforms skill.
+--topic notifications; tool switches, setup and grants use platforms skill --topic tools.
+Connection, authorization and complex source edits use complete platforms skill.
 `
 
 func platformMemberActionHelp(action string) string {
@@ -42,7 +43,7 @@ Use the original human seq; do not generate an operation ID or first get/status.
 GitLab/Feishu first enable uses manual defaults; Scion needs explicit first setup.
 Scion complete mode uses --scion-repository NAME [--scion-object-type issue]
 [--scion-backfill-start RFC3339 | --scion-backfill-seconds 0..86400]
-[--scion-interval-seconds 30..3600]. Default start is now; Issue only.
+[--scion-interval-seconds 3..3600]. Default interval is 10 seconds; start is now; Issue only.
 Existing Scion switches/interval edits retain repository, types and reception start;
 range replacement/reset and Review are unavailable. Missing verified connections
 use the Scion account card's protected PAT field and login button; never send PAT
@@ -59,6 +60,9 @@ the same account/source in one operation. A pure switch may restore both sources
 single-source enable must not silently awaken another dormant source.
 Feishu all→specified requires explicit scope and a complete replacement list;
 empty lists close that branch. Personnel IDs must be verified p2p chat_ids.
+Unqualified “只接收这个群” / “只通知这个群” excludes private reception: use
+--group-scope specified --group-chat-id ID --private-enabled false together.
+“群只接收这个群，其他设置保留” changes only groups and preserves private reception.
 GitLab personal todos cover accessible projects without project selection or a
 Workspace; project activity needs a verified native ID/path. Pending/errors use
 existing settings retry-apply recovery. Tools and external writes are separate.
@@ -85,7 +89,9 @@ action adds current defaults; use explicit actions for a limited grant request.
 Preserve stale observations on conflict. Historical receipts describe that step,
 not current settings. Unknown results require original status inspection, never
 automatic replay. Tool grants do not authorize business writes or notifications.
-Read platforms skill for initial setup, capability and authorization recovery.
+Read platforms skill --topic tools directly for switches, initial setup, grants
+and recovery. Connection/authorization repair uses the complete platforms skill
+only when its guidance is missing.
 
 Flags:
 `
@@ -169,7 +175,7 @@ func runPlatformMemberCLI(ctx context.Context, args []string, stdout, stderr io.
 			*p.ObjectTypes = append(*p.ObjectTypes, s)
 			return nil
 		})
-		f.Func("scion-interval-seconds", "Scion: discovery interval, 30–3600 seconds", func(s string) error {
+		f.Func("scion-interval-seconds", "Scion: discovery interval, 3–3600 seconds (default 10)", func(s string) error {
 			n, e := strconv.Atoi(s)
 			if e == nil {
 				scionPatch().IntervalSeconds = &n

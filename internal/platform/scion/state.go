@@ -18,6 +18,12 @@ import (
 
 var WorkitemsSourceID = notification.SourceID{Provider: "scion", Channel: "workitems"}
 
+const (
+	DefaultIntervalSeconds = 10
+	MinIntervalSeconds     = 3
+	MaxIntervalSeconds     = 3600
+)
+
 type Config struct {
 	Enabled         bool                `json:"enabled"`
 	PlatformID      string              `json:"platform_id"`
@@ -30,16 +36,16 @@ type Config struct {
 }
 
 func DefaultConfig(id string) Config {
-	return Config{Enabled: true, PlatformID: id, ObjectTypes: []string{"issue"}, IntervalSeconds: 60}
+	return Config{Enabled: true, PlatformID: id, ObjectTypes: []string{"issue"}, IntervalSeconds: DefaultIntervalSeconds}
 }
 func NormalizeConfig(c Config) (Config, error) {
 	if c.IntervalSeconds == 0 {
-		c.IntervalSeconds = 60
+		c.IntervalSeconds = DefaultIntervalSeconds
 	}
 	var e error
 	c.BackfillStart, e = notification.NormalizeBackfill(c.BackfillSeconds, c.BackfillStart)
 	// Review and edits of the initial range are deliberately outside the first delivery.
-	if e != nil || !tool.OpaqueID(c.PlatformID) || !c.Target.Valid() || c.Target.Mode != "inbox" || !validRepository(c.Repository) || !slices.Equal(c.ObjectTypes, []string{"issue"}) || c.IntervalSeconds < 30 || c.IntervalSeconds > 3600 {
+	if e != nil || !tool.OpaqueID(c.PlatformID) || !c.Target.Valid() || c.Target.Mode != "inbox" || !validRepository(c.Repository) || !slices.Equal(c.ObjectTypes, []string{"issue"}) || c.IntervalSeconds < MinIntervalSeconds || c.IntervalSeconds > MaxIntervalSeconds {
 		return c, notification.ErrRequest
 	}
 	return c, nil

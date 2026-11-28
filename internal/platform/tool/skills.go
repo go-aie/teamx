@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"bytes"
 	"embed"
 	"fmt"
 	"io/fs"
@@ -15,6 +16,9 @@ var skills embed.FS
 func ReadSkill(d Definition) ([]byte, error) {
 	if !fs.ValidPath(d.Skill) {
 		return nil, fs.ErrNotExist
+	}
+	if d.Skill == "skills/platforms/SKILL.md" {
+		return ReadPlatformSkill("")
 	}
 	return skills.ReadFile(d.Skill)
 }
@@ -34,23 +38,28 @@ func ReadToolSkill(d Definition, topic string) ([]byte, error) {
 	return skills.ReadFile("skills/gitlab/managed-send.md")
 }
 
-// ReadPlatformSkill keeps the complete setup guide as the default. The two
-// task-specific resources include their shared identity/authorization boundary;
-// callers need no index or additional common-resource lookup.
+// ReadPlatformSkill returns a complete workflow in one read. Full and task views
+// share the same embedded bodies; callers never need to load their common parts.
 func ReadPlatformSkill(topic string) ([]byte, error) {
-	if topic == "" {
-		return ReadSkill(Definition{Skill: "skills/platforms/SKILL.md"})
+	parts := []string{"boundary.md"}
+	switch topic {
+	case "":
+		parts = append(parts, "SKILL.md", "notifications.md", "tools.md", "member-recovery.md", "selection.md", "configuration.md")
+	case "notifications", "tools":
+		parts = append(parts, topic+".md", "member-recovery.md")
+	case "selection":
+		parts = append(parts, "selection.md")
+	default:
+		return nil, fmt.Errorf("%w: unknown platform skill topic %q; use notifications, tools or selection, or omit --topic for the complete guide", fs.ErrNotExist, topic)
 	}
-	if topic != "notifications" && topic != "selection" {
-		return nil, fmt.Errorf("%w: unknown platform skill topic %q; use notifications or selection, or omit --topic for the complete guide", fs.ErrNotExist, topic)
+	var result bytes.Buffer
+	for _, part := range parts {
+		data, err := skills.ReadFile("skills/platforms/" + part)
+		if err != nil {
+			return nil, err
+		}
+		result.Write(data)
+		result.WriteByte('\n')
 	}
-	common, err := skills.ReadFile("skills/platforms/boundary.md")
-	if err != nil {
-		return nil, err
-	}
-	workflow, err := skills.ReadFile("skills/platforms/" + topic + ".md")
-	if err != nil {
-		return nil, err
-	}
-	return append(append(common, '\n'), workflow...), nil
+	return result.Bytes(), nil
 }

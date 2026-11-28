@@ -50,7 +50,7 @@ func TestDefaultAssistantSkillWithoutPlatformBinding(t *testing.T) {
 		t.Fatal("embedded Skill unavailable to unbound assistant", err)
 	}
 	completeSize := len(want)
-	for _, topic := range []string{"notifications", "selection"} {
+	for _, topic := range []string{"notifications", "tools", "selection"} {
 		t.Run(topic, func(t *testing.T) {
 			want, err := tool.ReadPlatformSkill(topic)
 			if err != nil {
@@ -65,7 +65,7 @@ func TestDefaultAssistantSkillWithoutPlatformBinding(t *testing.T) {
 			}
 		})
 	}
-	for _, topic := range []string{"unknown", "../SKILL", "Notifications"} {
+	for _, topic := range []string{"unknown", "../SKILL", "Notifications", "Tools", "tools/../selection"} {
 		out.Reset()
 		if err := runPlatformConnectWithClient(t.Context(), []string{"skill", "--topic", topic}, &out, &out, env, client); err == nil || !strings.Contains(err.Error(), "topic") || !strings.Contains(err.Error(), "selection") {
 			t.Fatal("unknown topic did not return actionable server error", topic, err)
@@ -77,17 +77,17 @@ func TestDefaultAssistantSkillWithoutPlatformBinding(t *testing.T) {
 	}
 	// topic is a resource selector, never a silently ignored operation argument.
 	for _, action := range []string{"list", "connect/status"} {
-		bad := platformConnectRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller, Topic: "notifications"}
+		bad := platformConnectRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller, Topic: "tools"}
 		if w := managerHTTP(m, "/v1/platforms/"+action, bad); w.Code != http.StatusBadRequest {
 			t.Fatal("topic accepted by another operation", action, w.Code)
 		}
 		out.Reset()
-		args := append(strings.Split(action, "/"), "--topic", "notifications")
+		args := append(strings.Split(action, "/"), "--topic", "tools")
 		if err := runPlatformConnectWithClient(t.Context(), args, &out, &out, env, client); err == nil {
 			t.Fatal("CLI accepted topic for another operation", action)
 		}
 	}
-	for _, topic := range []string{"", "notifications", "selection"} {
+	for _, topic := range []string{"", "notifications", "tools", "selection"} {
 		bad := platformConnectRequest{ServiceInfo: req.ServiceInfo, Caller: humanCaller, Topic: topic}
 		if w := managerHTTP(m, "/v1/platforms/skill", bad); w.Code != http.StatusForbidden {
 			t.Fatal("resource access bypassed bound-member identity", topic, w.Code)

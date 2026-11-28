@@ -1,63 +1,32 @@
 ## Notification total switch
 
-Scion uses this same switch for an existing Issue subscription, preserving its
-repository, start and progress. A first enable needs an explicit repository: read
-`platforms skill` for Scion initial setup and the complete flags. Missing verified
-accounts use the Scion account card's login/relogin entry through the complete
-platforms skill; never put PATs in chat. Review
-and comment reception remain unsupported. Tools are a separate member operation;
-a single human request can authorize both, with separate receipts and outcomes.
-
-For “开启飞书通知”, “关闭 GitLab 通知” and equivalent plain total-switch requests,
-verify the exact existing account, then submit directly:
+For an explicit Feishu/GitLab notification enable/disable request, or an existing
+Scion Issue subscription, verify the account and submit directly:
 
 ```sh
 teamx platforms member notifications --platform-id ID --source-seq SEQ --enabled true
 ```
 
-Use `false` to disable. Do not first read member get/status, generate an operation
-ID, supply versions, enumerate groups/projects or show a selection card. Do not
-connect a second account, enable tools, alter Workspace or create a lasting rule.
-If there is no suitable connection, use the complete platforms skill for the
-requested connection flow; do not guess an ID.
+Use false to disable. Do not first read member get/status, generate an operation
+ID, supply versions, enumerate candidates or show a selection card. Do not add
+tools, Workspace changes or reminder rules. The server observes the current state
+and derives the receipt from the original human source; identical input recovers
+it, while a changed switch under the same source conflicts.
 
-GitLab/Feishu first enable uses the same defaults as manual setup: Feishu's manual reception
-defaults, or GitLab personal to-dos over accessible projects with project activity
-off. Existing settings restore their saved sources, scopes, filters, interval and
-reception start. If saved settings have no enabled source, ask which source to
-enable; do not replace them with first-use defaults. Closing an absent setting
-creates no subscription or reception start. Unchanged saved settings are preserved.
+First Feishu enable uses accessible personnel private chats and group @me/@all;
+GitLab uses personal to-dos over accessible projects, with activity off. Both start
+now. Existing settings restore saved sources, scopes, filters, interval and start.
+If no saved source is enabled, ask which to enable rather than replace it with
+first-use defaults. Closing an absent setting creates no subscription/start;
+unchanged settings are preserved. A pure total switch restores all saved sources.
 
-The server observes current versions, freezes the target and derives the stable
-receipt from the original human source. Repeating the same switch/source recovers
-that receipt; changing the switch under the same source conflicts. Never use a
-newer message as the source to retry uncertain work.
-
-## Completion and recovery
-
-Check `status=completed` and the result's `applied|preserved` state and exact
-member/account. A completed save needs no acknowledge or extra get. These member
-receipts have no connection/selection `result_version` acknowledgment. Saving a
-subscription does not prove a platform event has arrived or a reminder was sent.
-
-On timeout, interruption, conflict, unknown or partial application, inspect the
-original receipt and, when current state is needed, the current configuration:
-
-```sh
-teamx platforms member status --source-seq ORIGINAL_SEQ
-teamx platforms member get --platform-id ORIGINAL_ID
-```
-
-Use `--operation-id ORIGINAL_OPERATION_ID` for status if it is already known.
-Status does not replay work. A historical receipt describes its original operation,
-not necessarily current settings; explicit current-state queries use get.
-An absent/failed/partial read after a timeout does not prove non-application.
-Preserve the original evidence and inspect authoritative state before recovery;
-never retry unknown work under a new source or ID. Pending/error application uses
-the existing settings retry-apply recovery, not resubmission of the old intent.
-
-This topic covers only the total switch. A request to add/remove sources, select
-groups/projects, change scopes or filters uses the complete platforms skill and
-observed configuration versions. A requested selection card instead uses
-`teamx platforms skill --topic selection` directly. Do not expand a plain switch
-into either workflow.
+First Scion reception needs an explicit repository and the complete
+`platforms skill`; existing switches preserve its repository, start and progress.
+Review/comments are unsupported. Missing connections also use the complete guide;
+never guess an account ID or collect a PAT in chat. Adding/removing sources,
+changing scopes/filters or enabling only one branch uses the complete guide with
+observed versions. This total-switch topic and CLI flag help do not supply the
+source-edit workflow; read it before choosing source/range fields. A requested card uses `platforms skill --topic selection`;
+member tool settings use `platforms skill --topic tools`. Reuse either when already
+available. Reception timing and lasting reminder rules are separate requests.
+Clarify ambiguous timing/interruption requests before changing either.

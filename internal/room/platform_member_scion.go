@@ -20,7 +20,7 @@ type platformMemberScionPatch struct {
 }
 
 func validMemberScionPatch(p platformMemberScionPatch) bool {
-	if p.BackfillSeconds != nil && p.BackfillStart != nil || p == (platformMemberScionPatch{}) || p.Repository != nil && *p.Repository == "" || p.ObjectTypes != nil && !slices.Equal(*p.ObjectTypes, []string{"issue"}) || p.IntervalSeconds != nil && (*p.IntervalSeconds < 30 || *p.IntervalSeconds > 3600) {
+	if p.BackfillSeconds != nil && p.BackfillStart != nil || p == (platformMemberScionPatch{}) || p.Repository != nil && *p.Repository == "" || p.ObjectTypes != nil && !slices.Equal(*p.ObjectTypes, []string{"issue"}) || p.IntervalSeconds != nil && (*p.IntervalSeconds < scion.MinIntervalSeconds || *p.IntervalSeconds > scion.MaxIntervalSeconds) {
 		return false
 	}
 	seconds, start := 0, time.Time{}
@@ -107,7 +107,7 @@ func (m *roomManager) reserveScionMemberNotificationsLocked(v platformMemberView
 	var err error
 	cfg, err = scion.NormalizeConfig(cfg)
 	if err != nil {
-		return op, invalidField("scion", "Scion currently supports open Issue creation notices, a 30–3600 second interval and a valid reception start")
+		return op, invalidField("scion", "Scion currently supports open Issue creation notices, a 3–3600 second interval and a valid reception start")
 	}
 	now := m.notifications.Now()
 	if cfg.BackfillStart.After(now) {

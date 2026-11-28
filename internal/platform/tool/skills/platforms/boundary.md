@@ -11,7 +11,9 @@ an operation result never revives cancelled intent. Do not change identity, read
 credentials or invoke native login tools.
 
 Every `teamx` example means `"$TEAMX_CLI"`. Replace placeholders with verified
-values from real human Room input and command results; retain the original human
+values from real human Room input and command results. Read the chosen workflow
+completely; clipped output is incomplete guidance and must be recovered before
+configuration. Retain the original human
 `seq` across events and recovery. Use a known exact account; otherwise use
 `platforms list` to match provider, instance and native account. Display names
 alone are not identity. Never switch accounts after failure. No connection or
@@ -20,6 +22,8 @@ business tool binding is needed to read this resource.
 Check receipts before reporting applied/preserved/pending/unknown results.
 Publish a concise outcome with `send`, naming your member, exact account and
 changed setting or selected value. Do not report delivery as reception or business
-completion. For connection, complex settings or tool repair, the complete
-`teamx platforms skill` remains available; parameters use the relevant command's
-`--help`. Other members/providers and bulk recovery use the human settings UI.
+completion. Member tools use `teamx platforms skill --topic tools`; connection,
+authorization and source customization use the complete `teamx platforms skill`.
+Read a fallback only when the required guidance is missing. Parameters and draft
+editing use the relevant command's `--help`; other members or bulk recovery use
+the human management interface.

@@ -89,10 +89,10 @@ func TestScionMemberCLIIndependentToolAndNotification(t *testing.T) {
 	}
 	intervalReq := scionMemberRequest(t, m, svc, id, c.ID, c.Version)
 	intervalReq.Input.NotificationVersion = v.NotificationVersion
-	intervalReq.Input.Scion = &platformMemberScionPatch{IntervalSeconds: ptrScion(120)}
+	intervalReq.Input.Scion = &platformMemberScionPatch{IntervalSeconds: ptrScion(10)}
 	changed := gitlabMemberApply(t, m, "notifications", intervalReq)
 	afterInterval := get()
-	if changed.Result.Version != 2 || afterInterval.Scion.IntervalSeconds != 120 || !afterInterval.Baseline.Equal(v.Baseline) || afterInterval.SubscriptionID != v.SubscriptionID {
+	if changed.Result.Version != 2 || afterInterval.Scion.IntervalSeconds != 10 || !afterInterval.Baseline.Equal(v.Baseline) || afterInterval.SubscriptionID != v.SubscriptionID {
 		t.Fatal("interval reset scope", afterInterval)
 	}
 	for _, enabled := range []bool{false, true} {
@@ -143,6 +143,9 @@ func TestScionMemberRangeLocksUnknownAndAdmission(t *testing.T) {
 	req.Input.Scion = &platformMemberScionPatch{Repository: &repo}
 	op := gitlabMemberApply(t, m, "notifications", req)
 	v := gitlabMemberGet(t, m, req)
+	if v.Scion.IntervalSeconds != 10 {
+		t.Fatal("first setup did not use the default interval", v.Scion)
+	}
 	for _, patch := range []platformMemberScionPatch{
 		{Repository: ptrScion("Owner/other")}, {ObjectTypes: ptrScion([]string{"review"})}, {BackfillSeconds: ptrScion(86400)}, {BackfillStart: ptrScion(time.Now().Add(time.Hour))},
 	} {

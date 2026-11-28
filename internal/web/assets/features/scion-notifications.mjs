@@ -10,7 +10,7 @@ export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roo
     const old=ws.scionDrafts?.get(key);
     if(old){ws.scion=old;accept(ws);return;}
     const binding=ws.data?.workspace?.binding;
-    const config=saved?.config || {enabled:true,platform_id:id,target:structuredClone(target),repository:binding?.provider==="scion" && binding.platform_id===id ? binding.project : "",object_types:["issue"],interval_seconds:60,backfill_seconds:0};
+    const config=saved?.config || {enabled:true,platform_id:id,target:structuredClone(target),repository:binding?.provider==="scion" && binding.platform_id===id ? binding.project : "",object_types:["issue"],interval_seconds:10,backfill_seconds:0};
     ws.scion={key,view:saved || {subscription_id:"",subscription_version:0,config,status:"disabled"},draft:structuredClone(config),dirty:false,error:"",feedback:""};
     (ws.scionDrafts ||= new Map()).set(key,ws.scion);
   }
@@ -37,7 +37,8 @@ export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roo
     }catch(error){s.error=error.message;s.dirty=true;}
     render();
   }
-  function valid(c){return c.repository && c.interval_seconds>=30 && c.interval_seconds<=3600 && (!Object.hasOwn(c,"backfill_start") || Number.isFinite(Date.parse(c.backfill_start)) && Date.parse(c.backfill_start)<=Date.now());}
+  function validInterval(seconds){return Number.isInteger(seconds) && seconds>=3 && seconds<=3600;}
+  function valid(c){return c.repository && validInterval(c.interval_seconds) && (!Object.hasOwn(c,"backfill_start") || Number.isFinite(Date.parse(c.backfill_start)) && Date.parse(c.backfill_start)<=Date.now());}
   function directory(ws,s) {
     const connection=ws.allPlatforms?.find(p=>p.id===s.draft.platform_id);
     const key=JSON.stringify([state.catalog?.service_epoch,connection?.id,connection?.version,connection?.validation]);
@@ -96,6 +97,10 @@ export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roo
     $("scion-workspace-status").textContent=scionWorkspaceStatus(s.view.workspace);$("scion-workspace-status").hidden=!s.view.workspace;
     $("scion-workspace-retry").hidden=!canRetryScionWorkspace(s.view.workspace);$("scion-workspace-retry").disabled=busy;
     $("scion-repository").disabled=locked || busy;$("scion-backfill").disabled=locked || busy;$("scion-backfill-start").disabled=locked || busy;$("scion-interval").disabled=busy;$("scion-enabled").disabled=busy;
+    const intervalInvalid=!validInterval(s.draft.interval_seconds);
+    $("scion-interval").setAttribute("aria-invalid",String(intervalInvalid));
+    $("scion-interval-hint").textContent=intervalInvalid ? "请输入 3～3600 之间的整数秒数。" : "3～3600 秒，默认 10 秒。";
+    $("scion-interval-hint").className=intervalInvalid ? "form-error" : "quiet";
     $("scion-backfill-custom").hidden=locked || $("scion-backfill").value!=="custom";
     $("scion-backfill-start").max=settingsUI.systemTime.local(Date.now());
     $("scion-backfill").hidden=locked;

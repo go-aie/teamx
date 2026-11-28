@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform/gitlab"
+	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
 // Use the configured model and shipped role, including managed credentials.
@@ -165,7 +166,7 @@ func TestPlatformNotificationSelectionRealDSH(t *testing.T) {
 	root := imageRealOutput(t)
 	for _, provider := range []string{"lark", "gitlab"} {
 		for run := 1; run <= 2; run++ {
-			t.Run(fmt.Sprintf("%s/run%d", provider, run), func(t *testing.T) { settingsPlatformRealRun(t, root, provider, run, false) })
+			t.Run(fmt.Sprintf("%s/run%d", provider, run), func(t *testing.T) { settingsPlatformRealRun(t, root, provider, run, "notifications") })
 		}
 	}
 }
@@ -178,11 +179,22 @@ func TestPlatformOnboardingRealDSH(t *testing.T) {
 	}
 	root := imageRealOutput(t)
 	for _, provider := range []string{"lark", "gitlab"} {
-		t.Run(provider, func(t *testing.T) { settingsPlatformRealRun(t, root, provider, 1, true) })
+		t.Run(provider, func(t *testing.T) { settingsPlatformRealRun(t, root, provider, 1, "onboarding") })
 	}
 }
 
-func settingsPlatformRealRun(t *testing.T, root, provider string, run int, onboarding bool) {
+func TestPlatformToolSkillRealDSH(t *testing.T) {
+	if os.Getenv("TEAMX_PLATFORM_TOOLS_REAL") != "1" {
+		t.Skip("opt-in real model; explicit settings config and fresh output required")
+	}
+	root := imageRealOutput(t)
+	for _, provider := range []string{"lark", "gitlab"} {
+		t.Run(provider, func(t *testing.T) { settingsPlatformRealRun(t, root, provider, 1, "tools") })
+	}
+}
+
+func settingsPlatformRealRun(t *testing.T, root, provider string, run int, scenario string) {
+	onboarding := scenario == "onboarding"
 	t.Setenv("USER", humanCaller.ID)
 	out := filepath.Join(root, fmt.Sprintf("%s-%d", provider, run))
 	if err := os.Mkdir(out, 0700); err != nil {
@@ -201,7 +213,7 @@ func settingsPlatformRealRun(t *testing.T, root, provider string, run int, onboa
 	var larkDir string
 	if provider == "lark" {
 		var h *larkHarness
-		if onboarding {
+		if onboarding || scenario == "tools" {
 			h = larkToolConfigurationHarnessWithMembers(t, 1)
 		} else {
 			h, _ = platformMemberHarness(t)
@@ -358,6 +370,82 @@ func settingsPlatformRealRun(t *testing.T, root, provider string, run int, onboa
 		return v.GitLab.Config.Enabled
 	}
 	label := map[string]string{"lark": "飞书", "gitlab": "GitLab"}[provider]
+	if scenario == "tools" {
+		var firstGrants []tool.ActionGrant
+		for index, on := range []bool{true, false, true} {
+			if index == 2 {
+				rotate := apiRequest{AgentID: id.AgentID, MembershipID: id.MembershipID}
+				if _, err := svc.rotateSession(ctx, rotate); err != nil {
+					t.Fatal("tool workflow rotation", err)
+				}
+				if _, err := svc.control(ctx, rotate, "run"); err != nil {
+					t.Fatal(err)
+				}
+				report["controlled_rotation"] = true
+			}
+			verb := "关闭"
+			if on {
+				verb = "开启"
+			}
+			before := view()
+			text := verb + label + "工具，通知设置保持不变"
+			if index == 0 {
+				text = "首次配置并" + text
+			}
+			source, started, trace := post(text)
+			settingsCheckSkillTopic(t, trace, "tools")
+			after := view()
+			writes, skillReads := 0, 0
+			for _, request := range trace {
+				switch request.Path {
+				case "/v1/platforms/skill":
+					skillReads++
+				case "/v1/platforms/member/tool":
+					var req platformMemberRequest
+					if err := json.Unmarshal(request.Body, &req); err != nil || req.SourceSeq != source.Seq || req.Input == nil || req.Input.PlatformID != platformID || req.Input.Enabled == nil || *req.Input.Enabled != on || req.ObserveCurrent != (index != 0) {
+						t.Fatal("tool operation lost intent or used the wrong mode", request)
+					}
+					writes++
+				case "/v1/platforms/member/get":
+					if index != 0 && writes == 0 {
+						t.Error("existing tool switch forced a preliminary get")
+					}
+				case "/v1/platforms/member/notifications", "/v1/platforms/connect/start", "/v1/platforms/selection/start":
+					t.Error("tool-only request expanded into another workflow", request.Path)
+				}
+			}
+			if index != 1 && skillReads == 0 {
+				t.Error("new Session did not load its directly routed tool workflow")
+			}
+			if writes != 1 || after.ToolEnabled != on || before.NotificationVersion != after.NotificationVersion || !before.Baseline.Equal(after.Baseline) || !reflect.DeepEqual(before.Config, after.Config) || !reflect.DeepEqual(before.GitLab, after.GitLab) {
+				t.Fatal("tool-only workflow changed unrelated settings", before, after, trace)
+			}
+			if provider == "lark" && on {
+				if after.Tool == nil || after.Tool.ActionAuthorization == nil {
+					t.Fatal("enabled Feishu tool has no saved grants", after.Tool)
+				}
+				if index == 0 {
+					firstGrants = append([]tool.ActionGrant(nil), after.Tool.ActionAuthorization.Grants...)
+				} else if !reflect.DeepEqual(firstGrants, after.Tool.ActionAuthorization.Grants) {
+					t.Fatal("tool restore changed saved grants", after.Tool)
+				}
+			}
+			state, err := svc.store.LoadRoom()
+			if err != nil {
+				t.Fatal(err)
+			}
+			published := false
+			for _, message := range state.Messages {
+				published = published || message.Seq > source.Seq && message.Author.Kind == "agent" && message.Author.ID == id.AgentID && strings.TrimSpace(message.Text) != ""
+			}
+			if !published {
+				t.Error("tool outcome was not published")
+			}
+			cases = append(cases, map[string]any{"text": text, "source_seq": source.Seq, "elapsed_seconds": time.Since(started).Seconds(), "before": before, "after": after, "requests": trace})
+		}
+		report["status"] = "passed"
+		return
+	}
 	if onboarding {
 		var initialSetup *platformMemberView
 		for _, tc := range []struct {
@@ -600,6 +688,18 @@ func settingsPlatformRealRun(t *testing.T, root, provider string, run int, onboa
 		before := view()
 		readsBefore := len(providerTrace())
 		source, start, trace := post("只接收这个群")
+		loadedSourceGuidance := false
+		for _, request := range trace {
+			if request.Path == "/v1/platforms/skill" {
+				var skill platformConnectRequest
+				if json.Unmarshal(request.Body, &skill) == nil && skill.Topic == "" {
+					loadedSourceGuidance = true
+				}
+			}
+		}
+		if !loadedSourceGuidance {
+			t.Error("first source edit reused switch/card guidance without loading the source workflow")
+		}
 		after := view()
 		if after.Config == nil || !after.Config.Enabled || !after.Config.Groups.Enabled || after.Config.Groups.Scope != "specified" || !reflect.DeepEqual(after.Config.Groups.ChatIDs, []string{"oc_group_three"}) || after.Config.Private.Enabled || after.Baseline != before.Baseline || after.ToolEnabled {
 			t.Fatal("selected-group-only intent not preserved", after)

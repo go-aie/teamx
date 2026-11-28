@@ -1,130 +1,120 @@
-## Show an account, group, project or repository selection card
+## Selection cards and results
 
-For a real request such as “飞书选择群的卡片”, “GitLab 项目选择卡片” or “Scion 仓库选择卡片”, use the
-fixed component directly. Retain the original human `SEQ`. If the original
-selection is not already known, recover it before starting:
+Use this workflow for account, Feishu group, GitLab project or Scion repository
+cards and `platforms/selection/PICK_ID` results. A card-only request authorizes a
+choice, not account/tool/notification configuration.
+
+### Create or recover the card
+
+Keep the original human SEQ. Reuse a known matching selection; when its ID is
+missing, recover before starting:
 
 ```sh
 teamx platforms selection status --source-seq SEQ
 ```
 
-Reuse any matching receipt; only `operation_not_found` establishes absence.
-Failed or partial reads do not. Each new selection step uses its own stable
-32-character hexadecimal `PICK_ID`. Same ID/input recovers its receipt; changed
-input conflicts. Groups/projects/repositories require an exact verified account ID and
-nonzero connection version from retained context or `platforms list`.
-
-```sh
-teamx platforms selection start --provider lark --kind groups --platform-id ID --platform-version V --operation-id PICK_ID --source-seq SEQ --notify inbox
-teamx platforms selection start --provider gitlab --kind projects --platform-id ID --platform-version V --operation-id PICK_ID --source-seq SEQ --notify inbox
-teamx platforms selection start --provider scion --kind repositories --platform-id ID --platform-version V --operation-id PICK_ID --source-seq SEQ --notify inbox
-```
-
-For account cards, use the following fields instead of group/project fields:
+Only `operation_not_found` establishes absence; failed/partial reads do not. Each
+new selection step uses its own stable 32-character hexadecimal PICK_ID. Groups,
+projects and repositories require exact verified account ID/version from retained
+context or platforms list. Every start includes
+`--operation-id PICK_ID --source-seq SEQ --notify inbox`:
 
 | Choice | Fields after `platforms selection start` |
 | --- | --- |
 | Feishu account/new connection name | `--provider lark --kind account --name NAME` (name may be empty) |
-| Verified existing Scion accounts | `--provider scion --kind account [--origin URL]` |
-| Verified GitLab account on one instance | `--provider gitlab --kind account --origin URL` (canonical instance URL) |
+| Feishu groups | `--provider lark --kind groups --platform-id ID --platform-version V [--query NAME]` |
+| GitLab verified account on one instance | `--provider gitlab --kind account --origin URL` |
+| GitLab projects | `--provider gitlab --kind projects --platform-id ID --platform-version V [--query NAME]` |
+| Scion verified accounts | `--provider scion --kind account [--origin URL]` |
+| Scion repositories | `--provider scion --kind repositories --platform-id ID --platform-version V [--query NAME]` |
 
-Every start also needs `--operation-id PICK_ID --source-seq SEQ --notify inbox`.
-An account card submits verified accounts; it does not itself create an account or
-application. Empty Scion candidates show an inline password field and a link to
-view/create a PAT; unavailable saved connections provide explicit relogin targets.
-The human enters the PAT only in that control and confirms “登录并继续” once;
-the page logs in, saves and verifies the connection, then the original card submits the
-exact saved connection/version and returns its normal selection result to Inbox.
-PATs never enter message text, the selection draft or model context; the field is
-cleared on submit/page exit. An unsubmitted field does not complete the selection.
-After a browser reload, reuse the original card to select
-the saved verified account. Other empty candidates use the complete platforms connection guide. An unambiguous explicit ID needs no redundant card,
-unless the human requested the card itself.
+For example:
 
-Let the component search, paginate and retain choices; `--query NAME` can seed a
-group/project/repository search. Scion filters a bounded visible list by name or
-description; an organization/repository prefix narrows the native query. A
-truncated list is incomplete; let the card load more or refine the prefix. Do not first enumerate chats/projects/repositories, check business sending
-grants, present text/paste instructions instead of the card, or read credentials.
-Only the original human submits, through the original message component or full
-settings. Confirm the creation receipt and `continuation.mode=inbox`, briefly
-point to the card, then end the turn without waiting for clicks. No extra notify,
-draft update or polling is needed. Closing settings does not cancel the operation.
-Scheduling blocks and pause/rotation still apply; subscription alone cannot
-promise immediate wake-up. The human may continue through the normal conversation.
+```sh
+teamx platforms selection start --provider scion --kind repositories --platform-id ID --platform-version V --operation-id PICK_ID --source-seq SEQ --notify inbox
+```
 
-## Asynchronous result and interrupted-turn recovery
+Let the component search, paginate and retain choices. Scion keyword filtering is
+bounded; organization/repository prefixes narrow its native query and truncation
+means incomplete candidates. Do not enumerate candidates first, check sending
+grants or substitute text/pasted IDs for a requested card. Unambiguous explicit
+values need no card unless the human requested one.
 
-A Room operation-result event with `result_ref=platforms/selection/PICK_ID` points
-to the original selection. Read the original status, rather than creating a new
-card or using the event's Room sequence as human authority:
+GitLab account cards select verified accounts; empty candidates use the complete
+platforms connection guide. Scion missing/invalid accounts use the card's protected
+PAT login/relogin control; the human confirms “登录并继续”. Never put PATs in chat,
+model arguments or selection drafts. Recover that same card/result after reload
+before further login. If platforms list says `scion_enabled=false`, stop and explain
+deployment unavailability; do not offer login. Other missing connections use the
+complete `platforms skill`, reusing it if already available.
+
+Cards are separate messages from the original Agent with their own prompts and
+controls; completed/cancelled/expired cards show read-only results.
+Only the original human submits; natural-language choices may edit a draft but
+do not replace human confirmation. Verify creation and `continuation.mode=inbox`,
+briefly point to the card and end the turn without waiting for clicks. No extra
+notify, draft update or polling is needed. Completed cards collapse to their saved
+choice; expand for read-only details. Settings and authorization returns reconcile
+the same original operation before further work. Closing or reopening settings
+does not cancel or create another operation.
+
+### Read the submitted result and continue
+
+On an event, read its original selection rather than creating another card or
+using the event sequence as human authority:
 
 ```sh
 teamx platforms selection status --operation-id PICK_ID
 ```
 
-Recover the retained original human request, latest intent and any existing
-follow-on receipts. Use `status --source-seq ORIGINAL_SEQ` when the ID is lost.
-Check the exact submitted account/group/project/repository: account `draft.platform_id`,
-`draft.platform_version`, name and account identity; group `draft.chat_ids` with
-verified chats; project `draft.project_id`, `draft.project_path` with the verified
-project and optional events filter; Scion repository `draft.repository.name` and
-`draft.repository.created_at_ms`, reverified on submission against the pinned account. Display names are not substitute IDs.
+Recover the original human request, latest intent and follow-on receipts. Verify
+returned submitted values: account `draft.platform_id/platform_version` and identity;
+groups `draft.chat_ids` and verified chats; project `draft.project_id/project_path`
+and optional events filter; repository `draft.repository.name/created_at_ms`.
 
-The first Scion repository card can include a human-only “同时设为工作仓库”
-choice. `draft.workspace` records that choice; do not set, remove or change it
-through Agent draft updates. The server independently prepares the Room's member
-workspaces after matching notifications are saved and current turns settle.
-Continue the authorized notification/tool setup normally. Report the actual
-`workspace.status` separately; a completed selection does not mean cloning is
-complete. Workspace failures retain notification settings and expose a human
-retry button on the card and notification detail.
+| Original request | Next step |
+| --- | --- |
+| Card/choice only | Do not read member configuration, start a connection or change notifications/tools. Verify the selected value, acknowledge and report the choice. |
+| Choice plus explicit configuration | Read the complete platforms skill only if missing. Its source-edit workflow is required before deriving notification fields; a total-switch topic or CLI flag help does not provide that workflow. Verify current account/member settings and original step receipts; preserve observed versions and newer intent. Apply only missing requested work with its own ID and original source; then acknowledge and report actual outcomes. |
 
-For a card-only request, `status=completed` plus verified submitted values finishes
-the choice. Do not read member configuration, connect the account or change
-notifications/tools. An earlier enable request, an Agent offer or unchecked card
-items do not authorize a new source, removal or scope replacement. After verifying
-the choice, acknowledge its exact stable completion `result_version`:
+An Agent offer, earlier enable request or unchecked card items do not authorize a
+new source, removal or scope replacement. Full settings may already satisfy the
+requested save; verify it before skipping. A member save needs no acknowledge.
+A completed selection does not prove account connection or tool/notification setup.
+
+Scion `draft.workspace` is a human-only “同时设为工作仓库” choice; never change it
+through Agent draft updates. Continue authorized setup normally and report actual
+`workspace.status` separately. Pending initialization is not completed cloning;
+workspace failure retains notifications and has its own human retry entry.
+
+### Acknowledge, recover or edit
+
+After reconciling the result and authorized follow-on work:
 
 ```sh
 teamx platforms selection acknowledge --operation-id PICK_ID --result-version RESULT_VERSION
 ```
 
-`result_version` is not the editable draft `version`. Confirm that
-`continuation.handled_version` covers the result before one completion report.
-If it already covers this version, consume a late event normally and skip handled
-work and duplicate feedback. Inbox delivery/consumption/status do not acknowledge
-or apply settings. After an interrupted turn inspect history and original step
-receipts; finish only missing work, including an unsent report.
+Use the exact stable completion `result_version`, not editable draft `version`.
+Confirm `continuation.handled_version`; skip handled steps and duplicate feedback.
+After interruption inspect history/receipts to finish missing work, including an
+unsent report. Inbox delivery, consumption and status do not acknowledge results.
+A connection that opened this card has its own result: acknowledge that connection
+before ending; the selection continues independently. `platforms/connect/ID`
+events use the complete guide's connection recovery, never selection status.
 
-Only an explicit configuration request, such as “选择项目并订阅其动态”, permits a
-follow-on save. Use the complete platforms skill for that complex operation:
-verify current account/member settings, retain observed notification versions,
-reconcile newer intent/conflicts and inspect original member step receipts before
-applying only missing requested work under its own stable ID and original source.
-Full settings may already have satisfied it. Then acknowledge the selection result
-and report once. A completed member save itself needs no acknowledge. If a handled
-connection opens this card, acknowledge that connection's exact result separately;
-the selection has its own receipt and continuation. `platforms/connect/ID` events
-use the complete skill's connection recovery, not selection status.
+Unknown starts/submissions stay under the original ID/source; never create a
+replacement to bypass uncertainty. Same ID/input recovers its receipt; changed
+input conflicts. On stale account/draft versions, inspect and reconcile without
+automatically refreshing observations or switching accounts. Explain actual
+`continuation.state/blocked_reason`; subscription alone cannot promise a wake-up.
 
-## Failure, editing and cancellation
-
-After an uncertain start or submission, query the original ID/source; never create
-a replacement to bypass unknown work. A stale account/draft version requires
-inspection and reconciliation, not silently refreshing observations or choosing
-another account. Cancel only on an explicit human request, using the observed
-draft version:
-
-```sh
-teamx platforms selection cancel --operation-id PICK_ID --version DRAFT_VERSION
-```
-
-Applied effects remain and late callbacks cannot revive cancellation. Drafts
+Only explicit human intent permits cancellation or draft editing. Use
+`selection cancel --operation-id PICK_ID --version DRAFT_VERSION` to cancel;
+applied effects remain and late callbacks cannot revive cancelled intent. Drafts
 expire after 24 hours; a terminal failed/expired card needs a new human request
-before a new selection. Submitted values are immutable. Only when the human asks
-the Agent to edit a draft, use `selection update --help`: updates replace the
-complete draft under its observed version and do not submit or configure it.
-`selection notify --operation-id PICK_ID --mode inbox|none` changes result delivery
-only; subscribing late delivers the same stable event, and none cannot retract
-queued events. Read continuation state/blocked_reason for the actual runtime block.
+before a new selection. Submitted values are immutable. `selection update --help` gives fields:
+updates replace the complete draft under its observed version, preserve unchanged
+choices and never submit/apply settings. `selection notify --operation-id PICK_ID
+--mode inbox|none` changes only delivery; late subscription uses the same stable
+event and none cannot retract queued events.

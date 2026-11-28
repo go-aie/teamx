@@ -395,7 +395,7 @@ func (m *roomManager) servePlatformConnect(w http.ResponseWriter, r *http.Reques
 			data, err := tool.ReadPlatformSkill(req.Topic)
 			if err != nil {
 				if errors.Is(err, fs.ErrNotExist) {
-					err = &requestDiagnostic{cause: ErrRequest, Field: "topic", Message: "Unknown platform skill topic.", Hint: "Use --topic notifications or --topic selection; omit --topic for complete connection, customization and recovery guidance."}
+					err = &requestDiagnostic{cause: ErrRequest, Field: "topic", Message: "Unknown platform skill topic.", Hint: "Use --topic notifications, --topic tools or --topic selection; omit --topic for complete connection, customization and recovery guidance."}
 				}
 				writeAPIError(w, err)
 				return

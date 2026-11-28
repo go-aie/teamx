@@ -54,6 +54,7 @@ test("Scion cached member drafts reconcile workspace completion when reopened an
  const api=scionFixture();api.tools.bindings.push({agent_id:"b",membership_id:"member-b",tool:"scion",platform_id:"scion"});
  const source=member=>({provider:"scion",channel:"workitems",platform_id:"scion",subscription_id:`issue-${member}`,subscription_version:1,status:"running",config:{enabled:true,platform_id:"scion",repository:"Owner/repo",target:target(member),object_types:["issue"],interval_seconds:60,backfill_seconds:0},workspace:{operation_id:"e".repeat(32),status:"pending"},scion:{}});
  api.scion=[source("a"),source("b")];const ui=await launch(api);await open(ui);
+ assert.equal(ui.el("scion-interval").value,60);assert.equal(ui.el("scion-save").disabled,true);
  assert.match(ui.el("scion-workspace-status").textContent,/等待当前执行/);
  await ui.el("close-notification").emit("click");await open(ui,"member-b");
  api.scion[0].workspace.status="completed";
@@ -76,10 +77,20 @@ test("Scion reuses the member platform row, saves only Issue notifications and l
  assert.equal(ui.el("notification-panel-workitems").hidden,false);assert.equal(ui.el("notification-panel-gitlab").hidden,true);assert.equal(ui.el("notification-panel-messages").hidden,true);
  assert.match(ui.el("notification-account").textContent,/alice/);
  assert.equal(ui.el("scion-backfill").hidden,false);assert.equal(ui.el("scion-backfill-locked").hidden,true);
+ assert.equal(ui.el("scion-interval").value,10);
  ui.el("scion-repository").value="Owner/repo";await ui.el("scion-repository").emit("input");ui.el("scion-backfill").value="86400";await ui.el("scion-backfill").emit("change");
+ for(const seconds of ["", "2", "10.5", "3601"]){
+  ui.el("scion-interval").value=seconds;await ui.el("scion-interval").emit("input");
+  assert.equal(ui.el("scion-save").disabled,true);assert.equal(ui.el("scion-interval").getAttribute("aria-invalid"),"true");assert.match(ui.el("scion-interval-hint").textContent,/3～3600.*整数/);
+  await ui.el("scion-save").emit("click");assert.equal(api.calls.some(c=>c.path==="/v1/platform/notifications/configure"),false);
+ }
+ for(const seconds of ["3", "3600", "10"]){
+  ui.el("scion-interval").value=seconds;await ui.el("scion-interval").emit("input");assert.equal(ui.el("scion-save").disabled,false);assert.equal(ui.el("scion-interval").getAttribute("aria-invalid"),"false");
+ }
  assert.equal(ui.el("scion-save").disabled,false);
  await ui.el("scion-save").emit("click");await settle();
  const call=api.calls.find(c=>c.path==="/v1/platform/notifications/configure");assert.equal(call.body.provider,"scion");assert.equal(call.body.subscription_version,0);assert.equal(call.body.config.platform_id,"scion");assert.deepEqual(call.body.config.target,target());assert.deepEqual(call.body.config.object_types,["issue"]);
+ assert.equal(call.body.config.interval_seconds,10);
  assert.equal(ui.el("scion-repository").disabled,true);assert.equal(ui.el("scion-backfill").disabled,true);assert.equal(ui.el("scion-sync").disabled,false);
  assert.equal(ui.el("scion-backfill").hidden,true);assert.equal(ui.el("scion-backfill-locked").hidden,false);assert.match(ui.el("scion-backfill-value").textContent,/2026/);
  assert.equal(api.calls.some(c=>c.path==="/v1/tools/bind" || c.path.includes("scion/login") || c.path.includes("onboarding/prepare")),false);

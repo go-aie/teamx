@@ -43,10 +43,12 @@ func TestSharedGuidanceInEffectiveSessionInstructions(t *testing.T) {
 			for _, contract := range []string{
 				`"$TEAMX_CLI" platforms skill`,
 				`"$TEAMX_CLI" platforms skill --topic notifications`,
+				`"$TEAMX_CLI" platforms skill --topic tools`,
 				`"$TEAMX_CLI" platforms skill --topic selection`,
 				"platforms/selection/ID",
 				"platforms/connect/ID",
 				"Reuse guidance already available",
+				"Read the chosen workflow completely without head/tail filters",
 				"Connections, notification subscriptions, tool grants and business writes are separate",
 				"reuse a verified exact target_ref and valid action contract across turns",
 				"A saved target/contract with available guidance needs no discovery or guidance reload",
@@ -55,8 +57,10 @@ func TestSharedGuidanceInEffectiveSessionInstructions(t *testing.T) {
 				"Latest explicit corrections or revocations win",
 				"History do not consume",
 				"Keep lasting constraints, important progress, verified results and next steps",
-				"Write web links as `[label](https://...)`",
-				"Avoid raw HTML `<a>` and `<code>` tags",
+				"Use Markdown for all user-visible messages",
+				"`[label](https://...)`",
+				"Preserve verified URLs exactly",
+				"Avoid raw HTML such as `<a>` and `<code>`",
 				"do not authorize rewriting it",
 				"automatically associates real human answers with explicit reply_to",
 				"marks it fulfilled automatically",
@@ -114,7 +118,7 @@ func TestPlatformSkillTopicHelpNeedsNoService(t *testing.T) {
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"--topic notifications", "--topic selection", "Omit --topic", "No prior connection or tool binding"} {
+	for _, want := range []string{"--topic notifications", "--topic tools", "--topic selection", "Omit --topic", "No prior connection or tool binding"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatal("skill help missing task entry", want, out.String())
 		}
@@ -141,7 +145,7 @@ func TestEntrySkillUsesExactAccountForRootActions(t *testing.T) {
 // The fixed guide routes directly here. Each returned resource must retain the
 // relevant safety/recovery contract without a preliminary common-resource read.
 func TestTaskGuidanceKeepsRecoveryAndReuseContracts(t *testing.T) {
-	for _, topic := range []string{"", "notifications", "selection"} {
+	for _, topic := range []string{"", "notifications", "tools", "selection"} {
 		data, err := tool.ReadPlatformSkill(topic)
 		if err != nil {
 			t.Fatal(err)
@@ -151,10 +155,12 @@ func TestTaskGuidanceKeepsRecoveryAndReuseContracts(t *testing.T) {
 		switch topic {
 		case "notifications":
 			want = append(want, "Do not first read member get/status", "completed save needs no acknowledge or extra get", "--source-seq ORIGINAL_SEQ", "never retry unknown work under a new source or ID")
+		case "tools":
+			want = append(want, "GitLab, Feishu or Scion", "Do not first read member get/status", "only saved grants", "--binding-revision N", "--action message.send_self", "user_authorization_required", "completed save needs no acknowledge or extra get", "never retry unknown work under a new source or ID", "complete `platforms skill`")
 		case "selection":
-			want = append(want, "--notify inbox", "end the turn without waiting for clicks", "original human request, latest intent", "continuation.handled_version", "--result-version RESULT_VERSION", "Do not read member configuration")
+			want = append(want, "--notify inbox", "end the turn without waiting for clicks", "original human request, latest intent", "continuation.handled_version", "--result-version RESULT_VERSION", "Do not read member configuration", "draft.workspace", "complete platforms skill only if missing", "selection update --help", "terminal")
 		default:
-			want = append(want, "source/tool customization", "observed versions", "60 seconds", "Unchecked is not ready", "connect authorize --platform-id ID", "image.upload", "unsupported host cannot send")
+			want = append(want, "source/tool customization", "observed versions", "60 seconds", "Unchecked is not ready", "connect authorize --platform-id ID", "image.upload", "unsupported host cannot send", "“只接收这个群”", "“群只接收这个群，其他设置保留”", "--private-enabled false")
 		}
 		for _, contract := range want {
 			if !strings.Contains(text, contract) {

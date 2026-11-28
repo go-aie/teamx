@@ -1,7 +1,7 @@
 package room
 
 const platformConnectHelp = `Usage: teamx platforms COMMAND [--help]
-  skill [--topic notifications|selection]  Read the requested setup workflow (omit topic for complete guidance)
+  skill [--topic notifications|tools|selection]  Read the requested setup workflow (omit topic for complete guidance)
   list                        Find existing connections and application compatibility
   connect                     Connect or repair an account (connect --help)
   selection                   Show an account/group/project/repository selection card (--help)
@@ -85,7 +85,7 @@ var platformConnectCommandHelps = map[string]referenceCommandHelp{
 		"teamx platforms list", "An account's existence does not establish tool binding or external-write authority. Available providers follow the selected composition; reuse an existing suitable connection. For a requested card use platforms selection start --help.",
 	},
 	"skill": {
-		"platforms skill [--topic notifications|selection]", "Read embedded account setup guidance for the current task.", "--topic notifications: pure notification total switch; --topic selection: account/group/project/repository cards and asynchronous result recovery. Omit --topic for complete connection, complex settings and tool recovery guidance. Optional --json; current bound member identity is required.", "One self-contained workflow as Markdown, or the complete Skill when topic is omitted.", "teamx platforms skill --topic notifications\nteamx platforms skill --topic selection\nteamx platforms skill", "Choose the known task directly; no index or complete-Skill read is needed first. Unknown topics are rejected. No prior connection or tool binding is required. Reading changes no settings and grants no authority.",
+		"platforms skill [--topic notifications|tools|selection]", "Read embedded platform guidance for the current task.", "--topic notifications: notification total switch; --topic tools: GitLab/Feishu/Scion member tool switches, initial setup and grants; --topic selection: account/group/project/repository cards and result recovery. Omit --topic for complete connection, authorization and complex source settings. Optional --json; current bound member identity is required.", "One self-contained workflow as Markdown, or the complete Skill when topic is omitted.", "teamx platforms skill --topic notifications\nteamx platforms skill --topic tools\nteamx platforms skill --topic selection\nteamx platforms skill", "Choose the known task directly; no index or complete-Skill read is needed first. Reuse guidance already present, including workflows supplied by the complete guide. Unknown topics are rejected. No prior connection or tool binding is required. Reading changes no settings and grants no authority.",
 	},
 }
 

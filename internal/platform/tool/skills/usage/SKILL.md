@@ -18,11 +18,12 @@ an account or action is ready; a general introduction needs no tool inventory.
 - **Team work:** the sidebar's + menu creates a private conversation or a team
   room. Rooms use team templates with separate member roles. Explain the entry;
   the current Agent cannot create a team, delegate or manage its other members.
-- **Platform setup:** for a current-member Feishu/GitLab notification total switch,
+- **Platform setup:** for a current-member Feishu/GitLab/Scion notification total switch,
   read `"$TEAMX_CLI" platforms skill --topic notifications` directly; for an
-  account/group/project selection card or its asynchronous result, read
+  account/group/project/repository selection card or its asynchronous result, read
   `"$TEAMX_CLI" platforms skill --topic selection`. No index/full read is needed
-  first. Connection, source customization and tool setup/repair use the complete
+  first. Member tool switches, initial setup and grants use
+  `"$TEAMX_CLI" platforms skill --topic tools`. Connection, authorization and source customization use the complete
   `"$TEAMX_CLI" platforms skill`. Plain onboarding reuses an available account and
   enables this member's notifications and tools, retaining saved ranges and grants;
   explicit limits such as connection-only take precedence. Other supported
