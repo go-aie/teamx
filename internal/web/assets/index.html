@@ -1142,23 +1142,6 @@
           <details id="gitlab-advanced" class="connection-advanced">
             <summary id="gitlab-advanced-title" aria-controls="gitlab-setup">应用配置</summary>
             <section id="gitlab-setup" class="connection-setup gitlab-setup" aria-labelledby="gitlab-setup-title" hidden>
-              <header class="gitlab-setup-heading"><h4 id="gitlab-setup-title">配置 GitLab 应用</h4><a id="gitlab-applications-link" target="_blank" rel="noopener noreferrer">应用设置 ↗</a></header>
-              <p id="gitlab-initial-hint" class="quiet">创建应用时勾选 Confidential，填写以下信息。</p>
-              <label for="gitlab-redirect-uri">回调地址</label><input id="gitlab-redirect-uri" readonly spellcheck="false" class="field-control">
-              <div id="gitlab-client-fields" class="gitlab-client-fields">
-                <div><label for="gitlab-client-id">Application ID</label><input id="gitlab-client-id" autocomplete="off" spellcheck="false" class="field-control"></div>
-                <div><label for="gitlab-client-secret">Secret</label><input id="gitlab-client-secret" type="password" autocomplete="new-password" class="field-control"></div>
-              </div>
-              <fieldset class="gitlab-scopes">
-                <legend>权限</legend>
-                <label class="gitlab-scope-option" title="API 读写，用于通知、查询、评论等。TeamX 必需。"><input id="gitlab-scope-api" type="checkbox" checked disabled aria-label="api（必需）" aria-describedby="gitlab-scope-api-description"><code>api</code><span id="gitlab-scope-api-description" class="sr-only">API 读写，用于通知、查询、评论等。TeamX 必需。</span></label>
-                <label class="gitlab-scope-option" title="通过 HTTPS 拉取、推送代码。GitLab 应用需包含所选权限。"><input id="gitlab-scope-write-repository" type="checkbox" checked aria-describedby="gitlab-scope-write-repository-description"><code>write_repository</code><span id="gitlab-scope-write-repository-description" class="sr-only">通过 HTTPS 拉取、推送代码。</span></label>
-              </fieldset>
-              <div class="gitlab-setup-actions">
-                <button id="gitlab-import" class="secondary-button" type="button">连接 GitLab</button>
-                <button id="gitlab-edit-cancel" class="text-button" type="button" hidden>取消修改</button>
-                <p id="gitlab-setup-feedback" class="gitlab-setup-feedback" role="status" aria-live="polite" hidden></p>
-              </div>
             </section>
           </details>
         </div>

@@ -35,6 +35,7 @@ func gitlabConnectConversationBrowser(t *testing.T, fixture platformConnectionFi
 	}
 	t.Setenv("USER", humanCaller.ID)
 	g, svc, member, req := gitlabConnectFixtureFor(t, fixture)
+	origin := req.Input.Origin
 	m := g.h.m
 	server := browserTestServer(t, m)
 	defer server.Close()
@@ -45,6 +46,7 @@ func gitlabConnectConversationBrowser(t *testing.T, fixture platformConnectionFi
 	if firstApplication {
 		file.OAuthApplications = nil
 		req.Input.ApplicationID = ""
+		req.Input.Origin = ""
 		original := m.platformHTTP
 		m.platformHTTP = workspaceHTTPFunc(func(r *http.Request) (*http.Response, error) {
 			if r.URL.Path != "/api/v4/user/applications" {
@@ -77,7 +79,7 @@ func gitlabConnectConversationBrowser(t *testing.T, fixture platformConnectionFi
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	browser := exec.CommandContext(ctx, "node", "testdata/platform_connect_gitlab_browser.cjs", server.URL, req.OperationID, req.RoomInstance, req.Input.Origin, fmt.Sprint(firstApplication), fmt.Sprint(len(samePage) > 0 && samePage[0]))
+	browser := exec.CommandContext(ctx, "node", "testdata/platform_connect_gitlab_browser.cjs", server.URL, req.OperationID, req.RoomInstance, origin, fmt.Sprint(firstApplication), fmt.Sprint(len(samePage) > 0 && samePage[0]))
 	browser.Env = os.Environ()
 	if out, err := browser.CombinedOutput(); err != nil {
 		t.Fatal(err, string(out))
@@ -89,7 +91,7 @@ func gitlabConnectConversationBrowser(t *testing.T, fixture platformConnectionFi
 	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &done) != nil {
 		t.Fatal(response.Code, response.Body.String())
 	}
-	if done.Status != "completed" || g.posts.Load() != 1 {
+	if done.Status != "completed" || g.posts.Load() != 1 || connectOperationOrigin(done) != origin || firstApplication && done.Input.Origin != "" {
 		t.Fatal(done)
 	}
 	if n := waitConnectDelivery(t, m, done.ID); n.Event.EventType != "operation_completed" {

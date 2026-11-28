@@ -22,6 +22,16 @@ func connectOrigin(in platformConnectInput) string {
 	}
 	return in.Origin
 }
+
+// Human configuration is separate from immutable Agent input, so replaying a
+// lost start response still recovers the same operation after an instance edit.
+func connectOperationOrigin(op platformConnectOperation) string {
+	if op.ConfiguredOrigin != "" {
+		return op.ConfiguredOrigin
+	}
+	return connectOrigin(op.Input)
+}
+
 func validConnectInput(in platformConnectInput) bool {
 	if connectIntent(in) != "connect" && connectIntent(in) != "authorize" {
 		return false
@@ -116,9 +126,14 @@ func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platfo
 		}
 		req.Input = &input
 	}
-	name, _, normalizeErr := registry.Normalize(req.Input.Name, connectOrigin(*req.Input))
-	if normalizeErr != nil || name != req.Input.Name || !validConnectInput(*req.Input) {
+	if !validConnectInput(*req.Input) {
 		return op, ErrRequest
+	}
+	if origin := connectOrigin(*req.Input); origin != "" {
+		name, _, err := registry.Normalize(req.Input.Name, origin)
+		if err != nil || name != req.Input.Name {
+			return op, ErrRequest
+		}
 	}
 
 	if _, e := m.readPlatformSelectionLocked(req.OperationID); !errors.Is(e, os.ErrNotExist) {

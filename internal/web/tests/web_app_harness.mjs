@@ -105,12 +105,14 @@ export async function launch(api, saved = new Map(), environment = {}) {
   window.getComputedStyle = () => ({ getPropertyValue: name => name === "--rooms-default-width" ? "240px" : "340px" });
   window.confirm = text => api.confirm ? api.confirm(text) : true;
   window.open = () => null; // Default to a blocked popup; UI retains its explicit link.
+  function findElement(id) {
+    if(elements.has(id))return elements.get(id);
+    const find=el=>el.id===id ? el : [...el.children,...el.parts.values()].map(find).find(Boolean);
+    return [...elements.values()].map(find).find(Boolean);
+  }
   const document = Object.assign(new Element("document"), { hidden: false, focused: true, title: "", hasFocus() { return this.focused; },
     getElementById(id) {
-      if (elements.has(id)) return elements.get(id);
-      const find = el => el.id === id ? el : el.children.map(find).find(Boolean);
-      const dynamic = [...elements.values()].map(find).find(Boolean);
-      assert.ok(dynamic, `unknown HTML id ${id}`); return dynamic;
+      const element=findElement(id);assert.ok(element, `unknown HTML id ${id}`);return element;
     },
     createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), createDocumentFragment: () => new Element("fragment"),
     querySelector: selector => selector === "dialog:modal" ? [...elements.values()].find(el => el.open && el.modal) || null : workspace,
@@ -180,7 +182,7 @@ export async function launch(api, saved = new Map(), environment = {}) {
     return row?.className.includes("member-platform-row") ? row.children[1].children[1] : row?.children[1];
   };
   assert.ok(!elements.get("sync-error").textContent, elements.get("sync-error").textContent);
-  return { el: id => elements.get(id), saved, document, window, clock, sources, invalidate: topic => sources.at(-1)?.emit("invalidate", {topic}), refresh: entrypoint.refresh, reads: entrypoint.reads,
+  return { el: id => findElement(id), saved, document, window, clock, sources, invalidate: topic => sources.at(-1)?.emit("invalidate", {topic}), refresh: entrypoint.refresh, reads: entrypoint.reads,
     readEnvironment: { performance: appEnvironment.performance, setTimeout: appEnvironment.setTimeout, clearTimeout: appEnvironment.clearTimeout },
     openNotificationSource:entrypoint.openNotificationSource, selectedAgent:entrypoint.selectedAgent, notificationToggle,
     async draft(text) { elements.get("message-input").value = text; await elements.get("message-input").emit("input"); },

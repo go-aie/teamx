@@ -82,7 +82,7 @@ func runPlatformConnectWithClient(ctx context.Context, args []string, stdout, st
 	if action == "start" {
 		f.StringVar(&notify, "notify", "", "result notification: inbox or none")
 		f.StringVar(&input.Provider, "provider", "", "lark or gitlab")
-		f.StringVar(&input.Origin, "origin", "", "GitLab instance origin")
+		f.StringVar(&input.Origin, "origin", "", "GitLab instance origin; omit for human entry in a personal connection card")
 		f.StringVar(&input.ApplicationID, "application-id", "", "verified compatible GitLab OAuth application ID")
 		f.StringVar(&input.AccountUsername, "account-username", "", "expected GitLab username; mismatch is rejected")
 		f.StringVar(&input.Name, "name", "", "connection name")

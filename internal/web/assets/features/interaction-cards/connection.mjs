@@ -13,9 +13,9 @@ export function createConnectionCard({env,actions,scope,conversationUI,spec},op)
   const settings=document.createElement("button");settings.type="button";settings.className="text-button";settings.textContent="完整设置";
   settings.addEventListener("click",()=>spec.settings(card));
   const applicationLink=document.createElement("a");
-  {applicationLink.target="_blank";applicationLink.rel="noopener noreferrer";applicationLink.referrerPolicy="no-referrer";applicationLink.textContent=spec.applicationLabel;applicationLink.hidden=true;}
+  {applicationLink.target="_blank";applicationLink.rel="noopener noreferrer";applicationLink.referrerPolicy="no-referrer";applicationLink.textContent=spec.applicationLabel || "";applicationLink.hidden=true;}
   buttons.append(link,cancel,settings);el.append(heading,status,steps,account,qr,buttons,hint,feedback);el.append(applicationLink);
-  const card={el,op,heading,status,steps,account,hint,feedback,link,qr,cancel,applicationLink};
+  const card={el,op,heading,status,steps,account,hint,feedback,link,qr,cancel,settings,applicationLink};
   cancel.addEventListener("click",()=>actions.cancelConnection(card.op));
   link.addEventListener("click",event=>{
     event.preventDefault();

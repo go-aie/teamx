@@ -1,3 +1,11 @@
+export function createCopyIcon(document) {
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg"),symbol=document.createElementNS("http://www.w3.org/2000/svg","g"),rect=document.createElementNS("http://www.w3.org/2000/svg","rect"),outline=document.createElementNS("http://www.w3.org/2000/svg","path"),check=document.createElementNS("http://www.w3.org/2000/svg","path");
+  svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");symbol.setAttribute("class","copy-symbol");
+  for(const [key,value] of Object.entries({x:8,y:8,width:12,height:13,rx:2}))rect.setAttribute(key,String(value));
+  outline.setAttribute("d","M5 16H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v1");
+  check.setAttribute("class","copy-check");check.setAttribute("d","m5 12 4 4L19 6");symbol.append(rect,outline);svg.append(symbol,check);return svg;
+}
+
 // Shared human avatar for the user menu and conversation messages.
 export function createUserIcon(document) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");

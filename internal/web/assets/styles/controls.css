@@ -161,3 +161,15 @@ select.field-control {
   .confirmation-body { padding:20px; }
   .room-delete,.notification-source-arrow { min-width:44px; min-height:44px; }
 }
+
+/* Input actions share the access-token field border, focus and icon treatment. */
+:is(.access-token-input,.field-action-input) { display:flex; align-items:center; gap:0; border:1px solid var(--field-border); border-radius:var(--radius-control); background:var(--surface); transition:border-color var(--motion-fast),box-shadow var(--motion-fast); }
+:is(.access-token-input,.field-action-input):focus-within { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+:is(.access-token-input,.field-action-input) > input.field-control { flex:1; width:0; margin:0; border:0; background:transparent; box-shadow:none; }
+:is(.access-token-input,.field-action-input) :is(.access-token-icon,.field-action-icon) { flex:none; display:grid; place-items:center; width:var(--control-height); height:var(--control-height); padding:0; border:0; border-left:1px solid var(--line); border-radius:0; }
+:is(.access-token-input,.field-action-input) :is(.access-token-icon,.field-action-icon):last-child { border-radius:0 var(--radius-control) var(--radius-control) 0; }
+.field-action-icon svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
+.copy-icon-button .copy-check { display:none; }
+.copy-icon-button[data-copied="true"] { color:var(--accent); }
+.copy-icon-button[data-copied="true"] .copy-symbol { display:none; }
+.copy-icon-button[data-copied="true"] .copy-check { display:block; }

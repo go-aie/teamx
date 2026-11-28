@@ -198,7 +198,7 @@ field. Application IDs, connection IDs and native account identities are distinc
 | --- | --- |
 | Managed, GitLab disabled | Explain deployment unavailability. |
 | Managed, enabled | Reuse an unambiguous account or the only compatible service application and its origin. Multiple compatible applications require a choice; no match requires administrator help. Never ask for a user-created/imported application, Client ID/Secret or arbitrary instance as a workaround. |
-| Personal | Reuse the known exact account/application origin. Ask for the instance only when unknown/ambiguous; canonical origin has no trailing slash. |
+| Personal | Reuse the known exact account/application origin. When unknown/ambiguous, omit `--origin` and `--application-id`: the human fills the instance in the connection card. Never assume gitlab.com. Canonical origin has no trailing slash. |
 
 ```sh
 # Reuse the exact verified account.
@@ -210,8 +210,15 @@ teamx platforms connect start --provider gitlab --origin URL --name NAME --appli
 A unique compatible application needs no redundant approval. For personal setup
 without a compatible choice, omit `--application-id`: the same operation returns
 application setup with official URL, callback, required api scope and compatibility.
-Direct the human to Configure GitLab application on the original message; secure
-settings handles app creation/selection/import and continues authorization.
+If the instance is unknown, also omit `--origin`; do not invent a placeholder or
+ask for application secrets in chat. The human may edit the card's instance until
+an application is bound for authorization. `configured_origin` in operation status
+records this choice separately from immutable start input; use the confirmed
+account/connection in the final receipt for subsequent configuration.
+Direct the human to the inline application form on the original message. The card
+and platform settings share the same application controls and import rules; the
+card handles instance entry, application choice/import and authorization without
+opening Settings. Never ask for Client ID/Secret in chat messages.
 An explicitly bound application cannot be silently replaced. Never collect browser
 secrets or authorization URLs. Recover the original operation after interruption;
 account mismatch/conflict must not select a replacement. Finish requested member

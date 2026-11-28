@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/gitlab"
@@ -20,11 +21,40 @@ func validGitLabConnectInput(in platformConnectInput) bool {
 	if in.Intent != "" {
 		return false
 	}
+	if in.Origin == "" {
+		return in.ApplicationID == "" && in.PlatformID == "" && in.PlatformVersion == 0 && validText(in.Name) &&
+			strings.TrimSpace(in.Name) == in.Name && len(in.Name) <= 128 && strings.IndexFunc(in.Name, unicode.IsControl) < 0 && validGitLabConnectUsername(in.AccountUsername)
+	}
 	_, origin, err := registry.Normalize(in.Name, in.Origin)
-	return err == nil && origin == in.Origin && (in.ApplicationID == "" || tool.OpaqueID(in.ApplicationID)) &&
-		(in.AccountUsername == "" || validText(in.AccountUsername) && len(in.AccountUsername) <= 255 && !strings.ContainsAny(in.AccountUsername, " /\\\t\n"))
+	return err == nil && origin == in.Origin && (in.ApplicationID == "" || tool.OpaqueID(in.ApplicationID)) && validGitLabConnectUsername(in.AccountUsername)
 }
+func validGitLabConnectUsername(username string) bool {
+	return username == "" || validText(username) && len(username) <= 255 && !strings.ContainsAny(username, " /\\\t\n")
+}
+
+func (m *roomManager) configureGitLabConnectLocked(op platformConnectOperation, origin string) (platformConnectOperation, error) {
+	if op.Input.Provider != "gitlab" || m.gitlabApplications().Managed() || !m.gitlabEnabled() || op.Status != "waiting" || op.Stage != "application" || op.CancelRequested || op.Input.PlatformID != "" || op.Input.ApplicationID != "" || op.ApplicationFingerprint != "" || m.gitlabConnectSessionLocked(op.ID) != nil {
+		return op, ErrConflict
+	}
+	_, normalized, err := registry.Normalize(op.Input.Name, strings.TrimSpace(origin))
+	if err != nil {
+		return op, ErrRequest
+	}
+	if normalized == connectOperationOrigin(op) {
+		return op, nil
+	}
+	op.ConfiguredOrigin = normalized
+	err = m.savePlatformConnectLocked(&op)
+	return op, err
+}
+
 func validGitLabConnect(op platformConnectOperation) bool {
+	if op.ConfiguredOrigin != "" {
+		_, origin, err := registry.Normalize(op.Input.Name, op.ConfiguredOrigin)
+		if err != nil || origin != op.ConfiguredOrigin || op.Input.ApplicationID != "" || op.Input.PlatformID != "" {
+			return false
+		}
+	}
 	if op.Schema != 1 || op.Interaction.Kind != "gitlab_authorization" || op.Profile != nil || len(op.AuthorizationTargets) != 0 || len(op.AuthorizationImpact) != 0 || op.Permissions != nil {
 		return false
 	}
@@ -34,7 +64,7 @@ func validGitLabConnect(op platformConnectOperation) bool {
 	if op.ApplicationFingerprint == "" {
 		return op.Input.ApplicationID == "" && op.Input.PlatformID == "" && op.BoundApplicationID == "" && op.Stage == "application" && (op.Status == "waiting" || op.CancelRequested)
 	}
-	return len(op.ApplicationFingerprint) == 64 && (op.Input.ApplicationID != "" || op.Input.PlatformID != "" || op.BoundApplicationID != "")
+	return connectOperationOrigin(op) != "" && len(op.ApplicationFingerprint) == 64 && (op.Input.ApplicationID != "" || op.Input.PlatformID != "" || op.BoundApplicationID != "")
 }
 func (m *roomManager) publicGitLabConnectLocked(op platformConnectOperation) (platformConnectOperation, error) {
 	if op.ApplicationFingerprint == "" && !connectTerminal(op.Status) {
@@ -93,7 +123,7 @@ func gitlabConnectFingerprint(app registry.OAuthApplication) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 func gitlabConnectRecordMatches(file registry.Snapshot, c registry.Record, op platformConnectOperation) bool {
-	if c.Provider != "gitlab" || c.URL != op.Input.Origin || c.Name != op.Input.Name || c.ID != op.PlatformID {
+	if c.Provider != "gitlab" || c.URL != connectOperationOrigin(op) || c.Name != op.Input.Name || c.ID != op.PlatformID {
 		return false
 	}
 	cred, app, err := registry.OAuthRecord(file, c.CredentialID)
@@ -102,6 +132,9 @@ func gitlabConnectRecordMatches(file registry.Snapshot, c registry.Record, op pl
 func (m *roomManager) startGitLabConnectLocked(op platformConnectOperation) (platformConnectOperation, error) {
 	if !m.gitlabEnabled() {
 		return op, hostToolUnavailable("managed_gitlab")
+	}
+	if m.gitlabApplications().Managed() && op.Input.Origin == "" {
+		return op, ErrRequest
 	}
 	file, err := m.platforms.Load()
 	if err != nil {
@@ -118,7 +151,7 @@ func (m *roomManager) startGitLabConnectLocked(op platformConnectOperation) (pla
 	}
 	if op.Input.PlatformID != "" {
 		for _, c := range file.Platforms {
-			if c.ID != op.Input.PlatformID || c.Version != op.Input.PlatformVersion || c.Provider != "gitlab" || c.URL != op.Input.Origin || c.Name != op.Input.Name {
+			if c.ID != op.Input.PlatformID || c.Version != op.Input.PlatformVersion || c.Provider != "gitlab" || c.URL != connectOperationOrigin(op) || c.Name != op.Input.Name {
 				continue
 			}
 			a, _, e := registry.ResolveAccessAccount(file, c)
@@ -139,7 +172,7 @@ func (m *roomManager) startGitLabConnectLocked(op platformConnectOperation) (pla
 		return op, ErrRequest
 	}
 	for _, a := range file.OAuthApplications {
-		if a.ID != op.Input.ApplicationID || a.Origin != op.Input.Origin {
+		if a.ID != op.Input.ApplicationID || a.Origin != connectOperationOrigin(op) {
 			continue
 		}
 		redirect, e := m.gitlabRedirectLocked()
@@ -232,7 +265,7 @@ func (m *roomManager) authorizeGitLabConnectLocked(w http.ResponseWriter, r *htt
 				return err
 			}
 		}
-		authReq := gitlabAuthRequest{Caller: Caller{Kind: "human", ID: op.Source.Author.ID}, Name: op.Input.Name, Origin: op.Input.Origin, ClientImportID: importID}
+		authReq := gitlabAuthRequest{Caller: Caller{Kind: "human", ID: op.Source.Author.ID}, Name: op.Input.Name, Origin: connectOperationOrigin(op), ClientImportID: importID}
 		if importID == "" {
 			authReq.ApplicationID = app.ID
 		}
@@ -258,7 +291,7 @@ func (m *roomManager) checkGitLabConnectLocked(s *gitlabAuthSession) error {
 	if err != nil {
 		return err
 	}
-	if op.CancelRequested || connectTerminal(op.Status) || op.PlatformID != s.targetID || connectApplicationID(op) != s.app.ID || op.Input.Origin != s.app.Origin || op.ApplicationFingerprint != connectApplicationFingerprint(s.app, op.ApplicationImport) {
+	if op.CancelRequested || connectTerminal(op.Status) || op.PlatformID != s.targetID || connectApplicationID(op) != s.app.ID || connectOperationOrigin(op) != s.app.Origin || op.ApplicationFingerprint != connectApplicationFingerprint(s.app, op.ApplicationImport) {
 		return ErrConflict
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -276,7 +309,7 @@ func (m *roomManager) checkpointGitLabConnectLocked(s *gitlabAuthSession, identi
 	if op.Input.AccountUsername != "" && !strings.EqualFold(op.Input.AccountUsername, identity.Username) {
 		return ErrIdentity
 	}
-	account, valid := gitlab.LegacyAccountIdentity(op.Input.Origin, identity)
+	account, valid := gitlab.LegacyAccountIdentity(connectOperationOrigin(op), identity)
 	if !valid {
 		return ErrIdentity
 	}
@@ -364,13 +397,13 @@ func connectApplication(file registry.Snapshot, op platformConnectOperation, req
 	var app registry.OAuthApplication
 	if imported {
 		for _, v := range file.OAuthClientImports {
-			if v.ID == id && v.ActorID == op.Source.Author.ID && v.Origin == op.Input.Origin && v.ReplacesApplicationID == "" {
+			if v.ID == id && v.ActorID == op.Source.Author.ID && v.Origin == connectOperationOrigin(op) && v.ReplacesApplicationID == "" {
 				app = registry.OAuthApplication{ID: v.ID, Origin: v.Origin, ClientID: v.ClientID, ClientSecret: v.ClientSecret, RedirectURI: v.RedirectURI, Scopes: v.Scopes}
 			}
 		}
 	} else {
 		for _, v := range file.OAuthApplications {
-			if v.ID == id && v.Origin == op.Input.Origin {
+			if v.ID == id && v.Origin == connectOperationOrigin(op) {
 				app = v
 			}
 		}
@@ -399,8 +432,8 @@ func (m *roomManager) gitlabConnectSetupLocked(op platformConnectOperation) (*gi
 	if err != nil {
 		return nil, err
 	}
-	setup := &gitlabConnectSetup{Managed: m.gitlabApplications().Managed(), Origin: op.Input.Origin, ApplicationsURL: op.Input.Origin + "/-/user_settings/applications", Scopes: []string{"api"}, Applications: []gitlabConnectApplication{}}
-	if setup.Managed {
+	setup := &gitlabConnectSetup{Managed: m.gitlabApplications().Managed(), Origin: connectOperationOrigin(op), ApplicationsURL: connectOperationOrigin(op) + "/-/user_settings/applications", Scopes: []string{"api"}, Applications: []gitlabConnectApplication{}}
+	if setup.Managed || setup.Origin == "" {
 		setup.ApplicationsURL = ""
 	}
 	setup.RedirectURI, err = m.gitlabRedirectLocked()
@@ -408,7 +441,7 @@ func (m *roomManager) gitlabConnectSetupLocked(op platformConnectOperation) (*gi
 		setup.ErrorCode = "service_address_unavailable"
 	}
 	for _, a := range m.gitlabConnectApplicationsLocked(file) {
-		if a.Origin == op.Input.Origin {
+		if a.Origin == connectOperationOrigin(op) {
 			setup.Applications = append(setup.Applications, a)
 		}
 	}

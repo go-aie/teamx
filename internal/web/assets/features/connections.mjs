@@ -196,7 +196,7 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
   function showPlatformList() {
     platforms.authorizationNotice=null;
     platforms.returnToSource = false;
-    platforms.connectOperation=null;$("connection-name").readOnly=false;
+    $("connection-name").readOnly=false;
     larkUI.clearLarkConfirmation();
     scionUI.clearScionConfirmation();
     $("connection-scion-pat").value="";
@@ -213,7 +213,7 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
   function editPlatform(item = null, { fromSource = false, discover = true } = {}) {
     platforms.authorizationNotice=null;
     if ($("connection-form").hidden || fromSource) platforms.returnToSource = fromSource;
-    platforms.connectOperation=null;$("connection-name").readOnly=false;
+    $("connection-name").readOnly=false;
     if(!$("platforms-list-view").hidden){platforms.listReturn={scroll:$("settings-panels").scrollTop,id:item?.id};$("settings-panels").scrollTop=0;}
     settingsUI.showPlatforms();
     larkUI.clearLarkConfirmation();

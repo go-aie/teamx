@@ -142,11 +142,7 @@
 .access-field-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .access-token-actions { display:flex; align-items:center; gap:12px; }
 .access-token-actions button { padding:0; min-height:24px; font-size:var(--font-small); }
-.access-token-input { display:flex; align-items:center; gap:0; margin-top:8px; border:1px solid var(--field-border); border-radius:var(--radius-control); background:var(--surface); transition:border-color var(--motion-fast),box-shadow var(--motion-fast); }
-.access-token-input:focus-within { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
-.access-token-input .field-control { flex:1; width:0; margin:0; border:0; background:transparent; box-shadow:none; }
-.access-token-input .access-token-icon { flex:none; display:grid; place-items:center; width:var(--control-height); height:var(--control-height); padding:0; border:0; border-left:1px solid var(--line); border-radius:0; }
-.access-token-input .access-token-icon:last-child { border-radius:0 var(--radius-control) var(--radius-control) 0; }
+.access-token-input { margin-top:8px; }
 .access-eye-slash,.copy-check { display:none; }
 #access-token-toggle[aria-pressed="true"] .access-eye-slash { display:block; }
 :is(#access-token-copy,#storage-copy)[data-copied="true"] { color:var(--accent); }

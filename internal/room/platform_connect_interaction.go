@@ -47,6 +47,7 @@ type platformConnectInteractionRequest struct {
 	OperationID    string `json:"operation_id,omitempty"`
 	ApplicationID  string `json:"application_id,omitempty"`
 	ClientImportID string `json:"client_import_id,omitempty"`
+	Origin         string `json:"origin,omitempty"`
 	Version        uint64 `json:"version,omitempty"`
 }
 
@@ -64,7 +65,7 @@ func (m *roomManager) platformConnectInteractionLocked(op platformConnectOperati
 	}
 	return platformConnectInteractionView{
 		CreatedAt: op.CreatedAt, SourceAuthor: op.Source.Author, Message: op.Message, Intent: op.Input.Intent, Affected: op.AuthorizationImpact, Permissions: op.Permissions, MemberIdentity: op.MemberIdentity, Setup: op.Setup, OperationID: op.ID, SourceSeq: op.Source.Seq,
-		Provider: op.Input.Provider, Origin: connectOrigin(op.Input), AccountUsername: op.Input.AccountUsername, Name: op.Input.Name, Version: op.Version, ResultVersion: op.ResultVersion,
+		Provider: op.Input.Provider, Origin: connectOperationOrigin(op), AccountUsername: op.Input.AccountUsername, Name: op.Input.Name, Version: op.Version, ResultVersion: op.ResultVersion,
 		Status: op.Status, Stage: op.Stage, ErrorCode: op.ErrorCode, TargetAvailable: available,
 		AccountID: op.Account.ID.Value, Application: op.Application, Authorization: op.Authorization,
 		Connection: op.Connection, Interaction: op.Interaction, Continuation: continuation,
@@ -128,7 +129,7 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 		return
 	}
 	if action == "list" {
-		if req.OperationID != "" || req.Version != 0 || req.ApplicationID != "" || req.ClientImportID != "" {
+		if req.OperationID != "" || req.Version != 0 || req.ApplicationID != "" || req.ClientImportID != "" || req.Origin != "" {
 			writeAPIError(w, ErrRequest)
 			return
 		}
@@ -178,7 +179,7 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 		}{views, selectionViews})
 		return
 	}
-	if (action != "cancel" && action != "authorize") || req.Version == 0 {
+	if (action != "cancel" && action != "authorize" && action != "configure") || req.Version == 0 {
 		writeAPIError(w, ErrRequest)
 		return
 	}
@@ -199,8 +200,26 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 		writeAPIError(w, ErrConflict)
 		return
 	}
-	if action == "cancel" && (req.ApplicationID != "" || req.ClientImportID != "") {
+	if action != "configure" && req.Origin != "" || action != "authorize" && (req.ApplicationID != "" || req.ClientImportID != "") {
 		writeAPIError(w, ErrRequest)
+		return
+	}
+	if action == "configure" {
+		if !available(op) {
+			writeAPIError(w, ErrIdentity)
+			return
+		}
+		op, err = m.configureGitLabConnectLocked(op, req.Origin)
+		if err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		view, err := m.platformConnectInteractionLocked(op, true)
+		if err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(view)
 		return
 	}
 	if action == "authorize" {

@@ -54,6 +54,7 @@ type platformConnectOperation struct {
 	Caller                 Caller                         `json:"caller"`
 	Source                 RoomMessage                    `json:"source"`
 	Input                  platformConnectInput           `json:"input"`
+	ConfiguredOrigin       string                         `json:"configured_origin,omitempty"`
 	Version                uint64                         `json:"version"`
 	ResultVersion          uint64                         `json:"result_version"`
 	Status                 string                         `json:"status"`
@@ -109,7 +110,10 @@ func validPlatformConnect(op platformConnectOperation) bool {
 	if !validConnectProvider(op) {
 		return false
 	}
-	if op.Account != (platform.AccountIdentity{}) && (!op.Account.Valid() || op.Account.Provider != op.Input.Provider || op.Account.Instance != connectOrigin(op.Input)) {
+	if op.Input.Provider != "gitlab" && op.ConfiguredOrigin != "" {
+		return false
+	}
+	if op.Account != (platform.AccountIdentity{}) && (!op.Account.Valid() || op.Account.Provider != op.Input.Provider || op.Account.Instance != connectOperationOrigin(op)) {
 		return false
 	}
 	if op.Input.PlatformID != "" && (!tool.OpaqueID(op.Input.PlatformID) || op.Input.PlatformID != op.PlatformID || op.Input.PlatformVersion == 0) || op.Input.PlatformID == "" && op.Input.PlatformVersion != 0 {

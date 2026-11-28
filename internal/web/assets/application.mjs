@@ -608,7 +608,7 @@ export async function createApp(overrides = {}) {
     cardFactories(context){
       interactionAuthorization=createGitLabInteractionAuthorization(context);
       scionCards=createScionCards({...context,connectionsUI});
-      return [...createLarkCards(context),...createGitLabCards({...context,settingsUI,connectionsUI,gitlabUI,authorization:interactionAuthorization}),...scionCards.factories];
+      return [...createLarkCards(context),...createGitLabCards({...context,authorization:interactionAuthorization}),...scionCards.factories];
     }
   }));
   install(connectionsUI, createConnections({
@@ -618,7 +618,7 @@ export async function createApp(overrides = {}) {
     env, runtime, connectionsUI, larkUI, settingsUI, roomsUI, workspaceUI, notificationsUI, membersUI, gitlabUI, scionUI
   }));
   install(gitlabUI, createGitLabConnection({
-    env, connectionsUI, runtime, settingsUI, onboardingUI, interactionAuthorization
+    env, connectionsUI, runtime, settingsUI, onboardingUI
   }));
   install(larkUI, createLarkConnection({
     env, runtime, connectionsUI, settingsUI, onboardingUI

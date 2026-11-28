@@ -40,8 +40,9 @@ for(const provider of ['lark','gitlab'])test(`${provider} connection guidance sh
  assert.equal(card(restored).children.at(-1).hidden,false);
  assert.equal(api.calls.some(c=>c.path==='/v1/send'),false);
 });
-const link=card=>card.children[5].children[0];
-const cancel=card=>card.children[5].children[1];
+const content=card=>card.children.filter(el=>el.className!=='gitlab-connect-form');
+const link=card=>content(card)[5].children.find(el=>el.className?.includes('platform-connect-authorize'));
+const cancel=card=>content(card)[5].children.find(el=>el.textContent==='取消连接');
 const writes=api=>api.calls.filter(c=>c.path==='/v1/platforms/interactions/cancel');
 
 for(const kind of ['lark_authorization','gitlab_authorization']) {
@@ -84,8 +85,8 @@ for(const kind of ['lark_authorization','gitlab_authorization']) {
 test('a page-only connection result does not promise automatic continuation',async()=>{
  const api=fixture();api.op.status='cancelled';api.op.result_version=1;api.op.continuation={mode:'inbox',state:'page_only'};
  const ui=await launch(api);await settle();
- assert.match(card(ui).children[6].textContent,/仅在页面提示.*不会自动接续/);
- assert.doesNotMatch(card(ui).children[6].textContent,/等待 Agent/);
+ assert.match(content(card(ui))[6].textContent,/仅在页面提示.*不会自动接续/);
+ assert.doesNotMatch(content(card(ui))[6].textContent,/等待 Agent/);
  assert.equal(writes(api).length,0);
 });
 
@@ -107,28 +108,28 @@ test('sidebar settings list and add shared platforms without a Room',async()=>{
 test('subscribed completion distinguishes pending delivery, scheduler blocks, consumption and handled results',async()=>{
  const api=fixture(),ui=await launch(api);await settle();
  api.op.continuation={mode:'inbox',state:'waiting_result'};
- await ui.refresh();await settle();assert.match(card(ui).children[6].textContent,/已订阅.*Inbox/);
+ await ui.refresh();await settle();assert.match(content(card(ui))[6].textContent,/已订阅.*Inbox/);
  api.op.status='completed';api.op.connection.status='connected';api.op.result_version=1;
  for(const [reason,text] of [['inbox_capacity','容量不足'],['member_paused','Agent 已暂停'],['inbox_admission_blocked','来源核验受阻'],['session_rotating','切换会话'],['member_failed','上次回合失败']]) {
   api.op.continuation={mode:'inbox',state:'delivered',blocked_reason:reason};
-  await ui.refresh();await settle();assert.match(card(ui).children[1].textContent,/已连接/);assert.match(card(ui).children[6].textContent,new RegExp(`等待 Agent 接续.*${text}.*发消息`));
+  await ui.refresh();await settle();assert.match(card(ui).children[1].textContent,/已连接/);assert.match(content(card(ui))[6].textContent,new RegExp(`等待 Agent 接续.*${text}.*发消息`));
  }
  api.op.continuation={mode:'inbox',state:'delivered',blocked_reason:'session_recovering'};
- await ui.refresh();await settle();assert.match(card(ui).children[6].textContent,/助理正在恢复.*恢复后将自动接续/);assert.doesNotMatch(card(ui).children[6].textContent,/发消息/);
- api.op.continuation={mode:'inbox',state:'consumed'};await ui.refresh();await settle();assert.match(card(ui).children[6].textContent,/已读取.*等待接续/);
- api.op.continuation={mode:'inbox',state:'handled',handled_version:1};await ui.refresh();await settle();assert.match(card(ui).children[6].textContent,/已核对.*需求以对话/);
- api.op.continuation.mode='none';await ui.refresh();await settle();assert.match(card(ui).children[6].textContent,/已核对.*需求以对话/);
+ await ui.refresh();await settle();assert.match(content(card(ui))[6].textContent,/助理正在恢复.*恢复后将自动接续/);assert.doesNotMatch(content(card(ui))[6].textContent,/发消息/);
+ api.op.continuation={mode:'inbox',state:'consumed'};await ui.refresh();await settle();assert.match(content(card(ui))[6].textContent,/已读取.*等待接续/);
+ api.op.continuation={mode:'inbox',state:'handled',handled_version:1};await ui.refresh();await settle();assert.match(content(card(ui))[6].textContent,/已核对.*需求以对话/);
+ api.op.continuation.mode='none';await ui.refresh();await settle();assert.match(content(card(ui))[6].textContent,/已核对.*需求以对话/);
  assert.equal(writes(api).length,0);
 });
 
 test('connection is available immediately, progress and new messages retain component and focus, reload restores the same reference',async()=>{
  const api=fixture(),saved=new Map(),ui=await launch(api,saved);await settle();
- const first=card(ui),authorize=link(first);assert.equal(first.dataset.interactionId,api.op.operation_id);assert.equal(authorize.hidden,false);assert.equal(first.children[4].hidden,false);
+ const first=card(ui),authorize=link(first);assert.equal(first.dataset.interactionId,api.op.operation_id);assert.equal(authorize.hidden,false);assert.equal(content(first)[4].hidden,false);
  authorize.focus();api.messages.push({seq:2,author:{kind:'agent',id:'a'},text:'请完成授权',created_at:'2026-11-11T01:01:00Z'});api.op.stage='authorization';api.op.version++;api.op.application.status='applied';api.op.interaction.authorization_url='https://accounts.feishu.cn/oauth?second';
- await ui.refresh();await settle();assert.equal(card(ui),first);assert.equal(link(card(ui)),authorize);assert.equal(ui.document.activeElement,authorize);assert.match(authorize.href,/second/);assert.match(first.children[4].src,/stage=authorization$/);assert.match(first.children[2].textContent,/应用已完成.*连接待完成/);
+ await ui.refresh();await settle();assert.equal(card(ui),first);assert.equal(link(card(ui)),authorize);assert.equal(ui.document.activeElement,authorize);assert.match(authorize.href,/second/);assert.match(content(first)[4].src,/stage=authorization$/);assert.match(first.children[2].textContent,/应用已完成.*连接待完成/);
  const reloaded=await launch(api,saved);await settle();assert.equal(card(reloaded).dataset.interactionId,api.op.operation_id);assert.match(link(card(reloaded)).href,/second/);
  api.op.status='completed';api.op.connection.status='connected';api.op.authorization.status='applied';api.op.result_version=1;api.op.version++;api.op.account_id='ou_verified';
- await reloaded.refresh();await settle();assert.equal(link(card(reloaded)).hidden,true);assert.equal(card(reloaded).children[4].hidden,true);assert.match(card(reloaded).children[1].textContent,/已连接/);assert.match(card(reloaded).children[3].textContent,/ou_verified/);assert.equal(writes(api).length,0);
+ await reloaded.refresh();await settle();assert.equal(link(card(reloaded)).hidden,true);assert.equal(content(card(reloaded))[4].hidden,true);assert.match(card(reloaded).children[1].textContent,/已连接/);assert.match(card(reloaded).children[3].textContent,/ou_verified/);assert.equal(writes(api).length,0);
  assert.equal([...saved.values()].some(v=>v.includes('temporary')||v.includes('second')),false);
 });
 
@@ -146,14 +147,14 @@ test('duplicate clicks share one request; an unknown cancel is read back without
  const api=fixture(),ui=await launch(api);await settle();let reject;
  api.interactionHook=path=>path.endsWith('/cancel') ? new Promise((_,r)=>reject=r) : undefined;
  const first=cancel(card(ui)),pending=first.emit('click');await settle();await first.emit('click');assert.equal(writes(api).length,1);
- api.op.status='cancelled';api.op.version++;api.op.result_version=1;reject(Error('lost receipt'));await pending;await settle();assert.equal(cancel(card(ui)).hidden,true);assert.equal(writes(api).length,1);assert.match(card(ui).children[1].textContent,/已取消/);assert.equal(card(ui).children[7].textContent,'');
+ api.op.status='cancelled';api.op.version++;api.op.result_version=1;reject(Error('lost receipt'));await pending;await settle();assert.equal(cancel(card(ui)).hidden,true);assert.equal(writes(api).length,1);assert.match(card(ui).children[1].textContent,/已取消/);assert.equal(content(card(ui))[7].textContent,'');
 });
 
 test('failed status observations disable old authorization material and retry read-only',async()=>{
  const api=fixture(),ui=await launch(api);await settle();api.interactionHook=path=>{if(path.endsWith('/list'))throw Error('offline');};
- await ui.refresh();await settle();assert.equal(link(card(ui)).hidden,true);assert.equal(card(ui).children[4].hidden,true);assert.match(ui.el('platform-interaction-error').textContent,/无法读取/);
+ await ui.refresh();await settle();assert.equal(link(card(ui)).hidden,true);assert.equal(content(card(ui))[4].hidden,true);assert.match(ui.el('platform-interaction-error').textContent,/无法读取/);
  api.interactionHook=null;await ui.refresh();await settle();assert.equal(link(card(ui)).hidden,false);assert.equal(writes(api).length,0);
- api.op.interaction.authorization_url='javascript:alert(1)';api.op.interaction.qrcode_url='https://foreign.invalid/pixel';await ui.refresh();await settle();assert.equal(link(card(ui)).hidden,true);assert.equal(card(ui).children[4].hidden,true);
+ api.op.interaction.authorization_url='javascript:alert(1)';api.op.interaction.qrcode_url='https://foreign.invalid/pixel';await ui.refresh();await settle();assert.equal(link(card(ui)).hidden,true);assert.equal(content(card(ui))[4].hidden,true);
 });
 
 test('a late cancel or list response cannot mount the old Room interaction in a new Room',async()=>{
@@ -179,21 +180,21 @@ test('a late cancel or list response cannot mount the old Room interaction in a 
 
 test('GitLab fixed authorization bridges the original browser, retains nodes and hides the button on completion',async()=>{
  const api=fixture();api.op.interaction={id:api.op.operation_id,kind:'gitlab_authorization'};api.op.provider='gitlab';api.op.origin='https://gitlab.example';api.op.account_username='tester';api.op.stage='authorization';api.op.application.status='reused';api.op.continuation={mode:'inbox',state:'waiting_result'};
- const ui=await launch(api);await settle();const first=card(ui),authorize=link(first);assert.equal(authorize.hidden,false);assert.match(first.children[0].textContent,/GitLab/);assert.match(first.children[6].textContent,/gitlab.example.*tester.*Inbox/);assert.equal(first.children[4].hidden,true);
+ const ui=await launch(api);await settle();const first=card(ui),authorize=link(first);assert.equal(authorize.hidden,false);assert.match(first.children[0].textContent,/GitLab/);assert.match(content(first)[6].textContent,/gitlab.example.*tester.*助理/);assert.equal(content(first)[4].hidden,true);
  const navigated=[];ui.window.open=()=>({opener:{},location:{replace:url=>navigated.push(url)},close(){}});
  let resolve;api.interactionHook=path=>path.endsWith('/gitlab/connect') ? new Promise(r=>resolve=r) : undefined;
  await authorize.emit('click');await settle();await authorize.emit('click');await settle();
  const writes=api.calls.filter(c=>c.path.endsWith('/gitlab/connect'));assert.equal(writes.length,1);assert.equal(writes[0].body.version,1);assert.equal(writes[0].body.caller.kind,'human');
  resolve({authorization_url:'https://gitlab.example/oauth/authorize?state=temporary'});await settle();assert.equal(navigated.length,1);assert.equal(card(ui),first);
  api.op.status='completed';api.op.result_version=1;api.op.version++;api.op.connection.status='connected';api.op.account_id='13';api.op.continuation={mode:'inbox',state:'delivered',blocked_reason:'member_paused'};
- await ui.refresh();await settle();assert.equal(link(card(ui)).hidden,true);assert.match(first.children[6].textContent,/已连接|连接已保存/);assert.match(first.children[6].textContent,/暂停/);
+ await ui.refresh();await settle();assert.equal(link(card(ui)).hidden,true);assert.match(content(first)[6].textContent,/已连接|连接已保存/);assert.match(content(first)[6].textContent,/暂停/);
 });
 
 test('GitLab authorization rejects other origins and never falls back to a Feishu selection form',async()=>{
  const api=fixture();api.op.interaction={id:api.op.operation_id,kind:'gitlab_authorization'};api.op.provider='gitlab';api.op.origin='https://gitlab.example';api.op.stage='authorization';
  const ui=await launch(api);await settle();const navigated=[];let closed=0;ui.window.open=()=>({location:{replace:url=>navigated.push(url)},close(){closed++;}});
  api.interactionHook=path=>path.endsWith('/gitlab/connect') ? {authorization_url:'https://attacker.invalid/oauth/authorize'} : undefined;
- await link(card(ui)).emit('click');await settle();assert.equal(navigated.length,0);assert.equal(closed,1);assert.match(card(ui).children[7].textContent,/授权入口暂不可用/);
+ await link(card(ui)).emit('click');await settle();assert.equal(navigated.length,0);assert.equal(closed,1);assert.match(content(card(ui))[7].textContent,/授权入口暂不可用/);
  await ui.el('open-settings').emit('click');await ui.el('settings-tab-platforms').emit('click');await ui.el('close-settings').emit('click');assert.equal(api.op.status,'waiting');
 });
 
@@ -202,33 +203,74 @@ test('GitLab identity failures distinguish a browser binding from stale page ide
  const ui=await launch(api);await settle();
  for(const [field,text] of [['service_epoch',/页面或请求身份.*刷新/],['browser_session',/最初发起授权的浏览器/]]){
   api.interactionHook=path=>{if(path.endsWith('/gitlab/connect'))throw Object.assign(new Error('identity failed'),{code:'identity',field});};
-  await link(card(ui)).emit('click');await settle();assert.match(card(ui).children[7].textContent,text);
+  await link(card(ui)).emit('click');await settle();assert.match(content(card(ui))[7].textContent,text);
  }
 });
 
-test('GitLab first application settings return to the original operation and closing never cancels its browser flow',async()=>{
- const api=fixture();Object.assign(api.op,{provider:'gitlab',origin:'https://gitlab.example',account_username:'tester',name:'Work GitLab',setup:{origin:'https://gitlab.example',applications_url:'https://gitlab.example/-/user_settings/applications',redirect_uri:'http://localhost:8088/v1/platforms/gitlab/callback',scopes:['api'],applications:[]},interaction:{id:api.op.operation_id,kind:'gitlab_authorization'}});
- const request=api.request.bind(api);
+const inlineForm=ui=>card(ui).children.find(el=>el.className==='gitlab-connect-form');
+const inlineField=(ui,name)=>ui.el(`gitlab-${'a'.repeat(32)}-${name}`);
+function gitlabSetupFixture(initial='https://gitlab.example',managed=false) {
+ const api=fixture();Object.assign(api.op,{provider:'gitlab',origin:initial,name:'GitLab',setup:{managed_application:managed,origin:initial,applications_url:initial ? initial+'/-/user_settings/applications' : '',redirect_uri:'http://localhost:8088/v1/platforms/gitlab/callback',scopes:['api'],applications:[]},interaction:{id:api.op.operation_id,kind:'gitlab_authorization'}});
+ const original=api.request.bind(api);
  api.request=async(path,body,...rest)=>{
-  if(path.endsWith('/gitlab/prepare')){api.calls.push({path,body:structuredClone(body)});return {status:'configuration_required',redirect_uri:api.op.setup.redirect_uri,scopes:['api'],applications_url:api.op.setup.applications_url};}
-  if(path.endsWith('/gitlab/initialize')){api.calls.push({path,body:structuredClone(body)});return {status:'owner_verification_required',client_import_id:'b'.repeat(32),client_id:body.client.client_id,scopes:['api']};}
-  return request(path,body,...rest);
+  if(['/v1/platforms/gitlab/prepare','/v1/platforms/gitlab/initialize'].includes(path)) {
+   api.calls.push({path,body:structuredClone(body)});
+   if(api.applicationHook){const result=api.applicationHook(path,body);if(result!==undefined)return result;}
+   if(path.endsWith('/prepare'))return {status:managed ? 'ready' : 'configuration_required',application_id:managed ? 'service-app' : '',managed_application:managed,redirect_uri:api.op.setup.redirect_uri,scopes:body.scopes,applications_url:api.op.setup.applications_url};
+   return {status:'owner_verification_required',client_import_id:'b'.repeat(32),client_id:body.client.client_id,scopes:body.scopes};
+  }
+  return original(path,body,...rest);
  };
- const ui=await launch(api);await settle();
- const original=card(ui);assert.match(link(original).textContent,/配置 GitLab 应用/);assert.match(original.children[6].textContent,/localhost:8088.*api/);assert.equal(original.children[8].href,api.op.setup.applications_url);
- await link(original).emit('click');await settle();
- assert.equal(ui.el('connection-form').hidden,false);assert.equal(ui.el('connection-url').value,api.op.origin);assert.equal(ui.el('connection-url').readOnly,true);assert.equal(ui.el('connection-name').value,'Work GitLab');assert.equal(ui.el('connection-provider').disabled,true);
- assert.equal(ui.el('gitlab-scope-write-repository').checked,false);
- await ui.el('close-settings').emit('click');await settle();assert.equal(writes(api).length,0);assert.equal(api.op.status,'waiting');
- await link(original).emit('click');await settle();
- ui.el('gitlab-client-id').value='private-id';ui.el('gitlab-client-secret').value='private-secret';
+ return api;
+}
+
+test('GitLab application setup stays in the conversation and shares the platform application controls',async()=>{
+ const api=gitlabSetupFixture(),ui=await launch(api);await settle();const original=card(ui);
+ assert.equal(ui.el('settings-dialog').open,false);assert.equal(link(original).hidden,true);assert.equal(content(original)[5].children.find(el=>el.textContent==='完整设置').hidden,true);
+ assert.equal(content(original)[1].hidden,true);assert.equal(content(original)[2].hidden,true);assert.equal(inlineField(ui,'origin').parentElement.hidden,true);
+ assert.equal(inlineField(ui,'redirect-uri').value,api.op.setup.redirect_uri);assert.equal(inlineField(ui,'applications-link').href,api.op.setup.applications_url);assert.equal(inlineField(ui,'scope-write-repository').checked,false);
+ inlineField(ui,'client-id').value='private-id';inlineField(ui,'client-secret').value='private-secret';
+ // Opening platform settings neither moves nor discards the inline editor.
+ await ui.el('open-settings').emit('click');await ui.el('settings-tab-platforms').emit('click');await ui.el('close-settings').emit('click');await settle();
+ assert.equal(card(ui),original);assert.equal(inlineField(ui,'client-secret').value,'private-secret');
  const navigated=[];ui.window.open=()=>({location:{replace:url=>navigated.push(url)},close(){}});
  api.interactionHook=path=>path.endsWith('/gitlab/connect') ? {authorization_url:'https://gitlab.example/oauth/authorize?state=fixture'} : undefined;
- await ui.el('gitlab-import').emit('click');await settle();
+ await inlineField(ui,'import').emit('click');await settle();
  const bind=api.calls.filter(c=>c.path.endsWith('/gitlab/connect'));assert.equal(bind.length,1);assert.equal(bind[0].body.operation_id,api.op.operation_id);assert.equal(bind[0].body.version,1);assert.equal(bind[0].body.client_import_id,'b'.repeat(32));assert.equal(navigated.length,1);
- assert.equal(ui.el('gitlab-client-secret').value,'');assert.equal(card(ui),original);
- await ui.el('close-settings').emit('click');await settle();
+ assert.equal(inlineField(ui,'client-secret').value,'');assert.equal(card(ui),original);assert.equal(ui.el('settings-dialog').open,false);
  assert.equal(api.calls.some(c=>c.path.endsWith('/gitlab/login') || c.path.endsWith('/gitlab/cancel') || c.path.endsWith('/onboarding/prepare')),false);
+});
+
+for(const initial of ['', 'https://gitlab.com'])test(`inline GitLab setup confirms a user instance from ${initial || 'an empty address'} and preserves drafts across observations`,async()=>{
+ const api=gitlabSetupFixture(initial);let resolve;
+ api.interactionHook=(path,body)=>path.endsWith('/configure') ? new Promise(r=>resolve=()=>{api.op.origin=body.origin;api.op.setup.origin=body.origin;api.op.setup.applications_url=body.origin+'/-/user_settings/applications';api.op.version++;r(structuredClone(api.op));}) : undefined;
+ const ui=await launch(api);await settle();const original=card(ui),panel=inlineForm(ui),input=inlineField(ui,'origin'),save=inlineField(ui,'confirm-instance');
+ assert.equal(panel.hidden,false);assert.equal(input.value,initial);if(initial){assert.equal(input.parentElement.hidden,true);await inlineField(ui,'edit-instance').emit('click');assert.equal(input.parentElement.hidden,false);}
+ input.value='https://company.example';await input.emit('input');await ui.refresh();await settle();assert.equal(input.value,'https://company.example');assert.equal(save.hidden,false);assert.equal(inlineField(ui,'setup-heading').parentElement.hidden,true);
+ const pending=save.emit('click');await settle();await save.emit('click');await settle();assert.equal(api.calls.filter(c=>c.path.endsWith('/configure')).length,1);assert.equal(input.disabled,true);
+ const call=api.calls.find(c=>c.path.endsWith('/configure'));assert.equal(call.body.origin,'https://company.example');assert.equal(call.body.version,1);assert.equal(call.body.caller.kind,'human');
+ resolve();await pending;await settle();assert.equal(card(ui),original);assert.equal(input.disabled,false);assert.equal(save.hidden,true);assert.equal(inlineField(ui,'applications-link').href,'https://company.example/-/user_settings/applications');
+ const restored=await launch(api,ui.saved);await settle();assert.equal(inlineField(restored,'origin').value,'https://company.example');
+ api.op.setup=undefined;api.op.stage='authorization';api.op.version++;await ui.refresh();await settle();assert.equal(panel.hidden,true);
+});
+
+test('managed GitLab conversation setup uses the fixed application without credentials',async()=>{
+ const api=gitlabSetupFixture('https://company.example',true),ui=await launch(api);await settle();const panel=inlineForm(ui);
+ assert.equal(inlineField(ui,'origin').readOnly,true);assert.equal(inlineField(ui,'confirm-instance').hidden,true);assert.equal(inlineField(ui,'client-fields').hidden,true);assert.equal(inlineField(ui,'import').disabled,false);
+ assert.equal(api.calls.some(c=>c.path.endsWith('/configure')),false);
+});
+
+test('GitLab inline secrets clear on page hide and completion',async()=>{
+ const api=gitlabSetupFixture(),ui=await launch(api);await settle();const secret=inlineField(ui,'client-secret');
+ secret.value='private-secret';await ui.window.emit('pagehide');assert.equal(secret.value,'');await ui.window.emit('pageshow');await settle();
+ secret.value='another-secret';api.op.setup=undefined;api.op.stage='authorization';api.op.version++;await ui.refresh();await settle();assert.equal(secret.value,'');
+});
+
+test('GitLab inline late application reads cannot overwrite a changed instance or Room',async()=>{
+ const api=gitlabSetupFixture();let resolve;api.applicationHook=path=>path.endsWith('/prepare') ? new Promise(r=>resolve=r) : undefined;
+ const ui=await launch(api);await settle();api.op.origin='https://other.example';api.op.setup.origin=api.op.origin;api.op.version++;
+ const oldResolve=resolve;await ui.refresh();await settle();oldResolve({status:'configuration_required',redirect_uri:'https://old.invalid/callback',scopes:['api']});await settle();
+ assert.notEqual(inlineField(ui,'redirect-uri').value,'https://old.invalid/callback');
 });
 
 test('existing Feishu authorization shows shared impact and exact app repair in the original message',async()=>{
@@ -236,9 +278,9 @@ test('existing Feishu authorization shows shared impact and exact app repair in 
  api.op.permissions={account:{id:{namespace:'lark:open_id:cli_fixture'}},capabilities:[{name:'message.send',state:'blocked',next_action:'configure_application'}]};
  const ui=await launch(api);await settle();
  assert.match(card(ui).children[0].textContent,/补全授权/);assert.equal(link(card(ui)).textContent,'补全授权 ↗');
- assert.match(card(ui).children[6].textContent,/2 个共享连接、1 个会话/);
+ assert.match(content(card(ui))[6].textContent,/2 个共享连接、1 个会话/);
  const app=card(ui).children.find(c=>c.textContent==='前往飞书应用权限管理 ↗');assert.equal(app.href,'https://open.feishu.cn/app/cli_fixture/auth');
- await card(ui).children[5].children[2].emit('click');await settle();await ui.el('close-settings').emit('click');
+ await content(card(ui))[5].children[2].emit('click');await settle();await ui.el('close-settings').emit('click');
  assert.equal(writes(api).length,0);assert.equal(ui.document.getElementById('message-1').querySelector('.message-interactions').children.length,0);assert.equal(ui.document.getElementById(`platform-interaction-${api.op.operation_id}`).querySelector('.message-interactions').children[0],card(ui));
 });
 
@@ -298,8 +340,8 @@ test('an image-only authorization gap reports optional resource repair without c
  const api=fixture();
  api.op.permissions={account:{id:{namespace:'lark:open_id:cli_fixture'}},capabilities:[{name:'image.upload',state:'blocked',reason_code:'application_scopes_missing',next_action:'configure_application'}]};
  const ui=await launch(api);await settle();
- assert.match(card(ui).children[6].textContent,/图片上传需管理员开通 im:resource/);
- assert.match(card(ui).children[6].textContent,/不代表图文发送已开放.*不影响文字能力/);
+ assert.match(content(card(ui))[6].textContent,/图片上传需管理员开通 im:resource/);
+ assert.match(content(card(ui))[6].textContent,/不代表图文发送已开放.*不影响文字能力/);
  assert.equal(writes(api).length,0);
 });
 
