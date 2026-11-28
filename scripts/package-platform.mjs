@@ -27,6 +27,7 @@ export function checkBinaries(bundle, target, profile) {
   const paths = ['bin/teamx', 'bin/teamx-gitlab', 'bin/teamx-scion', 'runtime/node/bin/node'];
   if (hasDependency(profile, 'glab')) paths.push('runtime/glab/bin/glab');
   if (hasDependency(profile, 'lark-cli')) paths.push('bin/lark-cli');
+  if (hasDependency(profile, 'scn')) paths.push('bin/scn');
   if (hasDependency(profile, 'git')) paths.push('runtime/git/bin/git', 'runtime/git/libexec/git-core/git-remote-https');
   for (const path of paths) must(binaryTarget(p.join(bundle, path)) === target, `Binary target mismatch: ${path}`);
 }
@@ -44,6 +45,19 @@ export async function assemblePlatformDependencies({ root, bundle, target, profi
       fs.copyFileSync(p.join(root, 'packaging/glab-launcher'), p.join(bundle, 'bin/glab'));
       fs.chmodSync(p.join(bundle, 'bin/glab'), 0o755);
     } else fs.copyFileSync(p.join(dest, executable), p.join(bundle, 'bin/lark-cli'));
+  }
+  if (hasDependency(profile, 'scn', lock)) {
+    const scnLock = JSON.parse(fs.readFileSync(p.join(root, dep.scn.contract), 'utf8'));
+    const entry = scnLock.platforms[target.replace('-', '_')];
+    must(entry, `Missing scn artifact for ${target}`);
+    const dest = p.join(bundle, 'runtime/scn');
+    extract(await download(entry), dest, 1);
+    const binary = p.join(dest, 'scn');
+    must(hash(fs.readFileSync(binary)) === entry.binary_sha256, 'scn binary checksum mismatch');
+    must(binaryTarget(binary) === target, 'scn binary target mismatch');
+    must(hash(fs.readFileSync(p.join(dest, 'LICENSE'))) === dep.scn.license.sha256, 'scn license checksum mismatch');
+    fs.copyFileSync(binary, p.join(bundle, 'bin/scn'));
+    fs.chmodSync(p.join(bundle, 'bin/scn'), 0o755);
   }
   if (!hasDependency(profile, 'git', lock)) return;
   const git = p.join(bundle, 'runtime/git');

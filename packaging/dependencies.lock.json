@@ -3,13 +3,7 @@
   "reviewed_on": "2026-11-08",
   "stage": "P0",
   "status": "inventory_locked_runtime_acceptance_pending",
-  "scope_overrides": [
-    {
-      "dependency": "scn",
-      "decision": "deferred",
-      "reason": "User deferred Scion during P0; neither profile promises Scion operation. Existing teamx-scion wrapper remains a build asset."
-    }
-  ],
+  "scope_overrides": [],
   "targets": {
     "darwin-arm64": {
       "delivery": "included",
@@ -139,7 +133,10 @@
     }
   },
   "release": {
-    "profiles": ["core", "standard"],
+    "profiles": [
+      "core",
+      "standard"
+    ],
     "recommended_profile": "standard"
   },
   "profiles": {
@@ -153,9 +150,19 @@
       "requires_host_git_for_workspace": true
     },
     "standard": {
-      "required_dependencies": ["node", "dsh", "glab", "lark-cli"],
-      "native_platform_clis": ["glab", "lark-cli"],
-      "scion": "deferred",
+      "required_dependencies": [
+        "node",
+        "dsh",
+        "glab",
+        "lark-cli",
+        "scn"
+      ],
+      "native_platform_clis": [
+        "glab",
+        "lark-cli",
+        "scn"
+      ],
+      "scion": "included",
       "requires_host_git_for_workspace": true
     },
     "full": {
@@ -164,13 +171,15 @@
         "dsh",
         "glab",
         "lark-cli",
+        "scn",
         "git"
       ],
       "native_platform_clis": [
         "glab",
-        "lark-cli"
+        "lark-cli",
+        "scn"
       ],
-      "scion": "deferred",
+      "scion": "included",
       "requires_host_git_for_workspace": false
     }
   },
@@ -648,8 +657,19 @@
     "scn": {
       "version": "0.1.13",
       "contract": "tools/scion/scn.lock.json",
-      "status": "deferred",
-      "included_profiles": []
+      "status": "included",
+      "included_profiles": [
+        "standard",
+        "full"
+      ],
+      "expected_version": "scn 0.1.13",
+      "license": {
+        "spdx": "Apache-2.0",
+        "file": "packaging/licenses/scn-Apache-2.0.txt",
+        "sha256": "8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb",
+        "source": "https://github.com/OpenCSGs/scion/blob/v0.1.13/LICENSE"
+      },
+      "blockers": []
     }
   },
   "blockers": {

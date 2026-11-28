@@ -6,7 +6,7 @@
 
 ### 1. 准备程序并启动服务
 
-先完成 [TeamX 安装与模型配置](installation.zh.md)。Scion CLI 暂不随 standard 包提供，须在服务机器另装固定 **scn 0.1.13**，下载与校验见[工具手册](../tools/scion/README.zh.md#安装)；当前已核实的平台为 macOS arm64。
+先完成 [TeamX 安装与模型配置](installation.zh.md)。新的 standard／full 包已包含固定 **scn 0.1.13**，无需另装。旧包、core 包及源码运行仍需自行提供原生程序，下载与校验见[工具手册](../tools/scion/README.zh.md#安装)。
 
 TeamX 支持原生 `scn` 或配套 `teamx-scion`，无需重新编译 TeamX。已安装服务和多用户服务由服务选择程序：默认使用本 release 的封装及同目录 `scn`，管理员可在服务启动环境中设置 `TEAMX_SCION_BIN`、`TEAMX_SCN_BIN` 的规范化绝对路径，修改后重启。完整安装缺失依赖不会回退到 PATH。独立个人／源码运行继续保留每个 profile 的外部程序选择。薄封装构建及服务环境配置见[工具手册](../tools/scion/README.zh.md)；从源码启动见[开发运行参考](../internal/room/README.zh.md#从源码运行)。
 

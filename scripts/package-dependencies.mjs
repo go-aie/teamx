@@ -4,6 +4,7 @@ import { hash, json, writeJSON, run, must, files, extract } from './package-lib.
 import { assemblePlatformDependencies } from './package-platform.mjs';
 import { assembleSRT } from './package-srt.mjs';
 import { preparedDependencies } from './package-cache.mjs';
+import { hasDependency } from './package-profiles.mjs';
 
 export function dependencyInputs(root, lock) {
   // Include assembly code as well as locks. Application-only commits reuse the
@@ -11,58 +12,77 @@ export function dependencyInputs(root, lock) {
   return [
     'packaging/dependencies.lock.json', 'packaging/dsh/package.json', 'packaging/dsh/package-lock.json',
     'packaging/srt/package.json', 'packaging/srt/package-lock.json', 'packaging/srt/runtime.lock.json',
-    lock.dependencies.glab.contract, 'packaging/glab-launcher', 'packaging/git-launcher',
+    lock.dependencies.glab.contract, lock.dependencies.scn.contract, 'packaging/glab-launcher', 'packaging/git-launcher',
     'scripts/package-dependencies.mjs', 'scripts/package-lib.mjs', 'scripts/package-cache.mjs',
     'scripts/package-platform.mjs', 'scripts/package-profiles.mjs', 'scripts/package-srt.mjs',
     'scripts/check-dsh-native.mjs'
   ].map(path => ({ path, sha256: hash(fs.readFileSync(p.join(root, path))) }));
 }
 
+// A private upstream release may need a build-only token. Never put it in argv,
+// errors, cache identity or the package. curl strips Authorization on cross-host
+// redirects; do not use --location-trusted.
+export function downloadDependency(entry, { cache, offline, scnToken = '' }) {
+  const path = p.join(cache, entry.sha256 + '-' + entry.archive);
+  if (fs.existsSync(path)) {
+    must(
+      hash(fs.readFileSync(path)) === entry.sha256,
+      `Corrupt cache: ${entry.archive}`
+    );
+    return path;
+  }
+  must(!offline, `Offline cache missing: ${entry.archive}`);
+  console.log(`Downloading pinned ${entry.archive}`);
+  const tmp = path + `.${process.pid}.tmp`;
+  const authenticated = entry.github_asset_api && scnToken;
+  if (authenticated) {
+    must(/^https:\/\/api\.github\.com\/repos\/OpenCSGs\/scion\/releases\/assets\/\d+$/.test(entry.github_asset_api), 'Invalid scn release API URL');
+    must(/^[A-Za-z0-9_]+$/.test(scnToken), 'Invalid scn release download token');
+  }
+  try {
+    const args = [
+      '--fail',
+      '--location',
+      '--silent',
+      '--show-error',
+      '--http1.1',
+      '--proto',
+      '=https',
+      '--proto-redir',
+      '=https',
+      '--retry',
+      '2',
+      '--connect-timeout',
+      '15',
+      '--max-time',
+      '300',
+      '--output',
+      tmp,
+      ...(authenticated ? ['--config', '-', '--header', 'Accept: application/octet-stream'] : []),
+      authenticated ? entry.github_asset_api : entry.url
+    ];
+    try {
+      run('curl', args, authenticated ? {
+        input: `header = "Authorization: Bearer ${scnToken}"\n`,
+        stdio: ['pipe', 'pipe', 'pipe']
+      } : {});
+    } catch {
+      throw Error(`Download failed: ${entry.archive}. ${entry.github_asset_api ? "For private Scion releases set TEAMX_SCN_DOWNLOAD_TOKEN, or " : "Please "}prefill ${path} with the verified archive.`);
+    }
+    must(
+      hash(fs.readFileSync(tmp)) === entry.sha256,
+      `Checksum mismatch: ${entry.archive}`
+    );
+    fs.renameSync(tmp, path);
+    return path;
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
 export async function preparePackageDependencies({ root, bundle, cache, target, profile, lock, buildHome, offline, timing }) {
   const dep = lock.dependencies;
-  async function download(entry) {
-    const path = p.join(cache, entry.sha256 + '-' + entry.archive);
-    if (fs.existsSync(path)) {
-      must(
-        hash(fs.readFileSync(path)) === entry.sha256,
-        `Corrupt cache: ${entry.archive}`
-      );
-      return path;
-    }
-    must(!offline, `Offline cache missing: ${entry.archive}`);
-    console.log(`Downloading pinned ${entry.archive}`);
-    const tmp = path + `.${process.pid}.tmp`;
-    try {
-      run('curl', [
-        '--fail',
-        '--location',
-        '--silent',
-        '--show-error',
-        '--http1.1',
-        '--proto',
-        '=https',
-        '--proto-redir',
-        '=https',
-        '--retry',
-        '2',
-        '--connect-timeout',
-        '15',
-        '--max-time',
-        '300',
-        '--output',
-        tmp,
-        entry.url
-      ]);
-      must(
-        hash(fs.readFileSync(tmp)) === entry.sha256,
-        `Checksum mismatch: ${entry.archive}`
-      );
-      fs.renameSync(tmp, path);
-      return path;
-    } finally {
-      fs.rmSync(tmp, { force: true });
-    }
-  }
+  const download = entry => downloadDependency(entry, { cache, offline, scnToken: process.env.TEAMX_SCN_DOWNLOAD_TOKEN });
   const dependencyBundle = bundle;
   const inputs = dependencyInputs(root, lock);
   return preparedDependencies({
@@ -74,6 +94,10 @@ export async function preparePackageDependencies({ root, bundle, cache, target, 
       run(node, [p.join(root, 'scripts/check-dsh-native.mjs'), p.join(directory, dep.dsh.layout.destination)], {
         cwd: buildHome, env: { ...process.env, HOME: buildHome, PATH: `${p.dirname(node)}:/usr/bin:/bin` }
       });
+      if (hasDependency(profile, 'scn', lock)) {
+        must(run(p.join(directory, 'bin/scn'), ['--version'], { cwd: buildHome, env: { HOME: buildHome, PATH: '' } }).trim() === dep.scn.expected_version,
+          'Bundled scn version mismatch');
+      }
     }),
     build: async () => {
       for (const name of ['bin', 'THIRD_PARTY_NOTICES']) fs.mkdirSync(p.join(dependencyBundle, name), { recursive: true });

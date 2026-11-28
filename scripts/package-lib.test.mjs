@@ -101,7 +101,7 @@ test('binary target checks reject a mismatched full helper even when the host co
     fs.writeFileSync(path, data);
     assert.equal(binaryTarget(path), target);
   }
-  for (const name of ['bin/teamx', 'bin/teamx-gitlab', 'bin/teamx-scion', 'runtime/node/bin/node', 'runtime/glab/bin/glab', 'bin/lark-cli', 'runtime/git/bin/git', 'runtime/git/libexec/git-core/git-remote-https']) {
+  for (const name of ['bin/teamx', 'bin/teamx-gitlab', 'bin/teamx-scion', 'bin/scn', 'runtime/node/bin/node', 'runtime/glab/bin/glab', 'bin/lark-cli', 'runtime/git/bin/git', 'runtime/git/libexec/git-core/git-remote-https']) {
     const path = p.join(dir, name);
     fs.mkdirSync(p.dirname(path), { recursive: true });
     fs.writeFileSync(path, elf(name.endsWith('git-remote-https') ? 183 : 62));
@@ -112,6 +112,10 @@ test('binary target checks reject a mismatched full helper even when the host co
   fs.writeFileSync(lark, elf(183));
   assert.throws(() => checkBinaries(dir, 'linux-amd64', 'standard'), /Binary target mismatch.*lark-cli/);
   fs.writeFileSync(lark, elf(62));
+  const scn = p.join(dir, 'bin/scn');
+  fs.writeFileSync(scn, elf(183));
+  assert.throws(() => checkBinaries(dir, 'linux-amd64', 'standard'), /Binary target mismatch.*scn/);
+  fs.writeFileSync(scn, elf(62));
   assert.throws(() => checkBinaries(dir, 'linux-amd64', 'full'), /Binary target mismatch.*git-remote-https/);
 });
 

@@ -67,11 +67,11 @@ bash ./install-offline.sh
 
 | 包 | 包含内容与选择建议 |
 | --- | --- |
-| `standard`（安装脚本使用） | TeamX、Node／DSH、模板、glab 和 lark-cli；Git Workspace 仍需自行安装 Git |
+| `standard`（安装脚本使用） | TeamX、Node／DSH、模板、glab、lark-cli 和 scn；Git Workspace 仍需自行安装 Git |
 | `core` | TeamX、Node／DSH 和模板；供开发与自定义部署，不用于常驻安装脚本 |
 | `full` | standard 加完整 Git；当前不在默认正式发行范围，Linux full 仍受 Git TLS 依赖缺项阻断 |
 
-模型服务、API Key、平台账号和开发任务自己的工具链由使用者准备。Scion 运行能力暂不随包提供。DSH 固定为 `0.2.2-rc.1` 预发布版本，精确依赖见包内 `manifest.json`。
+模型服务、API Key、平台账号和开发任务自己的工具链由使用者准备。standard／full 包含固定 scn 0.1.13，无需在服务机器另装 Scion CLI。DSH 固定为 `0.2.2-rc.1` 预发布版本，精确依赖见包内 `manifest.json`。
 
 归档有 `darwin-arm64`（Apple Silicon Mac）、`darwin-amd64`（Intel Mac）、`linux-amd64` 和 `linux-arm64` 四个构建目标。基线为 macOS 15 或 Ubuntu 24.04／glibc 2.39；常驻部署首期验收目标为 macOS arm64、Linux amd64 standard，其他目标的局部验证不扩大此声明。不支持 Windows 或 Alpine/musl。
 
@@ -159,7 +159,7 @@ allowed_subjects = ["已验证的 OIDC sub"]
 
 若要向所有已认证的 OpenCSG 账号开放，可在此节增加 `allow_all_authenticated = true`；启用后，`allowed_subjects` 不再限制其他已认证账号。默认不开放；这一部署配置只改变认证后的准入，各账号仍有独立用户与空间，本地停用和权限边界继续生效。
 
-配合 `--execution srt` 及上述监听端口的 `--srt-endpoint` 使用。正式版本在多用户生产门槛关闭前仍拒绝启动；`dev`／`dev-*` 开发版本允许在全新业务根开展人工验收，仍须通过 Linux、SRT、明确账号准入及完整执行检查，不代表发布支持。首次配置先于个人身份登记写入；中断保留已选组合，重复输入只能与已有设置一致，不能将已有个人 home 改绑为多用户。常规重装／修复可省略该参数，升级始终沿用原配置。OpenCSG IAM 应用须登记该公开域名下准确的 `/v1/access/sso/callback`，并原样返回动态 `state`；认证服务拒绝回调时，TeamX 不会取得登录身份。应用、私有 Secret 和既有部署的配置要求，见 [OpenCSG 登录](opencsg-login.zh.md)。
+配合 `--execution srt` 及上述监听端口的 `--srt-endpoint` 使用。正式版本在多用户生产门槛关闭前仍拒绝启动；`dev`／`dev-*` 开发版本允许在全新业务根开展人工验收，仍须通过 Linux、SRT、明确账号准入及完整执行检查，不代表发布支持。首次配置先于个人身份登记写入；中断保留已选组合，重复输入只能与已有设置一致，不能将已有个人 home 改绑为多用户。常规重装／修复可省略该参数，升级始终沿用原配置。OpenCSG IAM 应用须登记该公开域名下准确的 `/v1/access/sso/callback`，并原样返回动态 `state`；认证服务拒绝回调时，TeamX 不会取得登录身份。应用、私有 Secret 和既有部署的配置要求，见 [OpenCSG 登录](https://github.com/go-aie/teamx/blob/main/docs/opencsg-login.zh.md)。
 
 ## 首次使用与访问
 

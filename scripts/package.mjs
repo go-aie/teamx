@@ -66,7 +66,7 @@ try {
     'packaging/bundle-files.json', 'packaging/git-launcher', 'packaging/glab-launcher',
     'packaging/dsh/package.json', 'packaging/dsh/package-lock.json',
     'packaging/srt/package.json', 'packaging/srt/package-lock.json', 'packaging/srt/runtime.lock.json',
-    lock.dependencies.glab.contract,
+    lock.dependencies.glab.contract, lock.dependencies.scn.contract,
     ...assets.files.map(a => a.source),
     ...['package.mjs', 'package-lib.mjs', 'package-platform.mjs', 'package-profiles.mjs',
       'package-dependencies.mjs', 'package-archive.mjs', 'package-smoke.mjs', 'package-quick.mjs', 'package-cache.mjs', 'package-progress.mjs', 'check-packaging.mjs', 'check-dsh-native.mjs',
@@ -237,6 +237,7 @@ try {
     dependencyRecords[key] = {
       ...dep[key],
       ...(key === 'glab' ? { artifact: json(p.join(root, dep.glab.contract)).platforms[opts.target.replace('-', '_')] } : {}),
+      ...(key === 'scn' ? { artifact: json(p.join(root, dep.scn.contract)).platforms[opts.target.replace('-', '_')] } : {}),
       runtime_sha256: hash(
         JSON.stringify(inventorySubset(bundle, bundleInventory, `runtime/${runtime}`))
       )
@@ -276,7 +277,7 @@ try {
         model_delivery_sha256: hash(fs.readFileSync(p.join(root, 'docs/implementation/model-deletion-migration-delivery.zh.md'))),
       }
     } : {}),
-    scion: 'deferred'
+    scion: hasDependency(opts.profile, 'scn', lock) ? 'included' : 'deferred'
   };
   writeJSON(p.join(bundle, 'manifest.json'), manifest);
   checkBinaries(bundle, opts.target, opts.profile);

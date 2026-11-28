@@ -39,11 +39,11 @@ test('application and compression changes reuse dependencies; locks and dependen
   fs.writeFileSync(p.join(f.root, 'app.go'), 'changed application');
   await f.prepare('application', { identity: identity() });
   assert.equal(f.builds(), 1);
-  for (const file of ['scripts/package-dependencies.mjs', 'packaging/dsh/package-lock.json']) {
+  for (const file of ['scripts/package-dependencies.mjs', 'packaging/dsh/package-lock.json', 'tools/scion/scn.lock.json']) {
     fs.appendFileSync(p.join(f.root, file), '\nchanged');
     await f.prepare('changed-' + f.builds(), { identity: identity() });
   }
-  assert.equal(f.builds(), 3);
+  assert.equal(f.builds(), 4);
 });
 
 test('prepared dependencies reuse checked files, modes and relative links without sharing writable inodes', async t => {

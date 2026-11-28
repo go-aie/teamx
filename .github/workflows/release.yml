@@ -107,6 +107,7 @@ jobs:
         run: node scripts/package-signing.mjs prepare "$RUNNER_TEMP/apple-signing"
       - name: Build, sign, notarize, seal and smoke candidate
         env:
+          TEAMX_SCN_DOWNLOAD_TOKEN: ${{ secrets.TEAMX_SCN_DOWNLOAD_TOKEN }}
           CANDIDATE_VERSION: ${{ needs.checks.outputs.version }}
           CANDIDATE_COMMIT: ${{ needs.checks.outputs.commit }}
           CANDIDATE_TARGET: ${{ matrix.target }}

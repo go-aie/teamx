@@ -189,7 +189,7 @@ func TestBundleDoctorListsExactMissingFieldsWithoutSecrets(t *testing.T) {
 	if err := runBundle("doctor", []string{"--bundle-root", root, "--config", filepath.Join(home, "config.toml")}, &output, &output); err == nil {
 		t.Fatal("unconfigured model was accepted")
 	}
-	for _, field := range []string{"网页完成验证", "node", "dsh", "git", "scion"} {
+	for _, field := range []string{"网页完成验证", "node", "dsh", "git", "scn"} {
 		if !strings.Contains(output.String(), field) {
 			t.Fatalf("missing %s", field)
 		}
@@ -215,6 +215,7 @@ func TestBundleDoctorProfileDependencies(t *testing.T) {
 			if profile != "core" {
 				dependencies["glab"] = map[string]string{"expected_version": "glab-fixture"}
 				dependencies["lark-cli"] = map[string]string{"expected_version": "lark-fixture"}
+				dependencies["scn"] = map[string]string{"expected_version": "scn-fixture"}
 			}
 			if profile == "full" {
 				dependencies["git"] = map[string]string{"expected_version": "git-fixture"}
@@ -249,17 +250,21 @@ func TestBundleDoctorProfileDependencies(t *testing.T) {
 			if _, invalid := checks["manifest"]; invalid {
 				t.Fatal("valid profile manifest rejected")
 			}
-			for _, name := range []string{"glab", "lark-cli", "git"} {
+			for _, name := range []string{"glab", "lark-cli", "scn", "git"} {
 				_, required := dependencies[name]
 				if checks[name].Required != required || checks[name].Status != "missing" {
 					t.Fatalf("unexpected %s check: %+v", name, checks[name])
 				}
 			}
 			if profile == "standard" {
-				delete(dependencies, "glab")
-				writeManifest()
-				if _, invalid := inspect()["manifest"]; !invalid {
-					t.Fatal("standard manifest silently omitted glab")
+				for _, name := range []string{"glab", "scn"} {
+					dependency := dependencies[name]
+					delete(dependencies, name)
+					writeManifest()
+					if _, invalid := inspect()["manifest"]; !invalid {
+						t.Fatal("standard manifest silently omitted", name)
+					}
+					dependencies[name] = dependency
 				}
 			}
 		})

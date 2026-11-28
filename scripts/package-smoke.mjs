@@ -151,7 +151,7 @@ try {
   {
     for (const [name, dependency] of [
       ...(!hasDependency(manifest.profile, 'glab') ? [['bin/teamx-gitlab', 'glab']] : []),
-      ['bin/teamx-scion', 'scn']
+      ...(!hasDependency(manifest.profile, 'scn') ? [['bin/teamx-scion', 'scn']] : [])
     ]) {
       let absent = false;
       try {
@@ -163,7 +163,7 @@ try {
     }
   }
   for (const [name, argv, key] of [
-    ['bin/glab', ['version'], 'glab'], ['bin/lark-cli', ['--version'], 'lark-cli'], ['bin/git', ['--version'], 'git']
+    ['bin/glab', ['version'], 'glab'], ['bin/lark-cli', ['--version'], 'lark-cli'], ['bin/scn', ['--version'], 'scn'], ['bin/git', ['--version'], 'git']
   ]) {
     if (hasDependency(manifest.profile, key)) {
       const value = exec(name, argv).trim(), dep = manifest.dependencies[key];
@@ -184,6 +184,13 @@ try {
     pass('packaged glab launcher with restricted PATH');
   }
   if (hasDependency(manifest.profile, 'lark-cli')) exec('bin/lark-cli', ['--help']);
+  if (hasDependency(manifest.profile, 'scn')) {
+    const restrictedPath = [p.join(bundle, 'bin'), p.join(bundle, 'runtime/node/bin')].join(p.delimiter);
+    must(exec('bin/teamx-scion', ['--version'], { env: { ...env, PATH: restrictedPath } }).trim() === manifest.dependencies.scn.expected_version,
+      'Packaged Scion wrapper cannot resolve its native CLI');
+    exec('bin/teamx-scion', ['--help'], { env: { ...env, PATH: restrictedPath } });
+    pass('packaged Scion wrapper with restricted PATH');
+  }
   if (hasDependency(manifest.profile, 'git')) {
     exec('bin/git', ['help', '-a']); exec('bin/git', ['lfs', 'version']);
     const gitRoot = p.join(bundle, 'runtime/git');

@@ -25,7 +25,7 @@ export function snapshotPlan(sourceRoot, profile = 'standard') {
     return { target, runner: entry.runner, profile };
   });
   const cacheInputs = [lockPath, 'packaging/dsh/package-lock.json', 'packaging/dsh/package.json',
-    lock.dependencies.glab.contract, 'packaging/srt/package.json', 'packaging/srt/package-lock.json',
+    lock.dependencies.glab.contract, lock.dependencies.scn.contract, 'packaging/srt/package.json', 'packaging/srt/package-lock.json',
     lock.execution_runtimes.srt.contract];
   return {
     matrix: { include },

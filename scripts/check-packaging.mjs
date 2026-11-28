@@ -43,10 +43,11 @@ try {
   const lock = json('packaging/dependencies.lock.json');
   const assets = json('packaging/bundle-files.json');
   same(Object.keys(lock.profiles), ['core', 'standard', 'full'], 'Unknown/missing profile');
-  for (const [name, required] of Object.entries({ core: ['node', 'dsh'], standard: ['node', 'dsh', 'glab', 'lark-cli'], full: ['node', 'dsh', 'glab', 'lark-cli', 'git'] })) {
+  for (const [name, required] of Object.entries({ core: ['node', 'dsh'], standard: ['node', 'dsh', 'glab', 'lark-cli', 'scn'], full: ['node', 'dsh', 'glab', 'lark-cli', 'scn', 'git'] })) {
     same(lock.profiles[name].required_dependencies, required, `Profile dependency drift: ${name}`);
     same(lock.profiles[name].requires_host_git_for_workspace, !required.includes('git'), `Profile Git requirement drift: ${name}`);
-    same(lock.profiles[name].native_platform_clis, required.filter(d => ['glab', 'lark-cli'].includes(d)), `Profile CLI drift: ${name}`);
+    same(lock.profiles[name].native_platform_clis, required.filter(d => ['glab', 'lark-cli', 'scn'].includes(d)), `Profile CLI drift: ${name}`);
+    same(lock.profiles[name].scion, required.includes('scn') ? 'included' : 'deferred', `Profile Scion drift: ${name}`);
   }
   releaseProfiles(lock);
   const glab = json('tools/gitlab/glab.lock.json');
@@ -68,8 +69,10 @@ try {
   check(read('tools/gitlab/main.go').toString().includes(`const glabVersion = "${glab.version}"`), 'glab runtime contract drift');
   check(read('internal/platform/lark/client.go').toString().includes(`const CLIVersion = "${dependencies['lark-cli'].version}"`), 'lark CLI runtime contract drift');
   same(dependencies.scn.version, scn.version, 'scn wrapper contract drift');
-  same(dependencies.scn.status, 'deferred');
-  same(dependencies.scn.included_profiles, []);
+  same(dependencies.scn.status, 'included');
+  same(dependencies.scn.included_profiles, ['standard', 'full']);
+  same(dependencies.scn.expected_version, `scn ${scn.version}`);
+  check(read('internal/platform/scion/profile.go').toString().includes(`const CLIVersion = "${scn.version}"`), 'scn runtime contract drift');
   same(dependencies.dsh.version, '0.2.2-rc.1');
   same(dependencies.dsh.tag, 'dsh-v0.2.2-rc.1');
   same(dependencies.dsh.prerelease, true);
@@ -89,12 +92,16 @@ try {
     for (const blocker of dependency.blockers) check(Object.hasOwn(lock.blockers, blocker), `Unknown blocker: ${blocker}`);
     if (name === 'dsh') continue;
     for (const t of targets) {
-      const entry = name === 'glab' ? glab.platforms[t.replace('-', '_')] : dependency.platforms[t];
+      const entry = name === 'glab' ? glab.platforms[t.replace('-', '_')] : name === 'scn' ? scn.platforms[t.replace('-', '_')] : dependency.platforms[t];
       check(entry, `Missing ${name} artifact for ${t}`);
       sha(entry.sha256);
       https(entry.url);
       check(entry.url.endsWith('/' + entry.archive), `Archive URL mismatch: ${name}/${t}`);
       check(entry.archive.includes(dependency.version), `Archive version mismatch: ${name}/${t}`);
+      if (name === 'scn') {
+        sha(entry.binary_sha256);
+        check(/^https:\/\/api\.github\.com\/repos\/OpenCSGs\/scion\/releases\/assets\/\d+$/.test(entry.github_asset_api), `Invalid scn release API URL: ${t}`);
+      }
     }
   }
 
@@ -173,7 +180,6 @@ try {
     check(read('go.sum').toString().split('\n').includes(`${notice.module} ${notice.version} ${notice.sum}`), `Go module sum drift: ${notice.module}`);
   }
   for (const policy of Object.values(lock.profiles)) {
-    check(!policy.required_dependencies.includes('scn'), 'Scion must remain deferred');
     for (const name of policy.required_dependencies) check(dependencies[name], `Unknown profile dependency: ${name}`);
   }
   // Enforce actual runtime closure, independently of historical acceptance.

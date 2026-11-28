@@ -93,6 +93,7 @@ jobs:
           # No cross-target restore keys; package.sh rechecks archive hashes/npm integrity.
       - name: Build and smoke the final development archive
         env:
+          TEAMX_SCN_DOWNLOAD_TOKEN: ${{ secrets.TEAMX_SCN_DOWNLOAD_TOKEN }}
           SNAPSHOT_TARGET: ${{ matrix.target }}
           SNAPSHOT_PROFILE: ${{ matrix.profile }}
         run: |

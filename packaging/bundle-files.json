@@ -219,6 +219,10 @@
     {
       "source": "internal/room/service_templates/journald.conf.example",
       "destination": "share/teamx/service/journald.conf.example"
+    },
+    {
+      "source": "packaging/licenses/scn-Apache-2.0.txt",
+      "destination": "THIRD_PARTY_NOTICES/scn-Apache-2.0.txt"
     }
   ],
   "teams": [

@@ -360,8 +360,8 @@ func bundleDoctor(root, config string, out io.Writer) error {
 	}
 	profileDependencies, knownProfile := map[string][]string{
 		"core":     {"node", "dsh"},
-		"standard": {"node", "dsh", "glab", "lark-cli"},
-		"full":     {"node", "dsh", "glab", "lark-cli", "git"},
+		"standard": {"node", "dsh", "glab", "lark-cli", "scn"},
+		"full":     {"node", "dsh", "glab", "lark-cli", "scn", "git"},
 	}[manifest.Profile]
 	if e == nil && (!knownProfile || len(manifest.Dependencies) != len(profileDependencies) || manifest.Dependencies["node"].ExpectedVersion == "" || manifest.Dependencies["dsh"].ExpectedVersion == "") {
 		e = errors.New("incomplete manifest")
@@ -383,6 +383,7 @@ func bundleDoctor(root, config string, out io.Writer) error {
 		{"dsh", filepath.Join(root, "bin/dsh"), []string{"--version"}, true},
 		{"glab", filepath.Join(root, "bin/glab"), []string{"version"}, false},
 		{"lark-cli", filepath.Join(root, "bin/lark-cli"), []string{"--version"}, false},
+		{"scn", filepath.Join(root, "bin/scn"), []string{"--version"}, false},
 		{"git", filepath.Join(root, "bin/git"), []string{"--version"}, false},
 	}
 	if c.Runtime != nil && c.Runtime.DSH.BinaryPath != "" {
@@ -421,7 +422,6 @@ func bundleDoctor(root, config string, out io.Writer) error {
 		}
 		add(tool.name, path, status, detail, tool.required)
 	}
-	add("scion", "", "deferred", "outside current distribution scope", false)
 	if err = json.NewEncoder(out).Encode(struct {
 		Checks []doctorCheck `json:"checks"`
 		Ready  bool          `json:"ready"`

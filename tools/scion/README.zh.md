@@ -4,17 +4,13 @@
 
 ## 安装
 
-当前仅核实 macOS arm64 官方发布包，其他平台需分别核实发布和进程生命周期。[scn.lock.json](scn.lock.json) 记录版本、发布 URL、平台、包名及其独立 `.sha256` 文件；该发布没有 `SHA256SUMS`。运行时精确检查版本，安装时由操作者核对发布文件校验和；封装不自动下载、安装或升级。
+新的 standard／full 包包含固定 **scn 0.1.13**，与 `teamx-scion` 一起安装；core、旧包及源码运行可按下述方法自行提供原生程序。封装本身不自动下载、安装或升级。
 
-1. 从 [v0.1.13 发布页](https://scion.opencsg.com/OpenCSG/scion/releases/v0.1.13) 下载 `scn-v0.1.13-aarch64-apple-darwin.tar.gz` 及同名 `.sha256`，该实例需要登录。下载 URL 见 lock；凭据不要写进命令参数、仓库或共享日志。
-2. 在下载目录校验，并将摘要与 lock 中的 `4a3d15ce772070fddd89837d66e443b22f4baf9cc253bd64175e3b19456eeb07` 核对：
+[scn.lock.json](scn.lock.json) 固定官方 [GitHub v0.1.13 发布](https://github.com/OpenCSGs/scion/releases/tag/v0.1.13) 的四个平台归档、归档 SHA-256 和原生二进制 SHA-256；归档摘要已与该发布的 `SHA256SUMS` 核对。这与早期实例发布的 macOS arm64 归档是不同发布文件，不复用旧摘要。
 
-   ```sh
-   shasum -a 256 -c scn-v0.1.13-aarch64-apple-darwin.tar.gz.sha256
-   tar -tzf scn-v0.1.13-aarch64-apple-darwin.tar.gz
-   ```
-
-3. 检查压缩包内容，将其解包到新的空目录，安装其中的 `scn`。在 TeamX 仓库根目录构建：
+1. 下载与服务系统、架构对应的归档及 `SHA256SUMS`；需要登录的仓库使用有读取权限的账号，凭据不要写进命令参数、仓库或共享日志。
+2. 核对发布清单及 lock 中的摘要，检查压缩包内容，再解包到新的空目录。
+3. 源码运行可在 TeamX 仓库根目录构建并安装：
 
    ```sh
    mkdir -p bin
@@ -23,6 +19,8 @@
    bin/scn --version
    bin/teamx-scion --help
    ```
+
+构建完整包时由打包器执行下载与双重摘要校验；私有上游的构建鉴权、离线缓存见[打包指南](../../packaging/README.zh.md#scion-发布依赖)。最终用户安装完整包无需下载凭据。
 
 二进制解析顺序：显式 `TEAMX_SCN_BIN` 绝对路径 → `teamx-scion` 同目录的 `scn` → 服务 PATH 中的绝对目录。不搜索成员 Workspace，不接受相对覆盖路径或相对 PATH 项。显式覆盖失效不会回退；存在但不可运行的同目录依赖也会清楚报错。依赖缺失、版本探测失败（上限 5 秒）或版本不符返回 127，并提供安装诊断，不运行实际业务命令。
 

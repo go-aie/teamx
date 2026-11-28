@@ -1,16 +1,40 @@
 {
   "version": "0.1.13",
   "tag": "v0.1.13",
-  "release": "https://scion.opencsg.com/OpenCSG/scion/releases/v0.1.13",
+  "release": "https://github.com/OpenCSGs/scion/releases/tag/v0.1.13",
   "platforms": {
     "darwin_arm64": {
       "target": "aarch64-apple-darwin",
       "archive": "scn-v0.1.13-aarch64-apple-darwin.tar.gz",
-      "url": "https://scion.opencsg.com/hub/v1/dl/OpenCSG/scion/download/v0.1.13/scn-v0.1.13-aarch64-apple-darwin.tar.gz",
-      "checksum_file": "scn-v0.1.13-aarch64-apple-darwin.tar.gz.sha256",
-      "checksum_url": "https://scion.opencsg.com/hub/v1/dl/OpenCSG/scion/download/v0.1.13/scn-v0.1.13-aarch64-apple-darwin.tar.gz.sha256",
-      "sha256": "4a3d15ce772070fddd89837d66e443b22f4baf9cc253bd64175e3b19456eeb07",
-      "binary_sha256": "1d5c4c2b09aeed7245fae2a0bd0a5a13d3f927f2406d211b7d78f14953f4ff3f"
+      "url": "https://github.com/OpenCSGs/scion/releases/download/v0.1.13/scn-v0.1.13-aarch64-apple-darwin.tar.gz",
+      "github_asset_api": "https://api.github.com/repos/OpenCSGs/scion/releases/assets/715872571",
+      "sha256": "2cea5503343abff4cb3c4e7bee567dd7ea7d628db75b930615cc2c0b4b1e0a9e",
+      "binary_sha256": "0e3508e0b0a80cca8fc35e29ac1113a0094225069280a7ffb8e880ac2a452582"
+    },
+    "darwin_amd64": {
+      "target": "x86_64-apple-darwin",
+      "archive": "scn-v0.1.13-x86_64-apple-darwin.tar.gz",
+      "url": "https://github.com/OpenCSGs/scion/releases/download/v0.1.13/scn-v0.1.13-x86_64-apple-darwin.tar.gz",
+      "github_asset_api": "https://api.github.com/repos/OpenCSGs/scion/releases/assets/715872602",
+      "sha256": "e7ad4f47d44fb0f09cc01f6d51f60c8136c8f0667f984e86b725f2c14df836de",
+      "binary_sha256": "a39d25139fd22193baf9ada6cdabae59c974367f8f3f0ba94b037b3cba66b05c"
+    },
+    "linux_amd64": {
+      "target": "x86_64-unknown-linux-gnu",
+      "archive": "scn-v0.1.13-x86_64-unknown-linux-gnu.tar.gz",
+      "url": "https://github.com/OpenCSGs/scion/releases/download/v0.1.13/scn-v0.1.13-x86_64-unknown-linux-gnu.tar.gz",
+      "github_asset_api": "https://api.github.com/repos/OpenCSGs/scion/releases/assets/715872613",
+      "sha256": "9d972aa439292d5e421c936eb914faa7a32f077f1212bc4d96fcfff6a050462d",
+      "binary_sha256": "183f8c5cd2bc518e6ee0cf95831249765b832f3d6e79b3c71fdf78c56dd9eca0"
+    },
+    "linux_arm64": {
+      "target": "aarch64-unknown-linux-gnu",
+      "archive": "scn-v0.1.13-aarch64-unknown-linux-gnu.tar.gz",
+      "url": "https://github.com/OpenCSGs/scion/releases/download/v0.1.13/scn-v0.1.13-aarch64-unknown-linux-gnu.tar.gz",
+      "github_asset_api": "https://api.github.com/repos/OpenCSGs/scion/releases/assets/715872597",
+      "sha256": "334e3c2193745efd8affc0da11e7d2869d06e7b8fb0c41e7004b3be2f5c36bf9",
+      "binary_sha256": "2e0686e03075e3c591e8e03f05608aa156b552e55ab778dd42965cf481073028"
     }
-  }
+  },
+  "checksum_url": "https://github.com/OpenCSGs/scion/releases/download/v0.1.13/SHA256SUMS"
 }

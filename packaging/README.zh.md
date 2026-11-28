@@ -19,10 +19,10 @@ SSH 目标用 `--host` 指定，端口可用 `--port` 覆盖；JSON 不接受 ho
 | 包型 | 归档内容 | 使用与构建边界 |
 | --- | --- | --- |
 | `core` | TeamX、Node/DSH、公开团队模板 | 不包含 Git 或平台 CLI 运行时 |
-| `standard`（默认） | core 的内容，加 glab、lark-cli 及配套资源 | 平台账号由用户连接；不包含 Git |
+| `standard`（默认） | core 的内容，加 glab、lark-cli、scn 及配套资源 | 平台账号由用户连接；不包含 Git |
 | `full` | standard 的内容，加完整 Git 运行时 | 保留 Git／TLS 运行库和对应源码材料约束；仅用于开发／实验 |
 
-各包均按统一 lock 组装，不从开发机复制运行时或私有状态。Scion 运行能力暂不随包提供。DSH 固定为 `0.2.2-rc.1` 预发布版本，精确依赖见 [dependencies.lock.json](dependencies.lock.json)。
+各包均按统一 lock 组装，不从开发机复制运行时或私有状态。standard／full 包含固定 scn 0.1.13，原生文件、README 与许可证来自官方发布归档。DSH 固定为 `0.2.2-rc.1` 预发布版本，精确依赖见 [dependencies.lock.json](dependencies.lock.json)。
 
 仅 `linux-amd64 standard` 追加可显式选择的 SRT 资源，默认仍为原生 DSH。SRT 使用 [runtime.lock.json](srt/runtime.lock.json) 和与执行层完全一致的 npm lock，构建通过包内 npm `ci --ignore-scripts` 安装完整依赖，不使用实验目录、home 或 `latest`。SRT 锁与组装脚本也进入归档的源码输入摘要；离线缓存使用独立的目标／锁摘要目录。归档 inventory、npm lock、运行时摘要和无凭据模块加载检查纳入原 smoke。
 
@@ -100,6 +100,14 @@ Pull request 也会自动构建快照，默认使用 standard。快照流程不�
 ```
 
 归档检查覆盖内容、权限、依赖、初始化、服务启停与固定 ACP fixture，不会调用真实模型或登录平台。真实 DSH、浏览器及用户环境测试由维护者在打 tag 前按需独立安排，CI 不消费这些报告。
+
+## Scion 发布依赖
+
+standard／full 使用 [scn.lock.json](../tools/scion/scn.lock.json) 中固定的官方 GitHub 发布文件；四个平台分别锁定归档与二进制 SHA-256。组包保留上游 README、Apache-2.0 许可证，并将原生程序装到 `bin/scn`，封装无需依赖宿主 PATH。
+
+上游仓库当前需要登录。冷缓存构建可向构建进程安全注入 `TEAMX_SCN_DOWNLOAD_TOKEN`（有上游仓库内容读取权限的 GitHub token）；不要把 token 写入命令行、Git、部署配置或日志。下载器只对固定仓库的 asset API 使用该凭据，通过 curl 标准输入传入认证头，不随跨主机重定向转发；最终归档、摘要、缓存身份和服务配置均不保存 token。GitHub Actions 的 package／release 构建步骤读取同名仓库 Secret；外部 PR 无法访问 Secret 时须已有匹配缓存，否则构建明确失败。
+
+也可使用已登录的 `gh release download` 下载官方文件、对照发布的 `SHA256SUMS` 及 lock 校验后，预填缓存。缓存文件名为 `<sha256>-<archive>`，默认目录 `.packaging/cache/`，与 `--cache-dir` 一致；已有缓存或 `--offline` 不需要下载凭据。Linux 远端构建使用远端缓存，可由管理员预填对应文件，无需复制本机平台账号或运行数据。
 
 ## 正式发行与维护
 

@@ -450,7 +450,7 @@ func (a *serverAccess) wrap(next http.Handler) http.Handler {
 			_ = json.NewEncoder(w).Encode(status)
 			return
 		}
-		if r.URL.Path == "/access" || r.URL.Path == "/ui/authentication-recovery.mjs" || r.URL.Path == "/ui/access.mjs" || r.URL.Path == "/ui/session.mjs" || r.URL.Path == "/ui/access.css" || r.URL.Path == "/ui/styles/controls.css" || r.URL.Path == "/ui/model-form.mjs" || r.URL.Path == "/ui/random-id.mjs" || r.URL.Path == "/ui/space-context.mjs" || r.URL.Path == "/ui/space-reset.mjs" || r.URL.Path == "/ui/styles/spaces.css" || r.URL.Path == "/ui/brand-mark.svg" {
+		if r.URL.Path == "/access" || r.URL.Path == "/ui/authentication-recovery.mjs" || r.URL.Path == "/ui/access.mjs" || r.URL.Path == "/ui/session.mjs" || r.URL.Path == "/ui/access.css" || r.URL.Path == "/ui/styles/controls.css" || r.URL.Path == "/ui/model-form.mjs" || r.URL.Path == "/ui/random-id.mjs" || r.URL.Path == "/ui/icons.mjs" || r.URL.Path == "/ui/dialogs.mjs" || r.URL.Path == "/ui/space-context.mjs" || r.URL.Path == "/ui/space-management.mjs" || r.URL.Path == "/ui/space-reset.mjs" || r.URL.Path == "/ui/styles/spaces.css" || r.URL.Path == "/ui/brand-mark.svg" {
 			if r.URL.Path == "/access" {
 				// Native SSO form navigation needs its same-origin proof.
 				// no-referrer makes Chromium send Origin: null on that POST.
