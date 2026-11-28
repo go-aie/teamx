@@ -18,7 +18,11 @@ import (
 type scionPAT string
 
 func (m *roomManager) scionEnabled() bool {
-	return m.config.hostTools.scionAvailable(m.platformCatalog)
+	return m.platformEnabled("scion")
+}
+
+func (m *roomManager) scionManagedProgram() bool {
+	return m.config.platformBinDir != "" || m.config.hostTools.restricted
 }
 
 func (scionPAT) MarshalJSON() ([]byte, error) { return json.Marshal("[REDACTED]") }
@@ -168,7 +172,7 @@ func (m *roomManager) serveScionAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var original *platform.CLIProfile
-	if m.config.platformBinDir == "" && req.Executable != "" {
+	if !m.scionManagedProgram() && req.Executable != "" {
 		original = &platform.CLIProfile{Executable: req.Executable}
 	}
 	execution, selectErr := m.scionProgram(original)
@@ -177,7 +181,7 @@ func (m *roomManager) serveScionAuth(w http.ResponseWriter, r *http.Request) {
 		writeScionAuthError(w, "cli_unavailable")
 		return
 	}
-	if m.config.platformBinDir != "" && req.Executable != "" && req.Executable != execution.Executable {
+	if m.scionManagedProgram() && req.Executable != "" && req.Executable != execution.Executable {
 		m.mu.Unlock()
 		writeAPIError(w, ErrRequest)
 		return
@@ -223,7 +227,7 @@ func (m *roomManager) serveScionAuth(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(struct {
 			scion.Discovery
 			ManagedProgram bool `json:"managed_program,omitempty"`
-		}{result, m.config.platformBinDir != ""})
+		}{result, m.scionManagedProgram()})
 		return
 	}
 	profileID, err := newOpaqueID()

@@ -64,8 +64,6 @@ func requestWorkspaceRoot(r *http.Request, info ServiceInfo, caller Caller) stri
 type serverAccess struct {
 	users                 *hostedUsers
 	login                 *externalLogin
-	privateLark           bool          // immutable Space assembly capability; no default-profile fallback
-	privateScion          bool          // immutable Space assembly capability; credentials stay under this Space's Data
 	revoked               atomic.Bool   // fences an archived runtime without mutating its immutable identity
 	control               *serverAccess // shared human authentication; execution credentials remain Space private
 	spaces                *spaceServer
@@ -435,10 +433,6 @@ func (a *serverAccess) wrap(next http.Handler) http.Handler {
 		if auth.serveRenewableControl(w, r, origin) {
 			return
 		}
-		if a.unavailableSpacePlatform("lark") && strings.HasPrefix(r.URL.Path, "/v1/platforms/lark/") || a.unavailableSpacePlatform("scion") && strings.HasPrefix(r.URL.Path, "/v1/platforms/scion/") {
-			accessError(w, 403, "space_capability_unavailable")
-			return
-		}
 		if r.URL.Path == "/mcp" {
 			a.serveMCP(w, r)
 			return
@@ -712,20 +706,12 @@ func (a *serverAccess) wrap(next http.Handler) http.Handler {
 			dec := json.NewDecoder(io.TeeReader(io.LimitReader(r.Body, 1<<20), &captured))
 			var envelope struct {
 				ServiceInfo
-				Caller   Caller `json:"caller"`
-				Provider string `json:"provider"`
-				Input    struct {
-					Provider string `json:"provider"`
-				} `json:"input"`
+				Caller  Caller `json:"caller"`
 				UserID  string `json:"user_id"`
 				SpaceID string `json:"space_id"`
 			}
 			if dec.Decode(&envelope) != nil {
 				accessError(w, 400, "invalid_request")
-				return
-			}
-			if a.unavailableSpacePlatform(envelope.Provider) || a.unavailableSpacePlatform(envelope.Input.Provider) {
-				accessError(w, 403, "space_capability_unavailable")
 				return
 			}
 			if (envelope.UserID != "" && envelope.UserID != subject.UserID) || (envelope.SpaceID != "" && envelope.SpaceID != a.space.SpaceID) {

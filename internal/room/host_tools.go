@@ -3,37 +3,11 @@ package room
 import (
 	"fmt"
 	"strings"
-
-	"github.com/go-aie/teamx/internal/app/platforms"
 )
 
-// Selected once by deployment assembly, never decoded from Space settings or
-// accepted from a request. Only bounded GitLab API and built-in Lark tools are
-// admitted; repository execution and Scion require separate acceptance.
+// Selected once by deployment assembly. Shared hosts constrain filesystem
+// operations and resource use; platform availability belongs to the catalog.
 type hostToolPolicy struct{ restricted bool }
-
-func (p hostToolPolicy) scionAvailable(catalog *platforms.Catalog) bool {
-	if p.restricted || catalog == nil {
-		return false
-	}
-	_, ok := catalog.Types().LookupType("scion")
-	return ok
-}
-
-func (p hostToolPolicy) validateCatalog(catalog *platforms.Catalog) error {
-	if !p.restricted {
-		return nil
-	}
-	for _, provider := range []string{"gitlab", "lark"} {
-		if catalog == nil {
-			return fmt.Errorf("required platform implementation missing: %s", provider)
-		}
-		if _, ok := catalog.Types().LookupType(provider); !ok {
-			return fmt.Errorf("required platform implementation missing: %s", provider)
-		}
-	}
-	return nil
-}
 
 func deploymentHostTools(mode string) (hostToolPolicy, error) {
 	switch mode {
@@ -44,25 +18,6 @@ func deploymentHostTools(mode string) (hostToolPolicy, error) {
 	default:
 		return hostToolPolicy{}, fmt.Errorf("unsupported deployment mode")
 	}
-}
-
-func (p hostToolPolicy) catalog(original *platforms.Catalog) *platforms.Catalog {
-	if !p.restricted {
-		return original
-	}
-	factories := []platforms.Factory{}
-	if original != nil {
-		for _, definition := range original.Definitions() {
-			if definition.Type.Provider == "gitlab" || definition.Type.Provider == "lark" {
-				factories = append(factories, func() platforms.Definition { return definition })
-			}
-		}
-	}
-	catalog, err := platforms.NewCatalog(factories...)
-	if err != nil {
-		panic(err) // immutable subset of an already checked catalog
-	}
-	return catalog
 }
 
 func (p hostToolPolicy) checkRepository(w *workspaceConfig) error {
@@ -82,9 +37,6 @@ func (p hostToolPolicy) checkHTTP(path string) error {
 	if !p.restricted {
 		return nil
 	}
-	if strings.HasPrefix(path, "/v1/platforms/scion/") {
-		return hostToolUnavailable("scion")
-	}
 	if path == "/v1/members/computer" || path == "/v1/computer" || strings.HasPrefix(path, "/v1/computer/") {
 		return hostToolUnavailable("computer")
 	}
@@ -93,9 +45,18 @@ func (p hostToolPolicy) checkHTTP(path string) error {
 
 const sharedToolsContract = "shared-api"
 
-func (a *serverAccess) unavailableSpacePlatform(provider string) bool {
-	return a.control != nil && a.space.SpaceID != a.control.space.SpaceID && (provider == "scion" && !a.privateScion || provider == "lark" && !a.privateLark)
-}
+const sharedScionSkill = `# Scion
+
+Use the exact enabled ENTRY with its selected Space connection. Commands run in
+a private directory, without a work copy. Name the repository with --repo OWNER/REPO.
+Use native --help for the pinned scn syntax. Remote issue and review commands,
+whoami, and repo ls/info/rules are available. Host paths, -C, clone/import and
+work-copy commands are unavailable; --suggest - reads stdin instead of a file.
+Native account permissions still apply. Tool access does not authorize publishing;
+follow the user's requested scope. After interruption check the original remote
+result before retrying a write. Never search credentials or switch accounts.
+Open Issue creation notifications use the normal member settings and Inbox.
+`
 
 const sharedGitLabSkill = `# GitLab
 

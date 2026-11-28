@@ -28,7 +28,7 @@ func TestScionNewSpaceAccountLoginBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := createReadyScionSpace(t, s, endpoint, strings.Repeat("b", 32))
+	b := createReadyPlatformSpace(t, s, endpoint, strings.Repeat("b", 32))
 	card := scionSpaceAccountCard(t, endpoint, b, 0)
 	input, _ := json.Marshal(map[string]any{"space_id": b.SpaceID, "room_id": card.RoomID, "room_instance": card.RoomInstance, "operation_id": card.ID})
 	out := os.Getenv("TEAMX_SCION_LOGIN_OUTPUT")

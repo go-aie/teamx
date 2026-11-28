@@ -7,6 +7,14 @@ import (
 	"strings"
 )
 
+func (m *roomManager) platformEnabled(provider string) bool {
+	if m.platformCatalog == nil {
+		return false
+	}
+	_, ok := m.platformCatalog.Types().LookupType(provider)
+	return ok
+}
+
 func (m *roomManager) servePlatforms(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/v1/platforms/selection/") || strings.HasPrefix(r.URL.Path, "/v1/platforms/selection-interactions/") {
 		m.servePlatformSelection(w, r)
@@ -29,6 +37,10 @@ func (m *roomManager) servePlatforms(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/platforms/gitlab/") {
+		if !m.platformEnabled("gitlab") {
+			http.NotFound(w, r)
+			return
+		}
 		if r.URL.Path == gitlabCookiePath+"applications" {
 			m.serveGitLabApplicationDirectory(w, r)
 			return
@@ -41,10 +53,18 @@ func (m *roomManager) servePlatforms(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/platforms/lark/") {
+		if !m.platformEnabled("lark") {
+			http.NotFound(w, r)
+			return
+		}
 		m.serveLarkAuth(w, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/platforms/scion/") {
+		if !m.platformEnabled("scion") {
+			http.NotFound(w, r)
+			return
+		}
 		m.serveScionAuth(w, r)
 		return
 	}
@@ -88,7 +108,7 @@ func (m *roomManager) servePlatforms(w http.ResponseWriter, r *http.Request) {
 			Platforms           []managedPlatform `json:"platforms"`
 			ScionManagedProgram bool              `json:"scion_managed_program,omitempty"`
 			LarkManagedProgram  bool              `json:"lark_managed_program,omitempty"`
-		}{platforms, m.config.platformBinDir != "", m.larkClients.ManagedProgram()})
+		}{platforms, m.scionManagedProgram(), m.larkClients.ManagedProgram()})
 		return
 	}
 	if r.Method != http.MethodPost {

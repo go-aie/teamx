@@ -129,6 +129,11 @@ func (m *roomManager) serveTools(w http.ResponseWriter, r *http.Request) {
 			}
 			_, d, err := m.resolveToolBindingLocked(f, req)
 			if err == nil {
+				if m.config.hostTools.restricted && d.Provider == "scion" && req.Topic == "" {
+					w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+					_, _ = io.WriteString(w, strings.ReplaceAll(sharedScionSkill, "ENTRY", req.Tool))
+					return
+				}
 				if m.config.hostTools.restricted && d.Provider == "gitlab" && (req.Topic == "" || req.Topic == "managed-send") {
 					w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 					_, _ = io.WriteString(w, strings.ReplaceAll(sharedGitLabSkill, "ENTRY", req.Tool))

@@ -213,10 +213,6 @@ export async function mountSpacePicker() {
   creation.hint.textContent = capabilities.space_model_source === true
     ? "优先沿用当前空间的默认模型，平台连接需单独配置。"
     : "将自动配置默认模型，平台连接需单独配置。";
-  const creationNote = document.createElement("p"); creationNote.className = "space-hint space-note";
-  creationNote.textContent = "飞书仅默认空间可用。";
-  creationNote.hidden = capabilities.lark_default_space_only !== true;
-  creation.form.insertBefore(creationNote, creation.message);
   const recovery = makeDialog("继续上次创建", "space-create-recovery", "核对并继续", false);
   let sending = false;
   function busy(value) {

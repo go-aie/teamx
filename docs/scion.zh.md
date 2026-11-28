@@ -8,9 +8,11 @@
 
 先完成 [TeamX 安装与模型配置](installation.zh.md)。Scion CLI 暂不随 standard 包提供，须在服务机器另装固定 **scn 0.1.13**，下载与校验见[工具手册](../tools/scion/README.zh.md#安装)；当前已核实的平台为 macOS arm64。
 
-TeamX 支持原生 `scn` 或配套 `teamx-scion`，无需重新编译 TeamX。已安装个人服务由服务选择程序：默认使用本 release 的封装及同目录 `scn`，管理员可在服务启动环境中设置 `TEAMX_SCION_BIN`、`TEAMX_SCN_BIN` 的规范化绝对路径，修改后重启。完整安装缺失依赖不会回退到 PATH。独立个人／源码运行继续保留每个 profile 的外部程序选择。Linux 多用户仍不开放 Scion。薄封装构建及服务环境配置见[工具手册](../tools/scion/README.zh.md)；从源码启动见[开发运行参考](../internal/room/README.zh.md#从源码运行)。
+TeamX 支持原生 `scn` 或配套 `teamx-scion`，无需重新编译 TeamX。已安装服务和多用户服务由服务选择程序：默认使用本 release 的封装及同目录 `scn`，管理员可在服务启动环境中设置 `TEAMX_SCION_BIN`、`TEAMX_SCN_BIN` 的规范化绝对路径，修改后重启。完整安装缺失依赖不会回退到 PATH。独立个人／源码运行继续保留每个 profile 的外部程序选择。薄封装构建及服务环境配置见[工具手册](../tools/scion/README.zh.md)；从源码启动见[开发运行参考](../internal/room/README.zh.md#从源码运行)。
 
-个人版的默认空间和新建空间均可接入 Scion。连接、登录凭据和操作回执由当前空间独立保存；新空间不会继承默认空间的账号，退出一个空间的登录不会退出其他空间。同一服务中的空间复用服务选择的 CLI 程序，各自使用私有凭据文件。
+个人版和多用户版的默认空间、新建空间均可接入 Scion。连接、登录凭据和操作回执由当前空间独立保存；新空间不会继承默认空间的账号，本地退出一个空间的登录不会删除其他空间凭据。同一服务中的空间复用服务选择的 CLI 程序，各自使用私有凭据文件；同一账号／PAT 的远端权限和撤销结果仍由平台决定。
+
+多用户服务支持连接、成员工具及 Issue 新建通知。工具在私有目录执行远端 Issue／Review、whoami 与 repo ls/info/rules 命令，仓库使用 `--repo OWNER/REPO` 指定；禁止 `-C`、clone/import、工作副本命令及宿主文件输入，Review 建议使用 `--suggest -` 从 stdin 提交。后文的 Workspace 开发流程适用于个人部署。模块开放不代表 Linux 原生 `scn` 已安装或真实账号验收已完成。
 
 ### 2. 在页面配置 Scion 连接
 

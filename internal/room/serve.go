@@ -337,7 +337,7 @@ func runServerOnce(ctx context.Context, args []string, stdout, stderr io.Writer,
 	if err != nil {
 		return err
 	}
-	config := serviceConfig{hostTools: hostTools, execution: startup.execution, executionResources: newExecutionResources(hostTools.resourceLimits(startup.Deployment.Resources)), platformCatalog: hostTools.catalog(options.platformCatalog),
+	config := serviceConfig{hostTools: hostTools, execution: startup.execution, executionResources: newExecutionResources(hostTools.resourceLimits(startup.Deployment.Resources)), platformCatalog: options.platformCatalog,
 		workspaceProtected: []string{layout.Root, layout.Home},
 		environment:        startupEnvironment(startup.Env),
 		unifiedInputs:      options.create == nil, inputUpgradeLog: stderr,
@@ -351,9 +351,6 @@ func runServerOnce(ctx context.Context, args []string, stdout, stderr io.Writer,
 	}
 	config.teamsSource = teamDefaultsPath(startup.path)
 	if access.users != nil {
-		if err := config.hostTools.validateCatalog(config.platformCatalog); err != nil {
-			return err
-		}
 		spaces, err := newHostedSpaceServer(ctx, startup, config, selectedFactories, stderr)
 		if err != nil {
 			return err

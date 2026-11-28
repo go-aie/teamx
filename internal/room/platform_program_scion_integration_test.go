@@ -211,7 +211,7 @@ func TestScionProgramManagedDiscoveryAndLogin(t *testing.T) {
 		t.Fatal("wrong dependency version accepted", v)
 	}
 	m.config.hostTools.restricted = true
-	if _, err := m.scionProgram(view.Profile); err == nil {
-		t.Fatal("multi-user Scion admitted")
+	if execution, err := m.scionProgram(view.Profile); err != nil || execution.Executable != found.Executable {
+		t.Fatal("multi-user lost the selected Scion program", err)
 	}
 }

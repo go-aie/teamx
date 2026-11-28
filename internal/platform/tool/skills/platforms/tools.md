@@ -49,7 +49,7 @@ it is not the normal switch path.
 | Platform | Specific behavior |
 | --- | --- |
 | GitLab | Configure the exact verified account's binding; Feishu `--action` flags do not apply. A Workspace/clone or notification subscription is not required. |
-| Scion | Same binding commands, without Feishu action flags. Check `scion_enabled` in platforms list before first setup/login; false or `space_capability_unavailable` means deployment unavailability. Do not promise that login/retry will fix it. |
+| Scion | Same binding commands, without Feishu action flags. Check `scion_enabled` before first setup/login; false means the build lacks the module. Shared hosts allow remote Issue/Review operations with Space-private credentials; read the exact entry's skill for filesystem limits. |
 | Feishu | Complete enable without `--action` adds current reply, group-send and self-delivery defaults; repeated complete enable may add missing defaults. Short restore never expands saved grants. |
 
 For a Feishu request limited to specific grants, use the complete command and

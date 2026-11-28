@@ -189,4 +189,11 @@ func TestScionProgramSourcesAndNativeDependencies(t *testing.T) {
 	if d, err := m.scionProgram(nil); err != nil || d.Executable != native || len(d.Dependencies) != 0 {
 		t.Fatal(d, err)
 	}
+	// Shared source services also own executable selection. Public connection
+	// metadata must never redirect the core or suppress wrapper dependencies.
+	m.config.hostTools.restricted = true
+	m.config.environment = []string{"PATH=/not-installed", "TEAMX_SCION_BIN=" + wrapper}
+	if d, err := m.scionProgram(&platform.CLIProfile{Executable: customNative}); err != nil || d.Executable != wrapper || len(d.Dependencies) != 1 || environmentValue(d.ProcessEnvironment, "TEAMX_SCN_BIN") != native {
+		t.Fatal("connection selected a shared-host executable", d, err)
+	}
 }

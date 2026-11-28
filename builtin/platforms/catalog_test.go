@@ -26,7 +26,7 @@ func TestBuiltinCatalogAndDeferredRuntimeBinding(t *testing.T) {
 	want := []platform.TypeDefinition{
 		{Provider: "gitlab", ToolType: "gitlab", NotificationChannels: []string{"events", "todos"}},
 		{Provider: "lark", ToolType: "lark", NotificationChannels: []string{"messages"}},
-		{Provider: "scion", ToolType: "scion"},
+		{Provider: "scion", ToolType: "scion", NotificationChannels: []string{"workitems"}},
 	}
 	if !reflect.DeepEqual(catalog.Types().Types(), want) {
 		t.Fatal(catalog.Types().Types())
@@ -46,6 +46,10 @@ func TestBuiltinCatalogAndDeferredRuntimeBinding(t *testing.T) {
 				bound, err = gitlabplatform.BindSource(unbound, gitlabplatform.SourceBindings{})
 			case "lark":
 				bound, err = larkplatform.BindSource(unbound, larkplatform.SourceBindings{})
+			case "scion":
+				// Binding is pure; no host method may run until admission.
+				runtime, bindErr := source.Bind(unbound, struct{ notification.RuntimeHost }{})
+				bound, err = runtime.Source, bindErr
 			}
 			if err != nil || bound == nil || bound.ID() != source.ID || bound.Schema() != unbound.Schema() {
 				t.Fatal("runtime binding differs from declaration", source.ID, err)
@@ -76,10 +80,10 @@ func TestBuiltinCatalogAndDeferredRuntimeBinding(t *testing.T) {
 			t.Fatal("formal GitLab discovery must advertise images without restricting plain-text authority", op, cap.Spec)
 		}
 	}
-	if n := catalog.NotificationCapabilities("scion"); n.Input != nil {
-		t.Fatal("tool-only provider acquired an input codec")
+	if n := catalog.NotificationCapabilities("scion"); n.Input == nil || n.Input.Codec.Descriptor().Provider != "scion" {
+		t.Fatal("Scion notification codec missing")
 	}
 	if _, ok := catalog.ReferenceCapabilities("scion"); ok {
-		t.Fatal("tool-only provider acquired references")
+		t.Fatal("Scion acquired unimplemented managed references")
 	}
 }

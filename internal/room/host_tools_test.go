@@ -19,25 +19,24 @@ func TestSharedHostToolsKeepPlatformImplementationsAndDenyRepositories(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := defaultPlatformCatalog()
-	if policy.validateCatalog(nil) == nil || policy.validateCatalog(original) != nil {
-		t.Fatal("required platform declarations were not enforced")
-	}
-	catalog := policy.catalog(original)
-	for _, provider := range []string{"gitlab", "lark"} {
-		if _, ok := catalog.Types().LookupType(provider); !ok {
-			t.Fatal("platform removed", provider)
+	for _, mode := range []string{"personal", "multi-user"} {
+		policy, err := deploymentHostTools(mode)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if catalog.ToolRuntime(provider) == nil && original.ToolRuntime(provider) != nil {
-			t.Fatal("platform runtime replaced")
+		m := &roomManager{config: serviceConfig{hostTools: policy}, platformCatalog: defaultPlatformCatalog()}
+		for _, provider := range []string{"gitlab", "lark", "scion"} {
+			if _, err := m.toolDefinition(provider); err != nil {
+				t.Fatal(mode, provider, err)
+			}
 		}
-	}
-	if _, ok := catalog.Types().LookupType("scion"); ok {
-		t.Fatal("Scion admitted")
+		if !m.scionEnabled() {
+			t.Fatal("Scion missing in", mode)
+		}
 	}
 	personal, _ := deploymentHostTools("personal")
-	if personal.catalog(original) != original || personal.checkRepository(&workspaceConfig{Repository: &workspaceRepository{}}) != nil {
-		t.Fatal("personal changed")
+	if personal.checkRepository(&workspaceConfig{Repository: &workspaceRepository{}}) != nil {
+		t.Fatal("personal repository behavior changed")
 	}
 	m := &roomManager{config: serviceConfig{hostTools: policy}}
 	saved := managedRoomConfig{Workspace: &workspaceConfig{Repository: &workspaceRepository{URL: "https://gitlab.invalid/a/b.git"}}}
@@ -60,7 +59,7 @@ func TestSharedHostToolsKeepPlatformImplementationsAndDenyRepositories(t *testin
 			t.Fatal("repository helper reached host")
 		}
 	}
-	for _, path := range []string{"/v1/platforms/scion/auth", "/v1/computer"} {
+	for _, path := range []string{"/v1/computer"} {
 		r := httptest.NewRecorder()
 		m.ServeHTTP(r, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`)))
 		if r.Code == 200 {
@@ -69,26 +68,20 @@ func TestSharedHostToolsKeepPlatformImplementationsAndDenyRepositories(t *testin
 	}
 }
 
-func TestScionSpaceAdmissionFollowsDeploymentAndCatalog(t *testing.T) {
-	root := &serverAccess{space: SpaceContext{SpaceID: strings.Repeat("a", 32)}}
-	for _, tc := range []struct {
-		name                       string
-		restricted, declared, want bool
-	}{{"personal", false, true, true}, {"undeclared", false, false, false}, {"shared", true, true, false}} {
-		t.Run(tc.name, func(t *testing.T) {
-			var catalog = defaultPlatformCatalog()
-			if !tc.declared {
-				catalog = nil
-			}
-			policy := hostToolPolicy{restricted: tc.restricted}
-			child := &serverAccess{control: root, space: SpaceContext{SpaceID: strings.Repeat("b", 32)}, privateScion: policy.scionAvailable(catalog)}
-			if got := !child.unavailableSpacePlatform("scion"); got != tc.want {
-				t.Fatal("incorrect Space admission", got)
-			}
-			if !child.unavailableSpacePlatform("lark") {
-				t.Fatal("Scion admission opened unrelated platform")
-			}
-		})
+func TestScionAvailabilityRequiresCatalogContribution(t *testing.T) {
+	m := &roomManager{config: serviceConfig{hostTools: hostToolPolicy{restricted: true}}}
+	if m.scionEnabled() {
+		t.Fatal("undeclared Scion enabled")
+	}
+	if _, err := m.toolDefinition("scion"); err == nil {
+		t.Fatal("undeclared tool enabled")
+	}
+	for _, provider := range []string{"gitlab", "lark", "scion"} {
+		w := httptest.NewRecorder()
+		m.servePlatforms(w, httptest.NewRequest(http.MethodPost, "/v1/platforms/"+provider+"/discover", strings.NewReader(`{}`)))
+		if w.Code != http.StatusNotFound {
+			t.Fatal("undeclared platform exposed authentication", provider, w.Code)
+		}
 	}
 }
 
@@ -173,10 +166,10 @@ func TestSharedCapacityAndHelpAreEffectiveCapabilities(t *testing.T) {
 		return ""
 	}
 	help := rootHelpText(env, defaultPlatformCatalog())
-	if strings.Contains(help, "workspace-git ") || strings.Contains(help, "gitlab, lark, scion") || !strings.Contains(help, "GitLab API") {
+	if strings.Contains(help, "workspace-git ") || !strings.Contains(help, "gitlab, lark, scion") || !strings.Contains(help, "GitLab API") {
 		t.Fatal(help)
 	}
-	encoded, _ := json.Marshal(p.catalog(defaultPlatformCatalog()).Types())
+	encoded, _ := json.Marshal(defaultPlatformCatalog().Types())
 	if strings.Contains(string(encoded), "secret") {
 		t.Fatal("capability view leaked secret")
 	}

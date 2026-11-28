@@ -320,7 +320,7 @@ func TestScionNotificationWorkspaceExplicitSaveRetryKeepsChoice(t *testing.T) {
 	id, _ := newOpaqueID()
 	cfg := scion.DefaultConfig(c.ID)
 	cfg.Repository, cfg.Target = "Owner/repo", platformMemberTarget(member)
-	cfg.IntervalSeconds = 3
+	cfg.IntervalSeconds = scion.MinIntervalSeconds - 1
 	body := map[string]any{"service_epoch": m.epoch, "room_id": member.RoomID, "room_instance": member.RoomInstance, "caller": humanCaller, "provider": "scion", "channel": "workitems", "subscription_id": "", "subscription_version": 0, "config": cfg, "workspace": map[string]any{"enabled": true, "workspace_version": 1, "operation_id": id}}
 	if w := managerHTTP(m, "/v1/platform/notifications/configure", body); w.Code == 200 {
 		t.Fatal("invalid interval accepted")

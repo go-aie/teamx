@@ -1,8 +1,12 @@
 package room
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/go-aie/teamx/internal/platform"
@@ -17,10 +21,7 @@ func (m *roomManager) platformProgram(provider string, original *platform.CLIPro
 	case "gitlab":
 		return tool.ResolveExecutableIn("teamx-gitlab", environmentValue(m.config.environment, "TEAMX_GITLAB_BIN"), m.config.platformBinDir, m.config.environment)
 	case "scion":
-		if m.config.hostTools.restricted {
-			return "", hostToolUnavailable("external_tools")
-		}
-		if m.config.platformBinDir == "" && original != nil {
+		if !m.scionManagedProgram() && original != nil {
 			return tool.ResolveExecutableIn("scn", original.Executable, "", m.config.environment)
 		}
 		override := environmentValue(m.config.environment, "TEAMX_SCION_BIN")
@@ -36,7 +37,17 @@ func (m *roomManager) platformProgram(provider string, original *platform.CLIPro
 	if m.config.platformBinDir == "" && !m.config.hostTools.restricted && original != nil {
 		return original.Executable, nil
 	}
-	return tool.ResolveExecutableIn("lark-cli", environmentValue(m.config.environment, "TEAMX_LARK_BIN"), m.config.platformBinDir, m.config.environment)
+	selected, err := tool.ResolveExecutableIn("lark-cli", environmentValue(m.config.environment, "TEAMX_LARK_BIN"), m.config.platformBinDir, m.config.environment)
+	if errors.Is(err, exec.ErrNotFound) {
+		// A missing optional CLI makes the platform unavailable at invocation;
+		// it must not prevent an otherwise usable Space from starting.
+		self, selfErr := os.Executable()
+		if selfErr != nil {
+			return "", selfErr
+		}
+		return filepath.Join(filepath.Dir(self), "lark-cli"), nil
+	}
+	return selected, err
 }
 
 // Project the same native dependency into both the local preflight and the
@@ -65,8 +76,15 @@ func (m *roomManager) bindProgramDependencies(d tool.Definition) tool.Definition
 }
 
 func (m *roomManager) configureLarkRuntime(home string) error {
+	// Preserve native macOS login only for the original personal Space. New
+	// Spaces own their configuration; Linux also owns its encrypted data root.
+	// macOS continues using the OS Keychain for explicit app/account references.
+	scoped := m.config.hostTools.restricted
+	if a := m.config.access; a != nil && (runtime.GOOS == "linux" || a.control != nil && a.space.SpaceID != a.control.space.SpaceID) {
+		scoped = true
+	}
 	var err error
-	if m.config.platformBinDir != "" || m.config.hostTools.restricted {
+	if m.config.platformBinDir != "" || scoped {
 		executable, selectErr := m.platformProgram("lark", nil)
 		if selectErr != nil {
 			return fmt.Errorf("Lark CLI dependency unavailable: %w", selectErr)
@@ -76,7 +94,7 @@ func (m *roomManager) configureLarkRuntime(home string) error {
 			return err
 		}
 	}
-	if m.config.hostTools.restricted {
+	if scoped {
 		if err := checkWorkspaceDirectory(home, "platform-tmp"); err != nil {
 			return err
 		}
@@ -113,7 +131,7 @@ func (m *roomManager) scionProgram(original *platform.CLIProfile) (tool.Definiti
 	}
 	d.ProcessEnvironment = m.config.environment
 	requested := environmentValue(m.config.environment, "TEAMX_SCION_BIN")
-	if m.config.platformBinDir == "" && original != nil {
+	if !m.scionManagedProgram() && original != nil {
 		requested = original.Executable
 	}
 	native := filepath.Base(requested) == "scn" || filepath.Base(executable) == "scn"

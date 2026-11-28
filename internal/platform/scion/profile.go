@@ -189,7 +189,11 @@ func verifyWithRun(ctx context.Context, origin string, p platform.CLIProfile, pa
 
 func VerifyProfile(ctx context.Context, root, origin string, p platform.CLIProfile, execution tool.Definition) platform.Validation {
 	result := platform.Validation{Status: "failed", CheckedAt: time.Now().UTC(), ErrorCode: "credential_unavailable"}
-	private, err := os.MkdirTemp("", "teamx-scion-verify-")
+	privateRoot, err := filepath.EvalSymlinks(filepath.Join(root, "scion-profiles"))
+	if err != nil {
+		return result
+	}
+	private, err := platform.PrivateTemp(privateRoot, ".scion-verify-")
 	if err != nil {
 		return result
 	}

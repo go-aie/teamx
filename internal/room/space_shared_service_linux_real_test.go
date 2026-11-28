@@ -201,7 +201,7 @@ func TestLinuxSharedServiceArchiveWithModelCallbacks(t *testing.T) {
 		t.Log("model setup completed", id)
 	}
 	a, b := spaces[aID], spaces[bID]
-	if a == b || a.manager == b.manager || a.config.executionResources != b.config.executionResources || !a.config.hostTools.restricted || !b.config.hostTools.restricted || !a.config.access.privateLark || !b.config.access.privateLark {
+	if a == b || a.manager == b.manager || a.config.executionResources != b.config.executionResources || !a.config.hostTools.restricted || !b.config.hostTools.restricted || a.manager.config.platformTempRoot == "" || b.manager.config.platformTempRoot == "" {
 		t.Fatal("shared service did not bind independent restricted Spaces and shared admission")
 	}
 	run := func(r *SpaceRuntime, phase string) (*service, MemberIdentity) {

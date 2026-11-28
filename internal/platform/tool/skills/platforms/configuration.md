@@ -14,10 +14,10 @@ human seq, with independent receipts and partial outcomes. First reception needs
 an explicit repository: if missing, finish authorized tool setup and show a
 repository card; never infer it from Workspace or report notification success.
 
-Read `platforms list` for verified accounts and `scion_enabled`. If false, or
-`space_capability_unavailable` is returned, explain deployment unavailability;
-do not offer login/cards or promise that waiting will restore access. Keep the
-current Space's connection IDs and credentials isolated.
+Read `platforms list` for verified accounts and `scion_enabled`. False means the
+platform module is absent from this build; login/retry cannot add it. Personal
+and multi-user deployments use the same platform module. Missing CLI dependencies
+need service installation repair. Keep the current Space's connections isolated.
 
 When the account is missing or ambiguous, use its account card:
 

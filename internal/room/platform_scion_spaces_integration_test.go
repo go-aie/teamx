@@ -23,7 +23,12 @@ func scionSpacesProgram(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	branch := `if a[:3]==['--json','repo','info']:
+	branch := `if a==['--json','--repo','Owner/repo','review','ls']:
+ subject=json.loads(f.read_text())[origin].split('-')[0]
+ assert Path(os.environ['HOME'])!=root
+ assert Path(os.environ['SCION_CONFIG_FILE']).parent==Path(os.environ['HOME'])
+ print(json.dumps({'schema':'scion.cli.review-list/v1','subject':subject,'reviews':[]}));sys.exit()
+if a[:3]==['--json','repo','info']:
  print(json.dumps({'schema':'scion.cli.repo/v1','name':a[3],'created_at_ms':100}));sys.exit()
 if a[:8]==['--json','--repo','Owner/repo','issue','ls','--state','open','--limit']:
  print(json.dumps({'schema':'scion.cli.issue-list/v1','repo':'Owner/repo','issues':[],'truncated':False}));sys.exit()
@@ -35,7 +40,7 @@ if a[:8]==['--json','--repo','Owner/repo','issue','ls','--state','open','--limit
 	return exe
 }
 
-func createReadyScionSpace(t *testing.T, s *spaceServer, endpoint, id string) *SpaceRuntime {
+func createReadyPlatformSpace(t *testing.T, s *spaceServer, endpoint, id string) *SpaceRuntime {
 	t.Helper()
 	if code := spaceHTTPRequest(t, endpoint, "/v1/spaces", spaceChangeInput{RequestID: id, Name: "Scion private"}, nil); code != 202 {
 		t.Fatal("create Space", code)
@@ -94,7 +99,7 @@ func saveScionSpace(t *testing.T, endpoint string, r *SpaceRuntime, id string, a
 
 // The caller crosses the real Space execution-token middleware, including the
 // generic provider envelope which originally rejected new-Space account cards.
-func scionSpaceAgentHTTP(t *testing.T, endpoint string, r *SpaceRuntime, info ServiceInfo, caller Caller, path string, input, out any) int {
+func platformSpaceAgentHTTP(t *testing.T, endpoint string, r *SpaceRuntime, info ServiceInfo, caller Caller, path string, input, out any) int {
 	t.Helper()
 	token, revoke, err := r.config.access.issueExecution(executionBinding{ServiceInfo: info, Caller: caller})
 	if err != nil {
@@ -137,7 +142,7 @@ func scionSpaceAccountCard(t *testing.T, endpoint string, r *SpaceRuntime, expec
 			Connected bool   `json:"connected"`
 		} `json:"platforms"`
 	}
-	if code := scionSpaceAgentHTTP(t, endpoint, r, svc.info, caller, "/v1/platforms/list", platformConnectRequest{ServiceInfo: svc.info, Caller: caller}, &listed); code != 200 || !listed.ScionEnabled {
+	if code := platformSpaceAgentHTTP(t, endpoint, r, svc.info, caller, "/v1/platforms/list", platformConnectRequest{ServiceInfo: svc.info, Caller: caller}, &listed); code != 200 || !listed.ScionEnabled {
 		t.Fatal("Agent did not discover Scion availability", code)
 	}
 	if len(listed.Platforms) != expectedAccounts {
@@ -156,21 +161,31 @@ func scionSpaceAccountCard(t *testing.T, endpoint string, r *SpaceRuntime, expec
 	mode := "inbox"
 	req := platformSelectionRequest{ServiceInfo: svc.info, Caller: agentCaller(member.AgentID, member.MembershipID), SourceSeq: source.Seq, OperationID: id, Input: &platformSelectionInput{Provider: "scion", Kind: "account", Origin: "https://scion.invalid"}, Notify: &mode}
 	var card platformSelectionView
-	if code := scionSpaceAgentHTTP(t, endpoint, r, svc.info, req.Caller, "/v1/platforms/selection/start", req, &card); code != 200 || card.Status != "waiting" {
+	if code := platformSpaceAgentHTTP(t, endpoint, r, svc.info, req.Caller, "/v1/platforms/selection/start", req, &card); code != 200 || card.Status != "waiting" {
 		t.Fatal("new Space account card denied", code, card.Status)
 	}
 	return card
 }
 
 func TestScionSpacesCredentialIsolationLogoutAndRestart(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		name := "personal"
+		if shared {
+			name = "multi-user"
+		}
+		t.Run(name, func(t *testing.T) { testScionSpacesCredentialIsolationLogoutAndRestart(t, shared) })
+	}
+}
+
+func testScionSpacesCredentialIsolationLogoutAndRestart(t *testing.T, shared bool) {
 	t.Setenv("USER", humanCaller.ID)
 	exe := scionSpacesProgram(t)
 	t.Setenv("TEAMX_SCION_BIN", exe)
 	home := t.TempDir()
-	s, endpoint, stop := startSpaceServerFixture(t, home)
+	s, endpoint, stop := startSpaceServerFixture(t, home, func(r *SpaceRuntime) { r.config.hostTools.restricted = shared })
 	a := waitSpaceState(t, s, s.initial.SpaceID, "ready")
 	bID := strings.Repeat("b", 32)
-	b := createReadyScionSpace(t, s, endpoint, bID)
+	b := createReadyPlatformSpace(t, s, endpoint, bID)
 	var directory struct {
 		Spaces []struct {
 			ID           string          `json:"id"`
@@ -235,19 +250,36 @@ func TestScionSpacesCredentialIsolationLogoutAndRestart(t *testing.T) {
 	member := platformMemberRequest{ServiceInfo: q.ServiceInfo, Caller: agentCaller(card.AgentID, card.MembershipID), SourceSeq: card.Source.Seq, Input: &platformMemberInput{PlatformID: connB.ID, PlatformVersion: connB.Version, Enabled: &on}}
 	member.OperationID, _ = newOpaqueID()
 	var operation platformMemberOperation
-	if code := scionSpaceAgentHTTP(t, endpoint, b, member.ServiceInfo, member.Caller, "/v1/platforms/member/tool", member, &operation); code != 200 || operation.Status != "completed" {
+	if code := platformSpaceAgentHTTP(t, endpoint, b, member.ServiceInfo, member.Caller, "/v1/platforms/member/tool", member, &operation); code != 200 || operation.Status != "completed" {
 		t.Fatal("new Space tool setup", code, operation.Status)
+	}
+	// The native action uses this Space's selected identity and private cwd.
+	b.manager.mu.Lock()
+	process, call, callCtx, executeErr := b.manager.prepareToolLocked(t.Context(), toolsRequest{ServiceInfo: member.ServiceInfo, Caller: member.Caller, Tool: connB.ToolEntryID, Args: []string{"--json", "--repo", "Owner/repo", "review", "ls"}})
+	b.manager.mu.Unlock()
+	if executeErr != nil {
+		t.Fatal("Space action denied", executeErr)
+	}
+	if shared && process.Directory != "" {
+		t.Fatal("shared process escaped its private directory")
+	}
+	var stdout, stderr bytes.Buffer
+	process.Output, process.Error = &stdout, &stderr
+	code := process.Run(callCtx, []string{"--json", "--repo", "Owner/repo", "review", "ls"})
+	b.manager.finishPlatformCall(call)
+	if code != 0 || !strings.Contains(stdout.String(), `"subject": "bob"`) {
+		t.Fatal("action used wrong Space", code, stdout.String(), stderr.String())
 	}
 	member.OperationID, _ = newOpaqueID()
 	member.Input.Scion = &platformMemberScionPatch{Repository: &repo, IntervalSeconds: &interval}
-	if code := scionSpaceAgentHTTP(t, endpoint, b, member.ServiceInfo, member.Caller, "/v1/platforms/member/notifications", member, &operation); code != 200 || operation.Status != "completed" {
+	if code := platformSpaceAgentHTTP(t, endpoint, b, member.ServiceInfo, member.Caller, "/v1/platforms/member/notifications", member, &operation); code != 200 || operation.Status != "completed" {
 		t.Fatal("new Space notification setup", code, operation.Status)
 	}
 	member.OperationID = ""
 	member.SourceSeq = 0
 	member.Input = &platformMemberInput{PlatformID: connB.ID, PlatformVersion: connB.Version}
 	var configured platformMemberView
-	if code := scionSpaceAgentHTTP(t, endpoint, b, member.ServiceInfo, member.Caller, "/v1/platforms/member/get", member, &configured); code != 200 || !configured.ToolEnabled || configured.Scion == nil || !configured.Scion.Enabled || configured.SubscriptionID == "" {
+	if code := platformSpaceAgentHTTP(t, endpoint, b, member.ServiceInfo, member.Caller, "/v1/platforms/member/get", member, &configured); code != 200 || !configured.ToolEnabled || configured.Scion == nil || !configured.Scion.Enabled || configured.SubscriptionID == "" {
 		t.Fatal("new Space configuration did not become usable", code)
 	}
 	aSvc := waitSpaceAssistant(t, a)
@@ -288,7 +320,7 @@ func TestScionSpacesCredentialIsolationLogoutAndRestart(t *testing.T) {
 		t.Fatal("B logout altered A", err)
 	}
 	stop()
-	s2, endpoint2, _ := startSpaceServerFixture(t, home)
+	s2, endpoint2, _ := startSpaceServerFixture(t, home, func(r *SpaceRuntime) { r.config.hostTools.restricted = shared })
 	a2 := waitSpaceState(t, s2, a.SpaceID, "ready")
 	b2 := waitSpaceState(t, s2, bID, "ready")
 	var checked managedPlatform

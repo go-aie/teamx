@@ -52,10 +52,6 @@ func newSpaceRuntime(startup startupConfig, config serviceConfig, factories spac
 		return nil, errors.New("space settings binding missing or mismatched")
 	}
 	access := config.access
-	if err := config.hostTools.validateCatalog(config.platformCatalog); err != nil {
-		return nil, err
-	}
-	config.platformCatalog = config.hostTools.catalog(config.platformCatalog)
 	if access == nil || access.identity == nil {
 		return nil, ErrIdentity
 	}
@@ -88,8 +84,6 @@ func newSpaceRuntime(startup startupConfig, config serviceConfig, factories spac
 	if roots != expected || roots.Data == "" {
 		return nil, ErrIdentity
 	}
-	access.privateLark = config.hostTools.restricted
-	access.privateScion = config.hostTools.scionAvailable(config.platformCatalog)
 	// Preserve the original config document for atomic edits without passing
 	// deployment policy as mutable Space settings. Existing files stay in place.
 	if access.control != nil && access.space.SpaceID != access.control.space.SpaceID {

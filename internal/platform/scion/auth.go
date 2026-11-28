@@ -143,7 +143,11 @@ func Login(ctx context.Context, root, origin, id string, pat platform.Secret, ex
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	out := &boundedOutput{cancel: cancel}
-	process := tool.Process{Definition: execution, Values: Values(origin, path), Input: strings.NewReader(pat.Reveal()), Output: out, Error: io.Discard}
+	privateRoot, e := filepath.EvalSymlinks(dir)
+	if e != nil {
+		return profile, validation, failure("credential_unavailable")
+	}
+	process := tool.Process{TempRoot: privateRoot, Definition: execution, Values: Values(origin, path), Input: strings.NewReader(pat.Reveal()), Output: out, Error: io.Discard}
 	code := process.Run(ctx, []string{"--json", "login", origin, "--with-token"})
 	if ctx.Err() != nil {
 		if ctx.Err() == context.DeadlineExceeded {

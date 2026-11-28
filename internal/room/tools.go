@@ -70,9 +70,6 @@ func (m *roomManager) toolDefinitions() []tool.Definition {
 		return m.toolCatalog
 	}
 	catalog := m.platformCatalog
-	if m.config.hostTools.restricted {
-		catalog = m.config.hostTools.catalog(catalog)
-	}
 	if catalog != nil {
 		var scionExecution tool.Definition
 		definitions := catalog.Tools(func(name, override string) string {
@@ -483,6 +480,13 @@ func (m *roomManager) prepareToolLocked(ctx context.Context, req toolsRequest) (
 	help := tool.Help(req.Args)
 	if definition.Provider == "scion" {
 		help = scion.Help(req.Args)
+		if m.config.hostTools.restricted {
+			var err error
+			help, err = scion.RemoteArguments(req.Args)
+			if err != nil {
+				return p, nil, nil, invalidField("args", "shared-host Scion supports remote Issue/Review and repository reads; host paths and work-copy operations are unavailable; use --suggest - for stdin")
+			}
+		}
 	}
 	admission, call, callCtx, err := m.preparePlatformCallLocked(ctx, req, help)
 	if err != nil {
@@ -491,14 +495,16 @@ func (m *roomManager) prepareToolLocked(ctx context.Context, req toolsRequest) (
 	p.Definition = admission.definition
 	p.TempRoot = m.config.platformTempRoot
 	if m.config.hostTools.restricted {
-		// Built-in Lark never reaches Process. The existing wrapper limits native
-		// glab to API requests with an explicit selected host and project.
-		if definition.Provider != "gitlab" {
+		// Lark uses its built-in dispatcher. Scion uses a private credential
+		// snapshot and remote commands; glab retains its API-only wrapper.
+		if definition.Provider != "gitlab" && definition.Provider != "scion" {
 			m.finishPlatformCallLocked(call)
 			return p, nil, nil, hostToolUnavailable("external_tools")
 		}
-		p.Definition.Environment = cloneToolEnv(p.Definition.Environment)
-		p.Definition.Environment["TEAMX_GITLAB_API_ONLY"] = "api_only"
+		if definition.Provider == "gitlab" {
+			p.Definition.Environment = cloneToolEnv(p.Definition.Environment)
+			p.Definition.Environment["TEAMX_GITLAB_API_ONLY"] = "api_only"
+		}
 	}
 	p.Values = map[string]string{}
 	if admission.account.PlatformID != "" {
