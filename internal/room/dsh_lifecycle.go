@@ -300,6 +300,30 @@ func (s *service) inspectBackendRecovery(opts SessionOptions, runner RunnerConfi
 	} else if !ref.Pending && agent.Turn != nil {
 		result.blocked = "DSH recovery blocked: backend reference missing for recorded turn"
 	}
+	if runtimePreflightDiagnostic(agent) {
+		// A prelaunch identity failure must never choose automatic rotation.
+		result.recovery = false
+		if !runtimePreflightFailure(agent) {
+			result.blocked = "runtime preflight recovery blocked: mixed failure chain requires inspection"
+			return result, nil
+		}
+		scheduling, schedulingErr := s.store.loadScheduling(opts.MemberIdentity)
+		if schedulingErr != nil && !errors.Is(schedulingErr, os.ErrNotExist) {
+			return result, schedulingErr
+		}
+		intentAllows := schedulingErr == nil && scheduling.Enabled && scheduling.UserStop == nil && (scheduling.SessionRecovery == nil || !scheduling.SessionRecovery.Blocked)
+		if s.models != nil && s.models.gate(opts.MemberIdentity) != "" {
+			intentAllows = false
+		}
+		if intentAllows && rotationReady && result.blocked == "" && (exists && result.resume || !exists && ref.Pending) {
+			if err := s.checkRuntimePreflightRecovery(s.ctx, b, opts, ref, exists); err == nil {
+				result.runtimeResume = true
+				result.notice = "startup runtime identity verified; original target retained; failed turn will not be replayed"
+			} else {
+				result.blocked = "runtime preflight recovery blocked: " + err.Error()
+			}
+		}
+	}
 	return result, nil
 }
 

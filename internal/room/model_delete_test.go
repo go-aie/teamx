@@ -136,7 +136,7 @@ func TestModelDeletionRestartContinuesFixedTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	execution, err := loadModelExecution(loaded)
+	execution, err := loadFixtureModelExecution(loaded)
 	if err != nil {
 		t.Fatal(err)
 	}

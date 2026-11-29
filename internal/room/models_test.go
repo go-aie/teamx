@@ -26,7 +26,7 @@ func modelTestCatalog() modelCatalog {
 	return modelCatalog{SchemaVersion: 1, Version: 1, Default: "A", Entries: []modelEntry{modelTestEntry("A"), modelTestEntry("B")}}
 }
 func successfulModelProbe(_ context.Context, opts dsh.Options) (dsh.ProbeResult, error) {
-	return dsh.ProbeResult{Identity: dsh.RuntimeIdentity{BinaryPath: opts.BinaryPath, Version: dsh.ProbeVersion, Agent: dsh.Artifact{Source: "fixture", Version: "1"}}, Text: true, ToolRoundTrip: true, Cleanup: true}, nil
+	return dsh.ProbeResult{Identity: dsh.RuntimeIdentity{BinaryPath: opts.BinaryPath, BinaryArgs: append([]string(nil), opts.BinaryArgs...), Version: dsh.ProbeVersion, Agent: dsh.Artifact{Source: "fixture", Version: "1"}}, Text: true, ToolRoundTrip: true, Cleanup: true}, nil
 }
 func modelTestService(t *testing.T) (*modelService, *systemSettings, startupConfig) {
 	t.Helper()

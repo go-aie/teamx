@@ -48,6 +48,10 @@ func InstalledConfig(release string, roots, endpoints []string) (Config, error) 
 }
 
 func installedConfig(release string, roots, endpoints []string, checkHost func(*installedContract) ([]string, error)) (Config, error) {
+	return installedConfigWithDigest(release, roots, endpoints, checkHost, DigestPath)
+}
+
+func installedConfigWithDigest(release string, roots, endpoints []string, checkHost func(*installedContract) ([]string, error), measure func(string) (string, error)) (Config, error) {
 	var c Config
 	physicalRelease, err := filepath.EvalSymlinks(release)
 	if err != nil || physicalRelease != release || !filepath.IsAbs(release) {
@@ -87,17 +91,24 @@ func installedConfig(release string, roots, endpoints []string, checkHost func(*
 			return Artifact{}
 		}
 		var sha string
-		sha, err = DigestPath(path)
+		sha, err = measure(path)
 		return Artifact{Path: path, SHA256: sha}
 	}
 	c.Node = pin(filepath.Join(release, "runtime/node/bin/node"))
+	c.SchemaVersion = 2
 	c.Runtime = pin(filepath.Join(release, "runtime/srt"))
+	if err != nil {
+		return c, err
+	}
 	for _, tool := range contract.Tools {
 		physical, resolveErr := filepath.EvalSymlinks(tool.Path)
 		if resolveErr != nil {
 			return c, resolveErr
 		}
 		a := pin(physical)
+		if err != nil {
+			return c, err
+		}
 		if a.SHA256 != tool.SHA256 {
 			return c, errors.New("SRT host helper digest mismatch: " + tool.Path)
 		}
@@ -115,8 +126,11 @@ func installedConfig(release string, roots, endpoints []string, checkHost func(*
 	if c.Bwrap.Path == "" || c.Socat.Path == "" || c.Ripgrep.Path == "" {
 		return c, errors.New("incomplete SRT host helpers")
 	}
-	for _, path := range append([]string{filepath.Join(release, "bin"), filepath.Join(release, "runtime/dsh")}, libraries...) {
+	for _, path := range []string{filepath.Join(release, "bin"), filepath.Join(release, "runtime/dsh")} {
 		c.ReadOnly = append(c.ReadOnly, pin(path))
+	}
+	for _, path := range libraries {
+		c.HostLibraries = append(c.HostLibraries, pin(path))
 	}
 	if err != nil {
 		return c, err
@@ -125,7 +139,7 @@ func installedConfig(release string, roots, endpoints []string, checkHost func(*
 		if !filepath.IsAbs(root) || filepath.Clean(root) != root || root == "/" {
 			return c, errors.New("SRT requires canonical private roots")
 		}
-		for _, read := range append([]Artifact{c.Node, c.Bwrap, c.Socat, c.Ripgrep, c.Runtime}, c.ReadOnly...) {
+		for _, read := range append(append([]Artifact{c.Node, c.Bwrap, c.Socat, c.Ripgrep, c.Runtime}, c.ReadOnly...), c.HostLibraries...) {
 			if within(root, read.Path) || within(read.Path, root) {
 				return c, errors.New("SRT runtime overlaps private root")
 			}
@@ -192,9 +206,6 @@ func checkInstalledHost(c *installedContract) ([]string, error) {
 		if err != nil || digestErr != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 || info.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 || sha != tool.SHA256 {
 			return nil, fmt.Errorf("SRT requires the locked non-setuid host helper: %s", tool.Path)
 		}
-		if out, err := run(physical, tool.Args...); err != nil || !strings.Contains(out, tool.Version) {
-			return nil, errors.New("SRT host helper version mismatch: " + tool.Path)
-		}
 		binaries = append(binaries, physical)
 	}
 	binaries = append(binaries, c.node)
@@ -215,5 +226,20 @@ func checkInstalledHost(c *installedContract) ([]string, error) {
 			}
 		}
 	}
-	return sortedUnique(libraries), nil
+	libraries = sortedUnique(libraries)
+	// An executing service verifies library protection before running helper
+	// version commands. Installation preparation may also run as administrator.
+	if os.Geteuid() != 0 {
+		for _, library := range libraries {
+			if _, err := protectedDigest(library); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for i, tool := range c.Tools {
+		if out, err := run(binaries[i], tool.Args...); err != nil || !strings.Contains(out, tool.Version) {
+			return nil, errors.New("SRT host helper version mismatch: " + tool.Path)
+		}
+	}
+	return libraries, nil
 }

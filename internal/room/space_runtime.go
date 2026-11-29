@@ -189,6 +189,13 @@ func (r *SpaceRuntime) Serve(ctx context.Context, listener net.Listener, ready f
 		if r.startup.Runtime == nil {
 			return errors.New("managed model launcher missing")
 		}
+		profiles, err := modelExecutionProfiles(r.startup)
+		if err != nil {
+			return err
+		}
+		if err := models.prepareRuntimes(ctx, profiles, r.startup.execution, r.startup.executionBinding, inspectSelectedRuntime); err != nil {
+			return err
+		}
 		runtime := *r.startup.Runtime
 		runtime.ManagedModels = true
 		runtime.Model = dsh.ModelConfig{}

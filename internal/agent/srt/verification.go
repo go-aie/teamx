@@ -17,6 +17,7 @@ import (
 type verifiedRuntime struct {
 	mu          sync.Mutex
 	identity    *agent.ExecutionIdentity
+	legacy      map[string]bool
 	checking    chan struct{}
 	versions    map[string]string
 	versionGate chan struct{}
@@ -76,7 +77,13 @@ type runtimeSet struct {
 	factories map[string]*Factory
 }
 
-func configKey(c Config) string { data, _ := json.Marshal(c); return string(data) }
+func configKey(c Config) string {
+	data, _ := json.Marshal(struct {
+		Config    Config
+		Baselines []Config
+	}{c, c.baselines})
+	return string(data)
+}
 
 // WithConfig selects an archived deployment descriptor. It verifies each exact
 // configuration once, before Space activation, rather than once per Agent.
@@ -175,5 +182,5 @@ func protectedDigest(root string) (string, error) {
 			}
 		}
 	}
-	return digestPath(root, checkProtectedPath)
+	return digestProtectedTree(root, checkProtectedPath)
 }

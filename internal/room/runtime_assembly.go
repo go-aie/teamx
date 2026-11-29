@@ -217,6 +217,9 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 					p.Model = entry.materialize()
 				}
 				p.modelError = "模型尚未验证或凭据不可用；请在设置中验证并修复。"
+				if errors.Is(err, errModelExecutionUnavailable) {
+					p.modelError = modelChangeError(err)
+				}
 				profiles[member.Runner.Profile] = p
 				continue
 			}

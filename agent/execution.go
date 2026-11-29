@@ -18,10 +18,11 @@ type ExecutionBinding struct {
 // ExecutionIdentity deliberately separates implementation bytes from the
 // effective per-generation policy. Neither field includes transport secrets.
 type ExecutionIdentity struct {
-	Kind          string `json:"kind"`
-	Version       string `json:"version"`
-	RuntimeSHA256 string `json:"runtime_sha256"`
-	PolicySHA256  string `json:"policy_sha256,omitempty"`
+	Kind                string `json:"kind"`
+	Version             string `json:"version"`
+	RuntimeSHA256       string `json:"runtime_sha256"`
+	CompatibilitySHA256 string `json:"compatibility_sha256,omitempty"`
+	PolicySHA256        string `json:"policy_sha256,omitempty"`
 }
 
 // ExecutionRequest is an immutable process acquisition, independent of ACP.

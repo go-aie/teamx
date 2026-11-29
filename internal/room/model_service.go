@@ -1,7 +1,9 @@
 package room
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -9,6 +11,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -179,7 +182,14 @@ func (s *modelService) save(ctx context.Context, input modelSave) (modelCatalog,
 	if reflect.DeepEqual(next, current) && input.beforeCommit == nil {
 		var receipt modelValidation
 		path := filepath.Join(filepath.Dir(s.credentials.dir), "model-validations", entry.executionDigest()+".json")
-		if readSnapshot(path, &receipt, maxPrivateFileBytes) == nil && modelValidationMatches(entry, receipt) {
+		receiptErr := readSnapshot(path, &receipt, maxPrivateFileBytes)
+		if receiptErr != nil && !errors.Is(receiptErr, os.ErrNotExist) {
+			return current, errors.Join(errModelExecutionUnavailable, receiptErr)
+		}
+		if receiptErr == nil && modelValidationMatches(entry, receipt) {
+			if _, err := receipt.executionRuntime(); err != nil {
+				return current, err
+			}
 			return current, nil
 		}
 	}
@@ -194,7 +204,16 @@ func (s *modelService) save(ctx context.Context, input modelSave) (modelCatalog,
 	if !executionChanged {
 		var receipt modelValidation
 		path := filepath.Join(filepath.Dir(s.credentials.dir), "model-validations", entry.executionDigest()+".json")
-		executionChanged = readSnapshot(path, &receipt, maxPrivateFileBytes) != nil || !modelValidationMatches(entry, receipt)
+		receiptErr := readSnapshot(path, &receipt, maxPrivateFileBytes)
+		if receiptErr != nil && !errors.Is(receiptErr, os.ErrNotExist) {
+			return current, errors.Join(errModelExecutionUnavailable, receiptErr)
+		}
+		executionChanged = receiptErr != nil || !modelValidationMatches(entry, receipt)
+		if !executionChanged {
+			if _, err := receipt.executionRuntime(); err != nil {
+				return current, err
+			}
+		}
 	}
 	defaultExecutionChanged := false
 	if next.Default != current.Default {
@@ -236,7 +255,7 @@ func (s *modelService) save(ctx context.Context, input modelSave) (modelCatalog,
 		}
 		// A private receipt is for diagnosis; it is never authority to skip a probe
 		// in a later operation. Its identity includes the exact credential version.
-		record := modelValidation{EntryID: entry.ID, Revision: entry.Revision, ExecutionDigest: entry.executionDigest(), CredentialRef: entry.CredentialRef, Result: receipt}
+		record := probedModelValidation(entry, receipt)
 		if err := saveModelValidation(s.credentials.dir, record); err != nil {
 			return current, err
 		}
@@ -331,11 +350,79 @@ func (s *modelService) probeWhenAvailable(ctx context.Context, opts dsh.Options)
 }
 
 type modelValidation struct {
-	EntryID         string          `json:"entry_id"`
-	Revision        uint64          `json:"revision"`
-	ExecutionDigest string          `json:"execution_digest"`
-	CredentialRef   string          `json:"credential_ref"`
-	Result          dsh.ProbeResult `json:"result"`
+	EntryID          string               `json:"entry_id"`
+	Revision         uint64               `json:"revision"`
+	ExecutionDigest  string               `json:"execution_digest"`
+	CredentialRef    string               `json:"credential_ref"`
+	Result           dsh.ProbeResult      `json:"result"`
+	ExecutionRuntime *dsh.RuntimeIdentity `json:"execution_runtime,omitempty"`
+}
+
+func (r *modelValidation) UnmarshalJSON(data []byte) error {
+	type plain modelValidation
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if raw, present := fields["execution_runtime"]; present && bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return errors.New("invalid model execution runtime")
+	}
+	var value plain
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&value); err != nil {
+		return err
+	}
+	*r = modelValidation(value)
+	return nil
+}
+
+func cloneModelRuntime(id dsh.RuntimeIdentity) dsh.RuntimeIdentity {
+	id.BinaryArgs = append([]string(nil), id.BinaryArgs...)
+	id.ScriptSHA256 = append([]string(nil), id.ScriptSHA256...)
+	if id.Execution != nil {
+		value := *id.Execution
+		id.Execution = &value
+	}
+	return id
+}
+
+func probedModelValidation(entry modelEntry, result dsh.ProbeResult) modelValidation {
+	runtime := cloneModelRuntime(result.Identity)
+	result.Identity = cloneModelRuntime(result.Identity)
+	return modelValidation{EntryID: entry.ID, Revision: entry.Revision, ExecutionDigest: entry.executionDigest(), CredentialRef: entry.CredentialRef, Result: result, ExecutionRuntime: &runtime}
+}
+
+func (r modelValidation) executionRuntime(execution ...agent.ExecutionFactory) (dsh.RuntimeIdentity, error) {
+	if r.ExecutionRuntime == nil {
+		// Legacy SRT receipts stay unavailable until preparation verifies and
+		// atomically publishes their execution projection.
+		if r.Result.Identity.Execution != nil && r.Result.Identity.Execution.Kind == "srt" {
+			return dsh.RuntimeIdentity{}, errors.Join(errModelExecutionUnavailable, errors.New("legacy model execution identity requires adaptation"))
+		}
+		return cloneModelRuntime(r.Result.Identity), nil
+	}
+	id := *r.ExecutionRuntime
+	if id.Agent != r.Result.Identity.Agent {
+		return dsh.RuntimeIdentity{}, errors.Join(errModelExecutionUnavailable, errors.New("model execution Agent association changed"))
+	}
+	// A normalized receipt retains its old probe as audit evidence. Its optional
+	// execution projection is backend-owned; validate all fixed associations even
+	// when the old proof is no longer loaded after a generation change.
+	expected := cloneModelRuntime(r.Result.Identity)
+	if expected.Execution != nil && expected.Execution.CompatibilitySHA256 == "" && id.Execution != nil && id.Execution.CompatibilitySHA256 != "" {
+		if err := agent.CheckExecutionCompatibility(expected.Execution, expected.Execution); err != nil {
+			return dsh.RuntimeIdentity{}, errors.Join(errModelExecutionUnavailable, err)
+		}
+		if err := agent.CheckExecutionCompatibility(id.Execution, id.Execution); err != nil {
+			return dsh.RuntimeIdentity{}, errors.Join(errModelExecutionUnavailable, err)
+		}
+		expected.Execution.RuntimeSHA256 = id.Execution.RuntimeSHA256
+	}
+	if err := agent.CheckRuntimeCompatibility(agent.RuntimeIdentity(id), agent.RuntimeIdentity(expected), execution...); err != nil {
+		return dsh.RuntimeIdentity{}, errors.Join(errModelExecutionUnavailable, err)
+	}
+	return cloneModelRuntime(id), nil
 }
 
 func modelValidationMatches(entry modelEntry, receipt modelValidation) bool {

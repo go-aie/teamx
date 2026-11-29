@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 
+	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/agent/dsh"
 )
 
@@ -174,12 +175,7 @@ func (b dshBackend) checkModelRuntime(ctx context.Context, opts dsh.Options) err
 	if err != nil {
 		return err
 	}
-	expected := b.model.Runtime
-	expected.Agent = dsh.Artifact{}
-	if !reflect.DeepEqual(dsh.RuntimeIdentity(actual), expected) {
-		return errors.New("DSH installation changed after model validation")
-	}
-	return nil
+	return agent.CheckRuntimeCompatibility(actual, agent.RuntimeIdentity(b.model.Runtime), opts.Execution)
 }
 
 // The loader reads the generation file before consulting any current catalog.
@@ -216,6 +212,10 @@ func newModelSessionSnapshot(catalog modelCatalog, ref memberModelReference, gen
 	if validation.EntryID != entry.ID || validation.Revision != entry.Revision || validation.CredentialRef != entry.CredentialRef || validation.ExecutionDigest != entry.executionDigest() || !validation.Result.Text || !validation.Result.ToolRoundTrip || !validation.Result.Cleanup {
 		return modelSessionSnapshot{}, errors.New("model validation does not match the execution target")
 	}
+	runtime, err := validation.executionRuntime()
+	if err != nil {
+		return modelSessionSnapshot{}, err
+	}
 	// The receipt verifies the catalog route; the member override is checked
 	// locally and confirmed by ACP when the new generation opens.
 	entry, err = ref.Selection.executionEntry(entry)
@@ -230,7 +230,7 @@ func newModelSessionSnapshot(catalog modelCatalog, ref memberModelReference, gen
 	}
 	profile.managedModel = false // execution snapshots must round-trip through JSON
 	profile.Model = entry.materialize()
-	snapshot := modelSessionSnapshot{Version: 1, MemberIdentity: ref.MemberIdentity, Generation: generation, Selection: ref.Selection, SelectionVersion: ref.Version, CatalogVersion: catalog.Version, EntryID: entry.ID, EntryRevision: entry.Revision, CredentialRef: entry.CredentialRef, ExecutionDigest: entry.executionDigest(), Runtime: validation.Result.Identity, Profile: profile}
+	snapshot := modelSessionSnapshot{Version: 1, MemberIdentity: ref.MemberIdentity, Generation: generation, Selection: ref.Selection, SelectionVersion: ref.Version, CatalogVersion: catalog.Version, EntryID: entry.ID, EntryRevision: entry.Revision, CredentialRef: entry.CredentialRef, ExecutionDigest: entry.executionDigest(), Runtime: runtime, Profile: profile}
 	if err := snapshot.validate(ref.MemberIdentity); err != nil {
 		return modelSessionSnapshot{}, err
 	}
@@ -244,9 +244,7 @@ func (c *modelController) checkTargetRuntime(ctx context.Context, target modelSe
 	if err != nil {
 		return err
 	}
-	expected := target.Runtime
-	expected.Agent = dsh.Artifact{}
-	if !reflect.DeepEqual(actual, expected) {
+	if err := agent.CheckRuntimeCompatibility(agent.RuntimeIdentity(actual), agent.RuntimeIdentity(target.Runtime), c.service.launcher.Execution); err != nil {
 		return errModelRuntimeIdentity
 	}
 	return nil

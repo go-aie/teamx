@@ -136,7 +136,7 @@ func (c *modelController) deleteModel(ctx context.Context, op *modelChangeOperat
 		if !receipt.Text || !receipt.ToolRoundTrip || !receipt.Cleanup || receipt.Identity.Version == "" || receipt.Identity.Agent == (dsh.Artifact{}) {
 			return ErrInvalid
 		}
-		if err := saveModelValidation(c.service.credentials.dir, modelValidation{replacement.ID, replacement.Revision, replacement.executionDigest(), replacement.CredentialRef, receipt}); err != nil {
+		if err := saveModelValidation(c.service.credentials.dir, probedModelValidation(replacement, receipt)); err != nil {
 			return err
 		}
 		if next.Default == entry.ID {
@@ -154,6 +154,9 @@ func (c *modelController) deleteModel(ctx context.Context, op *modelChangeOperat
 		}
 	}
 	next.Version++
+	if err := c.prepareRuntimeProfiles(ctx); err != nil {
+		return err
+	}
 	c.manager.mu.Lock()
 	defer c.manager.mu.Unlock()
 	if op.Status == "cancelled" {

@@ -53,7 +53,7 @@ func selectAgentExecution(ctx context.Context, c *startupConfig, plannedEndpoint
 		if !filepath.IsAbs(c.Deployment.Execution.Manifest) {
 			return errors.New("SRT execution requires an absolute deployment manifest")
 		}
-		config, err := srt.ReadConfig(c.Deployment.Execution.Manifest)
+		config, err := srt.ReadDeploymentConfig(c.Deployment.Execution.Manifest)
 		if err != nil {
 			return err
 		}

@@ -19,6 +19,7 @@ type recoveredMember struct {
 	notice        string
 	blocked       string
 	backendResume bool
+	runtimeResume bool
 	contextReset  bool
 	used          uint64
 	limit         uint64
@@ -60,6 +61,7 @@ func (s *service) loadMembers(state RoomSnapshot) error {
 			return fmt.Errorf("restore %s DSH reference: %w", member.AgentID, err)
 		}
 		recovered.backendResume, recovered.recovery = backend.resume, backend.recovery && rotationErr == nil
+		recovered.runtimeResume = backend.runtimeResume
 		// Rotation reconciliation failures take precedence unless the adapter
 		// has a more specific backend/configuration failure, as before.
 		if backend.blocked != "" {
@@ -192,7 +194,7 @@ func (s *service) resumeMembers(ctx context.Context) error {
 			}
 		}
 		if member.resume {
-			_, err := s.control(ctx, apiRequest{AgentID: member.id.AgentID, MembershipID: member.id.MembershipID, Retry: member.contextReset && member.state.Turn != nil && member.state.Turn.Status != "completed"}, "run")
+			_, err := s.control(ctx, apiRequest{AgentID: member.id.AgentID, MembershipID: member.id.MembershipID, Retry: member.contextReset && !member.runtimeResume && member.state.Turn != nil && member.state.Turn.Status != "completed"}, "run")
 			if err != nil {
 				return fmt.Errorf("resume %s: %w", member.id.AgentID, err)
 			}

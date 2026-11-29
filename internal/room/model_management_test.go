@@ -51,7 +51,7 @@ func onlineModelManagerWithEntries(t *testing.T, entries ...string) (*roomManage
 	m := directTestManager(t, filepath.Join(filepath.Dir(initial.path), "data"), config.Runtime)
 	m.settings = newSystemSettings(config)
 	_ = settings
-	execution, err := loadModelExecution(config)
+	execution, err := loadFixtureModelExecution(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestOnlineModelsDefaultExplicitClosedAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	execution, err := loadModelExecution(loaded)
+	execution, err := loadFixtureModelExecution(loaded)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +436,7 @@ func TestOnlineModelsRestartPendingTargetAndCommitUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	execution, err := loadModelExecution(loaded)
+	execution, err := loadFixtureModelExecution(loaded)
 	if err != nil {
 		t.Fatal(err)
 	}

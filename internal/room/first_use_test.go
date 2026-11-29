@@ -167,7 +167,7 @@ func TestFirstModelValidationIsDurableAsyncAndPrivate(t *testing.T) {
 	if loaded.Models == nil || loaded.Runtime.Model.ModelID != "" || !strings.Contains(string(loaded.source), "# keep comment") || strings.Contains(string(loaded.source), key) {
 		t.Fatal("invalid managed publication")
 	}
-	execution, err := loadModelExecution(loaded)
+	execution, err := loadFixtureModelExecution(loaded)
 	if err != nil {
 		t.Fatal(err)
 	}

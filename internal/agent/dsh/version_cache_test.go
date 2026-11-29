@@ -31,7 +31,7 @@ func (f *versionCacheExecution) RuntimeVersion(ctx context.Context, _ agent.Exec
 func TestVersionReusePreservesACPAndSessionRecovery(t *testing.T) {
 	opts := fixtureOptions(t)
 	opts.Artifact = Artifact{}
-	factory := &versionCacheExecution{alternateExecution: alternateExecution{native: nativeExecution{inspect: opts.inspect}}}
+	factory := &versionCacheExecution{alternateExecution: alternateExecution{native: nativeExecution{inspect: opts.inspect}, identity: agent.ExecutionIdentity{Kind: "substitute", Version: "1", RuntimeSHA256: strings.Repeat("a", 64)}}}
 	opts.Execution = factory
 	identity, err := InspectRuntime(t.Context(), opts)
 	if err != nil || identity.Version != "test" {

@@ -2,6 +2,7 @@ package srt
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -50,13 +51,31 @@ func TestInstalledRuntimePinsPublishedReleaseAndHostHelpers(t *testing.T) {
 	save := func() { data, _ := json.Marshal(c); write(contract, data) }
 	save()
 	hostCalls := 0
-	host := func(*installedContract) ([]string, error) { hostCalls++; return nil, nil }
+	library := filepath.Join(base, "host", "libfixture.so")
+	write(library, []byte("library"))
+	host := func(*installedContract) ([]string, error) { hostCalls++; return []string{library}, nil }
 	config, err := installedConfig(release, []string{filepath.Join(base, "private")}, []string{"http://127.0.0.1:8088", "https://model.example"}, host)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if config.Runtime.Path != filepath.Join(release, "runtime/srt") || config.Node.SHA256 == "" || len(config.ReadOnly) != 2 || hostCalls != 1 || config.Socat.Path != socatPhysical {
 		t.Fatal(config, hostCalls)
+	}
+	if config.SchemaVersion != 2 || len(config.HostLibraries) != 1 || config.HostLibraries[0].Path != library {
+		t.Fatal("installed library was not classified separately", config)
+	}
+	// A protected measurement failure names its real cause; it must not be
+	// replaced by a later helper mismatch after the failed pin.
+	_, err = installedConfigWithDigest(release, config.PrivateRoots, config.Endpoints, func(*installedContract) ([]string, error) {
+		return []string{library}, nil
+	}, func(path string) (string, error) {
+		if path == config.Node.Path {
+			return "", os.ErrPermission
+		}
+		return DigestPath(path)
+	})
+	if !errors.Is(err, os.ErrPermission) {
+		t.Fatal("program measurement failure lost its cause", err)
 	}
 	// Bad deployment authority is rejected before executing any host helper.
 	if _, err := installedConfig(release, config.PrivateRoots, []string{"https://model.example/v1?token=private"}, host); err == nil || hostCalls != 1 {

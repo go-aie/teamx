@@ -49,6 +49,13 @@ func TestScionParallelRealDSHCollaboration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	profiles, err := modelExecutionProfiles(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := models.prepareRuntimes(t.Context(), profiles, config.execution, config.executionBinding, inspectSelectedRuntime); err != nil {
+		t.Fatal(err)
+	}
 	runtime := *config.Runtime
 	runtime.ManagedModels = true
 	m, err := newTeamRoomManager(*config.Server.DataDir, *config.Server.TeamsDir, *config.Server.SessionMaxTurns, &runtime)

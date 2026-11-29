@@ -1,20 +1,139 @@
 package room
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/internal/agent/dsh"
 )
 
 // Published catalog and admission gates shared with managed services. Each
 // generation retains an immutable execution snapshot across catalog changes.
 type modelExecution struct {
 	mu          sync.RWMutex
+	prepareMu   sync.Mutex
+	execution   agent.ExecutionFactory
 	Gates       map[MemberIdentity]string
 	Catalog     modelCatalog
 	Credentials *modelCredentials
 	Validations map[string]modelValidation
+	prepared    map[string]preparedModelRuntime
+}
+
+type preparedModelRuntime struct {
+	identity dsh.RuntimeIdentity
+	err      error
+}
+
+var errModelExecutionUnavailable = errors.New("model execution runtime is unavailable or requires adaptation")
+
+func modelProfileKey(p dshProfile) string {
+	data, _ := json.Marshal(struct {
+		Binary   string
+		Args     []string
+		Artifact dsh.Artifact
+	}{p.BinaryPath, append([]string(nil), p.BinaryArgs...), p.Artifact})
+	return string(data)
+}
+
+// All external inspection happens at activation/publication, outside manager
+// and document locks. Targets only read these process-local verified profiles.
+func (e *modelExecution) prepareRuntimes(ctx context.Context, profiles []dshProfile, execution agent.ExecutionFactory, binding agent.ExecutionBinding, inspect func(context.Context, dsh.Options) (dsh.RuntimeIdentity, error)) error {
+	e.prepareMu.Lock()
+	defer e.prepareMu.Unlock()
+	e.mu.Lock()
+	e.execution = execution
+	e.mu.Unlock()
+	for _, p := range profiles {
+		key := modelProfileKey(p)
+		e.mu.RLock()
+		previous, exists := e.prepared[key]
+		e.mu.RUnlock()
+		if exists && previous.err == nil {
+			continue
+		}
+		id, err := inspect(ctx, dsh.Options{Execution: execution, ExecutionBinding: binding, BinaryPath: p.BinaryPath, BinaryArgs: p.BinaryArgs, Artifact: p.Artifact})
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		e.mu.Lock()
+		if e.prepared == nil {
+			e.prepared = map[string]preparedModelRuntime{}
+		}
+		e.prepared[key] = preparedModelRuntime{cloneModelRuntime(id), err}
+		e.mu.Unlock()
+	}
+	return e.normalizeLegacyValidations(profiles)
+}
+
+func (e *modelExecution) projectValidation(profile dshProfile, receipt modelValidation) (modelValidation, error) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.projectValidationLocked(profile, receipt)
+}
+func (e *modelExecution) projectValidationLocked(profile dshProfile, receipt modelValidation) (modelValidation, error) {
+	expected, err := receipt.executionRuntime(e.execution)
+	if err != nil {
+		return receipt, errors.Join(errModelExecutionUnavailable, err)
+	}
+	prepared, ok := e.prepared[modelProfileKey(profile)]
+	if !ok {
+		return receipt, errors.Join(errModelExecutionUnavailable, errors.New("model execution runtime has not been prepared for this launcher"))
+	}
+	if prepared.err != nil {
+		return receipt, errors.Join(errModelExecutionUnavailable, prepared.err)
+	}
+	if err := agent.CheckRuntimeCompatibility(agent.RuntimeIdentity(prepared.identity), agent.RuntimeIdentity(expected), e.execution); err != nil {
+		return receipt, errors.Join(errModelExecutionUnavailable, err)
+	}
+	current := cloneModelRuntime(prepared.identity)
+	current.Agent = expected.Agent
+	receipt.ExecutionRuntime = &current
+	return receipt, nil
+}
+
+// Local reads only; retained launchers are prepared before their first use.
+func modelExecutionProfiles(c startupConfig) ([]dshProfile, error) {
+	var profiles []dshProfile
+	if c.Runtime != nil {
+		profiles = append(profiles, c.Runtime.profile())
+	}
+	if c.Server.DataDir == nil {
+		return profiles, nil
+	}
+	var index roomsIndex
+	if err := readSnapshot(filepath.Join(*c.Server.DataDir, "rooms.json"), &index, maxRoomsFileBytes); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return profiles, nil
+		}
+		return nil, err
+	}
+	for _, record := range index.Rooms {
+		if record.Initialization != nil && record.Initialization.Config.Runtime != nil {
+			profiles = append(profiles, record.Initialization.Config.Runtime.profile())
+			continue
+		}
+		if record.Status != "ready" {
+			continue
+		}
+		if !safeMembershipID(record.RoomID) {
+			return nil, ErrIdentity
+		}
+		var saved managedRoomConfig
+		if err := readSnapshot(filepath.Join(*c.Server.DataDir, "rooms", record.RoomID, "room-config.json"), &saved, maxPrivateFileBytes); err != nil {
+			return nil, err
+		}
+		if saved.RoomIdentity != record.RoomIdentity || saved.Runtime == nil {
+			return nil, ErrIdentity
+		}
+		profiles = append(profiles, saved.Runtime.profile())
+	}
+	return profiles, nil
 }
 
 func loadModelExecution(c startupConfig) (*modelExecution, error) {
@@ -77,7 +196,15 @@ func (e *modelExecution) target(id MemberIdentity, selection modelSelection, ver
 	if err != nil {
 		return modelSessionSnapshot{}, err
 	}
-	return newModelSessionSnapshot(e.Catalog, memberModelReference{MemberIdentity: id, Selection: selection, Version: version}, "session.json.dsh", profile, e.Validations[entry.ID])
+	receipt := e.Validations[entry.ID]
+	if !modelValidationMatches(entry, receipt) {
+		return modelSessionSnapshot{}, errors.New("model validation does not match the execution target")
+	}
+	receipt, err = e.projectValidationLocked(profile, receipt)
+	if err != nil {
+		return modelSessionSnapshot{}, err
+	}
+	return newModelSessionSnapshot(e.Catalog, memberModelReference{MemberIdentity: id, Selection: selection, Version: version}, "session.json.dsh", profile, receipt)
 }
 
 func (e *modelExecution) catalog() modelCatalog {

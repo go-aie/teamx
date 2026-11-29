@@ -276,6 +276,9 @@ func (c *modelController) run(op *modelChangeOperation) {
 		var publish func()
 		if err == nil {
 			_, err = c.service.save(ctx, modelSave{Entry: entry, APIKey: key, OperationID: op.ID, ExpectedVersion: input.ExpectedVersion, MakeDefault: input.Kind == "default", beforeCommit: func(before, next modelCatalog) error {
+				if err := c.prepareRuntimeProfiles(ctx); err != nil {
+					return err
+				}
 				c.manager.mu.Lock()
 				locked = true
 				if op.Status == "cancelled" {
@@ -322,11 +325,35 @@ func (c *modelController) run(op *modelChangeOperation) {
 	}
 }
 
+func (c *modelController) prepareRuntimeProfiles(ctx context.Context) error {
+	c.manager.mu.Lock()
+	refs, err := c.referencesLocked()
+	profiles := []dshProfile{{BinaryPath: c.service.launcher.BinaryPath, BinaryArgs: c.service.launcher.BinaryArgs, Artifact: c.service.launcher.Artifact}}
+	if err == nil {
+		for _, ref := range refs {
+			p, profileErr := c.memberProfileLocked(ref.MemberIdentity)
+			if profileErr != nil {
+				err = profileErr
+				break
+			}
+			profiles = append(profiles, p)
+		}
+	}
+	c.manager.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return c.manager.config.models.prepareRuntimes(ctx, profiles, c.service.launcher.Execution, c.service.launcher.ExecutionBinding, c.inspect)
+}
+
 var errModelRuntimeIdentity = errors.New("member DSH installation differs from validated installation")
 var errModelApplication = errors.New("member model rotation failed")
 var errModelTemplateReference = errors.New("model is referenced by a template")
 
 func modelChangeError(err error) string {
+	if errors.Is(err, errModelExecutionUnavailable) {
+		return "模型运行环境不可用；请检查安装和环境兼容性，旧空间可能需要维护适配。"
+	}
 	if errors.Is(err, errModelTemplateReference) {
 		return "模板仍固定引用此模型，请先修正模板再删除。"
 	}

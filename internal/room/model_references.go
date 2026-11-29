@@ -2,6 +2,8 @@ package room
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"time"
@@ -100,8 +102,12 @@ func (c *modelController) prepareLocked(ctx context.Context, op *modelChangeOper
 		receiptErr := readSnapshot(filepath.Join(filepath.Dir(c.service.credentials.dir), "model-validations", entry.executionDigest()+".json"), &receipt, maxPrivateFileBytes)
 		receipt.EntryID = entry.ID
 		receipt.Revision = entry.Revision
+		receipt, projectionErr := m.config.models.projectValidation(profile, receipt)
 		target, err := newModelSessionSnapshot(next, memberModelReference{ref.MemberIdentity, selection, version}, "session.json.dsh", profile, receipt)
-		if (receiptErr != nil || err != nil) && !changed {
+		if projectionErr != nil {
+			err = projectionErr
+		}
+		if (receiptErr != nil || err != nil) && !changed && receipt.ExecutionRuntime == nil && (receiptErr == nil || errors.Is(receiptErr, os.ErrNotExist)) {
 			// A binding-only change can keep a migrated, normally restorable
 			// execution without fabricating a probe receipt or resetting context.
 			path := filepath.Join(m.roomDir(ref.RoomID), "agents", ref.MembershipID, "session.json")
@@ -275,9 +281,12 @@ func (c *modelController) changeSelection(ctx context.Context, op *modelChangeOp
 		if !receipt.Text || !receipt.ToolRoundTrip || !receipt.Cleanup {
 			return ErrInvalid
 		}
-		if err := saveModelValidation(c.service.credentials.dir, modelValidation{EntryID: entry.ID, Revision: entry.Revision, ExecutionDigest: entry.executionDigest(), CredentialRef: entry.CredentialRef, Result: receipt}); err != nil {
+		if err := saveModelValidation(c.service.credentials.dir, probedModelValidation(entry, receipt)); err != nil {
 			return err
 		}
+	}
+	if err := c.prepareRuntimeProfiles(ctx); err != nil {
+		return err
 	}
 	c.manager.mu.Lock()
 	defer c.manager.mu.Unlock()

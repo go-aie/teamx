@@ -53,7 +53,7 @@ func (f *Factory) basePolicy() policy {
 		Filesystem: filesystemPolicy{DenyRead: []string{"/"}, AllowRead: slices.Clone(systemReadPaths), AllowWrite: []string{}, DenyWrite: []string{}},
 		BwrapPath:  f.config.Bwrap.Path, SocatPath: f.config.Socat.Path}
 	p.Ripgrep.Command = f.config.Ripgrep.Path
-	for _, a := range append([]Artifact{f.config.Node, f.config.Bwrap, f.config.Socat, f.config.Ripgrep, f.config.Runtime}, f.config.ReadOnly...) {
+	for _, a := range append(append([]Artifact{f.config.Node, f.config.Bwrap, f.config.Socat, f.config.Ripgrep, f.config.Runtime}, f.config.ReadOnly...), f.config.HostLibraries...) {
 		p.Filesystem.AllowRead = append(p.Filesystem.AllowRead, a.Path)
 	}
 	return p

@@ -165,7 +165,7 @@ func (s *service) restoreScheduling(member *recoveredMember, agent AgentSnapshot
 	}
 	member.used = state.Used
 	member.limit = max(s.maxTurns, state.Limit)
-	safe := agent.Turn == nil || member.contextReset || ((agent.Turn.Status == "completed" || agent.Turn.Status == "interrupted") && member.backendResume)
+	safe := agent.Turn == nil || member.contextReset || member.runtimeResume && state.UserStop == nil || ((agent.Turn.Status == "completed" || agent.Turn.Status == "interrupted") && member.backendResume)
 	if r := state.SessionRecovery; r != nil && r.Stage == "rotation" && !r.Blocked {
 		rotation, err := s.store.loadRotation(member.id)
 		if err != nil {

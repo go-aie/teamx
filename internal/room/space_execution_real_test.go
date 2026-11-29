@@ -6,7 +6,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
 	"time"
 
@@ -41,7 +40,12 @@ func TestInstalledSpaceExecutionRetainsModelRuntime(t *testing.T) {
 			t.Fatal(err)
 		}
 		if retained == nil {
-			continue
+			current, err := srt.ReadDeploymentConfig(deployment.Deployment.Execution.Manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			protectSRTDeploymentRoots(&current, deployment)
+			retained = &current
 		}
 		factory := srt.New(*retained)
 		if err := factory.Check(t.Context()); err != nil {
@@ -66,9 +70,11 @@ func TestInstalledSpaceExecutionRetainsModelRuntime(t *testing.T) {
 				t.Fatal("retained runtime could not start", err)
 			}
 			expected := frozen.Runtime
-			expected.Agent = dsh.Artifact{}
-			if !reflect.DeepEqual(actual, expected) {
-				t.Fatal("host upgrade changed existing model runtime identity")
+			if err := agent.CheckRuntimeCompatibility(agent.RuntimeIdentity(actual), agent.RuntimeIdentity(expected), factory); err != nil {
+				t.Fatalf("model runtime %s: %v", path, err)
+			}
+			if actual.BinaryPath != expected.BinaryPath || actual.BinarySHA256 != expected.BinarySHA256 || actual.Execution != nil && actual.Execution.PolicySHA256 != "" {
+				t.Fatal("fixed program or model inspection policy differs")
 			}
 			cli, err := spaceCLIPath(filepath.Join(filepath.Dir(frozen.Profile.BinaryPath), "teamx"))
 			if err != nil || !pathWithin(filepath.Dir(frozen.Profile.BinaryPath), cli) {

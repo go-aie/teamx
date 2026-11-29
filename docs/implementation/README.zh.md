@@ -6,6 +6,9 @@
 
 | 记录 | 范围 |
 | --- | --- |
+| [Session 运行环境兼容：阶段 3](session-runtime-s3.zh.md) | 同一归档双用户升级／重启／备份恢复与原会话通过，冷读校验优化及线上采用完成；线上 7 个当前目标仅确认兼容预检通过 |
+| [Session 运行环境兼容：阶段 2](session-runtime-s2.zh.md) | 旧受管描述／精确基线、备份导入、旧收据规范化、历史前置失败与原 pending；隔离 Linux 原会话／无映射新代恢复通过，线上采用留阶段 3 |
+| [Session 运行环境兼容：阶段 1](session-runtime-s1.zh.md) | 双摘要与统一比较、新收据／新 generation、真实宿主库更新后的原 Session 恢复；旧数据适配见阶段 2 |
 | [统一对话交互卡片](conversation-interaction-cards.zh.md) | K1：独立 Agent 行与结果摘要；K2：前端平台模块与共享授权；K3：后端平台处理、公共版本重查与终态回执；定向 race／Chromium 通过，整体本地失败及真实专项门槛见记录 |
 | [平台程序绑定与 GitLab／Scion CLI 一致性](platform-program-dependencies.zh.md) | 程序依赖阶段 1–3：三个平台程序与连接身份分离、Linux 完整产物验收及同包实机升级；原通知／成员工具恢复，原 onboarding 续跑及真实刷新未验 |
 | [个人空间重置](space-reset-personal.zh.md) | 重置阶段 1：持久操作、结清与保护清理、配置／模板初始化、页面与缓存隔离；真实 DSH／模型、浏览器及进程中断验证 |

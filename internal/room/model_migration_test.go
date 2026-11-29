@@ -140,7 +140,7 @@ func TestModelMigrationInterruptedFixedTargetsAndLegacySnapshot(t *testing.T) {
 	if actual.Credential.Ref != "" || actual.Credential.Value != "configured-legacy-key" || actual.Model.APIKeyEnv != "TEAMX_LEGACY_MODEL_KEY" {
 		t.Fatal("legacy fingerprint or credential injection changed")
 	}
-	execution, err := loadModelExecution(migrated)
+	execution, err := loadFixtureModelExecution(migrated)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestModelMigrationMissingKeyAndSourceConflict(t *testing.T) {
 			t.Fatal("empty export fell back to configured key")
 		}
 	}
-	if _, err := loadModelExecution(migrated); err != nil {
+	if _, err := loadFixtureModelExecution(migrated); err != nil {
 		t.Fatal("missing key disabled management", err)
 	}
 	files, _ := os.ReadDir(filepath.Join(filepath.Dir(c.path), "model-credentials"))
@@ -263,7 +263,7 @@ func TestModelMigrationPendingGenerationRequiresVerifiedTarget(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(filepath.Dir(path), ref.Directory+".model.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("unstarted legacy generation received an execution snapshot", err)
 	}
-	execution, err := loadModelExecution(loaded)
+	execution, err := loadFixtureModelExecution(loaded)
 	if err != nil {
 		t.Fatal(err)
 	}

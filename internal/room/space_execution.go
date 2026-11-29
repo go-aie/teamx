@@ -17,7 +17,7 @@ func retainedSpaceExecutionConfig(deployment, space startupConfig) (*srt.Config,
 	if deployment.Deployment.Execution.Kind != "srt" || space.Runtime == nil {
 		return nil, nil
 	}
-	current, err := srt.ReadConfig(deployment.Deployment.Execution.Manifest)
+	current, err := srt.ReadDeploymentConfig(deployment.Deployment.Execution.Manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +46,7 @@ func retainedSpaceExecutionConfig(deployment, space startupConfig) (*srt.Config,
 	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
 		return nil, errors.New("retained execution descriptor must be a private regular file")
 	}
-	retained, err := srt.ReadConfig(path)
+	retained, err := srt.ReadDeploymentConfig(path)
 	if err != nil {
 		return nil, err
 	}

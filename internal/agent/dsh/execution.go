@@ -7,7 +7,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strconv"
 	"time"
@@ -103,8 +102,8 @@ func checkExecutionIdentity(opts Options, expected *agent.ExecutionIdentity) err
 	if err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(actual, expected) {
-		return errors.Join(ErrRecoveryUnsupported, errors.New("execution implementation or policy changed"))
+	if err := agent.CheckExecutionCompatibility(actual, expected, selectedExecution(opts)); err != nil {
+		return errors.Join(ErrRecoveryUnsupported, err)
 	}
 	return nil
 }

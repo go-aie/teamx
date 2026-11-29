@@ -41,14 +41,18 @@ type Artifact struct {
 	SHA256 string `json:"sha256"`
 }
 type Config struct {
-	Node         Artifact   `json:"node"`
-	Bwrap        Artifact   `json:"bwrap"`
-	Socat        Artifact   `json:"socat"`
-	Ripgrep      Artifact   `json:"ripgrep"`
-	Runtime      Artifact   `json:"runtime"`   // complete locked npm installation
-	ReadOnly     []Artifact `json:"read_only"` // pinned DSH/release trees
-	Endpoints    []string   `json:"endpoints"` // exact deployment-authorized origins
-	PrivateRoots []string   `json:"private_roots"`
+	baselines []Config // deployment-loaded evidence; never supplied by JSON
+
+	SchemaVersion int        `json:"schema_version,omitempty"`
+	Node          Artifact   `json:"node"`
+	Bwrap         Artifact   `json:"bwrap"`
+	Socat         Artifact   `json:"socat"`
+	Ripgrep       Artifact   `json:"ripgrep"`
+	Runtime       Artifact   `json:"runtime"`   // complete locked npm installation
+	ReadOnly      []Artifact `json:"read_only"` // pinned DSH/release trees
+	HostLibraries []Artifact `json:"host_libraries,omitempty"`
+	Endpoints     []string   `json:"endpoints"` // exact deployment-authorized origins
+	PrivateRoots  []string   `json:"private_roots"`
 }
 
 type Factory struct {
@@ -71,6 +75,10 @@ func ReadConfig(path string) (Config, error) {
 		return c, err
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 64<<10 {
+		return c, errors.New("invalid SRT deployment manifest size or type")
+	}
 	dec := json.NewDecoder(io.LimitReader(f, 64<<10))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
@@ -86,6 +94,7 @@ func ReadConfig(path string) (Config, error) {
 // before credential access, listeners and recovery workers.
 func New(c Config) *Factory {
 	c.ReadOnly = slices.Clone(c.ReadOnly)
+	c.HostLibraries = slices.Clone(c.HostLibraries)
 	c.Endpoints = slices.Clone(c.Endpoints)
 	c.PrivateRoots = slices.Clone(c.PrivateRoots)
 	f := &Factory{config: c, native: dsh.NativeExecution(), leases: &leases{active: map[string]bool{}}, verified: newVerifiedRuntime(), runtimes: &runtimeSet{factories: map[string]*Factory{}}}
@@ -255,6 +264,61 @@ func (f *Factory) verifyRuntime() (agent.ExecutionIdentity, error) {
 	if runtime.GOOS != "linux" {
 		return id, errors.New("SRT execution requires Linux")
 	}
+	if f.config.SchemaVersion != 0 && f.config.SchemaVersion != 1 && f.config.SchemaVersion != 2 {
+		return id, errors.New("unsupported SRT deployment manifest schema")
+	}
+	if f.config.SchemaVersion != 2 && len(f.config.HostLibraries) != 0 {
+		return id, errors.New("host libraries require a managed format 2 descriptor")
+	}
+	// Managed legacy descriptors are classified only after re-deriving the exact
+	// installed composition. Custom configurations retain the strict path.
+	if managedDescriptor(f.config) {
+		current, baseline, err := measureInstalled(f.config)
+		if err != nil {
+			return id, err
+		}
+		c, old, err := normalizeInstalled(f.config, current)
+		if err != nil {
+			return id, err
+		}
+		legacy := map[string]bool{}
+		if old != "" {
+			legacy[old] = true
+		}
+		for _, baseline := range f.config.baselines {
+			if baseline.SchemaVersion == 2 {
+				return id, errors.New("legacy baseline must use original format")
+			}
+			// Assembly may add private roots to hide other Spaces. Authority was
+			// checked at deployment loading; full Session policy stays strict.
+			baseline.PrivateRoots, baseline.Endpoints = c.PrivateRoots, c.Endpoints
+			_, proof, err := normalizeInstalled(baseline, current)
+			if err != nil {
+				return id, err
+			}
+			legacy[proof] = true
+		}
+		if err := verifyRuntimePackage(c); err != nil {
+			return id, err
+		}
+		artifacts := append([]Artifact{c.Node, c.Bwrap, c.Socat, c.Ripgrep, c.Runtime}, c.ReadOnly...)
+		artifacts = append(artifacts, current.HostLibraries...)
+		paths := make([]string, len(current.HostLibraries))
+		for i, library := range current.HostLibraries {
+			paths[i] = library.Path
+		}
+		id.RuntimeSHA256 = runtimeDigest(artifacts)
+		id.CompatibilitySHA256 = compatibilityDigest(c, baseline, paths)
+		f.verified.mu.Lock()
+		f.verified.legacy = legacy
+		f.verified.mu.Unlock()
+		return id, nil
+	}
+	return f.verifyPinnedRuntime()
+}
+
+func (f *Factory) verifyPinnedRuntime() (agent.ExecutionIdentity, error) {
+	id := agent.ExecutionIdentity{Kind: "srt", Version: Version}
 	artifacts := []Artifact{f.config.Node, f.config.Bwrap, f.config.Socat, f.config.Ripgrep, f.config.Runtime}
 	artifacts = append(artifacts, f.config.ReadOnly...)
 	if len(f.config.ReadOnly) == 0 || len(f.config.PrivateRoots) == 0 {
@@ -272,21 +336,40 @@ func (f *Factory) verifyRuntime() (agent.ExecutionIdentity, error) {
 			return id, errors.New("SRT installed dependency digest mismatch")
 		}
 	}
-	lock, err := os.ReadFile(filepath.Join(f.config.Runtime.Path, "package-lock.json"))
+	if err := verifyRuntimePackage(f.config); err != nil {
+		return id, err
+	}
+	if f.config.SchemaVersion == 2 {
+		libraries, compatibility, err := f.verifyInstalledLibraries()
+		if err != nil {
+			return id, err
+		}
+		artifacts = append(artifacts, libraries...)
+		id.CompatibilitySHA256 = compatibility
+	}
+	id.RuntimeSHA256 = runtimeDigest(artifacts)
+	return id, nil
+}
+
+func verifyRuntimePackage(c Config) error {
+	lock, err := os.ReadFile(filepath.Join(c.Runtime.Path, "package-lock.json"))
 	if err != nil || !bytes.Equal(bytes.TrimSpace(lock), bytes.TrimSpace(dependencyLock)) {
-		return id, errors.New("SRT dependency lock differs from verified release")
+		return errors.New("SRT dependency lock differs from verified release")
 	}
 	var pkg struct{ Version string }
-	data, err := os.ReadFile(filepath.Join(f.config.Runtime.Path, "node_modules/@anthropic-ai/sandbox-runtime/package.json"))
+	data, err := os.ReadFile(filepath.Join(c.Runtime.Path, "node_modules/@anthropic-ai/sandbox-runtime/package.json"))
 	if err != nil || json.Unmarshal(data, &pkg) != nil || pkg.Version != Version {
-		return id, errors.New("SRT version differs from verified release")
+		return errors.New("SRT version differs from verified release")
 	}
-	data, _ = json.Marshal(struct {
+	return nil
+}
+
+func runtimeDigest(artifacts []Artifact) string {
+	data, _ := json.Marshal(struct {
 		Artifacts  []Artifact
 		Supervisor string
 	}{artifacts, supervisor})
-	id.RuntimeSHA256 = digest(data)
-	return id, nil
+	return digest(data)
 }
 
 func digest(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }
