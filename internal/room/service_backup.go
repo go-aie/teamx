@@ -340,7 +340,7 @@ func verifyServiceBackup(dir string, r serviceRegistration) (serviceBackup, erro
 	return verifyServiceBackupContext(context.Background(), dir, r)
 }
 
-func verifyServiceBackupContext(ctx context.Context, dir string, r serviceRegistration) (serviceBackup, error) {
+func readServiceBackupMetadata(ctx context.Context, dir string, r serviceRegistration) (serviceBackup, error) {
 	var b serviceBackup
 	if err := readSnapshot(filepath.Join(dir, "backup.json"), &b, maxServiceBackupManifestBytes); err != nil {
 		return b, err
@@ -352,6 +352,14 @@ func verifyServiceBackupContext(ctx context.Context, dir string, r serviceRegist
 		if err := checkServiceBackupPrograms(ctx, dir, b); err != nil {
 			return b, err
 		}
+	}
+	return b, nil
+}
+
+func verifyServiceBackupContext(ctx context.Context, dir string, r serviceRegistration) (serviceBackup, error) {
+	b, err := readServiceBackupMetadata(ctx, dir, r)
+	if err != nil {
+		return b, err
 	}
 	if b.Version >= 2 {
 		return b, readServiceBackupArchive(ctx, dir, b, "")
@@ -376,7 +384,7 @@ func verifyServiceBackupContext(ctx context.Context, dir string, r serviceRegist
 // Restore only the same installation at the same absolute paths. Keep the
 // replaced home, every existing release and a pre-restore backup for recovery.
 func restoreServiceBackup(ctx context.Context, r serviceRegistration, source string) error {
-	b, err := verifyServiceBackupContext(ctx, source, r)
+	b, err := verifyServiceRestoreContext(ctx, source, r)
 	if err != nil {
 		return err
 	}

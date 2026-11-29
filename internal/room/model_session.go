@@ -175,7 +175,7 @@ func (b dshBackend) checkModelRuntime(ctx context.Context, opts dsh.Options) err
 	if err != nil {
 		return err
 	}
-	return agent.CheckRuntimeCompatibility(actual, agent.RuntimeIdentity(b.model.Runtime), opts.Execution)
+	return agent.CheckRuntimeCompatibility(actual, agent.RuntimeIdentity(b.model.Runtime))
 }
 
 // The loader reads the generation file before consulting any current catalog.
@@ -244,7 +244,7 @@ func (c *modelController) checkTargetRuntime(ctx context.Context, target modelSe
 	if err != nil {
 		return err
 	}
-	if err := agent.CheckRuntimeCompatibility(agent.RuntimeIdentity(actual), agent.RuntimeIdentity(target.Runtime), c.service.launcher.Execution); err != nil {
+	if err := agent.CheckRuntimeCompatibility(agent.RuntimeIdentity(actual), agent.RuntimeIdentity(target.Runtime)); err != nil {
 		return errModelRuntimeIdentity
 	}
 	return nil

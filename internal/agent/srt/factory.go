@@ -41,8 +41,6 @@ type Artifact struct {
 	SHA256 string `json:"sha256"`
 }
 type Config struct {
-	baselines []Config // deployment-loaded evidence; never supplied by JSON
-
 	SchemaVersion int        `json:"schema_version,omitempty"`
 	Node          Artifact   `json:"node"`
 	Bwrap         Artifact   `json:"bwrap"`
@@ -270,33 +268,19 @@ func (f *Factory) verifyRuntime() (agent.ExecutionIdentity, error) {
 	if f.config.SchemaVersion != 2 && len(f.config.HostLibraries) != 0 {
 		return id, errors.New("host libraries require a managed format 2 descriptor")
 	}
-	// Managed legacy descriptors are classified only after re-deriving the exact
-	// installed composition. Custom configurations retain the strict path.
+	// Managed installations accept only the current descriptor composition.
+	// Custom configurations retain the strict pinned-dependency path.
 	if managedDescriptor(f.config) {
+		if f.config.SchemaVersion != 2 {
+			return id, errors.New("managed SRT descriptor requires offline maintenance with the transition version")
+		}
 		current, baseline, err := measureInstalled(f.config)
 		if err != nil {
 			return id, err
 		}
-		c, old, err := normalizeInstalled(f.config, current)
-		if err != nil {
+		c := f.config
+		if err := checkInstalledComposition(c, current); err != nil {
 			return id, err
-		}
-		legacy := map[string]bool{}
-		if old != "" {
-			legacy[old] = true
-		}
-		for _, baseline := range f.config.baselines {
-			if baseline.SchemaVersion == 2 {
-				return id, errors.New("legacy baseline must use original format")
-			}
-			// Assembly may add private roots to hide other Spaces. Authority was
-			// checked at deployment loading; full Session policy stays strict.
-			baseline.PrivateRoots, baseline.Endpoints = c.PrivateRoots, c.Endpoints
-			_, proof, err := normalizeInstalled(baseline, current)
-			if err != nil {
-				return id, err
-			}
-			legacy[proof] = true
 		}
 		if err := verifyRuntimePackage(c); err != nil {
 			return id, err
@@ -309,9 +293,6 @@ func (f *Factory) verifyRuntime() (agent.ExecutionIdentity, error) {
 		}
 		id.RuntimeSHA256 = runtimeDigest(artifacts)
 		id.CompatibilitySHA256 = compatibilityDigest(c, baseline, paths)
-		f.verified.mu.Lock()
-		f.verified.legacy = legacy
-		f.verified.mu.Unlock()
 		return id, nil
 	}
 	return f.verifyPinnedRuntime()

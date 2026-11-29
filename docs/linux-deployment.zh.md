@@ -209,22 +209,15 @@ sudo /usr/local/bin/teamx service upgrade --server-root /opt/teamx \
 
 升级复用登记的账号、home、执行方式和端点；不再传首次 `--deployment-config`、`--execution` 或 `--srt-endpoint`。它在旧服务继续运行时校验目标包、准备执行环境及程序归档，再停服、结清、取得锁、重新确认依赖引用、一致备份、提交新描述、切换 `current` 并启动认证检查。停服后的路径不临时装配程序；引用变化导致依赖未准备时明确失败并保留原选择。仅使用受信任且已验收的对应版本；生产机建议固定离线包与摘要，避免无意追随 `latest`。
 
-旧 Session 宿主库兼容维护沿用同一升级入口。参数需要包含阶段 2 实现的 CLI；旧 CLI 不识别时，使用受信任候选 standard 包内的 `bin/teamx`，仍指向原 `--server-root`。正式安装产物已完成隔离 Linux 双用户升级、重启及新备份恢复验收；线上逐项状态见[阶段 3 记录](implementation/session-runtime-s3.zh.md)。原受管描述仍在时，升级准备自动核验并保存精确旧基线；描述已被更新时，显式指定同实例、同 UID、原绝对路径的完整一致备份：
+受管执行描述仅接受格式 2，当前 Session 和 pending 目标使用已验证的兼容身份。升级准备不再拆分旧描述、加载旧摘要映射或补写模型收据；`--execution-baseline-backup` 参数已移除。新建会话、正常恢复和仅宿主库内容更新继续使用统一兼容判断，固定程序、库路径与权限检查保持。
 
-```sh
-sudo /usr/local/bin/teamx service upgrade --server-root /opt/teamx \
-  --archive /srv/teamx-delivery/new-standard.tar.gz \
-  --execution-baseline-backup /srv/teamx-backups/original-consistent \
-  --backup-dir /srv/teamx-backups/before-runtime-maintenance-UNIQUE
-```
+可先只读盘点：`teamx service inspect --server-root /opt/teamx --execution-compatibility`。`legacy_dependencies` 列出当前 Session／pending、仍可用旧收据和未决目标，`legacy_descriptors` 列出未迁移描述；暂停和可恢复归档 Space 同样计入，损坏或无法判定的数据阻断检查。升级在服务继续运行时检查，并在停服锁内再次确认，旧引用未清零时拒绝切换。
 
-该参数只从备份有界读取需要的旧执行描述，不恢复业务数据或降级宿主库。导入先于受管描述规范化，每个文件原子提交；同内容可重试，不同内容冲突，准备后新增 Space／目标或描述变化会拒绝提交，需要重新准备。中途失败保留备份及已提交基线；确认原因后再次运行同一目标升级。使用同一归档且传入此参数时仍执行维护流程。
+恢复会在停止现有服务和替换 Home 之前检查备份内容。版本 1、2、3 均按可执行引用判断，不能因备份格式较新就认为身份已经迁移。已退出执行路径的历史代和已准备收据的原 Result 仅作审计，不因此拒绝恢复；已迁移收据的执行投影及原验证事实关联继续核验。
 
-可先只读盘点：`teamx service inspect --server-root /opt/teamx --execution-compatibility`。`legacy_dependencies` 包含当前 Session／pending、仍可用旧收据和未决目标，并标明 Space 状态；`legacy_descriptors` 单独列出未规范化描述。暂停、归档对象同样计入，损坏或无法判定的数据会阻断盘点。已退出执行路径的旧代和规范化收据的原 Result 只作审计，不因此保留旧映射；程序 release 留存仍遵循原规则。清单为空只是退场条件之一，还需在维护锁内复核、处理未决操作，并验证新建／应用／轮换／归档恢复及新备份恢复不依赖映射；不要直接删除旧基线。
+未迁移数据须先通过保留的、支持阶段 2 适配的过渡版本维护：在隔离的原绝对路径环境恢复同实例一致备份，核验旧基线并完成身份维护，再生成新一致备份供当前版本恢复。不要在隔离环境重复执行生产业务，不降级宿主库，也不为清零而修改 Stop、暂停、未知动作或正常关闭证明。迁移前的一致备份与过渡安装包须保留。一次性维护及验证边界见[退场记录](implementation/session-runtime-retirement.zh.md)，历史安装采用证据见[阶段 3 记录](implementation/session-runtime-s3.zh.md)。
 
-成功维护表示环境证据和描述已提交；每个空间实际恢复仍受原 ACP、policy、关闭证据、Stop、暂停、动作 unknown 和执行结清门禁限制。它不批量改写冻结模型快照、原验证事实、原 failed turn 或 Session ID。新字段可能不被旧版严格 JSON 读取接受；回滚使用支持新字段的版本或一致备份，备份不会还原宿主库，恢复数据不代表旧程序能启动。旧数据边界见[阶段 2 记录](implementation/session-runtime-s2.zh.md)，正式安装产物及线上采用结果见[阶段 3 记录](implementation/session-runtime-s3.zh.md)。
-
-托管已有 Space 保留其固定旧 release 的 DSH、执行权限和 CLI；兼容维护可规范化描述，原描述证据保存在私有基线。新 Space 使用当前 release。备份和自动清理均保护已有配置、归档 Space、Room 和冻结 Session 引用的版本；被引用版本可使总数超过保留数。不要手工删除旧 releases／`home/execution`，或编辑模型收据／成员快照来消除运行指纹不匹配。旧依赖缺失或恢复条件不符时，应保留现场并明确处理，不重置 Session 或重放业务。
+已有 Space 继续使用固定物理 release；新 Space 使用当前 release。程序留存仍保护配置、归档 Space、Room 和冻结 Session 的引用，不能把旧映射退场当作删除 release 的授权。正常关闭、执行结清、ACP 握手、policy、用户意图及动作结果门禁保持，pending 仍按原授权懒创建，不重放历史失败工作。
 
 旧的逐文件清单备份（版本 1）和包含完整程序的流式归档备份（版本 2）仍可校验和恢复，旧清单保留 512 MiB 有界读取上限。使用新包内安装器才能采用程序／数据分离备份；直接调用旧 CLI 仍使用旧版本逻辑。恢复继续要求相同实例、相同绝对路径，并保留恢复前数据及已有版本。
 

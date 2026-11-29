@@ -393,12 +393,12 @@ func probedModelValidation(entry modelEntry, result dsh.ProbeResult) modelValida
 	return modelValidation{EntryID: entry.ID, Revision: entry.Revision, ExecutionDigest: entry.executionDigest(), CredentialRef: entry.CredentialRef, Result: result, ExecutionRuntime: &runtime}
 }
 
-func (r modelValidation) executionRuntime(execution ...agent.ExecutionFactory) (dsh.RuntimeIdentity, error) {
+func (r modelValidation) executionRuntime() (dsh.RuntimeIdentity, error) {
 	if r.ExecutionRuntime == nil {
-		// Legacy SRT receipts stay unavailable until preparation verifies and
-		// atomically publishes their execution projection.
+		// Unprepared SRT receipts require explicit offline maintenance. Runtime
+		// preparation never rewrites their original validation evidence.
 		if r.Result.Identity.Execution != nil && r.Result.Identity.Execution.Kind == "srt" {
-			return dsh.RuntimeIdentity{}, errors.Join(errModelExecutionUnavailable, errors.New("legacy model execution identity requires adaptation"))
+			return dsh.RuntimeIdentity{}, errors.Join(errModelExecutionUnavailable, errors.New("model execution identity is missing; offline maintenance required"))
 		}
 		return cloneModelRuntime(r.Result.Identity), nil
 	}
@@ -418,8 +418,9 @@ func (r modelValidation) executionRuntime(execution ...agent.ExecutionFactory) (
 			return dsh.RuntimeIdentity{}, errors.Join(errModelExecutionUnavailable, err)
 		}
 		expected.Execution.RuntimeSHA256 = id.Execution.RuntimeSHA256
+		expected.Execution.CompatibilitySHA256 = id.Execution.CompatibilitySHA256
 	}
-	if err := agent.CheckRuntimeCompatibility(agent.RuntimeIdentity(id), agent.RuntimeIdentity(expected), execution...); err != nil {
+	if err := agent.CheckRuntimeCompatibility(agent.RuntimeIdentity(id), agent.RuntimeIdentity(expected)); err != nil {
 		return dsh.RuntimeIdentity{}, errors.Join(errModelExecutionUnavailable, err)
 	}
 	return cloneModelRuntime(id), nil

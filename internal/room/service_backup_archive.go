@@ -136,6 +136,12 @@ func writeServiceSnapshot(ctx context.Context, r serviceRegistration, name strin
 // Verify the complete archive in one sequential pass. Extraction uses a fresh
 // private stage, and creates links last so archive entries cannot traverse them.
 func readServiceBackupArchive(ctx context.Context, dir string, b serviceBackup, stage string) error {
+	return readServiceBackupArchiveTo(ctx, dir, b, stage, false)
+}
+
+// Restore preflight stages only Home; immutable program archives are verified
+// by the existing backup verifier, without unpacking them a second time.
+func readServiceBackupArchiveTo(ctx context.Context, dir string, b serviceBackup, stage string, homeOnly bool) error {
 	if stage != "" {
 		var err error
 		stage, err = filepath.EvalSymlinks(stage)
@@ -176,10 +182,11 @@ func readServiceBackupArchive(ctx context.Context, dir string, b serviceBackup, 
 			return errors.New("program files in data-only backup")
 		}
 		seen[name] = true
+		extract := stage != "" && (!homeOnly || root == "home")
 		dest := filepath.Join(stage, filepath.FromSlash(name))
 		switch header.Typeflag {
 		case tar.TypeDir:
-			if stage != "" {
+			if extract {
 				if err := os.MkdirAll(dest, fs.FileMode(header.Mode)|0700); err != nil {
 					return err
 				}
@@ -187,7 +194,7 @@ func readServiceBackupArchive(ctx context.Context, dir string, b serviceBackup, 
 		case tar.TypeReg:
 			var target io.Writer = io.Discard
 			var out *os.File
-			if stage != "" {
+			if extract {
 				if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
 					return err
 				}
@@ -209,7 +216,9 @@ func readServiceBackupArchive(ctx context.Context, dir string, b serviceBackup, 
 			if header.Linkname == "" || path.IsAbs(header.Linkname) || strings.ContainsAny(header.Linkname, "\\\r\n\x00") || !strings.HasPrefix(resolved, root+"/") {
 				return errors.New("backup link escapes its managed root")
 			}
-			links = append(links, link{name, header.Linkname, root})
+			if !homeOnly || root == "home" {
+				links = append(links, link{name, header.Linkname, root})
+			}
 		default:
 			return fmt.Errorf("unsupported backup archive entry: %s", name)
 		}

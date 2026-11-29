@@ -17,7 +17,6 @@ import (
 type modelExecution struct {
 	mu          sync.RWMutex
 	prepareMu   sync.Mutex
-	execution   agent.ExecutionFactory
 	Gates       map[MemberIdentity]string
 	Catalog     modelCatalog
 	Credentials *modelCredentials
@@ -46,9 +45,6 @@ func modelProfileKey(p dshProfile) string {
 func (e *modelExecution) prepareRuntimes(ctx context.Context, profiles []dshProfile, execution agent.ExecutionFactory, binding agent.ExecutionBinding, inspect func(context.Context, dsh.Options) (dsh.RuntimeIdentity, error)) error {
 	e.prepareMu.Lock()
 	defer e.prepareMu.Unlock()
-	e.mu.Lock()
-	e.execution = execution
-	e.mu.Unlock()
 	for _, p := range profiles {
 		key := modelProfileKey(p)
 		e.mu.RLock()
@@ -68,7 +64,7 @@ func (e *modelExecution) prepareRuntimes(ctx context.Context, profiles []dshProf
 		e.prepared[key] = preparedModelRuntime{cloneModelRuntime(id), err}
 		e.mu.Unlock()
 	}
-	return e.normalizeLegacyValidations(profiles)
+	return nil
 }
 
 func (e *modelExecution) projectValidation(profile dshProfile, receipt modelValidation) (modelValidation, error) {
@@ -77,7 +73,7 @@ func (e *modelExecution) projectValidation(profile dshProfile, receipt modelVali
 	return e.projectValidationLocked(profile, receipt)
 }
 func (e *modelExecution) projectValidationLocked(profile dshProfile, receipt modelValidation) (modelValidation, error) {
-	expected, err := receipt.executionRuntime(e.execution)
+	expected, err := receipt.executionRuntime()
 	if err != nil {
 		return receipt, errors.Join(errModelExecutionUnavailable, err)
 	}
@@ -88,7 +84,7 @@ func (e *modelExecution) projectValidationLocked(profile dshProfile, receipt mod
 	if prepared.err != nil {
 		return receipt, errors.Join(errModelExecutionUnavailable, prepared.err)
 	}
-	if err := agent.CheckRuntimeCompatibility(agent.RuntimeIdentity(prepared.identity), agent.RuntimeIdentity(expected), e.execution); err != nil {
+	if err := agent.CheckRuntimeCompatibility(agent.RuntimeIdentity(prepared.identity), agent.RuntimeIdentity(expected)); err != nil {
 		return receipt, errors.Join(errModelExecutionUnavailable, err)
 	}
 	current := cloneModelRuntime(prepared.identity)

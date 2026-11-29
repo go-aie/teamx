@@ -3,17 +3,10 @@
 package room
 
 import (
-	"archive/tar"
-	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -39,6 +32,25 @@ type serviceExecutionInventory struct {
 }
 
 func serviceExecutionDependencies(r serviceRegistration) (serviceExecutionInventory, error) {
+	return serviceExecutionDependenciesAt(r, r.Home, "")
+}
+
+// A verified backup is inspected through its private staged Home. Persisted
+// absolute paths retain their original meaning, without consulting live data.
+func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRelease string) (serviceExecutionInventory, error) {
+	originalHome := r.Home
+	r.Home = homePath
+	locate := func(name string) (string, error) {
+		if !filepath.IsAbs(name) || filepath.Clean(name) != name || !pathWithin(originalHome, name) {
+			return "", errors.New("execution metadata outside original Home")
+		}
+		rel, err := filepath.Rel(originalHome, name)
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(r.Home, rel), nil
+	}
+
 	inventory := serviceExecutionInventory{Dependencies: []serviceExecutionDependency{}, Descriptors: []string{}}
 	if r.Execution != "srt" {
 		return inventory, nil
@@ -46,11 +58,22 @@ func serviceExecutionDependencies(r serviceRegistration) (serviceExecutionInvent
 	type home struct{ path, space, status string }
 	homes := []home{{r.Home, "deployment", "active"}}
 	var directory spaceDirectory
-	if err := readIdentitySnapshotForUID(filepath.Join(r.Home, "spaces.json"), &directory, uint32(r.UID)); err == nil {
+	readDirectory := func() error {
+		if r.Home != originalHome {
+			return readSnapshot(filepath.Join(r.Home, "spaces.json"), &directory, maxPrivateFileBytes)
+		}
+		return readIdentitySnapshotForUID(filepath.Join(r.Home, "spaces.json"), &directory, uint32(r.UID))
+	}
+	if err := readDirectory(); err == nil {
 		if directory.Version != 1 {
 			return inventory, ErrVersion
 		}
 		for _, space := range directory.Spaces {
+			mapped, err := locate(space.Roots.Home)
+			if err != nil {
+				return inventory, err
+			}
+			space.Roots.Home = mapped
 			if !pathWithin(r.Home, space.Roots.Home) {
 				return inventory, errors.New("external Space home cannot be maintained")
 			}
@@ -77,9 +100,18 @@ func serviceExecutionDependencies(r serviceRegistration) (serviceExecutionInvent
 		if !filepath.IsAbs(binary) || filepath.Clean(binary) != binary {
 			return "", ErrIdentity
 		}
-		physical, err := filepath.EvalSymlinks(binary)
-		if err != nil {
-			return "", err
+		physical := binary
+		if r.Home != originalHome && currentRelease != "" {
+			if rel, err := filepath.Rel(filepath.Join(r.Root, "current"), binary); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				physical = filepath.Join(r.Root, "releases", currentRelease, rel)
+			}
+		}
+		if r.Home == originalHome {
+			var err error
+			physical, err = filepath.EvalSymlinks(binary)
+			if err != nil {
+				return "", err
+			}
 		}
 		rel, err := filepath.Rel(filepath.Join(r.Root, "releases"), physical)
 		if err != nil || strings.HasPrefix(rel, "..") || !strings.Contains(rel, string(filepath.Separator)) {
@@ -109,7 +141,10 @@ func serviceExecutionDependencies(r serviceRegistration) (serviceExecutionInvent
 			}
 		}
 		if h.path == r.Home && c.Deployment.Execution.Manifest != "" {
-			name := c.Deployment.Execution.Manifest
+			name, err := locate(c.Deployment.Execution.Manifest)
+			if err != nil {
+				return inventory, err
+			}
 			if filepath.Dir(name) != filepath.Join(r.Home, "execution") {
 				return inventory, errors.New("execution descriptor outside managed directory")
 			}
@@ -236,7 +271,14 @@ func serviceExecutionDependencies(r serviceRegistration) (serviceExecutionInvent
 		}
 		dataRoot := filepath.Join(h.path, "data")
 		if c.Server.DataDir != nil {
-			dataRoot = configPath(h.path, *c.Server.DataDir)
+			if filepath.IsAbs(*c.Server.DataDir) {
+				dataRoot, err = locate(*c.Server.DataDir)
+				if err != nil {
+					return inventory, err
+				}
+			} else {
+				dataRoot = configPath(h.path, *c.Server.DataDir)
+			}
 		}
 		if !pathWithin(r.Home, dataRoot) {
 			return inventory, errors.New("external data root cannot be maintained")
@@ -401,295 +443,4 @@ func serviceExecutionDependencies(r serviceRegistration) (serviceExecutionInvent
 		return a.Object+a.RuntimeSHA256 < b.Object+b.RuntimeSHA256
 	})
 	return inventory, nil
-}
-
-type serviceExecutionMaintenance struct {
-	inventory serviceExecutionInventory
-	configs   map[string]srt.Config
-	originals map[string]srt.Config
-	baselines map[string]srt.Config
-}
-
-// Called while running. Read only the required descriptors from a verified
-// same-instance backup; do not extract or restore Home or Session data.
-func prepareServiceExecutionMaintenance(ctx context.Context, r serviceRegistration, backup string) (*serviceExecutionMaintenance, error) {
-	inventory, err := serviceExecutionDependencies(r)
-	if err != nil {
-		return nil, err
-	}
-	m := &serviceExecutionMaintenance{inventory: inventory, configs: map[string]srt.Config{}, baselines: map[string]srt.Config{}, originals: map[string]srt.Config{}}
-	if r.Execution != "srt" {
-		if backup != "" {
-			return nil, errors.New("execution baseline requires SRT")
-		}
-		return m, nil
-	}
-	needed := map[string]bool{}
-	for _, name := range inventory.Descriptors {
-		rel, _ := filepath.Rel(r.Home, name)
-		needed["home/"+filepath.ToSlash(rel)] = true
-	}
-	imported := map[string]srt.Config{}
-	if backup != "" {
-		if !filepath.IsAbs(backup) || filepath.Clean(backup) != backup {
-			return nil, errors.New("execution baseline backup requires a canonical absolute directory")
-		}
-		b, err := verifyServiceBackupContext(ctx, backup, r)
-		if err != nil {
-			return nil, err
-		}
-		imported, err = readServiceExecutionBaselines(ctx, backup, b, needed)
-		if err != nil {
-			return nil, err
-		}
-	}
-	for _, name := range inventory.Descriptors {
-		raw, err := srt.ReadConfig(name)
-		if err != nil {
-			return nil, err
-		}
-		m.originals[name] = raw
-		original, err := srt.ReadDeploymentConfig(name)
-		if err != nil {
-			return nil, err
-		}
-		var evidence []srt.Config
-		if original.SchemaVersion != 2 {
-			evidence = append(evidence, original)
-		}
-		rel, _ := filepath.Rel(r.Home, name)
-		if old, ok := imported["home/"+filepath.ToSlash(rel)]; ok {
-			evidence = append(evidence, old)
-		}
-		// Previously committed files make interrupted maintenance repeatable.
-		paths, err := serviceMetadataPaths(filepath.Join(r.Home, "execution/baselines", strings.TrimSuffix(filepath.Base(name), ".json")), "*.json")
-		if err != nil {
-			return nil, err
-		}
-		for _, path := range paths {
-			old, err := srt.ReadConfig(path)
-			if err != nil {
-				return nil, err
-			}
-			if filepath.Base(path) != srt.LegacyDigest(old)+".json" {
-				return nil, errors.New("baseline filename differs from proof")
-			}
-			evidence = append(evidence, old)
-		}
-		normalized, _, err := srt.NormalizeInstalled(original, evidence...)
-		if err != nil {
-			return nil, fmt.Errorf("execution descriptor %s: %w", name, err)
-		}
-		m.configs[name] = normalized
-		proofs := map[string]bool{}
-		add := func(old srt.Config) error {
-			if old.SchemaVersion == 2 {
-				return errors.New("backup baseline must be an original format descriptor")
-			}
-			// All evidence above was checked against one actual observation of
-			// this release, including its exact roots and endpoint authority.
-			digest := srt.LegacyDigest(old)
-			path := filepath.Join(r.Home, "execution/baselines", strings.TrimSuffix(filepath.Base(name), ".json"), digest+".json")
-			encoded, _ := json.Marshal(old)
-			var stored srt.Config
-			if err := json.Unmarshal(encoded, &stored); err != nil {
-				return err
-			}
-			if previous, exists := m.baselines[path]; exists && !reflect.DeepEqual(previous, stored) {
-				return errors.New("execution baseline content conflict")
-			}
-			m.baselines[path] = stored
-			proofs[digest] = true
-			return nil
-		}
-		for _, old := range evidence {
-			if err := add(old); err != nil {
-				return nil, err
-			}
-		}
-		for _, dep := range inventory.Dependencies {
-			if dep.Release+".json" == filepath.Base(name) && !proofs[dep.RuntimeSHA256] {
-				return nil, fmt.Errorf("legacy execution baseline missing for %s (%s); supply --execution-baseline-backup from this instance", dep.Object, dep.RuntimeSHA256)
-			}
-		}
-	}
-	return m, nil
-}
-
-func readServiceExecutionBaselines(ctx context.Context, dir string, b serviceBackup, needed map[string]bool) (map[string]srt.Config, error) {
-	result := map[string]srt.Config{}
-	decode := func(name string, data []byte) error {
-		// Reuse the deployment decoder, including unknown-field and size rejection,
-		// without writing any temporary file or allowing arbitrary archive paths.
-		var c srt.Config
-		dec := json.NewDecoder(strings.NewReader(string(data)))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&c); err != nil {
-			return err
-		}
-		if dec.Decode(new(any)) != io.EOF {
-			return ErrInvalid
-		}
-		result[name] = c
-		return nil
-	}
-	if len(needed) > 128 {
-		return nil, errors.New("too many required execution descriptors")
-	}
-	if b.Version == 1 {
-		for name := range needed {
-			file := filepath.Join(dir, filepath.FromSlash(name))
-			info, err := os.Lstat(file)
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
-			physical, err := filepath.EvalSymlinks(file)
-			if err != nil || physical != file || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > 64<<10 {
-				return nil, errors.New("invalid baseline backup descriptor")
-			}
-			data, err := os.ReadFile(file)
-			if err != nil {
-				return nil, err
-			}
-			if err = decode(name, data); err != nil {
-				return nil, err
-			}
-		}
-		return result, nil
-	}
-	file, err := os.Open(filepath.Join(dir, serviceBackupArchive))
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	hash := sha256.New()
-	reader := io.TeeReader(serviceBackupReader{ctx, file}, hash)
-	tr := tar.NewReader(reader)
-	// The complete archive was verified above. Still reject duplicates and wrong
-	// types for every required path while reading the bounded evidence payload.
-	for {
-		header, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		if !needed[header.Name] {
-			continue
-		}
-		if _, ok := result[header.Name]; ok {
-			return nil, errors.New("duplicate baseline archive entry")
-		}
-		if header.Typeflag != tar.TypeReg || header.Size < 0 || header.Size > 64<<10 || header.Mode != 0600 {
-			return nil, errors.New("invalid baseline archive descriptor")
-		}
-		data, err := io.ReadAll(io.LimitReader(tr, (64<<10)+1))
-		if err != nil {
-			return nil, err
-		}
-		if err = decode(header.Name, data); err != nil {
-			return nil, err
-		}
-	}
-	if _, err := io.Copy(io.Discard, reader); err != nil {
-		return nil, err
-	}
-	if hex.EncodeToString(hash.Sum(nil)) != b.ArchiveSHA256 {
-		return nil, errors.New("baseline backup changed after verification")
-	}
-	return result, nil
-}
-
-// Under the stopped-service locks, after the consistent backup. Recompute the
-// roots; a newly created Space or target requires another running preparation.
-func (m *serviceExecutionMaintenance) commit(r serviceRegistration) error {
-	current, err := serviceExecutionDependencies(r)
-	if err != nil {
-		return err
-	}
-	if !reflect.DeepEqual(current, m.inventory) {
-		return errors.New("execution references changed during preparation; restart upgrade preparation")
-	}
-	for name, original := range m.originals {
-		actual, err := srt.ReadConfig(name)
-		if err != nil {
-			return err
-		}
-		if !reflect.DeepEqual(actual, original) {
-			return errors.New("execution descriptor changed during preparation")
-		}
-	}
-	names := make([]string, 0, len(m.baselines))
-	for name := range m.baselines {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		dir := filepath.Dir(name)
-		for _, parent := range []string{filepath.Join(r.Home, "execution"), filepath.Dir(dir), dir} {
-			if err := makeDurableDir(parent); err != nil {
-				return err
-			}
-			if err := servicePhysicalDirectory(parent); err != nil {
-				return err
-			}
-			info, err := os.Lstat(parent)
-			if err != nil || info.Mode().Perm() != 0700 {
-				return errors.New("execution baseline directory must be private")
-			}
-			if os.Geteuid() == 0 {
-				if err := os.Chown(parent, r.UID, r.GID); err != nil {
-					return err
-				}
-			}
-		}
-		if info, err := os.Lstat(name); err == nil {
-			if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
-				return errors.New("unsafe existing baseline")
-			}
-			old, err := srt.ReadConfig(name)
-			if err != nil {
-				return err
-			}
-			if !reflect.DeepEqual(old, m.baselines[name]) {
-				return errors.New("execution baseline content conflict")
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return err
-		} else if err := writeServiceJSON(name, m.baselines[name]); err != nil {
-			return err
-		}
-		if err := syncServiceExecutionFile(r, name); err != nil {
-			return err
-		}
-	}
-	for _, name := range m.inventory.Descriptors {
-		if err := writeServiceJSON(name, m.configs[name]); err != nil {
-			return err
-		}
-		if err := syncServiceExecutionFile(r, name); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func syncServiceExecutionFile(r serviceRegistration, name string) error {
-	if os.Geteuid() == 0 {
-		if err := os.Chown(name, r.UID, r.GID); err != nil {
-			return err
-		}
-	}
-	file, err := os.Open(name)
-	if err != nil {
-		return err
-	}
-	if err := errors.Join(file.Sync(), file.Close()); err != nil {
-		return err
-	}
-	return syncDirectory(filepath.Dir(name))
 }

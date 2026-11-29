@@ -8,11 +8,7 @@ import (
 
 // CheckExecutionCompatibility compares already measured identities. It performs
 // no IO. A zero native identity is never a wildcard for isolated execution.
-type ExecutionCompatibilityChecker interface {
-	CheckCompatibility(actual, expected ExecutionIdentity) error
-}
-
-func CheckExecutionCompatibility(actual, expected *ExecutionIdentity, execution ...ExecutionFactory) error {
+func CheckExecutionCompatibility(actual, expected *ExecutionIdentity) error {
 	var a, e ExecutionIdentity
 	if actual != nil {
 		a = *actual
@@ -41,13 +37,11 @@ func CheckExecutionCompatibility(actual, expected *ExecutionIdentity, execution 
 		}
 		return nil
 	}
+	if (a.CompatibilitySHA256 == "") != (e.CompatibilitySHA256 == "") {
+		return errors.New("execution compatibility identity is missing; offline maintenance required")
+	}
 	if a.RuntimeSHA256 != e.RuntimeSHA256 {
-		if len(execution) == 1 {
-			if checker, ok := execution[0].(ExecutionCompatibilityChecker); ok {
-				return checker.CheckCompatibility(a, e)
-			}
-		}
-		return errors.New("execution runtime changed; legacy identity requires adaptation")
+		return errors.New("execution runtime changed")
 	}
 	return nil
 }
@@ -60,8 +54,8 @@ func validIdentityDigest(value string) bool {
 // CheckRuntimeCompatibility checks exactly the fields observed by InspectRuntime.
 // It cannot assert an ACP Agent identity absent from that inspection; the saved
 // probe and the actual ACP handshake retain that responsibility.
-func CheckRuntimeCompatibility(actual, expected RuntimeIdentity, execution ...ExecutionFactory) error {
-	if err := CheckExecutionCompatibility(actual.Execution, expected.Execution, execution...); err != nil {
+func CheckRuntimeCompatibility(actual, expected RuntimeIdentity) error {
+	if err := CheckExecutionCompatibility(actual.Execution, expected.Execution); err != nil {
 		return err
 	}
 	actual.Execution, expected.Execution = nil, nil

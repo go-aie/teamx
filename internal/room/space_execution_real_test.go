@@ -40,7 +40,7 @@ func TestInstalledSpaceExecutionRetainsModelRuntime(t *testing.T) {
 			t.Fatal(err)
 		}
 		if retained == nil {
-			current, err := srt.ReadDeploymentConfig(deployment.Deployment.Execution.Manifest)
+			current, err := srt.ReadConfig(deployment.Deployment.Execution.Manifest)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -51,11 +51,19 @@ func TestInstalledSpaceExecutionRetainsModelRuntime(t *testing.T) {
 		if err := factory.Check(t.Context()); err != nil {
 			t.Fatal("retained execution prerequisites", err)
 		}
-		paths, err := filepath.Glob(filepath.Join(record.Roots.Data, "rooms/*/agents/*/session.json*.model.json"))
+		paths, err := filepath.Glob(filepath.Join(record.Roots.Data, "rooms/*/agents/*/session.json"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, path := range paths {
+		for _, referencePath := range paths {
+			var ref sessionReference
+			if err := readSnapshot(referencePath, &ref, maxPrivateFileBytes); err != nil {
+				t.Fatal(err)
+			}
+			if !ref.ManagedModel {
+				continue
+			}
+			path := filepath.Join(filepath.Dir(referencePath), ref.Directory+".model.json")
 			var frozen modelSessionSnapshot
 			if err := readSnapshot(path, &frozen, maxPrivateFileBytes); err != nil {
 				t.Fatal(err)
@@ -70,7 +78,7 @@ func TestInstalledSpaceExecutionRetainsModelRuntime(t *testing.T) {
 				t.Fatal("retained runtime could not start", err)
 			}
 			expected := frozen.Runtime
-			if err := agent.CheckRuntimeCompatibility(agent.RuntimeIdentity(actual), agent.RuntimeIdentity(expected), factory); err != nil {
+			if err := agent.CheckRuntimeCompatibility(agent.RuntimeIdentity(actual), agent.RuntimeIdentity(expected)); err != nil {
 				t.Fatalf("model runtime %s: %v", path, err)
 			}
 			if actual.BinaryPath != expected.BinaryPath || actual.BinarySHA256 != expected.BinarySHA256 || actual.Execution != nil && actual.Execution.PolicySHA256 != "" {

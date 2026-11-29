@@ -19,10 +19,7 @@ func TestInstalledRuntimeVerificationMeasurement(t *testing.T) {
 	if path == "" {
 		t.Skip("explicit installed verification measurement required")
 	}
-	c, err := ReadDeploymentConfig(path)
-	if os.Getenv("TEAMX_SRT_MEASURE_DIRECT_LEGACY") == "1" {
-		c, err = ReadConfig(path)
-	}
+	c, err := ReadConfig(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,24 +38,13 @@ func TestInstalledRuntimeVerificationMeasurement(t *testing.T) {
 			Runtime struct {
 				Execution *agent.ExecutionIdentity `json:"execution"`
 			} `json:"execution_runtime"`
-			Result struct {
-				Identity struct {
-					Execution *agent.ExecutionIdentity `json:"execution"`
-				} `json:"identity"`
-			} `json:"result"`
 		}
 		data, err := os.ReadFile(receipt)
 		if err != nil || json.Unmarshal(data, &expected) != nil || expected.Runtime.Execution == nil {
 			t.Fatal("missing prepared execution identity", err)
 		}
-		if err := agent.CheckExecutionCompatibility(&id, expected.Runtime.Execution, f); err != nil || id.RuntimeSHA256 != expected.Runtime.Execution.RuntimeSHA256 || id.CompatibilitySHA256 != expected.Runtime.Execution.CompatibilitySHA256 {
+		if err := agent.CheckExecutionCompatibility(&id, expected.Runtime.Execution); err != nil || id.RuntimeSHA256 != expected.Runtime.Execution.RuntimeSHA256 || id.CompatibilitySHA256 != expected.Runtime.Execution.CompatibilitySHA256 {
 			t.Fatal("installed observation changed identity", err)
-		}
-		if expected.Result.Identity.Execution == nil {
-			t.Fatal("missing original model execution fact")
-		}
-		if err := agent.CheckExecutionCompatibility(&id, expected.Result.Identity.Execution, f); err != nil {
-			t.Fatal("original execution proof changed", err)
 		}
 	}
 	if output := os.Getenv("TEAMX_SRT_MEASURE_REPORT"); output != "" {

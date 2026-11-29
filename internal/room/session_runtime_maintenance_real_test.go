@@ -19,19 +19,19 @@ func TestInstalledExecutionMaintenancePreflight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := prepareServiceExecutionMaintenance(t.Context(), r, os.Getenv("TEAMX_INSTALLED_EXECUTION_BASELINE_BACKUP"))
+	if err := checkServiceExecutionReferences(r); err != nil {
+		t.Fatal(err)
+	}
+	inventory, err := serviceExecutionDependencies(r)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if output := os.Getenv("TEAMX_INSTALLED_EXECUTION_PREFLIGHT_REPORT"); output != "" {
 		if !filepath.IsAbs(output) || pathWithin(r.Home, output) || pathWithin(r.Root, output) {
-			t.Fatal("report must be outside the installed program and Home")
+			t.Fatal("report must be outside installation and Home")
 		}
-		if err := writeServiceJSON(output, map[string]any{"status": "passed", "installation_id": r.InstallationID,
-			"inventory": m.inventory, "prepared_descriptors": len(m.configs), "prepared_baselines": len(m.baselines),
-			"committed": false, "model_calls": 0, "session_starts": 0}); err != nil {
+		if err := writeServiceJSON(output, map[string]any{"status": "passed", "inventory": inventory, "committed": false, "model_calls": 0, "session_starts": 0}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	t.Logf("read-only maintenance preparation: %d descriptors, %d exact baselines, %d legacy dependencies", len(m.configs), len(m.baselines), len(m.inventory.Dependencies))
 }

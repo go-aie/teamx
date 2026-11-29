@@ -17,7 +17,6 @@ import (
 type verifiedRuntime struct {
 	mu          sync.Mutex
 	identity    *agent.ExecutionIdentity
-	legacy      map[string]bool
 	checking    chan struct{}
 	versions    map[string]string
 	versionGate chan struct{}
@@ -78,10 +77,7 @@ type runtimeSet struct {
 }
 
 func configKey(c Config) string {
-	data, _ := json.Marshal(struct {
-		Config    Config
-		Baselines []Config
-	}{c, c.baselines})
+	data, _ := json.Marshal(c)
 	return string(data)
 }
 

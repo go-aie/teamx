@@ -142,7 +142,7 @@ func TestModelExecutionReceiptRejectsCorruptionAndKeepsLegacyStrict(t *testing.T
 	}
 	r.Result.Identity.Execution = &agent.ExecutionIdentity{Kind: "srt", Version: "1", RuntimeSHA256: strings.Repeat("a", 64)}
 	if _, err := r.executionRuntime(); err == nil {
-		t.Fatal("legacy isolated receipt adapted in stage 1")
+		t.Fatal("unprepared isolated receipt admitted")
 	}
 	// Entry ID and revision are directory mappings, not new source bindings.
 	r = probedModelValidation(entry, result)

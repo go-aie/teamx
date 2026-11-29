@@ -20,8 +20,8 @@ func TestExecutionCompatibility(t *testing.T) {
 		{"version", func(id *ExecutionIdentity) { id.Version = "2" }, false},
 		{"kind", func(id *ExecutionIdentity) { id.Kind = "other" }, false},
 		{"malformed", func(id *ExecutionIdentity) { id.RuntimeSHA256 = "invalid" }, false},
-		{"missing legacy exact", func(id *ExecutionIdentity) { id.CompatibilitySHA256 = "" }, true},
-		{"missing legacy changed", func(id *ExecutionIdentity) { id.CompatibilitySHA256 = ""; id.RuntimeSHA256 = hash("d") }, false},
+		{"missing compatibility exact", func(id *ExecutionIdentity) { id.CompatibilitySHA256 = "" }, false},
+		{"missing compatibility changed", func(id *ExecutionIdentity) { id.CompatibilitySHA256 = ""; id.RuntimeSHA256 = hash("d") }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			actual := base

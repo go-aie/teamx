@@ -102,7 +102,7 @@ func checkExecutionIdentity(opts Options, expected *agent.ExecutionIdentity) err
 	if err != nil {
 		return err
 	}
-	if err := agent.CheckExecutionCompatibility(actual, expected, selectedExecution(opts)); err != nil {
+	if err := agent.CheckExecutionCompatibility(actual, expected); err != nil {
 		return errors.Join(ErrRecoveryUnsupported, err)
 	}
 	return nil

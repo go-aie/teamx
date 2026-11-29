@@ -9,7 +9,7 @@ import (
 )
 
 // One startup observation validates protected paths while hashing the actual
-// programs and library closure. Normalization and identity construction reuse
+// programs and library closure. Composition checks and identity construction reuse
 // these bytes; they must not independently rescan the published program trees.
 func measureInstalled(c Config) (Config, installedHost, error) {
 	release := filepath.Dir(filepath.Dir(c.Runtime.Path))

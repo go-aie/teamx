@@ -51,7 +51,6 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 	home, account, archive, digest, backup, source, version := new(string), new(string), new(string), new(string), new(string), new(string), new(string)
 	lines, follow := new(int), new(bool)
 	execution := new(string)
-	executionBaselineBackup := new(string)
 	executionCompatibility := new(bool)
 	if action == "inspect" {
 		flags.BoolVar(executionCompatibility, "execution-compatibility", false, "列出可执行旧身份依赖；只读且包含暂停／归档空间")
@@ -74,7 +73,6 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 		flags.StringVar(digest, "sha256", "", "归档 SHA-256；默认读取 FILE.sha256")
 	}
 	if action == "upgrade" {
-		flags.StringVar(executionBaselineBackup, "execution-baseline-backup", "", "同实例原路径的一致备份；仅补齐旧执行描述证据")
 		flags.StringVar(version, "version", "", "正式版本 vX.Y.Z；省略或 latest 使用最新稳定版")
 	}
 	if action == "backup" || action == "upgrade" || action == "restore" {
@@ -411,7 +409,6 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 		// Validate all input material before taking a working service down.
 		var next string
 		var applyNextExecution func() error
-		var executionMaintenance *serviceExecutionMaintenance
 		stopped, backedUp, selected := false, false, false
 		defer func() {
 			if resultErr == nil || action == "stop" || action == "uninstall" {
@@ -451,7 +448,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 			}
 		}
 		if action == "restore" {
-			if _, err := verifyServiceBackupContext(ctx, *source, r); err != nil {
+			if _, err := verifyServiceRestoreContext(ctx, *source, r); err != nil {
 				return err
 			}
 		}
@@ -474,11 +471,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 					next, err = publishServiceArchive(*root, *archive, *digest)
 					if err == nil {
 						if current, linkErr := filepath.EvalSymlinks(filepath.Join(r.Root, "current")); linkErr == nil && current == next {
-							if *executionBaselineBackup != "" {
-								fmt.Fprintln(stderr, "已选用同一归档，继续执行旧运行环境基线维护。")
-							} else {
-								fmt.Fprintln(stderr, "已选用同一归档，无需升级；未停止服务。")
-							}
+							fmt.Fprintln(stderr, "已选用同一归档，无需升级；未停止服务。")
 							next = ""
 						}
 					}
@@ -489,22 +482,11 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 				return err
 			}
 			if next == "" {
-				if *executionBaselineBackup == "" {
-					return nil
-				}
-				next, err = filepath.EvalSymlinks(filepath.Join(r.Root, "current"))
-				if err != nil {
-					return err
-				}
+				return nil
 			}
 			if err := serviceOperationStep(stderr, "准备执行环境（服务继续运行）", func() error {
-				executionMaintenance, err = prepareServiceExecutionMaintenance(ctx, r, *executionBaselineBackup)
-				if err != nil {
+				if err := checkServiceExecutionReferences(r); err != nil {
 					return err
-				}
-				fmt.Fprintf(stderr, "执行环境预检：%d 个受管描述，%d 项可执行旧身份依赖（含暂停／归档及未决目标）。\n", len(executionMaintenance.inventory.Descriptors), len(executionMaintenance.inventory.Dependencies))
-				for _, dependency := range executionMaintenance.inventory.Dependencies {
-					fmt.Fprintf(stderr, "  %s [%s/%s] release=%s runtime=%s\n", dependency.Object, dependency.Space, dependency.Status, dependency.Release, dependency.RuntimeSHA256)
 				}
 				applyNextExecution, err = prepareServiceExecution(r, next)
 				return err
@@ -598,7 +580,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 			}
 			selected = true // Configuration and release switching can partially succeed.
 			if err := serviceOperationStep(stderr, "配置执行环境并切换版本", func() error {
-				if err := executionMaintenance.commit(r); err != nil {
+				if err := checkServiceExecutionReferences(r); err != nil {
 					return err
 				}
 				if err := applyNextExecution(); err != nil {
