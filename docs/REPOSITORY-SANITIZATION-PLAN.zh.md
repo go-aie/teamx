@@ -1,6 +1,6 @@
 # Git 仓库发布前脱敏方案
 
-状态：**S0～S2 已完成，S3、S4 待实施**。S0 已完成核查、分类、私有备份和输入冻结，见 [S0 实施记录](implementation/repository-sanitization-s0.zh.md)；S1 已完成当前内容修正与本地验证，见 [S1 实施记录](implementation/repository-sanitization-s1.zh.md)；S2 已完成隔离历史重写与本地复核，见 [S2 实施记录](implementation/repository-sanitization-s2.zh.md)。已交付本地清理候选，原工作仓库及远端仍保留旧历史；未轮换凭据或处理远端。
+状态：**S0～S2 已完成；S3 已完成 GitHub main 切换与重新克隆复验，平台敏感旧入口清理待完成；S4 待独立实施**。S0 已完成核查、分类、私有备份和输入冻结，见 [S0 实施记录](implementation/repository-sanitization-s0.zh.md)；S1 已完成当前内容修正与本地验证，见 [S1 实施记录](implementation/repository-sanitization-s1.zh.md)；S2 已完成隔离历史重写与本地复核，见 [S2 实施记录](implementation/repository-sanitization-s2.zh.md)；S3 的实际切换、复验及平台残留见 [S3 实施记录](implementation/repository-sanitization-s3.zh.md)。原工作仓库和 origin 按用户要求保留为私有旧副本；未轮换凭据或发布新版本。GitHub 旧 SHA 仍可访问敏感内容，因此 S3 尚未全部完成。
 
 更新日期：2026-11-29。检查基线：a362caf3ef1e10cab4cbb991ad11c87590bfeca6。检查覆盖 258 个本地可达提交、7,845 个唯一 blob，以及分支、标签和备份引用；未发现可确认的真实平台凭证，但发现历史服务器入口和当前平台身份信息。
 
@@ -213,4 +213,4 @@ git filter-repo \
 
 第 6.3 节新增常驻 CI 等加强项可随后独立实施。其余平台的非凭证元数据不另设历史清理阶段，不因文档通用化而顺带处理旧 tag/Release。
 
-S0～S2 已按本方案实施并单独记录。S2 已重新冻结包含 S1 修正提交的快照，并补齐 detached worktree HEAD 和 S0 远端观察中的对象；不能将 S0 备份或原工作仓库当作已清理候选。S3 应使用 S2 私有清单和清理候选，重新读取实际目标远端的引用并核对漂移，再按明确旧值切换；本轮尚未执行远端切换或新版本发行。
+S0～S2 已按本方案实施并单独记录。S3 已使用 S2 私有清单及候选，在重新核对无漂移后，仅切换用户确认的 GitHub upstream main，并从实际远端重新克隆复验；四个旧 tag 及 origin 未变。后续开发使用干净的 `../teamx-sanitized` 工作副本，原工作仓库及备份保留为私有旧副本，不再推送旧链。仍可匿名访问的敏感旧 SHA 已留证并准备支持工单草稿，尚未提交或取得平台清理回执；S3 须待该入口处理并复验后才能全部完成。本轮未创建发行 tag、发布新版本或部署服务。
