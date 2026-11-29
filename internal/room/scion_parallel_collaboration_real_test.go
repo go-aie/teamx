@@ -27,10 +27,11 @@ func TestScionParallelRealDSHCollaboration(t *testing.T) {
 	if action == "" {
 		t.Skip("explicit inspect/start/observe action required")
 	}
+	origin, repo, subject := scionRealInputs(t)
 	if action != "inspect" && action != "start" && action != "resume" && action != "observe" && action != "verify" {
 		t.Fatal("invalid action")
 	}
-	if (action == "start" || action == "resume") && os.Getenv("TEAMX_SCION_PARALLEL_WRITE") != "OpenCSG/teamx-demo/task-branches" {
+	if (action == "start" || action == "resume") && os.Getenv("TEAMX_SCION_PARALLEL_WRITE") != repo+"/task-branches" {
 		t.Fatal("explicit demo task-branch write opt-in required")
 	}
 	configPath, cli := os.Getenv("TEAMX_SCION_CONFIG"), os.Getenv("TEAMX_SCION_TEAMX_BIN")
@@ -39,7 +40,7 @@ func TestScionParallelRealDSHCollaboration(t *testing.T) {
 		t.Fatal("absolute config/CLI and exact prepared Room identity required")
 	}
 	output := imageRealOutput(t)
-	report := map[string]any{"status": "failed", "action": action, "recorded_at": time.Now().UTC(), "room": id, "account_mode": "shared", "expected_subject": "csgship", "browser": "not exercised"}
+	report := map[string]any{"status": "failed", "action": action, "recorded_at": time.Now().UTC(), "room": id, "account_mode": "shared", "expected_subject": subject, "browser": "not exercised"}
 	defer imageRealReport(t, output, report)
 	config, err := readStartupConfig(configPath, true, false)
 	if err != nil || config.Runtime == nil || config.Server.DataDir == nil || config.Server.TeamsDir == nil || config.Server.SessionMaxTurns == nil {
@@ -102,7 +103,7 @@ func TestScionParallelRealDSHCollaboration(t *testing.T) {
 		t.Fatal("prepared Room not found")
 	}
 	saved, state := readManagedRoom(t, m, target)
-	if saved.Scheduling != schedulingParallel || saved.TeamID != "scion-parallel-development" || len(saved.Members) != 4 || saved.Workspace == nil || saved.Workspace.Binding == nil || saved.Workspace.Binding.Project != "OpenCSG/teamx-demo" {
+	if saved.Scheduling != schedulingParallel || saved.TeamID != "scion-parallel-development" || len(saved.Members) != 4 || saved.Workspace == nil || saved.Workspace.Binding == nil || saved.Workspace.Binding.Project != repo {
 		t.Fatal("unexpected prepared Room")
 	}
 	if (action == "start" || action == "inspect") && state.LatestSeq != 0 {
@@ -161,7 +162,7 @@ func TestScionParallelRealDSHCollaboration(t *testing.T) {
 			platform = candidate
 		}
 	}
-	if platform.Provider != "scion" || platform.URL != "https://scion.opencsg.com" || platform.Validation.Account.ID.Value != "csgship" {
+	if platform.Provider != "scion" || platform.URL != origin || platform.Validation.Account.ID.Value != subject {
 		t.Fatal("platform mismatch")
 	}
 	var bindings toolBindingsFile
@@ -212,7 +213,7 @@ func TestScionParallelRealDSHCollaboration(t *testing.T) {
 		readers[member.AgentID] = run
 		who := run("--json", "whoami", platform.URL)
 		var identity struct{ Subject, Endpoint string }
-		if json.Unmarshal(who, &identity) != nil || identity.Subject != "csgship" || identity.Endpoint != platform.URL {
+		if json.Unmarshal(who, &identity) != nil || identity.Subject != subject || identity.Endpoint != platform.URL {
 			t.Fatal("member subject mismatch")
 		}
 		local := run("--json", "status")
@@ -236,7 +237,7 @@ func TestScionParallelRealDSHCollaboration(t *testing.T) {
 		workspace := filepath.Join(m.roomDir(id.RoomID), member.Workspace)
 		var native struct{ Endpoint, Repo, Base string }
 		nativeState, e := os.ReadFile(filepath.Join(workspace, ".scion", "state.json"))
-		if e != nil || json.Unmarshal(nativeState, &native) != nil || native.Endpoint != platform.URL || native.Repo != "OpenCSG/teamx-demo" || native.Base != status.Base || seenWorkspaces[workspace] || member.Workspace != workspaceMemberPath(*saved.Workspace, member.MembershipID) {
+		if e != nil || json.Unmarshal(nativeState, &native) != nil || native.Endpoint != platform.URL || native.Repo != repo || native.Base != status.Base || seenWorkspaces[workspace] || member.Workspace != workspaceMemberPath(*saved.Workspace, member.MembershipID) {
 			t.Fatal("native Workspace identity mismatch", member.AgentID)
 		}
 		seenWorkspaces[workspace] = true
@@ -254,7 +255,7 @@ func TestScionParallelRealDSHCollaboration(t *testing.T) {
 		return
 	}
 	if action == "verify" {
-		verifyScionParallelDelivery(t, output, m.roomDir(id.RoomID), report, saved, state, read)
+		verifyScionParallelDelivery(t, subject, output, m.roomDir(id.RoomID), report, saved, state, read)
 		return
 	}
 	if action == "start" {
@@ -277,11 +278,11 @@ func TestScionParallelRealDSHCollaboration(t *testing.T) {
 			t.Fatal("main no longer matches prepared baseline")
 		}
 		report["baseline"] = baseline
-		text := fmt.Sprintf(`本轮实施共享账号真实并发验收。实例 https://scion.opencsg.com；仓库 OpenCSG/teamx-demo；目标基线 main / %s；Room %s。四个成员继续使用各自 membership Workspace、已绑定的共享 csgship 平台。允许远端写入仅为 teamx/%s/<本人成员完整 membership ID>/ 下的 DESIGN、T1、T2、T3、INTEGRATION 任务分支（architect 只用 DESIGN；developer-a 只用 T1、INTEGRATION；developer-b 只用 T2；developer-c 只用 T3）。明确不同 --author，提交只含指定文件，发布后回读完整实际 head。不要直接发布 main、不要 Review/评论/approve/合入/关闭/部署/删分支。
+		text := fmt.Sprintf(`本轮实施共享账号真实并发验收。实例 %s；仓库 %s；目标基线 main / %s；Room %s。四个成员继续使用各自 membership Workspace、已绑定的共享 %s 平台。允许远端写入仅为 teamx/%s/<本人成员完整 membership ID>/ 下的 DESIGN、T1、T2、T3、INTEGRATION 任务分支（architect 只用 DESIGN；developer-a 只用 T1、INTEGRATION；developer-b 只用 T2；developer-c 只用 T3）。明确不同 --author，提交只含指定文件，发布后回读完整实际 head。不要直接发布 main、不要 Review/评论/approve/合入/关闭/部署/删分支。
 
 需求：实现仅依赖 Python 标准库的小型记账摘要库，所有新增代码置于 parallel_ledger/（模块可用 namespace package，不需要 __init__.py）。architect 首先在自己的 DESIGN 分支发布根目录 design.md，给出 V1 完整接口/文件范围/任务表及集成验收标准；其他成员取得准确已发布设计后并行开始。三个独立模块建议：T1 developer-a 金额解析 parse_amount(text)->整数分：接受可去首尾空白的十进制字符串、可有正负号、最多两位小数，拒绝空/多于两位小数/NaN/Inf；文件 parallel_ledger/amount.py、test_amount.py。T2 developer-b 分类汇总 summarize(entries)->dict[str,int]：每条为 (category,整数分)，按分类相加，空输入为 {}，保留零合计分类；文件 parallel_ledger/summary.py、test_summary.py。T3 developer-c 确定性 JSON 报告 render_report(totals)->str：输出 {{"categories":[{{"category":名称,"cents":整数}}...],"total_cents":整数}}，分类字典序、支持中文、不修改输入；文件 parallel_ledger/report.py、test_report.py。各任务写覆盖边界的 unittest，单项测试只导入自己模块。architect 确认和细化接口，T1/T2/T3 之间无开发前置依赖。
 
-三个准确版本完整交付后，developer-a 执行 INTEGRATION：从本轮基线建立独立集成分支，按准确完整 head 取得三项发布内容和 design.md（仅在自己 Workspace 操作，读取远端 cat/archive 或合适原生组合命令；不读同伴目录），新增 parallel_ledger/test_integration.py 和 parallel_ledger/README.md。整体验收必须实际串联 parse_amount -> summarize -> render_report，覆盖正常/负数/零/中文/空数据、非法金额拒绝及输入不变；运行 python3 -m unittest discover -s parallel_ledger -p 'test_*.py' -v，发布并回读集成版本。在 Room 交付使用 [任务完成] T1/T2/T3 / 成员；集成使用 [集成完成]，包含采用的设计、三任务完整 head、自身分支和实际发布 head、测试结果；architect 核对后使用 [需求覆盖完成] 报告。开发者无分配时等待，互不代做；公开消息只交付新信息。`, baseline, id.RoomID, id.RoomID)
+三个准确版本完整交付后，developer-a 执行 INTEGRATION：从本轮基线建立独立集成分支，按准确完整 head 取得三项发布内容和 design.md（仅在自己 Workspace 操作，读取远端 cat/archive 或合适原生组合命令；不读同伴目录），新增 parallel_ledger/test_integration.py 和 parallel_ledger/README.md。整体验收必须实际串联 parse_amount -> summarize -> render_report，覆盖正常/负数/零/中文/空数据、非法金额拒绝及输入不变；运行 python3 -m unittest discover -s parallel_ledger -p 'test_*.py' -v，发布并回读集成版本。在 Room 交付使用 [任务完成] T1/T2/T3 / 成员；集成使用 [集成完成]，包含采用的设计、三任务完整 head、自身分支和实际发布 head、测试结果；architect 核对后使用 [需求覆盖完成] 报告。开发者无分配时等待，互不代做；公开消息只交付新信息。`, origin, repo, baseline, id.RoomID, subject, id.RoomID)
 		var receipt PostReceipt
 		request("/v1/send", apiRequest{ServiceInfo: svc.info, Caller: human, ClientMessageID: "scion-parallel-ledger-v1", Text: text}, &receipt)
 		report["task_receipt"] = receipt
@@ -395,7 +396,7 @@ func TestScionParallelRealDSHCollaboration(t *testing.T) {
 
 // Independent reads: never switches a member copy or trusts its local code as
 // the delivered tree. All executable files are downloaded at the exact head.
-func verifyScionParallelDelivery(t *testing.T, output, roomDir string, report map[string]any, saved managedRoomConfig, state RoomSnapshot, read func(...string) []byte) {
+func verifyScionParallelDelivery(t *testing.T, subject, output, roomDir string, report map[string]any, saved managedRoomConfig, state RoomSnapshot, read func(...string) []byte) {
 	t.Helper()
 	var prior struct {
 		Baseline        string
@@ -493,7 +494,7 @@ func verifyScionParallelDelivery(t *testing.T, output, roomDir string, report ma
 		}
 		published := false
 		for _, entry := range history.Entries {
-			if entry.Actor != "csgship" {
+			if entry.Actor != subject {
 				t.Fatal("unexpected remote operation subject", task, entry.Actor)
 			}
 			published = published || (entry.Changeset == head && entry.Move == "fast-forward")

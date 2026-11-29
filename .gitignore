@@ -30,3 +30,6 @@ __pycache__/
 /docs/implementation/**/*.log
 /docs/implementation/**/*.png
 /docs/implementation/**/*.json
+
+# Root editor swap may contain private working text.
+/.swp

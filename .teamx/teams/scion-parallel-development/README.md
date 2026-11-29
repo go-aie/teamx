@@ -15,7 +15,7 @@ architect 拆解并分配任务，developer-a、developer-b、developer-c 在独
 
 ## 协作边界
 
-四名成员可共用已有 `csgship` 账号，但各自绑定工具、保持独立 Session 和 Workspace；不同提交作者不代表不同认证身份。每项交付须提供准确分支、完整 head 和实际测试结果。
+四名成员可共用同一个已有且已验证的平台账号，但各自绑定工具、保持独立 Session 和 Workspace；不同提交作者不代表不同认证身份。每项交付须提供准确分支、完整 head 和实际测试结果。
 
 本团队用于并发编码测试，没有独立 reviewer，不自动合入目标分支、approve 或关闭 Review；原「软件开发」团队继续保持串行流程。具体职责见 [architect](prompts/architect.md) 和 [developer](prompts/developer.md)。
 

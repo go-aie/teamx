@@ -1,5 +1,7 @@
 # 对话式 GitLab 账号／项目选择与活动配置
 
+> 脱敏说明：本文历史验收中的身份、实例、目标和本机标识已通用化；示例值不表示该示例环境曾通过验收。原始目标及回执保留在本地私有材料，原结果与未验边界不变。
+
 日期：2026-11-11。对应方案 CG3。已实现 GitLab 固定账号／项目选择器、项目搜索分页、单项目活动及现有筛选配置；本地服务、CLI、模拟 DOM、真实 Chromium 和指定账号／项目的真实模型接续验收通过。首次应用配置回流仍属于 CG4。
 
 ## 能力与命令
@@ -62,16 +64,16 @@ git diff --check
 
 ## 指定实例／账号／项目的真实验收
 
-用户指定：实例 `https://git-devops.opencsg.com`、账号 `RussellLuo`、项目 `product/agentichub/teamx-demo`。隔离服务使用 `127.0.0.1:18091`，只复用已有已核验连接，未复制 Room／订阅／工具／Workspace。日常服务数据未修改。
+用户指定：实例 `https://gitlab.example.com`、账号 `demo-user`、项目 `demo/teamx-demo`。隔离服务使用 `127.0.0.1:18091`，只复用已有已核验连接，未复制 Room／订阅／工具／Workspace。日常服务数据未修改。
 
 真实 Chromium 只发送一条自然语言请求：复用指定账号，先展示项目选择表单，提交后自行经 Inbox 继续，开启全部项目活动类型。浏览器从真实 GitLab 候选选择目标、设置全部活动，并验证完整设置关闭、稳定组件、390px 窄屏、提交及刷新。提交选择后未发送聊天，真实模型经普通 Inbox 进入第 2 回合，完成配置、再次读取核验并反馈。
 
 已核对的结果：
 
-- 账号原生 ID `13`，连接 `8d09ed31e88d888088a60b35e14ed57d`，版本 1；未创建新连接或发起 OAuth。
-- Room `8d26b51b7016ce0f4389935e39a71d3b`／instance `8acfa4c698e2b669106ac259bddbd176`／个人助理 Agent（历史身份以原回执为准）／Membership `955d774d8e9f6af501338deeef074ff9`。
-- 选择 `4d6e316be7606ebc10405f1ae152de5d` 为 `completed/result_version=1`；原生项目 ID `482`、完整路径 `product/agentichub/teamx-demo`。稳定事件已投递至 Inbox 序号 1，消费关联落盘、`consumed_through=1`、`handled_version=1`。
-- 成员配置 `fb652b2d518484edcf9ae1b20c8e202a` 为 `completed/result.status=applied`；通知版本 1，活动订阅 `5e0cb45909aa526fa77f88dfde6d25a7` 的目标、项目 ID／路径与回执一致，筛选为全部活动，无 pending/errors；接收起点为 `2026-11-11 13:26:13 +08:00`。
+- 账号原生 ID `13`，连接 `fc87fa8894a27dcb7fadf6d4e8403035`，版本 1；未创建新连接或发起 OAuth。
+- Room `d0a524026ad805355da5413c0df0fe82`／instance `199c55aff710b3f47b648896c9585d2d`／个人助理 Agent（历史身份以原回执为准）／Membership `fb1fbab488c7313a32b60c711e33ca8c`。
+- 选择 `3c5e07f810e944fea8871ded058360bb` 为 `completed/result_version=1`；原生项目 ID `482`、完整路径 `demo/teamx-demo`。稳定事件已投递至 Inbox 序号 1，消费关联落盘、`consumed_through=1`、`handled_version=1`。
+- 成员配置 `5af062aef51eacb17140e5ff28fdb579` 为 `completed/result.status=applied`；通知版本 1，活动订阅 `c53531ce73bfd88c80eed74e3f5a2470` 的目标、项目 ID／路径与回执一致，筛选为全部活动，无 pending/errors；接收起点为 `2026-11-11 13:26:13 +08:00`。
 - human 消息始终只有一条，模型第 2 回合完成；个人待办关闭、工具未绑定／修订 0，Workspace 无仓库或项目绑定。没有 GitLab 业务写入。
 
 证据保存在忽略目录 `.local/acceptance/conversation-gitlab-selection/real/`：`verification.json` 为 `passed=true` 的无凭据报告，截图包含 `selection.png`、`mobile-selection.png`、`submitted.png`、`completed.png`、`settings.png` 和 `mobile.png`。最后用更新后的二进制重启隔离服务，回执、消费关联、选择已保存展示与 `passed=true` 核对仍保持，未新增回合或配置；验收结束后已停止隔离服务。

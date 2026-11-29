@@ -46,7 +46,7 @@ TeamX 支持原生 `scn` 或配套 `teamx-scion`，无需重新编译 TeamX。�
 | 字段 | 示例 |
 | --- | --- |
 | 仓库类型 | Scion |
-| 仓库 URL | `https://scion.opencsg.com/OpenCSG/teamx-demo` |
+| 仓库 URL | `https://scion.opencsg.com/demo/teamx-demo` |
 | 初始分支 | `main`；留空则核实并使用仓库默认分支 |
 | 连接 | 刚验证的 Scion 连接 |
 
@@ -104,3 +104,9 @@ PAT 仅由密码框直接提交登录接口，不写入聊天记录、选择草�
 实际连接、工具绑定与 Workspace 页面操作，多任务／多账号、完整故障矩阵、复杂设计交接和 Review 合入仍待验证；其他发布平台及非 Unix 进程树结清也未验收。组件或模拟页面通过不替代这些结果。
 
 完整复跑命令及真实写入要求见[测试说明](testing.zh.md#scion-真实验收)。
+
+## 真实测试的目标输入
+
+操作型 e2e 测试仍须分别显式启用，并提供独立配置／数据目录和私有凭据；新增目标输入不代替原授权及防重放检查。每次设置 `TEAMX_SCION_ORIGIN`（无路径、查询、片段或凭据的 HTTPS origin）、`TEAMX_SCION_REPO`（canonical repo）及 `TEAMX_SCION_SUBJECT`（预期登录账号），缺失或不合法时直接失败，没有真实账号或仓库默认值。测试继续核对实际平台与原生读回身份。
+
+并行写入另须设置 `TEAMX_SCION_PARALLEL_WRITE` 为本次 `TEAMX_SCION_REPO` 加 `/task-branches`；Review 接续须显式提供正整数 `TEAMX_SCION_REVIEW_NUMBER`，并核对原 Room、账号、实例、仓库及原 Review，不从文档中的旧验收编号推断目标。示例值必须在执行前替换，私有输入和回执不提交到 Git。

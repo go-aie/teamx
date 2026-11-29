@@ -1,5 +1,7 @@
 # GitLab 首次应用配置回流
 
+> 脱敏说明：本文历史验收中的身份、实例、目标和本机标识已通用化；示例值不表示该示例环境曾通过验收。原始目标及回执保留在本地私有材料，原结果与未验边界不变。
+
 2026-11-11：CG4 已实现并通过本地服务、CLI、模拟 DOM 和真实 Chromium 组合验证。同日通过单账号真实首次应用／GitLab／模型 Agent 的“对话发起 → 人工创建应用／安全导入 → 所有者核验／授权 → 保存原连接 → 无新聊天自动开启个人待办”组合验收。
 
 ## 行为和边界
@@ -29,16 +31,16 @@
 
 ## 真实验收
 
-用户确认沿用实例 `https://git-devops.opencsg.com`、账号 `RussellLuo`。隔离服务为 `http://127.0.0.1:18092/`，回调 `http://127.0.0.1:18092/v1/platforms/gitlab/callback`。验收初始没有平台连接、OAuth 应用、账号凭据、通知、工具或 Workspace 项目绑定；未复制日常服务的平台配置。
+用户确认沿用实例 `https://gitlab.example.com`、账号 `demo-user`。隔离服务为 `http://127.0.0.1:18092/`，回调 `http://127.0.0.1:18092/v1/platforms/gitlab/callback`。验收初始没有平台连接、OAuth 应用、账号凭据、通知、工具或 Workspace 项目绑定；未复制日常服务的平台配置。
 
-真实 Chromium 已在全新默认个人助理会话发送一条自然语言请求：连接指定账号并开启全部可访问项目的个人待办，首次应用由用户在官方页面及安全设置完成，之后自动继续；不启用项目活动或工具。真实模型已读取流程并创建操作 `940a0787cc7aa60074ccbdd25fa12ac3`，状态为 `waiting/application`，结果已订阅 Inbox，第一回合已完成。初次等待时只有这一条 human 消息，完成后仍只有这一条。
+真实 Chromium 已在全新默认个人助理会话发送一条自然语言请求：连接指定账号并开启全部可访问项目的个人待办，首次应用由用户在官方页面及安全设置完成，之后自动继续；不启用项目活动或工具。真实模型已读取流程并创建操作 `1070452c6c2ae649736fe8c00636046d`，状态为 `waiting/application`，结果已订阅 Inbox，第一回合已完成。初次等待时只有这一条 human 消息，完成后仍只有这一条。
 
 用户通过官方页面创建新应用，并经原消息的安全设置表单导入和授权。回调于 **2026-11-11 13:46:35 +08:00** 完成，独立核对如下：
 
-1. 应用引用 `4004621720842c9d73e6559bf2856361` 的原生所有者为 **13**，回调为本次 18092 地址、scopes 仅 `api`。导入候选已由原回调提交，未留下待核验导入；原操作的 Agent 固定输入仍不包含应用 ID，human 后补的绑定引用可核对。
-2. 原操作 `940a0787cc7aa60074ccbdd25fa12ac3` 为 `completed/result_version=1`，应用与授权为 applied；连接 `13edc0f7295aacf4fb31aec4d8dfc186` 对应 **RussellLuo / 13**。首次操作生成的原连接目标未替换，没有经独立设置再创建第二个连接。
-3. 稳定事件 `platform-connect:940a0787cc7aa60074ccbdd25fa12ac3:1` 投递至原完整成员的 Inbox 序号 **1**；独立检查交付回执、任务事件关联和 `consumption.json through=1`，结果处理确认 `handled_version=1`。真实 Agent 自动进入第二回合，human 消息数始终为 **1**。
-4. 成员通知操作 `b4506675157db9548697bdf25519bc40` 为 completed/applied/version 1，目标为原个人助理的完整 Room／Agent／Membership。个人待办覆盖该个人账号全部可访问项目，接收起点为 `2026-11-11T05:46:44Z`；项目活动关闭，工具无绑定，Workspace 无项目绑定，权威配置与操作回执一致且无待应用错误。
+1. 应用引用 `bc13226304be3ce965974e14f1120efb` 的原生所有者为 **101**，回调为本次 18092 地址、scopes 仅 `api`。导入候选已由原回调提交，未留下待核验导入；原操作的 Agent 固定输入仍不包含应用 ID，human 后补的绑定引用可核对。
+2. 原操作 `1070452c6c2ae649736fe8c00636046d` 为 `completed/result_version=1`，应用与授权为 applied；连接 `54d06bcf7e2c5a13a550fe0eb3bf6926` 对应 **demo-user / 101**。首次操作生成的原连接目标未替换，没有经独立设置再创建第二个连接。
+3. 稳定事件 `platform-connect:1070452c6c2ae649736fe8c00636046d:1` 投递至原完整成员的 Inbox 序号 **1**；独立检查交付回执、任务事件关联和 `consumption.json through=1`，结果处理确认 `handled_version=1`。真实 Agent 自动进入第二回合，human 消息数始终为 **1**。
+4. 成员通知操作 `b3bd74e964a77feefbce4563d7c8d4f3` 为 completed/applied/version 1，目标为原个人助理的完整 Room／Agent／Membership。个人待办覆盖该个人账号全部可访问项目，接收起点为 `2026-11-11T05:46:44Z`；项目活动关闭，工具无绑定，Workspace 无项目绑定，权威配置与操作回执一致且无待应用错误。
 5. 独立 CLI 的 `connect status --source-seq 1` 与 `connect wait --operation-id ...` 返回同一原操作及结果版本，wait 为 `pending=false`。浏览器刷新、完整设置的同一操作投影、关闭设置和 390px 窄屏检查通过。
 
 无凭据核对报告为 `.local/acceptance/conversation-gitlab-setup/real/verification.json`，最终 `passed=true`。保留 `completed.png`、`operation.png`、`settings.png`、`mobile.png`、`mobile-result.png` 及 CLI 状态／wait 回执。临时授权 URL、Cookie、state、PKCE、授权码和 Token 不写入核对报告。

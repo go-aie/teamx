@@ -33,7 +33,7 @@ N1 是独立可交付首期，包含自身的真实只读／页面／消费和�
 
 ### 2.1 本次线上读取
 
-2026-11-27 19:57（Asia/Shanghai），使用隔离凭据副本、账号 `csgship`，读取 `https://scion.opencsg.com`。没有创建对象、发表评论、标记通知已读或配置 Hook。
+2026-11-27 19:57（Asia/Shanghai），使用隔离凭据副本、账号 `demo-user`，读取 `https://scion.opencsg.com`。没有创建对象、发表评论、标记通知已读或配置 Hook。
 
 | 检查 | 实际结果 |
 | --- | --- |

@@ -1,6 +1,8 @@
 # GitLab 图文评论发送接入方案
 
-状态：阶段 1～3 已完成；验证及边界分别见[阶段 1](implementation/gitlab-image-send-s1.zh.md)、[阶段 2](implementation/gitlab-image-send-s2.zh.md)、[阶段 3](implementation/gitlab-image-send-s3.zh.md)。阶段 3 已在用户指定的 RussellLuo／teamx-demo MR !12 完成有界真实 GitLab 验收，并同步正式发现／执行注册和用户文档。真实接口小验证复用这批成功样本，没有额外上传。日常运行服务和既有 Session 尚未采用本次代码；本次授权不扩大为其他对象或日常发送授权。
+> 脱敏说明：本文历史验收中的身份、实例、目标和本机标识已通用化；示例值不表示该示例环境曾通过验收。原始目标及回执保留在本地私有材料，原结果与未验边界不变。
+
+状态：阶段 1～3 已完成；验证及边界分别见[阶段 1](implementation/gitlab-image-send-s1.zh.md)、[阶段 2](implementation/gitlab-image-send-s2.zh.md)、[阶段 3](implementation/gitlab-image-send-s3.zh.md)。阶段 3 已在用户指定的 demo-user／teamx-demo MR !12 完成有界真实 GitLab 验收，并同步正式发现／执行注册和用户文档。真实接口小验证复用这批成功样本，没有额外上传。日常运行服务和既有 Session 尚未采用本次代码；本次授权不扩大为其他对象或日常发送授权。
 
 阶段 4 已实施：第 3.2 节补齐“用户提供完整 MR／讨论 URL → 核实并保存 target_ref → 发送”，同时用于纯文字和图文。全新成员托管链路、组件及定向 race、真实模型隔离验收、真实账号只读定位和两条单独授权的真实发布已验证。首次真实发送整轮的多余原生只读调用被审计拒绝，原报告保留 failed；指引修订后的隔离复验和原回执只读恢复分别留证，没有额外真实补发。详见[阶段 4 实施记录](implementation/gitlab-image-send-s4.zh.md)。日常服务未重启，既有 Session 采用情况未验收；本次写授权不扩为日常发送授权。
 
@@ -48,7 +50,7 @@
 原生 CLI 能力示例，仅说明已有命令，不是本方案托管调用或本次执行记录：
 
 ```sh
-glab mr note create 123 -R group/project \
+glab mr note create 900001 -R group/project \
   --resolvable=false -m "问题截图与修复效果" \
   --attach ./before.png --attach ./after.png
 ```
@@ -101,7 +103,7 @@ Agent 输出投影与存储 DTO 分离。给 `projectActionTarget`／`projectAct
 ```json
 {
   "locator": {
-    "url": "https://git-devops.opencsg.com/product/agentichub/teamx-demo/-/merge_requests/12"
+    "url": "https://gitlab.example.com/demo/teamx-demo/-/merge_requests/12"
   },
   "turn_number": 1
 }

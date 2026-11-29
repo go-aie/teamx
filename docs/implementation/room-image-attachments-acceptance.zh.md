@@ -1,5 +1,7 @@
 # Room 图片附件：完整链路验收
 
+> 脱敏说明：本文历史验收中的身份、实例、目标和本机标识已通用化；示例值不表示该示例环境曾通过验收。原始目标及回执保留在本地私有材料，原结果与未验边界不变。
+
 对应 [Room 图片附件方案](../ROOM-IMAGE-ATTACHMENTS-PLAN.zh.md)阶段 4。用户于 2026-11-20 指示执行；全部自动化写入位于隔离 Room，没有迁移或修改日常 Room，没有平台业务写入。
 
 **状态：自动化真实链路已通过；仍需用户提供 iOS Safari、Android Chrome 的实体手机结果，阶段 4 尚未全部完成。** 用户选择自行进行真机验证，检查单见下文。
@@ -67,7 +69,7 @@ git diff --check
 
 ## 用户真机验收
 
-本次已为用户启动独立的 LAN 单 Room：`http://192.168.2.8:18089/`（地址随当前局域网而变，不是永久部署）。数据、启动配置和登录口令位于 `.local/room-images-phone/`，口令不写入文档；Mac 终端可用 `cat .local/room-images-phone/auth/admin-token` 查看。手机和运行 TeamX 的 Mac 需在同一可互通网络，使用该隔离 Room 即可，不需操作日常 Room。手机测试服务没有配置 Agent；模型证据来自上述自动隔离验收。
+本次已为用户启动独立的 LAN 单 Room：`http://192.0.2.20:18089/`（地址随当前局域网而变，不是永久部署）。数据、启动配置和登录口令位于 `.local/room-images-phone/`，口令不写入文档；Mac 终端可用 `cat .local/room-images-phone/auth/admin-token` 查看。手机和运行 TeamX 的 Mac 需在同一可互通网络，使用该隔离 Room 即可，不需操作日常 Room。手机测试服务没有配置 Agent；模型证据来自上述自动隔离验收。
 
 分别记录真实 iOS Safari、Android Chrome 的机型、系统和浏览器版本、访问主机，以及下列结果：
 

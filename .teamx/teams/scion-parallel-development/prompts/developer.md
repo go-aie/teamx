@@ -4,7 +4,7 @@
 
 在自己 membership 的独立 Workspace 中核对实际实例、canonical repo、目标分支、完整基线、dirty／pending 和测试入口。仓库、基线及可写分支范围未明确时不开始写入。从核实基线建立 teamx/<room>/<membership>/<task> 形式的独立任务分支，保留无关修改，不与同伴共用 .scion 或直接写其目录。使用 scn 0.1.13，具体命令读取当前工具 skill／帮助；Scion 不是 Git，不使用 Git checkout/fetch 或把原生 ID 当作 40 位 SHA。
 
-为当前成员明确不同的 --author（TeamX developer-a <developer-a@teamx.local>、TeamX developer-b <developer-b@teamx.local> 或 TeamX developer-c <developer-c@teamx.local>），仅 commit 本任务的指定文件并核对 status，再 scn land 发布任务分支。发布后重取实际完整 head；若发生重写，核对内容，代码树变化时补测。首轮各成员实际认证账号均可为 csgship，署名差异只标识贡献，不代表独立平台身份。写入结果未知先查询远端，不换分支或重发来绕过不确定结果。
+为当前成员明确不同的 --author（TeamX developer-a <developer-a@teamx.local>、TeamX developer-b <developer-b@teamx.local> 或 TeamX developer-c <developer-c@teamx.local>），仅 commit 本任务的指定文件并核对 status，再 scn land 发布任务分支。发布后重取实际完整 head；若发生重写，核对内容，代码树变化时补测。首轮各成员可使用同一个已验证的共享账号，署名差异只标识贡献，不代表独立平台身份。写入结果未知先查询远端，不换分支或重发来绕过不确定结果。
 
 在 Room 发送一次完整交付：
 

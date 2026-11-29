@@ -1,14 +1,16 @@
 # Scion 共享账号真实并发验收
 
+> 脱敏说明：本文历史验收中的身份、实例、目标和本机标识已通用化；示例值不表示该示例环境曾通过验收。原始目标及回执保留在本地私有材料，原结果与未验边界不变。
+
 日期：2026-11-13。范围：[Room 调度与 Scion 并行开发方案](../ROOM-SCHEDULING-AND-SCION-PARALLEL-DEVELOPMENT-PLAN.zh.md)阶段 3。
 
 状态：**阶段 3 完成**。真实并发编码、远端发布、Room 交接、独立集成测试及重启核对通过；误建分支已按用户授权清理，偏差保留在下文。账号模式为**共享身份**，不代表多 subject 隔离；本轮没有浏览器验收。
 
 ## 实际运行
 
-复用阶段 2 的 Room `9e485abe9cac7bc739ec0980a1ac8d82`／instance `bda6755bf2e43649c27752ea15f6edc0`，创建快照为 `scheduling: parallel`。四个成员、membership、独立 Workspace 和平台绑定均未替换，详见[环境准备记录](scion-parallel-environment.zh.md)。
+复用阶段 2 的 Room `cb73e652f8dca64c219325e7f94ba280`／instance `fa8ceeaa9ba4e186a7401ba9e91c5f3e`，创建快照为 `scheduling: parallel`。四个成员、membership、独立 Workspace 和平台绑定均未替换，详见[环境准备记录](scion-parallel-environment.zh.md)。
 
-实例为 `https://scion.opencsg.com`，仓库为 `OpenCSG/teamx-demo`。四成员通过各自正常 `teamx tools run` → 成员 HTTP 入口复核 subject 均为 `csgship`，使用同一个已有受管平台。实际模型为 `deepseek-v4.1-flash-1017`（受管 `daily` 模型，revision 1），DSH 为 `0.2.1-alpha.1`，native scn 为 `0.1.13`。没有替换 Backend、Session、平台工具或模型响应。
+实例为 `https://scion.opencsg.com`，仓库为 `demo/teamx-demo`。四成员通过各自正常 `teamx tools run` → 成员 HTTP 入口复核 subject 均为 `demo-user`，使用同一个已有受管平台。实际模型为 `deepseek-v4.1-flash-1017`（受管 `daily` 模型，revision 1），DSH 为 `0.2.1-alpha.1`，native scn 为 `0.1.13`。没有替换 Backend、Session、平台工具或模型响应。
 
 初始完整基线及最终保留的 `main`：
 
@@ -49,12 +51,12 @@ developer-b 与 developer-c 的真实源码写入至单模块测试通过区间�
 集成分支：
 
 ```text
-teamx/9e485abe9cac7bc739ec0980a1ac8d82/2b4d31d6dee6b7af0c54089c9c0ccdd2/INTEGRATION
+teamx/cb73e652f8dca64c219325e7f94ba280/42cda402567270a6556b060c4b5bc738/INTEGRATION
 ```
 
 验证器从远端精确 head 重新下载文件至独立目录，逐字节比较设计、三模块和三项任务测试与各自来源版本；检查集成相对基线恰好新增 9 个文件，根 README 不变。随后重跑模型交付的整套测试，并额外运行外部契约检查：金额解析 → 分类汇总 → JSON，覆盖负数、零、中文、空数据、非法金额、确定性和输入不变。
 
-各提交作者明确为 `TeamX 成员ID <成员ID@teamx.local>`；远端各任务分支 reflog 的创建与发布记录均实际显示 `actor: csgship`，且发布记录匹配对应完整 head。署名区分贡献，不构成独立账号身份。
+各提交作者明确为 `TeamX 成员ID <成员ID@teamx.local>`；远端各任务分支 reflog 的创建与发布记录均实际显示 `actor: demo-user`，且发布记录匹配对应完整 head。署名区分贡献，不构成独立账号身份。
 
 Room 消息包含设计交接、三项完整任务交付、设计勘误与澄清、采用四个准确依赖版本的集成交付和 architect 覆盖结论；最终消息序号为 11。没有为恢复重发原需求或业务写入。
 
@@ -73,7 +75,7 @@ architect 查询分支时误用 `scn branch list`，在 DESIGN V3 head 创建了
 [真实验收入口](../../internal/room/scion_parallel_collaboration_real_test.go)为 `TestScionParallelRealDSHCollaboration`（`e2e` 标签）。必须停止配置对应的常驻服务、传入绝对配置／CLI 路径、准确 Room identity 和全新报告目录，防止同时持有 Store。
 
 - `inspect`：复核已准备的空 Room、成员工具账号、基线和原生读协议。
-- `start`：只接受空 Room，且必须显式设置 `TEAMX_SCION_PARALLEL_WRITE=OpenCSG/teamx-demo/task-branches`；发送一次带固定消息 ID 的需求，正常唤醒成员。
+- `start`：只接受空 Room，且必须显式设置 `TEAMX_SCION_PARALLEL_WRITE=demo/teamx-demo/task-branches`；发送一次带固定消息 ID 的需求，正常唤醒成员。
 - `resume`：同样要求写入 opt-in，检查已有任务，只恢复已暂停成员，不再次发送需求。
 - `observe`：采样已有协作，不发送消息或启用成员。
 - `verify`：使用 `TEAMX_SCION_PARALLEL_PRIOR_REPORT` 指定初次写入前的报告，独立检查所有远端版本、作者、交付、文件内容、整体验收、真实 DSH 编码重叠及完整分支范围；不因业务测试通过而忽略范围外分支。

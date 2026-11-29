@@ -1,5 +1,7 @@
 # 独立 Scion 工具
 
+> 脱敏说明：历史验收身份和目标已通用化；原始回执保留在本地私有材料。示例值不表示示例环境已经验收，原结果与限制不变。
+
 `teamx-scion` 是只依赖 Go 标准库的原生 CLI 封装，每次先核对 **scn 0.1.13**，再原样执行命令。不导入 TeamX 内部包，不调用内部协议，不重写 Review API。通过 TeamX 开发与评审的首次配置见 [Scion 使用说明](../../docs/scion.zh.md)；本文维护安装、认证与执行细节。[接入方案](../../docs/SCION-SOFTWARE-DEVELOPMENT-PLAN.zh.md)的 S1–S4 已实施，真实流程与未验项见 [Scion 验证与待验项](../../docs/scion.zh.md#验证与待验项)。
 
 ## 安装
@@ -78,8 +80,8 @@ export SCION_CREDENTIALS_FILE=/absolute/private/profile/credentials.json
 export SCION_ENDPOINT=https://scion.opencsg.com
 export SCION_HUB=https://scion.opencsg.com
 bin/teamx-scion --json whoami "$SCION_ENDPOINT"
-bin/teamx-scion --json repo info OpenCSG/teamx-demo
-bin/teamx-scion --json --repo OpenCSG/teamx-demo review ls --state all --limit 100
+bin/teamx-scion --json repo info demo/teamx-demo
+bin/teamx-scion --json --repo demo/teamx-demo review ls --state all --limit 100
 ```
 
 ## 执行合同
@@ -105,7 +107,7 @@ TEAMX_SCN_BIN=/absolute/path/to/verified/scn \
 
 连接与页面回归由 `make test-race TEST_PACKAGES='./internal/platform/scion ./internal/room' TEST_RUN='Test(Scion|Profile)'` 和 `node --test internal/web/tests/web*_test.mjs` 验证。`TestScionRealLoginDiscovery` 通过 `TEAMX_SCION_AUTH_REAL=1` 显式启用，需提供 `TEAMX_SCION_TEST_CREDENTIALS` 私有原生 PAT 凭据源、`TEAMX_SCN_BIN` 与 `TEAMX_SCION_BIN` 绝对路径。
 
-2026-11-07 已在隔离服务根实测两种 CLI 路径的 PAT 登录、自动发现、连接保存/验证及成员仓库读取，实际 subject 为 csgship；原生 scn 路径的三份 Workspace clone 与重开回归也通过，没有仓库远端写入。实际浏览器控制仍超时，页面事件测试不能代替浏览器操作验收。
+2026-11-07 已在隔离服务根实测两种 CLI 路径的 PAT 登录、自动发现、连接保存/验证及成员仓库读取，实际 subject 为 demo-user；原生 scn 路径的三份 Workspace clone 与重开回归也通过，没有仓库远端写入。实际浏览器控制仍超时，页面事件测试不能代替浏览器操作验收。
 
 ## TeamX 连接与成员绑定（S2）
 

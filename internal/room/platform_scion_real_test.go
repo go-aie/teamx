@@ -22,6 +22,7 @@ func TestScionRealMemberRead(t *testing.T) {
 	if os.Getenv("TEAMX_SCION_REAL") != "1" {
 		t.Skip("set TEAMX_SCION_REAL=1 and TEAMX_SCION_TEST_CREDENTIALS, TEAMX_SCION_BIN, TEAMX_SCN_BIN")
 	}
+	origin, repo, subject := scionRealInputs(t)
 	data, err := os.ReadFile(os.Getenv("TEAMX_SCION_TEST_CREDENTIALS"))
 	if err != nil {
 		t.Fatal("test credentials unavailable")
@@ -30,8 +31,6 @@ func TestScionRealMemberRead(t *testing.T) {
 	if !filepath.IsAbs(bin) {
 		t.Fatal("absolute TEAMX_SCION_BIN required")
 	}
-	const origin = "https://scion.opencsg.com"
-	const repo = "OpenCSG/teamx-demo"
 	root := t.TempDir()
 	profiles := managerTestProfiles(t)
 	m := testManager(t, root, profiles)
@@ -45,6 +44,9 @@ func TestScionRealMemberRead(t *testing.T) {
 	}
 	c := platformTestSave(t, m, managedPlatformRequest{ServiceEpoch: m.epoch, Caller: humanCaller, ID: strings.Repeat("d", 32), Name: "Scion read acceptance", Provider: "scion", URL: origin, CLIProfile: profile})
 	c = verifyScion(t, m, c)
+	if c.Validation.Account.ID.Value != subject {
+		t.Fatal("verified Scion subject mismatch")
+	}
 	bindCLITool(t, m, room.RoomIdentity, member, c, "scion", 0)
 	t.Logf("verified %s / %s", c.Validation.Account.ID.Namespace, c.Validation.Account.ID.Value)
 	for _, restart := range []bool{false, true} {
@@ -90,7 +92,7 @@ func TestScionRealLoginDiscovery(t *testing.T) {
 	if os.Getenv("TEAMX_SCION_AUTH_REAL") != "1" {
 		t.Skip("explicit real PAT login/discovery opt-in required")
 	}
-	const origin = "https://scion.opencsg.com"
+	origin, repo, subject := scionRealInputs(t)
 	source, err := os.ReadFile(os.Getenv("TEAMX_SCION_TEST_CREDENTIALS"))
 	var credentials map[string]string
 	if err != nil || json.Unmarshal(source, &credentials) != nil || !platform.ValidCredential(credentials[origin]) {
@@ -125,7 +127,7 @@ func TestScionRealLoginDiscovery(t *testing.T) {
 				}
 				time.Sleep(50 * time.Millisecond)
 			}
-			if view.Status != "succeeded" || view.Profile == nil || view.Username != "csgship" {
+			if view.Status != "succeeded" || view.Profile == nil || view.Username != subject {
 				t.Fatal("native PAT login did not verify the expected subject", view.Status, view.ErrorCode)
 			}
 			r = managerHTTP(m, "/v1/platforms/scion/discover", scionAuthBody(m, map[string]any{"url": origin, "executable": exe}))
@@ -135,15 +137,18 @@ func TestScionRealLoginDiscovery(t *testing.T) {
 			}
 			c := platformTestSave(t, m, managedPlatformRequest{ServiceEpoch: m.epoch, Caller: humanCaller, ID: strings.Repeat("b", 32), Name: "Scion native login acceptance", Provider: "scion", URL: origin, CLIProfile: view.Profile})
 			c = verifyScion(t, m, c)
+			if c.Validation.Account.ID.Value != subject {
+				t.Fatal("verified Scion subject mismatch")
+			}
 			bindCLITool(t, m, room.RoomIdentity, member, c, "scion", 0)
 			svc := eventLiveService(t, &eventHarness{m: m, room: room})
 			client, endpoint := toolPipeServer(t, m)
 			var out, stderr bytes.Buffer
-			if err := runToolsWithClient(context.Background(), []string{"run", c.ToolEntryID, "--json", "repo", "info", "OpenCSG/teamx-demo"}, bytes.NewReader(nil), &out, &stderr, cliToolEnv(endpoint, svc, member), client); err != nil {
+			if err := runToolsWithClient(context.Background(), []string{"run", c.ToolEntryID, "--json", "repo", "info", repo}, bytes.NewReader(nil), &out, &stderr, cliToolEnv(endpoint, svc, member), client); err != nil {
 				t.Fatal("member repository read failed", err)
 			}
-			var repo struct{ Schema, Name string }
-			if json.Unmarshal(out.Bytes(), &repo) != nil || repo.Schema != "scion.cli.repo/v1" || repo.Name != "OpenCSG/teamx-demo" {
+			var repository struct{ Schema, Name string }
+			if json.Unmarshal(out.Bytes(), &repository) != nil || repository.Schema != "scion.cli.repo/v1" || repository.Name != repo {
 				t.Fatal("unexpected native repository")
 			}
 			t.Logf("%s: PAT stdin login -> verified subject %s -> automatic profile selection -> saved connection -> member repo read passed", name, view.Username)

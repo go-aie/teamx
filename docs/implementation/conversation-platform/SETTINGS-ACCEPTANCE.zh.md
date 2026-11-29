@@ -1,8 +1,10 @@
 # 对话式平台设置组合验收
 
+> 脱敏说明：本文历史验收中的身份、实例、目标和本机标识已通用化；示例值不表示该示例环境曾通过验收。原始目标及回执保留在本地私有材料，原结果与未验边界不变。
+
 日期：2026-11-12。对应[对话式平台设置方案](../../CONVERSATION-PLATFORM-SETTINGS-PLAN.zh.md) S3。
 
-状态：验收入口已实现，模拟提供方的真实模型／Chromium 组合检查已通过；用户指定飞书“罗彭／罗彭-qa 测试群”和 GitLab `RussellLuo／product/agentichub/teamx-demo` 后，真实 GitLab 模型验收与真实飞书模型／浏览器组合均已通过。仅一个群且未指定人员，因此第二群切换及指定人员／同名私聊尚未真实验收，S3 不标为全量完成。
+状态：验收入口已实现，模拟提供方的真实模型／Chromium 组合检查已通过；用户指定飞书“测试用户／测试用户-qa 测试群”和 GitLab `demo-user／demo/teamx-demo` 后，真实 GitLab 模型验收与真实飞书模型／浏览器组合均已通过。仅一个群且未指定人员，因此第二群切换及指定人员／同名私聊尚未真实验收，S3 不标为全量完成。
 
 ## 已实现的入口
 
@@ -25,7 +27,7 @@
 | 群移除、追加、完整替换 | 模拟提供方及指定真实群均通过实际 CLI 保存、原回执和版本核对 | 单个真实群已测；从一个真实群切到另一个仍未测 |
 | 一句话组合群范围、私聊关闭、只 @我 | 模拟提供方及指定真实群均通过；一个配置操作，无新增卡片；工具与起点不变 | 本次单群组合已通过 |
 | 指定私聊唯一目标、同名澄清、不可核验目标 | 模拟原生人员关系下真实模型通过；澄清展示可区分会话 ID；错误类型不改配置 | 指定真实人员后重跑；同名必须真实存在，不能伪造目录 |
-| GitLab 待办多条件、活动项目／筛选 | 模拟提供方及真实 RussellLuo／项目 482 均通过；显式清空原因、另一来源不变、无待应用／错误状态 | 本次指定项目已通过 |
+| GitLab 待办多条件、活动项目／筛选 | 模拟提供方及真实 demo-user／项目 482 均通过；显式清空原因、另一来源不变、无待应用／错误状态 | 本次指定项目已通过 |
 | 浏览器展示、独立保存、旧版本拒绝、模型再读 | 模拟及真实飞书提供方均在同一次模型运行中通过真实 Chromium；有桌面／窄屏截图 | 真实飞书已通过；GitLab 完整设置组合展示尚未专项执行 |
 | 既有账号／群／项目选择和接续 | Chromium 既有账号／群及项目卡片回归通过；自动接续保留现有服务测试证据 | 尚无真实模型＋真实账号／群／项目选择提交后自动接续的完整组合证据 |
 
@@ -43,8 +45,8 @@
 
 ## 用户指定真实目标验收
 
-- 飞书：CLI 当前身份确认为“罗彭”；群名搜索唯一命中 `oc_b6ccfe7a898b71ed34ab8d1badd8d662`（罗彭-qa 测试群）。没有选择其他群或人员。
-- GitLab：原生 `/api/v4/user` 确认为 `RussellLuo`、用户 ID `13`；项目完整路径 `product/agentichub/teamx-demo`，原生项目 ID `482`。复用当前安装的有效 access grant，仅同源 HTTPS GET，不刷新或撤销授权。
+- 飞书：CLI 当前身份确认为“测试用户”；群名搜索唯一命中 `oc_e8a34f76aeddda66d0ded6c89822d7c3`（测试用户-qa 测试群）。没有选择其他群或人员。
+- GitLab：原生 `/api/v4/user` 确认为 `demo-user`、用户 ID `13`；项目完整路径 `demo/teamx-demo`，原生项目 ID `482`。复用当前安装的有效 access grant，仅同源 HTTPS GET，不刷新或撤销授权。
 - `.local/conversation-settings-real-20261112/gitlab-01/report.json`：真实模型＋真实 GitLab 通过，三条请求分别将版本从 1→2、2→3、3→4；回执绑定原 human 消息、原操作及 GitLab 用户 ID 13。活动项目／筛选、待办多值筛选、原因显式清空均与权威配置一致，另一来源／工具／历史起点／轮询不变；应用无待处理或错误。
 - `.local/conversation-settings-real-20261112/lark-01/`：实际完成最后一个群的移除／关闭、重新关注、完整指定范围＋只 @我，以及群 ID 不得作为人员私聊的拒绝检查。浏览器保存成功后，验收断言将私聊空列表的 `null` 与 `[]` 视为不同而失败；修正断言，仍严格比较非空列表中的原生人员会话 ID，不改变生产配置语义。
 - `.local/conversation-settings-real-20261112/lark-02/`：上述断言修正后复跑通过。移除最后一群时版本 1→2 且关闭群／总接收，重新关注 2→3，组合修改 3→4；错误类型拒绝保持版本 4。Chromium 展示精确群 ID 与开关／条件，独立保存至版本 5；旧版本 4 写入返回 409，真实模型重读后保存版本 6，保留浏览器改动。`browser-report.json` 和桌面／窄屏截图保留证据；报告明确为部分验收。
@@ -105,7 +107,7 @@ GitLab 使用私有 JSON，通过 `TEAMX_SETTINGS_GITLAB_INPUT` 传入，并改�
   "origin": "https://SELECTED_GITLAB_ORIGIN",
   "oauth_snapshot": "/absolute/path/private-platform-connections.json",
   "connection_id": "SELECTED_EXACT_CONNECTION_ID",
-  "project_id": 123,
+  "project_id": 900001,
   "project_path": "SELECTED_NAMESPACE/SELECTED_PROJECT"
 }
 ```

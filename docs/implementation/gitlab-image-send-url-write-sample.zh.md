@@ -1,17 +1,19 @@
 # GitLab URL 入口真实写验收清单
 
-状态：用户已单独授权并执行。实际上传 2 张图片、发布 2 条 note，未增加其他写入；[普通评论 228616](https://git-devops.opencsg.com/product/agentichub/teamx-demo/-/merge_requests/12#note_228616)、[讨论回复 228617](https://git-devops.opencsg.com/product/agentichub/teamx-demo/-/merge_requests/12#note_228617) 均已独立回读及下载原图核实。原始整轮模型调用审计失败及后续只读恢复见[实施记录](gitlab-image-send-s4.zh.md)。方案第 3.2 节要求重新明确真实写入范围；阶段 3 的授权不沿用。
+> 脱敏说明：本文历史验收中的身份、实例、目标和本机标识已通用化；示例值不表示该示例环境曾通过验收。原始目标及回执保留在本地私有材料，原结果与未验边界不变。
 
-账号：`RussellLuo`（GitLab user ID `13`），实例 `https://git-devops.opencsg.com`。
+状态：用户已单独授权并执行。实际上传 2 张图片、发布 2 条 note，未增加其他写入；[普通评论 900008](https://gitlab.example.com/demo/teamx-demo/-/merge_requests/12#note_900008)、[讨论回复 900009](https://gitlab.example.com/demo/teamx-demo/-/merge_requests/12#note_900009) 均已独立回读及下载原图核实。原始整轮模型调用审计失败及后续只读恢复见[实施记录](gitlab-image-send-s4.zh.md)。方案第 3.2 节要求重新明确真实写入范围；阶段 3 的授权不沿用。
 
-项目：`product/agentichub/teamx-demo`（Project ID `482`），MR `!12`（全局 ID `13190`）。两个链接均已用当前账号通过正式 URL resolver 只读核实。
+账号：`demo-user`（GitLab user ID `101`），实例 `https://gitlab.example.com`。
+
+项目：`demo/teamx-demo`（Project ID `102`），MR `!12`（全局 ID `202`）。两个链接均已用当前账号通过正式 URL resolver 只读核实。
 
 | 动作 | 完整 URL | 准确正文 | 原图 |
 | --- | --- | --- | --- |
-| 一条 MR 普通评论 | [MR !12](https://git-devops.opencsg.com/product/agentichub/teamx-demo/-/merge_requests/12) | `TeamX GitLab URL 入口验收：第一张原图（蓝色）。` | 第一张蓝色测试图 |
-| 一条现有讨论回复 | [讨论内评论 228578](https://git-devops.opencsg.com/product/agentichub/teamx-demo/-/merge_requests/12#note_228578) | 无文字 | 第二张绿色测试图 |
+| 一条 MR 普通评论 | [MR !12](https://gitlab.example.com/demo/teamx-demo/-/merge_requests/12) | `TeamX GitLab URL 入口验收：第一张原图（蓝色）。` | 第一张蓝色测试图 |
+| 一条现有讨论回复 | [讨论内评论 900005](https://gitlab.example.com/demo/teamx-demo/-/merge_requests/12#note_900005) | 无文字 | 第二张绿色测试图 |
 
-线程完整 ID：`680f5bcbb2f1d20b8beff17953e04503799e674f`。不新建讨论。
+线程完整 ID：`3ccc2d048839cfb13f60b93a78f5ad6d74ab5afe`。不新建讨论。
 
 | 原图 | 大小／尺寸 | SHA256 |
 | --- | --- | --- |

@@ -23,6 +23,7 @@ func TestScionRealWorkspace(t *testing.T) {
 	if os.Getenv("TEAMX_SCION_REAL") != "1" {
 		t.Skip("set TEAMX_SCION_REAL and the S2 isolated credentials/CLI inputs")
 	}
+	origin, repo, subject := scionRealInputs(t)
 	data, err := os.ReadFile(os.Getenv("TEAMX_SCION_TEST_CREDENTIALS"))
 	if err != nil {
 		t.Fatal("credentials unavailable")
@@ -31,7 +32,6 @@ func TestScionRealWorkspace(t *testing.T) {
 	if !filepath.IsAbs(bin) {
 		t.Fatal("absolute TEAMX_SCION_BIN required")
 	}
-	const origin = "https://scion.opencsg.com"
 	root := t.TempDir()
 	profiles := managerTestProfiles(t)
 	setup := func() *roomManager {
@@ -58,7 +58,10 @@ func TestScionRealWorkspace(t *testing.T) {
 	}
 	c := platformTestSave(t, m, managedPlatformRequest{ServiceEpoch: m.epoch, Caller: humanCaller, ID: strings.Repeat("d", 32), Name: "Scion Workspace acceptance", Provider: "scion", URL: origin, CLIProfile: profile})
 	c = verifyScion(t, m, c)
-	req := scionWorkspaceRequest(m, room, c)
+	if c.Validation.Account.ID.Value != subject {
+		t.Fatal("verified Scion subject mismatch")
+	}
+	req := scionRealWorkspaceRequest(m, room, c, repo)
 	req.Target.Repository.Branch = "definitely-missing-s3b"
 	if r := managerHTTP(m, "/v1/workspace/apply", req); r.Code == 200 {
 		t.Fatal("missing branch accepted")
@@ -139,7 +142,7 @@ func TestScionRealWorkspace(t *testing.T) {
 		}
 		target := filepath.Join(m.roomDir(room.RoomID), member.Workspace)
 		raw, err := os.ReadFile(filepath.Join(target, ".scion/state.json"))
-		if err != nil || json.Unmarshal(raw, &state) != nil || state.Format != 1 || state.Endpoint != origin || state.Repo != "OpenCSG/teamx-demo" || len(state.Base) != 66 {
+		if err != nil || json.Unmarshal(raw, &state) != nil || state.Format != 1 || state.Endpoint != origin || state.Repo != repo || len(state.Base) != 66 {
 			t.Fatal("invalid native clone")
 		}
 		t.Logf("role=%s independent-clone=%d repo=%s base=%s", member.AgentID, i+1, state.Repo, state.Base)

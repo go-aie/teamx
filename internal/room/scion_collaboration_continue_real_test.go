@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,12 @@ import (
 func TestScionRealDSHReviewContinuation(t *testing.T) {
 	if os.Getenv("TEAMX_SCION_S4_CONTINUE") != "1" {
 		t.Skip("explicit continuation of one inspected S4 Room required")
+	}
+	origin, repo, subject := scionRealInputs(t)
+	reviewID := os.Getenv("TEAMX_SCION_REVIEW_NUMBER")
+	reviewNumber, err := strconv.ParseUint(reviewID, 10, 64)
+	if err != nil || reviewNumber == 0 || strconv.FormatUint(reviewNumber, 10) != reviewID {
+		t.Fatal("explicit positive TEAMX_SCION_REVIEW_NUMBER required")
 	}
 	output := imageRealOutput(t)
 	report := map[string]any{"status": "failed", "scope": "continue inspected S4 Room and same Review; sequential real DSH turns", "recorded_at": time.Now().UTC()}
@@ -117,6 +124,10 @@ func TestScionRealDSHReviewContinuation(t *testing.T) {
 		}
 		return out.Bytes()
 	}
+	var identity struct{ Subject, Endpoint string }
+	if json.Unmarshal(readTool("whoami", origin), &identity) != nil || identity.Subject != subject || identity.Endpoint != origin {
+		t.Fatal("configured continuation account mismatch")
+	}
 	type review struct {
 		Repo, Target, State, Head, Author, Landed string
 		Number                                    uint64
@@ -130,15 +141,15 @@ func TestScionRealDSHReviewContinuation(t *testing.T) {
 	readReview := func() review {
 		t.Helper()
 		var v review
-		raw := readTool("review", "show", "1")
-		if json.Unmarshal(raw, &v) != nil || v.Number != 1 || v.Repo != "OpenCSG/teamx-demo" || v.Target != "main" || v.State != "open" || v.Approved || v.Landed != "" {
+		raw := readTool("review", "show", reviewID)
+		if json.Unmarshal(raw, &v) != nil || v.Number != reviewNumber || v.Repo != repo || v.Target != "main" || v.State != "open" || v.Approved || v.Landed != "" {
 			t.Fatal("existing Review mismatch", string(raw))
 		}
 		return v
 	}
 	resumeCorrection := os.Getenv("TEAMX_SCION_S4_START") == "correction"
 	v1 := readReview()
-	initialComments := readTool("review", "comments", "1")
+	initialComments := readTool("review", "comments", reviewID)
 	var initial struct{ Comments []json.RawMessage }
 	if json.Unmarshal(initialComments, &initial) != nil || (!resumeCorrection && len(initial.Comments) != 0) || (resumeCorrection && len(initial.Comments) != 1) {
 		t.Fatal("this continuation requires the inspected Review with no prior comments; inspect before proceeding")
@@ -195,7 +206,7 @@ func TestScionRealDSHReviewContinuation(t *testing.T) {
 	// No commands are prescribed: the frozen role and current tool skill must
 	// discover the native protocol and test the actual delivered implementation.
 	if !resumeCorrection {
-		post("s4-review-continue", "继续刚才的交付：Review #1 已创建，网页链接为 https://scion.opencsg.com/OpenCSG/teamx-demo/reviews/1 。请 reviewer 独立核实当前版本、测试并发布版本化普通评审；其他成员先等待评审结果。")
+		post("s4-review-continue", fmt.Sprintf("继续刚才的交付：Review #%s 已创建，网页链接为 %s/%s/reviews/%s 。请 reviewer 独立核实当前版本、测试并发布版本化普通评审；其他成员先等待评审结果。", reviewID, origin, repo, reviewID))
 		run("reviewer", "first_review")
 	} else {
 		raw, e := os.ReadFile(filepath.Join(os.Getenv("TEAMX_SCION_S4_PRIOR_EVIDENCE"), "first_review.json"))
@@ -205,10 +216,10 @@ func TestScionRealDSHReviewContinuation(t *testing.T) {
 		}
 		report["first_review"] = diagnostic
 	}
-	report["first_comments"] = json.RawMessage(readTool("review", "comments", "1"))
+	report["first_comments"] = json.RawMessage(readTool("review", "comments", reviewID))
 	post("s4-correction", "补充验收：请在刚才同一个交付中增加 stats 子命令，输出总数、未完成数和已完成数；覆盖空列表以及完成任务后的统计，更新使用说明。developer 修正并更新原 Review 交复审，reviewer 对新版本独立测试后给出结论。")
 	if resumeCorrection {
-		post("s4-correction-continue-"+filepath.Base(output), "继续尚未发布的 stats 修正：上次已修改 todo.py、test_todo.py、README.md，并执行过 14 项测试，但尚未提交发布。保留本成员已有修改，先核实当前状态和版本，再完成原任务分支发布、更新同一个 Review #1 并交复审；不要重新创建 Review。")
+		post("s4-correction-continue-"+filepath.Base(output), "继续尚未发布的 stats 修正：上次已修改 todo.py、test_todo.py、README.md，并执行过 14 项测试，但尚未提交发布。保留本成员已有修改，先核实当前状态和版本，再完成原任务分支发布、更新同一个 Review #"+reviewID+" 并交复审；不要重新创建 Review。")
 	}
 	run("developer", "correction")
 	v2 := readReview()
@@ -217,7 +228,7 @@ func TestScionRealDSHReviewContinuation(t *testing.T) {
 		t.Fatal("same Review must gain a new revision")
 	}
 	run("reviewer", "second_review")
-	finalRaw := readTool("review", "comments", "1")
+	finalRaw := readTool("review", "comments", reviewID)
 	report["final_comments"] = json.RawMessage(finalRaw)
 	var comments struct {
 		Comments []struct {

@@ -27,6 +27,7 @@ func TestScionRealDSHCollaboration(t *testing.T) {
 	if os.Getenv("TEAMX_SCION_S4_REAL") != "1" {
 		t.Skip("explicit S4 real model and remote write opt-in required")
 	}
+	origin, repo, subject := scionRealInputs(t)
 	output := imageRealOutput(t)
 	report := map[string]any{"status": "failed", "scope": "S4 real DSH development/review/revision/re-review", "recorded_at": time.Now().UTC(), "browser": "not exercised"}
 	defer imageRealReport(t, output, report)
@@ -103,11 +104,14 @@ sys.stdout.buffer.write(p.stdout);sys.stderr.buffer.write(p.stderr);sys.exit(p.r
 	if os.MkdirAll(dir, 0700) != nil || os.WriteFile(filepath.Join(dir, "credentials.json"), credentials, 0600) != nil {
 		t.Fatal("profile setup failed")
 	}
-	c := platformTestSave(t, m, managedPlatformRequest{ServiceEpoch: m.epoch, Caller: humanCaller, ID: strings.Repeat("d", 32), Name: "S4 isolated Scion", Provider: "scion", URL: "https://scion.opencsg.com", CLIProfile: profile})
+	c := platformTestSave(t, m, managedPlatformRequest{ServiceEpoch: m.epoch, Caller: humanCaller, ID: strings.Repeat("d", 32), Name: "S4 isolated Scion", Provider: "scion", URL: origin, CLIProfile: profile})
 	c = verifyScion(t, m, c)
+	if c.Validation.Account.ID.Value != subject {
+		t.Fatal("verified Scion subject mismatch")
+	}
 	report["account"] = c.Validation.Account
 	openRoomOK(t, m, room, "s4-before-workspace")
-	applyWorkspace(t, m, scionWorkspaceRequest(m, room, c))
+	applyWorkspace(t, m, scionRealWorkspaceRequest(m, room, c, repo))
 	if op := awaitWorkspace(t, m); op.Status != "completed" {
 		t.Fatal(op.Status, op.ErrorCode)
 	}
@@ -219,7 +223,7 @@ sys.stdout.buffer.write(p.stdout);sys.stderr.buffer.write(p.stderr);sys.exit(p.r
 		}
 		var v review
 		raw := readTool("review", "show", fmt.Sprint(found[0].Number))
-		if json.Unmarshal(raw, &v) != nil || v.Repo != "OpenCSG/teamx-demo" || v.State != "open" || v.Target != "main" || v.Head == "" || v.Approved || v.Landed != "" {
+		if json.Unmarshal(raw, &v) != nil || v.Repo != repo || v.State != "open" || v.Target != "main" || v.Head == "" || v.Approved || v.Landed != "" {
 			t.Fatal("invalid live review", string(raw))
 		}
 		return v

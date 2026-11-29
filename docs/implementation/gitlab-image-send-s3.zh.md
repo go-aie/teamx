@@ -1,16 +1,18 @@
 # GitLab 图文真实验收与开放
 
+> 脱敏说明：本文历史验收中的身份、实例、目标和本机标识已通用化；示例值不表示该示例环境曾通过验收。原始目标及回执保留在本地私有材料，原结果与未验边界不变。
+
 日期：2026-11-21。对应[方案](../GITLAB-IMAGE-SEND-PLAN.zh.md)阶段 3。真实 GitLab 发布、独立原图比对、原回执重查、真实通知回流和浏览器验证已完成，正式目录／执行注册已同步开放。日常服务及既有 Session 未切换；没有提交或推送代码。
 
 ## 授权与真实结果
 
-用户指定 RussellLuo 和 `product/agentichub/teamx-demo` MR !12，并明确允许新增一条文字测试讨论。实际核对账号 ID 13、项目 ID 482、MR 全局 ID 13190／IID 12。总计新增 3 条 note、上传 3 次，没有重复发送或其他平台写入：
+用户指定 demo-user 和 `demo/teamx-demo` MR !12，并明确允许新增一条文字测试讨论。实际核对账号 ID 13、项目 ID 482、MR 全局 ID 202／IID 12。总计新增 3 条 note、上传 3 次，没有重复发送或其他平台写入：
 
 | 用途 | 内容与真实结果 |
 | --- | --- |
-| 文字讨论种子 | [note 228578](https://git-devops.opencsg.com/product/agentichub/teamx-demo/-/merge_requests/12#note_228578)；正文“TeamX GitLab 图文验收讨论：仅用于验证同一线程内的单张原图回复。”；完整 discussion ID 为 `680f5bcbb2f1d20b8beff17953e04503799e674f` |
-| 真实 Agent 普通评论 | [note 228579](https://git-devops.opencsg.com/product/agentichub/teamx-demo/-/merge_requests/12#note_228579)；稳定动作 `real-gitlab-images-comment`；两行说明和蓝、绿两张原图，顺序完整 |
-| 真实 Agent 讨论回复 | [note 228580](https://git-devops.opencsg.com/product/agentichub/teamx-demo/-/merge_requests/12#note_228580)；稳定动作 `real-gitlab-images-reply`；仅第二张绿色原图，无正文，留在上述准确讨论 |
+| 文字讨论种子 | [note 900005](https://gitlab.example.com/demo/teamx-demo/-/merge_requests/12#note_900005)；正文“TeamX GitLab 图文验收讨论：仅用于验证同一线程内的单张原图回复。”；完整 discussion ID 为 `3ccc2d048839cfb13f60b93a78f5ad6d74ab5afe` |
+| 真实 Agent 普通评论 | [note 900006](https://gitlab.example.com/demo/teamx-demo/-/merge_requests/12#note_900006)；稳定动作 `real-gitlab-images-comment`；两行说明和蓝、绿两张原图，顺序完整 |
+| 真实 Agent 讨论回复 | [note 900007](https://gitlab.example.com/demo/teamx-demo/-/merge_requests/12#note_900007)；稳定动作 `real-gitlab-images-reply`；仅第二张绿色原图，无正文，留在上述准确讨论 |
 
 普通评论的准确说明：
 

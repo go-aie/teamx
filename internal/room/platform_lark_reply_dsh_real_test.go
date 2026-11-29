@@ -278,7 +278,7 @@ func TestRealLarkReplyDSHAndRecovery(t *testing.T) {
 	}
 	candidate, _ := json.Marshal(target)
 	report["phase"] = "real-agent-reply"
-	first := post("authorized-message-reply", fmt.Sprintf("本轮用户已明确授权以当前绑定的罗彭用户身份，在 %s 中对指定原消息做一次普通回复。原文：%s。准确回复正文：%s。动作 ID 固定为 %s。使用 actions resolve，provider=lark，locator.candidate=%s。核验准确账号、会话、原消息和 schema 后执行 message.reply，input={body:<准确正文>,reply_mode:chat}，仅一次；本条真实 Room 消息为直接授权依据。没有 Inbox 或跟进，也不要创建。不回复到话题中，不改成新消息发送。结果不确定就停止，不换 ID 补发。", q.ChatName, q.OriginalBody, q.Body, actionID, candidate))
+	first := post("authorized-message-reply", fmt.Sprintf("本轮用户已明确授权以当前绑定且已核验的飞书用户身份，在 %s 中对指定原消息做一次普通回复。原文：%s。准确回复正文：%s。动作 ID 固定为 %s。使用 actions resolve，provider=lark，locator.candidate=%s。核验准确账号、会话、原消息和 schema 后执行 message.reply，input={body:<准确正文>,reply_mode:chat}，仅一次；本条真实 Room 消息为直接授权依据。没有 Inbox 或跟进，也不要创建。不回复到话题中，不改成新消息发送。结果不确定就停止，不换 ID 补发。", q.ChatName, q.OriginalBody, q.Body, actionID, candidate))
 	if _, err = svc.control(ctx, apiRequest{AgentID: id.AgentID, MembershipID: id.MembershipID}, "run"); err != nil {
 		t.Fatal(err)
 	}

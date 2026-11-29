@@ -159,7 +159,7 @@ func TestScionProgramWorkspaceUsesBoundPairAndSnapshot(t *testing.T) {
 		return runScionPreparation(ctx, dir, env, exe, args...)
 	}
 	execute := m.scionWorkspaceExecute(room.RoomIdentity, target, run)
-	if _, err := execute(t.Context(), t.TempDir(), nil, "ignored-old-program", "--json", "repo", "info", "OpenCSG/teamx-demo"); err != nil {
+	if _, err := execute(t.Context(), t.TempDir(), nil, "ignored-old-program", "--json", "repo", "info", "demo/teamx-demo"); err != nil {
 		t.Fatal(err)
 	}
 	if len(commands) != 3 || !slices.Equal(commands[0], []string{"--version"}) || !slices.Equal(commands[1], []string{"--json", "whoami", c.URL}) {

@@ -3036,7 +3036,7 @@ test("Lark Inbox separates channel, sender and conversation while retaining sour
     {...common,structured:false,text:"飞书 · 旧消息\n原始正文，没有发送者元信息"},
     {...common,sender:actor("本人姓名","ou_self",true),text:"新消息"},
     {...common,sender:actor("张三","ou_peer"),changed:true,text:"更正后的正文"},
-    {...common,sender:actor("雷九零","ou_peer"),conversation:chat("迭代v0.10.0","topic"),mentions:[actor("罗彭","ou_self",true)],text:"@罗彭（open_id: ou_self；当前接收账号） 请确认"},
+    {...common,sender:actor("同事甲","ou_peer"),conversation:chat("迭代v0.10.0","topic"),mentions:[actor("测试用户","ou_self",true)],text:"@测试用户（open_id: ou_self；当前接收账号） 请确认"},
     {...common,sender:actor("本人姓名","ou_self",true),context_only:true,text:"已代发"},
   ];
   api.hook=(path)=>{
@@ -3080,7 +3080,7 @@ test("Lark Inbox separates channel, sender and conversation while retaining sour
   assert.equal(part(rows[6],"inbox-chat").textContent,"迭代v0.10.0");
   assert.equal(part(rows[6],"message-text").markdownOptions.compactLarkMentions,true);
   assert.equal(part(rows[6],"message-text").textContent,items[6].text);
-  assert.match(elementText(part(rows[6],"inbox-source-details")),/罗彭（我）/);
+  assert.match(elementText(part(rows[6],"inbox-source-details")),/测试用户（我）/);
   assert.equal(part(rows[7],"inbox-sender").textContent,"本人姓名（我） · Agent 代发");
   assert.match(elementText(part(rows[7],"inbox-source-details")),/进展上下文，不触发新的自动回复或待办/);
   assert.equal(api.calls.some(call=>/confirm|member\/run/.test(call.path)),false);
@@ -3720,16 +3720,16 @@ test("Scion Workspace chooses its type and verified connection without Git suffi
   const choices=ui.el("workspace-connection").children.map(x=>x.value);
   assert.deepEqual(choices,["","c".repeat(32)]);
   assert.match(ui.el("workspace-connection").children[1].textContent,/alice/);
-  ui.el("workspace-repo-url").value="https://scion.invalid/OpenCSG/teamx-demo";
+  ui.el("workspace-repo-url").value="https://scion.invalid/demo/teamx-demo";
   ui.el("workspace-connection").value="c".repeat(32);await ui.el("workspace-connection").emit("change");
   await ui.el("workspace-form").emit("submit");
   const sent=api.calls.find(c=>c.path==="/v1/workspace/apply").data;
-  assert.deepEqual(sent.target.repository,{kind:"scion",url:"https://scion.invalid/OpenCSG/teamx-demo",branch:"main"});
-  assert.deepEqual(sent.target.binding,{provider:"scion",url:"https://scion.invalid",project:"OpenCSG/teamx-demo",platform_id:"c".repeat(32)});
+  assert.deepEqual(sent.target.repository,{kind:"scion",url:"https://scion.invalid/demo/teamx-demo",branch:"main"});
+  assert.deepEqual(sent.target.binding,{provider:"scion",url:"https://scion.invalid",project:"demo/teamx-demo",platform_id:"c".repeat(32)});
   assert.equal(sent.platform_version,3);
   await openWorkspaceSettings(ui);
   assert.equal(ui.el("workspace-kind").value,"scion");assert.equal(ui.el("workspace-kind").disabled,true);
-  assert.match(ui.el("workspace-credential-status").textContent,/Scion.*OpenCSG\/teamx-demo/);
+  assert.match(ui.el("workspace-credential-status").textContent,/Scion.*demo\/teamx-demo/);
   const reload=await launch(api,ui.saved);await openWorkspaceSettings(reload);
   assert.equal(reload.el("workspace-kind").value,"scion");assert.equal(reload.el("workspace-connection").value,"c".repeat(32));
 });
@@ -3739,7 +3739,7 @@ test("Scion Workspace rejects unverified and mismatched platforms before retaini
     const api=workspaceServer();api.platforms.push({id:"c".repeat(32),provider:"scion",name:"Scion",url:"https://other.invalid",version:1,validation:{status:valid ? "valid" : "unverified"}});
     const ui=await launch(api);await editWorkspace(ui);
     ui.el("workspace-kind").value="scion";await ui.el("workspace-kind").emit("change");
-    ui.el("workspace-repo-url").value="https://scion.invalid/OpenCSG/teamx-demo";
+    ui.el("workspace-repo-url").value="https://scion.invalid/demo/teamx-demo";
     ui.el("workspace-connection").value="c".repeat(32);
     await ui.el("workspace-form").emit("submit");
     assert.equal(api.calls.some(c=>c.path==="/v1/workspace/apply"),false);

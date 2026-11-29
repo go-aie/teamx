@@ -24,10 +24,10 @@ config.write_text(json.dumps(state))
 def emit(value):print(json.dumps(value))
 if args==["--version"]:
  print("scn 0.1.13");sys.exit(0)
-assert args[:7]==["--endpoint","https://scion.opencsg.com","--hub","https://scion.opencsg.com","--repo","OpenCSG/teamx-demo","--json"],args
+assert args[:7]==["--endpoint","https://scion.example.com","--hub","https://scion.example.com","--repo","demo/teamx-demo","--json"],args
 args=args[7:];command=args[0]
-if command=="whoami":emit({"subject":{"identity":"other","anonymous":"anonymous"}.get(state.get("mode"),"csgship"),"endpoint":"https://other.invalid" if state.get("mode")=="instance" else "https://scion.opencsg.com","auth_required":True})
-elif args[:2]==["repo","info"]:emit({"name":"OpenCSG/teamx-demo","archived":False})
+if command=="whoami":emit({"subject":{"identity":"other","anonymous":"anonymous"}.get(state.get("mode"),"demo-user"),"endpoint":"https://other.invalid" if state.get("mode")=="instance" else "https://scion.example.com","auth_required":True})
+elif args[:2]==["repo","info"]:emit({"name":"demo/teamx-demo","archived":False})
 elif args[:2]==["branch","ls"]:
  branches=[{"name":"main","changeset":state["source"]}]
  branch=state.get("branch")
@@ -36,7 +36,7 @@ elif args[:2]==["branch","ls"]:
  emit({"branches":branches})
 elif command=="clone":
  p=pathlib.Path(args[2]);(p/".scion").mkdir(parents=True)
- (p/".scion/state.json").write_text(json.dumps({"endpoint":"https://scion.opencsg.com","repo":"OpenCSG/teamx-demo","base":state["source"]}))
+ (p/".scion/state.json").write_text(json.dumps({"endpoint":"https://scion.example.com","repo":"demo/teamx-demo","base":state["source"]}))
  (p/"README.md").write_text("original repository file\n");emit({"cloned":True})
 elif command=="status":emit({"ref":"main","base":state["source"],"pending":None,"added":[],"modified":[],"deleted":[],"conflicted":[]})
 elif command=="switch":
@@ -49,7 +49,7 @@ elif command=="land":
  if state.get("mode")=="unknown":print("controlled lost response",file=sys.stderr);sys.exit(4)
  emit({"landed":state["head"]})
 elif command=="show":emit({"commit":{"id":state["head"],"author":"TeamX overlap base","email":"overlap-base@teamx.local","parents":[state["source"]]}})
-elif command=="reflog":emit({"entries":[{"changeset":state["head"],"actor":"csgship","move":"fast-forward"}]})
+elif command=="reflog":emit({"entries":[{"changeset":state["head"],"actor":"demo-user","move":"fast-forward"}]})
 elif command=="cat":
  head,name=args[1].split(":",1);content=state["files"][name]
  if state.get("mode")=="content" and name=="overlap_todo.py":content+="\n# changed remotely\n"
@@ -71,12 +71,15 @@ class PrepareOverlap(unittest.TestCase):
         self.scn.write_text(f"#!{sys.executable}\n" + FAKE)
         self.scn.chmod(0o700)
 
-    def run_prepare(self, *, publish=True, mode=""):
+    def run_prepare(self, *, publish=True, mode="", repo="demo/teamx-demo", subject="demo-user"):
         state = json.loads(self.config.read_text())
         state["mode"] = mode
         self.config.write_text(json.dumps(state))
         env = {**os.environ, "SCION_CONFIG_FILE": str(self.config), "EXPERIMENT_API_KEY": "must-not-be-forwarded"}
         return subprocess.run([sys.executable, str(PREPARE), "--scn", str(self.scn),
+                               "--endpoint", "https://scion.example.com",
+                               *(["--repo", repo] if repo is not None else []),
+                               *(["--subject", subject] if subject is not None else []),
                                "--run-id", "offline", "--output", str(self.output),
                                *(["--publish"] if publish else [])],
                               env=env, capture_output=True, text=True, timeout=60)
@@ -86,6 +89,20 @@ class PrepareOverlap(unittest.TestCase):
 
     def report(self):
         return json.loads((self.output / "report.json").read_text())
+
+    def test_missing_repository_never_prepares_output_or_calls_native_cli(self):
+        result = self.run_prepare(repo=None)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--repo", result.stderr)
+        self.assertFalse(self.output.exists())
+        self.assertNotIn("calls", self.state())
+
+    def test_missing_subject_never_prepares_output_or_calls_native_cli(self):
+        result = self.run_prepare(subject=None)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--subject", result.stderr)
+        self.assertFalse(self.output.exists())
+        self.assertNotIn("calls", self.state())
 
     def test_local_preparation_runs_real_base_tests_without_cli_or_remote(self):
         result = self.run_prepare(publish=False)
@@ -116,7 +133,7 @@ class PrepareOverlap(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.report()["remote_writes_may_have_started"])
         self.assertEqual(self.report()["whoami"]["subject"], "other")
-        self.assertIn("expected 'csgship', got 'other'", result.stderr)
+        self.assertIn("expected 'demo-user', got 'other'", result.stderr)
         self.assertFalse(any("clone" in call or "switch" in call for call in self.state()["calls"]))
 
     def test_anonymous_is_reported_as_logged_out_with_reuse_guidance(self):

@@ -527,7 +527,7 @@ User 目录、会话用户绑定及空间 owner 校验在 S1 已具备。S3 隔�
 
 2026-11-24 S4a 实施：按用户确认沿用 CSGClaw 自有 SSO，认证模块、登录路由、用户／会话持久登记、按 owner 的空间目录与本机 CLI 停用／撤权结清已接通，本地双用户及恢复检查通过。真实 SSO、远端状态检测与完整 Linux 组合验收仍待完成，S4a 正式出口和 S3 前置门槛保持。回调支持字面回环 IP 的本机 HTTP 验收，远程继续要求 HTTPS；详情见[SSO 与用户生命周期记录](implementation/opencsg-auth-preflight.zh.md)。
 
-参考仓库为 `/Users/russellluo/Projects/work/opencsg/projects/csgclaw`，本次只读源码基准 HEAD `7227930b0ff534db0154c2d98e02010727b29da9`，所列认证文件无工作树差异；不是远端登录验收。主要参考：
+参考仓库为 `../csgclaw`，本次只读源码基准 HEAD `7227930b0ff534db0154c2d98e02010727b29da9`，所列认证文件无工作树差异；不是远端登录验收。主要参考：
 
 - [登录服务](../../../work/opencsg/projects/csgclaw/internal/auth/login.go)：`Login`／`buildLoginURL` 使用 `/sso/login?redirect_url=...`；回调接收 `jwt_token`／`jwt`，读取 `current_user`／`uuid`，再通过 CSGHub `/api/v1/user/{user}/tokens?app=git` 请求及用户资料查询完成账号接入。当前这条链是 OpenCSG 自有 SSO 协议，不直接称作已实现的 OIDC。
 - [HTTP 登录入口与回调](../../../work/opencsg/projects/csgclaw/internal/api/auth.go)、[登录站点目录](../../../work/opencsg/projects/csgclaw/internal/api/auth_login_sites.go)与[站点探测](../../../work/opencsg/projects/csgclaw/internal/api/auth_site_check.go)：参考登录跳转、回跳、错误反馈及站点校验的职责划分。TeamX 托管认证站点由部署者配置，站点目录只作选择参考，普通用户提交的 URL 不成为受信身份源。

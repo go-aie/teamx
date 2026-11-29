@@ -30,8 +30,8 @@ func TestNotificationContentPreservesNativeIdentityAndBoundsMetadata(t *testing.
 func TestSavedNotificationEnvelopeKeepsUnknownEvidenceExplicit(t *testing.T) {
 	item := notification.Item{Source: platform.SourceRef{Instance: "https://open.feishu.cn", Reference: platform.NotificationReference{RecipientID: platform.ExternalID{Namespace: "lark:open_id:cli_fixture", Value: "ou_self"}, ChatID: platform.ExternalID{Namespace: "lark:chat_id:cli_fixture", Value: "oc_chat"}}}}
 	for _, text := range []string{
-		"飞书 · 研发群\n发送者：罗彭（我）\n@同事（open_id: ou_peer） 原文",
-		"飞书 · 研发群\n发送者：罗彭（open_id: ou_self；当前接收账号本人）\n@同事（open_id: ou_peer） 原文",
+		"飞书 · 研发群\n发送者：测试用户（我）\n@同事（open_id: ou_peer） 原文",
+		"飞书 · 研发群\n发送者：测试用户（open_id: ou_self；当前接收账号本人）\n@同事（open_id: ou_peer） 原文",
 	} {
 		item.Text = text
 		c := SavedContent(item)

@@ -25,14 +25,15 @@ func TestScionParallelDevelopmentEnvironment(t *testing.T) {
 	if os.Getenv("TEAMX_SCION_PARALLEL_PREPARE") != "1" {
 		t.Skip("explicit offline environment preparation opt-in required")
 	}
+	origin, repo, subject := scionRealInputs(t)
 	configPath, cli := os.Getenv("TEAMX_SCION_CONFIG"), os.Getenv("TEAMX_SCION_TEAMX_BIN")
-	platformID, repo := os.Getenv("TEAMX_SCION_PLATFORM_ID"), os.Getenv("TEAMX_SCION_REPO")
+	platformID := os.Getenv("TEAMX_SCION_PLATFORM_ID")
 	createID := os.Getenv("TEAMX_SCION_CREATE_ID")
 	if !filepath.IsAbs(configPath) || !filepath.IsAbs(cli) || platformID == "" || !workspaceProjectPath(repo) || !safeMembershipID(createID) {
 		t.Fatal("absolute config/CLI, existing platform ID, canonical repo and unique create ID required")
 	}
 	output := imageRealOutput(t)
-	report := map[string]any{"status": "failed", "recorded_at": time.Now().UTC(), "account_mode": "shared", "expected_subject": "csgship", "browser": "not exercised", "dsh": "no model turns", "remote_writes": false}
+	report := map[string]any{"status": "failed", "recorded_at": time.Now().UTC(), "account_mode": "shared", "expected_subject": subject, "browser": "not exercised", "dsh": "no model turns", "remote_writes": false}
 	defer imageRealReport(t, output, report)
 	config, err := readStartupConfig(configPath, true, false)
 	if err != nil || config.Runtime == nil || config.Server.DataDir == nil || config.Server.TeamsDir == nil || config.Server.SessionMaxTurns == nil {
@@ -100,8 +101,8 @@ func TestScionParallelDevelopmentEnvironment(t *testing.T) {
 		t.Fatal("existing platform not found")
 	}
 	request("/v1/platforms/verify", managedPlatformRequest{ServiceEpoch: m.epoch, Caller: human, ID: platformID, Version: platform.Version}, &platform)
-	if platform.Provider != "scion" || platform.Validation.Status != "valid" || platform.Validation.Account.ID.Value != "csgship" {
-		t.Fatal("existing platform must verify as Scion csgship")
+	if platform.Provider != "scion" || platform.URL != origin || platform.Validation.Status != "valid" || platform.Validation.Account.ID.Value != subject {
+		t.Fatal("existing platform must verify as the configured Scion instance and subject")
 	}
 	report["platform_id"], report["instance"], report["repo"] = platform.ID, platform.URL, repo
 	var room roomSummary
@@ -211,7 +212,7 @@ func TestScionParallelDevelopmentEnvironment(t *testing.T) {
 		}
 		whoami := run("--json", "whoami", platform.URL)
 		var identity struct{ Subject, Endpoint string }
-		if json.Unmarshal(whoami, &identity) != nil || identity.Subject != "csgship" || identity.Endpoint != platform.URL {
+		if json.Unmarshal(whoami, &identity) != nil || identity.Subject != subject || identity.Endpoint != platform.URL {
 			t.Fatal("member identity mismatch", member.AgentID)
 		}
 		repoInfo := run("--json", "repo", "info", repo)

@@ -1,16 +1,18 @@
 # 飞书图文发送：真实验收与开放
 
+> 脱敏说明：本文历史验收中的身份、实例、目标和本机标识已通用化；示例值不表示该示例环境曾通过验收。原始目标及回执保留在本地私有材料，原结果与未验边界不变。
+
 日期：2026-11-21。对应[方案](../LARK-IMAGE-SEND-PLAN.zh.md)阶段 4。
 
 状态：真实 DSH／Agent → 托管动作 → 飞书 user → 本人／指定单群的六个内容样本及只读回流检查通过。正式能力 schema 与托管执行共同开放 Room 原图发送，普通回复保持文字。代码开放后的组件、race 和浏览器结果见下文。日常服务未重启，既有 Session 未轮换；代码注册完成不代表正在运行的旧二进制已经采用。
 
 ## 账号、目标与批准范围
 
-用户明确指定「罗彭-qa 测试群」，并批准完整验收、补齐权限以及修复后的额外本人纯多图复验。沿用原 profile `cli_a954531d70f99cdb`，用户罗彭 `ou_7d4bcb9114144c5ae2c92b4fd2c3c627`，未选择机器人或替代账号。
+用户明确指定「测试用户-qa 测试群」，并批准完整验收、补齐权限以及修复后的额外本人纯多图复验。沿用原 profile `cli_0123456789abcdef`，用户测试用户 `ou_11111111111111111111111111111111`，未选择机器人或替代账号。
 
-本人自聊为 `oc_69b92a6c8b1ae12c6db9feb5e53c1145`；群为 `oc_b6ccfe7a898b71ed34ab8d1badd8d662`。原生搜索只有一个准确候选，独立 GET 核实群为普通内部 group／chat、normal、all_members，成员查询核实当前用户在群内；本人关系另行核实。原生账号 GET 的租户标识为准，不使用搜索结果中的不同标识代替。
+本人自聊为 `oc_22222222222222222222222222222222`；群为 `oc_33333333333333333333333333333333`。原生搜索只有一个准确候选，独立 GET 核实群为普通内部 group／chat、normal、all_members，成员查询核实当前用户在群内；本人关系另行核实。原生账号 GET 的租户标识为准，不使用搜索结果中的不同标识代替。
 
-初次图片预检准确报 `image_upload_application_scopes_missing`，原文字能力仍 ready。用户在[原应用权限页](https://open.feishu.cn/app/cli_a954531d70f99cdb/auth)开通用户身份 `im:resource`，随后完成原账号的最小 scope 用户授权。重新核验账号和目标后，`TestRealLarkImageSendPreflight` 通过。未修改其他成员绑定或日常订阅。
+初次图片预检准确报 `image_upload_application_scopes_missing`，原文字能力仍 ready。用户在[原应用权限页](https://open.feishu.cn/app/cli_0123456789abcdef/auth)开通用户身份 `im:resource`，随后完成原账号的最小 scope 用户授权。重新核验账号和目标后，`TestRealLarkImageSendPreflight` 通过。未修改其他成员绑定或日常订阅。
 
 准确样本（本地验收文件 `input.json`）固定账号、目标、说明、原图 SHA256 和外部持久调用目录，不含凭据。两张 320×200 PNG 为非业务测试图：红底一条白柱（本地验收文件 `image-1.png`）、蓝底两条白柱（本地验收文件 `image-2.png`）。它们通过实际 HTTP 上传并发布到隔离 Room，由 Agent 从正式读取／History 选择源引用。
 

@@ -81,8 +81,8 @@ test("bare links stop before Chinese prose and leave the suffix available for Ma
   const url = "https://scion.opencsg.com";
   const note = "https://gitlab.example.com/group/project/-/merge_requests/12#note_228622";
   for (const [source, href, suffix] of [
-    [url + "；仓库 OpenCSG/teamx-demo", url + "/", "；仓库 OpenCSG/teamx-demo"],
-    [url + "、实际账号 csgship", url + "/", "、实际账号 csgship"],
+    [url + "；仓库 demo/teamx-demo", url + "/", "；仓库 demo/teamx-demo"],
+    [url + "、实际账号 demo-user", url + "/", "、实际账号 demo-user"],
     [note + "（note 228622）", note, "（note 228622）"],
     [note + "，已完成", note, "，已完成"],
     [note + "。下一步", note, "。下一步"],
@@ -121,7 +121,7 @@ test("Chinese URLs and explicit destinations retain their address without guessi
       assert.ok(/<\/a>[（，]/u.test(html), source);
     }
   }
-  const file = "https://scion.opencsg.com/OpenCSG/teamx-demo/tree/" + "a".repeat(64) + "/design.md";
+  const file = "https://scion.opencsg.com/demo/teamx-demo/tree/" + "a".repeat(64) + "/design.md";
   assert.ok(markdownHTML(file).includes(`href="${file}"`));
 });
 
@@ -397,10 +397,10 @@ for (const provider of ["lark", "gitlab"]) test(`${provider} image preview follo
 });
 
 test("compact Lark mentions show names and keep identity in tooltips without rewriting code or link destinations", () => {
-  const mention = "@罗彭（open_id: ou_reader；当前接收账号）";
+  const mention = "@测试用户（open_id: ou_reader；当前接收账号）";
   const options = {compactLarkMentions:true};
   const html = markdownHTML(`${mention} 请确认，@张三（user_id: user_peer） 收到\n\n\`${mention}\`\n\n\`\`\`text\n${mention}\n\`\`\`\n\n[原消息](https://example.com/?user=ou_reader)`, options);
-  assert.ok(html.includes('title="open_id: ou_reader；当前接收账号">@罗彭</span>'));
+  assert.ok(html.includes('title="open_id: ou_reader；当前接收账号">@测试用户</span>'));
   assert.ok(html.includes('title="user_id: user_peer">@张三</span>'));
   assert.ok(html.includes(`<code>${mention}</code>`));
   assert.ok(html.includes(`<pre><code class="language-text">${mention}\n</code></pre>`));

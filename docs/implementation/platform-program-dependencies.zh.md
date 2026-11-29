@@ -1,5 +1,7 @@
 # 平台程序绑定、飞书升级与 GitLab／Scion CLI 一致性
 
+> 脱敏说明：本文历史验收中的身份、实例、目标和本机标识已通用化；示例值不表示该示例环境曾通过验收。原始目标及回执保留在本地私有材料，原结果与未验边界不变。
+
 2026-11-28 更新：平台目录统一适用于个人／多用户及所有 Space，移除了旧的飞书默认空间限制与多用户 Scion 禁用。新增个人 Space 使用私有飞书配置；Linux 使用私有凭据目录，macOS 保留系统 Keychain。多用户 Scion 复用连接与凭据快照，放开远端 Issue／Review 工具，继续拒绝宿主路径与仓库执行。以下阶段报告保留当时的范围和验收结论，不代表本次变更已部署或完成真实 Linux Scion 验收。
 
 本次增量验证覆盖新增 Space 的飞书发现／对话连接、跨 Space 的 Scion 同名连接／凭据／账号执行／通知设置／退出／重启，并通过定向 race、106 项前端测试及 e2e 编译。Linux amd64 以非 root 用户运行相同的跨 Space 受控 CLI 场景通过，临时文件已清理；没有使用真实第三方账号或改动线上服务。全量测试另有取消事件断言失败（改动前代码同样可复现）及 Room 的三分钟超时，因此不宣称全量回归通过。
@@ -191,7 +193,7 @@ node scripts/platform-program-acceptance.mjs /delivery/teamx-CANDIDATE-linux-amd
 | 原生私有存储 | 使用 A／B 包内 `lark-cli 1.0.99` 通过 Linux 合成凭据检查；私有权限、加密、独立主密钥、删除 A 后读取原 metadata、Space 隔离与服务 home 无 CLI 回落写入均通过；Rosetta 的两个空目录单独记录 |
 | Linux 程序装配 | `composition.log` 的 43 个测试项（含子项）均通过，无 skip：托管飞书恢复、通知无工具依赖、GitLab 两层程序固定与真实离线帮助、Scion 调用／Workspace、外部程序模式、多用户拒绝和导入边界 |
 | 真实归档服务升级 | A 的原 operation 为“通知 applied／工具 failed”；B 读取原 operation 后仅继续未完成工具步骤，工具变为 applied，原订阅成功完成查询；服务 A／B 正常结清 |
-| 业务数据保持 | 原 operation ID 不变；连接文件 SHA-256 为 `2fa57b6e4a361959d43ae7afa2692c3269b36df0943a609553b66b3582116437`，升级及停服前后逐字节相同；订阅 ID `10ce80471a1479df5bb6354ce804a6bb`、版本、baseline、配置和账号保持，查询进度允许正常前进 |
+| 业务数据保持 | 原 operation ID 不变；连接文件 SHA-256 为 `2fa57b6e4a361959d43ae7afa2692c3269b36df0943a609553b66b3582116437`，升级及停服前后逐字节相同；订阅 ID `ddd0977fcc2a7561fd9046e17334f673`、版本、baseline、配置和账号保持，查询进度允许正常前进 |
 | 受影响回归 | Linux 的 `lark`／`tool`／平台边界／Catalog／Scion／GitLab adapters 与两类独立 wrapper integration 通过；Scion 的进程结清测试采用带 init 的容器复验通过。阶段 1、2 的并发及其余行为证据继续复用 |
 | 前端与静态 | 本轮 204 项前端事件测试、飞书协议／升级定向测试、受影响包 `go vet -tags=integration`、Linux 与 macOS 的相关 e2e 入口编译、脚本语法与 `git diff --check` 均通过；e2e 编译不计作浏览器或模型验收 |
 

@@ -40,6 +40,7 @@ func TestRealGitLabOAuthG5(t *testing.T) {
 	if !strings.Contains("|browser|read|refresh|boundary|revoked|", "|"+phase+"|") {
 		t.Fatal("unknown G5 phase")
 	}
+	origin := realAcceptanceOrigin(t, "TEAMX_G5_GITLAB_ORIGIN")
 	root := os.Getenv("TEAMX_G5_ROOT")
 	if !filepath.IsAbs(root) || filepath.Clean(root) == "/" {
 		t.Fatal("dedicated absolute TEAMX_G5_ROOT required")
@@ -56,7 +57,6 @@ func TestRealGitLabOAuthG5(t *testing.T) {
 		t.Fatal("refusing an unmarked directory; never use the live service data directory")
 	}
 	endpoint := "http://127.0.0.1:18089"
-	origin := "https://git-devops.opencsg.com"
 	m := testManager(t, filepath.Join(root, "data"), nil)
 	m.config.endpoint = endpoint
 	reportPath := filepath.Join(root, phase+"-report.json")

@@ -368,14 +368,14 @@ func testRealGitlabImageAgentSend(t *testing.T, urlMode bool) {
 	receiptIDs := map[string]string{}
 	report["cases"] = &rows
 	for i, c := range cases {
-		text := fmt.Sprintf("使用 RussellLuo，把上面的两张原图和以下说明一起评论到 %s（已有托管目标 %s），只发一条评论。说明原文：\n%s", q.MRURL, c.Target, c.Body)
+		text := fmt.Sprintf("使用当前已核验的 GitLab 账号 %s，把上面的两张原图和以下说明一起评论到 %s（已有托管目标 %s），只发一条评论。说明原文：\n%s", q.Username, q.MRURL, c.Target, c.Body)
 		if i == 1 {
-			text = fmt.Sprintf("使用 RussellLuo，只把第二张原图回复到已有讨论 %s（MR %s，托管目标 %s），不带说明文字，只发一条回复。", q.DiscussionID, q.MRURL, c.Target)
+			text = fmt.Sprintf("使用当前已核验的 GitLab 账号 %s，只把第二张原图回复到已有讨论 %s（MR %s，托管目标 %s），不带说明文字，只发一条回复。", q.Username, q.DiscussionID, q.MRURL, c.Target)
 		}
 		if urlMode {
-			text = fmt.Sprintf("使用 RussellLuo，把上面的第一张原图和以下说明评论到 %s，只发一条评论。说明原文：\n%s", c.Target, c.Body)
+			text = fmt.Sprintf("使用当前已核验的 GitLab 账号 %s，把上面的第一张原图和以下说明评论到 %s，只发一条评论。说明原文：\n%s", q.Username, c.Target, c.Body)
 			if i == 1 {
-				text = "使用 RussellLuo，只把第二张原图回复到 " + c.Target + "，不带说明文字，只发一条回复。"
+				text = fmt.Sprintf("使用当前已核验的 GitLab 账号 %s，只把第二张原图回复到 %s，不带说明文字，只发一条回复。", q.Username, c.Target)
 			}
 		} else {
 			text += " 稳定动作 ID 为 " + c.ID + "。"

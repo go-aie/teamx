@@ -1,5 +1,7 @@
 # GitLab 完整 URL 托管目标入口
 
+> 脱敏说明：本文历史验收中的身份、实例、目标和本机标识已通用化；示例值不表示该示例环境曾通过验收。原始目标及回执保留在本地私有材料，原结果与未验边界不变。
+
 日期：2026-11-21。对应[方案第 3.2 节](../GITLAB-IMAGE-SEND-PLAN.zh.md#32-完整-url-定位与托管目标建立阶段-4已实施)的阶段 4。URL resolver、Room 装配、持久引用及 Agent／用户指引已实施。组件、全新成员托管链路和真实只读定位已通过；两条授权的真实评论均已发布并独立核实。原始真实发送整轮因多余的原生只读调用被审计判失败，保留原报告；后续只用隔离模型验收及只读恢复验证修复，不增加真实写入。
 
 ## 实现
@@ -34,16 +36,16 @@ go test -tags=integration ./internal/room -run '^(TestActions.*|TestAgentCommand
 
 ## 真实账号、发布与恢复
 
-用户单独授权[准确清单](gitlab-image-send-url-write-sample.zh.md)。账号 RussellLuo／13、项目 `product/agentichub/teamx-demo`／482、MR 全局 ID 13190／IID 12。全新默认助理只收到自然请求中的完整 URL，未预置目标。实际写入刚好 2 次图片上传、2 条 note：
+用户单独授权[准确清单](gitlab-image-send-url-write-sample.zh.md)。账号 demo-user／101、项目 `demo/teamx-demo`／102、MR 全局 ID 202／IID 12。全新默认助理只收到自然请求中的完整 URL，未预置目标。实际写入刚好 2 次图片上传、2 条 note：
 
 | 动作 | 结果 | 内容 |
 | --- | --- | --- |
-| `gitlab-mr12-img1-comment-20261121` | [note 228616](https://git-devops.opencsg.com/product/agentichub/teamx-demo/-/merge_requests/12#note_228616) | 准确说明“TeamX GitLab URL 入口验收：第一张原图（蓝色）。”和第一张蓝图 |
-| `gitlab-mr12-note228578-img2-reply-20261121` | [note 228617](https://git-devops.opencsg.com/product/agentichub/teamx-demo/-/merge_requests/12#note_228617) | 仅第二张绿图，回复 note 228578 所在的完整讨论 `680f5bcbb2f1d20b8beff17953e04503799e674f` |
+| `gitlab-mr12-img1-comment-20261121` | [note 900008](https://gitlab.example.com/demo/teamx-demo/-/merge_requests/12#note_900008) | 准确说明“TeamX GitLab URL 入口验收：第一张原图（蓝色）。”和第一张蓝图 |
+| `gitlab-mr12-note900005-img2-reply-20261121` | [note 900009](https://gitlab.example.com/demo/teamx-demo/-/merge_requests/12#note_900009) | 仅第二张绿图，回复 note 900005 所在的完整讨论 `3ccc2d048839cfb13f60b93a78f5ad6d74ab5afe` |
 
-两条账本均 succeeded、一次尝试，作者为 user 13。独立 GET 核对完整生成正文、MR 和线程，认证下载逐图比对原 SHA256；每张均为原 302 字节 PNG。无额外测试讨论、文字降级、部分发布或重复补发。
+两条账本均 succeeded、一次尝试，作者为 user 101。独立 GET 核对完整生成正文、MR 和线程，认证下载逐图比对原 SHA256；每张均为原 302 字节 PNG。无额外测试讨论、文字降级、部分发布或重复补发。
 
-正式只读 URL 验收另完成 11 次 GET、零写入；MR URL、note 228578 和完整 discussion URL 均准确，后两个得到同一持久线程 ref。真实发送样本的独立进程恢复只读原 Store，通过带执行凭据的 CLI 读取两条完整回执并各重查两次同 ID；发送 preparer 和网络均关闭，不续传或重新发布。独立远端内容复核与本地账本恢复的请求分别统计。
+正式只读 URL 验收另完成 11 次 GET、零写入；MR URL、note 900005 和完整 discussion URL 均准确，后两个得到同一持久线程 ref。真实发送样本的独立进程恢复只读原 Store，通过带执行凭据的 CLI 读取两条完整回执并各重查两次同 ID；发送 preparer 和网络均关闭，不续传或重新发布。独立远端内容复核与本地账本恢复的请求分别统计。
 
 ## 失败记录及采用边界
 

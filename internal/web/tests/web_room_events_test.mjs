@@ -4,7 +4,7 @@ import { roomEventDisplayText } from "../assets/room-events.mjs";
 import { launch } from "./web_app_harness.mjs";
 import { fixture } from "./web_member_platform_fixture.mjs";
 
-const title = "给本人飞书私聊发一条消息（罗彭）";
+const title = "给本人飞书私聊发一条消息（测试用户）";
 const summary = `定时任务到期：${title}`;
 const due = {
   seq: 1, type: "event", author: { kind: "system", id: "calendar" }, created_at: "2026-11-19T08:53:00Z",

@@ -1,5 +1,7 @@
 # 扩展与按需构建的基线及分支交接
 
+> 脱敏说明：本文历史验收中的身份、实例、目标和本机标识已通用化；示例值不表示该示例环境曾通过验收。原始目标及回执保留在本地私有材料，原结果与未验边界不变。
+
 日期：2026-11-20。对应[第二阶段方案 P0](../../GORDIS-PLUGIN-AND-SELECTIVE-BUILD-PLAN.zh.md#92-p0固定当前基线明确分支进入条件)。**P0 已完成；下一项可实施 P1a。** 本次交付源码、依赖和验证基线，以及平台／Agent 分别进入后续单元的条件。未新增生产接口、工厂或 Gordis 依赖，P1–P5 的实现仍未开始。
 
 ## 基线与证据范围
@@ -114,7 +116,7 @@ P2t 需把 `tools_builtin.go` 的参数／应用调用与 HTTP 输出分开，�
 
 ## Gordis／Build 的当前版本与 API
 
-通过模块代理以 `GOWORK=off` 查询，Core `github.com/RussellLuo/gordis` 和独立模块 `github.com/RussellLuo/gordis/build` 当前 `@latest` 均解析为 **`v0.0.0-20261027071224-44c780f99320`**，Go 要求为 `1.27`。本地 Gordis HEAD 同为 `44c780f99320bb8e19accdc6bd5fae9c4beb9331`；相关 API 文件与下载的已发布模块哈希核对一致。本地未跟踪文档／脚本不构成发行依赖，Qi 仅为设计参考。
+通过模块代理以 `GOWORK=off` 查询，Core `github.com/demo-user/gordis` 和独立模块 `github.com/demo-user/gordis/build` 当前 `@latest` 均解析为 **`v0.0.0-20261027071224-44c780f99320`**，Go 要求为 `1.27`。本地 Gordis HEAD 同为 `44c780f99320bb8e19accdc6bd5fae9c4beb9331`；相关 API 文件与下载的已发布模块哈希核对一致。本地未跟踪文档／脚本不构成发行依赖，Qi 仅为设计参考。
 
 在 `.local/plugin-handoff/sdk/` 的独立临时 module 固定上述两个版本，**没有 replace、没有相邻 checkout 依赖**，编译核对 `NewHost`、`Env.MountReady`、`Host.Shutdown`、`PluginSpec.New`、`Scope.AcquireReady/OnStop/Defer/AfterReady`、`build.Build` 和 `Adapter.Generate/Validate` 的实际签名。证据保存临时 go.mod／go.sum、编译源码及模块校验和，TeamX 根 go.mod／go.sum 未更改。Custom 示例属于嵌套 module，没有打进已发布 Build module；仅作本地源码参考，不能依赖下载主 module 获得该示例目录。
 

@@ -83,7 +83,7 @@ func TestRepositoryDirectoryWithNestedNamespaces(t *testing.T) {
 	repositories := []Repository{
 		{RepositoryEvidence: RepositoryEvidence{"OpenCSG/Orbit", 100}},
 		{RepositoryEvidence: RepositoryEvidence{"OpenCSG/csghub/csghub-portal", 101}},
-		{RepositoryEvidence: RepositoryEvidence{"user/csgship/teamx-demo", 102}},
+		{RepositoryEvidence: RepositoryEvidence{"user/demo-user/teamx-demo", 102}},
 	}
 	for _, tc := range []struct {
 		query  string
@@ -95,7 +95,7 @@ func TestRepositoryDirectoryWithNestedNamespaces(t *testing.T) {
 		{"OpenCSG/", "OpenCSG/", repositories[:2]},
 		{"OpenCSG/csghub/", "OpenCSG/csghub/", repositories[1:2]},
 		{"OpenCSG/csghub/csghub-p", "OpenCSG/csghub/csghub-p", repositories[1:2]},
-		{"user/csgship/", "user/csgship/", repositories[2:]},
+		{"user/demo-user/", "user/demo-user/", repositories[2:]},
 	} {
 		t.Run(tc.query, func(t *testing.T) {
 			run := func(_ context.Context, _ QueryScope, args ...string) ([]byte, error) {
@@ -121,7 +121,7 @@ func TestRepositoryDirectoryWithNestedNamespaces(t *testing.T) {
 
 func TestNormalizeRepositoryNestedNamespaces(t *testing.T) {
 	const origin = "https://scion.invalid"
-	for _, name := range []string{"OpenCSG/Orbit", "OpenCSG/csghub/csghub-portal", "user/csgship/teamx-demo"} {
+	for _, name := range []string{"OpenCSG/Orbit", "OpenCSG/csghub/csghub-portal", "user/demo-user/teamx-demo"} {
 		for _, input := range []string{name, origin + "/" + name} {
 			got, err := NormalizeRepository(origin, input)
 			if err != nil || got != name {

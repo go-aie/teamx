@@ -6,7 +6,7 @@
 
 在 OpenCSG IAM 应用中启用 Authorization Code，登记准确的回调 URL。多用户长期登录还需为应用启用 Refresh Token／offline access，按 IAM 应用要求完成 consent。TeamX 请求 `openid profile offline_access`，使用每次登录独立的 `state`、nonce 和 S256 PKCE。应用有 Client secret 时同时使用 `client_secret_post`；只有确实配置为公共客户端时才省略 secret 文件。
 
-以下为生产 IAM 的配置模板，替换 Client ID 后写入私有配置，服务配置文件应为 `0600`：
+以下为使用生产 IAM 的示例模板，替换公开入口、Secret 路径和 Client ID 后写入私有配置，服务配置文件应为 `0600`：
 
 ```toml
 [server]
@@ -22,13 +22,13 @@ mode = "multi-user"
 provider = "opencsg"
 issuer = "https://iam.opencsg.com"
 client_id = "REPLACE_WITH_TEAMX_CLIENT_ID"
-client_secret_file = "/srv/teamx-example/hosted/home/auth/opencsg-client-secret"
+client_secret_file = "/srv/teamx-example/home/home/auth/opencsg-client-secret"
 allow_all_authenticated = true
 session_max_age = "168h"
 hub_origin = "https://hub.opencsg.com"
 ```
 
-`client_secret_file` 是运行 TeamX 的机器上的绝对路径。文件只保存 secret 本身，必须是 `0600` 的普通文件，不能是符号链接；由运行服务的账号读取。当前 alpha 服务账号为 `teamx`。不要把 secret 写入仓库、授权 URL、命令参数、模型环境变量或 Space 设置。源码不会自动读取仓库根目录的 `.env`。
+`client_secret_file` 是运行 TeamX 的机器上的绝对路径。文件只保存 secret 本身，必须是 `0600` 的普通文件，不能是符号链接；由运行服务的账号读取。示例服务账号为 `teamx`。不要把 secret 写入仓库、授权 URL、命令参数、模型环境变量或 Space 设置。源码不会自动读取仓库根目录的 `.env`。
 
 `allow_all_authenticated = true` 允许通过该应用身份验证的账号准入；若只允许指定账号，删除此项并设置 `allowed_subjects = ["已验证的 OIDC sub"]`。`sub` 来自已验证的 ID token，不是邮箱或昵称。
 
@@ -68,7 +68,7 @@ TEAMX_SSO_ACCEPTANCE_ORIGIN=https://assistant.example.com \
 go test -tags=e2e ./internal/room -run '^TestOpenCSGSSOLoopback$' -v -count=1 -timeout=35m
 ```
 
-配置须为 `0600` 的普通文件，`TEAMX_SSO_ACCEPTANCE_HOME` 须尚不存在。使用公开 origin 时，需要将该 origin 的探针入口和回调路由到此监听端口，并保留 Host／可信代理合同；仅运行命令不会改变现有 alpha 服务或代理。不设置公开 origin 时，使用监听地址作为回调，必须另在 OpenCSG IAM 登记对应的字面 loopback 回调 URL。
+配置须为 `0600` 的普通文件，`TEAMX_SSO_ACCEPTANCE_HOME` 须尚不存在。使用公开 origin 时，需要将该 origin 的探针入口和回调路由到此监听端口，并保留 Host／可信代理合同；仅运行命令不会改变现有服务或代理。不设置公开 origin 时，使用监听地址作为回调，必须另在 OpenCSG IAM 登记对应的字面 loopback 回调 URL。
 
 探针最多等待 30 分钟，只有浏览器完成授权、TeamX 验证身份并保存收据，才计为真实登录通过。仅核对应用凭据、看到 OpenCSG 登录页面或完成本地替代服务测试都不等于完整登录验收。
 

@@ -1,8 +1,10 @@
 # Scion 接入 TeamX 软件开发团队方案
 
+> 脱敏说明：历史验收身份和目标已通用化；原始回执保留在本地私有材料。示例值不表示示例环境已经验收，原结果与限制不变。
+
 状态：S0–S4 已实施，原生 CLI、成员只读、独立 Workspace、正常重启及真实 DSH Review 版本化协作已有通过记录；实际浏览器、复杂设计交接、完整故障矩阵及 S5 合入仍待验证。当前复跑方法和边界见[Scion 验证与待验项](scion.zh.md#验证与待验项)。
 
-调研日期：2026-11-07。目标团队为 `.teamx/teams/software-development`，目标实例为 `https://scion.opencsg.com`。用户已提供并指定后续实施与验证仓库：[OpenCSG/teamx-demo](https://scion.opencsg.com/OpenCSG/teamx-demo)。
+调研日期：2026-11-07。目标团队为 `.teamx/teams/software-development`，目标实例为 `https://scion.opencsg.com`。用户已提供并指定后续实施与验证仓库：[demo/teamx-demo](https://scion.opencsg.com/demo/teamx-demo)。
 
 范围说明：第 1–8 节描述接入的完整设计方向；**第一期 POC 的必需范围与暂缓项以第 9.0 节为准**。后续增强不作为 POC 完成的前置条件。
 
@@ -28,7 +30,7 @@ TeamX 继续负责 Room 协作、成员身份、进程生命周期和 Workspace 
 
 | 项目 | 核实结果 |
 | --- | --- |
-| 本地源码 | `/Users/russellluo/Projects/work/opencsg/projects/scion` |
+| 本地源码 | `../scion` |
 | 本地 HEAD | `2c3253832b6694af2be444ac71f6c8446fd72a6c` |
 | `v0.1.13` Git tag | `3820ffd1d3a00b82c4c798e1ecc377753b05b499` |
 | 线上发布 | [v0.1.13](https://scion.opencsg.com/OpenCSG/scion/releases/v0.1.13)，已认证读取成功 |
@@ -41,7 +43,7 @@ TeamX 继续负责 Room 协作、成员身份、进程生命周期和 Workspace 
 ### 2.2 初次方案调研完成的只读验证
 
 - 未登录时，线上发布 API 和下载地址返回 401；这是认证要求，不是功能缺失。
-- 初次调研使用用户临时提供的 Bearer，读取发布详情、`OpenCSG/` 仓库列表均返回 200；该次历史快照仅含 `OpenCSG/scion`。用户随后已上传并指定 `OpenCSG/teamx-demo` 用于后续实施与验证，此历史列表不代表当前仓库状态。
+- 初次调研使用用户临时提供的 Bearer，读取发布详情、`OpenCSG/` 仓库列表均返回 200；该次历史快照仅含 `OpenCSG/scion`。用户随后已上传并指定 `demo/teamx-demo` 用于后续实施与验证，此历史列表不代表当前仓库状态。
 - 发布文件采用每个压缩包对应的 `.sha256`；该发布不存在 `SHA256SUMS`。不能原样套用依赖 `SHA256SUMS` 的安装脚本。
 - 在临时隔离目录运行官方发布包，核实 `--version`、`review create --help`、`review land --help`。
 - 原生 `scn --json doctor https://scion.opencsg.com` 成功，报告服务端 `0.1.13`、协议 `1.0`、`auth.required`；当时没有声明 `auth.device`，因此当前实例不能直接按浏览器 device flow 登录。
@@ -53,7 +55,7 @@ TeamX 继续负责 Room 协作、成员身份、进程生命周期和 Workspace 
 
 ### 2.3 S0 实际探测（2026-11-07）
 
-使用固定官方 `scn 0.1.13` 和用户提供的原生 PAT 完成指定私有凭据文件登录，实际 subject 为 `csgship`；后续新进程读取已保存凭据，`whoami`、`repo info OpenCSG/teamx-demo` 和显式 Hub 的 `review ls` 均成功。当前实例仍未声明 `auth.device`。
+使用固定官方 `scn 0.1.13` 和用户提供的原生 PAT 完成指定私有凭据文件登录，实际 subject 为 `demo-user`；后续新进程读取已保存凭据，`whoami`、`repo info demo/teamx-demo` 和显式 Hub 的 `review ls` 均成功。当前实例仍未声明 `auth.device`。
 
 仓库 canonical name 已核实，默认分支为 `main`。初次探测时分支列表为空，定向读取返回 `REF_NOT_FOUND`；用户随后明确选择用已展示的最小 README 初始化。现已完成原生 clone、仅 README 的 commit、分支 land、远端逐项核验及另一目录的独立 clone，完整基线为 `c1078e705cc235a88699caf8aaf51c45803df33aafb8849ea36949756f8a36d4a0`。原生默认提交作者是 `scion <scion@localhost>`，与认证 subject 不同；后续成员作者配置仍须显式提供。当前复跑方法与验证边界见 [Scion 验证与待验项](scion.zh.md#验证与待验项)。
 
@@ -201,13 +203,13 @@ S3a 已抽出 `internal/workspace` 仓库接口与 `internal/workspace/git`，�
   "root": "workspaces",
   "repository": {
     "kind": "scion",
-    "url": "https://scion.opencsg.com/OpenCSG/teamx-demo",
+    "url": "https://scion.opencsg.com/demo/teamx-demo",
     "branch": "main"
   },
   "binding": {
     "provider": "scion",
     "url": "https://scion.opencsg.com",
-    "project": "OpenCSG/teamx-demo",
+    "project": "demo/teamx-demo",
     "connection_id": "<connection-id>",
     "connection_generation": "<verified-generation>"
   }
@@ -324,7 +326,7 @@ GitLab 相关的仓库核验、OAuth 凭据租用和 Git HTTPS 认证由平台�
 # tools run 默认就在本成员 Workspace，先检查状态、仓库与目标分支。
 "$TEAMX_CLI" tools run scion --json status --no-ahead-behind
 "$TEAMX_CLI" tools run scion remote get-url
-"$TEAMX_CLI" tools run scion --json repo info OpenCSG/teamx-demo
+"$TEAMX_CLI" tools run scion --json repo info demo/teamx-demo
 
 # 确认起点后创建唯一任务分支，再修改、测试、检查 diff。
 "$TEAMX_CLI" tools run scion switch -c teamx/<room>/<membership>/<task>
@@ -364,7 +366,7 @@ GitLab 相关的仓库核验、OAuth 凭据租用和 Git HTTPS 认证由平台�
 
 ## 7. demo 仓库与运行前提
 
-用户已上传 [OpenCSG/teamx-demo](https://scion.opencsg.com/OpenCSG/teamx-demo)，并明确允许后续实施和验证使用该仓库。真实 clone、任务分支发布、Review 创建/更新、评审评论及复审均以此为目标，不再安排创建 demo 仓库，也不对 `OpenCSG/scion` 做试验写入。目标授权不扩大当前实施阶段范围，实际进度以各阶段验收记录为准。
+用户已上传 [demo/teamx-demo](https://scion.opencsg.com/demo/teamx-demo)，并明确允许后续实施和验证使用该仓库。真实 clone、任务分支发布、Review 创建/更新、评审评论及复审均以此为目标，不再安排创建 demo 仓库，也不对 `OpenCSG/scion` 做试验写入。目标授权不扩大当前实施阶段范围，实际进度以各阶段验收记录为准。
 
 实施验收时由仓库负责人准备：
 
@@ -460,7 +462,7 @@ POC 验收只要求“一次正确的真实闭环 + 新边界的必要回归”�
 
 | 阶段 | 可单独评审的交付 | 验收标准与后续边界 |
 | --- | --- | --- |
-| S0：凭据与实例探测 | 当前实例先用有效 PAT 完成原生隔离登录；核实已指定的 `OpenCSG/teamx-demo`、目标分支与账号 | 固定发布包 `whoami/repo info` 和 Hub 读取成功；不把本次 REST Bearer 当作 CLI 通过证据；浏览器登录需另启用 device flow |
+| S0：凭据与实例探测 | 当前实例先用有效 PAT 完成原生隔离登录；核实已指定的 `demo/teamx-demo`、目标分支与账号 | 固定发布包 `whoami/repo info` 和 Hub 读取成功；不把本次 REST Bearer 当作 CLI 通过证据；浏览器登录需另启用 device flow |
 | S1：独立工具（已通过） | `tools/scion`、lock、安装说明、原生执行和错误保留 | 固定版本帮助、参数/stdin/输出/退出码、取消及环境隔离通过；独立工具无 TeamX 内部依赖，见 [Scion 验证与待验项](scion.zh.md#验证与待验项) |
 | S2：连接与工具绑定（已实施） | Scion provider、profile 身份核验、运行环境注入、Catalog、skill、成员设置 | 每成员显式绑定；未登录、账号变化、连接轮换、取消/关房均正确结清；可无 clone 读取 Review。组件与真实只读/重启通过，实际浏览器操作待验，见 [Scion 验证与待验项](scion.zh.md#验证与待验项) |
 | S3a：Workspace 解耦（已通过） | 共用仓库接口、GitAdapter、平台访问桥接；保留操作与 Session 生命周期 | 既有 Git/GitLab 行为回归通过，共用层不直接执行 Git 或读取 `.git`；此阶段不引入 Scion 初始化，见 [Scion 验证与待验项](scion.zh.md#验证与待验项) |
@@ -512,9 +514,9 @@ S1–S4 为接入主线，第一期取第 9.0 节定义的最小范围；S0 的�
 Scion 本地复核时，以下路径均以 `v0.1.13` tag 为基线：
 
 ```sh
-git -C /Users/russellluo/Projects/work/opencsg/projects/scion show v0.1.13:client/cli/src/login.rs
-git -C /Users/russellluo/Projects/work/opencsg/projects/scion show v0.1.13:client/cli/src/cmd/review.rs
-git -C /Users/russellluo/Projects/work/opencsg/projects/scion show v0.1.13:proto/scion/hub/v1/review.proto
+git -C ../scion show v0.1.13:client/cli/src/login.rs
+git -C ../scion show v0.1.13:client/cli/src/cmd/review.rs
+git -C ../scion show v0.1.13:proto/scion/hub/v1/review.proto
 ```
 
 其他关键证据：`client/cli/src/ctx.rs`（凭据、仓库与作者）、`creds.rs`/`daemon.rs`（隔离和后台行为）、`cmd/commit.rs`（发布与 rewritten）、`client/wc/src/state.rs`/`lib.rs`（本地状态和 clone）、`hub/hub/src/review.rs`（入队与合入）、`hub/hub/src/download.rs`（发布下载）、`common/object/src/id.rs`（原生 ID）。

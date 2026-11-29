@@ -21,7 +21,7 @@ bin/teamx-gitlab issue discussions --help
 
 工具使用标准环境变量：
 
-- `GITLAB_HOST`：明确的实例，例如 `git-devops.opencsg.com`；Go 扩展也接受 HTTPS origin。
+- `GITLAB_HOST`：明确的实例，例如 `gitlab.example.com`；Go 扩展也接受 HTTPS origin。
 - `GITLAB_TOKEN`：本次调用的 OAuth access token。工具不自动加载 `.env`、登录或续期。
 - `TEAMX_GLAB_BIN`：可选的 glab 可执行文件路径。
 
@@ -36,9 +36,9 @@ GitLab API 统一使用 Bearer，原生 glab 固定设置 `GLAB_IS_OAUTH2=true`�
 原生命令的参数、stdin、stdout、stderr 和退出码保持原样。项目由任务显式提供，无需本地 Git 仓库，例如：
 
 ```sh
-bin/teamx-gitlab mr view 12 --repo https://git-devops.opencsg.com/product/agentichub/teamx-demo -F json
+bin/teamx-gitlab mr view 12 --repo https://gitlab.example.com/demo/teamx-demo -F json
 bin/teamx-gitlab api --hostname "$GITLAB_HOST" user
-bin/teamx-gitlab issue update 8 --repo product/agentichub/teamx-demo --assignee '+alice'
+bin/teamx-gitlab issue update 8 --repo demo/teamx-demo --assignee '+alice'
 ```
 
 `api` 的无仓库调用应显式给出 `--hostname`，沿用 glab 原生语义。扩展通过 `--repo` 明确指定项目或组的完整路径、`--iid` 指定工作项/Issue IID；仅扩展使用这些参数约定，不改写原生参数。
@@ -47,16 +47,16 @@ bin/teamx-gitlab issue update 8 --repo product/agentichub/teamx-demo --assignee 
 | --- | --- |
 | `work-items view` | 顶层 JSON 返回 `id/iid/title/type/description/state/assignees`；完整读取指派列表，`null` 表示不支持指派、`[]` 表示当前无人 |
 | `work-items close` | GraphQL `workItemUpdate(stateEvent: CLOSE)`，核对返回的对象与关闭状态 |
-| `work-items assignees` | `--mode add/remove/replace/clear`；除 clear 外用 `--users 123,456` 指定数字用户 ID；读取完整当前集合，写入一次后核查实际集合 |
+| `work-items assignees` | `--mode add/remove/replace/clear`；除 clear 外用 `--users 900001,456` 指定数字用户 ID；读取完整当前集合，写入一次后核查实际集合 |
 | `work-items note` | `--message TEXT` 或 `--file PATH`；`--file -` 读取 stdin；可选 `--discussion-id` 回复实际讨论 |
 | `work-items discussions list` | 自动读取全部讨论及嵌套消息分页，输出 `[{id, replyId, notes: [{id, body, system, author}]}]`；保留完整正文及原生标识 |
 | `issue discussions list` | Discussions REST 全部分页 |
 | `issue discussions reply` | `--discussion-id ID`，正文参数与 note 相同 |
 
 ```sh
-bin/teamx-gitlab work-items view --repo product/agentichub/teamx-demo --iid 8
-bin/teamx-gitlab work-items assignees --repo product/agentichub/teamx-demo --iid 8 --mode replace --users 123
-bin/teamx-gitlab work-items note --repo product/agentichub/teamx-demo --iid 8 --file review.md
+bin/teamx-gitlab work-items view --repo demo/teamx-demo --iid 8
+bin/teamx-gitlab work-items assignees --repo demo/teamx-demo --iid 8 --mode replace --users 900001
+bin/teamx-gitlab work-items note --repo demo/teamx-demo --iid 8 --file review.md
 ```
 
 `view` 不再返回 `workItem/widgets/workItemType` 嵌套结构，类型名放在 `type`，原始正文放在 `description`，指派人只保留顶层一份。指派人与消息作者均保留 `id/username/name`；没有作者时保留 `author: null`。讨论输出按“讨论 → notes 消息数组”分组，`notes` 不再包含 `nodes/pageInfo`；空讨论列表或空消息列表明确返回 `[]`，不省略 `replyId` 或值为 false 的 `system`。`id`、`replyId` 保留各自原生值和命名空间，不替换为消息 ID。
@@ -81,7 +81,7 @@ TEAMX_GLAB_BIN=/absolute/path/to/glab go test -count=1 -run '^TestPinnedGlabOffl
 
 ```sh
 TEAMX_GITLAB_REAL=1 \
-TEAMX_GITLAB_TEST_REPO=product/agentichub/teamx-demo \
+TEAMX_GITLAB_TEST_REPO=demo/teamx-demo \
 TEAMX_GITLAB_PROBE_EVIDENCE=/absolute/private/new-probe.json \
 go test -tags=e2e -run '^TestRealReadProbe$' -count=1 -v ./tools/gitlab
 ```

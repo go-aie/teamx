@@ -25,7 +25,7 @@ open(root+'/calls','a').write(json.dumps(args)+'\n')
 if args[:3]==['--json','repo','info']:
  print(json.dumps({'schema':'scion.cli.repo/v1','name':'wrong/repo' if mode=='wrong' else args[3],'default_branch':'main'}));sys.exit()
 if args[-2:]==['branch','ls']:
- print(json.dumps({'schema':'scion.cli.branches/v1','repo':'OpenCSG/teamx-demo','branches':[] if mode=='empty' else [{'name':'main','changeset':'c1'+'a'*64}]}));sys.exit()
+ print(json.dumps({'schema':'scion.cli.branches/v1','repo':'demo/teamx-demo','branches':[] if mode=='empty' else [{'name':'main','changeset':'c1'+'a'*64}]}));sys.exit()
 assert args[0]=='clone'
 assert os.path.exists(args[2]+'.clone-pending')
 assert args[3:]==['--ref','main']
@@ -35,7 +35,7 @@ countfile=root+'/clones';count=int(open(countfile).read())+1 if os.path.exists(c
 open(countfile,'w').write(str(count))
 if mode=='partial' and count==2:sys.exit(4)
 os.makedirs(args[2]+'/.scion',exist_ok=True)
-json.dump({'format':1,'endpoint':origin,'repo':'OpenCSG/teamx-demo','ref':'main','base':'c1'+'a'*64,'head':None},open(args[2]+'/.scion/state.json','w'))
+json.dump({'format':1,'endpoint':origin,'repo':'demo/teamx-demo','ref':'main','base':'c1'+'a'*64,'head':None},open(args[2]+'/.scion/state.json','w'))
 json.dump({'format':1,'files':{}},open(args[2]+'/.scion/dirstate.json','w'))
 open(args[2]+'/README.md','w').write('baseline')
 `
@@ -60,5 +60,5 @@ func scionWorkspaceManager(t *testing.T) (*roomManager, roomSummary, managedPlat
 }
 func scionWorkspaceRequest(m *roomManager, room roomSummary, c managedPlatform) workspaceApplyRequest {
 	id, _ := newOpaqueID()
-	return workspaceApplyRequest{ServiceEpoch: m.epoch, RoomIdentity: room.RoomIdentity, Caller: humanCaller, OperationID: id, ExpectedVersion: 1, PlatformVersion: c.Version, Target: workspaceConfig{Repository: &workspaceRepository{Kind: "scion", URL: c.URL + "/OpenCSG/teamx-demo"}, Binding: &workspaceBinding{Provider: "scion", URL: c.URL, Project: "OpenCSG/teamx-demo", PlatformID: c.ID}}}
+	return workspaceApplyRequest{ServiceEpoch: m.epoch, RoomIdentity: room.RoomIdentity, Caller: humanCaller, OperationID: id, ExpectedVersion: 1, PlatformVersion: c.Version, Target: workspaceConfig{Repository: &workspaceRepository{Kind: "scion", URL: c.URL + "/demo/teamx-demo"}, Binding: &workspaceBinding{Provider: "scion", URL: c.URL, Project: "demo/teamx-demo", PlatformID: c.ID}}}
 }

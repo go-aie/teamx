@@ -1,5 +1,7 @@
 # Scion 并行编程操作步骤
 
+以下 `demo-user`、`demo/teamx-demo` 和 `scion.example.com` 均为示例；实际操作前统一替换为已授权的账号、仓库和实例。
+
 本文供你在 TeamX 房间中逐步操作，包含环境配置、可复制的消息、交付检查和中断恢复。团队概要与角色说明见 [README](README.md)。
 
 ## 操作前确认
@@ -11,13 +13,13 @@
 ## 1. 创建房间并配置四个成员
 
 1. 在会话列表点击「＋ → 新建房间」，选择 **Scion 并行开发**，点击「创建并进入」。确认有 architect、developer-a、developer-b、developer-c 四个成员。不要选择原「软件开发」团队；已有串行 Room 不能在运行中切换为并发。
-2. 打开每个成员的「平台 → 添加平台」，选择已有、已验证为 `csgship` 的 Scion 平台，勾选「使用工具」并「添加并启用」。四个人都要配置；不需要通知订阅。已经绑定且工具已启用时直接复用。
+2. 打开每个成员的「平台 → 添加平台」，选择已有、已验证为 `demo-user` 的 Scion 平台，勾选「使用工具」并「添加并启用」。四个人都要配置；不需要通知订阅。已经绑定且工具已启用时直接复用。
 3. 打开输入框下方的 **Workspace**，选择以下内容并应用，等待初始化完成：
 
    | 字段 | 本例填写 |
    | --- | --- |
    | 仓库类型 | Scion |
-   | 仓库 URL | `https://scion.opencsg.com/OpenCSG/teamx-demo` |
+   | 仓库 URL | `https://scion.example.com/demo/teamx-demo` |
    | 初始分支 | `main` |
    | 平台 | 上一步的已有 Scion 平台 |
 
@@ -32,7 +34,7 @@
 本轮准备测试 Scion 并行编码。本条只核验环境，不编码、不提交、不创建或发布分支。
 
 请 architect、developer-a、developer-b、developer-c 分别通过自己已启用的 Scion 工具，核对：
-1. 实例 https://scion.opencsg.com，实际账号 csgship，仓库 OpenCSG/teamx-demo。
+1. 实例 https://scion.example.com，实际账号 demo-user，仓库 demo/teamx-demo。
 2. 自己的独立 Workspace、当前分支 main、完整基线 head，以及 dirty、pending、冲突状态。
 3. 测试入口 python3 可用。
 每人只回复一次实际核验结果；账号、仓库或基线不一致，或有未处理改动时先报告阻塞，不擅自覆盖。
@@ -44,18 +46,18 @@
 
 本节是按模块分工的版本。若要让多名 Agent 修改同一文件，改用[脚本准备 base 的独立实验](OVERLAPPING-FILES.zh.md)，发送它生成的提示词；两种场景择一运行。
 
-下面是可直接发送的示例，沿用刚才的核验结果。它会真实发布到 `OpenCSG/teamx-demo` 的新任务分支。使用其他仓库时，先统一修改 Workspace、核验消息和需求中的仓库信息。
+下面是可直接发送的示例，沿用刚才的核验结果。它会真实发布到 `demo/teamx-demo` 的新任务分支。使用其他仓库时，先统一修改 Workspace、核验消息和需求中的仓库信息。
 
 ```text
 开始本轮并行编码测试，轮次标识 LEDGER1。
 
-实例：https://scion.opencsg.com
-仓库：OpenCSG/teamx-demo
+实例：https://scion.example.com
+仓库：demo/teamx-demo
 基线：采用刚才四个成员在 Room 中核验一致的 main 完整 head；若基线不一致或 main 已变化，先停下说明，不自行换基线。
 
 允许发布的分支限定为 teamx/<当前完整 Room ID>/<本人完整 membership ID>/<任务标识>：
 architect 只用 LEDGER1-DESIGN；developer-a 只用 LEDGER1-T1 和 LEDGER1-INTEGRATION；developer-b 只用 LEDGER1-T2；developer-c 只用 LEDGER1-T3。
-使用各自已绑定的 csgship 平台，明确各自的提交作者，只提交任务文件。不要直接发布 main，不创建或评论 Review，不 approve、合入、关闭、部署或删除远端分支。
+使用各自已绑定的 demo-user 平台，明确各自的提交作者，只提交任务文件。不要直接发布 main，不创建或评论 Review，不 approve、合入、关闭、部署或删除远端分支。
 
 需求：用 Python 标准库实现记账摘要，代码放在 parallel_ledger/，无需 __init__.py。
 - T1 / developer-a：amount.py 的 parse_amount(text) 把十进制金额字符串转为整数分，支持首尾空白、正负号及最多两位小数，拒绝空值、过多小数位、NaN、Inf；编写 test_amount.py。
@@ -109,7 +111,7 @@ architect 先核实需求、发布 design.md 和带版本的任务表，明确�
 
 实际写入前明确实例、canonical repo、目标分支、完整基线以及允许发布的 `teamx/<room>/<membership>/<task>` 分支范围。architect 发布带版本的设计／任务表，列出任务 ID、唯一负责人、文件范围、接口、依赖及完成标准，并安排 developer-a 的最终集成任务。设计通过已发布文档的完整原生 ID 交接；平台暂不可用时，在 Room 提供带版本的完整必要设计，不只给本地路径或摘要。
 
-开发者只做自己获配的任务，独立任务并行，依赖任务取得前置任务的准确发布版本后开始。没有任务时保持沉默，不轮流确认、重复任务表或催促同伴。每个成员在自己的任务分支明确 `--author`，如 `TeamX developer-b <developer-b@teamx.local>`，只 commit 指定文件，再用 `scn land` 发布；重取实际完整 head，发生重写时核对内容并按需补测。作者署名不改变实际认证账号 `csgship`。
+开发者只做自己获配的任务，独立任务并行，依赖任务取得前置任务的准确发布版本后开始。没有任务时保持沉默，不轮流确认、重复任务表或催促同伴。每个成员在自己的任务分支明确 `--author`，如 `TeamX developer-b <developer-b@teamx.local>`，只 commit 指定文件，再用 `scn land` 发布；重取实际完整 head，发生重写时核对内容并按需补测。作者署名不改变实际认证账号 `demo-user`。
 
 交付格式：
 

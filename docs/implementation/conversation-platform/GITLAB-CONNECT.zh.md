@@ -1,5 +1,7 @@
 # 对话式 GitLab 连接实施记录
 
+> 脱敏说明：本文历史验收中的身份、实例、目标和本机标识已通用化；示例值不表示该示例环境曾通过验收。原始目标及回执保留在本地私有材料，原结果与未验边界不变。
+
 日期：2026-11-11。对应方案 CG1。连接 CLI、固定授权组件、浏览器会话桥接、OAuth 回调回执和 Inbox 结果生产者已实施；本地验证通过，并已通过单账号真实浏览器＋GitLab＋模型 Agent 的“对话发起 → 人工授权 → 保存 → 无新聊天自动接续”组合验收。CG2 后续实现见 [GitLab 成员配置](GITLAB-MEMBER.zh.md)；CG3–CG4 未实施。
 
 ## 交付范围
@@ -37,7 +39,7 @@ GitLab 专项覆盖真实服务 CLI、重复 start／改变固定输入、查询
 
 ## 单账号真实验收
 
-用户指定实例 `https://git-devops.opencsg.com`、账号 `RussellLuo`。独立服务使用 `http://127.0.0.1:18089/`，配置与数据位于 `.local/acceptance/conversation-gitlab-connect/real/`；8088 日常服务未修改。
+用户指定实例 `https://gitlab.example.com`、账号 `demo-user`。独立服务使用 `http://127.0.0.1:18089/`，配置与数据位于 `.local/acceptance/conversation-gitlab-connect/real/`；8088 日常服务未修改。
 
 首次准备曾使用历史验收应用，其回调仍为旧路径，不能用于当前服务。用户随后明确提供了应用 ID，并确认修改回调；服务侧核对该 ID 匹配日常安装中已有的受保护应用配置，独立验收只复用该应用配置并使用 18089 回调，不复制日常 Room、账号凭据或连接。未自动创建或修改远端应用，未改动 8088 服务配置。该应用与日常服务共享远端身份，不能把它称为独立创建的验收应用。
 
@@ -45,8 +47,8 @@ GitLab 专项覆盖真实服务 CLI、重复 start／改变固定输入、查询
 
 成功链路：
 
-1. 12:38 左右，真实 Chromium 在独立默认“个人助理”会话发送一条 human 请求，固定实例、账号 `RussellLuo` 和连接名“CG1 GitLab 真实验收”，明确只连接。真实模型读取接入 Skill，查询原请求及可用应用，发布 GitLab 授权组件并确认 Inbox 订阅。
-2. 用户通过原消息的授权按钮，在真实 GitLab 页面完成人工授权。回调于 **2026-11-11 12:39:25 +08:00** 保存连接，核验原生用户 ID **13**、账号 **RussellLuo**；操作 `54ce4574090e6cdb17ef5509f6d13674` 为 `completed/result_version=1`，连接 ID `8d09ed31e88d888088a60b35e14ed57d`。
+1. 12:38 左右，真实 Chromium 在独立默认“个人助理”会话发送一条 human 请求，固定实例、账号 `demo-user` 和连接名“CG1 GitLab 真实验收”，明确只连接。真实模型读取接入 Skill，查询原请求及可用应用，发布 GitLab 授权组件并确认 Inbox 订阅。
+2. 用户通过原消息的授权按钮，在真实 GitLab 页面完成人工授权。回调于 **2026-11-11 12:39:25 +08:00** 保存连接，核验原生用户 ID **101**、账号 **demo-user**；操作 `18f3709481840de62ca2f88ae2438527` 为 `completed/result_version=1`，连接 ID `fc87fa8894a27dcb7fadf6d4e8403035`。
 3. 同一结果生成稳定 `platform-connect:<operation-id>:1` 事件，交付到原完整 Room／Agent／Membership 的 Inbox 序号 **1**。模型自动进入第二回合，查询原操作及实际账号，保存 `handled_version=1` 并反馈连接结果。**human 消息始终只有一条**，没有通过补发聊天触发接续。
 4. 分别核对持久化事件、交付回执、任务事件关联和 `consumption.json through=1`，成员第二回合为 completed。消费游标位于独立消费文件，不从 `inbox.json` 的元数据或结果处理回执推断消费。操作、连接、交付、消费和处理确认分别成立。
 5. 独立 CLI 的 `connect status --source-seq 1` 和 `connect wait --operation-id ID` 查询同一操作及结果版本；wait 返回 `pending=false`。首次未授权时的有界 wait 返回 pending 且未取消操作。主动继续的查询路径没有向 Room 再发聊天，也没有重放授权或连接。
