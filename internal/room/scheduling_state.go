@@ -53,7 +53,7 @@ func (s *Store) loadScheduling(id MemberIdentity) (memberScheduling, error) {
 		return state, fmt.Errorf("%w: Inbox recovery", ErrInvalid)
 	}
 	if r := state.SessionRecovery; r != nil &&
-		(r.Stage != "backend" && r.Stage != "admission" && r.Stage != "rotation" || r.Attempts < 0 || r.Attempts > 64 || r.NextAt.IsZero() || len(r.Error) > 64<<10) {
+		(r.Stage != "backend" && r.Stage != "admission" && r.Stage != "rotation" || r.Attempts < 0 || r.Attempts > 64 || !r.Blocked && r.NextAt.IsZero() || len(r.Error) > 64<<10) {
 		return state, fmt.Errorf("%w: Session recovery", ErrInvalid)
 	}
 	if state.Version == schedulingVersion {

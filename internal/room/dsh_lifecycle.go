@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/go-aie/teamx/internal/agent/dsh"
@@ -16,6 +17,10 @@ import (
 func storedSessionBackend(store *Store) storedBackend {
 	return newSessionBackend(store)
 }
+
+// Match only the adapter-authored failed-open envelope. Merely mentioning EOF
+// inside arbitrary historical tool output never grants recovery eligibility.
+var transportOpenHistory = regexp.MustCompile(`^DSH member paused; inspect backend failure before continuing\nDSH open during (initialize|session/new|session/resume|model configuration|ready) \((execution exited normally|execution exit status [0-9]+|execution signal: [a-z ]+|process required forced cleanup)\): ACP transport EOF: EOF\nDSH did not open a session$`)
 
 func sessionGenerationForOperation(operation string) string { return "session.json.dsh-" + operation }
 
@@ -147,7 +152,7 @@ func (b dshBackend) recoverableFailure(err error) bool {
 	// Incompatibility authorizes a recovery candidate, never replacement by
 	// itself. The adapter reference, settlement and business receipts must all
 	// pass the existing rotation gates, including after a failed lazy resume.
-	return errors.Is(err, context.Canceled) || errors.Is(err, dsh.ErrCancelled) || errors.Is(err, dsh.ErrRecoveryUnsupported) || errors.Is(err, dsh.ErrUnavailable) || errors.Is(err, dsh.ErrUncertain) || errors.Is(err, dsh.ErrModelUnavailable) ||
+	return errors.Is(err, dsh.ErrTransportClosed) || errors.Is(err, context.Canceled) || errors.Is(err, dsh.ErrCancelled) || errors.Is(err, dsh.ErrRecoveryUnsupported) || errors.Is(err, dsh.ErrUnavailable) || errors.Is(err, dsh.ErrUncertain) || errors.Is(err, dsh.ErrModelUnavailable) ||
 		errors.Is(err, dsh.ErrRateLimited) || errors.Is(err, dsh.ErrDNS) || errors.Is(err, dsh.ErrConnection) || errors.Is(err, dsh.ErrUpstreamTimeout) || errors.Is(err, context.DeadlineExceeded)
 }
 
@@ -170,6 +175,8 @@ func recoverableDSHHistory(agent AgentSnapshot) bool {
 		}
 	}
 	return agent.Turn.StopIntent == stopIntentNone && (strings.Contains(err, context.Canceled.Error()) || strings.Contains(err, dsh.ErrCancelled.Error())) ||
+		err == errors.Join(errBackendPaused, errors.New("ACP transport EOF"), errors.New("DSH did not open a session")).Error() ||
+		transportOpenHistory.MatchString(err) ||
 		strings.Contains(err, "cannot inspect owned DSH processes") || strings.Contains(err, dsh.ErrUnavailable.Error()) ||
 		strings.Contains(err, dsh.ErrModelUnavailable.Error()) || strings.Contains(err, dsh.ErrRecoveryUnsupported.Error()) ||
 		strings.Contains(err, dsh.ErrRateLimited.Error()) || strings.Contains(err, dsh.ErrDNS.Error()) || strings.Contains(err, dsh.ErrConnection.Error()) ||

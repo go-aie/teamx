@@ -215,7 +215,7 @@ func TestCancelEndpointBindsOperatorMemberAndExecution(t *testing.T) {
 	}
 	waitMember(t, h.ctx, target, id, func(s MemberStatus) bool { return !s.Active })
 	room, err := h.store.LoadRoom()
-	if err != nil || len(room.Messages) != 2 || room.Messages[1].Text != "用户要求停止「A」当前执行。" || room.Messages[1].Event.Actor != humanCaller.Author {
+	if err != nil || len(room.Messages) != 2 || room.Messages[1].Text != "用户已停止「A」当前执行" || room.Messages[1].Event.Actor != humanCaller.Author {
 		t.Fatal("shared Room stop event lost the member or operator", room, err)
 	}
 }

@@ -23,6 +23,22 @@ type processIdentity struct {
 	started            string
 }
 
+const observationGrace = 10 * time.Second
+
+// Only failed collection is unknown. Identity mismatches and missing sealed
+// infrastructure remain immediate failures. Time values retain monotonic time.
+type observationError struct {
+	cause error
+	until time.Time
+}
+
+func (e *observationError) Error() string { return e.cause.Error() }
+func (e *observationError) Unwrap() error { return e.cause }
+func observationRetry(err error) bool {
+	var unknown *observationError
+	return errors.As(err, &unknown) && time.Now().Before(unknown.until)
+}
+
 // DSH's fixed local subprocess backend starts tools in separate process
 // groups. Track live descendants too: killing only the ACP process group
 // would leave those tools running on cancellation failure.
@@ -43,6 +59,8 @@ type process struct {
 	stopDone                        chan struct{}
 	supervised                      bool
 	baseline                        map[int]processIdentity
+	ready                           bool
+	observationSince                time.Time // guarded by snapshotMu
 	relayExecutables                []string
 	relays                          map[int]processIdentity
 }
@@ -105,7 +123,7 @@ func startCommand(request agent.ExecutionRequest, inspect func() (map[int]proces
 		ticker := time.NewTicker(100 * time.Millisecond)
 		defer ticker.Stop()
 		for {
-			if err := p.Check(); err != nil {
+			if err := p.Check(); err != nil && !observationRetry(err) {
 				observationFailed(err)
 			}
 			select {
@@ -194,8 +212,18 @@ func (p *process) snapshot() (map[int]processIdentity, error) {
 	defer p.snapshotMu.Unlock()
 	table, err := p.inspect()
 	if err != nil {
+		p.mu.Lock()
+		ready := p.ready
+		p.mu.Unlock()
+		if ready {
+			if p.observationSince.IsZero() {
+				p.observationSince = time.Now()
+			}
+			return nil, &observationError{cause: fmt.Errorf("%w: %w", ErrUnavailable, err), until: p.observationSince.Add(observationGrace)}
+		}
 		return nil, err
 	}
+	p.observationSince = time.Time{}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	root := p.cmd.Process.Pid
@@ -232,20 +260,7 @@ func (p *process) snapshot() (map[int]processIdentity, error) {
 			}
 		}
 	}
-	for changed := true; changed; {
-		changed = false
-		for _, row := range table {
-			if _, ok := p.owned[row.pid]; ok {
-				continue
-			}
-			owner, ok := p.owned[row.parent]
-			parent, live := table[row.parent]
-			if ok && live && owner.started == parent.started {
-				p.owned[row.pid] = row
-				changed = true
-			}
-		}
-	}
+	discoverProcessDescendants(table, p.owned)
 	live := map[int]processIdentity{}
 	for pid, owner := range p.owned {
 		if row, ok := table[pid]; ok && row.started == owner.started {
@@ -257,6 +272,51 @@ func (p *process) snapshot() (map[int]processIdentity, error) {
 	}
 	p.owned = live
 	return maps.Clone(live), nil
+}
+
+// Healthy steady-state snapshots normally discover nothing new. Keep that
+// single-pass path allocation-free; only index unresolved descendants when a
+// new child was found. Walking that index avoids rescanning the whole host
+// table once per generation of a newly observed deep process tree.
+func discoverProcessDescendants(table, owned map[int]processIdentity) {
+	changed := false
+	for pid, row := range table {
+		if _, ok := owned[pid]; ok {
+			continue
+		}
+		owner, ok := owned[row.parent]
+		parent, live := table[row.parent]
+		if ok && live && owner.started == parent.started {
+			owned[pid] = row
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	children := map[int][]int{}
+	for pid, row := range table {
+		if _, ok := owned[pid]; ok {
+			continue
+		}
+		if _, live := table[row.parent]; live {
+			children[row.parent] = append(children[row.parent], pid)
+		}
+	}
+	queue := make([]int, 0, len(owned))
+	for pid, owner := range owned {
+		if row, live := table[pid]; live && row.started == owner.started {
+			queue = append(queue, pid)
+		}
+	}
+	for i := 0; i < len(queue); i++ {
+		for _, pid := range children[queue[i]] {
+			if _, ok := owned[pid]; !ok {
+				owned[pid] = table[pid]
+				queue = append(queue, pid)
+			}
+		}
+	}
 }
 
 // A cancelled ACP prompt may settle before an asynchronously terminated shell

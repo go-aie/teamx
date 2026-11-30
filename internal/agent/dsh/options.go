@@ -21,6 +21,7 @@ import (
 var (
 	ErrBusy                = errors.New("DSH session busy")
 	ErrUnavailable         = errors.New("DSH session unavailable")
+	ErrTransportClosed     = errors.New("ACP transport EOF")
 	ErrLocked              = errors.New("DSH state directory locked")
 	ErrRecoveryUnsupported = errors.New("DSH original session recovery unavailable; require verified normal shutdown and matching backend state")
 	ErrUncertain           = errors.New("DSH turn outcome may be uncertain; session disabled")

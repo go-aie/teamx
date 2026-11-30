@@ -44,10 +44,35 @@ func (m *MemberAgent) deferSessionChange(stage, diagnostic string, retry bool) {
 	r.NextAt = m.now().Add(recoveryDelay(r.Attempts - 1))
 	m.rotationNext = r.NextAt
 	if !retry {
-		m.RecoveryPending = false
+		m.RecoveryPending, m.recoveryArmed = false, false
+		r.NextAt, m.rotationNext = time.Time{}, time.Time{}
 		m.paused = true
 	} else if stage == "rotation" {
 		m.recoveryArmed = true
+	}
+	_ = m.persistScheduling(m.enabled, m.turnsUsed)
+}
+
+// Decide from this result, including a failed open after a completed rotation.
+// Old candidates and deadlines never authorize another execution by themselves.
+func (m *MemberAgent) backendRecoveryResult(err error, settled bool, stopped bool) {
+	if !m.automaticRotation() {
+		return
+	}
+	retry := !stopped && !m.fault && errors.Is(err, errBackendPaused) && settled && recoverableBackendFailure(m.Backend, err)
+	m.RecoveryPending, m.recoveryArmed = retry, retry
+	if !retry && m.sessionRecovery == nil {
+		return
+	}
+	if m.sessionRecovery == nil {
+		m.sessionRecovery = &sessionRecovery{}
+	}
+	r := m.sessionRecovery
+	r.Stage, r.Error, r.Blocked = "backend", err.Error(), !retry
+	r.NextAt, m.rotationNext = time.Time{}, time.Time{}
+	if retry {
+		r.NextAt = m.now().Add(recoveryDelay(r.Attempts))
+		m.rotationNext = r.NextAt
 	}
 	_ = m.persistScheduling(m.enabled, m.turnsUsed)
 }

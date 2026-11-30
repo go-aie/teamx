@@ -21,6 +21,12 @@ func (m *MemberAgent) recoveringSession() bool {
 // diagnostics. Saved snapshots contain strings, so only known diagnostics are
 // recognized; unrecognized text is never copied into the user-facing message.
 func executionNotice(s MemberStatus) *ExecutionNotice {
+	if s.Status == "status_delayed" {
+		return &ExecutionNotice{Code: "status_delayed", Message: "状态读取延迟，正在重试。"}
+	}
+	if s.Status == "closing" || s.Rotation != nil && s.Rotation.Status == "closing" {
+		return &ExecutionNotice{Code: "session_cleanup", Message: "正在清理原执行，完成后再检查恢复。"}
+	}
 	if s.Status == "recovering" {
 		message := "正在恢复助理，恢复后将自动继续。"
 		if r := s.SessionRecovery; r != nil && r.NextAt.After(time.Now()) {

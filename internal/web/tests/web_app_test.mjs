@@ -23,6 +23,39 @@ import { readFile } from "node:fs/promises";
 import * as client from "../assets/client.mjs";
 import { launch, settle, withOnboarding, openNotification, openWorkspaceSettings } from "./web_app_harness.mjs";
 
+test("Delayed member inspection shows neutral feedback and retries through the existing resource scheduler", async () => {
+  const api = server([makeRoom("A")]);
+  let delayed = true, reads = 0;
+  api.hook = path => path === "/v1/member/list" ? {members:[{agent_id:"reviewer",membership_id:"generation-reviewer",status:delayed ? "status_delayed" : "idle",runner:{profile:"runtime"},execution:delayed ? {status:"status_delayed",notice:{code:"status_delayed",message:"状态读取延迟，正在重试。"}} : {active:false,paused:false}}], revision:++reads} : undefined;
+  const ui = await launch(api);
+  const summary=ui.el("members").children[0].querySelector(".member-summary");
+  await summary.emit("click");
+  assert.equal(ui.el("agent-status").textContent,"状态读取延迟");
+  assert.equal(ui.el("agent-status").classList.contains("failed"),false);
+  assert.equal(ui.el("agent-error").textContent,"状态读取延迟，正在重试。");
+  assert.equal(ui.el("agent-error").classList.contains("form-error"),false);
+  assert.equal(ui.el("agent-enable-hint").hidden,true);
+  const before=reads;
+  await ui.clock.advance(999);
+  assert.equal(reads,before);
+  delayed=false;
+  await ui.clock.advance(1);
+  assert.equal(reads,before+1);
+  assert.equal(ui.el("agent-status").textContent,"空闲");
+  assert.equal(ui.el("agent-error").hidden,true);
+});
+
+test("Owned execution cleanup stays distinct from running work and recovery backoff", async () => {
+  const api=server([makeRoom("A")]);
+  const member={agent_id:"reviewer",membership_id:"generation-reviewer",status:"closing",runner:{profile:"runtime"},execution:{active:true,paused:false,error:"waiting for backend cleanup",notice:{code:"session_cleanup",message:"正在清理原执行，完成后再检查恢复。"}}};
+  api.hook=path=>path==="/v1/member/list"?{members:[member]}:undefined;
+  const ui=await launch(api);
+  await ui.el("members").children[0].querySelector(".member-summary").emit("click");
+  assert.equal(ui.el("agent-status").textContent,"清理中");
+  assert.equal(ui.el("agent-error").classList.contains("form-error"),false);
+  assert.match(ui.el("agent-error").textContent,/正在清理原执行/);
+});
+
 test("Session recovery shows progress with pause and keeps internal failures in diagnostic details", async () => {
   const api = server([makeRoom("A")]);
   const raw = "DSH member paused; inspect backend failure before continuing\nDSH original session recovery unavailable: backend configuration changed";

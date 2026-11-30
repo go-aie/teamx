@@ -349,6 +349,9 @@ export async function createApp(overrides = {}) {
     if (changed) conversationUI.renderMessages();
     membersUI.renderMembers();
     notice("sync-error", members.write_error ? `${roomsUI.conversationType()}写入暂停：${members.write_error}` : "");
+    // A timed-out member inspection is a successful list read with an
+    // incomplete status. Reuse the ordinary resource interval for a fresh read.
+    if (members.members.some(member => member.status === "status_delayed")) resources.members?.invalidate();
     return members;
   }
 

@@ -247,6 +247,7 @@ func (m *MemberAgent) status() MemberStatus {
 		result.Stopping = m.work.stopRequested
 		if reason := m.work.cleanupReason.Load(); reason != nil {
 			result.Error = *reason
+			result.Status = "closing"
 		}
 	}
 	if m.rotation != nil {
@@ -949,19 +950,9 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 			if errors.Is(err, errBackendDisabled) {
 				m.BackendBlocked = m.lastError
 			}
-			if !work.stopRequested && m.automaticRotation() && errors.Is(err, errBackendPaused) && (work.session != nil || work.openSettled) && recoverableBackendFailure(backend, err) {
-				m.RecoveryPending, m.recoveryArmed = true, true
-				if m.sessionRecovery == nil {
-					m.sessionRecovery = &sessionRecovery{Stage: "backend"}
-				}
-				r := m.sessionRecovery
-				r.Stage, r.Error, r.Blocked = "backend", err.Error(), false
-				r.NextAt = m.now().Add(recoveryDelay(r.Attempts))
-				m.rotationNext = r.NextAt
-				_ = m.persistScheduling(m.enabled, m.turnsUsed)
-			}
+			m.backendRecoveryResult(err, work.session != nil || work.openSettled, work.stopRequested || work.userStopped.Load())
 		} else {
-			m.RecoveryPending = false
+			m.RecoveryPending, m.recoveryArmed = false, false
 			if m.recoveryAttempted || m.sessionRecovery != nil {
 				m.recoveryAttempted = false
 				m.sessionRecovery = nil

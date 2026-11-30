@@ -6,6 +6,7 @@
 
 | 记录 | 范围 |
 | --- | --- |
+| [执行故障恢复与归属边界](execution-recovery.zh.md) | 观察容错、EOF 后自动恢复、真实 native／SRT 工具及内部子任务退出边界、局部索引与扫描对照；取消／结清屏障保留 |
 | [Session 运行环境兼容：阶段 3](session-runtime-s3.zh.md) | 同一归档双用户升级／重启／备份恢复与原会话通过，冷读校验优化及线上采用完成；线上 7 个当前目标仅确认兼容预检通过 |
 | [Session 运行环境兼容：阶段 2](session-runtime-s2.zh.md) | 旧受管描述／精确基线、备份导入、旧收据规范化、历史前置失败与原 pending；隔离 Linux 原会话／无映射新代恢复通过，线上采用留阶段 3 |
 | [Session 运行环境兼容：阶段 1](session-runtime-s1.zh.md) | 双摘要与统一比较、新收据／新 generation、真实宿主库更新后的原 Session 恢复；旧数据适配见阶段 2 |

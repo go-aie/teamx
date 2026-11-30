@@ -83,6 +83,7 @@ func open(ctx context.Context, opts Options, resume bool) (openedSession *Sessio
 		return nil, err
 	}
 	s := &Session{opts: opts, lock: lock, cleanupDone: make(chan struct{}), openDone: make(chan struct{}), secret: opts.credential(), reverseSlots: make(chan struct{}, 4), reverseIDs: map[string]bool{}}
+	stage := "execution setup"
 	defer func() {
 		if openErr != nil {
 			s.startCleanup()
@@ -94,6 +95,25 @@ func open(ctx context.Context, opts Options, resume bool) (openedSession *Sessio
 					openedSession = s
 				}
 			}
+			// Even when no Session is returned, retain safe exit facts at the
+			// caller's existing diagnostic boundary. Never copy raw stderr,
+			// which can include commands, environment or prompt text.
+			detail := "cleanup pending"
+			select {
+			case <-s.cleanupDone:
+				detail = "execution not started"
+				if s.process != nil {
+					detail = "execution exited normally"
+					if err := s.process.Result(); err != nil {
+						detail = s.redactDiagnostic(err.Error(), false)
+						if len(detail) > 512 {
+							detail = detail[:512]
+						}
+					}
+				}
+			default:
+			}
+			openErr = fmt.Errorf("DSH open during %s (%s): %w", stage, detail, openErr)
 		}
 	}()
 	defer close(s.openDone)
@@ -134,6 +154,7 @@ func open(ctx context.Context, opts Options, resume bool) (openedSession *Sessio
 			} `json:"promptCapabilities"`
 		} `json:"agentCapabilities"`
 	}
+	stage = "initialize"
 	if err := s.conn.call(handshakeCtx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}, "clientInfo": map[string]string{"name": "teamx", "version": "da1-02"}}, &init); err != nil {
 		return nil, err
 	}
@@ -177,6 +198,7 @@ func open(ctx context.Context, opts Options, resume bool) (openedSession *Sessio
 		// ResumeSessionResponse has configOptions, but no sessionId.
 		created.SessionID = ref.SessionID
 	}
+	stage = method
 	if err := s.conn.call(handshakeCtx, method, params, &created); err != nil {
 		return nil, err
 	}
@@ -196,6 +218,7 @@ func open(ctx context.Context, opts Options, resume bool) (openedSession *Sessio
 	var selected struct {
 		ConfigOptions []configOption `json:"configOptions"`
 	}
+	stage = "model configuration"
 	if err := s.conn.call(handshakeCtx, "session/set_config_option", map[string]any{"sessionId": s.id, "configId": "model", "value": value}, &selected); err != nil {
 		return nil, err
 	}
@@ -232,6 +255,7 @@ func open(ctx context.Context, opts Options, resume bool) (openedSession *Sessio
 	if err != nil {
 		return nil, err
 	}
+	stage = "ready"
 	if err := s.process.Ready(); err != nil {
 		return nil, err
 	}
@@ -285,8 +309,9 @@ func (s *Session) RunPrompt(ctx context.Context, prompt []ContentBlock) (TurnRes
 	}
 	s.mu.Lock()
 	if s.closing || s.disabled != nil {
+		cause := s.disabled
 		s.mu.Unlock()
-		return TurnResult{}, ErrUnavailable
+		return TurnResult{}, errors.Join(ErrUnavailable, cause)
 	}
 	if s.active != nil {
 		s.mu.Unlock()
@@ -309,6 +334,29 @@ func (s *Session) RunPrompt(ctx context.Context, prompt []ContentBlock) (TurnRes
 			s.opts.ObserveActivity()
 		}
 	}()
+	// Retain this turn's slot while observation is temporarily unknown. No
+	// protocol write is allowed until a fresh check succeeds. The process
+	// observer owns the shared failure window; this is not a model retry.
+	for {
+		err := s.process.Check()
+		if err == nil {
+			break
+		}
+		if !observationRetry(err) {
+			return s.failTurn(t, err)
+		}
+		select {
+		case <-turnCtx.Done():
+			s.mu.Lock()
+			cause := s.disabled
+			s.mu.Unlock()
+			if cause != nil {
+				return s.failTurn(t, cause)
+			}
+			return TurnResult{}, turnCtx.Err() // nothing dispatched
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 	pending, err := s.conn.begin(turnCtx, "session/prompt", map[string]any{"sessionId": s.id, "prompt": prompt})
 	if err != nil {
 		if s.conn.health() != nil {
@@ -451,6 +499,8 @@ func (s *Session) failTurn(t *turn, cause error) (TurnResult, error) {
 	s.mu.Lock()
 	if s.disabled == nil {
 		s.disabled = cause
+	} else {
+		cause = errors.Join(s.disabled, cause)
 	}
 	s.mu.Unlock()
 	s.startCleanup()

@@ -122,6 +122,10 @@ func TestDSHProcess(t *testing.T) {
 		}
 		switch f.Method {
 		case "initialize":
+			if mode == "open-eof" {
+				fmt.Fprintln(os.Stderr, "secret-fixture-key private-command private-prompt")
+				os.Exit(7)
+			}
 			if mode == "open-stall" {
 				for {
 					time.Sleep(time.Hour)

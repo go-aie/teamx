@@ -124,9 +124,6 @@ func sameProcessesPresent(expected, live map[int]processIdentity) bool {
 	return true
 }
 func (p *process) Ready() error {
-	if !p.supervised {
-		return p.Check()
-	}
 	live, err := p.snapshot()
 	if err != nil {
 		return err
@@ -135,6 +132,12 @@ func (p *process) Ready() error {
 		return errors.New("execution supervisor exited before ready")
 	}
 	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.supervised {
+		p.baseline = map[int]processIdentity{p.cmd.Process.Pid: live[p.cmd.Process.Pid]}
+		p.ready = true
+		return nil
+	}
 	// The pinned relay forks a child for each HTTP/MCP connection. Those
 	// connections are auxiliary resources, not permanent infrastructure or
 	// tools. Keep their listeners in the baseline and retain every child in
@@ -152,7 +155,7 @@ func (p *process) Ready() error {
 			delete(p.relays, pid)
 		}
 	}
-	p.mu.Unlock()
+	p.ready = true
 	return nil
 }
 
@@ -175,6 +178,16 @@ func withoutRelayChildren(live, relays map[int]processIdentity) map[int]processI
 	return out
 }
 func (p *process) Check() error {
+	p.mu.Lock()
+	ready := p.ready
+	p.mu.Unlock()
+	if ready {
+		select {
+		case <-p.waitDone:
+			return fmt.Errorf("%w: execution root exited", ErrUnavailable)
+		default:
+		}
+	}
 	live, err := p.snapshot()
 	if err != nil {
 		return err

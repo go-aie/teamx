@@ -1,6 +1,7 @@
 // Current execution presentation is separate from retained turn diagnostics.
 export const isSessionRecovering = member => member?.status === "recovering" || member?.execution?.notice?.code === "session_recovering";
-export const memberExecutionFailed = member => !isSessionRecovering(member) && !!member?.execution?.error;
+export const isExecutionPending = member => isSessionRecovering(member) || ["status_delayed", "session_cleanup"].includes(member?.execution?.notice?.code);
+export const memberExecutionFailed = member => !isExecutionPending(member) && !!member?.execution?.error;
 export function memberExecutionMessage(member, formatDate) {
   if (isSessionRecovering(member)) {
     let message = member?.execution?.notice?.message || "正在恢复助理，恢复后将自动继续。";

@@ -309,6 +309,6 @@ func (c *connection) read() {
 	if scanner.Err() != nil {
 		c.fail(fmt.Errorf("%w: unreadable or oversized frame", ErrProtocol))
 	} else {
-		c.fail(errors.New("ACP transport EOF"))
+		c.fail(fmt.Errorf("%w: %w", ErrTransportClosed, io.EOF))
 	}
 }

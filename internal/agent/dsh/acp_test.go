@@ -235,6 +235,13 @@ func TestObserverFailureBeforeAndAfterStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	denied.Store(true)
+	// The steady observer now tolerates a bounded unknown window. Exhaust
+	// that window without making this physical subprocess test sleep 10 s.
+	p := s.process.(*process)
+	_ = p.Check()
+	p.snapshotMu.Lock()
+	p.observationSince = time.Now().Add(-observationGrace)
+	p.snapshotMu.Unlock()
 	waitFor(t, func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.disabled != nil })
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()

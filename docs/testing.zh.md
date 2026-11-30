@@ -67,6 +67,12 @@ go test -json -count=1 -timeout=8m -tags=integration ./internal/room > /tmp/team
 
 JSON 中测试的 `pass` / `fail` 事件包含 `Elapsed`。串行父测试通常已包含串行子测试耗时；并行父、子测试的计时还会受暂停、等待和资源竞争影响，不能简单累加。整个套件应看包级结果及从开始到结束的墙钟时间。
 
+## Agent 执行观察与退出边界
+
+执行归属的组件回归和微基准位于 `internal/agent/dsh`。真实 native／SRT 工具、后台 job、内部子任务及故障关闭使用 `internal/agent/srt` 的 `TestLinuxExecutionBoundaries`，需 `e2e && linux`、显式 `TEAMX_EXECUTION_BOUNDARIES=1`、普通 UID 和独立锁定运行时，不调用真实模型。两 Session 的扫描配对测量由 `scripts/execution_observation_compare.py` 显式运行，不进入日常测试。
+
+准备条件、复跑命令、性能口径与正常取消尚不能复用的边界见[执行故障恢复闭环](implementation/execution-recovery.zh.md#阶段二边界与精简决策)。安全收回的 PASS 不代表原 Session 可正常续接。
+
 ## 私信与默认助理
 
 模型与生命周期回归覆盖私信固定单成员、创建去重、冻结配置、旧单成员 Room 不改型、跨文件一致性、默认一次性创建、无输入不启动模型、暂停和失败恢复、默认删除保护，以及旧删除记录的显式恢复与提交中断。

@@ -607,6 +607,9 @@ func (s *service) members(ctx context.Context) (serviceMembers, error) {
 			cancel()
 			if inspectErr == nil {
 				item.Status, item.Notification, item.Execution = status.Status, status.Notification, &status
+			} else if errors.Is(inspectErr, context.DeadlineExceeded) {
+				item.Status = "status_delayed"
+				item.Execution = &MemberStatus{Status: item.Status, Notice: executionNotice(MemberStatus{Status: item.Status})}
 			} else {
 				item.Status = "unavailable"
 			}

@@ -6,7 +6,7 @@ import { renderAvatar } from "../avatars.mjs";
 import { createNavigationIcon } from "../icons.mjs";
 import { captureReturnView } from "../view-return.mjs";
 import { beginRead, readState } from "../read-state.mjs";
-import { isSessionRecovering as recovering, memberExecutionFailed as runtimeFailed, memberExecutionMessage } from "../member-execution.mjs";
+import { isSessionRecovering as recovering, isExecutionPending, memberExecutionFailed as runtimeFailed, memberExecutionMessage } from "../member-execution.mjs";
 
 // Member inspection, private activity, CLI tools and platform summaries.
 export function createMembers({ env, runtime, notificationsUI, workspaceUI, onboardingUI, inboxUI, roomsUI, layoutUI, policyUI, conversationUI, connectionsUI, settingsUI, userMenuUI }) {
@@ -418,7 +418,7 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
   const statusNames = { inbox_waiting: "等待读取恢复", inbox_stalled: "收件箱读取已停止", paused: "已暂停", idle: "等待消息", waiting: "等待执行", running: "运行中", completed: "已完成",
     failed: "执行失败", interrupted: "已中断", unavailable: "暂不可用", detached: "未连接",
     budget_exhausted: "预算用尽", checkpoint_failed: "检查点失败", backend_blocked: "暂时无法恢复", recovering: "正在恢复",
-    rotating: "轮换中", closing: "清理中", merging: "合并通知" };
+    rotating: "轮换中", closing: "清理中", status_delayed: "状态读取延迟", merging: "合并通知" };
 
   function memberRole(member) {
     return roomsUI.selectedEntry()?.members?.find(role => role.id === member.agent_id);
@@ -507,7 +507,7 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
     $("agent-name-save").disabled=nameSaving || !nameEditing;
     $("agent-name-cancel").disabled=nameSaving;
     $("agent-display-name").disabled=nameSaving;
-    $("agent-status").textContent = member.execution?.active ? "运行中" :
+    $("agent-status").textContent = member.status === "closing" ? "清理中" : member.execution?.active ? "运行中" :
       ["idle", "completed"].includes(member.status) ? member.execution?.paused ? "已暂停" : "空闲" : statusNames[member.status] || member.status;
     $("agent-status").classList.toggle("running", !!member.execution?.active || recovering(member));
     $("agent-status").classList.toggle("failed", /failed|blocked|unavailable|interrupted/.test(member.status));
@@ -523,7 +523,7 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
     if (exhausted) effects.push(`追加 ${budget.grant || 16} 回合`);
     notice("agent-enable-hint", effects.length ? `启用将${effects.join("，并")}。` : "");
     notice("agent-error", executionMessage(member));
-    $("agent-error").classList.toggle("form-error", !recovering(member) && !(execution?.inbox_recovery || execution?.input_recovery));
+    $("agent-error").classList.toggle("form-error", !isExecutionPending(member) && !(execution?.inbox_recovery || execution?.input_recovery));
     renderDiagnostics("agent", recovering(member) ? "" : execution?.error);
     if (memberToolsView?.cli) {
       const signature = JSON.stringify([state.connected, state.catalogConnected, discussionBusy()]);
@@ -702,7 +702,7 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
       const el = $("member-template").content.firstElementChild.cloneNode(true);
       const execution = member.execution;
       const running = execution?.active;
-      const label = running ? "运行中" : statusNames[member.status] || member.status;
+      const label = member.status === "closing" ? "清理中" : running ? "运行中" : statusNames[member.status] || member.status;
       const role = memberRole(member);
       el.querySelector(".member-name").textContent = agentName(member);
       const summary = el.querySelector(".member-summary");
@@ -727,7 +727,7 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
         const error = el.querySelector(".member-error");
         error.hidden = false;
         error.textContent = executionMessage(member);
-        error.classList.toggle("recovering", recovering(member));
+        error.classList.toggle("recovering", isExecutionPending(member));
       }
       fragment.append(el);
     }
@@ -776,7 +776,7 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
     }
     const member = data.member, execution = member.execution;
     const stopping = !!execution?.stopping;
-    $("activity-status").textContent = stopping ? "正在停止" : execution?.active ? "运行中" : statusNames[member.status] || member.status;
+    $("activity-status").textContent = stopping ? "正在停止" : member.status === "closing" ? "清理中" : execution?.active ? "运行中" : statusNames[member.status] || member.status;
     $("activity-progress").textContent = `已读至 #${member.read_through} · ${member.unread_count} 条未读`;
     const budget = execution?.turn_budget;
     const session = execution?.session_turns;
@@ -789,7 +789,7 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
     $("activity-turn").textContent = execution?.agent ? `${execution.agent.turn_number}` +
       (turn ? ` · ${statusNames[turn.status] || turn.status}` : " · 尚未运行") : "暂不可用";
     notice("activity-execution-error", executionMessage(member));
-    $("activity-execution-error").classList.toggle("form-error", !recovering(member) && !(execution?.inbox_recovery || execution?.input_recovery));
+    $("activity-execution-error").classList.toggle("form-error", !isExecutionPending(member) && !(execution?.inbox_recovery || execution?.input_recovery));
     const live = !!data.current_output, output = data.current_output || data.last_output;
     renderDiagnostics("activity", recovering(member) ? "" : [...new Set([execution?.error, output?.error, rotation?.error].filter(Boolean))].join("\n"));
     if (!output) {

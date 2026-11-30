@@ -12,6 +12,9 @@ func TestExecutionNoticeSeparatesRecoveryAndOperatorDiagnostics(t *testing.T) {
 		status MemberStatus
 		code   string
 	}{
+		{MemberStatus{Status: "status_delayed"}, "status_delayed"},
+		{MemberStatus{Status: "closing", Error: "internal failure"}, "session_cleanup"},
+		{MemberStatus{Status: "recovering", Rotation: &SessionRotation{Status: "closing"}}, "session_cleanup"},
 		{MemberStatus{Status: "recovering", Error: "internal failure"}, "session_recovering"},
 		{MemberStatus{Status: "backend_blocked", SessionResetRequired: true, Error: "internal failure"}, "session_unavailable"},
 		{MemberStatus{Status: "checkpoint_failed", Error: "internal failure"}, "state_unavailable"},
