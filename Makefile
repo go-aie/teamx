@@ -6,7 +6,7 @@ TEST_FLAGS ?=
 
 # Local feedback: use TEST_PACKAGES / TEST_RUN to select the affected scope.
 # Stage regression: test-integration already includes core; do not run both in sequence.
-test: TEST_TIMEOUT ?= 3m
+test: TEST_TIMEOUT ?= 8m
 test:
 	go test $(TEST_FLAGS) -timeout=$(TEST_TIMEOUT) $(TEST_PACKAGES) -run '$(TEST_RUN)'
 

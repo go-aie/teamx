@@ -394,11 +394,14 @@ func (m *MemberAgent) rotate() {
 		m.currentGeneration = record.To
 		m.Backend = r.backend
 		m.schedulingVersion, m.sessionGeneration, m.sessionStartUsed = schedulingVersion, record.To, record.BaseUsed
+		// The settled generation may have reported a recoverable failure after
+		// this rotation was admitted. Its pending recovery cannot follow the
+		// successfully committed replacement Session.
+		m.RecoveryPending = false
 		if record.Automatic || record.Recovery || record.PreserveIntent {
 			// A newer explicit pause always wins over asynchronous cleanup.
 			m.paused = !m.enabled
 			m.retry = m.enabled
-			m.RecoveryPending = false
 		}
 		if m.sessionRecovery != nil && m.sessionRecovery.Stage == "rotation" {
 			if record.Recovery {
