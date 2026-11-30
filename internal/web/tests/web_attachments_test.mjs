@@ -113,6 +113,51 @@ test("clipboard deduplicates mirrored Files with different timestamps while reta
   assert.deepEqual(clipboardImages({files:[one,mirrored]}),[one,mirrored]);
 });
 
+test("message images survive member and display updates without reloading or duplicating attachments", async () => {
+  const api = fixture(), original = api.request.bind(api);
+  const images = ["a", "b"].map((letter, index) => descriptor({id:"img_" + letter.repeat(32)}, file(`image-${index}.png`)));
+  const messages = [
+    {seq:1, author:{kind:"human",id:"tester"}, text:"请看截图", attachments:images, created_at:"2026-11-30T01:00:00Z"},
+    {seq:2, author:{kind:"human",id:"tester"}, text:"", attachments:[images[0]], created_at:"2026-11-30T01:01:00Z"},
+  ];
+  let published = false, timeZone = "Asia/Shanghai", settingsVersion = 1;
+  api.request = async (path, body) => {
+    if (path === "/v1/read") return {messages:published ? messages.filter(message => message.seq > (body.after || 0)) : [], snapshot_seq:published ? 2 : 0, has_more:false};
+    const result = await original(path, body);
+    return path === "/v1/rooms" ? {...result,time_zone:timeZone,settings_version:settingsVersion} : result;
+  };
+  const ui = await launch(api);
+  published = true; await ui.refresh();
+  const rows = messages.map(message => ui.el(`message-${message.seq}`));
+  function assertImages() {
+    for (const [index, message] of messages.entries()) {
+      assert.equal(ui.el(`message-${message.seq}`), rows[index], "updates reuse the existing message row");
+      const body = rows[index].querySelector(".message-text");
+      assert.equal(body.textContent, message.text);
+      const groups = body.children.filter(child => child.className === "room-message-attachments");
+      assert.equal(groups.length, 1, `message #${message.seq} retains exactly one image group`);
+      const buttons = groups[0].children.filter(child => child.className === "attachment-preview");
+      assert.equal(buttons.length, message.attachments.length);
+      for (const [i, button] of buttons.entries()) {
+        const image = button.children[0], url = new URL(image.src, "http://fixture");
+        assert.equal(image.alt, message.attachments[i].name);
+        assert.equal(url.searchParams.get("attachment_id"), message.attachments[i].id);
+        assert.equal(url.searchParams.get("seq"), String(message.seq));
+        assert.equal(url.searchParams.get("caller_id"), "tester");
+        assert.equal(button.listeners.click.length, 1, "the preview remains clickable without duplicate handlers");
+      }
+    }
+  }
+  assertImages();
+  await ui.refresh(); assertImages();
+  api.members[0].agent_name = "审阅助理"; await ui.refresh(); assertImages();
+  api.members.pop(); await ui.refresh(); assertImages();
+  ui.el("user-display-name").value = "新昵称";
+  await ui.el("user-name-form").emit("submit"); assertImages();
+  timeZone = "UTC"; settingsVersion++; await ui.refresh(); assertImages();
+  await ui.refresh(); assertImages();
+});
+
 async function imageApp({failUpload=false,failSend=false,saved=new Map(),mode="managed"} = {}) {
   const api = fixture(), uploads = [], reads = [], original = api.request.bind(api);
   api.request = async (path, body) => {

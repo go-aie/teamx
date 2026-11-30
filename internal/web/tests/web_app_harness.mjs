@@ -158,7 +158,7 @@ export async function launch(api, saved = new Map(), environment = {}) {
     Option: function(text, value) { const el = new Element("option"); el.textContent = text; el.value = value; return el; },
     EventSource,
     setInterval: () => {}, requestAnimationFrame: fn => fn(),
-    renderMessageBody: (el, text, operator, options) => { el.textContent = text; el.markdownOptions = options; },
+    renderMessageBody: (el, text, operator, options) => { el.replaceChildren(); el.textContent = text; el.markdownOptions = options; },
     performance: { now: () => now },
     setTimeout: (fn, delay) => { const id = ++timerID; timers.set(id, { fn, at: now + delay }); return id; },
     clearTimeout: id => timers.delete(id),

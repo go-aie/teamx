@@ -362,6 +362,12 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     scheduleMessageViewing();
   }
 
+  function renderMessageContent(container, message) {
+    // Replacing the Markdown also removes structured attachment nodes.
+    renderMessageBody(container, message.text, state.operator, messageOptions(message));
+    attachmentsUI.renderMessage(container, message);
+  }
+
   function messageElement(message, animate = true, interactionID = "") {
     if (message.type === "event") {
       const event = document.createElement("div");
@@ -402,8 +408,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     }
     const text = el.querySelector(".message-text");
     const ranges = mentionRanges(message.text, operatorNames());
-    renderMessageBody(text, message.text, state.operator, messageOptions(message));
-    attachmentsUI.renderMessage(text, message);
+    renderMessageContent(text, message);
     el.classList.toggle("mentioned", unreadMention(message.seq) && ranges.length > 0 && !ownMessage(message));
     const time = el.querySelector("time");
     time.textContent = settingsUI.formatDate(message.created_at, {hour:"2-digit",minute:"2-digit"});
@@ -486,7 +491,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
       if(message.author.kind==="agent")for(const selector of [".avatar",".author"])el.querySelector(selector).setAttribute("aria-label",`查看 ${authorName(message.author,message)} 的详情`);
       if(message.author.kind==="agent" && cached.memberNames!==memberNamesKey)renderAvatar(document,el.querySelector(".avatar"),{kind:"agent",id:message.author.id,name:authorName(message.author,message),roomID:state.info?.room_id,direct:roomsUI.isDirect(),defaultAssistant:roomsUI.isDefaultAssistant()});
       if (cached.memberNames !== memberNamesKey) {
-        renderMessageBody(el.querySelector(".message-text"), message.text, state.operator, messageOptions(message));
+        renderMessageContent(el.querySelector(".message-text"), message);
         cached.memberNames = memberNamesKey;
       }
       el.classList.toggle("mentioned", unreadMention(message.seq) && cached.mentioned && !own);
