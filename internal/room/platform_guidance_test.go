@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/go-aie/teamx/internal/agent/dsh"
-	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
 // Exercise the assembled backend instructions so saved/custom roles receive the
@@ -68,7 +67,7 @@ func TestSharedGuidanceInEffectiveSessionInstructions(t *testing.T) {
 				"only when the entry declares a Skill",
 				"Bound local tools may have no platform account",
 				"actions resolve/execute --tool ENTRY",
-				`"$TEAMX_CLI" tools skill ENTRY --topic managed-send`,
+				"read the declared sending topic directly",
 				"Unknown does not prove success",
 				"You may use runtime-provided internal collaboration within your role and authority",
 				"Their work cannot stand for another Room member's review, agreement or authorization",
@@ -129,7 +128,7 @@ func TestPlatformSkillTopicHelpNeedsNoService(t *testing.T) {
 func TestEntrySkillUsesExactAccountForRootActions(t *testing.T) {
 	for _, provider := range []string{"lark", "gitlab", "scion"} {
 		entry := provider + "-selected-account"
-		data, err := entrySkill(tool.Definition{Name: provider, Skill: "skills/" + provider + "/SKILL.md"}, entry)
+		data, err := defaultPlatformCatalog().ReadToolSkill(provider, entry, "", false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -147,7 +146,7 @@ func TestEntrySkillUsesExactAccountForRootActions(t *testing.T) {
 // relevant safety/recovery contract without a preliminary common-resource read.
 func TestTaskGuidanceKeepsRecoveryAndReuseContracts(t *testing.T) {
 	for _, topic := range []string{"", "notifications", "tools", "selection"} {
-		data, err := tool.ReadPlatformSkill(topic)
+		data, err := defaultPlatformCatalog().ReadPlatformSkill(topic, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -157,7 +156,7 @@ func TestTaskGuidanceKeepsRecoveryAndReuseContracts(t *testing.T) {
 		case "notifications":
 			want = append(want, "Do not first read member get/status", "completed save needs no acknowledge or extra get", "--source-seq ORIGINAL_SEQ", "never retry unknown work under a new source or ID")
 		case "tools":
-			want = append(want, "GitLab, Feishu or Scion", "Do not first read member get/status", "only saved grants", "--binding-revision N", "--action message.send_self", "user_authorization_required", "completed save needs no acknowledge or extra get", "never retry unknown work under a new source or ID", "complete `platforms skill`")
+			want = append(want, "Do not first read member get/status", "only saved grants", "--binding-revision N", "--action message.send_self", "user_authorization_required", "completed save needs no acknowledge or extra get", "never retry unknown work under a new source or ID", "complete `platforms skill`")
 		case "selection":
 			want = append(want, "--notify inbox", "--message \"GUIDANCE\"", "Do not send a second message", "end the turn without waiting for clicks", "original human request, latest intent", "continuation.handled_version", "--result-version RESULT_VERSION", "Do not read member configuration", "draft.workspace", "complete platforms skill only if missing", "selection update --help", "terminal")
 		default:
@@ -170,12 +169,12 @@ func TestTaskGuidanceKeepsRecoveryAndReuseContracts(t *testing.T) {
 		}
 	}
 	for _, topic := range []string{"", "managed-send"} {
-		data, err := entrySkillTopic(tool.Definition{Name: "gitlab", Provider: "gitlab", Skill: "skills/gitlab/SKILL.md"}, "gitlab-selected-account", topic)
+		data, err := defaultPlatformCatalog().ReadToolSkill("gitlab", "gitlab-selected-account", topic, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		text := strings.ReplaceAll(string(data), "gitlab-selected-account", "ENTRY")
-		for _, contract := range []string{"do not discover ENTRY or reload the Skill", "omit\n   --tool if the exact entry is unknown", "no preliminary native", "actions read --id ORIGINAL_ID", "Never change ID, account or CLI to resend uncertain work", "never send a subset or fall back to text"} {
+		text := strings.Join(strings.Fields(strings.ReplaceAll(string(data), "gitlab-selected-account", "ENTRY")), " ")
+		for _, contract := range []string{"do not discover ENTRY or reload the Skill", "omit --tool if the exact entry is unknown", "no preliminary native", "actions read --id ORIGINAL_ID", "Never change ID, account or CLI to resend uncertain work", "never send a subset or fall back to text", "question grants do not authorize images", "room_seq/reason and current policy_token", "for image-only omit body", "not_applied", "two service attempts", "Discussion replies follow their returned retry policy", "block dependent completion", "operation, input and authority are top-level fields", "authority.room_seq is the sending instruction, not the image's source message_seq"} {
 			if !strings.Contains(text, contract) {
 				t.Fatalf("GitLab topic %q lost recovery contract %q", topic, contract)
 			}
@@ -214,7 +213,7 @@ func TestToolSkillTopicHelpNeedsNoService(t *testing.T) {
 		if err := runCLIWithCatalog(t.Context(), append([]string{"tools"}, args...), nil, &out, &errs, func(string) string { t.Fatal("top-level help read credentials or binding"); return "" }, nil); err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{"--topic managed-send", "Omit --topic", "exact tool binding", "Unknown or unsupported"} {
+		for _, want := range []string{"--topic TOPIC", "Omit --topic", "exact tool binding", "Unknown or unsupported"} {
 			if !strings.Contains(out.String(), want) {
 				t.Fatal("help missing resource contract", want, out.String())
 			}

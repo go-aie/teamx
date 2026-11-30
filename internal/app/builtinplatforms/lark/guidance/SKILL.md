@@ -13,7 +13,7 @@ For a /docx/ or /wiki/ HTTPS link, including a link found in a GitLab comment or
 saved chat message, read its contents directly on the exact bound account:
 
 ```sh
-"$TEAMX_CLI" tools run lark docs fetch --url "https://example.feishu.cn/wiki/TOKEN"
+"$TEAMX_CLI" tools run {{ENTRY}} docs fetch --url "https://example.feishu.cn/wiki/TOKEN"
 ```
 
 No Inbox forwarding, Workspace, matter, object_ref, target_ref or action is needed.
@@ -47,8 +47,8 @@ and the same object filter. Retry insufficient resolution with
 For fresh content or context on the same account:
 
 ```sh
-"$TEAMX_CLI" tools run lark read --object OBJECT_REF --target TARGET_REF --scope content
-"$TEAMX_CLI" tools run lark read --object OBJECT_REF --target TARGET_REF --scope context
+"$TEAMX_CLI" tools run {{ENTRY}} read --object OBJECT_REF --target TARGET_REF --scope content
+"$TEAMX_CLI" tools run {{ENTRY}} read --object OBJECT_REF --target TARGET_REF --scope context
 ```
 
 When next is present, continue with `--cursor NEXT` and the same entry, object,
@@ -71,7 +71,7 @@ send needs no new matter, saved instruction or precheck of a new action ID.
 For “my Feishu”, resolve the bound account's self-chat when needed:
 
 ```sh
-"$TEAMX_CLI" actions resolve --tool lark --request '{"locator":{"self":true},"turn_number":1}'
+"$TEAMX_CLI" actions resolve --tool {{ENTRY}} --request '{"locator":{"self":true},"turn_number":1}'
 ```
 
 For a named group, query once, choose the exact candidate, then pass its WHOLE
@@ -79,7 +79,7 @@ For a named group, query once, choose the exact candidate, then pass its WHOLE
 The service rechecks the target. After clarification use the NEW current turn.
 
 ```sh
-"$TEAMX_CLI" actions resolve --tool lark --request '{"locator":{"query":{"object_type":"chat","text":"项目群"}},"turn_number":1}'
+"$TEAMX_CLI" actions resolve --tool {{ENTRY}} --request '{"locator":{"query":{"object_type":"chat","text":"项目群"}},"turn_number":1}'
 ```
 
 Candidates are under resolution.candidates. Clarify duplicate names or multiple
@@ -104,13 +104,13 @@ Format and limits come from that schema. No attachment lookup is required.
 Self example (replace refs, turn, ID and content with actual values):
 
 ```sh
-"$TEAMX_CLI" actions execute --tool lark --request '{"target_ref":"ref_FROM_SELF","turn_number":1,"id":"save-selected","operation":"message.send_self","input":{"body":"说明原文","images":[{"message_seq":100,"attachment_id":"img_0123456789abcdef0123456789abcdef"}]}}'
+"$TEAMX_CLI" actions execute --tool {{ENTRY}} --request '{"target_ref":"ref_FROM_SELF","turn_number":1,"id":"save-selected","operation":"message.send_self","input":{"body":"说明原文","images":[{"message_seq":100,"attachment_id":"img_0123456789abcdef0123456789abcdef"}]}}'
 ```
 
 Self uses its saved capability; omit policy_token and authority. Group example:
 
 ```sh
-"$TEAMX_CLI" actions execute --tool lark --request '{"target_ref":"ref_FROM_GROUP","turn_number":2,"id":"send-selected","operation":"message.send","policy_token":"CURRENT_RUNTIME_TOKEN","authority":{"type":"human_reply","room_seq":102,"reason":"按此直接指令向选定群发送完整内容"},"input":{"body":"说明原文","images":[{"message_seq":100,"attachment_id":"img_0123456789abcdef0123456789abcdef"}]}}'
+"$TEAMX_CLI" actions execute --tool {{ENTRY}} --request '{"target_ref":"ref_FROM_GROUP","turn_number":2,"id":"send-selected","operation":"message.send","policy_token":"CURRENT_RUNTIME_TOKEN","authority":{"type":"human_reply","room_seq":102,"reason":"按此直接指令向选定群发送完整内容"},"input":{"body":"说明原文","images":[{"message_seq":100,"attachment_id":"img_0123456789abcdef0123456789abcdef"}]}}'
 ```
 
 room_seq is the real direct sending instruction, which can differ from the image

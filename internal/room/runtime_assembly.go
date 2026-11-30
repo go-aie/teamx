@@ -232,6 +232,7 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 	config.platformCatalog = m.platformCatalog
 	config.calendars = m.calendars
 	config.platformIdentities = m.platformHumanIdentities
+	config.platformGuidance = m.platformGuidanceSnapshot
 	config.checkWorkspace = func(profile string) error {
 		for _, member := range saved.Members {
 			if member.Runner.Profile == profile {

@@ -35,7 +35,7 @@ func TestLarkActionAgentContract(t *testing.T) {
 		if err := runCLI(t.Context(), []string{"tools", "run", entry, "actions", op, "--help"}, &managed, &bytes.Buffer{}, env); err != nil {
 			t.Fatal(err)
 		}
-		if managed.String() != builtinActionHelpText(entry, op) || !strings.Contains(managed.String(), referenceCommandHelps["actions/"+op].parameters) || strings.Contains(managed.String(), "--tool ENTRY") {
+		if managed.String() != builtinActionHelpText(entry, op)+h.m.platformCatalog.ActionGuidance("lark", entry, op, false) || !strings.Contains(managed.String(), referenceCommandHelps["actions/"+op].parameters) || strings.Contains(managed.String(), "--tool ENTRY") {
 			t.Fatal("entry help differs", op)
 		}
 	}
@@ -81,10 +81,10 @@ func TestLarkActionAgentContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(mustContractJSON(projectToolSelections(original))) >= len(mustContractJSON(original)) {
+	if len(mustContractJSON(projectToolSelections(defaultPlatformCatalog(), false, original))) >= len(mustContractJSON(original)) {
 		t.Fatal("discovery did not shrink")
 	}
-	t.Logf("tools list response bytes: before=%d after=%d", len(mustContractJSON(original)), len(mustContractJSON(projectToolSelections(original))))
+	t.Logf("tools list response bytes: before=%d after=%d", len(mustContractJSON(original)), len(mustContractJSON(projectToolSelections(defaultPlatformCatalog(), false, original))))
 	var stdin bytes.Buffer
 	err = runToolsCLI(t.Context(), []string{"run", entry, "actions", "resolve", "--request-file", "-"}, strings.NewReader(`{"locator":{"self":true},"turn_number":1}`), &stdin, &bytes.Buffer{}, env)
 	if err != nil {

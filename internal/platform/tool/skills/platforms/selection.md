@@ -1,6 +1,6 @@
 ## Selection cards and results
 
-Use this workflow for account, Feishu group, GitLab project or Scion repository
+Use this workflow for account, group, project or repository
 cards and `platforms/selection/PICK_ID` results. A card-only request authorizes a
 choice, not account/tool/notification configuration.
 
@@ -22,34 +22,11 @@ Write concise Markdown explaining this step and what happens next; the operation
 saves and displays it above the card. Never include credentials or live authorization
 URLs. Keep the text unchanged when retrying the same ID:
 
-| Choice | Fields after `platforms selection start` |
-| --- | --- |
-| Feishu account/new connection name | `--provider lark --kind account --name NAME` (name may be empty) |
-| Feishu groups | `--provider lark --kind groups --platform-id ID --platform-version V [--query NAME]` |
-| GitLab verified account on one instance | `--provider gitlab --kind account --origin URL` |
-| GitLab projects | `--provider gitlab --kind projects --platform-id ID --platform-version V [--query NAME]` |
-| Scion verified accounts | `--provider scion --kind account [--origin URL]` |
-| Scion repositories | `--provider scion --kind repositories --platform-id ID --platform-version V [--query NAME]` |
-
-For example:
-
-```sh
-teamx platforms selection start --provider scion --kind repositories --platform-id ID --platform-version V --operation-id PICK_ID --source-seq SEQ --message "请选择要关注的 Scion 仓库，确认后我会继续配置通知。" --notify inbox
-```
-
-Let the component search, paginate and retain choices. Scion keyword filtering is
-bounded; organization/repository prefixes narrow its native query and truncation
-means incomplete candidates. Do not enumerate candidates first, check sending
-grants or substitute text/pasted IDs for a requested card. Unambiguous explicit
-values need no card unless the human requested one.
-
-GitLab account cards select verified accounts; empty candidates use the complete
-platforms connection guide. Scion missing/invalid accounts use the card's protected
-PAT login/relogin control; the human confirms “登录并继续”. Never put PATs in chat,
-model arguments or selection drafts. Recover that same card/result after reload
-before further login. If platforms list says `scion_enabled=false`, stop and explain
-deployment unavailability; do not offer login. Other missing connections use the
-complete `platforms skill`, reusing it if already available.
+Let the component search, paginate and retain choices; do not enumerate candidates
+first, check sending grants or substitute pasted IDs for a requested card.
+Unambiguous explicit values need no card unless the human requested one.
+Missing connections use the selected provider's setup instructions in the complete
+`platforms skill`; never collect secrets in chat. Reuse guidance already present.
 
 Each operation appears as one reply from the original Agent: saved guidance above
 the card controls; completed/cancelled/expired cards show read-only results.
@@ -84,11 +61,6 @@ An Agent offer, earlier enable request or unchecked card items do not authorize 
 new source, removal or scope replacement. Full settings may already satisfy the
 requested save; verify it before skipping. A member save needs no acknowledge.
 A completed selection does not prove account connection or tool/notification setup.
-
-Scion `draft.workspace` is a human-only “同时设为工作仓库” choice; never change it
-through Agent draft updates. Continue authorized setup normally and report actual
-`workspace.status` separately. Pending initialization is not completed cloning;
-workspace failure retains notifications and has its own human retry entry.
 
 ### Acknowledge, recover or edit
 

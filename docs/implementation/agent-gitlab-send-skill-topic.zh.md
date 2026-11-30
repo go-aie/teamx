@@ -19,7 +19,7 @@ Topic 包含文本、纯图片、图文、MR／准确讨论锚点、完整 URL �
 ## 入口与大小
 
 - [嵌入读取](../../internal/platform/tool/skills.go)、[入口替换](../../internal/room/tool_entries.go)、[CLI](../../internal/room/tools_cli.go)和 [HTTP](../../internal/room/tools_http.go)沿原路径增加有限资源选择；`tools skill --help` 与 `tools skill ENTRY --help` 可离线读取。
-- [发送 topic](../../internal/platform/tool/skills/gitlab/managed-send.md)自足返回；[完整指南](../../internal/platform/tool/skills/gitlab/SKILL.md)保留原章节并提供直接路由。
+- [发送 topic](../../internal/app/builtinplatforms/gitlab/guidance/managed-send.md)自足返回；[完整指南](../../internal/app/builtinplatforms/gitlab/guidance/SKILL.md)保留原章节并提供直接路由。
 - [tools-list workflow](../../internal/room/actions_agent_view.go)及[公共指南](../../internal/room/prompts/agent-guide.md)直接给出发送 topic；其他任务仍读默认完整指南。保存角色同样经公共指南取得入口，不要求改写角色。
 
 当前完整源资源 15,287 UTF-8 字节，发送 topic 7,869 字节，单次资源读取减少约 **48.5%**（未计准确 ENTRY 替换造成的小量差异）。这不代表模型总 token、耗时或调用数同比减少。

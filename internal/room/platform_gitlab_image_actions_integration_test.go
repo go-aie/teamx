@@ -578,9 +578,11 @@ func TestGitlabImageAgentContractEvidence(t *testing.T) {
 	}
 	evidence["image_receipt_internal_dto"] = sample(internal)
 	evidence["image_action_frozen_detail"] = sample(records[0])
-	evidence["execute_help"] = map[string]any{"utf8_bytes": len(referenceHelpText("actions", "execute")), "text": referenceHelpText("actions", "execute")}
-	evidence["resolve_help"] = map[string]any{"utf8_bytes": len(referenceHelpText("actions", "resolve")), "text": referenceHelpText("actions", "resolve")}
-	skill, err := os.ReadFile("../platform/tool/skills/gitlab/SKILL.md")
+	helpexecute, _ := localCLIHelp([]string{"actions", "execute", "--help"}, func(string) string { return "" }, f.m.platformCatalog)
+	evidence["execute_help"] = map[string]any{"utf8_bytes": len(helpexecute), "text": helpexecute}
+	helpresolve, _ := localCLIHelp([]string{"actions", "resolve", "--help"}, func(string) string { return "" }, f.m.platformCatalog)
+	evidence["resolve_help"] = map[string]any{"utf8_bytes": len(helpresolve), "text": helpresolve}
+	skill, err := f.m.platformCatalog.ReadToolSkill("gitlab", "ENTRY", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -741,8 +741,9 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			ServiceEpoch        string `json:"service_epoch"`
 			OperatorDisplayName string `json:"operator_display_name"`
 			settingsView
-			Storage *storagePaths `json:"storage,omitempty"`
-		}{true, requestResetID(r), requestSpaceID(r), requestInstallationID(r), m.epoch, requestOperatorDisplayName(r), m.settings.snapshot().settingsView, m.settings.storagePaths(m.store.dir)})
+			PlatformGuidance []platforms.GuidanceView `json:"platform_guidance"`
+			Storage          *storagePaths            `json:"storage,omitempty"`
+		}{true, requestResetID(r), requestSpaceID(r), requestInstallationID(r), m.epoch, requestOperatorDisplayName(r), m.settings.snapshot().settingsView, m.platformGuidanceSnapshot(), m.settings.storagePaths(m.store.dir)})
 		return
 	}
 	if r.URL.Path == "/v1/settings" || r.URL.Path == "/v1/settings/save" {

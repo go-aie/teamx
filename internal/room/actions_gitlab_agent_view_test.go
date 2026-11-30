@@ -9,8 +9,8 @@ import (
 )
 
 func TestGitlabToolEntryManagedWorkflow(t *testing.T) {
-	entry := toolSelection{Definition: tool.Definition{Name: "gitlab-exact-account", Provider: "gitlab", Skill: "skills/gitlab/SKILL.md"}, Status: "ready", Instance: "https://gitlab.invalid", Username: "user101"}
-	raw, err := json.Marshal(projectToolSelections([]toolSelection{entry}))
+	entry := toolSelection{Definition: tool.Definition{Name: "gitlab-exact-account", Provider: "gitlab", Skill: "skills/gitlab/SKILL.md"}, ToolType: "gitlab", Status: "ready", Instance: "https://gitlab.invalid", Username: "user101"}
+	raw, err := json.Marshal(projectToolSelections(defaultPlatformCatalog(), false, []toolSelection{entry}))
 	if err != nil {
 		t.Fatal(err)
 	}

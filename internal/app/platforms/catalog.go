@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/go-aie/teamx/guidance"
 	"github.com/go-aie/teamx/internal/app/platformtools"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/notification"
@@ -21,6 +22,7 @@ type Connection struct {
 }
 
 type Tool struct {
+	Guidance                        *guidance.Tool
 	Bind                            platformtools.Bind
 	Definition                      tool.Definition
 	Executable, OverrideEnvironment string
@@ -39,6 +41,7 @@ type Source struct {
 // optional implementations must agree. Factories and source binders are pure;
 // codec implementations are immutable. No capability grants execution access.
 type Definition struct {
+	Guidance      *guidance.Platform
 	Type          platform.TypeDefinition
 	Connection    *Connection
 	Tool          *Tool
@@ -140,7 +143,18 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 				}
 			}
 		}
+		if err := validatePlatformGuidance(d); err != nil {
+			return nil, fmt.Errorf("%s: %w", p, err)
+		}
+		if d.Tool != nil {
+			if err := validateToolGuidance(d.Tool.Guidance); err != nil {
+				return nil, fmt.Errorf("%s: %w", p, err)
+			}
+		}
 		checked := cloneDefinition(d)
+		if checked.Tool != nil {
+			deriveSkill(checked.Tool)
+		}
 		c.definitions = append(c.definitions, checked)
 		types = append(types, checked.Type)
 	}
@@ -149,6 +163,11 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 		if !tool.ValidName(d.Name) || tools[d.Name] || t.Executable == "" || d.Executable != "" || d.Provider != "" || d.InternalOnly || t.Bind != nil || len(d.Environment) != 0 {
 			return nil, fmt.Errorf("invalid or duplicate independent tool: %q", d.Name)
 		}
+		if err := validateToolGuidance(t.Guidance); err != nil {
+			return nil, fmt.Errorf("%s: %w", d.Name, err)
+		}
+		t.Guidance = cloneToolGuidance(t.Guidance)
+		deriveSkill(&t)
 		tools[d.Name] = true
 		t.Definition.Dependencies = slices.Clone(d.Dependencies)
 		c.tools = append(c.tools, t)
@@ -165,6 +184,7 @@ func sameChannels(a, b []string) bool {
 }
 
 func cloneDefinition(d Definition) Definition {
+	d.Guidance = clonePlatformGuidance(d.Guidance)
 	d.Type.NotificationChannels = slices.Clone(d.Type.NotificationChannels)
 	d.Sources = slices.Clone(d.Sources)
 	if d.Connection != nil {
@@ -173,6 +193,7 @@ func cloneDefinition(d Definition) Definition {
 	}
 	if d.Tool != nil {
 		v := *d.Tool
+		v.Guidance = cloneToolGuidance(v.Guidance)
 		v.Definition.Environment = maps.Clone(v.Definition.Environment)
 		v.Definition.Dependencies = slices.Clone(v.Definition.Dependencies)
 		d.Tool = &v

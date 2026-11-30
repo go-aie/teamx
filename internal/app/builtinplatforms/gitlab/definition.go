@@ -15,10 +15,11 @@ func Definition() platforms.Definition {
 	actions, _ := gitlab.ImageReferenceActions(nil, nil, nil, nil, nil, nil, "", "")
 	refs := platform.ReferenceCapabilities{CredentialKinds: []string{"gitlab:oauth"}, Actions: actions}
 	return platforms.Definition{
+		Guidance:   platformGuidance(),
 		Type:       platform.TypeDefinition{Provider: "gitlab", ToolType: "gitlab", NotificationChannels: []string{"events", "todos"}},
 		Connection: &platforms.Connection{Normalize: registry.Normalize, LegacyIdentity: gitlab.LegacyAccountIdentity},
-		Tool: &platforms.Tool{Executable: "teamx-gitlab", OverrideEnvironment: "TEAMX_GITLAB_BIN", Definition: tool.Definition{
-			Name: "gitlab", Description: "GitLab CLI and WorkItem extensions; uses account permissions", Version: "glab 1.127.0", Provider: "gitlab", Skill: "skills/gitlab/SKILL.md",
+		Tool: &platforms.Tool{Guidance: toolGuidance(), Executable: "teamx-gitlab", OverrideEnvironment: "TEAMX_GITLAB_BIN", Definition: tool.Definition{
+			Name: "gitlab", Description: "GitLab CLI and WorkItem extensions; uses account permissions", Version: "glab 1.127.0", Provider: "gitlab",
 			Environment: map[string]string{"GITLAB_HOST": "instance", "GITLAB_TOKEN": "token"}, Dependencies: []tool.ExecutableDependency{{Name: "glab", OverrideEnvironment: "TEAMX_GLAB_BIN"}},
 		}},
 		Sources: []platforms.Source{

@@ -29,7 +29,7 @@ func TestPlatformIdentityContextPreservesNativeScopes(t *testing.T) {
 	}
 	identities[1].Account.Tenant = platform.ExternalID{Namespace: "lark:tenant_key", Value: "tenant-self"}
 	original := slices.Clone(identities)
-	text, digest := platformIdentityContext(identities)
+	text, digest := platformIdentityContext(identities, map[string]string{"lark": "Feishu"})
 	for _, want := range []string{"subject-self", "scion-name", "ou_self", `Feishu / "https://open.feishu.cn" / tenant lark:tenant_key="tenant-self": "飞书名字"; lark:open_id:cli_app="ou_self"`, "https://one.invalid", "https://two.invalid", "this complete mapping replaces any previous mapping"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q in identity context: %s", want, text)
@@ -40,10 +40,10 @@ func TestPlatformIdentityContextPreservesNativeScopes(t *testing.T) {
 	}
 	slices.Reverse(identities)
 	identities = append(identities, identities[0])
-	if got, token := platformIdentityContext(identities); got != text || token != digest {
+	if got, token := platformIdentityContext(identities, map[string]string{"lark": "Feishu"}); got != text || token != digest {
 		t.Fatal("ordering or duplicate connections caused a context refresh")
 	}
-	_, emptyDigest := platformIdentityContext(nil)
+	_, emptyDigest := platformIdentityContext(nil, nil)
 	if emptyDigest == digest || emptyDigest == "" {
 		t.Fatal("empty mapping must be a distinct complete snapshot")
 	}

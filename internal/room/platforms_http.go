@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	platformcatalog "github.com/go-aie/teamx/internal/app/platforms"
 )
 
 func (m *roomManager) platformEnabled(provider string) bool {
@@ -105,10 +107,11 @@ func (m *roomManager) servePlatforms(w http.ResponseWriter, r *http.Request) {
 			platforms = append(platforms, item)
 		}
 		_ = json.NewEncoder(w).Encode(struct {
-			Platforms           []managedPlatform `json:"platforms"`
-			ScionManagedProgram bool              `json:"scion_managed_program,omitempty"`
-			LarkManagedProgram  bool              `json:"lark_managed_program,omitempty"`
-		}{platforms, m.scionManagedProgram(), m.larkClients.ManagedProgram()})
+			PlatformGuidance    []platformcatalog.GuidanceView `json:"platform_guidance"`
+			Platforms           []managedPlatform              `json:"platforms"`
+			ScionManagedProgram bool                           `json:"scion_managed_program,omitempty"`
+			LarkManagedProgram  bool                           `json:"lark_managed_program,omitempty"`
+		}{m.platformGuidanceLocked(), platforms, m.scionManagedProgram(), m.larkClients.ManagedProgram()})
 		return
 	}
 	if r.Method != http.MethodPost {

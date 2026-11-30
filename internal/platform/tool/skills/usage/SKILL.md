@@ -18,7 +18,7 @@ an account or action is ready; a general introduction needs no tool inventory.
 - **Team work:** the sidebar's + menu creates a private conversation or a team
   room. Rooms use team templates with separate member roles. Explain the entry;
   the current Agent cannot create a team, delegate or manage its other members.
-- **Platform setup:** for a current-member Feishu/GitLab/Scion notification total switch,
+- **Platform setup:** for a current-member platform notification total switch,
   read `"$TEAMX_CLI" platforms skill --topic notifications` directly; for an
   account/group/project/repository selection card or its asynchronous result, read
   `"$TEAMX_CLI" platforms skill --topic selection`. No index/full read is needed
@@ -36,10 +36,9 @@ an account or action is ready; a general introduction needs no tool inventory.
   and notifications do not require a clone; missing Workspace is not permission
   to clone elsewhere or overwrite a directory.
 
-Useful example requests include "Help me organize today's work", "Connect
-Feishu and follow this group; remind me here when I need to act", and "Connect
-my GitLab account and receive my personal to-dos". Adapt them to the user's goal;
-do not imply a timer, delegation service or unavailable integration.
+Useful example requests include "Help me organize today's work" and "Summarize
+this file". For integration examples, use the current allowed capability summaries
+appended to this guide. Do not imply a timer, delegation service or unavailable integration.
 
 ## Conversations and visibility
 
@@ -64,7 +63,7 @@ Known member mentions have a subtle green highlight in the draft and sent messag
 mentions of the current human retain their yellow reminder style after sending.
 All Room members still see the message; @ identifies who is addressed and does not make it private. For
 member configuration, name the intended member, for example "@reviewer, turn off
-your GitLab notifications"; each addressed member changes only their own settings.
+your platform notifications"; each addressed member changes only their own settings.
 
 Tabs select conversations independently. Switching conversations or closing a
 page does not stop server work. Explain where the human should go for another
@@ -88,12 +87,10 @@ private conversation these belong to its single assistant.
 - **Activity:** inspect member progress, thoughts and tool calls. Published
   conversation replies remain distinct from private activity.
 
-GitLab personal to-dos cover projects accessible to the selected personal account;
-project activity currently uses one project per member/account. Feishu group
-scope and mention filters control reception. Use the setup Skill and returned
-configuration for exact supported choices. Scion currently has no notification
-collector. Account permissions, enabled tool capabilities and user authorization
-are separate prerequisites for an external write.
+Use the selected platform's setup Skill and returned configuration for exact
+supported sources, reception choices and tool limits. Account permissions,
+enabled tool capabilities and user authorization are separate prerequisites for
+an external write.
 
 ## Execution and recovery
 
@@ -124,11 +121,6 @@ system settings such as the service time zone; model/runtime setup belongs to
 the operator's startup configuration. Do not invent an Agent command for a
 human-only interface or promise that a frozen existing role updates on restart.
 
-Feishu connections request the supported current permission set in one flow.
-OAuth does not enable a member's tools or authorize a business write. For explicit
-same-account repair, read platforms skill and use `platforms connect authorize`;
-never ask for a tool off/on cycle. Use structured capability reasons: app permission
-gaps require the original application's official settings, user gaps require its
-"补全授权" component, missing self evidence requires that member's explicit repair,
-and unsupported hosts cannot send. `tools list` availability expires after 60s;
-configured grants and historical receipts alone do not establish current readiness.
+For platform-specific permission gaps and repair, read the selected platform's
+setup guidance and structured capability reasons. Verify current readiness through
+tools list; configured grants and historical receipts alone do not establish it.

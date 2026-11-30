@@ -18,6 +18,7 @@ func notificationOnly() platforms.Definition {
 }
 func toolOnly() platforms.Definition {
 	d := scionplatform.Definition()
+	d.Guidance = nil
 	d.Type.NotificationChannels = nil
 	d.Sources = nil
 	d.Notifications = notification.Capabilities{}

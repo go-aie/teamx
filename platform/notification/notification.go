@@ -3,7 +3,10 @@
 // revision checks, Inbox receipts, cancellation and shutdown settlement.
 package notification
 
-import internal "github.com/go-aie/teamx/internal/platform/notification"
+import (
+	"github.com/go-aie/teamx/guidance"
+	internal "github.com/go-aie/teamx/internal/platform/notification"
+)
 
 type SourceID = internal.SourceID
 type Key = internal.Key
@@ -38,6 +41,7 @@ type Declaration struct {
 // Provider contributes notification channels without requiring a tool or account.
 // Input is optional at registration, but durable Inbox input requires a codec.
 type Provider struct {
+	Guidance *guidance.Platform
 	Provider string
 	Sources  []Declaration
 	Input    *InputCapability

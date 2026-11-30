@@ -14,7 +14,7 @@ test('an additional registered card coexists with a platform card, updates in pl
   const ui=await launch(fixture()),hosts=new Map(),created=[],disposed=[],updates=[];
   const native=operation('native','lark_authorization'),extra=operation('extra','test_progress');
   let operations=[native,extra];
-  const state={managed:true,operator:'tester',installationID:'install',catalog:{service_epoch:'manager'},info:{room_id:'R',room_instance:'one',service_epoch:'runtime'}};
+  const state={platformGuidance:[{provider:"lark",allowed:true}],managed:true,operator:'tester',installationID:'install',catalog:{service_epoch:'manager'},info:{room_id:'R',room_instance:'one',service_epoch:'runtime'}};
   const runtime={state,notice(){},$:ui.el,supersede(){},observe:async()=>{}};
   const env={document:ui.document,window:ui.window,request:async()=>({interactions:structuredClone(operations)})};
   const conversationUI={capturePosition(){},restorePosition(){},renderInteractionMessages(entries){
@@ -48,7 +48,7 @@ test('an additional registered card coexists with a platform card, updates in pl
 });
 
 test('duplicate registration fails explicitly instead of replacing an existing implementation',()=>{
-  const state={};
+  const state={platformGuidance:[{provider:"sample",allowed:true}]};
   assert.throws(()=>createPlatformInteractions({env:{},runtime:{state},cardFactories:()=>[
     ['sample','connect','choice',()=>{}],['sample','connect','choice',()=>{}]
   ]}),/duplicate interaction factory/);
@@ -84,4 +84,35 @@ test('a late GitLab authorization receipt cannot navigate after leaving its owni
   await settle();assert.equal(typeof resolveWrite,'function');generation++;
   resolveWrite({authorization_url:'https://gitlab.example/oauth/authorize?state=old'});await pending;
   assert.equal(navigated,0);assert.equal(closed,1);
+});
+
+test('selected card factories stay lazy and disabled historical operations remain read only with explicit cancellation',async()=>{
+ const ui=await launch(fixture()),hosts=new Map(),calls=[],created=[],disposed=[];
+ let cancelFails=true;
+ const state={managed:true,operator:'tester',installationID:'install',info:{room_id:'R',room_instance:'one',service_epoch:'runtime'}};
+ const op={...operation('sample-op','progress'),provider:'sample',name:'Original operation'};
+ const runtime={state,notice(){},$:ui.el,supersede(){},observe:async()=>{}};
+ const env={document:ui.document,window:ui.window,request:async(path,body)=>{calls.push({path,body});if(path.endsWith('/cancel') && cancelFails)throw Error('receipt unavailable');return path.endsWith('/cancel') ? {...op,status:'cancelled',version:2} : {interactions:[structuredClone(op)]};}};
+ const conversationUI={capturePosition(){},restorePosition(){},renderInteractionMessages(entries){for(const entry of entries)if(!hosts.has(entry.id))hosts.set(entry.id,ui.document.createElement('div'));return hosts;}};
+ const cards=createPlatformInteractions({env,runtime,conversationUI,settingsUI:{},roomsUI:{},cardFactories:(_,providers)=>{
+  if(!providers.some(p=>p.provider==='sample' && p.allowed))return [];
+  created.push('factory');return [['sample','connect','progress',()=>{const element=ui.document.createElement('p');return {element,update(){element.textContent='Selected editable card';},dispose(){disposed.push('card');element.remove();}};}]];
+ }});
+ await cards.refreshPlatformInteractions();assert.equal(created.length,0,'unknown snapshot must not initialize candidates');
+ state.platformGuidance=[{provider:'sample',allowed:true}];cards.renderPlatformInteractions();assert.equal(created.length,1);
+ assert.equal(hosts.get(op.operation_id).children[0].textContent,'Selected editable card');
+ const original=JSON.stringify(op);
+ state.platformGuidance=[{provider:'sample',label:'Sample',allowed:false,reason:'Deployment unavailable'}];cards.renderPlatformInteractions();
+ assert.equal(disposed.length,1);assert.equal(JSON.stringify(op),original,'projection must not rewrite the saved operation');
+ const readonly=hosts.get(op.operation_id).children[0];
+ assert.match(readonly.children[1].textContent,/Deployment unavailable.*Original operation/);
+ assert.equal(readonly.children.filter(c=>c.tag==='button').length,1,'only cancellation remains');
+ assert.equal(calls.some(c=>!c.path.endsWith('/list')),false,'disabling never cancels or submits automatically');
+ await readonly.children[2].emit('click');await settle();
+ assert.match(readonly.children[3].textContent,/取消结果未确认/);
+ cancelFails=false;await readonly.children[2].emit('click');await settle();
+ assert.equal(calls.find(c=>c.path.endsWith('/cancel')).body.operation_id,op.operation_id);
+ assert.equal(calls.find(c=>c.path.endsWith('/cancel')).body.version,1);
+ state.platformGuidance=[];cards.renderPlatformInteractions();
+ assert.match(hosts.get(op.operation_id).children[0].textContent,/不支持此交互/,'uncompiled provider gets no business controls');
 });

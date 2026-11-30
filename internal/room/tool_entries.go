@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
@@ -125,28 +124,14 @@ func (m *roomManager) toolAvailability(file registry.Snapshot, p registry.Record
 	}
 }
 
-func entrySkill(d tool.Definition, entry string) ([]byte, error) {
-	return entrySkillTopic(d, entry, "")
-}
-
-func entrySkillTopic(d tool.Definition, entry, topic string) ([]byte, error) {
-	data, err := tool.ReadToolSkill(d, topic)
-	if err != nil {
-		return nil, err
-	}
-	text := strings.ReplaceAll(string(data), "tools run "+d.Name, "tools run "+entry)
-	text = strings.ReplaceAll(text, "tools skill "+d.Name, "tools skill "+entry)
-	text = strings.ReplaceAll(text, "--tool "+d.Name, "--tool "+entry)
-	if topic == "managed-send" {
-		text = strings.ReplaceAll(text, "ENTRY", entry)
-	}
-	return []byte(text), nil
+func (m *roomManager) entrySkillTopic(d tool.Definition, entry, topic string) ([]byte, error) {
+	return m.platformCatalog.ReadToolSkill(d.Name, entry, topic, m.config.hostTools.restricted)
 }
 
 // An explicit entry constrains all nested built-in operations, including calls
 // that restore a saved reference. A mismatch is rejected before admission.
 type toolEntryContextKey struct{}
-type toolEntryContext struct{ entry, platformID, provider string }
+type toolEntryContext struct{ entry, platformID, provider, toolType string }
 
 func (m *roomManager) withToolEntry(ctx context.Context, req toolsRequest) (context.Context, error) {
 	m.mu.Lock()
@@ -172,7 +157,7 @@ func (m *roomManager) withToolEntry(ctx context.Context, req toolsRequest) (cont
 	if err != nil {
 		return ctx, err
 	}
-	return context.WithValue(ctx, toolEntryContextKey{}, toolEntryContext{req.Tool, b.PlatformID, d.Provider}), nil
+	return context.WithValue(ctx, toolEntryContextKey{}, toolEntryContext{req.Tool, b.PlatformID, d.Provider, d.Name}), nil
 }
 
 func constrainToolRequest(ctx context.Context, req toolsRequest) (toolsRequest, error) {

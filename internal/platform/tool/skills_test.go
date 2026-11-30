@@ -42,14 +42,9 @@ func TestPlatformSkillScenarioCoverage(t *testing.T) {
 			}
 		})
 	}
-	for _, section := range []string{
-		"## Notification total switch", "## Member tools", "## Selection cards and results",
-		"## Scion connections, tools and Issue notifications", "## Feishu connection and repair",
-		"## Feishu notification changes", "## GitLab connection and first application",
-		"## GitLab personal to-dos, project activity and filters", "## Lasting reminders",
-	} {
-		if strings.Count(string(complete), section) != 1 {
-			t.Fatal("complete guide lost or repeated a scenario", section)
+	for _, brand := range []string{"GitLab", "Feishu", "Scion"} {
+		if strings.Contains(string(complete), brand) {
+			t.Fatal("provider knowledge in shared resource", brand)
 		}
 	}
 	for _, topic := range []string{"unknown", "Tools", "../tools", "tools/../selection"} {

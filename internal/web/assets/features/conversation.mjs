@@ -757,13 +757,31 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
 
   // Keep welcome content stable across polling and composer updates. In
   // particular, never show temporary room copy while a direct read is pending.
+  let platformSuggestionKey="";
   function renderEmptyConversation(direct) {
     const availability = roomsUI.conversationAvailability();
     $("retry-room-open").hidden = !availability?.retry;
     const suggestions = $("direct-suggestions");
     const hidden = !direct || !state.info || state.messages.size > 0;
     if (suggestions.hidden !== hidden) suggestions.hidden = hidden;
-    $("platform-suggestions").hidden = !state.managed || !state.info || state.messages.size > 0;
+    const providers = (state.platformGuidance || []).filter(p=>p.allowed && p.onboarding);
+    $("platform-suggestions").hidden = !state.managed || !state.info || state.messages.size > 0 || !providers.length;
+    const capabilityKey=JSON.stringify(providers);
+    if (platformSuggestionKey!==capabilityKey) {
+      platformSuggestionKey=capabilityKey;
+      $("platform-suggestion-actions").replaceChildren(...providers.map(p=>{
+        const button=document.createElement("button");button.id=`onboard-${p.provider}`;button.type="button";button.className="secondary-button button-compact";button.textContent=p.onboarding.label;
+        button.addEventListener("click",()=>{
+          if (!(state.platformGuidance || []).some(current=>current.provider===p.provider && current.allowed && current.onboarding?.request===p.onboarding.request)) return;
+          if (!state.managed || !state.info || !state.connected || $("message-input").readOnly || state.draft.pending || state.draft.sending || discussionBusy()) return;
+          if ($("message-input").value.trim() || state.draft.attachments?.length || state.draft.replyTo) {
+            notice("send-error", "输入框中还有未发送的内容，请先发送或清空后再接入平台。");$("message-input").focus();return;
+          }
+          $("message-input").value=p.onboarding.request;saveDraft();composerState();$("compose").requestSubmit();
+        });return button;
+      }));
+      $("platform-suggestions-hint").textContent=providers.map(p=>`${p.label}：${p.summary}`).join(" ");
+    }
     const key = JSON.stringify([direct, !!state.info, availability]);
     if (key === emptyConversationKey) return;
     emptyConversationKey = key;
@@ -774,9 +792,6 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
       : direct ? "想先处理什么？" : "从一条消息开始";
     $("empty").querySelector("p").textContent = availability ? availability.message : !state.info ? "从左侧新建私信与助理交流，或新建房间与团队协作。"
       : direct ? "告诉我你想处理的事，也可以粘贴一段内容。" : "发送任务或想法，让房间里的 Agent 一起参与。";
-    $("platform-suggestions-hint").textContent = direct
-      ? "接入飞书或 GitLab，让助理帮你跟进消息与项目。"
-      : "接入飞书或 GitLab，让团队帮你跟进消息与项目。";
   }
 
   function renderConversation() {
@@ -938,21 +953,6 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
       if (!suggestion || !roomsUI.isDirect() || !state.info || $("message-input").readOnly || state.draft.pending) return;
       $("message-input").value = suggestion.dataset.suggestion; saveDraft(); composerState(); $("message-input").focus();
     });
-
-    for (const [id, platform] of [["onboard-lark", "飞书"], ["onboard-gitlab", "GitLab"]]) {
-      $(id).addEventListener("click", () => {
-        if (!state.managed || !state.info || !state.connected || $("message-input").readOnly || state.draft.pending || state.draft.sending || discussionBusy()) return;
-        // Use the ordinary human message lifecycle, including its identity,
-        // retry and receipt handling. Never replace an existing draft.
-        if ($("message-input").value.trim() || state.draft.attachments?.length || state.draft.replyTo) {
-          notice("send-error", "输入框中还有未发送的内容，请先发送或清空后再接入平台。");
-          $("message-input").focus(); return;
-        }
-        $("message-input").value = roomsUI.isDirect() ? `帮我接入${platform}` : `帮这个房间接入${platform}`;
-        saveDraft(); composerState();
-        $("compose").requestSubmit();
-      });
-    }
 
     $("view-mention").addEventListener("click", () => locateReview());
     $("cancel-history").addEventListener("click", () => cancelHistory("已取消定位；再次点击可继续。"));

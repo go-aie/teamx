@@ -22,7 +22,6 @@ import (
 	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/gitlab"
-	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
 // Real DSH, shipped instructions, ordinary scheduler, CLI and durable actions.
@@ -41,7 +40,7 @@ func testGitlabImagesRealAgent(t *testing.T, urlMode bool) {
 	}
 	cfg, entry, credential := inputAcceptanceModel(t)
 	out := imageRealOutput(t)
-	guide, err := tool.ReadToolSkill(tool.Definition{Provider: "gitlab", Skill: "skills/gitlab/SKILL.md"}, "managed-send")
+	guide, err := defaultPlatformCatalog().ReadToolSkill("gitlab", "gitlab", "managed-send", false)
 	if err != nil {
 		t.Fatal(err)
 	}

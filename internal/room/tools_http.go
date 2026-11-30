@@ -129,17 +129,7 @@ func (m *roomManager) serveTools(w http.ResponseWriter, r *http.Request) {
 			}
 			_, d, err := m.resolveToolBindingLocked(f, req)
 			if err == nil {
-				if m.config.hostTools.restricted && d.Provider == "scion" && req.Topic == "" {
-					w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-					_, _ = io.WriteString(w, strings.ReplaceAll(sharedScionSkill, "ENTRY", req.Tool))
-					return
-				}
-				if m.config.hostTools.restricted && d.Provider == "gitlab" && (req.Topic == "" || req.Topic == "managed-send") {
-					w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-					_, _ = io.WriteString(w, strings.ReplaceAll(sharedGitLabSkill, "ENTRY", req.Tool))
-					return
-				}
-				data, err := entrySkillTopic(d, req.Tool, req.Topic)
+				data, err := m.entrySkillTopic(d, req.Tool, req.Topic)
 				if err == nil {
 					w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 					_, _ = w.Write(data)
@@ -160,7 +150,7 @@ func (m *roomManager) serveTools(w http.ResponseWriter, r *http.Request) {
 		}
 		// Bound but unavailable entries retain their diagnostics. Disabled
 		// historical bindings are already excluded by selectionsLocked.
-		_ = json.NewEncoder(w).Encode(projectToolSelections(selections))
+		_ = json.NewEncoder(w).Encode(projectToolSelections(m.platformCatalog, m.config.hostTools.restricted, selections))
 		return
 	case "/v1/tools/bindings":
 		if r.Method != http.MethodGet {

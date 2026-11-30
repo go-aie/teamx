@@ -24,7 +24,7 @@ const platformMemberHelp = `Usage:
 
 Pure switches need no preliminary get/status, versions or client operation ID.
 Tools restore exact saved grants only; initial setup/expanded grants use tool --help.
-GitLab/Feishu first enable uses manual defaults; Scion requires a repository first.
+First enable follows the selected provider prerequisites and defaults in platforms skill.
 For source/range/filter edits, see notifications --help. Selection cards use
 platforms skill --topic selection. Notification switches use platforms skill
 --topic notifications; tool switches, setup and grants use platforms skill --topic tools.
@@ -40,14 +40,7 @@ func platformMemberActionHelp(action string) string {
 
 Pure switches observe current state and recover the original receipt in one call.
 Use the original human seq; do not generate an operation ID or first get/status.
-GitLab/Feishu first enable uses manual defaults; Scion needs explicit first setup.
-Scion complete mode uses --scion-repository NAME [--scion-object-type issue]
-[--scion-backfill-start RFC3339 | --scion-backfill-seconds 0..86400]
-[--scion-interval-seconds 3..3600]. Default interval is 10 seconds; start is now; Issue only.
-Existing Scion switches/interval edits retain repository, types and reception start;
-range replacement/reset and Review are unavailable. Missing verified connections
-use the Scion account card's protected PAT field and login button; never send PAT
-in chat messages. Check scion_enabled from platforms list before offering login.
+First enable follows the selected provider prerequisites in the complete platforms skill.
 Existing settings retain sources, filters and
 reception start. No source in saved settings requires an explicit source choice.
 Historical receipts describe that operation, not necessarily current settings.
@@ -58,14 +51,7 @@ Omitted source fields are preserved; first customization enables only requested
 sources. Explicit enabled false overrides source enables. Collect all fields for
 the same account/source in one operation. A pure switch may restore both sources;
 single-source enable must not silently awaken another dormant source.
-Feishu all→specified requires explicit scope and a complete replacement list;
-empty lists close that branch. Personnel IDs must be verified p2p chat_ids.
-Unqualified “只接收这个群” / “只通知这个群” excludes private reception: use
---group-scope specified --group-chat-id ID --private-enabled false together.
-“群只接收这个群，其他设置保留” changes only groups and preserves private reception.
-GitLab personal todos cover accessible projects without project selection or a
-Workspace; project activity needs a verified native ID/path. Pending/errors use
-existing settings retry-apply recovery. Tools and external writes are separate.
+Native scope, filter, ID and first-use rules are in the selected provider's complete platforms skill. Pending/errors use existing settings retry-apply recovery. Tools and external writes are separate.
 For pure switch recovery read platforms skill --topic notifications; for a card
 read platforms skill --topic selection. Complex edits use complete platforms skill.
 
@@ -84,8 +70,8 @@ authorization or a replaced account requires the complete workflow; never infer
 defaults or expand the original human request. Disable retains dormant grants
 and waits for active calls.
 Any explicit version, binding-revision, operation-id or action selects complete
-mode, requiring platform-version and operation-id. Complete Feishu enable with no
-action adds current defaults; use explicit actions for a limited grant request.
+mode, requiring platform-version and operation-id. Initial grants and defaults follow the selected provider; use explicit actions
+for a limited grant request when supported.
 Preserve stale observations on conflict. Historical receipts describe that step,
 not current settings. Unknown results require original status inspection, never
 automatic replay. Tool grants do not authorize business writes or notifications.

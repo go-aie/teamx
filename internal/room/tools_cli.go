@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const toolSkillHelp = "Usage: teamx tools skill ENTRY [--topic managed-send]\nGitLab managed-send: complete text/image MR-comment and exact-discussion send workflow, target reuse and unknown recovery. Choose it directly; no index or complete-Skill read is needed first. Omit --topic for the complete declared Skill, including development/review/merge. Unknown or unsupported topics are rejected. Current member identity and exact tool binding are required; reading needs no usable credentials or Workspace and grants no write authority."
+const toolSkillHelp = "Usage: teamx tools skill ENTRY [--topic TOPIC]\nRead a declared task directly; no index or complete-Skill read is needed first. Topics and workflow come from tools list (skill_topics). Omit --topic for the complete declared Skill when available. Unknown or unsupported topics are rejected. Current member identity and exact tool binding are required; reading needs no usable credentials or Workspace and grants no write authority."
 
 // ExitError preserves the subprocess exit status through the production CLI.
 type ExitError struct{ Code int }
@@ -35,7 +35,7 @@ func runToolsCLI(ctx context.Context, args []string, stdin io.Reader, stdout, st
 
 func runToolsWithClient(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, env func(string) string, httpClient *http.Client) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
-		_, err := fmt.Fprintln(stdout, "Usage: teamx tools list | teamx tools run <tool> [args...] | teamx tools skill <tool> [--topic managed-send]\nReuse a known exact entry; list discovers bound tools and their availability/capabilities. For GitLab managed project issue/MR/work item comments/replies, read tools skill ENTRY --topic managed-send directly when guidance is needed. Omit --topic for the complete declared Skill, including development/review/merge. Local tools may have no platform account, Skill or Workspace requirement. Use tools run ENTRY --help when usage is missing. Never switch accounts after a failure or bypass the member binding.")
+		_, err := fmt.Fprintln(stdout, "Usage: teamx tools list | teamx tools run <tool> [args...] | teamx tools skill <tool> [--topic TOPIC]\nReuse a known exact entry; list discovers bound tools, declared skill_topics and workflows, and their availability/capabilities. Read a known topic directly when guidance is missing; reuse guidance already present. Omit --topic for the complete declared Skill when available. Local tools may have no platform account, Skill or Workspace requirement. Use tools run ENTRY --help when usage is missing. Never switch accounts after a failure or bypass the member binding.")
 		return err
 	}
 	var skillTopic string
@@ -47,7 +47,7 @@ func runToolsWithClient(ctx context.Context, args []string, stdin io.Reader, std
 		if len(args) >= 2 {
 			f := flag.NewFlagSet("tools skill", flag.ContinueOnError)
 			f.SetOutput(stderr)
-			f.StringVar(&skillTopic, "topic", "", "GitLab managed-send; omit for the complete Skill")
+			f.StringVar(&skillTopic, "topic", "", "declared topic; omit for the complete Skill")
 			if err := f.Parse(args[2:]); err != nil {
 				return err
 			}
@@ -70,7 +70,7 @@ func runToolsWithClient(ctx context.Context, args []string, stdin io.Reader, std
 		args = []string{"list"}
 	}
 	if args[0] != "list" && args[0] != "run" && args[0] != "skill" || args[0] == "list" && len(args) != 1 || args[0] == "run" && len(args) < 2 || args[0] == "skill" && len(args) != 2 {
-		return fmt.Errorf("usage: teamx tools list | teamx tools run <tool> [args...] | teamx tools skill <tool> [--topic managed-send]")
+		return fmt.Errorf("usage: teamx tools list | teamx tools run <tool> [args...] | teamx tools skill <tool> [--topic TOPIC]")
 	}
 	endpoint := strings.TrimRight(env("TEAMX_ENDPOINT"), "/")
 	if endpoint == "" {

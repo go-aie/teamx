@@ -1,3 +1,4 @@
+import {createSelectedPlatformCards} from "./platform-contributions.mjs";
 import { installSessionController, authenticationMessage } from "./session.mjs";
 import { spaceURL, spaceStorage, observeSpaceReset } from "./space-context.mjs";
 import { createBrowserLifecycle } from "./features/browser-lifecycle.mjs";
@@ -19,10 +20,6 @@ import { createInbox } from "./features/inbox.mjs";
 import { createCalendar } from "./features/calendar.mjs";
 import { createDateTimePicker } from "./date-time-picker.mjs";
 import { createConversation } from "./features/conversation.mjs";
-import {createLarkCards} from "./features/interaction-cards/lark.mjs";
-import {createGitLabCards} from "./features/interaction-cards/gitlab.mjs";
-import {createScionCards} from "./features/interaction-cards/scion.mjs";
-import {createGitLabInteractionAuthorization} from "./features/gitlab-authorization.mjs";
 import { createPlatformInteractions } from "./features/platform-interactions.mjs";
 import { createConnections } from "./features/connections.mjs";
 import { createOnboarding } from "./features/onboarding.mjs";
@@ -271,6 +268,14 @@ export async function createApp(overrides = {}) {
 
   // HTTP readers keep their original view and business guards. The scheduler
   // supplies an additional stream/write fence before any state is installed.
+  function applyPlatformGuidance(views) {
+    const snapshot=Array.isArray(views) ? views : [];
+    if (JSON.stringify(state.platformGuidance)===JSON.stringify(snapshot)) return;
+    state.platformGuidance=snapshot;
+    interactionsUI.renderPlatformInteractions?.();
+    conversationUI.renderMessages();
+  }
+
   async function readSettings({ current = () => true } = {}) {
     const version = viewVersion;
     const config = await request("/v1/ui");
@@ -286,6 +291,7 @@ export async function createApp(overrides = {}) {
     state.operatorDisplayName = config.operator_display_name || "";
     serverIdentity = identity;
     state.managed = !!config.managed;
+    applyPlatformGuidance(config.platform_guidance);
     state.isDirect = config.is_direct === true;
     settingsUI.applyTimeZone(config);
     if (mentionIdentityChanged) { conversationUI.renderMessages(); membersUI.renderMembers(); }
@@ -605,13 +611,13 @@ export async function createApp(overrides = {}) {
     calendarUI, filesUI,
     env, runtime, roomsUI, membersUI, settingsUI, onTimelineChanged:() => interactionsUI.renderPlatformInteractions(), workspaceUI, layoutUI, userMenuUI
   }));
-  let scionCards,interactionAuthorization;
+  let scionCards=null;
   install(interactionsUI, createPlatformInteractions({
     env, runtime, conversationUI, settingsUI, roomsUI,
-    cardFactories(context){
-      interactionAuthorization=createGitLabInteractionAuthorization(context);
-      scionCards=createScionCards({...context,connectionsUI});
-      return [...createLarkCards(context),...createGitLabCards({...context,authorization:interactionAuthorization}),...scionCards.factories];
+    cardFactories(context, providers){
+      const selected=createSelectedPlatformCards(context,providers,connectionsUI);
+      scionCards=selected.scion;
+      return selected.factories;
     }
   }));
   install(connectionsUI, createConnections({
@@ -734,6 +740,7 @@ export async function createApp(overrides = {}) {
     await Promise.all([workspaceUI.loadWorkspacePlatforms({ background: true, ...options }),
       $("settings-dialog").open && settingsUI.settingsTab === "platforms" ? connectionsUI.loadPlatforms(options) : undefined]);
     if (options.current()) {
+      if (Array.isArray(platformRead.value?.platform_guidance)) applyPlatformGuidance(platformRead.value.platform_guidance);
       notificationsUI.renderNotificationPlatforms();
       await interactionsUI.refreshEditableCards();
     }
@@ -743,7 +750,7 @@ export async function createApp(overrides = {}) {
     register(`authorization:${provider}`, feature.readAuthorization, () => active() && !!connectionsUI.platforms[field],
       () => [...globalScope(), connectionsUI.platforms[field]?.session_id, connectionsUI.platforms.formVersion]);
   }
-  register("authorization:scion-card",scionCards.read,()=>active() && chatReadable() && scionCards.pending(),roomScope);
+  register("authorization:scion-card",options=>scionCards?.read(options),()=>active() && chatReadable() && !!scionCards?.pending(),roomScope);
   function refreshDetails() {
     for (const topic of ["activity", "inbox", "policy"])
       if (resources[topic]) void resources[topic].refresh().catch(() => {});

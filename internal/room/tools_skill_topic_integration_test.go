@@ -5,6 +5,7 @@ package room
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -49,7 +50,7 @@ func TestToolSkillTopicUsesBoundEntryWithoutCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, topic := range []string{"", "managed-send"} {
-		want, err := entrySkillTopic(m.toolCatalog[0], c.ToolEntryID, topic)
+		want, err := m.entrySkillTopic(m.toolCatalog[0], c.ToolEntryID, topic)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -90,22 +91,35 @@ func TestToolSkillTopicUsesBoundEntryWithoutCredentials(t *testing.T) {
 	if w.Code != http.StatusBadRequest {
 		t.Fatal("run ignored topic", w.Code)
 	}
-	// Other embedded Skills retain their full default resource; topic support is
-	// confined to the built-in GitLab resource, not inferred from a provider name.
-	for _, path := range []string{"skills/lark/SKILL.md", "skills/scion/SKILL.md", ""} {
-		m.toolCatalog[0].Skill = path
+	originalCatalog := m.platformCatalog
+	for _, provider := range []string{"lark", "scion", ""} {
+		var factories []platforms.Factory
+		for _, d := range originalCatalog.Definitions() {
+			if d.Tool != nil && d.Type.Provider == "gitlab" {
+				if provider == "" {
+					d.Tool.Guidance = nil
+				} else {
+					d.Tool.Guidance, _ = originalCatalog.ToolGuidance(provider)
+				}
+			}
+			factories = append(factories, func() platforms.Definition { return d })
+		}
+		m.platformCatalog, err = platforms.NewCatalog(factories...)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := read(c.ToolEntryID, "managed-send"); err == nil || !strings.Contains(err.Error(), "topic") {
-			t.Fatal("unrelated Skill accepted topic", path, err)
+			t.Fatal("unrelated declaration accepted topic", provider, err)
 		}
 		err := read(c.ToolEntryID, "")
-		if path == "" {
+		if provider == "" {
 			if err == nil {
 				t.Fatal("undeclared Skill acquired resource")
 			}
 		} else {
-			want, e := entrySkill(m.toolCatalog[0], c.ToolEntryID)
+			want, e := m.entrySkillTopic(m.toolCatalog[0], c.ToolEntryID, "")
 			if e != nil || err != nil || !bytes.Equal(out.Bytes(), want) {
-				t.Fatal("default Skill changed", path, e, err)
+				t.Fatal(e, err)
 			}
 		}
 	}

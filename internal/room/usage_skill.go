@@ -89,6 +89,12 @@ func (m *roomManager) serveUsageSkill(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	text := platformCapabilitySummary(m.platformGuidanceLocked())
+	data = append(data, []byte("\n## Current integrations\n\n"+text)...)
+	if len(data) > 64<<10 {
+		writeAPIError(w, fmt.Errorf("guidance exceeds output limit"))
+		return
+	}
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 	_, _ = w.Write(data)
 }

@@ -106,6 +106,14 @@ try:
  echo=json.loads(reports[1]['stdout'])
  assert reports[1]['code']==0 and echo=={'args':['literal space','--','$HOME'],'input':'hello\x00external'},reports
  assert reports[2]['code']==23,reports
+ assert discovered[0]['skill']=='"$TEAMX_CLI" tools skill local-echo',discovered
+ assert discovered[0]['skill_topics']==['stdin-example'],discovered
+ assert 'tools skill local-echo --topic stdin-example' in discovered[0]['workflow'],discovered
+ assert reports[3]['code']==0 and 'tools run local-echo' in reports[3]['stdout'],reports
+ assert reports[4]['code']==0 and 'tools run local-echo' in reports[4]['stdout'],reports
+ assert '{{ENTRY}}' not in reports[3]['stdout']+reports[4]['stdout'],reports
+ assert reports[5]['code']!=0 and 'topic' in reports[5]['stderr'],reports
+ assert reports[6]['code']!=0,reports
  # Exercise the normal cancellation and process/Call cleanup before shutdown.
  human(['member','pause','--room',identity['room_id'],'--agent',member['agent_id'],'--cancel'])
  # An admin token cannot impersonate the member despite knowing its identity.

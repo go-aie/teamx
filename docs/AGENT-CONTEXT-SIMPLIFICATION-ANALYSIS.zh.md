@@ -187,9 +187,9 @@ TeamX 启动 `--profile acp`，当前 [profile 生成器](../internal/agent/dsh/
 | --- | --- | ---: | --- |
 | [usage](../internal/platform/tool/skills/usage/SKILL.md) | `skill usage` | 8,144 B | 产品能力、界面、通知/工具/规则、恢复；细碎键盘交互及管理员维护知识可再按问题补读 |
 | [platforms](../internal/platform/tool/skills/platforms/SKILL.md) | `platforms skill` | 32,716 B | 接入、选择、通知、工具、修复与异步恢复；最优先按工作流裁分返回 |
-| [gitlab](../internal/platform/tool/skills/gitlab/SKILL.md) | `tools skill ENTRY` | 14,197 B | 日常办理、托管图文、开发、评审、合并；短任务不该读完整开发评审手册 |
-| [lark](../internal/platform/tool/skills/lark/SKILL.md) | `tools skill ENTRY` | 5,322 B | 读取、定位、本人/群图文、回执；规模相对合理，主要校正旧输入措辞及共用部分 |
-| [scion](../internal/platform/tool/skills/scion/SKILL.md) | `tools skill ENTRY` | 5,660 B | 原生仓库、开发、Review、版本与异常；保留 Scion 特有的非 Git 语义 |
+| [gitlab](../internal/app/builtinplatforms/gitlab/guidance/SKILL.md) | `tools skill ENTRY` | 14,197 B | 日常办理、托管图文、开发、评审、合并；短任务不该读完整开发评审手册 |
+| [lark](../internal/app/builtinplatforms/lark/guidance/SKILL.md) | `tools skill ENTRY` | 5,322 B | 读取、定位、本人/群图文、回执；规模相对合理，主要校正旧输入措辞及共用部分 |
+| [scion](../internal/app/builtinplatforms/scion/guidance/SKILL.md) | `tools skill ENTRY` | 5,660 B | 原生仓库、开发、Review、版本与异常；保留 Scion 特有的非 Git 语义 |
 
 五份合计 66,039 B，**并非每轮全部注入**，也不是每个扩展工具都拥有一份 Skill。当前公开本地工具声明没有 Skill 字段，`tools skill ENTRY` 不会为它自动生成指导。大小取最终复核时的工作区内容。真正的问题是内置长资源单次按需读取粒度太粗，以及其中内容与公共指南、帮助、动态 workflow 多处重复。
 

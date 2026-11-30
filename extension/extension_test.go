@@ -7,6 +7,7 @@ import (
 	"github.com/go-aie/teamx/boot"
 	"github.com/go-aie/teamx/builtin/platforms/gitlab"
 	"github.com/go-aie/teamx/extension"
+	"github.com/go-aie/teamx/guidance"
 	"github.com/go-aie/teamx/platform"
 	"github.com/go-aie/teamx/platform/notification"
 )
@@ -74,5 +75,34 @@ func TestNotificationCompositionIsStaticAndRejectsConflictingSources(t *testing.
 	duplicate.Name = "another"
 	if _, err := extension.Compose(contribution(declaration), duplicate); err == nil {
 		t.Fatal("duplicate provider accepted")
+	}
+}
+
+func TestNotificationGuidanceCannotAdvertiseUnimplementedSetup(t *testing.T) {
+	declaration := notification.Declaration{ID: staticSource{}.ID(), New: func() notification.Source { return staticSource{} }, Bind: func(notification.Source, notification.RuntimeHost) (notification.Runtime, error) {
+		panic("static guidance bound runtime")
+	}}
+	for _, task := range []string{"notifications", "configuration", "connect", "selection", "tools", "unknown"} {
+		selected := extension.Extension{Name: "feed", Notifications: []notification.Provider{{Provider: "feed", Sources: []notification.Declaration{declaration}, Guidance: &guidance.Platform{Setup: map[string]string{task: "Local feed setup"}}}}}
+		_, err := extension.Compose(selected)
+		allowed := task == "notifications" || task == "configuration"
+		if (err == nil) != allowed {
+			t.Fatal(task, err)
+		}
+	}
+}
+
+func TestNotificationAuthorCanDescribeCapabilitiesWithoutInventingOnboarding(t *testing.T) {
+	declaration := notification.Declaration{ID: staticSource{}.ID(), New: func() notification.Source { return staticSource{} }, Bind: func(notification.Source, notification.RuntimeHost) (notification.Runtime, error) {
+		panic("metadata started a runtime")
+	}}
+	g := &guidance.Platform{Label: "Local feed", Summary: "Local updates"}
+	declarationSet := extension.Extension{Name: "feed", Notifications: []notification.Provider{{Provider: "feed", Sources: []notification.Declaration{declaration}, Guidance: g}}}
+	if _, err := extension.Compose(declarationSet); err != nil {
+		t.Fatal("metadata required account setup", err)
+	}
+	g.Onboarding = &guidance.Onboarding{Label: "Connect", Request: "Connect local feed"}
+	if _, err := extension.Compose(declarationSet); err == nil {
+		t.Fatal("metadata invented a connection implementation")
 	}
 }

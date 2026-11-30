@@ -7,8 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-aie/teamx/extension"
+	"github.com/go-aie/teamx/guidance"
+	"github.com/go-aie/teamx/internal/app/extensions"
 	"github.com/go-aie/teamx/internal/platform/lark"
 	"github.com/go-aie/teamx/internal/platform/tool"
+	publicplatform "github.com/go-aie/teamx/platform"
 )
 
 func TestToolDiscoveryDecisionEvidence(t *testing.T) {
@@ -24,7 +28,7 @@ func TestToolDiscoveryDecisionEvidence(t *testing.T) {
 		selections[i].AgentID, selections[i].MembershipID = "private-agent", "private-membership"
 	}
 	before, _ := json.Marshal(selections)
-	views := projectToolSelections(selections)
+	views := projectToolSelections(defaultPlatformCatalog(), false, selections)
 	raw, err := json.Marshal(views)
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +56,7 @@ func TestToolDiscoveryDecisionEvidence(t *testing.T) {
 	if views[2].Skill != `"$TEAMX_CLI" tools skill scion-work` || views[3].Description != selections[3].Description {
 		t.Fatal("missing declared guidance or local purpose")
 	}
-	for _, i := range []int{1, 3} {
+	for _, i := range []int{3} {
 		for _, field := range []string{"skill", "account", "availability", "configured_actions"} {
 			if _, ok := rows[i][field]; ok {
 				t.Fatalf("invented %s for %s", field, selections[i].Name)
@@ -62,7 +66,7 @@ func TestToolDiscoveryDecisionEvidence(t *testing.T) {
 	if _, ok := rows[3]["platform_id"]; ok || views[3].Workflow != "" {
 		t.Fatal("local tool acquired platform workflow")
 	}
-	if rows[4]["skill"] != nil || !reflect.DeepEqual(*views[4].ConfiguredActions, grants) || views[4].Availability.CheckedAt != selections[4].Availability.CheckedAt || !reflect.DeepEqual(views[4].Availability.Capabilities, selections[4].Availability.Capabilities) {
+	if rows[4]["skill"] != `"$TEAMX_CLI" tools skill lark-work` || !reflect.DeepEqual(*views[4].ConfiguredActions, grants) || views[4].Availability.CheckedAt != selections[4].Availability.CheckedAt || !reflect.DeepEqual(views[4].Availability.Capabilities, selections[4].Availability.Capabilities) {
 		t.Fatal("lost declared intent/readiness or invented Lark Skill")
 	}
 	after, _ := json.Marshal(selections)
@@ -76,7 +80,7 @@ func TestToolDiscoveryDecisionEvidence(t *testing.T) {
 }
 
 func TestToolDiscoveryEmptyIntentAndChangedConnection(t *testing.T) {
-	views := projectToolSelections([]toolSelection{
+	views := projectToolSelections(defaultPlatformCatalog(), false, []toolSelection{
 		{Definition: tool.Definition{Name: "lark-old", Provider: "lark"}, ActionAuthorization: &tool.ActionAuthorization{Version: 1, Revision: 2}},
 		{Definition: tool.Definition{Name: "gitlab", Provider: "gitlab", Skill: "skills/gitlab/SKILL.md"}, ToolType: "gitlab", PlatformID: "old-connection", Status: "unavailable", UnavailableReason: "platform_changed"},
 	})
@@ -84,7 +88,22 @@ func TestToolDiscoveryEmptyIntentAndChangedConnection(t *testing.T) {
 	if !strings.Contains(string(raw), `"configured_actions":[]`) || views[1].Name != "" || views[1].Skill != "" || views[1].Workflow != "" || views[1].PlatformID != "old-connection" || views[1].UnavailableReason != "platform_changed" {
 		t.Fatal(string(raw))
 	}
-	if raw, _ := json.Marshal(projectToolSelections(nil)); string(raw) != "[]" {
+	if raw, _ := json.Marshal(projectToolSelections(defaultPlatformCatalog(), false, nil)); string(raw) != "[]" {
 		t.Fatal("empty catalog is not an array", string(raw))
+	}
+}
+
+func TestTopicOnlyGuidanceDiscoversAnInvocableTask(t *testing.T) {
+	selected, err := extension.Compose(extension.Extension{Name: "topic-only", Tools: []publicplatform.Tool{{Name: "local-topic", Executable: "not-run", Guidance: &guidance.Tool{Default: guidance.ToolText{Topics: map[string]string{"known-task": "Use {{ENTRY}}", "another-task": "Other {{ENTRY}}"}, Workflow: "Read tools skill {{ENTRY}} --topic known-task directly."}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := extensions.Catalog(selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	views := projectToolSelections(catalog, false, []toolSelection{{Definition: tool.Definition{Name: "local-topic"}, ToolType: "local-topic"}})
+	if len(views) != 1 || views[0].Skill != `"$TEAMX_CLI" tools skill local-topic --topic another-task` || !reflect.DeepEqual(views[0].SkillTopics, []string{"another-task", "known-task"}) || strings.Contains(views[0].Workflow, "{{ENTRY}}") || !strings.Contains(views[0].Workflow, "local-topic --topic known-task") {
+		t.Fatal("topic-only declaration advertised a missing default Skill", views)
 	}
 }

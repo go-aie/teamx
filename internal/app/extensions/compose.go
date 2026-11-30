@@ -49,7 +49,7 @@ func Compose(extensions ...Extension) (*Composition, error) {
 			if len(provider.Sources) == 0 {
 				return nil, fmt.Errorf("%s: notification sources missing", provider.Provider)
 			}
-			d := platforms.Definition{Type: internalplatform.TypeDefinition{Provider: provider.Provider},
+			d := platforms.Definition{Guidance: provider.Guidance, Type: internalplatform.TypeDefinition{Provider: provider.Provider},
 				Notifications: internalnotification.Capabilities{Input: provider.Input, Project: provider.Project}}
 			for _, source := range provider.Sources {
 				if source.Bind == nil {
@@ -61,7 +61,7 @@ func Compose(extensions ...Extension) (*Composition, error) {
 			factories = append(factories, func() platforms.Definition { return d })
 		}
 		for _, t := range e.Tools {
-			tools = append(tools, platforms.Tool{Executable: t.Executable, Definition: tool.Definition{
+			tools = append(tools, platforms.Tool{Guidance: t.Guidance, Executable: t.Executable, Definition: tool.Definition{
 				Name: t.Name, Description: t.Description, Version: t.Version,
 			}})
 		}

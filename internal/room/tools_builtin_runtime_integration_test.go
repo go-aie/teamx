@@ -106,7 +106,7 @@ func TestPlatformEntryUsesSelectedRuntimeAndHelpPreservesLazyAccess(t *testing.T
 		t.Fatal("failed public lookup entered runtime")
 	}
 	request := toolsRequest{ServiceInfo: h.svc.info, Caller: agentCaller(h.members[0].AgentID, h.members[0].MembershipID), Tool: "lark", platformID: h.c.ID}
-	prepared, err := platformtools.Prepare(t.Context(), request.Tool, []string{"--help"}, catalog.ToolRuntime("lark"), builtinToolHost{h.m, request})
+	prepared, err := platformtools.Prepare(t.Context(), request.Tool, []string{"--help"}, catalog.ToolRuntime("lark"), builtinToolHost{manager: h.m, request: request, toolName: "lark"})
 	if err != nil {
 		t.Fatal(err)
 	}

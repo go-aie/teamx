@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/agent/dsh"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/computer"
 	"github.com/go-aie/teamx/internal/inputstream"
 )
@@ -109,6 +110,7 @@ type dshBackend struct {
 	settings           *systemSettings
 	prepare            func(context.Context, UnreadChanged, uint64, bool) (*dshMaterials, error)
 	recoveryContext    func(context.Context, UnreadChanged, uint64) (*dshRecoveryContext, error)
+	platformGuidance   func() []platforms.GuidanceView
 	platformIdentities func(context.Context, MemberIdentity) ([]platformHumanIdentity, error)
 	profile            dshProfile
 	turnTimeout        time.Duration // Service policy; not part of the frozen Room runtime.
@@ -358,10 +360,11 @@ type dshSession struct {
 	backend            dshBackend
 	opts               SessionOptions
 	// In-memory only: opening, resuming or rotating creates a new supply scope.
-	policyToken            string
-	recoverySupplied       bool   // Only a successful RunPrompt clears first-supply work.
-	timeZone               string // Last successfully supplied zone; independent of policy.
-	platformIdentityDigest string // Last successfully supplied human/platform mapping.
+	policyToken              string
+	recoverySupplied         bool   // Only a successful RunPrompt clears first-supply work.
+	timeZone                 string // Last successfully supplied zone; independent of policy.
+	platformIdentityDigest   string // Last successfully supplied human/platform mapping.
+	platformCapabilityDigest string // Last successfully supplied deployment capabilities.
 }
 
 func dshTimeContext(settings settingsSnapshot, now time.Time, previous string) string {

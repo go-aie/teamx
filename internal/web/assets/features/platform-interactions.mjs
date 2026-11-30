@@ -18,8 +18,43 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
     async readOperation(id){await reconcileInteractions();if(platformInteractionState.observationFailed)return null;return platformInteractionState.operations.find(op=>op.operation_id===id);}};
   const factories=new Map();
   const key=(provider,type,kind)=>JSON.stringify([provider,type,kind]);
-  for(const [provider,type,kind,create] of cardFactories({env,runtime,conversationUI,actions,scope})) {
-    const id=key(provider,type,kind);if(factories.has(id))throw Error(`duplicate interaction factory: ${id}`);factories.set(id,create);
+  let factorySelection="";
+  function syncFactories() {
+    const providers=state.platformGuidance || [];
+    const selection=JSON.stringify([scopeIdentity(),providers]);
+    if(selection===factorySelection)return;
+    factorySelection=selection;
+    platformInteractionState.generation++;platformInteractionState.busy.clear();
+    for(const card of platformInteractionState.views.values())card.dispose();
+    platformInteractionState.views.clear();factories.clear();
+    for(const [provider,type,kind,create] of cardFactories({env,runtime,conversationUI,actions,scope},providers)) {
+      if(!providers.some(p=>p.provider===provider && p.allowed))continue;
+      const id=key(provider,type,kind);if(factories.has(id))throw Error(`duplicate interaction factory: ${id}`);factories.set(id,create);
+    }
+  }
+  if (Array.isArray(state.platformGuidance)) syncFactories();
+  function readOnlyCard(view) {
+    const provider=(state.platformGuidance || []).find(p=>p.provider===view.provider);
+    if(!provider || provider.allowed) {
+      const element=document.createElement("p");element.textContent="不支持此交互，请刷新页面或查看设置";
+      return {element,update(){},dispose(){element.remove();}};
+    }
+    const element=document.createElement("section"),status=document.createElement("p"),details=document.createElement("p"),cancel=document.createElement("button"),feedback=document.createElement("p");
+    cancel.type="button";cancel.className="text-button";cancel.textContent="取消剩余操作";
+    let op=view.data;
+    cancel.addEventListener("click",()=>void cancelPlatformInteraction(op));
+    feedback.setAttribute("role","status");
+    element.append(status,details,cancel,feedback);
+    return {element,update(view){
+      op=view.data;
+      const p=(state.platformGuidance || []).find(p=>p.provider===view.provider);
+      const statuses={waiting:"等待处理",running:"进行中",cancelling:"正在取消",completed:"已完成",cancelled:"已取消",expired:"已过期",failed:"失败",unknown:"结果未确认"};
+      status.textContent=`${p?.label || view.provider} · ${statuses[op.status] || "结果未确认"}`;
+      details.textContent=[p?.reason || "当前未提供此交互，保留原操作记录。",op.name,op.origin,op.account_username].filter(Boolean).join(" · ");
+      cancel.hidden=!p || p.allowed || !["waiting","running","cancelling"].includes(op.status);
+      cancel.disabled=scope.busy(op.operation_id) || op.status==="cancelling";
+      feedback.textContent=scope.error(op.operation_id) || "";
+    },dispose(){element.remove();}};
   }
   const returnKey="teamx.platform-return";
   const identityFields=["room_id","room_instance","agent_id","membership_id","operation_id","source_seq"];
@@ -71,11 +106,13 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
 
   function resetPlatformInteractions() {
     for(const card of platformInteractionState.views.values())card.dispose();
+    factories.clear();factorySelection="";
     const s=platformInteractionState;s.generation++;s.scope="";s.observationFailed=false;s.operations=[];s.views.clear();s.busy.clear();s.errors.clear();
     notice("platform-interaction-error", "");conversationUI.renderInteractionMessages([]);
   }
 
   function renderPlatformInteractions() {
+    syncFactories();
     const s=platformInteractionState;
     if(s.scope!==scopeIdentity())return;
     if(!s.operations.length && !s.views.size){conversationUI.renderInteractionMessages([]);return;}
@@ -96,7 +133,7 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
       if(!card) {
         const create=factories.get(key(view.provider,view.operationType,view.kind));
         if(create)card=create(op);
-        else {const el=document.createElement("p");el.textContent="不支持此交互，请刷新页面或查看设置";card={element:el,unsupported:true,dispose:()=>el.remove()};}
+        else card=readOnlyCard(view);
         card.factoryKey=factoryKey;s.views.set(view.id,card);
       }
       if(!card.unsupported)card.update(view);
@@ -116,6 +153,7 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
     const s=platformInteractionState;if(!state.managed || !state.info)return;
     if(s.scope && s.scope!==scopeIdentity())resetPlatformInteractions();
     s.scope=scopeIdentity();
+    syncFactories();
     const generation=s.generation,info=state.info,operator=state.operator;
     try{
       const data=await request("/v1/platforms/interactions/list",{...info,caller:{kind:"human",id:operator}},undefined,5000);
@@ -140,7 +178,7 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
     const generation=s.generation,payload={...state.info,caller:{kind:"human",id:state.operator},operation_id:id,version:op.version};
     s.busy.add(id);s.errors.delete(id);renderPlatformInteractions();
     try{
-      const receipt=await request("/v1/platforms/interactions/cancel",payload,undefined,5000);
+      const receipt=await request(op.input ? "/v1/platforms/selection-interactions/cancel" : "/v1/platforms/interactions/cancel",payload,undefined,5000);
       if(!currentGeneration(generation))return;
       s.operations=s.operations.map(old=>old.operation_id===id && old.version<=receipt.version ? receipt : old);
     }catch(error){if(currentGeneration(generation))s.errors.set(id,error.code==="conflict" ? "进度已变化，请核对最新状态后再操作。" : "取消结果未确认，正在读取原操作；已发生的配置与授权不会撤销。");}

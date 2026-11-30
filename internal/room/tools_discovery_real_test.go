@@ -66,7 +66,7 @@ func TestToolDiscoveryRealDSHComparison(t *testing.T) {
 		t.Fatal(err, selectionErr)
 	}
 	baseline, _ := json.Marshal(toolDiscoveryBaseline(selections))
-	candidate, _ := json.Marshal(projectToolSelections(selections))
+	candidate, _ := json.Marshal(projectToolSelections(defaultPlatformCatalog(), false, selections))
 	report["directory_bytes_before"], report["directory_bytes_after"] = len(baseline), len(candidate)
 	for name, data := range map[string][]byte{"before": baseline, "after": candidate} {
 		if err := os.WriteFile(filepath.Join(out, name+".json"), data, 0600); err != nil {

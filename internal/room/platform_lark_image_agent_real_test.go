@@ -104,7 +104,7 @@ func TestLarkImagesRealAgent(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			guide, err := entrySkill(definition, h.c.ToolEntryID)
+			guide, err := h.m.entrySkillTopic(definition, h.c.ToolEntryID, "")
 			if err != nil || !strings.Contains(string(guide), "Send selected Room images as one message") {
 				t.Fatal("shipped Lark Skill not assembled", err)
 			}

@@ -1,7 +1,7 @@
 # Scion native repositories and Review
 
 For native Scion work, reuse the known exact enabled entry; use `"$TEAMX_CLI" tools list`
-only when it is missing. Consult `tools run scion --help` for unfamiliar commands;
+only when it is missing. Consult `tools run {{ENTRY}} --help` for unfamiliar commands;
 the service substitutes the exact entry here. Commands run in the current member's effective
 Workspace on the server. A shell's temporary cd/env is not forwarded; use native
 -C for subdirectories. Missing programs, login or mismatched identity need operator
@@ -14,10 +14,10 @@ The selected connection supplies instance and Hub. There is no GitLab MR/PR shim
 For reads without a work copy, name the verified repository explicitly:
 
 ```sh
-"$TEAMX_CLI" tools run scion --json --repo OWNER/REPOSITORY repo info OWNER/REPOSITORY
-"$TEAMX_CLI" tools run scion --json --repo OWNER/REPOSITORY review ls --state all --limit 100
-"$TEAMX_CLI" tools run scion --json --repo OWNER/REPOSITORY review show NUMBER
-"$TEAMX_CLI" tools run scion --json --repo OWNER/REPOSITORY review comments NUMBER
+"$TEAMX_CLI" tools run {{ENTRY}} --json --repo OWNER/REPOSITORY repo info OWNER/REPOSITORY
+"$TEAMX_CLI" tools run {{ENTRY}} --json --repo OWNER/REPOSITORY review ls --state all --limit 100
+"$TEAMX_CLI" tools run {{ENTRY}} --json --repo OWNER/REPOSITORY review show NUMBER
+"$TEAMX_CLI" tools run {{ENTRY}} --json --repo OWNER/REPOSITORY review comments NUMBER
 ```
 
 Verify the repository and Review, read discussions and check current revisions

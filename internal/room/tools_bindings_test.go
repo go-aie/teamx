@@ -50,7 +50,7 @@ func TestExplicitToolBindingPreservesRolesAndReadsSkillWithoutCredentials(t *tes
 		t.Fatal(err)
 	}
 	out.Reset()
-	wantSkill, err := entrySkill(m.toolCatalog[0], c.ToolEntryID)
+	wantSkill, err := m.entrySkillTopic(m.toolCatalog[0], c.ToolEntryID, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
 func assistantConnectFixture(t *testing.T) (*roomManager, *service, MemberState, platformConnectRequest) {
@@ -41,7 +39,7 @@ func TestDefaultAssistantSkillWithoutPlatformBinding(t *testing.T) {
 	m, svc, member, req := assistantConnectFixture(t)
 	client, endpoint := toolPipeServer(t, m)
 	env := cliToolEnv(endpoint, svc, member)
-	want, err := tool.ReadSkill(tool.Definition{Skill: "skills/platforms/SKILL.md"})
+	want, err := m.platformCatalog.ReadPlatformSkill("", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +50,7 @@ func TestDefaultAssistantSkillWithoutPlatformBinding(t *testing.T) {
 	completeSize := len(want)
 	for _, topic := range []string{"notifications", "tools", "selection"} {
 		t.Run(topic, func(t *testing.T) {
-			want, err := tool.ReadPlatformSkill(topic)
+			want, err := m.platformCatalog.ReadPlatformSkill(topic, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

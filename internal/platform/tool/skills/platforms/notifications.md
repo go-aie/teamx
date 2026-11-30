@@ -1,7 +1,7 @@
 ## Notification total switch
 
-For an explicit Feishu/GitLab notification enable/disable request, or an existing
-Scion Issue subscription, verify the account and submit directly:
+For a notification enable/disable request on a known account, follow the
+selected provider prerequisites below and submit directly:
 
 ```sh
 teamx platforms member notifications --platform-id ID --source-seq SEQ --enabled true
@@ -13,16 +13,12 @@ tools, Workspace changes or reminder rules. The server observes the current stat
 and derives the receipt from the original human source; identical input recovers
 it, while a changed switch under the same source conflicts.
 
-First Feishu enable uses accessible personnel private chats and group @me/@all;
-GitLab uses personal to-dos over accessible projects, with activity off. Both start
-now. Existing settings restore saved sources, scopes, filters, interval and start.
+Existing settings restore saved sources, scopes, filters, interval and start.
 If no saved source is enabled, ask which to enable rather than replace it with
 first-use defaults. Closing an absent setting creates no subscription/start;
 unchanged settings are preserved. A pure total switch restores all saved sources.
 
-First Scion reception needs an explicit repository and the complete
-`platforms skill`; existing switches preserve its repository, start and progress.
-Review/comments are unsupported. Missing connections also use the complete guide;
+Missing connections also use the complete guide;
 never guess an account ID or collect a PAT in chat. Adding/removing sources,
 changing scopes/filters or enabling only one branch uses the complete guide with
 observed versions. This total-switch topic and CLI flag help do not supply the

@@ -1,3 +1,4 @@
+import {platformGuidance} from "./platform_guidance_fixture.mjs";
 import assert from "node:assert/strict";
 export const target = (id="a") => ({mode:"inbox",agent_id:id,membership_id:`member-${id}`});
 export const key = (id,t) => JSON.stringify([id,t.membership_id]);
@@ -45,7 +46,7 @@ export function fixture({empty=false}={}) {
       return copy(op);
     }
     if(path.startsWith("/v1/platforms/onboarding/targets?"))return {members:members.map(m=>({...m,room_id:room.room_id,room_instance:room.room_instance}))};
-    if(path==="/v1/ui")return {managed:true};
+    if(path==="/v1/ui")return {managed:true,platform_guidance:api.platformGuidance ?? platformGuidance};
     if(path==="/v1/rooms")return {service_epoch:api.epoch,operator:"tester",rooms:[{...room,service:{...room.service,service_epoch:api.runtimeEpoch}}],teams:[]};
     if(path.startsWith("/v1/workspace?"))return {workspace:{root:"workspaces"},workspace_version:1,members:[]};
     if(path.startsWith("/v1/platforms?"))return {platforms:copy(api.platforms)};

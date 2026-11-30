@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/tool"
@@ -222,7 +223,7 @@ func (m *roomManager) servePlatformConnect(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		if action == "skill" {
-			data, err := tool.ReadPlatformSkill(req.Topic)
+			data, err := m.platformCatalog.ReadPlatformSkill(req.Topic, m.disabledPlatformGuidanceLocked())
 			if err != nil {
 				if errors.Is(err, fs.ErrNotExist) {
 					err = &requestDiagnostic{cause: ErrRequest, Field: "topic", Message: "Unknown platform skill topic.", Hint: "Use --topic notifications, --topic tools or --topic selection; omit --topic for complete connection, customization and recovery guidance."}
@@ -266,12 +267,13 @@ func (m *roomManager) servePlatformConnect(w http.ResponseWriter, r *http.Reques
 			list = append(list, v)
 		}
 		_ = json.NewEncoder(w).Encode(struct {
+			Providers     []platforms.GuidanceView   `json:"providers"`
 			Platforms     []connection               `json:"platforms"`
 			Applications  []gitlabConnectApplication `json:"gitlab_applications"`
 			GitLabManaged bool                       `json:"gitlab_managed"`
 			GitLabEnabled bool                       `json:"gitlab_enabled"`
 			ScionEnabled  bool                       `json:"scion_enabled"`
-		}{list, m.gitlabConnectApplicationsLocked(file), m.gitlabApplications().Managed(), m.gitlabEnabled(), m.scionEnabled()})
+		}{m.platformGuidanceLocked(), list, m.gitlabConnectApplicationsLocked(file), m.gitlabApplications().Managed(), m.gitlabEnabled(), m.scionEnabled()})
 		return
 	}
 	if (req.Intent != "" || req.PlatformID != "") && (action != "status" || req.SourceSeq == 0 || req.OperationID != "" || req.Intent != "authorize" || !tool.OpaqueID(req.PlatformID)) {

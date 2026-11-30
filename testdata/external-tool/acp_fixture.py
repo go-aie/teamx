@@ -23,7 +23,7 @@ for line in sys.stdin:
  elif method=='session/prompt':
   pending=f['id']
   reports=[]
-  for args,body in [(['list'],b''),(['run','local-echo','literal space','--','$HOME'],b'hello\x00external'),(['run','local-echo','--fail'],b'')]:
+  for args,body in [(['list'],b''),(['run','local-echo','literal space','--','$HOME'],b'hello\x00external'),(['run','local-echo','--fail'],b''),(['skill','local-echo'],b''),(['skill','local-echo','--topic','stdin-example'],b''),(['skill','local-echo','--topic','unknown'],b''),(['skill','lark'],b'')]:
    p=subprocess.run([os.environ['TEAMX_CLI'],'tools']+args,input=body,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15)
    reports.append({'args':args,'code':p.returncode,'stdout':p.stdout.decode(),'stderr':p.stderr.decode()})
   path=pathlib.Path(os.environ['TEAMX_EXTERNAL_RESULT'])

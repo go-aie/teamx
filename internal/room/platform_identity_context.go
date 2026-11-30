@@ -74,7 +74,7 @@ func (m *roomManager) platformHumanIdentities(ctx context.Context, id MemberIden
 	return out, nil
 }
 
-func platformIdentityContext(identities []platformHumanIdentity) (string, string) {
+func platformIdentityContext(identities []platformHumanIdentity, labels map[string]string) (string, string) {
 	identities = slices.Clone(identities)
 	slices.SortFunc(identities, func(a, b platformHumanIdentity) int {
 		return slices.Compare(
@@ -92,7 +92,7 @@ func platformIdentityContext(identities []platformHumanIdentity) (string, string
 		}
 		previous = a
 		count++
-		name := map[string]string{"lark": "Feishu", "gitlab": "GitLab", "scion": "Scion"}[a.Provider]
+		name := labels[a.Provider]
 		if name == "" {
 			name = a.Provider
 		}

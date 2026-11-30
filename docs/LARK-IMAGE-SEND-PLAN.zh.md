@@ -483,7 +483,7 @@ MaxAttempts=1、RetryUnknown=false。已证明 not_applied 的动作仍按现有
 
 跨平台图片来源后续通过独立适配接入，保留原通知、账号和消息关系；不能把平台 key 当作 Room 附件 ID，也不能假设跨账号／应用可复用 key。任意段落／图片交错将来确有需求时再扩展内容模型，首期 body + images 已支持一条图文，不提前引入通用内容块树。
 
-交付时更新 [飞书使用说明](lark.zh.md)和内置 [飞书 Skill](../internal/platform/tool/skills/lark/SKILL.md)，明确支持的来源和目的地。实现及验收记录遵循仓库既有目录约定，读者说明不堆叠阶段清单；各任务状态分别记录，独立简化任务已验收，阶段 4 的真实验收、正式开放及部署采用情况以[阶段 4 记录](implementation/lark-image-send-s4.zh.md)为准。
+交付时更新 [飞书使用说明](lark.zh.md)和内置 [飞书 Skill](../internal/app/builtinplatforms/lark/guidance/SKILL.md)，明确支持的来源和目的地。实现及验收记录遵循仓库既有目录约定，读者说明不堆叠阶段清单；各任务状态分别记录，独立简化任务已验收，阶段 4 的真实验收、正式开放及部署采用情况以[阶段 4 记录](implementation/lark-image-send-s4.zh.md)为准。
 
 ## 11. 方案制定时的核查记录
 

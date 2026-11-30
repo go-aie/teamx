@@ -1,0 +1,213 @@
+//go:build integration || e2e
+
+package room
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+
+	gitlabextension "github.com/go-aie/teamx/builtin/platforms/gitlab"
+	scionextension "github.com/go-aie/teamx/builtin/platforms/scion"
+	"github.com/go-aie/teamx/extension"
+	"github.com/go-aie/teamx/internal/app/extensions"
+	"github.com/go-aie/teamx/internal/app/platforms"
+	"github.com/go-aie/teamx/internal/platform/gitlaboauth"
+)
+
+func TestSelectedGuidanceThroughMemberResourcesAndOfflineHelp(t *testing.T) {
+	parallelFixtureTest(t)
+	m, svc, member, _ := assistantConnectFixture(t)
+	client, endpoint := toolPipeServer(t, m)
+	env := cliToolEnv(endpoint, svc, member)
+	selected, err := extension.Compose(gitlabextension.Extension(), scionextension.Extension())
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutLark, err := extensions.Catalog(selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptySelection, err := extension.Compose()
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty, err := extensions.Catalog(emptySelection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := m.platformCatalog
+	for _, tc := range []struct {
+		name      string
+		providers []string
+	}{{"full", []string{"GitLab", "Feishu", "Scion"}}, {"without-lark", []string{"GitLab", "Scion"}}, {"empty", nil}} {
+		switch tc.name {
+		case "full":
+			m.platformCatalog = full
+		case "without-lark":
+			m.platformCatalog = withoutLark
+		case "empty":
+			m.platformCatalog = empty
+		}
+		for _, topic := range []string{"", "notifications", "tools", "selection"} {
+			var out, stderr bytes.Buffer
+			args := []string{"skill"}
+			if topic != "" {
+				args = append(args, "--topic", topic)
+			}
+			if err := runPlatformConnectWithClient(t.Context(), args, &out, &stderr, env, client); err != nil {
+				t.Fatal(tc.name, topic, err)
+			}
+			for _, provider := range []string{"GitLab", "Feishu", "Scion"} {
+				want := false
+				for _, p := range tc.providers {
+					want = want || p == provider
+				}
+				if strings.Contains(out.String(), provider) != want {
+					t.Fatalf("%s/%s: selection lost %s or exposed an unselected procedure", tc.name, topic, provider)
+				}
+			}
+			if strings.Count(out.String(), "# TeamX platform settings") != 1 || !strings.Contains(out.String(), "latest human corrections and revocations") {
+				t.Fatal("shared authority boundary missing or repeated")
+			}
+		}
+		for _, path := range [][]string{{"platforms", "connect", "start", "--help"}, {"platforms", "selection", "start", "--help"}, {"tools", "skill", "--help"}} {
+			text, ok := localCLIHelp(path, func(string) string { return "" }, m.platformCatalog)
+			if !ok || strings.Contains(text, "--provider lark") || strings.Contains(text, "--provider gitlab") || strings.Contains(text, "GitLab managed-send") {
+				t.Fatal("shared help recommended a fixed provider", path, text)
+			}
+		}
+		for _, op := range []string{"resolve", "execute"} {
+			var out, stderr bytes.Buffer
+			if err := runCLIWithCatalog(t.Context(), []string{"actions", op, "--help"}, nil, &out, &stderr, func(string) string { return "" }, m.platformCatalog); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(out.String(), "Feishu") != (tc.name == "full") || strings.Contains(out.String(), "GitLab") != (tc.name != "empty") {
+				t.Fatal("offline action help ignored composition", tc.name, op, out.String())
+			}
+		}
+	}
+	// A compiled provider disabled by deployment explains why, without supplying
+	// connection or authorization steps. This projection does not inspect accounts.
+	m.platformCatalog = full
+	m.config.gitlabApplications = gitlaboauth.Disabled{}
+	var out, stderr bytes.Buffer
+	if err := runPlatformConnectWithClient(t.Context(), []string{"skill"}, &out, &stderr, env, client); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "GitLab is unavailable in this deployment") || strings.Contains(out.String(), "connect start --provider gitlab") || strings.Contains(out.String(), "GitLab connection and first application") {
+		t.Fatal("disabled provider suggested authorization", out.String())
+	}
+	// Resource reads neither configure an account nor create tool bindings.
+	m.mu.Lock()
+	bindings, err := m.readToolBindingsLocked(svc.info.RoomIdentity)
+	m.mu.Unlock()
+	if err != nil || len(bindings.Bindings) != 0 {
+		t.Fatal("guidance read changed member settings", err)
+	}
+}
+
+func TestRestrictedToolGuidanceUsesSameCatalogForSkillAndDiscovery(t *testing.T) {
+	parallelFixtureTest(t)
+	m, room, svc, account, members := cliToolFixture(t, "exit 99")
+	bindCLITool(t, m, room.RoomIdentity, members[0], account, "gitlab", 0)
+	m.config.hostTools = hostToolPolicy{restricted: true}
+	req := toolsRequest{ServiceInfo: svc.info, Caller: agentCaller(members[0].AgentID, members[0].MembershipID), Tool: account.ToolEntryID}
+	for _, topic := range []string{"", "managed-send"} {
+		req.Topic = topic
+		w := managerHTTP(m, "/v1/tools/skill", req)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "Repository commands, host overrides") || !strings.Contains(w.Body.String(), "actions read --id ORIGINAL_ID") || strings.Contains(w.Body.String(), "tools run "+account.ToolEntryID+" mr checkout") || strings.Contains(w.Body.String(), "{{ENTRY}}") || strings.Contains(w.Body.String(), "For development") {
+			t.Fatal("incorrect restricted variant", w.Code, w.Body.String())
+		}
+	}
+	req.Tool, req.Topic = "", ""
+	w := managerHTTP(m, "/v1/tools/list", req)
+	var rows []agentToolEntry
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &rows) != nil || len(rows) != 1 || !strings.Contains(rows[0].Workflow, "Repository operations are unavailable") || strings.Contains(rows[0].Workflow, "development/review/merge") || len(rows[0].SkillTopics) != 1 || rows[0].SkillTopics[0] != "managed-send" {
+		t.Fatal("discovery ignored restricted variant", w.Code, w.Body.String())
+	}
+}
+
+func TestPlatformCapabilitiesSharedByUIAgentListAndUsage(t *testing.T) {
+	m, svc, member, _ := assistantConnectFixture(t)
+	server := httptest.NewServer(m)
+	t.Cleanup(server.Close)
+	endpoint := server.URL
+	env := cliToolEnv(endpoint, svc, member)
+	selection, err := extension.Compose(gitlabextension.Extension(), scionextension.Extension())
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, err := extensions.Catalog(selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptySelection, err := extension.Compose()
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty, err := extensions.Catalog(emptySelection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := m.platformCatalog
+	for _, tc := range []struct {
+		name     string
+		catalog  *platforms.Catalog
+		disabled bool
+		count    int
+	}{{"full", full, false, 3}, {"without-lark", selected, false, 2}, {"disabled", selected, true, 2}, {"empty", empty, false, 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			m.mu.Lock()
+			m.platformCatalog = tc.catalog
+			m.config.gitlabApplications = nil
+			if tc.disabled {
+				m.config.gitlabApplications = gitlaboauth.Disabled{}
+			}
+			m.mu.Unlock()
+			expected := m.platformGuidanceSnapshot()
+			if len(expected) != tc.count {
+				t.Fatal(expected)
+			}
+			w := httptest.NewRecorder()
+			m.ServeHTTP(w, httptest.NewRequest("GET", "/v1/ui", nil))
+			var ui struct {
+				Providers []platforms.GuidanceView `json:"platform_guidance"`
+			}
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &ui) != nil || !reflect.DeepEqual(ui.Providers, expected) {
+				t.Fatal(w.Code, w.Body.String(), expected)
+			}
+			w = httptest.NewRecorder()
+			m.ServeHTTP(w, httptest.NewRequest("GET", "/v1/platforms?service_epoch="+m.epoch+"&caller_id="+humanCaller.ID, nil))
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &ui) != nil || !reflect.DeepEqual(ui.Providers, expected) {
+				t.Fatal("platform observation diverged", w.Code, w.Body.String())
+			}
+			w = managerHTTP(m, "/v1/platforms/list", platformConnectRequest{ServiceInfo: svc.info, Caller: agentCaller(member.AgentID, member.MembershipID)})
+			var list struct {
+				Providers []platforms.GuidanceView `json:"providers"`
+				Platforms []json.RawMessage        `json:"platforms"`
+			}
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &list) != nil || !reflect.DeepEqual(list.Providers, expected) || len(list.Platforms) != 0 {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			var out bytes.Buffer
+			if err := runUsageSkillCLI(t.Context(), []string{"usage"}, &out, env); err != nil {
+				t.Fatal(err)
+			}
+			for _, v := range expected {
+				if !strings.Contains(out.String(), v.Summary) {
+					t.Fatal("usage missing summary", out.String())
+				}
+			}
+			if tc.name != "full" && strings.Contains(out.String(), "飞书") {
+				t.Fatal("unselected platform leaked into usage", out.String())
+			}
+			if tc.disabled && (expected[0].Allowed || expected[0].Onboarding != nil || expected[0].Reason == "") {
+				t.Fatal("disabled platform recommends onboarding", expected)
+			}
+		})
+	}
+}

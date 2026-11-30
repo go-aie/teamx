@@ -1,3 +1,4 @@
+import {platformGuidance} from "./platform_guidance_fixture.mjs";
 const eventView = value => ({ platform_id:value.config?.platform_id, instance:"https://gitlab.invalid", provider: "gitlab", channel: "events", subscription_id: value.subscription_version ? "a".repeat(32) : "", ...structuredClone(value) });
 const todoView = value => ({ platform_id:value?.config?.platform_id, provider: "gitlab", channel: "todos", subscription_id: "", subscription_version: 0, available: true, status: "disabled", pending: 0, metrics: {},
   config: { enabled: false, platform_id: "", interval_seconds: 30, filter: {} }, ...structuredClone(value) });
@@ -316,7 +317,7 @@ function server(rooms = []) {
       calls.push({ path, data: structuredClone(data) });
       if (api.hook) { const intercepted = api.hook(path, data); if (intercepted !== undefined) return intercepted; }
       if (path.startsWith("/v1/platforms?")) return { platforms: [{ id: "a".repeat(32), name: "GitLab", provider: "gitlab", url: "https://gitlab.invalid", validation: { status: "valid", user_id: 101, username: "alice" } }] };
-      if (path === "/v1/ui") return { managed: true };
+      if (path === "/v1/ui") return { managed: true, platform_guidance:api.platformGuidance ?? platformGuidance };
       if (path === "/v1/rooms") {
         return structuredClone(catalog);
       }
@@ -464,7 +465,7 @@ for (const direct of [true, false]) test(`platform onboarding sends one real req
   await ui.el("onboard-gitlab").emit("click");await settle();
   const sends = api.calls.filter(c=>c.path === "/v1/send");
   assert.equal(sends.length,1,"repeated clicks must use the pending message lifecycle");
-  assert.equal(sends[0].data.text,direct ? "帮我接入GitLab" : "帮这个房间接入GitLab");
+  assert.equal(sends[0].data.text,"帮我接入GitLab");
   assert.equal(sends[0].data.room_id,room.room_id);
   assert.equal(sends[0].data.room_instance,room.room_instance);
   assert.equal(sends[0].data.caller.kind,"human");
@@ -1295,7 +1296,7 @@ test("explicit single-room bootstrap retains composer and member addition withou
   assert.equal(ui.el("toggle-add").hidden, false);
   assert.equal(ui.el("room-name").textContent, "single");
   assert.equal(ui.el("platform-suggestions").hidden, true);
-  await ui.el("onboard-lark").emit("click");
+  assert.equal(ui.el("onboard-lark"),undefined);
   assert.equal(api.calls.some(call=>call.path === "/v1/send"),false);
   await ui.draft("single draft"); assert.equal(ui.el("send").disabled, false);
 });
@@ -4917,4 +4918,33 @@ test("failed directory operations can be retried from the composer using the ori
   const retry=api.calls.find(c=>c.path==="/v1/workspace/retry");
   assert.equal(retry.data.operation_id,"f".repeat(32));
   assert.equal(retry.data.target,undefined);
+});
+
+test("capability snapshots select onboarding independently of existing accounts and preserve the declared request", async()=>{
+ const api=server([{...makeRoom("A"),is_direct:true}]);api.history.set("A",[]);
+ api.platformGuidance=[{provider:"sample",label:"Sample",summary:"Selected external capability",allowed:true,onboarding:{label:"Connect Sample",request:"Please connect Sample for this member"}},
+  {provider:"gitlab",label:"GitLab",summary:"Compiled but unavailable",allowed:false,reason:"Deployment restriction"},
+  {provider:"read-only",label:"Read only",summary:"No onboarding path",allowed:true}];
+ const ui=await launch(api);
+ assert.equal(ui.el("onboard-lark"),undefined);assert.equal(ui.el("onboard-gitlab"),undefined);assert.equal(ui.el("onboard-read-only"),undefined);
+ assert.equal(ui.el("platform-suggestion-actions").children.length,1);
+ const oldButton=ui.el("onboard-sample");
+ assert.equal(oldButton.textContent,"Connect Sample");
+ assert.match(ui.el("platform-suggestions-hint").textContent,/Selected external capability/);
+ await oldButton.emit("click");await settle();
+ assert.equal(api.calls.find(c=>c.path==="/v1/send").data.text,"Please connect Sample for this member");
+ api.platformGuidance=[];await ui.refresh();
+ assert.equal(ui.el("platform-suggestions").hidden,true);
+ const sends=api.calls.filter(c=>c.path==="/v1/send").length;
+ await oldButton.emit("click");await settle();
+ assert.equal(api.calls.filter(c=>c.path==="/v1/send").length,sends,"removed capability cannot send via a detached handler");
+});
+
+for(const snapshot of [undefined,[]])test(`unknown or empty capability snapshot provides no onboarding (${snapshot===undefined ? "unknown" : "empty"})`,async()=>{
+ const api=server([{...makeRoom("A"),is_direct:true}]);api.history.set("A",[]);
+ api.hook=path=>path==="/v1/ui" ? {managed:true,...(snapshot===undefined ? {} : {platform_guidance:snapshot})} : undefined;
+ const ui=await launch(api);
+ assert.equal(ui.el("platform-suggestion-actions").children.length,0);
+ assert.equal(ui.el("platform-suggestions").hidden,true);
+ assert.equal(api.calls.some(c=>c.path==="/v1/send"),false);
 });

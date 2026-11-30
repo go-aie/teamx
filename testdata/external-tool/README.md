@@ -1,7 +1,7 @@
 # External local tool fixture
 
 This is a separate Go module. Its Go source imports only TeamX's public
-`platform`, `extension`, and `boot` packages; it declares no Provider or account.
+`platform`, `guidance`, `extension`, and `boot` packages; it declares no Provider or account.
 
 From the TeamX checkout:
 
@@ -21,7 +21,9 @@ The driver builds the custom TeamX entry and its sibling echo executable, checks
 the explicit selection, then starts an isolated loopback service. It creates a
 paused member and binds the accountless tool through the existing HTTP API. An
 offline ACP subprocess uses the ordinary temporary execution credential to run
-the actual CLI discovery and execution paths. It verifies argument/stdin bytes,
+the actual CLI discovery, Skill/topic reading and execution paths. It verifies declared
+workflow/topic discovery, exact-entry substitution, rejection of unknown topics
+and unselected built-in resources, argument/stdin bytes,
 credential exclusion from the tool process, exit status 23, rejection of admin
 impersonation, cancellation, and clean service exit. It creates no platform
 connection or remote Workspace binding and makes no remote business writes.

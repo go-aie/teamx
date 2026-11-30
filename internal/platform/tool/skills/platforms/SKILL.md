@@ -1,6 +1,6 @@
 # Connect platforms and configure member tools or notifications
 
-Use this guide for human requests to connect Feishu/GitLab/Scion or configure
+Use this guide for human requests to connect a selected platform or configure
 this member's notifications and tools. It needs no prior platform connection or
 tool binding. Read the known task directly: `platforms skill --topic notifications` for notification
 total switches, `platforms skill --topic tools` for member tool settings, or
@@ -26,10 +26,9 @@ For combined onboarding:
 1. Reuse an unambiguous verified account; use the platform's connection/account
    flow only for missing access or a real choice.
 2. Enable notifications through the total switch, preserving saved ranges,
-   filters and start. First Feishu reception uses personnel private chats and
-   group @me/@all; GitLab uses personal to-dos with project activity off. Both start now.
-   Explicit source requests use source/tool customization with observed versions.
-   Scion first reception requires an explicit repository; follow its section.
+   filters and start. First reception follows the selected provider's defaults
+   and prerequisites below. Explicit source requests use source/tool customization
+   with observed versions.
 3. Read `member get` for the tool binding. When `binding_revision=0` and tools
    have never been enabled, use complete tool setup with `--binding-revision 0`.
    Otherwise use the short tool switch, preserving saved grants.

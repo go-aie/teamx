@@ -12,8 +12,9 @@ import (
 // This adapter captures identity once; all mutable state remains with its
 // original owner. No HTTP writer/request enters the application runtime.
 type builtinToolHost struct {
-	manager *roomManager
-	request toolsRequest
+	manager  *roomManager
+	request  toolsRequest
+	toolName string
 }
 
 func (h builtinToolHost) Admit(ctx context.Context, help bool) (context.Context, func(), error) {
@@ -26,7 +27,16 @@ func (h builtinToolHost) Admit(ctx context.Context, help bool) (context.Context,
 	}
 	return ctx, func() { m.finishPlatformCall(call) }, nil
 }
-func (h builtinToolHost) ActionHelp(entry, op string) string { return builtinActionHelpText(entry, op) }
+func (h builtinToolHost) ActionHelp(entry, op string) string {
+	m := h.manager
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if h.toolName == "" {
+		return builtinActionHelpText(entry, op)
+	}
+	return builtinActionHelpText(entry, op) + m.platformCatalog.ActionGuidance(h.toolName, entry, op, m.config.hostTools.restricted)
+}
 func (h builtinToolHost) Read(ctx context.Context, q platformtools.ReadRequest) (json.RawMessage, error) {
 	result, err := h.manager.readLark(ctx, larkReadRequest{ServiceInfo: h.request.ServiceInfo, Caller: h.request.Caller, Target: &q})
 	if err != nil {
@@ -97,7 +107,8 @@ func (m *roomManager) serveBuiltinTool(w http.ResponseWriter, r *http.Request, r
 		writeAPIError(w, ErrRequest)
 		return
 	}
-	prepared, err := platformtools.Prepare(r.Context(), req.Tool, req.Args, bind, builtinToolHost{m, req})
+	entry, _ := r.Context().Value(toolEntryContextKey{}).(toolEntryContext)
+	prepared, err := platformtools.Prepare(r.Context(), req.Tool, req.Args, bind, builtinToolHost{manager: m, request: req, toolName: entry.toolType})
 	if err != nil {
 		writeAPIError(w, err)
 		return

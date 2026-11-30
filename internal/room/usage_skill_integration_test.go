@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/go-aie/teamx/internal/platform/tool"
@@ -23,9 +24,14 @@ func TestUsageSkillStandaloneCLIWithoutPlatformBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	facts := platformCapabilitySummary(m.platformGuidanceSnapshot())
+	want = append(want, []byte("\n## Current integrations\n\n"+facts)...)
 	var out bytes.Buffer
 	if err := runCLI(context.Background(), []string{"skill", "usage"}, &out, &out, env); err != nil || !bytes.Equal(out.Bytes(), want) {
 		t.Fatal("bound CLI did not read embedded usage guidance", err, out.String())
+	}
+	if strings.Contains(out.String(), "Current integration capabilities") || strings.Contains(out.String(), `"onboarding"`) {
+		t.Fatal("usage repeated turn instructions or UI metadata", out.String())
 	}
 	cmd := exec.Command(productionFixtureCLI(t), "skill", "usage")
 	cmd.Dir, cmd.Env = t.TempDir(), os.Environ()

@@ -1,8 +1,11 @@
 package room
 
 import (
+	"maps"
+	"slices"
 	"time"
 
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/lark"
 	"github.com/go-aie/teamx/internal/platform/tool"
@@ -25,6 +28,7 @@ type agentToolEntry struct {
 	UnavailableReason    string                     `json:"unavailable_reason,omitempty"`
 	ActionDisabledReason string                     `json:"action_disabled_reason,omitempty"`
 	Skill                string                     `json:"skill,omitempty"`
+	SkillTopics          []string                   `json:"skill_topics,omitempty"`
 	Workflow             string                     `json:"workflow,omitempty"`
 	Account              *platform.AccountIdentity  `json:"account,omitempty"`
 	Availability         *agentLarkToolAvailability `json:"availability,omitempty"`
@@ -38,7 +42,7 @@ type agentLarkToolAvailability struct {
 	Capabilities []lark.Capability `json:"capabilities"`
 }
 
-func projectToolSelections(selections []toolSelection) []agentToolEntry {
+func projectToolSelections(catalog *platforms.Catalog, restricted bool, selections []toolSelection) []agentToolEntry {
 	result := make([]agentToolEntry, 0, len(selections))
 	for _, s := range selections {
 		v := agentToolEntry{
@@ -68,27 +72,14 @@ func projectToolSelections(selections []toolSelection) []agentToolEntry {
 			result = append(result, v)
 			continue
 		}
-		if s.Skill != "" {
-			v.Skill = `"$TEAMX_CLI" tools skill ` + s.Name
-		}
-		switch s.Provider {
-		case "gitlab":
-			guidance := ""
-			if s.Skill == "skills/gitlab/SKILL.md" {
-				guidance = "For text/image sending guidance, read tools skill " + s.Name + " --topic managed-send directly; no complete-Skill read first. Omit --topic for development/review/merge guidance. "
-			} else if s.Skill != "" {
-				guidance = "Read the declared Skill when workflow guidance is missing. "
+		if text, ok := catalog.ToolText(s.ToolType, restricted); ok {
+			v.SkillTopics = slices.Sorted(maps.Keys(text.Topics))
+			if text.Skill != "" {
+				v.Skill = `"$TEAMX_CLI" tools skill ` + s.Name
+			} else if len(v.SkillTopics) > 0 {
+				v.Skill = `"$TEAMX_CLI" tools skill ` + s.Name + " --topic " + v.SkillTopics[0]
 			}
-			v.Workflow = "Managed project issue/MR/work item comments/replies: actions resolve/execute --tool " + s.Name + " --request JSON. Reuse a verified target and valid contract; a full project issue/MR/work item/comment URL needs no native ID lookup or Workspace. " + guidance + "Execute once, report the receipt; unknown: actions read --id ORIGINAL_ID, never resend. Native CLI: tools run " + s.Name + " ... ."
-		case "lark":
-			// Lark already had a compact view; retain all readiness and repair
-			// evidence, and only advertise guidance actually declared by the tool.
-			v.Description = ""
-			guidance := ""
-			if s.Skill != "" {
-				guidance = "read the Skill when workflow guidance is missing. "
-			}
-			v.Workflow = "Managed sends/replies: actions resolve/execute --tool " + s.Name + " --request JSON. Reuse a verified target and valid contract; " + guidance + "Current message content/context: tools run " + s.Name + " read. Document URL: tools run " + s.Name + " docs fetch --url URL (no saved refs required). Unknown: actions read --id ORIGINAL_ID, never resend."
+			v.Workflow = tool.RenderEntry(text.Workflow, s.Name)
 		}
 		result = append(result, v)
 	}

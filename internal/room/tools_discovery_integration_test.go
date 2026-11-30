@@ -27,7 +27,7 @@ func toolDiscoveryBaseline(selections []toolSelection) []any {
 	rows := make([]any, 0, len(selections))
 	for _, s := range selections {
 		if s.Provider == "gitlab" {
-			workflow := projectToolSelections([]toolSelection{s})[0].Workflow
+			workflow := projectToolSelections(defaultPlatformCatalog(), false, []toolSelection{s})[0].Workflow
 			if s.Skill != "" {
 				s.Skill = `"$TEAMX_CLI" tools skill ` + s.Name
 			}
@@ -128,7 +128,7 @@ func TestToolDiscoverySelectedCompositionsAndExecution(t *testing.T) {
 	if err != nil || selectionErr != nil {
 		t.Fatal(err, selectionErr)
 	}
-	before, after := mustContractJSON(toolDiscoveryBaseline(selections)), mustContractJSON(projectToolSelections(selections))
+	before, after := mustContractJSON(toolDiscoveryBaseline(selections)), mustContractJSON(projectToolSelections(defaultPlatformCatalog(), false, selections))
 	if len(after) >= len(before) {
 		t.Fatal("local discovery did not shrink")
 	}
@@ -164,7 +164,7 @@ func TestToolDiscoveryAccountFailureAndRepair(t *testing.T) {
 	if err != nil || selectionErr != nil || loadErr != nil {
 		t.Fatal(err, selectionErr, loadErr)
 	}
-	before, after := mustContractJSON(toolDiscoveryBaseline(selections)), mustContractJSON(projectToolSelections(selections))
+	before, after := mustContractJSON(toolDiscoveryBaseline(selections)), mustContractJSON(projectToolSelections(defaultPlatformCatalog(), false, selections))
 	if len(after) >= len(before) {
 		t.Fatal("multi-account discovery did not shrink")
 	}
@@ -294,7 +294,7 @@ func TestToolDiscoveryScionDirectGuidanceAndHelp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, after := mustContractJSON(toolDiscoveryBaseline(selections)), mustContractJSON(projectToolSelections(selections))
+	before, after := mustContractJSON(toolDiscoveryBaseline(selections)), mustContractJSON(projectToolSelections(defaultPlatformCatalog(), false, selections))
 	if len(after) >= len(before) {
 		t.Fatal("Scion discovery did not shrink")
 	}

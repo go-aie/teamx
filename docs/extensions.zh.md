@@ -1,6 +1,6 @@
 # 工具与通知扩展
 
-TeamX 支持在自定义 Go 入口中显式选择本地工具与通知来源。作者使用 `platform`、`platform/notification`、`extension` 和 `boot`；Agent 后端、Gordis 生命周期和选择构建交付另行实施。
+TeamX 支持在自定义 Go 入口中显式选择本地工具与通知来源。作者使用 `platform`、`platform/notification`、`guidance`、`extension` 和 `boot`；Agent 后端、Gordis 生命周期和选择构建交付另行实施。
 
 ## 本地工具
 
@@ -57,6 +57,34 @@ teamx tools run local-echo [args...]
 请求文件依然由 CLI 进程读取；服务端收到原有受控请求，不读取客户端路径。工具声明不提供凭据缓存、任意宿主访问或进程热替换。
 
 可重复的隔离验收见[fixture 使用说明](../testdata/external-tool/README.md)。它在独立 module 中构建并启动真实服务，用离线 ACP fixture 取得临时执行凭据，验证发现、执行、退出码和关闭。验收不使用真实模型或平台账号，也不代替 DSH 后端验收。fixture 的临时本地模块映射只服务于开发验证；发行应固定包含这些 API 的真实已发布版本。
+
+## 本地指引、主题与工作流
+
+工具可在 `platform.Tool.Guidance` 中贡献只读正文，正常 `tools list`、`tools skill` 和动作 help 从同一所选 Catalog 读取：
+
+```go
+Guidance: &guidance.Tool{
+    Default: guidance.ToolText{
+        Skill: "# Local echo\nUse tools run {{ENTRY}} with literal arguments and stdin.",
+        Topics: map[string]string{
+            "stdin-example": "Use tools run {{ENTRY}} with stdin; preserve literal bytes.",
+        },
+        Workflow: "Read tools skill {{ENTRY}} --topic stdin-example directly when guidance is missing; reuse it once read.",
+    },
+},
+```
+
+正文由作者提供字符串或自身 `go:embed` 资源，不提供服务端文件路径或读取回调。只替换固定字面占位符 `{{ENTRY}}`，保留 `"$TEAMX_CLI"` 命令前缀；不解析模板或猜测替换原生命令。资源读取不访问远端、不读取凭据、不要求账号授权就绪，但工具指引仍核验当前成员及精确绑定入口。读取设置指引无需已有连接或工具绑定，业务授权仍由原操作判断。
+
+`tools list` 返回准确的 `skill` 读取命令、排序的 `skill_topics` 和声明的 `workflow`。已有准确入口和主题时可直接 `tools skill ENTRY --topic TOPIC`，无需先读索引；已读内容继续复用。没有默认 Skill、只有主题时，发现命令直接指向其中一个主题；不带 topic 的请求明确失败。未选工具、未声明主题、路径穿越主题均不回退到内置资源。
+
+`Restricted` 是受限执行下的完整 `ToolText` 替代值；不提供时使用 Default，不逐字段合并。它只影响说明，不改变部署准入。内置 GitLab 的受限说明仅包含 API／托管发送及其限制，不推荐仓库执行。可选 `ActionHelp` 只支持 `resolve`／`execute` 的平台补充；通用语法、身份与 unknown 规则由公共帮助提供，根帮助聚合所选贡献，内置精确入口仅取自身贡献。
+
+Compose 校验主题标识、已声明正文非空、占位符和 ActionHelp 键；空贡献、空主题和超限资源均报错。单份 Topics map 只能表达唯一键，不能追溯构造前被覆盖的值；多来源合并须在写入 map 前自行拒绝重复，不能后者覆盖前者。Catalog 复制 map 和可选替代值，调用者不能通过修改原声明或读取快照改变其他消费者。Skill／平台组合正文沿现有 64 KiB 返回上限，组合或入口替换后超限明确失败，不截断工作流。
+
+通知作者可在 `notification.Provider.Guidance` 提供 `guidance.Platform{Setup: map[string]string{...}}`。当前公开通知来源支持 `notifications`／`configuration`；没有连接／工具实现时不能声明 `connect`、`selection` 或 `tools`。正文随所选 Provider 进入 `platforms skill` 的完整或任务读取，不因此获得配置、授权或 UI 实现。内置设置正文也走同一 Catalog；部署禁用时只返回原因，不提供继续登录的流程。可同时声明 `Label`／`Summary`，使当前所选来源在 Agent 与 UI 的能力摘要中可见。`Onboarding{Label, Request}` 只用于已经实现连接路径的 Provider；普通外部通知来源不能仅凭该字段获得授权 UI 或接入能力。摘要中的 `allowed` 仅表示部署允许，不代表账号、成员绑定或实际权限就绪。内置接入按钮按声明发送普通人类请求；未选平台没有入口，部署禁用项只解释原因。实现与验证见[能力摘要与接入选择](implementation/architecture/platform-capabilities.zh.md)。
+
+外部工具完整示例和实际读取验收见 [fixture](../testdata/external-tool/extension.go)。本节证明有效资源按选择读取；二进制与归档中字节的物理排除属于后续构建交付工作。
 
 ## 通知来源
 

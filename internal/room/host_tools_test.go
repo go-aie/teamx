@@ -166,7 +166,7 @@ func TestSharedCapacityAndHelpAreEffectiveCapabilities(t *testing.T) {
 		return ""
 	}
 	help := rootHelpText(env, defaultPlatformCatalog())
-	if strings.Contains(help, "workspace-git ") || !strings.Contains(help, "gitlab, lark, scion") || !strings.Contains(help, "GitLab API") {
+	if strings.Contains(help, "workspace-git ") || !strings.Contains(help, "gitlab, lark, scion") || !strings.Contains(help, "declared remote operations") {
 		t.Fatal(help)
 	}
 	encoded, _ := json.Marshal(defaultPlatformCatalog().Types())

@@ -2,14 +2,14 @@ package room
 
 import (
 	"context"
-	"github.com/go-aie/teamx/agent"
-	"github.com/go-aie/teamx/internal/app/platforms"
-	"github.com/go-aie/teamx/internal/platform/gitlaboauth"
-	"github.com/go-aie/teamx/internal/platform/notification"
 	"io"
 	"time"
 
+	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/agent/dsh"
+	"github.com/go-aie/teamx/internal/app/platforms"
+	"github.com/go-aie/teamx/internal/platform/gitlaboauth"
+	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
 // Configuration belongs to service assembly. DSH launch/model parameters stay
@@ -30,6 +30,7 @@ type serviceConfig struct {
 
 	workspaceProtected   []string
 	checkWorkspace       func(string) error
+	platformGuidance     func() []platforms.GuidanceView
 	platformIdentities   func(context.Context, MemberIdentity) ([]platformHumanIdentity, error)
 	inputAdapters        map[notification.SourceID]notificationAdapter
 	inputCapabilities    func(string) notification.Capabilities

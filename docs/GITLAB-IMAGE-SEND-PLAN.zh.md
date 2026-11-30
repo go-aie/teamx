@@ -291,7 +291,7 @@ not_applied 后若用户明确要求重试，先读取原结果、修复原因�
 | [app/platforms/builtins.go](../internal/app/platforms/builtins.go)、[platform_references.go](../internal/room/platform_references.go) | 当前目录注册以 `gitlab.ReferenceActions(nil,nil,"")` 提供发现 Spec；先隔离注册图文实现，真实验收后同步目录／发现和执行路径，不能只开 schema 或只换 executor |
 | [actions_agent_view.go](../internal/room/actions_agent_view.go)、[actions_service.go](../internal/room/actions_service.go)、[action_execute_service.go](../internal/room/action_execute_service.go) | 扩展 GitLab MR 评论／回复的正常解析及回执投影，保持完整内容、准确线程和未知结果；根托管入口使用同一正式投影，不建立第二条发送实现 |
 | [agent_contract.go](../internal/room/agent_contract.go)、[cli_help.go](../internal/room/cli_help.go)、[request_diagnostics.go](../internal/room/request_diagnostics.go) | 优先复用已有请求／context、文件输入、帮助和字段诊断，仅补图文相关说明及准确错误；不改公共存储协议或重做 CLI |
-| [GitLab Skill](../internal/platform/tool/skills/gitlab/SKILL.md)、[GitLab 使用说明](gitlab.zh.md) | 最短图文工作流、两个准确示例、动态 schema／按需修复及 unknown 指引；保留其他 GitLab 工作流 |
+| [GitLab Skill](../internal/app/builtinplatforms/gitlab/guidance/SKILL.md)、[GitLab 使用说明](gitlab.zh.md) | 最短图文工作流、两个准确示例、动态 schema／按需修复及 unknown 指引；保留其他 GitLab 工作流 |
 
 inbox／history 的 Agent 协议、seq／attachments 投影、消费与读取证明、页重放、模型材料、图片预算和协调器均不修改。Agent 已能从正式读取／History 取得准确消息 seq 和附件 ID，不新增必需的附件 resolve 调用。
 

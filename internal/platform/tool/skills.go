@@ -5,12 +5,13 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"strings"
 )
 
 // Skills are optional, read-only workflow files. There is no workflow engine or
 // provider execution behind this resource lookup.
 //
-//go:embed skills/*/SKILL.md skills/platforms/*.md skills/gitlab/managed-send.md
+//go:embed skills/usage/SKILL.md skills/platforms/*.md
 var skills embed.FS
 
 func ReadSkill(d Definition) ([]byte, error) {
@@ -21,21 +22,6 @@ func ReadSkill(d Definition) ([]byte, error) {
 		return ReadPlatformSkill("")
 	}
 	return skills.ReadFile(d.Skill)
-}
-
-// ReadToolSkill offers one task resource for the built-in GitLab Skill. Topic
-// selection does not extend the public tool declaration or execute a provider.
-func ReadToolSkill(d Definition, topic string) ([]byte, error) {
-	if topic == "" {
-		return ReadSkill(d)
-	}
-	if d.Provider != "gitlab" || d.Skill != "skills/gitlab/SKILL.md" {
-		return nil, fmt.Errorf("%w: this entry has no skill topic %q; omit --topic for its declared Skill", fs.ErrNotExist, topic)
-	}
-	if topic != "managed-send" {
-		return nil, fmt.Errorf("%w: unknown GitLab skill topic %q; use managed-send, or omit --topic for the complete guide", fs.ErrNotExist, topic)
-	}
-	return skills.ReadFile("skills/gitlab/managed-send.md")
 }
 
 // ReadPlatformSkill returns a complete workflow in one read. Full and task views
@@ -63,3 +49,7 @@ func ReadPlatformSkill(topic string) ([]byte, error) {
 	}
 	return result.Bytes(), nil
 }
+
+// RenderEntry substitutes only the declared exact-entry placeholder. It never
+// interprets templates, native command fragments or server paths.
+func RenderEntry(text, entry string) string { return strings.ReplaceAll(text, "{{ENTRY}}", entry) }

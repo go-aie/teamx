@@ -28,7 +28,7 @@ Member business commands:
 	}
 	if shared {
 		text = strings.ReplaceAll(text, "  workspace-git                 Git network operations for a bound Workspace\n", "")
-		text += "Platform tools use the selected connection: GitLab API, built-in Lark and remote Scion Issue/Review operations. Host repository execution is unavailable.\n"
+		text += "Platform tools use their selected connection and declared remote operations. Host repository execution is unavailable.\n"
 	}
 	names, tools := []string{}, []string{}
 	connections := false
@@ -100,7 +100,11 @@ func localCLIHelp(args []string, env func(string) string, catalog *platforms.Cat
 			}
 		case "matters", "actions", "policy":
 			if _, ok := referenceCommandHelps[path[0]+"/"+op]; ok || op == "" {
-				return referenceHelpText(path[0], op), true
+				text := referenceHelpText(path[0], op)
+				if path[0] == "actions" {
+					text += catalog.ActionGuidance("", "ENTRY", op, env("TEAMX_TOOL_CONTRACT") == sharedToolsContract)
+				}
+				return text, true
 			}
 		case "calendar":
 			return calendarHelpText(op)

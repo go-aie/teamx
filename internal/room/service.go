@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/go-aie/teamx/agent"
 	"io"
 	"net/http"
 	"os"
@@ -16,7 +15,9 @@ import (
 	"time"
 
 	"github.com/go-aie/actorx"
+	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/app/agents"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/calendar"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/notification"
@@ -134,6 +135,7 @@ type service struct {
 
 	maintainShared            atomic.Pointer[sharedInboxMaintenance]
 	checkWorkspace            func(string) error
+	platformGuidance          func() []platforms.GuidanceView
 	platformIdentities        func(context.Context, MemberIdentity) ([]platformHumanIdentity, error)
 	inputAdapters             map[notification.SourceID]notificationAdapter
 	unifiedInputs             bool
@@ -248,6 +250,10 @@ func startConfiguredService(dir, roomID string, config serviceConfig, assemble f
 			config.inputAdapters = notificationAdaptersFor(nil, config.platformCatalog)
 		}
 	}
+	if config.platformGuidance == nil {
+		config.platformGuidance = platformGuidanceReader(config)
+	}
+
 	store, err := openStoreWithCatalog(dir, roomID, upgrade, config.platformCatalog)
 	if err != nil {
 		return nil, err
@@ -325,6 +331,7 @@ func startConfiguredService(dir, roomID string, config serviceConfig, assemble f
 		access:               config.access,
 		settings:             config.settings,
 		platformIdentities:   config.platformIdentities,
+		platformGuidance:     config.platformGuidance,
 		workspaceOperationID: config.workspaceOperationID,
 		info:                 ServiceInfo{RoomIdentity: state.RoomIdentity, ServiceEpoch: epoch}, isDirect: state.IsDirect, store: store,
 		rt: rt, room: addr, scheduler: scheduler, ctx: ctx, cancel: cancel,
