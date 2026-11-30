@@ -31,6 +31,8 @@ subject=json.load(open(path))[origin]
 if args[:2]==['--json','whoami']:
  print(json.dumps({'schema':'scion.cli.whoami/v1','endpoint':origin,'subject':subject}));sys.exit()
 mode=open(base+'/mode').read()
+if args[:3]==['--json','repo','ls']:
+ print(json.dumps({'schema':'scion.cli.repos/v1','repos':[{'schema':'scion.cli.repo/v1','name':'Owner/repo','created_at_ms':100}],'truncated':False}));sys.exit()
 if args[:3]==['--json','repo','info']:
  print(json.dumps({'schema':'scion.cli.repo/v1','name':args[3],'created_at_ms':100}));sys.exit()
 assert args[:8]==['--json','--repo','Owner/repo','issue','ls','--state','open','--limit']

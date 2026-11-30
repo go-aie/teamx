@@ -3,7 +3,6 @@ package room
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 	"time"
 
@@ -104,7 +103,7 @@ func (m *roomManager) executeScionNotification(ctx context.Context, q scion.Quer
 		return nil, use.Err()
 	}
 	if code != 0 {
-		return nil, scionQueryError(fmt.Sprintf("native_exit_%d", code))
+		return nil, scionQueryError(scion.NativeErrorCode(code, out.data))
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

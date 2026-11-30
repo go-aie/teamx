@@ -68,7 +68,7 @@ func TestScionMemberRealConversation(t *testing.T) {
 	script := fmt.Sprintf(`#!/usr/bin/env python3
 import os,sys,json
 args=sys.argv[1:]
-allowed=args==['--version'] or (args[:2]==['--json','whoami'] and len(args) in (2,3)) or (len(args)==4 and args[:3]==['--json','repo','info']) or (len(args)>=5 and args[:2]==['--json','--repo'] and args[3:5]==['issue','ls']) or (len(args)==6 and args[:2]==['--json','--repo'] and args[3:5]==['repo','info'])
+allowed=args==['--version'] or (args[:2]==['--json','whoami'] and len(args) in (2,3)) or (len(args)==4 and args[:3]==['--json','repo','info']) or (len(args)==7 and args[:4]==['--json','repo','ls','--limit'] and args[5]=='--') or (len(args)>=5 and args[:2]==['--json','--repo'] and args[3:5]==['issue','ls']) or (len(args)==6 and args[:2]==['--json','--repo'] and args[3:5]==['repo','info'])
 with open(%s,'a') as f:f.write(json.dumps({'args':args,'allowed':allowed})+'\n')
 if not allowed:sys.exit(2)
 os.execv(%s,[%s]+args)

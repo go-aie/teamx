@@ -75,21 +75,22 @@ func (i Issue) Valid() bool {
 	return i.Schema == "scion.cli.issue/v1" && validRepository(i.Repo) && i.Number > 0 && i.Title != "" && i.Author != "" && i.State == "open" && i.Created > 0 && i.Updated >= i.Created
 }
 func ReadRepository(ctx context.Context, run NativeExecute, q QueryScope, name string) (RepositoryEvidence, error) {
-	b, e := run(ctx, q, "--json", "repo", "info", name)
-	if e != nil {
-		return RepositoryEvidence{}, e
+	if !validRepository(name) {
+		return RepositoryEvidence{}, notification.ErrRequest
 	}
-	var r struct {
-		Schema   string
-		Name     string
-		Created  int64  `json:"created_at_ms"`
-		Deleted  *int64 `json:"deleted_at_ms"`
-		Archived bool
+	// scn 0.1.13's repo info always includes deleted repositories, which
+	// requires Admin. The live directory uses Read and returns the same stable
+	// identity. Match the exact name, never another repository sharing its prefix.
+	page, err := ListRepositories(ctx, run, q, name, "")
+	if err != nil {
+		return RepositoryEvidence{}, err
 	}
-	if json.Unmarshal(b, &r) != nil || r.Schema != "scion.cli.repo/v1" || r.Name != name || r.Created <= 0 || r.Deleted != nil || r.Archived {
-		return RepositoryEvidence{}, errors.New("repository_unavailable")
+	for _, repo := range page.Repositories {
+		if repo.Name == name {
+			return repo.RepositoryEvidence, nil
+		}
 	}
-	return RepositoryEvidence{r.Name, r.Created}, nil
+	return RepositoryEvidence{}, errors.New("repository_unavailable")
 }
 func readIssues(ctx context.Context, run NativeExecute, q QueryScope, repo string, limit int) ([]Issue, bool, int, error) {
 	b, e := run(ctx, q, "--json", "--repo", repo, "issue", "ls", "--state", "open", "--limit", strconv.Itoa(limit))

@@ -1147,7 +1147,10 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		return
 	}
 	code, status := "failed", http.StatusInternalServerError
+	var scionErr scionQueryError
 	switch {
+	case errors.As(err, &scionErr) && scionErr == "permission_denied":
+		code, status = "permission_denied", http.StatusForbidden
 	case errors.Is(err, ErrVersion):
 		code, status = "schema_switch_required", http.StatusConflict
 	case errors.Is(err, ErrClosing):
@@ -1181,6 +1184,9 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		}
 	}
 	switch code {
+	case "permission_denied":
+		message = "The selected platform account does not have permission for this read."
+		hint = "Check the selected account and repository access before retrying."
 	case "notification_settlement_pending":
 		message = "Previous notification tasks or platform calls have not finished; authorization was not saved."
 		hint = "Wait for the original work to settle, then check the connection before retrying authorization."

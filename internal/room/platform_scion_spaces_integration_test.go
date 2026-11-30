@@ -30,6 +30,8 @@ func scionSpacesProgram(t *testing.T) string {
  print(json.dumps({'schema':'scion.cli.review-list/v1','subject':subject,'reviews':[]}));sys.exit()
 if a[:3]==['--json','repo','info']:
  print(json.dumps({'schema':'scion.cli.repo/v1','name':a[3],'created_at_ms':100}));sys.exit()
+if a[:3]==['--json','repo','ls']:
+ print(json.dumps({'schema':'scion.cli.repos/v1','repos':[{'schema':'scion.cli.repo/v1','name':'Owner/repo','created_at_ms':100}],'truncated':False}));sys.exit()
 if a[:8]==['--json','--repo','Owner/repo','issue','ls','--state','open','--limit']:
  print(json.dumps({'schema':'scion.cli.issue-list/v1','repo':'Owner/repo','issues':[],'truncated':False}));sys.exit()
 `

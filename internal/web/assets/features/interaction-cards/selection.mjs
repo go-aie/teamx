@@ -98,7 +98,7 @@ export function createSelectionCard({env,runtime,actions,scope,conversationUI,sp
         runtime.changed("messages");
         void runtime.observe("messages");
       }
-    }catch(error){if(scope.current(generation) && !card.disposed)scope.setError(id,error.code==="conflict" ? "草稿、账号或成员已变化；请核对最新草稿或请 Agent 查询原选择。" : error.code==="request" ? "选择无效，请核对账号和所选内容后提交。" : "提交结果未确认，正在查询原选择。请核对结果后继续。");}
+    }catch(error){if(scope.current(generation) && !card.disposed)scope.setError(id,error.code==="conflict" ? "草稿、账号或成员已变化；请核对最新草稿或请 Agent 查询原选择。" : error.code==="request" ? "选择无效，请核对账号和所选内容后提交。" : error.code==="permission_denied" || error.code==="forbidden" ? "当前账号权限不足，选择未提交。请核对账号及所选内容的访问权限后重试。" : "提交结果未确认，正在查询原选择。请核对结果后继续。");}
     finally{if(scope.current(generation) && !card.disposed){scope.end(id);void actions.reconcile();}}
   }
 }

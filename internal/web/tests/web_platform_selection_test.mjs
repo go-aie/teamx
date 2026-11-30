@@ -29,6 +29,21 @@ const editor=ui=>card(ui).children[2].children[0];
 const password=ui=>editor(ui).children[2];
 const writes=api=>api.calls.filter(c=>/\/(update|submit|cancel)$/.test(c.path));
 
+for(const code of ['permission_denied','forbidden','timeout'])test(`repository submission explains ${code} and preserves the saved draft`,async()=>{
+ const api=fixture('repositories');api.op.input={kind:'repositories',provider:'scion',platform_id:'scion',platform_version:3};api.op.draft={};
+ api.hook=path=>{
+  if(path.endsWith('/candidates'))return {repositories:[{name:'Owner/repo',created_at_ms:100,description:''}],truncated:false};
+  if(path.endsWith('/submit'))throw Object.assign(Error('PRIVATE_REMOTE_TEXT'),{code});
+ };
+ const ui=await launch(api);await settle();const el=card(ui),repo=candidates(el).children[0].children[0];
+ repo.checked=true;await repo.emit('change');await controls(el)[0].emit('click');await settle();
+ assert.equal(api.op.status,'waiting');assert.equal(api.op.draft.repository.name,'Owner/repo');
+ const feedback=el.children[9].textContent;
+ assert.match(feedback,code==='timeout' ? /提交结果未确认/ : /权限不足，选择未提交/);
+ assert.equal(feedback.includes('PRIVATE_REMOTE_TEXT'),false);assert.equal(repo.checked,true);assert.equal(controls(el)[0].disabled,false);
+ assert.equal(writes(api).filter(c=>c.path.endsWith('/submit')).length,1);
+});
+
 for(const enabled of [true,false])test(`Scion repository selection records the human workspace choice ${enabled}`,async()=>{
  const api=fixture('repositories');api.op.input={kind:'repositories',provider:'scion',platform_id:'scion',platform_version:3};api.op.draft={};api.op.workspace_offer={workspace_version:4,members:3};
  api.hook=path=>path.endsWith('/candidates') ? {repositories:[{name:'Owner/repo',created_at_ms:100,description:''}],truncated:false} : undefined;

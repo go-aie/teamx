@@ -56,7 +56,7 @@ func workitemsFixture(t *testing.T) (*workitemsHost, *Source, *[]string) {
 	source := &Source{Execute: func(_ context.Context, _ QueryScope, args ...string) ([]byte, error) {
 		calls = append(calls, strings.Join(args, " "))
 		if args[1] == "repo" {
-			return []byte(`{"schema":"scion.cli.repo/v1","name":"Owner/repo","created_at_ms":100}`), nil
+			return []byte(`{"schema":"scion.cli.repos/v1","repos":[{"schema":"scion.cli.repo/v1","name":"Owner/repo","created_at_ms":100}],"truncated":false}`), nil
 		}
 		return issueList(t, []Issue{testIssue(1, 1000000), testIssue(2, 999999), testIssue(3, 1000000)}, false), nil
 	}}
@@ -192,7 +192,7 @@ func TestScionWorkitemsRejectsIncompleteAndChangedIdentity(t *testing.T) {
 			source.Execute = func(ctx context.Context, q QueryScope, args ...string) ([]byte, error) {
 				if args[1] == "repo" {
 					if mode == "identity" {
-						return []byte(`{"schema":"scion.cli.repo/v1","name":"Owner/repo","created_at_ms":200}`), nil
+						return []byte(`{"schema":"scion.cli.repos/v1","repos":[{"schema":"scion.cli.repo/v1","name":"Owner/repo","created_at_ms":200}],"truncated":false}`), nil
 					}
 					return run(ctx, q, args...)
 				}

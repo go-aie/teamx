@@ -44,6 +44,57 @@ func TestScionRepositorySelectionCLI(t *testing.T) {
 	}
 }
 
+func TestScionRepositorySelectionReadableWithoutAdminAndPermissionFailure(t *testing.T) {
+	for _, denied := range []bool{false, true} {
+		t.Run(strconv.FormatBool(denied), func(t *testing.T) {
+			m, _, selection, _, dir := scionRepositorySelectionFixture(t)
+			// Native repo info requires Admin; the notification flow must never use it.
+			path := filepath.Join(dir, "scn")
+			native, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			native = bytes.ReplaceAll(native, []byte("if args[:3]==['--json','repo','info']:"), []byte("if args[:3]==['--json','repo','info']:\n sys.exit(5)"))
+			if err := os.WriteFile(path, native, 0700); err != nil {
+				t.Fatal(err)
+			}
+			start := selectionCall(t, m, "start", selection, false)
+			q := selectionQuery(selection, true)
+			q.Version = start.Version
+			q.Draft = &platformSelectionDraft{Repository: &scion.RepositoryEvidence{Name: "Owner/repo", Created: 100}}
+			edit := selectionCall(t, m, "update", q, true)
+			q.Version, q.Draft = edit.Version, nil
+			if denied {
+				if err := os.WriteFile(filepath.Join(dir, "mode"), []byte("permission"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w := managerHTTP(m, "/v1/platforms/selection-interactions/submit", q)
+			if denied {
+				var failure apiError
+				if w.Code != 403 || json.Unmarshal(w.Body.Bytes(), &failure) != nil || failure.Code != "permission_denied" || strings.Contains(w.Body.String(), "PRIVATE_REMOTE_TEXT") {
+					t.Fatal(w.Code, w.Body.String())
+				}
+				s, err := m.readPlatformSelectionLocked(selection.OperationID)
+				if err != nil || s.Status != "waiting" || s.ResultVersion != 0 || s.Draft.Repository.Name != "Owner/repo" {
+					t.Fatal(s, err)
+				}
+				return
+			}
+			if w.Code != 200 {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			cfg := scion.DefaultConfig(selection.Input.PlatformID)
+			id := MemberIdentity{RoomIdentity: selection.RoomIdentity, AgentID: selection.Caller.ID, MembershipID: selection.Caller.MembershipID}
+			cfg.Repository, cfg.Target = "Owner/repo", platformMemberTarget(id)
+			state := scionHTTPConfig(t, m, id, cfg, nil)
+			if state.Repository != *edit.Draft.Repository {
+				t.Fatal("subscription lost repository identity", state.Repository)
+			}
+		})
+	}
+}
+
 func scionRepositorySelectionFixture(t *testing.T) (*roomManager, *service, platformSelectionRequest, scionRepositoriesRequest, string) {
 	t.Helper()
 	m, _, svc, c, id, dir := scionNotificationHarness(t)
@@ -53,14 +104,14 @@ if args[:3]==['--json','repo','ls']:
  if mode=='block-repositories':
   while not os.path.exists(base+'/release'):time.sleep(.01)
  limit=int(args[args.index('--limit')+1]);prefix=args[-1]
- repos=[{'schema':'scion.cli.repo/v1','name':'Owner/repo','created_at_ms':100,'description':'Issue tracker'}]
+ if mode=='permission':
+  print(json.dumps({'schema':'scion.cli.error/v1','reason':'PERMISSION_DENIED','exit_code':5,'error':'PRIVATE_REMOTE_TEXT'}));sys.exit(5)
+ repos=[{'schema':'scion.cli.repo/v1','name':'Owner/repo','created_at_ms':101 if mode=='recreated' else 100,'description':'Issue tracker'}]
  repos += [{'schema':'scion.cli.repo/v1','name':'Owner/z'+str(i).zfill(3),'created_at_ms':200+i,'description':''} for i in range(100)]
  repos=[r for r in repos if r['name'].startswith(prefix)]
  print(json.dumps({'schema':'scion.cli.repos/v1','repos':repos[:limit],'truncated':len(repos)>limit}));sys.exit()
-if mode=='recreated' and args[:3]==['--json','repo','info']:
- print(json.dumps({'schema':'scion.cli.repo/v1','name':args[3],'created_at_ms':101}));sys.exit()
 `
-	native := strings.Replace(scionNotificationFixture, "if args[:3]==['--json','repo','info']:", branch+"\nif args[:3]==['--json','repo','info']:", 1)
+	native := strings.Replace(scionNotificationFixture, "mode=open(base+'/mode').read()", "mode=open(base+'/mode').read()\n"+branch, 1)
 	if err := os.WriteFile(filepath.Join(dir, "scn"), []byte(native), 0700); err != nil {
 		t.Fatal(err)
 	}

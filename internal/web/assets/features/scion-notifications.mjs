@@ -117,7 +117,7 @@ export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roo
     if(s.view.pending)parts.push(`待投递 ${s.view.pending}`);
     $("scion-status").textContent=parts.join(" · ");
     $("scion-expiry").textContent=`${s.view.effective_after ? `当前接收 ${settingsUI.formatDate(s.view.effective_after)} 之后的通知。` : "沿用全局过期策略。"}已跳过 ${(s.view.metrics?.expired_skipped || 0)+(d?.expired_skipped || 0)} 条过期通知。`;
-    const errors={discovery_incomplete:"open 列表未读全，当前范围不完整。",repository_identity_changed:"仓库身份变化，采集已停止，请核查。",capacity:"接收容量已满，进度已保留。",output_limit:"原生响应超过读取上限，当前范围未完成。",query_failed:"查询失败，将重试。",credential_unavailable:"凭据不可用，请重新验证原连接。",binding_changed:"账号身份变化，旧进度未转交新账号。"};
+    const errors={discovery_incomplete:"open 列表未读全，当前范围不完整。",repository_identity_changed:"仓库身份变化，采集已停止，请核查。",capacity:"接收容量已满，进度已保留。",output_limit:"原生响应超过读取上限，当前范围未完成。",permission_denied:"当前账号无权读取所选仓库或 Issue，请核对访问权限。",query_failed:"查询失败，将重试。",credential_unavailable:"凭据不可用，请重新验证原连接。",binding_changed:"账号身份变化，旧进度未转交新账号。"};
     notice("scion-error",s.error || errors[s.view.error_code] || (s.view.error_code ? `采集需处理：${s.view.error_code}` : ""));
     $("scion-feedback").textContent=s.feedback || "";
   }
