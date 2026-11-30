@@ -225,6 +225,13 @@ function makeMarkdown(options = {}) {
     gfm: true,
     breaks: true,
     tokenizer: {
+      inlineText(src) {
+        const token = Tokenizer.prototype.inlineText.call(this, src);
+        // Raw HTML bodies remain untrusted source text. Reserve `escaped`
+        // for HTML produced internally by Marked (loose lists and tasks).
+        if (token) token.escaped = false;
+        return token;
+      },
       url(src) {
         const token = Tokenizer.prototype.url.call(this, src);
         if (!token || !/^https?:\/\//i.test(token.href)) return token;
@@ -250,7 +257,7 @@ function makeMarkdown(options = {}) {
         return /^<\/?(?:strong|b|em|i|del|s)>$|^<br\s*\/?>$/i.test(text) ? text : escapeHTML(text);
       },
       text(token) {
-        return token.tokens ? this.parser.parseInline(token.tokens) : escapeHTML(token.text, true);
+        return token.tokens ? this.parser.parseInline(token.tokens) : token.escaped ? token.text : escapeHTML(token.text, true);
       },
       link({ href, tokens, title }) {
         const literal = list => list.map(token=>token.type==="roomMention" ? {type:"text",raw:token.raw,text:options.roomMentionTokens[token.index].raw} : token.tokens ? {...token,tokens:literal(token.tokens)} : token);

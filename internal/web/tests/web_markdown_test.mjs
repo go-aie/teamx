@@ -39,6 +39,26 @@ test("messages render Markdown structure and preserve ordinary line breaks", () 
   assert.equal(markdownHTML("a &amp; b & c"), "<p>a &amp; b &amp; c</p>\n");
 });
 
+test("loose lists preserve rendered formatting, links, inline code and nested items", () => {
+  const html = markdownHTML('1. **已创建**：[Issue](https://example.com/issues/644)，使用 `--attach`。\n\n2. **标签已补**：`enhancement`\n   - [附件上传](https://example.com/issues/644)');
+  for (const part of ['<p><strong>已创建</strong>', '<strong>标签已补</strong>', '<code>--attach</code>', '<code>enhancement</code>', '<a href="https://example.com/issues/644"', '<ul>']) assert.ok(html.includes(part), part);
+  assert.doesNotMatch(html, /&lt;(?:strong|a |code)/);
+  const tasks = markdownHTML('- [x] **完成**\n\n- [ ] `待处理`');
+  assert.equal((tasks.match(/<input /g) || []).length, 2);
+  assert.ok(tasks.includes('<strong>完成</strong>'));
+  assert.ok(tasks.includes('<code>待处理</code>'));
+});
+
+test("loose lists and raw HTML bodies keep untrusted and literal markup escaped", () => {
+  const source = '1. `<img src=x onerror=alert(1)>` &amp; \\<strong>原样\\</strong>\n\n2. <script>" <img src=x onerror=alert(1)> < not-a-tag</script>\n\n3. <code><img src=x onerror=alert(1)></code>\n\n4. <style>" <img src=x onerror=alert(1)> < not-a-tag</style>\n\n5. <pre>" <img src=x onerror=alert(1)> < not-a-tag</pre>';
+  const html = markdownHTML(source);
+  assert.doesNotMatch(html, /<(?:script|style|pre|img)\b/);
+  assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
+  assert.ok(html.includes('&lt;strong&gt;原样&lt;/strong&gt;'));
+  assert.ok(html.includes('&lt; not-a-tag'));
+  assert.doesNotMatch(html, /&amp;amp;|&amp;lt;/);
+});
+
 test("HTML formatting renders alongside Markdown while code and escaped tags stay literal", () => {
   const html = markdownHTML('1. <strong>通知</strong>：已开启\n2. <strong>工具</strong>：<code>gitlab-552fe1bf</code>\n\n<b>粗体</b> <em>强调</em> <i>斜体</i> <del>删除</del> <s>删除</s><br>换行<br/>继续\n\n<code>x < y &amp; **literal** <strong>literal</strong> @ann</code>\n\n`<strong>literal</strong>`\n\n\\<strong>escaped\\</strong>');
   for (const part of ['<strong>通知</strong>', '<strong>工具</strong>', '<code>gitlab-552fe1bf</code>',
