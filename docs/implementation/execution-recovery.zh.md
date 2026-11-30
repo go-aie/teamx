@@ -155,3 +155,11 @@ python3 scripts/execution_observation_compare.py \
 本轮定向 DSH／SRT／builtin 工厂 integration＋race、Room 恢复／轮换／取消集成及定向 race、全仓 e2e 编译均通过；e2e 编译不代替真实验收。阶段一真实恢复链在索引版本再次通过（79.09 秒），继续核验另一成员独立工作、结清后再启动、EOF 后重新退避、单次业务标记和无迟到写入。
 
 最终独立 `/proc` 审计未发现本次执行文件／工作目录下的残留进程；日常服务仍 active、MainPID 不变。远端二进制、包 lock 和配对汇总与取回文件核对一致；失败原生记录另存 `failed-fixture.tar.gz`。证据取回后删除的仅为本次新建临时运行时，原验收运行时保留，回执为 `audit.json`、`validation.json` 和 `cleanup.json`。没有升级服务、迁移原故障会话或重放平台业务。
+
+## 部署前的失败打开盘点
+
+首次部署预检发现：原会话在 ACP 打开失败后已有 `opening.json`、`settled.json` 和已释放的执行锁，但未生成 `backend.json`。升级盘点将所有当前引用都视为已有后端，因缺文件拒绝升级；此时旧服务仍在运行。
+
+盘点现在仅在后端确实缺失、两个标记均为准确的版本 1 记录、原锁文件存在且可由原 Factory 的 CheckReset 取得时接受该已结清状态。已有后端仍照常检查，冻结模型和安装依赖也继续盘点；缺少或损坏结清证据、活跃锁、符号链接、损坏的后端及旧模型身份仍阻断升级。缺锁时不创建文件；不改写会话引用或补造后端记录，不授权原 Session 恢复或业务重放。
+
+回归入口为 `TestExecutionInventoryHandlesSettledOpenWithoutBackend`，覆盖上述边界、原恢复拒绝及盘点前后文件内容不变；原实现通过只读 Go overlay 复现缺失后端错误，修复通过组件与定向 race 后用于重新打包部署。

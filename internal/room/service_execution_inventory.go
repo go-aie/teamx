@@ -238,6 +238,42 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 			}
 			return collect(v, name)
 		}
+		scanSessionBackend := func(dir string) error {
+			name := filepath.Join(dir, "backend.json")
+			v, err := read(name, false)
+			if err == nil {
+				if v == nil {
+					return errors.New("invalid backend reference during maintenance")
+				}
+				return collect(v, name)
+			}
+			if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			// An open can fail and physically settle before it publishes a
+			// backend reference. Its frozen model is still scanned above; no
+			// original backend can be resumed. This only permits maintenance,
+			// never replay or bypass of the Room's recovery/action gates.
+			for _, marker := range []string{"opening.json", "settled.json"} {
+				value, err := read(filepath.Join(dir, marker), false)
+				if err != nil {
+					return err
+				}
+				if len(value) != 1 || value["version"] != float64(1) {
+					return errors.New("invalid failed-open settlement marker")
+				}
+			}
+			// CheckReset takes the original execution lock. Require its
+			// existing regular file so this inventory cannot create metadata.
+			info, err := os.Lstat(filepath.Join(dir, ".lock"))
+			if err != nil {
+				return err
+			}
+			if !info.Mode().IsRegular() {
+				return errors.New("failed-open execution lock must be a regular file")
+			}
+			return defaultBackendFactory.CheckReset(dir)
+		}
 		if c.Models != nil {
 			for _, entry := range c.Models.Entries {
 				name := filepath.Join(h.path, "model-validations", entry.executionDigest()+".json")
@@ -379,7 +415,7 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 						return inventory, err
 					}
 					if exists {
-						if err := scan(filepath.Join(filepath.Dir(name), ref.Directory, "backend.json"), false); err != nil {
+						if err := scanSessionBackend(filepath.Join(filepath.Dir(name), ref.Directory)); err != nil {
 							return inventory, err
 						}
 					}

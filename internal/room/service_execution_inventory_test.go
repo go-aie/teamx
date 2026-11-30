@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/go-aie/teamx/agent"
@@ -14,6 +15,116 @@ import (
 	"github.com/go-aie/teamx/internal/agent/srt"
 	"github.com/pelletier/go-toml/v2"
 )
+
+func TestExecutionInventoryHandlesSettledOpenWithoutBackend(t *testing.T) {
+	for _, mode := range []string{"settled", "missing-opening", "missing-settlement", "bad-opening", "bad-settlement", "missing-lock", "locked", "symlink-opening", "corrupt-backend", "null-backend", "legacy-model"} {
+		t.Run(mode, func(t *testing.T) {
+			r := serviceTestRegistration(t)
+			r.Execution = "srt"
+			var cfg startupConfig
+			raw, err := os.ReadFile(filepath.Join(r.Home, "config.toml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := toml.Unmarshal(raw, &cfg); err != nil {
+				t.Fatal(err)
+			}
+			physical, err := filepath.EvalSymlinks(cfg.Runtime.DSH.BinaryPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			release := filepath.Base(filepath.Dir(filepath.Dir(physical)))
+			serviceTestFile(t, filepath.Join(r.Home, "execution", release+".json"), executionJSON(t, srt.Config{SchemaVersion: 2}), 0600)
+			state := historyRoom(0, "")
+			serviceTestFile(t, filepath.Join(r.Home, "data/room.json"), executionJSON(t, state), 0600)
+			member := state.Members[0]
+			id := MemberIdentity{RoomIdentity: state.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID}
+			base := filepath.Join(r.Home, "data/agents", id.MembershipID)
+			generation := filepath.Join(base, "session.json.dsh")
+			serviceTestFile(t, filepath.Join(base, "session.json"), executionJSON(t, agent.Reference{Version: 1, MemberIdentity: id, Directory: "session.json.dsh"}), 0600)
+			serviceTestFile(t, filepath.Join(generation, "opening.json"), `{"version":1}`, 0600)
+			serviceTestFile(t, filepath.Join(generation, "settled.json"), `{"version":1}`, 0600)
+			serviceTestFile(t, filepath.Join(generation, ".lock"), "", 0600)
+			switch mode {
+			case "missing-opening":
+				err = os.Remove(filepath.Join(generation, "opening.json"))
+			case "missing-settlement":
+				err = os.Remove(filepath.Join(generation, "settled.json"))
+			case "missing-lock":
+				err = os.Remove(filepath.Join(generation, ".lock"))
+			case "bad-opening":
+				serviceTestFile(t, filepath.Join(generation, "opening.json"), `{"version":2}`, 0600)
+			case "bad-settlement":
+				serviceTestFile(t, filepath.Join(generation, "settled.json"), `{"version":1,"unknown":true}`, 0600)
+			case "corrupt-backend":
+				serviceTestFile(t, filepath.Join(generation, "backend.json"), "{", 0600)
+			case "null-backend":
+				serviceTestFile(t, filepath.Join(generation, "backend.json"), "null", 0600)
+			case "symlink-opening":
+				err = os.Remove(filepath.Join(generation, "opening.json"))
+				if err == nil {
+					err = os.Symlink(filepath.Join(generation, "settled.json"), filepath.Join(generation, "opening.json"))
+				}
+			case "locked":
+				lock, openErr := os.OpenFile(filepath.Join(generation, ".lock"), os.O_RDWR, 0)
+				if openErr != nil {
+					t.Fatal(openErr)
+				}
+				defer lock.Close()
+				err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+			case "legacy-model":
+				identity := &agent.ExecutionIdentity{Kind: "srt", Version: "1", RuntimeSHA256: strings.Repeat("a", 64)}
+				serviceTestFile(t, filepath.Join(base, "session.json.dsh.model.json"), executionJSON(t, map[string]any{"execution": identity, "binaryPath": cfg.Runtime.DSH.BinaryPath}), 0600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := map[string]string{}
+			entries, err := os.ReadDir(generation)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				data, err := os.ReadFile(filepath.Join(generation, entry.Name()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				before[entry.Name()] = string(data)
+			}
+			inventory, err := serviceExecutionDependencies(r)
+			if mode == "settled" || mode == "legacy-model" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if mode == "legacy-model" {
+					if len(inventory.Dependencies) != 1 || checkExecutionInventory(inventory) == nil {
+						t.Fatal("settled open hid legacy frozen model", inventory)
+					}
+				} else if err := checkExecutionInventory(inventory); err != nil {
+					t.Fatal(err)
+				}
+				if err := dsh.CheckResume(generation); err == nil {
+					t.Fatal("inventory authorized original Session resume")
+				}
+			} else if err == nil {
+				t.Fatal("unsafe failed-open state passed inventory", mode)
+			}
+			after, err := os.ReadDir(generation)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(after) != len(before) {
+				t.Fatal("inventory created or removed metadata")
+			}
+			for _, entry := range after {
+				data, err := os.ReadFile(filepath.Join(generation, entry.Name()))
+				if err != nil || string(data) != before[entry.Name()] {
+					t.Fatal("inventory modified execution metadata", entry.Name(), err)
+				}
+			}
+		})
+	}
+}
 
 func executionJSON(t *testing.T, value any) string {
 	t.Helper()
