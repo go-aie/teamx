@@ -26,6 +26,8 @@ node --test internal/web/tests/web*_test.mjs
 
 检查失败先修复，不绕过工作流门禁。真实模型、浏览器、平台账号、干净机器和长期部署测试由维护者在打 tag 前按版本改动安排；工具与范围见[独立本地验收](#独立本地验收)。CI 不读取或要求这些报告。
 
+脱敏后的 v0.0.5 在 publish 前强制执行私有精确值检查：临时仓库 Secret `TEAMX_RELEASE_PRIVACY_VALUES` 保存 JSON 字符串数组，仅包含本轮部署信息禁入值，不上传运行时凭据。检查覆盖最终全部资产、嵌套 tar 归档、二进制字节和同一 commit 的源码归档，并比较原文、Base64 与 URL 编码；缺少规则或命中均阻止公开。发布后移除临时 Secret；若需重新运行该版本，先重新配置私有规则。其他版本可通过同名 Secret 启用这项检查，未配置时明确记录未执行，不将其当作全面隐私审查。
+
 发布流程改造的历史记录见[实施记录](../docs/implementation/github-release-simplification.zh.md)；每次发布仍以该 tag 对应的实际工作流与远端资产为准。
 
 ## 推送版本 tag
