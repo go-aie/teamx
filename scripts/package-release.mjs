@@ -46,7 +46,7 @@ export function inspectCandidate(directory, target, profile, commit, version, so
   const name = `teamx-${version}-${target}-${profile}`;
   const required = [name + '.tar.gz', name + '.tar.gz.sha256', name + '-report.json', name + '-security.json'];
   const names = fs.readdirSync(directory).sort();
-  must(required.every(n => names.includes(n)) && names.every(n => [...required, 'candidate.json'].includes(n)),
+  must(required.every(n => names.includes(n)) && names.every(n => [...required, name + '-timing.json', 'candidate.json'].includes(n)),
     'Candidate contains missing or unexpected files');
   for (const name of names) must(fs.lstatSync(p.join(directory, name)).isFile(), 'Candidate asset is not a regular file');
   const archive = required[0], archiveHash = digest(p.join(directory, archive));

@@ -118,6 +118,14 @@ test('release archive identity binds immutable bytes, signing and verifier', t =
   assert.throws(f.inspect, /source\/tag\/target\/profile\/channel mismatch/);
 });
 
+test('build timing sidecar is optional and cannot admit unrelated candidate files', t => {
+  const f = fixture(t), expected = f.inspect();
+  writeJSON(p.join(f.directory, f.name + '-timing.json'), { total_ms: 1, stages: [] });
+  assert.deepEqual(f.inspect(), expected);
+  fs.renameSync(p.join(f.directory, f.name + '-timing.json'), p.join(f.directory, 'unrelated-timing.json'));
+  assert.throws(f.inspect, /missing or unexpected files/);
+});
+
 test('official candidates reject quick application reports',t=>{
   const f=fixture(t),file=p.join(f.directory,f.name+'-report.json'),report=json(file);
   report.smoke_level='quick';writeJSON(file,report);

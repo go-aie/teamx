@@ -62,7 +62,8 @@ export function inspectSnapshot(directory, target, profile, commit, sourceRoot =
     'Invalid snapshot archive name');
   const reportName = archiveName.replace(/\.tar\.gz$/, '-report.json');
   const required = [archiveName, archiveName + '.sha256', reportName];
-  must(names.every(name => [...required, 'snapshot.json'].includes(name)) && required.every(name => names.includes(name)),
+  const timingName = archiveName.replace(/\.tar\.gz$/, '-timing.json');
+  must(names.every(name => [...required, timingName, 'snapshot.json'].includes(name)) && required.every(name => names.includes(name)),
     'Snapshot contains missing or unexpected files');
   for (const name of names)
     must(fs.lstatSync(p.join(directory, name)).isFile(), `Snapshot asset is not a regular file: ${name}`);

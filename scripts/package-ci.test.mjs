@@ -76,6 +76,15 @@ test('quick application reports cannot replace full snapshot smoke evidence',t=>
   assert.throws(()=>f.inspect(),/Build smoke report/);
 });
 
+test('snapshot accepts only its own optional build timing sidecar', t => {
+  const f = fixture(t), expected = f.inspect();
+  const timing = fs.readdirSync(f.directory).find(name => name.endsWith('.tar.gz')).replace(/\.tar\.gz$/, '-timing.json');
+  writeJSON(p.join(f.directory, timing), { total_ms: 1, stages: [] });
+  assert.deepEqual(f.inspect(), expected);
+  fs.renameSync(p.join(f.directory, timing), p.join(f.directory, 'unrelated-timing.json'));
+  assert.throws(f.inspect, /missing or unexpected files/);
+});
+
 test('inventory ignores historical acceptance and enforces actual full Git runtime limits', () => {
   for (const profile of ['core', 'standard', 'full']) {
     const result = spawnSync(process.execPath, [p.join(root, 'scripts/check-packaging.mjs'),
