@@ -1,8 +1,8 @@
 # Git 仓库发布前脱敏方案
 
-状态：**S0～S3 已完成，本轮仓库清理结束；S4 新版本发行待独立实施**。S0 已完成核查、分类、私有备份和输入冻结，见 [S0 实施记录](implementation/repository-sanitization-s0.zh.md)；S1 已完成当前内容修正与本地验证，见 [S1 实施记录](implementation/repository-sanitization-s1.zh.md)；S2 已完成隔离历史重写与本地复核，见 [S2 实施记录](implementation/repository-sanitization-s2.zh.md)；S3 已完成 GitHub main 切换与重新克隆复验，见 [S3 实施记录](implementation/repository-sanitization-s3.zh.md)。用户确认本轮目标为公开历史中的部署信息整理，接受 GitHub 保留旧对象仍可能经旧 SHA 访问的限制，无需提交支持工单。原工作仓库和 origin 按用户要求保留为私有旧副本；未轮换凭据或发布新版本。
+状态：**S0～S4 已完成：仓库清理结束，v0.0.5 已发布**。S0 已完成核查、分类、私有备份和输入冻结，见 [S0 实施记录](implementation/repository-sanitization-s0.zh.md)；S1 已完成当前内容修正与本地验证，见 [S1 实施记录](implementation/repository-sanitization-s1.zh.md)；S2 已完成隔离历史重写与本地复核，见 [S2 实施记录](implementation/repository-sanitization-s2.zh.md)；S3 已完成 GitHub main 切换与重新克隆复验，见 [S3 实施记录](implementation/repository-sanitization-s3.zh.md)。用户确认本轮目标为公开历史中的部署信息整理，接受 GitHub 保留旧对象仍可能经旧 SHA 访问的限制，无需提交支持工单。原工作仓库和 origin 按用户要求保留为私有旧副本。S0～S3 未发布新版本；随后 S4 已在干净历史上发布 v0.0.5，完成实际产物检查和临时 Actions Secret 清理，见 [S4 实施记录](implementation/repository-sanitization-s4.zh.md)。本轮未轮换平台凭据。
 
-更新日期：2026-11-29。检查基线：a362caf3ef1e10cab4cbb991ad11c87590bfeca6。检查覆盖 258 个本地可达提交、7,845 个唯一 blob，以及分支、标签和备份引用；未发现可确认的真实平台凭证，但发现历史服务器入口和当前平台身份信息。
+更新日期：2026-11-30。原始审计基线：a362caf3ef1e10cab4cbb991ad11c87590bfeca6。检查覆盖 258 个本地可达提交、7,845 个唯一 blob，以及分支、标签和备份引用；未发现可确认的真实平台凭证，但发现历史服务器入口和当前平台身份信息。
 
 上述检查数量仅对应原审计基线。S0 已补查并冻结 b71183d14190ac1c219ad1600e262229eda370a4：本地可达 259 个提交、7,904 个唯一 blob；另核对远端公布引用及未提交开发文件。候选分类、实际边界、引用旧值、备份验证和覆盖限制以 [S0 实施记录](implementation/repository-sanitization-s0.zh.md)为准，不沿用旧数量作为新基线的验收结果。
 
@@ -216,3 +216,5 @@ git filter-repo \
 第 6.3 节新增常驻 CI 等加强项可随后独立实施。其余平台的非凭证元数据不另设历史清理阶段，不因文档通用化而顺带处理旧 tag/Release。
 
 S0～S3 已按本方案实施并单独记录。S3 已使用 S2 私有清单及候选，在重新核对无漂移后，仅切换用户确认的 GitHub upstream main，并从实际远端重新克隆复验；四个旧 tag 及 origin 未变。后续开发使用干净的 `../teamx-sanitized` 工作副本，原工作仓库及备份保留为私有旧副本，不再推送旧链。仍可匿名访问的旧 SHA 已留证并按本轮部署信息的验收范围接受；未提交支持工单，不再作为未完成项。本轮未创建发行 tag、发布新版本或部署服务。
+
+S4 已于 2026-11-30 独立完成：v0.0.5 对应源码 `64c72893b1fbcca884cacc42f0eb2b65feacbe9a`，8 包原生构建、独立下载复验、公开前产物及源码扫描、GitHub 正式发行通过。实际结论与范围见 [S4 实施记录](implementation/repository-sanitization-s4.zh.md)。
