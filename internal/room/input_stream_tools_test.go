@@ -133,7 +133,9 @@ func TestInputToolsMinimalContract(t *testing.T) {
 		t.Fatal("input guidance requires a business turn parameter")
 	}
 	for _, word := range []string{"read_id", "inbox_stats", "inbox_preview", "scope_ref", "filter", "blocked_streams"} {
-		if strings.Contains(guide, word) {
+		// Business guidance can use ordinary words such as "filters";
+		// retired intake fields must stay out of the intake contract.
+		if strings.Contains(intake, word) {
 			t.Fatal("guide leak", word)
 		}
 	}

@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -23,6 +25,29 @@ func TestServicePruneRequiresAuthenticatedRunningInstallation(t *testing.T) {
 			}
 			var stdout, stderr bytes.Buffer
 			err := runService([]string{"prune", "--server-root", r.Root}, &stdout, &stderr)
+			if runtime.GOOS == "linux" {
+				// This private fixture deliberately has no registered system unit.
+				// Keep the CLI identity boundary, then exercise the authenticated
+				// retention path without writing /etc or requiring a root test run.
+				if err == nil || !strings.Contains(err.Error(), "system service operations require root and the registered system unit") {
+					t.Fatal("accepted an unregistered Linux system installation", err)
+				}
+				if _, err := os.Stat(unused); err != nil {
+					t.Fatal("deleted before installation validation", err)
+				}
+				var status map[string]any
+				status, err = authenticatedServiceStatus(context.Background(), r)
+				if err == nil && running {
+					if status["authenticated"] != true || status["ready"] != true {
+						t.Fatal("unauthenticated fixture", status)
+					}
+					var result servicePruneResult
+					result, err = pruneServiceDeployment(r, "", 2, 2)
+					if err == nil {
+						err = json.NewEncoder(&stdout).Encode(result)
+					}
+				}
+			}
 			if !running {
 				if err == nil {
 					t.Fatal("pruned a stopped service")
