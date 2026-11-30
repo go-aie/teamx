@@ -217,8 +217,11 @@ func TestObserverFailureBeforeAndAfterStart(t *testing.T) {
 	if _, err := Open(context.Background(), opts); err == nil {
 		t.Fatal("started without ownership observation")
 	}
-	if _, err := os.Stat(opts.StateDir); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("failed preflight created state")
+	if err := CheckReset(opts.StateDir); err != nil {
+		t.Fatal("failed preflight lost its settlement evidence", err)
+	}
+	if err := CheckResume(opts.StateDir); !errors.Is(err, ErrRecoveryUnsupported) {
+		t.Fatal("failed preflight authorized original-session resume", err)
 	}
 
 	opts = fixtureOptions(t)

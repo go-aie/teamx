@@ -4,12 +4,80 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestPrelaunchFailureRetainsSettlement(t *testing.T) {
+	for _, resume := range []bool{false, true} {
+		for _, failure := range []string{"observation", "observation-at-start", "execution-observation", "cancelled"} {
+			name := fmt.Sprintf("resume=%v/%s", resume, failure)
+			t.Run(name, func(t *testing.T) {
+				opts := fixtureOptions(t)
+				if resume {
+					s := openFixture(t, opts)
+					if err := s.Close(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Remove(filepath.Join(opts.Workspace, "session-new.called")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				observer := opts.inspect
+				ctx := t.Context()
+				want := ErrUnavailable
+				if failure != "cancelled" {
+					calls := 0
+					opts.inspect = func() (map[int]processIdentity, error) {
+						calls++
+						if failure == "observation-at-start" && calls == 1 {
+							return observer()
+						}
+						return nil, errors.New("cannot inspect owned DSH processes")
+					}
+					if failure == "execution-observation" {
+						opts.Execution = nativeExecution{inspect: opts.inspect}
+					}
+				} else {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithCancel(ctx)
+					cancel()
+					want = context.Canceled
+				}
+				s, err := open(ctx, opts, resume)
+				if s != nil || !errors.Is(err, want) || !strings.Contains(err.Error(), "execution not started") {
+					t.Fatal("prelaunch failure lost its cause or retained execution", s, err)
+				}
+				for _, marker := range []string{"session-new.called", "session-resume.called"} {
+					if _, err := os.Stat(filepath.Join(opts.Workspace, marker)); !errors.Is(err, os.ErrNotExist) {
+						t.Fatal("prelaunch failure sent a session request", marker, err)
+					}
+				}
+				if err := CheckReset(opts.StateDir); err != nil {
+					t.Fatal("prelaunch failure cannot be safely rotated", err)
+				}
+				if err := CheckResume(opts.StateDir); !errors.Is(err, ErrRecoveryUnsupported) {
+					t.Fatal("failed original generation became resumable", err)
+				}
+				// Retry through a fresh generation, preserving the failed evidence.
+				opts.inspect = observer
+				opts.Execution = nil
+				opts.StateDir = filepath.Join(filepath.Dir(opts.StateDir), "replacement")
+				s = openFixture(t, opts)
+				if _, err := s.Run(t.Context(), "hello"); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.Close(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
+	}
+}
 
 func TestRuntimeIdentityWithoutConfiguredArtifact(t *testing.T) {
 	opts := fixtureOptions(t)

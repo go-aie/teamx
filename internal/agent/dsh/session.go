@@ -62,21 +62,12 @@ func Resume(ctx context.Context, opts Options) (*Session, error) {
 }
 
 func open(ctx context.Context, opts Options, resume bool) (openedSession *Session, openErr error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	opts, err := validate(opts)
 	if err != nil {
 		return nil, err
 	}
 	if opts.inspect == nil {
 		opts.inspect = processTable
-	}
-	// Do not start execution if this host cannot observe process ownership.
-	if opts.Execution == nil {
-		if _, err := opts.inspect(); err != nil {
-			return nil, err
-		}
 	}
 	lock, ref, err := prepare(&opts, resume)
 	if err != nil {
@@ -117,6 +108,19 @@ func open(ctx context.Context, opts Options, resume bool) (openedSession *Sessio
 		}
 	}()
 	defer close(s.openDone)
+	// The Room publishes its reference before Open. Even a cancelled context
+	// or failed initial observation must pass through the owned cleanup path,
+	// leaving durable settlement instead of a reference to an absent directory.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Ownership must still be observable before starting any process. Startup
+	// failures get no observation grace; settlement permits a later fresh attempt.
+	if opts.Execution == nil {
+		if _, err := opts.inspect(); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+		}
+	}
 	hash, err := executableDigest(opts.BinaryPath)
 	if err != nil {
 		return nil, err

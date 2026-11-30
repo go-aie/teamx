@@ -77,7 +77,7 @@ func startCommand(request agent.ExecutionRequest, inspect func() (map[int]proces
 		inspect = processTable
 	}
 	if _, err := inspect(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	childIn, in, err := os.Pipe()
 	if err != nil {

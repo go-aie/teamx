@@ -98,6 +98,113 @@ func TestSessionRecoveryRechecksFreshOpenResult(t *testing.T) {
 	}
 }
 
+func TestSessionRecoveryAfterPrelaunchFailure(t *testing.T) {
+	t.Setenv("TEAMX_PRELAUNCH_TEST_KEY", "offline-only")
+	for _, mode := range []string{"recover", "restart", "pause", "missing-directory"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newRoomHarness(t, historyRoom(0, ""), nil)
+				id := h.memberID("A", "generation-A")
+				opts := adapterOptions(h.store, id)
+				svc := &service{ctx: h.ctx, store: h.store, info: ServiceInfo{RoomIdentity: h.id, ServiceEpoch: "current-service"}, room: h.addr, targets: map[string]actorx.Addr{}, dshProfiles: map[string]dshProfile{"fixture-ignore": {}}}
+				var opens, runs atomic.Int32
+				backend := dshBackend{store: h.store, profile: dshProfile{
+					BinaryPath: os.Args[0], BinaryArgs: []string{"-test.run=^$"}, Workspace: t.TempDir(),
+					Artifact: dsh.Artifact{Source: "offline-only", Version: "1"},
+					Model:    dsh.ModelConfig{Protocol: "openai-completions", BaseURL: "http://127.0.0.1:1/v1", ModelID: "fixture", APIKeyEnv: "TEAMX_PRELAUNCH_TEST_KEY"},
+				}, open: func(ctx context.Context, options dsh.Options) (dshComponent, error) {
+					if opens.Add(1) == 1 {
+						// Fail inside the real component before any execution. No
+						// test-authored settlement substitutes for component cleanup.
+						expired, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+						defer cancel()
+						session, err := dsh.Open(expired, options)
+						if session == nil {
+							return nil, err
+						}
+						return session, err
+					}
+					return &adapterComponent{run: func(context.Context, string) (dsh.TurnResult, error) {
+						runs.Add(1)
+						return dsh.TurnResult{StopReason: "end_turn"}, nil
+					}}, nil
+				}}
+				if mode == "missing-directory" {
+					// Historical absence alone must never acquire settlement proof.
+					ref := sessionReference{Version: formatVersion, MemberIdentity: id, Directory: "session.json.dsh"}
+					if err := h.store.save(opts.StatePath, ref, maxPrivateFileBytes); err != nil {
+						t.Fatal(err)
+					}
+					agent := AgentSnapshot{Turn: &TurnRecord{Status: "failed", Error: "cannot inspect owned DSH processes: context deadline exceeded"}}
+					r, err := svc.inspectBackendRecovery(opts, RunnerConfig{Profile: "fixture-ignore"}, agent, true)
+					if err != nil || r.recovery || r.blocked == "" || backend.checkRotationClosed(opts, ref.Directory, false) == nil {
+						t.Fatal("missing history was accepted as unstarted", r, err)
+					}
+					if _, err := os.Lstat(dshStateDir(opts.StatePath)); !errors.Is(err, os.ErrNotExist) {
+						t.Fatal("recovery manufactured missing evidence", err)
+					}
+					return
+				}
+				addr, err := h.spawn(&MemberAgent{Options: opts, Store: h.store, Room: h.addr, Backend: hiddenLifecycleBackend{backend}, SessionMaxTurns: 16, PersistentScheduling: true, RequestRecovery: svc.requestMemberRecovery})
+				if err != nil {
+					t.Fatal(err)
+				}
+				svc.setTarget(id.MembershipID, addr)
+				controlMember(t, h, addr, id, "run", UnreadChanged{MemberIdentity: id}, false, false)
+				automaticPost(t, h, addr, id, 1)
+				first := waitMember(t, h.ctx, addr, id, func(s MemberStatus) bool { return !s.Active && s.Agent.TurnNumber == 1 })
+				if first.Status != "recovering" || first.SessionRecovery == nil || runs.Load() != 0 {
+					t.Fatal("prelaunch failure did not enter safe recovery", first)
+				}
+				// Startup must recognize the same component-authored settlement.
+				r, err := svc.inspectBackendRecovery(opts, RunnerConfig{Profile: "fixture-ignore"}, *first.Agent, true)
+				if err != nil || !r.recovery || r.resume {
+					t.Fatal("restart lost prelaunch recovery eligibility", r, err)
+				}
+				if mode == "restart" {
+					_ = addr.Stop(nil)
+					if _, err := addr.Wait(h.ctx); err != nil {
+						t.Fatal(err)
+					}
+					state, err := h.store.LoadRoom()
+					if err != nil {
+						t.Fatal(err)
+					}
+					svc.cliPath, svc.endpoint, svc.maxTurns = os.Args[0], "http://127.0.0.1:1", 16
+					if err := svc.loadMembers(state); err != nil {
+						t.Fatal(err)
+					}
+					member := svc.newMember(id, state.Members[0].Runner, svc.recovered[0].state).(*MemberAgent)
+					member.Backend = hiddenLifecycleBackend{backend}
+					addr, err = h.spawn(member)
+					if err != nil {
+						t.Fatal(err)
+					}
+					svc.setTarget(id.MembershipID, addr)
+					if err := svc.resumeMembers(h.ctx); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if mode == "pause" {
+					controlMember(t, h, addr, id, "pause", UnreadChanged{MemberIdentity: id}, false, false)
+				}
+				time.Sleep(time.Until(first.SessionRecovery.NextAt))
+				if mode == "pause" {
+					synctest.Wait()
+					if s := inspectMember(t, h.ctx, addr, id); !s.Paused || opens.Load() != 1 {
+						t.Fatal("prelaunch retry ignored user pause", s)
+					}
+					return
+				}
+				last := waitMember(t, h.ctx, addr, id, func(s MemberStatus) bool { return !s.Active && s.Agent.TurnNumber == 2 })
+				if last.Paused || last.Error != "" || last.SessionRecovery != nil || opens.Load() != 2 || runs.Load() != 1 || last.SessionGeneration == first.SessionGeneration {
+					t.Fatal("prelaunch failure did not recover exactly once", last, opens.Load(), runs.Load())
+				}
+			})
+		})
+	}
+}
+
 func TestSessionRecoveryTransportHistoryRecognizesOnlyKnownEnvelope(t *testing.T) {
 	known := errors.Join(errBackendPaused, fmt.Errorf("DSH open during initialize (execution exit status 7): %w: %w", dsh.ErrTransportClosed, io.EOF), errors.New("DSH did not open a session")).Error()
 	for _, tc := range []struct {

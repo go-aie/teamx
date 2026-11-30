@@ -163,3 +163,15 @@ python3 scripts/execution_observation_compare.py \
 盘点现在仅在后端确实缺失、两个标记均为准确的版本 1 记录、原锁文件存在且可由原 Factory 的 CheckReset 取得时接受该已结清状态。已有后端仍照常检查，冻结模型和安装依赖也继续盘点；缺少或损坏结清证据、活跃锁、符号链接、损坏的后端及旧模型身份仍阻断升级。缺锁时不创建文件；不改写会话引用或补造后端记录，不授权原 Session 恢复或业务重放。
 
 回归入口为 `TestExecutionInventoryHandlesSettledOpenWithoutBackend`，覆盖上述边界、原恢复拒绝及盘点前后文件内容不变；原实现通过只读 Go overlay 复现缺失后端错误，修复通过组件与定向 race 后用于重新打包部署。
+
+## 启动前失败的结束记录
+
+Room 在调用组件 Open 前提交会话引用。原先组件先检查 context 和本机进程表，再建立状态目录与清理 owner；这两项提前返回会留下引用，但没有目录或结束证明，后续自动恢复和手动换代都会被安全检查阻止。
+
+现在配置校验和状态准备通过后，先建立原有清理 owner，再检查 context 和首次进程表。检查失败时不启动版本查询或 ACP，沿现有清理流程写入 `settled.json` 并释放锁；进程采集失败保留首因并标记 `ErrUnavailable`，Room 沿原退避、安全换代和业务结果检查继续恢复。启动仍不享有运行中观察失败的宽限；失败原代不能直接恢复或重放。
+
+不增加持久格式或恢复协调器。配置校验、状态写入、锁和身份检查失败仍保持原保护边界；已有目录完全缺失的历史引用不能凭错误文本自动补造结束记录，本次也不迁移这些引用。
+
+回归入口：`TestPrelaunchFailureRetainsSettlement` 覆盖新建／恢复时组件与执行器的启动前观察失败、已取消 context、未发送 ACP 请求、允许换代及新代正常运行；`TestSessionRecoveryAfterPrelaunchFailure` 通过真实组件产生启动前失败及结束记录，再验证 Room 自动退避、重启重建成员后恢复、用户暂停和历史目录缺失的拒绝边界。前者在修复前源码的只读 overlay 上八个子用例均失败。
+
+本地 DSH／builtin 工厂全套 integration、Room 恢复／轮换／升级盘点定向 integration、DSH／工厂相关定向 race、Room 新用例 race 和相关包 `go vet` 通过。上述回归使用隔离测试目录及本地 ACP 子进程夹具，不依赖日常开发服务或业务平台。
