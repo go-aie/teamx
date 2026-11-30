@@ -51,6 +51,7 @@ jobs:
         run: |
           node scripts/check-packaging.mjs
           node --test scripts/*.test.mjs
+          python3 -m unittest discover -s scripts -p 'test_release_privacy.py'
           make test
           go vet ./...
           node --test internal/web/tests/web*_test.mjs
@@ -255,6 +256,17 @@ jobs:
           artifact-ids: ${{ needs.assemble.outputs.artifact_id }}
           path: ${{ runner.temp }}/release
           merge-multiple: true
+      - name: Scan final assets before publication
+        env:
+          TEAMX_RELEASE_PRIVACY_VALUES: ${{ secrets.TEAMX_RELEASE_PRIVACY_VALUES }}
+        run: |
+          privacy_args=()
+          if [[ "$GITHUB_REF" == 'refs/tags/v0.0.5' ]]; then
+            privacy_args+=(--require-rules)
+          fi
+          python3 scripts/check-release-privacy.py "${privacy_args[@]}" "$RUNNER_TEMP/release"
+          git archive --format=tar HEAD | gzip > "$RUNNER_TEMP/release-source.tar.gz"
+          python3 scripts/check-release-privacy.py "${privacy_args[@]}" "$RUNNER_TEMP/release-source.tar.gz"
       - name: Create draft, upload original bytes, verify downloads and publish
         env:
           GH_TOKEN: ${{ github.token }}
