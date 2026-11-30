@@ -61,6 +61,56 @@ func resetInputForTest(record SpaceRecord) spaceChangeInput {
 	return spaceChangeInput{RequestID: strings.Repeat("e", 32), ExpectedVersion: record.Version}
 }
 
+func TestSpaceResetPreflightAllowsCompletedAtomicWrites(t *testing.T) {
+	dir, err := resolveFutureDirectory(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, "keep")
+	if err := os.WriteFile(marker, []byte("unchanged"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stop, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				done <- nil
+				return
+			default:
+			}
+			file, err := os.CreateTemp(dir, ".atomic-")
+			if err != nil {
+				done <- err
+				return
+			}
+			if err := file.Close(); err != nil {
+				done <- err
+				return
+			}
+			if err := os.Remove(file.Name()); err != nil {
+				done <- err
+				return
+			}
+		}
+	}()
+	defer func() {
+		close(stop)
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	x := &spaceResetStorage{}
+	for range 1000 {
+		if err := x.inspect(dir); err != nil {
+			t.Fatal("preflight rejected a completed atomic write", err)
+		}
+	}
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "unchanged" {
+		t.Fatal("preflight changed business data", err)
+	}
+}
+
 func TestSpaceResetReturnsToFirstUseAndPreservesOtherOwners(t *testing.T) {
 	home := t.TempDir()
 	s, endpoint, stop := startArchivableSpaceServerFixture(t, home)

@@ -245,7 +245,10 @@ func (x *spaceResetStorage) inspect(path string) error {
 		device = registered
 	}
 	return filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
-		if errors.Is(err, os.ErrNotExist) && p == path {
+		// Preflight runs before live writers settle. An atomic snapshot can
+		// disappear after ReadDir; absent entries contain nothing to inspect.
+		// clean validates again after settlement and retains root identities.
+		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
 		if err != nil {
@@ -258,6 +261,9 @@ func (x *spaceResetStorage) inspect(path string) error {
 			return nil
 		}
 		info, err := d.Info()
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}

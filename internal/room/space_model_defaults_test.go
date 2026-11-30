@@ -143,7 +143,11 @@ func TestPersonalSpaceInitialModelFailureSurvivesRestartAndAllowsRetry(t *testin
 			}
 			var status int
 			if mode == "reset" {
-				status = spaceHTTPRequest(t, endpoint, "/v1/spaces/"+id+"/reset", resetInputForTest(spaceRecordForTest(t, s, id)), nil)
+				var response map[string]any
+				status = spaceHTTPRequest(t, endpoint, "/v1/spaces/"+id+"/reset", resetInputForTest(spaceRecordForTest(t, s, id)), &response)
+				if status != 202 {
+					t.Fatal("reset was not admitted", status, response)
+				}
 				waitResetForTest(t, s, id)
 			} else {
 				status = spaceHTTPRequest(t, endpoint, "/v1/spaces", create, nil)
