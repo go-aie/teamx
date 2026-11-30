@@ -345,7 +345,7 @@ go test -tags=e2e ./internal/room -run '^TestWebUpdatesRestartBrowser$' -count=1
 
 性能测量应在其他回归结束后单独执行，输出目录使用新路径。正式比较保留每个实际测量窗口与注入数；热缓存物理读取为零不等于没有文件读取，进程 mutex 等待也不能归因于某一把锁。
 
-全仓 fixture 数量较多时可通过 `TEST_TIMEOUT` 指定单包总时限；默认 core、integration／race 均为 8 分钟，不改变单项用例的超时或断言。core 默认值在 v0.0.5 发行检查中由 3 分钟调整为 8 分钟，以容纳现有完整套件；上文历史计时记录保持原口径：
+全仓 fixture 数量较多时可通过 `TEST_TIMEOUT` 指定单包总时限；默认 core 为 12 分钟，integration／race 为 8 分钟，不改变单项用例的超时或断言。v0.0.5 发行检查中，core 的 3 分钟和 8 分钟预算均在新用例刚开始时耗尽，未见该轮新增断言失败，因此调至 12 分钟以容纳现有完整套件；上文历史计时记录保持原口径：
 
 ```sh
 make test TEST_TIMEOUT=20m
