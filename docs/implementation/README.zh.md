@@ -63,6 +63,8 @@
 | [所选账号核验与运行绑定：飞书切片](architecture/platform-account-runtime.zh.md) | P2r.2a.1（飞书）完成，整批随 Scion／GitLab 切片闭合：所选连接运行对象、飞书程序／私有目录与账号队列绑定，核验／发现／权限／连接复用共用原实现；版本重查、通知恢复和 Call 结清保持，其余调用族留后续 |
 | [Scion／GitLab 账号运行绑定](architecture/platform-account-runtime-scion-gitlab.zh.md) | P2r.2a.1 剩余两平台切片：所选核验／发现、准确私有根和程序、应用 Source／grant 观察与原 Use／lease；三平台 2a.1 整批闭合；读取与普通工具见 2c.1 记录 |
 | [所选平台读取与普通工具执行](architecture/platform-tool-reads.zh.md) | P2r.2c.1（三平台）：飞书消息／文档／保存目标、GitLab API／项目与普通 CLI、Scion 仓库／私有凭据和程序适配；原 Call、OAuth lease、输出／撤权结清保留，动作／附件与联合依赖出口留后续 |
+| [三平台选择与候选查询](architecture/platform-selections.zh.md) | P2r.2a.2：所选校验／分页／提交核验、原生 DTO 归平台；原版本重查、并发赢家、冻结回执与 Workspace 预留保持，无需迁移保存格式 |
+| [三平台完整连接与授权](architecture/platform-authorization.zh.md) | P2r.2a.3：飞书 setup／登录／补权／退出、Scion 原生登录／清理、GitLab OAuth／应用所有权及所选服务应用控制面；原 session／writer／flight／lease 和结清保持，JSON 无需迁移 |
 | [平台消息展示贡献](architecture/platform-messages.zh.md) | P2r.1c：聊天／Inbox 共用所选只读贡献，原生正文／头像归平台，历史回退、安全 token 与作用域重绘；资源裁剪留 P5 |
 | [平台能力摘要与接入选择](architecture/platform-capabilities.zh.md) | P2r.1b：Agent／usage／UI 共用短能力事实、首页与卡片跟随选择、失败重供、保存 Session 和受控恢复；消息与资源裁剪留后续 |
 | [平台指引贡献与有效资源读取](architecture/platform-guidance.zh.md) | P2r.1a：公开 Skill／主题／Workflow／help 贡献、同一 Catalog 选择、内置正文归属、受限说明及外部 module 实际读取；Agent／接入选择见 P2r.1b，消息与资源裁剪留后续 |

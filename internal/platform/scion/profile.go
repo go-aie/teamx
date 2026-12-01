@@ -14,20 +14,18 @@ import (
 	"unicode"
 
 	"github.com/go-aie/teamx/internal/platform"
+	"github.com/go-aie/teamx/internal/platform/scionauth"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
-const CLIVersion = "0.1.13"
+const CLIVersion = scionauth.CLIVersion
 
 func failure(code string) error { return errors.New(code) }
 
 // Executable is retained connection evidence; runtime selection is supplied
 // separately. Profile is an opaque service-owned directory, never a
 // caller-selected credential file path.
-func ValidProfile(p platform.CLIProfile) bool {
-	return p.Version == 1 && p.Brand == "scion" && p.CLIVersion == CLIVersion && tool.OpaqueID(p.Profile) &&
-		filepath.IsAbs(p.Executable) && filepath.Clean(p.Executable) == p.Executable && !strings.ContainsAny(p.Executable, "\x00\r\n")
-}
+func ValidProfile(p platform.CLIProfile) bool { return scionauth.ValidProfile(p) }
 
 func Definition(executable string) tool.Definition {
 	return tool.Definition{Name: "scion", Provider: "scion", Executable: executable, Environment: map[string]string{

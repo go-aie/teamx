@@ -3,7 +3,6 @@ package gitlab
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
+	"github.com/go-aie/teamx/internal/platform/gitlabauth"
 )
 
 func setAuthentication(req *http.Request, origin string, credential platform.AccessCredential) error {
@@ -34,16 +34,9 @@ func setAuthentication(req *http.Request, origin string, credential platform.Acc
 
 // OAuthRefreshError carries only a fixed safe code and the required local
 // disposition. It never wraps remote response bodies or transport errors.
-type OAuthRefreshError struct{ Code, State string }
+type OAuthRefreshError = gitlabauth.OAuthRefreshError
 
-func (e *OAuthRefreshError) Error() string { return "GitLab OAuth refresh failed (" + e.Code + ")" }
-func OAuthRefreshState(err error) string {
-	var e *OAuthRefreshError
-	if errors.As(err, &e) {
-		return e.State
-	}
-	return "refresh_unknown"
-}
+func OAuthRefreshState(err error) string    { return gitlabauth.OAuthRefreshState(err) }
 func refreshError(code, state string) error { return &OAuthRefreshError{Code: code, State: state} }
 
 type OAuthRefreshRequest struct {

@@ -9,7 +9,7 @@ import (
 
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/gitlab"
+	gitlab "github.com/go-aie/teamx/internal/platform/gitlabauth"
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
 
@@ -326,4 +326,14 @@ func (m *roomManager) verifyGitlabAccountProject(ctx context.Context, owner Room
 		return override(useCtx, a.URL, project, workspaceSecret{value: credential.Token.Reveal()})
 	}
 	return reader.VerifyProject(useCtx, a.URL, project, credential, m.platformHTTP)
+}
+
+func (m *roomManager) selectionAccountRead(owner RoomIdentity, account registry.Account) func(context.Context, string, url.Values, http.Header, int64) (platforms.SelectionHTTPResponse, error) {
+	return func(ctx context.Context, path string, q url.Values, h http.Header, limit int64) (platforms.SelectionHTTPResponse, error) {
+		if account.Identity.Provider != "gitlab" {
+			return platforms.SelectionHTTPResponse{}, ErrRequest
+		}
+		result, err := m.gitlabAccountRead(owner, account, platform.Secret{})(ctx, path, q, h, limit)
+		return platforms.SelectionHTTPResponse{Data: result.Data, Header: result.Header, Status: result.Status, Bytes: result.Bytes}, err
+	}
 }

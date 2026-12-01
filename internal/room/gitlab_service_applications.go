@@ -8,27 +8,30 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/go-aie/teamx/internal/platform/gitlaboauth"
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
 
 func (s *spaceServer) openGitLabApplications() error {
-	s.assembly.config.gitlabApplications = gitlaboauth.Disabled{}
+	s.assembly.config.gitlabApplications = registry.UnavailableOAuthApplications{}
 	if !s.access.config.Deployment.GitLab.Enabled {
 		return nil
 	}
+	control := s.assembly.config.platformCatalog.OAuthApplications("gitlab")
+	if control == nil {
+		return nil
+	}
 	path := filepath.Join(s.assembly.roots.Home, "gitlab-applications.json")
-	catalog, err := gitlaboauth.Open(gitlaboauth.Store{
+	catalog, err := control.Open(registry.ApplicationStore{
 		OtherGrant: s.otherGitLabGrant,
-		Load: func() (gitlaboauth.Snapshot, error) {
-			saved := gitlaboauth.Snapshot{Version: 1, Applications: []gitlaboauth.Application{}}
+		Load: func() (registry.ApplicationSnapshot, error) {
+			saved := registry.ApplicationSnapshot{Version: 1, Applications: []registry.Application{}}
 			if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 				return saved, nil
 			}
 			err := readIdentitySnapshot(path, &saved)
 			return saved, err
 		},
-		Save: func(saved gitlaboauth.Snapshot) error { return s.writer.save(path, saved, 1<<20) },
+		Save: func(saved registry.ApplicationSnapshot) error { return s.writer.save(path, saved, 1<<20) },
 	})
 	if err != nil {
 		return err
@@ -65,9 +68,9 @@ func (a *serverAccess) serveGitLabApplications(w http.ResponseWriter, r *http.Re
 		return
 	}
 	var input struct {
-		Application gitlaboauth.Application `json:"application"`
-		Version     uint64                  `json:"version"`
-		Settle      bool                    `json:"settle,omitempty"`
+		Application registry.Application `json:"application"`
+		Version     uint64               `json:"version"`
+		Settle      bool                 `json:"settle,omitempty"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
 	decoder.DisallowUnknownFields()

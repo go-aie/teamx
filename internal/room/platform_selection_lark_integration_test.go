@@ -73,7 +73,7 @@ func TestPlatformSelectionGroupCandidatesRecheckDraftAfterNativeRead(t *testing.
 	q := selectionQuery(req, true)
 	q.Version = updated.Version
 	receipt := selectionCall(t, h.m, "submit", q, true)
-	if receipt.Status != "completed" || receipt.ResultActor != q.Caller.Author || len(receipt.Chats) != 1 || receipt.Chats[0].ID != "oc_group_one" || receipt.Draft.GroupMessageMode != "mentions" {
+	if receipt.Status != "completed" || receipt.ResultActor != q.Caller.Author || len(receipt.Chats) != 1 || selectionChat(receipt.Chats[0]).ID != "oc_group_one" || receipt.Draft.GroupMessageMode != "mentions" {
 		t.Fatal(receipt)
 	}
 }

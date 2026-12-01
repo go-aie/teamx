@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/gitlab"
+	gitlab "github.com/go-aie/teamx/internal/platform/gitlabauth"
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
 
@@ -59,6 +59,7 @@ type gitlabAuthView struct {
 	Platforms       []managedPlatform     `json:"platforms,omitempty"`
 }
 type gitlabAuthSession struct {
+	authorization  gitlabAuthorizationRuntime
 	spaceID        string
 	applicationUse registry.OAuthApplicationUse
 	disconnect     bool
@@ -336,6 +337,10 @@ func (m *roomManager) serveGitLabAuth(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(view)
 }
 func (m *roomManager) newGitLabAuthLocked(req gitlabAuthRequest, action string) (*gitlabAuthSession, error) {
+	authorization, err := m.gitlabAuthorization()
+	if err != nil {
+		return nil, err
+	}
 	if m.gitlabApplications().Managed() && req.ClientImportID != "" {
 		return nil, ErrRequest
 	}
@@ -475,7 +480,7 @@ func (m *roomManager) newGitLabAuthLocked(req gitlabAuthRequest, action string) 
 	if scopes == nil {
 		scopes = app.Scopes
 	}
-	if !registry.GitLabLoginScopes(scopes) || len(gitlabApplicationMissingScopes(app.Scopes, scopes)) != 0 {
+	if !registry.GitLabLoginScopes(scopes) || len(authorization.MissingScopes(app.Scopes, scopes)) != 0 {
 		return nil, ErrRequest
 	}
 	if action == "logout" && target.CredentialKind != "oauth" {
@@ -547,7 +552,7 @@ func (m *roomManager) newGitLabAuthLocked(req gitlabAuthRequest, action string) 
 	}
 	expires := time.Now().Add(10 * time.Minute)
 	ctx, cancel := context.WithDeadline(context.Background(), expires)
-	s := &gitlabAuthSession{gitlabAuthView: gitlabAuthView{SessionID: id, PlatformID: req.ID, OnboardingID: req.OnboardingID, Status: "waiting", ExpiresAt: expires, RequestedScopes: slices.Clone(scopes)}, owner: req.Caller.ID, state: state, browser: browser, verifier: verifier, app: app, previousApp: previousApp, importID: importID, targetID: req.ID, name: req.Name, records: records, references: refs, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	s := &gitlabAuthSession{authorization: authorization, gitlabAuthView: gitlabAuthView{SessionID: id, PlatformID: req.ID, OnboardingID: req.OnboardingID, Status: "waiting", ExpiresAt: expires, RequestedScopes: slices.Clone(scopes)}, owner: req.Caller.ID, state: state, browser: browser, verifier: verifier, app: app, previousApp: previousApp, importID: importID, targetID: req.ID, name: req.Name, records: records, references: refs, ctx: ctx, cancel: cancel, done: make(chan struct{})}
 	if m.config.access != nil {
 		s.spaceID = m.config.access.space.SpaceID
 	}
@@ -567,9 +572,7 @@ func (m *roomManager) newGitLabAuthLocked(req gitlabAuthRequest, action string) 
 			}
 		}
 	}
-	challenge := sha256.Sum256([]byte(verifier))
-	q := url.Values{"client_id": {app.ClientID}, "redirect_uri": {redirect}, "response_type": {"code"}, "scope": {strings.Join(scopes, " ")}, "state": {state}, "code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "code_challenge_method": {"S256"}}
-	s.URL = app.Origin + "/oauth/authorize?" + q.Encode()
+	s.URL = authorization.AuthorizationURL(app, scopes, state, verifier)
 	if action == "logout" {
 		s.Status = "disconnecting"
 		s.URL = ""
@@ -660,13 +663,11 @@ func (m *roomManager) serveGitLabCallback(w http.ResponseWriter, r *http.Request
 	// Imported applications need proof of native ownership, not merely a user
 	// authorized by somebody else's application. OAuth user-app listing is read only.
 	if exchangeErr == nil && s.importID != "" {
-		remote, e := gitlab.OwnedApplications(s.ctx, s.app.Origin, tokens.AccessToken, transport)
-		ownerApp := s.app
-		ownerApp.OwnerID = identity.UserID
-		index := slices.IndexFunc(remote, func(a gitlab.UserApplication) bool { return applicationMatches(a, ownerApp) })
-		if e != nil || index < 0 {
+		var e error
+		missingScopes, e = s.authorization.VerifyApplicationOwnership(s.ctx, s.app, tokens.AccessToken, transport)
+		if e != nil {
 			exchangeErr = ErrIdentity
-		} else if missingScopes = gitlabApplicationMissingScopes(remote[index].Scopes, ownerApp.Scopes); len(missingScopes) > 0 {
+		} else if len(missingScopes) > 0 {
 			exchangeErr, code = ErrRequest, "invalid_scope"
 		}
 	}
@@ -974,24 +975,6 @@ func (m *roomManager) runGitLabLogout(s *gitlabAuthSession) {
 	}
 }
 
-func applicationMatches(remote gitlab.UserApplication, local registry.OAuthApplication) bool {
-	return remote.ClientID == local.ClientID && remote.RedirectURI == local.RedirectURI && remote.Confidential
-}
-
-func gitlabApplicationMissingScopes(available, requested []string) []string {
-	// Some GitLab versions omit application scopes. The token's actual granted
-	// scopes are always checked independently during exchange.
-	if len(available) == 0 {
-		return nil
-	}
-	var missing []string
-	for _, scope := range requested {
-		if !slices.Contains(available, scope) {
-			missing = append(missing, scope)
-		}
-	}
-	return missing
-}
 func gitlabAuthReferencesFingerprint(refs []managedPlatformReference) string {
 	data, _ := json.Marshal(refs)
 	return fmt.Sprintf("%x", sha256.Sum256(data))

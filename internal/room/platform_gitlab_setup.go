@@ -113,6 +113,11 @@ func (m *roomManager) serveGitLabSetup(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, hostToolUnavailable("application_management"))
 		return
 	}
+	authorization, err := m.gitlabAuthorization()
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
 	redirect, err := m.gitlabRedirectLocked()
 	if err != nil {
 		writeAPIError(w, err)
@@ -224,7 +229,7 @@ func (m *roomManager) serveGitLabSetup(w http.ResponseWriter, r *http.Request) {
 			if app.Origin != origin || currentApp.ID != "" && app.ID != currentApp.ID {
 				continue
 			}
-			candidate := gitlabApplicationCandidate{ApplicationID: app.ID, ClientID: app.ClientID, Scopes: app.Scopes, CallbackCompatible: app.RedirectURI == redirect, MissingScopes: gitlabApplicationMissingScopes(app.Scopes, scopes)}
+			candidate := gitlabApplicationCandidate{ApplicationID: app.ID, ClientID: app.ClientID, Scopes: app.Scopes, CallbackCompatible: app.RedirectURI == redirect, MissingScopes: authorization.MissingScopes(app.Scopes, scopes)}
 			view.Applications = append(view.Applications, candidate)
 			if candidate.CallbackCompatible && len(candidate.MissingScopes) == 0 && (req.ApplicationID == "" || req.ApplicationID == app.ID) {
 				apps = append(apps, app)

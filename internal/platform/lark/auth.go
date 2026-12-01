@@ -13,25 +13,13 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
+	"github.com/go-aie/teamx/internal/platform/larkauth"
 )
 
 // ProfileOption contains display metadata only, never CLI credentials.
-type ProfileOption struct {
-	CLIProfile  *platform.CLIProfile `json:"cli_profile,omitempty"`
-	Name        string               `json:"name"`
-	Brand       string               `json:"brand"`
-	AppID       string               `json:"appId,omitempty"`
-	User        string               `json:"user,omitempty"`
-	TokenStatus string               `json:"tokenStatus,omitempty"`
-}
+type ProfileOption = larkauth.ProfileOption
 
-type Discovery struct {
-	ManagedProgram bool            `json:"managed_program,omitempty"`
-	ManagedStorage bool            `json:"managed_storage,omitempty"`
-	Executable     string          `json:"executable"`
-	Profiles       []ProfileOption `json:"profiles"`
-	SetupProfile   string          `json:"setup_profile"`
-}
+type Discovery = larkauth.Discovery
 
 func Discover(ctx context.Context, executable, brand string) (Discovery, error) {
 	return (*ClientFactory)(nil).Discover(ctx, executable, brand)
@@ -110,12 +98,7 @@ func (f *ClientFactory) Discover(ctx context.Context, executable, brand string) 
 	return result, nil
 }
 
-type LoginResult struct {
-	Validation         platform.Validation
-	Permissions        *PermissionCheck
-	RenewalUnavailable bool
-	ExpiresAt          time.Time
-}
+type LoginResult = larkauth.LoginResult
 
 // Login keeps the profile gate until the CLI has settled. The caller owns the
 // lifetime independently of an HTTP request and publishes only the ready link

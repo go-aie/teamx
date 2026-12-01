@@ -245,7 +245,7 @@ func TestScionNotificationWorkspaceSelectionRequiresHumanChoiceAndSavedNotificat
 	}
 	q := selectionQuery(selection, true)
 	q.Version = start.Version
-	q.Draft = &platformSelectionDraft{Repository: &scion.RepositoryEvidence{Name: "Owner/repo", Created: 100}, Workspace: &scionWorkspaceChoice{Enabled: true, Version: start.WorkspaceOffer.Version}}
+	q.Draft = &platformSelectionDraft{Repository: selectionValue(&scion.RepositoryEvidence{Name: "Owner/repo", Created: 100}), Workspace: &scionWorkspaceChoice{Enabled: true, Version: start.WorkspaceOffer.Version}}
 	forged := q
 	forged.ServiceInfo = selection.ServiceInfo
 	forged.Caller = selection.Caller

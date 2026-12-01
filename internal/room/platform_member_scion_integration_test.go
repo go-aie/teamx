@@ -228,7 +228,7 @@ func TestScionMemberAccountSelectionAndNoImplicitSetup(t *testing.T) {
 		t.Fatal("selection enabled settings", v)
 	}
 	for _, kind := range []string{"groups", "projects"} {
-		if validSelectionInput(platformSelectionInput{Provider: "scion", Kind: kind, PlatformID: c.ID, PlatformVersion: c.Version}) {
+		if selectionTestValidInput(platformSelectionInput{Provider: "scion", Kind: kind, PlatformID: c.ID, PlatformVersion: c.Version}) {
 			t.Fatal("Scion fell through", kind)
 		}
 	}

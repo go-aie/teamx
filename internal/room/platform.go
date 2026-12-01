@@ -13,11 +13,12 @@ import (
 // Static composition points are independent: a provider can offer platforms,
 // notification sources or tools without implementing the other capabilities.
 type connectionProvider struct {
-	Runtime        platforms.ConnectionRuntime
-	LegacyIdentity func(string, platform.Validation) (platform.AccountIdentity, bool)
-	Normalize      func(name, origin string) (string, string, error)
-	ValidProfile   func(string, platform.CLIProfile) bool
-	VerifyProfile  func(context.Context, string, platform.CLIProfile) platform.Validation
+	Runtime            platforms.ConnectionRuntime
+	LegacyIdentity     func(string, platform.Validation) (platform.AccountIdentity, bool)
+	Normalize          func(name, origin string) (string, string, error)
+	ValidProfile       func(string, platform.CLIProfile) bool
+	ValidMemberAccount func(registry.Account) bool
+	VerifyProfile      func(context.Context, string, platform.CLIProfile) platform.Validation
 }
 
 func (m *roomManager) initPlatform() {
@@ -81,7 +82,7 @@ func (m *roomManager) bindPlatformConnections() {
 				continue
 			}
 			c := definition.Connection
-			adapter := connectionProvider{Normalize: c.Normalize, LegacyIdentity: c.LegacyIdentity, ValidProfile: c.ValidProfile}
+			adapter := connectionProvider{ValidMemberAccount: c.ValidMemberAccount, Normalize: c.Normalize, LegacyIdentity: c.LegacyIdentity, ValidProfile: c.ValidProfile}
 			if c.Bind != nil {
 				adapter.Runtime = c.Bind()
 				if adapter.Runtime.VerifyIdentity != nil {

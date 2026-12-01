@@ -13,36 +13,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/gitlab"
-	"github.com/go-aie/teamx/internal/platform/lark"
 	"github.com/go-aie/teamx/internal/platform/registry"
-	"github.com/go-aie/teamx/internal/platform/scion"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
 // A selection saves human intent, never credentials or configuration. The Agent
 // applies its immutable receipt using the existing connect/member commands.
-type platformSelectionInput struct {
-	Kind            string `json:"kind"`
-	Provider        string `json:"provider,omitempty"`
-	Origin          string `json:"origin,omitempty"`
-	PlatformID      string `json:"platform_id,omitempty"`
-	PlatformVersion uint64 `json:"platform_version,omitempty"`
-	Query           string `json:"query,omitempty"`
-}
-type platformSelectionDraft struct {
-	Workspace        *scionWorkspaceChoice     `json:"workspace,omitempty"`
-	Repository       *scion.RepositoryEvidence `json:"repository,omitempty"`
-	PlatformID       string                    `json:"platform_id,omitempty"`
-	PlatformVersion  uint64                    `json:"platform_version,omitempty"`
-	Name             string                    `json:"name,omitempty"`
-	ChatIDs          []string                  `json:"chat_ids,omitempty"`
-	GroupMessageMode string                    `json:"group_message_mode,omitempty"`
-	ProjectID        int64                     `json:"project_id,omitempty"`
-	ProjectPath      string                    `json:"project_path,omitempty"`
-	EventsFilter     *gitlab.EventsFilter      `json:"events_filter,omitempty"`
-}
+type platformSelectionInput = platforms.SelectionInput
+type platformSelectionDraft = platforms.SelectionDraft
 type platformSelection struct {
 	ResultActor Author `json:"result_actor,omitzero"`
 	Schema      int    `json:"schema"`
@@ -58,8 +38,8 @@ type platformSelection struct {
 	ResultVersion    uint64                   `json:"result_version"`
 	Status           string                   `json:"status"`
 	Account          platform.AccountIdentity `json:"account"`
-	Project          *gitlab.Project          `json:"project,omitempty"`
-	Chats            []lark.Chat              `json:"chats,omitempty"`
+	Project          *json.RawMessage         `json:"project,omitempty"`
+	Chats            []json.RawMessage        `json:"chats,omitempty"`
 	CreatedAt        time.Time                `json:"created_at"`
 	ExpiresAt        time.Time                `json:"expires_at"`
 	ResultAt         time.Time                `json:"result_at,omitzero"`
@@ -92,9 +72,9 @@ type platformSelectionView struct {
 func (m *roomManager) selectionPath(id string) string {
 	return filepath.Join(m.store.dir, "platform-selections", id+".json")
 }
-func validSelectionDraft(in platformSelectionInput, d platformSelectionDraft) bool {
-	h, ok := selectionHandler(in)
-	return ok && h.validDraft(in, d)
+func (m *roomManager) validSelectionDraft(in platformSelectionInput, d platformSelectionDraft) bool {
+	h, ok := m.selectionHandler(in)
+	return ok && h.ValidDraft(in, d)
 }
 func (m *roomManager) readPlatformSelectionLocked(id string) (platformSelection, error) {
 	var s platformSelection
@@ -114,7 +94,7 @@ func (m *roomManager) readPlatformSelectionLocked(id string) (platformSelection,
 	if err = readSnapshot(m.selectionPath(id), &s, 128<<10); err != nil {
 		return s, err
 	}
-	if s.Schema != 1 || s.ID != id || !validInteractionMessage(s.Message) || !tool.OpaqueID(s.RoomInstance) || !safeMembershipID(s.MembershipID) || !validText(s.RoomID) || !validText(s.AgentID) || !validHumanEvidence(s.Source) || s.Version == 0 || s.CreatedAt.IsZero() || !s.ExpiresAt.After(s.CreatedAt) || !validSelectionInput(s.Input) || !validSelectionDraft(s.Input, s.Draft) || !validSelectionDraft(s.Input, s.InitialDraft) {
+	if s.Schema != 1 || s.ID != id || !validInteractionMessage(s.Message) || !tool.OpaqueID(s.RoomInstance) || !safeMembershipID(s.MembershipID) || !validText(s.RoomID) || !validText(s.AgentID) || !validHumanEvidence(s.Source) || s.Version == 0 || s.CreatedAt.IsZero() || !s.ExpiresAt.After(s.CreatedAt) || !m.validSelectionInput(s.Input) || !m.validSelectionDraft(s.Input, s.Draft) || !m.validSelectionDraft(s.Input, s.InitialDraft) {
 		return s, ErrInvalid
 	}
 	if s.ResultActor != (Author{}) && (s.ResultActor.Kind != "human" || !validText(s.ResultActor.ID)) {
@@ -127,15 +107,15 @@ func (m *roomManager) readPlatformSelectionLocked(id string) (platformSelection,
 	} else if s.Status != "completed" && s.Status != "cancelled" && s.Status != "expired" || s.ResultVersion != 1 || s.ResultAt.IsZero() || s.SubmittedVersion == 0 {
 		return s, ErrInvalid
 	}
-	if h, ok := selectionHandler(s.Input); !ok || !h.validResult(s) {
+	if h, ok := m.selectionHandler(s.Input); !ok || !h.ValidResult(s.evidence()) {
 		return s, ErrInvalid
 	}
 
 	return s, nil
 }
-func validSelectionInput(in platformSelectionInput) bool {
-	h, ok := selectionHandler(in)
-	return ok && h.validInput(in)
+func (m *roomManager) validSelectionInput(in platformSelectionInput) bool {
+	h, ok := m.selectionHandler(in)
+	return ok && h.ValidInput(in)
 }
 func (m *roomManager) savePlatformSelectionLocked(s platformSelection) error {
 	if err := m.store.check(true); err != nil {
@@ -238,14 +218,14 @@ func (m *roomManager) checkSelectionCallerLocked(ctx context.Context, req platfo
 }
 func (m *roomManager) startPlatformSelectionLocked(ctx context.Context, req platformSelectionRequest) (platformSelection, error) {
 	var s platformSelection
-	if req.Input == nil || !validSelectionInput(*req.Input) || !tool.OpaqueID(req.OperationID) || req.SourceSeq == 0 || !validInteractionMessage(req.Message) {
+	if req.Input == nil || !m.validSelectionInput(*req.Input) || !tool.OpaqueID(req.OperationID) || req.SourceSeq == 0 || !validInteractionMessage(req.Message) {
 		return s, ErrRequest
 	}
 	d := platformSelectionDraft{}
 	if req.Draft != nil {
 		d = *req.Draft
 	}
-	if !validSelectionDraft(*req.Input, d) || d.Workspace != nil {
+	if !m.validSelectionDraft(*req.Input, d) || d.Workspace != nil {
 		return s, ErrRequest
 	}
 	prior, err := m.readPlatformSelectionLocked(req.OperationID)
@@ -290,8 +270,7 @@ func (m *roomManager) startPlatformSelectionLocked(ctx context.Context, req plat
 	}
 	now := time.Now().UTC()
 	s = platformSelection{Schema: 1, MemberIdentity: MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, ID: req.OperationID, Message: req.Message, Source: source, Input: *req.Input, InitialDraft: d, Draft: d, Version: 1, Status: "waiting", CreatedAt: now, ExpiresAt: now.Add(24 * time.Hour)}
-	h, _ := selectionHandler(s.Input)
-	if err := h.prepareLocked(m, ctx, &s, s.memberRequest(req.ServiceInfo)); err != nil {
+	if err := m.prepareSelectionLocked(ctx, &s, s.memberRequest(req.ServiceInfo)); err != nil {
 		return s, err
 	}
 
@@ -359,8 +338,8 @@ func (m *roomManager) submitPlatformSelection(ctx context.Context, req platformS
 		}
 		result := s
 		result.Status = "completed"
-		h, _ := selectionHandler(s.Input)
-		if err == nil && !h.validResult(result) {
+		h, _ := m.selectionHandler(s.Input)
+		if err == nil && !h.ValidResult(result.evidence()) {
 			err = ErrRequest
 		}
 		if err != nil {
@@ -368,9 +347,8 @@ func (m *roomManager) submitPlatformSelection(ctx context.Context, req platformS
 		}
 		return m.finishSelectionLocked(s, "completed", req.Caller.Author)
 	}
-	h, _ := selectionHandler(s.Input)
 	m.mu.Unlock()
-	result, err := h.submit(m, ctx, req, s, member)
+	result, err := m.submitSelectionObjects(ctx, req, s, member)
 	m.mu.Lock()
 	return result, err
 }
@@ -480,7 +458,7 @@ func (m *roomManager) servePlatformSelection(w http.ResponseWriter, r *http.Requ
 					break
 				}
 				if action == "update" {
-					if req.Draft == nil || !validSelectionDraft(s.Input, *req.Draft) {
+					if req.Draft == nil || !m.validSelectionDraft(s.Input, *req.Draft) {
 						err = ErrRequest
 						break
 					}
@@ -528,8 +506,7 @@ func (m *roomManager) servePlatformSelection(w http.ResponseWriter, r *http.Requ
 				if s.Input.Kind == "account" {
 					result, err = m.selectionAccountsForInputLocked(s.Input)
 				} else {
-					h, _ := selectionHandler(s.Input)
-					result, err = h.candidatesLocked(m, r.Context(), req, s, member)
+					result, err = m.selectionCandidatesLocked(r.Context(), req, s, member)
 				}
 			default:
 				err = ErrRequest
@@ -657,7 +634,7 @@ func (m *roomManager) deliverPlatformSelectionLocked(ctx context.Context, id str
 		actor = Author{Kind: "system", ID: "system"}
 	}
 	m.deliverOperationResultLocked(ctx, s.MemberIdentity, n, m.saveSelectionNotificationLocked, roomOperationDelivery{
-		Actor: actor, Summary: selectionResultSummary(s),
+		Actor: actor, Summary: m.selectionResultSummary(s),
 		Notify: n.Mode == "inbox" && !handled && s.Status != "cancelled" && s.Status != "expired",
 	})
 }

@@ -109,19 +109,19 @@ func TestPlatformSelectionRejectsForeignDraftFields(t *testing.T) {
 				"chats":      {ChatIDs: []string{"oc_group"}},
 				"mode":       {GroupMessageMode: "mentions"},
 				"project":    {ProjectID: 7, ProjectPath: "team/project"},
-				"filter":     {EventsFilter: &gitlab.EventsFilter{Types: []string{"note"}}},
-				"repository": {Repository: &scion.RepositoryEvidence{Name: "Owner/repo", Created: 123}},
+				"filter":     {EventsFilter: selectionValue(&gitlab.EventsFilter{Types: []string{"note"}})},
+				"repository": {Repository: selectionValue(&scion.RepositoryEvidence{Name: "Owner/repo", Created: 123})},
 				"workspace":  {Workspace: &scionWorkspaceChoice{Version: 1}},
 			}
 			for name, d := range fields {
 				own := in.Kind == "groups" && (name == "chats" || name == "mode") || in.Kind == "projects" && (name == "project" || name == "filter") || in.Kind == "repositories" && (name == "repository" || name == "workspace")
-				if got := validSelectionDraft(in, d); got != own {
+				if got := selectionTestHandler(t, in).ValidDraft(in, d); got != own {
 					t.Fatalf("%s accepted=%v, want %v", name, got, own)
 				}
 			}
 		})
 	}
-	if validSelectionInput(platformSelectionInput{Provider: "unknown", Kind: "account"}) || validSelectionDraft(platformSelectionInput{Provider: "unknown", Kind: "account"}, platformSelectionDraft{}) {
+	if selectionTestValidInput(platformSelectionInput{Provider: "unknown", Kind: "account"}) || selectionTestValidDraft(platformSelectionInput{Provider: "unknown", Kind: "account"}, platformSelectionDraft{}) {
 		t.Fatal("unknown provider accepted")
 	}
 }
@@ -199,18 +199,18 @@ func TestPlatformSelectionAgentCancellationRemainsReadable(t *testing.T) {
 
 func TestPlatformSelectionRejectsForeignReceiptEvidence(t *testing.T) {
 	for _, in := range []platformSelectionInput{{Kind: "account"}, {Kind: "groups"}, {Provider: "gitlab", Kind: "account"}, {Provider: "gitlab", Kind: "projects"}, {Provider: "scion", Kind: "repositories"}} {
-		h, _ := selectionHandler(in)
+		h := selectionTestHandler(t, in)
 		s := platformSelection{Input: in, Status: "waiting"}
 		if selectionProvider(in) != "lark" || in.Kind == "account" {
-			s.Chats = []lark.Chat{{ID: "oc_foreign", Mode: "group"}}
-			if h.validResult(s) {
+			s.Chats = selectionChats([]lark.Chat{{ID: "oc_foreign", Mode: "group"}})
+			if h.ValidResult(s.evidence()) {
 				t.Fatal("foreign chat evidence accepted", in)
 			}
 		}
 		if in.Kind != "projects" {
 			s.Chats = nil
-			s.Project = &gitlab.Project{ID: 7, Path: "team/project", Name: "Project"}
-			if h.validResult(s) {
+			s.Project = selectionValue(&gitlab.Project{ID: 7, Path: "team/project", Name: "Project"})
+			if h.ValidResult(s.evidence()) {
 				t.Fatal("foreign project evidence accepted", in)
 			}
 		}

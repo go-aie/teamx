@@ -12,16 +12,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform/scion"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
 // This is a human Workspace choice, separate from the notification config and
 // from Agent tool permissions. Existing selections without a choice do nothing.
-type scionWorkspaceChoice struct {
-	Enabled bool   `json:"enabled"`
-	Version uint64 `json:"workspace_version"`
-}
+type scionWorkspaceChoice = platforms.SelectionWorkspaceChoice
 
 type scionWorkspaceOffer struct {
 	Version uint64 `json:"workspace_version"`
@@ -317,7 +315,7 @@ func (m *roomManager) advanceScionWorkspace(ctx context.Context, id string) {
 			m.mu.Unlock()
 			return
 		}
-		if s.MemberIdentity != in.MemberIdentity || s.Draft.Repository == nil || s.Draft.Repository.Name != in.Repository || s.Draft.Workspace == nil || !s.Draft.Workspace.Enabled {
+		if s.MemberIdentity != in.MemberIdentity || s.Draft.Repository == nil || selectionRepository(s.Draft).Name != in.Repository || s.Draft.Workspace == nil || !s.Draft.Workspace.Enabled {
 			fail("conflict")
 			m.mu.Unlock()
 			return
@@ -341,7 +339,7 @@ func (m *roomManager) advanceScionWorkspace(ctx context.Context, id string) {
 	}
 	if in.SelectionID != "" {
 		s, err := m.readPlatformSelectionLocked(in.SelectionID)
-		if err != nil || s.Draft.Repository == nil || *s.Draft.Repository != sub.Repository {
+		if err != nil || s.Draft.Repository == nil || selectionRepository(s.Draft) != sub.Repository {
 			fail("conflict")
 			m.mu.Unlock()
 			return
@@ -465,4 +463,25 @@ func (m *roomManager) serveScionWorkspaceRetry(w http.ResponseWriter, r *http.Re
 	m.startConnectNotificationsLocked()
 	m.wakeConnectNotificationsLocked()
 	_ = json.NewEncoder(w).Encode(m.scionWorkspaceLinkLocked(in))
+}
+
+// Workspace remains the existing owner. No subscription is enabled here.
+func (m *roomManager) reserveSelectionWorkspaceLocked(ctx context.Context, req platformSelectionRequest, s platformSelection) error {
+	if s.Draft.Workspace == nil || !s.Draft.Workspace.Enabled {
+		return nil
+	}
+	if selectionProvider(s.Input) != "scion" || s.Input.Kind != "repositories" {
+		return ErrRequest
+	}
+	// Strict selected validation has already checked provider/kind/evidence.
+	cfg := scion.DefaultConfig(s.Input.PlatformID)
+	cfg.Repository, cfg.Target = selectionRepository(s.Draft).Name, platformMemberTarget(s.MemberIdentity)
+	return m.reserveScionWorkspaceLocked(ctx, s.ID, s.ID, s.RoomIdentity, req.Caller.Author, cfg, *s.Draft.Workspace)
+}
+func selectionRepository(d platformSelectionDraft) scion.RepositoryEvidence {
+	var repository scion.RepositoryEvidence
+	if d.Repository != nil {
+		platforms.DecodeSelectionValue(*d.Repository, &repository)
+	}
+	return repository
 }

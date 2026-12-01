@@ -3,7 +3,6 @@ package gitlaboauth
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"sync"
 
@@ -13,28 +12,9 @@ import (
 
 const ServiceSource = "service"
 
-type Application struct {
-	registry.OAuthApplication
-	Name   string `json:"name"`
-	Status string `json:"status"`
-	Secret string `json:"secret,omitempty"`
-}
-
-func (Application) Format(s fmt.State, _ rune) { fmt.Fprint(s, "[REDACTED service application]") }
-
-// Snapshot is private control-plane data. Only Public may be returned to users.
-type Snapshot struct {
-	Version      int           `json:"version"`
-	Applications []Application `json:"applications"`
-}
-
-func (Snapshot) Format(s fmt.State, _ rune) { fmt.Fprint(s, "[REDACTED service application catalog]") }
-
-type Store struct {
-	OtherGrant func(applicationID string, nativeUserID int64, spaceID string) (bool, error)
-	Load       func() (Snapshot, error)
-	Save       func(Snapshot) error
-}
+type Application = registry.Application
+type Snapshot = registry.ApplicationSnapshot
+type Store = registry.ApplicationStore
 type Catalog struct {
 	mu     sync.Mutex
 	store  Store

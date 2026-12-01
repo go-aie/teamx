@@ -470,6 +470,10 @@ func TestGitLabAuthImportedClientOwnershipAndNewPlatform(t *testing.T) {
 			old := g.h.m
 			m := testManager(t, t.TempDir(), nil)
 			m.config.endpoint = old.config.endpoint
+			selected := &observedGitLabAuthorization{}
+			adapter := m.connectionProviders["gitlab"]
+			adapter.Runtime.Native = selected
+			m.connectionProviders["gitlab"] = adapter
 			imported, err := m.platforms.ImportOAuthClient(registry.OAuthClientImport{Origin: g.h.server.URL, ClientID: "private-client-id", ClientSecret: "private-client-secret", RedirectURI: m.config.endpoint + gitlabCallbackPath, Scopes: []string{"api"}, ActorID: humanCaller.ID})
 			if err != nil {
 				t.Fatal(err)
@@ -493,6 +497,9 @@ func TestGitLabAuthImportedClientOwnershipAndNewPlatform(t *testing.T) {
 			v, c := g.login(t)
 			g.callback(v, c, nil)
 			result := g.status(t, v, c)
+			if selected.urls.Load() != 1 || selected.ownership.Load() != 1 {
+				t.Fatal("selected GitLab authorization bypassed")
+			}
 			file, err := m.platforms.Load()
 			if err != nil {
 				t.Fatal(err)

@@ -10,6 +10,7 @@ import (
 	"github.com/go-aie/teamx/internal/app/platformtools"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/notification"
+	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
@@ -17,10 +18,11 @@ import (
 // None of these functions run while building a catalog. Credentials remain with
 // the original service owner and are only accessed by admitted native calls.
 type Connection struct {
-	Bind           func() ConnectionRuntime
-	LegacyIdentity func(string, platform.Validation) (platform.AccountIdentity, bool)
-	Normalize      func(string, string) (string, string, error)
-	ValidProfile   func(string, platform.CLIProfile) bool
+	Bind               func() ConnectionRuntime
+	LegacyIdentity     func(string, platform.Validation) (platform.AccountIdentity, bool)
+	Normalize          func(string, string) (string, string, error)
+	ValidProfile       func(string, platform.CLIProfile) bool
+	ValidMemberAccount func(registry.Account) bool
 }
 
 type Tool struct {
@@ -44,13 +46,15 @@ type Source struct {
 // optional implementations must agree. Factories and source binders are pure;
 // codec implementations are immutable. No capability grants execution access.
 type Definition struct {
-	Guidance      *guidance.Platform
-	Type          platform.TypeDefinition
-	Connection    *Connection
-	Tool          *Tool
-	Sources       []Source
-	Notifications notification.Capabilities
-	References    *platform.ReferenceCapabilities
+	OAuthApplications *OAuthApplications
+	Guidance          *guidance.Platform
+	Type              platform.TypeDefinition
+	Connection        *Connection
+	Tool              *Tool
+	Sources           []Source
+	Notifications     notification.Capabilities
+	Selection         *Selection
+	References        *platform.ReferenceCapabilities
 }
 
 type Factory func() Definition
@@ -149,6 +153,12 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 				}
 			}
 		}
+		if s := d.Selection; s != nil && (s.ValidInput == nil || s.ValidDraft == nil || s.ValidResult == nil || s.Summary == nil || s.Bind == nil || s.Timeout <= 0) {
+			return nil, fmt.Errorf("%s: incomplete selection capability", p)
+		}
+		if a := d.OAuthApplications; a != nil && (a.Open == nil || a.Prepare == nil) {
+			return nil, fmt.Errorf("%s: incomplete application control", p)
+		}
 		if err := validatePlatformGuidance(d); err != nil {
 			return nil, fmt.Errorf("%s: %w", p, err)
 		}
@@ -190,6 +200,14 @@ func sameChannels(a, b []string) bool {
 }
 
 func cloneDefinition(d Definition) Definition {
+	if d.OAuthApplications != nil {
+		v := *d.OAuthApplications
+		d.OAuthApplications = &v
+	}
+	if d.Selection != nil {
+		v := *d.Selection
+		d.Selection = &v
+	}
 	d.Guidance = clonePlatformGuidance(d.Guidance)
 	d.Type.NotificationChannels = slices.Clone(d.Type.NotificationChannels)
 	d.Sources = slices.Clone(d.Sources)

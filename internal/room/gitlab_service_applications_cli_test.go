@@ -79,7 +79,7 @@ func TestServiceGitLabLocalManagementCLIConfiguresRotatesAndDisables(t *testing.
 	if err := os.Chmod(path, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := runGitLabApplicationManagement([]string{"configure", "--config", config, "--input", path}, io.Discard, io.Discard); err == nil {
+	if err := runGitLabApplicationManagementWithControl([]string{"configure", "--config", config, "--input", path}, io.Discard, io.Discard, defaultPlatformCatalog().OAuthApplications("gitlab")); err == nil {
 		t.Fatal("world-readable secret input accepted")
 	}
 }

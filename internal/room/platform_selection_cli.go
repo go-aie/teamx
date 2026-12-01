@@ -4,13 +4,13 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"github.com/go-aie/teamx/internal/platform/gitlab"
-	"github.com/go-aie/teamx/internal/platform/scion"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/go-aie/teamx/internal/app/platforms"
 )
 
 func runPlatformSelectionCLI(ctx context.Context, args []string, stdout, stderr io.Writer, env func(string) string, h *http.Client) error {
@@ -55,21 +55,32 @@ func runPlatformSelectionCLI(ctx context.Context, args []string, stdout, stderr 
 		f.Func("chat-id", "selected group ID; repeat for multiple", func(v string) error { draft.ChatIDs = append(draft.ChatIDs, v); return nil })
 		f.Int64Var(&draft.ProjectID, "project-id", 0, "native project ID")
 		f.StringVar(&draft.ProjectPath, "project-path", "", "exact project path")
-		var repository scion.RepositoryEvidence
-		f.Func("repository", "exact Scion repository name", func(v string) error { repository.Name = v; draft.Repository = &repository; return nil })
+		var repository struct {
+			Name    string `json:"name"`
+			Created int64  `json:"created_at_ms"`
+		}
+		f.Func("repository", "exact Scion repository name", func(v string) error {
+			repository.Name = v
+			draft.Repository = platforms.SelectionValue(repository)
+			return nil
+		})
 		f.Func("repository-created-at-ms", "observed Scion repository creation identity", func(v string) error {
 			var err error
 			repository.Created, err = strconv.ParseInt(v, 10, 64)
-			draft.Repository = &repository
+			draft.Repository = platforms.SelectionValue(repository)
 			return err
 		})
+		var eventTypes []string
 		f.Func("event-type", "activity type; repeat; empty clears", func(s string) error {
-			if draft.EventsFilter == nil {
-				draft.EventsFilter = &gitlab.EventsFilter{Types: []string{}}
+			if eventTypes == nil {
+				eventTypes = []string{}
 			}
 			if s != "" {
-				draft.EventsFilter.Types = append(draft.EventsFilter.Types, s)
+				eventTypes = append(eventTypes, s)
 			}
+			draft.EventsFilter = platforms.SelectionValue(struct {
+				Types []string `json:"types,omitempty"`
+			}{eventTypes})
 			return nil
 		})
 		f.StringVar(&draft.GroupMessageMode, "group-message-mode", "", "all or mentions")

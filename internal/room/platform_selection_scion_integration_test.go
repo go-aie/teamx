@@ -34,7 +34,7 @@ func TestScionRepositorySelectionCLI(t *testing.T) {
 	}
 	v := run([]string{"start", "--provider", "scion", "--kind", "repositories", "--platform-id", req.Input.PlatformID, "--platform-version", strconv.FormatUint(req.Input.PlatformVersion, 10), "--operation-id", req.OperationID, "--source-seq", strconv.FormatUint(req.SourceSeq, 10), "--notify", "inbox"})
 	v = run([]string{"update", "--operation-id", req.OperationID, "--version", strconv.FormatUint(v.Version, 10), "--repository", "Owner/repo", "--repository-created-at-ms", "100"})
-	if v.Draft.Repository == nil || v.Draft.Repository.Name != "Owner/repo" || v.Draft.Repository.Created != 100 {
+	if v.Draft.Repository == nil || selectionRepository(v.Draft).Name != "Owner/repo" || selectionRepository(v.Draft).Created != 100 {
 		t.Fatal(v)
 	}
 	q := selectionQuery(req, true)
@@ -61,7 +61,7 @@ func TestScionRepositorySelectionReadableWithoutAdminAndPermissionFailure(t *tes
 			start := selectionCall(t, m, "start", selection, false)
 			q := selectionQuery(selection, true)
 			q.Version = start.Version
-			q.Draft = &platformSelectionDraft{Repository: &scion.RepositoryEvidence{Name: "Owner/repo", Created: 100}}
+			q.Draft = &platformSelectionDraft{Repository: selectionValue(&scion.RepositoryEvidence{Name: "Owner/repo", Created: 100})}
 			edit := selectionCall(t, m, "update", q, true)
 			q.Version, q.Draft = edit.Version, nil
 			if denied {
@@ -76,7 +76,7 @@ func TestScionRepositorySelectionReadableWithoutAdminAndPermissionFailure(t *tes
 					t.Fatal(w.Code, w.Body.String())
 				}
 				s, err := m.readPlatformSelectionLocked(selection.OperationID)
-				if err != nil || s.Status != "waiting" || s.ResultVersion != 0 || s.Draft.Repository.Name != "Owner/repo" {
+				if err != nil || s.Status != "waiting" || s.ResultVersion != 0 || selectionRepository(s.Draft).Name != "Owner/repo" {
 					t.Fatal(s, err)
 				}
 				return
@@ -88,7 +88,7 @@ func TestScionRepositorySelectionReadableWithoutAdminAndPermissionFailure(t *tes
 			id := MemberIdentity{RoomIdentity: selection.RoomIdentity, AgentID: selection.Caller.ID, MembershipID: selection.Caller.MembershipID}
 			cfg.Repository, cfg.Target = "Owner/repo", platformMemberTarget(id)
 			state := scionHTTPConfig(t, m, id, cfg, nil)
-			if state.Repository != *edit.Draft.Repository {
+			if state.Repository != selectionRepository(edit.Draft) {
 				t.Fatal("subscription lost repository identity", state.Repository)
 			}
 		})
@@ -149,12 +149,12 @@ func TestScionRepositorySelectionSharedDirectoryAndImmutableRecovery(t *testing.
 	}
 	q.Query = ""
 	q.Version = start.Version
-	q.Draft = &platformSelectionDraft{Repository: &scion.RepositoryEvidence{Name: "Owner/repo", Created: 100}}
+	q.Draft = &platformSelectionDraft{Repository: selectionValue(&scion.RepositoryEvidence{Name: "Owner/repo", Created: 100})}
 	edit := selectionCall(t, m, "update", q, true)
 	q.Version = edit.Version
 	q.Draft = nil
 	done := selectionCall(t, m, "submit", q, true)
-	if done.Status != "completed" || done.ResultVersion != 1 || done.Draft.Repository.Name != "Owner/repo" {
+	if done.Status != "completed" || done.ResultVersion != 1 || selectionRepository(done.Draft).Name != "Owner/repo" {
 		t.Fatal(done)
 	}
 	again := selectionCall(t, m, "submit", q, true)
@@ -162,7 +162,7 @@ func TestScionRepositorySelectionSharedDirectoryAndImmutableRecovery(t *testing.
 		t.Fatal("replay changed result")
 	}
 	disk, err := m.readPlatformSelectionLocked(done.ID)
-	if err != nil || disk.Status != "completed" || *disk.Draft.Repository != *done.Draft.Repository {
+	if err != nil || disk.Status != "completed" || selectionRepository(disk.Draft) != selectionRepository(done.Draft) {
 		t.Fatal(disk, err)
 	}
 	// The shared result path wakes the Agent, but selection does not apply settings.
@@ -172,7 +172,7 @@ func TestScionRepositorySelectionSharedDirectoryAndImmutableRecovery(t *testing.
 	if len(states) != 0 {
 		t.Fatal("selection created subscription")
 	}
-	q.Draft = &platformSelectionDraft{Repository: &scion.RepositoryEvidence{Name: "Owner/other", Created: 100}}
+	q.Draft = &platformSelectionDraft{Repository: selectionValue(&scion.RepositoryEvidence{Name: "Owner/other", Created: 100})}
 	q.Version = done.Version
 	if w := managerHTTP(m, "/v1/platforms/selection-interactions/update", q); w.Code != 409 {
 		t.Fatal(w.Code, w.Body.String())
@@ -212,11 +212,11 @@ func TestScionRepositorySelectionNestedNamespace(t *testing.T) {
 	}
 	q.Query = ""
 	q.Version = start.Version
-	q.Draft = &platformSelectionDraft{Repository: &scion.RepositoryEvidence{Name: name, Created: 100}}
+	q.Draft = &platformSelectionDraft{Repository: selectionValue(&scion.RepositoryEvidence{Name: name, Created: 100})}
 	edit := selectionCall(t, m, "update", q, true)
 	q.Version, q.Draft = edit.Version, nil
 	done := selectionCall(t, m, "submit", q, true)
-	if done.Status != "completed" || done.Draft.Repository == nil || done.Draft.Repository.Name != name {
+	if done.Status != "completed" || done.Draft.Repository == nil || selectionRepository(done.Draft).Name != name {
 		t.Fatal(done)
 	}
 }
@@ -228,7 +228,7 @@ func TestScionRepositorySelectionRejectsRecreatedAndChangedDrafts(t *testing.T) 
 			start := selectionCall(t, m, "start", selection, false)
 			q := selectionQuery(selection, true)
 			q.Version = start.Version
-			q.Draft = &platformSelectionDraft{Repository: &scion.RepositoryEvidence{Name: "Owner/repo", Created: 100}}
+			q.Draft = &platformSelectionDraft{Repository: selectionValue(&scion.RepositoryEvidence{Name: "Owner/repo", Created: 100})}
 			edit := selectionCall(t, m, "update", q, true)
 			q.Version = edit.Version
 			q.Draft = nil
@@ -238,7 +238,7 @@ func TestScionRepositorySelectionRejectsRecreatedAndChangedDrafts(t *testing.T) 
 				}
 			} else if fault == "draft" {
 				newer := q
-				newer.Draft = &platformSelectionDraft{Repository: &scion.RepositoryEvidence{Name: "Owner/other", Created: 100}}
+				newer.Draft = &platformSelectionDraft{Repository: selectionValue(&scion.RepositoryEvidence{Name: "Owner/other", Created: 100})}
 				selectionCall(t, m, "update", newer, true)
 			} else {
 				m.mu.Lock()
@@ -289,7 +289,7 @@ func TestScionRepositoryCandidatesRecheckDraftAfterNativeRead(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	q.Version = start.Version
-	q.Draft = &platformSelectionDraft{Repository: &scion.RepositoryEvidence{Name: "Owner/other", Created: 100}}
+	q.Draft = &platformSelectionDraft{Repository: selectionValue(&scion.RepositoryEvidence{Name: "Owner/other", Created: 100})}
 	selectionCall(t, m, "update", q, true)
 	if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0600); err != nil {
 		t.Fatal(err)

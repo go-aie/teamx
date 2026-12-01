@@ -71,3 +71,10 @@ func (a Accounts) VerifyIdentity(ctx context.Context, e platforms.ConnectionEnvi
 func (Accounts) Discover(ctx context.Context, e platforms.ConnectionEnvironment, origin string, execution tool.Definition) (scion.Discovery, error) {
 	return scion.Discover(ctx, e.DataRoot, origin, execution)
 }
+
+func (Accounts) Login(ctx context.Context, e platforms.ConnectionEnvironment, origin, id string, pat platform.Secret, execution tool.Definition) (platform.CLIProfile, platform.Validation, error) {
+	return scion.Login(ctx, e.DataRoot, origin, id, pat, execution)
+}
+func (Accounts) Logout(e platforms.ConnectionEnvironment, origin string, p platform.CLIProfile) error {
+	return scion.Logout(e.DataRoot, origin, p)
+}

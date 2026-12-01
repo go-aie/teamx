@@ -355,3 +355,13 @@ func (m *roomManager) scionNotificationViewLocked(owner RoomIdentity, s *scion.S
 	v.Scion = &s.Discovery
 	return v, nil
 }
+
+func (m *roomManager) selectionAccountExecute(owner RoomIdentity, target notification.Target, account registry.Account) func(context.Context, ...string) ([]byte, error) {
+	return func(ctx context.Context, args ...string) ([]byte, error) {
+		if account.Identity.Provider != "scion" || account.CLIProfile == nil {
+			return nil, ErrRequest
+		}
+		scope := scion.QueryScope{Owner: owner, Target: target, Binding: scionBinding(account), Profile: *account.CLIProfile, PlatformVersion: account.PlatformVersion}
+		return m.executeScionNotification(ctx, scope, args...)
+	}
+}

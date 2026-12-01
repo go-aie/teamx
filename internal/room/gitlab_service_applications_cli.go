@@ -11,12 +11,16 @@ import (
 	"os"
 	"time"
 
-	"github.com/go-aie/teamx/internal/platform/gitlaboauth"
+	"github.com/go-aie/teamx/internal/app/platforms"
+	"github.com/go-aie/teamx/internal/platform/registry"
 )
 
 // Secret-bearing configuration is read from a private file, never a flag or a
 // response. Administration uses the same local-only token gate as user status.
-func runGitLabApplicationManagement(args []string, stdout, stderr io.Writer) error {
+func runGitLabApplicationManagementWithControl(args []string, stdout, stderr io.Writer, control *platforms.OAuthApplications) error {
+	if control == nil {
+		return ErrRequest
+	}
 	action := "list"
 	if len(args) > 0 && (args[0] == "list" || args[0] == "configure" || args[0] == "settle") {
 		action = args[0]
@@ -68,8 +72,8 @@ func runGitLabApplicationManagement(args []string, stdout, stderr io.Writer) err
 			return err
 		}
 		var input struct {
-			Application gitlaboauth.Application `json:"application"`
-			Version     uint64                  `json:"version"`
+			Application registry.Application `json:"application"`
+			Version     uint64               `json:"version"`
 		}
 		d := json.NewDecoder(bytes.NewReader(data))
 		d.DisallowUnknownFields()
@@ -82,16 +86,7 @@ func runGitLabApplicationManagement(args []string, stdout, stderr io.Writer) err
 				return err
 			}
 		}
-		input.Application.Source = gitlaboauth.ServiceSource
-		if input.Application.Status == "" {
-			input.Application.Status = "active"
-		}
-		if input.Application.Scopes == nil {
-			input.Application.Scopes = []string{"api"}
-		}
-		if input.Application.RedirectURI == "" {
-			input.Application.RedirectURI = c.Server.PublicBaseURL + gitlabCallbackPath
-		}
+		input.Application = control.Prepare(input.Application, c.Server.PublicBaseURL+gitlabCallbackPath)
 		data, err = json.Marshal(input)
 		if err != nil {
 			return err

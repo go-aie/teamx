@@ -11,7 +11,7 @@ import (
 
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/registry"
-	"github.com/go-aie/teamx/internal/platform/scion"
+	scion "github.com/go-aie/teamx/internal/platform/scionauth"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
@@ -149,6 +149,16 @@ func (m *roomManager) serveScionAuth(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, ErrRequest)
 		return
 	}
+	var authorization scionAuthorizationRuntime
+	if action == "login" {
+		var err error
+		authorization, err = m.scionAuthorization()
+		if err != nil {
+			m.mu.Unlock()
+			writeAPIError(w, err)
+			return
+		}
+	}
 	if m.busy {
 		m.mu.Unlock()
 		writeAPIError(w, ErrBusy)
@@ -220,7 +230,6 @@ func (m *roomManager) serveScionAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	environment := m.connectionEnvironment()
-	root := environment.DataRoot
 	if action == "discover" {
 		m.mu.Unlock()
 		result, err := accounts.Discover(ctx, environment, origin, execution)
@@ -254,7 +263,7 @@ func (m *roomManager) serveScionAuth(w http.ResponseWriter, r *http.Request) {
 	req.PAT = ""
 	go func() {
 		defer cancel()
-		profile, validation, err := scion.Login(ctx, root, origin, profileID, pat, execution)
+		profile, validation, err := authorization.Login(ctx, environment, origin, profileID, pat, execution)
 		pat = platform.Secret{}
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -281,6 +290,10 @@ func (m *roomManager) serveScionAuth(w http.ResponseWriter, r *http.Request) {
 // Invalidate identity durably before releasing the catalog gate to join calls,
 // so even an already-scheduled Workspace operation cannot take a new snapshot.
 func (m *roomManager) logoutScionLocked(req scionAuthRequest) ([]managedPlatform, error) {
+	authorization, err := m.scionAuthorization()
+	if err != nil {
+		return nil, err
+	}
 	if req.Profile == nil || !scion.ValidProfile(*req.Profile) || req.PAT != "" || req.SessionID != "" || req.Executable != "" || len(req.Affected) > 100 {
 		return nil, ErrRequest
 	}
@@ -357,7 +370,7 @@ func (m *roomManager) logoutScionLocked(req scionAuthRequest) ([]managedPlatform
 	if m.closing {
 		return nil, ErrClosing
 	}
-	if err := scion.Logout(m.store.dir, origin, *req.Profile); err != nil {
+	if err := authorization.Logout(m.connectionEnvironment(), origin, *req.Profile); err != nil {
 		return nil, fmt.Errorf("%w: Scion local credential cleanup failed", ErrInvalid)
 	}
 	return result, nil

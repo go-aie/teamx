@@ -18,9 +18,10 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
+	"github.com/go-aie/teamx/internal/platform/larkauth"
 )
 
-const CLIVersion = "1.0.99"
+const CLIVersion = larkauth.CLIVersion
 const maxOutput = 2 << 20
 
 var namePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
@@ -29,45 +30,16 @@ func validExecutable(path string) bool {
 	return filepath.IsAbs(path) && filepath.Clean(path) == path && !strings.ContainsAny(path, "\x00\r\n")
 }
 
-func ValidProfile(p platform.CLIProfile) bool {
-	return p.Version == 1 && validExecutable(p.Executable) && namePattern.MatchString(p.Profile) && p.Profile != "." && p.Profile != ".." && (p.Brand == "feishu" || p.Brand == "lark") && p.CLIVersion == CLIVersion
-}
-func Origin(brand string) string {
-	if brand == "feishu" {
-		return "https://open.feishu.cn"
-	}
-	if brand == "lark" {
-		return "https://open.larksuite.com"
-	}
-	return ""
-}
+func ValidProfile(p platform.CLIProfile) bool { return larkauth.ValidProfile(p) }
+func Origin(brand string) string              { return larkauth.Origin(brand) }
 func ValidAccount(a platform.AccountIdentity, p platform.CLIProfile) bool {
-	return a.Valid() && a.Provider == "lark" && a.Instance == Origin(p.Brand) && strings.HasPrefix(a.ID.Namespace, "lark:open_id:cli_") && strings.HasPrefix(a.ID.Value, "ou_") && a.Tenant.Namespace == "lark:tenant_key" && a.Tenant.Value != ""
+	return larkauth.ValidAccount(a, p)
 }
 
-type Error struct {
-	Code       string
-	NativeCode int // Structured upstream evidence; never include remote text.
-}
+type Error = larkauth.Error
 
-func (e *Error) Error() string  { return "lark read: " + e.Code }
-func failure(code string) error { return &Error{Code: code} }
-func ErrorCode(err error) string {
-	if err == nil {
-		return ""
-	}
-	var e *Error
-	if errors.As(err, &e) {
-		return e.Code
-	}
-	if errors.Is(err, context.Canceled) {
-		return "cancelled"
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "timeout"
-	}
-	return "query_failed"
-}
+func failure(code string) error  { return &Error{Code: code} }
+func ErrorCode(err error) string { return larkauth.ErrorCode(err) }
 
 // Reader is replaceable without changing Room admission or member bindings.
 type Reader interface {

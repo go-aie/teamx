@@ -12,7 +12,6 @@ import (
 	"unicode"
 
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/gitlab"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
@@ -309,7 +308,11 @@ func (m *roomManager) checkpointGitLabConnectLocked(s *gitlabAuthSession, identi
 	if op.Input.AccountUsername != "" && !strings.EqualFold(op.Input.AccountUsername, identity.Username) {
 		return ErrIdentity
 	}
-	account, valid := gitlab.LegacyAccountIdentity(connectOperationOrigin(op), identity)
+	resolve := m.connectionProviders["gitlab"].LegacyIdentity
+	if resolve == nil {
+		return ErrRequest
+	}
+	account, valid := resolve(connectOperationOrigin(op), identity)
 	if !valid {
 		return ErrIdentity
 	}

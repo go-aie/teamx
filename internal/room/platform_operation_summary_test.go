@@ -49,8 +49,8 @@ func TestPlatformOperationSummariesDescribeOnlyBusinessOutcomes(t *testing.T) {
 		// Provider and object are adjacent in Chinese, with a space after Latin names.
 		object := tc.object
 		for _, status := range []string{"completed", "cancelled", "expired"} {
-			s := platformSelection{Input: platformSelectionInput{Provider: tc.provider, Kind: tc.kind}, Status: status, Chats: []lark.Chat{{ID: "private-chat", Name: "private-group"}}, Draft: platformSelectionDraft{Name: "private-name", ProjectPath: "private-project", ChatIDs: []string{"private-chat"}}}
-			got := selectionResultSummary(s)
+			s := platformSelection{Input: platformSelectionInput{Provider: tc.provider, Kind: tc.kind}, Status: status, Chats: selectionChats([]lark.Chat{{ID: "private-chat", Name: "private-group"}}), Draft: platformSelectionDraft{Name: "private-name", ProjectPath: "private-project", ChatIDs: []string{"private-chat"}}}
+			got := selectionTestSummary(s)
 			want := "已选择 " + object
 			if status != "completed" {
 				want = object + "选择" + map[string]string{"cancelled": "已取消", "expired": "已过期"}[status]

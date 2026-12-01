@@ -11,20 +11,14 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
+	"github.com/go-aie/teamx/internal/platform/scionauth"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
 // Discovery reads only TeamX-managed profiles, never the operator's global CLI
 // login. Paths and credentials are private; the selected native account is public.
-type ProfileOption struct {
-	Profile  string `json:"profile"`
-	Username string `json:"username"`
-}
-type Discovery struct {
-	Executable  string          `json:"executable"`
-	Profiles    []ProfileOption `json:"profiles"`
-	Unavailable int             `json:"unavailable"`
-}
+type ProfileOption = scionauth.ProfileOption
+type Discovery = scionauth.Discovery
 
 // ResolveCLI accepts either the thin wrapper or native scn. Both report the
 // same pinned version and run through TeamX's isolated process environment.

@@ -1,11 +1,18 @@
 package gitlab
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"net/http"
+	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
+	"github.com/go-aie/teamx/internal/platform/gitlab"
 	"github.com/go-aie/teamx/internal/platform/gitlaboauth"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/tool"
@@ -67,4 +74,52 @@ func (Accounts) CurrentApplication(source registry.OAuthApplicationSource, saved
 		}
 	}
 	return registry.OAuthApplication{}, platform.ErrCredential
+}
+
+// AuthorizationURL keeps native endpoint and PKCE encoding with GitLab.
+func (Accounts) AuthorizationURL(app registry.OAuthApplication, scopes []string, state, verifier string) string {
+	challenge := sha256.Sum256([]byte(verifier))
+	q := url.Values{"client_id": {app.ClientID}, "redirect_uri": {app.RedirectURI}, "response_type": {"code"}, "scope": {strings.Join(scopes, " ")}, "state": {state}, "code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "code_challenge_method": {"S256"}}
+	return app.Origin + "/oauth/authorize?" + q.Encode()
+}
+func (Accounts) VerifyApplicationOwnership(ctx context.Context, app registry.OAuthApplication, token platform.Secret, transport http.RoundTripper) ([]string, error) {
+	remote, err := gitlab.OwnedApplications(ctx, app.Origin, token, transport)
+	if err != nil {
+		return nil, platform.ErrCredential
+	}
+	i := slices.IndexFunc(remote, func(a gitlab.UserApplication) bool {
+		return a.ClientID == app.ClientID && a.RedirectURI == app.RedirectURI && a.Confidential
+	})
+	if i < 0 {
+		return nil, platform.ErrCredential
+	}
+	return missingScopes(remote[i].Scopes, app.Scopes), nil
+}
+func missingScopes(available, requested []string) []string {
+	if len(available) == 0 {
+		return nil
+	}
+	var missing []string
+	for _, scope := range requested {
+		if !slices.Contains(available, scope) {
+			missing = append(missing, scope)
+		}
+	}
+	return missing
+}
+func (Accounts) MissingScopes(available, requested []string) []string {
+	return missingScopes(available, requested)
+}
+func prepareServiceApplication(a registry.Application, redirect string) registry.Application {
+	a.Source = gitlaboauth.ServiceSource
+	if a.Status == "" {
+		a.Status = "active"
+	}
+	if a.Scopes == nil {
+		a.Scopes = []string{"api"}
+	}
+	if a.RedirectURI == "" {
+		a.RedirectURI = redirect
+	}
+	return a
 }

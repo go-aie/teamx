@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/go-aie/teamx/internal/platform/lark"
+	lark "github.com/go-aie/teamx/internal/platform/larkauth"
 )
 
 // Called with mu held; all returns release it. Setup never accepts a profile
@@ -27,6 +27,10 @@ func (m *roomManager) startLarkSetupLocked(w http.ResponseWriter, req larkAuthRe
 // Shared admission and reservation for settings and conversation connections.
 // Caller holds mu; this helper never releases it or starts external work.
 func (m *roomManager) prepareLarkSetupLocked(req larkAuthRequest) (*larkAuthSession, context.Context, error) {
+	driver, err := m.larkAuthorization()
+	if err != nil {
+		return nil, nil, err
+	}
 	if req.Profile != nil || req.SessionID != "" || len(req.Affected) != 0 || lark.Origin(req.Brand) == "" {
 		return nil, nil, ErrRequest
 	}
@@ -58,7 +62,7 @@ func (m *roomManager) prepareLarkSetupLocked(req larkAuthRequest) (*larkAuthSess
 	// Each stage has its own ten-minute budget; both share cancellation and
 	// ownership. A long app configuration must not consume the OAuth budget.
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
-	s := &larkAuthSession{
+	s := &larkAuthSession{driver: driver,
 		larkAuthView: larkAuthView{SessionID: id, Status: "starting", Stage: "application"},
 		owner:        req.Caller.ID, cancel: cancel, done: make(chan struct{}),
 		expires: time.Now().Add(21 * time.Minute), setup: true,
@@ -73,7 +77,7 @@ func (m *roomManager) prepareLarkSetupLocked(req larkAuthRequest) (*larkAuthSess
 
 func (m *roomManager) runLarkSetup(ctx context.Context, s *larkAuthSession, executable, brand string) {
 	defer s.cancel()
-	result, err := m.larkClients.ConfigureApplication(ctx, executable, brand, func(progress lark.SetupProgress) {
+	result, err := s.driver.ConfigureApplication(ctx, executable, brand, func(progress lark.SetupProgress) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if ctx.Err() != nil || m.closing {

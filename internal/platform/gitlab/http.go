@@ -13,18 +13,14 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
+	"github.com/go-aie/teamx/internal/platform/gitlabauth"
 )
 
 // ReadAPI is the built-in adapter's bounded GET boundary. It is independent of
 // agent tools. Room wraps it to recheck the admitted credential before and after
 // the complete response, including body consumption.
-type ReadAPI func(context.Context, string, url.Values, http.Header, int64) (APIResponse, error)
-type APIResponse struct {
-	Data   []byte
-	Header http.Header
-	Status int
-	Bytes  int64
-}
+type ReadAPI = gitlabauth.ReadAPI
+type APIResponse = gitlabauth.APIResponse
 type queryError struct {
 	Code          string
 	Status, Retry int

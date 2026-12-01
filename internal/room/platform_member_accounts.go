@@ -8,6 +8,9 @@ import (
 // Provider selection comes from the verified connection, never from a tool
 // binding or an Agent-supplied account identity. Human management stays separate.
 func (m *roomManager) platformMemberAccountLocked(ctx context.Context, req platformMemberRequest) (registry.Account, error) {
+	if err := ctx.Err(); err != nil {
+		return registry.Account{}, err
+	}
 	if err := m.checkToolMemberLocked(ctx, toolsRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller}); err != nil {
 		return registry.Account{}, err
 	}
@@ -22,20 +25,18 @@ func (m *roomManager) platformMemberAccountLocked(ctx context.Context, req platf
 		if p.ID != req.Input.PlatformID {
 			continue
 		}
-		switch p.Provider {
-		case "lark":
-			a, err := m.checkLarkChatsLocked(ctx, req.chatsRequest(), nil)
-			if err != nil && a.PlatformVersion != 0 && a.PlatformVersion != req.Input.PlatformVersion {
-				err = versionConflict("platform_version", req.Input.PlatformVersion, a.PlatformVersion, "The platform account/verification changed; inspect the exact connection before reconciling.")
-			}
-			return a, err
-		case "gitlab", "scion":
-			a, _, err := m.resolvePlatformAccountLocked(req.RoomIdentity, p.ID, p.Provider)
-			if err == nil && a.PlatformVersion != req.Input.PlatformVersion {
-				err = versionConflict("platform_version", req.Input.PlatformVersion, a.PlatformVersion, "The platform account/verification changed; inspect the exact connection before reconciling.")
-			}
-			return a, err
+		valid := m.connectionProviders[p.Provider].ValidMemberAccount
+		if valid == nil {
+			return registry.Account{}, ErrRequest
 		}
+		a, _, err := m.resolvePlatformAccountLocked(req.RoomIdentity, p.ID, p.Provider)
+		if err == nil && a.PlatformVersion != req.Input.PlatformVersion {
+			err = versionConflict("platform_version", req.Input.PlatformVersion, a.PlatformVersion, "The platform account/verification changed; inspect the exact connection before reconciling.")
+		}
+		if err == nil && !valid(a) {
+			err = ErrConflict
+		}
+		return a, err
 	}
 	return registry.Account{}, ErrRequest
 }

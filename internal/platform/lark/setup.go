@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
+	"github.com/go-aie/teamx/internal/platform/larkauth"
 )
 
 // Config init, login and logout all rewrite the CLI's shared configuration.
@@ -47,18 +48,9 @@ func (f *ClientFactory) lockConfiguration(ctx context.Context) (func(), error) {
 // SetupResult contains public metadata only. Found does not mean OAuth succeeded.
 // A failed/cancelled CLI may already have saved a configuration; callers must
 // offer rediscovery instead of automatically starting another registration.
-type SetupResult struct {
-	Profile platform.CLIProfile
-	AppID   string
-	AppName string
-	Found   bool
-}
+type SetupResult = larkauth.SetupResult
 
-type SetupProgress struct {
-	Profile platform.CLIProfile
-	URL     string
-	QRCode  string
-}
+type SetupProgress = larkauth.SetupProgress
 
 type configurationProfile struct {
 	Name   string `json:"name"`

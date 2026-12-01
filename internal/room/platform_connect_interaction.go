@@ -2,7 +2,7 @@ package room
 
 import (
 	"encoding/json"
-	"github.com/go-aie/teamx/internal/platform/lark"
+	lark "github.com/go-aie/teamx/internal/platform/larkauth"
 	"io"
 	"net/http"
 	"sort"

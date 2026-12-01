@@ -43,7 +43,7 @@ func TestScionRepositorySelectionBrowser(t *testing.T) {
 	m.mu.Lock()
 	done, err := m.readPlatformSelectionLocked(selection.OperationID)
 	m.mu.Unlock()
-	if err != nil || done.Status != "completed" || done.Message != selection.Message || done.Draft.Repository == nil || done.Draft.Repository.Name != "Owner/repo" || done.Draft.Workspace == nil || !done.Draft.Workspace.Enabled {
+	if err != nil || done.Status != "completed" || done.Message != selection.Message || done.Draft.Repository == nil || selectionRepository(done.Draft).Name != "Owner/repo" || done.Draft.Workspace == nil || !done.Draft.Workspace.Enabled {
 		t.Fatal(done, err)
 	}
 }

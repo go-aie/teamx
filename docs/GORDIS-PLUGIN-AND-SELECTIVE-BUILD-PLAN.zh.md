@@ -1,10 +1,10 @@
 # TeamX 第二阶段：Gordis 进程内扩展与按需编译方案
 
-状态更新：2026-12-01。**P2r.1a Skill／help 贡献闭环和 P2r.1b Agent／接入选择已实施，见[指引记录](implementation/architecture/platform-guidance.zh.md)及[能力摘要记录](implementation/architecture/platform-capabilities.zh.md)；P2r.1c 平台消息展示贡献已实施，见[消息展示记录](implementation/architecture/platform-messages.zh.md)，P2r.1 里程碑已闭合；P2r.2a.1 的三个平台切片已实施，见[飞书记录](implementation/architecture/platform-account-runtime.zh.md)及[Scion／GitLab 记录](implementation/architecture/platform-account-runtime-scion-gitlab.zh.md)，2a.1 整批已闭合。P2r.2c.1 三平台读取与普通工具执行已实施，见[读取与工具记录](implementation/architecture/platform-tool-reads.zh.md)。P2r.2／P5 的目标和完成条件统一覆盖三个平台，不再以飞书代表全部。** P0 基线与交接、[P1a 公共目录解耦](implementation/architecture/platform-catalog.zh.md)、[P1b 外部工具装配](implementation/architecture/extension-assembly.zh.md)、[P2n 通知运行绑定](implementation/architecture/notification-runtime.zh.md)、[P2t 所选工具运行边界](implementation/architecture/tool-runtime.zh.md)及[P4a DSH 工厂](implementation/architecture/agent-factory.zh.md)已完成，不重复实施。P2r／P3／P5 尚未完成；P4b 已有后续执行、恢复等可复用积累，但能力归属整理与完整出口未闭环。P0 历史证据见[交接记录](implementation/architecture/plugin-handoff.zh.md)，第一阶段范围仍以[模块边界方案](ARCHITECTURE-MODULE-BOUNDARIES-ANALYSIS.zh.md)为准。
+状态更新：2026-12-01。**P2r.1a Skill／help 贡献闭环和 P2r.1b Agent／接入选择已实施，见[指引记录](implementation/architecture/platform-guidance.zh.md)及[能力摘要记录](implementation/architecture/platform-capabilities.zh.md)；P2r.1c 平台消息展示贡献已实施，见[消息展示记录](implementation/architecture/platform-messages.zh.md)，P2r.1 里程碑已闭合；P2r.2a.1 的三个平台切片已实施，见[飞书记录](implementation/architecture/platform-account-runtime.zh.md)及[Scion／GitLab 记录](implementation/architecture/platform-account-runtime-scion-gitlab.zh.md)，2a.1 整批已闭合。P2r.2c.1 三平台读取与普通工具执行已实施，见[读取与工具记录](implementation/architecture/platform-tool-reads.zh.md)；P2r.2a.2 三平台选择与候选查询已实施，见[选择记录](implementation/architecture/platform-selections.zh.md)；P2r.2a.3 三平台完整连接授权已实施，见[授权记录](implementation/architecture/platform-authorization.zh.md)，2a 成果组已闭合。P2r.2／P5 的目标和完成条件统一覆盖三个平台，不再以飞书代表全部。** P0 基线与交接、[P1a 公共目录解耦](implementation/architecture/platform-catalog.zh.md)、[P1b 外部工具装配](implementation/architecture/extension-assembly.zh.md)、[P2n 通知运行绑定](implementation/architecture/notification-runtime.zh.md)、[P2t 所选工具运行边界](implementation/architecture/tool-runtime.zh.md)及[P4a DSH 工厂](implementation/architecture/agent-factory.zh.md)已完成，不重复实施。P2r／P3／P5 尚未完成；P4b 已有后续执行、恢复等可复用积累，但能力归属整理与完整出口未闭环。P0 历史证据见[交接记录](implementation/architecture/plugin-handoff.zh.md)，第一阶段范围仍以[模块边界方案](ARCHITECTURE-MODULE-BOUNDARIES-ANALYSIS.zh.md)为准。
 
 2026-11-30 复核基线为 TeamX `3644910` 加当时工作树，范围及定向验证见第 9.0.3 节；2026-12-01 的 1c 设计约束对照为 `e7953bc` 加当前工作树，该次仅调整方案。本次在 `8eb9c13` 加既有工作树上完成 1c 消息展示；Room 应用依赖和产品选择尚未闭环。11 月 28 日的动态平台身份提示、交互卡片和包组装复核保留在第 9.0.1、9.0.2 节；其中旧提交哈希受仓库历史重写影响，不作为当前可解析版本。已有底层实现、公共目录、通知内核和卡片边界直接复用，Session 兼容与执行恢复成果按第 7 节保留，不能将这些准备计作完整 P2r 或代码／资源裁剪完成。
 
-**四个里程碑保持 P2r.1 → P2r.2 → P5a → P5b。P2r.1a／1b／1c 已完成；P2r.2 按“平台流程各自保留、自然共用机制复用”调整设计，2a–2d 是成果分组，实际批次见第 6.4 节。P2r.2a.1／2c.1（飞书／Scion／GitLab）已完成，下一步按第 6.4.6 节推进 2a.2 及其余批次。** P5 是既有产品包组装的明确后续落点。本轮先贯通平台通知／工具及其依赖和资源，不要求其他差异内容同步插件化。P3 改为有实际生命周期收益时选择的独立支线；P4b 随第二后端需求收敛，不作为平台主线前置。分项范围、前置与停止点见第 9.1、9.6 节。
+**四个里程碑保持 P2r.1 → P2r.2 → P5a → P5b。P2r.1a／1b／1c 已完成；P2r.2 按“平台流程各自保留、自然共用机制复用”调整设计，2a–2d 是成果分组，实际批次见第 6.4 节。P2r.2a.1／2a.2／2a.3／2c.1（飞书／GitLab／Scion）已完成，下一步按第 6.4.6 节推进 2b 及其余批次。** P5 是既有产品包组装的明确后续落点。本轮先贯通平台通知／工具及其依赖和资源，不要求其他差异内容同步插件化。P3 改为有实际生命周期收益时选择的独立支线；P4b 随第二后端需求收敛，不作为平台主线前置。分项范围、前置与停止点见第 9.1、9.6 节。
 
 空间／多用户的发布顺序与验收状态仍由[空间方案第 11.2 节](WORKSPACE-AND-MULTI-USER-ANALYSIS-PLAN.zh.md#112-唯一联合实施顺序)维护，本方案仅排列扩展支线内部顺序。S1／S2 已实施；后续认证、SRT 与 Linux 打包已有代码及不同层次证据，未关闭的真实组合出口按空间方案及其实施记录保留。无需重做这些实现，也不能用它们宣称 Gordis P3／P5 完成。两条路线不互设新增前置；共享文件／owner 的修改顺序协调，不同时改写同一接缝。
 
@@ -496,7 +496,7 @@ P1b 已用最小外部本地工具验证公开装配与执行，见[实施与证
 
 确需分别裁剪时，把纯本地 codec／历史投影放在独立工厂，可保留历史读取而不选择采集／工具；若同包仍引用全部实现，就不能宣称依赖已裁掉。保存正文读取继续不依赖远端在线，不增加运行中卸载 codec 或未知来源预览的新协议。
 
-### 6.1 P2r.2 的适配机制与依赖方向（2a.1／2c.1 三平台已实施，其余待实施）
+### 6.1 P2r.2 的适配机制与依赖方向（2a.1／2a.2／2a.3／2c.1 三平台已实施，其余待实施）
 
 本节补齐 2a–2d 的实施设计，最初对照基线为 `a362caf` 加当时工作树，后续复核见第 9.0.3、9.0.4 节。整体依赖、运行交互与职责边界以第 4.2、4.3 节为准；第 9.1.1 节定义分组与出口，第 6.4 节进一步限定操作单。现有类型名不代表以下新增能力已经存在。平台模块化最终必须改变调用与依赖方向，不能只把 Room 中的方法搬到另一个同包文件。
 
@@ -587,7 +587,7 @@ Bind 只连接依赖、不执行网络或启动进程。调用远端或等待原
 
 若某项还写不清这些内容，就缩小该项的调用族再补设计，不能把“阶段方向合理”写成“已可直接实施全部细节”。1a–1c 也遵守此门槛：1a 从公开作者到真实读取，1b 从摘要到 Agent／接入，1c 从保存通知到两个展示入口，均需完整闭合。
 
-### 6.4 三平台按自然职责实施与分别验收（2a.1／2c.1 已完成，其余待实施）
+### 6.4 三平台按自然职责实施与分别验收（2a.1／2a.2／2a.3／2c.1 已完成，其余待实施）
 
 2026-12-01 在 `3499ae7` 加当前工作树上调整为三平台全部解耦。原来以飞书为代表的范围不足以满足目标，以下为当前执行依据；历史验证不扩大。**共同的是依赖方向、准入／提交／结清机制和所选装配；各平台保留自己的协议、DTO 和流程。**
 
@@ -608,8 +608,8 @@ Bind 只连接依赖、不执行网络或启动进程。调用远端或等待原
 | 批次 | 飞书 | GitLab | Scion | 共同出口与当前状态 |
 | --- | --- | --- | --- | --- |
 | **2a.1 所选账号核验与运行绑定** | 已完成 profile 发现／核验、权限检查、连接复用及同一客户端绑定，见[实施记录](implementation/architecture/platform-account-runtime.zh.md) | 已完成应用 Source／账号观察、已有 grant 身份／有效性检查、连接复用与程序／OAuth 账号访问依赖的所选绑定；复用原 Source／Use，不重做授权交换 | 已完成 discover／whoami、程序及私有凭据根的所选绑定；删除 `initPlatform` 固定核验分支与 Room 原生核验旁路 | **已完成，三平台切片通过。** 三平台核验各走所选声明，锁外调用／返回复查及原 Call 结清，未选平台不构造资源；短核验不顺带迁长授权 |
-| **2a.2 平台选择与候选查询** | 会话／群候选、草稿与提交 | 项目候选、项目身份／过滤器和提交 | 仓库候选、仓库证据与 Workspace 关联候选／提交 | 待实施；`selectionHandler`／`platformMemberAccountLocked` 接中立合同，原生候选／DTO 留各平台，核心保留草稿版本、source_seq、并发赢家和冻结回执 |
-| **2a.3 平台连接与授权完整流程** | setup、登录、补权、退出及新建／已有连接 | 应用自建／导入／服务目录、OAuth／PKCE 回调、重新授权、刷新、撤销与候选清理；相关应用管理／CLI 入口随所选 GitLab 注册 | 原生登录／退出、共享 profile 影响集、凭据写入／删除与连接恢复；保持个人／受限宿主程序选择 | 待实施；三平台逐项移原生驱动，保留各自 session／句柄和原提交、取消、unknown、恢复协议，不合并成统一授权状态机 |
+| **2a.2 平台选择与候选查询** | 会话／群候选、草稿与提交 | 项目候选、项目身份／过滤器和提交 | 仓库候选、仓库证据与 Workspace 关联候选／提交 | **已完成，三平台通过。** `Definition.Selection`／`Connection.ValidMemberAccount` 接中立合同，原生候选、校验与查询留各平台；核心保留草稿版本、source_seq、并发赢家、冻结回执及 Workspace owner，见[实施记录](implementation/architecture/platform-selections.zh.md) |
+| **2a.3 平台连接与授权完整流程** | setup、登录、补权、退出及新建／已有连接 | 应用自建／导入／服务目录、OAuth／PKCE 回调、重新授权、刷新、撤销与候选清理；相关应用管理／CLI 入口随所选 GitLab 注册 | 原生登录／退出、共享 profile 影响集、凭据写入／删除与连接恢复；保持个人／受限宿主程序选择 | **已完成，三平台通过。** 授权驱动接所选能力，GitLab 控制面按所选声明构造，原 session／句柄、writer、flight／lease、取消／unknown／恢复保持，见[授权记录](implementation/architecture/platform-authorization.zh.md) |
 
 GitLab 的身份／有效性观察沿已有业务入口，不新增每次调用的远端核验或第二份授权结论。
 
@@ -668,7 +668,7 @@ Source 同时要求 Decode／NewRunner，但普通离线打开已不绑定运行
 
 1. **2a.1（Scion → GitLab，已完成）**：Scion 先验证另一个 CLI／私有根消费者，GitLab 再复用其 Source／Use 形成 OAuth 账号访问边界；飞书已有绑定保留。共同接缝允许按真实差异修正，受影响的飞书证据定向复验。
 2. **2c.1（飞书 → GitLab → Scion，已完成）**：以现有飞书读取接通，再完成两个进程工具／原生读取的同一运行依赖；每项只依赖所属平台所需的 2a.1 合同，不要求其长授权先整体迁完。
-3. **2a.2 → 2a.3 → 2b → 2c.2 → 2c.3**：每批均列三平台适用项，默认按飞书、GitLab、Scion 顺序小步迁移；可按已明确的本链依赖调整，但不得将另两平台移为未排期后续。GitLab 通知查询若依赖 2a.3 的原生刷新边界，先闭合该段；附件仅依赖实际账号／来源合同。
+3. **2a.2（飞书 → GitLab → Scion，已完成）→ 2a.3（三平台已完成）→ 2b → 2c.2 → 2c.3**：每批均列三平台适用项，默认按飞书、GitLab、Scion 顺序小步迁移；可按已明确的本链依赖调整，但不得将另两平台移为未排期后续。GitLab 通知查询若依赖 2a.3 的原生刷新边界，先闭合该段；附件仅依赖实际账号／来源合同。
 4. **2d.1 → 必要的 2d.2 → 八种平台集合联合出口 → P5a → P5b**。2d.1 纯离线部分可提前做；必要转换在所属批次即设计／验证。可以提前验证单个平台的排除组合，但三平台均闭合才声明 P2r.2。
 
 | 调用族 | 可复用的三平台验证入口举例 | 必补的新边界反例 |
@@ -925,7 +925,7 @@ P5 复用现有 `scripts/package.mjs`、依赖锁、`bundle-files.json`、manife
 | P2n／P2t | 已完成所选飞书来源／调用族运行绑定及原授权／结清保持，尚非全 Provider 可选 | P1b、原通知／Calls／动作 owner 合同 |
 | P4a | 已完成 DSH 工厂与宿主合同；不表示全部 DSH 服务已由 Gordis 管理 | 原 R5b.1 及实际后端生命周期 |
 | P2r.1 | 已完成里程碑；1a 指引读取、1b Agent／接入与 1c 消息展示已验收 | 已有 P1b／P2n／P2t；不等待 P3 或产品依赖全部隔离 |
-| P2r.2 | 三平台里程碑未完成；2a.1 三平台已完成，其余 2a–2d 适用能力待实施 | 已有运行合同与 P2r.1；逐平台独立验收，同一接缝顺序修改；最终八种集合联合出口 |
+| P2r.2 | 三平台里程碑未完成；2a.1／2a.2／2a.3 及 2c.1 三平台已完成，其余 2b–2d 适用能力待实施 | 已有运行合同与 P2r.1；逐平台独立验收，同一接缝顺序修改；最终八种集合联合出口 |
 | P5a | 待实施；明确产品配方，实际生成／构建八种平台集合及最小外部扩展组合 | P1b、对应 P2r.1／P2r.2；仅实际使用 Gordis 服务的组合要求其 P3 |
 | P5b | 待实施；八种平台集合的实际资源／归档／安装及旧数据校验，平台贡献接入既有产品包 | P5a 及现有打包流水线，不重做 S5.0，不要求其他差异同时插件化 |
 | P3 | 可选、未实施；先证明有实际生命周期简化收益 | 原关闭协议及空间作用域明确，满足空间方案第 11.6 节；不是 P2r／普通 P5 前置 |
@@ -942,7 +942,7 @@ P5 复用现有 `scripts/package.mjs`、依赖锁、`bundle-files.json`、manife
 | **P2r.1a：Skill／help 贡献闭环（已完成）** | 工具／平台指引经公开声明进入 Catalog，正常 Skill、主题、专用 help 与 tools Workflow 按选择读取；迁内置正文和 GitLab 受限说明，贯通外部工具作者样例 | 已有 P1b／P2n／P2t；不要求前端消息或全部 Go 依赖隔离 | 默认、空选择及不选飞书的资源读取正确，准确入口与受限说明保持，外部 module 可贡献并实际读取；未知主题／未选资源明确拒绝。此时固定 Agent 指南／UI 可仍保留待迁部分，只声明 1a |
 | **P2r.1b：Agent 与接入引导选择（已完成）** | 使用 1a 资源，通用化固定 Agent／助理／usage，引入短能力事实；现有 UI／platforms list 暴露同一摘要，首页接入和已有交互卡片注册跟随选择 | P2r.1a；复用 K2／K3 和平台身份快照，不要求 1c 消息正文适配 | 新建／保存 Session 的信息取得及兼容正确；无账号能接入、部署不允许不推荐授权、未选平台无入口；卡片作用域及冻结回执保持。消息原生展示仍可保留旧适配，只声明 1b |
 | **P2r.1c：平台消息展示贡献（已完成）** | 扩展现有贡献入口，按第 5.3.5 节逐项交付标题／上下文／头像、原生正文解析及扩展性核对；聊天与 Inbox 共用小型只读适配 | 已完成 P2r.1b 的摘要／装配接点；原消息及附件合同 | 两处事实一致，未知／禁用／历史回退及图片安全保持；按第 5.3.6 节核对信息与 Agent 输入边界，不改 Seq／消费，不新增上下文组装或权限状态。相关行为全部结案才声明 1c，1a／1b／1c 都通过才声明 P2r.1 |
-| **P2r.2a：三平台连接与授权** | 飞书 profile／权限与登录，GitLab 应用／账号及 OAuth／刷新／撤销，Scion profile／程序／凭据及登录退出；三平台选择、设置／CLI／卡片接所选能力 | 各平台原账号／凭据／操作合同；按 2a.1／2a.2／2a.3 分平台推进 | 三平台适用调用族全部结案，writer／flight／lease 和回执保持；飞书 2a.1 单项通过不代表整批或 2a 完成 |
+| **P2r.2a：三平台连接与授权** | 飞书 profile／权限与登录，GitLab 应用／账号及 OAuth／刷新／撤销，Scion profile／程序／凭据及登录退出；三平台选择、设置／CLI／卡片接所选能力 | 各平台原账号／凭据／操作合同；按 2a.1／2a.2／2a.3 分平台推进 | **已完成，三平台 2a.1／2a.2／2a.3 全部结案。** writer／flight／lease 和回执保持，见[授权记录](implementation/architecture/platform-authorization.zh.md)；联合依赖出口仍属 P2r.2 |
 | **P2r.2b：三平台通知应用** | 飞书 messages、GitLab events／todos、Scion workitems 的配置、查询、加载／恢复／诊断、收件后确认及 UI | 对应平台本链实际需要的 2a 合同、原 P2n／通知 owner | 四个来源均经所选适配，原配置／进度、pending／确认及恢复保持，无新的收件／配置 owner |
 | **P2r.2c：三平台工具与动作** | 三平台读取／普通 CLI，GitLab／飞书已开放引用／动作／图文，Scion 仓库／Workspace 原生准备；同链附件与展示 | 本平台准确账号合同、原 Calls／动作／Workspace；用到通知材料时才依赖本来源 2b | 三平台适用能力均经所选实现，输出、dispatch／pin／账本／撤权结清保持；未提供能力给出准确拒绝证据 |
 | **P2r.2d：三平台历史与联合出口** | 三平台 codec／本地投影、共享输入、必要升级及缺能力保护；第 8.2 节八种平台集合依赖与启动 | 原 codec／持久合同；最终出口要求三平台相关 2a–2c 结案 | 已选历史离线可读，任一缺能力均拒绝且数据不变；八种真实公开入口的 Go 依赖／注册检查通过才声明 P2r.2 |
@@ -953,7 +953,7 @@ P5 复用现有 `scripts/package.mjs`、依赖锁、`bundle-files.json`、manife
 
 P2r.2d 是历史读取／离线升级的实际行为交付，不是所有遗留问题或补测试的兜底阶段。账号记录的原生类型在 2a 随账号操作解决，通知配置类型在 2b 解决，工具动作类型在 2c 解决；2d 只处理保存内容链上的剩余类型和最终必要依赖核对。测试、故障与恢复从各单元首次接入时完成，不累计到最后，也不每个单元重复完整历史矩阵。
 
-**P2r.1a／1b／1c、P2r.2a.1 三平台账号运行绑定和 2c.1 读取／普通执行已完成。下一步为三平台 2a.2。** 已完成的[指引](implementation/architecture/platform-guidance.zh.md)、[能力摘要](implementation/architecture/platform-capabilities.zh.md)、[消息展示](implementation/architecture/platform-messages.zh.md)及[飞书账号绑定](implementation/architecture/platform-account-runtime.zh.md)、[Scion／GitLab 账号绑定](implementation/architecture/platform-account-runtime-scion-gitlab.zh.md)和[读取／普通工具](implementation/architecture/platform-tool-reads.zh.md)直接复用。之后按第 6.4.6 节推进其余批次；任何单平台先通过都不替代三平台联合出口。
+**P2r.1a／1b／1c、P2r.2a.1 三平台账号运行绑定、2a.2 选择／候选、2a.3 完整授权和 2c.1 读取／普通执行已完成。下一步为三平台 2b。** 已完成的[指引](implementation/architecture/platform-guidance.zh.md)、[能力摘要](implementation/architecture/platform-capabilities.zh.md)、[消息展示](implementation/architecture/platform-messages.zh.md)及[飞书账号绑定](implementation/architecture/platform-account-runtime.zh.md)、[Scion／GitLab 账号绑定](implementation/architecture/platform-account-runtime-scion-gitlab.zh.md)、[读取／普通工具](implementation/architecture/platform-tool-reads.zh.md)及[选择／候选](implementation/architecture/platform-selections.zh.md)直接复用。完整授权见[2a.3 记录](implementation/architecture/platform-authorization.zh.md)。之后按第 6.4.6 节推进其余批次；任何单平台先通过都不替代三平台联合出口。
 
 P3 不列为近期必做，只有能删除真实重复装配／协调代码时再选服务实施；适配仅包一层 Start／Stop 或要求新增第二个关闭权威时暂缓。P4b 与 Codex 方案按真实需求交接，共用准备一次实现、分别记录验收；不能据此宣称 Codex 已支持，也不强行把 DSH 全部改成通用 ACP 内核。
 
@@ -966,7 +966,7 @@ P3 不列为近期必做，只有能删除真实重复装配／协调代码时�
 | 1c | 已实施，见消息展示记录；第 5.3 节保留接口及信息／安全合同 | 后续变更复用同一所选贡献、原生受限 token、历史回退及两处重绘，不新增输入或权限 owner |
 | 2a–2d | 第 6.1–6.2 节定义保留责任，第 6.4 节按自然边界重分批次、只评估解耦新增成本，第 6.5 节允许必要迁移后退场兼容 | 2a.1 已补齐 Scion／GitLab 差异，2c.1 已验证三平台读取／普通执行的实际消费；其余按平台列原生参数、owner 与验证，不预建完整平台运行框架 |
 
-1a／1b／1c 的完成范围以各自实施记录为准，2a–2d 中 2a.1／2c.1 三平台已实施，读取／普通执行见[2c.1 记录](implementation/architecture/platform-tool-reads.zh.md)，账号绑定见[飞书记录](implementation/architecture/platform-account-runtime.zh.md)及[Scion／GitLab 记录](implementation/architecture/platform-account-runtime-scion-gitlab.zh.md)，其余调用族仍待实施，不把“现有协议成熟”当作新边界已验收。下一项为三平台 2a.2；各批只补本次实际变动的合同与验证，不重复设计原授权／恢复机制。若边界仍需大量内部字段回调，先收缩具体调用，不扩成通用平台框架。
+1a／1b／1c 的完成范围以各自实施记录为准，2a–2d 中 2a.1／2a.2／2a.3／2c.1 三平台已实施，读取／普通执行见[2c.1 记录](implementation/architecture/platform-tool-reads.zh.md)，账号绑定见[飞书记录](implementation/architecture/platform-account-runtime.zh.md)及[Scion／GitLab 记录](implementation/architecture/platform-account-runtime-scion-gitlab.zh.md)，选择见[2a.2 记录](implementation/architecture/platform-selections.zh.md)，完整授权见[2a.3 记录](implementation/architecture/platform-authorization.zh.md)；其余调用族仍待实施，不把“现有协议成熟”当作新边界已验收。下一项为三平台 2b；各批只补本次实际变动的合同与验证，不重复设计原授权／恢复机制。若边界仍需大量内部字段回调，先收缩具体调用，不扩成通用平台框架。
 
 ### 9.2 P0：固定当前基线，明确分支进入条件
 
@@ -1189,3 +1189,7 @@ Codex 按 ACP 另定实现与真实验收范围，Gmail 等新平台按具体通
 2026-12-01 后续完成 **P2r.2a.1（Scion → GitLab）**，见[实施与验证](implementation/architecture/platform-account-runtime-scion-gitlab.zh.md)。共同绑定改为可选能力束，三平台账号核验／观察均消费所选工厂，原 writer、flight／lease、Call 与原生账号协议保持。2a.1 整批闭合；2a.2／2a.3／2c.1 等后续批次及 P2r.2 联合依赖出口仍待实施，未部署、迁移日常数据或进行远端业务写入。
 
 2026-12-01 在 `3499ae7` 加既有工作树上完成 **P2r.2c.1（三平台）**，见[实施与验证](implementation/architecture/platform-tool-reads.zh.md)。飞书消息／文档／保存目标读取、GitLab API／项目和普通进程、Scion 仓库／程序／私有凭据准备消费所选实现；核心保持原准确账号、OAuth lease、Call、版本重查、输出与撤权结清。CLI／HTTP／保存格式保持，无需迁移。定向组件、integration 与 race 验证见记录；2c.2／2c.3 及其他 P2r.2 批次、联合依赖出口与 P5 仍未完成，未部署或执行远端业务写入。
+
+2026-12-01 在 `62d0f87` 加既有工作树上完成 **P2r.2a.2（三平台选择与候选查询）**，见[实施与验证](implementation/architecture/platform-selections.zh.md)。输入／草稿／原生候选／结果校验、分页、提交核验和摘要随所选声明，成员账号准入使用中立连接合同；原 source_seq、版本重查、并发赢家、取消／重启冻结回执、Call／OAuth lease 与 Scion Workspace owner 保持。保存 JSON 自然兼容，无需迁移。定向组件、integration、race 和三个 Chromium 样本通过；真实平台／模型、完整依赖排除与产品裁剪不计入本批。下一批为三平台 2a.3；未部署、迁移日常数据或执行远端业务写入。
+
+2026-12-01 在 `62d0f87` 加既有工作树上完成 **P2r.2a.3（三平台完整连接与授权）**，见[实施与验证](implementation/architecture/platform-authorization.zh.md)。飞书 setup／登录／补权／退出、Scion 登录／凭据清理与 GitLab PKCE／应用所有权核验均消费所选能力；GitLab 服务应用目录／管理 CLI／共享回调随所选声明，OAuth 结果／错误和保存 DTO 脱离原生运行依赖。原 auth session、应用 Use、唯一 grant writer、token flight／lease、取消结清／unknown、订阅恢复与历史 JSON 保持。2a 成果组闭合；2b／其余 2c／2d、八种产品组合依赖及资源裁剪仍未完成。本批未部署、迁移日常数据或执行远端业务写入。

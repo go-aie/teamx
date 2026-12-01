@@ -211,6 +211,7 @@ func TestLarkSetupRejectsUnverifiedBrandAndExpiresWithoutRevival(t *testing.T) {
 	m.mu.Lock()
 	m.larkAuthSessions = map[string]*larkAuthSession{s.SessionID: s}
 	m.mu.Unlock()
+	s.driver, _ = m.larkAuthorization()
 	m.runLarkSetup(ctx, s, bin, "feishu")
 	if s.Status != "expired" || s.ErrorCode != "timeout" || s.URL != "" {
 		t.Fatal("expired configuration was revived", s.Status, s.ErrorCode)

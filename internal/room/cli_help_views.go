@@ -12,6 +12,9 @@ func rootHelpText(env func(string) string, catalog *platforms.Catalog) string {
 	shared := env("TEAMX_TOOL_CONTRACT") == sharedToolsContract
 	agent := env("TEAMX_AGENT_ID") != "" || env("TEAMX_MEMBERSHIP_ID") != ""
 	text := rootCLIHelp
+	if catalog.OAuthApplications("gitlab") == nil {
+		text = strings.ReplaceAll(text, "  access gitlab-applications     List/configure/settle hosted OAuth applications locally (--config FILE)\n", "")
+	}
 	if agent {
 		text = `Usage: teamx COMMAND [--help]
 Member business commands:

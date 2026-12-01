@@ -2,11 +2,12 @@ package room
 
 import (
 	"context"
+	"time"
+
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/lark"
+	lark "github.com/go-aie/teamx/internal/platform/larkauth"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/tool"
-	"time"
 )
 
 func larkConnectOrigin() string { return lark.Origin("feishu") }

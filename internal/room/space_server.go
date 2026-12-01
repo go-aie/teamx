@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/authn"
-	"github.com/go-aie/teamx/internal/platform/gitlaboauth"
+	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/web"
 )
 
@@ -30,7 +30,7 @@ type spaceRuntimeAssembly struct {
 }
 
 type spaceServer struct {
-	gitlabApplications *gitlaboauth.Catalog
+	gitlabApplications registry.OAuthApplicationCatalog
 	gitlabCallbacks    gitlabCallbackRoutes
 	assembly           spaceRuntimeAssembly
 	adminMu            sync.Mutex // serializes local user status changes and settlement
@@ -278,6 +278,17 @@ func (s *spaceServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	path := r.URL.Path
+	if path == gitlabCallbackPath || path == gitlabCompletePath {
+		catalog := s.assembly.config.platformCatalog
+		if catalog == nil {
+			http.NotFound(w, r)
+			return
+		}
+		if _, selected := catalog.Types().LookupType("gitlab"); !selected {
+			http.NotFound(w, r)
+			return
+		}
+	}
 	isGitLabCallback := path == gitlabCallbackPath
 	var callbackSpace SpaceContext
 	if isGitLabCallback {

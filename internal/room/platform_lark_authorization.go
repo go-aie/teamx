@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/lark"
+	lark "github.com/go-aie/teamx/internal/platform/larkauth"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
@@ -66,6 +66,10 @@ func validLarkAuthorizationTargets(op platformConnectOperation) bool {
 }
 
 func (m *roomManager) startLarkAuthorizeLocked(ctx context.Context, op platformConnectOperation) (platformConnectOperation, error) {
+	driver, err := m.larkAuthorization()
+	if err != nil {
+		return op, err
+	}
 	file, err := m.platforms.Load()
 	if err != nil {
 		return op, err
@@ -96,7 +100,7 @@ func (m *roomManager) startLarkAuthorizeLocked(ctx context.Context, op platformC
 		return op, err
 	}
 	runCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	s := &larkAuthSession{larkAuthView: larkAuthView{SessionID: id, Status: "starting", Stage: "authorization", ConfigurationFound: true}, owner: op.Source.Author.ID, profile: *selected.CLIProfile, operationID: op.ID, cancel: cancel, done: make(chan struct{}), expires: time.Now().Add(11 * time.Minute)}
+	s := &larkAuthSession{driver: driver, larkAuthView: larkAuthView{SessionID: id, Status: "starting", Stage: "authorization", ConfigurationFound: true}, owner: op.Source.Author.ID, profile: *selected.CLIProfile, operationID: op.ID, cancel: cancel, done: make(chan struct{}), expires: time.Now().Add(11 * time.Minute)}
 	if m.larkAuthSessions == nil {
 		m.larkAuthSessions = map[string]*larkAuthSession{}
 	}

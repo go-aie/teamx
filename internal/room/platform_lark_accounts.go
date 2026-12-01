@@ -5,14 +5,15 @@ import (
 
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/lark"
+	"github.com/go-aie/teamx/internal/platform/larkauth"
 )
 
 // The account family consumes only this native contract; its DTOs stay owned
 // by Lark. Other native consumers migrate in their respective batches.
 type larkAccountRuntime interface {
-	Discover(context.Context, string, string) (lark.Discovery, error)
+	Discover(context.Context, string, string) (larkauth.Discovery, error)
 	Verify(context.Context, platform.CLIProfile) (platform.Validation, error)
-	CheckPermissions(context.Context, platform.CLIProfile, platform.AccountIdentity) (lark.PermissionCheck, error)
+	CheckPermissions(context.Context, platform.CLIProfile, platform.AccountIdentity) (larkauth.PermissionCheck, error)
 }
 
 func (m *roomManager) larkAccounts() (larkAccountRuntime, error) {
@@ -23,7 +24,7 @@ func (m *roomManager) larkAccounts() (larkAccountRuntime, error) {
 	return r, nil
 }
 
-// Temporary assembly bridge: remaining auth/notification/attachment consumers
+// Temporary assembly bridge: remaining notification/action/attachment consumers
 // retain the exact selected factory. This is an alias, not another resource.
 func (m *roomManager) bindLarkNativeConsumers() {
 	m.larkClients = nil

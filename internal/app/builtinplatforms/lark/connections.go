@@ -122,3 +122,13 @@ func BindAccounts(r interface {
 		},
 	}
 }
+
+func (r *ConnectionRuntime) Login(ctx context.Context, p platform.CLIProfile, ready func(string, string)) (lark.LoginResult, error) {
+	return r.clients.Login(ctx, p, ready)
+}
+func (r *ConnectionRuntime) Logout(ctx context.Context, p platform.CLIProfile) error {
+	return r.clients.Logout(ctx, p)
+}
+func (r *ConnectionRuntime) ConfigureApplication(ctx context.Context, executable, brand string, ready func(lark.SetupProgress)) (lark.SetupResult, error) {
+	return r.clients.ConfigureApplication(ctx, executable, brand, ready)
+}

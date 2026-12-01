@@ -35,25 +35,3 @@ func connectionOutcomeSummary(op platformConnectOperation, platform string) stri
 		return platform + step + "结果待确认"
 	}
 }
-
-func selectionResultSummary(s platformSelection) string {
-	switch selectionProvider(s.Input) {
-	case "lark":
-		return larkSelectionResultSummary(s)
-	case "gitlab":
-		return gitlabSelectionResultSummary(s)
-	case "scion":
-		return scionSelectionResultSummary(s)
-	}
-	return selectionOutcomeSummary(s, "平台", "")
-}
-func selectionOutcomeSummary(s platformSelection, platform, object string) string {
-	if s.Status == "completed" {
-		return "已选择 " + platform + object
-	}
-	result := map[string]string{"cancelled": "已取消", "expired": "已过期"}[s.Status]
-	if result == "" {
-		result = "结果待确认"
-	}
-	return platform + object + "选择" + result
-}

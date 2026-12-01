@@ -5,7 +5,7 @@ import (
 
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/scion"
+	scion "github.com/go-aie/teamx/internal/platform/scionauth"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 

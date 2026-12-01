@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/lark"
+	lark "github.com/go-aie/teamx/internal/platform/larkauth"
 )
 
 type larkAuthPlatform struct {
@@ -56,6 +56,7 @@ type larkAuthView struct {
 // Authorization links remain service-local; connection status can expose them
 // to the initiating member without persisting temporary authorization material.
 type larkAuthSession struct {
+	driver larkAuthorizationRuntime
 	larkAuthView
 	owner       string
 	profile     platform.CLIProfile
@@ -175,12 +176,15 @@ func (m *roomManager) serveLarkAuth(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(result)
 		return
 	}
-	// Long authorization still uses the native factory until its own migration.
-	// An account-only runtime must not fall through to a nil/global factory.
-	if action != "permissions" && m.larkClients == nil {
-		m.mu.Unlock()
-		writeAPIError(w, ErrRequest)
-		return
+	var driver larkAuthorizationRuntime
+	if action != "permissions" {
+		var err error
+		driver, err = m.larkAuthorization()
+		if err != nil {
+			m.mu.Unlock()
+			writeAPIError(w, err)
+			return
+		}
 	}
 	if action == "setup" {
 		m.startLarkSetupLocked(w, req)
@@ -260,7 +264,7 @@ func (m *roomManager) serveLarkAuth(w http.ResponseWriter, r *http.Request) {
 	}
 	// Reserve before settling old reads, since settlement temporarily releases mu.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	s := &larkAuthSession{larkAuthView: larkAuthView{SessionID: id, Status: "starting"}, owner: req.Caller.ID, profile: *req.Profile, cancel: cancel, done: make(chan struct{}), expires: time.Now().Add(11 * time.Minute)}
+	s := &larkAuthSession{driver: driver, larkAuthView: larkAuthView{SessionID: id, Status: "starting"}, owner: req.Caller.ID, profile: *req.Profile, cancel: cancel, done: make(chan struct{}), expires: time.Now().Add(11 * time.Minute)}
 	if m.larkAuthSessions == nil {
 		m.larkAuthSessions = map[string]*larkAuthSession{}
 	}
@@ -443,11 +447,12 @@ func (m *roomManager) runLarkAuth(ctx context.Context, s *larkAuthSession, actio
 	defer s.cancel()
 	defer func() { s.pause.release() }()
 	var login lark.LoginResult
+	runtime := s.driver
 	var err error
 	if action == "logout" {
-		err = m.larkClients.Logout(ctx, s.profile)
+		err = runtime.Logout(ctx, s.profile)
 	} else {
-		loginFn := m.larkClients.Login
+		loginFn := runtime.Login
 		login, err = loginFn(ctx, s.profile, func(link, qr string) {
 			m.mu.Lock()
 			defer m.mu.Unlock()
@@ -458,7 +463,7 @@ func (m *roomManager) runLarkAuth(ctx context.Context, s *larkAuthSession, actio
 		})
 	}
 	if err == nil && action != "logout" {
-		check, checkErr := m.larkClients.CheckPermissions(ctx, s.profile, login.Validation.Account)
+		check, checkErr := runtime.CheckPermissions(ctx, s.profile, login.Validation.Account)
 		if checkErr == nil {
 			login.Permissions = &check
 		} else if lark.ErrorCode(checkErr) == "identity_mismatch" {
@@ -470,11 +475,9 @@ func (m *roomManager) runLarkAuth(ctx context.Context, s *larkAuthSession, actio
 		// a failure. Observe the settled profile; never assume rollback or turn
 		// this observation into a successful operation or a member mutation.
 		observeCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		if client, e := m.larkClients.New(s.profile); e == nil {
-			if v, e := client.Verify(observeCtx); e == nil {
-				if check, e := m.larkClients.CheckPermissions(observeCtx, s.profile, v.Account); e == nil {
-					login.Permissions = &check
-				}
+		if v, e := runtime.Verify(observeCtx, s.profile); e == nil {
+			if check, e := runtime.CheckPermissions(observeCtx, s.profile, v.Account); e == nil {
+				login.Permissions = &check
 			}
 		}
 		stop()

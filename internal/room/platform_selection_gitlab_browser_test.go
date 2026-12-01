@@ -77,7 +77,7 @@ func testGitLabSelectionBrowser(t *testing.T, realRead func(*testing.T, *httptes
 		t.Log(string(out))
 	}
 	receipt := browserSelectionCall(t, m, "status", selectionQuery(req, false))
-	if receipt.Status != "completed" || receipt.Project == nil || receipt.Project.ID != 8 || receipt.Project.Path != "other/project" {
+	if receipt.Status != "completed" || receipt.Project == nil || selectionProject(receipt.Project).ID != 8 || selectionProject(receipt.Project).Path != "other/project" {
 		t.Fatal(receipt)
 	}
 	state, err := svc.store.LoadRoom()
@@ -163,7 +163,7 @@ func testGitLabSelectionBrowser(t *testing.T, realRead func(*testing.T, *httptes
 		}
 	}
 	status := browserSelectionCall(t, m, "status", selectionQuery(req, false))
-	if status.Continuation.State != "consumed" || status.Project == nil || status.Project.ID != receipt.Project.ID {
+	if status.Continuation.State != "consumed" || status.Project == nil || selectionProject(status.Project).ID != selectionProject(receipt.Project).ID {
 		t.Fatal("selection status did not reflect the agent read", status.Continuation)
 	}
 	ack := selectionQuery(req, false)

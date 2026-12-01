@@ -57,7 +57,7 @@ func chooseGitLabProject(t *testing.T, m *roomManager, req platformSelectionRequ
 	v := selectionCall(t, m, "start", req, false)
 	q := selectionQuery(req, true)
 	q.Version = v.Version
-	q.Draft = &platformSelectionDraft{ProjectID: 7, ProjectPath: "team/project", EventsFilter: &gitlab.EventsFilter{Types: []string{"note"}}}
+	q.Draft = &platformSelectionDraft{ProjectID: 7, ProjectPath: "team/project", EventsFilter: selectionValue(&gitlab.EventsFilter{Types: []string{"note"}})}
 	v = selectionCall(t, m, "update", q, true)
 	q.Draft = nil
 	q.Version = v.Version
@@ -85,7 +85,7 @@ func TestGitLabProjectSelectionAndMemberCLIExactTarget(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	receipt := chooseGitLabProject(t, m, selection)
-	if receipt.Project == nil || receipt.Project.ID != 7 || receipt.Project.Path != "team/project" || receipt.Account.Provider != "gitlab" || receipt.Draft.EventsFilter.Types[0] != "note" {
+	if receipt.Project == nil || selectionProject(receipt.Project).ID != 7 || selectionProject(receipt.Project).Path != "team/project" || receipt.Account.Provider != "gitlab" || selectionFilter(receipt.Draft.EventsFilter).Types[0] != "note" {
 		t.Fatal(receipt)
 	}
 	human = selectionQuery(selection, true)
