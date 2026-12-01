@@ -175,13 +175,22 @@ func processTableCommand(ctx context.Context) *exec.Cmd {
 }
 
 func parseProcessTable(output string) (map[int]processIdentity, error) {
-	table := map[int]processIdentity{}
-	for _, line := range strings.Split(output, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
+	// Bound the initial hint for empty lines; real tables can still grow.
+	table := make(map[int]processIdentity, min(strings.Count(output, "\n")+1, 4096))
+	for line := range strings.SplitSeq(output, "\n") {
+		var fields [8]string
+		n := 0
+		for field := range strings.FieldsSeq(line) {
+			if n == len(fields) {
+				return nil, errors.New("invalid process identity snapshot")
+			}
+			fields[n] = field
+			n++
+		}
+		if n == 0 {
 			continue
 		}
-		if len(fields) != 8 {
+		if n != len(fields) {
 			return nil, errors.New("invalid process identity snapshot")
 		}
 		pid, e1 := strconv.Atoi(fields[0])
