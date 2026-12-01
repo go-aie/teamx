@@ -66,6 +66,8 @@ Request shape (replace refs, current turn/token, ID and selected content):
 operation, input and authority are top-level fields, not nested under object or
 authorization. authority.room_seq is the sending instruction, not the image's
 source message_seq. Use discussion.reply for an exact thread.
+A target/operation mismatch returns a parameter error with outcome=not_applied
+(nothing sent), not an unknown result.
 
 Images require a schema declaring them and a direct Room human instruction
 covering the exact target and complete selected content. Supply that instruction's

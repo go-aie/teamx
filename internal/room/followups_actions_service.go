@@ -113,18 +113,23 @@ func (m *roomManager) executeReferenceAction(ctx context.Context, req apiRequest
 	})
 }
 
-func validReferenceSpec(spec platform.ActionSpec, q referenceActionRequest, t platform.TargetIdentity) bool {
-	if spec.BindingEvidence != "" && (!spec.RequiresAuthorization || spec.DirectRoomInstructionOnly || len(spec.BindingEvidence) > 128) {
-		return false
-	}
+func referenceActionTargetKind(op platform.Operation, t platform.TargetIdentity) string {
 	kind := "object"
 	if t.Discussion.Valid() {
 		kind = "discussion"
 	}
 	// A discussion reply may retain a specific comment as its focus.
-	if t.Message.Valid() && q.Operation != platform.OperationDiscussionReply {
+	if t.Message.Valid() && op != platform.OperationDiscussionReply {
 		kind = "message"
 	}
+	return kind
+}
+
+func validReferenceSpec(spec platform.ActionSpec, q referenceActionRequest, t platform.TargetIdentity) bool {
+	if spec.BindingEvidence != "" && (!spec.RequiresAuthorization || spec.DirectRoomInstructionOnly || len(spec.BindingEvidence) > 128) {
+		return false
+	}
+	kind := referenceActionTargetKind(q.Operation, t)
 	if (len(spec.ObjectTypes) > 0 && !slices.Contains(spec.ObjectTypes, t.Object.Type)) || spec.Operation != q.Operation || spec.TargetKind != kind || !json.Valid(spec.InputSchema) || spec.Retry.MaxAttempts < 1 || spec.Retry.MaxAttempts > 2 {
 		return false
 	}
@@ -180,7 +185,19 @@ func (s *service) executeReferenceAction(ctx context.Context, id MemberIdentity,
 	if ok && cap.Spec.DisabledReason != "" {
 		return referenceActionReceipt{}, conflictReason("operation", cap.Spec.DisabledReason, "Read actions resolve for current provider readiness.")
 	}
-	if !ok || cap.Inspect == nil || cap.Execute == nil || !validReferenceSpec(cap.Spec, q, request.Target) || (cap.AppliesTo != nil && !cap.AppliesTo(request.Target, access.Account)) {
+	if !ok || cap.Inspect == nil || cap.Execute == nil {
+		return referenceActionReceipt{}, platform.ErrReference
+	}
+	if cap.Spec.TargetKind != referenceActionTargetKind(q.Operation, request.Target) {
+		return referenceActionReceipt{}, &requestDiagnostic{
+			cause:   ErrRequest,
+			Field:   "target_ref",
+			Message: "operation does not match target_ref; not sent",
+			Hint:    "Check the exact target_ref and operation returned by actions resolve for the intended object/thread.",
+			Outcome: "not_applied",
+		}
+	}
+	if !validReferenceSpec(cap.Spec, q, request.Target) || (cap.AppliesTo != nil && !cap.AppliesTo(request.Target, access.Account)) {
 		return referenceActionReceipt{}, platform.ErrReference
 	}
 	if cap.Spec.BindingEvidence == "" {

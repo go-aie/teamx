@@ -4,6 +4,7 @@ package room
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -171,6 +172,69 @@ func TestGitlabActionURLManagedCLI(t *testing.T) {
 				if err != nil || len(receipts) != 1 || receipts[0].Status != "succeeded" {
 					t.Fatal(receipts, err)
 				}
+			})
+		}
+	}
+}
+
+func TestGitlabActionTargetOperationMismatch(t *testing.T) {
+	for _, operation := range []platform.Operation{platform.OperationDiscussionReply, platform.OperationObjectComment} {
+		for _, images := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/images=%t", operation, images), func(t *testing.T) {
+				f := gitlabURLFixture(t)
+				f.objectType, f.route = "Issue", "work_items"
+				url := strings.Replace(gitlabLocatorWeb, "merge_requests", f.route, 1)
+				object, err := resolveGitlabURLCLI(t, f, url)
+				if err != nil {
+					t.Fatal(err)
+				}
+				thread, err := resolveGitlabURLCLI(t, f, url+"#note_99")
+				if err != nil || object.TargetRef == thread.TargetRef {
+					t.Fatal(object, thread, err)
+				}
+				// Reproduce mixing a previously saved object ref with the new
+				// thread's operation, and reject the reverse mismatch as well.
+				f.action.Operation, f.action.TargetRef = operation, object.TargetRef
+				if operation == platform.OperationObjectComment {
+					f.action.TargetRef = thread.TargetRef
+				}
+				if !images {
+					f.setInput(t, "exact reply", nil)
+				}
+				var action agentActionRequest
+				if err := json.Unmarshal(mustContractJSON(gitlabAgentWire(f.action)), &action); err != nil {
+					t.Fatal(err)
+				}
+				req := f.req
+				req.ReferenceAction = &action
+				response, err := f.server.Client().Post(f.server.URL+"/v1/actions/execute", "application/json", strings.NewReader(string(mustContractJSON(req))))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer response.Body.Close()
+				raw, err := io.ReadAll(response.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				status := response.StatusCode
+				var failure apiError
+				if err := json.Unmarshal(raw, &failure); err != nil || status != http.StatusBadRequest || failure.Code != "request" || failure.Field != "target_ref" || failure.Outcome != "not_applied" {
+					t.Fatal(status, string(raw), err)
+				}
+				if !strings.Contains(failure.Message, "not sent") || !strings.Contains(failure.Hint, "actions resolve") || strings.Contains(string(raw), "uncertain") {
+					t.Fatal(failure)
+				}
+				// The normal CLI must preserve the authored outcome and hint.
+				err = f.executeCLI(t, nil)
+				if err == nil || !strings.Contains(err.Error(), "target_ref") || !strings.Contains(err.Error(), "outcome=not_applied") || !strings.Contains(err.Error(), "actions resolve") {
+					t.Fatal(err)
+				}
+				records, err := f.svc.store.queryActions(f.id, f.action.ID, "", "")
+				if err != nil || len(records) != 0 || f.posts.Load() != 0 || f.uploads.Load() != 0 {
+					t.Fatal("rejected parameters reached execution", records, err, f.posts.Load(), f.uploads.Load())
+				}
+				assertActionCallsSettled(t, f.m)
+				assertActionImagePinsReleased(t, f.svc.store)
 			})
 		}
 	}

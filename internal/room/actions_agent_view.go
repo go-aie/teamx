@@ -210,9 +210,9 @@ func projectGitlabActionTarget(v actionTargetView) any {
 		if !isGitlabComment(a.Operation) || a.BindingEvidence != "" {
 			return v
 		}
-		authority := "Text: existing rule, instruction or human_reply authority plus current policy_token. Reuse this verified target and valid schema with current turn_number/policy_token; resolve only if missing, ambiguous or invalidated. Ask first for an unspecified different discussion; do not guess a locator or fall back to object.comment."
+		authority := "Text: current policy_token + rule/instruction/human_reply."
 		if strings.Contains(string(a.InputSchema), `"images"`) {
-			authority += " With images: only human_reply {room_seq,reason} from the direct Room instruction and current policy_token; one attempt, no unknown retry."
+			authority += " Images: current policy_token + direct human_reply {room_seq,reason}; no rule/instruction/question grants; one attempt, no unknown retry."
 		}
 		actions = append(actions, agentGitlabCapability{a.Operation, a.InputSchema, []string{"target_ref", "turn_number", "id", "operation", "input", "policy_token", "authority"}, authority, a.Executable, a.DisabledReason, a.ReasonCode, a.NextAction})
 	}

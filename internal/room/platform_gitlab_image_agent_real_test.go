@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -69,7 +70,20 @@ func testGitlabImagesRealAgent(t *testing.T, urlMode bool) {
 			audit := &policyRealAudit{Calls: map[string]int{}}
 			m := directTestManager(t, filepath.Join(out, mode), &runtime)
 			m.maxTurns, m.config.unifiedInputs = 30, true
-			server := browserTestServer(t, m, audit.serve(m))
+			handler := audit.serve(m)
+			var replay *gitlabReplyReplayHTTP
+			if os.Getenv("TEAMX_GITLAB_REPLY_REPLAY") != "" {
+				replay = &gitlabReplyReplayHTTP{next: handler}
+				handler = replay
+			}
+			var server *httptest.Server
+			if replay != nil {
+				// Seed component fixtures before enabling the real HTTP access
+				// boundary; their synthetic Space identity is intentionally distinct.
+				server = httptest.NewServer(fixtureHTTPHandler(handler))
+			} else {
+				server = browserTestServer(t, m, handler)
+			}
 			defer server.Close()
 			m.config.endpoint, m.config.cliPath = server.URL, binary
 			m.factory = func(dir, id string, config serviceConfig) (*service, error) {
@@ -158,7 +172,23 @@ func testGitlabImagesRealAgent(t *testing.T, urlMode bool) {
 			delete(m.runtimes, room.RoomIdentity)
 			m.mu.Unlock()
 			m.config.unifiedInputs = true
-			svc = openRoomOK(t, m, room, "gitlab-image-open")
+			if replay != nil {
+				server.Close()
+				server = browserTestServer(t, m, handler)
+				m.config.endpoint = server.URL
+				status, raw := attachmentJSON(t, server, "/v1/rooms/open", roomOpenRequest{ServiceEpoch: m.epoch, Caller: humanCaller, RoomIdentity: room.RoomIdentity, OpenID: "gitlab-image-open"})
+				if status != http.StatusOK {
+					t.Fatal(status, string(raw))
+				}
+				if op := awaitLatestOpen(t, m); op.Status != "completed" {
+					t.Fatal(op)
+				}
+				m.mu.Lock()
+				svc = m.runtimes[room.RoomIdentity].service
+				m.mu.Unlock()
+			} else {
+				svc = openRoomOK(t, m, room, "gitlab-image-open")
+			}
 			f.svc = svc
 			row := map[string]any{"mode": mode, "status": "failed", "member": id, "source_publications": 4, "target_setup": "two existing native refs verified by admitted resolver; two saved target contracts before Agent turns, no Inbox/matter fabrication"}
 			if urlMode {
@@ -173,6 +203,10 @@ func testGitlabImagesRealAgent(t *testing.T, urlMode bool) {
 				row["actions"] = a
 				row["note_posts"] = f.posts.Load()
 			}()
+			if replay != nil {
+				runGitlabReplyReplay(t, ctx, f, audit, replay, row)
+				return
+			}
 			turn := uint64(0)
 			resumeNext := false
 			run := func(name, text string, maxBusiness int) {
