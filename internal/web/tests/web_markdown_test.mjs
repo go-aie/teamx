@@ -1,6 +1,10 @@
+import {createSelectedPlatformMessages} from "../assets/platform-contributions.mjs";
+import {platformGuidance} from "./platform_guidance_fixture.mjs";
+const notificationOptions = createSelectedPlatformMessages(() => platformGuidance).markdownOptions;
+
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { markdownHTML, notificationOptions, openImagePreview, renderMessageBody } from "../assets/markdown.mjs";
+import { markdownHTML, openImagePreview, renderMessageBody } from "../assets/markdown.mjs";
 
 test("plain operator mentions display the current username without changing source text or literal contexts", () => {
   const owner = "owner_" + "a".repeat(32);
@@ -418,7 +422,7 @@ for (const provider of ["lark", "gitlab"]) test(`${provider} image preview follo
 
 test("compact Lark mentions show names and keep identity in tooltips without rewriting code or link destinations", () => {
   const mention = "@测试用户（open_id: ou_reader；当前接收账号）";
-  const options = {compactLarkMentions:true};
+  const options = notificationOptions(null,"operator",{provider:"lark",channel:"messages"},{});
   const html = markdownHTML(`${mention} 请确认，@张三（user_id: user_peer） 收到\n\n\`${mention}\`\n\n\`\`\`text\n${mention}\n\`\`\`\n\n[原消息](https://example.com/?user=ou_reader)`, options);
   assert.ok(html.includes('title="open_id: ou_reader；当前接收账号">@测试用户</span>'));
   assert.ok(html.includes('title="user_id: user_peer">@张三</span>'));

@@ -13,3 +13,43 @@ export function createSelectedPlatformCards(context, providers, connectionsUI) {
  if(selected.has("scion")){scion=createScionCards({...context,connectionsUI});factories.push(...scion.factories);}
  return {factories,scion};
 }
+
+import {gitlabMessages} from "./features/notification-gitlab.mjs";
+import {larkMessages} from "./features/notification-lark.mjs";
+import {scionMessages} from "./features/notification-scion.mjs";
+
+const messageContributions = [gitlabMessages, larkMessages, scionMessages];
+
+// Read the current scope's existing Catalog projection; no account queries or
+// separate selection state. `allowed` restricts actions, not saved facts.
+export function createSelectedPlatformMessages(providers, contributions = messageContributions) {
+  const ids = new Set();
+  for (const contribution of contributions) {
+    if (!contribution.provider || ids.has(contribution.provider)) throw Error(`duplicate message provider: ${contribution.provider}`);
+    ids.add(contribution.provider);
+  }
+  const metadata = source => (providers() || []).find(p => p.provider === source?.provider);
+  const selected = source => metadata(source) && contributions.find(c => c.provider === source.provider);
+  function participant(source, person) {
+    if (!person) return "未知发送者";
+    return selected(source)?.participant?.(person) || person.name || person.id?.value || "未知发送者";
+  }
+  return {
+    present(source = {}, item = source) {
+      const context = item.conversation || item.context;
+      const contribution = selected(source);
+      return {
+        title:`${source.provider || "未知平台"} / ${source.channel || "未知频道"}`,
+        sender:item.sender ? participant(source,item.sender) : "",
+        context:context && {label:context.name || "会话名称未获取",url:context.url},
+        unavailable:!contribution,
+        ...contribution?.present?.(source,item,metadata(source)),
+        avatarLabel:contribution?.avatarLabel,
+      };
+    },
+    participant,
+    markdownOptions(info, operator, source, locator) {
+      return selected(source)?.markdownOptions?.(info,operator,source,locator);
+    },
+  };
+}

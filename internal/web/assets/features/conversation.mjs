@@ -4,13 +4,12 @@ import { agentName, resolveAgentName, messageDisplayText } from "../agent-names.
 import { randomUUID } from "../random-id.mjs";
 import { readPages as collectPages, createRoomDrafts, mentionRanges, compactViewport } from "../client.mjs";
 import { createHumanRead } from "./human-read.mjs";
-import { notificationOptions } from "../markdown.mjs";
 import { renderAvatar } from "../avatars.mjs";
 import { createMentionPicker } from "../mention-picker.mjs";
 import { roomEventDisplayText } from "../room-events.mjs";
 
 // Messages, drafts, mentions and the send/restart lifecycle.
-export function createConversation({ env, runtime, roomsUI, membersUI, settingsUI, onTimelineChanged = () => {}, workspaceUI, layoutUI, userMenuUI, calendarUI, filesUI }) {
+export function createConversation({ env, runtime, roomsUI, membersUI, settingsUI, onTimelineChanged = () => {}, workspaceUI, layoutUI, userMenuUI, calendarUI, filesUI, platformMessages }) {
   const { document, window, requestAnimationFrame, performance, setTimeout, ResizeObserver, renderMessageBody } = env;
   const { state, $, notice, rpc, currentView, refresh, discussionBusy, reconcileChildren, storage, confirmAction } = runtime;
 
@@ -146,7 +145,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
   const mentionLabel = at=>at.kind==="agent" ? resolveAgentName(state.members,at.id,at.membership_id,at.agent_name || at.id) : at.id===state.operator ? userMenuUI.displayName() : at.id;
   const displayText = message => message.type === "event" ? roomEventDisplayText(message) : messageDisplayText(message, mentionLabel);
   const messageOptions = message => ({ mentions:message.mentions, mentionLabel, ...(message.author.kind === "integration"
-    ? notificationOptions(state.info, state.operator, message.source, { seq: message.seq })
+    ? platformMessages.markdownOptions(state.info, state.operator, message.source, { seq: message.seq })
     : { memberNames: state.members.map(m => m.agent_id), ...(roomsUI.isDirect() ? {openCalendar:taskID=>calendarUI?.openTask(taskID)} : {}) }),
     ...(message.author.kind === "agent" && !message.type && !message.event && !message.source ? {
       workspaceFiles:true, openWorkspaceFile:(path, opener)=>filesUI?.openMessage(message,path,opener),
@@ -309,7 +308,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
   const messageNodes = new Map(), dayNodes = new Map(), references = new Map(), interactionNodes = new Map();
   let renderedKey = null, messageOrder = [];
   const renderingKey = () => JSON.stringify([state.members.map(m => [m.agent_id,m.membership_id,agentName(m)]),
-    operatorNames(), userMenuUI.displayName(), roomsUI.isDefaultAssistant(), settingsUI.systemTime.zone, settingsUI.systemTime.error]);
+    state.platformGuidance, operatorNames(), userMenuUI.displayName(), roomsUI.isDefaultAssistant(), settingsUI.systemTime.zone, settingsUI.systemTime.error]);
   const messageDay = message => settingsUI.systemTime.day(new Date(message.created_at));
   function dayElement(message, day = messageDay(message)) {
     let divider = dayNodes.get(day);
@@ -383,11 +382,11 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     el.classList.toggle("own", ownMessage(message));
     const agent = message.author.kind === "agent", integration = message.author.kind === "integration";
     el.classList.toggle("integration", integration);
+    const presentation = platformMessages.present(message.source || {provider:message.author.id});
     const avatar = el.querySelector(".avatar");
     renderAvatar(document, avatar, {kind:message.author.kind, id:message.author.id,
-      provider:message.source?.provider || message.author.id, roomID:state.info?.room_id, direct:roomsUI.isDirect(), defaultAssistant:roomsUI.isDefaultAssistant(), name:authorName(message.author,message)});
-    const channel = message.source?.provider === "gitlab" && ["events", "todos"].includes(message.source?.channel) ? message.source.channel : null;
-    el.querySelector(".author").textContent = integration ? channel ? `GitLab · ${channel === "todos" ? "我的待办" : "项目活动"}` : `${message.author.id} · 通知` : authorName(message.author,message);
+      label:presentation.avatarLabel, provider:message.source?.provider || message.author.id, roomID:state.info?.room_id, direct:roomsUI.isDirect(), defaultAssistant:roomsUI.isDefaultAssistant(), name:authorName(message.author,message)});
+    el.querySelector(".author").textContent = integration ? presentation.title : authorName(message.author,message);
     if (agent) {
       const author = el.querySelector(".author");
       const open = opener => {
@@ -491,6 +490,11 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
       if(message.author.kind==="agent")for(const selector of [".avatar",".author"])el.querySelector(selector).setAttribute("aria-label",`查看 ${authorName(message.author,message)} 的详情`);
       if(message.author.kind==="agent" && cached.memberNames!==memberNamesKey)renderAvatar(document,el.querySelector(".avatar"),{kind:"agent",id:message.author.id,name:authorName(message.author,message),roomID:state.info?.room_id,direct:roomsUI.isDirect(),defaultAssistant:roomsUI.isDefaultAssistant()});
       if (cached.memberNames !== memberNamesKey) {
+        if (message.author.kind === "integration") {
+          const presentation = platformMessages.present(message.source || {provider:message.author.id});
+          el.querySelector(".author").textContent = presentation.title;
+          renderAvatar(document,el.querySelector(".avatar"),{kind:"integration",id:message.author.id,provider:message.source?.provider || message.author.id,label:presentation.avatarLabel});
+        }
         renderMessageContent(el.querySelector(".message-text"), message);
         cached.memberNames = memberNamesKey;
       }

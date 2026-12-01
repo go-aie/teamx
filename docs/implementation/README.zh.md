@@ -60,6 +60,7 @@
 | [GitLab 图文 Agent 使用与恢复](gitlab-image-send-s2.zh.md) | 阶段 2：指引／字段反馈、普通 Room／默认助理各 16 场景真实 DSH、独立进程恢复／并发与定向 race；正式图文保持关闭，真实 GitLab 验收见阶段 3 |
 | [GitLab 图文真实验收与开放](gitlab-image-send-s3.zh.md) | 阶段 3：真实 Agent 发布、原图下载比对、独立进程回执重查、真实通知回流和浏览器验证；正式注册开放，日常服务／Session 未切换 |
 | [GitLab 完整 URL 托管目标入口](gitlab-image-send-s4.zh.md) | 阶段 4：完整 MR／note／discussion URL 核实及稳定引用，全新成员托管链路、真实只读定位和两条授权发布；保留首次模型审计失败及分层复验边界，日常服务未重启 |
+| [平台消息展示贡献](architecture/platform-messages.zh.md) | P2r.1c：聊天／Inbox 共用所选只读贡献，原生正文／头像归平台，历史回退、安全 token 与作用域重绘；资源裁剪留 P5 |
 | [平台能力摘要与接入选择](architecture/platform-capabilities.zh.md) | P2r.1b：Agent／usage／UI 共用短能力事实、首页与卡片跟随选择、失败重供、保存 Session 和受控恢复；消息与资源裁剪留后续 |
 | [平台指引贡献与有效资源读取](architecture/platform-guidance.zh.md) | P2r.1a：公开 Skill／主题／Workflow／help 贡献、同一 Catalog 选择、内置正文归属、受限说明及外部 module 实际读取；Agent／接入选择见 P2r.1b，消息与资源裁剪留后续 |
 | [飞书内置工具应用运行边界](architecture/tool-runtime.zh.md) | P2t：所选工厂运行绑定、help／read／actions 应用与 HTTP 分离、共享原图宿主及原 Calls／动作结清；其余 R6 调用族与产品裁剪留后续 |

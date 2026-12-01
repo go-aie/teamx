@@ -1,0 +1,4 @@
+/* Platform message branding; resource selection is handled by product packaging. */
+.integration-avatar[data-avatar-provider="gitlab"] { --avatar-background:#fbe1cf; --avatar-border:#edbc99; --avatar-color:#9d4717; }
+.integration-avatar[data-avatar-provider="lark"] { --avatar-background:#dae6ff; --avatar-border:#b0c7ef; --avatar-color:#2457bd; }
+.integration-avatar[data-avatar-provider="scion"] { --avatar-background:#e4def5; --avatar-border:#c6b8e4; --avatar-color:#614398; }

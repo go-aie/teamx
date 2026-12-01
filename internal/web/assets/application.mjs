@@ -1,4 +1,4 @@
-import {createSelectedPlatformCards} from "./platform-contributions.mjs";
+import {createSelectedPlatformCards, createSelectedPlatformMessages} from "./platform-contributions.mjs";
 import { installSessionController, authenticationMessage } from "./session.mjs";
 import { spaceURL, spaceStorage, observeSpaceReset } from "./space-context.mjs";
 import { createBrowserLifecycle } from "./features/browser-lifecycle.mjs";
@@ -274,6 +274,7 @@ export async function createApp(overrides = {}) {
     state.platformGuidance=snapshot;
     interactionsUI.renderPlatformInteractions?.();
     conversationUI.renderMessages();
+    inboxUI.renderSavedInbox?.();
   }
 
   async function readSettings({ current = () => true } = {}) {
@@ -604,11 +605,12 @@ export async function createApp(overrides = {}) {
   install(policyUI, createPolicy({
     env, membersUI, runtime, settingsUI, conversationUI
   }));
+  const platformMessages = createSelectedPlatformMessages(() => state.platformGuidance, env.platformMessageContributions);
   install(inboxUI, createInbox({
-    env, settingsUI, notificationsUI, runtime, membersUI, policyUI
+    env, settingsUI, notificationsUI, runtime, membersUI, policyUI, platformMessages
   }));
   install(conversationUI, createConversation({
-    calendarUI, filesUI,
+    calendarUI, filesUI, platformMessages,
     env, runtime, roomsUI, membersUI, settingsUI, onTimelineChanged:() => interactionsUI.renderPlatformInteractions(), workspaceUI, layoutUI, userMenuUI
   }));
   let scionCards=null;

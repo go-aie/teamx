@@ -10,7 +10,7 @@ function escapeHTML(text, preserveEntities = false) {
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
-// General message links are absolute web links. Authenticated GitLab attachments
+// General message links are absolute web links. Authenticated attachments
 // use a separate, strictly constructed same-origin URL below.
 function webLink(href, label, title) {
   if (!/^https?:\/\//i.test(href) || /[\u0000-\u0020\u007f]/.test(href)) return label;
@@ -31,45 +31,6 @@ function linkAttribute(text) {
   });
 }
 
-function notificationMarkdown(text) {
-  return text.split("\n").map(line => line.startsWith("> ")
-    ? "> " + line.slice(2).replace(/\\([\\*_\[\]<>`#\-+!|.:()~])/g, "$1") : line).join("\n");
-}
-
-export function notificationOptions(info, operator, source, locator) {
-  if (info && source?.provider === "lark" && source.channel === "messages" && (source.message_id?.value || source.reference?.version === 2 && source.reference?.target?.type === "message")) {
-    return {
-      larkImages: true,
-      attachmentURL(href) {
-        if (!/^lark-image:img_[A-Za-z0-9_-]{1,252}$/.test(href)) return null;
-        const query = new URLSearchParams({ room_id: info.room_id, room_instance: info.room_instance, service_epoch: info.service_epoch, caller_id: operator, ...locator, path: href });
-        return spaceURL(`/v1/platform/attachments?${query}`);
-      },
-    };
-  }
-  if (!info || source?.provider !== "gitlab" || !["events", "todos"].includes(source.channel)) return undefined;
-  return {
-    quotedMarkdown: true,
-    attachmentURL(href) {
-      if (!Number.isSafeInteger(source.project_id) || source.project_id <= 0 || !/^https:\/\//.test(source.instance) || /[\u0000-\u0020\u007f\\]/.test(href)) return null;
-      try {
-        const origin = new URL(source.instance);
-        const url = new URL(href, origin);
-        if (origin.origin !== source.instance || url.origin !== origin.origin || url.username || url.password || url.search || url.hash || href.includes("?") || href.includes("#") || href.startsWith("//")) return null;
-        const path = decodeURIComponent(url.pathname);
-        const prefixes = ["/uploads/", `/-/project/${source.project_id}/uploads/`];
-        if (source.project) prefixes.push(`/${source.project}/-/uploads/`, `/${source.project}/uploads/`);
-        const prefix = prefixes.find(prefix => path.startsWith(prefix));
-        if (!prefix) return null;
-        const parts = path.slice(prefix.length).split("/");
-        if (parts.length !== 2 || !/^[a-f0-9]{32}$/.test(parts[0]) || !parts[1] || [".", ".."].includes(parts[1]) || /[\\\u0000-\u001f\u007f]/.test(parts[1])) return null;
-        const query = new URLSearchParams({ room_id: info.room_id, room_instance: info.room_instance, service_epoch: info.service_epoch, caller_id: operator, ...locator, path: url.href });
-        return spaceURL(`/v1/platform/attachments?${query}`);
-      } catch { return null; }
-    },
-  };
-}
-
 function imageHTML({ href, text, title, width, height }, options) {
   if (options.workspaceDocument) {
     const current = options.workspaceDocument.path;
@@ -77,8 +38,11 @@ function imageHTML({ href, text, title, width, height }, options) {
     if (target && !target.fragment) return `<button type="button" class="workspace-image-load" data-file-path="${escapeHTML(target.path)}" data-image-alt="${escapeHTML(text || "图片")}">加载图片：${escapeHTML(text || "图片")}</button>`;
     return webLink(href, escapeHTML(text || "图片"), title);
   }
-  const src = options.attachmentURL?.(href);
+  const candidate = options.attachmentURL?.(href);
+  const src = typeof candidate === "string" && candidate.startsWith(spaceURL("/v1/platform/attachments?")) && !/[\\\u0000-\u0020\u007f]/.test(candidate) ? candidate : null;
   if (!src) return webLink(href, escapeHTML(text || "图片"), title);
+  width = Number.isInteger(width) && width > 0 && width <= 8192 ? width : undefined;
+  height = Number.isInteger(height) && height > 0 && height <= 8192 ? height : undefined;
   const size = (width ? ` width="${width}"` : "") + (height ? ` height="${height}"` : "");
   const img = `<img class="message-image" src="${escapeHTML(src)}" alt="${escapeHTML(text || "图片")}"${title ? ` title="${escapeHTML(title)}"` : ""}${size} loading="lazy" decoding="async" referrerpolicy="no-referrer">`;
   return `<button class="attachment-preview" type="button" aria-label="放大查看图片" title="放大查看图片">${img}</button>`;
@@ -315,33 +279,20 @@ function makeMarkdown(options = {}) {
         if(match && options.roomMentionTokens[Number(match[1])])return {type:"roomMention",raw:options.roomMentionPrefix+match[0],index:Number(match[1])};
       },
       renderer(token){const item=options.roomMentionTokens[token.index];return `<mark class="${item.self ? "mention" : "mention-member"}">${escapeHTML("@"+item.label)}</mark>`;}
-    }] : []), ...(options.compactLarkMentions ? [{
-      name: "larkMention", level: "inline",
-      start(src) { return src.indexOf("@"); },
+    }] : []), ...(options.nativeTokens || []).map((adapter, index) => ({
+      name:`nativeToken${index}`, level:adapter.level, start:adapter.start,
       tokenizer(src) {
-        const match = /^@([^@\r\n（）]{1,256})（((?:open_id|user_id|union_id|ID|ID类型未知): [^（）\r\n]+|身份未解析)）/.exec(src);
-        if (match) return {type:"larkMention",raw:match[0],name:match[1],identity:match[2]};
+        // Native annotations cannot rewrite link labels or destinations.
+        if (this.lexer.state.inLink) return;
+        const token = adapter.tokenize(src, text => this.lexer.tokenizer.link(text));
+        if (!token || !token.raw || !src.startsWith(token.raw) || !["image","annotation"].includes(token.kind)) return;
+        return {...token,type:`nativeToken${index}`};
       },
-      renderer(token) { return `<span class="lark-mention" title="${escapeHTML(token.identity)}">${escapeHTML("@" + token.name)}</span>`; },
-    }] : []), ...(options.quotedMarkdown ? [{
-      name: "sizedImage", level: "inline",
-      start(src) { return src.indexOf("!["); },
-      tokenizer(src) {
-        if (!src.startsWith("![")) return;
-        const token = this.lexer.tokenizer.link(src);
-        if (!token || token.type !== "image") return;
-        const suffix = src.slice(token.raw.length).match(/^[ \t]*(?:\n[ \t]*)?\{((?:(?:width|height)=\d+[ \t]*){1,2})\}/);
-        if (suffix) {
-          const attrs = [...suffix[1].matchAll(/(width|height)=(\d+)/g)];
-          if (new Set(attrs.map(attr => attr[1])).size === attrs.length && attrs.every(attr => +attr[2] > 0 && +attr[2] <= 8192)) {
-            for (const [, name, value] of attrs) token[name] = +value;
-            token.raw += suffix[0];
-          }
-        }
-        return { ...token, type: "sizedImage" };
+      renderer(token) {
+        if (token.kind === "image") return imageHTML(token, options);
+        return `<span class="message-annotation" title="${escapeHTML(token.title || "")}">${escapeHTML(token.text || "")}</span>`;
       },
-      renderer(token) { return imageHTML(token, options); },
-    }] : [])],
+    }))],
   });
 }
 
@@ -349,7 +300,6 @@ const markdown = makeMarkdown();
 
 export function markdownHTML(text, options) {
   if (!options) return markdown.parse(text);
-  if (options.larkImages && !text.includes("](lark-image:")) text = text.replace(/^image_key: (img_[A-Za-z0-9_-]{1,252})\r?$/gm, "![飞书图片](lark-image:$1)");
   let prefix="\uE000TEAMX_MENTION_";
   while(text.includes(prefix))prefix+="x";
   const tokens=[], parts=[];let end=0;
@@ -361,7 +311,7 @@ export function markdownHTML(text, options) {
   }
   parts.push(text.slice(end));
   const source=parts.join("");
-  let html=makeMarkdown({...options,roomMentionPrefix:prefix,roomMentionTokens:tokens.length ? tokens : undefined}).parse(options.quotedMarkdown ? notificationMarkdown(source) : source);
+  let html=makeMarkdown({...options,roomMentionPrefix:prefix,roomMentionTokens:tokens.length ? tokens : undefined}).parse(options.prepareText ? options.prepareText(source) : source);
   for(const [index,item] of tokens.entries()){
     const token=`${prefix}${index}\uE001`;
     html=html.replaceAll(token,escapeHTML(item.raw)).replaceAll(encodeURIComponent(token),escapeHTML(encodeURIComponent(item.raw)));

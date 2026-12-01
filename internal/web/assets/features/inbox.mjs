@@ -1,20 +1,12 @@
 import { resolveAgentName } from "../agent-names.mjs";
-import { notificationOptions } from "../markdown.mjs";
 import { isSessionRecovering, memberExecutionMessage } from "../member-execution.mjs";
 
 // Member Inbox snapshots, pagination and retained reading position.
-export function createInbox({ env, settingsUI, notificationsUI, runtime, membersUI, policyUI }) {
+export function createInbox({ env, settingsUI, notificationsUI, runtime, membersUI, policyUI, platformMessages }) {
   const { document, renderMessageBody } = env;
   const { state, $, rpc } = runtime;
 
   let inboxView = null;
-
-  function notificationParticipant(person) {
-    if (!person) return "未知发送者";
-    let name = person.name || (person.is_receiver ? "我" : person.type === "app" ? "机器人" : person.id?.value ? `飞书用户 · …${person.id.value.slice(-6)}` : "未知发送者");
-    if (person.is_receiver && name !== "我") name += "（我）";
-    return name;
-  }
 
   function renderInboxTaskEvent(entry) {
     const section = document.createElement("section"); section.className = "activity-section";
@@ -62,10 +54,12 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
     };
     const id = (label, value) => add(label, value?.value, value?.namespace);
     const date = value => value && new Date(value).getTime() > 0 ? settingsUI.formatDate(value) : "";
+    add("平台",item.provider); add("频道",item.channel); add("类型",item.type);
+    if (platformMessages.present(item).unavailable) add("展示","平台展示适配未提供，保留已保存内容");
     add("实例",item.instance); id("来源租户",item.tenant); id("接收账号租户",item.receiver?.tenant);
     add("项目",item.project); add("项目 ID",item.project_id && String(item.project_id));
     add("会话",item.conversation?.name); id("会话 ID",item.conversation?.id);
-    if (item.sender) add("发送者",notificationParticipant(item.sender));
+    if (item.sender) add("发送者",platformMessages.participant(item,item.sender));
     if (entry.origin?.kind === "agent") add("代发",`Agent ${resolveAgentName(state.members,entry.origin.agent_id)} · ${entry.origin.status}`);
     if (entry.origin?.uncertain_send) add("发送状态","该会话有结果未确定的代发动作；仅作进展上下文");
     if (item.context_only) add("用途","进展上下文，不触发新的自动回复或待办");
@@ -80,7 +74,7 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
       if(element)settingsUI.bindSystemTime(element,()=>{element.textContent=date(value);});
     }
     id("消息 ID",item.message_id); id("回复消息",item.reply_to); id("根消息",item.root_id); id("话题 ID",item.thread_id);
-    if (item.mentions?.length) add("提及",item.mentions.map(at => `${at.all ? "@所有人" : "@" + notificationParticipant(at)}${at.id?.value ? `（${at.id.value}）` : ""}`).join("、"));
+    if (item.mentions?.length) add("提及",item.mentions.map(at => `${at.all ? "@所有人" : "@" + platformMessages.participant(item,at)}${at.id?.value ? `（${at.id.value}）` : ""}`).join("、"));
     if (item.attachments?.length) add("附件",item.attachments.map(a => `${a.type} · ${a.reference} · ${a.status === "not_read" ? "未读取" : a.status}`).join("\n"));
     const statuses = {not_checked:"尚未解析",resolved:"已核实",partial:"部分核实",unavailable:"暂不可读",unsupported:"暂不支持",mismatch:"来源不匹配"};
     add("来源状态",source.status && (statuses[source.status] || source.status));
@@ -241,95 +235,7 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
         }
       }
       view.page = data; view.pageNumber = pageNumber; view.status = status; view.after = after; view.end = end; view.error = "";
-      const scrollTop = $("inbox-member-view").scrollTop;
-      const entryKey = entry => entry.partition ? `${entry.partition}/${entry.seq}` : entry.seq;
-      const previous = new Map((prior?.page?.entries || []).map((entry, i) => [entryKey(entry), {entry, node:$("inbox-entries").children[i]}]));
-      const nodes = data.entries.map(entry => {
-        const old = previous.get(entryKey(entry));
-        if (old?.node && JSON.stringify(old.entry) === JSON.stringify(entry)) return old.node;
-        if (entry.type === "task_event") {
-          const section = renderInboxTaskEvent(entry);
-          if (old?.node?.querySelector("details")?.open) section.querySelector("details").open = true;
-          return section;
-        }
-        if (entry.type && entry.type !== "platform_notification") {
-          const section = document.createElement("section"); section.dataset.inboxSeq = String(entry.seq);
-          section.textContent = `#${entry.seq} · 无法识别的 Inbox 条目类型`; return section;
-        }
-        const section = document.createElement("section"); section.className = "activity-section";
-        const item = entry.item;
-        const source = item;
-        const provider = source.provider === "lark" ? "飞书消息" : source.provider === "gitlab" ? `GitLab · ${{events:"项目活动",todos:"我的待办"}[source.channel] || source.channel}` : `${source.provider} / ${source.channel}`;
-        const heading = document.createElement("header"); heading.className = "inbox-entry-header";
-        const seq = document.createElement("span"); seq.className = "inbox-entry-seq"; seq.textContent = `#${entry.seq}`;
-        const channel = document.createElement("span"); channel.className = "inbox-channel"; channel.textContent = entry.shared ? `共享 · ${provider} · ${{pending:"待阅读",confirmed:"已确认",skipped:"已跳过"}[entry.consumption] || ""}` : provider;
-        const time = document.createElement("time");
-        const created = new Date(entry.item.created_at), received = new Date(entry.received_at);
-        const date = created.getTime() > 0 ? created : received;
-        if (Number.isFinite(date.getTime())) {
-          time.dateTime = date.toISOString();
-          settingsUI.bindSystemTime(time, () => {
-            time.textContent = settingsUI.formatDate(date, {month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
-            time.title = `${created.getTime() > 0 ? "消息时间" : "接收时间"}：${settingsUI.formatDate(date)}`;
-          });
-        } else time.textContent = "时间未获取";
-        heading.append(seq,channel,time); section.append(heading);
-        const lark = source.provider === "lark", context = item.conversation || item.context;
-        const identity = document.createElement("div"); identity.className = "inbox-message-heading";
-        if (item.sender) {
-          const sender = document.createElement("h3"); sender.className = "inbox-sender"; sender.textContent = notificationParticipant(item.sender) + (entry.origin?.kind === "agent" ? " · Agent 代发" : "") + (item.action ? ` · ${item.action}` : "");
-          (lark ? identity : section).append(sender);
-        }
-        let chat;
-        if (lark ? ["group","topic"].includes(item.conversation?.type) : context) {
-          chat = document.createElement(lark ? "span" : "p"); chat.className = "inbox-chat";
-          const label = context?.name || "会话名称未获取";
-          if(lark)chat.setAttribute("aria-label",`群聊：${label}`);
-          let url;
-          try { url = new URL(context?.url); } catch { /* A source may have no original link. */ }
-          if (url && ["https:","http:"].includes(url.protocol) && !url.username && !url.password) {
-            const link = document.createElement("a"); link.textContent = label; link.href = url.href;
-            link.target = "_blank"; link.rel = "noopener noreferrer"; chat.append(link);
-          } else chat.textContent = label;
-          if(lark)identity.append(chat);
-        }
-        if(lark && identity.children.length)section.append(identity);
-        if (item.sender && item.changed) {
-          const change = document.createElement("p"); change.className = "inbox-change quiet";
-          change.textContent = "消息已变更 · 关联原消息，不自动重做已完成动作"; section.append(change);
-        }
-        const body = document.createElement("div"); body.className = "message-text";
-        const options = notificationOptions(view.info, state.operator, source, { seq: entry.seq, ...(entry.partition && {partition:entry.partition}), agent_id: member.agent_id, membership_id: member.membership_id });
-        renderMessageBody(body, item.text, state.operator, {...options, operatorNames:[state.operator,state.operatorDisplayName].filter(Boolean), ...(lark ? {compactLarkMentions:true} : {})});
-        section.append(body);
-        if(!lark && chat)section.append(chat);
-        if (item.truncated || item.metadata_truncated) {
-          const notice = document.createElement("p"); notice.className = "inbox-change quiet";
-          notice.textContent = item.truncated ? "正文已截断，内容可能不完整" : "部分名称、提及或附件信息已截断"; section.append(notice);
-        }
-        section.append(inboxSourceDetails(entry));
-        section.dataset.inboxSeq = String(entry.seq);
-        if (old?.node?.querySelector("details")?.open) section.querySelector("details").open = true;
-        return section;
-      });
-      const container = $("inbox-entries");
-      const unchanged = nodes.length === container.children.length && nodes.every((node, i) => node === container.children[i]);
-      if (!unchanged) {
-        const focused = document.activeElement;
-        const focusedRow = [...container.children].find(row => row.contains?.(focused));
-        const focusPath = [];
-        for (let child = focused; focusedRow && child !== focusedRow; child = child.parentElement) focusPath.unshift([...child.parentElement.children].indexOf(child));
-        // Keep retained nodes attached: replaceChildren would blur even reused nodes.
-        const retained = new Set(nodes);
-        for (const node of [...container.children]) if (!retained.has(node)) node.remove();
-        for (let i = 0; i < nodes.length; i++) if (container.children[i] !== nodes[i]) container.insertBefore(nodes[i], container.children[i] || null);
-        if (keepPosition && focusedRow && !focused.isConnected) {
-          let replacement = nodes.find(row => row.dataset.inboxSeq === focusedRow.dataset.inboxSeq);
-          for (const index of focusPath) replacement = replacement?.children[index];
-          (replacement || $("inbox-page")).focus({preventScroll:true});
-        }
-      }
-      $("inbox-member-view").scrollTop = keepPosition ? scrollTop : 0;
+      renderInboxEntries(view, prior, keepPosition);
       if (prior && !keepPosition) $("inbox-page").focus({preventScroll:true});
       if (action === "latest" && !view.notice?.includes("重新定位")) view.notice = "";
     } catch(error) {
@@ -337,6 +243,105 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
     } finally {
       if (inboxCurrent(view)) { view.loading = false; renderInboxStatus(view); renderInboxPagination(view); notificationsUI.renderNotificationPlatforms(); runtime.wake("inbox"); }
     }
+  }
+
+  function renderInboxEntries(view, prior, keepPosition = true) {
+    const member = view.member;
+    view.presentationKey = JSON.stringify(state.platformGuidance);
+    const scrollTop = $("inbox-member-view").scrollTop;
+    const entryKey = entry => entry.partition ? `${entry.partition}/${entry.seq}` : entry.seq;
+    const previous = new Map((prior?.page?.entries || []).map((entry, i) => [entryKey(entry), {entry, node:$("inbox-entries").children[i]}]));
+    const nodes = view.page.entries.map(entry => {
+      const old = previous.get(entryKey(entry));
+      if (old?.node && prior?.presentationKey === view.presentationKey && JSON.stringify(old.entry) === JSON.stringify(entry)) return old.node;
+      if (entry.type === "task_event") {
+        const section = renderInboxTaskEvent(entry);
+        if (old?.node?.querySelector("details")?.open) section.querySelector("details").open = true;
+        return section;
+      }
+      if (entry.type && entry.type !== "platform_notification") {
+        const section = document.createElement("section"); section.dataset.inboxSeq = String(entry.seq);
+        section.textContent = `#${entry.seq} · 无法识别的 Inbox 条目类型`; return section;
+      }
+      const section = document.createElement("section"); section.className = "activity-section";
+      const item = entry.item;
+      const source = item;
+      const presentation = platformMessages.present(source,item);
+      const provider = presentation.title;
+      const heading = document.createElement("header"); heading.className = "inbox-entry-header";
+      const seq = document.createElement("span"); seq.className = "inbox-entry-seq"; seq.textContent = `#${entry.seq}`;
+      const channel = document.createElement("span"); channel.className = "inbox-channel"; channel.textContent = entry.shared ? `共享 · ${provider} · ${{pending:"待阅读",confirmed:"已确认",skipped:"已跳过"}[entry.consumption] || ""}` : provider;
+      const time = document.createElement("time");
+      const created = new Date(entry.item.created_at), received = new Date(entry.received_at);
+      const date = created.getTime() > 0 ? created : received;
+      if (Number.isFinite(date.getTime())) {
+        time.dateTime = date.toISOString();
+        settingsUI.bindSystemTime(time, () => {
+          time.textContent = settingsUI.formatDate(date, {month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
+          time.title = `${created.getTime() > 0 ? "消息时间" : "接收时间"}：${settingsUI.formatDate(date)}`;
+        });
+      } else time.textContent = "时间未获取";
+      heading.append(seq,channel,time); section.append(heading);
+      const inlineIdentity = presentation.inlineIdentity, context = presentation.context;
+      const identity = document.createElement("div"); identity.className = "inbox-message-heading";
+      if (item.sender) {
+        const sender = document.createElement("h3"); sender.className = "inbox-sender"; sender.textContent = presentation.sender + (entry.origin?.kind === "agent" ? " · Agent 代发" : "") + (item.action ? ` · ${item.action}` : "");
+        (inlineIdentity ? identity : section).append(sender);
+      }
+      let chat;
+      if (context) {
+        chat = document.createElement(inlineIdentity ? "span" : "p"); chat.className = "inbox-chat";
+        const label = context.label;
+        if(context.ariaLabel)chat.setAttribute("aria-label",context.ariaLabel);
+        let url;
+        try { url = new URL(context?.url); } catch { /* A source may have no original link. */ }
+        if (url && ["https:","http:"].includes(url.protocol) && !url.username && !url.password) {
+          const link = document.createElement("a"); link.textContent = label; link.href = url.href;
+          link.target = "_blank"; link.rel = "noopener noreferrer"; chat.append(link);
+        } else chat.textContent = label;
+        if(inlineIdentity)identity.append(chat);
+      }
+      if(inlineIdentity && identity.children.length)section.append(identity);
+      if (item.sender && item.changed) {
+        const change = document.createElement("p"); change.className = "inbox-change quiet";
+        change.textContent = "消息已变更 · 关联原消息，不自动重做已完成动作"; section.append(change);
+      }
+      const body = document.createElement("div"); body.className = "message-text";
+      const options = platformMessages.markdownOptions(view.info, state.operator, source, { seq: entry.seq, ...(entry.partition && {partition:entry.partition}), agent_id: member.agent_id, membership_id: member.membership_id });
+      renderMessageBody(body, item.text, state.operator, {...options, operatorNames:[state.operator,state.operatorDisplayName].filter(Boolean)});
+      section.append(body);
+      if(!inlineIdentity && chat)section.append(chat);
+      if (item.truncated || item.metadata_truncated) {
+        const notice = document.createElement("p"); notice.className = "inbox-change quiet";
+        notice.textContent = item.truncated ? "正文已截断，内容可能不完整" : "部分名称、提及或附件信息已截断"; section.append(notice);
+      }
+      section.append(inboxSourceDetails(entry));
+      section.dataset.inboxSeq = String(entry.seq);
+      if (old?.node?.querySelector("details")?.open) section.querySelector("details").open = true;
+      return section;
+    });
+    const container = $("inbox-entries");
+    const unchanged = nodes.length === container.children.length && nodes.every((node, i) => node === container.children[i]);
+    if (!unchanged) {
+      const focused = document.activeElement;
+      const focusedRow = [...container.children].find(row => row.contains?.(focused));
+      const focusPath = [];
+      for (let child = focused; focusedRow && child !== focusedRow; child = child.parentElement) focusPath.unshift([...child.parentElement.children].indexOf(child));
+      // Keep retained nodes attached: replaceChildren would blur even reused nodes.
+      const retained = new Set(nodes);
+      for (const node of [...container.children]) if (!retained.has(node)) node.remove();
+      for (let i = 0; i < nodes.length; i++) if (container.children[i] !== nodes[i]) container.insertBefore(nodes[i], container.children[i] || null);
+      if (keepPosition && focusedRow && !focused.isConnected) {
+        let replacement = nodes.find(row => row.dataset.inboxSeq === focusedRow.dataset.inboxSeq);
+        for (const index of focusPath) replacement = replacement?.children[index];
+        (replacement || $("inbox-page")).focus({preventScroll:true});
+      }
+    }
+    $("inbox-member-view").scrollTop = keepPosition ? scrollTop : 0;
+  }
+
+  function renderSavedInbox() {
+    if (inboxCurrent(inboxView) && inboxView.page) renderInboxEntries(inboxView,{...inboxView});
   }
 
   function reset() { inboxView = null; $("inbox-entries").replaceChildren(); }
@@ -349,7 +354,9 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
       const member = membersUI.selectedAgent();
       if (state.info?.room_instance !== saved.info.room_instance || state.info?.room_id !== saved.info.room_id ||
         state.info?.service_epoch !== saved.info.service_epoch || member?.membership_id !== saved.member.membership_id) return;
-      inboxView = saved; $("inbox-entries").replaceChildren(...nodes);
+      inboxView = saved;
+      if (saved.presentationKey === JSON.stringify(state.platformGuidance)) $("inbox-entries").replaceChildren(...nodes);
+      else renderInboxEntries(saved);
       renderInboxStatus(saved); renderInboxPagination(saved);
     };
   }
@@ -374,6 +381,7 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
 
   return {
     mount,
+    renderSavedInbox,
     reset,
     captureReadingView,
     get inboxView() { return inboxView; },

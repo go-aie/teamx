@@ -2612,7 +2612,7 @@ test("notifications with missing or unknown channels never open the Events sourc
   const ui = await launch(api);
   for (const seq of [1, 2]) {
     const row = ui.document.getElementById(`message-${seq}`);
-    assert.equal(row.querySelector(".author").textContent, "gitlab · 通知");
+    assert.equal(row.querySelector(".author").textContent, seq === 1 ? "gitlab · 通知" : "GitLab · unknown");
     await row.querySelector(".author").emit("click");
     await row.querySelector(".avatar").emit("click");
     assert.equal(ui.el("notification-detail").open, false);
@@ -3112,7 +3112,7 @@ test("Lark Inbox separates channel, sender and conversation while retaining sour
   assert.match(part(rows[5],"inbox-change quiet").textContent,/不自动重做已完成动作/);
   assert.equal(part(rows[5],"message-text").textContent,"更正后的正文");
   assert.equal(part(rows[6],"inbox-chat").textContent,"迭代v0.10.0");
-  assert.equal(part(rows[6],"message-text").markdownOptions.compactLarkMentions,true);
+  assert.equal(part(rows[6],"message-text").markdownOptions.nativeTokens.length > 0,true);
   assert.equal(part(rows[6],"message-text").textContent,items[6].text);
   assert.match(elementText(part(rows[6],"inbox-source-details")),/测试用户（我）/);
   assert.equal(part(rows[7],"inbox-sender").textContent,"本人姓名（我） · Agent 代发");
@@ -3137,7 +3137,7 @@ test("Room attachment rendering binds the saved integration message and excludes
   assert.equal(query.has("membership_id"), false);
   const ordinary = ui.el("messages").children.find(el => el.id === "message-2").querySelector(".message-text").markdownOptions;
   assert.equal(ordinary.attachmentURL, undefined);
-  assert.equal(ordinary.quotedMarkdown, undefined);
+  assert.equal(ordinary.prepareText, undefined);
   assert.deepEqual(ordinary.memberNames, []);
 });
 

@@ -1,10 +1,10 @@
 # TeamX 第二阶段：Gordis 进程内扩展与按需编译方案
 
-状态更新：2026-11-30。**P2r.1a Skill／help 贡献闭环和 P2r.1b Agent／接入选择已实施，见[指引记录](implementation/architecture/platform-guidance.zh.md)及[能力摘要记录](implementation/architecture/platform-capabilities.zh.md)；P2r.1c 及后续单元未实施。** P0 基线与交接、[P1a 公共目录解耦](implementation/architecture/platform-catalog.zh.md)、[P1b 外部工具装配](implementation/architecture/extension-assembly.zh.md)、[P2n 通知运行绑定](implementation/architecture/notification-runtime.zh.md)、[P2t 所选工具运行边界](implementation/architecture/tool-runtime.zh.md)及[P4a DSH 工厂](implementation/architecture/agent-factory.zh.md)已完成，不重复实施。P2r／P3／P5 尚未完成；P4b 已有后续执行、恢复等可复用积累，但能力归属整理与完整出口未闭环。P0 历史证据见[交接记录](implementation/architecture/plugin-handoff.zh.md)，第一阶段范围仍以[模块边界方案](ARCHITECTURE-MODULE-BOUNDARIES-ANALYSIS.zh.md)为准。
+状态更新：2026-12-01。**P2r.1a Skill／help 贡献闭环和 P2r.1b Agent／接入选择已实施，见[指引记录](implementation/architecture/platform-guidance.zh.md)及[能力摘要记录](implementation/architecture/platform-capabilities.zh.md)；P2r.1c 平台消息展示贡献已实施，见[消息展示记录](implementation/architecture/platform-messages.zh.md)，P2r.1 里程碑已闭合，P2r.2 及后续单元待实施。** P0 基线与交接、[P1a 公共目录解耦](implementation/architecture/platform-catalog.zh.md)、[P1b 外部工具装配](implementation/architecture/extension-assembly.zh.md)、[P2n 通知运行绑定](implementation/architecture/notification-runtime.zh.md)、[P2t 所选工具运行边界](implementation/architecture/tool-runtime.zh.md)及[P4a DSH 工厂](implementation/architecture/agent-factory.zh.md)已完成，不重复实施。P2r／P3／P5 尚未完成；P4b 已有后续执行、恢复等可复用积累，但能力归属整理与完整出口未闭环。P0 历史证据见[交接记录](implementation/architecture/plugin-handoff.zh.md)，第一阶段范围仍以[模块边界方案](ARCHITECTURE-MODULE-BOUNDARIES-ANALYSIS.zh.md)为准。
 
-当前源码对照为 TeamX `3644910` 加工作树，复核范围及定向验证见第 9.0.3 节。11 月 28 日的动态平台身份提示、交互卡片和包组装复核保留在第 9.0.1、9.0.2 节；其中旧提交哈希受仓库历史重写影响，不作为当前可解析版本。各平台底层实现、公共目录及通知内核已有较好隔离，卡片呈现及连接／选择职责也已有分离；后续 Session 兼容与执行恢复成果按第 7 节复用。剩余 Room 应用依赖、指引贡献和产品选择尚未闭环，不能把上述准备计作完整 P2r 或代码／资源裁剪完成。
+2026-11-30 复核基线为 TeamX `3644910` 加当时工作树，范围及定向验证见第 9.0.3 节；2026-12-01 的 1c 设计约束对照为 `e7953bc` 加当前工作树，该次仅调整方案。本次在 `8eb9c13` 加既有工作树上完成 1c 消息展示；Room 应用依赖和产品选择尚未闭环。11 月 28 日的动态平台身份提示、交互卡片和包组装复核保留在第 9.0.1、9.0.2 节；其中旧提交哈希受仓库历史重写影响，不作为当前可解析版本。已有底层实现、公共目录、通知内核和卡片边界直接复用，Session 兼容与执行恢复成果按第 7 节保留，不能将这些准备计作完整 P2r 或代码／资源裁剪完成。
 
-**四个里程碑保持 P2r.1 → P2r.2 → P5a → P5b，但不再作为四次实施单。实际推荐顺序：P2r.1a → P2r.1b → P2r.1c → P2r.2a → P2r.2b → P2r.2c → P2r.2d → P5a → P5b。P2r.1a／1b 已完成，下一步为 P2r.1c 的平台消息展示贡献，范围见第 9.1.1 节。** P5 是既有产品包组装的明确后续落点。本轮先贯通平台通知／工具及其依赖和资源，不要求其他差异内容同步插件化。P3 改为有实际生命周期收益时选择的独立支线；P4b 随第二后端需求收敛，不作为平台主线前置。分项范围、前置与停止点见第 9.1、9.6 节。
+**四个里程碑保持 P2r.1 → P2r.2 → P5a → P5b，但不再作为四次实施单。实际推荐顺序：P2r.1a → P2r.1b → P2r.1c → P2r.2a → P2r.2b → P2r.2c → P2r.2d → P5a → P5b。P2r.1a／1b／1c 已完成，下一步为 P2r.2a 的连接与授权操作，范围见第 9.1.1 节。** P5 是既有产品包组装的明确后续落点。本轮先贯通平台通知／工具及其依赖和资源，不要求其他差异内容同步插件化。P3 改为有实际生命周期收益时选择的独立支线；P4b 随第二后端需求收敛，不作为平台主线前置。分项范围、前置与停止点见第 9.1、9.6 节。
 
 空间／多用户的发布顺序与验收状态仍由[空间方案第 11.2 节](WORKSPACE-AND-MULTI-USER-ANALYSIS-PLAN.zh.md#112-唯一联合实施顺序)维护，本方案仅排列扩展支线内部顺序。S1／S2 已实施；后续认证、SRT 与 Linux 打包已有代码及不同层次证据，未关闭的真实组合出口按空间方案及其实施记录保留。无需重做这些实现，也不能用它们宣称 Gordis P3／P5 完成。两条路线不互设新增前置；共享文件／owner 的修改顺序协调，不同时改写同一接缝。
 
@@ -390,14 +390,14 @@ Agent 只投影平台名称／Provider、能力摘要、接入路径是否可用
 | `internal/room/host_tools.go` 及当前部署能力适配 | 只将其中 sharedGitLabSkill 等平台说明交还平台贡献；原限制／策略继续由现有 owner 决定，不借指引迁移重新设计隔离 |
 | `internal/room/service_config.go`、`runtime_assembly.go`、`service.go`、`dsh_lifecycle.go`／`dsh_host.go`、`agent_roles.go`、`platform_identity_context.go` | 传递只读视图，连接短能力事实和名称投影；按需更新实际调用点，不挪动模型／身份／输入 owner |
 | `internal/room/prompts/agent-guide.md`、`prompts/assistant.md` | 通用化固定指南，保留授权／恢复／发布等共有约束 |
-| `internal/room/ui_http.go`；`internal/web/assets/{application.mjs,index.html}`、`features/{conversation,inbox,platform-interactions}.mjs`；`markdown.mjs`、`avatars.mjs` 及拟新增平台聚合入口 | 提供摘要及统一前端贡献装配，迁出平台消息／Markdown／头像知识，复用卡片；其他设置业务和资源裁剪按第 5.3 节分期 |
+| `internal/room/ui_http.go`；`internal/web/assets/{application,platform-contributions}.mjs`、`index.html`、`features/{conversation,inbox,platform-interactions}.mjs`、`markdown.mjs`、`avatars.mjs` | 1b 已提供摘要及卡片选择；1c 扩展现有贡献入口，迁出平台消息／Markdown／头像知识；其他设置业务和资源裁剪按第 5.3 节分期 |
 | `testdata/external-tool`；`docs/extensions.zh.md`；现有 guidance／Skill／卡片测试 | 外部作者贡献及实际读取样例，明确主题缺失／未选／受限语义，更新为行为与选择验证 |
 
 第 5.2／5.3 节描述 P2r.1 的总体设计，实际按第 9.1.1 节的 P2r.1a 指引读取、P2r.1b Agent／接入、P2r.1c 消息展示分别交付。每单元都包含其合同、生产接入、必要兼容和验证，不能先只交合同／资源目录，再把所有行为留到最后。只有三个单元均通过才声明 P2r.1。复用 K1／K2／K3 有效证据；不顺带实现 P2r.2 的全部运行依赖隔离、P5 的产品配方构建或资源物理裁剪。
 
-### 5.3 平台前端贡献与 provider／type 归属（未实施）
+### 5.3 平台前端贡献与 provider／type 归属（1b 装配与 1c 消息展示已接入）
 
-前端解耦属于平台插件化范围，既包括连接／选择交互卡片，也包括聊天与 Inbox 中的平台消息。前端不能仅把按钮隐藏，而仍要求每新增一个平台就修改通用消息、Markdown、头像和设置分派。最初接点复核到 `557940a` 加当时工作树，当前差异见第 9.0.3 节；K2 已有的卡片工厂／协调器直接复用，以下是尚需补齐的设计。
+前端解耦属于平台插件化范围。1b 已接通接入摘要及连接／选择卡片装配，1c 已处理聊天与 Inbox 中的平台消息，接口、迁移与验证见[消息展示记录](implementation/architecture/platform-messages.zh.md)。2026-12-01 对照 `e7953bc`，现有 `platform-contributions.mjs` 与 `application.mjs` 直接复用；早期接点及第 9.0.3 节保留为历史输入。1c 的目标是减少公共渲染器中的平台知识，同时保持信息、调用路径和维护入口清晰；不以文件拆得更多作为完成标准。
 
 #### 5.3.1 类型按协议 owner 划分
 
@@ -414,35 +414,38 @@ Agent 只投影平台名称／Provider、能力摘要、接入路径是否可用
 
 #### 5.3.2 一处前端贡献装配，多处消费
 
-建议新增 `features/platforms/{provider}.mjs` 作为各平台前端聚合入口，复用现有卡片／授权／设置模块；不强制一次搬迁所有文件。首版形状为普通本地 JS 对象，不新增运行时安装器：
+扩展现有 `internal/web/assets/platform-contributions.mjs`，由 `application.mjs` 统一注入消息展示能力；现有 `createSelectedPlatformCards` 及其卡片／授权生命周期保持。每个平台只按需要组织本地实现，不强制新增 `features/platforms/` 目录，也不要求每个字段单独一个文件。1c 首版只增加实际消息消费者需要的普通函数，例如：
 
 ```js
-// Proposed shape, not implemented; actual functions stay in provider modules.
-const contribution = {
-  provider: "lark",
-  messages: { presentNotification, markdownOptions, avatarLabel },
-  interactionCards: createLarkCards, // existing (provider, operationType, kind) tuples
-  settings: { createConnection, createNotifications }, // reuse existing implementations
-};
+// Proposed message hooks only; existing card factories stay in place.
+const messages = { presentNotification, markdownOptions, avatarLabel };
 ```
 
-`application.mjs` 是唯一装配点，按第 5.2.5 节服务摘要选择贡献；同一集合注入 conversation、Inbox、Markdown、头像、交互协调器和设置宿主，不让每个消费者再注册一份平台全集。 公共消息／Markdown／头像模块不反向静态导入平台聚合模块；平台可复用公共控件与安全渲染辅助，依赖方向由装配层闭合。重复 Provider 或卡片键明确失败，已有交互键表仍由原协调器维护，不新增第二套 enabled 状态／观察缓存。平台标签和支持项复用服务公开元数据，具体频道、原生对象及字段展示由所属模块提供。
+函数名和输入／输出在开工时按真实调用确定，允许合并作用相近的小接口。标题／上下文、正文及头像适配应同步、只读，不访问网络、不读 Skill、不探测权限，也不修改原消息或派生独立缓存；图片下载仍沿原附件代理。只为 1c 新建平台 registry、订阅／权限状态或单独的观察调度均不在范围内。
+
+`application.mjs` 按第 5.2.5 节已有作用域摘要装配同一组消息贡献，供 conversation、Inbox、Markdown 和头像消费。公共消费者不反向静态导入平台全集；平台可复用公共控件与安全渲染辅助。重复 Provider 明确失败，已有卡片键表及协调器直接复用。平台名称和支持范围取现有公开元数据，频道／原生字段由所属模块解释，不为 1c 重写设置模块或预建未使用的 settings 钩子。
 
 平台消息适配只解释已保存内容和公开来源证据，输出标题／发送者／上下文等展示值、正文处理选项及受限附件引用。通用层保留消息容器、时间线、作者角色、时间、Seq、阅读位置、公共消费状态、Markdown 转义和安全链接／图片 DOM。原生图片引用解析、上传 URL 识别、原生 mention 与正文规整移到平台适配，不能只把 `larkImages` 等开关改个名字而继续在通用 Markdown 内判断 Provider。
 
+这里的“统一”限定为业务事实的来源和平台规则的归属：后端沿现有职责提供准确身份、来源／目标、内容完整性及权限／消费等事实；前端所选平台模块保留必要的内容语法适配，公共渲染器负责排版、安全 DOM、时间显示和图片预览。展示适配只呈现后端已确定的事实，不重新推断身份、权限或办理状态，也不以显示结果替代 Agent 正式输入。不要求前端 JS 和后端 Go 共用格式化函数，或把全部渲染搬到后端。
+
+聊天和 Inbox 可以有不同排版，但已有发送者、来源／目标、时间、回复关系、截断或未读取材料等信息不能因展示精简丢失或互相矛盾；已有详情／原操作入口保持可达，不补造缺失事实。Markdown 扩展以必要的结构化字段、受限解析钩子或 token 接入，通用层负责最终安全渲染；不开放任意 HTML 返回口，也不为迁移引入通用插件模板引擎。
+
+现有少量文案解析可继续承担受限展示或历史兼容，不自动列为后续迁移任务。发现重复实现或实际信息不一致时，优先在相关调用族中复用已有后端能力，并以减少总复杂度为取舍依据；不为删除前端正则单独新增正文片段协议或完整富文本结构。此约束不新增实施阶段，也不扩大已完成单元及 P2r.2 的范围。
+
 Go 的 `guidance` 值只携带说明和公开元数据，不承载 JS 函数或所有前端业务类型。前端贡献来自构建时选入的可信本地模块，服务不会下发可执行 JS／任意 HTML；平台渲染不得绕过原同源附件代理、来源／账号授权、转义和链接限制。后续外部前端模块如何随产品配方交付由 P5 的资源合同承接，不因公开通知 Provider 能贡献 Skill 就宣称任意第三方卡片已经可安装。
 
-设置宿主按贡献调用平台自己的连接／通知／工具 UI，平台保持原生字段、校验与流程差异；不追求一份表单 schema 描述所有 OAuth／PAT／过滤器。授权观察继续用原单一 SSE／调度和 Space／Room 作用域，取消、敏感输入释放、晚到响应和原操作回执合同保持。
+设置业务按第 5.3.3 节随 P2r.2 的完整操作处理，平台保持原生字段、校验与流程差异。1c 复用原单一 SSE／调度和 Space／Room 作用域，取消、敏感输入释放、晚到响应和原操作回执合同保持；不迁设置表单或新增通用表单 schema。
 
 #### 5.3.3 当前平台知识的位置与阶段边界
 
 | 当前入口 | 具体耦合 | 处理单元 |
 | --- | --- | --- |
-| `features/conversation.mjs` | GitLab events／todos 的作者标题，平台消息渲染选项及固定接入按钮 | P2r.1 从所选消息／展示贡献获取标题和正文选项；公共时间线不动 |
+| `features/conversation.mjs` | GitLab events／todos 的作者标题和平台消息渲染选项；接入按钮已由 1b 接通摘要 | 1c 从消息贡献获取标题和正文选项；保留已完成接入选择与公共时间线 |
 | `features/inbox.mjs` | 飞书／GitLab 的来源标题、发送者／群上下文排列 | P2r.1 平台消息适配提供展示数据，公共 Inbox 保留 Seq／消费及分页 |
 | `markdown.mjs` | `notificationOptions`、GitLab 上传链接、飞书 image_key／原生 mention | P2r.1 迁出原生解析，公共 Markdown 继续控制转义、链接、图片和预览；代理授权后端不在此改写 |
 | `avatars.mjs` 及平台样式 | 固定品牌缩写／标识和专用图标／样式 | P2r.1 由平台提供展示值，公共层保留稳定颜色、尺寸与通用回退；专用资源物理排除留 P5b |
-| `features/interaction-cards/*`、`interaction-view.mjs` | 已有平台工厂与旧记录兼容边界 | P2r.1 接入同一有效贡献集合，不重做 K2，不将 provider／kind 编码进时间线 |
+| `platform-contributions.mjs`、`features/interaction-cards/*`、`interaction-view.mjs` | 1b 已有卡片选择、原工厂及旧记录兼容边界 | 1c 在现有贡献入口增加消息能力，保留原键表及生命周期，不重做卡片装配 |
 | `features/connections.mjs`、`notifications.mjs`、`members.mjs`、`onboarding.mjs` | 平台字段、默认范围、能力选择、修改与结果分派 | P2r.1 先选择／展示贡献；涉及实际查询、配置和权限的完整操作随 P2r.2 迁移，不能为展示抽象复制 owner |
 | `features/workspace.mjs`；`application.mjs` 中平台授权／通知观察列表 | 仓库／来源类型和平台观察分派 | P2r.2 随受影响的绑定／配置操作接入窄适配，复用原观察调度，不在 P2r.1 重写全部 Workspace |
 | `application.mjs`、`internal/web/embed.go`、HTML／CSS／模块引用清单 | 静态导入或 embed 仍会带入未选平台 | P2r.1 新增模块须能正常服务；P5b 再按产品配方生成／选择前端入口与实际资源清单，并核对传递 import、样式和图标 |
@@ -455,7 +458,27 @@ P2r.1 覆盖消息与只读展示及有效注册，不要求一次重写全部�
 
 部署不允许与未编入模块分别表达：前者可保留已编入模块的只读历史呈现，禁止新授权／提交；后者保留通用只读提示，未完成业务按缺能力保护。原合法取消仍由服务端决定。平台未知时保留完整 Provider／channel／type 证据，不能把状态猜成成功、取消或空消息。
 
+消息展示能力与可执行能力分别使用同一选择事实：已选入 Catalog、具备本地展示适配的平台，即使 `allowed=false` 仍可解释原历史内容；新授权／提交沿原策略拒绝。不能直接复制卡片工厂按 allowed 过滤的方式隐藏历史消息展示。未选平台即使静态 JS 仍在资源全集中，也只走通用回退；不为显示历史自动启用平台或查询账号。
+
 复用现有消息／Markdown／卡片测试，补以下行为：所选平台在聊天和 Inbox 的同一内容一致；不选飞书时无飞书可执行入口且历史正文可读；一个测试用新 Provider 不修改通用模块即可参与展示；同名 kind 跨 Provider 不串卡片；未知 Provider／kind／type 有准确回退；图片／mention／外链和作用域保护不退化。组件与受影响浏览器样本足够时不重跑整套平台验收；P5b 另查产物内容，不以 DOM 隐藏代替资源裁剪证据。
+
+#### 5.3.5 1c 内部的增量交付与停止点
+
+| 完整行为单元 | 同次交付与验证 | 独立停止点 |
+| --- | --- | --- |
+| 标题、上下文和头像 | 同一贡献接通聊天与 Inbox，保留原作者／来源事实、公共容器和未知回退 | 原生正文仍可使用原适配，只声明本展示行为完成；现有工具／读取流程和设置保持原样 |
+| 原生正文解析 | 按平台及图片／mention 等完整行为逐项迁移，同时覆盖两个展示入口、代码块／链接上下文、代理与转义反例 | 每项保持默认完整产品可用，不累计到最后补安全测试，不声称其他平台解析已迁完 |
+| 扩展性与剩余耦合核对 | 测试 Provider 无需修改通用渲染器；核对剩余平台分支、作用域切换、历史重绘与所选贡献集合 | 上述相关行为均结案才声明整个 1c 完成；物理资源排除仍留 P5b |
+
+每项包含最小合同、真实消费及必要验证，不能先堆一组未使用接口。维护者应能从 `platform-contributions.mjs` 追到所属平台实现与测试；若接口／调用层数增加却没有减少公共平台分支，应合并函数或缩小单元。长期代码名称按行为命名，不增加 1c 阶段专用运行层。
+
+#### 5.3.6 信息完整性与 Agent 输入约束
+
+1c 原则上只调整前端呈现，固定指南、动态能力／身份供给、Skill 读取、正式输入读取和后端材料准备保持原合同。以现有 `dsh_host.go`、`dsh_materials.go` 及正式读取链核对输入来源；生产 Inbox 内容仍须经过正式读取，不为 UI 一致性将其提前塞入 turn。显示用精简文本不得回写保存正文或替代模型输入，前端也不根据显示结果宣布材料已读／任务完成。
+
+验收使用同一业务来源的已保存样本，对照聊天／Inbox 展示与原正式读取／材料事实，保留各自的 Seq 和定位范围；核对身份、目标、正文及截断／未覆盖信息，允许排版和表达粒度不同。后端路径未改时复用其现有验证，前端补受影响组件与代表浏览器样本；不为检查展示建立第二套 Agent 上下文组装器。
+
+纯前端 1c 不新增真实模型验收门槛。1a／1b 的任务指引选择、账号保持和能力／权限区分等真实模型判断证据单独记录，不由浏览器或离线 ACP 结果代替，也不作为无关 1c 展示单元的统一前置。若某项必须改变提示词、正式读取或材料输入，先另列具体范围和验证依据，再判断其阶段归属，不能计为纯展示迁移通过。
 
 ## 6. 平台可选装配与保存内容
 
@@ -708,7 +731,7 @@ P5 复用现有 `scripts/package.mjs`、依赖锁、`bundle-files.json`、manife
 - **前端已分离，选择尚未贯通。** `platform-interactions.mjs` 接收工厂，平台卡片互不导入；`application.mjs` 仍选入三平台。`interaction-view.mjs` 仅在读取边界把旧空 provider 选择解释为飞书。P2r.1 接通所选能力与现有工厂／入口，保留未知种类只读提示和原兼容语义；P5b 另查 JS 传递 import 与 `assets/features/interaction-cards/*.mjs` 的 embed，不把工厂未注册等同于资源未进入产物。
 - **后端已按职责整理，依赖仍在 Room 内。** 飞书连接已移入 `platform_connect_lark.go`，选择的原生校验／查询／核验分在三个平台文件；`platform_selection_lifecycle.go` 共用版本重查、终态提交，`platform_member_accounts.go` 承接原公共账号准入。`platform_connect.go`、`platform_selection_handlers.go`、`platform_operation_summary.go` 仍固定分派，公共选择结构仍引用原生 Chat／Project／Repository／Filter 类型。P2r.2 处理这些剩余装配和 Go 类型依赖，不再把平台流程拆文件列成待办。
 - **结果协议与指引分别迁移。** 平台负责准确业务摘要，核心负责保存、冻结和原交付；现有 JSON／CLI／HTTP、旧记录与 `ResultRef` 保持。后续提取能力不能因统一命名丢失取消期间已发生效果、远端返回后重查、并发胜出回执及保存后才唤醒的语义，也不能将展示摘要当作新授权或业务已完成。
-- **主路线与阶段状态保持。** Skill 的公开作者入口、共享内容随选择、产品实现依赖、Gordis 接入和资源裁剪未由 K1／K2／K3 完成；其中 Skill／help 后由 P2r.1a 闭合。下一单元为 P2r.1c，父级里程碑及 P3／P4b 的可选地位不变。
+- **主路线与阶段状态保持。** Skill 的公开作者入口、共享内容随选择、产品实现依赖、Gordis 接入和资源裁剪未由 K1／K2／K3 完成；其中 Skill／help 后由 P2r.1a 闭合。此处为 1c 实施前的复核结论；当前下一单元为 P2r.2a，P3／P4b 的可选地位不变。
 
 ### 9.0.3 当前源码复核（2026-11-30）
 
@@ -733,7 +756,7 @@ P5 复用现有 `scripts/package.mjs`、依赖锁、`bundle-files.json`、manife
 | P0／P1a／P1b | 已完成基线、公共目录与工厂解耦、外部工具正常装配；保留原记录，不重复实施 | 已验收的原 R 合同与公开入口 |
 | P2n／P2t | 已完成所选飞书来源／调用族运行绑定及原授权／结清保持，尚非全 Provider 可选 | P1b、原通知／Calls／动作 owner 合同 |
 | P4a | 已完成 DSH 工厂与宿主合同；不表示全部 DSH 服务已由 Gordis 管理 | 原 R5b.1 及实际后端生命周期 |
-| P2r.1 | 部分完成里程碑；1a 指引读取与 1b Agent／接入已验收，1c 消息展示待实施 | 已有 P1b／P2n／P2t；不等待 P3 或产品依赖全部隔离 |
+| P2r.1 | 已完成里程碑；1a 指引读取、1b Agent／接入与 1c 消息展示已验收 | 已有 P1b／P2n／P2t；不等待 P3 或产品依赖全部隔离 |
 | P2r.2 | 待实施里程碑；按 2a–2d 操作单隔离代表 Provider 的剩余依赖 | 已有运行合同；最终验收复用 P2r.1，同一接缝的改动顺序实施 |
 | P5a | 待实施；明确产品配方、生成平台选择入口并实际构建默认、裁剪及外部扩展组合 | P1b、对应 P2r.1／P2r.2；仅实际使用 Gordis 服务的组合要求其 P3 |
 | P5b | 待实施；平台贡献接入 core／standard／full 的资源／打包及旧数据校验 | P5a 及现有打包流水线，不重做 S5.0，不要求其他差异同时插件化 |
@@ -742,7 +765,7 @@ P5 复用现有 `scripts/package.mjs`、依赖锁、`bundle-files.json`、manife
 
 平台／后端各自验收并保留当前完整功能。共享装配点发生冲突时顺序实施，不据此并行修改同一 owner；单服务 P3 通过也不能宣称所有实现已可裁剪。
 
-**粒度判定：** 四项作为成果里程碑仍合适，直接作为四个实施／PR 范围已经过粗。P2r.1 经后续讨论增加了 Agent、接入与平台消息展示；P2r.2 本身横跨账号授权、通知、工具及历史读取。继续把它们各压成一个大实施单，会同时修改多个接缝，增加失败定位与验收成本。现改为下列九个实施单元；1a 已实施，其余仍待实施，不改变已完成 P0／P1／P2n／P2t／P4a 的范围。
+**粒度判定：** 四项作为成果里程碑仍合适，直接作为四个实施／PR 范围已经过粗。P2r.1 经后续讨论增加了 Agent、接入与平台消息展示；P2r.2 本身横跨账号授权、通知、工具及历史读取。继续把它们各压成一个大实施单，会同时修改多个接缝，增加失败定位与验收成本。现改为下列九个实施单元；1a／1b／1c 已实施，其余仍待实施，不改变已完成 P0／P1／P2n／P2t／P4a 的范围。1c 内部按第 5.3.5 节的完整展示行为递进，不要求一次 PR 迁完全部原生解析。
 
 #### 9.1.1 推荐实施单元、依赖与出口
 
@@ -750,7 +773,7 @@ P5 复用现有 `scripts/package.mjs`、依赖锁、`bundle-files.json`、manife
 | --- | --- | --- | --- |
 | **P2r.1a：Skill／help 贡献闭环（已完成）** | 工具／平台指引经公开声明进入 Catalog，正常 Skill、主题、专用 help 与 tools Workflow 按选择读取；迁内置正文和 GitLab 受限说明，贯通外部工具作者样例 | 已有 P1b／P2n／P2t；不要求前端消息或全部 Go 依赖隔离 | 默认、空选择及不选飞书的资源读取正确，准确入口与受限说明保持，外部 module 可贡献并实际读取；未知主题／未选资源明确拒绝。此时固定 Agent 指南／UI 可仍保留待迁部分，只声明 1a |
 | **P2r.1b：Agent 与接入引导选择（已完成）** | 使用 1a 资源，通用化固定 Agent／助理／usage，引入短能力事实；现有 UI／platforms list 暴露同一摘要，首页接入和已有交互卡片注册跟随选择 | P2r.1a；复用 K2／K3 和平台身份快照，不要求 1c 消息正文适配 | 新建／保存 Session 的信息取得及兼容正确；无账号能接入、部署不允许不推荐授权、未选平台无入口；卡片作用域及冻结回执保持。消息原生展示仍可保留旧适配，只声明 1b |
-| **P2r.1c：平台消息展示贡献** | 聊天与 Inbox 的通知标题／上下文、Markdown 原生图片／mention、头像由同一前端贡献集合提供，公共渲染器不再枚举平台 | P2r.1b 的摘要／装配接点；原消息及附件合同 | 所选内容在两处一致，测试新 Provider 无需改通用渲染器；未知平台回退和图片／链接保护保持，不改 Seq／消费。1a／1b／1c 都通过才声明 P2r.1 |
+| **P2r.1c：平台消息展示贡献（已完成）** | 扩展现有贡献入口，按第 5.3.5 节逐项交付标题／上下文／头像、原生正文解析及扩展性核对；聊天与 Inbox 共用小型只读适配 | 已完成 P2r.1b 的摘要／装配接点；原消息及附件合同 | 两处事实一致，未知／禁用／历史回退及图片安全保持；按第 5.3.6 节核对信息与 Agent 输入边界，不改 Seq／消费，不新增上下文组装或权限状态。相关行为全部结案才声明 1c，1a／1b／1c 都通过才声明 P2r.1 |
 | **P2r.2a：连接与授权操作** | 收敛代表 Provider 的连接核验、选择、授权／刷新／撤销及其设置／卡片接缝，复用 K3 处理器，将原生规则与公共生命周期真正分开 | 原账号／凭据／操作合同；代码准备不硬等 1c，但共用接缝顺序实施 | 同一操作 ID、凭据代际、并发／取消／迟到效果／重启恢复完整，原 writer／flight／lease 不复制；声明该操作族已隔离，不声明整个 Provider 完成 |
 | **P2r.2b：通知配置到持久收件** | 从原订阅设置及默认范围，经平台准入／查询适配到持久收件后确认，连同受影响通知 UI 形成闭环 | 2a 中本调用链需要的账号合同，已有 P2n／通知 owner | 配置／scope 版本、停用／撤权、pending／去重、取消及恢复保持；平台配置规则离开通用准入，无新增收件 owner；不重做 P2n |
 | **P2r.2c：工具与动作运行接缝** | 处理阻碍代表 Provider 隔离的受管调用族及对应工具／引用／图片展示接缝，保留已有 P2t，仅补剩余固定分派和原生依赖 | 2a 的账号合同、原工具／Calls／动作合同；实际用到通知材料时才依赖相关 2b 出口 | 准确账号、读取／执行、最终 dispatch、图片 pin、幂等、unknown／晚到结果、撤权等待均经原 owner；每次按一个完整调用族验收，不能把迁接口视作完成 |
@@ -762,20 +785,20 @@ P5 复用现有 `scripts/package.mjs`、依赖锁、`bundle-files.json`、manife
 
 P2r.2d 是历史读取／离线升级的实际行为交付，不是所有遗留问题或补测试的兜底阶段。账号记录的原生类型在 2a 随账号操作解决，通知配置类型在 2b 解决，工具动作类型在 2c 解决；2d 只处理保存内容链上的剩余类型和最终必要依赖核对。测试、故障与恢复从各单元首次接入时完成，不累计到最后，也不每个单元重复完整历史矩阵。
 
-**P2r.1a／1b 已完成，下一单元为 P2r.1c。** 1a 的完成范围见[指引记录](implementation/architecture/platform-guidance.zh.md)，1b 见[能力摘要记录](implementation/architecture/platform-capabilities.zh.md)。两项已接通公开贡献、实际读取、Agent／UI 摘要和接入选择；1c 继续闭合消息展示。目标类型中仅后续 1b／1c 消费的字段和 JS 钩子可到对应单元再引入；1b 引入摘要与卡片选择，1c 再扩展消息展示贡献，避免预建空实现。三个单元可各自停留在默认完整产品可用的状态，全部通过才关闭 P2r.1 里程碑。
+**P2r.1a／1b／1c 已完成，下一单元为 P2r.2a。** 分别见[指引记录](implementation/architecture/platform-guidance.zh.md)、[能力摘要记录](implementation/architecture/platform-capabilities.zh.md)及[消息展示记录](implementation/architecture/platform-messages.zh.md)。三个单元均已接通实际消费，P2r.1 里程碑闭合；产品代码与资源物理裁剪仍由 P5 验证。
 
 P3 不列为近期必做，只有能删除真实重复装配／协调代码时再选服务实施；适配仅包一层 Start／Stop 或要求新增第二个关闭权威时暂缓。P4b 与 Codex 方案按真实需求交接，共用准备一次实现、分别记录验收；不能据此宣称 Codex 已支持，也不强行把 DSH 全部改成通用 ACP 内核。
 
 #### 9.1.2 设计成熟度与实施放行
 
-| 单元 | 当前设计依据 | 仍需在开工时具体化 |
+| 单元 | 设计及实现依据 | 开工或后续改动时核对 |
 | --- | --- | --- |
-| 1a | 第 5.2.1–5.2.3 节已有候选值合同、归属、组装与原读取链 | 最终类型／方法名、每入口对应字段、旧 Skill 兼容及外部 module 的一条完整轨迹；优先开工 |
-| 1b | 第 5.2.4–5.2.5 节已有摘要字段、固定指南／动态事实与现有 UI 接点 | 本地快照锁边界、供给／失败重供、旧 Session／角色采用新指南的实际路径 |
-| 1c | 第 5.3 节已有贡献装配、类型归属、安全渲染与未知回退 | message adapter 的最小输入／输出和图片／mention 的实际函数迁移，避免引入任意 HTML 渲染口 |
+| 1a | 已实施，见平台指引贡献记录；第 5.2.1–5.2.3 节保留合同与消费责任 | 后续变更复用现有 Catalog 读取、受限说明和外部 module 轨迹，不重新开工 |
+| 1b | 已实施，见能力摘要记录；第 5.2.4–5.2.5 节保留固定指南／动态事实与 UI 责任 | 后续变更保留本地快照锁边界、失败重供、保存 Session／角色及现有装配生命周期 |
+| 1c | 已实施，见消息展示记录；第 5.3 节保留接口及信息／安全合同 | 后续变更复用同一所选贡献、原生受限 token、历史回退及两处重绘，不新增输入或权限 owner |
 | 2a–2d | 第 6.1–6.2 节已有适配方向、状态责任、分项入口和故障／兼容指导 | 按第 6.3 节对具体调用族补齐请求／结果、版本与资源证明；四项不能仅凭阶段名整体开工 |
 
-上述均是未实施设计，不把“指导充分”当作实测正确。1a 可作为下一项进入详细实施；后续只在前置合同和对应操作设计满足门槛后逐项进入，出现代码变化或新风险时更新该项，不重做整个方案。
+1a／1b／1c 的完成范围以各自实施记录为准，2a–2d 仍是未实施设计，不把“指导充分”当作实测正确。下一项为 2a 的完整连接／授权操作；后续只在前置合同和对应操作设计满足门槛后逐项进入，出现代码变化或新风险时更新该项，不重做整个方案。
 
 ### 9.2 P0：固定当前基线，明确分支进入条件
 
@@ -863,6 +886,8 @@ P4a 已完成，见[工厂与宿主合同实施及验证](implementation/archite
 - 验证新建及代表性已保存 Session／角色的指引与恢复处理；按第 7.1 节分别处理固定指南、动态事实和执行身份，保留原安全检查和数据，不静默重写自定义角色。内容选择可验证不等于 Go 依赖或资源字节已裁剪。
 
 **里程碑停止点**：1a／1b／1c 各有独立行为出口，全部通过后默认完整产品和公开资源作者合同可用、有效内容与选择一致；此时 P2r.1 可整体交付，不等待所有应用依赖隔离。当前物理全集 embed 的移除／分包由 P5b 闭合，未完成部分如实记录。
+
+1c 另按第 5.3.5、5.3.6 节核对展示单元、信息完整性和 Agent 输入边界；不因拆分 UI 自动增加 Skill 发现步骤、后端材料供给或真实模型门槛。1a／1b 的真实模型判断证据单独保留，不以 1c 前端通过宣称其已补齐。
 
 #### P2r.2：一个代表 Provider 的应用依赖闭环
 
@@ -981,7 +1006,11 @@ Codex 按 ACP 另定实现与真实验收范围，Gmail 等新平台按具体通
 
 2026-11-30 方案复核基于 `3644910` 加既有工作树，第 9.0.3 节保留复核范围及历史证据。本次在同一基准上完成 **P2r.1a／1b**，分别见[平台指引贡献与有效资源读取](implementation/architecture/platform-guidance.zh.md)和[平台能力摘要与接入选择](implementation/architecture/platform-capabilities.zh.md)。公开贡献、所选 Catalog、内置正文、正常 Skill／主题／Workflow／专用 help 和外部作者样例已接通；定向组件、integration、race、架构边界及独立 module 通过。此前文档复核不替代本次验证，本次也不扩大原 P0／P1／P2n／P2t／P4a 的验收声明。
 
-下一推荐实施单元为 **P2r.1c 平台消息展示贡献**，之后按第 9.1.1 节推进 2a–2d、P5a／P5b。P2r.1 父里程碑尚未完成：平台消息呈现仍待迁移。没有引入 Gordis Host、生成构建入口、裁剪 Go 依赖或实际产品资源，也没有改变根模块、持久格式、业务 owner 或日常服务。其他工作树改动保留。
+2026-12-01 在 `e7953bc` 加工作树上仅收紧 1c 设计：复用已存在的前端贡献入口，限定同步只读适配、信息完整性与 Agent 输入边界，明确内部增量交付及展示／执行能力区分。此次只修改方案并做文档校验，未实施 1c、修改提示词或执行真实模型／平台／浏览器验收；不增加已完成 1a／1b 的验收声明。
+
+2026-12-01 在 `8eb9c13` 加既有工作树上实施 **P2r.1c 平台消息展示贡献**，见[实施与验证](implementation/architecture/platform-messages.zh.md)。聊天／Inbox 的标题、上下文、头像、原生正文和历史回退均接入同一选择事实，测试 Provider 经实际消费入口验证；公共 Markdown 保持安全渲染，Agent 正式输入和消费 owner 保持原合同。前端全套、受影响 Chromium 样本及定向 Go 回归通过，P2r.1 父里程碑闭合。
+
+下一推荐实施单元为 **P2r.2a 连接与授权操作**，之后推进 2b–2d、P5a／P5b。没有引入 Gordis Host、生成构建入口、裁剪 Go 依赖或实际产品资源，也没有改变根模块、持久格式、业务 owner 或日常服务。其他工作树改动保留。
 
 四个父级编号继续作为里程碑，各子单元分别验收。P3 保留实际收益门槛，P4b 随第二后端需求推进；近期平台通知／工具与长期所有差异组装分开。各项开工重新核对当前 HEAD、相关差异和可复用证据，不重做已完成阶段，不以旧场景通过代替当前组合验证。
 

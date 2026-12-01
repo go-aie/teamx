@@ -2,6 +2,7 @@
 @import url("./styles/base.css");
 @import url("./styles/controls.css");
 @import url("./styles/conversation.css");
+@import url("./styles/platform-messages.css");
 @import url("./styles/members.css");
 @import url("./styles/responsive.css");
 @import url("./styles/navigation.css");
