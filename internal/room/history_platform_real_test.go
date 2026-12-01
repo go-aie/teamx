@@ -89,7 +89,7 @@ func TestHistoryRealSavedPlatform(t *testing.T) {
 			t.Fatal("saved Lark image/profile input required", err)
 		}
 		h := newLarkHarnessWithInputLog(t, true)
-		h.m.larkClients = nil
+		setLarkClientsForTest(h.m, nil)
 		c := platformTestSave(t, h.m, managedPlatformRequest{ServiceEpoch: h.m.epoch, Caller: humanCaller, ID: strings.Repeat("e", 32), Name: "isolated History platform acceptance", Provider: "lark", URL: lark.Origin(input.Profile.Brand), CLIProfile: &input.Profile})
 		c, err = h.m.verifyPlatform(ctx, managedPlatformRequest{ID: c.ID, Version: c.Version})
 		if err != nil || c.Validation.Status != "valid" {

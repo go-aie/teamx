@@ -6,12 +6,15 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"time"
 
+	"github.com/go-aie/teamx/internal/app/platformtools"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/lark"
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
+
+type larkTargetRequest = platformtools.ReadRequest
+type larkTargetPage = platformtools.TargetPage
 
 // Bounded reads use explicit per-Membership binding and settled call lifetimes.
 type larkReadRequest struct {
@@ -24,29 +27,7 @@ type larkReadRequest struct {
 }
 
 func (m *roomManager) checkLarkReadLocked(ctx context.Context, req toolsRequest, expected registry.Account) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := m.checkToolMemberLocked(ctx, req); err != nil {
-		return err
-	}
-	f, err := m.readToolBindingsLocked(req.RoomIdentity)
-	if err != nil {
-		return err
-	}
-	for _, b := range f.Bindings {
-		if b.Tool == "lark" && b.AgentID == req.Caller.ID && b.MembershipID == req.Caller.MembershipID && b.PlatformID == expected.PlatformID && b.PlatformGeneration == expected.Generation {
-			current, _, err := m.resolvePlatformAccountLocked(req.RoomIdentity, b.PlatformID, "lark")
-			if err != nil {
-				return err
-			}
-			if current.Identity != expected.Identity || current.PlatformVersion != expected.PlatformVersion || current.CredentialVersion != expected.CredentialVersion || current.CredentialFingerprint != expected.CredentialFingerprint {
-				return ErrConflict
-			}
-			return nil
-		}
-	}
-	return ErrConflict
+	return m.checkToolReadLocked(ctx, req, expected, "lark", "lark")
 }
 func (m *roomManager) readLark(ctx context.Context, r larkReadRequest) (any, error) {
 	if r.Tool != "" {
@@ -60,7 +41,11 @@ func (m *roomManager) readLark(ctx context.Context, r larkReadRequest) (any, err
 		return nil, invalidField("tool", "use an exact entry from teamx tools list")
 	}
 	if r.Target != nil {
-		return m.readLarkTarget(ctx, r)
+		entry := r.Tool
+		if entry == "" {
+			entry = "lark"
+		}
+		return m.readSavedToolTarget(ctx, toolsRequest{ServiceInfo: r.ServiceInfo, Caller: r.Caller, Tool: entry}, *r.Target)
 	}
 	req := toolsRequest{ServiceInfo: r.ServiceInfo, Caller: r.Caller, Tool: "lark"}
 	m.mu.Lock()
@@ -70,19 +55,13 @@ func (m *roomManager) readLark(ctx context.Context, r larkReadRequest) (any, err
 		return nil, err
 	}
 	defer m.finishPlatformCall(call)
-	if a.account.CLIProfile == nil || !lark.ValidAccount(a.account.Identity, *a.account.CLIProfile) {
+	reader, ok := m.connectionProviders["lark"].Runtime.Native.(interface {
+		ReadMessages(context.Context, platform.CLIProfile, platform.AccountIdentity, *lark.MessagesRequest, string) (any, error)
+	})
+	if !ok || a.account.CLIProfile == nil {
 		return nil, ErrConflict
 	}
-	client, err := m.larkClients.New(*a.account.CLIProfile)
-	if err != nil {
-		return nil, err
-	}
-	var result any
-	if r.Messages != nil {
-		result, err = client.Messages(callCtx, a.account.Identity, *r.Messages)
-	} else {
-		result, err = client.Message(callCtx, a.account.Identity, r.MessageID)
-	}
+	result, err := reader.ReadMessages(callCtx, *a.account.CLIProfile, a.account.Identity, r.Messages, r.MessageID)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if checkErr := m.checkLarkReadLocked(callCtx, req, a.account); checkErr != nil {
@@ -98,20 +77,7 @@ func (m *roomManager) readLark(ctx context.Context, r larkReadRequest) (any, err
 }
 
 func (m *roomManager) recordLarkReadFailureLocked(account registry.Account, err error) error {
-	switch lark.ErrorCode(err) {
-	case "identity_mismatch", "credential_unavailable", "credential_rejected", "permission_denied", "cli_version_mismatch":
-		// Preserve the binding, but require explicit connection verification before
-		// admitting another read. Existing notification progress is preserved.
-		ticket, beginErr := m.platforms.BeginVerification(account.PlatformID, account.PlatformVersion)
-		if beginErr != nil {
-			return managedPlatformError(beginErr)
-		}
-		_, saveErr := m.platforms.CompleteVerification(ticket, platform.Validation{Status: "failed", CheckedAt: time.Now().UTC(), ErrorCode: lark.ErrorCode(err)})
-		if saveErr != nil {
-			return managedPlatformError(saveErr)
-		}
-	}
-	return nil
+	return m.recordToolReadFailureLocked(account, err)
 }
 func (m *roomManager) serveLarkRead(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -127,7 +93,7 @@ func (m *roomManager) serveLarkRead(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := m.readLark(r.Context(), req)
 	if err != nil {
-		writeLarkReadError(w, err)
+		m.writeToolReadError(w, err, "lark")
 		return
 	}
 	_ = json.NewEncoder(w).Encode(result)

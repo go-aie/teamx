@@ -1,0 +1,31 @@
+package platforms
+
+import (
+	"context"
+
+	"github.com/go-aie/teamx/internal/app/platformtools"
+	"github.com/go-aie/teamx/internal/platform"
+	"github.com/go-aie/teamx/internal/platform/tool"
+)
+
+// ConnectionEnvironment is fixed by Space startup, never by a browser request.
+// Directory uses the original Space path checks and durable directory writer.
+type ConnectionEnvironment struct {
+	DataRoot       string
+	ManagedProgram bool
+	BinDir         string
+	Environment    []string
+	Scoped         bool
+	Directory      func(relative string) (string, error)
+}
+
+// ConnectionRuntime is a selected capability bundle, not a common native
+// client. Start is optional; providers without startup resources need no service.
+// Account requests receive trusted environment snapshots at the call boundary.
+type ConnectionRuntime struct {
+	Start          func(ConnectionEnvironment) error
+	VerifyIdentity func(context.Context, ConnectionEnvironment, string, platform.CLIProfile) platform.Validation
+	Program        func(ConnectionEnvironment, *platform.CLIProfile) (tool.Definition, error)
+	Reads          platformtools.Reads
+	Native         any
+}

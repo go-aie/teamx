@@ -124,3 +124,26 @@ func dEnvironment(d Definition, key string) (string, bool) {
 	}
 	return "", false
 }
+
+// BindProgramDependencies freezes the selected native pair in the admitted
+// process description. Missing/invalid selection remains unavailable.
+func BindProgramDependencies(d Definition, binDir string, environment []string) Definition {
+	selectedEnvironment := append([]string{}, environment...)
+	for _, dep := range d.Dependencies {
+		override, _ := dEnvironment(Definition{ProcessEnvironment: environment}, dep.OverrideEnvironment)
+		selected, err := ResolveDependencyIn(dep.Name, override, d.Executable, binDir != "", environment)
+		if err != nil || d.Executable == "" {
+			d.Executable = ""
+			return d
+		}
+		filtered := selectedEnvironment[:0]
+		for _, entry := range selectedEnvironment {
+			if !strings.HasPrefix(entry, dep.OverrideEnvironment+"=") {
+				filtered = append(filtered, entry)
+			}
+		}
+		selectedEnvironment = append(filtered, dep.OverrideEnvironment+"="+selected)
+	}
+	d.ProcessEnvironment = selectedEnvironment
+	return d
+}

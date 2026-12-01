@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	builtingitlab "github.com/go-aie/teamx/internal/app/builtinplatforms/gitlab"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/gitlab"
 	"github.com/go-aie/teamx/internal/platform/gitlaboauth"
@@ -199,7 +200,21 @@ func TestGitLabConnectCallbackReceiptInboxAndCLI(t *testing.T) {
 	req.OperationID, _ = newOpaqueID()
 	req.Input.PlatformID = done.PlatformID
 	req.Input.PlatformVersion = done.Connection.Version
+	selected := m.connectionProviders["gitlab"]
+	native := builtingitlab.Accounts{}
+	observations := 0
+	selected.Runtime.Native = observedGitLabAccounts{applications: native.Applications, account: func(file registry.Snapshot, c registry.Record) (registry.Account, platform.Secret, error) {
+		observations++
+		if c.ID != done.PlatformID || c.Version != done.Connection.Version {
+			t.Fatal("reuse changed fixed account")
+		}
+		return native.Account(file, c)
+	}}
+	m.connectionProviders["gitlab"] = selected
 	reused := connectHTTP(t, m, "start", req)
+	if observations != 1 {
+		t.Fatal("reuse bypassed selected account observation", observations)
+	}
 	if reused.PlatformID != done.PlatformID || reused.Authorization.Status != "reused" {
 		t.Fatal(reused)
 	}

@@ -10,7 +10,6 @@ import (
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/gitlab"
-	"github.com/go-aie/teamx/internal/platform/gitlaboauth"
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
 
@@ -23,7 +22,7 @@ type oauthRefreshFlight struct {
 	err    error // published before closing done
 }
 type gitlabTokenLease struct {
-	applicationUse *gitlaboauth.Use
+	applicationUse registry.OAuthApplicationUse
 	credential     platform.AccessCredential
 	account        registry.Account
 	ctx            context.Context
@@ -50,7 +49,7 @@ func (m *roomManager) oauthAccountLocked(expected registry.Account) (registry.Ac
 		if c.ID != expected.PlatformID {
 			continue
 		}
-		a, err := registry.ResolveAuthorization(file, c)
+		a, _, err := m.gitlabAccount(file, c)
 		if err != nil {
 			return a, registry.OAuthCredential{}, err
 		}
@@ -120,7 +119,7 @@ func (m *roomManager) acquireGitLabToken(ctx context.Context, owner RoomIdentity
 			if e == nil {
 				e = eID
 			}
-			var appUse *gitlaboauth.Use
+			var appUse registry.OAuthApplicationUse
 			if e == nil {
 				appUse, e = m.gitlabApplications().Begin(leaseCtx, app, operation)
 			}
@@ -185,7 +184,7 @@ func (m *roomManager) refreshGitLabToken(ctx context.Context, expected registry.
 	if err == nil {
 		err = ctx.Err()
 	}
-	var appUse *gitlaboauth.Use
+	var appUse registry.OAuthApplicationUse
 	if err == nil {
 		file, e := m.platforms.Load()
 		err = e
@@ -290,6 +289,10 @@ func (m *roomManager) acquireGitLabAccess(ctx context.Context, owner RoomIdentit
 
 func (m *roomManager) gitlabAccountRead(owner RoomIdentity, account registry.Account, secret platform.Secret) gitlab.ReadAPI {
 	return func(ctx context.Context, path string, q url.Values, h http.Header, limit int64) (response gitlab.APIResponse, err error) {
+		reader, err := m.gitlabReads()
+		if err != nil {
+			return response, err
+		}
 		useCtx, credential, finish, err := m.acquireGitLabAccess(ctx, owner, account, secret, 30*time.Second)
 		if err != nil {
 			return response, err
@@ -300,11 +303,15 @@ func (m *roomManager) gitlabAccountRead(owner RoomIdentity, account registry.Acc
 				err = checkErr
 			}
 		}()
-		return gitlab.NewReadAPIWithCredential(account.URL, credential, m.platformHTTP)(useCtx, path, q, h, limit)
+		return reader.ReadAPI(useCtx, account.URL, credential, m.platformHTTP, path, q, h, limit)
 	}
 }
 
 func (m *roomManager) verifyGitlabAccountProject(ctx context.Context, owner RoomIdentity, a registry.Account, secret platform.Secret, project string, override func(context.Context, string, string, workspaceSecret) (int64, error)) (id int64, err error) {
+	reader, err := m.gitlabReads()
+	if err != nil {
+		return 0, err
+	}
 	useCtx, credential, finish, err := m.acquireGitLabAccess(ctx, owner, a, secret, 30*time.Second)
 	if err != nil {
 		return 0, err
@@ -318,5 +325,5 @@ func (m *roomManager) verifyGitlabAccountProject(ctx context.Context, owner Room
 	if override != nil {
 		return override(useCtx, a.URL, project, workspaceSecret{value: credential.Token.Reveal()})
 	}
-	return gitlab.VerifyProjectWithCredential(useCtx, a.URL, project, credential, m.platformHTTP)
+	return reader.VerifyProject(useCtx, a.URL, project, credential, m.platformHTTP)
 }

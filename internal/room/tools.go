@@ -13,7 +13,6 @@ import (
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/registry"
-	"github.com/go-aie/teamx/internal/platform/scion"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
@@ -71,29 +70,13 @@ func (m *roomManager) toolDefinitions() []tool.Definition {
 	}
 	catalog := m.platformCatalog
 	if catalog != nil {
-		var scionExecution tool.Definition
 		definitions := catalog.Tools(func(name, override string) string {
-			if name == "teamx-scion" {
-				scionExecution, _ = m.scionProgram(nil)
-				return scionExecution.Executable
-			}
-			if name == "teamx-gitlab" {
-				selected, _ := m.platformProgram("gitlab", nil)
-				return selected
-			}
 			return tool.ResolveExecutable(name, environmentValue(m.config.environment, override))
 		})
 		for i := range definitions {
 			definitions[i].ProcessEnvironment = m.config.environment
-			if definitions[i].Provider == "scion" {
-				definitions[i].Dependencies = scionExecution.Dependencies
-				definitions[i].ProcessEnvironment = scionExecution.ProcessEnvironment
-			}
-			if definitions[i].Provider == "gitlab" {
-				definitions[i] = m.bindProgramDependencies(definitions[i])
-				if m.config.hostTools.restricted {
-					definitions[i].Description = "GitLab API via the existing CLI; repositories and local-file input unavailable"
-				}
+			if adapter, ok := catalog.ProcessAdapter(definitions[i].Provider); ok && adapter.Program != nil {
+				definitions[i] = adapter.Program(m.connectionEnvironment(), definitions[i], m.config.hostTools.restricted)
 			}
 		}
 		return definitions
@@ -478,14 +461,14 @@ func (m *roomManager) prepareToolLocked(ctx context.Context, req toolsRequest) (
 		return p, nil, nil, ErrRequest
 	}
 	help := tool.Help(req.Args)
-	if definition.Provider == "scion" {
-		help = scion.Help(req.Args)
-		if m.config.hostTools.restricted {
-			var err error
-			help, err = scion.RemoteArguments(req.Args)
-			if err != nil {
-				return p, nil, nil, invalidField("args", "shared-host Scion supports remote Issue/Review and repository reads; host paths and work-copy operations are unavailable; use --suggest - for stdin")
-			}
+	adapter, hasAdapter := m.platformCatalog.ProcessAdapter(definition.Provider)
+	if definition.Provider != "" && !hasAdapter {
+		return p, nil, nil, ErrRequest
+	}
+	if hasAdapter {
+		help, err = adapter.Arguments(req.Args, m.config.hostTools.restricted)
+		if err != nil {
+			return p, nil, nil, toolRuntimeError(err)
 		}
 	}
 	admission, call, callCtx, err := m.preparePlatformCallLocked(ctx, req, help)
@@ -494,24 +477,13 @@ func (m *roomManager) prepareToolLocked(ctx context.Context, req toolsRequest) (
 	}
 	p.Definition = admission.definition
 	p.TempRoot = m.config.platformTempRoot
-	if m.config.hostTools.restricted {
-		// Lark uses its built-in dispatcher. Scion uses a private credential
-		// snapshot and remote commands; glab retains its API-only wrapper.
-		if definition.Provider != "gitlab" && definition.Provider != "scion" {
-			m.finishPlatformCallLocked(call)
-			return p, nil, nil, hostToolUnavailable("external_tools")
-		}
-		if definition.Provider == "gitlab" {
-			p.Definition.Environment = cloneToolEnv(p.Definition.Environment)
-			p.Definition.Environment["TEAMX_GITLAB_API_ONLY"] = "api_only"
-		}
+	if m.config.hostTools.restricted && !hasAdapter {
+		m.finishPlatformCallLocked(call)
+		return p, nil, nil, hostToolUnavailable("external_tools")
 	}
 	p.Values = map[string]string{}
 	if admission.account.PlatformID != "" {
 		p.Values = map[string]string{"instance": admission.account.URL, "token": admission.secret.Reveal()}
-	}
-	if m.config.hostTools.restricted {
-		p.Values["api_only"] = "1"
 	}
 	prepared := false
 	defer func() {
@@ -520,39 +492,22 @@ func (m *roomManager) prepareToolLocked(ctx context.Context, req toolsRequest) (
 		}
 	}()
 
-	if definition.Provider == "scion" && help {
-		// Help uses only executable metadata, even after logout or a failed check.
-		if file, err := m.platforms.Load(); err == nil {
-			for _, c := range file.Platforms {
-				if c.ID == call.platformID && c.Provider == "scion" && c.CLIProfile != nil && scion.ValidProfile(*c.CLIProfile) {
-					execution, err := m.scionProgram(c.CLIProfile)
-					if err != nil {
-						return p, nil, nil, err
+	if hasAdapter {
+		// Help receives only public executable metadata, never an access account.
+		var profile *platform.CLIProfile
+		if help {
+			if file, loadErr := m.platforms.Load(); loadErr == nil {
+				for _, c := range file.Platforms {
+					if c.ID == call.platformID && c.Provider == definition.Provider && c.CLIProfile != nil {
+						copy := *c.CLIProfile
+						profile = &copy
 					}
-					p.Definition.Executable = execution.Executable
-					p.Definition.Dependencies = execution.Dependencies
-					p.Definition.ProcessEnvironment = execution.ProcessEnvironment
 				}
 			}
 		}
-	}
-	if definition.Provider == "scion" && !help {
-		if admission.account.CLIProfile == nil || !scion.ValidProfile(*admission.account.CLIProfile) {
-			return p, nil, nil, platform.ErrCredential
-		}
-		if err := scion.ValidateArguments(admission.account.URL, req.Args); err != nil {
-			return p, nil, nil, invalidField("args", "Scion destination must match the selected connection; login and CLI configuration are operator actions")
-		}
-		profile := *admission.account.CLIProfile
-		execution, err := m.scionProgram(&profile)
+		p, err = adapter.Prepare(platforms.ProcessRequest{Environment: m.connectionEnvironment(), Process: p, Account: admission.account, HelpProfile: profile, Args: req.Args, Help: help, Restricted: m.config.hostTools.restricted})
 		if err != nil {
-			return p, nil, nil, err
-		}
-		p.Definition.Executable = execution.Executable
-		p.Definition.Dependencies = execution.Dependencies
-		p.Definition.ProcessEnvironment = execution.ProcessEnvironment
-		p.Prepare = func(ctx context.Context, private string) (map[string]string, error) {
-			return scion.Prepare(ctx, m.store.dir, admission.account.URL, profile, admission.account.Identity, private, execution)
+			return p, nil, nil, toolRuntimeError(err)
 		}
 	}
 	entry, err := m.workspaceRoom(req.RoomIdentity)

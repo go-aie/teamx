@@ -45,7 +45,7 @@ func TestRealLarkImageMaterials(t *testing.T) {
 	defer imageRealReport(t, output, report)
 	unified := os.Getenv("TEAMX_LARK_IMAGE_INPUT_LOG") == "1"
 	h := newLarkHarnessWithInputLog(t, unified)
-	h.m.larkClients = nil // Real acceptance retains process-wide production pacing.
+	setLarkClientsForTest(h.m, nil) // Real acceptance retains process-wide production pacing.
 	c := platformTestSave(t, h.m, managedPlatformRequest{ServiceEpoch: h.m.epoch, Caller: humanCaller, ID: strings.Repeat("e", 32), Name: "isolated image acceptance", Provider: "lark", URL: lark.Origin(input.Profile.Brand), CLIProfile: &input.Profile})
 	c, err = h.m.verifyPlatform(context.Background(), managedPlatformRequest{ID: c.ID, Version: c.Version})
 	if err != nil || c.Validation.Status != "valid" {

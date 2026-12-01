@@ -1,6 +1,7 @@
 package room
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,15 +24,21 @@ func TestLarkProgramSourceAndPersonalCredentialBackend(t *testing.T) {
 		if managed {
 			m.config.platformBinDir = release
 		}
-		selected, err := m.platformProgram("lark", &original)
+		m.platformCatalog = defaultPlatformCatalog()
+		m.connectionProviders = map[string]connectionProvider{}
+		for _, d := range m.platformCatalog.Definitions() {
+			if d.Connection != nil && d.Connection.Bind != nil {
+				r := d.Connection.Bind()
+				m.connectionProviders[d.Type.Provider] = connectionProvider{Runtime: r, VerifyProfile: func(ctx context.Context, origin string, p platform.CLIProfile) platform.Validation {
+					return r.VerifyIdentity(ctx, m.connectionEnvironment(), origin, p)
+				}}
+			}
+		}
 		want := original.Executable
 		if managed {
 			want = filepath.Join(release, "custom-cli")
 		}
-		if err != nil || selected != want {
-			t.Fatal(managed, selected, err)
-		}
-		if err := m.configureLarkRuntime(t.TempDir()); err != nil {
+		if err := m.startPlatformConnections(t.TempDir()); err != nil {
 			t.Fatal(err)
 		}
 		if m.larkClients.ManagedProgram() != managed {
@@ -90,6 +97,7 @@ func TestGitlabProgramPairAndEnvironment(t *testing.T) {
 			env := []string{"PATH=" + pathDir, "TEAMX_GITLAB_BIN=" + tc.override, "TEAMX_GLAB_BIN=" + tc.nativeOverride, "TEAMX_GLAB_BIN=/must-be-replaced", "PRIVATE_SECRET=never-delegate"}
 			before := slices.Clone(env)
 			m := &roomManager{platformCatalog: defaultPlatformCatalog(), config: serviceConfig{platformBinDir: tc.binDir, environment: env}}
+			m.bindPlatformConnections()
 			for _, restricted := range []bool{false, true} {
 				m.config.hostTools.restricted = restricted
 				d, err := m.toolDefinition("gitlab")
@@ -155,7 +163,8 @@ func TestScionProgramSourcesAndNativeDependencies(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := []string{"PATH=" + other, "TEAMX_SCION_BIN=" + tc.override, "TEAMX_SCN_BIN=" + tc.nativeOverride, "TEAMX_SCN_BIN=/duplicate"}
-			m := &roomManager{config: serviceConfig{platformBinDir: tc.binDir, environment: env}}
+			m := &roomManager{platformCatalog: defaultPlatformCatalog(), config: serviceConfig{platformBinDir: tc.binDir, environment: env}}
+			m.bindPlatformConnections()
 			d, err := m.scionProgram(tc.original)
 			available := err == nil && tool.ExecutableAvailable(d.Executable) && tool.DependenciesAvailable(d)
 			if available == tc.unavailable {
@@ -185,7 +194,8 @@ func TestScionProgramSourcesAndNativeDependencies(t *testing.T) {
 		})
 	}
 	// Standalone default discovery may choose native scn without a wrapper.
-	m := &roomManager{config: serviceConfig{environment: []string{"PATH=/not-installed", "TEAMX_SCN_BIN=" + native}}}
+	m := &roomManager{platformCatalog: defaultPlatformCatalog(), config: serviceConfig{environment: []string{"PATH=/not-installed", "TEAMX_SCN_BIN=" + native}}}
+	m.bindPlatformConnections()
 	if d, err := m.scionProgram(nil); err != nil || d.Executable != native || len(d.Dependencies) != 0 {
 		t.Fatal(d, err)
 	}

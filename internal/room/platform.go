@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
@@ -12,6 +13,7 @@ import (
 // Static composition points are independent: a provider can offer platforms,
 // notification sources or tools without implementing the other capabilities.
 type connectionProvider struct {
+	Runtime        platforms.ConnectionRuntime
 	LegacyIdentity func(string, platform.Validation) (platform.AccountIdentity, bool)
 	Normalize      func(name, origin string) (string, string, error)
 	ValidProfile   func(string, platform.CLIProfile) bool
@@ -25,26 +27,7 @@ func (m *roomManager) initPlatform() {
 			m.platformCatalog = emptyPlatformCatalog()
 		}
 	}
-	if m.connectionProviders == nil {
-		m.connectionProviders = make(map[string]connectionProvider)
-		for _, definition := range m.platformCatalog.Definitions() {
-			if definition.Connection == nil {
-				continue
-			}
-			c := definition.Connection
-			adapter := connectionProvider{Normalize: c.Normalize, LegacyIdentity: c.LegacyIdentity, ValidProfile: c.ValidProfile}
-			// Resource-bound verification remains at the outer composition point.
-			switch definition.Type.Provider {
-			case "scion":
-				adapter.VerifyProfile = m.verifyScionProfile
-			case "lark":
-				adapter.VerifyProfile = func(ctx context.Context, origin string, p platform.CLIProfile) platform.Validation {
-					return m.larkClients.VerifyIdentity(ctx, origin, p)
-				}
-			}
-			m.connectionProviders[definition.Type.Provider] = adapter
-		}
-	}
+	m.bindPlatformConnections()
 	m.platforms = registry.New(registry.Store{
 		Path: filepath.Join(m.store.dir, "platform-connections.json"),
 		Check: func(writing bool) error {
@@ -88,4 +71,28 @@ func (m *roomManager) initPlatform() {
 	m.store.catalog = m.platformCatalog
 	m.initPlatformNotifications()
 	m.initPlatformReferences()
+}
+
+func (m *roomManager) bindPlatformConnections() {
+	if m.connectionProviders == nil {
+		m.connectionProviders = make(map[string]connectionProvider)
+		for _, definition := range m.platformCatalog.Definitions() {
+			if definition.Connection == nil {
+				continue
+			}
+			c := definition.Connection
+			adapter := connectionProvider{Normalize: c.Normalize, LegacyIdentity: c.LegacyIdentity, ValidProfile: c.ValidProfile}
+			if c.Bind != nil {
+				adapter.Runtime = c.Bind()
+				if adapter.Runtime.VerifyIdentity != nil {
+					verify := adapter.Runtime.VerifyIdentity
+					adapter.VerifyProfile = func(ctx context.Context, origin string, p platform.CLIProfile) platform.Validation {
+						return verify(ctx, m.connectionEnvironment(), origin, p)
+					}
+				}
+			}
+			m.connectionProviders[definition.Type.Provider] = adapter
+		}
+		m.bindLarkNativeConsumers()
+	}
 }

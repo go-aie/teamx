@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	builtinlark "github.com/go-aie/teamx/internal/app/builtinplatforms/lark"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -357,6 +358,20 @@ func TestPlatformConnectReuseRequiresExactVerifiedVersion(t *testing.T) {
 	query.Input = nil
 	query.SourceSeq = 0
 	original := connectHTTP(t, m, "status", query)
+	selected := m.connectionProviders["lark"]
+	accounts, err := m.larkAccounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := make(chan struct{}, 1)
+	observed := &observedLarkAccountRuntime{identity: selected.VerifyProfile, verify: accounts.Verify, discover: accounts.Discover,
+		check: func(ctx context.Context, p platform.CLIProfile, a platform.AccountIdentity) (lark.PermissionCheck, error) {
+			checks <- struct{}{}
+			return accounts.CheckPermissions(ctx, p, a)
+		},
+	}
+	selected.Runtime = builtinlark.BindAccounts(observed)
+	m.connectionProviders["lark"] = selected
 	source, err := svc.room.Call[PostReceipt](context.Background(), PostMessage{RoomIdentity: req.RoomIdentity, Caller: humanCaller, ClientMessageID: "reuse", Text: "使用已有的工作飞书连接"})
 	if err != nil {
 		t.Fatal(err)
@@ -372,6 +387,11 @@ func TestPlatformConnectReuseRequiresExactVerifiedVersion(t *testing.T) {
 	reused := waitConnectionResult(t, m, req)
 	if reused.Status != "completed" || reused.PlatformID != original.PlatformID || reused.Authorization.Status != "reused" {
 		t.Fatal(reused)
+	}
+	select {
+	case <-checks:
+	default:
+		t.Fatal("reuse bypassed selected account runtime")
 	}
 	file, err := m.platforms.Load()
 	if err != nil || len(file.Platforms) != 1 {

@@ -44,7 +44,7 @@ func larkAuthorizationWithFixture(t *testing.T, fixture platformConnectionFixtur
 	m, _, _, req := fixture(t)
 	// The executable is private, while its native profile name is intentionally
 	// shared inside this manager. Keep its account queues private to the fixture.
-	m.larkClients = lark.NewClientFactory(0, 0, 0)
+	setLarkClientsForTest(m, lark.NewClientFactory(0, 0, 0))
 	p, dir := roomAuthProfile(t)
 	c := platformTestSave(t, m, managedPlatformRequest{ServiceEpoch: m.epoch, Caller: humanCaller, ID: strings.Repeat("d", 32), Name: "工作飞书", Provider: "lark", URL: "https://open.feishu.cn", CLIProfile: &p})
 	c, err := m.verifyPlatform(context.Background(), managedPlatformRequest{ID: c.ID, Version: c.Version})
@@ -265,7 +265,7 @@ func connectSucceedWithNativeProfile(t *testing.T, m *roomManager, s *larkAuthSe
 	m.mu.Lock()
 	if m.larkClients == nil {
 		// Synthetic profiles can share a name, but fixtures must not share queues.
-		m.larkClients = lark.NewClientFactory(0, 0, 0)
+		setLarkClientsForTest(m, lark.NewClientFactory(0, 0, 0))
 	}
 	clients := m.larkClients
 	m.mu.Unlock()

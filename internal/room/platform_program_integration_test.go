@@ -35,7 +35,7 @@ func managedLarkUpgradeFixture(t *testing.T, h *larkHarness, next string) {
 	h.m.config.hostTools.restricted = true
 	h.m.config.platformBinDir = filepath.Dir(next)
 	h.m.config.environment = []string{"PATH=/must-not-search"}
-	if err := h.m.configureLarkRuntime(home); err != nil {
+	if err := h.m.startPlatformConnections(home); err != nil {
 		t.Fatal(err)
 	}
 	if h.m.larkClients.Executable(*h.c.CLIProfile) != next {

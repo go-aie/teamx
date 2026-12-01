@@ -186,7 +186,7 @@ type roomManager struct {
 	toolCatalog              []tool.Definition
 	platformCalls            platforms.Calls[*platformCall]
 	platformMemberChanges    map[MemberIdentity]bool
-	larkClients              *lark.ClientFactory // nil uses the shared production request queues
+	larkClients              *lark.ClientFactory // alias of the selected connection runtime for remaining native consumers
 	larkPermissionChecks     map[string]larkPlatformCapabilityResult
 	platforms                *registry.Manager
 	oauthFlights             map[string]*oauthRefreshFlight

@@ -70,7 +70,7 @@ func TestScionProgramUpgradeKeepsConnectionAndAdmittedCall(t *testing.T) {
 	if err := os.Remove(c.CLIProfile.Executable); err != nil {
 		t.Fatal(err)
 	}
-	if validation := m.verifyScionProfile(t.Context(), c.URL, *c.CLIProfile); validation.Status != "valid" {
+	if validation := m.connectionProviders["scion"].VerifyProfile(t.Context(), c.URL, *c.CLIProfile); validation.Status != "valid" {
 		t.Fatal(validation)
 	}
 	pb, cb := admit()
@@ -207,7 +207,7 @@ func TestScionProgramManagedDiscoveryAndLogin(t *testing.T) {
 	// Verification continues using the injected native override, never process env.
 	wrong := scionProgramRelease(t, "#!/bin/sh\nprintf 'scn 0.2.0\\n'\n")
 	m.config.environment = append(slices.Clone(m.config.environment), "TEAMX_SCN_BIN="+filepath.Join(wrong, "scn"))
-	if v := m.verifyScionProfile(t.Context(), "https://scion.invalid", *view.Profile); v.Status == "valid" {
+	if v := m.connectionProviders["scion"].VerifyProfile(t.Context(), "https://scion.invalid", *view.Profile); v.Status == "valid" {
 		t.Fatal("wrong dependency version accepted", v)
 	}
 	m.config.hostTools.restricted = true

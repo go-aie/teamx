@@ -147,20 +147,39 @@ func (m *roomManager) serveLarkAuth(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(view)
 		return
 	}
-	if action == "discover" {
+	accounts, accountErr := m.larkAccounts()
+	if accountErr != nil {
 		m.mu.Unlock()
+		writeAPIError(w, accountErr)
+		return
+	}
+	if action == "discover" {
 		if req.Profile != nil || req.SessionID != "" || len(req.Affected) != 0 {
+			m.mu.Unlock()
 			writeAPIError(w, ErrRequest)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
-		defer cancel()
-		result, err := m.larkClients.Discover(ctx, req.Executable, req.Brand)
+		call := &platformCall{tool: "lark"}
+		call.Call = m.platformCalls.Register(call, cancel)
+		m.mu.Unlock()
+		defer m.finishPlatformCall(call)
+		result, err := accounts.Discover(ctx, req.Executable, req.Brand)
+		if err == nil {
+			err = ctx.Err()
+		}
 		if err != nil {
 			writeLarkReadError(w, err)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(result)
+		return
+	}
+	// Long authorization still uses the native factory until its own migration.
+	// An account-only runtime must not fall through to a nil/global factory.
+	if action != "permissions" && m.larkClients == nil {
+		m.mu.Unlock()
+		writeAPIError(w, ErrRequest)
 		return
 	}
 	if action == "setup" {
@@ -189,15 +208,12 @@ func (m *roomManager) serveLarkAuth(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, loadErr)
 			return
 		}
-		m.mu.Unlock()
 		ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
-		defer cancel()
-		client, err := m.larkClients.New(*req.Profile)
-		if err != nil {
-			writeLarkReadError(w, err)
-			return
-		}
-		validation, err := client.Verify(ctx)
+		call := &platformCall{tool: "lark"}
+		call.Call = m.platformCalls.Register(call, cancel)
+		m.mu.Unlock()
+		defer m.finishPlatformCall(call)
+		validation, err := accounts.Verify(ctx, *req.Profile)
 		if err != nil {
 			writeLarkReadError(w, err)
 			return
@@ -208,14 +224,14 @@ func (m *roomManager) serveLarkAuth(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		check, err := m.larkClients.CheckPermissions(ctx, *req.Profile, validation.Account)
+		check, err := accounts.CheckPermissions(ctx, *req.Profile, validation.Account)
 		if err != nil {
 			writeLarkReadError(w, err)
 			return
 		}
 		m.mu.Lock()
 		current, loadErr := m.platforms.Load()
-		if loadErr != nil || m.closing || m.busy || r.Context().Err() != nil || !sameLarkProfileRevisions(before, current, *req.Profile) || m.larkAuthBusyLocked(req.Profile) {
+		if loadErr != nil || m.closing || m.busy || ctx.Err() != nil || !sameLarkProfileRevisions(before, current, *req.Profile) || m.larkAuthBusyLocked(req.Profile) {
 			m.mu.Unlock()
 			writeAPIError(w, ErrConflict)
 			return

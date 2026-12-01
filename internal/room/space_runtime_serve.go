@@ -142,8 +142,7 @@ func (r *SpaceRuntime) serveManager(ctx context.Context, listener net.Listener, 
 		manager.platforms.SetOAuthOwner(r.OwnerUserID, r.SpaceID)
 	}
 
-	manager.larkClients = r.factories.platformClients()
-	if err := manager.configureLarkRuntime(r.roots.Home); err != nil {
+	if err := manager.startPlatformConnections(r.roots.Home); err != nil {
 		return err
 	}
 

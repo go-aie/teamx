@@ -112,6 +112,10 @@ func (m *roomManager) updatePlatform(req managedPlatformRequest, remove bool) (m
 
 func (m *roomManager) verifyPlatform(ctx context.Context, req managedPlatformRequest) (managedPlatform, error) {
 	m.mu.Lock()
+	if m.closing {
+		m.mu.Unlock()
+		return managedPlatform{}, ErrClosing
+	}
 	if m.busy {
 		m.mu.Unlock()
 		return managedPlatform{}, ErrBusy
@@ -128,13 +132,25 @@ func (m *roomManager) verifyPlatform(ctx context.Context, req managedPlatformReq
 		}
 	}
 	ticket, err := m.platforms.BeginVerification(req.ID, req.Version)
-	m.mu.Unlock()
 	if err != nil {
+		m.mu.Unlock()
 		return managedPlatform{}, managedPlatformError(err)
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	call := &platformCall{platformID: req.ID}
+	call.Call = m.platformCalls.Register(call, cancel)
+	m.mu.Unlock()
 	result := m.platforms.Query(ctx, ticket)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	queryErr := ctx.Err()
+	m.finishPlatformCallLocked(call)
+	if m.closing {
+		return managedPlatform{}, ErrClosing
+	}
+	if queryErr != nil {
+		return managedPlatform{}, queryErr
+	}
 	if m.busy {
 		return managedPlatform{}, ErrBusy
 	}
@@ -186,7 +202,14 @@ func (m *roomManager) resolvePlatformAccountLocked(owner RoomIdentity, id, provi
 		if c.Provider != provider {
 			return registry.Account{}, platform.Secret{}, ErrRequest
 		}
-		account, secret, err := registry.ResolveAccessAccount(file, c)
+		var account registry.Account
+		var secret platform.Secret
+		var err error
+		if provider == "gitlab" {
+			account, secret, err = m.gitlabAccount(file, c)
+		} else {
+			account, secret, err = registry.ResolveAccessAccount(file, c)
+		}
 		if err != nil {
 			return registry.Account{}, platform.Secret{}, platform.ErrCredential
 		}

@@ -1,16 +1,15 @@
 package room
 
 import (
-	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/gitlaboauth"
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
 
-func (m *roomManager) gitlabApplications() gitlaboauth.Source {
-	if m.config.gitlabApplications != nil {
-		return m.config.gitlabApplications
+func (m *roomManager) gitlabApplications() registry.OAuthApplicationSource {
+	accounts, err := m.gitlabAccounts()
+	if err != nil {
+		return registry.UnavailableOAuthApplications{}
 	}
-	return gitlaboauth.Personal{Load: m.platforms.Load}
+	return accounts.Applications(m.config.gitlabApplications, m.platforms.Load)
 }
 
 // Discovery overlays public application metadata in memory only. Grant reads
@@ -24,25 +23,15 @@ func (m *roomManager) gitlabDiscoveryLocked(file registry.Snapshot) (registry.Sn
 	return file, nil
 }
 func (m *roomManager) currentGitLabApplicationLocked(saved registry.OAuthApplication) (registry.OAuthApplication, error) {
-	if saved.Source == "" {
-		return saved, m.gitlabApplications().Check(saved)
-	}
-	apps, err := m.gitlabApplications().Applications()
+	accounts, err := m.gitlabAccounts()
 	if err != nil {
 		return registry.OAuthApplication{}, err
 	}
-	for _, a := range apps {
-		old := saved
-		old.Version = a.Version
-		if saved.Version <= a.Version && gitlaboauth.Equal(old, a) {
-			return a, nil
-		}
-	}
-	return registry.OAuthApplication{}, platform.ErrCredential
+	return accounts.CurrentApplication(m.gitlabApplications(), saved)
 }
 
 func (m *roomManager) gitlabEnabled() bool {
-	_, disabled := m.gitlabApplications().(gitlaboauth.Disabled)
+	_, disabled := m.gitlabApplications().(registry.UnavailableOAuthApplications)
 	return !disabled
 }
 

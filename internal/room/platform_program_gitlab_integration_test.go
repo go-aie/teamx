@@ -70,6 +70,7 @@ func TestGitlabProgramPairSurvivesInstallationSwitch(t *testing.T) {
 	// The running service keeps its physical release even for new calls. Only
 	// a newly assembled service selects B; there is no in-process hot update.
 	next := &roomManager{platformCatalog: m.platformCatalog, config: m.config}
+	next.bindPlatformConnections()
 	next.config.platformBinDir, err = filepath.EvalSymlinks(alias)
 	if err != nil {
 		t.Fatal(err)

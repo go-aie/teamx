@@ -11,6 +11,7 @@ import (
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/gitlab"
 	"github.com/go-aie/teamx/internal/platform/notification"
+	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
 func notificationOnly() platforms.Definition {
@@ -193,5 +194,48 @@ func TestScionNotificationStaticSelection(t *testing.T) {
 	empty, e := platforms.NewCatalog()
 	if e != nil || len(empty.Definitions()) != 0 || empty.NotificationCapabilities("scion").Input != nil {
 		t.Fatal("empty catalog acquired Scion")
+	}
+}
+
+func TestSelectedProcessAdapterIsStaticAndIsolated(t *testing.T) {
+	original := scionplatform.Definition()
+	called := false
+	program, arguments, prepare := original.Tool.Process.Program, original.Tool.Process.Arguments, original.Tool.Process.Prepare
+	original.Tool.Process.Program = func(e platforms.ConnectionEnvironment, d tool.Definition, restricted bool) tool.Definition {
+		called = true
+		return program(e, d, restricted)
+	}
+	original.Tool.Process.Arguments = func(args []string, restricted bool) (bool, error) { called = true; return arguments(args, restricted) }
+	original.Tool.Process.Prepare = func(q platforms.ProcessRequest) (tool.Process, error) { called = true; return prepare(q) }
+	catalog, err := platforms.NewCatalog(func() platforms.Definition { return original })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if called {
+		t.Fatal("static catalog executed a process callback")
+	}
+	original.Tool.Process.Arguments = nil
+	copy := catalog.Definitions()
+	copy[0].Tool.Process.Prepare = nil
+	adapter, ok := catalog.ProcessAdapter("scion")
+	if !ok || adapter.Arguments == nil || adapter.Prepare == nil {
+		t.Fatal("mutable process registration escaped its snapshot")
+	}
+	if _, ok := catalog.ProcessAdapter("gitlab"); ok {
+		t.Fatal("unselected native adapter became available")
+	}
+	for _, mutate := range []func(*platforms.ProcessAdapter){
+		func(p *platforms.ProcessAdapter) { p.Program = nil },
+		func(p *platforms.ProcessAdapter) { p.Arguments = nil },
+		func(p *platforms.ProcessAdapter) { p.Prepare = nil },
+	} {
+		_, err := platforms.NewCatalog(func() platforms.Definition {
+			d := scionplatform.Definition()
+			mutate(d.Tool.Process)
+			return d
+		})
+		if err == nil {
+			t.Fatal("incomplete native process contract accepted")
+		}
 	}
 }

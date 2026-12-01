@@ -17,8 +17,8 @@ func Definition() platforms.Definition {
 	return platforms.Definition{
 		Guidance:   platformGuidance(),
 		Type:       platform.TypeDefinition{Provider: "gitlab", ToolType: "gitlab", NotificationChannels: []string{"events", "todos"}},
-		Connection: &platforms.Connection{Normalize: registry.Normalize, LegacyIdentity: gitlab.LegacyAccountIdentity},
-		Tool: &platforms.Tool{Guidance: toolGuidance(), Executable: "teamx-gitlab", OverrideEnvironment: "TEAMX_GITLAB_BIN", Definition: tool.Definition{
+		Connection: &platforms.Connection{Bind: BindConnection, Normalize: registry.Normalize, LegacyIdentity: gitlab.LegacyAccountIdentity},
+		Tool: &platforms.Tool{Process: processAdapter(), Guidance: toolGuidance(), Executable: "teamx-gitlab", OverrideEnvironment: "TEAMX_GITLAB_BIN", Definition: tool.Definition{
 			Name: "gitlab", Description: "GitLab CLI and WorkItem extensions; uses account permissions", Version: "glab 1.127.0", Provider: "gitlab",
 			Environment: map[string]string{"GITLAB_HOST": "instance", "GITLAB_TOKEN": "token"}, Dependencies: []tool.ExecutableDependency{{Name: "glab", OverrideEnvironment: "TEAMX_GLAB_BIN"}},
 		}},

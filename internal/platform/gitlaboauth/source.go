@@ -14,13 +14,7 @@ import (
 
 // Source is selected by deployment assembly. Managed sources never return a
 // client secret. Each Use is bound to one immutable application and operation.
-type Source interface {
-	Applications() ([]registry.OAuthApplication, error)
-	Check(registry.OAuthApplication) error
-	Begin(context.Context, registry.OAuthApplication, string) (*Use, error)
-	Managed() bool
-	BeginRevoke(context.Context, registry.OAuthApplication, string, int64) (*Use, error)
-}
+type Source = registry.OAuthApplicationSource
 
 type Use struct {
 	ctx    context.Context
@@ -81,7 +75,7 @@ func (p Personal) Check(app registry.OAuthApplication) error {
 	}
 	return registry.ErrConflict
 }
-func (p Personal) Begin(ctx context.Context, app registry.OAuthApplication, operation string) (*Use, error) {
+func (p Personal) Begin(ctx context.Context, app registry.OAuthApplication, operation string) (registry.OAuthApplicationUse, error) {
 	app.Scopes = slices.Clone(app.Scopes)
 	// Pending personal imports are checked by the existing owner, including remote
 	// ownership proof. No second application registry is introduced for them.
@@ -97,20 +91,8 @@ func (p Personal) Begin(ctx context.Context, app registry.OAuthApplication, oper
 }
 
 // Disabled has no fallback to private applications or deployment credentials.
-type Disabled struct{}
+type Disabled = registry.UnavailableOAuthApplications
 
-func (Disabled) Managed() bool { return true }
-func (Disabled) Applications() ([]registry.OAuthApplication, error) {
-	return []registry.OAuthApplication{}, nil
-}
-func (Disabled) Check(registry.OAuthApplication) error { return platform.ErrCredential }
-func (Disabled) Begin(context.Context, registry.OAuthApplication, string) (*Use, error) {
-	return nil, platform.ErrCredential
-}
-
-func (p Personal) BeginRevoke(ctx context.Context, app registry.OAuthApplication, operation string, user int64) (*Use, error) {
+func (p Personal) BeginRevoke(ctx context.Context, app registry.OAuthApplication, operation string, user int64) (registry.OAuthApplicationUse, error) {
 	return p.Begin(ctx, app, operation)
-}
-func (Disabled) BeginRevoke(context.Context, registry.OAuthApplication, string, int64) (*Use, error) {
-	return nil, platform.ErrCredential
 }

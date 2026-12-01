@@ -92,7 +92,11 @@ func (m *roomManager) larkMemberCapabilitiesLocked(owner MemberIdentity, operato
 
 func (m *roomManager) checkReusedLarkConnection(ctx context.Context, op platformConnectOperation, c registry.Record, call *platformCall) {
 	defer m.finishPlatformCall(call)
-	check, checkErr := m.larkClients.CheckPermissions(ctx, *c.CLIProfile, op.Account)
+	accounts, checkErr := m.larkAccounts()
+	var check lark.PermissionCheck
+	if checkErr == nil {
+		check, checkErr = accounts.CheckPermissions(ctx, *c.CLIProfile, op.Account)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	current, err := m.readPlatformConnectLocked(op.ID)
@@ -111,6 +115,8 @@ func (m *roomManager) checkReusedLarkConnection(ctx context.Context, op platform
 	}
 	if !valid || m.closing || m.checkOnboardingTargetLocked(ctx, platformOnboardingSpec{MemberIdentity: op.MemberIdentity}) != nil {
 		op.Status, op.ErrorCode = "failed", "target_changed"
+	} else if accounts == nil {
+		op.Status, op.ErrorCode = "failed", "capability_unavailable"
 	} else if checkErr != nil && lark.ErrorCode(checkErr) == "identity_mismatch" {
 		op.Status, op.ErrorCode = "failed", "identity_mismatch"
 	} else {

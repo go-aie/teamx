@@ -38,14 +38,14 @@ func (h builtinToolHost) ActionHelp(entry, op string) string {
 	return builtinActionHelpText(entry, op) + m.platformCatalog.ActionGuidance(h.toolName, entry, op, m.config.hostTools.restricted)
 }
 func (h builtinToolHost) Read(ctx context.Context, q platformtools.ReadRequest) (json.RawMessage, error) {
-	result, err := h.manager.readLark(ctx, larkReadRequest{ServiceInfo: h.request.ServiceInfo, Caller: h.request.Caller, Target: &q})
+	result, err := h.manager.readToolTarget(ctx, h.request, q)
 	if err != nil {
 		return nil, err
 	}
 	return json.Marshal(result)
 }
 func (h builtinToolHost) FetchDocument(ctx context.Context, q platformtools.DocumentRequest) (json.RawMessage, error) {
-	result, err := h.manager.readLarkDocument(ctx, h.request, q.URL)
+	result, err := h.manager.readToolDocument(ctx, h.request, q.URL)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +122,7 @@ func (m *roomManager) serveBuiltinTool(w http.ResponseWriter, r *http.Request, r
 		if len(req.Args) > 0 && req.Args[0] == "actions" {
 			writeAPIError(w, agentActionDiagnostic(err))
 		} else {
-			writeLarkReadError(w, err)
+			m.writeToolReadError(w, err, entry.provider)
 		}
 		return
 	}
@@ -136,4 +136,17 @@ func (m *roomManager) serveBuiltinTool(w http.ResponseWriter, r *http.Request, r
 		data = data[n:]
 	}
 	_ = json.NewEncoder(w).Encode(toolFrame{Stream: "exit", Code: 0})
+}
+
+func (m *roomManager) writeToolReadError(w http.ResponseWriter, err error, provider string) {
+	if diagnostic := m.connectionProviders[provider].Runtime.Reads.Diagnostic; diagnostic != nil {
+		err = diagnostic(err)
+	}
+	var read *platformtools.ReadError
+	if errors.As(err, &read) && read.Status >= 400 && read.Status <= 599 && json.Valid(read.Body) {
+		w.WriteHeader(read.Status)
+		_ = json.NewEncoder(w).Encode(read.Body)
+		return
+	}
+	writeAPIError(w, toolRuntimeError(err))
 }

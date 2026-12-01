@@ -7,12 +7,10 @@ import (
 	"io"
 	"net"
 	"runtime"
-	"time"
 
 	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/authn"
-	"github.com/go-aie/teamx/internal/platform/lark"
 )
 
 // Selection contains declarations only. Validation must precede home creation,
@@ -31,7 +29,6 @@ type spaceFactories struct {
 	hostedResetAccepted bool
 	authentication      func(externalAuthConfig) (authn.Provider, error)
 	hostTools           func(string) (hostToolPolicy, error)
-	platformClients     func() *lark.ClientFactory
 	service             func(string, string, serviceConfig) (*service, error)
 	manager             func(string, string, uint64, *teamRuntime, *inputUpgradeOptions, *platforms.Catalog) (*roomManager, error)
 	models              func(startupConfig) (*modelExecution, error)
@@ -49,10 +46,7 @@ func personalDeployment(create func(string, string, serviceConfig) (*service, er
 		hostedResetAccepted: runtime.GOOS == "linux" && multiUserDevelopmentBuild(distributionVersion),
 		authentication:      func(c externalAuthConfig) (authn.Provider, error) { return c.provider() },
 		hostTools:           deploymentHostTools,
-		platformClients: func() *lark.ClientFactory {
-			return lark.NewClientFactory(lark.AccountRequestInterval, time.Second, time.Minute)
-		},
-		service: create, manager: openTeamRoomManagerWithCatalog,
+		service:             create, manager: openTeamRoomManagerWithCatalog,
 		models: loadModelExecution, modelController: newModelController,
 		computer: newComputerController, setup: serveSetupRequired, migration: serveModelMigrationBlocked,
 	}}
@@ -65,7 +59,7 @@ func (c deploymentComposition) validate() error {
 	}{
 		{"host tools", c.factories.hostTools != nil},
 		{"service", c.factories.service != nil}, {"manager", c.factories.manager != nil},
-		{"models", c.factories.models != nil}, {"platform clients", c.factories.platformClients != nil}, {"model controller", c.factories.modelController != nil},
+		{"models", c.factories.models != nil}, {"model controller", c.factories.modelController != nil},
 		{"computer", c.factories.computer != nil}, {"setup", c.factories.setup != nil},
 		{"migration", c.factories.migration != nil},
 	} {

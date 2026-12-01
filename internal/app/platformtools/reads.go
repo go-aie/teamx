@@ -1,0 +1,38 @@
+package platformtools
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/go-aie/teamx/internal/platform"
+)
+
+// Reads is bound to the selected account runtime, retaining its native client
+// queues. The core supplies immutable targets and rechecks access after reading.
+// Missing functions denote unsupported capabilities, never another provider.
+type Reads struct {
+	Target     func(context.Context, platform.CLIProfile, platform.ReadTargetRequest, platform.AccessContext) (json.RawMessage, error)
+	Invalidate func(error) string
+	Diagnostic func(error) error
+	Document   func(context.Context, platform.CLIProfile, platform.AccountIdentity, string) (json.RawMessage, error)
+}
+
+// TargetPage is the existing bounded saved-target read wire format.
+type TargetPage struct {
+	Status     platform.ResolutionStatus `json:"status"`
+	ReasonCode string                    `json:"reason_code,omitempty"`
+	Contents   []platform.TargetContent  `json:"contents"`
+	Complete   bool                      `json:"complete"`
+	Next       string                    `json:"next,omitempty"`
+}
+
+// ReadError carries the existing provider read diagnostic through any transport.
+// Cause remains available to identity/credential checks; Body is JSON only.
+type ReadError struct {
+	Status int
+	Body   json.RawMessage
+	Cause  error
+}
+
+func (e *ReadError) Error() string { return "platform read failed" }
+func (e *ReadError) Unwrap() error { return e.Cause }

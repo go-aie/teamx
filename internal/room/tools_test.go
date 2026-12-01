@@ -23,7 +23,7 @@ func cliToolFixtureWithInputLog(t *testing.T, body string, unified bool) (*roomM
 	m := testManager(t, t.TempDir(), managerTestProfiles(t))
 	m.config.unifiedInputs = unified
 	// Native CLI fixtures retain account queues and cancellation without remote pacing.
-	m.larkClients = lark.NewClientFactory(0, 0, 0)
+	setLarkClientsForTest(m, lark.NewClientFactory(0, 0, 0))
 	room := managerCreate(t, m, "tools")
 	c := verifyTodoAccount(t, m, platformTestSave(t, m, platformTestRequest(m)), 101)
 	_, snapshot := readManagedRoom(t, m, room)
@@ -42,7 +42,7 @@ func toolRoomFixture(t *testing.T, memberCount int) (*roomManager, roomSummary, 
 	t.Helper()
 	m := testManager(t, t.TempDir(), managerTestProfiles(t))
 	// Keep native account queues/cancellation, without remote pacing in fixtures.
-	m.larkClients = lark.NewClientFactory(0, 0, 0)
+	setLarkClientsForTest(m, lark.NewClientFactory(0, 0, 0))
 	room := managerCreateWithMembers(t, m, "tools", memberCount)
 	_, snapshot := readManagedRoom(t, m, room)
 	svc := eventLiveService(t, &eventHarness{m: m, room: room})

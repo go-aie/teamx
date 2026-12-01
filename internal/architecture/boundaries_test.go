@@ -48,7 +48,7 @@ func TestProductionImportBoundaries(t *testing.T) {
 			}
 			// Catalog validation, parsing and call tracking cannot pull the
 			// built-in selection or concrete providers into common consumers.
-			if within(pkg.ImportPath, root+"app/platforms") || within(pkg.ImportPath, root+"app/platformtools") {
+			if within(pkg.ImportPath, root+"app/platforms") || within(pkg.ImportPath, root+"app/platformtools") || within(pkg.ImportPath, root+"platform/registry") {
 				forbidden = forbidden || within(dep, "github.com/go-aie/teamx/builtin")
 				for _, provider := range []string{"gitlab", "lark", "scion"} {
 					forbidden = forbidden || within(dep, root+"platform/"+provider)

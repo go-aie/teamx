@@ -18,7 +18,6 @@ import (
 
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/gitlab"
-	"github.com/go-aie/teamx/internal/platform/gitlaboauth"
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
 
@@ -61,7 +60,7 @@ type gitlabAuthView struct {
 }
 type gitlabAuthSession struct {
 	spaceID        string
-	applicationUse *gitlaboauth.Use
+	applicationUse registry.OAuthApplicationUse
 	disconnect     bool
 	gitlabAuthView
 	owner, state, browser, verifier string

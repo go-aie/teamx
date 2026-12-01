@@ -65,6 +65,11 @@ func (m *roomManager) executeScionNotification(ctx context.Context, q scion.Quer
 			return nil, notification.ErrConflict
 		}
 	}
+	reader, err := m.scionReads()
+	if err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
 	execution, err := m.scionProgram(a.CLIProfile)
 	if err != nil {
 		m.mu.Unlock()
@@ -73,7 +78,7 @@ func (m *roomManager) executeScionNotification(ctx context.Context, q scion.Quer
 	use, cancel := notification.QueryContext(ctx, 30*time.Second)
 	call := &platformCall{owner: q.Owner, tool: "scion", platformID: a.PlatformID, account: a, agentID: q.Target.AgentID, membershipID: q.Target.MembershipID, subscription: notification.Key{Owner: q.Owner, Source: scion.WorkitemsSourceID, SubscriptionID: q.SubscriptionID}}
 	call.Call = m.platformCalls.Register(call, cancel)
-	root := m.store.dir
+	environment := m.connectionEnvironment()
 	m.mu.Unlock()
 	defer m.finishPlatformCall(call)
 	defer cancel()
@@ -81,7 +86,7 @@ func (m *roomManager) executeScionNotification(ctx context.Context, q scion.Quer
 	stderr := &scionOutput{limit: 64 << 10, cancel: cancel}
 	var preparation error
 	p := tool.Process{TempRoot: m.config.platformTempRoot, Definition: execution, Output: out, Error: stderr, Prepare: func(ctx context.Context, private string) (map[string]string, error) {
-		values, e := scion.Prepare(ctx, root, a.URL, *a.CLIProfile, a.Identity, private, execution)
+		values, e := reader.PrepareCredentials(ctx, environment, a, execution, private)
 		preparation = e
 		return values, e
 	}}
@@ -103,7 +108,7 @@ func (m *roomManager) executeScionNotification(ctx context.Context, q scion.Quer
 		return nil, use.Err()
 	}
 	if code != 0 {
-		return nil, scionQueryError(scion.NativeErrorCode(code, out.data))
+		return nil, scionQueryError(reader.NativeErrorCode(code, out.data))
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

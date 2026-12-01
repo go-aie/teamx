@@ -57,7 +57,6 @@ func TestDeploymentSelectionValidatesBeforeInitialization(t *testing.T) {
 		{"service", func(f *spaceFactories) { f.service = nil }},
 		{"manager", func(f *spaceFactories) { f.manager = nil }},
 		{"models", func(f *spaceFactories) { f.models = nil }},
-		{"platform clients", func(f *spaceFactories) { f.platformClients = nil }},
 		{"model controller", func(f *spaceFactories) { f.modelController = nil }},
 		{"computer", func(f *spaceFactories) { f.computer = nil }},
 		{"setup", func(f *spaceFactories) { f.setup = nil }},

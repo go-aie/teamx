@@ -8,8 +8,8 @@ import (
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/app/platforms"
-	"github.com/go-aie/teamx/internal/platform/gitlaboauth"
 	"github.com/go-aie/teamx/internal/platform/notification"
+	"github.com/go-aie/teamx/internal/platform/registry"
 )
 
 // Configuration belongs to service assembly. DSH launch/model parameters stay
@@ -18,7 +18,7 @@ type serviceConfig struct {
 	platformBinDir     string // Physical control-plane release; independent of saved Session execution.
 	platformTempRoot   string // Space-owned tool/CLI temporary material in restricted deployments.
 	teamsSource        string // Deployment-level defaults/teams, shared by new and reset Spaces.
-	gitlabApplications gitlaboauth.Source
+	gitlabApplications registry.OAuthApplicationSource
 	hostTools          hostToolPolicy
 	execution          agent.ExecutionFactory
 	executionResources *executionResources

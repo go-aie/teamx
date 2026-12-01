@@ -16,7 +16,7 @@ func Definition() platforms.Definition {
 	return platforms.Definition{
 		Guidance: platformGuidance(),
 		Type:     platform.TypeDefinition{Provider: "lark", ToolType: "lark", NotificationChannels: []string{"messages"}},
-		Connection: &platforms.Connection{Normalize: registry.Normalize, ValidProfile: func(origin string, p platform.CLIProfile) bool {
+		Connection: &platforms.Connection{Bind: func() platforms.ConnectionRuntime { return BindAccounts(NewConnectionRuntime(nil)) }, Normalize: registry.Normalize, ValidProfile: func(origin string, p platform.CLIProfile) bool {
 			return lark.ValidProfile(p) && origin == lark.Origin(p.Brand)
 		}},
 		Tool: &platforms.Tool{Guidance: toolGuidance(), Bind: BindTool, Definition: tool.Definition{Name: "lark", Description: "飞书消息与文档读取、已开放的托管动作；使用入口 --help 查看命令", Provider: "lark", Version: "lark-cli 1.0.99", InternalOnly: true}},

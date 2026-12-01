@@ -154,7 +154,7 @@ func (m *roomManager) startGitLabConnectLocked(op platformConnectOperation) (pla
 			if c.ID != op.Input.PlatformID || c.Version != op.Input.PlatformVersion || c.Provider != "gitlab" || c.URL != connectOperationOrigin(op) || c.Name != op.Input.Name {
 				continue
 			}
-			a, _, e := registry.ResolveAccessAccount(file, c)
+			a, _, e := m.gitlabAccount(file, c)
 			cred, app, ce := registry.OAuthRecord(file, c.CredentialID)
 			if e != nil || ce != nil || cred.State != "active" || op.Input.ApplicationID != "" && op.Input.ApplicationID != app.ID || op.Input.AccountUsername != "" && !strings.EqualFold(c.Validation.Username, op.Input.AccountUsername) {
 				return op, ErrConflict
@@ -346,7 +346,7 @@ func (m *roomManager) finishGitLabConnectLocked(s *gitlabAuthSession) {
 				if !gitlabConnectRecordMatches(file, c, op) {
 					continue
 				}
-				a, _, ae := registry.ResolveAccessAccount(file, c)
+				a, _, ae := m.gitlabAccount(file, c)
 				if ae == nil && a.Identity == op.Account {
 					op.Status, op.Stage, op.ErrorCode = "completed", "complete", ""
 					op.Connection = onboardingStep{Status: "connected", Version: c.Version}

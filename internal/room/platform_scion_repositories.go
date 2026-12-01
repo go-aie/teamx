@@ -62,7 +62,11 @@ func (m *roomManager) listScionRepositories(ctx context.Context, req scionReposi
 		return scion.RepositoryPage{}, err
 	}
 	q := scion.QueryScope{Owner: req.RoomIdentity, Target: req.Target, Binding: scionBinding(a), Profile: *a.CLIProfile, PlatformVersion: a.PlatformVersion}
-	page, err := scion.ListRepositories(ctx, m.executeScionNotification, q, req.Query, req.PageToken)
+	reader, err := m.scionReads()
+	if err != nil {
+		return scion.RepositoryPage{}, err
+	}
+	page, err := reader.ListRepositories(ctx, m.executeScionNotification, q, req.Query, req.PageToken)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	current, checkErr := m.checkScionRepositoriesLocked(ctx, req)

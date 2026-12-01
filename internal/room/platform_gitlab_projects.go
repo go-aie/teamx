@@ -55,7 +55,11 @@ func (m *roomManager) checkGitLabProjectsLocked(ctx context.Context, req gitlabP
 }
 
 func (m *roomManager) listGitLabProjects(ctx context.Context, req gitlabProjectsRequest) (gitlab.ProjectPage, error) {
-	if !gitlab.ValidProjectSearch(req.Search) || req.Page < 0 || req.Page > 1000 {
+	reader, err := m.gitlabReads()
+	if err != nil {
+		return gitlab.ProjectPage{}, err
+	}
+	if !reader.ValidProjectSearch(req.Search) || req.Page < 0 || req.Page > 1000 {
 		return gitlab.ProjectPage{}, ErrRequest
 	}
 	if req.Page == 0 {
@@ -79,7 +83,7 @@ func (m *roomManager) listGitLabProjects(ctx context.Context, req gitlabProjects
 	var page gitlab.ProjectPage
 	if req.verifyID != 0 {
 		var p gitlab.Project
-		p, err = gitlab.GetProject(callCtx, m.gitlabAccountRead(req.RoomIdentity, a, secret), req.verifyID)
+		p, err = reader.GetProject(callCtx, m.gitlabAccountRead(req.RoomIdentity, a, secret), req.verifyID)
 		if err == nil && p.Path != req.verifyPath {
 			err = ErrConflict
 		}
@@ -87,7 +91,7 @@ func (m *roomManager) listGitLabProjects(ctx context.Context, req gitlabProjects
 			page.Projects = []gitlab.Project{p}
 		}
 	} else {
-		page, err = gitlab.ListProjects(callCtx, m.gitlabAccountRead(req.RoomIdentity, a, secret), req.Search, req.Page)
+		page, err = reader.ListProjects(callCtx, m.gitlabAccountRead(req.RoomIdentity, a, secret), req.Search, req.Page)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

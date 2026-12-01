@@ -210,10 +210,20 @@ func (m *roomManager) serveScionAuth(w http.ResponseWriter, r *http.Request) {
 	session := &scionAuthSession{scionAuthView: scionAuthView{SessionID: id, Status: "starting"}, owner: req.Caller.ID, cancel: cancel, done: make(chan struct{}), expires: time.Now().Add(10 * time.Minute)}
 	m.scionAuthSessions[id] = session
 	m.authorizationChanged(session.owner)
-	root := m.store.dir
+	accounts, accountErr := m.scionAccounts()
+	if accountErr != nil {
+		cancel()
+		close(session.done)
+		delete(m.scionAuthSessions, id)
+		m.mu.Unlock()
+		writeAPIError(w, accountErr)
+		return
+	}
+	environment := m.connectionEnvironment()
+	root := environment.DataRoot
 	if action == "discover" {
 		m.mu.Unlock()
-		result, err := scion.Discover(ctx, root, origin, execution)
+		result, err := accounts.Discover(ctx, environment, origin, execution)
 		cancel()
 		m.mu.Lock()
 		m.authorizationChanged(session.owner)

@@ -280,11 +280,15 @@ func (s scoped) Check(app registry.OAuthApplication) error {
 	_, err := s.current(app)
 	return err
 }
-func (s scoped) Begin(ctx context.Context, app registry.OAuthApplication, operation string) (*Use, error) {
+func (s scoped) Begin(ctx context.Context, app registry.OAuthApplication, operation string) (registry.OAuthApplicationUse, error) {
 	c := s.catalog
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return s.beginLocked(ctx, app, operation)
+	u, err := s.beginLocked(ctx, app, operation)
+	if err != nil {
+		return nil, err
+	}
+	return u, nil
 }
 func (s scoped) beginLocked(ctx context.Context, app registry.OAuthApplication, operation string) (*Use, error) {
 	c := s.catalog
@@ -327,7 +331,7 @@ func (s scoped) beginLocked(ctx context.Context, app registry.OAuthApplication, 
 // Revocation closes admission to the application while it consumes the token.
 // An unknown native user, a sharing grant, or another live operation requires
 // explicit cleanup instead of an unsafe cross-space remote revocation.
-func (s scoped) BeginRevoke(ctx context.Context, app registry.OAuthApplication, operation string, user int64) (*Use, error) {
+func (s scoped) BeginRevoke(ctx context.Context, app registry.OAuthApplication, operation string, user int64) (registry.OAuthApplicationUse, error) {
 	c := s.catalog
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -13,9 +13,11 @@ import (
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
-// Connection describes configuration checks. Account verification and credentials
-// are bound by the service; none of these functions run while building a catalog.
+// Connection describes configuration checks and optional account runtime binding.
+// None of these functions run while building a catalog. Credentials remain with
+// the original service owner and are only accessed by admitted native calls.
 type Connection struct {
+	Bind           func() ConnectionRuntime
 	LegacyIdentity func(string, platform.Validation) (platform.AccountIdentity, bool)
 	Normalize      func(string, string) (string, string, error)
 	ValidProfile   func(string, platform.CLIProfile) bool
@@ -24,6 +26,7 @@ type Connection struct {
 type Tool struct {
 	Guidance                        *guidance.Tool
 	Bind                            platformtools.Bind
+	Process                         *ProcessAdapter
 	Definition                      tool.Definition
 	Executable, OverrideEnvironment string
 }
@@ -90,6 +93,9 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 			t := d.Tool
 			if !tool.ValidName(t.Definition.Name) || t.Definition.Name != d.Type.ToolType || t.Definition.Provider != p || tools[t.Definition.Name] || t.Definition.Executable != "" || t.Definition.InternalOnly == (t.Executable != "") || t.Definition.InternalOnly != (t.Bind != nil) {
 				return nil, fmt.Errorf("%s: invalid or duplicate tool implementation", p)
+			}
+			if t.Process != nil && (t.Definition.InternalOnly || t.Process.Program == nil || t.Process.Arguments == nil || t.Process.Prepare == nil) {
+				return nil, fmt.Errorf("%s: incomplete process adapter", p)
 			}
 			tools[t.Definition.Name] = true
 		}
@@ -193,6 +199,10 @@ func cloneDefinition(d Definition) Definition {
 	}
 	if d.Tool != nil {
 		v := *d.Tool
+		if v.Process != nil {
+			p := *v.Process
+			v.Process = &p
+		}
 		v.Guidance = cloneToolGuidance(v.Guidance)
 		v.Definition.Environment = maps.Clone(v.Definition.Environment)
 		v.Definition.Dependencies = slices.Clone(v.Definition.Dependencies)
