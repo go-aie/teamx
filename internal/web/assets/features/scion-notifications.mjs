@@ -5,6 +5,14 @@ export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roo
   const {state,$,notice}=runtime, {request,document,setTimeout:delay,clearTimeout:clearDelay}=env;
   const active=()=>workspaceUI.workspaceView;
   const configKey=c=>JSON.stringify(c);
+  let readGeneration = 0;
+  const searches = new Set();
+  function stop() {
+    readGeneration++;
+    for (const dir of searches) { clearDelay(dir.timer); dir.controller?.abort(); dir.timer = null; dir.controller = null; dir.loading = false; }
+    searches.clear();
+    $("scion-repository-picker").open = false;
+  }
   function select(ws,id,target) {
     const key=scopeKey(target,id), saved=ws.scionSources?.find(v=>v.platform_id===id && sameTarget(v.config.target,target));
     const old=ws.scionDrafts?.get(key);
@@ -72,7 +80,8 @@ export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roo
     let dir=directory(ws,s);if(dir.connection?.validation?.status!=="valid")return;
     if(reset)dir=s.directory={...dir,repositories:new Map(),loaded:false,loading:false,next:"",error:""};
     if(dir.loading || dir.timer || dir.loaded && !dir.next)return;
-    const token=dir.loaded ? dir.next : dir.readToken || "",epoch=state.catalog?.service_epoch,current=()=>active()===ws && ws.scion===s && directory(ws,s)===dir && state.catalog?.service_epoch===epoch && !s.view.subscription_id;
+    const generation=readGeneration; searches.add(dir);
+    const token=dir.loaded ? dir.next : dir.readToken || "",epoch=state.catalog?.service_epoch,current=()=>generation===readGeneration && active()===ws && ws.scion===s && directory(ws,s)===dir && state.catalog?.service_epoch===epoch && !s.view.subscription_id;
     const controller=dir.controller=new AbortController();
     dir.loading=true;dir.error="";showRepositories(ws,s,false,false);
     try {
@@ -82,7 +91,7 @@ export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roo
       for(const repo of page.repositories)dir.repositories.set(repo.name,repo);
       dir.loaded=true;dir.readToken=token;dir.next=page.next_page_token || "";dir.truncated=page.truncated;
     }catch(error){if(current())dir.error=error.code==="conflict" ? "连接已变化，请重新读取设置后重试。" : "仓库列表读取失败，可刷新重试；已选仓库保留。";}
-    finally{dir.loading=false;dir.controller=null;if(current())show();}
+    finally{dir.loading=false;dir.controller=null;searches.delete(dir);if(current())show();}
   }
   function show() {
     const ws=active(),s=ws?.scion,panel=$("notification-panel-workitems"),visible=ws?.notificationChannel==="workitems" && !!s && s.key===ws.notificationScope && !ws.notificationHistory;
@@ -162,6 +171,7 @@ export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roo
       const ws=active(),s=ws?.scion;if(!s || s.busy || s.view.subscription_id)return;
       const old=directory(ws,s);clearDelay(old.timer);old.controller?.abort();
       const dir=s.directory={...old,query:$("scion-repository-search").value,repositories:new Map(),loaded:false,loading:false,next:"",error:"",timer:null,controller:null};
+      searches.add(dir);
       dir.timer=delay(()=>{dir.timer=null;if(active()===ws && ws.scion===s && directory(ws,s)===dir)void loadRepositories();},250);
       show();
     });
@@ -170,5 +180,5 @@ export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roo
     $("scion-repository-picker").addEventListener("keydown",event=>{if(event.key==="Escape"){$("scion-repository-picker").open=false;$("scion-repository-summary").focus();}});
     $("scion-reload").addEventListener("click",reload);for(const id of ["scion-repository","scion-interval","scion-enabled","scion-backfill","scion-backfill-start"])$(id).addEventListener("change",edit);for(const id of ["scion-repository","scion-interval","scion-backfill-start"])$(id).addEventListener("input",edit);$("scion-save").addEventListener("click",()=>change("configure"));$("scion-sync").addEventListener("click",()=>change("sync"));$("scion-verify").addEventListener("click",()=>change("verify"));
   }
-  return {select,accept,show,change,mount};
+  return {select,accept,show,change,mount,stop,attentionSlot:()=>$("scion-attention-slot")};
 }

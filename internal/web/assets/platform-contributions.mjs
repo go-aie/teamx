@@ -53,3 +53,24 @@ export function createSelectedPlatformMessages(providers, contributions = messag
     },
   };
 }
+
+import {createLarkSettings} from "./features/lark-settings.mjs";
+import {createGitLabSettings} from "./features/gitlab-settings.mjs";
+import {createScionSettings} from "./features/scion-settings.mjs";
+import {spaceCapabilities} from "./space-context.mjs";
+
+// Select all platform forms at this same static assembly point.
+// No second registry or selection state: read the current Catalog projection.
+export function createSelectedPlatformSettings(context) {
+  const lark = createLarkSettings(context);
+  const scion = createScionSettings(context);
+  const gitlab = createGitLabSettings(context);
+  return {
+    gitlab, scion, lark,
+    reconcile(providers, identity) {
+      lark.reconcile(providers.some(p => p.provider === "lark" && p.allowed) && spaceCapabilities().lark !== false, JSON.stringify(identity));
+      gitlab.reconcile(providers.some(p => p.provider === "gitlab" && p.allowed) && spaceCapabilities().gitlab !== false, JSON.stringify(identity));
+      scion.reconcile(providers.some(p => p.provider === "scion" && p.allowed) && spaceCapabilities().scion !== false, JSON.stringify(identity));
+    },
+  };
+}

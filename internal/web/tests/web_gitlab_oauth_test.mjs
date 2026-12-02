@@ -1,3 +1,4 @@
+import {platformGuidance} from "./platform_guidance_fixture.mjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {launch,settle,withOnboarding} from "./web_app_harness.mjs";
@@ -5,7 +6,7 @@ function fixture(kind="oauth") {
  const item={id:"original",name:"Company GitLab",provider:"gitlab",url:"https://gitlab.invalid",version:2,credential_kind:kind,credential_configured:true,authorization_status:kind==="oauth"?"active":undefined,validation:{status:"valid",username:"tester"},references:[{room_id:"R",room_instance:"instance",name:"Review"}]};
  const api={calls:[],items:[item],prepared:{status:"ready",application_id:"app",redirect_uri:"http://127.0.0.1:8088/v1/platforms/gitlab/callback",applications_url:"https://gitlab.invalid/-/user_settings/applications",affected:[{id:item.id,version:2,referenced_rooms:[{room_id:"R",room_instance:"instance"}]}]},status:{session_id:"session",platform_id:item.id,status:"waiting"},async request(path,body){
   api.calls.push({path,body:structuredClone(body)});
-  if(path==="/v1/ui")return {managed:true};
+  if(path==="/v1/ui")return {platform_guidance:platformGuidance,managed:true};
   if(path==="/v1/rooms")return {service_epoch:"manager",operator:"tester",rooms:[],teams:[]};
   if(path.startsWith("/v1/platforms?"))return {platforms:structuredClone(api.items)};
   if(path.endsWith("/gitlab/prepare"))return structuredClone(body.edit_application ? api.editPrepared || api.prepared : api.prepared);

@@ -22,6 +22,8 @@ export function acceptCandidate({ builder, root, recipe, binary, records, target
   must(binaryTarget(binary) === target, 'Build binary target mismatch');
   const accepted = JSON.parse(run(builder, ['-recipe', recipe, '-source', root,
     '-verify-binary', binary, '-build-record', records], { env, timeout: 60000 }));
+
+  must(!accepted.recipe.resources, 'Isolated resource candidates are preflight only; packaging requires P5b.3b input acceptance');
   const link = accepted.link;
   must(link.target === target && link.profile === profile && link.channel === channel,
     'Build target/profile/channel mismatch');

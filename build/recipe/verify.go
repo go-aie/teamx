@@ -95,6 +95,9 @@ func Verify(ctx context.Context, n Normalized, sourceDir, binary, records string
 	if source != r.Source {
 		return out, fmt.Errorf("candidate source identity changed")
 	}
+	if err := verifyResourceView(ctx, r); err != nil {
+		return out, err
+	}
 	meta, err := metadata(ctx, n, source)
 	if err != nil {
 		return out, err
@@ -147,8 +150,11 @@ func Verify(ctx context.Context, n Normalized, sourceDir, binary, records string
 				return out, err
 			}
 			if input.Module == TeamXModule {
-				if input.Directory != source.Directory {
+				if input.Directory != r.compilerDirectory() {
 					return out, fmt.Errorf("SDK TeamX input source mismatch")
+				}
+				if r.Resources != nil && r.Resources.DerivedInputs[name] != sum {
+					return out, fmt.Errorf("SDK input differs from derived resource evidence: %s", name)
 				}
 				out.BuildInputs = append(out.BuildInputs, FileInput{name, sum})
 			}

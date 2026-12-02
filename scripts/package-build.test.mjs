@@ -5,7 +5,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as p from 'node:path';
 import { hash, writeJSON } from './package-lib.mjs';
-import { checkPackagedBuild, packageBuildRecord } from './package-build.mjs';
+import { acceptCandidate, checkPackagedBuild, packageBuildRecord } from './package-build.mjs';
+import { binaryTarget } from './package-platform.mjs';
 
 function fixture(t) {
   const bundle = fs.mkdtempSync(p.join(os.tmpdir(), 'teamx-build-package-'));
@@ -34,6 +35,15 @@ function fixture(t) {
     build: packageBuildRecord({ link }, directory, bundle, ['gitlab', 'scion'].map(name => ({ destination: 'bin/teamx-' + name, compiled_sha256: compiled }))) };
   return { bundle, directory, manifest, check: () => checkPackagedBuild(bundle, manifest) };
 }
+
+test('resource preflight does not enter packaging before derived input acceptance', t => {
+  const temp = fs.mkdtempSync(p.join(os.tmpdir(), 'teamx-resource-preflight-'));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const builder = p.join(temp, 'builder.mjs');
+  fs.writeFileSync(builder, '#!/usr/bin/env node\nconsole.log(JSON.stringify({recipe:{resources:{generator:"teamx.resources/v1"}}}));\n', { mode: 0o755 });
+  assert.throws(() => acceptCandidate({ builder, root: temp, recipe: 'fixture.json', binary: process.execPath,
+    records: temp, target: binaryTarget(process.execPath), env: process.env }), /preflight only/);
+});
 
 test('package links original Build digests to bytes after signing without rewriting SDK evidence', t => {
   const f = fixture(t);

@@ -79,6 +79,10 @@
 | [原流水线打包接纳](architecture/teamx-build-packaging.zh.md) | P5a.3：确切 Build binary／记录接纳、所选辅助程序计划、签名前后摘要及默认 standard 完整 smoke；P5a 闭合，裁剪资源／安装留 P5b |
 | [依赖供应与缓存](architecture/teamx-delivery-dependencies.zh.md) | P5b.1a：八组合供应／辅助程序／许可证与 manifest 推导、实际集合缓存及默认包完整 smoke；历史供应切片记录，消费者见下一行 |
 | [交付消费者与升级边界](architecture/teamx-delivery-consumers.zh.md) | P5b.1b：smoke／doctor／服务归档同一投影、安装与备份组合记录、同组合更新及跨组合拒绝；P5b.1 闭合，资源与裁剪安装出口待后续 |
+| [隔离资源构建机制](architecture/teamx-build-resources.zh.md) | P5b.3a：所选编译输入隔离导出、准确 embed 与原／派生摘要、本地映射及漂移拒绝；默认／受控差异实际候选通过，完整资源排除留 3b |
+| [Scion 前端设置切片](architecture/platform-scion-settings.zh.md) | P5b.2a：专属 DOM／样式、按所选能力挂载／清理、共享日期与通知协调；默认／仅 Scion／排除的桌面手机页面通过，GitLab 后续见下一项 |
+| [GitLab 前端设置切片](architecture/platform-gitlab-settings.zh.md) | P5b.2b：连接／events／todos 专属 DOM、样式与按能力挂载清理，保持共用配置和独立频道；桌面手机三集合及 Scion／消息回归通过，后续 P5b.2c |
+| [飞书前端与共享装配结案](architecture/platform-lark-settings.zh.md) | P5b.2c：飞书表单／聊天选择／样式归平台，八集合挂载及生命周期、三平台浏览器与完整 Web 回归通过；P5b.2 闭合，资源排除留给 3b |
 | [三平台选择与候选查询](architecture/platform-selections.zh.md) | P2r.2a.2：所选校验／分页／提交核验、原生 DTO 归平台；原版本重查、并发赢家、冻结回执与 Workspace 预留保持，无需迁移保存格式 |
 | [三平台完整连接与授权](architecture/platform-authorization.zh.md) | P2r.2a.3：飞书 setup／登录／补权／退出、Scion 原生登录／清理、GitLab OAuth／应用所有权及所选服务应用控制面；原 session／writer／flight／lease 和结清保持，JSON 无需迁移 |
 | [平台消息展示贡献](architecture/platform-messages.zh.md) | P2r.1c：聊天／Inbox 共用所选只读贡献，原生正文／头像归平台，历史回退、安全 token 与作用域重绘；资源裁剪留 P5 |

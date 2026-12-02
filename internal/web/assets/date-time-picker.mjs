@@ -252,6 +252,7 @@ export function createDateTimePicker({env}) {
       if (event.key === "ArrowDown" && event.altKey) { event.preventDefault(); open(binding); }
     });
   }
+  function unregister(input) { if (active?.input === input) close(); bindings.delete(input); }
   function move(direction) {
     const next = pageTarget(direction);
     if (!next) return;
@@ -329,5 +330,5 @@ export function createDateTimePicker({env}) {
       if (active && (active.input.disabled || active.trigger.getClientRects().length === 0)) close();
     }).observe(document.body, {attributes:true, subtree:true, attributeFilter:["hidden", "open", "disabled", "readonly", "class"]});
   }
-  return {mount, register, validate, close, get isOpen() { return !!active; }};
+  return {unregister, mount, register, validate, close, get isOpen() { return !!active; }};
 }

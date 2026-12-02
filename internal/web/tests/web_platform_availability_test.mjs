@@ -1,3 +1,4 @@
+import {platformGuidance} from "./platform_guidance_fixture.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mountSpacePicker } from "../assets/space-context.mjs";
@@ -18,7 +19,7 @@ async function capabilities(value) {
 function fixture() {
   const api = {calls:[],async request(path,body) {
     api.calls.push({path,body:structuredClone(body)});
-    if (path === "/v1/ui") return {managed:true};
+    if (path === "/v1/ui") return {platform_guidance:platformGuidance,managed:true};
     if (path === "/v1/rooms") return {service_epoch:"manager",operator:"tester",rooms:[],teams:[]};
     if (path.startsWith("/v1/platforms?")) return {platforms:[]};
     if (path === "/v1/platforms/lark/discover") return {executable:"lark-cli",profiles:[]};
@@ -42,8 +43,8 @@ test("adding a platform selects an available type without requesting disabled Gi
   const api = fixture(), ui = await add(api);
   assert.deepEqual(ui.el("connection-provider").options.map(o=>o.value),["feishu","lark"]);
   assert.equal(ui.el("connection-provider").value,"feishu");
-  assert.equal(ui.el("gitlab-account-row").hidden,true);
-  assert.equal(ui.el("gitlab-service-application-row").hidden,true);
+  assert.equal(ui.el("gitlab-account-row"),undefined);
+  assert.equal(ui.el("gitlab-service-application-row"),undefined);
   assert.equal(ui.el("connection-url-row").hidden,true);
   assert.equal(api.calls.some(c=>c.path.includes("/gitlab/")),false);
   assert.equal(api.calls.filter(c=>c.path === "/v1/platforms/lark/discover").length,1);

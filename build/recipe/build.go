@@ -3,6 +3,7 @@ package recipe
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -29,15 +30,26 @@ type ManifestLink struct {
 
 type BuildRecipe struct {
 	Normalized
-	Source   Source   `json:"source"`
-	Metadata Metadata `json:"metadata"`
-	Target   string   `json:"target"`
+	Source    Source        `json:"source"`
+	Metadata  Metadata      `json:"metadata"`
+	Target    string        `json:"target"`
+	Resources *ResourceView `json:"resources,omitempty"`
 }
 
 // Build delegates compilation and exclusive output reservation to the fixed SDK.
 // An empty sourceDir resolves the fixed published module; a nonempty value is
 // an explicit development source mapping. Never infer an adjacent checkout.
 func Build(ctx context.Context, n Normalized, sourceDir, outputDir string) (builder.Result, error) {
+	return build(ctx, n, sourceDir, outputDir, false)
+}
+
+// BuildIsolated uses the same SDK, entry, metadata and candidate validation as
+// Build, with a narrowly derived, separately recorded compiler source mapping.
+func BuildIsolated(ctx context.Context, n Normalized, sourceDir, outputDir string) (builder.Result, error) {
+	return build(ctx, n, sourceDir, outputDir, true)
+}
+
+func build(ctx context.Context, n Normalized, sourceDir, outputDir string, isolated bool) (builder.Result, error) {
 	// Do not accept hand-edited normalized values or caller-owned slices.
 	raw := Recipe{Tools: n.Tools, SchemaVersion: n.SchemaVersion, TeamXVersion: n.TeamXVersion, Platforms: &n.Composition.Platforms, Profile: n.Profile, Channel: n.Channel, Version: n.Version}
 	fixed, err := Normalize(raw)
@@ -68,9 +80,19 @@ func Build(ctx context.Context, n Normalized, sourceDir, outputDir string) (buil
 	if err != nil {
 		return builder.Result{}, err
 	}
-	recipe := BuildRecipe{fixed, source, meta, target}
+	recipe := BuildRecipe{Normalized: fixed, Source: source, Metadata: meta, Target: target}
+	if isolated {
+		recipe.Resources, err = createResourceView(ctx, recipe, outputDir+".resources")
+		if err != nil {
+			return builder.Result{}, err
+		}
+	}
 	request, adapter := prepare(ctx, recipe, outputDir)
-	return builder.Build(ctx, request, adapter)
+	result, err := builder.Build(ctx, request, adapter)
+	if err != nil && recipe.Resources != nil {
+		_ = os.RemoveAll(recipe.Resources.Directory)
+	}
+	return result, err
 }
 
 func checkSDK() error {
@@ -100,17 +122,17 @@ func prepare(ctx context.Context, r BuildRecipe, outputDir string) (builder.Requ
 	}
 	request := builder.Request{
 		ModulePath: TeamXModule + "/generated/" + r.Composition.ID,
-		Dir:        r.Source.Directory, Output: filepath.Join(outputDir, r.Normalized.binaryName(r.Target, r.Metadata.Version)),
+		Dir:        r.compilerDirectory(), Output: filepath.Join(outputDir, r.Normalized.binaryName(r.Target, r.Metadata.Version)),
 		Packages:     packages,
 		Modules:      []builder.ModuleRequirement{{Path: TeamXModule, Query: q, Exact: true}},
-		Replacements: []builder.Replacement{{Module: TeamXModule, Source: builder.Source{Directory: r.Source.Directory}}},
+		Replacements: []builder.Replacement{{Module: TeamXModule, Source: builder.Source{Directory: r.compilerDirectory()}}},
 		LinkerVariables: []builder.LinkerVariable{
 			{Name: TeamXModule + "/internal/room.distributionVersion", Value: r.Metadata.Version},
 			{Name: TeamXModule + "/internal/room.distributionCommit", Value: r.Metadata.Commit},
 			{Name: TeamXModule + "/internal/room.distributionDirty", Value: strconv.FormatBool(r.Metadata.Dirty)},
 		},
 	}
-	if r.Source.ModuleVersion != "" {
+	if r.Source.ModuleVersion != "" && r.Resources == nil {
 		request.Replacements = nil
 	}
 	seen := map[string]bool{}
@@ -141,6 +163,9 @@ func prepare(ctx context.Context, r BuildRecipe, outputDir string) (builder.Requ
 			}
 			if current != r.Source {
 				return nil, fmt.Errorf("TeamX source identity changed during build")
+			}
+			if err := verifyResourceView(ctx, r); err != nil {
+				return nil, err
 			}
 			if _, err := metadata(ctx, r.Normalized, current); err != nil {
 				return nil, err

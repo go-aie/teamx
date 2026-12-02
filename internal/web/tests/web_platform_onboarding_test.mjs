@@ -1,3 +1,4 @@
+import {platformGuidance} from "./platform_guidance_fixture.mjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {launch,settle,openNotification as openSource,openMemberInbox} from "./web_app_harness.mjs";
@@ -11,7 +12,7 @@ function fixture(count=1) {
     auth:{status:"waiting"},async request(path,body) {
       api.calls.push({path,body:structuredClone(body)});
       const overridden=api.hook?.(path,body);if(overridden!==undefined)return overridden;
-      if(path==="/v1/ui")return {managed:true};
+      if(path==="/v1/ui")return {platform_guidance:platformGuidance,managed:true};
       if(path==="/v1/rooms")return {service_epoch:api.epoch,operator:"tester",rooms:[room],teams:[]};
       if(path.startsWith("/v1/workspace?"))return {workspace:{root:"workspaces"},workspace_version:1,members:[],credential_status:"missing"};
       if(path.startsWith("/v1/platform/notifications?"))return {subscriptions:[],gitlab_platforms:[]};

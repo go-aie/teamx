@@ -1,4 +1,4 @@
-import {createSelectedPlatformCards, createSelectedPlatformMessages} from "./platform-contributions.mjs";
+import {createSelectedPlatformCards, createSelectedPlatformMessages, createSelectedPlatformSettings} from "./platform-contributions.mjs";
 import { installSessionController, authenticationMessage } from "./session.mjs";
 import { spaceURL, spaceStorage, observeSpaceReset } from "./space-context.mjs";
 import { createBrowserLifecycle } from "./features/browser-lifecycle.mjs";
@@ -23,9 +23,6 @@ import { createConversation } from "./features/conversation.mjs";
 import { createPlatformInteractions } from "./features/platform-interactions.mjs";
 import { createConnections } from "./features/connections.mjs";
 import { createOnboarding } from "./features/onboarding.mjs";
-import { createGitLabConnection } from "./features/gitlab-connection.mjs";
-import { createLarkConnection } from "./features/lark-connection.mjs";
-import { createScionConnection } from "./features/scion-connection.mjs";
 import { createConfirmation } from "./confirmation.mjs";
 import { createUserMenu } from "./features/user-menu.mjs";
 import { createSharedRead, createUpdateScheduler, createUpdateConnection } from "./updates.mjs";
@@ -289,6 +286,7 @@ export async function createApp(overrides = {}) {
   // supplies an additional stream/write fence before any state is installed.
   function applyPlatformGuidance(views) {
     const snapshot=Array.isArray(views) ? views : [];
+    platformSettings.reconcile(snapshot, serverIdentity);
     if (JSON.stringify(state.platformGuidance)===JSON.stringify(snapshot)) return;
     state.platformGuidance=snapshot;
     interactionsUI.renderPlatformInteractions?.();
@@ -616,7 +614,7 @@ export async function createApp(overrides = {}) {
     env, runtime, notificationsUI, membersUI, roomsUI, conversationUI, settingsUI, connectionsUI
   }));
   install(notificationsUI, createNotifications({
-    env, membersUI, workspaceUI, runtime, roomsUI, settingsUI, connectionsUI, onboardingUI, layoutUI
+    env, membersUI, workspaceUI, runtime, roomsUI, settingsUI, connectionsUI, onboardingUI, layoutUI, scionUI, gitlabUI, larkUI
   }));
   install(membersUI, createMembers({
     env, runtime, notificationsUI, workspaceUI, onboardingUI, inboxUI, roomsUI, layoutUI, policyUI, conversationUI, connectionsUI, settingsUI, userMenuUI
@@ -647,15 +645,21 @@ export async function createApp(overrides = {}) {
   install(onboardingUI, createOnboarding({
     env, runtime, connectionsUI, larkUI, settingsUI, roomsUI, workspaceUI, notificationsUI, membersUI, gitlabUI, scionUI
   }));
-  install(gitlabUI, createGitLabConnection({
-    env, connectionsUI, runtime, settingsUI, onboardingUI
-  }));
-  install(larkUI, createLarkConnection({
-    env, runtime, connectionsUI, settingsUI, onboardingUI
-  }));
-  install(scionUI, createScionConnection({
-    env, runtime, connectionsUI, settingsUI, onboardingUI
-  }));
+  const platformSettings = createSelectedPlatformSettings({
+    env, runtime, connectionsUI, settingsUI, onboardingUI, notificationsUI, workspaceUI, roomsUI
+  });
+  install(larkUI, {
+    ...platformSettings.lark.connection,
+    get notifications() { return platformSettings.lark.notifications; }
+  });
+  install(gitlabUI, {
+    ...platformSettings.gitlab.connection,
+    get notifications() { return platformSettings.gitlab.notifications; }
+  });
+  install(scionUI, {
+    ...platformSettings.scion.connection,
+    get notifications() { return platformSettings.scion.notifications; }
+  });
 
   const globalScope = () => []; // Service changes fence all readers in the stream owner.
   const roomScope = () => [...globalScope(), viewVersion, state.info];
@@ -831,9 +835,6 @@ export async function createApp(overrides = {}) {
   interactionsUI.mount();
   connectionsUI.mount();
   onboardingUI.mount();
-  gitlabUI.mount();
-  larkUI.mount();
-  scionUI.mount();
   userMenuUI.mount();
 
   roomsUI.restoreManagement();

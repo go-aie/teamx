@@ -344,7 +344,7 @@
         <div class="notification-body">
           <p id="notification-account" class="notification-account quiet"></p>
           <p id="notification-destination" class="quiet"></p>
-          <div id="notification-attention" hidden></div>
+          <div id="notification-body-attention"><div id="notification-attention" hidden></div></div>
           <p id="notification-enabled-state" class="quiet" role="status"></p>
           <p id="notification-toggle-error" class="form-error" role="status" hidden></p>
           <p id="notification-notice" class="quiet" role="status" hidden></p>
@@ -353,209 +353,9 @@
             <label class="workspace-check"><input id="member-platform-add-notifications" type="checkbox" checked>接收通知</label>
             <label class="workspace-check"><input id="member-platform-add-tool" type="checkbox" checked>使用工具</label>
           </div>
-          <div id="notification-panel-workitems" hidden>
-            <section class="workspace-form notification-settings" aria-label="Scion Issue 新建通知设置">
-              <details id="scion-issue-settings" class="notification-channel" open>
-                <summary class="notification-settings-heading"><label class="workspace-check"><input id="scion-enabled" type="checkbox" aria-label="启用 Issue 新建通知"></label><span class="notification-channel-disclosure"><span id="scion-issue-title" class="notification-channel-title">Issue 新建通知</span></span></summary>
-                <section class="notification-channel-body" aria-labelledby="scion-issue-title">
-                  <p class="quiet">仅接收查询时仍为 open 的 Issue 新建通知，不含评论、Review 和评审动态。</p>
-                  <label id="scion-repository-label" for="scion-repository-search">仓库</label><input id="scion-repository" class="field-control" aria-label="已选仓库" readonly hidden>
-                  <details id="scion-repository-picker" class="gitlab-project-picker choice-picker">
-                    <summary id="scion-repository-summary" aria-describedby="scion-repository-status">选择仓库</summary>
-                    <input id="scion-repository-search" type="search" placeholder="筛选仓库名称或简介；也可输入组织/仓库前缀" aria-label="筛选 Scion 仓库" autocomplete="off" class="field-control">
-                    <p id="scion-repository-status" class="quiet" role="status" aria-live="polite"></p>
-                    <div id="scion-repository-options" class="gitlab-project-options" aria-label="可选仓库"></div>
-                    <div class="gitlab-project-actions"><button id="scion-repository-more" class="text-button" type="button" hidden>加载更多</button><button id="scion-repository-refresh" class="text-button" type="button">刷新列表</button></div>
-                  </details>
-                  <button id="scion-verify" class="text-button" type="button">验证仓库</button>
-                  <p class="quiet">保存后仓库固定。</p>
-                  <div id="scion-workspace-option" hidden><label class="workspace-check"><input id="scion-workspace-enabled" type="checkbox" aria-describedby="scion-workspace-help">同时设为工作仓库</label><p id="scion-workspace-help" class="quiet"></p></div>
-                </section>
-              </details>
-              <div id="scion-attention-slot"></div>
-              <details id="scion-advanced-settings" class="notification-advanced"><summary>高级设置</summary>
-                <div class="notification-settings-row">
-                  <div><label for="scion-backfill">开始接收时间</label><select id="scion-backfill" aria-describedby="scion-backfill-help" class="field-control"><option value="0">从开启时刻</option><option value="86400">最近 24 小时</option><option value="custom">指定时间</option></select><div id="scion-backfill-locked" class="notification-backfill-locked" aria-describedby="scion-backfill-help" hidden><span id="scion-backfill-value"></span><small>已锁定</small></div></div>
-                  <div><label for="scion-interval">检查间隔（秒）</label><input id="scion-interval" class="field-control" type="number" min="3" max="3600" step="1" value="10" title="3～3600 秒" aria-describedby="scion-interval-hint"><p id="scion-interval-hint" class="quiet" role="status">3～3600 秒，默认 10 秒。</p></div>
-                </div>
-                <div id="scion-backfill-custom" hidden><label for="scion-backfill-start">起始时间</label><span class="date-time-field"><input id="scion-backfill-start" type="text" aria-describedby="scion-backfill-help scion-backfill-error" class="field-control" autocomplete="off" spellcheck="false" placeholder="YYYY-MM-DD HH:mm:ss"><button id="scion-backfill-start-toggle" class="date-time-toggle" type="button" aria-label="选择 Scion 接收起始时间"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16"/></svg></button></span></div>
-                <p id="scion-backfill-help" class="quiet">首次开启后固定接收起点。</p>
-                <p id="scion-backfill-error" class="form-error" role="alert" hidden></p>
-              </details>
-              <p id="scion-unsaved" class="quiet"></p>
-              <div class="gitlab-events-actions notification-settings-actions form-actions"><button id="scion-save" class="primary" type="button">保存设置</button><p id="scion-feedback" class="quiet" role="status" aria-live="polite"></p></div>
-              <p id="scion-workspace-status" class="quiet" role="status" hidden></p><button id="scion-workspace-retry" class="text-button" type="button" hidden>重试工作仓库</button>
-              <p id="scion-error" class="form-error" role="alert" hidden></p>
-              <details id="scion-sync-status" class="gitlab-events-records"><summary>同步与诊断</summary><button id="scion-sync" class="text-button" type="button">立即同步</button>
-                <p id="scion-status" class="quiet" role="status"></p><p id="scion-expiry" class="quiet"></p>
-                <button id="scion-reload" class="text-button" type="button">重新读取</button>
-              </details>
-            </section>
-          </div>
-          <div id="notification-panel-messages" aria-label="飞书通知设置" hidden>
-            <section class="workspace-form notification-settings lark-settings" aria-label="飞书通知设置">
-              <fieldset id="lark-fields">
-                <div class="notification-settings-row">
-                  <div hidden><label for="lark-connection">平台</label><select id="lark-connection" aria-describedby="lark-account" class="field-control"></select><p id="lark-account" class="quiet" role="status"></p></div>
-                  <div hidden><select id="lark-target" disabled aria-label="固定接收者" class="field-control"></select></div>
-                </div>
-                <section id="lark-settings" class="notification-scope" aria-label="接收范围">
-                  <input id="lark-enabled" type="checkbox" hidden><span id="lark-state" class="sr-only" role="status"></span>
-                  <details id="lark-private-settings" class="notification-channel">
-                    <summary class="notification-settings-heading"><label class="workspace-check"><input id="lark-private-enabled" type="checkbox" aria-label="启用人员私聊"></label><span class="notification-channel-disclosure"><span id="lark-private-title" class="notification-channel-title">人员私聊</span></span></summary>
-                    <div class="notification-channel-body" aria-labelledby="lark-private-title">
-                      <label id="lark-scope-option" class="workspace-check"><input id="lark-scope" type="checkbox" aria-describedby="lark-scope-help">全部人员</label>
-                      <p id="lark-scope-help" class="quiet" hidden>自动接收后续新增的人员私聊。</p>
-                      <div id="lark-private-chat-selection">
-                        <details id="lark-private-chat-picker" class="lark-chat-picker choice-picker">
-                          <summary id="lark-private-chat-picker-summary" aria-describedby="lark-private-chat-picker-hint">选择人员</summary>
-                          <div id="lark-private-chat-selected" class="lark-chat-selected" aria-label="已选人员"></div>
-                          <div class="lark-chat-controls">
-                            <label for="lark-private-chat-search" class="sr-only">搜索人员名称</label><input id="lark-private-chat-search" type="search" placeholder="搜索联系人姓名" autocomplete="off" class="field-control">
-                          </div>
-                          <p id="lark-private-chat-picker-status" class="quiet" role="status" aria-live="polite"></p>
-                          <div id="lark-private-chat-options" class="lark-chat-options" aria-label="可选人员"></div>
-                          <div class="lark-chat-actions"><button id="lark-private-chat-more" type="button" class="text-button" hidden>加载更多</button><button id="lark-private-chat-refresh" type="button" class="text-button">刷新列表</button></div>
-                        </details>
-                        <p id="lark-private-chat-selection-error" class="form-error" role="alert" hidden></p>
-                      </div>
-                      <p id="lark-private-chat-picker-hint" class="quiet" role="status" hidden></p>
-                    </div>
-                  </details>
-                  <details id="lark-groups-settings" class="notification-channel">
-                    <summary class="notification-settings-heading"><label class="workspace-check"><input id="lark-groups-enabled" type="checkbox" aria-label="启用群聊"></label><span class="notification-channel-disclosure"><span id="lark-groups-title" class="notification-channel-title">群聊</span></span></summary>
-                    <div class="notification-channel-body" aria-labelledby="lark-groups-title">
-                      <label id="lark-groups-scope-option" class="workspace-check"><input id="lark-groups-scope" type="checkbox">全部群聊</label>
-                      <div id="lark-groups-chat-selection">
-                        <details id="lark-groups-chat-picker" class="lark-chat-picker choice-picker">
-                          <summary id="lark-groups-chat-picker-summary" aria-describedby="lark-groups-chat-picker-hint">选择群聊</summary>
-                          <div id="lark-groups-chat-selected" class="lark-chat-selected" aria-label="已选群聊"></div>
-                          <div class="lark-chat-controls">
-                            <label for="lark-groups-chat-search" class="sr-only">搜索群聊名称</label><input id="lark-groups-chat-search" type="search" placeholder="搜索群名" autocomplete="off" class="field-control">
-                          </div>
-                          <p id="lark-groups-chat-picker-status" class="quiet" role="status" aria-live="polite"></p>
-                          <div id="lark-groups-chat-options" class="lark-chat-options" aria-label="可选群聊"></div>
-                          <div class="lark-chat-actions"><button id="lark-groups-chat-more" type="button" class="text-button" hidden>加载更多</button><button id="lark-groups-chat-refresh" type="button" class="text-button">刷新列表</button></div>
-                        </details>
-                        <p id="lark-groups-chat-selection-error" class="form-error" role="alert" hidden></p>
-                      </div>
-                      <p id="lark-groups-chat-picker-hint" class="quiet" role="status" hidden></p>
-                      <div id="lark-group-settings" class="notification-filter-row">
-                        <label for="lark-group-mode">群聊消息</label>
-                        <div class="lark-group-controls">
-                          <select id="lark-group-mode" aria-describedby="lark-group-mode-help" class="field-control"><option value="mentions">按 @</option><option id="lark-group-mode-all" value="all">全部消息</option></select>
-                          <div id="lark-group-mentions" class="lark-group-mentions">
-                            <label class="workspace-check"><input id="lark-group" type="checkbox" checked>@我</label>
-                            <label class="workspace-check"><input id="lark-all" type="checkbox">@所有人</label>
-                          </div>
-                        </div>
-                      </div>
-                      <p id="lark-group-cost-warning" class="notification-cost-warning" role="status" hidden>全部群消息可能显著增加模型用量和费用，建议选择指定群，或仅接收「@我／@所有人」。</p>
-                      <details class="notification-help"><summary>接收说明</summary><p id="lark-group-mode-help" class="quiet">筛选用于他人消息；本人消息和回复作为上下文接收。两个 @ 选项均关闭时，仅接收本人上下文。“我”指当前平台账号。</p></details>
-                    </div>
-                  </details>
-                  <div id="lark-attention-slot"></div>
-                  <details id="lark-advanced-settings" class="notification-advanced"><summary>高级设置</summary>
-                  <div class="notification-settings-row">
-                    <div><label for="lark-backfill">开始接收时间</label><select id="lark-backfill" aria-describedby="lark-backfill-help" class="field-control"><option value="0">从开启时刻</option><option value="3600">最近 1 小时</option><option value="86400">最近 24 小时</option><option value="custom">指定时间</option></select><div id="lark-backfill-locked" class="notification-backfill-locked" aria-describedby="lark-backfill-help" hidden><span id="lark-backfill-value"></span><small>已锁定</small></div></div>
-                    <div><label for="lark-interval">检查间隔（秒）</label><input id="lark-interval" type="number" min="3" max="3600" value="10" title="3～3600 秒" class="field-control"></div>
-                  </div>
-                  <div id="lark-backfill-custom" hidden><label id="lark-backfill-start-label" for="lark-backfill-start">起始时间</label><span class="date-time-field"><input id="lark-backfill-start" type="text" aria-describedby="lark-backfill-help lark-backfill-error" class="field-control" autocomplete="off" spellcheck="false" placeholder="YYYY-MM-DD HH:mm:ss"><button id="lark-backfill-start-toggle" class="date-time-toggle" type="button" aria-label="选择飞书接收起始时间"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16"/></svg></button></span></div>
-                  <p id="lark-backfill-help" class="quiet">首次开启后固定接收起点。</p>
-                  <p id="lark-backfill-error" class="form-error" role="alert" hidden></p>
-                  </details>
-                </section>
-              </fieldset>
-              <div class="gitlab-events-actions notification-settings-actions form-actions"><button id="lark-save" class="primary" type="button">保存设置</button><p id="lark-feedback" class="quiet" role="status" aria-live="polite"></p></div>
-              <p id="lark-error" class="form-error" role="alert" hidden></p>
-              <details id="lark-sync-status" class="gitlab-events-records"><summary>同步与诊断</summary><button id="lark-sync" class="text-button" type="button">立即同步</button><p id="lark-diagnostics" class="quiet"></p><ul id="lark-branch-status" hidden></ul><ul id="lark-chat-status" hidden></ul><button id="lark-manage-platforms" class="text-button" type="button">管理平台 ↗</button></details>
-            </section>
-          </div>
-          <div id="notification-panel-gitlab" aria-label="GitLab 通知设置">
-            <section class="workspace-form notification-settings" aria-label="GitLab 通知设置">
-              <fieldset id="gitlab-shared-fields">
-                <div class="notification-settings-row">
-                  <div hidden><label for="gitlab-connection">平台</label><select id="gitlab-connection" aria-describedby="gitlab-notification-account" class="field-control"></select><p id="gitlab-notification-account" class="quiet" role="status"></p></div>
-                  <div hidden><select id="gitlab-target" disabled aria-label="固定接收者" class="field-control"></select></div>
-                </div>
-              </fieldset>
-              <details id="gitlab-todos-settings" class="notification-channel">
-                <summary id="gitlab-todos-summary" class="notification-settings-heading"><label class="workspace-check"><input id="gitlab-todos-enabled" type="checkbox" aria-label="启用我的待办"></label><span class="notification-channel-disclosure"><span id="gitlab-todos-title" class="notification-channel-title">我的待办</span><span id="gitlab-todos-state" class="quiet" role="status"></span></span></summary>
-                <section id="gitlab-todos" class="notification-channel-body" aria-labelledby="gitlab-todos-title">
-                  <fieldset id="gitlab-todos-fields">
-                    <p class="quiet">接收账号下所有项目的待办，不受「项目活动」所选项目限制。</p>
-                    <div class="gitlab-events-type-heading"><span id="gitlab-todos-reasons-label">接收原因</span><label class="workspace-check"><input id="gitlab-todos-all-reasons" type="checkbox" aria-label="全选接收原因">全选</label></div>
-                    <div class="gitlab-events-types" role="group" aria-labelledby="gitlab-todos-reasons-label">
-                      <label class="workspace-check"><input id="gitlab-todos-reason-mentioned" type="checkbox" value="mentioned">@我</label>
-                      <label class="workspace-check"><input id="gitlab-todos-reason-assigned" type="checkbox" value="assigned">指派给我</label>
-                      <label class="workspace-check"><input id="gitlab-todos-reason-review_requested" type="checkbox" value="review_requested">请求我评审</label>
-                      <label class="workspace-check"><input id="gitlab-todos-reason-other" type="checkbox" value="other">其他待办</label>
-                    </div>
-                    <div class="gitlab-events-type-heading"><span id="gitlab-todos-types-label">对象类型</span><label class="workspace-check"><input id="gitlab-todos-all-types" type="checkbox" aria-label="全选对象类型">全选</label></div>
-                    <div class="gitlab-events-types" role="group" aria-labelledby="gitlab-todos-types-label">
-                      <label class="workspace-check"><input id="gitlab-todos-type-merge_request" type="checkbox" value="merge_request">MR</label>
-                      <label class="workspace-check"><input id="gitlab-todos-type-work_item" type="checkbox" value="work_item">工作项</label>
-                    </div>
-                  </fieldset>
-                  <div class="gitlab-events-actions">
-                    <span id="gitlab-todos-feedback" class="gitlab-events-feedback" role="status" aria-live="polite"></span>
-                  </div>
-                  <p id="gitlab-todos-action-hint" class="quiet"></p>
-                  <p id="gitlab-todos-error" class="form-error" role="alert" hidden></p>
-                </section>
-              </details>
-              <details id="gitlab-events-settings" class="notification-channel">
-                <summary id="gitlab-events-summary" class="notification-settings-heading"><label class="workspace-check"><input id="gitlab-events-enabled" type="checkbox" aria-label="启用项目活动"></label><span class="notification-channel-disclosure"><span id="gitlab-events-title" class="notification-channel-title">项目活动</span><span id="gitlab-events-state" class="quiet" role="status"></span></span></summary>
-                <section id="gitlab-events" class="notification-channel-body" aria-labelledby="gitlab-events-title" hidden>
-                  <fieldset id="gitlab-events-fields">
-                    <label id="gitlab-project-label">项目</label>
-                    <details id="gitlab-project-picker" class="gitlab-project-picker choice-picker">
-                      <summary id="gitlab-project-summary" aria-labelledby="gitlab-project-label gitlab-project-summary" aria-describedby="gitlab-project-hint">选择项目</summary>
-                      <label for="gitlab-project-search" class="sr-only">搜索项目名称或路径</label>
-                      <input id="gitlab-project-search" type="search" placeholder="搜索项目名称或路径" autocomplete="off" maxlength="256" class="field-control">
-                      <div id="gitlab-project-options" class="gitlab-project-options" role="group" aria-labelledby="gitlab-project-label"></div>
-                      <p id="gitlab-project-status" class="quiet" role="status"></p>
-                      <div class="gitlab-project-actions"><button id="gitlab-project-more" type="button" class="text-button" hidden>加载更多</button><button id="gitlab-project-refresh" type="button" class="text-button">刷新项目列表</button></div>
-                    </details>
-                    <p id="gitlab-project-hint" class="quiet" role="status" hidden></p>
-                    <div class="gitlab-events-type-heading"><span id="gitlab-events-types-label">接收哪些活动</span><label class="workspace-check"><input id="gitlab-events-all-types" type="checkbox">全选</label></div>
-                    <div id="gitlab-events-types" class="gitlab-events-types" role="group" aria-labelledby="gitlab-events-types-label" aria-describedby="gitlab-events-type-hint">
-                      <label class="workspace-check"><input id="gitlab-events-type-opened" type="checkbox" value="merge_request.opened">MR 开启</label>
-                      <label class="workspace-check"><input id="gitlab-events-type-merged" type="checkbox" value="merge_request.merged">MR 合并</label>
-                      <label class="workspace-check"><input id="gitlab-events-type-closed" type="checkbox" value="merge_request.closed">MR 关闭</label>
-                      <label class="workspace-check"><input id="gitlab-events-type-note" type="checkbox" value="note">普通评论</label>
-                      <label class="workspace-check"><input id="gitlab-events-type-push" type="checkbox" value="push">Push</label>
-                    </div>
-                    <p id="gitlab-events-type-hint" class="quiet">普通评论包含 Issue 评论。</p>
-                  </fieldset>
-                  <div class="gitlab-events-actions">
-                    <span id="gitlab-events-feedback" class="gitlab-events-feedback" role="status" aria-live="polite"></span>
-                  </div>
-                  <p id="gitlab-events-action-hint" class="quiet"></p>
-                  <p id="gitlab-events-error" class="form-error" role="alert" hidden></p>
-                </section>
-              </details>
-              <div id="gitlab-attention-slot"></div>
-              <details id="gitlab-advanced-settings" class="notification-advanced"><summary>高级设置</summary>
-              <div class="notification-settings-row">
-                <div><label for="gitlab-backfill">开始接收时间</label><select id="gitlab-backfill" aria-describedby="gitlab-backfill-help" class="field-control"><option value="0">从开启时刻</option><option value="3600">最近 1 小时</option><option value="86400">最近 24 小时</option><option value="custom">指定时间</option></select><div id="gitlab-backfill-locked" class="notification-backfill-locked" aria-describedby="gitlab-backfill-help" hidden><span id="gitlab-backfill-value"></span><small>已锁定</small></div></div>
-                <div><label for="gitlab-interval">检查间隔（秒）</label><input id="gitlab-interval" type="number" min="3" max="120" step="1" value="10" title="3～120 秒" aria-describedby="gitlab-interval-hint" class="field-control"></div>
-              </div>
-              <div id="gitlab-backfill-custom" hidden><label id="gitlab-backfill-start-label" for="gitlab-backfill-start">起始时间</label><span class="date-time-field"><input id="gitlab-backfill-start" type="text" aria-describedby="gitlab-backfill-help gitlab-backfill-error" class="field-control" autocomplete="off" spellcheck="false" placeholder="YYYY-MM-DD HH:mm:ss"><button id="gitlab-backfill-start-toggle" class="date-time-toggle" type="button" aria-label="选择 GitLab 接收起始时间"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16"/></svg></button></span></div>
-              <p id="gitlab-backfill-help" class="quiet">首次开启后固定接收起点。</p>
-              <p id="gitlab-backfill-error" class="form-error" role="alert" hidden></p>
-              <p id="gitlab-interval-hint" class="quiet sr-only">房间未打开或操作中时，每 120 秒检查，恢复后投递。</p>
-              </details>
-              <div class="gitlab-events-actions notification-settings-actions form-actions"><button id="gitlab-save" class="primary" type="button">保存设置</button><p id="gitlab-feedback" class="quiet" role="status" aria-live="polite"></p></div>
-              <details id="gitlab-sync-status" class="gitlab-events-records"><summary>同步与诊断</summary><button id="gitlab-sync" class="text-button" type="button">立即同步</button>
-                <dl class="notification-sync-list">
-                  <div><dt>我的待办</dt><dd id="gitlab-todos-status" class="quiet"></dd></div>
-                  <div><dt>项目活动</dt><dd id="gitlab-events-status" class="quiet"></dd></div>
-                </dl>
-                <button id="gitlab-manage-platforms" class="text-button" type="button">管理平台 ↗</button>
-              </details>
-            </section>
-          </div>
+          <div id="platform-notification-settings"></div>
+          <div id="lark-notification-settings-slot" class="platform-settings-slot"></div>
+          <div id="gitlab-notification-settings-slot" class="platform-settings-slot"></div>
           <div id="member-platform-add-actions" class="notification-settings-actions form-actions" hidden>
             <button id="member-platform-add-cancel" class="text-button" type="button">取消</button>
             <button id="member-platform-add-submit" class="primary" type="button">添加并启用</button>
@@ -990,7 +790,7 @@
       <fieldset id="connection-fields">
         <div id="connection-name-field" class="connection-field"><label for="connection-name">连接名称</label><input id="connection-name" maxlength="128" required placeholder="公司 GitLab" class="field-control"></div>
         <div id="connection-provider-field" class="connection-field"><label for="connection-provider">平台类型</label><select id="connection-provider" class="field-control"><option value="gitlab">GitLab</option><option value="scion">Scion</option><option value="feishu">飞书</option><option value="lark">Lark</option></select></div>
-        <div id="gitlab-service-application-row" class="connection-field connection-field-wide" hidden><label for="gitlab-service-application">GitLab 平台</label><select id="gitlab-service-application" class="field-control"></select></div>
+        <div id="gitlab-service-application-row-slot" class="platform-settings-slot"></div>
         <div id="connection-url-row" class="connection-field connection-field-wide"><label for="connection-url">实例地址</label><input id="connection-url" type="url" required placeholder="https://gitlab.example.com" class="field-control"></div>
         <section id="onboarding-options" class="connection-field-wide onboarding-options" aria-label="接入后使用方式">
           <div id="onboarding-targets" class="notification-settings-row">
@@ -1015,117 +815,10 @@
             </div>
 
         </section>
-        <section id="gitlab-reuse" class="connection-field-wide connection-inline-panel" aria-label="GitLab 应用复用" hidden>
-          <p id="gitlab-reuse-summary" role="status" aria-live="polite"></p>
-          <button id="gitlab-repair-application" class="primary" type="button" hidden>修改应用配置</button>
-          <div id="gitlab-application-choice" hidden><label for="gitlab-application">选择兼容应用</label><select id="gitlab-application" class="field-control"></select></div>
-          <details id="gitlab-compatibility-details" hidden>
-            <summary>查看详情</summary>
-            <ul id="gitlab-application-issues"></ul>
-          </details>
-        </section>
-        <div id="connection-scion-row" class="connection-field connection-field-wide" hidden>
-          <div id="connection-scion-choice" hidden><label for="connection-scion-profile">账号</label><select id="connection-scion-profile" aria-describedby="connection-scion-account platforms-feedback" class="field-control"></select></div>
-          <div class="connection-account-summary"><p id="connection-scion-account" class="connection-account" role="status" aria-live="polite">填写实例地址后自动检测账号。</p><button id="connection-scion-detect" class="icon-button connection-account-refresh" type="button" aria-label="刷新账号" title="刷新账号"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.7M20 4v7h-7"/></svg></button></div>
-          <p id="connection-scion-status" class="scion-account-status quiet" role="status" aria-live="polite" hidden></p>
-          <div class="connection-account-actions">
-            <button id="connection-scion-login-open" class="secondary-button" type="button" aria-controls="connection-scion-login-panel" aria-expanded="false">登录</button>
-            <button id="connection-scion-logout" class="text-button" type="button" hidden>退出登录</button>
-            <button id="connection-scion-cancel" class="text-button" type="button" hidden>取消本次登录</button>
-          </div>
-          <section id="connection-scion-login-panel" class="scion-login-panel" aria-label="使用 PAT 登录" hidden>
-            <div class="connection-pat-heading"><label for="connection-scion-pat">访问令牌（PAT）</label><a id="connection-scion-pat-link" target="_blank" rel="noopener noreferrer" hidden>查看或创建 PAT ↗</a></div>
-            <input id="connection-scion-pat" type="password" autocomplete="new-password" spellcheck="false" placeholder="填写此实例的 Scion PAT" class="field-control">
-            <p class="quiet">登录成功后，保存平台并核对本次接入结果。</p>
-            <div class="connection-account-actions"><button id="connection-scion-login" class="secondary-button" type="button">登录</button><button id="connection-scion-login-dismiss" class="text-button" type="button">取消</button></div>
-          </section>
-          <details id="connection-scion-advanced" class="connection-advanced">
-            <summary>高级设置</summary>
-            <label for="connection-scion-executable">Scion CLI 路径</label><input id="connection-scion-executable" aria-describedby="connection-scion-cli-hint platforms-feedback" spellcheck="false" placeholder="自动检测 teamx-scion / scn，也可填写绝对路径" class="field-control">
-            <p id="connection-scion-cli-hint" class="quiet">使用 TeamX 服务所在机器上的 Scion CLI，登录凭据由 CLI 管理。</p>
-          </details>
-        </div>
-        <div id="connection-profile-row" class="connection-field connection-field-wide" hidden>
-          <div id="connection-application" class="connection-identity-row" hidden>
-            <div class="connection-identity-copy"><p class="connection-section-label">应用</p><p id="connection-application-name" class="connection-identity-value"></p></div>
-            <button id="connection-application-change" class="text-button" type="button" aria-controls="connection-application-picker" aria-expanded="false">更换…</button>
-          </div>
-          <section id="connection-application-picker" class="connection-inline-panel" aria-label="更换应用" hidden>
-            <div id="connection-profile-choice" hidden><label for="connection-profile">选择本机应用</label><select id="connection-profile" aria-describedby="platforms-feedback" class="field-control"></select></div>
-            <div class="connection-account-actions"><button id="connection-setup-other" class="secondary-button" type="button">连接其他应用</button><button id="connection-application-dismiss" class="text-button" type="button">收起</button></div>
-          </section>
-          <div id="connection-account-section" class="connection-identity-row">
-            <div class="connection-identity-copy"><p class="connection-section-label">账号</p><div class="connection-account-line"><p id="connection-account" class="connection-account" role="status" aria-live="polite">正在检测账号…</p><span id="connection-account-state" class="connection-account-state" hidden></span></div></div>
-            <details id="connection-account-manage" class="connection-manage" hidden>
-              <summary>管理…</summary>
-              <div class="connection-manage-actions menu-surface">
-                <button id="connection-reauthorize" class="text-button" type="button">重新授权</button>
-                <button id="connection-account-reverify" class="text-button" type="button">重新验证</button>
-                <button id="connection-logout" class="text-button" type="button" hidden>退出登录</button>
-              </div>
-            </details>
-          </div>
-          <section id="connection-guided" class="connection-guided" aria-label="应用配置" hidden>
-            <p id="connection-guided-hint" class="quiet"></p>
-            <button id="connection-setup-start" class="secondary-button" type="button">配置并连接</button>
-          </section>
-          <div class="connection-account-actions">
-            <button id="connection-login" class="secondary-button" type="button" hidden>登录飞书</button>
-            <button id="connection-login-cancel" class="text-button" type="button" hidden>取消本次登录</button>
-            <button id="connection-recheck" class="secondary-button" type="button" hidden>重新检测</button>
-          </div>
-          <div id="connection-login-panel" class="connection-login-panel" hidden>
-            <p id="connection-login-hint" class="quiet">打开链接或扫码完成授权，页面会自动更新。</p>
-            <a id="connection-login-link" target="_blank" rel="noopener noreferrer">打开授权页面 ↗</a>
-            <img id="connection-login-qr" width="192" height="192" alt="飞书 / Lark 登录授权二维码">
-          </div>
-          <details id="connection-advanced" class="connection-advanced">
-            <summary>修复连接</summary>
-            <p class="quiet">先检查本机工具与应用配置，修复后重新检测。</p>
-            <details id="connection-setup" class="connection-setup" hidden>
-              <summary>通过 CLI 配置应用</summary>
-              <fieldset class="connection-setup-choice">
-                <legend class="sr-only">选择应用配置方式</legend>
-                <label><input id="connection-setup-new" type="radio" name="connection-setup-mode" value="new" checked>创建新应用</label>
-                <label><input id="connection-setup-existing" type="radio" name="connection-setup-mode" value="existing">使用已有应用</label>
-              </fieldset>
-              <p id="connection-setup-hint"></p>
-              <p class="quiet">请在运行 TeamX 的机器上，使用启动 TeamX 的同一系统用户执行。</p>
-              <div class="connection-setup-command"><code id="connection-setup-command"></code><button id="connection-setup-copy" class="secondary-button" type="button">复制命令</button></div>
-              <p id="connection-setup-copy-status" class="quiet" role="status" aria-live="polite"></p>
-              <p class="quiet">完成配置后，点击「重新检测」继续。</p>
-            </details>
-            <label id="connection-executable-label" for="connection-executable">CLI 可执行文件路径</label><input id="connection-executable" placeholder="自动检测 lark-cli，可填写绝对路径" aria-describedby="connection-cli-hint platforms-feedback" spellcheck="false" class="field-control">
-            <p id="connection-cli-hint" class="quiet">使用 TeamX 服务所在机器及运行用户的 lark-cli 1.0.99。登录凭据由 CLI 管理。</p>
-            <button id="connection-detect" class="secondary-button" type="button">重新检测</button>
-          </details>
-          <section id="connection-capabilities" class="connection-capabilities" aria-label="账号权限" hidden>
-            <div class="connection-capability-heading">
-              <p id="connection-capability-status" role="status" aria-live="polite"></p>
-              <button id="connection-capability-check" class="text-button button-compact" type="button" hidden>重新检查</button>
-            </div>
-            <div class="connection-capability-actions">
-              <a id="connection-application-permissions" target="_blank" rel="noopener noreferrer" hidden>请管理员补充权限 ↗</a>
-              <button id="connection-authorize" class="secondary-button button-compact" type="button" hidden>补全授权</button>
-            </div>
-            <details id="connection-capability-details" class="connection-capability-details">
-              <summary>权限明细</summary>
-              <ul id="connection-capability-list" aria-label="账号权限明细"></ul>
-              <p class="quiet">使用工具需在成员中启用；本人投递另需身份核验。</p>
-            </details>
-          </section>
-        </div>
-        <div id="gitlab-account-row" class="connection-field connection-field-wide">
-          <p id="gitlab-account" class="connection-account" role="status" aria-live="polite">未连接</p>
-          <section id="gitlab-account-choice" class="connection-inline-panel" aria-label="连接 GitLab 账号" hidden>
-            <p id="gitlab-account-choice-hint" class="quiet"></p>
-            <a id="gitlab-switch-account" class="secondary-button" target="_blank" rel="noopener noreferrer">前往 GitLab 切换账号 ↗</a>
-            <p id="gitlab-account-switch-help" class="quiet">在 GitLab 网页退出当前账号并登录另一个，再返回授权。</p>
-          </section>
-          <div class="connection-account-actions"><button id="gitlab-login" class="secondary-button" type="button">登录 GitLab</button><button id="gitlab-logout" class="text-button" type="button" hidden>退出登录</button><button id="gitlab-edit-application" class="text-button" type="button" hidden>修改应用配置</button><button id="gitlab-cancel" class="text-button" type="button" hidden>取消本次登录</button></div>
-          <a id="gitlab-login-link" target="_blank" rel="noopener noreferrer" hidden>打开 GitLab 授权页面 ↗</a>
-
-        </div>
+        <div id="gitlab-reuse-slot" class="platform-settings-slot"></div>
+        <div id="platform-connection-settings" class="connection-field-wide" hidden></div>
+        <div id="lark-connection-settings-slot" class="platform-settings-slot"></div>
+        <div id="gitlab-account-row-slot" class="platform-settings-slot"></div>
         <section id="connection-references" class="connection-references connection-field-wide" aria-labelledby="connection-references-title" hidden>
           <h4 id="connection-references-title">引用房间</h4>
           <div id="connection-reference-list" class="connection-reference-list" role="region" aria-label="引用房间列表" tabindex="0"></div>
@@ -1135,13 +828,7 @@
             <div class="connection-account-actions"><button id="connection-auth-confirm" class="secondary-button" type="button">继续登录</button><button id="connection-auth-dismiss" class="text-button" type="button">取消</button></div>
           </div>
         </section>
-        <div id="gitlab-app-config-row" class="connection-field connection-field-wide">
-          <details id="gitlab-advanced" class="connection-advanced">
-            <summary id="gitlab-advanced-title" aria-controls="gitlab-setup">应用配置</summary>
-            <section id="gitlab-setup" class="connection-setup gitlab-setup" aria-labelledby="gitlab-setup-title" hidden>
-            </section>
-          </details>
-        </div>
+        <div id="gitlab-app-config-row-slot" class="platform-settings-slot"></div>
         <div id="connection-notes" class="connection-notes connection-field-wide" hidden><p id="connection-validation" class="quiet"></p></div>
         <footer id="connection-actions" class="form-actions connection-field-wide"><button id="connection-delete" class="secondary-button danger-button" type="button" hidden>删除连接</button><button id="connection-verify" class="secondary-button" type="button" hidden>核验账号</button><button id="connection-save" class="primary" type="submit">保存连接</button></footer>
       </fieldset>

@@ -1,3 +1,4 @@
+import {platformGuidance} from "./platform_guidance_fixture.mjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {createSystemTime, createTimeInput} from "../assets/time.mjs";
@@ -270,7 +271,8 @@ test("a late save response cannot overwrite a restarted service's settings", asy
 });
 
 test("settings categories isolate panels and preserve both time-zone and connection drafts", async () => {
-  const api=fixture(),ui=await launch(api);await ui.el("open-settings").emit("click");
+  const api=fixture();api.hook=path=>path==="/v1/ui" ? {...api.settings,managed:true,platform_guidance:platformGuidance} : undefined;
+  const ui=await launch(api);await ui.el("open-settings").emit("click");
   assert.equal(ui.el("general-settings").hidden,false);assert.equal(ui.el("platform-settings").hidden,true);assert.equal(ui.el("access-settings").hidden,true);
   ui.el("system-timezone").value="America/New_York";await ui.el("system-timezone").emit("input");
   await ui.el("settings-tab-general").emit("keydown",{key:"ArrowDown"});

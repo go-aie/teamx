@@ -17,7 +17,7 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
   const availableSettingsTabs = () => (state.managed ? settingsTabs : ["general", "computer", "security"]).filter(tab=>!state.deploymentManaged || tab!=="security" && tab!=="computer");
   const systemTime = createSystemTime();
 
-  const timeInputs = new Map(["scion-backfill-start", "lark-backfill-start", "gitlab-backfill-start", "onboarding-backfill-start", "policy-expires"].map(id => [id, createTimeInput(systemTime)]));
+  const timeInputs = new Map(["onboarding-backfill-start", "policy-expires"].map(id => [id, createTimeInput(systemTime)]));
 
   const timezoneForm = {dirty:false, saving:false, message:""};
 
@@ -159,7 +159,7 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
       if ($(id).validity?.badInput) { input.edit("", true); input.rebase(); }
       else $(id).value = input.rebase().replace("T", " ");
     }
-    for (const prefix of ["lark", "gitlab", "scion"]) $(`${prefix}-backfill-start`).max = systemTime.local(Date.now());
+    for (const id of timeInputs.keys()) if (id !== "policy-expires") $(id).max = systemTime.local(Date.now());
     renderTimeZone();
     const top = $("timeline").scrollTop;
     conversationUI.renderMessages(); $("timeline").scrollTop = top;
@@ -202,11 +202,29 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
 
   function showPlatforms() { settingsTab = "platforms"; renderSettingsNavigation(); }
 
-  function mount() {
-    for (const id of timeInputs.keys()) dateTimeUI.register($(id), {kind:"datetime", seconds:true, trigger:$(id+"-toggle"), zone:()=>systemTime.zone, label:id==="policy-expires"?"选择规则有效期":"选择接收起始时间",
+  // Platform forms borrow the existing time-zone/picker owner for their lifetime.
+  function bindTimeInput(id) {
+    const input = timeInputs.get(id);
+    dateTimeUI.register($(id), {kind:"datetime", seconds:true, trigger:$(id+"-toggle"), zone:()=>systemTime.zone, label:id==="policy-expires"?"选择规则有效期":"选择接收起始时间",
       max:id==="policy-expires"?undefined:()=>systemTime.local(Date.now()),
       confirmUnchanged:()=>{try{readTimeInput(id);return false;}catch{return true;}}
     });
+    const edit = () => input.edit($(id).value, $(id).validity?.badInput);
+    $(id).addEventListener("input", edit); $(id).addEventListener("change", edit);
+    return edit;
+  }
+  function registerTimeInput(id) {
+    timeInputs.set(id, createTimeInput(systemTime));
+    const element = $(id), edit = bindTimeInput(id);
+    return () => {
+      dateTimeUI.unregister(element);
+      element.removeEventListener("input", edit); element.removeEventListener("change", edit);
+      timeInputs.delete(id);
+    };
+  }
+
+  function mount() {
+    for (const id of timeInputs.keys()) bindTimeInput(id);
 
     models.mount();
     computer.mount();
@@ -223,12 +241,6 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
       }
     });
     try { browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { /* Detection is optional. */ }
-
-    for (const [id, input] of timeInputs) {
-      const edit = () => input.edit($(id).value, $(id).validity?.badInput);
-      $(id).addEventListener("input", edit);
-      $(id).addEventListener("change", edit);
-    }
 
     for (const tab of settingsTabs) {
       $(`settings-tab-${tab}`).addEventListener("click", () => selectSettingsTab(tab));
@@ -310,9 +322,9 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
       event.preventDefault(); void backSettings();
     });
 
-    $("settings-dialog").addEventListener("close", () => { access.clear(); computer.clear(); models.clearKey(); timezonePicker.open = false; renderTimeZoneOptions(); void connectionsUI.cancelPlatformAuth(); $("gitlab-client-secret").value = ""; connectionsUI.platforms.formVersion++; connectionsUI.platforms.generation++;
+    $("settings-dialog").addEventListener("close", () => { access.clear(); computer.clear(); models.clearKey(); timezonePicker.open = false; renderTimeZoneOptions(); void connectionsUI.cancelPlatformAuth(); connectionsUI.clearSecrets(); connectionsUI.platforms.formVersion++; connectionsUI.platforms.generation++;
       let fallback = $(state.managed ? "user-menu-toggle" : "open-general-settings");
-      if ($("notification-detail").open) { fallback = $(workspaceUI.workspaceView?.notificationChannel === "messages" ? "lark-manage-platforms" : "gitlab-manage-platforms"); void connectionsUI.refreshPlatformState(); }
+      if ($("notification-detail").open) { fallback = notificationsUI.platformManageButton(workspaceUI.workspaceView?.notificationChannel); void connectionsUI.refreshPlatformState(); }
       else if($("activity-dialog").open){fallback=$("member-notification-add-toggle");void connectionsUI.refreshPlatformState();}
       else if($("workspace-dialog").open)fallback=$("workspace-manage-platforms");
       const back = settingsReturn; settingsReturn = null;
@@ -322,6 +334,7 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
 
   return {
     mount,
+    registerTimeInput,
     openMemberModel: models.openMember,
     readModels: models.readModels,
     modelsNeedRead: () => settingsTab === "models" && $("settings-dialog").open || models.needsRead(),

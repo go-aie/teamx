@@ -1,13 +1,10 @@
 import { spaceCapabilities } from "../space-context.mjs";
 import { randomUUID } from "../random-id.mjs";
 import { createNavigationIcon } from "../icons.mjs";
-import { DEFAULT_SCION_ORIGIN, createScionInstanceOptions } from "./scion-instance.mjs";
 // Shared platform connection forms, validation and account selection.
 export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI, larkUI, onboardingUI, workspaceUI, notificationsUI, membersUI }) {
   const { document, window, Option, setTimeout, clearTimeout, request } = env;
   const { state, $, setSelectOptions, confirmAction } = runtime;
-  const scionOrigins = createScionInstanceOptions(document, "connection-scion-origins");
-  $("connection-url-row").append(scionOrigins);
 
   // Application secrets live only in memory and are never retried automatically.
   const platforms = { items: [], selected: null, sending: false, generation: 0, formVersion: 0, discovery: null, detecting: false, auth: null, larkPending:null, larkStarting:null, gitlabAuth: null, gitlabPending: null, gitlabSetup:null, gitlabSetupVersion:0, gitlabEditingImportID:null, scionDiscovery:null, scionAuth:null, scionPending:null, scionLogout:null };
@@ -31,7 +28,7 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     if(message && kind==="success" && !detail)connectionFeedbackTimer=setTimeout(()=>connectionFeedback(),5000);
   }
 
-  const connectionInputs = ["connection-name", "connection-url", "connection-executable", "connection-profile"];
+  const connectionInputs = ["connection-name", "connection-url"];
 
   function clearPlatformErrors() {
     for (const id of connectionInputs) $(id).setAttribute("aria-invalid", "false");
@@ -47,28 +44,19 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     const isLark = connectionIsLark(), isScion = connectionIsScion();
     $("connection-provider-field").hidden = isLark && !!platforms.selected;
     $("connection-name-field").classList.toggle("connection-field-wide",isLark && !!platforms.selected);
-    for (const id of ["connection-executable", "connection-profile"]) $(id).setAttribute("aria-required", String(isLark));
     clearPlatformErrors();
     connectionFeedback();
     $("connection-validation").hidden=false;
     $("connection-notes").hidden = isScion || !platforms.selected;
     if (isLark || isScion) $("connection-save").textContent = "保存连接";
     if (isLark || isScion) {$("connection-save").hidden=false;$("connection-actions").hidden=false;}
-    $("connection-scion-row").hidden = !isScion;
-    $("connection-profile-row").hidden = !isLark;
+    larkUI.renderForm();
     $("connection-url-row").hidden = isLark;
-    $("gitlab-service-application-row").hidden = isLark || isScion || spaceCapabilities().gitlab_application_management !== false || !!platforms.selected;
     $("connection-url").required = !isLark;
-    $("gitlab-account-row").hidden = isLark || isScion;
-    $("gitlab-app-config-row").hidden = isLark || isScion;
-    $("connection-name").placeholder = isScion ? "公司 Scion" : isLark ? "我的飞书" : "公司 GitLab";
-    $("connection-url").placeholder = isScion ? DEFAULT_SCION_ORIGIN : "https://gitlab.example.com";
-    if (isScion) $("connection-url").setAttribute("list", scionOrigins.id);
-    else $("connection-url").removeAttribute("list");
-    scionUI.renderScionPATLink();
-    if (!isScion) $("connection-scion-pat").value = "";
-    if (isLark || isScion) $("gitlab-client-secret").value = "";
-    else gitlabUI.renderGitLabAccount();
+    $("connection-name").placeholder = isLark ? "我的飞书" : "公司 GitLab";
+    $("connection-url").placeholder = "https://gitlab.example.com";
+    scionUI.renderForm();
+    gitlabUI.renderForm();
   }
 
   function connectionIsLark() { return ["feishu", "lark"].includes($("connection-provider").value); }
@@ -199,11 +187,11 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     $("connection-name").readOnly=false;
     larkUI.clearLarkConfirmation();
     scionUI.clearScionConfirmation();
-    $("connection-scion-pat").value="";
+    scionUI.clearSecret();
     gitlabUI.clearGitLabConfirmation();
     platforms.formVersion++; platforms.discovery = null; platforms.detecting = false; larkUI.clearLarkAuthView(); larkUI.resetLarkSetup(); larkUI.closeLarkControls(); platforms.larkDiscoveryError = null;
     onboardingUI.onboarding.active=false;
-    platforms.selected = null; platforms.gitlabSetup=null;platforms.gitlabEditingImportID=null;$("gitlab-client-secret").value = "";
+    platforms.selected = null; gitlabUI.resetForm();
     settingsUI.showPlatforms();
     $("connection-form").hidden = true; $("platforms-list-view").hidden = !state.managed;
     $("platforms-load-error").hidden = true;
@@ -218,24 +206,17 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     settingsUI.showPlatforms();
     larkUI.clearLarkConfirmation();
     scionUI.clearScionConfirmation();
-    $("connection-scion-pat").value=""; platforms.scionDiscovery=null;
-    $("connection-scion-login-panel").hidden=true;
-    $("connection-scion-advanced").open=false;
+    scionUI.resetForm(item);
     gitlabUI.clearGitLabConfirmation();
     platforms.formVersion++; platforms.discovery = null; platforms.detecting = false; larkUI.clearLarkAuthView(); larkUI.resetLarkSetup(); larkUI.closeLarkControls(); platforms.larkDiscoveryError = null;
     clearPlatformErrors();
     platforms.selected = item;onboardingUI.onboarding.active=false;onboardingUI.onboarding.fixed=null;platforms.gitlabApplicationID="";
     onboardingUI.renderOnboarding();
-    gitlabUI.resetApplicationEditor();
-    gitlabUI.gitlabSetupFeedback();
-    platforms.gitlabSetup=null;platforms.gitlabEditingImportID=null;
-    $("gitlab-compatibility-details").open=false;
-    $("gitlab-advanced").open=!item?.authorization_status;
-    gitlabUI.setGitLabScopes(); $("gitlab-setup").hidden = true; $("gitlab-client-id").value = ""; $("gitlab-client-secret").value = "";
+    gitlabUI.resetForm(item);
     $("connection-form").hidden = false; $("platforms-list-view").hidden = true;
     $("connection-title").textContent = item?.provider === "lark" ? `${item.cli_profile?.brand === "lark" ? "Lark" : "飞书"}设置` : item ? "平台详情" : "添加平台";
     $("connection-name").value = item?.name || "";
-    const providers=[new Option("GitLab","gitlab"),new Option("Scion","scion"),new Option("飞书","feishu"),new Option("Lark","lark")].filter(option => spaceCapabilities()[option.value === "feishu" ? "lark" : option.value] !== false);
+    const providers=[new Option("GitLab","gitlab"),new Option("Scion","scion"),new Option("飞书","feishu"),new Option("Lark","lark")].filter(option => spaceCapabilities()[option.value === "feishu" ? "lark" : option.value] !== false && state.platformGuidance?.some(p => p.provider === (option.value === "feishu" ? "lark" : option.value) && p.allowed));
     const provider=item?.provider === "lark" ? item.cli_profile?.brand || "feishu" : item?.provider;
     const selected=provider ? providers.find(option=>option.value===provider)?.value : providers[0]?.value;
     setSelectOptions("connection-provider",providers,selected || "");
@@ -246,18 +227,8 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
       return;
     }
     $("connection-provider").disabled = !!item;
-    $("connection-url").value = item?.url || (connectionIsScion() ? DEFAULT_SCION_ORIGIN : ""); $("connection-url").readOnly = !!item;
-    setSelectOptions("connection-profile",[new Option("", item?.cli_profile?.profile || "")],item?.cli_profile?.profile || "");
-    $("connection-executable").value = item?.cli_profile?.executable || "";
-    $("connection-scion-executable").value = item?.provider === "scion" ? item.cli_profile.executable : "";
-    setSelectOptions("connection-scion-profile",[new Option("", item?.provider === "scion" ? item.cli_profile.profile : "")],item?.provider === "scion" ? item.cli_profile.profile : "");
-    $("connection-advanced").open = false;
-    $("connection-capabilities").hidden = true;
-    $("connection-capability-details").open = false;
-    $("connection-setup-new").checked = true;
-    $("connection-setup-existing").checked = false;
-    $("connection-setup-copy").textContent = "复制命令";
-    $("connection-setup-copy-status").textContent = "";
+    $("connection-url").value = item?.url || (connectionIsScion() ? scionUI.connectionOrigin() : ""); $("connection-url").readOnly = !!item;
+    larkUI.resetForm(item);
     $("connection-notes").hidden = !item;
     const v = item?.validation;
     $("connection-validation").textContent = v?.status === "valid" ? `已验证 · @${v.username}`
@@ -324,24 +295,9 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
       clearPlatformErrors();
       payload = { ...payload, name: $("connection-name").value.trim(), provider: connectionIsLark() ? "lark" : connectionIsScion() ? "scion" : "gitlab", url: connectionIsLark() ? larkUI.connectionOrigin() : $("connection-url").value.trim() };
       if (payload.provider === "scion") {
-        if ($("connection-scion-pat").value) { connectionFeedback("尚有未提交的 PAT，请先点击「登录」，再保存连接。", "error"); return; }
-        const profile = scionUI.scionProfileDraft();
-        if (!platforms.scionDiscovery?.profiles.some(p=>p.profile===profile.profile) || !(platforms.managedScionProgram || platforms.scionDiscovery.managed_program) && platforms.scionDiscovery.executable!==profile.executable || platforms.scionDiscovery.origin!==payload.url) { connectionFeedback("连接未保存：请刷新账号并选择可用账号，或先使用 PAT 登录。", "error"); return; }
-        if (!item || JSON.stringify(profile) !== JSON.stringify(item.cli_profile)) payload.cli_profile = profile;
+        if (!scionUI.saveProfile(payload, item)) return;
       }
-      if (payload.provider === "lark") {
-        const profileName = $("connection-profile").value.trim();
-        if (!profileName || !platforms.discovery?.profiles.some(p => p.name === profileName)) { connectionFeedback("连接未保存：请先选择或连接应用。", "error"); return; }
-        if (!/^[A-Za-z0-9_.-]{1,128}$/.test(profileName) || profileName === "." || profileName === "..") {
-          connectionInputError("connection-profile", "连接未保存：应用配置名称无效，请点击「重新检测」。", "error"); return;
-        }
-        const executable = $("connection-executable").value.trim();
-        if (!executable.startsWith("/") || /[\x00\r\n]/.test(executable)) {
-          connectionInputError("connection-executable", "连接未保存：请填写 lark-cli 可执行文件的绝对路径，例如 /opt/homebrew/bin/lark-cli。"); return;
-        }
-        const profile = larkUI.larkProfileDraft();
-        if (!item || JSON.stringify(profile) !== JSON.stringify(item.cli_profile)) payload.cli_profile = profile;
-      }
+      if (payload.provider === "lark" && !larkUI.saveProfile(payload,item)) return;
     }
     if (payload.cli_profile && item?.references?.length) {
       if (!await confirmAction({title:`替换「${item.name}」账号配置？`,message:`影响会话：${item.references.map(ref=>ref.name).join("、")}。\n将等待正在执行的工具结束，替换后需重新验证连接并核对绑定。`,confirmLabel:"替换配置"}) || !stillCurrent()) return;
@@ -394,6 +350,8 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     }
   }
 
+  function clearSecrets() { gitlabUI.clearSecret(); scionUI.clearSecret(); }
+
   function mount() {
     $("connection-auth-confirm").addEventListener("click",()=>{
       if (connectionIsScion()) return scionUI.logoutScion();
@@ -403,9 +361,9 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     });
 
     $("connection-auth-dismiss").addEventListener("click",()=>{
-      if (connectionIsScion()) {scionUI.clearScionConfirmation();$("connection-scion-logout").focus();}
+      if (connectionIsScion()) {scionUI.dismissConfirmation();}
       else if (connectionIsLark()) {const action=platforms.larkPending?.action;larkUI.clearLarkConfirmation();$(larkUI.larkAuthButton(action)).focus();}
-      else {const action=platforms.gitlabPending?.action;gitlabUI.clearGitLabConfirmation();gitlabUI.renderGitLabAccount();$(action === "configure" ? "gitlab-edit-application" : action === "logout" ? "gitlab-logout" : "gitlab-login").focus();}
+      else gitlabUI.dismissConfirmation();
       connectionFeedback("已取消本次操作。");
     });
 
@@ -422,20 +380,15 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
 
     $("connection-provider").addEventListener("change", async () => {
       larkUI.resetLarkSetup(); larkUI.closeLarkControls(); platforms.larkDiscoveryError = null;
-      platforms.gitlabApplicationID="";platforms.gitlabSetup=null;platforms.gitlabEditingImportID=null;$("gitlab-setup").hidden=true;
+      gitlabUI.resetForm();
       larkUI.clearLarkConfirmation();
       scionUI.clearScionConfirmation();
       if (platforms.scionAuth) await scionUI.cancelScionAuth();
-      $("connection-scion-pat").value=""; platforms.scionDiscovery=null;
-      setSelectOptions("connection-scion-profile",[],"");
-      $("connection-scion-login-panel").hidden=true;
-      $("connection-scion-advanced").open=false;
+      scionUI.resetForm();
       platforms.formVersion++; platforms.discovery = null; platforms.detecting = false;
-      setSelectOptions("connection-profile",[],"");
-      $("connection-setup-new").checked = true;
-      $("connection-setup-existing").checked = false;
+      larkUI.resetForm();
       if (!platforms.selected) {
-        $("connection-url").value = connectionIsLark() ? larkUI.connectionOrigin() : connectionIsScion() ? DEFAULT_SCION_ORIGIN : "";
+        $("connection-url").value = connectionIsLark() ? larkUI.connectionOrigin() : connectionIsScion() ? scionUI.connectionOrigin() : "";
         if (!$("connection-name").value.trim() || ["飞书", "Lark"].includes($("connection-name").value)) $("connection-name").value = connectionIsLark() ? larkUI.connectionBrand() === "lark" ? "Lark" : "飞书" : "";
       }
       connectionAuthFields();
@@ -446,14 +399,14 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
       return gitlabUI.discoverGitLabSetup();
     });
 
-    $("connection-url").addEventListener("change", () => { platforms.gitlabApplicationID="";scionUI.renderScionPATLink(); if(connectionIsScion()) return scionUI.detectScionPlatform(); return gitlabUI.discoverGitLabSetup(); });
+    $("connection-url").addEventListener("change", () => { platforms.gitlabApplicationID="";if(connectionIsScion()) return scionUI.detectScionPlatform(); return gitlabUI.discoverGitLabSetup(); });
 
     // Leaving or freezing a browser page is not cancellation of Server work.
-    window.addEventListener("pagehide", () => { $("gitlab-client-secret").value = ""; $("connection-scion-pat").value = ""; });
+    window.addEventListener("pagehide", clearSecrets);
 
     $("connection-form").addEventListener("submit", event => {
       event.preventDefault();
-      if (!connectionIsLark() && !connectionIsScion() && (!platforms.selected || !connectionDirty() && $("gitlab-advanced").open && $("gitlab-client-secret").value)) return gitlabUI.configureGitLabPlatform();
+      if (!connectionIsLark() && !connectionIsScion() && (!platforms.selected || !connectionDirty() && gitlabUI.hasApplicationDraft())) return gitlabUI.configureGitLabPlatform();
       return connectionAction("save");
     });
 
@@ -464,6 +417,7 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
 
   return {
     mount,
+    clearSecrets,
     platforms,
     connectionValidationErrors,
     editPlatform,

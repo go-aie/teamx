@@ -1,11 +1,51 @@
 import {startScionLogin as requestScionLogin,readScionLogin,scionLoginSucceeded,scionPATURL} from "./scion-authorization.mjs";
+import {DEFAULT_SCION_ORIGIN, createScionInstanceOptions} from "./scion-instance.mjs";
 import { randomUUID } from "../random-id.mjs";
 // Scion account discovery, PAT login and logout lifecycle.
 export function createScionConnection({ env, runtime, connectionsUI, settingsUI, onboardingUI }) {
   const { Option, request } = env;
   const { $, setSelectOptions } = runtime;
 
+  let disposed = false;
+  const origins = createScionInstanceOptions(env.document, "connection-scion-origins");
+  function clearSecret() { $("connection-scion-pat").value = ""; }
+  function resetForm(item) {
+    clearScionConfirmation(); clearSecret(); connectionsUI.platforms.scionDiscovery = null;
+    $("connection-scion-login-panel").hidden = true;
+    $("connection-scion-advanced").open = false;
+    $("connection-scion-executable").value = item?.provider === "scion" ? item.cli_profile.executable : "";
+    setSelectOptions("connection-scion-profile", [new Option("", item?.provider === "scion" ? item.cli_profile.profile : "")], item?.provider === "scion" ? item.cli_profile.profile : "");
+  }
+  function renderForm() {
+    const selected = connectionsUI.connectionIsScion();
+    $("connection-scion-row").hidden = !selected;
+    $("platform-connection-settings").hidden = !selected;
+    if (selected) {
+      $("connection-name").placeholder = "公司 Scion";
+      $("connection-url").placeholder = DEFAULT_SCION_ORIGIN;
+      $("connection-url").setAttribute("list", origins.id);
+    } else { $("connection-url").removeAttribute("list"); clearSecret(); }
+    renderScionPATLink();
+  }
+  function saveProfile(payload, item) {
+    if ($("connection-scion-pat").value) { connectionsUI.connectionFeedback("尚有未提交的 PAT，请先点击「登录」，再保存连接。", "error"); return false; }
+    const profile = scionProfileDraft(), discovery = connectionsUI.platforms.scionDiscovery;
+    if (!discovery?.profiles.some(p => p.profile === profile.profile) || !managedProgram() && discovery.executable !== profile.executable || discovery.origin !== payload.url) {
+      connectionsUI.connectionFeedback("连接未保存：请刷新账号并选择可用账号，或先使用 PAT 登录。", "error"); return false;
+    }
+    if (!item || JSON.stringify(profile) !== JSON.stringify(item.cli_profile)) payload.cli_profile = profile;
+    return true;
+  }
+  function dismissConfirmation() { clearScionConfirmation(); $("connection-scion-logout").focus(); }
+  function dispose() {
+    clearSecret(); disposed = true; origins.remove();
+    $("connection-url").removeEventListener("input", renderScionPATLink);
+    $("connection-url").removeAttribute("list");
+    if (connectionsUI.connectionIsScion() || connectionsUI.platforms.scionAuth || connectionsUI.platforms.scionLogout) connectionsUI.platforms.formVersion++;
+    for (const field of ["scionAuth", "scionPending", "scionLogout", "scionDiscovery"]) connectionsUI.platforms[field] = null;
+  }
   function renderScionPATLink() {
+    if (disposed) return;
     const link = $("connection-scion-pat-link"), origin = $("connection-url").value.trim();
     const href=connectionsUI.connectionIsScion() ? scionPATURL(origin) : "";
     link.href = href;
@@ -20,6 +60,7 @@ export function createScionConnection({ env, runtime, connectionsUI, settingsUI,
     return {version:1, executable:$("connection-scion-executable").value.trim(), profile:$("connection-scion-profile").value.trim(), brand:"scion", cli_version:"0.1.13"}; }
 
   function renderScionAccount() {
+    if (disposed) return;
     $("connection-scion-advanced").hidden = !!managedProgram();
     settingsUI.renderSettingsNavigation();
     $("connection-save").textContent=onboardingUI.onboarding.active ? $("onboarding-only").checked ? "连接并核验" : "连接并启用" : "保存连接";
@@ -72,7 +113,7 @@ export function createScionConnection({ env, runtime, connectionsUI, settingsUI,
 
   async function detectScionPlatform() {
     if (!connectionsUI.connectionIsScion() || connectionsUI.platforms.scionAuth) return;
-    clearScionConfirmation();
+    clearScionConfirmation(); renderScionPATLink();
     const version = ++connectionsUI.platforms.formVersion, url = $("connection-url").value.trim();
     const selected = $("connection-scion-profile").value;
     connectionsUI.platforms.scionDiscovery = null;
@@ -206,6 +247,7 @@ export function createScionConnection({ env, runtime, connectionsUI, settingsUI,
   }
 
   function mount() {
+    $("connection-url-row").append(origins);
     $("connection-scion-executable").addEventListener("change", detectScionPlatform);
 
     $("connection-url").addEventListener("input", renderScionPATLink);
@@ -243,6 +285,7 @@ export function createScionConnection({ env, runtime, connectionsUI, settingsUI,
     cancelScionAuth,
     logoutScion,
     clearScionConfirmation,
-    scionProfileDraft
+    scionProfileDraft, renderForm, resetForm, saveProfile, clearSecret, dismissConfirmation, dispose,
+    connectionOrigin: () => DEFAULT_SCION_ORIGIN
   };
 }

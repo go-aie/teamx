@@ -1,3 +1,4 @@
+import {platformGuidance} from "./platform_guidance_fixture.mjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {launch,settle,withOnboarding} from "./web_app_harness.mjs";
@@ -6,7 +7,7 @@ function fixture(){
  const api={calls:[],platforms:[],profiles:[{profile:"a".repeat(32),username:"alice"}],view:null,hook:null,async request(path,data){
   api.calls.push({path,data:structuredClone(data)});
   if(api.hook){const v=api.hook(path,data);if(v!==undefined)return v;}
-  if(path==="/v1/ui")return {managed:true};
+  if(path==="/v1/ui")return {platform_guidance:platformGuidance,managed:true};
   if(path==="/v1/rooms")return {service_epoch:"manager",operator:"tester",rooms:[],teams:[]};
   if(path.startsWith("/v1/platforms?"))return {platforms:structuredClone(api.platforms)};
   if(path==="/v1/platforms/scion/discover")return {executable:data.executable||"/service/scn",profiles:structuredClone(api.profiles),unavailable:0};

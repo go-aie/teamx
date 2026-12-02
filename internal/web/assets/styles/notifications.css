@@ -151,13 +151,8 @@
 .notification-body .notification-channel-body { margin:0 0 12px; padding:0 0 4px 23px; }
 .notification-body .notification-settings fieldset { margin:0; }
 .notification-body .notification-settings fieldset:has(> .notification-settings-row > [hidden]):not(:has(> :not(.notification-settings-row))) { margin:0; }
-#lark-scope-option { min-height:32px; }
-#lark-scope-help { margin-bottom:8px; }
-.notification-scope .lark-chat-picker { margin:0; }
-.notification-scope .lark-chat-selected:not(:empty) { margin:10px 0; }
 .notification-filter-row { display:grid; grid-template-columns:84px minmax(0,1fr); align-items:center; gap:10px; margin-top:14px; }
 .notification-body .notification-filter-row > label { margin:0; }
-.notification-filter-row .lark-group-controls { flex-wrap:wrap; gap:6px 12px; min-width:0; }
 .notification-body .notification-help { margin:12px 0; }
 .notification-cost-warning { margin:12px 0; padding:10px 12px; border-left:3px solid #b67718; background:var(--warning-soft); color:var(--warning); font-size:var(--font-body); line-height:1.6; overflow-wrap:anywhere; }
 .notification-body .notification-help > summary { min-height:var(--control-height); font-size:var(--font-small); }

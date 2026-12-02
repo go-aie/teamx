@@ -219,7 +219,7 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
     if(item.provider==="gitlab" && ws.gitlabConnected && !ws.gitlab?.version){
       ws.gitlabDraft.enabled=true;ws.gitlabDraft.todos.enabled=true;ws.gitlabDirty=true;
     }else if(item.provider==="lark" && ws.messagesConnected && !ws.messages?.subscription_id){
-      $("lark-enabled").checked=true;ws.larkDirty=true;
+      larkUI.notifications?.setEnabled(true);ws.larkDirty=true;
     }
     notificationsUI.renderGitLabEvents();
   }
@@ -229,11 +229,8 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
     const a=ws?.notificationAddition?.v===v && ws.notificationAddition.key===ws.notificationScope ? v?.addition : null;
     const own=op && op.input.room_instance===ws?.room.room_instance && op.input.agent_id===v?.member.agent_id && op.input.membership_id===v?.member.membership_id;
     $("member-platform-add-selection").hidden=!a;$("member-platform-add-actions").hidden=!a;
-    for(const provider of ["gitlab","lark"]){
-      $(`${provider}-save`).hidden=!!a;
-      $(`${provider}-sync-status`).hidden=!!a;
-      $(`${provider}-feedback`).hidden=!!a;
-    }
+    gitlabUI.notifications?.setAdditionMode(!!a);
+    larkUI.notifications?.setAdditionMode(!!a);
     if(a){
       const notifications=["gitlab","lark"].includes(a.item.provider),tool=!!v.cli?.catalog?.some(d=>d.provider===a.item.provider);
       $("notification-title").textContent=`添加 ${a.item.name}`;
@@ -243,8 +240,8 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
       $("member-platform-add-tool").disabled=!tool || onboarding.busy;
       $("member-platform-add-cancel").disabled=onboarding.busy;
       if(a.error)notice("notification-notice",a.error);
-      if(!a.notifications){$("notification-panel-messages").hidden=true;$("notification-panel-gitlab").hidden=true;}
-      const invalid=a.notifications && (a.item.provider==="lark" ? $("lark-save").disabled : $("gitlab-save").disabled);
+      if(!a.notifications){$("notification-panel-messages").hidden=true;gitlabUI.notifications?.show(false);}
+      const invalid=a.notifications && (a.item.provider==="lark" ? (!larkUI.notifications || larkUI.notifications.saveDisabled()) : !gitlabUI.notifications || gitlabUI.notifications.saveDisabled());
       $("member-platform-add-submit").disabled=memberPlatformAdditionBusy(v,a.item) || !!invalid;
     }
     const status={applied:"已保存",preserved:"保留原设置",skipped:"本次不修改",pending:"等待应用",failed:"未完成",unknown:"保存结果待核对",not_applied:"尚未保存"};

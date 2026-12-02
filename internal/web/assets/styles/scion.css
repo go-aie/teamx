@@ -1,0 +1,15 @@
+/* Scion connection, authorization card and saved-message presentation. */
+.scion-account-status { margin:-4px 0 10px; line-height:1.6; }
+.scion-account-status[data-kind="error"] { color:var(--danger); }
+#connection-scion-choice { margin-bottom:12px; }
+.scion-login-panel { margin-top:14px; }
+.scion-login-panel > .quiet { margin:8px 0 12px; }
+#connection-scion-advanced { margin-top:16px; padding-top:12px; }
+.scion-card-login { display:grid; gap:10px; }
+.scion-card-login[hidden] { display:none; }
+.scion-card-login .connection-pat-heading { flex-wrap:wrap; gap:6px 12px; }
+.scion-card-login .connection-pat-heading a { font-size:var(--font-small); }
+.integration-avatar[data-avatar-provider="scion"] { --avatar-background:#e4def5; --avatar-border:#c6b8e4; --avatar-color:#614398; }
+.connection-pat-heading { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:0 12px; }
+.connection-pat-heading a { margin-bottom:7px; color:var(--accent); font-size:var(--font-small); }
+.connection-pat-heading a:hover { text-decoration:underline; }

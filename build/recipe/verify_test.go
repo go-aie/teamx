@@ -44,7 +44,7 @@ func TestAcceptanceRejectsDifferentIdentityAndChangedInputs(t *testing.T) {
 				t.Fatal(err)
 			}
 			meta, _ := metadata(t.Context(), n, s)
-			r := BuildRecipe{n, s, meta, runtime.GOOS + "-" + runtime.GOARCH}
+			r := BuildRecipe{Normalized: n, Source: s, Metadata: meta, Target: runtime.GOOS + "-" + runtime.GOARCH}
 			request, adapter := prepare(t.Context(), r, delivery)
 			plan := builder.Plan{}
 			for _, pkg := range request.Packages {

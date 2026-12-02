@@ -160,8 +160,6 @@
   .model-fields,.settings-dialog fieldset { gap:12px; }
   .model-edit-form label { margin-top:12px; margin-bottom:8px; }
   .model-edit-form details { margin-top:16px; padding-top:12px; }
-  .connection-guided button,.connection-login-panel a { min-height:var(--button-height); }
-  .settings-dialog .connection-guided .primary { min-height:var(--primary-height); }
   .settings-dialog fieldset { grid-template-columns:minmax(0,1fr); }
   .model-settings .field-control { width:100%; min-width:0; }
   .settings-picker-options { max-height:min(224px,30dvh); }

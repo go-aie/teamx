@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"time"
 
 	"github.com/go-aie/teamx/build/recipe"
@@ -24,12 +25,24 @@ func run() error {
 	input := flag.String("recipe", "", "versioned recipe JSON file (required)")
 	source := flag.String("source", "", "explicit local TeamX Git root; omit to resolve the fixed published module")
 	output := flag.String("output-dir", "", "exclusive candidate/evidence directory for a new build")
+	isolated := flag.Bool("isolate-resources", false, "derive a controlled compiler source view (resource mechanism preflight)")
+	writeEmbed := flag.Bool("write-default-web-embed", false, "regenerate only SOURCE/internal/web/embed.go from its resource inventory")
 	binary := flag.String("verify-binary", "", "verify an existing SDK binary without rebuilding")
 	records := flag.String("build-record", "", "SDK record directory for -verify-binary")
 	timeout := flag.Duration("timeout", 5*time.Minute, "total native build deadline")
 	flag.Parse()
+	if *writeEmbed {
+		if *source == "" || *input != "" || *output != "" || *binary != "" || *records != "" || *isolated || flag.NArg() != 0 {
+			return fmt.Errorf("usage: teamx-build -source ROOT -write-default-web-embed")
+		}
+		raw, err := recipe.DefaultWebEmbed(*source)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(*source, "internal/web/embed.go"), raw, 0644)
+	}
 	if *input == "" || (*output == "" && *binary == "") || (*binary == "") != (*records == "") || (*output != "" && *binary != "") || flag.NArg() != 0 || *timeout <= 0 {
-		return fmt.Errorf("usage: teamx-build -recipe FILE [-source ROOT] (-output-dir DIR | -verify-binary FILE -build-record DIR) [-timeout 5m]")
+		return fmt.Errorf("usage: teamx-build -recipe FILE [-source ROOT] (-output-dir DIR [-isolate-resources] | -verify-binary FILE -build-record DIR) [-timeout 5m]")
 	}
 	file, err := os.Open(*input)
 	if err != nil {
@@ -45,13 +58,20 @@ func run() error {
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
 	if *binary != "" {
+		if *isolated {
+			return fmt.Errorf("-isolate-resources is a build option; verification reads the recorded derivation")
+		}
 		accepted, err := recipe.Verify(ctx, normalized, *source, *binary, *records)
 		if err != nil {
 			return err
 		}
 		return json.NewEncoder(os.Stdout).Encode(accepted)
 	}
-	result, err := recipe.Build(ctx, normalized, *source, *output)
+	build := recipe.Build
+	if *isolated {
+		build = recipe.BuildIsolated
+	}
+	result, err := build(ctx, normalized, *source, *output)
 	if err != nil {
 		return err
 	}

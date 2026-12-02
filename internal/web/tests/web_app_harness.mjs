@@ -46,6 +46,7 @@ class Element {
     return this.children.flatMap(child => [...(matches(child) ? [child] : []), ...child.querySelectorAll(selector)]);
   }
   addEventListener(event, handler) { (this.listeners[event] ||= []).push(handler); }
+  removeEventListener(event, handler) { this.listeners[event] = (this.listeners[event] || []).filter(fn => fn !== handler); }
   dispatchEvent(event) { void this.emit(event.type); return true; }
   async emit(event, data = {}) {
     if (event === "click" && this.disabled) return;
@@ -79,7 +80,7 @@ export async function openWorkspaceSettings(ui) {
 }
 export async function launch(api, saved = new Map(), environment = {}) {
   const elements = new Map([...html.matchAll(/id="([^"]+)"/g)].map(match => [match[1], new Element()]));
-  for (const id of ["lark-group-mode", "lark-connection", "lark-target", "lark-backfill", "connection-provider", "connection-profile", "connection-scion-profile", "team", "profile", "workspace-connection", "gitlab-connection", "gitlab-target", "onboarding-room", "onboarding-member", "onboarding-backfill", "gitlab-application"]) elements.get(id).tag = "select";
+  for (const id of ["connection-provider", "team", "profile", "workspace-connection", "onboarding-room", "onboarding-member", "onboarding-backfill"]) elements.get(id).tag = "select";
   for (const [, id] of html.matchAll(/<template id="([^"]+)"/g)) elements.get(id).content = { firstElementChild: new Element() };
   for (const [, id, value] of html.matchAll(/<input id="(gitlab-(?:events-type|todos-reason|todos-type)-[^"]+)" type="checkbox" value="([^"]+)"/g)) {
     elements.get(id).tag = "input"; elements.get(id).value = value; elements.get(id).checked = false;
@@ -94,11 +95,28 @@ export async function launch(api, saved = new Map(), environment = {}) {
     el.rect = { top:200, bottom:280, left:0, right:300, width:300, height:80 };
     return el;
   };
-  elements.get("lark-scope").tag = "input";
   const workspace = elements.get("workspace"); workspace.clientWidth = 1440;
   elements.get("room-rail").clientWidth = 240;
   for (const [rail, side, fallback] of [["room-rail", "rooms", 240], ["member-rail", "members", 340]]) {
     elements.get(rail).getBoundingClientRect = () => ({ width: Number.parseFloat(workspace.style.getPropertyValue(`--${side}-open-width`)) || fallback });
+  }
+  // Platform-owned static markup is mounted by the actual selected contribution.
+  // This bounded DOM parses IDs/attributes only; browser tests verify its tree.
+  for (const id of ["platform-connection-settings", "platform-notification-settings", ...[...elements.keys()].filter(id=>/^(gitlab|lark)-.*-slot$/.test(id))]) {
+    const host = elements.get(id);
+    host.insertAdjacentHTML = (_, markup) => {
+      for (const match of markup.matchAll(/<([a-z-]+)\b([^>]*\bid="([^"]+)"[^>]*)>/g)) {
+        const [, tag, attrs, nodeID] = match, element = new Element(tag);
+        element.id = nodeID;
+        element.hidden = /\bhidden\b/.test(attrs);
+        element.open = /\bopen\b/.test(attrs);
+        element.value = attrs.match(/\bvalue="([^"]*)"/)?.[1] || "";
+        element.focus = () => { document.activeElement = element; };
+        elements.set(nodeID, element); host.append(element);
+        const remove = element.remove.bind(element);
+        element.remove = () => { remove(); if (elements.get(nodeID) === element) elements.delete(nodeID); };
+      }
+    };
   }
   const window = new Element("window"); window.innerWidth = 1440; window.innerHeight = 900;
   window.Event = Event;

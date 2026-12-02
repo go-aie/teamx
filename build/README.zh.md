@@ -16,7 +16,7 @@ GOWORK=off go run ./cmd/teamx-build \
 
 `recipes/minimal.json` 明确不选平台；省略 `platforms` 的 `recipes/default.json` 选择 GitLab、飞书、Scion。空数组与省略含义不同，null、重复字段、重复平台、未知字段／平台／档位、移动版本查询以及冲突的版本声明均拒绝。三个内置平台与外部公开 Extension 工厂均可选择；P5a.2 已验八组合及飞书＋外部工具／Skill。
 
-`teamx_version` 固定生成 module 的 TeamX requirement；开发样例 `v0.0.0` 是显式本地源映射的名义版本，不表示下载过该版本。指定 `-source` 时必须是明确的 TeamX Git 根目录，且原 `go.mod` 不含 replace。SDK 的唯一映射指向这份 TeamX 源码；记录保留绝对路径、实际 HEAD、dirty、status／tracked diff 摘要、依赖锁摘要和 Go 版本，SDK 另盘点实际 Go／embed 输入及最终模块图。不能将本地映射记录当作已发布模块解析的证据。
+`teamx_version` 固定生成 module 的 TeamX requirement；开发样例 `v0.0.0` 是显式本地源映射的名义版本，不表示下载过该版本。指定 `-source` 时必须是明确的 TeamX Git 根目录，且原 `go.mod` 不含 replace。普通构建的 SDK 映射指向这份 TeamX 源码；记录保留绝对路径、实际 HEAD、dirty、status／tracked diff 摘要、依赖锁摘要和 Go 版本，SDK 另盘点实际 Go／embed 输入及最终模块图。不能将本地映射记录当作已发布模块解析的证据。
 
 开发元数据沿原打包规则生成 `dev-${commit前12位}[-dirty]`。发行取值要求 `channel: "release"`、`version` 与 `teamx_version` 同为 `vX.Y.Z`，源码干净，且准确 `refs/tags/${version}^{commit}` 等于 HEAD；分支同名不能代替标签。这里也保留明确的 TeamX 源映射事实：干净标签候选可验证发行元数据，但正式发行／包接纳还须经过原流水线门槛，不接受临时 SDK 或依赖 replace。提交、状态、锁和工具链在交付记录前复核，来源改变拒绝。
 
@@ -122,3 +122,35 @@ python3 build/package.py --offline --output .local/acceptance/teamx-build-packag
 `build/recipe/platform-delivery.json` 是 Go 辅助程序和 JS 打包侧共用的静态平台归属描述，版本和下载来源仍由原依赖锁负责。确切候选接纳报告新增 `delivery`：所选平台、辅助程序、随包依赖及平台宿主 CLI；打包器核对 Go 计划与该投影。core 依赖所选宿主 CLI，standard 只供应所选 CLI，full 保留固定 Git 和原门槛。实际供应集合、相关输入与共享 SRT 决定 prepared 缓存身份，CI 复用相同推导。
 
 当前仍只制作默认全集归档，自定义配方继续使用 `--accept-only`。交付消费者与安装升级已由 P5b.1b 接通；前端／embed 资源选择和完整八组合归档尚未开放。实现、矩阵反例及实际离线准备证据见[供应与缓存记录](../docs/implementation/architecture/teamx-delivery-dependencies.zh.md)。
+
+
+## P5b.3a：隔离资源机制预验
+
+在同一 Build 路径显式启用构建侧资源视图（从仓库根执行）：
+
+```sh
+cd build
+GOWORK=off go run ./cmd/teamx-build \
+  -recipe recipes/default.json -source .. \
+  -output-dir ../.local/resource-candidate -isolate-resources
+```
+
+仅复制所选公开入口的实际 Go／embed 编译输入、module 文件、依赖锁与资源规则，保存于输出目录相邻的 `.resources` 目录。Web 的完整显式清单位于 `internal/web/resources.json`，唯一的 Go 变换是从它生成 `internal/web/embed.go`；默认生成文件已随源码保存，资源集合与旧全集相同。当前不选择平台 HTML／CSS／JS，不证明平台专属资源排除。
+
+清单增删后，用同一生成器更新默认源码（仅写 `internal/web/embed.go`）：
+
+```sh
+GOWORK=off go run ./cmd/teamx-build -source .. -write-default-web-embed
+```
+
+`recipe.json.resources` 记录 `teamx.resources/v1`、规则 SHA-256、原／派生文件摘要和变换清单。原 `source` 记录不变，SDK 请求与 `localDevelopment` 如实保留派生目录的显式本地映射；固定发布源也不能伪装为未经变换的发布模块。原 SDK、recipe 及 manifest-link 摘要链继续使用。生成目录不包含 Git／日常数据，源和模块缓存不被改写；保留目录供核验，核验后可自行清理。
+
+原 `-verify-binary` 无需另传生成选项，会根据已关联的 `resources` 重新发现原输入、执行相同固定变换并逐项核对目录文件与 SDK 编译输入；原／派生漂移、额外文件、未知 Go 内容、越界路径及已有输出均拒绝。普通 `Build`、版本来源和运行时 FS 保持原合同。隔离候选暂不进入打包接纳，实际派生资源的打包输入盘点由 P5b.3b 接续。
+
+实际预验从仓库根执行：
+
+```sh
+python3 build/resources.py --output .local/acceptance/teamx-resource-check
+```
+
+默认和受控差异均通过同一 SDK 构建、静态候选检查及独立核验，另重复生成验证确定性。差异样本只在隔离夹具中恢复旧通配符并增加无引用资源，核对其被派生输入及实际 binary 排除；不作为平台裁剪证据。原工作树前后比较、模块校验及失败反例包含在报告中。实现与证据见[隔离资源记录](../docs/implementation/architecture/teamx-build-resources.zh.md)。
