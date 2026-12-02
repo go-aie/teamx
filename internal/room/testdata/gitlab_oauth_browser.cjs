@@ -29,7 +29,7 @@ const {chromium}=require('playwright');
   await page.screenshot({path:'/tmp/teamx-g3-browser-mobile.png',fullPage:true});
   await page.locator('#gitlab-logout').click();
   await page.locator('#gitlab-account').filter({hasText:'已退出登录'}).waitFor();
-  await page.locator('#connection-back').click();await page.locator('#connection-new').click();
+  await page.locator('#close-settings').click();await page.locator('#connection-new').click();
   await page.locator('#connection-name').fill('New GitLab');await page.locator('#connection-url').fill('https://new.gitlab.invalid');
   await page.locator('#connection-save').click();await page.locator('#gitlab-setup').waitFor({state:'visible'});
   await page.setViewportSize({width:1440,height:1000});await page.screenshot({path:'/tmp/teamx-oauth-setup-desktop.png',fullPage:true});

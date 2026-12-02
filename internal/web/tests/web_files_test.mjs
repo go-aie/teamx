@@ -55,7 +55,9 @@ async function openMessage(ui) {
 
 test('message entry uses one preview read, returns to chat and explicitly switches to current directory browsing',async()=>{
  const api=messageFixture(),ui=await launch(api);await ui.draft('保留草稿');
+ ui.window.innerWidth=390;await ui.window.emit('resize');
  const before=api.calls.length;await openMessage(ui);
+ assert.equal(ui.document.activeElement,ui.el('files-back'));
  const reads=api.calls.slice(before).filter(call=>call.path.startsWith('/v1/workspace/files'));
  assert.equal(reads.length,1);const q=new URL(reads[0].path,'http://fixture').searchParams;
  assert.equal(q.get('message_seq'),'1');assert.equal(q.has('membership_id'),false);

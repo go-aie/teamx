@@ -438,7 +438,7 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
     activityNavigation++;
     if (fromConversation || !$("activity-dialog").open || activityMember?.membership_id !== current.membership_id) {
       const previous = $("activity-dialog").open && !$("activity-dialog").hidden && selectedAgent();
-      activityReturn = { view: captureReturnView(env, runtime, { opener }), panel: layoutUI.captureMemberPanel(), fromConversation,
+      activityReturn = { view: captureReturnView(env, runtime, { opener }), panel: layoutUI.captureMemberPanel(), fromConversation, automatic,
         previous: previous ? { member: previous, page:activityPage, tab: agentTab, back: activityReturn, inbox: inboxUI.captureReadingView() } : null };
       activityPage = ++nextActivityPage;
     }
@@ -467,9 +467,9 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
 
   function renderActivityNavigation() {
     const button = $("close-activity");
-    const root = roomsUI.isDirect() && !activityReturn?.previous;
+    const root = !activityReturn?.previous && (roomsUI.isDirect() || activityReturn?.fromConversation);
     const direction = root && !compactViewport(window) ? "close" : "left";
-    const label = root ? compactViewport(window) ? "返回对话" : "关闭设置" : "返回设置";
+    const label = root ? compactViewport(window) ? "返回对话" : roomsUI.isDirect() ? "关闭设置" : "关闭成员详情" : "返回设置";
     button.hidden = false;
     button.setAttribute("aria-label", label); button.title = label;
     button.classList.toggle("agent-detail-close", direction === "close");
@@ -1067,12 +1067,14 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
     memberPlatformItems,
     memberRole,
     get activityMember() { return activityMember; },
+    get activityAutomatic() { return !!activityReturn?.automatic; },
     get agentTab() { return agentTab; },
     get navigationID() { return `member-${activityPage}`; },
     activity,
     toolsCurrent,
     loadCLITools,
     renderMembers,
+    renderActivityNavigation,
     participantCount,
     openMemberActivity,
     syncDirectDetail,

@@ -97,6 +97,8 @@ for (const width of [390,1440]) {
     if(isOpen()!==expanded)await ui.el("conversation-open-details").emit("click");
     await ui.draft("未发送草稿");ui.el("timeline").scrollTop=37;
     await avatar(ui).emit("click");assert.equal(ui.el("activity-dialog").open,true);
+    assert.equal(ui.el("close-activity").dataset.direction,width===390 ? "left" : "close");
+    assert.equal(ui.el("close-activity").getAttribute("aria-label"),width===390 ? "返回对话" : "关闭成员详情");
     ui.el("timeline").scrollTop=0;
     await ui.el("close-activity").emit("click");await settle();
     assert.equal(ui.el("activity-dialog").open,false);assert.equal(isOpen(),expanded);
@@ -108,6 +110,7 @@ for (const width of [390,1440]) {
     const ui=await launch(fixture());ui.window.innerWidth=width;await ui.window.emit("resize");
     if(ui.el("member-rail").inert)await ui.el("conversation-open-details").emit("click");
     ui.el("member-sidebar").scrollTop=92;await openMember(ui);
+    assert.equal(ui.el("close-activity").dataset.direction,"left");
     await ui.el("close-activity").emit("click");await settle();
     assert.equal(ui.el("member-rail").inert,false);assert.equal(ui.el("member-list-view").hidden,false);
     assert.equal(ui.el("member-sidebar").scrollTop,92);
@@ -142,11 +145,24 @@ test("an avatar opened over another member detail restores that member and its t
   ui.el("inbox-member-view").scrollTop=63;
   const page=ui.el("inbox-page").textContent,first=ui.el("inbox-entries").children[0];
   await avatar(ui).emit("click");assert.equal(ui.selectedAgent().agent_id,"a");
+  assert.equal(ui.el("close-activity").dataset.direction,"left");
   await ui.el("close-activity").emit("click");await settle();
   assert.equal(ui.selectedAgent().agent_id,"b");assert.equal(ui.el("agent-tab-inbox").getAttribute("aria-selected"),"true");
   assert.equal(ui.el("inbox-member-view").scrollTop,63);
   assert.equal(ui.el("inbox-page").textContent,page);assert.equal(ui.el("inbox-entries").children[0],first);
   await ui.el("close-activity").emit("click");await settle();assert.equal(ui.el("member-list-view").hidden,false);
+});
+
+test("member dismissal follows its source through viewport changes without losing the detail", async () => {
+  const api=fixture();messages(api);const ui=await launch(api);
+  await avatar(ui).emit("click");
+  for(const [width,direction,label] of [[390,"left","返回对话"],[1440,"close","关闭成员详情"]]) {
+    ui.window.innerWidth=width;await ui.window.emit("resize");
+    assert.equal(ui.el("activity-dialog").open,true);
+    assert.equal(ui.selectedAgent().agent_id,"a");
+    assert.equal(ui.el("close-activity").dataset.direction,direction);
+    assert.equal(ui.el("close-activity").getAttribute("aria-label"),label);
+  }
 });
 
 

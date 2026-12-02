@@ -139,7 +139,7 @@ const server=http.createServer(async(req,res)=>{
    await page.locator('#settings-dialog').screenshot({path:path.join(output,`${label}-application-picker.png`)});
    await page.locator('#connection-profile').press('Escape');
    assert.equal(await page.locator('#connection-profile').isVisible(),false);
-   await page.locator('#connection-back').click();
+   await page.locator(width<=640 ? '#close-settings' : '#connection-back').click();
    // Cancel and reopen with a configuration written before cancellation.
    await page.locator('#connection-new').click();await page.locator('#connection-provider').selectOption('feishu');
    await page.locator('#connection-application-change').click();await page.locator('#connection-setup-other').click();await page.locator('#connection-login-panel').waitFor({state:'visible'});

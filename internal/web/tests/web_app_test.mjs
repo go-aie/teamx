@@ -4053,6 +4053,9 @@ test("direct settings open the profile in one step, close to chat and isolate Ro
  await ui.select("个人助理");assert.equal(ui.el("message-input").value,"DM draft");assert.equal(ui.el("activity-dialog").open,true);
  ui.window.innerWidth=390;await ui.window.emit("resize");assert.equal(ui.el("member-rail").inert,true);
  await ui.el("conversation-open-details").emit("click");assert.equal(ui.el("activity-dialog").open,true);
+ ui.window.innerWidth=1440;await ui.window.emit("resize");
+ ui.window.innerWidth=390;await ui.window.emit("resize");
+ assert.equal(ui.el("activity-dialog").open,true);assert.equal(ui.el("member-rail").inert,false);
  await ui.el("close-activity").emit("click");await settle();await ui.refresh();assert.equal(ui.el("member-rail").inert,true);
  const saved=new Map([["teamx.selected-room",JSON.stringify(room)]]),reloaded=await launch(api,saved);
  assert.equal(reloaded.el("room-name").textContent,"Team");assert.equal(reloaded.el("activity-dialog").open,false);

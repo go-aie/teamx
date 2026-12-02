@@ -901,7 +901,7 @@ export function createCalendar({ env, runtime, roomsUI, conversationUI, settings
     else setVisible(false,{focus:true});
   }
   return {mount,refresh,sync,reset,renderLinks,back,hide:()=>setVisible(false,{panel:false}),
-    open:()=>{setVisible(true);$("calendar-close").focus({preventScroll:true});},backToChat:()=>setVisible(false,{focus:true}),
+    open:()=>{setVisible(true);$(compactViewport(window) && selected ? "calendar-detail-close" : "calendar-close").focus({preventScroll:true});},backToChat:()=>setVisible(false,{focus:true}),
     openTask:taskID=>{setVisible(true);return openDetail(taskID);},visible:()=>visible,
     get navigationID(){return JSON.stringify(["calendar",selected,$("calendar-create").open,layoutUI.auxiliaryExpanded]);}};
 }

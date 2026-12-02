@@ -151,11 +151,11 @@ try {
     check(`${name}: current default and deletion live in the editor`,await page.locator("#model-default-state").isVisible() && !(await page.locator("#model-set-default").isVisible()) && await page.locator("#model-delete").isVisible());
     await page.screenshot({animations:"disabled",path:path.join(out,`${name}-model-edit-existing.png`)});
 
-    await page.locator("#model-edit-back").click();
+    await page.locator(mobile ? "#close-settings" : "#model-edit-back").click();
     await page.locator(".model-row-main").nth(1).click();await page.locator("#model-set-default").click();
     check(`${name}: default action confirms inside editor`,await page.locator("#model-default-confirm").isVisible() && !(await page.locator("#model-list-view").isVisible()));
     await page.locator("#model-default-confirm").getByRole("button",{name:"取消",exact:true}).click();
-    await page.locator("#model-edit-back").click();
+    await page.locator(mobile ? "#close-settings" : "#model-edit-back").click();
     if(name==="desktop") {
       modelOperations.unshift({id:"completed-history",status:"completed",committed:true,members:[],completed:2,waiting:0,failed:0,message:"历史成功记录"});
       await page.waitForTimeout(2100);

@@ -72,6 +72,7 @@
   .settings-header .settings-description,.settings-close-icon { display:none; }
   .settings-back-icon { display:block; }
   .settings-header #close-settings { grid-column:1; grid-row:1; justify-self:start; margin-inline-start:calc(0px - var(--navigation-inset)); }
+  .settings-dialog :is(#model-edit-back,#connection-back) { display:none; }
   .settings-layout { height:auto; flex:1; min-height:0; }
 }
 

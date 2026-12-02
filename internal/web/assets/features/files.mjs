@@ -193,6 +193,7 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
     $("files-back").hidden = !preview;
     const backLabel = history.length ? "返回上个文档" : messageSeq !== null ? "返回会话" : "返回列表";
     $("files-back").setAttribute("aria-label",backLabel); $("files-back").title = backLabel;
+    if (preview && compactViewport(window) && document.activeElement === $("files-close")) $("files-back").focus({preventScroll:true});
     renderPath();
     $("files-list-tools").hidden = !!preview;
     $("files-up").disabled = !directory || !source || loading;
@@ -453,7 +454,7 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
     if (identity === context()) {
       conversationToolsUI.close(); returnView = captureReturnView(env,runtime,{opener,restoreScroll:false}); opened = true; layoutUI.openAuxiliary("files"); render();
       if (hiddenScroll) { $("files-body").scrollTop = hiddenScroll.top; $("files-body").scrollLeft = hiddenScroll.left; }
-      $("files-close").focus({preventScroll:true});
+      $(compactViewport(window) && preview ? "files-back" : "files-close").focus({preventScroll:true});
       if (messageSeq === null && state.managed && state.info) await readSources({choose:!source && !selectionRequired});
       if (!opened) return;
       if (messageSeq !== null && preview && source && !legacyMessage) await readPreview(preview.path,{refresh:true,restore:{sourceMode,scroll:hiddenScroll?.top || 0}});
