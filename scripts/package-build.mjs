@@ -3,6 +3,8 @@ import * as fs from 'node:fs';
 import * as p from 'node:path';
 import { hash, json, must, run } from './package-lib.mjs';
 import { binaryTarget } from './package-platform.mjs';
+import { deliveryPlan, validateComposition } from './package-profiles.mjs';
+import { checkAcceptedDelivery } from './package-delivery.mjs';
 
 export function buildTool(root, directory, env) {
   const executable = p.join(directory, 'teamx-build');
@@ -37,7 +39,7 @@ export function acceptCandidate({ builder, root, recipe, binary, records, target
     must(JSON.stringify(declarations.extensions.slice().sort()) === JSON.stringify(names), 'Build CLI composition mismatch');
     must(fs.readdirSync(temp).length === 0, 'Static candidate check acquired resources');
   } finally { fs.rmSync(temp, { recursive: true, force: true }); }
-  return accepted;
+  return { ...accepted, delivery: checkAcceptedDelivery(accepted) };
 }
 
 // All helper compilation and input discovery consume the checked selection;
@@ -84,7 +86,7 @@ export function packageBuildRecord(accepted, directory, bundle, programs) {
   return {
     ...accepted.link, record_directory: directory,
     // P5b owns changing this contract and its installation consumers.
-    packaging_contract: 'legacy-full/v1',
+    packaging_contract: 'delivery/v1',
     programs: [{ destination: 'bin/teamx', compiled_sha256: accepted.link.binary_sha256 }, ...programs]
       .map(program => ({ ...program, packaged_sha256: hash(fs.readFileSync(p.join(bundle, program.destination))) }))
   };
@@ -92,13 +94,13 @@ export function packageBuildRecord(accepted, directory, bundle, programs) {
 
 // Validate the immutable link inside an extracted package without original
 // absolute source paths. Legacy manifests have no Build record and keep their
-// existing interpretation. P5a never emits custom archives.
+// existing interpretation. Archive production remains gated until resource acceptance.
 export function checkPackagedBuild(bundle, manifest) {
   if (!manifest.build && !manifest.composition) return;
   const build = manifest.build;
   must(build?.schema_version === 1 && manifest.composition?.schema_version === 1, 'Unknown packaged Build schema');
-  must(build.packaging_contract === 'legacy-full/v1' && manifest.composition.default === true,
-    'Custom archives require P5b delivery support');
+  validateComposition(manifest.composition);
+  must(build.packaging_contract === 'delivery/v1' || build.packaging_contract === 'legacy-full/v1' && manifest.composition.default === true, 'Unknown packaging contract');
   must(build.record_directory === 'share/teamx/build', 'Unexpected Build record directory');
   const directory = p.join(bundle, build.record_directory);
   const link = json(p.join(directory, 'manifest-link.json'));
@@ -117,7 +119,7 @@ export function checkPackagedBuild(bundle, manifest) {
     must(!p.isAbsolute(name) && !name.split('/').includes('..'), 'Unsafe generated Build path');
     must(hash(fs.readFileSync(p.join(directory, 'project', name))) === sum, `Packaged generated digest mismatch: ${name}`);
   }
-  must(JSON.stringify(build.programs.map(program => program.destination).sort()) === JSON.stringify(['bin/teamx', 'bin/teamx-gitlab', 'bin/teamx-scion']),
+  must(JSON.stringify(build.programs.map(program => program.destination).sort()) === JSON.stringify(['bin/teamx', ...deliveryPlan(manifest.profile, manifest.composition).programs.map(program => program.destination)].sort()),
     'Packaged Build programs mismatch');
   for (const program of build.programs)
     must(hash(fs.readFileSync(p.join(bundle, program.destination))) === program.packaged_sha256,

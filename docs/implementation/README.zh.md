@@ -77,6 +77,8 @@
 | [TeamX 最小配方与构建元数据](architecture/teamx-build-recipe.zh.md) | P5a.1b 已完成：独立构建模块、稳定组合、原链接元数据／来源及 manifest 关联；开发与干净标签夹具通过，八组合及打包留后续 |
 | [公开入口构建矩阵](architecture/teamx-build-matrix.zh.md) | P5a.2：八平台集合及外部工具／Skill 构建，依赖、发现／指引及隔离启动；固定发布模块无本地映射单独验证 |
 | [原流水线打包接纳](architecture/teamx-build-packaging.zh.md) | P5a.3：确切 Build binary／记录接纳、所选辅助程序计划、签名前后摘要及默认 standard 完整 smoke；P5a 闭合，裁剪资源／安装留 P5b |
+| [依赖供应与缓存](architecture/teamx-delivery-dependencies.zh.md) | P5b.1a：八组合供应／辅助程序／许可证与 manifest 推导、实际集合缓存及默认包完整 smoke；历史供应切片记录，消费者见下一行 |
+| [交付消费者与升级边界](architecture/teamx-delivery-consumers.zh.md) | P5b.1b：smoke／doctor／服务归档同一投影、安装与备份组合记录、同组合更新及跨组合拒绝；P5b.1 闭合，资源与裁剪安装出口待后续 |
 | [三平台选择与候选查询](architecture/platform-selections.zh.md) | P2r.2a.2：所选校验／分页／提交核验、原生 DTO 归平台；原版本重查、并发赢家、冻结回执与 Workspace 预留保持，无需迁移保存格式 |
 | [三平台完整连接与授权](architecture/platform-authorization.zh.md) | P2r.2a.3：飞书 setup／登录／补权／退出、Scion 原生登录／清理、GitLab OAuth／应用所有权及所选服务应用控制面；原 session／writer／flight／lease 和结清保持，JSON 无需迁移 |
 | [平台消息展示贡献](architecture/platform-messages.zh.md) | P2r.1c：聊天／Inbox 共用所选只读贡献，原生正文／头像归平台，历史回退、安全 token 与作用域重绘；资源裁剪留 P5 |

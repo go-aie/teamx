@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/go-aie/teamx/internal/delivery"
 )
 
 // Root selects a release; all live resources use Release, never current.
@@ -136,6 +138,12 @@ func resolveServerLayout(root, home string) (layout serverLayout, err error) {
 		}
 		if filepath.Dir(layout.Release) != filepath.Join(layout.Root, "releases") {
 			return layout, errors.New("current must select a direct version directory under server-root/releases")
+		}
+		if _, err := delivery.Read(layout.Release); err != nil {
+			return layout, err
+		}
+		if err := checkManagedComposition(layout); err != nil {
+			return layout, err
 		}
 		var manifest struct {
 			Schema  int    `json:"schema_version"`

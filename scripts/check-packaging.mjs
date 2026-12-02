@@ -1,3 +1,4 @@
+import { checkGeneratedDeliveryPolicy } from './generate-delivery-policy.mjs';
 import { checkSRTLock } from './package-srt.mjs';
 // Offline P0 inventory validation. This does not construct or accept a bundle.
 import assert from 'node:assert/strict';
@@ -6,10 +7,11 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, realpathSync, lstatSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hasDependency, releaseProfiles } from './package-profiles.mjs';
+import { deliveryPlan, hasDependency, releaseProfiles } from './package-profiles.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 checkSRTLock(root);
+checkGeneratedDeliveryPolicy();
 const read = (path) => readFileSync(resolve(root, path));
 const json = (path) => JSON.parse(read(path));
 const digest = (path) => createHash('sha256').update(read(path)).digest('hex');
@@ -156,6 +158,7 @@ try {
   const sources = new Set();
   for (const file of assets.files) {
     localFile(file.source);
+    check(file.dependency === undefined || Object.hasOwn(dependencies, file.dependency), `Unknown asset dependency: ${file.source}`);
     check(!isAbsolute(file.destination) && !file.destination.split('/').some((part) => part === '..' || part === ''), `Unsafe destination: ${file.destination}`);
     check(!destinations.has(file.destination), `Duplicate destination: ${file.destination}`);
     check(!sources.has(file.source), `Duplicate source: ${file.source}`);
@@ -172,6 +175,8 @@ try {
     check(!destinations.has(build.destination), `Duplicate executable: ${build.destination}`);
     destinations.add(build.destination);
   }
+  same(assets.builds, [{ package: './cmd/teamx', destination: 'bin/teamx' }, ...deliveryPlan('standard').programs],
+    'Default helper inventory differs from delivery ownership');
   for (const path of assets.embedded_resources) localFile(path);
   for (const notice of lock.go_module_notices) {
     localFile(notice.license_file);

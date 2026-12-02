@@ -8,11 +8,11 @@ import {
   run,
   must,
   inventory,
-  inventoryFile,
-  inventorySubset
+  inventoryFile
 } from './package-lib.mjs';
 import { checkBinaries } from './package-platform.mjs';
-import { hasDependency } from './package-profiles.mjs';
+import { hasDependency, checkManifestProfile, deliveryPolicyPath } from './package-profiles.mjs';
+import { checkDependencySupply, deliveryAssets, dependencyRecords } from './package-delivery.mjs';
 import { assertReleaseSource, releaseBatch } from './package-release-source.mjs';
 import { signingPolicy, signBundle, notarizeBundle } from './package-signing.mjs';
 import { compressArchive } from './package-archive.mjs';
@@ -63,15 +63,15 @@ try {
   const lock = json(p.join(root, 'packaging/dependencies.lock.json')),
     assets = json(p.join(root, 'packaging/bundle-files.json'));
   const packagingInputs = [...new Set([
-    'go.mod', 'go.sum', 'packaging/dependencies.lock.json',
+    'go.mod', 'go.sum', 'packaging/dependencies.lock.json', deliveryPolicyPath,
     'docs/implementation/model-deletion-migration-delivery.zh.md',
     'packaging/bundle-files.json', 'packaging/git-launcher', 'packaging/glab-launcher',
     'packaging/dsh/package.json', 'packaging/dsh/package-lock.json',
     'packaging/srt/package.json', 'packaging/srt/package-lock.json', 'packaging/srt/runtime.lock.json',
     lock.dependencies.glab.contract, lock.dependencies.scn.contract,
     ...assets.files.map(a => a.source),
-    ...['package.mjs', 'package-build.mjs', 'package-lib.mjs', 'package-platform.mjs', 'package-profiles.mjs',
-      'package-dependencies.mjs', 'package-archive.mjs', 'package-smoke.mjs', 'package-quick.mjs', 'package-cache.mjs', 'package-progress.mjs', 'check-packaging.mjs', 'check-dsh-native.mjs',
+    ...['package.mjs', 'package-delivery.mjs', 'package-build.mjs', 'package-lib.mjs', 'package-platform.mjs', 'package-profiles.mjs',
+      'generate-delivery-policy.mjs', 'package-dependencies.mjs', 'package-archive.mjs', 'package-smoke.mjs', 'package-quick.mjs', 'package-cache.mjs', 'package-progress.mjs', 'check-packaging.mjs', 'check-dsh-native.mjs',
       'package-release-source.mjs', 'package-signing.mjs', 'package-srt.mjs',
       'fixtures/acp.mjs', 'fixtures/models.mjs'].map(f => `scripts/${f}`),
     'packaging/node-entitlements.plist', 'build/go.mod', 'build/go.sum',
@@ -160,6 +160,8 @@ try {
         dependency_lock_sha256: hash(fs.readFileSync(p.join(root, 'packaging/dependencies.lock.json'))) }, env: buildEnv });
   };
   const accepted = timing.step('accept exact Build candidate', verifyCandidate);
+  const plan = accepted.delivery;
+  const selectedAssets = deliveryAssets(assets, plan);
   if (opts['accept-only']) {
     if (opts['accept-report']) {
       must(!fs.existsSync(opts['accept-report']), 'Acceptance report already exists');
@@ -167,7 +169,7 @@ try {
     }
     finishStage();
     finishStage = undefined;
-    console.log(JSON.stringify({ status: 'accepted', ...accepted.link, programs: accepted.programs }, null, 2));
+    console.log(JSON.stringify({ status: 'accepted', ...accepted.link, programs: accepted.programs, delivery: plan }, null, 2));
   } else {
     must(accepted.link.composition.default, 'Custom candidates are check-only until P5b; use --accept-only');
     const name = `teamx-${version}-${opts.target}-${opts.profile}`;
@@ -192,13 +194,12 @@ try {
     pending = candidate;
     const buildHome = p.join(stage, 'build-home');
     fs.mkdirSync(buildHome);
-    const dep = lock.dependencies;
     const { srt } = await timing.run('prepare dependencies', () => preparePackageDependencies({
-      root, bundle, cache, target: opts.target, profile: opts.profile, lock,
+      root, bundle, cache, target: opts.target, profile: opts.profile, composition: accepted.link.composition, lock,
       buildHome, offline: opts.offline, timing
     }));
     timing.step('copy public assets', () => {
-      for (const asset of assets.files) {
+      for (const asset of selectedAssets) {
         const dest = p.join(bundle, asset.destination);
         fs.mkdirSync(p.dirname(dest), { recursive: true });
         fs.copyFileSync(p.join(root, asset.source), dest);
@@ -225,19 +226,8 @@ try {
       ? signBundle(bundle, root, opts.target, opts['macos-signing'] || 'unsigned') : undefined;
     finishStage = timing.start('inventory and manifest');
     const bundleInventory = timing.step('scan bundle contents', () => inventory(bundle));
-    const dependencyRecords = {};
-    for (const key of lock.profiles[opts.profile].required_dependencies) {
-      const runtime = key === 'lark-cli' ? 'lark' : key;
-      dependencyRecords[key] = {
-        ...dep[key],
-        ...(key === 'glab' ? { artifact: json(p.join(root, dep.glab.contract)).platforms[opts.target.replace('-', '_')] } : {}),
-        ...(key === 'scn' ? { artifact: json(p.join(root, dep.scn.contract)).platforms[opts.target.replace('-', '_')] } : {}),
-        runtime_sha256: hash(
-          JSON.stringify(inventorySubset(bundle, bundleInventory, `runtime/${runtime}`))
-        )
-      };
-    }
-    const assetHashes = assets.files.map((a) => ({
+    const dependencies = dependencyRecords({ root, bundle, target: opts.target, plan, lock, items: bundleInventory });
+    const assetHashes = selectedAssets.map((a) => ({
       path: a.destination,
       sha256: hash(fs.readFileSync(p.join(bundle, a.destination)))
     }));
@@ -260,7 +250,8 @@ try {
         allowlisted_files: assetHashes
       },
       go,
-      dependencies: dependencyRecords,
+      dependencies,
+      delivery: plan,
       ...(srt ? { execution_runtimes: { srt } } : {}),
       dependency_lock_sha256: hash(
         fs.readFileSync(p.join(root, 'packaging/dependencies.lock.json'))
@@ -273,10 +264,12 @@ try {
           model_delivery_sha256: hash(fs.readFileSync(p.join(root, 'docs/implementation/model-deletion-migration-delivery.zh.md'))),
         }
       } : {}),
-      scion: hasDependency(opts.profile, 'scn', lock) ? 'included' : 'deferred'
+      scion: plan.bundled_dependencies.includes('scn') ? 'included' : 'deferred'
     };
     writeJSON(p.join(bundle, 'manifest.json'), manifest);
-    checkBinaries(bundle, opts.target, opts.profile);
+    checkManifestProfile(manifest, lock);
+    checkDependencySupply(bundle, plan);
+    checkBinaries(bundle, opts.target, opts.profile, accepted.link.composition);
     checkPackagedBuild(bundle, manifest);
     // Preserve directory traversal order without reading dependency bytes again.
     const immutable = [...bundleInventory, inventoryFile(bundle, 'manifest.json')].sort((a, b) => {

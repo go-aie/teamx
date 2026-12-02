@@ -1,3 +1,4 @@
+import { composition as makeComposition } from './fixtures/composition.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -13,7 +14,7 @@ function fixture(t) {
   fs.mkdirSync(p.join(bundle, directory, 'project'), { recursive: true });
   fs.mkdirSync(p.join(bundle, 'bin'));
   const compiled = hash('compiled binary');
-  const composition = { schema_version: 1, default: true, platforms: ['gitlab', 'lark', 'scion'] };
+  const composition = makeComposition();
   const recipe = { composition };
   const record = { binarySHA256: compiled, generatedSHA256: { 'main.go': hash('main') } };
   fs.writeFileSync(p.join(bundle, directory, 'project/main.go'), 'main');

@@ -192,6 +192,13 @@ func compareServiceVersions(a, b string) (int, bool) {
 }
 
 func prepareServiceOnlineUpgrade(ctx context.Context, r serviceRegistration, version string, stderr io.Writer, client serviceReleaseClient) (string, error) {
+	composition, err := serviceCurrentComposition(r.Root)
+	if err != nil {
+		return "", err
+	}
+	if !composition.Default {
+		return "", errors.New("custom compositions require an exact offline archive; use service upgrade --archive FILE")
+	}
 	current, err := selectedServiceVersion(r)
 	if err != nil {
 		return "", err

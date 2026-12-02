@@ -23,7 +23,7 @@ function fixture(t, profile = 'core') {
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const directory = p.join(temp, 'artifact'), source = p.join(temp, 'source');
   fs.mkdirSync(directory);
-  for (const file of ['packaging/dependencies.lock.json', 'packaging/dsh/package-lock.json',
+  for (const file of ['build/recipe/platform-delivery.json', 'packaging/glab-launcher', 'packaging/git-launcher', 'scripts/package-dependencies.mjs', 'scripts/package-cache.mjs', 'scripts/package-delivery.mjs', 'scripts/package-lib.mjs', 'scripts/package-platform.mjs', 'scripts/package-profiles.mjs', 'scripts/package-srt.mjs', 'packaging/dependencies.lock.json', 'packaging/dsh/package-lock.json',
     'packaging/dsh/package.json', 'tools/gitlab/glab.lock.json', 'tools/scion/scn.lock.json', 'packaging/srt/package.json',
     'packaging/srt/package-lock.json', 'packaging/srt/runtime.lock.json', ...Object.values(verifierFiles)]) {
     fs.mkdirSync(p.dirname(p.join(source, file)), { recursive: true });

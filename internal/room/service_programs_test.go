@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -28,7 +29,7 @@ func TestServiceProgramBackupsReuseObjectsAndKeepRecoveryIndependent(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(a.Programs) != 1 || len(b.Programs) != 1 || a.Programs[0] != b.Programs[0] {
+	if len(a.Programs) != 1 || len(b.Programs) != 1 || !reflect.DeepEqual(a.Programs[0], b.Programs[0]) {
 		t.Fatal(a.Programs, b.Programs)
 	}
 	p := a.Programs[0]
@@ -69,7 +70,7 @@ func TestServiceProgramBackupAdmitsLegacyReleaseOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(first) != 1 || len(second) != 1 || first[0] != second[0] {
+	if len(first) != 1 || len(second) != 1 || !reflect.DeepEqual(first[0], second[0]) {
 		t.Fatal("legacy registration was not reused", first, second)
 	}
 	if err := createServiceBackup(r, dest); err != nil {

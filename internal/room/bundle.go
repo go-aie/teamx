@@ -11,10 +11,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"github.com/go-aie/teamx/internal/delivery"
 )
 
 // Existing portable homes retain their paths; fresh bundles share the personal home.
@@ -346,33 +349,26 @@ func bundleDoctor(root, config string, out io.Writer) error {
 			}
 		}
 	}
-	var manifest struct {
-		Profile      string `json:"profile"`
-		Dependencies map[string]struct {
-			Version               string `json:"version"`
-			ExpectedVersion       string `json:"expected_version"`
-			ExpectedVersionPrefix string `json:"expected_version_prefix"`
-		} `json:"dependencies"`
-	}
-	b, e := os.ReadFile(filepath.Join(root, "manifest.json"))
+	manifest, e := delivery.Read(root)
+	plan, planErr := delivery.Resolve(manifest.Profile, manifest.Composition)
 	if e == nil {
-		e = json.Unmarshal(b, &manifest)
+		e = planErr
 	}
-	profileDependencies, knownProfile := map[string][]string{
-		"core":     {"node", "dsh"},
-		"standard": {"node", "dsh", "glab", "lark-cli", "scn"},
-		"full":     {"node", "dsh", "glab", "lark-cli", "scn", "git"},
-	}[manifest.Profile]
-	if e == nil && (!knownProfile || len(manifest.Dependencies) != len(profileDependencies) || manifest.Dependencies["node"].ExpectedVersion == "" || manifest.Dependencies["dsh"].ExpectedVersion == "") {
+	if e == nil {
+		e = manifest.CheckDependencies(plan)
+	}
+	if e == nil && (manifest.Dependencies["node"].ExpectedVersion == "" || manifest.Dependencies["dsh"].ExpectedVersion == "") {
 		e = errors.New("incomplete manifest")
 	}
-	for _, name := range profileDependencies {
-		if _, ok := manifest.Dependencies[name]; e == nil && !ok {
-			e = errors.New("incomplete manifest")
-		}
-	}
 	if e != nil {
-		add("manifest", filepath.Join(root, "manifest.json"), "missing", "bundle manifest required", true)
+		add("manifest", filepath.Join(root, "manifest.json"), "invalid", e.Error(), true)
+	}
+	if e == nil && manifest.Composition != nil {
+		status, detail := "ok", "selected helper digests and executables match"
+		if err := manifest.CheckHelpers(root); err != nil {
+			status, detail = "invalid", err.Error()
+		}
+		add("helpers", filepath.Join(root, "bin"), status, detail, true)
 	}
 	commands := []struct {
 		name, path string
@@ -390,6 +386,11 @@ func bundleDoctor(root, config string, out io.Writer) error {
 		commands[1].path = configPath(filepath.Dir(config), c.Runtime.DSH.BinaryPath)
 	}
 	for _, tool := range commands {
+		// Never stat, resolve on PATH, or execute an unselected platform tool.
+		if tool.name != "node" && tool.name != "dsh" && tool.name != "git" &&
+			(e != nil || !slices.Contains(plan.BundledDependencies, tool.name) && !slices.Contains(plan.HostDependencies, tool.name)) {
+			continue
+		}
 		if _, declared := manifest.Dependencies[tool.name]; declared {
 			tool.required = true
 		}

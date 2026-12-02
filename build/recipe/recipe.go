@@ -23,7 +23,7 @@ const (
 	ResourceVariant  = "legacy-full/v1"
 )
 
-var platforms = []string{"gitlab", "lark", "scion"}
+var platforms = platformNames()
 var releaseVersion = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
 // Recipe selects built-in platforms and external public Extension factories.

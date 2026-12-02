@@ -32,19 +32,6 @@ type FileInput struct {
 	SHA256 string `json:"sha256"`
 }
 
-// Programs derives only the selected Go helpers. Packaging retains its legacy
-// full resource/dependency contract until P5b; custom candidates are check-only.
-func Programs(n Normalized) []Program {
-	result := []Program{}
-	for _, platform := range n.Composition.Platforms {
-		switch platform {
-		case "gitlab", "scion":
-			result = append(result, Program{"./tools/" + platform, "bin/teamx-" + platform})
-		}
-	}
-	return result
-}
-
 func readJSON(path string, value any) ([]byte, error) {
 	raw, err := os.ReadFile(path)
 	if err == nil {

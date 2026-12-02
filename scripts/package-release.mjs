@@ -24,7 +24,8 @@ export function releasePlan(sourceRoot, version) {
   const targets = ['darwin-amd64', 'darwin-arm64', 'linux-amd64', 'linux-arm64'];
   must(plans.every(plan => same(plan.matrix.include.map(row => row.target).sort(), targets)),
     'Official release requires all four native targets');
-  return { ...plans[0], matrix: { include: plans.flatMap(plan => plan.matrix.include) }, version, commit };
+  return { ...plans[0], dependency_key: hash(JSON.stringify(plans.map(plan => plan.dependency_key))),
+    matrix: { include: plans.flatMap(plan => plan.matrix.include) }, version, commit };
 }
 
 function checkSmoke(report, receipt, sourceRoot) {

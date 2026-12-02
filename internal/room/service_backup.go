@@ -314,6 +314,11 @@ func createServiceArchiveBackup(ctx context.Context, r serviceRegistration, dest
 	if err := linkServiceBackupPrograms(r, stage, dest, programs); err != nil {
 		return err
 	}
+	composition, err := serviceCurrentComposition(r.Root)
+	if err != nil {
+		return err
+	}
+	r.Composition = &composition
 	backup := serviceBackup{Version: 3, Created: time.Now().UTC(), Registration: r, Current: filepath.Base(current), Programs: programs}
 	if err := serviceOperationStep(output, "备份：流式归档数据与登记信息并同步落盘", func() error {
 		backup.ArchiveSHA256, backup.ArchiveSize, err = writeServiceDataArchive(ctx, r, filepath.Join(stage, serviceBackupArchive))
@@ -406,9 +411,28 @@ func restoreServiceBackup(ctx context.Context, r serviceRegistration, source str
 		}
 		source, releases = stage, filepath.Join(stage, "server", "releases")
 	}
+	// Old backups have no composition field: inspect every staged release
+	// before copying programs or replacing Home. Inventory integrity alone does
+	// not let an old full backup carry a new custom composition.
+	expectedComposition, err := recordedServiceComposition(b.Registration.Composition)
+	if err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(releases)
 	if err != nil {
 		return err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			return errors.New("backup releases must be directories")
+		}
+		actual, err := serviceReleaseComposition(filepath.Join(releases, entry.Name()))
+		if err != nil {
+			return err
+		}
+		if err := requireSameServiceComposition(expectedComposition, actual); err != nil {
+			return err
+		}
 	}
 	for _, entry := range entries {
 		if !entry.IsDir() {
@@ -482,5 +506,5 @@ func restoreServiceBackup(ctx context.Context, r serviceRegistration, source str
 	if err := os.Rename(newHome, r.Home); err != nil {
 		return errors.Join(err, os.Rename(oldHome, r.Home))
 	}
-	return selectServiceRelease(r.Root, filepath.Join(r.Root, "releases", b.Current))
+	return selectServiceRestoreRelease(r, filepath.Join(r.Root, "releases", b.Current))
 }

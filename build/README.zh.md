@@ -46,7 +46,7 @@ GOWORK=off go run ./cmd/teamx-build \
 | `manifest-link.json` | `schema_version: 1`，关联 `composition`、`profile`、`channel`、`target`、`metadata`，以及上述两个文件的完整字节 SHA-256 和编译 binary SHA-256 |
 | `project/`、`dependencies.json`、`logs/` | 实际生成源码／module、真实产品依赖图和 SDK 全部命令输出 |
 
-发行 manifest 的组合描述使用同一个 `composition` 对象；构建关联使用 `manifest-link.json` 中的摘要与元数据字段，不复制一份选择事实。P5a.3 已接通发行 manifest 及归档检查；安装记录和升级合同留给 P5b。`resource_variant` 明确为 `legacy-full/v1`：有效能力已随选择，资源字节尚未裁剪。`build.programs` 分别记录编译和签名后的包内摘要；安装升级合同由 P5b 实现。
+发行 manifest 的组合描述使用同一个 `composition` 对象；构建关联使用 `manifest-link.json` 中的摘要与元数据字段，不复制一份选择事实。P5a.3 已接通发行 manifest 及归档检查；P5b.1b 已接通安装记录和升级合同，见[交付消费者记录](../docs/implementation/architecture/teamx-delivery-consumers.zh.md)。`resource_variant` 明确为 `legacy-full/v1`：有效能力已随选择，资源字节尚未裁剪。`build.programs` 分别记录编译和签名后的包内摘要；交付合同为 `delivery/v1`，安装及备份保留组合身份，同组合可更新、跨组合拒绝；自定义归档仍待资源与安装联合出口。
 
 ## 验证
 
@@ -116,3 +116,9 @@ python3 build/package.py --offline --output .local/acceptance/teamx-build-packag
 ```
 
 该入口验证自动默认构建、已有默认 binary 的真实 standard 开发归档／完整 smoke、自定义 Scion 候选接纳及拒绝场景；不签名、安装、部署或调用真实平台／模型。
+
+## P5b.1a：依赖供应与缓存
+
+`build/recipe/platform-delivery.json` 是 Go 辅助程序和 JS 打包侧共用的静态平台归属描述，版本和下载来源仍由原依赖锁负责。确切候选接纳报告新增 `delivery`：所选平台、辅助程序、随包依赖及平台宿主 CLI；打包器核对 Go 计划与该投影。core 依赖所选宿主 CLI，standard 只供应所选 CLI，full 保留固定 Git 和原门槛。实际供应集合、相关输入与共享 SRT 决定 prepared 缓存身份，CI 复用相同推导。
+
+当前仍只制作默认全集归档，自定义配方继续使用 `--accept-only`。交付消费者与安装升级已由 P5b.1b 接通；前端／embed 资源选择和完整八组合归档尚未开放。实现、矩阵反例及实际离线准备证据见[供应与缓存记录](../docs/implementation/architecture/teamx-delivery-dependencies.zh.md)。

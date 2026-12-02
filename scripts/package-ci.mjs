@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { extract, hash, json, must, run, writeJSON } from './package-lib.mjs';
 import { checkManifestProfile, profileNames } from './package-profiles.mjs';
 import { checkPackagedBuild } from './package-build.mjs';
+import { dependencyCacheIdentity } from './package-dependencies.mjs';
 
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
 const lockPath = 'packaging/dependencies.lock.json';
@@ -14,7 +15,7 @@ const smokeInputs = {
   fixture_sha256: 'scripts/fixtures/acp.mjs'
 };
 
-export function snapshotPlan(sourceRoot, profile = 'standard') {
+export function snapshotPlan(sourceRoot, profile = 'standard', composition) {
   const lock = json(p.join(sourceRoot, lockPath));
   must(profileNames.includes(profile) && lock.profiles[profile], 'Unknown snapshot profile');
   const targets = Object.entries(lock.targets).filter(([, entry]) => entry.delivery === 'included');
@@ -25,15 +26,14 @@ export function snapshotPlan(sourceRoot, profile = 'standard') {
     must(typeof entry.runner === 'string' && /^[a-z0-9][a-z0-9.-]*$/.test(entry.runner), `Missing/invalid runner: ${target}`);
     return { target, runner: entry.runner, profile };
   });
-  const cacheInputs = [lockPath, 'packaging/dsh/package-lock.json', 'packaging/dsh/package.json',
-    lock.dependencies.glab.contract, lock.dependencies.scn.contract, 'packaging/srt/package.json', 'packaging/srt/package-lock.json',
-    lock.execution_runtimes.srt.contract];
   return {
     matrix: { include },
     go_version: lock.build_tools.go.version,
     node_version: lock.build_tools.node,
     // The workflow also includes runner OS/arch, target and profile in the key.
-    dependency_key: hash(JSON.stringify(cacheInputs.map(file => [file, hash(fs.readFileSync(p.join(sourceRoot, file)))])))
+    dependency_key: hash(JSON.stringify(include.map(({ target }) => dependencyCacheIdentity({
+      root: sourceRoot, lock, target, profile, composition, libc: null
+    }))))
   };
 }
 

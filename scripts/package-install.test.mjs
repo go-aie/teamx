@@ -476,3 +476,20 @@ test('initial deployment configuration preserves a private path and cannot be pa
   assert.notEqual(rejected.status, 0);
   assert.equal(f.calls().length, 1);
 });
+
+test('custom installed composition rejects online bootstrap before download and keeps exact offline entry', t => {
+  const f = fixture(t);
+  assert.equal(f.run(['--archive', f.archive]).status, 0);
+  const registration = p.join(f.root, 'service.json');
+  const record = JSON.parse(fs.readFileSync(registration));
+  record.composition = { schema_version: 1, default: false, id: 'fixture-custom' };
+  fs.writeFileSync(registration, JSON.stringify(record));
+  const online = f.runDefault(['--upgrade', '--version', 'v1.2.3', '--server-root', f.root, '--bin-dir', f.bin]);
+  assert.notEqual(online.status, 0);
+  assert.match(online.stderr, /自定义组合升级请使用 --archive/);
+  assert.equal(fs.existsSync(f.env.INSTALL_TEST_DOWNLOADS), false);
+  assert.equal(f.calls().length, 1);
+  const offline = f.runDefault(['--upgrade', '--archive', f.archive, '--server-root', f.root, '--bin-dir', f.bin]);
+  assert.equal(offline.status, 0, offline.stderr);
+  assert.equal(f.calls().length, 2); // Go owns archive identity/compatibility validation.
+});

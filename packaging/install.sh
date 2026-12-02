@@ -114,6 +114,16 @@ if [[ -e $server_root/service.json || -L $server_root/service.json ]]; then
   [[ -f $server_root/service.json && ! -L $server_root/service.json && -x $command_target ]] || fail '安装登记或当前程序不完整；请保留安装目录并检查 current 和 service.json'
   run_privileged "$command_target" service inspect --server-root "$server_root" >/dev/null || fail '安装登记验证失败；请核对安装目录和部署账号，尚未下载应用包或更改服务'
   installed=true
+  # Only distribution metadata is read. The registered CLI has already checked
+  # its schema; custom compositions use exact offline archives, never the
+  # default online channel (including this legacy transition entry).
+  if [[ $upgrade == true && -z $archive ]]; then
+    run_privileged "$server_root/current/runtime/node/bin/node" -e '
+      const fs = require("node:fs");
+      const record = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+      if (record.composition && record.composition.default !== true) process.exit(1);
+    ' "$server_root/service.json" || fail '自定义组合升级请使用 --archive 指定同组合的精确离线归档；尚未下载应用包或更改服务'
+  fi
   if [[ $upgrade == false && $repair == false ]]; then
     installed_version=$("$command_target" --version) || fail '无法读取当前版本，请检查已有安装'
     printf '检测到已有安装：%s\n安装位置：%s\n' "$installed_version" "$server_root"

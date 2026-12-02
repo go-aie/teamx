@@ -24,7 +24,7 @@ function fixture(t, candidateTarget = target) {
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const source = p.join(temp, 'source'), directory = p.join(temp, 'artifact');
   fs.mkdirSync(directory);
-  for (const file of ['packaging/dependencies.lock.json', 'packaging/dsh/package-lock.json',
+  for (const file of ['build/recipe/platform-delivery.json', 'packaging/glab-launcher', 'packaging/git-launcher', 'scripts/package-dependencies.mjs', 'scripts/package-cache.mjs', 'scripts/package-delivery.mjs', 'scripts/package-lib.mjs', 'scripts/package-platform.mjs', 'scripts/package-profiles.mjs', 'scripts/package-srt.mjs', 'packaging/dependencies.lock.json', 'packaging/dsh/package-lock.json',
     'packaging/dsh/package.json', 'packaging/srt/package.json', 'packaging/srt/package-lock.json', 'packaging/srt/runtime.lock.json', 'tools/gitlab/glab.lock.json', 'tools/scion/scn.lock.json', ...Object.values(smokeFiles), 'scripts/package-release.mjs', 'scripts/package-ci.mjs', 'scripts/package-lib.mjs',
     'scripts/package-release-source.mjs', 'scripts/package-profiles.mjs', 'scripts/package-signing.mjs', 'scripts/package-platform.mjs', 'scripts/package-build.mjs', 'scripts/fixtures/models.mjs']) {
     fs.mkdirSync(p.dirname(p.join(source, file)), { recursive: true });

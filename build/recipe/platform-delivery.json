@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "platforms": {
+    "gitlab": {
+      "dependency": "glab",
+      "programs": [{ "package": "./tools/gitlab", "destination": "bin/teamx-gitlab" }]
+    },
+    "lark": {
+      "dependency": "lark-cli",
+      "programs": []
+    },
+    "scion": {
+      "dependency": "scn",
+      "programs": [{ "package": "./tools/scion", "destination": "bin/teamx-scion" }]
+    }
+  }
+}

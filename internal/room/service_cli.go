@@ -243,6 +243,11 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 				return err
 			}
 		}
+		composition, err := serviceReleaseComposition(release)
+		if err != nil {
+			return err
+		}
+		r.Composition = &composition
 		if err := selectServiceRelease(*root, release); err != nil {
 			return err
 		}

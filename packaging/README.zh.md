@@ -155,3 +155,11 @@ bash ./install-offline.sh
 通用安装、运行和维护指南统一维护在 [docs/installation.zh.md](../docs/installation.zh.md)。[bundle-files.json](bundle-files.json) 将它原样复制为包内 `README.zh.md`；正式发布脚本也将同一来源复制为 Release 的 `README.zh.md`。指南使用文档内锚点导航，独立下载后可完整阅读，不依赖仓库中的其他文件。不再分别维护 bundle、Release 或 Server 使用说明模板。仓库内的 [Linux 维护者手册](../docs/linux-deployment.zh.md)另负责串联原生构建、部署前置、运维与环境交接，不作为另一份随包 README。
 
 需要追溯设计、历史归档摘要或当时的验收范围时，查阅[实施记录](../docs/implementation/packaging/README.zh.md)。这些记录不作为当前操作入口。
+
+## 选择性依赖供应的当前边界
+
+P5b.1a 已接通构建侧供应推导：配方的平台集合与原档位规则共同决定 Go 辅助程序、随包 CLI、许可证和 manifest 的 `delivery`／`dependencies`。core 将所选平台 CLI 列为宿主依赖，standard 随包供应所选 CLI；full 固定 Git、共享 Node／DSH 和原 SRT 规则保持。prepared 缓存及 CI 指纹覆盖实际供应集合和对应输入，不能仅用同一个 profile 复用不同供应内容；相同供应可以共享已校验缓存。
+
+目前仍只允许默认全集归档；自定义候选仅通过 `--accept-only` 检查，不能用于安装或升级。smoke／doctor／服务归档与安装恢复的完整组合消费者已由 P5b.1b 接通，前端和 embed 资源仍待后续阶段。详见[依赖供应与缓存实施记录](../docs/implementation/architecture/teamx-delivery-dependencies.zh.md)。
+
+P5b.1b 已将 smoke、doctor 和服务归档接到同一供应投影。新包的 `build.packaging_contract` 为 `delivery/v1`，安装／程序／备份记录保存稳定组合；同组合版本更新保留，跨组合替换拒绝，旧记录缺组合时按默认全集解释。自定义在线升级在下载前提示改用精确离线归档，安装范围仍只接受本机 standard 常驻包。资源变体仍为 `legacy-full/v1`，自定义归档生产仍关闭。生成运行侧窄投影使用 `node scripts/generate-delivery-policy.mjs`，原打包预检查会拒绝生成物漂移。详见[交付消费者记录](../docs/implementation/architecture/teamx-delivery-consumers.zh.md)。

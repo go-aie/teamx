@@ -21,25 +21,28 @@ import (
 	"syscall"
 	"text/template"
 	"time"
+
+	"github.com/go-aie/teamx/internal/delivery"
 )
 
 //go:embed service_templates/*
 var serviceTemplates embed.FS
 
 type serviceRegistration struct {
-	Execution      string   `json:"execution,omitempty"`
-	SRTEndpoints   []string `json:"srt_endpoints,omitempty"`
-	Version        int      `json:"version"`
-	InstallationID string   `json:"installation_id"`
-	Root           string   `json:"server_root"`
-	Home           string   `json:"home"`
-	User           string   `json:"user"`
-	UserHome       string   `json:"user_home"`
-	UID            int      `json:"uid"`
-	GID            int      `json:"gid"`
-	Platform       string   `json:"platform"`
-	Unit           string   `json:"unit"`
-	LogRoot        string   `json:"log_root"`
+	Composition    *delivery.Composition `json:"composition,omitempty"`
+	Execution      string                `json:"execution,omitempty"`
+	SRTEndpoints   []string              `json:"srt_endpoints,omitempty"`
+	Version        int                   `json:"version"`
+	InstallationID string                `json:"installation_id"`
+	Root           string                `json:"server_root"`
+	Home           string                `json:"home"`
+	User           string                `json:"user"`
+	UserHome       string                `json:"user_home"`
+	UID            int                   `json:"uid"`
+	GID            int                   `json:"gid"`
+	Platform       string                `json:"platform"`
+	Unit           string                `json:"unit"`
+	LogRoot        string                `json:"log_root"`
 }
 
 // A PATH symlink follows current through upgrades. Resolve it before finding
@@ -191,6 +194,9 @@ func loadServiceRegistration(root string) (serviceRegistration, error) {
 	}
 	if r.Version != 1 || r.Root != root || r.Platform != runtime.GOOS || r.Home != installation.Home || r.InstallationID != installation.InstanceID || installation.ServerRoot != root || r.UID == 0 {
 		return r, errors.New("service registration does not match the installation")
+	}
+	if _, err := recordedServiceComposition(r.Composition); err != nil {
+		return r, err
 	}
 	if r.Platform == "linux" {
 		if r.Unit != "/etc/systemd/system/teamx.service" || os.Geteuid() != 0 {

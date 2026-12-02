@@ -4,7 +4,7 @@
 
 2026-11-30 复核基线为 TeamX `3644910` 加当时工作树，范围及定向验证见第 9.0.3 节；2026-12-01 的 1c 设计约束对照为 `e7953bc` 加当前工作树，该次仅调整方案。本次在 `8eb9c13` 加既有工作树上完成 1c 消息展示；Room 应用依赖和产品选择尚未闭环。11 月 28 日的动态平台身份提示、交互卡片和包组装复核保留在第 9.0.1、9.0.2 节；其中旧提交哈希受仓库历史重写影响，不作为当前可解析版本。已有底层实现、公共目录、通知内核和卡片边界直接复用，Session 兼容与执行恢复成果按第 7 节保留，不能将这些准备计作完整 P2r 或代码／资源裁剪完成。
 
-**四个里程碑保持 P2r.1 → P2r.2 → P5a → P5b。P2r.1a／1b／1c 已完成；P2r.2 按“平台流程各自保留、自然共用机制复用”调整设计，2a–2d 是成果分组，实际批次见第 6.4 节。P2r.2a.1／2a.2／2a.3／2b／2c.1／2c.2／2c.3（飞书／GitLab／Scion 适用能力）已完成，2d.1／2d.2 和 2e.1／2e.2／2e.3／2e.4 已完成，P2r.2 八组合联合出口已闭合，P5a.1a／1b、P5a.2 和 P5a.3 已完成，P5a 配方／入口矩阵／原流水线接纳闭合，见[入口构建矩阵](implementation/architecture/teamx-build-matrix.zh.md)、[TeamX 配方记录](implementation/architecture/teamx-build-recipe.zh.md)及[打包接纳记录](implementation/architecture/teamx-build-packaging.zh.md)，可在此停止；裁剪交付后续进入 P5b。** P5a 保留配方／元数据、入口构建、流水线接纳三批，首批拆为 SDK 与 TeamX 两个执行切片；P5b 保留依赖／清单、前端边界、资源编译、安装兼容四批，细分交付合同、三平台前端和资源预验／完整生成。资源预验前置到前端拆分之前，升级拒绝在交付合同批次落地，均未实施；接缝见第 8.3–8.6 节，执行顺序及停止点见第 9.6 节。P5 是既有产品包组装的明确后续落点，本轮先贯通平台通知／工具及其依赖和资源，不要求其他差异内容同步插件化。P3 改为有实际生命周期收益时选择的独立支线；P4b 随第二后端需求收敛，不作为平台主线前置。
+**四个里程碑保持 P2r.1 → P2r.2 → P5a → P5b。P2r.1a／1b／1c 已完成；P2r.2 按“平台流程各自保留、自然共用机制复用”调整设计，2a–2d 是成果分组，实际批次见第 6.4 节。P2r.2a.1／2a.2／2a.3／2b／2c.1／2c.2／2c.3（飞书／GitLab／Scion 适用能力）已完成，2d.1／2d.2 和 2e.1／2e.2／2e.3／2e.4 已完成，P2r.2 八组合联合出口已闭合，P5a.1a／1b、P5a.2 和 P5a.3 已完成，P5a 配方／入口矩阵／原流水线接纳闭合，见[入口构建矩阵](implementation/architecture/teamx-build-matrix.zh.md)、[TeamX 配方记录](implementation/architecture/teamx-build-recipe.zh.md)及[打包接纳记录](implementation/architecture/teamx-build-packaging.zh.md)，可在此停止；P5b.1a 依赖推导与缓存及 P5b.1b 交付消费者与升级边界已完成，见[供应与缓存记录](implementation/architecture/teamx-delivery-dependencies.zh.md)和[消费者与升级记录](implementation/architecture/teamx-delivery-consumers.zh.md)，P5b.1 闭合，后续为 P5b.3a。** P5a 保留配方／元数据、入口构建、流水线接纳三批，首批拆为 SDK 与 TeamX 两个执行切片；P5b 保留依赖／清单、前端边界、资源编译、安装兼容四批，细分交付合同、三平台前端和资源预验／完整生成。资源预验前置到前端拆分之前，升级拒绝已在交付合同批次落地，资源预验尚未实施；接缝见第 8.3–8.6 节，执行顺序及停止点见第 9.6 节。P5 是既有产品包组装的明确后续落点，本轮先贯通平台通知／工具及其依赖和资源，不要求其他差异内容同步插件化。P3 改为有实际生命周期收益时选择的独立支线；P4b 随第二后端需求收敛，不作为平台主线前置。
 
 空间／多用户的发布顺序与验收状态仍由[空间方案第 11.2 节](WORKSPACE-AND-MULTI-USER-ANALYSIS-PLAN.zh.md#112-唯一联合实施顺序)维护，本方案仅排列扩展支线内部顺序。S1／S2 已实施；后续认证、SRT 与 Linux 打包已有代码及不同层次证据，未关闭的真实组合出口按空间方案及其实施记录保留。无需重做这些实现，也不能用它们宣称 Gordis P3／P5 完成。两条路线不互设新增前置；共享文件／owner 的修改顺序协调，不同时改写同一接缝。
 
@@ -894,9 +894,9 @@ P5 复用现有 `scripts/package.mjs`、依赖锁、`bundle-files.json`、manife
 
 P5a.1–P5a.3 的批次与停止点见第 9.6 节。P5a 只交付代码构建与原流水线接纳，不将未完成的资源／安装／旧数据校验计作可发行裁剪包。
 
-### 8.4 配方、组合身份与交付校验（P5a／P5b，配方合同已实施）
+### 8.4 配方、组合身份与交付校验（P5a／P5b，配方合同、依赖供应及交付消费者已实施）
 
-P5a.1 已完成下述最小配方、组合及关联字段合同，见[字段、身份算法和使用说明](../build/README.zh.md)。`composition` 版本为 1；`manifest-link.json` 关联规范化 `recipe.json`、SDK `record.json` 及编译 binary 的 SHA-256，保留 profile／channel／target 与实际元数据。P5a.3 已接通原发行 manifest 和所选 Go 辅助程序计划，默认包继续保留原全集程序／资源合同；裁剪依赖／资源／安装消费者留给 P5b。当前资源变体固定为 `legacy-full/v1`，不能据此声明资源排除。
+P5a.1 已完成下述最小配方、组合及关联字段合同，见[字段、身份算法和使用说明](../build/README.zh.md)。`composition` 版本为 1；`manifest-link.json` 关联规范化 `recipe.json`、SDK `record.json` 及编译 binary 的 SHA-256，保留 profile／channel／target 与实际元数据。P5a.3 已接通原发行 manifest 和所选 Go 辅助程序计划，P5b.1 已接通依赖供应、交付消费者及安装／升级／恢复组合边界，见[消费者记录](implementation/architecture/teamx-delivery-consumers.zh.md)；默认包保留原全集资源，自定义归档仍待资源与安装联合出口。当前资源变体固定为 `legacy-full/v1`，不能据此声明资源排除。
 
 配方在构建侧解析一次，形成不可变结果。只记录本轮实际消费者需要的扩展包及固定版本、平台集合、包档位与依赖供应方式、元数据、辅助程序和资源归属；不维护运行时能力副本，不在贡献内复制依赖下载版本。默认平台集合仍为三平台，`core` 仍允许所选平台依赖宿主 CLI；所选能力、依赖供应与部署授权三个维度保持独立。
 
@@ -1046,7 +1046,7 @@ P5a 预计中等复杂度，集中于构建合同与打包接纳；P5b 预计中
 | P2r.1 | 已完成里程碑；1a 指引读取、1b Agent／接入与 1c 消息展示已验收 | 已有 P1b／P2n／P2t；不等待 P3 或产品依赖全部隔离 |
 | P2r.2 | 三平台里程碑已完成；2a–2d 行为、2e.1 GitLab／2e.2 Scion／2e.3 飞书编译边界及 2e.4 八组合完整联合出口均已闭合，见[联合结案记录](implementation/architecture/platform-matrix-closure.zh.md) | 已有运行合同与 P2r.1；逐平台独立验收，同一接缝顺序修改；最终八种集合联合出口 |
 | P5a | P5a.1a／1b 已完成，见[配方记录](implementation/architecture/teamx-build-recipe.zh.md)；P5a.2 八组合及外部工具／Skill 构建已完成，见[矩阵记录](implementation/architecture/teamx-build-matrix.zh.md)；P5a.3 已完成默认包的[原流水线接纳](implementation/architecture/teamx-build-packaging.zh.md)，P5a 代码构建闭环成立；资源／裁剪安装包留 P5b | P1b、对应 P2r.1／P2r.2；仅实际使用 Gordis 服务的组合要求其 P3 |
-| P5b | 待实施；P5b.1a／1b 交付合同 → P5b.2a–2c 三平台前端切片 → P5b.3b 资源排除 → P5b.4 联合出口；P5b.3a 机制预验前置到 P5b.2 之前 | 完整出口要求 P5a；3a 预验仅需 P5a.2，不阻挡 P5a 交付；不重做 S5.0，不要求其他差异同时插件化 |
+| P5b | 1a／1b 依赖供应、交付消费者与升级边界已完成；接续 P5b.3a 预验 → P5b.2a–2c 三平台前端切片 → P5b.3b 资源排除 → P5b.4 联合出口；P5b.3a 机制预验前置到 P5b.2 之前 | 完整出口要求 P5a；3a 预验仅需 P5a.2，不阻挡 P5a 交付；不重做 S5.0，不要求其他差异同时插件化 |
 | P3 | 可选、未实施；先证明有实际生命周期简化收益 | 原关闭协议及空间作用域明确，满足空间方案第 11.6 节；不是 P2r／普通 P5 前置 |
 | P4b | 未整体完成；随第二后端需求补能力归属与受影响端到端缺口 | P4a；复用后续 SRT、恢复等有效证据，不依赖 P3／P5 |
 
@@ -1073,7 +1073,7 @@ P5a 预计中等复杂度，集中于构建合同与打包接纳；P5b 预计中
 
 P2r.2d 是历史读取／离线升级的实际行为交付，不是所有遗留问题或补测试的兜底阶段。账号记录的原生类型在 2a 随账号操作解决，通知配置类型在 2b 解决，工具动作类型在 2c 解决；2d 只处理保存内容链上的剩余类型和最终必要依赖核对。测试、故障与恢复从各单元首次接入时完成，不累计到最后，也不每个单元重复完整历史矩阵。
 
-**P2r.1a／1b／1c、P2r.2a.1 三平台账号运行绑定、2a.2 选择／候选、2a.3 完整授权、2b 通知应用、2c.1 读取／普通执行、2c.2 引用／动作／Workspace、2c.3 原生图片／附件适配和 2d.1 codec 装配／普通离线读取、2d.2 旧升级路径依赖退场已完成。八种平台集合初次入口扫描曾未通过；2e.1 GitLab／2e.2 Scion／2e.3 飞书编译边界及 2e.4 八组合联合出口现均已闭合，见[联合结案记录](implementation/architecture/platform-matrix-closure.zh.md)。P5a.1a／1b、P5a.2 和 P5a.3 已完成，见[矩阵记录](implementation/architecture/teamx-build-matrix.zh.md)和[打包接纳](implementation/architecture/teamx-build-packaging.zh.md)，P5a 闭合，裁剪交付留 P5b。** 已完成的[指引](implementation/architecture/platform-guidance.zh.md)、[能力摘要](implementation/architecture/platform-capabilities.zh.md)、[消息展示](implementation/architecture/platform-messages.zh.md)及[飞书账号绑定](implementation/architecture/platform-account-runtime.zh.md)、[Scion／GitLab 账号绑定](implementation/architecture/platform-account-runtime-scion-gitlab.zh.md)、[读取／普通工具](implementation/architecture/platform-tool-reads.zh.md)及[选择／候选](implementation/architecture/platform-selections.zh.md)直接复用。完整授权见[2a.3 记录](implementation/architecture/platform-authorization.zh.md)，通知应用见[2b 记录](implementation/architecture/platform-notification-application.zh.md)。P5a 三批与 P5b 四批按第 9.6 节接续；P5a.1a／1b、P5a.2 和 P5a.3 已完成，后续为 P5b；任何单平台先通过都不替代三平台联合出口。
+**P2r.1a／1b／1c、P2r.2a.1 三平台账号运行绑定、2a.2 选择／候选、2a.3 完整授权、2b 通知应用、2c.1 读取／普通执行、2c.2 引用／动作／Workspace、2c.3 原生图片／附件适配和 2d.1 codec 装配／普通离线读取、2d.2 旧升级路径依赖退场已完成。八种平台集合初次入口扫描曾未通过；2e.1 GitLab／2e.2 Scion／2e.3 飞书编译边界及 2e.4 八组合联合出口现均已闭合，见[联合结案记录](implementation/architecture/platform-matrix-closure.zh.md)。P5a.1a／1b、P5a.2 和 P5a.3 已完成，见[矩阵记录](implementation/architecture/teamx-build-matrix.zh.md)和[打包接纳](implementation/architecture/teamx-build-packaging.zh.md)，P5a 闭合，裁剪交付留 P5b。** 已完成的[指引](implementation/architecture/platform-guidance.zh.md)、[能力摘要](implementation/architecture/platform-capabilities.zh.md)、[消息展示](implementation/architecture/platform-messages.zh.md)及[飞书账号绑定](implementation/architecture/platform-account-runtime.zh.md)、[Scion／GitLab 账号绑定](implementation/architecture/platform-account-runtime-scion-gitlab.zh.md)、[读取／普通工具](implementation/architecture/platform-tool-reads.zh.md)及[选择／候选](implementation/architecture/platform-selections.zh.md)直接复用。完整授权见[2a.3 记录](implementation/architecture/platform-authorization.zh.md)，通知应用见[2b 记录](implementation/architecture/platform-notification-application.zh.md)。P5a 三批与 P5b 四批按第 9.6 节接续；P5a.1a／1b、P5a.2 和 P5a.3 已完成，P5b.1 已完成，后续为 P5b.3a；任何单平台先通过都不替代三平台联合出口。
 
 P3 不列为近期必做，只有能删除真实重复装配／协调代码时再选服务实施；适配仅包一层 Start／Stop 或要求新增第二个关闭权威时暂缓。P4b 与 Codex 方案按真实需求交接，共用准备一次实现、分别记录验收；不能据此宣称 Codex 已支持，也不强行把 DSH 全部改成通用 ACP 内核。
 
@@ -1086,7 +1086,7 @@ P3 不列为近期必做，只有能删除真实重复装配／协调代码时�
 | 1c | 已实施，见消息展示记录；第 5.3 节保留接口及信息／安全合同 | 后续变更复用同一所选贡献、原生受限 token、历史回退及两处重绘，不新增输入或权限 owner |
 | 2a–2d | 第 6.1–6.2 节定义保留责任，第 6.4 节按自然边界重分批次、只评估解耦新增成本，第 6.5 节允许必要迁移后退场兼容 | 2a.1 已补齐 Scion／GitLab 差异，2c.1 已验证三平台读取／普通执行的实际消费；其余按平台列原生参数、owner 与验证，不预建完整平台运行框架 |
 | P5a | 第 8.3–8.4 节限定 SDK、元数据、组合身份和打包接纳；第 9.6 节保留三批并细分 1a／1b；1a／1b／2／3 已完成，见[打包接纳记录](implementation/architecture/teamx-build-packaging.zh.md) | 复用固定 SDK 及已验最小配方／元数据合同，八组合和外部扩展已验，默认包已接纳并验收；裁剪资源／安装仍不能放行 |
-| P5b | 第 8.4–8.6 节限定依赖校验、前端边界及隔离资源编译；第 9.6 节保留四批并列执行切片，均未实施 | P5b.3a 在前端大批拆分前预验隔离机制；1b 先落地组合记录／升级拒绝，4 主要做实际产物联合验收；若需改领域 owner 或构建器大改，按复杂度边界停止扩大 |
+| P5b | 第 8.4–8.6 节限定依赖校验、前端边界及隔离资源编译；第 9.6 节保留四批并列执行切片；1a／1b 已完成，见[供应与缓存记录](implementation/architecture/teamx-delivery-dependencies.zh.md)及[消费者记录](implementation/architecture/teamx-delivery-consumers.zh.md)，其余未实施 | P5b.3a 在前端大批拆分前预验隔离机制；1b 先落地组合记录／升级拒绝，4 主要做实际产物联合验收；若需改领域 owner 或构建器大改，按复杂度边界停止扩大 |
 
 1a／1b／1c 的完成范围以各自实施记录为准，2a–2d 中 2a.1／2a.2／2a.3／2b／2c.1／2c.2／2c.3／2d.1／2d.2 三平台适用能力已实施，读取／普通执行见[2c.1 记录](implementation/architecture/platform-tool-reads.zh.md)，账号绑定见[飞书记录](implementation/architecture/platform-account-runtime.zh.md)及[Scion／GitLab 记录](implementation/architecture/platform-account-runtime-scion-gitlab.zh.md)，选择见[2a.2 记录](implementation/architecture/platform-selections.zh.md)，完整授权见[2a.3 记录](implementation/architecture/platform-authorization.zh.md)，通知应用见[2b 记录](implementation/architecture/platform-notification-application.zh.md)；2d.1 见[保存内容记录](implementation/architecture/platform-saved-inputs.zh.md)，2d.2 见[升级收尾记录](implementation/architecture/platform-upgrades.zh.md)。初次八组合扫描失败见[历史记录](implementation/architecture/platform-matrix.zh.md)；后续已修复原调用族回引并通过 2e.4 联合复验，见[联合结案记录](implementation/architecture/platform-matrix-closure.zh.md)。各批只补实际变动的合同与验证，不重复设计原授权／恢复机制。若边界仍需大量内部字段回调，先收缩具体调用，不扩成通用平台框架。
 
@@ -1233,11 +1233,11 @@ P5a.2 先用一个候选闭合生成／构建／检查，再扩到八组合和�
 
 #### P5b：资源、打包及数据能力校验
 
-**待实施，保留 P5b.1 → P5b.2 → P5b.3 → P5b.4 四个验收批次；P5b.3a 的机制预验在 P5b.2 前完成。** 1a／1b、2a–2c、3a／3b 是批次内执行切片，具体前置见下表，不按编号机械串行。共享配方、打包和页面装配接点顺序修改，不为并行而复制选择事实。P5b.1–P5b.3 均可形成局部停止点，只有最后联合出口通过才声明 P5b 或可发行裁剪包。
+**P5b.1 已完成；保留 P5b.1 → P5b.2 → P5b.3 → P5b.4 四个验收批次，后续 P5b.3a 的机制预验在 P5b.2 前完成。** 1a／1b、2a–2c、3a／3b 是批次内执行切片，具体前置见下表，不按编号机械串行。共享配方、打包和页面装配接点顺序修改，不为并行而复制选择事实。P5b.1–P5b.3 均可形成局部停止点，只有最后联合出口通过才声明 P5b 或可发行裁剪包。
 
 | 批次 | 交付行为与主要接点 | 必需验证与停止点 |
 | --- | --- | --- |
-| **P5b.1：依赖供应与交付清单** | 将平台辅助程序、CLI、文档／许可证及 manifest 改为由解析结果推导，非平台固定项继续合并。同步 package-profiles／platform／dependencies、bundle-files 的平台固定项、依赖及 CI 缓存身份、smoke、doctor、服务归档校验、安装组合记录及升级／恢复拒绝规则；保留旧全集 manifest 的窄读取规则 | 三平台各自排除、单平台及空集合的期望依赖正确；core 宿主与 standard 随包路径准确，full 可叠加原 Git 固定项。漏包、额外依赖、错误 manifest／版本、缓存串用及跨组合替换均拒绝；默认包检测不退化。通过仅表示交付合同实现及局部验收闭合，未选平台前端字节仍可能存在，不交付裁剪包 |
+| **P5b.1：依赖供应与交付清单（已完成）** | 将平台辅助程序、CLI、文档／许可证及 manifest 改为由解析结果推导，非平台固定项继续合并。同步 package-profiles／platform／dependencies、bundle-files 的平台固定项、依赖及 CI 缓存身份、smoke、doctor、服务归档校验、安装组合记录及升级／恢复拒绝规则；保留旧全集 manifest 的窄读取规则 | 三平台各自排除、单平台及空集合的期望依赖正确；core 宿主与 standard 随包路径准确，full 可叠加原 Git 固定项。漏包、额外依赖、错误 manifest／版本、缓存串用及跨组合替换均拒绝；默认包检测不退化。通过仅表示交付合同实现及局部验收闭合，未选平台前端字节仍可能存在，不交付裁剪包 |
 | **P5b.2：平台前端职责与挂载选择** | 按第 8.5 节逐平台迁出 connections／notifications 的专属表单、通知设置和 DOM 事件，复用已有卡片／消息贡献及共享协调器；外层按组合选择，保留原作用域 reset／dispose／reconcile | 每个平台单独迁移后先验默认全集；再验单平台、排除及空选择，页面无缺节点访问／未选请求／串卡片。覆盖聊天与 Inbox、历史只读回退及作用域切换，复用相关浏览器样本。通过表示前端装配成立，全集 embed 仍待下一批，不宣称字节排除 |
 | **P5b.3：隔离资源输入与物理排除** | 3a 前置小规模隔离机制预验，3b 在前端切片闭合后生成全部所选前端／embed 输入并经同一 Build／打包接纳。默认生成物与普通源码构建对照，记录原输入、派生规则／输入及本地映射事实，不增加运行时 FS 切换或资源 owner | 3a 只证明资源机制；3b 再验证八组合真实 Go／embed、JS／CSS 引用和资源内容，未选专属资源不进入产物，共享资源保留有据。Skill／主题／help 及外部工具 Skill 的选入／排除同步核对。生成可重复、无工作树／模块缓存修改，变换越界或源摘要改变拒绝；通过仍需实际安装与旧数据联合出口 |
 | **P5b.4：归档、安装与兼容联合出口** | 全部八组合制作实际归档，按第 8.2／8.4 节验证 core／standard 供应与原支持范围安装，正式目标按原发布门槛补受影响差异。联合复验 P5b.1 已实现的组合记录／升级拒绝、P5b.2／3 的 UI／资源及 P2r.2 的 codec／未结操作保护；不将新合同实现集中到本批 | 标明每份证据的平台集合、档位与目标；归档内容、版本／组合／摘要、安装后程序路径、UI 传递资源和有效指引一致。同组合升级、旧全集包识别及跨组合拒绝正确；缺能力在修改业务数据／启动任务前失败，保存正文／消费／回执不变。四批全部通过才声明 P5b，进入发行清单仍需该产物自身正式门槛 |
@@ -1246,8 +1246,8 @@ P5b 内部按下列完整切片执行；局部验收随实现完成，P5b.4 不�
 
 | 执行切片 | 实际前置与范围 | 局部验收及交接 |
 | --- | --- | --- |
-| **P5b.1a：依赖推导与缓存** | P5a 完成后，落实辅助程序／CLI／文档／许可证、manifest 生成及实际供应集合缓存；同步构建侧预期校验，沿用原依赖锁 | 八集合的依赖投影与默认包正确，漏项／额外项／缓存串用拒绝；core 宿主、standard 随包及 full 固定项有明确预期。中间候选限隔离验证，1b 未接通前不交付新组合，默认路径始终可用 |
-| **P5b.1b：交付消费者与升级边界** | 接续 1a，同步 smoke、doctor、服务归档校验及安装／升级／恢复记录；组合识别、旧全集解释、未知版本／跨组合拒绝在此落地 | 用隔离归档／记录夹具局部验证新旧组合、缺程序、不探测未选程序、同组合版本更新及跨组合拒绝；复用原备份／恢复协议。1a／1b 都通过才声明 P5b.1，不把身份和消费者一致性拆成长期双路径 |
+| **P5b.1a：依赖推导与缓存（已完成）** | P5a 完成后，落实辅助程序／CLI／文档／许可证、manifest 生成及实际供应集合缓存；同步构建侧预期校验，沿用原依赖锁 | 已完成，见[供应与缓存记录](implementation/architecture/teamx-delivery-dependencies.zh.md)：八集合的依赖投影与默认包正确，漏项／额外项／缓存串用拒绝；core 宿主、standard 随包及 full 固定项有明确预期。中间候选限隔离验证，1b 未接通前不交付新组合，默认路径始终可用 |
+| **P5b.1b：交付消费者与升级边界（已完成）** | 接续 1a，同步 smoke、doctor、服务归档校验及安装／升级／恢复记录；组合识别、旧全集解释、未知版本／跨组合拒绝在此落地 | 已完成，见[消费者与升级记录](implementation/architecture/teamx-delivery-consumers.zh.md)：隔离归档／记录夹具覆盖新旧组合、缺程序、不探测未选程序、同组合版本更新及跨组合拒绝，复用原备份／恢复协议；默认真实归档另验。1a／1b 闭合 P5b.1，资源和安装联合出口仍待后续 |
 | **P5b.2a：Scion 前端切片** | P5b.1 与 3a 通过后先做 Scion；其通知已有独立模块，可先验证小型挂载合同。收敛专属连接／通知 DOM、样式及挂载／清理，保留共享协调器 | 默认全集、仅 Scion 及排除 Scion 的页面／请求正确，作用域切换不残留；这是前端样本，不代表另外两平台已迁移 |
 | **P5b.2b：GitLab 前端切片** | 接续 2a，迁出 GitLab 连接／通知设置的混合部分，保持 events／todos 的原独立状态及共用配置规则 | 默认全集、仅 GitLab 及排除 GitLab 的相关 UI 通过，已迁 Scion 不回退；不重做 OAuth 或通知状态机 |
 | **P5b.2c：飞书前端及共享接点结案** | 接续 2b，迁出飞书表单、聊天选择与通知事件，收尾共享挂载／清理和组合装配；复用已验证的挂载合同 | 默认全集、仅飞书及排除飞书的相关 UI 通过，补空选择／组合、聊天与 Inbox、历史回退及作用域样本。三平台全部通过才声明 P5b.2，不能以共享改造牵入领域重构 |
@@ -1256,7 +1256,7 @@ P5b 内部按下列完整切片执行；局部验收随实现完成，P5b.4 不�
 
 上述前端顺序是依当前独立模块情况选出的实施顺序，不要求三平台业务同构。每个切片先保持默认全集，再验本平台单选／排除；新改动仅补受影响回归，不在每个切片机械重复全部浏览器、真实平台或模型矩阵。P5b.4 发现缺口时归回对应批次补齐并定向复验，不新增一套升级或恢复实现。
 
-**P5a.1a／1b、P5a.2 和 P5a.3 已完成，代码构建与默认包接纳闭合，可独立停止。** 面向裁剪包继续 P5b.1a → P5b.1b → P5b.3a（若尚未前置通过）→ P5b.2a → P5b.2b → P5b.2c → P5b.3b → P5b.4。P5b.3a 最早在 P5a.2 后执行，其通过不是 P5a 完成条件；P3／P4b／新平台接入不插入这条主线。
+**P5a.1a／1b、P5a.2 和 P5a.3 已完成，代码构建与默认包接纳闭合，可独立停止。** P5b.1a／1b 已完成，P5b.1 闭合；面向裁剪包接续 P5b.3a（若尚未前置通过）→ P5b.2a → P5b.2b → P5b.2c → P5b.3b → P5b.4。P5b.3a 最早在 P5a.2 后执行，其通过不是 P5a 完成条件；P3／P4b／新平台接入不插入这条主线。
 
 **产品包出口保持三平台全部八集合。** core／standard 的平台代码、程序与资源由同一配方选择推导；原非平台清单继续合并。full 证明复用同一机制，原未通过门槛继续保留，不声明正式发行完成。八组合的隔离归档／安装验收不等于为八组合新增在线发布渠道，也不把 core 扩大为原本不支持的安装模式。
 
@@ -1389,3 +1389,8 @@ Codex 按 ACP 另定实现与真实验收范围，Gmail 等新平台按具体通
 
 
 2026-12-02 完成 **P5a.3**，见[原流水线打包接纳记录](implementation/architecture/teamx-build-packaging.zh.md)。`scripts/package.mjs` 接纳确切 Build binary／记录，默认构建复用同一路径；所选 Go 辅助程序进入计划，真实生成入口／Go／embed 输入及 SDK 摘要与 manifest 关联。移除固定 TeamX 入口重复编译，保留原下载／缓存／签名／归档链。macOS ARM64 默认 standard 开发归档通过完整 smoke，实际主程序与 Build 交付摘要一致；自动默认候选、自定义 Scion 接纳及错目标／组合／档位／摘要／来源／元数据／生成入口／schema 拒绝通过。编译、签名后包内和最终归档摘要分别记录；真实签名／正式发行未执行。P5a 三批闭合，自定义归档仍拒绝，原全集辅助程序／资源及安装合同保留给 P5b；未安装、部署、修改日常数据或调用真实平台／模型。
+
+2026-12-02 在 `3311c12` 加既有工作树上完成 **P5b.1a（依赖推导与缓存）**，见[供应与缓存记录](implementation/architecture/teamx-delivery-dependencies.zh.md)。三平台共用静态归属描述，辅助程序、所选 CLI／许可证、manifest 及构建侧预期校验贯通；本地 prepared 缓存和 CI 指纹按实际供应集合及输入推导。八集合 × 三档位投影、八集合 × core／standard 受控 CLI 归档组装和拒绝反例通过；另验实际空选择 standard、全平台 core、仅飞书 standard 的离线供应及相同集合缓存复用。默认 standard 实际开发归档通过完整 smoke，打包回归 124 项及独立 build module 普通／race／vet 通过。自定义归档仍拒绝，P5b.1b 消费者／升级、前端／资源和安装联合出口未实施；本批未签名、安装、部署或调用真实平台／模型。
+
+
+2026-12-02 完成 **P5b.1b（交付消费者与升级边界）**，见[消费者与升级记录](implementation/architecture/teamx-delivery-consumers.zh.md)。smoke、doctor、服务归档及安装／程序／备份记录消费同一平台归属与档位投影；新合同核对组合、供应、程序、Build 关联与摘要，旧记录窄解释为默认全集，未知版本及跨组合拒绝。同组合版本更新和原备份独立恢复保留，自定义在线入口在下载前拒绝；旧备份夹带自定义程序在修改业务数据前失败。八组合归档夹具、doctor core／standard、缺／额外程序与身份反例、备份／恢复及原消费者回归分别验证；默认真实开发归档和完整 smoke 证据见记录。P5b.1 闭合，下一步 P5b.3a；资源、八组合裁剪归档及安装联合出口未完成，未签名、部署或修改日常数据。

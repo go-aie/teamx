@@ -1,24 +1,55 @@
 import * as p from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { json, must } from './package-lib.mjs';
+import { hash, json, must } from './package-lib.mjs';
 
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
 export const profileNames = ['core', 'standard', 'full'];
 export const readProfileLock = () => json(p.join(root, 'packaging/dependencies.lock.json'));
+export const deliveryPolicyPath = 'build/recipe/platform-delivery.json';
+export const readDeliveryPolicy = () => json(p.join(root, deliveryPolicyPath));
+
+// Static ownership is shared with the Go helper plan. The dependency lock owns
+// profile supply, versions and sources; composition owns the selected platforms.
+export function deliveryPlan(profile, composition, lock = readProfileLock()) {
+  const policy = readDeliveryPolicy();
+  must(policy.schema_version === 1, 'Unknown platform delivery schema');
+  const names = Object.keys(policy.platforms).sort();
+  const selected = composition === undefined ? names : composition.platforms;
+  must(composition === undefined || composition.schema_version === 1, 'Unknown composition schema');
+  must(Array.isArray(selected) && new Set(selected).size === selected.length &&
+    selected.every(name => names.includes(name)), 'Invalid delivery platforms');
+  const platforms = [...selected].sort();
+  const all = Object.values(policy.platforms).map(entry => entry.dependency);
+  const required = platforms.map(name => policy.platforms[name].dependency);
+  const supplied = profileDependencies(profile, lock);
+  const bundled = supplied.filter(name => !all.includes(name) || required.includes(name));
+  must(bundled.every(name => lock.dependencies[name]), 'Unknown delivery dependency');
+  return {
+    schema_version: 1, profile, platforms,
+    bundled_dependencies: bundled,
+    host_dependencies: required.filter(name => !bundled.includes(name)),
+    programs: platforms.flatMap(name => policy.platforms[name].programs)
+  };
+}
 
 export function profileDependencies(profile, lock = readProfileLock()) {
   must(profileNames.includes(profile) && lock.profiles?.[profile], `Unknown profile: ${profile}`);
   return lock.profiles[profile].required_dependencies;
 }
 
-export function hasDependency(profile, dependency, lock) {
-  return profileDependencies(profile, lock).includes(dependency);
+export function hasDependency(profile, dependency, lock, composition) {
+  return deliveryPlan(profile, composition, lock).bundled_dependencies.includes(dependency);
 }
 
 export function checkManifestProfile(manifest, lock = readProfileLock()) {
-  const expected = [...profileDependencies(manifest.profile, lock)].sort();
+  if (Object.hasOwn(manifest, 'composition')) validateComposition(manifest.composition);
+  else must(!manifest.delivery && !manifest.build, 'Build/delivery requires composition');
+  const plan = deliveryPlan(manifest.profile, manifest.composition, lock);
+  const expected = [...plan.bundled_dependencies].sort();
   must(JSON.stringify(Object.keys(manifest.dependencies || {}).sort()) === JSON.stringify(expected),
     'Manifest dependencies differ from profile');
+  if (manifest.build?.packaging_contract === 'delivery/v1') must(manifest.delivery, 'Missing delivery projection');
+  if (manifest.delivery) must(JSON.stringify(manifest.delivery) === JSON.stringify(plan), 'Manifest delivery projection mismatch');
 }
 
 export function releaseProfiles(lock) {
@@ -28,4 +59,20 @@ export function releaseProfiles(lock) {
     profiles.every(name => profileNames.includes(name) && lock.profiles[name]), 'Incomplete or unknown release profiles');
   must(profiles.includes(lock.release.recommended_profile), 'Recommended profile is outside release scope');
   return profiles;
+}
+
+// Identity is the recipe's version-independent upgrade boundary. Keep the wire
+// field order aligned with build/recipe.Composition's identity struct.
+export function validateComposition(c) {
+  must(c?.schema_version === 1 && c.fixed_base === 'file-dsh/v1' && c.resource_variant === 'legacy-full/v1', 'Unknown composition description');
+  deliveryPlan('core', c);
+  for (const values of [c.platforms, c.entries]) must(Array.isArray(values) &&
+    values.every(value => typeof value === 'string') && new Set(values).size === values.length &&
+    JSON.stringify([...values].sort()) === JSON.stringify(values), 'Composition must be normalized');
+  const prefix = 'github.com/go-aie/teamx/builtin/platforms/';
+  must(c.platforms.every(name => c.entries.includes(prefix + name)) &&
+    c.entries.every(entry => entry && !/[\\\s]/.test(entry) && (!entry.startsWith(prefix) || c.platforms.includes(entry.slice(prefix.length)))), 'Composition entry/platform mismatch');
+  must(c.id === hash(JSON.stringify({ schema_version: c.schema_version, entries: c.entries, fixed_base: c.fixed_base, resource_variant: c.resource_variant })), 'Composition identity mismatch');
+  const names = Object.keys(readDeliveryPolicy().platforms).sort();
+  must(c.default === (JSON.stringify(c.platforms) === JSON.stringify(names) && c.entries.length === names.length), 'Composition default mismatch');
 }

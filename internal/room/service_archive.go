@@ -19,6 +19,8 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+
+	"github.com/go-aie/teamx/internal/delivery"
 )
 
 // This is the existing packaging inventory wire format, including link hashes.
@@ -90,28 +92,11 @@ func serviceInventory(root string) ([]serviceAsset, error) {
 }
 
 func verifyServiceRelease(dir string) (string, error) {
-	var manifest struct {
-		Schema  int    `json:"schema_version"`
-		Version string `json:"version"`
-		Target  string `json:"target"`
-		Profile string `json:"profile"`
-	}
-	// Release manifests also contain provenance, dependency and acceptance
-	// fields owned by packaging. They are extensible, unlike private snapshots.
-	f, err := os.Open(filepath.Join(dir, "manifest.json"))
+	manifest, err := delivery.Read(dir)
 	if err != nil {
 		return "", err
 	}
-	dec := json.NewDecoder(io.LimitReader(f, 8<<20))
-	decodeErr := dec.Decode(&manifest)
-	var trailing any
-	if decodeErr == nil && dec.Decode(&trailing) != io.EOF {
-		decodeErr = errors.New("invalid manifest trailing data")
-	}
-	if err := errors.Join(decodeErr, f.Close()); err != nil {
-		return "", err
-	}
-	if manifest.Schema != 1 || manifest.Profile != "standard" || manifest.Target != runtime.GOOS+"-"+runtime.GOARCH || !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,150}$`).MatchString(manifest.Version) {
+	if manifest.SchemaVersion != 1 || manifest.Profile != "standard" || manifest.Target != runtime.GOOS+"-"+runtime.GOARCH || !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,150}$`).MatchString(manifest.Version) {
 		return "", errors.New("service requires a standard archive for this native platform with a valid version")
 	}
 	var expected []serviceAsset
@@ -145,10 +130,17 @@ func verifyServiceRelease(dir string) (string, error) {
 	if !reflect.DeepEqual(expected, filtered) {
 		return "", errors.New("archive inventory, checksum, mode or link mismatch")
 	}
-	for _, name := range []string{"start", "bin/teamx", "bin/dsh", "bin/glab", "bin/lark-cli", "runtime/node/bin/node"} {
-		info, err := os.Stat(filepath.Join(dir, name))
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-			return "", fmt.Errorf("missing executable: %s", name)
+	if manifest.Composition != nil {
+		if err := manifest.CheckFiles(dir); err != nil {
+			return "", err
+		}
+	} else {
+		// Historical standard archives retain their original required materials.
+		for _, name := range []string{"start", "bin/teamx", "bin/dsh", "bin/glab", "bin/lark-cli", "runtime/node/bin/node"} {
+			info, err := os.Stat(filepath.Join(dir, name))
+			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+				return "", fmt.Errorf("missing executable: %s", name)
+			}
 		}
 	}
 	for _, name := range []string{"LICENSE", "THIRD_PARTY_NOTICES", "share/teamx/teams"} {
@@ -156,7 +148,11 @@ func verifyServiceRelease(dir string) (string, error) {
 			return "", fmt.Errorf("missing release material %s: %w", name, err)
 		}
 	}
-	return manifest.Version + "-" + manifest.Target + "-standard", nil
+	id := manifest.Version + "-" + manifest.Target + "-standard"
+	if manifest.Composition != nil && !manifest.Composition.Default {
+		id += "-" + manifest.Composition.ID
+	}
+	return id, nil
 }
 
 // Decode into a fresh private stage. Links are created only after all regular
@@ -280,6 +276,9 @@ func publishServiceArchive(root, archive, digest string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := checkServiceReplacement(root, bundle); err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(filepath.Join(root, "releases"), 0755); err != nil {
 		return "", err
 	}
@@ -313,6 +312,13 @@ func publishServiceArchive(root, archive, digest string) (string, error) {
 }
 
 func selectServiceRelease(root, release string) error {
+	if err := checkServiceReplacement(root, release); err != nil {
+		return err
+	}
+	return writeServiceReleaseSelection(root, release)
+}
+
+func writeServiceReleaseSelection(root, release string) error {
 	if filepath.Dir(release) != filepath.Join(root, "releases") {
 		return errors.New("invalid release selection")
 	}

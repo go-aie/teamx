@@ -189,7 +189,7 @@ func TestBundleDoctorListsExactMissingFieldsWithoutSecrets(t *testing.T) {
 	if err := runBundle("doctor", []string{"--bundle-root", root, "--config", filepath.Join(home, "config.toml")}, &output, &output); err == nil {
 		t.Fatal("unconfigured model was accepted")
 	}
-	for _, field := range []string{"网页完成验证", "node", "dsh", "git", "scn"} {
+	for _, field := range []string{"网页完成验证", "node", "dsh", "git", "manifest"} {
 		if !strings.Contains(output.String(), field) {
 			t.Fatalf("missing %s", field)
 		}

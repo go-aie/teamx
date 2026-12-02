@@ -15,10 +15,11 @@ import {
   inventoryFile,
   extract
 } from './package-lib.mjs';
+import { checkDependencySupply } from './package-delivery.mjs';
 import { checkBinaries } from './package-platform.mjs';
 import { checkPackagedBuild } from './package-build.mjs';
 import {seedOfflineModels} from './fixtures/models.mjs';
-import { checkManifestProfile, hasDependency } from './package-profiles.mjs';
+import { checkManifestProfile, deliveryPlan } from './package-profiles.mjs';
 const scriptRoot = p.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2),
   archive = p.resolve(args.shift() || '');
@@ -87,10 +88,13 @@ try {
     'Immutable contents/permissions/checksums differ'
   );
   checkManifestProfile(manifest);
+  const plan = deliveryPlan(manifest.profile, manifest.composition);
+  const hasBundled = name => plan.bundled_dependencies.includes(name);
+  checkDependencySupply(bundle, plan);
   checkPackagedBuild(bundle, manifest);
   checkSRTArchive(bundle, manifest, actual);
   if (manifest.execution_runtimes?.srt) pass('SRT resource digests and locked module load');
-  checkBinaries(bundle, manifest.target, manifest.profile);
+  checkBinaries(bundle, manifest.target, manifest.profile, manifest.composition);
   for (const item of actual) {
     must(
       !/(?:^|\/)(?:\.env(?:\..*)?|\.git|\.local|\.teamx)(?:\/|$)/.test(
@@ -102,8 +106,7 @@ try {
   for (const name of [
     'start',
     'bin/teamx',
-    'bin/teamx-gitlab',
-    'bin/teamx-scion',
+    ...plan.programs.map(program => program.destination),
     'bin/dsh',
     'runtime/node/bin/node'
   ])
@@ -134,6 +137,12 @@ try {
     ),
     'TeamX build identity mismatch'
   );
+  if (manifest.composition) {
+    const declarations = JSON.parse(exec('bin/teamx', ['extensions', 'check']));
+    const recipe = json(p.join(bundle, 'share/teamx/build/recipe.json'));
+    const names = [...plan.platforms, ...(recipe.tools || []).map(tool => tool.name)].sort();
+    must(JSON.stringify(declarations.extensions.slice().sort()) === JSON.stringify(names), 'Extracted CLI composition mismatch');
+  }
   must(
     exec('runtime/node/bin/node', ['--version']).trim() ===
       manifest.dependencies.node.expected_version,
@@ -146,14 +155,14 @@ try {
   );
   for (const [name, argv] of [
     ['bin/teamx', ['--help']],
-    ['bin/teamx-gitlab', ['work-items', 'view', '--help']],
+    ...(plan.platforms.includes('gitlab') ? [['bin/teamx-gitlab', ['work-items', 'view', '--help']]] : []),
     ['bin/dsh', ['--help']]
   ])
     exec(name, argv);
   {
     for (const [name, dependency] of [
-      ...(!hasDependency(manifest.profile, 'glab') ? [['bin/teamx-gitlab', 'glab']] : []),
-      ...(!hasDependency(manifest.profile, 'scn') ? [['bin/teamx-scion', 'scn']] : [])
+      ...(plan.platforms.includes('gitlab') && !hasBundled('glab') ? [['bin/teamx-gitlab', 'glab']] : []),
+      ...(plan.platforms.includes('scion') && !hasBundled('scn') ? [['bin/teamx-scion', 'scn']] : [])
     ]) {
       let absent = false;
       try {
@@ -167,12 +176,12 @@ try {
   for (const [name, argv, key] of [
     ['bin/glab', ['version'], 'glab'], ['bin/lark-cli', ['--version'], 'lark-cli'], ['bin/scn', ['--version'], 'scn'], ['bin/git', ['--version'], 'git']
   ]) {
-    if (hasDependency(manifest.profile, key)) {
+    if (hasBundled(key)) {
       const value = exec(name, argv).trim(), dep = manifest.dependencies[key];
       must(dep && (dep.expected_version ? value === dep.expected_version : value.startsWith(dep.expected_version_prefix + ' ')), `Bundled runtime version mismatch: ${key}`);
     }
   }
-  if (hasDependency(manifest.profile, 'glab')) {
+  if (hasBundled('glab')) {
     exec('bin/glab', ['--help']); exec('bin/teamx-gitlab', ['--help']);
     // Shared GitLab strips host tools from PATH before probing the packaged
     // launcher. Ordinary version/help checks above cannot detect that seam.
@@ -185,15 +194,15 @@ try {
     );
     pass('packaged glab launcher with restricted PATH');
   }
-  if (hasDependency(manifest.profile, 'lark-cli')) exec('bin/lark-cli', ['--help']);
-  if (hasDependency(manifest.profile, 'scn')) {
+  if (hasBundled('lark-cli')) exec('bin/lark-cli', ['--help']);
+  if (hasBundled('scn')) {
     const restrictedPath = [p.join(bundle, 'bin'), p.join(bundle, 'runtime/node/bin')].join(p.delimiter);
     must(exec('bin/teamx-scion', ['--version'], { env: { ...env, PATH: restrictedPath } }).trim() === manifest.dependencies.scn.expected_version,
       'Packaged Scion wrapper cannot resolve its native CLI');
     exec('bin/teamx-scion', ['--help'], { env: { ...env, PATH: restrictedPath } });
     pass('packaged Scion wrapper with restricted PATH');
   }
-  if (hasDependency(manifest.profile, 'git')) {
+  if (hasBundled('git')) {
     exec('bin/git', ['help', '-a']); exec('bin/git', ['lfs', 'version']);
     const gitRoot = p.join(bundle, 'runtime/git');
     let httpsHelperLoaded = false;
@@ -329,7 +338,12 @@ try {
   seedOfflineModels(portable,p.join(bundle,'bin/dsh'),manifest.dependencies.dsh.version);
   const doctor = JSON.parse(exec('start',['doctor']));
   must(doctor.ready,'Configured offline smoke home must pass local diagnostics');
-  for(const name of ['glab','lark-cli','git']) {const check=doctor.checks.find(c=>c.name===name);must(check.required===hasDependency(manifest.profile,name)&&check.status===(hasDependency(manifest.profile,name)?'ok':'missing'),`Doctor capability differs: ${name}`);}
+  for (const name of ['glab', 'lark-cli', 'scn', 'git']) {
+    const check = doctor.checks.find(c => c.name === name);
+    const selected = name === 'git' || plan.bundled_dependencies.includes(name) || plan.host_dependencies.includes(name);
+    if (!selected) must(!check, `Doctor probed unselected dependency: ${name}`);
+    else must(check && check.required === hasBundled(name) && check.status === (hasBundled(name) ? 'ok' : 'missing'), `Doctor capability differs: ${name}`);
+  }
   pass('direct first start, optional init, concurrent ownership, lost token and file/identity preservation');
   service = await launch();
   const catalog = await request(service, '/v1/rooms');
@@ -501,6 +515,7 @@ try {
     archive_sha256: archiveHash,
     target: manifest.target,
     profile: manifest.profile,
+    composition: manifest.composition,
     environment: { os_release: os.release(), process_arch: process.arch, machine: os.machine(), platform: process.platform },
     checks,
     timings,

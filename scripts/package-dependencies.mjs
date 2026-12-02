@@ -2,21 +2,34 @@ import * as fs from 'node:fs';
 import * as p from 'node:path';
 import { hash, json, writeJSON, run, must, files, extract } from './package-lib.mjs';
 import { assemblePlatformDependencies } from './package-platform.mjs';
-import { assembleSRT } from './package-srt.mjs';
+import { assembleSRT, includesSRT } from './package-srt.mjs';
 import { preparedDependencies } from './package-cache.mjs';
-import { hasDependency } from './package-profiles.mjs';
+import { deliveryPlan, deliveryPolicyPath } from './package-profiles.mjs';
+import { checkDependencySupply } from './package-delivery.mjs';
 
-export function dependencyInputs(root, lock) {
+export function dependencyInputs(root, lock, plan, srt = true) {
   // Include assembly code as well as locks. Application-only commits reuse the
   // closure; any dependency/assembly change selects a different entry.
   return [
     'packaging/dependencies.lock.json', 'packaging/dsh/package.json', 'packaging/dsh/package-lock.json',
-    'packaging/srt/package.json', 'packaging/srt/package-lock.json', 'packaging/srt/runtime.lock.json',
-    lock.dependencies.glab.contract, lock.dependencies.scn.contract, 'packaging/glab-launcher', 'packaging/git-launcher',
+    ...(srt ? ['packaging/srt/package.json', 'packaging/srt/package-lock.json', 'packaging/srt/runtime.lock.json'] : []),
+    ...(!plan || plan.bundled_dependencies.includes('glab') ? [lock.dependencies.glab.contract, 'packaging/glab-launcher'] : []),
+    ...(!plan || plan.bundled_dependencies.includes('scn') ? [lock.dependencies.scn.contract] : []),
+    ...(!plan || plan.bundled_dependencies.includes('git') ? ['packaging/git-launcher'] : []),
+    deliveryPolicyPath, 'scripts/package-delivery.mjs',
     'scripts/package-dependencies.mjs', 'scripts/package-lib.mjs', 'scripts/package-cache.mjs',
     'scripts/package-platform.mjs', 'scripts/package-profiles.mjs', 'scripts/package-srt.mjs',
     'scripts/check-dsh-native.mjs'
   ].map(path => ({ path, sha256: hash(fs.readFileSync(p.join(root, path))) }));
+}
+
+export function dependencyCacheIdentity({ root, lock, target, profile, composition, libc = process.report?.getReport().header.glibcVersionRuntime || null }) {
+  const plan = deliveryPlan(profile, composition, lock);
+  const srt = includesSRT(target, profile);
+  // Host-only platform differences and helper binaries are outside this cache.
+  // Equal supplied closures can share an entry even across compositions.
+  return { version: 2, target, libc, dependencies: [...plan.bundled_dependencies].sort(), srt,
+    inputs: dependencyInputs(root, lock, plan, srt) };
 }
 
 // A private upstream release may need a build-only token. Never put it in argv,
@@ -80,21 +93,21 @@ export function downloadDependency(entry, { cache, offline, scnToken = '' }) {
   }
 }
 
-export async function preparePackageDependencies({ root, bundle, cache, target, profile, lock, buildHome, offline, timing }) {
+export async function preparePackageDependencies({ root, bundle, cache, target, profile, composition, lock, buildHome, offline, timing }) {
   const dep = lock.dependencies;
+  const plan = deliveryPlan(profile, composition, lock);
   const download = entry => downloadDependency(entry, { cache, offline, scnToken: process.env.TEAMX_SCN_DOWNLOAD_TOKEN });
   const dependencyBundle = bundle;
-  const inputs = dependencyInputs(root, lock);
   return preparedDependencies({
     cache, destination: dependencyBundle, timing,
-    identity: { version: 1, target, profile,
-      libc: process.report?.getReport().header.glibcVersionRuntime || null, inputs },
+    identity: dependencyCacheIdentity({ root, lock, target, profile, composition }),
     validate: directory => timing.step('native dependency check', () => {
+      checkDependencySupply(directory, plan);
       const node = p.join(directory, 'runtime/node/bin/node');
       run(node, [p.join(root, 'scripts/check-dsh-native.mjs'), p.join(directory, dep.dsh.layout.destination)], {
         cwd: buildHome, env: { ...process.env, HOME: buildHome, PATH: `${p.dirname(node)}:/usr/bin:/bin` }
       });
-      if (hasDependency(profile, 'scn', lock)) {
+      if (plan.bundled_dependencies.includes('scn')) {
         must(run(p.join(directory, 'bin/scn'), ['--version'], { cwd: buildHome, env: { HOME: buildHome, PATH: '' } }).trim() === dep.scn.expected_version,
           'Bundled scn version mismatch');
       }
@@ -162,8 +175,8 @@ export async function preparePackageDependencies({ root, bundle, cache, target, 
       ))
         fs.chmodSync(p.join(dsh, file), 0o755);
       await assemblePlatformDependencies({
-        root, bundle: dependencyBundle, target: target, profile: profile, lock,
-        glabLock: json(p.join(root, dep.glab.contract)), download
+        root, bundle: dependencyBundle, target: target, profile: profile, composition, lock,
+        glabLock: plan.bundled_dependencies.includes('glab') ? json(p.join(root, dep.glab.contract)) : undefined, download
       });
       const srt = assembleSRT({ root, bundle: dependencyBundle, target: target, profile: profile, cache, buildHome, offline: offline });
       const notices = [];

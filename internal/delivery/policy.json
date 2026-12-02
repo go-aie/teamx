@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "platforms": {
+    "gitlab": {
+      "dependency": "glab",
+      "programs": [
+        {
+          "package": "./tools/gitlab",
+          "destination": "bin/teamx-gitlab"
+        }
+      ]
+    },
+    "lark": {
+      "dependency": "lark-cli",
+      "programs": []
+    },
+    "scion": {
+      "dependency": "scn",
+      "programs": [
+        {
+          "package": "./tools/scion",
+          "destination": "bin/teamx-scion"
+        }
+      ]
+    }
+  },
+  "profiles": {
+    "core": [
+      "node",
+      "dsh"
+    ],
+    "standard": [
+      "node",
+      "dsh",
+      "glab",
+      "lark-cli",
+      "scn"
+    ],
+    "full": [
+      "node",
+      "dsh",
+      "glab",
+      "lark-cli",
+      "scn",
+      "git"
+    ]
+  }
+}

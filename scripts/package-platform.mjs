@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as p from 'node:path';
 import { hash, inventory, extract, must, writeJSON } from './package-lib.mjs';
-import { hasDependency } from './package-profiles.mjs';
+import { deliveryPlan, hasDependency } from './package-profiles.mjs';
 
 // Inspect headers rather than trusting an archive filename or a successful
 // invocation under transparent CPU emulation.
@@ -23,20 +23,24 @@ export function binaryTarget(path) {
   throw Error(`Expected a target binary: ${path}`);
 }
 
-export function checkBinaries(bundle, target, profile) {
-  const paths = ['bin/teamx', 'bin/teamx-gitlab', 'bin/teamx-scion', 'runtime/node/bin/node'];
-  if (hasDependency(profile, 'glab')) paths.push('runtime/glab/bin/glab');
-  if (hasDependency(profile, 'lark-cli')) paths.push('bin/lark-cli');
-  if (hasDependency(profile, 'scn')) paths.push('bin/scn');
-  if (hasDependency(profile, 'git')) paths.push('runtime/git/bin/git', 'runtime/git/libexec/git-core/git-remote-https');
+export function checkBinaries(bundle, target, profile, composition) {
+  const plan = deliveryPlan(profile, composition);
+  const paths = ['bin/teamx', ...plan.programs.map(program => program.destination), 'runtime/node/bin/node'];
+  if (composition) for (const program of deliveryPlan(profile).programs) {
+    must(fs.existsSync(p.join(bundle, program.destination)) === paths.includes(program.destination), `Helper supply mismatch: ${program.destination}`);
+  }
+  if (plan.bundled_dependencies.includes('glab')) paths.push('runtime/glab/bin/glab');
+  if (plan.bundled_dependencies.includes('lark-cli')) paths.push('bin/lark-cli');
+  if (plan.bundled_dependencies.includes('scn')) paths.push('bin/scn');
+  if (plan.bundled_dependencies.includes('git')) paths.push('runtime/git/bin/git', 'runtime/git/libexec/git-core/git-remote-https');
   for (const path of paths) must(binaryTarget(p.join(bundle, path)) === target, `Binary target mismatch: ${path}`);
 }
 
-export async function assemblePlatformDependencies({ root, bundle, target, profile, lock, glabLock, download }) {
+export async function assemblePlatformDependencies({ root, bundle, target, profile, lock, glabLock, download, composition }) {
   const dep = lock.dependencies;
   for (const [name, entry, executable] of [
-    ...(hasDependency(profile, 'glab', lock) ? [['glab', glabLock.platforms[target.replace('-', '_')], 'bin/glab']] : []),
-    ...(hasDependency(profile, 'lark-cli', lock) ? [['lark', dep['lark-cli'].platforms[target], 'lark-cli']] : [])
+    ...(hasDependency(profile, 'glab', lock, composition) ? [['glab', glabLock.platforms[target.replace('-', '_')], 'bin/glab']] : []),
+    ...(hasDependency(profile, 'lark-cli', lock, composition) ? [['lark', dep['lark-cli'].platforms[target], 'lark-cli']] : [])
   ]) {
     // Preserve upstream documentation and notices along with its executable.
     const dest = p.join(bundle, 'runtime', name);
@@ -46,7 +50,7 @@ export async function assemblePlatformDependencies({ root, bundle, target, profi
       fs.chmodSync(p.join(bundle, 'bin/glab'), 0o755);
     } else fs.copyFileSync(p.join(dest, executable), p.join(bundle, 'bin/lark-cli'));
   }
-  if (hasDependency(profile, 'scn', lock)) {
+  if (hasDependency(profile, 'scn', lock, composition)) {
     const scnLock = JSON.parse(fs.readFileSync(p.join(root, dep.scn.contract), 'utf8'));
     const entry = scnLock.platforms[target.replace('-', '_')];
     must(entry, `Missing scn artifact for ${target}`);
@@ -59,7 +63,7 @@ export async function assemblePlatformDependencies({ root, bundle, target, profi
     fs.copyFileSync(binary, p.join(bundle, 'bin/scn'));
     fs.chmodSync(p.join(bundle, 'bin/scn'), 0o755);
   }
-  if (!hasDependency(profile, 'git', lock)) return;
+  if (!hasDependency(profile, 'git', lock, composition)) return;
   const git = p.join(bundle, 'runtime/git');
   extract(await download(dep.git.platforms[target]), git);
   for (const name of ['bin/git', 'libexec/git-core/git-remote-https', 'share/git-core/templates', 'etc/gitconfig'])

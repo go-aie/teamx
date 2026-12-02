@@ -17,20 +17,23 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+
+	"github.com/go-aie/teamx/internal/delivery"
 )
 
 // A reference names a complete, verified program archive, never an individual
 // runtime file. Backups own read-only links under programs/, independently of
 // installed releases and the disposable build cache.
 type serviceProgram struct {
-	Release string `json:"release"`
-	SHA256  string `json:"sha256"`
-	Size    int64  `json:"size"`
+	Composition *delivery.Composition `json:"composition,omitempty"`
+	Release     string                `json:"release"`
+	SHA256      string                `json:"sha256"`
+	Size        int64                 `json:"size"`
 }
 
 var serviceProgramDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
-var serviceProgramRelease = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,240}$`)
+var serviceProgramRelease = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,254}$`)
 
 func (p serviceProgram) valid() bool {
 	return serviceProgramRelease.MatchString(p.Release) && serviceProgramDigest.MatchString(p.SHA256) && p.Size > 0
@@ -123,7 +126,11 @@ func registerServiceProgram(ctx context.Context, root, release, archive, digest 
 	if err != nil {
 		return err
 	}
-	p := serviceProgram{Release: filepath.Base(release), SHA256: digest, Size: info.Size()}
+	composition, err := serviceReleaseComposition(release)
+	if err != nil {
+		return err
+	}
+	p := serviceProgram{Release: filepath.Base(release), SHA256: digest, Size: info.Size(), Composition: &composition}
 	store := filepath.Join(root, "programs")
 	if err := copyServiceProgram(ctx, archive, store, p); err != nil {
 		return err
@@ -155,6 +162,19 @@ func installedServiceProgram(root, release string) (serviceProgram, error) {
 	}
 	if !p.valid() || p.Release != release {
 		return p, errors.New("program registration mismatch")
+	}
+	recorded, err := recordedServiceComposition(p.Composition)
+	if err != nil {
+		return p, err
+	}
+	actual, err := serviceReleaseComposition(filepath.Join(root, "releases", release))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return p, err
+	}
+	if err == nil {
+		if err := requireSameServiceComposition(recorded, actual); err != nil {
+			return p, err
+		}
 	}
 	return p, checkServiceProgramFile(p.archive(store), p)
 }
@@ -341,6 +361,9 @@ func checkServiceBackupPrograms(ctx context.Context, dir string, b serviceBackup
 		if !p.valid() || seen[p.Release] {
 			return errors.New("invalid or duplicate program reference")
 		}
+		if _, err := recordedServiceComposition(p.Composition); err != nil {
+			return err
+		}
 		seen[p.Release] = true
 		if err := checkServiceProgramFile(p.archive(filepath.Join(dir, "programs")), p); err != nil {
 			return err
@@ -371,6 +394,17 @@ func restoreServicePrograms(ctx context.Context, dir string, b serviceBackup, st
 		}
 		id, err := verifyServiceRelease(release)
 		if err != nil {
+			return err
+		}
+		recorded, err := recordedServiceComposition(p.Composition)
+		if err != nil {
+			return err
+		}
+		actual, err := serviceReleaseComposition(release)
+		if err != nil {
+			return err
+		}
+		if err := requireSameServiceComposition(recorded, actual); err != nil {
 			return err
 		}
 		if !strings.HasPrefix(p.Release, id+"-") {

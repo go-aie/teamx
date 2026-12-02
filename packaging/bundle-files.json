@@ -150,15 +150,18 @@
     },
     {
       "source": "packaging/licenses/dugite-native-GPL-2.0.txt",
-      "destination": "THIRD_PARTY_NOTICES/dugite-native-GPL-2.0.txt"
+      "destination": "THIRD_PARTY_NOTICES/dugite-native-GPL-2.0.txt",
+      "dependency": "git"
     },
     {
       "source": "packaging/licenses/glab-MIT.txt",
-      "destination": "THIRD_PARTY_NOTICES/glab-MIT.txt"
+      "destination": "THIRD_PARTY_NOTICES/glab-MIT.txt",
+      "dependency": "glab"
     },
     {
       "source": "packaging/licenses/lark-cli-MIT.txt",
-      "destination": "THIRD_PARTY_NOTICES/lark-cli-MIT.txt"
+      "destination": "THIRD_PARTY_NOTICES/lark-cli-MIT.txt",
+      "dependency": "lark-cli"
     },
     {
       "source": "packaging/licenses/github.com_go-aie_actorx-LICENSE.txt",
@@ -194,15 +197,18 @@
     },
     {
       "source": "packaging/licenses/git-lfs-MIT-BSD.txt",
-      "destination": "THIRD_PARTY_NOTICES/git-lfs-MIT-BSD.txt"
+      "destination": "THIRD_PARTY_NOTICES/git-lfs-MIT-BSD.txt",
+      "dependency": "git"
     },
     {
       "source": "packaging/licenses/GCM-MIT.txt",
-      "destination": "THIRD_PARTY_NOTICES/GCM-MIT.txt"
+      "destination": "THIRD_PARTY_NOTICES/GCM-MIT.txt",
+      "dependency": "git"
     },
     {
       "source": "packaging/Git-README.zh.md",
-      "destination": "THIRD_PARTY_NOTICES/Git-README.zh.md"
+      "destination": "THIRD_PARTY_NOTICES/Git-README.zh.md",
+      "dependency": "git"
     },
     {
       "source": "internal/room/service_templates/teamx.service.tmpl",
@@ -222,7 +228,8 @@
     },
     {
       "source": "packaging/licenses/scn-Apache-2.0.txt",
-      "destination": "THIRD_PARTY_NOTICES/scn-Apache-2.0.txt"
+      "destination": "THIRD_PARTY_NOTICES/scn-Apache-2.0.txt",
+      "dependency": "scn"
     }
   ],
   "teams": [

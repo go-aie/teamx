@@ -24,7 +24,7 @@ function fixture(t, { notes = "## What's Changed\n\nA synthetic release.\n\n---\
   for (const file of new Set(['scripts/package-release.mjs', 'scripts/package-ci.mjs', 'scripts/package-lib.mjs', 'scripts/package-build.mjs',
     'scripts/package-publish.mjs', 'scripts/package-release-source.mjs', 'scripts/package-profiles.mjs', 'scripts/package-signing.mjs', 'scripts/package-platform.mjs', 'scripts/fixtures/models.mjs',
     'scripts/package-smoke.mjs', 'scripts/package-srt.mjs', 'scripts/check-dsh-native.mjs', 'scripts/fixtures/acp.mjs',
-    'packaging/dependencies.lock.json', 'packaging/srt/package.json', 'packaging/srt/package-lock.json', 'packaging/srt/runtime.lock.json', 'packaging/dsh/package.json', 'packaging/dsh/package-lock.json',
+    'build/recipe/platform-delivery.json', 'packaging/glab-launcher', 'packaging/git-launcher', 'scripts/package-dependencies.mjs', 'scripts/package-cache.mjs', 'scripts/package-delivery.mjs', 'scripts/package-lib.mjs', 'scripts/package-platform.mjs', 'scripts/package-profiles.mjs', 'scripts/package-srt.mjs', 'packaging/dependencies.lock.json', 'packaging/srt/package.json', 'packaging/srt/package-lock.json', 'packaging/srt/runtime.lock.json', 'packaging/dsh/package.json', 'packaging/dsh/package-lock.json',
     'tools/gitlab/glab.lock.json', 'tools/scion/scn.lock.json', 'docs/installation.zh.md', 'packaging/install.sh', 'LICENSE'])) {
     fs.mkdirSync(p.dirname(p.join(source, file)), { recursive: true });
     fs.copyFileSync(p.join(root, file), p.join(source, file));

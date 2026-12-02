@@ -30,6 +30,14 @@ func checkServiceExecutionReferences(r serviceRegistration) error {
 // its Home. Backup format versions alone do not establish runtime compatibility.
 // Archive integrity and extraction protections remain owned by the backup reader.
 func verifyServiceRestoreContext(ctx context.Context, source string, r serviceRegistration) (serviceBackup, error) {
+	metadata, err := readServiceBackupMetadata(ctx, source, r)
+	if err != nil {
+		return metadata, err
+	}
+	if err := checkServiceRestoreComposition(r, metadata); err != nil {
+		return metadata, err
+	}
+
 	if r.Execution != "srt" {
 		return verifyServiceBackupContext(ctx, source, r)
 	}
@@ -60,4 +68,55 @@ func verifyServiceRestoreContext(ctx context.Context, source string, r serviceRe
 		return b, err
 	}
 	return b, checkExecutionInventory(inventory)
+}
+
+func checkServiceRestoreComposition(r serviceRegistration, b serviceBackup) error {
+	current, err := serviceCurrentComposition(r.Root)
+	if errors.Is(err, os.ErrNotExist) {
+		if _, statErr := os.Stat(filepath.Join(r.Root, "current")); errors.Is(statErr, os.ErrNotExist) {
+			current, err = recordedServiceComposition(r.Composition)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	target, err := recordedServiceComposition(b.Registration.Composition)
+	if err != nil {
+		return err
+	}
+	if err := requireSameServiceComposition(current, target); err != nil {
+		return err
+	}
+	for _, p := range b.Programs {
+		c, err := recordedServiceComposition(p.Composition)
+		if err != nil {
+			return err
+		}
+		if err := requireSameServiceComposition(current, c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func selectServiceRestoreRelease(r serviceRegistration, release string) error {
+	// The caller has revalidated the backup and staged programs before replacing
+	// Home. Preserve independent recovery when the old current target is absent.
+	current, err := serviceCurrentComposition(r.Root)
+	if errors.Is(err, os.ErrNotExist) {
+		if _, statErr := os.Stat(filepath.Join(r.Root, "current")); errors.Is(statErr, os.ErrNotExist) {
+			current, err = recordedServiceComposition(r.Composition)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	target, err := serviceReleaseComposition(release)
+	if err != nil {
+		return err
+	}
+	if err := requireSameServiceComposition(current, target); err != nil {
+		return err
+	}
+	return writeServiceReleaseSelection(r.Root, release)
 }
