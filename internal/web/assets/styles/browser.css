@@ -6,7 +6,7 @@
 .room-title,#room-name { min-width:0; }
 .platform-connect-interaction,.platform-selection-interaction { max-width:100%; min-width:0; overflow-wrap:anywhere; }
 @media(max-width:640px), (max-height:500px) and (pointer:coarse) {
-  :root { --control-height:44px; --button-height:36px; --primary-height:40px; --control-compact:36px; --icon-size:36px; }
+  :root { --control-height:44px; --button-height:36px; --primary-height:40px; --control-compact:36px; --icon-size:36px; --navigation-inset:4px; }
   /* Visible controls use two sizes; their centered hit areas remain at least 44px. */
   :is(.primary,.secondary-button,.text-button,.back-button,.icon-button,.add-button,.panel-toggle,.room-panel-toggle,.reply-button,.reply-cancel),.settings-navigation button,.agent-tabs button {
     position:relative; margin-block:4px;
@@ -18,6 +18,14 @@
   .add-button { padding:8px; }
   .icon-button,.panel-toggle,.room-panel-toggle,.reply-cancel { min-width:36px; min-height:36px; }
   .text-button,.back-button,.reply-button { min-height:var(--button-height); }
+  /* Navigation keeps a full touch target and clear icons at the screen edge. */
+  .back-button,#room-menu-label,.settings-header #close-settings {
+    width:44px; min-width:44px; height:44px; min-height:44px; margin:0; padding:0;
+    color:var(--text); transition:background var(--motion-fast),color var(--motion-fast);
+  }
+  .back-button .navigation-icon,.settings-header .settings-back-icon { width:24px; height:24px; stroke-width:1.6; }
+  #room-menu-label svg { width:24px; height:24px; }
+  :is(.back-button,#room-menu-label,.settings-header #close-settings):active:not(:disabled) { background:var(--surface-hover); }
   html,body { height:100%; overflow:hidden; }
   .workspace,.workspace.managed,.workspace.direct-conversation {
     display:flex; flex-direction:column;
@@ -56,16 +64,27 @@
     height:auto; max-height:none; flex:1; min-height:0;
   }
   .workspace .member-rail .sidebar { flex:1; min-height:0; overflow:auto; }
-  .room-header { display:grid; grid-template-columns:var(--room-header-actions-width,44px) minmax(0,1fr) var(--room-header-actions-width,44px); padding:0 8px; gap:4px; }
-  .mobile-conversation-back { grid-column:1; grid-row:1; justify-self:start; margin-inline-start:4px; }
+  .workspace .room-header { display:grid; grid-template-columns:44px minmax(0,1fr) 44px; padding:0 var(--navigation-inset); gap:4px; }
+  /* The back target reaches the edge while the title keeps balanced columns. */
+  .mobile-conversation-back { grid-column:1; grid-row:1; justify-self:start; margin-inline-start:calc(0px - var(--navigation-inset)); }
   .room-title { grid-column:2; grid-row:1; min-width:0; overflow:hidden; }
-  .room-header h1 { justify-content:center; margin:0; font-size:17px; gap:0; }
+  .room-header h1 { justify-content:center; margin:0; gap:0; }
   .room-actions { grid-column:3; grid-row:1; margin:0; justify-self:center; gap:8px; }
   .desktop-panel-close { display:none; }
   .room-rename input { min-height:44px; }
   .workspace .activity-dialog > .activity-header,.workspace .notification-detail > .activity-header { height:44px; min-height:44px; padding:0 12px; gap:var(--space-1); }
   .workspace .activity-dialog > .activity-header { height:45px; min-height:45px; }
-  .workspace .activity-header.detail-header h2 { font-size:16px; }
+  .workspace :is(.member-rail-header,.activity-header,.auxiliary-header):has(> .back-button:not([hidden])) { padding-inline-start:0; }
+  /* Full-screen page titles share typography and stay centered over the header. */
+  .workspace :is(.room-header h1,.member-rail-header h2,.activity-header.detail-header h2,.files-header h2,.auxiliary-header h2),
+  .settings-dialog .settings-header h2 {
+    color:var(--text); font-size:17px; font-weight:var(--weight-medium); line-height:22px; letter-spacing:normal;
+  }
+  .workspace :is(.member-rail-header,.activity-header.detail-header) { position:relative; }
+  .workspace :is(.member-rail-header > h2,.activity-header.detail-header > h2,.activity-header.detail-header > .agent-heading) {
+    position:absolute; left:50%; transform:translateX(-50%); width:calc(100% - 104px); margin:0;
+    overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:center;
+  }
   .workspace .member-model { gap:6px; padding:0 12px; min-height:44px; }
   .workspace .member-model-progress { padding-inline:4px; }
   .workspace .agent-profile-summary { padding-block:6px; }

@@ -61,15 +61,17 @@
   .settings-dialog {
     width:100%; max-width:none; height:var(--app-height,100dvh); max-height:var(--app-height,100dvh);
     margin:0; padding-top:env(safe-area-inset-top); padding-bottom:env(safe-area-inset-bottom);
+    padding-inline:env(safe-area-inset-left) env(safe-area-inset-right);
     border:0; border-radius:0;
   }
   .settings-dialog[open] { display:flex; flex-direction:column; }
   .settings-header { display:grid; grid-template-columns:44px minmax(0,1fr) 44px; align-items:center; gap:4px; flex:none; min-height:56px; padding:0 8px; }
+  .settings-dialog .settings-header { padding-inline:var(--navigation-inset); }
   .settings-header > div { grid-column:2; grid-row:1; text-align:center; }
-  .settings-header h2 { margin:0; font-size:17px; }
+  .settings-header h2 { margin:0; }
   .settings-header .settings-description,.settings-close-icon { display:none; }
   .settings-back-icon { display:block; }
-  .settings-header #close-settings { grid-column:1; grid-row:1; justify-self:center; }
+  .settings-header #close-settings { grid-column:1; grid-row:1; justify-self:start; margin-inline-start:calc(0px - var(--navigation-inset)); }
   .settings-layout { height:auto; flex:1; min-height:0; }
 }
 
