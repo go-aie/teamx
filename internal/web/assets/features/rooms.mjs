@@ -173,6 +173,15 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     return catalog?.rooms.find(room => room.room_id === selectedRoom?.room_id && room.room_instance === selectedRoom?.room_instance);
   }
 
+  // Returning only selects an existing readable conversation. It must not
+  // start/retry a Room-opening operation as an ordinary list click may do.
+  function restoreConversation({room_id, room_instance}) {
+    const room = state.catalog?.rooms.find(room => room.room_id === room_id && room.room_instance === room_instance);
+    if (!room || room.status !== "ready" || !room.service) return false;
+    selectRoom(room); runtime.enterRoom();
+    return true;
+  }
+
   function isDirect() { return state.managed ? selectedEntry()?.is_direct === true : state.isDirect; }
 
   function conversationType(room = selectedEntry()) { return room?.is_direct || !state.managed && state.isDirect ? "私信" : "房间"; }
@@ -896,6 +905,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     get renameTarget() { return renameTarget; },
     reconcileManagement,
     selectRoom,
+    restoreConversation,
     get selectedRoom() { return selectedRoom; },
     renderTeams,
     renderCreateSelection,

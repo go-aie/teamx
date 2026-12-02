@@ -5,12 +5,13 @@ import path from "node:path";
 import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 import {fixture} from "../internal/web/tests/web_member_platform_fixture.mjs";
+import {platformGuidance} from "../internal/web/tests/platform_guidance_fixture.mjs";
 
 const {chromium}=createRequire(path.resolve("packaging/verifier/package.json"))("playwright");
-const out=path.resolve(process.argv[2] || ".local/navigation-ui-check");
+const out=path.resolve(process.argv[2] || ".local/navigation-ui-check"), globalOnly=process.argv.includes("--global-only");
 await fs.mkdir(out,{recursive:true});
 const api=fixture(),errors=[],checks=[];
-const reading=new Map();
+const reading=new Map(), removedRooms=new Set();
 let directMode=false;
 const messages=Array.from({length:30},(_,i)=>({seq:i+1,author:{kind:"agent",id:"a"},text:`消息 ${i+1}：检查返回后继续阅读的位置。`,created_at:new Date().toISOString()}));
 messages.push(...[31,32].map(seq=>({seq,author:{kind:"integration",id:"gitlab"},text:"平台通知来源",created_at:new Date().toISOString(),
@@ -30,12 +31,16 @@ const server=http.createServer(async(req,res)=>{
       let raw="";for await(const chunk of req)raw+=chunk;
       const body=raw ? JSON.parse(raw) : undefined;
       let data;
-      if(url.pathname==="/v1/access/session")data={login_enabled:true,operator:"tester"};
-      else if(url.pathname==="/v1/ui")data={managed:true,installation_id:"navigation-probe",service_epoch:"manager",time_zone:"Asia/Shanghai",settings_version:1};
+      if(url.pathname==="/v1/spaces")data={spaces:[]};
+      else if(url.pathname==="/v1/info")data={room_id:url.searchParams.get("room_id"),room_instance:url.searchParams.get("room_instance"),service_epoch:url.searchParams.get("service_epoch")};
+      else if(url.pathname==="/v1/members/computer")data={computer_enabled:false,status:"completed",computer_settings_version:1};
+      else if(url.pathname==="/v1/access/session")data={login_enabled:true,operator:"tester"};
+      else if(url.pathname==="/v1/ui")data={managed:true,installation_id:"navigation-probe",service_epoch:"manager",platform_guidance:platformGuidance,time_zone:"Asia/Shanghai",settings_version:1};
       else if(url.pathname==="/v1/rooms") {
         data=await api.request(url.pathname,body);for(const room of data.rooms){room.runtime_status="ready";room.is_direct=directMode;room.created_at=new Date().toISOString();room.last_message_at=room.created_at;room.last_message_preview={author:{kind:"agent",id:"a"},agent_name:"助理",text:"已整理好讨论结果，请查看。"};if(directMode)room.members=[{id:"a",name:"助理"}];}
         const sample=data.rooms[0];
-        data.rooms.push(...Array.from({length:12},(_,i)=>({...sample,room_id:`sample-${i}`,room_instance:`instance-${i}`,name:["产品讨论","研发协作","代码审查","每周计划"][i%4]+(i>3 ? ` ${i+1}` : ""),created_at:new Date(Date.now()-(i+1)*3600000).toISOString(),last_message_at:new Date(Date.now()-(i+1)*3600000).toISOString()})));
+        data.rooms.push(...Array.from({length:12},(_,i)=>({...sample,room_id:`sample-${i}`,room_instance:`instance-${i}`,service:{room_id:`sample-${i}`,room_instance:`instance-${i}`,service_epoch:`runtime-${i}`},name:["产品讨论","研发协作","代码审查","每周计划"][i%4]+(i>3 ? ` ${i+1}` : ""),created_at:new Date(Date.now()-(i+1)*3600000).toISOString(),last_message_at:new Date(Date.now()-(i+1)*3600000).toISOString()})));
+        data.rooms=data.rooms.filter(room=>!removedRooms.has(room.room_id));
         for(const [i,room] of data.rooms.entries()) {
           const saved=reading.get(JSON.stringify([room.room_id,room.room_instance,data.operator]));
           room.human_read={status:"ready",revision:saved?.revision || 0,snapshot_seq:32,cleared_through:0,unread_count:i ? 9 : 32-(saved?.opened || 0),mention_count:0};
@@ -68,7 +73,7 @@ let browser;
 try {
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));browser=await chromium.launch({headless:true});
   const origin=`http://127.0.0.1:${server.address().port}`;
-  for(const [name,width,height] of [["desktop",1440,900],["phone",390,844],["small-phone",320,640],["large-phone",430,932],["landscape",844,390]]) {
+  for(const [name,width,height] of globalOnly ? [] : [["desktop",1440,900],["phone",390,844],["small-phone",320,640],["large-phone",430,932],["landscape",844,390]]) {
     const mobile=width<500 || height<500;
     const context=await browser.newContext({viewport:{width,height},isMobile:mobile,hasTouch:mobile});
     const page=await context.newPage();page.setDefaultTimeout(10000);page.on("pageerror",e=>errors.push(e.message));
@@ -130,6 +135,7 @@ try {
         if(filter==="room")await page.screenshot({path:path.join(out,"desktop-room-filter.png"),animations:"disabled"});
       }
     }
+    if(!mobile && !await page.locator("#member-rail").evaluate(el=>el.inert))await page.locator("#conversation-details").click();
     if(await page.locator("#room-menu-label").getAttribute("aria-expanded")==="true")await page.locator("#room-menu-label").click();
     await page.locator("#message-input").fill("返回后继续编辑");
     if(mobile) {
@@ -147,10 +153,10 @@ try {
       check(`${name}: avatar ${method} returns in one step`,!(await page.locator("#conversation").evaluate(el=>el.inert)));
       check(`${name}: draft survives ${method}`,await page.locator("#message-input").inputValue()==="返回后继续编辑");
     }
-    await page.locator("#room-menu-label").click();await page.locator("#members .member-summary").first().click();
+    await page.locator("#room-menu-label").click();await page.locator("#conversation-open-details").click();await page.locator("#members .member-summary").first().click();
     await page.locator("#close-activity").click();await page.waitForFunction(()=>!document.querySelector("#activity-dialog").open && !document.querySelector("#member-list-view").hidden);
     check(`${name}: list entry returns to the list`,!(await page.locator("#member-rail").evaluate(el=>el.inert)));
-    if(mobile)await page.locator("#close-mobile-members").click();else await page.locator("#room-menu-label").click();
+    if(mobile)await page.locator("#close-mobile-members").click();else await page.locator("#conversation-details").click();
     await page.locator("#message-31 .avatar").click();
     check(`${name}: historical platform message is read-only`,!(await page.locator("#notification-detail").evaluate(el=>el.open)));
     await page.locator("#message-30 .avatar").click();
@@ -175,14 +181,45 @@ try {
     check(`${name}: conversation retains its draft after nested returns`,await page.locator("#message-input").inputValue()==="返回后继续编辑");
     await context.close();
   }
+  {
+    const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+    const page=await context.newPage();page.setDefaultTimeout(10000);page.on("pageerror",e=>errors.push(e.message));
+    await page.goto(origin);await page.locator("#room-list .room-choice").first().waitFor();
+    const choose=async(index,direct=false)=>{
+      const row=page.locator("#room-list .room-choice").nth(index),label=await row.locator("strong").textContent();
+      if(direct)await row.evaluate(element=>element.click());else await row.click();
+      await page.waitForFunction(name=>document.querySelector("#room-name").textContent===name,label);
+      await page.waitForFunction(()=>!document.querySelector("#restart-discussion").disabled);
+    };
+    await choose(0);await page.locator("#message-input").fill("聊天 A 的草稿");
+    // Hidden-row dispatch exercises direct Room selection without visiting the
+    // list, as an in-app redirect would. It is not a physical touch gesture.
+    await choose(1,true);await page.locator("#message-input").fill("聊天 B 的草稿");
+    await choose(0,true);
+    await page.evaluate(()=>history.back());await page.waitForFunction(()=>document.querySelector("#message-input").value==="聊天 B 的草稿");
+    check("global: A → B → A returns to B with its draft",true);
+    await page.evaluate(()=>history.back());await page.waitForFunction(()=>document.querySelector("#message-input").value==="聊天 A 的草稿");
+    check("global: a second Back restores A with its draft",true);
+    await page.evaluate(()=>history.back());await page.waitForFunction(()=>!document.querySelector("#room-nav").inert);
+    check("global: the conversation chain ends at the list",true);
+    await page.evaluate(()=>history.forward());await page.waitForFunction(()=>history.state.teamxNavigation.position===0);
+    check("global: Forward does not replay a conversation or form",!await page.locator("#settings-dialog").evaluate(el=>el.open) && !await page.locator("#room-nav").evaluate(el=>el.inert));
+    await choose(0);await choose(1,true);removedRooms.add("R");
+    await page.evaluate(()=>window.dispatchEvent(new Event("online")));
+    await page.waitForFunction(()=>![...document.querySelectorAll(".room-choice strong")].some(el=>el.textContent==="Review"));
+    await page.evaluate(()=>history.back());await page.waitForFunction(()=>!document.querySelector("#room-nav").inert);
+    check("global: a deleted previous conversation falls back to the list",true);
+    removedRooms.clear();await context.close();
+  }
   directMode=true;
-  for(const width of [1440,390,320]) {
+  for(const width of globalOnly ? [] : [1440,390,320]) {
     const context=await browser.newContext({viewport:{width,height:844},isMobile:width<500,hasTouch:width<500});
     const page=await context.newPage();page.setDefaultTimeout(10000);page.on("pageerror",e=>errors.push(e.message));
     await page.goto(origin);await page.locator("#message-32").waitFor();
     if(width<500)await page.locator("#room-list .room-choice").first().click();
-    if(!(await page.locator("#member-rail").evaluate(el=>el.inert))){await page.locator("#room-menu-label").click();}
-    await page.locator("#room-menu-label").click();
+    if(!(await page.locator("#member-rail").evaluate(el=>el.inert))){await page.locator("#conversation-details").click();}
+    await page.locator("#room-menu-label").click();await page.locator("#conversation-open-details").click();
+    await page.locator("#agent-tab-platforms").click();
     check(`direct ${width}px: assistant platform settings are visible`,await page.locator("#platforms-member-view").isVisible());
     await page.locator("#close-activity").click();
     await page.waitForFunction(()=>document.querySelector("#member-rail").inert);

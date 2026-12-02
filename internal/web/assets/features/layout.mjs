@@ -370,6 +370,7 @@ export function createLayout({ env, roomsUI, runtime, notificationsUI, membersUI
     get auxiliaryExpanded() { return auxiliaryExpanded; },
     roomsPanelOpen,
     showMobileRooms,
+    showMobileProfile,
     get mobileProfileOpen() { return compactViewport(window) && state.managed && roomsPanelOpen() && mobileTab === "profile"; },
     closeMobilePanels,
     resetDirectNavigation,

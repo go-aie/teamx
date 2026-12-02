@@ -406,6 +406,7 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
   let activityFocus = null;
   let activityReturn = null, returningActivity = null;
   let activityNavigation = 0;
+  let activityPage = 0, nextActivityPage = 0;
 
   let activityMember = null;
 
@@ -438,7 +439,8 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
     if (fromConversation || !$("activity-dialog").open || activityMember?.membership_id !== current.membership_id) {
       const previous = $("activity-dialog").open && !$("activity-dialog").hidden && selectedAgent();
       activityReturn = { view: captureReturnView(env, runtime, { opener }), panel: layoutUI.captureMemberPanel(), fromConversation,
-        previous: previous ? { member: previous, tab: agentTab, back: activityReturn, inbox: inboxUI.captureReadingView() } : null };
+        previous: previous ? { member: previous, page:activityPage, tab: agentTab, back: activityReturn, inbox: inboxUI.captureReadingView() } : null };
+      activityPage = ++nextActivityPage;
     }
     activityFocus = { element: opener, membership: current.membership_id };
     $("notification-detail").close();
@@ -1007,6 +1009,7 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
         if (back.previous && state.members.some(member => member.membership_id === back.previous.member.membership_id)) {
           const selected = openMemberActivity(back.previous.member, activityFocus?.element, back.previous.tab, {readingView:back.previous.inbox});
           activityReturn = back.previous.back;
+          activityPage = back.previous.page;
           renderActivityControls();
           const navigation = activityNavigation;
           void selected?.then(() => {
@@ -1065,6 +1068,7 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
     memberRole,
     get activityMember() { return activityMember; },
     get agentTab() { return agentTab; },
+    get navigationID() { return `member-${activityPage}`; },
     activity,
     toolsCurrent,
     loadCLITools,

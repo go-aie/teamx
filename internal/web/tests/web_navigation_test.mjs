@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { launch, settle, openNotification, openWorkspaceSettings } from "./web_app_harness.mjs";
 import { fixture } from "./web_member_platform_fixture.mjs";
 import { captureReturnView } from "../assets/view-return.mjs";
-import { createBrowserNavigation } from "../assets/features/browser-navigation.mjs";
 
 function messages(api, author = {kind:"agent",id:"a"}, source) {
   api.hook = path => path === "/v1/read" ? {messages:[{seq:1,author,text:"查看详情",created_at:new Date().toISOString(),source}],snapshot_seq:1,has_more:false} : undefined;
@@ -200,27 +199,4 @@ test("return snapshots leave hidden root scroll positions intact when those root
     assert.equal(back.restore(),true);
     assert.equal(list.scrollTop,120);assert.equal(timeline.scrollTop,37);
   }
-});
-
-test("browser Back awaits child dismissal, restores each parent and respects a blocked return", async () => {
-  let pop,state=null,pushes=0,backs=0,blocked=true;
-  const layers=[],window={history:{get state(){return state;},replaceState(value){state=value;},pushState(value){state=value;pushes++;},back(){backs++;queueMicrotask(()=>pop());}},addEventListener(name,fn){if(name==="popstate")pop=fn;}};
-  const navigation=createBrowserNavigation({env:{window},layers:()=>layers});navigation.mount();
-  layers.push({id:"settings",close:()=>layers.pop()});navigation.sync();
-  layers.push({id:"editor",close:async()=>{await Promise.resolve();if(!blocked)layers.pop();}});navigation.sync();
-  assert.equal(backs,0);assert.equal(pushes,1);assert.equal(state.teamxOverlay,"editor");
-  await pop();assert.equal(layers.length,2);assert.equal(state.teamxOverlay,"editor");
-  blocked=false;await pop();assert.equal(layers.length,1);assert.equal(state.teamxOverlay,"settings");
-  await pop();assert.equal(layers.length,0);await pop();assert.equal(layers.length,0);
-});
-
-test("startup navigation waits for the initial phone homepage before changing browser history", () => {
-  let pushes=0,backs=0;
-  let layers=[{id:"mobile-conversation",close(){}}];
-  const window={history:{pushState(){pushes++;},back(){backs++;}},addEventListener(){}};
-  const navigation=createBrowserNavigation({env:{window},layers:()=>layers});
-  navigation.sync();layers=[];navigation.sync();navigation.mount();
-  assert.equal(pushes,0);assert.equal(backs,0);
-  layers=[{id:"mobile-profile",close(){}}];navigation.sync();
-  assert.equal(pushes,1);
 });

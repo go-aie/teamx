@@ -4,6 +4,7 @@ import { launch, settle, openWorkspaceSettings } from "./web_app_harness.mjs";
 import { fixture } from "./web_member_platform_fixture.mjs";
 import { createBrowserNavigation } from "../assets/features/browser-navigation.mjs";
 import { createRoomDrafts } from "../assets/client.mjs";
+import { installHistory } from "./navigation_history.mjs";
 
 test("installation changes isolate drafts, including late receipts from the previous instance", () => {
   const saved = new Map(), storage = {getItem:key=>saved.get(key),setItem:(key,value)=>saved.set(key,value)};
@@ -265,15 +266,15 @@ for (const width of [1440,320]) test(`compact composer keeps retry available aft
 });
 
 test("browser Back closes a transient surface; Forward never recreates a write or form", async () => {
-  let layer = null, pop, state = null, backs = 0, pushes = 0;
-  const window = { history:{ get state(){return state;}, replaceState(value){state=value;},
-    pushState(value){state=value; pushes++;}, back(){ backs++; queueMicrotask(() => pop()); } },
-    addEventListener(name, fn){if(name === "popstate") pop=fn;} };
+  let layer = null, pop;
+  const window = {addEventListener(name, fn){if(name === "popstate") pop=fn;},emit:(_,event)=>pop(event)};
+  const history = installHistory(window);
   const nav = createBrowserNavigation({env:{window}, layers:() => layer ? [layer] : []});
   nav.mount(); layer = {id:"settings", close:() => {layer=null;}}; nav.sync();
-  assert.equal(pushes, 1); assert.deepEqual(state, {teamxOverlay:"settings"});
-  await pop(); assert.equal(layer, null);
-  await pop(); assert.equal(layer, null);
-  layer = {id:"members", close:() => {layer=null;}}; nav.sync();
-  layer = null; nav.sync(); await settle(); assert.equal(backs, 1);
+  await settle(); assert.equal(history.pushes, 1);
+  assert.equal(history.state.teamxNavigation.position,1);
+  history.back(); await settle(); assert.equal(layer, null);
+  history.forward(); await settle(); assert.equal(layer, null); assert.equal(history.index,0);
+  layer = {id:"members", close:() => {layer=null;}}; nav.sync(); await settle();
+  layer = null; nav.sync(); await settle(); assert.equal(history.index,0);
 });

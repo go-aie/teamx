@@ -107,11 +107,25 @@ export async function createApp(overrides = {}) {
   let serverIdentity = null;
   const confirmedGlobalVersions = {};
   const roomViews = createRoomViewCache();
-  const navigation = createBrowserNavigation({ env, layers: () => {
+  function navigationHome() {
+    return {id:"home", restore:() => layoutUI.showMobileRooms()};
+  }
+  function navigationRoot() {
+    if (!compactViewport(window) || !state.managed) return navigationHome();
+    if (layoutUI.mobileProfileOpen) return {id:"profile", restore:layoutUI.showMobileProfile};
+    if (layoutUI.roomsPanelOpen()) return navigationHome();
+    const selected = roomsUI.selectedEntry();
+    if (!selected) return navigationHome();
+    const {room_id, room_instance} = selected, epoch = selected.service?.service_epoch;
+    const entry = () => state.catalog?.rooms.find(room => room.room_id === room_id && room.room_instance === room_instance);
+    return {id:JSON.stringify(["conversation", room_id, room_instance, epoch]), conversation:true,
+      valid:() => entry()?.status === "ready" && !!entry()?.service && entry()?.service?.service_epoch === epoch,
+      restore:() => roomsUI.restoreConversation({room_id, room_instance})};
+  }
+  const navigation = createBrowserNavigation({ env, root:navigationRoot, home:navigationHome,
+    scope:() => JSON.stringify([state.installationID, state.operator, state.catalog?.service_epoch, compactViewport(window)]), layers: () => {
     const layers = [];
     if (compactViewport(window)) {
-      if (layoutUI.mobileProfileOpen) layers.push({ id:"mobile-profile", close:layoutUI.showMobileRooms });
-      if (state.managed && !layoutUI.roomsPanelOpen?.()) layers.push({ id:"mobile-conversation", close:layoutUI.showMobileRooms });
       if (layoutUI.membersPanelOpen?.()) layers.push({ id:"members", close:layoutUI.closeMobilePanels });
     }
     if (filesUI.isOpen) layers.push({id:filesUI.navigationID, close:filesUI.back});
@@ -122,7 +136,12 @@ export async function createApp(overrides = {}) {
     if (!$("conversation-filter-menu").hidden) layers.push({ id:"conversation-filter", close:roomsUI.closeFilterMenu });
     for (const [id, button] of [["calendar-mode-sheet","calendar-mode-close"], ["activity-dialog","close-activity"], ["notification-detail","close-notification"],
       ["workspace-dialog","close-workspace"], ["create-dialog","close-create"], ["settings-dialog","close-settings"], ["access-confirm-dialog","access-confirm-cancel"]]) {
-      if ($(id)?.open && !$(id).hidden) layers.push({id, close:() => id === "settings-dialog" ? settingsUI.backSettings() : $(button)?.click?.()});
+      if ($(id)?.open && !$(id).hidden) {
+        const member = id === "activity-dialog" ? membersUI.activityMember : null;
+        layers.push({id:id === "activity-dialog" ? membersUI.navigationID : id,
+          valid:() => !member || state.members.some(current => current.membership_id === member.membership_id),
+          close:() => id === "settings-dialog" ? settingsUI.backSettings() : $(button)?.click?.()});
+      }
       if (id === "settings-dialog" && $(id).open) {
         if (settingsUI.settingsTab === "platforms" && !$("connection-form").hidden) layers.push({id:"connection-form",close:connectionsUI.returnFromPlatform});
         if (settingsUI.settingsTab === "models" && !$("model-edit-form").hidden) layers.push({id:"model-editor",close:settingsUI.returnFromModelEditor});

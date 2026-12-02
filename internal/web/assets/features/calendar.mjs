@@ -903,5 +903,5 @@ export function createCalendar({ env, runtime, roomsUI, conversationUI, settings
   return {mount,refresh,sync,reset,renderLinks,back,hide:()=>setVisible(false,{panel:false}),
     open:()=>{setVisible(true);$("calendar-close").focus({preventScroll:true});},backToChat:()=>setVisible(false,{focus:true}),
     openTask:taskID=>{setVisible(true);return openDetail(taskID);},visible:()=>visible,
-    get navigationID(){return selected?"calendar-detail":$("calendar-create").open?"calendar-form":layoutUI.auxiliaryExpanded?"calendar-expanded":"calendar";}};
+    get navigationID(){return JSON.stringify(["calendar",selected,$("calendar-create").open,layoutUI.auxiliaryExpanded]);}};
 }

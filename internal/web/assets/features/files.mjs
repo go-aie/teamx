@@ -577,5 +577,5 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
   }
   return {mount,open,openMessage,close,hide,back,suspend,syncIdentity,observeWorkspace,observeMessages,
     get isOpen(){return opened;},
-    get navigationID(){return `files-${history.length}-${layoutUI.auxiliaryExpanded ? "expanded" : preview ? "preview" : directory ? "directory" : "root"}`;}};
+    get navigationID(){return JSON.stringify(["files",source?.membership_id,source?.root_id,history.length,directory,preview?.path,layoutUI.auxiliaryExpanded]);}};
 }
