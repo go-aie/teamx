@@ -3,16 +3,12 @@ package room
 import (
 	"context"
 
-	"github.com/go-aie/teamx/internal/app/platforms"
-	"github.com/go-aie/teamx/internal/platform/registry"
-	"github.com/go-aie/teamx/internal/platform/scion"
-	"github.com/go-aie/teamx/internal/platform/tool"
+	scionsettings "github.com/go-aie/teamx/internal/platform/scion/settings"
+	sciontypes "github.com/go-aie/teamx/internal/platform/scion/types"
 )
 
 type scionReadRuntime interface {
-	ListRepositories(context.Context, scion.NativeExecute, scion.QueryScope, string, string) (scion.RepositoryPage, error)
-	PrepareCredentials(context.Context, platforms.ConnectionEnvironment, registry.Account, tool.Definition, string) (map[string]string, error)
-	NativeErrorCode(int, []byte) string
+	ListRepositories(context.Context, scionsettings.NativeExecute, scionsettings.QueryScope, string, string) (sciontypes.RepositoryPage, error)
 }
 
 func (m *roomManager) scionReads() (scionReadRuntime, error) {

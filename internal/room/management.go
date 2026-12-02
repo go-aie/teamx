@@ -19,7 +19,6 @@ import (
 	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/lark"
 	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/tool"
@@ -186,7 +185,6 @@ type roomManager struct {
 	toolCatalog              []tool.Definition
 	platformCalls            platforms.Calls[*platformCall]
 	platformMemberChanges    map[MemberIdentity]bool
-	larkClients              *lark.ClientFactory // alias of the selected connection runtime for remaining native consumers
 	larkPermissionChecks     map[string]larkPlatformCapabilityResult
 	platforms                *registry.Manager
 	oauthFlights             map[string]*oauthRefreshFlight

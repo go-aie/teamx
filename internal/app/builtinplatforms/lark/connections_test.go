@@ -26,7 +26,7 @@ func TestConnectionCatalogDoesNotBindOrStartResources(t *testing.T) {
 	// Native binding alone also leaves environment/program/storage untouched.
 	t.Setenv("TEAMX_LARK_BIN", "invalid-relative-path")
 	r := Definition().Connection.Bind().Native.(*ConnectionRuntime)
-	if r.Clients().ManagedProgram() {
+	if r.ManagedProgram() {
 		t.Fatal("pure binding selected a program")
 	}
 	if err := r.Start(platforms.ConnectionEnvironment{BinDir: t.TempDir()}); err == nil {
@@ -46,7 +46,7 @@ func TestConnectionStartupUsesFrozenEnvironmentWithoutInvokingCLI(t *testing.T) 
 	t.Setenv("TEAMX_LARK_BIN", "invalid-relative-path")
 	r := NewConnectionRuntime(lark.NewClientFactory(0, 0, 0))
 	err = r.Start(platforms.ConnectionEnvironment{BinDir: dir, Environment: []string{}, Directory: func(string) (string, error) { t.Fatal("personal runtime acquired private storage"); return "", nil }})
-	if err != nil || r.Clients().Executable(platform.CLIProfile{}) != executable {
+	if err != nil || r.clients.Executable(platform.CLIProfile{}) != executable {
 		t.Fatal("startup did not respect frozen empty environment", err)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {

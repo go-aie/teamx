@@ -16,11 +16,10 @@ import (
 	scionsettings "github.com/go-aie/teamx/internal/platform/scion/settings"
 
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/gitlab"
-	"github.com/go-aie/teamx/internal/platform/lark"
+	gitlabtypes "github.com/go-aie/teamx/internal/platform/gitlab/types"
+	lark "github.com/go-aie/teamx/internal/platform/lark/types"
 	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/registry"
-	"github.com/go-aie/teamx/internal/platform/scion"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
@@ -316,7 +315,7 @@ func (m *roomManager) configurePlatformMember(ctx context.Context, kind string, 
 		}
 		chats = append(chats, page.Chats...)
 	}
-	var project *gitlab.Project
+	var project *gitlabtypes.Project
 	if req.Input.ProjectID != 0 {
 		q := req.projectsRequest()
 		q.verifyID, q.verifyPath = req.Input.ProjectID, req.Input.ProjectPath
@@ -443,12 +442,12 @@ func (m *roomManager) applyPlatformMemberNotifications(ctx context.Context, req 
 		}
 	} else if op.ScionConfig != nil {
 		admission := ctx.Value(platformMemberContextKey{}).(platformMemberAdmission)
-		key := notification.Key{Owner: req.RoomIdentity, Source: scion.WorkitemsSourceID, SubscriptionID: admission.SubscriptionID}
+		key := notification.Key{Owner: req.RoomIdentity, Source: scionsettings.WorkitemsSourceID, SubscriptionID: admission.SubscriptionID}
 		var next scionsettings.Subscription
 		next, err = m.configureScionNotification(ctx, key, req.Input.NotificationVersion, *op.ScionConfig)
 		op.Result = onboardingStep{Status: "applied", Version: next.SubscriptionVersion}
 	} else {
-		key := notification.Key{Owner: req.RoomIdentity, Source: lark.MessagesSourceID}
+		key := notification.Key{Owner: req.RoomIdentity, Source: larksettings.MessagesSourceID}
 		admission := ctx.Value(platformMemberContextKey{}).(platformMemberAdmission)
 		key.SubscriptionID = admission.SubscriptionID
 		var next larksettings.Subscription
@@ -594,7 +593,7 @@ func (m *roomManager) servePlatformMember(w http.ResponseWriter, r *http.Request
 				}
 			}
 			if err == nil {
-				var page gitlab.ProjectPage
+				var page gitlabtypes.ProjectPage
 				page, err = m.listGitLabProjects(r.Context(), req.projectsRequest())
 				if err == nil {
 					m.mu.Lock()
@@ -606,7 +605,7 @@ func (m *roomManager) servePlatformMember(w http.ResponseWriter, r *http.Request
 							PlatformID      string                   `json:"platform_id"`
 							PlatformVersion uint64                   `json:"platform_version"`
 							Account         platform.AccountIdentity `json:"account"`
-							gitlab.ProjectPage
+							gitlabtypes.ProjectPage
 						}{req.Input.PlatformID, req.Input.PlatformVersion, account.Identity, page}
 					}
 				}
@@ -620,7 +619,7 @@ func (m *roomManager) servePlatformMember(w http.ResponseWriter, r *http.Request
 				account, checkErr := m.checkLarkChatsLocked(r.Context(), req.chatsRequest(), nil)
 				m.mu.Unlock()
 				if checkErr != nil {
-					writeLarkReadError(w, checkErr)
+					m.writeToolReadError(w, checkErr, "lark")
 					return
 				}
 				result = struct {

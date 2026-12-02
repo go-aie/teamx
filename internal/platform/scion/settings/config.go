@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/notification"
+	sciontypes "github.com/go-aie/teamx/internal/platform/scion/types"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
@@ -56,31 +57,18 @@ func (b Binding) Valid() bool {
 	return tool.OpaqueID(b.PlatformID) && tool.OpaqueID(b.Generation) && b.Account.Valid() && b.Account.Provider == "scion" && ValidInstance(b.Account.Instance) && b.Account.Tenant == (platform.ExternalID{}) && b.Account.ID.Namespace == "scion:subject" && b.CredentialVersion > 0 && len(b.Fingerprint) == 64 && strings.Trim(b.Fingerprint, "0123456789abcdef") == ""
 }
 
-type RepositoryEvidence struct {
-	Name    string `json:"name"`
-	Created int64  `json:"created_at_ms"`
-}
+type RepositoryEvidence = sciontypes.RepositoryEvidence
 
-func (r RepositoryEvidence) Valid() bool { return ValidRepository(r.Name) && r.Created > 0 }
 func ValidInstance(s string) bool {
 	u, e := url.Parse(s)
 	return e == nil && u.Scheme == "https" && u.Host != "" && u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == "" && u.RawPath == "" && !strings.ContainsAny(s, "\x00\r\n")
 }
 func ValidRepository(s string) bool {
-	parts := strings.Split(s, "/")
-	if len(parts) < 2 {
-		return false
-	}
-	for _, p := range parts {
-		if !ValidRepositoryPart(p) {
-			return false
-		}
-	}
-	return true
+	return sciontypes.ValidRepository(s)
 }
 
 func ValidRepositoryPart(p string) bool {
-	return p != "" && p != "." && p != ".." && len(p) <= 128 && strings.Trim(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") == ""
+	return sciontypes.ValidRepositoryPart(p)
 }
 
 func NormalizeRepository(origin, value string) (string, error) {

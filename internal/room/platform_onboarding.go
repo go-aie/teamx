@@ -17,7 +17,7 @@ import (
 
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/lark"
+	lark "github.com/go-aie/teamx/internal/platform/larkauth"
 	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/tool"
@@ -610,7 +610,7 @@ func (m *roomManager) applyOnboardingNotifications(ctx context.Context, op platf
 	if err == nil && op.Lark != nil {
 		current, e := m.currentLarkObservationLocked(op.Input.RoomIdentity, op.PlatformID, op.notificationTarget())
 		err = e
-		key = notification.Key{Owner: op.Input.RoomIdentity, Source: lark.MessagesSourceID}
+		key = notification.Key{Owner: op.Input.RoomIdentity, Source: larksettings.MessagesSourceID}
 		if current != nil {
 			version = current.SubscriptionVersion
 			key = current.Metadata().Key

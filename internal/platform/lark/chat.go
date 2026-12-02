@@ -2,22 +2,13 @@ package lark
 
 import (
 	"context"
+
 	"github.com/go-aie/teamx/internal/platform"
-	"strings"
+	larktypes "github.com/go-aie/teamx/internal/platform/lark/types"
 )
 
-// Chat is verified independently from the sending account's tenant.
-type Chat struct {
-	ID        string               `json:"chat_id"`
-	Mode      string               `json:"chat_mode"`
-	Name      string               `json:"name"`
-	TenantKey string               `json:"tenant_key"`
-	Relation  ConversationRelation `json:"relation,omitzero"`
-}
+type Chat = larktypes.Chat
 
-func (c Chat) Valid() bool {
-	return nativeID(c.ID, "oc_") && (c.Mode == "p2p" || c.Mode == "group" || c.Mode == "topic") && len(c.Name) <= 4096 && len(c.TenantKey) <= 256 && !strings.ContainsAny(c.Name+c.TenantKey, "\x00\r\n")
-}
 func (c *Client) Chat(ctx context.Context, account platform.AccountIdentity, id string) (Chat, error) {
 	var chat Chat
 	if !nativeID(id, "oc_") {

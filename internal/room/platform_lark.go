@@ -3,13 +3,11 @@ package room
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 
 	"github.com/go-aie/teamx/internal/app/platformtools"
-	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/lark"
+	lark "github.com/go-aie/teamx/internal/platform/lark/types"
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
 
@@ -29,7 +27,7 @@ type larkReadRequest struct {
 func (m *roomManager) checkLarkReadLocked(ctx context.Context, req toolsRequest, expected registry.Account) error {
 	return m.checkToolReadLocked(ctx, req, expected, "lark", "lark")
 }
-func (m *roomManager) readLark(ctx context.Context, r larkReadRequest) (any, error) {
+func (m *roomManager) readLark(ctx context.Context, r larkReadRequest) (json.RawMessage, error) {
 	if r.Tool != "" {
 		var err error
 		ctx, err = m.withToolEntry(ctx, toolsRequest{ServiceInfo: r.ServiceInfo, Caller: r.Caller, Tool: r.Tool})
@@ -55,13 +53,23 @@ func (m *roomManager) readLark(ctx context.Context, r larkReadRequest) (any, err
 		return nil, err
 	}
 	defer m.finishPlatformCall(call)
-	reader, ok := m.connectionProviders["lark"].Runtime.Native.(interface {
-		ReadMessages(context.Context, platform.CLIProfile, platform.AccountIdentity, *lark.MessagesRequest, string) (any, error)
-	})
-	if !ok || a.account.CLIProfile == nil {
+	reader := m.connectionProviders["lark"].Runtime.Reads.Messages
+	if reader == nil || a.account.CLIProfile == nil {
 		return nil, ErrConflict
 	}
-	result, err := reader.ReadMessages(callCtx, *a.account.CLIProfile, a.account.Identity, r.Messages, r.MessageID)
+	query := platformtools.MessageReadRequest{MessageID: r.MessageID}
+	if r.Messages != nil {
+		value, err := json.Marshal(r.Messages)
+		if err != nil {
+			return nil, ErrRequest
+		}
+		raw := json.RawMessage(value)
+		query.Messages = &raw
+	}
+	if !query.Valid() {
+		return nil, ErrRequest
+	}
+	result, err := reader(callCtx, *a.account.CLIProfile, a.account.Identity, query)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if checkErr := m.checkLarkReadLocked(callCtx, req, a.account); checkErr != nil {
@@ -97,40 +105,4 @@ func (m *roomManager) serveLarkRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = json.NewEncoder(w).Encode(result)
-}
-
-func writeLarkReadError(w http.ResponseWriter, err error) {
-	var document *lark.DocumentError
-	if errors.As(err, &document) {
-		status := http.StatusBadGateway
-		if document.Code == "unsupported_document_url" {
-			status = http.StatusBadRequest
-		} else if document.NextAction == "configure_application" || document.NextAction == "authorize_user" || document.NextAction == "check_document_access" {
-			status = http.StatusForbidden
-		}
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(document)
-		return
-	}
-	var remote *lark.Error
-	if errors.As(err, &remote) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		code := lark.ErrorCode(err)
-		if code == "invalid_request" {
-			writeAPIError(w, ErrRequest)
-			return
-		}
-		status := http.StatusBadGateway
-		if code == "timeout" {
-			status = http.StatusGatewayTimeout
-		}
-		if code == "cancelled" {
-			status = http.StatusRequestTimeout
-		}
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(struct {
-			Code string `json:"code"`
-		}{lark.ErrorCode(err)})
-		return
-	}
-	writeAPIError(w, err)
 }

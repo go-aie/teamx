@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
+	larktypes "github.com/go-aie/teamx/internal/platform/lark/types"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -90,44 +90,14 @@ func selectionSummary(s platforms.SelectionEvidence) string {
 
 func (r *ConnectionRuntime) SelectionQuery(ctx context.Context, a platforms.SelectionAccess, q platforms.SelectionQuery) (platforms.SelectionQueryResult, error) {
 	var result platforms.SelectionQueryResult
-	if !validMemberAccount(a.Account) {
-		return result, registry.ErrConflict
-	}
-	client, err := r.clients.New(*a.Account.CLIProfile)
-	if err != nil {
-		return result, err
-	}
-	var page lark.ChatPage
+	query := larktypes.ChatQuery{Audience: "member", Type: "group", Query: q.Query, PageToken: q.PageToken}
 	if q.Submit {
 		if len(q.Draft.ChatIDs) == 0 {
 			return result, registry.ErrRequest
 		}
-		page.Chats = []lark.Chat{}
-		for _, id := range q.Draft.ChatIDs {
-			chat, e := client.Chat(ctx, a.Account.Identity, id)
-			if e != nil {
-				return result, e
-			}
-			if chat.Mode != "group" && chat.Mode != "topic" {
-				return result, registry.ErrRequest
-			}
-			page.Chats = append(page.Chats, chat)
-		}
-	} else {
-		if len(q.PageToken) > 8192 || strings.ContainsAny(q.PageToken, "\x00\r\n") {
-			return result, registry.ErrRequest
-		}
-		if q.Query != "" {
-			search := lark.ChatSearchRequest{Query: q.Query, Type: "group", PageToken: q.PageToken}
-			if !search.Valid() {
-				return result, registry.ErrRequest
-			}
-			page, err = client.SearchChats(ctx, a.Account.Identity, search)
-		} else {
-			page, err = client.Chats(ctx, a.Account.Identity, lark.ChatsRequest{PageSize: 100, PageToken: q.PageToken})
-		}
-		page.Chats = slices.DeleteFunc(page.Chats, func(c lark.Chat) bool { return c.Mode == "p2p" })
+		query.Query, query.PageToken, query.VerifyIDs = "", "", q.Draft.ChatIDs
 	}
+	page, err := r.QueryChats(ctx, a.Account, query)
 	if err != nil {
 		return result, err
 	}

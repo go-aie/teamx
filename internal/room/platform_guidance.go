@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/go-aie/teamx/internal/app/platforms"
-	"github.com/go-aie/teamx/internal/platform/gitlaboauth"
+	"github.com/go-aie/teamx/internal/platform/registry"
 )
 
 const gitlabGuidanceUnavailable = "GitLab is unavailable in this deployment. Ask the service administrator; account authorization cannot enable it."
@@ -78,7 +78,7 @@ func platformGuidanceReader(config serviceConfig) func() []platforms.GuidanceVie
 	catalog, applications := config.platformCatalog, config.gitlabApplications
 	return func() []platforms.GuidanceView {
 		disabled := map[string]string{}
-		if _, unavailable := applications.(gitlaboauth.Disabled); unavailable {
+		if _, unavailable := applications.(registry.UnavailableOAuthApplications); unavailable {
 			disabled["gitlab"] = gitlabGuidanceUnavailable
 		}
 		return catalog.GuidanceViews(disabled)

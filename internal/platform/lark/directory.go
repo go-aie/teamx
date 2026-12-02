@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
+	larktypes "github.com/go-aie/teamx/internal/platform/lark/types"
 )
 
 const DirectoryInterval = 10 * time.Minute
@@ -18,12 +19,8 @@ type ChatsRequest struct {
 	PageSize  int
 	PageToken string
 }
-type ChatPage struct {
-	Chats          []Chat              `json:"chats"`
-	HasMore        bool                `json:"has_more"`
-	PageToken      string              `json:"page_token"`
-	SearchWarnings []ChatSearchWarning `json:"search_warnings,omitempty"`
-}
+type ChatPage = larktypes.ChatPage
+
 type DirectoryReader interface {
 	Chats(context.Context, platform.AccountIdentity, ChatsRequest) (ChatPage, error)
 }

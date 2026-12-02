@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/agent/dsh"
+	"github.com/go-aie/teamx/internal/app/platforms"
 )
 
 func managerTestProfiles(t *testing.T) map[string]dshProfile {
@@ -35,10 +36,16 @@ func managerTestProfiles(t *testing.T) map[string]dshProfile {
 
 func testManager(t *testing.T, dir string, profiles map[string]dshProfile) *roomManager {
 	t.Helper()
-	m, err := newRoomManager(dir, 7)
+	return testManagerWithCatalog(t, dir, profiles, defaultPlatformCatalog())
+}
+
+func testManagerWithCatalog(t *testing.T, dir string, profiles map[string]dshProfile, catalog *platforms.Catalog) *roomManager {
+	t.Helper()
+	m, err := openRoomManagerWithCatalog(dir, 7, nil, catalog)
 	if err != nil {
 		t.Fatal(err)
 	}
+	m.factory = newService
 	m.teams = map[string]teamDefinition{}
 	if profiles != nil {
 		base := profiles["runtime"]

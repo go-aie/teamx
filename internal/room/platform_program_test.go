@@ -41,15 +41,15 @@ func TestLarkProgramSourceAndPersonalCredentialBackend(t *testing.T) {
 		if err := m.startPlatformConnections(t.TempDir()); err != nil {
 			t.Fatal(err)
 		}
-		if m.larkClients.ManagedProgram() != managed {
+		if m.larkManagedProgram() != managed {
 			t.Fatal("wrong program authority")
 		}
-		if m.larkClients.Executable(original) != want {
+		if larkExecutableForTest(m, original) != want {
 			t.Fatal("factory lost service selection")
 		}
 		// Program binding in an installed personal service keeps legacy native
 		// credentials: opening an unprovisioned external profile must remain possible.
-		if _, err := m.larkClients.New(original); err != nil {
+		if _, err := larkReaderForTest(m, original); err != nil {
 			t.Fatal("personal service changed credential backend", err)
 		}
 	}

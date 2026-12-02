@@ -66,6 +66,13 @@
 | [所选平台读取与普通工具执行](architecture/platform-tool-reads.zh.md) | P2r.2c.1（三平台）：飞书消息／文档／保存目标、GitLab API／项目与普通 CLI、Scion 仓库／私有凭据和程序适配；原 Call、OAuth lease、输出／撤权结清保留；动作／Workspace 见 2c.2，附件下载与联合依赖出口留后续 |
 | [三平台引用、动作与 Workspace 平台适配](architecture/platform-reference-actions.zh.md) | P2r.2c.2：所选飞书／GitLab 引用与文字／图文动作、grants／self evidence，GitLab／Scion Workspace 原生准备；原 Call／lease、dispatch／账本和 Workspace writer 保持，附件下载与联合出口留后续 |
 | [原生图片与附件适配](architecture/platform-attachments.zh.md) | P2r.2c.3：飞书／GitLab 图片定位、账号／来源关系核验与下载经所选实现；聊天／Inbox 和 Agent 材料共用，Scion 不适用；原 Call／lease、预算和交付前重查保持 |
+| [三平台保存内容与普通离线读取](architecture/platform-saved-inputs.zh.md) | P2r.2d.1：共享输入使用所选 codec，恢复／清理前只读校验三平台保存输入与未结动作能力；原消费、目标及回执保持，缺能力拒绝且保存证据不变；必要转换与八组合联合出口另验 |
+| [旧升级路径依赖退场与兼容验收](architecture/platform-upgrades.zh.md) | P2r.2d.2：飞书旧 schema 使用所选升级贡献，GitLab 旧设置复用所选订阅投影；离线通知升级不绑定运行能力，原备份／journal／恢复保持，本轮无需新格式迁移；八组合联合出口另验 |
+| [八种平台组合联合入口验收](architecture/platform-matrix.zh.md) | P2r.2 初次扫描历史：八组可构建／启动，七个裁剪组合当时有原生回引；后续编译边界与最终联合结案分别记录 |
+| [GitLab 编译边界闭合](architecture/platform-gitlab-compilation.zh.md) | P2r.2e.1：项目纯值／读取合同／成员回执与部署摘要移除 GitLab 原生回引，保留原 lease／Call／版本重查；排除 GitLab 与完整公开入口构建／启动通过，后续平台及联合证据分别记录 |
+| [Scion 编译边界闭合](architecture/platform-scion-compilation.zh.md) | P2r.2e.2：仓库与创建证据纯值、收窄旧读取合同及来源常量，拆出 Workspace 静态校验；原凭据／Call／版本复查保持，排除 Scion 与完整公开入口构建／启动通过，后续飞书及联合证据分别记录 |
+| [飞书编译边界闭合](architecture/platform-lark-compilation.zh.md) | P2r.2e.3：聊天／关系／消息请求纯值、所选聊天查询及旧消息读取，移除 Room 客户端桥与原生错误解释；排除飞书和完整入口通过构建／依赖／启动；最终联合出口见 2e.4 结案，P5 后续实施 |
+| [八组合联合复验与结案](architecture/platform-matrix-closure.zh.md) | P2r.2e.4：八组公开入口依赖／构建／启动、受控资源隔离、七组有状态通知 worker 重开及工具入口、离线／缺能力证据通过；P2r.2 闭合，后续 P5a／P5b |
 | [三平台选择与候选查询](architecture/platform-selections.zh.md) | P2r.2a.2：所选校验／分页／提交核验、原生 DTO 归平台；原版本重查、并发赢家、冻结回执与 Workspace 预留保持，无需迁移保存格式 |
 | [三平台完整连接与授权](architecture/platform-authorization.zh.md) | P2r.2a.3：飞书 setup／登录／补权／退出、Scion 原生登录／清理、GitLab OAuth／应用所有权及所选服务应用控制面；原 session／writer／flight／lease 和结清保持，JSON 无需迁移 |
 | [平台消息展示贡献](architecture/platform-messages.zh.md) | P2r.1c：聊天／Inbox 共用所选只读贡献，原生正文／头像归平台，历史回退、安全 token 与作用域重绘；资源裁剪留 P5 |

@@ -82,8 +82,6 @@ func TestSelectedAttachmentsServePreviewAndAgentMaterials(t *testing.T) {
 					return app.Download(ctx, host, source, path, limits)
 				}
 			})
-			// The old temporary factory alias cannot participate in downloading.
-			m.larkClients = nil
 			if w := attachmentHTTP(m, query); w.Code != 200 || !bytes.Equal(w.Body.Bytes(), data) {
 				t.Fatal("selected preview download failed", w.Code, w.Body.String())
 			}

@@ -13,8 +13,8 @@ import (
 	scionsettings "github.com/go-aie/teamx/internal/platform/scion/settings"
 
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/gitlab"
-	"github.com/go-aie/teamx/internal/platform/lark"
+	gitlabtypes "github.com/go-aie/teamx/internal/platform/gitlab/types"
+	lark "github.com/go-aie/teamx/internal/platform/lark/types"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
@@ -72,7 +72,7 @@ type platformMemberOperation struct {
 	Config           *larksettings.Config               `json:"notification_config,omitempty"`
 	GitLabConfig     *gitlabsettings.NotificationConfig `json:"gitlab_notification_config,omitempty"`
 	ScionConfig      *scionsettings.Config              `json:"scion_notification_config,omitempty"`
-	Project          *gitlab.Project                    `json:"project,omitempty"`
+	Project          *gitlabtypes.Project               `json:"project,omitempty"`
 	Chats            []lark.Chat                        `json:"chats,omitempty"`
 	RequestedActions []tool.ActionGrant                 `json:"requested_actions,omitempty"`
 	Authorization    *tool.ActionAuthorization          `json:"action_authorization,omitempty"`

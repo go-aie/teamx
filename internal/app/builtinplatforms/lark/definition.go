@@ -24,7 +24,7 @@ func Definition() platforms.Definition {
 			return lark.ValidProfile(p) && origin == lark.Origin(p.Brand)
 		}},
 		Tool: &platforms.Tool{Guidance: toolGuidance(), Bind: BindTool, Definition: tool.Definition{Name: "lark", Description: "飞书消息与文档读取、已开放的托管动作；使用入口 --help 查看命令", Provider: "lark", Version: "lark-cli 1.0.99", InternalOnly: true}},
-		Sources: []platforms.Source{{ID: lark.MessagesSourceID, Application: notificationApplication(), BindExecution: BindExecution, New: func() notification.Source {
+		Sources: []platforms.Source{{ID: lark.MessagesSourceID, Upgrade: notificationUpgrade(), Application: notificationApplication(), BindExecution: BindExecution, New: func() notification.Source {
 			return &lark.SearchSource{}
 		}, Bind: BindRuntime}},
 		Notifications: lark.NotificationCapabilities(), References: &refs,

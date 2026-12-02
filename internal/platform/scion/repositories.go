@@ -8,18 +8,11 @@ import (
 	"strings"
 
 	"github.com/go-aie/teamx/internal/platform/notification"
+	sciontypes "github.com/go-aie/teamx/internal/platform/scion/types"
 )
 
-type Repository struct {
-	RepositoryEvidence
-	Description string `json:"description"`
-}
-
-type RepositoryPage struct {
-	Repositories  []Repository `json:"repositories"`
-	Truncated     bool         `json:"truncated"`
-	NextPageToken string       `json:"next_page_token,omitempty"`
-}
+type Repository = sciontypes.Repository
+type RepositoryPage = sciontypes.RepositoryPage
 
 func ValidRepositorySearch(query string) bool {
 	return len(query) <= 256 && !strings.ContainsAny(query, "\x00\r\n")

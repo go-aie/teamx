@@ -81,9 +81,6 @@ func waitSelectedLarkAuthorization(t *testing.T, m *roomManager, action string, 
 func TestSelectedLarkAuthorizationDrivesSetupLoginAndLogout(t *testing.T) {
 	a := &selectedLarkAuthorization{ConnectionRuntime: builtinlark.NewConnectionRuntime(nil), profile: selectedAccountProfile(), validation: selectedAccountValidation()}
 	m := selectedAccountManager(t, func() platforms.ConnectionRuntime { return builtinlark.BindAccounts(a) })
-	// Remaining notification consumers may still retain the factory alias. Auth
-	// must work without it and must never execute the absent native program.
-	m.larkClients = nil
 	setup := waitSelectedLarkAuthorization(t, m, "setup", larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Executable: a.profile.Executable, Brand: a.profile.Brand})
 	if setup.Status != "succeeded" || !setup.ConfigurationFound || setup.Profile == nil || *setup.Profile != a.profile {
 		t.Fatal(setup.Status, setup.ErrorCode)

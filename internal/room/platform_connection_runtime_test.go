@@ -27,7 +27,6 @@ func setLarkClientsForTest(m *roomManager, clients *lark.ClientFactory) {
 	a := m.connectionProviders["lark"]
 	a.Runtime, a.VerifyProfile = builtinlark.BindAccounts(r), r.VerifyIdentity
 	m.connectionProviders["lark"] = a
-	m.bindLarkNativeConsumers()
 }
 
 type observedLarkAccountRuntime struct {
@@ -128,13 +127,13 @@ func TestSelectedConnectionRuntimeConsumesAccountFamily(t *testing.T) {
 		return lark.Discovery{SetupProfile: "selected-result"}, nil
 	}
 	m = selectedAccountManager(t, func() platforms.ConnectionRuntime { binds++; return builtinlark.BindAccounts(r) })
-	if binds != 1 || m.larkClients != r.Clients() {
+	if binds != 1 || m.connectionProviders["lark"].Runtime.Native != r {
 		t.Fatal("selected native runtime was not shared")
 	}
 	if err := m.startPlatformConnections(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	if binds != 1 || m.larkClients != r.Clients() {
+	if binds != 1 || m.connectionProviders["lark"].Runtime.Native != r {
 		t.Fatal("startup replaced the bound runtime")
 	}
 	c := platformTestSave(t, m, managedPlatformRequest{ServiceEpoch: m.epoch, Caller: humanCaller, ID: strings.Repeat("a", 32), Name: "selected", Provider: "lark", URL: v.Account.Instance, CLIProfile: &p})
@@ -269,7 +268,7 @@ func TestUnselectedConnectionRuntimeDoesNotAcquireLarkResources(t *testing.T) {
 			if err := m.startPlatformConnections(home); err != nil {
 				t.Fatal("unselected runtime inspected Lark executable", err)
 			}
-			if _, err := os.Stat(filepath.Join(home, "platform-cli", "lark")); !errors.Is(err, os.ErrNotExist) || m.larkClients != nil {
+			if _, err := os.Stat(filepath.Join(home, "platform-cli", "lark")); !errors.Is(err, os.ErrNotExist) || m.larkManagedProgram() {
 				t.Fatal("unselected Lark acquired resources", err)
 			}
 			for _, action := range []string{"discover", "permissions"} {
@@ -285,4 +284,20 @@ func TestUnselectedConnectionRuntimeDoesNotAcquireLarkResources(t *testing.T) {
 			}
 		})
 	}
+}
+
+func larkReaderForTest(m *roomManager, p platform.CLIProfile) (lark.MessageReader, error) {
+	r, ok := m.connectionProviders["lark"].Runtime.Native.(interface {
+		MessageReader(platform.CLIProfile) (lark.MessageReader, error)
+	})
+	if !ok {
+		return nil, ErrRequest
+	}
+	return r.MessageReader(p)
+}
+
+func larkExecutableForTest(m *roomManager, p platform.CLIProfile) string {
+	return m.connectionProviders["lark"].Runtime.Native.(interface {
+		Executable(platform.CLIProfile) string
+	}).Executable(p)
 }

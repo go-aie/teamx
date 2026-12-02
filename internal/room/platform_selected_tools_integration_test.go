@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	builtingitlab "github.com/go-aie/teamx/internal/app/builtinplatforms/gitlab"
-	builtinscion "github.com/go-aie/teamx/internal/app/builtinplatforms/scion"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/gitlab"
@@ -122,8 +121,6 @@ func TestSelectedDocumentReaderAndMissingCapability(t *testing.T) {
 		return read(ctx, p, account, url)
 	}
 	h.m.connectionProviders["lark"] = selected
-	// Remaining auth/notification clients cannot be used as a read fallback.
-	h.m.larkClients = nil
 	client, endpoint := toolPipeServer(t, h.m)
 	env := cliToolEnv(endpoint, h.svc, h.members[0])
 	var out, stderr bytes.Buffer
@@ -182,7 +179,6 @@ func TestSelectedGitLabReadRuntimeUsesOriginalLease(t *testing.T) {
 }
 
 type observedScionReads struct {
-	builtinscion.Accounts
 	calls *int
 	check func(scion.QueryScope)
 }
@@ -257,7 +253,6 @@ func TestSelectedSavedTargetReaderAndMissingCapability(t *testing.T) {
 		return read(ctx, profile, q, access)
 	}
 	h.m.connectionProviders["lark"] = selected
-	h.m.larkClients = nil
 	object := inbox.Followups[0].ObjectRef
 	args := []string{"tools", "run", h.c.ToolEntryID, "read", "--object", object, "--target", object}
 	var page larkTargetPage

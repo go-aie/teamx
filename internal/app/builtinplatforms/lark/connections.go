@@ -28,9 +28,8 @@ func NewConnectionRuntime(clients *lark.ClientFactory) *ConnectionRuntime {
 	return &ConnectionRuntime{clients: clients}
 }
 
-// Clients bridges the remaining native consumers until their own migration.
-// It exposes the same queues, storage and gates, never a second factory.
-func (r *ConnectionRuntime) Clients() *lark.ClientFactory { return r.clients }
+// ManagedProgram observes the already selected factory without program resolution.
+func (r *ConnectionRuntime) ManagedProgram() bool { return r.clients.ManagedProgram() }
 
 func (r *ConnectionRuntime) Start(e platforms.ConnectionEnvironment) error {
 	clients := r.clients
@@ -131,4 +130,10 @@ func (r *ConnectionRuntime) Logout(ctx context.Context, p platform.CLIProfile) e
 }
 func (r *ConnectionRuntime) ConfigureApplication(ctx context.Context, executable, brand string, ready func(lark.SetupProgress)) (lark.SetupResult, error) {
 	return r.clients.ConfigureApplication(ctx, executable, brand, ready)
+}
+
+// MessageReader binds a native reader to this runtime's queues and storage.
+// It is used by the selected notification adapter, never exposed to core.
+func (r *ConnectionRuntime) MessageReader(p platform.CLIProfile) (lark.MessageReader, error) {
+	return r.clients.New(p)
 }

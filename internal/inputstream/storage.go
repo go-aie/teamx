@@ -88,6 +88,7 @@ type partition struct {
 // Repository is one member's platform storage. Provider/channel never select
 // storage algorithms. Empty partitions are virtual until their first append.
 type Repository struct {
+	preflight    bool // Validate saved evidence without recovery or physical cleanup.
 	sharedInbox  Inbox
 	sharedDir    string
 	pins         map[string]int
@@ -108,14 +109,25 @@ type Repository struct {
 const DefaultSegmentBytes int64 = 1 << 20
 const MaxStateBytes = 16 << 20
 
+// CheckRepository validates with the normal reader before any recovery writes.
+// The caller holds the same directory lock used for OpenRepository.
+func CheckRepository(dir string, m Member, codecs []Codec) error {
+	_, err := openRepository(dir, m, codecs, nil, true)
+	return err
+}
+
 func OpenRepository(dir string, m Member, codecs []Codec, p Persistence, limits ...Usage) (*Repository, error) {
+	return openRepository(dir, m, codecs, p, false, limits...)
+}
+
+func openRepository(dir string, m Member, codecs []Codec, p Persistence, preflight bool, limits ...Usage) (*Repository, error) {
 	if len(codecs) > 64 {
 		return nil, ErrCapacity
 	}
-	if !m.Valid() || !validComponent(m.MembershipID) || p == nil {
+	if !m.Valid() || !validComponent(m.MembershipID) || p == nil && !preflight {
 		return nil, ErrIdentity
 	}
-	r := &Repository{dir: dir, member: m, persist: p, parts: map[string]*partition{}, codecs: map[string]Codec{}, segmentBytes: DefaultSegmentBytes}
+	r := &Repository{preflight: preflight, dir: dir, member: m, persist: p, parts: map[string]*partition{}, codecs: map[string]Codec{}, segmentBytes: DefaultSegmentBytes}
 	for _, c := range codecs {
 		d := c.Descriptor()
 		if !validComponent(d.Provider) || d.Codec == "" || d.Schema < 1 || d.GroupingVersion < 1 || !d.Policy.valid() || len(d.Channels) == 0 || r.codecs[d.Provider] != nil {
@@ -163,7 +175,7 @@ func OpenRepository(dir string, m Member, codecs []Codec, p Persistence, limits 
 		}
 		c := r.codecs[e.Name()]
 		if c == nil {
-			return nil, ErrVersion
+			return nil, fmt.Errorf("%w: input codec missing for %s", ErrVersion, e.Name())
 		}
 		part, err := r.load(e.Name())
 		if err != nil {
@@ -181,7 +193,7 @@ func OpenRepository(dir string, m Member, codecs []Codec, p Persistence, limits 
 	for provider, op := range r.capacity.Pending {
 		c := r.codecs[provider]
 		if c == nil {
-			return nil, ErrVersion
+			return nil, fmt.Errorf("%w: pending input requires %s codec", ErrVersion, provider)
 		}
 		if op.Record.Location.Partition != c.Descriptor().Spec(m).Ref || op.Record.Digest != op.Record.checksum() || op.Operation == "" || !validSourceRef(op.SourceRef) {
 			return nil, ErrCorrupt
@@ -237,7 +249,7 @@ func OpenRepository(dir string, m Member, codecs []Codec, p Persistence, limits 
 			return nil, ErrCorrupt
 		}
 	}
-	if !missing {
+	if !missing && !preflight {
 		if err := r.saveCapacity(); err != nil {
 			return nil, err
 		}
@@ -250,8 +262,10 @@ func OpenRepository(dir string, m Member, codecs []Codec, p Persistence, limits 
 			return nil, err
 		}
 	}
-	if err := r.recoverConfirmation(); err != nil {
-		return nil, err
+	if !preflight {
+		if err := r.recoverConfirmation(); err != nil {
+			return nil, err
+		}
 	}
 	return r, nil
 }
@@ -386,8 +400,10 @@ func (r *Repository) load(provider string) (*partition, error) {
 		if op, ok := r.capacity.Pending[provider]; !ok || op.ExpectedRevision != 0 || op.BaseThrough != 0 {
 			return nil, fmt.Errorf("%w: missing partition root", ErrCorrupt)
 		}
-		if err := r.cleanSegments(provider, nil); err != nil {
-			return nil, err
+		if !r.preflight {
+			if err := r.cleanSegments(provider, nil); err != nil {
+				return nil, err
+			}
 		}
 		return nil, nil
 	}
@@ -479,15 +495,18 @@ func (r *Repository) load(provider string) (*partition, error) {
 			}
 		}
 	}
+	if s.Reclaim != nil && s.Reclaim.Committed && s.Reclaim.Plan.Through != s.Reclaimed {
+		return nil, ErrCorrupt
+	}
+	if r.preflight {
+		return p, nil
+	}
 	// The root already removed reclaimed records. Complete physical deletion
 	// before dropping the intent or exposing freed capacity.
 	if err := r.cleanSegments(provider, s.Segments); err != nil {
 		return nil, err
 	}
 	if s.Reclaim != nil && s.Reclaim.Committed {
-		if s.Reclaim.Plan.Through != s.Reclaimed {
-			return nil, ErrCorrupt
-		}
 		s.Reclaim = nil
 		if err := r.saveRoot(provider, s); err != nil {
 			return nil, err

@@ -8,11 +8,22 @@ import (
 	"slices"
 )
 
+// CheckSharedRepository uses the normal decoder without creating a root,
+// reclaiming segments or completing recovery. The caller holds the Store lock.
+func CheckSharedRepository(dir string, inbox Inbox, subscription string, codec Codec) error {
+	_, err := openSharedRepository(dir, inbox, subscription, codec, nil, true)
+	return err
+}
+
 // OpenSharedRepository reuses the segment, checksum, published-range and reclaim
 // implementation. The one partition root is the sole shared publication root;
 // capacity is derived from it, without a separate shared reservation ledger.
 func OpenSharedRepository(dir string, inbox Inbox, subscription string, codec Codec, persist Persistence) (*Repository, error) {
-	if !validComponent(inbox.ID) || !validKey(inbox.RoomID) || !validKey(inbox.RoomInstance) || !validKey(subscription) || codec == nil || persist == nil {
+	return openSharedRepository(dir, inbox, subscription, codec, persist, false)
+}
+
+func openSharedRepository(dir string, inbox Inbox, subscription string, codec Codec, persist Persistence, preflight bool) (*Repository, error) {
+	if !validComponent(inbox.ID) || !validKey(inbox.RoomID) || !validKey(inbox.RoomInstance) || !validKey(subscription) || codec == nil || persist == nil && !preflight {
 		return nil, ErrIdentity
 	}
 	m := Member{inbox.RoomID, inbox.RoomInstance, inbox.ID}
@@ -20,9 +31,12 @@ func OpenSharedRepository(dir string, inbox Inbox, subscription string, codec Co
 	if !validComponent(d.Provider) || !d.Policy.valid() {
 		return nil, ErrInvalid
 	}
-	r := &Repository{sharedInbox: inbox, dir: dir, sharedDir: filepath.Join(dir, "shared-inboxes", inbox.ID), member: m, persist: persist, codecs: map[string]Codec{d.Provider: codec}, parts: map[string]*partition{}, segmentBytes: DefaultSegmentBytes, capacity: capacityState{Limits: Usage{d.Policy.MaxRecords, d.Policy.MaxBytes}, Version: FormatVersion, Owner: m, Pending: map[string]reservation{}}}
+	r := &Repository{preflight: preflight, sharedInbox: inbox, dir: dir, sharedDir: filepath.Join(dir, "shared-inboxes", inbox.ID), member: m, persist: persist, codecs: map[string]Codec{d.Provider: codec}, parts: map[string]*partition{}, segmentBytes: DefaultSegmentBytes, capacity: capacityState{Limits: Usage{d.Policy.MaxRecords, d.Policy.MaxBytes}, Version: FormatVersion, Owner: m, Pending: map[string]reservation{}}}
 	path := filepath.Join(r.sharedDir, "partition.json")
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		if preflight {
+			return nil, nil
+		}
 		state := rootState{Version: FormatVersion, Spec: r.partitionSpec(d), Revision: 1, Receipts: map[string]Receipt{}, Shared: &SharedRoot{ConfigVersion: 1, Inbox: inbox, Subscription: subscription, Grants: map[string]SharedGrant{}, Pages: map[string]SharedPage{}}}
 		if err := r.saveRoot(d.Provider, state); err != nil {
 			return nil, err

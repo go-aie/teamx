@@ -68,8 +68,6 @@ func TestSelectedReferenceApplicationsOwnNativeBindingAndSettleFailedPreparation
 					return platformtools.ActionSession{}, sentinel
 				}
 			})
-			// The legacy temporary client alias must not participate in actions.
-			m.larkClients = nil
 			_, err := m.referenceExecutors[provider](t.Context(), id, platform.AccessContext{})
 			if !errors.Is(err, sentinel) || calls != 1 {
 				t.Fatal("native binding bypassed", calls, err)

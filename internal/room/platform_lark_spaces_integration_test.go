@@ -72,7 +72,7 @@ for name, body in [('mode','ok'), ('profiles.json','[]'), ('auth-release','yes')
 			if done.Status != "completed" || done.Connection.Status != "connected" || done.Account.ID.Value != "ou_reader" {
 				t.Fatal("Space connection failed", done.Status, done.ErrorCode, done.Connection)
 			}
-			if _, err := b.manager.larkClients.New(*done.Profile); err == nil {
+			if _, err := larkReaderForTest(b.manager, *done.Profile); err == nil {
 				t.Fatal("foreign Space accepted profile reference")
 			}
 			var discovery lark.Discovery

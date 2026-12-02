@@ -11,6 +11,7 @@ import (
 // queues. The core supplies immutable targets and rechecks access after reading.
 // Missing functions denote unsupported capabilities, never another provider.
 type Reads struct {
+	Messages   func(context.Context, platform.CLIProfile, platform.AccountIdentity, MessageReadRequest) (json.RawMessage, error)
 	Target     func(context.Context, platform.CLIProfile, platform.ReadTargetRequest, platform.AccessContext) (json.RawMessage, error)
 	Invalidate func(error) string
 	Diagnostic func(error) error
@@ -36,3 +37,13 @@ type ReadError struct {
 
 func (e *ReadError) Error() string { return "platform read failed" }
 func (e *ReadError) Unwrap() error { return e.Cause }
+
+// MessageReadRequest selects exactly one bounded native read; adapters strictly decode Messages.
+type MessageReadRequest struct {
+	MessageID string
+	Messages  *json.RawMessage
+}
+
+func (r MessageReadRequest) Valid() bool {
+	return (r.MessageID != "") != (r.Messages != nil) && (r.Messages == nil || len(*r.Messages) <= 32<<10 && json.Valid(*r.Messages))
+}

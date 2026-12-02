@@ -4,11 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/lark/settings"
+	larktypes "github.com/go-aie/teamx/internal/platform/lark/types"
 )
 
 // Times retain the API's native millisecond strings. Requests use Unix seconds.
@@ -49,18 +48,9 @@ type MessagePage struct {
 	HasMore   bool      `json:"has_more"`
 	PageToken string    `json:"page_token"`
 }
-type MessagesRequest struct {
-	ChatID    string `json:"chat_id"`
-	Start     int64  `json:"start_time"`
-	End       int64  `json:"end_time"`
-	PageSize  int    `json:"page_size"`
-	PageToken string `json:"page_token,omitempty"`
-}
+type MessagesRequest = larktypes.MessagesRequest
 
-func nativeID(s, prefix string) bool { return settings.NativeID(s, prefix) }
-func (r MessagesRequest) Valid() bool {
-	return nativeID(r.ChatID, "oc_") && r.Start > 0 && r.End >= r.Start && r.PageSize >= 1 && r.PageSize <= 50 && len(r.PageToken) <= 8192 && !strings.ContainsAny(r.PageToken, "\x00\r\n")
-}
+func nativeID(s, prefix string) bool { return larktypes.NativeID(s, prefix) }
 func (m Message) valid() bool {
 	created, e1 := strconv.ParseInt(m.Created, 10, 64)
 	updated, e2 := strconv.ParseInt(m.Updated, 10, 64)

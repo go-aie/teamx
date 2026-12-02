@@ -8,7 +8,8 @@ import (
 
 	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/registry"
-	"github.com/go-aie/teamx/internal/platform/scion"
+	scionsettings "github.com/go-aie/teamx/internal/platform/scion/settings"
+	sciontypes "github.com/go-aie/teamx/internal/platform/scion/types"
 )
 
 type scionRepositoriesRequest struct {
@@ -54,29 +55,29 @@ func (m *roomManager) checkScionRepositoriesLocked(ctx context.Context, req scio
 	return a, err
 }
 
-func (m *roomManager) listScionRepositories(ctx context.Context, req scionRepositoriesRequest) (scion.RepositoryPage, error) {
+func (m *roomManager) listScionRepositories(ctx context.Context, req scionRepositoriesRequest) (sciontypes.RepositoryPage, error) {
 	m.mu.Lock()
 	a, err := m.checkScionRepositoriesLocked(ctx, req)
 	m.mu.Unlock()
 	if err != nil {
-		return scion.RepositoryPage{}, err
+		return sciontypes.RepositoryPage{}, err
 	}
-	q := scion.QueryScope{Owner: req.RoomIdentity, Target: req.Target, Binding: scionBinding(a), Profile: *a.CLIProfile, PlatformVersion: a.PlatformVersion}
+	q := scionsettings.QueryScope{Owner: req.RoomIdentity, Target: req.Target, Binding: scionBinding(a), Profile: *a.CLIProfile, PlatformVersion: a.PlatformVersion}
 	reader, err := m.scionReads()
 	if err != nil {
-		return scion.RepositoryPage{}, err
+		return sciontypes.RepositoryPage{}, err
 	}
-	page, err := reader.ListRepositories(ctx, func(ctx context.Context, q scion.QueryScope, args ...string) ([]byte, error) {
+	page, err := reader.ListRepositories(ctx, func(ctx context.Context, q scionsettings.QueryScope, args ...string) ([]byte, error) {
 		return m.executeNotificationAccount(ctx, scionNotificationAccess(q), args...)
 	}, q, req.Query, req.PageToken)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	current, checkErr := m.checkScionRepositoriesLocked(ctx, req)
 	if checkErr != nil {
-		return scion.RepositoryPage{}, checkErr
+		return sciontypes.RepositoryPage{}, checkErr
 	}
 	if scionBinding(current) != q.Binding {
-		return scion.RepositoryPage{}, ErrConflict
+		return sciontypes.RepositoryPage{}, ErrConflict
 	}
 	return page, notificationRoomError(err)
 }

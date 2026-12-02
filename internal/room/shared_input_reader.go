@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"github.com/go-aie/teamx/internal/inputstream"
-	"github.com/go-aie/teamx/internal/platform/gitlab"
 	"os"
 	"slices"
 )
@@ -49,7 +48,7 @@ func (s *inputSession) addSharedCatalog(c *inputstream.Catalog) error {
 	}
 	for physical, records := range streams {
 		slices.SortFunc(records, func(a, b inputstream.StoredRecord) int { return cmp.Compare(a.Location.Seq, b.Location.Seq) })
-		projection, err := gitlab.InputCapability().Codec.Decode(records[0].Schema, records[0].Payload)
+		projection, err := v.input.Codec.Decode(records[0].Schema, records[0].Payload)
 		if err != nil {
 			return err
 		}

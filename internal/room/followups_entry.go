@@ -57,8 +57,22 @@ func (s *Store) checkReferenceRoom(state RoomSnapshot) error {
 		if err != nil {
 			return err
 		}
-		if _, err := s.loadActionsLocked(h.MemberIdentity); err != nil {
+		actions, err := s.loadActionsLocked(h.MemberIdentity)
+		if err != nil {
 			return err
+		}
+		for _, a := range actions {
+			if a.Status != "unknown" {
+				continue
+			}
+			var caps platform.ReferenceCapabilities
+			if s.catalog != nil {
+				caps, _ = s.catalog.ReferenceCapabilities(a.Target.Provider)
+			}
+			cap, ok := caps.Actions[a.Request.Operation]
+			if !ok || cap.Execute == nil {
+				return fmt.Errorf("%w: unresolved action %s requires %s/%s", ErrVersion, a.Request.ID, a.Target.Provider, a.Request.Operation)
+			}
 		}
 		files, err := followupFiles(filepath.Join(s.actionRoot(h.MemberIdentity), "targets"), "targets")
 		if err != nil {

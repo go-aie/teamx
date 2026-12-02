@@ -6,7 +6,7 @@ import (
 	larksettings "github.com/go-aie/teamx/internal/platform/lark/settings"
 
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/lark"
+	lark "github.com/go-aie/teamx/internal/platform/lark/types"
 )
 
 // A nil field preserves the current value. In particular, a present empty
@@ -34,7 +34,7 @@ func (in platformMemberInput) verifiedPrivateIDs() []string {
 }
 
 func validMemberPrivateChat(c lark.Chat, account platform.AccountIdentity, id string) bool {
-	return c.Valid() && c.ID == id && c.Mode == "p2p" && c.Relation.Kind == "peer" && c.Relation.ValidFor(account, id)
+	return lark.ValidMemberPrivateChat(c, account, id)
 }
 
 func validMemberChatIDs(ids []string) bool { return larksettings.ValidChatIDs(ids) }

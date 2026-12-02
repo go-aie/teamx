@@ -25,7 +25,7 @@ func NormalizeRepository(origin, value string) (string, error) {
 }
 
 // NativeExecute is bounded, account-pinned transport, supplied by the application.
-type NativeExecute func(context.Context, QueryScope, ...string) ([]byte, error)
+type NativeExecute = settings.NativeExecute
 type Issue struct {
 	Schema  string `json:"schema"`
 	Repo    string `json:"repo"`

@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/go-aie/teamx/internal/platform/lark"
+	larksettings "github.com/go-aie/teamx/internal/platform/lark/settings"
 )
 
 // These explicit offline commands convert local notification settings/scopes.
@@ -43,7 +43,7 @@ func runNotificationsUpgradeWithCatalog(args []string, stdout, stderr io.Writer,
 	store := &Store{catalog: catalog, dir: abs, lock: lock, snapshotWriter: snapshotWriter{ops: defaultSnapshotOps()}}
 	defer store.Close()
 	m := &roomManager{store: store, platformCatalog: catalog}
-	m.initPlatform()
+	m.initOfflinePlatform()
 	if err := readSnapshot(m.indexPath(), &m.index, maxRoomsFileBytes); err != nil {
 		return err
 	}
@@ -54,7 +54,7 @@ func runNotificationsUpgradeWithCatalog(args []string, stdout, stderr io.Writer,
 		return err
 	}
 	if args[0] == "upgrade-lark" {
-		if _, ok := m.notificationAdapters[lark.MessagesSourceID]; !ok {
+		if _, ok := m.notificationAdapters[larksettings.MessagesSourceID]; !ok {
 			return fmt.Errorf("%w: lark notification capability not selected", ErrRequest)
 		}
 	}
@@ -63,7 +63,7 @@ func runNotificationsUpgradeWithCatalog(args []string, stdout, stderr io.Writer,
 		return err
 	}
 	larkSchema := 0
-	if adapter, ok := m.notificationAdapters[lark.MessagesSourceID]; ok {
+	if adapter, ok := m.notificationAdapters[larksettings.MessagesSourceID]; ok {
 		larkSchema = adapter.Source.Schema()
 	}
 	_, err = fmt.Fprintf(stdout, "Notification scope format: GitLab settings schema %d, sources schema 3; Lark sources schema %d; upgraded %d files. Subscription IDs, progress, frozen routes and receipts are preserved. Private .vN.bak backups and %s support recovery. After new deliveries, recover the latest complete state with a compatible binary; do not replace it with a pre-upgrade backup.\n", gitlabNotificationSchema, larkSchema, count, m.notificationUpgradeJournal())

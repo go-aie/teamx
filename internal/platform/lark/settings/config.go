@@ -1,6 +1,7 @@
 package settings
 
 import (
+	larktypes "github.com/go-aie/teamx/internal/platform/lark/types"
 	"slices"
 	"strings"
 	"time"
@@ -113,9 +114,7 @@ func (c Config) Includes(mode, id string) bool {
 func Component(s string) bool {
 	return len(s) > 0 && len(s) <= 128 && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == ""
 }
-func NativeID(s, prefix string) bool {
-	return strings.HasPrefix(s, prefix) && len(s) > len(prefix) && len(s) <= 256 && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == ""
-}
+func NativeID(s, prefix string) bool { return larktypes.NativeID(s, prefix) }
 
 type Binding struct {
 	PlatformID        string                   `json:"platform_id"`

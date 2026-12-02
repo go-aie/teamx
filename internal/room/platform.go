@@ -74,6 +74,10 @@ func (m *roomManager) initPlatform() {
 	m.initPlatformReferences()
 }
 
+func staticConnectionProvider(c *platforms.Connection) connectionProvider {
+	return connectionProvider{ValidMemberAccount: c.ValidMemberAccount, Normalize: c.Normalize, LegacyIdentity: c.LegacyIdentity, ValidProfile: c.ValidProfile}
+}
+
 func (m *roomManager) bindPlatformConnections() {
 	if m.connectionProviders == nil {
 		m.connectionProviders = make(map[string]connectionProvider)
@@ -82,7 +86,7 @@ func (m *roomManager) bindPlatformConnections() {
 				continue
 			}
 			c := definition.Connection
-			adapter := connectionProvider{ValidMemberAccount: c.ValidMemberAccount, Normalize: c.Normalize, LegacyIdentity: c.LegacyIdentity, ValidProfile: c.ValidProfile}
+			adapter := staticConnectionProvider(c)
 			if c.Bind != nil {
 				adapter.Runtime = c.Bind()
 				if adapter.Runtime.VerifyIdentity != nil {
@@ -94,6 +98,5 @@ func (m *roomManager) bindPlatformConnections() {
 			}
 			m.connectionProviders[definition.Type.Provider] = adapter
 		}
-		m.bindLarkNativeConsumers()
 	}
 }

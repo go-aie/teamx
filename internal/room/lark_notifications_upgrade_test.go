@@ -151,7 +151,7 @@ func TestLarkNotificationsUpgradeInterruptedCommitRecoveryAndConflict(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := &Store{dir: root, lock: lock, snapshotWriter: snapshotWriter{ops: defaultSnapshotOps()}}
+	store := &Store{catalog: defaultPlatformCatalog(), dir: root, lock: lock, snapshotWriter: snapshotWriter{ops: defaultSnapshotOps()}}
 	defer func() { _ = store.Close() }()
 	m := &roomManager{store: store, index: index}
 	rename := store.ops.rename
@@ -183,7 +183,7 @@ func TestLarkNotificationsUpgradeInterruptedCommitRecoveryAndConflict(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	store = &Store{dir: root, lock: lock, snapshotWriter: snapshotWriter{ops: defaultSnapshotOps()}}
+	store = &Store{catalog: defaultPlatformCatalog(), dir: root, lock: lock, snapshotWriter: snapshotWriter{ops: defaultSnapshotOps()}}
 	m.store = store
 	// An external third value cannot be overwritten by a recovery retry.
 	if err := os.WriteFile(path, []byte(`{"external":true}`), 0600); err != nil {
@@ -277,7 +277,7 @@ func TestLarkNotificationsUpgradeCommitUnknownRequiresReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := &Store{dir: root, lock: lock, snapshotWriter: snapshotWriter{ops: defaultSnapshotOps()}}
+	store := &Store{catalog: defaultPlatformCatalog(), dir: root, lock: lock, snapshotWriter: snapshotWriter{ops: defaultSnapshotOps()}}
 	defer store.Close()
 	rename, syncDir := store.ops.rename, store.ops.syncDir
 	sourceReplaced := false

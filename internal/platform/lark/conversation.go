@@ -3,33 +3,12 @@ package lark
 import (
 	"context"
 	"encoding/json"
-	"strings"
 
 	"github.com/go-aie/teamx/internal/platform"
+	larktypes "github.com/go-aie/teamx/internal/platform/lark/types"
 )
 
-// ConversationRelation is native relationship evidence, scoped to the actual
-// account (including app namespace, tenant and instance), never to a sender.
-// P2P relationships are immutable; incomplete evidence is never a peer proof.
-type ConversationRelation struct {
-	Account platform.AccountIdentity `json:"account"`
-	ChatID  string                   `json:"chat_id"`
-	Kind    string                   `json:"kind"` // self, peer, group
-	Peer    platform.ExternalID      `json:"peer,omitzero"`
-}
-
-func (r ConversationRelation) ValidFor(a platform.AccountIdentity, id string) bool {
-	if r.Account != a || !a.Valid() || a.Provider != "lark" || (a.Instance != Origin("feishu") && a.Instance != Origin("lark")) || a.Tenant.Namespace != "lark:tenant_key" || !strings.HasPrefix(a.ID.Namespace, "lark:open_id:cli_") || !nativeID(a.ID.Value, "ou_") || !nativeID(id, "oc_") || r.ChatID != id {
-		return false
-	}
-	switch r.Kind {
-	case "self", "group":
-		return r.Peer == (platform.ExternalID{})
-	case "peer":
-		return r.Peer.Namespace == a.ID.Namespace && nativeID(r.Peer.Value, "ou_") && r.Peer != a.ID
-	}
-	return false
-}
+type ConversationRelation = larktypes.ConversationRelation
 
 // NotificationChat verifies P2P membership before admitting automatic input.
 // Ordinary Chat/Messages reads remain available without this extra permission.

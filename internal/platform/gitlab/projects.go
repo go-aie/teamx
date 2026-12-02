@@ -7,18 +7,13 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	gitlabtypes "github.com/go-aie/teamx/internal/platform/gitlab/types"
 )
 
-// ProjectPage contains only metadata used by the human project picker.
-type Project struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-	Path string `json:"path_with_namespace"`
-}
-type ProjectPage struct {
-	Projects []Project `json:"projects"`
-	NextPage int       `json:"next_page"`
-}
+// Project values are shared with offline receipts without importing this runtime.
+type Project = gitlabtypes.Project
+type ProjectPage = gitlabtypes.ProjectPage
 
 func ValidProjectSearch(search string) bool {
 	return len(search) <= 256 && !strings.ContainsFunc(search, unicode.IsControl)

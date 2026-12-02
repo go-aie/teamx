@@ -25,6 +25,7 @@ func TestProductionImportBoundaries(t *testing.T) {
 	for {
 		var pkg struct {
 			ImportPath string
+			Imports    []string
 			Deps       []string
 		}
 		if err := decoder.Decode(&pkg); err == io.EOF {
@@ -41,10 +42,44 @@ func TestProductionImportBoundaries(t *testing.T) {
 			lower = lower || within(pkg.ImportPath, root+name)
 		}
 		service := strings.HasPrefix(pkg.ImportPath, root+"app/")
+		pureLark := pkg.ImportPath == root+"platform/lark/types"
+		pureScion := pkg.ImportPath == root+"platform/scion/types" || pkg.ImportPath == root+"workspace/scion/config"
+		if pureScion || pureLark {
+			for _, imported := range pkg.Imports {
+				if within(imported, "os") || within(imported, "syscall") {
+					t.Errorf("pure platform contract imports I/O package: %s imports %s", pkg.ImportPath, imported)
+				}
+			}
+		}
 		for _, dep := range pkg.Deps {
 			forbidden := within(dep, root+"inputstreamtest") || within(dep, root+"testutil")
 			if pkg.ImportPath == "github.com/go-aie/teamx/boot" || within(pkg.ImportPath, root+"room") {
 				forbidden = forbidden || dep == "github.com/go-aie/teamx/builtin/platforms"
+				// P2r.2e.1: all core consumers, including member receipts and
+				// guidance, must allow the GitLab implementation to be excluded.
+				forbidden = forbidden || (within(dep, root+"platform/gitlab") && dep != root+"platform/gitlab/types" && dep != root+"platform/gitlab/settings") || within(dep, root+"platform/gitlaboauth") ||
+					within(dep, root+"app/builtinplatforms/gitlab") || within(dep, "github.com/go-aie/teamx/builtin/platforms/gitlab")
+				// P2r.2e.2: Scion queries and static Workspace configuration
+				// cannot pull the native runtime or repository backend into core.
+				forbidden = forbidden || (within(dep, root+"platform/scion") && dep != root+"platform/scion/types" && dep != root+"platform/scion/settings") ||
+					(within(dep, root+"workspace/scion") && dep != root+"workspace/scion/config") ||
+					within(dep, root+"app/builtinplatforms/scion") || within(dep, "github.com/go-aie/teamx/builtin/platforms/scion")
+				// P2r.2e.3: account observations, chat metadata and legacy messages
+				// consume pure values or the selected runtime, never the native factory.
+				forbidden = forbidden || (within(dep, root+"platform/lark") && dep != root+"platform/lark/types" && dep != root+"platform/lark/settings") ||
+					within(dep, root+"app/builtinplatforms/lark") || within(dep, "github.com/go-aie/teamx/builtin/platforms/lark")
+			}
+			if pureScion || pureLark {
+				// net/url is deterministic parsing (its fmt dependency includes
+				// os); actual networking, process execution and native code are not.
+				forbidden = forbidden || (strings.Contains(strings.Split(dep, "/")[0], ".") && !(pkg.ImportPath == root+"workspace/scion/config" && dep == root+"workspace") && !(pureLark && (dep == root+"platform" || dep == root+"identity"))) ||
+					dep == "net" || within(dep, "net/http") || within(dep, "os/exec")
+			}
+			if pkg.ImportPath == root+"platform/gitlab/types" {
+				// This exact pure-value package is permitted in trimmed products;
+				// neither service code nor I/O may enter its transitive closure.
+				forbidden = forbidden || strings.HasPrefix(dep, "github.com/go-aie/teamx/") ||
+					within(dep, "net") || within(dep, "os") || within(dep, "syscall")
 			}
 			// Catalog validation, parsing and call tracking cannot pull the
 			// built-in selection or concrete providers into common consumers.
@@ -93,7 +128,7 @@ func TestProductionImportBoundaries(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"cmd/teamx", "internal/room", "internal/identity", "internal/persistence", "internal/app/agents", "internal/app/platforms", "internal/app/platformtools", "internal/inputstream", "internal/agent/dsh", "internal/platform", "internal/workspace", "internal/calendar"} {
+	for _, name := range []string{"cmd/teamx", "internal/room", "internal/identity", "internal/persistence", "internal/app/agents", "internal/app/platforms", "internal/app/platformtools", "internal/inputstream", "internal/agent/dsh", "internal/platform", "internal/platform/gitlab/types", "internal/platform/lark/types", "internal/platform/scion/types", "internal/workspace/scion/config", "internal/workspace", "internal/calendar"} {
 		if !checked["github.com/go-aie/teamx/"+name] {
 			t.Errorf("production graph missing %s", name)
 		}

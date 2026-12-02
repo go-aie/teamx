@@ -37,6 +37,7 @@ type Tool struct {
 // unbound source without I/O. Bind supplies source-specific admission/recovery;
 // the common host retains Room/member gates, persistence and lifecycle drain.
 type Source struct {
+	Upgrade       *NotificationUpgrade
 	Application   *NotificationApplication
 	BindExecution func(notification.Source, notification.RuntimeHost, NotificationExecution) (notification.Runtime, error)
 	ID            notification.SourceID
@@ -122,6 +123,9 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 				return nil, fmt.Errorf("%s: notification declaration mismatch", p)
 			}
 
+			if u := source.Upgrade; u != nil && (u.Supports == nil || u.Convert == nil || u.Journal == nil) {
+				return nil, fmt.Errorf("%s: incomplete notification upgrade", p)
+			}
 			if a := source.Application; a != nil {
 				if source.BindExecution == nil || a.Inspect == nil || a.Configure == nil || a.View == nil || a.Summary == nil || a.NeedsRecovery == nil || a.Recover == nil || a.Process != nil && (a.Process.OutputLimit <= 0 || a.Process.Error == nil) {
 					return nil, fmt.Errorf("%s: incomplete notification application", p)
@@ -249,6 +253,10 @@ func cloneDefinition(d Definition) Definition {
 	d.Type.NotificationChannels = slices.Clone(d.Type.NotificationChannels)
 	d.Sources = slices.Clone(d.Sources)
 	for i := range d.Sources {
+		if u := d.Sources[i].Upgrade; u != nil {
+			v := *u
+			d.Sources[i].Upgrade = &v
+		}
 		if a := d.Sources[i].Application; a != nil {
 			v := cloneNotificationApplication(*a)
 			d.Sources[i].Application = &v

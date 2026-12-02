@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/tool"
@@ -50,6 +51,22 @@ func TestCapabilityBasisSupportsIndependentProviderOperationAndTarget(t *testing
 				return result, nil
 			},
 		}}}}, nil
+	}
+	// Reopening an unresolved action requires the same selected provider.
+	bound, err := prepare(context.Background(), h.id, access)
+	if err != nil {
+		t.Fatal(err)
+	}
+	factories := []platforms.Factory{}
+	for _, d := range defaultPlatformCatalog().Definitions() {
+		factories = append(factories, func() platforms.Definition { return d })
+	}
+	factories = append(factories, func() platforms.Definition {
+		return platforms.Definition{Type: platform.TypeDefinition{Provider: "contract"}, References: &bound.Capabilities}
+	})
+	h.store.catalog, err = platforms.NewCatalog(factories...)
+	if err != nil {
+		t.Fatal(err)
 	}
 	q := referenceActionRequest{followupCommand: followupCommand{TurnNumber: 1}, TargetRef: ref, ID: "save-once", Operation: operation, Input: ActionInput{Body: "chosen content"}}
 	for _, failure := range []string{"missing", "wrong-account", "wrong-target", "wrong-kind", "old-credential", "business-basis"} {

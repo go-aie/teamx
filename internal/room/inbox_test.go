@@ -90,11 +90,12 @@ func (h *inboxHarness) reload(t *testing.T, reopen bool) {
 		}
 		dir := h.store.dir
 		adapters := h.store.notificationAdapters
+		catalog := h.store.catalog
 		if err := h.store.Close(); err != nil {
 			t.Fatal(err)
 		}
 		var err error
-		h.store, err = OpenStore(dir, h.id.RoomID)
+		h.store, err = openStoreWithCatalog(dir, h.id.RoomID, nil, catalog)
 		if err != nil {
 			t.Fatal(err)
 		}

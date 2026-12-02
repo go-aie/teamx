@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"context"
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
@@ -34,6 +35,9 @@ type QueryScope struct {
 	SubscriptionID  string                `json:"subscription_id"`
 	Target          notification.Target   `json:"target"`
 }
+
+// NativeExecute is bounded, account-pinned transport supplied by the application.
+type NativeExecute func(context.Context, QueryScope, ...string) ([]byte, error)
 
 func (s Subscription) Validate(owner platform.RoomIdentity) error { return s.State.Validate(owner) }
 func (s Subscription) InvalidateCredential() (notification.State, error) {

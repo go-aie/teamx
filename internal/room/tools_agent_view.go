@@ -7,7 +7,7 @@ import (
 
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/lark"
+	lark "github.com/go-aie/teamx/internal/platform/larkauth"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 

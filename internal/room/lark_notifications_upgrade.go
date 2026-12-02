@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/go-aie/teamx/internal/platform/lark"
+	larksettings "github.com/go-aie/teamx/internal/platform/lark/settings"
 	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
@@ -84,11 +84,11 @@ func (m *roomManager) upgradeLarkNotificationsLocked() (int, error) {
 				Schema int             `json:"schema"`
 				State  json.RawMessage `json:"state"`
 			}
-			if decodeNotificationJSON(before, &wire) != nil || wire.SourceID != lark.MessagesSourceID {
+			if decodeNotificationJSON(before, &wire) != nil || wire.SourceID != larksettings.MessagesSourceID {
 				return 0, ErrInvalid
 			}
-			if wire.Schema == 2 || wire.Schema == (&lark.Source{}).Schema() {
-				state, e := decodeLarkUpgradeState(wire.State, room.RoomIdentity)
+			if wire.Schema == 2 || wire.Schema == 3 {
+				state, e := m.store.decodeLarkUpgradeState(wire.State, room.RoomIdentity)
 				if e != nil {
 					return 0, e
 				}
@@ -107,11 +107,11 @@ func (m *roomManager) upgradeLarkNotificationsLocked() (int, error) {
 			if wire.Schema != 1 {
 				return 0, ErrVersion
 			}
-			wire.State, e = lark.UpgradeState(wire.State, room.RoomIdentity)
+			wire.State, _, e = convertSavedNotification(m.store.catalog, larksettings.MessagesSourceID, wire.State, 1, 2, room.RoomIdentity)
 			if e != nil {
 				return 0, fmt.Errorf("Room %s, %s: %w", room.RoomID, entry.Name(), e)
 			}
-			state, e := decodeLarkUpgradeState(wire.State, room.RoomIdentity)
+			state, e := m.store.decodeLarkUpgradeState(wire.State, room.RoomIdentity)
 			if e != nil || entry.Name() != "lark.messages."+state.Metadata().Key.SubscriptionID+".json" {
 				return 0, ErrInvalid
 			}
@@ -196,18 +196,21 @@ func commitLarkNotificationUpgrade(s *Store, j platformUpgrade) error {
 			Schema int             `json:"schema"`
 			State  json.RawMessage `json:"state"`
 		}
-		if decodeNotificationJSON(f.Before, &before) != nil || decodeNotificationJSON(f.After, &after) != nil || before.SourceID != lark.MessagesSourceID || after.SourceID != lark.MessagesSourceID || before.Schema != 1 || after.Schema != 2 {
+		if decodeNotificationJSON(f.Before, &before) != nil || decodeNotificationJSON(f.After, &after) != nil || before.SourceID != larksettings.MessagesSourceID || after.SourceID != larksettings.MessagesSourceID || before.Schema != 1 || after.Schema != 2 {
 			return ErrInvalid
 		}
 		var owner RoomIdentity
 		if json.Unmarshal(after.State, &owner) != nil || owner.RoomID != parts[1] {
 			return ErrInvalid
 		}
-		state, err := decodeLarkUpgradeState(after.State, owner)
-		if err != nil || parts[3] != "lark.messages."+state.Metadata().Key.SubscriptionID+".json" {
+		state, err := s.decodeLarkUpgradeState(after.State, owner)
+		if err != nil {
+			return err
+		}
+		if parts[3] != "lark.messages."+state.Metadata().Key.SubscriptionID+".json" {
 			return ErrInvalid
 		}
-		candidate, err := lark.UpgradeState(before.State, owner)
+		candidate, _, err := convertSavedNotification(s.catalog, larksettings.MessagesSourceID, before.State, 1, 2, owner)
 		if err != nil || !equalPlatformJSON(candidate, after.State) {
 			return ErrInvalid
 		}
@@ -264,8 +267,8 @@ func validateLarkUpgradeDirectories(root, roomID string) error {
 	return nil
 }
 
-func decodeLarkUpgradeState(raw []byte, owner RoomIdentity) (notification.State, error) {
-	state, err := (&lark.Source{}).Decode(raw, owner)
+func (s *Store) decodeLarkUpgradeState(raw []byte, owner RoomIdentity) (notification.State, error) {
+	_, state, err := convertSavedNotification(s.catalog, larksettings.MessagesSourceID, raw, 2, 2, owner)
 	if err != nil {
 		return nil, err
 	}

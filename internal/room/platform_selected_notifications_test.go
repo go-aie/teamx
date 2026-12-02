@@ -83,7 +83,6 @@ func TestSelectedLarkNotificationReaderAndMemberConfig(t *testing.T) {
 			return original(q)
 		}
 	})
-	h.m.larkClients = nil
 	h.start() // Real fixture CLI reads through the selected shared native factory.
 	before := h.state()
 	enabled := false

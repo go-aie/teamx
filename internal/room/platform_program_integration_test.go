@@ -38,7 +38,7 @@ func managedLarkUpgradeFixture(t *testing.T, h *larkHarness, next string) {
 	if err := h.m.startPlatformConnections(home); err != nil {
 		t.Fatal(err)
 	}
-	if h.m.larkClients.Executable(*h.c.CLIProfile) != next {
+	if larkExecutableForTest(h.m, *h.c.CLIProfile) != next {
 		t.Fatal("assembly selected another program")
 	}
 }
@@ -180,7 +180,8 @@ func TestManagedLarkNotificationsUseRuntimeWithoutMemberTools(t *testing.T) {
 			return
 		}
 	}
-	t.Fatal("upgraded collector did not finish")
+	after := h.state()
+	t.Fatalf("upgraded collector did not finish: before=%v after=%v retry=%v search=%+v", before.LastFull, after.LastFull, after.RetryAt, after.Search)
 }
 
 func TestOnboardingAdapterFailureCategories(t *testing.T) {

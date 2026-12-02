@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/go-aie/teamx/internal/workspace"
-	workspacescion "github.com/go-aie/teamx/internal/workspace/scion"
+	scionconfig "github.com/go-aie/teamx/internal/workspace/scion/config"
 )
 
 // Kind-less snapshots retain their original Git semantics without rewriting.
@@ -18,7 +18,7 @@ func normalizeWorkspaceBackend(w workspaceConfig, suggestion bool) (workspaceCon
 	if w.Repository.Kind != "scion" {
 		return workspaceConfig{}, ErrRequest
 	}
-	source, err := workspacescion.Normalize(workspace.Source{URL: w.Repository.URL, Branch: w.Repository.Branch})
+	source, err := scionconfig.Normalize(workspace.Source{URL: w.Repository.URL, Branch: w.Repository.Branch})
 	if err != nil {
 		return workspaceConfig{}, fmt.Errorf("%w: invalid Scion workspace repository", ErrRequest)
 	}

@@ -42,7 +42,6 @@ func (m *roomManager) startPlatformConnections(home string) error {
 			return fmt.Errorf("%s connection runtime: %w", definition.Type.Provider, err)
 		}
 	}
-	m.bindLarkNativeConsumers()
 	return nil
 }
 

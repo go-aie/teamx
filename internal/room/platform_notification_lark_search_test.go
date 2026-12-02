@@ -20,9 +20,10 @@ import (
 // Compose the search adapter only in this disposable manager, before any state
 // exists. Keep its production Admit/Reader and the shared delivery lifecycle.
 func composeLarkSearch(h *larkHarness) {
-	a := h.m.notificationAdapters[lark.MessagesSourceID]
-	// SearchSource is already the production adapter.
-	h.m.notificationAdapters[lark.MessagesSourceID] = a
+	// The fixture replaced the native account runtime after manager construction.
+	// Bind to that same runtime before any state/worker exists, so program/storage
+	// upgrades and notification readers keep one owner, as production assembly does.
+	h.m.notificationAdapters = notificationAdaptersFor(h.m, h.m.platformCatalog)
 	h.m.initPlatformNotifications()
 	h.m.notifications.Clock = h.clock.get
 }

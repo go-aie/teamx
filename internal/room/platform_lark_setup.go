@@ -15,7 +15,7 @@ func (m *roomManager) startLarkSetupLocked(w http.ResponseWriter, req larkAuthRe
 	s, ctx, err := m.prepareLarkSetupLocked(req)
 	if err != nil {
 		m.mu.Unlock()
-		writeLarkReadError(w, err)
+		m.writeToolReadError(w, err, "lark")
 		return
 	}
 	view := s.larkAuthView

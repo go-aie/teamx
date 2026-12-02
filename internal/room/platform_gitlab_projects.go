@@ -9,8 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-aie/teamx/internal/app/platformtools"
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/gitlab"
+	gitlabtypes "github.com/go-aie/teamx/internal/platform/gitlab/types"
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
 
@@ -54,13 +55,13 @@ func (m *roomManager) checkGitLabProjectsLocked(ctx context.Context, req gitlabP
 	return a, secret, nil
 }
 
-func (m *roomManager) listGitLabProjects(ctx context.Context, req gitlabProjectsRequest) (gitlab.ProjectPage, error) {
+func (m *roomManager) listGitLabProjects(ctx context.Context, req gitlabProjectsRequest) (gitlabtypes.ProjectPage, error) {
 	reader, err := m.gitlabReads()
 	if err != nil {
-		return gitlab.ProjectPage{}, err
+		return gitlabtypes.ProjectPage{}, err
 	}
 	if !reader.ValidProjectSearch(req.Search) || req.Page < 0 || req.Page > 1000 {
-		return gitlab.ProjectPage{}, ErrRequest
+		return gitlabtypes.ProjectPage{}, ErrRequest
 	}
 	if req.Page == 0 {
 		req.Page = 1
@@ -70,7 +71,7 @@ func (m *roomManager) listGitLabProjects(ctx context.Context, req gitlabProjects
 	a, secret, err := m.checkGitLabProjectsLocked(ctx, req, nil)
 	if err != nil {
 		m.mu.Unlock()
-		return gitlab.ProjectPage{}, err
+		return gitlabtypes.ProjectPage{}, err
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	call := &platformCall{owner: req.RoomIdentity, platformID: a.PlatformID}
@@ -80,15 +81,15 @@ func (m *roomManager) listGitLabProjects(ctx context.Context, req gitlabProjects
 	call.Call = m.platformCalls.Register(call, cancel)
 	m.mu.Unlock()
 	defer m.finishPlatformCall(call)
-	var page gitlab.ProjectPage
+	var page gitlabtypes.ProjectPage
 	if req.verifyID != 0 {
-		var p gitlab.Project
+		var p gitlabtypes.Project
 		p, err = reader.GetProject(callCtx, m.gitlabAccountRead(req.RoomIdentity, a, secret), req.verifyID)
 		if err == nil && p.Path != req.verifyPath {
 			err = ErrConflict
 		}
 		if err == nil {
-			page.Projects = []gitlab.Project{p}
+			page.Projects = []gitlabtypes.Project{p}
 		}
 	} else {
 		page, err = reader.ListProjects(callCtx, m.gitlabAccountRead(req.RoomIdentity, a, secret), req.Search, req.Page)
@@ -96,7 +97,7 @@ func (m *roomManager) listGitLabProjects(ctx context.Context, req gitlabProjects
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, _, checkErr := m.checkGitLabProjectsLocked(callCtx, req, &a); checkErr != nil {
-		return gitlab.ProjectPage{}, checkErr
+		return gitlabtypes.ProjectPage{}, checkErr
 	}
 	return page, err
 }
@@ -129,19 +130,16 @@ func (m *roomManager) serveGitLabProjects(w http.ResponseWriter, r *http.Request
 }
 
 func writePlatformSetupReadError(w http.ResponseWriter, err error) {
-	if code := gitlab.ProjectReadErrorCode(err); code != "" {
-		status := http.StatusBadGateway
-		switch code {
-		case "permission_denied":
-			status = http.StatusForbidden
-		case "credential":
-			status = http.StatusUnauthorized
-		case "not_found":
-			status = http.StatusNotFound
-		case "invalid_request":
-			status = http.StatusBadRequest
-		case "rate_limited":
-			status = http.StatusTooManyRequests
+	var read *platformtools.ReadError
+	if errors.As(err, &read) && read.Status >= 400 && read.Status <= 599 && json.Valid(read.Body) {
+		w.WriteHeader(read.Status)
+		_ = json.NewEncoder(w).Encode(read.Body)
+		return
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		status, code := http.StatusRequestTimeout, "cancelled"
+		if errors.Is(err, context.DeadlineExceeded) {
+			status, code = http.StatusGatewayTimeout, "timeout"
 		}
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(struct {
@@ -149,5 +147,5 @@ func writePlatformSetupReadError(w http.ResponseWriter, err error) {
 		}{code})
 		return
 	}
-	writeLarkReadError(w, err)
+	writeAPIError(w, toolRuntimeError(err))
 }

@@ -201,7 +201,8 @@ path=a[2]`, 1)
 		// The raw bounded endpoint shares the same entry admission and pinned
 		// profile as tools run. Each fixture rejects the other profile identity.
 		result, err := h.m.readLark(t.Context(), larkReadRequest{ServiceInfo: h.svc.info, Caller: agentCaller(h.members[0].AgentID, h.members[0].MembershipID), Tool: p.ToolEntryID, MessageID: "om_000"})
-		if err != nil || result.(lark.Message).ID != "om_000" {
+		var message lark.Message
+		if err != nil || json.Unmarshal(result, &message) != nil || message.ID != "om_000" {
 			t.Fatal(err, result)
 		}
 		var discard bytes.Buffer

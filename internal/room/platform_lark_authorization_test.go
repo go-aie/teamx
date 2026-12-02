@@ -263,17 +263,12 @@ func connectSucceedWithNativeProfile(t *testing.T, m *roomManager, s *larkAuthSe
 	t.Helper()
 	p, _ := roomAuthProfile(t)
 	m.mu.Lock()
-	if m.larkClients == nil {
-		// Synthetic profiles can share a name, but fixtures must not share queues.
-		setLarkClientsForTest(m, lark.NewClientFactory(0, 0, 0))
-	}
-	clients := m.larkClients
+	accounts, err := m.larkAccounts()
 	m.mu.Unlock()
-	client, err := clients.New(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	validation, err := client.Verify(context.Background())
+	validation, err := accounts.Verify(context.Background(), p)
 	if err != nil {
 		t.Fatal(err)
 	}

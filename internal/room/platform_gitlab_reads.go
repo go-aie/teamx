@@ -6,16 +6,17 @@ import (
 	"net/url"
 
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/gitlab"
+	gitlabtypes "github.com/go-aie/teamx/internal/platform/gitlab/types"
+	"github.com/go-aie/teamx/internal/platform/gitlabauth"
 )
 
 // Native DTOs stay provider-owned. The owner retains the original OAuth lease,
 // Call, member admission and version checks, including late-result rejection.
 type gitlabReadRuntime interface {
-	ReadAPI(context.Context, string, platform.AccessCredential, http.RoundTripper, string, url.Values, http.Header, int64) (gitlab.APIResponse, error)
+	ReadAPI(context.Context, string, platform.AccessCredential, http.RoundTripper, string, url.Values, http.Header, int64) (gitlabauth.APIResponse, error)
 	ValidProjectSearch(string) bool
-	ListProjects(context.Context, gitlab.ReadAPI, string, int) (gitlab.ProjectPage, error)
-	GetProject(context.Context, gitlab.ReadAPI, int64) (gitlab.Project, error)
+	ListProjects(context.Context, gitlabauth.ReadAPI, string, int) (gitlabtypes.ProjectPage, error)
+	GetProject(context.Context, gitlabauth.ReadAPI, int64) (gitlabtypes.Project, error)
 	VerifyProject(context.Context, string, string, platform.AccessCredential, http.RoundTripper) (int64, error)
 }
 

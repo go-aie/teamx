@@ -4,12 +4,11 @@ import (
 	"context"
 
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/lark"
 	"github.com/go-aie/teamx/internal/platform/larkauth"
 )
 
-// The account family consumes only this native contract; its DTOs stay owned
-// by Lark. Other native consumers migrate in their respective batches.
+// The account family consumes Lark-owned pure authorization values. The
+// selected runtime retains its native factory and request queues.
 type larkAccountRuntime interface {
 	Discover(context.Context, string, string) (larkauth.Discovery, error)
 	Verify(context.Context, platform.CLIProfile) (platform.Validation, error)
@@ -24,13 +23,10 @@ func (m *roomManager) larkAccounts() (larkAccountRuntime, error) {
 	return r, nil
 }
 
-// Temporary assembly bridge for the remaining legacy chat-picker
-// and UI consumers. This aliases the selected factory, never another resource.
-func (m *roomManager) bindLarkNativeConsumers() {
-	m.larkClients = nil
-	if r, ok := m.connectionProviders["lark"].Runtime.Native.(interface{ Clients() *lark.ClientFactory }); ok {
-		m.larkClients = r.Clients()
-	}
+// A display-only observation of the same selected runtime; never probes a program.
+func (m *roomManager) larkManagedProgram() bool {
+	r, ok := m.connectionProviders["lark"].Runtime.Native.(interface{ ManagedProgram() bool })
+	return ok && r.ManagedProgram()
 }
 
 func (m *roomManager) larkSupportsPin() bool {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
+	larktypes "github.com/go-aie/teamx/internal/platform/lark/types"
 )
 
 const CLIVersion = "1.0.99"
@@ -24,15 +25,8 @@ func validExecutable(path string) bool {
 func ValidProfile(p platform.CLIProfile) bool {
 	return p.Version == 1 && validExecutable(p.Executable) && namePattern.MatchString(p.Profile) && p.Profile != "." && p.Profile != ".." && (p.Brand == "feishu" || p.Brand == "lark") && p.CLIVersion == CLIVersion
 }
-func Origin(brand string) string {
-	if brand == "feishu" {
-		return "https://open.feishu.cn"
-	}
-	if brand == "lark" {
-		return "https://open.larksuite.com"
-	}
-	return ""
-}
+func Origin(brand string) string { return larktypes.Origin(brand) }
+
 func ValidAccount(a platform.AccountIdentity, p platform.CLIProfile) bool {
 	return a.Valid() && a.Provider == "lark" && a.Instance == Origin(p.Brand) && strings.HasPrefix(a.ID.Namespace, "lark:open_id:cli_") && strings.HasPrefix(a.ID.Value, "ou_") && a.Tenant.Namespace == "lark:tenant_key" && a.Tenant.Value != ""
 }

@@ -100,7 +100,7 @@ func (s *inputSession) renderInputPage(a inputstream.ReadAttempt, page inputPage
 			if !ok {
 				return nil, inputstream.ErrExpired
 			}
-			projection, err := p.store.notificationCapabilities("gitlab").Input.Codec.Decode(rec.Schema, rec.Payload)
+			projection, err := v.input.Codec.Decode(rec.Schema, rec.Payload)
 			if err != nil {
 				return nil, err
 			}

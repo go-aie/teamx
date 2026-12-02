@@ -5,11 +5,10 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"slices"
-	"strings"
 	"time"
 
-	"github.com/go-aie/teamx/internal/platform/lark"
+	lark "github.com/go-aie/teamx/internal/platform/lark/types"
+	"github.com/go-aie/teamx/internal/platform/larkauth"
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
 
@@ -52,28 +51,21 @@ func (m *roomManager) checkLarkChatsLocked(ctx context.Context, req larkChatsReq
 	if err != nil {
 		return a, err
 	}
-	if a.PlatformVersion != req.PlatformVersion || a.CLIProfile == nil || !lark.ValidAccount(a.Identity, *a.CLIProfile) || expected != nil && (a.PlatformVersion != expected.PlatformVersion || larkBinding(a) != larkBinding(*expected) || *a.CLIProfile != *expected.CLIProfile) {
+	if a.PlatformVersion != req.PlatformVersion || a.CLIProfile == nil || !larkauth.ValidAccount(a.Identity, *a.CLIProfile) || expected != nil && (a.PlatformVersion != expected.PlatformVersion || larkBinding(a) != larkBinding(*expected) || *a.CLIProfile != *expected.CLIProfile) {
 		return a, ErrConflict
 	}
 	return a, nil
 }
 
 func (m *roomManager) listLarkChats(ctx context.Context, req larkChatsRequest) (lark.ChatPage, error) {
-	if req.ChatID != "" && (req.member != nil || req.Query != "" || req.PageToken != "" || !(lark.Chat{ID: req.ChatID, Mode: "group"}).Valid()) {
-		return lark.ChatPage{}, ErrRequest
-	}
-	if len(req.PageToken) > 8192 || strings.ContainsAny(req.PageToken, "\x00\r\n") {
-		return lark.ChatPage{}, ErrRequest
-	}
 	if req.Type == "" {
 		req.Type = "all"
 	}
-	personnel := req.member != nil && req.Type == "p2p"
-	search := lark.ChatSearchRequest{Query: req.Query, Type: req.Type, PageToken: req.PageToken, PersonnelOnly: personnel}
-	if req.member != nil && req.Type != "group" && req.Type != "p2p" {
-		return lark.ChatPage{}, ErrRequest
+	query := lark.ChatQuery{Audience: "human", Type: req.Type, Query: req.Query, PageToken: req.PageToken, ChatID: req.ChatID, VerifyIDs: req.verifyIDs}
+	if req.member != nil {
+		query.Audience = "member"
 	}
-	if req.Type != "all" && req.Type != "group" && req.Type != "p2p" || req.Query != "" && !search.Valid() {
+	if !query.Valid() {
 		return lark.ChatPage{}, ErrRequest
 	}
 	m.mu.Lock()
@@ -93,84 +85,13 @@ func (m *roomManager) listLarkChats(ctx context.Context, req larkChatsRequest) (
 	call.Call = m.platformCalls.Register(call, cancel)
 	m.mu.Unlock()
 	defer m.finishPlatformCall(call)
-	client, err := m.larkClients.New(*a.CLIProfile)
-	if err != nil {
-		return lark.ChatPage{}, err
+	reader, ok := m.connectionProviders["lark"].Runtime.Native.(interface {
+		QueryChats(context.Context, registry.Account, lark.ChatQuery) (lark.ChatPage, error)
+	})
+	if !ok {
+		return lark.ChatPage{}, ErrConflict
 	}
-	var page lark.ChatPage
-	if req.ChatID != "" {
-		var chat lark.Chat
-		chat, err = client.Chat(callCtx, a.Identity, req.ChatID)
-		if err == nil {
-			page.Chats = []lark.Chat{chat}
-		}
-	} else if len(req.verifyIDs) > 0 {
-		page.Chats = []lark.Chat{}
-		for _, id := range req.verifyIDs {
-			var chat lark.Chat
-			if personnel {
-				chat, err = client.NotificationChat(callCtx, a.Identity, id)
-			} else {
-				chat, err = client.Chat(callCtx, a.Identity, id)
-			}
-			if err != nil {
-				break
-			}
-			if personnel && !validMemberPrivateChat(chat, a.Identity, id) {
-				err = conflictReason("private.chat_ids", "not a verified personnel conversation", "Use an existing personnel p2p chat_id from this account; groups, bots, self chats and user open_id values are not supported.")
-				break
-			}
-			if !personnel && chat.Mode != "group" && chat.Mode != "topic" {
-				err = ErrRequest
-				break
-			}
-			page.Chats = append(page.Chats, chat)
-		}
-	} else if req.Query != "" {
-		page, err = client.SearchChats(callCtx, a.Identity, search)
-	} else {
-		pageSize := 100
-		if personnel {
-			// Personnel candidates need independent native relationship reads.
-			// Bound that work per directory page like the name-search page.
-			pageSize = 20
-		}
-		page, err = client.Chats(callCtx, a.Identity, lark.ChatsRequest{PageSize: pageSize, PageToken: req.PageToken})
-	}
-	if err == nil && req.member != nil && len(req.verifyIDs) == 0 {
-		if !personnel {
-			page.Chats = slices.DeleteFunc(page.Chats, func(c lark.Chat) bool { return c.Mode == "p2p" })
-		} else {
-			candidates := page.Chats
-			page.Chats = []lark.Chat{}
-			for _, candidate := range candidates {
-				if candidate.Mode != "p2p" {
-					continue
-				}
-				chat, readErr := client.NotificationChat(callCtx, a.Identity, candidate.ID)
-				if readErr != nil {
-					code := lark.ErrorCode(readErr)
-					if code != "conversation_unverified" && code != "permission_denied" && code != "query_failed" {
-						err = readErr
-						break
-					}
-					warning := lark.ChatSearchWarning{Source: "user", Code: code}
-					if !slices.Contains(page.SearchWarnings, warning) {
-						page.SearchWarnings = append(page.SearchWarnings, warning)
-					}
-					continue
-				}
-				if validMemberPrivateChat(chat, a.Identity, candidate.ID) {
-					// Search may carry the person's localized name rather than a
-					// blank P2P metadata title. IDs and relationship come from re-read.
-					if candidate.Name != "" {
-						chat.Name = candidate.Name
-					}
-					page.Chats = append(page.Chats, chat)
-				}
-			}
-		}
-	}
+	page, err := reader.QueryChats(callCtx, a, query)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, checkErr := m.checkLarkChatsLocked(callCtx, req, &a); checkErr != nil {
@@ -183,7 +104,7 @@ func (m *roomManager) listLarkChats(ctx context.Context, req larkChatsRequest) (
 		if saveErr := m.recordLarkReadFailureLocked(a, err); saveErr != nil {
 			return lark.ChatPage{}, saveErr
 		}
-		return lark.ChatPage{}, err
+		return lark.ChatPage{}, managedPlatformError(toolRuntimeError(err))
 	}
 	return page, nil
 }
@@ -202,7 +123,7 @@ func (m *roomManager) serveLarkChats(w http.ResponseWriter, r *http.Request) {
 	}
 	page, err := m.listLarkChats(r.Context(), req)
 	if err != nil {
-		writeLarkReadError(w, err)
+		m.writeToolReadError(w, err, "lark")
 		return
 	}
 	_ = json.NewEncoder(w).Encode(page)

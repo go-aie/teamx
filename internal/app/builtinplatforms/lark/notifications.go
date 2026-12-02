@@ -97,11 +97,13 @@ func notificationApplication() *platforms.NotificationApplication {
 }
 func BindExecution(source notification.Source, host notification.RuntimeHost, e platforms.NotificationExecution) (notification.Runtime, error) {
 	bound, err := BindSource(source, SourceBindings{Reader: func(q lark.QueryScope) (lark.MessageReader, error) {
-		native, ok := e.Runtime.Native.(interface{ Clients() *lark.ClientFactory })
-		if !ok || native.Clients() == nil {
+		native, ok := e.Runtime.Native.(interface {
+			MessageReader(platform.CLIProfile) (lark.MessageReader, error)
+		})
+		if !ok {
 			return nil, notification.ErrRequest
 		}
-		return native.Clients().New(q.Profile)
+		return native.MessageReader(q.Profile)
 	}})
 	if err != nil {
 		return notification.Runtime{}, err

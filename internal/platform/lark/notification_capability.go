@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"strings"
 
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/notification"
@@ -44,13 +43,6 @@ func conversationEvidencePath(s platform.SourceRef) string {
 	b, _ := json.Marshal([]any{s.Instance, r.RecipientID, r.AccountTenant, r.ChatID})
 	h := sha256.Sum256(b)
 	return "lark-conversations/conversation_" + hex.EncodeToString(h[:]) + ".json"
-}
-
-func (r ConversationRelation) MatchesSource(source platform.SourceRef) bool {
-	s := source.Reference
-	return source.Provider == "lark" && strings.HasPrefix(r.Account.ID.Namespace, "lark:open_id:cli_") && r.ValidFor(r.Account, s.ChatID.Value) && r.Account.Instance == source.Instance &&
-		r.Account.ID == s.RecipientID && (!s.AccountTenant.Valid() || r.Account.Tenant == s.AccountTenant) &&
-		s.ChatID.Namespace == "lark:chat_id:"+r.Account.ID.Namespace[len("lark:open_id:"):]
 }
 
 func inspectNotificationAdmission(item notification.Item, evidence json.RawMessage) (notification.Admission, error) {

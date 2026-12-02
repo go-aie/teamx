@@ -1,15 +1,18 @@
 package lark
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 
 	"github.com/go-aie/teamx/internal/app/platformtools"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/lark"
+	larktypes "github.com/go-aie/teamx/internal/platform/lark/types"
 )
 
 type TargetPage = platformtools.TargetPage
@@ -30,7 +33,7 @@ func ReadTarget(ctx context.Context, q platform.ReadTargetRequest, access platfo
 }
 
 func (r *ConnectionRuntime) Reads() platformtools.Reads {
-	return platformtools.Reads{Diagnostic: readDiagnostic,
+	return platformtools.Reads{Diagnostic: readDiagnostic, Messages: r.readMessages,
 		Invalidate: func(err error) string {
 			code := lark.ErrorCode(err)
 			switch code {
@@ -64,7 +67,20 @@ func (r *ConnectionRuntime) Reads() platformtools.Reads {
 	}
 }
 
-func (r *ConnectionRuntime) ReadMessages(ctx context.Context, p platform.CLIProfile, a platform.AccountIdentity, messages *lark.MessagesRequest, id string) (any, error) {
+func (r *ConnectionRuntime) readMessages(ctx context.Context, p platform.CLIProfile, a platform.AccountIdentity, q platformtools.MessageReadRequest) (json.RawMessage, error) {
+	if !q.Valid() {
+		return nil, &lark.Error{Code: "invalid_request"}
+	}
+	var messages lark.MessagesRequest
+	if q.Messages != nil {
+		dec := json.NewDecoder(bytes.NewReader(*q.Messages))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&messages) != nil || dec.Decode(new(any)) != io.EOF || !messages.Valid() {
+			return nil, &lark.Error{Code: "invalid_request"}
+		}
+	} else if !larktypes.NativeID(q.MessageID, "om_") {
+		return nil, &lark.Error{Code: "invalid_request"}
+	}
 	if !lark.ValidAccount(a, p) {
 		return nil, platform.ErrCredential
 	}
@@ -72,10 +88,16 @@ func (r *ConnectionRuntime) ReadMessages(ctx context.Context, p platform.CLIProf
 	if err != nil {
 		return nil, err
 	}
-	if messages != nil {
-		return client.Messages(ctx, a, *messages)
+	var result any
+	if q.Messages != nil {
+		result, err = client.Messages(ctx, a, messages)
+	} else {
+		result, err = client.Message(ctx, a, q.MessageID)
 	}
-	return client.Message(ctx, a, id)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(result)
 }
 
 func readDiagnostic(err error) error {

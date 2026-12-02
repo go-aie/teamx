@@ -38,8 +38,10 @@ func blockedLarkSearch(t *testing.T) (*larkHarness, *settlingSearchReader, <-cha
 	finish := func() { once.Do(func() { close(r.release) }) }
 	t.Cleanup(finish)
 	h.m.notifications.Source(lark.MessagesSourceID).(*lark.SearchSource).Reader = func(q lark.QueryScope) (lark.MessageReader, error) {
-		client, err := h.m.larkClients.New(q.Profile)
-		r.Client = client
+		client, err := larkReaderForTest(h.m, q.Profile)
+		if client != nil {
+			r.Client = client.(*lark.Client)
+		}
 		return r, err
 	}
 	h.clock.add(3 * time.Second)

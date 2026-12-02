@@ -111,7 +111,7 @@ func (m *roomManager) servePlatforms(w http.ResponseWriter, r *http.Request) {
 			Platforms           []managedPlatform              `json:"platforms"`
 			ScionManagedProgram bool                           `json:"scion_managed_program,omitempty"`
 			LarkManagedProgram  bool                           `json:"lark_managed_program,omitempty"`
-		}{m.platformGuidanceLocked(), platforms, m.scionManagedProgram(), m.larkClients.ManagedProgram()})
+		}{m.platformGuidanceLocked(), platforms, m.scionManagedProgram(), m.larkManagedProgram()})
 		return
 	}
 	if r.Method != http.MethodPost {

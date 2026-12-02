@@ -13,7 +13,6 @@ import (
 
 	"github.com/go-aie/actorx"
 	"github.com/go-aie/teamx/internal/inputstream"
-	"github.com/go-aie/teamx/internal/platform/gitlab"
 	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
@@ -27,6 +26,7 @@ func inputMember(id MemberIdentity) inputstream.Member {
 }
 
 type sharedInputView struct {
+	input    *notification.InputCapability
 	root     inputstream.SharedRoot
 	snapshot inputstream.Snapshot
 	records  map[uint64]inputstream.StoredRecord
@@ -47,6 +47,7 @@ type sharedInputStorage struct {
 	maintenance       sync.Mutex
 	store             *Store
 	repository        *inputstream.Repository
+	input             *notification.InputCapability
 	owner             actorx.Addr
 	view              atomic.Pointer[sharedInputView]
 	operations        atomic.Uint64
@@ -179,7 +180,7 @@ func (p *sharedInputStorage) publish() error {
 	if err != nil {
 		return err
 	}
-	v := &sharedInputView{root: root, snapshot: snap}
+	v := &sharedInputView{root: root, snapshot: snap, input: p.input}
 	old := p.view.Load()
 	if old != nil && old.snapshot.Through == snap.Through && old.snapshot.Reclaimed == snap.Reclaimed {
 		v.records = old.records
@@ -227,12 +228,15 @@ func (s *Store) sharedInputs(create bool) (*sharedInputStorage, error) {
 	if err := s.check(true); err != nil {
 		return nil, err
 	}
-	codec := gitlab.InputCapability().Codec
-	repo, err := inputstream.OpenSharedRepository(s.dir, inbox, "project-events", codec, inputPersistence{s})
+	input, err := s.sharedInputCapability()
 	if err != nil {
 		return nil, err
 	}
-	p := &sharedInputStorage{store: s, repository: repo}
+	repo, err := inputstream.OpenSharedRepository(s.dir, inbox, "project-events", input.Codec, inputPersistence{s})
+	if err != nil {
+		return nil, err
+	}
+	p := &sharedInputStorage{store: s, repository: repo, input: input}
 	if err = p.publish(); err != nil {
 		return nil, err
 	}
@@ -282,7 +286,7 @@ func (v *sharedInputView) entry(id MemberIdentity, l inputstream.Location) (Inbo
 	if !allowed {
 		return InboxEntry{}, ErrIdentity
 	}
-	item, err := gitlab.InputCapability().DecodeStoredInput(rec)
+	item, err := v.input.DecodeStoredInput(rec)
 	if err != nil {
 		return InboxEntry{}, err
 	}
@@ -312,7 +316,7 @@ func (s *service) receiveSharedInbox(ctx context.Context, item notification.Item
 		return ErrIdentity
 	}
 	_, err = sharedOwnerValue(ctx, p, func() (inputstream.Receipt, error) {
-		q, err := gitlab.InputCapability().EncodeStoredInput(item)
+		q, err := p.input.EncodeStoredInput(item)
 		if err != nil {
 			return inputstream.Receipt{}, err
 		}

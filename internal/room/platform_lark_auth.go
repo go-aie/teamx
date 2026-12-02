@@ -170,7 +170,7 @@ func (m *roomManager) serveLarkAuth(w http.ResponseWriter, r *http.Request) {
 			err = ctx.Err()
 		}
 		if err != nil {
-			writeLarkReadError(w, err)
+			m.writeToolReadError(w, err, "lark")
 			return
 		}
 		_ = json.NewEncoder(w).Encode(result)
@@ -219,18 +219,18 @@ func (m *roomManager) serveLarkAuth(w http.ResponseWriter, r *http.Request) {
 		defer m.finishPlatformCall(call)
 		validation, err := accounts.Verify(ctx, *req.Profile)
 		if err != nil {
-			writeLarkReadError(w, err)
+			m.writeToolReadError(w, err, "lark")
 			return
 		}
 		for _, c := range before.Platforms {
 			if c.Provider == "lark" && c.CLIProfile != nil && c.CLIProfile.Profile == req.Profile.Profile && c.Validation.Account.Valid() && c.Validation.Account != validation.Account {
-				writeLarkReadError(w, &lark.Error{Code: "identity_mismatch"})
+				m.writeToolReadError(w, &lark.Error{Code: "identity_mismatch"}, "lark")
 				return
 			}
 		}
 		check, err := accounts.CheckPermissions(ctx, *req.Profile, validation.Account)
 		if err != nil {
-			writeLarkReadError(w, err)
+			m.writeToolReadError(w, err, "lark")
 			return
 		}
 		m.mu.Lock()
