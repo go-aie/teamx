@@ -47,6 +47,9 @@ func TestReferenceCapabilitiesWithoutGitlabOrNotification(t *testing.T) {
 		},
 	}}
 	m.initPlatformReferences() // preserves independently supplied static capabilities
+	if len(m.referenceExecutors) != 0 || len(m.actionResolvers) != 0 || len(m.referenceResolvers) != 0 {
+		t.Fatal("missing catalog registered native execution fallbacks")
+	}
 	caps, err := m.referenceCapabilities("fixture")
 	if err != nil || caps.Resolve != nil || !access.Valid() || !target.Valid() {
 		t.Fatal(err)

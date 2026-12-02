@@ -5,7 +5,6 @@ package room
 import (
 	"context"
 	"encoding/json"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +19,7 @@ func TestLarkSearchSettingsBrowser(t *testing.T) {
 	if os.Getenv("TEAMX_LARK_SCOPE_BROWSER") != "1" {
 		t.Skip("optional local Chromium acceptance")
 	}
+	t.Setenv("USER", humanCaller.ID)
 	h := newLarkSearchHarness(t)
 	cfg := h.m.defaultLarkConfig(h.c.ID)
 	cfg.Enabled = false
@@ -33,11 +33,12 @@ func TestLarkSearchSettingsBrowser(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(h.dir, "directory.json"), raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(h.m)
+	server := browserTestServer(t, h.m)
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "node", "testdata/lark_search_settings_browser.cjs", server.URL).CombinedOutput()
+	input, _ := json.Marshal(h.room.RoomIdentity)
+	out, err := exec.CommandContext(ctx, "node", "testdata/lark_search_settings_browser.cjs", server.URL, string(input)).CombinedOutput()
 	if err != nil {
 		t.Fatalf("browser: %v\n%s", err, out)
 	}

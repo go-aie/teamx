@@ -21,7 +21,7 @@ func TestPlatformMemberNotificationPatchPreservesRangeAndStart(t *testing.T) {
 	now := time.Unix(100, 123456789).UTC()
 	notifications := notification.New(notification.Host{}, &lark.SearchSource{})
 	notifications.Clock = func() time.Time { return now }
-	m := &roomManager{notifications: notifications}
+	m := &roomManager{notifications: notifications, platformCatalog: defaultPlatformCatalog()}
 	id := MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}
 	platformID := strings.Repeat("c", 32)
 	in := platformMemberInput{PlatformID: platformID, PlatformVersion: 2, AddChatIDs: []string{"oc_selected"}}

@@ -5,140 +5,36 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/notification"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/go-aie/teamx/internal/platform/lark/settings"
+
+	"github.com/go-aie/teamx/internal/platform"
+	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
-var MessagesSourceID = notification.SourceID{Provider: "lark", Channel: "messages"}
+var MessagesSourceID = settings.MessagesSourceID
 
-const DefaultIntervalSeconds = 10
+const DefaultIntervalSeconds = settings.DefaultIntervalSeconds
 
-// PrivateConfig selects proven person-to-person conversations. Saved selections
-// survive switching to all, or disabling this category.
-type PrivateConfig struct {
-	Enabled bool     `json:"enabled"`
-	Scope   string   `json:"scope"`
-	ChatIDs []string `json:"chat_ids"`
-}
-type GroupConfig struct {
-	Scope       string   `json:"scope,omitempty"`
-	Enabled     bool     `json:"enabled"`
-	ChatIDs     []string `json:"chat_ids"`
-	MessageMode string   `json:"message_mode"`
-	AtMe        bool     `json:"at_me"`
-	AtAll       bool     `json:"at_all"`
-}
-type Config struct {
-	Enabled         bool                `json:"enabled"`
-	PlatformID      string              `json:"platform_id"`
-	Target          notification.Target `json:"target"`
-	Private         PrivateConfig       `json:"private"`
-	Groups          GroupConfig         `json:"groups"`
-	IntervalSeconds int                 `json:"interval_seconds"`
-	BackfillSeconds int                 `json:"backfill_seconds"`
-	BackfillStart   time.Time           `json:"backfill_start,omitzero"`
-}
+type PrivateConfig = settings.PrivateConfig
+type GroupConfig = settings.GroupConfig
+type Config = settings.Config
 
-// DefaultConfig is a draft only; reading it never creates a subscription.
-func DefaultConfig(platformID string) Config {
-	return Config{Enabled: true, PlatformID: platformID, Private: PrivateConfig{Enabled: true, Scope: "all"}, Groups: GroupConfig{MessageMode: "mentions", AtMe: true}, IntervalSeconds: DefaultIntervalSeconds}
-}
-func (c Config) DiscoverPrivate() bool { return c.Private.Enabled && c.Private.Scope == "all" }
+func DefaultConfig(id string) Config           { return settings.DefaultConfig(id) }
+func NormalizeConfig(c Config) (Config, error) { return settings.NormalizeConfig(c) }
 
-func normalizeChatIDs(ids []string) ([]string, error) {
-	if len(ids) > 32 {
-		return nil, notification.ErrRequest
-	}
-	out := slices.Clone(ids)
-	slices.Sort(out)
-	if len(slices.Compact(slices.Clone(out))) != len(out) {
-		return nil, notification.ErrRequest
-	}
-	for _, id := range out {
-		if !nativeID(id, "oc_") {
-			return nil, notification.ErrRequest
-		}
-	}
-	return out, nil
-}
-func NormalizeConfig(c Config) (Config, error) {
-	if c.IntervalSeconds == 0 {
-		c.IntervalSeconds = DefaultIntervalSeconds
-	}
-	if c.Private.Scope == "" {
-		c.Private.Scope = "all"
-	}
-	if c.Groups.MessageMode == "" {
-		c.Groups.MessageMode = "mentions"
-	}
-	start, err := notification.NormalizeBackfill(c.BackfillSeconds, c.BackfillStart)
-	if err != nil {
-		return c, err
-	}
-	c.BackfillStart = start
-	if !component(c.PlatformID) || !c.Target.Valid() || c.Target.Mode != "inbox" ||
-		(c.Private.Scope != "all" && c.Private.Scope != "specified") ||
-		(c.Groups.Scope != "" && c.Groups.Scope != "specified" && c.Groups.Scope != "all") ||
-		(c.Groups.MessageMode != "mentions" && c.Groups.MessageMode != "all") ||
-		c.Private.Enabled && c.Private.Scope == "specified" && len(c.Private.ChatIDs) == 0 ||
-		c.Groups.Enabled && c.Groups.Scope != "all" && len(c.Groups.ChatIDs) == 0 ||
-		c.Enabled && !c.Private.Enabled && !c.Groups.Enabled ||
-		c.IntervalSeconds < 3 || c.IntervalSeconds > 3600 {
-		return c, notification.ErrRequest
-	}
-	if c.Private.ChatIDs, err = normalizeChatIDs(c.Private.ChatIDs); err != nil {
-		return c, err
-	}
-	if c.Groups.ChatIDs, err = normalizeChatIDs(c.Groups.ChatIDs); err != nil {
-		return c, err
-	}
-	for _, id := range c.Private.ChatIDs {
-		if slices.Contains(c.Groups.ChatIDs, id) {
-			return c, notification.ErrRequest
-		}
-	}
-	return c, nil
-}
+func normalizeChatIDs(ids []string) ([]string, error) { return settings.NormalizeChatIDs(ids) }
 
-// Includes checks category and range before any sender/message exception. Native
-// P2P relationship proof is checked separately before message bodies are read.
-func (c Config) Includes(chat Chat) bool {
-	switch chat.Mode {
-	case "p2p":
-		return c.Private.Enabled && (c.Private.Scope == "all" || slices.Contains(c.Private.ChatIDs, chat.ID))
-	case "group", "topic":
-		return c.Groups.Enabled && (c.Groups.Scope == "all" || slices.Contains(c.Groups.ChatIDs, chat.ID))
-	}
-	return false
-}
-func component(s string) bool {
-	return len(s) > 0 && len(s) <= 128 && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == ""
-}
+func component(s string) bool { return settings.Component(s) }
 
-type Binding struct {
-	PlatformID        string                   `json:"platform_id"`
-	Generation        string                   `json:"generation"`
-	Account           platform.AccountIdentity `json:"account"`
-	CredentialVersion uint64                   `json:"credential_version"`
-	Fingerprint       string                   `json:"fingerprint"`
-}
+type Binding = settings.Binding
 
-func (b Binding) Valid() bool {
-	return component(b.PlatformID) && component(b.Generation) && b.Account.Valid() && b.Account.Provider == "lark" && (b.Account.Instance == Origin("feishu") || b.Account.Instance == Origin("lark")) && b.Account.Tenant.Namespace == "lark:tenant_key" && b.Account.Tenant.Value != "" && strings.HasPrefix(b.Account.ID.Namespace, "lark:open_id:cli_") && nativeID(b.Account.ID.Value, "ou_") && b.CredentialVersion > 0 && len(b.Fingerprint) == 64 && strings.Trim(b.Fingerprint, "0123456789abcdef") == ""
-}
-
-type Scan struct {
-	Start int64  `json:"start"`
-	End   int64  `json:"end"`
-	Token string `json:"page_token,omitempty"`
-	Pages int    `json:"pages"`
-}
+type Scan = settings.Scan
 
 type ChatProgress struct {
 	NeedsVerification bool      `json:"needs_verification,omitempty"`
@@ -416,3 +312,5 @@ func Retire(s State) (State, error) {
 	n.RuntimeState.Reset(false, false)
 	return n, n.Validate(n.RoomIdentity)
 }
+
+func (s State) NotificationOwner() platform.RoomIdentity { return s.RoomIdentity }

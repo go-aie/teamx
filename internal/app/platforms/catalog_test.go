@@ -239,3 +239,36 @@ func TestSelectedProcessAdapterIsStaticAndIsolated(t *testing.T) {
 		}
 	}
 }
+
+func TestNotificationApplicationSelectionIsValidatedAndDetached(t *testing.T) {
+	c, err := platforms.NewCatalog(scionplatform.Definition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := notification.SourceID{Provider: "scion", Channel: "workitems"}
+	a, ok := c.NotificationApplication(id)
+	if !ok || a.Process == nil {
+		t.Fatal("selected notification application missing")
+	}
+	expected := a.Process.OutputLimit
+	a.Process.OutputLimit = 0
+	d := c.Definitions()[0]
+	d.Sources[0].Application.Process.OutputLimit = 1
+	current, ok := c.NotificationApplication(id)
+	if !ok || current.Process.OutputLimit != expected {
+		t.Fatal("application query mutated catalog")
+	}
+	if _, ok = c.NotificationApplication(notification.SourceID{Provider: "gitlab", Channel: "todos"}); ok {
+		t.Fatal("unselected application acquired defaults")
+	}
+	for _, change := range []func(*platforms.Source){
+		func(s *platforms.Source) { s.BindExecution = nil },
+		func(s *platforms.Source) { s.Application.Configure = nil },
+		func(s *platforms.Source) { s.Application.Inspect = nil },
+		func(s *platforms.Source) { s.Application.Process.Error = nil },
+	} {
+		if _, err := platforms.NewCatalog(func() platforms.Definition { d := scionplatform.Definition(); change(&d.Sources[0]); return d }); err == nil {
+			t.Fatal("incomplete application accepted")
+		}
+	}
+}

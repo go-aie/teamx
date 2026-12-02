@@ -11,9 +11,15 @@ import (
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
-func requireGitlabRepositoryScope(a registry.Account) error {
-	if a.Authorization.CredentialID != "" && !strings.Contains(" "+a.Authorization.Scopes+" ", " write_repository ") {
-		return fmt.Errorf("%w: Git over HTTPS requires explicit write_repository authorization; import an application with api and write_repository and log in again", ErrRequest)
+func (m *roomManager) requireRepositoryScope(a registry.Account) error {
+	app, ok := m.platformCatalog.WorkspaceApplication(a.Identity.Provider)
+	if !ok || app.ManagedGit == nil {
+		return ErrRequest
+	}
+	if app.RepositoryScope != nil {
+		if err := app.RepositoryScope(a); err != nil {
+			return fmt.Errorf("%w: %s", ErrRequest, err)
+		}
 	}
 	return nil
 }
@@ -64,7 +70,7 @@ func (m *roomManager) prepareWorkspaceGitLocked(ctx context.Context, req toolsRe
 	if err != nil {
 		return p, nil, nil, err
 	}
-	if err := requireGitlabRepositoryScope(account); err != nil {
+	if err := m.requireRepositoryScope(account); err != nil {
 		return p, nil, nil, err
 	}
 	for _, member := range saved.Members {
@@ -85,17 +91,18 @@ func (m *roomManager) prepareWorkspaceGitLocked(ctx context.Context, req toolsRe
 	if err != nil {
 		return p, nil, nil, ErrRequest
 	}
-	tools := workspacePlatformTools(*saved.Workspace.Binding)
-	if saved.PlatformToolsVersion > 0 {
-		tools = filepath.Join(tools, "git-only")
+
+	app, ok := m.platformCatalog.WorkspaceApplication(saved.Workspace.Binding.Provider)
+	if !ok || app.ManagedGit == nil {
+		return p, nil, nil, ErrRequest
 	}
-	p.Definition = tool.Definition{Name: "workspace-git", Executable: "git", Environment: map[string]string{"TEAMX_PLATFORM_TOKEN": "token", "TEAMX_GITLAB_TOOLS": "tools", "GIT_ASKPASS": "askpass", "GIT_TERMINAL_PROMPT": "no_prompt"}}
-	p.Values = map[string]string{"token": secret.Reveal(), "tools": filepath.Join(m.roomDir(req.RoomID), tools), "askpass": cli, "no_prompt": "0"}
-	// Override local credential helpers and redirect settings; Git's askpass checks
-	// the precise saved repository before answering a password prompt.
-	req.Args = append([]string{"-c", "credential.helper=", "-c", "http.followRedirects=false", command, resolved.record.URL + "/" + saved.Workspace.Binding.Project + ".git"}, req.Args[1:]...)
-	// Args are carried privately on the process rather than altering caller intent.
-	p.Args = req.Args
+	directory := p.Directory
+	p, err = app.ManagedGit(workspaceApplicationRequest(saved, false), m.roomDir(req.RoomID), cli, req.Args)
+	if err != nil {
+		return p, nil, nil, err
+	}
+	p.Directory = directory
+
 	callCtx, cancel := context.WithCancel(ctx)
 	call := &platformCall{owner: req.RoomIdentity, agentID: req.Caller.ID, membershipID: req.Caller.MembershipID, tool: "workspace-git", platformID: account.PlatformID, account: account, secret: secret}
 	call.Call = m.platformCalls.Register(call, cancel)

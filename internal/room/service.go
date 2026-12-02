@@ -1157,9 +1157,12 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		return
 	}
 	code, status := "failed", http.StatusInternalServerError
-	var scionErr scionQueryError
+	var notificationErr interface {
+		error
+		NotificationCode() string
+	}
 	switch {
-	case errors.As(err, &scionErr) && scionErr == "permission_denied":
+	case errors.As(err, &notificationErr) && notificationErr.NotificationCode() == "permission_denied":
 		code, status = "permission_denied", http.StatusForbidden
 	case errors.Is(err, ErrVersion):
 		code, status = "schema_switch_required", http.StatusConflict

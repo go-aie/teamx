@@ -130,10 +130,10 @@ func (s *service) prepareDSHMaterialsFor(ctx context.Context, input UnreadChange
 			}
 			remaining--
 			after = message.Seq
-			if message.Author.Kind != "integration" || message.Source == nil || (message.Source.Provider != "gitlab" && message.Source.Provider != "lark") {
+			if message.Author.Kind != "integration" || message.Source == nil {
 				continue
 			}
-			found := findNotificationImages(message.Text, *message.Source)
+			found := s.store.catalog.FindImages(message.Text, *message.Source)
 			if found.References == 0 {
 				continue
 			}
@@ -159,10 +159,10 @@ func (s *service) prepareDSHMaterialsFor(ctx context.Context, input UnreadChange
 			continue
 		}
 		entry := page.Entries[0]
-		if entry.payloadType() != InboxPlatformNotification || (entry.Item.Source.Provider != "gitlab" && entry.Item.Source.Provider != "lark") {
+		if entry.payloadType() != InboxPlatformNotification {
 			continue
 		}
-		found := findNotificationImages(entry.Item.Text, entry.Item.Source)
+		found := s.store.catalog.FindImages(entry.Item.Text, entry.Item.Source)
 		if found.References == 0 {
 			continue
 		}

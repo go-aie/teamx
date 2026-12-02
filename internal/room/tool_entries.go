@@ -67,7 +67,13 @@ func (m *roomManager) toolAvailability(file registry.Snapshot, p registry.Record
 		executable = d.Executable
 	}
 	if d.Provider == "lark" && account.CLIProfile != nil {
-		executable = m.larkClients.Executable(*account.CLIProfile)
+		if runtime, ok := m.connectionProviders[d.Provider].Runtime.Native.(interface {
+			Executable(platform.CLIProfile) string
+		}); ok {
+			executable = runtime.Executable(*account.CLIProfile)
+		} else {
+			executable = ""
+		}
 	}
 	available := tool.ExecutableAvailable(executable) && tool.DependenciesAvailable(d)
 	if !d.InternalOnly && available {
@@ -79,7 +85,7 @@ func (m *roomManager) toolAvailability(file registry.Snapshot, p registry.Record
 	// GitLab's HTTP adapters do not depend on its external CLI.
 	if d.Provider == "gitlab" || d.Provider == "lark" && available {
 		s.Capabilities = append(s.Capabilities, "read")
-		if d.Provider == "lark" && !m.larkClients.SupportsPin() {
+		if d.Provider == "lark" && !m.larkSupportsPin() {
 			s.ActionDisabledReason = "Account-pinned actions are unavailable on this server."
 			return
 		}

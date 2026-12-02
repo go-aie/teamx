@@ -348,7 +348,7 @@ func (r *searchRunner) Step(ctx context.Context) (time.Duration, bool) {
 			ms, _ := strconv.ParseInt(m.Created, 10, 64)
 			floor := max(s.Baseline.Unix(), chat.Completed-searchOverlap)
 			before := s.Metrics.NewItems
-			if ms >= s.Baseline.UnixMilli() && ms/1000 >= floor && s.Config.Includes(chat.Chat) && (chat.Chat.Mode == "p2p") == (q.ChatType == "p2p") && (q.FromID == "" || m.Sender.Type == "user" && m.Sender.ID == q.FromID) {
+			if ms >= s.Baseline.UnixMilli() && ms/1000 >= floor && s.Config.Includes(chat.Chat.Mode, chat.Chat.ID) && (chat.Chat.Mode == "p2p") == (q.ChatType == "p2p") && (q.FromID == "" || m.Sender.Type == "user" && m.Sender.ID == q.FromID) {
 				s.acceptMessage(m, chat)
 			}
 			s = s.Expire(limits.ExpireBefore).(State)
@@ -407,7 +407,7 @@ func (r *searchRunner) Step(ctx context.Context) (time.Duration, bool) {
 
 func (s *State) completeSearchChats() {
 	for id, p := range s.Chats {
-		if !s.Config.Includes(p.Chat) {
+		if !s.Config.Includes(p.Chat.Mode, p.Chat.ID) {
 			continue
 		}
 		completed := int64(0)

@@ -2,6 +2,7 @@ package lark_test
 
 import (
 	"errors"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"testing"
 
 	larkplatform "github.com/go-aie/teamx/internal/app/builtinplatforms/lark"
@@ -40,5 +41,16 @@ func TestSourceBindingDefersAccountReaderAndKeepsSearchCodec(t *testing.T) {
 		if _, err := larkplatform.BindSource(source, bindings); err == nil {
 			t.Fatal("unsupported source accepted", source)
 		}
+	}
+}
+
+func TestMessagesExecutionBindingDoesNotFallbackWithoutSelectedNativeRuntime(t *testing.T) {
+	host := &runtimeHost{}
+	runtime, err := larkplatform.BindExecution(&lark.SearchSource{}, host, platforms.NotificationExecution{})
+	if err != nil || host.reads != 0 {
+		t.Fatal("binding accessed accounts", err)
+	}
+	if _, err = runtime.Source.(*lark.SearchSource).Reader(lark.QueryScope{}); !errors.Is(err, notification.ErrRequest) || host.reads != 0 {
+		t.Fatal("missing native runtime fell back", err)
 	}
 }

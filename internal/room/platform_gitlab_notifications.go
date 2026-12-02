@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/platforms"
-	"github.com/go-aie/teamx/internal/platform/gitlab"
+	gitlab "github.com/go-aie/teamx/internal/platform/gitlab/settings"
 	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
@@ -63,13 +63,7 @@ func (m *roomManager) gitlabNotificationPath(owner RoomIdentity) string {
 }
 
 func gitlabRetired(state notification.State) bool {
-	switch s := state.(type) {
-	case gitlab.EventsState:
-		return s.Retired
-	case gitlab.TodosState:
-		return s.Retired
-	}
-	return true
+	return state.Metadata().Key.Source.Provider != "gitlab" || state.Metadata().Retired
 }
 
 func (m *roomManager) loadGitLabNotificationsLocked(owner RoomIdentity) error {
@@ -223,11 +217,11 @@ func (m *roomManager) gitlabNotificationViewForTargetLocked(owner RoomIdentity, 
 	if err != nil {
 		return gitlabNotificationView{}, notificationRoomError(err)
 	}
-	events, err := m.currentEventsForTargetLocked(owner, id, target)
+	events, err := m.currentEventsObservationLocked(owner, id, target)
 	if err != nil {
 		return gitlabNotificationView{}, err
 	}
-	todos, err := m.currentTodosForTargetLocked(owner, id, target)
+	todos, err := m.currentTodosObservationLocked(owner, id, target)
 	if err != nil {
 		return gitlabNotificationView{}, err
 	}
@@ -309,17 +303,17 @@ func (m *roomManager) gitlabSettingsAppliedLocked(owner RoomIdentity, cfg gitlab
 }
 
 func (m *roomManager) gitlabStateAppliedLocked(owner RoomIdentity, cfg gitlab.NotificationConfig, state notification.State) bool {
-	if !gitlabConfigApplied(cfg, state) {
+	if !m.gitlabConfigApplied(cfg, state) {
 		return false
 	}
-	switch s := state.(type) {
-	case gitlab.EventsState:
+	switch s := m.gitlabNotificationObservation(state).(type) {
+	case gitlab.EventsSubscription:
 		if !cfg.EventConfig().Enabled {
 			return !s.Config.Enabled
 		}
 		account, _, err := m.resolvePlatformAccountLocked(owner, cfg.PlatformID, "gitlab")
 		return err == nil && account.UserID == s.UserID && account.Generation == s.Binding.PlatformGeneration && account.URL == s.Binding.URL
-	case gitlab.TodosState:
+	case gitlab.TodosSubscription:
 		if !cfg.TodoConfig().Enabled {
 			return !s.Config.Enabled
 		}
@@ -332,12 +326,12 @@ func (m *roomManager) gitlabStateAppliedLocked(owner RoomIdentity, cfg gitlab.No
 	return false
 }
 
-func gitlabConfigApplied(cfg gitlab.NotificationConfig, state notification.State) bool {
+func (m *roomManager) gitlabConfigApplied(cfg gitlab.NotificationConfig, state notification.State) bool {
 	if gitlabRetired(state) || state.Metadata().PlatformID != cfg.PlatformID || state.Metadata().Target != cfg.Target {
 		return false
 	}
-	switch s := state.(type) {
-	case gitlab.EventsState:
+	switch s := m.gitlabNotificationObservation(state).(type) {
+	case gitlab.EventsSubscription:
 		if !cfg.EventConfig().Enabled {
 			return !s.Config.Enabled
 		}
@@ -346,7 +340,7 @@ func gitlabConfigApplied(cfg gitlab.NotificationConfig, state notification.State
 			expected.BackfillSeconds, expected.BackfillStart = s.Config.BackfillSeconds, s.Config.BackfillStart
 		}
 		return reflect.DeepEqual(s.Config, expected)
-	case gitlab.TodosState:
+	case gitlab.TodosSubscription:
 		if !cfg.TodoConfig().Enabled {
 			return !s.Config.Enabled
 		}
@@ -367,6 +361,12 @@ func checkGitLabNotificationSources(cfg gitlab.NotificationConfig) error {
 }
 
 func (m *roomManager) configureGitLabNotifications(ctx context.Context, owner RoomIdentity, version uint64, cfg gitlab.NotificationConfig) (result gitlabNotificationView, returnedErr error) {
+	if _, ok := m.platformCatalog.NotificationApplication(gitlab.EventsSourceID); !ok {
+		return gitlabNotificationView{}, ErrRequest
+	}
+	if _, ok := m.platformCatalog.NotificationApplication(gitlab.TodosSourceID); !ok {
+		return gitlabNotificationView{}, ErrRequest
+	}
 	if err := checkGitLabNotificationSources(cfg); err != nil {
 		return gitlabNotificationView{}, err
 	}
@@ -552,11 +552,11 @@ func (m *roomManager) configureGitLabNotifications(ctx context.Context, owner Ro
 			if channel == "events" {
 				runtime := cfg.EventConfig()
 				runtime.BackfillSeconds, runtime.BackfillStart = m.gitlabChannelBackfill(owner, cfg, key)
-				_, err = m.configureEventsSubscription(ctx, key, revision, runtime)
+				_, err = m.configureEventsNotification(ctx, key, revision, runtime)
 			} else {
 				runtime := cfg.TodoConfig()
 				runtime.BackfillSeconds, runtime.BackfillStart = m.gitlabChannelBackfill(owner, cfg, key)
-				_, err = m.configureTodosSubscription(ctx, key, revision, runtime)
+				_, err = m.configureTodosNotification(ctx, key, revision, runtime)
 			}
 			if err != nil {
 				applyErrors[channel] = "apply_failed"
@@ -792,10 +792,10 @@ func (m *roomManager) gitlabChannelBackfill(owner RoomIdentity, cfg gitlab.Notif
 		return cfg.BackfillSeconds, cfg.BackfillStart
 	}
 	if state, ok := m.notifications.StateLocked(key); ok {
-		switch s := state.(type) {
-		case gitlab.EventsState:
+		switch s := m.gitlabNotificationObservation(state).(type) {
+		case gitlab.EventsSubscription:
 			return s.Config.BackfillSeconds, s.Config.BackfillStart
-		case gitlab.TodosState:
+		case gitlab.TodosSubscription:
 			return s.Config.BackfillSeconds, s.Config.BackfillStart
 		}
 	}
@@ -805,10 +805,10 @@ func (m *roomManager) gitlabChannelBackfill(owner RoomIdentity, cfg gitlab.Notif
 			continue
 		}
 		baseline := time.Time{}
-		switch s := state.(type) {
-		case gitlab.EventsState:
+		switch s := m.gitlabNotificationObservation(state).(type) {
+		case gitlab.EventsSubscription:
 			baseline = s.Baseline
-		case gitlab.TodosState:
+		case gitlab.TodosSubscription:
 			baseline = s.Baseline
 		}
 		if !baseline.IsZero() && (start.IsZero() || baseline.Before(start)) {
@@ -855,4 +855,19 @@ func (m *roomManager) gitlabNotificationScopeTargetLocked(owner RoomIdentity, sc
 		}
 	}
 	return notification.Target{}
+}
+
+func (m *roomManager) gitlabNotificationObservation(state notification.State) any {
+	if state == nil || state.Metadata().Key.Source.Provider != "gitlab" {
+		return nil
+	}
+	app, ok := m.platformCatalog.NotificationApplication(state.Metadata().Key.Source)
+	if !ok || app.Inspect == nil {
+		return nil
+	}
+	v, ok := app.Inspect(platforms.NotificationNative(state))
+	if !ok {
+		return nil
+	}
+	return v
 }

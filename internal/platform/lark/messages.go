@@ -3,10 +3,12 @@ package lark
 import (
 	"context"
 	"encoding/json"
-	"github.com/go-aie/teamx/internal/platform"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/go-aie/teamx/internal/platform"
+	"github.com/go-aie/teamx/internal/platform/lark/settings"
 )
 
 // Times retain the API's native millisecond strings. Requests use Unix seconds.
@@ -55,9 +57,7 @@ type MessagesRequest struct {
 	PageToken string `json:"page_token,omitempty"`
 }
 
-func nativeID(s, prefix string) bool {
-	return strings.HasPrefix(s, prefix) && len(s) > len(prefix) && len(s) <= 256 && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == ""
-}
+func nativeID(s, prefix string) bool { return settings.NativeID(s, prefix) }
 func (r MessagesRequest) Valid() bool {
 	return nativeID(r.ChatID, "oc_") && r.Start > 0 && r.End >= r.Start && r.PageSize >= 1 && r.PageSize <= 50 && len(r.PageToken) <= 8192 && !strings.ContainsAny(r.PageToken, "\x00\r\n")
 }

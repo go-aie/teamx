@@ -4,12 +4,8 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"path/filepath"
 
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/gitlab"
-	"github.com/go-aie/teamx/internal/platform/scion"
-	workspacegit "github.com/go-aie/teamx/internal/workspace/git"
 )
 
 // Requires manager.mu. The caller supplies a validated effective Workspace or a
@@ -91,27 +87,31 @@ func (m *roomManager) prepareWorkspacePlatform(ctx context.Context, req *workspa
 	if err != nil {
 		return err
 	}
-	if req.Target.Binding.Provider == "scion" {
-		normalized, err := normalizeWorkspace(req.Target, true)
-		if err != nil {
-			return err
-		}
-		branch, err := scion.VerifyRepository(ctx, m.scionWorkspaceExecute(req.RoomIdentity, normalized, runScionPreparation), normalized.Binding.Project, normalized.Repository.Branch)
-		if err != nil {
-			return fmt.Errorf("%w: Scion repository or branch verification failed", ErrRequest)
-		}
-		resolved.branch = branch
-		req.connection = &resolved
-		return nil
+
+	normalized, err = normalizeWorkspace(req.Target, true)
+	if err != nil {
+		return err
 	}
-	projectID, err := m.verifyGitlabAccountProject(ctx, req.RoomIdentity, resolved.account, platform.Secret{}, req.Target.Binding.Project, verify)
-	if err != nil || projectID <= 0 {
-		return fmt.Errorf("%w: project access or identity verification failed", ErrRequest)
+	app, ok := m.platformCatalog.WorkspaceApplication(normalized.Binding.Provider)
+	if !ok {
+		return ErrRequest
 	}
-	if req.Target.Binding.ProjectID != 0 && req.Target.Binding.ProjectID != projectID || saved.Workspace != nil && saved.Workspace.Binding != nil && saved.Workspace.Binding.PlatformID != "" && saved.Workspace.Binding.ProjectID != projectID {
+	host := m.workspaceHost(resolved, m.platformWorkspaceExecute(req.RoomIdentity, normalized, runPreparation))
+	if app.Isolated {
+		host.Run = m.platformWorkspaceExecute(req.RoomIdentity, normalized, runScionPreparation)
+	}
+	host.VerifyProject = func(ctx context.Context, project string) (int64, error) {
+		return m.verifyGitlabAccountProject(ctx, req.RoomIdentity, resolved.account, platform.Secret{}, project, verify)
+	}
+	result, err := app.Verify(ctx, host, workspaceApplicationRequest(managedRoomConfig{RoomIdentity: req.RoomIdentity, Workspace: &normalized}, true))
+	if err != nil {
+		return fmt.Errorf("%w: repository or branch verification failed", err)
+	}
+	if result.ProjectID > 0 && (normalized.Binding.ProjectID != 0 && normalized.Binding.ProjectID != result.ProjectID || saved.Workspace != nil && saved.Workspace.Binding != nil && saved.Workspace.Binding.PlatformID != "" && saved.Workspace.Binding.ProjectID != result.ProjectID) {
 		return ErrConflict
 	}
-	resolved.projectID = projectID
+	resolved.projectID, resolved.branch = result.ProjectID, result.Branch
+
 	req.connection = &resolved
 	return nil
 }
@@ -128,85 +128,10 @@ func (m *roomManager) workspacePlatformTargetLocked(w workspaceConfig, resolved 
 	b := *w.Binding
 	b.PlatformGeneration, b.ProjectID = resolved.record.Generation, resolved.projectID
 	w.Binding = &b
-	if b.Provider == "scion" && w.Repository.Branch == "" {
+	if resolved.branch != "" && w.Repository.Branch == "" {
 		repo := *w.Repository
 		repo.Branch = resolved.branch
 		w.Repository = &repo
 	}
 	return w, nil
-}
-
-func workspacePlatformTools(b workspaceBinding) string {
-	return filepath.Join("resources", "platforms", "gitlab-platforms", b.PlatformID, b.PlatformGeneration)
-}
-
-// Go-owned subprocesses receive a short-lived value only through their process
-// environment. It is never added to prepared ToolEnv or a Session configuration.
-func (m *roomManager) connectionExecute(owner RoomIdentity, w workspaceConfig, run platform.Execute) platform.Execute {
-	return func(ctx context.Context, dir string, env map[string]string, executable string, args ...string) (out []byte, err error) {
-		if m.config.hostTools.restricted {
-			return nil, hostToolUnavailable("managed_repository")
-		}
-		m.mu.Lock()
-		resolved, err := m.resolveWorkspacePlatformLocked(owner, w)
-		m.mu.Unlock()
-		if err != nil {
-			return nil, err
-		}
-		env = cloneToolEnv(env)
-		delete(env, "TEAMX_PLATFORM_TOKEN")
-		if !workspacegit.NetworkCommand(executable, args) {
-			// Revisit and local Git configuration must never refresh a remote grant.
-			out, err = run(ctx, dir, env, executable, args...)
-			m.mu.Lock()
-			checkErr := m.checkProjectPlatformLocked(resolved)
-			m.mu.Unlock()
-			if checkErr != nil {
-				return nil, checkErr
-			}
-			return out, err
-		}
-		if err := requireGitlabRepositoryScope(resolved.account); err != nil {
-			return nil, err
-		}
-		useCtx, credential, finish, err := m.acquireGitLabAccess(ctx, owner, resolved.account, platform.Secret{}, maxGitLabTokenUse)
-		if err != nil {
-			return nil, err
-		}
-		defer func() {
-			if checkErr := finish(); checkErr != nil {
-				out = nil
-				err = checkErr
-			}
-		}()
-		env["TEAMX_PLATFORM_TOKEN"] = credential.Token.Reveal()
-		return run(useCtx, dir, env, executable, args...)
-	}
-}
-
-func bOwner(b gitlab.Binding) RoomIdentity {
-	return RoomIdentity{RoomID: b.RoomID, RoomInstance: b.RoomInstance}
-}
-func (m *roomManager) gitLabBindingLocked(owner RoomIdentity, w workspaceConfig) (gitlab.Binding, error) {
-	return m.gitLabProjectBindingLocked(owner, *w.Binding)
-}
-func (m *roomManager) gitLabProjectBindingLocked(owner RoomIdentity, b platform.ProjectBinding) (gitlab.Binding, error) {
-	ref := gitlab.Binding{Version: 1, RoomID: owner.RoomID, RoomInstance: owner.RoomInstance, URL: b.URL, Project: b.Project}
-	if b.PlatformID != "" {
-		resolved, err := m.resolveProjectPlatformLocked(owner, b)
-		if err != nil {
-			return ref, err
-		}
-		ref.PlatformID, ref.PlatformGeneration = b.PlatformID, b.PlatformGeneration
-		ref.PlatformVersion, ref.CredentialVersion, ref.CredentialFingerprint = resolved.record.Version, resolved.record.CredentialVersion, resolved.fingerprint()
-		ref.ProjectID = b.ProjectID
-	} else {
-		return ref, ErrRequest
-	}
-	return ref, nil
-}
-
-func (r projectPlatformResolution) fingerprint() string { return r.account.CredentialFingerprint }
-func (m *roomManager) projectPlatformRead(r projectPlatformResolution) gitlab.ReadAPI {
-	return m.gitlabAccountRead(r.owner, r.account, platform.Secret{})
 }

@@ -19,7 +19,6 @@ func notificationAdaptersFor(m *roomManager, catalog *platforms.Catalog) map[not
 		catalog = emptyPlatformCatalog()
 	}
 	adapters := make(map[notification.SourceID]notificationAdapter)
-	bindings := notificationRuntimeBindings(m)
 	for _, definition := range catalog.Definitions() {
 		for _, source := range definition.Sources {
 			unbound := source.New()
@@ -30,9 +29,12 @@ func notificationAdaptersFor(m *roomManager, catalog *platforms.Catalog) map[not
 				continue
 			}
 			bind := source.Bind
-			if override := bindings[source.ID]; override != nil {
-				bind = override(source)
+			if source.BindExecution != nil {
+				bind = func(unbound notification.Source, host notification.RuntimeHost) (notification.Runtime, error) {
+					return source.BindExecution(unbound, host, m.notificationExecution(source.ID))
+				}
 			}
+
 			if bind == nil {
 				panic("notification runtime binding missing: " + source.ID.Provider + "/" + source.ID.Channel)
 			}
@@ -81,8 +83,10 @@ func (m *roomManager) loadPlatformNotificationsLocked() error {
 		if err := m.notifications.LoadLocked(entry.RoomIdentity); err != nil {
 			return notificationRoomError(err)
 		}
-		if err := m.loadGitLabNotificationsLocked(entry.RoomIdentity); err != nil {
-			return err
+		if _, selected := m.platformCatalog.NotificationApplication(notification.SourceID{Provider: "gitlab", Channel: "events"}); selected {
+			if err := m.loadGitLabNotificationsLocked(entry.RoomIdentity); err != nil {
+				return err
+			}
 		}
 		for _, adapter := range m.notificationAdapters {
 			if adapter.CheckLoaded != nil {
@@ -152,7 +156,7 @@ func (m *roomManager) admitPlatformNotificationLocked(ctx context.Context, state
 		if m.gitlabConfiguring[notificationApplyKey(meta.Key.Owner, meta.PlatformID, meta.Target)] {
 			return scope, notification.ErrBusy
 		}
-		if saved, ok := m.gitlabNotifications[meta.Key.Owner][notificationScopeFor(meta.PlatformID, meta.Target)]; ok && !gitlabConfigApplied(saved.Config, state) {
+		if saved, ok := m.gitlabNotifications[meta.Key.Owner][notificationScopeFor(meta.PlatformID, meta.Target)]; ok && !m.gitlabConfigApplied(saved.Config, state) {
 			return scope, notification.ErrBusy
 		}
 	}
@@ -222,7 +226,7 @@ func (m *roomManager) commitPlatformNotification(ctx context.Context, meta notif
 // occur outside it; the source owner rejects a changed data revision.
 func (m *roomManager) saveNotificationLocked(state, previous notification.State) error {
 	m.mu.Unlock()
-	err := m.notifications.SaveFrom(state, previous)
+	err := m.notifications.SaveFrom(platforms.NotificationNative(state), platforms.NotificationNative(previous))
 	m.mu.Lock()
 	return err
 }

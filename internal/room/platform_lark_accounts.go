@@ -24,11 +24,16 @@ func (m *roomManager) larkAccounts() (larkAccountRuntime, error) {
 	return r, nil
 }
 
-// Temporary assembly bridge: remaining notification/action/attachment consumers
-// retain the exact selected factory. This is an alias, not another resource.
+// Temporary assembly bridge for the remaining legacy chat-picker
+// and UI consumers. This aliases the selected factory, never another resource.
 func (m *roomManager) bindLarkNativeConsumers() {
 	m.larkClients = nil
 	if r, ok := m.connectionProviders["lark"].Runtime.Native.(interface{ Clients() *lark.ClientFactory }); ok {
 		m.larkClients = r.Clients()
 	}
+}
+
+func (m *roomManager) larkSupportsPin() bool {
+	r, ok := m.connectionProviders["lark"].Runtime.Native.(interface{ SupportsPin() bool })
+	return ok && r.SupportsPin()
 }

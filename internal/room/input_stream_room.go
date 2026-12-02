@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/go-aie/actorx"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/inputstream"
 )
 
@@ -243,7 +244,7 @@ func (r *Room) ConfirmInput(ctx actorx.Context, msg ConfirmInputRead, reply acto
 	return commitRoom(r, ctx, next, reply, result, func() { delete(r.pages, msg.MembershipID); r.confirmed[msg.MembershipID] = result })
 }
 
-func roomInputNotices(info ServiceInfo, entries []RoomMessage) []materialNotice {
+func roomInputNotices(catalog *platforms.Catalog, info ServiceInfo, entries []RoomMessage) []materialNotice {
 	out := []materialNotice{}
 	for _, m := range entries {
 		if len(m.Attachments) > 0 {
@@ -256,7 +257,7 @@ func roomInputNotices(info ServiceInfo, entries []RoomMessage) []materialNotice 
 		if m.Source == nil {
 			continue
 		}
-		found := findNotificationImages(m.Text, *m.Source)
+		found := catalog.FindImages(m.Text, *m.Source)
 		if found.References == 0 {
 			continue
 		}
@@ -266,7 +267,7 @@ func roomInputNotices(info ServiceInfo, entries []RoomMessage) []materialNotice 
 }
 
 func (s *inputSession) roomPageNotices(entries []RoomMessage, a inputstream.ReadAttempt) []materialNotice {
-	notices := roomInputNotices(s.service.info, entries)
+	notices := roomInputNotices(s.service.store.catalog, s.service.info, entries)
 	for i := range notices {
 		if notices[i].request.Local {
 			page := a

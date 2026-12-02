@@ -92,7 +92,7 @@ func (s *State) acceptMessage(m Message, p ChatProgress) {
 	}
 	route := notification.Route{Target: s.Config.Target, Version: s.SubscriptionVersion}
 	oldRoute, wasAccepted := s.Accepted[MessageKey(s.Binding, m)]
-	accepted := s.Config.Includes(p.Chat) && p.Chat.Relation.Kind != "self" && (wasAccepted || Matches(m, p.Chat, s.Binding.Account.ID.Value, s.Config))
+	accepted := s.Config.Includes(p.Chat.Mode, p.Chat.ID) && p.Chat.Relation.Kind != "self" && (wasAccepted || Matches(m, p.Chat, s.Binding.Account.ID.Value, s.Config))
 	if wasAccepted {
 		route = oldRoute
 	}

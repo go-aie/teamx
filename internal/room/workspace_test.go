@@ -4,9 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	gitlabapp "github.com/go-aie/teamx/internal/app/builtinplatforms/gitlab"
+	"github.com/go-aie/teamx/internal/app/platforms"
+	"github.com/go-aie/teamx/internal/platform/registry"
+	"github.com/go-aie/teamx/internal/workspace"
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -88,14 +93,27 @@ func newWorkspacePreflightFixture(t *testing.T) *workspaceFixture {
 		}
 		return os.WriteFile(name, data, 0600)
 	}}
-	access := gitLabWorkspaceAccess{write: f.p.write}
-	access.connection = func(owner RoomIdentity, w workspaceConfig) (projectPlatformResolution, error) {
-		return projectPlatformResolution{owner: owner, record: managedPlatformRecord{Platform: platform.Platform{ID: w.Binding.PlatformID}, Generation: w.Binding.PlatformGeneration}}, nil
+
+	f.p.access = func(ctx context.Context, dir string, saved managedRoomConfig, initial bool) (workspace.Access, error) {
+		if saved.Workspace.Binding == nil {
+			return workspace.Access{Env: map[string]string{}}, nil
+		}
+		app, _ := gitlabapp.Definition().Workspace, true
+		host := platforms.WorkspaceHost{Account: registry.Account{Generation: saved.Workspace.Binding.PlatformGeneration}, Write: f.p.write, Conflict: ErrConflict,
+			Directory: func(relative string) (string, error) {
+				if err := checkWorkspaceDirectory(dir, relative); err != nil {
+					return "", err
+				}
+				return filepath.Join(dir, filepath.FromSlash(relative)), nil
+			},
+			Read: func(ctx context.Context, path string, q url.Values, h http.Header, limit int64) (platforms.SelectionHTTPResponse, error) {
+				r, e := gitlab.NewReadAPI("https://gitlab.invalid", platform.NewSecret("offline-access"), workspaceHTTPFunc(f.http))(ctx, path, q, h, limit)
+				return platforms.SelectionHTTPResponse{Data: r.Data, Header: r.Header, Status: r.Status, Bytes: r.Bytes}, e
+			},
+		}
+		return app.Prepare(ctx, host, workspaceApplicationRequest(saved, initial))
 	}
-	access.connectionRead = func(projectPlatformResolution) gitlab.ReadAPI {
-		return gitlab.NewReadAPI("https://gitlab.invalid", platform.NewSecret("offline-access"), workspaceHTTPFunc(f.http))
-	}
-	f.p.access = access.prepare
+
 	return f
 }
 

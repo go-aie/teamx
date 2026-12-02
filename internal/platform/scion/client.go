@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"strconv"
-	"strings"
+
+	"github.com/go-aie/teamx/internal/platform/scion/settings"
 
 	"github.com/go-aie/teamx/internal/platform/notification"
 )
@@ -15,46 +15,13 @@ import (
 const MaxDiscoveryLimit = 2000
 const MaxNotificationOutput = 8 << 20
 
-type RepositoryEvidence struct {
-	Name    string `json:"name"`
-	Created int64  `json:"created_at_ms"`
-}
+type RepositoryEvidence = settings.RepositoryEvidence
 
-func (r RepositoryEvidence) Valid() bool { return validRepository(r.Name) && r.Created > 0 }
-func validInstance(s string) bool {
-	u, e := url.Parse(s)
-	return e == nil && u.Scheme == "https" && u.Host != "" && u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == "" && u.RawPath == "" && !strings.ContainsAny(s, "\x00\r\n")
-}
-func validRepository(s string) bool {
-	parts := strings.Split(s, "/")
-	if len(parts) < 2 {
-		return false
-	}
-	for _, p := range parts {
-		if !validRepositoryPart(p) {
-			return false
-		}
-	}
-	return true
-}
-
-func validRepositoryPart(p string) bool {
-	return p != "" && p != "." && p != ".." && len(p) <= 128 && strings.Trim(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") == ""
-}
-
+func validInstance(s string) bool       { return settings.ValidInstance(s) }
+func validRepository(s string) bool     { return settings.ValidRepository(s) }
+func validRepositoryPart(s string) bool { return settings.ValidRepositoryPart(s) }
 func NormalizeRepository(origin, value string) (string, error) {
-	value = strings.TrimSpace(value)
-	if strings.Contains(value, "://") {
-		u, e := url.Parse(value)
-		if e != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" || u.Scheme+"://"+u.Host != origin {
-			return "", notification.ErrRequest
-		}
-		value = strings.Trim(u.Path, "/")
-	}
-	if !validRepository(value) {
-		return "", notification.ErrRequest
-	}
-	return value, nil
+	return settings.NormalizeRepository(origin, value)
 }
 
 // NativeExecute is bounded, account-pinned transport, supplied by the application.

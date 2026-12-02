@@ -2,94 +2,34 @@ package room
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"net/http"
-	"net/url"
+
+	"github.com/go-aie/teamx/internal/platform/registry"
 
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/gitlab"
+	gitlab "github.com/go-aie/teamx/internal/platform/gitlab/settings"
 	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
 // Personal admission is independent of Workspace/Git authentication. The only
 // authority for the recipient is the selected connection's verified /user ID.
-func (m *roomManager) resolveTodosPlatformLocked(owner RoomIdentity, id string) (gitlab.TodosQueryScope, platform.Secret, error) {
-	account, secret, err := m.resolvePlatformAccountLocked(owner, id, "gitlab")
-	if err != nil {
-		return gitlab.TodosQueryScope{}, secret, err
-	}
-	return gitlab.TodosQueryScope{Binding: gitlab.TodosBinding{PlatformID: account.PlatformID, PlatformGeneration: account.Generation, URL: account.URL, UserID: account.UserID, Username: account.Username, CredentialVersion: account.CredentialVersion, CredentialFingerprint: account.CredentialFingerprint}, PlatformVersion: account.PlatformVersion}, secret, nil
+type todosAccountScope = gitlab.TodosQueryScope
+
+func (m *roomManager) resolveTodosPlatformLocked(owner RoomIdentity, id string) (todosAccountScope, platform.Secret, error) {
+	a, secret, err := m.resolvePlatformAccountLocked(owner, id, "gitlab")
+	return todosAccountScope{Binding: gitlab.TodosBinding{PlatformID: a.PlatformID, PlatformGeneration: a.Generation, URL: a.URL, UserID: a.UserID, Username: a.Username, CredentialVersion: a.CredentialVersion, CredentialFingerprint: a.CredentialFingerprint}, PlatformVersion: a.PlatformVersion}, secret, err
 }
-func (m *roomManager) admitTodosLocked(s gitlab.TodosState) (notification.Scope, error) {
-	var result notification.Scope
-	if s.Retired {
-		return result, notification.ErrIdentity
-	}
-	if s.Status == "credentials_invalid" {
-		return result, platform.ErrCredential
-	}
-	if s.Status == "binding_changed" {
-		return result, notification.ErrConflict
-	}
-	current, _, err := m.resolveTodosPlatformLocked(s.RoomIdentity, s.Binding.PlatformID)
-	if err != nil {
-		return result, err
-	}
-	if !current.Binding.SameAccount(s.Binding) || current.Binding.PlatformGeneration != s.Binding.PlatformGeneration {
-		return result, notification.ErrConflict
-	}
-	if current.Binding.CredentialVersion != s.Binding.CredentialVersion || current.Binding.CredentialFingerprint != s.Binding.CredentialFingerprint {
-		return result, platform.ErrCredential
-	}
-	result.Data, _ = json.Marshal(current)
-	result.Revision = fmt.Sprintf("%d|%s|%s|%d|%d|%s", current.PlatformVersion, current.Binding.PlatformID, current.Binding.PlatformGeneration, current.Binding.UserID, current.Binding.CredentialVersion, current.Binding.CredentialFingerprint)
-	result.CredentialStamp = fmt.Sprintf("%s|%s|%d|%d|%s", current.Binding.PlatformID, current.Binding.PlatformGeneration, current.Binding.UserID, current.Binding.CredentialVersion, current.Binding.CredentialFingerprint)
-	return result, nil
-}
-func (m *roomManager) preparePlatformTodos(_ context.Context, _ string, owner RoomIdentity, b gitlab.TodosQueryScope) (gitlab.TodoFetcher, error) {
-	read := func(ctx context.Context, path string, q url.Values, h http.Header, limit int64) (gitlab.APIResponse, error) {
-		if err := ctx.Err(); err != nil {
-			return gitlab.APIResponse{}, err
-		}
-		m.mu.Lock()
-		current, _, err := m.resolveTodosPlatformLocked(owner, b.Binding.PlatformID)
-		account, secret, accountErr := m.resolvePlatformAccountLocked(owner, b.Binding.PlatformID, "gitlab")
-		if err == nil {
-			err = accountErr
-		}
-		m.mu.Unlock()
-		if err != nil {
-			return gitlab.APIResponse{}, err
-		}
-		if current != b {
-			return gitlab.APIResponse{}, notification.ErrBusy
-		}
-		response, err := m.gitlabAccountRead(owner, account, secret)(ctx, path, q, h, limit)
-		m.mu.Lock()
-		current, _, checkErr := m.resolveTodosPlatformLocked(owner, b.Binding.PlatformID)
-		m.mu.Unlock()
-		if checkErr != nil {
-			return gitlab.APIResponse{}, checkErr
-		}
-		if current != b {
-			return gitlab.APIResponse{}, notification.ErrBusy
-		}
-		return response, err
-	}
-	return gitlab.NewTodoFetcher(b.Binding.URL, b.Binding.UserID, read)
-}
-func (m *roomManager) todosSubscriptionLocked(key notification.Key) (gitlab.TodosState, bool) {
+
+func (m *roomManager) todosObservationLocked(key notification.Key) (gitlab.TodosSubscription, bool) {
 	state, ok := m.notifications.StateLocked(key)
 	if !ok {
-		return gitlab.TodosState{}, false
+		return gitlab.TodosSubscription{}, false
 	}
-	s, ok := state.(gitlab.TodosState)
+	s, ok := notificationInspect[gitlab.TodosSubscription](m, state)
 	return s, ok
 }
-func (m *roomManager) currentTodosForTargetLocked(owner RoomIdentity, id string, target notification.Target) (*gitlab.TodosState, error) {
+func (m *roomManager) currentTodosObservationLocked(owner RoomIdentity, id string, target notification.Target) (*gitlab.TodosSubscription, error) {
 	for _, previous := range m.notifications.StatesLocked(owner) {
 		meta := previous.Metadata()
 		if meta.Key.Source == gitlab.TodosSourceID && meta.PlatformID == id && meta.Target.ScopeKey() == target.ScopeKey() && meta.Retired && m.attachmentCallsBusyLocked(meta.Key) {
@@ -100,36 +40,40 @@ func (m *roomManager) currentTodosForTargetLocked(owner RoomIdentity, id string,
 	if err != nil || state == nil {
 		return nil, notificationRoomError(err)
 	}
-	s, ok := state.(gitlab.TodosState)
+	s, ok := notificationInspect[gitlab.TodosSubscription](m, state)
 	if !ok {
 		return nil, ErrInvalid
 	}
 	return &s, nil
 }
-func (m *roomManager) configureTodosSubscription(ctx context.Context, key notification.Key, version uint64, cfg gitlab.TodosConfig) (gitlab.TodosState, error) {
+func (m *roomManager) configureTodosNotification(ctx context.Context, key notification.Key, version uint64, cfg gitlab.TodosConfig) (gitlab.TodosSubscription, error) {
+	if _, ok := m.platformCatalog.NotificationApplication(gitlab.TodosSourceID); !ok {
+		return gitlab.TodosSubscription{}, ErrRequest
+	}
+
 	var targetErr error
 	cfg.Target, targetErr = cfg.Target.Normalize()
 	if targetErr != nil {
-		return gitlab.TodosState{}, notificationRoomError(targetErr)
+		return gitlab.TodosSubscription{}, notificationRoomError(targetErr)
 	}
 	if key.Source != gitlab.TodosSourceID {
-		return gitlab.TodosState{}, ErrRequest
+		return gitlab.TodosSubscription{}, ErrRequest
 	}
 	m.mu.Lock()
 	if err := m.checkPlatformMemberContextLocked(ctx); err != nil {
 		m.mu.Unlock()
-		return gitlab.TodosState{}, err
+		return gitlab.TodosSubscription{}, err
 	}
-	var target gitlab.TodosQueryScope
+	var target todosAccountScope
 	if cfg.Enabled && cfg.PlatformID != "" {
 		var targetErr error
 		target, _, targetErr = m.resolveTodosPlatformLocked(key.Owner, cfg.PlatformID)
 		if targetErr != nil {
 			m.mu.Unlock()
-			return gitlab.TodosState{}, notificationRoomError(targetErr)
+			return gitlab.TodosSubscription{}, notificationRoomError(targetErr)
 		}
 	}
-	previous, _ := m.currentTodosForTargetLocked(key.Owner, m.subscriptionPlatformLocked(key, cfg.PlatformID), cfg.Target)
+	previous, _ := m.currentTodosObservationLocked(key.Owner, m.subscriptionPlatformLocked(key, cfg.PlatformID), cfg.Target)
 	next, done, err := m.configureTodosLocked(key, version, cfg)
 	var waits []<-chan struct{}
 	if err == nil && previous != nil && next.Retired {
@@ -153,7 +97,7 @@ func (m *roomManager) configureTodosSubscription(ctx context.Context, key notifi
 			m.mu.Unlock()
 			return next, err
 		}
-		latest, ok := m.todosSubscriptionLocked(next.Metadata().Key)
+		latest, ok := m.todosObservationLocked(next.Metadata().Key)
 		if !ok || latest.SubscriptionVersion != next.SubscriptionVersion {
 			m.mu.Unlock()
 			return next, ErrConflict
@@ -181,59 +125,59 @@ func (m *roomManager) configureTodosSubscription(ctx context.Context, key notifi
 
 // Requires the shared gate. A retired predecessor with a live worker prevents
 // concurrent replacement creation, including retries of a failed HTTP response.
-func (m *roomManager) configureTodosLocked(key notification.Key, version uint64, cfg gitlab.TodosConfig) (gitlab.TodosState, <-chan struct{}, error) {
+func (m *roomManager) configureTodosLocked(key notification.Key, version uint64, cfg gitlab.TodosConfig) (gitlab.TodosSubscription, <-chan struct{}, error) {
 	var targetErr error
 	cfg.Target, targetErr = cfg.Target.Normalize()
 	if targetErr != nil {
-		return gitlab.TodosState{}, nil, targetErr
+		return gitlab.TodosSubscription{}, nil, targetErr
 	}
 	if m.closing {
-		return gitlab.TodosState{}, nil, notification.ErrClosing
+		return gitlab.TodosSubscription{}, nil, notification.ErrClosing
 	}
 	if m.roomBusyLocked(key.Owner) {
-		return gitlab.TodosState{}, nil, notification.ErrBusy
+		return gitlab.TodosSubscription{}, nil, notification.ErrBusy
 	}
 	entry, err := m.workspaceRoom(key.Owner)
 	if err != nil || entry.Status != "ready" {
-		return gitlab.TodosState{}, nil, notification.ErrIdentity
+		return gitlab.TodosSubscription{}, nil, notification.ErrIdentity
 	}
 	if old, exists := m.notifications.StateLocked(key); exists && (old.Metadata().Target != cfg.Target || old.Metadata().PlatformID != cfg.PlatformID) {
-		return gitlab.TodosState{}, nil, notification.ErrIdentity
+		return gitlab.TodosSubscription{}, nil, notification.ErrIdentity
 	}
-	current, err := m.currentTodosForTargetLocked(key.Owner, m.subscriptionPlatformLocked(key, cfg.PlatformID), cfg.Target)
+	current, err := m.currentTodosObservationLocked(key.Owner, m.subscriptionPlatformLocked(key, cfg.PlatformID), cfg.Target)
 	if err != nil {
-		return gitlab.TodosState{}, nil, err
+		return gitlab.TodosSubscription{}, nil, err
 	}
 	if key.SubscriptionID == "" && (version != 0 || current != nil) || key.SubscriptionID != "" && (current == nil || current.SubscriptionID != key.SubscriptionID || current.SubscriptionVersion != version) {
-		return gitlab.TodosState{}, nil, notification.ErrConflict
+		return gitlab.TodosSubscription{}, nil, notification.ErrConflict
 	}
 	if current != nil && cfg.PlatformID == "" {
 		cfg.PlatformID = current.Binding.PlatformID
 	}
 	if current == nil {
 		if err := m.checkNotificationTargetLocked(context.Background(), key.Owner, cfg.Target); err != nil {
-			return gitlab.TodosState{}, nil, roomNotificationError(err)
+			return gitlab.TodosSubscription{}, nil, roomNotificationError(err)
 		}
 	}
 	if err := m.validateNotificationTargetLocked(context.Background(), key.Owner, cfg.Target, cfg.Enabled); err != nil {
-		return gitlab.TodosState{}, nil, roomNotificationError(err)
+		return gitlab.TodosSubscription{}, nil, roomNotificationError(err)
 	}
 	cfg, err = gitlab.NormalizeTodosConfig(cfg)
 	if err != nil {
-		return gitlab.TodosState{}, nil, err
+		return gitlab.TodosSubscription{}, nil, err
 	}
 	var b gitlab.TodosBinding
 	if current == nil || cfg.Enabled {
 		scope, _, e := m.resolveTodosPlatformLocked(key.Owner, cfg.PlatformID)
 		if e != nil {
-			return gitlab.TodosState{}, nil, e
+			return gitlab.TodosSubscription{}, nil, e
 		}
 		b = scope.Binding
 	} else {
 		b = current.Binding
 	}
 	if current != nil && cfg.Enabled && !current.Binding.SameAccount(b) {
-		retired, e := gitlab.RetireTodos(*current)
+		retired, e := notificationRetire[gitlab.TodosSubscription](m, gitlab.TodosSourceID, *current)
 		if e != nil {
 			return retired, nil, e
 		}
@@ -242,7 +186,7 @@ func (m *roomManager) configureTodosLocked(key notification.Key, version uint64,
 		}
 		return retired, m.notifications.ChangedLocked(retired.Metadata().Key), nil
 	}
-	next, err := gitlab.ConfigureTodos(key.Owner, current, b, cfg, m.notifications.Now())
+	next, err := notificationConfigure[gitlab.TodosSubscription](m, gitlab.TodosSourceID, key.Owner, current, registry.Account{}, cfg, b, m.notifications.Now())
 	if err != nil {
 		return next, nil, err
 	}
@@ -257,7 +201,7 @@ func (m *roomManager) syncTodosSubscription(ctx context.Context, key notificatio
 		m.mu.Unlock()
 		return ErrBusy
 	}
-	s, ok := m.todosSubscriptionLocked(key)
+	s, ok := m.todosObservationLocked(key)
 	if !ok || s.Retired || !s.Config.Enabled || s.SubscriptionVersion != version {
 		m.mu.Unlock()
 		return ErrIdentity
@@ -280,7 +224,7 @@ func (m *roomManager) syncTodosSubscription(ctx context.Context, key notificatio
 		m.mu.Unlock()
 		return notificationRoomError(err)
 	}
-	next, err := gitlab.ConfigureTodos(key.Owner, &s, scope.Binding, s.Config, m.notifications.Now())
+	next, err := notificationConfigure[gitlab.TodosSubscription](m, gitlab.TodosSourceID, key.Owner, &s, registry.Account{}, s.Config, scope.Binding, m.notifications.Now())
 	if err == nil {
 		err = m.saveNotificationLocked(next, s)
 	}

@@ -2,149 +2,41 @@ package room
 
 import (
 	"context"
-	"errors"
-	"sync"
-	"time"
 
-	"github.com/go-aie/teamx/internal/platform"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/registry"
-	"github.com/go-aie/teamx/internal/platform/scion"
-	"github.com/go-aie/teamx/internal/platform/tool"
+	scion "github.com/go-aie/teamx/internal/platform/scion/settings"
 )
 
-func scionBinding(a registry.Account) scion.Binding {
-	return scion.Binding{PlatformID: a.PlatformID, Generation: a.Generation, Account: a.Identity, CredentialVersion: a.CredentialVersion, Fingerprint: a.CredentialFingerprint}
-}
+func (m *roomManager) configureScionNotification(ctx context.Context, key notification.Key, version uint64, cfg scion.Config) (scion.Subscription, error) {
+	if _, ok := m.platformCatalog.NotificationApplication(scion.WorkitemsSourceID); !ok {
+		return scion.Subscription{}, ErrRequest
+	}
 
-// Native output is discarded on failure; stderr never crosses the diagnostics boundary.
-type scionQueryError string
-
-func (e scionQueryError) Error() string            { return string(e) }
-func (e scionQueryError) NotificationCode() string { return string(e) }
-
-type scionOutput struct {
-	mu       sync.Mutex
-	data     []byte
-	limit    int
-	cancel   context.CancelFunc
-	overflow bool
-}
-
-func (b *scionOutput) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if len(b.data)+len(p) > b.limit {
-		b.overflow = true
-		b.cancel()
-		return 0, errors.New("output_limit")
-	}
-	b.data = append(b.data, p...)
-	return len(p), nil
-}
-func (m *roomManager) executeScionNotification(ctx context.Context, q scion.QueryScope, args ...string) ([]byte, error) {
-	m.mu.Lock()
-	if m.closing || m.roomBusyLocked(q.Owner) {
-		m.mu.Unlock()
-		return nil, ErrBusy
-	}
-	a, _, err := m.resolvePlatformAccountLocked(q.Owner, q.Binding.PlatformID, "scion")
-	if err != nil || scionBinding(a) != q.Binding || a.CLIProfile == nil {
-		m.mu.Unlock()
-		return nil, notification.ErrConflict
-	}
-	if err = m.checkNotificationTargetLocked(ctx, q.Owner, q.Target); err != nil {
-		m.mu.Unlock()
-		return nil, err
-	}
-	if q.SubscriptionID != "" {
-		key := notification.Key{Owner: q.Owner, Source: scion.WorkitemsSourceID, SubscriptionID: q.SubscriptionID}
-		state, ok := m.notifications.StateLocked(key)
-		if !ok || !state.Metadata().Enabled || state.Metadata().Target != q.Target {
-			m.mu.Unlock()
-			return nil, notification.ErrConflict
-		}
-	}
-	reader, err := m.scionReads()
-	if err != nil {
-		m.mu.Unlock()
-		return nil, err
-	}
-	execution, err := m.scionProgram(a.CLIProfile)
-	if err != nil {
-		m.mu.Unlock()
-		return nil, scionQueryError("cli_unavailable")
-	}
-	use, cancel := notification.QueryContext(ctx, 30*time.Second)
-	call := &platformCall{owner: q.Owner, tool: "scion", platformID: a.PlatformID, account: a, agentID: q.Target.AgentID, membershipID: q.Target.MembershipID, subscription: notification.Key{Owner: q.Owner, Source: scion.WorkitemsSourceID, SubscriptionID: q.SubscriptionID}}
-	call.Call = m.platformCalls.Register(call, cancel)
-	environment := m.connectionEnvironment()
-	m.mu.Unlock()
-	defer m.finishPlatformCall(call)
-	defer cancel()
-	out := &scionOutput{limit: scion.MaxNotificationOutput, cancel: cancel}
-	stderr := &scionOutput{limit: 64 << 10, cancel: cancel}
-	var preparation error
-	p := tool.Process{TempRoot: m.config.platformTempRoot, Definition: execution, Output: out, Error: stderr, Prepare: func(ctx context.Context, private string) (map[string]string, error) {
-		values, e := reader.PrepareCredentials(ctx, environment, a, execution, private)
-		preparation = e
-		return values, e
-	}}
-	code := p.Run(use, args)
-	if preparation != nil {
-		switch preparation.Error() {
-		case "identity_mismatch":
-			return nil, notification.ErrConflict
-		case "credential_unavailable", "credential_rejected":
-			return nil, platform.ErrCredential
-		default:
-			return nil, scionQueryError(preparation.Error())
-		}
-	}
-	if out.overflow || stderr.overflow {
-		return nil, scionQueryError("output_limit")
-	}
-	if use.Err() != nil {
-		return nil, use.Err()
-	}
-	if code != 0 {
-		return nil, scionQueryError(reader.NativeErrorCode(code, out.data))
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	current, _, e := m.resolvePlatformAccountLocked(q.Owner, q.Binding.PlatformID, "scion")
-	if e != nil || scionBinding(current) != q.Binding || current.PlatformVersion != q.PlatformVersion {
-		return nil, notification.ErrConflict
-	}
-	if e = m.checkNotificationTargetLocked(ctx, q.Owner, q.Target); e != nil {
-		return nil, e
-	}
-	return out.data, nil
-}
-func (m *roomManager) configureScionSubscription(ctx context.Context, key notification.Key, version uint64, cfg scion.Config) (scion.State, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.checkPlatformMemberContextLocked(ctx); err != nil {
-		return scion.State{}, err
+		return scion.Subscription{}, err
 	}
 	if key.Source != scion.WorkitemsSourceID || m.notifications.Source(scion.WorkitemsSourceID) == nil {
-		return scion.State{}, ErrRequest
+		return scion.Subscription{}, ErrRequest
 	}
 	if m.closing || m.roomBusyLocked(key.Owner) {
-		return scion.State{}, ErrBusy
+		return scion.Subscription{}, ErrBusy
 	}
 	if err := m.validateNotificationTargetLocked(ctx, key.Owner, cfg.Target, cfg.Enabled); err != nil {
-		return scion.State{}, err
+		return scion.Subscription{}, err
 	}
 	currentState, err := m.notifications.CurrentLocked(key.Owner, scion.WorkitemsSourceID, cfg.PlatformID, cfg.Target)
 	if err != nil {
-		return scion.State{}, notificationRoomError(err)
+		return scion.Subscription{}, notificationRoomError(err)
 	}
-	var current *scion.State
+	var current *scion.Subscription
 	if currentState != nil {
-		s, ok := currentState.(scion.State)
+		s, ok := notificationInspect[scion.Subscription](m, currentState)
 		if !ok {
-			return scion.State{}, ErrInvalid
+			return scion.Subscription{}, ErrInvalid
 		}
 		current = &s
 	}
@@ -159,7 +51,7 @@ func (m *roomManager) configureScionSubscription(ctx context.Context, key notifi
 		return nil
 	}
 	if err = checkVersion(); err != nil {
-		return scion.State{}, err
+		return scion.Subscription{}, err
 	}
 	var a registry.Account
 	var b scion.Binding
@@ -172,52 +64,52 @@ func (m *roomManager) configureScionSubscription(ctx context.Context, key notifi
 		var err error
 		a, _, err = m.resolvePlatformAccountLocked(key.Owner, cfg.PlatformID, "scion")
 		if err != nil {
-			return scion.State{}, notificationRoomError(err)
+			return scion.Subscription{}, notificationRoomError(err)
 		}
 		b = scionBinding(a)
 		origin = a.URL
 	}
 	cfg.Repository, err = scion.NormalizeRepository(origin, cfg.Repository)
 	if err != nil {
-		return scion.State{}, notificationRoomError(err)
+		return scion.Subscription{}, notificationRoomError(err)
 	}
 	cfg, err = scion.NormalizeConfig(cfg)
 	if err != nil {
-		return scion.State{}, notificationRoomError(err)
+		return scion.Subscription{}, notificationRoomError(err)
 	}
 	var repo scion.RepositoryEvidence
 	if current != nil {
 		repo = current.Repository
-		if _, err = scion.Configure(key.Owner, current, b, cfg, repo, m.notifications.Now()); err != nil {
-			return scion.State{}, notificationRoomError(err)
+		if _, err = notificationConfigure[scion.Subscription](m, scion.WorkitemsSourceID, key.Owner, current, scionConfigurationAccount(b), cfg, repo, m.notifications.Now()); err != nil {
+			return scion.Subscription{}, notificationRoomError(err)
 		}
 	} else {
 		q := scion.QueryScope{Owner: key.Owner, Binding: b, Profile: *a.CLIProfile, PlatformVersion: a.PlatformVersion, Target: cfg.Target}
 		m.mu.Unlock()
-		repo, err = scion.ReadRepository(ctx, m.executeScionNotification, q, cfg.Repository)
+		repo, err = m.readScionNotificationRepository(ctx, q, cfg.Repository)
 		m.mu.Lock()
 		if err != nil {
-			return scion.State{}, notificationRoomError(err)
+			return scion.Subscription{}, notificationRoomError(err)
 		}
 		latest, _, e := m.resolvePlatformAccountLocked(key.Owner, cfg.PlatformID, "scion")
 		if e != nil || scionBinding(latest) != b || latest.PlatformVersion != a.PlatformVersion {
-			return scion.State{}, ErrConflict
+			return scion.Subscription{}, ErrConflict
 		}
 		active, e := m.notifications.CurrentLocked(key.Owner, scion.WorkitemsSourceID, cfg.PlatformID, cfg.Target)
 		if e != nil || active != nil {
-			return scion.State{}, ErrConflict
+			return scion.Subscription{}, ErrConflict
 		}
 	}
 	if err = ctx.Err(); err != nil {
-		return scion.State{}, err
+		return scion.Subscription{}, err
 	}
 	if err = m.validateNotificationTargetLocked(ctx, key.Owner, cfg.Target, cfg.Enabled); err != nil {
-		return scion.State{}, err
+		return scion.Subscription{}, err
 	}
 	if err = m.checkPlatformMemberContextLocked(ctx); err != nil {
-		return scion.State{}, err
+		return scion.Subscription{}, err
 	}
-	next, err := scion.Configure(key.Owner, current, b, cfg, repo, m.notifications.Now())
+	next, err := notificationConfigure[scion.Subscription](m, scion.WorkitemsSourceID, key.Owner, current, scionConfigurationAccount(b), cfg, repo, m.notifications.Now())
 	if err != nil {
 		return next, notificationRoomError(err)
 	}
@@ -245,7 +137,7 @@ func (m *roomManager) syncScionSubscription(ctx context.Context, key notificatio
 	if !ok {
 		return ErrIdentity
 	}
-	s, ok := state.(scion.State)
+	s, ok := notificationInspect[scion.Subscription](m, state)
 	if !ok || s.SubscriptionVersion != version {
 		return ErrConflict
 	}
@@ -255,7 +147,7 @@ func (m *roomManager) syncScionSubscription(ctx context.Context, key notificatio
 	if !s.Config.Enabled {
 		return ErrRequest
 	}
-	next, e := m.configureScionSubscription(ctx, key, version, s.Config)
+	next, e := m.configureScionNotification(ctx, key, version, s.Config)
 	if e != nil {
 		return e
 	}
@@ -286,74 +178,19 @@ func (m *roomManager) verifyScionNotificationRepository(ctx context.Context, own
 	}
 	q := scion.QueryScope{Owner: owner, Target: cfg.Target, Binding: scionBinding(a), Profile: *a.CLIProfile, PlatformVersion: a.PlatformVersion}
 	m.mu.Unlock()
-	return scion.ReadRepository(ctx, m.executeScionNotification, q, name)
+	return m.readScionNotificationRepository(ctx, q, name)
 }
 func (m *roomManager) resumeScionSubscriptionsLocked(id string) error {
-	for _, room := range m.index.Rooms {
-		if room.Status != "ready" || m.roomBusyLocked(room.RoomIdentity) {
-			continue
-		}
-		for _, state := range m.notifications.StatesLocked(room.RoomIdentity) {
-			s, ok := state.(scion.State)
-			if !ok || !s.Config.Enabled || s.Binding.PlatformID != id || s.Status != "credentials_invalid" {
-				continue
-			}
-			a, _, e := m.resolvePlatformAccountLocked(room.RoomIdentity, id, "scion")
-			if e != nil {
-				return e
-			}
-			b := scionBinding(a)
-			if b.Generation != s.Binding.Generation || b.Account != s.Binding.Account {
-				continue
-			}
-			next, e := scion.Configure(s.RoomIdentity, &s, b, s.Config, s.Repository, m.notifications.Now())
-			if e != nil {
-				return notificationRoomError(e)
-			}
-			if e = m.saveNotificationLocked(next, s); e != nil {
-				return e
-			}
-			m.notifications.ChangedLocked(next.Metadata().Key)
-			m.notifications.EnsureLocked(next.Metadata().Key)
-		}
-	}
-	return nil
+	return m.resumeNotificationSubscriptionsLocked(id, "scion", true)
 }
-func (m *roomManager) scionNotificationViewLocked(owner RoomIdentity, s *scion.State) (notificationView, error) {
-	v := notificationView{RoomIdentity: owner, SourceID: scion.WorkitemsSourceID, Available: true, Status: "disabled", Config: scion.DefaultConfig("")}
-	if s == nil {
-		return v, nil
-	}
-	m.setNotificationTargetViewLocked(&v, s.Config.Target)
-	v.PlatformID = s.Binding.PlatformID
-	v.SubscriptionID = s.SubscriptionID
-	v.Workspace = m.scionSubscriptionWorkspaceLocked(owner, *s)
-	v.Version = s.SubscriptionVersion
-	v.Config = s.Config
-	v.Status = s.Status
-	v.Pending = len(s.Inbox)
-	v.Account = s.Binding.Account
-	v.Instance = s.Binding.Account.Instance
-	v.Baseline = s.Baseline
-	v.EffectiveAfter = s.Baseline
-	policy := m.config.inboxExpiry.Resolved()
-	if policy.SkipExpired {
-		cutoff := policy.Cutoff(m.notifications.Now())
-		if cutoff.After(v.EffectiveAfter) {
-			v.EffectiveAfter = cutoff
+func (m *roomManager) scionNotificationViewLocked(owner RoomIdentity, s notification.State) (notificationView, error) {
+	v, err := m.notificationViewLocked(owner, scion.WorkitemsSourceID, s)
+	if s != nil {
+		if sub, ok := notificationInspect[scion.Subscription](m, s); ok {
+			v.Workspace = m.scionSubscriptionWorkspaceLocked(owner, sub)
 		}
 	}
-	if s.ExpiredBefore.After(v.EffectiveAfter) {
-		v.EffectiveAfter = s.ExpiredBefore
-	}
-	v.LastCheck = s.LastCheck
-	v.LastFull = s.Discovery.LastFull
-	v.RetryAt = s.RetryAt
-	v.ErrorCode = s.ErrorCode
-	v.DeliveryErrorCode = s.DeliveryErrorCode
-	v.Metrics = s.Metrics
-	v.Scion = &s.Discovery
-	return v, nil
+	return v, err
 }
 
 func (m *roomManager) selectionAccountExecute(owner RoomIdentity, target notification.Target, account registry.Account) func(context.Context, ...string) ([]byte, error) {
@@ -362,6 +199,33 @@ func (m *roomManager) selectionAccountExecute(owner RoomIdentity, target notific
 			return nil, ErrRequest
 		}
 		scope := scion.QueryScope{Owner: owner, Target: target, Binding: scionBinding(account), Profile: *account.CLIProfile, PlatformVersion: account.PlatformVersion}
-		return m.executeScionNotification(ctx, scope, args...)
+		return m.executeNotificationAccount(ctx, scionNotificationAccess(scope), args...)
 	}
+}
+
+func scionBinding(a registry.Account) scion.Binding {
+	return scion.Binding{PlatformID: a.PlatformID, Generation: a.Generation, Account: a.Identity, CredentialVersion: a.CredentialVersion, Fingerprint: a.CredentialFingerprint}
+}
+
+func scionConfigurationAccount(b scion.Binding) registry.Account {
+	return registry.Account{PlatformID: b.PlatformID, Generation: b.Generation, Identity: b.Account, CredentialVersion: b.CredentialVersion, CredentialFingerprint: b.Fingerprint}
+}
+func scionNotificationAccess(q scion.QueryScope) platforms.NotificationAccess {
+	return platforms.NotificationAccess{Key: notification.Key{Owner: q.Owner, Source: scion.WorkitemsSourceID, SubscriptionID: q.SubscriptionID}, Target: q.Target, Account: notification.Account{PlatformID: q.Binding.PlatformID, Generation: q.Binding.Generation, Identity: q.Binding.Account, CLIProfile: &q.Profile, PlatformVersion: q.PlatformVersion, CredentialVersion: q.Binding.CredentialVersion, CredentialFingerprint: q.Binding.Fingerprint}}
+}
+
+func (m *roomManager) readScionNotificationRepository(ctx context.Context, q scion.QueryScope, name string) (scion.RepositoryEvidence, error) {
+	app, ok := m.platformCatalog.NotificationApplication(scion.WorkitemsSourceID)
+	if !ok || app.ReadRepository == nil {
+		return scion.RepositoryEvidence{}, ErrRequest
+	}
+	v, err := app.ReadRepository(ctx, m.notificationExecution(scion.WorkitemsSourceID), scionNotificationAccess(q), name)
+	if err != nil {
+		return scion.RepositoryEvidence{}, err
+	}
+	repo, ok := v.(scion.RepositoryEvidence)
+	if !ok {
+		return repo, ErrInvalid
+	}
+	return repo, nil
 }

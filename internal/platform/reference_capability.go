@@ -197,8 +197,9 @@ type ActionCapability struct {
 // Independently optional capabilities, not a mandatory provider interface.
 // CredentialKinds describes required injection, never a credential value.
 type ReferenceCapabilities struct {
-	CredentialKinds []string
-	Resolve         ResolveTarget
-	Read            ReadTarget
-	Actions         map[Operation]ActionCapability
+	ValidateResolution func(SourceRef, TargetResolution, AccessContext) error
+	CredentialKinds    []string
+	Resolve            ResolveTarget
+	Read               ReadTarget
+	Actions            map[Operation]ActionCapability
 }

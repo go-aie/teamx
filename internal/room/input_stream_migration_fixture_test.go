@@ -164,8 +164,8 @@ func TestInputMigrationFixturePreservesDeliveryAndRoomFacts(t *testing.T) {
 		if entry != nil {
 			original := page.Entries[0].Item
 			original.CreatedAt = original.CreatedAt.UTC()
-			before := findNotificationImages(original.Text, original.Source)
-			after := findNotificationImages(entry.Item.Text, entry.Item.Source)
+			before := defaultPlatformCatalog().FindImages(original.Text, original.Source)
+			after := defaultPlatformCatalog().FindImages(entry.Item.Text, entry.Item.Source)
 			if !reflect.DeepEqual(entry.Item, original) || len(before.Images) != 1 || !before.Images[0].Supported || !reflect.DeepEqual(before, after) {
 				t.Fatal("retained attachment evidence or locator changed", before, after)
 			}

@@ -12,6 +12,9 @@ import (
 	"strings"
 	"time"
 
+	larksettings "github.com/go-aie/teamx/internal/platform/lark/settings"
+	scionsettings "github.com/go-aie/teamx/internal/platform/scion/settings"
+
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/gitlab"
 	"github.com/go-aie/teamx/internal/platform/lark"
@@ -49,9 +52,9 @@ type platformMemberView struct {
 	Account             platform.AccountIdentity `json:"account"`
 	SubscriptionID      string                   `json:"subscription_id,omitempty"`
 	NotificationVersion uint64                   `json:"notification_version"`
-	Config              *lark.Config             `json:"notification_config,omitempty"`
+	Config              *larksettings.Config     `json:"notification_config,omitempty"`
 	GitLab              *gitlabNotificationView  `json:"gitlab_notifications,omitempty"`
-	Scion               *scion.Config            `json:"scion_notifications,omitempty"`
+	Scion               *scionsettings.Config    `json:"scion_notifications,omitempty"`
 	Baseline            time.Time                `json:"baseline,omitzero"`
 	BindingRevision     uint64                   `json:"binding_revision"`
 	ToolEnabled         bool                     `json:"tool_enabled"`
@@ -76,7 +79,7 @@ func (m *roomManager) platformMemberViewLocked(ctx context.Context, req platform
 			v.Baseline = m.gitlabMemberBaselineLocked(req)
 		}
 	} else if a.Identity.Provider == "scion" {
-		s, err := m.currentScionForMemberLocked(req)
+		s, err := m.currentScionObservationLocked(req)
 		if err != nil {
 			return v, err
 		}
@@ -84,7 +87,7 @@ func (m *roomManager) platformMemberViewLocked(ctx context.Context, req platform
 			v.NotificationVersion, v.Scion, v.Baseline, v.SubscriptionID = s.SubscriptionVersion, &s.Config, s.Baseline, s.SubscriptionID
 		}
 	} else if a.Identity.Provider == "lark" {
-		s, err := m.currentLarkForTargetLocked(req.RoomIdentity, a.PlatformID, platformMemberTarget(v.MemberIdentity))
+		s, err := m.currentLarkObservationLocked(req.RoomIdentity, a.PlatformID, platformMemberTarget(v.MemberIdentity))
 		if err != nil {
 			return v, err
 		}
@@ -441,15 +444,15 @@ func (m *roomManager) applyPlatformMemberNotifications(ctx context.Context, req 
 	} else if op.ScionConfig != nil {
 		admission := ctx.Value(platformMemberContextKey{}).(platformMemberAdmission)
 		key := notification.Key{Owner: req.RoomIdentity, Source: scion.WorkitemsSourceID, SubscriptionID: admission.SubscriptionID}
-		var next scion.State
-		next, err = m.configureScionSubscription(ctx, key, req.Input.NotificationVersion, *op.ScionConfig)
+		var next scionsettings.Subscription
+		next, err = m.configureScionNotification(ctx, key, req.Input.NotificationVersion, *op.ScionConfig)
 		op.Result = onboardingStep{Status: "applied", Version: next.SubscriptionVersion}
 	} else {
 		key := notification.Key{Owner: req.RoomIdentity, Source: lark.MessagesSourceID}
 		admission := ctx.Value(platformMemberContextKey{}).(platformMemberAdmission)
 		key.SubscriptionID = admission.SubscriptionID
-		var next lark.State
-		next, err = m.configureLarkSubscription(ctx, key, req.Input.NotificationVersion, *op.Config)
+		var next larksettings.Subscription
+		next, err = m.configureLarkNotification(ctx, key, req.Input.NotificationVersion, *op.Config)
 		op.Result = onboardingStep{Status: "applied", Version: next.SubscriptionVersion}
 	}
 	return m.finishPlatformMemberOperation(op, err)

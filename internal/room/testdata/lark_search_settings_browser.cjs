@@ -3,13 +3,24 @@ const assert=require('node:assert/strict');
 (async()=>{
  const browser=await chromium.launch({headless:true,channel:process.env.TEAMX_BROWSER_CHANNEL || undefined});
  try{
-  const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];
+  const context=await browser.newContext({viewport:{width:1440,height:1000}});
+  await context.addInitScript(room=>sessionStorage.setItem('teamx.selected-room',JSON.stringify(room)),JSON.parse(process.argv[3]));
+  const page=await context.newPage(),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   const open=async()=>{
-   await page.locator('.member-summary').first().click();await page.locator('#agent-tab-platforms').click();
+
+   await page.locator('#room-menu-label:not(:disabled)').waitFor();
+   if(!await page.locator('#agent-tab-platforms').isVisible()){
+    if(await page.locator('#conversation-details').getAttribute('aria-expanded')!=='true'){if(await page.locator('#conversation-details').isVisible())await page.locator('#conversation-details').click();else{await page.locator('#room-menu-label').click();await page.locator('#conversation-open-details').click();}}
+    try{await page.locator('#agent-tab-platforms').waitFor({state:'visible',timeout:1500});}catch{
+     if(!await page.locator('#agent-tab-platforms').isVisible())try{await page.locator('.member-summary').first().click({timeout:2000});}catch(error){if(!await page.locator('#agent-tab-platforms').isVisible())throw error;}
+    }
+   }
+   await page.locator('#agent-tab-platforms').click();
+
    await page.getByRole('button',{name:'编辑 飞书 的通知设置',exact:true}).click();
    await page.waitForFunction(()=>!document.getElementById('lark-fields').disabled);
-   await page.locator('#lark-groups-title').click();
+   if(!await page.locator('#lark-groups-title').evaluate(e=>e.closest('details').open))await page.locator('#lark-groups-title').click();
   };
   await page.goto(process.argv[2]);await open();
   for(const id of ['lark-scope','lark-private-enabled','lark-groups-enabled','lark-groups-scope','lark-group','lark-all'])assert.equal(await page.locator('#'+id).isChecked(),true);
@@ -25,11 +36,11 @@ const assert=require('node:assert/strict');
   assert.equal(await page.locator('#lark-group-cost-warning').isVisible(),true);
   assert.equal(await page.locator('#lark-save').isEnabled(),true);
   for(const width of [1440,390]){
-   await page.setViewportSize({width,height:1000});
+   await page.setViewportSize({width,height:1000});if(!await page.locator('#notification-detail').isVisible())await open();
    assert.equal(await page.locator('#notification-detail').evaluate(e=>e.scrollWidth>e.clientWidth+1),false);
    await page.locator('#notification-detail').screenshot({path:`/tmp/teamx-lark-search-cost-${width}.png`});
   }
-  await page.setViewportSize({width:1440,height:1000});
+  await page.setViewportSize({width:1440,height:1000});if(!await page.locator('#notification-detail').isVisible())await open();
   await page.locator('#lark-groups-enabled').uncheck();
   assert.equal(await page.locator('#lark-group-cost-warning').isVisible(),false);
   await page.locator('#lark-groups-enabled').check();
@@ -46,7 +57,7 @@ const assert=require('node:assert/strict');
   assert.equal(await page.locator('#lark-groups-chat-selected button').count(),5);
   await page.locator('#lark-group-mode').selectOption('all');
   for(const width of [1440,390,632]){
-   await page.setViewportSize({width,height:1000});
+   await page.setViewportSize({width,height:1000});if(!await page.locator('#notification-detail').isVisible())await open();
    assert.equal(await page.locator('#notification-detail').evaluate(e=>e.scrollWidth>e.clientWidth+1),false);
    await page.locator('#notification-detail').screenshot({path:`/tmp/teamx-lark-search-settings-${width}.png`});
   }

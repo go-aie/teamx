@@ -2,111 +2,42 @@ package room
 
 import (
 	"context"
-	"net/http"
-	"net/url"
 	"path/filepath"
-	"strings"
 
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/gitlab"
-	"github.com/go-aie/teamx/internal/platform/scion"
 	"github.com/go-aie/teamx/internal/workspace"
 	workspacegit "github.com/go-aie/teamx/internal/workspace/git"
-	workspacescion "github.com/go-aie/teamx/internal/workspace/scion"
 )
 
-// Backend selection and platform bridges live at the Room composition boundary.
-// Kind-less snapshots preserve their existing Git meaning.
+// Unbound Git is a core repository capability. Platform repositories require
+// their selected declaration and never fall back to another backend.
 func workspaceRepositoryAdapter(run platform.Execute, w workspaceConfig) (workspace.Repository, error) {
-	registry := workspace.Registry{"git": func(source workspace.Source) workspace.Repository {
-		cloneURL := source.URL
-		if w.Binding != nil {
-			cloneURL = w.Binding.URL + "/" + w.Binding.Project + ".git"
-		}
-		return workspacegit.Adapter{Source: source, CloneURL: cloneURL, Run: workspace.Execute(run)}
-	}}
-	registry["scion"] = func(source workspace.Source) workspace.Repository {
-		return workspacescion.Adapter{Source: source, Run: workspace.Execute(run)}
+	if w.Repository.Kind != "" && w.Repository.Kind != "git" {
+		return nil, ErrRequest
 	}
-	return registry.Open(w.Repository.Kind, workspace.Source{URL: w.Repository.URL, Branch: w.Repository.Branch})
-}
-
-type gitLabWorkspaceAccess struct {
-	write          func(string, any) error
-	connection     func(RoomIdentity, workspaceConfig) (projectPlatformResolution, error)
-	connectionRead func(projectPlatformResolution) gitlab.ReadAPI
-}
-
-func (p gitLabWorkspaceAccess) prepare(ctx context.Context, dir string, saved managedRoomConfig, initial bool) (workspace.Access, error) {
-	result := workspace.Access{Env: map[string]string{}}
-	w := *saved.Workspace
+	cloneURL := w.Repository.URL
 	if w.Binding != nil {
-		b := w.Binding
-		ref := gitlab.Binding{Version: 1, RoomID: saved.RoomID, RoomInstance: saved.RoomInstance, URL: b.URL, Project: b.Project}
-		if b.PlatformID != "" {
-			if p.connection == nil {
-				return result, ErrIdentity
-			}
-			resolved, err := p.connection(saved.RoomIdentity, w)
-			if err != nil || resolved.record.Generation != b.PlatformGeneration {
-				return result, ErrConflict
-			}
-			ref.PlatformID, ref.PlatformGeneration, ref.ProjectID = b.PlatformID, b.PlatformGeneration, b.ProjectID
-		} else {
-			return result, ErrIdentity
-		}
-		tools := "resources/platforms/gitlab"
-		if b.PlatformID != "" {
-			tools = filepath.ToSlash(workspacePlatformTools(*b))
-		}
-		if saved.PlatformToolsVersion > 0 {
-			tools += "/git-only"
-		}
-		if err := checkWorkspaceDirectory(dir, tools); err != nil {
-			return result, err
-		}
-		prepare := gitlab.Prepare
-		if saved.PlatformToolsVersion > 0 {
-			prepare = gitlab.PrepareGit
-		}
-		workspaceRead := p.read(saved.RoomIdentity, w)
-		prepared, err := prepare(ctx, filepath.Join(dir, filepath.FromSlash(tools)), ref, initial, p.write, workspaceRead)
-		if err != nil {
-			return result, err
-		}
-		result.Env, result.Instructions = prepared.Env, prepared.Instructions
-		// Frozen Room resources retain their original bytes. Update only the
-		// supplied Agent guidance; this does not require a resource migration.
-		result.Instructions = strings.ReplaceAll(result.Instructions, "tools run gitlab", "tools run ENTRY")
-		result.Instructions = strings.ReplaceAll(result.Instructions, "tools skill gitlab", "tools skill ENTRY")
-		result.Instructions += "\nENTRY 使用 tools list 返回的准确平台入口，不使用平台类型别名。\n"
-		result.ResourceDir = filepath.Join(dir, filepath.FromSlash(tools))
-		var userName, userEmail string
-		result.Author = func(ctx context.Context) (string, string, error) {
-			if userName == "" {
-				var err error
-				userName, userEmail, err = gitlab.User(ctx, workspaceRead)
-				if err != nil {
-					return "", "", err
-				}
-			}
-			return userName, userEmail, nil
-		}
+		cloneURL = w.Binding.URL + "/" + w.Binding.Project + ".git"
 	}
-	return result, nil
+	return workspacegit.Adapter{Source: workspace.Source{URL: w.Repository.URL, Branch: w.Repository.Branch}, CloneURL: cloneURL, Run: workspace.Execute(run)}, nil
 }
 
-func (p gitLabWorkspaceAccess) read(owner RoomIdentity, w workspaceConfig) gitlab.ReadAPI {
-	return func(ctx context.Context, path string, q url.Values, h http.Header, limit int64) (gitlab.APIResponse, error) {
-		if p.connection == nil || p.connectionRead == nil {
-			return gitlab.APIResponse{}, ErrIdentity
-		}
-		current, err := p.connection(owner, w)
-		if err != nil {
-			return gitlab.APIResponse{}, err
-		}
-		return p.connectionRead(current)(ctx, path, q, h, limit)
+func (m *roomManager) workspaceRepositoryAdapter(run platform.Execute, w workspaceConfig) (workspace.Repository, error) {
+	if w.Binding == nil {
+		return workspaceRepositoryAdapter(run, w)
 	}
+	app, ok := m.platformCatalog.WorkspaceApplication(w.Binding.Provider)
+	if !ok {
+		return nil, ErrRequest
+	}
+	kind := w.Repository.Kind
+	if kind == "" {
+		kind = "git"
+	}
+	if app.Kind != kind {
+		return nil, ErrRequest
+	}
+	return app.Repository(run, workspace.Source{URL: w.Repository.URL, Branch: w.Repository.Branch}, w.Binding), nil
 }
 
 // Internal capability only. The management application in step 3 must establish
@@ -133,7 +64,9 @@ func (m *roomManager) ensureWorkspaces(ctx context.Context, saved managedRoomCon
 	if err := m.validateEffectiveWorkspace(saved); err != nil {
 		return preparedWorkspaces{}, err
 	}
-	p := workspacePreparer{run: runPreparation, repository: workspaceRepositoryAdapter,
+	p := workspacePreparer{access: func(context.Context, string, managedRoomConfig, bool) (workspace.Access, error) {
+		return workspace.Access{Env: map[string]string{}}, nil
+	}, run: runPreparation, repository: m.workspaceRepositoryAdapter,
 		write: func(name string, v any) error {
 			m.mu.Lock()
 			defer m.mu.Unlock()
@@ -152,48 +85,36 @@ func (m *roomManager) ensureWorkspaces(ctx context.Context, saved managedRoomCon
 			}
 			return m.store.removeSnapshot(name)
 		}}
-	if saved.Workspace != nil && saved.Workspace.Binding != nil && saved.Workspace.Binding.Provider == "scion" {
-		p.run = runScionPreparation
-		if m.workspaceRun != nil {
-			p.run = m.workspaceRun
-		}
-		p.run = m.scionWorkspaceExecute(saved.RoomIdentity, *saved.Workspace, p.run)
-		p.access = func(ctx context.Context, _ string, _ managedRoomConfig, initial bool) (workspace.Access, error) {
-			if initial {
-				w := *saved.Workspace
-				b := w.Binding
-				branch, err := scion.VerifyRepository(ctx, p.run, b.Project, w.Repository.Branch)
-				if err != nil || branch != w.Repository.Branch {
-					return workspace.Access{}, ErrConflict
-				}
-			}
-			return workspace.Access{Env: map[string]string{}, Instructions: "当前 Workspace 是原生 Scion 工作副本。先运行 tools list，使用返回的准确平台入口执行 tools skill ENTRY 读取协议；日常命令使用成员显式启用的 Scion 平台。提交时显式提供 --author 'Name <email>'；提交作者与平台操作账号分别核对。"}, nil
-		}
-		return p.ensure(ctx, m.roomDir(saved.RoomID), saved, initial)
-	}
 	if m.workspaceRun != nil {
 		p.run = m.workspaceRun
 	}
-	access := gitLabWorkspaceAccess{write: p.write}
-	if saved.Workspace != nil && saved.Workspace.Binding != nil && saved.Workspace.Binding.PlatformID != "" {
-		access.connection = func(owner RoomIdentity, w workspaceConfig) (projectPlatformResolution, error) {
+	if saved.Workspace != nil && saved.Workspace.Binding != nil {
+		app, ok := m.platformCatalog.WorkspaceApplication(saved.Workspace.Binding.Provider)
+		if !ok {
+			return preparedWorkspaces{}, ErrRequest
+		}
+		if app.Isolated && m.workspaceRun == nil {
+			p.run = runScionPreparation
+		}
+		p.run = m.platformWorkspaceExecute(saved.RoomIdentity, *saved.Workspace, p.run)
+		p.access = func(ctx context.Context, dir string, _ managedRoomConfig, initial bool) (workspace.Access, error) {
 			m.mu.Lock()
-			defer m.mu.Unlock()
-			return m.resolveWorkspacePlatformLocked(owner, w)
+			resolved, err := m.resolveWorkspacePlatformLocked(saved.RoomIdentity, *saved.Workspace)
+			m.mu.Unlock()
+			if err != nil {
+				return workspace.Access{}, err
+			}
+			host := m.workspaceHost(resolved, p.run)
+			host.Write = p.write
+			host.Directory = func(relative string) (string, error) {
+				if err := checkWorkspaceDirectory(dir, relative); err != nil {
+					return "", err
+				}
+				return filepath.Join(dir, filepath.FromSlash(relative)), nil
+			}
+			q := workspaceApplicationRequest(saved, initial)
+			return app.Prepare(ctx, host, q)
 		}
-		access.connectionRead = m.projectPlatformRead
-		p.run = m.connectionExecute(saved.RoomIdentity, *saved.Workspace, p.run)
 	}
-	p.access = access.prepare
-	result, err := p.ensure(ctx, m.roomDir(saved.RoomID), saved, initial)
-	if err == nil && access.connection != nil {
-		resolved, resolveErr := access.connection(saved.RoomIdentity, *saved.Workspace)
-		if resolveErr != nil {
-			return preparedWorkspaces{}, resolveErr
-		}
-		if resolved.account.Authorization.CredentialID != "" {
-			result.Instructions += "\nOAuth 仓库网络操作使用 \"$TEAMX_CLI\" workspace-git fetch|push|ls-remote [分支或引用]，由服务限定当前仓库并管理短期凭据。不要使用普通 git fetch/push 的 askpass；本地 diff/commit 继续用 git。需要 write_repository 授权；每次最多运行 5 分钟，中断后先核对远端结果。\n"
-		}
-	}
-	return result, err
+	return p.ensure(ctx, m.roomDir(saved.RoomID), saved, initial)
 }

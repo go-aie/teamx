@@ -123,7 +123,7 @@ func boolPointer(v bool) *bool { return &v }
 
 func TestGitLabMemberPatchPreservesOtherSourcesFiltersAndStart(t *testing.T) {
 	req := memberConfigurationRequest()
-	m := &roomManager{}
+	m := memberNotificationRulesFixture()
 	n := gitlabNotificationView{Config: gitlab.DefaultNotificationConfig(req.Input.PlatformID)}
 	n.Config.Target = platformMemberTarget(req.member())
 	n.Version = 7

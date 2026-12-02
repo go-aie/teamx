@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
 )
 
@@ -21,18 +22,39 @@ type referenceResolutionScopeKey struct{}
 type referenceAdapterFactory func() platform.ReferenceCapabilities
 
 func (m *roomManager) initPlatformReferences() {
+	var definitions []platforms.Definition
+	if m.platformCatalog != nil {
+		definitions = m.platformCatalog.Definitions()
+	}
 	if m.toolBindingPreparers == nil {
-		m.toolBindingPreparers = map[string]bindingEvidencePreparer{"lark": m.prepareLarkToolChange}
+		m.toolBindingPreparers = map[string]bindingEvidencePreparer{}
+		for _, d := range definitions {
+			if d.ReferenceApplication != nil && d.ReferenceApplication.GrantPlan != nil {
+				m.toolBindingPreparers[d.Type.Provider] = m.prepareLarkToolChange
+			}
+		}
 	}
 	if m.bindingEvidencePreparers == nil {
-		m.bindingEvidencePreparers = map[string]bindingEvidencePreparer{"lark": m.prepareLarkBindingEvidence}
+		m.bindingEvidencePreparers = map[string]bindingEvidencePreparer{}
+		for _, d := range definitions {
+			if d.ReferenceApplication != nil && d.ReferenceApplication.Evidence != nil {
+				m.bindingEvidencePreparers[d.Type.Provider] = m.prepareLarkBindingEvidence
+			}
+		}
 	}
+
 	if m.inboxAdmissionResolvers == nil {
-		m.inboxAdmissionResolvers = map[string]inboxAdmissionResolver{"lark": m.resolveLarkInboxAdmission}
+		m.inboxAdmissionResolvers = map[string]inboxAdmissionResolver{}
+		for _, d := range definitions {
+			if d.ReferenceApplication != nil && d.ReferenceApplication.Inbox != nil {
+				m.inboxAdmissionResolvers[d.Type.Provider] = m.resolvePlatformInboxAdmission
+			}
+		}
 	}
+
 	if m.referenceAdapters == nil {
-		m.referenceAdapters = make(map[string]referenceAdapterFactory)
-		for _, d := range m.platformCatalog.Definitions() {
+		m.referenceAdapters = map[string]referenceAdapterFactory{}
+		for _, d := range definitions {
 			if d.References != nil {
 				provider := d.Type.Provider
 				m.referenceAdapters[provider] = func() platform.ReferenceCapabilities {
@@ -43,13 +65,34 @@ func (m *roomManager) initPlatformReferences() {
 		}
 	}
 	if m.referenceExecutors == nil {
-		m.referenceExecutors = map[string]referenceActionPreparer{"gitlab": m.prepareGitlabReferenceAction, "lark": m.prepareLarkReferenceAction}
+		m.referenceExecutors = map[string]referenceActionPreparer{}
+		for _, d := range definitions {
+			if d.ReferenceApplication != nil {
+				provider := d.Type.Provider
+				m.referenceExecutors[provider] = func(ctx context.Context, id MemberIdentity, a platform.AccessContext) (referenceActionSession, error) {
+					return m.prepareReferenceAction(ctx, id, a, provider, false)
+				}
+			}
+		}
 	}
 	if m.actionResolvers == nil {
-		m.actionResolvers = map[string]actionTargetResolver{"lark": m.resolveLarkActionTarget, "gitlab": m.resolveGitlabActionTarget}
+		m.actionResolvers = map[string]actionTargetResolver{}
+		for _, d := range definitions {
+			if d.ReferenceApplication != nil {
+				provider := d.Type.Provider
+				m.actionResolvers[provider] = func(ctx context.Context, id MemberIdentity, l platform.TargetLocator) (platform.TargetResolution, referenceActionSession, error) {
+					return m.resolveReferenceActionTarget(ctx, id, l, provider)
+				}
+			}
+		}
 	}
 	if m.referenceResolvers == nil {
-		m.referenceResolvers = map[string]followupResolver{"gitlab": m.resolveGitlabFollowup, "lark": m.resolveLarkFollowup}
+		m.referenceResolvers = map[string]followupResolver{}
+		for _, d := range definitions {
+			if d.ReferenceApplication != nil {
+				m.referenceResolvers[d.Type.Provider] = m.resolveReferenceFollowup
+			}
+		}
 	}
 }
 
@@ -99,13 +142,8 @@ func (m *roomManager) bindPlatformReferences(svc *service) {
 			}
 		}
 
-		if access.Valid() && access.Account.Provider == "gitlab" {
-			if err := m.checkGitlabReferenceAccessLocked(ctx, req, access); err != nil {
-				return followupEvent{}, err
-			}
-		}
-		if access.Valid() && access.Account.Provider == "lark" {
-			if err := m.checkLarkReferenceAccessLocked(ctx, req, access); err != nil {
+		if access.Valid() {
+			if err := m.checkReferenceAccessLocked(ctx, req, access); err != nil {
 				return followupEvent{}, err
 			}
 		}

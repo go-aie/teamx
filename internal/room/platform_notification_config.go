@@ -3,28 +3,27 @@ package room
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/inputstream"
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/gitlab"
+	gitlab "github.com/go-aie/teamx/internal/platform/gitlab/settings"
 	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
 
-func (m *roomManager) eventsSubscriptionLocked(key notification.Key) (gitlab.EventsState, bool) {
+func (m *roomManager) eventsObservationLocked(key notification.Key) (gitlab.EventsSubscription, bool) {
 	state, ok := m.notifications.StateLocked(key)
 	if !ok {
-		return gitlab.EventsState{}, false
+		return gitlab.EventsSubscription{}, false
 	}
-	s, ok := state.(gitlab.EventsState)
+	s, ok := notificationInspect[gitlab.EventsSubscription](m, state)
 	return s, ok
 }
 
 // Exactly one non-retired Events subscription is allowed per Room/platform/target. A retired
 // worker must settle before a replacement can be admitted, including on retry.
-func (m *roomManager) currentEventsForTargetLocked(owner RoomIdentity, id string, target notification.Target) (*gitlab.EventsState, error) {
+func (m *roomManager) currentEventsObservationLocked(owner RoomIdentity, id string, target notification.Target) (*gitlab.EventsSubscription, error) {
 	for _, previous := range m.notifications.StatesLocked(owner) {
 		meta := previous.Metadata()
 		if meta.Key.Source == gitlab.EventsSourceID && meta.PlatformID == id && meta.Target.ScopeKey() == target.ScopeKey() && meta.Retired && m.attachmentCallsBusyLocked(meta.Key) {
@@ -35,7 +34,7 @@ func (m *roomManager) currentEventsForTargetLocked(owner RoomIdentity, id string
 	if err != nil || state == nil {
 		return nil, notificationRoomError(err)
 	}
-	s, ok := state.(gitlab.EventsState)
+	s, ok := notificationInspect[gitlab.EventsSubscription](m, state)
 	if !ok {
 		return nil, ErrInvalid
 	}
@@ -45,59 +44,52 @@ func (m *roomManager) currentEventsForTargetLocked(owner RoomIdentity, id string
 // Project URLs and namespace paths are accepted only against the selected
 // connection's HTTPS origin. This parses configuration; it performs no Git work.
 func eventsProjectPath(origin, input string) (string, error) {
-	project := strings.TrimSpace(input)
-	if strings.Contains(project, "://") {
-		u, err := workspaceHTTPSURL(project)
-		if err != nil || u.Scheme+"://"+u.Host != origin {
-			return "", ErrRequest
-		}
-		project = strings.TrimPrefix(u.Path, "/")
-	}
-	project = strings.TrimSuffix(project, ".git")
-	if !workspaceProjectPath(project) || !strings.Contains(project, "/") {
-		return "", ErrRequest
-	}
-	return project, nil
+	p, err := gitlab.ProjectPath(origin, input)
+	return p, notificationRoomError(err)
 }
 
-func (m *roomManager) configureEventsSubscription(ctx context.Context, key notification.Key, version uint64, cfg gitlab.EventsConfig) (gitlab.EventsState, error) {
+func (m *roomManager) configureEventsNotification(ctx context.Context, key notification.Key, version uint64, cfg gitlab.EventsConfig) (gitlab.EventsSubscription, error) {
+	if _, ok := m.platformCatalog.NotificationApplication(gitlab.EventsSourceID); !ok {
+		return gitlab.EventsSubscription{}, ErrRequest
+	}
+
 	var targetErr error
 	cfg.Target, targetErr = cfg.Target.Normalize()
 	if targetErr != nil {
-		return gitlab.EventsState{}, notificationRoomError(targetErr)
+		return gitlab.EventsSubscription{}, notificationRoomError(targetErr)
 	}
 	if key.Source != gitlab.EventsSourceID {
-		return gitlab.EventsState{}, ErrRequest
+		return gitlab.EventsSubscription{}, ErrRequest
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.checkPlatformMemberContextLocked(ctx); err != nil {
-		return gitlab.EventsState{}, err
+		return gitlab.EventsSubscription{}, err
 	}
 	if m.closing || m.roomBusyLocked(key.Owner) {
-		return gitlab.EventsState{}, ErrBusy
+		return gitlab.EventsSubscription{}, ErrBusy
 	}
 	entry, err := m.workspaceRoom(key.Owner)
 	if err != nil || entry.Status != "ready" {
-		return gitlab.EventsState{}, ErrIdentity
+		return gitlab.EventsSubscription{}, ErrIdentity
 	}
 	if old, exists := m.notifications.StateLocked(key); exists && (old.Metadata().Target != cfg.Target || old.Metadata().PlatformID != cfg.PlatformID) {
-		return gitlab.EventsState{}, ErrIdentity
+		return gitlab.EventsSubscription{}, ErrIdentity
 	}
-	current, err := m.currentEventsForTargetLocked(key.Owner, m.subscriptionPlatformLocked(key, cfg.PlatformID), cfg.Target)
+	current, err := m.currentEventsObservationLocked(key.Owner, m.subscriptionPlatformLocked(key, cfg.PlatformID), cfg.Target)
 	if err != nil {
-		return gitlab.EventsState{}, err
+		return gitlab.EventsSubscription{}, err
 	}
 	if key.SubscriptionID == "" && (version != 0 || current != nil) || key.SubscriptionID != "" && (current == nil || current.SubscriptionID != key.SubscriptionID || current.SubscriptionVersion != version) {
-		return gitlab.EventsState{}, ErrConflict
+		return gitlab.EventsSubscription{}, ErrConflict
 	}
 	if current == nil {
 		if err := m.checkNotificationTargetLocked(context.Background(), key.Owner, cfg.Target); err != nil {
-			return gitlab.EventsState{}, err
+			return gitlab.EventsSubscription{}, err
 		}
 	}
 	if err := m.validateNotificationTargetLocked(ctx, key.Owner, cfg.Target, cfg.Enabled); err != nil {
-		return gitlab.EventsState{}, err
+		return gitlab.EventsSubscription{}, err
 	}
 	var binding platform.ProjectBinding
 	var account registry.Account
@@ -115,11 +107,11 @@ func (m *roomManager) configureEventsSubscription(ctx context.Context, key notif
 			var secret platform.Secret
 			account, secret, err = m.resolvePlatformAccountLocked(key.Owner, cfg.PlatformID, "gitlab")
 			if err != nil {
-				return gitlab.EventsState{}, notificationRoomError(err)
+				return gitlab.EventsSubscription{}, notificationRoomError(err)
 			}
 			cfg.Project, err = eventsProjectPath(account.URL, cfg.Project)
 			if err != nil {
-				return gitlab.EventsState{}, err
+				return gitlab.EventsSubscription{}, err
 			}
 			binding = platform.ProjectBinding{Provider: "gitlab", URL: account.URL, Project: cfg.Project, PlatformID: account.PlatformID, PlatformGeneration: account.Generation}
 			// Only a new target needs remote verification. Existing snapshots have
@@ -133,38 +125,38 @@ func (m *roomManager) configureEventsSubscription(ctx context.Context, key notif
 				projectID, verifyErr := m.verifyGitlabAccountProject(ctx, key.Owner, account, secret, cfg.Project, verify)
 				m.mu.Lock()
 				if verifyErr != nil || projectID <= 0 {
-					return gitlab.EventsState{}, ErrRequest
+					return gitlab.EventsSubscription{}, ErrRequest
 				}
 				selected, _, selectErr := m.resolvePlatformAccountLocked(key.Owner, cfg.PlatformID, "gitlab")
-				latest, readErr := m.currentEventsForTargetLocked(key.Owner, m.subscriptionPlatformLocked(key, cfg.PlatformID), cfg.Target)
+				latest, readErr := m.currentEventsObservationLocked(key.Owner, m.subscriptionPlatformLocked(key, cfg.PlatformID), cfg.Target)
 				if m.roomBusyLocked(key.Owner) || selectErr != nil || selected != account || readErr != nil || (current == nil) != (latest == nil) || current != nil && (latest.SubscriptionID != current.SubscriptionID || latest.SubscriptionVersion != current.SubscriptionVersion) {
-					return gitlab.EventsState{}, ErrConflict
+					return gitlab.EventsSubscription{}, ErrConflict
 				}
 				binding.ProjectID = projectID
 			}
 		} else if current == nil || current.Config.PlatformID != "" {
-			return gitlab.EventsState{}, ErrRequest
+			return gitlab.EventsSubscription{}, ErrRequest
 		}
 	} else if current != nil {
 		cfg.PlatformID, cfg.Project = current.Config.PlatformID, current.Config.Project
 	}
 	if a, ok := ctx.Value(platformMemberContextKey{}).(platformMemberAdmission); ok && a.Request.Input.ProjectID != 0 && cfg.Enabled && (binding.ProjectID != a.Request.Input.ProjectID || binding.Project != a.Request.Input.ProjectPath) {
-		return gitlab.EventsState{}, ErrConflict
+		return gitlab.EventsSubscription{}, ErrConflict
 	}
 	cfg, err = gitlab.NormalizeEventsConfig(cfg)
 	if err != nil {
-		return gitlab.EventsState{}, notificationRoomError(err)
+		return gitlab.EventsSubscription{}, notificationRoomError(err)
 	}
 	if err := ctx.Err(); err != nil {
-		return gitlab.EventsState{}, err
+		return gitlab.EventsSubscription{}, err
 	}
 	if err := m.checkPlatformMemberContextLocked(ctx); err != nil {
-		return gitlab.EventsState{}, err
+		return gitlab.EventsSubscription{}, err
 	}
 	// Changing project, instance, connection or account starts a fresh identity.
 	replacement := current != nil && cfg.Enabled && (binding != current.Binding || account.UserID != current.UserID)
 	if replacement {
-		retired, retireErr := gitlab.RetireEvents(*current)
+		retired, retireErr := notificationRetire[gitlab.EventsSubscription](m, gitlab.EventsSourceID, *current)
 		if retireErr != nil {
 			return retired, notificationRoomError(retireErr)
 		}
@@ -182,8 +174,8 @@ func (m *roomManager) configureEventsSubscription(ctx context.Context, key notif
 		if err != nil {
 			return retired, err
 		}
-		latest, ok := m.eventsSubscriptionLocked(retired.Metadata().Key)
-		active, readErr := m.currentEventsForTargetLocked(key.Owner, m.subscriptionPlatformLocked(key, cfg.PlatformID), cfg.Target)
+		latest, ok := m.eventsObservationLocked(retired.Metadata().Key)
+		active, readErr := m.currentEventsObservationLocked(key.Owner, m.subscriptionPlatformLocked(key, cfg.PlatformID), cfg.Target)
 		selected, _, selectErr := m.resolvePlatformAccountLocked(key.Owner, cfg.PlatformID, "gitlab")
 		if m.roomBusyLocked(key.Owner) || !ok || latest.SubscriptionVersion != retired.SubscriptionVersion || readErr != nil || active != nil || selectErr != nil || selected != account {
 			return retired, ErrConflict
@@ -194,18 +186,16 @@ func (m *roomManager) configureEventsSubscription(ctx context.Context, key notif
 		current = nil
 	}
 	if err := m.checkPlatformMemberContextLocked(ctx); err != nil {
-		return gitlab.EventsState{}, err
+		return gitlab.EventsSubscription{}, err
 	}
 	if err := m.validateNotificationTargetLocked(ctx, key.Owner, cfg.Target, cfg.Enabled); err != nil {
-		return gitlab.EventsState{}, err
+		return gitlab.EventsSubscription{}, err
 	}
-	next, err := gitlab.ConfigureEvents(key.Owner, current, &binding, cfg, m.notifications.Now())
+	next, err := notificationConfigure[gitlab.EventsSubscription](m, gitlab.EventsSourceID, key.Owner, current, account, cfg, binding, m.notifications.Now())
 	if err != nil {
 		return next, notificationRoomError(err)
 	}
-	if cfg.Enabled && account.UserID > 0 {
-		next.UserID, next.Username = account.UserID, account.Username
-	}
+
 	if err = m.saveNotificationLocked(next, current); err != nil {
 		return next, err
 	}
@@ -219,7 +209,7 @@ func (m *roomManager) configureEventsSubscription(ctx context.Context, key notif
 		return next, err
 	}
 	m.notifications.EnsureLocked(next.Metadata().Key)
-	return next.Clone(), nil
+	return next, nil
 }
 
 func (m *roomManager) syncEventsSubscription(key notification.Key, version uint64) error {
@@ -231,17 +221,17 @@ func (m *roomManager) syncEventsSubscription(key notification.Key, version uint6
 	if m.roomBusyLocked(key.Owner) {
 		return ErrBusy
 	}
-	s, ok := m.eventsSubscriptionLocked(key)
+	s, ok := m.eventsObservationLocked(key)
 	if !ok || s.Retired || s.SubscriptionVersion != version {
 		return ErrIdentity
 	}
 	if err := m.checkNotificationTargetLocked(context.Background(), key.Owner, s.Config.Target); err != nil {
 		return err
 	}
-	if _, err := m.eventsBindingLocked(s); err != nil {
+	if err := m.eventsBindingCheckLocked(s); err != nil {
 		return notificationRoomError(err)
 	}
-	next, changed, err := gitlab.SyncEvents(s, s.Binding)
+	next, changed, err := m.syncEventsCandidate(s)
 	if err != nil {
 		return notificationRoomError(err)
 	}
@@ -255,32 +245,28 @@ func (m *roomManager) syncEventsSubscription(key notification.Key, version uint6
 	return nil
 }
 
-// Credential identity is checked against the subscription, never Workspace.
-func (m *roomManager) eventsBindingLocked(s gitlab.EventsState) (gitlab.Binding, error) {
-	if s.Retired {
-		return gitlab.Binding{}, notification.ErrIdentity
+func (m *roomManager) eventsBindingCheckLocked(s gitlab.EventsSubscription) error {
+	app, ok := m.notificationAdapters[gitlab.EventsSourceID]
+	if !ok {
+		return ErrRequest
 	}
-	if s.UserID > 0 {
-		account, _, err := m.resolvePlatformAccountLocked(s.RoomIdentity, s.Binding.PlatformID, "gitlab")
-		if err != nil {
-			return gitlab.Binding{}, err
-		}
-		if account.URL != s.Binding.URL || account.Generation != s.Binding.PlatformGeneration || account.UserID != s.UserID {
-			return gitlab.Binding{}, notification.ErrConflict
-		}
-		// Use the exact verified credential evidence, rather than resolving the
-		// mutable configuration a second time during an admitted operation.
-		return gitlab.Binding{Version: 1, RoomID: s.RoomID, RoomInstance: s.RoomInstance,
-			URL: s.Binding.URL, Project: s.Binding.Project, ProjectID: s.Binding.ProjectID,
-			PlatformID: account.PlatformID, PlatformGeneration: account.Generation,
-			PlatformVersion: account.PlatformVersion, CredentialVersion: account.CredentialVersion,
-			CredentialFingerprint: account.CredentialFingerprint}, nil
+	_, err := app.Admit(context.Background(), s.State)
+	return err
+}
+func (m *roomManager) syncEventsCandidate(s gitlab.EventsSubscription) (gitlab.EventsSubscription, bool, error) {
+	app, ok := m.platformCatalog.NotificationApplication(gitlab.EventsSourceID)
+	if !ok || app.Sync == nil {
+		return gitlab.EventsSubscription{}, false, ErrRequest
 	}
-	b, err := m.gitLabProjectBindingLocked(s.RoomIdentity, s.Binding)
-	if errors.Is(err, ErrIdentity) {
-		return b, platform.ErrCredential
+	native, changed, err := app.Sync(s.State)
+	if err != nil {
+		return gitlab.EventsSubscription{}, false, err
 	}
-	return b, roomNotificationError(err)
+	out, ok := notificationInspect[gitlab.EventsSubscription](m, native)
+	if !ok {
+		return out, false, ErrInvalid
+	}
+	return out, changed, nil
 }
 
 // Keep HTTP error mapping at the Room boundary. Unknown storage errors retain

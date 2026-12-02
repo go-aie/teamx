@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/attachment"
 )
@@ -120,7 +121,7 @@ func (b *notificationImageBudget) recordCoverage(materials []notificationImageMa
 	}
 }
 
-func inboxImageNotices(info ServiceInfo, id MemberIdentity, entries []InboxEntry) []materialNotice {
+func inboxImageNotices(catalog *platforms.Catalog, info ServiceInfo, id MemberIdentity, entries []InboxEntry) []materialNotice {
 	notices := make([]materialNotice, 0, len(entries))
 	for _, e := range entries {
 		if e.payloadType() != InboxPlatformNotification {
@@ -128,7 +129,7 @@ func inboxImageNotices(info ServiceInfo, id MemberIdentity, entries []InboxEntry
 		}
 		notices = append(notices, materialNotice{
 			request: attachmentRequest{ServiceInfo: info, AgentID: id.AgentID, MembershipID: id.MembershipID, Seq: e.Seq},
-			source:  e.Item.Source, text: e.Item.Text, images: findNotificationImages(e.Item.Text, e.Item.Source),
+			source:  e.Item.Source, text: e.Item.Text, images: catalog.FindImages(e.Item.Text, e.Item.Source),
 		})
 	}
 	return notices

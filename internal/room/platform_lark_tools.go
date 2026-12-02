@@ -1,40 +1,19 @@
 package room
 
 import (
-	"cmp"
 	"encoding/json"
 	"slices"
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/lark"
+	lark "github.com/go-aie/teamx/internal/platform/larkauth"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
 // A closed allowlist prevents future registry entries from expanding defaults.
 // This prepares the contract only; reading it never changes saved bindings.
 func defaultLarkActionGrants(caps platform.ReferenceCapabilities) []tool.ActionGrant {
-	grants := []tool.ActionGrant{}
-	for _, g := range []tool.ActionGrant{
-		{Operation: "message.reply", TargetKind: "message", ObjectType: "message"},
-		{Operation: "message.send", TargetKind: "object", ObjectType: "chat"},
-		{Operation: "message.send_self", TargetKind: "object", ObjectType: "user"},
-	} {
-		cap, ok := caps.Actions[platform.Operation(g.Operation)]
-		if ok && cap.Spec.DisabledReason == "" && cap.Spec.Operation == platform.Operation(g.Operation) && cap.Spec.TargetKind == g.TargetKind && slices.Contains(cap.Spec.ObjectTypes, g.ObjectType) {
-			grants = append(grants, g)
-		}
-	}
-	slices.SortFunc(grants, func(a, b tool.ActionGrant) int {
-		if n := cmp.Compare(a.Operation, b.Operation); n != 0 {
-			return n
-		}
-		if n := cmp.Compare(a.TargetKind, b.TargetKind); n != 0 {
-			return n
-		}
-		return cmp.Compare(a.ObjectType, b.ObjectType)
-	})
-	return slices.Compact(grants)
+	return lark.DefaultActionGrants(caps)
 }
 
 const larkCapabilityMaxAge = 60 * time.Second

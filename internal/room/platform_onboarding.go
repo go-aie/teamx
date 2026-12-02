@@ -12,9 +12,11 @@ import (
 	"strings"
 	"time"
 
+	gitlabsettings "github.com/go-aie/teamx/internal/platform/gitlab/settings"
+	larksettings "github.com/go-aie/teamx/internal/platform/lark/settings"
+
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/gitlab"
 	"github.com/go-aie/teamx/internal/platform/lark"
 	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/registry"
@@ -30,14 +32,14 @@ type platformOnboardingSpec struct {
 	Origin       string `json:"origin,omitempty"`
 	OnlyPlatform bool   `json:"only_platform,omitempty"`
 	// Add initializes missing settings; it never overwrites an existing choice.
-	PreserveExisting  bool                       `json:"preserve_existing,omitempty"`
-	SkipNotifications bool                       `json:"skip_notifications,omitempty"`
-	SkipTool          bool                       `json:"skip_tool,omitempty"`
-	Backfill          *onboardingBackfill        `json:"backfill,omitempty"`
-	Notifications     *bool                      `json:"notifications,omitempty"`
-	Tool              *bool                      `json:"tool,omitempty"`
-	GitLab            *gitlab.NotificationConfig `json:"gitlab,omitempty"`
-	Lark              *lark.Config               `json:"lark,omitempty"`
+	PreserveExisting  bool                               `json:"preserve_existing,omitempty"`
+	SkipNotifications bool                               `json:"skip_notifications,omitempty"`
+	SkipTool          bool                               `json:"skip_tool,omitempty"`
+	Backfill          *onboardingBackfill                `json:"backfill,omitempty"`
+	Notifications     *bool                              `json:"notifications,omitempty"`
+	Tool              *bool                              `json:"tool,omitempty"`
+	GitLab            *gitlabsettings.NotificationConfig `json:"gitlab,omitempty"`
+	Lark              *larksettings.Config               `json:"lark,omitempty"`
 }
 type onboardingBackfill struct {
 	Seconds int       `json:"seconds"`
@@ -58,23 +60,23 @@ type onboardingStep struct {
 	ErrorCode        string                      `json:"error_code,omitempty"`
 }
 type platformOnboarding struct {
-	LarkActions               []tool.ActionGrant         `json:"lark_actions,omitempty"`
-	Cancelled                 bool                       `json:"cancelled,omitempty"`
-	Schema                    int                        `json:"schema"`
-	ID                        string                     `json:"operation_id"`
-	Owner                     string                     `json:"owner"`
-	Input                     platformOnboardingSpec     `json:"input"`
-	PlatformID                string                     `json:"platform_id"`
-	Generation                string                     `json:"generation,omitempty"`
-	Account                   platform.AccountIdentity   `json:"account"`
-	Connection                onboardingStep             `json:"connection"`
-	Notifications             onboardingStep             `json:"notifications"`
-	Tool                      onboardingStep             `json:"tool"`
-	BeforeBindingRevision     *uint64                    `json:"before_binding_revision,omitempty"`
-	BeforeToolRevision        uint64                     `json:"before_tool_revision,omitempty"`
-	BeforeNotificationVersion uint64                     `json:"before_notification_version"`
-	GitLab                    *gitlab.NotificationConfig `json:"gitlab,omitempty"`
-	Lark                      *lark.Config               `json:"lark,omitempty"`
+	LarkActions               []tool.ActionGrant                 `json:"lark_actions,omitempty"`
+	Cancelled                 bool                               `json:"cancelled,omitempty"`
+	Schema                    int                                `json:"schema"`
+	ID                        string                             `json:"operation_id"`
+	Owner                     string                             `json:"owner"`
+	Input                     platformOnboardingSpec             `json:"input"`
+	PlatformID                string                             `json:"platform_id"`
+	Generation                string                             `json:"generation,omitempty"`
+	Account                   platform.AccountIdentity           `json:"account"`
+	Connection                onboardingStep                     `json:"connection"`
+	Notifications             onboardingStep                     `json:"notifications"`
+	Tool                      onboardingStep                     `json:"tool"`
+	BeforeBindingRevision     *uint64                            `json:"before_binding_revision,omitempty"`
+	BeforeToolRevision        uint64                             `json:"before_tool_revision,omitempty"`
+	BeforeNotificationVersion uint64                             `json:"before_notification_version"`
+	GitLab                    *gitlabsettings.NotificationConfig `json:"gitlab,omitempty"`
+	Lark                      *larksettings.Config               `json:"lark,omitempty"`
 }
 
 const platformOnboardingSchema = 4
@@ -266,7 +268,7 @@ func (m *roomManager) prepareOnboardingLocked(ctx context.Context, req platformO
 				return op, e
 			}
 			op.BeforeNotificationVersion = current.Version
-			cfg := gitlab.DefaultNotificationConfig(id)
+			cfg := gitlabsettings.DefaultNotificationConfig(id)
 			existing := current.Version > 0 || current.BackfillLocked
 			if existing {
 				cfg = current.Config
@@ -288,7 +290,7 @@ func (m *roomManager) prepareOnboardingLocked(ctx context.Context, req platformO
 			if spec.Backfill != nil && !existing {
 				cfg.BackfillSeconds, cfg.BackfillStart = spec.Backfill.Seconds, spec.Backfill.Start
 			}
-			cfg, e = gitlab.NormalizeNotificationConfig(cfg)
+			cfg, e = gitlabsettings.NormalizeNotificationConfig(cfg)
 			if e != nil {
 				return op, notificationRoomError(e)
 			}
@@ -307,7 +309,7 @@ func (m *roomManager) prepareOnboardingLocked(ctx context.Context, req platformO
 				return op, ErrRequest
 			}
 		case "lark":
-			current, e := m.currentLarkForTargetLocked(spec.RoomIdentity, id, target)
+			current, e := m.currentLarkObservationLocked(spec.RoomIdentity, id, target)
 			if e != nil {
 				return op, e
 			}
@@ -335,7 +337,7 @@ func (m *roomManager) prepareOnboardingLocked(ctx context.Context, req platformO
 			if spec.Backfill != nil && current == nil {
 				cfg.BackfillSeconds, cfg.BackfillStart = spec.Backfill.Seconds, spec.Backfill.Start
 			}
-			cfg, e = lark.NormalizeConfig(cfg)
+			cfg, e = larksettings.NormalizeConfig(cfg)
 			if e != nil {
 				return op, notificationRoomError(e)
 			}
@@ -522,7 +524,7 @@ func (m *roomManager) applyOnboarding(ctx context.Context, id, owner string) (pl
 			seconds, start = current.Config.BackfillSeconds, current.Config.BackfillStart
 		}
 		if op.Lark != nil {
-			current, e := m.currentLarkForTargetLocked(op.Input.RoomIdentity, op.PlatformID, op.notificationTarget())
+			current, e := m.currentLarkObservationLocked(op.Input.RoomIdentity, op.PlatformID, op.notificationTarget())
 			if e != nil {
 				m.mu.Unlock()
 				return op, e
@@ -606,7 +608,7 @@ func (m *roomManager) applyOnboardingNotifications(ctx context.Context, op platf
 		}
 	}
 	if err == nil && op.Lark != nil {
-		current, e := m.currentLarkForTargetLocked(op.Input.RoomIdentity, op.PlatformID, op.notificationTarget())
+		current, e := m.currentLarkObservationLocked(op.Input.RoomIdentity, op.PlatformID, op.notificationTarget())
 		err = e
 		key = notification.Key{Owner: op.Input.RoomIdentity, Source: lark.MessagesSourceID}
 		if current != nil {
@@ -632,8 +634,8 @@ func (m *roomManager) applyOnboardingNotifications(ctx context.Context, op platf
 		}
 	}
 	if err == nil && op.Lark != nil {
-		var state lark.State
-		state, err = m.configureLarkSubscription(ctx, key, version, *op.Lark)
+		var state larksettings.Subscription
+		state, err = m.configureLarkNotification(ctx, key, version, *op.Lark)
 		version = state.SubscriptionVersion
 	}
 	result.Version = version
@@ -931,13 +933,13 @@ func (m *roomManager) validOnboarding(op platformOnboarding) bool {
 				return false
 			}
 			if op.GitLab != nil {
-				cfg, err := gitlab.NormalizeNotificationConfig(*op.GitLab)
+				cfg, err := gitlabsettings.NormalizeNotificationConfig(*op.GitLab)
 				if err != nil || cfg.Target != target || !reflect.DeepEqual(cfg, *op.GitLab) {
 					return false
 				}
 			}
 			if op.Lark != nil {
-				cfg, err := lark.NormalizeConfig(*op.Lark)
+				cfg, err := larksettings.NormalizeConfig(*op.Lark)
 				if err != nil || cfg.Target != target || !reflect.DeepEqual(cfg, *op.Lark) {
 					return false
 				}

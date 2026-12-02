@@ -177,7 +177,7 @@ func (r *runner) Step(ctx context.Context) (time.Duration, bool) {
 		}
 		return time.Millisecond, false
 	}
-	if !s.Config.Includes(p.Chat) {
+	if !s.Config.Includes(p.Chat.Mode, p.Chat.ID) {
 		// Frozen out-of-scope deliveries may request metadata verification, but
 		// must never start or resume message scans. Report wrong selected types.
 		if slices.Contains(s.Config.Private.ChatIDs, id) || slices.Contains(s.Config.Groups.ChatIDs, id) {

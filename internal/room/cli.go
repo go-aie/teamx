@@ -147,7 +147,7 @@ func runCLIWithCatalog(ctx context.Context, args []string, stdin io.Reader, stdo
 	// Git invokes GIT_ASKPASS with only a prompt. Keep the executable path free
 	// of embedded flags, so spaces and quotes in paths work without a shell.
 	if len(args) == 1 && env("TEAMX_GITLAB_TOOLS") != "" && (strings.HasPrefix(args[0], "Username for '") || strings.HasPrefix(args[0], "Password for '")) {
-		return runWorkspaceGitCLI(ctx, []string{"askpass", "--binding", filepath.Join(env("TEAMX_GITLAB_TOOLS"), "binding.json"), args[0]}, stdout, stderr, env)
+		return runWorkspaceGitCLI(ctx, []string{"askpass", "--binding", filepath.Join(env("TEAMX_GITLAB_TOOLS"), "binding.json"), args[0]}, stdout, stderr, env, catalog)
 	}
 
 	if len(args) == 0 {
@@ -176,7 +176,7 @@ func runCLIWithCatalog(ctx context.Context, args []string, stdin io.Reader, stdo
 		return runReferenceCLI(ctx, command, args, stdin, stdout, stderr, env)
 	}
 	if command == "workspace-git" {
-		return runWorkspaceGitCLI(ctx, args, stdout, stderr, env)
+		return runWorkspaceGitCLI(ctx, args, stdout, stderr, env, catalog)
 	}
 	if command == "tools" {
 		return runToolsCLI(ctx, args, stdin, stdout, stderr, env)

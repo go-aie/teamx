@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 
+	gitlabsettings "github.com/go-aie/teamx/internal/platform/gitlab/settings"
+
 	"github.com/go-aie/teamx/internal/platform/gitlab"
 	"github.com/go-aie/teamx/internal/platform/lark"
 	"github.com/go-aie/teamx/internal/platform/notification"
@@ -106,7 +108,7 @@ func (m *roomManager) convertNotificationSource(owner RoomIdentity, path string,
 }
 
 func legacyGitLabRecord(owner RoomIdentity, id string, states []notification.State) (gitlabNotificationRecord, error) {
-	cfg := gitlab.NotificationConfig{Enabled: true, PlatformID: id, IntervalSeconds: gitlab.DefaultIntervalSeconds}
+	cfg := gitlabsettings.NotificationConfig{Enabled: true, PlatformID: id, IntervalSeconds: gitlabsettings.DefaultIntervalSeconds}
 	found := false
 	for _, state := range states {
 		meta := state.Metadata()
@@ -118,10 +120,10 @@ func legacyGitLabRecord(owner RoomIdentity, id string, states []notification.Sta
 		var start = cfg.BackfillStart
 		switch s := state.(type) {
 		case gitlab.EventsState:
-			cfg.Events = gitlab.EventSettingsFrom(s.Config)
+			cfg.Events = gitlabsettings.EventSettingsFrom(s.Config)
 			target, interval, backfill, start = s.Metadata().Target, s.Config.IntervalSeconds, s.Config.BackfillSeconds, s.Config.BackfillStart
 		case gitlab.TodosState:
-			cfg.Todos = gitlab.TodoSettingsFrom(s.Config)
+			cfg.Todos = gitlabsettings.TodoSettingsFrom(s.Config)
 			target, interval, backfill, start = s.Metadata().Target, s.Config.IntervalSeconds, s.Config.BackfillSeconds, s.Config.BackfillStart
 		default:
 			return gitlabNotificationRecord{}, ErrInvalid
@@ -132,7 +134,7 @@ func legacyGitLabRecord(owner RoomIdentity, id string, states []notification.Sta
 		cfg.Target, cfg.IntervalSeconds, cfg.BackfillSeconds, cfg.BackfillStart = target, interval, backfill, start
 		found = true
 	}
-	normalized, err := gitlab.NormalizeNotificationConfig(cfg)
+	normalized, err := gitlabsettings.NormalizeNotificationConfig(cfg)
 	if err != nil || !found {
 		return gitlabNotificationRecord{}, ErrInvalid
 	}

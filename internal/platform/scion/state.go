@@ -11,75 +11,29 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-aie/teamx/internal/platform/scion/settings"
+
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
-var WorkitemsSourceID = notification.SourceID{Provider: "scion", Channel: "workitems"}
+var WorkitemsSourceID = settings.WorkitemsSourceID
 
 const (
-	DefaultIntervalSeconds = 10
-	MinIntervalSeconds     = 3
-	MaxIntervalSeconds     = 3600
+	DefaultIntervalSeconds = settings.DefaultIntervalSeconds
+	MinIntervalSeconds     = settings.MinIntervalSeconds
+	MaxIntervalSeconds     = settings.MaxIntervalSeconds
 )
 
-type Config struct {
-	Enabled         bool                `json:"enabled"`
-	PlatformID      string              `json:"platform_id"`
-	Target          notification.Target `json:"target"`
-	Repository      string              `json:"repository"`
-	ObjectTypes     []string            `json:"object_types"`
-	IntervalSeconds int                 `json:"interval_seconds"`
-	BackfillSeconds int                 `json:"backfill_seconds"`
-	BackfillStart   time.Time           `json:"backfill_start,omitzero"`
-}
+type Config = settings.Config
+type Binding = settings.Binding
 
-func DefaultConfig(id string) Config {
-	return Config{Enabled: true, PlatformID: id, ObjectTypes: []string{"issue"}, IntervalSeconds: DefaultIntervalSeconds}
-}
-func NormalizeConfig(c Config) (Config, error) {
-	if c.IntervalSeconds == 0 {
-		c.IntervalSeconds = DefaultIntervalSeconds
-	}
-	var e error
-	c.BackfillStart, e = notification.NormalizeBackfill(c.BackfillSeconds, c.BackfillStart)
-	// Review and edits of the initial range are deliberately outside the first delivery.
-	if e != nil || !tool.OpaqueID(c.PlatformID) || !c.Target.Valid() || c.Target.Mode != "inbox" || !validRepository(c.Repository) || !slices.Equal(c.ObjectTypes, []string{"issue"}) || c.IntervalSeconds < MinIntervalSeconds || c.IntervalSeconds > MaxIntervalSeconds {
-		return c, notification.ErrRequest
-	}
-	return c, nil
-}
+func DefaultConfig(id string) Config           { return settings.DefaultConfig(id) }
+func NormalizeConfig(c Config) (Config, error) { return settings.NormalizeConfig(c) }
 
-type Binding struct {
-	PlatformID        string                   `json:"platform_id"`
-	Generation        string                   `json:"generation"`
-	Account           platform.AccountIdentity `json:"account"`
-	CredentialVersion uint64                   `json:"credential_version"`
-	Fingerprint       string                   `json:"fingerprint"`
-}
-
-func (b Binding) Valid() bool {
-	return tool.OpaqueID(b.PlatformID) && tool.OpaqueID(b.Generation) && b.Account.Valid() && b.Account.Provider == "scion" && validInstance(b.Account.Instance) && b.Account.Tenant == (platform.ExternalID{}) && b.Account.ID.Namespace == "scion:subject" && b.CredentialVersion > 0 && len(b.Fingerprint) == 64 && strings.Trim(b.Fingerprint, "0123456789abcdef") == ""
-}
-
-type QueryScope struct {
-	Binding         Binding               `json:"binding"`
-	Profile         platform.CLIProfile   `json:"profile"`
-	PlatformVersion uint64                `json:"platform_version"`
-	Owner           platform.RoomIdentity `json:"owner"`
-	SubscriptionID  string                `json:"subscription_id"`
-	Target          notification.Target   `json:"target"`
-}
-type DiscoveryProgress struct {
-	ExpiredSkipped int       `json:"expired_skipped"`
-	Limit          int       `json:"limit"`
-	Next           time.Time `json:"next,omitzero"`
-	LastFull       time.Time `json:"last_full,omitzero"`
-	Truncated      bool      `json:"truncated"`
-	ErrorCode      string    `json:"error_code,omitempty"`
-	Verify         bool      `json:"verify"`
-}
+type QueryScope = settings.QueryScope
+type DiscoveryProgress = settings.DiscoveryProgress
 type Observation struct {
 	Created time.Time          `json:"created"`
 	Route   notification.Route `json:"route"`
@@ -243,3 +197,5 @@ func (s State) SourceTerminal(item notification.Item) (string, bool) {
 	}
 	return "committed_expiry_floor", notification.Expired(item.CreatedAt, s.ExpiredBefore)
 }
+
+func (s State) NotificationOwner() platform.RoomIdentity { return s.RoomIdentity }

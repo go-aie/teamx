@@ -37,24 +37,30 @@ type Tool struct {
 // unbound source without I/O. Bind supplies source-specific admission/recovery;
 // the common host retains Room/member gates, persistence and lifecycle drain.
 type Source struct {
-	ID   notification.SourceID
-	New  func() notification.Source
-	Bind notification.Bind
+	Application   *NotificationApplication
+	BindExecution func(notification.Source, notification.RuntimeHost, NotificationExecution) (notification.Runtime, error)
+	ID            notification.SourceID
+	New           func() notification.Source
+	Bind          notification.Bind
 }
 
 // Definition is produced by an explicit, pure factory. The declaration and
 // optional implementations must agree. Factories and source binders are pure;
 // codec implementations are immutable. No capability grants execution access.
 type Definition struct {
-	OAuthApplications *OAuthApplications
-	Guidance          *guidance.Platform
-	Type              platform.TypeDefinition
-	Connection        *Connection
-	Tool              *Tool
-	Sources           []Source
-	Notifications     notification.Capabilities
-	Selection         *Selection
-	References        *platform.ReferenceCapabilities
+	RecoverNotificationsOnStart bool
+	OAuthApplications           *OAuthApplications
+	Guidance                    *guidance.Platform
+	Type                        platform.TypeDefinition
+	Connection                  *Connection
+	Tool                        *Tool
+	Sources                     []Source
+	Notifications               notification.Capabilities
+	Selection                   *Selection
+	References                  *platform.ReferenceCapabilities
+	ReferenceApplication        *ReferenceApplication
+	Workspace                   *WorkspaceApplication
+	Attachments                 *AttachmentApplication
 }
 
 type Factory func() Definition
@@ -115,6 +121,12 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 			if source.ID.Provider != p || !channels[source.ID.Channel] || registered[source.ID.Channel] || source.New == nil {
 				return nil, fmt.Errorf("%s: notification declaration mismatch", p)
 			}
+
+			if a := source.Application; a != nil {
+				if source.BindExecution == nil || a.Inspect == nil || a.Configure == nil || a.View == nil || a.Summary == nil || a.NeedsRecovery == nil || a.Recover == nil || a.Process != nil && (a.Process.OutputLimit <= 0 || a.Process.Error == nil) {
+					return nil, fmt.Errorf("%s: incomplete notification application", p)
+				}
+			}
 			impl := source.New()
 			if missingImplementation(impl) || impl.ID() != source.ID || impl.Schema() <= 0 {
 				return nil, fmt.Errorf("%s: notification implementation missing or mismatched", p)
@@ -142,6 +154,15 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 		}
 		if n.Admission != nil && (n.Admission.EvidencePath == nil || n.Admission.Inspect == nil) {
 			return nil, fmt.Errorf("%s: incomplete notification admission", p)
+		}
+		if a := d.Attachments; a != nil && (a.Discover == nil || a.Match == nil || a.Account == nil || a.Download == nil) {
+			return nil, fmt.Errorf("%s: incomplete attachment application", p)
+		}
+		if w := d.Workspace; w != nil && (w.Kind == "" || w.Repository == nil || w.Verify == nil || w.Prepare == nil || w.Execute == nil) {
+			return nil, fmt.Errorf("%s: incomplete workspace application", p)
+		}
+		if a := d.ReferenceApplication; a != nil && (d.References == nil || a.Access == nil || a.Bind == nil || a.Followup == nil || a.Timeout <= 0) {
+			return nil, fmt.Errorf("%s: incomplete reference application", p)
 		}
 		if d.References != nil {
 			if d.References.Resolve == nil && d.References.Read == nil && len(d.References.Actions) == 0 {
@@ -200,6 +221,22 @@ func sameChannels(a, b []string) bool {
 }
 
 func cloneDefinition(d Definition) Definition {
+	if d.Attachments != nil {
+		v := *d.Attachments
+		d.Attachments = &v
+	}
+	if d.Workspace != nil {
+		v := *d.Workspace
+		d.Workspace = &v
+	}
+	if d.ReferenceApplication != nil {
+		v := *d.ReferenceApplication
+		if v.Inbox != nil {
+			inbox := *v.Inbox
+			v.Inbox = &inbox
+		}
+		d.ReferenceApplication = &v
+	}
 	if d.OAuthApplications != nil {
 		v := *d.OAuthApplications
 		d.OAuthApplications = &v
@@ -211,6 +248,12 @@ func cloneDefinition(d Definition) Definition {
 	d.Guidance = clonePlatformGuidance(d.Guidance)
 	d.Type.NotificationChannels = slices.Clone(d.Type.NotificationChannels)
 	d.Sources = slices.Clone(d.Sources)
+	for i := range d.Sources {
+		if a := d.Sources[i].Application; a != nil {
+			v := cloneNotificationApplication(*a)
+			d.Sources[i].Application = &v
+		}
+	}
 	if d.Connection != nil {
 		v := *d.Connection
 		d.Connection = &v

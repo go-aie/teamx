@@ -66,7 +66,9 @@ func (m *roomManager) listScionRepositories(ctx context.Context, req scionReposi
 	if err != nil {
 		return scion.RepositoryPage{}, err
 	}
-	page, err := reader.ListRepositories(ctx, m.executeScionNotification, q, req.Query, req.PageToken)
+	page, err := reader.ListRepositories(ctx, func(ctx context.Context, q scion.QueryScope, args ...string) ([]byte, error) {
+		return m.executeNotificationAccount(ctx, scionNotificationAccess(q), args...)
+	}, q, req.Query, req.PageToken)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	current, checkErr := m.checkScionRepositoriesLocked(ctx, req)

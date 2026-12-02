@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/lark"
+	lark "github.com/go-aie/teamx/internal/platform/larkauth"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
@@ -45,41 +45,9 @@ func normalizeActionGrants(grants []tool.ActionGrant) []tool.ActionGrant {
 
 // larkToolGrantPlan resolves the existing enablement intent without I/O.
 // Caller admission, account pinning and commit rechecks remain with the owner.
-func larkToolGrantPlan(caps platform.ReferenceCapabilities, binding tool.Binding, actions []string, old *tool.Binding) ([]tool.ActionGrant, []tool.ActionGrant, error) {
-	defaults := defaultLarkActionGrants(caps)
-	requested := defaults
-	if len(actions) > 0 {
-		requested = nil
-		for _, op := range actions {
-			found := false
-			for _, g := range defaults {
-				if g.Operation == op {
-					requested = append(requested, g)
-					found = true
-					break
-				}
-			}
-			if !found {
-				return nil, nil, ErrRequest
-			}
-		}
-	}
-	if binding.ActionAuthorization != nil {
-		requested = binding.ActionAuthorization.Grants
-	}
-	requested = normalizeActionGrants(requested)
-	grants := slices.Clone(requested)
-	if binding.ActionAuthorization == nil && old != nil && old.ActionAuthorization != nil {
-		grants = append(grants, old.ActionAuthorization.Grants...)
-	}
-	grants = normalizeActionGrants(grants)
-	for _, g := range grants {
-		cap, ok := caps.Actions[platform.Operation(g.Operation)]
-		if !ok || cap.Spec.DisabledReason != "" || g.TargetKind != cap.Spec.TargetKind || !slices.Contains(cap.Spec.ObjectTypes, g.ObjectType) {
-			return nil, nil, ErrRequest
-		}
-	}
-	if !(&tool.ActionAuthorization{Version: 1, Revision: 1, Grants: grants}).Valid() {
+func larkToolGrantPlan(caps platform.ReferenceCapabilities, b tool.Binding, actions []string, old *tool.Binding) ([]tool.ActionGrant, []tool.ActionGrant, error) {
+	requested, grants, err := lark.ToolGrantPlan(caps, b, actions, old)
+	if err != nil {
 		return nil, nil, ErrRequest
 	}
 	return requested, grants, nil
@@ -181,10 +149,15 @@ func (m *roomManager) prepareLarkToolChange(ctx context.Context, req *toolBindin
 			break
 		}
 	}
-	requested, grants, err := larkToolGrantPlan(caps, req.Binding, req.requestedActions, old)
+	app, ok := m.platformCatalog.ReferenceApplication(req.Binding.Tool)
+	if !ok || app.GrantPlan == nil {
+		m.mu.Unlock()
+		return ErrRequest
+	}
+	requested, grants, err := app.GrantPlan(caps, req.Binding, req.requestedActions, old)
 	if err != nil {
 		m.mu.Unlock()
-		return err
+		return ErrRequest
 	}
 	strictReduction := strictLarkGrantReduction(req.Binding.ActionAuthorization != nil, old, grants)
 	req.Binding.ActionAuthorization = &tool.ActionAuthorization{Version: 1, Revision: 1, Grants: grants}
@@ -204,7 +177,7 @@ func (m *roomManager) prepareLarkToolChange(ctx context.Context, req *toolBindin
 		snap := larkPlatformCapabilityResult{PlatformID: a.PlatformID, PlatformVersion: a.PlatformVersion, Generation: a.Generation, CredentialVersion: a.CredentialVersion, PermissionCheck: lark.PermissionCheck{Account: a.Identity, CheckedAt: time.Now().UTC(), Application: lark.ScopeCheck{State: "unchecked"}, User: lark.ScopeCheck{State: "unchecked"}, Renewal: lark.ScopeCheck{State: "unchecked"}}}
 		for _, dependency := range lark.CapabilityDependencies() {
 			c := lark.Capability{Name: dependency.Name, State: "unchecked", ReasonCode: "check_not_run_for_revocation", NextAction: "retry_check", EvidenceState: "not_required"}
-			if dependency.RequiresPin && !m.larkClients.SupportsPin() {
+			if dependency.RequiresPin && !m.larkSupportsPin() {
 				c.State, c.ReasonCode, c.NextAction = "unsupported", "account_pinning_unavailable", ""
 			}
 			snap.Capabilities = append(snap.Capabilities, c)
@@ -221,7 +194,11 @@ func (m *roomManager) prepareLarkToolChange(ctx context.Context, req *toolBindin
 	call.Call = m.platformCalls.Register(call, cancel)
 	m.mu.Unlock()
 	defer m.finishPlatformCall(call)
-	check, err := m.larkClients.CheckPermissions(callCtx, *a.CLIProfile, a.Identity)
+	runtime, err := m.larkAccounts()
+	if err != nil {
+		return err
+	}
+	check, err := runtime.CheckPermissions(callCtx, *a.CLIProfile, a.Identity)
 	if err != nil {
 		return err
 	}

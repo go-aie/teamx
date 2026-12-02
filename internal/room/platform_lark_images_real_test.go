@@ -37,7 +37,7 @@ func TestRealLarkImageMaterials(t *testing.T) {
 		Model   dsh.ModelConfig     `json:"model"`
 	}
 	raw, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(raw, &input) != nil || len(findNotificationImages(input.Item.Text, input.Item.Source).Images) != 1 {
+	if err != nil || json.Unmarshal(raw, &input) != nil || len(defaultPlatformCatalog().FindImages(input.Item.Text, input.Item.Source).Images) != 1 {
 		t.Fatal("invalid saved image input")
 	}
 	output := imageRealOutput(t)
@@ -66,7 +66,7 @@ func TestRealLarkImageMaterials(t *testing.T) {
 		t.Fatal(err)
 	}
 	inspectInbox := func() (InboxStatus, error) { return h.svc.memberInboxStatus(t.Context(), id) }
-	imagePath := findNotificationImages(item.Text, item.Source).Images[0].Path
+	imagePath := defaultPlatformCatalog().FindImages(item.Text, item.Source).Images[0].Path
 	query := url.Values{"room_id": {id.RoomID}, "room_instance": {id.RoomInstance}, "service_epoch": {h.svc.info.ServiceEpoch}, "caller_id": {"operator"}, "agent_id": {id.AgentID}, "membership_id": {id.MembershipID}, "seq": {"1"}, "path": {imagePath}}
 	if unified {
 		storage, err := h.svc.inputStorage(id)

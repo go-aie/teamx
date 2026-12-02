@@ -285,7 +285,7 @@ func TestGitLabProjectConfigurationRejectsMismatchedIDAndPreservesSources(t *tes
 
 func TestGitLabMemberSourceAndFilterPatches(t *testing.T) {
 	req := memberConfigurationRequest()
-	m := &roomManager{}
+	m := memberNotificationRulesFixture()
 	n := gitlabNotificationView{Version: 5, Config: gitlab.NotificationConfig{Enabled: true, PlatformID: req.Input.PlatformID, Target: platformMemberTarget(req.member()), IntervalSeconds: 61, Events: gitlab.EventSettings{Enabled: true, Project: "team/old", Filter: gitlab.EventsFilter{Types: []string{"push"}}}, Todos: gitlab.TodoSettings{Enabled: true, Filter: gitlab.TodosFilter{Reasons: []string{"assigned"}, Types: []string{"work_item"}}}}}
 	v := platformMemberView{MemberIdentity: req.member(), PlatformID: req.Input.PlatformID, GitLab: &n}
 	in := *req.Input

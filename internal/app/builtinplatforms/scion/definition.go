@@ -13,10 +13,11 @@ import (
 // Definition declares static capabilities; it does not access accounts or start queries.
 func Definition() platforms.Definition {
 	return platforms.Definition{
+		Workspace:     workspaceApplication(),
 		Selection:     selection(),
 		Guidance:      platformGuidance(),
 		Type:          platform.TypeDefinition{Provider: "scion", ToolType: "scion", NotificationChannels: []string{"workitems"}},
-		Sources:       []platforms.Source{{ID: scion.WorkitemsSourceID, New: func() notification.Source { return &scion.Source{} }, Bind: BindRuntime}},
+		Sources:       []platforms.Source{{ID: scion.WorkitemsSourceID, Application: notificationApplication(), BindExecution: BindExecution, New: func() notification.Source { return &scion.Source{} }, Bind: BindRuntime}},
 		Notifications: scion.NotificationCapabilities(),
 		Connection:    &platforms.Connection{ValidMemberAccount: validMemberAccount, Bind: BindConnection, Normalize: registry.Normalize, ValidProfile: func(_ string, p platform.CLIProfile) bool { return scion.ValidProfile(p) }},
 		Tool: &platforms.Tool{Process: processAdapter(), Guidance: toolGuidance(), Executable: "teamx-scion", OverrideEnvironment: "TEAMX_SCION_BIN", Definition: tool.Definition{

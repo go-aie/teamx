@@ -1,0 +1,114 @@
+package scion
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/go-aie/teamx/internal/app/platforms"
+	"github.com/go-aie/teamx/internal/platform"
+	"github.com/go-aie/teamx/internal/platform/scion"
+	"github.com/go-aie/teamx/internal/platform/tool"
+	"github.com/go-aie/teamx/internal/workspace"
+	workspacescion "github.com/go-aie/teamx/internal/workspace/scion"
+)
+
+func workspaceApplication() *platforms.WorkspaceApplication {
+	return &platforms.WorkspaceApplication{
+		Kind: "scion", TrackCall: true, Isolated: true,
+		Repository: func(run platform.Execute, s workspace.Source, _ *platform.ProjectBinding) workspace.Repository {
+			return workspacescion.Adapter{Source: s, Run: workspace.Execute(run)}
+		},
+		Verify: func(ctx context.Context, h platforms.WorkspaceHost, q platforms.WorkspaceRequest) (platforms.WorkspaceVerification, error) {
+			branch, err := scion.VerifyRepository(ctx, h.Run, q.Binding.Project, q.Source.Branch)
+			if err != nil {
+				return platforms.WorkspaceVerification{}, h.Request
+			}
+			return platforms.WorkspaceVerification{Branch: branch}, nil
+		},
+		Prepare: func(ctx context.Context, h platforms.WorkspaceHost, q platforms.WorkspaceRequest) (workspace.Access, error) {
+			if q.Initial {
+				branch, err := scion.VerifyRepository(ctx, h.Run, q.Binding.Project, q.Source.Branch)
+				if err != nil || branch != q.Source.Branch {
+					return workspace.Access{}, h.Conflict
+				}
+			}
+			return workspace.Access{Env: map[string]string{}, Instructions: "当前 Workspace 是原生 Scion 工作副本。先运行 tools list，使用返回的准确平台入口执行 tools skill ENTRY 读取协议；日常命令使用成员显式启用的 Scion 平台。提交时显式提供 --author 'Name <email>'；提交作者与平台操作账号分别核对。"}, nil
+		},
+		Execute: executeWorkspace,
+	}
+}
+
+func executeWorkspace(ctx context.Context, host platforms.WorkspaceHost, dir string, _ map[string]string, _ string, args ...string) (out []byte, err error) {
+	private, err := os.MkdirTemp("", "teamx-scion-workspace-")
+	if err != nil {
+		return nil, host.Invalid
+	}
+	defer os.RemoveAll(private)
+	profile := host.Account.CLIProfile
+	if profile == nil {
+		return nil, host.Identity
+	}
+	execution, err := host.Runtime.Program(host.Environment, profile)
+	if err != nil {
+		return nil, err
+	}
+	path, err := scion.Snapshot(host.Environment.DataRoot, host.Account.URL, *profile, private)
+	if err != nil {
+		return nil, err
+	}
+	env := map[string]string{"HOME": private, "XDG_CONFIG_HOME": private, "XDG_CACHE_HOME": private, "TMPDIR": private, "SCION_ENDPOINT": host.Account.URL, "SCION_HUB": host.Account.URL, "SCION_CREDENTIALS_FILE": path, "SCION_CREDENTIALS": "file", "SCION_NO_DAEMON": "1", "SCION_CONFIG_FILE": filepath.Join(private, "config.json")}
+	// Override every inherited allowlisted key, including absent keys, with
+	// the service-captured inputs. Agent/process environment changes cannot
+	// select another native binary or proxy midway through preparation.
+	for _, key := range []string{"PATH", "LANG", "LC_ALL", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy", "TEAMX_SCN_BIN"} {
+		env[key] = workspaceEnvironmentValue(execution.ProcessEnvironment, key)
+	}
+	for _, dep := range execution.Dependencies {
+		env[dep.OverrideEnvironment] = workspaceEnvironmentValue(execution.ProcessEnvironment, dep.OverrideEnvironment)
+	}
+	if !tool.ExecutableAvailable(execution.Executable) || !tool.DependenciesAvailable(execution) {
+		return nil, errors.New("cli_unavailable")
+	}
+	// Track version/identity processes as well as clone. All commands see the
+	// same pinned credentials; a profile replaced mid-call cannot switch users.
+	var verificationErr error
+	validation := scion.VerifyWithRun(ctx, host.Account.URL, *profile, path, execution, func(ctx context.Context, args ...string) ([]byte, error) {
+		out, err := host.Run(ctx, dir, env, execution.Executable, args...)
+		if err != nil {
+			verificationErr = err
+		}
+		return out, err
+	})
+	if verificationErr != nil {
+		return nil, verificationErr
+	}
+	if validation.Status != "valid" || validation.Account != host.Account.Identity {
+		return nil, host.Identity
+	}
+	if err := scion.ValidateArguments(host.Account.URL, args); err != nil {
+		return nil, err
+	}
+	out, err = host.Run(ctx, dir, env, execution.Executable, args...)
+	if checkErr := host.Check(); checkErr != nil {
+		return nil, checkErr
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return out, err
+}
+
+func workspaceEnvironmentValue(env []string, key string) string {
+	if env == nil {
+		return os.Getenv(key)
+	}
+	for _, entry := range env {
+		if v, ok := strings.CutPrefix(entry, key+"="); ok {
+			return v
+		}
+	}
+	return ""
+}

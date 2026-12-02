@@ -352,7 +352,7 @@ func (s *mcpInboxSession) read(ctx context.Context, args mcpInboxArguments) (*mc
 			return nil, err
 		}
 	}
-	page.notices = inboxImageNotices(svc.info, s.id, view.Entries)
+	page.notices = inboxImageNotices(svc.store.catalog, svc.info, s.id, view.Entries)
 	groups, accesses := s.budget.prepare(ctx, svc.materialAttachments, attachmentReader{s.id, args.Turn}, page.notices, s.images)
 	page.accesses = accesses
 	result, err := renderMCPInbox(projection, turn, pageAfter, page.next, groups)

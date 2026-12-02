@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/platforms"
-	"github.com/go-aie/teamx/internal/platform/scion"
+	scion "github.com/go-aie/teamx/internal/platform/scion/settings"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
@@ -26,11 +26,7 @@ type scionWorkspaceOffer struct {
 	Members int    `json:"members"`
 }
 
-type scionWorkspaceLink struct {
-	OperationID string `json:"operation_id"`
-	Status      string `json:"status"`
-	ErrorCode   string `json:"error_code,omitempty"`
-}
+type scionWorkspaceLink = platforms.NotificationWorkspaceLink
 
 type scionWorkspaceIntent struct {
 	MemberIdentity
@@ -239,7 +235,7 @@ func (m *roomManager) scionWorkspaceLinkLocked(in scionWorkspaceIntent) *scionWo
 	return link
 }
 
-func (m *roomManager) scionSubscriptionWorkspaceLocked(owner RoomIdentity, s scion.State) *scionWorkspaceLink {
+func (m *roomManager) scionSubscriptionWorkspaceLocked(owner RoomIdentity, s scion.Subscription) *scionWorkspaceLink {
 	all, err := m.scionWorkspaceIntentsLocked()
 	if err != nil {
 		return nil
@@ -327,7 +323,7 @@ func (m *roomManager) advanceScionWorkspace(ctx context.Context, id string) {
 		return
 	}
 	state, err := m.notifications.CurrentLocked(in.RoomIdentity, scion.WorkitemsSourceID, in.Binding.PlatformID, platformMemberTarget(in.MemberIdentity))
-	sub, ok := state.(scion.State)
+	sub, ok := notificationInspect[scion.Subscription](m, state)
 	if err != nil || !ok || !sub.Config.Enabled {
 		m.mu.Unlock()
 		return

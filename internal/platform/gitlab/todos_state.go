@@ -3,12 +3,12 @@ package gitlab
 import (
 	"fmt"
 	"maps"
-	"net/url"
 	"reflect"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
+
+	"github.com/go-aie/teamx/internal/platform/gitlab/settings"
 
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/notification"
@@ -16,92 +16,19 @@ import (
 
 // TodosBinding is account evidence, never a token. The credential stamp remains
 // durable so a restart cannot silently adopt a rotated or re-resolved credential.
-type TodosBinding struct {
-	PlatformID            string `json:"platform_id"`
-	PlatformGeneration    string `json:"platform_generation"`
-	URL                   string `json:"url"`
-	UserID                int64  `json:"user_id"`
-	Username              string `json:"username"`
-	CredentialVersion     uint64 `json:"credential_version"`
-	CredentialFingerprint string `json:"credential_fingerprint"`
-}
-
-func (b TodosBinding) SameAccount(other TodosBinding) bool {
-	return b.URL == other.URL && b.UserID == other.UserID
-}
-func (b TodosBinding) Valid() bool {
-	u, err := url.Parse(b.URL)
-	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.Path == "" && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" && u.RawPath == "" && len(b.URL) <= 2048 && !strings.ContainsAny(b.URL, "# \t\r\n") && validRestartID(b.PlatformID) && validRestartID(b.PlatformGeneration) && b.UserID > 0 && platform.ValidUsername(b.Username) && b.CredentialVersion > 0 && len(b.CredentialFingerprint) == 64 && strings.Trim(b.CredentialFingerprint, "0123456789abcdef") == ""
-}
+type TodosBinding = settings.TodosBinding
 
 // Scope adds the current metadata revision without persisting it as identity.
-type TodosQueryScope struct {
-	Binding         TodosBinding `json:"binding"`
-	PlatformVersion uint64       `json:"platform_version"`
-}
+type TodosQueryScope = settings.TodosQueryScope
 
-type TodosFilter struct {
-	Reasons []string `json:"reasons"`
-	Types   []string `json:"types"`
-}
-type TodosConfig struct {
-	BackfillSeconds int                 `json:"backfill_seconds,omitempty"`
-	BackfillStart   time.Time           `json:"backfill_start,omitzero"`
-	Target          notification.Target `json:"target,omitzero"`
-	Enabled         bool                `json:"enabled"`
-	PlatformID      string              `json:"platform_id"`
-	IntervalSeconds int                 `json:"interval_seconds"`
-	Filter          TodosFilter         `json:"filter"`
-}
+type TodosFilter = settings.TodosFilter
+type TodosConfig = settings.TodosConfig
 
 func NormalizeTodosConfig(c TodosConfig) (TodosConfig, error) {
-	return normalizeTodosConfig(c, true)
+	return settings.NormalizeTodosConfig(c)
 }
-func normalizeTodosConfig(c TodosConfig, requirePlatform bool) (TodosConfig, error) {
-	if !c.Target.Valid() || c.Target.Mode == "shared_inbox" && c.Enabled {
-		return c, notification.ErrRequest
-	}
-	interval, err := normalizeInterval(c.IntervalSeconds)
-	if err != nil || requirePlatform && !validRestartID(c.PlatformID) {
-		return c, notification.ErrRequest
-	}
-	c.IntervalSeconds = interval
-	start, err := notification.NormalizeBackfill(c.BackfillSeconds, c.BackfillStart)
-	if err != nil {
-		return c, err
-	}
-	c.BackfillStart = start
-	c.Filter, err = NormalizeTodosFilter(c.Filter)
-	return c, err
-}
-
 func NormalizeTodosFilter(f TodosFilter) (TodosFilter, error) {
-	f.Reasons = slices.Clone(f.Reasons)
-	f.Types = slices.Clone(f.Types)
-	if f.Reasons == nil {
-		f.Reasons = []string{"mentioned", "assigned", "review_requested", "other"}
-	}
-	if f.Types == nil {
-		f.Types = []string{"merge_request", "work_item"}
-	}
-	if len(f.Reasons) > 4 || len(f.Types) > 2 {
-		return f, notification.ErrRequest
-	}
-	for _, v := range f.Reasons {
-		if !slices.Contains([]string{"mentioned", "assigned", "review_requested", "other"}, v) {
-			return f, notification.ErrRequest
-		}
-	}
-	for _, v := range f.Types {
-		if !slices.Contains([]string{"merge_request", "work_item"}, v) {
-			return f, notification.ErrRequest
-		}
-	}
-	slices.Sort(f.Reasons)
-	f.Reasons = slices.Compact(f.Reasons)
-	slices.Sort(f.Types)
-	f.Types = slices.Compact(f.Types)
-	return f, nil
+	return settings.NormalizeTodosFilter(f)
 }
 
 type TodosFilterRevision struct {
@@ -124,14 +51,7 @@ type TodosInboxEntry struct {
 
 // These are diagnostic offset checkpoints, not stable cursors. A new runner,
 // a failed request or an explicit sync restarts pending and done from page one.
-type TodosScan struct {
-	StartedAt time.Time `json:"started_at"`
-	State     string    `json:"state"`
-	NextPage  int       `json:"next_page"`
-	Pages     int       `json:"pages"`
-	Bytes     int64     `json:"bytes"`
-	Limited   bool      `json:"limited"`
-}
+type TodosScan = settings.TodosScan
 type TodosState struct {
 	platform.RoomIdentity
 	SubscriptionID      string                      `json:"subscription_id"`
@@ -332,3 +252,5 @@ func (s TodosState) ScopeFailed(err error) notification.State {
 	}
 	return next
 }
+
+func (s TodosState) NotificationOwner() platform.RoomIdentity { return s.RoomIdentity }

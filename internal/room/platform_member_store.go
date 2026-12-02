@@ -8,35 +8,38 @@ import (
 	"strings"
 	"time"
 
+	gitlabsettings "github.com/go-aie/teamx/internal/platform/gitlab/settings"
+	larksettings "github.com/go-aie/teamx/internal/platform/lark/settings"
+	scionsettings "github.com/go-aie/teamx/internal/platform/scion/settings"
+
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/gitlab"
 	"github.com/go-aie/teamx/internal/platform/lark"
-	"github.com/go-aie/teamx/internal/platform/scion"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
 // Each setting change has its own stable ID and frozen input. Configuration
 // remains authoritative in the existing subscription and tool stores.
 type platformMemberInput struct {
-	PlatformID              string                      `json:"platform_id"`
-	PlatformVersion         uint64                      `json:"platform_version"`
-	NotificationVersion     uint64                      `json:"notification_version"`
-	ExpectedBindingRevision *uint64                     `json:"expected_binding_revision,omitempty"`
-	ToolRevision            uint64                      `json:"tool_revision,omitempty"`
-	Actions                 []string                    `json:"actions,omitempty"`
-	Enabled                 *bool                       `json:"enabled,omitempty"`
-	EventsEnabled           *bool                       `json:"events_enabled,omitempty"`
-	ProjectID               int64                       `json:"project_id,omitempty"`
-	ProjectPath             string                      `json:"project_path,omitempty"`
-	EventsFilter            *gitlab.EventsFilter        `json:"events_filter,omitempty"`
-	TodosFilter             *gitlab.TodosFilter         `json:"todos_filter,omitempty"`
-	TodosEnabled            *bool                       `json:"todos_enabled,omitempty"`
-	AddChatIDs              []string                    `json:"add_chat_ids,omitempty"`
-	RemoveChatIDs           []string                    `json:"remove_chat_ids,omitempty"`
-	GroupMessageMode        string                      `json:"group_message_mode,omitempty"`
-	Groups                  *platformMemberGroupPatch   `json:"groups,omitempty"`
-	Private                 *platformMemberPrivatePatch `json:"private,omitempty"`
-	Scion                   *platformMemberScionPatch   `json:"scion,omitempty"`
+	PlatformID              string                       `json:"platform_id"`
+	PlatformVersion         uint64                       `json:"platform_version"`
+	NotificationVersion     uint64                       `json:"notification_version"`
+	ExpectedBindingRevision *uint64                      `json:"expected_binding_revision,omitempty"`
+	ToolRevision            uint64                       `json:"tool_revision,omitempty"`
+	Actions                 []string                     `json:"actions,omitempty"`
+	Enabled                 *bool                        `json:"enabled,omitempty"`
+	EventsEnabled           *bool                        `json:"events_enabled,omitempty"`
+	ProjectID               int64                        `json:"project_id,omitempty"`
+	ProjectPath             string                       `json:"project_path,omitempty"`
+	EventsFilter            *gitlabsettings.EventsFilter `json:"events_filter,omitempty"`
+	TodosFilter             *gitlabsettings.TodosFilter  `json:"todos_filter,omitempty"`
+	TodosEnabled            *bool                        `json:"todos_enabled,omitempty"`
+	AddChatIDs              []string                     `json:"add_chat_ids,omitempty"`
+	RemoveChatIDs           []string                     `json:"remove_chat_ids,omitempty"`
+	GroupMessageMode        string                       `json:"group_message_mode,omitempty"`
+	Groups                  *platformMemberGroupPatch    `json:"groups,omitempty"`
+	Private                 *platformMemberPrivatePatch  `json:"private,omitempty"`
+	Scion                   *platformMemberScionPatch    `json:"scion,omitempty"`
 }
 
 func (in platformMemberInput) pureNotificationToggle() bool {
@@ -58,23 +61,23 @@ type platformMemberRequest struct {
 type platformMemberOperation struct {
 	Schema int `json:"schema"`
 	MemberIdentity
-	ID               string                      `json:"operation_id"`
-	Kind             string                      `json:"kind"`
-	Source           RoomMessage                 `json:"source"`
-	Input            platformMemberInput         `json:"input"`
-	Account          platform.AccountIdentity    `json:"account"`
-	Status           string                      `json:"status"`
-	ResultVersion    uint64                      `json:"result_version"`
-	Result           onboardingStep              `json:"result"`
-	Config           *lark.Config                `json:"notification_config,omitempty"`
-	GitLabConfig     *gitlab.NotificationConfig  `json:"gitlab_notification_config,omitempty"`
-	ScionConfig      *scion.Config               `json:"scion_notification_config,omitempty"`
-	Project          *gitlab.Project             `json:"project,omitempty"`
-	Chats            []lark.Chat                 `json:"chats,omitempty"`
-	RequestedActions []tool.ActionGrant          `json:"requested_actions,omitempty"`
-	Authorization    *tool.ActionAuthorization   `json:"action_authorization,omitempty"`
-	Capabilities     *larkMemberCapabilityResult `json:"capabilities,omitempty"`
-	CreatedAt        time.Time                   `json:"created_at"`
+	ID               string                             `json:"operation_id"`
+	Kind             string                             `json:"kind"`
+	Source           RoomMessage                        `json:"source"`
+	Input            platformMemberInput                `json:"input"`
+	Account          platform.AccountIdentity           `json:"account"`
+	Status           string                             `json:"status"`
+	ResultVersion    uint64                             `json:"result_version"`
+	Result           onboardingStep                     `json:"result"`
+	Config           *larksettings.Config               `json:"notification_config,omitempty"`
+	GitLabConfig     *gitlabsettings.NotificationConfig `json:"gitlab_notification_config,omitempty"`
+	ScionConfig      *scionsettings.Config              `json:"scion_notification_config,omitempty"`
+	Project          *gitlab.Project                    `json:"project,omitempty"`
+	Chats            []lark.Chat                        `json:"chats,omitempty"`
+	RequestedActions []tool.ActionGrant                 `json:"requested_actions,omitempty"`
+	Authorization    *tool.ActionAuthorization          `json:"action_authorization,omitempty"`
+	Capabilities     *larkMemberCapabilityResult        `json:"capabilities,omitempty"`
+	CreatedAt        time.Time                          `json:"created_at"`
 }
 
 func (m *roomManager) platformMemberPath(id string) string {
@@ -103,12 +106,12 @@ func validPlatformMemberInput(kind string, in platformMemberInput) bool {
 			return false
 		}
 		if in.EventsFilter != nil {
-			if _, err := gitlab.NormalizeEventsFilter(*in.EventsFilter); err != nil {
+			if _, err := gitlabsettings.NormalizeEventsFilter(*in.EventsFilter); err != nil {
 				return false
 			}
 		}
 		if in.TodosFilter != nil {
-			if _, err := gitlab.NormalizeTodosFilter(*in.TodosFilter); err != nil {
+			if _, err := gitlabsettings.NormalizeTodosFilter(*in.TodosFilter); err != nil {
 				return false
 			}
 		}
@@ -147,13 +150,13 @@ func validPlatformMemberOperation(op platformMemberOperation) bool {
 		}
 	}
 	if op.Config != nil {
-		cfg, err := lark.NormalizeConfig(*op.Config)
+		cfg, err := larksettings.NormalizeConfig(*op.Config)
 		if err != nil || !reflect.DeepEqual(cfg, *op.Config) || cfg.PlatformID != op.Input.PlatformID || cfg.Target != platformMemberTarget(op.MemberIdentity) {
 			return false
 		}
 	}
 	if op.GitLabConfig != nil {
-		cfg, err := gitlab.NormalizeNotificationConfig(*op.GitLabConfig)
+		cfg, err := gitlabsettings.NormalizeNotificationConfig(*op.GitLabConfig)
 		if err != nil || !reflect.DeepEqual(cfg, *op.GitLabConfig) || cfg.PlatformID != op.Input.PlatformID || cfg.Target != platformMemberTarget(op.MemberIdentity) {
 			return false
 		}

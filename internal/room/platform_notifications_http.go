@@ -8,105 +8,27 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"time"
 
-	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/gitlab"
-	"github.com/go-aie/teamx/internal/platform/lark"
+	"github.com/go-aie/teamx/internal/app/platforms"
+
+	gitlab "github.com/go-aie/teamx/internal/platform/gitlab/settings"
+	lark "github.com/go-aie/teamx/internal/platform/lark/settings"
 	"github.com/go-aie/teamx/internal/platform/notification"
-	"github.com/go-aie/teamx/internal/platform/scion"
+	scion "github.com/go-aie/teamx/internal/platform/scion/settings"
 )
 
 type notificationView struct {
-	Workspace       *scionWorkspaceLink      `json:"workspace,omitempty"`
-	PlatformID      string                   `json:"platform_id,omitempty"`
-	Target          notification.Target      `json:"target"`
-	TargetErrorCode string                   `json:"target_error_code,omitempty"`
-	RuntimePaused   bool                     `json:"runtime_paused"`
-	Account         platform.AccountIdentity `json:"account,omitzero"`
-	Scion           *scion.DiscoveryProgress `json:"scion,omitempty"`
-	Lark            *larkDiagnostics         `json:"lark,omitempty"`
-	RoomIdentity
-	notification.SourceID
-	SubscriptionID    string                   `json:"subscription_id"`
-	Available         bool                     `json:"available"`
-	Version           uint64                   `json:"subscription_version"`
-	Config            any                      `json:"config"`
-	Status            string                   `json:"status"`
-	Pending           int                      `json:"pending"`
-	LastCheck         time.Time                `json:"last_check,omitzero"`
-	LastFull          time.Time                `json:"last_full,omitzero"`
-	EffectiveAfter    time.Time                `json:"effective_after,omitzero"`
-	Baseline          time.Time                `json:"baseline,omitzero"`
-	RetryAt           time.Time                `json:"retry_at,omitzero"`
-	ErrorCode         string                   `json:"error_code,omitempty"`
-	DeliveryErrorCode string                   `json:"delivery_error_code,omitempty"`
-	Gap               any                      `json:"gap,omitempty"`
-	Metrics           notification.Metrics     `json:"metrics"`
-	RecipientID       int64                    `json:"recipient_id,omitempty"`
-	Username          string                   `json:"username,omitempty"`
-	Instance          string                   `json:"instance,omitempty"`
-	Retired           bool                     `json:"retired,omitempty"`
-	Scan              *gitlab.TodosScan        `json:"scan,omitempty"`
-	Skipped           map[string]int           `json:"skipped,omitempty"`
-	Project           *platform.ProjectBinding `json:"project,omitempty"`
+	platforms.NotificationView
+	Lark  *lark.LarkDiagnostics    `json:"lark,omitempty"`
+	Scion *scion.DiscoveryProgress `json:"scion,omitempty"`
+	Scan  *gitlab.TodosScan        `json:"scan,omitempty"`
 }
 
-// Only public settings and bounded diagnostics cross the HTTP boundary.
-// Query credentials, identity stamps and inbox bodies remain private.
-func (m *roomManager) eventsNotificationViewLocked(owner RoomIdentity, state *gitlab.EventsState) (notificationView, error) {
-	entry, err := m.workspaceRoom(owner)
-	if err != nil || entry.Status != "ready" {
-		return notificationView{}, ErrIdentity
-	}
-	v := notificationView{RoomIdentity: owner, SourceID: gitlab.EventsSourceID,
-		Available: true, Status: "disabled", Config: gitlab.EventsConfig{IntervalSeconds: gitlab.DefaultIntervalSeconds}}
-	if state != nil {
-		s := *state
-		m.setNotificationTargetViewLocked(&v, s.Config.Target)
-		v.PlatformID = s.Binding.PlatformID
-		v.Baseline = s.Baseline
-		v.Instance, v.RecipientID, v.Username, v.Retired = s.Binding.URL, s.UserID, s.Username, s.Retired
-		v.Project = &platform.ProjectBinding{Provider: "gitlab", URL: s.Binding.URL, Project: s.Binding.Project, ProjectID: s.Binding.ProjectID, PlatformID: s.Binding.PlatformID}
-		if s.ProjectID > 0 {
-			v.Project.ProjectID = s.ProjectID
-		}
-		v.SubscriptionID, v.Version, v.Config, v.Status, v.Pending = s.SubscriptionID, s.SubscriptionVersion, s.Config, s.Status, len(s.Inbox)
-		v.LastCheck, v.LastFull, v.RetryAt, v.ErrorCode, v.Metrics, v.DeliveryErrorCode = s.LastCheck, s.LastFull, s.RetryAt, s.ErrorCode, s.Metrics, s.DeliveryErrorCode
-		if code := m.notificationTargetErrorLocked(owner, s.PendingItems()); code != "" {
-			v.DeliveryErrorCode = code
-		}
-		if s.Gap != nil {
-			v.Gap = s.Gap
-		}
-	}
-	return v, nil
+func (m *roomManager) eventsNotificationViewLocked(owner RoomIdentity, state notification.State) (notificationView, error) {
+	return m.notificationViewLocked(owner, gitlab.EventsSourceID, state)
 }
-func (m *roomManager) todosNotificationViewLocked(owner RoomIdentity, state *gitlab.TodosState) (notificationView, error) {
-	entry, err := m.workspaceRoom(owner)
-	if err != nil || entry.Status != "ready" {
-		return notificationView{}, ErrIdentity
-	}
-	v := notificationView{RoomIdentity: owner, SourceID: gitlab.TodosSourceID, Available: true, Status: "disabled", Config: gitlab.TodosConfig{IntervalSeconds: gitlab.DefaultIntervalSeconds}}
-	if state != nil {
-		s := *state
-		m.setNotificationTargetViewLocked(&v, s.Config.Target)
-		v.PlatformID = s.Binding.PlatformID
-		v.Baseline = s.Baseline
-		v.SubscriptionID, v.Version, v.Config, v.Status, v.Pending = s.SubscriptionID, s.SubscriptionVersion, s.Config, s.Status, len(s.Inbox)
-		v.LastCheck, v.LastFull, v.RetryAt, v.ErrorCode, v.Metrics, v.DeliveryErrorCode = s.LastCheck, s.LastFull, s.RetryAt, s.ErrorCode, s.Metrics, s.DeliveryErrorCode
-		if code := m.notificationTargetErrorLocked(owner, s.PendingItems()); code != "" {
-			v.DeliveryErrorCode = code
-		}
-		v.RecipientID, v.Username, v.Instance, v.Retired, v.Scan = s.Binding.UserID, s.Binding.Username, s.Binding.URL, s.Retired, s.Scan
-		v.Skipped = map[string]int{}
-		for _, o := range s.Observed {
-			if o.Reason != "accepted" {
-				v.Skipped[o.Reason]++
-			}
-		}
-	}
-	return v, nil
+func (m *roomManager) todosNotificationViewLocked(owner RoomIdentity, state notification.State) (notificationView, error) {
+	return m.notificationViewLocked(owner, gitlab.TodosSourceID, state)
 }
 func (m *roomManager) notificationViewsLocked(owner RoomIdentity) ([]notificationView, error) {
 	// Only saved subscriptions belong in the summary; new settings are selected
@@ -116,64 +38,43 @@ func (m *roomManager) notificationViewsLocked(owner RoomIdentity) ([]notificatio
 		return nil, ErrIdentity
 	}
 	out := []notificationView{}
-	for _, source := range []notification.SourceID{gitlab.EventsSourceID, gitlab.TodosSourceID, lark.MessagesSourceID, scion.WorkitemsSourceID} {
-		for _, state := range m.notifications.StatesLocked(owner) {
-			if state.Metadata().Key.Source != source || state.Metadata().Retired {
-				continue
+	for _, definition := range m.platformCatalog.Definitions() {
+		for _, source := range definition.Sources {
+			for _, state := range m.notifications.StatesLocked(owner) {
+				meta := state.Metadata()
+				if meta.Key.Source != source.ID || meta.Retired {
+					continue
+				}
+				v, err := m.notificationViewLocked(owner, source.ID, state)
+				if err != nil {
+					return nil, err
+				}
+				if source.ID == scion.WorkitemsSourceID {
+					if sub, ok := notificationInspect[scion.Subscription](m, state); ok {
+						v.Workspace = m.scionSubscriptionWorkspaceLocked(owner, sub)
+					}
+				}
+				out = append(out, v)
 			}
-			var v notificationView
-			var err error
-			switch s := state.(type) {
-			case gitlab.EventsState:
-				v, err = m.eventsNotificationViewLocked(owner, &s)
-			case gitlab.TodosState:
-				v, err = m.todosNotificationViewLocked(owner, &s)
-			case scion.State:
-				v, err = m.scionNotificationViewLocked(owner, &s)
-			case lark.State:
-				v, err = m.larkNotificationViewLocked(owner, &s)
-			default:
-				return nil, ErrInvalid
-			}
-			if err != nil {
-				return nil, err
-			}
-			v.PlatformID = state.Metadata().PlatformID
-			out = append(out, v)
 		}
 	}
+
 	return out, nil
 }
 func (m *roomManager) retiredNotificationViewsLocked(owner RoomIdentity) ([]notificationView, error) {
-	views := []notificationView{}
+	out := []notificationView{}
 	for _, state := range m.notifications.StatesLocked(owner) {
-		var view notificationView
-		var err error
-		switch s := state.(type) {
-		case lark.State:
-			if !s.Retired {
-				continue
-			}
-			view, err = m.larkNotificationViewLocked(owner, &s)
-		case gitlab.EventsState:
-			if !s.Retired {
-				continue
-			}
-			view, err = m.eventsNotificationViewLocked(owner, &s)
-		case gitlab.TodosState:
-			if !s.Retired {
-				continue
-			}
-			view, err = m.todosNotificationViewLocked(owner, &s)
-		default:
+		meta := state.Metadata()
+		if !meta.Retired {
 			continue
 		}
+		v, err := m.notificationViewLocked(owner, meta.Key.Source, state)
 		if err != nil {
 			return nil, err
 		}
-		views = append(views, view)
+		out = append(out, v)
 	}
-	return views, nil
+	return out, nil
 }
 
 func (m *roomManager) servePlatformNotifications(w http.ResponseWriter, r *http.Request) {
@@ -343,7 +244,7 @@ func (m *roomManager) servePlatformNotifications(w http.ResponseWriter, r *http.
 					return
 				}
 			}
-			next, e := m.configureScionSubscription(r.Context(), key, *req.Version, cfg)
+			next, e := m.configureScionNotification(r.Context(), key, *req.Version, cfg)
 			err = e
 			if e == nil {
 				key = next.Metadata().Key
@@ -371,8 +272,8 @@ func (m *roomManager) servePlatformNotifications(w http.ResponseWriter, r *http.
 				writeAPIError(w, ErrRequest)
 				return
 			}
-			var next lark.State
-			next, err = m.configureLarkSubscription(r.Context(), key, *req.Version, cfg)
+			var next lark.Subscription
+			next, err = m.configureLarkNotification(r.Context(), key, *req.Version, cfg)
 			if err == nil {
 				key = next.Metadata().Key
 			}
@@ -407,21 +308,12 @@ func (m *roomManager) servePlatformNotifications(w http.ResponseWriter, r *http.
 		writeAPIError(w, ErrIdentity)
 		return
 	}
-	if s, ok := state.(scion.State); ok {
-		view, e := m.scionNotificationViewLocked(req.RoomIdentity, &s)
-		if e != nil {
-			writeAPIError(w, e)
-			return
+	view, err := m.notificationViewLocked(req.RoomIdentity, key.Source, state)
+	if key.Source == scion.WorkitemsSourceID {
+		if sub, ok := notificationInspect[scion.Subscription](m, state); ok {
+			view.Workspace = m.scionSubscriptionWorkspaceLocked(req.RoomIdentity, sub)
 		}
-		_ = json.NewEncoder(w).Encode(view)
-		return
 	}
-	s, ok := state.(lark.State)
-	if !ok {
-		writeAPIError(w, ErrIdentity)
-		return
-	}
-	view, err := m.larkNotificationViewLocked(req.RoomIdentity, &s)
 	if err != nil {
 		writeAPIError(w, err)
 		return

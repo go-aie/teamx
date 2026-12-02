@@ -113,7 +113,7 @@ func TestLarkNotificationResolutionIsBoundToSavedEnvelope(t *testing.T) {
 		t.Fatal(err)
 	}
 	resolution := lark.ResolveNotification(entry.Item.Source, time.Now().UTC())
-	if err := validateFollowupResolution(entry, resolution, platform.AccessContext{}); err != nil {
+	if err := validateFollowupResolution(entry, resolution, platform.AccessContext{}, lark.ValidateNotificationResolution); err != nil {
 		t.Fatal(err)
 	}
 	for name, mutate := range map[string]func(*platform.TargetResolution){
@@ -132,7 +132,7 @@ func TestLarkNotificationResolutionIsBoundToSavedEnvelope(t *testing.T) {
 				t.Fatal(err)
 			}
 			mutate(&changed)
-			if err := validateFollowupResolution(entry, changed, platform.AccessContext{}); err == nil {
+			if err := validateFollowupResolution(entry, changed, platform.AccessContext{}, lark.ValidateNotificationResolution); err == nil {
 				t.Fatal("accepted identity not established by saved envelope")
 			}
 		})

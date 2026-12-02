@@ -171,7 +171,7 @@ func (m Message) mention(key, name, recipientID string) string {
 }
 
 func Matches(m Message, chat Chat, accountID string, c Config) bool {
-	if !c.Includes(chat) || chat.Relation.Kind == "self" || chat.Mode == "p2p" && (chat.Relation.Kind != "peer" || !chat.Relation.ValidFor(chat.Relation.Account, chat.ID) || chat.Relation.Account.ID.Value != accountID) {
+	if !c.Includes(chat.Mode, chat.ID) || chat.Relation.Kind == "self" || chat.Mode == "p2p" && (chat.Relation.Kind != "peer" || !chat.Relation.ValidFor(chat.Relation.Account, chat.ID) || chat.Relation.Account.ID.Value != accountID) {
 		return false
 	}
 	if m.Type == "system" || m.Sender.Type == "" || m.Sender.ID == "" {

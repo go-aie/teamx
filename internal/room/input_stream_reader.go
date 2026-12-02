@@ -45,7 +45,7 @@ func (s *inputSession) entriesOwned(a inputstream.ReadAttempt) ([]InboxEntry, er
 	return out, nil
 }
 func (s *inputSession) notices(entries []InboxEntry) []materialNotice {
-	out := inboxImageNotices(s.service.info, s.storage.id, entries)
+	out := inboxImageNotices(s.service.store.catalog, s.service.info, s.storage.id, entries)
 	for i := range out {
 		out[i].request.Seq = entries[i].Seq
 		out[i].request.SourceRef = inputSourceRef(entries[i])

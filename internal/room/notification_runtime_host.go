@@ -1,6 +1,7 @@
 package room
 
 import (
+	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
@@ -16,7 +17,7 @@ func (h notificationRuntimeHost) Account(owner RoomIdentity, id string) (notific
 	if err != nil {
 		return notification.Account{}, err
 	}
-	result := notification.Account{PlatformID: a.PlatformID, Generation: a.Generation, Identity: a.Identity,
+	result := notification.Account{URL: a.URL, UserID: a.UserID, Username: a.Username, PlatformID: a.PlatformID, Generation: a.Generation, Identity: a.Identity,
 		PlatformVersion: a.PlatformVersion, CredentialVersion: a.CredentialVersion, CredentialFingerprint: a.CredentialFingerprint}
 	if a.CLIProfile != nil {
 		profile := *a.CLIProfile
@@ -33,4 +34,21 @@ func (h notificationRuntimeHost) States(owner RoomIdentity) []notification.State
 		}
 	}
 	return result
+}
+
+func (h notificationRuntimeHost) ProjectAccount(owner RoomIdentity, b platform.ProjectBinding) (notification.Account, error) {
+	if b.Provider != h.source.Provider {
+		return notification.Account{}, notification.ErrIdentity
+	}
+	r, err := h.manager.resolveProjectPlatformLocked(owner, b)
+	if err != nil {
+		return notification.Account{}, roomNotificationError(err)
+	}
+	a := r.account
+	return notification.Account{PlatformID: a.PlatformID, Generation: a.Generation, Identity: a.Identity, URL: a.URL, UserID: a.UserID, Username: a.Username, PlatformVersion: a.PlatformVersion, CredentialVersion: a.CredentialVersion, CredentialFingerprint: a.CredentialFingerprint}, nil
+}
+
+func (h notificationRuntimeHost) CheckCurrent(owner RoomIdentity, id string, target notification.Target) error {
+	_, err := h.manager.notifications.CurrentLocked(owner, h.source, id, target)
+	return err
 }

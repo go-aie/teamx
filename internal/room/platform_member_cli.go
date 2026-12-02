@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-aie/teamx/internal/platform/gitlab"
+	gitlabsettings "github.com/go-aie/teamx/internal/platform/gitlab/settings"
 )
 
 const platformMemberHelp = `Usage:
@@ -202,7 +202,7 @@ func runPlatformMemberCLI(ctx context.Context, args []string, stdout, stderr io.
 		f.StringVar(&in.ProjectPath, "project-path", "", "exact path_with_namespace")
 		f.Func("event-type", "activity type; repeat; empty clears filter", func(s string) error {
 			if in.EventsFilter == nil {
-				in.EventsFilter = &gitlab.EventsFilter{Types: []string{}}
+				in.EventsFilter = &gitlabsettings.EventsFilter{Types: []string{}}
 			}
 			if s != "" {
 				in.EventsFilter.Types = append(in.EventsFilter.Types, s)
@@ -211,7 +211,7 @@ func runPlatformMemberCLI(ctx context.Context, args []string, stdout, stderr io.
 		})
 		f.Func("todo-reason", "todo reason; repeat; empty selects none", func(s string) error {
 			if in.TodosFilter == nil {
-				in.TodosFilter = &gitlab.TodosFilter{}
+				in.TodosFilter = &gitlabsettings.TodosFilter{}
 			}
 			if in.TodosFilter.Reasons == nil {
 				in.TodosFilter.Reasons = []string{}
@@ -223,7 +223,7 @@ func runPlatformMemberCLI(ctx context.Context, args []string, stdout, stderr io.
 		})
 		f.Func("todo-type", "todo type; repeat; empty selects none", func(s string) error {
 			if in.TodosFilter == nil {
-				in.TodosFilter = &gitlab.TodosFilter{}
+				in.TodosFilter = &gitlabsettings.TodosFilter{}
 			}
 			if in.TodosFilter.Types == nil {
 				in.TodosFilter.Types = []string{}

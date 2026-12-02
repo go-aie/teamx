@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/go-aie/teamx/internal/app/platforms"
-	"github.com/go-aie/teamx/internal/platform/lark"
+	lark "github.com/go-aie/teamx/internal/platform/lark/settings"
 	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
@@ -16,63 +16,29 @@ func larkBinding(a registry.Account) lark.Binding {
 // Lifecycle operations follow the registered codec. Production registers only
 // search collection after the explicit offline upgrade.
 func (m *roomManager) defaultLarkConfig(id string) lark.Config {
-	if m.notifications.Source(lark.MessagesSourceID).Schema() == lark.SearchSchema {
-		return lark.DefaultSearchConfig(id)
+	source := m.notifications.Source(lark.MessagesSourceID)
+	app, ok := m.platformCatalog.NotificationApplication(lark.MessagesSourceID)
+	if source == nil || !ok || app.View == nil {
+		return lark.Config{}
 	}
-	return lark.DefaultConfig(id)
+	v := app.View(RoomIdentity{}, nil, m.notifications.Now(), m.config.inboxExpiry.Resolved(), source.Schema())
+	cfg, ok := v.Config.(lark.Config)
+	if !ok {
+		return lark.Config{}
+	}
+	cfg.PlatformID = id
+	return cfg
 }
 
-func (m *roomManager) configureLarkState(owner RoomIdentity, current *lark.State, binding lark.Binding, cfg lark.Config) (lark.State, error) {
-	if m.notifications.Source(lark.MessagesSourceID).Schema() == lark.SearchSchema {
-		return lark.ConfigureSearch(owner, current, binding, cfg, m.notifications.Now())
-	}
-	return lark.Configure(owner, current, binding, cfg, m.notifications.Now())
+func (m *roomManager) configureLarkState(owner RoomIdentity, current *lark.Subscription, b lark.Binding, cfg lark.Config) (lark.Subscription, error) {
+	return notificationConfigure[lark.Subscription](m, lark.MessagesSourceID, owner, current, registry.Account{}, cfg, b, m.notifications.Now())
 }
 
-// Verification restores only subscriptions paused for credentials under the
-// same native account. ChangedLocked fences the old worker; it starts the new
-// version after its predecessor exits, without waiting under manager.mu.
-func (m *roomManager) resumeLarkSubscriptionsLocked(platformID string) error {
-	for _, room := range m.index.Rooms {
-		if room.Status != "ready" || m.roomBusyLocked(room.RoomIdentity) {
-			continue
-		}
-		for _, state := range m.notifications.StatesLocked(room.RoomIdentity) {
-			s, ok := state.(lark.State)
-			if !ok || s.Retired || !s.Config.Enabled || s.Binding.PlatformID != platformID || s.Status != "credentials_invalid" {
-				continue
-			}
-			a, _, err := m.resolvePlatformAccountLocked(room.RoomIdentity, platformID, "lark")
-			if err != nil {
-				return notificationRoomError(err)
-			}
-			if a.Generation != s.Binding.Generation || a.Identity != s.Binding.Account {
-				continue
-			}
-			next, err := m.configureLarkState(room.RoomIdentity, &s, larkBinding(a), s.Config)
-			if err != nil {
-				return notificationRoomError(err)
-			}
-			binding := larkBinding(a)
-			m.mu.Unlock()
-			installed, err := m.notifications.Configure(s.Metadata().Key, s.SubscriptionVersion, func(current notification.State) (notification.State, error) {
-				latest := current.(lark.State)
-				return m.configureLarkState(latest.RoomIdentity, &latest, binding, latest.Config)
-			})
-			m.mu.Lock()
-			if err != nil {
-				return notificationRoomError(err)
-			}
-			next = installed.(lark.State)
-			if m.notifications.ChangedLocked(next.Metadata().Key) == nil {
-				m.notifications.WakeLocked(next.Metadata().Key)
-			}
-		}
-	}
-	return nil
+func (m *roomManager) resumeLarkSubscriptionsLocked(id string) error {
+	return m.resumeNotificationSubscriptionsLocked(id, "lark", true)
 }
 
-func (m *roomManager) currentLarkForTargetLocked(owner RoomIdentity, id string, target notification.Target) (*lark.State, error) {
+func (m *roomManager) currentLarkObservationLocked(owner RoomIdentity, id string, target notification.Target) (*lark.Subscription, error) {
 	for _, previous := range m.notifications.StatesLocked(owner) {
 		meta := previous.Metadata()
 		if meta.Key.Source == lark.MessagesSourceID && meta.PlatformID == id && meta.Target.ScopeKey() == target.ScopeKey() && meta.Retired && m.attachmentCallsBusyLocked(meta.Key) {
@@ -83,67 +49,67 @@ func (m *roomManager) currentLarkForTargetLocked(owner RoomIdentity, id string, 
 	if err != nil || state == nil {
 		return nil, notificationRoomError(err)
 	}
-	s, ok := state.(lark.State)
+	s, ok := notificationInspect[lark.Subscription](m, state)
 	if !ok {
 		return nil, ErrInvalid
 	}
 	return &s, nil
 }
-func (m *roomManager) configureLarkSubscription(ctx context.Context, key notification.Key, version uint64, cfg lark.Config) (lark.State, error) {
+func (m *roomManager) configureLarkNotification(ctx context.Context, key notification.Key, version uint64, cfg lark.Config) (lark.Subscription, error) {
+	if _, ok := m.platformCatalog.NotificationApplication(lark.MessagesSourceID); !ok || m.notifications.Source(lark.MessagesSourceID) == nil {
+		return lark.Subscription{}, ErrRequest
+	}
 	var normalizeErr error
 	cfg, normalizeErr = lark.NormalizeConfig(cfg)
 	if normalizeErr != nil {
-		return lark.State{}, notificationRoomError(normalizeErr)
-	}
-	if cfg.Groups.Scope == "all" && m.notifications.Source(lark.MessagesSourceID).Schema() != lark.SearchSchema {
-		return lark.State{}, ErrRequest
+		return lark.Subscription{}, notificationRoomError(normalizeErr)
 	}
 	if err := ctx.Err(); err != nil {
-		return lark.State{}, err
+		return lark.Subscription{}, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.checkOnboardingContextLocked(ctx); err != nil {
-		return lark.State{}, err
+		return lark.Subscription{}, err
 	}
 	if err := m.checkPlatformMemberContextLocked(ctx); err != nil {
-		return lark.State{}, err
+		return lark.Subscription{}, err
 	}
 
 	if key.Source != lark.MessagesSourceID {
-		return lark.State{}, ErrRequest
+		return lark.Subscription{}, ErrRequest
 	}
 	if m.closing || m.roomBusyLocked(key.Owner) {
-		return lark.State{}, ErrBusy
+		return lark.Subscription{}, ErrBusy
 	}
 	entry, err := m.workspaceRoom(key.Owner)
 	if err != nil || entry.Status != "ready" {
-		return lark.State{}, ErrIdentity
+		return lark.Subscription{}, ErrIdentity
 	}
 	if old, exists := m.notifications.StateLocked(key); exists && (old.Metadata().Target != cfg.Target || old.Metadata().PlatformID != cfg.PlatformID) {
-		return lark.State{}, ErrIdentity
+		return lark.Subscription{}, ErrIdentity
 	}
-	current, err := m.currentLarkForTargetLocked(key.Owner, m.subscriptionPlatformLocked(key, cfg.PlatformID), cfg.Target)
+	current, err := m.currentLarkObservationLocked(key.Owner, m.subscriptionPlatformLocked(key, cfg.PlatformID), cfg.Target)
 	if err != nil {
-		return lark.State{}, err
+		return lark.Subscription{}, err
 	}
 	if key.SubscriptionID == "" && (version != 0 || current != nil) || key.SubscriptionID != "" && (current == nil || current.SubscriptionID != key.SubscriptionID || current.SubscriptionVersion != version) {
 		actual := uint64(0)
 		if current != nil {
 			actual = current.SubscriptionVersion
 		}
-		return lark.State{}, versionConflict("subscription_version", version, actual, "Read the exact subscription ID/version and reconcile; do not replace the observation automatically.")
+		return lark.Subscription{}, versionConflict("subscription_version", version, actual, "Read the exact subscription ID/version and reconcile; do not replace the observation automatically.")
 	}
 	if current != nil && cfg.PlatformID != current.Binding.PlatformID {
-		return lark.State{}, ErrConflict
+		return lark.Subscription{}, ErrConflict
 	}
 	if current == nil {
 		if err := m.checkNotificationTargetLocked(ctx, key.Owner, cfg.Target); err != nil {
-			return lark.State{}, err
+			return lark.Subscription{}, err
 		}
 	}
 	if err = m.validateNotificationTargetLocked(ctx, key.Owner, cfg.Target, cfg.Enabled); err != nil {
-		return lark.State{}, err
+		return lark.Subscription{}, err
 	}
 	var b lark.Binding
 	if current != nil {
@@ -152,14 +118,14 @@ func (m *roomManager) configureLarkSubscription(ctx context.Context, key notific
 	if cfg.Enabled || current == nil {
 		a, _, e := m.resolvePlatformAccountLocked(key.Owner, cfg.PlatformID, "lark")
 		if e != nil {
-			return lark.State{}, notificationRoomError(e)
+			return lark.Subscription{}, notificationRoomError(e)
 		}
 		b = larkBinding(a)
 	}
 	// A different native account is a new opt-in; old evidence remains
 	// inspectable in its retired snapshot, with its original frozen destinations.
 	if current != nil && cfg.Enabled && (b.PlatformID != current.Binding.PlatformID || b.Generation != current.Binding.Generation || b.Account != current.Binding.Account) {
-		retired, e := lark.Retire(*current)
+		retired, e := notificationRetire[lark.Subscription](m, lark.MessagesSourceID, *current)
 		if e != nil {
 			return retired, notificationRoomError(e)
 		}
@@ -177,7 +143,7 @@ func (m *roomManager) configureLarkSubscription(ctx context.Context, key notific
 		if e != nil {
 			return retired, e
 		}
-		active, e := m.currentLarkForTargetLocked(key.Owner, m.subscriptionPlatformLocked(key, cfg.PlatformID), cfg.Target)
+		active, e := m.currentLarkObservationLocked(key.Owner, m.subscriptionPlatformLocked(key, cfg.PlatformID), cfg.Target)
 		a, _, accountErr := m.resolvePlatformAccountLocked(key.Owner, cfg.PlatformID, "lark")
 		if m.closing || m.roomBusyLocked(key.Owner) || e != nil || active != nil || accountErr != nil || larkBinding(a) != b {
 			return retired, ErrConflict
@@ -185,17 +151,17 @@ func (m *roomManager) configureLarkSubscription(ctx context.Context, key notific
 		current = nil
 	}
 	if err := ctx.Err(); err != nil {
-		return lark.State{}, err
+		return lark.Subscription{}, err
 	}
 	if err := m.validateNotificationTargetLocked(ctx, key.Owner, cfg.Target, cfg.Enabled); err != nil {
-		return lark.State{}, err
+		return lark.Subscription{}, err
 	}
 	next, err := m.configureLarkState(key.Owner, current, b, cfg)
 	if err != nil {
 		return next, notificationRoomError(err)
 	}
 	if err := m.checkPlatformMemberContextLocked(ctx); err != nil {
-		return lark.State{}, err
+		return lark.Subscription{}, err
 	}
 	if err = m.saveNotificationLocked(next, current); err != nil {
 		return next, notificationRoomError(err)
@@ -222,7 +188,7 @@ func (m *roomManager) syncLarkSubscription(ctx context.Context, key notification
 	if !ok {
 		return ErrIdentity
 	}
-	s, ok := state.(lark.State)
+	s, ok := notificationInspect[lark.Subscription](m, state)
 	if !ok || s.SubscriptionVersion != version {
 		return ErrConflict
 	}

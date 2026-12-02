@@ -193,7 +193,7 @@ func (s *service) resolveInputSource(ctx context.Context, id MemberIdentity, seq
 	if err := ctx.Err(); err != nil {
 		return old, err
 	}
-	if validateFollowupResolution(entry, result, access) != nil {
+	if s.store.validateFollowupResolution(entry, result, access) != nil {
 		result = platform.TargetResolution{Status: platform.ResolutionMismatch, ReasonCode: "invalid_report", Reason: "resolution evidence did not match source or access; source retained", CheckedAt: time.Now().UTC()}
 	}
 	commit := func() (followupEvent, error) {

@@ -345,11 +345,11 @@ func (s *Store) validateFollowupRecordLocked(id MemberIdentity, r followupEvent)
 	if r.Location == nil && r.SourceRef != inputSourceRef(e) {
 		return r, ErrInvalid
 	}
-	if err := validateFollowupResolution(e, r.Resolution, r.Access); err != nil {
+	if err := s.validateFollowupResolution(e, r.Resolution, r.Access); err != nil {
 		return r, err
 	}
 	if r.LastAttempt != nil {
-		if !r.Resolution.ObjectVerified || validateFollowupResolution(e, r.LastAttempt.Resolution, r.LastAttempt.Access) != nil {
+		if !r.Resolution.ObjectVerified || s.validateFollowupResolution(e, r.LastAttempt.Resolution, r.LastAttempt.Access) != nil {
 			return r, ErrInvalid
 		}
 		if attempt := r.LastAttempt.Resolution; attempt.ObjectVerified {
@@ -391,14 +391,25 @@ func verifiedResolutionTarget(r platform.TargetResolution) platform.TargetIdenti
 
 // Validate common evidence here; each provider additionally verifies native
 // fields/aliases against the actual response. No GitLab branching in this path.
-func validateFollowupResolution(e InboxEntry, r platform.TargetResolution, a platform.AccessContext) error {
+func (s *Store) validateFollowupResolution(e InboxEntry, r platform.TargetResolution, a platform.AccessContext) error {
+	var validate func(platform.SourceRef, platform.TargetResolution, platform.AccessContext) error
+	if s.catalog != nil {
+		caps, _ := s.catalog.ReferenceCapabilities(e.Item.Source.Provider)
+		validate = caps.ValidateResolution
+	}
+	return validateFollowupResolution(e, r, a, validate)
+}
+func validateFollowupResolution(e InboxEntry, r platform.TargetResolution, a platform.AccessContext, validators ...func(platform.SourceRef, platform.TargetResolution, platform.AccessContext) error) error {
 	if r.CheckedAt.IsZero() || r.CheckedAt.After(time.Now().Add(time.Minute)) || len(r.Reason) > 4096 || len(r.ReasonCode) > 128 || len(r.Aliases) > 32 {
 		return platform.ErrReference
 	}
 	if r.EvidenceSource != "" {
 		// Captured native identity is checked against the original saved entry,
 		// independently of live member credentials. Unknown evidence fails closed.
-		return validateNotificationResolution(e, r, a)
+		if len(validators) != 1 || validators[0] == nil {
+			return platform.ErrReference
+		}
+		return validators[0](e.Item.Source, r, a)
 	}
 	switch r.Status {
 	case platform.ResolutionResolved, platform.ResolutionPartial, platform.ResolutionUnavailable, platform.ResolutionUnsupported, platform.ResolutionMismatch:
@@ -454,7 +465,7 @@ func (s *Store) recordInputResolution(id MemberIdentity, seq uint64, location *i
 			return followupEvent{}, err
 		}
 	}
-	if err := validateFollowupResolution(e, r, access); err != nil {
+	if err := s.validateFollowupResolution(e, r, access); err != nil {
 		return followupEvent{}, err
 	}
 	old, err := s.loadFollowupEventLocked(e)

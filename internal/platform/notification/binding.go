@@ -11,6 +11,8 @@ import (
 // never tokens. The host restricts lookup to the selected source's provider.
 type Account struct {
 	PlatformID, Generation             string
+	URL, Username                      string
+	UserID                             int64
 	Identity                           platform.AccountIdentity
 	CLIProfile                         *platform.CLIProfile
 	PlatformVersion, CredentialVersion uint64

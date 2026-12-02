@@ -109,7 +109,7 @@ func (s *inputSession) historyReadMaterials(ctx context.Context, h *historyQueri
 		l := v.locations[end-len(out.Entries)+i]
 		var notices []materialNotice
 		if v.provider == "room" {
-			notices = roomInputNotices(s.service.info, []RoomMessage{room.Messages[l.Seq-room.ClearedThrough-1]})
+			notices = roomInputNotices(s.service.store.catalog, s.service.info, []RoomMessage{room.Messages[l.Seq-room.ClearedThrough-1]})
 		} else {
 			entry, e := s.historyNotification(v, l)
 			if e != nil {

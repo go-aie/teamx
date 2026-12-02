@@ -5,13 +5,12 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/lark"
 )
 
 // Native verification runs outside manager.mu. The final binding mutation checks
 // the same connection version and generation, membership and settings revision.
 func (m *roomManager) prepareLarkBindingEvidence(ctx context.Context, req *toolBindingChange) error {
-	if req.Binding.Tool != "lark" {
+	if app, ok := m.platformCatalog.ReferenceApplication(req.Binding.Tool); !ok || app.Evidence == nil {
 		return ErrRequest
 	}
 	q := larkChatsRequest{ServiceEpoch: req.ServiceEpoch, RoomIdentity: req.RoomIdentity, Caller: req.Caller, PlatformID: req.Binding.PlatformID, PlatformVersion: req.PlatformVersion}
@@ -27,12 +26,15 @@ func (m *roomManager) prepareLarkBindingEvidence(ctx context.Context, req *toolB
 	m.mu.Unlock()
 	defer m.finishPlatformCall(call)
 	ctx = callCtx
-	pin, err := m.larkClients.Pin(ctx, *a.CLIProfile, a.Identity)
+	app, ok := m.platformCatalog.ReferenceApplication(req.Binding.Tool)
+	if !ok || app.Evidence == nil {
+		return ErrIdentity
+	}
+	access, err := m.referenceAccess(req.Binding.Tool, MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Binding.AgentID, MembershipID: req.Binding.MembershipID}, a, platform.AccountIdentity{})
 	if err != nil {
 		return err
 	}
-	defer pin.Close()
-	r, err := lark.ResolveSendTarget(ctx, platform.TargetLocator{Self: true}, larkReferenceAccess(MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Binding.AgentID, MembershipID: req.Binding.MembershipID}, a, platform.SourceRef{}), pin.SendReader())
+	r, err := app.Evidence(ctx, m.connectionProviders[req.Binding.Tool].Runtime, a, access)
 	if err != nil {
 		return err
 	}

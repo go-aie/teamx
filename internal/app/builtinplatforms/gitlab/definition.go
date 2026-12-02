@@ -16,6 +16,10 @@ func Definition() platforms.Definition {
 	actions, _ := gitlab.ImageReferenceActions(nil, nil, nil, nil, nil, nil, "", "")
 	refs := platform.ReferenceCapabilities{CredentialKinds: []string{"gitlab:oauth"}, Actions: actions}
 	return platforms.Definition{
+		Attachments:                 attachmentApplication(),
+		Workspace:                   workspaceApplication(),
+		ReferenceApplication:        referenceApplication(),
+		RecoverNotificationsOnStart: true,
 		OAuthApplications: &platforms.OAuthApplications{
 			Open: func(store registry.ApplicationStore) (registry.OAuthApplicationCatalog, error) {
 				return gitlaboauth.Open(store)
@@ -31,8 +35,8 @@ func Definition() platforms.Definition {
 			Environment: map[string]string{"GITLAB_HOST": "instance", "GITLAB_TOKEN": "token"}, Dependencies: []tool.ExecutableDependency{{Name: "glab", OverrideEnvironment: "TEAMX_GLAB_BIN"}},
 		}},
 		Sources: []platforms.Source{
-			{ID: gitlab.EventsSourceID, New: func() notification.Source { return &gitlab.EventsSource{} }},
-			{ID: gitlab.TodosSourceID, New: func() notification.Source { return &gitlab.TodosSource{} }},
+			{ID: gitlab.EventsSourceID, Application: notificationApplication(gitlab.EventsSourceID), BindExecution: BindExecution, New: func() notification.Source { return &gitlab.EventsSource{} }},
+			{ID: gitlab.TodosSourceID, Application: notificationApplication(gitlab.TodosSourceID), BindExecution: BindExecution, New: func() notification.Source { return &gitlab.TodosSource{} }},
 		},
 		Notifications: gitlab.NotificationCapabilities(), References: &refs,
 	}

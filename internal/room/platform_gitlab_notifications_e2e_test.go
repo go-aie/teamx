@@ -4,7 +4,7 @@ package room
 
 import (
 	"context"
-	"net/http/httptest"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"strings"
@@ -16,15 +16,17 @@ func TestNotificationReceptionBrowser(t *testing.T) {
 	if os.Getenv("TEAMX_RECEPTION_BROWSER") != "1" {
 		t.Skip("optional local Chromium acceptance")
 	}
+	t.Setenv("USER", humanCaller.ID)
 	m := testManager(t, t.TempDir(), managerTestProfiles(t))
-	verifyTodoAccount(t, m, platformTestSave(t, m, platformTestRequest(m)), 101)
+	c := verifyTodoAccount(t, m, platformTestSave(t, m, platformTestRequest(m)), 101)
 	room := managerCreate(t, m, "reception-browser")
 	eventLiveService(t, &eventHarness{m: m, room: room})
-	server := httptest.NewServer(m)
+	server := browserTestServer(t, m)
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "testdata/notification_reception_browser.cjs", server.URL)
+	input, _ := json.Marshal(map[string]any{"room_id": room.RoomID, "room_instance": room.RoomInstance, "platform_id": c.ID})
+	cmd := exec.CommandContext(ctx, "node", "testdata/notification_reception_browser.cjs", server.URL, string(input))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("browser: %v\n%s", err, out)

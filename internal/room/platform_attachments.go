@@ -7,14 +7,12 @@ import (
 	"net/http"
 	"reflect"
 	"strconv"
-	"strings"
 	"time"
 
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/inputstream"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/attachment"
-	"github.com/go-aie/teamx/internal/platform/gitlab"
-	"github.com/go-aie/teamx/internal/platform/lark"
 	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
@@ -154,31 +152,12 @@ func (m *roomManager) downloadAttachment(ctx context.Context, req attachmentRequ
 		return nil, "", nil, ErrRequest
 	}
 	source, saved, err := m.attachmentSourceLocked(req)
-	upload, found := gitlab.FindUpload(saved, source, req.Path)
-	if source.Provider == "lark" {
-		for _, image := range findNotificationImages(saved, source).Images {
-			found = found || image.Supported && image.Path == req.Path
-		}
-	}
-	if err != nil || !found {
+	app, selected := m.platformCatalog.Attachments(source.Provider)
+	if err != nil || !selected || !app.Match(saved, source, req.Path, reader != nil) {
 		m.mu.Unlock()
 		return nil, "", nil, ErrIdentity
 	}
 	if reader != nil {
-		// The model path accepts image syntax only, unlike manual page preview.
-		found = false
-		for _, image := range findNotificationImages(saved, source).Images {
-			// GitLab can spell the same upload with different equivalent paths.
-			candidate, valid := gitlab.ParseUpload(image.Path, source)
-			if image.Supported && (image.Path == req.Path || source.Provider == "gitlab" && valid && candidate == upload) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			m.mu.Unlock()
-			return nil, "", nil, ErrIdentity
-		}
 		copy := *reader
 		reader = &copy
 	}
@@ -198,30 +177,14 @@ func (m *roomManager) downloadAttachment(ctx context.Context, req attachmentRequ
 		call.agentID, call.membershipID = reader.AgentID, reader.MembershipID
 	}
 	call.Call = m.platformCalls.Register(call, cancel)
-	transport := m.platformHTTP
+	host := platforms.AttachmentHost{Runtime: m.connectionProviders[source.Provider].Runtime, Account: account, Transport: m.platformHTTP,
+		Acquire: func(ctx context.Context, duration time.Duration) (context.Context, platform.AccessCredential, func() error, error) {
+			return m.acquireGitLabAccess(ctx, req.RoomIdentity, account, secret, duration)
+		},
+	}
 	m.mu.Unlock()
 	defer m.finishPlatformCall(call)
-	var data []byte
-	var mime string
-	var downloadErr error
-	if source.Provider == "lark" {
-		client, err := m.larkClients.New(*account.CLIProfile)
-		if err != nil {
-			downloadErr = err
-		} else {
-			data, mime, downloadErr = client.Image(callCtx, account.Identity, source, strings.TrimPrefix(req.Path, lark.ImagePrefix), limits)
-		}
-	} else {
-		useCtx, credential, release, err := m.acquireGitLabAccess(callCtx, req.RoomIdentity, account, secret, 30*time.Second)
-		if err != nil {
-			downloadErr = err
-		} else {
-			data, mime, downloadErr = gitlab.DownloadUploadWithCredential(useCtx, account.URL, credential, upload, transport, limits)
-			if checkErr := release(); checkErr != nil {
-				downloadErr = checkErr
-			}
-		}
-	}
+	data, mime, downloadErr := app.Download(callCtx, host, source, req.Path, limits)
 	m.mu.Lock()
 	checkErr := m.checkAttachmentAccessLocked(callCtx, access)
 	m.mu.Unlock()
@@ -340,43 +303,20 @@ func (m *roomManager) attachmentAccountLocked(owner RoomIdentity, source platfor
 	if !ok {
 		return registry.Account{}, platform.Secret{}, ErrIdentity
 	}
-	if s, ok := state.(lark.State); ok {
-		if s.Retired || source.Provider != "lark" || source.Channel != "messages" || source.Instance != s.Binding.Account.Instance || source.Reference.RecipientID != s.Binding.Account.ID || source.Reference.AccountTenant != s.Binding.Account.Tenant {
-			return registry.Account{}, platform.Secret{}, ErrIdentity
-		}
-		account, secret, err := m.resolvePlatformAccountLocked(owner, s.Binding.PlatformID, "lark")
-		if err != nil || account.CLIProfile == nil || larkBinding(account) != s.Binding {
-			return registry.Account{}, platform.Secret{}, ErrConflict
-		}
-		return account, secret, nil
-	}
-	if source.Provider != "gitlab" {
+	app, selected := m.platformCatalog.Attachments(source.Provider)
+	if !selected {
 		return registry.Account{}, platform.Secret{}, ErrIdentity
 	}
-	var id, generation, origin string
-	var user int64
-	switch s := state.(type) {
-	case gitlab.EventsState:
-		if s.Retired || s.Status == "binding_changed" || s.Binding.Project != source.Project || (s.ProjectID != source.ProjectID && s.Binding.ProjectID != source.ProjectID) {
-			return registry.Account{}, platform.Secret{}, ErrIdentity
-		}
-		id, generation, origin, user = s.Binding.PlatformID, s.Binding.PlatformGeneration, s.Binding.URL, s.UserID
-	case gitlab.TodosState:
-		if s.Retired || s.Status == "binding_changed" {
-			return registry.Account{}, platform.Secret{}, ErrIdentity
-		}
-		id, generation, origin, user = s.Binding.PlatformID, s.Binding.PlatformGeneration, s.Binding.URL, s.Binding.UserID
-	default:
-		return registry.Account{}, platform.Secret{}, ErrIdentity
-	}
-	account, secret, err := m.resolvePlatformAccountLocked(owner, id, "gitlab")
-	if err != nil {
-		return account, secret, ErrIdentity
-	}
-	if origin != source.Instance || account.URL != origin || account.Generation != generation || account.UserID != user {
-		return registry.Account{}, platform.Secret{}, ErrConflict
-	}
-	return account, secret, nil
+	var secret platform.Secret
+	account, err := app.Account(state, source, platforms.AttachmentAccountHost{
+		Identity: ErrIdentity, Conflict: ErrConflict,
+		Lookup: func(id string) (registry.Account, error) {
+			account, credential, err := m.resolvePlatformAccountLocked(owner, id, source.Provider)
+			secret = credential
+			return account, err
+		},
+	})
+	return account, secret, err
 }
 
 func (m *roomManager) servePlatformAttachment(w http.ResponseWriter, r *http.Request) {
@@ -471,7 +411,7 @@ func (m *roomManager) checkMCPInboxSources(ctx context.Context, info ServiceInfo
 		if err := m.checkAttachmentReaderLocked(ctx, notice.request, &reader); err != nil {
 			return err
 		}
-		if notice.source.Provider == "gitlab" || notice.source.Provider == "lark" {
+		if _, ok := m.platformCatalog.Attachments(notice.source.Provider); ok {
 			if _, _, err := m.attachmentAccountLocked(info.RoomIdentity, notice.source); err != nil {
 				return err
 			}

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/go-aie/teamx/internal/platform/gitlab/settings"
 	"io"
 	"reflect"
 	"time"
@@ -15,7 +16,7 @@ import (
 	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
-var EventsSourceID = notification.SourceID{Provider: "gitlab", Channel: "events"}
+var EventsSourceID = settings.EventsSourceID
 
 type EventsPrepare func(context.Context, string, Binding) (EventFetcher, int64, error)
 

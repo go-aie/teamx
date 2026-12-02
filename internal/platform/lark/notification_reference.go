@@ -1,6 +1,7 @@
 package lark
 
 import (
+	"reflect"
 	"strings"
 	"time"
 
@@ -50,4 +51,13 @@ func ResolveNotification(s platform.SourceRef, checkedAt time.Time) platform.Tar
 		r.Reason += "；通知未提供根消息，暂按当前消息关联"
 	}
 	return r
+}
+
+// ValidateNotificationResolution verifies only the immutable native source.
+func ValidateNotificationResolution(source platform.SourceRef, r platform.TargetResolution, a platform.AccessContext) error {
+	want := ResolveNotification(source, r.CheckedAt)
+	if a != (platform.AccessContext{}) || r.EvidenceSource != NotificationEvidence || r.Status != want.Status || r.ReasonCode != want.ReasonCode || r.Account != want.Account || !reflect.DeepEqual(r.Target, want.Target) || r.ObjectVerified != want.ObjectVerified || r.DiscussionVerified != want.DiscussionVerified || r.MessageVerified != want.MessageVerified || r.Complete != want.Complete || len(r.Aliases) != 0 || r.URL != "" {
+		return platform.ErrReference
+	}
+	return nil
 }

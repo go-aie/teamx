@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/go-aie/teamx/internal/platform/gitlab/settings"
 	"io"
 	"reflect"
 	"time"
@@ -14,7 +15,7 @@ import (
 	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
-var TodosSourceID = notification.SourceID{Provider: "gitlab", Channel: "todos"}
+var TodosSourceID = settings.TodosSourceID
 
 type TodosPrepare func(context.Context, string, platform.RoomIdentity, TodosQueryScope) (TodoFetcher, error)
 type TodosSource struct{ Prepare TodosPrepare }

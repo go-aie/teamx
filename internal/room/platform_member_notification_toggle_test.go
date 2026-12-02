@@ -265,7 +265,7 @@ func TestGitLabMemberNotificationToggleRequiresSourcesAndSettledApplication(t *t
 
 func TestGitLabMemberCustomizationAndTotalSwitch(t *testing.T) {
 	req := memberConfigurationRequest()
-	m := &roomManager{}
+	m := memberNotificationRulesFixture()
 	v := platformMemberView{MemberIdentity: req.member(), PlatformID: req.Input.PlatformID, GitLab: &gitlabNotificationView{Config: gitlab.DefaultNotificationConfig(req.Input.PlatformID)}}
 	v.GitLab.Config.Target = platformMemberTarget(req.member())
 	for _, enabled := range []bool{true, false} {

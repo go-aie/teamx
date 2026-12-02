@@ -11,6 +11,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/go-aie/teamx/internal/platform/gitlab/settings"
+
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/notification"
 )
@@ -24,28 +26,8 @@ const (
 	MaxEventsFilters          = 256
 )
 
-type EventsFilter struct {
-	Types []string `json:"types,omitempty"`
-}
-
-func (f EventsFilter) Clone() EventsFilter {
-	f.Types = append([]string(nil), f.Types...)
-	return f
-}
-
-type EventsConfig struct {
-	BackfillSeconds int                 `json:"backfill_seconds,omitempty"`
-	BackfillStart   time.Time           `json:"backfill_start,omitzero"`
-	Target          notification.Target `json:"target,omitzero"`
-	PlatformID      string              `json:"platform_id,omitempty"`
-	Project         string              `json:"project,omitempty"`
-	Enabled         bool                `json:"enabled"`
-	IntervalSeconds int                 `json:"interval_seconds"`
-	Filter          EventsFilter        `json:"filter"`
-	// Opt-in only after verification on the target Events endpoint. First query
-	// after process/worker restart is always unconditional, even with disk cache.
-	ETagVerified bool `json:"etag_verified,omitempty"`
-}
+type EventsFilter = settings.EventsFilter
+type EventsConfig = settings.EventsConfig
 
 type EventsFilterRevision struct {
 	Since  time.Time    `json:"since"`
@@ -115,39 +97,11 @@ type EventsState struct {
 }
 
 func NormalizeEventsConfig(c EventsConfig) (EventsConfig, error) {
-	if !c.Target.Valid() {
-		return c, notification.ErrRequest
-	}
-	if c.PlatformID != "" && !validRestartID(c.PlatformID) || c.Project != "" && !validEventsProjectPath(c.Project) {
-		return c, notification.ErrRequest
-	}
-	interval, err := normalizeInterval(c.IntervalSeconds)
-	if err != nil {
-		return c, err
-	}
-	c.IntervalSeconds = interval
-	start, err := notification.NormalizeBackfill(c.BackfillSeconds, c.BackfillStart)
-	if err != nil {
-		return c, err
-	}
-	c.BackfillStart = start
-	c.Filter, err = NormalizeEventsFilter(c.Filter)
-	return c, err
+	return settings.NormalizeEventsConfig(c)
 }
 
 func NormalizeEventsFilter(f EventsFilter) (EventsFilter, error) {
-	f.Types = append([]string(nil), f.Types...)
-	for _, typ := range f.Types {
-		if !slices.Contains([]string{"merge_request.opened", "merge_request.merged", "merge_request.closed", "note", "push"}, typ) {
-			return f, notification.ErrRequest
-		}
-	}
-	if len(f.Types) > 64 {
-		return f, notification.ErrRequest
-	}
-	slices.Sort(f.Types)
-	f.Types = slices.Compact(f.Types)
-	return f, nil
+	return settings.NormalizeEventsFilter(f)
 }
 
 func EventsKey(b platform.ProjectBinding, project, id int64) string {
@@ -358,10 +312,8 @@ func IsTeamXReviewNote(body string) bool {
 	return len(m) == 5 && m[1] == m[3] && m[2] == m[4]
 }
 
-func validRestartID(id string) bool {
-	return len(id) == 32 && strings.Trim(id, "0123456789abcdef") == ""
-}
-func validText(s string) bool { return strings.TrimSpace(s) != "" && utf8.ValidString(s) }
+func validRestartID(id string) bool { return settings.ValidRestartID(id) }
+func validText(s string) bool       { return strings.TrimSpace(s) != "" && utf8.ValidString(s) }
 func validEventsProjectBinding(b platform.ProjectBinding) bool {
 	u, err := url.Parse(b.URL)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" || len(b.URL) > 4096 || strings.IndexFunc(b.URL, unicode.IsSpace) >= 0 || strings.IndexFunc(b.URL, unicode.IsControl) >= 0 || b.Provider != "gitlab" || len(b.Project) > 2048 || !regexp.MustCompile(`^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$`).MatchString(b.Project) {
@@ -375,14 +327,6 @@ func validEventsProjectBinding(b platform.ProjectBinding) bool {
 	return validRestartID(b.PlatformID) && validRestartID(b.PlatformGeneration) && b.ProjectID > 0
 }
 
-func validEventsProjectPath(project string) bool {
-	if len(project) > 2048 || !regexp.MustCompile(`^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$`).MatchString(project) {
-		return false
-	}
-	for _, part := range strings.Split(project, "/") {
-		if part == "." || part == ".." {
-			return false
-		}
-	}
-	return true
-}
+func validEventsProjectPath(project string) bool { return settings.ValidEventsProjectPath(project) }
+
+func (s EventsState) NotificationOwner() platform.RoomIdentity { return s.RoomIdentity }

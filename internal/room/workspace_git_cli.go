@@ -7,12 +7,12 @@ import (
 	"io"
 	"strings"
 
-	"github.com/go-aie/teamx/internal/platform/gitlab"
+	"github.com/go-aie/teamx/internal/app/platforms"
 )
 
 // Private Git helper, independent of the agent tools catalog and glab. It never
 // prints a token except as the password answer on Git's private askpass pipe.
-func runWorkspaceGitCLI(ctx context.Context, args []string, stdout, stderr io.Writer, env func(string) string) error {
+func runWorkspaceGitCLI(ctx context.Context, args []string, stdout, stderr io.Writer, env func(string) string, catalog *platforms.Catalog) error {
 	if env("TEAMX_TOOL_CONTRACT") == sharedToolsContract {
 		return hostToolUnavailable("managed_repository")
 	}
@@ -38,11 +38,11 @@ func runWorkspaceGitCLI(ctx context.Context, args []string, stdout, stderr io.Wr
 	if flags.NArg() != 1 {
 		return errors.New("workspace askpass requires one Git prompt")
 	}
-	b, err := gitlab.ReadWorkspaceBinding(*binding)
-	if err != nil {
-		return err
+	app, ok := catalog.WorkspaceApplication("gitlab")
+	if !ok || app.Askpass == nil {
+		return ErrRequest
 	}
-	answer, err := gitlab.Askpass(ctx, b, flags.Arg(0), env, nil)
+	answer, err := app.Askpass(ctx, *binding, flags.Arg(0), env)
 	if err != nil {
 		return err
 	}

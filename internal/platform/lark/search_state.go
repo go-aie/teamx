@@ -9,11 +9,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-aie/teamx/internal/platform/lark/settings"
+
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
-const SearchSchema = 4
+const SearchSchema = settings.SearchSchema
 const searchWindow = int64(15 * 60)
 const searchOverlap = int64(5 * 60)
 
@@ -23,11 +25,7 @@ type SearchSource struct{ Source }
 
 // DefaultSearchConfig is a draft for new search subscriptions only. Existing
 // settings always come from their saved state, including missing group scope.
-func DefaultSearchConfig(platformID string) Config {
-	c := DefaultConfig(platformID)
-	c.Groups = GroupConfig{Enabled: true, Scope: "all", MessageMode: "mentions", AtMe: true, AtAll: true}
-	return c
-}
+func DefaultSearchConfig(id string) Config { return settings.DefaultSearchConfig(id) }
 
 func (*SearchSource) Schema() int { return SearchSchema }
 func (*SearchSource) Decode(raw []byte, owner platform.RoomIdentity) (notification.State, error) {
@@ -48,15 +46,7 @@ type SearchProgress struct {
 	Next     int            `json:"next"`
 	Metrics  SearchMetrics  `json:"metrics"`
 }
-type SearchMetrics struct {
-	Pages         uint64 `json:"pages"`
-	Batches       uint64 `json:"batches"`
-	Singles       uint64 `json:"singles"`
-	Verifications uint64 `json:"verifications"`
-	Hits          uint64 `json:"hits"`
-	Accepted      uint64 `json:"accepted"`
-	Excluded      uint64 `json:"excluded"`
-}
+type SearchMetrics = settings.SearchMetrics
 type SearchBranch struct {
 	Kind        string      `json:"kind"`
 	Fingerprint string      `json:"fingerprint"`
