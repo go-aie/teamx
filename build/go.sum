@@ -1,0 +1,4 @@
+github.com/RussellLuo/gordis/build v0.0.0-20261202100700-2752aefedf05 h1:EpxIwbngi/uEIBxghZ5QFk3kRp2H8J7qcyaERhLLyQs=
+github.com/RussellLuo/gordis/build v0.0.0-20261202100700-2752aefedf05/go.mod h1:qbAfwHVsOfujixECRJTNgZsbu5Dhb8i5iIPiaYwU1V0=
+golang.org/x/mod v0.36.0 h1:JJjpVx6myfUsUdAzZuOSTTmRE0PfZeNWzzvKrP7amb4=
+golang.org/x/mod v0.36.0/go.mod h1:moc6ELqsWcOw5Ef3xVprK5ul/MvtVvkIXLziUOICjUQ=

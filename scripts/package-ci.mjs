@@ -4,6 +4,7 @@ import * as p from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extract, hash, json, must, run, writeJSON } from './package-lib.mjs';
 import { checkManifestProfile, profileNames } from './package-profiles.mjs';
+import { checkPackagedBuild } from './package-build.mjs';
 
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
 const lockPath = 'packaging/dependencies.lock.json';
@@ -83,6 +84,7 @@ export function inspectSnapshot(directory, target, profile, commit, sourceRoot =
     const bundle = p.join(temp, entries[0]);
     const manifest = json(p.join(bundle, 'manifest.json'));
     checkManifestProfile(manifest, json(p.join(sourceRoot, lockPath)));
+    checkPackagedBuild(bundle, manifest);
     must(manifest.channel === 'dev' && manifest.target === target && manifest.profile === profile && manifest.source.commit === commit,
       'Snapshot source/target/profile/channel mismatch');
     must(typeof manifest.source.dirty === 'boolean', 'Snapshot dirty state missing');

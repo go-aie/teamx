@@ -16,6 +16,7 @@ import {
   extract
 } from './package-lib.mjs';
 import { checkBinaries } from './package-platform.mjs';
+import { checkPackagedBuild } from './package-build.mjs';
 import {seedOfflineModels} from './fixtures/models.mjs';
 import { checkManifestProfile, hasDependency } from './package-profiles.mjs';
 const scriptRoot = p.dirname(fileURLToPath(import.meta.url));
@@ -86,6 +87,7 @@ try {
     'Immutable contents/permissions/checksums differ'
   );
   checkManifestProfile(manifest);
+  checkPackagedBuild(bundle, manifest);
   checkSRTArchive(bundle, manifest, actual);
   if (manifest.execution_runtimes?.srt) pass('SRT resource digests and locked module load');
   checkBinaries(bundle, manifest.target, manifest.profile);

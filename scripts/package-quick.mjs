@@ -4,6 +4,7 @@ import p from 'node:path';
 import {spawn, execFileSync} from 'node:child_process';
 import {once} from 'node:events';
 import {fileURLToPath} from 'node:url';
+import {checkPackagedBuild} from './package-build.mjs';
 
 export async function checkLoginAssets(endpoint) {
   endpoint=new URL(endpoint).origin;
@@ -32,6 +33,7 @@ export async function checkLoginAssets(endpoint) {
 // unpacking/re-hashing a runtime that this build has already assembled.
 export async function checkApplication(bundle) {
   const manifest=JSON.parse(fs.readFileSync(p.join(bundle,'manifest.json'),'utf8'));
+  checkPackagedBuild(bundle, manifest);
   const temp=fs.mkdtempSync(p.join(os.tmpdir(),'teamx-quick-'));
   const home=p.join(temp,'home'), cli=p.join(bundle,'bin/teamx');
   const env={HOME:temp,PATH:[p.join(bundle,'bin'),p.join(bundle,'runtime/node/bin'),'/usr/bin','/bin'].join(':'),LANG:'C.UTF-8'};

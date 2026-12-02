@@ -7,6 +7,7 @@ import { assertNative, snapshotPlan } from './package-ci.mjs';
 import { assertReleaseSource, releaseBatch } from './package-release-source.mjs';
 import { machOFiles } from './package-signing.mjs';
 import { checkManifestProfile, profileNames, releaseProfiles } from './package-profiles.mjs';
+import { checkPackagedBuild } from './package-build.mjs';
 
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
 const smokeInputs = { smoke_sha256: 'scripts/package-smoke.mjs', srt_check_sha256: 'scripts/package-srt.mjs',
@@ -62,6 +63,7 @@ export function inspectCandidate(directory, target, profile, commit, version, so
       manifest.profile === profile && manifest.source.commit === commit && manifest.source.dirty === false,
       'Candidate source/tag/target/profile/channel mismatch');
     checkManifestProfile(manifest, json(p.join(sourceRoot, 'packaging/dependencies.lock.json')));
+    checkPackagedBuild(bundle, manifest);
     must(manifest.distribution?.schema_version === 2 && manifest.distribution.kind === 'release_archive' &&
       Object.keys(manifest.distribution).every(key => ['schema_version', 'kind', 'signing', 'build'].includes(key)),
       'Archive is not a release archive');

@@ -39,6 +39,7 @@ test('local acceptance fingerprints are complete regular files and independent o
     assert.ok(!/package-release|qualification|server-release-policy/.test(path), path);
   }
   assert.ok(acceptanceInputs.includes('scripts/package-acceptance-lib.mjs'));
+  assert.ok(acceptanceInputs.includes('scripts/package-build.mjs'));
   const tool = fs.readFileSync(new URL('./package-acceptance.mjs', import.meta.url), 'utf8');
   assert.ok(!tool.includes("from './package-release.mjs'"));
 });

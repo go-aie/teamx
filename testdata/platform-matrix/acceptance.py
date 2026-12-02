@@ -65,7 +65,7 @@ def owner_of(package):
     return None
 
 
-def dependencies(packages, selected):
+def dependencies(packages, selected, entry="example.com/teamx-platform-matrix/cmd/teamx"):
     for package in packages:
         if package['ImportPath'] in PURE_VALUE_PACKAGES:
             for imported in package.get('Imports', []):
@@ -75,7 +75,6 @@ def dependencies(packages, selected):
                 assert not (('.' in dep.split('/')[0] and dep not in PURE_VALUE_PACKAGES[package['ImportPath']]) or
                             dep in ('net', 'os/exec', 'net/http') or dep.startswith('net/http/')), (package['ImportPath'], dep)
     graph = {p['ImportPath']: p.get('Imports', []) for p in packages}
-    entry = 'example.com/teamx-platform-matrix/cmd/teamx'
     paths, pending = {entry: [entry]}, collections.deque([entry])
     while pending:
         parent = pending.popleft()
@@ -110,7 +109,7 @@ func main() {{
 '''
 
 
-def smoke(cell, binary, env, selected):
+def smoke(cell, binary, env, selected, external=False, guidance=False):
     home = cell / 'home'
     home.mkdir(mode=0o700)
     native = cell / 'native'
@@ -132,8 +131,8 @@ def smoke(cell, binary, env, selected):
     assert checked['exit'] == 0, checked['stderr']
     catalog = json.loads(checked['stdout'])
     save(cell / 'extensions.json', catalog)
-    assert sorted(catalog['extensions']) == sorted(selected), catalog
-    assert sorted(t['provider'] for t in catalog['tools']) == sorted(selected), catalog
+    assert sorted(catalog['extensions']) == sorted(selected + (['local-example'] if external else [])), catalog
+    assert sorted(t.get('provider', '') for t in catalog['tools'] if t.get('provider')) == sorted(selected), catalog
     assert sorted((n['provider'], n['channel']) for n in catalog['notifications']) == sorted(
         (p, channel) for p in selected for channel in CHANNELS[p]), catalog
     assert list(home.iterdir()) == [], 'static composition acquired resources'
@@ -143,13 +142,25 @@ def smoke(cell, binary, env, selected):
     declaration = ', '.join(sorted(selected)) or 'none'
     assert 'Selected platform declarations: ' + declaration in help_result['stdout'], help_result['stdout']
     assert list(home.iterdir()) == [], 'offline help acquired resources'
+    guidance_result = home / 'guidance-calls.json'
+    fixture = cell / 'guidance-acp.py'
+    if guidance:
+        original = (Path(__file__).resolve().parents[1] / 'external-tool/acp_fixture.py').read_text()
+        begin = original.index('  for args,body in ')
+        finish = original.index('  path=pathlib.Path', begin)
+        commands = [['platforms', 'skill'] + ([] if not topic else ['--topic', topic]) for topic in ('', 'notifications', 'tools', 'selection')]
+        if external:
+            commands += [['tools', 'list'], ['tools', 'skill', 'local-echo'], ['tools', 'skill', 'local-echo', '--topic', 'stdin-example']]
+        original = original[:begin] + "  for args in " + repr(commands) + ":\n   p=subprocess.run([os.environ['TEAMX_CLI']]+args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15)\n   reports.append({'args':args,'code':p.returncode,'stdout':p.stdout.decode(),'stderr':p.stderr.decode()})\n" + original[finish:]
+        fixture.write_text(original)
+        fixture.chmod(0o700)
     teams = home / 'teams' / 'matrix'
     teams.mkdir(parents=True)
     save(teams / 'team.json', {'id': 'matrix', 'name': 'Matrix', 'description': 'Isolated public entry acceptance',
         'opening_message': 'No model is executed.', 'runtime': {
-            'dsh': {'binary_path': '/usr/bin/false', 'artifact': {'source': 'unused-offline', 'version': '1'}},
+            'dsh': {'binary_path': str(fixture) if guidance else '/usr/bin/false', 'artifact': {'source': 'unused-offline', 'version': '1'}},
             'model': {'protocol': 'openai-completions', 'base_url': 'http://127.0.0.1:1/v1',
-                      'model_id': 'unused', 'api_key_env': 'TEAMX_MATRIX_FIXTURE_KEY'}},
+                      'model_id': 'fixture' if guidance else 'unused', 'api_key_env': 'TEAMX_MATRIX_FIXTURE_KEY'}},
         'members': [{'id': 'A', 'name': 'A', 'instructions': 'No model is executed.'}]})
     (home / 'token').write_text(TOKEN)
     (home / 'token').chmod(0o600)
@@ -157,6 +168,7 @@ def smoke(cell, binary, env, selected):
     config.write_text('[server]\nlisten="127.0.0.1:0"\ndata_dir="./data"\nteams_dir="./teams"\n'
         '[access]\noperator_id="' + OWNER + '"\nlogin_enabled=true\nadmin_token_file="./token"\n'
         '[env]\nTEAMX_MATRIX_FIXTURE_KEY="unused-offline-only"\n' +
+        ('TEAMX_EXTERNAL_RESULT=' + json.dumps(str(guidance_result)) + '\n' if guidance else '') +
         ''.join(key + '=' + json.dumps(value) + '\n' for key, value in program_values.items()))
     config.chmod(0o600)
     report = {'static_registration': 'passed', 'help': 'passed', 'selected': selected}
@@ -200,7 +212,43 @@ def smoke(cell, binary, env, selected):
             room_query = query + '&' + urllib.parse.urlencode(identity)
             bindings = request('/v1/tools/bindings?' + room_query)
             save(cell / 'tools.json', bindings)
-            assert sorted(t['provider'] for t in bindings['catalog']) == sorted(selected), bindings
+            assert sorted(t.get('provider', '') for t in bindings['catalog'] if t.get('provider')) == sorted(selected), bindings
+            # Read actual member-bound guidance through the public endpoints.
+            cli_env = dict(runtime_env, TEAMX_ENDPOINT=ready['endpoint'], TEAMX_ADMIN_TOKEN_FILE=str(home / 'token'))
+            members = command([str(binary), 'member', 'list', '--room', identity['room_id'], '--json'], home, cli_env, 20)
+            assert members['exit'] == 0, members
+            member = json.loads(members['stdout'])['members'][0]
+            if external:
+                binding = {'agent_id': member['agent_id'], 'membership_id': member['membership_id'], 'tool': 'local-echo'}
+                bound = request('/v1/tools/bind', dict(common, **identity, expected_binding_revision=0, binding=binding, enabled=True))
+                assert len(bound['bindings']) == 1, bound
+            if guidance:
+                def human(args):
+                    value = command([str(binary)] + args, home, cli_env, 25)
+                    assert value['exit'] == 0, value
+                    return value
+                human(['member', 'run', '--room', identity['room_id'], '--agent', member['agent_id']])
+                human(['send', '--room', identity['room_id'], '--text', 'Read deterministic offline guidance', '--id', 'matrix-guidance'])
+                deadline = time.monotonic() + 30
+                while not guidance_result.exists():
+                    assert time.monotonic() < deadline, log_path.read_text()
+                    time.sleep(.05)
+                reports = json.loads(guidance_result.read_text())
+                assert all(r['code'] == 0 for r in reports), reports
+                for item in reports[:4]:
+                    for provider in PROVIDERS:
+                        marker = {'gitlab': 'GitLab', 'lark': 'Lark', 'scion': 'Scion'}[provider]
+                        if provider not in selected:
+                            assert marker not in item['stdout'], (provider, item)
+                report['effective_guidance'] = 'passed'
+                if external:
+                    discovered = json.loads(reports[4]['stdout'])
+                    assert [t['name'] for t in discovered] == ['local-echo'], discovered
+                    assert discovered[0]['skill_topics'] == ['stdin-example'], discovered
+                    for item in reports[5:]:
+                        assert 'tools run local-echo' in item['stdout'] and '{{ENTRY}}' not in item['stdout'], item
+                    report['external_skill'] = 'passed'
+                human(['member', 'pause', '--room', identity['room_id'], '--agent', member['agent_id'], '--cancel'])
             unavailable = {}
             for provider in PROVIDERS:
                 if provider in selected:

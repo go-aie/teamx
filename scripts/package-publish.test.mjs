@@ -21,7 +21,7 @@ function fixture(t, { notes = "## What's Changed\n\nA synthetic release.\n\n---\
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const source = p.join(temp, 'source'), candidates = p.join(temp, 'candidates'), verifications = p.join(temp, 'verifications');
   fs.mkdirSync(candidates); fs.mkdirSync(verifications);
-  for (const file of new Set(['scripts/package-release.mjs', 'scripts/package-ci.mjs', 'scripts/package-lib.mjs',
+  for (const file of new Set(['scripts/package-release.mjs', 'scripts/package-ci.mjs', 'scripts/package-lib.mjs', 'scripts/package-build.mjs',
     'scripts/package-publish.mjs', 'scripts/package-release-source.mjs', 'scripts/package-profiles.mjs', 'scripts/package-signing.mjs', 'scripts/package-platform.mjs', 'scripts/fixtures/models.mjs',
     'scripts/package-smoke.mjs', 'scripts/package-srt.mjs', 'scripts/check-dsh-native.mjs', 'scripts/fixtures/acp.mjs',
     'packaging/dependencies.lock.json', 'packaging/srt/package.json', 'packaging/srt/package-lock.json', 'packaging/srt/runtime.lock.json', 'packaging/dsh/package.json', 'packaging/dsh/package-lock.json',

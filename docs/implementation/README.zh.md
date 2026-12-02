@@ -73,6 +73,10 @@
 | [Scion 编译边界闭合](architecture/platform-scion-compilation.zh.md) | P2r.2e.2：仓库与创建证据纯值、收窄旧读取合同及来源常量，拆出 Workspace 静态校验；原凭据／Call／版本复查保持，排除 Scion 与完整公开入口构建／启动通过，后续飞书及联合证据分别记录 |
 | [飞书编译边界闭合](architecture/platform-lark-compilation.zh.md) | P2r.2e.3：聊天／关系／消息请求纯值、所选聊天查询及旧消息读取，移除 Room 客户端桥与原生错误解释；排除飞书和完整入口通过构建／依赖／启动；最终联合出口见 2e.4 结案，P5 后续实施 |
 | [八组合联合复验与结案](architecture/platform-matrix-closure.zh.md) | P2r.2e.4：八组公开入口依赖／构建／启动、受控资源隔离、七组有状态通知 worker 重开及工具入口、离线／缺能力证据通过；P2r.2 闭合，后续 P5a／P5b |
+| [Gordis Build 链接元数据 SDK](architecture/gordis-build-linker-sdk.zh.md) | P5a.1a 已完成：受控字符串链接赋值与记录、固定版本获取及独立 fixture 验证；P5a.1b 见下一条 |
+| [TeamX 最小配方与构建元数据](architecture/teamx-build-recipe.zh.md) | P5a.1b 已完成：独立构建模块、稳定组合、原链接元数据／来源及 manifest 关联；开发与干净标签夹具通过，八组合及打包留后续 |
+| [公开入口构建矩阵](architecture/teamx-build-matrix.zh.md) | P5a.2：八平台集合及外部工具／Skill 构建，依赖、发现／指引及隔离启动；固定发布模块无本地映射单独验证 |
+| [原流水线打包接纳](architecture/teamx-build-packaging.zh.md) | P5a.3：确切 Build binary／记录接纳、所选辅助程序计划、签名前后摘要及默认 standard 完整 smoke；P5a 闭合，裁剪资源／安装留 P5b |
 | [三平台选择与候选查询](architecture/platform-selections.zh.md) | P2r.2a.2：所选校验／分页／提交核验、原生 DTO 归平台；原版本重查、并发赢家、冻结回执与 Workspace 预留保持，无需迁移保存格式 |
 | [三平台完整连接与授权](architecture/platform-authorization.zh.md) | P2r.2a.3：飞书 setup／登录／补权／退出、Scion 原生登录／清理、GitLab OAuth／应用所有权及所选服务应用控制面；原 session／writer／flight／lease 和结清保持，JSON 无需迁移 |
 | [平台消息展示贡献](architecture/platform-messages.zh.md) | P2r.1c：聊天／Inbox 共用所选只读贡献，原生正文／头像归平台，历史回退、安全 token 与作用域重绘；资源裁剪留 P5 |

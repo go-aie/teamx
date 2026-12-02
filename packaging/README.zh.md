@@ -86,6 +86,11 @@ Pull request 也会自动构建快照，默认使用 standard。快照流程不�
 | `--cache-dir DIR` | 依赖缓存目录，默认 `.packaging/cache/` |
 | `--output-dir DIR` | 产物目录，默认 `dist/` |
 | `--offline` | 缺少任何固定依赖、目标 npm 缓存或 Go 模块缓存即失败 |
+| `--recipe FILE` | 显式构建配方，档位／渠道／版本须与打包参数匹配 |
+| `--binary FILE --build-record DIR` | 接纳已有 Build binary 与原 `.build` 记录，主程序不重新编译 |
+| `--accept-only [--accept-report FILE]` | 只核验候选及来源，可用于自定义组合；不交付归档 |
+
+默认构建通过独立 `build/` module 的固定 Gordis Build SDK 生成公开入口，再由原打包链核验、组包。构建期模块需要自己的固定 Go 模块缓存；`--offline` 缺缓存即拒绝。归档保存组合、原 SDK 记录、生成源码以及编译／签名后摘要，完整说明见[构建配方与接纳](../build/README.zh.md)。当前仍按原全集辅助程序／依赖／资源合同交付；自定义组合限 `--accept-only`，裁剪包及安装升级合同留给 P5b。
 
 成功后生成 `teamx-dev-<commit>[-dirty]-<target>-<profile>.tar.gz`、同名 `.sha256` 和 `-report.json`。归档通过检查后才进入成功产物目录；参数、依赖或检查失败均以非零状态退出。
 

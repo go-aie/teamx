@@ -67,12 +67,12 @@ try {
   same(dependencies.glab.commit, glab.source_commit, 'glab source commit drift');
   check(glab.source_commit.startsWith(glab.commit), 'glab short commit drift');
   check(read('tools/gitlab/main.go').toString().includes(`const glabVersion = "${glab.version}"`), 'glab runtime contract drift');
-  check(read('internal/platform/lark/client.go').toString().includes(`const CLIVersion = "${dependencies['lark-cli'].version}"`), 'lark CLI runtime contract drift');
+  check(read('internal/platform/larkauth/contract.go').toString().includes(`const CLIVersion = "${dependencies['lark-cli'].version}"`), 'lark CLI runtime contract drift');
   same(dependencies.scn.version, scn.version, 'scn wrapper contract drift');
   same(dependencies.scn.status, 'included');
   same(dependencies.scn.included_profiles, ['standard', 'full']);
   same(dependencies.scn.expected_version, `scn ${scn.version}`);
-  check(read('internal/platform/scion/profile.go').toString().includes(`const CLIVersion = "${scn.version}"`), 'scn runtime contract drift');
+  check(read('internal/platform/scionauth/contract.go').toString().includes(`const CLIVersion = "${scn.version}"`), 'scn runtime contract drift');
   same(dependencies.dsh.version, '0.2.2-rc.1');
   same(dependencies.dsh.tag, 'dsh-v0.2.2-rc.1');
   same(dependencies.dsh.prerelease, true);

@@ -1,7 +1,7 @@
 import { must } from './package-lib.mjs';
 
 export const acceptanceInputs = ['scripts/package-acceptance.mjs', 'scripts/package-acceptance-lib.mjs',
-  'scripts/package-browser.mjs', 'scripts/package-lib.mjs', 'scripts/package-platform.mjs',
+  'scripts/package-browser.mjs', 'scripts/package-lib.mjs', 'scripts/package-platform.mjs', 'scripts/package-build.mjs',
   'scripts/package-smoke.mjs', 'scripts/check-dsh-native.mjs', 'scripts/fixtures/acp.mjs', 'scripts/fixtures/models.mjs',
   'internal/room/bundle_real_e2e_test.go',
   'internal/room/dsh_real_test.go', 'internal/room/demo_test.go',
