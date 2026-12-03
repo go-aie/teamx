@@ -2,6 +2,7 @@ package platforms
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -16,6 +17,7 @@ import (
 // subscription owner admits, versions, persists and drains every candidate.
 // Inspect returns a provider-owned, nonpersistent observation, never a writer.
 type NotificationApplication struct {
+	Settings                          *NotificationSettings
 	MemberConfig                      func(NotificationMemberRequest) (NotificationMemberResult, error)
 	NeedsRecovery                     func(notification.State, bool) bool
 	RecoveryAtomic, RecoveryAdmission bool
@@ -29,6 +31,28 @@ type NotificationApplication struct {
 	Recover                           func(notification.State, registry.Account, time.Time, bool, int) (notification.State, error)
 	View                              func(platform.RoomIdentity, notification.State, time.Time, notification.ExpiryPolicy, int) NotificationView
 	Summary                           func(notification.State, time.Time) NotificationSummary
+}
+
+// NotificationSettings admits a single independently configured source through
+// the normal settings/member routes. Decode is strict and pure; ConfigHeader
+// extracts only the common admission fields from the provider's typed value.
+// Coupled sources (GitLab) retain their existing configuration authority.
+type NotificationSettings struct {
+	Decode       func(json.RawMessage) (any, error)
+	ConfigHeader func(any) (NotificationConfigHeader, error)
+	Defaults     func(string, notification.Target) any
+	// Polling is an optional fixed enabled/interval editor, not a form schema.
+	Polling *NotificationPollingSettings
+}
+type NotificationConfigHeader struct {
+	PlatformID string
+	Target     notification.Target
+	Enabled    bool
+}
+type NotificationPollingSettings struct {
+	Label                    string `json:"label"`
+	Channel                  string `json:"channel"`
+	MinInterval, MaxInterval int    `json:"-"`
 }
 
 // NotificationExecution is the existing admitted transport. Native scope is
@@ -170,6 +194,14 @@ type NotificationCurrentHost interface {
 }
 
 func cloneNotificationApplication(a NotificationApplication) NotificationApplication {
+	if a.Settings != nil {
+		s := *a.Settings
+		if s.Polling != nil {
+			p := *s.Polling
+			s.Polling = &p
+		}
+		a.Settings = &s
+	}
 	if a.Process != nil {
 		p := *a.Process
 		a.Process = &p

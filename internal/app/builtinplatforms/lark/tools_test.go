@@ -23,6 +23,9 @@ func (h *invocationHost) Admit(ctx context.Context, help bool) (context.Context,
 	return ctx, func() { h.closed = true }, nil
 }
 func (h *invocationHost) ActionHelp(entry, op string) string { return entry + " actions " + op }
+func (h *invocationHost) Messages(context.Context, platformtools.MessageReadRequest) (json.RawMessage, error) {
+	return nil, errors.New("message read unavailable")
+}
 func (h *invocationHost) Read(ctx context.Context, q platformtools.ReadRequest) (json.RawMessage, error) {
 	h.reads = append(h.reads, q)
 	if err := ctx.Err(); err != nil {

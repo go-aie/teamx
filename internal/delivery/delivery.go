@@ -22,8 +22,9 @@ type Program struct {
 	Destination string `json:"destination"`
 }
 type Policy struct {
-	SchemaVersion int `json:"schema_version"`
-	Platforms     map[string]struct {
+	SchemaVersion    int      `json:"schema_version"`
+	DefaultPlatforms []string `json:"default_platforms"`
+	Platforms        map[string]struct {
 		Dependency string    `json:"dependency"`
 		Programs   []Program `json:"programs"`
 	} `json:"platforms"`
@@ -32,8 +33,22 @@ type Policy struct {
 
 var policy = func() Policy {
 	var p Policy
-	if err := json.Unmarshal(policyJSON, &p); err != nil || p.SchemaVersion != 1 {
+	if err := json.Unmarshal(policyJSON, &p); err != nil || (p.SchemaVersion != 1 && p.SchemaVersion != 2) {
 		panic("invalid generated delivery policy")
+	}
+	if p.SchemaVersion == 1 {
+		for name := range p.Platforms {
+			p.DefaultPlatforms = append(p.DefaultPlatforms, name)
+		}
+		slices.Sort(p.DefaultPlatforms)
+	}
+	if p.DefaultPlatforms == nil || !slices.IsSorted(p.DefaultPlatforms) {
+		panic("invalid default platforms")
+	}
+	for i, name := range p.DefaultPlatforms {
+		if _, ok := p.Platforms[name]; !ok || i > 0 && p.DefaultPlatforms[i-1] == name {
+			panic("invalid default platform")
+		}
 	}
 	return p
 }()
@@ -60,9 +75,7 @@ func (c Composition) digest() string {
 }
 func DefaultComposition() Composition {
 	c := Composition{SchemaVersion: 1, Platforms: []string{}, Entries: []string{}, FixedBase: "file-dsh/v1", ResourceVariant: "legacy-full/v1", Default: true}
-	for name := range policy.Platforms {
-		c.Platforms = append(c.Platforms, name)
-	}
+	c.Platforms = slices.Clone(policy.DefaultPlatforms)
 	slices.Sort(c.Platforms)
 	for _, name := range c.Platforms {
 		c.Entries = append(c.Entries, "github.com/go-aie/teamx/builtin/platforms/"+name)

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/go-aie/teamx/guidance"
+	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
@@ -284,14 +285,24 @@ func (c *Catalog) ActionGuidance(name, entry, op string, restricted bool) string
 }
 
 // GuidanceView is a local deployment projection, never account or action readiness.
+type NotificationSettingsView struct {
+	Label       string `json:"label"`
+	Channel     string `json:"channel"`
+	MinInterval int    `json:"min_interval"`
+	MaxInterval int    `json:"max_interval"`
+	Config      any    `json:"config"`
+}
+
 type GuidanceView struct {
-	Provider   string               `json:"provider"`
-	Label      string               `json:"label"`
-	Summary    string               `json:"summary"`
-	Allowed    bool                 `json:"allowed"`
-	Reason     string               `json:"reason,omitempty"`
-	Tasks      []string             `json:"tasks"`
-	Onboarding *guidance.Onboarding `json:"onboarding,omitempty"`
+	NotificationSettings []NotificationSettingsView `json:"notification_settings,omitempty"`
+	ProfileSettings      *ProfileSettings           `json:"profile_settings,omitempty"`
+	Provider             string                     `json:"provider"`
+	Label                string                     `json:"label"`
+	Summary              string                     `json:"summary"`
+	Allowed              bool                       `json:"allowed"`
+	Reason               string                     `json:"reason,omitempty"`
+	Tasks                []string                   `json:"tasks"`
+	Onboarding           *guidance.Onboarding       `json:"onboarding,omitempty"`
 }
 
 func (c *Catalog) GuidanceViews(disabled map[string]string) []GuidanceView {
@@ -302,6 +313,18 @@ func (c *Catalog) GuidanceViews(disabled map[string]string) []GuidanceView {
 	for _, d := range c.definitions {
 		g := clonePlatformGuidance(d.Guidance)
 		v := GuidanceView{Provider: d.Type.Provider, Label: d.Type.Provider, Allowed: disabled[d.Type.Provider] == "", Reason: disabled[d.Type.Provider], Tasks: []string{}}
+		if v.Allowed && d.Connection != nil && d.Connection.ProfileSettings != nil {
+			s := *d.Connection.ProfileSettings
+			v.ProfileSettings = &s
+		}
+		if v.Allowed {
+			for _, source := range d.Sources {
+				if a := source.Application; a != nil && a.Settings != nil && a.Settings.Polling != nil {
+					p := a.Settings.Polling
+					v.NotificationSettings = append(v.NotificationSettings, NotificationSettingsView{Label: p.Label, Channel: source.ID.Channel, MinInterval: p.MinInterval, MaxInterval: p.MaxInterval, Config: a.Settings.Defaults("", notification.Target{})})
+				}
+			}
+		}
 		if g != nil {
 			if g.Label != "" {
 				v.Label = g.Label

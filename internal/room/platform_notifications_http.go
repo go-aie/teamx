@@ -203,7 +203,9 @@ func (m *roomManager) servePlatformNotifications(w http.ResponseWriter, r *http.
 	}
 	// GitLab configuration and sync have one provider-level authority, including
 	// before the first save. Per-source writes cannot split the common interval.
-	if req.SourceID != lark.MessagesSourceID && req.SourceID != scion.WorkitemsSourceID {
+	selectedApp, selected := m.platformCatalog.NotificationApplication(req.SourceID)
+	selectedSettings := selected && selectedApp.Settings != nil
+	if !selectedSettings && req.SourceID != lark.MessagesSourceID && req.SourceID != scion.WorkitemsSourceID {
 		writeAPIError(w, ErrRequest)
 		return
 	}
@@ -218,7 +220,17 @@ func (m *roomManager) servePlatformNotifications(w http.ResponseWriter, r *http.
 			writeAPIError(w, ErrRequest)
 			return
 		}
-		if req.SourceID == scion.WorkitemsSourceID {
+		if selectedSettings {
+			if r.URL.Path != "/v1/platform/notifications/configure" {
+				writeAPIError(w, ErrRequest)
+				return
+			}
+			var next notification.State
+			next, err = m.configureSelectedNotification(r.Context(), key, *req.Version, req.Config)
+			if err == nil {
+				key = next.Metadata().Key
+			}
+		} else if req.SourceID == scion.WorkitemsSourceID {
 			var cfg scion.Config
 			decoder := json.NewDecoder(bytes.NewReader(req.Config))
 			decoder.DisallowUnknownFields()
@@ -291,7 +303,9 @@ func (m *roomManager) servePlatformNotifications(w http.ResponseWriter, r *http.
 			writeAPIError(w, ErrRequest)
 			return
 		}
-		if req.SourceID == scion.WorkitemsSourceID {
+		if selectedSettings {
+			err = m.syncSelectedNotification(r.Context(), key, *req.Version, *req.Target)
+		} else if req.SourceID == scion.WorkitemsSourceID {
 			err = m.syncScionSubscription(r.Context(), key, *req.Version, *req.Target)
 		} else {
 			err = m.syncLarkSubscription(r.Context(), key, *req.Version, *req.Target)

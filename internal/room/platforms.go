@@ -167,8 +167,8 @@ func (m *roomManager) verifyPlatform(ctx context.Context, req managedPlatformReq
 			return managedPlatform{}, err
 		}
 	}
-	if c.Provider == "scion" && c.Validation.Status == "valid" {
-		if err := m.resumeScionSubscriptionsLocked(c.ID); err != nil {
+	if c.Provider != "lark" && c.Validation.Status == "valid" {
+		if err := m.resumeNotificationSubscriptionsLocked(c.ID, c.Provider, true); err != nil {
 			return managedPlatform{}, err
 		}
 	}

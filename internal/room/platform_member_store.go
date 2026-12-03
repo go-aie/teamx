@@ -1,6 +1,7 @@
 package room
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -20,7 +21,13 @@ import (
 
 // Each setting change has its own stable ID and frozen input. Configuration
 // remains authoritative in the existing subscription and tool stores.
+type memberNotificationSettings struct {
+	Channel string          `json:"channel"`
+	Config  json.RawMessage `json:"config,omitempty"`
+}
+
 type platformMemberInput struct {
+	Notification            *memberNotificationSettings  `json:"notification,omitempty"`
 	PlatformID              string                       `json:"platform_id"`
 	PlatformVersion         uint64                       `json:"platform_version"`
 	NotificationVersion     uint64                       `json:"notification_version"`
@@ -43,7 +50,7 @@ type platformMemberInput struct {
 }
 
 func (in platformMemberInput) pureNotificationToggle() bool {
-	return in.Enabled != nil && in.Scion == nil && !in.hasLarkNotificationFields() && in.TodosEnabled == nil && in.EventsEnabled == nil && in.ProjectID == 0 && in.ProjectPath == "" && in.EventsFilter == nil && in.TodosFilter == nil && len(in.Actions) == 0 && in.ExpectedBindingRevision == nil && in.ToolRevision == 0
+	return in.Notification == nil && in.Enabled != nil && in.Scion == nil && !in.hasLarkNotificationFields() && in.TodosEnabled == nil && in.EventsEnabled == nil && in.ProjectID == 0 && in.ProjectPath == "" && in.EventsFilter == nil && in.TodosFilter == nil && len(in.Actions) == 0 && in.ExpectedBindingRevision == nil && in.ToolRevision == 0
 }
 
 type platformMemberRequest struct {
@@ -59,7 +66,8 @@ type platformMemberRequest struct {
 }
 
 type platformMemberOperation struct {
-	Schema int `json:"schema"`
+	Notification *memberNotificationSettings `json:"notification,omitempty"`
+	Schema       int                         `json:"schema"`
 	MemberIdentity
 	ID               string                             `json:"operation_id"`
 	Kind             string                             `json:"kind"`
@@ -85,6 +93,11 @@ func (m *roomManager) platformMemberPath(id string) string {
 }
 
 func validPlatformMemberInput(kind string, in platformMemberInput) bool {
+	if in.Notification != nil {
+		plain := in
+		plain.Notification = nil
+		return kind == "notifications" && tool.ValidName(in.Notification.Channel) && len(in.Notification.Config) <= 32<<10 && (len(in.Notification.Config) == 0 || json.Valid(in.Notification.Config)) && validPlatformMemberInput(kind, platformMemberInput{PlatformID: in.PlatformID, PlatformVersion: in.PlatformVersion, Enabled: new(bool)}) && reflect.DeepEqual(plain, platformMemberInput{PlatformID: in.PlatformID, PlatformVersion: in.PlatformVersion, NotificationVersion: in.NotificationVersion, Enabled: in.Enabled}) && (in.Enabled != nil || len(in.Notification.Config) > 0)
+	}
 	if !tool.OpaqueID(in.PlatformID) || in.PlatformVersion == 0 {
 		return false
 	}
@@ -121,13 +134,20 @@ func validPlatformMemberInput(kind string, in platformMemberInput) bool {
 }
 
 func validPlatformMemberOperation(op platformMemberOperation) bool {
-	if (op.Schema != 1 && op.Schema != 2 && op.Schema != 3 && op.Schema != 4) || !tool.OpaqueID(op.ID) || !tool.OpaqueID(op.RoomInstance) || !validText(op.RoomID) || !validText(op.AgentID) || !safeMembershipID(op.MembershipID) || !validHumanEvidence(op.Source) || !validPlatformMemberInput(op.Kind, op.Input) || !op.Account.Valid() || op.CreatedAt.IsZero() {
+	if (op.Schema != 1 && op.Schema != 2 && op.Schema != 3 && op.Schema != 4 && op.Schema != 5) || !tool.OpaqueID(op.ID) || !tool.OpaqueID(op.RoomInstance) || !validText(op.RoomID) || !validText(op.AgentID) || !safeMembershipID(op.MembershipID) || !validHumanEvidence(op.Source) || !validPlatformMemberInput(op.Kind, op.Input) || !op.Account.Valid() || op.CreatedAt.IsZero() {
 		return false
 	}
 	if (op.Account.Provider == "scion") != (op.Schema == 4) {
 		return false
 	}
 	if !validMemberScionReceipt(op) {
+		return false
+	}
+	if op.Schema == 5 {
+		if op.Kind != "notifications" || op.Notification == nil || !tool.ValidName(op.Notification.Channel) || len(op.Notification.Config) == 0 || len(op.Notification.Config) > 32<<10 || !json.Valid(op.Notification.Config) || op.Config != nil || op.GitLabConfig != nil || op.ScionConfig != nil || len(op.RequestedActions) > 0 || op.Authorization != nil || op.Capabilities != nil {
+			return false
+		}
+	} else if op.Notification != nil || op.Input.Notification != nil {
 		return false
 	}
 	groupIDs, privateIDs := op.Input.verifiedGroupIDs(), op.Input.verifiedPrivateIDs()
@@ -193,6 +213,14 @@ func validPlatformMemberOperation(op platformMemberOperation) bool {
 }
 
 func validPlatformMemberProviderInput(provider, kind string, in platformMemberInput) bool {
+	// Plain tool switches have no native settings. Admission resolves the
+	// selected provider and its declared tool type before persisting anything.
+	if kind == "tool" && len(in.Actions) == 0 {
+		return provider != "" && validPlatformMemberInput(kind, in)
+	}
+	if kind == "notifications" && (in.Notification != nil || in.pureNotificationToggle()) && provider != "lark" && provider != "gitlab" && provider != "scion" {
+		return true
+	}
 	switch provider {
 	case "scion":
 		return len(in.Actions) == 0 && !in.hasLarkNotificationFields() && in.TodosEnabled == nil && in.EventsEnabled == nil && in.ProjectID == 0 && in.ProjectPath == "" && in.EventsFilter == nil && in.TodosFilter == nil && (kind == "tool" && in.Scion == nil || kind == "notifications" && (in.Enabled != nil || in.Scion != nil))
@@ -230,14 +258,14 @@ func (m *roomManager) readPlatformMemberLocked(id string) (platformMemberOperati
 	if err := readSnapshot(m.platformMemberPath(id), &op, 128<<10); err != nil {
 		return op, err
 	}
-	if op.ID != id || !validPlatformMemberOperation(op) {
+	if op.ID != id || !validPlatformMemberOperation(op) || !m.validSelectedMemberReceipt(op) {
 		return op, ErrInvalid
 	}
 	return op, nil
 }
 
 func (m *roomManager) savePlatformMemberLocked(op platformMemberOperation) error {
-	if !validPlatformMemberOperation(op) {
+	if !validPlatformMemberOperation(op) || !m.validSelectedMemberReceipt(op) {
 		return ErrInvalid
 	}
 	if err := m.store.check(true); err != nil {

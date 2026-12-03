@@ -26,6 +26,7 @@ type DocumentRequest struct {
 type Host interface {
 	Admit(context.Context, bool) (context.Context, func(), error)
 	Read(context.Context, ReadRequest) (json.RawMessage, error)
+	Messages(context.Context, MessageReadRequest) (json.RawMessage, error)
 	FetchDocument(context.Context, DocumentRequest) (json.RawMessage, error)
 	Resolve(context.Context, json.RawMessage) (json.RawMessage, error)
 	Execute(context.Context, json.RawMessage) (json.RawMessage, error)

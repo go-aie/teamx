@@ -9,12 +9,14 @@ import (
 	internalnotification "github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/tool"
 	"github.com/go-aie/teamx/platform"
+	"github.com/go-aie/teamx/platform/account"
 	"github.com/go-aie/teamx/platform/notification"
 )
 
 // Extension is a pure declaration. Full built-in platform contributions remain
-// opaque; external authors declare only tools or notification contracts they use.
+// opaque; external authors declare only the account/tool/source contracts they use.
 type Extension struct {
+	Accounts      []account.Declaration
 	Name          string
 	Tools         []platform.Tool
 	Notifications []notification.Provider
@@ -45,6 +47,10 @@ func Compose(extensions ...Extension) (*Composition, error) {
 		names[e.Name] = true
 		selected = append(selected, e.Name)
 		factories = append(factories, e.platforms...)
+		for _, declaration := range e.Accounts {
+			d := accountDefinition(declaration)
+			factories = append(factories, func() platforms.Definition { return d })
+		}
 		for _, provider := range e.Notifications {
 			if len(provider.Sources) == 0 {
 				return nil, fmt.Errorf("%s: notification sources missing", provider.Provider)

@@ -1,6 +1,7 @@
 package room
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,6 +44,7 @@ func (req platformMemberRequest) projectsRequest() gitlabProjectsRequest {
 }
 
 type platformMemberView struct {
+	Notification *notificationView `json:"notification,omitempty"`
 	account      registry.Account
 	Capabilities *larkMemberCapabilityResult `json:"capabilities,omitempty"`
 	MemberIdentity
@@ -94,11 +96,27 @@ func (m *roomManager) platformMemberViewLocked(ctx context.Context, req platform
 			v.NotificationVersion, v.Config, v.Baseline, v.SubscriptionID = s.SubscriptionVersion, &s.Config, s.Baseline, s.SubscriptionID
 		}
 	}
+	if id, ok := m.selectedMemberSource(a.Identity.Provider, req.Input); ok {
+		state, err := m.notifications.CurrentLocked(req.RoomIdentity, id, a.PlatformID, platformMemberTarget(v.MemberIdentity))
+		if err != nil {
+			return v, notificationRoomError(err)
+		}
+		view, err := m.notificationViewLocked(req.RoomIdentity, id, state)
+		if err != nil {
+			return v, err
+		}
+		if state == nil {
+			app, _ := m.platformCatalog.NotificationApplication(id)
+			view.Config = app.Settings.Defaults(a.PlatformID, platformMemberTarget(v.MemberIdentity))
+		}
+		v.Notification = &view
+		v.NotificationVersion, v.SubscriptionID = view.Version, view.SubscriptionID
+	}
 	f, err := m.readToolBindingsLocked(req.RoomIdentity)
 	if err != nil {
 		return v, err
 	}
-	v.BindingRevision = f.TargetRevisions[toolBindingKey(tool.Binding{AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID, Tool: a.Identity.Provider, PlatformID: a.PlatformID})]
+	v.BindingRevision = f.TargetRevisions[toolBindingKey(tool.Binding{AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID, Tool: m.platformToolType(a.Identity.Provider), PlatformID: a.PlatformID})]
 	selections, err := m.selectionsLocked(f, req.Caller)
 	if err != nil {
 		return v, err
@@ -157,6 +175,20 @@ func (m *roomManager) checkPlatformMemberContextLocked(ctx context.Context) erro
 func normalizePlatformMemberInput(input *platformMemberInput) *platformMemberInput {
 	if input != nil {
 		copy := *input
+		if input.Notification != nil {
+			n := *input.Notification
+			if len(n.Config) > 0 {
+				var value any
+				dec := json.NewDecoder(bytes.NewReader(n.Config))
+				dec.UseNumber()
+				if dec.Decode(&value) == nil {
+					if raw, err := json.Marshal(value); err == nil {
+						n.Config = raw
+					}
+				}
+			}
+			copy.Notification = &n
+		}
 		copy.Actions = slices.Clone(copy.Actions)
 		slices.Sort(copy.Actions)
 		copy.Actions = slices.Compact(copy.Actions)
@@ -253,7 +285,7 @@ func (m *roomManager) configurePlatformMember(ctx context.Context, kind string, 
 		m.mu.Unlock()
 		return op, err
 	}
-	if !validPlatformMemberProviderInput(v.Account.Provider, kind, *req.Input) {
+	if !validPlatformMemberProviderInput(v.Account.Provider, kind, *req.Input) || kind == "tool" && m.platformToolType(v.Account.Provider) == "" {
 		m.mu.Unlock()
 		return op, ErrRequest
 	}
@@ -429,7 +461,15 @@ func (m *roomManager) applyPlatformMemberNotifications(ctx context.Context, req 
 		return m.finishPlatformMemberOperation(op, err)
 	}
 	var err error
-	if op.GitLabConfig != nil {
+	if op.Notification != nil {
+		admission := ctx.Value(platformMemberContextKey{}).(platformMemberAdmission)
+		key := notification.Key{Owner: req.RoomIdentity, Source: notification.SourceID{Provider: op.Account.Provider, Channel: op.Notification.Channel}, SubscriptionID: admission.SubscriptionID}
+		var next notification.State
+		next, err = m.configureSelectedNotification(ctx, key, req.Input.NotificationVersion, op.Notification.Config)
+		if next != nil {
+			op.Result = onboardingStep{Status: "applied", Version: next.Metadata().Version}
+		}
+	} else if op.GitLabConfig != nil {
 		var next gitlabNotificationView
 		next, err = m.configureGitLabNotifications(ctx, req.RoomIdentity, req.Input.NotificationVersion, *op.GitLabConfig)
 		op.Result = onboardingStep{Status: "applied", Version: next.Version}
@@ -474,8 +514,12 @@ func (m *roomManager) applyPlatformMemberToolLocked(ctx context.Context, op plat
 		return onboardingStep{}, err
 	}
 	enabled := *op.Input.Enabled
+	toolType := m.platformToolType(op.Account.Provider)
+	if toolType == "" {
+		return onboardingStep{}, ErrRequest
+	}
 	for i, b := range append(slices.Clone(f.Bindings), f.Disabled...) {
-		if b.AgentID == op.AgentID && b.MembershipID == op.MembershipID && b.PlatformID == op.Input.PlatformID && b.Tool == op.Account.Provider && enabled == (i < len(f.Bindings)) && (!enabled || b.PlatformGeneration == account.Generation) {
+		if b.AgentID == op.AgentID && b.MembershipID == op.MembershipID && b.PlatformID == op.Input.PlatformID && b.Tool == toolType && enabled == (i < len(f.Bindings)) && (!enabled || b.PlatformGeneration == account.Generation) {
 			// Preserve existing grants and unrelated settings on repeated enable.
 			return onboardingStep{Status: "preserved", Version: f.Revision}, nil
 		}
@@ -484,7 +528,7 @@ func (m *roomManager) applyPlatformMemberToolLocked(ctx context.Context, op plat
 	if !enabled {
 		version = 0
 	}
-	next, waits, err := m.changeToolBindingLocked(ctx, toolBindingChange{ServiceEpoch: m.epoch, RoomIdentity: op.RoomIdentity, Caller: Caller{Kind: "human", ID: op.Source.Author.ID}, ExpectedBindingRevision: &admission.BindingRevision, PlatformVersion: version, Binding: tool.Binding{AgentID: op.AgentID, MembershipID: op.MembershipID, PlatformID: op.Input.PlatformID, Tool: op.Account.Provider}, Enabled: enabled, disabledIntent: admission.ToolBinding})
+	next, waits, err := m.changeToolBindingLocked(ctx, toolBindingChange{ServiceEpoch: m.epoch, RoomIdentity: op.RoomIdentity, Caller: Caller{Kind: "human", ID: op.Source.Author.ID}, ExpectedBindingRevision: &admission.BindingRevision, PlatformVersion: version, Binding: tool.Binding{AgentID: op.AgentID, MembershipID: op.MembershipID, PlatformID: op.Input.PlatformID, Tool: toolType}, Enabled: enabled, disabledIntent: admission.ToolBinding})
 	if err == nil {
 		err = m.waitOnboardingToolLocked(ctx, waits)
 	}

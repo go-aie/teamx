@@ -389,7 +389,7 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
   }
 
   async function openMemberPlatform(opener,item,target=notificationsUI.memberNotificationTarget()) {
-    return notificationsUI.openNotificationSource(opener,item.provider==="lark" ? "messages" : item.provider==="gitlab" ? "gitlab" : item.provider==="scion" && item.supports_notifications===true ? "workitems" : "tools",item.id,target);
+    return notificationsUI.openNotificationSource(opener,notificationsUI.pollingSettings?.(item) ? "polling" : item.provider==="lark" ? "messages" : item.provider==="gitlab" ? "gitlab" : item.provider==="scion" && item.supports_notifications===true ? "workitems" : "tools",item.id,target);
   }
 
   let activitySignature = "";
@@ -1072,6 +1072,7 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
     activity,
     toolsCurrent,
     loadCLITools,
+    changeMemberTool,
     renderMembers,
     renderActivityNavigation,
     participantCount,

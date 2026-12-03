@@ -17,6 +17,7 @@ type Source = internal.Source
 type Runner = internal.Runner
 type StepHost = internal.StepHost
 type Limits = internal.Limits
+type ExpiryPolicy = internal.ExpiryPolicy
 type Runtime = internal.Runtime
 type RuntimeHost = internal.RuntimeHost
 type Account = internal.Account

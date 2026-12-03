@@ -57,13 +57,36 @@ func parseWebInventory(raw []byte) (webInventory, error) {
 	return m, nil
 }
 
+// optionalWebAsset checks exact ownership against a supplied static set.
+// Unowned/shared resources remain, including the legacy shared styles.
+func optionalWebAsset(m webInventory, name string, selected []string) bool {
+	for provider, names := range m.Platforms {
+		if slices.Contains(names, name) {
+			return !slices.Contains(selected, provider)
+		}
+	}
+	return false
+}
+func hasOptionalPlatforms(selected []string) bool {
+	for _, name := range selected {
+		if !slices.Contains(defaultPlatforms, name) {
+			return true
+		}
+	}
+	return false
+}
+
 func contributionSource(raw []byte, selected []string) ([]byte, error) {
 	t, err := template.New("platform contributions").Option("missingkey=error").Parse(string(raw))
 	if err != nil {
 		return nil, err
 	}
 	var out bytes.Buffer
-	err = t.Execute(&out, struct{ Lark, GitLab, Scion bool }{slices.Contains(selected, "lark"), slices.Contains(selected, "gitlab"), slices.Contains(selected, "scion")})
+	values := map[string]bool{}
+	for _, provider := range selected {
+		values[provider] = true
+	}
+	err = t.Execute(&out, struct{ Selected map[string]bool }{values})
 	return out.Bytes(), err
 }
 
@@ -74,7 +97,7 @@ func DefaultPlatformContributions(root string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return contributionSource(raw, platforms)
+	return contributionSource(raw, defaultPlatforms)
 }
 
 func selectedWeb(original map[string][]byte, selected []string) (map[string][]byte, error) {
@@ -85,7 +108,7 @@ func selectedWeb(original map[string][]byte, selected []string) (map[string][]by
 	if m.SchemaVersion != 2 {
 		return nil, fmt.Errorf("selected resources require web inventory v2")
 	}
-	full, err := contributionSource(original[contributionTemplate], platforms)
+	full, err := contributionSource(original[contributionTemplate], defaultPlatforms)
 	if err != nil {
 		return nil, err
 	}
@@ -120,10 +143,27 @@ func selectedWeb(original map[string][]byte, selected []string) (map[string][]by
 	// CSS keeps its original order and all shared declarations. Only exact
 	// provider imports declared by ownership may be removed.
 	css := string(result["internal/web/assets/style.css"])
+	providers := make([]string, 0, len(m.Platforms))
 	for provider := range m.Platforms {
+		providers = append(providers, provider)
+	}
+	slices.Sort(providers)
+	for _, provider := range providers {
 		line := "@import url(\"./styles/" + provider + ".css\");\n"
-		if strings.Count(css, line) != 1 {
-			return nil, fmt.Errorf("unrecognized platform CSS import: %s", provider)
+		count := strings.Count(css, line)
+		if slices.Contains(defaultPlatforms, provider) {
+			if count != 1 {
+				return nil, fmt.Errorf("unrecognized platform CSS import: %s", provider)
+			}
+		} else {
+			// Optional styles are declared by exact ownership, not added to ordinary
+			// default CSS. Generate their static import only for a selected artifact.
+			if count != 0 {
+				return nil, fmt.Errorf("optional platform CSS in default source: %s", provider)
+			}
+			if slices.Contains(selected, provider) {
+				css += line
+			}
 		}
 		if !slices.Contains(selected, provider) {
 			css = strings.Replace(css, line, "", 1)

@@ -6,15 +6,22 @@ const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
 export const profileNames = ['core', 'standard', 'full'];
 export const readProfileLock = () => json(p.join(root, 'packaging/dependencies.lock.json'));
 export const deliveryPolicyPath = 'build/recipe/platform-delivery.json';
-export const readDeliveryPolicy = () => json(p.join(root, deliveryPolicyPath));
+export function readDeliveryPolicy() {
+ const policy = json(p.join(root, deliveryPolicyPath));
+ must([1,2].includes(policy.schema_version), 'Unknown platform delivery schema');
+ const defaults = policy.schema_version === 1 ? Object.keys(policy.platforms).sort() : policy.default_platforms;
+ must(Array.isArray(defaults) && new Set(defaults).size === defaults.length &&
+  JSON.stringify(defaults) === JSON.stringify([...defaults].sort()) && defaults.every(name=>Object.hasOwn(policy.platforms,name)), 'Invalid default platforms');
+ return {...policy, default_platforms: defaults};
+}
 
 // Static ownership is shared with the Go helper plan. The dependency lock owns
 // profile supply, versions and sources; composition owns the selected platforms.
 export function deliveryPlan(profile, composition, lock = readProfileLock()) {
   const policy = readDeliveryPolicy();
-  must(policy.schema_version === 1, 'Unknown platform delivery schema');
+  must([1,2].includes(policy.schema_version), 'Unknown platform delivery schema');
   const names = Object.keys(policy.platforms).sort();
-  const selected = composition === undefined ? names : composition.platforms;
+  const selected = composition === undefined ? policy.default_platforms : composition.platforms;
   must(composition === undefined || composition.schema_version === 1, 'Unknown composition schema');
   must(Array.isArray(selected) && new Set(selected).size === selected.length &&
     selected.every(name => names.includes(name)), 'Invalid delivery platforms');
@@ -73,7 +80,7 @@ export function validateComposition(c) {
   must(c.platforms.every(name => c.entries.includes(prefix + name)) &&
     c.entries.every(entry => entry && !/[\\\s]/.test(entry) && (!entry.startsWith(prefix) || c.platforms.includes(entry.slice(prefix.length)))), 'Composition entry/platform mismatch');
   must(c.id === hash(JSON.stringify({ schema_version: c.schema_version, entries: c.entries, fixed_base: c.fixed_base, resource_variant: c.resource_variant })), 'Composition identity mismatch');
-  const names = Object.keys(readDeliveryPolicy().platforms).sort();
+  const names = readDeliveryPolicy().default_platforms;
   must(c.default === (JSON.stringify(c.platforms) === JSON.stringify(names) && c.entries.length === names.length), 'Composition default mismatch');
 }
 

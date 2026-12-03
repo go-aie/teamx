@@ -11,6 +11,10 @@ import (
 // queues. The core supplies immutable targets and rechecks access after reading.
 // Missing functions denote unsupported capabilities, never another provider.
 type Reads struct {
+	// Available optionally projects native reader readiness without admitting a
+	// call. It must not perform I/O; nil keeps the original provider-specific
+	// availability projection. This never establishes native permissions.
+	Available  func(platform.CLIProfile) bool
 	Messages   func(context.Context, platform.CLIProfile, platform.AccountIdentity, MessageReadRequest) (json.RawMessage, error)
 	Target     func(context.Context, platform.CLIProfile, platform.ReadTargetRequest, platform.AccessContext) (json.RawMessage, error)
 	Invalidate func(error) string

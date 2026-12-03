@@ -61,6 +61,7 @@
     "assets/features/models.mjs",
     "assets/features/notification-gitlab.mjs",
     "assets/features/notification-lark.mjs",
+    "assets/features/notification-polling.mjs",
     "assets/features/notification-scion.mjs",
     "assets/features/notifications.mjs",
     "assets/features/onboarding.mjs",

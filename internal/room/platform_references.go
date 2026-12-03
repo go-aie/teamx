@@ -128,7 +128,7 @@ func (m *roomManager) bindPlatformReferences(svc *service) {
 	svc.referenceCommit = func(ctx context.Context, id MemberIdentity, access platform.AccessContext, commit func() (followupEvent, error)) (followupEvent, error) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		req := toolsRequest{ServiceInfo: svc.info, Caller: agentCallerIdentity(id), Tool: access.Account.Provider}
+		req := toolsRequest{ServiceInfo: svc.info, Caller: agentCallerIdentity(id), Tool: m.platformToolType(access.Account.Provider)}
 		current, _ := m.runtimeServiceLocked(id.RoomIdentity)
 		if current != svc {
 			return followupEvent{}, ErrIdentity

@@ -75,7 +75,15 @@ func (m *roomManager) toolAvailability(file registry.Snapshot, p registry.Record
 			executable = ""
 		}
 	}
-	available := tool.ExecutableAvailable(executable) && tool.DependenciesAvailable(d)
+	reads := m.connectionProviders[d.Provider].Runtime.Reads
+	readAvailable := reads.Available != nil && account.CLIProfile != nil && reads.Available(*account.CLIProfile) && (reads.Messages != nil || reads.Document != nil || reads.Target != nil)
+	available := d.InternalOnly && readAvailable
+	if !available {
+		available = tool.ExecutableAvailable(executable) && tool.DependenciesAvailable(d)
+	}
+	if readAvailable {
+		s.Capabilities = append(s.Capabilities, "read")
+	}
 	if !d.InternalOnly && available {
 		s.Capabilities = append(s.Capabilities, "run")
 	}
@@ -168,7 +176,7 @@ func (m *roomManager) withToolEntry(ctx context.Context, req toolsRequest) (cont
 
 func constrainToolRequest(ctx context.Context, req toolsRequest) (toolsRequest, error) {
 	if entry, ok := ctx.Value(toolEntryContextKey{}).(toolEntryContext); ok {
-		if req.platformID != "" && req.platformID != entry.platformID || req.Tool != entry.provider && req.Tool != entry.entry {
+		if req.platformID != "" && req.platformID != entry.platformID || req.Tool != entry.provider && req.Tool != entry.toolType && req.Tool != entry.entry {
 			return req, ErrIdentity
 		}
 		req.Tool, req.platformID = entry.entry, entry.platformID

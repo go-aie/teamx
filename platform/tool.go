@@ -1,4 +1,4 @@
-// Package platform contains tool declarations and notification identity values.
+// Package platform contains tool declarations and immutable platform identity values.
 package platform
 
 import "github.com/go-aie/teamx/guidance"

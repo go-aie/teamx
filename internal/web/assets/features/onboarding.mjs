@@ -39,7 +39,7 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
 
   function onboardingMember() { return onboarding.members.find(m=>m.membership_id===$("onboarding-member").value); }
 
-  function onboardingProvider() { return connectionsUI.connectionIsLark() ? "lark" : connectionsUI.connectionIsScion() ? "scion" : "gitlab"; }
+  function onboardingProvider() { return connectionsUI.connectionIsLark() ? "lark" : $("connection-provider").value; }
 
   function onboardingOrigin() {
     if(connectionsUI.connectionIsLark())return larkUI.connectionOrigin();
@@ -52,6 +52,7 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
   }
 
   function renderOnboarding() {
+    if (state.platformGuidance?.find(p=>p.provider===onboardingProvider())?.profile_settings) onboarding.active=false;
     const active=onboarding.active, fixed=!!onboarding.pending, only=$("onboarding-only").checked, provider=onboardingProvider();
     $("onboarding-options").hidden=!active || !onboarding.fixed || fixed && !!onboarding.operation?.input.only_platform;
     $("onboarding-targets").hidden=only || !!onboarding.fixed?.membership_id || onboarding.members.length===1;
@@ -208,7 +209,7 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
   }
 
   async function openMemberPlatformAddition(opener,item) {
-    if(item.provider==="scion" && item.supports_notifications===true)return membersUI.openMemberPlatform(opener,item,notificationsUI.memberNotificationTarget(membersUI.memberToolsView?.member));
+    if(notificationsUI.pollingSettings?.(item) || item.supports_notifications===false || item.provider==="scion" && item.supports_notifications===true)return membersUI.openMemberPlatform(opener,item,notificationsUI.memberNotificationTarget(membersUI.memberToolsView?.member));
     const ws=workspaceUI.workspaceView,v=membersUI.memberToolsView;if(memberPlatformAdditionBusy(v,item))return;
     const a=v.addition=memberPlatformAddition(v,item),key=notificationsUI.notificationScopeKey(notificationsUI.memberNotificationTarget(v.member),item.id);
     $("member-platform-add-notifications").checked=a.notifications;$("member-platform-add-tool").checked=a.tool;
@@ -290,6 +291,11 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
 
   async function addMemberPlatform(v,a) {
     if(!a || memberPlatformAdditionBusy(v,a.item))return;
+    if((a.item.supports_notifications===false || notificationsUI.pollingSettings?.(a.item)) && a.tool && !a.notifications) {
+      await membersUI.changeMemberTool(v,a.item,true);
+      if(membersUI.toolsCurrent(v))notificationsUI.setNotificationPicker(false);
+      return;
+    }
     const ws=workspaceUI.workspaceView,addition=ws.notificationAddition,custom=addition?.v===v;
     const spec={...ws.room,agent_id:v.member.agent_id,membership_id:v.member.membership_id,platform_id:a.item.id,provider:a.item.provider,origin:a.item.url,preserve_existing:true,notifications:a.notifications,tool:a.tool};
     if(a.config && a.notifications)spec[a.item.provider]=a.config;

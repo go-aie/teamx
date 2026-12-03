@@ -64,6 +64,7 @@ import "embed"
 //go:embed assets/features/models.mjs
 //go:embed assets/features/notification-gitlab.mjs
 //go:embed assets/features/notification-lark.mjs
+//go:embed assets/features/notification-polling.mjs
 //go:embed assets/features/notification-scion.mjs
 //go:embed assets/features/notifications.mjs
 //go:embed assets/features/onboarding.mjs

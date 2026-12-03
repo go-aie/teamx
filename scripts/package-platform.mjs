@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as p from 'node:path';
 import { hash, inventory, extract, must, writeJSON } from './package-lib.mjs';
-import { deliveryPlan, hasDependency } from './package-profiles.mjs';
+import { deliveryPlan, hasDependency, readDeliveryPolicy } from './package-profiles.mjs';
 
 // Inspect headers rather than trusting an archive filename or a successful
 // invocation under transparent CPU emulation.
@@ -26,7 +26,7 @@ export function binaryTarget(path) {
 export function checkBinaries(bundle, target, profile, composition) {
   const plan = deliveryPlan(profile, composition);
   const paths = ['bin/teamx', ...plan.programs.map(program => program.destination), 'runtime/node/bin/node'];
-  if (composition) for (const program of deliveryPlan(profile).programs) {
+  if (composition) for (const program of Object.values(readDeliveryPolicy().platforms).flatMap(entry=>entry.programs)) {
     must(fs.existsSync(p.join(bundle, program.destination)) === paths.includes(program.destination), `Helper supply mismatch: ${program.destination}`);
   }
   if (plan.bundled_dependencies.includes('glab')) paths.push('runtime/glab/bin/glab');

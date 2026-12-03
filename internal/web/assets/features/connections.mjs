@@ -11,6 +11,39 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
 
   const connectionValidationErrors = { connection_save_failed:"账号授权已完成，连接未能保存。请核对连接列表后重新验证。", connection_unconfirmed:"连接保存结果未确认，请先核对列表，不要重复授权。", notification_settlement_pending:"旧通知任务或平台调用尚未退出，本次授权未保存。请稍后核对连接再重试。", login_failed:"PAT 登录失败，请核对实例、令牌及权限。", timeout:"操作超时，请刷新账号核对结果；不会自动重新登录。", cancelled:"操作已取消，请刷新账号核对状态。", credential_unavailable: "登录凭据不可用，请核对账号授权或服务凭据配置。", credential_rejected: "认证失败，请核对当前账号登录和权限。", identity_mismatch: "profile 账号或应用已变化，请核对后重新验证。", permission_denied: "当前用户权限不足，请检查授权。", application_scopes_unchecked:"应用权限暂未确认，请检查网络后重新检测。", identity_or_version_changed:"账号或连接版本已变化，请核对原账号后重试。", cli_version_mismatch: "CLI 版本不匹配，请使用对应工具已验收的固定版本。", cli_unavailable: "CLI 无法执行，请管理员检查服务程序及运行权限。", invalid_cli_storage:"平台私有凭据目录异常，请管理员保留数据并检查。", query_failed: "连接失败，请检查地址或网络后重试验证。", invalid_response: "实例返回了无效的身份信息。" };
 
+  // A selected contribution may expose one existing CLI-owned profile
+  // reference. Secrets and native login stay in the platform adapter.
+  let profileRow = null, profileInput = null, profileProvider = "", profileIdentity = "";
+  const profileScope = () => JSON.stringify([state.catalog?.service_epoch,state.operator]);
+  const profileSettings = () => state.platformGuidance?.find(p => p.provider === $("connection-provider").value && p.allowed)?.profile_settings;
+  const connectionIsGitLab = () => $("connection-provider").value === "gitlab";
+  function clearProfileEditor() {
+    profileRow?.remove(); profileRow = profileInput = null; profileProvider = profileIdentity = "";
+  }
+  function renderProfileEditor() {
+    const settings = profileSettings(), provider = $("connection-provider").value;
+    if (!settings) { clearProfileEditor(); return; }
+    if (profileProvider !== provider) clearProfileEditor();
+    if (!profileRow) {
+      profileRow = document.createElement("div"); profileRow.className = "connection-field";
+      const label = document.createElement("label"); label.textContent = settings.label; label.htmlFor = "connection-profile-reference";
+      profileInput = document.createElement("input"); profileInput.id = label.htmlFor; profileInput.className = "field-control";
+      profileInput.required = true; profileInput.maxLength = 128; profileInput.autocomplete = "off";
+      profileInput.value = platforms.selected?.cli_profile?.profile || "";
+      profileRow.append(label, profileInput); $("connection-fields").insertBefore(profileRow, $("onboarding-options")); profileProvider = provider; profileIdentity = profileScope();
+    }
+    $("connection-name").placeholder = state.platformGuidance.find(p => p.provider === provider)?.label || provider;
+    $("connection-url").placeholder = "https://example.com";
+    $("connection-save").textContent = "保存连接"; $("connection-save").hidden = false; $("connection-actions").hidden = false;
+  }
+  function profileDraft() {
+    const settings = profileSettings();
+    return settings ? {...settings.template, profile:profileInput?.value.trim() || ""} : null;
+  }
+  function reconcileProfileSettings() {
+    if (profileProvider && !profileSettings()) showPlatformList();
+  }
+
   let connectionFeedbackTimer=null;
 
   function connectionFeedback(message = "", kind = "status", detail = "") {
@@ -57,6 +90,7 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     $("connection-url").placeholder = "https://gitlab.example.com";
     scionUI.renderForm();
     gitlabUI.renderForm();
+    renderProfileEditor();
   }
 
   function connectionIsLark() { return ["feishu", "lark"].includes($("connection-provider").value); }
@@ -67,7 +101,7 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     const item = platforms.selected;
     const pending = connectionIsLark() ? platforms.larkPending : connectionIsScion() ? platforms.scionPending : platforms.gitlabPending;
     const active = connectionIsLark() ? platforms.larkStarting || platforms.auth : connectionIsScion() ? platforms.scionLogout : platforms.gitlabAuth;
-    const gitlab=!connectionIsLark() && !connectionIsScion();
+    const gitlab=connectionIsGitLab();
     const flow = pending || active, affected = flow?.affected || (gitlab ? platforms.gitlabSetup?.affected : undefined);
     const groups = affected ? affected.map(a => {
       const connection = platforms.items.find(c => c.id === a.id);
@@ -146,7 +180,7 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     $("platforms-list").replaceChildren(...platforms.items.map(item => {
       const button = document.createElement("button"); button.type = "button"; button.className = "connection-row";button.dataset.platformId=item.id;
       const label = document.createElement("span"), name = document.createElement("strong"), detail = document.createElement("small"), status = document.createElement("span");
-      name.textContent = item.name; detail.textContent = item.provider === "lark" ? `${item.cli_profile?.brand === "lark" ? "Lark" : "飞书"}${item.validation.username ? ` · ${item.validation.username}` : ""}` : `${item.provider === "scion" ? "Scion" : "GitLab"} · ${item.url}`;
+      name.textContent = item.name; detail.textContent = item.provider === "lark" ? `${item.cli_profile?.brand === "lark" ? "Lark" : "飞书"}${item.validation.username ? ` · ${item.validation.username}` : ""}` : `${state.platformGuidance?.find(p => p.provider === item.provider)?.label || item.provider} · ${item.url}`;
       status.className = "connection-state";
       status.textContent = item.credential_kind === "oauth" && item.authorization_status !== "active" ? (item.authorization_status === "logged_out" ? "已退出" : "需要重新授权") : item.validation.status === "valid" ? "已验证" : item.validation.status === "failed" ? "验证失败" : "未验证";
       status.append(createNavigationIcon(document));
@@ -156,6 +190,7 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
   }
 
   async function loadPlatforms({ current = () => true, onFailure = () => {} } = {}) {
+    if (profileProvider && (profileIdentity !== profileScope() || !profileSettings())) showPlatformList();
     const generation = ++platforms.generation;
     // Keep the current content while reading; only a failed read needs an action.
     $("platforms-list-view").setAttribute("aria-busy", "true");
@@ -182,6 +217,7 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
   }
 
   function showPlatformList() {
+    clearProfileEditor();
     platforms.authorizationNotice=null;
     platforms.returnToSource = false;
     $("connection-name").readOnly=false;
@@ -199,6 +235,7 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
   }
 
   function editPlatform(item = null, { fromSource = false, discover = true } = {}) {
+    clearProfileEditor();
     platforms.authorizationNotice=null;
     if ($("connection-form").hidden || fromSource) platforms.returnToSource = fromSource;
     $("connection-name").readOnly=false;
@@ -216,7 +253,7 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     $("connection-form").hidden = false; $("platforms-list-view").hidden = true;
     $("connection-title").textContent = item?.provider === "lark" ? `${item.cli_profile?.brand === "lark" ? "Lark" : "飞书"}设置` : item ? "平台详情" : "添加平台";
     $("connection-name").value = item?.name || "";
-    const providers=[new Option("GitLab","gitlab"),new Option("Scion","scion"),new Option("飞书","feishu"),new Option("Lark","lark")].filter(option => spaceCapabilities()[option.value === "feishu" ? "lark" : option.value] !== false && state.platformGuidance?.some(p => p.provider === (option.value === "feishu" ? "lark" : option.value) && p.allowed));
+    const providers=[new Option("GitLab","gitlab"),new Option("Scion","scion"),new Option("飞书","feishu"),new Option("Lark","lark"),...(state.platformGuidance || []).filter(p => p.profile_settings).map(p => new Option(p.label,p.provider))].filter(option => spaceCapabilities()[option.value === "feishu" ? "lark" : option.value] !== false && state.platformGuidance?.some(p => p.provider === (option.value === "feishu" ? "lark" : option.value) && p.allowed));
     const provider=item?.provider === "lark" ? item.cli_profile?.brand || "feishu" : item?.provider;
     const selected=provider ? providers.find(option=>option.value===provider)?.value : providers[0]?.value;
     setSelectOptions("connection-provider",providers,selected || "");
@@ -241,16 +278,15 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     $("connection-fields").disabled = false; $("connection-name").focus();
     for (const id of ["connection-save", "connection-verify"]) $(id).disabled = false;
     onboardingUI.renderOnboarding();
-    if (!discover) { gitlabUI.renderGitLabAccount(); return; }
+    if (!discover) { if(connectionIsGitLab()) gitlabUI.renderGitLabAccount(); return; }
     if (connectionIsLark()) return larkUI.detectLarkPlatform();
     if (connectionIsScion()) return scionUI.detectScionPlatform();
-    gitlabUI.renderGitLabAccount();
-    return gitlabUI.discoverGitLabSetup();
+    if (connectionIsGitLab()) {gitlabUI.renderGitLabAccount();return gitlabUI.discoverGitLabSetup();}
   }
 
   function connectionDirty() {
    const item=platforms.selected;
-   return !item || $("connection-name").value.trim()!==item.name || (item.provider==="lark" && JSON.stringify(larkUI.larkProfileDraft())!==JSON.stringify(item.cli_profile)) || (item?.provider==="scion" && JSON.stringify(scionUI.scionProfileDraft())!==JSON.stringify(item.cli_profile));
+   return !item || (profileSettings() && JSON.stringify(profileDraft())!==JSON.stringify(item.cli_profile)) || $("connection-name").value.trim()!==item.name || (item.provider==="lark" && JSON.stringify(larkUI.larkProfileDraft())!==JSON.stringify(item.cli_profile)) || (item?.provider==="scion" && JSON.stringify(scionUI.scionProfileDraft())!==JSON.stringify(item.cli_profile));
   }
 
   async function returnFromPlatform() {
@@ -282,10 +318,11 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     }
     if (connectionIsLark() && platforms.larkSetupResult && platforms.larkSetupResult.status !== "succeeded") {connectionFeedback("请先核对应用并完成授权，再保存连接。", "error");return;}
     if (action === "save" && item?.provider === "gitlab" && !connectionDirty()) return;
-    if (action === "save" && !connectionIsLark() && !connectionIsScion() && !item) return gitlabUI.startGitLabAuth("login");
+    if (action === "save" && connectionIsGitLab() && !item) return gitlabUI.startGitLabAuth("login");
     if (action !== "save" && !item) return;
     if (action === "verify" && connectionDirty()) { connectionFeedback("请先保存更改，再验证连接。", "error"); return; }
     const version = platforms.formVersion, epoch = state.catalog.service_epoch, operator = state.operator;
+    const responseCurrent = () => platforms.formVersion === version && state.catalog?.service_epoch === epoch && state.operator === operator;
     const stillCurrent = () => platforms.formVersion === version && state.catalog?.service_epoch === epoch && state.operator === operator && platforms.selected?.id === item?.id && platforms.selected?.version === item?.version && !platforms.sending;
     if (action === "delete") {
       if (!await confirmAction({title:`删除「${item.name}」连接？`,message:"删除后将无法通过此连接访问平台。",confirmLabel:"删除连接"}) || !stillCurrent()) return;
@@ -293,7 +330,12 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     let payload = { id: item?.id || randomUUID().replaceAll("-", ""), version: item?.version || 0 };
     if (action === "save") {
       clearPlatformErrors();
-      payload = { ...payload, name: $("connection-name").value.trim(), provider: connectionIsLark() ? "lark" : connectionIsScion() ? "scion" : "gitlab", url: connectionIsLark() ? larkUI.connectionOrigin() : $("connection-url").value.trim() };
+      payload = { ...payload, name: $("connection-name").value.trim(), provider: connectionIsLark() ? "lark" : $("connection-provider").value, url: connectionIsLark() ? larkUI.connectionOrigin() : $("connection-url").value.trim() };
+      if (profileSettings()) {
+        const profile = profileDraft();
+        if (!profile.profile) {profileInput.focus();return;}
+        if (!item || JSON.stringify(profile)!==JSON.stringify(item.cli_profile)) payload.cli_profile=profile;
+      }
       if (payload.provider === "scion") {
         if (!scionUI.saveProfile(payload, item)) return;
       }
@@ -311,14 +353,16 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
       const op=action==="save" && onboardingUI.onboarding.active ? await onboardingUI.prepareOnboarding() : null;
       if (op) payload={...payload,id:op.platform_id,url:op.input.origin,onboarding_id:op.operation_id};
       let result = await request(`/v1/platforms/${action}`, connectionPayload(payload), undefined, 40000);
+      if (!responseCurrent()) return;
       if (result.onboarding) onboardingUI.acceptOnboarding(result.onboarding);
       if (action === "delete") { runtime.platformRead.invalidate(); showPlatformList(); await loadPlatforms(); connectionFeedback("连接已删除。", "success"); }
       else if (action === "save") {
         savedResult = result;
         updatePlatformItem(result);
-        if (["lark", "scion"].includes(result.provider) && result.validation.status !== "valid") {
+        if ((result.credential_kind === "cli_profile" || ["lark", "scion"].includes(result.provider)) && result.validation.status !== "valid") {
           connectionFeedback("连接已保存，正在验证账号…");
           result = await request("/v1/platforms/verify", connectionPayload({ id: result.id, version: result.version }), undefined, 40000);
+          if (!responseCurrent()) return;
           savedResult = result; updatePlatformItem(result);
           if (result.validation.status !== "valid") {
             await editPlatform(result);
@@ -334,17 +378,18 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
         else platforms.items[index] = result;
         showPlatformList(); renderPlatforms();
         $("platforms-list-view").setAttribute("aria-busy", "false");
-        connectionFeedback(["lark", "scion"].includes(result.provider) ? "连接已保存，账号验证成功。" : "名称已保存。", "success");
+        connectionFeedback((result.credential_kind === "cli_profile" || ["lark", "scion"].includes(result.provider)) ? "连接已保存，账号验证成功。" : "名称已保存。", "success");
         $("platforms-list").children[index].focus();
       } else { updatePlatformItem(result); await editPlatform(result); connectionFeedback(result.validation.status === "valid" ? "连接验证成功。" : connectionValidationErrors[result.validation.error_code] || "验证失败。", result.validation.status === "valid" ? "success" : "error"); }
     } catch (error) {
+      if (!responseCurrent()) return;
       // Reconcile only by explicit list refresh. Never resend a secret request.
       const errors = { conflict: "连接已变化，请返回列表重新加载后再编辑。", request: payload.provider === "lark" ? "连接未保存：请检查连接名称及自动检测的 CLI 配置。" : "连接未保存：请检查连接名称、HTTPS 实例地址及认证来源。", identity: "服务身份已变化，请刷新页面后重试。", capacity: "平台数量已达上限。", busy: "操作尚未结束，请稍后返回列表核对。" };
       if (savedResult) { await editPlatform(savedResult); connectionFeedback("连接已保存，验证结果未确认。请重新验证。", "error"); }
       else connectionFeedback(errors[error.code] || "操作结果未确认，请返回列表核对。", "error");
     } finally {
 
-      platforms.sending = false; settingsUI.renderSettingsNavigation(); if (!connectionIsLark() && !connectionIsScion()) gitlabUI.renderGitLabSave(); $("connection-fields").disabled = false;
+      platforms.sending = false; settingsUI.renderSettingsNavigation(); if (connectionIsGitLab()) gitlabUI.renderGitLabSave(); $("connection-fields").disabled = false;
       $("connection-back").disabled = false; $("close-settings").disabled = false;
       void refreshPlatformState();
     }
@@ -372,7 +417,7 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
       onboardingUI.clearOnboarding();await editPlatform();await onboardingUI.startOnboardingOptions();
     });
 
-    $("connection-name").addEventListener("input",()=>{if (connectionIsLark()) larkUI.renderLarkAccount();else if (!connectionIsScion()) gitlabUI.renderGitLabSave();});
+    $("connection-name").addEventListener("input",()=>{if (connectionIsLark()) larkUI.renderLarkAccount();else if (connectionIsGitLab()) gitlabUI.renderGitLabSave();});
 
     $("connection-back").addEventListener("click", returnFromPlatform);
 
@@ -395,18 +440,17 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
       onboardingUI.renderOnboarding();
       if (connectionIsLark()) return larkUI.detectLarkPlatform();
       if (connectionIsScion()) return scionUI.detectScionPlatform();
-      gitlabUI.renderGitLabAccount();
-      return gitlabUI.discoverGitLabSetup();
+      if (connectionIsGitLab()) {gitlabUI.renderGitLabAccount();return gitlabUI.discoverGitLabSetup();}
     });
 
-    $("connection-url").addEventListener("change", () => { platforms.gitlabApplicationID="";if(connectionIsScion()) return scionUI.detectScionPlatform(); return gitlabUI.discoverGitLabSetup(); });
+    $("connection-url").addEventListener("change", () => { platforms.gitlabApplicationID="";if(connectionIsScion()) return scionUI.detectScionPlatform(); if (connectionIsGitLab()) return gitlabUI.discoverGitLabSetup(); });
 
     // Leaving or freezing a browser page is not cancellation of Server work.
     window.addEventListener("pagehide", clearSecrets);
 
     $("connection-form").addEventListener("submit", event => {
       event.preventDefault();
-      if (!connectionIsLark() && !connectionIsScion() && (!platforms.selected || !connectionDirty() && gitlabUI.hasApplicationDraft())) return gitlabUI.configureGitLabPlatform();
+      if (connectionIsGitLab() && (!platforms.selected || !connectionDirty() && gitlabUI.hasApplicationDraft())) return gitlabUI.configureGitLabPlatform();
       return connectionAction("save");
     });
 
@@ -417,6 +461,7 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
 
   return {
     mount,
+    reconcileProfileSettings,
     clearSecrets,
     platforms,
     connectionValidationErrors,

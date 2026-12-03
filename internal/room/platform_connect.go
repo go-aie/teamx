@@ -253,7 +253,7 @@ func (m *roomManager) servePlatformConnect(w http.ResponseWriter, r *http.Reques
 		}
 		list := []connection{}
 		for _, c := range file.Platforms {
-			if c.Provider != "lark" && c.Provider != "gitlab" && c.Provider != "scion" {
+			if !m.platformEnabled(c.Provider) {
 				continue
 			}
 			v := connection{ID: c.ID, Name: c.Name, Provider: c.Provider, Version: c.Version, Origin: c.URL, Username: c.Validation.Username}

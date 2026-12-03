@@ -18,11 +18,20 @@ import (
 // None of these functions run while building a catalog. Credentials remain with
 // the original service owner and are only accessed by admitted native calls.
 type Connection struct {
+	ProfileSettings    *ProfileSettings
 	Bind               func() ConnectionRuntime
 	LegacyIdentity     func(string, platform.Validation) (platform.AccountIdentity, bool)
 	Normalize          func(string, string) (string, string, error)
 	ValidProfile       func(string, platform.CLIProfile) bool
 	ValidMemberAccount func(registry.Account) bool
+}
+
+// ProfileSettings exposes only a CLI-owned profile reference editor. Native
+// login and credentials remain with the selected adapter; this is not an OAuth
+// or arbitrary form schema. Template fields are trusted static assembly values.
+type ProfileSettings struct {
+	Label    string              `json:"label"`
+	Template platform.CLIProfile `json:"template"`
 }
 
 type Tool struct {
@@ -97,6 +106,12 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 		if d.Connection != nil && d.Connection.Normalize == nil {
 			return nil, fmt.Errorf("%s: connection normalizer missing", p)
 		}
+		if c := d.Connection; c != nil && c.ProfileSettings != nil {
+			s := c.ProfileSettings
+			if s.Label == "" || len(s.Label) > 128 || s.Template.Version != 1 || s.Template.Executable == "" || c.Bind == nil || c.ValidProfile == nil || c.ValidMemberAccount == nil {
+				return nil, fmt.Errorf("%s: incomplete profile settings", p)
+			}
+		}
 		if (d.Type.ToolType != "") != (d.Tool != nil) {
 			return nil, fmt.Errorf("%s: tool declaration mismatch", p)
 		}
@@ -127,6 +142,9 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 				return nil, fmt.Errorf("%s: incomplete notification upgrade", p)
 			}
 			if a := source.Application; a != nil {
+				if s := a.Settings; s != nil && (s.Decode == nil || s.ConfigHeader == nil || s.Defaults == nil || a.MemberConfig == nil || s.Polling != nil && (s.Polling.Channel != source.ID.Channel || s.Polling.Label == "" || s.Polling.MinInterval < 1 || s.Polling.MaxInterval < s.Polling.MinInterval)) {
+					return nil, fmt.Errorf("%s: incomplete notification settings", p)
+				}
 				if source.BindExecution == nil || a.Inspect == nil || a.Configure == nil || a.View == nil || a.Summary == nil || a.NeedsRecovery == nil || a.Recover == nil || a.Process != nil && (a.Process.OutputLimit <= 0 || a.Process.Error == nil) {
 					return nil, fmt.Errorf("%s: incomplete notification application", p)
 				}
@@ -264,6 +282,10 @@ func cloneDefinition(d Definition) Definition {
 	}
 	if d.Connection != nil {
 		v := *d.Connection
+		if v.ProfileSettings != nil {
+			s := *v.ProfileSettings
+			v.ProfileSettings = &s
+		}
 		d.Connection = &v
 	}
 	if d.Tool != nil {

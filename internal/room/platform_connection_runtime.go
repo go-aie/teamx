@@ -52,6 +52,6 @@ func (m *roomManager) connectionEnvironment() platforms.ConnectionEnvironment {
 		root = m.store.dir
 	}
 	return platforms.ConnectionEnvironment{DataRoot: root,
-		ManagedProgram: m.scionManagedProgram(), BinDir: m.config.platformBinDir,
+		ManagedProgram: m.config.platformBinDir != "" || m.config.hostTools.restricted, BinDir: m.config.platformBinDir,
 		Environment: slices.Clone(m.config.environment)}
 }

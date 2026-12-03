@@ -98,7 +98,7 @@ func (m *roomManager) prepareReferenceActionWithBinding(ctx context.Context, id 
 		m.mu.Unlock()
 		return referenceActionSession{}, ErrIdentity
 	}
-	req := toolsRequest{ServiceInfo: svc.info, Caller: agentCallerIdentity(id), Tool: provider, platformID: old.PlatformID}
+	req := toolsRequest{ServiceInfo: svc.info, Caller: agentCallerIdentity(id), Tool: m.platformToolType(provider), platformID: old.PlatformID}
 	admission, call, callCtx, err := m.preparePlatformCallLocked(ctx, req, false)
 	m.mu.Unlock()
 	if err != nil {
@@ -124,7 +124,7 @@ func (m *roomManager) prepareReferenceActionWithBinding(ctx context.Context, id 
 	bindings, err := m.readToolBindingsLocked(id.RoomIdentity)
 	if err == nil {
 		for _, b := range bindings.Bindings {
-			if b.Tool == provider && b.AgentID == id.AgentID && b.MembershipID == id.MembershipID && b.PlatformID == access.PlatformID && b.PlatformGeneration == access.Generation && b.ActionAuthorization != nil {
+			if b.Tool == m.platformToolType(provider) && b.AgentID == id.AgentID && b.MembershipID == id.MembershipID && b.PlatformID == access.PlatformID && b.PlatformGeneration == access.Generation && b.ActionAuthorization != nil {
 				access.ActionAuthorizationVersion = b.ActionAuthorization.Revision
 			}
 		}
@@ -221,7 +221,7 @@ func (m *roomManager) resolveReferenceFollowup(ctx context.Context, id MemberIde
 		m.mu.Unlock()
 		return platform.TargetResolution{}, platform.AccessContext{}, ErrIdentity
 	}
-	req := toolsRequest{ServiceInfo: svc.info, Caller: agentCallerIdentity(id), Tool: source.Provider}
+	req := toolsRequest{ServiceInfo: svc.info, Caller: agentCallerIdentity(id), Tool: m.platformToolType(source.Provider)}
 	var err error
 	req.platformID, err = m.sourcePlatformLocked(id.RoomIdentity, source)
 	if err != nil {

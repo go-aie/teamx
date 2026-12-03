@@ -12,22 +12,42 @@ import (
 //go:embed platform-delivery.json
 var platformDeliveryJSON []byte
 
-var platformDelivery = func() map[string]struct {
+type deliveryEntry struct {
 	Dependency string    `json:"dependency"`
 	Programs   []Program `json:"programs"`
-} {
-	var policy struct {
-		SchemaVersion int `json:"schema_version"`
-		Platforms     map[string]struct {
-			Dependency string    `json:"dependency"`
-			Programs   []Program `json:"programs"`
-		} `json:"platforms"`
-	}
-	if err := json.Unmarshal(platformDeliveryJSON, &policy); err != nil || policy.SchemaVersion != 1 {
+}
+type deliveryPolicy struct {
+	SchemaVersion    int                      `json:"schema_version"`
+	DefaultPlatforms []string                 `json:"default_platforms"`
+	Platforms        map[string]deliveryEntry `json:"platforms"`
+}
+
+func parseDeliveryPolicy(raw []byte) deliveryPolicy {
+	var p deliveryPolicy
+	if err := json.Unmarshal(raw, &p); err != nil || (p.SchemaVersion != 1 && p.SchemaVersion != 2) || len(p.Platforms) == 0 {
 		panic("invalid platform delivery description")
 	}
-	return policy.Platforms
-}()
+	if p.SchemaVersion == 1 {
+		// The legacy description had only the original selected/full set.
+		for name := range p.Platforms {
+			p.DefaultPlatforms = append(p.DefaultPlatforms, name)
+		}
+		slices.Sort(p.DefaultPlatforms)
+	}
+	if p.DefaultPlatforms == nil || !slices.IsSorted(p.DefaultPlatforms) {
+		panic("missing or unsorted default platforms")
+	}
+	for i, name := range p.DefaultPlatforms {
+		if _, ok := p.Platforms[name]; !ok || i > 0 && p.DefaultPlatforms[i-1] == name {
+			panic("invalid default platform")
+		}
+	}
+	return p
+}
+
+var deliveryDescription = parseDeliveryPolicy(platformDeliveryJSON)
+var platformDelivery = deliveryDescription.Platforms
+var defaultPlatforms = slices.Clone(deliveryDescription.DefaultPlatforms)
 
 func platformNames() []string {
 	result := make([]string, 0, len(platformDelivery))

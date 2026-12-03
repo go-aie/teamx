@@ -1,9 +1,19 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
+  "default_platforms": [
+    "gitlab",
+    "lark",
+    "scion"
+  ],
   "platforms": {
     "gitlab": {
       "dependency": "glab",
-      "programs": [{ "package": "./tools/gitlab", "destination": "bin/teamx-gitlab" }]
+      "programs": [
+        {
+          "package": "./tools/gitlab",
+          "destination": "bin/teamx-gitlab"
+        }
+      ]
     },
     "lark": {
       "dependency": "lark-cli",
@@ -11,7 +21,12 @@
     },
     "scion": {
       "dependency": "scn",
-      "programs": [{ "package": "./tools/scion", "destination": "bin/teamx-scion" }]
+      "programs": [
+        {
+          "package": "./tools/scion",
+          "destination": "bin/teamx-scion"
+        }
+      ]
     }
   }
 }

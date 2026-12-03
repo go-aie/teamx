@@ -119,3 +119,112 @@ func TestSelectedResourceIdentity(t *testing.T) {
 		t.Fatal("unknown variant accepted")
 	}
 }
+
+func TestOptionalResourcesDoNotExpandLegacyOrSourceDefaults(t *testing.T) {
+	original := webFixture(t)
+	saved, savedNames := platformDelivery, platforms
+	t.Cleanup(func() { platformDelivery, platforms = saved, savedNames })
+	platformDelivery = map[string]deliveryEntry{}
+	for key, value := range saved {
+		platformDelivery[key] = value
+	}
+	platformDelivery["extra-author"] = deliveryEntry{Dependency: "extra-native"}
+	platforms = platformNames()
+	var inventory webInventory
+	if err := json.Unmarshal(original[webManifest], &inventory); err != nil {
+		t.Fatal(err)
+	}
+	owned := []string{"assets/features/extra-author.mjs", "assets/styles/extra-author.css"}
+	inventory.Platforms["extra-author"] = owned
+	inventory.Assets = append(inventory.Assets, owned...)
+	slices.Sort(inventory.Assets)
+	original[webManifest] = jsonFile(inventory)
+	original["internal/web/"+owned[0]] = []byte("export const marker='EXTRA_AUTHOR_ONLY';\n")
+	original["internal/web/"+owned[1]] = []byte("/* EXTRA_AUTHOR_STYLE */\n")
+	original[contributionTemplate] = append([]byte(`{{if index .Selected "extra-author"}}import "./features/extra-author.mjs";
+{{end}}`), original[contributionTemplate]...)
+	var err error
+	original[webEmbed], err = defaultWebEmbed(original[webManifest])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(original[webEmbed], []byte("extra-author")) {
+		t.Fatal("ordinary default source acquired optional embed")
+	}
+	for mask := range 16 {
+		selected := []string{}
+		for i, p := range platforms {
+			if mask&(1<<i) != 0 {
+				selected = append(selected, p)
+			}
+		}
+		n, err := Normalize(Recipe{SchemaVersion: 1, TeamXVersion: "v0.0.0", Platforms: &selected, ResourceVariant: SelectedResources})
+		if err != nil {
+			t.Fatal(err)
+		}
+		files, _, err := deriveRecipeResources(original, "/explicit/view", BuildRecipe{Normalized: n})
+		if err != nil {
+			t.Fatal(mask, err)
+		}
+		_, has := files["internal/web/"+owned[0]]
+		if has != slices.Contains(selected, "extra-author") {
+			t.Fatal("selected optional bytes mismatch", mask)
+		}
+	}
+	for _, selected := range [][]string{defaultPlatforms, {}, {"scion"}, {"extra-author"}} {
+		n, err := Normalize(Recipe{SchemaVersion: 1, TeamXVersion: "v0.0.0", Platforms: &selected})
+		if err != nil {
+			t.Fatal(err)
+		}
+		files, _, err := deriveRecipeResources(original, "/explicit/view", BuildRecipe{Normalized: n})
+		if err != nil {
+			t.Fatal(selected, err)
+		}
+		_, has := files["internal/web/"+owned[0]]
+		if has != slices.Contains(selected, "extra-author") {
+			t.Fatal("legacy optional bytes mismatch", selected)
+		}
+		for _, name := range inventory.Platforms["lark"] {
+			if _, ok := files["internal/web/"+name]; !ok {
+				t.Fatal("legacy full dropped original platform resources", selected, name)
+			}
+		}
+	}
+	// A second optional declaration exercises stable static CSS order. Neither
+	// provider adds a default import or a shared native handler.
+	platformDelivery["second-author"] = deliveryEntry{Dependency: "second-native"}
+	platforms = platformNames()
+	second := []string{"assets/features/second-author.mjs", "assets/styles/second-author.css"}
+	inventory.Platforms["second-author"] = second
+	inventory.Assets = append(inventory.Assets, second...)
+	slices.Sort(inventory.Assets)
+	original[webManifest] = jsonFile(inventory)
+	original["internal/web/"+second[0]] = []byte("export const second='SECOND_AUTHOR_ONLY';\n")
+	original["internal/web/"+second[1]] = []byte("/* SECOND_AUTHOR_STYLE */\n")
+	original[contributionTemplate] = append([]byte(`{{if index .Selected "second-author"}}import "./features/second-author.mjs";
+{{end}}`), original[contributionTemplate]...)
+	original[webEmbed], err = defaultWebEmbed(original[webManifest])
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected := []string{"second-author", "extra-author"}
+	n, err := Normalize(Recipe{SchemaVersion: 1, TeamXVersion: "v0.0.0", Platforms: &selected, ResourceVariant: SelectedResources})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, view, err := deriveRecipeResources(original, "/explicit/view", BuildRecipe{Normalized: n})
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := string(first["internal/web/assets/style.css"])
+	if strings.Index(css, "./styles/extra-author.css") >= strings.Index(css, "./styles/second-author.css") {
+		t.Fatal("optional style order is unstable")
+	}
+	for range 10 {
+		again, next, err := deriveRecipeResources(original, "/explicit/view", BuildRecipe{Normalized: n})
+		if err != nil || !reflect.DeepEqual(first, again) || !reflect.DeepEqual(view, next) {
+			t.Fatal("multiple optional declarations are not repeatable", err)
+		}
+	}
+
+}

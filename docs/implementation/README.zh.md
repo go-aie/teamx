@@ -62,6 +62,9 @@
 | [GitLab 完整 URL 托管目标入口](gitlab-image-send-s4.zh.md) | 阶段 4：完整 MR／note／discussion URL 核实及稳定引用，全新成员托管链路、真实只读定位和两条授权发布；保留首次模型审计失败及分层复验边界，日常服务未重启 |
 | [所选账号核验与运行绑定：飞书切片](architecture/platform-account-runtime.zh.md) | P2r.2a.1（飞书）完成，整批随 Scion／GitLab 切片闭合：所选连接运行对象、飞书程序／私有目录与账号队列绑定，核验／发现／权限／连接复用共用原实现；版本重查、通知恢复和 Call 结清保持，其余调用族留后续 |
 | [Scion／GitLab 账号运行绑定](architecture/platform-account-runtime-scion-gitlab.zh.md) | P2r.2a.1 剩余两平台切片：所选核验／发现、准确私有根和程序、应用 Source／grant 观察与原 Use／lease；三平台 2a.1 整批闭合；读取与普通工具见 2c.1 记录 |
+| [带账号只读工具扩展接入](architecture/platform-account-extension.zh.md) | P6a 已完成：所选 profile 编辑、正常连接／成员工具与消息读转接；第四平台两账号／两成员、另一标识、实际 HTTP／CLI／桌面手机 Chromium、取消与 race 通过。通知及公开作者／交付见下两项 |
+| [通知扩展到持久 Inbox](architecture/platform-notification-extension.zh.md) | P6b 已完成：所选严格配置、普通人类／成员入口、轮询设置及受控后台持久收件；两账号隔离、失败恢复、容量／撤权、原受管动作及桌面／手机验证；公开作者／交付见下项 |
+| [P6c 独立作者与静态交付](architecture/platform-author-delivery-extension.zh.md) | P6c 已完成：公开账号声明、独立 module、16 选择＋默认入口、旧资源格式、4 份 macOS ARM64 core／standard 归档及兼容边界；真实 Gmail 与其他正式目标另验 |
 | [三平台通知应用](architecture/platform-notification-application.zh.md) | P2r.2b：飞书 messages、GitLab events／todos、Scion workitems 的所选运行绑定、配置／成员范围、恢复和诊断；原 writer、Calls／lease、pending 和持久收件后确认保持 |
 | [所选平台读取与普通工具执行](architecture/platform-tool-reads.zh.md) | P2r.2c.1（三平台）：飞书消息／文档／保存目标、GitLab API／项目与普通 CLI、Scion 仓库／私有凭据和程序适配；原 Call、OAuth lease、输出／撤权结清保留；动作／Workspace 见 2c.2，附件下载与联合依赖出口留后续 |
 | [三平台引用、动作与 Workspace 平台适配](architecture/platform-reference-actions.zh.md) | P2r.2c.2：所选飞书／GitLab 引用与文字／图文动作、grants／self evidence，GitLab／Scion Workspace 原生准备；原 Call／lease、dispatch／账本和 Workspace writer 保持，附件下载与联合出口留后续 |

@@ -51,6 +51,9 @@ Omitted source fields are preserved; first customization enables only requested
 sources. Explicit enabled false overrides source enables. Collect all fields for
 the same account/source in one operation. A pure switch may restore both sources;
 single-source enable must not silently awaken another dormant source.
+Independent selected sources accept --notification-channel CHANNEL and
+--notification-config JSON in complete mode. Use the exact native schema from
+platforms skill; configuration cannot select another account or target.
 Native scope, filter, ID and first-use rules are in the selected provider's complete platforms skill. Pending/errors use existing settings retry-apply recovery. Tools and external writes are separate.
 For pure switch recovery read platforms skill --topic notifications; for a card
 read platforms skill --topic selection. Complex edits use complete platforms skill.
@@ -146,6 +149,20 @@ func runPlatformMemberCLI(ctx context.Context, args []string, stdout, stderr io.
 		})
 	}
 	if action == "notifications" {
+		settings := func() *memberNotificationSettings {
+			if in.Notification == nil {
+				in.Notification = &memberNotificationSettings{}
+			}
+			return in.Notification
+		}
+		f.Func("notification-channel", "selected independent source channel (complete mode)", func(v string) error { settings().Channel = v; return nil })
+		f.Func("notification-config", "strict selected-source config JSON; use platforms skill for its schema (complete mode)", func(v string) error {
+			if len(v) > 32<<10 || !json.Valid([]byte(v)) {
+				return ErrRequest
+			}
+			settings().Config = json.RawMessage(v)
+			return nil
+		})
 		scionPatch := func() *platformMemberScionPatch {
 			if in.Scion == nil {
 				in.Scion = &platformMemberScionPatch{}

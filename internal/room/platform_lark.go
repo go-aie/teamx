@@ -24,15 +24,15 @@ type larkReadRequest struct {
 	Target    *larkTargetRequest    `json:"target,omitempty"`
 }
 
-func (m *roomManager) checkLarkReadLocked(ctx context.Context, req toolsRequest, expected registry.Account) error {
-	return m.checkToolReadLocked(ctx, req, expected, "lark", "lark")
-}
 func (m *roomManager) readLark(ctx context.Context, r larkReadRequest) (json.RawMessage, error) {
 	if r.Tool != "" {
 		var err error
 		ctx, err = m.withToolEntry(ctx, toolsRequest{ServiceInfo: r.ServiceInfo, Caller: r.Caller, Tool: r.Tool})
 		if err != nil {
 			return nil, err
+		}
+		if entry, ok := ctx.Value(toolEntryContextKey{}).(toolEntryContext); !ok || entry.provider != "lark" {
+			return nil, ErrIdentity
 		}
 	}
 	if r.Target == nil && r.Tool == "" {
@@ -45,18 +45,6 @@ func (m *roomManager) readLark(ctx context.Context, r larkReadRequest) (json.Raw
 		}
 		return m.readSavedToolTarget(ctx, toolsRequest{ServiceInfo: r.ServiceInfo, Caller: r.Caller, Tool: entry}, *r.Target)
 	}
-	req := toolsRequest{ServiceInfo: r.ServiceInfo, Caller: r.Caller, Tool: "lark"}
-	m.mu.Lock()
-	a, call, callCtx, err := m.preparePlatformCallLocked(ctx, req, false)
-	m.mu.Unlock()
-	if err != nil {
-		return nil, err
-	}
-	defer m.finishPlatformCall(call)
-	reader := m.connectionProviders["lark"].Runtime.Reads.Messages
-	if reader == nil || a.account.CLIProfile == nil {
-		return nil, ErrConflict
-	}
 	query := platformtools.MessageReadRequest{MessageID: r.MessageID}
 	if r.Messages != nil {
 		value, err := json.Marshal(r.Messages)
@@ -66,22 +54,8 @@ func (m *roomManager) readLark(ctx context.Context, r larkReadRequest) (json.Raw
 		raw := json.RawMessage(value)
 		query.Messages = &raw
 	}
-	if !query.Valid() {
-		return nil, ErrRequest
-	}
-	result, err := reader(callCtx, *a.account.CLIProfile, a.account.Identity, query)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if checkErr := m.checkLarkReadLocked(callCtx, req, a.account); checkErr != nil {
-		return nil, checkErr
-	}
-	if err != nil {
-		if saveErr := m.recordLarkReadFailureLocked(a.account, err); saveErr != nil {
-			return nil, saveErr
-		}
-		return nil, err
-	}
-	return result, nil
+	entry := r.Tool
+	return m.readToolMessages(ctx, toolsRequest{ServiceInfo: r.ServiceInfo, Caller: r.Caller, Tool: entry}, query)
 }
 
 func (m *roomManager) recordLarkReadFailureLocked(account registry.Account, err error) error {

@@ -11,8 +11,9 @@ import {platformGuidance} from "./platform_guidance_fixture.mjs";
 const {chromium}=createRequire(new URL("../../../packaging/verifier/package.json",import.meta.url))("playwright");
 const assets=resolve(process.argv[2]),selected=JSON.parse(process.argv[3]),output=resolve(process.argv[4]);
 await mkdir(output,{recursive:true});
+const extra=JSON.parse(process.argv[5] || "[]");
 const api=fixture(),errors=[],requests=[];
-api.platformGuidance=platformGuidance.filter(p=>selected.includes(p.provider));
+api.platformGuidance=[...platformGuidance,...extra].filter(p=>selected.includes(p.provider));
 api.platforms=api.platforms.filter(p=>selected.includes(p.provider));
 api.tools.catalog=api.tools.catalog.filter(p=>!p.provider || selected.includes(p.provider));
 api.records.clear();
@@ -56,9 +57,26 @@ try{
     }
     await page.evaluate(()=>document.getElementById("open-settings").click());await page.locator("#settings-tab-platforms").click();
     await page.locator("#connection-new").click();
-    for(const provider of ["gitlab","lark","scion"]){
+    for(const provider of ["gitlab","lark","scion",...extra.map(p=>p.provider)]){
       const available=await page.locator(`#connection-provider option[value="${provider}"]`).count();
       assert.equal(available,Number(selected.includes(provider)));
+    }
+    for(const contribution of extra){
+      if(!selected.includes(contribution.provider)){
+        const historical=await page.evaluate(async provider=>{
+          const {createSelectedPlatformMessages}=await import("/ui/platform-contributions.mjs");
+          return createSelectedPlatformMessages(()=>[]).present({provider,channel:"updates"});
+        },contribution.provider);
+        assert.equal(historical.unavailable,true);assert.equal(historical.title,`${contribution.provider} / updates`);
+        continue;
+      }
+      await page.locator("#connection-provider").selectOption(contribution.provider);
+      await page.locator("#connection-profile-reference").waitFor({state:"visible"});
+      const present=await page.evaluate(async provider=>{
+        const {createSelectedPlatformMessages}=await import("/ui/platform-contributions.mjs");
+        return createSelectedPlatformMessages(()=>[{provider,allowed:true}]).present({provider,channel:"updates"});
+      },contribution.provider);
+      assert.equal(present.unavailable,false);assert.match(present.title,/P6C_RESOURCE_MARKER/);
     }
     await page.screenshot({animations:"disabled",path:resolve(output,`${viewport}.png`)});
     reports.push({viewport,selected});await context.close();

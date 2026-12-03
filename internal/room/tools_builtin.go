@@ -51,6 +51,9 @@ func (h builtinToolHost) FetchDocument(ctx context.Context, q platformtools.Docu
 	}
 	return json.Marshal(result)
 }
+func (h builtinToolHost) Messages(ctx context.Context, q platformtools.MessageReadRequest) (json.RawMessage, error) {
+	return h.manager.readToolMessages(ctx, h.request, q)
+}
 func (h builtinToolHost) Resolve(ctx context.Context, body json.RawMessage) (json.RawMessage, error) {
 	var q actionResolveRequest
 	if err := decodeRequestJSON(string(body), &q); err != nil {

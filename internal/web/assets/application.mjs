@@ -289,6 +289,7 @@ export async function createApp(overrides = {}) {
     platformSettings.reconcile(snapshot, serverIdentity);
     if (JSON.stringify(state.platformGuidance)===JSON.stringify(snapshot)) return;
     state.platformGuidance=snapshot;
+    connectionsUI.reconcileProfileSettings();
     interactionsUI.renderPlatformInteractions?.();
     conversationUI.renderMessages();
     inboxUI.renderSavedInbox?.();

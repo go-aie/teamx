@@ -84,7 +84,7 @@ func (m *roomManager) currentPlatformMemberToolBindingLocked(req platformMemberR
 	}
 	for _, bindings := range [][]tool.Binding{f.Bindings, f.Disabled} {
 		for _, b := range bindings {
-			if b.AgentID != req.Caller.ID || b.MembershipID != req.Caller.MembershipID || b.PlatformID != v.PlatformID || b.Tool != v.Account.Provider {
+			if b.AgentID != req.Caller.ID || b.MembershipID != req.Caller.MembershipID || b.PlatformID != v.PlatformID || b.Tool != m.platformToolType(v.Account.Provider) {
 				continue
 			}
 			if b.PlatformGeneration != v.account.Generation || b.Tool == "lark" && b.ActionAuthorization == nil {
@@ -190,7 +190,9 @@ func (m *roomManager) configureCurrentPlatformMemberNotifications(ctx context.Co
 // The caller holds manager.mu from observation through this durable fence.
 // No remote verification or collector settlement occurs in this helper.
 func (m *roomManager) reservePlatformMemberNotificationsLocked(v platformMemberView, req platformMemberRequest, op platformMemberOperation) (platformMemberOperation, error) {
-	if v.Account.Provider == "gitlab" {
+	if v.Notification != nil {
+		return m.reserveSelectedMemberNotificationsLocked(v, req, op)
+	} else if v.Account.Provider == "gitlab" {
 		cfg, err := m.gitlabMemberNotificationConfigLocked(v, req)
 		if err != nil {
 			return platformMemberOperation{}, err
@@ -202,12 +204,15 @@ func (m *roomManager) reservePlatformMemberNotificationsLocked(v platformMemberV
 		if err != nil {
 			return platformMemberOperation{}, err
 		}
-	} else {
+	} else if v.Account.Provider == "lark" {
 		cfg, err := memberNotificationConfig(m, v, *req.Input)
 		if err != nil {
 			return platformMemberOperation{}, err
 		}
 		op.Config = &cfg
+	}
+	if op.Config == nil && op.GitLabConfig == nil && op.ScionConfig == nil {
+		return op, ErrRequest
 	}
 	if op.Config != nil && memberLarkNotificationUnchanged(v, *req.Input, *op.Config) || op.GitLabConfig != nil && memberGitLabNotificationUnchanged(v, *req.Input, *op.GitLabConfig) {
 		op.Status, op.ResultVersion = "completed", 1

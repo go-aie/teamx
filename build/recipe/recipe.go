@@ -126,7 +126,7 @@ func Normalize(r Recipe) (Normalized, error) {
 	if r.TeamXVersion == "" || module.CanonicalVersion(r.TeamXVersion) != r.TeamXVersion || module.Check(TeamXModule, r.TeamXVersion) != nil {
 		return Normalized{}, fmt.Errorf("teamx_version must be a fixed canonical Go module version")
 	}
-	selected := slices.Clone(platforms)
+	selected := slices.Clone(defaultPlatforms)
 	if r.Platforms != nil {
 		selected = append([]string{}, (*r.Platforms)...)
 	}
@@ -210,7 +210,7 @@ func Normalize(r Recipe) (Normalized, error) {
 		ResourceVariant string   `json:"resource_variant"`
 	}{c.SchemaVersion, c.Entries, c.FixedBase, c.ResourceVariant}
 	c.ID = digestJSON(identity)
-	c.Default = slices.Equal(selected, platforms) && len(tools) == 0
+	c.Default = slices.Equal(selected, defaultPlatforms) && len(tools) == 0
 	supply := "bundled"
 	if r.Profile == "core" {
 		supply = "host"

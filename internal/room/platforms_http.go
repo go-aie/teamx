@@ -17,6 +17,15 @@ func (m *roomManager) platformEnabled(provider string) bool {
 	return ok
 }
 
+func (m *roomManager) platformToolType(provider string) string {
+	if m.platformCatalog != nil {
+		if d, ok := m.platformCatalog.Types().LookupType(provider); ok {
+			return d.ToolType
+		}
+	}
+	return ""
+}
+
 func (m *roomManager) servePlatforms(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/v1/platforms/selection/") || strings.HasPrefix(r.URL.Path, "/v1/platforms/selection-interactions/") {
 		m.servePlatformSelection(w, r)

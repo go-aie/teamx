@@ -421,7 +421,7 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
     setGitLabScopes(); $("gitlab-setup").hidden=true; $("gitlab-client-id").value="";
   }
   function renderForm() {
-    const selected = !connectionsUI.connectionIsLark() && !connectionsUI.connectionIsScion();
+    const selected = $("connection-provider").value === "gitlab";
     for (const id of ["gitlab-reuse", "gitlab-account-row", "gitlab-app-config-row"]) $(id+"-slot").hidden=!selected;
     for (const id of ["gitlab-account-row", "gitlab-app-config-row"]) $(id).hidden=!selected;
     $("gitlab-service-application-row").hidden = !selected || spaceCapabilities().gitlab_application_management !== false || !!connectionsUI.platforms.selected;

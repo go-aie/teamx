@@ -1,0 +1,69 @@
+// Fixed enabled/interval settings contributed by the selected source. Native
+// defaults and strict validation remain with that source, not this coordinator.
+export function createPollingNotifications({env,runtime,workspaceUI,notificationsUI,roomsUI}) {
+ const {document,request}=env,{state,$}=runtime;
+ let form=null,scope=null;
+ const metadata=item=>{ const forms=state.platformGuidance?.find(p=>p.provider===item?.provider && p.allowed)?.notification_settings; return forms?.length===1 ? forms[0] : undefined; };
+ function dispose(){form?.remove();form=null;scope=null;}
+ function current(s){return s===scope && s.ws===workspaceUI.workspaceView && state.catalog?.service_epoch===s.epoch && s.ws.notificationScope===s.key && s.ws.notificationChannel==="polling" && $("notification-detail").open;}
+ function render(item,target,view){
+  const meta=metadata(item),ws=workspaceUI.workspaceView;
+  if(!meta || ws?.notificationChannel!=="polling" || !$("notification-detail").open){dispose();return;}
+  const key=notificationsUI.notificationScopeKey(target,item.id);
+  if(scope?.key!==key || scope.ws!==ws){
+   dispose();scope={ws,key,epoch:state.catalog.service_epoch,item,target,view,meta};const s=scope;
+   form=document.createElement("form");form.id="notification-polling";form.className="notification-polling-form notification-settings";
+   const enabledText=document.createElement("span");enabledText.textContent="接收通知";
+   const title=document.createElement("h3"),enabledLabel=document.createElement("label"),enabled=document.createElement("input"),intervalLabel=document.createElement("label"),interval=document.createElement("input"),save=document.createElement("button"),sync=document.createElement("button"),feedback=document.createElement("p"),status=document.createElement("p");
+   title.textContent=meta.label;enabled.type="checkbox";enabled.id="notification-polling-enabled";enabledLabel.append(enabled,enabledText);
+   interval.className="field-control";interval.type="number";interval.min=meta.min_interval;interval.max=meta.max_interval;interval.id="notification-polling-interval";interval.required=true;intervalLabel.textContent="检查间隔（秒）";intervalLabel.append(interval);
+   const cfg=view?.config || meta.config;enabled.checked=!!cfg.enabled;interval.value=String(cfg.interval_seconds);
+   save.className="primary";save.type="submit";save.id="notification-polling-save";save.textContent="保存";sync.className="text-button";sync.type="button";sync.id="notification-polling-sync";sync.textContent="立即同步";sync.disabled=!view?.subscription_id || !view.config.enabled;
+   feedback.setAttribute("role","status");feedback.className="quiet";
+   status.id="notification-polling-state";status.className="quiet";status.setAttribute("role","status");
+   s.controls={enabled,interval,save,sync,feedback,status};
+   const edited=()=>{s.dirty=true;};enabled.addEventListener("change",edited);interval.addEventListener("input",edited);
+   const actions=document.createElement("div");actions.className="notification-settings-actions form-actions";actions.append(sync,save);
+   form.append(title,status,enabledLabel,intervalLabel,actions,feedback);$("notification-polling-settings").append(form);
+   form.addEventListener("submit",event=>{event.preventDefault();if(form.reportValidity?.()===false)return;void change(s,"configure",{...structuredClone(s.view?.config || s.meta.config),platform_id:item.id,target:structuredClone(target),enabled:enabled.checked,interval_seconds:Number(interval.value)},feedback);});
+   sync.addEventListener("click",()=>void change(s,"sync",null,feedback));
+  }
+  if(scope && !scope.dirty){scope.view=view;const cfg=view?.config || meta.config;scope.controls.enabled.checked=!!cfg.enabled;scope.controls.interval.value=String(cfg.interval_seconds);}
+  scope.controls.status.textContent=[view?.status==="paused" ? "账号需要核验" : view?.subscription_id ? view.config.enabled ? "接收已开启" : "接收已暂停" : "尚未开启接收",view?.pending ? `待投递 ${view.pending}` : "",view?.delivery_error_code ? "投递需要处理" : ""].filter(Boolean).join(" · ");
+  const conflict=scope.dirty && (scope.view?.subscription_id!==view?.subscription_id || scope.view?.subscription_version!==view?.subscription_version);
+  if(conflict)scope.controls.feedback.textContent="设置已变化，请关闭后重新打开并核对。";
+  const busy=conflict || notificationsUI.notificationWritePending(ws,key) || !ws.notificationsConnected || roomsUI.managementBusy();
+  for(const control of form.querySelectorAll("input,button"))control.disabled=busy;
+  scope.controls.sync.disabled=busy || !view?.subscription_id || !view.config.enabled;
+ }
+ async function change(s,action,config,feedback){
+  if(!current(s) || notificationsUI.notificationWritePending(s.ws,s.key) || s.controls.save.disabled)return;
+  notificationsUI.beginNotificationWrite(s.ws,s.key);
+  if(feedback)feedback.textContent="正在保存…";
+  for(const control of form?.querySelectorAll("input,button") || [])control.disabled=true;
+  notificationsUI.renderNotificationPlatforms();
+  s.dirty=true;
+  const body={service_epoch:s.epoch,caller:{kind:"human",id:s.ws.operator},...s.ws.room,provider:s.item.provider,channel:s.meta.channel,subscription_id:s.view?.subscription_id || "",subscription_version:s.view?.subscription_version || 0,...(config ? {config} : {target:s.target})};
+  try{
+   await request(`/v1/platform/notifications/${action}`,body,undefined,50000);
+   if(current(s)) {s.ws.notificationWrites?.delete(s.key);dispose();await runtime.observe("notifications");notificationsUI.renderNotificationSource();}
+  }catch(error){
+   // Lost responses are reconciled by observation. Never replay this write.
+   if(current(s) && feedback)feedback.textContent=error.message || "保存结果未确认，请刷新设置后核对。";
+  }finally{
+   s.ws.notificationWrites?.delete(s.key);
+   if(current(s))notificationsUI.renderNotificationSource();
+  }
+ }
+ async function toggle(ws,item,target,view,enabled){
+  // Row switches use their frozen observation even when the detail is closed.
+  const meta=metadata(item);if(!meta || !view)return;
+  const epoch=state.catalog.service_epoch,key=notificationsUI.notificationScopeKey(target,item.id);
+  if(notificationsUI.notificationWritePending(ws,key))return;
+  notificationsUI.beginNotificationWrite(ws,key);
+  try{await request("/v1/platform/notifications/configure",{service_epoch:epoch,caller:{kind:"human",id:ws.operator},...ws.room,provider:item.provider,channel:meta.channel,subscription_id:view.subscription_id,subscription_version:view.subscription_version,config:{...structuredClone(view.config),enabled}},undefined,50000);}
+  catch(error){if(ws===workspaceUI.workspaceView && epoch===state.catalog?.service_epoch)ws.notificationToggleError={key,message:error.message || "保存结果未确认，请刷新核对。"};}
+  finally{ws.notificationWrites?.delete(key);if(ws===workspaceUI.workspaceView && epoch===state.catalog?.service_epoch)await runtime.observe("notifications");}
+ }
+ return {metadata,render,dispose,toggle};
+}

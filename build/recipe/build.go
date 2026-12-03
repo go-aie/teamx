@@ -81,7 +81,7 @@ func build(ctx context.Context, n Normalized, sourceDir, outputDir string, isola
 		return builder.Result{}, err
 	}
 	recipe := BuildRecipe{Normalized: fixed, Source: source, Metadata: meta, Target: target}
-	if isolated || n.Composition.ResourceVariant == SelectedResources {
+	if isolated || n.Composition.ResourceVariant == SelectedResources || hasOptionalPlatforms(n.Composition.Platforms) {
 		recipe.Resources, err = createResourceView(ctx, recipe, outputDir+".resources")
 		if err != nil {
 			return builder.Result{}, err
