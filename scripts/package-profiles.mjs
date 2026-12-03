@@ -64,7 +64,7 @@ export function releaseProfiles(lock) {
 // Identity is the recipe's version-independent upgrade boundary. Keep the wire
 // field order aligned with build/recipe.Composition's identity struct.
 export function validateComposition(c) {
-  must(c?.schema_version === 1 && c.fixed_base === 'file-dsh/v1' && c.resource_variant === 'legacy-full/v1', 'Unknown composition description');
+  must(c?.schema_version === 1 && c.fixed_base === 'file-dsh/v1' && ['legacy-full/v1', 'selected/v1'].includes(c.resource_variant), 'Unknown composition description');
   deliveryPlan('core', c);
   for (const values of [c.platforms, c.entries]) must(Array.isArray(values) &&
     values.every(value => typeof value === 'string') && new Set(values).size === values.length &&
@@ -75,4 +75,14 @@ export function validateComposition(c) {
   must(c.id === hash(JSON.stringify({ schema_version: c.schema_version, entries: c.entries, fixed_base: c.fixed_base, resource_variant: c.resource_variant })), 'Composition identity mismatch');
   const names = Object.keys(readDeliveryPolicy().platforms).sort();
   must(c.default === (JSON.stringify(c.platforms) === JSON.stringify(names) && c.entries.length === names.length), 'Composition default mismatch');
+}
+
+// Default assets keep the established channel names. Custom deliveries share
+// the service release identity, including the full stable composition digest.
+export function packageName(version, target, profile, composition) {
+  if (composition !== undefined) validateComposition(composition);
+  must(/^[A-Za-z0-9][A-Za-z0-9._-]{0,150}$/.test(version), 'Invalid package version');
+  must(/^(darwin|linux)-(amd64|arm64)$/.test(target), 'Invalid package target');
+  must(profileNames.includes(profile), 'Invalid package profile');
+  return `teamx-${version}-${target}-${profile}${composition && !composition.default ? '-' + composition.id : ''}`;
 }

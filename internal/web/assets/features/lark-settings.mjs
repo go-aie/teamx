@@ -1,3 +1,4 @@
+import {imageUploadStatus} from "./lark-capabilities.mjs";
 import {createLarkConnection} from "./lark-connection.mjs";
 import {createLarkNotifications} from "./lark-notifications.mjs";
 import {larkConnectionHTML, larkNotificationsHTML} from "./lark-settings-dom.mjs";
@@ -6,7 +7,7 @@ export function createLarkSettings(context) {
   const {runtime, connectionsUI, settingsUI, workspaceUI} = context;
   const {$} = runtime;
   let connection=null, notifications=null, releaseTime=null, identity;
-  const connectionAPI={};
+  const connectionAPI={imageUploadStatus};
   for(const name of ["restoreAuthorization","readAuthorization","connectionOrigin","renderLarkAccount","detectLarkPlatform","cancelLarkAuth","beginLarkAuth","clearLarkConfirmation","larkAuthButton","clearLarkAuthView","resetLarkSetup","closeLarkControls","larkProfileDraft","connectionBrand","renderForm","resetForm","saveProfile"]) {
     connectionAPI[name]=(...args)=>connection?.[name](...args);
   }

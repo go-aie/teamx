@@ -83,6 +83,9 @@ func Verify(ctx context.Context, n Normalized, sourceDir, binary, records string
 	if !reflect.DeepEqual(r.Normalized, n) {
 		return out, fmt.Errorf("candidate composition/recipe differs from requested recipe")
 	}
+	if n.Composition.ResourceVariant == SelectedResources && r.Resources == nil {
+		return out, fmt.Errorf("selected resources require derived input evidence")
+	}
 	var source Source
 	if sourceDir == "" {
 		source, err = inspectPublished(ctx, n)

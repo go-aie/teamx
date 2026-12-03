@@ -1,6 +1,6 @@
 # TeamX 构建配方
 
-这是独立的构建期 Go module，交付 P5a.1b／P5a.2 的配方构建及 P5a.3 的打包接纳。固定消费 Gordis Build `v0.0.0-20261202100700-2752aefedf05`，不使用相邻 SDK checkout 或 SDK replace；根 module 和产品运行依赖不增加构建库。
+这是独立的构建期 Go module，交付配方构建、原流水线打包接纳、所选资源生成及归档／安装联合验收。固定消费 Gordis Build `v0.0.0-20261202100700-2752aefedf05`，不使用相邻 SDK checkout 或 SDK replace；根 module 和产品运行依赖不增加构建库。
 
 从仓库根运行最小候选：
 
@@ -35,7 +35,7 @@ GOWORK=off go run ./cmd/teamx-build \
 }
 ```
 
-平台版本、TeamX commit、工具链、时间、路径、包档位和元数据不进入组合身份，避免同组合更新被视为跨组合。它们通过规范化配方和实际 Build 记录进入构建证据；资源变体或固定基础变化会改变组合身份。`profile` 仍是 core／standard／full，`platform_program_supply` 只投影 host／bundled，不代表部署授权或实际程序已供应。P5a.3 从所选平台推导 Go 辅助程序；原全集依赖、资源、缓存与安装合同的裁剪留给 P5b。
+平台版本、TeamX commit、工具链、时间、路径、包档位和元数据不进入组合身份，避免同组合更新被视为跨组合。它们通过规范化配方和实际 Build 记录进入构建证据；资源变体或固定基础变化会改变组合身份。`profile` 仍是 core／standard／full，`platform_program_supply` 只投影 host／bundled，不代表部署授权或实际程序已供应。P5a.3 从所选平台推导 Go 辅助程序；依赖、资源、缓存与安装合同按同一解析结果投影，操作见下文 P5b。
 
 每个候选的 `.build` 目录保留：
 
@@ -46,7 +46,7 @@ GOWORK=off go run ./cmd/teamx-build \
 | `manifest-link.json` | `schema_version: 1`，关联 `composition`、`profile`、`channel`、`target`、`metadata`，以及上述两个文件的完整字节 SHA-256 和编译 binary SHA-256 |
 | `project/`、`dependencies.json`、`logs/` | 实际生成源码／module、真实产品依赖图和 SDK 全部命令输出 |
 
-发行 manifest 的组合描述使用同一个 `composition` 对象；构建关联使用 `manifest-link.json` 中的摘要与元数据字段，不复制一份选择事实。P5a.3 已接通发行 manifest 及归档检查；P5b.1b 已接通安装记录和升级合同，见[交付消费者记录](../docs/implementation/architecture/teamx-delivery-consumers.zh.md)。`resource_variant` 明确为 `legacy-full/v1`：有效能力已随选择，资源字节尚未裁剪。`build.programs` 分别记录编译和签名后的包内摘要；交付合同为 `delivery/v1`，安装及备份保留组合身份，同组合可更新、跨组合拒绝；自定义归档仍待资源与安装联合出口。
+发行 manifest 的组合描述使用同一个 `composition` 对象；构建关联使用 `manifest-link.json` 中的摘要与元数据字段，不复制一份选择事实。P5a.3 已接通发行 manifest 及归档检查；P5b.1b 已接通安装记录和升级合同，见[交付消费者记录](../docs/implementation/architecture/teamx-delivery-consumers.zh.md)。省略 `resource_variant` 继续保持 `legacy-full/v1`；显式 `selected/v1` 按同一平台集合生成资源并参与组合身份，见下文 P5b.3b。`build.programs` 分别记录编译和签名后的包内摘要；交付合同为 `delivery/v1`，安装及备份保留组合身份，同组合可更新、跨组合拒绝；自定义 selected/v1 归档与安装见下文 P5b.4。
 
 ## 验证
 
@@ -98,16 +98,16 @@ P5a.2 的历史记录见[入口构建矩阵](../docs/implementation/architecture
 
 `--binary` 与 `--build-record` 必须同时提供。构建模块的 `-verify-binary FILE -build-record DIR` 先核对期望配方、当前来源、SDK 请求／元数据、生成入口及原 Go／embed 输入摘要。打包器在执行前检查真实二进制目标，再以空 HOME 核对实际版本和 `extensions check`；组包前和 smoke 后重复核验，来源或摘要变化即拒绝。
 
-自定义候选只接纳检查，不制作归档：
+自定义候选可先只做接纳检查：
 
 ```sh
 ./scripts/package.sh --recipe build/recipes/minimal.json --accept-only \
   --accept-report /absolute/new-acceptance.json
 ```
 
-可同时提供已有 `--binary`／`--build-record`；省略则通过同一 SDK 自动构建。报告保留规范化事实与摘要，自动构建的临时交付目录清理；要长期保留原 SDK 全部日志，请先独立运行 `teamx-build`。自定义候选保留既有组合摘要命名，未解禁跨组合归档／安装。
+可同时提供已有 `--binary`／`--build-record`；省略则通过同一 SDK 自动构建。报告保留规范化事实与摘要，自动构建的临时交付目录清理；要长期保留原 SDK 全部日志，请先独立运行 `teamx-build`。自定义归档必须显式使用 `selected/v1`，操作见下文；跨组合替换继续拒绝。
 
-默认归档新增顶层 `composition`、`build`，将原 `record.json`、`recipe.json`、`manifest-link.json` 及生成 project 按原字节保存到 `share/teamx/build/`。`binary_sha256` 保持编译摘要，`build.programs[].packaged_sha256` 表示实际签名后的包内字节，外部报告关联 manifest／Build 记录与最终归档摘要；不会反写原 SDK 记录。归档继续交付原全集辅助程序及资源（`legacy-full/v1`），旧 manifest 沿原全集解释，未知描述版本拒绝。证据见[打包接纳记录](../docs/implementation/architecture/teamx-build-packaging.zh.md)。
+默认归档新增顶层 `composition`、`build`，将原 `record.json`、`recipe.json`、`manifest-link.json` 及生成 project 按原字节保存到 `share/teamx/build/`。`binary_sha256` 保持编译摘要，`build.programs[].packaged_sha256` 表示实际签名后的包内字节，外部报告关联 manifest／Build 记录与最终归档摘要；不会反写原 SDK 记录。省略配方选择时继续交付默认全集（`legacy-full/v1`），显式 selected/v1 按选择交付；旧 manifest 沿原全集解释，未知描述版本拒绝。证据见[打包接纳记录](../docs/implementation/architecture/teamx-build-packaging.zh.md)。
 
 可复现实际验收：
 
@@ -121,7 +121,7 @@ python3 build/package.py --offline --output .local/acceptance/teamx-build-packag
 
 `build/recipe/platform-delivery.json` 是 Go 辅助程序和 JS 打包侧共用的静态平台归属描述，版本和下载来源仍由原依赖锁负责。确切候选接纳报告新增 `delivery`：所选平台、辅助程序、随包依赖及平台宿主 CLI；打包器核对 Go 计划与该投影。core 依赖所选宿主 CLI，standard 只供应所选 CLI，full 保留固定 Git 和原门槛。实际供应集合、相关输入与共享 SRT 决定 prepared 缓存身份，CI 复用相同推导。
 
-当前仍只制作默认全集归档，自定义配方继续使用 `--accept-only`。交付消费者与安装升级已由 P5b.1b 接通；前端／embed 资源选择和完整八组合归档尚未开放。实现、矩阵反例及实际离线准备证据见[供应与缓存记录](../docs/implementation/architecture/teamx-delivery-dependencies.zh.md)。
+所选平台同时决定供应与资源，自定义 `selected/v1` 配方可通过原入口制作归档。交付消费者与安装升级由 P5b.1b 接通；依赖实现、矩阵反例及离线准备证据见[供应与缓存记录](../docs/implementation/architecture/teamx-delivery-dependencies.zh.md)，归档／安装联合验证见下文。
 
 
 ## P5b.3a：隔离资源机制预验
@@ -135,9 +135,9 @@ GOWORK=off go run ./cmd/teamx-build \
   -output-dir ../.local/resource-candidate -isolate-resources
 ```
 
-仅复制所选公开入口的实际 Go／embed 编译输入、module 文件、依赖锁与资源规则，保存于输出目录相邻的 `.resources` 目录。Web 的完整显式清单位于 `internal/web/resources.json`，唯一的 Go 变换是从它生成 `internal/web/embed.go`；默认生成文件已随源码保存，资源集合与旧全集相同。当前不选择平台 HTML／CSS／JS，不证明平台专属资源排除。
+仅复制所选公开入口的实际 Go／embed 编译输入、module 文件、依赖锁与资源规则，保存于输出目录相邻的 `.resources` 目录。Web 的完整显式清单位于 `internal/web/resources.json`，唯一的 Go 变换是从它生成 `internal/web/embed.go`；默认生成文件已随源码保存，资源集合与旧全集相同。此 legacy v1 预验模式不选择平台 HTML／CSS／JS；完整平台排除使用下节的 selected/v1 配方。
 
-清单增删后，用同一生成器更新默认源码（仅写 `internal/web/embed.go`）：
+清单或静态装配模板变更后，用同一生成器更新默认源码（写 `internal/web/embed.go` 及 `internal/web/assets/platform-contributions.mjs`）：
 
 ```sh
 GOWORK=off go run ./cmd/teamx-build -source .. -write-default-web-embed
@@ -145,7 +145,7 @@ GOWORK=off go run ./cmd/teamx-build -source .. -write-default-web-embed
 
 `recipe.json.resources` 记录 `teamx.resources/v1`、规则 SHA-256、原／派生文件摘要和变换清单。原 `source` 记录不变，SDK 请求与 `localDevelopment` 如实保留派生目录的显式本地映射；固定发布源也不能伪装为未经变换的发布模块。原 SDK、recipe 及 manifest-link 摘要链继续使用。生成目录不包含 Git／日常数据，源和模块缓存不被改写；保留目录供核验，核验后可自行清理。
 
-原 `-verify-binary` 无需另传生成选项，会根据已关联的 `resources` 重新发现原输入、执行相同固定变换并逐项核对目录文件与 SDK 编译输入；原／派生漂移、额外文件、未知 Go 内容、越界路径及已有输出均拒绝。普通 `Build`、版本来源和运行时 FS 保持原合同。隔离候选暂不进入打包接纳，实际派生资源的打包输入盘点由 P5b.3b 接续。
+原 `-verify-binary` 无需另传生成选项，会根据已关联的 `resources` 重新发现原输入、执行相同固定变换并逐项核对目录文件与 SDK 编译输入；原／派生漂移、额外文件、未知 Go 内容、越界路径及已有输出均拒绝。普通 `Build`、版本来源和运行时 FS 保持原合同。此 legacy v1 机制预验候选仍不进入打包接纳；selected/v1 的 v2 派生记录已由 P5b.3b 接通。
 
 实际预验从仓库根执行：
 
@@ -154,3 +154,69 @@ python3 build/resources.py --output .local/acceptance/teamx-resource-check
 ```
 
 默认和受控差异均通过同一 SDK 构建、静态候选检查及独立核验，另重复生成验证确定性。差异样本只在隔离夹具中恢复旧通配符并增加无引用资源，核对其被派生输入及实际 binary 排除；不作为平台裁剪证据。原工作树前后比较、模块校验及失败反例包含在报告中。实现与证据见[隔离资源记录](../docs/implementation/architecture/teamx-build-resources.zh.md)。
+
+## P5b.3b：所选资源与打包输入
+
+配方显式设置 `"resource_variant": "selected/v1"`，普通 Build 自动导出所选资源的隔离编译视图。例如：
+
+```json
+{
+  "schema_version": 1,
+  "teamx_version": "v0.0.0",
+  "platforms": ["gitlab", "lark"],
+  "profile": "standard",
+  "resource_variant": "selected/v1"
+}
+```
+
+使用原 `teamx-build -recipe FILE -source .. -output-dir DIR`，不必另传 `-isolate-resources`。省略该字段保持原 legacy-full/v1 与旧组合身份。切换资源变体也是跨组合，不默认放宽升级；未知资源变体拒绝。
+
+`internal/web/resources.json` schema 2 声明完整清单及三个平台的专属文件；共享资源保持原字节。构建侧从 `platform-contributions.mjs.tmpl` 生成准确静态 JS 装配，平台专属 HTML 随其 DOM 模块整体选择，只删除未选平台的精确 CSS import，再生成 embed。生成前核对已保存的默认装配／embed，传递引用不闭合或源／派生漂移拒绝；不用运行时 FS 过滤或品牌全文删除。默认普通源码构建继续用全集生成文件。
+
+`recipe.json.resources` 的 v2 记录关联生成器、规则、平台集合、原／派生输入及变换，SDK 保留真实本地映射。原打包器已接纳该记录；manifest 的 `source.build_inputs[].sha256` 记录原输入，变更时额外保存 `derived_sha256`，原 SDK 记录仍保存实际编译摘要。辅助程序继续从原源码编译，组包及 smoke 后同时核对两份来源；包内关联校验不依赖构建机目录仍然存在。
+
+实际验收（仓库根，输出目录必须不存在）：
+
+```sh
+python3 build/resource_matrix.py --output .local/acceptance/teamx-resource-matrix
+```
+
+覆盖八平台集合与两组外部工具、实际二进制／HTTP 资源、Skill／主题、桌面手机 Chromium、普通默认编译输入对照、重复生成和打包接纳。Playwright 使用原 `packaging/verifier` 已有安装；不安装或调用真实模型／平台。完整证据及共享资源归属见[所选资源记录](../docs/implementation/architecture/teamx-selected-resources.zh.md)。
+
+P5b.3b 的历史证据只覆盖候选资源及默认实际归档；自定义归档与安装由 P5b.4 联合验证。
+
+## P5b.4：所选归档与安装
+
+将上文 `selected/v1` 配方保存为文件，从仓库根通过原打包入口制作本机归档：
+
+```sh
+./scripts/package.sh --recipe /absolute/selected.json --profile standard --offline --smoke full
+```
+
+自定义组合的归档、输出锁和报告名均追加完整 `composition.id`，例如 `teamx-dev-COMMIT-darwin-arm64-standard-COMPOSITION.tar.gz`；默认全集保留原名。自定义 legacy-full/v1 候选继续限 `--accept-only`。版本更新不改变组合身份，平台、扩展入口或资源变体变化则拒绝跨组合升级；旧全集记录按 legacy-full/v1 解释，不能直接替换成 selected/v1。
+
+standard 使用包内 `install.sh --archive FILE` 或原 `service install`；已有同组合安装用 `service upgrade --archive FILE`，自定义组合不使用默认在线渠道。core 只验包、隔离 init／启动及宿主依赖，不增加常驻服务安装范围。离线 ZIP 保留同一组合名和原归档字节。
+
+macOS 原生联合验收会创建独立目录、端口及临时 launchd 标签，并在结束后停止这些任务：
+
+```sh
+python3 build/delivery_matrix.py --output .local/acceptance/teamx-delivery-matrix
+```
+
+八集合 standard、全集／空集合 core 均制作真实归档并完整 smoke；另制作相同空集合的新版本，验证同组合升级。standard 安装验证使用原服务 owner 和真实 launchd，随后用安装后 HTTP 资源运行桌面／手机 Chromium；保留每份归档、manifest／Build 摘要和报告。`--resume` 可重新核对已有归档；未完成安装目录须先检查停止状态并移走，避免覆盖证据。该入口不覆盖其他 OS／架构、签名、正式发行或真实模型／平台验收。
+
+本机 11 份真实归档、八组合安装／停止、16 个浏览器页面及同组合升级／恢复已通过，详见[联合交付记录](../docs/implementation/architecture/teamx-delivery-closure.zh.md)。其他正式目标、签名及正式发布保留独立门槛。
+
+Linux 服务采用前优先补实际部署组合的关键差异，复用已验证的八组合选择逻辑。两份同组合 standard 归档均须先在原生 Linux 完整 smoke；再通过独立 systemd 环境验证 SRT、升级和恢复：
+
+```sh
+go build -o /PRIVATE/tools/srt-installed-probe ./testdata/linux-delivery
+sudo python3 build/linux_delivery_matrix.py \
+  --archive /PRIVATE/initial/INITIAL-standard.tar.gz \
+  --next-archive /PRIVATE/next/NEXT-standard.tar.gz \
+  --deployment-only --srt-probe /PRIVATE/tools/srt-installed-probe \
+  --source /PRIVATE/frozen/source --output /PRIVATE/evidence \
+  --image EXISTING_SYSTEMD_IMAGE
+```
+
+该入口不操作宿主现有 `teamx.service`。镜像、源码权限、无模型 ACP 探针和收据边界见[Linux 服务补验记录](../docs/implementation/architecture/teamx-delivery-linux.zh.md)；不要求在 Linux 无差别重复整套矩阵。

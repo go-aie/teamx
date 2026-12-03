@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""P5b.4 Linux service gate, run inside a disposable systemd container only.
+
+Mount the frozen source at /source, archives read-only at /archives, and a
+fresh private evidence directory at /evidence. Never mount a live installation.
+The caller owns container creation/removal; no host service command is issued.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import subprocess
+import tarfile
+import time
+
+
+def digest(path):
+    value = hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda: stream.read(1 << 20), b''):
+            value.update(block)
+    return value.hexdigest()
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--archive', required=True, type=Path)
+    parser.add_argument('--other', type=Path, help='cross-composition refusal on representative installations')
+    parser.add_argument('--next', type=Path)
+    parser.add_argument('--srt', action='store_true', help='multi-user SRT instead of personal native')
+    parser.add_argument('--srt-probe', type=Path, help='explicit compiled installed DSH/ACP probe')
+    parser.add_argument('--restore', action='store_true')
+    args = parser.parse_args()
+    assert Path('/.dockerenv').exists() and Path('/proc/1/comm').read_text().strip() == 'systemd'
+    assert os.environ.get('TEAMX_P5B4_CONTAINER') == '1' and os.geteuid() == 0
+    root, home, evidence = Path('/opt/teamx'), Path('/var/lib/teamx'), Path('/evidence')
+    assert not root.exists() and not home.exists(), 'use a fresh disposable container'
+    assert not (evidence / 'report.json').exists(), 'preserve prior evidence'
+    # Host evidence stays under its private parent; only synthetic container
+    # materials are made traversable by the dedicated service account.
+    evidence.chmod(0o755)
+    for archive in (args.archive, args.other, args.next):
+        if archive:
+            assert any(archive.resolve().is_relative_to(p) for p in ('/archives', '/next'))
+            assert digest(archive) == Path(str(archive) + '.sha256').read_text().split()[0]
+    report = {'status': 'failed', 'target': 'linux-amd64', 'profile': 'standard',
+              'archive_sha256': digest(args.archive), 'checks': [],
+              'deployment': 'multi-user' if args.srt else 'personal',
+              'execution': 'srt' if args.srt else 'native', 'real_platforms': False,
+              'real_models': False, 'host_reboot': False,
+              'scope': 'disposable Ubuntu systemd container; original installer and service CLI'}
+
+    def run(name, argv, ok=True, timeout=600):
+        result = subprocess.run(list(map(str, argv)), capture_output=True, text=True, timeout=timeout)
+        (evidence / (name + '.json')).write_text(json.dumps(
+            {'argv': list(map(str, argv)), 'exit': result.returncode,
+             'stdout': result.stdout, 'stderr': result.stderr}, indent=2) + '\n')
+        if ok:
+            assert result.returncode == 0, name + ': ' + result.stderr[-1500:]
+        return result
+
+    cli = root / 'current/bin/teamx'
+
+    def service(name, *argv, ok=True):
+        return run(name, [cli, 'service', *argv], ok)
+
+    def state(name):
+        value = json.loads(service(name, 'status').stdout)
+        assert value['installation_id'] == report['installation_id'], value
+        assert value['status'] == ('running' if args.srt else 'setup_required'), value
+        assert value['authenticated'] is True
+        if args.srt:
+            assert value['ready'] is True and value['deployment_mode'] == 'multi-user'
+        return value
+
+    def inventory():
+        return {str(p.relative_to(home)): (p.stat().st_mode, digest(p))
+                for p in sorted(home.rglob('*')) if p.is_file() and not p.is_symlink()}
+
+    try:
+        with tarfile.open(args.archive, 'r:gz') as archive:
+            stem = args.archive.name.removesuffix('.tar.gz')
+            (evidence / 'install.sh').write_bytes(archive.extractfile(stem + '/install.sh').read())
+            manifest = json.load(archive.extractfile(stem + '/manifest.json'))
+        report['composition'] = manifest['composition']
+        config = "[server]\nlisten = '127.0.0.1:18088'\n"
+        if args.srt:
+            config += """access_mode = 'proxy'
+public_base_url = 'https://delivery.invalid'
+trusted_proxies = ['127.0.0.1']
+[deployment]
+mode = 'multi-user'
+[deployment.authentication]
+provider = 'opencsg'
+issuer = 'https://iam.opencsg.com'
+client_id = 'offline-delivery-only'
+client_secret_file = '/evidence/oidc-secret'
+allowed_subjects = ['offline-delivery-only']
+"""
+            (evidence / 'oidc-secret').write_text('synthetic-offline-only')
+            (evidence / 'oidc-secret').chmod(0o600)
+            account = pwd.getpwnam('teamx')
+            os.chown(evidence / 'oidc-secret', account.pw_uid, account.pw_gid)
+        else:
+            config += "[deployment]\nmode = 'personal'\n"
+        (evidence / 'initial.toml').write_text(config)
+        (evidence / 'initial.toml').chmod(0o600)
+        install = ['bash', evidence / 'install.sh', '--archive', args.archive,
+                   '--server-root', root, '--home', home, '--bin-dir', '/usr/local/bin',
+                   '--user', 'teamx', '--deployment-config', evidence / 'initial.toml']
+        if args.srt:
+            install += ['--execution', 'srt', '--srt-endpoint', 'http://127.0.0.1:18088']
+        run('install', install)
+        report['installation_id'] = read(root / 'installation.json')['instance_id']
+        release = (root / 'current').resolve()
+        assert cli.resolve() == release / 'bin/teamx'
+        assert read(root / 'service.json')['composition'] == report['composition']
+        assert read(release / 'manifest.json') == manifest
+        report['installed_binary'] = str(cli.resolve())
+        state('initial-status')
+        properties = run('systemd-properties', ['systemctl', 'show', 'teamx.service',
+                         '-p', 'User', '-p', 'MainPID', '-p', 'ActiveState', '-p', 'NoNewPrivileges',
+                         '-p', 'CapabilityBoundingSet', '-p', 'AmbientCapabilities']).stdout
+        props = dict(line.split('=', 1) for line in properties.splitlines() if '=' in line)
+        account = pwd.getpwnam('teamx')
+        assert props['User'] == str(account.pw_uid) and account.pw_uid != 0
+        assert props['ActiveState'] == 'active'
+        process = Path('/proc') / props['MainPID']
+        assert process.joinpath('exe').resolve() == cli.resolve()
+        assert next(line for line in process.joinpath('status').read_text().splitlines()
+                    if line.startswith('Uid:')).split()[1:] == [str(account.pw_uid)] * 4
+        if args.srt:
+            assert props['NoNewPrivileges'] == 'yes'
+            assert props['CapabilityBoundingSet'] == props['AmbientCapabilities'] == ''
+            descriptors = list((home / 'execution').glob('*.json'))
+            assert descriptors and all(read(p) for p in descriptors), 'installed SRT descriptor'
+        report['systemd'] = props
+        report['checks'].append('original installer; authenticated status; physical binary and ordinary UID')
+
+        def probe_execution(name):
+            if not args.srt_probe:
+                return
+            assert args.srt and any(args.srt_probe.is_relative_to(p) for p in ('/gate', '/probe'))
+            physical = cli.resolve().parent.parent
+            descriptor = home / 'execution' / (physical.name + '.json')
+            target = evidence / name
+            # Apply the same kernel constraints as the installed systemd unit.
+            run(name, ['setpriv', '--reuid=' + str(account.pw_uid), '--regid=' + str(account.pw_gid),
+                       '--init-groups', '--no-new-privs', '--bounding-set=-all', '--inh-caps=-all',
+                       '--ambient-caps=-all', args.srt_probe, descriptor, physical, target])
+            probe = read(target / 'report.json')
+            assert probe['status'] == 'passed' and probe['uid'] == account.pw_uid
+            report[name] = probe
+
+        if args.srt_probe:
+            os.chown(evidence, account.pw_uid, account.pw_gid)
+            probe_execution('srt-initial')
+        # The same installed binary gets an independent offline ACP context to
+        # expose ready UI resources and actual member-bound Skills. It never
+        # receives the service Home, deployment credentials or real accounts.
+        resource_output = evidence / 'resources'
+        resource_output.mkdir()
+        os.chown(resource_output, account.pw_uid, account.pw_gid)
+        # The evidence mount contains synthetic material only. Allow the
+        # ordinary account to traverse it, while keeping reports private.
+        evidence.chmod(0o755)
+        run('installed-resources', ['runuser', '-u', 'teamx', '--', 'python3',
+            '/source/build/installed_resources.py', '--release', release, '--output', resource_output])
+        report['installed_guidance'] = read(resource_output / 'installed-resources.json')
+        report['checks'].append('installed HTTP bytes match SDK; omitted resources 404; effective offline Skills')
+        if args.other:
+            before, current = inventory(), os.readlink(root / 'current')
+            refused = service('cross-composition-refusal', 'upgrade', '--archive', args.other,
+                              '--backup-dir', '/var/lib/rejected-backup', ok=False)
+            assert refused.returncode != 0 and 'cross-composition' in refused.stderr, refused.stderr
+            assert not Path('/var/lib/rejected-backup').exists()
+            assert before == inventory() and current == os.readlink(root / 'current')
+            assert run('pid-after-refusal', ['systemctl', 'show', 'teamx.service', '-p', 'MainPID', '--value']).stdout.strip() == props['MainPID']
+            state('status-after-refusal')
+            report['checks'].append('cross-composition archive refused before stop/backup; PID/current/Home unchanged')
+        token = (home / 'auth/admin-token').read_bytes()
+        if args.restore:
+            service('backup', 'backup', '--backup-dir', '/var/lib/acceptance-backup')
+            stopped = run('stopped-after-backup', ['systemctl', 'is-active', 'teamx.service'], ok=False)
+            assert stopped.stdout.strip() == 'inactive'
+            service('start-after-backup', 'start')
+            state('status-after-backup')
+        if args.next:
+            service('same-composition-upgrade', 'upgrade', '--archive', args.next,
+                    '--backup-dir', '/var/lib/upgrade-backup')
+            assert (root / 'current').resolve() != release
+            state('upgraded-status')
+            assert (home / 'auth/admin-token').read_bytes() == token
+            report['next_archive_sha256'] = digest(args.next)
+            report['checks'].append('real second version upgrade; same installation and admin token')
+            probe_execution('srt-upgraded')
+        if args.restore:
+            service('restore', 'restore', '--from', '/var/lib/acceptance-backup',
+                    '--backup-dir', '/var/lib/pre-restore-backup')
+            assert (root / 'current').resolve() == release
+            assert (home / 'auth/admin-token').read_bytes() == token
+            state('restored-status')
+            report['checks'].append('consistent backup and original-path restore preserve identity/token/program')
+        service('stop', 'stop')
+        time.sleep(1.5)
+        stopped = run('stopped', ['systemctl', 'is-active', 'teamx.service'], ok=False)
+        assert stopped.stdout.strip() == 'inactive'
+        report['checks'].append('explicit stop remains stopped')
+        report['status'] = 'passed'
+    finally:
+        run('final-journal', ['journalctl', '-u', 'teamx.service', '--no-pager', '-n', '100'], ok=False)
+        run('final-stop', ['systemctl', 'stop', 'teamx.service'], ok=False)
+        (evidence / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
+
+
+if __name__ == '__main__':
+    main()

@@ -7,17 +7,20 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { hash, run, writeJSON } from './package-lib.mjs';
 import { packageOffline } from './package-offline.mjs';
+import { composition } from './fixtures/composition.mjs';
+import { packageName } from './package-profiles.mjs';
 
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
 
-function fixture(t, profile = 'standard') {
+function fixture(t, profile = 'standard', selected) {
   const temp = fs.realpathSync(fs.mkdtempSync(p.join(os.tmpdir(), 'teamx-offline-test-')));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
-  const name = `teamx-v1.2.3-linux-amd64-${profile}`, bundle = p.join(temp, name);
+  const name = packageName('v1.2.3', 'linux-amd64', profile, selected), bundle = p.join(temp, name);
   fs.mkdirSync(p.join(bundle, 'bin'), { recursive: true });
   const manifest = { schema_version: 1, version: 'v1.2.3', channel: 'release', target: 'linux-amd64', profile,
     distribution: { schema_version: 2, kind: 'release_archive', build: { run_id: 101, run_attempt: 2 },
       signing: { mode: 'not_applicable', status: 'not_applicable' } } };
+  if (selected) manifest.composition = selected;
   writeJSON(p.join(bundle, 'manifest.json'), manifest);
   // Record wrapper forwarding without running a real deployment or networking.
   const installer = '#!/bin/bash\nset -eu\nprintf "%s\\n" "$@" > "$OFFLINE_TEST_RECORD"\n';
@@ -58,6 +61,17 @@ test('offline ZIP preserves the original archive and carries only the fixed inst
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(fs.readFileSync(record, 'utf8').trimEnd().split('\n'),
     ['--archive', p.join(directory, p.basename(f.archive)), '--home', '/private path']);
+});
+
+test('custom offline deliveries retain the exact composition name and reject a different manifest identity', t => {
+  const c = composition(['scion']), f = fixture(t, 'standard', c);
+  assert.ok(f.name.endsWith('-' + c.id));
+  assert.equal(f.build().archive_sha256, f.digest());
+  const other = fixture(t, 'standard', c);
+  other.manifest.composition = composition(['lark']);
+  writeJSON(p.join(other.bundle, 'manifest.json'), other.manifest);
+  other.repack();
+  assert.throws(other.build, /identity/);
 });
 
 test('bad checksum, foreign sidecar, core archive or missing installer cannot produce an offline ZIP', t => {

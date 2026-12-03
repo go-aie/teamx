@@ -88,11 +88,11 @@ Pull request 也会自动构建快照，默认使用 standard。快照流程不�
 | `--offline` | 缺少任何固定依赖、目标 npm 缓存或 Go 模块缓存即失败 |
 | `--recipe FILE` | 显式构建配方，档位／渠道／版本须与打包参数匹配 |
 | `--binary FILE --build-record DIR` | 接纳已有 Build binary 与原 `.build` 记录，主程序不重新编译 |
-| `--accept-only [--accept-report FILE]` | 只核验候选及来源，可用于自定义组合；不交付归档 |
+| `--accept-only [--accept-report FILE]` | 只核验候选及来源，不交付归档 |
 
-默认构建通过独立 `build/` module 的固定 Gordis Build SDK 生成公开入口，再由原打包链核验、组包。构建期模块需要自己的固定 Go 模块缓存；`--offline` 缺缓存即拒绝。归档保存组合、原 SDK 记录、生成源码以及编译／签名后摘要，完整说明见[构建配方与接纳](../build/README.zh.md)。当前仍按原全集辅助程序／依赖／资源合同交付；自定义组合限 `--accept-only`，裁剪包及安装升级合同留给 P5b。
+默认构建通过独立 `build/` module 的固定 Gordis Build SDK 生成公开入口，再由原打包链核验、组包。构建期模块需要自己的固定 Go 模块缓存；`--offline` 缺缓存即拒绝。归档保存组合、原 SDK 记录、生成源码以及编译／签名后摘要，完整说明见[构建配方与接纳](../build/README.zh.md)。自定义组合使用显式 `resource_variant: "selected/v1"` 配方，辅助程序、CLI、许可证与嵌入资源按同一平台集合交付；自定义 legacy-full/v1 候选仅限接纳检查。
 
-成功后生成 `teamx-dev-<commit>[-dirty]-<target>-<profile>.tar.gz`、同名 `.sha256` 和 `-report.json`。归档通过检查后才进入成功产物目录；参数、依赖或检查失败均以非零状态退出。
+成功后生成 `teamx-dev-<commit>[-dirty]-<target>-<profile>.tar.gz`、同名 `.sha256` 和 `-report.json`。自定义组合在 profile 后追加完整组合摘要，输出锁和报告使用相同名称；默认全集保留原名。归档通过检查后才进入成功产物目录；参数、依赖或检查失败均以非零状态退出。
 
 开发包使用 gzip level 1 流式压缩，正式发行使用 level 6，均保持 `.tar.gz` 格式且无需额外压缩工具。依赖装配与应用打包、压缩模块分开计算缓存身份，修改应用或压缩方式无需重装相同依赖。构建日志和 `-timing.json` 分别记录依赖装配、缓存扫描／归档／哈希与压缩成本；完整 smoke 单独记录列目录、解压和内容扫描耗时。
 
@@ -160,6 +160,6 @@ bash ./install-offline.sh
 
 P5b.1a 已接通构建侧供应推导：配方的平台集合与原档位规则共同决定 Go 辅助程序、随包 CLI、许可证和 manifest 的 `delivery`／`dependencies`。core 将所选平台 CLI 列为宿主依赖，standard 随包供应所选 CLI；full 固定 Git、共享 Node／DSH 和原 SRT 规则保持。prepared 缓存及 CI 指纹覆盖实际供应集合和对应输入，不能仅用同一个 profile 复用不同供应内容；相同供应可以共享已校验缓存。
 
-目前仍只允许默认全集归档；自定义候选仅通过 `--accept-only` 检查，不能用于安装或升级。smoke／doctor／服务归档与安装恢复的完整组合消费者已由 P5b.1b 接通，前端和 embed 资源仍待后续阶段。详见[依赖供应与缓存实施记录](../docs/implementation/architecture/teamx-delivery-dependencies.zh.md)。
+自定义 selected/v1 配方现可沿原流水线制作归档；standard 使用支持新组合合同的包内安装器或 CLI，core 仍只验包、init／启动和宿主依赖，不增加常驻安装范围。同组合离线升级保留，平台或资源变体变化均按跨组合拒绝。自定义组合不进入默认在线渠道。依赖供应的历史证据见[实施记录](../docs/implementation/architecture/teamx-delivery-dependencies.zh.md)。
 
-P5b.1b 已将 smoke、doctor 和服务归档接到同一供应投影。新包的 `build.packaging_contract` 为 `delivery/v1`，安装／程序／备份记录保存稳定组合；同组合版本更新保留，跨组合替换拒绝，旧记录缺组合时按默认全集解释。自定义在线升级在下载前提示改用精确离线归档，安装范围仍只接受本机 standard 常驻包。资源变体仍为 `legacy-full/v1`，自定义归档生产仍关闭。生成运行侧窄投影使用 `node scripts/generate-delivery-policy.mjs`，原打包预检查会拒绝生成物漂移。详见[交付消费者记录](../docs/implementation/architecture/teamx-delivery-consumers.zh.md)。
+P5b.1b 已将 smoke、doctor 和服务归档接到同一供应投影。新包的 `build.packaging_contract` 为 `delivery/v1`，安装／程序／备份记录保存稳定组合；同组合版本更新保留，跨组合替换拒绝，旧记录缺组合时按默认全集解释。自定义在线升级在下载前提示改用精确离线归档，安装范围仍只接受本机 standard 常驻包。省略资源变体仍为 `legacy-full/v1`；显式 `selected/v1` 的隔离资源及原／派生输入盘点见[所选资源记录](../docs/implementation/architecture/teamx-selected-resources.zh.md)。切换这两种资源变体也会改变组合，原实例不能直接跨变体升级。生成运行侧窄投影使用 `node scripts/generate-delivery-policy.mjs`，原打包预检查会拒绝生成物漂移。交付合同历史证据见[消费者记录](../docs/implementation/architecture/teamx-delivery-consumers.zh.md)，真实归档／安装验收入口为 `python3 build/delivery_matrix.py --output NEW_DIR`；本机八组合 standard、两份 core 和同组合新版的联合结果见[交付结案记录](../docs/implementation/architecture/teamx-delivery-closure.zh.md)，其他正式目标仍按原发布门槛验收。

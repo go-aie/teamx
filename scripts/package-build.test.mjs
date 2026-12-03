@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as p from 'node:path';
 import { hash, writeJSON } from './package-lib.mjs';
-import { acceptCandidate, checkPackagedBuild, packageBuildRecord } from './package-build.mjs';
+import { acceptCandidate, checkPackagedBuild, packageBuildRecord, checkResourceInputs, checkSourceInputs, compilePrograms } from './package-build.mjs';
 import { binaryTarget } from './package-platform.mjs';
 
 function fixture(t) {
@@ -36,13 +36,33 @@ function fixture(t) {
   return { bundle, directory, manifest, check: () => checkPackagedBuild(bundle, manifest) };
 }
 
-test('resource preflight does not enter packaging before derived input acceptance', t => {
+test('legacy resource preflight cannot masquerade as selected resource evidence', t => {
   const temp = fs.mkdtempSync(p.join(os.tmpdir(), 'teamx-resource-preflight-'));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const builder = p.join(temp, 'builder.mjs');
   fs.writeFileSync(builder, '#!/usr/bin/env node\nconsole.log(JSON.stringify({recipe:{resources:{generator:"teamx.resources/v1"}}}));\n', { mode: 0o755 });
   assert.throws(() => acceptCandidate({ builder, root: temp, recipe: 'fixture.json', binary: process.execPath,
-    records: temp, target: binaryTarget(process.execPath), env: process.env }), /preflight only/);
+    records: temp, target: binaryTarget(process.execPath), env: process.env }), /Unsupported resource derivation/);
+});
+
+test('selected compiler inputs retain original and derived provenance during packaging', t => {
+  const root=fs.mkdtempSync(p.join(os.tmpdir(),'teamx-derived-package-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const derived=p.join(root,'derived');fs.mkdirSync(derived);
+  fs.writeFileSync(p.join(root,'embed.go'),'original');fs.writeFileSync(p.join(derived,'embed.go'),'selected');
+  const original=hash('original'),selected=hash('selected');
+  const accepted={recipe:{composition:{resource_variant:'selected/v1'},resources:{generator:'teamx.resources/v2',directory:derived,
+    original_inputs:{'embed.go':original},derived_inputs:{'embed.go':selected}}},programs:[],build_inputs:[{path:'embed.go',sha256:selected}]};
+  checkResourceInputs(accepted);
+  const {inputs}=compilePrograms({accepted,root,bundle:root,env:process.env});
+  assert.deepEqual(inputs,[{path:'embed.go',sha256:original,derived_sha256:selected}]);
+  checkSourceInputs(accepted,root,inputs);
+  accepted.build_inputs[0].sha256=original;assert.throws(()=>checkResourceInputs(accepted),/SDK inputs differ/);
+  accepted.build_inputs[0].sha256=selected;
+  fs.writeFileSync(p.join(derived,'embed.go'),'changed');assert.throws(()=>checkSourceInputs(accepted,root,inputs),/Derived source changed/);
+  fs.writeFileSync(p.join(derived,'embed.go'),'selected');fs.writeFileSync(p.join(root,'embed.go'),'changed');
+  assert.throws(()=>checkSourceInputs(accepted,root,inputs),/Source changed/);
+  delete accepted.recipe.resources;assert.throws(()=>checkResourceInputs(accepted),/require derived/);
 });
 
 test('package links original Build digests to bytes after signing without rewriting SDK evidence', t => {

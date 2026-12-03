@@ -1,0 +1,83 @@
+// Code generated from platform-contributions.mjs.tmpl; DO NOT EDIT.
+{{if .Lark}}import {createLarkCards} from "./features/interaction-cards/lark.mjs";
+{{end}}{{if .GitLab}}import {createGitLabCards} from "./features/interaction-cards/gitlab.mjs";
+{{end}}{{if .Scion}}import {createScionCards} from "./features/interaction-cards/scion.mjs";
+{{end}}{{if .GitLab}}import {createGitLabInteractionAuthorization} from "./features/gitlab-authorization.mjs";
+{{end}}
+// Generated static imports follow the build selection. Instantiate allowed
+// providers after the scope's capability snapshot is known.
+export function createSelectedPlatformCards(context, providers, connectionsUI) {
+ const selected=new Set(providers.filter(p=>p.allowed).map(p=>p.provider)),factories=[];
+ let scion=null;
+{{if .Lark}} if(selected.has("lark"))factories.push(...createLarkCards(context));
+{{end}}{{if .GitLab}} if(selected.has("gitlab"))factories.push(...createGitLabCards({...context,authorization:createGitLabInteractionAuthorization(context)}));
+{{end}}{{if .Scion}} if(selected.has("scion")){scion=createScionCards({...context,connectionsUI});factories.push(...scion.factories);}
+{{end}} return {factories,scion};
+}
+
+{{if .GitLab}}import {gitlabMessages} from "./features/notification-gitlab.mjs";
+{{end}}{{if .Lark}}import {larkMessages} from "./features/notification-lark.mjs";
+{{end}}{{if .Scion}}import {scionMessages} from "./features/notification-scion.mjs";
+{{end}}
+const messageContributions = [{{if .GitLab}}gitlabMessages, {{end}}{{if .Lark}}larkMessages, {{end}}{{if .Scion}}scionMessages, {{end}}];
+
+// Read the current scope's existing Catalog projection; no account queries or
+// separate selection state. `allowed` restricts actions, not saved facts.
+export function createSelectedPlatformMessages(providers, contributions = messageContributions) {
+  const ids = new Set();
+  for (const contribution of contributions) {
+    if (!contribution.provider || ids.has(contribution.provider)) throw Error(`duplicate message provider: ${contribution.provider}`);
+    ids.add(contribution.provider);
+  }
+  const metadata = source => (providers() || []).find(p => p.provider === source?.provider);
+  const selected = source => metadata(source) && contributions.find(c => c.provider === source.provider);
+  function participant(source, person) {
+    if (!person) return "未知发送者";
+    return selected(source)?.participant?.(person) || person.name || person.id?.value || "未知发送者";
+  }
+  return {
+    present(source = {}, item = source) {
+      const context = item.conversation || item.context;
+      const contribution = selected(source);
+      return {
+        title:`${source.provider || "未知平台"} / ${source.channel || "未知频道"}`,
+        sender:item.sender ? participant(source,item.sender) : "",
+        context:context && {label:context.name || "会话名称未获取",url:context.url},
+        unavailable:!contribution,
+        ...contribution?.present?.(source,item,metadata(source)),
+        avatarLabel:contribution?.avatarLabel,
+      };
+    },
+    participant,
+    markdownOptions(info, operator, source, locator) {
+      return selected(source)?.markdownOptions?.(info,operator,source,locator);
+    },
+  };
+}
+
+{{if .Lark}}import {createLarkSettings} from "./features/lark-settings.mjs";
+{{end}}{{if .GitLab}}import {createGitLabSettings} from "./features/gitlab-settings.mjs";
+{{end}}{{if .Scion}}import {createScionSettings} from "./features/scion-settings.mjs";
+{{end}}import {spaceCapabilities} from "./space-context.mjs";
+
+// Select all platform forms at this same static assembly point.
+// No second registry or selection state: read the current Catalog projection.
+export function createSelectedPlatformSettings(context) {
+  const lark = {{if .Lark}}createLarkSettings(context){{else}}emptySettings(["restoreAuthorization","readAuthorization","connectionOrigin","renderLarkAccount","detectLarkPlatform","cancelLarkAuth","beginLarkAuth","clearLarkConfirmation","larkAuthButton","clearLarkAuthView","resetLarkSetup","closeLarkControls","larkProfileDraft","connectionBrand","renderForm","resetForm","saveProfile","imageUploadStatus"]){{end}};
+  const scion = {{if .Scion}}createScionSettings(context){{else}}emptySettings(["readAuthorization","detectScionPlatform","cancelScionAuth","logoutScion","clearScionConfirmation","scionProfileDraft","renderForm","resetForm","saveProfile","clearSecret","dismissConfirmation","connectionOrigin"]){{end}};
+  const gitlab = {{if .GitLab}}createGitLabSettings(context){{else}}emptySettings(["readAuthorization","restoreAuthorization","resetApplicationEditor","setGitLabScopes","discoverGitLabSetup","renderGitLabAccount","cancelGitLabAuth","beginGitLabApplicationEdit","beginGitLabAuth","clearGitLabConfirmation","gitlabSetupFeedback","startGitLabAuth","renderGitLabSave","configureGitLabPlatform","renderForm","resetForm","clearSecret","dismissConfirmation","hasApplicationDraft"]){{end}};
+  return {
+    gitlab, scion, lark,
+    reconcile(providers, identity) {
+      lark.reconcile(providers.some(p => p.provider === "lark" && p.allowed) && spaceCapabilities().lark !== false, JSON.stringify(identity));
+      gitlab.reconcile(providers.some(p => p.provider === "gitlab" && p.allowed) && spaceCapabilities().gitlab !== false, JSON.stringify(identity));
+      scion.reconcile(providers.some(p => p.provider === "scion" && p.allowed) && spaceCapabilities().scion !== false, JSON.stringify(identity));
+    },
+  };
+}
+
+// Absent providers keep the shared coordinator API inert; no platform imports,
+// DOM, state, requests or notification readers are created.
+function emptySettings(methods) {
+  return {connection:Object.fromEntries(methods.map(name=>[name,()=>undefined])),notifications:null,reconcile(){}};
+}

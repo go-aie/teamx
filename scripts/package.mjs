@@ -11,14 +11,14 @@ import {
   inventoryFile
 } from './package-lib.mjs';
 import { checkBinaries } from './package-platform.mjs';
-import { hasDependency, checkManifestProfile, deliveryPolicyPath } from './package-profiles.mjs';
+import { hasDependency, checkManifestProfile, deliveryPolicyPath, packageName } from './package-profiles.mjs';
 import { checkDependencySupply, deliveryAssets, dependencyRecords } from './package-delivery.mjs';
 import { assertReleaseSource, releaseBatch } from './package-release-source.mjs';
 import { signingPolicy, signBundle, notarizeBundle } from './package-signing.mjs';
 import { compressArchive } from './package-archive.mjs';
 import { preparePackageDependencies } from './package-dependencies.mjs';
 import { progress } from './package-progress.mjs';
-import { buildTool, buildCandidate, acceptCandidate, compilePrograms, preserveBuild, packageBuildRecord, checkPackagedBuild } from './package-build.mjs';
+import { buildTool, buildCandidate, acceptCandidate, compilePrograms, preserveBuild, packageBuildRecord, checkPackagedBuild, checkSourceInputs } from './package-build.mjs';
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
 // Public distribution files must be readable/executable by the service account,
 // even when the operator protects deployment evidence with umask 077.
@@ -171,8 +171,9 @@ try {
     finishStage = undefined;
     console.log(JSON.stringify({ status: 'accepted', ...accepted.link, programs: accepted.programs, delivery: plan }, null, 2));
   } else {
-    must(accepted.link.composition.default, 'Custom candidates are check-only until P5b; use --accept-only');
-    const name = `teamx-${version}-${opts.target}-${opts.profile}`;
+    must(accepted.link.composition.default || accepted.link.composition.resource_variant === 'selected/v1',
+      'Custom archives require selected/v1 resources; use --accept-only for legacy resource candidates');
+    const name = packageName(version, opts.target, opts.profile, accepted.link.composition);
     finishStage();
     finishStage = undefined;
     const lockPath = p.join(out, `.${name}.build-lock`);
@@ -217,11 +218,7 @@ try {
     const { programs, inputs: sourceInputs } = timing.step('compile selected helpers', () => compilePrograms({ accepted, root, bundle, env: buildEnv }));
     const recordDirectory = preserveBuild(built.RecordPath, bundle);
     verifyCandidate();
-    for (const input of [...sourceInputs, ...packagingInputs])
-      must(
-        hash(fs.readFileSync(p.join(root, input.path))) === input.sha256,
-        `Source changed during build: ${input.path}`
-      );
+    checkSourceInputs(accepted, root, [...sourceInputs, ...packagingInputs]);
     const signing = opts.channel === 'release'
       ? signBundle(bundle, root, opts.target, opts['macos-signing'] || 'unsigned') : undefined;
     finishStage = timing.start('inventory and manifest');
@@ -288,9 +285,7 @@ try {
         : [p.join(root, 'scripts/package-quick.mjs'), bundle, report],
       { stdio: 'inherit' }
     ));
-    for (const input of [...sourceInputs, ...packagingInputs])
-      must(hash(fs.readFileSync(p.join(root, input.path))) === input.sha256,
-        `Source changed during archive verification: ${input.path}`);
+    checkSourceInputs(accepted, root, [...sourceInputs, ...packagingInputs]);
     verifyCandidate();
     checkPackagedBuild(bundle, manifest);
     if (opts.channel === 'release') assertReleaseSource(root, opts.version, commit);

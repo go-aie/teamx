@@ -71,7 +71,7 @@ func DefaultComposition() Composition {
 	return c
 }
 func (c Composition) Validate() error {
-	if c.SchemaVersion != 1 || c.FixedBase != "file-dsh/v1" || c.ResourceVariant != "legacy-full/v1" || c.Platforms == nil || c.Entries == nil || c.ID != c.digest() {
+	if c.SchemaVersion != 1 || c.FixedBase != "file-dsh/v1" || (c.ResourceVariant != "legacy-full/v1" && c.ResourceVariant != "selected/v1") || c.Platforms == nil || c.Entries == nil || c.ID != c.digest() {
 		return errors.New("unknown or invalid composition identity")
 	}
 	if !slices.IsSorted(c.Platforms) || !slices.IsSorted(c.Entries) {
@@ -96,7 +96,8 @@ func (c Composition) Validate() error {
 			return errors.New("missing composition platform entry")
 		}
 	}
-	if c.Default != (c.ID == DefaultComposition().ID) {
+	d := DefaultComposition()
+	if c.Default != (slices.Equal(c.Platforms, d.Platforms) && slices.Equal(c.Entries, d.Entries)) {
 		return errors.New("composition default mismatch")
 	}
 	return nil

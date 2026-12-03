@@ -617,7 +617,7 @@ export async function createApp(overrides = {}) {
     env, membersUI, workspaceUI, runtime, roomsUI, settingsUI, connectionsUI, onboardingUI, layoutUI, scionUI, gitlabUI, larkUI
   }));
   install(membersUI, createMembers({
-    env, runtime, notificationsUI, workspaceUI, onboardingUI, inboxUI, roomsUI, layoutUI, policyUI, conversationUI, connectionsUI, settingsUI, userMenuUI
+    env, runtime, notificationsUI, workspaceUI, onboardingUI, inboxUI, roomsUI, layoutUI, policyUI, conversationUI, connectionsUI, settingsUI, userMenuUI, larkUI
   }));
   install(policyUI, createPolicy({
     env, membersUI, runtime, settingsUI, conversationUI

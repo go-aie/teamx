@@ -17,10 +17,11 @@ import (
 )
 
 const (
-	TeamXModule      = "github.com/go-aie/teamx"
-	SDKVersion       = "v0.0.0-20261202100700-2752aefedf05"
-	GeneratorVersion = "teamx.main/v1"
-	ResourceVariant  = "legacy-full/v1"
+	TeamXModule       = "github.com/go-aie/teamx"
+	SDKVersion        = "v0.0.0-20261202100700-2752aefedf05"
+	GeneratorVersion  = "teamx.main/v1"
+	ResourceVariant   = "legacy-full/v1"
+	SelectedResources = "selected/v1"
 )
 
 var platforms = platformNames()
@@ -37,13 +38,14 @@ type Tool struct {
 }
 
 type Recipe struct {
-	Tools         []Tool    `json:"tools,omitempty"`
-	SchemaVersion int       `json:"schema_version"`
-	TeamXVersion  string    `json:"teamx_version"`
-	Platforms     *[]string `json:"platforms,omitempty"`
-	Profile       string    `json:"profile,omitempty"`
-	Channel       string    `json:"channel,omitempty"`
-	Version       string    `json:"version,omitempty"`
+	ResourceVariant string    `json:"resource_variant,omitempty"`
+	Tools           []Tool    `json:"tools,omitempty"`
+	SchemaVersion   int       `json:"schema_version"`
+	TeamXVersion    string    `json:"teamx_version"`
+	Platforms       *[]string `json:"platforms,omitempty"`
+	Profile         string    `json:"profile,omitempty"`
+	Channel         string    `json:"channel,omitempty"`
+	Version         string    `json:"version,omitempty"`
 }
 
 type Composition struct {
@@ -84,7 +86,7 @@ func Decode(r io.Reader) (Normalized, error) {
 		}
 		name := key.(string)
 		switch name {
-		case "schema_version", "teamx_version", "platforms", "profile", "channel", "version", "tools":
+		case "schema_version", "teamx_version", "platforms", "profile", "channel", "version", "tools", "resource_variant":
 		default:
 			return Normalized{}, fmt.Errorf("unknown recipe field %q", name)
 		}
@@ -193,7 +195,13 @@ func Normalize(r Recipe) (Normalized, error) {
 		entries = append(entries, tool.Package)
 	}
 	slices.Sort(entries)
-	c := Composition{SchemaVersion: 1, Platforms: selected, Entries: entries, FixedBase: "file-dsh/v1", ResourceVariant: ResourceVariant}
+	if r.ResourceVariant == "" {
+		r.ResourceVariant = ResourceVariant
+	}
+	if r.ResourceVariant != ResourceVariant && r.ResourceVariant != SelectedResources {
+		return Normalized{}, fmt.Errorf("unknown resource_variant %q", r.ResourceVariant)
+	}
+	c := Composition{SchemaVersion: 1, Platforms: selected, Entries: entries, FixedBase: "file-dsh/v1", ResourceVariant: r.ResourceVariant}
 	// Version updates, supply, paths and metadata do not define an upgrade boundary.
 	identity := struct {
 		SchemaVersion   int      `json:"schema_version"`

@@ -51,7 +51,7 @@ func BuildIsolated(ctx context.Context, n Normalized, sourceDir, outputDir strin
 
 func build(ctx context.Context, n Normalized, sourceDir, outputDir string, isolated bool) (builder.Result, error) {
 	// Do not accept hand-edited normalized values or caller-owned slices.
-	raw := Recipe{Tools: n.Tools, SchemaVersion: n.SchemaVersion, TeamXVersion: n.TeamXVersion, Platforms: &n.Composition.Platforms, Profile: n.Profile, Channel: n.Channel, Version: n.Version}
+	raw := Recipe{ResourceVariant: n.Composition.ResourceVariant, Tools: n.Tools, SchemaVersion: n.SchemaVersion, TeamXVersion: n.TeamXVersion, Platforms: &n.Composition.Platforms, Profile: n.Profile, Channel: n.Channel, Version: n.Version}
 	fixed, err := Normalize(raw)
 	if err != nil || !reflect.DeepEqual(fixed, n) {
 		return builder.Result{}, fmt.Errorf("invalid normalized recipe: %v", err)
@@ -81,7 +81,7 @@ func build(ctx context.Context, n Normalized, sourceDir, outputDir string, isola
 		return builder.Result{}, err
 	}
 	recipe := BuildRecipe{Normalized: fixed, Source: source, Metadata: meta, Target: target}
-	if isolated {
+	if isolated || n.Composition.ResourceVariant == SelectedResources {
 		recipe.Resources, err = createResourceView(ctx, recipe, outputDir+".resources")
 		if err != nil {
 			return builder.Result{}, err

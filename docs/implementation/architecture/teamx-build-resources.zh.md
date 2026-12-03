@@ -1,6 +1,6 @@
 # 隔离资源构建机制与预验
 
-对应[选择性构建方案](../../GORDIS-PLUGIN-AND-SELECTIVE-BUILD-PLAN.zh.md)的 **P5b.3a，已完成**。P5b.3 的完整资源生成、八组合排除仍留给 3b；下一步是 P5b.2a Scion 前端切片。
+对应[选择性构建方案](../../GORDIS-PLUGIN-AND-SELECTIVE-BUILD-PLAN.zh.md)的 **P5b.3a，已完成**。本页保留 3a 当时的实施与证据；后续前端切片及 **P5b.3b 已完成**，完整资源生成、八组合排除与当前打包接纳见[所选资源记录](teamx-selected-resources.zh.md)，P5b.3 已闭合。
 
 ## 实现范围
 

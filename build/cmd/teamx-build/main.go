@@ -25,8 +25,8 @@ func run() error {
 	input := flag.String("recipe", "", "versioned recipe JSON file (required)")
 	source := flag.String("source", "", "explicit local TeamX Git root; omit to resolve the fixed published module")
 	output := flag.String("output-dir", "", "exclusive candidate/evidence directory for a new build")
-	isolated := flag.Bool("isolate-resources", false, "derive a controlled compiler source view (resource mechanism preflight)")
-	writeEmbed := flag.Bool("write-default-web-embed", false, "regenerate only SOURCE/internal/web/embed.go from its resource inventory")
+	isolated := flag.Bool("isolate-resources", false, "derive a controlled compiler source view (automatic for selected/v1 recipes)")
+	writeEmbed := flag.Bool("write-default-web-embed", false, "regenerate default Web embed and static platform contributions from SOURCE rules")
 	binary := flag.String("verify-binary", "", "verify an existing SDK binary without rebuilding")
 	records := flag.String("build-record", "", "SDK record directory for -verify-binary")
 	timeout := flag.Duration("timeout", 5*time.Minute, "total native build deadline")
@@ -39,7 +39,14 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(filepath.Join(*source, "internal/web/embed.go"), raw, 0644)
+		contributions, err := recipe.DefaultPlatformContributions(*source)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(*source, "internal/web/embed.go"), raw, 0644); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(*source, "internal/web/assets/platform-contributions.mjs"), contributions, 0644)
 	}
 	if *input == "" || (*output == "" && *binary == "") || (*binary == "") != (*records == "") || (*output != "" && *binary != "") || flag.NArg() != 0 || *timeout <= 0 {
 		return fmt.Errorf("usage: teamx-build -recipe FILE [-source ROOT] (-output-dir DIR [-isolate-resources] | -verify-binary FILE -build-record DIR) [-timeout 5m]")

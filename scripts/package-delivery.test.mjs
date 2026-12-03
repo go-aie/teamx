@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import p from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deliveryPlan, checkManifestProfile, readProfileLock } from './package-profiles.mjs';
+import { deliveryPlan, checkManifestProfile, readProfileLock, packageName } from './package-profiles.mjs';
 import { checkAcceptedDelivery, checkDependencySupply, deliveryAssets, dependencyRecords } from './package-delivery.mjs';
 import { assemblePlatformDependencies, checkBinaries } from './package-platform.mjs';
 import { dependencyCacheIdentity } from './package-dependencies.mjs';
@@ -18,6 +18,17 @@ const lock = readProfileLock();
 const names = ['gitlab', 'lark', 'scion'];
 const cli = { gitlab: 'glab', lark: 'lark-cli', scion: 'scn' };
 const combinations = Array.from({ length: 8 }, (_, mask) => makeComposition(names.filter((_, i) => mask & (1 << i))));
+
+test('archive and lock names distinguish all custom compositions and preserve default channel names', () => {
+  const outputs = combinations.map(c => packageName('v1.2.3', 'darwin-arm64', 'standard', c));
+  assert.equal(new Set(outputs).size, 8);
+  assert.equal(outputs[7], 'teamx-v1.2.3-darwin-arm64-standard');
+  assert.equal(packageName('v1.2.3', 'darwin-arm64', 'standard'), outputs[7]);
+  for (const [index, c] of combinations.entries()) {
+    if (!c.default) assert.ok(outputs[index].endsWith('-' + c.id));
+    assert.throws(() => packageName('v1.2.3', 'darwin-arm64', 'standard', {...c, id: 'wrong'}), /identity/);
+  }
+});
 const temp = t => {
   const path = fs.mkdtempSync(p.join(os.tmpdir(), 'teamx-delivery-'));
   t.after(() => fs.rmSync(path, { recursive: true, force: true }));

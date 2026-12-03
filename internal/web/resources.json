@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "assets": [
     "assets/access.css",
     "assets/access.html",
@@ -130,5 +130,42 @@
     "assets/vendor/temporal.mjs",
     "assets/view-return.mjs",
     "assets/workspace-file-path.mjs"
-  ]
+  ],
+  "platforms": {
+    "gitlab": [
+      "assets/features/gitlab-application-form.mjs",
+      "assets/features/gitlab-authorization.mjs",
+      "assets/features/gitlab-connect-form.mjs",
+      "assets/features/gitlab-connection.mjs",
+      "assets/features/gitlab-notifications.mjs",
+      "assets/features/gitlab-settings-dom.mjs",
+      "assets/features/gitlab-settings.mjs",
+      "assets/features/interaction-cards/gitlab.mjs",
+      "assets/features/notification-gitlab.mjs",
+      "assets/styles/gitlab.css"
+    ],
+    "lark": [
+      "assets/features/interaction-cards/lark.mjs",
+      "assets/features/lark-capabilities.mjs",
+      "assets/features/lark-connection.mjs",
+      "assets/features/lark-notifications.mjs",
+      "assets/features/lark-settings-dom.mjs",
+      "assets/features/lark-settings.mjs",
+      "assets/features/notification-lark.mjs",
+      "assets/styles/lark.css"
+    ],
+    "scion": [
+      "assets/features/interaction-cards/scion.mjs",
+      "assets/features/notification-scion.mjs",
+      "assets/features/scion-account-login.mjs",
+      "assets/features/scion-authorization.mjs",
+      "assets/features/scion-connection.mjs",
+      "assets/features/scion-instance.mjs",
+      "assets/features/scion-notifications.mjs",
+      "assets/features/scion-settings-dom.mjs",
+      "assets/features/scion-settings.mjs",
+      "assets/features/scion-workspace.mjs",
+      "assets/styles/scion.css"
+    ]
+  }
 }

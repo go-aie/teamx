@@ -1,4 +1,3 @@
-import {imageUploadStatus} from "./lark-capabilities.mjs";
 import { agentName } from "../agent-names.mjs";
 import { compactViewport } from "../client.mjs";
 import { createActivityReader, sameService } from "../client.mjs";
@@ -9,7 +8,7 @@ import { beginRead, readState } from "../read-state.mjs";
 import { isSessionRecovering as recovering, isExecutionPending, memberExecutionFailed as runtimeFailed, memberExecutionMessage } from "../member-execution.mjs";
 
 // Member inspection, private activity, CLI tools and platform summaries.
-export function createMembers({ env, runtime, notificationsUI, workspaceUI, onboardingUI, inboxUI, roomsUI, layoutUI, policyUI, conversationUI, connectionsUI, settingsUI, userMenuUI }) {
+export function createMembers({ env, runtime, notificationsUI, workspaceUI, onboardingUI, inboxUI, roomsUI, layoutUI, policyUI, conversationUI, connectionsUI, settingsUI, userMenuUI, larkUI }) {
   const { document, window, Option, ResizeObserver, request } = env;
   const { state, $, notice, rpc, currentView, refresh, discussionBusy, storage } = runtime;
 
@@ -334,7 +333,7 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
         const hint=document.createElement("span");hint.className="member-platform-account-reason";
         const imageActions=selection.availability.image_actions || [];
         const imageTargets=[["message.send_self","本人"],["message.send","指定群"]].filter(([operation])=>imageActions.includes(operation)).map(([,label])=>label);
-        hint.textContent=`${imageUploadStatus(imageUpload)}；${imageTargets.length ? `图文范围：${imageTargets.join("、")}` : "图文发送尚未开放"}`;
+        hint.textContent=`${larkUI.imageUploadStatus(imageUpload)}；${imageTargets.length ? `图文范围：${imageTargets.join("、")}` : "图文发送尚未开放"}`;
         hint.dataset.kind="status";accountActions.append(hint);
         if(imageUpload.next_action && imageUpload.state!=="ready" && imageUpload.state!=="unsupported") {
           const repair=document.createElement("button");repair.type="button";repair.className="text-button button-compact";

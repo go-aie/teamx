@@ -66,7 +66,7 @@ func TestResourceDerivationBoundaries(t *testing.T) {
 			case "missing":
 				delete(original, "internal/web/assets/a.mjs")
 			case "unknown-schema":
-				original[webManifest] = []byte(`{"schema_version":2,"assets":["assets/a.mjs"]}`)
+				original[webManifest] = []byte(`{"schema_version":3,"assets":["assets/a.mjs"]}`)
 			case "extra-json":
 				original[webManifest] = append(append([]byte{}, manifest...), []byte(` {}`)...)
 			}

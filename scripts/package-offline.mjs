@@ -3,6 +3,7 @@ import * as p from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { must, run } from './package-lib.mjs';
+import { packageName } from './package-profiles.mjs';
 
 const targets = ['darwin-arm64', 'darwin-amd64', 'linux-arm64', 'linux-amd64'];
 function fileDigest(file) {
@@ -42,7 +43,7 @@ export function packageOffline(archive, { output, sha256 } = {}) {
   must(manifest.schema_version === 1 && manifest.profile === 'standard', 'Offline installation requires a standard archive');
   must(targets.includes(manifest.target) && typeof manifest.version === 'string' &&
     /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(manifest.version) &&
-    stem === `teamx-${manifest.version}-${manifest.target}-standard`, 'Archive name and manifest identity differ');
+    stem === packageName(manifest.version, manifest.target, 'standard', manifest.composition), 'Archive name and manifest identity differ');
   const installer = run('tar', ['-xOzf', archive, `${stem}/install.sh`]);
   must(installer.startsWith('#!') && !installer.includes('\0'), 'Archive installer must be a nonempty shell script');
 

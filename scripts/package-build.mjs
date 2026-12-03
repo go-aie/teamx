@@ -23,7 +23,7 @@ export function acceptCandidate({ builder, root, recipe, binary, records, target
   const accepted = JSON.parse(run(builder, ['-recipe', recipe, '-source', root,
     '-verify-binary', binary, '-build-record', records], { env, timeout: 60000 }));
 
-  must(!accepted.recipe.resources, 'Isolated resource candidates are preflight only; packaging requires P5b.3b input acceptance');
+  checkResourceInputs(accepted);
   const link = accepted.link;
   must(link.target === target && link.profile === profile && link.channel === channel,
     'Build target/profile/channel mismatch');
@@ -47,6 +47,7 @@ export function acceptCandidate({ builder, root, recipe, binary, records, target
 // All helper compilation and input discovery consume the checked selection;
 // neither operation queries cmd/teamx or bundle-files.json's legacy build list.
 export function compilePrograms({ accepted, root, bundle, env }) {
+  checkResourceInputs(accepted);
   const packages = accepted.programs.map(program => program.package);
   const inputs = new Map(accepted.build_inputs.map(input => [input.path, input.sha256]));
   if (packages.length) {
@@ -68,7 +69,39 @@ export function compilePrograms({ accepted, root, bundle, env }) {
     run('go', args, { cwd: root, env, timeout: 120000 });
     programs.push({ ...program, command: ['go', ...args], compiled_sha256: hash(fs.readFileSync(p.join(bundle, program.destination))) });
   }
-  return { programs, inputs: [...inputs].sort(([a], [b]) => a.localeCompare(b)).map(([path, sha256]) => ({ path, sha256 })) };
+  const resources = accepted.recipe.resources;
+  return { programs, inputs: [...inputs].sort(([a], [b]) => a.localeCompare(b)).map(([path, sha256]) => {
+    const original = resources?.original_inputs[path];
+    return original && original !== sha256 ? { path, sha256: original, derived_sha256: sha256 } : { path, sha256 };
+  }) };
+}
+
+// Verify reports SDK compiler inputs. Their bytes can differ from the original
+// checkout only through the recorded, independently verified derivation.
+export function checkResourceInputs(accepted) {
+  const resources = accepted.recipe.resources;
+  const selected = accepted.recipe.composition?.resource_variant === 'selected/v1';
+  if (!resources) { must(!selected, 'Selected resources require derived input evidence'); return; }
+  must(selected && resources.generator === 'teamx.resources/v2', 'Unsupported resource derivation for packaging');
+  must(accepted.build_inputs?.length > 0 && accepted.build_inputs.every(input =>
+    resources.derived_inputs[input.path] === input.sha256), 'SDK inputs differ from derived resource evidence');
+}
+
+// Helpers compile from upstream source. Main-program compiler inputs remain
+// separately attributed to the derived view; rule/original drift is checked by
+// the builder on every acceptance, including after archive smoke.
+export function checkSourceInputs(accepted, root, inputs) {
+  for (const input of inputs) {
+    must(hash(fs.readFileSync(p.join(root, input.path))) === input.sha256,
+      `Source changed during build: ${input.path}`);
+    if (input.derived_sha256) {
+      const resources = accepted.recipe.resources;
+      must(resources?.original_inputs[input.path] === input.sha256 &&
+        resources.derived_inputs[input.path] === input.derived_sha256 &&
+        hash(fs.readFileSync(p.join(resources.directory, input.path))) === input.derived_sha256,
+        `Derived source changed during build: ${input.path}`);
+    }
+  }
 }
 
 export function preserveBuild(records, bundle) {
@@ -117,6 +150,16 @@ export function checkPackagedBuild(bundle, manifest) {
   must(build.binary_sha256 === link.binary_sha256 && json(p.join(directory, 'record.json')).binarySHA256 === link.binary_sha256,
     'Packaged compile digest mismatch');
   const sdk = json(p.join(directory, 'record.json'));
+  const recipe = json(p.join(directory, 'recipe.json'));
+  if (manifest.composition.resource_variant === 'selected/v1') {
+    const resources = recipe.resources;
+    must(resources?.generator === 'teamx.resources/v2', 'Missing selected resource evidence');
+    const inputs = sdk.inputs?.filter(input => input.module === 'github.com/go-aie/teamx');
+    must(inputs?.length === 1 && Object.entries(inputs[0].files).every(([name, sum]) =>
+      resources.derived_inputs[name] === sum && manifest.source.build_inputs.some(input => input.path === name &&
+        input.sha256 === resources.original_inputs[name] && (input.derived_sha256 || input.sha256) === sum)),
+      'Packaged source/derived inputs mismatch');
+  }
   for (const [name, sum] of Object.entries(sdk.generatedSHA256)) {
     must(!p.isAbsolute(name) && !name.split('/').includes('..'), 'Unsafe generated Build path');
     must(hash(fs.readFileSync(p.join(directory, 'project', name))) === sum, `Packaged generated digest mismatch: ${name}`);

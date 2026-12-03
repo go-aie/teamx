@@ -49,7 +49,12 @@ def main():
     exported = run('export-head', ['git', 'rev-parse', 'HEAD']).strip()
     # Only these task-owned root changes are overlaid on HEAD. No worktree copy,
     # credentials, local config or unrelated uncommitted user changes enter it.
-    overlays = ['internal/web/resources.json', 'internal/web/embed.go']
+    overlays = ['internal/web/resources.json', 'internal/web/embed.go',
+                'internal/web/platform-contributions.mjs.tmpl',
+                'internal/web/assets/platform-contributions.mjs',
+                'internal/web/assets/application.mjs',
+                'internal/web/assets/features/lark-settings.mjs',
+                'internal/web/assets/features/members.mjs']
     origin = {name: sha(repo / name) for name in overlays}
     git_env = dict(env, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
                    GIT_AUTHOR_NAME='Resource Fixture', GIT_AUTHOR_EMAIL='fixture@example.invalid',

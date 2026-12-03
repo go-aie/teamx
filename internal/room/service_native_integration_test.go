@@ -6,9 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +34,7 @@ func TestServiceNativeLaunchAgentArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	output, _ = filepath.EvalSymlinks(output)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	f, err := os.Open(archive)
 	if err != nil {
@@ -53,6 +56,11 @@ func TestServiceNativeLaunchAgentArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	composition, err := serviceReleaseComposition(release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Composition = &composition
 	if err := selectServiceRelease(r.Root, release); err != nil {
 		t.Fatal(err)
 	}
@@ -98,12 +106,19 @@ func TestServiceNativeLaunchAgentArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	label := fmt.Sprintf("com.teamx.server.test.%d.%d", os.Getpid(), time.Now().UnixNano())
-	unit = []byte(strings.ReplaceAll(string(unit), "<string>com.teamx.server</string>", "<string>"+label+"</string>"))
 	if err := os.WriteFile(r.Unit, unit, 0644); err != nil {
+		t.Fatal(err)
+	}
+	testUnit := filepath.Join(filepath.Dir(r.Unit), label+".plist")
+	isolatedUnit := []byte(strings.ReplaceAll(string(unit), "<string>com.teamx.server</string>", "<string>"+label+"</string>"))
+	if err := os.WriteFile(testUnit, isolatedUnit, 0644); err != nil {
 		t.Fatal(err)
 	}
 	runner := func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		for i, arg := range args {
+			if arg == r.Unit {
+				args[i] = testUnit
+			}
 			if strings.HasSuffix(arg, "/com.teamx.server") {
 				args[i] = strings.TrimSuffix(arg, "com.teamx.server") + label
 			}
@@ -117,14 +132,75 @@ func TestServiceNativeLaunchAgentArchive(t *testing.T) {
 		_ = serviceManager(cleanupCtx, runner, r, "stop")
 	})
 	checks := []string{}
-	if err := manager("start"); err != nil {
+	relatedArchives := map[string]string{}
+	// Run the supported CLI installation entry against the isolated registered
+	// scaffold. Only the OS job label/path is translated by the runner.
+	if err := runServiceWithManager([]string{"install", "--server-root", r.Root, "--home", r.Home,
+		"--archive", archive, "--sha256", digest}, io.Discard, io.Discard, runner); err != nil {
 		t.Fatal(err)
 	}
 	status, err := waitServiceStatus(ctx, r)
 	if err != nil || status["status"] != "setup_required" {
 		t.Fatal(status, err)
 	}
-	checks = append(checks, "real launchd starts archive without model Key exports; authenticated setup_required")
+	checks = append(checks, "service install CLI admits exact archive on isolated registration; real launchd starts without model keys; authenticated setup_required")
+	var installedGuidance map[string]any
+	if composition.ResourceVariant == "selected/v1" {
+		helper, err := filepath.Abs("../../build/installed_resources.py")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(ctx, "python3", helper, "--release", release, "--output", output)
+		if data, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("installed resources: %v: %s", err, data)
+		}
+		if err := readSnapshot(filepath.Join(output, "installed-resources.json"), &installedGuidance, 1<<20); err != nil {
+			t.Fatal(err)
+		}
+		checks = append(checks, "same installed binary HTTP bytes match SDK inputs; omitted resources return 404; offline ACP reads Skills")
+	}
+	if other := os.Getenv("TEAMX_TEST_SERVICE_OTHER_ARCHIVE"); other != "" {
+		f, err := os.Open(other)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum, err := serviceHash(f)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		relatedArchives["cross_composition_sha256"] = sum
+		before, err := serviceInventory(r.Home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		current, err := os.Readlink(filepath.Join(r.Root, "current"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rejectedBackup := filepath.Join(output, "rejected-backup")
+		if err := runServiceWithManager([]string{"upgrade", "--server-root", r.Root,
+			"--archive", other, "--sha256", sum, "--backup-dir", rejectedBackup}, io.Discard, io.Discard, runner); err == nil || !strings.Contains(err.Error(), "cross-composition") {
+			t.Fatalf("cross-composition archive: %v", err)
+		}
+		if _, err := os.Stat(rejectedBackup); !os.IsNotExist(err) {
+			t.Fatal("rejected upgrade created a backup", err)
+		}
+		after, err := serviceInventory(r.Home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prior, _ := json.Marshal(before)
+		next, _ := json.Marshal(after)
+		link, _ := os.Readlink(filepath.Join(r.Root, "current"))
+		if string(prior) != string(next) || current != link {
+			t.Fatal("rejected archive changed live state")
+		}
+		if _, err := authenticatedServiceStatus(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		checks = append(checks, "real cross-composition archive rejected before stop/backup; live data and current unchanged")
+	}
 	if err := manager("stop"); err != nil {
 		t.Fatal(err)
 	}
@@ -132,51 +208,94 @@ func TestServiceNativeLaunchAgentArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	backup := filepath.Join(output, "backup")
-	if err := createServiceBackup(r, backup); err != nil {
+	if os.Getenv("TEAMX_TEST_SERVICE_SMOKE_ONLY") != "1" {
+		backup := filepath.Join(output, "backup")
+		if err := createServiceBackup(r, backup); err != nil {
+			unlock()
+			t.Fatal(err)
+		}
 		unlock()
-		t.Fatal(err)
-	}
-	unlock()
-	time.Sleep(1500 * time.Millisecond)
-	if _, err := authenticatedServiceStatus(ctx, r); err == nil {
-		t.Fatal("explicit stop was undone")
-	}
-	checks = append(checks, "bootout settles home/data and remains stopped; consistent archive backup verified")
-	serviceTestFile(t, filepath.Join(r.Home, "model-operations/interrupted.json"), `{"committed":true,"status":"interrupted"}`, 0600)
-	unlock, err = acquireStoppedService(ctx, r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := restoreServiceBackup(ctx, r, backup); err != nil {
+		time.Sleep(1500 * time.Millisecond)
+		if _, err := authenticatedServiceStatus(ctx, r); err == nil {
+			t.Fatal("explicit stop was undone")
+		}
+		checks = append(checks, "bootout settles home/data and remains stopped; consistent archive backup verified")
+		if next := os.Getenv("TEAMX_TEST_SERVICE_NEXT_ARCHIVE"); next != "" {
+			f, err := os.Open(next)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum, err := serviceHash(f)
+			f.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			relatedArchives["same_composition_next_sha256"] = sum
+			if err := manager("start"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := waitServiceStatus(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+			if err := runServiceWithManager([]string{"upgrade", "--server-root", r.Root, "--archive", next,
+				"--sha256", sum, "--backup-dir", filepath.Join(output, "upgrade-backup")}, io.Discard, io.Discard, runner); err != nil {
+				t.Fatal(err)
+			}
+			updated, err := filepath.EvalSymlinks(filepath.Join(r.Root, "current"))
+			if err != nil || updated == release {
+				t.Fatal("upgrade requires a different real version", err)
+			}
+			physical, err := filepath.EvalSymlinks(filepath.Join(r.Root, "current/bin/teamx"))
+			if err != nil || physical != filepath.Join(updated, "bin/teamx") {
+				t.Fatal(physical, err)
+			}
+			if err := manager("stop"); err != nil {
+				t.Fatal(err)
+			}
+			checks = append(checks, "real same-composition version upgrade starts new installed binary and retains backup")
+		}
+		serviceTestFile(t, filepath.Join(r.Home, "model-operations/interrupted.json"), `{"committed":true,"status":"interrupted"}`, 0600)
+		unlock, err = acquireStoppedService(ctx, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := restoreServiceBackup(ctx, r, backup); err != nil {
+			unlock()
+			t.Fatal(err)
+		}
 		unlock()
-		t.Fatal(err)
+		if err := manager("start"); err != nil {
+			t.Fatal(err)
+		}
+		status, err = waitServiceStatus(ctx, r)
+		if err != nil || status["status"] != "setup_required" {
+			t.Fatal(status, err)
+		}
+		token, _ := os.ReadFile(filepath.Join(r.Home, "auth/admin-token"))
+		if string(token) != string(initialToken) {
+			t.Fatal("restore changed operator token")
+		}
+		checks = append(checks, "same-path backup restore restarts original archive and preserves authentication")
+		if err := manager("stop"); err != nil {
+			t.Fatal(err)
+		}
+		unlock, err = acquireStoppedService(ctx, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unlock()
+	} else {
+		unlock()
+		checks = append(checks, "installation smoke stops launchd and settles home/data")
 	}
-	unlock()
-	if err := manager("start"); err != nil {
-		t.Fatal(err)
-	}
-	status, err = waitServiceStatus(ctx, r)
-	if err != nil || status["status"] != "setup_required" {
-		t.Fatal(status, err)
-	}
-	token, _ := os.ReadFile(filepath.Join(r.Home, "auth/admin-token"))
-	if string(token) != string(initialToken) {
-		t.Fatal("restore changed operator token")
-	}
-	checks = append(checks, "same-path backup restore restarts original archive and preserves authentication")
-	if err := manager("stop"); err != nil {
-		t.Fatal(err)
-	}
-	unlock, err = acquireStoppedService(ctx, r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	unlock()
 	if _, err := verifyServiceRelease(release); err != nil {
 		t.Fatal(err)
 	}
-	report := map[string]any{"status": "passed", "archive_sha256": digest, "label": label, "checks": checks, "real_platforms": false, "host_reboot": false, "scope": "isolated native macOS launchd setup/stop/backup/restore; no real model or platform"}
+	physical, err := filepath.EvalSymlinks(filepath.Join(r.Root, "current/bin/teamx"))
+	if err != nil || physical != filepath.Join(release, "bin/teamx") {
+		t.Fatal(physical, err)
+	}
+	report := map[string]any{"status": "passed", "archive_sha256": digest, "related_archives": relatedArchives, "installed_guidance": installedGuidance, "composition": composition, "profile": "standard", "target": runtime.GOOS + "-" + runtime.GOARCH, "installed_binary": physical, "label": label, "checks": checks, "real_platforms": false, "host_reboot": false, "scope": "isolated native macOS launchd setup/stop/backup/restore; no real model or platform"}
 	b, _ := json.MarshalIndent(report, "", "  ")
 	if err := os.WriteFile(filepath.Join(output, "report.json"), b, 0600); err != nil {
 		t.Fatal(err)

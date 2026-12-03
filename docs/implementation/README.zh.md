@@ -83,6 +83,9 @@
 | [Scion 前端设置切片](architecture/platform-scion-settings.zh.md) | P5b.2a：专属 DOM／样式、按所选能力挂载／清理、共享日期与通知协调；默认／仅 Scion／排除的桌面手机页面通过，GitLab 后续见下一项 |
 | [GitLab 前端设置切片](architecture/platform-gitlab-settings.zh.md) | P5b.2b：连接／events／todos 专属 DOM、样式与按能力挂载清理，保持共用配置和独立频道；桌面手机三集合及 Scion／消息回归通过，后续 P5b.2c |
 | [飞书前端与共享装配结案](architecture/platform-lark-settings.zh.md) | P5b.2c：飞书表单／聊天选择／样式归平台，八集合挂载及生命周期、三平台浏览器与完整 Web 回归通过；P5b.2 闭合，资源排除留给 3b |
+| [所选平台资源生成与八组合排除](architecture/teamx-selected-resources.zh.md) | P5b.3b：同一平台集合生成静态 JS／CSS／HTML 模块与准确 embed、原／派生打包盘点，八集合及外部工具实际资源／HTTP／Skill／Chromium、默认归档完整 smoke 通过；P5b.3 闭合，安装及旧数据联合出口留 4 |
+| [归档、安装与兼容联合出口](architecture/teamx-delivery-closure.zh.md) | P5b.4：本机八组合 standard、core 代表及同组合新版共 11 份真实归档，8 组安装／停止、16 个浏览器页面、升级恢复与跨组合拒绝通过；其他正式目标保留各自产物门槛 |
+| [Linux 服务关键差异补验](architecture/teamx-delivery-linux.zh.md) | P5b.4 Linux：实际部署 standard／SRT 组合的原生归档、systemd、普通账号、真实 DSH／ACP、同组合升级及恢复功能补验通过；通用矩阵复用，现有服务未升级，失败轮及稳定性边界单列 |
 | [三平台选择与候选查询](architecture/platform-selections.zh.md) | P2r.2a.2：所选校验／分页／提交核验、原生 DTO 归平台；原版本重查、并发赢家、冻结回执与 Workspace 预留保持，无需迁移保存格式 |
 | [三平台完整连接与授权](architecture/platform-authorization.zh.md) | P2r.2a.3：飞书 setup／登录／补权／退出、Scion 原生登录／清理、GitLab OAuth／应用所有权及所选服务应用控制面；原 session／writer／flight／lease 和结清保持，JSON 无需迁移 |
 | [平台消息展示贡献](architecture/platform-messages.zh.md) | P2r.1c：聊天／Inbox 共用所选只读贡献，原生正文／头像归平台，历史回退、安全 token 与作用域重绘；资源裁剪留 P5 |

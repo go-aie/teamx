@@ -1,10 +1,11 @@
+// Code generated from platform-contributions.mjs.tmpl; DO NOT EDIT.
 import {createLarkCards} from "./features/interaction-cards/lark.mjs";
 import {createGitLabCards} from "./features/interaction-cards/gitlab.mjs";
 import {createScionCards} from "./features/interaction-cards/scion.mjs";
 import {createGitLabInteractionAuthorization} from "./features/gitlab-authorization.mjs";
 
-// Static imports remain until resource selection. Instantiate only compiled,
-// allowed providers after the scope's capability snapshot is known.
+// Generated static imports follow the build selection. Instantiate allowed
+// providers after the scope's capability snapshot is known.
 export function createSelectedPlatformCards(context, providers, connectionsUI) {
  const selected=new Set(providers.filter(p=>p.allowed).map(p=>p.provider)),factories=[];
  let scion=null;
@@ -18,7 +19,7 @@ import {gitlabMessages} from "./features/notification-gitlab.mjs";
 import {larkMessages} from "./features/notification-lark.mjs";
 import {scionMessages} from "./features/notification-scion.mjs";
 
-const messageContributions = [gitlabMessages, larkMessages, scionMessages];
+const messageContributions = [gitlabMessages, larkMessages, scionMessages, ];
 
 // Read the current scope's existing Catalog projection; no account queries or
 // separate selection state. `allowed` restricts actions, not saved facts.
@@ -73,4 +74,10 @@ export function createSelectedPlatformSettings(context) {
       scion.reconcile(providers.some(p => p.provider === "scion" && p.allowed) && spaceCapabilities().scion !== false, JSON.stringify(identity));
     },
   };
+}
+
+// Absent providers keep the shared coordinator API inert; no platform imports,
+// DOM, state, requests or notification readers are created.
+function emptySettings(methods) {
+  return {connection:Object.fromEntries(methods.map(name=>[name,()=>undefined])),notifications:null,reconcile(){}};
 }

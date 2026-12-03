@@ -109,7 +109,7 @@ func main() {{
 '''
 
 
-def smoke(cell, binary, env, selected, external=False, guidance=False):
+def smoke(cell, binary, env, selected, external=False, guidance=False, inspect_ui=None):
     home = cell / 'home'
     home.mkdir(mode=0o700)
     native = cell / 'native'
@@ -184,6 +184,8 @@ def smoke(cell, binary, env, selected, external=False, guidance=False):
             assert line, log_path.read_text()
             ready = json.loads(line)
             save(cell / 'ready.json', ready)
+            if inspect_ui:
+                report['embedded_resources'] = inspect_ui(ready['endpoint'])
 
             def request(path, body=None):
                 data = None if body is None else json.dumps(body).encode()
