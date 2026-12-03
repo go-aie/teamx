@@ -13,6 +13,7 @@ import (
 // Static composition points are independent: a provider can offer platforms,
 // notification sources or tools without implementing the other capabilities.
 type connectionProvider struct {
+	Authorization      *platforms.Authorization
 	Runtime            platforms.ConnectionRuntime
 	LegacyIdentity     func(string, platform.Validation) (platform.AccountIdentity, bool)
 	Normalize          func(name, origin string) (string, string, error)
@@ -69,13 +70,20 @@ func (m *roomManager) initPlatform() {
 		}
 		return a.VerifyProfile(ctx, origin, p)
 	})
+	schemas := map[string]registry.OAuthSchema{}
+	for p, c := range m.connectionProviders {
+		if c.Authorization != nil {
+			schemas[p] = c.Authorization.Schema
+		}
+	}
+	m.platforms.SetOAuthSchemas(schemas)
 	m.store.catalog = m.platformCatalog
 	m.initPlatformNotifications()
 	m.initPlatformReferences()
 }
 
 func staticConnectionProvider(c *platforms.Connection) connectionProvider {
-	return connectionProvider{ValidMemberAccount: c.ValidMemberAccount, Normalize: c.Normalize, LegacyIdentity: c.LegacyIdentity, ValidProfile: c.ValidProfile}
+	return connectionProvider{Authorization: c.Authorization, ValidMemberAccount: c.ValidMemberAccount, Normalize: c.Normalize, LegacyIdentity: c.LegacyIdentity, ValidProfile: c.ValidProfile}
 }
 
 func (m *roomManager) bindPlatformConnections() {

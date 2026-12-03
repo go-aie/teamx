@@ -187,5 +187,11 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
 
   async function refreshEditableCards() {await Promise.all([...platformInteractionState.views.values()].map(card=>card.refresh?.()));}
   function mount(){runtime.$("settings-dialog").addEventListener("close",()=>void refreshEditableCards());window.addEventListener("pagehide",()=>{for(const card of platformInteractionState.views.values())card.clearSensitive?.();});}
-  return {mount,refreshEditableCards,restoreAuthorizationSelection,renderPlatformInteractions,resetPlatformInteractions,refreshPlatformInteractions};
+  async function revealProvider(provider) {
+    await reconcileInteractions();if(platformInteractionState.observationFailed)return false;
+    const op=platformInteractionState.operations.filter(op=>op.provider===provider && op.target_available).sort((a,b)=>Date.parse(a.created_at)-Date.parse(b.created_at)).at(-1);
+    const card=op && platformInteractionState.views.get(op.operation_id);
+    if(!card)return false;card.element.scrollIntoView?.({block:"center"});card.focus?.();return true;
+  }
+  return {revealProvider,mount,refreshEditableCards,restoreAuthorizationSelection,renderPlatformInteractions,resetPlatformInteractions,refreshPlatformInteractions};
 }

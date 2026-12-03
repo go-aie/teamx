@@ -2,6 +2,10 @@ package platforms
 
 import (
 	"context"
+	"encoding/json"
+	"github.com/go-aie/teamx/internal/platform/registry"
+	"net/http"
+	"net/url"
 
 	"github.com/go-aie/teamx/internal/app/platformtools"
 	"github.com/go-aie/teamx/internal/platform"
@@ -23,9 +27,11 @@ type ConnectionEnvironment struct {
 // client. Start is optional; providers without startup resources need no service.
 // Account requests receive trusted environment snapshots at the call boundary.
 type ConnectionRuntime struct {
-	Start          func(ConnectionEnvironment) error
-	VerifyIdentity func(context.Context, ConnectionEnvironment, string, platform.CLIProfile) platform.Validation
-	Program        func(ConnectionEnvironment, *platform.CLIProfile) (tool.Definition, error)
-	Reads          platformtools.Reads
-	Native         any
+	// NotificationRead accepts only the selected provider validated GET shapes.
+	NotificationRead func(context.Context, registry.Account, platform.AccessCredential, http.RoundTripper, string, url.Values) (json.RawMessage, error)
+	Start            func(ConnectionEnvironment) error
+	VerifyIdentity   func(context.Context, ConnectionEnvironment, string, platform.CLIProfile) platform.Validation
+	Program          func(ConnectionEnvironment, *platform.CLIProfile) (tool.Definition, error)
+	Reads            platformtools.Reads
+	Native           any
 }

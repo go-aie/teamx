@@ -74,12 +74,9 @@ func (m *roomManager) readSavedToolTarget(ctx context.Context, req toolsRequest,
 	if err != nil {
 		return nil, err
 	}
-	read := m.connectionProviders[a.definition.Provider].Runtime.Reads.Target
-	if read == nil {
+	reads := m.connectionProviders[a.definition.Provider].Runtime.Reads
+	if reads.Target == nil && reads.AccountTarget == nil {
 		return nil, invalidField("tool", "selected platform saved-target reader is unavailable")
-	}
-	if a.account.CLIProfile == nil {
-		return nil, ErrConflict
 	}
 	access := platform.AccessContext{RoomIdentity: id.RoomIdentity, AgentID: id.AgentID, MembershipID: id.MembershipID,
 		Account: a.account.Identity, PlatformID: a.account.PlatformID, Generation: a.account.Generation,
@@ -96,7 +93,16 @@ func (m *roomManager) readSavedToolTarget(ctx context.Context, req toolsRequest,
 		}
 		q.Cursor = &c
 	}
-	page, err := read(callCtx, *a.account.CLIProfile, q, access)
+	var page json.RawMessage
+	if reads.AccountTarget != nil && reads.Target == nil && a.account.CLIProfile == nil {
+		page, err = m.readAdmittedAccount(callCtx, req.RoomIdentity, a.account, func(use context.Context, credential platform.AccessCredential) (json.RawMessage, error) {
+			return reads.AccountTarget(use, a.account, credential, m.platformHTTP, q, access)
+		})
+	} else if reads.Target != nil && reads.AccountTarget == nil && a.account.CLIProfile != nil {
+		page, err = reads.Target(callCtx, *a.account.CLIProfile, q, access)
+	} else {
+		return nil, ErrConflict
+	}
 	m.mu.Lock()
 	check := m.checkToolReadLocked(callCtx, req, a.account, a.definition.Name, a.definition.Provider)
 	m.mu.Unlock()
@@ -104,7 +110,10 @@ func (m *roomManager) readSavedToolTarget(ctx context.Context, req toolsRequest,
 		return nil, check
 	}
 	if err != nil {
-		return nil, ErrRequest
+		return nil, err
+	}
+	if len(page) > 1<<20 || !json.Valid(page) {
+		return nil, ErrInvalid
 	}
 	return page, nil
 }

@@ -3,6 +3,7 @@ package room
 import (
 	"context"
 	"encoding/json"
+	"github.com/go-aie/teamx/internal/platform"
 
 	"github.com/go-aie/teamx/internal/app/platformtools"
 )
@@ -24,17 +25,34 @@ func (m *roomManager) readToolMessages(ctx context.Context, req toolsRequest, q 
 		return nil, err
 	}
 	defer m.finishPlatformCall(call)
-	read := m.connectionProviders[a.definition.Provider].Runtime.Reads.Messages
-	if read == nil || a.account.CLIProfile == nil {
+	reads := m.connectionProviders[a.definition.Provider].Runtime.Reads
+	q.Access = referenceAccessBase(MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, a.account)
+	var result json.RawMessage
+	var readErr error
+	switch {
+	case reads.AccountMessages != nil && reads.Messages == nil && a.account.CLIProfile == nil:
+		result, readErr = m.readAdmittedAccount(callCtx, req.RoomIdentity, a.account, func(use context.Context, credential platform.AccessCredential) (json.RawMessage, error) {
+			return reads.AccountMessages(use, a.account, credential, m.platformHTTP, q)
+		})
+	case reads.Messages != nil && reads.AccountMessages == nil && a.account.CLIProfile != nil:
+		result, readErr = reads.Messages(callCtx, *a.account.CLIProfile, a.account.Identity, q)
+	default:
 		return nil, invalidField("tool", "selected platform message reader is unavailable")
 	}
-	result, readErr := read(callCtx, *a.account.CLIProfile, a.account.Identity, q)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.checkToolReadLocked(callCtx, req, a.account, a.definition.Name, a.definition.Provider); err != nil {
 		return nil, err
 	}
 	if readErr != nil {
+		if auth := m.connectionProviders[a.definition.Provider].Authorization; auth != nil && auth.Diagnostic != nil {
+			code := auth.Diagnostic(readErr)
+			if code == "reauthorization_required" || code == "identity_mismatch" || code == "scope_required" {
+				if err := m.platforms.RequireAuthorization(a.account.Authorization); err != nil {
+					return nil, err
+				}
+			}
+		}
 		if err := m.recordToolReadFailureLocked(a.account, readErr); err != nil {
 			return nil, err
 		}

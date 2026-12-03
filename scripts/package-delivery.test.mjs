@@ -15,13 +15,13 @@ import { hash, json, run, writeJSON } from './package-lib.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const lock = readProfileLock();
-const names = ['gitlab', 'lark', 'scion'];
+const names = ['gitlab', 'lark', 'scion', 'gmail'];
 const cli = { gitlab: 'glab', lark: 'lark-cli', scion: 'scn' };
-const combinations = Array.from({ length: 8 }, (_, mask) => makeComposition(names.filter((_, i) => mask & (1 << i))));
+const combinations = Array.from({ length: 16 }, (_, mask) => makeComposition(names.filter((_, i) => mask & (1 << i))));
 
 test('archive and lock names distinguish all custom compositions and preserve default channel names', () => {
   const outputs = combinations.map(c => packageName('v1.2.3', 'darwin-arm64', 'standard', c));
-  assert.equal(new Set(outputs).size, 8);
+  assert.equal(new Set(outputs).size, 16);
   assert.equal(outputs[7], 'teamx-v1.2.3-darwin-arm64-standard');
   assert.equal(packageName('v1.2.3', 'darwin-arm64', 'standard'), outputs[7]);
   for (const [index, c] of combinations.entries()) {
@@ -58,17 +58,17 @@ function supply(directory, plan) {
   }
 }
 
-test('eight platform sets project helpers, host/core and bundled/standard supply, keeping full Git fixed', () => {
+test('sixteen platform sets preserve CLI supply and full Git with optional REST Gmail', () => {
   const assets = json(p.join(root, 'packaging/bundle-files.json'));
   for (const composition of combinations) for (const profile of ['core', 'standard', 'full']) {
     const plan = deliveryPlan(profile, composition);
-    const selected = composition.platforms.map(name => cli[name]);
+    const selected = composition.platforms.map(name => cli[name]).filter(Boolean);
     const expected = lock.profiles[profile].required_dependencies.filter(name =>
       !Object.values(cli).includes(name) || selected.includes(name));
     assert.deepEqual(plan.bundled_dependencies, expected);
     assert.deepEqual(plan.host_dependencies, profile === 'core' ? selected : []);
     assert.deepEqual(plan.programs.map(program => program.destination), composition.platforms
-      .filter(name => name !== 'lark').map(name => `bin/teamx-${name}`));
+      .filter(name => ['gitlab', 'scion'].includes(name)).map(name => `bin/teamx-${name}`));
     const projected = deliveryAssets(assets, plan);
     assert.deepEqual(projected.filter(a => a.dependency).map(a => a.dependency),
       assets.files.filter(a => a.dependency && expected.includes(a.dependency)).map(a => a.dependency));
@@ -92,7 +92,7 @@ test('eight platform sets project helpers, host/core and bundled/standard supply
     { schema_version: 1, platforms: ['unknown'] }]) assert.throws(() => deliveryPlan('standard', composition));
 });
 
-test('real CLI assembly keeps upstream documentation/licenses and fetches only selected artifacts for eight sets', async t => {
+test('real CLI assembly keeps upstream documentation/licenses and fetches only selected artifacts for sixteen sets', async t => {
   const directory = temp(t);
   const testLock = structuredClone(lock);
   const artifacts = {};
@@ -145,7 +145,7 @@ test('real CLI assembly keeps upstream documentation/licenses and fetches only s
   }
 });
 
-test('prepared cache identity follows supplied closures and inputs, isolating eight sets and SRT', async t => {
+test('prepared cache shares identical REST Gmail supply without mixing CLI closures or SRT', async t => {
   const directory = temp(t), cache = p.join(directory, 'cache');
   const identity = (profile, composition, target = 'darwin-arm64') => dependencyCacheIdentity({ root, lock, target, profile, composition, libc: null });
   const keys = combinations.map(composition => hash(JSON.stringify(identity('standard', composition))));
@@ -181,4 +181,14 @@ test('prepared cache identity follows supplied closures and inputs, isolating ei
   const baseline = snapshotPlan(source).dependency_key;
   fs.appendFileSync(p.join(source, 'scripts/package-delivery.mjs'), '\n');
   assert.notEqual(snapshotPlan(source).dependency_key, baseline);
+});
+
+test('Gmail declares no host CLI or bundled platform program', () => {
+  const c=makeComposition(['gmail']);
+  for (const profile of ['core','standard','full']) {
+    const plan=deliveryPlan(profile,c);
+    assert.deepEqual(plan.host_dependencies,[]);
+    assert.deepEqual(plan.programs,[]);
+    assert.equal(plan.bundled_dependencies.some(name=>['glab','lark-cli','scn',''].includes(name)),false);
+  }
 });

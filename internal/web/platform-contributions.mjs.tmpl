@@ -4,6 +4,8 @@
 {{end}}{{if (index .Selected "scion")}}import {createScionCards} from "./features/interaction-cards/scion.mjs";
 {{end}}{{if (index .Selected "gitlab")}}import {createGitLabInteractionAuthorization} from "./features/gitlab-authorization.mjs";
 {{end}}
+{{if (index .Selected "gmail")}}import {createGmailCards} from "./features/interaction-cards/gmail.mjs";
+{{end}}
 // Generated static imports follow the build selection. Instantiate allowed
 // providers after the scope's capability snapshot is known.
 export function createSelectedPlatformCards(context, providers, connectionsUI) {
@@ -12,6 +14,7 @@ export function createSelectedPlatformCards(context, providers, connectionsUI) {
 {{if (index .Selected "lark")}} if(selected.has("lark"))factories.push(...createLarkCards(context));
 {{end}}{{if (index .Selected "gitlab")}} if(selected.has("gitlab"))factories.push(...createGitLabCards({...context,authorization:createGitLabInteractionAuthorization(context)}));
 {{end}}{{if (index .Selected "scion")}} if(selected.has("scion")){scion=createScionCards({...context,connectionsUI});factories.push(...scion.factories);}
+{{end}}{{if (index .Selected "gmail")}} if(selected.has("gmail"))factories.push(...createGmailCards(context));
 {{end}} return {factories,scion};
 }
 
@@ -19,7 +22,20 @@ export function createSelectedPlatformCards(context, providers, connectionsUI) {
 {{end}}{{if (index .Selected "lark")}}import {larkMessages} from "./features/notification-lark.mjs";
 {{end}}{{if (index .Selected "scion")}}import {scionMessages} from "./features/notification-scion.mjs";
 {{end}}
-const messageContributions = [{{if (index .Selected "gitlab")}}gitlabMessages, {{end}}{{if (index .Selected "lark")}}larkMessages, {{end}}{{if (index .Selected "scion")}}scionMessages, {{end}}];
+{{if (index .Selected "gmail")}}import {gmailMessages} from "./features/notification-gmail.mjs";
+import {createGmailNotificationPresentation,gmailNotificationDescription} from "./features/gmail-notifications.mjs";
+{{end}}
+export function describeSelectedPollingNotification(provider,config) {
+{{if (index .Selected "gmail")}} if(provider==="gmail")return gmailNotificationDescription(config);
+{{end}} return null;
+}
+
+export function createSelectedPollingPresentation(provider,context) {
+{{if (index .Selected "gmail")}} if(provider==="gmail")return createGmailNotificationPresentation(context);
+{{end}} return null;
+}
+
+const messageContributions = [{{if (index .Selected "gmail")}}gmailMessages, {{end}}{{if (index .Selected "gitlab")}}gitlabMessages, {{end}}{{if (index .Selected "lark")}}larkMessages, {{end}}{{if (index .Selected "scion")}}scionMessages, {{end}}];
 
 // Read the current scope's existing Catalog projection; no account queries or
 // separate selection state. `allowed` restricts actions, not saved facts.
@@ -60,15 +76,19 @@ export function createSelectedPlatformMessages(providers, contributions = messag
 {{end}}{{if (index .Selected "scion")}}import {createScionSettings} from "./features/scion-settings.mjs";
 {{end}}import {spaceCapabilities} from "./space-context.mjs";
 
+{{if (index .Selected "gmail")}}import {createGmailSettings} from "./features/gmail-settings.mjs";
+{{end}}
 // Select all platform forms at this same static assembly point.
 // No second registry or selection state: read the current Catalog projection.
 export function createSelectedPlatformSettings(context) {
   const lark = {{if (index .Selected "lark")}}createLarkSettings(context){{else}}emptySettings(["restoreAuthorization","readAuthorization","connectionOrigin","renderLarkAccount","detectLarkPlatform","cancelLarkAuth","beginLarkAuth","clearLarkConfirmation","larkAuthButton","clearLarkAuthView","resetLarkSetup","closeLarkControls","larkProfileDraft","connectionBrand","renderForm","resetForm","saveProfile","imageUploadStatus"]){{end}};
   const scion = {{if (index .Selected "scion")}}createScionSettings(context){{else}}emptySettings(["readAuthorization","detectScionPlatform","cancelScionAuth","logoutScion","clearScionConfirmation","scionProfileDraft","renderForm","resetForm","saveProfile","clearSecret","dismissConfirmation","connectionOrigin"]){{end}};
   const gitlab = {{if (index .Selected "gitlab")}}createGitLabSettings(context){{else}}emptySettings(["readAuthorization","restoreAuthorization","resetApplicationEditor","setGitLabScopes","discoverGitLabSetup","renderGitLabAccount","cancelGitLabAuth","beginGitLabApplicationEdit","beginGitLabAuth","clearGitLabConfirmation","gitlabSetupFeedback","startGitLabAuth","renderGitLabSave","configureGitLabPlatform","renderForm","resetForm","clearSecret","dismissConfirmation","hasApplicationDraft"]){{end}};
+  const gmail = {{if (index .Selected "gmail")}}createGmailSettings(context){{else}}{reconcile(){}}{{end}};
   return {
     gitlab, scion, lark,
     reconcile(providers, identity) {
+      gmail.reconcile(providers.some(p => p.provider === "gmail" && p.allowed), JSON.stringify(identity));
       lark.reconcile(providers.some(p => p.provider === "lark" && p.allowed) && spaceCapabilities().lark !== false, JSON.stringify(identity));
       gitlab.reconcile(providers.some(p => p.provider === "gitlab" && p.allowed) && spaceCapabilities().gitlab !== false, JSON.stringify(identity));
       scion.reconcile(providers.some(p => p.provider === "scion" && p.allowed) && spaceCapabilities().scion !== false, JSON.stringify(identity));

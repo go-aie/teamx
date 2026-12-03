@@ -379,3 +379,9 @@ python3 scripts/computer_view_acceptance.py --run --group \
 ## Space 重置
 
 个人及 Linux 多用户的行为、恢复边界和复验命令分别见[个人空间重置](implementation/space-reset-personal.zh.md)与[多用户空间重置](implementation/space-reset-hosted.zh.md)；最终归档的新装／升级及重置冒烟见[安装交付验证](implementation/space-reset-delivery.zh.md)。核心测试不读取日常凭据；真实 DSH／模型、Linux 凭证材料、Chromium 与独立进程中断均通过显式开关运行，不能用夹具结果代替真实验收。Linux 开发版已接通重置，正式发行沿用既有前置。
+
+## Gmail 通知
+
+G2 的组件、正常卡片／成员配置、持久 Inbox／确认、重开／关闭与只读真实验收见[实施记录](implementation/gmail-g2.zh.md)。真实入口 `TestRealGmailPersonalNotifications` 必须指定原隔离账号根、时间起点及最多三封的明确授权；重开用 `TEAMX_GMAIL_NOTIFICATION_REUSE=1`，禁止增加 Gmail 读取。真实历史回补、真实增量、新来信、模型和浏览器分别记证据，默认测试不访问 Google。
+
+G4 可选开发交付使用 `python3 build/gmail_delivery.py --output NEW_PRIVATE_DIR`：四平台 16 选择、旧默认身份、原 SDK／资源摘要、代表档位归档、原 doctor／完整 smoke、实际归档重新接纳／第二版本升级／跨组合拒绝。真实大归档升级专项允许十二分钟，日常测试预算不变；运行耗时较长，不加入日常组件入口。该验收器只使用原生目标、隔离源码及临时 HOME，不访问 Google 或注册生产服务。所验组合、实际 macOS ARM64 范围、既有 Scion 失败及首次专项超时见 [G4 记录](implementation/gmail-g4.zh.md)。

@@ -10,7 +10,7 @@ import (
 
 // ConfigurationVersion is shared by all readers/writers of the platform catalog.
 // Notification and member-binding snapshots keep their own phase-specific schema.
-const ConfigurationVersion = 6
+const ConfigurationVersion = 7
 const snapshotVersion = ConfigurationVersion
 const OAuthSnapshotVersion = snapshotVersion
 
@@ -85,7 +85,7 @@ func (m *Manager) validateSnapshot(file Snapshot) (Snapshot, error) {
 			}
 		}
 	}
-	if err := validateOAuth(file); err != nil {
+	if err := validateOAuthWith(file, m.oauthSchemas); err != nil {
 		return Snapshot{}, err
 	}
 	seen := map[string]bool{}

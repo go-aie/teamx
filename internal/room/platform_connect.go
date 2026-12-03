@@ -43,7 +43,7 @@ func validConnectInput(in platformConnectInput) bool {
 	case "gitlab":
 		return validGitLabConnectInput(in)
 	}
-	return false
+	return validNativeConnectInput(in)
 }
 func validConnectProvider(op platformConnectOperation) bool {
 	if !validConnectInput(op.Input) {
@@ -55,7 +55,7 @@ func validConnectProvider(op platformConnectOperation) bool {
 	case "gitlab":
 		return validGitLabConnect(op)
 	}
-	return false
+	return validNativeConnect(op)
 }
 
 var errPlatformConnectNotFound = errors.New("connection operation not found")
@@ -80,6 +80,9 @@ func (m *roomManager) publicPlatformConnectLocked(op platformConnectOperation) (
 	case "gitlab":
 		return m.publicGitLabConnectLocked(op)
 	}
+	if op.Native != nil {
+		return m.publicNativeConnectLocked(op)
+	}
 	return op, ErrInvalid
 }
 func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platformConnectRequest) (platformConnectOperation, error) {
@@ -87,7 +90,13 @@ func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platfo
 	if !validInteractionMessage(req.Message) {
 		return op, ErrRequest
 	}
-	if req.Input == nil || !tool.OpaqueID(req.OperationID) || req.SourceSeq == 0 || (req.Input.Provider != "lark" && req.Input.Provider != "gitlab") || (connectIntent(*req.Input) != "authorize" && !validText(req.Input.Name)) || len(req.Input.Name) > 128 {
+	if req.Input == nil || !tool.OpaqueID(req.OperationID) || req.SourceSeq == 0 || (req.Input.Provider != "lark" && req.Input.Provider != "gitlab" && m.connectionProviders[req.Input.Provider].Authorization == nil) || (connectIntent(*req.Input) != "authorize" && !validText(req.Input.Name)) || len(req.Input.Name) > 128 {
+		return op, ErrRequest
+	}
+	if req.Input.Notifications != nil && m.connectionProviders[req.Input.Provider].Authorization == nil {
+		return op, ErrRequest
+	}
+	if req.Input.OnlyPlatform && m.connectionProviders[req.Input.Provider].Authorization == nil {
 		return op, ErrRequest
 	}
 	if connectIntent(*req.Input) == "authorize" && !validConnectInput(*req.Input) {
@@ -165,7 +174,7 @@ func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platfo
 	// One original request has one connection operation. Lost responses recover by
 	// source_seq; changing the operation ID never starts another authorization.
 	for _, p := range ops {
-		if p.MemberIdentity == (MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}) && p.Source.Seq == req.SourceSeq && connectIntent(p.Input) == connectIntent(*req.Input) && (connectIntent(p.Input) != "authorize" || p.Input.PlatformID == req.Input.PlatformID) {
+		if p.ParentOperationID == "" && p.MemberIdentity == (MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}) && p.Source.Seq == req.SourceSeq && connectIntent(p.Input) == connectIntent(*req.Input) && (connectIntent(p.Input) != "authorize" || p.Input.PlatformID == req.Input.PlatformID) {
 			return op, conflictReason("source_seq", "connection operation already exists", "Query status with the original source_seq.")
 		}
 	}
@@ -174,6 +183,9 @@ func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platfo
 		return op, err
 	}
 	op = platformConnectOperation{Schema: 1, ID: req.OperationID, Message: req.Message, MemberIdentity: MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, Caller: req.Caller, Source: source, Input: *req.Input, Status: "running", Stage: "application", PlatformID: id, Application: onboardingStep{Status: "pending"}, Authorization: onboardingStep{Status: "pending"}, Connection: onboardingStep{Status: "pending"}, Interaction: platformConnectInteraction{ID: req.OperationID}, CreatedAt: time.Now().UTC()}
+	if m.connectionProviders[req.Input.Provider].Authorization != nil {
+		return m.startNativeConnectLocked(op)
+	}
 	if req.Input.Provider == "gitlab" {
 		return m.startGitLabConnectLocked(op)
 	}
@@ -308,7 +320,7 @@ func (m *roomManager) servePlatformConnect(w http.ResponseWriter, r *http.Reques
 			if err == nil {
 				err = errPlatformConnectNotFound
 				for _, p := range ops {
-					if p.RoomIdentity == req.RoomIdentity && p.Caller == req.Caller && p.Source.Seq == req.SourceSeq && connectIntent(p.Input) == connectIntent(platformConnectInput{Intent: req.Intent}) && (req.Intent != "authorize" || p.Input.PlatformID == req.PlatformID) {
+					if p.ParentOperationID == "" && p.RoomIdentity == req.RoomIdentity && p.Caller == req.Caller && p.Source.Seq == req.SourceSeq && connectIntent(p.Input) == connectIntent(platformConnectInput{Intent: req.Intent}) && (req.Intent != "authorize" || p.Input.PlatformID == req.PlatformID) {
 						op, err = p, nil
 						break
 					}
@@ -369,6 +381,9 @@ func (m *roomManager) cancelPlatformConnectLocked(ctx context.Context, op platfo
 		return m.cancelLarkConnectLocked(ctx, op)
 	case "gitlab":
 		return m.cancelGitLabConnectLocked(op)
+	}
+	if op.Native != nil {
+		return m.cancelNativeConnectLocked(ctx, op)
 	}
 	return op, ErrInvalid
 }

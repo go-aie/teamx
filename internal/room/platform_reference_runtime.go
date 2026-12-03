@@ -144,6 +144,9 @@ func (m *roomManager) prepareReferenceActionWithBinding(ctx context.Context, id 
 	host := platforms.ReferenceHost{Context: callCtx, Runtime: m.connectionProviders[provider].Runtime, Access: access, Account: a, Input: input, Standalone: standalone, Transport: m.platformHTTP, Check: check, CommitCheck: commitCheck, Close: closeCall, Request: ErrRequest, Conflict: ErrConflict, Identity: ErrIdentity,
 		Read: m.referenceAccountRead(id.RoomIdentity, a, admission.secret),
 		Acquire: func(ctx context.Context, d time.Duration) (context.Context, platform.AccessCredential, func() error, error) {
+			if m.connectionProviders[provider].Authorization != nil {
+				return m.acquireAccountAccess(ctx, id.RoomIdentity, a, d)
+			}
 			return m.acquireGitLabAccess(ctx, id.RoomIdentity, a, admission.secret, d)
 		},
 		Images: func(ctx context.Context, refs []platformtools.ImageRef, guard func(context.Context) error) (platformtools.ImageLease, error) {

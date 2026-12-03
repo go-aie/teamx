@@ -299,7 +299,7 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
       const attention=v?.attention?.available && v.attention.sources.find(p=>p.platform_id===item.id);
       const attentionLabel={high:"重点",low:"较少"}[attention?.attention];
       if(attentionLabel){const hint=document.createElement("span");hint.className="member-platform-attention";hint.textContent=attentionLabel;heading.append(hint);}
-      row.children[0].children[1].children[1].textContent=[hasNotifications ? notificationsUI.notificationConfigured(item,view) ? notificationsUI.notificationDescription(view.config) : "尚未开启通知" : "无通知能力",item.validation?.username ? `@${item.validation.username}` : "账号待核验"].join(" · ");
+      row.children[0].children[1].children[1].textContent=[hasNotifications ? notificationsUI.notificationConfigured(item,view) ? notificationsUI.notificationDescription(view.config,item.provider) : "尚未开启通知" : "无通知能力",item.validation?.username ? `@${item.validation.username}` : "账号待核验"].join(" · ");
       row.children[0].title=`${item.name} · ${row.children[0].children[1].children[1].textContent}`;
       const input=row.children[1],label=document.createElement("label");input.id=`member-platform-notify-${item.id}`;label.htmlFor=input.id;label.className="member-platform-notify-label";label.textContent=hasNotifications ? "通知" : "无通知能力";
       input.hidden=!hasNotifications;if(!notificationsUI.notificationConfigured(item,view) && onboardingUI.onboarding.busy)input.disabled=true;label.hidden=!hasNotifications;

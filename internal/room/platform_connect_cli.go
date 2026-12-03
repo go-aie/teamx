@@ -8,6 +8,7 @@ import (
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -80,11 +81,19 @@ func runPlatformConnectWithClient(ctx context.Context, args []string, stdout, st
 		f.StringVar(&req.PlatformID, "platform-id", "", "source lookup authorization target")
 	}
 	if action == "start" {
+		f.Func("notifications", "enable INBOX notifications for a new native connection (true or false); omit to use available defaults", func(v string) error {
+			b, e := strconv.ParseBool(v)
+			if e == nil {
+				input.Notifications = &b
+			}
+			return e
+		})
+		f.BoolVar(&input.OnlyPlatform, "only-platform", false, "only connect the account; do not enable member tools or notifications (when supported)")
 		f.StringVar(&notify, "notify", "", "result notification: inbox or none")
-		f.StringVar(&input.Provider, "provider", "", "lark or gitlab")
+		f.StringVar(&input.Provider, "provider", "", "selected platform provider (for example lark, gitlab or gmail)")
 		f.StringVar(&input.Origin, "origin", "", "GitLab instance origin; omit for human entry in a personal connection card")
 		f.StringVar(&input.ApplicationID, "application-id", "", "verified compatible GitLab OAuth application ID")
-		f.StringVar(&input.AccountUsername, "account-username", "", "expected GitLab username; mismatch is rejected")
+		f.StringVar(&input.AccountUsername, "account-username", "", "expected account username or Gmail email; mismatch is rejected")
 		f.StringVar(&input.Name, "name", "", "connection name")
 		f.StringVar(&input.PlatformID, "platform-id", "", "reuse explicit connection ID")
 		f.Uint64Var(&input.PlatformVersion, "platform-version", 0, "observed connection version")

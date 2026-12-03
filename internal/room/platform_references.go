@@ -89,7 +89,7 @@ func (m *roomManager) initPlatformReferences() {
 	if m.referenceResolvers == nil {
 		m.referenceResolvers = map[string]followupResolver{}
 		for _, d := range definitions {
-			if d.ReferenceApplication != nil {
+			if d.ReferenceApplication != nil && d.ReferenceApplication.Followup != nil {
 				m.referenceResolvers[d.Type.Provider] = m.resolveReferenceFollowup
 			}
 		}

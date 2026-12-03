@@ -2,6 +2,8 @@ package room
 
 import (
 	"context"
+	"encoding/json"
+	"github.com/go-aie/teamx/internal/platform"
 	"net/http"
 	"net/url"
 
@@ -31,6 +33,10 @@ func notificationAccountMatches(a registry.Account, b notification.Account, vers
 	return a.PlatformID == b.PlatformID && a.Generation == b.Generation && (!version || a.PlatformVersion == b.PlatformVersion) && a.CredentialVersion == b.CredentialVersion && a.CredentialFingerprint == b.CredentialFingerprint && (!b.Identity.Valid() || a.Identity == b.Identity) && (b.URL == "" || a.URL == b.URL) && (b.UserID == 0 || a.UserID == b.UserID) && (b.Username == "" || a.Username == b.Username)
 }
 func (m *roomManager) readNotificationAccount(ctx context.Context, a platforms.NotificationAccess, path string, q url.Values, h http.Header, limit int64) (platforms.SelectionHTTPResponse, error) {
+	native := m.connectionProviders[a.Key.Source.Provider].Runtime.NotificationRead
+	if native != nil {
+		return m.readNativeNotificationAccount(ctx, a, path, q, h, limit)
+	}
 	if a.Key.Source.Provider != "gitlab" {
 		return platforms.SelectionHTTPResponse{}, ErrRequest
 	}
@@ -74,4 +80,54 @@ func (m *roomManager) readNotificationAccount(ctx context.Context, a platforms.N
 		return platforms.SelectionHTTPResponse{}, notification.ErrBusy
 	}
 	return platforms.SelectionHTTPResponse{Data: r.Data, Header: r.Header, Status: r.Status, Bytes: r.Bytes}, err
+}
+
+// Native notification reads share the tool grant/refresh owner. Admission is
+// checked before and after I/O; StepHost also rechecks at durable commit.
+func (m *roomManager) readNativeNotificationAccount(ctx context.Context, a platforms.NotificationAccess, path string, q url.Values, h http.Header, limit int64) (platforms.SelectionHTTPResponse, error) {
+	if a.Project != nil || len(h) != 0 || limit <= 0 || limit > 4<<20 {
+		return platforms.SelectionHTTPResponse{}, ErrRequest
+	}
+	check := func() (registry.Account, error) {
+		s, ok := m.notifications.StateLocked(a.Key)
+		if !ok || s.Metadata().Target != a.Target || !s.Metadata().Enabled || a.Version == 0 || s.Metadata().Version != a.Version {
+			return registry.Account{}, notification.ErrConflict
+		}
+		scope, e := m.admitPlatformNotificationLocked(ctx, s)
+		if e != nil {
+			return registry.Account{}, e
+		}
+		if !scope.Current {
+			return registry.Account{}, notification.ErrBusy
+		}
+		account, _, e := m.resolvePlatformAccountLocked(a.Key.Owner, a.Account.PlatformID, a.Key.Source.Provider)
+		if e == nil && !notificationAccountMatches(account, a.Account, true) {
+			e = notification.ErrConflict
+		}
+		return account, e
+	}
+	m.mu.Lock()
+	account, e := check()
+	transport := m.platformHTTP
+	m.mu.Unlock()
+	if e != nil {
+		return platforms.SelectionHTTPResponse{}, e
+	}
+	read := m.connectionProviders[a.Key.Source.Provider].Runtime.NotificationRead
+	b, e := m.readAdmittedAccount(ctx, a.Key.Owner, account, func(ctx context.Context, c platform.AccessCredential) (json.RawMessage, error) {
+		return read(ctx, account, c, transport, path, q)
+	})
+	m.mu.Lock()
+	_, after := check()
+	m.mu.Unlock()
+	if after != nil {
+		return platforms.SelectionHTTPResponse{}, after
+	}
+	if e != nil {
+		return platforms.SelectionHTTPResponse{}, e
+	}
+	if int64(len(b)) > limit {
+		return platforms.SelectionHTTPResponse{}, ErrRequest
+	}
+	return platforms.SelectionHTTPResponse{Data: b, Status: 200, Bytes: int64(len(b))}, nil
 }

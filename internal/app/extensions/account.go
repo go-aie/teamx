@@ -16,11 +16,11 @@ func accountDefinition(a account.Declaration) platforms.Definition {
 	d := platforms.Definition{Type: platform.TypeDefinition{Provider: a.Provider, ToolType: a.ToolType}, Guidance: a.Guidance, RecoverNotificationsOnStart: a.RecoverNotificationsOnStart, Notifications: notification.Capabilities{Input: a.Input}}
 	if connection := a.Connection; connection != nil {
 		c := *connection
-		d.Connection = &platforms.Connection{ProfileSettings: c.ProfileSettings, Normalize: c.Normalize, ValidProfile: c.ValidProfile, ValidMemberAccount: c.ValidMemberAccount}
+		d.Connection = &platforms.Connection{Authorization: c.Authorization, ProfileSettings: c.ProfileSettings, Normalize: c.Normalize, ValidProfile: c.ValidProfile, ValidMemberAccount: c.ValidMemberAccount}
 		if c.Bind != nil {
 			d.Connection.Bind = func() platforms.ConnectionRuntime {
 				r := c.Bind()
-				runtime := platforms.ConnectionRuntime{Reads: platformtools.Reads{Available: r.Available, Messages: r.Messages, Invalidate: r.Invalidate}}
+				runtime := platforms.ConnectionRuntime{Reads: platformtools.Reads{AccountMessages: r.AccountMessages, AccountTarget: r.AccountTarget, Available: r.Available, Messages: r.Messages, Invalidate: r.Invalidate}}
 				if r.VerifyIdentity != nil {
 					runtime.VerifyIdentity = func(ctx context.Context, _ platforms.ConnectionEnvironment, origin string, p platform.CLIProfile) platform.Validation {
 						return r.VerifyIdentity(ctx, origin, p)
@@ -61,7 +61,7 @@ func accountDefinition(a account.Declaration) platforms.Definition {
 		}
 		if refs.Bind != nil {
 			app.Bind = func(h platforms.ReferenceHost) (platformtools.ActionSession, error) {
-				caps, err := refs.Bind(account.ReferenceHost{Context: h.Context, Account: h.Account, Access: h.Access, Check: h.Check, ValidateInput: h.ValidateInput})
+				caps, err := refs.Bind(account.ReferenceHost{Context: h.Context, Account: h.Account, Access: h.Access, Check: h.Check, ValidateInput: h.ValidateInput, Acquire: h.Acquire, Transport: h.Transport})
 				if err != nil {
 					return platformtools.ActionSession{}, err
 				}

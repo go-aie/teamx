@@ -34,38 +34,3 @@ func (m *roomManager) gitlabEnabled() bool {
 	_, disabled := m.gitlabApplications().(registry.UnavailableOAuthApplications)
 	return !disabled
 }
-
-// The user lifecycle and this final grant write share the user directory gate.
-// Disabling a user cannot interleave between its final check and activation of
-// a grant. No network call or application lookup runs inside this callback.
-func (m *roomManager) withGitLabGrantOwnerLocked(owner string, commit func() error) error {
-	a := m.config.access
-	if a == nil {
-		return commit()
-	}
-	subject := a.subject()
-	if owner != "" && owner != subject.UserID {
-		return ErrIdentity
-	}
-	if a.revoked.Load() {
-		return ErrIdentity
-	}
-	users := a.authority().users
-	if users == nil {
-		if _, err := a.authorizeSpace(subject, a.space.SpaceID); err != nil {
-			return err
-		}
-		return commit()
-	}
-	users.mu.Lock()
-	defer users.mu.Unlock()
-	if users.failed || a.revoked.Load() || a.identity == nil || a.identity.Space.Status != "active" || a.identity.Space.ID != a.space.SpaceID || a.space.OwnerUserID != subject.UserID || a.identity.Space.OwnerUserID != subject.UserID {
-		return ErrIdentity
-	}
-	for _, entry := range users.saved.Users {
-		if entry.ID == subject.UserID && entry.Status == "active" && entry.AuthVersion == subject.AuthVersion {
-			return commit()
-		}
-	}
-	return ErrIdentity
-}

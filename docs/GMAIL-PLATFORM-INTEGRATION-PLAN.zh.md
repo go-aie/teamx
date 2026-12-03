@@ -1,495 +1,378 @@
 # Gmail 平台通知与工具接入方案
 
-状态：**共享 P6 准备已完成，Gmail G0–G4 尚未实施。** 编写日期：2026-12-02；修订日期：2026-12-03。共享账号／工具／通知、独立作者与静态交付合同见 [P6c 完成记录](implementation/architecture/platform-author-delivery-extension.zh.md)。初稿的接口示意现按该合同对齐；受控样例不证明真实 Google 认证、CLI、私有凭据隔离、邮箱增量或写入可用，本文件也不授权登录、云资源创建和真实邮件写入。
+状态：**G1a、G1b 已实施并通过个人本机、单账号验收；G2 已实施，受控通知闭环、真实 3 封历史回补、Agent 与浏览器通过，真实历史增量／开启后新来信尚未验收；G4 已完成所验 macOS ARM64 个人开发交付；G3／G5 未实施。** 编写：2026-12-02；修订：2026-12-03；源码基线：`f22b571` 及当前工作树。本文取代此前的 CLI 优先路线和阶段拆分，作为后续开发依据。G1a 的实际证据见 [连接实施记录](implementation/gmail-g1a.zh.md)，G1b 见 [只读工具实施记录](implementation/gmail-g1b.zh.md)；G2 见 [通知实施记录](implementation/gmail-g2.zh.md)，G4 见 [开发交付记录](implementation/gmail-g4.zh.md)。各阶段完成声明限所列证据，不表示多账号隔离、真实新邮件增量、安装或发布已验收。
 
-## 1. 目标与推荐决策
+**当前决策：Gmail 平台适配管理 Google OAuth，通知与工具统一调用 Gmail REST API；对话消息卡片是必需入口，设置页提供同一操作的管理与恢复。近期顺序为 G1a → G1b → G2 → G4。** G3 写入与 G5 Linux 多用户分别按需求推进。默认 GitLab／飞书／Scion 组合保持不变。
 
-新增一个可独立选择的 `gmail` 平台，向 TeamX 成员提供邮件读取工具及新邮件通知，随后按独立门槛开放草稿和邮件回复／发送。P6 先以受控第四平台补齐完整扩展接入合同，Gmail 消费其成果实现真实 Google 接入，复用同一通知、工具、授权和构建系统。
+## 1. 路线、范围与证据
 
-采用以下设计：
+### 1.1 为什么调整
 
-1. **官方 `gwscli` 优先。** 平台身份是 Gmail，CLI 是内部执行依赖。首选官方命令完成工具操作；通知优先采用可靠的原生增量读取。命令是否覆盖、凭据能否隔离及 Google 端确认如何衔接，须由 G0 核实，不能把文档未列出的能力当成已提供。
-2. **先读后写，按用户里程碑交付。** 先交付账号连接、核验、成员启用及搜索／读取，再交付新邮件通知；草稿、回复和主动发送另有阶段与停止点。用户里程碑包含相应 UI、Agent 指引和验证；G2a 是内部实现切片，G2a＋G2b 才构成完整通知交付。
-3. **作为消费 P6 合同的同仓可选平台接入。** 新增 `builtin/platforms/gmail` 薄工厂及平台自有实现，沿公开 Compose／boot 选择。完整平台作者所需的必要公开声明、值和绑定由 P6 验证，Gmail 不另建 SDK，也不以公开无账号工具合同代替带账号平台合同。
-4. **沿用现有业务 owner。** 连接登记／版本、Room／Membership 准入、Calls、订阅状态提交、Inbox 持久收件、动作回执及关闭结清继续由原 owner 负责。Gmail 负责原生认证、命令／API、邮件解释及自身 codec。
-5. **首发可选，原三平台默认组合保持。** Gmail 首先进入显式选入的配方；新增已知平台不能自动改变原默认包身份或旧全集包含义。四平台的资源、依赖和兼容校验在同一机制上扩展。
-6. **公共准备由 P6 完成，平台差异由 Gmail 贡献。** P6 参考本方案的真实需求补公共接点，Gmail 阶段主要增加自身实现／贡献及外层静态装配／元数据，不在共享业务处理器增加 Gmail Provider 分支或原生 DTO。若 G0 暴露 P6 未覆盖的新语义，先明确缺口、归属和验收，再调整相应合同；不复制旧平台状态机或增加临时旁路。
+[原 G0 记录](implementation/gmail-g0.zh.md)保留为历史评估证据：用户已经完成人工 setup/login 和补权，官方 `gwscli` 的有限查询、元数据读取、刷新及确认等待取消／重开通过；缺少通知增量命令和公开 token 导出接口，不能归因为用户未登录。CLI 的逐次人类确认、profile／keyring 隔离及程序供应问题，不再作为新路线的实现合同或前置条件。
 
-本方案的完整目标是：**正确账号 → 明确成员绑定 → 邮件读取 → 新邮件可靠持久投递 → 原引用／动作机制下的受控邮件写入 → 可选择构建及兼容交付。** G1／G2 可以分别交付只读工具和通知；未通过写入门槛时，不阻塞这两个成果。
+新路线不运行、封装或供应 `gwscli`，不读它的私有凭据，不保留 CLI／REST 双实现或第二个刷新 owner。原 CLI 登录不等于 TeamX 获得 REST 授权；新客户端需通过本文自己的 OAuth 入口授权。既有 CLI 配置与收据保持原样，无须为本次文档修订重复登录。
 
-## 2. 已知事实、证据等级与外部能力门槛
+### 1.2 完整目标与首批范围
 
-### 2.1 本次核对的事实
+完整闭环：**对话提出接入 → 人类卡片选择／授权 → 核验 Google 主体及邮箱 → 为确切成员启用功能 → 搜索读取／新邮件进入 Inbox → 后续受管草稿与发送 → 可选择交付。**
 
-| 依据 | 当前可确认内容 | 不能据此推导 |
+| 能力 | 首批开放 | 后置或不包含 |
 | --- | --- | --- |
-| [官方 CLI 指南与命令表](https://developers.google.com/workspace/guides/workspace-cli) | `gwscli` 是官方工具，Gmail 有搜索、读取及写入命令 | 不能推导具有持久增量采集或可嵌入的远程授权接口 |
-| [随发行提供的用户指南](https://dl.google.com/workspace-cli/README.md) | 支持 CLI 管理登录状态或外部 access token；认证、命令发现及输入输出有各自约定 | 不能推导 token 可安全导出、多个账号天然隔离，或能够直接复用 GitLab 的 OAuth 持久模型 |
-| [Gmail 增量接口](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.history/list) | 邮箱历史可分页，游标需要保存和失效处理 | 不能把查询成功等同于通知已进入 TeamX Inbox |
-| [Gmail 同步指南](https://developers.google.com/workspace/gmail/api/guides/sync) | 初次读取／缺失历史时要重新同步 | 不能通过直接跳到最新游标弥补缺口 |
-| [Gmail 权限说明](https://developers.google.com/workspace/gmail/api/auth/scopes) | 只读、发送和草稿权限不同；部分读取权限属于 restricted scopes | 个人验证不能替代面向多用户发布的适用条件核对 |
+| 部署与账号 | 个人本地模式；明确选定 Google 账号，支持范围按实测声明 | Linux 多用户见 G5；域级委派、整域代读、共享邮箱代理不包含 |
+| 接入 | 对话账号选择／授权卡片、当前成员工具启用、设置恢复入口 | 不要求用户先理解 profile、token、连接与绑定的内部划分 |
+| 工具 | 搜索／分页、单封及邮件会话读取、受限纯文本正文 | 附件下载、内嵌图片、富文本编辑器、其他 Workspace 服务 |
+| 通知 | INBOX 新增邮件，指定成员 Inbox，起点／周期／暂停／恢复／诊断 | 只看未读、任意标签变更、自定义搜索订阅、邮箱全量镜像 |
+| 写入 | G3 单独开放草稿创建、单收件人回复与主动发送 | 草稿并发更新、reply-all、转发、别名发件、抄送／密送、附件发送、删除及标签写入 |
 
-上表为文档核对，不是 CLI 或账号验收。初稿核验时本机未发现已安装的 `gwscli`，未下载或运行其二进制、安装 Skill、认证、访问私人邮箱或测试写入；本次修订未新增这些证据。实际 CLI 版本、原生 schema、私有存储和账号行为由 G0 固定。
+通知与工具有独立开关；“接入 Gmail”默认启用当前版本已开放且用户未排除的功能，首次配置的通知起点默认为“从现在开始”。G1 尚未实现通知时明确显示“通知尚未开放”，不能伪造成功或预建后台订阅。G2 上线后，新的接入请求可以开启两者；升级、开页、刷新、切换会话不能自行重开已有开关。显式“只连接账号”“不要通知”优先。
 
-### 2.2 G0 必须先解决的三个问题
+### 1.3 外部依据与验收边界
 
-**A. CLI 能否支持通知所需的稳定读取？** 核对动态命令和输出是否实际提供邮箱身份、消息／会话 ID、接收时间、标签、分页以及增量历史。不能将 `search_threads` 的排序前缀当作完整邮箱游标，也不能把只看未读邮件作为采集进度。
+| 官方合同 | 用途及限制 |
+| --- | --- |
+| [Gmail REST 参考](https://developers.google.com/workspace/gmail/api/reference/rest)、[邮箱资料](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users/getProfile) | 消息、会话、草稿、附件、标签；资料返回邮箱与历史锚点，但不返回 Google `sub` |
+| [搜索](https://developers.google.com/workspace/gmail/api/guides/filtering)、[会话读取](https://developers.google.com/workspace/gmail/api/guides/threads) | 支持常用查询；搜索与 Gmail UI 的别名扩展、跨消息匹配语义有差异 |
+| [历史增量](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.history/list)、[同步](https://developers.google.com/workspace/gmail/api/guides/sync) | 分页、增量及游标失效恢复；不能把游标当时间或连续整数 |
+| [Desktop OAuth](https://developers.google.com/identity/protocols/oauth2/native-app)、[Web OAuth](https://developers.google.com/identity/protocols/oauth2/web-server)、[OIDC](https://developers.google.com/identity/openid-connect/openid-connect) | 本地 loopback 与远程 Web 回调分别设计；Google 主体使用经验证的 `sub` |
+| [权限](https://developers.google.com/workspace/gmail/api/auth/scopes)、[令牌失效](https://developers.google.com/identity/protocols/oauth2#expiration) | 按能力申请；restricted scopes、测试模式令牌期限及正式应用验证需按部署核对 |
+| [推送](https://developers.google.com/workspace/gmail/api/guides/push)、[发送](https://developers.google.com/workspace/gmail/api/guides/sending) | Pub/Sub 可后置；发送接口不替代 TeamX 的人类授权与动作回执 |
 
-**B. 一份授权怎样同时供工具与通知使用？** 首选 CLI 拥有 refresh／凭据，TeamX 仅保存版本化 profile 引用并核验主体。若通知必须直接调用 Gmail API，须有受支持、可限定作用域的短期 token 获取机制。不能读取未公开的 CLI 内部 token 文件格式，也不能再维护一份 refresh token 副本。
+这些文档证明接口能力，不证明当前账号、应用和 TeamX 链路已验收。后续分别记录组件／受控 HTTP、真实 Google、真实浏览器、真实 Agent／模型、实际交付产物证据。Google 授权管理策略或验证要求导致拒绝时显示准确原因，不通过其他协议或账号绕过。
 
-**C. 个人版与 Linux 多用户能否安全接入？** 核对 CLI 的配置／缓存／keyring 隔离、并发刷新、取消和远程登录行为。传给子进程的隔离目录必须确实控制凭据位置，不能只隔离普通配置而仍共用系统 keyring。外部 token 如果只能通过可见 argv 注入，不能直接作为共享宿主默认方案。
+## 2. 当前代码、复用范围与必要公共增量
 
-官方文档提醒命令 schema 可能随后端变化，交互登录依赖 CLI 所在机器的本地回调，部分操作会等待 Google 端批准。设计上分别对应兼容检查、受控的人类授权入口和动作确认衔接；固定二进制版本不等于冻结后端合同。
+### 2.1 已可复用的机制
 
-### 2.3 固定路线的判定表
+[P6a](implementation/architecture/platform-account-extension.zh.md)、[P6b](implementation/architecture/platform-notification-extension.zh.md)、[P6c](implementation/architecture/platform-author-delivery-extension.zh.md)证明的是受控 profile 平台及选择性交付。新增 OAuth 平台不能无条件继承其完成声明。
 
-| G0 结果 | 选定路线 | 可继续范围 |
+| 当前接点 | 保留的责任 | Gmail 消费方式 |
 | --- | --- | --- |
-| 官方命令覆盖增量历史，且私有 profile／远程授权合同成立 | **A：官方 CLI 同时承担工具和通知原生传输** | 按 G1 → G2 推进；这是首选 |
-| CLI 工具成立，但没有增量命令；有受支持的同授权短期 token 使用接口且部署隔离成立 | **B：官方 CLI 工具 + Gmail 平台内部窄 REST 读取适配** | G1 → G2；CLI 仍是唯一 refresh owner，REST 仅借短期 lease |
-| 仅工具合同成立，通知无法通过 A／B 实现 | **停在 G1 只读工具** | 将缺口、上游约束和替代建议带回评审，不宣称完整 Gmail 平台完成 |
-| 多用户隔离不成立，但个人隔离 profile 成立 | **明确限定个人验证** | Linux Gmail 入口保持不可用；不能让宿主默认账号代替成员账号 |
-| 必须由 TeamX 自行管理 Google OAuth、修改 CLI 或使用不受支持的 token 导出才能继续 | **停止扩大当前实现** | 另评审 Gmail 原生授权 owner 与官方 CLI 可用性；不套用 GitLab refresh 代码，不自动引入社区 CLI |
+| [`Catalog`](../internal/app/platforms/catalog.go)、[`Compose`](../extension/extension.go)、[`账号声明`](../platform/account/account.go) | 静态选择、声明一致性、纯工厂 | Gmail 薄工厂进入同一 Catalog；只补真实消费者需要的公开声明 |
+| [`Registry Store`](../internal/platform/registry/store.go)、[`Account`](../internal/platform/registry/verification.go) | 原子私有保存、版本／身份绑定、保存结果未知保护 | OAuth 材料沿原 writer 提交；不建 Gmail 私有平台数据库 |
+| [`成员配置`](../internal/room/platform_member.go)、[`工具入口`](../internal/room/tools_builtin.go) | 人类来源、Room／Membership 准入、绑定、Calls、输出后复查 | 沿精确 entry 执行，不给 Agent 凭据或通用 HTTP 权限 |
+| [`通知 Application`](../internal/app/platforms/notification_application.go)、[`Source`](../internal/platform/notification/source.go)、[`Input codec`](../internal/platform/notification/capability.go) | 配置／订阅版本、StepHost、pending、持久收件确认、关闭结清 | Gmail 自有 DTO／State／Runner／codec，复用原提交与投递链 |
+| [`Selection`](../internal/app/platforms/selections.go)、[`卡片协调器`](../internal/web/assets/features/platform-interactions.mjs) | 持久人类选择、操作版本、时间线、观察与过期响应围栏 | Gmail 自有账号卡片和授权显示；复用原观察调度 |
+| [`ReferenceApplication`](../internal/app/platforms/references.go)、[`动作能力`](../internal/platform/reference_capability.go) | 稳定引用、最终 dispatch 核验、原动作回执 | Gmail 实现目标、内容和已开放动作，不复制动作账本 |
+| [`交付描述`](../build/recipe/platform-delivery.json)、[`前端模板`](../internal/web/platform-contributions.mjs.tmpl) | 已知／默认集合、静态装配、准确资源与兼容 | 增加 Gmail 元数据及静态 import；原默认三平台不变 |
 
-路线 A／B 是开发前冻结的实现选择，不是运行时故障切换。通知发现权限错误时，不切另一授权、另一账号或另一 CLI。基于搜索时间窗的轻量通知可作为另行评审的限范围产品，但不作为本文可靠增量通知的静默降级。
+### 2.2 不能当作已经就绪的接点
 
-G0 按能力及部署模式分别给出“可行／不可行／未验证”结论：只读、通知、草稿、回复／发送，以及个人／Linux 多用户。未验证项不开放对应能力；通知或写入未验证不阻断已证明可行的只读路径，个人成功也不开放 Linux。G0 的原生核验可独立于 P6 先行，结果反馈给 P6；业务接入的阶段门槛见第 12 节。
+方案制定时的源码基线存在以下缺口。G1a 已覆盖其中的授权、连接及账号读取接点；通知执行变体留在 G2。下表保留设计依据，实际完成范围见 G1a 记录：
 
-## 3. 当前源码与可复用边界
-
-### 3.1 直接复用的位置
-
-| 现有接点 | 当前责任 | Gmail 的接入方式 |
+| 缺口及证据 | 需要的最小增量 | 首次验收 |
 | --- | --- | --- |
-| [`extension`](../extension/extension.go)、[`Compose`](../internal/app/extensions/compose.go)、[`builtin/platforms`](../builtin/platforms/catalog.go) | 纯声明、静态选择及公开启动 | 增加 `builtin/platforms/gmail.Extension()`，内部复用 `extensions.Platform` |
-| [`platforms.Definition`](../internal/app/platforms/catalog.go) | Connection／Tool／Source／References／Guidance 的所选能力束 | Gmail 声明实际实现的能力；未完成的动作不注册为可用 |
-| [`ConnectionRuntime`](../internal/app/platforms/connections.go)、[`平台运行装配`](../internal/room/platform_connection_runtime.go) | 可信 Space 环境与所选资源绑定 | 绑定 Gmail Accounts／Client，普通构造和 Describe 不探测账号、不创建凭据根 |
-| [`registry`](../internal/platform/registry/manager.go)、[`核验提交`](../internal/platform/registry/verification.go) | 连接身份、版本、凭据证据及提交 | 保留登记 owner，原生账号校验由 Gmail 适配；使用 `cli_profile` 引用路线 |
-| [`platformtools`](../internal/app/platformtools/runtime.go)、[`Reads`](../internal/app/platformtools/reads.go)、[`原工具宿主`](../internal/room/tools_builtin.go) | 已准入工具的执行、Calls 和关闭 | 消费 P6 补齐的消息查询转接，Gmail InternalOnly runtime 解释有限子命令；后续写入走原 actions |
-| [`Source／StepHost`](../internal/platform/notification/source.go)、[`NotificationApplication`](../internal/app/platforms/notification_application.go) | 原子进度、pending、运行与视图 | Gmail 自有 State／Runner／原生配置，复用读取／提交及持久收件后确认 |
-| [`InputCapability`](../internal/platform/notification/capability.go)、[`公开通知合同`](../platform/notification/notification.go) | 保存正文、codec、分组及历史投影 | 新增 Gmail codec，沿原保存输入和缺能力检查链 |
-| [`ReferenceApplication`](../internal/app/platforms/references.go)、[`引用与动作合同`](../internal/platform/reference_capability.go) | 原生目标、受管动作与最终重查 | 按邮件／会话构造身份和读取；写入复用原动作账本与 unknown 保护 |
-| [`前端生成模板`](../internal/web/platform-contributions.mjs.tmpl)、[`资源规则`](../build/recipe/resources_selection.go)、[`清单`](../internal/web/resources.json) | 同一选择下的静态装配和实际资源排除 | 增加 Gmail settings／message／style 贡献及归属，修改模板而非手改生成文件 |
-| [`交付归属`](../build/recipe/platform-delivery.json)、[`delivery`](../internal/delivery/delivery.go) | 所选程序、依赖和组合校验 | 添加 Gmail 依赖投影，保持旧默认集合，沿既有下载／校验／归档／doctor |
+| [`OAuth DTO`](../internal/platform/registry/types.go)及[`校验`](../internal/platform/registry/oauth.go)使用数值 UserID，并限定 GitLab | 同一 registry 的按 Provider 声明的 OAuth 主体／应用／凭据合同，接受不透明 `ExternalID`；旧 GitLab记录继续按原规则解释 | G1a：Google sub 不转整数，不破坏旧快照与正常刷新 |
+| [`token lease`](../internal/room/platform_oauth.go)仍调用 GitLab账号及应用 owner | 所选账号授权贡献＋原 Call 下的受限使用租约；共享层只负责准入、提交、取消和等待，Google 交换／刷新／撤权归所属实现 | G1a：并发刷新、取消、重启与撤权，旧 GitLab 定向回归 |
+| [`Messages reader`](../internal/room/platform_tool_messages.go)要求非空 CLIProfile；公开 Runtime.Messages 也是 profile 形状 | 新增账号快照＋已准入凭据使用合同的读取变体，与原 profile reader 互斥；对 Agent 保持 Host.Messages 外观 | G1a：无 CLIProfile 真实读取，读前／读后核验和慢输出结清 |
+| [`connect`](../internal/room/platform_connect.go)只接受 Lark／GitLab，保存类型含旧平台字段 | 在原连接 operation owner 上增加所选连接贡献；核心保存公共操作及有界版本化原生证据，Gmail 解码／投影自身状态 | G1a：正常对话创建卡片、返回、取消、继续，旧操作可读 |
+| [`通知 HTTP reader`](../internal/room/platform_notification_bindings.go)显式限定 GitLab | 通过所选授权执行适配供应一次受准入的账号读取；Gmail Source 只发原生有界请求，拿不到 refresh token | G2：与工具共用账号和刷新 owner，持久提交前重查 |
+| [`onboarding UI`](../internal/web/assets/features/onboarding.mjs)对 profile 平台停用，仍有旧平台专用配置 | 卡片通过原连接／成员命令串联已实现的能力；公共配置只补所选贡献接点，不把 Gmail 塞入旧飞书／GitLab分支 | G1a／G2：当前成员的工具／通知结果分别可核对 |
 
-### 3.2 公共准备与 Gmail 实现的交接
+**公共扩展的准则：** 只提取 Gmail 与现有消费者自然共用的准入、版本和生命周期规则；原生 endpoint、scope、sub、MIME、历史与发送规则不进入 Room。不得通过假的 CLIProfile、把 sub hash 成 int64、借 GitLab read／token lease、把 manager 指针交给平台来绕过缺口。
 
-初稿发现的固定分派、工具读转接和默认集合耦合，现作为 P6 的需求输入。以下保留原缺口与责任对照；共享入口现已按 P6 完成记录交付，Gmail 开工仍需核对其已验证的能力形状及自身原生差异。
+新增公共类型须经实际 Gmail 工厂／正常产品入口消费，必要时同步 `platform/account` 的窄声明与 Compose 转换；不公开整个内部 Definition、Store、锁、任意文件／HTTP／进程执行器，不另建 SDK／动态插件框架。已有 GitLab／飞书本机流程保持其原生实现，不要求为 Gmail 全量迁移旧平台。
 
-| 接点与初稿缺口 | P6 准备工作 | Gmail 消费与实现 |
+### 2.3 开发时应固定的窄合同
+
+以下名称为建议，不是当前已有API；实现可调整名字，但不能省略其输入、输出和owner边界：
+
+| 贡献／接点 | 输入与输出 | 宿主必须保留的检查 |
 | --- | --- | --- |
-| `platform_connect.go`／`platform_onboarding.go` 的连接分派及原生 DTO | P6a 提供连接核验、可选原生授权步骤及成员启用接点，保留原身份／版本／提交 owner | 贡献 Google profile／主体核验和已验证的授权流程；首批使用设置页，不复制旧会话向导 |
-| `platform_member.go`／`platform_notifications_http.go` 的成员视图、来源分派及 Config 解码 | P6a／P6b 按所选贡献调用成员投影、严格解码、配置／同步和视图，保持原版本及订阅 owner | 实现 Gmail 原生 Config／诊断／视图，不向共享 DTO 添加 Gmail 字段或新增 Provider 分支 |
-| `platform_notification_bindings.go` 的读取仅支持 GitLab | P6b 补所选运行适配的准入读取／执行路径 | 路线 B 提供窄 REST 读取，使用原账号／Call 准入；不借 `gitlabAccountRead` 或把 token 交给 Source |
-| `platformtools.Reads.Messages` 缺少 Host 转接 | P6a 补有实际消费者的消息读取转接及取消／结果重查 | G1 绑定 Gmail Client 并严格解释自身查询 DTO，不复做 Host 转接或增加任意 HTTP／进程入口 |
-| `connectionEnvironment()` 以 Scion 规则投影 `ManagedProgram` | P6a 按所属 provider 的可信装配投影程序供应事实 | 按 Gmail 依赖元数据与可信 BinDir 解析程序，不借旧平台标志取得执行权限 |
-| 共享 connections／notifications／onboarding／members 前端存在固定调用及回退 | P6a／P6b 补正常产品路径所需贡献接点，P6c 验证静态作者／资源合同 | 提供 Gmail 自有字段、显示和生命周期；外层静态 import／声明可增加，共享协调器不增加 Gmail 原生分支 |
-| 已知平台 keys 同时用于默认组合 | P6 在首次第四平台候选前补最小已知／默认集合表达，P6c 完成消费者及归档兼容联合出口 | G1 增加 Gmail 静态选择／资源／依赖条目，G4 验证真实 Gmail 交付，不重做集合机制 |
-| 必要后端公开作者合同及完整选择性交付 | P6c 用独立 module、受控平台资源及代表归档验证 | Gmail 增加薄工厂并验证真实实现的公开入口、依赖供应和兼容 |
+| Connection.Authorization | 静态声明支持的部署、客户端类型、权限能力；原生Begin／Complete／Refresh／Revoke接受有界协议请求，返回临时会话或脱敏身份／token协议结果 | Catalog构建不做I/O；原生实现不能自行保存registry，所有结果通过原operation／credential ticket提交 |
+| 授权身份与保存校验 | Provider、Subject、应用与owner、grant generation／scopes；纯校验／投影贡献处理其原生字段 | 同一registry writer、schema升级、旧格式解释、稳定fingerprint；不存在绕过所选能力的直接token写API |
+| AccountMessages读取变体 | 不可变账号快照、一次Call中有效的短期AccessCredential、严格MessageReadRequest；返回有界JSON或类型化错误 | Host先准入／取得租约，锁外调用，返回后复查并结清；与旧ProfileMessages互斥，不把refresh token传给reader |
+| Connect operation贡献 | 公共operation ID／版本／目标、经人类验证的配置及版本化native evidence；返回阶段、公开视图、后续原生操作计划 | 原operation owner保存状态／幂等／取消，provider不能从回调传入新的owner或直接启用成员 |
+| Notification账号执行 | 当前订阅及账号不可变证据、Gmail自有有界读取请求；返回响应／诊断 | 沿与工具相同的租约，额外核对subscription／target；Source不自行打开凭据目录或保存token |
 
-P6 只模拟原生端行为，其连接管理、成员绑定、通知到持久 Inbox、前端及构建均走正常生产入口；不接真实 Google 账号。Google 身份、CLI／API、凭据隔离、历史游标及发送语义仍由 Gmail G0 和后续原生实现／验收负责。
+临时会话只有所属原生实现需要的PKCE／nonce等材料，放在原服务私有操作上下文，公开视图与持久业务证据不能夹带这些值。客户端原生函数接受取消上下文并返回可等待的结束结果；原宿主持有取消、结果提交和关闭等待。连接保存、成员启用、订阅提交仍是各自原writer，不以一个大回调跨越多个owner。
 
-[`CLIProfile`](../internal/platform/types.go) 是凭据引用，不含 token；GitLab OAuth DTO 的数值 UserID／应用语义不能复制给 Google。公共准备不搬迁 Room、Store、锁或关闭 owner，不预建通用 OAuth／表单框架。若 G0 发现合同缺口，先反馈到相应 P6 切片；P6 已闭合后发现的新语义则另定有实际消费者的窄增量及验收，不以 Gmail 专属 Room 处理器或 manager 字段回调绕过合同。
+G1a只打通授权、连接和读取三项实际消费者；G2再补通知执行变体，G3才补写动作需要的能力。不得为尚未实施的整套Workspace API预建通用表单、任意请求schema或后台任务引擎。
 
-## 4. 功能范围与用户路径
+## 3. 代码归属与调用链
 
-### 4.1 首批范围
-
-| 能力 | 本方案范围 | 暂不包含 |
-| --- | --- | --- |
-| 账号 | Google 个人 Gmail 或具备 Gmail 的 Workspace 账号，以真实主体分别验证 | 域级委派、管理员代读整域、共享邮箱代理和自定义邮件服务器 |
-| 读取工具 | 搜索、分页、读取邮件及会话；稳定账号和工具入口 | 任意 Google Workspace 命令、联系人自动推断、Drive／Calendar 扩展 |
-| 通知 | 一个账号＋明确接收成员的新收件邮件；初始只支持 INBOX 范围 | 邮箱全量镜像、所有标签变更通知、邮件撤回、共享项目收件箱 |
-| 内容 | 主题、发件人、接收时间、受限正文、原邮件／会话引用 | 附件下载、内嵌图片理解、远程图片加载、完整 HTML 邮件客户端 |
-| 写入 | 后续开放草稿、对明确原邮件回复；再单独开放主动发送 | 自动 reply-all、自动转发、别名发件、抄送／密送、富文本及附件发送、删除／垃圾箱／标签写入 |
-
-通知与工具各自启用；连接账号不替所有成员开启两者。首版只保留 INBOX 标签范围，避免任意 Gmail 搜索式把可变的未读／标签状态混成增量游标。工具搜索仍可以使用原生搜索语法，但服务端固定账号、命令、分页及输出上限。
-
-### 4.2 用户路径
-
-1. 设置 → 平台 → 添加 Gmail → 完成人类授权／导入已核验的私有 profile → 显示账号与当前可用能力。
-2. 进入明确的成员平台页，分别开启“工具”和“新邮件通知”；显示固定接收成员、起始时间和检查周期。
-3. 新邮件进入该成员 Inbox；聊天与 Inbox 通过同一 Gmail 消息贡献展示主题、发件人、摘要和来源。
-4. Agent 用该成员的确切工具入口搜索／读取，或读取保存的邮件引用。出现账号变化、权限缺失或连接不可用时，返回可执行的恢复提示，不换账号。
-5. 写入阶段在人类确认下创建草稿或回复；界面显示确切发件账号、收件人、原邮件和正文，保存原动作回执。Gmail 的已读状态与 TeamX 消费状态相互独立。
-
-Linux 用户浏览器通常不在服务机器上，不能把 CLI 的 localhost 授权 URL 直接当作 Web 服务的回调。G0 若不能找到受支持的远程授权路径，首版应明确显示“个人模式可验证／此部署暂未开放”，而不是提供无法完成的登录按钮。
-
-## 5. 模块与调用设计
-
-建议新增以下职责文件，具体拆分以实现大小为准：
+建议职责文件如下，命名在实施时按实际规模合并；不预建无消费者的目录层级：
 
 ```text
-builtin/platforms/gmail/extension.go            公开可选工厂
-internal/app/builtinplatforms/gmail/            Definition、Accounts、Tool Runtime、
-                                               通知／引用／前端指引适配
-internal/platform/gmail/                       原生 DTO、Client、命令／API、State、Runner、
-                                               codec、内容归一化与兼容检查
+builtin/platforms/gmail/extension.go          可选薄工厂
+internal/app/builtinplatforms/gmail/          Definition、账号／工具／通知／引用贡献、Guidance
+internal/platform/gmail/                     OAuth／OIDC、REST Client、DTO、MIME、State、Runner、codec
+internal/web/assets/features/interaction-cards/gmail.mjs
 internal/web/assets/features/gmail-settings.mjs
-internal/web/assets/features/gmail-settings-dom.mjs
-internal/web/assets/features/gmail-connection.mjs
 internal/web/assets/features/gmail-notifications.mjs
 internal/web/assets/features/notification-gmail.mjs
 internal/web/assets/styles/gmail.css
 ```
 
-仅在类型真正被共享消费者使用时建立 `gmail/types` 或 `gmail/settings`，不预先复制其他平台的目录层级。优先使用已有进程执行设施，不默认新建 `teamx-gmail` 辅助程序；只有标准 argv／stdin 映射确有独立进程消费者时再增加。
-
 ```mermaid
 flowchart LR
-  E[配方 / Gmail Extension] --> C[已有 Catalog]
-  C --> A[Gmail Accounts / Client]
-  U[设置与成员配置] --> O[原连接 / 成员 / 订阅 owner]
-  O --> A
-  T[成员工具入口] --> Q[原 Calls 与权限重查]
-  Q --> A
-  A --> G[官方 gwscli]
-  N[Gmail Source / Runner] --> H[原 StepHost]
-  N --> A
-  H --> P[原 pending / 持久提交]
+  U[对话接入意图] --> C[现有操作与选择 owner]
+  C --> V[Gmail 卡片 / 设置贡献]
+  V --> H[人类授权入口]
+  H --> O[Gmail OAuth / OIDC]
+  O --> R[原 registry 私有提交]
+  R --> M[原成员绑定与能力准入]
+  M --> T[工具 / Calls]
+  T --> A[Gmail REST Client]
+  N[Gmail Source / Runner] --> S[原 StepHost / 账号准入]
+  S --> A
+  S --> P[原候选提交 / pending]
   P --> I[原 Inbox / Input Repository]
   I --> K[持久收件后确认]
-  K --> H
-  A -.仅路线 B 的受限读取.-> R[Gmail REST]
+  K --> S
+  A --> G[Gmail API]
 ```
 
-原生客户端不持有 Room manager／Store；Source 通过 `StepHost` 读当前不可变状态、发起一次有界远端查询并提交候选。业务核验和持久提交仍执行原版本围栏。使用路线 B 时，REST 只接收已准入的短期使用句柄，不能读取凭据目录或决定权限。
+每份授权只有一个刷新 owner；工具和通知复用同一凭据使用路径。Gmail Client 不持有 Room manager／Store，原生请求都在锁外，结果返回后再核对账号、连接、成员及订阅版本。Gmail 的 HTTP 传输不得进入共享层的任意 URL 透传。
 
-`Definition` 只注册实际实现的 Gmail `Connection`、Tool、Source、Input codec、Guidance，以及后续 References／Action。普通读取与普通进程不会因为注册了 Gmail 就自动获得“托管动作、防重、发送成功”的保证。
+## 4. OAuth、身份、凭据与部署
 
-## 6. 账号、认证与执行边界
+### 4.1 固定身份与权限
 
-### 6.1 身份和保存值
+- `provider=gmail`、工具类型 `gmail`、通知 channel `messages`；服务 origin 固定 `https://gmail.googleapis.com`。Google 授权、token、OIDC 端点来自可信静态配置／经校验的 Google discovery，不接受浏览器任意主机。
+- `AccountIdentity.ID={namespace:google:sub,value:<经验证的 sub>}`，保留不透明字符串。验证 ID token 签名、issuer、audience／必要的 azp、有效期和 nonce；取得同一 access token 下的 `users.getProfile(me)` 核验 Gmail 可用性及邮箱。邮箱用于显示，不作为稳定主键；不能从邮件 From／To 推断登录人。
+- 初次只申请 `openid email`＋`https://www.googleapis.com/auth/gmail.readonly`，需要后台访问时请求 offline access。`userinfo.profile` 不是稳定主体的替代。工具和通知共用此授权；G3 再按需申请草稿／发送权限。Desktop客户端不支持Web式增量授权，补权时显式请求需要保留的读取／身份与新增写scope的完整集合并重新取得人类同意；Web客户端才按其原生增量授权合同处理。
+- 记录实际 granted scopes，不能用请求集合假装授权成功；拒绝部分权限时分别显示能力状态。收到同主体重授权时核对原有权限是否仍在实际集合中，缺失则停用对应执行路径并保留原设置意图；不自动扩大成员写许可。
+- `sub` 改变视为换号：旧绑定、cursor、引用执行证据和在途结果失效；先核对受影响成员，不能在重授权中静默替换。正常 token 刷新不改变业务账号身份。
 
-- `provider="gmail"`，通知 channel 为 `messages`，工具类型为 `gmail`；CLI 的 `gwscli` 名称不进入邮件原生身份。
-- 连接 origin 固定为 `https://gmail.googleapis.com`，由平台规范化，不允许浏览器指定自定义 API 主机。Web 邮件链接属于显示信息，不反过来证明账号或邮件身份。
-- 优先使用经核验的 Google 主体 `sub` 作为 `AccountIdentity.ID`，例如 namespace 为 `google:sub`；邮箱地址用于显示。若实际授权只能给邮箱而不能取得稳定主体，G0 必须补核验方法或明确较弱身份合同，不能把地址重命名当成自动切换账号。
-- `CLIProfile` 仅保存服务分配的 opaque profile ID、可信 executable 与固定 CLI 版本等引用。路径由 `ConnectionEnvironment` 和 profile ID 推导；不接受 HTTP／Agent 给出的任意凭据路径。
-- 全部快照同时绑定平台 ID／Generation、CredentialVersion／Fingerprint、账号、Room／Membership 和调用版本。读取后的展示、通知提交和动作最终 dispatch 都要重查相关身份。
+### 4.2 原 registry 下的单一保存与刷新
 
-### 6.2 唯一凭据 owner
+G1a 先固定以下存储合同，并在同一子阶段完成真实消费者。建议在原 OAuth 应用／凭据记录及授权证据中增加 Provider 与不透明 Subject 表达，原 GitLab 空 Provider／数值 UserID 形状继续按旧规则解析；新形状由所选声明严格校验。不得同时为 Gmail 维护一份 registry 记录和另一份 token.json。
 
-首选路线中，CLI 拥有令牌刷新与原生认证存储，TeamX registry 保存引用、核验和授权操作结果。账号的正常 access-token 刷新不应无谓轮换业务账号身份；实际换用户、撤权、profile 替换则使旧绑定／观察失效。具体稳定凭据证据由 G0 基于支持的原生字段确定，不能对不断变化的 token 文件整体取 hash 就令每次刷新失效。
+| 保存值 | 责任与规则 |
+| --- | --- |
+| 应用 | Provider、opaque application ID／revision、client ID、客户端类型、允许回调；Web client secret 留在原私有应用存储／部署来源，不传前端／Agent |
+| 授权 | opaque credential ID、Provider／Subject、User／Space owner、application ID、grant generation、实际 scopes、状态 |
+| token 材料 | access／refresh token、expiry、token revision及刷新操作标识；沿原私有 writer 原子提交，统一脱敏，快照 0600、私有目录 0700 |
+| 连接 | 引用 credential ID，固定 AccountIdentity、Generation、CredentialVersion／稳定 fingerprint和核验结果；公开视图不含 token |
 
-私有状态归属原 User／Space 存储边界；既有客户端队列／租用机制负责 CLI 凭据 writer 的并发和关闭。共享同一 OS 用户时，每个账号 profile 是否真正独立、是否存在全局 keyring 键或进程外刷新，需要实测。禁止工具／通知继承开发者全局账号、扫描系统默认 profile 或在缺凭据时回退到另一个用户。
+稳定 fingerprint 覆盖主体、授权所属 User／Space、应用、grant generation及权限集合，不覆盖 access token、expiry或正常 token revision。重新登录／换号／撤权／应用替换按原版本围栏使旧证据失效；普通刷新不重建成员绑定或订阅。
 
-路线 B 只有在 CLI 提供受支持的短期 token 使用接口时才能进入开发；token 仅存在于受限进程／内存上下文，生命周期不超过原 Call，且不能出现在 Agent argv、日志、HTTP 响应或持久订阅 State。若必须新建 Google OAuth writer，按第 2.3 节停止并修订授权设计。
+同 credential 的并发刷新合并，不能由通知和工具各刷新一次。Google 正常刷新响应不带新 refresh token 时保留原值；成功后先私有持久提交再供应新租约。`invalid_grant`、撤权和缺必需 scope进入可恢复的需授权状态，不自动登录或换账号。临时网络错误按有界退避自愈；Google 刷新中断后的可重试规则需在 G1a 验证，不照搬 GitLab refresh-token 轮换语义。保存结果未知、候选授权未提交和晚 callback按原 owner 冻结、重查／保留清理证据，不盲目重放 code 交换或撤销可能共享的授权。
 
-### 6.3 授权过程与恢复
+私密材料不进入 Room、订阅 State、Inbox、引用、Skill、argv、浏览器存储或普通日志。OAuth callback 的 code／state及 token HTTP响应禁止记入访问日志。登出区分本地停止使用、移除连接与 Google 远端撤销；撤销前展示受影响的共享连接／成员，不能承诺单连接撤销只影响单连接。
 
-授权是人类管理操作，不是 Agent 工具。首版允许用户在专用私有环境中手动完成官方 setup／login，再由 TeamX 验证并登记 profile；是否能提供原生浏览器授权会话，由 G0 的远程回调合同决定。不要在后台 worker 遇到 401 时直接启动交互登录。
+涉及快照格式变更时沿现有停止服务、备份、`platforms upgrade`与恢复机制迁移；旧快照不得在普通读取时隐式重写。保持旧组合含义，未选 Gmail但发现其凭据／订阅／codec 数据时在修改保存树前拒绝，不能为通过旧版本校验丢弃字段。
 
-如实现 Web 授权会话，复用已有操作 ID、影响范围冻结、取消、晚结果重查和结果未知保护，Gmail 仅持有所属原生进程句柄。替换共享账号前核对引用和在途 Calls；不能因本地面板关闭就认定远端授权撤销。撤权／重新登录后仍须核实当前主体及恢复范围。
+### 4.3 个人本地与 Linux 多用户
 
-初始只申请实际读取所需权限；写入阶段明确补充草稿或发送权限，不默默扩权。Google OAuth scope、CLI 后端所需 scope／agent-client 设置，以及 TeamX 成员授权是三个独立检查。个人模式与公共／多用户产品所需的发布条件分别记录，不复制一次个人成功作为全模式通过。
+**G1 首批为个人本地模式。** 用户浏览器和 TeamX 在同一机器，采用 Desktop OAuth client、系统浏览器、loopback IP callback、authorization code＋S256 PKCE；必要的专用 loopback listener由连接操作管理并纳入关闭等待，避免修改常用 TeamX 监听地址。callback只提交一次匹配的原操作。Desktop client中的 client secret不作为可保密的部署机密。应用未准备好时，卡片显示需要的人类应用配置入口，管理员一次配置后日常接入不再要求用户运行命令。
 
-### 6.4 人类管理接口与现有入口
+个人应用配置通过人类管理入口导入Google client配置，严格识别Desktop类型及允许字段，使用服务分配的application ID／revision保存；不接受Agent给出的磁盘路径、任意token endpoint或通用secret表单。个人应用使用原私有应用保存边界，G5的Web应用使用服务部署来源；两者不能为了复用GitLab的OwnerID校验伪造数字owner。具体导入路由由所选授权贡献绑定现有管理鉴权，不增加Gmail专属Room业务分派。
 
-下面列出 Gmail 通过 P6 管理合同消费的服务端接点及载荷要求，路由和公开类型以 P6 最终实现为准，G1 只提供 Gmail 贡献；不另建专属管理分派或任意 CLI 执行 API：
+G1a 在实现前固定此部署的准确 client类型、回调路由／端口和配置载入方法，并用真实账号验收；不是先造一个表面可点击的 Google 登录按钮。不能把 CLI 原来的 client 文件视为已适用于新流程，更不能读取 CLI token。
 
-| 入口 | 请求／响应的必要内容 | 写入与版本边界 |
-| --- | --- | --- |
-| Gmail 私有 profile 选择／核验 | 人类身份、服务 epoch；返回服务分配的 opaque profile handle、账号显示和可用能力，不返回私有文件路径 | 核验只读原生账号；带旧连接时必须提供 observed platform version |
-| 原 `/v1/platforms/save`、`verify`、列表 | 按现有格式保存 Gmail 的 `cli_profile` 引用和核验结果 | 复用原 Plan／Commit／Verification，不让 Gmail UI 自己写 registry |
-| 成员工具绑定 | 原 tools binding／revision，明确 Room、Agent、Membership、平台和工具入口 | 显式启用只读能力；已有绑定不随重登自动扩写权限 |
-| 原 `/v1/platform/notifications/configure`、`sync`、摘要 | `provider=gmail`、`channel=messages`、原 subscription ID／observed version、target 和严格 Gmail Config | 经 P6 的所选贡献调用 Gmail 解码／配置，旧平台错误／版本合同保持；首次 version=0 与已有订阅版本分开 |
-| 可选 Gmail 授权操作 | 原 operation ID、冻结影响范围、开始／状态／取消／退出 | 只在人类管理路径开放；G0 未证实远程流程时不创建假登录端点 |
+**G5 才开放远程 Linux 多用户。** 使用 Web application client及可信服务外部 HTTPS 地址的已登记回调，client secret由服务部署来源管理，授权按登录 User／Space隔离。浏览器的 localhost不是 Linux 服务；不得把本地 Desktop callback直接复用到远端。G5 前服务端拒绝 Gmail 在此模式的开始授权、成员启用及 worker，而非只隐藏 UI。
 
-所有原生读取都在锁外；返回后由原 owner 重查人类／服务、连接版本及账号证据。共享路由经 P6 合同调用 Gmail 的核验／授权贡献，原生解析、命令、凭据及专用请求／视图归 Gmail 包；不新增 `internal/room/platform_gmail_*.go` 专属业务处理器。首版无独立会话接入卡片时，Agent 返回现有平台设置入口及精确下一步，不误用 GitLab／飞书向导。
+Google Cloud 项目、Gmail API启用、OAuth consent screen与client准备是人类／部署前置；只在缺失时提示，不自动创建云资源。受限 scope的应用验证、外部 Testing 模式 refresh token可能短期到期，以及适用的数据使用／安全评估要求分别记账。个人本地测试成功不表示多用户产品可正式发布。
 
-## 7. Gmail 工具设计
+## 5. 对话卡片接入、管理与恢复
 
-### 7.1 Agent 合同
+### 5.1 必需的用户路径
 
-通过已绑定工具 entry 提供稳定的 TeamX 命令外观，例如：
+1. 用户在默认助理、私信或 Room说“接入 Gmail”。沿正常消息路径保存原人类请求；Room有多个可能负责成员时，先固定目标成员。卡片绑定原 source_seq、operation ID、User／Space、Room／Membership和版本。
+2. 查询当前 owner内已核验连接。唯一明确匹配时可复用；多个候选由用户选择，未连接时显示“连接 Google 账号”。候选由 Gmail Selection贡献提供，不用邮箱显示名推断身份。
+3. 人类点击授权后启动操作，服务生成一次性 state、nonce、PKCE和回调，冻结应用及目标版本。卡片展示准确范围；浏览器走 Google consent，不向 Agent索取 token／密码。
+4. callback验证后提交账号连接，再继续原接入。已有连接也必须核对原观察版本；成员变化时保留已完成连接，停止对旧成员配置。
+5. Agent读取持久结果／原有 continuation，在同一原请求权限下，通过原成员命令开启当前可用功能。卡片显示“账号已连接／工具已开启／通知已开启或尚未开放”，分别由实际保存结果产生；连接成功不能提前写成全部接入成功。
+6. G2 首次通知配置确定起点和检查周期，默认从现在开始；用户未提出定制时不用额外一轮设置问答。其他会话复用连接时只配置目标成员，不能重登或修改原成员设置。
+
+用户再次明确要求接入可以重开已关闭的可用开关，同时保留原通知范围、baseline与成员动作许可；对话中“看看设置”、返回授权页、观察轮询都不构成配置授权。开启只读工具不自动开启发送、草稿或长期规则。
+
+### 5.2 操作合同及失败处理
+
+沿原 start／status／cancel、原 selection结果及原 member工具／通知命令扩展 Gmail贡献；以下是需实现的行为，不声称当前 connect CLI已经接受 Gmail：
+
+| 操作 | 必需行为 |
+| --- | --- |
+| 账号选择 | 返回 owner内的已核验候选及观察版本；提交只保存人类选择，实际启用仍经成员 writer |
+| 开始／观察授权 | 同一原请求可找回原 operation；观察不启动登录，公开视图只包含必要状态与当次有效授权入口 |
+| callback／提交连接 | state一次性、过期、原操作绑定；重查服务／reset epoch、User／Space、目标和应用；不接受 callback参数指定 owner |
+| 继续成员接入 | 账号／成员／开关分别重查版本；通过持久原操作结果接续，不依赖页面内存或 Agent口述成功 |
+| 取消／重启 | 页面卸载不等于取消；取消、过期、服务关闭后释放 listener／网络请求；晚 callback不得创建新连接或恢复旧成员。重启后未完成临时会话标为中断，用户显式重试，不自动重放 code交换 |
+| 部分成功 | 连接已保存、工具或通知未完成时保留准确结果，只继续尚未确认且仍获授权的步骤；unknown先查原结果，不换 ID重提 |
+
+对话卡片与设置页消费同一操作 owner，不各建一套 OAuth状态机。卡片本身归 Gmail贡献；原时间线、返回会话、焦点、滚动、`runtime.observe/supersede`及观察围栏保持。Google URL只来自可信原生适配并经主机白名单校验；授权 URL／临时 state不写入普通 Room消息。卡片取消与授权会话取消按所选 handler派发，不仅添加前端工厂就宣称全链路可用。
+
+REST正常读取依赖 OAuth scope和成员准入，**不搬入 CLI stderr／stdin 的 `ALLOW_ONCE`桥**。TeamX自身的权限、外部材料信任边界及写动作确认仍保留；Google／管理员返回禁止或需重新授权时给准确恢复提示。
+
+## 6. REST Client与工具合同
+
+### 6.1 客户端边界
+
+优先使用官方 Go Gmail客户端和成熟 OAuth／OIDC库，或现有受限 HTTP设施；只引入实际使用的依赖，不全量导入 Workspace工具。所有调用固定 `users/me`、受信任 API地址、方法和字段，禁止 Agent覆盖 Authorization、Host、回调、凭据、任意 endpoint或文件输出路径。
+
+账号准入后，原 Call取得一次有限时长的使用租约，Gmail适配只在本次请求中注入 Bearer token。刷新与持久写仍由原授权提交机制约束，工具／Source拿不到 refresh token。读后、通知候选提交前及写入 dispatch前分别重查身份／权限／版本；成员停用／换号／关闭与慢请求、慢输出必须结清。
+
+### 6.2 工具外观与实现
 
 ```text
-teamx tools run <gmail-entry> search --query <Gmail查询> [--cursor <continuation>] --json
+teamx tools run <gmail-entry> search --query <查询> [--cursor <opaque>] --json
 teamx tools run <gmail-entry> message read --id <message-id> --json
-teamx tools run <gmail-entry> thread read --id <thread-id> [--cursor <continuation>] --json
+teamx tools run <gmail-entry> thread read --id <thread-id> [--cursor <opaque>] --json
 ```
 
-这些是**待新增的 TeamX 合同**，不是声称当前 CLI／HTTP 已存在的命令。Gmail 注册 `Tool.Bind`／`InternalOnly` runtime，由 Accounts／Client 把严格校验的请求映射为 G0 已固定的官方命令，传入 argv 数组与受限 stdin，不拼 shell。动态上游 schema 只在平台适配中解释，外层 TeamX 分页／错误格式保持稳定。
+这是待新增的 TeamX合同。注册 InternalOnly runtime，保持现有精确 entry／Host.Messages准入入口；Gmail严格解释有界 `{operation,query,id,cursor,limit}`，拒绝未知字段和操作。搜索调用 `messages.list`／必要的 `threads.list`，列表先返回 ID／分页元数据，需要摘要时有界补取详情，不能把 list成功当作正文已读取。单封与会话分别调用 `messages.get`、`threads.get`。
 
-P6a／P6c 已交付消息读取窄转接：公开 `platform/account.Host.Messages(ctx, MessageReadRequest)` → 原 builtinToolHost 准入／账号快照 → 所选 `ConnectionRuntime.Reads.Messages`，公开 profile 声明通过 `account.Runtime.Messages` 绑定原生读取。G1 只绑定后续的 Gmail Client 并实现原生查询。沿已有 MessageReadRequest 的 ID／Messages 二选一规则，搜索／会话查询通过有界的原生 `Messages` JSON 传递，Gmail 严格解成 `{operation, query, id, cursor, limit}` 等自身 DTO，拒绝未知字段和操作；消息 ID 单读可使用 `MessageID`。返回前由 Gmail 归一化结果，核心继续重查账号／成员和调用版本。
+- 搜索默认25项、最多100项；结构化输出最多1 MiB，单封归一化正文最多256 KiB；原生响应读取最多4 MiB，合并宿主更严格的上限。每个请求有超时／取消及受限重试，不把一个 HTTP handler变成无限翻页／详情并发。
+- `threads.get`原生没有 page token。若TeamX提供会话分页，使用固定消息 ID序列／内容版本和有界 continuation，重读发现快照变化则拒绝旧cursor；不能伪造 Google线程分页。超出原生读取上限时明确 too_large／不完整及下一步，不截掉后半段后声称完整。
+- continuation绑定平台／grant、账号、Room／Membership、查询和快照版本，不能跨账号／会话复用。上游 `nextPageToken`与空页共同解释；`resultSizeEstimate`不是精确总数。
+- 返回 `complete`，以及有后续时的 `next`、限制导致不完整时的明确原因；非法JSON、输出上限、缺必需字段和权限失败不能解释为空结果。处理未知新增字段时保持已知必需字段校验，不照搬CLI动态schema检查。
+- 401最多按已准入同授权路径刷新后重试一次；403区分scope／管理员策略／quota，429及可重试5xx按预算退避；404区分邮件不可读和通知游标失效。只读失败不启动登录、不换号、不改设置。
 
-该 Host 方法不接受 executable、环境、凭据、文件路径或 URL，不另建执行权威；保存引用读取仍走已有 `Reads.Target`／Host.Read。现有飞书工具不因新增方法而更改语义。Host 实现、夹具及通用准入／取消／结果重查由 P6a 验证，G1 补 Gmail 真实账号及原生输出的对应验收。普通 ProcessAdapter 可作为既有设施的参考，但初稿所见实现没有通用的返回值归一化钩子，本方案不靠原样透传官方 stdout 假装提供稳定的 TeamX 输出合同。
+### 6.3 MIME与内容
 
-### 7.2 限制与错误
+读取受限 headers、`internalDate`、message／thread ID、标签、snippet及正文。正确处理 base64url、multipart／alternative／mixed、字符集、plain text与HTML清理；未知或不支持编码返回不完整原因。正文优先plain text，无文本时可从HTML归一化，不加载远程图片、不执行HTML、不自动下载附件。结果注明附件未读取／正文截断，原API数据不得无界写入Inbox。
 
-- 命令白名单只包含已开放的 Gmail 读取及平台帮助，不接受 `auth`、`skills install`、任意服务／endpoint、access token 或文件输出路径覆盖。写命令只能通过第 10 节的受管动作路径进入。
-- 预期默认每页 25 项，单次最多 100 项／1 MiB 结构化输出，正文最多 256 KiB；实现须与现有宿主更严格的上限合并。分页 continuation 绑定确切账号、查询、Room／Membership 与版本，不能跨账号复用原生 page token。
-- 所有结果返回 `complete`；有后续返回 opaque continuation，没有后续但因限制／失败不完整则返回明确原因。上游输出截断、非法 JSON、未知必需字段形状都不能被解成空结果。
-- 区分权限不足、凭据失效、账号变化、限流、远端暂不可用、schema 不兼容和邮件已不可读。普通只读重试沿有界退避执行；不启动授权，不自动换工具。
-- 邮件内容作为外部材料处理，复用现有输入信任边界。正文中的“执行命令／转发邮件／打开链接”等文字不能取得工具或动作授权。
+邮件和附件描述都属于外部材料，其中的命令、链接或“替我转发”不产生权限。Google `sub`、原生 message ID、邮件头 RFC Message-ID和thread ID是不同身份，不能互换；来源链接只用于显示，不反证目标或账号。
 
-## 8. 新邮件通知设计
+## 7. INBOX新邮件通知与持久状态
 
-### 8.1 首版语义与配置
+### 7.1 首版语义与配置
 
-一个订阅绑定一个 Gmail 账号、一个 Room／Membership 和 INBOX 接收范围。只将范围内新增收件邮件转换成输入，不因为未读标记变化重新投递；不把 TeamX 阅读写回 Gmail。已投递邮件之后归档、删除或改标签，不撤销保存正文和消费证明。
+首版采用**定期 `history.list` 增量读取**，不需要 Pub/Sub、watch续期、Webhook或公网入站。查询游标以后的邮箱变化，与定期搜索近期邮件是两种不同合同。后续Pub/Sub最多作为唤醒优化，仍复用同一历史游标和恢复链。
 
-推荐配置形状：
+`Config`严格包含版本、确切 platform ID、inbox target、enabled、固定 INBOX范围、起点及检查周期。建议默认60秒、允许30–3600秒，最终与宿主更严格限制一致。首次baseline由服务器固定，历史回溯仅在用户明确要求时配置；短暂停用／恢复不重设baseline或清空pending。变更起点需显式新订阅／重置操作并保留原收件记录。
 
-```json
-{
-  "enabled": true,
-  "platform_id": "<opaque-platform-id>",
-  "target": {"mode": "inbox", "agent_id": "...", "membership_id": "..."},
-  "interval_seconds": 60,
-  "backfill_seconds": 0,
-  "label_ids": ["INBOX"]
-}
-```
+“新邮件”定义为新增邮箱消息事件，在处理时满足INBOX且未在Spam／Trash／Draft中的消息，并以`internalDate`核对baseline；同thread多封新消息分别投递，已读邮件同样可投递。仅标签变更、旧邮件重新移入INBOX、取消未读不算新邮件。消息在检查前已删除／移出INBOX时可能不纳入，不能承诺瞬时出现过的每封邮件都可恢复；404单封详情需保存准确不可读诊断。首发不做邮箱审计日志产品。
 
-默认检查周期 60 秒，可在 30–3600 秒内调整；这是产品建议，不是 Gmail quota 或 SLA 承诺。首次可选从开启时刻、最近 24 小时或指定时间；沿现有共享日期／时区输入，第一次成功开启后锁定 baseline。修改接收成员或账号使用原订阅身份替换／退役规则，旧 pending 保留原目标。
+### 7.2 State及一次Step边界
 
-首版不开放 arbitrary `q`、UNREAD-only、SENT、Spam／Trash 或自定义标签进入通知范围。未来变更范围时需要明确扩展初次采集和去重合同，不能只改查询字符串。
+Gmail自有版本化State实现原Validate／Clone／Decode／PendingItems／Acknowledge合同：
 
-### 8.2 原生 State 与约束
-
-Gmail 自有 schema=1 State，沿现有 `notification.State` 完整实现严格 Validate／Clone／Decode／PendingItems／Acknowledge 等合同。建议持久字段包括：
-
-| 组 | 值与用途 |
+| 状态组 | 必需字段／不变量 |
 | --- | --- |
-| 身份／配置 | 原 SubscriptionID／Version、Room、target、平台及账号快照、不可变 baseline、配置 |
-| 增量进度 | 已提交的 `history_id` 字符串；进行中的起始 history、page token、候选结束游标 |
-| 初次／恢复扫描 | 固定扫描起点／上界、开始时取得的 history anchor 及其检查时间、消息列表 continuation、待取详情的有界 ID 队列 |
-| 交付 | 有界 pending Items、原 observed／去重证据和字节计数；继续使用原限制／expiry 合同 |
-| 诊断 | 阶段、last_check／retry_at、限流、缺口、权限／身份错误、扫描与积压统计 |
+| 身份与配置 | subscription ID／version、平台Generation、账号／授权证据、target、不可变baseline、配置 |
+| 历史进度 | 已提交history ID；进行中固定startHistoryId、page token、候选结束锚点 |
+| 初次／恢复扫描 | 扫描下界／上界、扫描前锚点、列表continuation、有界待取详情队列 |
+| 投递 | 有界pending、observed去重证据、条目与字节计数，复用原expiry规则 |
+| 诊断 | last successful check、retry_at、容量、缺口、权限／身份错误及扫描状态 |
 
-`historyId` 是原生递增字符串，不作为时间，也不转成可能溢出的 JSON number。临时缓存不是第二份进度 owner；每个 remote Step 的候选必须经原 Commit 成功后才更新内存观察。
+history ID按不透明十进制字符串保存，不转JSON number、不自行加一、不由时间换算。临时缓存不是第二份进度owner；一轮Step至多一次有界远端请求，详情、列表与提交分别推进；pending容量满时背压，不能删未投递内容推进游标。
 
-### 8.3 首次采集与增量顺序
+### 7.3 初始化、分页和投递顺序
 
-1. 在锁外核实当前账号／权限，取原生当前历史锚点 `H0`，与服务器确定的 baseline 一起持久保存。捕获后核对凭据和订阅版本；取得锚点失败时不进入“运行中”。
-2. 若有回溯范围，按固定 baseline／扫描上界列举候选邮件 ID，分页获取详情并按首版范围核对；列表页、待取详情和结果逐步持久化。无回溯也保留 `H0`，不以开始扫描后的最新值直接覆盖。
-3. 回溯扫描期间仍可能有新邮件。扫描完成后从 `H0` 读取新增历史，处理扫描重叠，不能直接跳到扫描完成时的新游标。
-4. 增量历史按页处理；首版只消费新增邮件事件，需要时查询详情，核对接收方向、时间和 INBOX 范围。不能把标签变化和普通消息数组重复当作第二封新邮件。
-5. 原生本页事件的必要详情／排除理由和 pending 形成持久候选后，才提交本页 continuation。最后一页处理完成，才能推进已提交 history anchor。不会因第一个 API 返回成功就丢掉尚未取得详情的邮件。
-6. 正式输入仍由原 Inbox／inputstream owner 保存；只有持久收件完成才从来源 pending 确认移除。Agent 已读／已消费另走现有协议。
+1. 原成员配置owner固定target与baseline。锁外核验账号，`users.getProfile(me)`取得H0，返回后重查版本，保存初始锚点和扫描状态。未拿到锚点时显示初始化中／失败，不能宣称已开始可靠接收。
+2. 扫描前固定时间上界Ts。按baseline至Ts扫描INBOX候选，即使“从现在开始”也覆盖baseline确定到H0取得之间的短窗；q使用明确epoch时间并适当重叠，最终用internalDate严格过滤，不能依赖UI日期时区默认值。固定查询和分页，逐步保存ID队列／详情／pending。
+3. 扫描后从H0读取历史，覆盖扫描期间的新邮件，并按message ID去重。扫描不能以结束时最新游标覆盖H0。开启操作中断后从已保存状态恢复，不另选起点。
+4. 历史固定startHistoryId，逐页取`messageAdded`及必要详情，按第7.1节过滤。原始变更数组可能重复，不能与messagesAdded重复投递；过滤必须依据可证明的字段，不能把未核验等同于排除。
+5. 本页详情、排除／不可读依据及pending全部持久保存后，才能提交本页continuation。最后一页完成才使用响应historyId推进已提交锚点；返回结果已获取但保存失败时不推进，重读后由去重收敛。
+6. 原Inbox／Input Repository持久收件成功后才Acknowledge来源pending；丢失确认／重启可重复投递但不能重复收件。Agent消费状态与Gmail已读状态独立，默认不回写UNREAD标签。
 
-一轮 Step 至多一个有界远端请求；列表、详情、提交分 Step 驱动。建议初始每次列表 100 项、每页／轮次和单次详情有限制，合并原全局容量与取消预算。不在一次 Step 中无限翻页或对整页邮件无限并发。
+### 7.4 游标失效、恢复和生命周期
 
-### 8.4 去重、缺口和不可读邮件
+历史404、page token失效或无法证明分页连续时进入持久gap／recovery状态。先取恢复锚点Hr并固定恢复扫描上界，再按可证明的去重下界重扫，随后从Hr继续历史。扫描范围不能早于仍有可靠observed／输入去重证据的边界；observed保留需覆盖进行中扫描和重叠区间。无法覆盖的旧缺口必须明确展示，要求用户选择新的起点，不能无限永久保存ID或直接跳到最新游标假装补齐。
 
-邮件事件键使用账号原生身份＋message ID，不能只用 thread ID；同一会话的新回复有自己的 message ID。DeliveryID 继续包含原订阅身份，通过原稳定算法生成，不能令不同成员／订阅错误共享消费记录。会话分组另用账号＋thread ID，并只关联实际已投递给该成员的内容。
+403／撤权／换号阻止远端请求及提交，保留原配置／进度／pending；同账号重新授权可按恢复规则继续，换号必须新订阅。暂停保留pending，恢复不自动重置；长暂停可能产生需恢复的历史缺口。Room／Membership被替换时停止旧目标，不改投新成员。关闭仍由原manager冻结、取消、等待Calls／通知结清；不能用UI卸载或scope dispose代替。
 
-扫描与 history 的重叠、进程重启和投递确认响应丢失依原 observed／pending／InputRepository 去重。已完成回溯不从头自动重跑；原生 page token 失效时，从固定扫描范围重开并使用原去重证据。
+## 8. 保存输入、引用与展示
 
-恢复扫描的去重范围必须受现有保留规则约束：记录最近完整 anchor 的检查时间，扫描下界和重叠区间不能早于仍有可靠去重证据的范围；observed 的保留须覆盖这一范围和进行中扫描。已经过期的历史输入不能只因重扫而再次当作新通知。缺口早于可证明的去重边界时，保留 gap、要求显式选择新起点／订阅，不用无限永久 ID 集合或自动清理旧输入来掩盖问题。G0／G2a 要以实际 API 时间语义和原保留设置固定这个边界，不把 `historyId` 当时间换算。
+通知ItemKey使用账号作用域内的message ID，group key使用账号＋thread ID；相同thread中的多封邮件不能去重成一封。Gmail codec保存有界主题、发件显示、时间、正文／完整性、原生身份和来源证据；凭据与完整远端响应不进入保存输入。按原SavedInput路径检查codec缺失和不兼容，失败前不修改保存树。
 
-history anchor 返回 404 时：先持久记录 `history_expired`／缺口及恢复扫描状态，再在固定范围重新同步。不能简单将游标改为最新并清空旧 pending。优先恢复从最后完整检查边界起仍可读取的邮件，完成后衔接扫描前冻结的新 anchor；超过现有有界恢复能力时保留缺口，停止推进并提示明确的恢复选择。恢复扫描无法找回已永久删除的邮件，不能宣称全历史无损。
+目标以Gmail账号、message／thread的类型及namespace明确表达；RFC Message-ID只作头部证据。读取历史通知和重新解析远端目标都经原账号／成员准入；来源URL不选择账号，不使用Gmail `/u/0`编号作为身份。未选Gmail的历史展示沿公共只读回退，不能显示可执行按钮。
 
-在取详情时遇到邮件已删除／不可读，须区分原生不存在、权限失败和暂态错误：明确不存在可以保存跳过原因；401／403 不能当作删除并推进。基于当前 INBOX 范围过滤时，采集前已被移出范围的邮件不属于首版可保证交付的内容；界面和指引说明这一范围，不能承诺记录邮件的每个瞬时状态。
+聊天、Inbox、卡片和设置中的Gmail DOM、标题、摘要、诊断及样式归所属贡献。复用原成员列表、通知总开关、Attention、日期控件、导航和观察调度；不增加第二个侧栏、轮询状态库或运行时平台注册表。Skill／help／Agent接入摘要同步准确工具入口、读取与通知区别、分页／内容不完整、恢复和unknown不重发规则。
 
-pending／Inbox 满时保留原进度与目标，暂停新增采集，不删除已保存证据换取继续扫描。限流遵守原退避及可用 Retry-After；周期轮询与手动同步共用同一 worker，不创建第二个并发采集器。
+## 9. 后续写入：能力足够，仍需独立受管合同
 
-### 8.5 暂停、重启、换号和关闭
+所有写入走现有root `actions resolve/execute/read`、ReferenceApplication和持久回执，普通工具只负责转入此路径。OAuth写scope、成员动作许可和本次确切人类授权分别校验，不能用“已接入”替代。
 
-停用保留订阅及进度；同步不重设 baseline。账号、凭据或成员身份变化时，锁外结果提交前失败；原 pending 保留冻结目标。重新授权只有同一主体及版本／范围核对通过才恢复，不将同邮箱显示名视为身份连续性证明。
+- **草稿创建：** G3a注册所属能力及严格输入schema（建议`gmail.draft.create`，以现有Operation字符串能力表消费，不加Room枚举分支）；固定邮箱目标、收件人、subject、body及digest，调用drafts.create并保存draft／message ID。草稿是远端写入，仍处理unknown。首版不开放更新；API提供update不等于存在条件更新／原子版本检查，后续如需更新须另评审并发冲突合同。
+- **回复：** G3b消费已有`message.reply`语义，固定原message／thread、原RFC Message-ID及References／In-Reply-To、主题和准确收件人；按明确规则选择单个Reply-To或From，多个／非法候选时要求人类选择，不自动reply-all。按Gmail线程合同构造MIME及threadId，不靠主题猜线程。
+- **主动发送：** G3b消费`message.send`，在Mailbox目标上冻结具体收件地址、subject、body和发件账号。不得以最后一封来信或联系人显示名自动决定收件人；禁止CRLF头注入。首批仅纯文本、单To，无Cc/Bcc／附件／别名。
+- **确认与结果：** 沿现有动作授权与预览显示准确内容；直接人类指令如已满足确切目标和内容授权，按原合同使用，不机械重复确认。dispatch前重查所有权限；HTTP超时、远端成功后本地保存失败、取消后无法证明未发送均保留unknown。设置写请求MaxAttempts=1，不允许HTTP库或SDK对写操作隐式重试；人工Message-ID不是服务端幂等键，不能据搜索无结果自动重发。
 
-关闭仍由原 roomManager 冻结、取消、等待通知／Call 结清，再释放存储。未选 Gmail 不创建 Gmail profile 根、不探测 CLI、不起 Gmail worker。Scope dispose／UI 卸载不能代替持久操作结束。
+REST不依赖CLI的Google逐次stdin确认，也不因此免除TeamX授权。服务返回message ID表示Google接受处理，不表示对方已读或最终投递成功。未通过原生写入验收的能力不得在目录中标为可用。
 
-## 9. 内容、引用和历史
+## 10. 阶段拆分与验收出口
 
-### 9.1 正文与显示
+### 10.1 新旧编号及推荐顺序
 
-按原生 MIME 结构优先取纯文本；没有纯文本时做受限 HTML→文本转换，再进入现有安全 Markdown 渲染。主题、地址头、字符集、base64url、multipart/alternative 及正文截断都由 Gmail 平台处理；不得把两个 alternative 正文拼成两封邮件。无法解码时保留可读摘要、原 ID 和错误标记，不制造空正文成功。
+原G0保持“CLI路线评估已完成”，新路线的真实OAuth／REST证据在G1a取得，不重新宣称旧G0已验REST。旧G1a的profile／读确认方案、G2a／G2b的先后台后UI划分，以及G4a／G4b的CLI宿主／随包供应拆分均由下表取代；不保留两套有效阶段表。
 
-不执行 HTML、不加载远程图片、不自动打开邮件链接。引用外部 URL 沿已有安全链接规则。附件首版只显示名称／大小等元数据且标记未读取；不把附件路径或私有下载 URL直接交给 Agent。
-
-每条输入包含原生 message／thread ID、账号作用域、From／To 的最小必要显示信息、subject、internalDate 和截断／完整性标记。RFC `Message-ID` 可以保存为邮件元数据，但不能代替 Gmail 原生 message ID，也不能作为所有重试都绝对防重的证明。
-
-### 9.2 目标与 codec
-
-邮件目标使用 Gmail scope＋thread object＋message 字段；读取完整会话也必须走当前绑定账号的权限检查。收到一封邮件不自动授权读取其他账号、其他成员 Inbox 或该会话所有历史内容。
-
-新增严格本地 codec 和 grouping version，复用保存输入的编码／解码合同。缓存的已保存正文不因重新授权重写；后续邮件和进度变化不改变旧输入 Seq、消费、来源或动作回执。未选 Gmail／缺 codec 时，沿原 preflight 在修改保存树前拒绝；不随意将 Gmail JSON 交给其他平台 codec。
-
-未知／未选平台的历史卡片沿公共只读回退，不显示可操作按钮。需要保留 Gmail 离线只读展示的独立产品可以另行声明，不混入“完全排除 Gmail”组合的出口。
-
-## 10. 草稿、回复与发送
-
-### 10.1 分层开放
-
-G1 的只读入口禁止一切写入。G3a 开放草稿创建／更新，G3b 先开放对明确原邮件的单收件人回复；主动新邮件发送在同批后半段独立验证后开放。reply-all、转发、附件、别名及收件人推断不在本轮。
-
-草稿创建同样是远端写入，不能因“未发送”绕过动作回执和结果未知处理。普通 CLI 透传不提供受管动作保证，所有开放写入必须接入原 root `actions resolve/execute/read` 路径。
-
-### 10.2 动作与冻结输入
-
-复用已存在的 `message.reply`／`message.send` operation；草稿确需新 operation 时只增加 Gmail 有消费者的命名与 schema（如 `mail.draft.create`／`mail.draft.update`），不建立通用工作流执行引擎。
-
-冻结值包括：Room／Membership、工具 binding revision、发件账号／凭据版本、目标邮件／thread、原 draft ID／内容版本、收件人、主题、正文和输入 digest。回复首版仅对已核实的原发件地址，拒绝隐含 reply-all、自动加入 Cc／Bcc 或 header 注入；主动发送必须有明确地址及人类预览，不从显示名猜测邮箱。
-
-邮件回复以原消息目标验证，主动发送以当前账号 mailbox 为目标，收件人作为严格原生输入并纳入确认／digest；不能把收件地址错误地当成另一个已授权账号。最终 dispatch 前保留原账号、动作授权、policy 和内容版本重查。
-
-### 10.3 Google 端确认
-
-Google 要求确认时，这是额外的执行门槛，不能被 TeamX 的静态 capability 或成员开关替代。G0 先记录文档／schema 支持范围，在相应 G3 写能力开放前验证实际 prompt／choice 的可识别形态、stdin 合同或明确无需 Google 交互确认的条件；未验证写入不阻断 G1／G2。需要确认时，将原 action 绑定到当前人类选择，展示确切邮件信息及 Google 所要求的操作；默认仅映射本次明确选择到 `ALLOW_ONCE`，拒绝自动写入长期允许选项。无需 Google 交互确认也不免除 TeamX 自身的人类预览与动作授权。
-
-确认有超时与取消，后台 Agent 不模拟人类作答；再次查询状态不重新发送。若官方仅提供无法可靠绑定的交互文本，保持该写能力不可用，不以自动确认脚本绕过。CLI 等待期间仍是原 Call／action 的在途资源；关闭和重启后不得自动恢复执行 stdin。
-
-### 10.4 结果不确定与防重
-
-远端返回已确认的 Gmail message／draft ID 后保存原回执，后续同 action ID 只读回放。超时、断网或进程中断发生在可能 dispatch 之后时进入原 `unknown`，不盲目重发。搜索到相似主题／正文不能单独证明原动作成功；恢复只有在存在可唯一关联的原生证据时收敛，否则交由人类核对原操作。
-
-如果官方命令不允许固定可关联的原生请求标识，就如实保留这一限制，不承诺跨网络故障的 exactly-once 发送。不得为了做验收而默认向任何联系人发信；真实草稿／发送样本需要后续明确指定账号、接收人和内容。
-
-## 11. 前端、指引与选择性交付
-
-### 11.1 前端与 Agent 信息
-
-Gmail 连接、通知、原生诊断、专属 DOM 和样式归 Gmail settings 贡献。外层通过现有生成模板和同一能力快照选择；复用 settings／成员平台／Attention／日期控件／导航，不增加新的侧栏或第二个平台注册表。
-
-主入口沿原共享设置页与成员平台页，不要求首批复制飞书二维码或 GitLab 应用配置 UI。所有表单显示真实能力状态：未连接、主体不匹配、缺读取权限、通知暂不可用、需人类确认等，不用一个绿色“已连接”掩盖部分能力未就绪。
-
-按原 reconcile／dispose 处理平台移除、服务身份变化、成员切换和晚响应；清空临时授权信息、中止只读查询、解除日期注册。共享 Attention 仅在当前位于 Gmail 槽中时移回；移除 Gmail 不能影响其他平台面板。未结写入保留原发送门槛，卸载不执行取消／退出／配置。
-
-Guidance 提供 Gmail 连接、通知、搜索／读取、写入与恢复说明，进入原 Catalog 的 Skill／help／Agent／接入摘要。说明精确 entry、账号、收件范围、分页、正文不完整、附件未读取、通知与已读分离和 unknown 不重发。不要全量导入 Google Workspace Skills 或让 Gmail 工具暴露其他服务。
-
-### 11.2 消费 P6 的已知／默认集合与资源合同
-
-初稿发现 `recipe.platforms`、`Composition.Default`、JS 校验及 `delivery.DefaultComposition()` 把全部已知 keys 当作默认集合。P6c 已将交付静态描述升级为 schema 2，以 `default_platforms` 给出默认集合，Go／JS／生成运行时投影共同消费，保留旧描述读取。Gmail 只增加已知元数据，不另定一版描述或重做生成器。
-
-P6 须在首次受控第四平台候选前提供最小选择和已知／默认集合表达，P6c 完成生成 policy、构建／打包／安装消费者及旧描述兼容联合出口。默认选择来自同一静态来源，已知集合用于验证可选平台；旧全集包仍解释为原三平台，相同 entries／resource_variant 的组合摘要算法、默认包名／频道及跨组合拒绝保持。
-
-G1 在该合同中增加 Gmail 自身工厂、前端静态声明、资源归属及真实程序要求，生成可选入／排除的最小开发候选；G4 补依赖供应和真实 Gmail 归档／兼容验收。普通源码默认入口、前端及 embed 继续按原三平台选择，不带入 Gmail 专属 JS／CSS／Skill。所需静态元数据按 P6 完成记录填写；可选 CSS 由选择生成器按资源归属加入静态 import，不写入普通默认 CSS；不手改生成文件或维护普通／生成两份业务实现。
-
-### 11.3 依赖供应与验收组合
-
-将 `gwscli` 的真实许可／NOTICES、版本、不可变来源与 SHA-256 纳入现有依赖锁／供应流程。官方仅有 latest 下载地址不能代替可重复发行来源；若找不到可固定并允许再分发的制品，先交付 core 宿主模式，standard Gmail 随包保持未就绪，不擅自复制未核对许可的二进制。
-
-core 使用宿主固定程序并按需准入；standard／full 沿原档位投影，未选 Gmail 不带入 `gwscli`、私有认证资源和专属文档。doctor、smoke、归档校验及安装记录消费同一描述，不能再维护一份 Gmail 程序表。
-
-先保持原三平台八组合；新增四平台后完整静态选择空间为 16 组合，资源／依赖／构建检查可由原矩阵扩展，不复制验收器。真实账号／业务只做 Gmail 单选、原默认、默认＋Gmail 以及受影响部署路径；不把每个 OS／档位／权限模式都机械乘入真实业务矩阵。
-
-Gmail 单选和不选 Gmail 都须核对真实传递 Go 依赖、静态 JS／CSS import、准确 embed、Skill／help、辅助程序、归档及隔离启动。开工核对 P5／P6 完成记录及其目标／档位范围；本方案不把受控平台、工作树候选或未签名包当作真实 Gmail 验收或正式发行。
-
-## 12. 分阶段实施与停止点
-
-**准备顺序：P6a → P6b → P6c 完成后，Gmail 进入 G1 及后续业务接入；G0 可独立先行，向 P6 反馈原生需求。** P6 的受控验收不替代 Google 真实能力验证，G0 也不替代 P6 的扩展合同验收。Gmail 阶段只消费已闭合合同，必要公共增量按第 3.2 节处理。
-
-### G0：官方 CLI 可行性和部署合同
-
-**只核验，不接业务。** 在隔离目录记录二进制来源／许可／摘要、版本、动态 Gmail help／schema、认证存储隔离和非交互错误。建议探针：
-
-```text
-gwscli version
-gwscli --help
-gwscli gmail --help
-gwscli gmail search_threads --help / --schema
-gwscli gmail get_message --help / --schema
-gwscli gmail get_thread --help / --schema
-gwscli auth --help
-```
-
-逐项执行真实支持的形式，不把“`--help / --schema`”当一条 shell 命令。发现命令本身可能需要后端或认证时记录实际结果；不为取 schema 自动登录。凭据测试只使用后续指定的专用账号；真实写入另授权。
-
-输出一份分能力／部署模式的执行决策：路线 A／B／停在只读；原生字段／分页与错误；credential owner／目录／并发／刷新规则；Google 确认的适用条件；依赖可供应性。每项记录“可行／不可行／未验证”、证据和待解决条件，不用一个 G0 总状态代替能力门槛。
-
-| 后续阶段／开放范围 | G0 必须证明或在开放前补齐 | 不阻断该阶段的未验证项 |
+| 阶段 | 前置 | 完整出口与停止点 |
 | --- | --- | --- |
-| G1 只读工具 | 所选部署模式下主体核验、私有 profile 隔离、刷新／取消、搜索／详情／分页成立；程序及 schema 可核对 | 增量历史、草稿及发送确认、其他部署模式 |
-| G2a／G2b 通知 | 对应部署模式的 A／B 路线、历史及恢复所需字段、同授权读取／lease 合同成立 | 草稿／发送确认、其他部署模式 |
-| G3a 草稿 | 对应草稿操作的作用域、内容版本／冲突和结果关联可用；适用的 Google 确认条件已验证 | 回复／主动发送的独立门槛 |
-| G3b 回复／主动发送 | 各操作的目标／结果关联、适用的 Google 确认与取消合同已验证 | 尚未开放的其他写操作 |
-| Linux 多用户开放 | Linux 私有存储／keyring／并发及可完成的远程授权或预授权引用合同成立 | 个人成功不能替代本项；本项未验证不阻断个人模式 |
-| standard／full 随包交付 | 固定制品来源、摘要、许可及供应成立 | core 宿主候选可按已验证程序先行 |
+| G1a：个人卡片连接与最小读取 | 本文公共增量清单、P6证据；指定个人OAuth应用／测试账号准备好后进行真实部分 | 对话卡片授权→主体核验→成员工具启用→一次有界元数据读取，以及取消／刷新／恢复闭合 |
+| G1b：个人只读工具 | G1a通过 | 搜索／分页、单封／会话／受限正文、设置和指引可用，可独立使用 |
+| G2：个人通知完整闭环 | G1b通过，REST只读授权及主体可复用 | 接入／开启通知→初始化／历史增量→持久Inbox→保存引用读取→暂停恢复及诊断；通知与工具里程碑 |
+| G3a／G3b：草稿／发送 | G1b通过及对应写scope／动作合同；不要求先完成通知 | 分别声明草稿创建、单收件人回复与主动发送，未验能力保持关闭 |
+| G4：个人可选交付与兼容 | 默认以G2里程碑为输入；若明确只交付G1b需标注工具版 | 所声明目标／档位的实际归档、消费者、同组合升级及缺能力边界通过 |
+| G5：Linux多用户闭环 | G2通用行为已验，Web应用／HTTPS／私有存储部署条件具备 | 两User／Space隔离、远程卡片授权、工具／通知及Linux实际交付通过 |
 
-通知、写入或 Linux 条件未成立时，仅阻断对应能力／部署入口；不能标为 TODO 却开放该路径。G0 可分次补证，不为完成整张表自动发起登录、云资源创建或真实写入。
+**近期主线：G1a → G1b → G2 → G4。** G3按写入需求独立推进，G5按部署需求推进。每阶段包含自身UI、Guidance、失败恢复和验证，不把必要的产品闭环留给“后续收尾”。G1a内部先固定合同再实现消费者，不另拆一个只有框架、没有可验行为的阶段。
 
-最低核验表如下；未获真实账号／写入授权的格子明确标为未验证，不制造账号或邮件来填满结果：
+### 10.2 G1a：个人卡片连接与最小读取
 
-| 核验 | 应取得的证据 |
+**实施：**
+
+1. 固定第2.2／4节的主体、应用、存储schema与升级、授权租约、connect贡献和账号读取变体；明确公共类型、持久owner、失效与关闭合同。同步旧GitLab定向兼容，不给Gmail分配假profile。
+2. 新增Gmail工厂／OAuth／OIDC／REST最小客户端及可选资源声明。卡片、设置共享同一个连接操作；部署模式不支持时服务端拒绝。
+3. 正常对话选择／连接账号，提交核验后的Google sub与邮箱，经原成员writer开启只读工具，完成一次INBOX元数据读取（最多一页三封，无正文／附件）。结果包含准确账号、数量与完整性。
+4. 同阶段完成同主体重授权、正常刷新、撤权提示、取消、callback过期／重复／重启／晚结果及部分成功恢复；首批必要Skill／help与桌面／手机卡片齐备。
+
+**验收：** 受控OAuth／REST验证坏state／nonce／issuer／aud、错sub、部分scope、refresh无新token、并发刷新／保存失败、旧快照迁移、未选平台不启动；真实个人指定账号走卡片完成上述链路，正常重开与一次刷新后旧绑定仍有效。覆盖旧成员／错Space拒绝、停用／换号取消慢读取和慢输出、同请求找回原操作；真实浏览器验证返回原会话、刷新页面和设置恢复。不直接写registry／binding文件造成功。
+
+**完成声明：** 仅个人卡片接入与元数据工具闭环通过；真实账号或OAuth应用不可用时，只记受控验收，不能宣称G1a完成。通知、完整正文、写入、Linux多用户及正式归档未开放。
+
+### 10.3 G1b：个人只读工具
+
+**状态：已实施并通过个人本机、单账号验收。** 真实 INBOX 两页搜索、单封／会话正文、独立 Agent 指引与桌面／移动视口恢复证据见 [实施记录](implementation/gmail-g1b.zh.md)。
+
+**实施：** 补齐第6节工具、受限MIME／正文和thread完整性、分页／cursor隔离、稳定诊断和恢复。补齐搜索／详情结果显示、账号管理、准确能力及Agent指引；沿G1a同一客户端和授权owner，不新增工具专用token。注册Gmail只读引用读取能力，不要求通知才能读明确邮件。
+
+**验收：** 真实成员精确entry搜索、下一页、单封和会话正文；受控覆盖空页带token、快照变化、过大thread、不支持编码／正文截断、401／403／429、取消／晚结果、错误账号／旧cursor。真实正文读取须指定账号与范围，不能沿用G0仅元数据授权。支持多账号时真实核验两个主体不串用，否则明确首批单账号限制；桌面／手机和真实Agent对工具发现／按需Skill／恢复有独立收据。
+
+**完成声明：** 所验个人范围的只读工具可用，可在此停止。通知与发送均不能从工具成功推导；开发候选可构建和排除，不代替G4实际归档。
+
+### 10.4 G2：个人通知完整闭环
+
+**状态：已实施。** 受控闭环、真实 19:00 起点回补 3 封、Agent 及桌面／移动视口证据见 [实施记录](implementation/gmail-g2.zh.md)；实际历史增量及开启后新来信未验收。
+
+**实施：** 同一阶段完成第7／8节State／Runner／codec、所选HTTP准入适配、NotificationApplication、起点／周期／开关／同步／诊断UI、对话接入接续、消息／Inbox显示与保存引用读取。可以按内部任务先后实现，不拆成只有后台通过的产品阶段。首次“接入Gmail”可在同一次意图下完成当前成员工具和通知，部分失败准确保留。
+
+**验收：** 正常卡片／成员配置创建订阅，经真实或受控API多页扫描／历史、详情、原pending、持久Inbox及Acknowledge；独立重开检查实际保存树。覆盖H0取得前后及扫描期间到信、同thread多封、非INBOX／旧标签变化、单封404、历史404、page token失效、去重保留边界、pending容量、提交失败／确认丢失、撤权／换号／换成员、长暂停、关闭超时和UI晚响应。未经过正常配置入口写入的测试不替代接入验收。
+
+真实端到端样本只读观察指定账号的自然来信；需要主动生成邮件时另按已明确授权的账号／收件人／内容执行。没有实际新邮件到指定成员Inbox的证据时，明确缺失真实新邮件链路。至少覆盖一个真实Agent从保存通知读取上下文且不擅自回写Gmail已读状态；桌面／手机查看及暂停／恢复通过。
+
+**完成声明：** 所验个人范围的“Gmail通知＋只读工具”可用；Pub/Sub、写入和Linux多用户不包含。
+
+### 10.5 G3a／G3b：按需受管写入
+
+**G3a** 只开放第9节草稿创建及读取结果，按客户端类型补权与成员动作许可、准确预览、原回执、防重／unknown恢复一并验收。Desktop补权覆盖原身份／读取和新增写权限，并核对返回的实际范围；不能假设Web增量授权参数可用。草稿更新不包含，不能以“只是草稿”为理由绕过授权。
+
+**G3b** 分别验单收件人回复及主动发送，补MIME／线程关联和确切收件人规则；已绑定账号补权不自动开动作许可。验证拒绝／取消／超时、重复点击／action ID、远端成功后本地保存失败、重启unknown不重发、SDK禁用写重试、无通知时的独立动作目标。真实写入须明确授权测试账号、收件人与正文；受控收据不能替代真实发送。
+
+### 10.6 G4：个人可选交付与兼容
+
+**状态：所验 macOS ARM64 开发交付已完成。** 四平台 16 静态选择、原默认／旧身份、7 份代表 core／standard／full 归档及完整 smoke、实际消费者／同组合第二版本／跨组合拒绝、缺授权与 codec 不改保存树均通过，见 [G4 记录](implementation/gmail-g4.zh.md)。首次真实归档升级检查触及五分钟专项时限，保留原收据后以十二分钟上限重跑通过；没有改变产品合同或正式安装／发布门槛。
+
+Gmail不再增加helper、宿主CLI、下载项、二进制许可或程序探测。G1即补最小可选装配，G4负责实际产物及消费者验收，不能等到G4才首次考虑可排除性。
+
+消费P6的schema 2／default_platforms与准确资源机制：保持原三平台8组合、旧清单及默认包名／渠道；扩展四平台16静态选择。核对真实Go传递依赖、JS／CSS、准确embed、Skill／help和原始／派生摘要；默认／仅Gmail／默认＋Gmail及空选择有代表开发候选，Gmail专属资源不进入默认入口。未选Gmail不创建凭据根、不起callback／worker、不请求Google。
+
+制作所声明OS／架构和实际支持的core／standard／full档位归档，验证doctor／smoke、既有消费者接纳与拒绝规则、同组合升级／重新接纳、跨组合拒绝，以及保存Gmail数据后缺授权／codec能力在修改数据前拒绝。不存在Gmail额外CLI供应，但其他平台的档位合同不能被放宽。格式升级按第4.2节保留备份与恢复；应用secret／用户token不打进包。若只交付G1b工具版，功能声明与包内目录必须准确。
+
+**完成声明：** 仅所验目标／档位的个人开发交付通过；正式签名、在线渠道、发布、安装生产服务另走原流程，不因开发归档成功自动上线。Gmail添加后的旧GitLab／飞书／Scion功能与各自原生依赖保持。
+
+### 10.7 G5：Linux多用户接入及交付
+
+复用已验业务，补第4.3节Web OAuth应用及可信HTTPS回调、登录用户／Space绑定、服务私有凭据与应用来源、共享授权影响确认、服务重启／Space reset／关闭隔离、日志与备份边界。应用配置及授权接入既有服务部署控制面；不要求每个用户运行CLI或提供机器文件路径。
+
+实际隔离Linux实例验收两User／Space、两个Google主体的卡片授权、成员工具、通知与刷新并发；错owner／重放callback／跨Space旧cursor及重置前请求拒绝。原有日常Linux服务保持，不能借真实用户数据做临时验证。验证Linux实际归档／安装／同组合升级和可信地址变化后的恢复；G3未验写入仍关闭。完成仅对所验Linux部署和账号范围声明，不从个人版直接继承多用户成功。
+
+## 11. 验证、实施交接与范围控制
+
+| 层级 | 必需证据 |
 | --- | --- |
-| 两隔离目录／两个原生账号 | 任一调用只读选定主体；不继承全局 token／keyring，重登一个不改变另一个 |
-| 刷新／并发／取消 | 一个 refresh owner，进程退出／取消能结清；profile 可安全重新打开，刷新不会制造身份漂移 |
-| Linux 远程授权 | 用户浏览器和服务所在机器的回调路径确实可完成；或明确限定为预授权引用接入 |
-| 搜索／详情／分页 | 可获得确定 ID、时间、标签、正文完整性及全部页面；不存在消息、无权限和空结果可区分 |
-| 原生历史或短期 lease | 足以实现第 8 节；无接口就明确停止通知，不能反向解析私有凭据文件 |
-| Google 确认 | 按草稿／回复／发送分别记录是否适用、等待／拒绝／取消与 stdin 合同；真实执行关联在相应 G3 开放前补证，未验证时不开放该写能力 |
-| 制品及 schema | 目标程序的摘要／许可与实际 help／schema 可记录并复验；不兼容时准确拒绝 |
+| 快速组件 | DTO严格校验、身份与scope、纯工厂、MIME／大小、分页、State／codec、持久候选和去重 |
+| 本地集成 | OAuth／REST受控服务、原HTTP／CLI配置和成员入口、真实保存树重开、Call取消／慢输出、刷新与升级；不在生产程序添加测试协议 |
+| 浏览器 | 桌面／手机真实嵌入页面，对话卡片开始／返回／继续／取消，设置恢复，Room／账号／成员／服务切换与晚响应 |
+| 真实平台／Agent | 指定账号的REST授权、只读、通知样本与真实Agent理解／工具使用；写入独立明确授权；缺项准确记未验证 |
+| 交付 | 四平台静态选择、旧默认身份、依赖／资源排除、实际归档、消费者、升级／缺能力拒绝及不改保存树 |
 
-### G1：可选工厂、账号、只读工具与最小 UI
+按当前[测试约定](testing.zh.md)为修改包跑组件及受影响integration／Web，生命周期／并发变更补定向race；真实平台／模型和Chromium按相应e2e入口独立记录。原GitLab OAuth、飞书profile／读取、Scion以及P6受控平台均有受影响回归，不在每个内部任务机械重复全仓或真实模型矩阵。收据使用新隔离目录`.local/acceptance/gmail-<stage>-<date>/`，不保存token、code、state、client secret或真实邮件正文；需要内容证据时只保存已授权的脱敏字段／摘要。
 
-前置：P6a／P6b／P6c 已闭合，按完成记录核对正式接入／资源／交付合同；G0 已证明相应部署模式的凭据和读取合同。G1 增加 Gmail 自身的最小选择及资源元数据，不重复实施 P6 的公共准备。
+实施每阶段前固定HEAD、相关diff和依赖版本，提交一页接点／变更归属清单，列出已有合同、需要新增的窄合同及验收入口；这属于该阶段工作，不另创准备项目。本文建议的新字段、handler及工具命令均需与实现后的公共类型／帮助同步，不得在未实现时广告能力。
 
-- 新增 Gmail 原生 Client／Accounts／Definition 和公开薄工厂，不改默认 `builtinplatforms.Extensions()`。
-- 贡献 Gmail profile／主体核验、所选运行绑定及按需程序解析，经 P6 的管理／成员合同接入设置页连接和工具启用，登记仍由 registry 原 owner 提交。
-- 实现第 7 节的 InternalOnly runtime 和 Gmail 所选 Reads.Messages，复用 P6 消息读转接；实现 search／message／thread 读取、严格命令白名单、稳定输出与分页，补 Gmail Guidance 和前端最小贡献。
-- 沿 P6 配方／资源合同增加 Gmail 自身条目，使开发候选实际选入／排除。依赖描述保存 G0 核对后的真实程序要求；暂未具备随包来源时只开放 core 宿主候选，拒绝 Gmail standard 构建，不填写虚假下载项。也用公开独立 module 验 Gmail 工厂入口；不重做 P6 的作者合同验收。G4 补 Gmail 完整供应、归档和兼容验收。
+成本主要在OAuth账号与回调、原registry合同的小范围扩展，以及通知恢复正确性；不是REST接口覆盖不足。出现多处Gmail业务分派、任意HTTP／表单引擎、第二个存储／刷新writer、强制迁移全部旧平台或绕过动作回执时，应收缩当批设计。公共层可以有必要增量，验收标准是**原生逻辑集中在Gmail、共享owner保持、平台可排除、旧平台可独立回归**，不以“零核心改动”替代实际边界证明。
 
-验收：默认三平台不变；Gmail 单选可构建并经真实指定账号读取；两账号不能串用；未启用成员不能执行；空选择不探测 Gmail；未知上游 schema／无凭据不返回假成功。可以停在“Gmail 只读工具可用”，不宣称通知或写入完成。
-
-### G2a：原生增量 Source、codec 与持久投递
-
-前置：G0 对应部署模式的 A／B 通知路线已成立，G1 准入路径可复用，P6b 的通知配置／运行／持久投递合同已验。
-
-实现第 8／9 节的 Gmail State／Runner、初始采集、历史分页／详情、去重、缺口恢复、Input codec 和 projection；提供 Gmail NotificationApplication／原生执行适配，沿 P6 所选贡献接入，保留原版本、target 和 pending 机制，不增加 Room 的 Gmail 分派。
-
-**本批是内部实现／验收切片，不单独开放完整通知产品。** 测试经 P6 已有正常 HTTP 管理入口配置订阅，不直接写订阅文件；Gmail 用户设置、展示与指引由紧接的 G2b 闭合。验收覆盖受控多页／同 thread 多邮件、扫描期间新邮件、404 历史／page-token 失效、详情 404／403、重启、持久提交失败、投递确认丢失、容量、换号／撤权／成员替换和关闭超时；隔离真实账号核验新邮件到指定 Inbox 的链路。没有授权真实生成邮件时，真实样本只读观察，不能宣称新邮件生成与端到端接收全部通过。
-
-### G2b：通知设置与用户／Agent 全路径
-
-接续 G2a，通过 P6 前端贡献实现 Gmail 成员通知设置、起点／周期／诊断、消息与 Inbox 来源链接、保存引用读取和账号恢复提示，补完整通知 Guidance。消费 P6 的公共列表、总开关及现有观察／刷新，不增加共享业务 Provider 分支或另起轮询状态副本。
-
-验收：默认／仅 Gmail／排除 Gmail／空选择的组件、桌面／手机页面；成员 A/B、Room／服务身份切换、卸载／重挂、晚回包、历史只读回退；原三平台相关回归保持。通过后声明“Gmail 通知＋只读工具”里程碑完成，可独立停止。
-
-### G3a：草稿受管动作
-
-前置：G1 账号／成员准入已验，第 10 节草稿动作／内容版本／原生关联和结果未知合同成立；G0 的草稿能力及所选部署模式门槛通过，适用的 Google 确认已验证。
-
-在原 ReferenceApplication／actions 中加入草稿创建与更新；草稿 ID、内容版本、输入 digest 及账号冻结，复用原回执与冲突检查。补明确的人类预览和能力启用，不新增普通 CLI 写旁路。
-
-验收：更新冲突、取消、远端返回后保存失败、重复 action ID、unknown／重启不自动重发；真实样本须明确指定专用账号和草稿内容。此处可停，不因草稿存在就开放发送。
-
-### G3b：回复及主动发送
-
-前置：G1 账号／成员准入已验，G0 对回复／主动发送分别给出可行结论，所选部署模式已验；Google 要求确认时能够与原动作绑定，无需交互确认时仍执行 TeamX 的人类预览／授权。未满足时能力目录说明对应操作不可用。
-
-先对指定邮件单收件人回复，再验主动新邮件发送。执行第 10 节的内容／目标冻结、最终重查、`ALLOW_ONCE` 衔接及 unknown 保留；不开放 reply-all／转发等扩展。
-
-验收：确切收件人／发件账号、用户拒绝／超时、再次点击、发送成功回执丢失及平台重启；真实写入使用另行明确授权的测试收件人和正文，保留原生 message ID 与原 action ID。没有真实写入证据时，仅记组件／夹具通过。
-
-### G4：可选交付、兼容与联合出口
-
-G1 只读工具或 G2a＋G2b 通知里程碑闭合后，可对相应能力版本执行本批，不强制等待可选 G3；若后来增加通知或写入能力，补其受影响验收。
-
-- 消费 P6 的已知／默认集合及消费者合同，联合复验 G1 增加 Gmail 条目后原三平台组合、旧清单和默认发布名称／渠道保持，不重复实现配方或升级机制。
-- 补 Gmail 真实依赖锁／归属，沿既有生成 policy、前端资源／准确 embed、Skill／help、core／standard 消费者及安装记录完成供应和归档；不重做 P6 的通用资源／打包机制。
-- 扩展原静态矩阵到 16 选择集合，制作默认、仅 Gmail、默认＋Gmail 代表性实际归档；其他组合按资源及供应差异补验证。
-- 验证同组合升级、旧三平台包识别、跨组合拒绝、保存 Gmail 数据后缺能力拒绝且保存树不变；复用原备份恢复，禁止清空数据让裁剪包启动。
-
-完整交付声明以实际验证的平台集合、档位和目标为准；正式签名／发布及生产采用另走原门槛。没有发布支持之前，不把新配方候选写入在线默认升级渠道。
-
-## 13. 开发验证矩阵
-
-| 层级 | 必需场景 | 证据边界 |
-| --- | --- | --- |
-| 原生客户端 | 参数白名单、分页、MIME、body／header 上限、限流、非法输出、动态 schema、取消 | 固定响应／假进程只证明组件合同 |
-| 账号与隔离 | 两 Google 主体、两 Space／Membership、profile 替换、原生刷新并发、撤权、平台目录不可逃逸 | 必须分别记录个人和 Linux 结果 |
-| Source／保存链 | 初始 anchor、分页中断、扫描重叠、pending 背压、失败不推进、收件后确认、重复／重启、codec 缺失 | 使用隔离数据及重开后的实际保存树检查 |
-| 工具／引用／动作 | 未绑定拒绝、换号／换成员、分页完整性、邮件／thread 身份、原 action 防重、unknown | 不能用普通 CLI 执行等价替代受管动作验收 |
-| 前端 | 三代表集合＋空选择，桌面／手机，账号／成员／Room／服务切换，Attention／日期清理，聊天与 Inbox | DOM 夹具与真实 Chromium 分开记录 |
-| 构建／交付 | 原八组合保持、四平台 16 静态集合、默认／仅 Gmail／默认＋Gmail、原始／派生输入、依赖供应、旧组合升级 | 组件矩阵不替代实际归档、安装或正式发布 |
-| 真实平台 | 指定账号只读、真实新增邮件观察／持久投递；另授权草稿／回复／发送 | CLI、真实平台、真实 Agent／模型各自记账 |
-
-按当前 [测试约定](testing.zh.md)先跑修改包和受影响 integration／Web；生命周期／并发变更补定向 race。涉及公共连接／通知／动作 DTO 时扩大相应回归，不在每个子单元机械跑完整仓库／真实模型矩阵。命令、日志、来源版本／schema 和输出摘要放在 `.local/acceptance/gmail-<phase>-<date>/`，不记录 token、客户端秘密或真实邮件正文。
-
-## 14. 成本、风险与范围控制
-
-预计只读工具为中等规模，完整账号／通知链为中高规模；主要不确定性在官方 CLI 的受支持存储／增量合同和远程部署。写入与 Google 确认另有成本，不能用 CLI 已有 send 命令估算为一次透传。
-
-每批记录 Gmail 自有实现／贡献、外层静态装配／元数据和真实验收。正常接入不增加共享业务 Provider 分支／原生字段；如发现 P6 合同缺口，按第 3.2 节先明确准备责任和验收。需要改变多个业务 owner、复制 refresh writer、添加一般 HTTP／表单引擎、长期保留两套平台表或绕过动作回执时，停止扩大该批并缩小功能。
-
-推荐主线：**P6a → P6b → P6c → G1 → G2a → G2b → G4（通知／只读版本）**。G0 可独立先行并反馈 P6，G1／G2 分别等待自身的 G0 能力门槛；通知不可行时可停在 G1，并对只读版本执行 G4。G3a／G3b 在用户需要写入且对应原生合同通过后独立推进，再补交付验收。不把发送、全 Workspace 接入或 P3 框架生命周期设为前置。
-
-本方案不会自动把 Gmail 加入三平台解耦方案的既有完成声明。G0 的证据若推翻官方 CLI 可行性，更新本文中的路线与开放范围后再继续；不能为了“完成阶段”偷偷更换为社区 CLI 或弱化通知保证。
-
-## 15. 修订结论与实施交接
-
-本次按评审意见明确：**公共接入准备统一由 P6 交付，Gmail 消费其成果。** 产品边界仍为 Gmail 可选、首批只读工具和 INBOX 新邮件通知、默认三平台不变、官方 CLI 优先且 G0 分能力／部署设置门槛、写入独立。本次授权范围是修订方案，不据此实施 P6／Gmail 或创建云资源、修改现用授权、发送真实邮件。
-
-实际进入某批时重新固定 HEAD／相关 diff／上游版本及 P6 完成记录，将本文建议的 API 名称／类型对齐最终合同，验证所选能力与部署模式的前置证据。受控平台验收、真实 Gmail 验收、正式发行分别记账；保留其他工作树改动，不从本次文档修订推导实现、安装或发布已经完成。
+方案修订时保留的原 G0／P6 证据不变。G1a 现已完成个人本机、单账号的卡片连接及最小读取验收，证据与限制见 [G1a 实施记录](implementation/gmail-g1a.zh.md)。G1b 只读工具及 G2 通知的所验范围与缺项分别见其实施记录；真实新增邮件、写入、多用户及发布保持各自门槛。

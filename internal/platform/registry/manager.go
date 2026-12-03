@@ -26,6 +26,7 @@ var (
 // NormalizeFunc validates the supported provider and canonicalizes configuration.
 type NormalizeFunc func(name, provider, origin string) (string, string, error)
 type Manager struct {
+	oauthSchemas                   map[string]OAuthSchema
 	oauthOwnerUserID, oauthSpaceID string
 	catalog                        platform.Catalog
 	store                          Store

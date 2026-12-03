@@ -4,6 +4,7 @@ import {createGitLabCards} from "./features/interaction-cards/gitlab.mjs";
 import {createScionCards} from "./features/interaction-cards/scion.mjs";
 import {createGitLabInteractionAuthorization} from "./features/gitlab-authorization.mjs";
 
+
 // Generated static imports follow the build selection. Instantiate allowed
 // providers after the scope's capability snapshot is known.
 export function createSelectedPlatformCards(context, providers, connectionsUI) {
@@ -18,6 +19,15 @@ export function createSelectedPlatformCards(context, providers, connectionsUI) {
 import {gitlabMessages} from "./features/notification-gitlab.mjs";
 import {larkMessages} from "./features/notification-lark.mjs";
 import {scionMessages} from "./features/notification-scion.mjs";
+
+
+export function describeSelectedPollingNotification(provider,config) {
+ return null;
+}
+
+export function createSelectedPollingPresentation(provider,context) {
+ return null;
+}
 
 const messageContributions = [gitlabMessages, larkMessages, scionMessages, ];
 
@@ -60,15 +70,18 @@ import {createGitLabSettings} from "./features/gitlab-settings.mjs";
 import {createScionSettings} from "./features/scion-settings.mjs";
 import {spaceCapabilities} from "./space-context.mjs";
 
+
 // Select all platform forms at this same static assembly point.
 // No second registry or selection state: read the current Catalog projection.
 export function createSelectedPlatformSettings(context) {
   const lark = createLarkSettings(context);
   const scion = createScionSettings(context);
   const gitlab = createGitLabSettings(context);
+  const gmail = {reconcile(){}};
   return {
     gitlab, scion, lark,
     reconcile(providers, identity) {
+      gmail.reconcile(providers.some(p => p.provider === "gmail" && p.allowed), JSON.stringify(identity));
       lark.reconcile(providers.some(p => p.provider === "lark" && p.allowed) && spaceCapabilities().lark !== false, JSON.stringify(identity));
       gitlab.reconcile(providers.some(p => p.provider === "gitlab" && p.allowed) && spaceCapabilities().gitlab !== false, JSON.stringify(identity));
       scion.reconcile(providers.some(p => p.provider === "scion" && p.allowed) && spaceCapabilities().scion !== false, JSON.stringify(identity));

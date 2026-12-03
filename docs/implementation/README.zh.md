@@ -6,6 +6,11 @@
 
 | 记录 | 范围 |
 | --- | --- |
+| [Gmail 个人可选交付与兼容](gmail-g4.zh.md) | G4 所验 macOS ARM64 开发交付完成：16 静态选择、7 份 core／standard／full 代表归档、完整 smoke、实际消费者及第二版本兼容；缺授权／codec 拒绝且保存树不变，未生产安装或发布 |
+| [Gmail 个人通知与持久 Inbox](gmail-g2.zh.md) | G2 已实施：历史增量／恢复、原 pending／持久收件确认、成员设置／卡片、保存引用；真实 19:00 起点回补 3 封、Agent 与桌面／移动视口通过，真实新到信另验 |
+| [Gmail 个人只读工具](gmail-g1b.zh.md) | G1b：搜索／分页、受限 MIME／正文／会话、账号与成员游标隔离、只读引用；真实个人单账号、Agent 指引及桌面／移动视口恢复通过，通知与交付另验 |
+| [Gmail 个人卡片连接](gmail-g1a.zh.md) | G1a：同一 OAuth owner、对话卡片授权、成员工具、元数据读取与个人单账号真实刷新／重开；后续只读工具见 G1b |
+| [Gmail G0：官方 CLI 与部署合同](gmail-g0.zh.md) | 历史 CLI 路线评估；当前方案已转为 TeamX 原生 OAuth／REST，实际个人连接及读取见 G1a／G1b |
 | [仓库脱敏 S4：v0.0.5 发行](repository-sanitization-s4.zh.md) | S3 干净历史接续、8 包原生构建及下载复验、公开前源码／实际产物扫描、正式发行与临时凭据清理 |
 | [执行故障恢复与归属边界](execution-recovery.zh.md) | 观察容错、EOF 后自动恢复、真实 native／SRT 工具及内部子任务退出边界、局部索引与扫描对照；取消／结清屏障保留 |
 | [Session 运行环境兼容：阶段 3](session-runtime-s3.zh.md) | 同一归档双用户升级／重启／备份恢复与原会话通过，冷读校验优化及线上采用完成；线上 7 个当前目标仅确认兼容预检通过 |

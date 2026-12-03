@@ -58,10 +58,10 @@ type Personal struct {
 func (Personal) Managed() bool { return false }
 func (p Personal) Applications() ([]registry.OAuthApplication, error) {
 	f, e := p.Load()
-	return f.OAuthApplications, e
+	return slices.DeleteFunc(slices.Clone(f.OAuthApplications), func(a registry.OAuthApplication) bool { return a.Provider != "" }), e
 }
 func Equal(a, b registry.OAuthApplication) bool {
-	return a.ID == b.ID && a.Source == b.Source && a.Version == b.Version && a.Origin == b.Origin && a.OwnerID == b.OwnerID && a.ClientID == b.ClientID && a.ClientSecret == b.ClientSecret && a.RedirectURI == b.RedirectURI && slices.Equal(a.Scopes, b.Scopes)
+	return a.Provider == "" && b.Provider == "" && a.ID == b.ID && a.Source == b.Source && a.Version == b.Version && a.Origin == b.Origin && a.OwnerID == b.OwnerID && a.ClientID == b.ClientID && a.ClientSecret == b.ClientSecret && a.RedirectURI == b.RedirectURI && slices.Equal(a.Scopes, b.Scopes)
 }
 func (p Personal) Check(app registry.OAuthApplication) error {
 	apps, err := p.Applications()
@@ -79,7 +79,7 @@ func (p Personal) Begin(ctx context.Context, app registry.OAuthApplication, oper
 	app.Scopes = slices.Clone(app.Scopes)
 	// Pending personal imports are checked by the existing owner, including remote
 	// ownership proof. No second application registry is introduced for them.
-	if app.Source != "" || !platform.ValidCredential(app.ClientSecret) {
+	if app.Provider != "" || app.Source != "" || !platform.ValidCredential(app.ClientSecret) {
 		return nil, platform.ErrCredential
 	}
 	return &Use{ctx: ctx, app: app, secret: platform.NewSecret(app.ClientSecret), guard: func(f func() error) error {

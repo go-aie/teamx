@@ -125,8 +125,8 @@ func deliveryTestRelease(t *testing.T, selected []string, profile, version strin
 	return root
 }
 func TestServiceDeliveryArchiveMatrixAndUpgradeBoundary(t *testing.T) {
-	names := []string{"gitlab", "lark", "scion"}
-	for mask := range 8 {
+	names := []string{"gitlab", "lark", "scion", "gmail"}
+	for mask := range 1 << len(names) {
 		t.Run(fmt.Sprint(mask), func(t *testing.T) {
 			selected := []string{}
 			for i, name := range names {

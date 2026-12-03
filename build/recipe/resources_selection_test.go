@@ -42,7 +42,7 @@ func webFixture(t *testing.T) map[string][]byte {
 func TestSelectedResourceClosure(t *testing.T) {
 	original := webFixture(t)
 	m, _ := parseWebInventory(original[webManifest])
-	for mask := 0; mask < 8; mask++ {
+	for mask := 0; mask < 1<<len(platforms); mask++ {
 		selected := []string{}
 		for i, p := range platforms {
 			if mask&(1<<i) != 0 {
@@ -63,7 +63,7 @@ func TestSelectedResourceClosure(t *testing.T) {
 				}
 			}
 			for name, raw := range original {
-				if mask == 7 && !bytes.Equal(raw, derived[name]) {
+				if slices.Equal(selected, defaultPlatforms) && !optionalWebAsset(m, strings.TrimPrefix(name, "internal/web/"), defaultPlatforms) && !bytes.Equal(raw, derived[name]) {
 					t.Fatalf("default compiler bytes changed: %s", name)
 				}
 			}
@@ -151,7 +151,7 @@ func TestOptionalResourcesDoNotExpandLegacyOrSourceDefaults(t *testing.T) {
 	if bytes.Contains(original[webEmbed], []byte("extra-author")) {
 		t.Fatal("ordinary default source acquired optional embed")
 	}
-	for mask := range 16 {
+	for mask := range 1 << len(platforms) {
 		selected := []string{}
 		for i, p := range platforms {
 			if mask&(1<<i) != 0 {

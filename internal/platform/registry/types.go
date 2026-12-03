@@ -41,38 +41,27 @@ type Snapshot struct {
 }
 
 // Private OAuth records. Multiple platforms may share one authorization.
-type OAuthApplication struct {
-	Source       string   `json:"source,omitempty"`
-	Version      uint64   `json:"application_version,omitempty"`
-	ID           string   `json:"id"`
-	Origin       string   `json:"origin"`
-	OwnerID      int64    `json:"owner_id"`
-	ClientID     string   `json:"client_id"`
-	ClientSecret string   `json:"client_secret,omitempty"`
-	RedirectURI  string   `json:"redirect_uri"`
-	Scopes       []string `json:"scopes"`
-}
+type OAuthApplication = platform.OAuthApplication
 
 type OAuthCredential struct {
-	OwnerUserID      string    `json:"owner_user_id,omitempty"`
-	SpaceID          string    `json:"space_id,omitempty"`
-	OperationID      string    `json:"operation_id,omitempty"`
-	ID               string    `json:"id"`
-	ApplicationID    string    `json:"application_id"`
-	UserID           int64     `json:"user_id"`
-	GrantGeneration  uint64    `json:"grant_generation"`
-	Scopes           []string  `json:"scopes"`
-	State            string    `json:"state"`
-	AccessToken      string    `json:"access_token,omitempty"`
-	RefreshToken     string    `json:"refresh_token,omitempty"`
-	ExpiresAt        time.Time `json:"expires_at,omitzero"`
-	TokenRevision    uint64    `json:"token_revision"`
-	RefreshAttemptID string    `json:"refresh_attempt_id,omitempty"`
+	Provider         string              `json:"provider,omitempty"`
+	Subject          platform.ExternalID `json:"subject,omitzero"`
+	OwnerUserID      string              `json:"owner_user_id,omitempty"`
+	SpaceID          string              `json:"space_id,omitempty"`
+	OperationID      string              `json:"operation_id,omitempty"`
+	ID               string              `json:"id"`
+	ApplicationID    string              `json:"application_id"`
+	UserID           int64               `json:"user_id"`
+	GrantGeneration  uint64              `json:"grant_generation"`
+	Scopes           []string            `json:"scopes"`
+	State            string              `json:"state"`
+	AccessToken      string              `json:"access_token,omitempty"`
+	RefreshToken     string              `json:"refresh_token,omitempty"`
+	ExpiresAt        time.Time           `json:"expires_at,omitzero"`
+	TokenRevision    uint64              `json:"token_revision"`
+	RefreshAttemptID string              `json:"refresh_attempt_id,omitempty"`
 }
 
-func (OAuthApplication) Format(s fmt.State, _ rune) {
-	_, _ = io.WriteString(s, "[REDACTED OAuth application]")
-}
 func (OAuthCredential) Format(s fmt.State, _ rune) {
 	_, _ = io.WriteString(s, "[REDACTED OAuth credential]")
 }

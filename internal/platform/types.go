@@ -37,6 +37,10 @@ func (AccessCredential) Format(s fmt.State, _ rune) {
 // space-separated granted scope set. Token material and its revision are absent.
 type AuthorizationEvidence struct {
 	Origin, ApplicationID, ClientID, CredentialID string
+	Provider                                      string     `json:",omitempty"`
+	Subject                                       ExternalID `json:",omitzero"`
+	OwnerUserID                                   string     `json:",omitempty"`
+	SpaceID                                       string     `json:",omitempty"`
 	UserID                                        int64
 	Generation                                    uint64
 	Scopes                                        string
@@ -155,4 +159,11 @@ type NotificationReference struct {
 	RefType       string          `json:"ref_type,omitempty"`
 	SHA           string          `json:"sha,omitempty"`
 	BeforeSHA     string          `json:"before_sha,omitempty"`
+}
+
+// AuthorizationSession owns one cancellable native protocol session. Wait joins
+// all native resources before returning to the host commit boundary.
+type AuthorizationSession struct {
+	URL  string
+	Wait func() (Validation, OAuthTokens, error)
 }

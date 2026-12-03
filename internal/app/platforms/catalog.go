@@ -18,6 +18,7 @@ import (
 // None of these functions run while building a catalog. Credentials remain with
 // the original service owner and are only accessed by admitted native calls.
 type Connection struct {
+	Authorization      *Authorization
 	ProfileSettings    *ProfileSettings
 	Bind               func() ConnectionRuntime
 	LegacyIdentity     func(string, platform.Validation) (platform.AccountIdentity, bool)
@@ -106,6 +107,12 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 		if d.Connection != nil && d.Connection.Normalize == nil {
 			return nil, fmt.Errorf("%s: connection normalizer missing", p)
 		}
+		if c := d.Connection; c != nil && c.Authorization != nil {
+			a := c.Authorization
+			if c.ProfileSettings != nil || c.Bind == nil || a.Origin == "" || a.InteractionKind == "" || a.Schema.Application == nil || a.Schema.Subject == nil || a.Schema.GrantedScopes == nil || a.ParseApplication == nil || a.Begin == nil || a.Refresh == nil || a.RefreshOutcome == nil {
+				return nil, fmt.Errorf("%s: incomplete authorization", p)
+			}
+		}
 		if c := d.Connection; c != nil && c.ProfileSettings != nil {
 			s := c.ProfileSettings
 			if s.Label == "" || len(s.Label) > 128 || s.Template.Version != 1 || s.Template.Executable == "" || c.Bind == nil || c.ValidProfile == nil || c.ValidMemberAccount == nil {
@@ -183,7 +190,7 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 		if w := d.Workspace; w != nil && (w.Kind == "" || w.Repository == nil || w.Verify == nil || w.Prepare == nil || w.Execute == nil) {
 			return nil, fmt.Errorf("%s: incomplete workspace application", p)
 		}
-		if a := d.ReferenceApplication; a != nil && (d.References == nil || a.Access == nil || a.Bind == nil || a.Followup == nil || a.Timeout <= 0) {
+		if a := d.ReferenceApplication; a != nil && (d.References == nil || a.Access == nil || a.Bind == nil || (n.Input != nil && a.Followup == nil) || a.Timeout <= 0) {
 			return nil, fmt.Errorf("%s: incomplete reference application", p)
 		}
 		if d.References != nil {
@@ -282,6 +289,10 @@ func cloneDefinition(d Definition) Definition {
 	}
 	if d.Connection != nil {
 		v := *d.Connection
+		if v.Authorization != nil {
+			a := *v.Authorization
+			v.Authorization = &a
+		}
 		if v.ProfileSettings != nil {
 			s := *v.ProfileSettings
 			v.ProfileSettings = &s

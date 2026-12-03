@@ -65,6 +65,7 @@ type NotificationExecution struct {
 type NotificationAccess struct {
 	Project *platform.ProjectBinding
 	Key     notification.Key
+	Version uint64
 	Target  notification.Target
 	Account notification.Account
 }
@@ -102,6 +103,7 @@ type NotificationView struct {
 	Instance          string                   `json:"instance,omitempty"`
 	Retired           bool                     `json:"retired,omitempty"`
 	Scan              any                      `json:"scan,omitempty"`
+	Progress          any                      `json:"progress,omitempty"`
 	Skipped           map[string]int           `json:"skipped,omitempty"`
 	Project           *platform.ProjectBinding `json:"project,omitempty"`
 }

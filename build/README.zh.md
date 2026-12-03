@@ -14,7 +14,16 @@ GOWORK=off go run ./cmd/teamx-build \
 
 构建使用依赖锁中的原生 Go 版本，当前为 Go 1.27.1；`-timeout` 默认 5 分钟，中断或到期由 SDK 取消。输出 JSON 包含 binary、`.build` 记录目录及二进制摘要。默认全集保留 `teamx-${version}-${target}-${profile}` 名称；自定义组合追加完整组合摘要。SDK 对 binary／记录目录进行排他创建，已有输出不会被覆盖。
 
-`recipes/minimal.json` 明确不选平台；省略 `platforms` 的 `recipes/default.json` 选择 GitLab、飞书、Scion。空数组与省略含义不同，null、重复字段、重复平台、未知字段／平台／档位、移动版本查询以及冲突的版本声明均拒绝。三个内置平台与外部公开 Extension 工厂均可选择；P5a.2 已验八组合及飞书＋外部工具／Skill。
+`recipes/minimal.json` 明确不选平台；省略 `platforms` 的 `recipes/default.json` 选择 GitLab、飞书、Scion。Gmail 是第四个可选内置平台，`recipes/gmail.json` 是仅 Gmail 的 standard／selected/v1 开发配方。空数组与省略含义不同，null、重复字段、重复平台、未知字段／平台／档位、移动版本查询以及冲突的版本声明均拒绝。内置平台与外部公开 Extension 工厂均可选择；P5a.2 已验原八组合及飞书＋外部工具／Skill。
+
+Gmail 不增加 CLI、helper 或下载依赖。个人原生开发交付的 16 选择、默认／旧身份、实际归档与消费者兼容可独立复验：
+
+```sh
+python3 build/gmail_delivery.py --output .local/acceptance/gmail-g4-new
+./scripts/package.sh --offline --smoke full --recipe build/recipes/gmail.json
+```
+
+该验收器使用新隔离源码副本与临时 HOME，原打包器保持原生目标、各档位依赖及安装准入。实际支持范围与 Gmail 通知缺项见 [G4 记录](../docs/implementation/gmail-g4.zh.md)；开发归档不执行生产安装、签名或发布。
 
 `teamx_version` 固定生成 module 的 TeamX requirement；开发样例 `v0.0.0` 是显式本地源映射的名义版本，不表示下载过该版本。指定 `-source` 时必须是明确的 TeamX Git 根目录，且原 `go.mod` 不含 replace。普通构建的 SDK 映射指向这份 TeamX 源码；记录保留绝对路径、实际 HEAD、dirty、status／tracked diff 摘要、依赖锁摘要和 Go 版本，SDK 另盘点实际 Go／embed 输入及最终模块图。不能将本地映射记录当作已发布模块解析的证据。
 

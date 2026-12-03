@@ -1,0 +1,5 @@
+.gmail-settings { padding:var(--panel-space); border-bottom:1px solid var(--line); }
+.gmail-settings p { color:var(--muted); }
+.gmail-application input[type="file"] { display:block; max-width:100%; margin-block:8px; }
+
+.gmail-connect.is-terminal .platform-connect-actions { order:2; }

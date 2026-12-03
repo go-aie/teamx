@@ -647,7 +647,7 @@ export async function createApp(overrides = {}) {
     env, runtime, connectionsUI, larkUI, settingsUI, roomsUI, workspaceUI, notificationsUI, membersUI, gitlabUI, scionUI
   }));
   const platformSettings = createSelectedPlatformSettings({
-    env, runtime, connectionsUI, settingsUI, onboardingUI, notificationsUI, workspaceUI, roomsUI
+    env, runtime, interactionsUI, connectionsUI, settingsUI, onboardingUI, notificationsUI, workspaceUI, roomsUI
   });
   install(larkUI, {
     ...platformSettings.lark.connection,

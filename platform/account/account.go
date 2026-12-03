@@ -1,23 +1,24 @@
-// Package account declares profile-backed tools and notification sources.
+// Package account declares admitted account tools and notification sources.
 // All callbacks are bound by the selected Catalog; declarations grant no access.
 package account
 
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"time"
 
 	"github.com/go-aie/teamx/guidance"
 	internal "github.com/go-aie/teamx/internal/app/platforms"
 	tools "github.com/go-aie/teamx/internal/app/platformtools"
+	native "github.com/go-aie/teamx/internal/platform"
 	registry "github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/platform"
 	"github.com/go-aie/teamx/platform/notification"
 )
 
-// Declaration covers the profile/tool/source shape exercised by the external
-// author sample. It deliberately excludes managers, writers, OAuth, workspaces
-// and the full internal platform definition.
+// Declaration covers profile tools and the admitted OAuth account reader.
+// It excludes managers, writers, workspaces and the full internal definition.
 type Declaration struct {
 	Provider, ToolType          string
 	Guidance                    *guidance.Platform
@@ -29,21 +30,31 @@ type Declaration struct {
 	RecoverNotificationsOnStart bool
 }
 type Connection struct {
+	Authorization      *Authorization
 	ProfileSettings    *ProfileSettings
 	Normalize          func(string, string) (string, string, error)
 	ValidProfile       func(string, platform.CLIProfile) bool
 	ValidMemberAccount func(Account) bool
 	Bind               func() Runtime
 }
+type Authorization = internal.Authorization
+type AuthorizationSession = internal.AuthorizationSession
+type OAuthApplication = registry.OAuthApplication
+type OAuthSchema = registry.OAuthSchema
 type ProfileSettings = internal.ProfileSettings
 type Account = registry.Account
+type AccessCredential = native.AccessCredential
+type OAuthTokens = native.OAuthTokens
+type Secret = native.Secret
 
 // Runtime exposes only bounded account verification and message reads.
 type Runtime struct {
-	VerifyIdentity func(context.Context, string, platform.CLIProfile) platform.Validation
-	Available      func(platform.CLIProfile) bool
-	Messages       func(context.Context, platform.CLIProfile, platform.AccountIdentity, MessageReadRequest) (json.RawMessage, error)
-	Invalidate     func(error) string
+	AccountMessages func(context.Context, Account, AccessCredential, http.RoundTripper, MessageReadRequest) (json.RawMessage, error)
+	AccountTarget   func(context.Context, Account, AccessCredential, http.RoundTripper, platform.ReadTargetRequest, platform.AccessContext) (json.RawMessage, error)
+	VerifyIdentity  func(context.Context, string, platform.CLIProfile) platform.Validation
+	Available       func(platform.CLIProfile) bool
+	Messages        func(context.Context, platform.CLIProfile, platform.AccountIdentity, MessageReadRequest) (json.RawMessage, error)
+	Invalidate      func(error) string
 }
 type Tool struct {
 	Name, Description string
@@ -55,11 +66,13 @@ type Tool struct {
 // original account/member owner, and replies are checked before publication.
 type Host interface {
 	Messages(context.Context, MessageReadRequest) (json.RawMessage, error)
+	Read(context.Context, ReadRequest) (json.RawMessage, error)
 	Resolve(context.Context, json.RawMessage) (json.RawMessage, error)
 	Execute(context.Context, json.RawMessage) (json.RawMessage, error)
 }
 type ToolRuntime = tools.Runtime
 type MessageReadRequest = tools.MessageReadRequest
+type ReadRequest = tools.ReadRequest
 type Diagnostic = tools.Diagnostic
 
 type Source struct {
@@ -96,6 +109,8 @@ type ReferenceHost struct {
 	Access        platform.AccessContext
 	Check         func(context.Context) error
 	ValidateInput func(json.RawMessage, any) error
+	Acquire       func(context.Context, time.Duration) (context.Context, AccessCredential, func() error, error)
+	Transport     http.RoundTripper
 }
 type References struct {
 	Capabilities  platform.ReferenceCapabilities
@@ -110,3 +125,6 @@ type References struct {
 func NormalizeOrigin(provider, origin string) (string, string, error) {
 	return registry.Normalize(provider, origin)
 }
+
+// NewSecret constructs in-memory protocol material; declarations grant no storage.
+func NewSecret(value string) Secret { return native.NewSecret(value) }

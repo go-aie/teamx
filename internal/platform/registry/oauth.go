@@ -30,7 +30,8 @@ func validRedirect(value string) bool {
 	}
 	return u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback())
 }
-func validateOAuth(file Snapshot) error {
+func validateOAuth(file Snapshot) error { return validateOAuthWith(file, nil) }
+func validateOAuthWith(file Snapshot, schemas map[string]OAuthSchema) error {
 	invalid := func() error { return fmt.Errorf("%w: invalid OAuth snapshot", ErrInvalid) }
 	if !validRestartID(file.InstallationID) || len(file.OAuthApplications) > 100 || len(file.OAuthCredentials) > 100 {
 		return invalid()
@@ -44,7 +45,13 @@ func validateOAuth(file Snapshot) error {
 	apps := map[string]OAuthApplication{}
 	for _, a := range file.OAuthApplications {
 		_, origin, err := Normalize("OAuth", a.Origin)
-		if err != nil || origin != a.Origin || !validRestartID(a.ID) || apps[a.ID].ID != "" || a.OwnerID <= 0 || !platform.ValidCredential(a.ClientID) || !validApplicationSecret(a) || !validRedirect(a.RedirectURI) || !validScopes(a.Scopes) {
+		native := a.Provider != ""
+		schema, selected := schemas[a.Provider]
+		shapeOK := a.OwnerID > 0 && a.ClientType == "" && validApplicationSecret(a) && validRedirect(a.RedirectURI)
+		if native {
+			shapeOK = selected && schema.Application != nil && schema.Subject != nil && a.Version > 0 && schema.Application(a)
+		}
+		if err != nil || origin != a.Origin || !validRestartID(a.ID) || apps[a.ID].ID != "" || !platform.ValidCredential(a.ClientID) || !validScopes(a.Scopes) || !shapeOK {
 			return invalid()
 		}
 		for _, prior := range apps {
@@ -54,23 +61,43 @@ func validateOAuth(file Snapshot) error {
 		}
 		apps[a.ID] = a
 	}
+	for _, c := range file.OAuthCleanup {
+		if c.Provider != "" {
+			a, ok := apps[c.ApplicationID]
+			if !ok || a.Provider != c.Provider || c.Origin != a.Origin || c.ClientID != a.ClientID || (c.State != "manual" && c.State != "revoked") {
+				return invalid()
+			}
+		}
+	}
 	seen := map[string]bool{}
 	accounts := map[struct {
 		app  string
-		user int64
+		user string
 	}]bool{}
 	for _, c := range file.OAuthCredentials {
 		a, ok := apps[c.ApplicationID]
 		key := struct {
 			app  string
-			user int64
-		}{c.ApplicationID, c.UserID}
-		if !ok || a.Source == "service" && (c.OwnerUserID == "" || !validRestartID(c.SpaceID) || c.OperationID == "") || !validRestartID(c.ID) || seen[c.ID] || accounts[key] || c.UserID <= 0 || c.GrantGeneration == 0 || c.TokenRevision == 0 || !validScopes(c.Scopes) {
+			user string
+		}{c.ApplicationID, fmt.Sprint(c.UserID)}
+		subjectOK := c.Provider == "" && c.Subject == (platform.ExternalID{}) && c.UserID > 0 && a.Provider == ""
+		if a.Provider != "" {
+			schema := schemas[a.Provider]
+			subjectOK = c.Provider == a.Provider && c.UserID == 0 && c.OwnerUserID != "" && validRestartID(c.OperationID) && (c.SpaceID == "" || validRestartID(c.SpaceID)) && schema.Subject != nil && schema.Subject(c.Subject)
+			key.user = c.Subject.Namespace + ":" + c.Subject.Value
+		}
+		if !ok || a.Source == "service" && (c.OwnerUserID == "" || !validRestartID(c.SpaceID) || c.OperationID == "") || !validRestartID(c.ID) || seen[c.ID] || accounts[key] || !subjectOK || c.GrantGeneration == 0 || c.TokenRevision == 0 || !validScopes(c.Scopes) {
 			return invalid()
 		}
-		for _, scope := range c.Scopes {
-			if !slices.Contains(a.Scopes, scope) {
+		if a.Provider != "" {
+			if validate := schemas[a.Provider].GrantedScopes; validate == nil || !validate(c.Scopes) {
 				return invalid()
+			}
+		} else {
+			for _, scope := range c.Scopes {
+				if !slices.Contains(a.Scopes, scope) {
+					return invalid()
+				}
 			}
 		}
 		pair := platform.ValidCredential(c.AccessToken) && platform.ValidCredential(c.RefreshToken) && !c.ExpiresAt.IsZero()
@@ -120,9 +147,16 @@ func OAuthRecord(file Snapshot, id string) (OAuthCredential, OAuthApplication, e
 }
 func authorization(a OAuthApplication, c OAuthCredential) platform.AuthorizationEvidence {
 	scopes, _ := platform.ScopeString(c.Scopes)
-	return platform.AuthorizationEvidence{Origin: a.Origin, ApplicationID: a.ID, ClientID: a.ClientID, CredentialID: c.ID, UserID: c.UserID, Generation: c.GrantGeneration, Scopes: scopes}
+	e := platform.AuthorizationEvidence{Provider: c.Provider, Subject: c.Subject, Origin: a.Origin, ApplicationID: a.ID, ClientID: a.ClientID, CredentialID: c.ID, UserID: c.UserID, Generation: c.GrantGeneration, Scopes: scopes}
+	if c.Provider != "" {
+		e.OwnerUserID, e.SpaceID = c.OwnerUserID, c.SpaceID
+	}
+	return e
 }
 func oauthFingerprint(e platform.AuthorizationEvidence) string {
+	if e.Provider == "" {
+		e.OwnerUserID, e.SpaceID = "", ""
+	}
 	b, _ := json.Marshal(e)
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
@@ -131,7 +165,15 @@ func validOAuthPlatform(file Snapshot, c Record) bool {
 		return c.Provider == "gitlab" && c.CLIProfile == nil && !c.CredentialConfigured && c.IdentityBinding == nil && c.Validation.Status == "unverified"
 	}
 	cred, app, err := OAuthRecord(file, c.CredentialID)
-	if err != nil || c.Provider != "gitlab" || c.URL != app.Origin || c.CLIProfile != nil || c.Validation.UserID != cred.UserID || c.Validation.Status != "valid" {
+	provider := app.Provider
+	if provider == "" {
+		provider = "gitlab"
+	}
+	subjectOK := c.Validation.UserID == cred.UserID
+	if app.Provider != "" {
+		subjectOK = c.Validation.UserID == 0 && c.Validation.Account.ID == cred.Subject && c.Validation.Account.Provider == provider && c.Validation.Account.Instance == app.Origin
+	}
+	if err != nil || c.Provider != provider || !subjectOK || c.URL != app.Origin || c.CLIProfile != nil || c.Validation.UserID != cred.UserID || c.Validation.Status != "valid" {
 		return false
 	}
 	return c.CredentialConfigured == (cred.State != "logged_out") && c.IdentityBinding != nil && c.IdentityBinding.CredentialFingerprint == oauthFingerprint(authorization(app, cred))
@@ -220,6 +262,12 @@ func (m *Manager) CompleteOAuthRefresh(ticket OAuthRefresh, tokens platform.OAut
 		cred.AccessToken, cred.RefreshToken, cred.ExpiresAt = tokens.AccessToken.Reveal(), tokens.RefreshToken.Reveal(), tokens.ExpiresAt
 		cred.TokenRevision++
 		cred.RefreshAttemptID = ""
+	case "retry":
+		if !m.oauthSchemas[ticket.Application.Provider].ReusableRefresh {
+			return ErrInvalid
+		}
+		cred.RefreshAttemptID = ""
+		outcome = "active"
 	case "refresh_unknown", "reauthorization_required":
 		// A complete candidate pair that failed grant/identity verification is
 		// retained only in this unusable record for later explicit cleanup.

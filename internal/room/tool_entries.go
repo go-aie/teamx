@@ -77,6 +77,9 @@ func (m *roomManager) toolAvailability(file registry.Snapshot, p registry.Record
 	}
 	reads := m.connectionProviders[d.Provider].Runtime.Reads
 	readAvailable := reads.Available != nil && account.CLIProfile != nil && reads.Available(*account.CLIProfile) && (reads.Messages != nil || reads.Document != nil || reads.Target != nil)
+	if reads.AccountMessages != nil && reads.Messages == nil && account.CLIProfile == nil && m.connectionProviders[d.Provider].Authorization != nil {
+		readAvailable = true
+	}
 	available := d.InternalOnly && readAvailable
 	if !available {
 		available = tool.ExecutableAvailable(executable) && tool.DependenciesAvailable(d)

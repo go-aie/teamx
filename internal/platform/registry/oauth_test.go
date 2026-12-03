@@ -232,3 +232,32 @@ func TestOAuthRefreshRejectsChangedGrant(t *testing.T) {
 		t.Fatal("old authorization completion accepted", err)
 	}
 }
+
+func TestOAuthVersionSixUpgradePreservesHistoricalFingerprint(t *testing.T) {
+	m, before := oauthFixture(t)
+	file, e := m.Load()
+	if e != nil {
+		t.Fatal(e)
+	}
+	file.Version = 6
+	if e = m.save(file); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = m.Load(); e == nil {
+		t.Fatal("ordinary read accepted legacy schema")
+	}
+	if _, e = m.Upgrade(); e != nil {
+		t.Fatal(e)
+	}
+	after, e := m.Load()
+	if e != nil {
+		t.Fatal(e)
+	}
+	account, e := ResolveAuthorization(after, after.Platforms[0])
+	if e != nil || account != before {
+		t.Fatal("upgrade changed identity or authorization", e)
+	}
+	if _, e = os.Stat(m.UpgradeBackupPath(6)); e != nil {
+		t.Fatal("missing private preimage")
+	}
+}

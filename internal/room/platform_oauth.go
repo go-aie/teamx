@@ -32,7 +32,7 @@ type gitlabTokenLease struct {
 // Requires manager.mu. This is authorization evidence only, with no synchronous
 // network work or raw token resolution under the service gate.
 func (m *roomManager) oauthAccountLocked(expected registry.Account) (registry.Account, registry.OAuthCredential, error) {
-	if err := m.withGitLabGrantOwnerLocked("", func() error { return nil }); err != nil {
+	if err := m.withOAuthGrantOwnerLocked("", func() error { return nil }); err != nil {
 		return registry.Account{}, registry.OAuthCredential{}, err
 	}
 	if m.closing {
@@ -235,7 +235,7 @@ func (m *roomManager) refreshGitLabToken(ctx context.Context, expected registry.
 	commit := func() error { return m.platforms.CompleteOAuthRefresh(ticket, tokens, outcome) }
 	var commitErr error
 	if outcome == "active" {
-		commitErr = appUse.Commit(func() error { return m.withGitLabGrantOwnerLocked("", commit) })
+		commitErr = appUse.Commit(func() error { return m.withOAuthGrantOwnerLocked("", commit) })
 	} else {
 		commitErr = commit()
 	}

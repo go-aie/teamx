@@ -27,6 +27,10 @@
           "destination": "bin/teamx-scion"
         }
       ]
+    },
+    "gmail": {
+      "dependency": "",
+      "programs": []
     }
   },
   "profiles": {

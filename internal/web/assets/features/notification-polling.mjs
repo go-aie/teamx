@@ -1,10 +1,11 @@
+import {createSelectedPollingPresentation} from "../platform-contributions.mjs";
 // Fixed enabled/interval settings contributed by the selected source. Native
 // defaults and strict validation remain with that source, not this coordinator.
-export function createPollingNotifications({env,runtime,workspaceUI,notificationsUI,roomsUI}) {
+export function createPollingNotifications({env,runtime,workspaceUI,notificationsUI,roomsUI,settingsUI}) {
  const {document,request}=env,{state,$}=runtime;
  let form=null,scope=null;
  const metadata=item=>{ const forms=state.platformGuidance?.find(p=>p.provider===item?.provider && p.allowed)?.notification_settings; return forms?.length===1 ? forms[0] : undefined; };
- function dispose(){form?.remove();form=null;scope=null;}
+ function dispose(){scope?.presentation?.dispose?.();form?.remove();form=null;scope=null;}
  function current(s){return s===scope && s.ws===workspaceUI.workspaceView && state.catalog?.service_epoch===s.epoch && s.ws.notificationScope===s.key && s.ws.notificationChannel==="polling" && $("notification-detail").open;}
  function render(item,target,view){
   const meta=metadata(item),ws=workspaceUI.workspaceView;
@@ -24,16 +25,18 @@ export function createPollingNotifications({env,runtime,workspaceUI,notification
    s.controls={enabled,interval,save,sync,feedback,status};
    const edited=()=>{s.dirty=true;};enabled.addEventListener("change",edited);interval.addEventListener("input",edited);
    const actions=document.createElement("div");actions.className="notification-settings-actions form-actions";actions.append(sync,save);
-   form.append(title,status,enabledLabel,intervalLabel,actions,feedback);$("notification-polling-settings").append(form);
-   form.addEventListener("submit",event=>{event.preventDefault();if(form.reportValidity?.()===false)return;void change(s,"configure",{...structuredClone(s.view?.config || s.meta.config),platform_id:item.id,target:structuredClone(target),enabled:enabled.checked,interval_seconds:Number(interval.value)},feedback);});
+   s.presentation=createSelectedPollingPresentation(item.provider,{document,settingsUI,config:cfg,view,edited});
+   form.append(title,status,enabledLabel,intervalLabel);if(s.presentation)form.append(s.presentation.element);form.append(actions,feedback);$("notification-polling-settings").append(form);s.presentation?.mount?.();
+   form.addEventListener("submit",event=>{event.preventDefault();if(form.reportValidity?.()===false)return;try{void change(s,"configure",{...structuredClone(s.view?.config || s.meta.config),platform_id:item.id,target:structuredClone(target),enabled:enabled.checked,interval_seconds:Number(interval.value),...s.presentation?.config()},feedback);}catch(error){feedback.textContent=error.message || "请核对接收起点。";}});
    sync.addEventListener("click",()=>void change(s,"sync",null,feedback));
   }
   if(scope && !scope.dirty){scope.view=view;const cfg=view?.config || meta.config;scope.controls.enabled.checked=!!cfg.enabled;scope.controls.interval.value=String(cfg.interval_seconds);}
+  scope.presentation?.update(view);
   scope.controls.status.textContent=[view?.status==="paused" ? "账号需要核验" : view?.subscription_id ? view.config.enabled ? "接收已开启" : "接收已暂停" : "尚未开启接收",view?.pending ? `待投递 ${view.pending}` : "",view?.delivery_error_code ? "投递需要处理" : ""].filter(Boolean).join(" · ");
   const conflict=scope.dirty && (scope.view?.subscription_id!==view?.subscription_id || scope.view?.subscription_version!==view?.subscription_version);
   if(conflict)scope.controls.feedback.textContent="设置已变化，请关闭后重新打开并核对。";
   const busy=conflict || notificationsUI.notificationWritePending(ws,key) || !ws.notificationsConnected || roomsUI.managementBusy();
-  for(const control of form.querySelectorAll("input,button"))control.disabled=busy;
+  for(const control of form.querySelectorAll("input,button"))control.disabled=busy || control.dataset?.fixed==="true";
   scope.controls.sync.disabled=busy || !view?.subscription_id || !view.config.enabled;
  }
  async function change(s,action,config,feedback){

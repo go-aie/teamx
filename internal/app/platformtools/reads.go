@@ -3,6 +3,7 @@ package platformtools
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 
 	"github.com/go-aie/teamx/internal/platform"
 )
@@ -11,6 +12,8 @@ import (
 // queues. The core supplies immutable targets and rechecks access after reading.
 // Missing functions denote unsupported capabilities, never another provider.
 type Reads struct {
+	AccountMessages func(context.Context, platform.AccountSnapshot, platform.AccessCredential, http.RoundTripper, MessageReadRequest) (json.RawMessage, error)
+	AccountTarget   func(context.Context, platform.AccountSnapshot, platform.AccessCredential, http.RoundTripper, platform.ReadTargetRequest, platform.AccessContext) (json.RawMessage, error)
 	// Available optionally projects native reader readiness without admitting a
 	// call. It must not perform I/O; nil keeps the original provider-specific
 	// availability projection. This never establishes native permissions.
@@ -46,6 +49,9 @@ func (e *ReadError) Unwrap() error { return e.Cause }
 type MessageReadRequest struct {
 	MessageID string
 	Messages  *json.RawMessage
+	// Access is overwritten by the host after exact entry admission. It is not
+	// accepted from tool JSON and binds native continuations to the member.
+	Access platform.AccessContext
 }
 
 func (r MessageReadRequest) Valid() bool {

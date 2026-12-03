@@ -1,3 +1,4 @@
+import {describeSelectedPollingNotification} from "../platform-contributions.mjs";
 import { createPollingNotifications } from "./notification-polling.mjs";
 import { agentName } from "../agent-names.mjs";
 import { compactViewport } from "../client.mjs";
@@ -12,7 +13,7 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
   const { document, window, Option, setTimeout, clearTimeout, request } = env;
   const { state, $, notice, setSelectOptions } = runtime;
 
-  const polling = createPollingNotifications({env,runtime,workspaceUI,notificationsUI:{notificationScopeKey,notificationWritePending,beginNotificationWrite,renderNotificationPlatforms,renderNotificationSource},roomsUI});
+  const polling = createPollingNotifications({env,runtime,workspaceUI,settingsUI,notificationsUI:{notificationScopeKey,notificationWritePending,beginNotificationWrite,renderNotificationPlatforms,renderNotificationSource},roomsUI});
 
   const larkNotifications = () => larkUI.notifications;
   const larkMessagesDraft = () => larkNotifications()?.draft();
@@ -166,7 +167,8 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
       : item.validation?.status !== "valid" ? "账号需要核验" : item.provider === "gitlab" && Object.values(view?.pending || {}).some(Boolean) ? "部分通知等待应用" : "";
   }
 
-  function notificationDescription(config) {
+  function notificationDescription(config,provider) {
+    const native=config && describeSelectedPollingNotification(provider,config);if(native)return native;
     if (!config) return "设置接收";
     if(config.schema && config.interval_seconds)return `${config.enabled ? "" : "已暂停 · "}账号更新 · 每 ${config.interval_seconds} 秒检查`;
     if(config.repository)return `${config.enabled ? "" : "已暂停 · "}${config.repository} · Issue 新建`;
@@ -182,7 +184,7 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     detail.setAttribute("aria-controls","notification-detail");detail.setAttribute("aria-label",`${item.name} 通知详情`);
     const avatar=document.createElement("span"),label=document.createElement("span"),title=document.createElement("strong"),summary=document.createElement("small"),arrow=editable ? null : document.createElement("button");
     renderAvatar(document,avatar,{kind:"integration",id:item.id,provider:item.provider});avatar.setAttribute("aria-hidden","true");
-    label.className="notification-source-name";title.textContent=item.name;summary.textContent=notificationDescription(view.config);label.append(title,summary);detail.append(avatar,label);
+    label.className="notification-source-name";title.textContent=item.name;summary.textContent=notificationDescription(view.config,item.provider);label.append(title,summary);detail.append(avatar,label);
     if(arrow){arrow.type="button";arrow.className="notification-source-arrow";arrow.append(createNavigationIcon(document));arrow.setAttribute("aria-label",`${item.name} 通知详情`);arrow.title=`${item.name} 通知详情`;}
     const open=opener=>membersUI.openMemberPlatform(opener,item,target);
     detail.addEventListener("click",()=>open(detail));if(arrow)arrow.addEventListener("click",()=>open(arrow));
@@ -199,7 +201,7 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     const ws=workspaceUI.workspaceView;
     membersUI.renderMemberPlatforms();
     renderSharedInbox();
-    const orphanViews=[...(ws?.gitlabPlatforms || []),...(ws?.larkSources || []),...(ws?.scionSources || [])].filter(v=>v.config.target?.mode==="inbox" && !state.members.some(m=>sameNotificationTarget(memberNotificationTarget(m),v.config.target)));
+    const orphanViews=[...(ws?.gitlabPlatforms || []),...(ws?.larkSources || []),...(ws?.scionSources || []),...(ws?.allSubscriptions || []).filter(v=>polling.metadata({provider:v.provider}))].filter(v=>v.config.target?.mode==="inbox" && !state.members.some(m=>sameNotificationTarget(memberNotificationTarget(m),v.config.target)));
     $("notification-orphans").hidden=!orphanViews.length;
     $("notification-orphan-items").replaceChildren(...orphanViews.map(v=>{
       const id=v.platform_id || v.config.platform_id;

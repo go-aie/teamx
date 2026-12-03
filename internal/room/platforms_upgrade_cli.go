@@ -48,7 +48,7 @@ func runPlatformsUpgradeWithCatalog(args []string, stdout, stderr io.Writer, ass
 	for _, d := range assembly.Definitions() {
 		if d.Connection != nil {
 			c := d.Connection
-			connections[d.Type.Provider] = connectionProvider{Normalize: c.Normalize, LegacyIdentity: c.LegacyIdentity, ValidProfile: c.ValidProfile}
+			connections[d.Type.Provider] = connectionProvider{Authorization: c.Authorization, Normalize: c.Normalize, LegacyIdentity: c.LegacyIdentity, ValidProfile: c.ValidProfile}
 		}
 	}
 	candidates := map[string]json.RawMessage{}
@@ -68,6 +68,13 @@ func runPlatformsUpgradeWithCatalog(args []string, stdout, stderr io.Writer, ass
 		}
 		return connections[provider].Normalize(name, origin)
 	}, catalog)
+	schemas := map[string]registry.OAuthSchema{}
+	for p, c := range connections {
+		if c.Authorization != nil {
+			schemas[p] = c.Authorization.Schema
+		}
+	}
+	m.SetOAuthSchemas(schemas)
 	m.SetIdentityResolver(func(provider, origin string, v platform.Validation) (platform.AccountIdentity, bool) {
 		if resolve := connections[provider].LegacyIdentity; resolve != nil {
 			return resolve(origin, v)

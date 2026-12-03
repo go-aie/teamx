@@ -160,6 +160,9 @@ func (m Manifest) CheckFiles(root string) error {
 				return err
 			}
 		}
+		if entry.Dependency == "" {
+			continue
+		}
 		runtime := entry.Dependency
 		if runtime == "lark-cli" {
 			runtime = "lark"

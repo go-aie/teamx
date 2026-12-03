@@ -22,6 +22,14 @@ func TestDefaultResourceInventoryMatchesLegacyAndCheckedInEmbed(t *testing.T) {
 	if err != nil || !bytes.Equal(want, actual) {
 		t.Fatalf("regenerate default embed: %v", err)
 	}
+	manifestRaw, err := os.ReadFile(filepath.Join(root, webManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory, err := parseWebInventory(manifestRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
 	legacy := map[string]bool{}
 	for _, pattern := range strings.Fields(strings.Split(strings.Split(legacyWebEmbed, "//go:embed ")[1], "\n")[0]) {
 		files, err := filepath.Glob(filepath.Join(root, "internal/web", pattern))
@@ -30,7 +38,9 @@ func TestDefaultResourceInventoryMatchesLegacyAndCheckedInEmbed(t *testing.T) {
 		}
 		for _, name := range files {
 			rel, _ := filepath.Rel(filepath.Join(root, "internal/web"), name)
-			legacy[filepath.ToSlash(rel)] = true
+			if !optionalWebAsset(inventory, filepath.ToSlash(rel), defaultPlatforms) {
+				legacy[filepath.ToSlash(rel)] = true
+			}
 		}
 	}
 	generated := map[string]bool{}

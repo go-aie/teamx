@@ -18,6 +18,8 @@ import (
 // Existing connections can only be reused at the explicitly observed version.
 type platformConnectInput struct {
 	Intent          string `json:"intent,omitempty"`
+	Notifications   *bool  `json:"notifications,omitempty"`
+	OnlyPlatform    bool   `json:"only_platform,omitempty"`
 	Provider        string `json:"provider"`
 	Name            string `json:"name"`
 	PlatformID      string `json:"platform_id,omitempty"`
@@ -47,9 +49,12 @@ type platformConnectInteraction struct {
 	QRCodeURL string `json:"qrcode_url,omitempty"`
 }
 type platformConnectOperation struct {
-	Schema  int    `json:"schema"`
-	ID      string `json:"operation_id"`
-	Message string `json:"message,omitempty"`
+	ParentOperationID string                 `json:"parent_operation_id,omitempty"`
+	Native            *nativeConnectEvidence `json:"native,omitempty"`
+	NativeView        *nativeConnectView     `json:"native_view,omitempty"`
+	Schema            int                    `json:"schema"`
+	ID                string                 `json:"operation_id"`
+	Message           string                 `json:"message,omitempty"`
 	MemberIdentity
 	Caller                 Caller                         `json:"caller"`
 	Source                 RoomMessage                    `json:"source"`
@@ -98,19 +103,22 @@ func (m *roomManager) connectPath(id string) string {
 	return filepath.Join(m.store.dir, "platform-connect", id+".json")
 }
 func validPlatformConnect(op platformConnectOperation) bool {
-	if op.Continuation != nil || op.Setup != nil || !validInteractionMessage(op.Message) {
+	if op.Continuation != nil || op.Setup != nil || op.NativeView != nil || !validInteractionMessage(op.Message) {
 		return false
 	}
-	if (op.Schema != 1 && op.Schema != 2) || !tool.OpaqueID(op.ID) || !tool.OpaqueID(op.PlatformID) || !tool.OpaqueID(op.RoomInstance) || !safeMembershipID(op.MembershipID) || !validText(op.RoomID) || !validText(op.AgentID) || op.Caller != agentCallerIdentity(op.MemberIdentity) || !validHumanEvidence(op.Source) || !validText(op.Input.Name) || len(op.Input.Name) > 128 || op.Version == 0 || op.CreatedAt.IsZero() || op.UpdatedAt.Before(op.CreatedAt) || op.Interaction.ID != op.ID || op.Interaction.URL != "" || op.Interaction.QRCodeURL != "" {
+	if (op.Schema != 1 && op.Schema != 2 && op.Schema != 3) || !tool.OpaqueID(op.ID) || !tool.OpaqueID(op.PlatformID) || !tool.OpaqueID(op.RoomInstance) || !safeMembershipID(op.MembershipID) || !validText(op.RoomID) || !validText(op.AgentID) || op.Caller != agentCallerIdentity(op.MemberIdentity) || !validHumanEvidence(op.Source) || !validText(op.Input.Name) || len(op.Input.Name) > 128 || op.Version == 0 || op.CreatedAt.IsZero() || op.UpdatedAt.Before(op.CreatedAt) || op.Interaction.ID != op.ID || op.Interaction.URL != "" || op.Interaction.QRCodeURL != "" {
 		return false
 	}
 	if op.Schema == 1 && (op.Input.Intent != "" || len(op.AuthorizationTargets) != 0 || len(op.AuthorizationImpact) != 0 || op.Permissions != nil) {
 		return false
 	}
+	if op.ParentOperationID != "" && (op.Native == nil || !tool.OpaqueID(op.ParentOperationID) || op.ParentOperationID == op.ID) {
+		return false
+	}
 	if !validConnectProvider(op) {
 		return false
 	}
-	if op.Input.Provider != "gitlab" && op.ConfiguredOrigin != "" {
+	if op.Input.Provider != "gitlab" && op.Native == nil && op.ConfiguredOrigin != "" {
 		return false
 	}
 	if op.Account != (platform.AccountIdentity{}) && (!op.Account.Valid() || op.Account.Provider != op.Input.Provider || op.Account.Instance != connectOperationOrigin(op)) {
@@ -161,6 +169,12 @@ func (m *roomManager) readPlatformConnectLocked(id string) (platformConnectOpera
 	}
 	if err = readSnapshot(m.connectPath(id), &op, 128<<10); err != nil {
 		return op, err
+	}
+	if op.Native != nil {
+		auth := m.connectionProviders[op.Input.Provider].Authorization
+		if auth == nil || auth.Origin != op.Native.Origin || auth.InteractionKind != op.Interaction.Kind {
+			return op, ErrInvalid
+		}
 	}
 	if op.ID != id || !validPlatformConnect(op) {
 		return op, ErrInvalid
@@ -234,7 +248,58 @@ func (m *roomManager) recoverPlatformConnectLocked() error {
 		return err
 	}
 	for _, op := range ops {
-		if connectTerminal(op.Status) || op.Input.Provider == "gitlab" && op.ApplicationFingerprint == "" && op.Status == "waiting" {
+		if op.Native == nil || connectTerminal(op.Status) {
+			continue
+		}
+		committed := false
+		for _, c := range file.Platforms {
+			if c.ID != op.PlatformID || c.Provider != op.Input.Provider {
+				continue
+			}
+			cred, app, e := registry.OAuthRecord(file, c.CredentialID)
+			if e != nil || cred.OperationID != op.ID || nativeAppFingerprint(app) != op.ApplicationFingerprint {
+				continue
+			}
+			committed = true
+			op.Account = c.Validation.Account
+			op.Connection = onboardingStep{Status: "connected", Version: c.Version}
+			op.Authorization = onboardingStep{Status: "applied", Version: c.CredentialVersion}
+			op.Status = "failed"
+			op.ErrorCode = "member_tool_incomplete"
+			op.ResultVersion = 1
+			member, e := m.readPlatformMemberLocked(op.Native.ToolOperationID)
+			notificationsComplete := true
+			if op.Native.Version == 2 && !op.Input.OnlyPlatform && op.ParentOperationID == "" && (op.Input.Notifications == nil || *op.Input.Notifications) {
+				n, readErr := m.readPlatformMemberLocked(op.Native.NotificationOperationID)
+				notificationsComplete = op.Native.NotificationsComplete || readErr == nil && n.Status == "completed"
+				if !notificationsComplete && e == nil && member.Status == "completed" {
+					op.ErrorCode = "member_notifications_incomplete"
+				}
+			}
+			if op.Input.OnlyPlatform || op.ParentOperationID != "" || e == nil && member.Status == "completed" && notificationsComplete {
+				op.Status = "completed"
+				op.ErrorCode = ""
+				op.Stage = "complete"
+			}
+		}
+		if !committed && op.Native.Attempt == 0 {
+			continue
+		}
+		if !committed {
+			op.Status = "expired"
+			op.ErrorCode = "service_restarted"
+			op.ResultVersion = 1
+		}
+		if op.CancelRequested {
+			op.Status = "cancelled"
+			op.ErrorCode = "cancelled"
+		}
+		if e := m.savePlatformConnectLocked(&op); e != nil {
+			return e
+		}
+	}
+	for _, op := range ops {
+		if op.Native != nil || connectTerminal(op.Status) || op.Input.Provider == "gitlab" && op.ApplicationFingerprint == "" && op.Status == "waiting" {
 			continue
 		}
 		op.Status, op.ErrorCode, op.ResultVersion = "unknown", "service_restarted", 1

@@ -19,6 +19,7 @@ import urllib.request
 
 PROVIDERS = ('gitlab', 'lark', 'scion')
 CHANNELS = {'gitlab': ('events', 'todos'), 'lark': ('messages',), 'scion': ('workitems',)}
+LABELS = {'gitlab': 'GitLab', 'lark': 'Lark', 'scion': 'Scion', 'gmail': 'Gmail'}
 PREFIX = 'github.com/go-aie/teamx/'
 PURE_VALUE_PACKAGES = {
     PREFIX + 'internal/platform/gitlab/types': set(),
@@ -239,7 +240,7 @@ def smoke(cell, binary, env, selected, external=False, guidance=False, inspect_u
                 assert all(r['code'] == 0 for r in reports), reports
                 for item in reports[:4]:
                     for provider in PROVIDERS:
-                        marker = {'gitlab': 'GitLab', 'lark': 'Lark', 'scion': 'Scion'}[provider]
+                        marker = LABELS[provider]
                         if provider not in selected:
                             assert marker not in item['stdout'], (provider, item)
                 report['effective_guidance'] = 'passed'

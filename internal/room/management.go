@@ -187,6 +187,7 @@ type roomManager struct {
 	platformMemberChanges    map[MemberIdentity]bool
 	larkPermissionChecks     map[string]larkPlatformCapabilityResult
 	platforms                *registry.Manager
+	nativeConnects           map[string]*nativeConnectSession
 	oauthFlights             map[string]*oauthRefreshFlight
 	oauthLeases              map[string]map[*gitlabTokenLease]bool
 	larkAuthSessions         map[string]*larkAuthSession
@@ -277,12 +278,20 @@ func openRoomManagerWithCatalog(dir string, maxTurns uint64, upgrade *inputUpgra
 	}()
 	m.settings.observe = func() { m.updates.mark(uiUpdate{Topic: "settings"}) }
 	m.initPlatform()
+	// Missing selected authorization must reject before any startup recovery,
+	// including session-threshold and interrupted-operation writes.
+	if _, err := m.readPlatforms(); err != nil {
+		return nil, err
+	}
 	err = readSnapshot(m.indexPath(), &m.index, maxRoomsFileBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		m.index = roomsIndex{Version: roomsIndexVersion, Rooms: []roomIndexEntry{}}
 		err = m.saveIndex(m.index)
 	}
 	if err != nil {
+		return nil, err
+	}
+	if err := m.checkSavedPlatformCapabilities(upgrade != nil); err != nil {
 		return nil, err
 	}
 	if err := m.upgradeSessionThresholds(); err != nil {
@@ -315,15 +324,15 @@ func openRoomManagerWithCatalog(dir string, maxTurns uint64, upgrade *inputUpgra
 	if _, err := m.onboardingOperationsLocked(); err != nil {
 		return nil, err
 	}
-	if _, err := m.readPlatforms(); err != nil {
-		return nil, err
-	}
 	for _, entry := range m.index.Rooms {
 		if entry.Status == "ready" {
 			if _, err := m.readToolBindingsLocked(entry.RoomIdentity); err != nil {
 				return nil, err
 			}
 		}
+	}
+	if err := m.platforms.RecoverNativeRefreshes(); err != nil {
+		return nil, err
 	}
 	if err := m.recoverPlatformConnectLocked(); err != nil {
 		return nil, err

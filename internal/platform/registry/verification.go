@@ -211,21 +211,8 @@ func Public(file Snapshot, c Record) platform.Platform {
 
 // Account is immutable service-local execution evidence shared by notifications
 // and platform tools. It does not depend on a subscription or local repository.
-type Account struct {
-	Authorization         platform.AuthorizationEvidence
-	Identity              platform.AccountIdentity
-	CLIProfile            *platform.CLIProfile
-	PlatformID            string
-	Generation            string
-	URL                   string
-	UserID                int64
-	Username              string
-	PlatformVersion       uint64
-	CredentialVersion     uint64
-	CredentialFingerprint string
-}
+type Account = platform.AccountSnapshot
 
-func (Account) Format(s fmt.State, _ rune) { fmt.Fprint(s, "[REDACTED platform account]") }
 func ResolveAccount(file Snapshot, c Record) (Account, platform.Secret, error) {
 	identity, secret, err := ResolveVerifiedIdentity(file, c)
 	if err != nil {

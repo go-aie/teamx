@@ -10,6 +10,42 @@ import (
 	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
+// Preflight all persisted Rooms before manager recovery writes. Reuse the
+// Store's pure check without opening a writer or requiring current config
+// schema: historical configuration still goes through its original upgrade.
+func (m *roomManager) checkSavedPlatformCapabilities(allowUpgrade bool) error {
+	if m.index.Version != roomsIndexVersion || m.index.Rooms == nil || len(m.index.Rooms) > maxRooms {
+		return ErrVersion
+	}
+	for _, entry := range m.index.Rooms {
+		if entry.Status != "ready" {
+			continue
+		}
+		if !safeMembershipID(entry.RoomID) || !validText(entry.RoomInstance) {
+			return ErrIdentity
+		}
+		dir := m.roomDir(entry.RoomID)
+		s := &Store{dir: dir, roomID: entry.RoomID, instance: entry.RoomInstance, catalog: m.platformCatalog}
+		snapshot, err := readPublishedRoom(dir, entry.RoomIdentity)
+		if err != nil {
+			// An existing conversion fence is resumed by the original upgrade
+			// owner. Ordinary authoritative Rooms are always checked, including
+			// startup paths that also enable automatic legacy conversion.
+			if allowUpgrade {
+				u := inputUpgrade{store: s}
+				if _, marker, markerErr := u.readRoomHeader(); markerErr == nil && marker != nil && marker.RoomIdentity == entry.RoomIdentity {
+					continue
+				}
+			}
+			return err
+		}
+		if err := s.checkSavedPlatformCapabilities(snapshot); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // The shared project Inbox uses the same selected codec as private GitLab
 // inputs. Holding the immutable capability in its view keeps every local
 // reader on the codec that validated that repository.

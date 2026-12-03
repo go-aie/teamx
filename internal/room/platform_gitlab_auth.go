@@ -179,7 +179,7 @@ func (m *roomManager) gitlabAuthReferencesLocked(records []registry.Record) ([]g
 	return affected, fingerprints, nil
 }
 func (m *roomManager) checkGitLabAuthLocked(s *gitlabAuthSession) error {
-	if err := m.withGitLabGrantOwnerLocked(s.owner, func() error { return nil }); err != nil {
+	if err := m.withOAuthGrantOwnerLocked(s.owner, func() error { return nil }); err != nil {
 		return err
 	}
 	if m.closing {
@@ -723,7 +723,7 @@ func (m *roomManager) serveGitLabCallback(w http.ResponseWriter, r *http.Request
 				app.OwnerID = identity.UserID
 			}
 			exchangeErr = s.applicationUse.Commit(func() error {
-				return m.withGitLabGrantOwnerLocked(s.owner, func() error {
+				return m.withOAuthGrantOwnerLocked(s.owner, func() error {
 					var err error
 					adopted, err = m.platforms.CommitOAuthLogin(s.records, s.targetID, s.name, app, s.importID, s.owner, tokens, identity, s.SessionID)
 					return err

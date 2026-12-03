@@ -26,8 +26,8 @@ export function deliveryPlan(profile, composition, lock = readProfileLock()) {
   must(Array.isArray(selected) && new Set(selected).size === selected.length &&
     selected.every(name => names.includes(name)), 'Invalid delivery platforms');
   const platforms = [...selected].sort();
-  const all = Object.values(policy.platforms).map(entry => entry.dependency);
-  const required = platforms.map(name => policy.platforms[name].dependency);
+  const all = Object.values(policy.platforms).map(entry => entry.dependency).filter(Boolean);
+  const required = platforms.map(name => policy.platforms[name].dependency).filter(Boolean);
   const supplied = profileDependencies(profile, lock);
   const bundled = supplied.filter(name => !all.includes(name) || required.includes(name));
   must(bundled.every(name => lock.dependencies[name]), 'Unknown delivery dependency');

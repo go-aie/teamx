@@ -34,6 +34,7 @@ func GitLabAccountConnected(file Snapshot, targetID, origin string, userID int64
 // Pending revocations are deliberately not business credentials. Unknown or
 // manual records are never replayed automatically, including after restart.
 type OAuthCleanup struct {
+	Provider           string `json:"provider,omitempty"`
 	NativeUserID       int64  `json:"native_user_id,omitempty"`
 	ApplicationID      string `json:"application_id,omitempty"`
 	ApplicationVersion uint64 `json:"application_version,omitempty"`
@@ -97,13 +98,13 @@ func addOAuthCleanup(file *Snapshot, app OAuthApplication, token, state string, 
 	userID := int64(0)
 	applicationID := ""
 	applicationVersion := uint64(0)
-	if app.Source != "" {
+	if app.Source != "" || app.Provider != "" {
 		applicationID, applicationVersion = app.ID, app.Version
 		if len(nativeUser) == 1 {
 			userID = nativeUser[0]
 		}
 	}
-	file.OAuthCleanup = append(file.OAuthCleanup, OAuthCleanup{NativeUserID: userID, ID: id, Origin: app.Origin, ClientID: app.ClientID, ClientSecret: app.ClientSecret, Source: app.Source, ApplicationID: applicationID, ApplicationVersion: applicationVersion, Token: token, State: state})
+	file.OAuthCleanup = append(file.OAuthCleanup, OAuthCleanup{Provider: app.Provider, NativeUserID: userID, ID: id, Origin: app.Origin, ClientID: app.ClientID, ClientSecret: app.ClientSecret, Source: app.Source, ApplicationID: applicationID, ApplicationVersion: applicationVersion, Token: token, State: state})
 	return id, nil
 }
 func (m *Manager) KeepOAuthCandidate(app OAuthApplication, tokens platform.OAuthTokens) (string, error) {
@@ -117,7 +118,7 @@ func (m *Manager) KeepOAuthCandidate(app OAuthApplication, tokens platform.OAuth
 	// Until revocation impact is accepted on the actual instance, never revoke a
 	// candidate/old grant while another token for that same application is active.
 	state := "pending"
-	if app.Source == "service" {
+	if app.Source == "service" || app.Provider != "" {
 		state = "manual"
 	}
 	for _, c := range file.OAuthCredentials {

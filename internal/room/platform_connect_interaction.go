@@ -13,6 +13,7 @@ import (
 // The operation owns the durable interaction reference and original message
 // association. Views never copy live authorization material into Room history.
 type platformConnectInteractionView struct {
+	Native       *nativeConnectView    `json:"native_view,omitempty"`
 	CreatedAt    time.Time             `json:"created_at"`
 	SourceAuthor Author                `json:"source_author"`
 	Message      string                `json:"message,omitempty"`
@@ -42,6 +43,7 @@ type platformConnectInteractionView struct {
 }
 
 type platformConnectInteractionRequest struct {
+	ClientJSON json.RawMessage `json:"client_json,omitempty"`
 	ServiceInfo
 	Caller         Caller `json:"caller"`
 	OperationID    string `json:"operation_id,omitempty"`
@@ -63,8 +65,13 @@ func (m *roomManager) platformConnectInteractionLocked(op platformConnectOperati
 			return platformConnectInteractionView{}, err
 		}
 	}
+	if available && op.Native != nil && !op.CancelRequested {
+		if live := m.nativeConnects[op.ID]; live != nil {
+			op.Interaction.URL = live.url
+		}
+	}
 	return platformConnectInteractionView{
-		CreatedAt: op.CreatedAt, SourceAuthor: op.Source.Author, Message: op.Message, Intent: op.Input.Intent, Affected: op.AuthorizationImpact, Permissions: op.Permissions, MemberIdentity: op.MemberIdentity, Setup: op.Setup, OperationID: op.ID, SourceSeq: op.Source.Seq,
+		Native: op.NativeView, CreatedAt: op.CreatedAt, SourceAuthor: op.Source.Author, Message: op.Message, Intent: op.Input.Intent, Affected: op.AuthorizationImpact, Permissions: op.Permissions, MemberIdentity: op.MemberIdentity, Setup: op.Setup, OperationID: op.ID, SourceSeq: op.Source.Seq,
 		Provider: op.Input.Provider, Origin: connectOperationOrigin(op), AccountUsername: op.Input.AccountUsername, Name: op.Input.Name, Version: op.Version, ResultVersion: op.ResultVersion,
 		Status: op.Status, Stage: op.Stage, ErrorCode: op.ErrorCode, TargetAvailable: available,
 		AccountID: op.Account.ID.Value, Application: op.Application, Authorization: op.Authorization,
@@ -83,7 +90,7 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 		return
 	}
 	var req platformConnectInteractionRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 48<<10))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF {
 		writeAPIError(w, ErrRequest)
@@ -129,7 +136,7 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 		return
 	}
 	if action == "list" {
-		if req.OperationID != "" || req.Version != 0 || req.ApplicationID != "" || req.ClientImportID != "" || req.Origin != "" {
+		if len(req.ClientJSON) != 0 || req.OperationID != "" || req.Version != 0 || req.ApplicationID != "" || req.ClientImportID != "" || req.Origin != "" {
 			writeAPIError(w, ErrRequest)
 			return
 		}
@@ -179,7 +186,7 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 		}{views, selectionViews})
 		return
 	}
-	if (action != "cancel" && action != "authorize" && action != "configure") || req.Version == 0 {
+	if (action != "cancel" && action != "authorize" && action != "configure" && action != "native-application" && action != "native-authorize" && action != "native-stop") || req.Version == 0 {
 		writeAPIError(w, ErrRequest)
 		return
 	}
@@ -201,6 +208,38 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 		return
 	}
 	if action != "configure" && req.Origin != "" || action != "authorize" && (req.ApplicationID != "" || req.ClientImportID != "") {
+		writeAPIError(w, ErrRequest)
+		return
+	}
+	if action == "native-application" || action == "native-authorize" || action == "native-stop" {
+		if !available(op) || op.Native == nil {
+			writeAPIError(w, ErrIdentity)
+			return
+		}
+		if action == "native-application" {
+			op, err = m.configureNativeConnectLocked(op, req.ClientJSON)
+		} else if action == "native-stop" {
+			op, err = m.stopNativeConnectLocked(r.Context(), op)
+		} else {
+			if len(req.ClientJSON) != 0 {
+				writeAPIError(w, ErrRequest)
+				return
+			}
+			op, err = m.authorizeNativeConnectLocked(op, r)
+		}
+		if err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		view, err := m.platformConnectInteractionLocked(op, true)
+		if err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(view)
+		return
+	}
+	if len(req.ClientJSON) != 0 {
 		writeAPIError(w, ErrRequest)
 		return
 	}

@@ -294,6 +294,7 @@ type NotificationSettingsView struct {
 }
 
 type GuidanceView struct {
+	Authorization        bool                       `json:"authorization,omitempty"`
 	NotificationSettings []NotificationSettingsView `json:"notification_settings,omitempty"`
 	ProfileSettings      *ProfileSettings           `json:"profile_settings,omitempty"`
 	Provider             string                     `json:"provider"`
@@ -313,6 +314,9 @@ func (c *Catalog) GuidanceViews(disabled map[string]string) []GuidanceView {
 	for _, d := range c.definitions {
 		g := clonePlatformGuidance(d.Guidance)
 		v := GuidanceView{Provider: d.Type.Provider, Label: d.Type.Provider, Allowed: disabled[d.Type.Provider] == "", Reason: disabled[d.Type.Provider], Tasks: []string{}}
+		if v.Allowed && d.Connection != nil && d.Connection.Authorization != nil {
+			v.Authorization = true
+		}
 		if v.Allowed && d.Connection != nil && d.Connection.ProfileSettings != nil {
 			s := *d.Connection.ProfileSettings
 			v.ProfileSettings = &s

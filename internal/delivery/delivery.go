@@ -139,12 +139,17 @@ func Resolve(profile string, c *Composition) (Plan, error) {
 	p := Plan{1, profile, slices.Clone(c.Platforms), []string{}, []string{}, []Program{}}
 	platformDeps, selectedDeps := []string{}, []string{}
 	for _, entry := range policy.Platforms {
-		platformDeps = append(platformDeps, entry.Dependency)
+		if entry.Dependency != "" {
+			platformDeps = append(platformDeps, entry.Dependency)
+		}
 	}
 	for _, name := range c.Platforms {
 		entry := policy.Platforms[name]
-		selectedDeps = append(selectedDeps, entry.Dependency)
 		p.Programs = append(p.Programs, entry.Programs...)
+		if entry.Dependency == "" {
+			continue // Native API platforms have no host or bundled CLI.
+		}
+		selectedDeps = append(selectedDeps, entry.Dependency)
 		if !slices.Contains(supplied, entry.Dependency) {
 			p.HostDependencies = append(p.HostDependencies, entry.Dependency)
 		}
