@@ -1,6 +1,6 @@
 # Public platform composition acceptance
 
-Run all eight combinations in independent Go modules through only public
+By default, run the original eight combinations in independent Go modules through only public
 `extension.Compose` and `boot.Run` imports:
 
 ```sh
@@ -81,11 +81,13 @@ observe 405 for selected POST-only query routes and 404 when excluded; offline
 records production Go/embed hashes and the harness rejects input changes during
 build/smoke. Output roots are created with private permissions.
 
-`m1-residuals.json` explicitly bounds the other provider-named Room files, native
-handler symbols and pure authorization/settings/value contracts still present
-at M1. The report preserves their actual presence. Shared files also retain
-platform branches for M2; a passing M1 probe proves only the project query family,
-not full platform exclusion. Tighten/remove the allowlist as M2/M3 complete.
+`m1-residuals.json` originally bounded the provider-named Room files, native
+handlers and contracts retained at M1. All three lists were emptied by M2c and
+remain empty at M3.3; the gate now rejects additions to any list. Native value
+contracts are checked for purity when selected, and are never exempt from
+unselected-provider exclusion. The M1 probe alone still covers only projects;
+the combined provider probes, dependencies, resources and stateful gates establish
+the M3 joint result.
 
 The bounded M1 matrix is empty selection (`--platforms`), GitLab alone
 (`--platforms gitlab`) and the original default (`--platforms gitlab lark scion`).
@@ -93,7 +95,7 @@ The bounded M1 matrix is empty selection (`--platforms`), GitLab alone
 M2a adds `m2a-scion-probe.json`: all Scion native/application/authorization and
 Workspace packages, migrated native symbols, fixed human API routes and native
 member/selection flags follow the selected composition. The historical
-`m1-residuals.json` now permits only the remaining Lark residuals; no
+`m1-residuals.json` at M2a permitted only the then-remaining Lark residuals; no
 Scion-named Room implementation, handler or value-package exception remains; M2b applies the same rule to GitLab.
 
 M2b's `m2b-migrated-families-probe.json` checks the complete GitLab boundary:
@@ -125,7 +127,7 @@ M2d adds `m2d-gmail-probe.json` for Gmail's native authorization, refresh,
 message reader, notification runner, CLI and provider-owned help. Explicit
 `--platforms` accepts Gmail independently of GitLab; it also accepts all four
 providers. The omitted option continues to run the original eight combinations;
-the 16-combination joint gate belongs to M3.
+use the explicit M3 mode below for the final 16-combination joint gate.
 
 ```sh
 python3 testdata/platform-matrix/acceptance.py --teamx-root . --output OUTPUT --platforms gmail
@@ -139,3 +141,34 @@ the selected candidate's actual embedded bytes and omitted routes, desktop and
 mobile Gmail settings/message contributions, then the same candidate's package
 input admission. See the [M2d record](../../docs/implementation/architecture/platform-modularization-m2d.zh.md)
 for controlled lifecycle regression, source-freeze retries and real-account limits.
+
+
+## M3.3 frozen joint gate
+
+```sh
+python3 testdata/platform-matrix/acceptance.py --teamx-root . \
+  --all-combinations --output OUTPUT_MATRIX
+python3 build/resource_matrix.py --representatives --output OUTPUT_RESOURCES
+python3 testdata/account-platform/acceptance.py --contracts-only --output OUTPUT_AUTHOR
+python3 testdata/account-platform/acceptance.py --contributions-only --output OUTPUT_SECOND
+```
+
+Use a new private output directory for each command. `--all-combinations` and
+`--platforms` are mutually exclusive. Omitted selection flags still mean the
+original eight combinations; explicit `--platforms` without values means only
+the empty set. The joint report records `expected_combinations` and
+`unique_combinations`, both 16, plus per-cell build, native dependencies/symbols,
+HTTP/CLI and production input hashes. Shared inputs are checked across cells
+and again at completion.
+
+Resource `--representatives` is mutually exclusive with `--platforms`; it runs
+empty, four single providers, the original three, and all four (seven SDK
+candidates). It retains binaries and derived resources for source/recipe/SDK
+association. Actual HTTP assets, desktop/phone Chromium, effective guidance and
+production package input admission all use each candidate. Public author and
+second-repository gates retain their separate real consumers and frozen fixtures.
+
+The [M3.3 record](../../docs/implementation/architecture/platform-modularization-m33.zh.md)
+freezes public/internal boundaries, errors and wire/storage behavior, limitations,
+state recovery and Linux/SRT evidence association. M3 passes do not establish
+real-provider/model, complete Room/e2e, archive installation or M4 acceptance.

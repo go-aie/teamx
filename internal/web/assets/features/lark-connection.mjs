@@ -14,7 +14,7 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
   }
 
   function renderForm() {
-    const selected=connectionsUI.connectionIsProfile();
+    const selected=["feishu","lark"].includes($("connection-provider").value);
     $("connection-profile-row").hidden=!selected;
     for(const id of ["connection-executable","connection-profile"]){
       $(id).setAttribute("aria-required",String(selected));$(id).setAttribute("aria-invalid","false");

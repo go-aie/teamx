@@ -116,7 +116,7 @@ P5a.2 的历史记录见[入口构建矩阵](../docs/implementation/architecture
 
 可同时提供已有 `--binary`／`--build-record`；省略则通过同一 SDK 自动构建。报告保留规范化事实与摘要，自动构建的临时交付目录清理；要长期保留原 SDK 全部日志，请先独立运行 `teamx-build`。自定义归档必须显式使用 `selected/v1`，操作见下文；跨组合替换继续拒绝。
 
-默认归档新增顶层 `composition`、`build`，将原 `record.json`、`recipe.json`、`manifest-link.json` 及生成 project 按原字节保存到 `share/teamx/build/`。`binary_sha256` 保持编译摘要，`build.programs[].packaged_sha256` 表示实际签名后的包内字节，外部报告关联 manifest／Build 记录与最终归档摘要；不会反写原 SDK 记录。省略配方选择时继续交付默认全集（`legacy-full/v1`），显式 selected/v1 按选择交付；旧 manifest 沿原全集解释，未知描述版本拒绝。证据见[打包接纳记录](../docs/implementation/architecture/teamx-build-packaging.zh.md)。
+默认归档新增顶层 `composition`、`build`，将原 `record.json`、`recipe.json`、`manifest-link.json` 及生成 project 按原字节保存到 `share/teamx/build/`。`binary_sha256` 保持编译摘要，`build.programs[].packaged_sha256` 表示实际签名后的包内字节，外部报告关联 manifest／Build 记录与最终归档摘要；不会反写原 SDK 记录。显式配方省略平台选择时继续使用默认全集（`legacy-full/v1`）；产品打包器不传 `--recipe` 时 core 为无平台／`selected/v1`，standard／full 保留原默认全集，显式 selected/v1 按选择交付；旧 manifest 沿原全集解释，未知描述版本拒绝。证据见[打包接纳记录](../docs/implementation/architecture/teamx-build-packaging.zh.md)。
 
 可复现实际验收：
 
@@ -204,7 +204,7 @@ P5b.3b 的历史证据只覆盖候选资源及默认实际归档；自定义归�
 ./scripts/package.sh --recipe /absolute/selected.json --profile standard --offline --smoke full
 ```
 
-自定义组合的归档、输出锁和报告名均追加完整 `composition.id`，例如 `teamx-dev-COMMIT-darwin-arm64-standard-COMPOSITION.tar.gz`；默认全集保留原名。自定义 legacy-full/v1 候选继续限 `--accept-only`。版本更新不改变组合身份，平台、扩展入口或资源变体变化则拒绝跨组合升级；旧全集记录按 legacy-full/v1 解释，不能直接替换成 selected/v1。
+自定义组合的归档、输出锁和报告名均追加完整 `composition.id`，例如 `teamx-dev-COMMIT-darwin-arm64-standard-COMPOSITION.tar.gz`；历史默认平台组合和当前产品默认组合保留原名。自定义 legacy-full/v1 候选继续限 `--accept-only`。版本更新不改变组合身份，平台、扩展入口或资源变体变化则拒绝跨组合升级；旧全集记录按 legacy-full/v1 解释，不能直接替换成 selected/v1。
 
 standard 使用包内 `install.sh --archive FILE` 或原 `service install`；已有同组合安装用 `service upgrade --archive FILE`，自定义组合不使用默认在线渠道。core 只验包、隔离 init／启动及宿主依赖，不增加常驻服务安装范围。离线 ZIP 保留同一组合名和原归档字节。
 
@@ -231,3 +231,16 @@ sudo python3 build/linux_delivery_matrix.py \
 ```
 
 该入口不操作宿主现有 `teamx.service`。镜像、源码权限、无模型 ACP 探针和收据边界见[Linux 服务补验记录](../docs/implementation/architecture/teamx-delivery-linux.zh.md)；不要求在 Linux 无差别重复整套矩阵。
+
+
+## M4 产品默认值与交付
+
+唯一静态来源 `recipe/platform-delivery.json` 的可选 `product_defaults` 描述各档位无配方产品，运行侧由 `node scripts/generate-delivery-policy.mjs` 投影。三类默认值分别处理：历史缺组合记录保持原三平台，显式配方省略平台保持原三平台，产品打包器无配方才采用产品默认值。旧策略缺该字段时所有档位回退历史产品行为；无效新值拒绝。
+
+无配方 core 为空平台／`selected/v1`，无配方 standard／full 为原三平台／`legacy-full/v1`，Gmail 不加入默认值。`composition.default` 保留原平台集合含义，新 core 为 false；产品匹配按完整组合 ID 判断，包含资源变体及扩展入口。发行包对历史默认或当前产品默认使用简洁包名，其他组合追加完整 ID。SDK 的原始候选仍按原规则命名，空平台候选带摘要；打包器通过原 `manifest-link.json`／SDK 记录接纳确切字节后使用发行包名，不重命名或改写 SDK 记录。
+
+```sh
+python3 build/delivery_matrix.py --products --output NEW_PRIVATE_DIR
+```
+
+该有界模式复用原归档、完整 smoke、真实 launchd 安装及恢复入口：新 core、默认 standard、一个 Gmail 自定义 selected 组合、显式旧 core、当前允许目标的 full，以及默认 standard 的真实第二版本。Linux 使用 `--archives-only` 和既有 `linux_delivery_matrix.py --deployment-only` 验实际 standard／SRT 组合，不扩展为四平台全部选择与部署模式的笛卡尔积。新旧 core 均须拒绝常驻安装，跨组合升级拒绝保持。

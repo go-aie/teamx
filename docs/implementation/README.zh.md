@@ -11,6 +11,11 @@
 | [平台模块化 M2b：GitLab 完整边界](architecture/platform-modularization-m2b.zh.md) | 原生授权／托管应用／连接与 CLI、耦合通知／成员配置／历史 codec、Workspace 和 UI 归属；保留原提交与结清 owner；四组合依赖／符号、资源／浏览器与阶段回归通过，列明既有飞书测试及真实环境限制 |
 | [平台模块化 M2c：飞书完整边界](architecture/platform-modularization-m2c.zh.md) | 授权／连接、权限、读取、成员工具／通知和 UI 归所选应用；实际程序／资源四组合通过；列明全量 Room 批次超时与真实平台验收限制 |
 | [平台模块化 M2d：Gmail 现有能力对齐](architecture/platform-modularization-m2d.zh.md) | 所选 OAuth 提示与连接参数、声明／持久证据核验；保留读取／通知和公共生命周期；四组合程序／资源／浏览器／打包准入及定向回归通过，真实 Google 门槛独立 |
+| [平台模块化 M3.1：账号访问与独立作者贯通](architecture/platform-modularization-m31.zh.md) | 公开 AccountHTTP／Process 与单次查询访问、Scion 共用受限执行、独立 module 的真实 HTTPS／进程和正常成员 CLI；取消结清、切换／重开及 race，删除过渡接线与测试生产包装 |
+| [平台模块化 M3.2：贡献接点与合同收口](architecture/platform-modularization-m32.zh.md) | 第二同型仓库按来源定位，原 Workspace owner／旧 intent／独立重试；公开作者工具与持久通知／原 ID／unknown，四个实际资源代表、浏览器及 race；M3.2L 与联合冻结另验 |
+| [平台模块化 M3.2L：Linux 多用户差异](architecture/platform-modularization-m32l.zh.md) | 实际三平台 standard／selected-v1 的普通 UID、双用户／Space 隔离、受限账号访问、原通知／Workspace 支持范围及实际 SRT／ACP；生命周期与个人入口回归通过，日常服务保持不变 |
+| [平台模块化 M3.3：联合验收与合同冻结](architecture/platform-modularization-m33.zh.md) | 16 唯一静态组合、七个内置资源／浏览器代表、独立作者／第二仓库、旧状态与 race；最终输入关联实际 Linux／SRT，冻结公开／内部及错误／存储边界，M4 另验 |
+| [平台模块化 M4：默认产品与实际交付](architecture/platform-modularization-m4.zh.md) | 无平台 core、旧包／配方与简洁包名兼容；六份本机归档、三份 Linux 归档、快照／离线消费者、真实 launchd／systemd 安装、同组合升级及备份恢复；日常服务保持不变 |
 | [Gmail 个人可选交付与兼容](gmail-g4.zh.md) | G4 所验 macOS ARM64 开发交付完成：16 静态选择、7 份 core／standard／full 代表归档、完整 smoke、实际消费者及第二版本兼容；缺授权／codec 拒绝且保存树不变，未生产安装或发布 |
 | [Gmail 个人通知与持久 Inbox](gmail-g2.zh.md) | G2 已实施：历史增量／恢复、原 pending／持久收件确认、成员设置／卡片、保存引用；真实 19:00 起点回补 3 封、Agent 与桌面／移动视口通过，真实新到信另验 |
 | [Gmail 个人只读工具](gmail-g1b.zh.md) | G1b：搜索／分页、受限 MIME／正文／会话、账号与成员游标隔离、只读引用；真实个人单账号、Agent 指引及桌面／移动视口恢复通过，通知与交付另验 |

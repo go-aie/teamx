@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"github.com/go-aie/teamx/internal/app/platforms"
+	"github.com/go-aie/teamx/internal/platform"
+	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/scion"
 	scionsettings "github.com/go-aie/teamx/internal/platform/scion/settings"
@@ -19,4 +21,23 @@ func (Accounts) PrepareCredentials(ctx context.Context, e platforms.ConnectionEn
 }
 func (Accounts) NativeErrorCode(code int, data []byte) string {
 	return scion.NativeErrorCode(code, data)
+}
+
+func accountProcess() *platforms.AccountProcess {
+	return &platforms.AccountProcess{Prepare: (Accounts{}).PrepareCredentials, OutputLimit: scion.MaxNotificationOutput, Error: func(code int, data []byte, preparation error) error {
+		if preparation != nil {
+			switch preparation.Error() {
+			case "identity_mismatch":
+				return notification.ErrConflict
+			case "credential_unavailable", "credential_rejected":
+				return platform.ErrCredential
+			default:
+				return notificationQueryError(preparation.Error())
+			}
+		}
+		if code != 0 {
+			return notificationQueryError((Accounts{}).NativeErrorCode(code, data))
+		}
+		return nil
+	}}
 }

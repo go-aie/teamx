@@ -49,6 +49,7 @@ def main():
     parser.add_argument('--only', nargs='+', help='run named available cells early; receipt remains explicitly partial')
     parser.add_argument('--deployment-only', action='store_true', help='qualify the actual full-platform standard/SRT deployment, without repeating all selections')
     parser.add_argument('--next-archive', type=Path, help='real second version of the actual deployment composition')
+    parser.add_argument('--other-archive', type=Path, help='exact standard archive of a different composition for deployment-only refusal')
     parser.add_argument('--srt-probe', type=Path, help='compiled testdata/linux-delivery SRT/DSH/ACP probe')
     parser.add_argument('--retain-failed', action='store_true', help='stop but retain a failed disposable container for diagnosis')
     args = parser.parse_args()
@@ -99,6 +100,8 @@ def main():
     def archived(row):
         path = Path(row['archive']).resolve()
         assert hashlib.sha256(path.read_bytes()).hexdigest() == row['sha256']
+        if args.deployment_only and args.other_archive and path == args.other_archive.resolve():
+            return Path('/other') / path.name
         if args.deployment_only and path == args.next_archive.resolve():
             return Path('/next') / path.name
         assert path.is_relative_to(archives)
@@ -146,6 +149,11 @@ def main():
             container = 'teamx-p5b4-' + str(os.getpid()) + '-' + name
             other = empty if row['composition']['platforms'] else default
             argv = ['python3', '/gate/linux_delivery_acceptance.py', '--archive', archived(row)]
+            if args.deployment_only and args.other_archive:
+                assert args.other_archive.is_file()
+                other_row = {'archive': str(args.other_archive.resolve()), 'sha256': hashlib.sha256(args.other_archive.read_bytes()).hexdigest()}
+                argv += ['--other', archived(other_row)]
+                summary['other_archive_sha256'] = other_row['sha256']
             if srt:
                 argv += ['--srt']
             if row in (default, empty):
@@ -159,10 +167,15 @@ def main():
             if args.deployment_only:
                 argv += ['--srt-probe', '/probe/' + args.srt_probe.name]
                 extra_mounts = ['-v', str(args.next_archive.resolve().parent) + ':/next:ro',
-                                '-v', str(args.srt_probe.resolve().parent) + ':/probe:ro']
+                                '-v', str(args.srt_probe.resolve()) + ':/probe/' + args.srt_probe.name + ':ro']
+                if args.other_archive:
+                    extra_mounts += ['-v', str(args.other_archive.resolve().parent) + ':/other:ro']
             try:
+                # systemd derives a unit's default TasksMax from the container
+                # PID budget. 256 leaves only 38 tasks, below the locked Node /
+                # SRT / DSH launch closure; retain a bounded budget with headroom.
                 command('docker', 'run', '-d', '--name', container, '--privileged', '--cgroupns=private',
-                        '--network', 'none', '--memory', '2g', '--cpus', '1.5', '--pids-limit', '256',
+                        '--network', 'none', '--memory', '2g', '--cpus', '1.5', '--pids-limit', '1024',
                         '--tmpfs', '/run', '--tmpfs', '/run/lock', '-e', 'TEAMX_P5B4_CONTAINER=1',
                         '-v', str(source) + ':/source:ro', '-v', str(archives) + ':/archives:ro',
                         '-v', str(cell) + ':/evidence:rw', '-v', str(ROOT / 'build') + ':/gate:ro', *extra_mounts, image, '/sbin/init')

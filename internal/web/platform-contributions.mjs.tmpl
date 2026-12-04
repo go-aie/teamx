@@ -74,7 +74,8 @@ export function createSelectedPlatformMessages(providers, contributions = messag
 {{if (index .Selected "lark")}}import {createLarkSettings,legacySelectionProvider,resetPreservationDetail} from "./features/lark-settings.mjs";
 {{end}}{{if (index .Selected "gitlab")}}import {createGitLabSettings} from "./features/gitlab-settings.mjs";
 {{end}}{{if (index .Selected "scion")}}import {createScionSettings} from "./features/scion-settings.mjs";
-{{end}}import {spaceCapabilities} from "./space-context.mjs";
+{{end}}import {createPlatformSettingsRole} from "./features/platform-settings.mjs";
+import {spaceCapabilities} from "./space-context.mjs";
 
 {{if (index .Selected "gmail")}}import {createGmailSettings} from "./features/gmail-settings.mjs";
 {{end}}
@@ -85,17 +86,25 @@ export function createSelectedPlatformSettings(context) {
   const scion = {{if (index .Selected "scion")}}createScionSettings(context){{else}}emptySettings(["readAuthorization","detectScionPlatform","cancelScionAuth","logoutScion","clearScionConfirmation","scionProfileDraft","renderForm","resetForm","saveProfile","clearSecret","dismissConfirmation","connectionOrigin","detect","cancel","logout","clearConfirmation","profileDraft","isSelected","capabilities"]){{end}};
   const source = {{if (index .Selected "gitlab")}}createGitLabSettings(context){{else}}{connection:emptySourceConnection(),notifications:null,reconcile(){}}{{end}};
   const gmail = {{if (index .Selected "gmail")}}createGmailSettings(context){{else}}{reconcile(){}}{{end}};
+  const entries = [
+{{if (index .Selected "lark")}}    {provider:"lark", role:"profile", settings:lark},
+{{end}}{{if (index .Selected "scion")}}    {provider:"scion", role:"repository", settings:scion},
+{{end}}  ];
+  const ids = new Set();
+  for (const entry of entries) {
+    if (!entry.provider || ids.has(entry.provider) || !["repository","profile"].includes(entry.role)) throw Error("duplicate or invalid settings contribution");
+    ids.add(entry.provider);
+  }
   return {
-    source, scion, lark, profile:lark,
-    repository:scion,
+    source,
+    role:name => createPlatformSettingsRole(entries.filter(entry => entry.role === name),context,name==="profile" ? lark.connection : scion.connection),
     repositoryAuthorizationKey:{{if (index .Selected "scion")}}"scion-card"{{else}}null{{end}},
     authorizationReaders:[{{if (index .Selected "gitlab")}}["gitlab",source.connection,()=>source.connection.authorization],{{end}}{{if (index .Selected "lark")}}["lark",lark.connection,()=>context.connectionsUI.platforms.auth],{{end}}{{if (index .Selected "scion")}}["scion",scion.connection,()=>context.connectionsUI.platforms.repositoryAuth],{{end}}],
     reconcile(providers, identity) {
       gmail.reconcile(providers.some(p => p.provider === "gmail" && p.allowed), JSON.stringify(identity));
-      lark.reconcile(providers.some(p => p.provider === "lark" && p.allowed) && spaceCapabilities().lark !== false, JSON.stringify(identity));
 {{if (index .Selected "gitlab")}}      source.reconcile(providers.some(p => p.provider === "gitlab" && p.allowed) && spaceCapabilities().gitlab !== false, JSON.stringify(identity));
 {{end}}
-      scion.reconcile(providers.some(p => p.provider === "scion" && p.allowed) && spaceCapabilities().scion !== false, JSON.stringify(identity));
+      for (const entry of entries) entry.settings.reconcile(providers.some(p => p.provider === entry.provider && p.allowed) && spaceCapabilities()[entry.provider] !== false, JSON.stringify(identity));
     },
   };
 }

@@ -149,7 +149,7 @@ func verifyServiceRelease(dir string) (string, error) {
 		}
 	}
 	id := manifest.Version + "-" + manifest.Target + "-standard"
-	if manifest.Composition != nil && !manifest.Composition.Default {
+	if manifest.Composition != nil && !manifest.Composition.Default && !delivery.IsProductDefault(manifest.Profile, *manifest.Composition) {
 		id += "-" + manifest.Composition.ID
 	}
 	return id, nil

@@ -32,7 +32,7 @@ export function createLarkSettings(context) {
   function dispose() {
     if(!connection)return;
     notifications.dispose();
-    if(!$("connection-form").hidden && connectionsUI.connectionIsProfile())connectionsUI.showPlatformList();
+    if(!$("connection-form").hidden && connectionAPI.isSelected())connectionsUI.showPlatformList();
     connection.dispose();releaseTime();
     if($("notification-attention").parentElement===$("lark-attention-slot"))$("notification-body-attention").append($("notification-attention"));
     const ws=workspaceUI.workspaceView;

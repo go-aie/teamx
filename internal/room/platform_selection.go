@@ -184,11 +184,12 @@ func (m *roomManager) selectionViewLocked(s platformSelection) (platformSelectio
 	}
 	continuation, err := m.operationContinuationLocked(s.MemberIdentity, s.Status != "waiting", n)
 	v := platformSelectionView{platformSelection: s, SourceAuthor: s.Source.Author, SourceSeq: s.Source.Seq, Interaction: platformConnectInteraction{ID: s.ID, Kind: "platform_" + s.Input.Kind}, TargetAvailable: available, Continuation: continuation}
-	if native, ok := m.notificationWorkspaceApplication(); ok && s.Input.Provider == m.notificationWorkspaceSource().Provider && s.Input.Kind == native.SelectionKind {
+	source, linked := m.platformCatalog.NotificationWorkspaceSource(m.platformCatalog.SelectionProvider(s.Input))
+	if native, ok := m.platformCatalog.NotificationWorkspace(source); linked && ok && s.Input.Kind == native.SelectionKind {
 		if s.Status == "waiting" {
-			v.WorkspaceOffer = m.notificationWorkspaceOfferLocked(s.RoomIdentity)
+			v.WorkspaceOffer = m.notificationWorkspaceOfferLocked(s.RoomIdentity, source)
 		}
-		if in, e := m.readNotificationWorkspaceIntentLocked(s.ID); e == nil {
+		if in, e := m.readNotificationWorkspaceIntentLocked(source, s.ID); e == nil {
 			v.Workspace = m.notificationWorkspaceLinkLocked(in)
 		}
 	}

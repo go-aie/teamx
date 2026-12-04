@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as p from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extract, hash, json, must, run, writeJSON } from './package-lib.mjs';
-import { checkManifestProfile, profileNames } from './package-profiles.mjs';
+import { checkManifestProfile, profileNames, packageName, productComposition, readDeliveryPolicy } from './package-profiles.mjs';
 import { checkPackagedBuild } from './package-build.mjs';
 import { dependencyCacheIdentity } from './package-dependencies.mjs';
 
@@ -32,7 +32,7 @@ export function snapshotPlan(sourceRoot, profile = 'standard', composition) {
     node_version: lock.build_tools.node,
     // The workflow also includes runner OS/arch, target and profile in the key.
     dependency_key: hash(JSON.stringify(include.map(({ target }) => dependencyCacheIdentity({
-      root: sourceRoot, lock, target, profile, composition, libc: null
+      root: sourceRoot, lock, target, profile, composition: composition ?? productComposition(profile, readDeliveryPolicy(sourceRoot)), libc: null
     }))))
   };
 }
@@ -59,7 +59,7 @@ export function inspectSnapshot(directory, target, profile, commit, sourceRoot =
   const archives = names.filter(name => name.endsWith('.tar.gz'));
   must(archives.length === 1, 'Expected exactly one snapshot archive');
   const archiveName = archives[0];
-  must(/^teamx-dev-[a-f0-9]{12}(?:-dirty)?-(darwin|linux)-(arm64|amd64)-(core|standard|full)\.tar\.gz$/.test(archiveName),
+  must(/^teamx-dev-[a-f0-9]{12}(?:-dirty)?-(darwin|linux)-(arm64|amd64)-(core|standard|full)(?:-[a-f0-9]{64})?\.tar\.gz$/.test(archiveName),
     'Invalid snapshot archive name');
   const reportName = archiveName.replace(/\.tar\.gz$/, '-report.json');
   const required = [archiveName, archiveName + '.sha256', reportName];
@@ -89,7 +89,7 @@ export function inspectSnapshot(directory, target, profile, commit, sourceRoot =
       'Snapshot source/target/profile/channel mismatch');
     must(typeof manifest.source.dirty === 'boolean', 'Snapshot dirty state missing');
     must(manifest.version === `dev-${commit.slice(0, 12)}${manifest.source.dirty ? '-dirty' : ''}` &&
-      entries[0] === `teamx-${manifest.version}-${target}-${profile}`, 'Snapshot version/name mismatch');
+      entries[0] === packageName(manifest.version, target, profile, manifest.composition), 'Snapshot version/name mismatch');
     must(manifest.dependency_lock_sha256 === hash(fs.readFileSync(p.join(sourceRoot, lockPath))), 'Snapshot dependency lock differs');
     // Check the exact source inputs, including platform-specific Go files.
     for (const input of [...manifest.source.build_inputs, ...manifest.source.packaging_inputs]) {

@@ -94,12 +94,12 @@ func (m *roomManager) readQueryAccount(ctx context.Context, provider string, req
 		return a, managedPlatformError(err)
 	}
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
-	call := &platformCall{owner: req.RoomIdentity, platformID: a.PlatformID}
+	call := &platformCall{owner: req.RoomIdentity, platformID: a.PlatformID, account: a}
 	if member {
 		call.agentID, call.membershipID = req.Caller.ID, req.Caller.MembershipID
 	}
 	call.Call = m.platformCalls.Register(call, cancel)
-	access := platforms.SelectionAccess{Owner: req.RoomIdentity, Target: req.Target, Account: a, Read: m.selectionAccountRead(req.RoomIdentity, a), Execute: m.selectionAccountExecute(req.RoomIdentity, req.Target, a)}
+	access := platforms.SelectionAccess{Owner: req.RoomIdentity, Target: req.Target, Account: a, Read: m.accountQueryRead(callCtx, req.RoomIdentity, a), Execute: m.accountQueryExecute(callCtx, req.RoomIdentity, a)}
 	m.mu.Unlock()
 	defer m.finishPlatformCall(call)
 	err = read(callCtx, access)

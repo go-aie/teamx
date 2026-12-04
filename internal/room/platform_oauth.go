@@ -274,7 +274,7 @@ func (m *roomManager) finishSourceToken(lease *oauthTokenLease) error {
 // acquireSourceAccess resolves material only for a single bounded operation.
 // Authorization is checked independently of token rotation. No business request
 // is retried at this boundary.
-func (m *roomManager) acquireSourceAccess(ctx context.Context, owner RoomIdentity, account registry.Account, secret platform.Secret, use time.Duration) (context.Context, platform.AccessCredential, func() error, error) {
+func (m *roomManager) acquireSourceAccess(ctx context.Context, owner RoomIdentity, account registry.Account, use time.Duration) (context.Context, platform.AccessCredential, func() error, error) {
 	native := m.connectionProviders[account.Identity.Provider].Runtime.OAuthAccess
 	if !native.Complete() || !native.AllowAccess(account) {
 		return nil, platform.AccessCredential{}, nil, platform.ErrCredential
@@ -286,13 +286,20 @@ func (m *roomManager) acquireSourceAccess(ctx context.Context, owner RoomIdentit
 	return lease.ctx, lease.credential, func() error { return m.finishSourceToken(lease) }, nil
 }
 
-func (m *roomManager) sourceAccountRead(owner RoomIdentity, account registry.Account, secret platform.Secret) platforms.AccountRead {
+func (m *roomManager) sourceAccountRead(owner RoomIdentity, account registry.Account) platforms.AccountRead {
 	return func(ctx context.Context, path string, q url.Values, h http.Header, limit int64) (response platforms.SelectionHTTPResponse, err error) {
 		reader := m.connectionProviders[account.Identity.Provider].Runtime.AccountHTTP
 		if reader == nil {
 			return response, ErrRequest
 		}
-		useCtx, credential, finish, err := m.acquireSourceAccess(ctx, owner, account, secret, 30*time.Second)
+		var useCtx context.Context
+		var credential platform.AccessCredential
+		var finish func() error
+		if m.connectionProviders[account.Identity.Provider].Authorization != nil {
+			useCtx, credential, finish, err = m.acquireAccountAccess(ctx, owner, account, 30*time.Second)
+		} else {
+			useCtx, credential, finish, err = m.acquireSourceAccess(ctx, owner, account, 30*time.Second)
+		}
 		if err != nil {
 			return response, err
 		}
@@ -306,12 +313,12 @@ func (m *roomManager) sourceAccountRead(owner RoomIdentity, account registry.Acc
 	}
 }
 
-func (m *roomManager) verifyAccountProject(ctx context.Context, owner RoomIdentity, a registry.Account, secret platform.Secret, project string, override func(context.Context, string, string, workspaceSecret) (int64, error)) (id int64, err error) {
+func (m *roomManager) verifyAccountProject(ctx context.Context, owner RoomIdentity, a registry.Account, project string, override func(context.Context, string, string, workspaceSecret) (int64, error)) (id int64, err error) {
 	reader := m.connectionProviders[a.Identity.Provider].Runtime.VerifyProject
 	if reader == nil {
 		return 0, ErrRequest
 	}
-	useCtx, credential, finish, err := m.acquireSourceAccess(ctx, owner, a, secret, 30*time.Second)
+	useCtx, credential, finish, err := m.acquireSourceAccess(ctx, owner, a, 30*time.Second)
 	if err != nil {
 		return 0, err
 	}
@@ -325,14 +332,4 @@ func (m *roomManager) verifyAccountProject(ctx context.Context, owner RoomIdenti
 		return override(useCtx, a.URL, project, workspaceSecret{value: credential.Token.Reveal()})
 	}
 	return reader(useCtx, a.URL, project, credential, m.platformHTTP)
-}
-
-func (m *roomManager) selectionAccountRead(owner RoomIdentity, account registry.Account) func(context.Context, string, url.Values, http.Header, int64) (platforms.SelectionHTTPResponse, error) {
-	return func(ctx context.Context, path string, q url.Values, h http.Header, limit int64) (platforms.SelectionHTTPResponse, error) {
-		if m.connectionProviders[account.Identity.Provider].Runtime.AccountHTTP == nil {
-			return platforms.SelectionHTTPResponse{}, ErrRequest
-		}
-		result, err := m.sourceAccountRead(owner, account, platform.Secret{})(ctx, path, q, h, limit)
-		return platforms.SelectionHTTPResponse{Data: result.Data, Header: result.Header, Status: result.Status, Bytes: result.Bytes}, err
-	}
 }

@@ -40,8 +40,32 @@ func TestKnownPlatformDoesNotExpandDefaultIdentity(t *testing.T) {
 	legacy["platforms"] = legacyEntries
 	legacy["schema_version"] = 1
 	delete(legacy, "default_platforms")
+	delete(legacy, "product_defaults")
 	raw, _ := json.Marshal(legacy)
 	if !reflect.DeepEqual(parseDeliveryPolicy(raw).DefaultPlatforms, defaultPlatforms) {
 		t.Fatal("legacy description changed meaning")
+	}
+}
+
+func TestProductPolicyDoesNotChangeExplicitRecipes(t *testing.T) {
+	for _, profile := range []string{"core", "standard", "full"} {
+		explicit := parse(t, `{"schema_version":1,"teamx_version":"v0.0.0","profile":"`+profile+`"}`)
+		if !explicit.Composition.Default || explicit.Composition.ResourceVariant != ResourceVariant || len(explicit.Composition.Platforms) != 3 {
+			t.Fatal(explicit)
+		}
+	}
+	for _, selection := range []string{`null`, `{}`, `{"core":{"platforms":[],"resource_variant":"selected/v1"}}`} {
+		t.Run(selection, func(t *testing.T) {
+			var raw map[string]json.RawMessage
+			_ = json.Unmarshal(platformDeliveryJSON, &raw)
+			raw["product_defaults"] = json.RawMessage(selection)
+			data, _ := json.Marshal(raw)
+			defer func() {
+				if recover() == nil {
+					t.Fatal("invalid product defaults accepted")
+				}
+			}()
+			parseDeliveryPolicy(data)
+		})
 	}
 }

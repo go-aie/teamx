@@ -830,9 +830,12 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if native, ok := m.notificationWorkspaceApplication(); ok && r.URL.Path == native.RetryPath {
-		m.serveNotificationWorkspaceRetry(w, r)
-		return
+	for _, source := range m.platformCatalog.NotificationWorkspaceSources() {
+		native, _ := m.platformCatalog.NotificationWorkspace(source)
+		if r.URL.Path == native.RetryPath {
+			m.serveNotificationWorkspaceRetry(w, r, source)
+			return
+		}
 	}
 	if r.URL.Path == "/v1/platform/attachments" {
 		m.servePlatformAttachment(w, r)

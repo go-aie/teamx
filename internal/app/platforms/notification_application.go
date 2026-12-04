@@ -32,7 +32,6 @@ type NotificationApplication struct {
 	RecoveryIgnoreCredentialError     bool
 	Sync                              func(notification.State) (notification.State, bool, error)
 	ReadRepository                    func(context.Context, NotificationExecution, NotificationAccess, string) (any, error)
-	Process                           *NotificationProcess
 	Inspect                           func(notification.State) (any, bool)
 	Configure                         func(platform.RoomIdentity, notification.State, registry.Account, any, any, time.Time, int) (notification.State, error)
 	Retire                            func(notification.State) (notification.State, error)
@@ -87,9 +86,9 @@ type NotificationRepositorySettings struct {
 
 // The host owns existing intent records and Workspace operations. The selected
 // application only interprets repository identity and constructs native targets.
-// This currently preserves the single Scion integration. A second consumer must
-// introduce explicit source lookup before reusing it; it is not a global choice
-// of repository provider and does not define a shared authorization workflow.
+// Lookup uses the admitted SourceID. Each provider owns one intent directory;
+// all contributions share the original single Room Workspace operation owner.
+// This does not define a shared authorization workflow.
 type NotificationRepositoryWorkspace struct {
 	Directory, RetryPath, SelectionKind string
 	ValidBinding                        func(notification.AccountBinding) bool
@@ -230,11 +229,6 @@ type ProjectNotificationHost interface {
 	ProjectAccount(platform.RoomIdentity, platform.ProjectBinding) (notification.Account, error)
 }
 
-type NotificationProcess struct {
-	OutputLimit int
-	Error       func(int, []byte, error) error
-}
-
 // NotificationMemberRequest contains the admitted member's current settings and
 // a provider-owned typed patch. It carries no repository, writer or manager.
 type NotificationMemberRequest struct {
@@ -284,9 +278,41 @@ func cloneNotificationApplication(a NotificationApplication) NotificationApplica
 		}
 		a.Settings = &s
 	}
-	if a.Process != nil {
-		p := *a.Process
-		a.Process = &p
-	}
 	return a
+}
+
+// NotificationWorkspace returns only the contribution belonging to this source.
+func (c *Catalog) NotificationWorkspace(id notification.SourceID) (*NotificationRepositoryWorkspace, bool) {
+	a, ok := c.NotificationApplication(id)
+	if !ok || a.Settings == nil || a.Settings.Repository == nil || a.Settings.Repository.Workspace == nil {
+		return nil, false
+	}
+	return a.Settings.Repository.Workspace, true
+}
+
+func (c *Catalog) NotificationWorkspaceSources() []notification.SourceID {
+	var out []notification.SourceID
+	for _, d := range c.Definitions() {
+		for _, s := range d.Sources {
+			if _, ok := c.NotificationWorkspace(s.ID); ok {
+				out = append(out, s.ID)
+			}
+		}
+	}
+	return out
+}
+
+// NotificationWorkspaceSource resolves saved provider identity only when unique.
+// Old intents have a frozen Account.Provider but no source field.
+func (c *Catalog) NotificationWorkspaceSource(provider string) (notification.SourceID, bool) {
+	var id notification.SourceID
+	for _, source := range c.NotificationWorkspaceSources() {
+		if source.Provider == provider {
+			if id != (notification.SourceID{}) {
+				return notification.SourceID{}, false
+			}
+			id = source
+		}
+	}
+	return id, id != (notification.SourceID{})
 }

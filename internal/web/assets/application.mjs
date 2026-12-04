@@ -649,10 +649,7 @@ export async function createApp(overrides = {}) {
   const platformSettings = createSelectedPlatformSettings({
     env, runtime, interactionsUI, connectionsUI, settingsUI, onboardingUI, notificationsUI, workspaceUI, roomsUI
   });
-  install(profileUI, {
-    ...platformSettings.profile.connection,
-    get notifications() { return platformSettings.profile.notifications; }
-  });
+  install(profileUI, platformSettings.role("profile"));
   install(sourceUI, {
     ...platformSettings.source.connection,
  get authorization(){return platformSettings.source.connection.authorization},
@@ -660,10 +657,7 @@ export async function createApp(overrides = {}) {
  get affected(){return platformSettings.source.connection.affected},
     get notifications() { return platformSettings.source.notifications; }
   });
-  install(repositoryUI, {
-    ...platformSettings.repository.connection,
-    get notifications() { return platformSettings.repository.notifications; }
-  });
+  install(repositoryUI, platformSettings.role("repository"));
 
   const globalScope = () => []; // Service changes fence all readers in the stream owner.
   const roomScope = () => [...globalScope(), viewVersion, state.info];

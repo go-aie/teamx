@@ -16,6 +16,7 @@ import (
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/gitlab"
+	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/scion"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
@@ -288,4 +289,48 @@ func TestSelectedSavedTargetReaderAndMissingCapability(t *testing.T) {
 		t.Fatal("missing saved-target reader fell back")
 	}
 	assertActionCallsSettled(t, h.m)
+}
+
+func TestScionAccountQueryWithoutSelectionOrNotifications(t *testing.T) {
+	m, room, _, c, member, _ := scionNotificationHarness(t)
+	var definition platforms.Definition
+	for _, d := range m.platformCatalog.Definitions() {
+		if d.Type.Provider == "scion" {
+			definition = d
+		}
+	}
+	definition.Selection = nil
+	definition.Sources = nil
+	definition.Type.NotificationChannels = nil
+	definition.Notifications = notification.Capabilities{}
+	definition.RecoverNotificationsOnStart = false
+	delete(definition.Guidance.Setup, "notifications")
+	delete(definition.Guidance.Setup, "selection")
+	factories := []platforms.Factory{func() platforms.Definition { return definition }}
+	// Retain unrelated selected schemas because this populated fixture already
+	// contains their durable accounts. Only Scion loses the unrelated capabilities.
+	for _, d := range m.platformCatalog.Definitions() {
+		if d.Type.Provider != "scion" {
+			factories = append(factories, func() platforms.Definition { return d })
+		}
+	}
+	catalog, err := platforms.NewCatalog(factories...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := m.store.dir
+	if err = m.close(); err != nil {
+		t.Fatal(err)
+	}
+	m = testManagerWithCatalog(t, dir, managerTestProfiles(t), catalog)
+	_ = eventLiveService(t, &eventHarness{m: m, room: room})
+	if m.notifications.Source(scion.WorkitemsSourceID) != nil {
+		t.Fatal("source still selected")
+	}
+	req := scionRepositoriesRequest{ServiceEpoch: m.epoch, RoomIdentity: room.RoomIdentity, Caller: humanCaller, PlatformID: c.ID, PlatformVersion: c.Version, Target: inboxTarget(member)}
+	w := managerHTTP(m, "/v1/platform/scion/repositories", req)
+	if w.Code != 200 || !bytes.Contains(w.Body.Bytes(), []byte("Owner/repo")) {
+		t.Fatal("query borrowed Selection/notification", w.Code, w.Body.String())
+	}
+	assertActionCallsSettled(t, m)
 }

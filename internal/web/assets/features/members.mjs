@@ -388,7 +388,7 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
   }
 
   async function openMemberPlatform(opener,item,target=notificationsUI.memberNotificationTarget()) {
-    return notificationsUI.openNotificationSource(opener,notificationsUI.pollingSettings?.(item) ? "polling" : profileUI.supports?.(item) ? "messages" : sourceUI.supports?.(item) ? sourceUI.notifications?.channel : repositoryUI.supports?.(item) && item.supports_notifications===true ? repositoryUI.channel : "tools",item.id,target);
+    return notificationsUI.openNotificationSource(opener,notificationsUI.pollingSettings?.(item) ? "polling" : profileUI.supports?.(item) ? "messages" : sourceUI.supports?.(item) ? sourceUI.notifications?.channel : repositoryUI.supports?.(item) && item.supports_notifications===true ? repositoryUI.forProvider(item.provider)?.connection.channel : "tools",item.id,target);
   }
 
   let activitySignature = "";

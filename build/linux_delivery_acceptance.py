@@ -47,7 +47,7 @@ def main():
     evidence.chmod(0o755)
     for archive in (args.archive, args.other, args.next):
         if archive:
-            assert any(archive.resolve().is_relative_to(p) for p in ('/archives', '/next'))
+            assert any(archive.resolve().is_relative_to(p) for p in ('/archives', '/next', '/other'))
             assert digest(archive) == Path(str(archive) + '.sha256').read_text().split()[0]
     report = {'status': 'failed', 'target': 'linux-amd64', 'profile': 'standard',
               'archive_sha256': digest(args.archive), 'checks': [],
@@ -175,6 +175,7 @@ allowed_subjects = ['offline-delivery-only']
         report['installed_guidance'] = read(resource_output / 'installed-resources.json')
         report['checks'].append('installed HTTP bytes match SDK; omitted resources 404; effective offline Skills')
         if args.other:
+            report['other_archive_sha256'] = digest(args.other)
             before, current = inventory(), os.readlink(root / 'current')
             refused = service('cross-composition-refusal', 'upgrade', '--archive', args.other,
                               '--backup-dir', '/var/lib/rejected-backup', ok=False)

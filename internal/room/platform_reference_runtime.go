@@ -142,12 +142,12 @@ func (m *roomManager) prepareReferenceActionWithBinding(ctx context.Context, id 
 	}
 	check := func(ctx context.Context) error { m.mu.Lock(); defer m.mu.Unlock(); return commitCheck(ctx) }
 	host := platforms.ReferenceHost{Context: callCtx, Runtime: m.connectionProviders[provider].Runtime, Access: access, Account: a, Input: input, Standalone: standalone, Transport: m.platformHTTP, Check: check, CommitCheck: commitCheck, Close: closeCall, Request: ErrRequest, Conflict: ErrConflict, Identity: ErrIdentity,
-		Read: m.referenceAccountRead(id.RoomIdentity, a, admission.secret),
+		Read: m.sourceAccountRead(id.RoomIdentity, a),
 		Acquire: func(ctx context.Context, d time.Duration) (context.Context, platform.AccessCredential, func() error, error) {
 			if m.connectionProviders[provider].Authorization != nil {
 				return m.acquireAccountAccess(ctx, id.RoomIdentity, a, d)
 			}
-			return m.acquireSourceAccess(ctx, id.RoomIdentity, a, admission.secret, d)
+			return m.acquireSourceAccess(ctx, id.RoomIdentity, a, d)
 		},
 		Images: func(ctx context.Context, refs []platformtools.ImageRef, guard func(context.Context) error) (platformtools.ImageLease, error) {
 			return svc.prepareRoomActionImageLease(ctx, refs, guard)
@@ -164,13 +164,6 @@ func (m *roomManager) prepareReferenceActionWithBinding(ctx context.Context, id 
 		closeCall()
 	}
 	return session, toolRuntimeError(err)
-}
-
-func (m *roomManager) referenceAccountRead(owner RoomIdentity, a registry.Account, secret platform.Secret) platforms.AccountRead {
-	return func(ctx context.Context, path string, q url.Values, h http.Header, limit int64) (platforms.SelectionHTTPResponse, error) {
-		r, err := m.sourceAccountRead(owner, a, secret)(ctx, path, q, h, limit)
-		return platforms.SelectionHTTPResponse{Data: r.Data, Header: r.Header, Status: r.Status, Bytes: r.Bytes}, err
-	}
 }
 
 func (m *roomManager) resolveReferenceActionTarget(ctx context.Context, id MemberIdentity, l platform.TargetLocator, provider string) (platform.TargetResolution, referenceActionSession, error) {
@@ -248,7 +241,7 @@ func (m *roomManager) resolveReferenceFollowup(ctx context.Context, id MemberIde
 		defer m.mu.Unlock()
 		return m.checkReferenceAccessLocked(callCtx, req, access)
 	}
-	read := m.referenceAccountRead(id.RoomIdentity, admission.account, admission.secret)
+	read := m.sourceAccountRead(id.RoomIdentity, admission.account)
 	guarded := func(ctx context.Context, path string, q url.Values, h http.Header, limit int64) (platforms.SelectionHTTPResponse, error) {
 		if e := check(); e != nil {
 			return platforms.SelectionHTTPResponse{}, e

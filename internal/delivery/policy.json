@@ -33,6 +33,28 @@
       "programs": []
     }
   },
+  "product_defaults": {
+    "core": {
+      "platforms": [],
+      "resource_variant": "selected/v1"
+    },
+    "standard": {
+      "platforms": [
+        "gitlab",
+        "lark",
+        "scion"
+      ],
+      "resource_variant": "legacy-full/v1"
+    },
+    "full": {
+      "platforms": [
+        "gitlab",
+        "lark",
+        "scion"
+      ],
+      "resource_variant": "legacy-full/v1"
+    }
+  },
   "profiles": {
     "core": [
       "node",

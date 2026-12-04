@@ -17,6 +17,22 @@ api.platformGuidance=[...platformGuidance,{provider:"gmail",label:"Gmail",summar
 api.platforms=api.platforms.filter(p=>selected.includes(p.provider));
 api.tools.catalog=api.tools.catalog.filter(p=>!p.provider || selected.includes(p.provider));
 api.records.clear();
+const repositoryExtra=extra.find(p=>p.repository_settings);
+if(repositoryExtra){
+ const rows=[];
+ for(const [provider,id,channel] of [["scion","scion-account","workitems"],[repositoryExtra.provider,"controlled-repo-account","updates"]]){
+  if(!selected.includes(provider))continue;
+  api.platforms.push({id,name:provider,provider,supports_notifications:true,url:"https://accounts.invalid",version:1,validation:{status:"valid",username:"alice"},cli_profile:{version:1,brand:provider,profile:"alice",executable:"/controlled/fixture",cli_version:"1"}});
+  api.tools.bindings.push({agent_id:"a",membership_id:"member-a",tool:provider,platform_id:id});
+  rows.push({provider,channel,platform_id:id,subscription_id:`subscription-${provider}`,subscription_version:1,status:"running",config:{platform_id:id,enabled:true,target:{mode:"inbox",agent_id:"a",membership_id:"member-a"},repository:"alice/repo",object_types:["issue"],interval_seconds:3,backfill_seconds:0}});
+ }
+ api.hook=(path,body)=>{
+  if(path.startsWith("/v1/platform/notifications?"))return {subscriptions:rows};
+  if(path==="/v1/platform/notifications/configure" && body.provider===repositoryExtra.provider){
+   const row=rows.find(row=>row.provider===body.provider);row.config=structuredClone(body.config);row.subscription_version++;return structuredClone(row);
+  }
+ };
+}
 const html=(await readFile(resolve(assets,"index.html"),"utf8")).replace('<script type="module" src="/ui/app.js"></script>',"");
 const server=createServer(async(req,res)=>{
   try{
@@ -77,15 +93,48 @@ try{
           return createSelectedPlatformMessages(()=>[]).present({provider,channel:"updates"});
         },contribution.provider);
         assert.equal(historical.unavailable,true);assert.equal(historical.title,`${contribution.provider} / updates`);
+        if(contribution.repository_settings)assert.equal(await page.locator("#controlled-repo-connection").count(),0);
         continue;
       }
       await page.locator("#connection-provider").selectOption(contribution.provider);
+      if(contribution.repository_settings){
+        await page.locator("#controlled-repo-profile").waitFor({state:"visible"});
+        assert.equal(await page.locator("#connection-scion-row").isVisible(),false);
+        await page.locator("#controlled-repo-profile").fill("bob");
+        if(selected.includes("scion")){
+          await page.locator("#connection-provider").selectOption("scion");
+          await page.locator("#connection-scion-row").waitFor({state:"visible"});
+          assert.equal(await page.locator("#controlled-repo-connection").isVisible(),false);
+          await page.locator("#connection-provider").selectOption(contribution.provider);
+          await page.locator("#controlled-repo-profile").waitFor({state:"visible"});
+        }
+        continue;
+      }
       await page.locator("#connection-profile-reference").waitFor({state:"visible"});
       const present=await page.evaluate(async provider=>{
         const {createSelectedPlatformMessages}=await import("/ui/platform-contributions.mjs");
         return createSelectedPlatformMessages(()=>[{provider,allowed:true}]).present({provider,channel:"updates"});
       },contribution.provider);
       assert.equal(present.unavailable,false);assert.match(present.title,/P6C_RESOURCE_MARKER/);
+    }
+    if(repositoryExtra && selected.includes(repositoryExtra.provider)){
+      await page.locator("#close-settings").click();
+      if(await page.locator("#settings-dialog").isVisible())await page.locator("#close-settings").click();
+      await page.locator("#settings-dialog").waitFor({state:"hidden"});
+      const open=(channel,id)=>page.evaluate(async({channel,id})=>window.resourceApp.openNotificationSource(document.getElementById("room-menu-label"),channel,id,{mode:"inbox",agent_id:"a",membership_id:"member-a"}),{channel,id});
+      await open("updates","controlled-repo-account");
+      await page.locator("#controlled-repo-notifications").waitFor({state:"visible"});
+      assert.equal(await page.locator("#notification-panel-workitems").isVisible(),false);
+      const saved=page.waitForResponse(r=>new URL(r.url()).pathname==="/v1/platform/notifications/configure" && r.request().method()==="POST").catch(error=>({error:`${error.message}; page errors: ${JSON.stringify(errors)}`}));
+      await page.locator("#controlled-repo-save").click();const response=await saved;assert.equal(response.error,undefined);assert.equal(response.status(),200);
+      assert.equal(api.calls.filter(c=>c.path==="/v1/platform/notifications/configure").at(-1).body.provider,repositoryExtra.provider);
+      if(selected.includes("scion")){
+        await open("workitems","scion-account");
+        await page.locator("#notification-panel-workitems").waitFor({state:"visible"});
+        assert.equal(await page.locator("#controlled-repo-notifications").isVisible(),false);
+        await open("updates","controlled-repo-account");
+        await page.locator("#controlled-repo-notifications").waitFor({state:"visible"});
+      }
     }
     await page.screenshot({animations:"disabled",path:resolve(output,`${viewport}.png`)});
     reports.push({viewport,selected});await context.close();

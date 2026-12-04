@@ -69,9 +69,8 @@ func (m *roomManager) configureGroupChannel(ctx context.Context, key notificatio
 		return nil, err
 	}
 	var account registry.Account
-	var secret platform.Secret
 	if header.Enabled && header.PlatformID != "" || current == nil && native.RequireInitialAccount {
-		account, secret, err = m.resolvePlatformAccountLocked(key.Owner, header.PlatformID, key.Source.Provider)
+		account, _, err = m.resolvePlatformAccountLocked(key.Owner, header.PlatformID, key.Source.Provider)
 		if err != nil {
 			return nil, notificationRoomError(err)
 		}
@@ -87,7 +86,7 @@ func (m *roomManager) configureGroupChannel(ctx context.Context, key notificatio
 		verify := m.platformProject
 		project := plan.Project.Project
 		m.mu.Unlock()
-		projectID, verifyErr := m.verifyAccountProject(ctx, key.Owner, account, secret, project, verify)
+		projectID, verifyErr := m.verifyAccountProject(ctx, key.Owner, account, project, verify)
 		m.mu.Lock()
 		if verifyErr != nil || projectID <= 0 {
 			return nil, ErrRequest

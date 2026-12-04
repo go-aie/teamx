@@ -1,8 +1,8 @@
 # TeamX 平台完整模块化与按需交付方案
 
-状态：**M1、M2a、M2b、M2c、M2d 已实施；M3.1—M3.3、M4／G 未实施**。方案日期：2026-12-03；M1、M2a—M2d 日期：2026-12-04；M3 收敛与拆分评审：2026-12-04。本次仅更新方案，不实施代码或交付变更。
+状态：**M1、M2a—M2d、M3.1、M3.2、M3.2L、M3.3、M4 已实施；G 未实施**。方案日期：2026-12-03；实施、M3 冻结及 M4 出口日期：2026-12-04。M3.3 冻结平台合同，M4 单独完成默认产品、兼容消费者和真实归档安装／升级／恢复；两阶段的证据与范围分别留在各自记录。
 
-M1 的实现、删除路径与验收范围见[实施记录](implementation/architecture/platform-modularization-m1.zh.md)；Scion 完整边界见 [M2a 实施记录](implementation/architecture/platform-modularization-m2a.zh.md)。GitLab、飞书、Gmail 的本地阶段出口分别见 [M2b 实施记录](implementation/architecture/platform-modularization-m2b.zh.md)、[M2c 实施记录](implementation/architecture/platform-modularization-m2c.zh.md)、[M2d 实施记录](implementation/architecture/platform-modularization-m2d.zh.md)。以下分析基线与设计评审记录保留其原时间含义；各平台本地出口不代替 M3 联合出口或 M4 实际归档验收。
+M1 的实现、删除路径与验收范围见[实施记录](implementation/architecture/platform-modularization-m1.zh.md)；Scion 完整边界见 [M2a 实施记录](implementation/architecture/platform-modularization-m2a.zh.md)。GitLab、飞书、Gmail 的本地阶段出口分别见 [M2b 实施记录](implementation/architecture/platform-modularization-m2b.zh.md)、[M2c 实施记录](implementation/architecture/platform-modularization-m2c.zh.md)、[M2d 实施记录](implementation/architecture/platform-modularization-m2d.zh.md)。M3.1 的公开账号访问、共用进程机制、独立 module 与生命周期验收见 [M3.1 实施记录](implementation/architecture/platform-modularization-m31.zh.md)。M3.2 的同型来源、原 Workspace owner、独立作者及所选资源验证见 [M3.2 实施记录](implementation/architecture/platform-modularization-m32.zh.md)。M3.2L 的实际 Linux 装配、跨 Space 隔离、普通 UID／SRT 及结清验证见 [M3.2L 实施记录](implementation/architecture/platform-modularization-m32l.zh.md)。M3.3 的最终 16 组合、作者／第二同型消费者、状态恢复及 Linux 输入关联和冻结合同见 [M3.3 实施记录](implementation/architecture/platform-modularization-m33.zh.md)。M4 的产品默认值、包名／旧 core 兼容、真实归档及 macOS／Linux 隔离安装与恢复见 [M4 实施记录](implementation/architecture/platform-modularization-m4.zh.md)。以下分析基线与设计评审记录保留其原时间含义；M3 与 M4 的出口分别验收。
 
 当前复核基准：HEAD `6b4dce0afe28` 加当前工作树，Gmail 已在该提交进入主线。初稿基于 `f22b571b2ac2` 加当时工作树，本次按新增 Gmail 的实际消费者收紧设计；不是仅针对一个干净提交的分析。实施前须重新确认相关改动及其归属。方案编写轮仅调整本文；随后按用户指定范围实施 M1，未修改发行配置或日常服务。
 
@@ -20,6 +20,7 @@ M1 一条读取链验证贡献式装配
   → M2d Gmail 现有能力对齐
   → M3.1 账号访问与独立作者贯通
   → M3.2 贡献接点与合同收口
+  → M3.2L Linux 多用户差异组装收口与补验
   → M3.3 联合验收与接口冻结（M3 出口）
   → M4 默认产品配方与交付消费者
 
@@ -30,9 +31,11 @@ M1 和每个 M2 单元均须交付正常入口的实际行为，并删除被替�
 
 M1 是已有接点较明确的首批试点；M2a—M2d 是各平台的完成里程碑，不是要求一次迁完的平台大批次。授权／Workspace 等高风险调用族按第 9 节先固定具体提交点、锁和完成句柄，再沿完整流程交付。M1 通过后，以实际删除的核心分支、保留的业务行为和新增协调成本校准后续设计，不把整个方案视为接口细节已经全部定稿。
 
-2026-12-04 在 M1／M2a 后先做有限收敛：普通查询的公开合同只保留搜索、分页和候选结果，精确核验回归 Selection／成员配置操作；明确 Scion 现有协议适配与公共能力的边界。账号访问机制和按来源选择的 Workspace 接点随相关 M2 调用族完善，完整扩展性和整体合同优化仍由 M3 验证，不提前增加统一执行／授权框架。
+2026-12-04 在 M1／M2a 后已做有限收敛：普通查询的公开合同只保留搜索、分页和候选结果，精确核验回归 Selection／成员配置操作；明确 Scion 现有协议适配与公共能力的边界。当时安排账号访问机制和按来源选择的 Workspace 接点随真实消费者完善；M2a—M2d 后的剩余项按下述 M3 分工执行，不再视为待实施的 M2 工作。
 
-M2a—M2d 完成后的复核结论：主要平台职责已归所选应用，后续重点是让实际作者验证边界并删除过渡封装。M2b 已有按所选运行时绑定的 `AccountHTTP`，M2c 的 Directory 已将 Query／Verify 分开；Scion CLI 查询对 Selection／通知的依赖、公开查询访问的接线及单一贡献接点仍需收口。上述剩余项纳入 M3.1—M3.3，不再另开全面重构阶段，也不推迟到 M4。M3 各子单元均待实施，本次评审不扩大现有实现或验收的完成声明。
+M2a—M2d 完成后的复核结论：主要平台职责已归所选应用，后续重点是让实际作者验证边界并删除过渡封装。M2b 已有按所选运行时绑定的 `AccountHTTP`，M2c 的 Directory 已将 Query／Verify 分开；当时尚有 Scion 查询的 Selection／通知依赖、公开查询接线及单一贡献接点需要收口，均纳入 M3，不另开全面重构阶段或推迟到 M4。M3.1 已贯通公开 HTTP／CLI 访问并解除查询的通知依赖；M3.2 已由第二同型贡献收口来源查找与静态装配；M3.2L 已补齐 Linux 多用户差异证据，M3.3 已完成联合冻结，M4 已消费该合同完成默认产品和实际交付验收。
+
+M3.1 的本地出口不包含 Linux 服务验证。M3.2L 已补齐新账号访问与贡献查找在 Linux 多用户／SRT 装配中的差异证据；本批未暴露生产接线缺口。M3.3 已关联最终源码和候选并冻结合同。实际归档安装、升级与备份恢复已由 M4 单独验收，不以打包档位代替部署模式验证。
 
 本文目标是：
 
@@ -44,6 +47,8 @@ M2a—M2d 完成后的复核结论：主要平台职责已归所选应用，后�
 本轮设计不包括重写 Room／Actorx／Inbox／History、替换 DSH／ACP、改存储后端、通用热插拔、插件市场、任意第三方代码沙箱，或把所有对象都转换为 Gordis Plugin。内置 Computer 等非平台固定能力不在此次裁剪目标内；core 的“基础”指不带外部平台集成，不额外改变现有固定基础能力。
 
 ## 2. 当前代码与差距
+
+本节保留初稿、M1 实施前的分析基线，包含现已迁出的处理器和文件；用于理解改造动机，不作为当前待迁移清单。M2a—M2d 后的当前接点、保留差异与剩余工作以第 9 节 M3 表及子单元为准。
 
 ### 2.1 已有基础可复用
 
@@ -195,7 +200,7 @@ Compose 校验完整描述；启动时从同一 Catalog 构造选定平台的应
 
 ### 5.1 读取／查询：先复用现有 Access
 
-**M1 默认复用现有查询函数和访问能力，不新增 ReadOperation／ReadAccess 等平行模型。** 当前 GitLab 的 SelectionQuery 已调用 ListProjects／GetProject，Room 的 querySelection 已具备 Call、已准入访问和结果复查；应提取／复用其中合适的函数，给原项目入口补最小静态描述与请求适配。
+**M1 复用已有查询函数和访问能力，不新增 ReadOperation／ReadAccess 等平行模型。** 以下表格记录 M1 的迁移起点：GitLab 的 SelectionQuery 调用 ListProjects／GetProject，Room 的 querySelection 提供 Call、已准入访问和结果复查；M1 已补齐原项目入口的静态描述与请求适配。后续收敛继续保留其算法和生命周期边界，当前待实施范围见 M3.1。
 
 | 当前部分 | 迁移处理 |
 | --- | --- |
@@ -210,7 +215,7 @@ Compose 校验完整描述；启动时从同一 Catalog 构造选定平台的应
 
 访问能力仍绑定既定账号及有界 Read／Execute：不能选择另一账号、任意执行宿主命令或重新定位数据目录。只有后续真实读取形状无法由上述合同表达时，才在所属切片说明缺口并补最小合同；不将所有调用统一成任意 JSON 请求／响应。
 
-M2b 后，HTTP 读取已通过 `ConnectionRuntime.AccountHTTP` 和原账号 lease 绑定所选实现；不因 `selectionAccountRead` 等沿用旧名就重做一次抽象。Scion CLI 查询仍经 `Selection.ExecuteSource` 借用通知执行器；公开 `account.Runtime` 与内部运行时的转换也尚未接通普通查询所需的 HTTP／CLI 访问。M3.1 用真实独立作者消费者补齐最小接点，并将现有受限进程机制从通知业务准入中提取。查询、选择和通知继续分别负责自己的准入，不借用无关订阅或操作上下文，也不新增凭据／执行权威。
+M2b 后，HTTP 读取已通过 `ConnectionRuntime.AccountHTTP` 和原账号 lease 绑定所选实现；不因 `selectionAccountRead` 等沿用旧名就重做一次抽象。M3.1 已删除 Scion 查询的 `Selection.ExecuteSource`，从通知业务准入提取共用受限账号进程机制；公开 `account.Runtime.AccountHTTP`／`Process` 已沿 Extension 转换、唯一 Catalog 和 Space 绑定接通普通查询，由独立 module 实际访问验证。查询、选择和通知继续分别负责自己的准入，不借用无关订阅或操作上下文，也不新增凭据／执行权威。
 
 一次读取必须遵循：
 
@@ -340,6 +345,17 @@ standard／full 不因本方案顺便切换 resource_variant，避免改变现�
 
 profile 继续决定供应方式，platforms 决定能力上界；自定义 core 可以显式选择平台并使用宿主 CLI，但属于自定义能力组合。未选平台的独占 CLI／helper 永不因 profile 而带入。
 
+产品供应与部署差异分别组装，不新增第四种“Linux 多用户”打包档位：
+
+| 维度 | 决定的事实 |
+| --- | --- |
+| core／standard／full | 随包依赖的供应方式 |
+| platforms | 编入的能力上界 |
+| personal／multi-user 部署 | User／Space 身份、私有凭据、应用 Source 和部署管理权限 |
+| native／SRT 执行 | 程序、环境、目录和执行隔离合同 |
+
+Linux 实际部署沿现有 standard＋所选平台＋multi-user＋SRT 组合验证；Linux 本身不等同于 multi-user，standard 也不自动开放平台权限。可用能力取构建选入、部署许可与 Space／成员授权的交集。业务实现、Catalog 和账号／通知／Workspace owner 复用，差异限制在可信外层、Space 绑定、凭据上下文和必要准入；不另建 Linux 专属平台层。
+
 现有 full 在 Linux TLS／原生依赖等方面的发行阻断保持；产品目标不等于解除发布门槛。core 常驻安装范围仍不扩展。
 
 ### 8.2 区分三种“默认”
@@ -379,9 +395,11 @@ Composition.default 继续表示现有默认平台集合，不改成随 profile 
 
 Linux 多用户部署继续使用原 standard／SRT 路线，平台许可与凭据隔离保持。任何验收使用隔离安装根、Home、身份和 systemd 环境，不升级、重启或停止现有服务。
 
+M3.2L 验证实际 Linux 业务装配与运行边界，M3.3 对最终候选关联这些证据，M4 再以真实归档验证安装／升级／恢复。三者不能互相代替，也不要求在 Linux 重跑全部平台选择与打包档位的笛卡尔积。
+
 ## 9. 分批实施单元
 
-M1、M2a、M2b、M2c、M2d 已实施；后续单元未实施。各单元开工先记录 HEAD、相关工作树、实际消费者与目标删除路径；阶段编号是可独立验收的行为单元，不要求一次提交完成。
+M1、M2a、M2b、M2c、M2d、M3.1、M3.2、M3.2L、M3.3、M4 已实施；G 未实施。各单元开工先记录 HEAD、相关工作树、实际消费者与目标删除路径；阶段编号是可独立验收的行为单元，不要求一次提交完成。
 
 ### 9.0 每个切片的设计就绪条件
 
@@ -405,6 +423,7 @@ M1／M2a 的有限收敛已完成；M2a—M2d 后剩余工作的时机固定如�
 | 已完成的有限收敛 | 普通列表合同不携带选择状态；精确核验仍经实际成员操作完成；继续保持 API／CLI／存储及准入、版本、实际完成合同 |
 | M3.1 | 以独立作者实际 HTTP／CLI 调用补齐账号访问；解除 CLI 的无关 Selection／通知声明依赖；清理无消费者包装和失效参数 |
 | M3.2 | 用第二个同型贡献验证按 Provider／Source 查找；处理关联 Workspace 及固定前端角色接点，限定历史协议与单一业务 owner 的适用范围 |
+| M3.2L | 在实际 Linux 多用户／SRT 组合验证 Space 装配、隔离、受限访问与结清，仅修复暴露的差异接线 |
 | M3.3 | 联合验证完整选择矩阵、实际作者及状态恢复，冻结合同；声明转换或平台 import 排除通过不能代替实际访问和生命周期验证 |
 | M4 | 消费 M3 已冻结的合同完成产品配方和交付，不夹带未验收的架构优化 |
 
@@ -482,27 +501,126 @@ M1／M2a 的有限收敛已完成；M2a—M2d 后剩余工作的时机固定如�
 
 ### M3：独立作者与完整排除联合出口
 
-依赖：M2a—M2d 的实际能力均已对齐。
+状态：**M3.1、M3.2、M3.2L、M3.3 均已完成，M3 联合出口通过**。依赖：M2a—M2d 已完成各自本地出口。各单元按序完成消费者接入、必要替代路径删除和针对性回归；最终输入、联合证据和保留限制见 [M3.3 实施记录](implementation/architecture/platform-modularization-m33.zh.md)。
 
-工作：
+M3 将消费者验证、必要收敛和联合验收合为一条路线。过渡接点及收口状态见下表；这是开工定位，不是禁止新增实际所需接点的文件 allowlist。
 
-- 用独立 module 经公开 Extension.Accounts 构建受控平台，覆盖连接、列表读取、成员工具／通知、持久收件、操作恢复、专属入口与资源；不导入 TeamX internal。
-- 对确有独立作者需求的新增合同，用外部 module 验证；Workspace／附件等暂只有内置消费者时，先在内置所选组合中验证装配和所有权，不以统一为由提前公开全部内部能力，也不虚构远端操作成功。
-- 内置能力统一进入相同规范化 Catalog，删除重复实现、已替代的私有分派和 Provider 专属会话表；可信部署控制保持原外层边界。
-- 收紧 internal/architecture 及 platform-matrix 的完整闭包规则；记录并移除 M1 的临时允许清单。
-- 更新作者指南、Skill、CLI help 和实际配方示例，删除与当前能力不符的过时说明。
+| 现有接点 | 复核结论 | 归属与处理 |
+| --- | --- | --- |
+| `platform_selection_execute.go` → `Selection.ExecuteSource` → `platform_notification_execution.go` → `NotificationApplication.Process` | CLI 普通查询仍借用无关 Selection／通知声明 | M3.1 已完成：执行机制归 AccountProcess，查询与通知各自准入；旧 ExecuteSource／NotificationProcess 已删除 |
+| `platform/account.Runtime`、`internal/app/extensions/account.go` 与内部 `AccountHTTP`／程序绑定 | 公开列表声明转换已存在，普通查询的已准入访问尚未完整接线 | M3.1 已完成：公开 AccountHTTP／Process 经独立 module 的实际 HTTPS／进程访问、普通入口及 race 验证 |
+| Room 的 `notificationInspect[T]`／`notificationConfigure[T]`／`notificationRetire[T]`，以及账号读取的 `secret` 传递 | 前两者当前只被测试夹具调用，Retire 包装当前无调用；部分参数已不再参与访问决策 | M3.1 已完成：Inspect／Configure 包装移入测试，Retire 包装和失效 secret 参数删除；保留平台原生 Inspect／升级消费者 |
+| `notificationWorkspaceApplication()`／`notificationWorkspaceSource()` 与前端固定 `repository`／`profile` 角色 | 当前所选平台可工作，但全局取第一份／单一角色不证明第二个同型贡献可以并存 | M3.2 以第二消费者验证来源定位，删除被替代的无参全局选择；普通 Workspace 已按绑定 Provider 查找，保留其实现 |
+| `NotificationGroup`、`RangeNotification`、独立 Settings，各种原生授权合同 | 具有不同事务、协议和恢复语义，接口多不等于重复 | 保留真实差异；M3.2 明确支持范围、历史适配和唯一业务 owner，不建设统一授权／通知状态机 |
 
-出口：完整内置选择矩阵、外部作者和空组合的缺失能力检查通过；新增相同能力形状的受控 Provider 只增加平台实现及外层静态装配，不修改公共 Room 业务分支。出现新能力形状时允许有理由地扩展中立合同，不以任意反射／map 绕过设计。
+#### M3.1：账号访问与独立作者贯通
 
-公开作者、可信内置扩展使用同一规范化管线，不等于两者获得相同的管理权限或必须拥有完全相同的公开字段。剩余内部能力只要无核心反向依赖和重复业务状态，不因尚未公开就判定本单元失败。
+实施状态：2026-12-04 已完成本地阶段出口，见 [M3.1 实施记录](implementation/architecture/platform-modularization-m31.zh.md)。以下保留本单元的目标、工作面与验收合同；不代表 M3.2／M3.3 已通过。
 
-复杂度：中高。完成本单元即可声明平台完整模块化，不要求 G。
+目标：让一个普通查询只声明自身需要的能力，通过宿主已准入账号访问完成工作；新公开合同由实际消费者驱动，并替代现有过渡接点。
+
+实施范围：
+
+1. 复用 `testdata/account-platform` 及现有公开 Extension／Compose 入口，在独立 module 提供受控 HTTP 查询和受限 CLI 查询两个能力形状，不导入 TeamX internal。HTTP 实际访问本地受控服务，CLI 实际启动可阻塞／取消的受控进程；账号验证／连接仍经原入口和原 writer。不能只调用 Bind 或直接返回固定候选，也不能由夹具另存 token、另建账号／任务 owner 绕过宿主。
+2. 以这些消费者补齐 `platform/account` → Extension 转换 → 唯一 Catalog → Space 绑定 → 单次调用访问。公开的是所需窄能力，不是完整内部 Runtime／Definition、manager、Store、锁、任意命令或提交回调。内置与外部作者使用同一规范化管线；可信部署管理权限不向普通作者开放。
+3. 从现有通知执行器提取冻结账号、程序／环境、凭据准备、输出限额、取消和实际完成机制；普通查询与通知分别执行原主体／Target／订阅检查。CLI 查询不得为了取得 Execute 而声明 Selection 或通知来源。删除被替代的 `ExecuteSource` 接线，避免保留新旧执行器；复用现有 Calls、受限进程和凭据 owner，不新增权限开关或另一套执行服务。
+4. HTTP 继续复用已选 `AccountHTTP` 和原凭据／lease；补齐独立作者所需访问时保持 Source／Use 与其他原生 OAuth 路径的差异。仅函数形似、旧名或共同使用 HTTP，不构成合并授权／刷新状态机的理由。Directory 的原生客户端队列与 Query／Verify 保持，不强制经通用 HTTP／CLI 重做。
+5. 同批清理仅供测试的生产包装、无调用函数及本调用族已经失效的参数。`notificationInspect`／`notificationConfigure` 若仍只服务夹具，移入测试；无调用的 `notificationRetire` 可删。保留平台原生升级仍使用的 `Inspect` 和其他仍有消费者的凭据字段。不得用删除业务场景、弱化断言或扩大超时替代正常接线。
+
+准入、执行与提交：核心绑定原 Caller、Room／Member、账号及版本；平台只解释原生请求和结果。I/O／进程在原门外执行，返回前重查快照；取消后保留 Call 到实际请求、进程和凭据清理返回。列表不创建 Selection／订阅；精确对象核验仍由成员／选择操作发起。当前路径、CLI 参数、错误、存储 schema 和 ResultVersion 保持。
+
+验收出口：
+
+- 独立作者经正常 HTTP／成员 CLI 入口取得真实受控查询结果；去掉其无关 Selection／通知贡献后仍可查询。账号切换、错主体／版本、部署禁用和缺访问能力均拒绝，无原生获取副作用或回退。
+- 慢 HTTP 与阻塞 CLI 覆盖取消、超时、撤权、晚成功丢弃、凭据释放和关闭后重开；每条链能核对原 Call 的实际完成，不能只断言 Cancel 已调用。
+- GitLab 项目、人类／成员列表及原生精确核验，Scion 仓库，飞书目录／关系验证，Gmail 读取／刷新相关回归保持；重复／unknown 回执不触发远端重放。
+- 公开转换与静态声明不探测 CLI、账号或目录；新增合同有正常入口消费者，被替代接线已删除。作者指南、必要 CLI help 和用例与最终合同一致。
+
+复杂度：中高。停止点：实际账号查询访问已贯通，生产中不再为普通 CLI 查询挂接无关 Selection／通知。此时可独立交付，不扩展到全面统一授权或重写 Workspace。
+
+#### M3.2：贡献接点与合同收口
+
+实施状态：2026-12-04 已完成 M3.2 本地阶段出口。第二仓库与 Scion 同时选入，经按来源定位的 HTTP／CLI／UI 及原 Workspace 后台 owner 消费；独立 module 的成员工具／通知、持久输入、原 ID／unknown 恢复与 race 补验通过。四个受控代表组合的实际候选、资源与桌面／手机浏览器验证见 [M3.2 实施记录](implementation/architecture/platform-modularization-m32.zh.md)。该出口不包含 M3.2L 的 Linux 差异、M3.3 的联合冻结或 M4 交付。
+
+依赖：M3.1。目标：用第二个同型贡献验证查找、路由、静态装配和业务 owner 的边界，限定保留的协议适配范围。
+
+实施范围：
+
+1. 在现有受控装配中加入第二个同型贡献，与原平台同时选入，验证按 Provider／Source 查找、缺席／冲突拒绝和资源选择。Workspace／附件等暂只有内置消费者的合同，可在内部受控组合验证，不为了测试提前公开全部内部能力。外部作者继续补验原计划要求的成员工具／通知、持久收件、原 ID 回执和操作恢复。
+2. 通知关联 Workspace 显式传递已有 Provider／Source 上下文，从原来源键、请求／路由或保存绑定定位所属贡献；不能由无参全局查找取第一份。沿原 intent／Workspace operation／writer 推进、查询及重试，保持原目录和旧记录；同型贡献的目录沿既有声明规则隔离。多个可选贡献不意味着同一 Room 新增多个 Workspace，也不新增平行的操作持久目录体系或第二套操作 owner。先核对旧记录与现有标识能否唯一定位；不得用默认选择某平台掩盖歧义。
+3. 同型前端贡献按所选平台／来源定位，替代实际阻碍第二消费者的 `repository: scion`、`profile: lark` 等固定单一角色接线。沿现有静态模板和资源所有权装配固定能力，公共控制器只协调共同主体／草稿／请求和晚结果；不搭动态 UI 插件框架、任意表单 schema 或新的全局 registry。
+4. 保留 GitLab 耦合通知、飞书范围通知、Scion 现有 schema 4 成员协议和 Gmail 独立来源的原语义。`LegacyMember`、旧 JSON 键及固定历史路径是有界适配，不作为新平台默认模板。单一耦合设置等业务 owner 的限制可以保留，但须明确其支持范围，不能将其报告为已验证任意同型家族并存。
+5. 对照真实调用链，删除被替代的重复投影、转发及原生会话／分派残留；必要的声明、Catalog、Space runtime、调用访问和 lease／提交边界保留。原生 JSON 仍由所属 codec 严格解释，不为消除 `any` 或缩短调用栈复制 DTO／放松请求验证。
+
+必需与按需的界限：M3.2 必须用第二消费者揭示并验证同型贡献定位，通知关联 Workspace 的无参全局选择应据此收口。只有消费者证明有冲突或重复职责时才合并其余合同。真正不同的新能力形状可在本单元补最小接点并说明原因；不能把已有同型接入缺口标成“新形状”而绕过验证，也不能为未来假想平台预建所有能力。
+
+验收出口：
+
+- 两个同型贡献同时选入时，HTTP／CLI／UI 和后台推进准确定位；未选来源、未知身份、重复路径／命令和缺 codec 明确拒绝，不借用另一个平台的实现或资源。
+- 通知关联 Workspace 覆盖原选择／首次通知、冻结账号／仓库证据、显式人类选择、提交失败、独立重试、取消／实际完成及旧 intent 重开；保留原单个 Workspace 和成员目录语义。
+- 外部作者通过成员工具／通知实际取得持久收件与原 ID 结果，重开、缺能力和 unknown 场景保持。专属入口／资源有真实消费者，缺席时排除；不以静态声明测试代替产品接入。
+- 同形状 Provider 的新增主要发生在平台实现及外层静态装配，不再增加公共 Room 的平台业务分支。列出本批新增合同、删除路径和明确保留的限制，更新作者指南、Skill、CLI help 及配方示例。
+
+复杂度：中高。停止点：同型贡献接入和查找已由消费者验证，保留协议与公共能力界限清楚；没有借本批建立统一授权／通知框架。
+
+#### M3.2L：Linux 多用户差异组装收口与补验
+
+状态：**2026-12-04 已完成本阶段出口**。受验为实际三平台 standard／selected-v1 Linux 多用户组合，普通 UID 下的正常 HTTP／候选 CLI、私有凭据、原通知／Workspace 支持限制、生产 SRT 与实际 ACP、生命周期及个人入口回归通过，见 [M3.2L 实施记录](implementation/architecture/platform-modularization-m32l.zh.md)。未暴露需要修改的生产接线，本批只补验收入口和证据。以下保留工作面与验收合同；不代表 M3.3／M4 完成。
+
+工作面与职责：
+
+| 工作面 | 核对与必要收口 | 保留的权威 |
+| --- | --- | --- |
+| 部署与 Space 绑定 | 同一所选 Catalog 下绑定 User／Space、部署许可、托管应用 Source、私有凭据、程序和环境；部署 callback 定位所属 Space | 原部署／访问控制、SpaceRuntime 和账号／grant writer；应用只使用已裁定上下文 |
+| 跨用户与生命周期 | 两个用户／Space 的账号、请求、执行凭据、会话、通知／Workspace 贡献和结果互不串用；撤权、切换、取消和关闭等待实际完成 | 原账号／成员版本、Calls、操作回执和 shutdown；新代际不复用已停止对象 |
+| Linux 执行差异 | 普通 service UID、实际 SRT、固定程序及环境、Space 私有目录／临时凭据、进程退出和清理 | 原生产执行 factory、目录权限和受限进程机制；不以测试注入绕过隔离 |
+
+实施边界：
+
+1. 先列出实际部署组合、现有装配路径和适用／拒绝能力。复核 `space_server.go`、Space 运行时／凭据绑定、账号 HTTP／进程访问，以及 M3.2 新贡献查找的实际消费者；已满足的边界补证据，不为“优化”改写正常业务。只修复本批可复现的错装配、回退或隔离缺口，并复验个人部署相关入口。
+2. 复用现有平台业务、唯一 Catalog、私有凭据后端及 Source／Use。不得回退个人默认账号、宿主 Keychain、另一 Space 的目录或凭据；不新增 Linux 平台实现、账号／通知／Workspace owner、通用权限开关或持久注册表。沿原部署模型绑定 User／Space，不要求每个 Space 新建操作系统用户。
+3. 仅对当前部署允许的平台执行正向验证；平台虽已编入但部署禁用、当前不支持的授权形状和 Gmail 既有多用户限制继续明确拒绝，不因模块化而开放。作者或 Space 声明不能获得部署级应用管理权限，也不能更换冻结的程序／环境。
+4. 验收在隔离 Linux 环境运行实际受验程序和生产 SRT factory，普通 UID 下执行受控 HTTP／CLI，使用本地受控平台与临时测试凭据，无需真实账号、远端业务写入或模型 turn。只有 `restricted=true`、模拟进程或开发机组件测试，不构成本阶段完整通过。
+5. 聚焦实际 standard／多用户／SRT 组合及必要拒绝场景，复用通用矩阵与已有 Linux 差异探针／夹具，不新建另一套矩阵。隔离安装根、Home、身份、工作区和 systemd 环境；不访问日常业务数据，不安装、升级、重启或停止现有服务。已有 `build/linux_delivery_matrix.py` 的实际归档安装合同仍留 M4，本批不为运行边界验证提前要求两份升级归档。
+
+验收出口：
+
+- 两个用户／Space 经正常入口分别完成适用的账号 HTTP／CLI 和所选贡献操作，核对所用 Source、凭据根、程序、环境及结果归属；错 Space 的请求／执行凭据、错 callback 归属和越权管理均拒绝，不启动无关原生工作或回退另一账号。
+- 慢请求／阻塞进程覆盖账号切换、成员撤权、取消、超时与关闭；Call 在实际请求／进程及私有凭据清理完成后结束，迟到结果不发布。失败后原 ID 可观察，关闭超时保留原 owner／恢复句柄；重开保持隔离并创建新运行代际。
+- 实际 Linux 普通 UID／SRT 的程序解析、环境过滤、私有目录访问与清理通过；原平台支持／拒绝范围和个人部署行为保持。服务内存隔离与实际 SRT 执行分别留证，不能用其一代替另一项。
+- 保存源码／组合／受验程序／SRT 输入摘要、环境事实、适用场景、持久结果与失败重跑记录。没有实际 Linux／SRT 证据时只报告已通过的组件范围，不标记 M3.2L 完成；不把本阶段通过扩大为归档安装、升级或真实平台验收。
+
+复杂度：有界中等，取决于暴露的接线缺口与隔离环境准备。停止点：实际部署的差异组装与关键运行边界有证据，必要修复已回归；不扩大为所有 Linux 场景、全平台 16 组合重跑或全面多用户优化。
+
+#### M3.3：联合验收与接口冻结
+
+实施状态：**2026-12-04 已完成 M3 联合出口**。16 个唯一选择、七个内置资源／浏览器代表、独立作者及第二同型贡献、旧状态与生命周期回归通过；实际 Linux／SRT 证据逐项关联最终生产输入。合同、命令与覆盖限制见 [M3.3 实施记录](implementation/architecture/platform-modularization-m33.zh.md)。以下保留本单元的验收合同。
+
+依赖：M3.1、M3.2、M3.2L 已完成且相关生产输入固定。目标：在同一最终源码、所选 SDK 和实际候选上建立 M3 的联合出口。
+
+工作与验收：
+
+- 对 GitLab、飞书、Scion、Gmail 全部 16 种静态选择执行构建、传递依赖和原生专属符号检查；核对实际生产输入和未 strip 候选。复用现有矩阵，显式遍历 `--platforms` 或在原入口增加有界模式；当前省略参数的旧八组合不能当作四平台 16 组合，不新增另一套验收器。
+- 公共行为和实际资源／浏览器聚焦空集合、各单选、原三平台、四平台、独立作者及第二同型贡献代表；结合全部组合的选择／投影逻辑检查，不在每格重复真实远端业务。实际 HTTP／CLI、静态 imports、embed 字节、缺席资源／指导文本与原生执行围栏均与所属候选关联。
+- 用有旧状态代表覆盖连接／授权、成员工具／通知、持久输入、原 ID 回执、unknown／pending、撤权、关闭超时和新运行代际重开；缺能力不删除或改写旧树。保留不同协议原有的取消、提交和实际完成顺序。
+- 将 M3.2L 的实际 Linux 多用户装配／隔离／SRT 证据关联到最终源码、组合和候选；期间相关实现或输入发生变化时重跑受影响的差异检查，不重复无关矩阵，也不沿用失去来源对应的旧收据。
+- 收紧 architecture 和矩阵规则，确认没有新旧并行实现或具体平台反向依赖。M1 临时允许清单在 M2c 已清空，本批验证其继续为空，不再把已完成的移除列为待迁移工作；中立历史值按职责审核，不能恢复平台纯值包豁免。
+- 独立 module 经公开 API 验证最终作者合同，不直接导入 internal、调用私有入口或只返回固定候选；公开薄别名仍可使用。必要内部合同只需在所选内部组合中证明职责与排除。冻结公开／内部能力边界、错误和 wire／存储合同、剩余限制与执行示例。
+- 每项报告代码证据、受控组件／浏览器、实际候选／包输入接纳、真实账号、归档安装及 Linux 的覆盖范围。前序阶段通过记录可用于回归选择，不能替代最终改动后的相关证据；失败／重跑保留，不据定向通过声称全仓全绿。
+
+出口：16 组合与独立作者／第二同型消费者的适用检查通过，M3.2L 的 Linux 差异证据与最终输入对应，正常入口实际消费最终合同，缺失能力和旧状态保护成立。M3 完成后方可声明本方案的平台完整模块化，并进入 M4；不要求 G、任意第三方热插拔或相同的部署管理权限。
+
+复杂度：中高。停止点：已有充分证据冻结合同，没有未完成的必要接线或未消费接口；不以继续减少接口／文件数量为由无限延长 M3。
 
 ### M4：core 默认产品与交付消费者收口
 
-依赖：M3；不要在平台仍有专属残留时把 core 宣称为完整无平台产品。
+状态：**2026-12-04 已完成 M4 出口**，见 [M4 实施记录](implementation/architecture/platform-modularization-m4.zh.md)。新 core、默认 standard、显式旧 core、Gmail 自定义与 macOS full 的真实归档、快照／离线消费者，以及 macOS／Linux standard 安装、同组合升级与备份恢复通过。以下保留工作面与验收合同。依赖：M3 联合出口（含 M3.2L）通过，使用 M3.3 已冻结的合同与候选输入。不要在平台仍有专属残留、作者访问尚未贯通或多用户差异尚未验证时把 core 宣称为完整无平台产品。
 
 实施第 8 节产品默认值、包名和兼容规则。同步自动配方、Go／JS 投影、Build 文件名、CI／release／offline 消费者、缓存、manifest／doctor、发布说明和安装指南。显式旧配方与无 composition 旧包按旧含义校验。
+
+本单元消费稳定能力，不夹带账号访问、授权、通知或贡献查找的整体优化。若实际归档暴露必要架构缺口，回到对应 M3.1／M3.2／M3.2L 作有界修复，重跑受影响的 M3.3 检查，并重新关联候选／SDK／产物摘要后继续交付。无需重做无关矩阵，也不能沿用变更前候选的验收结论。
+
+M3.2L 证明 Linux 多用户差异组装和运行边界，M3.3 冻结与最终输入对应的证据；本单元使用实际 Linux standard／SRT 归档证明安装后程序、普通 UID／systemd、同组合升级及备份恢复。源码／开发候选通过不能替代归档验收，归档安装成功也不能替代跨 Space 隔离验证。
 
 出口至少包括：
 
@@ -537,13 +655,15 @@ M1／M2a 的有限收敛已完成；M2a—M2d 后剩余工作的时机固定如�
 ### 10.2 组合与目标矩阵控制
 
 - M1 只做空组合、GitLab 单选及必要原默认回归；M2 每个平台做单选、排除该平台、原默认和有旧状态代表。
-- M3 对当前四个内置平台做全部 16 种静态选择的构建／依赖／专属符号检查；公共行为聚焦空集合、单选、原三平台、全部、外部平台及状态恢复代表，不重复每格真实远端业务。
+- M3.1／M3.2 先验证各自的实际消费者、替代路径和生命周期，M3.2L 再验证实际 Linux 多用户／SRT 差异；由 M3.3 关联最终证据，并对当前四个内置平台做全部 16 种静态选择的构建／依赖／专属符号检查。公共行为聚焦空集合、单选、原三平台、全部、外部平台、第二同型贡献及状态恢复代表，不重复每格真实远端业务。
 - M4 原生归档选新 core、默认 standard、一个非默认 selected/v1 组合及支持目标的 full；依赖投影逻辑覆盖全部组合／档位，实际安装聚焦当前支持的 standard。
-- 通用矩阵优先在一个原生开发目标完成；Linux 复用通用逻辑证据，补实际多用户／SRT、普通 UID、systemd、权限和恢复差异。正式四目标矩阵、签名、公证、真实平台／模型另按发布门槛。
+- 通用矩阵优先在一个原生开发目标完成；M3.2L 的 Linux 运行边界与 M4 的普通 UID／systemd 安装、升级／恢复分别留证，均聚焦实际部署组合及必要拒绝场景，不做 16 平台组合 × 全部档位 × 执行模式的全量重跑。正式四目标矩阵、签名、公证、真实平台／模型另按发布门槛。
 
 ### 10.3 可复用的当前入口
 
 以下为当前仓库已有命令；执行前确认实际 flags 和所需环境。扩展既有验收器，不复制一套并行矩阵。OUTPUT 必须为新的私有证据目录。
+
+`testdata/platform-matrix/acceptance.py --all-combinations` 显式运行四平台的 16 个唯一选择并报告 expected／unique 数量；省略选择参数仍为原八组合，`--platforms` 保持单集合语义，三者互斥。`build/resource_matrix.py --representatives` 运行空、四个单选、原三平台及全部七个 SDK／资源／浏览器代表并保留候选。外部作者与第二同型来源复用原账号验收器；不要凭脚本名称或退出码推断覆盖数量。
 
 ~~~sh
 go test ./internal/architecture
@@ -552,13 +672,17 @@ go -C build test ./...
 node scripts/generate-delivery-policy.mjs --check
 node scripts/check-packaging.mjs
 
-python3 testdata/platform-matrix/acceptance.py --teamx-root . --output OUTPUT
-python3 testdata/account-platform/acceptance.py --output OUTPUT
+python3 testdata/platform-matrix/acceptance.py --teamx-root . --all-combinations --output OUTPUT_MATRIX
+python3 build/resource_matrix.py --representatives --output OUTPUT_RESOURCES
+python3 testdata/account-platform/acceptance.py --contracts-only --output OUTPUT_AUTHOR
+python3 testdata/account-platform/acceptance.py --contributions-only --output OUTPUT_SECOND
 python3 build/resources.py --output OUTPUT
 python3 build/delivery_matrix.py --output OUTPUT
 ~~~
 
 每批选择对应 Room 普通／integration／race 用例及受影响 Web／packaging 测试；具体验证命令在该批开工记录固定，避免把示意命令当成全套验收。重点复用 PlatformConnect、PlatformMemberCurrent、PlatformCallRevocation、PlatformMatrixPopulatedRecovery、SavedLarkUnknownAction、SpaceRuntimeShutdownTimeout 等现有用例，并随 owner 迁移断言位置。
+
+Linux 入口复用 [既有差异验收记录](implementation/architecture/teamx-delivery-linux.zh.md)、`testdata/linux-delivery/srt_probe.go` 和原 Space／执行 factory 的适用用例；M3.2L 需要的多用户受控调用按该单元补齐，不能把旧记录当作本轮结果。`build/linux_delivery_matrix.py`／`build/linux_delivery_acceptance.py` 的实际归档、systemd 安装及版本升级合同用于 M4，M3.2L 不另造安装器或提前执行日常服务升级。
 
 用例移动或包拆分导致旧测试不能访问私有方法时，优先保留原场景并经公开或实际宿主边界验证，不能通过删除场景降低门槛。正常提交、unknown 与物理完成相关断言不可用 mock Close 成功代替。
 
@@ -590,12 +714,15 @@ G 复杂度为中高，其设计成熟度低于 M1 的已知读取接点。实�
 
 | 设计范围 | 当前成熟度与推进方式 |
 | --- | --- |
-| M1 | 已有真实查询和准入接点，可先实施一个切片，校准抽象与回归成本 |
-| M2 | 平台归属和不变量清楚；高风险调用族须在切片内补齐第 9.0 节的具体方法、锁和完成句柄后实施 |
-| M3／M4 | 联合出口与兼容目标明确，具体适配跟随前序实际合同，不提前创建所有框架接口 |
+| M1、M2a—M2d | 已完成各自本地出口，保留对应记录的实际覆盖和限制；不代表独立作者／联合交付已经完成 |
+| M3.1 | 已完成本地阶段出口；独立 module 的实际 HTTPS／进程查询、正常入口、取消结清、账号切换／重开与 race 通过；旧声明依赖和无消费者包装已删除 |
+| M3.2 | 已完成本地阶段出口；第二同型仓库按来源查找／装配，原 Workspace owner、独立作者、四个实际资源代表及浏览器／race 验证；保留协议差异和支持限制 |
+| M3.2L | 已完成阶段出口；实际三平台 Linux 普通 UID／SRT、双用户／Space 正常访问与隔离、所选贡献／拒绝能力、结清及重开通过；日常服务不变，归档交付另验 |
+| M3.3 | 已完成 M3 联合出口；16 唯一组合、七个内置资源／浏览器代表、独立作者／第二同型贡献、旧状态与 race 通过，Linux 实际证据与最终输入对应，合同已冻结 |
+| M4 | 已完成默认 core 与旧包／配方兼容、包名及消费者；六份本机归档、三份 Linux 归档、实际安装／同组合升级／备份恢复通过；M3.2 仅修复登录页资源依赖，保留正式发行及真实平台门槛 |
 | G | 尚需选定实际服务并独立复核，继续不作为主路线前置 |
 
-本会话在当前代码上复核的架构、Catalog／Extension，以及连接幂等、未知提交、成员配置并发和关闭超时定向回归已通过；这是当前基线证据，不是本文重构已经安全的证明。方案要求保持成熟流程，仍需由每批实施后的行为对照和产物验收证明。
+前序评审与各实施记录中的架构、Catalog／Extension、连接幂等、未知提交、成员配置并发和关闭超时等结果按各自源码基线与覆盖范围理解。M3.1 新增实际独立作者访问及其生命周期验收，范围以本批实施记录为准；M3.2 的本地范围见其实施记录；M3.2L 的实际 Linux 运行边界与候选证据见独立记录；M3.3 已对最终输入重新关联这些证据并完成联合冻结，范围见其实施记录。
 
 | 风险 | 控制方式 | 停止条件 |
 | --- | --- | --- |
@@ -606,7 +733,7 @@ G 复杂度为中高，其设计成熟度低于 M1 的已知读取接点。实�
 | 平台被排除但实现残留 | 包闭包＋符号＋API／CLI／资源＋运行副作用联合检查 | 只能靠隐藏入口或改目录名称满足测试 |
 | 并行工作树与冻结候选不一致 | 每批记录相关差异，在隔离快照核验实际输入 | 无法确定候选来源或未获授权的改动被纳入 |
 
-建议评审通过后先实施 M1，验证贡献式装配和窄宿主边界，再逐平台推进 M2。M3 是完整模块化出口，M4 是默认产品交付出口；G 保持独立。阶段完成要分别报告代码证据、受控组件／浏览器、实际归档、真实平台和 Linux 差异的覆盖范围。
+M3.3 的合同冻结与 M4 的默认产品／真实归档交付均已完成。M3 是完整模块化出口，M4 是默认产品交付出口；G 保持独立。无需再开一轮全面优化，也不为继续减少接口数量推迟既定出口。阶段完成要分别报告代码证据、受控组件／浏览器、实际归档、真实平台和 Linux 差异的覆盖范围。
 
 本文不要求实施前估算精确人日；M1 的实际触达面、契约数量和回归成本可以校准后续投入。若只需要调整 core 默认平台，可单独安排产品配方工作，但在 M3 完成前应如实称“能力不启用／原生实现裁剪”，不能宣称平台全部代码已排除。
 
@@ -618,4 +745,4 @@ G 复杂度为中高，其设计成熟度低于 M1 的已知读取接点。实�
 - [Gmail 方案](GMAIL-PLATFORM-INTEGRATION-PLAN.zh.md)继续拥有原生认证、邮件语义和真实账号门槛；M2d 只负责本轮结构对齐。
 - [Linux 差异验收](implementation/architecture/teamx-delivery-linux.zh.md)继续限定实际 standard／SRT 组合与隔离测试；本方案不授权修改现有部署。
 
-评审通过并明确实施单元后，再更新相关入口文档、实施状态与验收记录；本次不改写现有方案的完成声明。
+各实施单元完成后同步入口文档、实施状态与验收记录。M3.1、M3.2、M3.2L 的既有完成范围保持；本轮另完成 M4 默认产品、真实归档与隔离安装／恢复出口，边界见独立记录；不扩大为完整 Room／e2e、真实平台或正式发行通过声明。

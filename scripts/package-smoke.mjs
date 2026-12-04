@@ -1,3 +1,4 @@
+import { checkLoginAssets } from './package-quick.mjs';
 import { checkSRTArchive } from './package-srt.mjs';
 import * as fs from 'node:fs';
 import * as p from 'node:path';
@@ -19,7 +20,7 @@ import { checkDependencySupply } from './package-delivery.mjs';
 import { checkBinaries } from './package-platform.mjs';
 import { checkPackagedBuild } from './package-build.mjs';
 import {seedOfflineModels} from './fixtures/models.mjs';
-import { checkManifestProfile, deliveryPlan } from './package-profiles.mjs';
+import { checkManifestProfile, deliveryPlan, packageName } from './package-profiles.mjs';
 const scriptRoot = p.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2),
   archive = p.resolve(args.shift() || '');
@@ -88,6 +89,8 @@ try {
     'Immutable contents/permissions/checksums differ'
   );
   checkManifestProfile(manifest);
+  must(entries[0] === packageName(manifest.version, manifest.target, manifest.profile, manifest.composition),
+    'Archive root/name and composition differ');
   const plan = deliveryPlan(manifest.profile, manifest.composition);
   const hasBundled = name => plan.bundled_dependencies.includes(name);
   checkDependencySupply(bundle, plan);
@@ -346,6 +349,8 @@ try {
   }
   pass('direct first start, optional init, concurrent ownership, lost token and file/identity preservation');
   service = await launch();
+  await checkLoginAssets(service.info.endpoint);
+  pass('anonymous login assets and transitive dependencies');
   const catalog = await request(service, '/v1/rooms');
   must(
     catalog.teams
@@ -500,13 +505,27 @@ try {
         'Fixture process leaked'
       );
     service = await launch(['--home', external]);
+    const restoredCatalog = await request(service, '/v1/rooms');
+    await request(service, '/v1/rooms/open', {
+      service_epoch: restoredCatalog.service_epoch, caller: {kind: 'human', id: service.operator},
+      room_id: created.room_id, room_instance: created.room_instance, open_id: 'fixture-history'
+    });
+    let restoredRoom;
+    await until(async () => {
+      restoredRoom = (await request(service, '/v1/rooms')).rooms.find(r => r.room_id === created.room_id && r.service);
+      return restoredRoom;
+    }, 'restored fixture Room');
+    const history = await request(service, '/v1/read', {
+      ...restoredRoom.service, caller: {kind: 'human', id: service.operator}, mode: 'latest', latest: 100
+    });
+    must(history.messages.some(message => message.text === 'Offline packaging fixture turn'), 'Human input/history lost after restart');
     await stop(service);
     must(fs.readFileSync(identityFile, 'utf8') === identityBefore, 'External home identity or registered roots changed');
   } finally {
     for (const [file, mode] of modes) fs.chmodSync(file, mode);
   }
   pass(
-    'explicit home, read-only bundle, fixed ACP fixture prompt/close and process cleanup'
+    'explicit home, read-only bundle, fixed ACP fixture prompt/close, input/history recovery and process cleanup'
   );
   const report = {
     schema_version: 1,

@@ -11,7 +11,7 @@ import {
   inventoryFile
 } from './package-lib.mjs';
 import { checkBinaries } from './package-platform.mjs';
-import { hasDependency, checkManifestProfile, deliveryPolicyPath, packageName } from './package-profiles.mjs';
+import { hasDependency, checkManifestProfile, deliveryPolicyPath, packageName, productSelection } from './package-profiles.mjs';
 import { checkDependencySupply, deliveryAssets, dependencyRecords } from './package-delivery.mjs';
 import { assertReleaseSource, releaseBatch } from './package-release-source.mjs';
 import { signingPolicy, signBundle, notarizeBundle } from './package-signing.mjs';
@@ -147,7 +147,7 @@ try {
   buildStage = fs.mkdtempSync(p.join(root, '.packaging/candidate-'));
   const recipeFile = opts.recipe ? p.resolve(opts.recipe) : p.join(buildStage, 'input.json');
   if (!opts.recipe) writeJSON(recipeFile, { schema_version: 1, teamx_version: opts.channel === 'release' ? version : 'v0.0.0',
-    profile: opts.profile, channel: opts.channel, ...(opts.channel === 'release' ? { version } : {}) });
+    ...productSelection(opts.profile), profile: opts.profile, channel: opts.channel, ...(opts.channel === 'release' ? { version } : {}) });
   const recipeDigest = hash(fs.readFileSync(recipeFile));
   const builder = timing.step('build independent adapter', () => buildTool(root, buildStage, buildEnv));
   const built = opts.binary ? { BinaryPath: p.resolve(opts.binary), RecordPath: p.resolve(opts['build-record']) }
@@ -183,6 +183,8 @@ try {
       throw Error(`Cannot acquire output lock ${lockPath}: ${error.code}`);
     }
     outputLock = lockPath;
+    must(![name + '.tar.gz', name + '.tar.gz.sha256', name + '-report.json', name + '-security.json']
+      .some(file => fs.existsSync(p.join(out, file))), 'Versioned output already exists; choose a fresh output directory');
     timingFile = p.join(out, name + '-timing.json');
     stage = fs.mkdtempSync(p.join(root, '.packaging/build-'));
     const bundle = p.join(stage, name);
@@ -291,7 +293,7 @@ try {
     if (opts.channel === 'release') assertReleaseSource(root, opts.version, commit);
     const archive = p.join(out, name + '.tar.gz');
     // Never overwrite a final versioned candidate with newly rebuilt bytes.
-    if (opts.channel === 'release') must(
+    must(
       ![archive, archive + '.sha256', p.join(out, name + '-report.json'), p.join(out, name + '-security.json')].some(f => fs.existsSync(f)),
       'Versioned output already exists; choose a fresh output directory');
     fs.renameSync(pending, archive);

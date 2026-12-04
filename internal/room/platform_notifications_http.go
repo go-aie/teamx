@@ -243,7 +243,7 @@ func (m *roomManager) servePlatformNotifications(w http.ResponseWriter, r *http.
 					return
 				}
 				m.mu.Lock()
-				e = m.reserveNotificationWorkspaceLocked(r.Context(), req.Workspace.OperationID, "", req.RoomIdentity, req.Caller.Author, value, req.Workspace.notificationWorkspaceChoice)
+				e = m.reserveNotificationWorkspaceLocked(r.Context(), key.Source, req.Workspace.OperationID, "", req.RoomIdentity, req.Caller.Author, value, req.Workspace.notificationWorkspaceChoice)
 				m.mu.Unlock()
 				if e != nil {
 					writeAPIError(w, e)
@@ -262,7 +262,7 @@ func (m *roomManager) servePlatformNotifications(w http.ResponseWriter, r *http.
 				}
 			} else if req.Workspace != nil {
 				m.mu.Lock()
-				if in, e := m.readNotificationWorkspaceIntentLocked(req.Workspace.OperationID); e == nil {
+				if in, e := m.readNotificationWorkspaceIntentLocked(key.Source, req.Workspace.OperationID); e == nil {
 					in.Status, in.ErrorCode = "failed", "notification_unconfirmed"
 					_ = m.saveNotificationWorkspaceIntentLocked(in)
 				}

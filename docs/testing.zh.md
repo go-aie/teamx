@@ -385,3 +385,20 @@ python3 scripts/computer_view_acceptance.py --run --group \
 G2 的组件、正常卡片／成员配置、持久 Inbox／确认、重开／关闭与只读真实验收见[实施记录](implementation/gmail-g2.zh.md)。真实入口 `TestRealGmailPersonalNotifications` 必须指定原隔离账号根、时间起点及最多三封的明确授权；重开用 `TEAMX_GMAIL_NOTIFICATION_REUSE=1`，禁止增加 Gmail 读取。真实历史回补、真实增量、新来信、模型和浏览器分别记证据，默认测试不访问 Google。
 
 G4 可选开发交付使用 `python3 build/gmail_delivery.py --output NEW_PRIVATE_DIR`：四平台 16 选择、旧默认身份、原 SDK／资源摘要、代表档位归档、原 doctor／完整 smoke、实际归档重新接纳／第二版本升级／跨组合拒绝。真实大归档升级专项允许十二分钟，日常测试预算不变；运行耗时较长，不加入日常组件入口。该验收器只使用原生目标、隔离源码及临时 HOME，不访问 Google 或注册生产服务。所验组合、实际 macOS ARM64 范围、既有 Scion 失败及首次专项超时见 [G4 记录](implementation/gmail-g4.zh.md)。
+
+### 平台贡献接点 M3.2
+
+独立公开作者的完整合同补验使用 `testdata/account-platform/acceptance.py --contracts-only`；第二同型仓库的四个受控 SDK／资源代表使用同一入口的 `--contributions-only`。每次使用新私有输出目录；`--contributions-only --resume` 只复验保留的冻结源码／候选，并保留先前失败回执，不刷新实现。范围、Room integration／race 分组及实际回执见 [M3.2 实施记录](implementation/architecture/platform-modularization-m32.zh.md)。这些代表不代替 M3.2L Linux／SRT 差异或 M3.3 的最终 16 组合。
+
+### 平台模块化 M3.2L Linux 差异
+
+双用户／Space 的正常账号与贡献入口使用 `TestPlatformHostedAssemblyIsolation`，补充拒绝门使用 `TestPlatformHostedDesktopAuthorizationRefused`（均为 integration）。实际 Linux／SRT 使用显式 opt-in 的 `TestPlatformHostedLinuxSRT`，由 `testdata/linux-delivery/modularization.py` 在既有隔离镜像、普通 UID 和生产 factory 下运行；仅 `restricted=true` 的组件结果不能代替该检查。验收器复用原 Linux delivery 的宿主盘点与容器合同，聚焦实际三平台组合及必要拒绝场景，不安装或升级日常服务，不进入日常测试。
+
+固定源码、SDK Build／Verify 候选、当前 Room 测试程序、既有受控 query-helper 和锁定 standard 运行依赖后，每轮使用全新私有输出，保留失败与重跑回执。场景、复验命令、输入摘要、旧 e2e 测试编译漂移及 M3.3／M4 边界见 [M3.2L 实施记录](implementation/architecture/platform-modularization-m32l.zh.md)。
+
+
+### 平台模块化 M3.3 联合出口
+
+四平台完整矩阵显式使用 `python3 testdata/platform-matrix/acceptance.py --teamx-root . --all-combinations --output OUTPUT_MATRIX`，检查报告的 expected／unique 均为 16；省略选择参数仍为原八组合。资源代表使用 `python3 build/resource_matrix.py --representatives --output OUTPUT_RESOURCES`，覆盖空、四个单选、原三平台和全部七个 SDK 候选，逐格验证实际编译输入、符号、embed／HTTP、桌面／手机浏览器及同一候选的生产打包输入接纳；不制作归档。
+
+独立作者与第二同型仓库继续使用上面的 `--contracts-only`／`--contributions-only`，每项新建私有输出目录。联合旧状态／撤权／取消结清／关闭超时与重开、race 分组、最终源码／候选／SDK 摘要及 Linux 差异证据关联见 [M3.3 冻结记录](implementation/architecture/platform-modularization-m33.zh.md)。生产输入未变化才可保留已关联的实际 Linux 收据；变化后重跑受影响差异，不能以本机通过代替 Linux。M3 完成不代表全仓／完整 e2e、真实平台／模型或 M4 的归档安装／升级／备份恢复通过。

@@ -41,7 +41,7 @@ return boot.Run(selected, os.Args[1:], os.Stdout, os.Stderr)
 
 调用者负责进程退出；可以用 `errors.As(err, &exit)` 取得 `*boot.ExitError` 的 `Code`，保留工具退出码。完整外部入口见[独立 module fixture](../testdata/external-tool/cmd/teamx/main.go)。普通 `cmd/teamx` 也使用 Compose 与 boot.Run。
 
-需要保留标准平台时，显式使用 `builtin/platforms.Extensions()`，再追加本地工具；也可从各 Provider 子包选择 `Extension()`。`extension.Compose()` 表示空选择，boot 不会自动补回完整集合。此处是能力选择，当前 Room 的传递依赖仍包含具体 Provider，不能据此声称二进制或资源已经裁剪。
+需要保留标准平台时，显式使用 `builtin/platforms.Extensions()`，再追加本地工具；也可从各 Provider 子包选择 `Extension()`。`extension.Compose()` 表示空选择，boot 不会自动补回完整集合。M3 联合验收已验证四平台的 16 种静态选择：未选 Provider 的应用／原生实现不进入生产闭包；资源物理排除使用 `selected/v1` 配方，旧 `legacy-full/v1` 保留原含义。实际候选和限制见 [M3.3 冻结记录](implementation/architecture/platform-modularization-m33.zh.md)。
 
 运行 `teamx extensions check` 可检查选择并查看静态工具、通知来源 schema 和可选 input codec。该命令不加载服务配置、不读取凭据、不解析 executable 路径、不打开数据或启动日历／Actor／连接；它也不证明程序已经安装、成员已经绑定或远端权限可用。
 
@@ -84,7 +84,7 @@ Compose 校验主题标识、已声明正文非空、占位符和 ActionHelp 键
 
 通知作者可在 `notification.Provider.Guidance` 提供 `guidance.Platform{Setup: map[string]string{...}}`。当前公开通知来源支持 `notifications`／`configuration`；没有连接／工具实现时不能声明 `connect`、`selection` 或 `tools`。正文随所选 Provider 进入 `platforms skill` 的完整或任务读取，不因此获得配置、授权或 UI 实现。内置设置正文也走同一 Catalog；部署禁用时只返回原因，不提供继续登录的流程。可同时声明 `Label`／`Summary`，使当前所选来源在 Agent 与 UI 的能力摘要中可见。`Onboarding{Label, Request}` 只用于已经实现连接路径的 Provider；普通外部通知来源不能仅凭该字段获得授权 UI 或接入能力。摘要中的 `allowed` 仅表示部署允许，不代表账号、成员绑定或实际权限就绪。内置接入按钮按声明发送普通人类请求；未选平台没有入口，部署禁用项只解释原因。实现与验证见[能力摘要与接入选择](implementation/architecture/platform-capabilities.zh.md)。
 
-外部工具完整示例和实际读取验收见 [fixture](../testdata/external-tool/extension.go)。本节证明有效资源按选择读取；二进制与归档中字节的物理排除属于后续构建交付工作。
+外部工具完整示例和实际读取验收见 [fixture](../testdata/external-tool/extension.go)。本节说明有效资源按选择读取；M3.3 已验证实际候选的依赖、符号、嵌入字节／HTTP 与浏览器及打包输入接纳。归档安装／升级／恢复由 M4 另验。
 
 ## 通知来源
 
@@ -115,7 +115,7 @@ extension.Extension{
 
 完整实现与可重复验收见[外部通知 module](../testdata/external-notification/README.md)。该例在服务停止时写入隔离来源的显式 opt-in 快照，再由正常启动、来源 Runner 与 Inbox owner 完成持久投递；验证重开与缺 codec 的保护。它没有新增通用订阅配置 API；已有飞书 UI／授权／订阅操作继续使用原 owner。新增平台的账号、配置 UI 和授权属于对应产品接入工作。
 
-## 账号元数据查询贡献（M1）
+## 账号元数据查询贡献（M1／M3.1）
 
 `Extension.Accounts` 的 `account.Declaration.Queries` 声明当前搜索／分页形状的普通账号列表：`Query` 仅含 `Query`／`PageToken`，`QueryResult` 仅含 `Candidates`，`QueryFunc` 使用现有已准入的 `QueryAccess`。普通查询不接收 Selection 的输入、草稿或 `Submit`，也不返回项目／聊天选择证据。`Routes` 提供精确 `POST` 路径、操作名及 `human`／`member` 调用类别，`Commands` 在 `platforms` 下配置现有 flag parser 并构造成员请求。公开声明由同一 Compose 转换为唯一 Catalog；不公开完整内部 Definition、Room manager、Store 或 writer。
 
@@ -125,6 +125,29 @@ Compose 校验重复操作、路径／命令冲突、核心保留路径及未声
 
 人类 `/v1/platform/gitlab/projects`、成员 `/v1/platforms/projects` 及 `platforms projects` 均由所选贡献装配；未选 GitLab 时不提供这些入口。历史 `/v1/platforms/member/projects` 别名保留原访问限制，不向 Agent 执行凭据新增许可。授权／回调／部署管理不属于此只读贡献。
 
-M1 的公开声明测试覆盖转换、快照和绑定回调；独立入口构建使用内置 GitLab 贡献。它不代表任意外部平台的认证、原生读取、完整 UI 或全部能力已经通过独立作者验收；这些联合出口仍在 M3。
+公开 `account.Runtime.AccountHTTP` 解释当前账号的原生 GET 形状，取得宿主发放的有界 `AccessCredential` 和所选 transport，返回 `account.HTTPResponse`。宿主通过原 OAuth lease／refresh flight／grant writer 取用凭据，原生 `Authorization` 与 Source／Use 各自保留其协议。作者不另存 token，也不获得刷新或提交 authority；响应读取、body 关闭及凭据释放必须同步完成后才返回。
 
-内部 `LegacyMember` 是现有 Scion schema 4 成员参数、配置和回执的协议适配；新来源使用 `Settings`／`MemberConfig`，不因同样读取仓库而继承该协议。现有 CLI `Authentication` 只描述固定的人类原生授权操作，不作为 OAuth callback、飞书 grant 等原生流程的统一状态机。账号 HTTP／CLI 访问机制的提取随对应 M2 调用族完成；本次列表合同收窄没有增加任意 HTTP／进程执行权限，也未提前公开其余内部能力。
+CLI 查询声明 `Runtime.Process`：`Program` 从已核验 profile 确定固定程序和环境映射；`Prepare` 只为本次冻结账号在宿主私有目录中准备凭据；`OutputLimit` 和 `Error` 定义有界原生输出及安全错误转换。宿主复用 `tool.Process` 的受限环境、进程组取消、真实退出等待和私有目录清理。普通查询从本次 `QueryAccess.Execute` 调用该适配，原有 Call 在这些工作实际完成后才结清；无需声明 Selection、通知来源或工具。请求不能选择新的程序、环境、账号或权限。
+
+Bind、Compose 和 `extensions check` 不探测账号、CLI 或目录。能力缺失时 `QueryAccess.Read`／`Execute` 为 nil，查询应明确拒绝；禁止回退到另一账号或自行执行宿主命令。查询回调同步使用访问函数并传递其 context；宿主也将访问绑定到原 Call 的 context，取消或版本变化后的晚结果不发布。
+
+[M3.1 受控作者](../testdata/account-platform/queries.go)只声明账号和普通查询，分别通过实际本地 HTTPS 与实际子进程完成工作。[验收入口](../testdata/account-platform/README.md)将同一源码导出到独立 module，再通过公开 Compose、唯一 Catalog、Space 绑定、人类 HTTP 和成员 CLI 访问。覆盖 M3.1 的两种能力形状；第二同型贡献与实际资源代表见下文 M3.2，全部选择矩阵及归档分别属于 M3.3／M4。
+
+内部 `LegacyMember` 是现有 Scion schema 4 成员参数、配置和回执的协议适配；新来源使用 `Settings`／`MemberConfig`，不因同样读取仓库而继承该协议。现有 CLI `Authentication` 只描述固定的人类原生授权操作，不作为 OAuth callback、飞书 grant 等原生流程的统一状态机。M3.1 已将账号进程机制从通知业务准入中提取；查询、Selection 与通知各自保留原准入和结果复查，不提供任意 HTTP／进程入口，也不公开完整内部 Runtime。
+
+## 同型贡献与来源定位（M3.2）
+
+普通作者继续通过公开 `account.Declaration` 提供账号、工具、通知和输入 codec；内部 Workspace／附件合同按实际消费者保留在内部。受控示例 [`testdata/repository-platform`](../testdata/repository-platform/README.md) 将第二个仓库来源与 Scion 同时装配，复用公开账号示例及原通知和 Workspace owner，不复制 Scion schema 4 成员协议。
+
+通知关联 Workspace 使用完整 `SourceID{Provider, Channel}` 查找；选择卡片从所选 Provider 唯一解析来源，通知保存使用原 Key.Source，重试使用所属声明的路径。新 intent 保存来源，旧 intent 仅由冻结账号 Provider 唯一推导；身份不匹配或能力缺席直接拒绝。目录仍为各贡献声明的 `<provider>-workspace-intents`，后续推进仍是原 Workspace operation／writer，不能因此为一个 Room 创建多个 Workspace。`notification_workspace_offers` 按 provider/channel 投影；`scion_workspace_offer` 仅为既有客户端保留。
+
+同型前端表单在现有 `platform-contributions.mjs.tmpl` 中静态装配，通过当前表单、保存连接或通知来源选择贡献。固定 profile／repository 控制协调共同主体、草稿及晚结果，不提供任意表单 schema、动态加载或第二份全局 registry。资源须在 `resources.json` 中显式归属，并提供既有生成规则要求的 `assets/styles/<provider>.css`；未选入时静态 import、embed 字节和 HTTP 资源同时排除。声明与配方示例及受控资源验收见上面的示例目录。
+
+保留限制：每个 Provider 只支持一个通知关联 Workspace 来源；现有耦合通知设置仍为单一 owner，私有 askpass 仍显式限制为一个适配器。飞书范围通知及历史 profile 字段、Scion schema 4／旧键和 GitLab 耦合设置分别保持，不据本批宣称任意授权家族或范围通知家族可并存。Gmail 独立来源继续使用原公开通知配置入口。
+
+
+## M3.3 冻结边界
+
+公开作者合同为本页的工具、通知／持久输入、账号／普通查询及引用能力；Workspace、附件及原生授权差异的必要内部接点继续由所选内部贡献消费。公开薄别名不授权直接导入 internal，也不授予 manager、writer、锁或部署管理权限。缺能力明确拒绝，原 ID／unknown／pending、撤权／取消后的物理完成及旧树保护沿原 owner 保持。
+
+最终错误与 wire／存储合同、单一 owner 限制、16 组合和实际 Linux 证据关联见 [M3.3 记录](implementation/architecture/platform-modularization-m33.zh.md)。生产接线或合同变化后应复验受影响消费者并重新关联候选；不能只靠声明转换或旧收据报告通过。M4 仍负责 core 默认产品与实际归档交付，G 为独立可选工作。

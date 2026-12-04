@@ -374,7 +374,7 @@ func (m *roomManager) serveToolRun(w http.ResponseWriter, r *http.Request) {
 		toolInput = bytes.NewReader(body)
 	}
 	if call.account.Authorization.CredentialID != "" {
-		useCtx, credential, finish, err := m.acquireSourceAccess(ctx, req.RoomIdentity, call.account, call.secret, maxOAuthTokenUse)
+		useCtx, credential, finish, err := m.acquireSourceAccess(ctx, req.RoomIdentity, call.account, maxOAuthTokenUse)
 		if err != nil {
 			writeAPIError(w, err)
 			return

@@ -19,7 +19,7 @@ type Accounts struct{}
 
 func BindConnection() platforms.ConnectionRuntime {
 	a := Accounts{}
-	return platforms.ConnectionRuntime{VerifyIdentity: a.VerifyIdentity, Native: a, Program: a.Program}
+	return platforms.ConnectionRuntime{VerifyIdentity: a.VerifyIdentity, Native: a, Program: a.Program, AccountProcess: accountProcess()}
 }
 
 func environmentValue(e platforms.ConnectionEnvironment, name string) string {

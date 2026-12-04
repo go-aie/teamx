@@ -48,8 +48,10 @@ type AccessCredential = native.AccessCredential
 type OAuthTokens = native.OAuthTokens
 type Secret = native.Secret
 
-// Runtime exposes only bounded account verification and message reads.
+// Runtime exposes bounded account verification, reads and selected processes.
 type Runtime struct {
+	AccountHTTP     AccountHTTP
+	Process         *Process
 	AccountMessages func(context.Context, Account, AccessCredential, http.RoundTripper, MessageReadRequest) (json.RawMessage, error)
 	AccountTarget   func(context.Context, Account, AccessCredential, http.RoundTripper, platform.ReadTargetRequest, platform.AccessContext) (json.RawMessage, error)
 	VerifyIdentity  func(context.Context, string, platform.CLIProfile) platform.Validation
@@ -161,3 +163,23 @@ type QueryFunc = internal.AccountQueryFunc
 
 const QueryHuman = internal.QueryHuman
 const QueryMember = internal.QueryMember
+
+// AccountHTTP validates native read shapes and uses a host-owned credential lease.
+// No callback receives a credential store or refresh/commit authority.
+type AccountHTTP = internal.AccountHTTP
+type HTTPResponse = internal.SelectionHTTPResponse
+
+// Process declares one trusted program and its account preparation. Query
+// requests pass native arguments only through the selected query adapter, never
+// an arbitrary executable or environment. The private directory is host-owned
+// and removed after physical process completion, including cancellation.
+type Process struct {
+	Program     func(platform.CLIProfile) (Program, error)
+	Prepare     func(context.Context, Account, string) (map[string]string, error)
+	OutputLimit int
+	Error       func(exit int, stdout []byte, preparation error) error
+}
+type Program struct {
+	Executable  string
+	Environment map[string]string // child variable -> prepared account value
+}

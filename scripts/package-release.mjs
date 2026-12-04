@@ -6,7 +6,7 @@ import { extract, hash, inventory, json, must, run, writeJSON } from './package-
 import { assertNative, snapshotPlan } from './package-ci.mjs';
 import { assertReleaseSource, releaseBatch } from './package-release-source.mjs';
 import { machOFiles } from './package-signing.mjs';
-import { checkManifestProfile, profileNames, releaseProfiles } from './package-profiles.mjs';
+import { checkManifestProfile, profileNames, releaseProfiles, packageName } from './package-profiles.mjs';
 import { checkPackagedBuild } from './package-build.mjs';
 
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
@@ -65,6 +65,7 @@ export function inspectCandidate(directory, target, profile, commit, version, so
       'Candidate source/tag/target/profile/channel mismatch');
     checkManifestProfile(manifest, json(p.join(sourceRoot, 'packaging/dependencies.lock.json')));
     checkPackagedBuild(bundle, manifest);
+    must(name === packageName(version, target, profile, manifest.composition), 'Candidate composition/name mismatch');
     must(manifest.distribution?.schema_version === 2 && manifest.distribution.kind === 'release_archive' &&
       Object.keys(manifest.distribution).every(key => ['schema_version', 'kind', 'signing', 'build'].includes(key)),
       'Archive is not a release archive');

@@ -108,7 +108,7 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 	c := &Catalog{}
 	providers, tools := map[string]bool{}, map[string]bool{}
 	queryPaths, queryCommands := map[string]bool{}, map[string]bool{}
-	notificationWorkspace := false
+	notificationWorkspaces := map[string]bool{}
 	sharedProjectInput := false
 	legacySelection := false
 	legacyUpgrade := false
@@ -265,13 +265,13 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 						return nil, fmt.Errorf("%s: incomplete notification repository", p)
 					}
 					if w := r.Workspace; w != nil {
-						if notificationWorkspace || w.Directory != p+"-workspace-intents" || w.RetryPath != "/v1/platform/"+p+"/workspace/retry" || !tool.ValidName(w.SelectionKind) || w.ValidBinding == nil || w.NormalizeRepository == nil || w.Observe == nil || w.SelectionConfig == nil || w.SelectionEvidence == nil || w.Target == nil || d.Workspace == nil {
+						if notificationWorkspaces[p] || w.Directory != p+"-workspace-intents" || w.RetryPath != "/v1/platform/"+p+"/workspace/retry" || !tool.ValidName(w.SelectionKind) || w.ValidBinding == nil || w.NormalizeRepository == nil || w.Observe == nil || w.SelectionConfig == nil || w.SelectionEvidence == nil || w.Target == nil || d.Workspace == nil {
 							return nil, fmt.Errorf("%s: invalid notification workspace", p)
 						}
-						notificationWorkspace = true
+						notificationWorkspaces[p] = true
 					}
 				}
-				if source.BindExecution == nil || a.Inspect == nil || a.Configure == nil || a.View == nil || a.Summary == nil || a.NeedsRecovery == nil || a.Recover == nil || a.Process != nil && (a.Process.OutputLimit <= 0 || a.Process.Error == nil) {
+				if source.BindExecution == nil || a.Inspect == nil || a.Configure == nil || a.View == nil || a.Summary == nil || a.NeedsRecovery == nil || a.Recover == nil {
 					return nil, fmt.Errorf("%s: incomplete notification application", p)
 				}
 			}

@@ -35,7 +35,7 @@ function surface(capabilities, record) {
       return {ok:true,json:async()=>({spaces:[{id,version:7,status:"active",runtime_state:"ready",capabilities,...record}]})};
     },
   };
-  vm.runInNewContext(source+"\nmountSpaceReset();",context);
+  vm.runInNewContext(source+"\nmountSpaceReset({preservationDetail:selectedResetPreservationDetail});",context);
   return {main,body,writes,navigation,values,frozen:()=>frozen};
 }
 const settle=()=>new Promise(resolve=>setImmediate(resolve));

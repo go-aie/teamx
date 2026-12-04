@@ -1,6 +1,7 @@
 package recipe
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"slices"
@@ -12,14 +13,27 @@ import (
 //go:embed platform-delivery.json
 var platformDeliveryJSON []byte
 
+type productDefault struct {
+	Platforms       []string `json:"platforms"`
+	ResourceVariant string   `json:"resource_variant"`
+}
+
+func (p *productDefault) UnmarshalJSON(raw []byte) error {
+	type value productDefault
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	return d.Decode((*value)(p))
+}
+
 type deliveryEntry struct {
 	Dependency string    `json:"dependency"`
 	Programs   []Program `json:"programs"`
 }
 type deliveryPolicy struct {
-	SchemaVersion    int                      `json:"schema_version"`
-	DefaultPlatforms []string                 `json:"default_platforms"`
-	Platforms        map[string]deliveryEntry `json:"platforms"`
+	SchemaVersion    int                       `json:"schema_version"`
+	ProductDefaults  map[string]productDefault `json:"product_defaults,omitempty"`
+	DefaultPlatforms []string                  `json:"default_platforms"`
+	Platforms        map[string]deliveryEntry  `json:"platforms"`
 }
 
 func parseDeliveryPolicy(raw []byte) deliveryPolicy {
@@ -40,6 +54,26 @@ func parseDeliveryPolicy(raw []byte) deliveryPolicy {
 	for i, name := range p.DefaultPlatforms {
 		if _, ok := p.Platforms[name]; !ok || i > 0 && p.DefaultPlatforms[i-1] == name {
 			panic("invalid default platform")
+		}
+	}
+
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &fields)
+	if _, exists := fields["product_defaults"]; exists {
+		if p.SchemaVersion != 2 || len(p.ProductDefaults) != 3 {
+			panic("invalid product defaults")
+		}
+		for _, profile := range []string{"core", "standard", "full"} {
+			entry, ok := p.ProductDefaults[profile]
+			if !ok || entry.Platforms == nil || !slices.IsSorted(entry.Platforms) ||
+				(entry.ResourceVariant != "legacy-full/v1" && entry.ResourceVariant != "selected/v1") {
+				panic("invalid product default")
+			}
+			for i, name := range entry.Platforms {
+				if _, ok := p.Platforms[name]; !ok || i > 0 && entry.Platforms[i-1] == name {
+					panic("invalid product platform")
+				}
+			}
 		}
 	}
 	return p

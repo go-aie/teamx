@@ -69,6 +69,7 @@ import "embed"
 //go:embed assets/features/notifications.mjs
 //go:embed assets/features/onboarding.mjs
 //go:embed assets/features/platform-interactions.mjs
+//go:embed assets/features/platform-settings.mjs
 //go:embed assets/features/policy.mjs
 //go:embed assets/features/rooms.mjs
 //go:embed assets/features/scion-account-login.mjs

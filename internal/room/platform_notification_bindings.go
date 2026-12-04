@@ -44,7 +44,7 @@ func (m *roomManager) readNotificationAccount(ctx context.Context, a platforms.N
 		return platforms.SelectionHTTPResponse{}, err
 	}
 	m.mu.Lock()
-	account, secret, err := m.resolvePlatformAccountLocked(a.Key.Owner, a.Account.PlatformID, a.Key.Source.Provider)
+	account, _, err := m.resolvePlatformAccountLocked(a.Key.Owner, a.Account.PlatformID, a.Key.Source.Provider)
 	if a.Project != nil {
 		r, e := m.resolveProjectPlatformLocked(a.Key.Owner, *a.Project)
 		err = e
@@ -61,7 +61,7 @@ func (m *roomManager) readNotificationAccount(ctx context.Context, a platforms.N
 	if err != nil {
 		return platforms.SelectionHTTPResponse{}, err
 	}
-	r, err := m.sourceAccountRead(a.Key.Owner, account, secret)(ctx, path, q, h, limit)
+	r, err := m.sourceAccountRead(a.Key.Owner, account)(ctx, path, q, h, limit)
 	m.mu.Lock()
 	current, _, check := m.resolvePlatformAccountLocked(a.Key.Owner, a.Account.PlatformID, a.Key.Source.Provider)
 	if a.Project != nil {

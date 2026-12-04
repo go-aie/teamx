@@ -31,6 +31,24 @@ func accountDefinition(a account.Declaration) platforms.Definition {
 			d.Connection.Bind = func() platforms.ConnectionRuntime {
 				r := c.Bind()
 				runtime := platforms.ConnectionRuntime{Reads: platformtools.Reads{AccountMessages: r.AccountMessages, AccountTarget: r.AccountTarget, Available: r.Available, Messages: r.Messages, Invalidate: r.Invalidate}}
+				runtime.AccountHTTP = r.AccountHTTP
+				if r.Process != nil {
+					process := *r.Process
+					if process.Program != nil && process.Prepare != nil {
+						runtime.Program = func(e platforms.ConnectionEnvironment, p *platform.CLIProfile) (tool.Definition, error) {
+							if p == nil {
+								return tool.Definition{}, platform.ErrCredential
+							}
+							program, err := process.Program(*p)
+							return tool.Definition{Name: a.Provider, Provider: a.Provider, Executable: program.Executable, Environment: maps.Clone(program.Environment), ProcessEnvironment: e.Environment}, err
+						}
+						runtime.AccountProcess = &platforms.AccountProcess{OutputLimit: process.OutputLimit, Error: process.Error,
+							Prepare: func(ctx context.Context, _ platforms.ConnectionEnvironment, a account.Account, _ tool.Definition, private string) (map[string]string, error) {
+								return process.Prepare(ctx, a, private)
+							},
+						}
+					}
+				}
 				if r.VerifyIdentity != nil {
 					runtime.VerifyIdentity = func(ctx context.Context, _ platforms.ConnectionEnvironment, origin string, p platform.CLIProfile) platform.Validation {
 						return r.VerifyIdentity(ctx, origin, p)

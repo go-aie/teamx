@@ -270,7 +270,7 @@ func TestServiceUpgradeStopsBacksUpAndStartsSameInstallation(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := runServiceWithManager([]string{"upgrade", "--server-root", r.Root, "--archive", archive, "--sha256", digest}, &stdout, &stderr, runner)
 			if scenario == "removed" || scenario == "changed" {
-				if err == nil || !strings.Contains(err.Error(), "GitLab") || stdout.Len() != 0 || strings.Join(phases, ",") != "stop,start" {
+				if err == nil || !strings.Contains(err.Error(), "服务应用配置") || stdout.Len() != 0 || strings.Join(phases, ",") != "stop,start" {
 					t.Fatalf("configuration loss reported as successful upgrade: phases=%v err=%v", phases, err)
 				}
 				if strings.Contains(stderr.String(), "private-app-secret") || strings.Contains(err.Error(), "private-app-secret") {

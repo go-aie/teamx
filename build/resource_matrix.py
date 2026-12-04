@@ -29,7 +29,10 @@ def sha_bytes(raw):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--platforms', nargs='*', choices=gate.PROVIDERS, help='Check one selected combination; omit for the full resource matrix.')
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--platforms', nargs='*', choices=gate.PROVIDERS, help='Check one selected combination; omit for the original resource matrix.')
+    selection.add_argument('--representatives', action='store_true',
+                           help='M3: empty, each single provider, original three and all four; retain candidates.')
     args = parser.parse_args()
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
@@ -52,6 +55,10 @@ def main():
     # Default and a concrete exclusion first, then the other six and external
     # selected/excluded pairs through identical source derivation.
     masks = (7, 3, 0, 1, 2, 4, 5, 6, 16, 17) if args.platforms is None else (sum(1 << i for i,p in enumerate(gate.PROVIDERS) if p in args.platforms),)
+    if args.representatives:
+        masks = (0, 1, 2, 4, 8, 7, 15)
+    summary['expected_combinations'] = len(masks)
+    summary['selection_mode'] = 'm3-representatives' if args.representatives else 'explicit' if args.platforms is not None else 'original-matrix'
     for mask in masks:
         external = mask in (16, 17)
         selected = ['lark'] if mask == 16 else [] if mask == 17 else sorted(p for i, p in enumerate(gate.PROVIDERS) if mask & 1 << i)
@@ -144,7 +151,7 @@ def main():
                        derived_inputs=len(resources['derived_inputs']), transformations=resources['transforms'])
             # Keep the full default for a real archive and the empty selection
             # for deterministic repetition; other binaries/views are recoverable.
-            if mask not in (7, 0):
+            if not args.representatives and mask not in (7, 0):
                 binary.unlink()
                 shutil.rmtree(derived)
         except Exception as error:
@@ -154,7 +161,7 @@ def main():
         print(name + ': ' + row['status'] + (': ' + row['error'] if 'error' in row else ''), flush=True)
         if row['status'] != 'passed':
             break
-    if args.platforms is None and len(summary['combinations']) == 10 and all(r['status'] == 'passed' for r in summary['combinations']):
+    if not args.representatives and args.platforms is None and len(summary['combinations']) == 10 and all(r['status'] == 'passed' for r in summary['combinations']):
         ordinary_recipe = out / 'ordinary.json'
         gate.save(ordinary_recipe, {'schema_version': 1, 'teamx_version': 'v0.0.0', 'profile': 'standard'})
         ordinary = json.loads(run('ordinary-default', [builder, '-recipe', ordinary_recipe, '-source', ROOT,

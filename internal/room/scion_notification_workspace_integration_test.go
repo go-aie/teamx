@@ -83,7 +83,7 @@ func awaitScionWorkspaceLink(t *testing.T, m *roomManager, id, status string) *n
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		m.mu.Lock()
-		in, err := m.readNotificationWorkspaceIntentLocked(id)
+		in, err := m.readNotificationWorkspaceIntentLocked(scion.WorkitemsSourceID, id)
 		var link *notificationWorkspaceLink
 		if err == nil {
 			link = m.notificationWorkspaceLinkLocked(in)
@@ -169,7 +169,7 @@ func TestScionNotificationWorkspacePreflightFailureAndIndependentRetry(t *testin
 	}
 	m.mu.Lock()
 	states := m.notifications.StatesLocked(room.RoomIdentity)
-	in, err := m.readNotificationWorkspaceIntentLocked(opID)
+	in, err := m.readNotificationWorkspaceIntentLocked(scion.WorkitemsSourceID, opID)
 	m.mu.Unlock()
 	if err != nil || len(states) != 1 || states[0].Metadata().Key.SubscriptionID != view.SubscriptionID {
 		t.Fatal(err, states)
@@ -221,16 +221,16 @@ func TestScionNotificationWorkspaceOfferAndStaleAdmission(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			offer := m.notificationWorkspaceOfferLocked(room.RoomIdentity)
+			offer := m.notificationWorkspaceOfferLocked(room.RoomIdentity, scion.WorkitemsSourceID)
 			cfg := scion.DefaultConfig(c.ID)
 			cfg.Repository, cfg.Target = "Owner/repo", platformMemberTarget(member)
 			id, _ := newOpaqueID()
-			err := m.reserveNotificationWorkspaceLocked(t.Context(), id, "", room.RoomIdentity, humanCaller.Author, cfg, notificationWorkspaceChoice{Enabled: true, Version: 1})
+			err := m.reserveNotificationWorkspaceLocked(t.Context(), scion.WorkitemsSourceID, id, "", room.RoomIdentity, humanCaller.Author, cfg, notificationWorkspaceChoice{Enabled: true, Version: 1})
 			m.mu.Unlock()
 			if err == nil || mode != "version" && offer != nil {
 				t.Fatal(mode, offer, err)
 			}
-			if _, err := os.Stat(m.notificationWorkspaceIntentPath(id)); !os.IsNotExist(err) {
+			if _, err := os.Stat(m.notificationWorkspaceIntentPath(scion.WorkitemsSourceID, id)); !os.IsNotExist(err) {
 				t.Fatal("reserved stale workspace", err)
 			}
 		})
@@ -276,7 +276,7 @@ func TestScionNotificationWorkspaceSelectionRequiresHumanChoiceAndSavedNotificat
 	m.mu.Unlock()
 	awaitScionWorkspaceLink(t, m, done.ID, "pending")
 	m.mu.Lock()
-	in, err := m.readNotificationWorkspaceIntentLocked(done.ID)
+	in, err := m.readNotificationWorkspaceIntentLocked(scion.WorkitemsSourceID, done.ID)
 	count = len(m.index.WorkspaceOperations)
 	m.mu.Unlock()
 	if err != nil || in.SubscriptionID == "" || count != 0 {
@@ -306,9 +306,9 @@ func TestScionNotificationWorkspaceWithoutHumanChoice(t *testing.T) {
 	state := scionHTTPConfig(t, m, member, cfg, nil)
 	m.advanceNotificationWorkspaces(t.Context())
 	m.mu.Lock()
-	intents, err := m.notificationWorkspaceIntentsLocked()
+	intents, err := m.notificationWorkspaceIntentsLocked(scion.WorkitemsSourceID)
 	operations := len(m.index.WorkspaceOperations)
-	offer := m.notificationWorkspaceOfferLocked(room.RoomIdentity)
+	offer := m.notificationWorkspaceOfferLocked(room.RoomIdentity, scion.WorkitemsSourceID)
 	m.mu.Unlock()
 	if err != nil || len(intents) != 0 || operations != 0 || offer != nil || state.SubscriptionVersion != 1 {
 		t.Fatal("notification-only setup gained workspace authority", intents, operations, offer, err)

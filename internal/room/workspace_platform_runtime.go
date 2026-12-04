@@ -18,7 +18,7 @@ func workspaceApplicationRequest(saved managedRoomConfig, initial bool) platform
 
 func (m *roomManager) workspaceHost(r projectPlatformResolution, run platform.Execute) platforms.WorkspaceHost {
 	check := func() error { m.mu.Lock(); defer m.mu.Unlock(); return m.checkProjectPlatformLocked(r) }
-	read := m.referenceAccountRead(r.owner, r.account, platform.Secret{})
+	read := m.sourceAccountRead(r.owner, r.account)
 	return platforms.WorkspaceHost{Environment: m.connectionEnvironment(), Runtime: m.connectionProviders[r.record.Provider].Runtime, Account: r.account, Run: run, Request: ErrRequest, Conflict: ErrConflict, Identity: ErrIdentity, Invalid: ErrInvalid, Check: check,
 		Read: func(ctx context.Context, path string, q url.Values, h http.Header, limit int64) (platforms.SelectionHTTPResponse, error) {
 			if err := check(); err != nil {
@@ -31,7 +31,7 @@ func (m *roomManager) workspaceHost(r projectPlatformResolution, run platform.Ex
 			return result, err
 		},
 		Acquire: func(ctx context.Context, d time.Duration) (context.Context, platform.AccessCredential, func() error, error) {
-			return m.acquireSourceAccess(ctx, r.owner, r.account, platform.Secret{}, d)
+			return m.acquireSourceAccess(ctx, r.owner, r.account, d)
 		},
 	}
 }

@@ -19,7 +19,7 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
   const rangeMessagesDraft = () => larkNotifications()?.draft();
   const rangeConfigKey = (...args) => larkNotifications()?.configKey(...args);
   const renderRangeMessages = () => larkNotifications()?.render();
-  const stopRangeChatSearch = () => larkNotifications()?.stop();
+  const stopRangeChatSearch = () => { for (const settings of profileUI.all()) settings.notifications?.stop(); };
   const changeRangeMessages = (...args) => larkNotifications()?.change(...args);
 
   const repositoryNotifications = () => repositoryUI.notifications;
@@ -89,8 +89,8 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
       ws.notificationsConnected = true;
       ws.allSubscriptions = data.subscriptions || [];
       ws.retiredSources = data.retired_subscriptions || [];
-      profileUI.notifications?.acceptList(ws,data);
-      if(revisions.repository===ws.repositoryRevision){ws.repositorySources=ws.allSubscriptions.filter(v=>repositoryUI.supports?.(v));repositoryNotifications()?.accept(ws);}
+      for (const settings of profileUI.all()) settings.notifications?.acceptList(ws,data);
+      if(revisions.repository===ws.repositoryRevision){ws.repositorySources=ws.allSubscriptions.filter(v=>repositoryUI.supports?.(v));for (const settings of repositoryUI.all()) settings.notifications?.accept(ws);}
 
       sourceNotifications()?.acceptList(ws,data,revisions.source,scope===ws.notificationScope);
       if (scope !== ws.notificationScope) return;
@@ -189,7 +189,7 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     toggle.checked=ws.notificationToggle===item.id && sameNotificationTarget(ws.notificationToggleTarget,target) ? ws.notificationToggleEnabled : !!view.config.enabled;
     toggle.setAttribute("role","switch");toggle.setAttribute("aria-label",`${item.name} 接收通知`);
     toggle.disabled=notificationWritePending(ws,notificationScopeKey(target,item.id)) || !state.catalogConnected || !ws.notificationsConnected || !!ws.notificationToggle || !!sourceNotifications()?.coordinatorState(ws).sending || !!ws.messagesSending || roomsUI.managementBusy();
-    toggle.addEventListener("change",()=>notificationConfigured(item,notificationView(ws,item,target)) ? togglePlatformNotification(ws,item,toggle.checked,target) : repositoryUI.supports?.(item) ? openNotificationSource(toggle,repositoryUI.channel,item.id,target) : polling.metadata(item) ? openNotificationSource(toggle,"polling",item.id,target) : onboardingUI.initializeMemberNotifications(item,target,toggle.checked));
+    toggle.addEventListener("change",()=>notificationConfigured(item,notificationView(ws,item,target)) ? togglePlatformNotification(ws,item,toggle.checked,target) : repositoryUI.supports?.(item) ? openNotificationSource(toggle,repositoryUI.forProvider(item.provider)?.connection.channel,item.id,target) : polling.metadata(item) ? openNotificationSource(toggle,"polling",item.id,target) : onboardingUI.initializeMemberNotifications(item,target,toggle.checked));
     const issue=document.createElement("p");issue.className="notification-source-issue";issue.setAttribute("role","status");issue.textContent=notificationIssue(ws,item,view);issue.hidden=!issue.textContent;
     row.append(detail,toggle,...(arrow ? [arrow] : []),issue);return row;
   }
@@ -220,7 +220,7 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
   async function togglePlatformNotification(ws, item, enabled, target=activeNotificationTarget(ws)) {
     if(ws!==workspaceUI.workspaceView || !ws.notificationsConnected || ws.notificationToggle || sourceNotifications()?.coordinatorState(ws).sending || ws.messagesSending || roomsUI.managementBusy())return;
     if(sourceUI.supports(item))return sourceNotifications()?.toggle(ws,item,enabled,target);
-    const view=notificationView(ws,item,target);if(polling.metadata(item))return polling.toggle(ws,item,target,view,enabled);if(repositoryUI.supports?.(item))return repositoryNotifications()?.change("configure",{view,enabled,target});if(!notificationConfigured(item,view) || notificationWritePending(ws,notificationScopeKey(target,item.id)))return;
+    const view=notificationView(ws,item,target);if(polling.metadata(item))return polling.toggle(ws,item,target,view,enabled);if(repositoryUI.supports?.(item))return repositoryUI.forProvider(item.provider)?.notifications?.change("configure",{view,enabled,target});if(!notificationConfigured(item,view) || notificationWritePending(ws,notificationScopeKey(target,item.id)))return;
     const epoch=state.catalog.service_epoch,scope=ws.notificationScope,key=notificationScopeKey(target,item.id);
     beginNotificationWrite(ws,key);
     const revisionKey="messagesRevision";ws[revisionKey]=(ws[revisionKey] || 0)+1;
@@ -282,7 +282,7 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     const reading=ws?.notificationDetailReadState;
     const unavailable=!reading?.pending && !connected;
     $("notification-detail").setAttribute("aria-busy",String(!!reading?.pending));
-    larkNotifications()?.show(messages && connected);sourceNotifications()?.show(ws?.notificationChannel!=="polling" && !messages && !repositorySource && connected);repositoryNotifications()?.show();
+    for (const settings of profileUI.all()) settings.notifications?.show(settings === profileUI.forProvider(item?.provider) && messages && connected);sourceNotifications()?.show(ws?.notificationChannel!=="polling" && !messages && !repositorySource && connected);for (const settings of repositoryUI.all()) settings.notifications?.show();
     notice("notification-notice",ws?.notificationHistory || (reading?.pending ? reading.slow ? "正在读取通知设置…" : "" : unavailable ? "通知状态暂不可读，请刷新。" : item && item.validation?.status!=="valid" ? "账号需要核验，请在管理平台中处理。" : ""));
     $("notification-reload").hidden=!unavailable || !!ws?.notificationHistory;
     const configured=item && notificationConfigured(item,view),enabled=configured ? !!view.config.enabled : messages ? !!ws?.messages?.config.enabled : !!sourceNotifications()?.coordinatorState(ws).draft?.enabled;
@@ -308,7 +308,7 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     rememberNotificationDraft(ws);
     const key=notificationScopeKey(target,platformID),same=ws.notificationScope===key;
     notificationFocus=opener;
-    ws.notificationTarget=structuredClone(target);ws.notificationScope=key;ws.notificationChannel=channel==="polling" ? "polling" : channel===repositoryUI.channel ? repositoryUI.channel : channel==="messages" ? "messages" : channel==="tools" ? "tools" : (sourceNotifications()?.channel || "unavailable");ws.notificationPlatformID=platformID;ws.notificationHistory="";
+    ws.notificationPlatformID=platformID;ws.notificationTarget=structuredClone(target);ws.notificationScope=key;ws.notificationChannel=channel==="polling" ? "polling" : channel===repositoryUI.channel ? repositoryUI.channel : channel==="messages" ? "messages" : channel==="tools" ? "tools" : (sourceNotifications()?.channel || "unavailable");ws.notificationPlatformID=platformID;ws.notificationHistory="";
     if(!same){
       stopRangeChatSearch();sourceNotifications()?.resetScope(ws);ws.messagesRevision=(ws.messagesRevision || 0)+1;
       ws.messagesSending=false;ws.notificationToggle=null;ws.notificationToggleError=null;ws.notificationObservationConflict=null;

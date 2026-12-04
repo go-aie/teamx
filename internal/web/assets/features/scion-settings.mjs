@@ -16,19 +16,21 @@ export function createScionSettings(context) {
     if (!connection) return;
     notifications.stop();
     for(const option of $("workspace-kind").querySelectorAll('option[value="scion"]'))option.remove();
-    if (!$("connection-form").hidden && connectionsUI.connectionIsRepository()) connectionsUI.showPlatformList();
+    if (!$("connection-form").hidden && supports($("connection-provider").value)) connectionsUI.showPlatformList();
     connection.dispose(); releaseTime();
     // Attention is a shared control and must survive removal of this panel.
     if ($("notification-attention").parentElement === $("scion-attention-slot")) $("notification-body-attention").append($("notification-attention"));
     const ws = workspaceUI.workspaceView;
     if (ws) {
       ws.repositoryRevision = (ws.repositoryRevision || 0) + 1;
-      delete ws.repositorySource; delete ws.repositoryDrafts; delete ws.repositorySources;
-      if (ws.notificationChannel === "workitems") $("notification-detail").close();
+      const owns = id => ws.allPlatforms?.some(p=>p.id===id && supports(p)) || ws.repositorySources?.some(v=>v.platform_id===id && supports(v));
+      if (owns(ws.notificationPlatformID) && ws.notificationChannel === "workitems") $("notification-detail").close();
+      if (owns(ws.repositorySource?.draft?.platform_id)) delete ws.repositorySource;
+      for (const [key,draft] of ws.repositoryDrafts || []) if (owns(draft.draft?.platform_id)) ws.repositoryDrafts.delete(key);
+      ws.repositorySources = ws.repositorySources?.filter(v=>!supports(v));
     }
-    $("platform-connection-settings").replaceChildren();
-    $("platform-notification-settings").replaceChildren();
-    $("platform-connection-settings").hidden = true;
+    $("connection-scion-row").remove();
+    $("notification-panel-workitems").remove();
     connection = notifications = releaseTime = null;
   }
   const supports = item => (typeof item === "string" ? item : item?.provider) === "scion";

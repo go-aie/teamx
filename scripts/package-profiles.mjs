@@ -6,12 +6,25 @@ const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
 export const profileNames = ['core', 'standard', 'full'];
 export const readProfileLock = () => json(p.join(root, 'packaging/dependencies.lock.json'));
 export const deliveryPolicyPath = 'build/recipe/platform-delivery.json';
-export function readDeliveryPolicy() {
- const policy = json(p.join(root, deliveryPolicyPath));
+export function readDeliveryPolicy(sourceRoot = root) {
+ return validateDeliveryPolicy(json(p.join(sourceRoot, deliveryPolicyPath)));
+}
+export function validateDeliveryPolicy(policy) {
  must([1,2].includes(policy.schema_version), 'Unknown platform delivery schema');
  const defaults = policy.schema_version === 1 ? Object.keys(policy.platforms).sort() : policy.default_platforms;
  must(Array.isArray(defaults) && new Set(defaults).size === defaults.length &&
   JSON.stringify(defaults) === JSON.stringify([...defaults].sort()) && defaults.every(name=>Object.hasOwn(policy.platforms,name)), 'Invalid default platforms');
+ if (Object.hasOwn(policy, 'product_defaults')) {
+  must(policy.schema_version === 2 && policy.product_defaults && typeof policy.product_defaults === 'object' &&
+   !Array.isArray(policy.product_defaults) && JSON.stringify(Object.keys(policy.product_defaults).sort()) === JSON.stringify([...profileNames].sort()), 'Invalid product defaults');
+  for (const entry of Object.values(policy.product_defaults)) {
+   must(entry && JSON.stringify(Object.keys(entry).sort()) === JSON.stringify(['platforms', 'resource_variant']) &&
+    Array.isArray(entry.platforms) && new Set(entry.platforms).size === entry.platforms.length &&
+    JSON.stringify(entry.platforms) === JSON.stringify([...entry.platforms].sort()) &&
+    entry.platforms.every(name => Object.hasOwn(policy.platforms, name)) &&
+    ['legacy-full/v1', 'selected/v1'].includes(entry.resource_variant), 'Invalid product default selection');
+  }
+ }
  return {...policy, default_platforms: defaults};
 }
 
@@ -84,6 +97,25 @@ export function validateComposition(c) {
   must(c.default === (JSON.stringify(c.platforms) === JSON.stringify(names) && c.entries.length === names.length), 'Composition default mismatch');
 }
 
+// Only implicit product builds use these defaults. Old manifests and explicit
+// recipes without platforms retain default_platforms and legacy resources.
+export function productSelection(profile, policy = readDeliveryPolicy()) {
+  must(profileNames.includes(profile), 'Invalid product profile');
+  return structuredClone(policy.product_defaults?.[profile] ??
+    { platforms: policy.default_platforms, resource_variant: 'legacy-full/v1' });
+}
+export function productComposition(profile, policy = readDeliveryPolicy()) {
+  const selected = productSelection(profile, policy);
+  const entries = selected.platforms.map(name => 'github.com/go-aie/teamx/builtin/platforms/' + name);
+  const identity = { schema_version: 1, entries, fixed_base: 'file-dsh/v1', resource_variant: selected.resource_variant };
+  return { ...identity, platforms: selected.platforms,
+    default: JSON.stringify(selected.platforms) === JSON.stringify(policy.default_platforms), id: hash(JSON.stringify(identity)) };
+}
+export function isProductDefault(profile, composition) {
+  validateComposition(composition);
+  return composition.id === productComposition(profile).id;
+}
+
 // Default assets keep the established channel names. Custom deliveries share
 // the service release identity, including the full stable composition digest.
 export function packageName(version, target, profile, composition) {
@@ -91,5 +123,5 @@ export function packageName(version, target, profile, composition) {
   must(/^[A-Za-z0-9][A-Za-z0-9._-]{0,150}$/.test(version), 'Invalid package version');
   must(/^(darwin|linux)-(amd64|arm64)$/.test(target), 'Invalid package target');
   must(profileNames.includes(profile), 'Invalid package profile');
-  return `teamx-${version}-${target}-${profile}${composition && !composition.default ? '-' + composition.id : ''}`;
+  return `teamx-${version}-${target}-${profile}${composition && !composition.default && !isProductDefault(profile, composition) ? '-' + composition.id : ''}`;
 }

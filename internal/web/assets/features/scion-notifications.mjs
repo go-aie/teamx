@@ -23,7 +23,7 @@ export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roo
     (ws.repositoryDrafts ||= new Map()).set(key,ws.repositorySource);
   }
   function accept(ws) {
-    const s=ws.repositorySource;if(!s || s.busy)return;
+    const s=ws.repositorySource;if(!s || s.busy || !ws.allPlatforms?.some(p=>p.id===s.draft.platform_id && p.provider==="scion"))return;
     const next=ws.repositorySources?.find(v=>v.platform_id===s.draft.platform_id && sameTarget(v.config.target,s.draft.target));
     if(next){if(s.dirty){s.view={...s.view,workspace:next.workspace};}else{s.view=next;s.draft=structuredClone(next.config);}}
   }
@@ -94,11 +94,11 @@ export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roo
     finally{dir.loading=false;dir.controller=null;searches.delete(dir);if(current())show();}
   }
   function show() {
-    const ws=active(),s=ws?.repositorySource,panel=$("notification-panel-workitems"),visible=ws?.notificationChannel==="workitems" && !!s && s.key===ws.notificationScope && !ws.notificationHistory;
+    const ws=active(),s=ws?.repositorySource,panel=$("notification-panel-workitems"),visible=ws?.notificationChannel==="workitems" && ws.allPlatforms?.some(p=>p.id===ws.notificationPlatformID && p.provider==="scion") && !!s && s.key===ws.notificationScope && !ws.notificationHistory;
     panel.hidden=!visible;if(!visible)return;
     fill();const locked=!!s.view.subscription_id,busy=!!s.busy || !ws.notificationsConnected || roomsUI.managementBusy();
     showRepositories(ws,s,busy,locked);
-    const offer=ws.data?.scion_workspace_offer,workspaceOption=!locked && s.draft.enabled && !!offer;
+    const offer=(ws.data?.notification_workspace_offers?.find(offer=>offer.provider==="scion" && offer.channel==="workitems") || ws.data?.scion_workspace_offer),workspaceOption=!locked && s.draft.enabled && !!offer;
     if(workspaceOption && !s.workspaceChoice)s.workspaceChoice={enabled:true,workspace_version:offer.workspace_version};
     $("scion-workspace-option").hidden=!workspaceOption;
     $("scion-workspace-enabled").checked=!!s.workspaceChoice?.enabled;$("scion-workspace-enabled").disabled=busy;
@@ -141,7 +141,7 @@ export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roo
     try {
       const body={service_epoch:epoch,...ws.room,caller:{kind:"human",id:ws.operator},provider:"scion",channel:"workitems",subscription_id:source.subscription_id || "",subscription_version:source.subscription_version || 0};
       if(action==="sync")body.target=source.config.target;else body.config=cfg;
-      if(action==="configure" && !view && !source.subscription_id && cfg.enabled && ws.data?.scion_workspace_offer && s.workspaceChoice?.enabled) {
+      if(action==="configure" && !view && !source.subscription_id && cfg.enabled && (ws.data?.notification_workspace_offers?.find(offer=>offer.provider==="scion" && offer.channel==="workitems") || ws.data?.scion_workspace_offer) && s.workspaceChoice?.enabled) {
         s.workspaceOperationID ||= randomUUID().replaceAll("-","");
         body.workspace={...s.workspaceChoice,operation_id:s.workspaceOperationID};
       }

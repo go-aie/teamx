@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit eight public platform compositions; retain failures and evidence per cell.
+"""Audit public platform compositions; retain failures and evidence per cell.
 
 This is the P2r.2 product-entry gate, not P5 packaging or real-provider acceptance.
 """
@@ -22,7 +22,9 @@ PROVIDERS = ('gitlab', 'lark', 'scion', 'gmail')
 CHANNELS = {'gitlab': ('events', 'todos'), 'lark': ('messages',), 'scion': ('workitems',), 'gmail': ('messages',)}
 LABELS = {'gitlab': 'GitLab', 'lark': 'Lark', 'scion': 'Scion', 'gmail': 'Gmail'}
 PREFIX = 'github.com/go-aie/teamx/'
-PURE_VALUE_PACKAGES = {
+# These checks constrain selected native value contracts. They never exempt
+# their packages from the unselected-provider dependency gate below.
+NATIVE_VALUE_CONTRACTS = {
     PREFIX + 'internal/platform/gitlab/types': set(),
     PREFIX + 'internal/platform/lark/types': {PREFIX + 'internal/platform', PREFIX + 'internal/identity'},
     PREFIX + 'internal/platform/scion/types': set(),
@@ -71,12 +73,12 @@ def owner_of(package):
 
 def dependencies(packages, selected, entry="example.com/teamx-platform-matrix/cmd/teamx"):
     for package in packages:
-        if package['ImportPath'] in PURE_VALUE_PACKAGES:
+        if package['ImportPath'] in NATIVE_VALUE_CONTRACTS:
             for imported in package.get('Imports', []):
                 assert not (imported in ('os', 'syscall') or
                             imported.startswith(('os/', 'syscall/'))), (package['ImportPath'], imported)
             for dep in package.get('Deps', []):
-                assert not (('.' in dep.split('/')[0] and dep not in PURE_VALUE_PACKAGES[package['ImportPath']]) or
+                assert not (('.' in dep.split('/')[0] and dep not in NATIVE_VALUE_CONTRACTS[package['ImportPath']]) or
                             dep in ('net', 'os/exec', 'net/http') or dep.startswith('net/http/')), (package['ImportPath'], dep)
     graph = {p['ImportPath']: p.get('Imports', []) for p in packages}
     paths, pending = {entry: [entry]}, collections.deque([entry])
@@ -109,6 +111,8 @@ def source_inputs(packages, root):
 def m1_query_probe(cell, binary, env, packages, selected):
     """One migrated family only. Retain the other Room implementations visibly."""
     allowed = json.loads((Path(__file__).with_name('m1-residuals.json')).read_text())
+    for key in ('room_provider_files', 'room_handler_methods', 'unselected_contract_packages'):
+        assert allowed[key] == [], 'completed migration allowlist must stay empty: ' + key
     result = command(['go', 'tool', 'nm', str(binary)], cell, env)
     assert result['exit'] == 0, result['stderr']
     (cell / 'go-tool-nm.txt').write_text(result['stdout'])
@@ -514,8 +518,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--teamx-root', required=True)
     parser.add_argument('--output', required=True)
-    parser.add_argument('--platforms', nargs='*', choices=PROVIDERS,
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--platforms', nargs='*', choices=PROVIDERS,
                         help='Check only this platform set; omit to check all eight combinations.')
+    selection.add_argument('--all-combinations', action='store_true',
+                           help='M3 joint gate: check all 16 selections of the four built-in platforms.')
     args = parser.parse_args()
     root, out = Path(args.teamx_root).resolve(), Path(args.output).resolve()
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -526,8 +533,13 @@ def main():
               'dirty': command(['git', 'status', '--porcelain'], root, env)['stdout'], 'combinations': []}
     # Keep the complete configuration first, followed by the empty and subset products.
     masks = (7, 0, 1, 2, 4, 3, 5, 6)
-    if args.platforms is not None:
+    if args.all_combinations:
+        masks = (15,) + tuple(range(15))
+    elif args.platforms is not None:
         masks = (sum(1 << i for i, p in enumerate(PROVIDERS) if p in args.platforms),)
+    result['expected_combinations'] = len(masks)
+    result['selection_mode'] = 'all-four-platforms' if args.all_combinations else 'explicit' if args.platforms is not None else 'original-eight'
+    shared_inputs = {}
     for mask in masks:
         selected = sorted(p for i, p in enumerate(PROVIDERS) if mask & 1 << i)
         name = '-'.join(selected) or 'none'
@@ -551,6 +563,8 @@ def main():
             row['excluded_dependency_violations'] = dependencies(packages, selected)
             row['dependency_gate'] = 'failed' if row['excluded_dependency_violations'] else 'passed'
             inputs = source_inputs(packages, root)
+            for path, digest in inputs.items():
+                assert shared_inputs.setdefault(path, digest) == digest, 'production input changed between cells: ' + path
             save(cell / 'source-inputs.json', inputs)
             row['source_inputs_sha256'] = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
             binary = cell / 'teamx'
@@ -575,6 +589,11 @@ def main():
         save(out / 'result.json', result)
         print(name + ': ' + row['status'] + (': ' + row['error'] if 'error' in row else ''), flush=True)
     result['status'] = 'failed' if any(c['status'] == 'failed' for c in result['combinations']) else 'smoke-passed'
+    actual_sets = {tuple(c['selected']) for c in result['combinations']}
+    result['unique_combinations'] = len(actual_sets)
+    assert len(actual_sets) == len(masks), 'incomplete or duplicate selections'
+    assert all((root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == digest
+               for path, digest in shared_inputs.items()), 'production inputs changed after a cell completed'
     result['limits'] = ['No real provider accounts, models or remote business writes.',
                         'No populated-account worker, credential recovery or saved-data acceptance in this fresh-root smoke.',
                         'No filesystem tracing of CLI existence probes; native execution tripwires only.',

@@ -32,22 +32,7 @@ func notificationApplication() *platforms.NotificationApplication {
 				return e.Execute(ctx, scionNotificationAccess(q), args...)
 			}, q, name)
 		},
-		Process: &platforms.NotificationProcess{OutputLimit: scion.MaxNotificationOutput, Error: func(code int, data []byte, preparation error) error {
-			if preparation != nil {
-				switch preparation.Error() {
-				case "identity_mismatch":
-					return notification.ErrConflict
-				case "credential_unavailable", "credential_rejected":
-					return platform.ErrCredential
-				default:
-					return notificationQueryError(preparation.Error())
-				}
-			}
-			if code != 0 {
-				return notificationQueryError((Accounts{}).NativeErrorCode(code, data))
-			}
-			return nil
-		}},
+
 		Inspect: func(state notification.State) (any, bool) {
 			s, ok := platforms.NotificationNative(state).(scion.State)
 			if !ok {

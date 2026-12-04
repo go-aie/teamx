@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-
-	"github.com/go-aie/teamx/internal/platform"
 )
 
 // Requires manager.mu. The caller supplies a validated effective Workspace or a
@@ -101,7 +99,7 @@ func (m *roomManager) prepareWorkspacePlatform(ctx context.Context, req *workspa
 		host.Run = m.platformWorkspaceExecute(req.RoomIdentity, normalized, runIsolatedPreparation)
 	}
 	host.VerifyProject = func(ctx context.Context, project string) (int64, error) {
-		return m.verifyAccountProject(ctx, req.RoomIdentity, resolved.account, platform.Secret{}, project, verify)
+		return m.verifyAccountProject(ctx, req.RoomIdentity, resolved.account, project, verify)
 	}
 	result, err := app.Verify(ctx, host, workspaceApplicationRequest(managedRoomConfig{RoomIdentity: req.RoomIdentity, Workspace: &normalized}, true))
 	if err != nil {

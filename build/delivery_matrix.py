@@ -29,6 +29,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--cache', type=Path, default=ROOT / '.packaging/cache')
+    parser.add_argument('--products', action='store_true', help='M4 bounded products: implicit core/standard/full, old explicit core and one custom selected archive')
     parser.add_argument('--resume', action='store_true', help='recheck retained archives in an existing evidence directory')
     parser.add_argument('--jobs', type=int, choices=(1, 2), default=1, help='independent archive builds and isolated installations')
     parser.add_argument('--archives-only', action='store_true', help='native archive gate only; Linux systemd installation uses linux_delivery_matrix.py')
@@ -75,7 +76,7 @@ def main():
             manifest[relative] = matrix.sha(target)
         gate.save(out / ('source-' + destination.name + '.json'), manifest)
 
-    def package(source, name, selected, profile):
+    def package(source, name, selected, profile, variant="selected/v1", implicit=False):
         cell = out / name
         cell.mkdir(exist_ok=args.resume)
         recipe = cell / 'input.json'
@@ -85,11 +86,13 @@ def main():
         while args.resume and list(cell.glob('.*.build-lock')):
             assert time.monotonic() < deadline, f'inspect active output lock in {cell}'
             time.sleep(1)
-        gate.save(recipe, {'schema_version': 1, 'teamx_version': 'v0.0.0', 'platforms': selected,
-                          'resource_variant': 'selected/v1', 'profile': profile})
+        if not implicit:
+            value = {'schema_version': 1, 'teamx_version': 'v0.0.0', 'profile': profile}
+            if name != 'legacy-core': value.update(platforms=selected, resource_variant=variant)
+            gate.save(recipe, value)
         if not args.resume or not list(cell.glob('*.tar.gz')):
             run(name + '-package', ['node', source / 'scripts/package.mjs', '--offline', '--smoke', 'full',
-                                   '--profile', profile, '--recipe', recipe, '--cache-dir', args.cache.resolve(),
+                                   '--profile', profile, *([] if implicit else ['--recipe', recipe]), '--cache-dir', args.cache.resolve(),
                                    '--output-dir', cell], source)
         archives = list(cell.glob('*.tar.gz'))
         assert len(archives) == 1
@@ -103,8 +106,11 @@ def main():
             composition = manifest['composition']
             assert composition['platforms'] == selected
             assert manifest['build']['packaging_contract'] == 'delivery/v1'
-            assert composition['resource_variant'] == 'selected/v1'
-            assert composition['default'] or stem.endswith('-' + composition['id'])
+            assert composition['resource_variant'] == variant
+            expected_name = run(name + '-name', ['node', '--input-type=module', '-e',
+                "import {packageName} from './scripts/package-profiles.mjs'; console.log(packageName(...JSON.parse(process.argv[1])))",
+                json.dumps([manifest['version'], manifest['target'], profile, composition])], source).strip()
+            assert stem == expected_name
             binary = read('bin/teamx')
             assert matrix.hashlib.sha256(binary).hexdigest() == manifest['build']['binary_sha256']
             for provider, paths in inventory['platforms'].items():
@@ -130,6 +136,33 @@ def main():
                     owner = gate.owner_of(package)
                     assert owner is None or owner in selected, package
         if profile == 'core':
+            if not selected:
+                symbol_cell = cell / 'archive-symbols'
+                symbol_cell.mkdir(exist_ok=args.resume)
+                cli_symbols = symbol_cell / 'teamx'
+                cli_symbols.write_bytes(binary)
+                cli_symbols.chmod(0o700)
+                compiled = {}
+                for item in record['inputs']:
+                    for path in item['files']:
+                        if not path.endswith('.go'): continue
+                        package = item['module'] + '/' + str(Path(path).parent)
+                        compiled.setdefault(package, {'ImportPath': package, 'GoFiles': []})['GoFiles'].append(Path(path).name)
+                packages = list(compiled.values())
+                gate.m1_query_probe(symbol_cell, cli_symbols, env, packages, selected)
+                gate.m2a_scion_probe(symbol_cell, cli_symbols, env, packages, selected)
+                gate.m2c_lark_probe(symbol_cell, cli_symbols, env, packages, selected)
+                gate.m2d_gmail_probe(symbol_cell, cli_symbols, env, packages, selected)
+                gate.m2b_migrated_families_probe(symbol_cell, selected, packages)
+                runtime_receipt = cell / 'archive-runtime.json'
+                if runtime_receipt.exists():
+                    assert json.loads(runtime_receipt.read_text())['binary_sha256'] == matrix.sha(cli_symbols)
+                else:
+                    assert not (cell / 'archive-runtime').exists(), 'preserve incomplete runtime probe before retry'
+                    (cell / 'archive-runtime').mkdir()
+                    runtime = gate.smoke(cell / 'archive-runtime', cli_symbols, env, selected, guidance=True)
+                    gate.save(runtime_receipt, {'status': 'passed', 'binary_sha256': matrix.sha(cli_symbols), 'runtime': runtime})
+                cli_symbols.unlink()
             cli = cell / 'core-cli'
             cli.write_bytes(binary)
             cli.chmod(0o700)
@@ -147,6 +180,16 @@ def main():
         report = json.loads((cell / (stem + '-report.json')).read_text())
         assert report['status'] == 'passed' and report['smoke_level'] == 'full'
         assert report['archive_sha256'] == matrix.sha(archive)
+        if args.products:
+            transport = cell / 'transport'
+            transport.mkdir(exist_ok=args.resume)
+            for suffix in ('.tar.gz', '.tar.gz.sha256', '-report.json', '-timing.json'):
+                original, copied = cell / (stem + suffix), transport / (stem + suffix)
+                if not copied.exists(): os.link(original, copied)
+            receipt = run(name + '-snapshot', ['node', '--input-type=module', '-e',
+                "import {inspectSnapshot} from './scripts/package-ci.mjs'; console.log(JSON.stringify(inspectSnapshot(...JSON.parse(process.argv[1]))))",
+                json.dumps([str(transport), manifest['target'], profile, manifest['source']['commit']])], source)
+            gate.save(cell / 'snapshot.json', json.loads(receipt))
         row = {'name': name, 'archive': str(archive), 'sha256': matrix.sha(archive),
                'manifest_sha256': report['manifest_sha256'], 'composition': composition,
                'profile': profile, 'target': manifest['target'], 'delivery': manifest['delivery'],
@@ -167,10 +210,23 @@ def main():
         def standard_package(mask):
             selected = [p for i, p in enumerate(gate.PROVIDERS) if mask & 1 << i]
             return package(source, '-'.join(selected) or 'none', selected, 'standard')
-        with ThreadPoolExecutor(max_workers=args.jobs) as workers:
-            standard = list(workers.map(standard_package, (7, 0, 1, 2, 4, 3, 5, 6)))
-        for selected in (list(gate.PROVIDERS), []):
-            package(source, ('-'.join(selected) or 'none') + '-core', selected, 'core')
+        if args.products:
+            products = [('product-standard', ['gitlab', 'lark', 'scion'], 'standard', 'legacy-full/v1', True),
+                        ('custom-gmail', ['gmail'], 'standard', 'selected/v1', False),
+                        ('product-core', [], 'core', 'selected/v1', True),
+                        ('legacy-core', ['gitlab', 'lark', 'scion'], 'core', 'legacy-full/v1', False)]
+            if os.uname().sysname == 'Darwin':
+                products.append(('product-full', ['gitlab', 'lark', 'scion'], 'full', 'legacy-full/v1', True))
+            else:
+                summary['full'] = 'not packaged: existing Linux git_tls_runtime blocker retained'
+            with ThreadPoolExecutor(max_workers=args.jobs) as workers:
+                rows = list(workers.map(lambda cell: package(source, *cell), products))
+            standard = rows[:2]
+        else:
+            with ThreadPoolExecutor(max_workers=args.jobs) as workers:
+                standard = list(workers.map(standard_package, (7, 0, 1, 2, 4, 3, 5, 6)))
+            for selected in (list(gate.PROVIDERS), []):
+                package(source, ('-'.join(selected) or 'none') + '-core', selected, 'core')
         # A new Git identity in a disposable checkout produces an actual second
         # dev version without editing binary bytes or rewriting Build records.
         next_source = out / 'next-source'
@@ -178,19 +234,20 @@ def main():
             freeze(next_source)
             run('next-version', ['git', '-c', 'user.name=TeamX acceptance', '-c', 'user.email=acceptance@example.invalid',
                                  '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-m', 'Isolated P5b.4 upgrade version'], next_source)
-        next_row = package(next_source, 'none-next', [], 'standard')
+        next_row = (package(next_source, 'standard-next', ['gitlab', 'lark', 'scion'], 'standard', 'legacy-full/v1', True)
+                    if args.products else package(next_source, 'none-next', [], 'standard'))
         if args.archives_only:
             summary.update(status='passed', scope='archives only; no service installation')
             return
         def install(row):
             name = row['name']
             installed = out / ('installed-' + name)
-            other = standard[1] if row['composition']['platforms'] else standard[0]
+            other = (standard[1] if row == standard[0] else standard[0]) if args.products else (standard[1] if row['composition']['platforms'] else standard[0])
             runtime_env = dict(env, TEAMX_TEST_SERVICE_ARCHIVE=row['archive'],
                                TEAMX_TEST_SERVICE_OUTPUT=str(installed), TEAMX_TEST_SERVICE_OTHER_ARCHIVE=other['archive'])
             if row['composition']['platforms'] and not row['composition']['default']:
                 runtime_env['TEAMX_TEST_SERVICE_SMOKE_ONLY'] = '1'
-            if not row['composition']['platforms']:
+            if not row['composition']['platforms'] or args.products and row == standard[0]:
                 runtime_env['TEAMX_TEST_SERVICE_NEXT_ARCHIVE'] = next_row['archive']
             if not args.resume or not (installed / 'report.json').exists():
                 assert not installed.exists(), 'inspect incomplete native installation before retrying'
@@ -201,7 +258,8 @@ def main():
             assert report['composition'] == row['composition'] and report['archive_sha256'] == row['sha256']
             # Use the existing verified browser toolchain, but load only HTTP
             # bytes fetched from the installed archive by the native test.
-            run(name + '-installed-browser', ['node', ROOT / 'internal/web/tests/selected_resources_browser.mjs',
+            if row['composition']['resource_variant'] == 'selected/v1':
+                run(name + '-installed-browser', ['node', ROOT / 'internal/web/tests/selected_resources_browser.mjs',
                                               installed / 'served-assets', json.dumps(row['composition']['platforms']),
                                               installed / 'browser'])
             guidance = installed / 'guidance'

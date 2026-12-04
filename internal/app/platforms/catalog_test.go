@@ -1,7 +1,10 @@
 package platforms_test
 
 import (
+	"context"
 	"encoding/json"
+	accountplatform "github.com/go-aie/teamx/testdata/account-platform"
+	repositoryplatform "github.com/go-aie/teamx/testdata/repository-platform"
 	"reflect"
 	"testing"
 	"time"
@@ -274,15 +277,14 @@ func TestNotificationApplicationSelectionIsValidatedAndDetached(t *testing.T) {
 	}
 	id := notification.SourceID{Provider: "scion", Channel: "workitems"}
 	a, ok := c.NotificationApplication(id)
-	if !ok || a.Process == nil {
+	if !ok || a.Inspect == nil {
 		t.Fatal("selected notification application missing")
 	}
-	expected := a.Process.OutputLimit
-	a.Process.OutputLimit = 0
+	a.Inspect = nil
 	d := c.Definitions()[0]
-	d.Sources[0].Application.Process.OutputLimit = 1
+	d.Sources[0].Application.Inspect = nil
 	current, ok := c.NotificationApplication(id)
-	if !ok || current.Process.OutputLimit != expected {
+	if !ok || current.Inspect == nil {
 		t.Fatal("application query mutated catalog")
 	}
 	if _, ok = c.NotificationApplication(notification.SourceID{Provider: "gitlab", Channel: "todos"}); ok {
@@ -292,7 +294,6 @@ func TestNotificationApplicationSelectionIsValidatedAndDetached(t *testing.T) {
 		func(s *platforms.Source) { s.BindExecution = nil },
 		func(s *platforms.Source) { s.Application.Configure = nil },
 		func(s *platforms.Source) { s.Application.Inspect = nil },
-		func(s *platforms.Source) { s.Application.Process.Error = nil },
 	} {
 		if _, err := platforms.NewCatalog(func() platforms.Definition { d := scionplatform.Definition(); change(&d.Sources[0]); return d }); err == nil {
 			t.Fatal("incomplete application accepted")
@@ -443,4 +444,90 @@ func TestSelectedProfileAndRangeMetadataIsFrozen(t *testing.T) {
 	if c.SelectionProvider(platforms.SelectionInput{}) != "lark" {
 		t.Fatal("lost original implicit selection")
 	}
+}
+
+// A second repository family must be admitted by identity, while incompatible
+// legacy/coupled owners and mismatched paths still fail at static composition.
+func TestNotificationWorkspaceSourceLookup(t *testing.T) {
+	first := scionplatform.Definition()
+	second := repositoryplatform.Definition("controlled-repo", repositoryCatalogNative{Endpoint: accountplatform.Endpoint{Provider: "controlled-repo"}})
+	catalog, err := platforms.NewCatalog(func() platforms.Definition { return first }, func() platforms.Definition { return second })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.NotificationWorkspaceSources()) != 2 {
+		t.Fatal("second contribution excluded")
+	}
+	for _, id := range []notification.SourceID{{Provider: "scion", Channel: "workitems"}, {Provider: "controlled-repo", Channel: "updates"}} {
+		app, ok := catalog.NotificationWorkspace(id)
+		if !ok || app.Directory != id.Provider+"-workspace-intents" {
+			t.Fatal(app, ok)
+		}
+		got, ok := catalog.NotificationWorkspaceSource(id.Provider)
+		if !ok || got != id {
+			t.Fatal(got, ok)
+		}
+		app.Directory = "changed"
+		again, _ := catalog.NotificationWorkspace(id)
+		if again.Directory == app.Directory {
+			t.Fatal("mutable lookup leaked")
+		}
+	}
+	for _, id := range []notification.SourceID{{Provider: "missing", Channel: "workitems"}, {Provider: "scion", Channel: "updates"}, {Provider: "controlled-repo", Channel: "workitems"}} {
+		if _, ok := catalog.NotificationWorkspace(id); ok {
+			t.Fatal("unselected identity borrowed implementation", id)
+		}
+	}
+	if second.Sources[0].Application.LegacyMember != nil || second.NotificationGroup != nil {
+		t.Fatal("second family inherited historical protocol")
+	}
+	for _, change := range []func(*platforms.Definition){
+		func(d *platforms.Definition) {
+			d.Sources[0].Application.Settings.Repository.Workspace.Directory = "scion-workspace-intents"
+		},
+		func(d *platforms.Definition) {
+			d.Sources[0].Application.Settings.Repository.Workspace.RetryPath = "/v1/platform/scion/workspace/retry"
+		},
+		func(d *platforms.Definition) { d.Sources[0].Application.Settings.Repository.Workspace.Observe = nil },
+		func(d *platforms.Definition) { d.Workspace = nil },
+		func(d *platforms.Definition) { d.Selection.ValidDraft = nil },
+	} {
+		candidate := repositoryplatform.Definition("controlled-repo", repositoryCatalogNative{Endpoint: accountplatform.Endpoint{Provider: "controlled-repo"}})
+		change(&candidate)
+		if _, err := platforms.NewCatalog(func() platforms.Definition { return first }, func() platforms.Definition { return candidate }); err == nil {
+			t.Fatal("invalid second contribution accepted")
+		}
+	}
+	// Query namespaces remain shared across otherwise distinct providers.
+	for _, field := range []string{"route", "command"} {
+		firstQuery := gitlabplatform.Definition()
+		queryCatalog, err := platforms.NewCatalog(func() platforms.Definition { return firstQuery })
+		if err != nil {
+			t.Fatal(err)
+		}
+		candidate := repositoryplatform.Definition("controlled-repo", repositoryCatalogNative{Endpoint: accountplatform.Endpoint{Provider: "controlled-repo"}})
+		q := queryCatalog.AccountQueries("gitlab")
+		candidate.Queries = q
+		for i := range q.Routes {
+			if q.Routes[i].Audience == platforms.QueryHuman {
+				q.Routes[i].Path = "/v1/platform/controlled-repo/" + q.Routes[i].OperationID
+			}
+		}
+		if field == "command" {
+			q.Operations[0].OperationID = "other-projects"
+			q.Routes = []platforms.QueryRoute{{Method: "POST", Path: "/v1/platforms/other-projects", OperationID: "other-projects", Audience: platforms.QueryMember}}
+			q.Commands[0].Path = "/v1/platforms/other-projects"
+			q.Commands[0].OperationID = "other-projects"
+		}
+		if _, err := platforms.NewCatalog(func() platforms.Definition { return firstQuery }, func() platforms.Definition { return candidate }); err == nil {
+			t.Fatal("duplicate query namespace accepted", field)
+		}
+	}
+
+}
+
+type repositoryCatalogNative struct{ accountplatform.Endpoint }
+
+func (repositoryCatalogNative) Repository(context.Context, platform.AccountIdentity, string) (string, error) {
+	panic("static composition performed native I/O")
 }

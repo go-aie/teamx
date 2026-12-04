@@ -2,6 +2,8 @@
 
 维护者在本地确认版本可发布后，推送 `vX.Y.Z` tag；**Release** 工作流自动检查、构建、下载复验并发布 GitHub Release。构建开发快照见[打包指南](README.zh.md)；下载、安装和维护见[安装与运行](../docs/installation.zh.md)。
 
+M4 起，无配方 core 是空平台／`selected/v1` 基础协作产品；standard 仍为原三平台／`legacy-full/v1`，Gmail 显式可选。新旧 core 不属于常驻安装范围；旧显式配方和历史缺组合包保留原语义。下一版说明草稿见 [待发布说明](../docs/releases/unreleased.md)。发布说明须说明新旧 core 组合不同、旧数据应选择兼容配方，不能自动跨组合升级。产品默认包保留现有简洁文件名，发行检查继续按 manifest 的完整组合核验。
+
 正式矩阵固定为 macOS／Linux 的 arm64／amd64 四个平台 × core／standard，共 8 包，推荐 standard。full 保留为开发／实验包型，Linux full 的 Git/TLS 运行库缺项仍阻止组包；standard／full 同时包含固定 Scion CLI。发布流程简化不扩大真实系统、浏览器或设备的支持声明。
 
 ## 发布前准备

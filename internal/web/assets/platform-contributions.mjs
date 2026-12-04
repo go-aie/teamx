@@ -68,6 +68,7 @@ export function createSelectedPlatformMessages(providers, contributions = messag
 import {createLarkSettings,legacySelectionProvider,resetPreservationDetail} from "./features/lark-settings.mjs";
 import {createGitLabSettings} from "./features/gitlab-settings.mjs";
 import {createScionSettings} from "./features/scion-settings.mjs";
+import {createPlatformSettingsRole} from "./features/platform-settings.mjs";
 import {spaceCapabilities} from "./space-context.mjs";
 
 
@@ -78,17 +79,25 @@ export function createSelectedPlatformSettings(context) {
   const scion = createScionSettings(context);
   const source = createGitLabSettings(context);
   const gmail = {reconcile(){}};
+  const entries = [
+    {provider:"lark", role:"profile", settings:lark},
+    {provider:"scion", role:"repository", settings:scion},
+  ];
+  const ids = new Set();
+  for (const entry of entries) {
+    if (!entry.provider || ids.has(entry.provider) || !["repository","profile"].includes(entry.role)) throw Error("duplicate or invalid settings contribution");
+    ids.add(entry.provider);
+  }
   return {
-    source, scion, lark, profile:lark,
-    repository:scion,
+    source,
+    role:name => createPlatformSettingsRole(entries.filter(entry => entry.role === name),context,name==="profile" ? lark.connection : scion.connection),
     repositoryAuthorizationKey:"scion-card",
     authorizationReaders:[["gitlab",source.connection,()=>source.connection.authorization],["lark",lark.connection,()=>context.connectionsUI.platforms.auth],["scion",scion.connection,()=>context.connectionsUI.platforms.repositoryAuth],],
     reconcile(providers, identity) {
       gmail.reconcile(providers.some(p => p.provider === "gmail" && p.allowed), JSON.stringify(identity));
-      lark.reconcile(providers.some(p => p.provider === "lark" && p.allowed) && spaceCapabilities().lark !== false, JSON.stringify(identity));
       source.reconcile(providers.some(p => p.provider === "gitlab" && p.allowed) && spaceCapabilities().gitlab !== false, JSON.stringify(identity));
 
-      scion.reconcile(providers.some(p => p.provider === "scion" && p.allowed) && spaceCapabilities().scion !== false, JSON.stringify(identity));
+      for (const entry of entries) entry.settings.reconcile(providers.some(p => p.provider === entry.provider && p.allowed) && spaceCapabilities()[entry.provider] !== false, JSON.stringify(identity));
     },
   };
 }

@@ -17,9 +17,8 @@ export function createScionConnection({ env, runtime, connectionsUI, settingsUI,
     setSelectOptions("connection-scion-profile", [new Option("", item?.provider === "scion" ? item.cli_profile.profile : "")], item?.provider === "scion" ? item.cli_profile.profile : "");
   }
   function renderForm() {
-    const selected = connectionsUI.connectionIsRepository();
+    const selected = $("connection-provider").value === "scion";
     $("connection-scion-row").hidden = !selected;
-    $("platform-connection-settings").hidden = !selected;
     if (selected) {
       $("connection-name").placeholder = "公司 Scion";
       $("connection-url").placeholder = DEFAULT_SCION_ORIGIN;

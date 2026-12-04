@@ -3,6 +3,7 @@
 package delivery
 
 import (
+	"bytes"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
@@ -17,13 +18,26 @@ import (
 //go:embed policy.json
 var policyJSON []byte
 
+type productDefault struct {
+	Platforms       []string `json:"platforms"`
+	ResourceVariant string   `json:"resource_variant"`
+}
+
+func (p *productDefault) UnmarshalJSON(raw []byte) error {
+	type value productDefault
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	return d.Decode((*value)(p))
+}
+
 type Program struct {
 	Package     string `json:"package"`
 	Destination string `json:"destination"`
 }
 type Policy struct {
-	SchemaVersion    int      `json:"schema_version"`
-	DefaultPlatforms []string `json:"default_platforms"`
+	SchemaVersion    int                       `json:"schema_version"`
+	ProductDefaults  map[string]productDefault `json:"product_defaults,omitempty"`
+	DefaultPlatforms []string                  `json:"default_platforms"`
 	Platforms        map[string]struct {
 		Dependency string    `json:"dependency"`
 		Programs   []Program `json:"programs"`
@@ -31,9 +45,9 @@ type Policy struct {
 	Profiles map[string][]string `json:"profiles"`
 }
 
-var policy = func() Policy {
+func parsePolicy(raw []byte) Policy {
 	var p Policy
-	if err := json.Unmarshal(policyJSON, &p); err != nil || (p.SchemaVersion != 1 && p.SchemaVersion != 2) {
+	if err := json.Unmarshal(raw, &p); err != nil || (p.SchemaVersion != 1 && p.SchemaVersion != 2) {
 		panic("invalid generated delivery policy")
 	}
 	if p.SchemaVersion == 1 {
@@ -50,8 +64,30 @@ var policy = func() Policy {
 			panic("invalid default platform")
 		}
 	}
+
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &fields)
+	if _, exists := fields["product_defaults"]; exists {
+		if p.SchemaVersion != 2 || len(p.ProductDefaults) != 3 {
+			panic("invalid product defaults")
+		}
+		for _, profile := range []string{"core", "standard", "full"} {
+			entry, ok := p.ProductDefaults[profile]
+			if !ok || entry.Platforms == nil || !slices.IsSorted(entry.Platforms) ||
+				(entry.ResourceVariant != "legacy-full/v1" && entry.ResourceVariant != "selected/v1") {
+				panic("invalid product default")
+			}
+			for i, name := range entry.Platforms {
+				if _, ok := p.Platforms[name]; !ok || i > 0 && entry.Platforms[i-1] == name {
+					panic("invalid product platform")
+				}
+			}
+		}
+	}
 	return p
-}()
+}
+
+var policy = parsePolicy(policyJSON)
 
 type Composition struct {
 	SchemaVersion   int      `json:"schema_version"`
@@ -83,6 +119,36 @@ func DefaultComposition() Composition {
 	c.ID = c.digest()
 	return c
 }
+
+// ProductComposition is only for new implicit product builds. DefaultComposition
+// remains the interpretation of historical manifests without composition.
+func ProductComposition(profile string) (Composition, error) {
+	if _, ok := policy.Profiles[profile]; !ok {
+		return Composition{}, fmt.Errorf("unknown delivery profile %q", profile)
+	}
+	entry, ok := policy.ProductDefaults[profile]
+	if !ok {
+		return DefaultComposition(), nil
+	}
+	c := Composition{SchemaVersion: 1, Platforms: slices.Clone(entry.Platforms), Entries: []string{}, FixedBase: "file-dsh/v1", ResourceVariant: entry.ResourceVariant}
+	for _, name := range c.Platforms {
+		c.Entries = append(c.Entries, "github.com/go-aie/teamx/builtin/platforms/"+name)
+	}
+	c.Default = slices.Equal(c.Platforms, policy.DefaultPlatforms)
+	c.ID = c.digest()
+	return c, nil
+}
+
+// IsProductDefault compares the complete identity, including resource variant
+// and extension entries; it never changes Composition.Default's old meaning.
+func IsProductDefault(profile string, c Composition) bool {
+	if c.Validate() != nil {
+		return false
+	}
+	product, err := ProductComposition(profile)
+	return err == nil && c.ID == product.ID
+}
+
 func (c Composition) Validate() error {
 	if c.SchemaVersion != 1 || c.FixedBase != "file-dsh/v1" || (c.ResourceVariant != "legacy-full/v1" && c.ResourceVariant != "selected/v1") || c.Platforms == nil || c.Entries == nil || c.ID != c.digest() {
 		return errors.New("unknown or invalid composition identity")

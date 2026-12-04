@@ -37,6 +37,8 @@ const platformSelectionHelp = `Usage: teamx platforms selection COMMAND [--help]
   notify         Change result delivery policy
   acknowledge    Record reconciliation of an exact result version
 Use teamx platforms selection COMMAND --help for parameters and recovery.
+Choose the exact selected provider; fields and native evidence belong to that provider.
+A human Workspace choice is observed and retried under its original operation ID, separately from notification configuration.
 `
 
 const platformInteractionMessageHelp = "--message: concise Markdown guidance saved with this operation and displayed above its card (up to 16 KiB); do not include credentials or live authorization URLs. Keep it unchanged on retries; no separate send is needed for this guidance. "
@@ -100,7 +102,7 @@ var platformSelectionCommandHelps = map[string]referenceCommandHelp{
 	"start": {
 		"platforms selection start --kind account|groups|projects|repositories --operation-id ID --source-seq SEQ [--provider PROVIDER --origin URL] [--platform-id ID --platform-version V --query NAME] [--name NAME] [--message TEXT] [--notify inbox|none]",
 		"Show an account, group, project or repository selection card for the original human.",
-		platformInteractionMessageHelp + "--kind: form kind; --operation-id: stable ID; --source-seq: real human request. Group/project/repository forms require exact --platform-id/--platform-version; --query is initial search; --name is the initial connection name. Choose --provider explicitly from the selected declarations. Native picker fields and protected login rules are in platforms skill --topic selection. Selection alone enables no tools or notifications.",
+		platformInteractionMessageHelp + "--kind: form kind; --operation-id: stable ID; --source-seq: real human request. Group/project/repository forms require exact --platform-id/--platform-version; --query is initial search; --name is the initial connection name. Choose --provider explicitly from the selected declarations. Native picker fields and protected login rules are in platforms skill --topic selection. Selection alone enables no tools or notifications. An optional Workspace choice is human-only and uses the exact notification source; inspect its separate status and original ID before retry.",
 		"Selection ID/status/version, draft, card and continuation. Output is already JSON; omit --json.",
 		"teamx platforms selection start --provider PROVIDER --kind account --name NAME --operation-id OP --source-seq SEQ --message 'Please complete this step in the card below.' --notify inbox",
 		platformOperationIdentity + "Read platforms skill --topic selection directly for the card workflow and result recovery. Let the component search/paginate; do not enumerate candidates first or replace the card with text. Only the original human submits. A submitted selection is not a connection or notification change; verify latest intent and use existing connect/member commands afterward. Same ID/input recover the receipt; unknown requires status, never a replacement. After confirming receipt/subscription, end the turn without polling for clicks. Forms expire after 24h.",

@@ -14,3 +14,8 @@ Scion `draft.workspace` is a human-only “同时设为工作仓库” choice; n
 through Agent draft updates. Continue authorized setup normally and report actual
 `workspace.status` separately. Pending initialization is not completed cloning;
 workspace failure retains notifications and has its own human retry entry.
+
+When other repository providers are selected, keep `--provider scion` and the exact
+Scion account/source throughout this workflow. Scion creation identities and
+schema-4 notification fields do not apply to another provider. A Workspace retry
+uses its original operation and source; it never replays notification setup.

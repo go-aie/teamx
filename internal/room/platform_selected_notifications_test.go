@@ -128,11 +128,11 @@ func TestUnselectedNotificationsHaveNoWorkersOrConfigurationFallback(t *testing.
 }
 
 func TestSelectedNotificationNativeErrorKeepsHTTPPermissionStatus(t *testing.T) {
-	app, ok := defaultPlatformCatalog().NotificationApplication(notification.SourceID{Provider: "scion", Channel: "workitems"})
-	if !ok {
+	connection := scionapp.Definition().Connection
+	if connection == nil {
 		t.Fatal("missing application")
 	}
-	err := app.Process.Error(5, []byte(`{"schema":"scion.cli.error/v1","reason":"PERMISSION_DENIED","exit_code":5}`), nil)
+	err := connection.Bind().AccountProcess.Error(5, []byte(`{"schema":"scion.cli.error/v1","reason":"PERMISSION_DENIED","exit_code":5}`), nil)
 	w := httptest.NewRecorder()
 	writeAPIError(w, err)
 	if w.Code != 403 || !strings.Contains(w.Body.String(), `"permission_denied"`) {

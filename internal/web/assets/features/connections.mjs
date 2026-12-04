@@ -90,6 +90,7 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
     $("connection-name").placeholder = isProfile ? profileUI.namePlaceholder?.() || "连接名称" : "连接名称";
     $("connection-url").placeholder = "https://example.com";
     repositoryUI.renderForm();
+    $("platform-connection-settings").hidden = !isRepository;
     sourceUI.renderForm();
     renderProfileEditor();
   }
@@ -255,7 +256,7 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
     $("connection-form").hidden = false; $("platforms-list-view").hidden = true;
     $("connection-title").textContent = profileUI.supports?.(item) ? `${profileUI.label(item)}设置` : item ? "平台详情" : "添加平台";
     $("connection-name").value = item?.name || "";
-    const providers=[...(sourceUI.option() ? [sourceUI.option()] : []),...(repositoryUI.option ? [repositoryUI.option()] : []),...(profileUI.options?.() || []),...(state.platformGuidance || []).filter(p => p.profile_settings).map(p => new Option(p.label,p.provider))].filter(option => spaceCapabilities()[profileUI.optionProvider?.(option.value) || option.value] !== false && state.platformGuidance?.some(p => p.provider === (profileUI.optionProvider?.(option.value) || option.value) && p.allowed));
+    const providers=[...(sourceUI.option() ? [sourceUI.option()] : []),...(repositoryUI.options?.() || []),...(profileUI.options?.() || []),...(state.platformGuidance || []).filter(p => p.profile_settings).map(p => new Option(p.label,p.provider))].filter(option => spaceCapabilities()[profileUI.optionProvider?.(option.value) || option.value] !== false && state.platformGuidance?.some(p => p.provider === (profileUI.optionProvider?.(option.value) || option.value) && p.allowed));
     const provider=profileUI.supports?.(item) ? profileUI.optionValue(item) : item?.provider;
     const selected=provider ? providers.find(option=>option.value===provider)?.value : providers[0]?.value;
     setSelectOptions("connection-provider",providers,selected || "");

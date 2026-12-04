@@ -1,8 +1,8 @@
 # Controlled account platform (P6a / P6b / P6c)
 
 This controlled public-author adapter has two synthetic native profiles,
-`alice` and `bob`. It never accesses real credentials, a native executable,
-Google, or a model. It is excluded from the default built-in extensions.
+`alice` and `bob`. The original P6 adapter never accesses real credentials, a native executable,
+Google, or a model. M3.1 adds separate controlled HTTP/process declarations below. It is excluded from the default built-in extensions.
 
 ```sh
 go build -o .local/acceptance/teamx-p6a/teamx ./testdata/account-platform/cmd/teamx
@@ -111,3 +111,47 @@ Inbox and managed action recovery remain covered by the existing Room tests,
 now composed through that public declaration. P6a/P6b browser commands above
 continue to work. Real native service behavior and other formal release targets
 retain their own acceptance gates.
+
+## M3.1 admitted HTTP and process queries
+
+`queries.go` contributes `controlled-http` and `controlled-cli` through public
+`account.Runtime.AccountHTTP` and `Runtime.Process`. Neither declaration has a
+Selection, notification source, tool or alternate account/task owner. HTTP uses
+the existing native Authorization entry and grant writer; CLI profiles use the
+normal connection save/verify entry. The child reads only the account material
+prepared in TeamX's private directory and an explicitly mapped subject variable.
+`block` observes TERM and waits for a test release marker; `overflow` exercises
+the host output limit. These commands are test fixtures, never production tools.
+
+```sh
+python3 testdata/account-platform/acceptance.py --queries-only \
+  --output .local/acceptance/teamx-m31-new-run
+```
+
+This bounded mode exports the same public source to an independent module,
+builds its Compose/boot CLI and real helper, and compiles the production Room
+acceptance consumer against that external declaration using a Go overlay and a
+private modfile. It leaves the root module unchanged. Tests issue actual local
+HTTPS requests, launch real restricted children, use normal human HTTP/member
+CLI routes, and invoke the independent candidate CLI with execution credentials.
+They cover missing access, wrong identities/versions, disabled deployment,
+refresh, two profiles, account switch, member revocation, cancellation, timeout,
+late results, Calls/leases, private credential cleanup and reopen. The same
+consumer runs with `-race`. Registration/help does not probe executables.
+
+Output includes command receipts, source hashes and a final summary. A fresh
+output is required. No browser, 16-combination matrix, archive, real platform,
+model or Linux service acceptance is claimed by this mode.
+
+## M3.2 contract and same-shape contribution gates
+
+`--contracts-only` extends the independent-module exporter to the normal member
+account/tool and notification consumers, including original receipts, unknown,
+durable input, missing codec, reopen and native settlement. It also runs the
+existing desktop/phone account and notification browser consumers and the
+independent candidate CLI. The lifecycle scenarios repeat with `-race`.
+
+`--contributions-only` reuses the SDK and platform matrix gate for four bounded
+internal repository/resource selections, including Scion and a second repository
+contribution together. See [the controlled repository example](../repository-platform/README.md).
+Neither mode changes product defaults or claims M3.3's joint matrix or M4 archives.

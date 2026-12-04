@@ -254,7 +254,7 @@ func TestRealGitLabOAuthG5(t *testing.T) {
 	for _, room := range m.index.Rooms {
 		go func(owner RoomIdentity) {
 			<-start
-			res, err := m.sourceAccountRead(owner, account, platform.Secret{})(ctx, "/user", nil, nil, 1<<20)
+			res, err := m.sourceAccountRead(owner, account)(ctx, "/user", nil, nil, 1<<20)
 			if err == nil {
 				var user struct {
 					ID int64 `json:"id"`
@@ -306,7 +306,7 @@ func TestRealGitLabOAuthG5(t *testing.T) {
 		report["refresh_posts"] = refreshRequests
 	}
 	owner := m.index.Rooms[0].RoomIdentity
-	read := m.sourceAccountRead(owner, account, platform.Secret{})
+	read := m.sourceAccountRead(owner, account)
 	project := os.Getenv("TEAMX_G5_PROJECT")
 	if project == "" {
 		t.Fatal("explicit read-only TEAMX_G5_PROJECT required")

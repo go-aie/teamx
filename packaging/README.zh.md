@@ -18,7 +18,7 @@ SSH 目标用 `--host` 指定，端口可用 `--port` 覆盖；JSON 不接受 ho
 
 | 包型 | 归档内容 | 使用与构建边界 |
 | --- | --- | --- |
-| `core` | TeamX、Node/DSH、公开团队模板 | 不包含 Git 或平台 CLI 运行时 |
+| `core` | 无平台的基础协作、TeamX、Node/DSH、公开团队模板 | 不含平台业务、专属资源、helper、平台 CLI 或 Git |
 | `standard`（默认） | core 的内容，加 glab、lark-cli、scn 及配套资源 | 平台账号由用户连接；不包含 Git |
 | `full` | standard 的内容，加完整 Git 运行时 | 保留 Git／TLS 运行库和对应源码材料约束；仅用于开发／实验 |
 
@@ -80,7 +80,7 @@ Pull request 也会自动构建快照，默认使用 standard。快照流程不�
 
 | 参数 | 含义 |
 | --- | --- |
-| `--profile core\|standard\|full` | 包的能力；默认 standard |
+| `--profile core\|standard\|full` | 依赖供应档位；默认 standard |
 | `--channel dev\|release` | 开发快照或版本构建；开发快照会记录 commit 和 dirty 状态 |
 | `--smoke quick\|full` | 开发包默认 quick；正式发行和 CI 要求 full |
 | `--cache-dir DIR` | 依赖缓存目录，默认 `.packaging/cache/` |
@@ -90,9 +90,13 @@ Pull request 也会自动构建快照，默认使用 standard。快照流程不�
 | `--binary FILE --build-record DIR` | 接纳已有 Build binary 与原 `.build` 记录，主程序不重新编译 |
 | `--accept-only [--accept-report FILE]` | 只核验候选及来源，不交付归档 |
 
+未传 `--recipe` 时按产品默认值构建：core 明确选择 `platforms: []` 和 `selected/v1`；standard／full 保留 GitLab、飞书、Scion 及 `legacy-full/v1`。Gmail 仍需显式选择。`profile` 决定供应方式，显式配方中的 `platforms` 决定能力；显式旧配方省略 `platforms` 仍选择原三平台，省略资源变体仍为 `legacy-full/v1`。
+
+新 core 与历史 core 的组合不同。历史缺 `composition` 的包仍按原三平台解释；需要原行为时提供 `{"schema_version":1,"teamx_version":"v0.0.0","profile":"core"}` 旧配方。新旧 core 均不支持常驻服务安装，不能跨组合升级或自动裁剪旧数据；已有数据须使用匹配的兼容组合。standard 在线包名、默认组合和安装升级语义保持。相同版本的不同组合使用独立输出目录，打包器拒绝覆盖已有归档。
+
 默认构建通过独立 `build/` module 的固定 Gordis Build SDK 生成公开入口，再由原打包链核验、组包。构建期模块需要自己的固定 Go 模块缓存；`--offline` 缺缓存即拒绝。归档保存组合、原 SDK 记录、生成源码以及编译／签名后摘要，完整说明见[构建配方与接纳](../build/README.zh.md)。自定义组合使用显式 `resource_variant: "selected/v1"` 配方，辅助程序、CLI、许可证与嵌入资源按同一平台集合交付；自定义 legacy-full/v1 候选仅限接纳检查。
 
-成功后生成 `teamx-dev-<commit>[-dirty]-<target>-<profile>.tar.gz`、同名 `.sha256` 和 `-report.json`。自定义组合在 profile 后追加完整组合摘要，输出锁和报告使用相同名称；默认全集保留原名。归档通过检查后才进入成功产物目录；参数、依赖或检查失败均以非零状态退出。
+成功后生成 `teamx-dev-<commit>[-dirty]-<target>-<profile>.tar.gz`、同名 `.sha256` 和 `-report.json`。自定义组合在 profile 后追加完整组合摘要，输出锁和报告使用相同名称；历史默认平台组合及当前档位的产品默认组合保留原名。归档通过检查后才进入成功产物目录；参数、依赖或检查失败均以非零状态退出。
 
 开发包使用 gzip level 1 流式压缩，正式发行使用 level 6，均保持 `.tar.gz` 格式且无需额外压缩工具。依赖装配与应用打包、压缩模块分开计算缓存身份，修改应用或压缩方式无需重装相同依赖。构建日志和 `-timing.json` 分别记录依赖装配、缓存扫描／归档／哈希与压缩成本；完整 smoke 单独记录列目录、解压和内容扫描耗时。
 

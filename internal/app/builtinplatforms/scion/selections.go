@@ -16,7 +16,7 @@ import (
 )
 
 func selection() *platforms.Selection {
-	return &platforms.Selection{ConfigureDraftFlags: configureRepositoryDraft, ExecuteSource: scion.WorkitemsSourceID, ValidInput: validSelectionInput, ValidDraft: validSelectionDraft, ValidResult: validSelectionResult,
+	return &platforms.Selection{ConfigureDraftFlags: configureRepositoryDraft, ValidInput: validSelectionInput, ValidDraft: validSelectionDraft, ValidResult: validSelectionResult,
 		Summary: func(s platforms.SelectionEvidence) string {
 			return platforms.SelectionOutcome(s, "Scion ", map[string]string{"account": "账号", "repositories": "仓库"}[s.Input.Kind])
 		},

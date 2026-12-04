@@ -91,13 +91,13 @@ func (m *roomManager) querySelection(ctx context.Context, s platformSelection, m
 		return result, err
 	}
 	use, cancel := context.WithTimeout(ctx, h.Timeout)
-	call := &platformCall{owner: s.RoomIdentity, platformID: a.PlatformID, agentID: s.AgentID, membershipID: s.MembershipID}
+	call := &platformCall{owner: s.RoomIdentity, platformID: a.PlatformID, account: a, agentID: s.AgentID, membershipID: s.MembershipID}
 	call.Call = m.platformCalls.Register(call, cancel)
 	access := platforms.SelectionAccess{Owner: s.RoomIdentity, Target: platformMemberTarget(s.MemberIdentity), Account: a}
 	// These closures retain the original lease and process owners. Only a provider
 	// whose query needs that access invokes them; binding performs no native I/O.
-	access.Read = m.selectionAccountRead(s.RoomIdentity, a)
-	access.Execute = m.selectionAccountExecute(s.RoomIdentity, platformMemberTarget(s.MemberIdentity), a)
+	access.Read = m.accountQueryRead(use, s.RoomIdentity, a)
+	access.Execute = m.accountQueryExecute(use, s.RoomIdentity, a)
 	m.mu.Unlock()
 	defer m.finishPlatformCall(call)
 	result, err = run(use, access, platforms.SelectionQuery{Input: s.Input, Draft: s.Draft, Query: query, PageToken: token, Submit: submit})

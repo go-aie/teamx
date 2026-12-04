@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import p from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deliveryPlan, checkManifestProfile, readProfileLock, packageName } from './package-profiles.mjs';
+import { deliveryPlan, checkManifestProfile, readProfileLock, packageName, productSelection, productComposition, isProductDefault, readDeliveryPolicy, validateDeliveryPolicy } from './package-profiles.mjs';
 import { checkAcceptedDelivery, checkDependencySupply, deliveryAssets, dependencyRecords } from './package-delivery.mjs';
 import { assemblePlatformDependencies, checkBinaries } from './package-platform.mjs';
 import { dependencyCacheIdentity } from './package-dependencies.mjs';
@@ -191,4 +191,44 @@ test('Gmail declares no host CLI or bundled platform program', () => {
     assert.deepEqual(plan.programs,[]);
     assert.equal(plan.bundled_dependencies.some(name=>['glab','lark-cli','scn',''].includes(name)),false);
   }
+});
+
+test('implicit products keep old defaults separate and names bind the whole composition', () => {
+  const legacy = makeComposition();
+  for (const profile of ['core', 'standard', 'full']) {
+    const product = productComposition(profile);
+    assert.equal(isProductDefault(profile, product), true);
+    assert.equal(packageName('v1.2.3', 'darwin-arm64', profile, product), `teamx-v1.2.3-darwin-arm64-${profile}`);
+    assert.equal(packageName('v1.2.3', 'darwin-arm64', profile, legacy), `teamx-v1.2.3-darwin-arm64-${profile}`);
+    assert.deepEqual(deliveryPlan(profile).platforms, ['gitlab', 'lark', 'scion']);
+    if (profile === 'core') {
+      assert.deepEqual(productSelection(profile), {platforms: [], resource_variant: 'selected/v1'});
+      assert.equal(product.default, false);
+      const plan = deliveryPlan(profile, product);
+      assert.deepEqual(plan.programs, []); assert.deepEqual(plan.host_dependencies, []);
+      assert.deepEqual(plan.bundled_dependencies, ['node', 'dsh']);
+    } else assert.deepEqual(product, legacy);
+    const oldPolicy = readDeliveryPolicy(); delete oldPolicy.product_defaults;
+    assert.deepEqual(productComposition(profile, oldPolicy), legacy);
+  }
+  const custom = makeComposition([]);
+  assert.equal(isProductDefault('core', custom), false);
+  assert.ok(packageName('v1.2.3','darwin-arm64','core',custom).endsWith('-'+custom.id));
+  const withExtension = productComposition('core');
+  withExtension.entries.push('example.com/author/extension');
+  withExtension.id=hash(JSON.stringify({schema_version:1,entries:withExtension.entries,fixed_base:withExtension.fixed_base,resource_variant:withExtension.resource_variant}));
+  assert.equal(isProductDefault('core',withExtension),false);
+  assert.ok(packageName('v1.2.3','darwin-arm64','core',withExtension).endsWith('-'+withExtension.id));
+});
+
+test('product description rejects malformed additions without changing old policy schemas', () => {
+  for (const value of [null, [], {}, {core: {platforms:[],resource_variant:'selected/v1'}}]) {
+    assert.throws(() => validateDeliveryPolicy({...readDeliveryPolicy(),product_defaults:value}), /product/);
+  }
+  for (const change of [{platforms:null},{platforms:['unknown']},{platforms:['lark','gitlab']},{platforms:['lark','lark']},{resource_variant:'unknown'},{extra:true}]) {
+    const policy=readDeliveryPolicy(); Object.assign(policy.product_defaults.core,change);
+    assert.throws(()=>validateDeliveryPolicy(policy),/product/);
+  }
+  const legacy=readDeliveryPolicy();delete legacy.product_defaults;
+  validateDeliveryPolicy(legacy);
 });

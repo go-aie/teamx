@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/go-aie/teamx/internal/platform/notification"
 	"io"
 	"maps"
 	"net/http"
@@ -30,9 +31,15 @@ type workspaceApplyRequest struct {
 	Target              workspaceConfig `json:"target"`
 }
 
+type notificationWorkspaceSourceOffer struct {
+	notification.SourceID
+	notificationWorkspaceOffer
+}
+
 type workspaceResponse struct {
-	ScionWorkspaceOffer *notificationWorkspaceOffer `json:"scion_workspace_offer,omitempty"`
-	ManagedRepositories bool                        `json:"managed_repositories"`
+	WorkspaceOffers     []notificationWorkspaceSourceOffer `json:"notification_workspace_offers,omitempty"`
+	ScionWorkspaceOffer *notificationWorkspaceOffer        `json:"scion_workspace_offer,omitempty"`
+	ManagedRepositories bool                               `json:"managed_repositories"`
 	RoomIdentity
 	Scheduling       schedulingMode                   `json:"scheduling"`
 	Workspace        *workspaceConfig                 `json:"workspace"`
@@ -61,7 +68,14 @@ func (m *roomManager) workspaceStatus(id RoomIdentity, operationID string) (work
 		return workspaceResponse{}, err
 	}
 	result := workspaceResponse{ManagedRepositories: !m.config.hostTools.restricted, RoomIdentity: id, Scheduling: mode, Workspace: saved.Workspace, Version: saved.WorkspaceVersion, CredentialStatus: "missing"}
-	result.ScionWorkspaceOffer = m.notificationWorkspaceOfferLocked(id)
+	for _, source := range m.platformCatalog.NotificationWorkspaceSources() {
+		if offer := m.notificationWorkspaceOfferLocked(id, source); offer != nil {
+			result.WorkspaceOffers = append(result.WorkspaceOffers, notificationWorkspaceSourceOffer{source, *offer})
+		}
+	}
+	// Bounded compatibility projection for the existing Scion JSON key.
+	legacySource, _ := m.platformCatalog.NotificationWorkspaceSource("scion")
+	result.ScionWorkspaceOffer = m.notificationWorkspaceOfferLocked(id, legacySource)
 	if _, err := m.normalizeWorkspaceDirectories(saved, *saved.Workspace, true); err != nil {
 		var directory workspaceDirectoryError
 		if errors.As(err, &directory) {

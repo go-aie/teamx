@@ -59,7 +59,6 @@ type SelectionEvidence struct {
 type Selection struct {
 	LegacyDefault         bool
 	ConfigureDraftFlags   func(*flag.FlagSet) func() *json.RawMessage
-	ExecuteSource         notification.SourceID
 	ValidInput            func(SelectionInput) bool
 	ValidDraft            func(SelectionInput, SelectionDraft) bool
 	ValidResult           func(SelectionEvidence) bool

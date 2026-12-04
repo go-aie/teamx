@@ -31,6 +31,7 @@ type notificationWorkspaceLink = platforms.NotificationWorkspaceLink
 
 type notificationWorkspaceIntent struct {
 	MemberIdentity
+	Source          notification.SourceID       `json:"source,omitzero"`
 	ID              string                      `json:"operation_id"`
 	SelectionID     string                      `json:"selection_id,omitempty"`
 	Actor           Author                      `json:"actor"`
@@ -45,12 +46,15 @@ type notificationWorkspaceIntent struct {
 	CreatedAt       time.Time                   `json:"created_at"`
 }
 
-func (m *roomManager) notificationWorkspaceIntentPath(id string) string {
-	return filepath.Join(m.store.dir, m.notificationWorkspaceDirectory(), id+".json")
+func (m *roomManager) notificationWorkspaceIntentPath(source notification.SourceID, id string) string {
+	return filepath.Join(m.store.dir, m.notificationWorkspaceDirectory(source), id+".json")
 }
 
-func (m *roomManager) notificationWorkspaceOfferLocked(owner RoomIdentity) *notificationWorkspaceOffer {
-	if m.closing || m.config.hostTools.restricted || m.notifications.Source(m.notificationWorkspaceSource()) == nil {
+func (m *roomManager) notificationWorkspaceOfferLocked(owner RoomIdentity, source notification.SourceID) *notificationWorkspaceOffer {
+	if _, ok := m.platformCatalog.NotificationWorkspace(source); !ok {
+		return nil
+	}
+	if m.closing || m.config.hostTools.restricted || m.notifications.Source(source) == nil {
 		return nil
 	}
 	entry, err := m.workspaceRoom(owner)
@@ -62,11 +66,11 @@ func (m *roomManager) notificationWorkspaceOfferLocked(owner RoomIdentity) *noti
 		return nil
 	}
 	for _, state := range m.notifications.StatesLocked(owner) {
-		if state.Metadata().Key.Source == m.notificationWorkspaceSource() {
+		if _, ok := m.platformCatalog.NotificationWorkspace(state.Metadata().Key.Source); ok {
 			return nil
 		}
 	}
-	intents, err := m.notificationWorkspaceIntentsLocked()
+	intents, err := m.allNotificationWorkspaceIntentsLocked()
 	if err != nil {
 		return nil
 	}
@@ -78,29 +82,39 @@ func (m *roomManager) notificationWorkspaceOfferLocked(owner RoomIdentity) *noti
 	return &notificationWorkspaceOffer{Version: saved.WorkspaceVersion, Members: len(saved.Members)}
 }
 
-func (m *roomManager) readNotificationWorkspaceIntentLocked(id string) (notificationWorkspaceIntent, error) {
+func (m *roomManager) readNotificationWorkspaceIntentLocked(source notification.SourceID, id string) (notificationWorkspaceIntent, error) {
 	var in notificationWorkspaceIntent
-	if _, ok := m.notificationWorkspaceApplication(); !ok {
+	if _, ok := m.platformCatalog.NotificationWorkspace(source); !ok {
 		return in, ErrRequest
 	}
 	if !tool.OpaqueID(id) {
 		return in, ErrRequest
 	}
-	info, err := os.Lstat(m.notificationWorkspaceIntentPath(id))
+	info, err := os.Lstat(m.notificationWorkspaceIntentPath(source, id))
 	if err != nil {
 		return in, err
 	}
 	if !info.Mode().IsRegular() {
 		return in, ErrInvalid
 	}
-	err = readSnapshot(m.notificationWorkspaceIntentPath(id), &in, 128<<10)
+	err = readSnapshot(m.notificationWorkspaceIntentPath(source, id), &in, 128<<10)
 	if err != nil {
 		return in, err
 	}
-	if in.ID != id || !validText(in.RoomID) || !tool.OpaqueID(in.RoomInstance) || !validText(in.AgentID) || !safeMembershipID(in.MembershipID) || in.SelectionID != "" && in.SelectionID != id || in.Actor.Kind != "human" || !validText(in.Actor.ID) || !m.validNotificationWorkspaceBinding(in.Binding) || in.PlatformVersion == 0 || in.Version == 0 || len(in.Members) == 0 || in.CreatedAt.IsZero() || in.Repository == "" || (in.Status != "waiting_notification" && in.Status != "pending" && in.Status != "failed") {
+	if in.Source == (notification.SourceID{}) {
+		inferred, ok := m.platformCatalog.NotificationWorkspaceSource(in.Binding.Account.Provider)
+		if !ok {
+			return in, ErrInvalid
+		}
+		in.Source = inferred
+	}
+	if in.Source != source || in.Binding.Account.Provider != source.Provider {
 		return in, ErrInvalid
 	}
-	if repo, e := m.normalizeNotificationWorkspaceRepository(in.Binding.Account.Instance, in.Repository); e != nil || repo != in.Repository {
+	if in.ID != id || !validText(in.RoomID) || !tool.OpaqueID(in.RoomInstance) || !validText(in.AgentID) || !safeMembershipID(in.MembershipID) || in.SelectionID != "" && in.SelectionID != id || in.Actor.Kind != "human" || !validText(in.Actor.ID) || !m.validNotificationWorkspaceBinding(source, in.Binding) || in.PlatformVersion == 0 || in.Version == 0 || len(in.Members) == 0 || in.CreatedAt.IsZero() || in.Repository == "" || (in.Status != "waiting_notification" && in.Status != "pending" && in.Status != "failed") {
+		return in, ErrInvalid
+	}
+	if repo, e := m.normalizeNotificationWorkspaceRepository(source, in.Binding.Account.Instance, in.Repository); e != nil || repo != in.Repository {
 		return in, ErrInvalid
 	}
 	for _, member := range in.Members {
@@ -111,11 +125,11 @@ func (m *roomManager) readNotificationWorkspaceIntentLocked(id string) (notifica
 	return in, nil
 }
 
-func (m *roomManager) notificationWorkspaceIntentsLocked() ([]notificationWorkspaceIntent, error) {
-	if _, ok := m.notificationWorkspaceApplication(); !ok {
+func (m *roomManager) notificationWorkspaceIntentsLocked(source notification.SourceID) ([]notificationWorkspaceIntent, error) {
+	if _, ok := m.platformCatalog.NotificationWorkspace(source); !ok {
 		return nil, nil
 	}
-	dir := filepath.Dir(m.notificationWorkspaceIntentPath("unused"))
+	dir := filepath.Dir(m.notificationWorkspaceIntentPath(source, "unused"))
 	info, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -141,7 +155,7 @@ func (m *roomManager) notificationWorkspaceIntentsLocked() ([]notificationWorksp
 		if !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		in, err := m.readNotificationWorkspaceIntentLocked(strings.TrimSuffix(entry.Name(), ".json"))
+		in, err := m.readNotificationWorkspaceIntentLocked(source, strings.TrimSuffix(entry.Name(), ".json"))
 		if err != nil {
 			return nil, err
 		}
@@ -151,13 +165,13 @@ func (m *roomManager) notificationWorkspaceIntentsLocked() ([]notificationWorksp
 }
 
 func (m *roomManager) saveNotificationWorkspaceIntentLocked(in notificationWorkspaceIntent) error {
-	if _, ok := m.notificationWorkspaceApplication(); !ok {
+	if _, ok := m.platformCatalog.NotificationWorkspace(in.Source); !ok {
 		return ErrRequest
 	}
 	if err := m.store.check(true); err != nil {
 		return err
 	}
-	if err := m.store.save(m.notificationWorkspaceIntentPath(in.ID), in, 128<<10); err != nil {
+	if err := m.store.save(m.notificationWorkspaceIntentPath(in.Source, in.ID), in, 128<<10); err != nil {
 		return err
 	}
 	m.invalidateRoomLocked("interactions", in.MemberIdentity)
@@ -165,27 +179,27 @@ func (m *roomManager) saveNotificationWorkspaceIntentLocked(in notificationWorks
 	return nil
 }
 
-func (m *roomManager) reserveNotificationWorkspaceLocked(ctx context.Context, id, selectionID string, owner RoomIdentity, actor Author, cfg notification.RepositoryConfig, choice notificationWorkspaceChoice) error {
+func (m *roomManager) reserveNotificationWorkspaceLocked(ctx context.Context, source notification.SourceID, id, selectionID string, owner RoomIdentity, actor Author, cfg notification.RepositoryConfig, choice notificationWorkspaceChoice) error {
 	if !choice.Enabled || !cfg.Enabled || !tool.OpaqueID(id) || actor.Kind != "human" || !validText(actor.ID) {
 		return ErrRequest
 	}
-	a, _, err := m.resolvePlatformAccountLocked(owner, cfg.PlatformID, m.notificationWorkspaceSource().Provider)
+	a, _, err := m.resolvePlatformAccountLocked(owner, cfg.PlatformID, source.Provider)
 	if err != nil {
 		return err
 	}
-	repo, err := m.normalizeNotificationWorkspaceRepository(a.URL, cfg.Repository)
+	repo, err := m.normalizeNotificationWorkspaceRepository(source, a.URL, cfg.Repository)
 	if err != nil {
 		return ErrRequest
 	}
 	member := MemberIdentity{RoomIdentity: owner, AgentID: cfg.Target.AgentID, MembershipID: cfg.Target.MembershipID}
-	if old, err := m.readNotificationWorkspaceIntentLocked(id); err == nil {
+	if old, err := m.readNotificationWorkspaceIntentLocked(source, id); err == nil {
 		if old.MemberIdentity != member || old.SelectionID != selectionID || old.Actor != actor || old.Repository != repo || old.Binding != notificationAccountBinding(a) || old.Version != choice.Version {
 			return ErrConflict
 		}
 		// An explicit retry of a notification save may reuse its original choice
 		// after a confirmed pre-save failure. Never replay notification writes here.
 		if old.Status == "failed" && old.ErrorCode == "notification_unconfirmed" {
-			offer := m.notificationWorkspaceOfferLocked(owner)
+			offer := m.notificationWorkspaceOfferLocked(owner, source)
 			if offer == nil || offer.Version != choice.Version {
 				return ErrConflict
 			}
@@ -200,7 +214,7 @@ func (m *roomManager) reserveNotificationWorkspaceLocked(ctx context.Context, id
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	offer := m.notificationWorkspaceOfferLocked(owner)
+	offer := m.notificationWorkspaceOfferLocked(owner, source)
 	if offer == nil || offer.Version != choice.Version {
 		return ErrConflict
 	}
@@ -215,14 +229,24 @@ func (m *roomManager) reserveNotificationWorkspaceLocked(ctx context.Context, id
 	if err != nil {
 		return err
 	}
-	all, err := m.notificationWorkspaceIntentsLocked()
+	all, err := m.allNotificationWorkspaceIntentsLocked()
 	if err != nil {
 		return err
+	}
+	for _, existing := range all {
+		if existing.ID == id {
+			return ErrConflict
+		}
+	}
+	for _, op := range m.index.WorkspaceOperations {
+		if op.OperationID == id {
+			return ErrConflict
+		}
 	}
 	if len(all) >= 1000 {
 		return ErrCapacity
 	}
-	in := notificationWorkspaceIntent{MemberIdentity: member, ID: id, SelectionID: selectionID, Actor: actor, Binding: notificationAccountBinding(a), PlatformVersion: a.PlatformVersion, Repository: repo, Version: choice.Version, Status: "waiting_notification", CreatedAt: time.Now().UTC()}
+	in := notificationWorkspaceIntent{Source: source, MemberIdentity: member, ID: id, SelectionID: selectionID, Actor: actor, Binding: notificationAccountBinding(a), PlatformVersion: a.PlatformVersion, Repository: repo, Version: choice.Version, Status: "waiting_notification", CreatedAt: time.Now().UTC()}
 	for _, member := range saved.Members {
 		in.Members = append(in.Members, workspaceMemberPathRecord{member.AgentID, member.MembershipID, member.Workspace})
 	}
@@ -237,7 +261,7 @@ func (m *roomManager) reserveNotificationWorkspaceLocked(ctx context.Context, id
 func (m *roomManager) notificationWorkspaceLinkLocked(in notificationWorkspaceIntent) *notificationWorkspaceLink {
 	link := &notificationWorkspaceLink{OperationID: in.ID, Status: in.Status, ErrorCode: in.ErrorCode}
 	for _, op := range m.index.WorkspaceOperations {
-		if op.OperationID == in.ID && op.RoomIdentity == in.RoomIdentity {
+		if op.OperationID == in.ID && op.RoomIdentity == in.RoomIdentity && op.Target.Binding != nil && op.Target.Binding.Provider == in.Source.Provider && op.Target.Binding.PlatformID == in.Binding.PlatformID && op.Target.Binding.Project == in.Repository {
 			link.Status, link.ErrorCode = op.Status, op.ErrorCode
 			break
 		}
@@ -245,8 +269,8 @@ func (m *roomManager) notificationWorkspaceLinkLocked(in notificationWorkspaceIn
 	return link
 }
 
-func (m *roomManager) subscriptionWorkspaceLocked(owner RoomIdentity, s platforms.RepositoryWorkspaceObservation, subscriptionID string) *notificationWorkspaceLink {
-	all, err := m.notificationWorkspaceIntentsLocked()
+func (m *roomManager) subscriptionWorkspaceLocked(owner RoomIdentity, source notification.SourceID, s platforms.RepositoryWorkspaceObservation, subscriptionID string) *notificationWorkspaceLink {
+	all, err := m.notificationWorkspaceIntentsLocked(source)
 	if err != nil {
 		return nil
 	}
@@ -262,7 +286,7 @@ func (m *roomManager) subscriptionWorkspaceLocked(owner RoomIdentity, s platform
 // read-only until startWorkspaceApply durably reserves the normal operation.
 func (m *roomManager) advanceNotificationWorkspaces(ctx context.Context) {
 	m.mu.Lock()
-	all, err := m.notificationWorkspaceIntentsLocked()
+	all, err := m.allNotificationWorkspaceIntentsLocked()
 	m.mu.Unlock()
 	if err != nil {
 		return
@@ -271,7 +295,7 @@ func (m *roomManager) advanceNotificationWorkspaces(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		m.advanceNotificationWorkspace(ctx, in.ID)
+		m.advanceNotificationWorkspace(ctx, in.Source, in.ID)
 	}
 }
 
@@ -296,17 +320,23 @@ func (m *roomManager) notificationWorkspaceTargetLocked(in notificationWorkspace
 		return workspaceConfig{}, ErrConflict
 	}
 	w := *saved.Workspace
-	app, _ := m.platformCatalog.WorkspaceApplication(in.Binding.Account.Provider)
-	native, _ := m.notificationWorkspaceApplication()
+	app, ok := m.platformCatalog.WorkspaceApplication(in.Binding.Account.Provider)
+	if !ok {
+		return workspaceConfig{}, ErrRequest
+	}
+	native, ok := m.platformCatalog.NotificationWorkspace(in.Source)
+	if !ok {
+		return workspaceConfig{}, ErrRequest
+	}
 	source, binding := native.Target(a, in.Repository)
 	w.Repository = &workspaceRepository{Kind: app.Kind, URL: source.URL, Branch: source.Branch}
 	w.Binding = &binding
 	return w, nil
 }
 
-func (m *roomManager) advanceNotificationWorkspace(ctx context.Context, id string) {
+func (m *roomManager) advanceNotificationWorkspace(ctx context.Context, source notification.SourceID, id string) {
 	m.mu.Lock()
-	in, err := m.readNotificationWorkspaceIntentLocked(id)
+	in, err := m.readNotificationWorkspaceIntentLocked(source, id)
 	if err != nil || m.closing {
 		m.mu.Unlock()
 		return
@@ -321,14 +351,14 @@ func (m *roomManager) advanceNotificationWorkspace(ctx context.Context, id strin
 		in.Status, in.ErrorCode = "failed", code
 		_ = m.saveNotificationWorkspaceIntentLocked(in)
 	}
-	native, _ := m.notificationWorkspaceApplication()
+	native, _ := m.platformCatalog.NotificationWorkspace(source)
 	if in.SelectionID != "" {
 		s, e := m.readPlatformSelectionLocked(in.SelectionID)
 		if e != nil || s.Status != "completed" {
 			m.mu.Unlock()
 			return
 		}
-		if s.MemberIdentity != in.MemberIdentity || s.Draft.Repository == nil || selectionRepositoryName(native, s.Input, s.Draft, platformMemberTarget(in.MemberIdentity)) != in.Repository || s.Draft.Workspace == nil || !s.Draft.Workspace.Enabled {
+		if m.platformCatalog.SelectionProvider(s.Input) != source.Provider || s.Input.Kind != native.SelectionKind || s.MemberIdentity != in.MemberIdentity || s.Draft.Repository == nil || selectionRepositoryName(native, s.Input, s.Draft, platformMemberTarget(in.MemberIdentity)) != in.Repository || s.Draft.Workspace == nil || !s.Draft.Workspace.Enabled {
 			fail("conflict")
 			m.mu.Unlock()
 			return
@@ -339,7 +369,7 @@ func (m *roomManager) advanceNotificationWorkspace(ctx context.Context, id strin
 		m.mu.Unlock()
 		return
 	}
-	state, err := m.notifications.CurrentLocked(in.RoomIdentity, m.notificationWorkspaceSource(), in.Binding.PlatformID, platformMemberTarget(in.MemberIdentity))
+	state, err := m.notifications.CurrentLocked(in.RoomIdentity, source, in.Binding.PlatformID, platformMemberTarget(in.MemberIdentity))
 	sub, ok := native.Observe(state)
 	if err != nil || !ok || !sub.Config.Enabled {
 		m.mu.Unlock()
@@ -405,7 +435,7 @@ func (m *roomManager) advanceNotificationWorkspace(ctx context.Context, id strin
 	// Keep the notification's native repository identity across the gap between
 	// selection/configuration and the Workspace's branch verification.
 	raw, _ := json.Marshal(sub.Config)
-	repo, err := m.verifyNotificationRepository(ctx, notification.Key{Owner: in.RoomIdentity, Source: m.notificationWorkspaceSource()}, raw)
+	repo, err := m.verifyNotificationRepository(ctx, notification.Key{Owner: in.RoomIdentity, Source: source}, raw)
 	if err == nil && !reflect.DeepEqual(repo, sub.Repository) {
 		err = ErrConflict
 	}
@@ -435,7 +465,7 @@ func (m *roomManager) advanceNotificationWorkspace(ctx context.Context, id strin
 	}
 }
 
-func (m *roomManager) serveNotificationWorkspaceRetry(w http.ResponseWriter, r *http.Request) {
+func (m *roomManager) serveNotificationWorkspaceRetry(w http.ResponseWriter, r *http.Request, source notification.SourceID) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
@@ -449,7 +479,7 @@ func (m *roomManager) serveNotificationWorkspaceRetry(w http.ResponseWriter, r *
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	in, err := m.readNotificationWorkspaceIntentLocked(req.OperationID)
+	in, err := m.readNotificationWorkspaceIntentLocked(source, req.OperationID)
 	if err == nil && (in.RoomIdentity != req.RoomIdentity || in.Actor != req.Caller.Author) {
 		err = ErrIdentity
 	}
@@ -457,12 +487,16 @@ func (m *roomManager) serveNotificationWorkspaceRetry(w http.ResponseWriter, r *
 		hasOperation := false
 		for _, op := range m.index.WorkspaceOperations {
 			if op.OperationID == in.ID {
+				if op.RoomIdentity != in.RoomIdentity || op.Target.Binding == nil || op.Target.Binding.Provider != source.Provider || op.Target.Binding.PlatformID != in.Binding.PlatformID || op.Target.Binding.Project != in.Repository {
+					err = ErrConflict
+					break
+				}
 				hasOperation = true
 				_, err = m.retryWorkspace(in.RoomIdentity, in.ID)
 				break
 			}
 		}
-		if !hasOperation && in.Status == "failed" {
+		if err == nil && !hasOperation && in.Status == "failed" {
 			_, err = m.notificationWorkspaceTargetLocked(in)
 			if err == nil {
 				in.Status, in.ErrorCode = "pending", ""
@@ -484,52 +518,47 @@ func (m *roomManager) reserveSelectionWorkspaceLocked(ctx context.Context, req p
 	if s.Draft.Workspace == nil || !s.Draft.Workspace.Enabled {
 		return nil
 	}
-	native, ok := m.notificationWorkspaceApplication()
+	source, ok := m.platformCatalog.NotificationWorkspaceSource(m.platformCatalog.SelectionProvider(s.Input))
 	if !ok {
+		return ErrRequest
+	}
+	native, _ := m.platformCatalog.NotificationWorkspace(source)
+	if s.Input.Kind != native.SelectionKind {
 		return ErrRequest
 	}
 	cfg, err := native.SelectionConfig(s.Input, s.Draft, platformMemberTarget(s.MemberIdentity))
 	if err != nil {
 		return notificationRoomError(err)
 	}
-	return m.reserveNotificationWorkspaceLocked(ctx, s.ID, s.ID, s.RoomIdentity, req.Caller.Author, cfg, *s.Draft.Workspace)
+	return m.reserveNotificationWorkspaceLocked(ctx, source, s.ID, s.ID, s.RoomIdentity, req.Caller.Author, cfg, *s.Draft.Workspace)
 }
 
-func (m *roomManager) notificationWorkspaceApplication() (*platforms.NotificationRepositoryWorkspace, bool) {
-	for _, d := range m.platformCatalog.Definitions() {
-		for _, s := range d.Sources {
-			if s.Application != nil && s.Application.Settings != nil && s.Application.Settings.Repository != nil && s.Application.Settings.Repository.Workspace != nil {
-				return s.Application.Settings.Repository.Workspace, true
-			}
+func (m *roomManager) allNotificationWorkspaceIntentsLocked() ([]notificationWorkspaceIntent, error) {
+	var all []notificationWorkspaceIntent
+	for _, source := range m.platformCatalog.NotificationWorkspaceSources() {
+		records, err := m.notificationWorkspaceIntentsLocked(source)
+		if err != nil {
+			return nil, err
 		}
+		all = append(all, records...)
 	}
-	return nil, false
+	return all, nil
 }
-func (m *roomManager) notificationWorkspaceSource() notification.SourceID {
-	for _, d := range m.platformCatalog.Definitions() {
-		for _, s := range d.Sources {
-			if s.Application != nil && s.Application.Settings != nil && s.Application.Settings.Repository != nil && s.Application.Settings.Repository.Workspace != nil {
-				return s.ID
-			}
-		}
-	}
-	return notification.SourceID{}
-}
-func (m *roomManager) notificationWorkspaceDirectory() string {
-	if a, ok := m.notificationWorkspaceApplication(); ok {
+func (m *roomManager) notificationWorkspaceDirectory(source notification.SourceID) string {
+	if a, ok := m.platformCatalog.NotificationWorkspace(source); ok {
 		return a.Directory
 	}
 	return ""
 }
-func (m *roomManager) normalizeNotificationWorkspaceRepository(origin, value string) (string, error) {
-	if a, ok := m.notificationWorkspaceApplication(); ok {
+func (m *roomManager) normalizeNotificationWorkspaceRepository(source notification.SourceID, origin, value string) (string, error) {
+	if a, ok := m.platformCatalog.NotificationWorkspace(source); ok {
 		return a.NormalizeRepository(origin, value)
 	}
 	return "", ErrRequest
 }
-func (m *roomManager) validNotificationWorkspaceBinding(b notification.AccountBinding) bool {
-	a, ok := m.notificationWorkspaceApplication()
-	return ok && a.ValidBinding(b)
+func (m *roomManager) validNotificationWorkspaceBinding(source notification.SourceID, b notification.AccountBinding) bool {
+	a, ok := m.platformCatalog.NotificationWorkspace(source)
+	return ok && b.Account.Provider == source.Provider && a.ValidBinding(b)
 }
 func notificationAccountBinding(a registry.Account) notification.AccountBinding {
 	return notification.AccountBinding{PlatformID: a.PlatformID, Generation: a.Generation, Account: a.Identity, CredentialVersion: a.CredentialVersion, Fingerprint: a.CredentialFingerprint}
