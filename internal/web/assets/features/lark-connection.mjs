@@ -14,7 +14,7 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
   }
 
   function renderForm() {
-    const selected=connectionsUI.connectionIsLark();
+    const selected=connectionsUI.connectionIsProfile();
     $("connection-profile-row").hidden=!selected;
     for(const id of ["connection-executable","connection-profile"]){
       $(id).setAttribute("aria-required",String(selected));$(id).setAttribute("aria-invalid","false");
@@ -44,7 +44,7 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
     $("connection-application-permissions").removeAttribute("href");
     $("connection-setup-command").textContent="";
     const p=connectionsUI.platforms;
-    p.formVersion++;p.discovery=null;p.detecting=false;p.larkPending=null;p.larkStarting=null;p.auth=null;p.larkDiscoveryError=null;
+    p.formVersion++;p.discovery=null;p.detecting=false;p.profilePending=null;p.profileStarting=null;p.auth=null;p.profileDiscoveryError=null;
     resetLarkSetup();
     // Unmount is local cleanup. Preserve the persisted operation reference and
     // the shared sending gate until any in-flight write actually finishes.
@@ -96,11 +96,11 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
   }
 
   // Setup results belong to this form only. A discovered application is not a verified user.
-  function resetLarkSetup() { connectionsUI.platforms.larkSetupResult = null; connectionsUI.platforms.larkSetupUncertain = false; connectionsUI.platforms.larkAccountVerified = null; }
+  function resetLarkSetup() { connectionsUI.platforms.profileSetupResult = null; connectionsUI.platforms.profileSetupUncertain = false; connectionsUI.platforms.larkAccountVerified = null; }
 
   function rememberLarkSetup(result) {
-    connectionsUI.platforms.larkSetupResult = result;
-    connectionsUI.platforms.larkSetupUncertain = true;
+    connectionsUI.platforms.profileSetupResult = result;
+    connectionsUI.platforms.profileSetupUncertain = true;
   }
 
   function larkSetupFailure(result) {
@@ -137,7 +137,7 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
   }
 
   function larkApplicationLabel(option) {
-    const setup = connectionsUI.platforms.larkSetupResult;
+    const setup = connectionsUI.platforms.profileSetupResult;
     if (option && setup?.cli_profile?.profile === option.name) return setup.app_name || setup.app_id || option.name;
     return option?.appId || option?.name || "尚未选择应用";
   }
@@ -146,11 +146,11 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
     if(disposed)return;
     settingsUI.renderSettingsNavigation();
     const option = connectionsUI.platforms.discovery?.profiles.find(p => p.name === $("connection-profile").value);
-    const active = !!connectionsUI.platforms.auth || !!connectionsUI.platforms.larkStarting, pending = !!connectionsUI.platforms.larkPending;
-    const setup = connectionsUI.platforms.larkSetupResult, hasProfiles = !!connectionsUI.platforms.discovery?.profiles.length;
+    const active = !!connectionsUI.platforms.auth || !!connectionsUI.platforms.profileStarting, pending = !!connectionsUI.platforms.profilePending;
+    const setup = connectionsUI.platforms.profileSetupResult, hasProfiles = !!connectionsUI.platforms.discovery?.profiles.length;
     const blocked = !!setup && setup.stage !== "authorization" && setup.status !== "succeeded";
     const incomplete = !!setup && setup.status !== "succeeded";
-    const application = (connectionsUI.platforms.auth || connectionsUI.platforms.larkStarting)?.stage === "application";
+    const application = (connectionsUI.platforms.auth || connectionsUI.platforms.profileStarting)?.stage === "application";
     const v = connectionsUI.platforms.selected?.validation;
     const same = !!connectionsUI.platforms.selected && JSON.stringify(larkProfileDraft()) === JSON.stringify(connectionsUI.platforms.selected.cli_profile);
     const expired = !!option?.user && ["expired", "error", "no_token"].includes(option.tokenStatus);
@@ -159,7 +159,7 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
     const loginVerified = connectionsUI.platforms.larkAccountVerified?.username === option?.user && JSON.stringify(connectionsUI.platforms.larkAccountVerified?.profile) === JSON.stringify(larkProfileDraft());
     const verified = !expired && !changedUser && (same ? v?.status === "valid" : flowVerified || loginVerified);
     const needsAuth = !option?.user || expired || setup?.stage === "authorization" && incomplete;
-    const needsRepair = !!connectionsUI.platforms.larkDiscoveryError || !!connectionsUI.platforms.larkSetupUncertain || expired || same && v?.status === "failed" || connectionBrand() === "lark" && !hasProfiles && !!connectionsUI.platforms.discovery;
+    const needsRepair = !!connectionsUI.platforms.profileDiscoveryError || !!connectionsUI.platforms.profileSetupUncertain || expired || same && v?.status === "failed" || connectionBrand() === "lark" && !hasProfiles && !!connectionsUI.platforms.discovery;
     if (active || pending || connectionsUI.platforms.detecting) closeLarkControls();
 
     $("connection-application").hidden = !hasProfiles && !setup?.configuration_found && !active;
@@ -168,8 +168,8 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
     $("connection-application-change").disabled = active || pending || connectionsUI.platforms.detecting;
     $("connection-profile-choice").hidden = !hasProfiles;
     $("connection-setup-other").hidden = connectionBrand() !== "feishu";
-    $("connection-setup-other").disabled = active || pending || connectionsUI.platforms.detecting || connectionsUI.platforms.larkSetupUncertain;
-    $("connection-account-section").hidden = !option && !active && !connectionsUI.platforms.detecting && !connectionsUI.platforms.larkDiscoveryError;
+    $("connection-setup-other").disabled = active || pending || connectionsUI.platforms.detecting || connectionsUI.platforms.profileSetupUncertain;
+    $("connection-account-section").hidden = !option && !active && !connectionsUI.platforms.detecting && !connectionsUI.platforms.profileDiscoveryError;
     $("connection-account-manage").hidden = !option?.user || active || pending || connectionsUI.platforms.detecting || blocked;
     $("connection-reauthorize").hidden = needsAuth;
     $("connection-account-reverify").hidden = !connectionsUI.platforms.selected || !same;
@@ -197,8 +197,8 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
     $("connection-guided-hint").textContent = connectionBrand() === "lark" ? "Lark 网页配置尚未验证，请展开「修复连接」配置本机应用。" : "通过官方页面创建新应用或连接已有应用，无需手动填写凭据。";
     $("connection-setup-start").hidden = connectionBrand() !== "feishu";
     $("connection-setup-start").textContent = "配置并连接";
-    $("connection-setup-start").disabled = active || pending || connectionsUI.platforms.detecting || connectionsUI.platforms.larkSetupUncertain;
-    $("connection-recheck").hidden = active || pending || !connectionsUI.platforms.larkSetupUncertain;
+    $("connection-setup-start").disabled = active || pending || connectionsUI.platforms.detecting || connectionsUI.platforms.profileSetupUncertain;
+    $("connection-recheck").hidden = active || pending || !connectionsUI.platforms.profileSetupUncertain;
     $("connection-recheck").disabled = connectionsUI.platforms.detecting;
     $("connection-advanced").hidden = active || pending || connectionsUI.platforms.detecting || !needsRepair;
     if (!needsRepair) $("connection-advanced").open = false;
@@ -213,7 +213,7 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
     const account = $("connection-account"), status = $("connection-account-state");
     status.hidden = true; status.textContent = ""; status.dataset.kind = "status";
     if (active) {
-      account.textContent = application ? connectionsUI.platforms.auth?.qrURL ? "等待你完成应用配置…" : "正在准备应用配置页面…" : (connectionsUI.platforms.auth || connectionsUI.platforms.larkStarting).action === "logout" ? "正在退出登录…" : connectionsUI.platforms.auth?.qrURL ? "等待你完成账号授权…" : "正在准备账号授权…";
+      account.textContent = application ? connectionsUI.platforms.auth?.qrURL ? "等待你完成应用配置…" : "正在准备应用配置页面…" : (connectionsUI.platforms.auth || connectionsUI.platforms.profileStarting).action === "logout" ? "正在退出登录…" : connectionsUI.platforms.auth?.qrURL ? "等待你完成账号授权…" : "正在准备账号授权…";
     } else if (connectionsUI.platforms.detecting) account.textContent = "正在检测…";
     else if (!connectionsUI.platforms.discovery) account.textContent = "检测失败，请展开「修复连接」检查本机工具。";
     else if (blocked) account.textContent = "应用配置待核对";
@@ -279,13 +279,13 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
   }
 
   async function detectLarkPlatform({profile, exact = false, preserveSetup = false} = {}) {
-    if (disposed || !connectionsUI.connectionIsLark() || connectionsUI.platforms.auth || connectionsUI.platforms.larkStarting) return;
+    if (disposed || !connectionsUI.connectionIsProfile() || connectionsUI.platforms.auth || connectionsUI.platforms.profileStarting) return;
     clearLarkConfirmation();
     const version = ++connectionsUI.platforms.formVersion, brand = connectionBrand();
     const executableChoice = discoveryExecutable();
-    const selected = profile ?? connectionsUI.platforms.larkSetupResult?.cli_profile?.profile ?? $("connection-profile").value;
-    exact ||= !!connectionsUI.platforms.larkSetupUncertain;
-    connectionsUI.platforms.detecting = true; connectionsUI.platforms.larkDiscoveryError = null; connectionsUI.platforms.discovery = null; renderLarkAccount();
+    const selected = profile ?? connectionsUI.platforms.profileSetupResult?.cli_profile?.profile ?? $("connection-profile").value;
+    exact ||= !!connectionsUI.platforms.profileSetupUncertain;
+    connectionsUI.platforms.detecting = true; connectionsUI.platforms.profileDiscoveryError = null; connectionsUI.platforms.discovery = null; renderLarkAccount();
     try {
       const data = await read("/v1/platforms/lark/discover", connectionsUI.connectionPayload({ ...executableChoice, brand }), 40000);
       if (disposed || version !== connectionsUI.platforms.formVersion) return;
@@ -300,7 +300,7 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
       connectionsUI.connectionFeedback();
     } catch (error) {
       if (disposed || version !== connectionsUI.platforms.formVersion) return;
-      connectionsUI.platforms.larkDiscoveryError = error.code || "query_failed";
+      connectionsUI.platforms.profileDiscoveryError = error.code || "query_failed";
       $("connection-advanced").open = true;
       connectionsUI.connectionFeedback(connectionsUI.connectionValidationErrors[error.code] || "账号检测失败，请核对 CLI 配置或网络后重试。", "error");
     } finally {
@@ -318,7 +318,7 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
     clearSavedAuthorization();
     // Detach the original local flow. Cancellation is never a logout/revocation.
     connectionsUI.platforms.auth = null;
-    if (auth.action === "setup") connectionsUI.platforms.larkSetupUncertain = true;
+    if (auth.action === "setup") connectionsUI.platforms.profileSetupUncertain = true;
     let result;
     try {
       const body = {...auth.owner, session_id: auth.session_id};
@@ -335,13 +335,13 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
   function larkAuthButton(action) {return action === "logout" ? "connection-logout" : "connection-login";}
 
   function clearLarkConfirmation() {
-    const pending = connectionsUI.platforms.larkPending;
-    connectionsUI.platforms.larkPending = null;
+    const pending = connectionsUI.platforms.profilePending;
+    connectionsUI.platforms.profilePending = null;
     if (pending) renderLarkAccount();
   }
 
   async function startLarkAuth(action) {
-    if (disposed || connectionsUI.platforms.sending || connectionsUI.platforms.auth || connectionsUI.platforms.larkPending || connectionsUI.platforms.larkStarting || connectionsUI.platforms.detecting || !connectionsUI.platforms.discovery) return;
+    if (disposed || connectionsUI.platforms.sending || connectionsUI.platforms.auth || connectionsUI.platforms.profilePending || connectionsUI.platforms.profileStarting || connectionsUI.platforms.detecting || !connectionsUI.platforms.discovery) return;
     const profile = larkProfileDraft();
     if (!profile.profile) return;
     const affected = connectionsUI.platforms.items.filter(c => c.provider === "lark" && c.cli_profile?.profile === profile.profile);
@@ -351,7 +351,7 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
       confirmLabel:action === "logout" ? "确认退出" : "继续授权",
       description:`申请当前功能所需的完整权限，具体发送仍需成员许可与指令。共用此应用配置的 CLI 和其他工具也会受影响。${action === "logout" ? "退出登录不等于取消应用的全部授权。" : ""}`};
     if (action === "logout" || affected.length) {
-      connectionsUI.platforms.larkPending = pending;
+      connectionsUI.platforms.profilePending = pending;
       connectionsUI.connectionFeedback();renderLarkAccount();$("connection-auth-confirm").focus();
       return;
     }
@@ -359,7 +359,7 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
   }
 
   async function startLarkSetup() {
-    if (disposed || !connectionsUI.connectionIsLark() || connectionBrand() !== "feishu" || connectionsUI.platforms.sending || connectionsUI.platforms.auth || connectionsUI.platforms.larkStarting || connectionsUI.platforms.larkPending || connectionsUI.platforms.detecting || !connectionsUI.platforms.discovery || connectionsUI.platforms.larkSetupUncertain) return;
+    if (disposed || !connectionsUI.connectionIsProfile() || connectionBrand() !== "feishu" || connectionsUI.platforms.sending || connectionsUI.platforms.auth || connectionsUI.platforms.profileStarting || connectionsUI.platforms.profilePending || connectionsUI.platforms.detecting || !connectionsUI.platforms.discovery || connectionsUI.platforms.profileSetupUncertain) return;
     if (!$("connection-name").value.trim()) {connectionsUI.connectionInputError("connection-name", "请输入连接名称。");return;}
     resetLarkSetup();
     await beginLarkAuth({action:"setup",stage:"application",version:connectionsUI.platforms.formVersion});
@@ -367,8 +367,8 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
 
   async function beginLarkAuth(pending) {
     const {action,profile,version,affected} = pending;
-    if (disposed || !connectionsUI.connectionIsLark() || connectionsUI.platforms.sending || connectionsUI.platforms.auth || connectionsUI.platforms.larkStarting || version !== connectionsUI.platforms.formVersion) return;
-    connectionsUI.platforms.larkStarting = pending;
+    if (disposed || !connectionsUI.connectionIsProfile() || connectionsUI.platforms.sending || connectionsUI.platforms.auth || connectionsUI.platforms.profileStarting || version !== connectionsUI.platforms.formVersion) return;
+    connectionsUI.platforms.profileStarting = pending;
     clearLarkConfirmation();
     connectionsUI.platforms.sending = true; $("connection-fields").disabled = true; $("connection-back").disabled = true; $("close-settings").disabled = true;
     renderLarkAccount();
@@ -386,19 +386,19 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
       for (const c of result.platforms || []) connectionsUI.updatePlatformItem(c);
       connectionsUI.platforms.auth = {session_id:result.session_id,action,profile,affected,owner,stage:result.stage};
       saveAuthorization(connectionsUI.platforms.auth);
-      connectionsUI.platforms.larkStarting = null;
+      connectionsUI.platforms.profileStarting = null;
       $("connection-account").textContent = action === "logout" ? "正在退出登录…" : "正在准备授权页面…";
       await refreshAuthorization();
     } catch (error) {
       if (disposed || version !== connectionsUI.platforms.formVersion) return;
       if (action === "setup") {
-        connectionsUI.platforms.larkSetupUncertain = true;
+        connectionsUI.platforms.profileSetupUncertain = true;
         connectionsUI.connectionFeedback(connectionsUI.connectionValidationErrors[error.code] || (error.code === "busy" ? "已有操作正在处理，请稍后重新检测。" : error.code === "setup_brand_unverified" ? "此品牌的网页配置尚未验证，请展开「修复连接」检查本机应用。" : "配置结果未确认，请先重新检测。"), "error");
         return;
       }
       connectionsUI.connectionFeedback(connectionsUI.connectionValidationErrors[error.code] || (error.code === "conflict" ? "连接或引用范围已变化，请返回列表重新加载。" : error.code === "busy" ? "操作尚未结束，请稍后重新检测。" : "授权结果未确认，请重新检测。"), "error");
     } finally {
-      connectionsUI.platforms.larkStarting = null;
+      connectionsUI.platforms.profileStarting = null;
       connectionsUI.platforms.sending = false; settingsUI.renderSettingsNavigation(); $("connection-fields").disabled = false; $("connection-back").disabled = false; $("close-settings").disabled = false;
       renderLarkAccount();
     }
@@ -435,7 +435,7 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
       for (const item of result.platforms || []) connectionsUI.updatePlatformItem(item);
       void runtime.observe("configuration");
       const setup = auth.action === "setup";
-      const detecting = detectLarkPlatform(setup ? {profile:result.cli_profile?.profile || "",exact:true,preserveSetup:true} : {preserveSetup:!!connectionsUI.platforms.larkSetupResult}); version = connectionsUI.platforms.formVersion;
+      const detecting = detectLarkPlatform(setup ? {profile:result.cli_profile?.profile || "",exact:true,preserveSetup:true} : {preserveSetup:!!connectionsUI.platforms.profileSetupResult}); version = connectionsUI.platforms.formVersion;
       await detecting;
       if (disposed || version !== connectionsUI.platforms.formVersion) return;
       if (result.status === "succeeded") {
@@ -443,12 +443,12 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
         if (setup && (!result.cli_profile || $("connection-profile").value !== result.cli_profile.profile || !connectionsUI.platforms.discovery)) {
           connectionsUI.connectionFeedback("应用配置未确认，连接未保存。请重新检测。", "error");return;
         }
-        if ((setup || connectionsUI.platforms.larkSetupResult) && connectionsUI.platforms.discovery?.profiles.find(p => p.name === $("connection-profile").value)?.user !== result.username) {
-          rememberLarkSetup({...connectionsUI.platforms.larkSetupResult,status:"failed",stage:"application",error_code:"identity_mismatch"});renderLarkAccount();
+        if ((setup || connectionsUI.platforms.profileSetupResult) && connectionsUI.platforms.discovery?.profiles.find(p => p.name === $("connection-profile").value)?.user !== result.username) {
+          rememberLarkSetup({...connectionsUI.platforms.profileSetupResult,status:"failed",stage:"application",error_code:"identity_mismatch"});renderLarkAccount();
           connectionsUI.connectionFeedback("账号与核验结果不符，连接未保存。请重新检测。", "error");return;
         }
-        if (setup) {connectionsUI.platforms.larkSetupUncertain = false;$("connection-advanced").open = false;renderLarkAccount();}
-        else if (auth.action === "login" && connectionsUI.platforms.larkSetupResult) {connectionsUI.platforms.larkSetupResult = {...connectionsUI.platforms.larkSetupResult,status:"succeeded",username:result.username};connectionsUI.platforms.larkSetupUncertain = false;renderLarkAccount();}
+        if (setup) {connectionsUI.platforms.profileSetupUncertain = false;$("connection-advanced").open = false;renderLarkAccount();}
+        else if (auth.action === "login" && connectionsUI.platforms.profileSetupResult) {connectionsUI.platforms.profileSetupResult = {...connectionsUI.platforms.profileSetupResult,status:"succeeded",username:result.username};connectionsUI.platforms.profileSetupUncertain = false;renderLarkAccount();}
         if (auth.action === "login" && connectionsUI.platforms.discovery?.profiles.find(p => p.name === auth.profile.profile)?.user === result.username) {
           connectionsUI.platforms.larkAccountVerified = {profile:auth.profile,username:result.username};renderLarkAccount();
         }
@@ -479,7 +479,7 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
     }
   }
 
-  function managedProgram() { return connectionsUI.platforms.managedLarkProgram || connectionsUI.platforms.discovery?.managed_program || connectionsUI.platforms.discovery?.managed_storage; }
+  function managedProgram() { return connectionsUI.platforms.managedProfileProgram || connectionsUI.platforms.discovery?.managed_program || connectionsUI.platforms.discovery?.managed_storage; }
   function discoveryExecutable() { return managedProgram() ? {} : {executable:$("connection-executable").value.trim()}; }
   function larkProfileDraft() {
     const profile=$("connection-profile").value.trim(), brand=connectionBrand();
@@ -524,7 +524,7 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
     on($("connection-setup-other"),"click", startLarkSetup);
 
     on($("connection-application-change"),"click", () => {
-      if (connectionsUI.platforms.auth || connectionsUI.platforms.larkStarting || connectionsUI.platforms.larkPending || connectionsUI.platforms.detecting || connectionsUI.platforms.sending) return;
+      if (connectionsUI.platforms.auth || connectionsUI.platforms.profileStarting || connectionsUI.platforms.profilePending || connectionsUI.platforms.detecting || connectionsUI.platforms.sending) return;
       const open = $("connection-application-picker").hidden;
       $("connection-application-picker").hidden = !open;
       $("connection-application-change").setAttribute("aria-expanded", String(open));
@@ -585,7 +585,7 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
           rememberLarkSetup({...result,status:"failed",stage:"application",error_code:"identity_mismatch"});renderLarkAccount();
           connectionsUI.connectionFeedback("流程已结束，核验结果未确认。请重新检测。", "error");return;
         }
-        connectionsUI.platforms.larkSetupUncertain = false;$("connection-advanced").open = false;renderLarkAccount();
+        connectionsUI.platforms.profileSetupUncertain = false;$("connection-advanced").open = false;renderLarkAccount();
         connectionsUI.connectionFeedback("取消前授权已完成，请核对账号并保存连接。", "success");return;
       }
       connectionsUI.connectionFeedback(setup ? result ? larkSetupFailure(result) : "取消结果未确认，请重新检测。" : "已请求取消，请重新检测。", setup ? "error" : "status", "取消只停止等待，不撤销已完成的应用配置或账号授权。");

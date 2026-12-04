@@ -7,39 +7,39 @@ import (
 
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
-	lark "github.com/go-aie/teamx/internal/platform/larkauth"
+	"github.com/go-aie/teamx/internal/platform/permission"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
 // Discovery describes the caller's bound entries, not definitions or management
 // snapshots. Keep decision evidence here so using an entry needs no detail read.
 type agentToolEntry struct {
-	Name                 string                     `json:"name,omitempty"`
-	Description          string                     `json:"description,omitempty"`
-	Provider             string                     `json:"provider,omitempty"`
-	ToolType             string                     `json:"tool_type"`
-	PlatformID           string                     `json:"platform_id,omitempty"`
-	PlatformName         string                     `json:"platform_name,omitempty"`
-	Instance             string                     `json:"instance,omitempty"`
-	Username             string                     `json:"username,omitempty"`
-	Status               string                     `json:"status,omitempty"`
-	Capabilities         []string                   `json:"capabilities"`
-	ConfiguredActions    *[]tool.ActionGrant        `json:"configured_actions,omitempty"`
-	UnavailableReason    string                     `json:"unavailable_reason,omitempty"`
-	ActionDisabledReason string                     `json:"action_disabled_reason,omitempty"`
-	Skill                string                     `json:"skill,omitempty"`
-	SkillTopics          []string                   `json:"skill_topics,omitempty"`
-	Workflow             string                     `json:"workflow,omitempty"`
-	Account              *platform.AccountIdentity  `json:"account,omitempty"`
-	Availability         *agentLarkToolAvailability `json:"availability,omitempty"`
+	Name                 string                       `json:"name,omitempty"`
+	Description          string                       `json:"description,omitempty"`
+	Provider             string                       `json:"provider,omitempty"`
+	ToolType             string                       `json:"tool_type"`
+	PlatformID           string                       `json:"platform_id,omitempty"`
+	PlatformName         string                       `json:"platform_name,omitempty"`
+	Instance             string                       `json:"instance,omitempty"`
+	Username             string                       `json:"username,omitempty"`
+	Status               string                       `json:"status,omitempty"`
+	Capabilities         []string                     `json:"capabilities"`
+	ConfiguredActions    *[]tool.ActionGrant          `json:"configured_actions,omitempty"`
+	UnavailableReason    string                       `json:"unavailable_reason,omitempty"`
+	ActionDisabledReason string                       `json:"action_disabled_reason,omitempty"`
+	Skill                string                       `json:"skill,omitempty"`
+	SkillTopics          []string                     `json:"skill_topics,omitempty"`
+	Workflow             string                       `json:"workflow,omitempty"`
+	Account              *platform.AccountIdentity    `json:"account,omitempty"`
+	Availability         *agentCapabilityAvailability `json:"availability,omitempty"`
 }
 
-type agentLarkToolAvailability struct {
-	CheckedAt    time.Time         `json:"checked_at"`
-	AccountFixed bool              `json:"account_fixed"`
-	ToolEnabled  bool              `json:"tool_enabled"`
-	ImageActions []string          `json:"image_actions"`
-	Capabilities []lark.Capability `json:"capabilities"`
+type agentCapabilityAvailability struct {
+	CheckedAt    time.Time               `json:"checked_at"`
+	AccountFixed bool                    `json:"account_fixed"`
+	ToolEnabled  bool                    `json:"tool_enabled"`
+	ImageActions []string                `json:"image_actions"`
+	Capabilities []permission.Capability `json:"capabilities"`
 }
 
 func projectToolSelections(catalog *platforms.Catalog, restricted bool, selections []toolSelection) []agentToolEntry {
@@ -63,7 +63,7 @@ func projectToolSelections(catalog *platforms.Catalog, restricted bool, selectio
 		if a := s.Availability; a != nil {
 			account := a.Account
 			v.Account = &account
-			v.Availability = &agentLarkToolAvailability{a.CheckedAt, a.AccountFixed, a.ToolEnabled, a.ImageActions, a.Capabilities}
+			v.Availability = &agentCapabilityAvailability{a.CheckedAt, a.AccountFixed, a.ToolEnabled, a.ImageActions, a.Capabilities}
 		}
 		// A replaced/missing connection has no invocable exact entry. Keep its
 		// platform ID and repair reason; never advertise the provider alias.

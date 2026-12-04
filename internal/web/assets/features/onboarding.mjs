@@ -1,7 +1,7 @@
 import { agentName } from "../agent-names.mjs";
 import { randomUUID } from "../random-id.mjs";
 // Durable platform onboarding and member platform additions.
-export function createOnboarding({ env, runtime, connectionsUI, larkUI, settingsUI, roomsUI, workspaceUI, notificationsUI, membersUI, gitlabUI, scionUI }) {
+export function createOnboarding({ env, runtime, connectionsUI, profileUI, settingsUI, roomsUI, workspaceUI, notificationsUI, membersUI, sourceUI, repositoryUI }) {
   const { document, Option, request } = env;
   const { state, $, notice, refresh, setSelectOptions, storage } = runtime;
 
@@ -9,7 +9,7 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
   // and non-secret prepare request are kept in this tab, never OAuth URLs/tokens.
   const onboarding = {active:false, operation:null, pending:null, members:[], fixed:null, busy:false, error:"", notices:new Set(),owner:null};
 
-  const onboardingErrors={cli_unavailable:"平台程序暂不可用，请管理员检查服务程序。",cli_version_mismatch:"平台程序版本不兼容，请管理员安装兼容版本。",invalid_cli_storage:"平台私有凭据目录异常，请管理员保留数据并检查。",identity_mismatch:"原账号或应用已变化，请核对连接。",permission_denied:"当前用户权限不足，请检查授权。",credential_unavailable:"登录凭据不可用，请核对当前账号授权。",credential_rejected:"认证失败，请核对当前账号授权。",network_error:"平台网络暂不可用，请稍后重新检查。",timeout:"检查超时，请重新读取进度。",apply_interrupted:"上次步骤未完成，请重新检查后继续。",user_authorization_required:"请补全当前飞书连接的用户授权，再继续尚未提交的工具设置。",submission_unconfirmed:"请核对当前成员工具设置；不会重放本次保存。",account_unavailable:"请先完成登录或核验账号，再读取进度。",account_changed:"账号已变化，请停止本次接入并核对平台。",target_changed:"原会话或成员已变化，请重新选择目标发起接入。",settings_changed:"设置已被修改；请核对当前选择，再发起新的接入。",executable_unavailable:"程序缺失，启用意图已保存；安装后会重新检查。",legacy_tool_choice_unknown:"原工具选择未确认，已保留。请在成员工具设置中明确启用。",cancelled:"剩余步骤已停止，已保存的设置保留。",busy:"正在处理，请稍后读取进度。",binding_changed:"绑定已变化，请核对当前平台与成员。"};
+  const onboardingErrors={cli_unavailable:"平台程序暂不可用，请管理员检查服务程序。",cli_version_mismatch:"平台程序版本不兼容，请管理员安装兼容版本。",invalid_cli_storage:"平台私有凭据目录异常，请管理员保留数据并检查。",identity_mismatch:"原账号或应用已变化，请核对连接。",permission_denied:"当前用户权限不足，请检查授权。",credential_unavailable:"登录凭据不可用，请核对当前账号授权。",credential_rejected:"认证失败，请核对当前账号授权。",network_error:"平台网络暂不可用，请稍后重新检查。",timeout:"检查超时，请重新读取进度。",apply_interrupted:"上次步骤未完成，请重新检查后继续。",user_authorization_required:"请补全当前平台连接的用户授权，再继续尚未提交的工具设置。",submission_unconfirmed:"请核对当前成员工具设置；不会重放本次保存。",account_unavailable:"请先完成登录或核验账号，再读取进度。",account_changed:"账号已变化，请停止本次接入并核对平台。",target_changed:"原会话或成员已变化，请重新选择目标发起接入。",settings_changed:"设置已被修改；请核对当前选择，再发起新的接入。",executable_unavailable:"程序缺失，启用意图已保存；安装后会重新检查。",legacy_tool_choice_unknown:"原工具选择未确认，已保留。请在成员工具设置中明确启用。",cancelled:"剩余步骤已停止，已保存的设置保留。",busy:"正在处理，请稍后读取进度。",binding_changed:"绑定已变化，请核对当前平台与成员。"};
 
   function memberName(room, member) {
     return member?.agent_name || agentName(room?.members?.find(m=>m.id===member?.agent_id)) || agentName(member);
@@ -39,10 +39,10 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
 
   function onboardingMember() { return onboarding.members.find(m=>m.membership_id===$("onboarding-member").value); }
 
-  function onboardingProvider() { return connectionsUI.connectionIsLark() ? "lark" : $("connection-provider").value; }
+  function onboardingProvider() { return connectionsUI.connectionIsProfile() ? profileUI.provider() : $("connection-provider").value; }
 
   function onboardingOrigin() {
-    if(connectionsUI.connectionIsLark())return larkUI.connectionOrigin();
+    if(connectionsUI.connectionIsProfile())return profileUI.connectionOrigin();
     const value=$("connection-url").value.trim();
     try {
       const url=new URL(value);
@@ -60,14 +60,14 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
     $("onboarding-member-field").hidden=!!onboarding.fixed?.membership_id || onboarding.members.length===1;
     $("onboarding-only-option").hidden=!onboarding.fixed;
     $("onboarding-enable-options").hidden=only;
-    $("onboarding-notification-details").hidden=provider==="scion" || !$("onboarding-notifications").checked;
-    $("onboarding-notifications").disabled=provider==="scion" || fixed;
+    $("onboarding-notification-details").hidden=repositoryUI.separateNotifications?.(provider) || !$("onboarding-notifications").checked;
+    $("onboarding-notifications").disabled=repositoryUI.separateNotifications?.(provider) || fixed;
     for (const id of ["onboarding-room","onboarding-member","onboarding-only","onboarding-tool","onboarding-backfill","onboarding-backfill-start"]) $(id).disabled=fixed || !!onboarding.fixed && (id==="onboarding-room" || id==="onboarding-member" && !!onboarding.fixed.membership_id);
     $("onboarding-backfill-custom").hidden=$("onboarding-backfill").value!=="custom";
     $("onboarding-backfill-start").max=settingsUI.systemTime.local(Date.now());
     const member=onboardingMember(), room=onboardingRoom();
-    const content=provider==="gitlab" ? "我的待办（项目互动未开启）" : "全部人员私聊（群聊未开启）";
-    $("onboarding-summary").textContent=only ? "仅连接并核验账号；不创建通知或成员工具设置。" : `为「${memberName(room,member) || "所选成员"}」接入后，${provider==="scion" ? "Issue 通知请在成员平台设置中配置；" : $("onboarding-notifications").checked ? `接收${content} → ${room?.name || "所选会话"} 的成员 Inbox；` : "通知关闭；"}${$("onboarding-tool").checked ? "启用对应平台工具。" : "工具关闭。"}已有设置保留，范围可在通知详情中调整。`;
+    const content=sourceUI.supports(provider) ? sourceUI.defaultReceptionText : "全部人员私聊（群聊未开启）";
+    $("onboarding-summary").textContent=only ? "仅连接并核验账号；不创建通知或成员工具设置。" : `为「${memberName(room,member) || "所选成员"}」接入后，${repositoryUI.separateNotifications?.(provider) ? repositoryUI.onboardingHint : $("onboarding-notifications").checked ? `接收${content} → ${room?.name || "所选会话"} 的成员 Inbox；` : "通知关闭；"}${$("onboarding-tool").checked ? "启用对应平台工具。" : "工具关闭。"}已有设置保留，范围可在通知详情中调整。`;
     if(active && fixed){$("connection-provider").disabled=true;$("connection-url").readOnly=true;}
     const op=onboarding.operation;
     const done=onboardingDone(op);
@@ -76,7 +76,7 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
     $("onboarding-result").hidden=(!onboarding.pending && !op) || done && !onboarding.error || waitingForAccount || !samePlatform;
     $("onboarding-result-target").textContent=op ? op.input.only_platform ? "仅添加平台" : `${state.catalog?.rooms.find(r=>r.room_instance===op.input.room_instance)?.name || op.input.room_id} · ${memberName(state.catalog?.rooms.find(r=>r.room_instance===op.input.room_instance),op.input)}` : "正在恢复上次接入记录…";
     const item=connectionsUI.platforms.items.find(p=>p.id===op?.platform_id);
-    const providerName={gitlab:"GitLab",lark:"飞书",scion:"Scion"}[op?.input.provider || onboarding.pending?.prepare?.provider] || "平台";
+    const providerName= state.platformGuidance?.find(p=>p.provider===(op?.input.provider || onboarding.pending?.prepare?.provider))?.label || "平台";
     const name=item?.name || providerName;
     const unfinished=op ? [["通知设置",op.notifications],["工具设置",op.tool]].filter(([,step])=>!["applied","preserved","skipped"].includes(step.status)).map(([label])=>label) : [];
     $("onboarding-result-summary").textContent=onboarding.busy ? `正在确认 ${name} 接入状态…` : onboarding.error || !op ? `${name} 接入结果待确认。` : op.connection.status!=="connected" ? `${name} 接入尚未完成。` : `${name} 已连接，${unfinished.join("、")}尚未完成。`;
@@ -93,8 +93,8 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
     $("onboarding-continue-login").hidden=!op || done || !!onboarding.error || op.connection.status==="connected";
     $("onboarding-apply").hidden=!op || done || !!onboarding.error || op.connection.status!=="connected" || op.tool.status==="unknown" && ["applied","preserved","skipped"].includes(op.notifications.status);
     $("onboarding-cancel").hidden=!onboarding.pending || done;
-    $("onboarding-notification-settings").hidden=!op || done || op.connection.status!=="connected" || op.input.only_platform || ![2,3].includes(op.schema) || !["gitlab","lark"].includes(op.input.provider);
-    for (const id of ["onboarding-prepare-retry","onboarding-resume","onboarding-continue-login","onboarding-apply","onboarding-cancel","onboarding-notification-settings"]) $(id).disabled=onboarding.busy || connectionsUI.platforms.sending || !!connectionsUI.platforms.gitlabAuth || !!connectionsUI.platforms.auth || !!connectionsUI.platforms.scionAuth;
+    $("onboarding-notification-settings").hidden=!op || done || op.connection.status!=="connected" || op.input.only_platform || ![2,3].includes(op.schema) || !(sourceUI.supports(op.input.provider)||profileUI.supports?.(op.input.provider));
+    for (const id of ["onboarding-prepare-retry","onboarding-resume","onboarding-continue-login","onboarding-apply","onboarding-cancel","onboarding-notification-settings"]) $(id).disabled=onboarding.busy || connectionsUI.platforms.sending || !!sourceUI.authorization || !!connectionsUI.platforms.auth || !!connectionsUI.platforms.repositoryAuth;
   }
 
   async function loadOnboardingMembers(preferred = "") {
@@ -145,7 +145,7 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
     if (!only) {
       spec.preserve_existing=true;
       for (const name of ["notifications","tool"]) if (onboarding.notices.has(name) || !$("onboarding-"+name).checked) spec[name]=$("onboarding-"+name).checked;
-      if (onboarding.notices.has("backfill") && spec.provider!=="scion") {
+      if (onboarding.notices.has("backfill") && !repositoryUI.separateNotifications?.(spec.provider)) {
         const mode=$("onboarding-backfill").value;
         const backfill={backfill_seconds:mode==="custom" ? 0 : Number(mode),...(mode==="custom" ? {backfill_start:settingsUI.readTimeInput("onboarding-backfill-start")} : {})};
         if (mode==="custom" && !backfill.backfill_start) throw Error("请选择有效的开始接收时间。");
@@ -163,7 +163,7 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
   }
 
   async function onboardingAction(action, {discardUnconnected = false} = {}) {
-    if (!onboarding.pending || onboarding.busy || connectionsUI.platforms.sending || connectionsUI.platforms.gitlabAuth || connectionsUI.platforms.auth || connectionsUI.platforms.scionAuth) return;
+    if (!onboarding.pending || onboarding.busy || connectionsUI.platforms.sending || sourceUI.authorization || connectionsUI.platforms.auth || connectionsUI.platforms.repositoryAuth) return;
     const version=connectionsUI.platforms.formVersion,identity=onboardingIdentity(),id=onboarding.pending.operation_id;
     onboarding.busy=true;onboarding.error="";renderOnboarding();
     try {
@@ -201,7 +201,7 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
   }
 
   function memberPlatformAddition(v,item) {
-    return {item,notifications:["gitlab","lark"].includes(item.provider),tool:!!v?.cli?.catalog?.some(d=>d.provider===item.provider)};
+    return {item,notifications:(sourceUI.supports(item)||profileUI.supports?.(item)),tool:!!v?.cli?.catalog?.some(d=>d.provider===item.provider)};
   }
 
   function memberPlatformAdditionBusy(v,item) {
@@ -209,7 +209,7 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
   }
 
   async function openMemberPlatformAddition(opener,item) {
-    if(notificationsUI.pollingSettings?.(item) || item.supports_notifications===false || item.provider==="scion" && item.supports_notifications===true)return membersUI.openMemberPlatform(opener,item,notificationsUI.memberNotificationTarget(membersUI.memberToolsView?.member));
+    if(notificationsUI.pollingSettings?.(item) || item.supports_notifications===false || repositoryUI.separateNotifications?.(item.provider) && item.supports_notifications===true)return membersUI.openMemberPlatform(opener,item,notificationsUI.memberNotificationTarget(membersUI.memberToolsView?.member));
     const ws=workspaceUI.workspaceView,v=membersUI.memberToolsView;if(memberPlatformAdditionBusy(v,item))return;
     const a=v.addition=memberPlatformAddition(v,item),key=notificationsUI.notificationScopeKey(notificationsUI.memberNotificationTarget(v.member),item.id);
     $("member-platform-add-notifications").checked=a.notifications;$("member-platform-add-tool").checked=a.tool;
@@ -217,12 +217,11 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
     if(a.notifications)$(`${item.provider}-advanced-settings`).open=true;
     await membersUI.openMemberPlatform(opener,item,notificationsUI.memberNotificationTarget(v.member));
     if(ws!==workspaceUI.workspaceView || !membersUI.toolsCurrent(v) || a!==v.addition || ws.notificationAddition?.key!==key || !$("notification-detail").open)return;
-    if(item.provider==="gitlab" && ws.gitlabConnected && !ws.gitlab?.version){
-      ws.gitlabDraft.enabled=true;ws.gitlabDraft.todos.enabled=true;ws.gitlabDirty=true;
-    }else if(item.provider==="lark" && ws.messagesConnected && !ws.messages?.subscription_id){
-      larkUI.notifications?.setEnabled(true);ws.larkDirty=true;
+    if(sourceUI.supports(item)){sourceUI.notifications?.prepareAddition(ws);}
+    else if(profileUI.supports?.(item) && ws.messagesConnected && !ws.messages?.subscription_id){
+      profileUI.notifications?.setEnabled(true);ws.rangeDirty=true;
     }
-    notificationsUI.renderGitLabEvents();
+    notificationsUI.renderNotifications();
   }
 
   function renderMemberPlatformAddition() {
@@ -230,10 +229,10 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
     const a=ws?.notificationAddition?.v===v && ws.notificationAddition.key===ws.notificationScope ? v?.addition : null;
     const own=op && op.input.room_instance===ws?.room.room_instance && op.input.agent_id===v?.member.agent_id && op.input.membership_id===v?.member.membership_id;
     $("member-platform-add-selection").hidden=!a;$("member-platform-add-actions").hidden=!a;
-    gitlabUI.notifications?.setAdditionMode(!!a);
-    larkUI.notifications?.setAdditionMode(!!a);
+    sourceUI.notifications?.setAdditionMode(!!a);
+    profileUI.notifications?.setAdditionMode(!!a);
     if(a){
-      const notifications=["gitlab","lark"].includes(a.item.provider),tool=!!v.cli?.catalog?.some(d=>d.provider===a.item.provider);
+      const notifications=(sourceUI.supports(a.item)||profileUI.supports?.(a.item)),tool=!!v.cli?.catalog?.some(d=>d.provider===a.item.provider);
       $("notification-title").textContent=`添加 ${a.item.name}`;
       $("notification-enabled-state").hidden=true;
       if(!notifications)$("notification-notice").hidden=true;
@@ -241,8 +240,8 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
       $("member-platform-add-tool").disabled=!tool || onboarding.busy;
       $("member-platform-add-cancel").disabled=onboarding.busy;
       if(a.error)notice("notification-notice",a.error);
-      if(!a.notifications){$("notification-panel-messages").hidden=true;gitlabUI.notifications?.show(false);}
-      const invalid=a.notifications && (a.item.provider==="lark" ? (!larkUI.notifications || larkUI.notifications.saveDisabled()) : !gitlabUI.notifications || gitlabUI.notifications.saveDisabled());
+      if(!a.notifications){$("notification-panel-messages").hidden=true;sourceUI.notifications?.show(false);}
+      const invalid=a.notifications && (profileUI.supports?.(a.item) ? (!profileUI.notifications || profileUI.notifications.saveDisabled()) : !sourceUI.notifications || sourceUI.notifications.saveDisabled());
       $("member-platform-add-submit").disabled=memberPlatformAdditionBusy(v,a.item) || !!invalid;
     }
     const status={applied:"已保存",preserved:"保留原设置",skipped:"本次不修改",pending:"等待应用",failed:"未完成",unknown:"保存结果待核对",not_applied:"尚未保存"};
@@ -270,7 +269,7 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
       if(op.notifications.status==="applied"){
         const key=notificationsUI.notificationScopeKey({mode:"inbox",agent_id:spec.agent_id,membership_id:spec.membership_id},spec.platform_id);
         ws.notificationDrafts?.delete(key);
-        if(ws.notificationScope===key){ws.gitlabDirty=false;ws.larkDirty=false;ws.larkFilled=null;}
+        if(ws.notificationScope===key){sourceUI.notifications?.clearDirty(ws);ws.rangeDirty=false;ws.rangeFilled=null;}
       }
       if(onboardingDone(op) && membersUI.toolsCurrent(v))v.addition=null;
     }catch(error){if(current()){
@@ -303,7 +302,7 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
     await runMemberOnboarding(v,spec);
     if(custom && ws===workspaceUI.workspaceView && membersUI.toolsCurrent(v) && ws.notificationAddition===addition){
       if(onboarding.pending)$("notification-detail").close();
-      else {a.error=onboarding.error;notificationsUI.renderGitLabEvents();}
+      else {a.error=onboarding.error;notificationsUI.renderNotifications();}
     }
     if(onboardingDone() && membersUI.toolsCurrent(v))notificationsUI.setNotificationPicker(false);
   }
@@ -324,7 +323,7 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
 
     $("onboarding-member").addEventListener("change",renderOnboarding);
 
-    for (const name of ["only","notifications","tool","backfill","backfill-start"]) $("onboarding-"+name).addEventListener("change",()=>{onboarding.notices.add(name.startsWith("backfill") ? "backfill" : name);renderOnboarding();if(onboardingProvider()==="gitlab")gitlabUI.renderGitLabAccount();else if(connectionsUI.connectionIsLark())larkUI.renderLarkAccount();});
+    for (const name of ["only","notifications","tool","backfill","backfill-start"]) $("onboarding-"+name).addEventListener("change",()=>{onboarding.notices.add(name.startsWith("backfill") ? "backfill" : name);renderOnboarding();if(sourceUI.supports(onboardingProvider()))sourceUI.renderAccount();else if(connectionsUI.connectionIsProfile())profileUI.renderLarkAccount();});
 
     for (const [id,action] of [["onboarding-resume","status"],["onboarding-apply","apply"],["onboarding-cancel","cancel"]]) $(id).addEventListener("click",()=>onboardingAction(action));
 
@@ -333,13 +332,13 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
       const item=connectionsUI.platforms.items.find(p=>p.id===op.platform_id);
       await connectionsUI.editPlatform(item || null);
       if(onboarding.operation!==op)return;
-      if(!item){$("connection-provider").value=op.input.provider==="lark" ? op.input.origin.includes("larksuite") ? "lark" : "feishu" : op.input.provider;$("connection-url").value=op.input.origin;connectionsUI.connectionAuthFields();}
+      if(!item){$("connection-provider").value=profileUI.supports?.(op.input.provider) ? profileUI.optionValue({url:op.input.origin}) : op.input.provider;$("connection-url").value=op.input.origin;connectionsUI.connectionAuthFields();}
       onboarding.active=true;onboarding.fixed=op.input;
       setSelectOptions("onboarding-room",[new Option(state.catalog?.rooms.find(r=>r.room_instance===op.input.room_instance)?.name || op.input.room_id || "仅添加平台",op.input.room_instance || "")],op.input.room_instance || "");
       onboarding.members=op.input.only_platform ? [] : [op.input];setSelectOptions("onboarding-member",[new Option(memberName(onboardingRoom(),op.input) || "",op.input.membership_id || "")],op.input.membership_id || "");
       $("onboarding-only").checked=!!op.input.only_platform;$("onboarding-notifications").checked=op.input.notifications!==false;$("onboarding-tool").checked=op.input.tool!==false;
       renderOnboarding();
-      if(connectionsUI.connectionIsLark())await larkUI.detectLarkPlatform();else if(connectionsUI.connectionIsScion())await scionUI.detectScionPlatform();else await gitlabUI.discoverGitLabSetup();
+      if(connectionsUI.connectionIsProfile())await profileUI.detectLarkPlatform();else if(connectionsUI.connectionIsRepository())await repositoryUI.detect();else await sourceUI.discover();
     });
 
     $("onboarding-prepare-retry").addEventListener("click",async()=>{
@@ -358,18 +357,18 @@ export function createOnboarding({ env, runtime, connectionsUI, larkUI, settings
       const member=state.members.find(m=>m.agent_id===op.input.agent_id && m.membership_id===op.input.membership_id);
       if(!member){await settingsUI.openSettings("platforms");onboarding.error="原接收成员已移除或替换，账号连接已保留。";renderOnboarding();return;}
       if(!$("activity-dialog").open || membersUI.selectedAgent()?.membership_id!==member.membership_id)membersUI.openMemberActivity(member,$("onboarding-notification-settings"));
-      await notificationsUI.openNotificationSource($("member-notification-add-toggle"),op.input.provider==="lark" ? "messages" : "gitlab",op.platform_id,notificationsUI.memberNotificationTarget(member));
+      await notificationsUI.openNotificationSource($("member-notification-add-toggle"),profileUI.supports?.(op.input.provider) ? "messages" : sourceUI.notifications?.channel,op.platform_id,notificationsUI.memberNotificationTarget(member));
     });
 
     for(const [id,key] of [["member-platform-add-notifications","notifications"],["member-platform-add-tool","tool"]])$(id).addEventListener("change",()=>{
-      if(membersUI.memberToolsView?.addition)membersUI.memberToolsView.addition[key]=$(id).checked;notificationsUI.renderGitLabEvents();
+      if(membersUI.memberToolsView?.addition)membersUI.memberToolsView.addition[key]=$(id).checked;notificationsUI.renderNotifications();
     });
 
     $("member-platform-add-cancel").addEventListener("click",()=>$("notification-detail").close());
 
     $("member-platform-add-submit").addEventListener("click",()=>{
       const v=membersUI.memberToolsView,a=v?.addition;if(!a || $("member-platform-add-submit").disabled)return;
-      if(a.notifications)return a.item.provider==="lark" ? notificationsUI.changeLarkMessages("configure") : notificationsUI.changeGitLabSettings("configure");
+      if(a.notifications)return profileUI.supports?.(a.item) ? notificationsUI.changeRangeMessages("configure") : notificationsUI.changeSourceSettings("configure");
       return addMemberPlatform(v,a);
     });
 

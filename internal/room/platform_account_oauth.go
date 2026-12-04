@@ -89,12 +89,12 @@ func (m *roomManager) acquireAccountAccess(ctx context.Context, owner RoomIdenti
 			callCtx, cancel := context.WithTimeout(ctx, use)
 			call := &platformCall{owner: owner, platformID: a.PlatformID, tool: "oauth-token", account: a}
 			call.Call = m.platformCalls.Register(call, cancel)
-			lease := &gitlabTokenLease{account: a, ctx: callCtx, call: call, credential: platform.AccessCredential{Kind: "oauth", Token: platform.NewSecret(cred.AccessToken)}}
+			lease := &oauthTokenLease{account: a, ctx: callCtx, call: call, credential: platform.AccessCredential{Kind: "oauth", Token: platform.NewSecret(cred.AccessToken)}}
 			if m.oauthLeases == nil {
-				m.oauthLeases = map[string]map[*gitlabTokenLease]bool{}
+				m.oauthLeases = map[string]map[*oauthTokenLease]bool{}
 			}
 			if m.oauthLeases[id] == nil {
-				m.oauthLeases[id] = map[*gitlabTokenLease]bool{}
+				m.oauthLeases[id] = map[*oauthTokenLease]bool{}
 			}
 			m.oauthLeases[id][lease] = true
 			m.mu.Unlock()
@@ -132,7 +132,7 @@ func (m *roomManager) acquireAccountAccess(ctx context.Context, owner RoomIdenti
 		m.mu.Unlock()
 		if err == nil {
 			var material platform.OAuthTokens
-			// Google's refresh grant does not rotate the refresh token on every use.
+			// The selected protocol decides whether a failed refresh is retryable.
 			// Transient failures return to active through the original private writer.
 			for attempt := 0; attempt < 3; attempt++ {
 				material, err = auth.Refresh(refreshCtx, ticket.Application, ticket.RefreshToken, strings.Fields(ticket.Evidence.Scopes), transport)

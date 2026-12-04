@@ -66,7 +66,7 @@ func collectRealLarkSearch(t *testing.T, m *roomManager, svc *service, id Member
 		t.Fatal("real HTTP configuration", response.Code)
 	}
 	var view notificationView
-	if json.Unmarshal(response.Body.Bytes(), &view) != nil || view.Lark.Search == nil {
+	if json.Unmarshal(response.Body.Bytes(), &view) != nil || larkDiagnosticsForTest(view.Lark).Search == nil {
 		t.Fatal("HTTP omitted search diagnostics")
 	}
 	m.mu.Lock()

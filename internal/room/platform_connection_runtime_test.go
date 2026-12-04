@@ -26,6 +26,13 @@ func setLarkClientsForTest(m *roomManager, clients *lark.ClientFactory) {
 	r := builtinlark.NewConnectionRuntime(clients)
 	a := m.connectionProviders["lark"]
 	a.Runtime, a.VerifyProfile = builtinlark.BindAccounts(r), r.VerifyIdentity
+	a.Profile = m.platformCatalog.ProfileAuthorization("lark").Bind(a.Runtime)
+	if c, ok := m.platformCatalog.AccountCapabilities("lark"); ok {
+		a.Capability = c.Bind(a.Runtime)
+	}
+	if d, ok := m.platformCatalog.Directory("lark"); ok {
+		a.Directory = d.Bind(a.Runtime)
+	}
 	m.connectionProviders["lark"] = a
 }
 
@@ -141,11 +148,11 @@ func TestSelectedConnectionRuntimeConsumesAccountFamily(t *testing.T) {
 	if err != nil || checked.Validation.Account != v.Account {
 		t.Fatal("selected verifier not consumed", err, checked.Validation)
 	}
-	w := managerHTTP(m, "/v1/platforms/lark/permissions", larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Profile: &p})
+	w := managerHTTP(m, "/v1/platforms/lark/permissions", profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Profile: &p})
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	w = managerHTTP(m, "/v1/platforms/lark/discover", larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Executable: p.Executable, Brand: p.Brand})
+	w = managerHTTP(m, "/v1/platforms/lark/discover", profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Executable: p.Executable, Brand: p.Brand})
 	var discovery lark.Discovery
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &discovery) != nil || discovery.SetupProfile != "selected-result" {
 		t.Fatal("selected discovery not consumed", w.Code, w.Body.String())
@@ -153,7 +160,7 @@ func TestSelectedConnectionRuntimeConsumesAccountFamily(t *testing.T) {
 	if identities != 1 || verifications != 1 || checks != 1 || discoveries != 1 || m.platformCalls.Len() != 0 {
 		t.Fatal("wrong runtime calls or unsettled work")
 	}
-	if m.larkPermissionChecks[c.ID].Account != v.Account {
+	if m.capabilityChecks[c.ID].Account != v.Account {
 		t.Fatal("permission observation bypassed original owner")
 	}
 }
@@ -273,7 +280,7 @@ func TestUnselectedConnectionRuntimeDoesNotAcquireLarkResources(t *testing.T) {
 			}
 			for _, action := range []string{"discover", "permissions"} {
 				p := selectedAccountProfile()
-				w := managerHTTP(m, "/v1/platforms/lark/"+action, larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Profile: &p})
+				w := managerHTTP(m, "/v1/platforms/lark/"+action, profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Profile: &p})
 				want := 404
 				if unbound {
 					want = 400

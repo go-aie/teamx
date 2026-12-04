@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
 )
 
@@ -32,7 +33,7 @@ type workspaceBinding = platform.ProjectBinding
 
 // Team suggestions may omit authentication; an effective binding must have
 // exactly one source. Normalization always copies nested values.
-func normalizeWorkspace(input workspaceConfig, suggestion bool) (workspaceConfig, error) {
+func normalizeWorkspace(input workspaceConfig, suggestion bool, catalogs ...*platforms.Catalog) (workspaceConfig, error) {
 	w := input
 	w.MemberDirectories = nil
 	for id, directory := range input.MemberDirectories {
@@ -67,7 +68,7 @@ func normalizeWorkspace(input workspaceConfig, suggestion bool) (workspaceConfig
 	case "agents", "resources", "notifications", "notification-queries", "room.json", "room-config.json", "collaboration.json", "discussion-restart.json", "human-read.json", "room-input", inputUpgradeDirectory, inputUpgradeJournal, ".lock":
 		return workspaceConfig{}, fmt.Errorf("%w: workspace root overlaps room management data", ErrRequest)
 	}
-	return normalizeWorkspaceBackend(w, suggestion)
+	return normalizeWorkspaceBackend(w, suggestion, catalogs...)
 }
 
 // Return static diagnostics: URLs can contain credentials and must not be echoed.
@@ -134,14 +135,14 @@ func checkWorkspaceDirectory(roomDir, relative string) error {
 	return nil
 }
 
-func validateWorkspaceSnapshot(c managedRoomConfig) error {
+func validateWorkspaceSnapshot(c managedRoomConfig, catalogs ...*platforms.Catalog) error {
 	if c.PlatformToolsVersion < 0 || c.PlatformToolsVersion > 1 {
 		return ErrInvalid
 	}
 	if c.Workspace == nil || c.WorkspaceVersion == 0 {
 		return fmt.Errorf("%w: workspace and workspace_version must be present together", ErrInvalid)
 	}
-	w, err := normalizeWorkspace(*c.Workspace, false)
+	w, err := normalizeWorkspace(*c.Workspace, false, catalogs...)
 	if err != nil || !equalWorkspace(w, *c.Workspace) {
 		return fmt.Errorf("%w: invalid or noncanonical workspace snapshot", ErrInvalid)
 	}

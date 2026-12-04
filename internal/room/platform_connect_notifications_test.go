@@ -351,7 +351,7 @@ func TestPlatformConnectNotificationTerminalFailuresAndRestartResult(t *testing.
 				defer m.mu.Unlock()
 				close(session.done)
 				if outcome == "service_restart" {
-					delete(m.larkAuthSessions, session.SessionID)
+					delete(m.profileAuthSessions, session.SessionID)
 					return m.recoverPlatformConnectLocked()
 				}
 				session.Status, session.ErrorCode = outcome, "fixture_failure"

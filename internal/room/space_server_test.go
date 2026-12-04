@@ -462,7 +462,8 @@ func TestSpacesScopedCLIAndCallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := waitSpaceState(t, s, id, "setup_required")
-	m := &roomManager{config: b.config}
+	m := &roomManager{config: b.config, platformCatalog: defaultPlatformCatalog()}
+	m.bindPlatformConnections()
 	if redirect, err := m.gitlabRedirectLocked(); err != nil || redirect != endpoint+gitlabCallbackPath {
 		t.Fatal("callback must use the fixed entry", redirect, err)
 	}

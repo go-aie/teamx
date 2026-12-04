@@ -86,7 +86,7 @@ func TestGitLabCallbackRoutesPersonalSpaces(t *testing.T) {
 			t.Fatal("authorization lost the fixed callback")
 		}
 		a.state = jump.Query().Get("state")
-		if bound, ok := s.gitlabCallbacks.lookup(a.state); !ok || bound != runtime.SpaceContext {
+		if bound, ok := s.authorizationCallbacks.lookup("gitlab", a.state); !ok || bound != runtime.SpaceContext {
 			t.Fatal("authorization lost its original runtime")
 		}
 	}
@@ -150,13 +150,13 @@ func TestGitLabCallbackRoutesPersonalSpaces(t *testing.T) {
 	}
 	retired := runtimes[1].SpaceContext
 	retired.RuntimeEpoch = "retired-runtime"
-	if err := s.gitlabCallbacks.register("retired-state", retired, t.Context()); err != nil {
+	if err := s.authorizationCallbacks.register("gitlab", "retired-state", retired, t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if response, _ := request(auths[1].client, callback("retired-state"), nil); response.StatusCode != 403 {
 		t.Fatal("callback rebound to a replacement runtime", response.StatusCode)
 	}
-	s.gitlabCallbacks.remove("retired-state")
+	s.authorizationCallbacks.remove("gitlab", "retired-state")
 	// Complete the non-default Space first, then the default Space. Root routing
 	// must follow state even when the browser currently has another Space open.
 	for _, i := range []int{1, 0} {
@@ -166,7 +166,7 @@ func TestGitLabCallbackRoutesPersonalSpaces(t *testing.T) {
 		if response.StatusCode != 303 || response.Header.Get("Location") != completion {
 			t.Fatal("callback returned to the wrong Space", response.StatusCode, response.Header.Get("Location"))
 		}
-		if _, ok := s.gitlabCallbacks.lookup(a.state); ok {
+		if _, ok := s.authorizationCallbacks.lookup("gitlab", a.state); ok {
 			t.Fatal("consumed callback retained a route")
 		}
 		response, data := request(a.client, completion, nil)
@@ -210,31 +210,31 @@ func TestGitLabCallbackRoutesPersonalSpaces(t *testing.T) {
 	start(0)
 	oldState := auths[0].state
 	stop()
-	if _, ok := s.gitlabCallbacks.lookup(oldState); ok {
+	if _, ok := s.authorizationCallbacks.lookup("gitlab", oldState); ok {
 		t.Fatal("stopped runtime retained an authorization route")
 	}
 	restarted, _, _ := startSpaceServerFixture(t, home)
-	if _, ok := restarted.gitlabCallbacks.lookup(oldState); ok {
+	if _, ok := restarted.authorizationCallbacks.lookup("gitlab", oldState); ok {
 		t.Fatal("restart restored a pending authorization route")
 	}
 }
 
 func TestGitLabCallbackRoutesRejectDuplicateAndExpiredState(t *testing.T) {
-	var routes gitlabCallbackRoutes
+	var routes authorizationCallbackRoutes
 	space := SpaceContext{SpaceID: "original", OwnerUserID: "alice", RuntimeEpoch: "original-epoch"}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := routes.register("state", space, ctx); err != nil {
+	if err := routes.register("gitlab", "state", space, ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := routes.register("state", SpaceContext{SpaceID: "foreign"}, t.Context()); err == nil {
+	if err := routes.register("gitlab", "state", SpaceContext{SpaceID: "foreign"}, t.Context()); err == nil {
 		t.Fatal("duplicate state replaced its original runtime")
 	}
-	if bound, ok := routes.lookup("state"); !ok || bound != space {
+	if bound, ok := routes.lookup("gitlab", "state"); !ok || bound != space {
 		t.Fatal("duplicate registration changed the original binding")
 	}
 	cancel()
-	if _, ok := routes.lookup("state"); ok {
+	if _, ok := routes.lookup("gitlab", "state"); ok {
 		t.Fatal("expired route admitted work before manager settlement")
 	}
 }

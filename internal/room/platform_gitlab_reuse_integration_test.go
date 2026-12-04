@@ -120,7 +120,7 @@ func TestGitLabReuseTwoUsersLoginReauthorizationAndLogoutIsolation(t *testing.T)
 		t.Fatal(w.Code, w.Body.String())
 	}
 	m.mu.Lock()
-	session := m.gitlabAuthSessions[out.SessionID]
+	session := gitlabSessionsForTest(m)[out.SessionID]
 	m.mu.Unlock()
 	select {
 	case <-session.done:

@@ -30,7 +30,7 @@ func (m *roomManager) initPlatformReferences() {
 		m.toolBindingPreparers = map[string]bindingEvidencePreparer{}
 		for _, d := range definitions {
 			if d.ReferenceApplication != nil && d.ReferenceApplication.GrantPlan != nil {
-				m.toolBindingPreparers[d.Type.Provider] = m.prepareLarkToolChange
+				m.toolBindingPreparers[d.Type.Provider] = m.prepareCapabilityToolChange
 			}
 		}
 	}
@@ -38,7 +38,7 @@ func (m *roomManager) initPlatformReferences() {
 		m.bindingEvidencePreparers = map[string]bindingEvidencePreparer{}
 		for _, d := range definitions {
 			if d.ReferenceApplication != nil && d.ReferenceApplication.Evidence != nil {
-				m.bindingEvidencePreparers[d.Type.Provider] = m.prepareLarkBindingEvidence
+				m.bindingEvidencePreparers[d.Type.Provider] = m.prepareCapabilityBindingEvidence
 			}
 		}
 	}

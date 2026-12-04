@@ -66,9 +66,9 @@ func TestMemberPlatformAddPreservesClosedChoices(t *testing.T) {
 	// overwrite a closed choice found by the server under its own lock.
 	cfg := gitlab.DefaultNotificationConfig(c.ID)
 	cfg.IntervalSeconds = 90
-	add.GitLab = &cfg
+	add.Group = groupConfigForTest(cfg)
 	op := onboardingHTTP(t, m, "prepare", add)
-	if op.Notifications.Status != "preserved" || op.Tool.Status != "preserved" || !reflect.DeepEqual(*op.GitLab, before.Config) {
+	if op.Notifications.Status != "preserved" || op.Tool.Status != "preserved" || !reflect.DeepEqual(nativeGroupConfigForTest(*op.Group), before.Config) {
 		t.Fatal(op)
 	}
 	onboardingApply(t, m, add)
@@ -90,7 +90,7 @@ func TestMemberPlatformNotificationOnlyDefaultsAndReceiptRecovery(t *testing.T) 
 	req.SkipTool = true
 	req.Backfill = &onboardingBackfill{Seconds: 3600}
 	prepared := onboardingHTTP(t, m, "prepare", req)
-	if prepared.Tool.Status != "skipped" || prepared.GitLab.BackfillSeconds != 3600 {
+	if prepared.Tool.Status != "skipped" || prepared.Group.BackfillSeconds != 3600 {
 		t.Fatal(prepared)
 	}
 	op := onboardingApply(t, m, req)

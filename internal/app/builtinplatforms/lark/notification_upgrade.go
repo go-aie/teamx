@@ -11,6 +11,7 @@ import (
 
 func notificationUpgrade() *platforms.NotificationUpgrade {
 	return &platforms.NotificationUpgrade{
+		Legacy: &platforms.LegacyNotificationUpgrade{Journal: "lark-notifications-upgrade.json", Command: "upgrade-lark", Label: "Lark", From: 1, To: 2},
 		Supports: func(from, to int) bool {
 			return (to == 2 || to == 3 || to == lark.SearchSchema) && (from == to || from == 1 || from == 2 || from == 3 && to == lark.SearchSchema)
 		},

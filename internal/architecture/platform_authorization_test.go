@@ -13,11 +13,12 @@ import (
 // native factory bridge still serves notification/action/attachment consumers.
 func TestAuthorizationConsumersDoNotImportNativeProviders(t *testing.T) {
 	paths := []string{
-		"platform_lark_auth.go", "platform_lark_setup.go", "platform_lark_authorization.go", "platform_lark_authorization_runtime.go",
-		"platform_scion_auth.go", "platform_scion_authorization_runtime.go", "platform_scion_accounts.go",
-		"platform_gitlab_auth.go", "platform_gitlab_setup.go", "platform_gitlab_authorization_runtime.go", "platform_gitlab_applications.go",
-		"platform_oauth.go", "platform_connect_gitlab.go", "platform_connect_lark.go", "platform_connect_interaction.go", "platform_connect_store.go",
-		"space_server.go", "service_config.go", "service_gitlab.go", "gitlab_service_applications.go", "gitlab_service_applications_cli.go",
+		"platform_profile_authorization.go", "platform_profile_setup.go", "platform_profile_grant.go", "platform_profile_runtime.go",
+		"platform_authentication.go",
+		"platform_browser_authorization.go", "platform_browser_grant.go", "platform_authorization_callbacks.go", "platform_oauth_source.go", "platform_oauth_setup.go",
+		"platform_oauth.go", "platform_connect_source.go", "platform_connect_profile.go", "platform_connect_interaction.go", "platform_connect_store.go",
+		"platform_account_oauth.go", "platform_connect_native.go",
+		"space_server.go", "service_config.go", "service_applications.go", "application_catalogs.go", "application_management_cli.go",
 	}
 	for _, name := range paths {
 		path := filepath.Join("../room", name)
@@ -30,7 +31,7 @@ func TestAuthorizationConsumersDoNotImportNativeProviders(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.Contains(p, "/builtinplatforms/") || p == "github.com/go-aie/teamx/internal/platform/lark" || p == "github.com/go-aie/teamx/internal/platform/scion" || p == "github.com/go-aie/teamx/internal/platform/gitlab" || p == "github.com/go-aie/teamx/internal/platform/gitlaboauth" {
+			if strings.Contains(p, "/builtinplatforms/") || p == "github.com/go-aie/teamx/internal/platform/lark" || p == "github.com/go-aie/teamx/internal/platform/scion" || p == "github.com/go-aie/teamx/internal/platform/gitlab" || strings.HasPrefix(p, "github.com/go-aie/teamx/internal/platform/gitlab") {
 				t.Errorf("%s imports native implementation %s", name, p)
 			}
 		}

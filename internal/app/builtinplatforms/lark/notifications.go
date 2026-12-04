@@ -1,6 +1,7 @@
 package lark
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/platforms"
@@ -13,6 +14,25 @@ import (
 
 func notificationApplication() *platforms.NotificationApplication {
 	return &platforms.NotificationApplication{
+		Range: rangeApplication(),
+		Settings: &platforms.NotificationSettings{Decode: func(raw json.RawMessage) (any, error) {
+			var c settings.Config
+			if !platforms.DecodeSelectionValue(raw, &c) {
+				return nil, notification.ErrRequest
+			}
+			v, e := settings.NormalizeConfig(c)
+			return projectRangeConfig(v), e
+		}, ConfigHeader: func(value any) (platforms.NotificationConfigHeader, error) {
+			c, ok := value.(platforms.NotificationConfig)
+			if !ok {
+				return platforms.NotificationConfigHeader{}, notification.ErrRequest
+			}
+			return platforms.NotificationConfigHeader{PlatformID: c.PlatformID, Target: c.Target, Enabled: c.Enabled}, nil
+		}, Defaults: func(id string, t notification.Target) any {
+			c := defaultNotificationConfig(lark.SearchSchema)
+			c.PlatformID, c.Target = id, t
+			return projectRangeConfig(c)
+		}},
 		MemberConfig: memberNotificationConfig,
 		NeedsRecovery: func(state notification.State, verified bool) bool {
 			s, ok := platforms.NotificationNative(state).(lark.State)
@@ -35,9 +55,19 @@ func notificationApplication() *platforms.NotificationApplication {
 				}
 				old = &s
 			}
+			if value, ok := evidence.(notification.AccountBinding); ok {
+				evidence = lark.Binding{PlatformID: value.PlatformID, Generation: value.Generation, Account: value.Account, CredentialVersion: value.CredentialVersion, Fingerprint: value.Fingerprint}
+			}
 			b, ok := evidence.(lark.Binding)
 			if !ok {
 				b = lark.Binding{PlatformID: a.PlatformID, Generation: a.Generation, Account: a.Identity, CredentialVersion: a.CredentialVersion, Fingerprint: a.CredentialFingerprint}
+			}
+			if value, ok := config.(platforms.NotificationConfig); ok {
+				var e error
+				config, e = rangeConfig(value)
+				if e != nil {
+					return nil, e
+				}
 			}
 			cfg, ok := config.(lark.Config)
 			if !ok {

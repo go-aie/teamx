@@ -80,7 +80,7 @@ func managedGitLabFixture(t *testing.T, scopes ...[]string) *serviceGitLabFixtur
 		g.req.Caller = Caller{Kind: "human", ID: user}
 		g.req.ApplicationID = a.ID
 		g.req.Scopes = []string{"api"}
-		m.config.gitlabApplications = f.catalog.ForSpace(user, space)
+		m.config.setApplicationSource("gitlab", f.catalog.ForSpace(user, space))
 		m.platforms.SetOAuthOwner(user, space)
 		g.user.Store(int64(201 + i))
 	}
@@ -165,7 +165,7 @@ func TestServiceGitLabTwoNonOwnersConcurrentAuthorizationAndPrivateGrants(t *tes
 		t.Fatal(w.Code, w.Body.String())
 	}
 	a.h.m.mu.Lock()
-	done := a.h.m.gitlabAuthSessions[logout.SessionID].done
+	done := gitlabSessionsForTest(a.h.m)[logout.SessionID].done
 	a.h.m.mu.Unlock()
 	select {
 	case <-done:
@@ -221,7 +221,7 @@ func TestServiceGitLabRefreshAndRotationFenceLateResult(t *testing.T) {
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 	})
 	result := make(chan error, 1)
-	go func() { result <- g.h.m.refreshGitLabToken(t.Context(), account, nil) }()
+	go func() { result <- g.h.m.refreshSourceToken(t.Context(), account, nil) }()
 	<-entered
 	rotated := make(chan error, 1)
 	go func() {
@@ -302,7 +302,7 @@ func TestServiceGitLabRefreshKeepsOtherGrantAndRotationJoinsAPICall(t *testing.T
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"access_token":"fresh-access","refresh_token":"fresh-refresh","token_type":"bearer","expires_in":600}`)), Request: r}, nil
 	})
-	if err := g.h.m.refreshGitLabToken(t.Context(), account, nil); err != nil {
+	if err := g.h.m.refreshSourceToken(t.Context(), account, nil); err != nil {
 		t.Fatal(err)
 	}
 	file, account := savedServiceGrant(t, g)
@@ -313,7 +313,7 @@ func TestServiceGitLabRefreshKeepsOtherGrantAndRotationJoinsAPICall(t *testing.T
 	if string(before) != string(after) {
 		t.Fatal("refresh changed another user")
 	}
-	lease, err := g.h.m.acquireGitLabToken(t.Context(), RoomIdentity{}, account, time.Second)
+	lease, err := g.h.m.acquireSourceToken(t.Context(), RoomIdentity{}, account, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +334,7 @@ func TestServiceGitLabRefreshKeepsOtherGrantAndRotationJoinsAPICall(t *testing.T
 		t.Fatal("returned before API response settled")
 	default:
 	}
-	if err := g.h.m.finishGitLabToken(lease); err == nil {
+	if err := g.h.m.finishSourceToken(lease); err == nil {
 		t.Fatal("old API result admitted")
 	}
 	if err := <-done; err != nil {
@@ -361,7 +361,7 @@ func TestServiceGitLabCopiedSpaceGrantAndDisabledCompositionRejected(t *testing.
 	}
 	m := testManager(t, t.TempDir(), nil)
 	m.config.endpoint = "http://127.0.0.1:8088"
-	m.config.gitlabApplications = gitlaboauth.Disabled{}
+	m.config.setApplicationSource("gitlab", gitlaboauth.Disabled{})
 	if w := managerHTTP(m, gitlabCookiePath+"prepare", gitlabSetupRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Origin: "https://gitlab.example"}); w.Code == 200 {
 		t.Fatal("unselected GitLab entry open")
 	}
@@ -429,7 +429,7 @@ func TestServiceGitLabSharedNativeAccountDisconnectKeepsOtherSpaceGrant(t *testi
 		t.Fatal(w.Code, w.Body.String())
 	}
 	g.h.m.mu.Lock()
-	done := g.h.m.gitlabAuthSessions[auth.SessionID].done
+	done := gitlabSessionsForTest(g.h.m)[auth.SessionID].done
 	g.h.m.mu.Unlock()
 	select {
 	case <-done:

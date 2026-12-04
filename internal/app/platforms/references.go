@@ -17,16 +17,51 @@ import (
 // ReferenceApplication binds native rules to one admitted account. The host
 // supplies existing owners' operations, never a manager, Store or grant writer.
 type ReferenceApplication struct {
-	GrantPlan       func(platform.ReferenceCapabilities, tool.Binding, []string, *tool.Binding) ([]tool.ActionGrant, []tool.ActionGrant, error)
-	Inbox           *ReferenceInbox
-	Evidence        func(context.Context, ConnectionRuntime, registry.Account, platform.AccessContext) (platform.TargetResolution, error)
-	Access          func(platform.AccessContext, registry.Account, platform.AccountIdentity) platform.AccessContext
-	ValidateLocator func(platform.TargetLocator) error
-	PrepareInput    func(string, func(json.RawMessage, any) error) (bool, error)
-	Bind            func(ReferenceHost) (platformtools.ActionSession, error)
-	Followup        func(context.Context, platform.SourceRef, platform.AccessContext, AccountRead) (platform.TargetResolution, error)
-	LocalFollowup   bool
-	Timeout         time.Duration
+	EvidenceKind      string
+	EvidenceFailure   func() error
+	IndependentOfTool bool
+	ProjectTarget     func(ActionTargetView) any
+	ProjectReceipt    func(ActionReceiptProjection) any
+	DefaultGrants     func(platform.ReferenceCapabilities) []tool.ActionGrant
+	GrantPlan         func(platform.ReferenceCapabilities, tool.Binding, []string, *tool.Binding) ([]tool.ActionGrant, []tool.ActionGrant, error)
+	Inbox             *ReferenceInbox
+	Evidence          func(context.Context, ConnectionRuntime, registry.Account, platform.AccessContext) (platform.TargetResolution, error)
+	Access            func(platform.AccessContext, registry.Account, platform.AccountIdentity) platform.AccessContext
+	ValidateLocator   func(platform.TargetLocator) error
+	PrepareInput      func(string, func(json.RawMessage, any) error) (bool, error)
+	Bind              func(ReferenceHost) (platformtools.ActionSession, error)
+	Followup          func(context.Context, platform.SourceRef, platform.AccessContext, AccountRead) (platform.TargetResolution, error)
+	LocalFollowup     bool
+	Timeout           time.Duration
+}
+
+// These are immutable transport projections. Returning nil preserves the full
+// original receipt, including policy repair feedback and unknown outcomes.
+type ActionTargetCapability struct {
+	platform.ActionSpec
+	ReasonCode     string `json:"reason_code,omitempty"`
+	NextAction     string `json:"next_action,omitempty"`
+	Executable     bool   `json:"executable"`
+	DisabledReason string `json:"disabled_reason,omitempty"`
+}
+type ActionTargetView struct {
+	TargetRef      string                    `json:"target_ref,omitempty"`
+	Resolution     platform.TargetResolution `json:"resolution"`
+	Actions        []ActionTargetCapability  `json:"actions"`
+	DisabledReason string                    `json:"disabled_reason,omitempty"`
+}
+type ActionReceiptProjection struct {
+	ID, Status, TargetRef string
+	Attempts              int
+	Operation             platform.Operation
+	Input                 json.RawMessage
+	Authority             json.RawMessage
+	Target                *platform.TargetIdentity
+	Account               *platform.AccountIdentity
+	Result                *platform.TargetActionResult
+	HasPolicy             bool
+	UnitVersion           uint64
+	PossibleDuplicate     bool
 }
 
 type AccountRead func(context.Context, string, url.Values, http.Header, int64) (SelectionHTTPResponse, error)

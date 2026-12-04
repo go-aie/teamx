@@ -241,7 +241,7 @@ func TestScionWorkspaceConfigCompatibility(t *testing.T) {
 	b := *base.Binding
 	b.PlatformGeneration = strings.Repeat("a", 32)
 	valid.Binding = &b
-	if _, err := normalizeWorkspace(valid, false); err != nil {
+	if _, err := normalizeWorkspaceForTest(valid, false, defaultPlatformCatalog()); err != nil {
 		t.Fatal(err)
 	}
 	for _, change := range []func(*workspaceConfig){
@@ -258,12 +258,12 @@ func TestScionWorkspaceConfigCompatibility(t *testing.T) {
 		var w workspaceConfig
 		json.Unmarshal(data, &w)
 		change(&w)
-		if _, err := normalizeWorkspace(w, false); err == nil {
+		if _, err := normalizeWorkspaceForTest(w, false, defaultPlatformCatalog()); err == nil {
 			t.Fatal("invalid Scion configuration accepted", w)
 		}
 	}
 	git := workspaceConfig{Root: "workspaces", Repository: &workspaceRepository{URL: "https://git.test/org/repo.git", Branch: "main"}}
-	normalized, err := normalizeWorkspace(git, false)
+	normalized, err := normalizeWorkspaceForTest(git, false)
 	if err != nil || normalized.Repository.Kind != "" {
 		t.Fatal("kind-less Git changed", err)
 	}

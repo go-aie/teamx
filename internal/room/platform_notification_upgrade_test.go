@@ -132,21 +132,18 @@ func TestSelectedGitLabNotificationUpgradeOffline(t *testing.T) {
 	}
 	inspections := 0
 	selected := savedOfflineCatalog(t, gitlabplatform.Definition, func(d *platforms.Definition) {
-		for i := range d.Sources {
-			inspect := d.Sources[i].Application.Inspect
-			d.Sources[i].Application.Inspect = func(state notification.State) (any, bool) { inspections++; return inspect(state) }
+		upgrade := d.NotificationGroup.Upgrade
+		d.NotificationGroup.Upgrade = func(owner RoomIdentity, raw json.RawMessage, states []notification.State) (json.RawMessage, error) {
+			inspections++
+			return upgrade(owner, raw, states)
 		}
 	})
-	missing := savedOfflineCatalog(t, gitlabplatform.Definition, func(d *platforms.Definition) {
-		for i := range d.Sources {
-			d.Sources[i].Application = nil
-		}
-	})
+	missing := savedOfflineCatalog(t, gitlabplatform.Definition, func(d *platforms.Definition) { d.NotificationGroup = nil })
 	args := []string{"upgrade", "--rooms-dir", root}
 	var output bytes.Buffer
 	files := savedInputFiles(t, root)
 	if err := runNotificationsUpgradeWithCatalog(args, &output, &output, missing); err == nil {
-		t.Fatal("missing native inspection accepted")
+		t.Fatal("missing native group upgrade accepted")
 	}
 	if !reflect.DeepEqual(files, savedInputFiles(t, root)) {
 		t.Fatal("missing capability changed evidence")
@@ -155,7 +152,7 @@ func TestSelectedGitLabNotificationUpgradeOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 	if inspections == 0 {
-		t.Fatal("selected subscription inspection was not consumed")
+		t.Fatal("selected group upgrade was not consumed")
 	}
 	backup, err := os.ReadFile(path + ".v2.bak")
 	if err != nil || !equalPlatformJSON(original, backup) {

@@ -49,7 +49,7 @@ func TestGitLabUnifiedConfigurationPersistenceAndVersion(t *testing.T) {
 		t.Fatal(v, err)
 	}
 	h.m.mu.Lock()
-	delete(h.m.gitlabNotifications, h.room.RoomIdentity)
+	delete(h.m.notificationGroups, h.room.RoomIdentity)
 	err = h.m.loadGitLabNotificationsLocked(h.room.RoomIdentity)
 	reloaded, viewErr := h.m.gitlabNotificationViewLocked(h.room.RoomIdentity)
 	h.m.mu.Unlock()
@@ -75,7 +75,7 @@ func TestGitLabUnifiedApplyFailureIsDurableAndRetryDoesNotReapplySuccess(t *test
 	// A source still using the previous configuration may neither query nor deliver.
 	state, _ := h.m.eventsSubscriptionLocked(h.m.testEventsKeyLocked(h.room.RoomIdentity))
 	_, admissionErr := h.m.admitPlatformNotificationLocked(context.Background(), state)
-	delete(h.m.gitlabNotifications, h.room.RoomIdentity)
+	delete(h.m.notificationGroups, h.room.RoomIdentity)
 	loadErr := h.m.loadGitLabNotificationsLocked(h.room.RoomIdentity)
 	loaded, loadViewErr := h.m.gitlabNotificationViewLocked(h.room.RoomIdentity)
 	h.m.mu.Unlock()
@@ -322,7 +322,7 @@ func TestGitLabCommonIntervalChangesBothCollectorsWithoutReplacingProgress(t *te
 	}
 	// Loading the persisted configuration restores the one common value.
 	h.m.mu.Lock()
-	delete(h.m.gitlabNotifications, h.room.RoomIdentity)
+	delete(h.m.notificationGroups, h.room.RoomIdentity)
 	err = h.m.loadGitLabNotificationsLocked(h.room.RoomIdentity)
 	loaded, viewErr := h.m.gitlabNotificationViewLocked(h.room.RoomIdentity)
 	h.m.mu.Unlock()
@@ -386,7 +386,7 @@ func TestGitLabUnifiedBackfillFreezesBeforeCollectorsAndAcrossLaterEnable(t *tes
 		t.Fatal(v, err)
 	}
 	h.m.mu.Lock()
-	delete(h.m.gitlabNotifications, room.RoomIdentity)
+	delete(h.m.notificationGroups, room.RoomIdentity)
 	err = h.m.loadGitLabNotificationsLocked(room.RoomIdentity)
 	reloaded, viewErr := h.m.gitlabNotificationViewLocked(room.RoomIdentity)
 	h.m.mu.Unlock()

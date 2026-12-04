@@ -85,7 +85,7 @@ func runBundleWithCatalog(command string, args []string, stdout, stderr io.Write
 		return err
 	}
 	if command == "doctor" {
-		return bundleDoctor(*root, *config, stdout)
+		return bundleDoctor(*root, *config, stdout, catalog)
 	}
 	if err = os.MkdirAll(*home, 0700); err != nil {
 		return err
@@ -123,12 +123,12 @@ func runBundleWithCatalog(command string, args []string, stdout, stderr io.Write
 		return rejectPendingSpaceReset(*home)
 	}
 	if pending {
-		if err = refreshTeamDefaults(filepath.Join(*root, "share", "teamx", "teams"), *home); err != nil {
+		if err = refreshTeamDefaults(filepath.Join(*root, "share", "teamx", "teams"), *home, catalog); err != nil {
 			return err
 		}
 	}
 	if !pending {
-		if err = initializeBundleRuntime(*root, *home, managedBinary); err != nil {
+		if err = initializeBundleRuntime(*root, *home, managedBinary, catalog); err != nil {
 			return err
 		}
 	}
@@ -201,7 +201,7 @@ func bundleStartupConfig(root, home, managedBinary string) map[string]any {
 	return config
 }
 
-func initializeBundleRuntime(root, home, managedBinary string) error {
+func initializeBundleRuntime(root, home, managedBinary string, catalogs ...*platforms.Catalog) error {
 	var err error
 	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
@@ -218,13 +218,13 @@ func initializeBundleRuntime(root, home, managedBinary string) error {
 	if err != nil && !fresh {
 		return err
 	}
-	if err := refreshTeamDefaults(filepath.Join(root, "share", "teamx", "teams"), home); err != nil {
+	if err := refreshTeamDefaults(filepath.Join(root, "share", "teamx", "teams"), home, catalogs...); err != nil {
 		return err
 	}
 	// Config publication completes initialization. Existing homes keep all user
 	// template changes, including deliberately removed files, across upgrades.
 	if fresh {
-		if err := initializeTeamTemplates(teamDefaultsPath(path), filepath.Join(home, "teams")); err != nil {
+		if err := initializeTeamTemplates(teamDefaultsPath(path), filepath.Join(home, "teams"), catalogs...); err != nil {
 			return err
 		}
 	}
@@ -269,7 +269,7 @@ type doctorCheck struct {
 	Required bool   `json:"required"`
 }
 
-func bundleDoctor(root, config string, out io.Writer) error {
+func bundleDoctor(root, config string, out io.Writer, catalogs ...*platforms.Catalog) error {
 	checks := []doctorCheck{}
 	failed := false
 	add := func(name, path, status, detail string, required bool) {
@@ -339,7 +339,7 @@ func bundleDoctor(root, config string, out io.Writer) error {
 			if loaded.Models != nil && loaded.Runtime != nil {
 				loaded.Runtime.ManagedModels = true
 			}
-			teams, e := loadTeams(*loaded.Server.TeamsDir, loaded.Runtime)
+			teams, e := loadTeams(*loaded.Server.TeamsDir, loaded.Runtime, catalogs...)
 			if e != nil {
 				add("teams", *loaded.Server.TeamsDir, "invalid", e.Error(), true)
 			} else if len(teams) == 0 {

@@ -160,7 +160,14 @@ func TestSavedPlatformInputsOfflineAndMissingCodec(t *testing.T) {
 			}
 			before := savedInputFiles(t, dir)
 			empty, _ := platforms.NewCatalog()
-			missing := savedOfflineCatalog(t, tc.factory, func(d *platforms.Definition) { d.Notifications.Input = nil })
+			missing := savedOfflineCatalog(t, tc.factory, func(d *platforms.Definition) {
+				d.Notifications.Input = nil
+				// Shared input declares use of this same codec. Remove its
+				// contribution too, then exercise the saved-data rejection gate.
+				for i := range d.Sources {
+					d.Sources[i].SharedProjectInput = nil
+				}
+			})
 			future := savedOfflineCatalog(t, tc.factory, func(d *platforms.Definition) {
 				d.Notifications.Input.Codec = futureSavedCodec{d.Notifications.Input.Codec}
 			})

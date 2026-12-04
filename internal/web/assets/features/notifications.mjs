@@ -9,27 +9,27 @@ import { createNavigationIcon } from "../icons.mjs";
 import { beginRead } from "../read-state.mjs";
 
 // Member notification subscriptions, targets and configuration views.
-export function createNotifications({ env, membersUI, workspaceUI, runtime, roomsUI, settingsUI, connectionsUI, onboardingUI, layoutUI, scionUI, gitlabUI, larkUI }) {
+export function createNotifications({ env, membersUI, workspaceUI, runtime, roomsUI, settingsUI, connectionsUI, onboardingUI, layoutUI, repositoryUI, sourceUI, profileUI }) {
   const { document, window, Option, setTimeout, clearTimeout, request } = env;
   const { state, $, notice, setSelectOptions } = runtime;
 
   const polling = createPollingNotifications({env,runtime,workspaceUI,settingsUI,notificationsUI:{notificationScopeKey,notificationWritePending,beginNotificationWrite,renderNotificationPlatforms,renderNotificationSource},roomsUI});
 
-  const larkNotifications = () => larkUI.notifications;
-  const larkMessagesDraft = () => larkNotifications()?.draft();
-  const larkConfigKey = (...args) => larkNotifications()?.configKey(...args);
-  const renderLarkMessages = () => larkNotifications()?.render();
-  const stopLarkChatSearch = () => larkNotifications()?.stop();
-  const changeLarkMessages = (...args) => larkNotifications()?.change(...args);
+  const larkNotifications = () => profileUI.notifications;
+  const rangeMessagesDraft = () => larkNotifications()?.draft();
+  const rangeConfigKey = (...args) => larkNotifications()?.configKey(...args);
+  const renderRangeMessages = () => larkNotifications()?.render();
+  const stopRangeChatSearch = () => larkNotifications()?.stop();
+  const changeRangeMessages = (...args) => larkNotifications()?.change(...args);
 
-  const scionNotifications = () => scionUI.notifications;
-  const gitlabNotifications = () => gitlabUI.notifications;
-  const gitlabConfigKey = (...args) => gitlabNotifications()?.configKey(...args);
-  const acceptGitLabView = (...args) => gitlabNotifications()?.accept(...args);
-  const changeGitLabSettings = (...args) => gitlabNotifications()?.change(...args);
+  const repositoryNotifications = () => repositoryUI.notifications;
+  const sourceNotifications = () => sourceUI.notifications;
+  const sourceConfigKey = (...args) => sourceNotifications()?.configKey(...args);
+  const acceptSourceView = (...args) => sourceNotifications()?.accept(...args);
+  const changeSourceSettings = (...args) => sourceNotifications()?.change(...args);
 
-  function renderGitLabEvents() {
-    renderNotificationPlatforms(); gitlabNotifications()?.render(); renderLarkMessages(); renderNotificationSource();
+  function renderNotifications() {
+    renderNotificationPlatforms(); sourceNotifications()?.render(); renderRangeMessages(); renderNotificationSource();
   }
   let notificationNavigation = 0;
   let notificationOrigin = null;
@@ -69,18 +69,18 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     if (!ws?.notificationScope) return;
     ws.notificationDrafts ||= new Map();
     const messages = ws.notificationChannel === "messages";
-    if (messages && ws.messages && ws.larkDirty) ws.notificationDrafts.set(ws.notificationScope, {config:larkMessagesDraft(),view:structuredClone(ws.messages),conflict:ws.notificationObservationConflict===ws.notificationScope,directories:ws.larkChatDirectories});
-    else if (!messages && ws.gitlabDirty) ws.notificationDrafts.set(ws.notificationScope, {config:structuredClone(ws.gitlabDraft),view:structuredClone(ws.gitlab),conflict:ws.notificationObservationConflict===ws.notificationScope,emptyTypes:ws.eventsEmptyTypes});
+    if (messages && ws.messages && ws.rangeDirty) ws.notificationDrafts.set(ws.notificationScope, {config:rangeMessagesDraft(),view:structuredClone(ws.messages),conflict:ws.notificationObservationConflict===ws.notificationScope,directories:ws.rangeChatDirectories});
+    else if (!messages && sourceNotifications()?.rememberDraft(ws)) {}
     else ws.notificationDrafts.delete(ws.notificationScope);
   }
 
   async function loadNotificationSubscriptions(catalog, ws, { current: valid = () => true, onFailure = () => {} } = {}) {
     if (ws !== workspaceUI.workspaceView) return;
-    const revisions = {messages:ws.messagesRevision,gitlab:ws.gitlabRevision,scion:ws.scionRevision};
+    const revisions = {messages:ws.messagesRevision,source:sourceNotifications()?.coordinatorState(ws).revision,repository:ws.repositoryRevision};
     const read = ws.notificationsRead = (ws.notificationsRead || 0) + 1;
     const scope = ws.notificationScope, context = ws.notificationEpoch;
     const current = () => valid() && ws === workspaceUI.workspaceView && state.catalog?.service_epoch === catalog.service_epoch && read === ws.notificationsRead && context === ws.notificationEpoch;
-    const finish = beginRead(env, ws, "notificationsReadState", () => { if (current()) renderGitLabEvents(); });
+    const finish = beginRead(env, ws, "notificationsReadState", () => { if (current()) renderNotifications(); });
     let failed = false;
     try {
       const params = new URLSearchParams({service_epoch:catalog.service_epoch,caller_id:ws.operator,...ws.room});
@@ -89,24 +89,21 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
       ws.notificationsConnected = true;
       ws.allSubscriptions = data.subscriptions || [];
       ws.retiredSources = data.retired_subscriptions || [];
-      ws.larkDefaults = data.lark_defaults;
-      if(revisions.scion===ws.scionRevision){ws.scionSources=ws.allSubscriptions.filter(v=>v.provider==="scion");scionNotifications()?.accept(ws);}
-      ws.larkSources = ws.allSubscriptions.filter(v=>v.provider === "lark" && v.channel === "messages");
-      ws.gitlabPlatforms = data.gitlab_platforms || [];
+      profileUI.notifications?.acceptList(ws,data);
+      if(revisions.repository===ws.repositoryRevision){ws.repositorySources=ws.allSubscriptions.filter(v=>repositoryUI.supports?.(v));repositoryNotifications()?.accept(ws);}
+
+      sourceNotifications()?.acceptList(ws,data,revisions.source,scope===ws.notificationScope);
       if (scope !== ws.notificationScope) return;
       const target = activeNotificationTarget(ws), id = ws.notificationPlatformID;
       if (!ws.notificationToggle && !ws.messagesSending && revisions.messages === ws.messagesRevision) {
-        const next=ws.larkSources.find(v=>v.config.platform_id===id && sameNotificationTarget(v.config.target,target));
-        if (next) { if(!ws.larkDirty)ws.messages=next; ws.messagesConnected=true; }
+        const next=ws.rangeSources?.find(v=>v.config.platform_id===id && sameNotificationTarget(v.config.target,target));
+        if (next) { if(!ws.rangeDirty)ws.messages=next; ws.messagesConnected=true; }
       }
-      if (!ws.notificationToggle && !ws.gitlabSending && revisions.gitlab === ws.gitlabRevision) {
-        const next=ws.gitlabPlatforms.find(v=>v.platform_id===id && sameNotificationTarget(v.config.target,target));
-        if(next)acceptGitLabView(ws,next);
-      }
+
     } catch (error) {
       if (!valid() || ws !== workspaceUI.workspaceView || state.catalog?.service_epoch !== catalog.service_epoch || read !== ws.notificationsRead || context !== ws.notificationEpoch) return;
       failed = true; ws.notificationsConnected=false;
-      if(scope===ws.notificationScope){ws.gitlabConnected=false;ws.messagesConnected=false;}
+      if(scope===ws.notificationScope){sourceNotifications()?.readFailed(ws);ws.messagesConnected=false;}
       onFailure(error);
     } finally { finish(failed); }
   }
@@ -145,7 +142,7 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     const parts=[data.last_check ? `最近检查 ${date(data.last_check)}` : data.subscription_id ? (data.config.enabled ? "等待首次检查" : "已暂停") : "尚未开始同步"];
     if(data.pending>0)parts.push(`待投递 ${data.pending}`);
     if(data.retry_at)parts.push(`下次重试 ${date(data.retry_at)}`);
-    if(data.scan)parts.push(`历史检查中（第 ${data.scan.next_page} 页）`);
+    parts.push(...(sourceUI.supports(data) ? sourceNotifications()?.summary(data) || [] : []));
     if(data.gap)parts.push("部分历史消息可能缺失");
     return parts.join(" · ");
   }
@@ -153,18 +150,18 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
   function notificationPlatforms(ws = workspaceUI.workspaceView) { return [...new Map([...(ws?.platforms || []), ...(ws?.larkPlatforms || []),...(ws?.allPlatforms || []).filter(p=>p.supports_notifications===true)].map(p=>[p.id,p])).values()]; }
 
   function notificationView(ws, item, target = activeNotificationTarget(ws)) {
-    return polling.metadata(item) ? ws?.allSubscriptions?.find(v=>v.provider===item.provider && v.channel===polling.metadata(item).channel && v.platform_id===item.id && sameNotificationTarget(v.target,target)) : item.provider === "gitlab" ? ws?.gitlabPlatforms?.find(v => v.platform_id === item.id && sameNotificationTarget(v.config.target,target))
-      : item.provider==="scion" ? ws?.scionSources?.find(v=>v.platform_id===item.id && sameNotificationTarget(v.config.target,target))
-      : ws?.larkSources?.find(v => v.config.platform_id === item.id && sameNotificationTarget(v.config.target,target));
+    return polling.metadata(item) ? ws?.allSubscriptions?.find(v=>v.provider===item.provider && v.channel===polling.metadata(item).channel && v.platform_id===item.id && sameNotificationTarget(v.target,target)) : sourceUI.supports(item) ? sourceNotifications()?.views(ws).find(v => v.platform_id === item.id && sameNotificationTarget(v.config.target,target))
+      : repositoryUI.supports?.(item) ? ws?.repositorySources?.find(v=>v.platform_id===item.id && sameNotificationTarget(v.config.target,target))
+      : ws?.rangeSources?.find(v => v.config.platform_id === item.id && sameNotificationTarget(v.config.target,target));
   }
 
-  function notificationConfigured(item, view) { return item.provider === "gitlab" ? !!view?.version || !!view?.events?.subscription_id || !!view?.todos?.subscription_id : !!view?.subscription_id; }
+  function notificationConfigured(item, view) { return sourceUI.supports(item) ? !!sourceNotifications()?.configured(view) : !!view?.subscription_id; }
 
   function notificationIssue(ws, item, view) {
-    const error = view?.target_error_code || (item.provider === "gitlab" ? Object.values(view?.errors || {}).find(Boolean) || view?.events?.target_error_code || view?.todos?.target_error_code || view?.events?.error_code || view?.todos?.error_code || view?.events?.delivery_error_code || view?.todos?.delivery_error_code : view?.error_code || view?.delivery_error_code);
+    const error = view?.target_error_code || (sourceUI.supports(item) ? sourceNotifications()?.issue(view) : view?.error_code || view?.delivery_error_code);
     return ws.notificationsReadState?.failed ? "通知状态暂不可读" : ws.notificationToggleError?.key === notificationScopeKey(view?.config.target,item.id) ? ws.notificationToggleError.message
-      : error ? notificationTargetErrors[error] || gitlabNotifications()?.errorMessage(error) || "通知需处理，请查看详情"
-      : item.validation?.status !== "valid" ? "账号需要核验" : item.provider === "gitlab" && Object.values(view?.pending || {}).some(Boolean) ? "部分通知等待应用" : "";
+      : error ? notificationTargetErrors[error] || sourceNotifications()?.errorMessage(error) || "通知需处理，请查看详情"
+      : item.validation?.status !== "valid" ? "账号需要核验" : sourceUI.supports(item) && sourceNotifications()?.pending(view) ? "部分通知等待应用" : "";
   }
 
   function notificationDescription(config,provider) {
@@ -172,8 +169,8 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     if (!config) return "设置接收";
     if(config.schema && config.interval_seconds)return `${config.enabled ? "" : "已暂停 · "}账号更新 · 每 ${config.interval_seconds} 秒检查`;
     if(config.repository)return `${config.enabled ? "" : "已暂停 · "}${config.repository} · Issue 新建`;
-    const content = config.todos || config.events ? [config.todos?.enabled ? "我的待办" : "", config.events?.enabled ? "项目互动" : ""].filter(Boolean).join("、")
-      : [config.private?.enabled ? config.private.scope === "all" ? "全部人员私聊" : "指定私聊" : "", config.groups?.enabled ? `${config.groups.scope === "all" ? "全部群聊" : "指定群聊"} · ${config.groups.message_mode === "all" ? "全部消息" : [config.groups.at_me ? "@我" : "",config.groups.at_all ? "@所有人" : ""].filter(Boolean).join("、")}` : ""].filter(Boolean).join("、");
+    if(sourceUI.supports(provider))return sourceNotifications()?.description(config) || "设置接收";
+    const content = [config.private?.enabled ? config.private.scope === "all" ? "全部人员私聊" : "指定私聊" : "", config.groups?.enabled ? `${config.groups.scope === "all" ? "全部群聊" : "指定群聊"} · ${config.groups.message_mode === "all" ? "全部消息" : [config.groups.at_me ? "@我" : "",config.groups.at_all ? "@所有人" : ""].filter(Boolean).join("、")}` : ""].filter(Boolean).join("、");
     return `${config.enabled ? "" : "已暂停 · "}${content || "未选择内容"}`;
   }
 
@@ -191,8 +188,8 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     const toggle=document.createElement("input");toggle.type="checkbox";toggle.className="notification-switch";
     toggle.checked=ws.notificationToggle===item.id && sameNotificationTarget(ws.notificationToggleTarget,target) ? ws.notificationToggleEnabled : !!view.config.enabled;
     toggle.setAttribute("role","switch");toggle.setAttribute("aria-label",`${item.name} 接收通知`);
-    toggle.disabled=notificationWritePending(ws,notificationScopeKey(target,item.id)) || !state.catalogConnected || !ws.notificationsConnected || !!ws.notificationToggle || !!ws.gitlabSending || !!ws.messagesSending || roomsUI.managementBusy();
-    toggle.addEventListener("change",()=>notificationConfigured(item,notificationView(ws,item,target)) ? togglePlatformNotification(ws,item,toggle.checked,target) : item.provider==="scion" ? openNotificationSource(toggle,"workitems",item.id,target) : polling.metadata(item) ? openNotificationSource(toggle,"polling",item.id,target) : onboardingUI.initializeMemberNotifications(item,target,toggle.checked));
+    toggle.disabled=notificationWritePending(ws,notificationScopeKey(target,item.id)) || !state.catalogConnected || !ws.notificationsConnected || !!ws.notificationToggle || !!sourceNotifications()?.coordinatorState(ws).sending || !!ws.messagesSending || roomsUI.managementBusy();
+    toggle.addEventListener("change",()=>notificationConfigured(item,notificationView(ws,item,target)) ? togglePlatformNotification(ws,item,toggle.checked,target) : repositoryUI.supports?.(item) ? openNotificationSource(toggle,repositoryUI.channel,item.id,target) : polling.metadata(item) ? openNotificationSource(toggle,"polling",item.id,target) : onboardingUI.initializeMemberNotifications(item,target,toggle.checked));
     const issue=document.createElement("p");issue.className="notification-source-issue";issue.setAttribute("role","status");issue.textContent=notificationIssue(ws,item,view);issue.hidden=!issue.textContent;
     row.append(detail,toggle,...(arrow ? [arrow] : []),issue);return row;
   }
@@ -201,11 +198,11 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     const ws=workspaceUI.workspaceView;
     membersUI.renderMemberPlatforms();
     renderSharedInbox();
-    const orphanViews=[...(ws?.gitlabPlatforms || []),...(ws?.larkSources || []),...(ws?.scionSources || []),...(ws?.allSubscriptions || []).filter(v=>polling.metadata({provider:v.provider}))].filter(v=>v.config.target?.mode==="inbox" && !state.members.some(m=>sameNotificationTarget(memberNotificationTarget(m),v.config.target)));
+    const orphanViews=[...(sourceNotifications()?.views(ws) || []),...(ws?.rangeSources || []),...(ws?.repositorySources || []),...(ws?.allSubscriptions || []).filter(v=>polling.metadata({provider:v.provider}))].filter(v=>v.config.target?.mode==="inbox" && !state.members.some(m=>sameNotificationTarget(memberNotificationTarget(m),v.config.target)));
     $("notification-orphans").hidden=!orphanViews.length;
     $("notification-orphan-items").replaceChildren(...orphanViews.map(v=>{
       const id=v.platform_id || v.config.platform_id;
-      const item=notificationPlatforms(ws).find(p=>p.id===id) || {id,name:"原平台暂不可用",provider:v.provider || "gitlab",supports_notifications:v.provider==="scion"};
+      const item=notificationPlatforms(ws).find(p=>p.id===id) || {id,name:"原平台暂不可用",provider:v.provider || "",supports_notifications:repositoryUI.supports?.(v)};
       const row=notificationRow(ws,item,v.config.target);
       row.children[0].children[1].children[0].textContent=`${v.config.target.agent_id} · ${item.name}`;
       row.children[0].children[1].children[1].textContent="成员已移除 · 查看诊断";
@@ -221,42 +218,34 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
   }
 
   async function togglePlatformNotification(ws, item, enabled, target=activeNotificationTarget(ws)) {
-    if(ws!==workspaceUI.workspaceView || !ws.notificationsConnected || ws.notificationToggle || ws.gitlabSending || ws.messagesSending || roomsUI.managementBusy())return;
-    const view=notificationView(ws,item,target);if(polling.metadata(item))return polling.toggle(ws,item,target,view,enabled);if(item.provider==="scion")return scionNotifications()?.change("configure",{view,enabled,target});if(!notificationConfigured(item,view) || notificationWritePending(ws,notificationScopeKey(target,item.id)))return;
-    const epoch=state.catalog.service_epoch,scope=ws.notificationScope,gitlab=item.provider==="gitlab",key=notificationScopeKey(target,item.id);
+    if(ws!==workspaceUI.workspaceView || !ws.notificationsConnected || ws.notificationToggle || sourceNotifications()?.coordinatorState(ws).sending || ws.messagesSending || roomsUI.managementBusy())return;
+    if(sourceUI.supports(item))return sourceNotifications()?.toggle(ws,item,enabled,target);
+    const view=notificationView(ws,item,target);if(polling.metadata(item))return polling.toggle(ws,item,target,view,enabled);if(repositoryUI.supports?.(item))return repositoryNotifications()?.change("configure",{view,enabled,target});if(!notificationConfigured(item,view) || notificationWritePending(ws,notificationScopeKey(target,item.id)))return;
+    const epoch=state.catalog.service_epoch,scope=ws.notificationScope,key=notificationScopeKey(target,item.id);
     beginNotificationWrite(ws,key);
-    const revisionKey=gitlab ? "gitlabRevision" : "messagesRevision";ws[revisionKey]=(ws[revisionKey] || 0)+1;
+    const revisionKey="messagesRevision";ws[revisionKey]=(ws[revisionKey] || 0)+1;
     const revision=ws[revisionKey];
     // A confirmed local total-switch change can advance this draft only when
     // its submitted view exactly matches the draft's original observation.
-    const ownDraftObservation=gitlab
-      ? ws.gitlab?.version===view.version && gitlabConfigKey(ws.gitlab.config)===gitlabConfigKey(view.config)
-      : ws.messages?.subscription_id===view.subscription_id && ws.messages?.subscription_version===view.subscription_version && larkConfigKey(ws.messages.config)===larkConfigKey(view.config);
+    const ownDraftObservation=ws.messages?.subscription_id===view.subscription_id && ws.messages?.subscription_version===view.subscription_version && rangeConfigKey(ws.messages.config)===rangeConfigKey(view.config);
     const current=()=>notificationContextCurrent(ws,scope,epoch) && ws[revisionKey]===revision;
-    ws.notificationToggle=item.id;ws.notificationToggleTarget=target;ws.notificationToggleEnabled=enabled;ws.notificationToggleError=null;renderGitLabEvents();
+    ws.notificationToggle=item.id;ws.notificationToggleTarget=target;ws.notificationToggleEnabled=enabled;ws.notificationToggleError=null;renderNotifications();
     try {
       const body={service_epoch:epoch,caller:{kind:"human",id:ws.operator},...ws.room,config:{...structuredClone(view.config),enabled,target:notificationRequestTarget(target)}};
-      if(gitlab)Object.assign(body,{platform_id:item.id,version:view.version});
-      else Object.assign(body,{provider:"lark",channel:"messages",subscription_id:view.subscription_id,subscription_version:view.subscription_version});
-      const next=await request(gitlab ? "/v1/platform/gitlab/notifications/configure" : "/v1/platform/notifications/configure",body,undefined,50000);
+      Object.assign(body,{provider:profileUI.provider(),channel:profileUI.notifications.channel,subscription_id:view.subscription_id,subscription_version:view.subscription_version});
+      const next=await request("/v1/platform/notifications/configure",body,undefined,50000);
       if(!current())return;
       if(!sameNotificationTarget(next.config.target,target) || next.config.platform_id!==item.id)throw Error("Notification scope mismatch");
-      if(gitlab){
-        ws.gitlabPlatforms=[...(ws.gitlabPlatforms || []).filter(v=>notificationScopeKey(v.config.target,v.platform_id)!==key),next];
-        if(ws.gitlab?.config.platform_id===item.id && sameNotificationTarget(activeNotificationTarget(ws),target)){
-          if(ws.gitlabDirty && ownDraftObservation){ws.gitlab=next;ws.gitlabDraft.enabled=next.config.enabled;}
-          acceptGitLabView(ws,next);
-        }
-      } else {
-        ws.larkSources=[...(ws.larkSources || []).filter(v=>notificationScopeKey(v.config.target,v.config.platform_id)!==key),next];
-        if(ws.messages?.config.platform_id===item.id && sameNotificationTarget(activeNotificationTarget(ws),target) && (!ws.larkDirty || ownDraftObservation)){ws.messages=next;larkNotifications()?.setEnabled(next.config.enabled);}
+      {
+        ws.rangeSources=[...(ws.rangeSources || []).filter(v=>notificationScopeKey(v.config.target,v.config.platform_id)!==key),next];
+        if(ws.messages?.config.platform_id===item.id && sameNotificationTarget(activeNotificationTarget(ws),target) && (!ws.rangeDirty || ownDraftObservation)){ws.messages=next;larkNotifications()?.setEnabled(next.config.enabled);}
       }
     }catch(error){
       if(current())ws.notificationToggleError={key,message:error.code==="request" ? "请先在详情完善接收设置" : error.code==="conflict" ? "设置已变化，请核对后重试" : "结果未确认，请刷新"};
     }finally{
       ws.notificationWrites?.delete(key);
-      if(current()){ws[revisionKey]++;ws.notificationToggle=null;await connectionsUI.refreshPlatformState();renderGitLabEvents();}
-      else if(ws===workspaceUI.workspaceView)renderGitLabEvents();
+      if(current()){ws[revisionKey]++;ws.notificationToggle=null;await connectionsUI.refreshPlatformState();renderNotifications();}
+      else if(ws===workspaceUI.workspaceView)renderNotifications();
     }
   }
 
@@ -275,28 +264,28 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
   }
 
   function renderNotificationSource() {
-    const ws = workspaceUI.workspaceView, messages = ws?.notificationChannel === "messages", workitems=ws?.notificationChannel==="workitems";
-    const id = ws?.notificationPlatformID || (messages ? ws?.messages?.config.platform_id : ws?.gitlabDraft?.platform_id);
+    const ws = workspaceUI.workspaceView, messages = ws?.notificationChannel === "messages", repositorySource=!!repositoryUI.channel && ws?.notificationChannel===repositoryUI.channel;
+    const id = ws?.notificationPlatformID || (messages ? ws?.messages?.config.platform_id : sourceNotifications()?.coordinatorState(ws).draft?.platform_id);
     const item = (activeNotificationTarget(ws).mode==="shared_inbox" ? notificationPlatforms(ws) : membersUI.memberPlatformItems(ws)).find(p => p.id === id), view = item && notificationView(ws, item);
     const target=activeNotificationTarget(ws),member=state.members.find(m=>sameNotificationTarget(memberNotificationTarget(m),target));
     const name=target.mode==="shared_inbox" ? "共享项目" : member ? agentName(member) : target.agent_id || "";
-    $("notification-title").textContent=`${name} · ${item?.name || membersUI.memberPlatformItems(ws).find(p=>p.id===id)?.name || (messages ? "飞书" : "GitLab")} 设置`;
-    let instance="";try{instance=item?.provider==="gitlab" ? new URL(item.url).host : "";}catch{instance=item?.url || "";}
+    $("notification-title").textContent=`${name} · ${item?.name || membersUI.memberPlatformItems(ws).find(p=>p.id===id)?.name || "平台"} 设置`;
+    let instance="";try{instance=sourceUI.supports(item) ? new URL(item.url).host : "";}catch{instance=item?.url || "";}
     $("notification-account").textContent=item ? [item.validation?.username ? `@${item.validation.username}` : "账号待核验",instance].filter(Boolean).join(" · ") : "";
     $("notification-account").title=item?.url || "";
-    const attentionSlot = workitems ? scionNotifications()?.attentionSlot() : (messages ? larkNotifications()?.attentionSlot() : gitlabNotifications()?.attentionSlot());
+    const attentionSlot = repositorySource ? repositoryNotifications()?.attentionSlot() : (messages ? larkNotifications()?.attentionSlot() : sourceNotifications()?.attentionSlot());
     (attentionSlot || $("notification-body-attention")).append($("notification-attention"));
     if(target.mode==="shared_inbox")$("notification-attention").hidden=true; else membersUI.renderInputAttention(item,target,$("notification-attention"));
     $("notification-destination").textContent=target.agent_id ? `接收助理：${name}${member ? "" : "（原成员已移除）"}` : "";
-    const matches=workitems ? !!ws?.scion && ws.scion.key===ws.notificationScope : !!id && (messages ? ws?.messages?.config.platform_id : ws?.gitlabDraft?.platform_id)===id && sameNotificationTarget(messages ? ws?.messages?.config.target : ws?.gitlabDraft?.target,target);
-    const connected=(ws?.notificationChannel==="polling" ? ws.notificationsConnected : matches && (workitems ? ws?.notificationsConnected : messages ? ws?.messagesConnected : ws?.gitlabConnected) ) && !ws?.notificationHistory;
+    const matches=repositorySource ? !!ws?.repositorySource && ws.repositorySource.key===ws.notificationScope : !!id && (messages ? ws?.messages?.config.platform_id : sourceNotifications()?.coordinatorState(ws).draft?.platform_id)===id && sameNotificationTarget(messages ? ws?.messages?.config.target : sourceNotifications()?.coordinatorState(ws).draft?.target,target);
+    const connected=(ws?.notificationChannel==="polling" ? ws.notificationsConnected : matches && (repositorySource ? ws?.notificationsConnected : messages ? ws?.messagesConnected : sourceNotifications()?.coordinatorState(ws).connected) ) && !ws?.notificationHistory;
     const reading=ws?.notificationDetailReadState;
     const unavailable=!reading?.pending && !connected;
     $("notification-detail").setAttribute("aria-busy",String(!!reading?.pending));
-    larkNotifications()?.show(messages && connected);gitlabNotifications()?.show(ws?.notificationChannel!=="polling" && !messages && !workitems && connected);scionNotifications()?.show();
+    larkNotifications()?.show(messages && connected);sourceNotifications()?.show(ws?.notificationChannel!=="polling" && !messages && !repositorySource && connected);repositoryNotifications()?.show();
     notice("notification-notice",ws?.notificationHistory || (reading?.pending ? reading.slow ? "正在读取通知设置…" : "" : unavailable ? "通知状态暂不可读，请刷新。" : item && item.validation?.status!=="valid" ? "账号需要核验，请在管理平台中处理。" : ""));
     $("notification-reload").hidden=!unavailable || !!ws?.notificationHistory;
-    const configured=item && notificationConfigured(item,view),enabled=configured ? !!view.config.enabled : messages ? !!ws?.messages?.config.enabled : !!ws?.gitlabDraft?.enabled;
+    const configured=item && notificationConfigured(item,view),enabled=configured ? !!view.config.enabled : messages ? !!ws?.messages?.config.enabled : !!sourceNotifications()?.coordinatorState(ws).draft?.enabled;
     const toolsOnly=ws?.notificationChannel==="tools",history=!!ws?.notificationHistory;
     if(toolsOnly || history || !connected)$("notification-attention").hidden=true;
     $("notification-destination").hidden=toolsOnly || history;
@@ -305,7 +294,7 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     notice("notification-toggle-error",ws?.notificationToggleError?.key===notificationScopeKey(target,id) ? ws.notificationToggleError.message : "");
     $("close-notification").setAttribute("aria-label","返回");$("close-notification").title="返回";
     if(history){$("notification-title").textContent="通知来源诊断";$("notification-account").textContent="";$("notification-destination").textContent="";}
-    if(toolsOnly){larkNotifications()?.show(false);gitlabNotifications()?.show(false);notice("notification-notice","此平台暂无可调整的配置，工具启停请返回平台列表。");$("notification-reload").hidden=true;}
+    if(toolsOnly){larkNotifications()?.show(false);sourceNotifications()?.show(false);notice("notification-notice","此平台暂无可调整的配置，工具启停请返回平台列表。");$("notification-reload").hidden=true;}
 
     polling.render(item,target,view);
     onboardingUI.renderMemberPlatformAddition();renderContextViews();
@@ -319,12 +308,12 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     rememberNotificationDraft(ws);
     const key=notificationScopeKey(target,platformID),same=ws.notificationScope===key;
     notificationFocus=opener;
-    ws.notificationTarget=structuredClone(target);ws.notificationScope=key;ws.notificationChannel=channel==="polling" ? "polling" : channel==="workitems" ? "workitems" : channel==="messages" ? "messages" : channel==="tools" ? "tools" : "gitlab";ws.notificationPlatformID=platformID;ws.notificationHistory="";
+    ws.notificationTarget=structuredClone(target);ws.notificationScope=key;ws.notificationChannel=channel==="polling" ? "polling" : channel===repositoryUI.channel ? repositoryUI.channel : channel==="messages" ? "messages" : channel==="tools" ? "tools" : (sourceNotifications()?.channel || "unavailable");ws.notificationPlatformID=platformID;ws.notificationHistory="";
     if(!same){
-      stopLarkChatSearch();gitlabNotifications()?.stop();ws.gitlabRevision=(ws.gitlabRevision || 0)+1;ws.messagesRevision=(ws.messagesRevision || 0)+1;
-      ws.gitlabSending=false;ws.messagesSending=false;ws.notificationToggle=null;ws.notificationToggleError=null;ws.notificationObservationConflict=null;
-      ws.gitlab=null;ws.gitlabDraft=null;ws.events=null;ws.todos=null;ws.messages=null;ws.gitlabConnected=false;ws.messagesConnected=false;
-      ws.gitlabDirty=false;ws.larkDirty=false;ws.eventsEmptyTypes=false;ws.gitlabBackfillEditing=false;ws.gitlabError="";ws.gitlabFeedback="";ws.messagesError="";ws.messagesFeedback="";ws.larkChatDirectories=null;ws.gitlabProjectDirectory=null;
+      stopRangeChatSearch();sourceNotifications()?.resetScope(ws);ws.messagesRevision=(ws.messagesRevision || 0)+1;
+      ws.messagesSending=false;ws.notificationToggle=null;ws.notificationToggleError=null;ws.notificationObservationConflict=null;
+      ws.messages=null;ws.messagesConnected=false;ws.rangeDirty=false;ws.messagesError="";ws.messagesFeedback="";ws.rangeChatDirectories=null;
+
     }
     $("activity-dialog").hidden=true;membersUI.activity.close();layoutUI.showNotificationDetail();
     if(!$("notification-detail").open)$("notification-detail").show();
@@ -332,28 +321,27 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
       if(notificationContextCurrent(ws,key,epoch) && opening===ws.notificationOpen && navigation===notificationNavigation)renderNotificationSource();
     });
     try {
-      renderGitLabEvents();
+      renderNotifications();
       await workspaceUI.loadWorkspacePlatforms();
       if(!notificationContextCurrent(ws,key,epoch) || opening!==ws.notificationOpen || navigation!==notificationNavigation)return;
       if(channel==="tools"){renderNotificationSource();return;}
-      // Lark entry and a reused GitLab view observe current subscriptions,
-      // including switches within an already open dialog. A new GitLab view
-      // obtains its authoritative detail below, preserving the loading gate.
-      if(channel==="polling" || channel==="messages" || channel==="workitems" || same && ws.gitlabConnected)await runtime.observe("notifications");
+      // Reused views observe current subscriptions; new native views obtain
+      // their authoritative detail below, preserving the loading gate.
+      if(channel==="polling" || channel==="messages" || channel===repositoryUI.channel || same && sourceNotifications()?.coordinatorState(ws).connected)await runtime.observe("notifications");
       if(!notificationContextCurrent(ws,key,epoch) || opening!==ws.notificationOpen || navigation!==notificationNavigation)return;
       if(channel==="polling"){renderNotificationSource();}
-      else if(channel==="workitems"){scionNotifications()?.select(ws,platformID,target);}
+      else if(channel===repositoryUI.channel){repositoryNotifications()?.select(ws,platformID,target);}
       else if(channel==="messages"){
         if(!same)larkNotifications()?.select(ws,platformID,ws.notificationDrafts?.get(key));
         ws.messagesConnected=!!ws.notificationsConnected;
-      }else if(!same || !ws.gitlabConnected){
-        await gitlabNotifications()?.select(ws,platformID,target,()=>navigation===notificationNavigation);
+      }else if(!same || !sourceNotifications()?.coordinatorState(ws).connected){
+        await sourceNotifications()?.select(ws,platformID,target,()=>navigation===notificationNavigation);
       }
       if(!notificationContextCurrent(ws,key,epoch) || opening!==ws.notificationOpen || navigation!==notificationNavigation)return;
-      gitlabNotifications()?.openChannel(channel);
-      renderGitLabEvents();$("notification-title").focus();
+      sourceNotifications()?.openChannel(channel);
+      renderNotifications();$("notification-title").focus();
       if(compactViewport(window))$("notification-detail").scrollIntoView({block:"start"});
-    } finally { finish(channel!=="tools" && !(["polling","workitems"].includes(channel) ? ws.notificationsConnected : channel==="messages" ? ws.messagesConnected : ws.gitlabConnected)); }
+    } finally { finish(channel!=="tools" && !(["polling",repositoryUI.channel].includes(channel) ? ws.notificationsConnected : channel==="messages" ? ws.messagesConnected : sourceNotifications()?.coordinatorState(ws).connected)); }
   }
 
   async function openNotificationMessage(opener, source) {
@@ -386,17 +374,17 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     // observation. Periodic refresh and scope navigation preserve both.
     if(ws?.notificationObservationConflict===scope){
       ws.notificationDrafts?.delete(scope);ws.notificationObservationConflict=null;
-      ws.larkDirty=false;ws.larkFilled=null;ws.larkRestore=null;ws.gitlabDirty=false;ws.eventsEmptyTypes=false;
-      ws.messagesError="";ws.gitlabError="";
+      ws.rangeDirty=false;ws.rangeFilled=null;ws.rangeRestore=null;sourceNotifications()?.resetConflict(ws);
+      ws.messagesError="";
     }
     await connectionsUI.refreshPlatformState();
     if(ws!==workspaceUI.workspaceView || ws.notificationScope!==scope || navigation!==notificationNavigation)return;
     if(ws.notificationsConnected)ws.notificationToggleError=null;
     if($("notification-detail").open && id)await openNotificationSource(notificationFocus,channel,id,target);
-    renderGitLabEvents();
+    renderNotifications();
   }
 
-  function invalidateNavigation() { notificationNavigation++; stopLarkChatSearch(); scionNotifications()?.stop(); gitlabNotifications()?.stop(); }
+  function invalidateNavigation() { notificationNavigation++; stopRangeChatSearch(); repositoryNotifications()?.stop(); sourceNotifications()?.stop(); }
 
   function currentSource() {
     const target = activeNotificationTarget();
@@ -417,9 +405,9 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
       input.addEventListener("change",()=>input.checked ? selected.add(member.membership_id) : selected.delete(member.membership_id));label.append(input,document.createTextNode(agentName(member)));return label;
     }));
     const active=(view?.grants || []).filter(g=>g.status==="active");
-    $("shared-inbox-platforms").replaceChildren(...notificationPlatforms(ws).filter(item=>item.provider==="gitlab").map(item=>{
+    $("shared-inbox-platforms").replaceChildren(...notificationPlatforms(ws).filter(item=>sourceUI.supports(item)).map(item=>{
       const button=document.createElement("button");button.type="button";button.className="text-button";button.textContent=`${item.name} · 选择项目`;button.disabled=!active.length || !!ws.sharedInboxBusy;
-      button.addEventListener("click",()=>openNotificationSource(button,"gitlab",item.id,{mode:"shared_inbox",inbox_id:"project"}));return button;
+      button.addEventListener("click",()=>openNotificationSource(button,sourceNotifications()?.channel,item.id,{mode:"shared_inbox",inbox_id:"project"}));return button;
     }));
     const blocked=(view?.blocked_members || []).map(id=>{const m=state.members.find(m=>m.membership_id===id);return m ? agentName(m) : "待结清成员";});
     $("shared-inbox-status").textContent=!view ? "" : !active.length ? "请先选择接收成员；无接收成员时暂停采集。" : `保留 ${view.records} 条 · ${Math.ceil(view.bytes/1024)} KiB${blocked.length ? ` · 等待 ${blocked.join("、")} ${Object.values(view.blocked_reasons || {}).includes("evidence_unavailable") ? "恢复消费证据" : "阅读或过期跳过"}` : ""}${view.protections ? ` · ${view.protections} 页等待交付确认` : ""}${view.reclamation_reason==="retention" ? " · 保留期未到" : ["source_unknown","source_held"].includes(view.reclamation_reason) ? " · 等待来源释放证据" : ""}${view.capacity_full ? " · 容量已满，来源积压等待空间释放" : ""}`;
@@ -456,14 +444,14 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
       const origin=notificationOrigin;notificationOrigin=null;
       notificationNavigation++;
       const ws=workspaceUI.workspaceView,back=ws?.notificationReturn;
-      if(ws){ws.notificationOpen=(ws.notificationOpen || 0)+1;if(ws.gitlabSending==="select"){ws.gitlabRevision++;ws.gitlabSending=false;}}
+      if(ws){ws.notificationOpen=(ws.notificationOpen || 0)+1;sourceNotifications()?.cancelSelect(ws);}
       if(ws?.notificationAddition){
-        ws.notificationDrafts?.delete(ws.notificationAddition.key);ws.gitlabDirty=false;ws.larkDirty=false;
+        ws.notificationDrafts?.delete(ws.notificationAddition.key);sourceNotifications()?.clearDirty(ws);ws.rangeDirty=false;
         if(ws.notificationAddition.v)ws.notificationAddition.v.addition=null;
-        gitlabNotifications()?.discardDraft(ws);
-        ws.larkFilled=null;ws.larkRestore=null;
+        sourceNotifications()?.discardDraft(ws);
+        ws.rangeFilled=null;ws.rangeRestore=null;
       }else rememberNotificationDraft(ws);
-      stopLarkChatSearch(); scionNotifications()?.stop(); gitlabNotifications()?.stop();
+      stopRangeChatSearch(); repositoryNotifications()?.stop(); sourceNotifications()?.stop();
       $("activity-dialog").hidden=false;
       if(ws){ws.notificationReturn=null;ws.notificationAddition=null;}
       if(back && sameService(state.info,back.info) && membersUI.selectedAgent()?.membership_id===back.member.membership_id && $("activity-dialog").open){
@@ -499,13 +487,13 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
   return {
     mount,
     pollingSettings: item=>polling.metadata(item),
-    platformManageButton: channel => channel === "messages" ? larkNotifications()?.manageButton() || $("notification-title") : gitlabNotifications()?.manageButton() || $("notification-title"),
+    platformManageButton: channel => channel === "messages" ? larkNotifications()?.manageButton() || $("notification-title") : sourceNotifications()?.manageButton() || $("notification-title"),
     notificationTarget, activeNotificationTarget, notificationRequestTarget, notificationTargetQuery,
     notificationWritePending, notificationContextCurrent, notificationTargetErrors,
     backfillDraft, fillBackfill, renderBackfill, notificationSyncSummary,
     invalidateNavigation,
     currentSource,
-    stopLarkChatSearch,
+    stopRangeChatSearch,
     loadNotificationSubscriptions,
     renderNotificationPlatforms,
     renderNotificationSource,
@@ -518,13 +506,13 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     notificationIssue,
     sameNotificationTarget,
     openNotificationSource,
-    renderGitLabEvents,
+    renderNotifications,
     renderContextViews,
     openNotificationMessage,
     setNotificationPicker,
     notificationScopeKey,
     beginNotificationWrite,
-    changeLarkMessages,
-    changeGitLabSettings
+    changeRangeMessages,
+    changeSourceSettings
   };
 }

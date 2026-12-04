@@ -8,6 +8,7 @@ import (
 )
 
 func TestScionMemberInputBoundaries(t *testing.T) {
+	m := &roomManager{platformCatalog: defaultPlatformCatalog()}
 	on := true
 	repo := "Owner/repo"
 	types := []string{"issue"}
@@ -22,14 +23,14 @@ func TestScionMemberInputBoundaries(t *testing.T) {
 	for _, seconds := range []int{3, 10, 60, 3600} {
 		in := valid
 		in.Scion = &platformMemberScionPatch{IntervalSeconds: &seconds}
-		if !validPlatformMemberInput("notifications", in) {
+		if !m.validSelectedMemberInput("scion", "notifications", in) {
 			t.Fatal("valid Scion interval rejected", seconds)
 		}
 	}
 	for _, raw := range []platformMemberScionPatch{{}, {ObjectTypes: &[]string{}}, {ObjectTypes: &[]string{"review"}}, {IntervalSeconds: new(int)}, {IntervalSeconds: new(int(2))}, {IntervalSeconds: new(int(3601))}, {BackfillSeconds: new(int(-1))}, {BackfillStart: new(time.Time)}} {
 		in := valid
 		in.Scion = &raw
-		if validPlatformMemberInput("notifications", in) {
+		if m.validSelectedMemberInput("scion", "notifications", in) {
 			t.Fatal("invalid Scion patch", raw)
 		}
 	}

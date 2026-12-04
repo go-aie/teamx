@@ -64,6 +64,7 @@ func (m *Manager) Load() (Snapshot, error) {
 }
 
 func (m *Manager) validateSnapshot(file Snapshot) (Snapshot, error) {
+	file.oauthLegacyProvider, _, _ = legacyOAuthSchema(m.oauthSchemas)
 	if file.Version != snapshotVersion {
 		return Snapshot{}, fmt.Errorf("%w: unsupported platform registry version; supported version is %d; newer snapshots require a compatible binary", ErrInvalid, snapshotVersion)
 	}

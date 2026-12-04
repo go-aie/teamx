@@ -71,7 +71,7 @@ func TestPlatformMemberLarkRangeAndConditionChanges(t *testing.T) {
 			tc.want(&want)
 			input := tc.input
 			input.PlatformID = initial.PlatformID
-			got, err := memberNotificationConfig(memberNotificationRulesFixture(), platformMemberView{Config: &initial}, input)
+			got, err := memberNotificationConfig(memberNotificationRulesFixture(), platformMemberView{Config: rangeConfigPtrForTest(initial)}, input)
 			if err != nil || !reflect.DeepEqual(got, want) {
 				t.Fatalf("got %#v, err %v; want %#v", got, err, want)
 			}
@@ -95,13 +95,13 @@ func TestPlatformMemberLarkConflictingIntent(t *testing.T) {
 		{Groups: &platformMemberGroupPatch{Scope: "specified", Enabled: memberPatchBool(true), ChatIDs: memberPatchIDs()}},
 		{Private: &platformMemberPrivatePatch{Enabled: memberPatchBool(true), ChatIDs: memberPatchIDs()}},
 	} {
-		if _, err := memberNotificationConfig(memberNotificationRulesFixture(), platformMemberView{Config: &base}, in); err == nil {
+		if _, err := memberNotificationConfig(memberNotificationRulesFixture(), platformMemberView{Config: rangeConfigPtrForTest(base)}, in); err == nil {
 			t.Fatalf("accepted ambiguous or contradictory intent: %#v", in)
 		}
 	}
 	allPrivate := base
 	allPrivate.Private.Scope = "all"
-	if _, err := memberNotificationConfig(memberNotificationRulesFixture(), platformMemberView{Config: &allPrivate}, platformMemberInput{Private: &platformMemberPrivatePatch{Scope: "specified"}}); err == nil {
+	if _, err := memberNotificationConfig(memberNotificationRulesFixture(), platformMemberView{Config: rangeConfigPtrForTest(allPrivate)}, platformMemberInput{Private: &platformMemberPrivatePatch{Scope: "specified"}}); err == nil {
 		t.Fatal("switched all private to specified without a complete list")
 	}
 	empty := base
@@ -111,7 +111,7 @@ func TestPlatformMemberLarkConflictingIntent(t *testing.T) {
 		{Private: &platformMemberPrivatePatch{Enabled: memberPatchBool(true)}},
 		{Enabled: memberPatchBool(true)},
 	} {
-		if _, err := memberNotificationConfig(memberNotificationRulesFixture(), platformMemberView{Config: &empty}, in); err == nil {
+		if _, err := memberNotificationConfig(memberNotificationRulesFixture(), platformMemberView{Config: rangeConfigPtrForTest(empty)}, in); err == nil {
 			t.Fatal("enabled an empty specified range")
 		}
 	}

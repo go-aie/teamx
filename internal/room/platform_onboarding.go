@@ -12,12 +12,9 @@ import (
 	"strings"
 	"time"
 
-	gitlabsettings "github.com/go-aie/teamx/internal/platform/gitlab/settings"
-	larksettings "github.com/go-aie/teamx/internal/platform/lark/settings"
-
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
-	lark "github.com/go-aie/teamx/internal/platform/larkauth"
+
 	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/tool"
@@ -38,8 +35,8 @@ type platformOnboardingSpec struct {
 	Backfill          *onboardingBackfill                `json:"backfill,omitempty"`
 	Notifications     *bool                              `json:"notifications,omitempty"`
 	Tool              *bool                              `json:"tool,omitempty"`
-	GitLab            *gitlabsettings.NotificationConfig `json:"gitlab,omitempty"`
-	Lark              *larksettings.Config               `json:"lark,omitempty"`
+	Group             *platforms.NotificationGroupConfig `json:"gitlab,omitempty"`
+	Lark              *platforms.NotificationConfig      `json:"lark,omitempty"`
 }
 type onboardingBackfill struct {
 	Seconds int       `json:"seconds"`
@@ -52,12 +49,12 @@ type platformOnboardingRequest struct {
 	OperationID  string `json:"operation_id"`
 }
 type onboardingStep struct {
-	RequestedActions []tool.ActionGrant          `json:"requested_actions,omitempty"`
-	Authorization    *tool.ActionAuthorization   `json:"action_authorization,omitempty"`
-	Capabilities     *larkMemberCapabilityResult `json:"capabilities,omitempty"`
-	Status           string                      `json:"status"`
-	Version          uint64                      `json:"version,omitempty"`
-	ErrorCode        string                      `json:"error_code,omitempty"`
+	RequestedActions []tool.ActionGrant        `json:"requested_actions,omitempty"`
+	Authorization    *tool.ActionAuthorization `json:"action_authorization,omitempty"`
+	Capabilities     *memberCapabilityResult   `json:"capabilities,omitempty"`
+	Status           string                    `json:"status"`
+	Version          uint64                    `json:"version,omitempty"`
+	ErrorCode        string                    `json:"error_code,omitempty"`
 }
 type platformOnboarding struct {
 	LarkActions               []tool.ActionGrant                 `json:"lark_actions,omitempty"`
@@ -75,8 +72,8 @@ type platformOnboarding struct {
 	BeforeBindingRevision     *uint64                            `json:"before_binding_revision,omitempty"`
 	BeforeToolRevision        uint64                             `json:"before_tool_revision,omitempty"`
 	BeforeNotificationVersion uint64                             `json:"before_notification_version"`
-	GitLab                    *gitlabsettings.NotificationConfig `json:"gitlab,omitempty"`
-	Lark                      *larksettings.Config               `json:"lark,omitempty"`
+	Group                     *platforms.NotificationGroupConfig `json:"gitlab,omitempty"`
+	Lark                      *platforms.NotificationConfig      `json:"lark,omitempty"`
 }
 
 const platformOnboardingSchema = 4
@@ -174,11 +171,11 @@ func (m *roomManager) prepareOnboardingLocked(ctx context.Context, req platformO
 	}
 	spec := req.platformOnboardingSpec
 	def, ok := m.platformCatalog.Types().LookupType(spec.Provider)
-	if !ok || spec.OnlyPlatform && (spec.MemberIdentity != (MemberIdentity{}) || spec.GitLab != nil || spec.Lark != nil || spec.Backfill != nil || spec.PreserveExisting || spec.SkipNotifications || spec.SkipTool) {
+	if !ok || spec.OnlyPlatform && (spec.MemberIdentity != (MemberIdentity{}) || spec.Group != nil || spec.Lark != nil || spec.Backfill != nil || spec.PreserveExisting || spec.SkipNotifications || spec.SkipTool) {
 		return prior, ErrRequest
 	}
 	if spec.Backfill != nil {
-		if len(def.NotificationChannels) == 0 || spec.SkipNotifications || spec.GitLab != nil || spec.Lark != nil {
+		if len(def.NotificationChannels) == 0 || spec.SkipNotifications || spec.Group != nil || spec.Lark != nil {
 			return prior, ErrRequest
 		}
 		if _, err := notification.BackfillBaseline(spec.Backfill.Seconds, spec.Backfill.Start, m.notifications.Now()); err != nil {
@@ -236,20 +233,20 @@ func (m *roomManager) prepareOnboardingLocked(ctx context.Context, req platformO
 		op.BeforeBindingRevision = &revision
 		for i, b := range append(append([]tool.Binding(nil), f.Bindings...), f.Disabled...) {
 			if b.AgentID == spec.AgentID && b.MembershipID == spec.MembershipID && b.PlatformID == id && b.Tool == def.ToolType && op.Tool.Status != "skipped" && (spec.PreserveExisting || spec.Tool == nil || *spec.Tool == (i < len(f.Bindings))) {
-				if spec.Provider != "lark" || spec.PreserveExisting || spec.Tool == nil || !*spec.Tool {
+				if !m.hasAccountCapabilities(spec.Provider) || spec.PreserveExisting || spec.Tool == nil || !*spec.Tool {
 					op.Tool.Status = "preserved"
 				}
 			}
 		}
 
-		if spec.Provider == "lark" && op.Tool.Status == "pending" && onboardingEnabled(spec.Tool) {
-			caps, e := m.referenceCapabilities("lark")
+		if m.hasAccountCapabilities(spec.Provider) && op.Tool.Status == "pending" && onboardingEnabled(spec.Tool) {
+			caps, e := m.referenceCapabilities(spec.Provider)
 			if e != nil {
 				return op, e
 			}
-			op.LarkActions = defaultLarkActionGrants(caps)
+			op.LarkActions = m.defaultActionGrants(spec.Provider, caps)
 			for _, b := range f.Bindings {
-				if b.AgentID == spec.AgentID && b.MembershipID == spec.MembershipID && b.PlatformID == id && b.Tool == "lark" && b.ActionAuthorization != nil {
+				if b.AgentID == spec.AgentID && b.MembershipID == spec.MembershipID && b.PlatformID == id && b.Tool == m.platformToolType(spec.Provider) && b.ActionAuthorization != nil {
 					op.LarkActions = append(op.LarkActions, b.ActionAuthorization.Grants...)
 				}
 			}
@@ -261,25 +258,25 @@ func (m *roomManager) prepareOnboardingLocked(ctx context.Context, req platformO
 			op.Tool = onboardingStep{Status: "preserved", ErrorCode: "legacy_tool_choice_unknown"}
 		}
 		target := op.notificationTarget()
-		switch spec.Provider {
-		case "gitlab":
-			current, e := m.gitlabNotificationViewForTargetLocked(spec.RoomIdentity, id, target)
+		switch {
+		case m.notificationGroup() != nil && spec.Provider == m.notificationGroup().Provider:
+			current, e := m.notificationGroupViewForTargetLocked(spec.RoomIdentity, id, target)
 			if e != nil {
 				return op, e
 			}
 			op.BeforeNotificationVersion = current.Version
-			cfg := gitlabsettings.DefaultNotificationConfig(id)
+			cfg := m.notificationGroup().Defaults(id, target)
 			existing := current.Version > 0 || current.BackfillLocked
 			if existing {
 				cfg = current.Config
 			}
-			if spec.GitLab != nil && !(spec.PreserveExisting && existing) {
-				cfg = *spec.GitLab
+			if spec.Group != nil && !(spec.PreserveExisting && existing) {
+				cfg = *spec.Group
 			}
-			if (spec.PreserveExisting || spec.GitLab == nil && spec.Notifications == nil) && existing && op.Notifications.Status != "skipped" {
+			if (spec.PreserveExisting || spec.Group == nil && spec.Notifications == nil) && existing && op.Notifications.Status != "skipped" {
 				op.Notifications.Status = "preserved"
 			}
-			if cfg.PlatformID != "" && cfg.PlatformID != id || spec.GitLab != nil && cfg.Target != (notification.Target{}) && cfg.Target != target {
+			if cfg.PlatformID != "" && cfg.PlatformID != id || spec.Group != nil && cfg.Target != (notification.Target{}) && cfg.Target != target {
 				return op, ErrRequest
 			}
 			cfg.PlatformID = id
@@ -290,12 +287,12 @@ func (m *roomManager) prepareOnboardingLocked(ctx context.Context, req platformO
 			if spec.Backfill != nil && !existing {
 				cfg.BackfillSeconds, cfg.BackfillStart = spec.Backfill.Seconds, spec.Backfill.Start
 			}
-			cfg, e = gitlabsettings.NormalizeNotificationConfig(cfg)
+			cfg, e = m.notificationGroup().Normalize(cfg)
 			if e != nil {
 				return op, notificationRoomError(e)
 			}
 			if op.Notifications.Status == "pending" {
-				if e = checkGitLabNotificationSources(cfg); e != nil {
+				if e = m.checkNotificationGroupSources(cfg); e != nil {
 					return op, e
 				}
 			}
@@ -304,12 +301,12 @@ func (m *roomManager) prepareOnboardingLocked(ctx context.Context, req platformO
 					return op, notificationRoomError(e)
 				}
 			}
-			op.GitLab = &cfg
+			op.Group = &cfg
 			if spec.Lark != nil {
 				return op, ErrRequest
 			}
-		case "lark":
-			current, e := m.currentLarkObservationLocked(spec.RoomIdentity, id, target)
+		case m.isRangeProvider(spec.Provider):
+			current, e := m.currentRangeObservationLocked(spec.RoomIdentity, m.rangeSourceID(spec.Provider), id, target)
 			if e != nil {
 				return op, e
 			}
@@ -319,7 +316,7 @@ func (m *roomManager) prepareOnboardingLocked(ctx context.Context, req platformO
 					op.Notifications.Status = "preserved"
 				}
 			}
-			cfg := m.defaultLarkConfig(id)
+			cfg := m.defaultRangeConfig(m.rangeSourceID(spec.Provider), id)
 			if current != nil {
 				cfg = current.Config
 			}
@@ -337,7 +334,7 @@ func (m *roomManager) prepareOnboardingLocked(ctx context.Context, req platformO
 			if spec.Backfill != nil && current == nil {
 				cfg.BackfillSeconds, cfg.BackfillStart = spec.Backfill.Seconds, spec.Backfill.Start
 			}
-			cfg, e = larksettings.NormalizeConfig(cfg)
+			cfg, e = m.normalizeRangeConfig(spec.Provider, cfg)
 			if e != nil {
 				return op, notificationRoomError(e)
 			}
@@ -347,11 +344,11 @@ func (m *roomManager) prepareOnboardingLocked(ctx context.Context, req platformO
 				}
 			}
 			op.Lark = &cfg
-			if spec.GitLab != nil {
+			if spec.Group != nil {
 				return op, ErrRequest
 			}
 		default:
-			if spec.GitLab != nil || spec.Lark != nil {
+			if spec.Group != nil || spec.Lark != nil {
 				return op, ErrRequest
 			}
 		}
@@ -400,11 +397,11 @@ func onboardingFailure(err error) string {
 	if errors.Is(err, ErrBusy) {
 		return "busy"
 	}
-	var adapter *lark.Error
+	var adapter interface{ PlatformErrorCode() string }
 	if errors.As(err, &adapter) {
-		switch adapter.Code {
+		switch adapter.PlatformErrorCode() {
 		case "cli_unavailable", "cli_version_mismatch", "invalid_cli_storage", "identity_mismatch", "permission_denied", "credential_unavailable", "credential_rejected", "application_scopes_unchecked", "user_authorization_required", "network_error", "timeout", "cancelled":
-			return adapter.Code
+			return adapter.PlatformErrorCode()
 		}
 	}
 	if errors.Is(err, context.Canceled) {
@@ -514,8 +511,8 @@ func (m *roomManager) applyOnboarding(ctx context.Context, id, owner string) (pl
 		unstarted := false
 		seconds := 0
 		var start time.Time
-		if op.GitLab != nil {
-			current, e := m.gitlabNotificationViewForTargetLocked(op.Input.RoomIdentity, op.PlatformID, op.notificationTarget())
+		if op.Group != nil {
+			current, e := m.notificationGroupViewForTargetLocked(op.Input.RoomIdentity, op.PlatformID, op.notificationTarget())
 			if e != nil {
 				m.mu.Unlock()
 				return op, e
@@ -524,7 +521,7 @@ func (m *roomManager) applyOnboarding(ctx context.Context, id, owner string) (pl
 			seconds, start = current.Config.BackfillSeconds, current.Config.BackfillStart
 		}
 		if op.Lark != nil {
-			current, e := m.currentLarkObservationLocked(op.Input.RoomIdentity, op.PlatformID, op.notificationTarget())
+			current, e := m.currentRangeObservationLocked(op.Input.RoomIdentity, m.rangeSourceID(op.Input.Provider), op.PlatformID, op.notificationTarget())
 			if e != nil {
 				m.mu.Unlock()
 				return op, e
@@ -539,8 +536,8 @@ func (m *roomManager) applyOnboarding(ctx context.Context, id, owner string) (pl
 			if op.Input.Backfill != nil && op.BeforeNotificationVersion == 0 {
 				seconds, start = op.Input.Backfill.Seconds, op.Input.Backfill.Start
 			}
-			if op.Input.GitLab != nil {
-				seconds, start = op.Input.GitLab.BackfillSeconds, op.Input.GitLab.BackfillStart
+			if op.Input.Group != nil {
+				seconds, start = op.Input.Group.BackfillSeconds, op.Input.Group.BackfillStart
 			}
 			if op.Input.Lark != nil {
 				seconds, start = op.Input.Lark.BackfillSeconds, op.Input.Lark.BackfillStart
@@ -550,10 +547,10 @@ func (m *roomManager) applyOnboarding(ctx context.Context, id, owner string) (pl
 				m.mu.Unlock()
 				return op, e
 			}
-			if op.GitLab != nil && op.GitLab.Enabled {
-				cfg := *op.GitLab
+			if op.Group != nil && op.Group.Enabled {
+				cfg := *op.Group
 				cfg.BackfillSeconds, cfg.BackfillStart = 0, baseline.UTC().Truncate(time.Second)
-				op.GitLab = &cfg
+				op.Group = &cfg
 			}
 			if op.Lark != nil && op.Lark.Enabled {
 				cfg := *op.Lark
@@ -593,24 +590,24 @@ func (m *roomManager) applyOnboardingNotifications(ctx context.Context, op platf
 	var version uint64
 	var key notification.Key
 	recovered := false
-	if err == nil && op.GitLab != nil {
-		current, e := m.gitlabNotificationViewForTargetLocked(op.Input.RoomIdentity, op.PlatformID, op.notificationTarget())
+	if err == nil && op.Group != nil {
+		current, e := m.notificationGroupViewForTargetLocked(op.Input.RoomIdentity, op.PlatformID, op.notificationTarget())
 		err = e
 		version = current.Version
-		recovered = version == op.BeforeNotificationVersion+1 && reflect.DeepEqual(current.Config, *op.GitLab)
+		recovered = version == op.BeforeNotificationVersion+1 && equalNotificationGroupConfig(current.Config, *op.Group)
 		if version != op.BeforeNotificationVersion && !recovered {
 			err = ErrConflict
 		}
 		// Crash after committing both channels but before saving the journal receipt.
-		if err == nil && recovered && !current.Pending["events"] && !current.Pending["todos"] {
+		if err == nil && recovered && !groupPending(current) {
 			m.mu.Unlock()
 			return onboardingStep{Status: "applied", Version: version}
 		}
 	}
 	if err == nil && op.Lark != nil {
-		current, e := m.currentLarkObservationLocked(op.Input.RoomIdentity, op.PlatformID, op.notificationTarget())
+		current, e := m.currentRangeObservationLocked(op.Input.RoomIdentity, m.rangeSourceID(op.Input.Provider), op.PlatformID, op.notificationTarget())
 		err = e
-		key = notification.Key{Owner: op.Input.RoomIdentity, Source: larksettings.MessagesSourceID}
+		key = notification.Key{Owner: op.Input.RoomIdentity, Source: m.rangeSourceID(op.Input.Provider)}
 		if current != nil {
 			version = current.SubscriptionVersion
 			key = current.Metadata().Key
@@ -625,17 +622,17 @@ func (m *roomManager) applyOnboardingNotifications(ctx context.Context, op platf
 		}
 	}
 	m.mu.Unlock()
-	if err == nil && op.GitLab != nil {
-		var view gitlabNotificationView
-		view, err = m.configureGitLabNotifications(ctx, op.Input.RoomIdentity, version, *op.GitLab)
+	if err == nil && op.Group != nil {
+		var view notificationGroupView
+		view, err = m.configureNotificationGroup(ctx, op.Input.RoomIdentity, version, *op.Group)
 		version = view.Version
-		if err == nil && (len(view.Errors) > 0 || view.Pending["events"] || view.Pending["todos"]) {
+		if err == nil && (len(view.Errors) > 0 || groupPending(view)) {
 			err = ErrBusy
 		}
 	}
 	if err == nil && op.Lark != nil {
-		var state larksettings.Subscription
-		state, err = m.configureLarkNotification(ctx, key, version, *op.Lark)
+		var state platforms.RangeObservation
+		state, err = m.configureRangeNotification(ctx, key, version, *op.Lark)
 		version = state.SubscriptionVersion
 	}
 	result.Version = version
@@ -651,8 +648,8 @@ func (m *roomManager) applyOnboardingToolLocked(ctx context.Context, op platform
 		return onboardingStep{Status: "failed", ErrorCode: "binding_observation_required"}
 	}
 
-	if op.Schema >= 3 && op.Input.Provider == "lark" && onboardingEnabled(op.Input.Tool) {
-		return m.applyOnboardingLarkToolLocked(ctx, op)
+	if op.Schema >= 3 && m.hasAccountCapabilities(op.Input.Provider) && onboardingEnabled(op.Input.Tool) {
+		return m.applyOnboardingCapabilityToolLocked(ctx, op)
 	}
 
 	failure := func(err error) onboardingStep {
@@ -759,9 +756,9 @@ func (m *roomManager) servePlatformOnboarding(w http.ResponseWriter, r *http.Req
 			err = ErrBusy
 		} else {
 			op.Cancelled = true
-			for _, session := range m.gitlabAuthSessions {
-				if session.OnboardingID == op.ID {
-					m.cancelGitLabAuthLocked(session)
+			for _, session := range m.authenticationRuns {
+				if session.authorization != nil && session.authorization.onboardingID == op.ID {
+					session.cancel()
 				}
 			}
 			if !onboardingFinished(op.Notifications) {
@@ -875,7 +872,7 @@ func (m *roomManager) validOnboarding(op platformOnboarding) bool {
 		return false
 	}
 	if op.Input.Backfill != nil {
-		if op.Input.SkipNotifications || op.Input.OnlyPlatform || op.Input.GitLab != nil || op.Input.Lark != nil || (op.Input.Provider != "gitlab" && op.Input.Provider != "lark") {
+		if op.Input.SkipNotifications || op.Input.OnlyPlatform || op.Input.Group != nil || op.Input.Lark != nil || ((m.notificationGroup() == nil || op.Input.Provider != m.notificationGroup().Provider) && !m.hasAccountCapabilities(op.Input.Provider)) {
 			return false
 		}
 		if _, err := notification.NormalizeBackfill(op.Input.Backfill.Seconds, op.Input.Backfill.Start); err != nil {
@@ -898,7 +895,7 @@ func (m *roomManager) validOnboarding(op platformOnboarding) bool {
 	if !op.Input.OnlyPlatform && (!validText(op.Input.RoomID) || !tool.OpaqueID(op.Input.RoomInstance) || !validText(op.Input.AgentID) || !safeMembershipID(op.Input.MembershipID)) {
 		return false
 	}
-	if op.GitLab != nil && (op.Input.Provider != "gitlab" || op.GitLab.PlatformID != op.PlatformID) || op.Lark != nil && (op.Input.Provider != "lark" || op.Lark.PlatformID != op.PlatformID) {
+	if op.Group != nil && ((m.notificationGroup() == nil || op.Input.Provider != m.notificationGroup().Provider) || op.Group.PlatformID != op.PlatformID) || op.Lark != nil && (!m.hasAccountCapabilities(op.Input.Provider) || op.Lark.PlatformID != op.PlatformID) {
 		return false
 	}
 	if op.Schema < 3 && (len(op.LarkActions) > 0 || op.Tool.Authorization != nil || op.Tool.Capabilities != nil || len(op.Tool.RequestedActions) > 0) {
@@ -906,13 +903,13 @@ func (m *roomManager) validOnboarding(op platformOnboarding) bool {
 	}
 	if op.Schema >= 3 && len(op.LarkActions) > 0 {
 		auth := &tool.ActionAuthorization{Version: 1, Revision: 1, Grants: op.LarkActions}
-		if !auth.Valid() || op.Input.Provider != "lark" || !onboardingEnabled(op.Input.Tool) || op.Input.SkipTool || op.Input.OnlyPlatform {
+		if !auth.Valid() || !m.hasAccountCapabilities(op.Input.Provider) || !onboardingEnabled(op.Input.Tool) || op.Input.SkipTool || op.Input.OnlyPlatform {
 			return false
 		}
 	}
 	if op.Tool.Capabilities != nil {
 		c := op.Tool.Capabilities
-		if op.Schema < 3 || !validLarkConfigurationReceipt(op.Input.MemberIdentity, op.PlatformID, op.Account, op.Tool.RequestedActions, op.Tool.Authorization, c) {
+		if op.Schema < 3 || !m.validCapabilityReceipt(op.Input.Provider, op.Input.MemberIdentity, op.PlatformID, op.Account, op.Tool.RequestedActions, op.Tool.Authorization, c) {
 			return false
 		}
 		if (onboardingFinished(op.Tool) || op.Tool.Status == "unknown") && c.ActionRevision != op.Tool.Authorization.Revision {
@@ -924,22 +921,22 @@ func (m *roomManager) validOnboarding(op platformOnboarding) bool {
 	}
 	if op.Schema >= 2 {
 		if op.Input.OnlyPlatform {
-			if op.Input.MemberIdentity != (MemberIdentity{}) || op.Input.Backfill != nil || op.Input.PreserveExisting || op.Input.SkipNotifications || op.Input.SkipTool || op.Input.GitLab != nil || op.Input.Lark != nil || op.GitLab != nil || op.Lark != nil || op.Notifications.Status != "skipped" || op.Tool.Status != "skipped" {
+			if op.Input.MemberIdentity != (MemberIdentity{}) || op.Input.Backfill != nil || op.Input.PreserveExisting || op.Input.SkipNotifications || op.Input.SkipTool || op.Input.Group != nil || op.Input.Lark != nil || op.Group != nil || op.Lark != nil || op.Notifications.Status != "skipped" || op.Tool.Status != "skipped" {
 				return false
 			}
 		} else {
 			target := op.notificationTarget()
-			if op.Input.Provider == "gitlab" && op.GitLab == nil || op.Input.Provider == "lark" && op.Lark == nil {
+			if (m.notificationGroup() != nil && op.Input.Provider == m.notificationGroup().Provider) && op.Group == nil || m.hasAccountCapabilities(op.Input.Provider) && op.Lark == nil {
 				return false
 			}
-			if op.GitLab != nil {
-				cfg, err := gitlabsettings.NormalizeNotificationConfig(*op.GitLab)
-				if err != nil || cfg.Target != target || !reflect.DeepEqual(cfg, *op.GitLab) {
+			if op.Group != nil {
+				cfg, err := m.notificationGroup().Normalize(*op.Group)
+				if err != nil || cfg.Target != target || !equalNotificationGroupConfig(cfg, *op.Group) {
 					return false
 				}
 			}
 			if op.Lark != nil {
-				cfg, err := larksettings.NormalizeConfig(*op.Lark)
+				cfg, err := m.normalizeRangeConfig(op.Input.Provider, *op.Lark)
 				if err != nil || cfg.Target != target || !reflect.DeepEqual(cfg, *op.Lark) {
 					return false
 				}

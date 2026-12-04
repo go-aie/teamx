@@ -12,13 +12,10 @@ import (
 // Unbound Git is a core repository capability. Platform repositories require
 // their selected declaration and never fall back to another backend.
 func workspaceRepositoryAdapter(run platform.Execute, w workspaceConfig) (workspace.Repository, error) {
-	if w.Repository.Kind != "" && w.Repository.Kind != "git" {
+	if w.Binding != nil || w.Repository.Kind != "" && w.Repository.Kind != "git" {
 		return nil, ErrRequest
 	}
 	cloneURL := w.Repository.URL
-	if w.Binding != nil {
-		cloneURL = w.Binding.URL + "/" + w.Binding.Project + ".git"
-	}
 	return workspacegit.Adapter{Source: workspace.Source{URL: w.Repository.URL, Branch: w.Repository.Branch}, CloneURL: cloneURL, Run: workspace.Execute(run)}, nil
 }
 
@@ -64,7 +61,7 @@ func (m *roomManager) ensureWorkspaces(ctx context.Context, saved managedRoomCon
 	if err := m.validateEffectiveWorkspace(saved); err != nil {
 		return preparedWorkspaces{}, err
 	}
-	p := workspacePreparer{access: func(context.Context, string, managedRoomConfig, bool) (workspace.Access, error) {
+	p := workspacePreparer{catalog: m.platformCatalog, access: func(context.Context, string, managedRoomConfig, bool) (workspace.Access, error) {
 		return workspace.Access{Env: map[string]string{}}, nil
 	}, run: runPreparation, repository: m.workspaceRepositoryAdapter,
 		write: func(name string, v any) error {
@@ -94,7 +91,7 @@ func (m *roomManager) ensureWorkspaces(ctx context.Context, saved managedRoomCon
 			return preparedWorkspaces{}, ErrRequest
 		}
 		if app.Isolated && m.workspaceRun == nil {
-			p.run = runScionPreparation
+			p.run = runIsolatedPreparation
 		}
 		p.run = m.platformWorkspaceExecute(saved.RoomIdentity, *saved.Workspace, p.run)
 		p.access = func(ctx context.Context, dir string, _ managedRoomConfig, initial bool) (workspace.Access, error) {

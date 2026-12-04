@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"io"
 	"io/fs"
 	"os"
@@ -20,10 +21,10 @@ func teamDefaultsPath(configPath string) string {
 	return filepath.Join(home, "defaults", "teams")
 }
 
-func requireTeamTemplates(source string) error {
+func requireTeamTemplates(source string, catalogs ...*platforms.Catalog) error {
 	canonical, err := resolveFutureDirectory(source)
 	if err == nil && canonical == filepath.Clean(source) {
-		err = validateTeamTemplates(source)
+		err = validateTeamTemplates(source, catalogs...)
 	} else if err == nil {
 		err = ErrInvalid
 	}
@@ -34,8 +35,8 @@ func requireTeamTemplates(source string) error {
 }
 
 // Initialization is retryable and never replaces an existing user file.
-func initializeTeamTemplates(source, destination string) error {
-	if err := requireTeamTemplates(source); err != nil {
+func initializeTeamTemplates(source, destination string, catalogs ...*platforms.Catalog) error {
+	if err := requireTeamTemplates(source, catalogs...); err != nil {
 		return err
 	}
 	canonical, err := resolveFutureDirectory(destination)
@@ -69,8 +70,8 @@ func initializeTeamTemplates(source, destination string) error {
 
 // Called while the deployment Home lock is held, before serving any Space.
 // Publish a complete version seed; user teams are never part of this replacement.
-func refreshTeamDefaults(source, home string) error {
-	if err := requireTeamTemplates(source); err != nil {
+func refreshTeamDefaults(source, home string, catalogs ...*platforms.Catalog) error {
+	if err := requireTeamTemplates(source, catalogs...); err != nil {
 		return err
 	}
 	destination := teamDefaultsPath(filepath.Join(home, "config.toml"))
@@ -90,7 +91,7 @@ func refreshTeamDefaults(source, home string) error {
 		return err
 	}
 	defer os.RemoveAll(stage)
-	if err := initializeTeamTemplates(source, stage); err != nil {
+	if err := initializeTeamTemplates(source, stage, catalogs...); err != nil {
 		return err
 	}
 	// The previous directory is retained until the prepared tree is published.
@@ -110,7 +111,7 @@ func refreshTeamDefaults(source, home string) error {
 	return os.RemoveAll(previous)
 }
 
-func validateTeamTemplates(source string) error {
+func validateTeamTemplates(source string, catalogs ...*platforms.Catalog) error {
 	count := 0
 	err := filepath.WalkDir(source, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -132,7 +133,7 @@ func validateTeamTemplates(source string) error {
 	}
 	defaults := &teamRuntime{ManagedModels: true}
 	defaults.DSH.BinaryPath = "/reset-template-check"
-	teams, err := loadTeams(source, defaults)
+	teams, err := loadTeams(source, defaults, catalogs...)
 	if err != nil {
 		return err
 	}

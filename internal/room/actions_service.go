@@ -72,7 +72,7 @@ func (m *roomManager) serveActions(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, agentActionDiagnostic(err))
 			return
 		}
-		_ = json.NewEncoder(w).Encode(projectActionTarget(view))
+		_ = json.NewEncoder(w).Encode(projectSelectedActionTarget(m.platformCatalog, view))
 		return
 	}
 	if r.URL.Path != "/v1/actions/read" && r.URL.Path != "/v1/actions/list" {

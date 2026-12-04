@@ -105,7 +105,7 @@ func TestGitLabConnectInstanceConfigurationBoundaries(t *testing.T) {
 	}
 	// Managed deployment must reject user instance edits even for an unbound card.
 	f := managedGitLabFixture(t)
-	m.config.gitlabApplications = f.catalog.ForSpace("user", strings.Repeat("a", 32))
+	m.config.setApplicationSource("gitlab", f.catalog.ForSpace("user", strings.Repeat("a", 32)))
 	if w := managerHTTP(m, "/v1/platforms/interactions/configure", control); w.Code != 409 {
 		t.Fatal("managed instance changed", w.Code, w.Body.String())
 	}

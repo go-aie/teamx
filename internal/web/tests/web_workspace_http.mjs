@@ -30,8 +30,8 @@ if (process.env.TEAMX_WORKSPACE_UI_PHASE === "create") {
   ui.el("workspace-repository").checked=true;
   await ui.el("workspace-repository").emit("change");
   ui.el("workspace-repo-url").value=process.env.TEAMX_WORKSPACE_REPOSITORY;
-  ui.el("workspace-gitlab").checked=true;
-  await ui.el("workspace-gitlab").emit("change");
+  ui.el("workspace-platform").checked=true;
+  await ui.el("workspace-platform").emit("change");
   ui.el("workspace-connection").value=connection.id;
   await ui.el("workspace-connection").emit("change");
   await ui.el("workspace-form").emit("submit");

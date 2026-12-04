@@ -42,7 +42,7 @@ func TestGitLabConnectDiscoveryManagedAvailability(t *testing.T) {
 		{"disabled", gitlaboauth.Disabled{}, false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m.config.gitlabApplications = tc.source
+			m.config.setApplicationSource("gitlab", tc.source)
 			w := managerHTTP(m, "/v1/platforms/list", platformConnectRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller})
 			var got struct {
 				Managed      bool                       `json:"gitlab_managed"`
@@ -131,7 +131,7 @@ func TestGitLabConnectCallbackReceiptInboxAndCLI(t *testing.T) {
 	if op.Status != "waiting" || op.Interaction.Kind != "gitlab_authorization" || op.Interaction.URL != "" {
 		t.Fatal(op)
 	}
-	if len(m.gitlabAuthSessions) != 0 {
+	if len(gitlabSessionsForTest(m)) != 0 {
 		t.Fatal("Agent created browser session")
 	}
 	replay := connectHTTP(t, m, "start", req)
@@ -140,7 +140,7 @@ func TestGitLabConnectCallbackReceiptInboxAndCLI(t *testing.T) {
 	}
 	v, cookie := authorizeGitlabConnect(t, g, req, op)
 	again := gitlabConnectControl(m, "authorize", req, op.Version, cookie)
-	if again.Code != 200 || len(again.Result().Cookies()) != 0 || len(m.gitlabAuthSessions) != 1 {
+	if again.Code != 200 || len(again.Result().Cookies()) != 0 || len(gitlabSessionsForTest(m)) != 1 {
 		t.Fatal("repeat click created session", again.Code)
 	}
 	if w := g.callback(v, cookie, nil); w.Code != 303 {
@@ -203,13 +203,15 @@ func TestGitLabConnectCallbackReceiptInboxAndCLI(t *testing.T) {
 	selected := m.connectionProviders["gitlab"]
 	native := builtingitlab.Accounts{}
 	observations := 0
-	selected.Runtime.Native = observedGitLabAccounts{applications: native.Applications, account: func(file registry.Snapshot, c registry.Record) (registry.Account, platform.Secret, error) {
+	access := *selected.Runtime.OAuthAccess
+	access.Account = func(file registry.Snapshot, c registry.Record) (registry.Account, platform.Secret, error) {
 		observations++
 		if c.ID != done.PlatformID || c.Version != done.Connection.Version {
 			t.Fatal("reuse changed fixed account")
 		}
 		return native.Account(file, c)
-	}}
+	}
+	selected.Runtime.OAuthAccess = &access
 	m.connectionProviders["gitlab"] = selected
 	reused := connectHTTP(t, m, "start", req)
 	if observations != 1 {
@@ -405,7 +407,7 @@ func TestGitLabConnectRestartReconcilesOnlyExactSavedTarget(t *testing.T) {
 			s := m.gitlabConnectSessionLocked(op.ID)
 			s.operationID = ""
 			m.finishGitLabAuthLocked(s, "cancelled", "")
-			delete(m.gitlabAuthSessions, s.SessionID)
+			forgetGitLabSessionForTest(m, s.SessionID)
 			before, _ := os.ReadFile(m.platformsPathForTest())
 			err := m.recoverPlatformConnectLocked()
 			m.mu.Unlock()
@@ -564,7 +566,7 @@ func TestGitLabConnectBridgeIdentifiesStalePageAndNoncanonicalOrigin(t *testing.
 			if w.Code != 403 || !strings.Contains(w.Body.String(), `"field":"`+scenario+`"`) {
 				t.Fatal(w.Code, w.Body.String())
 			}
-			if len(m.gitlabAuthSessions) != 0 {
+			if len(gitlabSessionsForTest(m)) != 0 {
 				t.Fatal("rejected page created authorization session")
 			}
 		})

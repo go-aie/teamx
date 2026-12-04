@@ -2,6 +2,7 @@ package scion
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/platforms"
@@ -14,6 +15,8 @@ import (
 
 func notificationApplication() *platforms.NotificationApplication {
 	return &platforms.NotificationApplication{
+		Settings:     notificationSettings(),
+		LegacyMember: repositoryMemberApplication(),
 		MemberConfig: memberNotificationConfig,
 		NeedsRecovery: func(state notification.State, verified bool) bool {
 			s, ok := platforms.NotificationNative(state).(scion.State)
@@ -64,6 +67,15 @@ func notificationApplication() *platforms.NotificationApplication {
 					return nil, notification.ErrInvalid
 				}
 				old = &s
+			}
+			if current != nil {
+				old := platforms.NotificationNative(current).(scion.State)
+				if a.PlatformID == "" {
+					a = registry.Account{PlatformID: old.Binding.PlatformID, Generation: old.Binding.Generation, Identity: old.Binding.Account, CredentialVersion: old.Binding.CredentialVersion, CredentialFingerprint: old.Binding.Fingerprint}
+				}
+				if evidence == nil {
+					evidence = old.Repository
+				}
 			}
 			repo, ok := evidence.(scion.RepositoryEvidence)
 			if !ok {
@@ -152,3 +164,57 @@ type notificationQueryError string
 
 func (e notificationQueryError) Error() string            { return string(e) }
 func (e notificationQueryError) NotificationCode() string { return string(e) }
+
+func notificationSettings() *platforms.NotificationSettings {
+	return &platforms.NotificationSettings{
+		Decode: func(raw json.RawMessage) (any, error) {
+			var cfg settings.Config
+			if !platforms.DecodeSelectionValue(raw, &cfg) {
+				return nil, notification.ErrRequest
+			}
+			return cfg, nil
+		},
+		ConfigHeader: func(value any) (platforms.NotificationConfigHeader, error) {
+			cfg, ok := value.(settings.Config)
+			if !ok {
+				return platforms.NotificationConfigHeader{}, notification.ErrRequest
+			}
+			return platforms.NotificationConfigHeader{PlatformID: cfg.PlatformID, Target: cfg.Target, Enabled: cfg.Enabled}, nil
+		},
+		Defaults: func(id string, target notification.Target) any {
+			cfg := settings.DefaultConfig(id)
+			cfg.Target = target
+			return cfg
+		},
+		Repository: &platforms.NotificationRepositorySettings{
+			ReconfigureOnSync: true,
+			Workspace:         notificationWorkspace(),
+			Name:              func(value any) string { return value.(settings.Config).Repository },
+			Prepare: func(current notification.State, account registry.Account, value any) (any, any, error) {
+				cfg, ok := value.(settings.Config)
+				if !ok {
+					return nil, nil, notification.ErrRequest
+				}
+				origin := account.URL
+				var evidence any
+				if current != nil {
+					old, ok := platforms.NotificationNative(current).(scion.State)
+					if !ok {
+						return nil, nil, notification.ErrInvalid
+					}
+					if origin == "" {
+						origin = old.Binding.Account.Instance
+					}
+					evidence = old.Repository
+				}
+				var err error
+				cfg.Repository, err = settings.NormalizeRepository(origin, cfg.Repository)
+				if err != nil {
+					return nil, nil, err
+				}
+				cfg, err = settings.NormalizeConfig(cfg)
+				return cfg, evidence, err
+			},
+		},
+	}
+}

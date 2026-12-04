@@ -58,3 +58,20 @@ func TestGmailReadOnlyContributionIsCompleteWithoutNotifications(t *testing.T) {
 		t.Fatal("incorrect selected capability")
 	}
 }
+
+func TestGmailAuthorizationRejectsAmbiguousConnectionCapabilities(t *testing.T) {
+	for _, change := range []func(*platforms.Definition){
+		func(d *platforms.Definition) { d.Connection.Authentication = &platforms.Authentication{} },
+		func(d *platforms.Definition) { d.Connection.BrowserAuthorization = &platforms.BrowserAuthorization{} },
+		func(d *platforms.Definition) { d.ProfileAuthorization = &platforms.ProfileAuthorization{} },
+	} {
+		_, err := platforms.NewCatalog(func() platforms.Definition {
+			d := Definition()
+			change(&d)
+			return d
+		})
+		if err == nil {
+			t.Fatal("ambiguous OAuth/native/profile connection accepted")
+		}
+	}
+}

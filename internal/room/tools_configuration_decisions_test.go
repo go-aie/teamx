@@ -53,7 +53,7 @@ func TestLarkToolGrantPlan(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || !slices.Equal(requested, tc.requested) || !slices.Equal(grants, tc.grants) || strictLarkGrantReduction(tc.explicit != nil, old, grants) != tc.reduction {
+			if err != nil || !slices.Equal(requested, tc.requested) || !slices.Equal(grants, tc.grants) || strictGrantReduction(tc.explicit != nil, old, grants) != tc.reduction {
 				t.Fatal(requested, grants, err)
 			}
 			if len(grants) > 0 {
@@ -203,9 +203,9 @@ func TestToolCommittedCapabilityProjection(t *testing.T) {
 			case "other-platform":
 				committed.PlatformID = "other"
 			}
-			p := preparedLarkToolChange{Binding: binding, Capabilities: larkMemberCapabilityResult{ToolRevision: 1, ActionRevision: 1}}
+			p := preparedCapabilityToolChange{Binding: binding, Capabilities: memberCapabilityResult{ToolRevision: 1, ActionRevision: 1}}
 			file := toolBindingsFile{Revision: 7, Bindings: []tool.Binding{committed}}
-			projectCommittedLarkToolChange(&p, file)
+			projectCommittedCapabilityToolChange(&p, file)
 			want := uint64(1)
 			expected := binding
 			if mode == "same-target" {

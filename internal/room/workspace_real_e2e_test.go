@@ -23,7 +23,7 @@ func TestRealWorkspaceGitLabDSH(t *testing.T) {
 	if *workspaceRealOutput == "" {
 		t.Skip("use -teamx-workspace-real-output and -teamx-workspace-repository for real acceptance")
 	}
-	w, err := normalizeWorkspace(workspaceConfig{Repository: &workspaceRepository{URL: *workspaceRealRepository}}, false)
+	w, err := normalizeWorkspaceForTest(workspaceConfig{Repository: &workspaceRepository{URL: *workspaceRealRepository}}, false)
 	if err != nil || !filepath.IsAbs(*workspaceRealOutput) {
 		t.Fatal("new absolute output and valid HTTPS repository required")
 	}

@@ -41,7 +41,7 @@ func TestModelAttachmentRoomAndInboxShareDownloadWithoutConsumption(t *testing.T
 			if call.owner != reader.RoomIdentity || call.platformID == "" {
 				t.Error("attachment call escaped its Room or connection")
 			}
-			if call.tool != "gitlab-token" {
+			if call.tool != "oauth-token" {
 				owned = true
 				if call.agentID != reader.AgentID || call.membershipID != reader.MembershipID {
 					t.Error("unowned model attachment")

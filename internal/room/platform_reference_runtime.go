@@ -147,7 +147,7 @@ func (m *roomManager) prepareReferenceActionWithBinding(ctx context.Context, id 
 			if m.connectionProviders[provider].Authorization != nil {
 				return m.acquireAccountAccess(ctx, id.RoomIdentity, a, d)
 			}
-			return m.acquireGitLabAccess(ctx, id.RoomIdentity, a, admission.secret, d)
+			return m.acquireSourceAccess(ctx, id.RoomIdentity, a, admission.secret, d)
 		},
 		Images: func(ctx context.Context, refs []platformtools.ImageRef, guard func(context.Context) error) (platformtools.ImageLease, error) {
 			return svc.prepareRoomActionImageLease(ctx, refs, guard)
@@ -168,7 +168,7 @@ func (m *roomManager) prepareReferenceActionWithBinding(ctx context.Context, id 
 
 func (m *roomManager) referenceAccountRead(owner RoomIdentity, a registry.Account, secret platform.Secret) platforms.AccountRead {
 	return func(ctx context.Context, path string, q url.Values, h http.Header, limit int64) (platforms.SelectionHTTPResponse, error) {
-		r, err := m.gitlabAccountRead(owner, a, secret)(ctx, path, q, h, limit)
+		r, err := m.sourceAccountRead(owner, a, secret)(ctx, path, q, h, limit)
 		return platforms.SelectionHTTPResponse{Data: r.Data, Header: r.Header, Status: r.Status, Bytes: r.Bytes}, err
 	}
 }

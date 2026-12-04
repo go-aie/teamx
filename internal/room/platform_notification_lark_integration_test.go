@@ -437,7 +437,7 @@ func TestLarkAllPrivateSearchPersistsAndProjectsSafeDiagnostics(t *testing.T) {
 	view, err := h.m.larkNotificationViewLocked(h.room.RoomIdentity, &s)
 	h.m.mu.Unlock()
 	encoded, _ := json.Marshal(view)
-	if err != nil || view.Lark.Search == nil || view.Lark.DirectoryScanning || strings.Contains(string(encoded), `"profile"`) || strings.Contains(string(encoded), "page_token") {
+	if err != nil || larkDiagnosticsForTest(view.Lark).Search == nil || larkDiagnosticsForTest(view.Lark).DirectoryScanning || strings.Contains(string(encoded), `"profile"`) || strings.Contains(string(encoded), "page_token") {
 		t.Fatal("inaccurate or sensitive diagnostics", err)
 	}
 	root := h.m.store.dir

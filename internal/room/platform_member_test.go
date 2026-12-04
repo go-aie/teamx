@@ -39,7 +39,7 @@ func TestPlatformMemberNotificationPatchPreservesRangeAndStart(t *testing.T) {
 	cfg.Private.Enabled, cfg.Private.Scope, cfg.Private.ChatIDs = true, "specified", []string{"oc_private"}
 	cfg.Groups.ChatIDs, cfg.Groups.MessageMode, cfg.Groups.AtMe = []string{"oc_old"}, "mentions", true
 	cfg.IntervalSeconds, cfg.BackfillStart = 61, time.Unix(40, 0).UTC()
-	v.Config = &cfg
+	v.Config = rangeConfigPtrForTest(cfg)
 	before, _ := json.Marshal(cfg)
 	got, err := memberNotificationConfig(m, v, in)
 	if err != nil || !reflect.DeepEqual(got.Private, cfg.Private) || got.Groups.MessageMode != cfg.Groups.MessageMode || got.Groups.AtMe != cfg.Groups.AtMe || got.IntervalSeconds != cfg.IntervalSeconds || got.BackfillStart != cfg.BackfillStart || !reflect.DeepEqual(got.Groups.ChatIDs, []string{"oc_old", "oc_selected"}) {
@@ -50,6 +50,7 @@ func TestPlatformMemberNotificationPatchPreservesRangeAndStart(t *testing.T) {
 		t.Fatal("patch mutated its input")
 	}
 	cfg.Groups.Scope = "all"
+	v.Config = rangeConfigPtrForTest(cfg)
 	if _, err := memberNotificationConfig(m, v, in); err == nil {
 		t.Fatal("silently replaced all-group scope")
 	}

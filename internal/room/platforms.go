@@ -12,9 +12,9 @@ import (
 )
 
 type managedPlatform struct {
-	SupportsNotifications bool                          `json:"supports_notifications"`
-	Onboarding            *platformOnboarding           `json:"onboarding,omitempty"`
-	Capabilities          *larkPlatformCapabilityResult `json:"capabilities,omitempty"`
+	SupportsNotifications bool                      `json:"supports_notifications"`
+	Onboarding            *platformOnboarding       `json:"onboarding,omitempty"`
+	Capabilities          *platformCapabilityResult `json:"capabilities,omitempty"`
 	platform.Platform
 	References []managedPlatformReference `json:"references,omitempty"`
 }
@@ -56,15 +56,15 @@ func (m *roomManager) readPlatforms() (managedPlatformsFile, error) {
 	return file, managedPlatformError(err)
 }
 func (m *roomManager) updatePlatform(req managedPlatformRequest, remove bool) (managedPlatform, error) {
-	if req.Provider == "gitlab" && !m.gitlabEnabled() {
-		return managedPlatform{}, hostToolUnavailable("managed_gitlab")
+	if m.connectionProviders[req.Provider].Runtime.OAuthAccess != nil && !m.sourceEnabled(req.Provider) {
+		return managedPlatform{}, hostToolUnavailable("managed_" + req.Provider)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.busy {
 		return managedPlatform{}, ErrBusy
 	}
-	if m.larkAuthBusyLocked(req.CLIProfile) {
+	if m.profileAuthBusyLocked(req.Provider, req.CLIProfile) {
 		return managedPlatform{}, ErrBusy
 	}
 	file, err := m.readPlatforms()
@@ -72,7 +72,7 @@ func (m *roomManager) updatePlatform(req managedPlatformRequest, remove bool) (m
 		return managedPlatform{}, err
 	}
 	for _, c := range file.Platforms {
-		if c.ID == req.ID && m.larkAuthBusyLocked(c.CLIProfile) {
+		if c.ID == req.ID && m.profileAuthBusyLocked(c.Provider, c.CLIProfile) {
 			return managedPlatform{}, ErrBusy
 		}
 	}
@@ -126,7 +126,7 @@ func (m *roomManager) verifyPlatform(ctx context.Context, req managedPlatformReq
 		return managedPlatform{}, loadErr
 	}
 	for _, c := range file.Platforms {
-		if c.ID == req.ID && m.larkAuthBusyLocked(c.CLIProfile) {
+		if c.ID == req.ID && m.profileAuthBusyLocked(c.Provider, c.CLIProfile) {
 			m.mu.Unlock()
 			return managedPlatform{}, ErrBusy
 		}
@@ -162,12 +162,12 @@ func (m *roomManager) verifyPlatform(ctx context.Context, req managedPlatformReq
 	if err != nil {
 		return managedPlatform{}, managedPlatformError(err)
 	}
-	if c.Provider == "lark" && c.Validation.Status == "valid" {
-		if err := m.applyLarkAccountCheckLocked(*c.CLIProfile, c.Validation.Account, nil); err != nil {
+	if m.platformCatalog.ProfileAuthorization(c.Provider) != nil && c.Validation.Status == "valid" {
+		if err := m.applyAccountCheckLocked(c.Provider, *c.CLIProfile, c.Validation.Account, nil); err != nil {
 			return managedPlatform{}, err
 		}
 	}
-	if c.Provider != "lark" && c.Validation.Status == "valid" {
+	if m.platformCatalog.ProfileAuthorization(c.Provider) == nil && c.Validation.Status == "valid" {
 		if err := m.resumeNotificationSubscriptionsLocked(c.ID, c.Provider, true); err != nil {
 			return managedPlatform{}, err
 		}
@@ -178,8 +178,8 @@ func (m *roomManager) verifyPlatform(ctx context.Context, req managedPlatformReq
 // Room ownership is checked here; connection owns the verified account and
 // exact credential snapshot. No notification or Workspace is required.
 func (m *roomManager) resolvePlatformAccountLocked(owner RoomIdentity, id, provider string) (registry.Account, platform.Secret, error) {
-	if provider == "gitlab" && !m.gitlabEnabled() {
-		return registry.Account{}, platform.Secret{}, hostToolUnavailable("managed_gitlab")
+	if m.connectionProviders[provider].Runtime.OAuthAccess != nil && !m.sourceEnabled(provider) {
+		return registry.Account{}, platform.Secret{}, hostToolUnavailable("managed_" + provider)
 	}
 	if m.closing {
 		return registry.Account{}, platform.Secret{}, ErrClosing
@@ -202,14 +202,7 @@ func (m *roomManager) resolvePlatformAccountLocked(owner RoomIdentity, id, provi
 		if c.Provider != provider {
 			return registry.Account{}, platform.Secret{}, ErrRequest
 		}
-		var account registry.Account
-		var secret platform.Secret
-		var err error
-		if provider == "gitlab" {
-			account, secret, err = m.gitlabAccount(file, c)
-		} else {
-			account, secret, err = registry.ResolveAccessAccount(file, c)
-		}
+		account, secret, err := m.sourceAccount(file, c)
 		if err != nil {
 			return registry.Account{}, platform.Secret{}, platform.ErrCredential
 		}

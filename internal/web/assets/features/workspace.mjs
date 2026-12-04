@@ -6,7 +6,7 @@ import { captureReturnView } from "../view-return.mjs";
 import { beginRead } from "../read-state.mjs";
 import { createWorkspaceSelector, workspaceDirectoryLabel } from "./workspace-selector.mjs";
 // Workspace configuration, platform choices and durable operation recovery.
-export function createWorkspace({ env, runtime, notificationsUI, membersUI, roomsUI, conversationUI, settingsUI, connectionsUI }) {
+export function createWorkspace({ env, runtime, notificationsUI, membersUI, roomsUI, conversationUI, settingsUI, connectionsUI, repositoryUI = {}, sourceUI = {}, profileUI = {} }) {
   const { document, window, Option, request, requestAnimationFrame } = env;
   const { state, $, notice, refresh, storage } = runtime;
 
@@ -52,10 +52,11 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
     if (key === workspaceView?.key) {
       if(!workspaceView)return;
       if(workspaceView.notificationEpoch!==notificationEpoch){
-        notificationsUI.invalidateNavigation();notificationsUI.stopLarkChatSearch();$("notification-detail").close();
+        notificationsUI.invalidateNavigation();notificationsUI.stopRangeChatSearch();$("notification-detail").close();
         // Workspace operation recovery keeps its durable key; notification forms
         // and requests must start afresh across manager or Room service epochs.
-        for(const field of Object.keys(workspaceView))if(field!=="platformsRead" && /^(notification|gitlab|lark|scion|events|todos|messages|memberSource|memberPlatform|memberTool|platforms|repositoryPlatforms)/.test(field))delete workspaceView[field];
+        sourceUI.clearWorkspaceState?.(workspaceView);
+        for(const field of Object.keys(workspaceView))if(field!=="platformsRead" && /^(notification|lark|repository|messages|memberSource|memberPlatform|memberTool|platforms|repositoryPlatforms)/.test(field))delete workspaceView[field];
         delete workspaceView.allSubscriptions;delete workspaceView.retiredSources;
         delete workspaceView.allPlatforms;membersUI.resetTools();
         workspaceView.notificationEpoch=notificationEpoch;
@@ -135,14 +136,18 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
     if (completed) completeWorkspace(ws);
   }
 
+  function workspaceBackend(kind) {
+    return repositoryUI.backend?.(kind) || sourceUI.backend?.(kind) || {kind:"git",provider:"",suffix:".git",bindingRequired:false,requireVerified:false,bindingLabel:"绑定平台连接",emptyConnections:"平台",permissionHint:"选择同类型连接，应用时核实仓库访问权限。",credentialLabel:()=>"平台连接已配置"};
+  }
+
   function renderWorkspacePlatforms() {
     const ws = workspaceView;
     if (!ws) return;
     const options = [new Option("请选择已有连接", "")];
     if (ws.data?.workspace?.binding && !ws.data.workspace.binding.platform_id) options.push(new Option("保留当前旧认证（尚未迁移）", "keep"));
-    const provider = $("workspace-kind").value === "scion" ? "scion" : "gitlab";
+    const backend = workspaceBackend($("workspace-kind").value), provider=backend.provider;
     for (const item of ws.repositoryPlatforms || ws.platforms || []) {
-      if (item.provider !== provider || provider === "scion" && item.validation?.status !== "valid") continue;
+      if (item.provider !== provider || backend.requireVerified && item.validation?.status !== "valid") continue;
       options.push(new Option(`${item.name} · ${item.validation.username || item.validation.account?.id?.value || ""} · ${item.url}`, item.id));
     }
     $("workspace-connection").replaceChildren(...options);
@@ -163,10 +168,10 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
       const changed = JSON.stringify(ws.allPlatforms) !== JSON.stringify(data.platforms);
       ws.platformsConnected = true;
       ws.allPlatforms = data.platforms;
-      ws.repositoryPlatforms = data.platforms.filter(item => ["gitlab", "scion"].includes(item.provider));
+      ws.repositoryPlatforms = data.platforms.filter(item => sourceUI.supports?.(item) || repositoryUI.supports?.(item));
       ws.repositoryPlatformsError = "";
-      ws.platforms = data.platforms.filter(item => item.provider === "gitlab");
-      ws.larkPlatforms = data.platforms.filter(item => item.provider === "lark");
+      ws.platforms = data.platforms.filter(item => sourceUI.supports?.(item));
+      ws.larkPlatforms = data.platforms.filter(item=>profileUI.supports?.(item));
       ws.platformsError = ws.platforms.length ? "" : "尚无平台，请先管理平台。";
       if (!background || changed) renderWorkspacePlatforms();
     } catch (error) { if (current()) { failed = true; ws.platformsConnected = false; ws.platformsError = "平台加载失败，请重新打开通知源重试。"; ws.repositoryPlatformsError = "平台加载失败，请重新打开工作目录设置重试。"; onFailure(error); } }
@@ -188,14 +193,14 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
     $("workspace-kind").value = target.repository?.kind || suggestion.repository?.kind || "git";
     $("workspace-repo-url").value = target.repository?.url || suggestion.repository?.url || "";
     $("workspace-branch").value = target.repository ? target.repository.branch || "" : suggestion.repository?.branch || "main";
-    $("workspace-gitlab").checked = !!target.binding;
+    $("workspace-platform").checked = !!target.binding;
     ws.selectedPlatform = target.binding?.platform_id || (current.binding ? "keep" : "");
     renderWorkspacePlatforms();
 
   }
 
   function renderWorkspace() {
-    notificationsUI.renderGitLabEvents();
+    notificationsUI.renderNotifications();
     const ws = workspaceView, data = ws?.data, current = data?.workspace, op = data?.operation;
     $("workspace-control").hidden = !state.managed || !ws;
     $("workspace-trigger").disabled = !ws?.data || !ws.connected;
@@ -220,11 +225,11 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
     const repositories = data?.managed_repositories !== false;
     $("workspace-repository-option").hidden = !repositories;
     const repo = !!current?.repository, binding = !!current?.binding;
-    const scion = $("workspace-kind").value === "scion";
-    if (scion) $("workspace-gitlab").checked = true;
-    const git = repositories && $("workspace-repository").checked, gitlab = git && $("workspace-gitlab").checked;
+    const backend = workspaceBackend($("workspace-kind").value);
+    if (backend.bindingRequired) $("workspace-platform").checked = true;
+    const git = repositories && $("workspace-repository").checked, bound = git && $("workspace-platform").checked;
     $("workspace-kind").disabled = repo;
-    $("workspace-binding-label").textContent = scion ? "绑定 Scion 连接（必需）" : "绑定 GitLab";
+    $("workspace-binding-label").textContent = backend.bindingLabel;
     $("workspace-fields").disabled = !data || !ws.connected || workspaceFormBusy() || roomsUI.managementBusy();
     $("workspace-root").readOnly = true;
     $("workspace-root-hint").textContent = repo ? "默认仓库目录已固定；指定目录不会被仓库初始化修改。" : git
@@ -232,16 +237,16 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
     $("workspace-repository").disabled = repo || !repositories;
     $("workspace-repo-url").readOnly = repo;
     $("workspace-branch").readOnly = repo;
-    $("workspace-gitlab").disabled = binding || scion;
+    $("workspace-platform").disabled = binding || backend.bindingRequired;
     $("workspace-git-fields").hidden = !git;
-    $("workspace-gitlab-fields").hidden = !gitlab;
-    $("workspace-git-auth-hint").hidden = gitlab || !repositories;
+    $("workspace-platform-fields").hidden = !bound;
+    $("workspace-git-auth-hint").hidden = bound || !repositories;
     $("workspace-repo-url").required = git;
     $("workspace-repo-url").disabled = !git;
-    $("workspace-connection").disabled = !gitlab;
-    $("workspace-connection-feedback").textContent = !ws.allPlatforms && !ws.platformsReadState?.failed ? ws.platformsReadState?.slow ? "正在读取平台…" : "" : ws.repositoryPlatformsError || ($("workspace-connection").children.length <= 1 ? `尚无可选的 ${scion ? "Scion 已验证" : "GitLab"} 连接，请先管理平台。` : "选择同类型连接，应用时核实仓库访问权限；Scion 会核实分支存在。");
+    $("workspace-connection").disabled = !bound;
+    $("workspace-connection-feedback").textContent = !ws.allPlatforms && !ws.platformsReadState?.failed ? ws.platformsReadState?.slow ? "正在读取平台…" : "" : ws.repositoryPlatformsError || ($("workspace-connection").children.length <= 1 ? `尚无可选的 ${backend.emptyConnections} 连接，请先管理平台。` : backend.permissionHint);
     $("workspace-credential-status").hidden = !binding;
-    $("workspace-credential-status").textContent = binding ? data.credential_status === "configured" ? current.binding.platform_id ? current.binding.provider === "scion" ? `Scion 连接已配置 · ${current.binding.project}` : `共享连接已配置 · 项目 ID ${current.binding.project_id}（绑定时已核实）` : "旧凭据已配置（远端权限未验证）" : "凭据缺失，请检查平台或旧认证。" : "";
+    $("workspace-credential-status").textContent = binding ? data.credential_status === "configured" ? current.binding.platform_id ? workspaceBackend(current.repository?.kind).credentialLabel(current.binding) : "旧凭据已配置（远端权限未验证）" : "凭据缺失，请检查平台或旧认证。" : "";
     $("workspace-status").textContent = status;
     notice("workspace-error", ws.error || (op?.status === "failed" ? workspaceErrors[op.error_code] || "操作未完成，请检查服务状态。" : ""));
     $("workspace-operation-detail").hidden = !op && !ws.pending;
@@ -256,7 +261,8 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
     $("workspace-refresh").disabled = ws.sending;
   }
 
-  function platformProjectFromRepository(value, provider = "gitlab") {
+  function platformProjectFromRepository(value, provider = sourceUI.provider || "") {
+    if(sourceUI.supports?.(provider))return sourceUI.projectFromRepository(value);
     // Match the server's HTTPS origin and project-path rules. Keep explicit ports
     // (including :443) so the derived origin exactly matches the repository host.
     const raw = value.trim(), parts = /^https:\/\/([^/?#]+)(\/[^?#]*)?$/.exec(raw);
@@ -266,7 +272,7 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
     try { url = new URL(raw); } catch { throw invalid(); }
     if (!url.hostname || url.username || url.password) throw invalid();
     const path = (parts[2] || "").replace(/^\//, "").replace(/\/$/, "");
-    const project = provider === "scion" ? path : path.replace(/\.git$/, "");
+    const project=path;
     if (path.length > 2048 || !project.includes("/") || project.split("/").some(part =>
       !/^[A-Za-z0-9_.-]+$/.test(part) || part === "." || part === "..")) throw invalid();
     return { provider, url: `https://${parts[1].toLowerCase()}`, project };
@@ -278,14 +284,14 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
     const target = { root: old?.root || "workspaces" };
     if (old?.member_directories) target.member_directories = { ...old.member_directories };
     if (git) {
-      const kind = $("workspace-kind").value || "git";
+      const kind = $("workspace-kind").value || "git", backend=workspaceBackend(kind);
       target.repository = old?.repository ? { ...old.repository } : { url: $("workspace-repo-url").value.trim() };
       if (!old?.repository) target.repository.kind = kind;
       if (!old?.repository && $("workspace-branch").value.trim()) target.repository.branch = $("workspace-branch").value.trim();
-      if ($("workspace-gitlab").checked) {
-        target.binding = platformProjectFromRepository(target.repository.url, kind === "scion" ? "scion" : "gitlab");
+      if ($("workspace-platform").checked) {
+        target.binding = platformProjectFromRepository(target.repository.url, backend.provider);
         if (!old?.repository) {
-          target.repository.url = `${target.binding.url}/${target.binding.project}${kind === "scion" ? "" : ".git"}`;
+          target.repository.url = `${target.binding.url}/${target.binding.project}${backend.suffix}`;
           $("workspace-repo-url").value = target.repository.url;
         }
         const selected = $("workspace-connection").value;
@@ -294,7 +300,7 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
           target.binding = { ...old.binding };
         } else {
           const connection = (workspaceView.repositoryPlatforms || workspaceView.platforms)?.find(item => item.id === selected);
-          if (!connection || kind === "scion" && connection.validation?.status !== "valid") throw new Error("请选择已验证的平台，或前往管理平台。");
+          if (!connection || backend.requireVerified && connection.validation?.status !== "valid") throw new Error("请选择已验证的平台，或前往管理平台。");
           if (connection.provider !== target.binding.provider || connection.url !== target.binding.url) throw new Error("所选连接与仓库实例不一致。");
           target.binding.platform_id = connection.id;
         }
@@ -381,7 +387,7 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
     $("close-workspace").addEventListener("click", () => $("workspace-dialog").close());
 
     $("workspace-dialog").addEventListener("close", () => {
-      if ($("notification-detail").open) $("gitlab-project-summary").focus();
+      if ($("notification-detail").open) (sourceUI.notifications?.projectFocus() || $("notification-title")).focus();
       else workspaceOpener().focus();
       const back = workspaceReturn; workspaceReturn = null;
       back?.restore(workspaceOpener());
@@ -389,7 +395,7 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
 
     $("workspace-kind").addEventListener("change", () => { if (workspaceView) workspaceView.selectedPlatform = ""; renderWorkspacePlatforms(); renderWorkspace(); });
 
-    for (const id of ["workspace-repository", "workspace-gitlab"]) $(id).addEventListener("change", renderWorkspace);
+    for (const id of ["workspace-repository", "workspace-platform"]) $(id).addEventListener("change", renderWorkspace);
 
     $("workspace-connection").addEventListener("change", () => { if (workspaceView) workspaceView.selectedPlatform = $("workspace-connection").value; });
 

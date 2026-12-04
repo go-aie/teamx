@@ -19,15 +19,13 @@ import (
 	"github.com/go-aie/teamx/internal/app/agents"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/calendar"
+	"github.com/go-aie/teamx/internal/identity"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/web"
 )
 
-type ServiceInfo struct {
-	RoomIdentity
-	ServiceEpoch string `json:"service_epoch"`
-}
+type ServiceInfo = identity.ServiceInfo
 
 // Only these explicit DTOs cross HTTP. Actor addresses remain in the service.
 type apiRequest struct {
@@ -1149,10 +1147,10 @@ func writeAPIError(w http.ResponseWriter, err error) {
 	if errors.As(err, &required) {
 		w.WriteHeader(http.StatusConflict)
 		_ = json.NewEncoder(w).Encode(struct {
-			Code         string                     `json:"code"`
-			Error        string                     `json:"error"`
-			Status       string                     `json:"status"`
-			Capabilities larkMemberCapabilityResult `json:"capabilities"`
+			Code         string                 `json:"code"`
+			Error        string                 `json:"error"`
+			Status       string                 `json:"status"`
+			Capabilities memberCapabilityResult `json:"capabilities"`
 		}{"user_authorization_required", "Complete authorization for this connection before enabling tools.", "not_applied", required.Capabilities})
 		return
 	}

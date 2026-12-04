@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/go-aie/teamx/internal/agent/dsh"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/pelletier/go-toml/v2"
 	"io"
 	"net/http"
@@ -38,6 +39,14 @@ func testAccessConfig(t *testing.T, home string) (startupConfig, string) {
 	}
 	return c, token
 }
+
+type selectedAccessHandler struct {
+	http.Handler
+	catalog *platforms.Catalog
+}
+
+func (h selectedAccessHandler) accountQueryCatalog() *platforms.Catalog { return h.catalog }
+
 func accessFixture(t *testing.T) (*serverAccess, string, http.Handler) {
 	t.Helper()
 	c, token := testAccessConfig(t, t.TempDir())
@@ -45,12 +54,12 @@ func accessFixture(t *testing.T) (*serverAccess, string, http.Handler) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return a, token, a.wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return a, token, a.wrap(selectedAccessHandler{catalog: defaultPlatformCatalog(), Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(200)
 		if r.Body != nil {
 			io.Copy(w, r.Body)
 		}
-	}))
+	})})
 }
 func accessRequest(handler http.Handler, method, path, token, origin, body string, cookie *http.Cookie) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, "http://127.0.0.1:8088"+path, strings.NewReader(body))
@@ -240,7 +249,8 @@ func TestAccessCanonicalProxyAndSecureCookie(t *testing.T) {
 	if got := request("127.0.0.1:1", "127.0.0.1:8088", "", ""); got != 200 {
 		t.Fatal("internal CLI rejected", got)
 	}
-	m := &roomManager{config: serviceConfig{endpoint: a.internal, access: a}}
+	m := &roomManager{config: serviceConfig{endpoint: a.internal, access: a}, platformCatalog: defaultPlatformCatalog()}
+	m.bindPlatformConnections()
 	redirect, err := m.gitlabRedirectLocked()
 	if err != nil || redirect != a.public+gitlabCallbackPath {
 		t.Fatal("OAuth did not use public origin", redirect, err)
@@ -643,4 +653,35 @@ func bindFixtureAccessSubject(a *serverAccess, id string) {
 	a.identity.User.ID = id
 	a.identity.Space.OwnerUserID = id
 	a.space.OwnerUserID = id
+}
+
+func TestAccessExecutionPlatformReadsFollowSelectedCatalog(t *testing.T) {
+	a, _, _ := accessFixture(t)
+	binding := executionBinding{ServiceInfo: ServiceInfo{RoomIdentity: RoomIdentity{RoomID: "room", RoomInstance: "instance"}, ServiceEpoch: "epoch"}, Caller: Caller{Author: Author{Kind: "agent", ID: "agent"}, MembershipID: "member"}}
+	token, revoke, err := a.issueExecution(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer revoke()
+	body, _ := json.Marshal(binding)
+	empty, err := platforms.NewCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, selected := range []bool{false, true} {
+		c := empty
+		if selected {
+			c = defaultPlatformCatalog()
+		}
+		h := a.wrap(selectedAccessHandler{catalog: c, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) })})
+		for _, path := range []string{"/v1/platforms/chats", "/v1/platform/lark/messages"} {
+			want := 403
+			if selected {
+				want = 200
+			}
+			if w := accessRequest(h, "POST", path, token, "", string(body), nil); w.Code != want {
+				t.Fatal(selected, path, w.Code, want)
+			}
+		}
+	}
 }

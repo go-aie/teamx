@@ -53,7 +53,7 @@ func connectHTTP(t *testing.T, m *roomManager, action string, req platformConnec
 	}
 	return op
 }
-func connectPending(t *testing.T, m *roomManager, svc *service, req platformConnectRequest) (platformConnectOperation, *larkAuthSession) {
+func connectPending(t *testing.T, m *roomManager, svc *service, req platformConnectRequest) (platformConnectOperation, *profileAuthSession) {
 	t.Helper()
 	snapshot, err := svc.store.LoadRoom()
 	if err != nil {
@@ -67,16 +67,16 @@ func connectPending(t *testing.T, m *roomManager, svc *service, req platformConn
 	op := platformConnectOperation{Schema: 1, ID: req.OperationID, MemberIdentity: MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, Caller: req.Caller, Source: source, Input: *req.Input, Status: "running", Stage: "application", PlatformID: platformID, Application: onboardingStep{Status: "pending"}, Authorization: onboardingStep{Status: "pending"}, Connection: onboardingStep{Status: "pending"}, Interaction: platformConnectInteraction{ID: req.OperationID, Kind: "lark_authorization"}, CreatedAt: time.Now().UTC()}
 	ctx, cancel := context.WithCancel(context.Background())
 	_ = ctx
-	s := &larkAuthSession{larkAuthView: larkAuthView{SessionID: op.ID, Status: "starting", Stage: "application"}, owner: source.Author.ID, setup: true, operationID: op.ID, cancel: cancel, done: make(chan struct{}), expires: time.Now().Add(time.Minute)}
+	s := &profileAuthSession{provider: "lark", profileAuthView: profileAuthView{SessionID: op.ID, Status: "starting", Stage: "application"}, owner: source.Author.ID, setup: true, operationID: op.ID, cancel: cancel, done: make(chan struct{}), expires: time.Now().Add(time.Minute)}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err = m.savePlatformConnectLocked(&op); err != nil {
 		t.Fatal(err)
 	}
-	if m.larkAuthSessions == nil {
-		m.larkAuthSessions = map[string]*larkAuthSession{}
+	if m.profileAuthSessions == nil {
+		m.profileAuthSessions = map[string]*profileAuthSession{}
 	}
-	m.larkAuthSessions[s.SessionID] = s
+	m.profileAuthSessions[s.SessionID] = s
 	t.Cleanup(func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -91,7 +91,7 @@ func connectPending(t *testing.T, m *roomManager, svc *service, req platformConn
 func connectValidation() platform.Validation {
 	return platform.Validation{Status: "valid", CheckedAt: time.Now().UTC(), Username: "Verified user", Account: platform.AccountIdentity{IdentityScope: platform.IdentityScope{Provider: "lark", Instance: lark.Origin("feishu"), Tenant: platform.ExternalID{Namespace: "tenant_key", Value: "tenant"}}, ID: platform.ExternalID{Namespace: "open_id", Value: "ou_reader"}}}
 }
-func connectSucceed(t *testing.T, m *roomManager, s *larkAuthSession) {
+func connectSucceed(t *testing.T, m *roomManager, s *profileAuthSession) {
 	t.Helper()
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -211,7 +211,7 @@ func TestPlatformConnectExpiryFailureAndUnknownRecovery(t *testing.T) {
 		// Simulate loss of the process owner: recovery reads durable results only.
 		m.mu.Lock()
 		close(s.done)
-		delete(m.larkAuthSessions, s.SessionID)
+		delete(m.profileAuthSessions, s.SessionID)
 		err := m.recoverPlatformConnectLocked()
 		m.mu.Unlock()
 		if err != nil {
@@ -371,6 +371,7 @@ func TestPlatformConnectReuseRequiresExactVerifiedVersion(t *testing.T) {
 		},
 	}
 	selected.Runtime = builtinlark.BindAccounts(observed)
+	selected.Profile = m.platformCatalog.ProfileAuthorization("lark").Bind(selected.Runtime)
 	m.connectionProviders["lark"] = selected
 	source, err := svc.room.Call[PostReceipt](context.Background(), PostMessage{RoomIdentity: req.RoomIdentity, Caller: humanCaller, ClientMessageID: "reuse", Text: "使用已有的工作飞书连接"})
 	if err != nil {

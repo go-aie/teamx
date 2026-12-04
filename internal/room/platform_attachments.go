@@ -179,7 +179,7 @@ func (m *roomManager) downloadAttachment(ctx context.Context, req attachmentRequ
 	call.Call = m.platformCalls.Register(call, cancel)
 	host := platforms.AttachmentHost{Runtime: m.connectionProviders[source.Provider].Runtime, Account: account, Transport: m.platformHTTP,
 		Acquire: func(ctx context.Context, duration time.Duration) (context.Context, platform.AccessCredential, func() error, error) {
-			return m.acquireGitLabAccess(ctx, req.RoomIdentity, account, secret, duration)
+			return m.acquireSourceAccess(ctx, req.RoomIdentity, account, secret, duration)
 		},
 	}
 	m.mu.Unlock()

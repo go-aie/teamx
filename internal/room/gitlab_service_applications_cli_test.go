@@ -18,7 +18,7 @@ func TestServiceGitLabLocalManagementCLIConfiguresRotatesAndDisables(t *testing.
 	home := t.TempDir()
 	s := hostedFixture(t, home)
 	s.access.config.Deployment.GitLab.Enabled = true
-	if err := s.openGitLabApplications(); err != nil {
+	if err := s.openApplicationCatalog("gitlab", s.assembly.config.platformCatalog.OAuthApplications("gitlab")); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(s)
@@ -79,7 +79,7 @@ func TestServiceGitLabLocalManagementCLIConfiguresRotatesAndDisables(t *testing.
 	if err := os.Chmod(path, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := runGitLabApplicationManagementWithControl([]string{"configure", "--config", config, "--input", path}, io.Discard, io.Discard, defaultPlatformCatalog().OAuthApplications("gitlab")); err == nil {
+	if err := runApplicationManagement([]string{"configure", "--config", config, "--input", path}, io.Discard, io.Discard, defaultPlatformCatalog().OAuthApplications("gitlab")); err == nil {
 		t.Fatal("world-readable secret input accepted")
 	}
 }

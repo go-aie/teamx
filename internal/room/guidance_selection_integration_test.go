@@ -93,7 +93,7 @@ func TestSelectedGuidanceThroughMemberResourcesAndOfflineHelp(t *testing.T) {
 	// A compiled provider disabled by deployment explains why, without supplying
 	// connection or authorization steps. This projection does not inspect accounts.
 	m.platformCatalog = full
-	m.config.gitlabApplications = gitlaboauth.Disabled{}
+	m.config.setApplicationSource("gitlab", gitlaboauth.Disabled{})
 	var out, stderr bytes.Buffer
 	if err := runPlatformConnectWithClient(t.Context(), []string{"skill"}, &out, &stderr, env, client); err != nil {
 		t.Fatal(err)
@@ -163,9 +163,9 @@ func TestPlatformCapabilitiesSharedByUIAgentListAndUsage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m.mu.Lock()
 			m.platformCatalog = tc.catalog
-			m.config.gitlabApplications = nil
+			m.config.setApplicationSource("gitlab", nil)
 			if tc.disabled {
-				m.config.gitlabApplications = gitlaboauth.Disabled{}
+				m.config.setApplicationSource("gitlab", gitlaboauth.Disabled{})
 			}
 			m.mu.Unlock()
 			expected := m.platformGuidanceSnapshot()

@@ -11,7 +11,7 @@ import (
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
-func memberCapability(t *testing.T, result larkMemberCapabilityResult, name string) lark.Capability {
+func memberCapability(t *testing.T, result memberCapabilityResult, name string) lark.Capability {
 	t.Helper()
 	for _, c := range result.Capabilities {
 		if c.Name == name {
@@ -46,15 +46,15 @@ func TestLarkMemberCapabilityProjectionKeepsIntentSeparateFromReadiness(t *testi
 	account := platform.AccountIdentity{IdentityScope: platform.IdentityScope{Provider: "lark", Instance: lark.Origin("feishu"), Tenant: platform.ExternalID{Namespace: "lark:tenant_key", Value: "tenant"}}, ID: platform.ExternalID{Namespace: "lark:open_id:cli_fixture", Value: "ou_reader"}}
 	a := platform.AccessContext{RoomIdentity: RoomIdentity{RoomID: "room", RoomInstance: "instance"}, AgentID: "agent", MembershipID: "membership", Account: account, PlatformID: "lark", Generation: "generation", PlatformVersion: 1, CredentialVersion: 2}
 	caps := lark.AcceptedActionCapabilities(nil, nil, nil)
-	p := larkPlatformCapabilityResult{PlatformID: a.PlatformID, PlatformVersion: a.PlatformVersion, Generation: a.Generation, CredentialVersion: a.CredentialVersion, PermissionCheck: lark.PermissionCheck{Account: account, CheckedAt: now}}
+	p := platformCapabilityResult{PlatformID: a.PlatformID, PlatformVersion: a.PlatformVersion, Generation: a.Generation, CredentialVersion: a.CredentialVersion, PermissionCheck: lark.PermissionCheck{Account: account, CheckedAt: now}}
 	for _, d := range lark.CapabilityDependencies() {
 		p.Capabilities = append(p.Capabilities, lark.Capability{Name: d.Name, State: "ready", EvidenceState: "not_required"})
 	}
 	b := tool.Binding{AgentID: a.AgentID, MembershipID: a.MembershipID, Tool: "lark", PlatformID: a.PlatformID, PlatformGeneration: a.Generation, ActionAuthorization: &tool.ActionAuthorization{Version: 1, Revision: 3, Grants: defaultLarkActionGrants(caps)}}
 	target := platform.TargetIdentity{IdentityScope: account.IdentityScope, Object: platform.NativeIdentity{Type: "user", ID: account.ID}, Containers: []platform.NativeIdentity{{Type: "chat", ID: platform.ExternalID{Namespace: "lark:chat_id:cli_fixture", Value: "oc_self"}}}}
 	evidence := platform.CapabilityEvidence{Kind: "self_delivery", Operator: "human", Account: account, CredentialVersion: a.CredentialVersion, Target: target, AccountOwnerConfirmed: true}
-	project := func(b *tool.Binding, snap larkPlatformCapabilityResult, at time.Time) larkMemberCapabilityResult {
-		return projectLarkMemberCapabilities(a, "human", b, 7, snap, caps, at)
+	project := func(b *tool.Binding, snap platformCapabilityResult, at time.Time) memberCapabilityResult {
+		return projectLarkMemberCapabilities(a, "human", b, 7, snap, caps, defaultLarkActionGrants(caps), at)
 	}
 	r := project(&b, p, now)
 	if c := memberCapability(t, r, "message.send_self"); c.State != "blocked" || c.EvidenceState != "missing" || c.Configured == nil || !*c.Configured || c.NextAction != "verify_self" {
@@ -82,12 +82,12 @@ func TestLarkMemberCapabilityProjectionKeepsIntentSeparateFromReadiness(t *testi
 		}
 	}
 	b.CapabilityEvidence[0] = evidence
-	for _, mutate := range []func(*larkPlatformCapabilityResult){
-		func(p *larkPlatformCapabilityResult) { p.PlatformVersion++ },
-		func(p *larkPlatformCapabilityResult) { p.CredentialVersion++ },
-		func(p *larkPlatformCapabilityResult) { p.Generation = "changed" },
-		func(p *larkPlatformCapabilityResult) { p.Account.ID.Value = "ou_other" },
-		func(p *larkPlatformCapabilityResult) { p.CheckedAt = time.Time{} },
+	for _, mutate := range []func(*platformCapabilityResult){
+		func(p *platformCapabilityResult) { p.PlatformVersion++ },
+		func(p *platformCapabilityResult) { p.CredentialVersion++ },
+		func(p *platformCapabilityResult) { p.Generation = "changed" },
+		func(p *platformCapabilityResult) { p.Account.ID.Value = "ou_other" },
+		func(p *platformCapabilityResult) { p.CheckedAt = time.Time{} },
 	} {
 		snap := p
 		mutate(&snap)
@@ -98,7 +98,7 @@ func TestLarkMemberCapabilityProjectionKeepsIntentSeparateFromReadiness(t *testi
 	if c := memberCapability(t, project(&b, p, now.Add(larkCapabilityMaxAge)), "message.reply"); c.State != "unchecked" || !*c.Configured {
 		t.Fatal(c)
 	}
-	if c := memberCapability(t, project(&b, larkPlatformCapabilityResult{}, now), "message.reply"); c.State != "unchecked" || !*c.Configured {
+	if c := memberCapability(t, project(&b, platformCapabilityResult{}, now), "message.reply"); c.State != "unchecked" || !*c.Configured {
 		t.Fatal("restart lost configured intent", c)
 	}
 	unsupported := p
@@ -138,8 +138,8 @@ func TestLarkMemberCapabilityProjectionKeepsIntentSeparateFromReadiness(t *testi
 func TestLarkImageAvailabilityRequiresDeclaredSendSchema(t *testing.T) {
 	now := time.Now().UTC()
 	caps := lark.AcceptedActionCapabilities(nil, nil, nil)
-	p := larkPlatformCapabilityResult{PermissionCheck: lark.PermissionCheck{Capabilities: []lark.Capability{{Name: "image.upload", State: "ready"}}}}
-	textOnly := projectLarkMemberCapabilities(platform.AccessContext{}, "", nil, 0, p, caps, now)
+	p := platformCapabilityResult{PermissionCheck: lark.PermissionCheck{Capabilities: []lark.Capability{{Name: "image.upload", State: "ready"}}}}
+	textOnly := projectLarkMemberCapabilities(platform.AccessContext{}, "", nil, 0, p, caps, defaultLarkActionGrants(caps), now)
 	if len(textOnly.ImageActions) != 0 {
 		t.Fatal("upload readiness opened undeclared image sends", textOnly)
 	}
@@ -148,7 +148,7 @@ func TestLarkImageAvailabilityRequiresDeclaredSendSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := projectLarkMemberCapabilities(platform.AccessContext{}, "", nil, 0, p, declared, now)
+	result := projectLarkMemberCapabilities(platform.AccessContext{}, "", nil, 0, p, declared, defaultLarkActionGrants(declared), now)
 	if !reflect.DeepEqual(result.ImageActions, []string{"message.send_self", "message.send"}) {
 		t.Fatal(result.ImageActions)
 	}
@@ -156,7 +156,7 @@ func TestLarkImageAvailabilityRequiresDeclaredSendSchema(t *testing.T) {
 	cap := declared.Actions[platform.OperationMessageSend]
 	cap.Spec.DisabledReason = "unavailable"
 	declared.Actions[platform.OperationMessageSend] = cap
-	result = projectLarkMemberCapabilities(platform.AccessContext{}, "", nil, 0, p, declared, now)
+	result = projectLarkMemberCapabilities(platform.AccessContext{}, "", nil, 0, p, declared, defaultLarkActionGrants(declared), now)
 	if !reflect.DeepEqual(result.ImageActions, []string{"message.send_self"}) {
 		t.Fatal(result.ImageActions)
 	}

@@ -15,6 +15,10 @@ func Definition() platforms.Definition {
 	refs := lark.WithImageActions(lark.AcceptedActionCapabilities(nil, nil, nil), nil, nil, nil, nil)
 	refs.ValidateResolution = lark.ValidateNotificationResolution
 	return platforms.Definition{
+		ProfileAuthorization: profileAuthorization(),
+		Capabilities:         capabilityApplication(),
+		Directory:            directory(),
+		ToolReads:            toolReadRoutes(),
 		Attachments:          attachmentApplication(),
 		ReferenceApplication: referenceApplication(),
 		Selection:            selection(),

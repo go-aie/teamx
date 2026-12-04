@@ -31,7 +31,7 @@ func (m *roomManager) managedPlatformReferencesLocked(id string) ([]managedPlatf
 	for _, owner := range m.notifications.ReferencesLocked(id) {
 		subscribed[owner] = true
 	}
-	for owner, saved := range m.gitlabNotifications {
+	for owner, saved := range m.notificationGroups {
 		for key := range saved {
 			if key.PlatformID == id {
 				subscribed[owner] = true
@@ -81,18 +81,18 @@ func (m *roomManager) publicPlatformLocked(c platform.Platform) (managedPlatform
 	if err != nil {
 		return managedPlatform{}, managedPlatformError(err)
 	}
-	var capabilities *larkPlatformCapabilityResult
+	var capabilities *platformCapabilityResult
 	for _, record := range file.Platforms {
 		if record.ID == c.ID {
-			if record.Provider == "lark" {
-				p := m.larkPlatformCapabilitiesLocked(record)
+			if m.hasAccountCapabilities(record.Provider) {
+				p := m.platformCapabilityResultLocked(record)
 				capabilities = &p
 			}
 			c = registry.Public(file, record)
-			if record.Provider == "gitlab" && record.CredentialID != "" && c.AuthorizationStatus != "logged_out" {
+			if m.connectionProviders[record.Provider].Runtime.OAuthAccess != nil && record.CredentialID != "" && c.AuthorizationStatus != "logged_out" {
 				_, app, e := registry.OAuthRecord(file, record.CredentialID)
 				if e == nil && app.Source != "" {
-					if _, e = m.currentGitLabApplicationLocked(app); e != nil {
+					if _, e = m.currentSourceApplicationLocked(record.Provider, app); e != nil {
 						c.AuthorizationStatus = "application_unavailable"
 					}
 				}

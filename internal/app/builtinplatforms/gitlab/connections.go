@@ -13,6 +13,7 @@ import (
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/gitlab"
+	"github.com/go-aie/teamx/internal/platform/gitlabauth"
 	"github.com/go-aie/teamx/internal/platform/gitlaboauth"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/tool"
@@ -23,7 +24,14 @@ import (
 type Accounts struct{}
 
 func BindConnection() platforms.ConnectionRuntime {
-	return platforms.ConnectionRuntime{Native: Accounts{}, Program: func(e platforms.ConnectionEnvironment, _ *platform.CLIProfile) (tool.Definition, error) {
+	a := Accounts{}
+	return platforms.ConnectionRuntime{Native: a, OAuthAccess: &platforms.OAuthAccess{
+		ValidateLogin: validateLogin, Connected: sourceAccountConnected, Applications: a.Applications, CurrentApplication: a.CurrentApplication, Account: a.Account,
+		AllowAccess: func(account registry.Account) bool {
+			return account.Authorization.CredentialID != "" && slices.Contains(strings.Fields(account.Authorization.Scopes), "api")
+		},
+		RefreshOutcome: gitlabauth.OAuthRefreshState, PrepareLogin: prepareLogin,
+	}, AccountHTTP: a.ReadAccountHTTP, VerifyProject: a.VerifyProject, Program: func(e platforms.ConnectionEnvironment, _ *platform.CLIProfile) (tool.Definition, error) {
 		p, err := (Accounts{}).Program(e)
 		return tool.Definition{Executable: p}, err
 	}}

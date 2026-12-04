@@ -80,7 +80,7 @@ func TestLarkToolConfigurationEntrypointsAgreeAndSelfProofIsRequired(t *testing.
 	for _, entry := range []string{"http", "member", "onboarding"} {
 		t.Run(entry, func(t *testing.T) {
 			h := larkToolConfigurationHarnessWithMembers(t, 1)
-			var result *larkMemberCapabilityResult
+			var result *memberCapabilityResult
 			switch entry {
 			case "http":
 				r := managerHTTP(h.m, "/v1/tools/bind", larkConfigurationChange(h))
@@ -88,7 +88,7 @@ func TestLarkToolConfigurationEntrypointsAgreeAndSelfProofIsRequired(t *testing.
 					t.Fatal(r.Code, r.Body.String())
 				}
 				var body struct {
-					Capabilities *larkMemberCapabilityResult `json:"capabilities"`
+					Capabilities *memberCapabilityResult `json:"capabilities"`
 				}
 				if err := json.Unmarshal(r.Body.Bytes(), &body); err != nil {
 					t.Fatal(err)

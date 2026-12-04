@@ -59,9 +59,9 @@ type platformSelectionRequest struct {
 	PageToken     string                  `json:"page_token,omitempty"`
 }
 type platformSelectionView struct {
-	SourceAuthor   Author               `json:"source_author"`
-	WorkspaceOffer *scionWorkspaceOffer `json:"workspace_offer,omitempty"`
-	Workspace      *scionWorkspaceLink  `json:"workspace,omitempty"`
+	SourceAuthor   Author                      `json:"source_author"`
+	WorkspaceOffer *notificationWorkspaceOffer `json:"workspace_offer,omitempty"`
+	Workspace      *notificationWorkspaceLink  `json:"workspace,omitempty"`
 	platformSelection
 	SourceSeq       uint64                        `json:"source_seq"`
 	Interaction     platformConnectInteraction    `json:"interaction"`
@@ -184,12 +184,12 @@ func (m *roomManager) selectionViewLocked(s platformSelection) (platformSelectio
 	}
 	continuation, err := m.operationContinuationLocked(s.MemberIdentity, s.Status != "waiting", n)
 	v := platformSelectionView{platformSelection: s, SourceAuthor: s.Source.Author, SourceSeq: s.Source.Seq, Interaction: platformConnectInteraction{ID: s.ID, Kind: "platform_" + s.Input.Kind}, TargetAvailable: available, Continuation: continuation}
-	if s.Input.Provider == "scion" && s.Input.Kind == "repositories" {
+	if native, ok := m.notificationWorkspaceApplication(); ok && s.Input.Provider == m.notificationWorkspaceSource().Provider && s.Input.Kind == native.SelectionKind {
 		if s.Status == "waiting" {
-			v.WorkspaceOffer = m.scionWorkspaceOfferLocked(s.RoomIdentity)
+			v.WorkspaceOffer = m.notificationWorkspaceOfferLocked(s.RoomIdentity)
 		}
-		if in, e := m.readScionWorkspaceIntentLocked(s.ID); e == nil {
-			v.Workspace = m.scionWorkspaceLinkLocked(in)
+		if in, e := m.readNotificationWorkspaceIntentLocked(s.ID); e == nil {
+			v.Workspace = m.notificationWorkspaceLinkLocked(in)
 		}
 	}
 	return v, err
@@ -255,7 +255,7 @@ func (m *roomManager) startPlatformSelectionLocked(ctx context.Context, req plat
 		return s, ErrCapacity
 	}
 	for _, p := range all {
-		if p.RoomIdentity == req.RoomIdentity && p.AgentID == req.Caller.ID && p.MembershipID == req.Caller.MembershipID && p.Source.Seq == req.SourceSeq && p.Input.Kind == req.Input.Kind && selectionProvider(p.Input) == selectionProvider(*req.Input) {
+		if p.RoomIdentity == req.RoomIdentity && p.AgentID == req.Caller.ID && p.MembershipID == req.Caller.MembershipID && p.Source.Seq == req.SourceSeq && p.Input.Kind == req.Input.Kind && m.platformCatalog.SelectionProvider(p.Input) == m.platformCatalog.SelectionProvider(*req.Input) {
 			return s, conflictReason("source_seq", "selection already exists", "Query selection status with the original source_seq.")
 		}
 	}
@@ -310,7 +310,7 @@ func (m *roomManager) submitPlatformSelection(ctx context.Context, req platformS
 					continue
 				}
 				found = true
-				if c.Provider != selectionProvider(s.Input) || c.Version != s.Draft.PlatformVersion || s.Input.Origin != "" && c.URL != s.Input.Origin {
+				if c.Provider != m.platformCatalog.SelectionProvider(s.Input) || c.Version != s.Draft.PlatformVersion || s.Input.Origin != "" && c.URL != s.Input.Origin {
 					err = ErrConflict
 					break
 				}
@@ -557,7 +557,7 @@ func (m *roomManager) selectionAccountsForInputLocked(in platformSelectionInput)
 	}
 	out := []platformSelectionAccount{}
 	for _, c := range file.Platforms {
-		if c.Provider != selectionProvider(in) || in.Origin != "" && c.URL != in.Origin {
+		if c.Provider != m.platformCatalog.SelectionProvider(in) || in.Origin != "" && c.URL != in.Origin {
 			continue
 		}
 		a, _, e := registry.ResolveAccessAccount(file, c)

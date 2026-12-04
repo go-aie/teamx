@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/go-aie/teamx/internal/app/platforms"
+
+	"github.com/go-aie/teamx/internal/platform/notification"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
-
-	gitlabsettings "github.com/go-aie/teamx/internal/platform/gitlab/settings"
 )
 
 const platformMemberHelp = `Usage:
@@ -86,16 +86,24 @@ Flags:
 `
 	case "status":
 		return "Usage: teamx platforms member status --operation-id ID | --source-seq SEQ\n\nRead original member configuration receipts; this command never reapplies them.\n\nFlags:\n"
-	case "chats":
-		return "Usage: teamx platforms chats --platform-id ID --platform-version V [--type group|p2p] [--query NAME --page-token TOKEN]\nSearch the exact verified Feishu account without creating conversations. Default: groups, including topic groups; p2p excludes bots and self.\nReturns JSON with exact chat IDs, connection version, continuation and search_warnings. Follow tokens even on empty filtered pages; personnel name searches may require refining the query instead. Permission errors and partial pages do not prove absence; same names are not selections.\nExample: teamx platforms chats --platform-id ID --platform-version V --type group --query NAME\nFlags:\n"
-	case "projects":
-		return "Usage: teamx platforms projects --platform-id ID --platform-version V [--query NAME --page-token PAGE]\nSearch the exact verified GitLab account; reuse the returned numeric page token.\nReturns JSON with native project IDs, exact paths and continuation. Permission errors and partial pages do not prove absence. Project activity uses one verified project per member/account; personal todos need no project or Workspace selection.\nExample: teamx platforms projects --platform-id ID --platform-version V --query NAME\nFlags:\n"
+
 	default:
 		return platformMemberHelp
 	}
 }
 
-func runPlatformMemberCLI(ctx context.Context, args []string, stdout, stderr io.Writer, env func(string) string, h *http.Client) error {
+func runPlatformMemberCLIWithCatalog(ctx context.Context, args []string, stdout, stderr io.Writer, env func(string) string, h *http.Client, catalogs ...*platforms.Catalog) error {
+	var catalog *platforms.Catalog
+	if len(catalogs) > 0 {
+		catalog = catalogs[0]
+	}
+	if len(args) > 0 {
+		if cmd, ok := catalog.QueryCommand(args[0]); ok {
+			return runAccountQueryCLI(ctx, args[1:], stdout, stderr, env, h, cmd)
+		}
+	}
+	var nativeFlags []func() *notification.RepositoryPatch
+	var groupFlags []func() json.RawMessage
 	action := args[0]
 	args = args[1:]
 	if action == "member" {
@@ -124,19 +132,6 @@ func runPlatformMemberCLI(ctx context.Context, args []string, stdout, stderr io.
 		f.StringVar(&req.OperationID, "operation-id", "", "stable configuration operation ID")
 		f.Uint64Var(&req.SourceSeq, "source-seq", 0, "original human Room message sequence")
 	}
-	if action == "chats" || action == "projects" {
-		f.StringVar(&req.Query, "query", "", "name search (optional)")
-		f.StringVar(&req.PageToken, "page-token", "", "exact continuation token")
-	}
-	if action == "chats" {
-		f.Func("type", "group (default) or p2p (verified personnel conversations)", func(s string) error {
-			if s != "group" && s != "p2p" {
-				return ErrRequest
-			}
-			req.Type = s
-			return nil
-		})
-	}
 	if action == "notifications" || action == "tool" {
 		// A value is required so omitted and explicit false remain distinct.
 		f.Func("enabled", "true or false", func(s string) error {
@@ -163,166 +158,31 @@ func runPlatformMemberCLI(ctx context.Context, args []string, stdout, stderr io.
 			settings().Config = json.RawMessage(v)
 			return nil
 		})
-		scionPatch := func() *platformMemberScionPatch {
-			if in.Scion == nil {
-				in.Scion = &platformMemberScionPatch{}
-			}
-			return in.Scion
-		}
-		f.Func("scion-repository", "Scion: exact repository name or same-instance URL; first setup requires a repository", func(s string) error { scionPatch().Repository = &s; return nil })
-		f.Func("scion-object-type", "Scion: issue only; initial range is fixed after saving", func(s string) error {
-			p := scionPatch()
-			if p.ObjectTypes == nil {
-				p.ObjectTypes = new([]string)
-			}
-			*p.ObjectTypes = append(*p.ObjectTypes, s)
-			return nil
-		})
-		f.Func("scion-interval-seconds", "Scion: discovery interval, 3–3600 seconds (default 10)", func(s string) error {
-			n, e := strconv.Atoi(s)
-			if e == nil {
-				scionPatch().IntervalSeconds = &n
-			}
-			return e
-		})
-		f.Func("scion-backfill-seconds", "Scion: initial lookback, 0–86400 seconds; frozen once", func(s string) error {
-			n, e := strconv.Atoi(s)
-			if e == nil {
-				scionPatch().BackfillSeconds = &n
-			}
-			return e
-		})
-		f.Func("scion-backfill-start", "Scion: initial RFC3339 start with explicit timezone; cannot be reset", func(s string) error {
-			v, e := time.Parse(time.RFC3339, s)
-			if e == nil {
-				scionPatch().BackfillStart = &v
-			}
-			return e
-		})
-		f.Func("todos-enabled", "GitLab personal todos: true or false; preserves other sources", func(s string) error {
-			if s != "true" && s != "false" {
-				return ErrRequest
-			}
-			v, err := strconv.ParseBool(s)
-			in.TodosEnabled = &v
-			return err
-		})
-		f.Func("events-enabled", "GitLab project activity: true or false", func(s string) error {
-			if s != "true" && s != "false" {
-				return ErrRequest
-			}
-			v, _ := strconv.ParseBool(s)
-			in.EventsEnabled = &v
-			return nil
-		})
-		f.Int64Var(&in.ProjectID, "project-id", 0, "exact native project ID")
-		f.StringVar(&in.ProjectPath, "project-path", "", "exact path_with_namespace")
-		f.Func("event-type", "activity type; repeat; empty clears filter", func(s string) error {
-			if in.EventsFilter == nil {
-				in.EventsFilter = &gitlabsettings.EventsFilter{Types: []string{}}
-			}
-			if s != "" {
-				in.EventsFilter.Types = append(in.EventsFilter.Types, s)
-			}
-			return nil
-		})
-		f.Func("todo-reason", "todo reason; repeat; empty selects none", func(s string) error {
-			if in.TodosFilter == nil {
-				in.TodosFilter = &gitlabsettings.TodosFilter{}
-			}
-			if in.TodosFilter.Reasons == nil {
-				in.TodosFilter.Reasons = []string{}
-			}
-			if s != "" {
-				in.TodosFilter.Reasons = append(in.TodosFilter.Reasons, s)
-			}
-			return nil
-		})
-		f.Func("todo-type", "todo type; repeat; empty selects none", func(s string) error {
-			if in.TodosFilter == nil {
-				in.TodosFilter = &gitlabsettings.TodosFilter{}
-			}
-			if in.TodosFilter.Types == nil {
-				in.TodosFilter.Types = []string{}
-			}
-			if s != "" {
-				in.TodosFilter.Types = append(in.TodosFilter.Types, s)
-			}
-			return nil
-		})
-		f.Uint64Var(&in.NotificationVersion, "notification-version", 0, "required observed exact subscription version (explicit 0 if absent)")
-		f.Func("add-chat-id", "exact selected group ID; repeat to add multiple groups", func(id string) error { in.AddChatIDs = append(in.AddChatIDs, id); return nil })
-		f.Func("remove-chat-id", "exact followed group ID; repeat to remove groups without a remote read", func(id string) error { in.RemoveChatIDs = append(in.RemoveChatIDs, id); return nil })
-		f.StringVar(&in.GroupMessageMode, "group-message-mode", "", "all or mentions; omitted preserves existing mode")
-		groupPatch := func() *platformMemberGroupPatch {
-			if in.Groups == nil {
-				in.Groups = &platformMemberGroupPatch{}
-			}
-			return in.Groups
-		}
-		privatePatch := func() *platformMemberPrivatePatch {
-			if in.Private == nil {
-				in.Private = &platformMemberPrivatePatch{}
-			}
-			return in.Private
-		}
-		boolFlag := func(name string, field func() **bool) {
-			f.Func(name, "Feishu: true or false; omitted preserves current value", func(s string) error {
-				if s != "true" && s != "false" {
-					return ErrRequest
+		for _, d := range catalog.Definitions() {
+			for _, source := range d.Sources {
+				if source.Application != nil && source.Application.LegacyMember != nil {
+					collect := source.Application.LegacyMember.ConfigureFlags(f)
+					nativeFlags = append(nativeFlags, collect)
 				}
-				v := s == "true"
-				*field() = &v
-				return nil
-			})
+			}
 		}
-		boolFlag("group-enabled", func() **bool { return &groupPatch().Enabled })
-		boolFlag("group-at-me", func() **bool { return &groupPatch().AtMe })
-		boolFlag("group-at-all", func() **bool { return &groupPatch().AtAll })
-		boolFlag("private-enabled", func() **bool { return &privatePatch().Enabled })
-		f.Func("group-scope", "Feishu: all or specified; changing all to specified also needs a complete list", func(s string) error {
-			if s != "all" && s != "specified" {
-				return ErrRequest
+		for _, d := range catalog.Definitions() {
+			if d.NotificationGroup != nil {
+				groupFlags = append(groupFlags, d.NotificationGroup.ConfigureMemberFlags(f))
 			}
-			groupPatch().Scope = s
-			return nil
-		})
-		f.Func("private-scope", "Feishu: all or specified; changing all to specified needs a complete list", func(s string) error {
-			if s != "all" && s != "specified" {
-				return ErrRequest
+		}
+		f.Uint64Var(&in.NotificationVersion, "notification-version", 0, "required observed exact subscription version (explicit 0 if absent)")
+		for _, d := range catalog.Definitions() {
+			for _, source := range d.Sources {
+				if source.Application != nil && source.Application.Range != nil {
+					groupFlags = append(groupFlags, source.Application.Range.ConfigureFlags(f))
+				}
 			}
-			privatePatch().Scope = s
-			return nil
-		})
-		f.Func("private-chat-id", "Feishu: complete personnel p2p chat_id list; repeat; a single empty value clears it", func(id string) error {
-			p := privatePatch()
-			if p.ChatIDs == nil {
-				p.ChatIDs = new([]string)
-				*p.ChatIDs = []string{}
-			} else if id == "" || len(*p.ChatIDs) == 0 {
-				return ErrRequest
-			}
-			if id != "" {
-				*p.ChatIDs = append(*p.ChatIDs, id)
-			}
-			return nil
-		})
-		f.Func("group-chat-id", "Feishu: complete replacement list; repeat for multiple IDs; a single empty value clears it", func(id string) error {
-			p := groupPatch()
-			if p.ChatIDs == nil {
-				p.ChatIDs = new([]string)
-				*p.ChatIDs = []string{}
-			} else if id == "" || len(*p.ChatIDs) == 0 {
-				return ErrRequest // Do not mix an explicit clear with selected IDs.
-			}
-			if id != "" {
-				*p.ChatIDs = append(*p.ChatIDs, id)
-			}
-			return nil
-		})
+		}
+
 	}
 	if action == "tool" {
-		f.Func("action", "Lark action to add in complete mode; repeat; omitted in complete mode adds defaults", func(op string) error { in.Actions = append(in.Actions, op); return nil })
+		f.Func("action", "selected action to add in complete mode; repeat; omitted in complete mode adds defaults", func(op string) error { in.Actions = append(in.Actions, op); return nil })
 		f.Func("binding-revision", "optional observed exact binding revision; explicit 0 means never configured", func(s string) error {
 			v, err := strconv.ParseUint(s, 10, 64)
 			if err == nil {
@@ -338,6 +198,18 @@ func runPlatformMemberCLI(ctx context.Context, args []string, stdout, stderr io.
 		}
 		return err
 	}
+	for _, collect := range groupFlags {
+		if err := json.Unmarshal(collect(), &in); err != nil {
+			return ErrRequest
+		}
+	}
+
+	for _, collect := range nativeFlags {
+		if patch := collect(); patch != nil {
+			in.Scion = patch
+		}
+	}
+
 	if f.NArg() != 0 {
 		return ErrRequest
 	}
@@ -398,9 +270,6 @@ func runPlatformMemberCLI(ctx context.Context, args []string, stdout, stderr io.
 	}
 	req.ServiceInfo, req.Caller = identity.ServiceInfo, identity.Caller
 	path := "/v1/platforms/member/" + action
-	if action == "chats" || action == "projects" {
-		path = "/v1/platforms/" + action
-	}
 	var result json.RawMessage // Preserve uint64 source sequences and revisions exactly.
 	var wire any = req
 	if req.ObserveCurrent {

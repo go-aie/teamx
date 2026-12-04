@@ -8,7 +8,7 @@ import { beginRead, readState } from "../read-state.mjs";
 import { isSessionRecovering as recovering, isExecutionPending, memberExecutionFailed as runtimeFailed, memberExecutionMessage } from "../member-execution.mjs";
 
 // Member inspection, private activity, CLI tools and platform summaries.
-export function createMembers({ env, runtime, notificationsUI, workspaceUI, onboardingUI, inboxUI, roomsUI, layoutUI, policyUI, conversationUI, connectionsUI, settingsUI, userMenuUI, larkUI }) {
+export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, notificationsUI, workspaceUI, onboardingUI, inboxUI, roomsUI, layoutUI, policyUI, conversationUI, connectionsUI, settingsUI, userMenuUI, profileUI }) {
   const { document, window, Option, ResizeObserver, request } = env;
   const { state, $, notice, rpc, currentView, refresh, discussionBusy, storage } = runtime;
 
@@ -121,14 +121,13 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
     if (next("configure_application")) return {reason:"应用配置待完成",action:"配置应用"};
     if (next("authorize_user") || result?.tool === item.id && /补全/.test(result.message)
       || item.authorization_status && item.authorization_status !== "active") return {reason:"用户授权未完成",action:"完成授权"};
-    if (errors.includes("credential_unavailable")) return item.provider === "gitlab"
-      ? {reason:"通知因凭据问题暂停",action:"检查账号"} : {reason:"登录凭据不可用",action:"重新授权"};
+    if (errors.includes("credential_unavailable")) return sourceUI.supports?.(item) ? sourceUI.credentialUnavailable() : {reason:"登录凭据不可用",action:"重新授权"};
     if (item.validation?.status !== "valid") return {reason:item.validation?.status === "failed" ? "账号核验未通过" : "账号待核验",action:"核验账号"};
     if (selection?.unavailable_reason === "account_unavailable" || next("revalidate_account")) return {reason:"账号需重新核验",action:"核验账号"};
-    // A missing or expired Lark snapshot is ordinary read-time freshness, not
+    // A missing or expired native snapshot is ordinary read-time freshness, not
     // evidence that the connected account needs attention. Actual check errors
     // and permission gaps retain their recovery actions.
-    if (gaps.some(c => c.next_action === "retry_check" && !(item.provider === "lark" && c.state === "unchecked" &&
+    if (gaps.some(c => c.next_action === "retry_check" && !(profileUI.supports?.(item) && c.state === "unchecked" &&
         ["check_expired", "check_missing"].includes(c.reason_code)))) return {reason:"权限状态待刷新",action:"检查权限",kind:"status"};
     return null;
   }
@@ -152,18 +151,18 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
     const key=typeof item==="string" ? item : item.id,b=toolBinding(v,item);
     const binding={agent_id:v.member.agent_id,membership_id:v.member.membership_id,tool:d.name,...(typeof item!=="string" ? {platform_id:item.id} : {})};
     const bindingKey=JSON.stringify([binding.agent_id,binding.membership_id,binding.tool,binding.platform_id || ""]).replace(/[<>&\u2028\u2029]/g,c=>"\\u"+c.charCodeAt(0).toString(16).padStart(4,"0"));
-    if(enabled && (d.provider!=="lark" || repair) && b?.action_authorization)binding.action_authorization=structuredClone(b.action_authorization);
+    if(enabled && (!profileUI.supports?.(d) || repair) && b?.action_authorization)binding.action_authorization=structuredClone(b.action_authorization);
     if(v.cliConflict?.tool===key)v.cliConflict=null;
     ws.memberToolBusy=true;v.cliPending={tool:key,enabled};v.cliResult=null;v.cliRead=(v.cliRead || 0)+1;renderMemberTools(v);
     let message="";
     try {
-      const next=await request("/v1/tools/bind",{...v.identity,expected_binding_revision:v.cli.target_revisions?.[bindingKey] ?? 0,binding,enabled,platform_version:enabled && typeof item!=="string" ? item.version : 0},undefined,enabled && d.provider==="lark" ? 70000 : 10000);
+      const next=await request("/v1/tools/bind",{...v.identity,expected_binding_revision:v.cli.target_revisions?.[bindingKey] ?? 0,binding,enabled,platform_version:enabled && typeof item!=="string" ? item.version : 0},undefined,enabled && profileUI.supports?.(d) ? 70000 : 10000);
       if(toolsCurrent(v))v.cli={...v.cli,...next};
       message=`${typeof item==="string" ? item : item.name} 工具${enabled ? "已启用" : "已停用"}。`;
       if(enabled && next.capabilities?.capabilities?.some(c=>c.configured && c.state!=="ready"))message+=" 部分动作暂不可用，请核对平台权限或本人投递核验状态。";
     } catch(error) {
       if(error.code==="conflict")v.cliConflict={tool:key,enabled};
-      message=error.code==="conflict" ? "该成员的工具设置已变化，本次未保存。请核对当前设置后重试。" : error.code==="user_authorization_required" ? "尚未保存，请先补全当前飞书连接的用户授权。" : ["conflict","identity","request","capacity"].includes(error.code) ? "保存失败，请核对当前成员、平台与权限后重试。" : "保存结果未确认，请核对读回状态；不会自动重发。";
+      message=error.code==="conflict" ? "该成员的工具设置已变化，本次未保存。请核对当前设置后重试。" : error.code==="user_authorization_required" ? "尚未保存，请先补全当前平台连接的用户授权。" : ["conflict","identity","request","capacity"].includes(error.code) ? "保存失败，请核对当前成员、平台与权限后重试。" : "保存结果未确认，请核对读回状态；不会自动重发。";
     } finally {
       ws.memberToolBusy=false;v.cliPending=null;
       // A read resolves unknown local writes; no bind request is replayed.
@@ -179,9 +178,9 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
 
   function memberPlatformItems(ws=workspaceUI.workspaceView,v=memberToolsView) {
     const items=new Map((ws?.allPlatforms || notificationsUI.notificationPlatforms(ws)).map(p=>[p.id,p]));
-    for(const view of [...(ws?.gitlabPlatforms || []),...(ws?.larkSources || []),...(ws?.scionSources || [])]){
+    for(const view of [...(sourceUI.notifications?.views(ws) || []),...(ws?.rangeSources || []),...(ws?.repositorySources || [])]){
       const id=view.platform_id || view.config.platform_id;
-      if(id && !items.has(id))items.set(id,{id,name:"原平台暂不可用",provider:view.provider || "gitlab",supports_notifications:view.provider==="scion",validation:{status:"unavailable"}});
+      if(id && !items.has(id))items.set(id,{id,name:"原平台暂不可用",provider:view.provider || "",supports_notifications:repositoryUI.supports?.(view),validation:{status:"unavailable"}});
     }
     // Keep unavailable and explicitly disabled bindings inspectable.
     for(const b of [...(v?.cli?.bindings || []),...(v?.cli?.disabled || [])]) {
@@ -318,7 +317,7 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
         accountActions.append(reason,settings);
         issue.hidden = !(v?.cliResult?.tool===item.id && v.cliResult.message);
       }
-      if(item.provider === "lark" && toolBinding(v,item)) {
+      if(profileUI.supports?.(item) && toolBinding(v,item)) {
         const configured=selection?.action_authorization?.grants?.length;
         // Account settings owns OAuth diagnostics; member grants and self
         // evidence still require their existing member-scoped repair action.
@@ -329,11 +328,11 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
         }
       }
       const imageUpload=selection?.availability?.capabilities?.find(c=>c.name==="image.upload");
-      if(item.provider==="lark" && imageUpload) {
+      if(profileUI.supports?.(item) && imageUpload) {
         const hint=document.createElement("span");hint.className="member-platform-account-reason";
         const imageActions=selection.availability.image_actions || [];
         const imageTargets=[["message.send_self","本人"],["message.send","指定群"]].filter(([operation])=>imageActions.includes(operation)).map(([,label])=>label);
-        hint.textContent=`${larkUI.imageUploadStatus(imageUpload)}；${imageTargets.length ? `图文范围：${imageTargets.join("、")}` : "图文发送尚未开放"}`;
+        hint.textContent=`${profileUI.imageUploadStatus(imageUpload)}；${imageTargets.length ? `图文范围：${imageTargets.join("、")}` : "图文发送尚未开放"}`;
         hint.dataset.kind="status";accountActions.append(hint);
         if(imageUpload.next_action && imageUpload.state!=="ready" && imageUpload.state!=="unsupported") {
           const repair=document.createElement("button");repair.type="button";repair.className="text-button button-compact";
@@ -389,7 +388,7 @@ export function createMembers({ env, runtime, notificationsUI, workspaceUI, onbo
   }
 
   async function openMemberPlatform(opener,item,target=notificationsUI.memberNotificationTarget()) {
-    return notificationsUI.openNotificationSource(opener,notificationsUI.pollingSettings?.(item) ? "polling" : item.provider==="lark" ? "messages" : item.provider==="gitlab" ? "gitlab" : item.provider==="scion" && item.supports_notifications===true ? "workitems" : "tools",item.id,target);
+    return notificationsUI.openNotificationSource(opener,notificationsUI.pollingSettings?.(item) ? "polling" : profileUI.supports?.(item) ? "messages" : sourceUI.supports?.(item) ? sourceUI.notifications?.channel : repositoryUI.supports?.(item) && item.supports_notifications===true ? repositoryUI.channel : "tools",item.id,target);
   }
 
   let activitySignature = "";

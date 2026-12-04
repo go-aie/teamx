@@ -3,6 +3,7 @@ package room
 import (
 	"errors"
 	"fmt"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"io"
 	"os"
 	"path/filepath"
@@ -185,7 +186,7 @@ func (m *roomManager) normalizeWorkspaceDirectories(saved managedRoomConfig, tar
 		return workspaceConfig{}, err
 	}
 	// normalizeWorkspace owns the map before canonicalization.
-	w, err := normalizeWorkspace(target, false)
+	w, err := normalizeWorkspace(target, false, m.platformCatalog)
 	if err != nil {
 		return workspaceConfig{}, err
 	}
@@ -284,14 +285,26 @@ func (m *roomManager) validateEffectiveWorkspace(saved managedRoomConfig) error 
 // Retain roles/environment in the snapshot. Only managed repository guidance
 // is omitted from the effective external profile. Explicit platform tools keep
 // their own connection and authorization.
-func memberWorkspaceInstructions(w workspaceConfig, member managedMember) string {
+func memberWorkspaceInstructions(w workspaceConfig, member managedMember, catalogs ...*platforms.Catalog) string {
 	if w.MemberDirectories[member.MembershipID] == "" {
 		return member.Instructions
 	}
 	paragraphs := strings.Split(member.Instructions, "\n\n")
 	kept := paragraphs[:0]
 	for _, p := range paragraphs {
-		if strings.HasPrefix(p, "Workspace 提供本地 Git 与") || strings.HasPrefix(p, "当前 Workspace 是原生 Scion 工作副本。") || strings.HasPrefix(p, "OAuth 仓库网络操作使用") {
+		if strings.HasPrefix(p, "Workspace 提供本地 Git 与") || strings.HasPrefix(p, "OAuth 仓库网络操作使用") {
+			continue
+		}
+		native := false
+		if len(catalogs) > 0 {
+			for _, d := range catalogs[0].Definitions() {
+				if d.Workspace != nil && d.Workspace.InstructionPrefix != "" && strings.HasPrefix(p, d.Workspace.InstructionPrefix) {
+					native = true
+					break
+				}
+			}
+		}
+		if native {
 			continue
 		}
 		kept = append(kept, p)
@@ -305,13 +318,14 @@ func memberWorkspaceExecutionChanged(dir string, before, after managedRoomConfig
 		memberWorkspaceInstructions(*before.Workspace, a) != memberWorkspaceInstructions(*after.Workspace, b) || !reflect.DeepEqual(a.ToolEnv, b.ToolEnv)
 }
 
-func memberWorkspaceToolEnv(w workspaceConfig, member managedMember) map[string]string {
+func memberWorkspaceToolEnv(w workspaceConfig, member managedMember, catalogs ...*platforms.Catalog) map[string]string {
 	env := cloneToolEnv(member.ToolEnv)
-	if w.MemberDirectories[member.MembershipID] != "" && w.Binding != nil && w.Binding.Provider == "gitlab" {
-		delete(env, "GIT_ASKPASS")
-		delete(env, "TEAMX_GITLAB_TOOLS")
-		delete(env, "GIT_TERMINAL_PROMPT")
+	if w.MemberDirectories[member.MembershipID] != "" && w.Binding != nil && len(catalogs) > 0 {
+		if app, ok := catalogs[0].WorkspaceApplication(w.Binding.Provider); ok && app.MemberEnvironment != nil {
+			env = app.MemberEnvironment(env)
+		}
 	}
+
 	return env
 }
 

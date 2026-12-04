@@ -41,7 +41,7 @@ func TestMemberNotificationGitLabReceiverStorageVersionsAndApplyLocks(t *testing
 	if _, err := m.gitlabNotificationViewLocked(room.RoomIdentity, a); !errors.Is(err, ErrConflict) {
 		t.Fatal("ambiguous legacy read selected a receiver", err)
 	}
-	m.gitlabConfiguring[notificationApplyKey(room.RoomIdentity, a, targets[0])] = true
+	m.notificationGroupApplying[notificationApplyKey(room.RoomIdentity, a, targets[0])] = true
 	m.mu.Unlock()
 	cfg := configs[1]
 	cfg.IntervalSeconds = 60
@@ -53,7 +53,7 @@ func TestMemberNotificationGitLabReceiverStorageVersionsAndApplyLocks(t *testing
 		t.Fatal("A did not hold its apply lock", err)
 	}
 	m.mu.Lock()
-	delete(m.gitlabConfiguring, notificationApplyKey(room.RoomIdentity, a, targets[0]))
+	delete(m.notificationGroupApplying, notificationApplyKey(room.RoomIdentity, a, targets[0]))
 	m.mu.Unlock()
 	// Two concurrent writes with the same receiver version admit exactly one.
 	var wg sync.WaitGroup
@@ -89,8 +89,8 @@ func TestMemberNotificationGitLabReceiverStorageVersionsAndApplyLocks(t *testing
 		t.Fatal("same membership acquired another agent", err)
 	}
 	m.mu.Lock()
-	before := map[notificationScope]gitlabNotificationRecord{}
-	for key, record := range m.gitlabNotifications[room.RoomIdentity] {
+	before := map[notificationScope]notificationGroupRecord{}
+	for key, record := range m.notificationGroups[room.RoomIdentity] {
 		before[key] = record
 	}
 	m.mu.Unlock()
@@ -100,7 +100,7 @@ func TestMemberNotificationGitLabReceiverStorageVersionsAndApplyLocks(t *testing
 	}
 	restored := testManager(t, root, managerTestProfiles(t))
 	beforeJSON, _ := json.Marshal(gitlabNotificationFileFor(room.RoomIdentity, before))
-	afterJSON, _ := json.Marshal(gitlabNotificationFileFor(room.RoomIdentity, restored.gitlabNotifications[room.RoomIdentity]))
+	afterJSON, _ := json.Marshal(gitlabNotificationFileFor(room.RoomIdentity, restored.notificationGroups[room.RoomIdentity]))
 	if !equalPlatformJSON(beforeJSON, afterJSON) {
 		t.Fatal("reopen overwrote a receiver")
 	}
@@ -186,7 +186,7 @@ func TestMemberNotificationUpgradePreservesFrozenRoutesAndWholeState(t *testing.
 	if !ok || !reflect.DeepEqual(got, want) {
 		t.Fatal("conversion changed source identity, progress or frozen routes", got)
 	}
-	records := restored.gitlabNotifications[want.RoomIdentity]
+	records := restored.notificationGroups[want.RoomIdentity]
 	saved := records[notificationScopeFor(want.Config.PlatformID, want.Config.Target)]
 	if saved.Version != 9 || saved.Config.Target != want.Config.Target || saved.Errors["events"] != "apply_failed" {
 		t.Fatal("desired intent lost", saved)
@@ -602,7 +602,7 @@ func TestLegacyRoomNotificationsStayInactiveAfterRestart(t *testing.T) {
 	if restored.Version != view.Version || !reflect.DeepEqual(restored.Config, view.Config) {
 		t.Fatal("member subscription changed", restored)
 	}
-	for key := range h.m.gitlabNotifications[h.room.RoomIdentity] {
+	for key := range h.m.notificationGroups[h.room.RoomIdentity] {
 		if key != notificationScopeFor(account.ID, cfg.Target) {
 			t.Fatalf("loaded retired room settings: %+v", key)
 		}

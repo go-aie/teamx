@@ -5,20 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"net/http"
 	"os"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
-	larksettings "github.com/go-aie/teamx/internal/platform/lark/settings"
-	scionsettings "github.com/go-aie/teamx/internal/platform/scion/settings"
-
 	"github.com/go-aie/teamx/internal/platform"
-	gitlabtypes "github.com/go-aie/teamx/internal/platform/gitlab/types"
-	lark "github.com/go-aie/teamx/internal/platform/lark/types"
 	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/tool"
@@ -30,36 +25,25 @@ func (req platformMemberRequest) member() MemberIdentity {
 func platformMemberTarget(id MemberIdentity) notification.Target {
 	return notification.Target{Mode: "inbox", AgentID: id.AgentID, MembershipID: id.MembershipID}
 }
-func (req platformMemberRequest) chatsRequest() larkChatsRequest {
-	typ := req.Type
-	if typ == "" {
-		typ = "group"
-	}
-	return larkChatsRequest{member: &toolsRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller}, ServiceEpoch: req.ServiceEpoch, RoomIdentity: req.RoomIdentity, Caller: req.Caller, PlatformID: req.Input.PlatformID, PlatformVersion: req.Input.PlatformVersion, Query: req.Query, PageToken: req.PageToken, Type: typ}
-}
-
-func (req platformMemberRequest) projectsRequest() gitlabProjectsRequest {
-	page, _ := strconv.Atoi(req.PageToken)
-	return gitlabProjectsRequest{member: &toolsRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller}, ServiceEpoch: req.ServiceEpoch, RoomIdentity: req.RoomIdentity, Caller: req.Caller, PlatformID: req.Input.PlatformID, PlatformVersion: req.Input.PlatformVersion, Search: req.Query, Page: page}
-}
 
 type platformMemberView struct {
 	Notification *notificationView `json:"notification,omitempty"`
 	account      registry.Account
-	Capabilities *larkMemberCapabilityResult `json:"capabilities,omitempty"`
+	Capabilities *memberCapabilityResult `json:"capabilities,omitempty"`
 	MemberIdentity
-	PlatformID          string                   `json:"platform_id"`
-	PlatformVersion     uint64                   `json:"platform_version"`
-	Account             platform.AccountIdentity `json:"account"`
-	SubscriptionID      string                   `json:"subscription_id,omitempty"`
-	NotificationVersion uint64                   `json:"notification_version"`
-	Config              *larksettings.Config     `json:"notification_config,omitempty"`
-	GitLab              *gitlabNotificationView  `json:"gitlab_notifications,omitempty"`
-	Scion               *scionsettings.Config    `json:"scion_notifications,omitempty"`
-	Baseline            time.Time                `json:"baseline,omitzero"`
-	BindingRevision     uint64                   `json:"binding_revision"`
-	ToolEnabled         bool                     `json:"tool_enabled"`
-	Tool                *toolSelection           `json:"tool,omitempty"`
+	PlatformID          string                        `json:"platform_id"`
+	PlatformVersion     uint64                        `json:"platform_version"`
+	Account             platform.AccountIdentity      `json:"account"`
+	SubscriptionID      string                        `json:"subscription_id,omitempty"`
+	NotificationVersion uint64                        `json:"notification_version"`
+	Config              *platforms.NotificationConfig `json:"notification_config,omitempty"`
+	Group               *notificationGroupView        `json:"-"`
+	groupKey            string
+	Scion               *notification.RepositoryConfig `json:"scion_notifications,omitempty"`
+	Baseline            time.Time                      `json:"baseline,omitzero"`
+	BindingRevision     uint64                         `json:"binding_revision"`
+	ToolEnabled         bool                           `json:"tool_enabled"`
+	Tool                *toolSelection                 `json:"tool,omitempty"`
 }
 
 func (m *roomManager) platformMemberViewLocked(ctx context.Context, req platformMemberRequest) (platformMemberView, error) {
@@ -69,26 +53,19 @@ func (m *roomManager) platformMemberViewLocked(ctx context.Context, req platform
 		return v, err
 	}
 	v.PlatformID, v.PlatformVersion, v.Account, v.account = a.PlatformID, a.PlatformVersion, a.Identity, a
-	if a.Identity.Provider == "gitlab" {
-		n, err := m.gitlabNotificationViewForTargetLocked(req.RoomIdentity, a.PlatformID, platformMemberTarget(v.MemberIdentity))
+	if m.notificationGroup() != nil && a.Identity.Provider == m.notificationGroup().Provider {
+		n, err := m.notificationGroupViewForTargetLocked(req.RoomIdentity, a.PlatformID, platformMemberTarget(v.MemberIdentity))
 		if err != nil {
 			return v, err
 		}
-		v.NotificationVersion, v.GitLab = n.Version, &n
+		v.NotificationVersion, v.Group = n.Version, &n
+		v.groupKey = m.notificationGroup().MemberKey
 		v.Baseline = n.Config.BackfillStart
 		if v.Baseline.IsZero() {
-			v.Baseline = m.gitlabMemberBaselineLocked(req)
+			v.Baseline = m.groupMemberBaselineLocked(req)
 		}
-	} else if a.Identity.Provider == "scion" {
-		s, err := m.currentScionObservationLocked(req)
-		if err != nil {
-			return v, err
-		}
-		if s != nil {
-			v.NotificationVersion, v.Scion, v.Baseline, v.SubscriptionID = s.SubscriptionVersion, &s.Config, s.Baseline, s.SubscriptionID
-		}
-	} else if a.Identity.Provider == "lark" {
-		s, err := m.currentLarkObservationLocked(req.RoomIdentity, a.PlatformID, platformMemberTarget(v.MemberIdentity))
+	} else if source, _, ok := m.rangeMemberSource(a.Identity.Provider); ok {
+		s, err := m.currentRangeObservationLocked(req.RoomIdentity, source, a.PlatformID, platformMemberTarget(v.MemberIdentity))
 		if err != nil {
 			return v, err
 		}
@@ -96,6 +73,24 @@ func (m *roomManager) platformMemberViewLocked(ctx context.Context, req platform
 			v.NotificationVersion, v.Config, v.Baseline, v.SubscriptionID = s.SubscriptionVersion, &s.Config, s.Baseline, s.SubscriptionID
 		}
 	}
+	if id, _, ok := m.repositoryMemberSource(a.Identity.Provider); ok {
+		state, e := m.notifications.CurrentLocked(req.RoomIdentity, id, a.PlatformID, platformMemberTarget(v.MemberIdentity))
+		if e != nil {
+			return v, notificationRoomError(e)
+		}
+		if state != nil {
+			view, e := m.notificationViewLocked(req.RoomIdentity, id, state)
+			if e != nil {
+				return v, e
+			}
+			cfg, ok := view.Config.(notification.RepositoryConfig)
+			if !ok {
+				return v, ErrInvalid
+			}
+			v.NotificationVersion, v.Scion, v.Baseline, v.SubscriptionID = view.Version, &cfg, view.Baseline, view.SubscriptionID
+		}
+	}
+
 	if id, ok := m.selectedMemberSource(a.Identity.Provider, req.Input); ok {
 		state, err := m.notifications.CurrentLocked(req.RoomIdentity, id, a.PlatformID, platformMemberTarget(v.MemberIdentity))
 		if err != nil {
@@ -127,8 +122,8 @@ func (m *roomManager) platformMemberViewLocked(ctx context.Context, req platform
 			break
 		}
 	}
-	if a.Identity.Provider == "lark" {
-		p := m.larkMemberCapabilitiesLocked(req.member(), "", a, f)
+	if _, ok := m.platformCatalog.AccountCapabilities(a.Identity.Provider); ok {
+		p := m.memberCapabilityResultLocked(req.member(), "", a, f)
 		v.Capabilities = &p
 	}
 	return v, nil
@@ -157,7 +152,7 @@ func (m *roomManager) checkPlatformMemberContextLocked(ctx context.Context) erro
 	if err != nil {
 		return err
 	}
-	if v.Account != a.Account || larkBinding(v.account) != larkBinding(a.AccountSnapshot) || !reflect.DeepEqual(v.account.CLIProfile, a.AccountSnapshot.CLIProfile) {
+	if v.Account != a.Account || accountBinding(v.account) != accountBinding(a.AccountSnapshot) || !reflect.DeepEqual(v.account.CLIProfile, a.AccountSnapshot.CLIProfile) {
 		return conflictReason("account", "the exact platform account or credentials changed", "Inspect member get and the account; no authorization history can be inferred from this conflict.")
 	}
 	if a.Kind == "notifications" && v.NotificationVersion != a.Request.Input.NotificationVersion {
@@ -224,7 +219,7 @@ func (m *roomManager) configurePlatformMember(ctx context.Context, kind string, 
 	if req.Input != nil && req.Input.ToolRevision != 0 {
 		return op, invalidField("tool_revision", "Room tool revisions are retired; use optional expected_binding_revision")
 	}
-	if req.Input == nil || !shortTool && !validPlatformMemberInput(kind, *req.Input) || !tool.OpaqueID(req.OperationID) || req.SourceSeq == 0 || req.Type != "" || req.Query != "" || req.PageToken != "" {
+	if req.Input == nil || !shortTool && !m.validPlatformMemberInput(kind, *req.Input) || !tool.OpaqueID(req.OperationID) || req.SourceSeq == 0 || req.Type != "" || req.Query != "" || req.PageToken != "" {
 		return op, ErrRequest
 	}
 	m.mu.Lock()
@@ -285,7 +280,7 @@ func (m *roomManager) configurePlatformMember(ctx context.Context, kind string, 
 		m.mu.Unlock()
 		return op, err
 	}
-	if !validPlatformMemberProviderInput(v.Account.Provider, kind, *req.Input) || kind == "tool" && m.platformToolType(v.Account.Provider) == "" {
+	if !m.validSelectedMemberInput(v.Account.Provider, kind, *req.Input) || kind == "tool" && m.platformToolType(v.Account.Provider) == "" {
 		m.mu.Unlock()
 		return op, ErrRequest
 	}
@@ -301,9 +296,7 @@ func (m *roomManager) configurePlatformMember(ctx context.Context, kind string, 
 	}
 	if kind == "notifications" && req.Input.pureNotificationToggle() {
 		op = platformMemberOperation{Schema: 1, MemberIdentity: req.member(), ID: req.OperationID, Kind: kind, Source: source, Input: *req.Input, Account: v.Account, Status: "unknown", Result: onboardingStep{Status: "unknown", ErrorCode: "submission_unconfirmed"}, CreatedAt: time.Now().UTC()}
-		if v.Account.Provider == "scion" {
-			op.Schema = 4
-		}
+		op.Schema = m.repositoryMemberSchema(v.Account.Provider, op.Schema)
 		op, err = m.reservePlatformMemberNotificationsLocked(v, req, op)
 		m.mu.Unlock()
 		if err != nil || op.Status == "completed" {
@@ -313,8 +306,8 @@ func (m *roomManager) configurePlatformMember(ctx context.Context, kind string, 
 	}
 	m.mu.Unlock()
 	var preparedChange *toolBindingChange
-	if kind == "tool" && v.Account.Provider == "lark" && *req.Input.Enabled {
-		change := toolBindingChange{ServiceEpoch: m.epoch, RoomIdentity: req.RoomIdentity, Caller: Caller{Kind: "human", ID: source.Author.ID}, ExpectedBindingRevision: &admission.BindingRevision, PlatformVersion: req.Input.PlatformVersion, Enabled: true, Binding: tool.Binding{AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID, PlatformID: req.Input.PlatformID, Tool: "lark"}, requestedActions: req.Input.Actions}
+	if kind == "tool" && m.hasAccountCapabilities(v.Account.Provider) && *req.Input.Enabled {
+		change := toolBindingChange{ServiceEpoch: m.epoch, RoomIdentity: req.RoomIdentity, Caller: Caller{Kind: "human", ID: source.Author.ID}, ExpectedBindingRevision: &admission.BindingRevision, PlatformVersion: req.Input.PlatformVersion, Enabled: true, Binding: tool.Binding{AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID, PlatformID: req.Input.PlatformID, Tool: m.platformToolType(v.Account.Provider)}, requestedActions: req.Input.Actions}
 		if savedBinding != nil {
 			change.Binding.ActionAuthorization = savedBinding.ActionAuthorization
 		}
@@ -327,35 +320,23 @@ func (m *roomManager) configurePlatformMember(ctx context.Context, kind string, 
 		}
 		preparedChange = &change
 	}
-	var chats []lark.Chat
-	if ids := req.Input.verifiedGroupIDs(); len(ids) > 0 {
-		q := req.chatsRequest()
-		q.Type = "group"
-		q.verifyIDs = ids
-		page, err := m.listLarkChats(ctx, q)
-		if err != nil {
-			return op, err
+	var chats []json.RawMessage
+	for _, verification := range m.memberRangeVerifications(v.Account.Provider, *req.Input) {
+		if len(verification.IDs) == 0 {
+			continue
 		}
-		chats = page.Chats
-	}
-	if ids := req.Input.verifiedPrivateIDs(); len(ids) > 0 {
-		q := req.chatsRequest()
-		q.Type, q.verifyIDs = "p2p", ids
-		page, err := m.listLarkChats(ctx, q)
-		if err != nil {
-			return op, err
-		}
-		chats = append(chats, page.Chats...)
-	}
-	var project *gitlabtypes.Project
-	if req.Input.ProjectID != 0 {
-		q := req.projectsRequest()
-		q.verifyID, q.verifyPath = req.Input.ProjectID, req.Input.ProjectPath
-		page, e := m.listGitLabProjects(ctx, q)
+		evidence, e := m.verifyMemberDirectory(ctx, v.Account.Provider, req, verification)
 		if e != nil {
 			return op, e
 		}
-		project = &page.Projects[0]
+		chats = append(chats, evidence...)
+	}
+	var project *json.RawMessage
+	if req.Input.ProjectID != 0 {
+		project, err = m.verifyMemberProject(ctx, req)
+		if err != nil {
+			return op, err
+		}
 	}
 	m.mu.Lock()
 	// Recheck ID and source reservations after yielding for exact-ID verification.
@@ -381,9 +362,7 @@ func (m *roomManager) configurePlatformMember(ctx context.Context, kind string, 
 			op.Authorization = savedBinding.ActionAuthorization
 		}
 	}
-	if v.Account.Provider == "scion" {
-		op.Schema = 4
-	}
+	op.Schema = m.repositoryMemberSchema(v.Account.Provider, op.Schema)
 	if preparedChange != nil {
 		p := preparedChange.prepared
 		op.Schema = 3
@@ -400,7 +379,7 @@ func (m *roomManager) configurePlatformMember(ctx context.Context, kind string, 
 		return m.applyPlatformMemberNotifications(ctx, req, op)
 	}
 	if preparedChange != nil {
-		if err = m.recheckLarkToolChangeLocked(ctx, *preparedChange); err != nil {
+		if err = m.recheckCapabilityToolChangeLocked(ctx, *preparedChange); err != nil {
 			m.mu.Unlock()
 			return platformMemberOperation{}, err
 		}
@@ -469,29 +448,37 @@ func (m *roomManager) applyPlatformMemberNotifications(ctx context.Context, req 
 		if next != nil {
 			op.Result = onboardingStep{Status: "applied", Version: next.Metadata().Version}
 		}
-	} else if op.GitLabConfig != nil {
-		var next gitlabNotificationView
-		next, err = m.configureGitLabNotifications(ctx, req.RoomIdentity, req.Input.NotificationVersion, *op.GitLabConfig)
+	} else if op.GroupConfig != nil {
+		var next notificationGroupView
+		next, err = m.configureNotificationGroup(ctx, req.RoomIdentity, req.Input.NotificationVersion, *op.GroupConfig)
 		op.Result = onboardingStep{Status: "applied", Version: next.Version}
 		if next.Version != 0 {
-			op.GitLabConfig = &next.Config
+			op.GroupConfig = &next.Config
 		}
-		if err == nil && (next.Applying || len(next.Errors) != 0 || next.Pending["events"] || next.Pending["todos"]) {
+		if err == nil && (next.Applying || len(next.Errors) != 0 || groupPending(next)) {
 			op.Result.ErrorCode = "source_apply_pending"
 			err = ErrConflict
 		}
 	} else if op.ScionConfig != nil {
 		admission := ctx.Value(platformMemberContextKey{}).(platformMemberAdmission)
-		key := notification.Key{Owner: req.RoomIdentity, Source: scionsettings.WorkitemsSourceID, SubscriptionID: admission.SubscriptionID}
-		var next scionsettings.Subscription
-		next, err = m.configureScionNotification(ctx, key, req.Input.NotificationVersion, *op.ScionConfig)
-		op.Result = onboardingStep{Status: "applied", Version: next.SubscriptionVersion}
+		id, _, ok := m.repositoryMemberSource(op.Account.Provider)
+		if !ok {
+			return m.finishPlatformMemberOperation(op, ErrRequest)
+		}
+		key := notification.Key{Owner: req.RoomIdentity, Source: id, SubscriptionID: admission.SubscriptionID}
+		raw, _ := json.Marshal(op.ScionConfig)
+		var next notification.State
+		next, err = m.configureSelectedNotification(ctx, key, req.Input.NotificationVersion, raw)
+		if next != nil {
+			op.Result = onboardingStep{Status: "applied", Version: next.Metadata().Version}
+		}
+
 	} else {
-		key := notification.Key{Owner: req.RoomIdentity, Source: larksettings.MessagesSourceID}
+		key := notification.Key{Owner: req.RoomIdentity, Source: m.rangeSourceID(op.Account.Provider)}
 		admission := ctx.Value(platformMemberContextKey{}).(platformMemberAdmission)
 		key.SubscriptionID = admission.SubscriptionID
-		var next larksettings.Subscription
-		next, err = m.configureLarkNotification(ctx, key, req.Input.NotificationVersion, *op.Config)
+		var next platforms.RangeObservation
+		next, err = m.configureRangeNotification(ctx, key, req.Input.NotificationVersion, *op.Config)
 		op.Result = onboardingStep{Status: "applied", Version: next.SubscriptionVersion}
 	}
 	return m.finishPlatformMemberOperation(op, err)
@@ -577,7 +564,7 @@ func (m *roomManager) servePlatformMember(w http.ResponseWriter, r *http.Request
 		return
 	}
 	action := strings.TrimPrefix(r.URL.Path, "/v1/platforms/member/")
-	if r.URL.Path == "/v1/platforms/chats" || r.URL.Path == "/v1/platforms/projects" {
+	if _, _, ok := m.platformCatalog.DirectoryMemberRoute(r.URL.Path); ok {
 		action = strings.TrimPrefix(r.URL.Path, "/v1/platforms/")
 	}
 	var result any
@@ -605,7 +592,7 @@ func (m *roomManager) servePlatformMember(w http.ResponseWriter, r *http.Request
 						Operations []platformMemberOperation `json:"operations"`
 					}{ops}
 				}
-			case "get", "chats", "projects":
+			case "get", "chats":
 				if req.Input == nil || req.OperationID != "" || req.SourceSeq != 0 {
 					err = ErrRequest
 				} else {
@@ -614,7 +601,12 @@ func (m *roomManager) servePlatformMember(w http.ResponseWriter, r *http.Request
 					if req.ObserveCurrent {
 						validVersion = action == "get" && minimal.PlatformVersion == 0
 					}
-					if !reflect.DeepEqual(minimal, *req.Input) || !tool.OpaqueID(minimal.PlatformID) || !validVersion || action == "get" && (req.Query != "" || req.PageToken != "") || action != "chats" && req.Type != "" || action == "chats" && req.Type != "" && req.Type != "group" && req.Type != "p2p" {
+					validDirectoryQuery := true
+					if action == "chats" {
+						_, app, selected := m.platformCatalog.DirectoryMemberRoute(r.URL.Path)
+						validDirectoryQuery = selected && app.Valid(platforms.DirectoryQuery{Type: req.Type, Query: req.Query, PageToken: req.PageToken}, true)
+					}
+					if !reflect.DeepEqual(minimal, *req.Input) || !tool.OpaqueID(minimal.PlatformID) || !validVersion || action == "get" && (req.Query != "" || req.PageToken != "") || action != "chats" && req.Type != "" || !validDirectoryQuery {
 						err = ErrRequest
 					} else if action == "get" {
 						if req.ObserveCurrent {
@@ -629,51 +621,26 @@ func (m *roomManager) servePlatformMember(w http.ResponseWriter, r *http.Request
 			}
 		}
 		m.mu.Unlock()
-		if err == nil && action == "projects" {
-			if req.PageToken != "" {
-				n, e := strconv.Atoi(req.PageToken)
-				if e != nil || n < 1 || n > 1000 {
-					err = ErrRequest
-				}
-			}
+		if err == nil && action == "chats" {
+			m.mu.Lock()
+			account, e := m.platformMemberAccountLocked(r.Context(), req)
+			m.mu.Unlock()
+			err = e
 			if err == nil {
-				var page gitlabtypes.ProjectPage
-				page, err = m.listGitLabProjects(r.Context(), req.projectsRequest())
+				var page platforms.DirectoryPage
+				page, account, err = m.queryDirectory(r.Context(), account.Identity.Provider, memberDirectoryRequest(req), platforms.DirectoryQuery{Type: req.Type, Query: req.Query, PageToken: req.PageToken}, true)
 				if err == nil {
 					m.mu.Lock()
-					account, checkErr := m.platformMemberAccountLocked(r.Context(), req)
+					_, err = m.checkAccountQueryLocked(r.Context(), memberDirectoryRequest(req), account.Identity.Provider, true, &account)
 					m.mu.Unlock()
-					err = checkErr
 					if err == nil {
-						result = struct {
-							PlatformID      string                   `json:"platform_id"`
-							PlatformVersion uint64                   `json:"platform_version"`
-							Account         platform.AccountIdentity `json:"account"`
-							gitlabtypes.ProjectPage
-						}{req.Input.PlatformID, req.Input.PlatformVersion, account.Identity, page}
+						app, _ := m.platformCatalog.Directory(account.Identity.Provider)
+						result = app.MemberResult(account, page)
 					}
 				}
 			}
 		}
-		if err == nil && action == "chats" {
-			var page lark.ChatPage
-			page, err = m.listLarkChats(r.Context(), req.chatsRequest())
-			if err == nil {
-				m.mu.Lock()
-				account, checkErr := m.checkLarkChatsLocked(r.Context(), req.chatsRequest(), nil)
-				m.mu.Unlock()
-				if checkErr != nil {
-					m.writeToolReadError(w, checkErr, "lark")
-					return
-				}
-				result = struct {
-					PlatformID      string                   `json:"platform_id"`
-					PlatformVersion uint64                   `json:"platform_version"`
-					Account         platform.AccountIdentity `json:"account"`
-					lark.ChatPage
-				}{req.Input.PlatformID, req.Input.PlatformVersion, account.Identity, page}
-			}
-		}
+
 	}
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -703,4 +670,25 @@ func (m *roomManager) checkPlatformMemberSourceLocked(req platformMemberRequest,
 		}
 	}
 	return nil
+}
+
+func (v platformMemberView) MarshalJSON() ([]byte, error) {
+	type wire platformMemberView
+	b, e := json.Marshal(wire(v))
+	if e != nil {
+		return nil, e
+	}
+	if v.Group == nil {
+		return b, nil
+	}
+	var fields map[string]json.RawMessage
+	if e = json.Unmarshal(b, &fields); e != nil {
+		return nil, e
+	}
+	raw, e := json.Marshal(v.Group)
+	if e != nil {
+		return nil, e
+	}
+	fields[v.groupKey] = raw
+	return json.Marshal(fields)
 }

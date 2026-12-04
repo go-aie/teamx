@@ -322,7 +322,7 @@
           <div id="members" class="members-compact"></div>
           <p id="notification-next-step" class="quiet" role="status" tabindex="-1" hidden></p>
           <details id="shared-inbox-settings" class="notification-channel"><summary>共享项目收件箱</summary>
-            <p class="quiet">共享一份 GitLab 项目活动，各成员独立阅读。加入后接收新记录。</p>
+            <p class="quiet">共享一份项目活动，各成员独立阅读。加入后接收新记录。</p>
             <div id="shared-inbox-members" aria-label="接收成员"></div>
             <button id="shared-inbox-save" class="text-button" type="button">保存接收成员</button>
             <button id="shared-inbox-refresh" class="text-button" type="button">刷新</button>
@@ -577,12 +577,12 @@
         <p id="workspace-root-hint" class="quiet">切换目录不搬迁文件，原目录保留。</p>
         <label id="workspace-repository-option" class="workspace-check"><input id="workspace-repository" type="checkbox">关联仓库 <span class="quiet">可选</span></label>
         <div id="workspace-git-fields" hidden>
-          <label for="workspace-kind">仓库类型</label><select id="workspace-kind" class="field-control"><option value="git">Git</option><option value="scion">Scion</option></select>
+          <label for="workspace-kind">仓库类型</label><select id="workspace-kind" class="field-control"><option value="git">Git</option></select>
           <label for="workspace-repo-url">仓库 HTTPS URL</label><input id="workspace-repo-url" type="url" placeholder="https://git.example.com/group/project.git" autocomplete="off" class="field-control">
           <label for="workspace-branch">首次 checkout 分支 <span class="quiet">可选</span></label><input id="workspace-branch" autocomplete="off" placeholder="留空使用仓库默认分支" class="field-control">
           <p id="workspace-git-auth-hint" class="quiet">使用服务端已有的 Git 认证。</p>
-          <label class="workspace-check"><input id="workspace-gitlab" type="checkbox"><span id="workspace-binding-label">绑定 GitLab</span></label>
-          <div id="workspace-gitlab-fields" hidden>
+          <label class="workspace-check"><input id="workspace-platform" type="checkbox"><span id="workspace-binding-label">绑定平台连接</span></label>
+          <div id="workspace-platform-fields" hidden>
             <label for="workspace-connection">平台</label>
             <select id="workspace-connection" class="field-control"><option value="">请选择已有连接</option></select>
             <button id="workspace-manage-platforms" class="text-button" type="button">管理平台</button>
@@ -789,10 +789,10 @@
     <form id="connection-form" class="workspace-form" autocomplete="off" hidden>
       <div class="connection-form-heading detail-header"><button id="connection-back" class="text-button back-button" type="button" aria-label="返回" title="返回"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button><h3 id="connection-title">添加平台</h3></div>
       <fieldset id="connection-fields">
-        <div id="connection-name-field" class="connection-field"><label for="connection-name">连接名称</label><input id="connection-name" maxlength="128" required placeholder="公司 GitLab" class="field-control"></div>
-        <div id="connection-provider-field" class="connection-field"><label for="connection-provider">平台类型</label><select id="connection-provider" class="field-control"><option value="gitlab">GitLab</option><option value="scion">Scion</option><option value="feishu">飞书</option><option value="lark">Lark</option></select></div>
+        <div id="connection-name-field" class="connection-field"><label for="connection-name">连接名称</label><input id="connection-name" maxlength="128" required placeholder="连接名称" class="field-control"></div>
+        <div id="connection-provider-field" class="connection-field"><label for="connection-provider">平台类型</label><select id="connection-provider" class="field-control"><option value="feishu">飞书</option><option value="lark">Lark</option></select></div>
         <div id="gitlab-service-application-row-slot" class="platform-settings-slot"></div>
-        <div id="connection-url-row" class="connection-field connection-field-wide"><label for="connection-url">实例地址</label><input id="connection-url" type="url" required placeholder="https://gitlab.example.com" class="field-control"></div>
+        <div id="connection-url-row" class="connection-field connection-field-wide"><label for="connection-url">实例地址</label><input id="connection-url" type="url" required placeholder="https://example.com" class="field-control"></div>
         <section id="onboarding-options" class="connection-field-wide onboarding-options" aria-label="接入后使用方式">
           <div id="onboarding-targets" class="notification-settings-row">
             <div><label for="onboarding-room">使用会话</label><select id="onboarding-room" class="field-control"></select></div>

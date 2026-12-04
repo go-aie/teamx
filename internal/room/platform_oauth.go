@@ -4,24 +4,22 @@ import (
 	"context"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
-	gitlab "github.com/go-aie/teamx/internal/platform/gitlabauth"
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
 
 const oauthRefreshWindow = 30 * time.Second
-const maxGitLabTokenUse = 5 * time.Minute
+const maxOAuthTokenUse = 5 * time.Minute
 
 type oauthRefreshFlight struct {
 	done   chan struct{}
 	cancel context.CancelFunc
 	err    error // published before closing done
 }
-type gitlabTokenLease struct {
+type oauthTokenLease struct {
 	applicationUse registry.OAuthApplicationUse
 	credential     platform.AccessCredential
 	account        registry.Account
@@ -49,7 +47,7 @@ func (m *roomManager) oauthAccountLocked(expected registry.Account) (registry.Ac
 		if c.ID != expected.PlatformID {
 			continue
 		}
-		a, _, err := m.gitlabAccount(file, c)
+		a, _, err := m.sourceAccount(file, c)
 		if err != nil {
 			return a, registry.OAuthCredential{}, err
 		}
@@ -58,18 +56,18 @@ func (m *roomManager) oauthAccountLocked(expected registry.Account) (registry.Ac
 		}
 		cred, app, err := registry.OAuthRecord(file, c.CredentialID)
 		if err == nil {
-			_, err = m.currentGitLabApplicationLocked(app)
+			_, err = m.currentSourceApplicationLocked(expected.Identity.Provider, app)
 		}
 		return a, cred, err
 	}
 	return registry.Account{}, registry.OAuthCredential{}, ErrConflict
 }
 
-// acquireGitLabToken is a waiting service boundary, never called with manager.mu
+// acquireSourceToken is a waiting service boundary, never called with manager.mu
 // held. The caller has already authorized the Room/member/business operation.
 // Each business request retains the lease through complete response settlement.
-func (m *roomManager) acquireGitLabToken(ctx context.Context, owner RoomIdentity, expected registry.Account, use time.Duration) (*gitlabTokenLease, error) {
-	if use <= 0 || use > maxGitLabTokenUse {
+func (m *roomManager) acquireSourceToken(ctx context.Context, owner RoomIdentity, expected registry.Account, use time.Duration) (*oauthTokenLease, error) {
+	if use <= 0 || use > maxOAuthTokenUse {
 		return nil, ErrRequest
 	}
 	refreshed := false
@@ -113,7 +111,7 @@ func (m *roomManager) acquireGitLabToken(ctx context.Context, owner RoomIdentity
 			}
 			_, app, e := registry.OAuthRecord(file, id)
 			if e == nil {
-				app, e = m.currentGitLabApplicationLocked(app)
+				app, e = m.currentSourceApplicationLocked(expected.Identity.Provider, app)
 			}
 			operation, eID := newOpaqueID()
 			if e == nil {
@@ -121,7 +119,7 @@ func (m *roomManager) acquireGitLabToken(ctx context.Context, owner RoomIdentity
 			}
 			var appUse registry.OAuthApplicationUse
 			if e == nil {
-				appUse, e = m.gitlabApplications().Begin(leaseCtx, app, operation)
+				appUse, e = m.sourceApplications(expected.Identity.Provider).Begin(leaseCtx, app, operation)
 			}
 			if e != nil {
 				cancel()
@@ -129,14 +127,14 @@ func (m *roomManager) acquireGitLabToken(ctx context.Context, owner RoomIdentity
 				return nil, e
 			}
 			leaseCtx = appUse.Context()
-			call := &platformCall{owner: owner, platformID: account.PlatformID, tool: "gitlab-token"}
+			call := &platformCall{owner: owner, platformID: account.PlatformID, tool: "oauth-token"}
 			call.Call = m.platformCalls.Register(call, cancel)
-			lease := &gitlabTokenLease{applicationUse: appUse, credential: platform.AccessCredential{Kind: "oauth", Token: platform.NewSecret(cred.AccessToken)}, account: account, ctx: leaseCtx, call: call}
+			lease := &oauthTokenLease{applicationUse: appUse, credential: platform.AccessCredential{Kind: "oauth", Token: platform.NewSecret(cred.AccessToken)}, account: account, ctx: leaseCtx, call: call}
 			if m.oauthLeases == nil {
-				m.oauthLeases = map[string]map[*gitlabTokenLease]bool{}
+				m.oauthLeases = map[string]map[*oauthTokenLease]bool{}
 			}
 			if m.oauthLeases[id] == nil {
-				m.oauthLeases[id] = map[*gitlabTokenLease]bool{}
+				m.oauthLeases[id] = map[*oauthTokenLease]bool{}
 			}
 			m.oauthLeases[id][lease] = true
 			m.mu.Unlock()
@@ -159,7 +157,7 @@ func (m *roomManager) acquireGitLabToken(ctx context.Context, owner RoomIdentity
 		}
 		m.mu.Unlock()
 
-		err = m.refreshGitLabToken(refreshCtx, expected, pending)
+		err = m.refreshSourceToken(refreshCtx, expected, pending)
 		cancel()
 		m.mu.Lock()
 		f.err = err
@@ -173,7 +171,7 @@ func (m *roomManager) acquireGitLabToken(ctx context.Context, owner RoomIdentity
 	}
 }
 
-func (m *roomManager) refreshGitLabToken(ctx context.Context, expected registry.Account, pending []<-chan struct{}) error {
+func (m *roomManager) refreshSourceToken(ctx context.Context, expected registry.Account, pending []<-chan struct{}) error {
 	// A canceled context is not settlement. The lease owner releases only after
 	// its HTTP body/process has actually finished, including cleanup.
 	if err := platforms.WaitCalls(ctx, pending); err != nil {
@@ -192,13 +190,13 @@ func (m *roomManager) refreshGitLabToken(ctx context.Context, expected registry.
 			_, app, e := registry.OAuthRecord(file, expected.Authorization.CredentialID)
 			err = e
 			if err == nil {
-				app, err = m.currentGitLabApplicationLocked(app)
+				app, err = m.currentSourceApplicationLocked(expected.Identity.Provider, app)
 			}
 			if err == nil {
 				operation, e := newOpaqueID()
 				err = e
 				if err == nil {
-					appUse, err = m.gitlabApplications().Begin(ctx, app, operation)
+					appUse, err = m.sourceApplications(expected.Identity.Provider).Begin(ctx, app, operation)
 				}
 			}
 		}
@@ -218,7 +216,7 @@ func (m *roomManager) refreshGitLabToken(ctx context.Context, expected registry.
 	tokens, queryErr := appUse.Refresh(ticket.RefreshToken, ticket.Evidence.UserID, ticket.Evidence.Scopes, transport)
 	outcome := "active"
 	if queryErr != nil {
-		outcome = gitlab.OAuthRefreshState(queryErr)
+		outcome = m.connectionProviders[expected.Identity.Provider].Runtime.OAuthAccess.RefreshOutcome(queryErr)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -249,9 +247,9 @@ func (m *roomManager) refreshGitLabToken(ctx context.Context, expected registry.
 	return queryErr
 }
 
-// finishGitLabToken must run after the bounded operation fully settles. A
+// finishSourceToken must run after the bounded operation fully settles. A
 // normal refresh does not invalidate a completed result; grant changes do.
-func (m *roomManager) finishGitLabToken(lease *gitlabTokenLease) error {
+func (m *roomManager) finishSourceToken(lease *oauthTokenLease) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	_, _, err := m.oauthAccountLocked(lease.account)
@@ -273,46 +271,47 @@ func (m *roomManager) finishGitLabToken(lease *gitlabTokenLease) error {
 	return err
 }
 
-// acquireGitLabAccess resolves material only for a single bounded operation.
+// acquireSourceAccess resolves material only for a single bounded operation.
 // Authorization is checked independently of token rotation. No business request
 // is retried at this boundary.
-func (m *roomManager) acquireGitLabAccess(ctx context.Context, owner RoomIdentity, account registry.Account, secret platform.Secret, use time.Duration) (context.Context, platform.AccessCredential, func() error, error) {
-	if account.Authorization.CredentialID == "" || !strings.Contains(" "+account.Authorization.Scopes+" ", " api ") {
+func (m *roomManager) acquireSourceAccess(ctx context.Context, owner RoomIdentity, account registry.Account, secret platform.Secret, use time.Duration) (context.Context, platform.AccessCredential, func() error, error) {
+	native := m.connectionProviders[account.Identity.Provider].Runtime.OAuthAccess
+	if !native.Complete() || !native.AllowAccess(account) {
 		return nil, platform.AccessCredential{}, nil, platform.ErrCredential
 	}
-	lease, err := m.acquireGitLabToken(ctx, owner, account, use)
+	lease, err := m.acquireSourceToken(ctx, owner, account, use)
 	if err != nil {
 		return nil, platform.AccessCredential{}, nil, err
 	}
-	return lease.ctx, lease.credential, func() error { return m.finishGitLabToken(lease) }, nil
+	return lease.ctx, lease.credential, func() error { return m.finishSourceToken(lease) }, nil
 }
 
-func (m *roomManager) gitlabAccountRead(owner RoomIdentity, account registry.Account, secret platform.Secret) gitlab.ReadAPI {
-	return func(ctx context.Context, path string, q url.Values, h http.Header, limit int64) (response gitlab.APIResponse, err error) {
-		reader, err := m.gitlabReads()
-		if err != nil {
-			return response, err
+func (m *roomManager) sourceAccountRead(owner RoomIdentity, account registry.Account, secret platform.Secret) platforms.AccountRead {
+	return func(ctx context.Context, path string, q url.Values, h http.Header, limit int64) (response platforms.SelectionHTTPResponse, err error) {
+		reader := m.connectionProviders[account.Identity.Provider].Runtime.AccountHTTP
+		if reader == nil {
+			return response, ErrRequest
 		}
-		useCtx, credential, finish, err := m.acquireGitLabAccess(ctx, owner, account, secret, 30*time.Second)
+		useCtx, credential, finish, err := m.acquireSourceAccess(ctx, owner, account, secret, 30*time.Second)
 		if err != nil {
 			return response, err
 		}
 		defer func() {
 			if checkErr := finish(); checkErr != nil {
-				response = gitlab.APIResponse{}
+				response = platforms.SelectionHTTPResponse{}
 				err = checkErr
 			}
 		}()
-		return reader.ReadAPI(useCtx, account.URL, credential, m.platformHTTP, path, q, h, limit)
+		return reader(useCtx, account.URL, credential, m.platformHTTP, path, q, h, limit)
 	}
 }
 
-func (m *roomManager) verifyGitlabAccountProject(ctx context.Context, owner RoomIdentity, a registry.Account, secret platform.Secret, project string, override func(context.Context, string, string, workspaceSecret) (int64, error)) (id int64, err error) {
-	reader, err := m.gitlabReads()
-	if err != nil {
-		return 0, err
+func (m *roomManager) verifyAccountProject(ctx context.Context, owner RoomIdentity, a registry.Account, secret platform.Secret, project string, override func(context.Context, string, string, workspaceSecret) (int64, error)) (id int64, err error) {
+	reader := m.connectionProviders[a.Identity.Provider].Runtime.VerifyProject
+	if reader == nil {
+		return 0, ErrRequest
 	}
-	useCtx, credential, finish, err := m.acquireGitLabAccess(ctx, owner, a, secret, 30*time.Second)
+	useCtx, credential, finish, err := m.acquireSourceAccess(ctx, owner, a, secret, 30*time.Second)
 	if err != nil {
 		return 0, err
 	}
@@ -325,15 +324,15 @@ func (m *roomManager) verifyGitlabAccountProject(ctx context.Context, owner Room
 	if override != nil {
 		return override(useCtx, a.URL, project, workspaceSecret{value: credential.Token.Reveal()})
 	}
-	return reader.VerifyProject(useCtx, a.URL, project, credential, m.platformHTTP)
+	return reader(useCtx, a.URL, project, credential, m.platformHTTP)
 }
 
 func (m *roomManager) selectionAccountRead(owner RoomIdentity, account registry.Account) func(context.Context, string, url.Values, http.Header, int64) (platforms.SelectionHTTPResponse, error) {
 	return func(ctx context.Context, path string, q url.Values, h http.Header, limit int64) (platforms.SelectionHTTPResponse, error) {
-		if account.Identity.Provider != "gitlab" {
+		if m.connectionProviders[account.Identity.Provider].Runtime.AccountHTTP == nil {
 			return platforms.SelectionHTTPResponse{}, ErrRequest
 		}
-		result, err := m.gitlabAccountRead(owner, account, platform.Secret{})(ctx, path, q, h, limit)
+		result, err := m.sourceAccountRead(owner, account, platform.Secret{})(ctx, path, q, h, limit)
 		return platforms.SelectionHTTPResponse{Data: result.Data, Header: result.Header, Status: result.Status, Bytes: result.Bytes}, err
 	}
 }

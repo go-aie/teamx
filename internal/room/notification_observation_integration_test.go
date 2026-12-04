@@ -139,7 +139,7 @@ func TestNotificationReplacementRechecksExactObservationAfterRemotePreparation(t
 			if err != nil || current == nil {
 				t.Fatal(current, err)
 			}
-			if change == "target" && !reflect.DeepEqual(current.Config.Groups.ChatIDs, []string{"oc_group_one", "oc_group_two"}) {
+			if change == "target" && !reflect.DeepEqual(rangeConfigForTest(current.Config).Groups.ChatIDs, []string{"oc_group_one", "oc_group_two"}) {
 				t.Fatal("lost B", current.Config)
 			}
 			if change == "progress" && (!current.LastCheck.Equal(updated.LastCheck) || current.Metrics.Calls != updated.Metrics.Calls || current.SubscriptionVersion != initial.SubscriptionVersion) {

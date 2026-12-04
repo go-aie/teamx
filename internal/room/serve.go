@@ -133,12 +133,12 @@ func runServerOnce(ctx context.Context, args []string, stdout, stderr io.Writer,
 				return err
 			}
 			if pending {
-				if err := refreshTeamDefaults(filepath.Join(layout.Release, "share", "teamx", "teams"), layout.Home); err != nil {
+				if err := refreshTeamDefaults(filepath.Join(layout.Release, "share", "teamx", "teams"), layout.Home, options.platformCatalog); err != nil {
 					return err
 				}
 			}
 			if !pending {
-				if err := initializeBundleRuntime(layout.Release, layout.Home, filepath.Join(layout.Root, "current", "bin", "dsh")); err != nil {
+				if err := initializeBundleRuntime(layout.Release, layout.Home, filepath.Join(layout.Root, "current", "bin", "dsh"), options.platformCatalog); err != nil {
 					return err
 				}
 			}
@@ -227,7 +227,7 @@ func runServerOnce(ctx context.Context, args []string, stdout, stderr io.Writer,
 	}
 	if startup.Deployment.Mode != "multi-user" && !explicit["room"] && !explicit["state-dir"] && !resetPending {
 		installationID := startup.installationID
-		startup, migrationErr = migrateModelConfiguration(startup, nil)
+		startup, migrationErr = migrateModelConfiguration(startup, nil, options.platformCatalog)
 		startup.installationID = installationID
 	}
 	startup.execution = selectedExecution

@@ -59,14 +59,14 @@ func (m *roomManager) toolAvailability(file registry.Snapshot, p registry.Record
 		return
 	}
 	executable := d.Executable
-	if d.Provider == "scion" && account.CLIProfile != nil {
-		execution, _ := m.scionProgram(account.CLIProfile)
+	if m.connectionProviders[d.Provider].Runtime.Program != nil && account.CLIProfile != nil {
+		execution, _ := m.selectedPlatformProgram(d.Provider, account.CLIProfile)
 		d.Executable = execution.Executable
 		d.Dependencies = execution.Dependencies
 		d.ProcessEnvironment = execution.ProcessEnvironment
 		executable = d.Executable
 	}
-	if d.Provider == "lark" && account.CLIProfile != nil {
+	if m.hasAccountCapabilities(d.Provider) && account.CLIProfile != nil {
 		if runtime, ok := m.connectionProviders[d.Provider].Runtime.Native.(interface {
 			Executable(platform.CLIProfile) string
 		}); ok {
@@ -93,10 +93,11 @@ func (m *roomManager) toolAvailability(file registry.Snapshot, p registry.Record
 	if !available {
 		s.UnavailableReason = "executable_unavailable"
 	}
-	// GitLab's HTTP adapters do not depend on its external CLI.
-	if d.Provider == "gitlab" || d.Provider == "lark" && available {
+	// Selected HTTP actions may operate independently of a tool executable.
+	reference, _ := m.platformCatalog.ReferenceApplication(d.Provider)
+	if reference.IndependentOfTool || m.platformCatalog.ProfileAuthorization(d.Provider) != nil && available {
 		s.Capabilities = append(s.Capabilities, "read")
-		if d.Provider == "lark" && !m.larkSupportsPin() {
+		if m.connectionProviders[d.Provider].Capability.SupportsPin != nil && !m.connectionProviders[d.Provider].Capability.SupportsPin() {
 			s.ActionDisabledReason = "Account-pinned actions are unavailable on this server."
 			return
 		}
@@ -124,9 +125,9 @@ func (m *roomManager) toolAvailability(file registry.Snapshot, p registry.Record
 						continue
 					}
 				}
-				if d.Provider == "lark" {
+				if m.hasAccountCapabilities(d.Provider) {
 					ready := false
-					for _, checked := range m.larkPlatformCapabilitiesLocked(p).Capabilities {
+					for _, checked := range m.platformCapabilityResultLocked(p).Capabilities {
 						if checked.Name == string(cap.Spec.Operation) && checked.State == "ready" {
 							ready = true
 						}

@@ -4,7 +4,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/notification"
@@ -18,16 +17,7 @@ const (
 	MaxIntervalSeconds     = 3600
 )
 
-type Config struct {
-	Enabled         bool                `json:"enabled"`
-	PlatformID      string              `json:"platform_id"`
-	Target          notification.Target `json:"target"`
-	Repository      string              `json:"repository"`
-	ObjectTypes     []string            `json:"object_types"`
-	IntervalSeconds int                 `json:"interval_seconds"`
-	BackfillSeconds int                 `json:"backfill_seconds"`
-	BackfillStart   time.Time           `json:"backfill_start,omitzero"`
-}
+type Config = notification.RepositoryConfig
 
 func DefaultConfig(id string) Config {
 	return Config{Enabled: true, PlatformID: id, ObjectTypes: []string{"issue"}, IntervalSeconds: DefaultIntervalSeconds}
@@ -45,15 +35,9 @@ func NormalizeConfig(c Config) (Config, error) {
 	return c, nil
 }
 
-type Binding struct {
-	PlatformID        string                   `json:"platform_id"`
-	Generation        string                   `json:"generation"`
-	Account           platform.AccountIdentity `json:"account"`
-	CredentialVersion uint64                   `json:"credential_version"`
-	Fingerprint       string                   `json:"fingerprint"`
-}
+type Binding = notification.AccountBinding
 
-func (b Binding) Valid() bool {
+func ValidBinding(b Binding) bool {
 	return tool.OpaqueID(b.PlatformID) && tool.OpaqueID(b.Generation) && b.Account.Valid() && b.Account.Provider == "scion" && ValidInstance(b.Account.Instance) && b.Account.Tenant == (platform.ExternalID{}) && b.Account.ID.Namespace == "scion:subject" && b.CredentialVersion > 0 && len(b.Fingerprint) == 64 && strings.Trim(b.Fingerprint, "0123456789abcdef") == ""
 }
 

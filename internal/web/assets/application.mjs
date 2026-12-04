@@ -66,9 +66,9 @@ export async function createApp(overrides = {}) {
   const interactionsUI = {};
   const connectionsUI = {};
   const onboardingUI = {};
-  const gitlabUI = {};
-  const larkUI = {};
-  const scionUI = {};
+  const sourceUI = {};
+  const profileUI = {};
+  const repositoryUI = {};
   const userMenuUI = {};
 
   const $ = (id) => document.getElementById(id);
@@ -612,13 +612,13 @@ export async function createApp(overrides = {}) {
   install(environmentUI, createEnvironment({env, runtime, layoutUI, conversationToolsUI}));
   install(conversationToolsUI, createConversationTools({env,runtime,roomsUI,layoutUI,filesUI,calendarUI,environmentUI}));
   install(workspaceUI, createWorkspace({
-    env, runtime, notificationsUI, membersUI, roomsUI, conversationUI, settingsUI, connectionsUI
+    env, runtime, notificationsUI, membersUI, roomsUI, conversationUI, settingsUI, connectionsUI, repositoryUI, sourceUI, profileUI
   }));
   install(notificationsUI, createNotifications({
-    env, membersUI, workspaceUI, runtime, roomsUI, settingsUI, connectionsUI, onboardingUI, layoutUI, scionUI, gitlabUI, larkUI
+    env, membersUI, workspaceUI, runtime, roomsUI, settingsUI, connectionsUI, onboardingUI, layoutUI, repositoryUI, sourceUI, profileUI
   }));
-  install(membersUI, createMembers({
-    env, runtime, notificationsUI, workspaceUI, onboardingUI, inboxUI, roomsUI, layoutUI, policyUI, conversationUI, connectionsUI, settingsUI, userMenuUI, larkUI
+  install(membersUI, createMembers({repositoryUI,sourceUI,
+    env, runtime, notificationsUI, workspaceUI, onboardingUI, inboxUI, roomsUI, layoutUI, policyUI, conversationUI, connectionsUI, settingsUI, userMenuUI, profileUI
   }));
   install(policyUI, createPolicy({
     env, membersUI, runtime, settingsUI, conversationUI
@@ -631,35 +631,38 @@ export async function createApp(overrides = {}) {
     calendarUI, filesUI, platformMessages,
     env, runtime, roomsUI, membersUI, settingsUI, onTimelineChanged:() => interactionsUI.renderPlatformInteractions(), workspaceUI, layoutUI, userMenuUI
   }));
-  let scionCards=null;
+  let repositoryCards=null;
   install(interactionsUI, createPlatformInteractions({
     env, runtime, conversationUI, settingsUI, roomsUI,
     cardFactories(context, providers){
       const selected=createSelectedPlatformCards(context,providers,connectionsUI);
-      scionCards=selected.scion;
+      repositoryCards=selected.scion;
       return selected.factories;
     }
   }));
   install(connectionsUI, createConnections({
-    env, settingsUI, runtime, scionUI, gitlabUI, larkUI, onboardingUI, workspaceUI, notificationsUI, membersUI
+    env, settingsUI, runtime, repositoryUI, sourceUI, profileUI, onboardingUI, workspaceUI, notificationsUI, membersUI
   }));
   install(onboardingUI, createOnboarding({
-    env, runtime, connectionsUI, larkUI, settingsUI, roomsUI, workspaceUI, notificationsUI, membersUI, gitlabUI, scionUI
+    env, runtime, connectionsUI, profileUI, settingsUI, roomsUI, workspaceUI, notificationsUI, membersUI, sourceUI, repositoryUI
   }));
   const platformSettings = createSelectedPlatformSettings({
     env, runtime, interactionsUI, connectionsUI, settingsUI, onboardingUI, notificationsUI, workspaceUI, roomsUI
   });
-  install(larkUI, {
-    ...platformSettings.lark.connection,
-    get notifications() { return platformSettings.lark.notifications; }
+  install(profileUI, {
+    ...platformSettings.profile.connection,
+    get notifications() { return platformSettings.profile.notifications; }
   });
-  install(gitlabUI, {
-    ...platformSettings.gitlab.connection,
-    get notifications() { return platformSettings.gitlab.notifications; }
+  install(sourceUI, {
+    ...platformSettings.source.connection,
+ get authorization(){return platformSettings.source.connection.authorization},
+ get pending(){return platformSettings.source.connection.pending},
+ get affected(){return platformSettings.source.connection.affected},
+    get notifications() { return platformSettings.source.notifications; }
   });
-  install(scionUI, {
-    ...platformSettings.scion.connection,
-    get notifications() { return platformSettings.scion.notifications; }
+  install(repositoryUI, {
+    ...platformSettings.repository.connection,
+    get notifications() { return platformSettings.repository.notifications; }
   });
 
   const globalScope = () => []; // Service changes fence all readers in the stream owner.
@@ -676,7 +679,7 @@ export async function createApp(overrides = {}) {
   // read the full subscription merely because the summary sidebar is open.
   let notificationSummaryPending = true;
   const notificationDiagnosticsVisible = () => active() && $("notification-detail").open &&
-    !!workspaceUI.workspaceView && ["gitlab", "messages", "workitems"].includes(workspaceUI.workspaceView.notificationChannel) &&
+    !!workspaceUI.workspaceView && [sourceUI.notifications?.channel,"messages","workitems"].filter(Boolean).includes(workspaceUI.workspaceView.notificationChannel) &&
     !workspaceUI.workspaceView.notificationHistory;
   function readError(topic, error) {
     if (topic === "messages") state.messagesReady = false;
@@ -772,11 +775,12 @@ export async function createApp(overrides = {}) {
     }
   }, () => active() && !!state.catalog, globalScope);
   register("models", settingsUI.readModels, () => active() && settingsUI.modelsNeedRead(), globalScope);
-  for (const [provider, feature, field] of [["gitlab", gitlabUI, "gitlabAuth"], ["lark", larkUI, "auth"], ["scion", scionUI, "scionAuth"]]) {
-    register(`authorization:${provider}`, feature.readAuthorization, () => active() && !!connectionsUI.platforms[field],
-      () => [...globalScope(), connectionsUI.platforms[field]?.session_id, connectionsUI.platforms.formVersion]);
+  for (const [provider, feature, readState] of platformSettings.authorizationReaders) {
+    register(`authorization:${provider}`, feature.readAuthorization, () => active() && !!readState(),
+      () => [...globalScope(), readState()?.session_id, connectionsUI.platforms.formVersion]);
   }
-  register("authorization:scion-card",options=>scionCards?.read(options),()=>active() && chatReadable() && !!scionCards?.pending(),roomScope);
+  const repositoryCardTopic = platformSettings.repositoryAuthorizationKey || "repository-card";
+  register(`authorization:${repositoryCardTopic}`,options=>repositoryCards?.read(options),()=>active() && chatReadable() && !!repositoryCards?.pending(),roomScope);
   function refreshDetails() {
     for (const topic of ["activity", "inbox", "policy"])
       if (resources[topic]) void resources[topic].refresh().catch(() => {});
@@ -785,7 +789,7 @@ export async function createApp(overrides = {}) {
   function refreshConfiguration({ reusePlatforms = false, reuseNotifications = false } = {}) {
     return Promise.allSettled([reusePlatforms ? workspaceUI.loadWorkspacePlatforms({ background: true, cached: true }) : resources.platforms.refresh(),
       reuseNotifications ? undefined : resources.notifications.refresh(), resources.tools.refresh(),
-      resources.models.refresh(), ...["gitlab", "lark", "scion","scion-card"].map(provider => resources[`authorization:${provider}`].refresh())]);
+      resources.models.refresh(), ...[...platformSettings.authorizationReaders.map(([provider])=>provider),repositoryCardTopic].map(provider => resources[`authorization:${provider}`].refresh())]);
   }
   const streamIdentity = () => ({ installation_id: state.installationID,
     service_epoch: state.managed ? state.catalog?.service_epoch : serverIdentity?.[1],
@@ -811,7 +815,7 @@ export async function createApp(overrides = {}) {
     }
     delete confirmedGlobalVersions[data.topic];
     if (data.topic === "notifications" && data.kind !== "diagnostics") notificationSummaryPending = true;
-    if (data.topic === "authorization") for (const provider of ["gitlab", "lark", "scion","scion-card"]) resources[`authorization:${provider}`].invalidate();
+    if (data.topic === "authorization") for (const provider of [...platformSettings.authorizationReaders.map(([provider])=>provider),repositoryCardTopic]) resources[`authorization:${provider}`].invalidate();
     else resources[data.topic]?.invalidate();
   }
   function wakeDetails() { for (const resource of Object.values(resources)) resource.wake(); }
@@ -870,8 +874,8 @@ export async function createApp(overrides = {}) {
     await settingsUI.openSettings("platforms");
   }
 
-  if (state.catalogConnected) await gitlabUI.restoreAuthorization();
-  if (state.catalogConnected) await larkUI.restoreAuthorization();
+  if (state.catalogConnected) await sourceUI.restoreAuthorization();
+  if (state.catalogConnected) await profileUI.restoreAuthorization();
 
   navigation.mount();
   lifecycle.mount();

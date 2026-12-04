@@ -65,7 +65,7 @@ export function createSelectedPlatformMessages(providers, contributions = messag
   };
 }
 
-import {createLarkSettings} from "./features/lark-settings.mjs";
+import {createLarkSettings,legacySelectionProvider,resetPreservationDetail} from "./features/lark-settings.mjs";
 import {createGitLabSettings} from "./features/gitlab-settings.mjs";
 import {createScionSettings} from "./features/scion-settings.mjs";
 import {spaceCapabilities} from "./space-context.mjs";
@@ -76,14 +76,18 @@ import {spaceCapabilities} from "./space-context.mjs";
 export function createSelectedPlatformSettings(context) {
   const lark = createLarkSettings(context);
   const scion = createScionSettings(context);
-  const gitlab = createGitLabSettings(context);
+  const source = createGitLabSettings(context);
   const gmail = {reconcile(){}};
   return {
-    gitlab, scion, lark,
+    source, scion, lark, profile:lark,
+    repository:scion,
+    repositoryAuthorizationKey:"scion-card",
+    authorizationReaders:[["gitlab",source.connection,()=>source.connection.authorization],["lark",lark.connection,()=>context.connectionsUI.platforms.auth],["scion",scion.connection,()=>context.connectionsUI.platforms.repositoryAuth],],
     reconcile(providers, identity) {
       gmail.reconcile(providers.some(p => p.provider === "gmail" && p.allowed), JSON.stringify(identity));
       lark.reconcile(providers.some(p => p.provider === "lark" && p.allowed) && spaceCapabilities().lark !== false, JSON.stringify(identity));
-      gitlab.reconcile(providers.some(p => p.provider === "gitlab" && p.allowed) && spaceCapabilities().gitlab !== false, JSON.stringify(identity));
+      source.reconcile(providers.some(p => p.provider === "gitlab" && p.allowed) && spaceCapabilities().gitlab !== false, JSON.stringify(identity));
+
       scion.reconcile(providers.some(p => p.provider === "scion" && p.allowed) && spaceCapabilities().scion !== false, JSON.stringify(identity));
     },
   };
@@ -92,5 +96,10 @@ export function createSelectedPlatformSettings(context) {
 // Absent providers keep the shared coordinator API inert; no platform imports,
 // DOM, state, requests or notification readers are created.
 function emptySettings(methods) {
-  return {connection:Object.fromEntries(methods.map(name=>[name,()=>undefined])),notifications:null,reconcile(){}};
+  return {connection:{supports:()=>false,separateNotifications:()=>false,backend:()=>null,...Object.fromEntries(methods.map(name=>[name,()=>undefined]))},notifications:null,reconcile(){}};
 }
+
+function emptySourceConnection(){return {isSelected:()=>false,supports:()=>false,option:()=>null,...Object.fromEntries(["readAuthorization","restoreAuthorization","resetApplicationEditor","setScopes","discover","renderAccount","cancel","editApplication","begin","clearConfirmation","setupFeedback","start","renderSave","configure","renderForm","resetForm","clearSecret","dismissConfirmation","hasApplicationDraft","resetApplicationSelection","backend","clearWorkspaceState"].map(name=>[name,()=>undefined]))}}
+
+export const selectedLegacySelectionProvider = legacySelectionProvider;
+export function selectedResetPreservationDetail(capabilities) { return resetPreservationDetail(capabilities); }

@@ -114,3 +114,17 @@ extension.Extension{
 `Input` 是纯本地的 Encode／Decode／Codec 合同，用于现有 JSONL 输入保存、读取和分组；它不开放存储 Provider 或 Repository。注册时可省略，实际持久投递必须提供；已经保存的分区缺 codec 时明确拒绝打开。`Project` 可选，用于同一份保存内容的人类／Agent 投影，读取不能要求远端在线。
 
 完整实现与可重复验收见[外部通知 module](../testdata/external-notification/README.md)。该例在服务停止时写入隔离来源的显式 opt-in 快照，再由正常启动、来源 Runner 与 Inbox owner 完成持久投递；验证重开与缺 codec 的保护。它没有新增通用订阅配置 API；已有飞书 UI／授权／订阅操作继续使用原 owner。新增平台的账号、配置 UI 和授权属于对应产品接入工作。
+
+## 账号元数据查询贡献（M1）
+
+`Extension.Accounts` 的 `account.Declaration.Queries` 声明当前搜索／分页形状的普通账号列表：`Query` 仅含 `Query`／`PageToken`，`QueryResult` 仅含 `Candidates`，`QueryFunc` 使用现有已准入的 `QueryAccess`。普通查询不接收 Selection 的输入、草稿或 `Submit`，也不返回项目／聊天选择证据。`Routes` 提供精确 `POST` 路径、操作名及 `human`／`member` 调用类别，`Commands` 在 `platforms` 下配置现有 flag parser 并构造成员请求。公开声明由同一 Compose 转换为唯一 Catalog；不公开完整内部 Definition、Room manager、Store 或 writer。
+
+Compose 校验重复操作、路径／命令冲突、核心保留路径及未声明操作，复制声明切片，不调用 Bind 或 parser。Space 绑定所选连接时绑定查询一次；实际请求才获得一个已准入账号的有界访问。宿主持有身份／连接版本检查、Call、取消和返回前复查；普通查询不会创建 Selection、订阅或操作回执。CLI parser 只构造原有请求，服务端继续执行准入。
+
+生产消费者包括 GitLab 项目列表和 Scion 仓库列表，见[项目实现](../internal/app/builtinplatforms/gitlab/projects.go)、[仓库实现](../internal/app/builtinplatforms/scion/repositories.go)和[M1 记录](implementation/architecture/platform-modularization-m1.zh.md)。内置 `BindAccountQuery` 只适配已有原生查询的列表部分，不复制查询算法。精确对象核验由 Selection／成员配置操作发起，继续复用原生核验和账号准入、Call 及版本复查，不依赖普通列表贡献。
+
+人类 `/v1/platform/gitlab/projects`、成员 `/v1/platforms/projects` 及 `platforms projects` 均由所选贡献装配；未选 GitLab 时不提供这些入口。历史 `/v1/platforms/member/projects` 别名保留原访问限制，不向 Agent 执行凭据新增许可。授权／回调／部署管理不属于此只读贡献。
+
+M1 的公开声明测试覆盖转换、快照和绑定回调；独立入口构建使用内置 GitLab 贡献。它不代表任意外部平台的认证、原生读取、完整 UI 或全部能力已经通过独立作者验收；这些联合出口仍在 M3。
+
+内部 `LegacyMember` 是现有 Scion schema 4 成员参数、配置和回执的协议适配；新来源使用 `Settings`／`MemberConfig`，不因同样读取仓库而继承该协议。现有 CLI `Authentication` 只描述固定的人类原生授权操作，不作为 OAuth callback、飞书 grant 等原生流程的统一状态机。账号 HTTP／CLI 访问机制的提取随对应 M2 调用族完成；本次列表合同收窄没有增加任意 HTTP／进程执行权限，也未提前公开其余内部能力。

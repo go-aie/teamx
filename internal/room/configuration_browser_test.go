@@ -66,7 +66,7 @@ func TestConfigurationObservationBrowser(t *testing.T) {
 			h.m.mu.Lock()
 			current, err := h.m.currentLarkForTargetLocked(id.RoomIdentity, h.c.ID, cfg.Target)
 			h.m.mu.Unlock()
-			if err != nil || current == nil || current.SubscriptionVersion != initial.SubscriptionVersion+1 || len(current.Config.Groups.ChatIDs) != 2 || current.Baseline != initial.Baseline {
+			if err != nil || current == nil || current.SubscriptionVersion != initial.SubscriptionVersion+1 || len(rangeConfigForTest(current.Config).Groups.ChatIDs) != 2 || current.Baseline != initial.Baseline {
 				t.Fatal("notification conflict overwrote configuration/baseline", current, err)
 			}
 			policy, err := h.svc.store.readPolicy(id)

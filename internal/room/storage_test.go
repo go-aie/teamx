@@ -24,8 +24,8 @@ func sampleRoom() RoomSnapshot {
 		RoomIdentity: RoomIdentity{RoomID: "design-review", RoomInstance: "room-1"},
 		LatestSeq:    2, Revision: 5,
 		Messages: []RoomMessage{
-			{Seq: 1, ClientMessageID: "post-1", Author: Author{"human", "user"}, Text: "请 review", CreatedAt: time.Date(2026, 10, 31, 1, 0, 0, 0, time.UTC)},
-			{Seq: 2, ClientMessageID: "post-2", Author: Author{"agent", "reviewer"}, Text: "已查看", ReplyTo: 1, CreatedAt: time.Date(2026, 10, 31, 1, 1, 0, 0, time.UTC)},
+			{Seq: 1, ClientMessageID: "post-1", Author: Author{Kind: "human", ID: "user"}, Text: "请 review", CreatedAt: time.Date(2026, 10, 31, 1, 0, 0, 0, time.UTC)},
+			{Seq: 2, ClientMessageID: "post-2", Author: Author{Kind: "agent", ID: "reviewer"}, Text: "已查看", ReplyTo: 1, CreatedAt: time.Date(2026, 10, 31, 1, 1, 0, 0, time.UTC)},
 		},
 		Members: []MemberState{{AgentID: "reviewer", MembershipID: "membership-1", ReadThrough: 1, Runner: RunnerConfig{Kind: "dsh", Profile: "fixture-" + "review-once"}}},
 	}

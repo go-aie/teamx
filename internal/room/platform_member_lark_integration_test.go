@@ -91,33 +91,33 @@ func TestPlatformMemberLarkCLIConfiguresRangesAndConditions(t *testing.T) {
 		h.m.mu.Lock()
 		current, readErr := h.m.currentLarkForTargetLocked(req.RoomIdentity, h.c.ID, cfg.Target)
 		h.m.mu.Unlock()
-		if readErr != nil || current == nil || current.SubscriptionVersion != version || current.Baseline != initial.Baseline || current.Config.BackfillStart != initial.Config.BackfillStart || current.Config.IntervalSeconds != 61 || !reflect.DeepEqual(current.Config, *op.Config) {
+		if readErr != nil || current == nil || current.SubscriptionVersion != version || current.Baseline != initial.Baseline || current.Config.BackfillStart != initial.Config.BackfillStart || current.Config.IntervalSeconds != 61 || !reflect.DeepEqual(current.Config, rangeConfigForTest(op.Config)) {
 			t.Fatal("configuration or original baseline lost", current, op, readErr)
 		}
 		return op
 	}
 	op := apply("--remove-chat-id", "oc_inaccessible", "--group-at-me", "true", "--group-at-all", "false")
-	if len(op.Chats) != 0 || op.Config.Enabled || !reflect.DeepEqual(op.Config.Groups.ChatIDs, []string{"oc_group_one"}) || op.Config.Groups.AtAll || !reflect.DeepEqual(op.Config.Private, initial.Config.Private) {
+	if len(op.Chats) != 0 || op.Config.Enabled || !reflect.DeepEqual(rangeConfigForTest(op.Config).Groups.ChatIDs, []string{"oc_group_one"}) || rangeConfigForTest(op.Config).Groups.AtAll || !reflect.DeepEqual(rangeConfigForTest(op.Config).Private, rangeConfigForTest(initial.Config).Private) {
 		t.Fatal(op)
 	}
 	op = apply("--group-scope", "all", "--group-enabled", "true", "--private-enabled", "false")
-	if !op.Config.Enabled || !op.Config.Groups.Enabled || op.Config.Groups.Scope != "all" || len(op.Chats) != 0 {
+	if !op.Config.Enabled || !rangeConfigForTest(op.Config).Groups.Enabled || rangeConfigForTest(op.Config).Groups.Scope != "all" || len(op.Chats) != 0 {
 		t.Fatal(op)
 	}
 	op = apply("--group-scope", "specified", "--group-chat-id", "oc_group_two", "--group-chat-id", "oc_group_one", "--group-message-mode", "mentions", "--group-at-me", "true", "--group-at-all", "false", "--private-enabled", "false")
-	if len(op.Chats) != 2 || op.Chats[0].ID != "oc_group_two" || !reflect.DeepEqual(op.Config.Groups.ChatIDs, []string{"oc_group_one", "oc_group_two"}) || op.Config.Private.Enabled || op.Config.Groups.AtAll {
+	if len(op.Chats) != 2 || selectionChat(op.Chats[0]).ID != "oc_group_two" || !reflect.DeepEqual(rangeConfigForTest(op.Config).Groups.ChatIDs, []string{"oc_group_one", "oc_group_two"}) || rangeConfigForTest(op.Config).Private.Enabled || rangeConfigForTest(op.Config).Groups.AtAll {
 		t.Fatal(op)
 	}
 	op = apply("--private-enabled", "true", "--group-enabled", "false")
-	if !op.Config.Private.Enabled || op.Config.Private.Scope != "specified" || !reflect.DeepEqual(op.Config.Private.ChatIDs, []string{"oc_private"}) || op.Config.Groups.Enabled {
+	if !rangeConfigForTest(op.Config).Private.Enabled || rangeConfigForTest(op.Config).Private.Scope != "specified" || !reflect.DeepEqual(rangeConfigForTest(op.Config).Private.ChatIDs, []string{"oc_private"}) || rangeConfigForTest(op.Config).Groups.Enabled {
 		t.Fatal("private enable changed its existing specified range", op)
 	}
 	op = apply("--private-scope", "all")
-	if op.Config.Private.Scope != "all" || !reflect.DeepEqual(op.Config.Private.ChatIDs, []string{"oc_private"}) {
+	if rangeConfigForTest(op.Config).Private.Scope != "all" || !reflect.DeepEqual(rangeConfigForTest(op.Config).Private.ChatIDs, []string{"oc_private"}) {
 		t.Fatal(op)
 	}
 	op = apply("--group-chat-id", "", "--private-enabled", "false")
-	if op.Config.Enabled || op.Config.Groups.Enabled || op.Config.Private.Enabled || len(op.Config.Groups.ChatIDs) != 0 || op.Input.Groups.ChatIDs == nil {
+	if op.Config.Enabled || rangeConfigForTest(op.Config).Groups.Enabled || rangeConfigForTest(op.Config).Private.Enabled || len(rangeConfigForTest(op.Config).Groups.ChatIDs) != 0 || op.Input.Groups.ChatIDs == nil {
 		t.Fatal("explicit clear or last-source shutdown was lost", op)
 	}
 	after, err := os.ReadFile(h.m.toolBindingsPath(req.RoomIdentity))
@@ -166,13 +166,13 @@ func TestPlatformMemberLarkReplacementUnknownReceiptSurvivesRestart(t *testing.T
 	req.ServiceInfo = svc.info
 	r := managerHTTP(reopened, "/v1/platforms/member/notifications", req)
 	var op platformMemberOperation
-	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &op) != nil || op.Status != "unknown" || len(op.Chats) != 1 || op.Chats[0].ID != "oc_group_two" || !reflect.DeepEqual(op.Input, *req.Input) {
+	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &op) != nil || op.Status != "unknown" || len(op.Chats) != 1 || selectionChat(op.Chats[0]).ID != "oc_group_two" || !reflect.DeepEqual(op.Input, *req.Input) {
 		t.Fatal(r.Code, r.Body.String())
 	}
 	reopened.mu.Lock()
 	current, err := reopened.currentLarkForTargetLocked(req.RoomIdentity, req.Input.PlatformID, platformMemberTarget(req.member()))
 	reopened.mu.Unlock()
-	if err != nil || current == nil || current.SubscriptionVersion != 1 || current.Config.Enabled || !reflect.DeepEqual(current.Config.Groups.ChatIDs, []string{"oc_group_two"}) {
+	if err != nil || current == nil || current.SubscriptionVersion != 1 || current.Config.Enabled || !reflect.DeepEqual(rangeConfigForTest(current.Config).Groups.ChatIDs, []string{"oc_group_two"}) {
 		t.Fatal("unknown replacement was replayed or lost", current, err)
 	}
 	req.OperationID, _ = newOpaqueID()

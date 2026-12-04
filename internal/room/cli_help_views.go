@@ -1,6 +1,8 @@
 package room
 
 import (
+	"bytes"
+	"context"
 	"strings"
 
 	"github.com/go-aie/teamx/internal/app/platforms"
@@ -11,9 +13,11 @@ import (
 func rootHelpText(env func(string) string, catalog *platforms.Catalog) string {
 	shared := env("TEAMX_TOOL_CONTRACT") == sharedToolsContract
 	agent := env("TEAMX_AGENT_ID") != "" || env("TEAMX_MEMBERSHIP_ID") != ""
-	text := rootCLIHelp
-	if catalog.OAuthApplications("gitlab") == nil {
-		text = strings.ReplaceAll(text, "  access gitlab-applications     List/configure/settle hosted OAuth applications locally (--config FILE)\n", "")
+	text := strings.Replace(rootCLIHelp, "skill/list/connect/selection/chats/projects/member", platformCommandNames(catalog), 1)
+	for _, d := range catalog.Definitions() {
+		if d.OAuthApplications != nil {
+			text += d.OAuthApplications.Help
+		}
 	}
 	if agent {
 		text = `Usage: teamx COMMAND [--help]
@@ -47,7 +51,7 @@ Member business commands:
 	}
 	if agent {
 		if connections {
-			text += "  platforms skill/list/connect/selection/chats/projects/member  Account and current-member setup (--help)\n"
+			text += "  platforms " + platformCommandNames(catalog) + "  Account and current-member setup (--help)\n"
 		}
 	}
 	if agent {
@@ -113,7 +117,7 @@ func localCLIHelp(args []string, env func(string) string, catalog *platforms.Cat
 			return calendarHelpText(op)
 		case "platforms":
 			if op == "" {
-				return platformConnectHelp, true
+				return platformDirectoryHelp(catalog), true
 			}
 			if op == "connect" {
 				return platformConnectDirectory, true
@@ -129,9 +133,14 @@ func localCLIHelp(args []string, env func(string) string, catalog *platforms.Cat
 	if len(path) == 3 && path[0] == "platforms" {
 		switch path[1] {
 		case "connect":
-			return platformConnectHelpText(path[2])
+			return platformConnectHelpWithCatalog(path[2], catalog)
 		case "selection":
-			return platformSelectionHelpText(path[2])
+			if _, ok := platformSelectionHelpText(path[2]); !ok {
+				return "", false
+			}
+			var output bytes.Buffer
+			err := runPlatformSelectionCLIWithCatalog(context.Background(), []string{path[2], "--help"}, &output, &output, env, nil, catalog)
+			return output.String(), err == nil
 		}
 	}
 	return "", false

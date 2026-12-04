@@ -87,11 +87,9 @@ func TestScionAccountSelectionLoginBrowser(t *testing.T) {
 				connectionID, _ := newOpaqueID()
 				old = platformTestSave(t, m, managedPlatformRequest{ServiceEpoch: m.epoch, Caller: humanCaller, ID: connectionID, Name: "Scion", Provider: "scion", URL: "https://scion.invalid", CLIProfile: view.Profile})
 				old = verifyScion(t, m, old)
-				m.mu.Lock()
-				_, err := m.logoutScionLocked(scionAuthRequest{URL: old.URL, Profile: old.CLIProfile, Affected: []scionAuthPlatform{{ID: old.ID, Version: old.Version}}})
-				m.mu.Unlock()
-				if err != nil {
-					t.Fatal(err)
+				response := managerHTTP(m, "/v1/platforms/scion/logout", scionAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, URL: old.URL, Profile: old.CLIProfile, Affected: []scionAuthPlatform{{ID: old.ID, Version: old.Version}}})
+				if response.Code != 200 {
+					t.Fatal(response.Code, response.Body.String())
 				}
 			}
 			source, err := h.svc.room.Call[PostReceipt](t.Context(), PostMessage{RoomIdentity: h.room.RoomIdentity, Caller: humanCaller, ClientMessageID: "scion-login-request", Text: "接入 Scion"})

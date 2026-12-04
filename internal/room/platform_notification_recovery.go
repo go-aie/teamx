@@ -78,9 +78,7 @@ func (m *roomManager) resumeNotificationSubscriptionsLocked(id, provider string,
 	}
 	return nil
 }
-func (m *roomManager) resumeGitLabSubscriptionsLocked(id string, verified bool) error {
-	return m.resumeNotificationSubscriptionsLocked(id, "gitlab", verified)
-}
+
 func (m *roomManager) startPlatformNotifications() error {
 	m.mu.Lock()
 	file, err := m.platforms.Load()

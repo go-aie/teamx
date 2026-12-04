@@ -44,10 +44,7 @@ func newOpaqueID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-type Author struct {
-	Kind string `json:"kind"` // human, agent or integration
-	ID   string `json:"id"`
-}
+type Author = identity.Author
 
 type RoomMessage struct {
 	Attachments        []RoomAttachment   `json:"attachments,omitempty"`

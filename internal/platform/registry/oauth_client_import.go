@@ -25,17 +25,17 @@ type OAuthClientImport struct {
 }
 
 func (OAuthClientImport) Format(s fmt.State, _ rune) { fmt.Fprint(s, "[REDACTED OAuth client import]") }
-func validOAuthClientImport(v OAuthClientImport) bool {
+func validOAuthClientImport(v OAuthClientImport, scopes func([]string) bool) bool {
 	_, origin, err := Normalize("OAuth", v.Origin)
-	return err == nil && origin == v.Origin && validRestartID(v.ID) && platform.ValidCredential(v.ClientID) && platform.ValidCredential(v.ClientSecret) && validRedirect(v.RedirectURI) && GitLabLoginScopes(v.Scopes) && v.ActorID != "" && len(v.ActorID) <= 1024 && v.State == "owner_verification_required" && !v.CreatedAt.IsZero()
+	return err == nil && origin == v.Origin && validRestartID(v.ID) && platform.ValidCredential(v.ClientID) && platform.ValidCredential(v.ClientSecret) && validRedirect(v.RedirectURI) && scopes != nil && scopes(v.Scopes) && v.ActorID != "" && len(v.ActorID) <= 1024 && v.State == "owner_verification_required" && !v.CreatedAt.IsZero()
 }
-func validateOAuthClientImports(file Snapshot) error {
+func validateOAuthClientImports(file Snapshot, scopes func([]string) bool) error {
 	if len(file.OAuthClientImports) > 100 {
 		return ErrInvalid
 	}
 	ids := map[string]bool{}
 	for i, v := range file.OAuthClientImports {
-		if !validOAuthClientImport(v) || ids[v.ID] {
+		if !validOAuthClientImport(v, scopes) || ids[v.ID] {
 			return ErrInvalid
 		}
 		ids[v.ID] = true
@@ -81,7 +81,8 @@ func (m *Manager) importOAuthClient(input OAuthClientImport, replaceID string) (
 		return "", err
 	}
 	input.State, input.CreatedAt = "owner_verification_required", time.Now().UTC()
-	if !validOAuthClientImport(input) {
+	_, schema, selected := legacyOAuthSchema(m.oauthSchemas)
+	if !selected || !validOAuthClientImport(input, schema.Source.LoginScopes) {
 		return "", ErrRequest
 	}
 	if replaceID != "" {
@@ -128,10 +129,4 @@ func (m *Manager) importOAuthClient(input OAuthClientImport, replaceID string) (
 		return "", err
 	}
 	return input.ID, nil
-}
-
-// GitLabLoginScopes limits imported grants to the implemented API and optional
-// Git-over-HTTP capabilities; never silently expands an existing grant.
-func GitLabLoginScopes(scopes []string) bool {
-	return slices.Equal(scopes, []string{"api"}) || slices.Equal(scopes, []string{"api", "write_repository"})
 }

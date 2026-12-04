@@ -444,7 +444,7 @@ func TestPlatformMemberCurrentConcurrentReservationAndFrozenAdmission(t *testing
 							t.Fatal(err)
 						}
 					} else {
-						cfg := *pending.GitLabConfig
+						cfg := *pending.GroupConfig
 						cfg.Enabled = false
 						if _, err := m.configureGitLabNotifications(t.Context(), req.RoomIdentity, 0, cfg); err != nil {
 							t.Fatal(err)

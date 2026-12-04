@@ -4,6 +4,7 @@ package lark
 
 import (
 	"context"
+	"github.com/go-aie/teamx/internal/platform/larkauth"
 	"os"
 	"runtime"
 	"slices"
@@ -35,7 +36,7 @@ func TestRealLarkPermissionCheck(t *testing.T) {
 	if err != nil || result.Account != v.Account || result.CheckedAt.IsZero() {
 		t.Fatal("check:", ErrorCode(err))
 	}
-	requested, err := result.RequestScopes()
+	requested, err := larkauth.RequestScopes(result)
 	if err != nil {
 		t.Fatal("request scope calculation:", ErrorCode(err))
 	}

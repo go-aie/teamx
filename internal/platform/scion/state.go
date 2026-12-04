@@ -63,7 +63,7 @@ func (s State) Metadata() notification.Metadata {
 }
 func (s State) Validate(owner platform.RoomIdentity) error {
 	c, e := NormalizeConfig(s.Config)
-	if e != nil || !reflect.DeepEqual(c, s.Config) || owner != s.RoomIdentity || owner.RoomID == "" || owner.RoomInstance == "" || !tool.OpaqueID(s.SubscriptionID) || s.SubscriptionVersion == 0 || !s.Binding.Valid() || s.Binding.PlatformID != c.PlatformID || !s.Repository.Valid() || s.Repository.Name != c.Repository || s.Baseline.IsZero() && (c.Enabled || len(s.Observed)+len(s.Inbox) > 0 || !s.Discovery.LastFull.IsZero()) || s.Observed == nil || s.Inbox == nil || s.Discovery.Limit < 200 || s.Discovery.Limit > MaxDiscoveryLimit || s.RuntimeState.Validate(c.Enabled) != nil || !s.Baseline.IsZero() && !c.BackfillStart.IsZero() && !c.BackfillStart.Equal(s.Baseline) {
+	if e != nil || !reflect.DeepEqual(c, s.Config) || owner != s.RoomIdentity || owner.RoomID == "" || owner.RoomInstance == "" || !tool.OpaqueID(s.SubscriptionID) || s.SubscriptionVersion == 0 || !settings.ValidBinding(s.Binding) || s.Binding.PlatformID != c.PlatformID || !s.Repository.Valid() || s.Repository.Name != c.Repository || s.Baseline.IsZero() && (c.Enabled || len(s.Observed)+len(s.Inbox) > 0 || !s.Discovery.LastFull.IsZero()) || s.Observed == nil || s.Inbox == nil || s.Discovery.Limit < 200 || s.Discovery.Limit > MaxDiscoveryLimit || s.RuntimeState.Validate(c.Enabled) != nil || !s.Baseline.IsZero() && !c.BackfillStart.IsZero() && !c.BackfillStart.Equal(s.Baseline) {
 		return notification.ErrInvalid
 	}
 	for k, o := range s.Observed {

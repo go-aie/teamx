@@ -1,7 +1,8 @@
+import {selectedLegacySelectionProvider} from "../platform-contributions.mjs";
 // A small page projection; business fields and durable records stay unchanged.
 export function interactionView(op) {
   const selection=!!op.input;
-  const provider=selection ? op.input.provider || "lark" : op.provider;
+  const provider=selection ? op.input.provider || selectedLegacySelectionProvider : op.provider;
   const kind=selection ? op.input.kind : op.interaction?.kind;
   return {id:op.operation_id,operationType:selection ? "selection" : "connect",provider,kind,
     agentID:op.agent_id,membershipID:op.membership_id,sourceSeq:op.source_seq,

@@ -39,7 +39,7 @@ func TestWorkspaceMemberDirectoryNormalizationAndOwnership(t *testing.T) {
 		t.Fatal("empty directory map differs from absent map in snapshot comparison")
 	}
 	input := workspaceConfig{MemberDirectories: map[string]string{"member-a": "/tmp/中文 项目/../project", "member-b": ""}}
-	w, err := normalizeWorkspace(input, true)
+	w, err := normalizeWorkspaceForTest(input, true)
 	if err != nil || w.MemberDirectories["member-a"] != "/tmp/project" || len(w.MemberDirectories) != 1 {
 		t.Fatal(w, err)
 	}
@@ -57,7 +57,7 @@ func TestWorkspaceMemberDirectoryNormalizationAndOwnership(t *testing.T) {
 		t.Fatal("request map alias")
 	}
 	for _, dir := range []string{"relative", "~/project", "$HOME/project", "/tmp/a\nproject", "/tmp/\x00", "/" + strings.Repeat("a", 4097)} {
-		if _, err := normalizeWorkspace(workspaceConfig{MemberDirectories: map[string]string{"member-a": dir}}, true); err == nil {
+		if _, err := normalizeWorkspaceForTest(workspaceConfig{MemberDirectories: map[string]string{"member-a": dir}}, true); err == nil {
 			t.Fatal("accepted invalid path", dir)
 		}
 	}
@@ -210,7 +210,7 @@ func TestExternalWorkspaceOmitsManagedRepositoryGuidanceAndCredentials(t *testin
 	if got := memberWorkspaceInstructions(w, member); got != "member role" {
 		t.Fatal(got)
 	}
-	if got := memberWorkspaceToolEnv(w, member); !reflect.DeepEqual(got, map[string]string{"ROLE": "developer"}) {
+	if got := memberWorkspaceToolEnvForTest(w, member); !reflect.DeepEqual(got, map[string]string{"ROLE": "developer"}) {
 		t.Fatal(got)
 	}
 	if len(member.ToolEnv) != 4 {

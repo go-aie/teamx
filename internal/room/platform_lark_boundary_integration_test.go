@@ -65,6 +65,9 @@ func TestSelectedLarkChatQueryUsesFixedAudienceAndRejectsLateResult(t *testing.T
 
 		return larktypes.ChatPage{Chats: []larktypes.Chat{{ID: "oc_result", Mode: "group", Name: "must-discard-after-revision"}}}, nil
 	}}
+	if d, ok := h.m.platformCatalog.Directory("lark"); ok {
+		selected.Directory = d.Bind(selected.Runtime)
+	}
 	h.m.connectionProviders["lark"] = selected
 	req := larkChatsRequest{ServiceEpoch: h.m.epoch, RoomIdentity: h.room.RoomIdentity, Caller: humanCaller, PlatformID: h.c.ID, PlatformVersion: h.c.Version, Type: "all"}
 	if page, err := h.m.listLarkChats(t.Context(), req); err != nil || len(page.Chats) != 1 {
@@ -84,6 +87,9 @@ func TestSelectedLarkChatQueryUsesFixedAudienceAndRejectsLateResult(t *testing.T
 		t.Fatal("query bypassed or Call leaked", queries)
 	}
 	selected.Runtime.Native = struct{}{}
+	if d, ok := h.m.platformCatalog.Directory("lark"); ok {
+		selected.Directory = d.Bind(selected.Runtime)
+	}
 	h.m.connectionProviders["lark"] = selected
 	current := platformTestList(t, h.m)
 	for _, c := range current {
@@ -119,6 +125,9 @@ func TestSelectedLarkLegacyMessagesAndMissingCapability(t *testing.T) {
 		}
 		return json.RawMessage(`{"selected":true}`), nil
 	}
+	if d, ok := h.m.platformCatalog.Directory("lark"); ok {
+		selected.Directory = d.Bind(selected.Runtime)
+	}
 	h.m.connectionProviders["lark"] = selected
 	req := larkReadRequest{ServiceInfo: h.svc.info, Tool: h.c.ToolEntryID, Caller: agentCaller(h.members[0].AgentID, h.members[0].MembershipID), MessageID: "om_selected"}
 	if _, err := h.m.readLark(t.Context(), req); err != nil {
@@ -129,8 +138,12 @@ func TestSelectedLarkLegacyMessagesAndMissingCapability(t *testing.T) {
 		t.Fatal(err)
 	}
 	selected.Runtime.Reads.Messages = nil
+	if d, ok := h.m.platformCatalog.Directory("lark"); ok {
+		selected.Directory = d.Bind(selected.Runtime)
+	}
 	h.m.connectionProviders["lark"] = selected
-	if _, err := h.m.readLark(t.Context(), req); !errors.Is(err, ErrConflict) {
+	// Missing reader is the existing request/capability error; no read is admitted.
+	if _, err := h.m.readLark(t.Context(), req); !errors.Is(err, ErrRequest) {
 		t.Fatal("missing message capability did not reject", err)
 	}
 	if calls != 2 || h.m.platformCalls.Len() != 0 {

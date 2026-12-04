@@ -169,7 +169,16 @@ func TestSelectedWorkspaceApplicationsRetainAccountCallsAndMissingCapabilityProt
 			if active != 0 {
 				t.Fatal("workspace leaked Call", active)
 			}
-			replaceReferenceApplication(t, m, provider, func(d *platforms.Definition) { d.Workspace = nil })
+			replaceReferenceApplication(t, m, provider, func(d *platforms.Definition) {
+				d.Workspace = nil
+				// The dependent intent entry is absent in the same composition.
+				for i := range d.Sources {
+					a := d.Sources[i].Application
+					if a != nil && a.Settings != nil && a.Settings.Repository != nil {
+						a.Settings.Repository.Workspace = nil
+					}
+				}
+			})
 			if err := m.prepareWorkspacePlatform(t.Context(), &req); !errors.Is(err, ErrRequest) {
 				t.Fatal("missing workspace verification fell back", err)
 			}

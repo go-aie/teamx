@@ -6,6 +6,11 @@
 
 | 记录 | 范围 |
 | --- | --- |
+| [平台模块化 M1：GitLab 项目读取](architecture/platform-modularization-m1.zh.md) | 所选 API／CLI 贡献、原准入／lease／Call、取消与晚结果保护；空／GitLab 单选／原默认的依赖和实际符号探针，其他平台残留明确保留 |
+| [平台模块化 M2a：Scion 完整边界](architecture/platform-modularization-m2a.zh.md) | 授权会话、仓库读取、成员通知与 Workspace 归属；原 writer／取消和实际结清；四组合 selected/v1 的依赖／符号、API／CLI、嵌入资源与浏览器验证；保留全量 Room 超时限制 |
+| [平台模块化 M2b：GitLab 完整边界](architecture/platform-modularization-m2b.zh.md) | 原生授权／托管应用／连接与 CLI、耦合通知／成员配置／历史 codec、Workspace 和 UI 归属；保留原提交与结清 owner；四组合依赖／符号、资源／浏览器与阶段回归通过，列明既有飞书测试及真实环境限制 |
+| [平台模块化 M2c：飞书完整边界](architecture/platform-modularization-m2c.zh.md) | 授权／连接、权限、读取、成员工具／通知和 UI 归所选应用；实际程序／资源四组合通过；列明全量 Room 批次超时与真实平台验收限制 |
+| [平台模块化 M2d：Gmail 现有能力对齐](architecture/platform-modularization-m2d.zh.md) | 所选 OAuth 提示与连接参数、声明／持久证据核验；保留读取／通知和公共生命周期；四组合程序／资源／浏览器／打包准入及定向回归通过，真实 Google 门槛独立 |
 | [Gmail 个人可选交付与兼容](gmail-g4.zh.md) | G4 所验 macOS ARM64 开发交付完成：16 静态选择、7 份 core／standard／full 代表归档、完整 smoke、实际消费者及第二版本兼容；缺授权／codec 拒绝且保存树不变，未生产安装或发布 |
 | [Gmail 个人通知与持久 Inbox](gmail-g2.zh.md) | G2 已实施：历史增量／恢复、原 pending／持久收件确认、成员设置／卡片、保存引用；真实 19:00 起点回补 3 封、Agent 与桌面／移动视口通过，真实新到信另验 |
 | [Gmail 个人只读工具](gmail-g1b.zh.md) | G1b：搜索／分页、受限 MIME／正文／会话、账号与成员游标隔离、只读引用；真实个人单账号、Agent 指引及桌面／移动视口恢复通过，通知与交付另验 |

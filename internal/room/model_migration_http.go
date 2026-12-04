@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -13,7 +14,7 @@ import (
 
 // An interrupted migration never starts Room recovery. Authentication and this
 // exact progress/retry surface remain available without business capabilities.
-func serveModelMigrationBlocked(ctx context.Context, listener net.Listener, c startupConfig, access *serverAccess, ready func(any) error) error {
+func serveModelMigrationBlocked(ctx context.Context, listener net.Listener, c startupConfig, access *serverAccess, ready func(any) error, catalogs ...*platforms.Catalog) error {
 	var mu sync.Mutex
 	var workers sync.WaitGroup
 	running := false
@@ -45,7 +46,7 @@ func serveModelMigrationBlocked(ctx context.Context, listener net.Listener, c st
 					defer workers.Done()
 					latest, err := readStartupConfig(c.path, true, false)
 					if err == nil {
-						_, err = migrateModelConfiguration(latest, nil)
+						_, err = migrateModelConfiguration(latest, nil, catalogs...)
 					}
 					mu.Lock()
 					running = false

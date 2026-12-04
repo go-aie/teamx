@@ -33,7 +33,7 @@ func roomSetupFixture(t *testing.T, mode string) (string, string) {
 	return filepath.Join(dir, "lark-cli"), dir
 }
 
-func setupWait(t *testing.T, m *roomManager, req larkAuthRequest, stage, status string) larkAuthView {
+func setupWait(t *testing.T, m *roomManager, req profileAuthRequest, stage, status string) profileAuthView {
 	t.Helper()
 	deadline := time.Now().Add(6 * time.Second)
 	for time.Now().Before(deadline) {
@@ -47,7 +47,7 @@ func setupWait(t *testing.T, m *roomManager, req larkAuthRequest, stage, status 
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("setup did not reach", stage, status)
-	return larkAuthView{}
+	return profileAuthView{}
 }
 
 func setupRelease(t *testing.T, dir, step string) {
@@ -61,9 +61,9 @@ func TestLarkSetupHTTPStagesOwnershipAndLoginHandoff(t *testing.T) {
 	// This process fixture writes synthetic CLI configuration, never real accounts.
 	m := testManager(t, t.TempDir(), nil)
 	bin, dir := roomSetupFixture(t, "block")
-	startReq := larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Executable: bin, Brand: "feishu"}
+	startReq := profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Executable: bin, Brand: "feishu"}
 	start := authHTTP(t, m, "setup", startReq)
-	req := larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, SessionID: start.SessionID}
+	req := profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, SessionID: start.SessionID}
 	waiting := setupWait(t, m, req, "application", "waiting")
 	if !strings.HasPrefix(waiting.URL, "https://open.feishu.cn/page/cli?") || waiting.QRCodeURL == "" || waiting.ConfigurationFound || waiting.Username != "" {
 		t.Fatal("application setup misreported as account success")
@@ -85,7 +85,7 @@ func TestLarkSetupHTTPStagesOwnershipAndLoginHandoff(t *testing.T) {
 		t.Fatal("different service epoch cancelled setup")
 	}
 	p := platform.CLIProfile{Version: 1, Executable: bin, Profile: "baseline", Brand: "feishu", CLIVersion: lark.CLIVersion}
-	if r := managerHTTP(m, "/v1/platforms/lark/login", larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Profile: &p}); r.Code != 409 {
+	if r := managerHTTP(m, "/v1/platforms/lark/login", profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Profile: &p}); r.Code != 409 {
 		t.Fatal("login overlapped configuration writer", r.Code)
 	}
 	setupRelease(t, dir, "app")
@@ -116,8 +116,8 @@ func TestLarkSetupCancelRecoversResultAndShutdownSettles(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			m := testManager(t, t.TempDir(), nil)
 			bin, dir := roomSetupFixture(t, mode)
-			start := authHTTP(t, m, "setup", larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Executable: bin, Brand: "feishu"})
-			req := larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, SessionID: start.SessionID}
+			start := authHTTP(t, m, "setup", profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Executable: bin, Brand: "feishu"})
+			req := profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, SessionID: start.SessionID}
 			waiting := setupWait(t, m, req, "application", "waiting")
 			if mode == "saved-block" {
 				deadline := time.Now().Add(3 * time.Second)
@@ -143,14 +143,14 @@ func TestLarkSetupCancelRecoversResultAndShutdownSettles(t *testing.T) {
 				t.Fatal("cancelled setup QR remained accessible")
 			}
 			// Start again with a fresh server-owned name, then close the service.
-			start = authHTTP(t, m, "setup", larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Executable: bin, Brand: "feishu"})
+			start = authHTTP(t, m, "setup", profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Executable: bin, Brand: "feishu"})
 			req.SessionID = start.SessionID
 			setupWait(t, m, req, "application", "waiting")
 			if err := m.close(); err != nil {
 				t.Fatal(err)
 			}
 			m.mu.Lock()
-			s := m.larkAuthSessions[start.SessionID]
+			s := m.profileAuthSessions[start.SessionID]
 			m.mu.Unlock()
 			select {
 			case <-s.done:
@@ -164,10 +164,10 @@ func TestLarkSetupCancelRecoversResultAndShutdownSettles(t *testing.T) {
 func TestLarkSetupLoginFailureKeepsConfigurationForExistingLogin(t *testing.T) {
 	m := testManager(t, t.TempDir(), nil)
 	bin, dir := roomSetupFixture(t, "login-fail")
-	start := authHTTP(t, m, "setup", larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Executable: bin, Brand: "feishu"})
-	req := larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, SessionID: start.SessionID}
+	start := authHTTP(t, m, "setup", profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Executable: bin, Brand: "feishu"})
+	req := profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, SessionID: start.SessionID}
 	deadline := time.Now().Add(5 * time.Second)
-	var failed larkAuthView
+	var failed profileAuthView
 	for time.Now().Before(deadline) {
 		failed = authHTTP(t, m, "status", req)
 		if failed.Status == "failed" {
@@ -182,7 +182,7 @@ func TestLarkSetupLoginFailureKeepsConfigurationForExistingLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	setupRelease(t, dir, "auth")
-	login := authHTTP(t, m, "login", larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Profile: failed.Profile})
+	login := authHTTP(t, m, "login", profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Profile: failed.Profile})
 	req.SessionID = login.SessionID
 	authWait(t, m, req, "succeeded")
 	data, _ := os.ReadFile(filepath.Join(dir, "calls"))
@@ -194,7 +194,7 @@ func TestLarkSetupLoginFailureKeepsConfigurationForExistingLogin(t *testing.T) {
 func TestLarkSetupRejectsUnverifiedBrandAndExpiresWithoutRevival(t *testing.T) {
 	m := testManager(t, t.TempDir(), nil)
 	bin, _ := roomSetupFixture(t, "block")
-	req := larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Executable: bin, Brand: "lark"}
+	req := profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Executable: bin, Brand: "lark"}
 	r := managerHTTP(m, "/v1/platforms/lark/setup", req)
 	if r.Code == 200 || !strings.Contains(r.Body.String(), "setup_brand_unverified") {
 		t.Fatal("unverified Lark page enabled")
@@ -207,12 +207,12 @@ func TestLarkSetupRejectsUnverifiedBrandAndExpiresWithoutRevival(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
-	s := &larkAuthSession{larkAuthView: larkAuthView{SessionID: "expired", Stage: "application"}, owner: humanCaller.ID, setup: true, cancel: cancel, done: make(chan struct{}), expires: time.Now().Add(time.Minute)}
+	s := &profileAuthSession{provider: "lark", profileAuthView: profileAuthView{SessionID: "expired", Stage: "application"}, owner: humanCaller.ID, setup: true, cancel: cancel, done: make(chan struct{}), expires: time.Now().Add(time.Minute)}
 	m.mu.Lock()
-	m.larkAuthSessions = map[string]*larkAuthSession{s.SessionID: s}
+	m.profileAuthSessions = map[string]*profileAuthSession{s.SessionID: s}
 	m.mu.Unlock()
 	s.driver, _ = m.larkAuthorization()
-	m.runLarkSetup(ctx, s, bin, "feishu")
+	m.runProfileSetup(ctx, s, bin, "feishu")
 	if s.Status != "expired" || s.ErrorCode != "timeout" || s.URL != "" {
 		t.Fatal("expired configuration was revived", s.Status, s.ErrorCode)
 	}

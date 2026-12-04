@@ -17,13 +17,10 @@ The harness checks actual build dependencies, static extension/source/tool
 registration, offline help, isolated fresh-root startup and Room opening, HTTP
 platform/tool discovery, unavailable platform endpoints and process settlement.
 Platform programs point to isolated tripwires; no provider account or model runs.
-Pure `settings` and `*auth` value contracts are not counted as native runtime
-implementations. Native provider packages, built-in application packages, OAuth
-implementations and the Scion Workspace backend are checked when excluded.
-The exact `internal/platform/gitlab/types`, `internal/platform/lark/types`,
-`internal/platform/scion/types` and
-`internal/workspace/scion/config` packages are allowed only after checking their
-actual dependency closures. Lark types may use only the neutral platform and
+After M2a–M2d, none of the four built-in providers has a value-package exception:
+native, application, OAuth, types and settings packages must be absent when
+excluded. Pure-closure checks still apply when they are selected.
+Lark types may use only the neutral platform and
 identity contracts; authorization delegates shared identifier/origin rules to
 these types so tool/process dependencies cannot flow back into the value package.
 The Workspace config package may use only the neutral
@@ -74,3 +71,71 @@ complement these small composition chains.
 
 Keep the internal controlled observations distinct from the public binary's
 execution tripwires; neither reports system-wide `stat`/`LookPath` tracing.
+
+M1 additionally checks the migrated GitLab project query family in each selected
+cell. `go-tool-nm.txt` and `m1-query-probe.json` prove that the replaced Room
+handlers are absent, and that project request/CLI adapters and native query
+symbols are present exactly when GitLab is selected. Authenticated HTTP checks
+observe 405 for selected POST-only query routes and 404 when excluded; offline
+`platforms projects --help` follows the same selection. `source-inputs.json`
+records production Go/embed hashes and the harness rejects input changes during
+build/smoke. Output roots are created with private permissions.
+
+`m1-residuals.json` explicitly bounds the other provider-named Room files, native
+handler symbols and pure authorization/settings/value contracts still present
+at M1. The report preserves their actual presence. Shared files also retain
+platform branches for M2; a passing M1 probe proves only the project query family,
+not full platform exclusion. Tighten/remove the allowlist as M2/M3 complete.
+
+The bounded M1 matrix is empty selection (`--platforms`), GitLab alone
+(`--platforms gitlab`) and the original default (`--platforms gitlab lark scion`).
+
+M2a adds `m2a-scion-probe.json`: all Scion native/application/authorization and
+Workspace packages, migrated native symbols, fixed human API routes and native
+member/selection flags follow the selected composition. The historical
+`m1-residuals.json` now permits only the remaining Lark residuals; no
+Scion-named Room implementation, handler or value-package exception remains; M2b applies the same rule to GitLab.
+
+M2b's `m2b-migrated-families-probe.json` checks the complete GitLab boundary:
+actual native dependencies and symbols, absence of GitLab handlers/rules in
+Room and registry, setup, authorization/callback, applications, coupled
+notifications, historical codecs, Workspace and action projections. Native
+connect flags and the deployment command help follow selection; unselected
+fixed setup/authorization/notification endpoints are absent. OAuth Source access
+retains the original core flight/lease/Call and sole grant writer.
+Representative sets are empty, GitLab alone, Lark plus Scion, and the original
+three-platform default. See the [M2b record](../../docs/implementation/architecture/platform-modularization-m2b.zh.md)
+for old-state regression, limits and actual evidence.
+
+For bounded M2a/M2b resource, SDK, HTTP, browser and package-input checks, reuse:
+
+```sh
+python3 build/resource_matrix.py --output OUTPUT --platforms scion
+python3 build/resource_matrix.py --output OUTPUT --platforms gitlab
+python3 build/resource_matrix.py --output OUTPUT --platforms lark scion
+python3 build/resource_matrix.py --output OUTPUT --platforms gitlab lark scion
+python3 build/resource_matrix.py --output OUTPUT --platforms
+```
+
+Use a different nonexistent private OUTPUT for each command. Omitting
+`--platforms` still runs the full existing resource matrix. These probes do not
+claim real-account, archive-installation or Linux-service acceptance.
+
+M2d adds `m2d-gmail-probe.json` for Gmail's native authorization, refresh,
+message reader, notification runner, CLI and provider-owned help. Explicit
+`--platforms` accepts Gmail independently of GitLab; it also accepts all four
+providers. The omitted option continues to run the original eight combinations;
+the 16-combination joint gate belongs to M3.
+
+```sh
+python3 testdata/platform-matrix/acceptance.py --teamx-root . --output OUTPUT --platforms gmail
+python3 build/resource_matrix.py --output OUTPUT --platforms gmail
+python3 build/resource_matrix.py --output OUTPUT --platforms gitlab gmail lark scion
+```
+
+Use separate OUTPUT directories. The bounded M2d sets are empty, Gmail alone,
+the original three providers, and all four providers. Resource acceptance checks
+the selected candidate's actual embedded bytes and omitted routes, desktop and
+mobile Gmail settings/message contributions, then the same candidate's package
+input admission. See the [M2d record](../../docs/implementation/architecture/platform-modularization-m2d.zh.md)
+for controlled lifecycle regression, source-freeze retries and real-account limits.

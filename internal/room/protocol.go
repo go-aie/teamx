@@ -8,6 +8,7 @@ import (
 	"github.com/go-aie/teamx/internal/app/agents"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/internal/identity"
 )
 
 var (
@@ -22,10 +23,7 @@ var (
 
 // Caller is the business identity checked by Room. The HTTP adapter
 // additionally checks ServiceEpoch before constructing these internal messages.
-type Caller struct {
-	Author
-	MembershipID string `json:"membership_id,omitempty"`
-}
+type Caller = identity.Caller
 
 // AddMember is internal: Target is never a CLI JSON field. Assembly creates a
 // fresh MembershipID for each join and owns stopping/waiting for the target.

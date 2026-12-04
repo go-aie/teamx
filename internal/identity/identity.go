@@ -17,3 +17,17 @@ type MemberIdentity struct {
 	AgentID      string `json:"agent_id"`
 	MembershipID string `json:"membership_id"`
 }
+
+// Author and Caller are wire identities. Admission remains with the Room owner.
+type Author struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+}
+type Caller struct {
+	Author
+	MembershipID string `json:"membership_id,omitempty"`
+}
+type ServiceInfo struct {
+	RoomIdentity
+	ServiceEpoch string `json:"service_epoch"`
+}

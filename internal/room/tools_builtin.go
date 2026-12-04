@@ -63,7 +63,7 @@ func (h builtinToolHost) Resolve(ctx context.Context, body json.RawMessage) (jso
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(projectActionTarget(result))
+	return json.Marshal(projectSelectedActionTarget(h.manager.platformCatalog, result))
 }
 func (h builtinToolHost) Execute(ctx context.Context, body json.RawMessage) (json.RawMessage, error) {
 	var q agentActionRequest
@@ -86,7 +86,7 @@ func (h builtinToolHost) Execute(ctx context.Context, body json.RawMessage) (jso
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(projectActionReceipt(result, action))
+	return json.Marshal(projectSelectedActionReceipt(m.platformCatalog, result, action))
 }
 
 func toolRuntimeError(err error) error {

@@ -477,7 +477,7 @@ func retainedHistorySummary(v inputstream.RetainedStream, shared bool) historySt
 	source := v.Projection.SourceLabel + " / 私有通知"
 	kind := "notification"
 	if shared {
-		source = v.Projection.SourceLabel + " / 共享 GitLab 项目"
+		source = v.Projection.SourceLabel + " / 共享项目"
 		kind = "shared"
 	}
 	hint := ""

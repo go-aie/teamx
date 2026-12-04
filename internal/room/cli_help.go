@@ -11,7 +11,6 @@ const rootCLIHelp = `Usage: teamx COMMAND [--help]
   init | doctor                 Prepare files/auth or diagnose a distribution (--bundle-root, --home; model setup is in the browser)
   access init --config FILE     Initialize the fixed operator and private admin-token file
   access users                  Manage hosted user admission locally (--config FILE)
-  access gitlab-applications     List/configure/settle hosted OAuth applications locally (--config FILE)
   serve                         Start the authenticated service
   extensions check              Check selected declarations without starting services
   skill usage                   Read TeamX interface and execution guidance
@@ -95,7 +94,7 @@ var referenceCommandHelps = map[string]referenceCommandHelp{
 		"--source: returned source_ref; --turn: current_turn. Historical records only: also supply the matching --seq SEQ.",
 		"Source resolution status/reason and verified object/target references.",
 		"teamx matters resolve --source src_... --turn 1",
-		"Only the specified source is retried. Lark rebuilds captured native identity from the saved notification without remote reads or a member binding; use tools run ENTRY read for current content/context on the exact bound account. Failed/partial lookups retain evidence and never prove absence. Do not fabricate Inbox sequences or native identities.",
+		"Only the specified source is retried. Saved evidence and the selected adapter determine whether native identity can be rebuilt locally; use tools run ENTRY read for current content/context on the exact bound account. Failed/partial lookups retain evidence and never prove absence. Do not fabricate Inbox sequences or native identities.",
 	},
 	"matters/ensure": {
 		"matters ensure --source SRC --target REF --turn TURN", "Open a discussion followup on demand.",

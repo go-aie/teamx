@@ -110,7 +110,7 @@ func (s *service) sharedInboxView() (sharedInboxView, error) {
 	// Operator preview does not create member source associations or consumption.
 	for _, seq := range seqs[max(0, len(seqs)-25):] {
 		rec := v.records[seq]
-		item, err := s.store.notificationCapabilities("gitlab").Input.DecodeStoredInput(rec)
+		item, err := p.input.DecodeStoredInput(rec)
 		if err != nil {
 			return out, err
 		}

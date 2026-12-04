@@ -161,7 +161,7 @@ func TestSingleRoomCapabilityProjectionUsesSelectedDeployment(t *testing.T) {
 				config.platformCatalog = emptyPlatformCatalog()
 			}
 			if tc.disabled {
-				config.gitlabApplications = gitlaboauth.Disabled{}
+				config.setApplicationSource("gitlab", gitlaboauth.Disabled{})
 			}
 			svc, err := newService(dir, id.RoomID, config)
 			if err != nil {

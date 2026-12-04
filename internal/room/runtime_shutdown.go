@@ -43,16 +43,12 @@ func (m *roomManager) shutdown(ctx context.Context) error {
 		m.connectNotifyCancel()
 		authDone = append(authDone, m.connectNotifyDone)
 	}
-	for _, s := range m.scionAuthSessions {
+	for _, s := range m.authenticationRuns {
 		s.cancel()
 		authDone = append(authDone, s.done)
 	}
-	for _, s := range m.larkAuthSessions {
+	for _, s := range m.profileAuthSessions {
 		s.cancel()
-		authDone = append(authDone, s.done)
-	}
-	for _, s := range m.gitlabAuthSessions {
-		m.cancelGitLabAuthLocked(s)
 		authDone = append(authDone, s.done)
 	}
 	for _, f := range m.oauthFlights {

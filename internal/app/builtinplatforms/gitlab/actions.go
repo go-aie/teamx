@@ -19,7 +19,7 @@ import (
 )
 
 func referenceApplication() *platforms.ReferenceApplication {
-	return &platforms.ReferenceApplication{Access: referenceAccess, Bind: bindActions, Timeout: 150 * time.Second, PrepareInput: prepareInput,
+	return &platforms.ReferenceApplication{IndependentOfTool: true, ProjectTarget: projectActionTarget, ProjectReceipt: projectActionReceipt, Access: referenceAccess, Bind: bindActions, Timeout: 150 * time.Second, PrepareInput: prepareInput,
 		Followup: func(ctx context.Context, source platform.SourceRef, access platform.AccessContext, read platforms.AccountRead) (platform.TargetResolution, error) {
 			return gitlab.ResolveTarget(ctx, platform.TargetLocator{Source: &source}, access, nativeRead(read))
 		},

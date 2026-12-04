@@ -37,7 +37,7 @@ func (m *roomManager) readNotificationAccount(ctx context.Context, a platforms.N
 	if native != nil {
 		return m.readNativeNotificationAccount(ctx, a, path, q, h, limit)
 	}
-	if a.Key.Source.Provider != "gitlab" {
+	if m.connectionProviders[a.Key.Source.Provider].Runtime.AccountHTTP == nil {
 		return platforms.SelectionHTTPResponse{}, ErrRequest
 	}
 	if err := ctx.Err(); err != nil {
@@ -61,7 +61,7 @@ func (m *roomManager) readNotificationAccount(ctx context.Context, a platforms.N
 	if err != nil {
 		return platforms.SelectionHTTPResponse{}, err
 	}
-	r, err := m.gitlabAccountRead(a.Key.Owner, account, secret)(ctx, path, q, h, limit)
+	r, err := m.sourceAccountRead(a.Key.Owner, account, secret)(ctx, path, q, h, limit)
 	m.mu.Lock()
 	current, _, check := m.resolvePlatformAccountLocked(a.Key.Owner, a.Account.PlatformID, a.Key.Source.Provider)
 	if a.Project != nil {

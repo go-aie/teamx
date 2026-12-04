@@ -62,7 +62,7 @@ func TestPlatformConnectNativeSetupAndCLIProcessLifetime(t *testing.T) {
 	if bytes.Contains(before, []byte("https://open.feishu.cn/page/cli?")) || bytes.Contains(before, []byte("device_code")) {
 		t.Fatal("temporary authorization persisted")
 	}
-	if w := managerHTTP(m, "/v1/platforms/lark/setup", larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Executable: bin, Brand: "feishu"}); w.Code != 409 {
+	if w := managerHTTP(m, "/v1/platforms/lark/setup", profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Executable: bin, Brand: "feishu"}); w.Code != 409 {
 		t.Fatal("settings bypassed shared setup reservation", w.Code)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)

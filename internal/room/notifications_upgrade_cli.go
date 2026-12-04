@@ -9,15 +9,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-
-	larksettings "github.com/go-aie/teamx/internal/platform/lark/settings"
 )
 
 // These explicit offline commands convert local notification settings/scopes.
 // They never start collectors, query a provider, or change progress and receipts.
 func runNotificationsUpgradeWithCatalog(args []string, stdout, stderr io.Writer, catalog *platforms.Catalog) error {
-	if len(args) == 0 || (args[0] != "upgrade" && args[0] != "upgrade-lark") {
-		return fmt.Errorf("usage: teamx notifications upgrade|upgrade-lark --rooms-dir ROOT (service must be stopped)")
+	id, legacy, selected := catalog.LegacyNotificationUpgrade()
+	if len(args) == 0 || (args[0] != "upgrade" && (!selected || args[0] != legacy.Command)) {
+		return fmt.Errorf("usage: teamx notifications upgrade --rooms-dir ROOT (service must be stopped)")
 	}
 	flags := flag.NewFlagSet("notifications upgrade", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -53,20 +52,17 @@ func runNotificationsUpgradeWithCatalog(args []string, stdout, stderr io.Writer,
 	if _, err := m.platforms.Load(); err != nil {
 		return err
 	}
-	if args[0] == "upgrade-lark" {
-		if _, ok := m.notificationAdapters[larksettings.MessagesSourceID]; !ok {
-			return fmt.Errorf("%w: lark notification capability not selected", ErrRequest)
-		}
-	}
 	count, err := m.upgradeMemberNotificationsLocked()
 	if err != nil {
 		return err
 	}
-	larkSchema := 0
-	if adapter, ok := m.notificationAdapters[larksettings.MessagesSourceID]; ok {
-		larkSchema = adapter.Source.Schema()
+	extra := ""
+	if selected {
+		if adapter, ok := m.notificationAdapters[id]; ok {
+			extra = fmt.Sprintf(" %s sources schema %d;", legacy.Label, adapter.Source.Schema())
+		}
 	}
-	_, err = fmt.Fprintf(stdout, "Notification scope format: GitLab settings schema %d, sources schema 3; Lark sources schema %d; upgraded %d files. Subscription IDs, progress, frozen routes and receipts are preserved. Private .vN.bak backups and %s support recovery. After new deliveries, recover the latest complete state with a compatible binary; do not replace it with a pre-upgrade backup.\n", gitlabNotificationSchema, larkSchema, count, m.notificationUpgradeJournal())
+	_, err = fmt.Fprintf(stdout, "Notification scope format: coupled settings schema %d, sources schema 3;%s upgraded %d files. Subscription IDs, progress, frozen routes and receipts are preserved. Private .vN.bak backups and %s support recovery. After new deliveries, recover the latest complete state with a compatible binary; do not replace it with a pre-upgrade backup.\n", notificationGroupSchema, extra, count, m.notificationUpgradeJournal())
 	return err
 }
 
@@ -75,11 +71,11 @@ func readPrivateNotificationJSON(path string) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > maxGitLabConfigBytes {
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > maxGroupConfigBytes {
 		return nil, ErrInvalid
 	}
 	var data json.RawMessage
-	if err := readSnapshot(path, &data, maxGitLabConfigBytes); err != nil {
+	if err := readSnapshot(path, &data, maxGroupConfigBytes); err != nil {
 		return nil, err
 	}
 	return data, nil

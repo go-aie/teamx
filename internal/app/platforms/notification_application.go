@@ -3,6 +3,7 @@ package platforms
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -11,12 +12,19 @@ import (
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/registry"
+	"github.com/go-aie/teamx/internal/workspace"
 )
 
 // NotificationApplication supplies pure native transformations. The original
 // subscription owner admits, versions, persists and drains every candidate.
 // Inspect returns a provider-owned, nonpersistent observation, never a writer.
 type NotificationApplication struct {
+	Range                *RangeNotification
+	ChannelConfiguration *ChannelConfiguration
+	// LegacyMember preserves Scion's existing schema-4 member protocol, including
+	// current flags and receipt recovery. New sources use Settings/MemberConfig;
+	// they do not acquire this compatibility shape merely by using repositories.
+	LegacyMember                      *RepositoryMemberApplication
 	Settings                          *NotificationSettings
 	MemberConfig                      func(NotificationMemberRequest) (NotificationMemberResult, error)
 	NeedsRecovery                     func(notification.State, bool) bool
@@ -33,16 +41,68 @@ type NotificationApplication struct {
 	Summary                           func(notification.State, time.Time) NotificationSummary
 }
 
+// RepositoryMemberApplication is the adapter for the existing member wire
+// protocol. It is not a general repository notification configuration model.
+type RepositoryMemberApplication struct {
+	Schema         int
+	ValidPatch     func(notification.RepositoryPatch) bool
+	ValidReceipt   func(RepositoryMemberReceipt) bool
+	CheckBinding   func(notification.State, registry.Account) (bool, error)
+	ConfigureFlags func(*flag.FlagSet) func() *notification.RepositoryPatch
+}
+type RepositoryMemberReceipt struct {
+	Schema               int
+	Kind, PlatformID     string
+	Target               notification.Target
+	Config               *notification.RepositoryConfig
+	Patch                *notification.RepositoryPatch
+	PureToggle           bool
+	Enabled              *bool
+	Status, ResultStatus string
+	ResultVersion        uint64
+	Forbidden            bool
+}
+
 // NotificationSettings admits a single independently configured source through
 // the normal settings/member routes. Decode is strict and pure; ConfigHeader
 // extracts only the common admission fields from the provider's typed value.
 // Coupled sources (GitLab) retain their existing configuration authority.
 type NotificationSettings struct {
+	// Repository configuration preserves native evidence across updates. Only
+	// the initial save performs I/O; Prepare is pure and runs under the owner gate.
+	Repository *NotificationRepositorySettings
+
 	Decode       func(json.RawMessage) (any, error)
 	ConfigHeader func(any) (NotificationConfigHeader, error)
 	Defaults     func(string, notification.Target) any
 	// Polling is an optional fixed enabled/interval editor, not a form schema.
 	Polling *NotificationPollingSettings
+}
+type NotificationRepositorySettings struct {
+	Workspace         *NotificationRepositoryWorkspace
+	Prepare           func(notification.State, registry.Account, any) (any, any, error)
+	Name              func(any) string
+	ReconfigureOnSync bool
+}
+
+// The host owns existing intent records and Workspace operations. The selected
+// application only interprets repository identity and constructs native targets.
+// This currently preserves the single Scion integration. A second consumer must
+// introduce explicit source lookup before reusing it; it is not a global choice
+// of repository provider and does not define a shared authorization workflow.
+type NotificationRepositoryWorkspace struct {
+	Directory, RetryPath, SelectionKind string
+	ValidBinding                        func(notification.AccountBinding) bool
+	NormalizeRepository                 func(string, string) (string, error)
+	Observe                             func(notification.State) (RepositoryWorkspaceObservation, bool)
+	SelectionConfig                     func(SelectionInput, SelectionDraft, notification.Target) (notification.RepositoryConfig, error)
+	SelectionEvidence                   func(SelectionDraft) any
+	Target                              func(registry.Account, string) (workspace.Source, platform.ProjectBinding)
+}
+type RepositoryWorkspaceObservation struct {
+	Binding    notification.AccountBinding
+	Config     notification.RepositoryConfig
+	Repository any
 }
 type NotificationConfigHeader struct {
 	PlatformID string
@@ -196,8 +256,28 @@ type NotificationCurrentHost interface {
 }
 
 func cloneNotificationApplication(a NotificationApplication) NotificationApplication {
+	if a.Range != nil {
+		v := *a.Range
+		a.Range = &v
+	}
+	if a.ChannelConfiguration != nil {
+		v := *a.ChannelConfiguration
+		a.ChannelConfiguration = &v
+	}
+	if a.LegacyMember != nil {
+		m := *a.LegacyMember
+		a.LegacyMember = &m
+	}
 	if a.Settings != nil {
 		s := *a.Settings
+		if s.Repository != nil {
+			r := *s.Repository
+			if r.Workspace != nil {
+				w := *r.Workspace
+				r.Workspace = &w
+			}
+			s.Repository = &r
+		}
 		if s.Polling != nil {
 			p := *s.Polling
 			s.Polling = &p

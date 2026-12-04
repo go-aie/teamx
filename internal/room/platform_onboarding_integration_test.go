@@ -81,10 +81,10 @@ func TestOnboardingAndMemberNotificationDefaultsAgree(t *testing.T) {
 					t.Fatal("manual and member defaults differ", member.Config, want)
 				}
 			} else {
-				want := *manual.GitLab
+				want := *manual.Group
 				want.Target = platformMemberTarget(req.member())
-				if !reflect.DeepEqual(*member.GitLabConfig, want) {
-					t.Fatal("manual and member defaults differ", member.GitLabConfig, want)
+				if !equalNotificationGroupConfig(*member.GroupConfig, want) {
+					t.Fatal("manual and member defaults differ", member.GroupConfig, want)
 				}
 			}
 		})
@@ -157,7 +157,7 @@ func TestOnboardingPartialFailureRecoveryAndStaleSettings(t *testing.T) {
 			{
 				cfg := gitlab.DefaultNotificationConfig(c.ID)
 				cfg.Events.Enabled, cfg.Events.Project = true, "group/project"
-				req.GitLab = &cfg
+				req.Group = groupConfigForTest(cfg)
 			}
 			onboardingHTTP(t, m, "prepare", req)
 			verify := m.platformProject
@@ -206,7 +206,7 @@ func TestOnboardingLarkDefaultsAndRestart(t *testing.T) {
 		t.Fatal(op.Notifications, op.Tool)
 	}
 	before := larkStateFor(t, h.m, h.room.RoomIdentity, h.c.ID)
-	if !before.Config.DiscoverPrivate() || !before.Config.Groups.Enabled || before.Config.Groups.Scope != "all" || before.Config.Groups.MessageMode != "mentions" || !before.Config.Groups.AtMe || !before.Config.Groups.AtAll || before.Config.Target.MembershipID != h.members[0].MembershipID {
+	if !before.Config.DiscoverPrivate() || !rangeConfigForTest(before.Config).Groups.Enabled || rangeConfigForTest(before.Config).Groups.Scope != "all" || rangeConfigForTest(before.Config).Groups.MessageMode != "mentions" || !rangeConfigForTest(before.Config).Groups.AtMe || !rangeConfigForTest(before.Config).Groups.AtAll || before.Config.Target.MembershipID != h.members[0].MembershipID {
 		t.Fatal("wrong Lark defaults")
 	}
 	// New manager, new epoch; only the new epoch authorizes resuming local work.
@@ -433,7 +433,7 @@ func TestOnboardingMissingMemberPreservesConnectedPlatform(t *testing.T) {
 	}
 	m.mu.Lock()
 	bindings, err := m.readToolBindingsLocked(room.RoomIdentity)
-	_, configured := m.gitlabNotifications[room.RoomIdentity][notificationScope{c.ID, "inbox:" + members[0].MembershipID}]
+	_, configured := m.notificationGroups[room.RoomIdentity][notificationScope{c.ID, "inbox:" + members[0].MembershipID}]
 	m.mu.Unlock()
 	if err != nil || len(bindings.Bindings) != 0 || configured {
 		t.Fatal("missing member acquired settings", err)

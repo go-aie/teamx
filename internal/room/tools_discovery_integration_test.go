@@ -234,7 +234,7 @@ func TestToolDiscoveryLarkReadinessAndDisabledIntent(t *testing.T) {
 		h.m.mu.Unlock()
 		t.Fatal("Lark fixture connection missing")
 	}
-	h.m.larkPermissionChecks = map[string]larkPlatformCapabilityResult{c.ID: {PlatformID: c.ID, PlatformVersion: c.Version, Generation: c.Generation, CredentialVersion: c.CredentialVersion, PermissionCheck: lark.PermissionCheck{Account: c.Validation.Account, CheckedAt: time.Now(), Capabilities: []lark.Capability{{Name: "message.read", State: "blocked", ReasonCode: "user_scope_missing", MissingUserScopes: []string{"im:message:readonly"}, EvidenceState: "not_required", NextAction: "authorize_user"}}}}}
+	h.m.capabilityChecks = map[string]platformCapabilityResult{c.ID: {PlatformID: c.ID, PlatformVersion: c.Version, Generation: c.Generation, CredentialVersion: c.CredentialVersion, PermissionCheck: lark.PermissionCheck{Account: c.Validation.Account, CheckedAt: time.Now(), Capabilities: []lark.Capability{{Name: "message.read", State: "blocked", ReasonCode: "user_scope_missing", MissingUserScopes: []string{"im:message:readonly"}, EvidenceState: "not_required", NextAction: "authorize_user"}}}}}
 	h.m.mu.Unlock()
 	rows = list()
 	missingScope := false
@@ -247,7 +247,7 @@ func TestToolDiscoveryLarkReadinessAndDisabledIntent(t *testing.T) {
 		t.Fatal("permission repair evidence lost")
 	}
 	h.m.mu.Lock()
-	h.m.larkPermissionChecks = map[string]larkPlatformCapabilityResult{c.ID: {PlatformID: c.ID, PlatformVersion: c.Version, Generation: c.Generation, CredentialVersion: c.CredentialVersion, PermissionCheck: lark.PermissionCheck{Account: c.Validation.Account, CheckedAt: time.Now().Add(-2 * larkCapabilityMaxAge), Capabilities: []lark.Capability{{Name: "message.read", State: "ready"}}}}}
+	h.m.capabilityChecks = map[string]platformCapabilityResult{c.ID: {PlatformID: c.ID, PlatformVersion: c.Version, Generation: c.Generation, CredentialVersion: c.CredentialVersion, PermissionCheck: lark.PermissionCheck{Account: c.Validation.Account, CheckedAt: time.Now().Add(-2 * larkCapabilityMaxAge), Capabilities: []lark.Capability{{Name: "message.read", State: "ready"}}}}}
 	h.m.mu.Unlock()
 	rows = list()
 	found := false

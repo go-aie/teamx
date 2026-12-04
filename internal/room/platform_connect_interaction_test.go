@@ -74,7 +74,7 @@ func TestPlatformConnectInteractionProjectionAndBoundaries(t *testing.T) {
 		t.Fatal("another operator saw authorization", got)
 	}
 	// Native session cancellation must not bypass the operation's durable fence.
-	if w := managerHTTP(m, "/v1/platforms/lark/cancel", larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, SessionID: s.SessionID}); w.Code != 409 {
+	if w := managerHTTP(m, "/v1/platforms/lark/cancel", profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, SessionID: s.SessionID}); w.Code != 409 {
 		t.Fatal("raw session bypass", w.Code)
 	}
 	// Wrong-origin requests are still blocked by the manager boundary.

@@ -2,13 +2,13 @@ import { spaceCapabilities } from "../space-context.mjs";
 import { randomUUID } from "../random-id.mjs";
 import { createNavigationIcon } from "../icons.mjs";
 // Shared platform connection forms, validation and account selection.
-export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI, larkUI, onboardingUI, workspaceUI, notificationsUI, membersUI }) {
+export function createConnections({ env, settingsUI, runtime, repositoryUI, sourceUI, profileUI, onboardingUI, workspaceUI, notificationsUI, membersUI }) {
   const { document, window, Option, setTimeout, clearTimeout, request } = env;
   const { state, $, setSelectOptions, confirmAction } = runtime;
 
   // Application secrets live only in memory and are never retried automatically.
   const detailContributions=new Map();
-  const platforms = { items: [], selected: null, sending: false, generation: 0, formVersion: 0, discovery: null, detecting: false, auth: null, larkPending:null, larkStarting:null, gitlabAuth: null, gitlabPending: null, gitlabSetup:null, gitlabSetupVersion:0, gitlabEditingImportID:null, scionDiscovery:null, scionAuth:null, scionPending:null, scionLogout:null };
+  const platforms = { items: [], selected: null, sending: false, generation: 0, formVersion: 0, discovery: null, detecting: false, auth: null, profilePending:null, profileStarting:null, repositoryDiscovery:null, repositoryAuth:null, repositoryPending:null, repositoryLogout:null };
 
   const connectionValidationErrors = { connection_save_failed:"账号授权已完成，连接未能保存。请核对连接列表后重新验证。", connection_unconfirmed:"连接保存结果未确认，请先核对列表，不要重复授权。", notification_settlement_pending:"旧通知任务或平台调用尚未退出，本次授权未保存。请稍后核对连接再重试。", login_failed:"PAT 登录失败，请核对实例、令牌及权限。", timeout:"操作超时，请刷新账号核对结果；不会自动重新登录。", cancelled:"操作已取消，请刷新账号核对状态。", credential_unavailable: "登录凭据不可用，请核对账号授权或服务凭据配置。", credential_rejected: "认证失败，请核对当前账号登录和权限。", identity_mismatch: "profile 账号或应用已变化，请核对后重新验证。", permission_denied: "当前用户权限不足，请检查授权。", application_scopes_unchecked:"应用权限暂未确认，请检查网络后重新检测。", identity_or_version_changed:"账号或连接版本已变化，请核对原账号后重试。", cli_version_mismatch: "CLI 版本不匹配，请使用对应工具已验收的固定版本。", cli_unavailable: "CLI 无法执行，请管理员检查服务程序及运行权限。", invalid_cli_storage:"平台私有凭据目录异常，请管理员保留数据并检查。", query_failed: "连接失败，请检查地址或网络后重试验证。", invalid_response: "实例返回了无效的身份信息。" };
 
@@ -17,7 +17,7 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
   let profileRow = null, profileInput = null, profileProvider = "", profileIdentity = "";
   const profileScope = () => JSON.stringify([state.catalog?.service_epoch,state.operator]);
   const profileSettings = () => state.platformGuidance?.find(p => p.provider === $("connection-provider").value && p.allowed)?.profile_settings;
-  const connectionIsGitLab = () => $("connection-provider").value === "gitlab";
+  const connectionIsSource = () => !!sourceUI.isSelected();
   function clearProfileEditor() {
     profileRow?.remove(); profileRow = profileInput = null; profileProvider = profileIdentity = "";
   }
@@ -75,35 +75,35 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
   }
 
   function connectionAuthFields() {
-    const isLark = connectionIsLark(), isScion = connectionIsScion();
-    $("connection-provider-field").hidden = isLark && !!platforms.selected;
-    $("connection-name-field").classList.toggle("connection-field-wide",isLark && !!platforms.selected);
+    const isProfile = connectionIsProfile(), isRepository = connectionIsRepository();
+    $("connection-provider-field").hidden = isProfile && !!platforms.selected;
+    $("connection-name-field").classList.toggle("connection-field-wide",isProfile && !!platforms.selected);
     clearPlatformErrors();
     connectionFeedback();
     $("connection-validation").hidden=false;
-    $("connection-notes").hidden = isScion || !platforms.selected;
-    if (isLark || isScion) $("connection-save").textContent = "保存连接";
-    if (isLark || isScion) {$("connection-save").hidden=false;$("connection-actions").hidden=false;}
-    larkUI.renderForm();
-    $("connection-url-row").hidden = isLark;
-    $("connection-url").required = !isLark;
-    $("connection-name").placeholder = isLark ? "我的飞书" : "公司 GitLab";
-    $("connection-url").placeholder = "https://gitlab.example.com";
-    scionUI.renderForm();
-    gitlabUI.renderForm();
+    $("connection-notes").hidden = isRepository || !platforms.selected;
+    if (isProfile || isRepository) $("connection-save").textContent = "保存连接";
+    if (isProfile || isRepository) {$("connection-save").hidden=false;$("connection-actions").hidden=false;}
+    profileUI.renderForm();
+    $("connection-url-row").hidden = isProfile;
+    $("connection-url").required = !isProfile;
+    $("connection-name").placeholder = isProfile ? profileUI.namePlaceholder?.() || "连接名称" : "连接名称";
+    $("connection-url").placeholder = "https://example.com";
+    repositoryUI.renderForm();
+    sourceUI.renderForm();
     renderProfileEditor();
   }
 
-  function connectionIsLark() { return ["feishu", "lark"].includes($("connection-provider").value); }
+  function connectionIsProfile() {return !!profileUI.isSelected?.();}
 
-  function connectionIsScion() { return $("connection-provider").value === "scion"; }
+  function connectionIsRepository() { return !!repositoryUI.isSelected?.(); }
 
   function renderPlatformReferences() {
     const item = platforms.selected;
-    const pending = connectionIsLark() ? platforms.larkPending : connectionIsScion() ? platforms.scionPending : platforms.gitlabPending;
-    const active = connectionIsLark() ? platforms.larkStarting || platforms.auth : connectionIsScion() ? platforms.scionLogout : platforms.gitlabAuth;
-    const gitlab=connectionIsGitLab();
-    const flow = pending || active, affected = flow?.affected || (gitlab ? platforms.gitlabSetup?.affected : undefined);
+    const pending = connectionIsProfile() ? platforms.profilePending : connectionIsRepository() ? platforms.repositoryPending : sourceUI.pending;
+    const active = connectionIsProfile() ? platforms.profileStarting || platforms.auth : connectionIsRepository() ? platforms.repositoryLogout : sourceUI.authorization;
+    const source=connectionIsSource();
+    const flow = pending || active, affected = flow?.affected || (source ? sourceUI.affected : undefined);
     const groups = affected ? affected.map(a => {
       const connection = platforms.items.find(c => c.id === a.id);
       return { name: connection?.name || "其他共享连接", references: (a.referenced_rooms || []).map(ref => ({
@@ -119,7 +119,7 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     $("connection-auth-confirm").classList.toggle("danger-button",pending?.action === "logout");
     for (const id of ["connection-auth-confirm","connection-auth-dismiss"]) $(id).disabled = platforms.sending;
     const count = new Set(groups.flatMap(group => group.references.map(ref => JSON.stringify([ref.room_id, ref.room_instance])))).size;
-    $("connection-references").hidden = !groups.length || connectionIsLark() && !flow && count===0;
+    $("connection-references").hidden = !groups.length || connectionIsProfile() && !flow && count===0;
     $("connection-references").dataset.impact = String(!!flow);
     $("connection-references-title").textContent = `使用此连接的会话 · ${count}`;
     $("connection-reference-list").replaceChildren(...groups.map(group => {
@@ -137,7 +137,7 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     }));
   }
 
-  async function cancelPlatformAuth() {await scionUI.cancelScionAuth();await gitlabUI.cancelGitLabAuth();await larkUI.cancelLarkAuth();}
+  async function cancelPlatformAuth() {await repositoryUI.cancel();await sourceUI.cancel();await profileUI.cancelLarkAuth();}
 
   function updatePlatformItem(item) {
     runtime.platformRead.invalidate();
@@ -181,7 +181,7 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     $("platforms-list").replaceChildren(...platforms.items.map(item => {
       const button = document.createElement("button"); button.type = "button"; button.className = "connection-row";button.dataset.platformId=item.id;
       const label = document.createElement("span"), name = document.createElement("strong"), detail = document.createElement("small"), status = document.createElement("span");
-      name.textContent = item.name; detail.textContent = item.provider === "lark" ? `${item.cli_profile?.brand === "lark" ? "Lark" : "飞书"}${item.validation.username ? ` · ${item.validation.username}` : ""}` : `${state.platformGuidance?.find(p => p.provider === item.provider)?.label || item.provider} · ${item.url}`;
+      name.textContent = item.name; detail.textContent = profileUI.supports?.(item) ? profileUI.detail(item) : `${state.platformGuidance?.find(p => p.provider === item.provider)?.label || item.provider} · ${item.url}`;
       status.className = "connection-state";
       status.textContent = item.credential_kind === "oauth" && item.authorization_status !== "active" ? (item.authorization_status === "logged_out" ? "已退出" : "需要重新授权") : item.validation.status === "valid" ? "已验证" : item.validation.status === "failed" ? "验证失败" : "未验证";
       status.append(createNavigationIcon(document));
@@ -200,7 +200,7 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     try {
       const data = await runtime.platformRead.read();
       if (!current() || generation !== platforms.generation) return;
-      platforms.managedScionProgram = data.scion_managed_program === true; platforms.managedLarkProgram = data.lark_managed_program === true; platforms.items = data.platforms; renderPlatforms();
+      repositoryUI.capabilities?.(data); profileUI.acceptCapabilities?.(data); platforms.items = data.platforms; renderPlatforms();
       $("platforms-load-error").hidden = true;
       if (!$("platforms-list-view").hidden) connectionFeedback(platforms.authorizationNotice || "");
     } catch (error) {
@@ -222,13 +222,13 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     platforms.authorizationNotice=null;
     platforms.returnToSource = false;
     $("connection-name").readOnly=false;
-    larkUI.clearLarkConfirmation();
-    scionUI.clearScionConfirmation();
-    scionUI.clearSecret();
-    gitlabUI.clearGitLabConfirmation();
-    platforms.formVersion++; platforms.discovery = null; platforms.detecting = false; larkUI.clearLarkAuthView(); larkUI.resetLarkSetup(); larkUI.closeLarkControls(); platforms.larkDiscoveryError = null;
+    profileUI.clearLarkConfirmation();
+    repositoryUI.clearConfirmation();
+    repositoryUI.clearSecret();
+    sourceUI.clearConfirmation();
+    platforms.formVersion++; platforms.discovery = null; platforms.detecting = false; profileUI.clearLarkAuthView(); profileUI.resetLarkSetup(); profileUI.closeLarkControls(); platforms.profileDiscoveryError = null;
     onboardingUI.onboarding.active=false;
-    platforms.selected = null; gitlabUI.resetForm();
+    platforms.selected = null; sourceUI.resetForm();
     settingsUI.showPlatforms();
     $("connection-form").hidden = true; $("platforms-list-view").hidden = !state.managed;
     $("platforms-load-error").hidden = true;
@@ -243,20 +243,20 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     $("connection-name").readOnly=false;
     if(!$("platforms-list-view").hidden){platforms.listReturn={scroll:$("settings-panels").scrollTop,id:item?.id};$("settings-panels").scrollTop=0;}
     settingsUI.showPlatforms();
-    larkUI.clearLarkConfirmation();
-    scionUI.clearScionConfirmation();
-    scionUI.resetForm(item);
-    gitlabUI.clearGitLabConfirmation();
-    platforms.formVersion++; platforms.discovery = null; platforms.detecting = false; larkUI.clearLarkAuthView(); larkUI.resetLarkSetup(); larkUI.closeLarkControls(); platforms.larkDiscoveryError = null;
+    profileUI.clearLarkConfirmation();
+    repositoryUI.clearConfirmation();
+    repositoryUI.resetForm(item);
+    sourceUI.clearConfirmation();
+    platforms.formVersion++; platforms.discovery = null; platforms.detecting = false; profileUI.clearLarkAuthView(); profileUI.resetLarkSetup(); profileUI.closeLarkControls(); platforms.profileDiscoveryError = null;
     clearPlatformErrors();
-    platforms.selected = item;onboardingUI.onboarding.active=false;onboardingUI.onboarding.fixed=null;platforms.gitlabApplicationID="";
+    platforms.selected = item;onboardingUI.onboarding.active=false;onboardingUI.onboarding.fixed=null;sourceUI.resetApplicationSelection();
     onboardingUI.renderOnboarding();
-    gitlabUI.resetForm(item);
+    sourceUI.resetForm(item);
     $("connection-form").hidden = false; $("platforms-list-view").hidden = true;
-    $("connection-title").textContent = item?.provider === "lark" ? `${item.cli_profile?.brand === "lark" ? "Lark" : "飞书"}设置` : item ? "平台详情" : "添加平台";
+    $("connection-title").textContent = profileUI.supports?.(item) ? `${profileUI.label(item)}设置` : item ? "平台详情" : "添加平台";
     $("connection-name").value = item?.name || "";
-    const providers=[new Option("GitLab","gitlab"),new Option("Scion","scion"),new Option("飞书","feishu"),new Option("Lark","lark"),...(state.platformGuidance || []).filter(p => p.profile_settings).map(p => new Option(p.label,p.provider))].filter(option => spaceCapabilities()[option.value === "feishu" ? "lark" : option.value] !== false && state.platformGuidance?.some(p => p.provider === (option.value === "feishu" ? "lark" : option.value) && p.allowed));
-    const provider=item?.provider === "lark" ? item.cli_profile?.brand || "feishu" : item?.provider;
+    const providers=[...(sourceUI.option() ? [sourceUI.option()] : []),...(repositoryUI.option ? [repositoryUI.option()] : []),...(profileUI.options?.() || []),...(state.platformGuidance || []).filter(p => p.profile_settings).map(p => new Option(p.label,p.provider))].filter(option => spaceCapabilities()[profileUI.optionProvider?.(option.value) || option.value] !== false && state.platformGuidance?.some(p => p.provider === (profileUI.optionProvider?.(option.value) || option.value) && p.allowed));
+    const provider=profileUI.supports?.(item) ? profileUI.optionValue(item) : item?.provider;
     const selected=provider ? providers.find(option=>option.value===provider)?.value : providers[0]?.value;
     setSelectOptions("connection-provider",providers,selected || "");
     $("connection-fields").hidden=!selected;
@@ -266,8 +266,8 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
       return;
     }
     $("connection-provider").disabled = !!item;
-    $("connection-url").value = item?.url || (connectionIsScion() ? scionUI.connectionOrigin() : ""); $("connection-url").readOnly = !!item;
-    larkUI.resetForm(item);
+    $("connection-url").value = item?.url || (connectionIsRepository() ? repositoryUI.connectionOrigin() : ""); $("connection-url").readOnly = !!item;
+    profileUI.resetForm(item);
     $("connection-notes").hidden = !item;
     const v = item?.validation;
     $("connection-validation").textContent = v?.status === "valid" ? `已验证 · @${v.username}`
@@ -280,21 +280,21 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     $("connection-fields").disabled = false; $("connection-name").focus();
     for (const id of ["connection-save", "connection-verify"]) $(id).disabled = false;
     onboardingUI.renderOnboarding();
-    if (!discover) { if(connectionIsGitLab()) gitlabUI.renderGitLabAccount(); return; }
-    if (connectionIsLark()) return larkUI.detectLarkPlatform();
-    if (connectionIsScion()) return scionUI.detectScionPlatform();
-    if (connectionIsGitLab()) {gitlabUI.renderGitLabAccount();return gitlabUI.discoverGitLabSetup();}
+    if (!discover) { if(connectionIsSource()) sourceUI.renderAccount(); return; }
+    if (connectionIsProfile()) return profileUI.detectLarkPlatform();
+    if (connectionIsRepository()) return repositoryUI.detect();
+    if (connectionIsSource()) {sourceUI.renderAccount();return sourceUI.discover();}
   }
 
   function connectionDirty() {
    const item=platforms.selected;
-   return !item || (profileSettings() && JSON.stringify(profileDraft())!==JSON.stringify(item.cli_profile)) || $("connection-name").value.trim()!==item.name || (item.provider==="lark" && JSON.stringify(larkUI.larkProfileDraft())!==JSON.stringify(item.cli_profile)) || (item?.provider==="scion" && JSON.stringify(scionUI.scionProfileDraft())!==JSON.stringify(item.cli_profile));
+   return !item || (profileSettings() && JSON.stringify(profileDraft())!==JSON.stringify(item.cli_profile)) || $("connection-name").value.trim()!==item.name || (profileUI.supports?.(item) && JSON.stringify(profileUI.larkProfileDraft())!==JSON.stringify(item.cli_profile)) || (repositoryUI.supports?.(item) && JSON.stringify(repositoryUI.profileDraft())!==JSON.stringify(item.cli_profile));
   }
 
   async function returnFromPlatform() {
     if (platforms.sending || $("connection-back").disabled) return;
     if (platforms.returnToSource) { await settingsUI.closeSettings(); return; }
-    if (platforms.auth || platforms.gitlabAuth || platforms.scionAuth) await cancelPlatformAuth();
+    if (platforms.auth || sourceUI.authorization || platforms.repositoryAuth) await cancelPlatformAuth();
     if (onboardingUI.onboarding.pending) await onboardingUI.onboardingAction("status",{discardUnconnected:true});
     showPlatformList(); await loadPlatforms();
     if(platforms.listReturn && $("settings-dialog").open && settingsUI.settingsTab==="platforms" && $("connection-form").hidden){
@@ -306,7 +306,7 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
   }
 
   async function connectionAction(action) {
-    if (platforms.sending || platforms.auth || platforms.larkPending || platforms.gitlabAuth || platforms.gitlabPending || platforms.scionAuth || platforms.scionPending || platforms.detecting || !state.catalog) return;
+    if (platforms.sending || platforms.auth || platforms.profilePending || sourceUI.authorization || sourceUI.pending || platforms.repositoryAuth || platforms.repositoryPending || platforms.detecting || !state.catalog) return;
     const item = platforms.selected;
     if (action==="save" && item && onboardingUI.onboarding.active) {
       onboardingUI.onboarding.busy=true;platforms.sending=true;$("connection-fields").disabled=true;$("close-settings").disabled=true;$("connection-back").disabled=true;onboardingUI.renderOnboarding();
@@ -318,9 +318,9 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
       catch(error) {onboardingUI.onboarding.error=error.code ? "启用结果未确认，请读取进度。" : error.message;onboardingUI.renderOnboarding();}
       finally {onboardingUI.onboarding.busy=false;platforms.sending=false;$("connection-fields").disabled=false;$("close-settings").disabled=false;$("connection-back").disabled=false;onboardingUI.renderOnboarding();}return;
     }
-    if (connectionIsLark() && platforms.larkSetupResult && platforms.larkSetupResult.status !== "succeeded") {connectionFeedback("请先核对应用并完成授权，再保存连接。", "error");return;}
-    if (action === "save" && item?.provider === "gitlab" && !connectionDirty()) return;
-    if (action === "save" && connectionIsGitLab() && !item) return gitlabUI.startGitLabAuth("login");
+    if (connectionIsProfile() && profileUI.setupIncomplete?.()) {connectionFeedback("请先核对应用并完成授权，再保存连接。", "error");return;}
+    if (action === "save" && sourceUI.supports(item) && !connectionDirty()) return;
+    if (action === "save" && connectionIsSource() && !item) return sourceUI.start("login");
     if (action !== "save" && !item) return;
     if (action === "verify" && connectionDirty()) { connectionFeedback("请先保存更改，再验证连接。", "error"); return; }
     const version = platforms.formVersion, epoch = state.catalog.service_epoch, operator = state.operator;
@@ -332,16 +332,16 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     let payload = { id: item?.id || randomUUID().replaceAll("-", ""), version: item?.version || 0 };
     if (action === "save") {
       clearPlatformErrors();
-      payload = { ...payload, name: $("connection-name").value.trim(), provider: connectionIsLark() ? "lark" : $("connection-provider").value, url: connectionIsLark() ? larkUI.connectionOrigin() : $("connection-url").value.trim() };
+      payload = { ...payload, name: $("connection-name").value.trim(), provider: connectionIsProfile() ? profileUI.provider() : $("connection-provider").value, url: connectionIsProfile() ? profileUI.connectionOrigin() : $("connection-url").value.trim() };
       if (profileSettings()) {
         const profile = profileDraft();
         if (!profile.profile) {profileInput.focus();return;}
         if (!item || JSON.stringify(profile)!==JSON.stringify(item.cli_profile)) payload.cli_profile=profile;
       }
-      if (payload.provider === "scion") {
-        if (!scionUI.saveProfile(payload, item)) return;
+      if (repositoryUI.supports?.(payload)) {
+        if (!repositoryUI.saveProfile(payload, item)) return;
       }
-      if (payload.provider === "lark" && !larkUI.saveProfile(payload,item)) return;
+      if (profileUI.supports?.(payload) && !profileUI.saveProfile(payload,item)) return;
     }
     if (payload.cli_profile && item?.references?.length) {
       if (!await confirmAction({title:`替换「${item.name}」账号配置？`,message:`影响会话：${item.references.map(ref=>ref.name).join("、")}。\n将等待正在执行的工具结束，替换后需重新验证连接并核对绑定。`,confirmLabel:"替换配置"}) || !stillCurrent()) return;
@@ -361,7 +361,7 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
       else if (action === "save") {
         savedResult = result;
         updatePlatformItem(result);
-        if ((result.credential_kind === "cli_profile" || ["lark", "scion"].includes(result.provider)) && result.validation.status !== "valid") {
+        if ((result.credential_kind === "cli_profile" || (profileUI.supports?.(result) || repositoryUI.supports?.(result))) && result.validation.status !== "valid") {
           connectionFeedback("连接已保存，正在验证账号…");
           result = await request("/v1/platforms/verify", connectionPayload({ id: result.id, version: result.version }), undefined, 40000);
           if (!responseCurrent()) return;
@@ -380,37 +380,37 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
         else platforms.items[index] = result;
         showPlatformList(); renderPlatforms();
         $("platforms-list-view").setAttribute("aria-busy", "false");
-        connectionFeedback((result.credential_kind === "cli_profile" || ["lark", "scion"].includes(result.provider)) ? "连接已保存，账号验证成功。" : "名称已保存。", "success");
+        connectionFeedback((result.credential_kind === "cli_profile" || (profileUI.supports?.(result) || repositoryUI.supports?.(result))) ? "连接已保存，账号验证成功。" : "名称已保存。", "success");
         $("platforms-list").children[index].focus();
       } else { updatePlatformItem(result); await editPlatform(result); connectionFeedback(result.validation.status === "valid" ? "连接验证成功。" : connectionValidationErrors[result.validation.error_code] || "验证失败。", result.validation.status === "valid" ? "success" : "error"); }
     } catch (error) {
       if (!responseCurrent()) return;
       // Reconcile only by explicit list refresh. Never resend a secret request.
-      const errors = { conflict: "连接已变化，请返回列表重新加载后再编辑。", request: payload.provider === "lark" ? "连接未保存：请检查连接名称及自动检测的 CLI 配置。" : "连接未保存：请检查连接名称、HTTPS 实例地址及认证来源。", identity: "服务身份已变化，请刷新页面后重试。", capacity: "平台数量已达上限。", busy: "操作尚未结束，请稍后返回列表核对。" };
+      const errors = { conflict: "连接已变化，请返回列表重新加载后再编辑。", request: profileUI.supports?.(payload) ? "连接未保存：请检查连接名称及自动检测的 CLI 配置。" : "连接未保存：请检查连接名称、HTTPS 实例地址及认证来源。", identity: "服务身份已变化，请刷新页面后重试。", capacity: "平台数量已达上限。", busy: "操作尚未结束，请稍后返回列表核对。" };
       if (savedResult) { await editPlatform(savedResult); connectionFeedback("连接已保存，验证结果未确认。请重新验证。", "error"); }
       else connectionFeedback(errors[error.code] || "操作结果未确认，请返回列表核对。", "error");
     } finally {
 
-      platforms.sending = false; settingsUI.renderSettingsNavigation(); if (connectionIsGitLab()) gitlabUI.renderGitLabSave(); $("connection-fields").disabled = false;
+      platforms.sending = false; settingsUI.renderSettingsNavigation(); if (connectionIsSource()) sourceUI.renderSave(); $("connection-fields").disabled = false;
       $("connection-back").disabled = false; $("close-settings").disabled = false;
       void refreshPlatformState();
     }
   }
 
-  function clearSecrets() { gitlabUI.clearSecret(); scionUI.clearSecret(); }
+  function clearSecrets() { sourceUI.clearSecret(); repositoryUI.clearSecret(); }
 
   function mount() {
     $("connection-auth-confirm").addEventListener("click",()=>{
-      if (connectionIsScion()) return scionUI.logoutScion();
-      if (connectionIsLark()) { if (platforms.larkPending) return larkUI.beginLarkAuth(platforms.larkPending); }
-      else if (platforms.gitlabPending?.action === "configure") return gitlabUI.beginGitLabApplicationEdit();
-      else if (platforms.gitlabPending) return gitlabUI.beginGitLabAuth(platforms.gitlabPending);
+      if (connectionIsRepository()) return repositoryUI.logout();
+      if (connectionIsProfile()) { if (platforms.profilePending) return profileUI.beginLarkAuth(platforms.profilePending); }
+      else if (sourceUI.pending?.action === "configure") return sourceUI.editApplication();
+      else if (sourceUI.pending) return sourceUI.begin(sourceUI.pending);
     });
 
     $("connection-auth-dismiss").addEventListener("click",()=>{
-      if (connectionIsScion()) {scionUI.dismissConfirmation();}
-      else if (connectionIsLark()) {const action=platforms.larkPending?.action;larkUI.clearLarkConfirmation();$(larkUI.larkAuthButton(action)).focus();}
-      else gitlabUI.dismissConfirmation();
+      if (connectionIsRepository()) {repositoryUI.dismissConfirmation();}
+      else if (connectionIsProfile()) {const action=platforms.profilePending?.action;profileUI.clearLarkConfirmation();$(profileUI.larkAuthButton(action)).focus();}
+      else sourceUI.dismissConfirmation();
       connectionFeedback("已取消本次操作。");
     });
 
@@ -419,40 +419,40 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
       onboardingUI.clearOnboarding();await editPlatform();await onboardingUI.startOnboardingOptions();
     });
 
-    $("connection-name").addEventListener("input",()=>{if (connectionIsLark()) larkUI.renderLarkAccount();else if (connectionIsGitLab()) gitlabUI.renderGitLabSave();});
+    $("connection-name").addEventListener("input",()=>{if (connectionIsProfile()) profileUI.renderLarkAccount();else if (connectionIsSource()) sourceUI.renderSave();});
 
     $("connection-back").addEventListener("click", returnFromPlatform);
 
     $("platforms-retry").addEventListener("click", loadPlatforms);
 
     $("connection-provider").addEventListener("change", async () => {
-      larkUI.resetLarkSetup(); larkUI.closeLarkControls(); platforms.larkDiscoveryError = null;
-      gitlabUI.resetForm();
-      larkUI.clearLarkConfirmation();
-      scionUI.clearScionConfirmation();
-      if (platforms.scionAuth) await scionUI.cancelScionAuth();
-      scionUI.resetForm();
+      profileUI.resetLarkSetup(); profileUI.closeLarkControls(); platforms.profileDiscoveryError = null;
+      sourceUI.resetForm();
+      profileUI.clearLarkConfirmation();
+      repositoryUI.clearConfirmation();
+      if (platforms.repositoryAuth) await repositoryUI.cancel();
+      repositoryUI.resetForm();
       platforms.formVersion++; platforms.discovery = null; platforms.detecting = false;
-      larkUI.resetForm();
+      profileUI.resetForm();
       if (!platforms.selected) {
-        $("connection-url").value = connectionIsLark() ? larkUI.connectionOrigin() : connectionIsScion() ? scionUI.connectionOrigin() : "";
-        if (!$("connection-name").value.trim() || ["飞书", "Lark"].includes($("connection-name").value)) $("connection-name").value = connectionIsLark() ? larkUI.connectionBrand() === "lark" ? "Lark" : "飞书" : "";
+        $("connection-url").value = connectionIsProfile() ? profileUI.connectionOrigin() : connectionIsRepository() ? repositoryUI.connectionOrigin() : "";
+        profileUI.resetName?.();
       }
       connectionAuthFields();
       onboardingUI.renderOnboarding();
-      if (connectionIsLark()) return larkUI.detectLarkPlatform();
-      if (connectionIsScion()) return scionUI.detectScionPlatform();
-      if (connectionIsGitLab()) {gitlabUI.renderGitLabAccount();return gitlabUI.discoverGitLabSetup();}
+      if (connectionIsProfile()) return profileUI.detectLarkPlatform();
+      if (connectionIsRepository()) return repositoryUI.detect();
+      if (connectionIsSource()) {sourceUI.renderAccount();return sourceUI.discover();}
     });
 
-    $("connection-url").addEventListener("change", () => { platforms.gitlabApplicationID="";if(connectionIsScion()) return scionUI.detectScionPlatform(); if (connectionIsGitLab()) return gitlabUI.discoverGitLabSetup(); });
+    $("connection-url").addEventListener("change", () => { sourceUI.resetApplicationSelection();if(connectionIsRepository()) return repositoryUI.detect(); if (connectionIsSource()) return sourceUI.discover(); });
 
     // Leaving or freezing a browser page is not cancellation of Server work.
     window.addEventListener("pagehide", clearSecrets);
 
     $("connection-form").addEventListener("submit", event => {
       event.preventDefault();
-      if (connectionIsGitLab() && (!platforms.selected || !connectionDirty() && gitlabUI.hasApplicationDraft())) return gitlabUI.configureGitLabPlatform();
+      if (connectionIsSource() && (!platforms.selected || !connectionDirty() && sourceUI.hasApplicationDraft())) return sourceUI.configure();
       return connectionAction("save");
     });
 
@@ -462,6 +462,7 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
   }
 
   return {
+ sourceAuthorization:()=>sourceUI.authorization,
     registerConnectionDetails(provider,open){if(detailContributions.has(provider))throw Error(`duplicate connection details: ${provider}`);detailContributions.set(provider,open);return ()=>detailContributions.delete(provider);},
     mount,
     reconcileProfileSettings,
@@ -470,8 +471,8 @@ export function createConnections({ env, settingsUI, runtime, scionUI, gitlabUI,
     connectionValidationErrors,
     editPlatform,
     returnFromPlatform,
-    connectionIsLark,
-    connectionIsScion,
+    connectionIsProfile,
+    connectionIsRepository,
     connectionPayload,
 	 authorizationFollowupFeedback,
     showAuthorizationNotice,

@@ -2,6 +2,7 @@ package room
 
 import (
 	"context"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,7 +30,11 @@ func TestLarkProgramSourceAndPersonalCredentialBackend(t *testing.T) {
 		for _, d := range m.platformCatalog.Definitions() {
 			if d.Connection != nil && d.Connection.Bind != nil {
 				r := d.Connection.Bind()
-				m.connectionProviders[d.Type.Provider] = connectionProvider{Runtime: r, VerifyProfile: func(ctx context.Context, origin string, p platform.CLIProfile) platform.Validation {
+				var profile platforms.ProfileRuntime
+				if d.ProfileAuthorization != nil {
+					profile = d.ProfileAuthorization.Bind(r)
+				}
+				m.connectionProviders[d.Type.Provider] = connectionProvider{Runtime: r, Profile: profile, VerifyProfile: func(ctx context.Context, origin string, p platform.CLIProfile) platform.Validation {
 					return r.VerifyIdentity(ctx, m.connectionEnvironment(), origin, p)
 				}}
 			}

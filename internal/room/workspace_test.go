@@ -81,7 +81,16 @@ func newWorkspacePreflightFixture(t *testing.T) *workspaceFixture {
 	for _, id := range []string{"member-one", "member-two"} {
 		f.config.Members = append(f.config.Members, managedMember{MemberState: MemberState{MembershipID: id}, Workspace: workspaceMemberPath(*f.config.Workspace, id)})
 	}
-	f.p = workspacePreparer{run: f.run, repository: workspaceRepositoryAdapter, remove: func(name string) error {
+	f.p = workspacePreparer{catalog: defaultPlatformCatalog(), run: f.run, repository: func(run platform.Execute, w workspaceConfig) (workspace.Repository, error) {
+		if w.Binding == nil {
+			return workspaceRepositoryAdapter(run, w)
+		}
+		app, ok := defaultPlatformCatalog().WorkspaceApplication(w.Binding.Provider)
+		if !ok {
+			return nil, ErrRequest
+		}
+		return app.Repository(run, workspace.Source{URL: w.Repository.URL, Branch: w.Repository.Branch}, w.Binding), nil
+	}, remove: func(name string) error {
 		if err := os.Remove(name); err != nil {
 			return err
 		}

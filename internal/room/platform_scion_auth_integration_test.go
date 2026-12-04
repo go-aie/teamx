@@ -25,12 +25,14 @@ func TestScionLogoutUnsettledCallKeepsCredentialsAndRevokesAdmission(t *testing.
 	cancel := func() {}
 	m.mu.Lock()
 	call.Call = m.platformCalls.Register(call, cancel)
-	_, err := m.logoutScionLocked(scionAuthRequest{URL: c.URL, Profile: c.CLIProfile, Affected: []scionAuthPlatform{{ID: c.ID, Version: c.Version}}})
+	m.mu.Unlock()
+	response := managerHTTP(m, "/v1/platforms/scion/logout", scionAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, URL: c.URL, Profile: c.CLIProfile, Affected: []scionAuthPlatform{{ID: c.ID, Version: c.Version}}})
+	m.mu.Lock()
 	m.finishPlatformCallLocked(call)
 	file, loadErr := m.readPlatforms()
 	m.mu.Unlock()
-	if !errors.Is(err, ErrBusy) || loadErr != nil {
-		t.Fatal("unsettled logout reported success", err, loadErr)
+	if response.Code == 200 || loadErr != nil {
+		t.Fatal("unsettled logout reported success", response.Code, response.Body.String(), loadErr)
 	}
 	if _, err := os.Stat(filepath.Join(m.store.dir, "scion-profiles", c.CLIProfile.Profile, "credentials.json")); err != nil {
 		t.Fatal("credentials removed without settlement", err)
@@ -160,7 +162,7 @@ func TestScionAuthFailureCancelAndShutdownSettleCLI(t *testing.T) {
 				t.Fatal("failed or cancelled profile survived", entries)
 			}
 			m.mu.Lock()
-			done := m.scionAuthSessions[id].done
+			done := m.authenticationRuns["scion:"+id].done
 			m.mu.Unlock()
 			select {
 			case <-done:

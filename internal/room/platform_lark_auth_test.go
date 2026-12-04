@@ -51,10 +51,10 @@ func roomAuthProfile(t *testing.T) (platform.CLIProfile, string) {
 	return platform.CLIProfile{Version: 1, Executable: bin, Profile: "fixture", Brand: "feishu", CLIVersion: lark.CLIVersion}, dir
 }
 
-func authHTTP(t *testing.T, m *roomManager, action string, req larkAuthRequest) larkAuthView {
+func authHTTP(t *testing.T, m *roomManager, action string, req profileAuthRequest) profileAuthView {
 	t.Helper()
 	r := managerHTTP(m, "/v1/platforms/lark/"+action, req)
-	var view larkAuthView
+	var view profileAuthView
 	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &view) != nil {
 		t.Fatal(action, r.Code, r.Body.String())
 	}
@@ -64,7 +64,7 @@ func authHTTP(t *testing.T, m *roomManager, action string, req larkAuthRequest) 
 	return view
 }
 
-func authWait(t *testing.T, m *roomManager, req larkAuthRequest, status string) larkAuthView {
+func authWait(t *testing.T, m *roomManager, req profileAuthRequest, status string) profileAuthView {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
@@ -78,17 +78,17 @@ func authWait(t *testing.T, m *roomManager, req larkAuthRequest, status string) 
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("auth did not reach", status)
-	return larkAuthView{}
+	return profileAuthView{}
 }
 
-func authImpact(t *testing.T, m *roomManager, profile string) []larkAuthPlatform {
+func authImpact(t *testing.T, m *roomManager, profile string) []profileAuthPlatform {
 	t.Helper()
-	var result []larkAuthPlatform
+	var result []profileAuthPlatform
 	for _, c := range platformTestList(t, m) {
 		if c.CLIProfile == nil || c.CLIProfile.Profile != profile {
 			continue
 		}
-		ack := larkAuthPlatform{ID: c.ID, Version: c.Version}
+		ack := profileAuthPlatform{ID: c.ID, Version: c.Version}
 		for _, ref := range c.References {
 			ack.ReferencedRooms = append(ack.ReferencedRooms, ref.RoomIdentity)
 		}

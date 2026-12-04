@@ -36,12 +36,12 @@ func gitlabMemberFixtureFor(t *testing.T, fixture platformConnectionFixture) (*r
 	return m, svc, member, platformMemberRequest{ServiceInfo: svc.info, Caller: connect.Caller, OperationID: id, SourceSeq: connect.SourceSeq, Input: &platformMemberInput{PlatformID: op.PlatformID, PlatformVersion: op.Connection.Version, TodosEnabled: &enabled}}
 }
 
-func gitlabMemberGet(t *testing.T, m *roomManager, req platformMemberRequest) platformMemberView {
+func gitlabMemberGet(t *testing.T, m *roomManager, req platformMemberRequest) gitlabMemberViewForTest {
 	t.Helper()
 	req.OperationID, req.SourceSeq = "", 0
 	req.Input = &platformMemberInput{PlatformID: req.Input.PlatformID, PlatformVersion: req.Input.PlatformVersion}
 	w := managerHTTP(m, "/v1/platforms/member/get", req)
-	var v platformMemberView
+	var v gitlabMemberViewForTest
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -77,12 +77,12 @@ func TestGitLabMemberPersonalTodosWithoutToolsOrWorkspace(t *testing.T) {
 		t.Fatal(err, out.String())
 	}
 	var op platformMemberOperation
-	if json.Unmarshal(out.Bytes(), &op) != nil || op.Status != "completed" || op.Result.Status != "applied" || op.Result.Version != 1 || op.Config != nil || op.GitLabConfig == nil {
+	if json.Unmarshal(out.Bytes(), &op) != nil || op.Status != "completed" || op.Result.Status != "applied" || op.Result.Version != 1 || op.Config != nil || op.GroupConfig == nil {
 		t.Fatal(out.String())
 	}
 	v := gitlabMemberGet(t, m, req)
 	cfg := v.GitLab.Config
-	if v.MemberIdentity != req.member() || cfg.Target != platformMemberTarget(req.member()) || !cfg.Enabled || !cfg.Todos.Enabled || cfg.Events.Enabled || cfg.Events.Project != "" || v.ToolEnabled || v.BindingRevision != 0 || v.NotificationVersion != 1 || v.Baseline.IsZero() || !reflect.DeepEqual(cfg, *op.GitLabConfig) || len(v.GitLab.Errors) != 0 || v.GitLab.Pending["todos"] || v.GitLab.Pending["events"] {
+	if v.MemberIdentity != req.member() || cfg.Target != platformMemberTarget(req.member()) || !cfg.Enabled || !cfg.Todos.Enabled || cfg.Events.Enabled || cfg.Events.Project != "" || v.ToolEnabled || v.BindingRevision != 0 || v.NotificationVersion != 1 || v.Baseline.IsZero() || !reflect.DeepEqual(cfg, nativeGroupConfigForTest(*op.GroupConfig)) || len(v.GitLab.Errors) != 0 || v.GitLab.Pending["todos"] || v.GitLab.Pending["events"] {
 		t.Fatal("wrong opt-in/target", v)
 	}
 	// Synchronous returns, active observations and late result handling reuse the
@@ -132,7 +132,7 @@ func TestGitLabMemberPatchPreservesOtherSourcesFiltersAndStart(t *testing.T) {
 	n.Config.Events.Filter.Types = []string{"note"}
 	n.Config.Todos.Filter = gitlab.TodosFilter{Reasons: []string{"mentioned"}, Types: []string{"merge_request"}}
 	n.Config.BackfillStart, n.Config.IntervalSeconds = time.Unix(1000, 0).UTC(), 61
-	v := platformMemberView{MemberIdentity: req.member(), PlatformID: req.Input.PlatformID, GitLab: &n}
+	v := platformMemberView{MemberIdentity: req.member(), PlatformID: req.Input.PlatformID, Group: groupViewForTest(n)}
 	before, _ := json.Marshal(n.Config)
 	cfg, err := m.gitlabMemberNotificationConfigLocked(v, req)
 	if err != nil || !cfg.Todos.Enabled || !reflect.DeepEqual(cfg.Events, n.Config.Events) || !reflect.DeepEqual(cfg.Todos.Filter, n.Config.Todos.Filter) || cfg.BackfillStart != n.Config.BackfillStart || cfg.IntervalSeconds != 61 {
@@ -143,6 +143,7 @@ func TestGitLabMemberPatchPreservesOtherSourcesFiltersAndStart(t *testing.T) {
 		t.Fatal("patch mutated input")
 	}
 	n.Config.Enabled = false
+	v.Group = groupViewForTest(n)
 	_, err = m.gitlabMemberNotificationConfigLocked(v, req)
 	if !errors.Is(err, ErrConflict) {
 		t.Fatal("enabled dormant project activity", err)

@@ -3,6 +3,7 @@ package room
 import (
 	"context"
 	"errors"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"os"
 	"path/filepath"
 	"sort"
@@ -67,19 +68,8 @@ type actionTarget struct {
 	Resolution platform.TargetResolution `json:"resolution"`
 	Access     platform.AccessContext    `json:"access"`
 }
-type actionTargetCapability struct {
-	platform.ActionSpec
-	ReasonCode     string `json:"reason_code,omitempty"`
-	NextAction     string `json:"next_action,omitempty"`
-	Executable     bool   `json:"executable"`
-	DisabledReason string `json:"disabled_reason,omitempty"`
-}
-type actionTargetView struct {
-	TargetRef      string                    `json:"target_ref,omitempty"`
-	Resolution     platform.TargetResolution `json:"resolution"`
-	Actions        []actionTargetCapability  `json:"actions"`
-	DisabledReason string                    `json:"disabled_reason,omitempty"`
-}
+type actionTargetCapability = platforms.ActionTargetCapability
+type actionTargetView = platforms.ActionTargetView
 
 func (s *Store) actionTargetPath(id MemberIdentity, ref string) string {
 	return filepath.Join(s.actionRoot(id), "targets", ref+".json")

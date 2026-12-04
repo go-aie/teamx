@@ -534,7 +534,7 @@ func TestHumanReadMentionParity(t *testing.T) {
 func TestHumanReadFileCannotBecomeWorkspace(t *testing.T) {
 	parallelFixtureTest(t)
 	for _, root := range []string{"human-read.json", "Human-Read.json/sub", "local/../human-read.json/sub"} {
-		if _, err := normalizeWorkspace(workspaceConfig{Root: root}, false); !errors.Is(err, ErrRequest) {
+		if _, err := normalizeWorkspaceForTest(workspaceConfig{Root: root}, false); !errors.Is(err, ErrRequest) {
 			t.Fatalf("reading file accepted as workspace: %q, %v", root, err)
 		}
 	}

@@ -17,45 +17,51 @@ import (
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
-func connectOrigin(in platformConnectInput) string {
-	if in.Provider == "lark" {
-		return larkConnectOrigin()
+func (m *roomManager) connectOrigin(in platformConnectInput) string {
+	if app := m.platformCatalog.ProfileAuthorization(in.Provider); app != nil {
+		return app.Origin
 	}
 	return in.Origin
 }
 
 // Human configuration is separate from immutable Agent input, so replaying a
 // lost start response still recovers the same operation after an instance edit.
-func connectOperationOrigin(op platformConnectOperation) string {
+func (m *roomManager) connectOperationOrigin(op platformConnectOperation) string {
 	if op.ConfiguredOrigin != "" {
 		return op.ConfiguredOrigin
 	}
-	return connectOrigin(op.Input)
+	return m.connectOrigin(op.Input)
 }
 
-func validConnectInput(in platformConnectInput) bool {
+func (m *roomManager) validConnectInput(in platformConnectInput) bool {
 	if connectIntent(in) != "connect" && connectIntent(in) != "authorize" {
 		return false
 	}
-	switch in.Provider {
-	case "lark":
-		return validLarkConnectInput(in)
-	case "gitlab":
-		return validGitLabConnectInput(in)
+	if app := m.platformCatalog.ProfileAuthorization(in.Provider); app != nil {
+		return app.ValidInput(in)
 	}
-	return validNativeConnectInput(in)
+	if app := m.sourceConnectionApplication(in.Provider); app != nil {
+		return app.ValidInput(in)
+	}
+	if m.connectionProviders[in.Provider].Authorization != nil {
+		return validNativeConnectInput(in)
+	}
+	return false
 }
-func validConnectProvider(op platformConnectOperation) bool {
-	if !validConnectInput(op.Input) {
+func (m *roomManager) validConnectProvider(op platformConnectOperation) bool {
+	if !m.validConnectInput(op.Input) {
 		return false
 	}
-	switch op.Input.Provider {
-	case "lark":
-		return validLarkConnect(op)
-	case "gitlab":
-		return validGitLabConnect(op)
+	if app := m.platformCatalog.ProfileAuthorization(op.Input.Provider); app != nil {
+		return app.ValidState(profileConnectionEvidence(op))
 	}
-	return validNativeConnect(op)
+	if app := m.sourceConnectionApplication(op.Input.Provider); app != nil {
+		return app.ValidState(sourceConnectionState(op))
+	}
+	if auth := m.connectionProviders[op.Input.Provider].Authorization; auth != nil {
+		return validNativeConnect(op) && op.Native.Origin == auth.Origin && op.Interaction.Kind == auth.InteractionKind && (op.Input.Origin == "" || op.Input.Origin == auth.Origin)
+	}
+	return false
 }
 
 var errPlatformConnectNotFound = errors.New("connection operation not found")
@@ -74,13 +80,13 @@ func (m *roomManager) publicPlatformConnectLocked(op platformConnectOperation) (
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return op, err
 	}
-	switch op.Input.Provider {
-	case "lark":
-		return m.publicLarkConnectLocked(op)
-	case "gitlab":
-		return m.publicGitLabConnectLocked(op)
+	if m.platformCatalog.ProfileAuthorization(op.Input.Provider) != nil {
+		return m.publicProfileConnectLocked(op)
 	}
-	if op.Native != nil {
+	if m.sourceConnectionApplication(op.Input.Provider) != nil {
+		return m.publicSourceConnectLocked(op)
+	}
+	if m.connectionProviders[op.Input.Provider].Authorization != nil && op.Native != nil {
 		return m.publicNativeConnectLocked(op)
 	}
 	return op, ErrInvalid
@@ -90,7 +96,7 @@ func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platfo
 	if !validInteractionMessage(req.Message) {
 		return op, ErrRequest
 	}
-	if req.Input == nil || !tool.OpaqueID(req.OperationID) || req.SourceSeq == 0 || (req.Input.Provider != "lark" && req.Input.Provider != "gitlab" && m.connectionProviders[req.Input.Provider].Authorization == nil) || (connectIntent(*req.Input) != "authorize" && !validText(req.Input.Name)) || len(req.Input.Name) > 128 {
+	if req.Input == nil || !tool.OpaqueID(req.OperationID) || req.SourceSeq == 0 || (m.platformCatalog.ProfileAuthorization(req.Input.Provider) == nil && m.sourceConnectionApplication(req.Input.Provider) == nil && m.connectionProviders[req.Input.Provider].Authorization == nil) || (connectIntent(*req.Input) != "authorize" && !validText(req.Input.Name)) || len(req.Input.Name) > 128 {
 		return op, ErrRequest
 	}
 	if req.Input.Notifications != nil && m.connectionProviders[req.Input.Provider].Authorization == nil {
@@ -99,7 +105,7 @@ func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platfo
 	if req.Input.OnlyPlatform && m.connectionProviders[req.Input.Provider].Authorization == nil {
 		return op, ErrRequest
 	}
-	if connectIntent(*req.Input) == "authorize" && !validConnectInput(*req.Input) {
+	if connectIntent(*req.Input) == "authorize" && !m.validConnectInput(*req.Input) {
 		return op, ErrRequest
 	}
 	prior, err := m.readPlatformConnectLocked(req.OperationID)
@@ -136,10 +142,10 @@ func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platfo
 		}
 		req.Input = &input
 	}
-	if !validConnectInput(*req.Input) {
+	if !m.validConnectInput(*req.Input) {
 		return op, ErrRequest
 	}
-	if origin := connectOrigin(*req.Input); origin != "" {
+	if origin := m.connectOrigin(*req.Input); origin != "" {
 		name, _, err := registry.Normalize(req.Input.Name, origin)
 		if err != nil || name != req.Input.Name {
 			return op, ErrRequest
@@ -186,10 +192,13 @@ func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platfo
 	if m.connectionProviders[req.Input.Provider].Authorization != nil {
 		return m.startNativeConnectLocked(op)
 	}
-	if req.Input.Provider == "gitlab" {
-		return m.startGitLabConnectLocked(op)
+	if m.sourceConnectionApplication(req.Input.Provider) != nil {
+		return m.startSourceConnectLocked(op)
 	}
-	return m.startLarkConnectLocked(ctx, op)
+	if m.platformCatalog.ProfileAuthorization(op.Input.Provider) != nil {
+		return m.startProfileConnectLocked(ctx, op)
+	}
+	return op, ErrRequest
 }
 func (m *roomManager) servePlatformConnect(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -248,15 +257,15 @@ func (m *roomManager) servePlatformConnect(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		type connection struct {
-			ID           string                        `json:"id"`
-			Name         string                        `json:"name"`
-			Provider     string                        `json:"provider"`
-			Version      uint64                        `json:"version"`
-			Account      platform.AccountIdentity      `json:"account"`
-			Connected    bool                          `json:"connected"`
-			Origin       string                        `json:"origin"`
-			Username     string                        `json:"username,omitempty"`
-			Capabilities *larkPlatformCapabilityResult `json:"capabilities,omitempty"`
+			ID           string                    `json:"id"`
+			Name         string                    `json:"name"`
+			Provider     string                    `json:"provider"`
+			Version      uint64                    `json:"version"`
+			Account      platform.AccountIdentity  `json:"account"`
+			Connected    bool                      `json:"connected"`
+			Origin       string                    `json:"origin"`
+			Username     string                    `json:"username,omitempty"`
+			Capabilities *platformCapabilityResult `json:"capabilities,omitempty"`
 		}
 		file, err := m.platforms.Load()
 		if err != nil {
@@ -269,8 +278,8 @@ func (m *roomManager) servePlatformConnect(w http.ResponseWriter, r *http.Reques
 				continue
 			}
 			v := connection{ID: c.ID, Name: c.Name, Provider: c.Provider, Version: c.Version, Origin: c.URL, Username: c.Validation.Username}
-			if c.Provider == "lark" {
-				p := m.larkPlatformCapabilitiesLocked(c)
+			if m.hasAccountCapabilities(c.Provider) {
+				p := m.platformCapabilityResultLocked(c)
 				v.Capabilities = &p
 			}
 			if a, _, e := registry.ResolveAccessAccount(file, c); e == nil {
@@ -278,14 +287,55 @@ func (m *roomManager) servePlatformConnect(w http.ResponseWriter, r *http.Reques
 			}
 			list = append(list, v)
 		}
-		_ = json.NewEncoder(w).Encode(struct {
-			Providers     []platforms.GuidanceView   `json:"providers"`
-			Platforms     []connection               `json:"platforms"`
-			Applications  []gitlabConnectApplication `json:"gitlab_applications"`
-			GitLabManaged bool                       `json:"gitlab_managed"`
-			GitLabEnabled bool                       `json:"gitlab_enabled"`
-			ScionEnabled  bool                       `json:"scion_enabled"`
-		}{m.platformGuidanceLocked(), list, m.gitlabConnectApplicationsLocked(file), m.gitlabApplications().Managed(), m.gitlabEnabled(), m.scionEnabled()})
+		base, err := json.Marshal(struct {
+			Providers    []platforms.GuidanceView `json:"providers"`
+			Platforms    []connection             `json:"platforms"`
+			ScionEnabled bool                     `json:"scion_enabled"`
+		}{m.platformGuidanceLocked(), list, m.platformEnabled("scion")})
+		if err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		var result map[string]json.RawMessage
+		if json.Unmarshal(base, &result) != nil {
+			writeAPIError(w, ErrInvalid)
+			return
+		}
+		for provider := range m.connectionProviders {
+			app := m.sourceConnectionApplication(provider)
+			if app == nil {
+				continue
+			}
+			env, err := m.sourceConnectionEnvironmentLocked(platformConnectOperation{Input: platformConnectInput{Provider: provider}, Source: RoomMessage{Author: Author{Kind: "human", ID: req.Caller.ID}}})
+			if err != nil {
+				writeAPIError(w, err)
+				return
+			}
+			data, err := json.Marshal(app.Discovery(env))
+			if err != nil {
+				writeAPIError(w, err)
+				return
+			}
+			var fields map[string]json.RawMessage
+			if json.Unmarshal(data, &fields) != nil || len(fields) != len(app.DiscoveryKeys) {
+				writeAPIError(w, ErrInvalid)
+				return
+			}
+			for _, key := range app.DiscoveryKeys {
+				if value, ok := fields[key]; ok {
+					if _, conflict := result[key]; conflict {
+						writeAPIError(w, ErrInvalid)
+						return
+					}
+					result[key] = value
+				} else {
+					writeAPIError(w, ErrInvalid)
+					return
+				}
+			}
+		}
+		_ = json.NewEncoder(w).Encode(result)
+
 		return
 	}
 	if (req.Intent != "" || req.PlatformID != "") && (action != "status" || req.SourceSeq == 0 || req.OperationID != "" || req.Intent != "authorize" || !tool.OpaqueID(req.PlatformID)) {
@@ -376,13 +426,13 @@ func (m *roomManager) cancelPlatformConnectLocked(ctx context.Context, op platfo
 			return op, err
 		}
 	}
-	switch op.Input.Provider {
-	case "lark":
-		return m.cancelLarkConnectLocked(ctx, op)
-	case "gitlab":
-		return m.cancelGitLabConnectLocked(op)
+	if m.sourceConnectionApplication(op.Input.Provider) != nil {
+		return m.cancelSourceConnectLocked(op)
 	}
-	if op.Native != nil {
+	if m.platformCatalog.ProfileAuthorization(op.Input.Provider) != nil {
+		return m.cancelProfileConnectLocked(ctx, op)
+	}
+	if m.connectionProviders[op.Input.Provider].Authorization != nil && op.Native != nil {
 		return m.cancelNativeConnectLocked(ctx, op)
 	}
 	return op, ErrInvalid

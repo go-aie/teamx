@@ -15,17 +15,17 @@ func testGitLabWorkspace() workspaceConfig {
 }
 
 func TestWorkspaceConfigurationValidation(t *testing.T) {
-	w, err := normalizeWorkspace(workspaceConfig{}, false)
+	w, err := normalizeWorkspaceForTest(workspaceConfig{}, false)
 	if err != nil || w.Root != "workspaces" {
 		t.Fatal(w, err)
 	}
-	w, err = normalizeWorkspace(workspaceConfig{Root: "./local/../output/./"}, false)
+	w, err = normalizeWorkspaceForTest(workspaceConfig{Root: "./local/../output/./"}, false)
 	if err != nil || w.Root != "output" {
 		t.Fatal(w, err)
 	}
 	for _, root := range []string{".", "..", "../out", "local/../../out", "/tmp/out", `C:\out`, `local\out`, "${HOME}/out", "~/out", "agents/sub", "Agents/sub", "RESOURCES/sub", "resources", "notifications/child", "notification-queries/child", "x/../agents", "room.json/sub", ".lock", "bad\x00path", "bad\npath", " "} {
 		t.Run(root, func(t *testing.T) {
-			if _, err := normalizeWorkspace(workspaceConfig{Root: root}, false); err == nil {
+			if _, err := normalizeWorkspaceForTest(workspaceConfig{Root: root}, false); err == nil {
 				t.Fatal("accepted invalid root")
 			}
 		})
@@ -52,7 +52,7 @@ func TestWorkspaceConfigurationValidation(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			w := testGitLabWorkspace()
 			test.change(&w)
-			_, err := normalizeWorkspace(w, false)
+			_, err := normalizeWorkspaceForTest(w, false)
 			if err == nil || strings.Contains(err.Error(), "never-echo-this-secret") {
 				t.Fatal("invalid config accepted or reflected secret")
 			}
@@ -61,7 +61,7 @@ func TestWorkspaceConfigurationValidation(t *testing.T) {
 	for _, branch := range []string{"-main", "feature..bad", "a@{b", "a b", "a\nb", "a.lock", "a/.hidden", "a//b", "a/", "main.", "@"} {
 		w := testGitLabWorkspace()
 		w.Repository.Branch = branch
-		if _, err := normalizeWorkspace(w, false); err == nil {
+		if _, err := normalizeWorkspaceForTest(w, false); err == nil {
 			t.Fatalf("accepted invalid branch %q", branch)
 		}
 	}
@@ -75,7 +75,7 @@ func TestWorkspaceConfigurationValidation(t *testing.T) {
 			w.Binding.PlatformGeneration = ""
 			w.Binding.ProjectID = 0
 		}
-		if _, err := normalizeWorkspace(w, kind == "suggestion"); err != nil {
+		if _, err := normalizeWorkspaceForTest(w, kind == "suggestion"); err != nil {
 			t.Fatal(kind, err)
 		}
 	}

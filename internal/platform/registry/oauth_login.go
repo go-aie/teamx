@@ -9,27 +9,7 @@ import (
 	"github.com/go-aie/teamx/internal/platform"
 )
 
-var ErrAccountConnected = errors.New("GitLab account already connected")
-
-// New platforms bind a distinct native account. Existing shared grants remain
-// readable and can still be reauthorized together.
-func GitLabAccountConnected(file Snapshot, targetID, origin string, userID int64) bool {
-	for _, c := range file.Platforms {
-		if c.ID == targetID && c.CredentialID != "" {
-			return false
-		}
-	}
-	for _, c := range file.Platforms {
-		if c.ID == targetID || c.Provider != "gitlab" || c.URL != origin || c.CredentialID == "" {
-			continue
-		}
-		cred, _, err := OAuthRecord(file, c.CredentialID)
-		if err == nil && cred.UserID == userID {
-			return true
-		}
-	}
-	return false
-}
+var ErrAccountConnected = errors.New("account already connected")
 
 // Pending revocations are deliberately not business credentials. Unknown or
 // manual records are never replayed automatically, including after restart.
@@ -172,7 +152,11 @@ func (m *Manager) CommitOAuthLogin(expected []Record, targetID, name string, app
 	if err != nil {
 		return nil, err
 	}
-	if !validValidation(identity) || identity.Status != "valid" || identity.UserID <= 0 || !m.validAccountResult("gitlab", app.Origin, identity) || !GitLabLoginScopes(tokens.Scopes) || !tokens.ExpiresAt.After(time.Now()) || !platform.ValidCredential(tokens.AccessToken.Reveal()) || !platform.ValidCredential(tokens.RefreshToken.Reveal()) {
+	provider, schema, selected := legacyOAuthSchema(m.oauthSchemas)
+	if !selected {
+		return nil, ErrRequest
+	}
+	if !validValidation(identity) || identity.Status != "valid" || identity.UserID <= 0 || !m.validAccountResult(provider, app.Origin, identity) || !schema.Source.LoginScopes(tokens.Scopes) || !tokens.ExpiresAt.After(time.Now()) || !platform.ValidCredential(tokens.AccessToken.Reveal()) || !platform.ValidCredential(tokens.RefreshToken.Reveal()) {
 		return nil, ErrRequest
 	}
 	for _, scope := range tokens.Scopes {
@@ -211,14 +195,14 @@ func (m *Manager) CommitOAuthLogin(expected []Record, targetID, name string, app
 	if importID != "" {
 		// Import/management still requires verified ownership. Normal login to
 		// an already verified application is bound to the actual remote user.
-		if app.OwnerID != identity.UserID {
+		if !schema.Source.OwnsApplication(app, identity) {
 			return nil, ErrConflict
 		}
 		found := false
 		for _, v := range file.OAuthClientImports {
 			if v.ID == importID && v.ActorID == actor && v.ClientID == app.ClientID && v.ClientSecret == app.ClientSecret && v.Origin == app.Origin && v.RedirectURI == app.RedirectURI && slices.Equal(v.Scopes, app.Scopes) {
 				replacement = v.ReplacesApplicationID != ""
-				found = !replacement && app.ID == v.ID || replacement && v.ReplacesApplicationID == app.ID && previousApp.ID == app.ID && previousApp.Origin == app.Origin && previousApp.OwnerID == identity.UserID
+				found = !replacement && app.ID == v.ID || replacement && v.ReplacesApplicationID == app.ID && previousApp.ID == app.ID && previousApp.Origin == app.Origin && schema.Source.OwnsApplication(previousApp, identity)
 			}
 		}
 		if !found || !replacement && (foundApp || len(file.OAuthApplications) >= 100) {
@@ -261,7 +245,7 @@ func (m *Manager) CommitOAuthLogin(expected []Record, targetID, name string, app
 		if c.ID != targetID {
 			continue
 		}
-		if !seenExpected[c.ID] || c.Provider != "gitlab" || c.URL != app.Origin {
+		if !seenExpected[c.ID] || c.Provider != provider || c.URL != app.Origin {
 			return nil, ErrConflict
 		}
 		if c.CredentialID != "" {
@@ -272,7 +256,7 @@ func (m *Manager) CommitOAuthLogin(expected []Record, targetID, name string, app
 		}
 	}
 	targetExists := slices.ContainsFunc(file.Platforms, func(c Record) bool { return c.ID == targetID })
-	if GitLabAccountConnected(file, targetID, app.Origin, identity.UserID) {
+	if schema.Source.Connected(file, targetID, app.Origin, identity.UserID) {
 		return nil, ErrAccountConnected
 	}
 	if !targetExists {
@@ -284,7 +268,7 @@ func (m *Manager) CommitOAuthLogin(expected []Record, targetID, name string, app
 				return nil, ErrConflict
 			}
 		}
-		n, u, err := m.normalize(name, "gitlab", app.Origin)
+		n, u, err := m.normalize(name, provider, app.Origin)
 		if err != nil {
 			return nil, err
 		}
@@ -292,11 +276,11 @@ func (m *Manager) CommitOAuthLogin(expected []Record, targetID, name string, app
 		if err != nil {
 			return nil, err
 		}
-		entry, err := m.newToolEntry("gitlab")
+		entry, err := m.newToolEntry(provider)
 		if err != nil {
 			return nil, err
 		}
-		file.Platforms = append(file.Platforms, Record{Platform: platform.Platform{ID: targetID, Name: n, URL: u, Provider: "gitlab", ToolEntryID: entry}, Generation: generation})
+		file.Platforms = append(file.Platforms, Record{Platform: platform.Platform{ID: targetID, Name: n, URL: u, Provider: provider, ToolEntryID: entry}, Generation: generation})
 	}
 	cred := OAuthCredential{}
 	for _, c := range file.OAuthCredentials {
@@ -349,11 +333,7 @@ func (m *Manager) CommitOAuthLogin(expected []Record, targetID, name string, app
 			other.State, other.AccessToken, other.RefreshToken, other.RefreshAttemptID = "logged_out", "", "", ""
 			other.ExpiresAt = time.Time{}
 			other.GrantGeneration++
-			other.Scopes = slices.DeleteFunc(slices.Clone(other.Scopes), func(scope string) bool { return !slices.Contains(app.Scopes, scope) })
-			// api is mandatory for configured applications and remains an allowed scope.
-			if len(other.Scopes) == 0 {
-				other.Scopes = []string{"api"}
-			}
+			other.Scopes = schema.Source.RevokedScopes(other.Scopes, app.Scopes)
 			file.OAuthCredentials[i] = other
 		}
 	}

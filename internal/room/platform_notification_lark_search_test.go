@@ -209,7 +209,7 @@ func TestLarkSearchHTTPPreservesSelectedFiveGroups(t *testing.T) {
 	// Missing scope is the old five-groups/all-messages setting.
 	cfg.Groups = lark.GroupConfig{Enabled: true, ChatIDs: ids, MessageMode: "all"}
 	s := searchConfigHTTP(t, h, nil, cfg)
-	if s.Config.Groups.Scope != "specified" || !reflect.DeepEqual(s.Config.Groups.ChatIDs, []string{"oc_2", "oc_3", "oc_4", "oc_5", "oc_group"}) {
+	if rangeConfigForTest(s.Config).Groups.Scope != "specified" || !reflect.DeepEqual(rangeConfigForTest(s.Config).Groups.ChatIDs, []string{"oc_2", "oc_3", "oc_4", "oc_5", "oc_group"}) {
 		t.Fatal("saved range changed")
 	}
 	h.clock.add(3 * time.Second)
@@ -253,7 +253,7 @@ func TestLarkSearchDefaultsOnboardingAndLegacyBoundary(t *testing.T) {
 		h.m.mu.Lock()
 		op, err := h.m.prepareOnboardingLocked(context.Background(), platformOnboardingRequest{ServiceEpoch: h.m.epoch, Caller: humanCaller, OperationID: strings.Repeat("a", 32), platformOnboardingSpec: platformOnboardingSpec{MemberIdentity: id, PlatformID: h.c.ID, Provider: "lark", Origin: h.c.URL, SkipTool: true}})
 		h.m.mu.Unlock()
-		if err != nil || op.Lark == nil || op.Lark.Groups.Enabled != search || op.Lark.Target != inboxTarget(id) {
+		if err != nil || op.Lark == nil || rangeConfigForTest(op.Lark).Groups.Enabled != search || op.Lark.Target != inboxTarget(id) {
 			t.Fatal("onboarding defaults", err)
 		}
 		if !search {
@@ -269,7 +269,7 @@ func TestLarkSearchDefaultsOnboardingAndLegacyBoundary(t *testing.T) {
 			t.Fatal("apply default onboarding", err, op.Notifications.Status)
 		}
 		saved := h.state()
-		if (saved.Search != nil) != search || saved.Config.Groups.Enabled != search || saved.Config.Target != inboxTarget(id) {
+		if (saved.Search != nil) != search || rangeConfigForTest(saved.Config).Groups.Enabled != search || saved.Config.Target != inboxTarget(id) {
 			t.Fatal("onboarding applied different defaults or target")
 		}
 	}
@@ -287,7 +287,7 @@ func TestLarkSearchDiagnosticsRedactPageAndResumeCredentials(t *testing.T) {
 	h.m.mu.Lock()
 	v, err := h.m.larkNotificationViewLocked(h.room.RoomIdentity, &s)
 	h.m.mu.Unlock()
-	if err != nil || v.Lark.Search == nil || len(v.Lark.Search.Branches) != 3 || v.Lark.DirectoryComplete {
+	if err != nil || larkDiagnosticsForTest(v.Lark).Search == nil || len(larkDiagnosticsForTest(v.Lark).Search.Branches) != 3 || larkDiagnosticsForTest(v.Lark).DirectoryComplete {
 		t.Fatal("missing search diagnostics", err)
 	}
 	raw, _ := json.Marshal(v)

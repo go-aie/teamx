@@ -42,7 +42,7 @@ type nativeConnectSession struct {
 }
 
 func validNativeConnectInput(in platformConnectInput) bool {
-	return tool.ValidName(in.Provider) && in.Provider != "lark" && in.Provider != "gitlab" && in.Intent == "" && validText(in.Name) && len(in.Name) <= 128 && strings.TrimSpace(in.Name) == in.Name && (in.Origin == "" || strings.HasPrefix(in.Origin, "https://")) && (in.ApplicationID == "" || tool.OpaqueID(in.ApplicationID)) && len(in.AccountUsername) <= 254 && !strings.ContainsAny(in.AccountUsername, "\r\n\t ")
+	return tool.ValidName(in.Provider) && in.Intent == "" && validText(in.Name) && len(in.Name) <= 128 && strings.TrimSpace(in.Name) == in.Name && (in.Origin == "" || strings.HasPrefix(in.Origin, "https://")) && (in.ApplicationID == "" || tool.OpaqueID(in.ApplicationID)) && len(in.AccountUsername) <= 254 && !strings.ContainsAny(in.AccountUsername, "\r\n\t ")
 }
 func validNativeConnect(op platformConnectOperation) bool {
 	return op.Schema == 3 && op.Native != nil && (op.Native.ChildOperationID == "" || tool.OpaqueID(op.Native.ChildOperationID) && op.Native.ChildOperationID != op.ID) && (op.Native.Version == 1 || op.Native.Version == 2 && tool.OpaqueID(op.Native.NotificationOperationID)) && op.Native.Origin != "" && op.ConfiguredOrigin == op.Native.Origin && tool.OpaqueID(op.Native.ToolOperationID) && op.Profile == nil && op.Setup == nil && len(op.AuthorizationTargets) == 0 && len(op.AuthorizationImpact) == 0 && op.Permissions == nil && !op.ApplicationImport && (op.BoundApplicationID == "" || tool.OpaqueID(op.BoundApplicationID)) && (op.ApplicationFingerprint == "" || len(op.ApplicationFingerprint) == 64) && op.Interaction.Kind != ""
@@ -322,7 +322,11 @@ func (m *roomManager) authorizeNativeConnectLocked(op platformConnectOperation, 
 		return op, err
 	}
 	if app.ID == "" {
-		return op, invalidField("application", "Configure the Google Desktop application once in Settings")
+		message := auth.ApplicationRequiredMessage
+		if message == "" {
+			message = "Configure the authorization application first"
+		}
+		return op, invalidField("application", message)
 	}
 	if op.BoundApplicationID != "" && (op.BoundApplicationID != app.ID || op.ApplicationFingerprint != nativeAppFingerprint(app)) {
 		return op, ErrConflict

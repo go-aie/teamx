@@ -20,6 +20,13 @@ func memberNotificationConfig(q platforms.NotificationMemberRequest) (platforms.
 	}
 	var current *settings.Config
 	if q.Config != nil {
+		if c, ok := q.Config.(platforms.NotificationConfig); ok {
+			var e error
+			q.Config, e = rangeConfig(c)
+			if e != nil {
+				return platforms.NotificationMemberResult{}, e
+			}
+		}
 		v, ok := q.Config.(settings.Config)
 		if !ok {
 			return platforms.NotificationMemberResult{}, notification.ErrInvalid

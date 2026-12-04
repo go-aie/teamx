@@ -2,18 +2,23 @@ package room
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/platforms"
 )
 
-func runPlatformSelectionCLI(ctx context.Context, args []string, stdout, stderr io.Writer, env func(string) string, h *http.Client) error {
+func runPlatformSelectionCLIWithCatalog(ctx context.Context, args []string, stdout, stderr io.Writer, env func(string) string, h *http.Client, catalogs ...*platforms.Catalog) error {
+	var catalog *platforms.Catalog
+	if len(catalogs) > 0 {
+		catalog = catalogs[0]
+	}
+	var nativeDrafts []func() *json.RawMessage
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		return writeOutput(stdout, []byte(platformSelectionHelp))
 	}
@@ -24,6 +29,7 @@ func runPlatformSelectionCLI(ctx context.Context, args []string, stdout, stderr 
 	f.Usage = func() {
 		help, _ := platformSelectionHelpText(action)
 		_ = writeOutput(stdout, []byte(help))
+		f.PrintDefaults()
 	}
 	req := platformSelectionRequest{}
 	in := platformSelectionInput{}
@@ -35,9 +41,9 @@ func runPlatformSelectionCLI(ctx context.Context, args []string, stdout, stderr 
 	case "start":
 		f.StringVar(&req.Message, "message", "", "Agent guidance displayed above the card (Markdown; no credentials)")
 		f.Uint64Var(&req.SourceSeq, "source-seq", 0, "real human request seq")
-		f.StringVar(&in.Provider, "provider", "", "lark (default), gitlab or scion")
-		f.StringVar(&in.Origin, "origin", "", "canonical GitLab instance (required) or Scion instance (optional) for account choice")
-		f.StringVar(&in.Kind, "kind", "", "account, groups, projects or repositories")
+		f.StringVar(&in.Provider, "provider", "", "selected provider (see platforms list)")
+		f.StringVar(&in.Origin, "origin", "", "canonical instance for the selected provider account choice")
+		f.StringVar(&in.Kind, "kind", "", "selection kind supported by the selected provider")
 		f.StringVar(&in.PlatformID, "platform-id", "", "verified account for group search")
 		f.Uint64Var(&in.PlatformVersion, "platform-version", 0, "account version")
 		f.StringVar(&in.Query, "query", "", "initial candidate search")
@@ -55,21 +61,11 @@ func runPlatformSelectionCLI(ctx context.Context, args []string, stdout, stderr 
 		f.Func("chat-id", "selected group ID; repeat for multiple", func(v string) error { draft.ChatIDs = append(draft.ChatIDs, v); return nil })
 		f.Int64Var(&draft.ProjectID, "project-id", 0, "native project ID")
 		f.StringVar(&draft.ProjectPath, "project-path", "", "exact project path")
-		var repository struct {
-			Name    string `json:"name"`
-			Created int64  `json:"created_at_ms"`
+		for _, d := range catalog.Definitions() {
+			if d.Selection != nil && d.Selection.ConfigureDraftFlags != nil {
+				nativeDrafts = append(nativeDrafts, d.Selection.ConfigureDraftFlags(f))
+			}
 		}
-		f.Func("repository", "exact Scion repository name", func(v string) error {
-			repository.Name = v
-			draft.Repository = platforms.SelectionValue(repository)
-			return nil
-		})
-		f.Func("repository-created-at-ms", "observed Scion repository creation identity", func(v string) error {
-			var err error
-			repository.Created, err = strconv.ParseInt(v, 10, 64)
-			draft.Repository = platforms.SelectionValue(repository)
-			return err
-		})
 		var eventTypes []string
 		f.Func("event-type", "activity type; repeat; empty clears", func(s string) error {
 			if eventTypes == nil {
@@ -102,6 +98,12 @@ func runPlatformSelectionCLI(ctx context.Context, args []string, stdout, stderr 
 		}
 		return err
 	}
+	for _, read := range nativeDrafts {
+		if raw := read(); raw != nil {
+			draft.Repository = raw
+		}
+	}
+
 	if f.NArg() != 0 || timeout < 0 || timeout > 2*time.Minute {
 		return ErrRequest
 	}

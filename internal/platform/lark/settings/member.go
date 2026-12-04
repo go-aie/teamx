@@ -1,22 +1,13 @@
 package settings
 
 import (
+	"github.com/go-aie/teamx/internal/platform/notification"
 	"reflect"
 	"slices"
 )
 
-type GroupPatch struct {
-	Enabled *bool     `json:"enabled,omitempty"`
-	Scope   string    `json:"scope,omitempty"`
-	ChatIDs *[]string `json:"chat_ids,omitempty"`
-	AtMe    *bool     `json:"at_me,omitempty"`
-	AtAll   *bool     `json:"at_all,omitempty"`
-}
-type PrivatePatch struct {
-	Enabled *bool     `json:"enabled,omitempty"`
-	Scope   string    `json:"scope,omitempty"`
-	ChatIDs *[]string `json:"chat_ids,omitempty"`
-}
+type GroupPatch = notification.GroupRangePatch
+type PrivatePatch = notification.PrivateRangePatch
 type MemberPatch struct {
 	Enabled                   *bool
 	AddChatIDs, RemoveChatIDs []string

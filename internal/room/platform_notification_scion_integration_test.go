@@ -284,9 +284,29 @@ func TestScionNotificationCancelSettlesPrivateCredentials(t *testing.T) {
 			m.mu.Unlock()
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			r.Step(ctx)
+			initialDelay, _ := r.Step(ctx)
 			done := make(chan struct{})
-			go func() { defer close(done); r.Step(ctx) }()
+			go func() {
+				defer close(done)
+				// Match the collector's retry contract: an admission-only busy
+				// step need not start the native query. Join the step that
+				// actually acquired the blocking CLI, including its cleanup.
+				for ctx.Err() == nil {
+					delay, _ := r.Step(ctx)
+					if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {
+						return
+					}
+					if delay > 0 {
+						timer := time.NewTimer(delay)
+						select {
+						case <-ctx.Done():
+							timer.Stop()
+							return
+						case <-timer.C:
+						}
+					}
+				}
+			}()
 			deadline := time.Now().Add(5 * time.Second)
 			var credential string
 			for time.Now().Before(deadline) {
@@ -298,7 +318,11 @@ func TestScionNotificationCancelSettlesPrivateCredentials(t *testing.T) {
 				time.Sleep(10 * time.Millisecond)
 			}
 			if credential == "" {
-				t.Fatal("query did not start")
+				m.mu.Lock()
+				state, _ := m.notifications.StateLocked(s.Metadata().Key)
+				current := state.(scion.State)
+				m.mu.Unlock()
+				t.Fatalf("query did not start: initial_delay=%v status=%s error=%s discovery_error=%s verify=%v next=%s calls=%d", initialDelay, current.Status, current.ErrorCode, current.Discovery.ErrorCode, current.Discovery.Verify, current.Discovery.Next.Format(time.RFC3339Nano), current.Metrics.Calls)
 			}
 			switch action {
 			case "cancel":

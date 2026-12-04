@@ -43,7 +43,7 @@ func TestPlatformCallRevocationOAuthCallbackWaitsForEveryCall(t *testing.T) {
 		awaitEventSignal(t, ctx.Done(), "OAuth callback did not cancel old grant work")
 	}
 	m.mu.Lock()
-	status, pending := m.gitlabAuthSessions[v.SessionID].Status, m.platformCalls.Len()
+	status, pending := gitlabSessionsForTest(m)[v.SessionID].Status, m.platformCalls.Len()
 	m.mu.Unlock()
 	if status != "settling" || pending != len(calls) {
 		t.Fatal("OAuth callback skipped settlement", status, pending)

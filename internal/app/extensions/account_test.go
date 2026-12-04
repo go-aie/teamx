@@ -2,9 +2,12 @@ package extensions_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"flag"
 	"github.com/go-aie/teamx/internal/app/platformtools"
 	"testing"
+	"time"
 
 	"github.com/go-aie/teamx/extension"
 	"github.com/go-aie/teamx/internal/app/extensions"
@@ -105,5 +108,59 @@ func TestAccountActionBridgeRequiresOriginalDispatchGuard(t *testing.T) {
 	session.Close()
 	if !closed {
 		t.Fatal("owner close lost")
+	}
+}
+
+func TestPublicAccountQueriesUseTheSingleCatalog(t *testing.T) {
+	d := sample.Declaration("query-author", sample.Endpoint{Provider: "query-author"})
+	binds := 0
+	d.Queries = &account.AccountQueries{
+		Operations: []account.AccountQuery{{OperationID: "items", Timeout: time.Second,
+			Decode: func(json.RawMessage) (account.AccountQueryRequest, error) { return account.AccountQueryRequest{}, nil },
+			MemberQuery: func(query, token string) (account.Query, error) {
+				return account.Query{Query: query, PageToken: token}, nil
+			},
+			MemberResult: func(_ account.Account, result account.QueryResult) any { return result.Candidates },
+			Bind: func() account.QueryFunc {
+				binds++
+				return func(context.Context, account.QueryAccess, account.Query) (account.QueryResult, error) {
+					return account.QueryResult{Candidates: "controlled-result"}, nil
+				}
+			},
+		}},
+		Routes: []account.QueryRoute{{Method: "POST", Path: "/v1/platforms/items", OperationID: "items", Audience: account.QueryMember}},
+		Commands: []account.QueryCommand{{Name: "items", Path: "/v1/platforms/items", OperationID: "items", Help: "items help", Configure: func(*flag.FlagSet) func(account.QueryIdentity) any {
+			return func(id account.QueryIdentity) any { return id }
+		}}},
+	}
+	selected, err := extension.Compose(extension.Extension{Name: d.Provider, Accounts: []account.Declaration{d}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := extensions.Catalog(selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binds != 0 {
+		t.Fatal("static public composition acquired query runtime")
+	}
+	d.Queries.Operations[0].Bind = nil
+	d.Queries.Routes[0].Path = "/v1/settings"
+	d.Queries.Commands[0].Configure = nil
+	provider, route, ok := catalog.QueryRoute("/v1/platforms/items")
+	if !ok || provider != "query-author" || route.Audience != platforms.QueryMember {
+		t.Fatal("public route missing or mutable")
+	}
+	op, ok := catalog.QueryOperation(provider, route.OperationID)
+	if !ok {
+		t.Fatal("public operation missing")
+	}
+	run := op.Bind(platforms.ConnectionRuntime{})
+	result, err := run(t.Context(), platforms.SelectionAccess{}, platforms.AccountQueryInput{})
+	if err != nil || result.Candidates != "controlled-result" || binds != 1 {
+		t.Fatal(result, err, binds)
+	}
+	if cmd, ok := catalog.QueryCommand("items"); !ok || cmd.Configure == nil {
+		t.Fatal("public CLI missing or mutable")
 	}
 }

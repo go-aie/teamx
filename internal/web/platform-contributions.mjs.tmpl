@@ -71,7 +71,7 @@ export function createSelectedPlatformMessages(providers, contributions = messag
   };
 }
 
-{{if (index .Selected "lark")}}import {createLarkSettings} from "./features/lark-settings.mjs";
+{{if (index .Selected "lark")}}import {createLarkSettings,legacySelectionProvider,resetPreservationDetail} from "./features/lark-settings.mjs";
 {{end}}{{if (index .Selected "gitlab")}}import {createGitLabSettings} from "./features/gitlab-settings.mjs";
 {{end}}{{if (index .Selected "scion")}}import {createScionSettings} from "./features/scion-settings.mjs";
 {{end}}import {spaceCapabilities} from "./space-context.mjs";
@@ -81,16 +81,20 @@ export function createSelectedPlatformMessages(providers, contributions = messag
 // Select all platform forms at this same static assembly point.
 // No second registry or selection state: read the current Catalog projection.
 export function createSelectedPlatformSettings(context) {
-  const lark = {{if (index .Selected "lark")}}createLarkSettings(context){{else}}emptySettings(["restoreAuthorization","readAuthorization","connectionOrigin","renderLarkAccount","detectLarkPlatform","cancelLarkAuth","beginLarkAuth","clearLarkConfirmation","larkAuthButton","clearLarkAuthView","resetLarkSetup","closeLarkControls","larkProfileDraft","connectionBrand","renderForm","resetForm","saveProfile","imageUploadStatus"]){{end}};
-  const scion = {{if (index .Selected "scion")}}createScionSettings(context){{else}}emptySettings(["readAuthorization","detectScionPlatform","cancelScionAuth","logoutScion","clearScionConfirmation","scionProfileDraft","renderForm","resetForm","saveProfile","clearSecret","dismissConfirmation","connectionOrigin"]){{end}};
-  const gitlab = {{if (index .Selected "gitlab")}}createGitLabSettings(context){{else}}emptySettings(["readAuthorization","restoreAuthorization","resetApplicationEditor","setGitLabScopes","discoverGitLabSetup","renderGitLabAccount","cancelGitLabAuth","beginGitLabApplicationEdit","beginGitLabAuth","clearGitLabConfirmation","gitlabSetupFeedback","startGitLabAuth","renderGitLabSave","configureGitLabPlatform","renderForm","resetForm","clearSecret","dismissConfirmation","hasApplicationDraft"]){{end}};
+  const lark = {{if (index .Selected "lark")}}createLarkSettings(context){{else}}emptySettings(["restoreAuthorization","readAuthorization","connectionOrigin","renderLarkAccount","detectLarkPlatform","cancelLarkAuth","beginLarkAuth","clearLarkConfirmation","larkAuthButton","clearLarkAuthView","resetLarkSetup","closeLarkControls","larkProfileDraft","connectionBrand","renderForm","resetForm","saveProfile","imageUploadStatus","supports","isSelected","provider","options","optionProvider","optionValue","namePlaceholder","saveError","acceptCapabilities","resetName","pending","active","busy","setupIncomplete","profileChanged","label","detail"]){{end}};
+  const scion = {{if (index .Selected "scion")}}createScionSettings(context){{else}}emptySettings(["readAuthorization","detectScionPlatform","cancelScionAuth","logoutScion","clearScionConfirmation","scionProfileDraft","renderForm","resetForm","saveProfile","clearSecret","dismissConfirmation","connectionOrigin","detect","cancel","logout","clearConfirmation","profileDraft","isSelected","capabilities"]){{end}};
+  const source = {{if (index .Selected "gitlab")}}createGitLabSettings(context){{else}}{connection:emptySourceConnection(),notifications:null,reconcile(){}}{{end}};
   const gmail = {{if (index .Selected "gmail")}}createGmailSettings(context){{else}}{reconcile(){}}{{end}};
   return {
-    gitlab, scion, lark,
+    source, scion, lark, profile:lark,
+    repository:scion,
+    repositoryAuthorizationKey:{{if (index .Selected "scion")}}"scion-card"{{else}}null{{end}},
+    authorizationReaders:[{{if (index .Selected "gitlab")}}["gitlab",source.connection,()=>source.connection.authorization],{{end}}{{if (index .Selected "lark")}}["lark",lark.connection,()=>context.connectionsUI.platforms.auth],{{end}}{{if (index .Selected "scion")}}["scion",scion.connection,()=>context.connectionsUI.platforms.repositoryAuth],{{end}}],
     reconcile(providers, identity) {
       gmail.reconcile(providers.some(p => p.provider === "gmail" && p.allowed), JSON.stringify(identity));
       lark.reconcile(providers.some(p => p.provider === "lark" && p.allowed) && spaceCapabilities().lark !== false, JSON.stringify(identity));
-      gitlab.reconcile(providers.some(p => p.provider === "gitlab" && p.allowed) && spaceCapabilities().gitlab !== false, JSON.stringify(identity));
+{{if (index .Selected "gitlab")}}      source.reconcile(providers.some(p => p.provider === "gitlab" && p.allowed) && spaceCapabilities().gitlab !== false, JSON.stringify(identity));
+{{end}}
       scion.reconcile(providers.some(p => p.provider === "scion" && p.allowed) && spaceCapabilities().scion !== false, JSON.stringify(identity));
     },
   };
@@ -99,5 +103,10 @@ export function createSelectedPlatformSettings(context) {
 // Absent providers keep the shared coordinator API inert; no platform imports,
 // DOM, state, requests or notification readers are created.
 function emptySettings(methods) {
-  return {connection:Object.fromEntries(methods.map(name=>[name,()=>undefined])),notifications:null,reconcile(){}};
+  return {connection:{supports:()=>false,separateNotifications:()=>false,backend:()=>null,...Object.fromEntries(methods.map(name=>[name,()=>undefined]))},notifications:null,reconcile(){}};
 }
+
+function emptySourceConnection(){return {isSelected:()=>false,supports:()=>false,option:()=>null,...Object.fromEntries(["readAuthorization","restoreAuthorization","resetApplicationEditor","setScopes","discover","renderAccount","cancel","editApplication","begin","clearConfirmation","setupFeedback","start","renderSave","configure","renderForm","resetForm","clearSecret","dismissConfirmation","hasApplicationDraft","resetApplicationSelection","backend","clearWorkspaceState"].map(name=>[name,()=>undefined]))}}
+
+export const selectedLegacySelectionProvider = {{if (index .Selected "lark")}}legacySelectionProvider{{else}}""{{end}};
+export function selectedResetPreservationDetail(capabilities) { return {{if (index .Selected "lark")}}resetPreservationDetail(capabilities){{else}}""{{end}}; }

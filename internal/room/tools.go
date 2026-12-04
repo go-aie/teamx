@@ -28,9 +28,9 @@ type toolBindingsFile struct {
 	Bindings        []tool.Binding    `json:"bindings"`
 }
 type toolSelection struct {
-	Availability         *larkMemberCapabilityResult `json:"availability,omitempty"`
-	ActionAuthorization  *tool.ActionAuthorization   `json:"action_authorization,omitempty"`
-	ActionDisabledReason string                      `json:"action_disabled_reason,omitempty"`
+	Availability         *memberCapabilityResult   `json:"availability,omitempty"`
+	ActionAuthorization  *tool.ActionAuthorization `json:"action_authorization,omitempty"`
+	ActionDisabledReason string                    `json:"action_disabled_reason,omitempty"`
 	tool.Definition
 	PlatformID        string   `json:"platform_id,omitempty"`
 	Instance          string   `json:"instance,omitempty"`
@@ -60,7 +60,7 @@ type toolBindingChange struct {
 	Enabled                 bool         `json:"enabled"`
 	PlatformVersion         uint64       `json:"platform_version,omitempty"`
 	requestedActions        []string
-	prepared                *preparedLarkToolChange
+	prepared                *preparedCapabilityToolChange
 	disabledIntent          *tool.Binding // trusted saved intent, retained only for short revocation
 }
 
@@ -238,9 +238,9 @@ func (m *roomManager) selectionsLocked(f toolBindingsFile, caller Caller) ([]too
 					s.Instance, s.Username, s.Status = public.URL, public.Validation.Username, public.Validation.Status
 					s.Name, s.PlatformName = c.ToolEntryID, c.Name
 					m.toolAvailability(*connections, c, b, d, &s)
-					if d.Provider == "lark" {
+					if m.hasAccountCapabilities(d.Provider) {
 						if a, _, e := registry.ResolveAccessAccount(*connections, c); e == nil {
-							p := m.larkMemberCapabilitiesLocked(MemberIdentity{RoomIdentity: f.RoomIdentity, AgentID: b.AgentID, MembershipID: b.MembershipID}, "", a, f)
+							p := m.memberCapabilityResultLocked(MemberIdentity{RoomIdentity: f.RoomIdentity, AgentID: b.AgentID, MembershipID: b.MembershipID}, "", a, f)
 							s.Availability = &p
 						}
 					}
@@ -272,7 +272,7 @@ func (m *roomManager) changeToolBindingLocked(ctx context.Context, req toolBindi
 		return empty, nil, err
 	}
 	if req.prepared != nil {
-		if err := m.recheckLarkToolChangeLocked(ctx, req); err != nil {
+		if err := m.recheckCapabilityToolChangeLocked(ctx, req); err != nil {
 			return empty, nil, err
 		}
 		if req.prepared.Preserved {
@@ -432,7 +432,7 @@ func (m *roomManager) changeToolBindingLocked(ctx context.Context, req toolBindi
 	}
 	m.invalidateRoomLocked("tools", MemberIdentity{RoomIdentity: f.RoomIdentity, AgentID: b.AgentID, MembershipID: b.MembershipID})
 	if req.prepared != nil {
-		projectCommittedLarkToolChange(req.prepared, f)
+		projectCommittedCapabilityToolChange(req.prepared, f)
 	}
 	pending := m.cancelPlatformCallsLocked(func(c *platformCall) bool {
 		return c.owner == req.RoomIdentity && c.tool == b.Tool && c.platformID == b.PlatformID && c.agentID == b.AgentID && c.membershipID == b.MembershipID
@@ -592,11 +592,11 @@ func checkBindingRevision(f toolBindingsFile, b tool.Binding, expected *uint64) 
 func (m *roomManager) currentPreparedToolBindingsLocked(req toolBindingChange) (toolBindingsFile, []<-chan struct{}, error) {
 	f, err := m.readToolBindingsLocked(req.RoomIdentity)
 	if err == nil {
-		projectCommittedLarkToolChange(req.prepared, f)
+		projectCommittedCapabilityToolChange(req.prepared, f)
 	}
 	return f, nil, err
 }
-func projectCommittedLarkToolChange(p *preparedLarkToolChange, f toolBindingsFile) {
+func projectCommittedCapabilityToolChange(p *preparedCapabilityToolChange, f toolBindingsFile) {
 	p.Capabilities.ToolRevision = f.Revision
 	for _, b := range f.Bindings {
 		if toolBindingKey(b) == toolBindingKey(p.Binding) {

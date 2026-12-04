@@ -20,7 +20,7 @@ import (
 func applyMemberDirectories(t *testing.T, m *roomManager, room roomSummary, dirs map[string]string) workspaceOperation {
 	t.Helper()
 	saved, _ := readManagedRoom(t, m, room)
-	w, err := normalizeWorkspace(*saved.Workspace, false)
+	w, err := normalizeWorkspaceForTest(*saved.Workspace, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -560,7 +560,7 @@ func TestWorkspaceDirectoryRequestIdentityVersionAndLocalPolicy(t *testing.T) {
 			r.Target.MemberDirectories = map[string]string{member.MembershipID: filepath.Join(root, "missing")}
 		},
 	} {
-		w, _ := normalizeWorkspace(base, false)
+		w, _ := normalizeWorkspaceForTest(base, false)
 		operationID, _ := newOpaqueID()
 		r := workspaceApplyRequest{ServiceEpoch: m.epoch, RoomIdentity: room.RoomIdentity, Caller: humanCaller, OperationID: operationID, ExpectedVersion: 1, Target: w}
 		mutate(&r)

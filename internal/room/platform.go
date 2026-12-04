@@ -13,13 +13,19 @@ import (
 // Static composition points are independent: a provider can offer platforms,
 // notification sources or tools without implementing the other capabilities.
 type connectionProvider struct {
-	Authorization      *platforms.Authorization
-	Runtime            platforms.ConnectionRuntime
-	LegacyIdentity     func(string, platform.Validation) (platform.AccountIdentity, bool)
-	Normalize          func(name, origin string) (string, string, error)
-	ValidProfile       func(string, platform.CLIProfile) bool
-	ValidMemberAccount func(registry.Account) bool
-	VerifyProfile      func(context.Context, string, platform.CLIProfile) platform.Validation
+	BrowserAuthorization *platforms.BrowserAuthorization
+	OAuthSetup           *platforms.OAuthSetup
+	Profile              platforms.ProfileRuntime
+	Capability           platforms.CapabilityRuntime
+	Directory            platforms.DirectoryRuntime
+	Queries              map[string]platforms.AccountQueryFunc
+	Authorization        *platforms.Authorization
+	Runtime              platforms.ConnectionRuntime
+	LegacyIdentity       func(string, platform.Validation) (platform.AccountIdentity, bool)
+	Normalize            func(name, origin string) (string, string, error)
+	ValidProfile         func(string, platform.CLIProfile) bool
+	ValidMemberAccount   func(registry.Account) bool
+	VerifyProfile        func(context.Context, string, platform.CLIProfile) platform.Validation
 }
 
 func (m *roomManager) initPlatform() {
@@ -75,6 +81,9 @@ func (m *roomManager) initPlatform() {
 		if c.Authorization != nil {
 			schemas[p] = c.Authorization.Schema
 		}
+		if c.BrowserAuthorization != nil {
+			schemas[p] = c.BrowserAuthorization.Schema
+		}
 	}
 	m.platforms.SetOAuthSchemas(schemas)
 	m.store.catalog = m.platformCatalog
@@ -83,7 +92,7 @@ func (m *roomManager) initPlatform() {
 }
 
 func staticConnectionProvider(c *platforms.Connection) connectionProvider {
-	return connectionProvider{Authorization: c.Authorization, ValidMemberAccount: c.ValidMemberAccount, Normalize: c.Normalize, LegacyIdentity: c.LegacyIdentity, ValidProfile: c.ValidProfile}
+	return connectionProvider{BrowserAuthorization: c.BrowserAuthorization, OAuthSetup: c.OAuthSetup, Authorization: c.Authorization, ValidMemberAccount: c.ValidMemberAccount, Normalize: c.Normalize, LegacyIdentity: c.LegacyIdentity, ValidProfile: c.ValidProfile}
 }
 
 func (m *roomManager) bindPlatformConnections() {
@@ -97,11 +106,32 @@ func (m *roomManager) bindPlatformConnections() {
 			adapter := staticConnectionProvider(c)
 			if c.Bind != nil {
 				adapter.Runtime = c.Bind()
+				if c.BrowserAuthorization != nil {
+					adapter.Runtime.BrowserAuthorization = c.BrowserAuthorization.New(adapter.Runtime)
+				}
+				if c.Authentication != nil {
+					adapter.Runtime.Authentication = c.Authentication.New()
+				}
 				if adapter.Runtime.VerifyIdentity != nil {
 					verify := adapter.Runtime.VerifyIdentity
 					adapter.VerifyProfile = func(ctx context.Context, origin string, p platform.CLIProfile) platform.Validation {
 						return verify(ctx, m.connectionEnvironment(), origin, p)
 					}
+				}
+			}
+			if definition.ProfileAuthorization != nil {
+				adapter.Profile = definition.ProfileAuthorization.Bind(adapter.Runtime)
+			}
+			if definition.Capabilities != nil {
+				adapter.Capability = definition.Capabilities.Bind(adapter.Runtime)
+			}
+			if definition.Directory != nil {
+				adapter.Directory = definition.Directory.Bind(adapter.Runtime)
+			}
+			if definition.Queries != nil {
+				adapter.Queries = make(map[string]platforms.AccountQueryFunc)
+				for _, op := range definition.Queries.Operations {
+					adapter.Queries[op.OperationID] = op.Bind(adapter.Runtime)
 				}
 			}
 			m.connectionProviders[definition.Type.Provider] = adapter

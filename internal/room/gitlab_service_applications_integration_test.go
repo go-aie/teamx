@@ -23,7 +23,7 @@ func hostedGitLabServer(t *testing.T, home string) *spaceServer {
 	t.Helper()
 	s := hostedFixture(t, home)
 	s.access.config.Deployment.GitLab.Enabled = true
-	if err := s.openGitLabApplications(); err != nil {
+	if err := s.openApplicationCatalog("gitlab", s.assembly.config.platformCatalog.OAuthApplications("gitlab")); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -161,7 +161,7 @@ func TestHostedGitLabApplicationRoutingAdministrationAndRestart(t *testing.T) {
 	// Source permission is checked before token use, even with a stored active grant.
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	if _, err := m.acquireGitLabToken(ctx, RoomIdentity{}, account, time.Second); err == nil {
+	if _, err := m.acquireSourceToken(ctx, RoomIdentity{}, account, time.Second); err == nil {
 		t.Fatal("disabled service app admitted token")
 	}
 }
@@ -169,7 +169,7 @@ func TestHostedGitLabApplicationRoutingAdministrationAndRestart(t *testing.T) {
 func TestHostedGitLabUserRevokedDuringExchangeCannotCommitGrant(t *testing.T) {
 	s := hostedGitLabServer(t, t.TempDir())
 	app := gitlaboauth.Application{OAuthApplication: registry.OAuthApplication{ID: strings.Repeat("e", 32), Source: gitlaboauth.ServiceSource, Origin: "https://gitlab.example", OwnerID: 999, ClientID: "managed-client", RedirectURI: "https://teamx.example" + gitlabCallbackPath, Scopes: []string{"api"}}, Name: "Company", Secret: "service-secret", Status: "active"}
-	if _, err := s.gitlabApplications.Update(t.Context(), app, 0); err != nil {
+	if _, err := s.applicationCatalogs["gitlab"].Update(t.Context(), app, 0); err != nil {
 		t.Fatal(err)
 	}
 	cookie, user, space := hostedLogin(t, s, "alice")
@@ -213,7 +213,7 @@ func TestHostedGitLabUserRevokedDuringExchangeCannotCommitGrant(t *testing.T) {
 		t.Fatal("revoked user activated a late grant")
 	}
 	m.mu.Lock()
-	status := m.gitlabAuthSessions[auth.SessionID].Status
+	status := gitlabSessionsForTest(m)[auth.SessionID].Status
 	m.mu.Unlock()
 	if status != "failed" {
 		t.Fatal("revocation result not reflected", status)

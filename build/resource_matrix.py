@@ -29,6 +29,7 @@ def sha_bytes(raw):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--platforms', nargs='*', choices=gate.PROVIDERS, help='Check one selected combination; omit for the full resource matrix.')
     args = parser.parse_args()
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
@@ -50,10 +51,11 @@ def main():
     default_inputs = None
     # Default and a concrete exclusion first, then the other six and external
     # selected/excluded pairs through identical source derivation.
-    for mask in (7, 3, 0, 1, 2, 4, 5, 6, 8, 9):
-        external = mask in (8, 9)
-        selected = ['lark'] if mask == 8 else [] if mask == 9 else [p for i, p in enumerate(gate.PROVIDERS) if mask & 1 << i]
-        name = ('lark-external' if mask == 8 else 'none-external') if external else '-'.join(selected) or 'none'
+    masks = (7, 3, 0, 1, 2, 4, 5, 6, 16, 17) if args.platforms is None else (sum(1 << i for i,p in enumerate(gate.PROVIDERS) if p in args.platforms),)
+    for mask in masks:
+        external = mask in (16, 17)
+        selected = ['lark'] if mask == 16 else [] if mask == 17 else sorted(p for i, p in enumerate(gate.PROVIDERS) if mask & 1 << i)
+        name = ('lark-external' if mask == 16 else 'none-external') if external else '-'.join(selected) or 'none'
         print('checking ' + name, flush=True)
         cell = out / name
         cell.mkdir()
@@ -70,6 +72,12 @@ def main():
             result = json.loads(run(name + '-build', [builder, '-recipe', recipe, '-source', ROOT, '-output-dir', cell / 'candidate']))
             binary, records = Path(result['BinaryPath']), Path(result['RecordPath'])
             row.update(matrix.evidence(records, binary, result, selected))
+            packages=list(gate.objects((records / 'dependencies.json').read_text()))
+            row['m1_query_probe']=gate.m1_query_probe(cell,binary,env,packages,selected)
+            row['m2a_scion_probe']=gate.m2a_scion_probe(cell,binary,env,packages,selected)
+            row['m2b_probe']=gate.m2b_migrated_families_probe(cell,selected,packages)
+            row['m2c_probe']=gate.m2c_lark_probe(cell,binary,env,packages,selected)
+            row['m2d_probe']=gate.m2d_gmail_probe(cell,binary,env,packages,selected)
             accepted = json.loads(run(name + '-verify', [builder, '-recipe', recipe, '-source', ROOT,
                                                        '-verify-binary', binary, '-build-record', records]))
             resources = accepted['recipe']['resources']
@@ -86,6 +94,8 @@ def main():
                 if path.endswith('.go') and path != 'internal/web/embed.go':
                     assert resources['derived_inputs'][path] == original, path
             data = binary.read_bytes()
+            assert ('系统保存的飞书登录会保留。'.encode() in data) == ('lark' in selected)
+
             assert (b'# Local echo\nUse tools run {{ENTRY}}' in data) == external
             for provider, names in inventory['platforms'].items():
                 for asset in names:
@@ -144,7 +154,7 @@ def main():
         print(name + ': ' + row['status'] + (': ' + row['error'] if 'error' in row else ''), flush=True)
         if row['status'] != 'passed':
             break
-    if len(summary['combinations']) == 10 and all(r['status'] == 'passed' for r in summary['combinations']):
+    if args.platforms is None and len(summary['combinations']) == 10 and all(r['status'] == 'passed' for r in summary['combinations']):
         ordinary_recipe = out / 'ordinary.json'
         gate.save(ordinary_recipe, {'schema_version': 1, 'teamx_version': 'v0.0.0', 'profile': 'standard'})
         ordinary = json.loads(run('ordinary-default', [builder, '-recipe', ordinary_recipe, '-source', ROOT,
@@ -167,7 +177,7 @@ def main():
     run('build-modules', ['go', 'mod', 'verify'], ROOT / 'build')
     assert run('worktree-after', ['git', 'status', '--porcelain', '--untracked-files=all']) == before
     assert run('diff-after', ['git', 'diff', '--binary', 'HEAD']) == before_diff
-    summary['status'] = 'passed' if len(summary['combinations']) == 10 and all(r['status'] == 'passed' for r in summary['combinations']) else 'failed'
+    summary['status'] = 'passed' if len(summary['combinations']) == len(masks) and all(r['status'] == 'passed' for r in summary['combinations']) else 'failed'
     summary['limits'] = ['Native macOS/Linux host only; no installation or old-data joint acceptance.',
                          'Explicit local TeamX/external fixture mappings; not published source resolution.',
                          'No signing, deployment or real provider/model writes.']

@@ -3,8 +3,10 @@ package platforms
 import (
 	"fmt"
 	"maps"
+	"path"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/go-aie/teamx/guidance"
 	"github.com/go-aie/teamx/internal/app/platformtools"
@@ -18,13 +20,16 @@ import (
 // None of these functions run while building a catalog. Credentials remain with
 // the original service owner and are only accessed by admitted native calls.
 type Connection struct {
-	Authorization      *Authorization
-	ProfileSettings    *ProfileSettings
-	Bind               func() ConnectionRuntime
-	LegacyIdentity     func(string, platform.Validation) (platform.AccountIdentity, bool)
-	Normalize          func(string, string) (string, string, error)
-	ValidProfile       func(string, platform.CLIProfile) bool
-	ValidMemberAccount func(registry.Account) bool
+	BrowserAuthorization *BrowserAuthorization
+	OAuthSetup           *OAuthSetup
+	Authentication       *Authentication
+	Authorization        *Authorization
+	ProfileSettings      *ProfileSettings
+	Bind                 func() ConnectionRuntime
+	LegacyIdentity       func(string, platform.Validation) (platform.AccountIdentity, bool)
+	Normalize            func(string, string) (string, string, error)
+	ValidProfile         func(string, platform.CLIProfile) bool
+	ValidMemberAccount   func(registry.Account) bool
 }
 
 // ProfileSettings exposes only a CLI-owned profile reference editor. Native
@@ -47,18 +52,22 @@ type Tool struct {
 // unbound source without I/O. Bind supplies source-specific admission/recovery;
 // the common host retains Room/member gates, persistence and lifecycle drain.
 type Source struct {
-	Upgrade       *NotificationUpgrade
-	Application   *NotificationApplication
-	BindExecution func(notification.Source, notification.RuntimeHost, NotificationExecution) (notification.Runtime, error)
-	ID            notification.SourceID
-	New           func() notification.Source
-	Bind          notification.Bind
+	// SharedProjectInput is the existing project Inbox source, selected once.
+	// It does not create another Inbox owner or persistent source registry.
+	SharedProjectInput *SharedProjectInput
+	Upgrade            *NotificationUpgrade
+	Application        *NotificationApplication
+	BindExecution      func(notification.Source, notification.RuntimeHost, NotificationExecution) (notification.Runtime, error)
+	ID                 notification.SourceID
+	New                func() notification.Source
+	Bind               notification.Bind
 }
 
 // Definition is produced by an explicit, pure factory. The declaration and
 // optional implementations must agree. Factories and source binders are pure;
 // codec implementations are immutable. No capability grants execution access.
 type Definition struct {
+	NotificationGroup           *NotificationGroup
 	RecoverNotificationsOnStart bool
 	OAuthApplications           *OAuthApplications
 	Guidance                    *guidance.Platform
@@ -67,6 +76,11 @@ type Definition struct {
 	Tool                        *Tool
 	Sources                     []Source
 	Notifications               notification.Capabilities
+	ProfileAuthorization        *ProfileAuthorization
+	Capabilities                *AccountCapabilities
+	Directory                   *Directory
+	ToolReads                   *ToolReads
+	Queries                     *AccountQueries
 	Selection                   *Selection
 	References                  *platform.ReferenceCapabilities
 	ReferenceApplication        *ReferenceApplication
@@ -93,12 +107,45 @@ func NewCatalog(factories ...Factory) (*Catalog, error) {
 func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, error) {
 	c := &Catalog{}
 	providers, tools := map[string]bool{}, map[string]bool{}
+	queryPaths, queryCommands := map[string]bool{}, map[string]bool{}
+	notificationWorkspace := false
+	sharedProjectInput := false
+	legacySelection := false
+	legacyUpgrade := false
+	deploymentKeys := map[string]bool{}
 	types := []platform.TypeDefinition{}
 	for _, factory := range factories {
 		if factory == nil {
 			return nil, fmt.Errorf("platform factory missing")
 		}
 		d := factory()
+		if d.Selection != nil && d.Selection.LegacyDefault {
+			if legacySelection {
+				return nil, fmt.Errorf("duplicate legacy selection default")
+			}
+			legacySelection = true
+		}
+		if d.Capabilities != nil {
+			for os, values := range d.Capabilities.DeploymentStatus {
+				for key, value := range values {
+					k := os + "/" + key
+					if os == "" || key == "" || value == "" || deploymentKeys[k] {
+						return nil, fmt.Errorf("invalid or duplicate deployment capability")
+					}
+					deploymentKeys[k] = true
+				}
+			}
+		}
+		for _, source := range d.Sources {
+			if source.Upgrade != nil && source.Upgrade.Legacy != nil {
+				u := source.Upgrade.Legacy
+				if legacyUpgrade || u.Journal == "" || u.Journal != path.Base(u.Journal) || u.Command == "" || u.Label == "" || u.From < 1 || u.To <= u.From {
+					return nil, fmt.Errorf("invalid or duplicate legacy upgrade")
+				}
+				legacyUpgrade = true
+			}
+		}
+
 		p := d.Type.Provider
 		if !tool.ValidName(p) || providers[p] {
 			return nil, fmt.Errorf("invalid or duplicate platform provider: %q", p)
@@ -107,10 +154,34 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 		if d.Connection != nil && d.Connection.Normalize == nil {
 			return nil, fmt.Errorf("%s: connection normalizer missing", p)
 		}
+		if c := d.Connection; c != nil && c.Authentication != nil {
+			if c.Bind == nil || c.Authentication.New == nil || len(c.Authentication.Actions) == 0 {
+				return nil, fmt.Errorf("%s: incomplete authentication", p)
+			}
+			seen := map[string]bool{}
+			for _, action := range c.Authentication.Actions {
+				switch action {
+				case "discover", "login", "logout", "status", "cancel":
+				default:
+					return nil, fmt.Errorf("invalid authentication action")
+				}
+				if seen[action] {
+					return nil, fmt.Errorf("duplicate authentication action")
+				}
+				seen[action] = true
+			}
+		}
 		if c := d.Connection; c != nil && c.Authorization != nil {
 			a := c.Authorization
-			if c.ProfileSettings != nil || c.Bind == nil || a.Origin == "" || a.InteractionKind == "" || a.Schema.Application == nil || a.Schema.Subject == nil || a.Schema.GrantedScopes == nil || a.ParseApplication == nil || a.Begin == nil || a.Refresh == nil || a.RefreshOutcome == nil {
+			if c.ProfileSettings != nil || c.Authentication != nil || c.BrowserAuthorization != nil || d.ProfileAuthorization != nil || c.Bind == nil || a.Origin == "" || a.InteractionKind == "" || a.Schema.Application == nil || a.Schema.Subject == nil || a.Schema.GrantedScopes == nil || a.ParseApplication == nil || a.Begin == nil || a.Refresh == nil || a.RefreshOutcome == nil {
 				return nil, fmt.Errorf("%s: incomplete authorization", p)
+			}
+		}
+		if c := d.Connection; c != nil && c.OAuthSetup != nil {
+			s := c.OAuthSetup
+			reserved := slices.Contains([]string{"member", "selection", "selection-interactions", "interactions", "connect", "onboarding"}, p)
+			if reserved || c.Bind == nil || s.Prefix != "/v1/platforms/"+p+"/" || s.Parse == nil || s.Apply == nil || s.Impact == nil || s.Redirect == nil {
+				return nil, fmt.Errorf("%s: incomplete OAuth setup", p)
 			}
 		}
 		if c := d.Connection; c != nil && c.ProfileSettings != nil {
@@ -121,6 +192,25 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 		}
 		if (d.Type.ToolType != "") != (d.Tool != nil) {
 			return nil, fmt.Errorf("%s: tool declaration mismatch", p)
+		}
+		if c := d.Connection; c != nil && c.BrowserAuthorization != nil {
+			b := c.BrowserAuthorization
+			if !b.Schema.Legacy || b.Schema.Application == nil || b.Schema.Source == nil || b.Schema.Source.LoginScopes == nil || b.Schema.Source.Connected == nil || b.Schema.Source.OwnsApplication == nil || b.Schema.Source.RevokedScopes == nil || b.Schema.Source.UpgradeCredential == nil || c.Bind == nil || c.OAuthSetup == nil || b.New == nil || b.Decode == nil || b.Prefix != c.OAuthSetup.Prefix || b.CookiePrefix == "" {
+				return nil, fmt.Errorf("%s: incomplete browser authorization", p)
+			}
+			if a := b.Connection; a != nil {
+				if a.ConfigureFlags == nil || a.ValidInput == nil || a.ValidState == nil || a.ConfigureOrigin == nil || a.Start == nil || a.Setup == nil || a.Applications == nil || a.ResolveApplication == nil || a.RecordMatches == nil || a.Fingerprint == nil || a.ValidApplication == nil || a.Identity == nil || a.Discovery == nil || len(a.DiscoveryKeys) == 0 {
+					return nil, fmt.Errorf("%s: incomplete source connection", p)
+				}
+				keys := map[string]bool{}
+				for _, key := range a.DiscoveryKeys {
+					if !strings.HasPrefix(key, p+"_") || keys[key] {
+						return nil, fmt.Errorf("%s: invalid connection discovery key", p)
+					}
+					keys[key] = true
+				}
+			}
+
 		}
 		if d.Tool != nil {
 			t := d.Tool
@@ -141,6 +231,12 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 		}
 		registered := map[string]bool{}
 		for _, source := range d.Sources {
+			if v := source.SharedProjectInput; v != nil {
+				if sharedProjectInput || v.Label == "" || d.Notifications.Input == nil || missingImplementation(d.Notifications.Input.Codec) || !slices.Contains(d.Notifications.Input.Codec.Descriptor().Channels, source.ID.Channel) {
+					return nil, fmt.Errorf("%s: invalid or duplicate shared project input", p)
+				}
+				sharedProjectInput = true
+			}
 			if source.ID.Provider != p || !channels[source.ID.Channel] || registered[source.ID.Channel] || source.New == nil {
 				return nil, fmt.Errorf("%s: notification declaration mismatch", p)
 			}
@@ -149,8 +245,31 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 				return nil, fmt.Errorf("%s: incomplete notification upgrade", p)
 			}
 			if a := source.Application; a != nil {
-				if s := a.Settings; s != nil && (s.Decode == nil || s.ConfigHeader == nil || s.Defaults == nil || a.MemberConfig == nil || s.Polling != nil && (s.Polling.Channel != source.ID.Channel || s.Polling.Label == "" || s.Polling.MinInterval < 1 || s.Polling.MaxInterval < s.Polling.MinInterval)) {
+				if r := a.Range; r != nil {
+					if r.ConfigKey == "" || r.Normalize == nil || r.Defaults == nil || r.Observe == nil || r.MemberPatch == nil || r.ValidPatch == nil || r.ValidInput == nil || r.Verifications == nil || r.Unchanged == nil || r.ConfigureFlags == nil || a.Settings == nil || a.Configure == nil || a.Retire == nil {
+						return nil, fmt.Errorf("%s: incomplete range application", p)
+					}
+				}
+				if s := a.Settings; s != nil && (s.Decode == nil || s.ConfigHeader == nil || s.Defaults == nil || (a.MemberConfig == nil && a.Range == nil) || s.Polling != nil && (s.Polling.Channel != source.ID.Channel || s.Polling.Label == "" || s.Polling.MinInterval < 1 || s.Polling.MaxInterval < s.Polling.MinInterval)) {
 					return nil, fmt.Errorf("%s: incomplete notification settings", p)
+				}
+
+				if member := a.LegacyMember; member != nil {
+					if member.Schema != 4 || member.ValidPatch == nil || member.ValidReceipt == nil || member.CheckBinding == nil || member.ConfigureFlags == nil || a.Settings == nil {
+						return nil, fmt.Errorf("%s: incomplete legacy repository member", p)
+					}
+				}
+				if a.Settings != nil && a.Settings.Repository != nil {
+					r := a.Settings.Repository
+					if r.Prepare == nil || r.Name == nil || a.ReadRepository == nil {
+						return nil, fmt.Errorf("%s: incomplete notification repository", p)
+					}
+					if w := r.Workspace; w != nil {
+						if notificationWorkspace || w.Directory != p+"-workspace-intents" || w.RetryPath != "/v1/platform/"+p+"/workspace/retry" || !tool.ValidName(w.SelectionKind) || w.ValidBinding == nil || w.NormalizeRepository == nil || w.Observe == nil || w.SelectionConfig == nil || w.SelectionEvidence == nil || w.Target == nil || d.Workspace == nil {
+							return nil, fmt.Errorf("%s: invalid notification workspace", p)
+						}
+						notificationWorkspace = true
+					}
 				}
 				if source.BindExecution == nil || a.Inspect == nil || a.Configure == nil || a.View == nil || a.Summary == nil || a.NeedsRecovery == nil || a.Recover == nil || a.Process != nil && (a.Process.OutputLimit <= 0 || a.Process.Error == nil) {
 					return nil, fmt.Errorf("%s: incomplete notification application", p)
@@ -190,6 +309,16 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 		if w := d.Workspace; w != nil && (w.Kind == "" || w.Repository == nil || w.Verify == nil || w.Prepare == nil || w.Execute == nil) {
 			return nil, fmt.Errorf("%s: incomplete workspace application", p)
 		}
+		if w := d.Workspace; w != nil && w.Askpass != nil {
+			// The existing private askpass command has no provider argument. Keep its
+			// one selected adapter explicit rather than choosing among several providers.
+			for _, prior := range c.definitions {
+				if prior.Workspace != nil && prior.Workspace.Askpass != nil {
+					return nil, fmt.Errorf("multiple private askpass adapters require explicit binding selection")
+				}
+			}
+		}
+
 		if a := d.ReferenceApplication; a != nil && (d.References == nil || a.Access == nil || a.Bind == nil || (n.Input != nil && a.Followup == nil) || a.Timeout <= 0) {
 			return nil, fmt.Errorf("%s: incomplete reference application", p)
 		}
@@ -206,8 +335,71 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 		if s := d.Selection; s != nil && (s.ValidInput == nil || s.ValidDraft == nil || s.ValidResult == nil || s.Summary == nil || s.Bind == nil || s.Timeout <= 0) {
 			return nil, fmt.Errorf("%s: incomplete selection capability", p)
 		}
-		if a := d.OAuthApplications; a != nil && (a.Open == nil || a.Prepare == nil) {
+		if g := d.NotificationGroup; g != nil {
+			// This is the existing single coupled desired-settings owner. A second
+			// coupled family needs explicit per-provider storage before it can be added.
+			for _, prior := range c.definitions {
+				if prior.NotificationGroup != nil {
+					return nil, fmt.Errorf("multiple coupled notification families")
+				}
+			}
+			if g.Provider != p || g.Schema != 4 || g.File != p+"-notifications.json" || g.Path != "/v1/platform/"+p+"/notifications" || g.ViewKey != p || g.ListKey != p+"_platforms" || g.MemberKey != p+"_notifications" || len(g.Channels) == 0 || g.Decode == nil || g.Normalize == nil || g.Defaults == nil || g.ValidateSources == nil || g.Prepare == nil || g.Channel == nil || g.ChannelEnabled == nil || g.ConfigApplied == nil || g.AccountApplied == nil || g.Legacy == nil || g.Backfill == nil || g.MemberPatch == nil || g.Upgrade == nil || g.Generation == nil || g.ValidateMemberInput == nil || g.ValidateMemberProject == nil || g.ConfigureMemberFlags == nil {
+				return nil, fmt.Errorf("%s: incomplete coupled notification family", p)
+			}
+			seenChannels := map[string]bool{}
+			for _, ch := range g.Channels {
+				found := false
+				for _, source := range d.Sources {
+					if source.ID.Channel == ch && source.ID.Provider == p && source.Application != nil && source.Application.ChannelConfiguration != nil {
+						found = true
+					}
+				}
+				if !found || seenChannels[ch] {
+					return nil, fmt.Errorf("%s: invalid coupled source", p)
+				}
+				seenChannels[ch] = true
+			}
+		}
+
+		if a := d.OAuthApplications; a != nil && (a.Provider != p || a.Path != "/v1/deployment/"+a.Command || a.StorageFile != a.Command+".json" || !tool.ValidName(a.Command) || a.CallbackPath == "" || a.ParseCommand == nil || a.Decode == nil || a.PrepareCommand == nil || a.GrantProvider == nil || a.Open == nil || a.Prepare == nil) {
 			return nil, fmt.Errorf("%s: incomplete application control", p)
+		}
+		if a := d.ProfileAuthorization; a != nil {
+			if d.Connection == nil || a.Decode == nil || a.Validate == nil || a.Bind == nil || a.ValidInput == nil || a.ValidState == nil || a.Origin == "" || a.SetupBrand == "" || a.InteractionKind == "" || a.Schema != 2 || len(a.Actions) == 0 || a.Label == "" || a.ConfigurationError == nil || a.ErrorCode == nil || a.IdentityError == nil || a.Image == nil {
+				return nil, fmt.Errorf("%s: incomplete profile authorization", p)
+			}
+			seen := map[string]bool{}
+			for _, action := range a.Actions {
+				if !slices.Contains([]string{"discover", "setup", "login", "permissions", "logout", "status", "cancel", "qrcode"}, action) || seen[action] {
+					return nil, fmt.Errorf("%s: invalid profile action", p)
+				}
+				seen[action] = true
+			}
+			if d.Connection.Authentication != nil || d.Connection.BrowserAuthorization != nil {
+				return nil, fmt.Errorf("%s: conflicting authorization family", p)
+			}
+		}
+		if a := d.Capabilities; a != nil {
+			if d.Connection == nil || a.MaxAge <= 0 || a.Empty == nil || a.ProjectMember == nil || a.Bind == nil || a.ErrorCode == nil || a.AuthorizationRequired == nil || a.ValidReceipt == nil {
+				return nil, fmt.Errorf("%s: incomplete account capabilities", p)
+			}
+		}
+		if q := d.Directory; q != nil {
+			if d.Connection == nil || q.Path != "/v1/platform/"+p+"/chats" || queryPaths[q.Path] || q.Decode == nil || q.Valid == nil || q.ValidAccount == nil || q.Bind == nil || q.MemberResult == nil || q.ValidateEvidence == nil {
+				return nil, fmt.Errorf("%s: incomplete or duplicate directory", p)
+			}
+			if q.Command == nil || q.Command.Name != "chats" || q.Command.Path != "/v1/platforms/chats" || q.Command.Configure == nil || q.Command.Help == "" || queryPaths[q.Command.Path] || queryCommands[q.Command.Name] {
+				return nil, fmt.Errorf("%s: invalid or duplicate directory command", p)
+			}
+			queryPaths[q.Command.Path] = true
+			queryCommands[q.Command.Name] = true
+			queryPaths[q.Path] = true
+		}
+		if err := validateToolReads(d, queryPaths); err != nil {
+			return nil, fmt.Errorf("%s: %w", p, err)
+		}
+		if err := validateAccountQueries(d, queryPaths, queryCommands); err != nil {
+			return nil, fmt.Errorf("%s: %w", p, err)
 		}
 		if err := validatePlatformGuidance(d); err != nil {
 			return nil, fmt.Errorf("%s: %w", p, err)
@@ -250,6 +442,16 @@ func sameChannels(a, b []string) bool {
 }
 
 func cloneDefinition(d Definition) Definition {
+	if d.NotificationGroup != nil {
+		g := *d.NotificationGroup
+		g.Channels = slices.Clone(g.Channels)
+		d.NotificationGroup = &g
+	}
+	d.ProfileAuthorization = cloneProfileAuthorization(d.ProfileAuthorization)
+	d.Capabilities = cloneAccountCapabilities(d.Capabilities)
+	d.Directory = cloneDirectory(d.Directory)
+	d.ToolReads = cloneToolReads(d.ToolReads)
+	d.Queries = cloneAccountQueries(d.Queries)
 	if d.Attachments != nil {
 		v := *d.Attachments
 		d.Attachments = &v
@@ -278,8 +480,16 @@ func cloneDefinition(d Definition) Definition {
 	d.Type.NotificationChannels = slices.Clone(d.Type.NotificationChannels)
 	d.Sources = slices.Clone(d.Sources)
 	for i := range d.Sources {
+		if s := d.Sources[i].SharedProjectInput; s != nil {
+			v := *s
+			d.Sources[i].SharedProjectInput = &v
+		}
 		if u := d.Sources[i].Upgrade; u != nil {
 			v := *u
+			if u.Legacy != nil {
+				legacy := *u.Legacy
+				v.Legacy = &legacy
+			}
 			d.Sources[i].Upgrade = &v
 		}
 		if a := d.Sources[i].Application; a != nil {
@@ -289,6 +499,28 @@ func cloneDefinition(d Definition) Definition {
 	}
 	if d.Connection != nil {
 		v := *d.Connection
+		if v.BrowserAuthorization != nil {
+			b := *v.BrowserAuthorization
+			if b.Schema.Source != nil {
+				source := *b.Schema.Source
+				b.Schema.Source = &source
+			}
+			if b.Connection != nil {
+				a := *b.Connection
+				a.DiscoveryKeys = slices.Clone(a.DiscoveryKeys)
+				b.Connection = &a
+			}
+			v.BrowserAuthorization = &b
+		}
+		if v.OAuthSetup != nil {
+			s := *v.OAuthSetup
+			v.OAuthSetup = &s
+		}
+		if v.Authentication != nil {
+			a := *v.Authentication
+			a.Actions = slices.Clone(a.Actions)
+			v.Authentication = &a
+		}
 		if v.Authorization != nil {
 			a := *v.Authorization
 			v.Authorization = &a
@@ -320,6 +552,9 @@ func cloneDefinition(d Definition) Definition {
 
 func (c *Catalog) Types() platform.Catalog { return c.types }
 func (c *Catalog) Definitions() []Definition {
+	if c == nil {
+		return nil
+	}
 	out := make([]Definition, 0, len(c.definitions))
 	for _, d := range c.definitions {
 		out = append(out, cloneDefinition(d))

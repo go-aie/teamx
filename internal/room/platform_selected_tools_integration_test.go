@@ -144,10 +144,11 @@ type observedGitLabReads struct {
 func (r observedGitLabReads) ReadAPI(ctx context.Context, origin string, credential platform.AccessCredential, transport http.RoundTripper, path string, q url.Values, h http.Header, limit int64) (gitlab.APIResponse, error) {
 	return r.read(ctx, origin, credential, transport, path, q, h, limit)
 }
-func (r observedGitLabReads) ListProjects(ctx context.Context, read gitlab.ReadAPI, search string, page int) (gitlab.ProjectPage, error) {
+func (r observedGitLabReads) SelectionQuery(ctx context.Context, access platforms.SelectionAccess, q platforms.SelectionQuery) (platforms.SelectionQueryResult, error) {
 	*r.projects++
-	return r.Accounts.ListProjects(ctx, read, search, page)
+	return r.Accounts.SelectionQuery(ctx, access, q)
 }
+
 func TestSelectedGitLabReadRuntimeUsesOriginalLease(t *testing.T) {
 	m, room, _, c, _ := cliToolFixture(t, "exit 0")
 	reads, projects := 0, 0
@@ -164,13 +165,26 @@ func TestSelectedGitLabReadRuntimeUsesOriginalLease(t *testing.T) {
 		}
 		return gitlab.APIResponse{Status: 200, Header: http.Header{}, Data: []byte(`[{"id":7,"name":"Project","path_with_namespace":"remote/project"}]`)}, nil
 	}}
+	reader := selected.Runtime.Native.(observedGitLabReads)
+	selected.Runtime.AccountHTTP = func(ctx context.Context, origin string, credential platform.AccessCredential, transport http.RoundTripper, path string, q url.Values, h http.Header, limit int64) (platforms.SelectionHTTPResponse, error) {
+		r, err := reader.ReadAPI(ctx, origin, credential, transport, path, q, h, limit)
+		return platforms.SelectionHTTPResponse{Data: r.Data, Header: r.Header, Status: r.Status, Bytes: r.Bytes}, err
+	}
+	selected.Queries["projects"] = platforms.BindAccountQuery(selected.Runtime)
 	m.connectionProviders["gitlab"] = selected
 	req := gitlabProjectsRequest{ServiceEpoch: m.epoch, RoomIdentity: room.RoomIdentity, Caller: humanCaller, PlatformID: c.ID, PlatformVersion: c.Version}
 	if w := managerHTTP(m, "/v1/platform/gitlab/projects", req); w.Code != 200 || reads != 1 || projects != 1 {
 		t.Fatal(w.Code, w.Body.String(), reads, projects)
 	}
 	assertActionCallsSettled(t, m)
+	selected.Runtime.AccountHTTP = nil
+	m.connectionProviders["gitlab"] = selected
+	if w := managerHTTP(m, "/v1/platform/gitlab/projects", req); w.Code == 200 || reads != 1 {
+		t.Fatal("missing HTTP capability fell back")
+	}
+	assertActionCallsSettled(t, m)
 	selected.Runtime.Native = struct{}{}
+	selected.Queries["projects"] = nil
 	m.connectionProviders["gitlab"] = selected
 	if w := managerHTTP(m, "/v1/platform/gitlab/projects", req); w.Code == 200 || reads != 1 {
 		t.Fatal("missing runtime fell back")
@@ -190,6 +204,12 @@ func (r observedScionReads) ListRepositories(ctx context.Context, _ scion.Native
 	}
 	return scion.RepositoryPage{Repositories: []scion.Repository{}}, ctx.Err()
 }
+func (r observedScionReads) SelectionQuery(ctx context.Context, a platforms.SelectionAccess, q platforms.SelectionQuery) (platforms.SelectionQueryResult, error) {
+	account := a.Account
+	scope := scion.QueryScope{Owner: a.Owner, Target: a.Target, Binding: scionBinding(account), Profile: *account.CLIProfile, PlatformVersion: account.PlatformVersion}
+	page, err := r.ListRepositories(ctx, nil, scope, q.Query, q.PageToken)
+	return platforms.SelectionQueryResult{Candidates: page}, err
+}
 func TestSelectedScionRepositoryReader(t *testing.T) {
 	m, room, _, c, members, _ := scionRoomFixture(t)
 	c = verifyScion(t, m, c)
@@ -205,12 +225,14 @@ func TestSelectedScionRepositoryReader(t *testing.T) {
 			t.Error("wrong repository scope")
 		}
 	}}
+	selected.Queries["repositories"] = platforms.BindAccountQuery(selected.Runtime)
 	m.connectionProviders["scion"] = selected
 	req := scionRepositoriesRequest{ServiceEpoch: m.epoch, RoomIdentity: room.RoomIdentity, Caller: humanCaller, PlatformID: c.ID, PlatformVersion: c.Version, Target: inboxTarget(MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: members[0].AgentID, MembershipID: members[0].MembershipID})}
 	if w := managerHTTP(m, "/v1/platform/scion/repositories", req); w.Code != 200 || calls != 1 {
 		t.Fatal(w.Code, w.Body.String(), calls)
 	}
 	selected.Runtime.Native = struct{}{}
+	selected.Queries["repositories"] = platforms.BindAccountQuery(selected.Runtime)
 	m.connectionProviders["scion"] = selected
 	if w := managerHTTP(m, "/v1/platform/scion/repositories", req); w.Code == 200 || calls != 1 {
 		t.Fatal("missing runtime fell back")

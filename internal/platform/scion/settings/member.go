@@ -7,13 +7,7 @@ import (
 	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
-type MemberPatch struct {
-	Repository      *string    `json:"repository,omitempty"`
-	ObjectTypes     *[]string  `json:"object_types,omitempty"`
-	IntervalSeconds *int       `json:"interval_seconds,omitempty"`
-	BackfillSeconds *int       `json:"backfill_seconds,omitempty"`
-	BackfillStart   *time.Time `json:"backfill_start,omitempty"`
-}
+type MemberPatch = notification.RepositoryPatch
 
 func ValidMemberPatch(p MemberPatch) bool {
 	if p.BackfillSeconds != nil && p.BackfillStart != nil || p == (MemberPatch{}) || p.Repository != nil && *p.Repository == "" || p.ObjectTypes != nil && !slices.Equal(*p.ObjectTypes, []string{"issue"}) || p.IntervalSeconds != nil && (*p.IntervalSeconds < MinIntervalSeconds || *p.IntervalSeconds > MaxIntervalSeconds) {

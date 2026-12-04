@@ -153,7 +153,7 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 		}
 	}
 	m.mu.Unlock()
-	if err := validateInitialization(entry, roomInitialization{Config: saved}); err != nil {
+	if err := validateInitialization(entry, roomInitialization{Config: saved}, m.platformCatalog); err != nil {
 		return serviceConfig{}, err
 	}
 	if err := m.validateRoomSnapshot(saved); err != nil {
@@ -178,7 +178,7 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 	targets := make(map[string]modelSessionSnapshot)
 	for _, member := range saved.Members {
 		p := base
-		p.Instructions = memberWorkspaceInstructions(*saved.Workspace, member)
+		p.Instructions = memberWorkspaceInstructions(*saved.Workspace, member, m.platformCatalog)
 		p.Workspace = resolveMemberWorkspace(dir, *saved.Workspace, member).Directory
 		if err := checkWorkspaceDirectory(dir, member.Workspace); err != nil {
 			return serviceConfig{}, err
@@ -194,7 +194,7 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 		for k, v := range base.ToolEnv {
 			p.ToolEnv[k] = v
 		}
-		for k, v := range memberWorkspaceToolEnv(*saved.Workspace, member) {
+		for k, v := range memberWorkspaceToolEnv(*saved.Workspace, member, m.platformCatalog) {
 			p.ToolEnv[k] = resolveTeamResource(dir, v)
 		}
 		if saved.Runtime.ManagedModels {

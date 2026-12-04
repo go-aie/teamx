@@ -216,7 +216,7 @@ func (m *roomManager) startConnectNotificationsLocked() {
 		defer ticker.Stop()
 		for {
 			m.deliverConnectNotifications(ctx)
-			m.advanceScionWorkspaces(ctx)
+			m.advanceNotificationWorkspaces(ctx)
 			select {
 			case <-ctx.Done():
 				return
@@ -287,7 +287,7 @@ func (m *roomManager) deliverConnectResultLocked(ctx context.Context, op platfor
 		}
 	}
 	m.deliverOperationResultLocked(ctx, op.MemberIdentity, n, m.saveConnectNotificationLocked, roomOperationDelivery{
-		Actor: Author{Kind: "system", ID: "system"}, Summary: connectResultSummary(op),
+		Actor: Author{Kind: "system", ID: "system"}, Summary: connectResultSummaryWithCatalog(m.platformCatalog, op),
 		Notify: n.Mode == "inbox" && !handled && op.Status != "cancelled" && op.Status != "expired",
 	})
 }

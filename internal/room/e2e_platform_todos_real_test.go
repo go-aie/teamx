@@ -50,7 +50,7 @@ func TestRealGitLabTodosDSH(t *testing.T) {
 	if *gt04Output == "" {
 		t.Skip("use -teamx-gt04-output and -teamx-gt04-repository for GT-04")
 	}
-	w, err := normalizeWorkspace(workspaceConfig{Repository: &workspaceRepository{URL: *gt04Repository}}, false)
+	w, err := normalizeWorkspaceForTest(workspaceConfig{Repository: &workspaceRepository{URL: *gt04Repository}}, false)
 	if err != nil || !filepath.IsAbs(*gt04Output) || *gt04Idle < 65*time.Second || *gt04Idle > 3*time.Minute {
 		t.Fatal("new absolute output, HTTPS repository and 65s..3m idle required")
 	}

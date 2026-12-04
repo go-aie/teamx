@@ -10,9 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	gitlabsettings "github.com/go-aie/teamx/internal/platform/gitlab/settings"
+	"github.com/go-aie/teamx/internal/inputstream"
 
-	larksettings "github.com/go-aie/teamx/internal/platform/lark/settings"
 	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
@@ -20,11 +19,18 @@ const memberNotificationsJournal = "member-notifications-upgrade.json"
 const larkSearchUpgradeJournal = "lark-search-upgrade.json"
 
 func (m *roomManager) notificationUpgradeJournal() string {
-	if adapter, ok := m.notificationAdapters[larksettings.MessagesSourceID]; ok {
-		if u := m.platformCatalog.NotificationUpgrade(larksettings.MessagesSourceID); u != nil {
-			return u.Journal(adapter.Source.Schema())
+	for _, d := range m.platformCatalog.Definitions() {
+		for _, s := range d.Sources {
+			if s.Application != nil && s.Application.Range != nil {
+				if adapter, ok := m.notificationAdapters[s.ID]; ok {
+					if u := m.platformCatalog.NotificationUpgrade(s.ID); u != nil {
+						return u.Journal(adapter.Source.Schema())
+					}
+				}
+			}
 		}
 	}
+
 	return memberNotificationsJournal
 }
 
@@ -97,141 +103,16 @@ func (m *roomManager) convertNotificationSource(owner RoomIdentity, path string,
 	return after, state, err
 }
 
-func (m *roomManager) legacyGitLabRecord(owner RoomIdentity, id string, states []notification.State) (gitlabNotificationRecord, error) {
-	cfg := gitlabsettings.NotificationConfig{Enabled: true, PlatformID: id, IntervalSeconds: gitlabsettings.DefaultIntervalSeconds}
-	found := false
-	for _, state := range states {
-		meta := state.Metadata()
-		if meta.Key.Source.Provider != "gitlab" || meta.PlatformID != id || meta.Retired {
-			continue
-		}
-		var target notification.Target
-		var interval, backfill int
-		var start = cfg.BackfillStart
-		switch meta.Key.Source {
-		case gitlabsettings.EventsSourceID:
-			s, ok := notificationInspect[gitlabsettings.EventsSubscription](m, state)
-			if !ok {
-				return gitlabNotificationRecord{}, ErrVersion
-			}
-			cfg.Events = gitlabsettings.EventSettingsFrom(s.Config)
-			target, interval, backfill, start = meta.Target, s.Config.IntervalSeconds, s.Config.BackfillSeconds, s.Config.BackfillStart
-		case gitlabsettings.TodosSourceID:
-			s, ok := notificationInspect[gitlabsettings.TodosSubscription](m, state)
-			if !ok {
-				return gitlabNotificationRecord{}, ErrVersion
-			}
-			cfg.Todos = gitlabsettings.TodoSettingsFrom(s.Config)
-			target, interval, backfill, start = meta.Target, s.Config.IntervalSeconds, s.Config.BackfillSeconds, s.Config.BackfillStart
-		default:
-			return gitlabNotificationRecord{}, ErrInvalid
-		}
-		if found && (cfg.Target != target || cfg.IntervalSeconds != interval || cfg.BackfillSeconds != backfill || !cfg.BackfillStart.Equal(start)) {
-			return gitlabNotificationRecord{}, fmt.Errorf("%w: Room %s platform %s has incompatible channel target, interval or reception start", ErrConflict, owner.RoomID, id)
-		}
-		cfg.Target, cfg.IntervalSeconds, cfg.BackfillSeconds, cfg.BackfillStart = target, interval, backfill, start
-		found = true
-	}
-	normalized, err := gitlabsettings.NormalizeNotificationConfig(cfg)
-	if err != nil || !found {
-		return gitlabNotificationRecord{}, ErrInvalid
-	}
-	return gitlabNotificationRecord{RoomIdentity: owner, Schema: gitlabNotificationSchema, Version: 1, Config: normalized, BackfillLocked: true}, nil
-}
-
-func (m *roomManager) convertGitLabSettings(owner RoomIdentity, before json.RawMessage, states []notification.State) (json.RawMessage, error) {
-	next := gitlabNotificationFile{RoomIdentity: owner, Schema: gitlabNotificationSchema, Platforms: map[string][]gitlabNotificationRecord{}}
-	var head struct {
-		Schema int `json:"schema"`
-	}
-	absent := string(before) == "null"
-	if !absent && json.Unmarshal(before, &head) != nil {
-		return nil, ErrInvalid
-	}
-	switch head.Schema {
-	case gitlabNotificationSchema:
-		if decodeNotificationJSON(before, &next) != nil {
-			return nil, ErrInvalid
-		}
-		if err := validateGitLabNotificationFile(owner, next); err != nil {
-			return nil, err
-		}
-		return before, nil
-	case 3:
-		var old struct {
-			RoomIdentity
-			Schema    int                                 `json:"schema"`
-			Platforms map[string]gitlabNotificationRecord `json:"platforms"`
-		}
-		if decodeNotificationJSON(before, &old) != nil || old.RoomIdentity != owner || old.Platforms == nil {
-			return nil, ErrInvalid
-		}
-		for id, record := range old.Platforms {
-			if record.Schema != 3 || record.Config.PlatformID != id {
-				return nil, ErrInvalid
-			}
-			if record.Config.Target.RetiredRoom() {
-				continue
-			}
-			record.Schema = gitlabNotificationSchema
-			next.Platforms[id] = []gitlabNotificationRecord{record}
-		}
-	case 2:
-		var record gitlabNotificationRecord
-		if decodeNotificationJSON(before, &record) != nil {
-			return nil, ErrInvalid
-		}
-		record.Config.Enabled = true // Schema 2 had category switches only.
-		record.Schema = gitlabNotificationSchema
-		if !record.Config.Target.RetiredRoom() {
-			next.Platforms[record.Config.PlatformID] = []gitlabNotificationRecord{record}
-		}
-	case 0:
-		if !absent {
-			return nil, ErrVersion
-		}
-	default:
+func (m *roomManager) convertNotificationGroupSettings(owner RoomIdentity, before json.RawMessage, states []notification.State) (json.RawMessage, error) {
+	g := m.notificationGroup()
+	if g == nil {
 		return nil, ErrVersion
 	}
-	ids := map[string]bool{}
-	for _, state := range states {
-		meta := state.Metadata()
-		if meta.Key.Source.Provider == "gitlab" && !meta.Retired {
-			ids[meta.PlatformID] = true
-		}
+	after, err := g.Upgrade(owner, before, states)
+	if errors.Is(err, inputstream.ErrVersion) {
+		return nil, ErrVersion
 	}
-	for id := range ids {
-		if _, ok := next.Platforms[id]; ok {
-			continue
-		}
-		if head.Schema == 2 {
-			return nil, fmt.Errorf("%w: Room %s pending cross-platform GitLab configuration", ErrConflict, owner.RoomID)
-		}
-		record, err := m.legacyGitLabRecord(owner, id, states)
-		if err != nil {
-			return nil, err
-		}
-		next.Platforms[id] = []gitlabNotificationRecord{record}
-	}
-	if absent && len(next.Platforms) == 0 {
-		return before, nil
-	}
-	if err := validateGitLabNotificationFile(owner, next); err != nil {
-		return nil, err
-	}
-	// An unfinished destination/account switch cannot be assigned to independent
-	// receivers. Frozen historical Routes are intentionally excluded from this check.
-	for _, state := range states {
-		meta := state.Metadata()
-		if meta.Key.Source.Provider != "gitlab" || meta.Retired {
-			continue
-		}
-		records := next.Platforms[meta.PlatformID]
-		if len(records) != 1 || records[0].Config.Target != meta.Target {
-			return nil, fmt.Errorf("%w: Room %s platform %s subscription %s differs from desired target; finish applying with previous version", ErrConflict, owner.RoomID, meta.PlatformID, meta.Key.SubscriptionID)
-		}
-	}
-	return json.Marshal(next)
+	return after, notificationRoomError(err)
 }
 
 func notificationBackupPath(path string, before json.RawMessage) string {
@@ -386,75 +267,74 @@ func (m *roomManager) planMemberNotificationsUpgrade(overrides map[string]json.R
 				return j, err
 			}
 		}
-		path := m.gitlabNotificationPath(owner)
-		before, err := read(path)
-		if err != nil {
-			return j, err
+		entries, scanErr := os.ReadDir(m.roomDir(owner.RoomID))
+		if scanErr != nil {
+			return j, scanErr
 		}
-		if int64(len(before)) > maxGitLabConfigBytes {
-			return j, ErrCapacity
-		}
-		if string(before) != "null" {
-			if _, ok := m.platformCatalog.NotificationApplication(gitlabsettings.EventsSourceID); !ok {
-				return j, fmt.Errorf("%w: GitLab settings upgrade capability not selected", ErrVersion)
-			}
-		}
-		after, err := m.convertGitLabSettings(owner, before, states)
-		if err != nil {
-			return j, err
-		}
-		if int64(len(after)) > maxGitLabConfigBytes {
-			return j, ErrCapacity
-		}
-		if string(after) != "null" {
-			var settings gitlabNotificationFile
-			if err := decodeNotificationJSON(after, &settings); err != nil {
-				return j, err
-			}
-			for _, records := range settings.Platforms {
-				for _, record := range records {
-					t := record.Config.Target
-					if t.RetiredRoom() {
-						continue
-					}
-					if agent, ok := agents[t.MembershipID]; ok && agent != t.AgentID {
-						return j, ErrIdentity
-					}
-					agents[t.MembershipID] = t.AgentID
-				}
-			}
-		}
-		for _, state := range states {
-			meta := state.Metadata()
-			if meta.Key.Source.Provider != "gitlab" || meta.Retired {
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), "-notifications.json") {
 				continue
 			}
-			generation := ""
-			switch meta.Key.Source {
-			case gitlabsettings.EventsSourceID:
-				source, ok := notificationInspect[gitlabsettings.EventsSubscription](m, state)
-				if !ok {
-					return j, ErrVersion
-				}
-				generation = source.Binding.PlatformGeneration
-			case gitlabsettings.TodosSourceID:
-				source, ok := notificationInspect[gitlabsettings.TodosSubscription](m, state)
-				if !ok {
-					return j, ErrVersion
-				}
-				generation = source.Binding.PlatformGeneration
-			default:
-				return j, ErrInvalid
-			}
-			for _, platform := range platforms.Platforms {
-				if platform.ID == meta.PlatformID && platform.Generation != generation {
-					return j, fmt.Errorf("%w: Room %s platform %s subscription %s has an unapplied account generation; finish applying with previous version", ErrConflict, owner.RoomID, meta.PlatformID, meta.Key.SubscriptionID)
-				}
+			g := m.notificationGroup()
+			if g == nil || g.File != entry.Name() {
+				return j, fmt.Errorf("%w: saved notification settings capability unavailable", ErrVersion)
 			}
 		}
+		if m.notificationGroup() != nil {
+			path := m.notificationGroupPath(owner)
+			before, err := read(path)
+			if err != nil {
+				return j, err
+			}
+			if int64(len(before)) > maxGroupConfigBytes {
+				return j, ErrCapacity
+			}
 
-		if err := add(path, before, after); err != nil {
-			return j, err
+			after, err := m.convertNotificationGroupSettings(owner, before, states)
+			if err != nil {
+				return j, err
+			}
+			if int64(len(after)) > maxGroupConfigBytes {
+				return j, ErrCapacity
+			}
+			if string(after) != "null" {
+				var settings notificationGroupFile
+				if err := decodeNotificationJSON(after, &settings); err != nil {
+					return j, err
+				}
+				for _, records := range settings.Platforms {
+					for _, record := range records {
+						t := record.Config.Target
+						if t.RetiredRoom() {
+							continue
+						}
+						if agent, ok := agents[t.MembershipID]; ok && agent != t.AgentID {
+							return j, ErrIdentity
+						}
+						agents[t.MembershipID] = t.AgentID
+					}
+				}
+			}
+			for _, state := range states {
+				meta := state.Metadata()
+				if meta.Key.Source.Provider != m.notificationGroup().Provider || meta.Retired {
+					continue
+				}
+				generation, generationErr := m.notificationGroup().Generation(state)
+				if generationErr != nil {
+					return j, notificationRoomError(generationErr)
+				}
+
+				for _, platform := range platforms.Platforms {
+					if platform.ID == meta.PlatformID && platform.Generation != generation {
+						return j, fmt.Errorf("%w: Room %s platform %s subscription %s has an unapplied account generation; finish applying with previous version", ErrConflict, owner.RoomID, meta.PlatformID, meta.Key.SubscriptionID)
+					}
+				}
+			}
+
+			if err := add(path, before, after); err != nil {
+				return j, err
+			}
 		}
 	}
 	sort.Slice(j.Files, func(i, k int) bool { return j.Files[i].Path < j.Files[k].Path })
@@ -493,7 +373,11 @@ func (m *roomManager) upgradeMemberNotificationsLocked() (int, error) {
 			if _, err := m.planMemberNotificationsUpgrade(nil); err != nil {
 				return 0, err
 			}
-			if err := commitLarkNotificationUpgrade(m.store, legacy); err != nil {
+			id, spec, selected := m.platformCatalog.LegacyNotificationUpgrade()
+			if !selected {
+				return 0, ErrVersion
+			}
+			if err := commitLegacyNotificationUpgrade(m.store, id, *spec, legacy); err != nil {
 				return 0, err
 			}
 		}
@@ -538,7 +422,7 @@ func (m *roomManager) commitMemberNotificationsUpgrade(j platformUpgrade) error 
 		if len(parts) < 3 || len(parts) > 4 || parts[0] != "rooms" || !safeMembershipID(parts[1]) || filepath.Clean(f.Path) != f.Path {
 			return ErrInvalid
 		}
-		if len(parts) == 3 && parts[2] != "gitlab-notifications.json" || len(parts) == 4 && (parts[2] != "notifications" || !strings.HasSuffix(parts[3], ".json")) {
+		if len(parts) == 3 && (m.notificationGroup() == nil || parts[2] != m.notificationGroup().File) || len(parts) == 4 && (parts[2] != "notifications" || !strings.HasSuffix(parts[3], ".json")) {
 			return ErrInvalid
 		}
 		if _, ok := overrides[f.Path]; ok {

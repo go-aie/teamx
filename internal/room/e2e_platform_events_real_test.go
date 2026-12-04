@@ -41,7 +41,7 @@ func TestRealGitLabEventsDSH(t *testing.T) {
 	if *ge04Output == "" {
 		t.Skip("use -teamx-ge04-output and -teamx-ge04-repository for GE-04")
 	}
-	w, err := normalizeWorkspace(workspaceConfig{Repository: &workspaceRepository{URL: *ge04Repository}}, false)
+	w, err := normalizeWorkspaceForTest(workspaceConfig{Repository: &workspaceRepository{URL: *ge04Repository}}, false)
 	if err != nil || !filepath.IsAbs(*ge04Output) || *ge04Idle < 30*time.Second || *ge04Idle > 3*time.Minute {
 		t.Fatal("new absolute output, valid HTTPS repository and 30s..3m idle interval required")
 	}

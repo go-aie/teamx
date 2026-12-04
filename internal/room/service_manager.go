@@ -10,6 +10,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"io"
 	"os"
 	"os/exec"
@@ -384,7 +385,7 @@ func checkServiceUnit(r serviceRegistration) error {
 
 // Inspect proves owner authentication and persistent installation identity. A
 // listening port or public health response alone never counts as ready.
-func authenticatedServiceStatus(ctx context.Context, r serviceRegistration) (map[string]any, error) {
+func authenticatedServiceStatus(ctx context.Context, r serviceRegistration, catalogs ...*platforms.Catalog) (map[string]any, error) {
 	endpoint, err := newServiceEndpoint(r)
 	if err != nil {
 		return nil, err
@@ -408,8 +409,10 @@ func authenticatedServiceStatus(ctx context.Context, r serviceRegistration) (map
 	status["authenticated"] = true
 	status["installation_id"] = r.InstallationID
 	status["browser_url"] = serviceBrowserURL(endpoint.config)
-	if r.Platform == "linux" {
-		status["platform_capabilities"] = map[string]string{"lark_send": "account_pinning_unavailable"}
+	if len(catalogs) > 0 {
+		if caps := catalogs[0].DeploymentCapabilities(r.Platform); len(caps) > 0 {
+			status["platform_capabilities"] = caps
+		}
 	}
 	if status["status"] == "running" {
 		var models struct {
@@ -436,12 +439,12 @@ func authenticatedServiceStatus(ctx context.Context, r serviceRegistration) (map
 	return status, nil
 }
 
-func waitServiceStatus(ctx context.Context, r serviceRegistration) (map[string]any, error) {
+func waitServiceStatus(ctx context.Context, r serviceRegistration, catalogs ...*platforms.Catalog) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	var last error
 	for {
-		status, err := authenticatedServiceStatus(ctx, r)
+		status, err := authenticatedServiceStatus(ctx, r, catalogs...)
 		if err == nil {
 			return status, nil
 		}

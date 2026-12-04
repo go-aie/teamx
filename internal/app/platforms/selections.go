@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"flag"
 	"io"
 	"net/http"
 	"net/url"
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
+	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
 
@@ -55,6 +57,9 @@ type SelectionEvidence struct {
 // Selection declares pure validation and a query bound to the same selected
 // account runtime. The host retains admission, Calls, leases and final commit.
 type Selection struct {
+	LegacyDefault         bool
+	ConfigureDraftFlags   func(*flag.FlagSet) func() *json.RawMessage
+	ExecuteSource         notification.SourceID
 	ValidInput            func(SelectionInput) bool
 	ValidDraft            func(SelectionInput, SelectionDraft) bool
 	ValidResult           func(SelectionEvidence) bool
@@ -74,6 +79,8 @@ type SelectionHTTPResponse struct {
 // Access functions are scoped to one admitted immutable account. They cannot
 // select another account, mutate a draft or commit a result.
 type SelectionAccess struct {
+	Owner   platform.RoomIdentity
+	Target  notification.Target
 	Account registry.Account
 	Read    func(context.Context, string, url.Values, http.Header, int64) (SelectionHTTPResponse, error)
 	Execute func(context.Context, ...string) ([]byte, error)
@@ -139,4 +146,18 @@ func (c *Catalog) Selection(provider string) (Selection, bool) {
 		}
 	}
 	return Selection{}, false
+}
+
+func (c *Catalog) SelectionProvider(in SelectionInput) string {
+	if in.Provider != "" {
+		return in.Provider
+	}
+	if c != nil {
+		for _, d := range c.definitions {
+			if d.Selection != nil && d.Selection.LegacyDefault {
+				return d.Type.Provider
+			}
+		}
+	}
+	return ""
 }

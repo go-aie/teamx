@@ -12,7 +12,7 @@ import (
 )
 
 // Upgrade is an explicit offline conversion, called while the service root is
-// locked. It never resolves, validates with GitLab, or revokes an old token.
+// locked. It never resolves, validates remotely, or revokes an old token.
 // Runtime readers accept only the current schema.
 func (m *Manager) Upgrade() (int, error) {
 	if err := m.store.Check(true); err != nil {
@@ -80,7 +80,8 @@ func (m *Manager) Upgrade() (int, error) {
 			delete(record, "token_env")
 		}
 		if version < 4 && (kind == "pat" || kind == "env") {
-			if provider != "gitlab" {
+			schema := m.oauthSchemas[provider]
+			if schema.Source == nil || schema.Source.UpgradeCredential == nil || !schema.Source.UpgradeCredential(kind) {
 				return 0, ErrInvalid
 			}
 			var v, cv uint64

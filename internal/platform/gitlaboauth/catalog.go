@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/go-aie/teamx/internal/platform"
+	"github.com/go-aie/teamx/internal/platform/gitlabauth"
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
 
@@ -52,7 +53,7 @@ func Open(store Store) (*Catalog, error) {
 }
 func validApplication(a Application) bool {
 	name, origin, err := registry.Normalize(a.Name, a.Origin)
-	return err == nil && name == a.Name && origin == a.Origin && opaqueID(a.ID) && a.Source == ServiceSource && a.Version > 0 && a.OwnerID > 0 && platform.ValidCredential(a.ClientID) && a.ClientSecret == "" && platform.ValidCredential(a.Secret) && registry.ValidOAuthRedirect(a.RedirectURI) && registry.GitLabLoginScopes(a.Scopes) && (a.Status == "active" || a.Status == "disabled")
+	return err == nil && name == a.Name && origin == a.Origin && opaqueID(a.ID) && a.Source == ServiceSource && a.Version > 0 && a.OwnerID > 0 && platform.ValidCredential(a.ClientID) && a.ClientSecret == "" && platform.ValidCredential(a.Secret) && registry.ValidOAuthRedirect(a.RedirectURI) && gitlabauth.ValidLoginScopes(a.Scopes) && (a.Status == "active" || a.Status == "disabled")
 }
 func opaqueID(s string) bool {
 	if len(s) != 32 {

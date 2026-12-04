@@ -31,7 +31,7 @@ func TestScionMemberCLIIndependentToolAndNotification(t *testing.T) {
 	m, _, svc, c, id, _ := scionNotificationHarness(t)
 	m.toolCatalog = nil
 	req := scionMemberRequest(t, m, svc, id, c.ID, c.Version)
-	get := func() platformMemberView { return gitlabMemberGet(t, m, req) }
+	get := func() gitlabMemberViewForTest { return gitlabMemberGet(t, m, req) }
 	if v := get(); v.NotificationVersion != 0 || v.ToolEnabled || v.Config != nil || v.GitLab != nil {
 		t.Fatal(v)
 	}

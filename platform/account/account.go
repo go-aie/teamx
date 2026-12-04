@@ -26,6 +26,7 @@ type Declaration struct {
 	Tool                        *Tool
 	Sources                     []Source
 	Input                       *notification.InputCapability
+	Queries                     *AccountQueries
 	References                  *References
 	RecoverNotificationsOnStart bool
 }
@@ -128,3 +129,35 @@ func NormalizeOrigin(provider, origin string) (string, string, error) {
 
 // NewSecret constructs in-memory protocol material; declarations grant no storage.
 func NewSecret(value string) Secret { return native.NewSecret(value) }
+
+// Account queries list metadata through admitted account access. Query contains
+// only search and pagination; QueryResult contains candidates. Selection drafts,
+// submissions and exact object verification are outside this contribution.
+type AccountQueries struct {
+	Operations []AccountQuery
+	Routes     []QueryRoute
+	Commands   []QueryCommand
+}
+
+// Bind returns a pure query adapter; only the invocation receives admitted access.
+type AccountQuery struct {
+	Target       bool
+	OperationID  string
+	Timeout      time.Duration
+	Decode       func(json.RawMessage) (AccountQueryRequest, error)
+	MemberQuery  func(string, string) (Query, error)
+	MemberResult func(Account, QueryResult) any
+	Bind         func() QueryFunc
+}
+type AccountQueryRequest = internal.AccountQueryRequest
+type QueryIdentity = internal.QueryIdentity
+type QueryRoute = internal.QueryRoute
+type QueryCommand = internal.QueryCommand
+type QueryAudience = internal.QueryAudience
+type Query = internal.AccountQueryInput
+type QueryResult = internal.AccountQueryResult
+type QueryAccess = internal.SelectionAccess
+type QueryFunc = internal.AccountQueryFunc
+
+const QueryHuman = internal.QueryHuman
+const QueryMember = internal.QueryMember

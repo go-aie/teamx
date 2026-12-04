@@ -59,15 +59,15 @@ func (a *selectedLarkAuthorization) CheckPermissions(ctx context.Context, p plat
 	}
 	return larkauth.PermissionCheck{Account: identity, CheckedAt: time.Now().UTC()}, nil
 }
-func waitSelectedLarkAuthorization(t *testing.T, m *roomManager, action string, req larkAuthRequest) larkAuthView {
+func waitSelectedLarkAuthorization(t *testing.T, m *roomManager, action string, req profileAuthRequest) profileAuthView {
 	t.Helper()
 	w := managerHTTP(m, "/v1/platforms/lark/"+action, req)
-	var view larkAuthView
+	var view profileAuthView
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &view) != nil {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	m.mu.Lock()
-	s := m.larkAuthSessions[view.SessionID]
+	s := m.profileAuthSessions[view.SessionID]
 	m.mu.Unlock()
 	select {
 	case <-s.done:
@@ -76,17 +76,17 @@ func waitSelectedLarkAuthorization(t *testing.T, m *roomManager, action string, 
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return s.larkAuthView
+	return s.profileAuthView
 }
 func TestSelectedLarkAuthorizationDrivesSetupLoginAndLogout(t *testing.T) {
 	a := &selectedLarkAuthorization{ConnectionRuntime: builtinlark.NewConnectionRuntime(nil), profile: selectedAccountProfile(), validation: selectedAccountValidation()}
 	m := selectedAccountManager(t, func() platforms.ConnectionRuntime { return builtinlark.BindAccounts(a) })
-	setup := waitSelectedLarkAuthorization(t, m, "setup", larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Executable: a.profile.Executable, Brand: a.profile.Brand})
+	setup := waitSelectedLarkAuthorization(t, m, "setup", profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Executable: a.profile.Executable, Brand: a.profile.Brand})
 	if setup.Status != "succeeded" || !setup.ConfigurationFound || setup.Profile == nil || *setup.Profile != a.profile {
 		t.Fatal(setup.Status, setup.ErrorCode)
 	}
 	for _, action := range []string{"login", "logout"} {
-		v := waitSelectedLarkAuthorization(t, m, action, larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Profile: &a.profile})
+		v := waitSelectedLarkAuthorization(t, m, action, profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Profile: &a.profile})
 		if v.Status != "succeeded" {
 			t.Fatal(action, v.Status, v.ErrorCode)
 		}
@@ -143,16 +143,14 @@ func TestSelectedScionAuthorizationDrivesLoginAndCleanup(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	m.mu.Lock()
-	s := m.scionAuthSessions[id]
+	s := m.authenticationRuns["scion:"+id]
 	m.mu.Unlock()
 	select {
 	case <-s.done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("login did not settle")
 	}
-	m.mu.Lock()
-	view := s.scionAuthView
-	m.mu.Unlock()
+	view := awaitScionAuth(t, m, id)
 	if view.Status != "succeeded" || view.Profile == nil || view.Username != "selected" {
 		t.Fatal(view.Status, view.ErrorCode)
 	}
@@ -185,12 +183,17 @@ func TestSelectedAuthorizationMissingCapabilityHasNoFallback(t *testing.T) {
 		case "lark":
 			a, _ := m.larkAccounts()
 			adapter.Runtime.Native = struct{ larkAccountRuntime }{a}
+			adapter.Profile = m.platformCatalog.ProfileAuthorization("lark").Bind(adapter.Runtime)
 		case "scion":
 			a, _ := m.scionAccounts()
 			adapter.Runtime.Native = struct{ scionAccountRuntime }{a}
 		case "gitlab":
 			a, _ := m.gitlabAccounts()
 			adapter.Runtime.Native = struct{ gitlabAccountRuntime }{a}
+			// Setup is now an explicit selected capability, separate from the
+			// callback driver's Native methods. Remove both authorization entries.
+			adapter.OAuthSetup = nil
+			adapter.Runtime.BrowserAuthorization = nil
 		}
 		m.connectionProviders[provider] = adapter
 		var paths []string
@@ -198,7 +201,7 @@ func TestSelectedAuthorizationMissingCapabilityHasNoFallback(t *testing.T) {
 		switch provider {
 		case "lark":
 			paths = []string{"setup", "login", "logout"}
-			req = larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Profile: &p}
+			req = profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Profile: &p}
 		case "scion":
 			paths = []string{"login", "logout"}
 			req = scionAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, SessionID: strings.Repeat("b", 32), URL: "https://scion.invalid", PAT: "selected-pat"}
@@ -209,7 +212,7 @@ func TestSelectedAuthorizationMissingCapabilityHasNoFallback(t *testing.T) {
 		for _, action := range paths {
 			input := req
 			if provider == "lark" && action == "setup" {
-				input = larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Executable: p.Executable, Brand: p.Brand}
+				input = profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Executable: p.Executable, Brand: p.Brand}
 			}
 			if provider == "scion" && action == "logout" {
 				profile := platform.CLIProfile{Version: 1, Brand: "scion", CLIVersion: "0.1.13", Profile: strings.Repeat("c", 32), Executable: "/selected/scn"}
@@ -233,7 +236,7 @@ func TestSelectedAuthorizationMissingCapabilityHasNoFallback(t *testing.T) {
 			t.Fatal(provider, "changed evidence without authorization binding")
 		}
 	}
-	if len(m.larkAuthSessions)+len(m.scionAuthSessions)+len(m.gitlabAuthSessions) != 0 || m.platformCalls.Len() != 0 {
+	if len(m.profileAuthSessions)+activeAuthenticationRuns(m)+len(gitlabSessionsForTest(m)) != 0 || m.platformCalls.Len() != 0 {
 		t.Fatal("missing capability admitted work")
 	}
 }
@@ -253,11 +256,13 @@ func TestSelectedGitLabControlPlaneIsPureAndExcludedBeforeIO(t *testing.T) {
 	for _, path := range []string{gitlabCallbackPath, gitlabCompletePath} {
 		w := httptest.NewRecorder()
 		s.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
-		if w.Code != 404 {
+		// An omitted callback has no special access class. Ordinary origin
+		// rejection may precede the absent-route response. Neither dispatches native I/O.
+		if w.Code != 404 && w.Code != 403 {
 			t.Fatal("excluded callback admitted", w.Code)
 		}
 	}
-	if err := s.openGitLabApplications(); err != nil || s.gitlabApplications != nil {
+	if err := s.openApplicationCatalog("gitlab", s.assembly.config.platformCatalog.OAuthApplications("gitlab")); err != nil || s.applicationCatalogs["gitlab"] != nil {
 		t.Fatal("excluded native catalog initialized", err)
 	}
 	opens := 0
@@ -278,13 +283,13 @@ func TestSelectedGitLabControlPlaneIsPureAndExcludedBeforeIO(t *testing.T) {
 	}
 	s.assembly.config.platformCatalog = selected
 	s.assembly.roots.Home = t.TempDir()
-	if err := s.openGitLabApplications(); err != nil || s.gitlabApplications == nil || opens != 1 {
+	if err := s.openApplicationCatalog("gitlab", s.assembly.config.platformCatalog.OAuthApplications("gitlab")); err != nil || s.applicationCatalogs["gitlab"] == nil || opens != 1 {
 		t.Fatal("selected catalog was bypassed", err)
 	}
 	if _, err := os.Stat(filepath.Join(s.assembly.roots.Home, "gitlab-applications.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("empty catalog wrote data")
 	}
-	if err := s.gitlabApplications.Close(context.Background()); err != nil {
+	if err := s.applicationCatalogs["gitlab"].Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 }

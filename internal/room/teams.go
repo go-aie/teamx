@@ -77,7 +77,7 @@ func validateTeamRuntime(r teamRuntime) error {
 }
 
 // A missing directory is an empty catalog. Runtime overrides replace the whole default.
-func loadTeams(dir string, defaults *teamRuntime) (map[string]teamDefinition, error) {
+func loadTeams(dir string, defaults *teamRuntime, catalogs ...*platforms.Catalog) (map[string]teamDefinition, error) {
 	teams := map[string]teamDefinition{}
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
@@ -117,7 +117,7 @@ func loadTeams(dir string, defaults *teamRuntime) (map[string]teamDefinition, er
 		if err != nil {
 			return nil, fmt.Errorf("team %s resources: %w", team.ID, err)
 		}
-		if err := validateTeam(&team, source); err != nil {
+		if err := validateTeam(&team, source, catalogs...); err != nil {
 			return nil, fmt.Errorf("%s/team.json: %w", root, err)
 		}
 		if _, exists := teams[team.ID]; exists {
@@ -132,7 +132,7 @@ func loadTeams(dir string, defaults *teamRuntime) (map[string]teamDefinition, er
 	return teams, nil
 }
 
-func validateTeam(team *teamDefinition, source fs.FS) error {
+func validateTeam(team *teamDefinition, source fs.FS, catalogs ...*platforms.Catalog) error {
 	if _, err := team.Scheduling.effective(); err != nil {
 		return err
 	}
@@ -150,7 +150,7 @@ func validateTeam(team *teamDefinition, source fs.FS) error {
 		if len(team.Workspace.MemberDirectories) != 0 {
 			return fmt.Errorf("%w: team templates cannot specify member_directories", ErrRequest)
 		}
-		w, err := normalizeWorkspace(*team.Workspace, true)
+		w, err := normalizeWorkspace(*team.Workspace, true, catalogs...)
 		if err != nil {
 			return err
 		}
@@ -335,7 +335,7 @@ func (m *roomManager) prepare(selection roomSelection) (roomIndexEntry, error) {
 		}
 	}
 	e.Initialization = init
-	return e, validateInitialization(e, *init)
+	return e, validateInitialization(e, *init, m.platformCatalog)
 }
 
 func newRoomEntry(selection roomSelection, id, instance, name string) roomIndexEntry {
@@ -361,7 +361,7 @@ func openTeamRoomManagerWithCatalog(dir, teamsDir string, maxTurns uint64, defau
 	if err != nil {
 		return nil, err
 	}
-	teams, err := loadTeams(abs, defaults)
+	teams, err := loadTeams(abs, defaults, catalog)
 	if err != nil {
 		return nil, err
 	}

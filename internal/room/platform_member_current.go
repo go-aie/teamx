@@ -87,7 +87,7 @@ func (m *roomManager) currentPlatformMemberToolBindingLocked(req platformMemberR
 			if b.AgentID != req.Caller.ID || b.MembershipID != req.Caller.MembershipID || b.PlatformID != v.PlatformID || b.Tool != m.platformToolType(v.Account.Provider) {
 				continue
 			}
-			if b.PlatformGeneration != v.account.Generation || b.Tool == "lark" && b.ActionAuthorization == nil {
+			if b.PlatformGeneration != v.account.Generation || m.hasAccountCapabilities(v.Account.Provider) && b.ActionAuthorization == nil {
 				return nil, conflictReason("binding", "saved tool authorization cannot be restored for this account", "Use member get and the complete tool workflow to reconcile the exact account and grants; never infer default actions.")
 			}
 			return &b, nil
@@ -169,16 +169,14 @@ func (m *roomManager) configureCurrentPlatformMemberNotifications(ctx context.Co
 	in := *req.Input
 	in.NotificationVersion = v.NotificationVersion
 	req.Input, req.ObserveCurrent = &in, false
-	if !validPlatformMemberInput(kind, in) || !validPlatformMemberProviderInput(v.Account.Provider, kind, in) {
+	if !m.validPlatformMemberInput(kind, in) || !m.validSelectedMemberInput(v.Account.Provider, kind, in) {
 		m.mu.Unlock()
 		return op, ErrRequest
 	}
 	admission := platformMemberAdmission{Request: req, Account: v.Account, AccountSnapshot: v.account, SubscriptionID: v.SubscriptionID, Kind: kind, BindingRevision: v.BindingRevision}
 	ctx = context.WithValue(ctx, platformMemberContextKey{}, admission)
 	op = platformMemberOperation{Schema: 1, MemberIdentity: req.member(), ID: req.OperationID, Kind: kind, Source: source, Input: in, Account: v.Account, Status: "unknown", Result: onboardingStep{Status: "unknown", ErrorCode: "submission_unconfirmed"}, CreatedAt: time.Now().UTC()}
-	if v.Account.Provider == "scion" {
-		op.Schema = 4
-	}
+	op.Schema = m.repositoryMemberSchema(v.Account.Provider, op.Schema)
 	op, err = m.reservePlatformMemberNotificationsLocked(v, req, op)
 	m.mu.Unlock()
 	if err != nil || op.Status == "completed" {
@@ -192,29 +190,32 @@ func (m *roomManager) configureCurrentPlatformMemberNotifications(ctx context.Co
 func (m *roomManager) reservePlatformMemberNotificationsLocked(v platformMemberView, req platformMemberRequest, op platformMemberOperation) (platformMemberOperation, error) {
 	if v.Notification != nil {
 		return m.reserveSelectedMemberNotificationsLocked(v, req, op)
-	} else if v.Account.Provider == "gitlab" {
-		cfg, err := m.gitlabMemberNotificationConfigLocked(v, req)
+	} else if m.notificationGroup() != nil && v.Account.Provider == m.notificationGroup().Provider {
+		cfg, err := m.memberGroupNotificationConfigLocked(v, req)
 		if err != nil {
 			return platformMemberOperation{}, err
 		}
-		op.GitLabConfig = &cfg
-	} else if v.Account.Provider == "scion" {
+		op.GroupConfig = &cfg
+	} else if _, _, ok := m.repositoryMemberSource(v.Account.Provider); ok {
 		var err error
-		op, err = m.reserveScionMemberNotificationsLocked(v, req, op)
+		op, err = m.reserveRepositoryMemberNotificationsLocked(v, req, op)
 		if err != nil {
 			return platformMemberOperation{}, err
 		}
-	} else if v.Account.Provider == "lark" {
-		cfg, err := memberNotificationConfig(m, v, *req.Input)
+	} else if _, _, ok := m.rangeMemberSource(v.Account.Provider); ok {
+		cfg, err := memberRangeConfig(m, v, *req.Input)
 		if err != nil {
 			return platformMemberOperation{}, err
 		}
 		op.Config = &cfg
 	}
-	if op.Config == nil && op.GitLabConfig == nil && op.ScionConfig == nil {
+	if op.Status == "completed" {
+		return op, m.savePlatformMemberLocked(op)
+	}
+	if op.Config == nil && op.GroupConfig == nil && op.ScionConfig == nil {
 		return op, ErrRequest
 	}
-	if op.Config != nil && memberLarkNotificationUnchanged(v, *req.Input, *op.Config) || op.GitLabConfig != nil && memberGitLabNotificationUnchanged(v, *req.Input, *op.GitLabConfig) {
+	if op.Config != nil && m.memberRangeUnchanged(v, *req.Input, *op.Config) || op.GroupConfig != nil && memberGroupNotificationUnchanged(v, *req.Input, *op.GroupConfig) {
 		op.Status, op.ResultVersion = "completed", 1
 		op.Result = onboardingStep{Status: "preserved", Version: v.NotificationVersion}
 	}

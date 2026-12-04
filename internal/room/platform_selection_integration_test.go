@@ -211,11 +211,11 @@ func platformSelectionConversation(t *testing.T, h *larkHarness, member platform
 	}
 	var applied platformMemberOperation
 	run(append([]string{"member", "notifications", "--operation-id", member.OperationID, "--source-seq", source, "--notification-version", "0", "--add-chat-id", group.Draft.ChatIDs[0]}, base...), &applied)
-	if applied.Status != "completed" || len(applied.Chats) != 1 || applied.Chats[0].ID != "oc_group_two" {
+	if applied.Status != "completed" || len(applied.Chats) != 1 || selectionChat(applied.Chats[0]).ID != "oc_group_two" {
 		t.Fatal(applied)
 	}
 	run(append([]string{"member", "get"}, base...), &current)
-	if current.MemberIdentity != member.member() || current.Config == nil || current.Config.Target != platformMemberTarget(member.member()) || !reflect.DeepEqual(current.Config.Groups.ChatIDs, group.Draft.ChatIDs) || current.Config.Private.Enabled || current.ToolEnabled || current.Baseline.IsZero() {
+	if current.MemberIdentity != member.member() || current.Config == nil || current.Config.Target != platformMemberTarget(member.member()) || !reflect.DeepEqual(rangeConfigForTest(current.Config).Groups.ChatIDs, group.Draft.ChatIDs) || rangeConfigForTest(current.Config).Private.Enabled || current.ToolEnabled || current.Baseline.IsZero() {
 		t.Fatal(current)
 	}
 	for _, id := range []string{accountID, groupID} {

@@ -48,7 +48,7 @@ func runPlatformsUpgradeWithCatalog(args []string, stdout, stderr io.Writer, ass
 	for _, d := range assembly.Definitions() {
 		if d.Connection != nil {
 			c := d.Connection
-			connections[d.Type.Provider] = connectionProvider{Authorization: c.Authorization, Normalize: c.Normalize, LegacyIdentity: c.LegacyIdentity, ValidProfile: c.ValidProfile}
+			connections[d.Type.Provider] = staticConnectionProvider(c)
 		}
 	}
 	candidates := map[string]json.RawMessage{}
@@ -73,6 +73,9 @@ func runPlatformsUpgradeWithCatalog(args []string, stdout, stderr io.Writer, ass
 		if c.Authorization != nil {
 			schemas[p] = c.Authorization.Schema
 		}
+		if c.BrowserAuthorization != nil {
+			schemas[p] = c.BrowserAuthorization.Schema
+		}
 	}
 	m.SetOAuthSchemas(schemas)
 	m.SetIdentityResolver(func(provider, origin string, v platform.Validation) (platform.AccountIdentity, bool) {
@@ -92,6 +95,6 @@ func runPlatformsUpgradeWithCatalog(args []string, stdout, stderr io.Writer, ass
 	if err := upgradePlatformModel(store, candidates); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(stdout, "Platform configuration version %d; %d legacy platforms require GitLab login. Platform IDs and existing authorizations are preserved. Any upgraded snapshot has a private platform-connections.json.vN.bak backup beside it. Room platform references are converted without changing notification progress or tool authorization. platform-model-upgrade.json retains the private preimages and recovery status.\n", registry.ConfigurationVersion, count)
+	_, err = fmt.Fprintf(stdout, "Platform configuration version %d; %d legacy platforms require login through the selected provider. Platform IDs and existing authorizations are preserved. Any upgraded snapshot has a private platform-connections.json.vN.bak backup beside it. Room platform references are converted without changing notification progress or tool authorization. platform-model-upgrade.json retains the private preimages and recovery status.\n", registry.ConfigurationVersion, count)
 	return err
 }

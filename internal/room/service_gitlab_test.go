@@ -16,7 +16,7 @@ func TestServiceUpgradePreservesGitLabApplications(t *testing.T) {
 			r := serviceRegistration{Home: t.TempDir(), UID: os.Getuid()}
 			path := filepath.Join(r.Home, "gitlab-applications.json")
 			serviceTestFile(t, path, catalog, 0600)
-			check, err := preserveServiceGitLabApplications(r)
+			check, err := preserveServiceApplicationFile(r, "gitlab-applications.json")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -53,7 +53,7 @@ func TestServiceUpgradePreservesGitLabApplications(t *testing.T) {
 
 func TestServiceUpgradeAllowsUnconfiguredGitLab(t *testing.T) {
 	r := serviceRegistration{Home: t.TempDir(), UID: os.Getuid()}
-	check, err := preserveServiceGitLabApplications(r)
+	check, err := preserveServiceApplicationFile(r, "gitlab-applications.json")
 	if err != nil {
 		t.Fatal(err)
 	}

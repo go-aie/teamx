@@ -190,6 +190,8 @@ python3 build/resources.py --output .local/acceptance/teamx-resource-check
 python3 build/resource_matrix.py --output .local/acceptance/teamx-resource-matrix
 ```
 
+按阶段定向验收可追加 `--platforms scion`、`--platforms gmail`、`--platforms gitlab gmail lark scion` 或显式空的 `--platforms`；每次使用不同且不存在的输出目录。不传 `--platforms` 仍运行原八组合及外部工具代表的资源矩阵。相同候选同时核对 M1／M2a—M2d 的原生符号、所选 API／CLI、SDK 输入、实际资源与桌面／手机浏览器和包输入接纳。完整四平台 16 组合联合出口留在 M3。
+
 覆盖八平台集合与两组外部工具、实际二进制／HTTP 资源、Skill／主题、桌面手机 Chromium、普通默认编译输入对照、重复生成和打包接纳。Playwright 使用原 `packaging/verifier` 已有安装；不安装或调用真实模型／平台。完整证据及共享资源归属见[所选资源记录](../docs/implementation/architecture/teamx-selected-resources.zh.md)。
 
 P5b.3b 的历史证据只覆盖候选资源及默认实际归档；自定义归档与安装由 P5b.4 联合验证。

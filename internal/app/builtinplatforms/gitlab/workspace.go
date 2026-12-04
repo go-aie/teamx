@@ -18,7 +18,13 @@ import (
 )
 
 func workspaceApplication() *platforms.WorkspaceApplication {
-	return &platforms.WorkspaceApplication{Kind: "git", ManagedGit: managedGit, Prepare: prepareWorkspace, Execute: executeWorkspace, RepositoryScope: repositoryScope,
+	return &platforms.WorkspaceApplication{Kind: "git", Normalize: normalizeWorkspace, MemberEnvironment: func(env map[string]string) map[string]string {
+		env = maps.Clone(env)
+		delete(env, "GIT_ASKPASS")
+		delete(env, "TEAMX_GITLAB_TOOLS")
+		delete(env, "GIT_TERMINAL_PROMPT")
+		return env
+	}, ManagedGit: managedGit, Prepare: prepareWorkspace, Execute: executeWorkspace, RepositoryScope: repositoryScope,
 		Repository: func(run platform.Execute, s workspace.Source, b *platform.ProjectBinding) workspace.Repository {
 			cloneURL := s.URL
 			if b != nil {

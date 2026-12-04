@@ -10,7 +10,7 @@ import (
 )
 
 func TestPlatformUpgradeConsumersDoNotImportNativePlatforms(t *testing.T) {
-	for _, name := range []string{"member_notifications_upgrade.go", "lark_notifications_upgrade.go", "notifications_upgrade_cli.go", "platform_notification_upgrade.go", "input_upgrade.go", "input_upgrade_legacy.go", "input_upgrade_notices.go"} {
+	for _, name := range []string{"member_notifications_upgrade.go", "legacy_notification_upgrade.go", "notifications_upgrade_cli.go", "platform_notification_upgrade.go", "input_upgrade.go", "input_upgrade_legacy.go", "input_upgrade_notices.go"} {
 		f, err := parser.ParseFile(token.NewFileSet(), filepath.Join("../room", name), nil, parser.ImportsOnly)
 		if err != nil {
 			t.Fatal(err)

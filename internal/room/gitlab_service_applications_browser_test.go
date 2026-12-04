@@ -62,7 +62,7 @@ func TestServiceGitLabBrowserApplicationSelectionAndAuthorization(t *testing.T) 
 			t.Error(err)
 		}
 	})
-	m.config.gitlabApplications = catalog.ForSpace(humanOperator(), m.config.access.space.SpaceID)
+	m.config.setApplicationSource("gitlab", catalog.ForSpace(humanOperator(), m.config.access.space.SpaceID))
 	m.platforms.SetOAuthOwner(humanOperator(), m.config.access.space.SpaceID)
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Second)
 	defer cancel()
@@ -71,7 +71,7 @@ func TestServiceGitLabBrowserApplicationSelectionAndAuthorization(t *testing.T) 
 	if err != nil {
 		m.mu.Lock()
 		states := map[string]string{}
-		for id, session := range m.gitlabAuthSessions {
+		for id, session := range gitlabSessionsForTest(m) {
 			states[id] = session.Status + ":" + session.ErrorCode
 		}
 		m.mu.Unlock()

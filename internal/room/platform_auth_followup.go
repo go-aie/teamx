@@ -1,13 +1,10 @@
 package room
 
+import "github.com/go-aie/teamx/internal/app/platforms"
+
 // Authorization is committed before these local followups. Pending recovery
 // never authorizes replaying OAuth or revoking an already adopted credential.
-type platformAuthFollowup struct {
-	ConnectionView   string   `json:"connection_view,omitempty"` // pending after a committed connection
-	Notifications    string   `json:"notifications"`             // not_required, restored, pending
-	PendingPlatforms []string `json:"pending_platforms,omitempty"`
-	Onboarding       string   `json:"onboarding,omitempty"` // completed, pending
-}
+type platformAuthFollowup = platforms.AuthorizationFollowup
 
 func (m *roomManager) authorizationFollowupLocked(ids []string, recoveryErrors map[string]error) *platformAuthFollowup {
 	out := &platformAuthFollowup{Notifications: "not_required"}

@@ -17,21 +17,36 @@ func runPlatformsCLIWithCatalog(ctx context.Context, args []string, stdout, stde
 	if len(args) > 0 && args[0] == "upgrade" {
 		return runPlatformsUpgradeWithCatalog(args, stdout, stderr, catalog)
 	}
+	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
+		return writeOutput(stdout, []byte(platformDirectoryHelp(catalog)))
+	}
+	if cmd, ok := catalog.QueryCommand(args[0]); ok {
+		return runAccountQueryCLI(ctx, args[1:], stdout, stderr, env, &http.Client{Timeout: 45 * time.Second}, cmd)
+	}
 	timeout := 5 * time.Second
-	if len(args) > 0 && (args[0] == "chats" || args[0] == "projects" || args[0] == "member") {
+	if len(args) > 0 && args[0] == "member" {
 		timeout = 45 * time.Second // Includes bounded metadata verification and settlement.
 	}
-	return runPlatformConnectWithClient(ctx, args, stdout, stderr, env, &http.Client{Timeout: timeout})
+	return runPlatformConnectClient(ctx, args, stdout, stderr, env, &http.Client{Timeout: timeout}, catalog)
 }
-func runPlatformConnectWithClient(ctx context.Context, args []string, stdout, stderr io.Writer, env func(string) string, h *http.Client) error {
-	if len(args) > 0 && args[0] == "selection" {
-		return runPlatformSelectionCLI(ctx, args[1:], stdout, stderr, env, h)
+func runPlatformConnectClient(ctx context.Context, args []string, stdout, stderr io.Writer, env func(string) string, h *http.Client, catalogs ...*platforms.Catalog) error {
+	var catalog *platforms.Catalog
+	if len(catalogs) > 0 {
+		catalog = catalogs[0]
 	}
-	if len(args) > 0 && (args[0] == "chats" || args[0] == "projects" || args[0] == "member") {
-		return runPlatformMemberCLI(ctx, args, stdout, stderr, env, h)
+	if len(args) > 0 {
+		if cmd, ok := catalog.QueryCommand(args[0]); ok {
+			return runAccountQueryCLI(ctx, args[1:], stdout, stderr, env, h, cmd)
+		}
+	}
+	if len(args) > 0 && args[0] == "selection" {
+		return runPlatformSelectionCLIWithCatalog(ctx, args[1:], stdout, stderr, env, h, catalog)
+	}
+	if len(args) > 0 && args[0] == "member" {
+		return runPlatformMemberCLIWithCatalog(ctx, args, stdout, stderr, env, h, catalog)
 	}
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
-		return writeOutput(stdout, []byte(platformConnectHelp))
+		return writeOutput(stdout, []byte(platformDirectoryHelp(catalog)))
 	}
 	action := args[0]
 	args = args[1:]
@@ -49,7 +64,7 @@ func runPlatformConnectWithClient(ctx context.Context, args []string, stdout, st
 	f := flag.NewFlagSet("platforms "+action, flag.ContinueOnError)
 	f.SetOutput(stderr)
 	f.Usage = func() {
-		help, _ := platformConnectHelpText(action)
+		help, _ := platformConnectHelpWithCatalog(action, catalog)
 		_ = writeOutput(stdout, []byte(help))
 	}
 	req := platformConnectRequest{}
@@ -57,6 +72,7 @@ func runPlatformConnectWithClient(ctx context.Context, args []string, stdout, st
 		f.StringVar(&req.Topic, "topic", "", "notifications, tools or selection; omit for complete setup guidance")
 	}
 	input := platformConnectInput{}
+	var nativeFlags []func() json.RawMessage
 	notify := ""
 	timeout := 20 * time.Second
 	// Register only fields supported by this operation so none can be ignored.
@@ -70,7 +86,15 @@ func runPlatformConnectWithClient(ctx context.Context, args []string, stdout, st
 		f.StringVar(&req.Message, "message", "", "Agent guidance displayed above the card (Markdown; no credentials)")
 	}
 	if action == "authorize" {
-		input.Intent, input.Provider = "authorize", "lark"
+		input.Intent = "authorize"
+		for _, d := range catalog.Definitions() {
+			if d.ProfileAuthorization != nil {
+				if input.Provider != "" {
+					return ErrRequest
+				}
+				input.Provider = d.Type.Provider
+			}
+		}
 		f.StringVar(&notify, "notify", "", "result notification: inbox or none")
 		f.StringVar(&input.PlatformID, "platform-id", "", "exact existing connection")
 		f.Uint64Var(&input.PlatformVersion, "platform-version", 0, "observed connection version")
@@ -81,19 +105,36 @@ func runPlatformConnectWithClient(ctx context.Context, args []string, stdout, st
 		f.StringVar(&req.PlatformID, "platform-id", "", "source lookup authorization target")
 	}
 	if action == "start" {
-		f.Func("notifications", "enable INBOX notifications for a new native connection (true or false); omit to use available defaults", func(v string) error {
-			b, e := strconv.ParseBool(v)
-			if e == nil {
-				input.Notifications = &b
-			}
-			return e
-		})
-		f.BoolVar(&input.OnlyPlatform, "only-platform", false, "only connect the account; do not enable member tools or notifications (when supported)")
 		f.StringVar(&notify, "notify", "", "result notification: inbox or none")
-		f.StringVar(&input.Provider, "provider", "", "selected platform provider (for example lark, gitlab or gmail)")
-		f.StringVar(&input.Origin, "origin", "", "GitLab instance origin; omit for human entry in a personal connection card")
-		f.StringVar(&input.ApplicationID, "application-id", "", "verified compatible GitLab OAuth application ID")
-		f.StringVar(&input.AccountUsername, "account-username", "", "expected account username or Gmail email; mismatch is rejected")
+		f.StringVar(&input.Provider, "provider", "", "selected platform provider")
+		f.StringVar(&input.Origin, "origin", "", "platform instance origin; omit when human entry is supported")
+		for _, d := range catalog.Definitions() {
+			if d.Connection != nil && d.Connection.BrowserAuthorization != nil && d.Connection.BrowserAuthorization.Connection != nil {
+				nativeFlags = append(nativeFlags, d.Connection.BrowserAuthorization.Connection.ConfigureFlags(f))
+			}
+		}
+		for _, d := range catalog.Definitions() {
+			if d.Connection == nil || d.Connection.Authorization == nil {
+				continue
+			}
+			// These fields belong to the existing account OAuth envelope. Source
+			// OAuth may already have registered the same flags in this composition.
+			if f.Lookup("application-id") == nil {
+				f.StringVar(&input.ApplicationID, "application-id", "", "observed authorization application ID")
+			}
+			if f.Lookup("account-username") == nil {
+				f.StringVar(&input.AccountUsername, "account-username", "", "expected account username; mismatch is rejected")
+			}
+			f.Func("notifications", "enable member notifications (true or false); omit to use available defaults", func(v string) error {
+				b, e := strconv.ParseBool(v)
+				if e == nil {
+					input.Notifications = &b
+				}
+				return e
+			})
+			f.BoolVar(&input.OnlyPlatform, "only-platform", false, "only connect the account; do not enable member tools or notifications")
+			break
+		}
 		f.StringVar(&input.Name, "name", "", "connection name")
 		f.StringVar(&input.PlatformID, "platform-id", "", "reuse explicit connection ID")
 		f.Uint64Var(&input.PlatformVersion, "platform-version", 0, "observed connection version")
@@ -114,6 +155,11 @@ func runPlatformConnectWithClient(ctx context.Context, args []string, stdout, st
 			return nil
 		}
 		return err
+	}
+	for _, collect := range nativeFlags {
+		if err := json.Unmarshal(collect(), &input); err != nil {
+			return ErrRequest
+		}
 	}
 	if f.NArg() != 0 || timeout < 0 || timeout > 2*time.Minute {
 		return ErrRequest

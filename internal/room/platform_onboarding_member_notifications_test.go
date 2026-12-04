@@ -39,7 +39,7 @@ func TestMemberNotificationGitLabOnboardingMembersRemainIndependent(t *testing.T
 	a := getGitLabNotificationConfigHTTP(t, m, room.RoomIdentity, c.ID, inboxTarget(aReq.MemberIdentity))
 	bReq := onboardingRequest(t, m, room, members[1], c)
 	p := onboardingHTTP(t, m, "prepare", bReq)
-	if p.Schema != platformOnboardingSchema || p.BeforeNotificationVersion != 0 || p.Notifications.Status != "pending" || p.GitLab.Target != inboxTarget(bReq.MemberIdentity) {
+	if p.Schema != platformOnboardingSchema || p.BeforeNotificationVersion != 0 || p.Notifications.Status != "pending" || p.Group.Target != inboxTarget(bReq.MemberIdentity) {
 		t.Fatal("A settings mistaken for B", p)
 	}
 	// A's intervening edit changes only A's version, not B's admission.
@@ -51,7 +51,7 @@ func TestMemberNotificationGitLabOnboardingMembersRemainIndependent(t *testing.T
 		t.Fatal(op.Notifications, op.Tool)
 	}
 	// The response alone locates B's exact settings, independently of UI state.
-	b := getGitLabNotificationConfigHTTP(t, m, op.Input.RoomIdentity, op.PlatformID, op.GitLab.Target)
+	b := getGitLabNotificationConfigHTTP(t, m, op.Input.RoomIdentity, op.PlatformID, op.Group.Target)
 	if b.Version != 1 || !b.Config.Enabled || !b.Config.Todos.Enabled || b.Config.Events.Enabled || b.Config.Target != inboxTarget(bReq.MemberIdentity) || b.Todos.SubscriptionID == a.Todos.SubscriptionID {
 		t.Fatal("wrong B initialization", b)
 	}
@@ -65,7 +65,7 @@ func TestMemberNotificationGitLabOnboardingMembersRemainIndependent(t *testing.T
 	b = saveGitLabNotificationConfigHTTP(t, m, room.RoomIdentity, b.Version, b.Config)
 	fresh := onboardingRequest(t, m, room, members[1], c)
 	p = onboardingHTTP(t, m, "prepare", fresh)
-	if p.Notifications.Status != "preserved" || p.BeforeNotificationVersion != b.Version || p.GitLab.Enabled {
+	if p.Notifications.Status != "preserved" || p.BeforeNotificationVersion != b.Version || p.Group.Enabled {
 		t.Fatal("B opt-out lost", p)
 	}
 	onboardingApply(t, m, fresh)
@@ -103,7 +103,7 @@ func TestMemberNotificationLarkOnboardingMembersReceiptRecoveryAndEpoch(t *testi
 	}
 	h.m.store.ops = original
 	b := larkOnboardingSubscriptionForTest(t, h.m, bReq)
-	if b.SubscriptionID == a.SubscriptionID || !b.Config.DiscoverPrivate() || !b.Config.Groups.Enabled || b.Config.Groups.Scope != "all" || !b.Config.Groups.AtAll {
+	if b.SubscriptionID == a.SubscriptionID || !b.Config.DiscoverPrivate() || !rangeConfigForTest(b.Config).Groups.Enabled || rangeConfigForTest(b.Config).Groups.Scope != "all" || !rangeConfigForTest(b.Config).Groups.AtAll {
 		t.Fatal("B did not get independent defaults")
 	}
 	root := h.m.store.dir
@@ -161,7 +161,7 @@ func TestMemberNotificationGitLabPartialApplyRecoversOnlyOriginalMember(t *testi
 	bReq := onboardingRequest(t, m, room, members[1], c)
 	cfg := gitlab.DefaultNotificationConfig(c.ID)
 	cfg.Events.Enabled, cfg.Events.Project = true, "group/project"
-	bReq.GitLab = &cfg
+	bReq.Group = groupConfigForTest(cfg)
 	onboardingHTTP(t, m, "prepare", bReq)
 	m.platformProject = func(context.Context, string, string, workspaceSecret) (int64, error) { return 0, ErrRequest }
 	op := onboardingApply(t, m, bReq)
@@ -212,12 +212,12 @@ func TestMemberNotificationOnboardingJournalTargetValidationAndHistoricalResults
 	m, room, _, c, members := cliToolFixture(t, "exit 0")
 	req := onboardingRequest(t, m, room, members[0], c)
 	op := onboardingHTTP(t, m, "prepare", req)
-	cfg := *op.GitLab
+	cfg := *op.Group
 	for _, target := range []notification.Target{{Mode: "room"}, inboxTarget(notificationMemberIdentity(room.RoomIdentity, members[1]))} {
 		wrong := onboardingRequest(t, m, room, members[0], c)
 		changed := cfg
 		changed.Target = target
-		wrong.GitLab = &changed
+		wrong.Group = &changed
 		if w := managerHTTP(m, "/v1/platforms/onboarding/prepare", wrong); w.Code != http.StatusBadRequest {
 			t.Fatal("prepare accepted another notification target", target, w.Code)
 		}
@@ -226,7 +226,7 @@ func TestMemberNotificationOnboardingJournalTargetValidationAndHistoricalResults
 		bad := op
 		changed := cfg
 		changed.Target = target
-		bad.GitLab = &changed
+		bad.Group = &changed
 		if validOnboarding(bad) {
 			t.Fatal("journal accepts another target", target)
 		}
@@ -235,7 +235,7 @@ func TestMemberNotificationOnboardingJournalTargetValidationAndHistoricalResults
 	// member onboarding. Read it as history without creating a member setting.
 	op.Schema = 1
 	cfg.Target = notification.Target{}
-	op.GitLab = &cfg
+	op.Group = groupConfigForTest(cfg)
 	op.Notifications.Status, op.Tool.Status = "preserved", "preserved"
 	data, err := json.Marshal(op)
 	if err != nil {
@@ -247,7 +247,7 @@ func TestMemberNotificationOnboardingJournalTargetValidationAndHistoricalResults
 	minimal := req
 	minimal.platformOnboardingSpec = platformOnboardingSpec{}
 	history := onboardingHTTP(t, m, "status", minimal)
-	if history.Schema != 1 || history.GitLab.Target.Valid() {
+	if history.Schema != 1 || history.Group.Target.Valid() {
 		t.Fatal("historical result retargeted")
 	}
 	onboardingApply(t, m, req)
@@ -318,7 +318,7 @@ func TestMemberNotificationOnboardingFirstEnableReceiptRecovery(t *testing.T) {
 			}
 			var start time.Time
 			if provider == "gitlab" {
-				start = getGitLabNotificationConfigHTTP(t, restarted, room.RoomIdentity, c.ID, op.GitLab.Target).Config.BackfillStart
+				start = getGitLabNotificationConfigHTTP(t, restarted, room.RoomIdentity, c.ID, op.Group.Target).Config.BackfillStart
 			} else {
 				start = larkOnboardingSubscriptionForTest(t, restarted, firstEnable).Baseline
 			}

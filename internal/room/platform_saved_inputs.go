@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
+	"strings"
 
 	"github.com/go-aie/teamx/internal/inputstream"
 	"github.com/go-aie/teamx/internal/platform/notification"
@@ -25,6 +25,9 @@ func (m *roomManager) checkSavedPlatformCapabilities(allowUpgrade bool) error {
 			return ErrIdentity
 		}
 		dir := m.roomDir(entry.RoomID)
+		if err := m.checkSavedNotificationSettings(dir); err != nil {
+			return err
+		}
 		s := &Store{dir: dir, roomID: entry.RoomID, instance: entry.RoomInstance, catalog: m.platformCatalog}
 		snapshot, err := readPublishedRoom(dir, entry.RoomIdentity)
 		if err != nil {
@@ -46,17 +49,15 @@ func (m *roomManager) checkSavedPlatformCapabilities(allowUpgrade bool) error {
 	return nil
 }
 
-// The shared project Inbox uses the same selected codec as private GitLab
-// inputs. Holding the immutable capability in its view keeps every local
-// reader on the codec that validated that repository.
+// Shared readers retain the exact selected codec that opened this repository.
 func (s *Store) sharedInputCapability() (*notification.InputCapability, error) {
-	c := s.notificationCapabilities("gitlab").Input
-	if c == nil || c.Codec == nil || c.DecodeStoredInput == nil || c.EncodeStoredInput == nil {
-		return nil, fmt.Errorf("%w: shared project Inbox requires gitlab/events input codec", inputstream.ErrVersion)
+	id, _, ok := s.catalog.SharedProjectInput()
+	if !ok {
+		return nil, fmt.Errorf("%w: shared project Inbox source unavailable", inputstream.ErrVersion)
 	}
-	d := c.Codec.Descriptor()
-	if d.Provider != "gitlab" || !slices.Contains(d.Channels, "events") {
-		return nil, fmt.Errorf("%w: shared project Inbox requires gitlab/events input codec", inputstream.ErrVersion)
+	c := s.notificationCapabilities(id.Provider).Input
+	if c == nil || c.Codec == nil || c.DecodeStoredInput == nil || c.EncodeStoredInput == nil {
+		return nil, fmt.Errorf("%w: shared project Inbox input codec unavailable", inputstream.ErrVersion)
 	}
 	return c, nil
 }
@@ -117,4 +118,21 @@ func (s *Store) checkSavedPlatformCapabilities(state RoomSnapshot) error {
 		return err
 	}
 	return inputstream.CheckSharedRepository(s.dir, inbox, "project-events", c.Codec)
+}
+
+func (m *roomManager) checkSavedNotificationSettings(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), "-notifications.json") {
+			continue
+		}
+		g := m.notificationGroup()
+		if g == nil || g.File != e.Name() {
+			return fmt.Errorf("%w: saved notification settings capability unavailable", ErrVersion)
+		}
+	}
+	return nil
 }

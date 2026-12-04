@@ -251,9 +251,9 @@ func (m *roomManager) serveTools(w http.ResponseWriter, r *http.Request) {
 		if req.prepared != nil {
 			_ = json.NewEncoder(w).Encode(struct {
 				toolBindingsFile
-				RequestedActions []tool.ActionGrant         `json:"requested_actions"`
-				Capabilities     larkMemberCapabilityResult `json:"capabilities"`
-				Status           string                     `json:"status"`
+				RequestedActions []tool.ActionGrant     `json:"requested_actions"`
+				Capabilities     memberCapabilityResult `json:"capabilities"`
+				Status           string                 `json:"status"`
 			}{f, req.prepared.RequestedActions, req.prepared.Capabilities, map[bool]string{true: "preserved", false: "applied"}[req.prepared.Preserved]})
 		} else {
 			_ = json.NewEncoder(w).Encode(f)
@@ -374,7 +374,7 @@ func (m *roomManager) serveToolRun(w http.ResponseWriter, r *http.Request) {
 		toolInput = bytes.NewReader(body)
 	}
 	if call.account.Authorization.CredentialID != "" {
-		useCtx, credential, finish, err := m.acquireGitLabAccess(ctx, req.RoomIdentity, call.account, call.secret, maxGitLabTokenUse)
+		useCtx, credential, finish, err := m.acquireSourceAccess(ctx, req.RoomIdentity, call.account, call.secret, maxOAuthTokenUse)
 		if err != nil {
 			writeAPIError(w, err)
 			return

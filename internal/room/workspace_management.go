@@ -31,8 +31,8 @@ type workspaceApplyRequest struct {
 }
 
 type workspaceResponse struct {
-	ScionWorkspaceOffer *scionWorkspaceOffer `json:"scion_workspace_offer,omitempty"`
-	ManagedRepositories bool                 `json:"managed_repositories"`
+	ScionWorkspaceOffer *notificationWorkspaceOffer `json:"scion_workspace_offer,omitempty"`
+	ManagedRepositories bool                        `json:"managed_repositories"`
 	RoomIdentity
 	Scheduling       schedulingMode                   `json:"scheduling"`
 	Workspace        *workspaceConfig                 `json:"workspace"`
@@ -61,7 +61,7 @@ func (m *roomManager) workspaceStatus(id RoomIdentity, operationID string) (work
 		return workspaceResponse{}, err
 	}
 	result := workspaceResponse{ManagedRepositories: !m.config.hostTools.restricted, RoomIdentity: id, Scheduling: mode, Workspace: saved.Workspace, Version: saved.WorkspaceVersion, CredentialStatus: "missing"}
-	result.ScionWorkspaceOffer = m.scionWorkspaceOfferLocked(id)
+	result.ScionWorkspaceOffer = m.notificationWorkspaceOfferLocked(id)
 	if _, err := m.normalizeWorkspaceDirectories(saved, *saved.Workspace, true); err != nil {
 		var directory workspaceDirectoryError
 		if errors.As(err, &directory) {
@@ -72,7 +72,7 @@ func (m *roomManager) workspaceStatus(id RoomIdentity, operationID string) (work
 	}
 	// Suggestions are display-only; they never alter this Room's saved config.
 	if team, ok := m.teams[saved.TeamID]; ok && team.Workspace != nil && !m.config.hostTools.restricted {
-		suggestion, err := normalizeWorkspace(*team.Workspace, true)
+		suggestion, err := normalizeWorkspace(*team.Workspace, true, m.platformCatalog)
 		if err == nil {
 			result.Suggestions = &suggestion
 		}
@@ -208,7 +208,7 @@ func (m *roomManager) startWorkspaceApply(req workspaceApplyRequest) (workspaceO
 	}
 	input := req.Target
 
-	canonical, err := normalizeWorkspace(input, true)
+	canonical, err := normalizeWorkspace(input, true, m.platformCatalog)
 	if err != nil {
 		return workspaceOperation{}, err
 	}
@@ -328,7 +328,7 @@ func (m *roomManager) startWorkspaceApply(req workspaceApplyRequest) (workspaceO
 			}
 		}
 	}
-	target, err = normalizeWorkspace(target, false)
+	target, err = normalizeWorkspace(target, false, m.platformCatalog)
 	if err != nil {
 		return workspaceOperation{}, err
 	}
@@ -853,9 +853,9 @@ func (m *roomManager) workspaceSessionModelTarget(store *Store, id MemberIdentit
 		}
 		profile := saved.Runtime.profile()
 		profile.Workspace = resolveMemberWorkspace(store.dir, *saved.Workspace, member).Directory
-		profile.Instructions = memberWorkspaceInstructions(*saved.Workspace, member)
+		profile.Instructions = memberWorkspaceInstructions(*saved.Workspace, member, m.platformCatalog)
 		profile.ToolEnv = cloneToolEnv(profile.ToolEnv)
-		for key, value := range memberWorkspaceToolEnv(*saved.Workspace, member) {
+		for key, value := range memberWorkspaceToolEnv(*saved.Workspace, member, m.platformCatalog) {
 			profile.ToolEnv[key] = resolveTeamResource(store.dir, value)
 		}
 		target, err := m.config.models.target(id, *member.ModelSelection, member.ModelSelectionVersion, profile)

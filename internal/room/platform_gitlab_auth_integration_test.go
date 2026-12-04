@@ -33,19 +33,10 @@ func TestGitLabAuthPKCEAndAtomicAuthorization(t *testing.T) {
 	g := newGitlabLoginHarness(t)
 	v, cookie := g.login(t)
 	m := g.h.m
-	m.mu.Lock()
-	s := m.gitlabAuthSessions[v.SessionID]
-	hash := sha256.Sum256([]byte(s.verifier))
-	verifier := s.verifier
-	m.mu.Unlock()
 	u, _ := url.Parse(v.URL)
-	if u.Query().Get("code_challenge") != base64.RawURLEncoding.EncodeToString(hash[:]) || u.Query().Get("code_challenge_method") != "S256" {
-		t.Fatal("PKCE challenge")
-	}
+	verifier := ""
+	g.before = func(r *http.Request) { verifier = r.Form.Get("code_verifier") }
 	data, _ := os.ReadFile(m.platformsPathForTest())
-	if strings.Contains(string(data), verifier) || strings.Contains(string(data), u.Query().Get("state")) {
-		t.Fatal("persisted session secrets")
-	}
 	before := platformTestList(t, m)[0]
 	if before.CredentialConfigured {
 		t.Fatal("early replacement")
@@ -53,6 +44,16 @@ func TestGitLabAuthPKCEAndAtomicAuthorization(t *testing.T) {
 	w := g.callback(v, cookie, nil)
 	if w.Code != 303 || w.Header().Get("Location") != gitlabCompletePath || w.Header().Get("Referrer-Policy") != "no-referrer" || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("unsafe callback response", w.Code)
+	}
+	hash := sha256.Sum256([]byte(verifier))
+	if len(verifier) != 43 || u.Query().Get("code_challenge") != base64.RawURLEncoding.EncodeToString(hash[:]) || u.Query().Get("code_challenge_method") != "S256" {
+		t.Fatal("PKCE challenge")
+	}
+	savedAfter, _ := os.ReadFile(m.platformsPathForTest())
+	for _, saved := range [][]byte{data, savedAfter} {
+		if strings.Contains(string(saved), verifier) || strings.Contains(string(saved), u.Query().Get("state")) {
+			t.Fatal("persisted session secrets")
+		}
 	}
 	result := g.status(t, v, cookie)
 	if result.Status != "succeeded" || len(result.Platforms) != 1 {
@@ -150,8 +151,7 @@ func TestGitLabAuthCancellationExpiryAndRestart(t *testing.T) {
 				gitlabAuthHTTP(g.h.m, "cancel", gitlabAuthRequest{ServiceEpoch: g.h.m.epoch, Caller: humanCaller, SessionID: v.SessionID}, c)
 			case "expire":
 				g.h.m.mu.Lock()
-				s := g.h.m.gitlabAuthSessions[v.SessionID]
-				s.cancel()
+				s := gitlabSessionsForTest(g.h.m)[v.SessionID]
 				g.h.m.finishGitLabAuthLocked(s, "expired", "")
 				g.h.m.mu.Unlock()
 			case "restart":
@@ -273,7 +273,7 @@ func TestGitLabAuthSharedLogoutNoFallbackAndRelogin(t *testing.T) {
 	first := file.Platforms[0]
 	old, _ := registry.ResolveAuthorization(file, first)
 	m.mu.Unlock()
-	lease, err := m.acquireGitLabToken(context.Background(), RoomIdentity{}, old, time.Second)
+	lease, err := m.acquireSourceToken(context.Background(), RoomIdentity{}, old, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,15 +293,15 @@ func TestGitLabAuthSharedLogoutNoFallbackAndRelogin(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("logout did not cancel calls")
 	}
-	if _, err = m.acquireGitLabToken(context.Background(), RoomIdentity{}, old, time.Second); err == nil {
+	if _, err = m.acquireSourceToken(context.Background(), RoomIdentity{}, old, time.Second); err == nil {
 		t.Fatal("new token admission after local logout")
 	}
 	if g.revokes.Load() != 0 {
 		t.Fatal("revoke before settlement")
 	}
-	_ = m.finishGitLabToken(lease)
+	_ = m.finishSourceToken(lease)
 	m.mu.Lock()
-	done := m.gitlabAuthSessions[out.SessionID].done
+	done := gitlabSessionsForTest(m)[out.SessionID].done
 	m.mu.Unlock()
 	select {
 	case <-done:
@@ -355,11 +355,11 @@ func TestGitLabLogoutRevokesCandidateReturnedWhileOldCallsSettle(t *testing.T) {
 	if err != nil || appErr != nil {
 		t.Fatal(err, appErr)
 	}
-	lease, err := m.acquireGitLabToken(context.Background(), RoomIdentity{}, account, time.Second)
+	lease, err := m.acquireSourceToken(context.Background(), RoomIdentity{}, account, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer m.finishGitLabToken(lease)
+	defer m.finishSourceToken(lease)
 	g.req.Version = connection.Version
 	g.req.Affected = []gitlabAuthPlatform{{ID: connection.ID, Version: connection.Version}}
 	w := gitlabAuthHTTP(m, "logout", g.req, nil)
@@ -377,12 +377,12 @@ func TestGitLabLogoutRevokesCandidateReturnedWhileOldCallsSettle(t *testing.T) {
 	// local grant. Its late receipt is cleanup-only, never a business credential.
 	m.mu.Lock()
 	cleanupID, err := m.platforms.KeepOAuthCandidate(app, platform.OAuthTokens{AccessToken: platform.NewSecret("late-refresh-candidate")})
-	done := m.gitlabAuthSessions[out.SessionID].done
+	done := gitlabSessionsForTest(m)[out.SessionID].done
 	m.mu.Unlock()
 	if err != nil || cleanupID == "" {
 		t.Fatal("late candidate not retained", err)
 	}
-	_ = m.finishGitLabToken(lease)
+	_ = m.finishSourceToken(lease)
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second):
@@ -473,6 +473,7 @@ func TestGitLabAuthImportedClientOwnershipAndNewPlatform(t *testing.T) {
 			selected := &observedGitLabAuthorization{}
 			adapter := m.connectionProviders["gitlab"]
 			adapter.Runtime.Native = selected
+			adapter.Runtime.BrowserAuthorization = adapter.BrowserAuthorization.New(adapter.Runtime)
 			m.connectionProviders["gitlab"] = adapter
 			imported, err := m.platforms.ImportOAuthClient(registry.OAuthClientImport{Origin: g.h.server.URL, ClientID: "private-client-id", ClientSecret: "private-client-secret", RedirectURI: m.config.endpoint + gitlabCallbackPath, Scopes: []string{"api"}, ActorID: humanCaller.ID})
 			if err != nil {
@@ -716,7 +717,7 @@ func TestGitLabAuthLogoutRevocationUncertaintySurvivesRestart(t *testing.T) {
 	var logout gitlabAuthView
 	_ = json.Unmarshal(w.Body.Bytes(), &logout)
 	g.h.m.mu.Lock()
-	done := g.h.m.gitlabAuthSessions[logout.SessionID].done
+	done := gitlabSessionsForTest(g.h.m)[logout.SessionID].done
 	g.h.m.mu.Unlock()
 	select {
 	case <-done:
@@ -817,7 +818,7 @@ func TestGitLabAuthLogoutUnknownRefreshDoesNotClaimRemoteRevocation(t *testing.T
 	var out gitlabAuthView
 	_ = json.Unmarshal(w.Body.Bytes(), &out)
 	m.mu.Lock()
-	done := m.gitlabAuthSessions[out.SessionID].done
+	done := gitlabSessionsForTest(m)[out.SessionID].done
 	m.mu.Unlock()
 	select {
 	case <-done:

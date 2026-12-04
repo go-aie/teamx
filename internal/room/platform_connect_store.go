@@ -2,6 +2,7 @@ package room
 
 import (
 	"errors"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -9,25 +10,14 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
-	lark "github.com/go-aie/teamx/internal/platform/larkauth"
+	"github.com/go-aie/teamx/internal/platform/permission"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
 // Fixed business input is distinct from observation and result delivery policy.
 // Existing connections can only be reused at the explicitly observed version.
-type platformConnectInput struct {
-	Intent          string `json:"intent,omitempty"`
-	Notifications   *bool  `json:"notifications,omitempty"`
-	OnlyPlatform    bool   `json:"only_platform,omitempty"`
-	Provider        string `json:"provider"`
-	Name            string `json:"name"`
-	PlatformID      string `json:"platform_id,omitempty"`
-	PlatformVersion uint64 `json:"platform_version,omitempty"`
-	Origin          string `json:"origin,omitempty"`
-	ApplicationID   string `json:"application_id,omitempty"`
-	AccountUsername string `json:"account_username,omitempty"`
-}
+type platformConnectInput = platforms.ConnectionInput
 type platformConnectRequest struct {
 	ServiceInfo
 	Caller        Caller                `json:"caller"`
@@ -70,7 +60,7 @@ type platformConnectOperation struct {
 	Account                platform.AccountIdentity       `json:"account"`
 	BoundApplicationID     string                         `json:"bound_application_id,omitempty"`
 	ApplicationImport      bool                           `json:"application_import,omitempty"`
-	Setup                  *gitlabConnectSetup            `json:"setup,omitempty"` // live projection only
+	Setup                  *sourceConnectionSetup         `json:"setup,omitempty"` // live projection only
 	ApplicationFingerprint string                         `json:"application_fingerprint,omitempty"`
 	Profile                *platform.CLIProfile           `json:"cli_profile,omitempty"`
 	Application            onboardingStep                 `json:"application"`
@@ -80,9 +70,9 @@ type platformConnectOperation struct {
 	CreatedAt              time.Time                      `json:"created_at"`
 	UpdatedAt              time.Time                      `json:"updated_at"`
 	Continuation           *platformOperationContinuation `json:"continuation,omitempty"` // live projection only
-	AuthorizationImpact    []larkAuthPlatform             `json:"authorization_impact,omitempty"`
-	AuthorizationTargets   []larkAuthorizationTarget      `json:"authorization_targets,omitempty"`
-	Permissions            *lark.PermissionCheck          `json:"permissions,omitempty"`
+	AuthorizationImpact    []profileAuthPlatform          `json:"authorization_impact,omitempty"`
+	AuthorizationTargets   []profileAuthorizationTarget   `json:"authorization_targets,omitempty"`
+	Permissions            *permission.PermissionCheck    `json:"permissions,omitempty"`
 }
 
 func connectIntent(in platformConnectInput) string {
@@ -102,7 +92,7 @@ func connectTerminal(status string) bool {
 func (m *roomManager) connectPath(id string) string {
 	return filepath.Join(m.store.dir, "platform-connect", id+".json")
 }
-func validPlatformConnect(op platformConnectOperation) bool {
+func (m *roomManager) validPlatformConnect(op platformConnectOperation) bool {
 	if op.Continuation != nil || op.Setup != nil || op.NativeView != nil || !validInteractionMessage(op.Message) {
 		return false
 	}
@@ -115,13 +105,13 @@ func validPlatformConnect(op platformConnectOperation) bool {
 	if op.ParentOperationID != "" && (op.Native == nil || !tool.OpaqueID(op.ParentOperationID) || op.ParentOperationID == op.ID) {
 		return false
 	}
-	if !validConnectProvider(op) {
+	if !m.validConnectProvider(op) {
 		return false
 	}
-	if op.Input.Provider != "gitlab" && op.Native == nil && op.ConfiguredOrigin != "" {
+	if m.sourceConnectionApplication(op.Input.Provider) == nil && op.Native == nil && op.ConfiguredOrigin != "" {
 		return false
 	}
-	if op.Account != (platform.AccountIdentity{}) && (!op.Account.Valid() || op.Account.Provider != op.Input.Provider || op.Account.Instance != connectOperationOrigin(op)) {
+	if op.Account != (platform.AccountIdentity{}) && (!op.Account.Valid() || op.Account.Provider != op.Input.Provider || op.Account.Instance != m.connectOperationOrigin(op)) {
 		return false
 	}
 	if op.Input.PlatformID != "" && (!tool.OpaqueID(op.Input.PlatformID) || op.Input.PlatformID != op.PlatformID || op.Input.PlatformVersion == 0) || op.Input.PlatformID == "" && op.Input.PlatformVersion != 0 {
@@ -176,7 +166,7 @@ func (m *roomManager) readPlatformConnectLocked(id string) (platformConnectOpera
 			return op, ErrInvalid
 		}
 	}
-	if op.ID != id || !validPlatformConnect(op) {
+	if op.ID != id || !m.validPlatformConnect(op) {
 		return op, ErrInvalid
 	}
 	return op, nil
@@ -187,7 +177,7 @@ func (m *roomManager) savePlatformConnectLocked(op *platformConnectOperation) er
 	}
 	op.Version++
 	op.UpdatedAt = time.Now().UTC()
-	if !validPlatformConnect(*op) {
+	if !m.validPlatformConnect(*op) {
 		return ErrInvalid
 	}
 	err := m.store.save(m.connectPath(op.ID), op, 128<<10)
@@ -299,7 +289,7 @@ func (m *roomManager) recoverPlatformConnectLocked() error {
 		}
 	}
 	for _, op := range ops {
-		if op.Native != nil || connectTerminal(op.Status) || op.Input.Provider == "gitlab" && op.ApplicationFingerprint == "" && op.Status == "waiting" {
+		if op.Native != nil || connectTerminal(op.Status) || m.sourceConnectionApplication(op.Input.Provider) != nil && op.ApplicationFingerprint == "" && op.Status == "waiting" {
 			continue
 		}
 		op.Status, op.ErrorCode, op.ResultVersion = "unknown", "service_restarted", 1
@@ -314,7 +304,7 @@ func (m *roomManager) recoverPlatformConnectLocked() error {
 			if op.CancelRequested || c.ID != op.PlatformID || c.Provider != op.Input.Provider || c.Name != op.Input.Name {
 				continue
 			}
-			if op.Input.Provider == "gitlab" && !gitlabConnectRecordMatches(file, c, op) {
+			if m.sourceConnectionApplication(op.Input.Provider) != nil && !m.sourceConnectionApplication(op.Input.Provider).RecordMatches(sourceConnectionState(op), file, c) {
 				continue
 			}
 			if op.Profile != nil && !reflect.DeepEqual(c.CLIProfile, op.Profile) {

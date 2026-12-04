@@ -24,12 +24,8 @@ func (a *serverAccess) serveUserManagement(w http.ResponseWriter, r *http.Reques
 		accessError(w, 403, "forbidden")
 		return
 	}
-	if r.URL.Path == "/v1/deployment/gitlab-applications" {
-		if a.spaces.assembly.config.platformCatalog.OAuthApplications("gitlab") == nil {
-			http.NotFound(w, r)
-			return
-		}
-		a.serveGitLabApplications(w, r)
+	if provider, control := a.spaces.assembly.config.platformCatalog.ApplicationRoute(r.URL.Path); control != nil {
+		a.serveApplications(w, r, provider, control)
 		return
 	}
 	if r.URL.Path == "/v1/deployment/status" {

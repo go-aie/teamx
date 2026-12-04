@@ -35,7 +35,7 @@ type spaceFactories struct {
 	modelController     func(context.Context, *roomManager, startupConfig, func(context.Context, dsh.Options) (dsh.ProbeResult, error)) (*modelController, error)
 	computer            func(context.Context, startupConfig, *systemSettings, ServiceInfo, string, string, func(MemberIdentity) (bool, error)) (*computerController, error)
 	setup               func(context.Context, net.Listener, startupConfig, *systemSettings, *serverAccess, func(any) error, io.Writer, func(context.Context, dsh.Options) (dsh.ProbeResult, error)) error
-	migration           func(context.Context, net.Listener, startupConfig, *serverAccess, func(any) error) error
+	migration           func(context.Context, net.Listener, startupConfig, *serverAccess, func(any) error, ...*platforms.Catalog) error
 }
 
 func personalDeployment(create func(string, string, serviceConfig) (*service, error)) deploymentComposition {

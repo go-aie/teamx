@@ -144,7 +144,7 @@ func (m *roomManager) upgradeSessionThresholds() error {
 		if c.RoomIdentity != e.RoomIdentity {
 			return ErrIdentity
 		}
-		if err := validateInitialization(*e, roomInitialization{Config: c}); err != nil {
+		if err := validateInitialization(*e, roomInitialization{Config: c}, m.platformCatalog); err != nil {
 			return err
 		}
 		if c.Version == formatVersion {

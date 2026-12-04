@@ -52,8 +52,8 @@ func notificationAdaptersFor(m *roomManager, catalog *platforms.Catalog) map[not
 }
 
 func (m *roomManager) initPlatformNotifications() {
-	m.gitlabNotifications = make(map[RoomIdentity]map[notificationScope]gitlabNotificationRecord)
-	m.gitlabConfiguring = make(map[platformNotificationKey]bool)
+	m.notificationGroups = make(map[RoomIdentity]map[notificationScope]notificationGroupRecord)
+	m.notificationGroupApplying = make(map[platformNotificationKey]bool)
 	if m.notificationAdapters == nil {
 		m.notificationAdapters = notificationAdaptersFor(m, m.platformCatalog)
 	}
@@ -83,11 +83,12 @@ func (m *roomManager) loadPlatformNotificationsLocked() error {
 		if err := m.notifications.LoadLocked(entry.RoomIdentity); err != nil {
 			return notificationRoomError(err)
 		}
-		if _, selected := m.platformCatalog.NotificationApplication(notification.SourceID{Provider: "gitlab", Channel: "events"}); selected {
-			if err := m.loadGitLabNotificationsLocked(entry.RoomIdentity); err != nil {
+		if m.notificationGroup() != nil {
+			if err := m.loadNotificationGroupLocked(entry.RoomIdentity); err != nil {
 				return err
 			}
 		}
+
 		for _, adapter := range m.notificationAdapters {
 			if adapter.CheckLoaded != nil {
 				if err := adapter.CheckLoaded(entry.RoomIdentity); err != nil {
@@ -152,11 +153,11 @@ func (m *roomManager) admitPlatformNotificationLocked(ctx context.Context, state
 		return scope, err
 	}
 	meta := state.Metadata()
-	if meta.Key.Source.Provider == "gitlab" {
-		if m.gitlabConfiguring[notificationApplyKey(meta.Key.Owner, meta.PlatformID, meta.Target)] {
+	if m.notificationGroup() != nil && meta.Key.Source.Provider == m.notificationGroup().Provider {
+		if m.notificationGroupApplying[notificationApplyKey(meta.Key.Owner, meta.PlatformID, meta.Target)] {
 			return scope, notification.ErrBusy
 		}
-		if saved, ok := m.gitlabNotifications[meta.Key.Owner][notificationScopeFor(meta.PlatformID, meta.Target)]; ok && !m.gitlabConfigApplied(saved.Config, state) {
+		if saved, ok := m.notificationGroups[meta.Key.Owner][notificationScopeFor(meta.PlatformID, meta.Target)]; ok && !m.groupConfigApplied(saved.Config, state) {
 			return scope, notification.ErrBusy
 		}
 	}
@@ -193,7 +194,7 @@ func (m *roomManager) admitPlatformNotificationLocked(ctx context.Context, state
 	if err != nil {
 		return scope, err
 	}
-	if saved, ok := m.gitlabNotifications[meta.Key.Owner][notificationScopeFor(meta.PlatformID, meta.Target)]; ok && meta.Key.Source.Provider == "gitlab" {
+	if saved, ok := m.notificationGroups[meta.Key.Owner][notificationScopeFor(meta.PlatformID, meta.Target)]; ok && m.notificationGroup() != nil && meta.Key.Source.Provider == m.notificationGroup().Provider {
 		scope.Revision += fmt.Sprintf("|config:%d", saved.Version)
 	}
 	scope.Directory = filepath.Join(m.roomDir(meta.Key.Owner.RoomID), "notification-queries", meta.Key.Source.Provider+"."+meta.Key.Source.Channel+"."+meta.Key.SubscriptionID)

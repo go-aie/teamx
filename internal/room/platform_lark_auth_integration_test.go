@@ -29,7 +29,7 @@ func TestLarkLogoutAcknowledgesAllSharedPlatformsAndPreservesNotificationProgres
 	if _, err := h.m.verifyPlatform(context.Background(), managedPlatformRequest{ID: second.ID, Version: second.Version}); err != nil {
 		t.Fatal(err)
 	}
-	req := larkAuthRequest{ServiceEpoch: h.m.epoch, Caller: humanCaller, Profile: h.c.CLIProfile}
+	req := profileAuthRequest{ServiceEpoch: h.m.epoch, Caller: humanCaller, Profile: h.c.CLIProfile}
 	if r := managerHTTP(h.m, "/v1/platforms/lark/logout", req); r.Code != 409 {
 		t.Fatal("unacknowledged shared profile mutation", r.Code)
 	}
@@ -38,7 +38,7 @@ func TestLarkLogoutAcknowledgesAllSharedPlatformsAndPreservesNotificationProgres
 	}
 	req.Affected = authImpact(t, h.m, "fixture")
 	stale := req
-	stale.Affected = append([]larkAuthPlatform(nil), req.Affected...)
+	stale.Affected = append([]profileAuthPlatform(nil), req.Affected...)
 	stale.Affected[0].Version++
 	if r := managerHTTP(h.m, "/v1/platforms/lark/logout", stale); r.Code != 409 {
 		t.Fatal("stale impact snapshot allowed", r.Code)
@@ -47,7 +47,7 @@ func TestLarkLogoutAcknowledgesAllSharedPlatformsAndPreservesNotificationProgres
 	if len(view.Platforms) != 2 {
 		t.Fatal("shared connection omitted")
 	}
-	authWait(t, h.m, larkAuthRequest{ServiceEpoch: h.m.epoch, Caller: humanCaller, SessionID: view.SessionID}, "succeeded")
+	authWait(t, h.m, profileAuthRequest{ServiceEpoch: h.m.epoch, Caller: humanCaller, SessionID: view.SessionID}, "succeeded")
 	for _, c := range platformTestList(t, h.m) {
 		if c.Provider != "lark" {
 			continue
@@ -66,8 +66,8 @@ func TestLarkAuthHTTPGuardsCancellationAndShutdown(t *testing.T) {
 	parallelFixtureTest(t)
 	m := testManager(t, t.TempDir(), nil)
 	p, dir := roomAuthProfile(t)
-	req := larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Profile: &p}
-	for _, bad := range []larkAuthRequest{{ServiceEpoch: "stale", Caller: humanCaller, Profile: &p}, {ServiceEpoch: m.epoch, Caller: agentCaller("assistant", "member"), Profile: &p}} {
+	req := profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Profile: &p}
+	for _, bad := range []profileAuthRequest{{ServiceEpoch: "stale", Caller: humanCaller, Profile: &p}, {ServiceEpoch: m.epoch, Caller: agentCaller("assistant", "member"), Profile: &p}} {
 		if r := managerHTTP(m, "/v1/platforms/lark/login", bad); r.Code == 200 {
 			t.Fatal("authentication admitted non-operator")
 		}
@@ -79,7 +79,7 @@ func TestLarkAuthHTTPGuardsCancellationAndShutdown(t *testing.T) {
 		t.Fatal(r.Code)
 	}
 	start := authHTTP(t, m, "login", req)
-	status := larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, SessionID: start.SessionID}
+	status := profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, SessionID: start.SessionID}
 	waiting := authWait(t, m, status, "waiting")
 	if waiting.URL == "" || !strings.HasPrefix(waiting.QRCodeURL, "/v1/platforms/lark/qrcode?") || waiting.QRCode != "" {
 		t.Fatal("authorization link or QR missing")
@@ -128,7 +128,7 @@ func TestLarkAuthHTTPGuardsCancellationAndShutdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.mu.Lock()
-	s := m.larkAuthSessions[start.SessionID]
+	s := m.profileAuthSessions[start.SessionID]
 	m.mu.Unlock()
 	select {
 	case <-s.done:
@@ -147,8 +147,8 @@ func TestLarkLoginCompletesWithoutSavingPlatformOrLeakingFlow(t *testing.T) {
 	parallelFixtureTest(t)
 	m := testManager(t, t.TempDir(), nil)
 	p, dir := roomAuthProfile(t)
-	start := authHTTP(t, m, "login", larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Profile: &p})
-	req := larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, SessionID: start.SessionID}
+	start := authHTTP(t, m, "login", profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Profile: &p})
+	req := profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, SessionID: start.SessionID}
 	authWait(t, m, req, "waiting")
 	if err := os.WriteFile(filepath.Join(dir, "auth-release"), []byte("yes"), 0600); err != nil {
 		t.Fatal(err)

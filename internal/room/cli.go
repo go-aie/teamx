@@ -417,12 +417,14 @@ func RunWithCatalog(args []string, stdout, stderr io.Writer, catalog *platforms.
 	if len(args) > 0 {
 		switch args[0] {
 		case "service":
-			return runService(args[1:], stdout, stderr)
+			return runService(args[1:], stdout, stderr, catalog)
 		case "upgrade":
 			return fmt.Errorf("请使用 teamx service upgrade；参数和示例见 teamx service upgrade --help")
 		case "access":
-			if len(args) > 1 && args[1] == "gitlab-applications" {
-				return runGitLabApplicationManagementWithControl(args[2:], stdout, stderr, catalog.OAuthApplications("gitlab"))
+			if len(args) > 1 {
+				if control := catalog.ApplicationCommand(args[1]); control != nil {
+					return runApplicationManagement(args[2:], stdout, stderr, control)
+				}
 			}
 			if len(args) > 1 && args[1] == "users" {
 				return runUserManagement(args[2:], stdout, stderr)

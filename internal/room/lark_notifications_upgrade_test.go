@@ -21,7 +21,7 @@ func oldLarkSnapshot(t *testing.T, m *roomManager, s lark.State, bots bool) (str
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &fields)
 	delete(fields, "search")
-	cfg := map[string]any{"enabled": s.Config.Enabled, "platform_id": s.Binding.PlatformID, "chats": s.Config.Private.ChatIDs, "target": s.Config.Target, "private": true, "group_mentions": true, "at_all": false, "bots": bots, "interval_seconds": s.Config.IntervalSeconds, "backfill_seconds": s.Config.BackfillSeconds}
+	cfg := map[string]any{"enabled": s.Config.Enabled, "platform_id": s.Binding.PlatformID, "chats": rangeConfigForTest(s.Config).Private.ChatIDs, "target": s.Config.Target, "private": true, "group_mentions": true, "at_all": false, "bots": bots, "interval_seconds": s.Config.IntervalSeconds, "backfill_seconds": s.Config.BackfillSeconds}
 	fields["config"], _ = json.Marshal(cfg)
 	raw, _ = json.Marshal(fields)
 	env := struct {
@@ -89,7 +89,7 @@ func TestLarkNotificationsOfflineUpgradePreservesEvidenceAndIsRepeatable(t *test
 	if !reflect.DeepEqual(got, want) {
 		t.Fatal("upgrade changed identity/progress/backlog")
 	}
-	if got.Config.Groups.Enabled || got.Config.Private.Scope != "specified" {
+	if rangeConfigForTest(got.Config).Groups.Enabled || rangeConfigForTest(got.Config).Private.Scope != "specified" {
 		t.Fatal("upgrade applied first-run defaults")
 	}
 }

@@ -49,7 +49,7 @@ func TestOAuthConcurrentRefreshSharedPlatforms(t *testing.T) {
 		}
 	})
 	type result struct {
-		lease *gitlabTokenLease
+		lease *oauthTokenLease
 		err   error
 	}
 	results := make(chan result, 20)
@@ -59,7 +59,7 @@ func TestOAuthConcurrentRefreshSharedPlatforms(t *testing.T) {
 			a = other
 		}
 		go func() {
-			l, e := m.acquireGitLabToken(context.Background(), RoomIdentity{}, a, time.Second)
+			l, e := m.acquireSourceToken(context.Background(), RoomIdentity{}, a, time.Second)
 			results <- result{l, e}
 		}()
 	}
@@ -81,7 +81,7 @@ func TestOAuthConcurrentRefreshSharedPlatforms(t *testing.T) {
 			if r.lease.credential.Kind != "oauth" || r.lease.credential.Token.Reveal() != "rotated-access" {
 				t.Fatal("wrong leased token")
 			}
-			if err := m.finishGitLabToken(r.lease); err != nil {
+			if err := m.finishSourceToken(r.lease); err != nil {
 				t.Fatal(err)
 			}
 		case <-time.After(5 * time.Second):
@@ -109,7 +109,7 @@ func TestOAuthConcurrentRefreshSharedPlatforms(t *testing.T) {
 func TestOAuthRefreshWaitsForSettledTokenUsers(t *testing.T) {
 	parallelFixtureTest(t)
 	m, account := oauthTestManager(t, time.Now().Add(time.Hour))
-	old, err := m.acquireGitLabToken(context.Background(), RoomIdentity{}, account, 20*time.Millisecond)
+	old, err := m.acquireSourceToken(context.Background(), RoomIdentity{}, account, 20*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,9 +124,9 @@ func TestOAuthRefreshWaitsForSettledTokenUsers(t *testing.T) {
 	m.platformHTTP = oauthTransport(&posts, nil)
 	done := make(chan error, 1)
 	go func() {
-		next, err := m.acquireGitLabToken(context.Background(), RoomIdentity{}, account, 10*time.Second)
+		next, err := m.acquireSourceToken(context.Background(), RoomIdentity{}, account, 10*time.Second)
 		if err == nil {
-			err = m.finishGitLabToken(next)
+			err = m.finishSourceToken(next)
 		}
 		done <- err
 	}()
@@ -134,7 +134,7 @@ func TestOAuthRefreshWaitsForSettledTokenUsers(t *testing.T) {
 	if posts.Load() != 0 {
 		t.Fatal("refreshed before old operation settled")
 	}
-	if err = m.finishGitLabToken(old); !errors.Is(err, context.DeadlineExceeded) {
+	if err = m.finishSourceToken(old); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
 	select {
@@ -153,7 +153,7 @@ func TestOAuthRefreshWaitsForSettledTokenUsers(t *testing.T) {
 func TestOAuthOldGrantResultsRejectedAndUseBounded(t *testing.T) {
 	parallelFixtureTest(t)
 	m, account := oauthTestManager(t, time.Now().Add(time.Hour))
-	lease, err := m.acquireGitLabToken(context.Background(), RoomIdentity{}, account, time.Second)
+	lease, err := m.acquireSourceToken(context.Background(), RoomIdentity{}, account, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,13 +164,13 @@ func TestOAuthOldGrantResultsRejectedAndUseBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.mu.Unlock()
-	if err = m.finishGitLabToken(lease); !errors.Is(err, platform.ErrCredential) {
+	if err = m.finishSourceToken(lease); !errors.Is(err, platform.ErrCredential) {
 		t.Fatal("accepted revoked authorization result", err)
 	}
-	if _, err = m.acquireGitLabToken(context.Background(), RoomIdentity{}, account, time.Second); err == nil {
+	if _, err = m.acquireSourceToken(context.Background(), RoomIdentity{}, account, time.Second); err == nil {
 		t.Fatal("revoked grant admitted")
 	}
-	if _, err = m.acquireGitLabToken(context.Background(), RoomIdentity{}, account, maxGitLabTokenUse+1); !errors.Is(err, ErrRequest) {
+	if _, err = m.acquireSourceToken(context.Background(), RoomIdentity{}, account, maxOAuthTokenUse+1); !errors.Is(err, ErrRequest) {
 		t.Fatal("unbounded token use admitted", err)
 	}
 }
@@ -180,10 +180,10 @@ func TestOAuthRefreshUnknownIsNotReplayedAfterRestart(t *testing.T) {
 	m, account := oauthTestManager(t, time.Now().Add(time.Second))
 	var posts atomic.Int32
 	m.platformHTTP = oauthTransport(&posts, func(*http.Request) error { return errors.New("lost refresh response") })
-	if _, err := m.acquireGitLabToken(context.Background(), RoomIdentity{}, account, time.Second); err == nil {
+	if _, err := m.acquireSourceToken(context.Background(), RoomIdentity{}, account, time.Second); err == nil {
 		t.Fatal("unknown exchange accepted")
 	}
-	if _, err := m.acquireGitLabToken(context.Background(), RoomIdentity{}, account, time.Second); err == nil || posts.Load() != 1 {
+	if _, err := m.acquireSourceToken(context.Background(), RoomIdentity{}, account, time.Second); err == nil || posts.Load() != 1 {
 		t.Fatal("unknown refresh replayed", err)
 	}
 	m.mu.Lock()
@@ -197,7 +197,7 @@ func TestOAuthRefreshUnknownIsNotReplayedAfterRestart(t *testing.T) {
 	}
 	reopened := testManager(t, m.store.dir, nil)
 	reopened.platformHTTP = oauthTransport(&posts, nil)
-	if _, err = reopened.acquireGitLabToken(context.Background(), RoomIdentity{}, account, time.Second); err == nil || posts.Load() != 1 {
+	if _, err = reopened.acquireSourceToken(context.Background(), RoomIdentity{}, account, time.Second); err == nil || posts.Load() != 1 {
 		t.Fatal("restart replayed refresh", err)
 	}
 }
@@ -234,7 +234,7 @@ func TestOAuthRefreshStorageFailures(t *testing.T) {
 			if mode == "intent_unknown" {
 				unknown()
 			}
-			if _, err := m.acquireGitLabToken(context.Background(), RoomIdentity{}, account, time.Second); err == nil {
+			if _, err := m.acquireSourceToken(context.Background(), RoomIdentity{}, account, time.Second); err == nil {
 				t.Fatal("save failure accepted")
 			}
 			if strings.HasPrefix(mode, "intent") && posts.Load() != 0 {
@@ -261,7 +261,7 @@ func TestOAuthRefreshStorageFailures(t *testing.T) {
 			}
 			if mode != "intent_failed" {
 				prior := posts.Load()
-				if _, err = m.acquireGitLabToken(context.Background(), RoomIdentity{}, account, time.Second); err == nil || posts.Load() != prior {
+				if _, err = m.acquireSourceToken(context.Background(), RoomIdentity{}, account, time.Second); err == nil || posts.Load() != prior {
 					t.Fatal("save failure replayed refresh", err)
 				}
 				if err = m.close(); err != nil {
@@ -269,12 +269,12 @@ func TestOAuthRefreshStorageFailures(t *testing.T) {
 				}
 				reopened := testManager(t, m.store.dir, nil)
 				reopened.platformHTTP = oauthTransport(&posts, nil)
-				lease, recoveryErr := reopened.acquireGitLabToken(context.Background(), RoomIdentity{}, account, time.Second)
+				lease, recoveryErr := reopened.acquireSourceToken(context.Background(), RoomIdentity{}, account, time.Second)
 				if mode == "result_unknown" {
 					if recoveryErr != nil || lease.credential.Token.Reveal() != "rotated-access" {
 						t.Fatal("committed token pair was not recovered", recoveryErr)
 					}
-					if err = reopened.finishGitLabToken(lease); err != nil {
+					if err = reopened.finishSourceToken(lease); err != nil {
 						t.Fatal(err)
 					}
 				} else if recoveryErr == nil {
@@ -296,7 +296,7 @@ func TestOAuthShutdownCancelsAndSettlesRefresh(t *testing.T) {
 	m.platformHTTP = oauthTransport(&posts, func(r *http.Request) error { close(started); <-r.Context().Done(); return r.Context().Err() })
 	done := make(chan error, 1)
 	go func() {
-		_, err := m.acquireGitLabToken(context.Background(), RoomIdentity{}, account, time.Second)
+		_, err := m.acquireSourceToken(context.Background(), RoomIdentity{}, account, time.Second)
 		done <- err
 	}()
 	select {
@@ -352,11 +352,11 @@ func TestOAuthRenewalPreservesNotificationCoreProgress(t *testing.T) {
 	h.m.notifications.Source(gitlab.TodosSourceID).(*gitlab.TodosSource).Prepare = func(context.Context, string, RoomIdentity, gitlab.TodosQueryScope) (gitlab.TodoFetcher, error) {
 		return todoFetchFunc(func(ctx context.Context, q gitlab.TodoQuery) (gitlab.TodoBatch, error) {
 			if posts.Load() == 0 {
-				lease, err := h.m.acquireGitLabToken(ctx, h.room.RoomIdentity, account, time.Second)
+				lease, err := h.m.acquireSourceToken(ctx, h.room.RoomIdentity, account, time.Second)
 				if err != nil {
 					return gitlab.TodoBatch{}, err
 				}
-				if err = h.m.finishGitLabToken(lease); err != nil {
+				if err = h.m.finishSourceToken(lease); err != nil {
 					return gitlab.TodoBatch{}, err
 				}
 			}
@@ -389,7 +389,7 @@ func TestOAuthCrashBarrierSurvivesServiceRestart(t *testing.T) {
 	reopened := testManager(t, m.store.dir, nil)
 	var posts atomic.Int32
 	reopened.platformHTTP = oauthTransport(&posts, nil)
-	if _, err = reopened.acquireGitLabToken(context.Background(), RoomIdentity{}, account, time.Second); err == nil || posts.Load() != 0 {
+	if _, err = reopened.acquireSourceToken(context.Background(), RoomIdentity{}, account, time.Second); err == nil || posts.Load() != 0 {
 		t.Fatal("crash barrier replayed destructive refresh", err)
 	}
 	list := platformTestList(t, reopened)
@@ -414,9 +414,9 @@ func TestOAuthCanceledWaiterDoesNotReplayOrCancelRefresh(t *testing.T) {
 	})
 	done := make(chan error, 1)
 	go func() {
-		lease, err := m.acquireGitLabToken(context.Background(), RoomIdentity{}, account, time.Second)
+		lease, err := m.acquireSourceToken(context.Background(), RoomIdentity{}, account, time.Second)
 		if err == nil {
-			err = m.finishGitLabToken(lease)
+			err = m.finishSourceToken(lease)
 		}
 		done <- err
 	}()
@@ -427,7 +427,7 @@ func TestOAuthCanceledWaiterDoesNotReplayOrCancelRefresh(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	waiter := make(chan error, 1)
-	go func() { _, err := m.acquireGitLabToken(ctx, RoomIdentity{}, account, time.Second); waiter <- err }()
+	go func() { _, err := m.acquireSourceToken(ctx, RoomIdentity{}, account, time.Second); waiter <- err }()
 	cancel()
 	select {
 	case err := <-waiter:

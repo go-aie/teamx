@@ -85,7 +85,7 @@ func (s *spaceServer) resetStorage(record SpaceRecord) (*spaceResetStorage, erro
 	if err := storage.validate(); err != nil {
 		return nil, err
 	}
-	if err := requireTeamTemplates(seed); err != nil {
+	if err := requireTeamTemplates(seed, s.assembly.config.platformCatalog); err != nil {
 		return nil, err
 	}
 	return storage, nil

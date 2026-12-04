@@ -298,7 +298,7 @@ func TestConversationSettingsRealDSH(t *testing.T) {
 			t.Fatal("browser checkpoint", e, string(b))
 		}
 		after := current()
-		if after.SubscriptionVersion != before.SubscriptionVersion+1 || after.Config.Groups.AtAll == before.Config.Groups.AtAll {
+		if after.SubscriptionVersion != before.SubscriptionVersion+1 || rangeConfigForTest(after.Config).Groups.AtAll == rangeConfigForTest(before.Config).Groups.AtAll {
 			t.Fatal("browser save did not change authoritative state")
 		}
 		// Submit a distinct genuine request with the version observed before the
@@ -333,7 +333,7 @@ func TestConversationSettingsRealDSH(t *testing.T) {
 		query.SourceSeq = source.Seq
 		ops, e := h.m.platformMemberStatusLocked(query)
 		h.m.mu.Unlock()
-		if s.Error != "" || s.Agent.Turn == nil || s.Agent.Turn.Status != "completed" || s.Agent.TurnNumber != turn || final.Config.Groups.MessageMode != "all" || !final.Config.Groups.AtAll || final.SubscriptionVersion != after.SubscriptionVersion+1 || e != nil || len(ops) != 1 || ops[0].Status != "completed" || ops[0].Result.Status != "applied" || !reflect.DeepEqual(ops[0].Config, &final.Config) || !reflect.DeepEqual(final.Config.Private, after.Config.Private) || final.Baseline != initial.Baseline {
+		if s.Error != "" || s.Agent.Turn == nil || s.Agent.Turn.Status != "completed" || s.Agent.TurnNumber != turn || rangeConfigForTest(final.Config).Groups.MessageMode != "all" || !rangeConfigForTest(final.Config).Groups.AtAll || final.SubscriptionVersion != after.SubscriptionVersion+1 || e != nil || len(ops) != 1 || ops[0].Status != "completed" || ops[0].Result.Status != "applied" || !reflect.DeepEqual(ops[0].Config, &final.Config) || !reflect.DeepEqual(rangeConfigForTest(final.Config).Private, rangeConfigForTest(after.Config).Private) || final.Baseline != initial.Baseline {
 			t.Fatal("model did not preserve independent browser change after conflict")
 		}
 		evidence = append(evidence, map[string]any{"case": "after-browser-conflict", "source_seq": source.Seq, "before_version": after.SubscriptionVersion, "after_version": final.SubscriptionVersion, "operations": ops, "config": final.Config})

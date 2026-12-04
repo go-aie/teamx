@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"io"
 	"os"
 	"os/exec"
@@ -20,11 +21,11 @@ import (
 	"time"
 )
 
-func runService(args []string, stdout, stderr io.Writer) error {
-	return runServiceWithManager(args, stdout, stderr, nil)
+func runService(args []string, stdout, stderr io.Writer, catalogs ...*platforms.Catalog) error {
+	return runServiceWithManager(args, stdout, stderr, nil, catalogs...)
 }
 
-func runServiceWithManager(args []string, stdout, stderr io.Writer, runner serviceRunner) (resultErr error) {
+func runServiceWithManager(args []string, stdout, stderr io.Writer, runner serviceRunner, catalogs ...*platforms.Catalog) (resultErr error) {
 	// Heartbeats and download/installer progress may write concurrently.
 	stderr = &spaceLogWriter{output: stderr}
 	if len(args) == 0 {
@@ -276,7 +277,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 			// A repeated install may encounter the live Server's home lock.
 			// Attach only after checking the exact registered unit and identity.
 			if checkServiceUnit(r) == nil {
-				if status, statusErr := authenticatedServiceStatus(ctx, r); statusErr == nil {
+				if status, statusErr := authenticatedServiceStatus(ctx, r, catalogs...); statusErr == nil {
 					return writeServiceInstallResult(r, status, stdout, stderr)
 				}
 			}
@@ -323,7 +324,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 		if err := serviceManager(ctx, runner, r, "start"); err != nil {
 			return err
 		}
-		status, err := waitServiceStatus(ctx, r)
+		status, err := waitServiceStatus(ctx, r, catalogs...)
 		if err != nil {
 			_ = serviceManager(context.Background(), runner, r, "stop")
 			return err
@@ -353,7 +354,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 	manager := func(action string) error { return serviceManager(ctx, runner, r, action) }
 	switch action {
 	case "prune":
-		status, err := authenticatedServiceStatus(ctx, r)
+		status, err := authenticatedServiceStatus(ctx, r, catalogs...)
 		if err != nil {
 			return fmt.Errorf("清理前服务认证检查失败；未清理: %w", err)
 		}
@@ -373,7 +374,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 		return writeJSON(stdout, result)
 	case "status":
 		managerState, managerErr := serviceManagerState(ctx, r)
-		status, err := authenticatedServiceStatus(ctx, r)
+		status, err := authenticatedServiceStatus(ctx, r, catalogs...)
 		if err != nil {
 			status = map[string]any{"authenticated": false, "ready": false, "detail": err.Error(), "installation_id": r.InstallationID}
 		}
@@ -404,7 +405,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 		if err := manager("start"); err != nil {
 			return err
 		}
-		status, err := waitServiceStatus(ctx, r)
+		status, err := waitServiceStatus(ctx, r, catalogs...)
 		if err != nil {
 			_ = manager("stop")
 			return err
@@ -560,9 +561,9 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 				return err
 			}
 		}
-		var checkGitLabApplications func() error
+		var checkApplications func() error
 		if action == "upgrade" {
-			checkGitLabApplications, err = preserveServiceGitLabApplications(r)
+			checkApplications, err = preserveServiceApplications(r)
 			if err != nil {
 				return err
 			}
@@ -608,15 +609,15 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 		var status map[string]any
 		err = serviceOperationStep(stderr, "等待认证控制面就绪", func() error {
 			var statusErr error
-			status, statusErr = waitServiceStatus(ctx, r)
+			status, statusErr = waitServiceStatus(ctx, r, catalogs...)
 			return statusErr
 		})
 		if err != nil {
 			_ = manager("stop")
 			return fmt.Errorf("新版已选用，服务启动失败并已停止；备份保留在 %s: %w", *backup, err)
 		}
-		if checkGitLabApplications != nil {
-			if err := serviceOperationStep(stderr, "核对 GitLab 服务应用保留", checkGitLabApplications); err != nil {
+		if checkApplications != nil {
+			if err := serviceOperationStep(stderr, "核对服务应用保留", checkApplications); err != nil {
 				return fmt.Errorf("升级配置核对失败；备份保留在 %s: %w", *backup, err)
 			}
 		}

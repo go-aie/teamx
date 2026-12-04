@@ -17,7 +17,7 @@ import (
 )
 
 func larkPermissionCheckHTTP(h *larkHarness) *httptest.ResponseRecorder {
-	return managerHTTP(h.m, "/v1/platforms/lark/permissions", larkAuthRequest{ServiceEpoch: h.m.epoch, Caller: humanCaller, Profile: h.c.CLIProfile})
+	return managerHTTP(h.m, "/v1/platforms/lark/permissions", profileAuthRequest{ServiceEpoch: h.m.epoch, Caller: humanCaller, Profile: h.c.CLIProfile})
 }
 
 func installLarkPermissionFixture(t *testing.T, h *larkHarness, commands string) {

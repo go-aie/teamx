@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 
 	"github.com/go-aie/teamx/internal/app/platformtools"
 	"github.com/go-aie/teamx/internal/platform"
@@ -126,17 +125,7 @@ func referenceActionTargetKind(op platform.Operation, t platform.TargetIdentity)
 }
 
 func validReferenceSpec(spec platform.ActionSpec, q referenceActionRequest, t platform.TargetIdentity) bool {
-	if spec.BindingEvidence != "" && (!spec.RequiresAuthorization || spec.DirectRoomInstructionOnly || len(spec.BindingEvidence) > 128) {
-		return false
-	}
-	kind := referenceActionTargetKind(q.Operation, t)
-	if (len(spec.ObjectTypes) > 0 && !slices.Contains(spec.ObjectTypes, t.Object.Type)) || spec.Operation != q.Operation || spec.TargetKind != kind || !json.Valid(spec.InputSchema) || spec.Retry.MaxAttempts < 1 || spec.Retry.MaxAttempts > 2 {
-		return false
-	}
-	if q.Operation == platform.OperationDiscussionReply {
-		return kind == "discussion" && spec.Retry.MaxAttempts == 1 && !spec.Retry.RetryUnknown
-	}
-	return kind == "object" || kind == "message"
+	return spec.Operation == q.Operation && spec.Applicable(t)
 }
 
 func (s *service) executeReferenceAction(ctx context.Context, id MemberIdentity, q referenceActionRequest, prepare referenceActionPreparer) (referenceActionReceipt, error) {

@@ -2,6 +2,7 @@ package lark
 
 import (
 	"encoding/json"
+	"github.com/go-aie/teamx/internal/platform/larkauth"
 	"reflect"
 	"slices"
 	"strings"
@@ -49,12 +50,12 @@ func TestPermissionDependenciesAndRequestScopeBoundary(t *testing.T) {
 		t.Fatal("mutable default set")
 	}
 	p := PermissionCheck{Application: ScopeCheck{State: "missing", Granted: []string{"im:chat:read", "future:scope"}}}
-	scopes, err := p.RequestScopes()
+	scopes, err := larkauth.RequestScopes(p)
 	if err != nil || !reflect.DeepEqual(scopes, []string{"im:chat:read", "offline_access"}) {
 		t.Fatal(scopes, err)
 	}
 	p.Application.State = "unchecked"
-	if _, err := p.RequestScopes(); err == nil {
+	if _, err := larkauth.RequestScopes(p); err == nil {
 		t.Fatal("unknown application scope set was used")
 	}
 }

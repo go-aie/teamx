@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
+import {selectedResetPreservationDetail} from "../assets/platform-contributions.mjs";
 import { addDialogClose } from "../assets/dialogs.mjs";
 
 const source = (await readFile(new URL("../assets/space-reset.mjs", import.meta.url), "utf8"))
@@ -20,7 +21,7 @@ function surface(capabilities, record) {
   const id="a".repeat(32),timers=[];
   let frozen=0;
   const context={
-    pageSpaceID:id,spaceCapabilities:()=>capabilities,observeSpaceReset:()=>true,addDialogClose,
+    selectedResetPreservationDetail,pageSpaceID:id,spaceCapabilities:()=>capabilities,observeSpaceReset:()=>true,addDialogClose,
     freezeSpaceCache:()=>frozen++,AbortSignal,crypto:{randomUUID:()=>"b".repeat(32)},
     document:{body,getElementById:name=>name==="general-settings"?main:null,querySelector:()=>main,createElement:()=>new Element(),createElementNS:()=>new Element()},
     window:{addEventListener(){}},location:{replace:path=>navigation.push(path)},

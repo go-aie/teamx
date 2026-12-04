@@ -16,7 +16,7 @@ import (
 )
 
 func selection() *platforms.Selection {
-	return &platforms.Selection{ValidInput: validSelectionInput, ValidDraft: validSelectionDraft, ValidResult: validSelectionResult,
+	return &platforms.Selection{LegacyDefault: true, ValidInput: validSelectionInput, ValidDraft: validSelectionDraft, ValidResult: validSelectionResult,
 		Summary: selectionSummary, Timeout: 30 * time.Second, MemberContext: true,
 		Bind: platforms.BindSelectionQuery}
 }

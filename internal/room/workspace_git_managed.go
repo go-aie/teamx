@@ -66,7 +66,7 @@ func (m *roomManager) prepareWorkspaceGitLocked(ctx context.Context, req toolsRe
 	if err != nil {
 		return p, nil, nil, err
 	}
-	account, secret, err := m.resolvePlatformAccountLocked(req.RoomIdentity, resolved.record.ID, "gitlab")
+	account, secret, err := m.resolvePlatformAccountLocked(req.RoomIdentity, resolved.record.ID, resolved.record.Provider)
 	if err != nil {
 		return p, nil, nil, err
 	}

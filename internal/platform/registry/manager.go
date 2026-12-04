@@ -145,7 +145,7 @@ func (m *Manager) Plan(req Request, remove bool) (Change, error) {
 	if m.profileOnly != nil && m.profileOnly(c.Provider) && c.CredentialKind != "cli_profile" {
 		return Change{}, ErrRequest
 	}
-	if c.CredentialKind == "" && c.Provider == "gitlab" {
+	if schema := m.oauthSchemas[c.Provider]; c.CredentialKind == "" && schema.Source != nil {
 		c.CredentialKind = "oauth"
 		c.CredentialVersion = 1
 	}

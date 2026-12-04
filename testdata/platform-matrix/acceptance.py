@@ -8,6 +8,7 @@ import collections
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import selectors
 import shlex
@@ -17,8 +18,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-PROVIDERS = ('gitlab', 'lark', 'scion')
-CHANNELS = {'gitlab': ('events', 'todos'), 'lark': ('messages',), 'scion': ('workitems',)}
+PROVIDERS = ('gitlab', 'lark', 'scion', 'gmail')
+CHANNELS = {'gitlab': ('events', 'todos'), 'lark': ('messages',), 'scion': ('workitems',), 'gmail': ('messages',)}
 LABELS = {'gitlab': 'GitLab', 'lark': 'Lark', 'scion': 'Scion', 'gmail': 'Gmail'}
 PREFIX = 'github.com/go-aie/teamx/'
 PURE_VALUE_PACKAGES = {
@@ -51,16 +52,18 @@ def objects(raw):
 
 
 def owner_of(package):
-    if package in PURE_VALUE_PACKAGES:
-        return None  # Exact value package; dependencies() verifies its closure below.
     for provider in PROVIDERS:
         for prefix in (f'builtin/platforms/{provider}', f'internal/app/builtinplatforms/{provider}',
                        f'internal/platform/{provider}', f'internal/platform/{provider}oauth'):
             base = PREFIX + prefix
             if package == base or package.startswith(base + '/'):
-                if package.startswith(PREFIX + f'internal/platform/{provider}/settings'):
-                    continue  # Pure persisted values; not a native runtime implementation.
                 return provider
+    if package == PREFIX + 'internal/platform/larkauth':
+        return 'lark'
+    if package == PREFIX + 'internal/platform/gitlabauth':
+        return 'gitlab'
+    if package == PREFIX + 'internal/platform/scionauth':
+        return 'scion'
     if package == PREFIX + 'internal/workspace/scion' or package.startswith(PREFIX + 'internal/workspace/scion/'):
         return 'scion'
     return None
@@ -91,6 +94,132 @@ def dependencies(packages, selected, entry="example.com/teamx-platform-matrix/cm
     return violations
 
 
+def source_inputs(packages, root):
+    inputs = {}
+    for package in packages:
+        directory = Path(package.get('Dir', '/'))
+        if not directory.is_relative_to(root):
+            continue
+        for name in package.get('GoFiles', []) + package.get('CgoFiles', []) + package.get('EmbedFiles', []):
+            path = directory / name
+            inputs[str(path.relative_to(root))] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return dict(sorted(inputs.items()))
+
+
+def m1_query_probe(cell, binary, env, packages, selected):
+    """One migrated family only. Retain the other Room implementations visibly."""
+    allowed = json.loads((Path(__file__).with_name('m1-residuals.json')).read_text())
+    result = command(['go', 'tool', 'nm', str(binary)], cell, env)
+    assert result['exit'] == 0, result['stderr']
+    (cell / 'go-tool-nm.txt').write_text(result['stdout'])
+    symbols = {line.split()[-1] for line in result['stdout'].splitlines() if line.split()}
+    legacy = [PREFIX + 'internal/room.(*roomManager).' + name for name in
+              ('serveGitLabProjects', 'listGitLabProjects', 'checkGitLabProjectsLocked')]
+    assert not any(symbol in symbols for symbol in legacy), 'replaced project handler retained'
+    owned = [PREFIX + 'internal/app/builtinplatforms/gitlab.' + name for name in
+             ('decodeProjects', 'projectQuery', 'memberProjectsResult', 'configureProjects')]
+    owned += [PREFIX + 'internal/platform/gitlab.' + name for name in ('ListProjects', 'GetProject')]
+    for symbol in owned:
+        assert (symbol in symbols) == ('gitlab' in selected), symbol
+    room = next(p for p in packages if p['ImportPath'] == PREFIX + 'internal/room')
+    residual_files = [f for f in room['GoFiles'] if any(v in f for v in PROVIDERS)]
+    assert set(residual_files) <= set(allowed['room_provider_files']), residual_files
+    handlers = sorted({match.group(1) for symbol in symbols
+                       if (match := re.match(re.escape(PREFIX) +
+                           r'internal/room\.\(\*(?:roomManager|serverAccess)\)\.(serve(?:GitLab|Lark|Scion)[A-Za-z]+)$', symbol))})
+    assert set(handlers) <= set(allowed['room_handler_methods']), handlers
+    contract_packages = [p['ImportPath'] for p in packages
+                         if any(p['ImportPath'].startswith(PREFIX + 'internal/platform/' + v) for v in PROVIDERS)
+                         and owner_of(p['ImportPath']) is None]
+    assert set(contract_packages) <= set(allowed['unselected_contract_packages']), contract_packages
+    report = {'status': 'passed', 'family': 'GitLab projects M1',
+              'selected_symbols': [symbol for symbol in owned if symbol in symbols],
+              'residual_room_provider_files': residual_files, 'residual_room_handlers': handlers,
+              'retained_contract_packages': contract_packages,
+              'limits': allowed['shared_consumers_note']}
+    save(cell / 'm1-query-probe.json', report)
+    return report
+
+
+
+def m2d_gmail_probe(cell, binary, env, packages, selected):
+    """Gmail is optional independently of all CLI/profile providers."""
+    symbols = {line.split()[-1] for line in (cell / 'go-tool-nm.txt').read_text().splitlines() if line.split()}
+    closure = [p['ImportPath'] for p in packages if owner_of(p['ImportPath']) == 'gmail']
+    assert bool(closure) == ('gmail' in selected), closure
+    owned = [PREFIX + 'internal/platform/gmail.' + name for name in ('Begin', 'Refresh', '(*Reader).Read', '(*Source).NewRunner')]
+    for symbol in owned:
+        assert (symbol in symbols) == ('gmail' in selected), symbol
+    help_result = command([str(binary), 'platforms', 'connect', 'start', '--help'], cell, env)
+    assert help_result['exit'] == 0, help_result
+    for marker in ('Gmail', '--only-platform', '--notifications', '--account-username EMAIL'):
+        assert (marker in help_result['stdout']) == ('gmail' in selected), (marker, help_result)
+    data = binary.read_bytes()
+    for marker in (b'Gmail personal Desktop OAuth', b'Configure the Google Desktop application once in Settings',
+                   b'Gmail personal read-only REST tools'):
+        assert (marker in data) == ('gmail' in selected), marker
+    report = {'status': 'passed', 'family': 'M2d Gmail selected authorization/read/notification boundary',
+              'native_dependency_closure': closure, 'selected_symbols': [s for s in owned if s in symbols],
+              'native_connection_help_selected': 'gmail' in selected}
+    save(cell / 'm2d-gmail-probe.json', report)
+    return report
+
+
+def m2c_lark_probe(cell, binary, env, packages, selected):
+    """Full native closure, original API family, member grammar and UI gate."""
+    symbols = {line.split()[-1] for line in (cell / 'go-tool-nm.txt').read_text().splitlines() if line.split()}
+    legacy = ('serveLarkRead', 'readLark', 'serveLarkChats', 'listLarkChats', 'checkLarkChatsLocked',
+              'serveLarkAuth', 'serveLarkAuthQRCode', 'startLarkSetupLocked', 'runLarkSetup',
+              'runLarkAuth', 'startLarkAuthorizeLocked', 'completeLarkAuthorizationLocked',
+              'startLarkConnectLocked', 'cancelLarkConnectLocked', 'configureLarkNotification',
+              'currentLarkForTargetLocked')
+    for name in legacy:
+        assert PREFIX + 'internal/room.(*roomManager).' + name not in symbols, name
+    owned = [PREFIX + 'internal/app/builtinplatforms/lark.' + name for name in
+             ('projectActionTarget', 'projectActionReceipt', 'ToolGrantPlan',
+              'bindProfileAuthorization', 'validAuthorizationTargets',
+              'configureRangeFlags', 'projectMemberCapabilities')]
+    for symbol in owned:
+        assert (symbol in symbols) == ('lark' in selected), symbol
+    closure = [p['ImportPath'] for p in packages if owner_of(p['ImportPath']) == 'lark']
+    assert bool(closure) == ('lark' in selected), closure
+    help_result = command([str(binary), 'platforms', '--help'], cell, env)
+    assert help_result['exit'] == 0, help_result
+    chats = re.search(r'^  chats\s+', help_result['stdout'], re.MULTILINE) is not None
+    assert chats == ('lark' in selected), help_result
+    member_help = command([str(binary), 'platforms', 'member', 'notifications', '--help'], cell, env)
+    assert member_help['exit'] == 0, member_help
+    for flag in ('--group-message-mode', '--private-scope', '--add-chat-id', '--group-at-me'):
+        assert (flag.lstrip('-') in member_help['stdout'] + member_help['stderr']) == ('lark' in selected), flag
+    report = {'status': 'passed', 'family': 'M2c full Lark platform boundary',
+              'removed_room_symbols': list(legacy), 'selected_symbols': [s for s in owned if s in symbols],
+              'native_dependency_closure': closure, 'chats_command_selected': chats,
+              'member_notification_grammar_selected': 'lark' in selected}
+    save(cell / 'm2c-lark-probe.json', report)
+    return report
+
+def m2a_scion_probe(cell, binary, env, packages, selected):
+    symbols = {line.split()[-1] for line in (cell / 'go-tool-nm.txt').read_text().splitlines() if line.split()}
+    legacy = ('serveScionAuth', 'logoutScionLocked', 'listScionRepositories',
+              'checkScionRepositoriesLocked', 'serveScionRepositories',
+              'configureScionNotification', 'reserveScionMemberNotificationsLocked',
+              'advanceScionWorkspace', 'serveScionWorkspaceRetry')
+    assert not any(PREFIX + 'internal/room.(*roomManager).' + name in symbols for name in legacy)
+    owned = [PREFIX + 'internal/app/builtinplatforms/scion.' + name for name in
+             ('(*authentication).Authenticate', '(*authentication).Cleanup', 'decodeRepositories',
+              'configureRepositoryDraft', 'normalizeWorkspace')]
+    owned += [PREFIX + 'internal/platform/scion.' + name for name in
+              ('Login', 'Logout', 'ListRepositories', 'ReadRepository', 'VerifyRepository')]
+    for symbol in owned:
+        assert (symbol in symbols) == ('scion' in selected), symbol
+    closure = [p['ImportPath'] for p in packages if owner_of(p['ImportPath']) == 'scion']
+    assert bool(closure) == ('scion' in selected), closure
+    report = {'status': 'passed', 'selected_symbols': [s for s in owned if s in symbols],
+              'scion_packages': closure, 'legacy_room_symbols': []}
+    save(cell / 'm2a-scion-probe.json', report)
+    return report
+
+
 def main_source(selected):
     imports = '\n'.join(f'    "{PREFIX}builtin/platforms/{p}"' for p in selected)
     values = ', '.join(f'{p}.Extension()' for p in selected)
@@ -108,6 +237,28 @@ func main() {{
     if err != nil {{ fmt.Fprintln(os.Stderr, err); os.Exit(1) }}
 }}
 '''
+
+
+def m2b_migrated_families_probe(cell, selected, packages=None):
+    """Full GitLab boundary: production graph, actual symbols and migrated owners."""
+    symbols = {line.split()[-1] for line in (cell / 'go-tool-nm.txt').read_text().splitlines() if line.split()}
+    core = [s for s in symbols if s.startswith(PREFIX + 'internal/room.') or s.startswith(PREFIX + 'internal/platform/registry.')]
+    assert not any(re.search('GitLab|gitlab', s) for s in core), 'native GitLab handler/rule in common owners'
+    owned = [PREFIX + 'internal/app/builtinplatforms/gitlab.' + name for name in
+             ('prepareLogin', '(*Authorization).Run', '(*Authorization).callback',
+              '(*Authorization).complete', 'startConnection', 'groupConfigApplied',
+              'upgradeGroupSettings', 'normalizeWorkspace', 'projectActionTarget', 'projectActionReceipt')]
+    owned += [PREFIX + 'internal/platform/gitlaboauth.' + name for name in ('Open', '(*Catalog).Update')]
+    for symbol in owned:
+        assert (symbol in symbols) == ('gitlab' in selected), symbol
+    closure = [] if packages is None else [p['ImportPath'] for p in packages if owner_of(p['ImportPath']) == 'gitlab']
+    if packages is not None:
+        assert bool(closure) == ('gitlab' in selected), closure
+    report = {'status': 'passed', 'family': 'M2b complete GitLab platform boundary',
+              'selected_symbols': [s for s in owned if s in symbols], 'native_packages': closure,
+              'limits': 'Local product composition; real provider writes, Linux upgrade and daily deployment were not exercised.'}
+    save(cell / 'm2b-migrated-families-probe.json', report)
+    return report
 
 
 def smoke(cell, binary, env, selected, external=False, guidance=False, inspect_ui=None):
@@ -140,6 +291,16 @@ def smoke(cell, binary, env, selected, external=False, guidance=False, inspect_u
     help_result = command([str(binary), '--help'], cell, runtime_env, 15)
     save(cell / 'help.json', help_result)
     assert help_result['exit'] == 0, help_result
+    projects_help = command([str(binary), 'platforms', 'projects', '--help'], cell, runtime_env, 15)
+    save(cell / 'projects-help.json', projects_help)
+    assert (projects_help['exit'] == 0) == ('gitlab' in selected), projects_help
+    if 'gitlab' in selected:
+        assert '--page-token' in projects_help['stdout'], projects_help
+    for args, flag in ((['platforms', 'member', 'notifications', '--help'], 'scion-repository'),
+                       (['platforms', 'selection', 'update', '--help'], 'repository-created-at-ms')):
+        result = command([str(binary)] + args, cell, runtime_env, 15)
+        assert result['exit'] == 0, result
+        assert (flag in result['stderr'] + result['stdout']) == ('scion' in selected), result
     declaration = ', '.join(sorted(selected)) or 'none'
     assert 'Selected platform declarations: ' + declaration in help_result['stdout'], help_result['stdout']
     assert list(home.iterdir()) == [], 'offline help acquired resources'
@@ -172,6 +333,12 @@ def smoke(cell, binary, env, selected, external=False, guidance=False, inspect_u
         ('TEAMX_EXTERNAL_RESULT=' + json.dumps(str(guidance_result)) + '\n' if guidance else '') +
         ''.join(key + '=' + json.dumps(value) + '\n' for key, value in program_values.items()))
     config.chmod(0o600)
+    control_help = command([str(binary), 'access', 'gitlab-applications', '--help'], cell, runtime_env)
+    assert (control_help['exit'] == 0) == ('gitlab' in selected), control_help
+    connect_help = command([str(binary), 'platforms', 'connect', 'start', '--help'], cell, runtime_env)
+    assert connect_help['exit'] == 0, connect_help
+    assert ('--application-id' in connect_help['stdout']) == bool({'gitlab', 'gmail'} & set(selected)), connect_help
+    assert ('--account-username' in connect_help['stdout']) == bool({'gitlab', 'gmail'} & set(selected)), connect_help
     report = {'static_registration': 'passed', 'help': 'passed', 'selected': selected}
     log_path = cell / 'server.log'
     with log_path.open('wb') as log:
@@ -195,6 +362,59 @@ def smoke(cell, binary, env, selected, external=False, guidance=False, inspect_u
                 with urllib.request.urlopen(req, timeout=20) as response:
                     return json.load(response)
 
+            query_routes = {}
+            for path in ('/v1/platform/gitlab/projects', '/v1/platforms/projects', '/v1/platforms/member/projects'):
+                req = urllib.request.Request(ready['endpoint'] + path,
+                    headers={'Authorization': 'Bearer ' + TOKEN})
+                try:
+                    with urllib.request.urlopen(req, timeout=10) as response:
+                        status = response.status
+                except urllib.error.HTTPError as error:
+                    status = error.code
+                assert status == (405 if 'gitlab' in selected else 404), (path, status)
+                query_routes[path] = status
+            report['m1_query_routes'] = query_routes
+            group_routes = ['/v1/platforms/gitlab/' + a for a in
+                            ('prepare', 'initialize', 'applications', 'login', 'status', 'cancel', 'logout', 'connect')]
+            group_routes += ['/v1/platform/gitlab/notifications' + a for a in ('', '/configure', '/sync')]
+            report['m2b_routes'] = {}
+            for path in group_routes:
+                req = urllib.request.Request(ready['endpoint'] + path, headers={'Authorization': 'Bearer ' + TOKEN})
+                try:
+                    with urllib.request.urlopen(req, timeout=10) as response:
+                        status = response.status
+                except urllib.error.HTTPError as error:
+                    status = error.code
+                assert (status != 404) == ('gitlab' in selected), (path, status)
+                report['m2b_routes'][path] = status
+
+            routes = ['/v1/platform/scion/repositories', '/v1/platform/scion/workspace/retry']
+            routes += ['/v1/platforms/scion/' + a for a in ('discover', 'login', 'status', 'cancel', 'logout')]
+            report['m2a_scion_routes'] = {}
+            for path in routes:
+                req = urllib.request.Request(ready['endpoint'] + path, headers={'Authorization': 'Bearer ' + TOKEN})
+                try:
+                    with urllib.request.urlopen(req, timeout=10) as response:
+                        status = response.status
+                except urllib.error.HTTPError as error:
+                    status = error.code
+                assert status == (405 if 'scion' in selected else 404), (path, status)
+                report['m2a_scion_routes'][path] = status
+            lark_routes = ['/v1/platforms/lark/' + a for a in
+                           ('discover', 'setup', 'login', 'permissions', 'logout', 'status', 'cancel', 'qrcode')]
+            lark_routes += ['/v1/platform/lark/' + a for a in
+                            ('messages', 'message', 'target', 'chats', 'notifications', 'notifications/configure', 'notifications/sync')]
+            lark_routes += ['/v1/platforms/chats']
+            report['m2c_lark_routes'] = {}
+            for path in lark_routes:
+                req = urllib.request.Request(ready['endpoint'] + path, headers={'Authorization': 'Bearer ' + TOKEN})
+                try:
+                    with urllib.request.urlopen(req, timeout=10) as response:
+                        status = response.status
+                except urllib.error.HTTPError as error:
+                    status = error.code
+                assert (status != 404) == ('lark' in selected), (path, status)
+                report['m2c_lark_routes'][path] = status
             common = {'service_epoch': ready['service_epoch'], 'caller': {'kind': 'human', 'id': OWNER}}
             query = urllib.parse.urlencode({'service_epoch': ready['service_epoch'], 'caller_id': OWNER})
             platforms = request('/v1/platforms?' + query)
@@ -298,7 +518,7 @@ def main():
                         help='Check only this platform set; omit to check all eight combinations.')
     args = parser.parse_args()
     root, out = Path(args.teamx_root).resolve(), Path(args.output).resolve()
-    out.mkdir(parents=True, exist_ok=False)
+    out.mkdir(mode=0o700, parents=True, exist_ok=False)
     env = {k: v for k, v in os.environ.items() if not k.startswith(('TEAMX_', 'DSH_', 'GITLAB_', 'SCION_', 'LARK_', 'FEISHU_'))}
     env['GOWORK'] = 'off'
     result = {'teamx_root': str(root), 'go_version': command(['go', 'version'], root, env)['stdout'].strip(),
@@ -309,7 +529,7 @@ def main():
     if args.platforms is not None:
         masks = (sum(1 << i for i, p in enumerate(PROVIDERS) if p in args.platforms),)
     for mask in masks:
-        selected = [p for i, p in enumerate(PROVIDERS) if mask & 1 << i]
+        selected = sorted(p for i, p in enumerate(PROVIDERS) if mask & 1 << i)
         name = '-'.join(selected) or 'none'
         print('checking ' + name, flush=True)
         cell = out / name
@@ -330,13 +550,22 @@ def main():
             packages = list(objects(listed['stdout']))
             row['excluded_dependency_violations'] = dependencies(packages, selected)
             row['dependency_gate'] = 'failed' if row['excluded_dependency_violations'] else 'passed'
+            inputs = source_inputs(packages, root)
+            save(cell / 'source-inputs.json', inputs)
+            row['source_inputs_sha256'] = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
             binary = cell / 'teamx'
             built = command(['go', 'build', '-mod=mod', '-o', str(binary), './cmd/teamx'], module, env)
             save(cell / 'build.json', built)
             assert built['exit'] == 0, built['stderr']
             row['build'] = 'passed'
             row['binary_sha256'] = hashlib.sha256(binary.read_bytes()).hexdigest()
+            row['m1_query_probe'] = m1_query_probe(cell, binary, env, packages, selected)
+            row['m2a_scion_probe'] = m2a_scion_probe(cell, binary, env, packages, selected)
+            row['m2c_lark'] = m2c_lark_probe(cell, binary, env, packages, selected)
+            row['m2d_gmail'] = m2d_gmail_probe(cell, binary, env, packages, selected)
+            row['m2b_migrated_families_probe'] = m2b_migrated_families_probe(cell, selected, packages)
             row['smoke'] = smoke(cell, binary, env, selected)
+            assert source_inputs(packages, root) == inputs, 'production inputs changed during acceptance'
             row['status'] = 'failed' if row['dependency_gate'] == 'failed' else 'smoke-passed'
         except Exception as error:
             row['status'] = 'failed'

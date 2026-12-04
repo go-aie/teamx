@@ -43,7 +43,7 @@ func TestLarkSearchSettingsBrowser(t *testing.T) {
 		t.Fatalf("browser: %v\n%s", err, out)
 	}
 	s := h.state()
-	if s.Search == nil || s.Config.Groups.Scope != "specified" || len(s.Config.Groups.ChatIDs) != 5 || s.Config.Groups.MessageMode != "all" {
+	if s.Search == nil || rangeConfigForTest(s.Config).Groups.Scope != "specified" || len(rangeConfigForTest(s.Config).Groups.ChatIDs) != 5 || rangeConfigForTest(s.Config).Groups.MessageMode != "all" {
 		t.Fatal("browser did not persist selected five groups + all messages")
 	}
 	t.Log(string(out))

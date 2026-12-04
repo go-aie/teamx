@@ -89,7 +89,7 @@ func TestPlatformMemberNotificationToggleDefaultsAndPreservedReceipts(t *testing
 				want := m.defaultLarkConfig(req.Input.PlatformID)
 				want.Target, want.BackfillStart = platformMemberTarget(req.member()), now
 				want, err := lark.NormalizeConfig(want)
-				if err != nil || !reflect.DeepEqual(*v.Config, want) {
+				if err != nil || !reflect.DeepEqual(rangeConfigForTest(v.Config), want) {
 					t.Fatal("first enable differs from manual defaults", v.Config, want, err)
 				}
 			} else {
@@ -253,7 +253,7 @@ func TestGitLabMemberNotificationToggleRequiresSourcesAndSettledApplication(t *t
 		n := v
 		n.Config.Todos.Enabled = true
 		mutate(&n)
-		view := platformMemberView{GitLab: &n}
+		view := platformMemberView{Group: groupViewForTest(n)}
 		if _, err := m.gitlabMemberNotificationConfigLocked(view, req); err == nil || memberGitLabNotificationUnchanged(view, *req.Input, n.Config) {
 			t.Fatal("unsettled application bypassed recovery")
 		}
@@ -266,8 +266,8 @@ func TestGitLabMemberNotificationToggleRequiresSourcesAndSettledApplication(t *t
 func TestGitLabMemberCustomizationAndTotalSwitch(t *testing.T) {
 	req := memberConfigurationRequest()
 	m := memberNotificationRulesFixture()
-	v := platformMemberView{MemberIdentity: req.member(), PlatformID: req.Input.PlatformID, GitLab: &gitlabNotificationView{Config: gitlab.DefaultNotificationConfig(req.Input.PlatformID)}}
-	v.GitLab.Config.Target = platformMemberTarget(req.member())
+	v := platformMemberView{MemberIdentity: req.member(), PlatformID: req.Input.PlatformID, Group: groupViewForTest(gitlabNotificationView{Config: gitlab.DefaultNotificationConfig(req.Input.PlatformID)})}
+	v.Group.Config.Target = platformMemberTarget(req.member())
 	for _, enabled := range []bool{true, false} {
 		in := platformMemberInput{PlatformID: req.Input.PlatformID, PlatformVersion: req.Input.PlatformVersion, Enabled: boolPointer(enabled), EventsEnabled: boolPointer(true), ProjectID: 7, ProjectPath: "group/project"}
 		if !validPlatformMemberInput("notifications", in) || !validPlatformMemberProviderInput("gitlab", "notifications", in) || validPlatformMemberProviderInput("lark", "notifications", in) {
@@ -281,9 +281,11 @@ func TestGitLabMemberCustomizationAndTotalSwitch(t *testing.T) {
 	}
 	// Even when a selected project is dormant, explicit total false can update
 	// another source without inadvertently starting either collector.
-	v.GitLab.Version = 1
-	v.GitLab.Config.Enabled = false
-	v.GitLab.Config.Events.Enabled, v.GitLab.Config.Events.Project = true, "group/project"
+	v.Group.Version = 1
+	v.Group.Config.Enabled = false
+	nativeDraft := nativeGroupConfigForTest(v.Group.Config)
+	nativeDraft.Events.Enabled, nativeDraft.Events.Project = true, "group/project"
+	v.Group.Config = *groupConfigForTest(nativeDraft)
 	req.Input = &platformMemberInput{Enabled: boolPointer(false), TodosEnabled: boolPointer(true)}
 	cfg, err := m.gitlabMemberNotificationConfigLocked(v, req)
 	if err != nil || cfg.Enabled || !cfg.Events.Enabled || !cfg.Todos.Enabled {

@@ -19,13 +19,6 @@ func (m *roomManager) bindProgramDependencies(d tool.Definition) tool.Definition
 	return tool.BindProgramDependencies(d, m.config.platformBinDir, m.config.environment)
 }
 
-// scionProgram projects one selection into the existing process description.
-// External native scn needs no wrapper dependency. Installed services declare a
-// wrapper/native pair, including when an administrator renames the wrapper.
-func (m *roomManager) scionProgram(original *platform.CLIProfile) (tool.Definition, error) {
-	return m.selectedPlatformProgram("scion", original)
-}
-
 func (m *roomManager) selectedPlatformProgram(provider string, original *platform.CLIProfile) (tool.Definition, error) {
 	program := m.connectionProviders[provider].Runtime.Program
 	if program == nil {

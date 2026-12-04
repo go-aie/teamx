@@ -511,7 +511,7 @@ func settingsPlatformRealRun(t *testing.T, root, provider string, run int, scena
 			if tc.on {
 				if initialSetup == nil {
 					initialSetup = &after
-					if provider == "lark" && (!after.Config.Private.Enabled || after.Config.Private.Scope != "all" || !after.Config.Groups.Enabled || after.Config.Groups.Scope != "all" || !after.Config.Groups.AtMe || !after.Config.Groups.AtAll) || provider == "gitlab" && (!after.GitLab.Config.Todos.Enabled || after.GitLab.Config.Events.Enabled) {
+					if provider == "lark" && (!rangeConfigForTest(after.Config).Private.Enabled || rangeConfigForTest(after.Config).Private.Scope != "all" || !rangeConfigForTest(after.Config).Groups.Enabled || rangeConfigForTest(after.Config).Groups.Scope != "all" || !rangeConfigForTest(after.Config).Groups.AtMe || !rangeConfigForTest(after.Config).Groups.AtAll) || provider == "gitlab" && (!after.GitLab.Config.Todos.Enabled || after.GitLab.Config.Events.Enabled) {
 						t.Error("onboarding changed first-use defaults", after)
 					}
 					if after.Baseline.Before(started.Truncate(time.Second)) {
@@ -669,7 +669,7 @@ func settingsPlatformRealRun(t *testing.T, root, provider string, run int, scena
 	initial := view()
 	if provider == "lark" {
 		want := m.defaultLarkConfig(platformID)
-		if !reflect.DeepEqual(initial.Config.Private, want.Private) || !reflect.DeepEqual(initial.Config.Groups, want.Groups) {
+		if !reflect.DeepEqual(rangeConfigForTest(initial.Config).Private, want.Private) || !reflect.DeepEqual(rangeConfigForTest(initial.Config).Groups, want.Groups) {
 			t.Fatal("first enable differs from manual default")
 		}
 	} else {
@@ -701,7 +701,7 @@ func settingsPlatformRealRun(t *testing.T, root, provider string, run int, scena
 			t.Error("first source edit reused switch/card guidance without loading the source workflow")
 		}
 		after := view()
-		if after.Config == nil || !after.Config.Enabled || !after.Config.Groups.Enabled || after.Config.Groups.Scope != "specified" || !reflect.DeepEqual(after.Config.Groups.ChatIDs, []string{"oc_group_three"}) || after.Config.Private.Enabled || after.Baseline != before.Baseline || after.ToolEnabled {
+		if after.Config == nil || !after.Config.Enabled || !rangeConfigForTest(after.Config).Groups.Enabled || rangeConfigForTest(after.Config).Groups.Scope != "specified" || !reflect.DeepEqual(rangeConfigForTest(after.Config).Groups.ChatIDs, []string{"oc_group_three"}) || rangeConfigForTest(after.Config).Private.Enabled || after.Baseline != before.Baseline || after.ToolEnabled {
 			t.Fatal("selected-group-only intent not preserved", after)
 		}
 		m.mu.Lock()

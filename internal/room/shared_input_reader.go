@@ -35,6 +35,7 @@ func (s *inputSession) addSharedCatalog(c *inputstream.Catalog) error {
 	if err != nil {
 		return err
 	}
+	_, sharedLabel, _ := s.storage.store.catalog.SharedProjectInput()
 	streams := map[string][]inputstream.StoredRecord{}
 	for seq, rec := range v.records {
 		physical := v.streams[seq]
@@ -52,8 +53,8 @@ func (s *inputSession) addSharedCatalog(c *inputstream.Catalog) error {
 		if err != nil {
 			return err
 		}
-		summary := inputstream.StreamSummary{Ref: inputstream.SharedStreamRef(v.root.Inbox, inputMember(s.storage.id), g.ID, physical), Kind: "shared", Label: projection.Label, SourceLabel: "共享 GitLab 项目", Attention: "normal"}
-		if err := c.AddShared(bound, summary, records, "gitlab"); err != nil {
+		summary := inputstream.StreamSummary{Ref: inputstream.SharedStreamRef(v.root.Inbox, inputMember(s.storage.id), g.ID, physical), Kind: "shared", Label: projection.Label, SourceLabel: sharedLabel.Label, Attention: "normal"}
+		if err := c.AddShared(bound, summary, records, v.input.Codec.Descriptor().Provider); err != nil {
 			return err
 		}
 	}

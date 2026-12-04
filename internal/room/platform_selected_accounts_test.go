@@ -90,7 +90,7 @@ func TestSelectedScionAccountRuntimeConsumesTrustedScope(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || len(got.Profiles) != 1 || got.Profiles[0].Profile != p.Profile {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	if binds != 1 || verifies != 1 || discoveries != 1 || m.platformCalls.Len() != 0 || len(m.scionAuthSessions) != 0 {
+	if binds != 1 || verifies != 1 || discoveries != 1 || m.platformCalls.Len() != 0 || activeAuthenticationRuns(m) != 0 {
 		t.Fatal("selected account family not consumed or not settled")
 	}
 }
@@ -132,7 +132,7 @@ func TestSelectedGitLabAccountRuntimeRetainsSourceAndLease(t *testing.T) {
 		applicationUse = u
 		return u, err
 	}
-	m.config.gitlabApplications = source
+	m.config.setApplicationSource("gitlab", source)
 	native := builtingitlab.Accounts{}
 	accounts := observedGitLabAccounts{
 		applications: func(s registry.OAuthApplicationSource, load func() (registry.Snapshot, error)) registry.OAuthApplicationSource {
@@ -152,7 +152,15 @@ func TestSelectedGitLabAccountRuntimeRetainsSourceAndLease(t *testing.T) {
 	}
 	catalog, err := platforms.NewCatalog(func() platforms.Definition {
 		d := builtingitlab.Definition()
-		d.Connection.Bind = func() platforms.ConnectionRuntime { binds++; return platforms.ConnectionRuntime{Native: accounts} }
+		d.Connection.Bind = func() platforms.ConnectionRuntime {
+			binds++
+			runtime := builtingitlab.BindConnection()
+			runtime.Native = accounts
+			access := *runtime.OAuthAccess
+			access.Account, access.Applications = accounts.Account, accounts.Applications
+			runtime.OAuthAccess = &access
+			return runtime
+		}
 		return d
 	})
 	if err != nil {
@@ -164,23 +172,29 @@ func TestSelectedGitLabAccountRuntimeRetainsSourceAndLease(t *testing.T) {
 		t.Fatal("account observation added a remote query")
 		return nil, errors.New("unexpected HTTP")
 	})
-	lease, err := m.acquireGitLabToken(t.Context(), RoomIdentity{}, expected, time.Minute)
+	lease, err := m.acquireSourceToken(t.Context(), RoomIdentity{}, expected, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if lease.applicationUse != applicationUse || lease.account != expected || uses != 1 || binds != 1 || observations == 0 {
 		t.Fatal("selected source/use was replaced")
 	}
-	if err := m.finishGitLabToken(lease); err != nil {
+	if err := m.finishSourceToken(lease); err != nil {
 		t.Fatal(err)
 	}
 	if m.platformCalls.Len() != 0 || len(m.oauthLeases[expected.Authorization.CredentialID]) != 0 {
 		t.Fatal("lease not settled")
 	}
+	partial := m.connectionProviders["gitlab"]
+	partial.Runtime.OAuthAccess = &platforms.OAuthAccess{}
+	m.connectionProviders["gitlab"] = partial
+	if _, err := m.acquireSourceToken(t.Context(), RoomIdentity{}, expected, time.Minute); err == nil || m.platformCalls.Len() != 0 {
+		t.Fatal("partial access capability fell back or leaked a call")
+	}
 	// Removing the binding cannot fall back to either the configured source or
 	// personal applications, even though the valid grant remains on disk.
 	m.connectionProviders["gitlab"] = connectionProvider{}
-	if _, err := m.acquireGitLabToken(t.Context(), RoomIdentity{}, expected, time.Minute); err == nil {
+	if _, err := m.acquireSourceToken(t.Context(), RoomIdentity{}, expected, time.Minute); err == nil {
 		t.Fatal("missing runtime accepted a grant")
 	}
 	if apps, err := m.gitlabApplications().Applications(); err != nil || len(apps) != 0 || m.gitlabEnabled() {

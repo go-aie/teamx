@@ -3,6 +3,7 @@ package room
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"maps"
 	"math"
 	"path/filepath"
@@ -60,7 +61,7 @@ func (op workspaceOperation) revisable() bool {
 		!op.ConfigCommitted && op.Preparation == nil && op.PreparedConfig == nil && len(op.SessionsUpdated) == 0 && op.PreviousConfig != nil
 }
 
-func (op workspaceOperation) validate() error {
+func (op workspaceOperation) validate(catalogs ...*platforms.Catalog) error {
 	if op.Unchanged {
 		return ErrInvalid
 	}
@@ -78,14 +79,14 @@ func (op workspaceOperation) validate() error {
 		return ErrInvalid
 	}
 	if op.RequestTarget != nil {
-		normalized, err := normalizeWorkspace(*op.RequestTarget, true)
+		normalized, err := normalizeWorkspace(*op.RequestTarget, true, catalogs...)
 		if err != nil || !equalWorkspace(normalized, *op.RequestTarget) || op.PreviousConfig == nil || op.PreviousConfig.RoomIdentity != op.RoomIdentity || op.PreviousConfig.WorkspaceVersion != op.PreviousVersion || (!validText(op.SourceEpoch) && !directoryOnlyOperation(op)) {
 			return ErrInvalid
 		}
 	}
 	if op.PreparedConfig != nil {
 		c := op.PreparedConfig
-		if c.RoomIdentity != op.RoomIdentity || c.WorkspaceVersion != op.TargetVersion || c.Workspace == nil || !equalWorkspace(*c.Workspace, op.Target) || validateWorkspaceSnapshot(*c) != nil || len(c.Members) != len(op.Members) || workspaceOperationPhase(op.Phase) < workspaceOperationPhase("committing") {
+		if c.RoomIdentity != op.RoomIdentity || c.WorkspaceVersion != op.TargetVersion || c.Workspace == nil || !equalWorkspace(*c.Workspace, op.Target) || validateWorkspaceSnapshot(*c, catalogs...) != nil || len(c.Members) != len(op.Members) || workspaceOperationPhase(op.Phase) < workspaceOperationPhase("committing") {
 			return ErrInvalid
 		}
 	}
@@ -96,7 +97,7 @@ func (op workspaceOperation) validate() error {
 			}
 		}
 	}
-	w, err := normalizeWorkspace(op.Target, false)
+	w, err := normalizeWorkspace(op.Target, false, catalogs...)
 	if err != nil || !equalWorkspace(w, op.Target) {
 		return ErrInvalid
 	}
@@ -200,7 +201,7 @@ func (m *roomManager) validateWorkspaceOperations() error {
 	ids, pending := map[string]bool{}, map[RoomIdentity]bool{}
 	operations := map[string]workspaceOperation{}
 	for _, op := range m.index.WorkspaceOperations {
-		if err := op.validate(); err != nil || ids[op.OperationID] {
+		if err := op.validate(m.platformCatalog); err != nil || ids[op.OperationID] {
 			return fmt.Errorf("%w: workspace operation record", ErrInvalid)
 		}
 		ids[op.OperationID] = true
@@ -216,7 +217,7 @@ func (m *roomManager) validateWorkspaceOperations() error {
 			}
 			for _, c := range []*managedRoomConfig{op.PreviousConfig, op.PreparedConfig} {
 				if c != nil {
-					if err := validateInitialization(entry, roomInitialization{Config: *c}); err != nil {
+					if err := validateInitialization(entry, roomInitialization{Config: *c}, m.platformCatalog); err != nil {
 						return err
 					}
 				}
@@ -283,7 +284,7 @@ func (m *roomManager) saveWorkspaceOperationLocked(op workspaceOperation) (resul
 				resultErr = m.config.directoryClaims.settled(m.config.access.space.SpaceID, op.RoomIdentity, op.Target.MemberDirectories)
 			}
 			m.invalidateRoomLocked("workspace", MemberIdentity{RoomIdentity: op.RoomIdentity})
-			if in, err := m.readScionWorkspaceIntentLocked(op.OperationID); err == nil && in.RoomIdentity == op.RoomIdentity {
+			if in, err := m.readNotificationWorkspaceIntentLocked(op.OperationID); err == nil && in.RoomIdentity == op.RoomIdentity {
 				m.invalidateRoomLocked("notifications", in.MemberIdentity)
 				m.invalidateRoomLocked("interactions", in.MemberIdentity)
 			}
@@ -295,7 +296,7 @@ func (m *roomManager) saveWorkspaceOperationLocked(op workspaceOperation) (resul
 	if err := m.store.check(true); err != nil {
 		return err
 	}
-	if err := op.validate(); err != nil {
+	if err := op.validate(m.platformCatalog); err != nil {
 		return err
 	}
 	entry, err := m.workspaceRoom(op.RoomIdentity)
@@ -402,7 +403,16 @@ func cloneWorkspaceOperation(op workspaceOperation) workspaceOperation {
 		_ = json.Unmarshal(data, op.PreparedConfig)
 	}
 	if op.RequestTarget != nil {
-		w, _ := normalizeWorkspace(*op.RequestTarget, true)
+		w := *op.RequestTarget
+		w.MemberDirectories = maps.Clone(w.MemberDirectories)
+		if w.Repository != nil {
+			r := *w.Repository
+			w.Repository = &r
+		}
+		if w.Binding != nil {
+			b := *w.Binding
+			w.Binding = &b
+		}
 		op.RequestTarget = &w
 	}
 	op.RetainedSessions = maps.Clone(op.RetainedSessions)
@@ -441,7 +451,7 @@ func (m *roomManager) workspaceRoom(id RoomIdentity) (roomIndexEntry, error) {
 
 func (m *roomManager) readWorkspaceRoomConfig(entry roomIndexEntry) (managedRoomConfig, error) {
 	if entry.Initialization != nil {
-		if err := validateInitialization(entry, *entry.Initialization); err != nil {
+		if err := validateInitialization(entry, *entry.Initialization, m.platformCatalog); err != nil {
 			return managedRoomConfig{}, err
 		}
 		return entry.Initialization.Config, nil
@@ -450,5 +460,5 @@ func (m *roomManager) readWorkspaceRoomConfig(entry roomIndexEntry) (managedRoom
 	if err := readSnapshot(filepath.Join(m.roomDir(entry.RoomID), "room-config.json"), &config, maxPrivateFileBytes); err != nil {
 		return managedRoomConfig{}, err
 	}
-	return config, validateInitialization(entry, roomInitialization{Config: config})
+	return config, validateInitialization(entry, roomInitialization{Config: config}, m.platformCatalog)
 }

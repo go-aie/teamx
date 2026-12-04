@@ -80,13 +80,18 @@ func TestGitLabSetupCorrectsPendingApplicationAndRejectsStaleOrActiveEdits(t *te
 	first := initialize(req)
 	req.ClientImportID = first.ClientImportID
 	req.Client.ClientSecret = "correct-secret"
-	done := make(chan struct{})
-	m.gitlabAuthSessions = map[string]*gitlabAuthSession{"pending": {importID: first.ClientImportID, app: registry.OAuthApplication{Origin: req.Origin, ClientID: "wrong-client"}, done: done}}
-	t.Cleanup(func() { m.gitlabAuthSessions = nil })
+	pending := gitlabAuthHTTP(m, "login", gitlabAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Name: "Pending", Origin: req.Origin, ClientImportID: first.ClientImportID}, nil)
+	var authorization gitlabAuthView
+	if pending.Code != 200 || json.Unmarshal(pending.Body.Bytes(), &authorization) != nil {
+		t.Fatal(pending.Code, pending.Body.String())
+	}
 	if response := managerHTTP(m, gitlabCookiePath+"initialize", req); response.Code != http.StatusConflict {
 		t.Fatal("active authorization edit accepted", response.Code, response.Body.String())
 	}
-	close(done)
+	cancelled := gitlabAuthHTTP(m, "cancel", gitlabAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, SessionID: authorization.SessionID}, pending.Result().Cookies()[0])
+	if cancelled.Code != 200 {
+		t.Fatal(cancelled.Code, cancelled.Body.String())
+	}
 	second := initialize(req)
 	if response := managerHTTP(m, gitlabCookiePath+"initialize", req); response.Code != http.StatusConflict {
 		t.Fatal("stale configuration edit accepted", response.Code, response.Body.String())

@@ -44,7 +44,7 @@ func (m *roomManager) maintainSharedBatch(ctx context.Context, s *service, p *sh
 		locations []inputstream.Location
 	}
 	b, err := sharedOwnerValue(ctx, p, func() (batch, error) {
-		snap, locs, err := p.repository.ReclaimCandidates("gitlab", 128)
+		snap, locs, err := p.repository.ReclaimCandidates(p.input.Codec.Descriptor().Provider, 128)
 		return batch{snap, locs}, err
 	})
 	if err != nil || len(b.locations) == 0 {
@@ -57,7 +57,7 @@ func (m *roomManager) maintainSharedBatch(ctx context.Context, s *service, p *sh
 		if !ok {
 			return ErrConflict
 		}
-		item, err := s.store.notificationCapabilities("gitlab").Input.DecodeStoredInput(rec)
+		item, err := p.input.DecodeStoredInput(rec)
 		if err != nil {
 			return err
 		}
@@ -222,11 +222,11 @@ func (m *roomManager) maintainSharedBatch(ctx context.Context, s *service, p *sh
 		if err != nil {
 			return inputstream.ReclaimPlan{}, err
 		}
-		plan, err := p.repository.PrepareReclaim("gitlab", facts, now)
+		plan, err := p.repository.PrepareReclaim(p.input.Codec.Descriptor().Provider, facts, now)
 		if err != nil || plan.Through == plan.Snapshot.Reclaimed {
 			return plan, err
 		}
-		_, err = p.repository.CommitReclaim("gitlab", plan, facts)
+		_, err = p.repository.CommitReclaim(p.input.Codec.Descriptor().Provider, plan, facts)
 		if err == nil {
 			err = p.repository.CompactSharedPages(nil)
 		}

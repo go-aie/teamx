@@ -1,4 +1,5 @@
 import { pageSpaceID, spaceCapabilities, observeSpaceReset, freezeSpaceCache } from "./space-context.mjs";
+import {selectedResetPreservationDetail} from "./platform-contributions.mjs";
 import { addDialogClose } from "./dialogs.mjs";
 
 // A control-plane surface also usable in setup or while the manager is closed.
@@ -15,7 +16,7 @@ export function mountSpaceReset() {
   const title=document.createElement("h2");title.textContent="重置此空间";
   const header=document.createElement("header");header.className="space-dialog-header";header.append(title);
   const detail=document.createElement("p");detail.textContent="将清空此空间的聊天记录、Agent 上下文、附件、通知与待办、定时任务、规则、模型配置、平台连接和默认工作目录。指定的已有目录文件、Computer、系统登录及其他空间保留。此操作无法撤销。归档空间将重新进入首次使用。";
-  if (spaceCapabilities().native_lark_login_preserved === true) detail.textContent += "系统保存的飞书登录会保留。";
+  detail.textContent += selectedResetPreservationDetail(spaceCapabilities());
   const confirm=document.createElement("button");confirm.type="button";confirm.textContent="确认重置";confirm.className="danger";
   const cancel=document.createElement("button");cancel.type="button";cancel.textContent="取消";
   dialog.append(header,detail,cancel,confirm);document.body.append(dialog);

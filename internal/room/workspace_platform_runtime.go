@@ -31,7 +31,7 @@ func (m *roomManager) workspaceHost(r projectPlatformResolution, run platform.Ex
 			return result, err
 		},
 		Acquire: func(ctx context.Context, d time.Duration) (context.Context, platform.AccessCredential, func() error, error) {
-			return m.acquireGitLabAccess(ctx, r.owner, r.account, platform.Secret{}, d)
+			return m.acquireSourceAccess(ctx, r.owner, r.account, platform.Secret{}, d)
 		},
 	}
 }

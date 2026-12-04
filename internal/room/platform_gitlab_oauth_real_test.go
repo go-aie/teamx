@@ -149,7 +149,7 @@ func TestRealGitLabOAuthG5(t *testing.T) {
 				}
 				m.mu.Lock()
 				sessions := []map[string]string{}
-				for _, session := range m.gitlabAuthSessions {
+				for _, session := range gitlabSessionsForTest(m) {
 					sessions = append(sessions, map[string]string{"status": session.Status, "error_code": session.ErrorCode, "cleanup_status": session.Cleanup})
 				}
 				m.mu.Unlock()
@@ -207,7 +207,7 @@ func TestRealGitLabOAuthG5(t *testing.T) {
 	if phase == "refresh" {
 		// Exclusive Store ownership and no admitted calls make this a real,
 		// explicit protocol-refresh check. It does not stand in for boundary.
-		if err := m.refreshGitLabToken(ctx, account, nil); err != nil {
+		if err := m.refreshSourceToken(ctx, account, nil); err != nil {
 			t.Fatal("explicit real refresh failed; inspect durable outcome before retry")
 		}
 		report["explicit_refresh"] = true
@@ -254,7 +254,7 @@ func TestRealGitLabOAuthG5(t *testing.T) {
 	for _, room := range m.index.Rooms {
 		go func(owner RoomIdentity) {
 			<-start
-			res, err := m.gitlabAccountRead(owner, account, platform.Secret{})(ctx, "/user", nil, nil, 1<<20)
+			res, err := m.sourceAccountRead(owner, account, platform.Secret{})(ctx, "/user", nil, nil, 1<<20)
 			if err == nil {
 				var user struct {
 					ID int64 `json:"id"`
@@ -306,7 +306,7 @@ func TestRealGitLabOAuthG5(t *testing.T) {
 		report["refresh_posts"] = refreshRequests
 	}
 	owner := m.index.Rooms[0].RoomIdentity
-	read := m.gitlabAccountRead(owner, account, platform.Secret{})
+	read := m.sourceAccountRead(owner, account, platform.Secret{})
 	project := os.Getenv("TEAMX_G5_PROJECT")
 	if project == "" {
 		t.Fatal("explicit read-only TEAMX_G5_PROJECT required")
@@ -328,14 +328,14 @@ func TestRealGitLabOAuthG5(t *testing.T) {
 		report[path] = map[string]any{"http_status": res.Status, "items": len(rows), "delivery": "not exercised"}
 	}
 	if bin := os.Getenv("TEAMX_GITLAB_BIN"); filepath.IsAbs(bin) {
-		lease, err := m.acquireGitLabToken(ctx, owner, account, maxGitLabTokenUse)
+		lease, err := m.acquireSourceToken(ctx, owner, account, maxOAuthTokenUse)
 		if err != nil {
 			t.Fatal("cannot acquire external tool lease")
 		}
 		var output, diagnostic bytes.Buffer
 		process := tool.Process{Definition: defaultPlatformTools()[0], Output: &output, Error: &diagnostic, Values: map[string]string{"instance": origin, "token": lease.credential.Token.Reveal()}}
 		code := process.Run(lease.ctx, []string{"api", "user"})
-		finishErr := m.finishGitLabToken(lease)
+		finishErr := m.finishSourceToken(lease)
 		report["glab_exit_code"] = code
 		report["glab_output_is_json"] = json.Valid(output.Bytes())
 		var user struct {
@@ -457,7 +457,7 @@ func g5Logout(t *testing.T, ctx context.Context, m *roomManager, report map[stri
 		t.Fatal("logout not started; do not replay blindly")
 	}
 	m.mu.Lock()
-	session := m.gitlabAuthSessions[view.SessionID]
+	session := gitlabSessionsForTest(m)[view.SessionID]
 	m.mu.Unlock()
 	select {
 	case <-ctx.Done():

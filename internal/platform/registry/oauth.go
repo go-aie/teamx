@@ -39,7 +39,12 @@ func validateOAuthWith(file Snapshot, schemas map[string]OAuthSchema) error {
 	if err := validateOAuthCleanup(file); err != nil {
 		return err
 	}
-	if err := validateOAuthClientImports(file); err != nil {
+	_, legacy, legacySelected := legacyOAuthSchema(schemas)
+	var importScopes func([]string) bool
+	if legacySelected {
+		importScopes = legacy.Source.LoginScopes
+	}
+	if err := validateOAuthClientImports(file, importScopes); err != nil {
 		return err
 	}
 	apps := map[string]OAuthApplication{}
@@ -47,7 +52,7 @@ func validateOAuthWith(file Snapshot, schemas map[string]OAuthSchema) error {
 		_, origin, err := Normalize("OAuth", a.Origin)
 		native := a.Provider != ""
 		schema, selected := schemas[a.Provider]
-		shapeOK := a.OwnerID > 0 && a.ClientType == "" && validApplicationSecret(a) && validRedirect(a.RedirectURI)
+		shapeOK := legacySelected && legacy.Application != nil && legacy.Application(a)
 		if native {
 			shapeOK = selected && schema.Application != nil && schema.Subject != nil && a.Version > 0 && schema.Application(a)
 		}
@@ -62,6 +67,9 @@ func validateOAuthWith(file Snapshot, schemas map[string]OAuthSchema) error {
 		apps[a.ID] = a
 	}
 	for _, c := range file.OAuthCleanup {
+		if c.Provider == "" && !legacySelected {
+			return invalid()
+		}
 		if c.Provider != "" {
 			a, ok := apps[c.ApplicationID]
 			if !ok || a.Provider != c.Provider || c.Origin != a.Origin || c.ClientID != a.ClientID || (c.State != "manual" && c.State != "revoked") {
@@ -80,7 +88,7 @@ func validateOAuthWith(file Snapshot, schemas map[string]OAuthSchema) error {
 			app  string
 			user string
 		}{c.ApplicationID, fmt.Sprint(c.UserID)}
-		subjectOK := c.Provider == "" && c.Subject == (platform.ExternalID{}) && c.UserID > 0 && a.Provider == ""
+		subjectOK := legacySelected && c.Provider == "" && c.Subject == (platform.ExternalID{}) && c.UserID > 0 && a.Provider == ""
 		if a.Provider != "" {
 			schema := schemas[a.Provider]
 			subjectOK = c.Provider == a.Provider && c.UserID == 0 && c.OwnerUserID != "" && validRestartID(c.OperationID) && (c.SpaceID == "" || validRestartID(c.SpaceID)) && schema.Subject != nil && schema.Subject(c.Subject)
@@ -162,12 +170,12 @@ func oauthFingerprint(e platform.AuthorizationEvidence) string {
 }
 func validOAuthPlatform(file Snapshot, c Record) bool {
 	if c.CredentialID == "" {
-		return c.Provider == "gitlab" && c.CLIProfile == nil && !c.CredentialConfigured && c.IdentityBinding == nil && c.Validation.Status == "unverified"
+		return file.oauthLegacyProvider != "" && c.Provider == file.oauthLegacyProvider && c.CLIProfile == nil && !c.CredentialConfigured && c.IdentityBinding == nil && c.Validation.Status == "unverified"
 	}
 	cred, app, err := OAuthRecord(file, c.CredentialID)
 	provider := app.Provider
 	if provider == "" {
-		provider = "gitlab"
+		provider = file.oauthLegacyProvider
 	}
 	subjectOK := c.Validation.UserID == cred.UserID
 	if app.Provider != "" {

@@ -3,9 +3,14 @@ package scion
 import (
 	"context"
 	"errors"
+	"fmt"
+	"github.com/go-aie/teamx/internal/platform/notification"
+	scionconfig "github.com/go-aie/teamx/internal/workspace/scion/config"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
@@ -17,7 +22,9 @@ import (
 
 func workspaceApplication() *platforms.WorkspaceApplication {
 	return &platforms.WorkspaceApplication{
-		Kind: "scion", TrackCall: true, Isolated: true,
+		InstructionPrefix: "当前 Workspace 是原生 Scion 工作副本。",
+		Normalize:         normalizeWorkspace,
+		Kind:              "scion", TrackCall: true, Isolated: true,
 		Repository: func(run platform.Execute, s workspace.Source, _ *platform.ProjectBinding) workspace.Repository {
 			return workspacescion.Adapter{Source: s, Run: workspace.Execute(run)}
 		},
@@ -111,4 +118,46 @@ func workspaceEnvironmentValue(env []string, key string) string {
 		}
 	}
 	return ""
+}
+
+func normalizeWorkspace(source workspace.Source, binding *platform.ProjectBinding, suggestion bool) (workspace.Source, *platform.ProjectBinding, error) {
+	source, err := scionconfig.Normalize(source)
+	if err != nil {
+		return source, nil, notification.ErrRequest
+	}
+	if binding == nil {
+		return source, nil, fmt.Errorf("%w: Scion requires a platform connection", notification.ErrRequest)
+	}
+	b := *binding
+	u, err := url.Parse(b.URL)
+	repo, _ := url.Parse(source.URL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" || len(b.URL) > 4096 || strings.IndexFunc(b.URL, unicode.IsSpace) >= 0 || strings.IndexFunc(b.URL, unicode.IsControl) >= 0 {
+		return source, nil, notification.ErrRequest
+	}
+	u.Host = strings.ToLower(u.Host)
+	u.Path = strings.TrimSuffix(u.Path, "/")
+	if u.Path != "" || b.Provider != "scion" || !validBindingProject(b.Project) || repo.Scheme+"://"+repo.Host != u.String() || strings.TrimPrefix(repo.Path, "/") != b.Project || b.ProjectID != 0 {
+		return source, nil, fmt.Errorf("%w: Scion repository and binding must match", notification.ErrRequest)
+	}
+	b.URL = u.String()
+	if !tool.OpaqueID(b.PlatformID) || b.PlatformGeneration != "" && !tool.OpaqueID(b.PlatformGeneration) || !suggestion && (b.PlatformGeneration == "" || source.Branch == "") {
+		return source, nil, notification.ErrRequest
+	}
+	return source, &b, nil
+}
+func validBindingProject(value string) bool {
+	if value == "" || len(value) > 2048 {
+		return false
+	}
+	for _, part := range strings.Split(value, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+		for _, c := range part {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') {
+				return false
+			}
+		}
+	}
+	return true
 }

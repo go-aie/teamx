@@ -232,7 +232,7 @@ func TestGitLabConnectApplicationSetupBoundaries(t *testing.T) {
 			if w := gitlabSetupConnectControl(m, req, op.Version, "", imported, nil); w.Code == 200 {
 				t.Fatal("invalid setup admitted", scenario)
 			}
-			if len(m.gitlabAuthSessions) != 0 || g.posts.Load() != 0 {
+			if len(gitlabSessionsForTest(m)) != 0 || g.posts.Load() != 0 {
 				t.Fatal("invalid setup started auth")
 			}
 		})

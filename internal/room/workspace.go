@@ -3,6 +3,7 @@ package room
 import (
 	"context"
 	"errors"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"os"
 	"path/filepath"
 
@@ -16,6 +17,7 @@ type preparedWorkspaces struct {
 }
 
 type workspacePreparer struct {
+	catalog    *platforms.Catalog
 	run        platform.Execute
 	write      func(string, any) error
 	remove     func(string) error
@@ -25,7 +27,7 @@ type workspacePreparer struct {
 
 func (p workspacePreparer) ensure(ctx context.Context, dir string, saved managedRoomConfig, initial bool) (preparedWorkspaces, error) {
 	result := preparedWorkspaces{ToolEnv: map[string]string{}}
-	if err := validateWorkspaceSnapshot(saved); err != nil {
+	if err := validateWorkspaceSnapshot(saved, p.catalog); err != nil {
 		return result, err
 	}
 	w := *saved.Workspace

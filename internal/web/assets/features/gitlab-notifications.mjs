@@ -1,12 +1,12 @@
 // GitLab owns its combined configuration form; events and todos keep their
 // independent saved states, progress, errors and pending application receipts.
-export function createGitLabNotifications({env, runtime, workspaceUI, roomsUI, settingsUI, onboardingUI, notificationsUI}) {
+export function createGitLabNotifications({env, runtime, workspaceUI, roomsUI, settingsUI, onboardingUI, notificationsUI, connectionsUI}) {
   const {document, Option, setTimeout, clearTimeout, request} = env;
   const {state, $, notice, setSelectOptions} = runtime;
   const {notificationTarget, activeNotificationTarget, notificationRequestTarget, notificationTargetQuery,
-    sameNotificationTarget, notificationConfigured, notificationWritePending, beginNotificationWrite,
+    notificationScopeKey, sameNotificationTarget, notificationConfigured, notificationWritePending, beginNotificationWrite,
     notificationContextCurrent, notificationTargetErrors, backfillDraft, fillBackfill, renderBackfill,
-    notificationSyncSummary, loadNotificationSubscriptions, renderGitLabEvents} = notificationsUI;
+    notificationSyncSummary, loadNotificationSubscriptions, renderNotifications} = notificationsUI;
   const gitlabEventErrors = { credential_unavailable: "凭据不可用，请验证所选平台。", credential_rejected: "GitLab 拒绝访问，请检查权限和凭据。", binding_changed: "绑定已变化，请核对后保存设置。", project_identity_changed: "项目身份已变化，需要核查绑定。", capacity: "接收容量已满，进度未推进。", query_failed: "查询失败，将按退避计划重试。" };
 
   function gitlabConfig(config = {}) {
@@ -44,7 +44,7 @@ export function createGitLabNotifications({env, runtime, workspaceUI, roomsUI, s
     const ws = workspaceUI.workspaceView;
     ws.gitlabDirty = !!ws.eventsEmptyTypes || gitlabConfigKey(ws.gitlabDraft) !== gitlabConfigKey(ws.gitlab.config);
     ws.gitlabError = ""; ws.gitlabFeedback = "";
-    renderGitLabEvents();
+    renderNotifications();
   }
 
   function gitlabPlatformOptions(selected, placeholder) {
@@ -170,7 +170,7 @@ export function createGitLabNotifications({env, runtime, workspaceUI, roomsUI, s
 
   function editGitLabEvents() {
     const ws = workspaceUI.workspaceView;
-    if (!ws?.gitlabDraft || gitlabSettingsBusy(ws)) { renderGitLabEvents(); return; }
+    if (!ws?.gitlabDraft || gitlabSettingsBusy(ws)) { renderNotifications(); return; }
     const types = gitlabEventTypeInputs().filter(input => input.checked).map(input => input.value);
     ws.eventsEmptyTypes = !types.length;
     Object.assign(ws.gitlabDraft.events, { enabled: $("gitlab-events-enabled").checked,
@@ -234,7 +234,7 @@ export function createGitLabNotifications({env, runtime, workspaceUI, roomsUI, s
 
   function editGitLabTodos() {
     const ws = workspaceUI.workspaceView;
-    if (!ws?.gitlabDraft || gitlabSettingsBusy(ws)) { renderGitLabEvents(); return; }
+    if (!ws?.gitlabDraft || gitlabSettingsBusy(ws)) { renderNotifications(); return; }
     Object.assign(ws.gitlabDraft.todos, { enabled: $("gitlab-todos-enabled").checked,
       filter: { reasons: gitlabTodoReasons.filter(value => $(`gitlab-todos-reason-${value}`).checked), types: gitlabTodoTypes.filter(value => $(`gitlab-todos-type-${value}`).checked) } });
     editGitLabConfig();
@@ -312,14 +312,14 @@ export function createGitLabNotifications({env, runtime, workspaceUI, roomsUI, s
   async function editGitLabShared(field) {
     if (disposed) return;
     const ws = workspaceUI.workspaceView;
-    if (!ws?.gitlabDraft || $("gitlab-shared-fields").disabled) { renderGitLabEvents(); return; }
+    if (!ws?.gitlabDraft || $("gitlab-shared-fields").disabled) { renderNotifications(); return; }
     const draft = ws.gitlabDraft;
     if (field === "connection") {
       const id = $("gitlab-connection").value;
       if (id && ws.gitlabPlatforms) {
         const revision = ws.gitlabRevision = (ws.gitlabRevision || 0) + 1;
         const epoch = state.catalog.service_epoch;
-        ws.gitlabSending = "select"; renderGitLabEvents();
+        ws.gitlabSending = "select"; renderNotifications();
         try {
           const params = new URLSearchParams({service_epoch:epoch,caller_id:ws.operator,...ws.room,platform_id:id,...notificationTargetQuery(activeNotificationTarget(ws))});
           const view = await request(`/v1/platform/gitlab/notifications?${params}`);
@@ -329,7 +329,7 @@ export function createGitLabNotifications({env, runtime, workspaceUI, roomsUI, s
           if (disposed || ws !== workspaceUI.workspaceView || ws.gitlabRevision !== revision) return;
           ws.gitlabError = "平台通知设置暂不可读，请重新选择。";
         } finally {
-          if (!disposed && ws === workspaceUI.workspaceView && ws.gitlabRevision === revision) { ws.gitlabRevision++; ws.gitlabSending = false; renderGitLabEvents(); }
+          if (!disposed && ws === workspaceUI.workspaceView && ws.gitlabRevision === revision) { ws.gitlabRevision++; ws.gitlabSending = false; renderNotifications(); }
         }
         return;
       }
@@ -366,7 +366,7 @@ export function createGitLabNotifications({env, runtime, workspaceUI, roomsUI, s
     ws.gitlabRevision = (ws.gitlabRevision || 0) + 1; ws.gitlabSending = action; ws.gitlabError = "";
     const revision=ws.gitlabRevision;
     const current=()=>!disposed && notificationContextCurrent(ws,scope,payload.service_epoch) && ws.gitlabRevision===revision;
-    renderGitLabEvents();
+    renderNotifications();
     try {
       const view = await request(`/v1/platform/gitlab/notifications/${action}`, payload);
       if (!current()) return;
@@ -382,15 +382,15 @@ export function createGitLabNotifications({env, runtime, workspaceUI, roomsUI, s
       ws.gitlabSending = false; await loadNotificationSubscriptions(state.catalog, ws);
     } finally {
       ws.notificationWrites?.delete(scope);
-      if (current()) { ws.gitlabRevision++; ws.gitlabSending = false; renderGitLabEvents(); }
-      else if(!disposed && ws===workspaceUI.workspaceView)renderGitLabEvents();
+      if (current()) { ws.gitlabRevision++; ws.gitlabSending = false; renderNotifications(); }
+      else if(!disposed && ws===workspaceUI.workspaceView)renderNotifications();
     }
   }
 
   async function select(ws, platformID, target, valid) {
     const key=ws.notificationScope,epoch=state.catalog?.service_epoch;
     const revision=ws.gitlabRevision=(ws.gitlabRevision || 0)+1;
-    ws.gitlabSending="select";renderGitLabEvents();
+    ws.gitlabSending="select";renderNotifications();
     try{
       const params=new URLSearchParams({service_epoch:epoch,caller_id:ws.operator,...ws.room,platform_id:platformID,...notificationTargetQuery(target)});
       const view=await request(`/v1/platform/gitlab/notifications?${params}`);
@@ -463,7 +463,68 @@ export function createGitLabNotifications({env, runtime, workspaceUI, roomsUI, s
 
     $("gitlab-manage-platforms").addEventListener("click", () => settingsUI.openSettings("platforms"));
   }
+
+  function coordinatorState(ws) {return {revision:ws?.gitlabRevision,sending:ws?.gitlabSending,connected:ws?.gitlabConnected,dirty:ws?.gitlabDirty,
+    draft:ws?.gitlabDraft && {platform_id:ws.gitlabDraft.platform_id,target:ws.gitlabDraft.target,enabled:ws.gitlabDraft.enabled}};}
+  function coordinatorRemember(ws) {if(ws.gitlabDirty){ws.notificationDrafts.set(ws.notificationScope,{config:structuredClone(ws.gitlabDraft),view:structuredClone(ws.gitlab),conflict:ws.notificationObservationConflict===ws.notificationScope,emptyTypes:ws.eventsEmptyTypes});return true};return false;}
+  function coordinatorAcceptList(ws,data,revision,active) {
+    ws.gitlabPlatforms=(data.gitlab_platforms || []).map(v=>({...v,provider:"gitlab"}));
+    if(active && !ws.notificationToggle && !ws.gitlabSending && revision===ws.gitlabRevision){const next=ws.gitlabPlatforms.find(v=>v.platform_id===ws.notificationPlatformID && sameNotificationTarget(v.config.target,activeNotificationTarget(ws)));if(next)acceptGitLabView(ws,next)}
+  }
+  function coordinatorReset(ws) {
+    stop();ws.gitlabRevision=(ws.gitlabRevision || 0)+1;ws.gitlabSending=false;
+    ws.gitlab=null;ws.gitlabDraft=null;ws.events=null;ws.todos=null;ws.gitlabConnected=false;ws.gitlabDirty=false;ws.eventsEmptyTypes=false;ws.gitlabBackfillEditing=false;ws.gitlabError="";ws.gitlabFeedback="";ws.gitlabProjectDirectory=null;
+  }
+  function coordinatorError(view) {return Object.values(view?.errors || {}).find(Boolean) || view?.events?.target_error_code || view?.todos?.target_error_code || view?.events?.error_code || view?.todos?.error_code || view?.events?.delivery_error_code || view?.todos?.delivery_error_code;}
+  function coordinatorDescription(config) {const content=[config.todos?.enabled ? "我的待办" : "",config.events?.enabled ? "项目互动" : ""].filter(Boolean).join("、");return `${config.enabled ? "" : "已暂停 · "}${content || "未选择内容"}`;}
+  async function toggleGroupNotification(ws, item, enabled, target=activeNotificationTarget(ws)) {
+    if(ws!==workspaceUI.workspaceView || !ws.notificationsConnected || ws.notificationToggle || ws.gitlabSending || ws.messagesSending || roomsUI.managementBusy())return;
+    const view=(ws.gitlabPlatforms || []).find(v=>v.platform_id===item.id && sameNotificationTarget(v.config.target,target));
+    if(!view || !notificationConfigured(item,view) || notificationWritePending(ws,notificationScopeKey(target,item.id)))return;
+    const epoch=state.catalog.service_epoch,scope=ws.notificationScope,key=notificationScopeKey(target,item.id);
+    beginNotificationWrite(ws,key);
+    const revisionKey="gitlabRevision";ws[revisionKey]=(ws[revisionKey] || 0)+1;
+    const revision=ws[revisionKey];
+    // A confirmed local total-switch change can advance this draft only when
+    // its submitted view exactly matches the draft's original observation.
+    const ownDraftObservation=ws.gitlab?.version===view.version && gitlabConfigKey(ws.gitlab.config)===gitlabConfigKey(view.config);
+    const current=()=>notificationContextCurrent(ws,scope,epoch) && ws[revisionKey]===revision;
+    ws.notificationToggle=item.id;ws.notificationToggleTarget=target;ws.notificationToggleEnabled=enabled;ws.notificationToggleError=null;renderNotifications();
+    try {
+      const body={service_epoch:epoch,caller:{kind:"human",id:ws.operator},...ws.room,config:{...structuredClone(view.config),enabled,target:notificationRequestTarget(target)}};
+      Object.assign(body,{platform_id:item.id,version:view.version});
+      const next=await request("/v1/platform/gitlab/notifications/configure",body,undefined,50000);
+      if(!current())return;
+      if(!sameNotificationTarget(next.config.target,target) || next.config.platform_id!==item.id)throw Error("Notification scope mismatch");
+      {
+        ws.gitlabPlatforms=[...(ws.gitlabPlatforms || []).filter(v=>notificationScopeKey(v.config.target,v.platform_id)!==key),next];
+        if(ws.gitlab?.config.platform_id===item.id && sameNotificationTarget(activeNotificationTarget(ws),target)){
+          if(ws.gitlabDirty && ownDraftObservation){ws.gitlab=next;ws.gitlabDraft.enabled=next.config.enabled;}
+          acceptGitLabView(ws,next);
+        }
+      }
+    }catch(error){
+      if(current())ws.notificationToggleError={key,message:error.code==="request" ? "请先在详情完善接收设置" : error.code==="conflict" ? "设置已变化，请核对后重试" : "结果未确认，请刷新"};
+    }finally{
+      ws.notificationWrites?.delete(key);
+      if(current()){ws[revisionKey]++;ws.notificationToggle=null;await connectionsUI.refreshPlatformState();renderNotifications();}
+      else if(ws===workspaceUI.workspaceView)renderNotifications();
+    }
+  }
+
   return {
+    projectFocus:()=>$("gitlab-project-summary"),
+    summary:data=>data.scan ? [`历史检查中（第 ${data.scan.next_page} 页）`] : [],
+    channel:"gitlab",supports:item=>(typeof item==="string" ? item : item?.provider)==="gitlab",
+    coordinatorState,rememberDraft:coordinatorRemember,acceptList:coordinatorAcceptList,resetScope:coordinatorReset,
+    views:ws=>ws?.gitlabPlatforms || [],readFailed:ws=>{ws.gitlabConnected=false},
+    configured:view=>!!view?.version || !!view?.events?.subscription_id || !!view?.todos?.subscription_id,
+    issue:coordinatorError,pending:view=>Object.values(view?.pending || {}).some(Boolean),description:coordinatorDescription,
+    toggle:toggleGroupNotification,
+    resetConflict(ws){ws.gitlabDirty=false;ws.eventsEmptyTypes=false;ws.gitlabError=""},
+    clearDirty(ws){ws.gitlabDirty=false},
+    cancelSelect(ws){if(ws.gitlabSending==="select"){ws.gitlabRevision++;ws.gitlabSending=false}},
+    prepareAddition(ws){if(ws.gitlabConnected&&!ws.gitlab?.version){ws.gitlabDraft.enabled=true;ws.gitlabDraft.todos.enabled=true;ws.gitlabDirty=true}},
     mount, render, select, stop,
     dispose() { stop(); disposed=true; },
     config: gitlabConfig, configKey: gitlabConfigKey, accept: acceptGitLabView, change: changeGitLabSettings,

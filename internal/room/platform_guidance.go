@@ -9,14 +9,14 @@ import (
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
 
-const gitlabGuidanceUnavailable = "GitLab is unavailable in this deployment. Ask the service administrator; account authorization cannot enable it."
-
 // Derived under the existing manager gate; no readiness/permission cache and no
 // remote or credential reads. Compiled-but-disabled setup must not suggest login.
 func (m *roomManager) disabledPlatformGuidanceLocked() map[string]string {
 	disabled := map[string]string{}
-	if m.platformEnabled("gitlab") && !m.gitlabEnabled() {
-		disabled["gitlab"] = gitlabGuidanceUnavailable
+	for provider, connection := range m.connectionProviders {
+		if connection.OAuthSetup != nil && !m.sourceEnabled(provider) {
+			disabled[provider] = connection.OAuthSetup.UnavailableGuidance
+		}
 	}
 	return disabled
 }
@@ -75,11 +75,15 @@ func (s *service) currentPlatformGuidance() []platforms.GuidanceView {
 // Single-Room assembly uses the same original deployment policy as the manager.
 // Keep its provider-specific projection out of the generic service constructor.
 func platformGuidanceReader(config serviceConfig) func() []platforms.GuidanceView {
-	catalog, applications := config.platformCatalog, config.gitlabApplications
+	catalog := config.platformCatalog
 	return func() []platforms.GuidanceView {
 		disabled := map[string]string{}
-		if _, unavailable := applications.(registry.UnavailableOAuthApplications); unavailable {
-			disabled["gitlab"] = gitlabGuidanceUnavailable
+		for _, d := range catalog.Definitions() {
+			if d.Connection != nil && d.Connection.OAuthSetup != nil {
+				if _, unavailable := config.applicationSource(d.Type.Provider).(registry.UnavailableOAuthApplications); unavailable {
+					disabled[d.Type.Provider] = d.Connection.OAuthSetup.UnavailableGuidance
+				}
+			}
 		}
 		return catalog.GuidanceViews(disabled)
 	}

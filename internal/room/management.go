@@ -176,60 +176,59 @@ type roomManager struct {
 	environmentInputs   map[string]map[*environmentInputStream]bool
 	calendars           *CalendarService
 
-	catalog                  atomic.Pointer[roomsCatalogSnapshot]
-	updates                  *uiUpdateHub
-	agentNames               *agentNameRegistry
-	modelControl             *modelController
-	onboardingRunning        map[string]bool
-	settings                 *systemSettings
-	toolCatalog              []tool.Definition
-	platformCalls            platforms.Calls[*platformCall]
-	platformMemberChanges    map[MemberIdentity]bool
-	larkPermissionChecks     map[string]larkPlatformCapabilityResult
-	platforms                *registry.Manager
-	nativeConnects           map[string]*nativeConnectSession
-	oauthFlights             map[string]*oauthRefreshFlight
-	oauthLeases              map[string]map[*gitlabTokenLease]bool
-	larkAuthSessions         map[string]*larkAuthSession
-	scionAuthSessions        map[string]*scionAuthSession
-	gitlabAuthSessions       map[string]*gitlabAuthSession
-	platformCatalog          *platforms.Catalog
-	connectionProviders      map[string]connectionProvider
-	referenceAdapters        map[string]referenceAdapterFactory
-	referenceResolvers       map[string]followupResolver
-	referenceExecutors       map[string]referenceActionPreparer
-	actionResolvers          map[string]actionTargetResolver
-	inboxAdmissionResolvers  map[string]inboxAdmissionResolver
-	bindingEvidencePreparers map[string]bindingEvidencePreparer
-	toolBindingPreparers     map[string]bindingEvidencePreparer
-	platformProject          func(context.Context, string, string, workspaceSecret) (int64, error)
-	notifications            *notification.Manager
-	notificationAdapters     map[notification.SourceID]notificationAdapter
-	gitlabNotifications      map[RoomIdentity]map[notificationScope]gitlabNotificationRecord
-	gitlabConfiguring        map[platformNotificationKey]bool
-	platformHTTP             http.RoundTripper // offline built-in HTTP seam; never used by agent tools
-	workspaceRoots           *[]string         // nil defaults to service account home; empty disables external binding
-	workspaceProtected       []string
-	workspaceRun             platform.Execute // offline subprocess seam; no public configuration hook
-	teams                    map[string]teamDefinition
-	defaultRuntime           *teamRuntime // Used only to create new direct conversations.
-	teamsDir                 string
-	mu                       sync.Mutex
-	shutdownGate             sync.Mutex
-	store                    *Store // reuse atomic snapshot replacement and commit-unknown latch
-	epoch                    string
-	index                    roomsIndex
-	maxTurns                 uint64
-	config                   serviceConfig
-	factory                  func(string, string, serviceConfig) (*service, error)
-	runtimes                 map[RoomIdentity]*roomRuntime
-	busy                     bool
-	closing                  bool
-	operationDone            chan struct{}
-	recoveryStarted          bool
-	connectNotifyCancel      context.CancelFunc
-	connectNotifyDone        chan struct{}
-	connectNotifyWake        chan struct{}
+	catalog                   atomic.Pointer[roomsCatalogSnapshot]
+	updates                   *uiUpdateHub
+	agentNames                *agentNameRegistry
+	modelControl              *modelController
+	onboardingRunning         map[string]bool
+	settings                  *systemSettings
+	toolCatalog               []tool.Definition
+	platformCalls             platforms.Calls[*platformCall]
+	platformMemberChanges     map[MemberIdentity]bool
+	capabilityChecks          map[string]platformCapabilityResult
+	platforms                 *registry.Manager
+	nativeConnects            map[string]*nativeConnectSession
+	oauthFlights              map[string]*oauthRefreshFlight
+	oauthLeases               map[string]map[*oauthTokenLease]bool
+	profileAuthSessions       map[string]*profileAuthSession
+	authenticationRuns        map[string]authenticationRun
+	platformCatalog           *platforms.Catalog
+	connectionProviders       map[string]connectionProvider
+	referenceAdapters         map[string]referenceAdapterFactory
+	referenceResolvers        map[string]followupResolver
+	referenceExecutors        map[string]referenceActionPreparer
+	actionResolvers           map[string]actionTargetResolver
+	inboxAdmissionResolvers   map[string]inboxAdmissionResolver
+	bindingEvidencePreparers  map[string]bindingEvidencePreparer
+	toolBindingPreparers      map[string]bindingEvidencePreparer
+	platformProject           func(context.Context, string, string, workspaceSecret) (int64, error)
+	notifications             *notification.Manager
+	notificationAdapters      map[notification.SourceID]notificationAdapter
+	notificationGroups        map[RoomIdentity]map[notificationScope]notificationGroupRecord
+	notificationGroupApplying map[platformNotificationKey]bool
+	platformHTTP              http.RoundTripper // offline built-in HTTP seam; never used by agent tools
+	workspaceRoots            *[]string         // nil defaults to service account home; empty disables external binding
+	workspaceProtected        []string
+	workspaceRun              platform.Execute // offline subprocess seam; no public configuration hook
+	teams                     map[string]teamDefinition
+	defaultRuntime            *teamRuntime // Used only to create new direct conversations.
+	teamsDir                  string
+	mu                        sync.Mutex
+	shutdownGate              sync.Mutex
+	store                     *Store // reuse atomic snapshot replacement and commit-unknown latch
+	epoch                     string
+	index                     roomsIndex
+	maxTurns                  uint64
+	config                    serviceConfig
+	factory                   func(string, string, serviceConfig) (*service, error)
+	runtimes                  map[RoomIdentity]*roomRuntime
+	busy                      bool
+	closing                   bool
+	operationDone             chan struct{}
+	recoveryStarted           bool
+	connectNotifyCancel       context.CancelFunc
+	connectNotifyDone         chan struct{}
+	connectNotifyWake         chan struct{}
 }
 
 func openRoomManagerWithCatalog(dir string, maxTurns uint64, upgrade *inputUpgradeOptions, catalog *platforms.Catalog) (_ *roomManager, err error) {
@@ -405,7 +404,7 @@ func (m *roomManager) validateIndexState(checkRoomSnapshots bool) error {
 			if e.Initialization == nil {
 				return ErrInvalid
 			}
-			if err := validateInitialization(e, *e.Initialization); err != nil {
+			if err := validateInitialization(e, *e.Initialization, m.platformCatalog); err != nil {
 				return err
 			}
 		case "ready":
@@ -416,7 +415,7 @@ func (m *roomManager) validateIndexState(checkRoomSnapshots bool) error {
 			if err := readSnapshot(filepath.Join(m.roomDir(e.RoomID), "room-config.json"), &c, maxPrivateFileBytes); err != nil {
 				return err
 			}
-			if err := validateInitialization(e, roomInitialization{Config: c}); err != nil {
+			if err := validateInitialization(e, roomInitialization{Config: c}, m.platformCatalog); err != nil {
 				return err
 			}
 			if checkRoomSnapshots {
@@ -443,7 +442,7 @@ func (m *roomManager) validateIndexState(checkRoomSnapshots bool) error {
 	return m.validateWorkspaceOperations()
 }
 
-func validateInitialization(e roomIndexEntry, init roomInitialization) error {
+func validateInitialization(e roomIndexEntry, init roomInitialization, catalogs ...*platforms.Catalog) error {
 	c := init.Config
 	if _, err := c.Scheduling.effective(); err != nil {
 		return err
@@ -464,7 +463,7 @@ func validateInitialization(e roomIndexEntry, init roomInitialization) error {
 	if c.Runtime == nil {
 		return fmt.Errorf("%w: missing runtime snapshot", ErrInvalid)
 	}
-	if err := validateWorkspaceSnapshot(c); err != nil {
+	if err := validateWorkspaceSnapshot(c, catalogs...); err != nil {
 		return err
 	}
 	if err := validateTeamRuntime(*c.Runtime); err != nil {
@@ -718,17 +717,31 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	if !m.gitlabEnabled() && (strings.HasPrefix(r.URL.Path, "/v1/platforms/gitlab/") || strings.HasPrefix(r.URL.Path, "/v1/platform/gitlab/")) {
-		writeAPIError(w, hostToolUnavailable("managed_gitlab"))
+	for _, prefix := range []string{"/v1/platforms/", "/v1/platform/"} {
+		if strings.HasPrefix(r.URL.Path, prefix) {
+			provider, _, scoped := strings.Cut(strings.TrimPrefix(r.URL.Path, prefix), "/")
+			if scoped && m.connectionProviders[provider].Runtime.OAuthAccess != nil && !m.sourceEnabled(provider) {
+				writeAPIError(w, hostToolUnavailable("managed_"+provider))
+				return
+			}
+		}
+	}
+
+	if provider, action, ok := m.platformCatalog.BrowserAuthorizationRoute(r.URL.Path); ok && (action == "callback" || action == "complete") {
+		m.serveBrowserAuthorization(w, r, provider, action)
 		return
 	}
-	if r.URL.Path == gitlabCallbackPath || r.URL.Path == gitlabCompletePath {
-		m.serveGitLabAuth(w, r)
-		return
-	}
+
 	if !sameOrigin(r) {
 		writeAPIError(w, ErrIdentity)
 		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/platform/") {
+		provider, _, scoped := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v1/platform/"), "/")
+		if scoped && provider != "notifications" && !m.platformEnabled(provider) {
+			http.NotFound(w, r)
+			return
+		}
 	}
 	if r.URL.Path == "/v1/updates" {
 		m.serveUIUpdates(w, r)
@@ -795,40 +808,38 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.serveRuntime(w, r)
 		return
 	}
+	if provider, route, ok := m.platformCatalog.QueryRoute(r.URL.Path); ok {
+		m.serveAccountQuery(w, r, provider, route)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/v1/platforms") {
 		m.servePlatforms(w, r)
 		return
 	}
-	if r.URL.Path == "/v1/platform/lark/target" || r.URL.Path == "/v1/platform/lark/messages" || r.URL.Path == "/v1/platform/lark/message" {
-		m.serveLarkRead(w, r)
+	if provider, route, app, ok := m.platformCatalog.ToolReadRoute(r.URL.Path); ok {
+		m.servePlatformToolRead(w, r, provider, route, app)
 		return
 	}
-	if r.URL.Path == "/v1/platform/lark/chats" {
-		m.serveLarkChats(w, r)
+	if provider, app, ok := m.platformCatalog.DirectoryRoute(r.URL.Path); ok {
+		m.serveDirectory(w, r, provider, app)
 		return
 	}
+
 	if r.URL.Path == "/v1/rooms/shared-inbox" {
 		m.serveSharedInbox(w, r)
 		return
 	}
-	if r.URL.Path == "/v1/platform/gitlab/projects" {
-		m.serveGitLabProjects(w, r)
-		return
-	}
-	if r.URL.Path == "/v1/platform/scion/repositories" {
-		m.serveScionRepositories(w, r)
-		return
-	}
-	if r.URL.Path == "/v1/platform/scion/workspace/retry" {
-		m.serveScionWorkspaceRetry(w, r)
+
+	if native, ok := m.notificationWorkspaceApplication(); ok && r.URL.Path == native.RetryPath {
+		m.serveNotificationWorkspaceRetry(w, r)
 		return
 	}
 	if r.URL.Path == "/v1/platform/attachments" {
 		m.servePlatformAttachment(w, r)
 		return
 	}
-	if r.URL.Path == "/v1/platform/gitlab/notifications" || r.URL.Path == "/v1/platform/gitlab/notifications/configure" || r.URL.Path == "/v1/platform/gitlab/notifications/sync" {
-		m.serveGitLabNotifications(w, r)
+	if m.platformCatalog.NotificationGroupRoute(r.URL.Path) != nil {
+		m.serveNotificationGroup(w, r)
 		return
 	}
 	if r.URL.Path == "/v1/platform/notifications" || r.URL.Path == "/v1/platform/notifications/configure" || r.URL.Path == "/v1/platform/notifications/sync" || r.URL.Path == "/v1/platform/notifications/verify" {

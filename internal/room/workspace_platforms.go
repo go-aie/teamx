@@ -11,7 +11,7 @@ import (
 // Requires manager.mu. The caller supplies a validated effective Workspace or a
 // pending operator target, never an agent-selected connection or target URL.
 func (m *roomManager) resolveWorkspacePlatformLocked(owner RoomIdentity, w workspaceConfig) (projectPlatformResolution, error) {
-	normalized, err := normalizeWorkspace(w, true)
+	normalized, err := normalizeWorkspace(w, true, m.platformCatalog)
 	if err != nil || normalized.Binding == nil {
 		return projectPlatformResolution{}, ErrRequest
 	}
@@ -52,7 +52,7 @@ func (m *roomManager) prepareWorkspacePlatform(ctx context.Context, req *workspa
 		m.mu.Unlock()
 		return err
 	}
-	normalized, err := normalizeWorkspace(req.Target, true)
+	normalized, err := normalizeWorkspace(req.Target, true, m.platformCatalog)
 	if err != nil {
 		m.mu.Unlock()
 		return err
@@ -88,7 +88,7 @@ func (m *roomManager) prepareWorkspacePlatform(ctx context.Context, req *workspa
 		return err
 	}
 
-	normalized, err = normalizeWorkspace(req.Target, true)
+	normalized, err = normalizeWorkspace(req.Target, true, m.platformCatalog)
 	if err != nil {
 		return err
 	}
@@ -98,10 +98,10 @@ func (m *roomManager) prepareWorkspacePlatform(ctx context.Context, req *workspa
 	}
 	host := m.workspaceHost(resolved, m.platformWorkspaceExecute(req.RoomIdentity, normalized, runPreparation))
 	if app.Isolated {
-		host.Run = m.platformWorkspaceExecute(req.RoomIdentity, normalized, runScionPreparation)
+		host.Run = m.platformWorkspaceExecute(req.RoomIdentity, normalized, runIsolatedPreparation)
 	}
 	host.VerifyProject = func(ctx context.Context, project string) (int64, error) {
-		return m.verifyGitlabAccountProject(ctx, req.RoomIdentity, resolved.account, platform.Secret{}, project, verify)
+		return m.verifyAccountProject(ctx, req.RoomIdentity, resolved.account, platform.Secret{}, project, verify)
 	}
 	result, err := app.Verify(ctx, host, workspaceApplicationRequest(managedRoomConfig{RoomIdentity: req.RoomIdentity, Workspace: &normalized}, true))
 	if err != nil {

@@ -57,7 +57,7 @@ func chooseGitLabProject(t *testing.T, m *roomManager, req platformSelectionRequ
 	v := selectionCall(t, m, "start", req, false)
 	q := selectionQuery(req, true)
 	q.Version = v.Version
-	q.Draft = &platformSelectionDraft{ProjectID: 7, ProjectPath: "team/project", EventsFilter: selectionValue(&gitlab.EventsFilter{Types: []string{"note"}})}
+	q.Draft = &platformSelectionDraft{ProjectID: 7, ProjectPath: "team/project", EventsFilter: selectionValue(selectionValue(gitlab.EventsFilter{Types: []string{"note"}}))}
 	v = selectionCall(t, m, "update", q, true)
 	q.Draft = nil
 	q.Version = v.Version
@@ -103,7 +103,7 @@ func TestGitLabProjectSelectionAndMemberCLIExactTarget(t *testing.T) {
 		t.Fatal(err, out.String())
 	}
 	var op platformMemberOperation
-	if json.Unmarshal(out.Bytes(), &op) != nil || op.Status != "completed" || op.Project == nil || op.Project.ID != 7 {
+	if json.Unmarshal(out.Bytes(), &op) != nil || op.Status != "completed" || op.Project == nil || selectionProject(op.Project).ID != 7 {
 		t.Fatal(out.String())
 	}
 	after := gitlabMemberGet(t, m, req)
@@ -253,7 +253,7 @@ func TestGitLabProjectConfigurationRejectsMismatchedIDAndPreservesSources(t *tes
 	req.Input.EventsEnabled = boolPointer(true)
 	req.Input.ProjectID = 7
 	req.Input.ProjectPath = "team/project"
-	req.Input.EventsFilter = &gitlab.EventsFilter{Types: []string{"note"}}
+	req.Input.EventsFilter = selectionValue(gitlab.EventsFilter{Types: []string{"note"}})
 	// A renamed project is rejected before the unknown fence or desired settings.
 	req.Input.ProjectPath = "other/project"
 	if w := managerHTTP(m, "/v1/platforms/member/notifications", req); w.Code != 409 {
@@ -287,20 +287,21 @@ func TestGitLabMemberSourceAndFilterPatches(t *testing.T) {
 	req := memberConfigurationRequest()
 	m := memberNotificationRulesFixture()
 	n := gitlabNotificationView{Version: 5, Config: gitlab.NotificationConfig{Enabled: true, PlatformID: req.Input.PlatformID, Target: platformMemberTarget(req.member()), IntervalSeconds: 61, Events: gitlab.EventSettings{Enabled: true, Project: "team/old", Filter: gitlab.EventsFilter{Types: []string{"push"}}}, Todos: gitlab.TodoSettings{Enabled: true, Filter: gitlab.TodosFilter{Reasons: []string{"assigned"}, Types: []string{"work_item"}}}}}
-	v := platformMemberView{MemberIdentity: req.member(), PlatformID: req.Input.PlatformID, GitLab: &n}
+	v := platformMemberView{MemberIdentity: req.member(), PlatformID: req.Input.PlatformID, Group: groupViewForTest(n)}
 	in := *req.Input
 	in.TodosEnabled = nil
 	in.EventsEnabled = boolPointer(true)
 	in.ProjectID = 7
 	in.ProjectPath = "team/project"
-	in.EventsFilter = &gitlab.EventsFilter{Types: []string{"note"}}
-	in.TodosFilter = &gitlab.TodosFilter{Reasons: []string{"mentioned"}}
+	in.EventsFilter = selectionValue(gitlab.EventsFilter{Types: []string{"note"}})
+	in.TodosFilter = selectionValue(gitlab.TodosFilter{Reasons: []string{"mentioned"}})
 	req.Input = &in
 	cfg, err := m.gitlabMemberNotificationConfigLocked(v, req)
 	if err != nil || cfg.Events.Project != "team/project" || cfg.Events.Filter.Types[0] != "note" || !cfg.Todos.Enabled || cfg.Todos.Filter.Reasons[0] != "mentioned" || cfg.Todos.Filter.Types[0] != "work_item" || cfg.IntervalSeconds != 61 {
 		t.Fatal(cfg, err)
 	}
 	n.Config.Enabled = false
+	v.Group = groupViewForTest(n)
 	if _, err = m.gitlabMemberNotificationConfigLocked(v, req); err == nil {
 		t.Fatal("implicitly enabled dormant todos")
 	}

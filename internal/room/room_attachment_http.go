@@ -107,7 +107,7 @@ func (s *service) serveRoomAttachments(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	info = ServiceInfo{RoomIdentity: RoomIdentity{RoomID: q.Get("room_id"), RoomInstance: q.Get("room_instance")}, ServiceEpoch: q.Get("service_epoch")}
-	caller = Caller{Author: Author{"human", q.Get("caller_id")}}
+	caller = Caller{Author: Author{Kind: "human", ID: q.Get("caller_id")}}
 	id = q.Get("attachment_id")
 	if !s.attachmentHTTPIdentity(r, info, caller) {
 		writeAPIError(w, ErrIdentity)

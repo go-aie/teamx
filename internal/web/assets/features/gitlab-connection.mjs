@@ -1,14 +1,14 @@
 import {createGitLabApplicationForm,ensureGitLabApplication} from "./gitlab-application-form.mjs";
 import { spaceURL, spaceCapabilities } from "../space-context.mjs";
 // GitLab application setup and OAuth authorization lifecycle.
-export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI, onboardingUI }) {
+export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI, onboardingUI, sourceState }) {
   const { document, window, Option, request } = env;
   const { state, $, setSelectOptions } = runtime;
   let disposed = false;
   const currentForm = version => !disposed && version === connectionsUI.platforms.formVersion;
   createGitLabApplicationForm({env,root:$("gitlab-setup")});
 
-  const managedApplication = () => spaceCapabilities().gitlab_application_management === false || connectionsUI.platforms.gitlabSetup?.managed_application === true;
+  const managedApplication = () => spaceCapabilities().gitlab_application_management === false || sourceState.gitlabSetup?.managed_application === true;
   let serviceApplications = [];
   const returnKey="teamx.gitlab-authorization";
   function clearSavedAuthorization() {try{runtime.storage?.removeItem(returnKey);}catch{}}
@@ -31,7 +31,7 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
     const item=connectionsUI.platforms.items.find(item=>item.id===ref.platform_id);
     await connectionsUI.editPlatform(item);
     if (disposed) return;
-    connectionsUI.platforms.gitlabAuth={session_id:ref.session_id,platform_id:ref.platform_id,onboarding_id:ref.onboarding_id,affected:[],requestedScopes:["api"]};
+    sourceState.gitlabAuth={session_id:ref.session_id,platform_id:ref.platform_id,onboarding_id:ref.onboarding_id,affected:[],requestedScopes:["api"]};
     renderGitLabAccount();await refreshAuthorization();
   }
 
@@ -45,15 +45,15 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
   let gitlabEditingApplication = false;
 
   function renderGitLabReuse() {
-    const prepared=connectionsUI.platforms.gitlabSetup, status=prepared?.status, creating=!connectionsUI.platforms.selected;
-    $("gitlab-reuse").hidden=(!creating && status!=="application_incompatible") || !prepared || connectionsUI.connectionIsLark() || connectionsUI.connectionIsScion();
+    const prepared=sourceState.gitlabSetup, status=prepared?.status, creating=!connectionsUI.platforms.selected;
+    $("gitlab-reuse").hidden=(!creating && status!=="application_incompatible") || !prepared || connectionsUI.connectionIsProfile() || connectionsUI.connectionIsRepository();
     const candidates=prepared?.applications || [], compatible=candidates.filter(c=>c.callback_compatible && !c.missing_scopes?.length);
     const missingScopes=[...new Set(candidates.flatMap(c=>c.missing_scopes || []))];
     const reason=[candidates.some(c=>!c.callback_compatible) ? "回调地址不匹配" : "",missingScopes.length ? `缺少权限 ${missingScopes.join(" + ")}` : ""].filter(Boolean).join("；") || "GitLab 应用配置不兼容";
     $("gitlab-repair-application").hidden=creating || status!=="application_incompatible" || !connectionsUI.platforms.selected?.authorization_status || gitlabEditingApplication;
-    $("gitlab-repair-application").disabled=connectionsUI.platforms.sending || !!connectionsUI.platforms.gitlabPending || !!connectionsUI.platforms.gitlabAuth;
+    $("gitlab-repair-application").disabled=connectionsUI.platforms.sending || !!sourceState.gitlabPending || !!sourceState.gitlabAuth;
     $("gitlab-application-choice").hidden=!creating || status!=="application_selection_required";
-    setSelectOptions("gitlab-application",[new Option("选择兼容应用",""),...compatible.map(c=>new Option(`Application ID · ${c.client_id}`,c.application_id))],connectionsUI.platforms.gitlabApplicationID || "");
+    setSelectOptions("gitlab-application",[new Option("选择兼容应用",""),...compatible.map(c=>new Option(`Application ID · ${c.client_id}`,c.application_id))],sourceState.gitlabApplicationID || "");
     $("gitlab-reuse-summary").textContent=status==="ready" ? "复用此实例的已配置应用，新平台的账号需单独授权。" : status==="application_selection_required" ? "此实例有多个兼容应用，请明确选择一个后登录。" : status==="application_incompatible" ? `${reason}。${creating ? "请先到已有平台的「修改应用配置」中更新。" : "请修改应用配置后重新授权。"}` : "此实例尚无兼容应用，请完成下方应用配置并核验所有者。";
     $("gitlab-compatibility-details").hidden=status!=="application_incompatible" || !candidates.length;
     $("gitlab-application-issues").replaceChildren(...(status==="application_incompatible" ? candidates.map(c=>{
@@ -62,15 +62,15 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
   }
 
   function renderGitLabAccount() {
-    if (disposed || connectionsUI.connectionIsLark() || connectionsUI.connectionIsScion()) return;
+    if (disposed || connectionsUI.connectionIsProfile() || connectionsUI.connectionIsRepository()) return;
     settingsUI.renderSettingsNavigation();
-    const item = connectionsUI.platforms.selected, active = !!connectionsUI.platforms.gitlabAuth;
-    const pending = !!connectionsUI.platforms.gitlabPending;
+    const item = connectionsUI.platforms.selected, active = !!sourceState.gitlabAuth;
+    const pending = !!sourceState.gitlabPending;
     const oauth = item?.credential_kind === "oauth";
     const status = item?.authorization_status;
-    const reusable=!item && connectionsUI.platforms.gitlabSetup?.status==="ready";
-    const needsChoice=!item && ["application_selection_required","application_incompatible"].includes(connectionsUI.platforms.gitlabSetup?.status);
-    const incompatible=connectionsUI.platforms.gitlabSetup?.status==="application_incompatible";
+    const reusable=!item && sourceState.gitlabSetup?.status==="ready";
+    const needsChoice=!item && ["application_selection_required","application_incompatible"].includes(sourceState.gitlabSetup?.status);
+    const incompatible=sourceState.gitlabSetup?.status==="application_incompatible";
     const editing=(!status && !reusable) || gitlabEditingApplication;
     const origin=$("connection-url").value.trim().replace(/\/$/,"");
     const connectedAccounts=[...new Set(connectionsUI.platforms.items.filter(c=>c.provider==="gitlab" && c.url===origin).map(c=>c.validation?.username).filter(Boolean))];
@@ -82,7 +82,7 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
     $("gitlab-app-config-row").hidden=!editing;
     $("gitlab-advanced").open=editing;
     $("gitlab-setup").hidden=!editing;
-    $("gitlab-account").textContent = active ? connectionsUI.platforms.gitlabAuth.status === "waiting" ? "等待 GitLab 授权…" : "正在处理授权…" : oauth ? status === "active" ? `已连接 · @${item.validation.username}` : status === "logged_out" ? item.revocation_status === "confirmed" ? "已退出登录" : "本地已断开，远端撤销未确认" : status ? "需要重新授权" : "未连接" : "未连接";
+    $("gitlab-account").textContent = active ? sourceState.gitlabAuth.status === "waiting" ? "等待 GitLab 授权…" : "正在处理授权…" : oauth ? status === "active" ? `已连接 · @${item.validation.username}` : status === "logged_out" ? item.revocation_status === "confirmed" ? "已退出登录" : "本地已断开，远端撤销未确认" : status ? "需要重新授权" : "未连接" : "未连接";
     $("gitlab-login").textContent = status && status !== "logged_out" ? "重新授权" : reusable ? "授权新账号" : onboardingUI.onboarding.active && !$("onboarding-only").checked ? "连接并启用" : "登录 GitLab";
     $("gitlab-login").disabled = active;
     $("connection-validation").hidden = oauth;
@@ -100,7 +100,7 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
     $("gitlab-advanced-title").setAttribute("aria-disabled",String(active || pending || connectionsUI.platforms.sending));
     $("gitlab-import").textContent=hasApp ? "更新并授权" : onboardingUI.onboarding.active && !$("onboarding-only").checked ? "连接并启用" : "连接 GitLab";
     $("gitlab-initial-hint").hidden=hasApp;
-    if (!hasApp && !connectionsUI.platforms.gitlabSetup) $("gitlab-setup").hidden=false;
+    if (!hasApp && !sourceState.gitlabSetup) $("gitlab-setup").hidden=false;
     renderGitLabReuse();onboardingUI.renderOnboarding();
     $("gitlab-service-application-row").hidden=!managedApplication() || serviceApplications.length<2 || !!item;
     if (managedApplication()) $("connection-url-row").hidden=!item && serviceApplications.length!==1;
@@ -108,7 +108,7 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
       for (const id of ["gitlab-app-config-row","gitlab-setup","gitlab-client-fields","gitlab-edit-application","gitlab-edit-cancel","gitlab-repair-application"]) $(id).hidden=true;
       if (spaceCapabilities().managed_repositories === false) { $("gitlab-scope-write-repository").checked=false; $("gitlab-scope-write-repository").disabled=true; }
       $("connection-url").readOnly=true;
-      const ready=connectionsUI.platforms.gitlabSetup?.status === "ready";
+      const ready=sourceState.gitlabSetup?.status === "ready";
       $("gitlab-login").hidden=!ready || pending;
       $("gitlab-reuse").hidden=!!item;
       $("gitlab-reuse-summary").textContent=ready ? "使用服务提供的 GitLab 应用，请授权本人的账号。" : "此 GitLab 暂未接入，请联系管理员配置应用。";
@@ -134,7 +134,7 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
     const editing=$("gitlab-advanced").open && !$("gitlab-setup").hidden;
     $("connection-delete").hidden=!item || !!item.references?.length || editing;
     $("connection-actions").hidden=$("connection-save").hidden && $("connection-delete").hidden;
-    $("connection-save").disabled=connectionsUI.platforms.sending || !!connectionsUI.platforms.gitlabAuth || !!connectionsUI.platforms.gitlabPending || !!item && (!name || name===item.name && !onboardingUI.onboarding.active);
+    $("connection-save").disabled=connectionsUI.platforms.sending || !!sourceState.gitlabAuth || !!sourceState.gitlabPending || !!item && (!name || name===item.name && !onboardingUI.onboarding.active);
   }
 
   function selectedGitLabScopes() {
@@ -149,7 +149,7 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
     const item=connectionsUI.platforms.selected;
     // Existing accounts retain their application's scopes unless explicitly edited.
     const scopes=item?.authorization_status && !gitlabEditingApplication ? {} : {scopes:selectedGitLabScopes()};
-    return {...(item ? {id:item.id,version:item.version} : {origin:$("connection-url").value.trim().replace(/\/$/,"")}),...scopes,...(!item && connectionsUI.platforms.gitlabApplicationID ? {application_id:connectionsUI.platforms.gitlabApplicationID} : {})};
+    return {...(item ? {id:item.id,version:item.version} : {origin:$("connection-url").value.trim().replace(/\/$/,"")}),...scopes,...(!item && sourceState.gitlabApplicationID ? {application_id:sourceState.gitlabApplicationID} : {})};
   }
 
   function gitlabSetupFeedback(message = "", kind = "status") {
@@ -159,43 +159,43 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
   }
 
   async function prepareGitLabPlatform(editApplication = false) {
-    const version = connectionsUI.platforms.formVersion, lookup=++connectionsUI.platforms.gitlabSetupVersion, scopeVersion=gitlabScopeVersion;
+    const version = connectionsUI.platforms.formVersion, lookup=++sourceState.gitlabSetupVersion, scopeVersion=gitlabScopeVersion;
     const wasOpen=$("gitlab-advanced").open;
     const source=gitlabPreparePayload();
     let result;
     try {result = await request("/v1/platforms/gitlab/prepare", connectionsUI.connectionPayload({...source,...(editApplication ? {edit_application:true} : {})}), undefined, 50000);}
-    catch (error) {if (!currentForm(version) || lookup !== connectionsUI.platforms.gitlabSetupVersion) return null;throw error;}
-    if (!currentForm(version) || lookup !== connectionsUI.platforms.gitlabSetupVersion || connectionsUI.connectionIsLark() || connectionsUI.connectionIsScion() || source.origin !== gitlabPreparePayload().origin) return null;
+    catch (error) {if (!currentForm(version) || lookup !== sourceState.gitlabSetupVersion) return null;throw error;}
+    if (!currentForm(version) || lookup !== sourceState.gitlabSetupVersion || connectionsUI.connectionIsProfile() || connectionsUI.connectionIsRepository() || source.origin !== gitlabPreparePayload().origin) return null;
     if (!editApplication && connectionsUI.platforms.selected?.authorization_status && !gitlabEditingApplication && scopeVersion === gitlabScopeVersion && result.scopes) setGitLabScopes(result.scopes);
-    if (!editApplication && connectionsUI.platforms.gitlabEditingImportID === null) {
+    if (!editApplication && sourceState.gitlabEditingImportID === null) {
       $("gitlab-setup").hidden = !!connectionsUI.platforms.selected?.authorization_status;
       if ($("gitlab-advanced").open === wasOpen) $("gitlab-advanced").open=!$("gitlab-setup").hidden;
       if (!$("gitlab-setup").hidden) {
-        connectionsUI.platforms.gitlabEditingImportID=result.client_import_id || "";
+        sourceState.gitlabEditingImportID=result.client_import_id || "";
         if (scopeVersion === gitlabScopeVersion) setGitLabScopes(result.scopes || source.scopes);
         if (!$("gitlab-client-id").value) $("gitlab-client-id").value=result.client_id || "";
       }
     }
     $("gitlab-redirect-uri").value=result.redirect_uri;
     $("gitlab-applications-link").href=result.applications_url;
-    connectionsUI.platforms.gitlabSetup = result;
+    sourceState.gitlabSetup = result;
     connectionsUI.renderPlatformReferences();
     return result;
   }
 
   async function discoverGitLabSetup() {
-    if (connectionsUI.connectionIsLark() || connectionsUI.connectionIsScion()) return;
+    if (connectionsUI.connectionIsProfile() || connectionsUI.connectionIsRepository()) return;
     if (managedApplication() && !connectionsUI.platforms.selected && !$("connection-url").value.trim()) {
       const version=connectionsUI.platforms.formVersion;
       try {
         const query=new URLSearchParams({service_epoch:state.catalog.service_epoch,caller_id:state.operator});
         const result=await request(`/v1/platforms/gitlab/applications?${query}`);
-        if (!currentForm(version) || connectionsUI.connectionIsLark() || connectionsUI.connectionIsScion()) return;
+        if (!currentForm(version) || connectionsUI.connectionIsProfile() || connectionsUI.connectionIsRepository()) return;
         serviceApplications=result.applications || [];
         setSelectOptions("gitlab-service-application",[new Option("选择 GitLab 平台",""),...serviceApplications.map(app=>new Option(app.origin,app.application_id))],serviceApplications.length===1 ? serviceApplications[0].application_id : "");
         if (serviceApplications.length===1) {
           $("connection-url").value=serviceApplications[0].origin;
-          connectionsUI.platforms.gitlabApplicationID=serviceApplications[0].application_id;
+          sourceState.gitlabApplicationID=serviceApplications[0].application_id;
         }
         renderGitLabAccount();
       } catch {if (!currentForm(version)) return;connectionsUI.connectionFeedback("读取 GitLab 平台失败，请返回后重试。","error");return;}
@@ -207,7 +207,7 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
   }
 
   async function requestGitLabApplicationEdit() {
-    if (connectionsUI.platforms.sending || connectionsUI.platforms.gitlabAuth || connectionsUI.platforms.gitlabPending || gitlabEditingApplication) return;
+    if (connectionsUI.platforms.sending || sourceState.gitlabAuth || sourceState.gitlabPending || gitlabEditingApplication) return;
     if (connectionsUI.connectionDirty()) {connectionsUI.connectionFeedback("请先保存名称，再修改应用配置。","error");return;}
     const version=connectionsUI.platforms.formVersion;
     connectionsUI.platforms.sending=true;$("connection-fields").disabled=true;
@@ -216,28 +216,28 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
     try {
       const prepared=await prepareGitLabPlatform(true);if (!prepared) return;
       if (!currentForm(version)) return;
-      connectionsUI.platforms.gitlabPending={action:"configure",version,prepared,affected:prepared.affected || [],title:"修改应用配置将影响以上连接和房间。",confirmLabel:"修改配置"};
+      sourceState.gitlabPending={action:"configure",version,prepared,affected:prepared.affected || [],title:"修改应用配置将影响以上连接和房间。",confirmLabel:"修改配置"};
     } catch {if (!currentForm(version)) return;connectionsUI.connectionFeedback("读取应用配置失败，请重试。", "error");}
     finally {if (!disposed) {connectionsUI.platforms.sending=false;$("connection-fields").disabled=false;$("connection-back").disabled=false;$("close-settings").disabled=false;renderGitLabAccount();}}
   }
 
   function beginGitLabApplicationEdit() {
-    const pending=connectionsUI.platforms.gitlabPending;
+    const pending=sourceState.gitlabPending;
     if (pending?.action!=="configure" || !currentForm(pending.version)) return;
     clearGitLabConfirmation();
     if (connectionsUI.connectionDirty()) {renderGitLabAccount();connectionsUI.connectionFeedback("请先保存名称，再修改应用配置。","error");return;}
     gitlabEditingApplication=true;
-    connectionsUI.platforms.gitlabSetup=pending.prepared;
-    connectionsUI.platforms.gitlabEditingImportID=pending.prepared.client_import_id || "";
+    sourceState.gitlabSetup=pending.prepared;
+    sourceState.gitlabEditingImportID=pending.prepared.client_import_id || "";
     setGitLabScopes(pending.prepared.scopes);
     $("gitlab-client-id").value=pending.prepared.client_id || "";$("gitlab-client-secret").value="";
     connectionsUI.connectionFeedback();gitlabSetupFeedback();renderGitLabAccount();$("gitlab-client-id").focus();
   }
 
   function cancelGitLabApplicationEdit() {
-    if (connectionsUI.platforms.sending || connectionsUI.platforms.gitlabAuth) return;
+    if (connectionsUI.platforms.sending || sourceState.gitlabAuth) return;
     gitlabEditingApplication=false;
-    connectionsUI.platforms.gitlabEditingImportID=null;
+    sourceState.gitlabEditingImportID=null;
     $("gitlab-client-secret").value="";
     gitlabSetupFeedback();renderGitLabAccount();
   }
@@ -251,7 +251,7 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
   }
 
   async function startGitLabAuth(action, candidate = null, popup) {
-    if (connectionsUI.platforms.sending || connectionsUI.platforms.gitlabAuth || connectionsUI.platforms.gitlabPending || connectionsUI.connectionIsLark()) return;
+    if (connectionsUI.platforms.sending || sourceState.gitlabAuth || sourceState.gitlabPending || connectionsUI.connectionIsProfile()) return;
     const item = connectionsUI.platforms.selected, version = connectionsUI.platforms.formVersion;
     if (item && connectionsUI.connectionDirty()) {connectionsUI.connectionFeedback("请先保存名称，再操作授权。", "error");return;}
     if (!item && !$("connection-name").value.trim()) {connectionsUI.connectionInputError("connection-name", "请输入连接名称。");return;}
@@ -273,7 +273,7 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
       if (action === "logout" && (affected.length > 1 || affected.some(c=>c.referenced_rooms?.length))) {
         pending.title="退出登录将暂停以上房间的通知。";
         pending.confirmLabel="确认退出";
-        connectionsUI.platforms.gitlabPending = pending;
+        sourceState.gitlabPending = pending;
         connectionsUI.connectionFeedback();
       }
     } catch {
@@ -283,17 +283,17 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
       if (!pending && popup && !popup.closed) popup.close();
       if (!disposed) {connectionsUI.platforms.sending=false;settingsUI.renderSettingsNavigation();$("connection-fields").disabled=false;$("connection-back").disabled=false;$("close-settings").disabled=false;renderGitLabAccount();}
     }
-    if (connectionsUI.platforms.gitlabPending) $("connection-auth-confirm").focus();
+    if (sourceState.gitlabPending) $("connection-auth-confirm").focus();
     else if (pending) await beginGitLabAuth(pending);
   }
 
   function clearGitLabConfirmation() {
-    connectionsUI.platforms.gitlabPending = null;
+    sourceState.gitlabPending = null;
     connectionsUI.renderPlatformReferences();
   }
 
   async function beginGitLabAuth({action, version, target, prepared, affected, popup, updatingApplication, creatingPlatform}) {
-    if (connectionsUI.platforms.sending || connectionsUI.platforms.gitlabAuth || !currentForm(version) || connectionsUI.connectionIsLark()) return;
+    if (connectionsUI.platforms.sending || sourceState.gitlabAuth || !currentForm(version) || connectionsUI.connectionIsProfile()) return;
     clearGitLabConfirmation();
     connectionsUI.platforms.sending = true; $("connection-fields").disabled = true;
     $("connection-back").disabled = true; $("close-settings").disabled = true;
@@ -305,7 +305,7 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
       const auth = await request(`/v1/platforms/gitlab/${action}`,connectionsUI.connectionPayload({...target,application_id:prepared.application_id,client_import_id:prepared.client_import_id,scopes:prepared.scopes,...(op ? {onboarding_id:op.operation_id} : {}),affected}));
       if (!currentForm(version)) return;
       saveAuthorization(auth);
-      connectionsUI.platforms.gitlabAuth = {...auth, affected, updatingApplication, creatingPlatform, requestedScopes:prepared.scopes || ["api"], clientImportID:prepared.client_import_id || ""}; renderGitLabAccount();
+      sourceState.gitlabAuth = {...auth, affected, updatingApplication, creatingPlatform, requestedScopes:prepared.scopes || ["api"], clientImportID:prepared.client_import_id || ""}; renderGitLabAccount();
       if (auth.authorization_url) {
         const targetURL=new URL(auth.authorization_url);
         const origin=target.origin || connectionsUI.platforms.selected?.url || $("connection-url").value;
@@ -316,22 +316,22 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
     } catch (error) {
       if (!currentForm(version)) return;
       connectionsUI.connectionFeedback(!error.code && error.message ? error.message : error.code === "identity" ? "登录需要从服务配置的规范地址打开 TeamX；请核对应用回调地址，并刷新页面。" : "授权结果未确认，请返回列表核对。", "error");
-    } finally {if (popup && !connectionsUI.platforms.gitlabAuth && !popup.closed) popup.close(); if (!disposed) {connectionsUI.platforms.sending=false;settingsUI.renderSettingsNavigation();$("connection-fields").disabled=false;$("connection-back").disabled=false;$("close-settings").disabled=false;renderGitLabAccount();}}
+    } finally {if (popup && !sourceState.gitlabAuth && !popup.closed) popup.close(); if (!disposed) {connectionsUI.platforms.sending=false;settingsUI.renderSettingsNavigation();$("connection-fields").disabled=false;$("connection-back").disabled=false;$("close-settings").disabled=false;renderGitLabAccount();}}
   }
 
   const refreshAuthorization = () => runtime.observe("authorization:gitlab");
   async function readAuthorization({ current = () => true, onFailure = () => {} } = {}) {
-    const auth = connectionsUI.platforms.gitlabAuth, version = connectionsUI.platforms.formVersion;
+    const auth = sourceState.gitlabAuth, version = connectionsUI.platforms.formVersion;
     if (!auth) return;
     try {
       const result = await request("/v1/platforms/gitlab/status",connectionsUI.connectionPayload({session_id:auth.session_id}));
-      if (!current() || connectionsUI.platforms.gitlabAuth !== auth || !currentForm(version)) return;
+      if (!current() || sourceState.gitlabAuth !== auth || !currentForm(version)) return;
       if (["waiting", "exchanging", "settling", "committing", "continuing", "cleaning", "disconnecting"].includes(result.status)) {
         auth.status=result.status;renderGitLabAccount();
         if(result.status==="continuing")connectionsUI.connectionFeedback("授权已保存，正在完成后续设置…");
         return;
       }
-      clearSavedAuthorization();clearGitLabAuthView();connectionsUI.platforms.gitlabAuth=null;
+      clearSavedAuthorization();clearGitLabAuthView();sourceState.gitlabAuth=null;
       for (const item of result.platforms || []) connectionsUI.updatePlatformItem(item);
       const saved=(result.platforms || []).find(c=>c.id===connectionsUI.platforms.selected?.id) || (result.platforms || []).find(c=>c.id===auth.platform_id) || result.platforms?.[0];
       if (saved) await connectionsUI.editPlatform(saved, { discover: false });else renderGitLabAccount();
@@ -354,17 +354,17 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
       const message=`${errors[result.error_code] || messages[result.status] || "请核对连接状态。"}${duplicateAccount ? "" : cleanupMessage}`;
       if (result.status === "failed" && auth.clientImportID) {
         gitlabEditingApplication=!!connectionsUI.platforms.selected?.authorization_status;
-        connectionsUI.platforms.gitlabEditingImportID=auth.clientImportID;
+        sourceState.gitlabEditingImportID=auth.clientImportID;
         $("gitlab-setup").hidden=false;$("gitlab-advanced").open=true;
         connectionsUI.connectionFeedback();gitlabSetupFeedback(message,"error");
         renderGitLabAccount();
       } else connectionsUI.connectionFeedback(message,result.status==="succeeded" && followup.pending ? "status" : ["succeeded","logged_out"].includes(result.status)?"success":"error",duplicateAccount ? result.cleanup_status==="manual_required" ? "本次未使用的授权尚未自动撤销，已有平台的授权保持不变。" : cleanupMessage : "");
     } catch(error) {
-      if(connectionsUI.platforms.gitlabAuth===auth && currentForm(version) && error.code==="identity") {
-        clearSavedAuthorization();clearGitLabAuthView();connectionsUI.platforms.gitlabAuth=null;renderGitLabAccount();
+      if(sourceState.gitlabAuth===auth && currentForm(version) && error.code==="identity") {
+        clearSavedAuthorization();clearGitLabAuthView();sourceState.gitlabAuth=null;renderGitLabAccount();
         connectionsUI.connectionFeedback("原授权会话已失效或不属于当前浏览器，请核对连接列表；未重新发起授权。","error");return;
       }
-      if (current() && connectionsUI.platforms.gitlabAuth===auth && currentForm(version)) {connectionsUI.connectionFeedback("授权状态读取失败，正在核对原操作。", "error"); onFailure(error);}
+      if (current() && sourceState.gitlabAuth===auth && currentForm(version)) {connectionsUI.connectionFeedback("授权状态读取失败，正在核对原操作。", "error"); onFailure(error);}
     }
   }
 
@@ -373,13 +373,13 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
   async function cancelGitLabAuth(keepalive = false) {
     clearSavedAuthorization();
     clearGitLabConfirmation();
-    const auth=connectionsUI.platforms.gitlabAuth;clearGitLabAuthView();connectionsUI.platforms.gitlabAuth=null;connectionsUI.platforms.formVersion++;
+    const auth=sourceState.gitlabAuth;clearGitLabAuthView();sourceState.gitlabAuth=null;connectionsUI.platforms.formVersion++;
     if (auth) {try {const body=connectionsUI.connectionPayload({session_id:auth.session_id}); if (keepalive) await globalThis.fetch(spaceURL("/v1/platforms/gitlab/cancel"),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),credentials:"same-origin",keepalive:true}); else await request("/v1/platforms/gitlab/cancel",body);} catch { /* Explicit list refresh reconciles a late commit. */ }}
-    if (!connectionsUI.connectionIsLark() && !connectionsUI.connectionIsScion()) renderGitLabAccount();
+    if (!connectionsUI.connectionIsProfile() && !connectionsUI.connectionIsRepository()) renderGitLabAccount();
   }
 
   async function configureGitLabPlatform() {
-    if (connectionsUI.platforms.sending || connectionsUI.platforms.gitlabAuth || connectionsUI.platforms.gitlabPending) return;
+    if (connectionsUI.platforms.sending || sourceState.gitlabAuth || sourceState.gitlabPending) return;
     if (!connectionsUI.platforms.selected && !$("connection-name").value.trim()) {connectionsUI.connectionInputError("connection-name","请输入连接名称。");return;}
     if (connectionsUI.platforms.selected && connectionsUI.connectionDirty()) {connectionsUI.connectionFeedback("请先保存名称，再更新应用配置。","error");return;}
     const version=connectionsUI.platforms.formVersion;
@@ -390,18 +390,18 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
     try {
       const prepared=await prepareGitLabPlatform(gitlabEditingApplication);if (!prepared) return;
       const source=gitlabPreparePayload();
-      const replacing=connectionsUI.platforms.gitlabEditingImportID;
+      const replacing=sourceState.gitlabEditingImportID;
       const result=await ensureGitLabApplication({request,payload:connectionsUI.connectionPayload(source),prepared,clientID:$("gitlab-client-id").value.trim(),secret:$("gitlab-client-secret").value,replacing,existingAccount:!!connectionsUI.platforms.selected?.authorization_status});
       if (!currentForm(version)) return;
-      connectionsUI.platforms.gitlabSetupVersion++;connectionsUI.platforms.gitlabSetup=result;
-      connectionsUI.platforms.gitlabEditingImportID=connectionsUI.platforms.selected?.authorization_status ? null : result.client_import_id || "";
+      sourceState.gitlabSetupVersion++;sourceState.gitlabSetup=result;
+      sourceState.gitlabEditingImportID=connectionsUI.platforms.selected?.authorization_status ? null : result.client_import_id || "";
       if (["ready","owner_verification_required"].includes(result.status)) candidate=result;
       if (candidate) gitlabSetupFeedback();
       else gitlabSetupFeedback("应用配置未就绪，请检查填写内容。","error");
     } catch (error) {
       if (!currentForm(version)) return;
       $("gitlab-setup").hidden=false;$("gitlab-advanced").open=true;
-      if(error.code === "conflict") connectionsUI.platforms.gitlabEditingImportID=null;
+      if(error.code === "conflict") sourceState.gitlabEditingImportID=null;
       const reload=connectionsUI.platforms.selected?.authorization_status ? "请取消修改，再点击「修改应用配置」重新填写。" : "请返回列表重新打开连接，再填写。";
       gitlabSetupFeedback(error.code === "application_input" ? error.message : error.code === "busy" ? "登录仍在处理中，请等待结束后重新保存。" : error.code === "conflict" ? `配置已变化，${reload}` : error.code === "request" ? "配置无效，请检查 Application ID、Secret 和回调地址。" : "保存结果未确认，请重新打开连接核对。", "error");
     }
@@ -415,7 +415,7 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
   function resetForm(item = null) {
     resetApplicationEditor(); gitlabSetupFeedback(); clearSecret();
     const p = connectionsUI.platforms;
-    p.gitlabSetup=null; p.gitlabEditingImportID=null; p.gitlabApplicationID="";
+    sourceState.gitlabSetup=null; sourceState.gitlabEditingImportID=null; sourceState.gitlabApplicationID="";
     $("gitlab-compatibility-details").open=false;
     $("gitlab-advanced").open=!item?.authorization_status;
     setGitLabScopes(); $("gitlab-setup").hidden=true; $("gitlab-client-id").value="";
@@ -425,32 +425,32 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
     for (const id of ["gitlab-reuse", "gitlab-account-row", "gitlab-app-config-row"]) $(id+"-slot").hidden=!selected;
     for (const id of ["gitlab-account-row", "gitlab-app-config-row"]) $(id).hidden=!selected;
     $("gitlab-service-application-row").hidden = !selected || spaceCapabilities().gitlab_application_management !== false || !!connectionsUI.platforms.selected;
-    if (selected) renderGitLabAccount(); else clearSecret();
+    if (selected) {$("connection-name").placeholder="公司 GitLab";$("connection-url").placeholder="https://gitlab.example.com";renderGitLabAccount();} else clearSecret();
   }
   function dismissConfirmation() {
-    const action=connectionsUI.platforms.gitlabPending?.action;
+    const action=sourceState.gitlabPending?.action;
     clearGitLabConfirmation(); renderGitLabAccount();
     $(action === "configure" ? "gitlab-edit-application" : action === "logout" ? "gitlab-logout" : "gitlab-login").focus();
   }
   function dispose() {
     clearSecret(); clearGitLabAuthView(); disposed=true;
     const p=connectionsUI.platforms;
-    if (!connectionsUI.connectionIsLark() && !connectionsUI.connectionIsScion() || p.gitlabAuth || p.gitlabPending) {
+    if (!connectionsUI.connectionIsProfile() && !connectionsUI.connectionIsRepository() || sourceState.gitlabAuth || sourceState.gitlabPending) {
       p.formVersion++; p.sending=false;
       $("connection-fields").disabled=false; $("connection-back").disabled=false; $("close-settings").disabled=false;
     }
-    for (const key of ["gitlabAuth", "gitlabPending", "gitlabSetup", "gitlabEditingImportID"]) p[key]=null;
-    p.gitlabSetupVersion++;
+    for (const key of ["gitlabAuth", "gitlabPending", "gitlabSetup", "gitlabEditingImportID"]) sourceState[key]=null;
+    sourceState.gitlabSetupVersion++;
   }
 
   function mount() {
     $("gitlab-service-application").addEventListener("change",async()=>{
       const app=serviceApplications.find(a=>a.application_id===$("gitlab-service-application").value);
-      $("connection-url").value=app?.origin || "";connectionsUI.platforms.gitlabApplicationID=app?.application_id || "";
-      connectionsUI.platforms.gitlabSetup=null;
+      $("connection-url").value=app?.origin || "";sourceState.gitlabApplicationID=app?.application_id || "";
+      sourceState.gitlabSetup=null;
       if (app) await discoverGitLabSetup(); else renderGitLabAccount();
     });
-    $("gitlab-application").addEventListener("change",async()=>{connectionsUI.platforms.gitlabApplicationID=$("gitlab-application").value;await discoverGitLabSetup();});
+    $("gitlab-application").addEventListener("change",async()=>{sourceState.gitlabApplicationID=$("gitlab-application").value;await discoverGitLabSetup();});
 
     $("gitlab-login").addEventListener("click",()=>startGitLabAuth("login"));
 
@@ -466,7 +466,7 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
 
     for (const option of gitlabScopeOptions) $(option.id).addEventListener("change",async()=>{
       gitlabScopeVersion++;if (option.required) $(option.id).checked=true;
-      if (!connectionsUI.platforms.selected && connectionsUI.platforms.gitlabSetup?.status==="application_incompatible") await discoverGitLabSetup();
+      if (!connectionsUI.platforms.selected && sourceState.gitlabSetup?.status==="application_incompatible") await discoverGitLabSetup();
     });
 
     $("gitlab-import").addEventListener("click",configureGitLabPlatform);

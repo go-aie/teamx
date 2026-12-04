@@ -11,25 +11,16 @@ import (
 
 	"github.com/go-aie/teamx/internal/app/platforms"
 
-	gitlab "github.com/go-aie/teamx/internal/platform/gitlab/settings"
-	lark "github.com/go-aie/teamx/internal/platform/lark/settings"
 	"github.com/go-aie/teamx/internal/platform/notification"
-	scion "github.com/go-aie/teamx/internal/platform/scion/settings"
 )
 
 type notificationView struct {
 	platforms.NotificationView
-	Lark  *lark.LarkDiagnostics    `json:"lark,omitempty"`
-	Scion *scion.DiscoveryProgress `json:"scion,omitempty"`
-	Scan  *gitlab.TodosScan        `json:"scan,omitempty"`
+	Lark  *json.RawMessage                          `json:"lark,omitempty"`
+	Scion *notification.RepositoryDiscoveryProgress `json:"scion,omitempty"`
+	Scan  any                                       `json:"scan,omitempty"`
 }
 
-func (m *roomManager) eventsNotificationViewLocked(owner RoomIdentity, state notification.State) (notificationView, error) {
-	return m.notificationViewLocked(owner, gitlab.EventsSourceID, state)
-}
-func (m *roomManager) todosNotificationViewLocked(owner RoomIdentity, state notification.State) (notificationView, error) {
-	return m.notificationViewLocked(owner, gitlab.TodosSourceID, state)
-}
 func (m *roomManager) notificationViewsLocked(owner RoomIdentity) ([]notificationView, error) {
 	// Only saved subscriptions belong in the summary; new settings are selected
 	// explicitly by platform and target. Keep source order stable.
@@ -49,11 +40,7 @@ func (m *roomManager) notificationViewsLocked(owner RoomIdentity) ([]notificatio
 				if err != nil {
 					return nil, err
 				}
-				if source.ID == scion.WorkitemsSourceID {
-					if sub, ok := notificationInspect[scion.Subscription](m, state); ok {
-						v.Workspace = m.scionSubscriptionWorkspaceLocked(owner, sub)
-					}
-				}
+
 				out = append(out, v)
 			}
 		}
@@ -136,37 +123,45 @@ func (m *roomManager) servePlatformNotifications(w http.ResponseWriter, r *http.
 			writeAPIError(w, ErrIdentity)
 			return
 		}
-		platformViews := []gitlabNotificationView{}
-		for _, scope := range m.gitlabNotificationScopesLocked(owner) {
-			if sourceSelected && (len(views) != 1 || views[0].PlatformID != scope.PlatformID || views[0].Target.ScopeKey() != scope.Target) {
-				continue
+		result := map[string]any{"subscriptions": views, "retired_subscriptions": retired}
+		for _, d := range m.platformCatalog.Definitions() {
+			for _, source := range d.Sources {
+				if source.Application != nil && source.Application.Range != nil {
+					result[source.Application.Range.ConfigKey+"_defaults"] = m.defaultRangeConfig(source.ID, "")
+				}
 			}
-			if id != "" && scope.PlatformID != id || target != nil && scope.Target != target.ScopeKey() {
-				continue
-			}
-			t := m.gitlabNotificationScopeTargetLocked(owner, scope)
-			if target != nil && t != *target {
-				writeAPIError(w, ErrIdentity)
-				return
-			}
-			v, err := m.gitlabNotificationViewForTargetLocked(owner, scope.PlatformID, t)
-			if err != nil {
-				writeAPIError(w, err)
-				return
-			}
-			platformViews = append(platformViews, v)
 		}
-		var single *gitlabNotificationView
-		if len(platformViews) == 1 {
-			single = &platformViews[0]
+		if group := m.notificationGroup(); group != nil {
+			platformViews := []notificationGroupView{}
+			for _, scope := range m.notificationGroupScopesLocked(owner) {
+				if sourceSelected && (len(views) != 1 || views[0].PlatformID != scope.PlatformID || views[0].Target.ScopeKey() != scope.Target) {
+					continue
+				}
+				if id != "" && scope.PlatformID != id || target != nil && scope.Target != target.ScopeKey() {
+					continue
+				}
+				t := m.notificationGroupScopeTargetLocked(owner, scope)
+				if target != nil && t != *target {
+					writeAPIError(w, ErrIdentity)
+					return
+				}
+				v, err := m.notificationGroupViewForTargetLocked(owner, scope.PlatformID, t)
+				if err != nil {
+					writeAPIError(w, err)
+					return
+				}
+				platformViews = append(platformViews, v)
+			}
+			var single *notificationGroupView
+			if len(platformViews) == 1 {
+				single = &platformViews[0]
+			}
+			if single != nil {
+				result[group.ViewKey] = single
+			}
+			result[group.ListKey] = platformViews
 		}
-		_ = json.NewEncoder(w).Encode(struct {
-			Subscriptions   []notificationView       `json:"subscriptions"`
-			Retired         []notificationView       `json:"retired_subscriptions"`
-			GitLab          *gitlabNotificationView  `json:"gitlab,omitempty"`
-			GitLabPlatforms []gitlabNotificationView `json:"gitlab_platforms"`
-			LarkDefaults    lark.Config              `json:"lark_defaults"`
-		}{views, retired, single, platformViews, m.defaultLarkConfig("")})
+		_ = json.NewEncoder(w).Encode(result)
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -175,7 +170,7 @@ func (m *roomManager) servePlatformNotifications(w http.ResponseWriter, r *http.
 	}
 	var req struct {
 		Workspace *struct {
-			scionWorkspaceChoice
+			notificationWorkspaceChoice
 			OperationID string `json:"operation_id"`
 		} `json:"workspace,omitempty"`
 		ServiceEpoch string `json:"service_epoch"`
@@ -201,16 +196,16 @@ func (m *roomManager) servePlatformNotifications(w http.ResponseWriter, r *http.
 		writeAPIError(w, configurationNotApplied(invalidField("subscription_version", "required observed subscription version; explicit 0 means absent")))
 		return
 	}
-	// GitLab configuration and sync have one provider-level authority, including
+	// Coupled configuration and sync have one provider-level authority, including
 	// before the first save. Per-source writes cannot split the common interval.
 	selectedApp, selected := m.platformCatalog.NotificationApplication(req.SourceID)
 	selectedSettings := selected && selectedApp.Settings != nil
-	if !selectedSettings && req.SourceID != lark.MessagesSourceID && req.SourceID != scion.WorkitemsSourceID {
+	if !selectedSettings {
 		writeAPIError(w, ErrRequest)
 		return
 	}
 	key := notification.Key{Owner: req.RoomIdentity, Source: req.SourceID, SubscriptionID: req.SubscriptionID}
-	if req.Workspace != nil && (req.SourceID != scion.WorkitemsSourceID || r.URL.Path != "/v1/platform/notifications/configure" || req.SubscriptionID != "" || *req.Version != 0 || !req.Workspace.Enabled) {
+	if req.Workspace != nil && ((!selectedSettings || selectedApp.Settings.Repository == nil || selectedApp.Settings.Repository.Workspace == nil) || r.URL.Path != "/v1/platform/notifications/configure" || req.SubscriptionID != "" || *req.Version != 0 || !req.Workspace.Enabled) {
 		writeAPIError(w, ErrRequest)
 		return
 	}
@@ -220,26 +215,15 @@ func (m *roomManager) servePlatformNotifications(w http.ResponseWriter, r *http.
 			writeAPIError(w, ErrRequest)
 			return
 		}
+
 		if selectedSettings {
-			if r.URL.Path != "/v1/platform/notifications/configure" {
-				writeAPIError(w, ErrRequest)
-				return
-			}
-			var next notification.State
-			next, err = m.configureSelectedNotification(r.Context(), key, *req.Version, req.Config)
-			if err == nil {
-				key = next.Metadata().Key
-			}
-		} else if req.SourceID == scion.WorkitemsSourceID {
-			var cfg scion.Config
-			decoder := json.NewDecoder(bytes.NewReader(req.Config))
-			decoder.DisallowUnknownFields()
-			if decoder.Decode(&cfg) != nil || decoder.Decode(new(any)) != io.EOF {
-				writeAPIError(w, ErrRequest)
-				return
-			}
+			repository := selectedApp.Settings.Repository
 			if r.URL.Path == "/v1/platform/notifications/verify" {
-				repo, e := m.verifyScionNotificationRepository(r.Context(), req.RoomIdentity, cfg)
+				if repository == nil {
+					writeAPIError(w, ErrRequest)
+					return
+				}
+				repo, e := m.verifyNotificationRepository(r.Context(), key, req.Config)
 				if e != nil {
 					writeAPIError(w, e)
 					return
@@ -248,47 +232,43 @@ func (m *roomManager) servePlatformNotifications(w http.ResponseWriter, r *http.
 				return
 			}
 			if req.Workspace != nil {
+				cfg, e := selectedApp.Settings.Decode(req.Config)
+				if e != nil {
+					writeAPIError(w, notificationRoomError(e))
+					return
+				}
+				value, ok := cfg.(notification.RepositoryConfig)
+				if !ok {
+					writeAPIError(w, ErrRequest)
+					return
+				}
 				m.mu.Lock()
-				e := m.reserveScionWorkspaceLocked(r.Context(), req.Workspace.OperationID, "", req.RoomIdentity, req.Caller.Author, cfg, req.Workspace.scionWorkspaceChoice)
+				e = m.reserveNotificationWorkspaceLocked(r.Context(), req.Workspace.OperationID, "", req.RoomIdentity, req.Caller.Author, value, req.Workspace.notificationWorkspaceChoice)
 				m.mu.Unlock()
 				if e != nil {
 					writeAPIError(w, e)
 					return
 				}
 			}
-			next, e := m.configureScionNotification(r.Context(), key, *req.Version, cfg)
-			err = e
-			if e == nil {
+			var next notification.State
+			next, err = m.configureSelectedNotification(r.Context(), key, *req.Version, req.Config)
+			if err == nil {
 				key = next.Metadata().Key
-				m.mu.Lock()
-				m.startConnectNotificationsLocked()
-				m.wakeConnectNotificationsLocked()
-				m.mu.Unlock()
+				if repository != nil && repository.Workspace != nil {
+					m.mu.Lock()
+					m.startConnectNotificationsLocked()
+					m.wakeConnectNotificationsLocked()
+					m.mu.Unlock()
+				}
 			} else if req.Workspace != nil {
 				m.mu.Lock()
-				if in, readErr := m.readScionWorkspaceIntentLocked(req.Workspace.OperationID); readErr == nil {
+				if in, e := m.readNotificationWorkspaceIntentLocked(req.Workspace.OperationID); e == nil {
 					in.Status, in.ErrorCode = "failed", "notification_unconfirmed"
-					_ = m.saveScionWorkspaceIntentLocked(in)
+					_ = m.saveNotificationWorkspaceIntentLocked(in)
 				}
 				m.mu.Unlock()
 			}
-		} else {
-			if r.URL.Path != "/v1/platform/notifications/configure" {
-				writeAPIError(w, ErrRequest)
-				return
-			}
-			var cfg lark.Config
-			decoder := json.NewDecoder(bytes.NewReader(req.Config))
-			decoder.DisallowUnknownFields()
-			if bytes.Equal(bytes.TrimSpace(req.Config), []byte("null")) || decoder.Decode(&cfg) != nil || decoder.Decode(new(any)) != io.EOF {
-				writeAPIError(w, ErrRequest)
-				return
-			}
-			var next lark.Subscription
-			next, err = m.configureLarkNotification(r.Context(), key, *req.Version, cfg)
-			if err == nil {
-				key = next.Metadata().Key
-			}
+
 		}
 	} else {
 		if r.URL.Path != "/v1/platform/notifications/sync" {
@@ -303,13 +283,7 @@ func (m *roomManager) servePlatformNotifications(w http.ResponseWriter, r *http.
 			writeAPIError(w, ErrRequest)
 			return
 		}
-		if selectedSettings {
-			err = m.syncSelectedNotification(r.Context(), key, *req.Version, *req.Target)
-		} else if req.SourceID == scion.WorkitemsSourceID {
-			err = m.syncScionSubscription(r.Context(), key, *req.Version, *req.Target)
-		} else {
-			err = m.syncLarkSubscription(r.Context(), key, *req.Version, *req.Target)
-		}
+		err = m.syncSelectedNotification(r.Context(), key, *req.Version, *req.Target)
 	}
 	if err != nil {
 		writeAPIError(w, err)
@@ -323,11 +297,7 @@ func (m *roomManager) servePlatformNotifications(w http.ResponseWriter, r *http.
 		return
 	}
 	view, err := m.notificationViewLocked(req.RoomIdentity, key.Source, state)
-	if key.Source == scion.WorkitemsSourceID {
-		if sub, ok := notificationInspect[scion.Subscription](m, state); ok {
-			view.Workspace = m.scionSubscriptionWorkspaceLocked(req.RoomIdentity, sub)
-		}
-	}
+
 	if err != nil {
 		writeAPIError(w, err)
 		return

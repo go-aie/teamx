@@ -4,6 +4,7 @@ package larkauth
 import (
 	"context"
 	"errors"
+	"github.com/go-aie/teamx/internal/platform/permission"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -99,37 +100,13 @@ func CapabilityDependencies() []CapabilityDependency {
 
 // ScopeCheck has no credential material. An unsuccessful probe is unchecked,
 // never an empty granted set (which would falsely mean all permissions absent).
-type ScopeCheck struct {
-	State      string   `json:"state"` // granted | missing | unchecked
-	Granted    []string `json:"granted,omitempty"`
-	Missing    []string `json:"missing,omitempty"`
-	ReasonCode string   `json:"reason_code,omitempty"`
-}
-
-type Capability struct {
-	Name                     string   `json:"name"`
-	Configured               *bool    `json:"configured,omitempty"` // absent in platform-only checks
-	State                    string   `json:"state"`                // ready | blocked | unchecked | unsupported
-	ReasonCode               string   `json:"reason_code,omitempty"`
-	MissingApplicationScopes []string `json:"missing_application_scopes,omitempty"`
-	MissingUserScopes        []string `json:"missing_user_scopes,omitempty"`
-	EvidenceState            string   `json:"evidence_state"`        // not_required | current | missing | stale
-	NextAction               string   `json:"next_action,omitempty"` // closed recovery type; never shell text
-}
-
-type PermissionCheck struct {
-	Account      platform.AccountIdentity `json:"account"`
-	CheckedAt    time.Time                `json:"checked_at"`
-	Application  ScopeCheck               `json:"application"`
-	User         ScopeCheck               `json:"user"`
-	Renewal      ScopeCheck               `json:"renewal"`
-	AccountFixed bool                     `json:"account_fixed"`
-	Capabilities []Capability             `json:"capabilities"`
-}
+type ScopeCheck = permission.ScopeCheck
+type Capability = permission.Capability
+type PermissionCheck = permission.PermissionCheck
 
 // RequestScopes keeps OAuth controls independent of app business permissions.
 // Unknown app permissions must be retried, not treated as an empty scope list.
-func (p PermissionCheck) RequestScopes() ([]string, error) {
+func RequestScopes(p PermissionCheck) ([]string, error) {
 	if p.Application.State != "granted" && p.Application.State != "missing" {
 		return nil, &Error{Code: "application_scopes_unchecked"}
 	}
@@ -182,3 +159,5 @@ type SetupProgress struct {
 	URL     string
 	QRCode  string
 }
+
+func (e *Error) PlatformErrorCode() string { return e.Code }

@@ -109,9 +109,9 @@ func TestPlatformSelectionRejectsForeignDraftFields(t *testing.T) {
 				"chats":      {ChatIDs: []string{"oc_group"}},
 				"mode":       {GroupMessageMode: "mentions"},
 				"project":    {ProjectID: 7, ProjectPath: "team/project"},
-				"filter":     {EventsFilter: selectionValue(&gitlab.EventsFilter{Types: []string{"note"}})},
+				"filter":     {EventsFilter: selectionValue(selectionValue(gitlab.EventsFilter{Types: []string{"note"}}))},
 				"repository": {Repository: selectionValue(&scion.RepositoryEvidence{Name: "Owner/repo", Created: 123})},
-				"workspace":  {Workspace: &scionWorkspaceChoice{Version: 1}},
+				"workspace":  {Workspace: &notificationWorkspaceChoice{Version: 1}},
 			}
 			for name, d := range fields {
 				own := in.Kind == "groups" && (name == "chats" || name == "mode") || in.Kind == "projects" && (name == "project" || name == "filter") || in.Kind == "repositories" && (name == "repository" || name == "workspace")
@@ -132,7 +132,7 @@ func TestPlatformConnectCancellationRetainsSettledNativeEvidence(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	m.mu.Lock()
-	delete(m.larkAuthSessions, session.SessionID)
+	delete(m.profileAuthSessions, session.SessionID)
 	call := &platformCall{operationID: op.ID, owner: op.RoomIdentity, platformID: op.PlatformID}
 	call.Call = m.platformCalls.Register(call, cancel)
 	m.mu.Unlock()

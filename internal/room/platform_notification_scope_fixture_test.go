@@ -42,7 +42,7 @@ func (m *roomManager) gitlabTargetLocked(owner RoomIdentity, id string) (notific
 		target, found = t, true
 		return nil
 	}
-	for key, record := range m.gitlabNotifications[owner] {
+	for key, record := range m.notificationGroups[owner] {
 		if key.PlatformID == id {
 			if err := accept(record.Config.Target); err != nil {
 				return target, err
@@ -89,7 +89,7 @@ func (m *roomManager) notificationPlatformLocked(owner RoomIdentity, source noti
 }
 func (m *roomManager) gitlabPlatformIDsLocked(owner RoomIdentity) []string {
 	ids := map[string]bool{}
-	for key := range m.gitlabNotifications[owner] {
+	for key := range m.notificationGroups[owner] {
 		ids[key.PlatformID] = true
 	}
 	for _, state := range m.notifications.StatesLocked(owner) {

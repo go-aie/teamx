@@ -103,8 +103,8 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
   }
 
   function settingsNavigationBusy() {
-    return computer.saving || access.saving || timezoneForm.saving || connectionsUI.platforms.sending || !!connectionsUI.platforms.auth || !!connectionsUI.platforms.gitlabAuth || !!connectionsUI.platforms.scionAuth ||
-      !!connectionsUI.platforms.larkStarting || !!connectionsUI.platforms.gitlabStarting || !!connectionsUI.platforms.scionStarting;
+    return computer.saving || access.saving || timezoneForm.saving || connectionsUI.platforms.sending || !!connectionsUI.platforms.auth || !!connectionsUI.sourceAuthorization() || !!connectionsUI.platforms.repositoryAuth ||
+      !!connectionsUI.platforms.profileStarting || !!connectionsUI.platforms.repositoryStarting;
   }
 
   function renderSettingsNavigation() {

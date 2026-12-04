@@ -38,7 +38,7 @@ func Definition() platforms.Definition {
 			ValidMemberAccount: func(a registry.Account) bool {
 				return a.Identity.Provider == "gmail" && a.Identity.Instance == native.Origin && native.ValidSubject(a.Identity.ID) && a.Authorization.Provider == "gmail" && a.CLIProfile == nil
 			},
-			Authorization: &platforms.Authorization{Origin: native.Origin, InteractionKind: "gmail_authorization", Schema: registry.OAuthSchema{ReusableRefresh: true, GrantedScopes: native.ValidGrantedScopes, Application: native.ValidApplication, Subject: native.ValidSubject}, ParseApplication: native.ParseApplication, Begin: native.Begin, Refresh: native.Refresh, Diagnostic: native.Diagnostic, RefreshOutcome: native.RefreshOutcome},
+			Authorization: &platforms.Authorization{Origin: native.Origin, InteractionKind: "gmail_authorization", CLIHelp: connectHelp, ApplicationRequiredMessage: "Configure the Google Desktop application once in Settings", Schema: registry.OAuthSchema{ReusableRefresh: true, GrantedScopes: native.ValidGrantedScopes, Application: native.ValidApplication, Subject: native.ValidSubject}, ParseApplication: native.ParseApplication, Begin: native.Begin, Refresh: native.Refresh, Diagnostic: native.Diagnostic, RefreshOutcome: native.RefreshOutcome},
 			Bind: func() platforms.ConnectionRuntime {
 				r := native.NewReader()
 				return platforms.ConnectionRuntime{NotificationRead: func(ctx context.Context, a registry.Account, c platform.AccessCredential, t http.RoundTripper, path string, q url.Values) (json.RawMessage, error) {

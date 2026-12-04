@@ -15,7 +15,7 @@ func (m *roomManager) selectedMemberSource(provider string, in *platformMemberIn
 			continue
 		}
 		for _, source := range d.Sources {
-			if source.Application == nil || source.Application.Settings == nil || in.Notification != nil && source.ID.Channel != in.Notification.Channel {
+			if source.Application == nil || source.Application.Settings == nil || source.Application.LegacyMember != nil || source.Application.Range != nil || in.Notification != nil && source.ID.Channel != in.Notification.Channel {
 				continue
 			}
 			if found.Provider != "" {
@@ -71,6 +71,9 @@ func (m *roomManager) reserveSelectedMemberNotificationsLocked(v platformMemberV
 // Read-only recovery validates the frozen provider payload with the selected
 // strict codec before returning a receipt. No replay or default reconstruction.
 func (m *roomManager) validSelectedMemberReceipt(op platformMemberOperation) bool {
+	if !m.validRepositoryMemberReceipt(op) {
+		return false
+	}
 	if op.Schema != 5 {
 		return op.Notification == nil
 	}

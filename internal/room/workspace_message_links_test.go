@@ -275,8 +275,8 @@ func TestWorkspaceFilesMessageSourceVisibilityAndCurrentDirectory(t *testing.T) 
 	writeFileFixture(t, filepath.Join(directory, "not-in-message.md"), []byte("# Same authorized root"))
 	writeFileFixture(t, filepath.Join(external, "docs/result.md"), []byte("# Different source"))
 	state.Messages = []RoomMessage{
-		{Seq: 1, ClientMessageID: "link", Author: Author{"agent", member.AgentID}, AuthorMembershipID: member.MembershipID, WorkspaceRootID: workspaceRootID(room.RoomIdentity, member.MembershipID, directory), Text: "[Preview](docs/result.md)", CreatedAt: time.Now().UTC()},
-		{Seq: 2, ClientMessageID: "legacy", Author: Author{"agent", member.AgentID}, AuthorMembershipID: member.MembershipID, Text: "[Old](docs/result.md)", CreatedAt: time.Now().UTC()},
+		{Seq: 1, ClientMessageID: "link", Author: Author{Kind: "agent", ID: member.AgentID}, AuthorMembershipID: member.MembershipID, WorkspaceRootID: workspaceRootID(room.RoomIdentity, member.MembershipID, directory), Text: "[Preview](docs/result.md)", CreatedAt: time.Now().UTC()},
+		{Seq: 2, ClientMessageID: "legacy", Author: Author{Kind: "agent", ID: member.AgentID}, AuthorMembershipID: member.MembershipID, Text: "[Old](docs/result.md)", CreatedAt: time.Now().UTC()},
 		{Seq: 3, ClientMessageID: "human", Author: humanCaller.Author, Text: "[Human](docs/result.md)", CreatedAt: time.Now().UTC()},
 	}
 	state.LatestSeq = 3

@@ -437,7 +437,7 @@ func TestMemberNotificationsReal(t *testing.T) {
 		defaultLark, defaultErr := m.currentLarkForTargetLocked(room.RoomIdentity, c.ID, inboxTarget(ids[2]))
 		bindings, bindingsErr := m.readToolBindingsLocked(room.RoomIdentity)
 		m.mu.Unlock()
-		if defaultErr != nil || defaultLark == nil || !defaultLark.Config.Enabled || !defaultLark.Config.Private.Enabled || defaultLark.Config.Private.Scope != "all" || defaultLark.Config.Groups.Enabled || !defaultLark.Baseline.After(observedAt) || !defaultLark.LastFull.IsZero() || bindingsErr != nil || !slices.ContainsFunc(bindings.Bindings, func(b tool.Binding) bool { return b.MembershipID == ids[2].MembershipID && b.PlatformID == c.ID }) {
+		if defaultErr != nil || defaultLark == nil || !defaultLark.Config.Enabled || !rangeConfigForTest(defaultLark.Config).Private.Enabled || rangeConfigForTest(defaultLark.Config).Private.Scope != "all" || rangeConfigForTest(defaultLark.Config).Groups.Enabled || !defaultLark.Baseline.After(observedAt) || !defaultLark.LastFull.IsZero() || bindingsErr != nil || !slices.ContainsFunc(bindings.Bindings, func(b tool.Binding) bool { return b.MembershipID == ids[2].MembershipID && b.PlatformID == c.ID }) {
 			t.Fatal("default browser addition did not preserve exact member defaults and independent tool binding")
 		}
 		for _, id := range ids {

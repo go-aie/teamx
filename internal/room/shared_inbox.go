@@ -176,7 +176,7 @@ func (p *sharedInputStorage) publish() error {
 	if err != nil {
 		return err
 	}
-	snap, err := p.repository.Snapshot("gitlab")
+	snap, err := p.repository.Snapshot(p.input.Codec.Descriptor().Provider)
 	if err != nil {
 		return err
 	}
@@ -293,7 +293,8 @@ func (v *sharedInputView) entry(id MemberIdentity, l inputstream.Location) (Inbo
 	return InboxEntry{Version: formatVersion, MemberIdentity: id, Location: &l, Seq: l.Seq, Item: item, ReceivedAt: rec.ReceivedAt, sourceRef: inputstream.Ref("src_", v.root.Inbox, inputMember(id), g.ID, l, item.DeliveryID)}, nil
 }
 func (s *service) receiveSharedInbox(ctx context.Context, item notification.Item) error {
-	if !s.unifiedInputs || item.Route.Target.InboxID != sharedProjectInbox || item.Source.Provider != "gitlab" || item.Source.Channel != "events" || !validInboxItem(item) {
+	source, _, selected := s.store.catalog.SharedProjectInput()
+	if !selected || !s.unifiedInputs || item.Route.Target.InboxID != sharedProjectInbox || (item.Source.Provider != source.Provider || item.Source.Channel != source.Channel) || !validInboxItem(item) {
 		return ErrIdentity
 	}
 	encoded, err := json.Marshal(item)
@@ -321,7 +322,7 @@ func (s *service) receiveSharedInbox(ctx context.Context, item notification.Item
 			return inputstream.Receipt{}, err
 		}
 		q.ReceivedAt = time.Now()
-		return p.repository.AppendOnce("gitlab", q)
+		return p.repository.AppendOnce(source.Provider, q)
 	})
 	if err == nil {
 		s.sharedInputsChanged(p)

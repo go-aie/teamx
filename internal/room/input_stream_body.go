@@ -104,7 +104,8 @@ func (s *inputSession) renderInputPage(a inputstream.ReadAttempt, page inputPage
 			if err != nil {
 				return nil, err
 			}
-			body.Context = "共享 GitLab 项目 / " + projection.Label
+			_, label, _ := s.storage.store.catalog.SharedProjectInput()
+			body.Context = label.Label + " / " + projection.Label
 		} else {
 			label, err := inputOwnerValue(context.Background(), s.storage, "input_context", func(context.Context) (string, error) { return s.storage.repository.InputContext(s.execution, a.Stream) })
 			if err != nil {

@@ -8,16 +8,11 @@ import (
 )
 
 func (m *roomManager) selectionHandler(in platformSelectionInput) (platforms.Selection, bool) {
-	return m.platformCatalog.Selection(selectionProvider(in))
+	return m.platformCatalog.Selection(m.platformCatalog.SelectionProvider(in))
 }
 
 // Empty provider is interpreted only at the legacy selection read boundary.
-func selectionProvider(in platformSelectionInput) string {
-	if in.Provider == "" {
-		return "lark"
-	}
-	return in.Provider
-}
+
 func (s platformSelection) evidence() platforms.SelectionEvidence {
 	return platforms.SelectionEvidence{Input: s.Input, Draft: s.Draft, Status: s.Status, Account: s.Account, Project: s.Project, Chats: s.Chats}
 }
@@ -26,7 +21,7 @@ func (m *roomManager) prepareSelectionLocked(ctx context.Context, s *platformSel
 		return nil
 	}
 	a, err := m.platformMemberAccountLocked(ctx, member)
-	if err == nil && a.Identity.Provider != selectionProvider(s.Input) {
+	if err == nil && a.Identity.Provider != m.platformCatalog.SelectionProvider(s.Input) {
 		err = ErrRequest
 	}
 	if err == nil {
@@ -75,7 +70,7 @@ func (m *roomManager) querySelection(ctx context.Context, s platformSelection, m
 	h, ok := m.selectionHandler(s.Input)
 	var run platforms.SelectionQueryFunc
 	if ok {
-		run = h.Bind(m.connectionProviders[selectionProvider(s.Input)].Runtime)
+		run = h.Bind(m.connectionProviders[m.platformCatalog.SelectionProvider(s.Input)].Runtime)
 	}
 	if run == nil {
 		m.mu.Unlock()
@@ -98,7 +93,7 @@ func (m *roomManager) querySelection(ctx context.Context, s platformSelection, m
 	use, cancel := context.WithTimeout(ctx, h.Timeout)
 	call := &platformCall{owner: s.RoomIdentity, platformID: a.PlatformID, agentID: s.AgentID, membershipID: s.MembershipID}
 	call.Call = m.platformCalls.Register(call, cancel)
-	access := platforms.SelectionAccess{Account: a}
+	access := platforms.SelectionAccess{Owner: s.RoomIdentity, Target: platformMemberTarget(s.MemberIdentity), Account: a}
 	// These closures retain the original lease and process owners. Only a provider
 	// whose query needs that access invokes them; binding performs no native I/O.
 	access.Read = m.selectionAccountRead(s.RoomIdentity, a)

@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -202,4 +203,26 @@ type ReferenceCapabilities struct {
 	Resolve            ResolveTarget
 	Read               ReadTarget
 	Actions            map[Operation]ActionCapability
+}
+
+// Applicable checks an action specification against the exact native target.
+// It does not grant access or inspect member policy.
+func (spec ActionSpec) Applicable(t TargetIdentity) bool {
+	if spec.BindingEvidence != "" && (!spec.RequiresAuthorization || spec.DirectRoomInstructionOnly || len(spec.BindingEvidence) > 128) {
+		return false
+	}
+	kind := "object"
+	if t.Discussion.Valid() {
+		kind = "discussion"
+	}
+	if t.Message.Valid() && spec.Operation != OperationDiscussionReply {
+		kind = "message"
+	}
+	if len(spec.ObjectTypes) > 0 && !slices.Contains(spec.ObjectTypes, t.Object.Type) || spec.TargetKind != kind || !json.Valid(spec.InputSchema) || spec.Retry.MaxAttempts < 1 || spec.Retry.MaxAttempts > 2 {
+		return false
+	}
+	if spec.Operation == OperationDiscussionReply {
+		return kind == "discussion" && spec.Retry.MaxAttempts == 1 && !spec.Retry.RetryUnknown
+	}
+	return kind == "object" || kind == "message"
 }

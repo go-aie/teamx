@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/app/platformtools"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/gitlab"
@@ -14,11 +15,15 @@ import (
 	"github.com/go-aie/teamx/internal/platform/gitlabauth"
 )
 
+func (a Accounts) ReadAccountHTTP(ctx context.Context, origin string, credential platform.AccessCredential, transport http.RoundTripper, path string, query url.Values, headers http.Header, limit int64) (platforms.SelectionHTTPResponse, error) {
+	r, err := a.ReadAPI(ctx, origin, credential, transport, path, query, headers, limit)
+	return platforms.SelectionHTTPResponse{Data: r.Data, Header: r.Header, Status: r.Status, Bytes: r.Bytes}, err
+}
+
 // Access credentials are supplied for one original core lease; no token is cached.
 func (Accounts) ReadAPI(ctx context.Context, origin string, credential platform.AccessCredential, transport http.RoundTripper, path string, query url.Values, headers http.Header, limit int64) (gitlabauth.APIResponse, error) {
 	return gitlab.NewReadAPIWithCredential(origin, credential, transport)(ctx, path, query, headers, limit)
 }
-func (Accounts) ValidProjectSearch(search string) bool { return gitlab.ValidProjectSearch(search) }
 func (Accounts) ListProjects(ctx context.Context, read gitlabauth.ReadAPI, search string, page int) (gitlabtypes.ProjectPage, error) {
 	result, err := gitlab.ListProjects(ctx, read, search, page)
 	return result, projectReadDiagnostic(err)

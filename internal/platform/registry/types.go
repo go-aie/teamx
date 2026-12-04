@@ -31,13 +31,14 @@ func (Record) Format(s fmt.State, _ rune) {
 }
 
 type Snapshot struct {
-	Version            int                 `json:"version"`
-	Platforms          []Record            `json:"platforms"`
-	InstallationID     string              `json:"installation_id,omitempty"`
-	OAuthApplications  []OAuthApplication  `json:"oauth_applications,omitempty"`
-	OAuthCredentials   []OAuthCredential   `json:"oauth_credentials,omitempty"`
-	OAuthCleanup       []OAuthCleanup      `json:"oauth_cleanup,omitempty"`
-	OAuthClientImports []OAuthClientImport `json:"oauth_client_imports,omitempty"`
+	oauthLegacyProvider string
+	Version             int                 `json:"version"`
+	Platforms           []Record            `json:"platforms"`
+	InstallationID      string              `json:"installation_id,omitempty"`
+	OAuthApplications   []OAuthApplication  `json:"oauth_applications,omitempty"`
+	OAuthCredentials    []OAuthCredential   `json:"oauth_credentials,omitempty"`
+	OAuthCleanup        []OAuthCleanup      `json:"oauth_cleanup,omitempty"`
+	OAuthClientImports  []OAuthClientImport `json:"oauth_client_imports,omitempty"`
 }
 
 // Private OAuth records. Multiple platforms may share one authorization.

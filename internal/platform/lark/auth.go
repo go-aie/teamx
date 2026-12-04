@@ -141,7 +141,7 @@ func (f *ClientFactory) Login(ctx context.Context, p platform.CLIProfile, ready 
 	if err != nil {
 		return LoginResult{}, err
 	}
-	requested, err := (PermissionCheck{Application: application}).RequestScopes()
+	requested, err := larkauth.RequestScopes(PermissionCheck{Application: application})
 	if err != nil {
 		return LoginResult{}, err
 	}

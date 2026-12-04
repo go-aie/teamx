@@ -5,11 +5,11 @@ export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, set
   const {activeNotificationTarget, notificationTarget, sameNotificationTarget, backfillDraft,
     fillBackfill, renderBackfill, notificationSyncSummary, notificationWritePending,
     beginNotificationWrite, notificationContextCurrent, notificationRequestTarget, notificationTargetErrors} = notificationsUI;
-  const renderGitLabEvents = () => notificationsUI.renderGitLabEvents();
+  const renderNotifications = () => notificationsUI.renderNotifications();
   let disposed = false;
-  function larkConfigKey(c = {}) {return JSON.stringify({enabled:!!c.enabled,platform_id:c.platform_id || "",target:notificationTarget(c),private:{enabled:!!c.private?.enabled,scope:c.private?.scope || "all",chat_ids:[...(c.private?.chat_ids || [])].sort()},groups:{enabled:!!c.groups?.enabled,scope:c.groups?.scope || "specified",chat_ids:[...(c.groups?.chat_ids || [])].sort(),message_mode:c.groups?.message_mode || "mentions",at_me:!!c.groups?.at_me,at_all:!!c.groups?.at_all},interval_seconds:c.interval_seconds || 10,backfill_seconds:c.backfill_seconds || 0,backfill_start:c.backfill_start ? new Date(c.backfill_start).toISOString() : ""});}
+  function rangeConfigKey(c = {}) {return JSON.stringify({enabled:!!c.enabled,platform_id:c.platform_id || "",target:notificationTarget(c),private:{enabled:!!c.private?.enabled,scope:c.private?.scope || "all",chat_ids:[...(c.private?.chat_ids || [])].sort()},groups:{enabled:!!c.groups?.enabled,scope:c.groups?.scope || "specified",chat_ids:[...(c.groups?.chat_ids || [])].sort(),message_mode:c.groups?.message_mode || "mentions",at_me:!!c.groups?.at_me,at_all:!!c.groups?.at_all},interval_seconds:c.interval_seconds || 10,backfill_seconds:c.backfill_seconds || 0,backfill_start:c.backfill_start ? new Date(c.backfill_start).toISOString() : ""});}
 
-  function larkMessagesDraft() {
+  function rangeMessagesDraft() {
     const ws=workspaceUI.workspaceView,privateIDs=larkChatIDs("private").sort(),groups=larkChatIDs("groups").sort();
     return {enabled:$("lark-enabled").checked,platform_id:$("lark-connection").value,target:structuredClone(activeNotificationTarget(ws)),
       private:{enabled:$("lark-private-enabled").checked,scope:larkAllChats() ? "all" : "specified",chat_ids:privateIDs},
@@ -18,15 +18,15 @@ export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, set
   }
 
   function selectLarkPlatform(ws,id) {
-    stopLarkChatSearch();
-    ws.messages=structuredClone(ws.larkSources?.find(s=>s.config.platform_id===id && sameNotificationTarget(s.config.target,activeNotificationTarget(ws))) || {provider:"lark",channel:"messages",available:true,subscription_id:"",subscription_version:0,status:"disabled",config:{...(ws.larkDefaults || {private:{enabled:true,scope:"all",chat_ids:[]},groups:{enabled:false,scope:"specified",chat_ids:[],message_mode:"mentions",at_me:true,at_all:false},interval_seconds:10,backfill_seconds:0}),enabled:false,platform_id:id,target:structuredClone(activeNotificationTarget(ws))},lark:{chats:[]}});
-    ws.larkDirty=false;ws.larkFilled=null;ws.larkSelectedChats={private:[],groups:[]};ws.messagesFeedback="";ws.messagesError="";ws.messagesRevision=(ws.messagesRevision || 0)+1;
+    stopRangeChatSearch();
+    ws.messages=structuredClone(ws.rangeSources?.find(s=>s.config.platform_id===id && sameNotificationTarget(s.config.target,activeNotificationTarget(ws))) || {provider:"lark",channel:"messages",available:true,subscription_id:"",subscription_version:0,status:"disabled",config:{...(ws.rangeDefaults || {private:{enabled:true,scope:"all",chat_ids:[]},groups:{enabled:false,scope:"specified",chat_ids:[],message_mode:"mentions",at_me:true,at_all:false},interval_seconds:10,backfill_seconds:0}),enabled:false,platform_id:id,target:structuredClone(activeNotificationTarget(ws))},lark:{chats:[]}});
+    ws.rangeDirty=false;ws.rangeFilled=null;ws.rangeSelectedChats={private:[],groups:[]};ws.messagesFeedback="";ws.messagesError="";ws.messagesRevision=(ws.messagesRevision || 0)+1;
   }
 
   function larkAllChats() { return $("lark-scope").checked; }
 
   function larkChatIDs(kind) {
-    const selected=workspaceUI.workspaceView?.larkSelectedChats;
+    const selected=workspaceUI.workspaceView?.rangeSelectedChats;
     return [...new Set(kind ? selected?.[kind] || [] : [...(selected?.private || []),...(selected?.groups || [])])];
   }
 
@@ -38,15 +38,15 @@ export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, set
 
   function larkChatDirectory(ws, connection, kind) {
     const key=JSON.stringify([state.catalog?.service_epoch,ws.notificationScope,connection?.id,connection?.version,connection?.validation?.account]);
-    ws.larkChatDirectories ||= {};
-    if(ws.larkChatDirectories[kind]?.key!==key){
-      const previous=ws.larkChatDirectories[kind];
+    ws.rangeChatDirectories ||= {};
+    if(ws.rangeChatDirectories[kind]?.key!==key){
+      const previous=ws.rangeChatDirectories[kind];
       clearTimeout(previous?.timer);previous?.controller?.abort();
       previous?.labels?.controller.abort();
-      ws.larkChatDirectories[kind]={key,query:"",type:kind==="private" ? "p2p" : "group",known:new Map(),chats:new Map(),labels:{requested:new Set(),controller:new AbortController()},loaded:false,loading:false,hasMore:false,token:"",error:"",pages:0,warnings:[]};
+      ws.rangeChatDirectories[kind]={key,query:"",type:kind==="private" ? "p2p" : "group",known:new Map(),chats:new Map(),labels:{requested:new Set(),controller:new AbortController()},loaded:false,loading:false,hasMore:false,token:"",error:"",pages:0,warnings:[]};
       larkChatElement(kind,"search").value="";
     }
-    return ws.larkChatDirectories[kind];
+    return ws.rangeChatDirectories[kind];
   }
 
   function selectLarkChat(kind, id, selected) {
@@ -55,10 +55,10 @@ export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, set
       if(larkChatIDs().length>=32){notice(`lark-${kind}-chat-selection-error`,"最多选择 32 个会话，请先移除已选会话。");return;}
       ids.push(id);
     }
-    if(workspaceUI.workspaceView)workspaceUI.workspaceView.larkSelectedChats[kind]=selected ? ids : ids.filter(x=>x!==id);
+    if(workspaceUI.workspaceView)workspaceUI.workspaceView.rangeSelectedChats[kind]=selected ? ids : ids.filter(x=>x!==id);
     for(const type of ["private","groups"])notice(`lark-${type}-chat-selection-error`,"");
-    if(workspaceUI.workspaceView)workspaceUI.workspaceView.larkDirty=true;
-    renderLarkMessages();
+    if(workspaceUI.workspaceView)workspaceUI.workspaceView.rangeDirty=true;
+    renderRangeMessages();
   }
 
   function larkChatPickerActive(kind) {
@@ -77,7 +77,7 @@ export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, set
     larkChatElement(kind,"search").disabled=blocked;
     if(blocked || hidden){
       larkChatElement(kind,"picker").open=false;
-      if(dir.loading || dir.timer)stopLarkChatSearch(kind);
+      if(dir.loading || dir.timer)stopRangeChatSearch(kind);
     }
     const known=new Map((ws.messages?.config.platform_id===connection?.id ? ws.messages?.lark?.chats || [] : []).map(chat=>[chat.chat_id,chat]));
     for(const [id,chat] of dir.known)known.set(id,chat);
@@ -98,7 +98,7 @@ export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, set
       label.className="lark-chat-option";input.type="checkbox";input.value=chat.chat_id;input.checked=ids.includes(chat.chat_id);input.disabled=blocked || !input.checked && larkChatIDs().length>=32;
       text.textContent=larkChatLabel(chat,chat.chat_id);label.title=chat.chat_id;
       label.append(input,text);input.addEventListener("change",()=>{
-        if(ws!==workspaceUI.workspaceView || ws.larkChatDirectories?.[kind]!==dir || $("lark-fields").disabled || input.disabled)return;
+        if(ws!==workspaceUI.workspaceView || ws.rangeChatDirectories?.[kind]!==dir || $("lark-fields").disabled || input.disabled)return;
         selectLarkChat(kind,chat.chat_id,input.checked);
       });return label;
     }));
@@ -120,10 +120,10 @@ export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, set
     dir.labels.requested.add(id);
     try{
       const page=await request("/v1/platform/lark/chats",{service_epoch:epoch,...ws.room,caller:{kind:"human",id:ws.operator},platform_id:connection.id,platform_version:connection.version,chat_id:id},undefined,40000,dir.labels.controller.signal);
-      const current=ws.larkChatDirectories?.[kind];
+      const current=ws.rangeChatDirectories?.[kind];
       if(ws!==workspaceUI.workspaceView || epoch!==state.catalog?.service_epoch || disposed || current?.labels!==dir.labels || $("lark-connection").value!==connection.id || dir.labels.controller.signal.aborted)return;
       const chat=page.chats?.find(chat=>chat.chat_id===id);
-      if(chat?.name){current.known.set(id,chat);renderLarkMessages();}
+      if(chat?.name){current.known.set(id,chat);renderRangeMessages();}
     }catch{
       // Metadata failure keeps the exact saved selection and its ID fallback.
     }
@@ -136,12 +136,12 @@ export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, set
     let dir=larkChatDirectory(ws,connection,kind);
     if(dir.loading || !reset && dir.loaded && !dir.hasMore)return;
     if(reset)dir=resetLarkChatSearch(ws,kind,dir,dir.query);
-    if([...dir.query].length>50){dir.error="搜索名称最多 50 个字符。";renderLarkMessages();return;}
+    if([...dir.query].length>50){dir.error="搜索名称最多 50 个字符。";renderRangeMessages();return;}
     clearTimeout(dir.timer);dir.timer=null;dir.controller=new AbortController();
-    dir.loading=true;dir.error="";renderLarkMessages();
+    dir.loading=true;dir.error="";renderRangeMessages();
     try{
       const page=await request("/v1/platform/lark/chats",{service_epoch:epoch,...ws.room,caller:{kind:"human",id:ws.operator},platform_id:connection.id,platform_version:connection.version,page_token:dir.token,query:dir.query,type:dir.type},undefined,40000,dir.controller.signal);
-      if(ws!==workspaceUI.workspaceView || epoch!==state.catalog?.service_epoch || ws.larkChatDirectories?.[kind]!==dir || disposed || !larkChatPickerActive(kind))return;
+      if(ws!==workspaceUI.workspaceView || epoch!==state.catalog?.service_epoch || ws.rangeChatDirectories?.[kind]!==dir || disposed || !larkChatPickerActive(kind))return;
       if(!Array.isArray(page.chats) || typeof page.has_more!=="boolean" || page.has_more && (!page.page_token || page.page_token===dir.token))throw Error("invalid page");
       for(const chat of page.chats){
         const mode=chat.chat_mode || chat.mode;
@@ -152,13 +152,13 @@ export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, set
       dir.loaded=true;dir.hasMore=page.has_more;dir.token=page.page_token || "";dir.pages++;
       if(dir.hasMore && (dir.chats.size>=10000 || dir.pages>=100))dir.error="已达会话列表加载上限，请输入更完整的名称搜索。";
     }catch(e){
-      if(!disposed && ws===workspaceUI.workspaceView && ws.larkChatDirectories?.[kind]===dir && !dir.controller.signal.aborted){
+      if(!disposed && ws===workspaceUI.workspaceView && ws.rangeChatDirectories?.[kind]===dir && !dir.controller.signal.aborted){
         const errors={conflict:"连接已变化，请刷新通知设置并核对连接。",identity_mismatch:"飞书登录账号已变化，请重新验证连接后刷新会话列表。",permission_denied:"读取会话的权限不足，请检查授权并重新验证连接。",credential:"飞书连接未验证或登录已失效，请重新验证连接。",cursor_expired:"会话列表已变化，请刷新会话列表后继续选择。"};
         dir.error=errors[e.code] || "会话列表读取失败，已选会话保留；可刷新列表重试。";
       }
     }finally{
       dir.loading=false;
-      if(!disposed && ws===workspaceUI.workspaceView && ws.larkChatDirectories?.[kind]===dir)renderLarkMessages();
+      if(!disposed && ws===workspaceUI.workspaceView && ws.rangeChatDirectories?.[kind]===dir)renderRangeMessages();
     }
   }
 
@@ -166,7 +166,7 @@ export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, set
     clearTimeout(dir.timer);dir.controller?.abort();
     // Retain only selected labels across queries; result caches stay bounded.
     const known=new Map([...dir.known].filter(([id])=>larkChatIDs(kind).includes(id)));
-    return ws.larkChatDirectories[kind]={key:dir.key,query,type:dir.type,known,chats:new Map(),labels:dir.labels,loaded:false,loading:false,hasMore:false,token:"",error:"",pages:0,warnings:[]};
+    return ws.rangeChatDirectories[kind]={key:dir.key,query,type:dir.type,known,chats:new Map(),labels:dir.labels,loaded:false,loading:false,hasMore:false,token:"",error:"",pages:0,warnings:[]};
   }
 
   function queueLarkChatSearch(kind,composing=false,delay=300) {
@@ -178,31 +178,31 @@ export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, set
     clearTimeout(dir.timer);dir.timer=null;
     if([...query].length>50)dir.error="搜索名称最多 50 个字符。";
     else if(!composing && !dir.loaded && !dir.loading && larkChatPickerActive(kind)){
-      dir.timer=setTimeout(()=>{dir.timer=null;if(!disposed && ws===workspaceUI.workspaceView && ws.larkChatDirectories?.[kind]===dir)void loadLarkChats(kind);},query ? delay : 0);
+      dir.timer=setTimeout(()=>{dir.timer=null;if(!disposed && ws===workspaceUI.workspaceView && ws.rangeChatDirectories?.[kind]===dir)void loadLarkChats(kind);},query ? delay : 0);
     }
-    renderLarkMessages();
+    renderRangeMessages();
   }
 
-  function stopLarkChatSearch(kind) {
+  function stopRangeChatSearch(kind) {
     const ws=workspaceUI.workspaceView;if(!ws)return;
     for(const type of kind ? [kind] : ["private","groups"]){
-      const dir=ws.larkChatDirectories?.[type];if(!dir)continue;
+      const dir=ws.rangeChatDirectories?.[type];if(!dir)continue;
       if(ws.larkChatComposing)ws.larkChatComposing[type]=false;
       clearTimeout(dir.timer);dir.controller?.abort();
       const labels=kind ? dir.labels : {requested:new Set(),controller:new AbortController()};
       if(!kind)dir.labels.controller.abort();
-      ws.larkChatDirectories[type]={...dir,labels,loading:false,timer:null,controller:null};
+      ws.rangeChatDirectories[type]={...dir,labels,loading:false,timer:null,controller:null};
     }
   }
 
-  function renderLarkMessages() {
+  function renderRangeMessages() {
     if(disposed)return;
     const ws=workspaceUI.workspaceView,data=ws?.messages;
     $("lark-fields").disabled=!data || notificationWritePending(ws) || !!ws?.messagesSending || !!ws?.notificationToggle || roomsUI.managementBusy();
     $("lark-save").disabled=true;$("lark-sync").disabled=true;
     if(!data) return;
-    const fresh=!!ws.larkRestore || ws.larkFilled !== data.config.platform_id+":"+data.subscription_id+":"+data.subscription_version && !ws.larkDirty;
-    const c=ws.larkRestore || (fresh ? data.config : larkMessagesDraft());
+    const fresh=!!ws.rangeRestore || ws.rangeFilled !== data.config.platform_id+":"+data.subscription_id+":"+data.subscription_version && !ws.rangeDirty;
+    const c=ws.rangeRestore || (fresh ? data.config : rangeMessagesDraft());
     const platforms=ws.larkPlatforms || [];
     const options=[new Option("请选择连接", ""), ...platforms.map(x=>new Option(`${x.name} · ${x.validation?.username || "待验证"}`,x.id))];
     if(c.platform_id && !platforms.some(x=>x.id===c.platform_id))options.push(new Option("原连接暂不可用",c.platform_id));
@@ -212,20 +212,20 @@ export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, set
     if(fresh){
       $("lark-scope").checked=c.private?.scope==="all";$("lark-groups-scope").checked=c.groups?.scope==="all";$("lark-enabled").checked=!!c.enabled;
       $("lark-private-enabled").checked=!!c.private?.enabled;$("lark-groups-enabled").checked=!!c.groups?.enabled;
-      ws.larkSelectedChats={private:[...(c.private?.chat_ids || [])],groups:[...(c.groups?.chat_ids || [])]};
+      ws.rangeSelectedChats={private:[...(c.private?.chat_ids || [])],groups:[...(c.groups?.chat_ids || [])]};
       $("lark-group").checked=!!c.groups?.at_me;$("lark-group-mode").value=c.groups?.message_mode || "mentions";$("lark-all").checked=!!c.groups?.at_all;
       $("lark-interval").value=c.interval_seconds || 10;fillBackfill("lark",c);
-      ws.larkFilled=data.config.platform_id+":"+data.subscription_id+":"+data.subscription_version;
-      ws.larkRestore=null;
+      ws.rangeFilled=data.config.platform_id+":"+data.subscription_id+":"+data.subscription_version;
+      ws.rangeRestore=null;
     }
     ws.larkSelectionPlatform=c.platform_id;
-    $("lark-groups-scope-option").hidden=ws.larkDefaults?.groups?.scope!=="all" && !data.lark?.search;
+    $("lark-groups-scope-option").hidden=ws.rangeDefaults?.groups?.scope!=="all" && !data.lark?.search;
     $("lark-group-mode-all").disabled=false;
     const groupAll=$("lark-group-mode").value==="all";
     $("lark-group-cost-warning").hidden=!$("lark-groups-enabled").checked || !$("lark-groups-scope").checked || !groupAll;
     $("lark-group").disabled=groupAll;$("lark-all").disabled=groupAll;$("lark-group-mentions").hidden=groupAll;
     $("lark-scope-help").hidden=!larkAllChats();
-    const draft=larkMessagesDraft(), dirty=larkConfigKey(draft)!==larkConfigKey(data.config) || !data.subscription_id && !!draft.platform_id, connection=platforms.find(x=>x.id===draft.platform_id);
+    const draft=rangeMessagesDraft(), dirty=rangeConfigKey(draft)!==rangeConfigKey(data.config) || !data.subscription_id && !!draft.platform_id, connection=platforms.find(x=>x.id===draft.platform_id);
     const scopeError=draft.enabled && !draft.private.enabled && !draft.groups.enabled ? "请选择至少一种接收内容。" : draft.private.enabled && draft.private.scope==="specified" && !draft.private.chat_ids.length ? "请至少选择一个人员私聊，或关闭人员私聊接收。" : draft.groups.enabled && draft.groups.scope!=="all" && !draft.groups.chat_ids.length ? "请至少选择一个群聊，或关闭群聊接收。" : "";
     const backfillError=renderBackfill("lark",!!data.subscription_id && (!!data.lark?.baseline || data.status!=="disabled"),data.lark?.baseline || data.config.backfill_start);
     const valid=!backfillError && (!draft.enabled || connection?.validation?.status==="valid") && draft.target.mode==="inbox" && (!draft.enabled || draft.private.enabled || draft.groups.enabled) && (!draft.private.enabled || draft.private.scope==="all" || draft.private.chat_ids.length>0) && (!draft.groups.enabled || draft.groups.scope==="all" || draft.groups.chat_ids.length>0) && draft.interval_seconds>=3 && draft.interval_seconds<=3600;
@@ -259,30 +259,30 @@ export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, set
     onboardingUI.renderMemberPlatformAddition();
   }
 
-  async function changeLarkMessages(action) {
+  async function changeRangeMessages(action) {
     if(disposed)return;
     const ws=workspaceUI.workspaceView;if(!ws?.messages || ws.messagesSending || $(action==="configure"?"lark-save":"lark-sync").disabled)return;
     const payload={service_epoch:state.catalog.service_epoch,caller:{kind:"human",id:ws.operator},...ws.room,provider:"lark",channel:"messages",subscription_id:ws.messages.subscription_id,subscription_version:ws.messages.subscription_version};
     const scope=ws.notificationScope;
-    if(action==="configure")payload.config=larkMessagesDraft();
+    if(action==="configure")payload.config=rangeMessagesDraft();
     else payload.target=notificationRequestTarget(activeNotificationTarget(ws));
     if(action==="configure" && ws.notificationAddition?.key===scope && await onboardingUI.captureMemberPlatformDraft(payload.config))return;
     beginNotificationWrite(ws,scope);
     ws.messagesRevision=(ws.messagesRevision||0)+1;ws.messagesSending=action;ws.messagesError="";
     const revision=ws.messagesRevision;
     const current=()=>!disposed && notificationContextCurrent(ws,scope,payload.service_epoch) && ws.messagesRevision===revision;
-    renderLarkMessages();
+    renderRangeMessages();
     try{
       const data=await request(`/v1/platform/notifications/${action}`,payload);
-      if(!current())return;ws.notificationObservationConflict=null;if(data.config.platform_id!==ws.notificationPlatformID || !sameNotificationTarget(data.config.target,activeNotificationTarget(ws)))throw Error("Notification scope mismatch");const replaced=ws.messages.subscription_id && ws.messages.subscription_id!==data.subscription_id;ws.messages=data;ws.larkSources=[...(ws.larkSources || []).filter(s=>s.config.platform_id!==data.config.platform_id || !sameNotificationTarget(s.config.target,data.config.target)),data];ws.messagesConnected=true;ws.larkDirty=false;ws.larkFilled=null;ws.messagesFeedback=action==="sync" ? "已发起同步，结果将自动更新。" : replaced ? "已为新连接开启订阅，旧订阅已暂停。" : "设置已保存。";
+      if(!current())return;ws.notificationObservationConflict=null;if(data.config.platform_id!==ws.notificationPlatformID || !sameNotificationTarget(data.config.target,activeNotificationTarget(ws)))throw Error("Notification scope mismatch");const replaced=ws.messages.subscription_id && ws.messages.subscription_id!==data.subscription_id;ws.messages=data;ws.rangeSources=[...(ws.rangeSources || []).filter(s=>s.config.platform_id!==data.config.platform_id || !sameNotificationTarget(s.config.target,data.config.target)),data];ws.messagesConnected=true;ws.rangeDirty=false;ws.rangeFilled=null;ws.messagesFeedback=action==="sync" ? "已发起同步，结果将自动更新。" : replaced ? "已为新连接开启订阅，旧订阅已暂停。" : "设置已保存。";
     }catch(e){if(current()){if(e.code==="conflict" && action==="configure")ws.notificationObservationConflict=scope;ws.messagesError=e.code==="conflict"?"设置或账号已变化，草稿已保留；点击刷新读取最新配置并核对后重新编辑。":"结果未确认，请刷新状态；不会自动重发。";}}
-    finally{ws.notificationWrites?.delete(scope);if(current()){ws.messagesRevision++;ws.messagesSending=false;renderGitLabEvents();}else if(ws===workspaceUI.workspaceView)renderGitLabEvents();}
+    finally{ws.notificationWrites?.delete(scope);if(current()){ws.messagesRevision++;ws.messagesSending=false;renderNotifications();}else if(ws===workspaceUI.workspaceView)renderNotifications();}
   }
 
   function select(ws,id,cached) {
     selectLarkPlatform(ws,id);
     if(cached){
-      ws.messages=structuredClone(cached.view);ws.larkRestore=structuredClone(cached.config);ws.larkChatDirectories=cached.directories;ws.larkDirty=true;ws.notificationObservationConflict=cached.conflict ? ws.notificationScope : null;
+      ws.messages=structuredClone(cached.view);ws.rangeRestore=structuredClone(cached.config);ws.rangeChatDirectories=cached.directories;ws.rangeDirty=true;ws.notificationObservationConflict=cached.conflict ? ws.notificationScope : null;
       for(const kind of ["private","groups"])larkChatElement(kind,"search").value=cached.directories?.[kind]?.query || "";
     }
   }
@@ -296,7 +296,7 @@ export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, set
   function mount() {
     for(const id of ["enabled","connection","target","private-enabled","groups-enabled","scope","groups-scope","group","group-mode","all","interval","backfill","backfill-start"]) on($("lark-"+id),"change",()=>{
       if(id==="connection" && workspaceUI.workspaceView)selectLarkPlatform(workspaceUI.workspaceView,$("lark-connection").value);
-      else if(workspaceUI.workspaceView)workspaceUI.workspaceView.larkDirty=true;renderLarkMessages();
+      else if(workspaceUI.workspaceView)workspaceUI.workspaceView.rangeDirty=true;renderRangeMessages();
       if(id==="scope" && larkChatPickerActive("private"))void loadLarkChats("private");
     });
 
@@ -304,11 +304,11 @@ export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, set
       on(larkChatElement(kind,"picker-summary"),"click",event=>{if(larkChatElement(kind,"search").disabled)event.preventDefault();});
       on(larkChatElement(kind,"picker"),"toggle",()=>{
         if(larkChatElement(kind,"search").disabled)larkChatElement(kind,"picker").open=false;
-        if(!larkChatElement(kind,"picker").open)stopLarkChatSearch(kind);
+        if(!larkChatElement(kind,"picker").open)stopRangeChatSearch(kind);
         else {queueLarkChatSearch(kind,false,0);void loadLarkChats(kind);}
       });
       on($(`lark-${kind}-settings`),"toggle",()=>{
-        if(!$(`lark-${kind}-settings`).open){larkChatElement(kind,"picker").open=false;stopLarkChatSearch(kind);}
+        if(!$(`lark-${kind}-settings`).open){larkChatElement(kind,"picker").open=false;stopRangeChatSearch(kind);}
       });
       on(larkChatElement(kind,"search"),"compositionstart",()=>{if(workspaceUI.workspaceView)(workspaceUI.workspaceView.larkChatComposing ||= {})[kind]=true;queueLarkChatSearch(kind,true);});
       on(larkChatElement(kind,"search"),"compositionend",()=>{if(workspaceUI.workspaceView)(workspaceUI.workspaceView.larkChatComposing ||= {})[kind]=false;queueLarkChatSearch(kind);});
@@ -317,19 +317,22 @@ export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, set
       on(larkChatElement(kind,"refresh"),"click",()=>loadLarkChats(kind,true));
     }
 
-    on($("lark-backfill-start"),"input",()=>{if(workspaceUI.workspaceView)workspaceUI.workspaceView.larkDirty=true;renderLarkMessages();});
+    on($("lark-backfill-start"),"input",()=>{if(workspaceUI.workspaceView)workspaceUI.workspaceView.rangeDirty=true;renderRangeMessages();});
 
-    on($("lark-save"),"click",()=>changeLarkMessages("configure"));
+    on($("lark-save"),"click",()=>changeRangeMessages("configure"));
 
-    on($("lark-sync"),"click",()=>changeLarkMessages("sync"));
+    on($("lark-sync"),"click",()=>changeRangeMessages("sync"));
 
     on($("lark-manage-platforms"),"click",async()=>{await settingsUI.openSettings("platforms");});
 
   }
-  function dispose() { stopLarkChatSearch(); disposed = true; for(const release of listeners.splice(0))release(); }
+  function dispose() { stopRangeChatSearch(); disposed = true; for(const release of listeners.splice(0))release(); }
   return {
-    mount, dispose, stop:stopLarkChatSearch, select, render:renderLarkMessages,
-    configKey:larkConfigKey, draft:larkMessagesDraft, change:changeLarkMessages,
+ channel:"messages",supports:item=>(item?.provider || item)==="lark",
+ acceptList(ws,data){ws.rangeDefaults=data.lark_defaults;ws.rangeSources=(ws.allSubscriptions || []).filter(v=>v.provider==="lark" && v.channel==="messages");},
+
+    mount, dispose, stop:stopRangeChatSearch, select, render:renderRangeMessages,
+    configKey:rangeConfigKey, draft:rangeMessagesDraft, change:changeRangeMessages,
     setEnabled: enabled => { $("lark-enabled").checked=!!enabled; },
     attentionSlot: () => $("lark-attention-slot"),
     manageButton: () => $("lark-manage-platforms"),

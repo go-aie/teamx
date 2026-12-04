@@ -85,22 +85,29 @@ func (s *spaceServer) serveDirectory(w http.ResponseWriter, r *http.Request) {
 				lifecycleError = entry.lifecycleError
 				lifecycleBusy = entry.lifecycleBusy
 			}
-			gitlab, lark, scion := false, false, false
-			if catalog := s.assembly.config.platformCatalog; catalog != nil {
-				_, gitlab = catalog.Types().LookupType("gitlab")
-				_, lark = catalog.Types().LookupType("lark")
-				_, scion = catalog.Types().LookupType("scion")
+			capabilities := map[string]bool{"computer": !s.assembly.config.hostTools.restricted, "managed_repositories": !s.assembly.config.hostTools.restricted}
+			for _, definition := range s.assembly.config.platformCatalog.Definitions() {
+				enabled := true
+				provider := definition.Type.Provider
+				if definition.OAuthApplications != nil {
+					capabilities[provider+"_application_management"] = s.access.users == nil
+					if s.access.users != nil {
+						enabled = s.applicationCatalogs[provider] != nil
+					}
+				}
+				capabilities[provider] = enabled
 			}
-			if s.access.users != nil {
-				gitlab = gitlab && s.gitlabApplications != nil
-			}
-			spaces = append(spaces, view{record, lifecycleBusy, lifecycleError, state, map[string]bool{"gitlab_application_management": s.access.users == nil, "gitlab": gitlab, "lark": lark, "scion": scion, "computer": !s.assembly.config.hostTools.restricted, "managed_repositories": !s.assembly.config.hostTools.restricted}})
+			spaces = append(spaces, view{record, lifecycleBusy, lifecycleError, state, capabilities})
 			spaces[len(spaces)-1].Capabilities["space_reset"] = s.spaceResetAvailable()
 			// Both deployments share Space management. Only model sources and
 			// platform availability differ at this control-plane boundary.
 			spaces[len(spaces)-1].Capabilities["space_management"] = true
 			spaces[len(spaces)-1].Capabilities["space_model_source"] = s.access.users == nil
-			spaces[len(spaces)-1].Capabilities["native_lark_login_preserved"] = runtime.GOOS == "darwin" && s.access.users == nil && !s.assembly.config.hostTools.restricted
+			for _, d := range s.assembly.config.platformCatalog.Definitions() {
+				if p := d.ProfileAuthorization; p != nil && p.CapabilityKey != "" {
+					spaces[len(spaces)-1].Capabilities[p.CapabilityKey] = runtime.GOOS == "darwin" && s.access.users == nil && !s.assembly.config.hostTools.restricted
+				}
+			}
 			spaces[len(spaces)-1].Capabilities["reset_default_model"] = s.access.users != nil
 			if record.resetting() || s.resetBusy[record.ID] && record.Reset != nil {
 				spaces[len(spaces)-1].LifecycleBusy = s.resetBusy[record.ID]
@@ -244,7 +251,7 @@ func (s *spaceServer) create(input spaceChangeInput, subjects ...userSubject) (S
 		return SpaceRecord{}, err
 	}
 	// Reject missing or invalid deployment templates before reserving a new identity.
-	if err := requireTeamTemplates(s.assembly.config.teamsSource); err != nil {
+	if err := requireTeamTemplates(s.assembly.config.teamsSource, s.assembly.config.platformCatalog); err != nil {
 		s.mu.Unlock()
 		return SpaceRecord{}, err
 	}
@@ -297,7 +304,7 @@ func (s *spaceServer) initializeSpace(record SpaceRecord) error {
 	if err != nil {
 		return err
 	}
-	if err := initializeTeamTemplates(s.assembly.config.teamsSource, record.Roots.Teams); err != nil {
+	if err := initializeTeamTemplates(s.assembly.config.teamsSource, record.Roots.Teams, s.assembly.config.platformCatalog); err != nil {
 		return err
 	}
 	return installMissing(path, data)

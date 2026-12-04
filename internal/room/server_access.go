@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/web"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -383,6 +384,11 @@ func (a *serverAccess) issueExecution(binding executionBinding) (string, func(),
 	return token, func() { a.mu.Lock(); delete(a.executions, hash); a.mu.Unlock() }, nil
 }
 func (a *serverAccess) wrap(next http.Handler) http.Handler {
+	var queryCatalog *platforms.Catalog
+	if owner, ok := next.(interface{ accountQueryCatalog() *platforms.Catalog }); ok {
+		queryCatalog = owner.accountQueryCatalog()
+	}
+
 	if a == nil {
 		return next
 	}
@@ -459,7 +465,7 @@ func (a *serverAccess) wrap(next http.Handler) http.Handler {
 			web.Serve(w, r)
 			return
 		}
-		if r.URL.Path == gitlabCallbackPath || r.URL.Path == gitlabCompletePath {
+		if _, action, ok := queryCatalog.BrowserAuthorizationRoute(r.URL.Path); ok && (action == "callback" || action == "complete") {
 			subject := a.subject()
 			if auth.users != nil {
 				session, err := auth.authenticateBrowserHTTP(w, r)
@@ -682,7 +688,7 @@ func (a *serverAccess) wrap(next http.Handler) http.Handler {
 			writeAccessSession(w, "")
 			return
 		}
-		if binding != nil && (r.Method != "POST" || !executionPath(r.URL.Path)) {
+		if binding != nil && (r.Method != "POST" || !executionPath(r.URL.Path, queryCatalog)) {
 			accessError(w, 403, "forbidden")
 			return
 		}
@@ -745,15 +751,26 @@ func (r *replayedAccessBody) Close() error { return r.closer.Close() }
 
 // Workspace directory browsing is human-only, including on loopback. Never
 // add /v1/workspace/directories to these execution credential capabilities.
-func executionPath(path string) bool {
+func executionPath(path string, catalog *platforms.Catalog) bool {
+	if _, route, ok := catalog.QueryRoute(path); ok {
+		// Execution credentials historically enter the top-level member query,
+		// while the legacy member/ alias remains behind its original access gate.
+		return route.Audience == platforms.QueryMember && route.Path == "/v1/platforms/"+route.OperationID
+	}
+
+	if _, _, _, ok := catalog.ToolReadRoute(path); ok {
+		return true
+	}
+	if _, _, ok := catalog.DirectoryMemberRoute(path); ok {
+		return true
+	}
 	if agentRuntimePath(path) {
 		return true
 	}
 	switch path {
 	case "/v1/inputs", "/v1/tools/list", "/v1/tools/run", "/v1/tools/skill", "/v1/skills/usage",
 		"/v1/actions/execute", "/v1/actions/resolve", "/v1/actions/read", "/v1/actions/list",
-		"/v1/platform/lark/messages", "/v1/platform/lark/message", "/v1/platform/lark/target",
-		"/v1/platforms/list", "/v1/platforms/skill", "/v1/platforms/chats", "/v1/platforms/projects",
+		"/v1/platforms/list", "/v1/platforms/skill",
 		"/v1/platforms/connect/start", "/v1/platforms/connect/authorize", "/v1/platforms/connect/status", "/v1/platforms/connect/cancel", "/v1/platforms/connect/notify", "/v1/platforms/connect/acknowledge",
 		"/v1/platforms/selection/start", "/v1/platforms/selection/update", "/v1/platforms/selection/status", "/v1/platforms/selection/cancel", "/v1/platforms/selection/notify", "/v1/platforms/selection/acknowledge",
 		"/v1/platforms/member/get", "/v1/platforms/member/notifications", "/v1/platforms/member/tool", "/v1/platforms/member/status":

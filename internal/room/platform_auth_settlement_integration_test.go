@@ -150,8 +150,8 @@ func TestLarkLoginHoldsNotificationsUntilAccountVerification(t *testing.T) {
 	if err := h.m.notifications.Start(); err != nil {
 		t.Fatal(err)
 	}
-	view := authHTTP(t, h.m, "login", larkAuthRequest{ServiceEpoch: h.m.epoch, Caller: humanCaller, Profile: h.c.CLIProfile, Affected: authImpact(t, h.m, "fixture")})
-	req := larkAuthRequest{ServiceEpoch: h.m.epoch, Caller: humanCaller, SessionID: view.SessionID}
+	view := authHTTP(t, h.m, "login", profileAuthRequest{ServiceEpoch: h.m.epoch, Caller: humanCaller, Profile: h.c.CLIProfile, Affected: authImpact(t, h.m, "fixture")})
+	req := profileAuthRequest{ServiceEpoch: h.m.epoch, Caller: humanCaller, SessionID: view.SessionID}
 	authWait(t, h.m, req, "waiting")
 	for range 3 {
 		h.m.notifications.EnsureLocked(before.Metadata().Key)
@@ -202,8 +202,8 @@ func TestLarkLoginPersistsRecoveryOfFailedAndUnverifiedSharedConnections(t *test
 			if err := os.WriteFile(h.c.CLIProfile.Executable, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
-			view := authHTTP(t, h.m, "login", larkAuthRequest{ServiceEpoch: h.m.epoch, Caller: humanCaller, Profile: h.c.CLIProfile, Affected: authImpact(t, h.m, "fixture")})
-			req := larkAuthRequest{ServiceEpoch: h.m.epoch, Caller: humanCaller, SessionID: view.SessionID}
+			view := authHTTP(t, h.m, "login", profileAuthRequest{ServiceEpoch: h.m.epoch, Caller: humanCaller, Profile: h.c.CLIProfile, Affected: authImpact(t, h.m, "fixture")})
+			req := profileAuthRequest{ServiceEpoch: h.m.epoch, Caller: humanCaller, SessionID: view.SessionID}
 			authWait(t, h.m, req, "waiting")
 			if err := os.WriteFile(filepath.Join(h.dir, "auth-release"), []byte("yes"), 0600); err != nil {
 				t.Fatal(err)

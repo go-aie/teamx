@@ -2,7 +2,7 @@ package room
 
 import (
 	"encoding/json"
-	lark "github.com/go-aie/teamx/internal/platform/larkauth"
+	"github.com/go-aie/teamx/internal/platform/permission"
 	"io"
 	"net/http"
 	"sort"
@@ -13,15 +13,15 @@ import (
 // The operation owns the durable interaction reference and original message
 // association. Views never copy live authorization material into Room history.
 type platformConnectInteractionView struct {
-	Native       *nativeConnectView    `json:"native_view,omitempty"`
-	CreatedAt    time.Time             `json:"created_at"`
-	SourceAuthor Author                `json:"source_author"`
-	Message      string                `json:"message,omitempty"`
-	Intent       string                `json:"intent,omitempty"`
-	Affected     []larkAuthPlatform    `json:"affected,omitempty"`
-	Permissions  *lark.PermissionCheck `json:"permissions,omitempty"`
+	Native       *nativeConnectView          `json:"native_view,omitempty"`
+	CreatedAt    time.Time                   `json:"created_at"`
+	SourceAuthor Author                      `json:"source_author"`
+	Message      string                      `json:"message,omitempty"`
+	Intent       string                      `json:"intent,omitempty"`
+	Affected     []profileAuthPlatform       `json:"affected,omitempty"`
+	Permissions  *permission.PermissionCheck `json:"permissions,omitempty"`
 	MemberIdentity
-	Setup           *gitlabConnectSetup           `json:"setup,omitempty"`
+	Setup           *sourceConnectionSetup        `json:"setup,omitempty"`
 	OperationID     string                        `json:"operation_id"`
 	SourceSeq       uint64                        `json:"source_seq"`
 	Provider        string                        `json:"provider"`
@@ -72,7 +72,7 @@ func (m *roomManager) platformConnectInteractionLocked(op platformConnectOperati
 	}
 	return platformConnectInteractionView{
 		Native: op.NativeView, CreatedAt: op.CreatedAt, SourceAuthor: op.Source.Author, Message: op.Message, Intent: op.Input.Intent, Affected: op.AuthorizationImpact, Permissions: op.Permissions, MemberIdentity: op.MemberIdentity, Setup: op.Setup, OperationID: op.ID, SourceSeq: op.Source.Seq,
-		Provider: op.Input.Provider, Origin: connectOperationOrigin(op), AccountUsername: op.Input.AccountUsername, Name: op.Input.Name, Version: op.Version, ResultVersion: op.ResultVersion,
+		Provider: op.Input.Provider, Origin: m.connectOperationOrigin(op), AccountUsername: op.Input.AccountUsername, Name: op.Input.Name, Version: op.Version, ResultVersion: op.ResultVersion,
 		Status: op.Status, Stage: op.Stage, ErrorCode: op.ErrorCode, TargetAvailable: available,
 		AccountID: op.Account.ID.Value, Application: op.Application, Authorization: op.Authorization,
 		Connection: op.Connection, Interaction: op.Interaction, Continuation: continuation,
@@ -129,7 +129,7 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 		return false
 	}
 	action := strings.TrimPrefix(r.URL.Path, "/v1/platforms/interactions/")
-	if r.URL.Path == gitlabCookiePath+"connect" {
+	if selectedBrowserConnectPath(m.platformCatalog, r.URL.Path) {
 		action = "authorize"
 	} else if action == "authorize" {
 		writeAPIError(w, ErrRequest)
@@ -248,7 +248,7 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 			writeAPIError(w, ErrIdentity)
 			return
 		}
-		op, err = m.configureGitLabConnectLocked(op, req.Origin)
+		op, err = m.configureSourceConnectLocked(op, req.Origin)
 		if err != nil {
 			writeAPIError(w, err)
 			return
@@ -262,7 +262,7 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 		return
 	}
 	if action == "authorize" {
-		if err := m.authorizeGitLabConnectLocked(w, r, op, req); err != nil {
+		if err := m.authorizeSourceConnectLocked(w, r, op, req); err != nil {
 			writeAPIError(w, err)
 		}
 		return

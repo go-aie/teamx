@@ -246,8 +246,8 @@ func TestLarkAuthorizationInterruptedBeforeInvalidationIsNeverInferredComplete(t
 	op.Schema, op.Input, op.PlatformID, op.Profile, op.Account = 2, *req.Input, c.ID, c.CLIProfile, c.Validation.Account
 	op.Input.Name = c.Name
 	r := file.Platforms[0]
-	op.AuthorizationImpact = []larkAuthPlatform{{ID: c.ID, Version: c.Version}}
-	op.AuthorizationTargets = []larkAuthorizationTarget{{ID: c.ID, Version: c.Version + 1, Generation: r.Generation, CredentialVersion: r.CredentialVersion + 1, Profile: *c.CLIProfile, Account: c.Validation.Account}}
+	op.AuthorizationImpact = []profileAuthPlatform{{ID: c.ID, Version: c.Version}}
+	op.AuthorizationTargets = []profileAuthorizationTarget{{ID: c.ID, Version: c.Version + 1, Generation: r.Generation, CredentialVersion: r.CredentialVersion + 1, Profile: *c.CLIProfile, Account: c.Validation.Account}}
 	if err = m.savePlatformConnectLocked(&op); err == nil {
 		err = m.recoverPlatformConnectLocked()
 	}
@@ -259,7 +259,7 @@ func TestLarkAuthorizationInterruptedBeforeInvalidationIsNeverInferredComplete(t
 	}
 }
 
-func connectSucceedWithNativeProfile(t *testing.T, m *roomManager, s *larkAuthSession) {
+func connectSucceedWithNativeProfile(t *testing.T, m *roomManager, s *profileAuthSession) {
 	t.Helper()
 	p, _ := roomAuthProfile(t)
 	m.mu.Lock()

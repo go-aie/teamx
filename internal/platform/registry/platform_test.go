@@ -89,6 +89,7 @@ func TestSharedApplicationUsersSurviveRestartAndRefreshIndependently(t *testing.
 	// Reconstruct the manager, not just a cached view of the snapshot.
 	restarted := New(m.store, m.normalize, m.catalog)
 	restarted.SetIdentityResolver(m.identityResolver)
+	restarted.SetOAuthSchemas(m.oauthSchemas)
 	f, err := restarted.Load()
 	if err != nil {
 		t.Fatal(err)

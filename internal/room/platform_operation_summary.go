@@ -1,13 +1,17 @@
 package room
 
+import "github.com/go-aie/teamx/internal/app/platforms"
+
 // Summaries are visible to the Room, unlike the operator-only card details.
 // Use only the persisted business outcome; never resolve private object names.
-func connectResultSummary(op platformConnectOperation) string {
-	switch op.Input.Provider {
-	case "lark":
-		return larkConnectResultSummary(op)
-	case "gitlab":
-		return gitlabConnectResultSummary(op)
+func connectResultSummaryWithCatalog(catalog *platforms.Catalog, op platformConnectOperation) string {
+	if app := catalog.ProfileAuthorization(op.Input.Provider); app != nil {
+		return connectionOutcomeSummary(op, app.Label)
+	}
+	for _, d := range catalog.Definitions() {
+		if d.Type.Provider == op.Input.Provider && d.Connection != nil && d.Connection.BrowserAuthorization != nil && d.Connection.BrowserAuthorization.Connection != nil && d.Guidance != nil {
+			return connectionOutcomeSummary(op, d.Guidance.Label+" ")
+		}
 	}
 	return connectionOutcomeSummary(op, "平台")
 }

@@ -86,7 +86,7 @@ func TestSelectedLarkNotificationReaderAndMemberConfig(t *testing.T) {
 	h.start() // Real fixture CLI reads through the selected shared native factory.
 	before := h.state()
 	enabled := false
-	cfg, err := memberNotificationConfig(h.m, platformMemberView{MemberIdentity: MemberIdentity{RoomIdentity: h.room.RoomIdentity, AgentID: h.members[0].AgentID, MembershipID: h.members[0].MembershipID}, Config: &before.Config}, platformMemberInput{PlatformID: h.c.ID, Enabled: &enabled})
+	cfg, err := memberNotificationConfig(h.m, platformMemberView{MemberIdentity: MemberIdentity{RoomIdentity: h.room.RoomIdentity, AgentID: h.members[0].AgentID, MembershipID: h.members[0].MembershipID}, Config: rangeConfigPtrForTest(before.Config)}, platformMemberInput{PlatformID: h.c.ID, Enabled: &enabled})
 	if err != nil || calls != 1 || cfg.Enabled || cfg.BackfillStart != before.Config.BackfillStart {
 		t.Fatal("selected member rules were bypassed", err, calls)
 	}

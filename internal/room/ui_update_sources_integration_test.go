@@ -58,7 +58,7 @@ func TestUIUpdateSourcesGitLabAuthorizationStagesAndExpiry(t *testing.T) {
 	v2, cookie2 := g2.login(t)
 	sourceTopics(t, sub2, "authorization")
 	g2.h.m.mu.Lock()
-	g2.h.m.finishGitLabAuthLocked(g2.h.m.gitlabAuthSessions[v2.SessionID], "expired", "")
+	g2.h.m.finishGitLabAuthLocked(gitlabSessionsForTest(g2.h.m)[v2.SessionID], "expired", "")
 	g2.h.m.mu.Unlock()
 	sourceTopics(t, sub2, "authorization")
 	if result := g2.status(t, v2, cookie2); result.Status != "expired" || g2.posts.Load() != 0 {
@@ -70,8 +70,8 @@ func TestUIUpdateSourcesLarkNativeQRCodeAndCancellation(t *testing.T) {
 	m := testManager(t, t.TempDir(), nil)
 	profile, dir := roomAuthProfile(t)
 	sub := updateSub(t, m.updates, 1, humanCaller.ID, ServiceInfo{})
-	start := authHTTP(t, m, "login", larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Profile: &profile})
-	req := larkAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, SessionID: start.SessionID}
+	start := authHTTP(t, m, "login", profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Profile: &profile})
+	req := profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, SessionID: start.SessionID}
 	view := authWait(t, m, req, "waiting")
 	if view.QRCodeURL == "" || view.URL == "" {
 		t.Fatal("native QR/link not installed")

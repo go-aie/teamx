@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -103,7 +104,7 @@ func convertPlatformJSON(data json.RawMessage) (json.RawMessage, bool, error) {
 
 // Whitelist private application snapshots; never traverse workspaces, resources
 // or DSH backend/session directories, nor reinterpret arbitrary repository JSON.
-func platformSnapshotPath(rel string) bool {
+func platformSnapshotPath(rel string, catalogs ...*platforms.Catalog) bool {
 	p := strings.Split(filepath.ToSlash(rel), "/")
 	if rel == "rooms.json" {
 		return true
@@ -113,10 +114,18 @@ func platformSnapshotPath(rel string) bool {
 	}
 	if len(p) == 3 {
 		switch p[2] {
-		case "room-config.json", "room.json", "tool-bindings.json", "gitlab-notifications.json":
+		case "room-config.json", "room.json", "tool-bindings.json":
 			return true
 		}
 	}
+	if len(p) == 3 && len(catalogs) > 0 {
+		for _, d := range catalogs[0].Definitions() {
+			if d.NotificationGroup != nil && p[2] == d.NotificationGroup.File {
+				return true
+			}
+		}
+	}
+
 	if len(p) > 3 && p[2] == "notifications" {
 		return strings.HasSuffix(rel, ".json")
 	}
@@ -145,9 +154,9 @@ func platformSnapshotDirectory(rel string) bool {
 	}
 	return false
 }
-func platformWalkEntry(root, path string, d fs.DirEntry) error {
+func platformWalkEntry(root, path string, d fs.DirEntry, catalogs ...*platforms.Catalog) error {
 	rel, _ := filepath.Rel(root, path)
-	if d.Type()&os.ModeSymlink != 0 && (platformSnapshotDirectory(rel) || platformSnapshotPath(rel)) {
+	if d.Type()&os.ModeSymlink != 0 && (platformSnapshotDirectory(rel) || platformSnapshotPath(rel, catalogs...)) {
 		return ErrInvalid
 	}
 	if d.IsDir() && !platformSnapshotDirectory(rel) {
@@ -178,11 +187,11 @@ func upgradePlatformModel(s *Store, candidates map[string]json.RawMessage) error
 		if err != nil {
 			return err
 		}
-		if e := platformWalkEntry(s.dir, path, d); e != nil {
+		if e := platformWalkEntry(s.dir, path, d, s.catalog); e != nil {
 			return e
 		}
 		rel, _ := filepath.Rel(s.dir, path)
-		if !platformSnapshotPath(rel) {
+		if !platformSnapshotPath(rel, s.catalog) {
 			return nil
 		}
 		parts := strings.Split(filepath.ToSlash(rel), "/")
@@ -319,11 +328,11 @@ func validatePlatformCandidates(s *Store, j platformUpgrade) error {
 		if e != nil {
 			return e
 		}
-		if e := platformWalkEntry(s.dir, path, d); e != nil {
+		if e := platformWalkEntry(s.dir, path, d, s.catalog); e != nil {
 			return e
 		}
 		rel, _ := filepath.Rel(s.dir, path)
-		if !platformSnapshotPath(rel) && rel != "platform-connections.json" && !(strings.Contains(filepath.ToSlash(rel), "/inboxes/") && strings.HasSuffix(rel, ".json")) {
+		if !platformSnapshotPath(rel, s.catalog) && rel != "platform-connections.json" && !(strings.Contains(filepath.ToSlash(rel), "/inboxes/") && strings.HasSuffix(rel, ".json")) {
 			return nil
 		}
 		info, e := os.Lstat(path)

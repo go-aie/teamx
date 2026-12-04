@@ -190,7 +190,7 @@ func TestConfigurationIntentRealDSH(t *testing.T) {
 	next, err := h.m.currentLarkForTargetLocked(id.RoomIdentity, h.c.ID, initialCfg.Target)
 	ops, oe = h.m.platformMemberStatusLocked(platformMemberRequest{ServiceInfo: svc.info, Caller: agentCaller(id.AgentID, id.MembershipID), SourceSeq: seq})
 	h.m.mu.Unlock()
-	if err != nil || next == nil || next.SubscriptionVersion != initial.SubscriptionVersion+1 || !next.Config.Groups.AtMe || !next.Config.Groups.AtAll || !reflect.DeepEqual(next.Config.Groups.ChatIDs, initial.Config.Groups.ChatIDs) || !reflect.DeepEqual(next.Config.Private, initial.Config.Private) || next.Baseline != initial.Baseline || next.Config.BackfillStart != initial.Config.BackfillStart {
+	if err != nil || next == nil || next.SubscriptionVersion != initial.SubscriptionVersion+1 || !rangeConfigForTest(next.Config).Groups.AtMe || !rangeConfigForTest(next.Config).Groups.AtAll || !reflect.DeepEqual(rangeConfigForTest(next.Config).Groups.ChatIDs, rangeConfigForTest(initial.Config).Groups.ChatIDs) || !reflect.DeepEqual(rangeConfigForTest(next.Config).Private, rangeConfigForTest(initial.Config).Private) || next.Baseline != initial.Baseline || next.Config.BackfillStart != initial.Config.BackfillStart {
 		t.Fatal("notification observation/state mismatch", next, err)
 	}
 	if oe != nil || len(ops) != 1 || ops[0].Kind != "notifications" || ops[0].Status != "completed" || ops[0].Input.NotificationVersion != initial.SubscriptionVersion || ops[0].Result.Version != next.SubscriptionVersion {
@@ -204,7 +204,7 @@ func TestConfigurationIntentRealDSH(t *testing.T) {
 	unknown, ue := h.m.currentLarkForTargetLocked(id.RoomIdentity, h.c.ID, initialCfg.Target)
 	ops, oe = h.m.platformMemberStatusLocked(platformMemberRequest{ServiceInfo: svc.info, Caller: agentCaller(id.AgentID, id.MembershipID), SourceSeq: seq})
 	h.m.mu.Unlock()
-	if loseNotificationReceipt.Load() || ue != nil || oe != nil || unknown == nil || unknown.SubscriptionVersion != next.SubscriptionVersion+1 || unknown.Config.Groups.AtAll || !unknown.Config.Groups.AtMe || unknown.Baseline != initial.Baseline || len(ops) != 1 || ops[0].Status != "unknown" || ops[0].Input.NotificationVersion != next.SubscriptionVersion {
+	if loseNotificationReceipt.Load() || ue != nil || oe != nil || unknown == nil || unknown.SubscriptionVersion != next.SubscriptionVersion+1 || rangeConfigForTest(unknown.Config).Groups.AtAll || !rangeConfigForTest(unknown.Config).Groups.AtMe || unknown.Baseline != initial.Baseline || len(ops) != 1 || ops[0].Status != "unknown" || ops[0].Input.NotificationVersion != next.SubscriptionVersion {
 		t.Fatal("unknown result was replayed, lost or promoted", unknown, ops, ue, oe)
 	}
 	audit.mu.Lock()

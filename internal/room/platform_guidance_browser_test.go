@@ -40,7 +40,7 @@ func TestSelectedPlatformGuidanceBrowser(t *testing.T) {
 			m := directTestManager(t, t.TempDir(), testTeamDefinition(t).Runtime)
 			m.platformCatalog = tc.catalog
 			if tc.disabled {
-				m.config.gitlabApplications = gitlaboauth.Disabled{}
+				m.config.setApplicationSource("gitlab", gitlaboauth.Disabled{})
 			}
 			m.factory = controlledActivationFactory(nil, nil)
 			room := createDirectConversation(t, m, directSelection("guidance-browser"))

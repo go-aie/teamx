@@ -14,7 +14,8 @@ import (
 
 func notificationApplication(id notification.SourceID) *platforms.NotificationApplication {
 	return &platforms.NotificationApplication{
-		MemberConfig: memberNotificationConfig,
+		ChannelConfiguration: channelConfiguration(id),
+		MemberConfig:         memberGroupConfig,
 		NeedsRecovery: func(state notification.State, verified bool) bool {
 			switch s := platforms.NotificationNative(state).(type) {
 			case gitlab.EventsState:

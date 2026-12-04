@@ -17,7 +17,7 @@ func runWorkspaceGitCLI(ctx context.Context, args []string, stdout, stderr io.Wr
 		return hostToolUnavailable("managed_repository")
 	}
 	if len(args) > 0 && (args[0] == "--help" || args[0] == "-h") {
-		return writeOutput(stdout, []byte("Usage: teamx workspace-git fetch|push|ls-remote [refs] [--prune|--tags|--dry-run|--force-with-lease|--delete|--heads]\nThe service uses the current member Workspace and bound repository. OAuth requires write_repository; each command is bounded to 5 minutes.\n"))
+		return writeOutput(stdout, []byte("Usage: teamx workspace-git fetch|push|ls-remote [refs] [--prune|--tags|--dry-run|--force-with-lease|--delete|--heads]\nThe service uses the current member Workspace and bound repository. Each command uses the selected backend authorization and is bounded to 5 minutes.\n"))
 	}
 	if len(args) == 0 {
 		return errors.New("usage: teamx workspace-git askpass --binding FILE PROMPT")
@@ -38,7 +38,7 @@ func runWorkspaceGitCLI(ctx context.Context, args []string, stdout, stderr io.Wr
 	if flags.NArg() != 1 {
 		return errors.New("workspace askpass requires one Git prompt")
 	}
-	app, ok := catalog.WorkspaceApplication("gitlab")
+	app, ok := catalog.AskpassApplication()
 	if !ok || app.Askpass == nil {
 		return ErrRequest
 	}

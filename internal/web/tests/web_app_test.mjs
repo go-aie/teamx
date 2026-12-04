@@ -2029,7 +2029,7 @@ async function editWorkspace(ui, gitlab = false) {
   ui.el("workspace-repository").checked = true; await ui.el("workspace-repository").emit("change");
   ui.el("workspace-repo-url").value = "https://gitlab.invalid/group/project.git";
   if (gitlab) {
-    ui.el("workspace-gitlab").checked = true; await ui.el("workspace-gitlab").emit("change");
+    ui.el("workspace-platform").checked = true; await ui.el("workspace-platform").emit("change");
     ui.el("workspace-connection").value = "a".repeat(32); await ui.el("workspace-connection").emit("change");
   }
 }
@@ -2183,14 +2183,14 @@ test("Workspace selects an existing connection for initial and supplemental bind
     const api = workspaceServer(), ui = await launch(api);
     await editWorkspace(ui);
     if (supplement) { await ui.el("workspace-form").emit("submit"); await openWorkspaceSettings(ui); }
-    ui.el("workspace-gitlab").checked = true; await ui.el("workspace-gitlab").emit("change");
+    ui.el("workspace-platform").checked = true; await ui.el("workspace-platform").emit("change");
     ui.el("workspace-connection").value = "a".repeat(32); await ui.el("workspace-connection").emit("change");
     await ui.refresh(); assert.equal(ui.el("workspace-connection").value, "a".repeat(32));
     await ui.el("workspace-form").emit("submit");
     const first = api.calls.filter(c => c.path === "/v1/workspace/apply").at(-1).data;
     assert.equal(first.pat, undefined); assert.equal(first.target.binding.credential_id, undefined);
     assert.equal(first.target.binding.platform_id, "a".repeat(32)); assert.equal(first.platform_version, 1);
-    assert.equal(ui.el("workspace-gitlab").disabled, true);
+    assert.equal(ui.el("workspace-platform").disabled, true);
     const reload = await launch(api, ui.saved); await openWorkspaceSettings(reload);
     assert.equal(reload.el("workspace-connection").value, "a".repeat(32));
     assert.equal(reload.el("workspace-pat"), undefined);
@@ -2203,7 +2203,7 @@ test("Workspace preserves the managed root and requires explicit repository and 
   api.workspaces.get("A").suggestions = { repository: { url: "https://gitlab.invalid/group/project.git", branch: "main" },
     binding: { provider: "gitlab", url: "https://gitlab.invalid", project: "group/project" } };
   const ui = await launch(api); await openWorkspaceSettings(ui);
-  assert.equal(ui.el("workspace-repository").checked, false); assert.equal(ui.el("workspace-gitlab").checked, false);
+  assert.equal(ui.el("workspace-repository").checked, false); assert.equal(ui.el("workspace-platform").checked, false);
   assert.equal(ui.el("workspace-repo-url").value, "https://gitlab.invalid/group/project.git");
   assert.equal(ui.el("workspace-root").readOnly,true);
   ui.el("workspace-root").value = "outputs"; await ui.el("workspace-form").emit("submit");
@@ -3750,7 +3750,7 @@ test("Scion Workspace chooses its type and verified connection without Git suffi
   api.platforms.push({id:"d".repeat(32),provider:"scion",name:"Unverified",url:"https://scion.invalid",version:1,validation:{status:"unverified"}});
   const ui=await launch(api);await editWorkspace(ui);
   ui.el("workspace-kind").value="scion";await ui.el("workspace-kind").emit("change");
-  assert.equal(ui.el("workspace-gitlab").checked,true);assert.equal(ui.el("workspace-gitlab").disabled,true);
+  assert.equal(ui.el("workspace-platform").checked,true);assert.equal(ui.el("workspace-platform").disabled,true);
   const choices=ui.el("workspace-connection").children.map(x=>x.value);
   assert.deepEqual(choices,["","c".repeat(32)]);
   assert.match(ui.el("workspace-connection").children[1].textContent,/alice/);

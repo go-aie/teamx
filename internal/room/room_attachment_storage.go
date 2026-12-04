@@ -137,7 +137,7 @@ func (s *Store) attachmentMeta(id string) (roomAttachmentMeta, error) {
 		return m, err
 	}
 	digest, err := hex.DecodeString(m.SHA256)
-	if err != nil || len(digest) != 32 || m.RoomIdentity != (RoomIdentity{RoomID: s.roomID, RoomInstance: s.instance}) || !validText(m.Operator) || m.CreatedAt.IsZero() || m.Attachment.ID != id || !validRoomAttachments(RoomMessage{Author: Author{"human", m.Operator}, Attachments: []RoomAttachment{m.Attachment}}) {
+	if err != nil || len(digest) != 32 || m.RoomIdentity != (RoomIdentity{RoomID: s.roomID, RoomInstance: s.instance}) || !validText(m.Operator) || m.CreatedAt.IsZero() || m.Attachment.ID != id || !validRoomAttachments(RoomMessage{Author: Author{Kind: "human", ID: m.Operator}, Attachments: []RoomAttachment{m.Attachment}}) {
 		return m, ErrInvalid
 	}
 	return m, nil
@@ -492,7 +492,7 @@ func (s *Store) pinAttachment(operator, id string, seq uint64) (roomAttachmentMe
 			return m, nil, ErrIdentity
 		}
 		message := v.Messages[seq-v.ClearedThrough-1]
-		if !roomVisible(message, Caller{Author: Author{"human", operator}}, true) || !slices.ContainsFunc(message.Attachments, func(a RoomAttachment) bool { return a == m.Attachment }) {
+		if !roomVisible(message, Caller{Author: Author{Kind: "human", ID: operator}}, true) || !slices.ContainsFunc(message.Attachments, func(a RoomAttachment) bool { return a == m.Attachment }) {
 			return m, nil, ErrIdentity
 		}
 	}

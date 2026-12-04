@@ -31,11 +31,20 @@ func (m *roomManager) servePlatforms(w http.ResponseWriter, r *http.Request) {
 		m.servePlatformSelection(w, r)
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, "/v1/platforms/interactions/") || r.URL.Path == gitlabCookiePath+"connect" {
+	if strings.HasPrefix(r.URL.Path, "/v1/platforms/interactions/") || selectedBrowserConnectPath(m.platformCatalog, r.URL.Path) {
 		m.servePlatformConnectInteraction(w, r)
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, "/v1/platforms/member/") || (r.URL.Path == "/v1/platforms/chats" || r.URL.Path == "/v1/platforms/projects") {
+	if strings.HasPrefix(r.URL.Path, "/v1/platforms/member/") {
+		switch strings.TrimPrefix(r.URL.Path, "/v1/platforms/member/") {
+		case "get", "notifications", "tool", "status":
+		default:
+			http.NotFound(w, r)
+			return
+		}
+	}
+	_, _, directoryMember := m.platformCatalog.DirectoryMemberRoute(r.URL.Path)
+	if strings.HasPrefix(r.URL.Path, "/v1/platforms/member/") || directoryMember {
 		m.servePlatformMember(w, r)
 		return
 	}
@@ -47,36 +56,26 @@ func (m *roomManager) servePlatforms(w http.ResponseWriter, r *http.Request) {
 		m.servePlatformOnboarding(w, r)
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, "/v1/platforms/gitlab/") {
-		if !m.platformEnabled("gitlab") {
-			http.NotFound(w, r)
-			return
-		}
-		if r.URL.Path == gitlabCookiePath+"applications" {
-			m.serveGitLabApplicationDirectory(w, r)
-			return
-		}
-		if r.URL.Path == gitlabCookiePath+"prepare" || r.URL.Path == gitlabCookiePath+"initialize" {
-			m.serveGitLabSetup(w, r)
-		} else {
-			m.serveGitLabAuth(w, r)
-		}
+	if provider, action, ok := m.platformCatalog.OAuthSetupRoute(r.URL.Path); ok {
+		m.serveOAuthSetup(w, r, provider, action)
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, "/v1/platforms/lark/") {
-		if !m.platformEnabled("lark") {
-			http.NotFound(w, r)
-			return
-		}
-		m.serveLarkAuth(w, r)
+	if provider, action, ok := m.platformCatalog.BrowserAuthorizationRoute(r.URL.Path); ok {
+		m.serveBrowserAuthorization(w, r, provider, action)
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, "/v1/platforms/scion/") {
-		if !m.platformEnabled("scion") {
+
+	if provider, action, ok := m.platformCatalog.ProfileAuthorizationRoute(r.URL.Path); ok {
+		if !m.platformEnabled(provider) {
 			http.NotFound(w, r)
 			return
 		}
-		m.serveScionAuth(w, r)
+		m.serveProfileAuth(w, r, provider, action)
+		return
+	}
+
+	if provider, action, ok := m.platformCatalog.AuthenticationRoute(r.URL.Path); ok {
+		m.serveAuthentication(w, r, provider, action)
 		return
 	}
 
@@ -120,7 +119,7 @@ func (m *roomManager) servePlatforms(w http.ResponseWriter, r *http.Request) {
 			Platforms           []managedPlatform              `json:"platforms"`
 			ScionManagedProgram bool                           `json:"scion_managed_program,omitempty"`
 			LarkManagedProgram  bool                           `json:"lark_managed_program,omitempty"`
-		}{m.platformGuidanceLocked(), platforms, m.scionManagedProgram(), m.larkManagedProgram()})
+		}{m.platformGuidanceLocked(), platforms, (m.config.platformBinDir != "" || m.config.hostTools.restricted), m.profileManagedProgram("lark")})
 		return
 	}
 	if r.Method != http.MethodPost {

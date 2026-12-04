@@ -13,6 +13,9 @@ import (
 // WorkspaceApplication contains platform rules only. Room retains directory,
 // operation, process-settlement and effective-configuration ownership.
 type WorkspaceApplication struct {
+	MemberEnvironment   func(map[string]string) map[string]string
+	InstructionPrefix   string
+	Normalize           func(workspace.Source, *platform.ProjectBinding, bool) (workspace.Source, *platform.ProjectBinding, error)
 	ManagedGit          func(WorkspaceRequest, string, string, []string) (tool.Process, error)
 	Kind                string
 	TrackCall, Isolated bool
@@ -57,6 +60,15 @@ func (c *Catalog) WorkspaceApplication(provider string) (WorkspaceApplication, b
 			if d.Type.Provider == provider && d.Workspace != nil {
 				return *d.Workspace, true
 			}
+		}
+	}
+	return WorkspaceApplication{}, false
+}
+
+func (c *Catalog) AskpassApplication() (WorkspaceApplication, bool) {
+	for _, d := range c.Definitions() {
+		if d.Workspace != nil && d.Workspace.Askpass != nil {
+			return *d.Workspace, true
 		}
 	}
 	return WorkspaceApplication{}, false

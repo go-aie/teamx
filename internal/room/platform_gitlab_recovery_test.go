@@ -162,8 +162,8 @@ func TestGitLabCredentialRecoveryKeepsUnrelatedPausesAndIdentities(t *testing.T)
 				defer delete(h.m.runtimes, h.room.RoomIdentity)
 			}
 			if scenario == "unapplied_settings" {
-				h.m.gitlabNotifications[h.room.RoomIdentity] = map[notificationScope]gitlabNotificationRecord{
-					notificationScopeFor(c.ID, before[0].Metadata().Target): {Config: gitlab.NotificationConfig{PlatformID: c.ID}},
+				h.m.notificationGroups[h.room.RoomIdentity] = map[notificationScope]notificationGroupRecord{
+					notificationScopeFor(c.ID, before[0].Metadata().Target): {Config: *groupConfigForTest(gitlab.NotificationConfig{PlatformID: c.ID})},
 				}
 			}
 			if scenario == "unavailable_account" {

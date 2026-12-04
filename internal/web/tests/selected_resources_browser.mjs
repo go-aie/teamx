@@ -13,7 +13,7 @@ const assets=resolve(process.argv[2]),selected=JSON.parse(process.argv[3]),outpu
 await mkdir(output,{recursive:true});
 const extra=JSON.parse(process.argv[5] || "[]");
 const api=fixture(),errors=[],requests=[];
-api.platformGuidance=[...platformGuidance,...extra].filter(p=>selected.includes(p.provider));
+api.platformGuidance=[...platformGuidance,{provider:"gmail",label:"Gmail",summary:"个人只读邮件",allowed:true,authorization:true,onboarding:{label:"接入 Gmail",request:"帮我接入Gmail"}},...extra].filter(p=>selected.includes(p.provider));
 api.platforms=api.platforms.filter(p=>selected.includes(p.provider));
 api.tools.catalog=api.tools.catalog.filter(p=>!p.provider || selected.includes(p.provider));
 api.records.clear();
@@ -56,6 +56,15 @@ try{
       if(!selected.includes(provider))assert.equal(await page.locator(`#${node}`).count(),0);
     }
     await page.evaluate(()=>document.getElementById("open-settings").click());await page.locator("#settings-tab-platforms").click();
+    assert.equal(await page.locator(".gmail-settings").count(),Number(selected.includes("gmail")));
+    // Use the same declared metadata as the real startup snapshot; the message
+    // contribution must still be absent when the Gmail module is excluded.
+    const gmailPresentation=await page.evaluate(async providers=>{
+      const {createSelectedPlatformMessages}=await import("/ui/platform-contributions.mjs");
+      return createSelectedPlatformMessages(()=>providers.map(provider=>({provider,allowed:true,label:provider==="gmail"?"Gmail":provider}))).present({provider:"gmail",channel:"messages"});
+    },selected);
+    assert.equal(gmailPresentation.unavailable,!selected.includes("gmail"));
+    if(selected.includes("gmail"))assert.equal(gmailPresentation.title,"Gmail · 新邮件");
     await page.locator("#connection-new").click();
     for(const provider of ["gitlab","lark","scion",...extra.map(p=>p.provider)]){
       const available=await page.locator(`#connection-provider option[value="${provider}"]`).count();
@@ -81,7 +90,7 @@ try{
     await page.screenshot({animations:"disabled",path:resolve(output,`${viewport}.png`)});
     reports.push({viewport,selected});await context.close();
   }
-  for(const provider of ["gitlab","lark","scion"])if(!selected.includes(provider)){
+  for(const provider of ["gitlab","lark","scion","gmail"])if(!selected.includes(provider)){
     assert.equal(requests.some(path=>new RegExp(`/ui/(?:features/(?:interaction-cards/)?(?:notification-)?${provider}(?:-|\\.)|styles/${provider}\\.)`).test(path)),false);
     assert.equal(api.calls.some(c=>new RegExp(`/v1/platforms?/${provider}/`).test(c.path)),false);
   }

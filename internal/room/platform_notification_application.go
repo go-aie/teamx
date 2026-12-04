@@ -1,12 +1,10 @@
 package room
 
 import (
+	"encoding/json"
 	"github.com/go-aie/teamx/internal/app/platforms"
-	gitlabsettings "github.com/go-aie/teamx/internal/platform/gitlab/settings"
-	larksettings "github.com/go-aie/teamx/internal/platform/lark/settings"
 	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/registry"
-	scionsettings "github.com/go-aie/teamx/internal/platform/scion/settings"
 	"time"
 )
 
@@ -70,26 +68,27 @@ func (m *roomManager) notificationViewLocked(owner RoomIdentity, id notification
 		return notificationView{}, ErrRequest
 	}
 	v := app.View(owner, platforms.NotificationNative(state), m.notifications.Now(), m.config.inboxExpiry.Resolved(), m.notifications.Source(id).Schema())
-	out := notificationView{NotificationView: v}
+	out := notificationView{NotificationView: v, Scan: v.Scan}
 	if v.Lark != nil {
-		var ok bool
-		out.Lark, ok = v.Lark.(*larksettings.LarkDiagnostics)
-		if !ok {
+		raw, e := json.Marshal(v.Lark)
+		if e != nil {
 			return notificationView{}, ErrInvalid
 		}
+		value := json.RawMessage(raw)
+		out.Lark = &value
 	}
+
 	if v.Scion != nil {
 		var ok bool
-		out.Scion, ok = v.Scion.(*scionsettings.DiscoveryProgress)
+		out.Scion, ok = v.Scion.(*notification.RepositoryDiscoveryProgress)
 		if !ok {
 			return notificationView{}, ErrInvalid
 		}
 	}
-	if v.Scan != nil {
-		var ok bool
-		out.Scan, ok = v.Scan.(*gitlabsettings.TodosScan)
-		if !ok {
-			return notificationView{}, ErrInvalid
+
+	if state != nil && app.Settings != nil && app.Settings.Repository != nil && app.Settings.Repository.Workspace != nil {
+		if observed, ok := app.Settings.Repository.Workspace.Observe(state); ok {
+			out.Workspace = m.subscriptionWorkspaceLocked(owner, observed, state.Metadata().Key.SubscriptionID)
 		}
 	}
 	if state != nil {

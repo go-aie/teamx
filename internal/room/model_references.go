@@ -217,13 +217,13 @@ func (c *modelController) memberProfileLocked(id MemberIdentity) (dshProfile, er
 	for _, member := range saved.Members {
 		if member.AgentID == id.AgentID && member.MembershipID == id.MembershipID {
 			p := saved.Runtime.profile()
-			p.Instructions = memberWorkspaceInstructions(*saved.Workspace, member)
+			p.Instructions = memberWorkspaceInstructions(*saved.Workspace, member, c.manager.platformCatalog)
 			p.Workspace = resolveMemberWorkspace(c.manager.roomDir(id.RoomID), *saved.Workspace, member).Directory
 			p.ToolEnv = cloneStringMap(p.ToolEnv)
 			if p.ToolEnv == nil {
 				p.ToolEnv = map[string]string{}
 			}
-			for k, v := range memberWorkspaceToolEnv(*saved.Workspace, member) {
+			for k, v := range memberWorkspaceToolEnv(*saved.Workspace, member, c.manager.platformCatalog) {
 				p.ToolEnv[k] = resolveTeamResource(c.manager.roomDir(id.RoomID), v)
 			}
 			return p, nil

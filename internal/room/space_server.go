@@ -30,26 +30,26 @@ type spaceRuntimeAssembly struct {
 }
 
 type spaceServer struct {
-	gitlabApplications registry.OAuthApplicationCatalog
-	gitlabCallbacks    gitlabCallbackRoutes
-	assembly           spaceRuntimeAssembly
-	adminMu            sync.Mutex // serializes local user status changes and settlement
-	mu                 sync.Mutex
-	directory          spaceDirectory
-	writer             snapshotWriter
-	access             *serverAccess
-	initial            *SpaceRuntime
-	entries            map[string]*spaceServerEntry
-	ctx                context.Context
-	cancel             context.CancelFunc
-	stderr             io.Writer
-	homeLock           *os.File
-	registryLock       *os.File
-	closeMu            sync.Mutex
-	closing            bool
-	lifecycle          sync.WaitGroup
-	claims             *spaceDirectoryClaims
-	resetBusy          map[string]bool // guarded by mu; operation authority remains spaces.json
+	applicationCatalogs    map[string]registry.OAuthApplicationCatalog
+	authorizationCallbacks authorizationCallbackRoutes
+	assembly               spaceRuntimeAssembly
+	adminMu                sync.Mutex // serializes local user status changes and settlement
+	mu                     sync.Mutex
+	directory              spaceDirectory
+	writer                 snapshotWriter
+	access                 *serverAccess
+	initial                *SpaceRuntime
+	entries                map[string]*spaceServerEntry
+	ctx                    context.Context
+	cancel                 context.CancelFunc
+	stderr                 io.Writer
+	homeLock               *os.File
+	registryLock           *os.File
+	closeMu                sync.Mutex
+	closing                bool
+	lifecycle              sync.WaitGroup
+	claims                 *spaceDirectoryClaims
+	resetBusy              map[string]bool // guarded by mu; operation authority remains spaces.json
 }
 
 type spaceServerEntry struct {
@@ -198,7 +198,7 @@ func openSpaceServer(ctx context.Context, initial *SpaceRuntime, assembly spaceR
 		return nil, err
 	}
 	if access.users != nil {
-		if err := s.openGitLabApplications(); err != nil {
+		if err := s.openApplicationCatalogs(); err != nil {
 			return nil, err
 		}
 		access.users.mu.Lock()
@@ -278,21 +278,11 @@ func (s *spaceServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	path := r.URL.Path
-	if path == gitlabCallbackPath || path == gitlabCompletePath {
-		catalog := s.assembly.config.platformCatalog
-		if catalog == nil {
-			http.NotFound(w, r)
-			return
-		}
-		if _, selected := catalog.Types().LookupType("gitlab"); !selected {
-			http.NotFound(w, r)
-			return
-		}
-	}
-	isGitLabCallback := path == gitlabCallbackPath
+	provider, browserAction, _ := s.assembly.config.platformCatalog.BrowserAuthorizationRoute(path)
+	isBrowserCallback := browserAction == "callback"
 	var callbackSpace SpaceContext
-	if isGitLabCallback {
-		selected, ok := s.gitlabCallbacks.lookup(r.URL.Query().Get("state"))
+	if isBrowserCallback {
+		selected, ok := s.authorizationCallbacks.lookup(provider, r.URL.Query().Get("state"))
 		if !ok {
 			accessError(w, 403, "identity_mismatch")
 			return
@@ -313,7 +303,7 @@ func (s *spaceServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			id, path = selected, "/v1/"+suffix
 		}
 	}
-	if path == gitlabCallbackPath && !isGitLabCallback {
+	if _, action, ok := s.assembly.config.platformCatalog.BrowserAuthorizationRoute(path); ok && action == "callback" && !isBrowserCallback {
 		http.NotFound(w, r)
 		return
 	}
@@ -400,7 +390,7 @@ func (s *spaceServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		runtime, listener, entryErr = entry.runtime, entry.listener, entry.err
 		entry.mu.RUnlock()
 	}
-	if isGitLabCallback && runtime != nil && runtime.SpaceContext != callbackSpace {
+	if isBrowserCallback && runtime != nil && runtime.SpaceContext != callbackSpace {
 		accessError(w, 403, "identity_mismatch")
 		return
 	}
@@ -720,8 +710,8 @@ func (s *spaceServer) Close(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	if s.gitlabApplications != nil {
-		if err := s.gitlabApplications.Close(ctx); err != nil {
+	for _, catalog := range s.applicationCatalogs {
+		if err := catalog.Close(ctx); err != nil {
 			return err
 		}
 	}
@@ -790,8 +780,8 @@ func (s *spaceServer) assemble(record SpaceRecord) (*SpaceRuntime, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.gitlabApplications != nil {
-		config.gitlabApplications = s.gitlabApplications.ForSpace(record.OwnerUserID, record.ID)
+	for provider, catalog := range s.applicationCatalogs {
+		config.setApplicationSource(provider, catalog.ForSpace(record.OwnerUserID, record.ID))
 	}
 	config.endpoint = s.access.internal + spaceRoute(record.ID)
 	if record.ID == s.access.space.SpaceID {

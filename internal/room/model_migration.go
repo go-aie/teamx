@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -41,7 +42,7 @@ func runtimeMigrationDigest(r *teamRuntime) string {
 }
 
 // Must run before any Room recovery or workers, while owning the data lock.
-func migrateModelConfiguration(c startupConfig, checkpoint func(int) error) (startupConfig, error) {
+func migrateModelConfiguration(c startupConfig, checkpoint func(int) error, catalogs ...*platforms.Catalog) (startupConfig, error) {
 	home := filepath.Dir(c.path)
 	journal := filepath.Join(home, "model-migration.json")
 	var migration modelMigration
@@ -65,7 +66,7 @@ func migrateModelConfiguration(c startupConfig, checkpoint func(int) error) (sta
 	defer unlockDirectory(lock)
 	store := &snapshotWriter{ops: defaultSnapshotOps()}
 	if migration.Version == 0 {
-		migration, err = planModelMigration(c)
+		migration, err = planModelMigration(c, catalogs...)
 		if err != nil {
 			return c, err
 		}
@@ -118,7 +119,7 @@ func migrateModelConfiguration(c startupConfig, checkpoint func(int) error) (sta
 	return readStartupConfig(c.path, true, false)
 }
 
-func planModelMigration(c startupConfig) (modelMigration, error) {
+func planModelMigration(c startupConfig, catalogs ...*platforms.Catalog) (modelMigration, error) {
 	result := modelMigration{Version: 1, Status: "applying", Catalog: modelCatalog{SchemaVersion: 1, Version: 1, Default: "daily"}}
 	credentials, err := newModelCredentials(filepath.Dir(c.path))
 	if err != nil {
@@ -258,9 +259,9 @@ func planModelMigration(c startupConfig) (modelMigration, error) {
 			}
 			if ref.Directory != "" && !ref.Pending {
 				p := legacy
-				p.Instructions = memberWorkspaceInstructions(*saved.Workspace, member)
+				p.Instructions = memberWorkspaceInstructions(*saved.Workspace, member, catalogs...)
 				p.Workspace = resolveMemberWorkspace(root, *saved.Workspace, member).Directory
-				p.ToolEnv = cloneStringMap(memberWorkspaceToolEnv(*saved.Workspace, member))
+				p.ToolEnv = cloneStringMap(memberWorkspaceToolEnv(*saved.Workspace, member, catalogs...))
 				for k, v := range p.ToolEnv {
 					p.ToolEnv[k] = resolveTeamResource(root, v)
 				}

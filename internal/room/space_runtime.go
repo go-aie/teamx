@@ -170,7 +170,7 @@ func (r *SpaceRuntime) Serve(ctx context.Context, listener net.Listener, ready f
 	if r.migrationErr != nil {
 		r.state.Store("migration_required")
 		defer func() { runErr = errors.Join(runErr, r.finishSetup()) }()
-		return r.factories.migration(ctx, listener, r.startup, r.config.access, ready)
+		return r.factories.migration(ctx, listener, r.startup, r.config.access, ready, r.config.platformCatalog)
 	}
 	if r.setupRequired {
 		r.state.Store("setup_required")

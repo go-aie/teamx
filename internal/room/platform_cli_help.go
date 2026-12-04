@@ -1,11 +1,16 @@
 package room
 
+import (
+	"fmt"
+	"github.com/go-aie/teamx/internal/app/platforms"
+	"strings"
+)
+
 const platformConnectHelp = `Usage: teamx platforms COMMAND [--help]
   skill [--topic notifications|tools|selection]  Read the requested setup workflow (omit topic for complete guidance)
   list                        Find existing connections and application compatibility
   connect                     Connect or repair an account (connect --help)
   selection                   Show an account/group/project/repository selection card (--help)
-  chats | projects            Search metadata on an exact verified account (--help)
   member                      Configure the current member (--help)
 Use teamx platforms COMMAND SUBCOMMAND --help for its parameters and recovery.
 Available integrations follow the selected declarations; list shows existing accounts.
@@ -40,12 +45,12 @@ const platformOperationIdentity = "Requires current bound member identity. Opera
 
 var platformConnectCommandHelps = map[string]referenceCommandHelp{
 	"start": {
-		"platforms connect start --provider PROVIDER --name NAME --operation-id ID --source-seq SEQ [--origin URL --application-id ID --account-username USER] [--platform-id ID --platform-version V] [--message TEXT] [--notify inbox|none] [--only-platform] [--notifications true|false]",
+		"platforms connect start --provider PROVIDER --name NAME --operation-id ID --source-seq SEQ [--origin URL] [--platform-id ID --platform-version V] [--message TEXT] [--notify inbox|none]",
 		"Connect an account, or reuse an explicit existing connection.",
 		platformInteractionMessageHelp + "--provider: selected connection provider; --name: connection name; --operation-id: stable ID; --source-seq: real human request. --platform-id/--platform-version: observed connection to reuse. --notify inbox: resume through normal input after completion. --json is optional; output is JSON.",
 		"Operation ID, stage/status, public setup/authorization link and continuation. Only completed means connected; no credentials are returned.",
 		"teamx platforms connect start --provider PROVIDER --name NAME --operation-id ID --source-seq SEQ --message 'Please complete this step in the card below.' --notify inbox",
-		platformOperationIdentity + "Same ID and unchanged input recover the receipt. Connection defaults, instance/application choice and permission requests follow the selected provider's complete platforms skill. Use a known canonical origin; never invent an instance. --account-username checks the expected account. Authorization URLs are live only. Feature activation follows the selected provider skill. Gmail personal connect enables the current member read-only tool and INBOX notifications; --notifications=false keeps tools only and --only-platform keeps it account-only. Existing switches and reauthorization retain saved intent. External writes require their own supported capabilities. After confirming the receipt/subscription, end the turn; continue when the result arrives. For repair use authorize --help; for lost IDs use status --help.",
+		platformOperationIdentity + "Same ID and unchanged input recover the receipt. Connection defaults, instance/application choice and permission requests follow the selected provider's complete platforms skill. Use a known canonical origin; never invent an instance. Authorization URLs are live only. Feature activation follows the selected provider skill. External writes require their own supported capabilities. After confirming the receipt/subscription, end the turn; continue when the result arrives. For repair use authorize --help; for lost IDs use status --help.",
 	},
 	"authorize": {
 		"platforms connect authorize --platform-id ID --platform-version V --operation-id ID --source-seq SEQ [--message TEXT] [--notify inbox|none]",
@@ -106,9 +111,9 @@ var platformSelectionCommandHelps = map[string]referenceCommandHelp{
 		"teamx platforms selection status --source-seq SEQ", "Requires current bound member identity. Read latest intent and existing step receipts before applying a submitted result. Same names are not stable selections; keep exact account/group/project/repository identities. Empty/partial candidate pages, permission failures or stale versions never select a substitute. Status neither configures settings nor acknowledges the result; see acknowledge --help. Unknown submission requires the original ID, never a new card.",
 	},
 	"update": {
-		"platforms selection update --operation-id ID --version V [--selected-platform-id ID --selected-platform-version V --name NAME] [--chat-id ID --group-message-mode all|mentions] [--project-id N --project-path PATH --event-type TYPE] [--repository OWNER/REPO --repository-created-at-ms N]",
+		"platforms selection update --operation-id ID --version V [--selected-platform-id ID --selected-platform-version V --name NAME] [--chat-id ID --group-message-mode all|mentions] [--project-id N --project-path PATH --event-type TYPE]",
 		"Replace an existing draft when the human explicitly asks for an Agent edit.",
-		"--version: observed draft version. --chat-id repeats the complete selected group list; --event-type repeats project activity filters (empty clears). Repository forms require exact --repository and observed --repository-created-at-ms. Other fields replace the corresponding draft choice.",
+		"--version: observed draft version. --chat-id repeats the complete selected group list; --event-type repeats project activity filters (empty clears). Other fields replace the corresponding draft choice.",
 		"Updated draft/version; output is JSON.", "teamx platforms selection update --operation-id ID --version V --chat-id VERIFIED_CHAT_ID",
 		"Requires current bound member identity. Human and Agent edits share compare-and-swap versions; never silently refresh a stale draft. Initial start input is immutable and submitted results cannot change. Use verified IDs on the exact account; projects require native ID and exact path. Updating a draft grants no authority and does not submit/configure it. Normal card display needs no update call.",
 	},
@@ -138,4 +143,34 @@ func platformConnectHelpText(action string) (string, bool) {
 func platformSelectionHelpText(action string) (string, bool) {
 	h, ok := platformSelectionCommandHelps[action]
 	return scopedCommandHelp(h), ok
+}
+
+func platformConnectHelpWithCatalog(action string, catalog *platforms.Catalog) (string, bool) {
+	text, ok := platformConnectHelpText(action)
+	if ok && action == "start" {
+		for _, d := range catalog.Definitions() {
+			if d.Connection != nil && d.Connection.BrowserAuthorization != nil && d.Connection.BrowserAuthorization.Connection != nil {
+				text += d.Connection.BrowserAuthorization.Connection.CLIHelp
+			}
+			if d.Connection != nil && d.Connection.Authorization != nil {
+				text += d.Connection.Authorization.CLIHelp
+			}
+		}
+	}
+	return text, ok
+}
+
+func platformDirectoryHelp(catalog *platforms.Catalog) string {
+	text := platformConnectHelp
+	for _, cmd := range catalog.QueryCommands() {
+		text = strings.Replace(text, "  member                      Configure", fmt.Sprintf("  %-27s Search metadata on an exact verified account (--help)\n", cmd.Name)+"  member                      Configure", 1)
+	}
+	return text
+}
+func platformCommandNames(catalog *platforms.Catalog) string {
+	names := []string{"skill", "list", "connect", "selection"}
+	for _, cmd := range catalog.QueryCommands() {
+		names = append(names, cmd.Name)
+	}
+	return strings.Join(append(names, "member"), "/")
 }

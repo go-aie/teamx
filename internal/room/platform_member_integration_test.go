@@ -119,7 +119,7 @@ func TestPlatformMemberCLISelectedGroupAndSeparateTool(t *testing.T) {
 	var configured platformMemberOperation
 	args := append([]string{"member", "notifications", "--operation-id", req.OperationID, "--source-seq", strconv.FormatUint(req.SourceSeq, 10), "--notification-version", "0", "--add-chat-id", "oc_group_two"}, base...)
 	run(args, &configured)
-	if configured.Status != "completed" || configured.Config == nil || !reflect.DeepEqual(configured.Config.Groups.ChatIDs, []string{"oc_group_two"}) || configured.Config.Private.Enabled || configured.Config.Groups.AtMe || configured.Config.Groups.AtAll {
+	if configured.Status != "completed" || configured.Config == nil || !reflect.DeepEqual(rangeConfigForTest(configured.Config).Groups.ChatIDs, []string{"oc_group_two"}) || rangeConfigForTest(configured.Config).Private.Enabled || rangeConfigForTest(configured.Config).Groups.AtMe || rangeConfigForTest(configured.Config).Groups.AtAll {
 		t.Fatal(configured)
 	}
 	var replay platformMemberOperation
@@ -163,7 +163,7 @@ func TestPlatformMemberCLISelectedGroupAndSeparateTool(t *testing.T) {
 	toolID, _ = newOpaqueID()
 	run(append([]string{"member", "tool", "--binding-revision", "2", "--enabled", "false", "--operation-id", toolID, "--source-seq", strconv.FormatUint(source.Seq, 10)}, base...), &configured)
 	run(append([]string{"member", "get"}, base...), &view)
-	if view.ToolEnabled || view.Config.Enabled || view.Baseline != baseline || view.NotificationVersion != 2 || view.BindingRevision != 3 || !reflect.DeepEqual(view.Config.Groups.ChatIDs, []string{"oc_group_two"}) {
+	if view.ToolEnabled || view.Config.Enabled || view.Baseline != baseline || view.NotificationVersion != 2 || view.BindingRevision != 3 || !reflect.DeepEqual(rangeConfigForTest(view.Config).Groups.ChatIDs, []string{"oc_group_two"}) {
 		t.Fatal("disable lost selections/baseline", view)
 	}
 }
@@ -208,7 +208,7 @@ func TestPlatformMemberSubscriptionPatchVersionsAndHumanEvidence(t *testing.T) {
 	h.m.mu.Lock()
 	current, err := h.m.currentLarkForTargetLocked(req.RoomIdentity, h.c.ID, cfg.Target)
 	h.m.mu.Unlock()
-	if err != nil || current == nil || current.Baseline != initial.Baseline || current.Config.BackfillStart != initial.Config.BackfillStart || !reflect.DeepEqual(current.Config.Private, initial.Config.Private) || current.Config.IntervalSeconds != initial.Config.IntervalSeconds || current.Config.Groups.MessageMode != initial.Config.Groups.MessageMode || !reflect.DeepEqual(current.Config.Groups.ChatIDs, []string{"oc_group_two", "oc_old"}) {
+	if err != nil || current == nil || current.Baseline != initial.Baseline || current.Config.BackfillStart != initial.Config.BackfillStart || !reflect.DeepEqual(rangeConfigForTest(current.Config).Private, rangeConfigForTest(initial.Config).Private) || current.Config.IntervalSeconds != initial.Config.IntervalSeconds || rangeConfigForTest(current.Config).Groups.MessageMode != rangeConfigForTest(initial.Config).Groups.MessageMode || !reflect.DeepEqual(rangeConfigForTest(current.Config).Groups.ChatIDs, []string{"oc_group_two", "oc_old"}) {
 		t.Fatal("existing reception settings lost", current, err)
 	}
 	// Search metadata and exact-ID read do not open another member's subscription.

@@ -15,12 +15,12 @@ import (
 	"testing"
 	"time"
 
-	accountplatform "github.com/go-aie/teamx/testdata/account-platform"
 	"github.com/go-aie/teamx/extension"
 	"github.com/go-aie/teamx/internal/app/extensions"
 	"github.com/go-aie/teamx/internal/app/platformtools"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/platform/account"
+	accountplatform "github.com/go-aie/teamx/testdata/account-platform"
 )
 
 type observedAccountEndpoint struct {

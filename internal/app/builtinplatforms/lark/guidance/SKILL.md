@@ -127,3 +127,5 @@ unknown or a restart, query `"$TEAMX_CLI" actions read --id ORIGINAL_ID`; retain
 known remote ID and never resend under another ID, account or Session. Existing
 receipts restore complete evidence. A new explicit retry after proven not_applied
 can create a new complete action. Delivery does not mean read or task completion.
+
+For Lark matters retry, rebuild captured native identity from the saved notification without remote reads or a member binding. Use tools run ENTRY read for current content on the exact bound account; failed or partial lookups do not prove absence.

@@ -170,7 +170,7 @@ func TestOAuthBusinessWorkspaceAndManagedGit(t *testing.T) {
 			t.Error("Git did not receive current access token")
 		}
 		deadline, ok := ctx.Deadline()
-		if !ok || time.Until(deadline) > maxGitLabTokenUse {
+		if !ok || time.Until(deadline) > maxOAuthTokenUse {
 			t.Error("unbounded Git")
 		}
 		return []byte("git-ok"), nil
@@ -282,7 +282,7 @@ func TestOAuthBusinessDifferentPlatformsAndLogoutFence(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"id":202}`))}, nil
 	})
-	if _, err = m.gitlabAccountRead(room.RoomIdentity, otherAccount, secret)(context.Background(), "/user", nil, nil, 1024); err != nil {
+	if _, err = m.sourceAccountRead(room.RoomIdentity, otherAccount, secret)(context.Background(), "/user", nil, nil, 1024); err != nil {
 		t.Fatal(err)
 	}
 	bindCLITool(t, m, room.RoomIdentity, members[0], c, "gitlab", 0)
@@ -315,10 +315,10 @@ func TestOAuthBusinessDifferentPlatformsAndLogoutFence(t *testing.T) {
 	if err := <-done; err == nil {
 		t.Fatal("canceled OAuth process reported success")
 	}
-	if _, _, _, err = m.acquireGitLabAccess(context.Background(), room.RoomIdentity, account, platform.Secret{}, time.Second); err == nil {
+	if _, _, _, err = m.acquireSourceAccess(context.Background(), room.RoomIdentity, account, platform.Secret{}, time.Second); err == nil {
 		t.Fatal("logged out grant admitted")
 	}
-	if _, err = m.gitlabAccountRead(room.RoomIdentity, otherAccount, secret)(context.Background(), "/user", nil, nil, 1024); err != nil {
+	if _, err = m.sourceAccountRead(room.RoomIdentity, otherAccount, secret)(context.Background(), "/user", nil, nil, 1024); err != nil {
 		t.Fatal("OAuth logout invalidated independent grant", err)
 	}
 	assertActionCallsSettled(t, m)

@@ -3,6 +3,8 @@ package scion
 import (
 	"context"
 	"encoding/json"
+	"flag"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -14,7 +16,7 @@ import (
 )
 
 func selection() *platforms.Selection {
-	return &platforms.Selection{ValidInput: validSelectionInput, ValidDraft: validSelectionDraft, ValidResult: validSelectionResult,
+	return &platforms.Selection{ConfigureDraftFlags: configureRepositoryDraft, ExecuteSource: scion.WorkitemsSourceID, ValidInput: validSelectionInput, ValidDraft: validSelectionDraft, ValidResult: validSelectionResult,
 		Summary: func(s platforms.SelectionEvidence) string {
 			return platforms.SelectionOutcome(s, "Scion ", map[string]string{"account": "账号", "repositories": "仓库"}[s.Input.Kind])
 		},
@@ -85,7 +87,7 @@ func (a Accounts) SelectionQuery(ctx context.Context, access platforms.Selection
 		return access.Execute(ctx, args...)
 	}
 	account := access.Account
-	scope := scion.QueryScope{Binding: scion.Binding{PlatformID: account.PlatformID, Generation: account.Generation, Account: account.Identity, CredentialVersion: account.CredentialVersion, Fingerprint: account.CredentialFingerprint}, Profile: *account.CLIProfile, PlatformVersion: account.PlatformVersion}
+	scope := scion.QueryScope{Owner: access.Owner, Target: access.Target, Binding: scion.Binding{PlatformID: account.PlatformID, Generation: account.Generation, Account: account.Identity, CredentialVersion: account.CredentialVersion, Fingerprint: account.CredentialFingerprint}, Profile: *account.CLIProfile, PlatformVersion: account.PlatformVersion}
 	if q.Submit {
 		var expected scion.RepositoryEvidence
 		if q.Draft.Repository == nil || !platforms.DecodeSelectionValue(*q.Draft.Repository, &expected) || !expected.Valid() {
@@ -110,4 +112,17 @@ func (a Accounts) SelectionQuery(ctx context.Context, access platforms.Selection
 
 func validMemberAccount(a registry.Account) bool {
 	return a.Identity.Provider == "scion" && a.Identity.Valid() && a.CLIProfile != nil
+}
+
+func configureRepositoryDraft(f *flag.FlagSet) func() *json.RawMessage {
+	var repository scion.RepositoryEvidence
+	var raw *json.RawMessage
+	f.Func("repository", "exact Scion repository name", func(v string) error { repository.Name = v; raw = platforms.SelectionValue(repository); return nil })
+	f.Func("repository-created-at-ms", "observed Scion repository creation identity", func(v string) error {
+		var err error
+		repository.Created, err = strconv.ParseInt(v, 10, 64)
+		raw = platforms.SelectionValue(repository)
+		return err
+	})
+	return func() *json.RawMessage { return raw }
 }

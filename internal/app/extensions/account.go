@@ -14,6 +14,16 @@ import (
 
 func accountDefinition(a account.Declaration) platforms.Definition {
 	d := platforms.Definition{Type: platform.TypeDefinition{Provider: a.Provider, ToolType: a.ToolType}, Guidance: a.Guidance, RecoverNotificationsOnStart: a.RecoverNotificationsOnStart, Notifications: notification.Capabilities{Input: a.Input}}
+	if queries := a.Queries; queries != nil {
+		d.Queries = &platforms.AccountQueries{Routes: append([]platforms.QueryRoute{}, queries.Routes...), Commands: append([]platforms.QueryCommand{}, queries.Commands...)}
+		for _, op := range queries.Operations {
+			q := platforms.AccountQuery{Target: op.Target, OperationID: op.OperationID, Timeout: op.Timeout, Decode: op.Decode, MemberQuery: op.MemberQuery, MemberResult: op.MemberResult}
+			if bind := op.Bind; bind != nil {
+				q.Bind = func(platforms.ConnectionRuntime) platforms.AccountQueryFunc { return bind() }
+			}
+			d.Queries.Operations = append(d.Queries.Operations, q)
+		}
+	}
 	if connection := a.Connection; connection != nil {
 		c := *connection
 		d.Connection = &platforms.Connection{Authorization: c.Authorization, ProfileSettings: c.ProfileSettings, Normalize: c.Normalize, ValidProfile: c.ValidProfile, ValidMemberAccount: c.ValidMemberAccount}

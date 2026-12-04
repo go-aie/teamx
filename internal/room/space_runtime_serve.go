@@ -138,8 +138,11 @@ func (r *SpaceRuntime) serveManager(ctx context.Context, listener net.Listener, 
 		return err
 	}
 	manager.config, manager.factory = config, create
-	if config.gitlabApplications != nil && config.gitlabApplications.Managed() {
-		manager.platforms.SetOAuthOwner(r.OwnerUserID, r.SpaceID)
+	for _, source := range config.applicationSources {
+		if source != nil && source.Managed() {
+			manager.platforms.SetOAuthOwner(r.OwnerUserID, r.SpaceID)
+			break
+		}
 	}
 
 	if err := manager.startPlatformConnections(r.roots.Home); err != nil {

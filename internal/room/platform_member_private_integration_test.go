@@ -150,24 +150,26 @@ func TestPlatformMemberPrivateCLIQueriesAndReplacesVerifiedPersonnel(t *testing.
 		version = op.Result.Version
 		var view platformMemberView
 		run(append([]string{"member", "get"}, base...), &view)
-		if view.Config == nil || !reflect.DeepEqual(view.Config, op.Config) || view.Baseline != initial.Baseline || view.Config.BackfillStart != initial.Config.BackfillStart || view.Config.IntervalSeconds != 61 || view.ToolEnabled || view.BindingRevision != 0 {
+		if view.Config == nil || !reflect.DeepEqual(view.Config, op.Config) || view.Baseline != initial.Baseline || view.Config.BackfillStart != initial.Config.BackfillStart || rangeConfigForTest(view.Config).IntervalSeconds != 61 || view.ToolEnabled || view.BindingRevision != 0 {
 			t.Fatal("private replacement changed baseline, tools or authoritative result", view, op)
 		}
 		return op
 	}
 	op := apply("--private-scope", "specified", "--private-chat-id", "oc_private_two", "--private-chat-id", "oc_private_one", "--private-enabled", "true", "--group-chat-id", "oc_group_one", "--group-enabled", "false", "--group-at-all", "false")
-	if len(op.Chats) != 3 || op.Chats[0].ID != "oc_group_one" || op.Chats[1].ID != "oc_private_two" || op.Chats[2].ID != "oc_private_one" || !op.Config.Private.Enabled || !reflect.DeepEqual(op.Config.Private.ChatIDs, []string{"oc_private_one", "oc_private_two"}) || op.Config.Groups.Enabled || !reflect.DeepEqual(op.Config.Groups.ChatIDs, initial.Config.Groups.ChatIDs) {
+	if len(op.Chats) != 3 || selectionChat(op.Chats[0]).ID != "oc_group_one" || selectionChat(op.Chats[1]).ID != "oc_private_two" || selectionChat(op.Chats[2]).ID != "oc_private_one" || !rangeConfigForTest(op.Config).Private.Enabled || !reflect.DeepEqual(rangeConfigForTest(op.Config).Private.ChatIDs, []string{"oc_private_one", "oc_private_two"}) || rangeConfigForTest(op.Config).Groups.Enabled || !reflect.DeepEqual(rangeConfigForTest(op.Config).Groups.ChatIDs, rangeConfigForTest(initial.Config).Groups.ChatIDs) {
 		t.Fatal(op)
 	}
 	// Frozen private evidence must not be accepted under a different account or ID.
 	bad := op
-	bad.Chats = append([]lark.Chat{}, op.Chats...)
-	bad.Chats[1].Relation.Account.ID.Value = "ou_other"
+	bad.Chats = append([]json.RawMessage{}, op.Chats...)
+	badChat := selectionChat(bad.Chats[1])
+	badChat.Relation.Account.ID.Value = "ou_other"
+	bad.Chats[1], _ = json.Marshal(badChat)
 	if validPlatformMemberOperation(bad) {
 		t.Fatal("receipt accepted cross-account private evidence")
 	}
 	op = apply("--private-chat-id", "")
-	if op.Config.Enabled || op.Config.Private.Enabled || len(op.Config.Private.ChatIDs) != 0 || len(op.Chats) != 0 || op.Input.Private.ChatIDs == nil {
+	if op.Config.Enabled || rangeConfigForTest(op.Config).Private.Enabled || len(rangeConfigForTest(op.Config).Private.ChatIDs) != 0 || len(op.Chats) != 0 || op.Input.Private.ChatIDs == nil {
 		t.Fatal("clearing last private chat did not close reception", op)
 	}
 	h.m.mu.Lock()
@@ -310,13 +312,13 @@ func TestPlatformMemberPrivateUnknownReceiptSurvivesRestart(t *testing.T) {
 	}
 	r := managerHTTP(reopened, "/v1/platforms/member/notifications", req)
 	var op platformMemberOperation
-	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &op) != nil || op.Status != "unknown" || len(op.Chats) != 1 || !validMemberPrivateChat(op.Chats[0], op.Account, "oc_private_one") || !reflect.DeepEqual(op.Input, *req.Input) {
+	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &op) != nil || op.Status != "unknown" || len(op.Chats) != 1 || !validMemberPrivateChat(selectionChat(op.Chats[0]), op.Account, "oc_private_one") || !reflect.DeepEqual(op.Input, *req.Input) {
 		t.Fatal("restart re-read or lost private evidence", r.Code, r.Body.String())
 	}
 	reopened.mu.Lock()
 	current, err := reopened.currentLarkForTargetLocked(req.RoomIdentity, req.Input.PlatformID, platformMemberTarget(req.member()))
 	reopened.mu.Unlock()
-	if err != nil || current == nil || current.SubscriptionVersion != 1 || current.Config.Enabled || !reflect.DeepEqual(current.Config.Private.ChatIDs, []string{"oc_private_one"}) {
+	if err != nil || current == nil || current.SubscriptionVersion != 1 || current.Config.Enabled || !reflect.DeepEqual(rangeConfigForTest(current.Config).Private.ChatIDs, []string{"oc_private_one"}) {
 		t.Fatal("unknown private submission lost or replayed", current, err)
 	}
 	// A lost receipt cannot be bypassed by changing input or its operation ID.

@@ -144,7 +144,7 @@ func TestWorkspaceFileContentHTTPAdmissionAndHeaders(t *testing.T) {
 	writeFileFixture(t, filepath.Join(dir, name), data)
 	writeFileFixture(t, filepath.Join(dir, "image.png"), attachmentTestPNG(t, false))
 	rootID := workspaceRootID(room.RoomIdentity, member.MembershipID, dir)
-	state.Messages = []RoomMessage{{Seq: 1, ClientMessageID: "delivery", Author: Author{"agent", member.AgentID}, AuthorMembershipID: member.MembershipID, WorkspaceRootID: rootID, Text: "[file](result.md)", CreatedAt: time.Now().UTC()}}
+	state.Messages = []RoomMessage{{Seq: 1, ClientMessageID: "delivery", Author: Author{Kind: "agent", ID: member.AgentID}, AuthorMembershipID: member.MembershipID, WorkspaceRootID: rootID, Text: "[file](result.md)", CreatedAt: time.Now().UTC()}}
 	state.LatestSeq = 1
 	state.Revision++
 	store, err := OpenStore(m.roomDir(room.RoomID), room.RoomID)
