@@ -74,3 +74,41 @@ func TestMIMECharsetEncodingAndTruncationAreExplicit(t *testing.T) {
 		t.Fatal(m, e)
 	}
 }
+
+func TestHTMLMailTextPreservesMeaningWithoutPresentation(t *testing.T) {
+	for _, tc := range []struct{ name, html, want string }{
+		{"paragraphs and inline text", `<h2>Weekly update</h2><div><p>Hello <b>world</b>, <span>please</span> read.</p><p>Next&nbsp;step:<br>reply tomorrow.</p></div>`, "Weekly update\n\nHello world, please read.\n\nNext step:\nreply tomorrow."},
+		{"layout whitespace", "<div>RussellLuo</div>\n  <div><span>r/GrokBot</span> <span>·</span> <span>18h ago</span></div><div><div><h3>Grok Bot</h3><p>First    post.</p></div></div>", "RussellLuo\nr/GrokBot · 18h ago\n\nGrok Bot\n\nFirst post."},
+		{"links", `<p><a href="https://example.test/post?a=1&amp;b=2">Read more</a> or <a href="https://example.test">https://example.test</a>.</p>`, "Read more (https://example.test/post?a=1&b=2) or https://example.test."},
+		{"lists", `<ol start="3"><li>Review <b>report</b><ul><li>Check figures</li><li>Ask Alice</li></ul></li><li>Approve</li></ol>`, "3. Review report\n  - Check figures\n  - Ask Alice\n4. Approve"},
+		{"table relationships", `<table><tr><th>Item</th><th>Amount</th></tr><tr><td><p>Service</p></td><td><p>$42</p></td></tr><tr><td>Credit</td><td></td></tr></table>`, "Item | Amount\nService | $42\nCredit | "},
+		{"presentation tables", `<table role="presentation"><tr><td><p>First story</p><p>Details</p></td></tr><tr><td><p>Second story</p></td></tr></table>`, "First story\n\nDetails\n\nSecond story"},
+		{"nested newsletter tables", `<table><tr><td><table><tr><td><p>First story</p><p>Details</p></td></tr></table><table><tr><td><h2>Second story</h2><p>More details</p></td></tr></table></td></tr></table>`, "First story\n\nDetails\n\nSecond story\n\nMore details"},
+		{"preformatted text", "<p>Log:</p><pre>one\n  two\n\nthree\n</pre><p>Done</p>", "Log:\n\none\n  two\n\nthree\n\nDone"},
+		{"untrusted material", `<style>secret CSS</style><script>steal()</script><iframe>secret frame</iframe><svg><text>secret SVG</text></svg><p><a href="javascript:steal()">JS</a> <a href="data:text/html,bad">data</a> <a href="//remote.test">relative</a> <a href="https://user:password@remote.test">credentials</a><img src="https://tracker.test/pixel"><img src="cid:chart" alt="Revenue chart"></p>`, "JS data relative credentials Revenue chart"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := nativeMail(t, tc.html)
+			n.Payload.MIME = "text/html"
+			m, err := normalize(n)
+			if err != nil || !m.Complete || m.BodyFormat != "text/plain" || m.Body != tc.want {
+				t.Fatalf("got %q complete=%v format=%s err=%v; want %q", m.Body, m.Complete, m.BodyFormat, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestHTMLMailTextTruncationAndParseFailureAreExplicit(t *testing.T) {
+	n := nativeMail(t, "<p>"+strings.Repeat("界", MaxBodyBytes)+"</p>")
+	n.Payload.MIME = "text/html"
+	m, err := normalize(n)
+	if err != nil || m.Complete || len(m.Body) > MaxBodyBytes || !utf8.ValidString(m.Body) || !strings.Contains(strings.Join(m.Reasons, ","), "body_truncated") {
+		t.Fatalf("bytes=%d complete=%v reasons=%v err=%v", len(m.Body), m.Complete, m.Reasons, err)
+	}
+	n = nativeMail(t, strings.Repeat("<div>", 600)+"body")
+	n.Payload.MIME = "text/html"
+	m, err = normalize(n)
+	if err != nil || m.Complete || !strings.Contains(strings.Join(m.Reasons, ","), "invalid_html") {
+		t.Fatalf("complete=%v reasons=%v err=%v", m.Complete, m.Reasons, err)
+	}
+}

@@ -3,7 +3,6 @@ package gmail
 import (
 	"bytes"
 	"encoding/base64"
-	"fmt"
 	"github.com/go-aie/teamx/internal/platform"
 	"io"
 	"mime"
@@ -11,7 +10,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
 )
 
@@ -210,7 +208,10 @@ func normalize(n nativeMessage) (Message, error) {
 		}
 		text := string(b)
 		if typ == "text/html" {
-			text = htmlText(text)
+			text, e = htmlText(text)
+			if e != nil {
+				return "", []string{"invalid_html"}
+			}
 		}
 		return text, nil
 	}
@@ -233,56 +234,6 @@ func ascii(b []byte) bool {
 	}
 	return true
 }
-func htmlText(s string) string {
-	z := html.NewTokenizer(strings.NewReader(s))
-	var b strings.Builder
-	blocked := ""
-	depth := 0
-	for {
-		tt := z.Next()
-		if tt == html.ErrorToken {
-			break
-		}
-		switch tt {
-		case html.StartTagToken, html.SelfClosingTagToken:
-			t := z.Token()
-			if blocked != "" {
-				if t.Data == blocked && tt == html.StartTagToken {
-					depth++
-				}
-				continue
-			}
-			switch t.Data {
-			case "script", "style", "head", "iframe", "object", "svg", "template":
-				if tt == html.StartTagToken {
-					blocked = t.Data
-					depth = 1
-				}
-			case "br", "p", "div", "li", "tr", "h1", "h2", "h3":
-				b.WriteByte('\n')
-			}
-		case html.EndTagToken:
-			t := z.Token()
-			if blocked != "" && t.Data == blocked {
-				depth--
-				if depth == 0 {
-					blocked = ""
-				}
-			} else if blocked == "" {
-				switch t.Data {
-				case "p", "div", "li", "tr":
-					b.WriteByte('\n')
-				}
-			}
-		case html.TextToken:
-			if blocked == "" {
-				fmt.Fprint(&b, string(z.Text()))
-			}
-		}
-	}
-	return strings.TrimSpace(b.String())
-}
-
 func truncateUTF8(s string, n int) string {
 	if len(s) <= n {
 		return s

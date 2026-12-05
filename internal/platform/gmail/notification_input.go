@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/mail"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/go-aie/teamx/internal/inputstream"
@@ -18,27 +21,56 @@ func sourceRef(s State, id, thread, key string) platform.SourceRef {
 	object := platform.ObjectReference{Type: "message", ID: platform.ExternalID{Namespace: "gmail:message:id", Value: id}}
 	return platform.SourceRef{Provider: "gmail", Channel: "messages", Instance: Origin, SubscriptionID: s.SubscriptionID, ItemKey: key, Object: "message", Reference: platform.NotificationReference{Version: 1, RecipientID: s.Binding.Account.ID, Target: object, Object: object, Scope: "messageAdded", DiscussionID: platform.ExternalID{Namespace: "gmail:thread:id", Value: thread}}}
 }
-func messageItem(s State, m Message) notification.Item {
+func messageItem(s State, m Message, username string) notification.Item {
 	key := messageKey(s.Binding.Account, m.ID)
 	route := notification.Route{Target: s.Config.Target, Version: s.SubscriptionVersion}
 	ms, _ := strconv.ParseInt(m.InternalDate, 10, 64)
-	subject, from := "", ""
+	subject, from, messageID := "", "", ""
 	for _, h := range m.Headers {
 		switch strings.ToLower(h.Name) {
 		case "subject":
-			subject = notification.Fact(h.Value, 1024)
+			subject = mailHeader(h.Value, 1024)
 		case "from":
-			from = notification.Fact(h.Value, 512)
+			from = mailHeader(h.Value, 512)
+		case "message-id":
+			messageID = h.Value
 		}
 	}
 	body, truncated := notification.BoundedBody(m.Body, 8<<10)
 	truncated = truncated || !m.Complete
-	text := fmt.Sprintf("Gmail · %s\n发件人：%s\n%s", subject, from, notification.QuoteExcerpt(body, 12<<10, truncated))
+	text := fmt.Sprintf("Gmail · %s\n发件人：%s\n%s", notification.Fact(subject, 1024), notification.Fact(from, 512), notification.QuoteExcerpt(body, 12<<10, truncated))
 	if len(m.Reasons) > 0 {
 		text += "\n[内容不完整：" + notification.Fact(strings.Join(m.Reasons, ", "), 256) + "]"
 	}
 	i := notification.Item{Key: key, Route: route, DeliveryID: route.DeliveryID(notification.DeliveryID(s.Metadata().Key, key)), CreatedAt: time.UnixMilli(ms).UTC(), Order: m.ID, Text: text, Source: sourceRef(s, m.ID, m.ThreadID, key)}
-	return notification.WithContent(i, &notification.Content{Structured: true, Text: text, Action: "messageAdded", Truncated: truncated, Sender: &notification.Participant{Name: from}, Conversation: &notification.Context{Name: subject, ID: platform.ExternalID{Namespace: "gmail:thread:id", Value: m.ThreadID}, Type: "thread"}})
+	return notification.WithContent(i, &notification.Content{Structured: true, Text: text, Action: "messageAdded", Truncated: truncated, Sender: &notification.Participant{Name: from}, Conversation: &notification.Context{Name: subject, ID: platform.ExternalID{Namespace: "gmail:thread:id", Value: m.ThreadID}, Type: "thread", URL: mailMessageURL(username, messageID)}})
+}
+
+// Display fields are plain text; Markdown escaping belongs only in Item.Text.
+func mailHeader(value string, limit int) string {
+	value = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
+		return r
+	}, value)
+	text, _ := notification.BoundedBody(strings.TrimSpace(value), limit)
+	return text
+}
+
+// API hex IDs are not supported Gmail web permalinks. Search by the RFC
+// Message-ID instead, with the current mailbox as a browser account hint.
+// This human navigation URL is never used to establish native target identity.
+func mailMessageURL(username, messageID string) string {
+	id := strings.TrimSpace(messageID)
+	if strings.HasPrefix(id, "<") && strings.HasSuffix(id, ">") {
+		id = id[1 : len(id)-1]
+	}
+	address, err := mail.ParseAddress(id)
+	if !validEmail(username) || len(id) > 998 || err != nil || address.Name != "" || address.Address != id || strings.ContainsFunc(id, unicode.IsSpace) || strings.ContainsAny(id, "\"\\<>()") {
+		return ""
+	}
+	return "https://mail.google.com/mail/?" + url.Values{"authuser": {username}}.Encode() + "#search/" + url.PathEscape("rfc822msgid:"+id)
 }
 func ValidateSource(s platform.SourceRef) bool {
 	a := platform.AccountIdentity{Provider: "gmail", Instance: Origin, ID: s.Reference.RecipientID}

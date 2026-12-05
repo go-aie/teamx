@@ -308,7 +308,7 @@ func TestNotificationLargeMessageUsesMetadataAndRetainsIncompleteEvidence(t *tes
 }
 func TestNotificationExpiryPinsActiveScanAndProvesReleasedReceipt(t *testing.T) {
 	h := notificationFixture(t)
-	i := messageItem(h.s, Message{ID: "aa", ThreadID: "bb", InternalDate: fmt.Sprint(h.s.Baseline.UnixMilli()), Body: "test", Complete: true})
+	i := messageItem(h.s, Message{ID: "aa", ThreadID: "bb", InternalDate: fmt.Sprint(h.s.Baseline.UnixMilli()), Body: "test", Complete: true}, "person@example.test")
 	h.s.Observed[i.Key] = Observation{Created: i.CreatedAt, Reason: "delivered"}
 	h.s.Inbox[i.Key] = i
 	h.s.LastFull = h.now
@@ -402,7 +402,7 @@ func TestNotificationBeforeAnchorAndDuringScanArrivalWindow(t *testing.T) {
 
 func TestNotificationReleaseRejectsDifferentRouteAndExcludedObservation(t *testing.T) {
 	h := notificationFixture(t)
-	i := messageItem(h.s, Message{ID: "aa", ThreadID: "bb", InternalDate: fmt.Sprint(h.s.Baseline.UnixMilli()), Body: "test", Complete: true})
+	i := messageItem(h.s, Message{ID: "aa", ThreadID: "bb", InternalDate: fmt.Sprint(h.s.Baseline.UnixMilli()), Body: "test", Complete: true}, "person@example.test")
 	h.s.Observed[i.Key] = Observation{Created: i.CreatedAt, Reason: "delivered"}
 	if _, ok := h.s.SourceTerminal(i); !ok {
 		t.Fatal("valid receipt held")
@@ -415,5 +415,66 @@ func TestNotificationReleaseRejectsDifferentRouteAndExcludedObservation(t *testi
 	h.s.Observed[i.Key] = Observation{Created: i.CreatedAt, Reason: "outside_inbox"}
 	if _, ok := h.s.SourceTerminal(i); ok {
 		t.Fatal("excluded candidate released as delivered")
+	}
+}
+
+func TestNotificationMailTextAndDisplayFieldsStaySeparate(t *testing.T) {
+	h := notificationFixture(t)
+	n := nativeMail(t, `<h2>Review</h2><p>Please <a href="https://example.test/review?id=42">check the proposal</a>.</p><ul><li>Read</li><li>Reply</li></ul>`)
+	n.Payload.MIME = "text/html"
+	n.Payload.Headers = []Header{{Name: "Subject", Value: "Review *draft* [42]"}, {Name: "From", Value: "Reddit <noreply@redditmail.com>"}, {Name: "Message-ID", Value: "<review.42@example.test>"}}
+	m, err := normalize(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := messageItem(h.s, m, "reader+work@example.test")
+	v := notification.Project(i)
+	if v.Sender.Name != "Reddit <noreply@redditmail.com>" || v.Conversation.Name != "Review *draft* [42]" {
+		t.Fatalf("Markdown escaping leaked into display facts: %+v", v.Content)
+	}
+	if !strings.Contains(i.Text, `Review \*draft\* \[42\]`) || !strings.Contains(i.Text, `\<noreply＠redditmail.com\>`) || strings.Contains(i.Text, "<h2>") {
+		t.Fatalf("notification text lost literal external-material quoting: %s", i.Text)
+	}
+	if !strings.Contains(m.Body, "check the proposal (https://example.test/review?id=42)") || !strings.Contains(m.Body, "\n- Read\n- Reply") || v.Truncated {
+		t.Fatalf("lost useful mail content: %q", m.Body)
+	}
+	u, err := url.Parse(v.Conversation.URL)
+	if err != nil || u.Scheme != "https" || u.Host != "mail.google.com" || u.Query().Get("authuser") != "reader+work@example.test" || u.Fragment != "search/rfc822msgid:review.42@example.test" {
+		t.Fatalf("wrong mailbox search URL: %q (%v)", v.Conversation.URL, err)
+	}
+	caps := NotificationCapabilities()
+	q, err := caps.Input.EncodeStoredInput(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := inputstream.StoredRecord{Schema: 1, Channel: q.Channel, DeliveryID: q.DeliveryID, CreatedAt: q.CreatedAt, Payload: q.Payload, DeliveryDigest: q.DeliveryDigest}
+	loaded, err := caps.Input.DecodeStoredInput(record)
+	if err != nil || !reflect.DeepEqual(i, loaded) {
+		t.Fatalf("mail preview changed durable input: %v", err)
+	}
+	// Older snapshots without a browser URL retain the same schema and codec.
+	i.Content.Conversation.URL = ""
+	if _, err := caps.Input.EncodeStoredInput(i); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMailMessageURLRequiresMailboxAndOneMessageID(t *testing.T) {
+	for _, tc := range []struct{ mailbox, id string }{
+		{"", "<message@example.test>"}, {"reader@example.test", ""},
+		{"reader@example.test", "not-an-id"}, {"reader@example.test", "<message@example.test> OR from:other@example.test"},
+		{"reader@example.test", "message@example.test\nnext@example.test"}, {"reader@example.test", `"a b"@example.test`},
+	} {
+		if got := mailMessageURL(tc.mailbox, tc.id); got != "" {
+			t.Fatalf("invented link for %q: %s", tc.id, got)
+		}
+	}
+}
+
+func TestNotificationMailHeaderAndBodyBudgetsRemainBounded(t *testing.T) {
+	h := notificationFixture(t)
+	i := messageItem(h.s, Message{ID: "aa", ThreadID: "bb", InternalDate: fmt.Sprint(h.s.Baseline.UnixMilli()), Headers: []Header{{Name: "Subject", Value: strings.Repeat("<@*\\", 1024)}, {Name: "From", Value: "External\r\n@operator\x00"}}, Body: strings.Repeat("界<@*", 8<<10), Complete: true}, "reader@example.test")
+	if err := validateItem(i); err != nil || !i.Content.Truncated || len(i.Text) > 16<<10 || strings.ContainsAny(i.Content.Sender.Name, "\r\n\x00") || !strings.Contains(i.Text, notification.TruncatedBodyNotice) {
+		t.Fatalf("bytes=%d truncated=%v sender=%q err=%v", len(i.Text), i.Content.Truncated, i.Content.Sender.Name, err)
 	}
 }

@@ -274,7 +274,7 @@ func (r *runner) Step(ctx context.Context) (time.Duration, bool) {
 		key := messageKey(n.Binding.Account, m.ID)
 		n.Observed[key] = Observation{Created: created, Reason: reason}
 		if reason == "delivered" {
-			item := messageItem(n, m)
+			item := messageItem(n, m, q.Username)
 			n.Inbox[key] = item
 			n.Metrics.NewItems++
 		} else {
