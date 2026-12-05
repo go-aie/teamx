@@ -57,7 +57,7 @@ for(const sample of samples){
   assert.equal(!!f.truncated,!!v.truncated);
   assert.equal(!!f.metadata_truncated,!!v.metadata_truncated);
   if(v.truncated)assert.match(text(inboxRow),/正文已截断/);
-  if(v.metadata_truncated)assert.match(details,/信息已截断/);
+  if(v.metadata_truncated)assert.match(text(inboxBody),/信息已截断/);
   const context=v.conversation || v.context;
   if(context?.name){
     const contextNode=part(inboxRow,"inbox-chat");

@@ -51,7 +51,7 @@ func SavedContent(item notification.Item) *notification.Content {
 }
 
 func messageContent(m Message, chat Chat, account platform.AccountIdentity, changed bool) *notification.Content {
-	body, truncated := notification.BoundedBody(m.ContentFor(account.ID.Value), 15<<10)
+	body, truncated := notification.BodyExcerpt(m.ContentFor(account.ID.Value), 15<<10, false)
 	c := &notification.Content{Text: body, Structured: true, Changed: changed, Deleted: m.Deleted, Truncated: truncated,
 		Conversation: &notification.Context{Name: chat.Name, ID: platform.ExternalID{Namespace: nativeNamespace(account, "chat_id"), Value: m.ChatID}, Type: chat.Mode}}
 	participant := func(name, id, kind, typ, tenant string) notification.Participant {

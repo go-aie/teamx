@@ -96,7 +96,11 @@ func (r *Reader) ReadTarget(ctx context.Context, t http.RoundTripper, a platform
 			max = 0
 		}
 		if len(body) > max {
-			body = truncateUTF8(body, max)
+			if m.BodyFormat == "text/markdown" {
+				body, _ = boundedMailMarkdown(body, max)
+			} else {
+				body = truncateUTF8(body, max)
+			}
 			complete = false
 			page.Complete = false
 			page.ReasonCode = "body_truncated"

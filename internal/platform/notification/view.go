@@ -94,6 +94,12 @@ func Project(item Item) View {
 		b, _ := json.Marshal(item.Content)
 		_ = json.Unmarshal(b, &v.Content)
 	}
+	// Older snapshots may have a structured truncation flag without a textual
+	// notice. Human preview and formal Agent reads share this projection; the
+	// stored evidence and delivery digest remain unchanged.
+	if v.Truncated {
+		v.Text, _ = BodyExcerpt(v.Text, len(v.Text)+len(TruncatedBodyNotice)+2, true)
+	}
 	return v
 }
 
@@ -163,7 +169,7 @@ func WithContent(item Item, content *Content) Item {
 			content.Attachments = content.Attachments[:len(content.Attachments)/2]
 			content.MetadataTruncated = true
 		case len(content.Text) > 128:
-			content.Text, _ = BoundedBody(content.Text, len(content.Text)/2)
+			content.Text, _ = BodyExcerpt(content.Text, len(content.Text)/2, true)
 			content.Truncated = true
 		default:
 			item.Content = nil

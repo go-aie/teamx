@@ -212,6 +212,9 @@ func TestPlatformMessageSavedFactsAcrossHumanAndAgentViews(t *testing.T) {
 			if strings.HasSuffix(name, "truncated") && !v.Truncated {
 				t.Fatal("producer did not mark bounded content")
 			}
+			if v.Truncated && strings.Count(v.Text, notification.TruncatedBodyNotice) != 1 {
+				t.Fatal("preview and formal-read body must contain one explicit notice", v.Text)
+			}
 			if name == "lark-truncated" && !v.MetadataTruncated {
 				t.Fatal("producer did not mark bounded metadata")
 			}

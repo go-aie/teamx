@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -435,7 +436,7 @@ func TestNotificationMailTextAndDisplayFieldsStaySeparate(t *testing.T) {
 	if !strings.Contains(i.Text, `Review \*draft\* \[42\]`) || !strings.Contains(i.Text, `\<noreply＠redditmail.com\>`) || strings.Contains(i.Text, "<h2>") {
 		t.Fatalf("notification text lost literal external-material quoting: %s", i.Text)
 	}
-	if !strings.Contains(m.Body, "check the proposal (https://example.test/review?id=42)") || !strings.Contains(m.Body, "\n- Read\n- Reply") || v.Truncated {
+	if !strings.Contains(i.Text, "> ## Review") || !strings.Contains(i.Text, "[check the proposal](<https://example.test/review?id=42>)") || !strings.Contains(m.Body, "[check the proposal](<https://example.test/review?id=42>)") || !strings.Contains(m.Body, "\n- Read\n- Reply") || v.Truncated {
 		t.Fatalf("lost useful mail content: %q", m.Body)
 	}
 	u, err := url.Parse(v.Conversation.URL)
@@ -476,5 +477,69 @@ func TestNotificationMailHeaderAndBodyBudgetsRemainBounded(t *testing.T) {
 	i := messageItem(h.s, Message{ID: "aa", ThreadID: "bb", InternalDate: fmt.Sprint(h.s.Baseline.UnixMilli()), Headers: []Header{{Name: "Subject", Value: strings.Repeat("<@*\\", 1024)}, {Name: "From", Value: "External\r\n@operator\x00"}}, Body: strings.Repeat("界<@*", 8<<10), Complete: true}, "reader@example.test")
 	if err := validateItem(i); err != nil || !i.Content.Truncated || len(i.Text) > 16<<10 || strings.ContainsAny(i.Content.Sender.Name, "\r\n\x00") || !strings.Contains(i.Text, notification.TruncatedBodyNotice) {
 		t.Fatalf("bytes=%d truncated=%v sender=%q err=%v", len(i.Text), i.Content.Truncated, i.Content.Sender.Name, err)
+	}
+}
+
+func TestNewsletterMarkdownMatchesSharedRendererFixture(t *testing.T) {
+	data, err := os.ReadFile("testdata/newsletter.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		HTML, Markdown        string
+		CodeHTML              string                            `json:"code_html"`
+		CodeLimit             int                               `json:"code_limit"`
+		TruncatedCodeMarkdown string                            `json:"truncated_code_markdown"`
+		NestedCodes           []struct{ HTML, Markdown string } `json:"nested_codes"`
+	}
+	if err = json.Unmarshal(data, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	n := nativeMail(t, fixture.HTML)
+	n.Payload.MIME = "text/html"
+	m, err := normalize(n)
+	if err != nil || m.BodyFormat != "text/markdown" || m.Body != fixture.Markdown {
+		t.Fatalf("body=%q err=%v", m.Body, err)
+	}
+	h := notificationFixture(t)
+	i := messageItem(h.s, m, "reader@example.test")
+	if err := validateItem(i); err != nil || !strings.HasSuffix(i.Text, "> "+strings.ReplaceAll(fixture.Markdown, "\n", "\n> ")) {
+		t.Fatalf("text=%q err=%v", i.Text, err)
+	}
+	code, err := htmlMarkdown(fixture.CodeHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, truncated := boundedMailMarkdown(code, fixture.CodeLimit); !truncated || got != fixture.TruncatedCodeMarkdown {
+		t.Fatalf("truncated code=%q", got)
+	}
+	for _, nested := range fixture.NestedCodes {
+		code, err := htmlMarkdown(nested.HTML)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, truncated := boundedMailMarkdown(code, fixture.CodeLimit); !truncated || got != nested.Markdown {
+			t.Fatalf("nested code=%q", got)
+		}
+	}
+}
+
+func TestMarkdownNotificationKeepsBodyBudgetAndTruncationNotice(t *testing.T) {
+	h := notificationFixture(t)
+	for _, source := range []string{
+		strings.Repeat("<p>x</p>", 10<<10),
+		`<p>Summary <a href="https://click.example.test/` + strings.Repeat("track", 4<<10) + `">Read more</a></p>`,
+		"<pre>" + strings.Repeat("code\n", 4<<10) + "</pre>",
+	} {
+		n := nativeMail(t, source)
+		n.Payload.MIME = "text/html"
+		m, err := normalize(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := messageItem(h.s, m, "reader@example.test")
+		if err := validateItem(i); err != nil || !i.Content.Truncated || len(i.Text) > 16<<10 || !strings.Contains(i.Text, notification.TruncatedBodyNotice) || strings.Contains(i.Text, "https://click.example.test/") {
+			t.Fatalf("bytes=%d truncated=%v err=%v", len(i.Text), i.Content.Truncated, err)
+		}
 	}
 }

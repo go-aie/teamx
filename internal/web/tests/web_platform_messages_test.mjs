@@ -11,12 +11,55 @@ const source = {provider:"lark",channel:"messages",message_id:{value:"om_saved"}
   sender:{id:{value:"ou_saved"},name:"张三"},conversation:{id:{value:"oc_saved"},type:"group",name:"研发群"},
   reply_to:{value:"om_parent"},root_id:{value:"om_root"},thread_id:{value:"omt_saved"},
   attachments:[{type:"image",reference:"img_saved",status:"not_read"}],truncated:true,
-  text:"@张三（open_id: ou_saved） 请确认\n\nimage_key: img_saved",created_at:"2026-12-01T00:00:00Z"};
+  text:"@张三（open_id: ou_saved） 请确认\n\nimage_key: img_saved\n\n正文已截断，内容可能不完整",created_at:"2026-12-01T00:00:00Z"};
 // Chat carries a SourceRef, not the Inbox's notification.View.
 const chatSource={provider:"lark",channel:"messages",instance:"https://open.feishu.cn",
   reference:{version:2,target:{type:"message",id:{namespace:"lark:message_id:cli_fixture",value:"om_saved"}}}};
 const sectionPart=(row,name)=>row.className===name ? row : row.children.map(child=>sectionPart(child,name)).find(Boolean);
 const elementText=row=>[row.textContent,...row.children.map(elementText)].join(" ");
+
+for(const provider of ["gitlab","lark","gmail"])test(`${provider} keeps one in-body truncation notice and native original navigation`,async()=>{
+  const notice="正文已截断，内容可能不完整",body="> Saved excerpt\n> "+notice;
+  const api=fixture({empty:true});
+  api.platformGuidance=[{provider,allowed:true,label:{gitlab:"GitLab",lark:"飞书",gmail:"Gmail"}[provider]}];
+  const item={provider,channel:provider==="gitlab" ? "events" : "messages",structured:true,truncated:true,
+    instance:provider==="gitlab" ? "https://gitlab.example.test" : "https://example.test",project:"group/project",
+    sender:{name:provider==="gmail" ? "Weekly <weekly@example.test>" : "Alice"},text:body,created_at:"2026-12-05T03:51:00Z"};
+  if(provider==="gitlab")item.context={name:"group/project · MR !42 · Review",url:"https://gitlab.example.test/group/project/-/merge_requests/42#note_9"};
+  if(provider==="lark"){item.conversation={name:"研发群",type:"group"};item.metadata_truncated=true;}
+  if(provider==="gmail"){item.conversation={name:"Weekly",url:"https://mail.google.com/mail/?authuser=reader%40example.test#search/rfc822msgid%3Aweekly%40example.test"};item.text="Gmail · Weekly\n发件人：Weekly \\<weekly＠example.test\\>\n"+body;}
+  const before=structuredClone(item);
+  api.hook=path=>path==="/v1/member/inbox" ? {snapshot_seq:1,entries:[{seq:1,type:"platform_notification",item,received_at:item.created_at}],has_more:false,status:{latest_seq:1,limits:{bytes:1000},bytes:100}} : undefined;
+  const ui=await launch(api);await openMemberInbox(ui,"member-a");
+  const row=ui.el("inbox-entries").children[0],rendered=sectionPart(row,"message-text"),details=sectionPart(row,"inbox-source-details");
+  assert.equal(elementText(row).split(notice).length-1,1);
+  assert.equal(rendered.textContent,body);
+  assert.doesNotMatch(elementText(details),/正文已截断|信息已截断/);
+  assert.equal(row.children.some(child=>child.className==="inbox-change quiet"),false);
+  const original=sectionPart(row,"inbox-original");
+  if(provider==="lark"){
+    assert.equal(original,undefined,"a group ID does not invent a message URL");
+    assert.equal(sectionPart(row,"inbox-chat").textContent,"研发群");
+    assert.match(elementText(rendered),/信息已截断/);
+  }else{
+    const link=original.children[0];
+    assert.equal(link.textContent,provider==="gmail" ? "在 Gmail 打开原邮件 ↗" : "在 GitLab 打开原内容 ↗");
+    assert.equal(link.href,(item.context || item.conversation).url);
+    assert.equal(link.target,"_blank");assert.equal(link.rel,"noopener noreferrer");
+  }
+  assert.deepEqual(item,before);
+  assert.equal(api.calls.some(c=>/confirm|\/member\/run|\/send/.test(c.path)),false);
+});
+
+test("GitLab project fallback is labeled accurately and unsafe original links remain absent",async()=>{
+  const messages=createSelectedPlatformMessages(()=>platformGuidance);
+  const item={provider:"gitlab",channel:"events",instance:"https://gitlab.example.test",project:"group/project",context:{name:"group/project",url:"https://gitlab.example.test/group/project"}};
+  assert.equal(messages.present(item).openOriginal.label,"在 GitLab 打开项目 ↗");
+  const api=fixture({empty:true});api.platformGuidance=[{provider:"gmail",allowed:true,label:"Gmail"}];
+  api.hook=path=>path==="/v1/member/inbox" ? {snapshot_seq:1,entries:[{seq:1,type:"platform_notification",item:{provider:"gmail",channel:"messages",text:"saved",conversation:{name:"Saved",url:"javascript:run()"}}}],has_more:false,status:{latest_seq:1,limits:{bytes:1000},bytes:100}} : undefined;
+  const ui=await launch(api);await openMemberInbox(ui,"member-a");
+  assert.equal(sectionPart(ui.el("inbox-entries").children[0],"inbox-original"),undefined);
+});
 
 function savedFixture() {
   const api=fixture();
@@ -68,7 +111,9 @@ for(const mode of ["selected","disabled","unselected"]) test(`${mode} component 
     assert.match(elementText(inbox),/平台展示适配未提供/);
   }
   const details=elementText(sectionPart(inbox,"inbox-source-details"));
-  for(const value of ["ou_saved","oc_saved","om_parent","om_root","omt_saved","未读取","正文已截断","saved evidence"])assert.ok(details.includes(value),value);
+  for(const value of ["ou_saved","oc_saved","om_parent","om_root","omt_saved","未读取","saved evidence"])assert.ok(details.includes(value),value);
+  assert.doesNotMatch(details,/正文已截断/);
+  assert.match(sectionPart(inbox,"message-text").textContent,/正文已截断/);
   assert.equal(api.calls.some(c=>/confirm|\/member\/run|\/send/.test(c.path)),false);
 });
 

@@ -55,7 +55,7 @@ Agent 在有效回合正式读取对应通知时获取图片材料。只有显�
 
 人类 Inbox 预览与 Agent `inbox read` 共用相同的 `entries[]` 通知结构。`item` 提供平台、渠道、消息时间、正文、发送者、会话、接收账号、结构化 `mentions`、附件引用，以及截断／变更状态；`source` 提供稳定引用、来源版本及解析状态／原因。原生身份保留 namespace，来源会话租户与接收账号租户分别保存。`reply_to/root_id/thread_id` 是原始来源关系，工具仍以已核实的 object／target 引用为准。订阅、路由、投递／去重键与存储版本不进入默认通知视图。页面仅将同一数据渲染为标签、姓名和中文详情，不再解析文字头或输出整包来源 JSON。
 
-新通知在平台适配器生成时保存有界的结构化内容快照，原始 `notification.Item` 继续承担投递与来源证据职责；快照不改变旧投递回执的去重身份。历史通知没有完整快照时返回 `structured=false`，保留原文或已知服务端信封信息，缺失的提及等身份不从用户正文猜测。`truncated`／`metadata_truncated` 明确表示正文／元数据不完整，附件引用的 `not_read` 不是图片已理解。人类预览只读取已保存的解析结果，尚未解析时为 `not_checked`，不触发远程查询或消费；Agent 的固定批次、分页和完整输出后确认流程照旧。
+新通知在平台适配器生成时保存有界的结构化内容快照，原始 `notification.Item` 继续承担投递与来源证据职责；快照不改变旧投递回执的去重身份。历史通知没有完整快照时返回 `structured=false`，保留原文或已知服务端信封信息，缺失的提及等身份不从用户正文猜测。`truncated`／`metadata_truncated` 明确表示正文／元数据不完整，附件引用的 `not_read` 不是图片已理解。正文截断以 `truncated` 为程序判断依据，同时在正文保留一次“正文已截断，内容可能不完整”。GitLab／Gmail 沿用已有提示；飞书结构化快照生成时预留提示空间，原始保存通知的重读提示继续保留。旧快照或二次预算裁剪仅有标记时，公共读取投影补齐文字，已有提示保持原样；人类预览与 Agent 正式读取共用此投影，不改写旧存储或投递摘要，不从省略号推断截断。Inbox 不在正文外及来源详情重复截断文案，元数据不完整提示也归入正文区域。正文下方统一展示有可靠 URL 的原文链接：Gmail 打开原邮件，GitLab 打开原内容（只有项目 URL 时明确打开项目）；项目／MR 上下文与飞书群名保留在标题旁。飞书当前通知没有原消息 URL 时不构造跳转入口。人类预览只读取已保存的解析结果，尚未解析时为 `not_checked`，不触发远程查询或消费；Agent 的固定批次、分页和完整输出后确认流程照旧。
 
 Agent 的 `matters read`／`inbox read` 将绑定的 `room_id`、`room_instance`、`agent_id`、`membership_id` 在顶层保留一次，省略 `unit`／`target` 或每条 Inbox entry 的重复身份及存储 schema `version`。完整问答／指令关系与全部动作业务记录保留；重复的内部快照通过 Agent --detail 入口补读，纯访问准入数据不对 Agent 披露，原生定位仍可从 source 读取。CLI 输出省略 `batch.receipt`，Agent 的 `read --json` 省略 `read_receipt`／`expires_at` 和内部 Room 存储 revision；分页水位与完整性字段保留。内部 HTTP 仍向 CLI 提供收据，输出成功后才确认；确认失败错误保留 receipt 和 turn／through，表示消费未确认或不确定。除共用通知视图的 Inbox 预览外，其他 human 管理读取保持原结构。
 

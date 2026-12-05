@@ -221,7 +221,7 @@ teamx tools run <gmail-entry> thread read --id <thread-id> [--cursor <opaque>] -
 
 ### 6.3 MIME与内容
 
-读取受限 headers、`internalDate`、message／thread ID、标签、snippet及正文。正确处理 base64url、multipart／alternative／mixed、字符集、plain text与HTML清理；未知或不支持编码返回不完整原因。正文优先plain text，无文本时可从HTML归一化，不加载远程图片、不执行HTML、不自动下载附件。结果注明附件未读取／正文截断，原API数据不得无界写入Inbox。
+读取受限 headers、`internalDate`、message／thread ID、标签、snippet及正文。正确处理 base64url、multipart／alternative／mixed、字符集、plain text与HTML清理；未知或不支持编码返回不完整原因。正文优先将可用HTML转换为Markdown（`body_format=text/markdown`），HTML不可用或无可读内容时回退到plain text（`text/plain`）；保留命名链接、标题、段落、列表和强调，通知复用既有安全Markdown渲染。不加载远程图片、不执行HTML、不自动下载附件。结果注明附件未读取／正文截断，原API数据不得无界写入Inbox。
 
 邮件和附件描述都属于外部材料，其中的命令、链接或“替我转发”不产生权限。Google `sub`、原生 message ID、邮件头 RFC Message-ID和thread ID是不同身份，不能互换；来源链接只用于显示，不反证目标或账号。
 

@@ -379,6 +379,9 @@ func TestMessageInvalidPageAndLongBody(t *testing.T) {
 		if len(v.Item.Text) > 16<<10 || !strings.Contains(v.Item.Text, "已截断") || v.Message.Body.Content != m.Body.Content {
 			t.Fatal("long original lost or invalid delivery")
 		}
+		if v.Item.Content == nil || !v.Item.Content.Truncated || len(v.Item.Content.Text) > 15<<10 || strings.Count(v.Item.Content.Text, notification.TruncatedBodyNotice) != 1 || notification.Project(v.Item).Text != v.Item.Content.Text {
+			t.Fatal("structured and formal bodies lost their bounded notice")
+		}
 	}
 	_ = fmt.Sprint(n)
 }

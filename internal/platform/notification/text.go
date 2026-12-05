@@ -31,6 +31,21 @@ func Quote(value string, limit int) string {
 
 const TruncatedBodyNotice = "正文已截断，内容可能不完整"
 
+// BodyExcerpt preserves an unquoted body and reserves space for the same
+// explicit notice used by QuoteExcerpt. Existing notices are kept intact.
+func BodyExcerpt(value string, limit int, upstreamTruncated bool) (string, bool) {
+	value = strings.ReplaceAll(value, "\x00", "�")
+	truncated := upstreamTruncated || len(value) > limit
+	if !truncated || len(value) <= limit && strings.Contains(value, TruncatedBodyNotice) {
+		return value, truncated
+	}
+	budget := limit - len(TruncatedBodyNotice) - 2
+	if budget < 3 {
+		return boundedText(TruncatedBodyNotice, limit), true
+	}
+	return boundedText(value, budget) + "\n\n" + TruncatedBodyNotice, true
+}
+
 // QuoteExcerpt keeps the existing byte budget, reserving space for an explicit
 // notice when either this formatter or an upstream parser shortened the body.
 // Old saved notifications are never inferred to be truncated from punctuation.

@@ -38,9 +38,31 @@ func TestContentBudgetAccountsForJSONEscapingWithoutChangingRawEvidence(t *testi
 	if item.Text != raw || item.Content == nil || !item.Content.Truncated || !item.Content.Valid() {
 		t.Fatal("budget changed raw evidence or hid truncation")
 	}
+	if strings.Count(item.Content.Text, TruncatedBodyNotice) != 1 {
+		t.Fatal("budget reduction lost its explicit notice")
+	}
 	b, _ := json.Marshal(item)
 	if len(b) > 96<<10 {
 		t.Fatal("combined JSON budget exceeded", len(b))
+	}
+}
+
+func TestTruncatedProjectionCompletesOldBodyNoticeWithoutChangingStorage(t *testing.T) {
+	for _, body := range []string{"old shortened body…", "> body\n> " + TruncatedBodyNotice, "> body\n> " + TruncatedBodyNotice + "\n[内容不完整：body_truncated]"} {
+		item := Item{Text: "saved envelope", Content: &Content{Text: body, Truncated: true}}
+		before, _ := json.Marshal(item)
+		view := Project(item)
+		if !view.Truncated || strings.Count(view.Text, TruncatedBodyNotice) != 1 {
+			t.Fatal("projection lost or duplicated its notice", view)
+		}
+		after, _ := json.Marshal(item)
+		if string(after) != string(before) {
+			t.Fatal("projection rewrote stored evidence")
+		}
+	}
+	item := Item{Content: &Content{Text: "body ends…"}}
+	if v := Project(item); v.Truncated || v.Text != item.Content.Text {
+		t.Fatal("inferred truncation", v)
 	}
 }
 

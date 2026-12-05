@@ -8,6 +8,15 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
 
   let inboxView = null;
 
+  function inboxExternalLink(label, address) {
+    let url;
+    try { url = new URL(address); } catch { return null; }
+    if (!["https:","http:"].includes(url.protocol) || url.username || url.password) return null;
+    const link = document.createElement("a"); link.textContent = label; link.href = url.href;
+    link.target = "_blank"; link.rel = "noopener noreferrer";
+    return link;
+  }
+
   function renderInboxTaskEvent(entry) {
     const section = document.createElement("section"); section.className = "activity-section";
     section.dataset.inboxSeq = String(entry.seq);
@@ -82,8 +91,6 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
     add("来源引用",source.source_ref); add("来源版本",source.source_version && String(source.source_version));
     add("对象引用",source.object_ref); add("目标引用",source.target_ref);
     if (item.structured === false) add("结构化信息","历史通知，仅保留已知信息；缺失字段未补全");
-    if (item.truncated) add("内容状态","正文已截断，内容可能不完整");
-    if (item.metadata_truncated) add("元数据状态","部分名称、提及或附件信息已截断");
     if(entry.notification_source){
       const settings=document.createElement("button");settings.type="button";settings.className="text-button";settings.textContent="查看通知来源设置";
       settings.addEventListener("click",()=>notificationsUI.openNotificationMessage(settings,entry.notification_source));details.append(settings);
@@ -284,8 +291,8 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
       heading.append(seq,channel,time); section.append(heading);
       const inlineIdentity = presentation.inlineIdentity, context = presentation.context;
       const identity = document.createElement("div"); identity.className = "inbox-message-heading";
-      if (item.sender) {
-        const sender = document.createElement("h3"); sender.className = "inbox-sender"; sender.textContent = presentation.sender + (entry.origin?.kind === "agent" ? " · Agent 代发" : "") + (item.action ? ` · ${item.action}` : "");
+      if (item.sender || presentation.heading) {
+        const sender = document.createElement("h3"); sender.className = "inbox-sender"; sender.textContent = (presentation.heading ?? presentation.sender) + (entry.origin?.kind === "agent" ? " · Agent 代发" : "") + (presentation.heading == null && item.action ? ` · ${item.action}` : "");
         (inlineIdentity ? identity : section).append(sender);
       }
       let chat;
@@ -293,12 +300,8 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
         chat = document.createElement(inlineIdentity ? "span" : "p"); chat.className = "inbox-chat";
         const label = context.label;
         if(context.ariaLabel)chat.setAttribute("aria-label",context.ariaLabel);
-        let url;
-        try { url = new URL(context?.url); } catch { /* A source may have no original link. */ }
-        if (url && ["https:","http:"].includes(url.protocol) && !url.username && !url.password) {
-          const link = document.createElement("a"); link.textContent = label; link.href = url.href;
-          link.target = "_blank"; link.rel = "noopener noreferrer"; chat.append(link);
-        } else chat.textContent = label;
+        const link = inboxExternalLink(label, context.url);
+        if (link) chat.append(link); else chat.textContent = label;
         if(inlineIdentity)identity.append(chat);
       }
       if(inlineIdentity && identity.children.length)section.append(identity);
@@ -308,12 +311,18 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
       }
       const body = document.createElement("div"); body.className = "message-text";
       const options = platformMessages.markdownOptions(view.info, state.operator, source, { seq: entry.seq, ...(entry.partition && {partition:entry.partition}), agent_id: member.agent_id, membership_id: member.membership_id });
-      renderMessageBody(body, item.text, state.operator, {...options, operatorNames:[state.operator,state.operatorDisplayName].filter(Boolean)});
+      renderMessageBody(body, presentation.bodyText ?? item.text, state.operator, {...options, operatorNames:[state.operator,state.operatorDisplayName].filter(Boolean)});
+      if (item.metadata_truncated) {
+        const notice = document.createElement("p"); notice.className = "inbox-change quiet";
+        notice.textContent = "部分名称、提及或附件信息已截断"; body.append(notice);
+      }
       section.append(body);
       if(!inlineIdentity && chat)section.append(chat);
-      if (item.truncated || item.metadata_truncated) {
-        const notice = document.createElement("p"); notice.className = "inbox-change quiet";
-        notice.textContent = item.truncated ? "正文已截断，内容可能不完整" : "部分名称、提及或附件信息已截断"; section.append(notice);
+      const original = presentation.openOriginal;
+      const originalLink = original && inboxExternalLink(original.label, original.url);
+      if (originalLink) {
+        const action = document.createElement("p"); action.className = "inbox-original";
+        action.append(originalLink); section.append(action);
       }
       section.append(inboxSourceDetails(entry));
       section.dataset.inboxSeq = String(entry.seq);

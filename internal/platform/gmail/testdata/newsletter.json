@@ -1,0 +1,17 @@
+{
+  "html": "<div style=\"display: none !important\">Hidden preheader https://hidden.test</div><table role=\"presentation\"><tr><td><a href=\"https://click.example.test/logo\"><img alt=\"Reddit logo\" src=\"https://tracker.test/logo\"></a><h2>Reddit digest</h2><img alt=\"Subreddit Icon\" src=\"https://tracker.test/icon\"><h3><a href=\"https://click.example.test/CL0/post?target=rust&amp;campaign=digest\">Official announcement</a></h3><p>Some <strong>major updates</strong> and <em>details</em>.</p><p><a href=\"https://click.example.test/CL0/post?target=rust&amp;campaign=digest\">Read more</a></p><ul><li>17 upvotes</li><li>57 comments</li></ul><p>Literal **text** [fake](javascript:bad) &amp; &lt;img src=x onerror=bad&gt; @operator</p><img width=\"1\" height=\"1\" alt=\"Tracking\" src=\"https://tracker.test/pixel\"></td></tr></table>",
+  "markdown": "## Reddit digest\n\n### [Official announcement](<https://click.example.test/CL0/post?target=rust&campaign=digest>)\n\nSome **major updates** and *details*\\.\n\n[Read more](<https://click.example.test/CL0/post?target=rust&campaign=digest>)\n\n- 17 upvotes\n- 57 comments\n\nLiteral \\*\\*text\\*\\* \\[fake\\]\\(javascript\\:bad\\) &amp; \\<img src\\=x onerror\\=bad\\> ＠operator",
+  "code_html": "<pre>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</pre>",
+  "code_limit": 40,
+  "truncated_code_markdown": "```\naaaaaaaaaaaaaaaaaaaaaaaaaaa\n```\n\n…",
+  "nested_codes": [
+    {
+      "html": "<blockquote><pre>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</pre></blockquote>",
+      "markdown": "> ```\n> aaaaaaaaaaaaaaaaaaaaa\n> ```\n\n…"
+    },
+    {
+      "html": "<ul><li><pre>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</pre></li></ul>",
+      "markdown": "- ```\n  aaaaaaaaaaaaaaaaaaaaa\n  ```\n\n…"
+    }
+  ]
+}

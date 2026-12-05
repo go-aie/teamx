@@ -159,6 +159,8 @@
 .activity-section .inbox-message-heading .inbox-sender { margin:0; }
 .inbox-message-heading .inbox-chat { margin:0; }
 .inbox-chat { margin: 14px 0 0; color: var(--muted); font-size:var(--font-small); line-height: 1.6; overflow-wrap: anywhere; }
+.inbox-original { margin:12px 0 0; font-size:var(--font-small); line-height:1.6; }
+.inbox-original a { color:var(--accent); text-decoration:underline; text-underline-offset:3px; }
 .inbox-change { margin: 0 0 10px; font-size:var(--font-small); }
 .inbox-source-details { margin-top: 12px; color: var(--muted); font-size:var(--font-small); }
 .inbox-source-details summary { cursor: pointer; }

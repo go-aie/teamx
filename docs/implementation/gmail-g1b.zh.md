@@ -16,7 +16,7 @@ teamx tools run ENTRY thread read --id THREAD_ID --limit 25 --cursor NEXT --json
 
 搜索先返回邮件／会话 ID、估算数量和分页信息，不自动读取正文。默认每页 25、最多 100 项；空页有 `next` 时仍可继续。单封／会话返回所选邮件头、时间、标签、摘要及规范化正文。沿现有对话显示结果，Agent 指引要求展示可读内容、账号及不完整原因，不直接堆放游标或声称全量邮箱。原 `inbox metadata --limit 3` 命令继续保留。
 
-每个原生响应最多 4 MiB、结构化输出最多 1 MiB、每封正文最多 256 KiB。正文优先 plain text，支持 base64url、multipart、已知字符集和 HTML 文本提取。HTML 备用正文保留段落／标题边界、列表层级、表格列关系及 HTTP(S) 链接目标，合并排版空白；图片只保留非空替代文字，不读取图片内容。输出仍是 `text/plain`，不保存 HTML／CSS、不执行 HTML 或加载远程图片。附件仅描述，不下载。未知编码、正文非内联、MIME 深度／节点限制、HTML 解析失败（`invalid_html`）及正文截断返回明确 `reasons`；没有 `next` 的正文截断不能续读。过大原生会话返回 `too_large`，可缩小搜索、按单封 ID 读取。
+每个原生响应最多 4 MiB、结构化输出最多 1 MiB、每封正文最多 256 KiB。正文优先采用可用 HTML 转换出的 Markdown（`body_format=text/markdown`），HTML 不可用或没有可读内容时回退到 `text/plain`；支持 base64url、multipart 和已知字符集，嵌套 `multipart/related` 同样参与选择。转换保留标题、段落、列表层级、强调、代码、表格列关系及命名 HTTP(S) 链接，链接目标保留在 Markdown 地址中，不再展开为正文长 URL。外部文本转义，隐藏内容、空链接、图标／logo／头像和追踪像素不进入正文；其他图片只保留有意义的替代文字。混合 MIME 中的纯文本片段转义后合并，防止被解释成 Markdown。正文及引用读取截断保持链接、转义和代码结构完整。不保存 HTML／CSS、不执行 HTML 或加载远程图片。附件仅描述，不下载。未知编码、正文非内联、MIME 深度／节点限制、HTML 解析失败（`invalid_html`）及正文截断返回明确 `reasons`；没有 `next` 的正文截断不能续读。过大原生会话返回 `too_large`，可缩小搜索、按单封 ID 读取。
 
 搜索游标封装 Google page token；会话游标绑定有序消息及内容快照，不伪造 Google 会话分页。两者均使用进程私有密钥封装，绑定账号、授权代次、Room／成员、平台版本、查询／ID 和页大小；15 分钟或服务重启后失效。`cursor_expired_or_mismatch` 要求从原查询重读；`snapshot_changed` 要求去掉旧游标重读会话。估算数量不代表精确总数或跨搜索页的固定邮箱快照。
 

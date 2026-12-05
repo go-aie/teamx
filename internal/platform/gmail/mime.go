@@ -59,6 +59,12 @@ type Message struct {
 	Target          platform.TargetIdentity `json:"target"`
 }
 
+// mailBody carries the format of the selected representation through nested MIME.
+type mailBody struct {
+	text, format string
+	reasons      []string
+}
+
 func appendUnique(a []string, s string) []string {
 	for _, v := range a {
 		if v == s {
@@ -100,79 +106,80 @@ func normalize(n nativeMessage) (Message, error) {
 		}
 	}
 	count := 0
-	var walk func(part, int) (string, []string)
-	walk = func(p part, depth int) (string, []string) {
+	var walk func(part, int) mailBody
+	walk = func(p part, depth int) mailBody {
 		count++
 		if depth > 32 || count > 2048 {
-			return "", []string{"mime_limit"}
+			return mailBody{reasons: []string{"mime_limit"}}
 		}
 		typ := strings.ToLower(p.MIME)
 		if typ == "" {
-			return "", []string{"unsupported_mime"}
+			return mailBody{reasons: []string{"unsupported_mime"}}
 		}
 		if p.Filename != "" || strings.HasPrefix(strings.ToLower(header(p, "Content-Disposition")), "attachment") || (!strings.HasPrefix(typ, "text/") && !strings.HasPrefix(typ, "multipart/")) {
 			m.Attachments = append(m.Attachments, Attachment{Filename: p.Filename, MIME: p.MIME, Size: p.Body.Size})
-			return "", nil
+			return mailBody{}
 		}
 		if strings.HasPrefix(typ, "multipart/") {
-			var texts []string
+			var bodies []mailBody
 			var reasons []string
-			if typ == "multipart/alternative" {
-				// Prefer a complete plain representation; HTML is fallback only.
-				order := make([]part, 0, len(p.Parts))
-				for _, v := range p.Parts {
-					if strings.EqualFold(v.MIME, "text/plain") {
-						order = append(order, v)
-					}
-				}
-				for _, v := range p.Parts {
-					if !strings.EqualFold(v.MIME, "text/plain") {
-						order = append(order, v)
-					}
-				}
-				chosen := ""
-				for _, v := range order {
-					text, why := walk(v, depth+1)
-					if chosen == "" && text != "" && len(why) == 0 {
-						chosen = text
-					}
-					if text != "" {
-						texts = append(texts, text)
-					}
-					for _, s := range why {
-						reasons = appendUnique(reasons, s)
-					}
-				}
-				if chosen != "" {
-					return chosen, nil
-				}
-				if len(texts) > 0 {
-					return texts[0], reasons
-				}
-				return "", reasons
-			}
 			for _, v := range p.Parts {
-				text, why := walk(v, depth+1)
-				if text != "" {
-					texts = append(texts, text)
+				body := walk(v, depth+1)
+				if strings.TrimSpace(body.text) != "" {
+					bodies = append(bodies, body)
 				}
-				for _, s := range why {
-					reasons = appendUnique(reasons, s)
+				for _, reason := range body.reasons {
+					reasons = appendUnique(reasons, reason)
 				}
 			}
-			return strings.Join(texts, "\n"), reasons
+			if typ == "multipart/alternative" {
+				// Prefer complete HTML-derived Markdown, including HTML inside
+				// multipart/related; use plain text when HTML is unavailable.
+				for _, format := range []string{"text/markdown", "text/plain"} {
+					for _, body := range bodies {
+						if body.format == format && len(body.reasons) == 0 {
+							return body
+						}
+					}
+				}
+				if len(bodies) > 0 {
+					body := bodies[0]
+					body.reasons = reasons
+					return body
+				}
+				return mailBody{reasons: reasons}
+			}
+			format := "text/plain"
+			for _, body := range bodies {
+				if body.format == "text/markdown" {
+					format = body.format
+				}
+			}
+			var texts []string
+			for _, body := range bodies {
+				text := body.text
+				if format == "text/markdown" && body.format != format {
+					text = plainMailMarkdown(text)
+				}
+				texts = append(texts, text)
+			}
+			separator := "\n"
+			if format == "text/markdown" {
+				separator = "\n\n"
+			}
+			return mailBody{text: strings.Join(texts, separator), format: format, reasons: reasons}
 		}
 		if typ != "text/plain" && typ != "text/html" {
-			return "", []string{"unsupported_mime"}
+			return mailBody{reasons: []string{"unsupported_mime"}}
 		}
 		if p.Body.AttachmentID != "" {
-			return "", []string{"body_not_inline"}
+			return mailBody{reasons: []string{"body_not_inline"}}
 		}
 		encoding := strings.ToLower(strings.TrimSpace(header(p, "Content-Transfer-Encoding")))
 		switch encoding {
 		case "", "base64", "quoted-printable", "7bit", "8bit", "binary":
 		default:
-			return "", []string{"unsupported_encoding"}
+			return mailBody{reasons: []string{"unsupported_encoding"}}
 		}
 		decoder := base64.RawURLEncoding
 		if strings.Contains(p.Body.Data, "=") {
@@ -180,10 +187,10 @@ func normalize(n nativeMessage) (Message, error) {
 		}
 		b, e := decoder.DecodeString(p.Body.Data)
 		if e != nil {
-			return "", []string{"unsupported_encoding"}
+			return mailBody{reasons: []string{"unsupported_encoding"}}
 		}
 		if p.Body.Size < 0 || p.Body.Size != len(b) {
-			return "", []string{"body_size_mismatch"}
+			return mailBody{reasons: []string{"body_size_mismatch"}}
 		}
 		ct := header(p, "Content-Type")
 		if ct == "" {
@@ -191,35 +198,41 @@ func normalize(n nativeMessage) (Message, error) {
 		}
 		_, params, e := mime.ParseMediaType(ct)
 		if e != nil {
-			return "", []string{"unsupported_encoding"}
+			return mailBody{reasons: []string{"unsupported_encoding"}}
 		}
 		cs := strings.ToLower(params["charset"])
 		if cs != "" && cs != "utf-8" && cs != "us-ascii" {
 			enc, _ := charset.Lookup(cs)
 			if enc == nil {
-				return "", []string{"unsupported_charset"}
+				return mailBody{reasons: []string{"unsupported_charset"}}
 			}
 			b, e = io.ReadAll(io.LimitReader(enc.NewDecoder().Reader(bytes.NewReader(b)), MaxResponseBytes+1))
 			if e != nil || len(b) > MaxResponseBytes {
-				return "", []string{"unsupported_encoding"}
+				return mailBody{reasons: []string{"unsupported_encoding"}}
 			}
 		} else if !utf8.Valid(b) || cs == "us-ascii" && !ascii(b) {
-			return "", []string{"unsupported_encoding"}
+			return mailBody{reasons: []string{"unsupported_encoding"}}
 		}
-		text := string(b)
+		text, format := string(b), "text/plain"
 		if typ == "text/html" {
-			text, e = htmlText(text)
+			format = "text/markdown"
+			text, e = htmlMarkdown(text)
 			if e != nil {
-				return "", []string{"invalid_html"}
+				return mailBody{reasons: []string{"invalid_html"}}
 			}
 		}
-		return text, nil
+		return mailBody{text: text, format: format}
 	}
-	m.Body, m.Reasons = walk(*n.Payload, 0)
+	body := walk(*n.Payload, 0)
+	m.Body, m.Reasons = body.text, body.reasons
+	if body.format != "" {
+		m.BodyFormat = body.format
+	}
 	if len(m.Body) > MaxBodyBytes {
-		m.Body = m.Body[:MaxBodyBytes]
-		for !utf8.ValidString(m.Body) {
-			m.Body = m.Body[:len(m.Body)-1]
+		if m.BodyFormat == "text/markdown" {
+			m.Body, _ = boundedMailMarkdown(m.Body, MaxBodyBytes)
+		} else {
+			m.Body = truncateUTF8(m.Body, MaxBodyBytes)
 		}
 		m.Reasons = appendUnique(m.Reasons, "body_truncated")
 	}
