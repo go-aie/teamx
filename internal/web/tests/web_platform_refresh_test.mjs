@@ -8,6 +8,44 @@ const tool = (ui, id) => row(ui, id).children[1].children[2].children[0];
 const notification = (ui, id) => row(ui, id).children[1].children[1];
 const reads = (api, path) => api.calls.filter(c => c.path.startsWith(`${path}?`)).length;
 
+test("opening Add reconciles newly saved accounts through the shared platform reader", async () => {
+ const api=fixture({empty:true}),ui=await launch(api);
+ await openMemberInbox(ui,"member-a");
+ api.platforms.push({id:"new-account",provider:"controlled",name:"New account",version:1,url:"https://accounts.invalid",validation:{status:"valid"}});
+ ui.el("member-notification-add-search").value="new";
+ const before=reads(api,"/v1/platforms");
+ await ui.el("member-notification-add-toggle").emit("click");await settle();
+ assert.equal(reads(api,"/v1/platforms"),before+1);
+ assert.deepEqual(ui.el("member-notification-add-options").children.map(row=>row.dataset.platformId),["new-account"]);
+ assert.equal(ui.el("member-notification-add-search").value,"new");
+ assert.equal(api.calls.some(c=>c.path==="/v1/tools/bind" || c.path.endsWith("/onboarding/prepare")),false);
+});
+
+test("a failed account refresh retains facts and prevents adding from stale accounts", async () => {
+ const api=fixture({empty:true}),ui=await launch(api);
+ await openMemberInbox(ui,"member-a");
+ api.hook=path=>path.startsWith("/v1/platforms?") ? Promise.reject(Error("offline")) : undefined;
+ await ui.el("member-notification-add-toggle").emit("click");await settle();
+ const rows=ui.el("member-notification-add-options").children;
+ assert.ok(rows.length);
+ assert.ok(rows.every(row=>row.children[1].children.every(button=>button.disabled)));
+ assert.equal(ui.el("member-notification-list-reload").hidden,false);
+ assert.equal(api.calls.some(c=>c.path==="/v1/tools/bind" || c.path.endsWith("/onboarding/prepare")),false);
+});
+
+test("a late account refresh does not reopen a dismissed Add picker", async () => {
+ const api=fixture({empty:true}),ui=await launch(api);
+ await openMemberInbox(ui,"member-a");
+ let resolve;
+ api.hook=path=>path.startsWith("/v1/platforms?") ? new Promise(r=>{resolve=r;}) : undefined;
+ const pending=ui.el("member-notification-add-toggle").emit("click");await settle();
+ assert.equal(typeof resolve,"function");
+ await ui.el("member-notification-add-toggle").emit("click");
+ resolve({platforms:structuredClone(api.platforms)});await pending;await settle();
+ assert.equal(ui.el("member-notification-add-picker").hidden,true);
+ assert.equal(ui.el("member-notification-add-toggle").getAttribute("aria-expanded"),"false");
+});
+
 async function subscribedUI(api) {
   const ui = await launch(api);
   const poll = () => { for (const topic of ["platforms", "notifications", "tools"]) ui.invalidate(topic); };

@@ -31,6 +31,44 @@ func gmailSourceState(t *testing.T, m *roomManager, owner RoomIdentity) gmail.St
 	t.Fatal("missing Gmail subscription")
 	return gmail.State{}
 }
+
+func TestGmailSavedAccountOnboardingEnablesMemberToolsAndNotifications(t *testing.T) {
+	m, _, req, approved := nativeFixture(t)
+	req.Input.OnlyPlatform = true
+	op := connectHTTP(t, m, "start", req)
+	view := nativeControl(t, m, req, op, "native-application", json.RawMessage(nativeTestClient))
+	op.Version = view.Version
+	nativeControl(t, m, req, op, "native-authorize", nil)
+	approved <- true
+	op = nativeWait(t, m, op.ID)
+	if op.Status != "completed" {
+		t.Fatal(op.Status, op.ErrorCode)
+	}
+	id, _ := newOpaqueID()
+	add := platformOnboardingRequest{ServiceEpoch: m.epoch, Caller: humanCaller, OperationID: id, platformOnboardingSpec: platformOnboardingSpec{MemberIdentity: op.MemberIdentity, PlatformID: op.PlatformID, Provider: "gmail", Origin: gmail.Origin, PreserveExisting: true, Notifications: new(true), Tool: new(true)}}
+	m.mu.Lock()
+	prepared, err := m.prepareOnboardingLocked(t.Context(), add)
+	m.mu.Unlock()
+	if err != nil || prepared.Schema != 5 || prepared.Notification == nil {
+		t.Fatal("saved Gmail could not prepare member onboarding", err)
+	}
+	result, err := m.applyOnboarding(t.Context(), id, humanCaller.ID)
+	if err != nil || result.Notifications.Status != "applied" || result.Tool.Status != "applied" {
+		t.Fatal(result.Notifications, result.Tool, err)
+	}
+	s := gmailSourceState(t, m, req.RoomIdentity)
+	if !s.Config.Enabled || s.Config.Target != platformMemberTarget(op.MemberIdentity) || s.Config.BackfillStart.IsZero() || s.SubscriptionVersion != 1 {
+		t.Fatal("wrong Gmail member configuration", s.Config)
+	}
+	before := s
+	if _, err := m.applyOnboarding(t.Context(), id, humanCaller.ID); err != nil {
+		t.Fatal(err)
+	}
+	if after := gmailSourceState(t, m, req.RoomIdentity); !reflect.DeepEqual(before, after) {
+		t.Fatal("completed onboarding changed Gmail baseline or settings")
+	}
+}
+
 func TestGmailNotificationConnectInboxReferencePauseAndReopen(t *testing.T) {
 	m, svc, req, approved := nativeFixture(t)
 	req.Input.Notifications = nil

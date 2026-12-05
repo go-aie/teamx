@@ -74,6 +74,10 @@ type platformOnboarding struct {
 	BeforeNotificationVersion uint64                             `json:"before_notification_version"`
 	Group                     *platforms.NotificationGroupConfig `json:"gitlab,omitempty"`
 	Lark                      *platforms.NotificationConfig      `json:"lark,omitempty"`
+
+	// Selected sources own the codec and defaults of this frozen payload.
+	Notification                   *memberNotificationSettings `json:"notification,omitempty"`
+	BeforeNotificationSubscription string                      `json:"before_notification_subscription,omitempty"`
 }
 
 const platformOnboardingSchema = 4
@@ -351,6 +355,9 @@ func (m *roomManager) prepareOnboardingLocked(ctx context.Context, req platformO
 			if spec.Group != nil || spec.Lark != nil {
 				return op, ErrRequest
 			}
+			if err := m.prepareSelectedOnboardingLocked(&op, file); err != nil {
+				return op, err
+			}
 		}
 	}
 	return op, m.saveOnboardingLocked(op)
@@ -584,6 +591,9 @@ func (m *roomManager) applyOnboarding(ctx context.Context, id, owner string) (pl
 	return op, err
 }
 func (m *roomManager) applyOnboardingNotifications(ctx context.Context, op platformOnboarding) onboardingStep {
+	if op.Notification != nil {
+		return m.applySelectedOnboardingNotifications(ctx, op)
+	}
 	result := onboardingStep{Status: "failed"}
 	m.mu.Lock()
 	err := m.checkOnboardingContextLocked(ctx)
@@ -865,7 +875,7 @@ func (m *roomManager) onboardingOperationsLocked() ([]platformOnboarding, error)
 }
 
 func (m *roomManager) validOnboarding(op platformOnboarding) bool {
-	if (op.Schema != 1 && op.Schema != 2 && op.Schema != 3 && op.Schema != platformOnboardingSchema) || !tool.OpaqueID(op.ID) || !tool.OpaqueID(op.PlatformID) || !validText(op.Owner) || op.Generation != "" && !tool.OpaqueID(op.Generation) || op.Account != (platform.AccountIdentity{}) && !op.Account.Valid() {
+	if (op.Schema != 1 && op.Schema != 2 && op.Schema != 3 && op.Schema != platformOnboardingSchema && op.Schema != selectedOnboardingSchema) || !tool.OpaqueID(op.ID) || !tool.OpaqueID(op.PlatformID) || !validText(op.Owner) || op.Generation != "" && !tool.OpaqueID(op.Generation) || op.Account != (platform.AccountIdentity{}) && !op.Account.Valid() {
 		return false
 	}
 	if _, ok := m.platformCatalog.Types().LookupType(op.Input.Provider); !ok {
@@ -879,7 +889,10 @@ func (m *roomManager) validOnboarding(op platformOnboarding) bool {
 			return false
 		}
 	}
-	if op.Schema == 4 && !op.Input.OnlyPlatform && op.BeforeBindingRevision == nil {
+	if op.Schema >= 4 && !op.Input.OnlyPlatform && op.BeforeBindingRevision == nil {
+		return false
+	}
+	if !m.validSelectedOnboarding(op) {
 		return false
 	}
 	if op.Input.SkipTool && op.Tool.Status != "skipped" || op.Input.SkipNotifications && op.Notifications.Status != "skipped" {

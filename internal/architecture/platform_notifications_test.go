@@ -13,6 +13,7 @@ func TestNotificationConsumersDoNotImportNativeProviders(t *testing.T) {
 	for _, name := range []string{
 		"platform_notifications.go", "platform_notification_bindings.go", "notification_runtime_host.go", "platform_notification_application.go", "platform_notification_recovery.go", "platform_notification_execution.go",
 		"platform_notification_channel.go", "platform_notification_group.go", "platform_notification_ranges.go", "platform_notification_settings.go",
+		"platform_onboarding_settings.go",
 		"platform_notifications_http.go", "platform_member_group.go", "platform_member_store.go", "member_notifications_upgrade.go", "platform_member_repository.go", "notification_workspace.go", "ui_update_notifications.go",
 	} {
 		f, err := parser.ParseFile(token.NewFileSet(), filepath.Join("../room", name), nil, parser.ImportsOnly)

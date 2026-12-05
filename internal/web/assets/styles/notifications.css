@@ -34,7 +34,7 @@
 .member-notification-sources .notification-source { min-height:48px; }
 .member-notification-sources .notification-add-picker { margin-top:6px; }
 .notification-add-picker input[type="search"] { width:100%; margin:6px 0; }
-#member-notification-add-options { max-height:180px; overflow-y:auto; }
+/* The platform panel owns scrolling; keep every saved account in its flow. */
 #inbox-empty-hint { line-height:1.7; }
 #notification-orphans { margin-top:12px; font-size:var(--font-small); color:var(--danger); }
 #notification-orphan-items button { display:block; text-align:left; overflow-wrap:anywhere; }

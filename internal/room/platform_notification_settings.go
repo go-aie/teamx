@@ -41,6 +41,9 @@ func (m *roomManager) configureSelectedNotification(ctx context.Context, key not
 	if err = m.checkPlatformMemberContextLocked(ctx); err != nil {
 		return nil, err
 	}
+	if err = m.checkOnboardingContextLocked(ctx); err != nil {
+		return nil, err
+	}
 	if m.closing || m.roomBusyLocked(key.Owner) {
 		return nil, ErrBusy
 	}
@@ -101,6 +104,9 @@ func (m *roomManager) configureSelectedNotification(ctx context.Context, key not
 			return nil, err
 		}
 		if err = m.checkPlatformMemberContextLocked(ctx); err != nil {
+			return nil, err
+		}
+		if err = m.checkOnboardingContextLocked(ctx); err != nil {
 			return nil, err
 		}
 	}

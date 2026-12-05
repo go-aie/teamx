@@ -210,11 +210,16 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     }));
   }
 
-  function setNotificationPicker(open) {
+  async function setNotificationPicker(open) {
     $("member-notification-add-picker").hidden=!open;
     $("member-notification-add-toggle").setAttribute("aria-expanded",String(open));
     membersUI.renderMemberPlatforms();
-    if(open)$("member-notification-add-search").focus({preventScroll:true});
+    if(open){
+      $("member-notification-add-search").focus({preventScroll:true});
+      // Reconcile through the shared reader and its Room/operator fences.
+      // A saved account may be newer than this member panel's snapshot.
+      await runtime.observe("platforms");
+    }
   }
 
   async function togglePlatformNotification(ws, item, enabled, target=activeNotificationTarget(ws)) {

@@ -16,10 +16,29 @@ function setup(provider="controlled") {
    const view={provider,channel:"updates",platform_id:"account",target:body.config.target,config:structuredClone(body.config),subscription_id:"subscription",subscription_version:body.subscription_version+1,status:"running"};records.splice(0,records.length,view);return structuredClone(view);
   }
   if(path==="/v1/platform/notifications/sync")return structuredClone(records[0]);
+  if(path==="/v1/platforms/onboarding/apply") {
+   const op=api.operations.get(body.operation_id),spec=op.input;
+   if(!records.length)records.push({provider,channel:"updates",platform_id:"account",target:target("a"),config:{...structuredClone(api.platformGuidance[0].notification_settings[0].config),platform_id:"account",target:target("a"),enabled:spec.notifications},subscription_id:"subscription",subscription_version:1,status:"running"});
+   if(![...api.tools.bindings,...api.tools.disabled].some(b=>b.platform_id==="account"))api.tools.bindings.push({agent_id:spec.agent_id,membership_id:spec.membership_id,tool:provider+"-reader",platform_id:"account"});
+   op.connection.status="connected";op.notifications={status:"applied",version:records[0].subscription_version};op.tool={status:"applied",version:1};return structuredClone(op);
+  }
  };
  return {api,records};
 }
 async function open(ui){await openMemberInbox(ui,"member-a");await ui.openNotificationSource(ui.el("room-menu-label"),"polling","account",target("a"));}
+for(const provider of ["controlled","another-platform","gmail"])test(`Add enables declared notifications and tools through durable onboarding: ${provider}`,async()=>{
+ const {api,records}=setup(provider),ui=await launch(api);
+ await openMemberInbox(ui,"member-a");await ui.el("member-notification-add-toggle").emit("click");
+ const row=ui.el("member-notification-add-options").children.find(row=>row.dataset.platformId==="account");
+ await row.children[1].children.find(button=>button.dataset.action==="add").emit("click");await settle();
+ const prepare=api.calls.find(c=>c.path==="/v1/platforms/onboarding/prepare");
+ assert.equal(prepare.body.provider,provider);assert.equal(prepare.body.notifications,true);assert.equal(prepare.body.tool,true);assert.equal(prepare.body.preserve_existing,true);
+ assert.equal(api.calls.filter(c=>c.path==="/v1/platforms/onboarding/apply").length,1);
+ assert.equal(records[0].config.enabled,true);assert.deepEqual(records[0].config.target,target("a"));
+ assert.equal(api.tools.bindings[0].tool,provider+"-reader");
+ assert.equal(ui.el("member-notification-add-picker").hidden,true);
+ assert.equal(api.calls.some(c=>c.path==="/v1/tools/bind" || c.path==="/v1/platform/notifications/configure"),false);
+});
 for(const provider of ["controlled","another-platform"])test(`selected source config, stop and sync use observed source: ${provider}`,async()=>{
  const {api,records}=setup(provider),ui=await launch(api);await open(ui);
  assert.equal(ui.el("notification-polling-interval").value,"3");

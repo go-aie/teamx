@@ -201,11 +201,11 @@ export function createOnboarding({ env, runtime, connectionsUI, profileUI, setti
   }
 
   function memberPlatformAddition(v,item) {
-    return {item,notifications:(sourceUI.supports(item)||profileUI.supports?.(item)),tool:!!v?.cli?.catalog?.some(d=>d.provider===item.provider)};
+    return {item,notifications:!!(sourceUI.supports(item)||profileUI.supports?.(item)||notificationsUI.pollingSettings?.(item)),tool:!!v?.cli?.catalog?.some(d=>d.provider===item.provider)};
   }
 
   function memberPlatformAdditionBusy(v,item) {
-    return !v || !membersUI.toolsCurrent(v) || !v.cliConnected || !workspaceUI.workspaceView?.notificationsConnected || onboarding.busy || !!workspaceUI.workspaceView?.memberToolBusy || item.validation?.status!=="valid" || !!onboarding.pending && !onboardingDone();
+    return !v || !membersUI.toolsCurrent(v) || !v.cliConnected || !workspaceUI.workspaceView?.notificationsConnected || workspaceUI.workspaceView?.platformsLoading || workspaceUI.workspaceView?.platformsConnected===false || onboarding.busy || !!workspaceUI.workspaceView?.memberToolBusy || item.validation?.status!=="valid" || !!onboarding.pending && !onboardingDone();
   }
 
   async function openMemberPlatformAddition(opener,item) {
