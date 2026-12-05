@@ -90,7 +90,7 @@ Pull request 也会自动构建快照，默认使用 standard。快照流程不�
 | `--binary FILE --build-record DIR` | 接纳已有 Build binary 与原 `.build` 记录，主程序不重新编译 |
 | `--accept-only [--accept-report FILE]` | 只核验候选及来源，不交付归档 |
 
-未传 `--recipe` 时按产品默认值构建：core 明确选择 `platforms: []` 和 `selected/v1`；standard／full 保留 GitLab、飞书、Scion 及 `legacy-full/v1`。Gmail 仍需显式选择。`profile` 决定供应方式，显式配方中的 `platforms` 决定能力；显式旧配方省略 `platforms` 仍选择原三平台，省略资源变体仍为 `legacy-full/v1`。
+未传 `--recipe` 时按产品默认值构建：core 明确选择 `platforms: []` 和 `selected/v1`；standard 保留 GitLab、飞书、Scion 及 `legacy-full/v1`；full 默认包含 GitLab、Gmail、飞书、Scion，使用 `selected/v1`。普通开发入口也包含四平台，Gmail 当前仅支持个人部署。`profile` 决定供应方式，显式配方中的 `platforms` 决定能力；显式旧配方省略 `platforms` 仍选择原三平台，省略资源变体仍为 `legacy-full/v1`。新旧 full 属于不同组合，跨组合升级仍拒绝；需要原三平台 full 时使用显式旧配方。
 
 新 core 与历史 core 的组合不同。历史缺 `composition` 的包仍按原三平台解释；需要原行为时提供 `{"schema_version":1,"teamx_version":"v0.0.0","profile":"core"}` 旧配方。新旧 core 均不支持常驻服务安装，不能跨组合升级或自动裁剪旧数据；已有数据须使用匹配的兼容组合。standard 在线包名、默认组合和安装升级语义保持。相同版本的不同组合使用独立输出目录，打包器拒绝覆盖已有归档。
 

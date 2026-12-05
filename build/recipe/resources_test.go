@@ -38,7 +38,7 @@ func TestDefaultResourceInventoryMatchesLegacyAndCheckedInEmbed(t *testing.T) {
 		}
 		for _, name := range files {
 			rel, _ := filepath.Rel(filepath.Join(root, "internal/web"), name)
-			if !optionalWebAsset(inventory, filepath.ToSlash(rel), defaultPlatforms) {
+			if !optionalWebAsset(inventory, filepath.ToSlash(rel), developmentPlatforms) {
 				legacy[filepath.ToSlash(rel)] = true
 			}
 		}

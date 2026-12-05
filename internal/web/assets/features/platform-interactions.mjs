@@ -4,6 +4,7 @@ import {pageSpaceID} from "../space-context.mjs";
 export function createPlatformInteractions({env,runtime,conversationUI,settingsUI,roomsUI,cardFactories}) {
   const {document,window,request}=env,{state,notice}=runtime;
   const platformInteractionState={views:new Map(),operations:[],busy:new Set(),errors:new Map(),observationFailed:false,generation:0,scope:""};
+  let connectionHost=null;
   const scopeIdentity=()=>JSON.stringify([pageSpaceID,state.installationID,state.catalog?.service_epoch,state.operator,state.info]);
   const currentGeneration=generation=>generation===platformInteractionState.generation && platformInteractionState.scope===scopeIdentity();
   const scope={generation:()=>platformInteractionState.generation,current:currentGeneration,
@@ -105,6 +106,7 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
   }
 
   function resetPlatformInteractions() {
+    connectionHost?.changed(null,true);connectionHost=null;
     for(const card of platformInteractionState.views.values())card.dispose();
     factories.clear();factorySelection="";
     const s=platformInteractionState;s.generation++;s.scope="";s.observationFailed=false;s.operations=[];s.views.clear();s.busy.clear();s.errors.clear();
@@ -115,7 +117,7 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
     syncFactories();
     const s=platformInteractionState;
     if(s.scope!==scopeIdentity())return;
-    if(!s.operations.length && !s.views.size){conversationUI.renderInteractionMessages([]);return;}
+    if(!s.operations.length && !s.views.size){conversationUI.renderInteractionMessages([]);connectionHost?.changed(null,s.observationFailed);return;}
     const visible=new Set(),position=conversationUI.capturePosition();
     let invalid=false;
     const views=s.operations.map(interactionView).filter(view=>{
@@ -124,9 +126,10 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
       return valid && view.sourceAuthor.id===state.operator;
     });
     const hosts=conversationUI.renderInteractionMessages(views.map(({id,agentID,membershipID,sourceSeq,createdAt,message})=>({id,agentID,membershipID,sourceSeq,createdAt,message})));
+    const mounted=connectionHost && views.filter(v=>v.provider===connectionHost.provider && v.data.target_available && (!connectionHost.platformID || v.data.platform_id===connectionHost.platformID)).sort((a,b)=>Date.parse(a.createdAt)-Date.parse(b.createdAt)).at(-1);
     for(const view of views) {
-      const op=view.data,host=hosts.get(view.id);
-      if(!host)continue;
+      const op=view.data,host=mounted?.id===view.id ? connectionHost.element : hosts.get(view.id);
+      if(!host){const saved=s.views.get(view.id);if(saved?.settingsHosted){saved.element.remove();visible.add(view.id);}continue;}
       const factoryKey=key(view.provider,view.operationType,view.kind);
       let card=s.views.get(view.id);
       if(card && card.factoryKey!==factoryKey){card.dispose();s.views.delete(view.id);card=null;}
@@ -137,11 +140,13 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
         card.factoryKey=factoryKey;s.views.set(view.id,card);
       }
       if(!card.unsupported)card.update(view);
+      card.settingsHosted=mounted?.id===view.id;
       if(card.element.parentElement!==host)host.append(card.element);visible.add(view.id);
     }
     for(const [id,card] of s.views)if(!visible.has(id)){card.dispose();s.views.delete(id);}
     if(invalid)notice("platform-interaction-error","交互记录缺少创建时间或原操作人，请刷新页面后核对原操作。");
     conversationUI.restorePosition(position);
+    connectionHost?.changed(mounted?.data || null,s.observationFailed);
   }
 
   function reconcileInteractions() {
@@ -193,5 +198,14 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
     const card=op && platformInteractionState.views.get(op.operation_id);
     if(!card)return false;card.element.scrollIntoView?.({block:"center"});card.focus?.();return true;
   }
-  return {revealProvider,mount,refreshEditableCards,restoreAuthorizationSelection,renderPlatformInteractions,resetPlatformInteractions,refreshPlatformInteractions};
+  function mountConnection(provider,element,platformID,changed) {
+    const host=connectionHost={provider,element,platformID,changed};
+    renderPlatformInteractions();
+    return ()=>{if(connectionHost===host){connectionHost=null;renderPlatformInteractions();}};
+  }
+  function acceptConnection(op) {
+    if(op.room_id!==state.info?.room_id || op.room_instance!==state.info?.room_instance)return;
+    const s=platformInteractionState;s.operations=[...s.operations.filter(old=>old.operation_id!==op.operation_id),op];renderPlatformInteractions();
+  }
+  return {mountConnection,acceptConnection,revealProvider,mount,refreshEditableCards,restoreAuthorizationSelection,renderPlatformInteractions,resetPlatformInteractions,refreshPlatformInteractions};
 }

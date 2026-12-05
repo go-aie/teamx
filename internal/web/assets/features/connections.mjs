@@ -7,7 +7,9 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
   const { state, $, setSelectOptions, confirmAction } = runtime;
 
   // Application secrets live only in memory and are never retried automatically.
-  const detailContributions=new Map();
+  const formContributions=new Map();
+  const selectedForm=()=>formContributions.get($("connection-provider").value);
+  const resetForms=()=>{for(const form of formContributions.values())form.reset();};
   const platforms = { items: [], selected: null, sending: false, generation: 0, formVersion: 0, discovery: null, detecting: false, auth: null, profilePending:null, profileStarting:null, repositoryDiscovery:null, repositoryAuth:null, repositoryPending:null, repositoryLogout:null };
 
   const connectionValidationErrors = { connection_save_failed:"账号授权已完成，连接未能保存。请核对连接列表后重新验证。", connection_unconfirmed:"连接保存结果未确认，请先核对列表，不要重复授权。", notification_settlement_pending:"旧通知任务或平台调用尚未退出，本次授权未保存。请稍后核对连接再重试。", login_failed:"PAT 登录失败，请核对实例、令牌及权限。", timeout:"操作超时，请刷新账号核对结果；不会自动重新登录。", cancelled:"操作已取消，请刷新账号核对状态。", credential_unavailable: "登录凭据不可用，请核对账号授权或服务凭据配置。", credential_rejected: "认证失败，请核对当前账号登录和权限。", identity_mismatch: "profile 账号或应用已变化，请核对后重新验证。", permission_denied: "当前用户权限不足，请检查授权。", application_scopes_unchecked:"应用权限暂未确认，请检查网络后重新检测。", identity_or_version_changed:"账号或连接版本已变化，请核对原账号后重试。", cli_version_mismatch: "CLI 版本不匹配，请使用对应工具已验收的固定版本。", cli_unavailable: "CLI 无法执行，请管理员检查服务程序及运行权限。", invalid_cli_storage:"平台私有凭据目录异常，请管理员保留数据并检查。", query_failed: "连接失败，请检查地址或网络后重试验证。", invalid_response: "实例返回了无效的身份信息。" };
@@ -75,6 +77,7 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
   }
 
   function connectionAuthFields() {
+    resetForms();
     const isProfile = connectionIsProfile(), isRepository = connectionIsRepository();
     $("connection-provider-field").hidden = isProfile && !!platforms.selected;
     $("connection-name-field").classList.toggle("connection-field-wide",isProfile && !!platforms.selected);
@@ -93,6 +96,7 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
     $("platform-connection-settings").hidden = !isRepository;
     sourceUI.renderForm();
     renderProfileEditor();
+    selectedForm()?.render(platforms.selected);
   }
 
   function connectionIsProfile() {return !!profileUI.isSelected?.();}
@@ -182,7 +186,7 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
     $("platforms-list").replaceChildren(...platforms.items.map(item => {
       const button = document.createElement("button"); button.type = "button"; button.className = "connection-row";button.dataset.platformId=item.id;
       const label = document.createElement("span"), name = document.createElement("strong"), detail = document.createElement("small"), status = document.createElement("span");
-      name.textContent = item.name; detail.textContent = profileUI.supports?.(item) ? profileUI.detail(item) : `${state.platformGuidance?.find(p => p.provider === item.provider)?.label || item.provider} · ${item.url}`;
+      name.textContent = item.name; detail.textContent = formContributions.get(item.provider)?.detail?.(item) || (profileUI.supports?.(item) ? profileUI.detail(item) : `${state.platformGuidance?.find(p => p.provider === item.provider)?.label || item.provider} · ${item.url}`);
       status.className = "connection-state";
       status.textContent = item.credential_kind === "oauth" && item.authorization_status !== "active" ? (item.authorization_status === "logged_out" ? "已退出" : "需要重新授权") : item.validation.status === "valid" ? "已验证" : item.validation.status === "failed" ? "验证失败" : "未验证";
       status.append(createNavigationIcon(document));
@@ -219,6 +223,7 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
   }
 
   function showPlatformList() {
+    resetForms();
     clearProfileEditor();
     platforms.authorizationNotice=null;
     platforms.returnToSource = false;
@@ -237,7 +242,7 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
   }
 
   function editPlatform(item = null, { fromSource = false, discover = true } = {}) {
-    if(item && detailContributions.has(item.provider))return detailContributions.get(item.provider)(item);
+    resetForms();
     clearProfileEditor();
     platforms.authorizationNotice=null;
     if ($("connection-form").hidden || fromSource) platforms.returnToSource = fromSource;
@@ -256,7 +261,7 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
     $("connection-form").hidden = false; $("platforms-list-view").hidden = true;
     $("connection-title").textContent = profileUI.supports?.(item) ? `${profileUI.label(item)}设置` : item ? "平台详情" : "添加平台";
     $("connection-name").value = item?.name || "";
-    const providers=[...(sourceUI.option() ? [sourceUI.option()] : []),...(repositoryUI.options?.() || []),...(profileUI.options?.() || []),...(state.platformGuidance || []).filter(p => p.profile_settings).map(p => new Option(p.label,p.provider))].filter(option => spaceCapabilities()[profileUI.optionProvider?.(option.value) || option.value] !== false && state.platformGuidance?.some(p => p.provider === (profileUI.optionProvider?.(option.value) || option.value) && p.allowed));
+    const providers=[...(sourceUI.option() ? [sourceUI.option()] : []),...(repositoryUI.options?.() || []),...(profileUI.options?.() || []),...[...formContributions].map(([provider,form])=>new Option(form.label,provider)),...(state.platformGuidance || []).filter(p => p.profile_settings).map(p => new Option(p.label,p.provider))].filter(option => spaceCapabilities()[profileUI.optionProvider?.(option.value) || option.value] !== false && state.platformGuidance?.some(p => p.provider === (profileUI.optionProvider?.(option.value) || option.value) && p.allowed));
     const provider=profileUI.supports?.(item) ? profileUI.optionValue(item) : item?.provider;
     const selected=provider ? providers.find(option=>option.value===provider)?.value : providers[0]?.value;
     setSelectOptions("connection-provider",providers,selected || "");
@@ -307,6 +312,7 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
   }
 
   async function connectionAction(action) {
+    if(selectedForm())return selectedForm().submit?.(action);
     if (platforms.sending || platforms.auth || platforms.profilePending || sourceUI.authorization || sourceUI.pending || platforms.repositoryAuth || platforms.repositoryPending || platforms.detecting || !state.catalog) return;
     const item = platforms.selected;
     if (action==="save" && item && onboardingUI.onboarding.active) {
@@ -401,6 +407,7 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
   function clearSecrets() { sourceUI.clearSecret(); repositoryUI.clearSecret(); }
 
   function mount() {
+    $("settings-dialog").addEventListener("close",resetForms);
     $("connection-auth-confirm").addEventListener("click",()=>{
       if (connectionIsRepository()) return repositoryUI.logout();
       if (connectionIsProfile()) { if (platforms.profilePending) return profileUI.beginLarkAuth(platforms.profilePending); }
@@ -464,7 +471,8 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
 
   return {
  sourceAuthorization:()=>sourceUI.authorization,
-    registerConnectionDetails(provider,open){if(detailContributions.has(provider))throw Error(`duplicate connection details: ${provider}`);detailContributions.set(provider,open);return ()=>detailContributions.delete(provider);},
+    registerConnectionForm(provider,form){if(formContributions.has(provider))throw Error(`duplicate connection form: ${provider}`);formContributions.set(provider,form);return ()=>{const active=$("connection-provider").value===provider && !$("connection-form").hidden;form.reset();formContributions.delete(provider);if(active)showPlatformList();};},
+    hasConnectionForm:()=>!!selectedForm(),
     mount,
     reconcileProfileSettings,
     clearSecrets,

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"reflect"
 	"strings"
 	"time"
 
@@ -118,7 +119,7 @@ func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platfo
 			input.Name = prior.Input.Name
 			req.Input = &input
 		}
-		if prior.Source.Seq != req.SourceSeq || prior.Message != req.Message || prior.Input != *req.Input {
+		if prior.Source.Seq != req.SourceSeq || prior.Message != req.Message || !reflect.DeepEqual(prior.Input, *req.Input) {
 			return op, ErrConflict
 		}
 		return m.publicPlatformConnectLocked(prior)

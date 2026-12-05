@@ -216,7 +216,7 @@ def main():
                         ('product-core', [], 'core', 'selected/v1', True),
                         ('legacy-core', ['gitlab', 'lark', 'scion'], 'core', 'legacy-full/v1', False)]
             if os.uname().sysname == 'Darwin':
-                products.append(('product-full', ['gitlab', 'lark', 'scion'], 'full', 'legacy-full/v1', True))
+                products.append(('product-full', ['gitlab', 'gmail', 'lark', 'scion'], 'full', 'selected/v1', True))
             else:
                 summary['full'] = 'not packaged: existing Linux git_tls_runtime blocker retained'
             with ThreadPoolExecutor(max_workers=args.jobs) as workers:

@@ -25,6 +25,7 @@ func TestBuiltinCatalogAndDeferredRuntimeBinding(t *testing.T) {
 	}
 	want := []platform.TypeDefinition{
 		{Provider: "gitlab", ToolType: "gitlab", NotificationChannels: []string{"events", "todos"}},
+		{Provider: "gmail", ToolType: "gmail", NotificationChannels: []string{"messages"}},
 		{Provider: "lark", ToolType: "lark", NotificationChannels: []string{"messages"}},
 		{Provider: "scion", ToolType: "scion", NotificationChannels: []string{"workitems"}},
 	}
@@ -33,7 +34,7 @@ func TestBuiltinCatalogAndDeferredRuntimeBinding(t *testing.T) {
 	}
 	resolved := []string{}
 	tools := catalog.Tools(func(name, env string) string { resolved = append(resolved, name+":"+env); return "/selected/" + name })
-	if len(tools) != 3 || !tools[1].InternalOnly || tools[1].Executable != "" || tools[1].Provider != "lark" || !reflect.DeepEqual(tools[0].Environment, map[string]string{"GITLAB_HOST": "instance", "GITLAB_TOKEN": "token"}) ||
+	if len(tools) != 4 || !tools[1].InternalOnly || tools[1].Executable != "" || tools[1].Provider != "gmail" || !tools[2].InternalOnly || tools[2].Executable != "" || tools[2].Provider != "lark" || !reflect.DeepEqual(tools[0].Environment, map[string]string{"GITLAB_HOST": "instance", "GITLAB_TOKEN": "token"}) ||
 		!reflect.DeepEqual(resolved, []string{"teamx-gitlab:TEAMX_GITLAB_BIN", "teamx-scion:TEAMX_SCION_BIN"}) || tools[0].Executable != "/selected/teamx-gitlab" {
 		t.Fatal(tools, resolved)
 	}
@@ -46,7 +47,7 @@ func TestBuiltinCatalogAndDeferredRuntimeBinding(t *testing.T) {
 				bound, err = gitlabplatform.BindSource(unbound, gitlabplatform.SourceBindings{})
 			case "lark":
 				bound, err = larkplatform.BindSource(unbound, larkplatform.SourceBindings{})
-			case "scion":
+			case "gmail", "scion":
 				// Binding is pure; no host method may run until admission.
 				runtime, bindErr := source.Bind(unbound, struct{ notification.RuntimeHost }{})
 				bound, err = runtime.Source, bindErr
@@ -79,6 +80,12 @@ func TestBuiltinCatalogAndDeferredRuntimeBinding(t *testing.T) {
 		if cap.Spec.DisabledReason != "" || !strings.Contains(string(cap.Spec.InputSchema), `"images"`) || cap.Spec.DirectRoomInstructionOnly {
 			t.Fatal("formal GitLab discovery must advertise images without restricting plain-text authority", op, cap.Spec)
 		}
+	}
+	if n := catalog.NotificationCapabilities("gmail"); n.Input == nil || n.Input.Codec.Descriptor().Provider != "gmail" {
+		t.Fatal("Gmail notification codec missing")
+	}
+	if refs, ok := catalog.ReferenceCapabilities("gmail"); !ok || len(refs.Actions) != 0 {
+		t.Fatal("Gmail must expose only read references")
 	}
 	if n := catalog.NotificationCapabilities("scion"); n.Input == nil || n.Input.Codec.Descriptor().Provider != "scion" {
 		t.Fatal("Scion notification codec missing")

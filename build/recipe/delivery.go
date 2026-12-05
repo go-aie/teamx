@@ -83,6 +83,15 @@ var deliveryDescription = parseDeliveryPolicy(platformDeliveryJSON)
 var platformDelivery = deliveryDescription.Platforms
 var defaultPlatforms = slices.Clone(deliveryDescription.DefaultPlatforms)
 
+// Ordinary source builds expose the full product selection. Historical recipes
+// and manifests still use defaultPlatforms, independent of product defaults.
+var developmentPlatforms = func() []string {
+	if full, ok := deliveryDescription.ProductDefaults["full"]; ok {
+		return slices.Clone(full.Platforms)
+	}
+	return slices.Clone(defaultPlatforms)
+}()
+
 func platformNames() []string {
 	result := make([]string, 0, len(platformDelivery))
 	for name := range platformDelivery {

@@ -25,6 +25,7 @@ type platformConnectInteractionView struct {
 	OperationID     string                        `json:"operation_id"`
 	SourceSeq       uint64                        `json:"source_seq"`
 	Provider        string                        `json:"provider"`
+	PlatformID      string                        `json:"platform_id,omitempty"`
 	Origin          string                        `json:"origin,omitempty"`
 	AccountUsername string                        `json:"account_username,omitempty"`
 	Name            string                        `json:"name"`
@@ -43,7 +44,10 @@ type platformConnectInteractionView struct {
 }
 
 type platformConnectInteractionRequest struct {
-	ClientJSON json.RawMessage `json:"client_json,omitempty"`
+	Input        *platformConnectInput `json:"input,omitempty"`
+	AgentID      string                `json:"agent_id,omitempty"`
+	MembershipID string                `json:"membership_id,omitempty"`
+	ClientJSON   json.RawMessage       `json:"client_json,omitempty"`
 	ServiceInfo
 	Caller         Caller `json:"caller"`
 	OperationID    string `json:"operation_id,omitempty"`
@@ -72,7 +76,7 @@ func (m *roomManager) platformConnectInteractionLocked(op platformConnectOperati
 	}
 	return platformConnectInteractionView{
 		Native: op.NativeView, CreatedAt: op.CreatedAt, SourceAuthor: op.Source.Author, Message: op.Message, Intent: op.Input.Intent, Affected: op.AuthorizationImpact, Permissions: op.Permissions, MemberIdentity: op.MemberIdentity, Setup: op.Setup, OperationID: op.ID, SourceSeq: op.Source.Seq,
-		Provider: op.Input.Provider, Origin: m.connectOperationOrigin(op), AccountUsername: op.Input.AccountUsername, Name: op.Input.Name, Version: op.Version, ResultVersion: op.ResultVersion,
+		Provider: op.Input.Provider, PlatformID: op.PlatformID, Origin: m.connectOperationOrigin(op), AccountUsername: op.Input.AccountUsername, Name: op.Input.Name, Version: op.Version, ResultVersion: op.ResultVersion,
 		Status: op.Status, Stage: op.Stage, ErrorCode: op.ErrorCode, TargetAvailable: available,
 		AccountID: op.Account.ID.Value, Application: op.Application, Authorization: op.Authorization,
 		Connection: op.Connection, Interaction: op.Interaction, Continuation: continuation,
@@ -132,6 +136,24 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 	if selectedBrowserConnectPath(m.platformCatalog, r.URL.Path) {
 		action = "authorize"
 	} else if action == "authorize" {
+		writeAPIError(w, ErrRequest)
+		return
+	}
+	if action == "native-start" {
+		op, err := m.startNativeSettingsLocked(r.Context(), req, svc)
+		if err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		view, err := m.platformConnectInteractionLocked(op, true)
+		if err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(view)
+		return
+	}
+	if req.Input != nil || req.AgentID != "" || req.MembershipID != "" {
 		writeAPIError(w, ErrRequest)
 		return
 	}

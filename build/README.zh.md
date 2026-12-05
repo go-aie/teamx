@@ -116,7 +116,7 @@ P5a.2 的历史记录见[入口构建矩阵](../docs/implementation/architecture
 
 可同时提供已有 `--binary`／`--build-record`；省略则通过同一 SDK 自动构建。报告保留规范化事实与摘要，自动构建的临时交付目录清理；要长期保留原 SDK 全部日志，请先独立运行 `teamx-build`。自定义归档必须显式使用 `selected/v1`，操作见下文；跨组合替换继续拒绝。
 
-默认归档新增顶层 `composition`、`build`，将原 `record.json`、`recipe.json`、`manifest-link.json` 及生成 project 按原字节保存到 `share/teamx/build/`。`binary_sha256` 保持编译摘要，`build.programs[].packaged_sha256` 表示实际签名后的包内字节，外部报告关联 manifest／Build 记录与最终归档摘要；不会反写原 SDK 记录。显式配方省略平台选择时继续使用默认全集（`legacy-full/v1`）；产品打包器不传 `--recipe` 时 core 为无平台／`selected/v1`，standard／full 保留原默认全集，显式 selected/v1 按选择交付；旧 manifest 沿原全集解释，未知描述版本拒绝。证据见[打包接纳记录](../docs/implementation/architecture/teamx-build-packaging.zh.md)。
+默认归档新增顶层 `composition`、`build`，将原 `record.json`、`recipe.json`、`manifest-link.json` 及生成 project 按原字节保存到 `share/teamx/build/`。`binary_sha256` 保持编译摘要，`build.programs[].packaged_sha256` 表示实际签名后的包内字节，外部报告关联 manifest／Build 记录与最终归档摘要；不会反写原 SDK 记录。显式配方省略平台选择时继续使用原三平台（`legacy-full/v1`）；产品打包器不传 `--recipe` 时采用下述各档位产品默认值，显式 selected/v1 按选择交付；旧 manifest 沿原三平台解释，未知描述版本拒绝。证据见[打包接纳记录](../docs/implementation/architecture/teamx-build-packaging.zh.md)。
 
 可复现实际验收：
 
@@ -144,7 +144,7 @@ GOWORK=off go run ./cmd/teamx-build \
   -output-dir ../.local/resource-candidate -isolate-resources
 ```
 
-仅复制所选公开入口的实际 Go／embed 编译输入、module 文件、依赖锁与资源规则，保存于输出目录相邻的 `.resources` 目录。Web 的完整显式清单位于 `internal/web/resources.json`，唯一的 Go 变换是从它生成 `internal/web/embed.go`；默认生成文件已随源码保存，资源集合与旧全集相同。此 legacy v1 预验模式不选择平台 HTML／CSS／JS；完整平台排除使用下节的 selected/v1 配方。
+仅复制所选公开入口的实际 Go／embed 编译输入、module 文件、依赖锁与资源规则，保存于输出目录相邻的 `.resources` 目录。Web 的完整显式清单位于 `internal/web/resources.json`，唯一的 Go 变换是从它生成 `internal/web/embed.go`；普通开发构建的生成文件已随源码保存，包含 full 的四平台资源。legacy-full/v1 配方仍按原三平台推导资源；准确平台选择使用下节的 selected/v1 配方。
 
 清单或静态装配模板变更后，用同一生成器更新默认源码（写 `internal/web/embed.go` 及 `internal/web/assets/platform-contributions.mjs`）：
 
@@ -180,7 +180,7 @@ python3 build/resources.py --output .local/acceptance/teamx-resource-check
 
 使用原 `teamx-build -recipe FILE -source .. -output-dir DIR`，不必另传 `-isolate-resources`。省略该字段保持原 legacy-full/v1 与旧组合身份。切换资源变体也是跨组合，不默认放宽升级；未知资源变体拒绝。
 
-`internal/web/resources.json` schema 2 声明完整清单及三个平台的专属文件；共享资源保持原字节。构建侧从 `platform-contributions.mjs.tmpl` 生成准确静态 JS 装配，平台专属 HTML 随其 DOM 模块整体选择，只删除未选平台的精确 CSS import，再生成 embed。生成前核对已保存的默认装配／embed，传递引用不闭合或源／派生漂移拒绝；不用运行时 FS 过滤或品牌全文删除。默认普通源码构建继续用全集生成文件。
+`internal/web/resources.json` schema 2 声明完整清单及四个平台的专属文件；共享资源保持原字节。构建侧从 `platform-contributions.mjs.tmpl` 生成准确静态 JS 装配，平台专属 HTML 随其 DOM 模块整体选择，只删除未选平台的精确 CSS import，再生成 embed。生成前核对已保存的默认装配／embed，传递引用不闭合或源／派生漂移拒绝；不用运行时 FS 过滤或品牌全文删除。默认普通源码构建继续用全集生成文件。
 
 `recipe.json.resources` 的 v2 记录关联生成器、规则、平台集合、原／派生输入及变换，SDK 保留真实本地映射。原打包器已接纳该记录；manifest 的 `source.build_inputs[].sha256` 记录原输入，变更时额外保存 `derived_sha256`，原 SDK 记录仍保存实际编译摘要。辅助程序继续从原源码编译，组包及 smoke 后同时核对两份来源；包内关联校验不依赖构建机目录仍然存在。
 
@@ -237,7 +237,7 @@ sudo python3 build/linux_delivery_matrix.py \
 
 唯一静态来源 `recipe/platform-delivery.json` 的可选 `product_defaults` 描述各档位无配方产品，运行侧由 `node scripts/generate-delivery-policy.mjs` 投影。三类默认值分别处理：历史缺组合记录保持原三平台，显式配方省略平台保持原三平台，产品打包器无配方才采用产品默认值。旧策略缺该字段时所有档位回退历史产品行为；无效新值拒绝。
 
-无配方 core 为空平台／`selected/v1`，无配方 standard／full 为原三平台／`legacy-full/v1`，Gmail 不加入默认值。`composition.default` 保留原平台集合含义，新 core 为 false；产品匹配按完整组合 ID 判断，包含资源变体及扩展入口。发行包对历史默认或当前产品默认使用简洁包名，其他组合追加完整 ID。SDK 的原始候选仍按原规则命名，空平台候选带摘要；打包器通过原 `manifest-link.json`／SDK 记录接纳确切字节后使用发行包名，不重命名或改写 SDK 记录。
+无配方 core 为空平台／`selected/v1`，standard 为原三平台／`legacy-full/v1`，full 为 GitLab、Gmail、飞书、Scion 四平台／`selected/v1`。普通 `cmd/teamx` 开发构建也包含四平台，其 Web embed 与静态贡献使用 full 的平台集合。Gmail 当前仅支持个人部署，Linux 多用户授权仍关闭。`composition.default` 保留原平台集合含义，新 core／full 为 false；产品匹配按完整组合 ID 判断，包含资源变体及扩展入口。发行包对历史默认或当前产品默认使用简洁包名，其他组合追加完整 ID。SDK 的原始候选仍按原规则命名，空平台候选带摘要；打包器通过原 `manifest-link.json`／SDK 记录接纳确切字节后使用发行包名，不重命名或改写 SDK 记录。新旧 full 属于不同组合，不能直接跨组合升级；原三平台 full 可通过显式旧配方继续构建。
 
 ```sh
 python3 build/delivery_matrix.py --products --output NEW_PRIVATE_DIR

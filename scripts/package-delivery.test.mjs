@@ -207,6 +207,10 @@ test('implicit products keep old defaults separate and names bind the whole comp
       const plan = deliveryPlan(profile, product);
       assert.deepEqual(plan.programs, []); assert.deepEqual(plan.host_dependencies, []);
       assert.deepEqual(plan.bundled_dependencies, ['node', 'dsh']);
+    } else if (profile === 'full') {
+      assert.deepEqual(product, makeComposition(['gitlab', 'gmail', 'lark', 'scion'], [], 'selected/v1'));
+      assert.equal(product.default, false);
+      assert.notEqual(product.id, legacy.id);
     } else assert.deepEqual(product, legacy);
     const oldPolicy = readDeliveryPolicy(); delete oldPolicy.product_defaults;
     assert.deepEqual(productComposition(profile, oldPolicy), legacy);

@@ -52,7 +52,7 @@ export function createOnboarding({ env, runtime, connectionsUI, profileUI, setti
   }
 
   function renderOnboarding() {
-    if (state.platformGuidance?.find(p=>p.provider===onboardingProvider())?.profile_settings) onboarding.active=false;
+    if (connectionsUI.hasConnectionForm?.() || state.platformGuidance?.find(p=>p.provider===onboardingProvider())?.profile_settings) onboarding.active=false;
     const active=onboarding.active, fixed=!!onboarding.pending, only=$("onboarding-only").checked, provider=onboardingProvider();
     $("onboarding-options").hidden=!active || !onboarding.fixed || fixed && !!onboarding.operation?.input.only_platform;
     $("onboarding-targets").hidden=only || !!onboarding.fixed?.membership_id || onboarding.members.length===1;

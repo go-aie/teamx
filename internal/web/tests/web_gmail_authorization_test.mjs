@@ -17,31 +17,70 @@ async function setup() {
 }
 test("Gmail application config is one-time and authorization follows the original member",async()=>{
  const x=await setup();assert.equal(x.card.link.hidden,true);assert.equal(x.card.applicationFields.hidden,false);
+ assert.match(x.card.status.textContent,/第 1 步，共 2 步/);assert.equal(x.card.steps.hidden,true);assert.equal(x.card.hint.hidden,true);
+ assert.equal(x.card.importButton.textContent,"导入 Google 应用配置");assert.equal(x.card.applicationInput.hidden,true);
+ let picked=0;x.card.applicationInput.click=()=>picked++;await x.card.importButton.emit("click");assert.equal(picked,1);
+ await x.card.helpToggle.emit("click");assert.equal(x.card.applicationHelp.hidden,false);assert.equal(x.card.helpToggle.getAttribute("aria-expanded"),"true");
+ const help=x.card.applicationHelp,steps=help.children[0],personal=new URL(steps.children[0].children[0].href);
+ assert.equal(steps.children.length,3);assert.equal(personal.origin,"https://console.cloud.google.com");assert.equal(personal.pathname,"/auth/overview/personal");
+ assert.equal(personal.searchParams.get("apis"),"ws,wsmcp,tasksmcp");assert.equal(personal.searchParams.get("clientType"),"desktop");assert.equal(personal.searchParams.get("isAgent"),"true");
+ assert.match(help.children[1].textContent,/同一账号完成授权/);assert.equal(help.children[3].open,false);assert.equal(help.children[3].children[0].textContent,"手动配置（备用）");
+ assert.equal(x.calls.length,0,"opening setup help must not start authorization");
+ assert.equal(x.card.settings.textContent,"平台设置");assert.equal(x.card.cancel.textContent,"取消本次连接");
  x.card.applicationInput.files=[{size:20,text:async()=>JSON.stringify({installed:{client_id:"test-only",client_secret:"test-secret"}})}];await x.card.applicationInput.emit("change");await settle();
  assert.equal(x.calls[0].path,"/v1/platforms/interactions/native-application");assert.equal(x.card.applicationInput.value,"");assert.equal(x.card.applicationFields.hidden,true);
+ assert.match(x.card.status.textContent,/第 2 步，共 2 步/);assert.equal(x.card.link.textContent,"前往 Google 授权");
  await x.card.link.emit("click");await settle();
  assert.equal(x.calls[1].path,"/v1/platforms/interactions/native-authorize");assert.equal(x.calls[1].body.operation_id,x.op.operation_id);
  assert.equal(x.navigations.length,1);assert.match(x.navigations[0],/^https:\/\/accounts.google.com\//);
  assert.equal(x.saved.every(id=>id===x.op.operation_id),true);
- assert.match(x.card.hint.textContent,/通知与工具可独立开关/);
+ assert.equal(x.card.permissions.open,false);assert.match(x.card.permissions.children[1].textContent,/通知.*与邮件工具可独立开关/);
 });
 test("Gmail ignores a late authorization response after scope replacement",async()=>{
  const x=await setup();x.op.native_view.application_ready=true;x.render();let release;
  x.hook(()=>new Promise(resolve=>{release=resolve}));const clicked=x.card.link.emit("click");await settle();x.invalidate();release({...x.op,interaction:{...x.op.interaction,authorization_url:"https://accounts.google.com/o/oauth2/v2/auth?private"}});await clicked;await settle();assert.equal(x.navigations.length,0);
+});
+for(const [code,field,message] of [["identity","origin",/当前页面地址未通过授权校验/],["identity","",/当前会话或成员身份已变化/],["busy","",/已有授权操作进行中/]])test(`Gmail authorization explains ${field || code} without retrying`,async()=>{
+ const x=await setup();x.op.native_view.application_ready=true;x.render();
+ x.hook(()=>{throw Object.assign(Error("rejected"),{code,field});});
+ await x.card.link.emit("click");await settle();
+ assert.match(x.errors.get(x.op.operation_id),message);assert.equal(x.navigations.length,0);assert.equal(x.calls.length,1);
 });
 test("Gmail completion shows email and preserves explicit recovery controls",async()=>{
  const x=await setup();Object.assign(x.op,{status:"completed",result_version:1,account_id:"private-opaque-sub",connection:{status:"connected"},native_view:{application_ready:true,email:"person@example.com",tool_status:"enabled",notifications:"unavailable"}});x.render();
  assert.equal(x.card.link.hidden,false);assert.equal(x.card.link.parentElement.classList.contains("interaction-workspace-action"),true);
  assert.match(x.card.result.text.textContent,/person@example.com/);assert.equal(x.card.result.text.textContent.includes("private-opaque-sub"),false);
  assert.equal(x.card.stop.hidden,false);
+ assert.equal(x.card.link.textContent,"重新授权 Gmail");assert.equal(x.card.features.hidden,false);
+ assert.equal(x.card.features.textContent,"邮件工具：已开启 · 新邮件通知：不可用");
 });
 
-test("Gmail settings own account details and restore the original coordinator",async()=>{
- const {createGmailSettings}=await import("../assets/features/gmail-settings.mjs");
- const ui=await launch(fixture());let details,shown=0,closed=0,revealed=0;
- const component=createGmailSettings({env:{document:ui.document},runtime:{$:id=>ui.el(id)},connectionsUI:{registerConnectionDetails(provider,open){assert.equal(provider,"gmail");details=open;return ()=>details=null;},showPlatformList(){shown++;}},interactionsUI:{async revealProvider(provider){assert.equal(provider,"gmail");revealed++;return true;}},settingsUI:{async closeSettings(){closed++;}}});
- component.reconcile(true,"scope-1");details({name:"Gmail",authorization_status:"active",validation:{username:"person@example.com"}});
- assert.equal(shown,1);const section=ui.el("platforms-list-view").children.find(el=>el.className==="gmail-settings");assert.match(section.children[1].textContent,/person@example.com.*已连接/);
- await section.children[2].emit("click");assert.equal(revealed,1);assert.equal(closed,1);
- component.reconcile(false,"scope-1");assert.equal(details,null);assert.equal(section.parentElement,null);
+test("Gmail settings use the shared picker, mount the original card and show saved accounts",async()=>{
+ const api=fixture();api.platformGuidance=[{provider:"gmail",label:"Gmail",allowed:true,authorization:true,onboarding:{label:"接入 Gmail",request:"帮我接入Gmail"}}];
+ let op=null,failReads=false;
+ api.hook=(path,body)=>{
+  if(path==="/v1/platforms/interactions/list"){if(failReads)throw Error("offline");return {interactions:op ? [structuredClone(op)] : []};}
+  if(path==="/v1/platforms/interactions/native-start"){
+   op={...body,input:undefined,operation_id:body.operation_id,platform_id:"gmail-account",provider:"gmail",name:body.input.name,source_seq:1,source_author:{kind:"human",id:"tester"},created_at:"2026-12-05T01:00:00Z",status:"waiting",stage:"application",target_available:true,version:1,application:{status:"pending"},authorization:{status:"pending"},connection:{status:"pending"},interaction:{id:body.operation_id,kind:"gmail_authorization"},native_view:{application_ready:false,tool_status:"pending",notifications:"disabled"}};delete op.input;return structuredClone(op);
+  }
+ };
+ const ui=await launch(api);await ui.el("open-settings").emit("click");
+ assert.equal(ui.el("platforms-list-view").children.some(el=>el.className?.includes("gmail-settings")),false,"no separate Gmail banner");
+ await ui.el("connection-new").emit("click");await settle();
+ assert.equal(ui.el("connection-provider").options.some(o=>o.value==="gmail"),true);
+ const form=ui.el("connection-fields").children.find(el=>el.className?.includes("gmail-settings"));
+ assert.equal(form.hidden,false);assert.equal(ui.el("connection-url-row").hidden,true);assert.equal(ui.el("connection-url").required,false);
+ const start=form.children[1].children[2];assert.equal(start.disabled,false);
+ assert.equal(api.calls.some(c=>c.path.endsWith("/native-start")),false,"opening settings must only read progress");
+ failReads=true;await ui.reads.interactions();await start.emit("click");await settle();assert.equal(api.calls.some(c=>c.path.endsWith("/native-start")),false,"a failed observation must not create another operation");
+ failReads=false;await start.emit("click");await settle();await start.emit("click");await settle();
+ const host=form.children[3],card=host.children[0];assert.ok(card?.classList.contains("gmail-connect"));
+ assert.equal(api.calls.filter(c=>c.path.endsWith("/native-start")).length,1);
+ assert.equal(api.calls.some(c=>c.path==="/v1/platforms/save"),false);
+ op={...op,status:"completed",result_version:1,version:2,connection:{status:"connected"},native_view:{application_ready:true,email:"person@example.com",tool_status:"disabled",notifications:"disabled"}};
+ api.platforms.push({id:"gmail-account",provider:"gmail",name:"Gmail",url:"https://gmail.googleapis.com",version:1,credential_kind:"oauth",authorization_status:"active",validation:{status:"valid",username:"person@example.com"}});
+ await ui.reads.interactions();await settle();assert.equal(host.children[0],card,"settings keeps the exact card instance");
+ const row=ui.el("platforms-list").children.find(el=>el.dataset.platformId==="gmail-account");assert.ok(row);assert.match(row.children[0].children[1].textContent,/person@example.com/);
+ await ui.el("connection-back").emit("click");await settle();assert.equal(form.hidden,true);
+ await row.emit("click");await settle();assert.equal(form.hidden,false);assert.equal(host.children[0],card);
 });

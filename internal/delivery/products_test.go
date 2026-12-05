@@ -21,8 +21,12 @@ func TestProductDefaultsKeepHistoricalComposition(t *testing.T) {
 			if err != nil || len(plan.Programs) != 0 || len(plan.HostDependencies) != 0 || !reflect.DeepEqual(plan.BundledDependencies, []string{"node", "dsh"}) {
 				t.Fatal(plan, err)
 			}
+		} else if profile == "full" {
+			if c.Default || !reflect.DeepEqual(c.Platforms, []string{"gitlab", "gmail", "lark", "scion"}) || c.ResourceVariant != "selected/v1" || c.ID == legacy.ID {
+				t.Fatal("full must include Gmail with selected resources", c)
+			}
 		} else if !reflect.DeepEqual(c, legacy) {
-			t.Fatal("standard/full identity changed", c, legacy)
+			t.Fatal("standard identity changed", c, legacy)
 		}
 		historical, err := Resolve(profile, nil)
 		if err != nil || len(historical.Platforms) != 3 {

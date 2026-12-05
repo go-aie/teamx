@@ -1,5 +1,22 @@
-.gmail-settings { padding:var(--panel-space); border-bottom:1px solid var(--line); }
-.gmail-settings p { color:var(--muted); }
-.gmail-application input[type="file"] { display:block; max-width:100%; margin-block:8px; }
+.gmail-settings { min-width:0; }
+.gmail-settings > p { color:var(--muted); }
+.gmail-settings-controls { display:grid; justify-items:start; gap:12px; }
+.gmail-settings-controls label:not(.workspace-check) { display:grid; gap:6px; }
+.gmail-settings-card .gmail-connect { margin:0; max-width:100%; }
+.gmail-import-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-block:12px; }
+.gmail-help-toggle { color:var(--accent); text-decoration:underline; text-underline-offset:3px; }
+.gmail-application-help { margin-block:12px; font-size:var(--font-small); line-height:1.6; }
+.gmail-application-help ol { margin:8px 0; padding-inline-start:22px; }
+.gmail-application-help li { margin-block:6px; }
+.gmail-application-help a { display:inline-block; margin-inline-end:16px; color:var(--accent); text-decoration:underline; text-underline-offset:3px; }
+.gmail-application-help li a { display:inline; margin-inline-end:0; }
+.gmail-application-help summary { margin-top:8px; cursor:pointer; color:var(--accent); text-decoration:underline; text-underline-offset:3px; }
+.gmail-connect .gmail-file-privacy,.gmail-permissions { font-size:var(--font-small); }
+.gmail-permissions { margin-top:12px; color:var(--muted); }
+.gmail-permissions summary { cursor:pointer; color:var(--accent); text-decoration:underline; text-underline-offset:3px; }
+.gmail-permissions p { font-size:var(--font-small); }
+.gmail-connect .platform-connect-actions { gap:8px; }
+.gmail-connect .platform-connect-actions .text-button { color:var(--accent); text-decoration:underline; text-underline-offset:3px; }
+.gmail-connect .platform-connect-authorize[aria-disabled="true"] { opacity:.6; cursor:wait; }
 
 .gmail-connect.is-terminal .platform-connect-actions { order:2; }

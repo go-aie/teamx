@@ -59,9 +59,15 @@ func (m *roomManager) readConnectNotificationLocked(op platformConnectOperation)
 	if err != nil {
 		return n, err
 	}
+	// Terminal result identity is immutable, but linking a later authorization
+	// advances the operation's UpdatedAt. Keep the already persisted event time.
+	expected := connectResultEvent(op)
+	if n.Event != nil {
+		expected.CreatedAt = n.Event.CreatedAt
+	}
 	if !validRoomOperationIntent(n) || n.Schema != 1 || n.MemberIdentity != op.MemberIdentity || n.OperationID != op.ID ||
 		(n.Mode != "inbox" && n.Mode != "none") || n.HandledVersion > op.ResultVersion ||
-		n.Event != nil && (!connectTerminal(op.Status) || !reflect.DeepEqual(*n.Event, connectResultEvent(op))) ||
+		n.Event != nil && (!connectTerminal(op.Status) || n.Event.CreatedAt.Before(op.CreatedAt) || n.Event.CreatedAt.After(op.UpdatedAt) || !reflect.DeepEqual(*n.Event, expected)) ||
 		n.Receipt != nil && (n.Event == nil || n.Receipt.MemberIdentity != op.MemberIdentity || n.Receipt.Seq == 0 || n.Receipt.DeliveryID != (InboxEntry{MemberIdentity: op.MemberIdentity, Type: InboxTaskEventType, TaskEvent: n.Event}).metadata().deliveryID) {
 		return n, ErrInvalid
 	}

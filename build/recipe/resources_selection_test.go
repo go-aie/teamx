@@ -63,7 +63,7 @@ func TestSelectedResourceClosure(t *testing.T) {
 				}
 			}
 			for name, raw := range original {
-				if slices.Equal(selected, defaultPlatforms) && !optionalWebAsset(m, strings.TrimPrefix(name, "internal/web/"), defaultPlatforms) && !bytes.Equal(raw, derived[name]) {
+				if slices.Equal(selected, developmentPlatforms) && !optionalWebAsset(m, strings.TrimPrefix(name, "internal/web/"), developmentPlatforms) && !bytes.Equal(raw, derived[name]) {
 					t.Fatalf("default compiler bytes changed: %s", name)
 				}
 			}

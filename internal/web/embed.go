@@ -41,11 +41,14 @@ import "embed"
 //go:embed assets/features/gitlab-notifications.mjs
 //go:embed assets/features/gitlab-settings-dom.mjs
 //go:embed assets/features/gitlab-settings.mjs
+//go:embed assets/features/gmail-notifications.mjs
+//go:embed assets/features/gmail-settings.mjs
 //go:embed assets/features/human-read.mjs
 //go:embed assets/features/inbox.mjs
 //go:embed assets/features/interaction-cards/connection.mjs
 //go:embed assets/features/interaction-cards/controls.mjs
 //go:embed assets/features/interaction-cards/gitlab.mjs
+//go:embed assets/features/interaction-cards/gmail.mjs
 //go:embed assets/features/interaction-cards/lark.mjs
 //go:embed assets/features/interaction-cards/results.mjs
 //go:embed assets/features/interaction-cards/scion.mjs
@@ -63,6 +66,7 @@ import "embed"
 //go:embed assets/features/members.mjs
 //go:embed assets/features/models.mjs
 //go:embed assets/features/notification-gitlab.mjs
+//go:embed assets/features/notification-gmail.mjs
 //go:embed assets/features/notification-lark.mjs
 //go:embed assets/features/notification-polling.mjs
 //go:embed assets/features/notification-scion.mjs
@@ -115,6 +119,7 @@ import "embed"
 //go:embed assets/styles/environment-viewer.css
 //go:embed assets/styles/files.css
 //go:embed assets/styles/gitlab.css
+//go:embed assets/styles/gmail.css
 //go:embed assets/styles/interactions.css
 //go:embed assets/styles/lark.css
 //go:embed assets/styles/member-details.css

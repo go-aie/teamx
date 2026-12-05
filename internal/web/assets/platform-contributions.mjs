@@ -4,6 +4,7 @@ import {createGitLabCards} from "./features/interaction-cards/gitlab.mjs";
 import {createScionCards} from "./features/interaction-cards/scion.mjs";
 import {createGitLabInteractionAuthorization} from "./features/gitlab-authorization.mjs";
 
+import {createGmailCards} from "./features/interaction-cards/gmail.mjs";
 
 // Generated static imports follow the build selection. Instantiate allowed
 // providers after the scope's capability snapshot is known.
@@ -13,6 +14,7 @@ export function createSelectedPlatformCards(context, providers, connectionsUI) {
  if(selected.has("lark"))factories.push(...createLarkCards(context));
  if(selected.has("gitlab"))factories.push(...createGitLabCards({...context,authorization:createGitLabInteractionAuthorization(context)}));
  if(selected.has("scion")){scion=createScionCards({...context,connectionsUI});factories.push(...scion.factories);}
+ if(selected.has("gmail"))factories.push(...createGmailCards(context));
  return {factories,scion};
 }
 
@@ -20,16 +22,20 @@ import {gitlabMessages} from "./features/notification-gitlab.mjs";
 import {larkMessages} from "./features/notification-lark.mjs";
 import {scionMessages} from "./features/notification-scion.mjs";
 
+import {gmailMessages} from "./features/notification-gmail.mjs";
+import {createGmailNotificationPresentation,gmailNotificationDescription} from "./features/gmail-notifications.mjs";
 
 export function describeSelectedPollingNotification(provider,config) {
+ if(provider==="gmail")return gmailNotificationDescription(config);
  return null;
 }
 
 export function createSelectedPollingPresentation(provider,context) {
+ if(provider==="gmail")return createGmailNotificationPresentation(context);
  return null;
 }
 
-const messageContributions = [gitlabMessages, larkMessages, scionMessages, ];
+const messageContributions = [gmailMessages, gitlabMessages, larkMessages, scionMessages, ];
 
 // Read the current scope's existing Catalog projection; no account queries or
 // separate selection state. `allowed` restricts actions, not saved facts.
@@ -71,6 +77,7 @@ import {createScionSettings} from "./features/scion-settings.mjs";
 import {createPlatformSettingsRole} from "./features/platform-settings.mjs";
 import {spaceCapabilities} from "./space-context.mjs";
 
+import {createGmailSettings} from "./features/gmail-settings.mjs";
 
 // Select all platform forms at this same static assembly point.
 // No second registry or selection state: read the current Catalog projection.
@@ -78,7 +85,7 @@ export function createSelectedPlatformSettings(context) {
   const lark = createLarkSettings(context);
   const scion = createScionSettings(context);
   const source = createGitLabSettings(context);
-  const gmail = {reconcile(){}};
+  const gmail = createGmailSettings(context);
   const entries = [
     {provider:"lark", role:"profile", settings:lark},
     {provider:"scion", role:"repository", settings:scion},

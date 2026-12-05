@@ -97,7 +97,7 @@ func DefaultPlatformContributions(root string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return contributionSource(raw, defaultPlatforms)
+	return contributionSource(raw, developmentPlatforms)
 }
 
 func selectedWeb(original map[string][]byte, selected []string) (map[string][]byte, error) {
@@ -108,7 +108,7 @@ func selectedWeb(original map[string][]byte, selected []string) (map[string][]by
 	if m.SchemaVersion != 2 {
 		return nil, fmt.Errorf("selected resources require web inventory v2")
 	}
-	full, err := contributionSource(original[contributionTemplate], defaultPlatforms)
+	full, err := contributionSource(original[contributionTemplate], developmentPlatforms)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +151,7 @@ func selectedWeb(original map[string][]byte, selected []string) (map[string][]by
 	for _, provider := range providers {
 		line := "@import url(\"./styles/" + provider + ".css\");\n"
 		count := strings.Count(css, line)
-		if slices.Contains(defaultPlatforms, provider) {
+		if slices.Contains(developmentPlatforms, provider) {
 			if count != 1 {
 				return nil, fmt.Errorf("unrecognized platform CSS import: %s", provider)
 			}

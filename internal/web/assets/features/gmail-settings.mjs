@@ -1,29 +1,87 @@
-// Recovery observes the original interaction coordinator. Opening Settings does
-// not create operations, authorize an account or re-enable member tools.
-export function createGmailSettings({env,runtime,interactionsUI,settingsUI,connectionsUI}) {
-  const {document}=env,{$}=runtime;
-  let element=null,identity,releaseDetails=null;
-  function dispose(){releaseDetails?.();releaseDetails=null;element?.remove();element=null;}
-  return {reconcile(selected,scope){
+import {randomUUID} from "../random-id.mjs";
+import {pageSpaceID} from "../space-context.mjs";
+
+// Settings hosts the existing interaction card. Its native operation remains
+// the sole owner of OAuth, credentials, member intent and recovery.
+export function createGmailSettings({env,runtime,interactionsUI,connectionsUI}) {
+  const {document,request}=env,{$,state}=runtime;
+  let element=null,identity,releaseForm=null,releaseHost=null,generation=0,selected=null,pending=null,loaded=false,failed=false,operation=null,starting=false,confirmed="";
+  let summary,controls,member,onlyAccount,start,feedback,host;
+  const key=()=>`teamx.native-connection:${JSON.stringify([pageSpaceID,state.installationID,state.operator,state.info?.room_id,state.info?.room_instance,"gmail"])}`;
+  function reset(){generation++;releaseHost?.();releaseHost=null;if(element && !element.hidden){element.hidden=true;$("connection-name").readOnly=false;}}
+  function dispose(){reset();releaseForm?.();releaseForm=null;element?.remove();element=null;}
+  function update(){
+    controls.hidden=!!operation;
+    summary.hidden=!!operation && !failed;
+    if(!state.info)summary.textContent="请先打开要使用 Gmail 的会话，再回到此处连接。";
+    else if(!loaded)summary.textContent="正在读取 Gmail 连接进度…";
+    else if(failed)summary.textContent="连接进度暂时无法读取，请重试核对原操作。";
+    else summary.textContent=selected ? `${selected.validation?.username || selected.name} · ${selected.authorization_status==="active" ? "已连接" : "需要重新授权"}。可恢复此连接的授权操作。` : "连接 Gmail 后，可在成员平台中分别开启邮件工具和新邮件通知。";
+    start.disabled=starting || !loaded || !state.info || !member.value;
+    member.disabled=onlyAccount.disabled=starting || !!pending;
+    start.textContent=starting ? "正在准备…" : failed ? "重新读取进度" : pending ? "恢复本次连接" : selected ? "管理此连接" : "开始连接 Gmail";
+    $("connection-name").readOnly=!!operation || !!pending || !!selected;
+  }
+  async function read(){
+    const version=generation;
+    await interactionsUI.refreshPlatformInteractions();
+    if(version!==generation || element.hidden)return;
+    loaded=true;update();
+  }
+  function changed(op,unavailable){
+    operation=op;failed=unavailable;
+    if(op){pending=null;try{runtime.storage?.removeItem(key());}catch{}$("connection-name").value=op.name;}
+    update();
+    if(op?.status==="completed" && confirmed!==`${op.operation_id}:${op.version}`){confirmed=`${op.operation_id}:${op.version}`;void connectionsUI.loadPlatforms();}
+  }
+  async function begin(){
+    if(start.disabled)return;
+    if(failed){await read();return;}
+    const target=state.members.find(m=>m.membership_id===member.value);
+    if(!target || !state.info)return;
+    if(!pending){
+      const name=$("connection-name").value.trim() || selected?.name || "Gmail";
+      pending={...state.info,caller:{kind:"human",id:state.operator},agent_id:target.agent_id,membership_id:target.membership_id,operation_id:randomUUID().replaceAll("-",""),input:{provider:"gmail",name,only_platform:onlyAccount.checked,...(selected ? {platform_id:selected.id,platform_version:selected.version} : {})}};
+      try{runtime.storage?.setItem(key(),JSON.stringify(pending));}catch{}
+    }
+    const version=generation;starting=true;feedback.textContent="";update();
+    try{
+      pending={...pending,...state.info};
+      const receipt=await request("/v1/platforms/interactions/native-start",pending,undefined,10000);
+      if(version!==generation)return;
+      interactionsUI.acceptConnection(receipt);await read();
+    }catch(error){if(version===generation)feedback.textContent=error.code==="identity" ? "会话、成员或连接版本已变化，请重新打开此连接核对。" : "接入结果待核对。可恢复本次连接，不会重复授权。";}
+    finally{if(version===generation){starting=false;update();}}
+  }
+  function render(item){
+    selected=item;operation=null;loaded=false;failed=false;starting=false;feedback.textContent="";
+    try{pending=JSON.parse(runtime.storage?.getItem(key()) || "null");}catch{pending=null;}
+    const members=state.members.filter(m=>!m.runner?.kind || m.runner.kind==="dsh");
+    member.replaceChildren(...members.map(m=>{const option=document.createElement("option");option.value=m.membership_id;option.textContent=m.name || m.agent_id;return option;}));
+    member.value=pending?.membership_id || members[0]?.membership_id || "";
+    member.parentElement.hidden=members.length<2;
+    onlyAccount.checked=pending?.input.only_platform ?? true;
+    if(!item && !$("connection-name").value.trim())$("connection-name").value="Gmail";
+    $("connection-name").placeholder="Gmail";
+    for(const id of ["connection-url-row","connection-notes","connection-actions","onboarding-options"])$(id).hidden=true;
+    $("connection-url").required=false;
+    element.hidden=false;update();
+    releaseHost=interactionsUI.mountConnection("gmail",host,item?.id || "",changed);
+    if(state.info)void read();else{loaded=true;update();}
+  }
+  return {reconcile(selectedProvider,scope){
     if(identity!==scope){dispose();identity=scope;}
-    if(!selected){dispose();return;}
+    if(!selectedProvider){dispose();return;}
     if(element)return;
-    element=document.createElement("section");element.className="gmail-settings";
-    const heading=document.createElement("strong"),description=document.createElement("p"),button=document.createElement("button"),feedback=document.createElement("p");
-    heading.textContent="Gmail";description.textContent="个人 Gmail 账号与只读工具。可为当前成员独立开启 INBOX 新邮件通知。应用配置和账号授权均可从原接入卡片恢复。";
-    button.type="button";button.className="text-button";button.textContent="查看当前会话的 Gmail 连接";feedback.setAttribute("role","status");
-    button.addEventListener("click",async()=>{
-      const frozen=identity;button.disabled=true;
-      try{const found=await interactionsUI.revealProvider("gmail");if(identity!==frozen)return;if(found)await settingsUI.closeSettings();else feedback.textContent="当前会话没有 Gmail 接入卡片。可切回发起接入的原会话，或请当前助理复用已有 Gmail 连接。";}
-      finally{if(identity===frozen)button.disabled=false;}
-    });
-    releaseDetails=connectionsUI.registerConnectionDetails("gmail",item=>{
-      connectionsUI.showPlatformList();
-      heading.textContent=item.name || "Gmail";
-      const status=item.authorization_status==="active" ? "已连接" : "需要重新授权";
-      description.textContent=`${item.validation?.username ? item.validation.username+" · " : ""}${status}。当前提供搜索、邮件和会话正文只读工具；可为当前成员独立开启 INBOX 新邮件通知。通过原接入卡片可重新授权或停止本地使用。`;
-      element.scrollIntoView?.({block:"center"});button.focus();
-    });
-    element.append(heading,description,button,feedback);$("platforms-list-view").insertBefore(element,$("platforms-list-view").firstChild);
+    element=document.createElement("section");element.className="gmail-settings connection-field-wide";element.hidden=true;
+    summary=document.createElement("p");summary.className="quiet";
+    controls=document.createElement("div");controls.className="gmail-settings-controls";
+    const memberLabel=document.createElement("label");memberLabel.textContent="接入成员";member=document.createElement("select");member.className="field-control";memberLabel.append(member);
+    const onlyLabel=document.createElement("label");onlyLabel.className="workspace-check";onlyAccount=document.createElement("input");onlyAccount.type="checkbox";onlyAccount.checked=true;const onlyText=document.createElement("span");onlyText.textContent="仅连接账号（不启用成员工具或通知）";onlyLabel.append(onlyAccount,onlyText);
+    start=document.createElement("button");start.type="button";start.className="primary";start.addEventListener("click",()=>void begin());member.addEventListener("change",update);
+    controls.append(memberLabel,onlyLabel,start);
+    feedback=document.createElement("p");feedback.setAttribute("role","status");host=document.createElement("div");host.className="gmail-settings-card";
+    element.append(summary,controls,feedback,host);$("connection-fields").append(element);
+    releaseForm=connectionsUI.registerConnectionForm("gmail",{label:"Gmail",render,reset,submit:action=>action==="save" ? begin() : undefined,detail:item=>`Gmail · ${item.validation?.username || item.name}`});
   }};
 }

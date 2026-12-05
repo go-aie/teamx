@@ -49,10 +49,11 @@
     "full": {
       "platforms": [
         "gitlab",
+        "gmail",
         "lark",
         "scion"
       ],
-      "resource_variant": "legacy-full/v1"
+      "resource_variant": "selected/v1"
     }
   },
   "profiles": {

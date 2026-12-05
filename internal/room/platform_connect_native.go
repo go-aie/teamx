@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -53,6 +54,27 @@ func (m *roomManager) nativeLocalEndpoint() (*url.URL, error) {
 		return nil, invalidField("deployment", "Desktop authorization requires a personal local TeamX service")
 	}
 	return u, nil
+}
+
+// The OAuth callback stays on the desktop loopback listener. This URL is only
+// the browser's return page after that callback, pinned to a trusted UI origin.
+func nativeAuthorizationReturnURL(r *http.Request, endpoint *url.URL) (string, error) {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return endpoint.String(), nil
+	}
+	u, err := url.Parse(origin)
+	if err == nil && u.User == nil && u.Path == "" && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" && u.Opaque == "" {
+		if u.Scheme == endpoint.Scheme && u.Port() == endpoint.Port() && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback()) {
+			return origin + "/", nil
+		}
+		if access, ok := r.Context().Value(accessContextKey{}).(*serverAccess); ok && u.Scheme == "https" && origin == access.authority().public {
+			if trusted, allowed := access.requestOrigin(r); allowed && trusted == origin {
+				return origin + "/", nil
+			}
+		}
+	}
+	return "", &requestDiagnostic{cause: ErrIdentity, Field: "origin", Message: "Authorization page origin is not trusted", Hint: "Open the configured TeamX address or its personal local HTTP page"}
 }
 func nativeAppFingerprint(a registry.OAuthApplication) string {
 	b, _ := json.Marshal(a)
@@ -267,6 +289,9 @@ func (m *roomManager) authorizeNativeConnectLocked(op platformConnectOperation, 
 			if child.ParentOperationID != op.ID || child.MemberIdentity != op.MemberIdentity || child.Caller != op.Caller {
 				return op, ErrIdentity
 			}
+			if e = m.ensureNativeChildNotificationLocked(op, child); e != nil {
+				return op, e
+			}
 			if connectTerminal(child.Status) {
 				return m.publicNativeConnectLocked(child)
 			}
@@ -294,6 +319,9 @@ func (m *roomManager) authorizeNativeConnectLocked(op platformConnectOperation, 
 		if e = m.savePlatformConnectLocked(&child); e != nil {
 			return op, e
 		}
+		if e = m.ensureNativeChildNotificationLocked(op, child); e != nil {
+			return op, e
+		}
 		op.Native.ChildOperationID = id
 		if e = m.savePlatformConnectLocked(&op); e != nil {
 			return op, e
@@ -304,15 +332,9 @@ func (m *roomManager) authorizeNativeConnectLocked(op platformConnectOperation, 
 	if err != nil {
 		return op, err
 	}
-	// Match the actual UI origin, including localhost vs 127.0.0.1, so the
-	// original conversation and pending reference restore in that same tab.
-	returnURL := endpoint.String()
-	if origin := r.Header.Get("Origin"); origin != "" {
-		u, e := url.Parse(origin)
-		if e != nil || u.Scheme != endpoint.Scheme || (u.Port() != endpoint.Port() || u.Hostname() != "localhost" && !net.ParseIP(u.Hostname()).IsLoopback()) {
-			return op, ErrIdentity
-		}
-		returnURL = origin + "/"
+	returnURL, err := nativeAuthorizationReturnURL(r, endpoint)
+	if err != nil {
+		return op, err
 	}
 	if s := m.nativeConnects[op.ID]; s != nil {
 		return m.publicNativeConnectLocked(op)
@@ -534,6 +556,25 @@ func (m *roomManager) authorizeNativeConnectLocked(op platformConnectOperation, 
 	}
 	return m.publicNativeConnectLocked(current)
 }
+
+// A retry continues the original human request and its Agent notification
+// policy. Copy only policy, never an earlier result, receipt or acknowledgment.
+// A persisted child policy wins, including an explicit opt-out. Recover the
+// write gap after saving a child without starting another OAuth attempt.
+func (m *roomManager) ensureNativeChildNotificationLocked(parent, child platformConnectOperation) error {
+	if _, err := os.Lstat(m.connectNotificationPath(child.ID)); err == nil {
+		_, err = m.readConnectNotificationLocked(child)
+		return err
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	n, err := m.readConnectNotificationLocked(parent)
+	if err != nil {
+		return err
+	}
+	return m.setConnectNotificationLocked(child, n.Mode)
+}
+
 func (m *roomManager) cancelNativeConnectLocked(ctx context.Context, op platformConnectOperation) (platformConnectOperation, error) {
 	if live := m.nativeConnects[op.ID]; live != nil {
 		live.cancel()

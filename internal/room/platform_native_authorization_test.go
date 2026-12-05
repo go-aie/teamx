@@ -26,6 +26,11 @@ const nativeTestClient = `{"installed":{"client_id":"test.apps.googleusercontent
 
 func nativeFixture(t *testing.T) (*roomManager, *service, platformConnectRequest, chan bool) {
 	t.Helper()
+	return nativeFixtureWithInputs(t, false)
+}
+
+func nativeFixtureWithInputs(t *testing.T, unified bool) (*roomManager, *service, platformConnectRequest, chan bool) {
+	t.Helper()
 	approved := make(chan bool, 1)
 	definition := builtin.Definition()
 	definition.Connection.Authorization.Begin = func(ctx context.Context, _ registry.OAuthApplication, _ http.RoundTripper, _ string) (platforms.AuthorizationSession, error) {
@@ -44,6 +49,7 @@ func nativeFixture(t *testing.T) (*roomManager, *service, platformConnectRequest
 	}
 	m := testManagerWithCatalog(t, t.TempDir(), managerTestProfiles(t), catalog)
 	m.config.endpoint = "http://127.0.0.1:8088"
+	m.config.unifiedInputs = unified
 	r := managerCreateWithMembers(t, m, "native-connect", 2)
 	_, snap := readManagedRoom(t, m, r)
 	svc := eventLiveService(t, &eventHarness{m: m, room: r})
