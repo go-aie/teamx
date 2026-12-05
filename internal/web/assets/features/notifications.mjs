@@ -273,10 +273,10 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     let instance="";try{instance=sourceUI.supports(item) ? new URL(item.url).host : "";}catch{instance=item?.url || "";}
     $("notification-account").textContent=item ? [item.validation?.username ? `@${item.validation.username}` : "账号待核验",instance].filter(Boolean).join(" · ") : "";
     $("notification-account").title=item?.url || "";
-    const attentionSlot = repositorySource ? repositoryNotifications()?.attentionSlot() : (messages ? larkNotifications()?.attentionSlot() : sourceNotifications()?.attentionSlot());
+    polling.render(item,target,view);
+    const attentionSlot = ws?.notificationChannel==="polling" ? polling.attentionSlot() : repositorySource ? repositoryNotifications()?.attentionSlot() : (messages ? larkNotifications()?.attentionSlot() : sourceNotifications()?.attentionSlot());
     (attentionSlot || $("notification-body-attention")).append($("notification-attention"));
     if(target.mode==="shared_inbox")$("notification-attention").hidden=true; else membersUI.renderInputAttention(item,target,$("notification-attention"));
-    $("notification-destination").textContent=target.agent_id ? `接收助理：${name}${member ? "" : "（原成员已移除）"}` : "";
     const matches=repositorySource ? !!ws?.repositorySource && ws.repositorySource.key===ws.notificationScope : !!id && (messages ? ws?.messages?.config.platform_id : sourceNotifications()?.coordinatorState(ws).draft?.platform_id)===id && sameNotificationTarget(messages ? ws?.messages?.config.target : sourceNotifications()?.coordinatorState(ws).draft?.target,target);
     const connected=(ws?.notificationChannel==="polling" ? ws.notificationsConnected : matches && (repositorySource ? ws?.notificationsConnected : messages ? ws?.messagesConnected : sourceNotifications()?.coordinatorState(ws).connected) ) && !ws?.notificationHistory;
     const reading=ws?.notificationDetailReadState;
@@ -288,15 +288,14 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     const configured=item && notificationConfigured(item,view),enabled=configured ? !!view.config.enabled : messages ? !!ws?.messages?.config.enabled : !!sourceNotifications()?.coordinatorState(ws).draft?.enabled;
     const toolsOnly=ws?.notificationChannel==="tools",history=!!ws?.notificationHistory;
     if(toolsOnly || history || !connected)$("notification-attention").hidden=true;
-    $("notification-destination").hidden=toolsOnly || history;
+    notice("notification-target-issue",!toolsOnly && !history && target.agent_id && !member ? "原成员已移除，通知仍关联原成员，不会转交其他助理。" : "");
     const status=!connected || toolsOnly || history ? "" : configured && !enabled ? "通知已暂停" : !configured ? "尚未开启通知" : "";
     notice("notification-enabled-state",status);
     notice("notification-toggle-error",ws?.notificationToggleError?.key===notificationScopeKey(target,id) ? ws.notificationToggleError.message : "");
     $("close-notification").setAttribute("aria-label","返回");$("close-notification").title="返回";
-    if(history){$("notification-title").textContent="通知来源诊断";$("notification-account").textContent="";$("notification-destination").textContent="";}
+    if(history){$("notification-title").textContent="通知来源诊断";$("notification-account").textContent="";}
     if(toolsOnly){larkNotifications()?.show(false);sourceNotifications()?.show(false);notice("notification-notice","此平台暂无可调整的配置，工具启停请返回平台列表。");$("notification-reload").hidden=true;}
 
-    polling.render(item,target,view);
     onboardingUI.renderMemberPlatformAddition();renderContextViews();
   }
 

@@ -28,7 +28,7 @@ for(const provider of ["controlled","another-platform"])test(`selected source co
  assert.equal(records.length,1);assert.equal(records[0].config.interval_seconds,7);assert.equal(records[0].subscription_version,1);
  await ui.el("notification-polling-sync").emit("click");await settle();
  assert.equal(api.calls.filter(c=>c.path.endsWith("notifications/sync")).length,1);
- ui.el("notification-polling-enabled").checked=false;await ui.el("notification-polling").emit("submit");await settle();
+ ui.el("notification-polling-enabled").checked=false;await ui.el("notification-polling-enabled").emit("change");await ui.el("notification-polling").emit("submit");await settle();
  assert.equal(records[0].config.enabled,false);assert.equal(records[0].subscription_version,2);
  assert.equal(api.calls.some(c=>c.path.startsWith("/v1/platform/gitlab/notifications")),false);
  await ui.el("close-notification").emit("click");assert.equal(ui.el("notification-polling"),undefined);
@@ -57,4 +57,28 @@ test("a dirty source edit retains its observed version when another writer chang
  await ui.refresh();
  assert.equal(ui.el("notification-polling-interval").value,"12");assert.equal(ui.el("notification-polling-save").disabled,true);
  assert.equal(api.calls.filter(c=>c.path.endsWith("notifications/configure")).length,1);
+});
+
+test("Gmail separates settings and diagnostics while preserving the saved baseline",async()=>{
+ const {api,records}=setup("gmail"),ui=await launch(api);await open(ui);
+ assert.equal(ui.el("notification-polling-advanced").open,false);assert.equal(ui.el("notification-polling-diagnostics").open,false);
+ assert.equal(ui.el("notification-polling-save").textContent,"保存设置");
+ assert.equal(ui.el("notification-polling-title").textContent,"收件箱新邮件");
+ assert.equal(ui.el("notification-polling-channel").contains(ui.el("notification-polling-enabled")),true);
+ assert.equal(ui.el("notification-attention").parentElement,ui.el("notification-polling-attention-slot"));
+ assert.equal(ui.el("notification-polling-advanced").contains(ui.el("gmail-notification-start")),true);
+ assert.equal(ui.el("notification-polling-diagnostics").contains(ui.el("notification-polling-sync")),true);
+ ui.el("gmail-notification-start").value="2026-12-03 19:00:00";await ui.el("gmail-notification-start").emit("input");
+ ui.el("notification-polling-enabled").checked=true;await ui.el("notification-polling").emit("submit");await settle();
+ const baseline=records[0].config.backfill_start;assert.ok(baseline);records[0].baseline=baseline;records[0].error_code="reauthorization_required";await ui.refresh();
+ assert.equal(ui.el("notification-polling-save").disabled,true);assert.equal(ui.el("notification-polling-sync").disabled,false);
+ assert.equal(ui.el("notification-polling-state").hidden,true,"normal reception has no duplicate visible status");
+ ui.el("notification-polling-channel").open=false;await ui.refresh();assert.equal(ui.el("notification-polling-channel").open,false,"observation preserves the user's disclosure choice");
+ assert.equal(ui.el("gmail-notification-start").parentElement.hidden,true);assert.equal(ui.el("gmail-notification-start-locked").hidden,false);
+ assert.equal(ui.el("gmail-notification-attention").hidden,false);assert.equal(ui.el("notification-polling-diagnostics").contains(ui.el("gmail-notification-attention")),false);
+ ui.el("notification-polling-enabled").checked=false;await ui.el("notification-polling-enabled").emit("change");assert.equal(ui.el("notification-polling-save").disabled,false);await ui.el("notification-polling").emit("submit");await settle();
+ assert.equal(records[0].config.backfill_start,baseline);assert.equal(records[0].config.enabled,false);
+ assert.equal(api.calls.filter(c=>c.path.endsWith("notifications/configure")).length,2);
+ await ui.el("close-notification").emit("click");assert.equal(ui.el("notification-attention").parentElement,ui.el("notification-body-attention"));
+ await open(ui);assert.equal(ui.el("notification-attention").parentElement,ui.el("notification-polling-attention-slot"));
 });

@@ -1,14 +1,24 @@
 package room
 
 import (
+	"github.com/go-aie/teamx/internal/app/builtinplatforms/gmail"
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform/lark"
 	"strings"
 	"testing"
 )
 
 func TestPlatformOperationSummariesDescribeOnlyBusinessOutcomes(t *testing.T) {
-	for _, provider := range []string{"lark", "gitlab"} {
-		platform := map[string]string{"lark": "飞书", "gitlab": "GitLab "}[provider]
+	nativeCatalog, err := platforms.NewCatalog(gmail.Definition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, provider := range []string{"lark", "gitlab", "gmail", "unknown"} {
+		catalog := defaultPlatformCatalog()
+		if provider == "gmail" {
+			catalog = nativeCatalog
+		}
+		platform := map[string]string{"lark": "飞书", "gitlab": "GitLab ", "gmail": "Gmail ", "unknown": "平台"}[provider]
 		for _, intent := range []string{"connect", "authorize"} {
 			step := "连接"
 			if intent == "authorize" {
@@ -17,7 +27,7 @@ func TestPlatformOperationSummariesDescribeOnlyBusinessOutcomes(t *testing.T) {
 			for _, status := range []string{"completed", "cancelled", "expired", "failed", "unknown"} {
 				t.Run(provider+"/"+intent+"/"+status, func(t *testing.T) {
 					op := platformConnectOperation{Input: platformConnectInput{Provider: provider, Intent: intent, Name: "private-name", AccountUsername: "private-user"}, Status: status, Connection: onboardingStep{Status: "connected"}}
-					got := connectResultSummary(op)
+					got := connectResultSummaryWithCatalog(catalog, op)
 					want := platform + step + map[string]string{"cancelled": "已取消", "expired": "已过期", "unknown": "结果待确认"}[status]
 					if status == "completed" {
 						want = platform + "账号已连接"
@@ -33,12 +43,18 @@ func TestPlatformOperationSummariesDescribeOnlyBusinessOutcomes(t *testing.T) {
 					}
 					if status == "completed" {
 						op.Connection.Status = "unknown"
-						if strings.Contains(connectResultSummary(op), "已连接") {
+						if strings.Contains(connectResultSummaryWithCatalog(catalog, op), "已连接") {
 							t.Fatal("unverified connection shown as success")
 						}
 					}
 				})
 			}
+		}
+	}
+	for code, detail := range map[string]string{"member_tool_incomplete": "工具尚未启用", "member_notifications_incomplete": "通知配置未完成"} {
+		op := platformConnectOperation{Input: platformConnectInput{Provider: "gmail"}, Status: "failed", ErrorCode: code, Connection: onboardingStep{Status: "connected"}}
+		if got := connectResultSummaryWithCatalog(nativeCatalog, op); got != "Gmail 账号已连接，"+detail {
+			t.Fatal(got)
 		}
 	}
 	for _, tc := range []struct{ provider, kind, object string }{

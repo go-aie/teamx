@@ -25,15 +25,27 @@ export function createGmailCards(context) {
     } catch(error) {if(scope.current(generation))scope.setError(id,error.field==="origin" ? "当前页面地址未通过授权校验，请使用配置的 TeamX 地址重新打开原会话。" : error.code==="identity" ? "当前会话或成员身份已变化，请刷新页面后恢复原操作。" : error.code==="conflict" ? "进度已变化，请读取原操作后继续。" : error.code==="busy" ? "已有授权操作进行中，请先完成或取消原授权。" : "操作结果待核对，请刷新进度；不会自动重发应用配置或授权。");}
     finally {if(scope.current(generation)){card.pendingAction=null;scope.end(id);void actions.reconcile();}}
   }
-  const spec={label:"Gmail 连接",platform:"Gmail",applicationStage:"配置 Google 应用",authorizationStage:"授权 Gmail 账号",settings:()=>actions.openSettings(),authorize:card=>control(card,"native-authorize"),result:op=>connectionResult({...op,account_id:op.native_view?.email || ""},"Gmail "),presentation(card,op,{terminal}){
+  const spec={label:"Gmail 连接",platform:"Gmail",applicationStage:"配置 Google 应用",authorizationStage:"授权 Gmail 账号",settings:()=>actions.openSettings(),authorize:card=>control(card,"native-authorize"),result:op=>{
+    const email=op.native_view?.email || "",next=op.continuation;
+    const partial=op.status==="failed" && op.connection.status==="connected" && ({member_tool_incomplete:"邮件工具尚未启用",member_notifications_incomplete:"通知配置未完成"})[op.error_code];
+    const result=connectionResult({...op,status:partial ? "completed" : op.status,account_id:email},"Gmail ",{brief:[email,partial]});
+    const toolStatus={enabled:"已开启",disabled:"未开启",pending:"待处理",unavailable:"不可用"}[op.native_view?.tool_status],notifications={enabled:"已开启",disabled:"未开启",unavailable:"不可用"}[op.native_view?.notifications];
+    if(toolStatus)result.details+=` 邮件工具：${toolStatus}。`;
+    if(notifications)result.details+=` 新邮件通知：${notifications}。`;
+    return {...result,hideContinuation:op.status==="completed" && op.connection.status==="connected" && op.target_available && !op.error_code && !next?.blocked_reason && (!next || next.mode!=="inbox" || ["handled","page_only"].includes(next.state))};
+  },presentation(card,op,{terminal}){
     const ready=op.native_view?.application_ready;
     const hosted=!!card.settingsHosted,managed=hosted && op.status==="completed" && op.connection.status==="connected" && op.native_view?.tool_status!=="unavailable";
     if(!hosted && card.management.parentElement!==card.el)card.el.insertBefore(card.management,card.hint);
     card.management.hidden=!managed;
-    const buttons=card.link.parentElement,buttonHost=managed ? card.management : card.el;
-    if(buttons.parentElement!==buttonHost){if(managed)card.management.append(buttons);else card.el.insertBefore(buttons,card.hint);}
+    const buttons=card.link.parentElement,buttonHost=managed ? card.management : terminal && !hosted && card.result ? card.result.element : card.el;
+    if(buttons.parentElement!==buttonHost){if(buttonHost===card.el)card.el.insertBefore(buttons,card.hint);else buttonHost.append(buttons);}
     buttons.classList.toggle("connection-manage-actions",managed);buttons.classList.toggle("menu-surface",managed);
-    card.link.className=`${managed ? "text-button" : "primary"} platform-connect-authorize`;
+    buttons.classList.toggle("interaction-workspace-action",hosted);
+    const needsAuthorization=terminal && (op.native_view?.tool_status==="unavailable" || ["authorization_failed","identity_mismatch","invalid_identity","permission_denied","reauthorization_required","service_restarted"].includes(op.error_code));
+    card.link.className=`${managed || terminal && !needsAuthorization ? "text-button" : "primary"} platform-connect-authorize`;
+    card.resultContent=terminal && !hosted ? [card.permissions,buttons] : [];
+    if(!terminal || hosted)if(card.permissions.parentElement!==card.el)card.el.append(card.permissions);
     card.heading.textContent="连接 Gmail";
     card.settings.hidden=hosted;
     card.settings.textContent="平台设置";
@@ -59,7 +71,7 @@ export function createGmailCards(context) {
   spec.update=(card,op)=>updateConnectionCard({scope,spec},card,op);
   function create(op) {
     const card=createConnectionCard({...context,spec},op);
-    card.el.classList.add("gmail-connect");card.link.parentElement.classList.add("interaction-workspace-action");
+    card.el.classList.add("gmail-connect");
     const fields=document.createElement("div"),intro=document.createElement("p"),input=document.createElement("input"),explanation=document.createElement("p"),importActions=document.createElement("div"),importButton=document.createElement("button"),helpToggle=document.createElement("button"),help=document.createElement("div");
     fields.className="gmail-application";intro.textContent="首次连接需导入 Google 客户端 JSON 配置文件。配置保存后，日常使用无需重复导入。";
     explanation.className="quiet gmail-file-privacy";explanation.textContent="文件仅提交到你的 TeamX 服务，不会进入聊天或发送给助理。";

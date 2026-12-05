@@ -9,7 +9,7 @@ func connectResultSummaryWithCatalog(catalog *platforms.Catalog, op platformConn
 		return connectionOutcomeSummary(op, app.Label)
 	}
 	for _, d := range catalog.Definitions() {
-		if d.Type.Provider == op.Input.Provider && d.Connection != nil && d.Connection.BrowserAuthorization != nil && d.Connection.BrowserAuthorization.Connection != nil && d.Guidance != nil {
+		if d.Type.Provider == op.Input.Provider && d.Guidance != nil {
 			return connectionOutcomeSummary(op, d.Guidance.Label+" ")
 		}
 	}
@@ -34,6 +34,14 @@ func connectionOutcomeSummary(op platformConnectOperation, platform string) stri
 	case "expired":
 		return platform + step + "已过期"
 	case "failed":
+		if op.Connection.Status == "connected" {
+			switch op.ErrorCode {
+			case "member_tool_incomplete":
+				return platform + "账号已连接，工具尚未启用"
+			case "member_notifications_incomplete":
+				return platform + "账号已连接，通知配置未完成"
+			}
+		}
 		return platform + "账号" + step + "失败"
 	default:
 		return platform + step + "结果待确认"

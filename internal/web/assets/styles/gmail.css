@@ -19,8 +19,6 @@
 .gmail-connect .platform-connect-actions .text-button { color:var(--accent); text-decoration:underline; text-underline-offset:3px; }
 .gmail-connect .platform-connect-authorize[aria-disabled="true"] { opacity:.6; cursor:wait; }
 
-.gmail-connect.is-terminal .platform-connect-actions { order:2; }
-
 .gmail-settings.is-existing .gmail-connect { padding:0; border:0; border-radius:0; background:transparent; }
 .gmail-settings.is-existing .platform-interaction-result { display:none; }
 .gmail-settings > p:empty,.gmail-settings .interaction-feedback:empty { display:none; }

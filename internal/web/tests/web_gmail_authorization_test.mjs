@@ -46,12 +46,36 @@ for(const [code,field,message] of [["identity","origin",/当前页面地址未�
  await x.card.link.emit("click");await settle();
  assert.match(x.errors.get(x.op.operation_id),message);assert.equal(x.navigations.length,0);assert.equal(x.calls.length,1);
 });
-test("Gmail completion shows email and preserves explicit recovery controls",async()=>{
- const x=await setup();Object.assign(x.op,{status:"completed",result_version:1,account_id:"private-opaque-sub",connection:{status:"connected"},native_view:{application_ready:true,email:"person@example.com",tool_status:"enabled",notifications:"unavailable"}});x.render();
- assert.equal(x.card.link.hidden,false);assert.equal(x.card.link.parentElement.classList.contains("interaction-workspace-action"),true);
- assert.match(x.card.result.text.textContent,/person@example.com/);assert.equal(x.card.result.text.textContent.includes("private-opaque-sub"),false);
+test("Gmail completion collapses management and technical details behind the email summary",async()=>{
+ const x=await setup();Object.assign(x.op,{name:"Gmail",origin:"https://gmail.googleapis.com",status:"completed",result_version:1,account_id:"private-opaque-sub",connection:{status:"connected"},native_view:{application_ready:true,email:"person@example.com",tool_status:"enabled",notifications:"unavailable"}});x.render();
+ assert.equal(x.card.result.element.open,false);assert.equal(x.card.result.element.contains(x.card.link),true);assert.equal(x.card.result.element.contains(x.card.permissions),true);
+ assert.equal(x.card.result.text.textContent,"Gmail 账号已连接 · person@example.com");assert.equal(x.card.result.text.textContent.includes("private-opaque-sub"),false);assert.match(x.card.result.details.textContent,/https:\/\/gmail.googleapis.com/);
+ assert.equal(x.card.result.continuation.hidden,true);assert.match(x.card.link.className,/text-button/);
  assert.equal(x.card.stop.hidden,false);
  assert.equal(x.card.link.textContent,"重新授权 Gmail");
+ x.card.result.element.open=true;x.render();assert.equal(x.card.result.element.open,true);
+ x.card.settingsHosted=true;x.render();assert.equal(x.card.management.contains(x.card.link),true);assert.equal(x.card.permissions.parentElement,x.card.el);
+ x.card.settingsHosted=false;x.render();assert.equal(x.card.result.element.contains(x.card.link),true);assert.equal(x.card.result.element.contains(x.card.permissions),true);
+ x.op.continuation={mode:"inbox",state:"pending",blocked_reason:"member_paused"};x.render();assert.equal(x.card.result.continuation.hidden,false);assert.match(x.card.result.continuation.textContent,/助理已暂停/);
+});
+
+test("Gmail authorization failures retain recovery inside details",async()=>{
+ const x=await setup();Object.assign(x.op,{status:"failed",result_version:1,error_code:"reauthorization_required",native_view:{application_ready:true}});x.render();
+ assert.equal(x.card.result.element.contains(x.card.link),true);assert.match(x.card.link.className,/primary/);assert.match(x.card.result.details.textContent,/账号授权已失效/);
+ assert.equal(x.card.result.continuation.hidden,false);
+});
+
+test("Gmail settings retain authorization recovery for an unavailable saved account",async()=>{
+ const x=await setup();Object.assign(x.op,{status:"completed",result_version:1,connection:{status:"connected"},native_view:{application_ready:true,email:"person@example.com",tool_status:"unavailable",notifications:"disabled"}});
+ x.card.settingsHosted=true;x.render();assert.equal(x.card.link.hidden,false);assert.equal(x.card.link.parentElement.parentElement,x.card.el);
+ assert.equal(x.card.link.parentElement.classList.contains("interaction-workspace-action"),true);assert.match(x.card.link.className,/primary/);
+ x.card.settingsHosted=false;x.render();assert.equal(x.card.result.element.contains(x.card.link),true);assert.equal(x.card.link.parentElement.classList.contains("interaction-workspace-action"),false);
+});
+
+test("Gmail feature configuration failures do not misreport a saved account as disconnected",async()=>{
+ const x=await setup();Object.assign(x.op,{status:"failed",result_version:1,error_code:"member_notifications_incomplete",connection:{status:"connected"},native_view:{application_ready:true,email:"person@example.com",tool_status:"enabled",notifications:"disabled"}});x.render();
+ assert.equal(x.card.result.text.textContent,"Gmail 账号已连接 · person@example.com · 通知配置未完成");
+ assert.match(x.card.result.details.textContent,/邮件工具：已开启.*新邮件通知：未开启/);assert.match(x.card.link.className,/text-button/);
 });
 
 test("Gmail settings use the shared picker, mount the original card and show saved accounts",async()=>{

@@ -36,7 +36,6 @@
 .notification-add-picker input[type="search"] { width:100%; margin:6px 0; }
 #member-notification-add-options { max-height:180px; overflow-y:auto; }
 #inbox-empty-hint { line-height:1.7; }
-#notification-destination { margin:0 0 16px; line-height:1.7; }
 #notification-orphans { margin-top:12px; font-size:var(--font-small); color:var(--danger); }
 #notification-orphan-items button { display:block; text-align:left; overflow-wrap:anywhere; }
 @media (max-width:640px) {
@@ -113,7 +112,7 @@
 .agent-tabs button { flex-shrink:0; white-space:nowrap; }
 .notification-body { padding:16px var(--panel-space); container:notification-detail / inline-size; }
 .notification-body .notification-account { margin:0 0 14px; font-size:var(--font-small); line-height:1.6; color:var(--muted); }
-#notification-destination,#notification-enabled-state { margin:0 0 12px; font-size:var(--font-small); line-height:1.6; color:var(--muted); }
+#notification-enabled-state { margin:0 0 12px; font-size:var(--font-small); line-height:1.6; color:var(--muted); }
 .notification-body .notification-settings { margin:0; padding:0; border:0; font-size:var(--font-body); }
 .notification-body .notification-settings .quiet { font-size:var(--font-small); font-weight:400; line-height:1.6; color:var(--muted); }
 #notification-attention { margin-top:16px; padding-top:16px; border-top:1px solid var(--line); }
@@ -180,8 +179,5 @@
   .notification-add-picker:not([hidden]) { animation:none; }
 }
 
-.notification-polling-form { display:grid; gap:16px; }
-.notification-polling-form h3,.notification-polling-form .notification-settings-actions { margin:0; }
-form.notification-polling-form label { margin:0; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.notification-polling-form { min-width:0; }
 .notification-polling-form input[type=number] { width:120px; max-width:100%; }
-.notification-polling-form button { justify-self:start; }

@@ -19,7 +19,7 @@ test("Members can share an account and configure independent sources",async()=>{
   await openNotification(ui,"gitlab","gl","member-b");
   assert.equal(ui.el("notification-title").textContent,"b · 公司 GitLab 设置");
   assert.equal(ui.el("gitlab-interval").value,45);
-  assert.match(ui.el("notification-destination").textContent,/接收助理：b/);
+  assert.equal(ui.el("notification-destination"),undefined);assert.equal(ui.el("notification-target-issue").hidden,true);
   assert.equal(writes(api).length,0);
 });
 
@@ -104,7 +104,7 @@ test("M4 source picker searches accounts and initializes B without granting tool
   const api=fixture(),ui=await launch(api);await openMemberInbox(ui,"member-b");
   ui.el("member-notification-add-search").value="Alice";await ui.el("member-notification-add-search").emit("input");
   assert.deepEqual(ui.el("member-notification-add-options").children.map(b=>b.dataset.platformId),["lark"]);
-  await openNotification(ui,"lark","lark",true);assert.match(ui.el("notification-destination").textContent,/b/);
+  await openNotification(ui,"lark","lark",true);assert.match(ui.el("notification-title").textContent,/b · 公司飞书 设置/);
   assert.equal(ui.el("lark-save").disabled,false);await ui.el("lark-save").emit("click");
   assert.equal(writes(api).at(-1).body.subscription_version,0);assert.deepEqual(writes(api).at(-1).body.config.target,target("b"));
   assert.equal(recordsValue(api,"lark","a").subscription_version,3);assert.equal(api.calls.some(c=>c.path==="/v1/tools/bind"),false);
@@ -161,7 +161,7 @@ for(const removed of [false,true])test(`M4 unfinished onboarding details locate 
 test("M4 removed-member diagnostics retain the old target and can pause it",async()=>{
   const api=fixture();api.members.splice(1,1);const ui=await launch(api);
   assert.equal(ui.el("notification-orphans").hidden,false);assert.equal(ui.el("notification-orphan-items").children.length,1);
-  await ui.el("notification-orphan-items").children[0].children[0].emit("click");assert.match(ui.el("notification-destination").textContent,/原成员已移除/);
+  await ui.el("notification-orphan-items").children[0].children[0].emit("click");assert.match(ui.el("notification-target-issue").textContent,/原成员已移除/);assert.equal(ui.el("notification-target-issue").hidden,false);
   ui.notificationToggle().checked=false;await ui.notificationToggle().emit("change");
   assert.deepEqual(writes(api)[0].body.config.target,target("b"));assert.equal(recordsValue(api,"gl","a").config.enabled,true);
 });

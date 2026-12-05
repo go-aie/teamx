@@ -100,7 +100,7 @@ test("Scion dirty drafts survive refresh and late saves cannot fill another memb
  const api=scionFixture();api.tools.bindings.push({agent_id:"b",membership_id:"member-b",tool:"scion",platform_id:"scion"});const ui=await launch(api);await open(ui);ui.el("scion-repository").value="Owner/draft";await ui.el("scion-repository").emit("input");await ui.refresh();assert.equal(ui.el("scion-repository").value,"Owner/draft");
  const hook=api.hook;let finish;api.hook=(path,body)=>path.endsWith("notifications/configure") ? new Promise(resolve=>{finish=()=>resolve(hook(path,body));}) : hook(path,body);
  const pending=ui.el("scion-save").emit("click");await settle();await ui.el("close-notification").emit("click");await settle();await open(ui,"member-b");assert.equal(ui.el("scion-repository").value,"");finish();await pending;await settle();
- assert.equal(ui.el("notification-detail").open,true);assert.equal(ui.el("scion-repository").value,"");assert.match(ui.el("notification-destination").textContent,/b/);assert.equal(api.calls.filter(c=>c.path.endsWith("notifications/configure")).length,1);
+ assert.equal(ui.el("notification-detail").open,true);assert.equal(ui.el("scion-repository").value,"");assert.match(ui.el("notification-title").textContent,/b · .* 设置/);assert.equal(api.calls.filter(c=>c.path.endsWith("notifications/configure")).length,1);
 });
 
 test("Scion conversation changes refresh the platform switch and visible diagnostics through SSE",async()=>{
