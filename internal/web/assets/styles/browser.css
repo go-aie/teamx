@@ -100,12 +100,8 @@
   .policy-toolbar { padding:4px 12px; }
   .workspace #platforms-member-view { padding-top:4px; }
   .member-notification-sources .member-platform-row { padding:8px 0; }
-  .inbox-toolbar { flex-wrap:wrap; gap:4px 8px; padding:0 12px; }
-  .inbox-summary { flex-wrap:nowrap; gap:8px; }
-  .inbox-toolbar #inbox-status { white-space:nowrap; font-size:11px; }
-  .inbox-toolbar #inbox-reload { width:36px; min-width:36px; height:36px; min-height:36px; padding:8px; }
-  .inbox-toolbar #inbox-latest { min-width:44px; }
-  .inbox-toolbar .button-compact,.inbox-pagination-bottom .button-compact { min-height:var(--button-height); padding:5px 8px; }
+  .inbox-toolbar { padding-block:4px; }
+  .inbox-summary { gap:8px; }
   .inbox-pagination { gap:8px; }
   .inbox-context { display:flex; flex-wrap:wrap; align-items:center; gap:0 8px; padding:4px 0; }
   .inbox-context #inbox-notice,.inbox-context #inbox-runtime,.inbox-context #inbox-backlog { margin:0; }

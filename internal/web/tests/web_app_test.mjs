@@ -2957,7 +2957,7 @@ test("Inbox opens the latest page, fills short byte-limited reads, and browses a
   const api=inboxFixture();api.chunk=7;const ui=await openInboxFixture(api);
   assert.deepEqual(inboxSequences(ui),Array.from({length:25},(_,i)=>i+36));
   assert.equal(ui.el("inbox-page").textContent,"第 1 页");
-  assert.match(ui.el("inbox-status").textContent,/保留 60 条/);
+  assert.equal(ui.el("inbox-status").textContent,"60 条");
   assert.equal(ui.el("inbox-prev").disabled,true);
   const reads=()=>api.calls.filter(c=>c.path==="/v1/member/inbox");
   assert.deepEqual(reads().map(c=>c.data.after),[35,42,49,56]);
@@ -2988,7 +2988,7 @@ test("Inbox polling and manual refresh preserve history, expanded evidence, focu
   api.latest=63;await ui.refresh();await settle();
   assert.equal(api.calls.filter(c=>c.path==="/v1/member/inbox").length,before,"polling only inspects status");
   assert.match(ui.el("inbox-latest").textContent,/有更新/);
-  assert.match(ui.el("inbox-status").textContent,/保留 63 条/);
+  assert.equal(ui.el("inbox-status").textContent,"63 条");
   await ui.el("inbox-reload").emit("click");
   assert.equal(ui.el("inbox-entries").children[0],row);assert.equal(details.open,true);
   assert.equal(ui.el("inbox-member-view").scrollTop,450);
@@ -3006,7 +3006,7 @@ test("Inbox cleanup invalidates visible history and races in short reads relocat
   await ui.el("inbox-next").emit("click");
   api.expired=20;await ui.refresh();await settle();
   assert.equal(inboxSequences(ui)[0],36);assert.equal(ui.el("inbox-page").textContent,"第 1 页");assert.match(ui.el("inbox-notice").textContent,/已过期.*重新定位/);
-  assert.match(ui.el("inbox-status").textContent,/保留 40 条/);
+  assert.equal(ui.el("inbox-status").textContent,"40 条");
   api.chunk=5;let race=true;
   api.inboxHook=(path,data)=>{if(path==="/v1/member/inbox" && data.after===40 && race){race=false;api.expired=45;return api.inboxPage(data);}};
   await ui.el("inbox-reload").emit("click");

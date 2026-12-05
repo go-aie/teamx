@@ -478,13 +478,19 @@
             <div class="inbox-summary">
               <p id="inbox-status" class="quiet" role="status" aria-live="polite" title="只读预览，不会推进成员读取进度，也不会启动自动处理。"></p>
               <button id="inbox-reload" class="icon-button" type="button" aria-label="刷新通知，保留当前位置" title="刷新，保留当前位置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.7M20 4v7h-7"/></svg></button>
-              <button id="inbox-latest" class="secondary-button button-compact" type="button" aria-label="跳到最新记录" title="跳到最新记录">最新</button>
+              <button id="inbox-latest" class="text-button button-compact" type="button" aria-label="跳到最新记录" title="跳到最新记录">最新</button>
+              <button id="inbox-toggle-all-inline" class="icon-button" type="button" aria-label="收起全部通知，后续翻页沿用此状态" title="全部收起" aria-controls="inbox-entries" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 11 5-5 5 5M7 18l5-5 5 5"/></svg></button>
+              <button id="inbox-more" class="icon-button" type="button" aria-label="更多通知操作" title="更多通知操作" aria-haspopup="menu" aria-expanded="false" aria-controls="inbox-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="4" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="20" cy="12" r="1"/></svg></button>
             </div>
-            <button id="inbox-toggle-all" class="text-button button-compact" type="button" aria-label="收起全部通知，后续翻页沿用此状态" title="收起全部通知，后续翻页沿用此状态" disabled>全部收起</button>
+            <div id="inbox-menu" class="inbox-menu menu-surface" popover="manual" role="menu" aria-label="通知操作" hidden>
+              <button id="inbox-menu-reload" class="text-button" type="button" role="menuitem" tabindex="-1" title="刷新，保留当前位置">刷新</button>
+              <button id="inbox-menu-latest" class="text-button" type="button" role="menuitem" tabindex="-1" title="跳到最新记录">最新</button>
+              <button id="inbox-toggle-all" class="text-button" type="button" role="menuitem" tabindex="-1" aria-label="收起全部通知，后续翻页沿用此状态" title="收起全部通知，后续翻页沿用此状态" disabled>全部收起</button>
+            </div>
             <nav class="inbox-pagination" aria-label="通知分页">
-              <button id="inbox-prev" class="secondary-button button-compact" type="button" aria-label="查看较新记录" title="查看较新记录" disabled>较新</button>
+              <button id="inbox-prev" class="icon-button" type="button" aria-label="查看较新记录" title="较新" disabled><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
               <span id="inbox-page" class="inbox-page" role="status" aria-live="polite" tabindex="-1">—</span>
-              <button id="inbox-next" class="secondary-button button-compact" type="button" aria-label="查看较早记录" title="查看较早记录" disabled>较早</button>
+              <button id="inbox-next" class="icon-button" type="button" aria-label="查看较早记录" title="较早" disabled><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
             </nav>
           </div>
           <div class="inbox-context">
@@ -495,9 +501,9 @@
           </div>
           <div id="inbox-entries" aria-busy="false"></div>
           <nav id="inbox-pagination-bottom" class="inbox-pagination inbox-pagination-bottom" aria-label="通知底部分页" hidden>
-            <button id="inbox-prev-bottom" class="secondary-button button-compact" type="button" aria-label="查看较新记录" title="查看较新记录" disabled>较新</button>
+            <button id="inbox-prev-bottom" class="icon-button" type="button" aria-label="查看较新记录" title="较新" disabled><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
             <span id="inbox-page-bottom" class="inbox-page">—</span>
-            <button id="inbox-next-bottom" class="secondary-button button-compact" type="button" aria-label="查看较早记录" title="查看较早记录" disabled>较早</button>
+            <button id="inbox-next-bottom" class="icon-button" type="button" aria-label="查看较早记录" title="较早" disabled><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
           </nav>
         </div>
         <div id="policy-member-view" class="activity-body" role="tabpanel" aria-labelledby="agent-tab-policy" hidden>

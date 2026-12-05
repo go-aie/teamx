@@ -4,13 +4,42 @@ import { createNavigationIcon } from "../icons.mjs";
 
 // Member Inbox snapshots, pagination and retained reading position.
 export function createInbox({ env, settingsUI, notificationsUI, runtime, membersUI, policyUI, platformMessages }) {
-  const { document, renderMessageBody } = env;
+  const { document, window, renderMessageBody } = env;
   const { state, $, rpc } = runtime;
 
   let inboxView = null;
   let disclosureID = 0;
   const disclosures = new WeakMap();
   const entryKey = entry => JSON.stringify([entry.partition || "", entry.seq]);
+  let menuOpened = false;
+
+  function closeInboxMenu(restoreFocus = false) {
+    if (!menuOpened) return;
+    menuOpened = false;
+    $("inbox-menu").hidePopover?.(); $("inbox-menu").hidden = true;
+    $("inbox-more").setAttribute("aria-expanded", "false");
+    if (restoreFocus) $("inbox-more").focus({preventScroll:true});
+  }
+
+  function inboxMenuItems() {
+    return [$("inbox-menu-reload"), $("inbox-menu-latest"), $("inbox-toggle-all")]
+      .filter(button => !button.disabled && window.getComputedStyle(button).display !== "none");
+  }
+
+  function positionInboxMenu() {
+    if (!menuOpened) return;
+    const menu = $("inbox-menu"), trigger = $("inbox-more");
+    const anchor = trigger.getBoundingClientRect(), rect = menu.getBoundingClientRect();
+    menu.style.setProperty("left", `${Math.max(12, Math.min(anchor.left, window.innerWidth - rect.width - 12))}px`);
+    menu.style.setProperty("top", `${anchor.bottom + 6 + rect.height <= window.innerHeight - 12 ? anchor.bottom + 6 : Math.max(12, anchor.top - rect.height - 6)}px`);
+  }
+
+  function openInboxMenu(last = false) {
+    if (!inboxCurrent(inboxView)) return;
+    menuOpened = true; $("inbox-menu").hidden = false; $("inbox-menu").showPopover?.();
+    $("inbox-more").setAttribute("aria-expanded", "true"); positionInboxMenu();
+    (last ? inboxMenuItems().at(-1) : inboxMenuItems()[0])?.focus({preventScroll:true});
+  }
 
   function createInboxDisclosure(section, view, entry, label, preview = "") {
     const key = entryKey(entry), disclosure = view.disclosure;
@@ -49,12 +78,16 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
   function renderInboxBulkControls(view) {
     const rows = [...$("inbox-entries").children].map(row => disclosures.get(row)).filter(Boolean);
     const expanded = rows.filter(row => row.button.getAttribute("aria-expanded") === "true").length;
-    const expandAll = rows.length > 0 && !expanded, button = $("inbox-toggle-all");
-    button.textContent = expandAll ? "全部展开" : "全部收起";
-    button.dataset.action = expandAll ? "expand" : "collapse";
-    button.title = `${expandAll ? "展开" : "收起"}全部通知，后续翻页沿用此状态`;
-    button.setAttribute("aria-label", button.title);
-    button.disabled = !rows.length || !!view?.loading;
+    const expandAll = rows.length > 0 && !expanded, label = expandAll ? "全部展开" : "全部收起";
+    const description = `${expandAll ? "展开" : "收起"}全部通知，后续翻页沿用此状态`;
+    $("inbox-toggle-all").textContent = label;
+    for (const id of ["inbox-toggle-all", "inbox-toggle-all-inline"]) {
+      const button = $(id);
+      button.dataset.action = expandAll ? "expand" : "collapse";
+      button.title = id === "inbox-toggle-all-inline" ? label : description;
+      button.setAttribute("aria-label", description);
+      button.disabled = !rows.length || !!view?.loading;
+    }
   }
 
   function setInboxExpanded(expanded) {
@@ -167,17 +200,19 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
     if (!inboxCurrent(view)) return;
     const status = view.status;
     if (status) {
-      $("inbox-status").textContent = (status.shared ? `私有 ${status.retained_entries} 条 · 共享 ${status.shared.records} 条（待阅读 ${status.shared.pending} 条）` : `保留 ${status.retained_entries} 条`) + (status.write_error ? ` · 写入受阻：${status.write_error}` : "");
-      $("inbox-status").title = `只读预览，不推进 Agent 消费进度。\n占用 ${status.bytes} / ${status.limits.bytes} 字节` +
+      const summary = status.shared ? `私有 ${status.retained_entries} 条 · 共享 ${status.shared.records} 条（待阅读 ${status.shared.pending} 条）` : `保留 ${status.retained_entries} 条`;
+      $("inbox-status").textContent = status.shared ? summary : `${status.retained_entries} 条`;
+      $("inbox-status").title = `${summary}\n只读预览，不推进 Agent 消费进度。\n占用 ${status.bytes} / ${status.limits.bytes} 字节` +
         (status.history ? "" : ` · 最新序号 #${status.latest_seq} · 已清理至 #${status.expired_through}`);
     }
     const newer = view.page && (status?.history
       ? status.history.latest !== view.page.history?.latest
       : status?.latest_seq > view.page.snapshot_seq);
     $("inbox-latest").textContent = newer ? "有更新" : "最新";
+    $("inbox-latest").dataset.newer = String(!!newer);
     $("inbox-latest").title = newer ? "有新记录，点击跳到最新" : "跳到最新记录";
     $("inbox-latest").setAttribute("aria-label", $("inbox-latest").title);
-    $("inbox-notice").textContent = view.error || view.syncError || view.notice || ((status?.expired_through || status?.history?.reclaimed) ? "旧通知正文已过期清理，跟进和动作记录继续保留。" : "");
+    $("inbox-notice").textContent = [view.error || view.syncError || view.notice || ((status?.expired_through || status?.history?.reclaimed) ? "旧通知正文已过期清理，跟进和动作记录继续保留。" : ""), status?.write_error && `写入受阻：${status.write_error}`].filter(Boolean).join(" · ");
     const member = membersUI.selectedAgent(), execution = member?.execution;
     const paused = isSessionRecovering(member) ? "" : execution?.paused ? "自动处理已暂停" : execution?.active ? "Agent 正在处理" : `Agent ${membersUI.statusNames[member?.status] || member?.status || ""}`;
     const through = Math.max(status?.consumed_through || 0, status?.expired_through || 0, status?.skipped_through || 0);
@@ -197,6 +232,7 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
       $("inbox-page" + suffix).title = !entries.length ? "" : history ? `本页 ${entries.length} 条通知` : `消息 #${entries[0].seq}–#${entries.at(-1).seq}`;
     }
     $("inbox-reload").disabled = $("inbox-latest").disabled = view.loading;
+    $("inbox-menu-reload").disabled = $("inbox-menu-latest").disabled = view.loading;
     $("inbox-pagination-bottom").hidden = !entries.length;
     $("inbox-entries").setAttribute("aria-busy", String(view.loading));
     renderInboxBulkControls(view);
@@ -222,6 +258,7 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
   }
 
   async function loadMemberInbox(action = "latest", knownStatus) {
+    closeInboxMenu();
     const member = membersUI.selectedAgent();
     if (!member || membersUI.agentTab !== "inbox") return;
     const prior = inboxCurrent(inboxView) ? inboxView : null;
@@ -427,7 +464,7 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
     if (inboxCurrent(inboxView) && inboxView.page) renderInboxEntries(inboxView,{...inboxView});
   }
 
-  function reset() { inboxView = null; $("inbox-entries").replaceChildren(); renderInboxBulkControls(null); }
+  function reset() { closeInboxMenu(); inboxView = null; $("inbox-entries").replaceChildren(); renderInboxBulkControls(null); }
 
   function captureReadingView() {
     if (!inboxCurrent(inboxView) || !inboxView.page || inboxView.loading) return null;
@@ -446,10 +483,37 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
   }
 
   function mount() {
+    $("inbox-menu").hidden = true;
+    $("inbox-more").addEventListener("click", () => menuOpened ? closeInboxMenu(true) : openInboxMenu());
+    $("inbox-more").addEventListener("keydown", event => {
+      if (["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); openInboxMenu(event.key === "ArrowUp"); }
+    });
+    $("inbox-menu").addEventListener("keydown", event => {
+      const options = inboxMenuItems(), current = options.indexOf(document.activeElement);
+      const next = {ArrowDown:(current + 1) % options.length, ArrowUp:(current - 1 + options.length) % options.length, Home:0, End:options.length - 1}[event.key];
+      if (next !== undefined) { event.preventDefault(); options[next]?.focus({preventScroll:true}); }
+      if (event.key === "Tab") { event.preventDefault(); closeInboxMenu(true); }
+    });
+    window.addEventListener("keydown", event => {
+      if (menuOpened && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeInboxMenu(true); }
+    }, true);
+    const dismissOutside = event => {
+      if (!$("inbox-menu").contains(event.target) && !$("inbox-more").contains(event.target)) closeInboxMenu();
+    };
+    document.addEventListener("pointerdown", dismissOutside);
+    document.addEventListener("focusin", dismissOutside);
+    document.addEventListener("scroll", event => { if (!$("inbox-menu").contains(event.target)) positionInboxMenu(); }, true);
+    window.addEventListener("resize", () => closeInboxMenu(true));
+    $("activity-dialog").addEventListener("close", () => closeInboxMenu());
+    for (const tab of ["profile", "platforms", "policy", "activity"]) $("agent-tab-" + tab).addEventListener("click", () => closeInboxMenu());
+    $("inbox-menu-reload").addEventListener("click", () => { closeInboxMenu(true); return loadMemberInbox("refresh"); });
+    $("inbox-menu-latest").addEventListener("click", () => { closeInboxMenu(true); return loadMemberInbox("latest"); });
     $("inbox-reload").addEventListener("click", () => loadMemberInbox("refresh"));
 
     $("inbox-latest").addEventListener("click", () => loadMemberInbox("latest"));
-    $("inbox-toggle-all").addEventListener("click", () => setInboxExpanded($("inbox-toggle-all").dataset.action === "expand"));
+    for (const id of ["inbox-toggle-all", "inbox-toggle-all-inline"]) {
+      $(id).addEventListener("click", () => { closeInboxMenu(true); setInboxExpanded($(id).dataset.action === "expand"); });
+    }
 
     $("inbox-followups").addEventListener("click", async () => {
       await membersUI.selectAgentTab("policy");

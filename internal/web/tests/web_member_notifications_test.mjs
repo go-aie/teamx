@@ -240,7 +240,8 @@ test("Inbox shows source capacity/backlog separately from retained input and use
   const ui=await launch(api);await openMemberInbox(ui,"member-a");
   assert.match(ui.el("inbox-platform-issues").children[0].textContent,/容量已满.*积压/);
   assert.match(ui.el("inbox-backlog").textContent,/来源积压 4 条/);
-  assert.match(ui.el("inbox-status").textContent,/保留 50 条/);
+  assert.equal(ui.el("inbox-status").textContent,"50 条");
+  assert.match(ui.el("inbox-status").title,/保留 50 条/);
   await ui.el("inbox-followups").emit("click");
   assert.equal(ui.el("policy-followups").open,true);
   assert.equal(ui.el("policy-matters").children[0].children.at(-1).textContent,"待你答复：请确认范围");
