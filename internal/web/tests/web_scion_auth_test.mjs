@@ -280,6 +280,8 @@ test("managed Scion discovery preserves saved profile evidence and omits histori
  assert.equal(discover.data.executable,undefined);
  assert.equal(ui.el("connection-scion-advanced").hidden,true);
  assert.equal(ui.el("connection-scion-executable").value,"/release-B/teamx-scion");
+ assert.equal(ui.el("connection-save").disabled,true);
+ ui.el("connection-name").value="Scion 新名称";await ui.el("connection-name").emit("input");
  await ui.el("connection-form").emit("submit");
  const saved=api.calls.find(c=>c.path.endsWith("/save"));
  assert.equal(saved.data.cli_profile,undefined);

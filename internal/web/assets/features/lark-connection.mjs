@@ -183,7 +183,7 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
     for (const id of ["connection-executable-label", "connection-executable", "connection-cli-hint"]) $(id).hidden = managed;
     $("connection-name").disabled = active || pending;
     $("connection-provider").disabled = active || pending || !!connectionsUI.platforms.selected || onboardingUI.onboarding.active && !!onboardingUI.onboarding.pending;
-    $("connection-save").disabled = active || pending || incomplete || connectionsUI.platforms.detecting || !!connectionsUI.platforms.selected && !connectionsUI.connectionDirty() && !onboardingUI.onboarding.active;
+    $("connection-save").disabled = active || pending || incomplete || connectionsUI.platforms.detecting || !!connectionsUI.platforms.selected && (!$("connection-name").value.trim() || !connectionsUI.connectionDirty()) && !onboardingUI.onboarding.active;
     $("connection-save").textContent = onboardingUI.onboarding.active ? $("onboarding-only").checked ? "连接并核验" : "连接并启用" : connectionsUI.platforms.selected ? "保存更改" : "保存连接";
     $("connection-save").hidden = !connectionsUI.platforms.selected && (!option?.user || active || incomplete);
     $("connection-actions").hidden = !connectionsUI.platforms.selected && $("connection-save").hidden;
@@ -191,6 +191,7 @@ export function createLarkConnection({ env, runtime, connectionsUI, settingsUI, 
     $("connection-notes").hidden = true;
     $("connection-validation").hidden = true;
     $("connection-delete").disabled = active || pending || !!connectionsUI.platforms.selected?.references?.length;
+    $("connection-delete").title=connectionsUI.platforms.selected?.references?.length ? "请先在相关会话中移除此连接的使用设置。" : "";
     $("connection-login-cancel").hidden = !connectionsUI.platforms.auth;
     $("connection-login-cancel").textContent = connectionsUI.platforms.auth?.action === "setup" ? "取消本次连接" : "取消本次登录";
     $("connection-guided").hidden = active || pending || connectionsUI.platforms.detecting || !connectionsUI.platforms.discovery || hasProfiles || !!setup;

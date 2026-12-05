@@ -9,7 +9,7 @@ export function createScionSettings(context) {
   const {$} = runtime;
   let connection = null, notifications = null, releaseTime = null, identity;
   const connectionAPI = {};
-  for (const name of ["readAuthorization", "detectScionPlatform", "cancelScionAuth", "logoutScion", "clearScionConfirmation", "scionProfileDraft", "renderForm", "resetForm", "saveProfile", "clearSecret", "dismissConfirmation", "connectionOrigin"]) {
+  for (const name of ["readAuthorization", "detectScionPlatform", "cancelScionAuth", "logoutScion", "clearScionConfirmation", "scionProfileDraft", "renderForm", "resetForm", "saveProfile", "clearSecret", "dismissConfirmation", "connectionOrigin", "renderAccount"]) {
     connectionAPI[name] = (...args) => connection?.[name](...args);
   }
   function dispose() {

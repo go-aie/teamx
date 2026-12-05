@@ -79,8 +79,8 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
   function connectionAuthFields() {
     resetForms();
     const isProfile = connectionIsProfile(), isRepository = connectionIsRepository();
-    $("connection-provider-field").hidden = isProfile && !!platforms.selected;
-    $("connection-name-field").classList.toggle("connection-field-wide",isProfile && !!platforms.selected);
+    $("connection-provider-field").hidden = !!platforms.selected;
+    $("connection-name-field").classList.toggle("connection-field-wide",!!platforms.selected);
     clearPlatformErrors();
     connectionFeedback();
     $("connection-validation").hidden=false;
@@ -105,6 +105,7 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
 
   function renderPlatformReferences() {
     const item = platforms.selected;
+    $("connection-delete-hint").hidden=!item?.references?.length;
     const pending = connectionIsProfile() ? platforms.profilePending : connectionIsRepository() ? platforms.repositoryPending : sourceUI.pending;
     const active = connectionIsProfile() ? platforms.profileStarting || platforms.auth : connectionIsRepository() ? platforms.repositoryLogout : sourceUI.authorization;
     const source=connectionIsSource();
@@ -124,7 +125,7 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
     $("connection-auth-confirm").classList.toggle("danger-button",pending?.action === "logout");
     for (const id of ["connection-auth-confirm","connection-auth-dismiss"]) $(id).disabled = platforms.sending;
     const count = new Set(groups.flatMap(group => group.references.map(ref => JSON.stringify([ref.room_id, ref.room_instance])))).size;
-    $("connection-references").hidden = !groups.length || connectionIsProfile() && !flow && count===0;
+    $("connection-references").hidden = !groups.length || !flow && count===0;
     $("connection-references").dataset.impact = String(!!flow);
     $("connection-references-title").textContent = `使用此连接的会话 · ${count}`;
     $("connection-reference-list").replaceChildren(...groups.map(group => {
@@ -259,7 +260,7 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
     onboardingUI.renderOnboarding();
     sourceUI.resetForm(item);
     $("connection-form").hidden = false; $("platforms-list-view").hidden = true;
-    $("connection-title").textContent = profileUI.supports?.(item) ? `${profileUI.label(item)}设置` : item ? "平台详情" : "添加平台";
+    $("connection-title").textContent = item ? `${profileUI.supports?.(item) ? profileUI.label(item) : state.platformGuidance?.find(p=>p.provider===item.provider)?.label || item.provider}设置` : "添加平台";
     $("connection-name").value = item?.name || "";
     const providers=[...(sourceUI.option() ? [sourceUI.option()] : []),...(repositoryUI.options?.() || []),...(profileUI.options?.() || []),...[...formContributions].map(([provider,form])=>new Option(form.label,provider)),...(state.platformGuidance || []).filter(p => p.profile_settings).map(p => new Option(p.label,p.provider))].filter(option => spaceCapabilities()[profileUI.optionProvider?.(option.value) || option.value] !== false && state.platformGuidance?.some(p => p.provider === (profileUI.optionProvider?.(option.value) || option.value) && p.allowed));
     const provider=profileUI.supports?.(item) ? profileUI.optionValue(item) : item?.provider;
@@ -284,7 +285,9 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
     for (const id of ["connection-delete", "connection-verify"]) $(id).hidden = !item;
     connectionFeedback(); connectionAuthFields();
     $("connection-fields").disabled = false; $("connection-name").focus();
-    for (const id of ["connection-save", "connection-verify"]) $(id).disabled = false;
+    if(!connectionIsProfile() && !connectionIsRepository() && !connectionIsSource() && !selectedForm()){
+      $("connection-save").disabled=!!item && !connectionDirty();$("connection-verify").disabled=false;
+    }
     onboardingUI.renderOnboarding();
     if (!discover) { if(connectionIsSource()) sourceUI.renderAccount(); return; }
     if (connectionIsProfile()) return profileUI.detectLarkPlatform();
@@ -312,7 +315,8 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
   }
 
   async function connectionAction(action) {
-    if(selectedForm())return selectedForm().submit?.(action);
+    const form=selectedForm();
+    if(form && await form.submit?.(action)!==false)return;
     if (platforms.sending || platforms.auth || platforms.profilePending || sourceUI.authorization || sourceUI.pending || platforms.repositoryAuth || platforms.repositoryPending || platforms.detecting || !state.catalog) return;
     const item = platforms.selected;
     if (action==="save" && item && onboardingUI.onboarding.active) {
@@ -326,7 +330,7 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
       finally {onboardingUI.onboarding.busy=false;platforms.sending=false;$("connection-fields").disabled=false;$("close-settings").disabled=false;$("connection-back").disabled=false;onboardingUI.renderOnboarding();}return;
     }
     if (connectionIsProfile() && profileUI.setupIncomplete?.()) {connectionFeedback("请先核对应用并完成授权，再保存连接。", "error");return;}
-    if (action === "save" && sourceUI.supports(item) && !connectionDirty()) return;
+    if (action === "save" && item && !connectionDirty()) return;
     if (action === "save" && connectionIsSource() && !item) return sourceUI.start("login");
     if (action !== "save" && !item) return;
     if (action === "verify" && connectionDirty()) { connectionFeedback("请先保存更改，再验证连接。", "error"); return; }
@@ -427,7 +431,12 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
       onboardingUI.clearOnboarding();await editPlatform();await onboardingUI.startOnboardingOptions();
     });
 
-    $("connection-name").addEventListener("input",()=>{if (connectionIsProfile()) profileUI.renderLarkAccount();else if (connectionIsSource()) sourceUI.renderSave();});
+    $("connection-name").addEventListener("input",()=>{if (connectionIsProfile()) profileUI.renderLarkAccount();else if (connectionIsRepository()) repositoryUI.renderAccount();else if (connectionIsSource()) sourceUI.renderSave();else if(selectedForm())selectedForm().refresh?.();else $("connection-save").disabled=!!platforms.selected && (!$("connection-name").value.trim() || !connectionDirty());});
+
+    const accountMenus=()=>[...$("connection-form").querySelectorAll("details[open]")].filter(menu=>menu.classList.contains("connection-manage"));
+    document.addEventListener("pointerdown",event=>{for(const menu of accountMenus())if(!menu.contains(event.target))menu.open=false;});
+    $("connection-form").addEventListener("keydown",event=>{if(event.key==="Escape" && accountMenus().length){event.preventDefault();event.stopPropagation();const menus=accountMenus();for(const menu of menus)menu.open=false;menus[0].querySelector("summary").focus();}});
+    $("connection-form").addEventListener("click",event=>{for(const menu of accountMenus())if(menu.contains(event.target) && event.target.closest?.("button,a"))menu.open=false;});
 
     $("connection-back").addEventListener("click", returnFromPlatform);
 

@@ -1,11 +1,14 @@
 // Scion owns these forms; only the shared mounting slots live in index.html.
 export const scionConnectionHTML = `<div id="connection-scion-row" class="connection-field connection-field-wide" hidden>
           <div id="connection-scion-choice" hidden><label for="connection-scion-profile">账号</label><select id="connection-scion-profile" aria-describedby="connection-scion-account platforms-feedback" class="field-control"></select></div>
-          <div class="connection-account-summary"><p id="connection-scion-account" class="connection-account" role="status" aria-live="polite">填写实例地址后自动检测账号。</p><button id="connection-scion-detect" class="icon-button connection-account-refresh" type="button" aria-label="刷新账号" title="刷新账号"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.7M20 4v7h-7"/></svg></button></div>
+          <div class="connection-identity-row">
+            <div class="connection-identity-copy"><p class="connection-section-label">账号</p><p id="connection-scion-account" class="connection-account" role="status" aria-live="polite">填写实例地址后自动检测账号。</p></div>
+            <details id="connection-scion-manage" class="connection-manage" hidden><summary>管理…</summary><div id="connection-scion-manage-actions" class="connection-manage-actions menu-surface"><button id="connection-scion-reverify" class="text-button" type="button" hidden>重新核验</button><button id="connection-scion-logout" class="text-button danger-text" type="button" hidden>退出登录</button></div></details>
+          </div>
           <p id="connection-scion-status" class="scion-account-status quiet" role="status" aria-live="polite" hidden></p>
-          <div class="connection-account-actions">
+          <div id="connection-scion-actions" class="connection-account-actions">
             <button id="connection-scion-login-open" class="secondary-button" type="button" aria-controls="connection-scion-login-panel" aria-expanded="false">登录</button>
-            <button id="connection-scion-logout" class="text-button" type="button" hidden>退出登录</button>
+            <button id="connection-scion-detect" class="text-button" type="button">刷新账号</button>
             <button id="connection-scion-cancel" class="text-button" type="button" hidden>取消本次登录</button>
           </div>
           <section id="connection-scion-login-panel" class="scion-login-panel" aria-label="使用 PAT 登录" hidden>

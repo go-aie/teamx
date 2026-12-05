@@ -85,6 +85,11 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
     $("gitlab-account").textContent = active ? sourceState.gitlabAuth.status === "waiting" ? "等待 GitLab 授权…" : "正在处理授权…" : oauth ? status === "active" ? `已连接 · @${item.validation.username}` : status === "logged_out" ? item.revocation_status === "confirmed" ? "已退出登录" : "本地已断开，远端撤销未确认" : status ? "需要重新授权" : "未连接" : "未连接";
     $("gitlab-login").textContent = status && status !== "logged_out" ? "重新授权" : reusable ? "授权新账号" : onboardingUI.onboarding.active && !$("onboarding-only").checked ? "连接并启用" : "登录 GitLab";
     $("gitlab-login").disabled = active;
+    $("gitlab-account-manage").hidden=!item || active || pending || editing || incompatible;
+    if($("gitlab-account-manage").hidden)$("gitlab-account-manage").open=false;
+    $("gitlab-login").className=status==="active" ? "text-button" : "secondary-button";
+    const loginHost=status==="active" ? $("gitlab-account-manage-actions") : $("gitlab-account-actions");
+    if($("gitlab-login").parentElement!==loginHost)loginHost.insertBefore($("gitlab-login"),loginHost.firstChild);
     $("connection-validation").hidden = oauth;
     $("connection-notes").hidden = !item || oauth;
     $("gitlab-login").hidden = (!item && !reusable) || pending || editing || incompatible;
@@ -129,10 +134,12 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
   function renderGitLabSave() {
     if (disposed) return;
     const item=connectionsUI.platforms.selected, name=$("connection-name").value.trim();
-    $("connection-save").textContent=onboardingUI.onboarding.active && item ? "连接并启用" : item ? "保存名称" : "连接并启用";
-    $("connection-save").hidden=(!item || name===item.name) && !(onboardingUI.onboarding.active && item);
+    $("connection-save").textContent=onboardingUI.onboarding.active && item ? "连接并启用" : item ? "保存更改" : "连接并启用";
     const editing=$("gitlab-advanced").open && !$("gitlab-setup").hidden;
-    $("connection-delete").hidden=!item || !!item.references?.length || editing;
+    $("connection-save").hidden=!item || editing && name===item.name;
+    $("connection-delete").hidden=!item || editing;
+    $("connection-delete").disabled=connectionsUI.platforms.sending || !!sourceState.gitlabAuth || !!sourceState.gitlabPending || !!item?.references?.length;
+    $("connection-delete").title=item?.references?.length ? "请先在相关会话中移除此连接的使用设置。" : "";
     $("connection-actions").hidden=$("connection-save").hidden && $("connection-delete").hidden;
     $("connection-save").disabled=connectionsUI.platforms.sending || !!sourceState.gitlabAuth || !!sourceState.gitlabPending || !!item && (!name || name===item.name && !onboardingUI.onboarding.active);
   }

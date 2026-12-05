@@ -207,7 +207,7 @@ test("GitLab first connection imports and authorizes once, then saves without an
  await (ui.invalidate("authorization"), ui.clock.advance(1500));
  assert.match(ui.el("platforms-feedback").textContent,/已连接 GitLab/);
  assert.equal(api.calls.some(c=>c.path.endsWith("/platforms/save")),false);
- assert.equal(ui.el("connection-save").hidden,true);
+ assert.equal(ui.el("connection-save").hidden,false);assert.equal(ui.el("connection-save").disabled,true);
 });
 test("GitLab first connection requires a name and can reuse saved credentials without another import",async()=>{
  const api=fixture();api.items=[];api.prepared={...api.prepared,client_id:"saved-client",scopes:["api"],affected:[]};
@@ -389,7 +389,7 @@ for (const status of ["succeeded","failed"]) test(`GitLab verified application r
 
 test("GitLab existing platforms only enable saving for a changed nonempty name",async()=>{
  const api=fixture(),ui=await edit(api);
- assert.equal(ui.el("connection-save").textContent,"保存名称");assert.equal(ui.el("connection-save").disabled,true);
+ assert.equal(ui.el("connection-save").textContent,"保存更改");assert.equal(ui.el("connection-save").disabled,true);
  await ui.el("connection-form").emit("submit");
  assert.equal(api.calls.some(c=>c.path.endsWith("/platforms/save")),false);
  ui.el("connection-name").value="Renamed GitLab";await ui.el("connection-name").emit("input");
@@ -405,7 +405,7 @@ test("GitLab existing platforms only enable saving for a changed nonempty name",
  assert.match(ui.el("platforms-feedback").textContent,/名称已保存/);
  assert.equal(api.calls.some(c=>c.path.endsWith("/gitlab/login")),false);
  await ui.el("platforms-list").children[0].emit("click");
- assert.equal(ui.el("connection-save").textContent,"保存名称");assert.equal(ui.el("connection-save").disabled,true);
+ assert.equal(ui.el("connection-save").textContent,"保存更改");assert.equal(ui.el("connection-save").disabled,true);
 });
 
 test("GitLab application update shows shared impact before the action and opens one popup before importing",async()=>{
@@ -457,7 +457,7 @@ test("GitLab application preparation failures close the reserved popup and a nam
 
 test("GitLab application configuration has one authorization action and no competing account actions",async()=>{
  const api=fixture(),ui=await edit(api);
- assert.equal(ui.el("connection-save").hidden,true);
+ assert.equal(ui.el("connection-save").hidden,false);assert.equal(ui.el("connection-save").disabled,true);
  await openApplication(ui);
  assert.equal(ui.el("gitlab-import").textContent,"更新并授权");
  assert.equal(ui.el("gitlab-login").hidden,true);assert.equal(ui.el("gitlab-logout").hidden,true);

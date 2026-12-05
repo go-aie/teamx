@@ -139,14 +139,14 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
         else card=readOnlyCard(view);
         card.factoryKey=factoryKey;s.views.set(view.id,card);
       }
-      if(!card.unsupported)card.update(view);
       card.settingsHosted=mounted?.id===view.id;
+      if(!card.unsupported)card.update(view);
       if(card.element.parentElement!==host)host.append(card.element);visible.add(view.id);
     }
     for(const [id,card] of s.views)if(!visible.has(id)){card.dispose();s.views.delete(id);}
     if(invalid)notice("platform-interaction-error","交互记录缺少创建时间或原操作人，请刷新页面后核对原操作。");
     conversationUI.restorePosition(position);
-    connectionHost?.changed(mounted?.data || null,s.observationFailed);
+    connectionHost?.changed(mounted?.data || null,s.observationFailed,mounted ? s.views.get(mounted.id) : null);
   }
 
   function reconcileInteractions() {

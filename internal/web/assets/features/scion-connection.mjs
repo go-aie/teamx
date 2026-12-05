@@ -62,7 +62,7 @@ export function createScionConnection({ env, runtime, connectionsUI, settingsUI,
     if (disposed) return;
     $("connection-scion-advanced").hidden = !!managedProgram();
     settingsUI.renderSettingsNavigation();
-    $("connection-save").textContent=onboardingUI.onboarding.active ? $("onboarding-only").checked ? "连接并核验" : "连接并启用" : "保存连接";
+    $("connection-save").textContent=onboardingUI.onboarding.active ? $("onboarding-only").checked ? "连接并核验" : "连接并启用" : connectionsUI.platforms.selected ? "保存更改" : "保存连接";
     const active = !!connectionsUI.platforms.repositoryAuth || !!connectionsUI.platforms.repositoryLogout, pending = !!connectionsUI.platforms.repositoryPending;
     for (const id of ["connection-scion-executable", "connection-scion-profile", "connection-scion-detect", "connection-scion-login-open", "connection-scion-login", "connection-scion-login-dismiss", "connection-scion-pat", "connection-scion-logout"]) $(id).disabled = active || pending || connectionsUI.platforms.detecting || connectionsUI.platforms.sending;
     $("connection-scion-login-open").setAttribute("aria-expanded",String(!$("connection-scion-login-panel").hidden));
@@ -71,10 +71,19 @@ export function createScionConnection({ env, runtime, connectionsUI, settingsUI,
     $("connection-provider").disabled = !!connectionsUI.platforms.selected || active || pending || onboardingUI.onboarding.active && !!onboardingUI.onboarding.pending;
     $("connection-name").disabled = pending || connectionsUI.platforms.sending;
     $("connection-scion-cancel").hidden = !connectionsUI.platforms.repositoryAuth;
-    $("connection-save").disabled = active || pending || connectionsUI.platforms.detecting || connectionsUI.platforms.sending;
+    $("connection-save").disabled = active || pending || connectionsUI.platforms.detecting || connectionsUI.platforms.sending || !!connectionsUI.platforms.selected && (!$("connection-name").value.trim() || !connectionsUI.connectionDirty()) && !onboardingUI.onboarding.active;
     $("connection-verify").disabled = active || pending || connectionsUI.platforms.detecting || connectionsUI.platforms.sending;
     $("connection-delete").disabled = active || pending || connectionsUI.platforms.sending || !!connectionsUI.platforms.selected?.references?.length;
     const selected = connectionsUI.platforms.repositoryDiscovery?.profiles.find(p => p.profile === $("connection-scion-profile").value);
+    $("connection-scion-manage").hidden=!selected || active || pending;
+    if($("connection-scion-manage").hidden)$("connection-scion-manage").open=false;
+    const loginHost=selected ? $("connection-scion-manage-actions") : $("connection-scion-actions");
+    $("connection-scion-login-open").className=selected ? "text-button" : "secondary-button";
+    if($("connection-scion-login-open").parentElement!==loginHost)loginHost.insertBefore($("connection-scion-login-open"),loginHost.firstChild);
+    $("connection-verify").hidden=true;
+    $("connection-scion-reverify").disabled=active || pending || connectionsUI.platforms.detecting || connectionsUI.platforms.sending || connectionsUI.connectionDirty();
+    $("connection-scion-reverify").hidden=!connectionsUI.platforms.selected;
+    $("connection-delete").title=connectionsUI.platforms.selected?.references?.length ? "请先在相关会话中移除此连接的使用设置。" : "";
     $("connection-scion-login-open").textContent = selected ? "重新登录" : "登录";
     $("connection-scion-logout").hidden = !selected;
     $("connection-scion-account").title = "";
@@ -270,6 +279,7 @@ export function createScionConnection({ env, runtime, connectionsUI, settingsUI,
     });
 
     $("connection-scion-logout").addEventListener("click", confirmScionLogout);
+    $("connection-scion-reverify").addEventListener("click",()=>connectionsUI.connectionAction("verify"));
 
     $("connection-scion-pat").addEventListener("keydown", event => { if(event.key==="Enter" && !event.isComposing) { event.preventDefault(); if(!event.repeat) return startScionLogin(); } });
 
@@ -284,7 +294,7 @@ export function createScionConnection({ env, runtime, connectionsUI, settingsUI,
     cancelScionAuth,
     logoutScion,
     clearScionConfirmation,
-    scionProfileDraft, renderForm, resetForm, saveProfile, clearSecret, dismissConfirmation, dispose,
+    scionProfileDraft, renderForm, resetForm, saveProfile, clearSecret, dismissConfirmation, dispose, renderAccount:renderScionAccount,
     connectionOrigin: () => DEFAULT_SCION_ORIGIN
   };
 }

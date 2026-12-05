@@ -27,24 +27,6 @@
   .lark-chat-controls { grid-template-columns:minmax(0,1fr); }
 }
 #connection-profile-choice { margin-bottom:16px; }
-.connection-identity-row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:12px 0; }
-.connection-identity-copy { flex:1; min-width:0; }
-.connection-identity-value { margin:0; font-size:var(--font-body); line-height:1.6; overflow-wrap:anywhere; }
-.connection-identity-row > button { flex:none; }
-.connection-identity-row > .text-button { padding-inline:10px; font-size:var(--font-small); }
-#connection-application-name { color:var(--muted); font-size:var(--font-small); }
-.connection-account-line { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 10px; }
-.connection-account-line .connection-account { margin:0; overflow-wrap:anywhere; }
-.connection-account-state { font-size:var(--font-small); color:var(--muted); }
-.connection-account-state[data-kind="success"] { color:var(--accent); }
-.connection-account-state[data-kind="error"] { color:var(--danger); }
-.connection-manage { position:relative; flex:none; align-self:center; }
-.connection-manage > summary { list-style:none; padding:8px 10px; border-radius:var(--radius-control); color:var(--accent); font-size:var(--font-small); line-height:20px; cursor:pointer; }
-.connection-manage > summary::-webkit-details-marker { display:none; }
-.connection-manage > summary:hover { background:var(--surface-hover); }
-.connection-manage-actions { position:absolute; z-index:4; top:100%; right:0; width:148px; }
-.connection-manage-actions button { display:block; width:100%; text-align:left; }
-#connection-account-manage #connection-logout { color:var(--danger); }
 .connection-capabilities { margin-top:12px; padding-top:14px; border-top:1px solid var(--line); }
 .connection-capability-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .connection-capability-heading p { margin:0; color:var(--muted); font-size:var(--font-small); line-height:1.6; }

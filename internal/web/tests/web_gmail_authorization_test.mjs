@@ -51,8 +51,7 @@ test("Gmail completion shows email and preserves explicit recovery controls",asy
  assert.equal(x.card.link.hidden,false);assert.equal(x.card.link.parentElement.classList.contains("interaction-workspace-action"),true);
  assert.match(x.card.result.text.textContent,/person@example.com/);assert.equal(x.card.result.text.textContent.includes("private-opaque-sub"),false);
  assert.equal(x.card.stop.hidden,false);
- assert.equal(x.card.link.textContent,"重新授权 Gmail");assert.equal(x.card.features.hidden,false);
- assert.equal(x.card.features.textContent,"邮件工具：已开启 · 新邮件通知：不可用");
+ assert.equal(x.card.link.textContent,"重新授权 Gmail");
 });
 
 test("Gmail settings use the shared picker, mount the original card and show saved accounts",async()=>{

@@ -14,8 +14,8 @@ export const larkConnectionHTML = `<div id="connection-profile-row" class="conne
               <summary>管理…</summary>
               <div class="connection-manage-actions menu-surface">
                 <button id="connection-reauthorize" class="text-button" type="button">重新授权</button>
-                <button id="connection-account-reverify" class="text-button" type="button">重新验证</button>
-                <button id="connection-logout" class="text-button" type="button" hidden>退出登录</button>
+                <button id="connection-account-reverify" class="text-button" type="button">重新核验</button>
+                <button id="connection-logout" class="text-button danger-text" type="button" hidden>退出登录</button>
               </div>
             </details>
           </div>

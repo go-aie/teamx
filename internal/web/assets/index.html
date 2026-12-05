@@ -831,7 +831,8 @@
         </section>
         <div id="gitlab-app-config-row-slot" class="platform-settings-slot"></div>
         <div id="connection-notes" class="connection-notes connection-field-wide" hidden><p id="connection-validation" class="quiet"></p></div>
-        <footer id="connection-actions" class="form-actions connection-field-wide"><button id="connection-delete" class="secondary-button danger-button" type="button" hidden>删除连接</button><button id="connection-verify" class="secondary-button" type="button" hidden>核验账号</button><button id="connection-save" class="primary" type="submit">保存连接</button></footer>
+        <footer id="connection-actions" class="form-actions connection-field-wide"><button id="connection-delete" class="secondary-button danger-button" type="button" aria-describedby="connection-delete-hint" hidden>删除连接</button><button id="connection-verify" class="secondary-button" type="button" hidden>核验账号</button><button id="connection-save" class="primary" type="submit">保存连接</button></footer>
+        <p id="connection-delete-hint" class="quiet connection-field-wide" hidden>此连接仍被会话使用，请先在相关会话中移除使用设置后再删除。</p>
       </fieldset>
     </form>
     <section id="onboarding-result" class="onboarding-result" aria-label="接入状态" hidden>

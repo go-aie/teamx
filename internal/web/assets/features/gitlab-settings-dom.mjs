@@ -11,13 +11,16 @@ export const gitlabConnectionHTML = {
           </details>
         </section>`,
   "gitlab-account-row": `<div id="gitlab-account-row" class="connection-field connection-field-wide">
-          <p id="gitlab-account" class="connection-account" role="status" aria-live="polite">未连接</p>
+          <div class="connection-identity-row">
+            <div class="connection-identity-copy"><p class="connection-section-label">账号</p><p id="gitlab-account" class="connection-account" role="status" aria-live="polite">未连接</p></div>
+            <details id="gitlab-account-manage" class="connection-manage" hidden><summary>管理…</summary><div id="gitlab-account-manage-actions" class="connection-manage-actions menu-surface"><button id="gitlab-logout" class="text-button danger-text" type="button" hidden>退出登录</button><button id="gitlab-edit-application" class="text-button" type="button" hidden>修改应用配置</button></div></details>
+          </div>
           <section id="gitlab-account-choice" class="connection-inline-panel" aria-label="连接 GitLab 账号" hidden>
             <p id="gitlab-account-choice-hint" class="quiet"></p>
             <a id="gitlab-switch-account" class="secondary-button" target="_blank" rel="noopener noreferrer">前往 GitLab 切换账号 ↗</a>
             <p id="gitlab-account-switch-help" class="quiet">在 GitLab 网页退出当前账号并登录另一个，再返回授权。</p>
           </section>
-          <div class="connection-account-actions"><button id="gitlab-login" class="secondary-button" type="button">登录 GitLab</button><button id="gitlab-logout" class="text-button" type="button" hidden>退出登录</button><button id="gitlab-edit-application" class="text-button" type="button" hidden>修改应用配置</button><button id="gitlab-cancel" class="text-button" type="button" hidden>取消本次登录</button></div>
+          <div id="gitlab-account-actions" class="connection-account-actions"><button id="gitlab-login" class="secondary-button" type="button">登录 GitLab</button><button id="gitlab-cancel" class="text-button" type="button" hidden>取消本次登录</button></div>
           <a id="gitlab-login-link" target="_blank" rel="noopener noreferrer" hidden>打开 GitLab 授权页面 ↗</a>
 
         </div>`,

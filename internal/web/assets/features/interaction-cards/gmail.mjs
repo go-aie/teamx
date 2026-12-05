@@ -27,13 +27,20 @@ export function createGmailCards(context) {
   }
   const spec={label:"Gmail 连接",platform:"Gmail",applicationStage:"配置 Google 应用",authorizationStage:"授权 Gmail 账号",settings:()=>actions.openSettings(),authorize:card=>control(card,"native-authorize"),result:op=>connectionResult({...op,account_id:op.native_view?.email || ""},"Gmail "),presentation(card,op,{terminal}){
     const ready=op.native_view?.application_ready;
+    const hosted=!!card.settingsHosted,managed=hosted && op.status==="completed" && op.connection.status==="connected" && op.native_view?.tool_status!=="unavailable";
+    if(!hosted && card.management.parentElement!==card.el)card.el.insertBefore(card.management,card.hint);
+    card.management.hidden=!managed;
+    const buttons=card.link.parentElement,buttonHost=managed ? card.management : card.el;
+    if(buttons.parentElement!==buttonHost){if(managed)card.management.append(buttons);else card.el.insertBefore(buttons,card.hint);}
+    buttons.classList.toggle("connection-manage-actions",managed);buttons.classList.toggle("menu-surface",managed);
+    card.link.className=`${managed ? "text-button" : "primary"} platform-connect-authorize`;
     card.heading.textContent="连接 Gmail";
-    card.settings.hidden=false;
+    card.settings.hidden=hosted;
     card.settings.textContent="平台设置";
     card.cancel.textContent="取消本次连接";
     card.steps.hidden=true;
     if(!terminal && op.status!=="cancelling")card.status.textContent=card.pendingAction==="native-application" ? "正在导入应用配置…" : op.stage==="connection" ? "正在核验并保存连接…" : ready ? "第 2 步，共 2 步：授权 Gmail 账号" : "第 1 步，共 2 步：导入应用配置";
-    card.link.textContent=card.pendingAction==="native-authorize" ? "正在打开 Google…" : terminal ? "重新授权 Gmail" : "前往 Google 授权";
+    card.link.textContent=card.pendingAction==="native-authorize" ? "正在打开 Google…" : terminal ? hosted ? "重新授权" : "重新授权 Gmail" : "前往 Google 授权";
     card.link.hidden=!ready || !active(op) || !!op.native_view?.next_operation_id;card.link.href="#";card.link.setAttribute("aria-disabled",scope.busy(op.operation_id) ? "true" : "false");
     card.qr.hidden=true;card.applicationLink.hidden=true;
     card.applicationFields.hidden=ready || !active(op);
@@ -44,10 +51,9 @@ export function createGmailCards(context) {
     const errors={authorization_failed:"授权未完成，请核对所选账号和 Gmail 只读权限后重试。",member_notifications_incomplete:"账号与工具已就绪，通知尚未完成配置；请助理核对当前成员通知设置。",member_tool_incomplete:"账号已连接，成员工具尚未启用；请助理核对当前成员工具设置。",identity_mismatch:"所选 Google 账号与指定账号不一致，请核对后重试。",invalid_identity:"Google 身份核验失败，请重新授权。",permission_denied:"未取得所需 Gmail 只读权限，请重新授权。",reauthorization_required:"账号授权已失效，请重新授权。",service_restarted:"服务已重启，原临时授权已结束；可重新点击授权。"};
     const sharedHint=card.hint.textContent;
     card.hint.textContent=errors[op.error_code] || (!op.target_available || terminal ? sharedHint : ready ? "应用配置已保存。请在运行 TeamX 的电脑上完成 Google 授权，完成后返回此会话。" : "");
+    if(hosted && terminal && op.status==="completed" && op.target_available && !op.error_code)card.hint.textContent="";
+    card.hint.classList.toggle("interaction-workspace-status",hosted);
     card.hint.hidden=!card.hint.textContent;
-    const featureStatus={enabled:"已开启",disabled:"未开启",pending:"待完成",unavailable:"不可用",failed:"配置失败"};
-    card.features.hidden=!terminal || !op.native_view?.email;
-    card.features.textContent=`邮件工具：${featureStatus[op.native_view?.tool_status] || "待核对"} · 新邮件通知：${featureStatus[op.native_view?.notifications] || "待核对"}`;
     card.stop.hidden=!op.native_view?.email || !terminal || op.native_view?.tool_status==="unavailable";card.stop.disabled=scope.busy(op.operation_id);
   }};
   spec.update=(card,op)=>updateConnectionCard({scope,spec},card,op);
@@ -76,7 +82,6 @@ export function createGmailCards(context) {
     help.append(instructions,accountNote,externalLink("Google 个人模式说明 ↗","https://developers.google.com/workspace/guides/workspace-cli#personal-mode"),manual);
     importActions.append(importButton,helpToggle);fields.append(intro,input,importActions,help,explanation);
     card.el.insertBefore(fields,card.link.parentElement);card.applicationFields=fields;card.applicationInput=input;card.importButton=importButton;card.applicationHelp=help;card.helpToggle=helpToggle;
-    const features=document.createElement("p");features.className="quiet interaction-workspace-status";features.setAttribute("role","status");features.hidden=true;card.el.insertBefore(features,card.link.parentElement);card.features=features;
     const permissions=document.createElement("details"),permissionLabel=document.createElement("summary"),permissionText=document.createElement("p");
     permissions.className="gmail-permissions interaction-workspace-status";permissionLabel.textContent="权限与使用说明";
     permissionText.textContent="仅申请账号身份与 Gmail 只读权限，用于搜索及读取邮件和会话正文，不下载附件，不发送邮件，也不修改邮件已读状态。新邮件通知仅接收收件箱（INBOX）来信，与邮件工具可独立开关。";
@@ -90,6 +95,8 @@ export function createGmailCards(context) {
     const stop=document.createElement("button");stop.type="button";stop.className="text-button";stop.textContent="停止本地使用";
     stop.addEventListener("click",async()=>{if(await runtime.confirmAction({title:"停止在 TeamX 中使用 Gmail？",message:"将停止当前账号的本地访问。Google 端的授权不会因此撤销，可在 Google 账号设置中管理。",confirmLabel:"停止使用"}))await control(card,"native-stop");});
     card.link.parentElement.append(stop);card.stop=stop;
+    stop.classList.add("danger-text");
+    const management=document.createElement("details"),managementLabel=document.createElement("summary");management.className="connection-manage interaction-workspace-action";managementLabel.textContent="管理…";management.append(managementLabel);management.hidden=true;card.el.insertBefore(management,card.link.parentElement);card.management=management;
     card.clearSensitive=()=>{input.value="";};
     return card;
   }

@@ -20,3 +20,10 @@
 .gmail-connect .platform-connect-authorize[aria-disabled="true"] { opacity:.6; cursor:wait; }
 
 .gmail-connect.is-terminal .platform-connect-actions { order:2; }
+
+.gmail-settings.is-existing .gmail-connect { padding:0; border:0; border-radius:0; background:transparent; }
+.gmail-settings.is-existing .platform-interaction-result { display:none; }
+.gmail-settings > p:empty,.gmail-settings .interaction-feedback:empty { display:none; }
+.gmail-settings.is-existing .connection-identity-row { padding-bottom:0; }
+.gmail-settings.is-existing .connection-account { margin-bottom:0; }
+.gmail-settings.is-existing .connection-manage { margin:0; }
