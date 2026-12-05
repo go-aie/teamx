@@ -1,4 +1,5 @@
 import { spaceURL } from "../space-context.mjs";
+import { markdownPreview } from "../markdown.mjs";
 
 function prepareText(text) {
   return text.split("\n").map(line => line.startsWith("> ")
@@ -30,10 +31,14 @@ export const gitlabMessages = {
     if (!source.channel) return {title:"gitlab · 通知"};
     const context = item.context || item.conversation;
     const projectURL = source.instance && source.project ? `${source.instance}/${source.project}` : null;
+    const label = context?.name || "会话名称未获取";
+    const collapsedLabel = source.project && label.startsWith(source.project + " · ")
+      ? source.project.split("/").at(-1) + label.slice(source.project.length) : label;
     return {
       title:`${metadata.label} · ${{events:"项目活动",todos:"我的待办"}[source.channel] || source.channel || "未知频道"}`,
       inlineIdentity:true,
-      context:context && {label:context.name || "会话名称未获取"},
+      bodyPreview:() => markdownPreview(item.text || "", {prepareText, nativeTokens:[sizedImage]}),
+      context:context && {label,collapsedLabel,layout:"summary"},
       openOriginal:context?.url ? {label:context.url === projectURL ? "在 GitLab 打开项目 ↗" : "在 GitLab 打开原内容 ↗",url:context.url} : null,
     };
   },

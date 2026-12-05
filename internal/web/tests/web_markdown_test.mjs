@@ -4,7 +4,14 @@ const notificationOptions = createSelectedPlatformMessages(() => platformGuidanc
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { markdownHTML, openImagePreview, renderMessageBody } from "../assets/markdown.mjs";
+import { markdownHTML, markdownPreview, openImagePreview, renderMessageBody } from "../assets/markdown.mjs";
+
+test("text previews retain readable Markdown, image markers and literal code without link destinations", () => {
+  const source = '> **请检查** [说明](https://example.test/?tracking=secret) ![截图](/uploads/private.png)\n\n- 第一项\n- 第二项\n\n`![代码](literal)` &amp; <strong>完成</strong>';
+  assert.equal(markdownPreview(source), '请检查 说明 [图片] 第一项 第二项 ![代码](literal) & 完成');
+  assert.equal(markdownPreview('https://example.test/?tracking=secret'), '[链接]');
+  assert.equal(markdownPreview('| 一 | 二 |\n| --- | --- |\n| **甲** | 乙 |'), '一 二 甲 乙');
+});
 
 test("plain operator mentions display the current username without changing source text or literal contexts", () => {
   const owner = "owner_" + "a".repeat(32);

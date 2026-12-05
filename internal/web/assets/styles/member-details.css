@@ -135,6 +135,7 @@
 
 .inbox-toolbar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin:0 calc(-1 * var(--panel-space)); padding:10px var(--panel-space); background: var(--surface-muted); border-bottom: 1px solid var(--divider); }
 .inbox-summary { display: flex; flex-wrap:wrap; align-items: center; gap: 8px; min-width: 0; }
+.inbox-toolbar #inbox-toggle-all { flex:none; }
 #inbox-notice:empty,#inbox-runtime:empty,#inbox-backlog:empty { display:none; }
 #inbox-notice,#inbox-runtime,#inbox-backlog { margin:10px 0; font-size:var(--font-small); line-height:1.7; overflow-wrap:anywhere; }
 #inbox-followups { margin:0 0 14px; font-size:var(--font-small); }
@@ -147,6 +148,7 @@
 .inbox-page { color: var(--muted); font-size:var(--font-small); line-height: 1.7; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .inbox-pagination-bottom { justify-content: flex-end; padding-top: 16px; }
 #inbox-entries > .activity-section { padding-block:20px; border-bottom: 1px solid var(--line); }
+#inbox-member-view,#inbox-entries,#inbox-entries > .activity-section { min-width:0; max-width:100%; }
 #inbox-entries .message-text { padding:12px; border-radius:var(--radius-menu); background:var(--surface); }
 #inbox-entries .message-text > blockquote { margin:0; padding:0; border:0; color:var(--text); }
 .inbox-text { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -155,9 +157,26 @@
 .inbox-channel { padding: 2px 7px; border: 1px solid var(--line); border-radius:var(--radius-control); background: var(--surface-muted); color: var(--muted); line-height: 1.5; }
 .inbox-entry-header time { margin-left: auto; font-variant-numeric: tabular-nums; }
 .activity-section .inbox-sender { margin: 0 0 10px; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
-.inbox-message-heading { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 12px; margin:0 0 10px; }
-.activity-section .inbox-message-heading .inbox-sender { margin:0; }
+.inbox-entry-toggle { display:grid; grid-template-columns:16px minmax(0,1fr); align-items:baseline; gap:6px; width:100%; min-width:0; max-width:100%; min-height:28px; padding:2px 0; border:0; border-radius:var(--radius-control); background:transparent; color:inherit; font:inherit; text-align:start; cursor:pointer; }
+.inbox-entry-toggle:hover { color:var(--accent); }
+.inbox-entry-toggle:focus-visible { outline:2px solid var(--focus); outline-offset:3px; }
+.inbox-entry-toggle .navigation-icon { flex:none; width:16px; height:16px; align-self:flex-start; margin-top:3px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.inbox-entry-toggle[aria-expanded="true"] .navigation-icon { transform:rotate(90deg); }
+.inbox-entry-toggle > span { min-width:0; overflow-wrap:anywhere; }
+.inbox-entry-preview { font-weight:400; color:var(--text-secondary); }
+.activity-section[data-expanded="true"] .inbox-entry-preview { display:none; }
+.activity-section[data-expanded="false"] .inbox-entry-toggle > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.activity-section[data-expanded="false"] .inbox-entry-toggle[data-preview="true"] { grid-template-columns:16px fit-content(55%) minmax(0,1fr); }
+.activity-section[data-expanded="false"] .inbox-entry-preview { text-align:start; }
+.inbox-entry-content[hidden] { display:none; }
+.inbox-message-heading { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 12px; min-width:0; max-width:100%; margin:0 0 10px; }
+.activity-section .inbox-sender { min-width:0; max-width:100%; }
+.activity-section .inbox-message-heading .inbox-sender { width:100%; min-width:0; margin:0; }
 .inbox-message-heading .inbox-chat { margin:0; }
+.inbox-message-heading[data-context-layout="summary"] { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; align-items:stretch; }
+.inbox-message-heading[data-context-layout="summary"] .inbox-chat { padding-inline-start:22px; }
+.activity-section[data-expanded="false"] .inbox-message-heading[data-context-layout="summary"] .inbox-chat { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.activity-section[data-expanded="true"] .inbox-context-compact,.activity-section[data-expanded="false"] .inbox-context-full { display:none; }
 .inbox-chat { margin: 14px 0 0; color: var(--muted); font-size:var(--font-small); line-height: 1.6; overflow-wrap: anywhere; }
 .inbox-original { margin:12px 0 0; font-size:var(--font-small); line-height:1.6; }
 .inbox-original a { color:var(--accent); text-decoration:underline; text-underline-offset:3px; }

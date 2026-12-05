@@ -7,6 +7,7 @@ const copy=structuredClone;
 const list=(ui)=>ui.el("member-notification-platforms");
 const writes=api=>api.calls.filter(c=>c.path.endsWith("notifications/configure"));
 const reads=api=>api.calls.filter(c=>c.path==="/v1/member/inbox");
+const sourceDetails=ui=>ui.el("inbox-entries").children[0].querySelectorAll("details.inbox-source-details")[0];
 async function switchMember(ui,id){await ui.el("close-notification").emit("click");await openMemberInbox(ui,`member-${id}`);}
 
 test("Members can share an account and configure independent sources",async()=>{
@@ -120,7 +121,7 @@ test("M4 empty states distinguish no sources, paused sources and source failure"
 
 test("M4 Inbox source navigation resolves SubscriptionID and legacy sources explain missing identity",async()=>{
   const api=fixture(),ui=await launch(api);await openMemberInbox(ui,"member-b");
-  const details=ui.el("inbox-entries").children[0].children.at(-1),button=details.children.find(c=>c.tag==="button");await button.emit("click");
+  const details=sourceDetails(ui),button=details.children.find(c=>c.tag==="button");await button.emit("click");
   assert.equal(ui.el("notification-title").textContent,"b · 公司 GitLab 设置");assert.equal(ui.el("gitlab-interval").value,45);
   assert.ok(api.calls.some(c=>c.path.includes("subscription_id=sub-gl-member-b")));
   await ui.el("close-notification").emit("click");
@@ -176,7 +177,7 @@ test("M4 Room runtime epoch clears old member drafts independently of workspace 
 test("M4 a late source navigation cannot open over another member's Inbox",async()=>{
   const api=fixture(),ui=await launch(api);await openMemberInbox(ui,"member-a");let finish;
   api.hook=path=>path.includes("subscription_id=") ? new Promise(resolve=>finish=resolve) : undefined;
-  const details=ui.el("inbox-entries").children[0].children.at(-1),button=details.children.find(c=>c.tag==="button");
+  const details=sourceDetails(ui),button=details.children.find(c=>c.tag==="button");
   const opening=button.emit("click");await settle();await openMemberInbox(ui,"member-b");
   finish({subscriptions:[{provider:"gitlab",channel:"todos",subscription_id:"sub-gl-member-a",platform_id:"gl",instance:"https://gitlab.invalid",target:target("a")} ]});await opening;
   assert.equal(ui.el("notification-detail").open,false);assert.equal(ui.selectedAgent()?.membership_id,"member-b");
@@ -184,13 +185,13 @@ test("M4 a late source navigation cannot open over another member's Inbox",async
 
 test("M4 legacy and retired source locations show diagnostics without opening a replacement",async()=>{
   const api=fixture(),ui=await launch(api);await openMemberInbox(ui,"member-a");
-  const details=ui.el("inbox-entries").children[0].children.at(-1),button=details.children.find(c=>c.tag==="button");
+  const details=sourceDetails(ui),button=details.children.find(c=>c.tag==="button");
   api.hook=path=>path.includes("subscription_id=") ? {subscriptions:[],retired_subscriptions:[{provider:"gitlab",channel:"todos",subscription_id:"sub-gl-member-a",platform_id:"gl",instance:"https://gitlab.invalid",retired:true,config:{enabled:false,target:target("a")}}]} : undefined;
   await button.emit("click");assert.equal(ui.el("notification-title").textContent,"通知来源诊断");assert.match(ui.el("notification-notice").textContent,/退役.*sub-gl-member-a/);assert.equal(ui.el("notification-panel-gitlab").hidden,true);
   await ui.el("close-notification").emit("click");
   api.hook=path=>path==="/v1/member/inbox" ? {snapshot_seq:1,has_more:false,status:{latest_seq:1,bytes:10,limits:{bytes:1000}},entries:[{seq:1,item:{provider:"gitlab",channel:"todos",text:"历史通知"},notification_source:{provider:"gitlab",channel:"todos"},source:{status:"not_checked"}}]} : undefined;
   await ui.el("inbox-reload").emit("click");
-  await ui.el("inbox-entries").children[0].children.at(-1).children.find(c=>c.tag==="button").emit("click");
+  await sourceDetails(ui).children.find(c=>c.tag==="button").emit("click");
   assert.match(ui.el("notification-notice").textContent,/缺少完整来源身份/);assert.equal(ui.el("notification-panel-gitlab").hidden,true);
 });
 

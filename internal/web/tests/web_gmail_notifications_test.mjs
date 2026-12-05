@@ -60,7 +60,7 @@ test("Gmail Inbox shows sender and subject once while retaining full source fact
  const ui=await launch(api);await openMemberInbox(ui,"member-a");
  const row=ui.el("inbox-entries").children[0];
  const part=(node,name)=>node.className===name ? node : node.children.map(child=>part(child,name)).find(Boolean);
- assert.equal(part(row,"inbox-sender").textContent,"Reddit · Review *draft* [42]");
+ assert.equal(part(row,"inbox-entry-toggle").children[1].textContent,"Reddit · Review *draft* [42]");
  const link=part(row,"inbox-original").children[0];
  assert.equal(link.textContent,"在 Gmail 打开原邮件 ↗");assert.equal(link.href,url);
  assert.equal(link.target,"_blank");assert.equal(link.rel,"noopener noreferrer");

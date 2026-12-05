@@ -1,4 +1,5 @@
 import { spaceURL } from "../space-context.mjs";
+import { markdownPreview } from "../markdown.mjs";
 
 function participant(person) {
   if (!person) return "未知发送者";
@@ -20,12 +21,25 @@ const imageKey = {
     if (match) return {raw:match[0],kind:"image",href:"lark-image:"+match[1],text:"飞书图片"};
   },
 };
+const previewResource = {
+  level:"block", start:src=>src.search(/^(?:file_name:|(?:file|audio|video)_key:|\[(?:图片内容需通过附件读取|附件未读取|(?:file|image|audio|video|media) 消息；))/m),
+  tokenize(src) {
+    const file = /^file_name: ([^\r\n]+)\r?(?:\nfile_key: [^\r\n]+\r?)?(?:\n|$)/.exec(src);
+    if (file) return {raw:file[0],kind:"annotation",text:`[文件：${file[1]}]`};
+    const resource = /^(file|audio|video)_key: [^\r\n]+\r?(?:\n|$)/.exec(src);
+    if (resource) return {raw:resource[0],kind:"annotation",text:`[${{file:"文件",audio:"音频",video:"视频"}[resource[1]]}]`};
+    const hint = /^\[(?:图片内容需通过附件读取|附件未读取|(?:file|image|audio|video|media) 消息；附件未读取／类型不支持理解)\]\r?(?:\n|$)/.exec(src);
+    if (hint) return {raw:hint[0],kind:"annotation",text:""};
+  },
+};
 export const larkMessages = {
   provider:"lark", avatarLabel:"飞", participant,
   present(source, item, metadata) {
     const context = ["group","topic"].includes(item.conversation?.type) ? item.conversation : null;
     return {title:source.channel === "messages" ? `${metadata.label}消息` : `${metadata.label} · ${source.channel || "未知频道"}`,
-      inlineIdentity:true, context:context && {label:context.name || "会话名称未获取",url:context.url,ariaLabel:`群聊：${context.name || "会话名称未获取"}`}};
+      inlineIdentity:true,
+      bodyPreview:() => markdownPreview(item.text || "", {nativeTokens:[mention,imageKey,previewResource]}) || (item.attachments?.some(a=>a.type==="image") ? "[图片]" : ""),
+      context:context && {label:context.name || "会话名称未获取",url:context.url,layout:"summary",ariaLabel:`群聊：${context.name || "会话名称未获取"}`}};
   },
   markdownOptions(info, operator, source, locator) {
     if (source.channel !== "messages") return;

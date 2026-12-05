@@ -113,6 +113,7 @@
   .inbox-context #inbox-followups { margin:0 0 0 auto; padding:4px 0; min-height:36px; }
   #inbox-entries > .activity-section { padding-block:12px; }
   .inbox-entry-header { margin-bottom:10px; }
+  .inbox-entry-toggle { min-height:36px; }
   .compose {
     margin:6px 10px calc(10px + env(safe-area-inset-bottom));
   }

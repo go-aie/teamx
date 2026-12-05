@@ -1,5 +1,6 @@
 import { resolveAgentName } from "../agent-names.mjs";
 import { isSessionRecovering, memberExecutionMessage } from "../member-execution.mjs";
+import { createNavigationIcon } from "../icons.mjs";
 
 // Member Inbox snapshots, pagination and retained reading position.
 export function createInbox({ env, settingsUI, notificationsUI, runtime, membersUI, policyUI, platformMessages }) {
@@ -7,6 +8,66 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
   const { state, $, rpc } = runtime;
 
   let inboxView = null;
+  let disclosureID = 0;
+  const disclosures = new WeakMap();
+  const entryKey = entry => JSON.stringify([entry.partition || "", entry.seq]);
+
+  function createInboxDisclosure(section, view, entry, label, preview = "") {
+    const key = entryKey(entry), disclosure = view.disclosure;
+    const title = document.createElement("h3"); title.className = "inbox-sender";
+    const button = document.createElement("button"); button.type = "button"; button.className = "inbox-entry-toggle";
+    button.dataset.preview = String(!!preview);
+    const text = document.createElement("span"); text.className = "inbox-entry-label"; text.textContent = label; text.title = label;
+    button.append(createNavigationIcon(document), text); title.append(button);
+    if (preview) {
+      const summary = document.createElement("span"); summary.className = "inbox-entry-preview";
+      summary.textContent = "：" + preview; summary.title = preview; button.append(summary);
+    }
+    const content = document.createElement("div"); content.className = "inbox-entry-content";
+    content.id = `inbox-entry-content-${++disclosureID}`;
+    button.setAttribute("aria-controls", content.id);
+    const update = expanded => {
+      button.setAttribute("aria-expanded", String(expanded));
+      section.dataset.expanded = String(expanded);
+      button.title = expanded ? "收起内容" : "展开内容";
+      button.setAttribute("aria-label", `${button.title}：${label}${!expanded && preview ? "：" + preview : ""}`);
+      content.hidden = !expanded;
+    };
+    const sync = () => update(disclosure.overrides.get(key) ?? disclosure.defaultExpanded);
+    sync();
+    disclosures.set(section, {button, sync});
+    button.addEventListener("click", () => {
+      const expanded = content.hidden;
+      if (expanded === disclosure.defaultExpanded) disclosure.overrides.delete(key);
+      else disclosure.overrides.set(key, expanded);
+      update(expanded);
+      renderInboxBulkControls(inboxView);
+    });
+    return {title, content};
+  }
+
+  function renderInboxBulkControls(view) {
+    const rows = [...$("inbox-entries").children].map(row => disclosures.get(row)).filter(Boolean);
+    const expanded = rows.filter(row => row.button.getAttribute("aria-expanded") === "true").length;
+    const expandAll = rows.length > 0 && !expanded, button = $("inbox-toggle-all");
+    button.textContent = expandAll ? "全部展开" : "全部收起";
+    button.dataset.action = expandAll ? "expand" : "collapse";
+    button.title = `${expandAll ? "展开" : "收起"}全部通知，后续翻页沿用此状态`;
+    button.setAttribute("aria-label", button.title);
+    button.disabled = !rows.length || !!view?.loading;
+  }
+
+  function setInboxExpanded(expanded) {
+    if (!inboxCurrent(inboxView) || inboxView.loading) return;
+    inboxView.disclosure.defaultExpanded = expanded;
+    inboxView.disclosure.overrides.clear();
+    syncInboxDisclosures();
+    renderInboxBulkControls(inboxView);
+  }
+
+  function syncInboxDisclosures() {
+    for (const row of $("inbox-entries").children) disclosures.get(row)?.sync();
+  }
 
   function inboxExternalLink(label, address) {
     let url;
@@ -17,7 +78,7 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
     return link;
   }
 
-  function renderInboxTaskEvent(entry) {
+  function renderInboxTaskEvent(entry, view) {
     const section = document.createElement("section"); section.className = "activity-section";
     section.dataset.inboxSeq = String(entry.seq);
     const heading = document.createElement("header"); heading.className = "inbox-entry-header";
@@ -30,11 +91,11 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
       settingsUI.bindSystemTime(time, () => { time.textContent = settingsUI.formatDate(date, {month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}); time.title = settingsUI.formatDate(date); });
     }
     heading.append(seq, kind, time); section.append(heading);
-    const title = document.createElement("h3");
-    title.textContent = {operation_completed:"操作结果已保存", operation_failed:"操作失败", user_selection:"用户选择已保存"}[event?.event_type] || "无法识别的事件";
-    section.append(title);
+    const label = {operation_completed:"操作结果已保存", operation_failed:"操作失败", user_selection:"用户选择已保存"}[event?.event_type] || "无法识别的事件";
+    const {title, content} = createInboxDisclosure(section, view, entry, label);
+    section.append(title, content);
     const body = document.createElement("p"); body.className = "quiet";
-    body.textContent = "供 Agent 接续处理；收到或消费此事件不代表原需求已完成。"; section.append(body);
+    body.textContent = "供 Agent 接续处理；收到或消费此事件不代表原需求已完成。"; content.append(body);
     if (event) {
       const details = document.createElement("details"); details.className = "inbox-source-details";
       const summary = document.createElement("summary"); summary.textContent = "事件详情";
@@ -43,7 +104,7 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
         const key = document.createElement("dt"), text = document.createElement("dd");
         key.textContent = label; text.textContent = value == null ? "" : String(value); fields.append(key, text);
       }
-      details.append(summary, fields); section.append(details);
+      details.append(summary, fields); content.append(details);
     }
     return section;
   }
@@ -138,6 +199,7 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
     $("inbox-reload").disabled = $("inbox-latest").disabled = view.loading;
     $("inbox-pagination-bottom").hidden = !entries.length;
     $("inbox-entries").setAttribute("aria-busy", String(view.loading));
+    renderInboxBulkControls(view);
   }
 
   async function refreshMemberInbox({ current = () => true, onFailure = () => {} } = {}) {
@@ -166,7 +228,7 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
     if (prior?.loading) return;
     if (["prev", "next"].includes(action) && (!prior?.page || $("inbox-" + action).disabled)) return;
     const keepPosition = action === "refresh" || action === "relocate";
-    const view = {member:{agent_id:member.agent_id,membership_id:member.membership_id}, info:{...state.info}, page:prior?.page, pageNumber:prior?.pageNumber || 1, status:prior?.status, after:prior?.after, end:prior?.end, loading:true, notice:action === "latest" ? "" : prior?.notice};
+    const view = {member:{agent_id:member.agent_id,membership_id:member.membership_id}, info:{...state.info}, disclosure:prior?.disclosure || {defaultExpanded:true,overrides:new Map()}, page:prior?.page, pageNumber:prior?.pageNumber || 1, status:prior?.status, after:prior?.after, end:prior?.end, loading:true, notice:action === "latest" ? "" : prior?.notice};
     inboxView = view;
     if (!prior) { $("inbox-entries").replaceChildren(); $("inbox-status").textContent = "正在读取…"; $("inbox-notice").textContent = $("inbox-runtime").textContent = ""; }
     renderInboxPagination(view);
@@ -256,13 +318,12 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
     const member = view.member;
     view.presentationKey = JSON.stringify(state.platformGuidance);
     const scrollTop = $("inbox-member-view").scrollTop;
-    const entryKey = entry => entry.partition ? `${entry.partition}/${entry.seq}` : entry.seq;
     const previous = new Map((prior?.page?.entries || []).map((entry, i) => [entryKey(entry), {entry, node:$("inbox-entries").children[i]}]));
     const nodes = view.page.entries.map(entry => {
       const old = previous.get(entryKey(entry));
       if (old?.node && prior?.presentationKey === view.presentationKey && JSON.stringify(old.entry) === JSON.stringify(entry)) return old.node;
       if (entry.type === "task_event") {
-        const section = renderInboxTaskEvent(entry);
+        const section = renderInboxTaskEvent(entry, view);
         if (old?.node?.querySelector("details")?.open) section.querySelector("details").open = true;
         return section;
       }
@@ -291,23 +352,34 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
       heading.append(seq,channel,time); section.append(heading);
       const inlineIdentity = presentation.inlineIdentity, context = presentation.context;
       const identity = document.createElement("div"); identity.className = "inbox-message-heading";
-      if (item.sender || presentation.heading) {
-        const sender = document.createElement("h3"); sender.className = "inbox-sender"; sender.textContent = (presentation.heading ?? presentation.sender) + (entry.origin?.kind === "agent" ? " · Agent 代发" : "") + (presentation.heading == null && item.action ? ` · ${item.action}` : "");
-        (inlineIdentity ? identity : section).append(sender);
-      }
+      if (context?.layout) identity.dataset.contextLayout = context.layout;
+      const label = (presentation.heading ?? presentation.sender) || context?.label || "通知内容";
+      let preview = presentation.bodyPreview?.() || "";
+      if (item.truncated) preview = preview.replace(/正文已截断，内容可能不完整$/, "").trim();
+      const previewChars = Array.from(preview);
+      if (previewChars.length > 240) preview = previewChars.slice(0,240).join("") + "…";
+      const {title, content} = createInboxDisclosure(section, view, entry, label + (entry.origin?.kind === "agent" ? " · Agent 代发" : "") + (presentation.heading == null && item.action ? ` · ${item.action}` : ""), preview);
+      (inlineIdentity ? identity : section).append(title);
       let chat;
       if (context) {
         chat = document.createElement(inlineIdentity ? "span" : "p"); chat.className = "inbox-chat";
         const label = context.label;
+        chat.title = label;
         if(context.ariaLabel)chat.setAttribute("aria-label",context.ariaLabel);
         const link = inboxExternalLink(label, context.url);
-        if (link) chat.append(link); else chat.textContent = label;
+        if (link) chat.append(link);
+        else if (context.collapsedLabel && context.collapsedLabel !== label) {
+          const full = document.createElement("span"), compact = document.createElement("span");
+          full.className = "inbox-context-full"; full.textContent = label;
+          compact.className = "inbox-context-compact"; compact.textContent = context.collapsedLabel;
+          chat.append(full,compact);
+        } else chat.textContent = label;
         if(inlineIdentity)identity.append(chat);
       }
       if(inlineIdentity && identity.children.length)section.append(identity);
       if (item.sender && item.changed) {
         const change = document.createElement("p"); change.className = "inbox-change quiet";
-        change.textContent = "消息已变更 · 关联原消息，不自动重做已完成动作"; section.append(change);
+        change.textContent = "消息已变更 · 关联原消息，不自动重做已完成动作"; content.append(change);
       }
       const body = document.createElement("div"); body.className = "message-text";
       const options = platformMessages.markdownOptions(view.info, state.operator, source, { seq: entry.seq, ...(entry.partition && {partition:entry.partition}), agent_id: member.agent_id, membership_id: member.membership_id });
@@ -316,15 +388,15 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
         const notice = document.createElement("p"); notice.className = "inbox-change quiet";
         notice.textContent = "部分名称、提及或附件信息已截断"; body.append(notice);
       }
-      section.append(body);
-      if(!inlineIdentity && chat)section.append(chat);
+      content.append(body);
+      if(!inlineIdentity && chat)content.append(chat);
       const original = presentation.openOriginal;
       const originalLink = original && inboxExternalLink(original.label, original.url);
       if (originalLink) {
         const action = document.createElement("p"); action.className = "inbox-original";
-        action.append(originalLink); section.append(action);
+        action.append(originalLink); content.append(action);
       }
-      section.append(inboxSourceDetails(entry));
+      content.append(inboxSourceDetails(entry)); section.append(content);
       section.dataset.inboxSeq = String(entry.seq);
       if (old?.node?.querySelector("details")?.open) section.querySelector("details").open = true;
       return section;
@@ -347,13 +419,15 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
       }
     }
     $("inbox-member-view").scrollTop = keepPosition ? scrollTop : 0;
+    syncInboxDisclosures();
+    renderInboxBulkControls(view);
   }
 
   function renderSavedInbox() {
     if (inboxCurrent(inboxView) && inboxView.page) renderInboxEntries(inboxView,{...inboxView});
   }
 
-  function reset() { inboxView = null; $("inbox-entries").replaceChildren(); }
+  function reset() { inboxView = null; $("inbox-entries").replaceChildren(); renderInboxBulkControls(null); }
 
   function captureReadingView() {
     if (!inboxCurrent(inboxView) || !inboxView.page || inboxView.loading) return null;
@@ -366,6 +440,7 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
       inboxView = saved;
       if (saved.presentationKey === JSON.stringify(state.platformGuidance)) $("inbox-entries").replaceChildren(...nodes);
       else renderInboxEntries(saved);
+      syncInboxDisclosures();
       renderInboxStatus(saved); renderInboxPagination(saved);
     };
   }
@@ -374,6 +449,7 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
     $("inbox-reload").addEventListener("click", () => loadMemberInbox("refresh"));
 
     $("inbox-latest").addEventListener("click", () => loadMemberInbox("latest"));
+    $("inbox-toggle-all").addEventListener("click", () => setInboxExpanded($("inbox-toggle-all").dataset.action === "expand"));
 
     $("inbox-followups").addEventListener("click", async () => {
       await membersUI.selectAgentTab("policy");

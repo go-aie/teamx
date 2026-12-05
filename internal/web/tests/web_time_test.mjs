@@ -187,7 +187,7 @@ test("browser detection only fills a draft; failed saves and conflicts preserve 
 
 test("open Inbox headers and source details repaint without rereading or changing page/body", async () => {
   const api=fixture(),ui=await launch(api);await openAgent(ui,"inbox");
-  const entry=ui.el("inbox-entries").children[0],time=entry.children[0].children[2],details=entry.children.at(-1);
+  const entry=ui.el("inbox-entries").children[0],time=entry.children[0].children[2],details=entry.querySelectorAll("details.inbox-source-details")[0];
   details.open=true;assert.match(time.title,/11\/09 01:04/);
   const calls=api.calls.filter(c=>c.path==="/v1/member/inbox").length;
   api.settings=snapshot("UTC",2);await ui.refresh();

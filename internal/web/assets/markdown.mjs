@@ -298,6 +298,25 @@ function makeMarkdown(options = {}) {
 
 const markdown = makeMarkdown();
 
+// Text-only previews share the message lexer, including native image/mention
+// tokens. Walking tokens never renders HTML or resolves attachment URLs.
+export function markdownPreview(text, options = {}) {
+  const source = options.prepareText ? options.prepareText(text) : text;
+  const walk = tokens => tokens.map(token => {
+    const lineEnd = token.raw?.endsWith("\n") ? " " : "";
+    if (token.kind === "image" || token.type === "image") return "[图片]" + lineEnd;
+    if (token.kind === "annotation") return (token.text || "") + lineEnd;
+    if (["space", "br", "hr"].includes(token.type)) return " ";
+    if (token.type === "link" && token.text === token.href) return "[链接]";
+    if (token.type === "list") return token.items.map(item => walk(item.tokens)).join(" ") + " ";
+    if (token.type === "table") return [...token.header, ...token.rows.flat()].map(cell => walk(cell.tokens)).join(" ") + " ";
+    if (token.type === "html" && /^<\/?(?:strong|b|em|i|del|s)>$|^<br\s*\/?>$/i.test(token.text)) return token.text.startsWith("<br") ? " " : "";
+    const value = token.tokens ? walk(token.tokens) : linkAttribute(token.text || "");
+    return value + (["paragraph", "heading", "blockquote", "code"].includes(token.type) ? " " : "");
+  }).join("");
+  return walk(makeMarkdown(options).lexer(source)).replace(/\s+/g, " ").trim();
+}
+
 export function markdownHTML(text, options) {
   if (!options) return markdown.parse(text);
   let prefix="\uE000TEAMX_MENTION_";
