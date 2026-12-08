@@ -65,7 +65,7 @@ func TestScionMemberToolsIdentityAndHelp(t *testing.T) {
 	if err = runToolsWithClient(context.Background(), []string{"run", c.ToolEntryID, "--help"}, bytes.NewReader(nil), &out, &stderr, other, client); err == nil {
 		t.Fatal("unbound member executed")
 	}
-	for _, args := range [][]string{{"--endpoint", "https://evil.invalid", "review", "ls"}, {"self-update", "--version", "v0.1.13"}} {
+	for _, args := range [][]string{{"--endpoint", "https://evil.invalid", "review", "ls"}, {"self-update", "--version", "v0.1.33"}} {
 		if err = run(append([]string{"run", c.ToolEntryID}, args...)...); err == nil {
 			t.Fatal("unsafe arguments admitted")
 		}

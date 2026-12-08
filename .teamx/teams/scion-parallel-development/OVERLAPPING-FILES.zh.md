@@ -8,7 +8,7 @@
 
 ## 1. 运行 base 准备脚本
 
-需要 Python 3 和已登录的原生 **scn 0.1.13**。脚本使用你的原生 CLI 登录，必须通过 `--repo` 和 `--subject` 显式指定仓库及预期账号；它与 TeamX 页面里的受管登录分别配置，不会自动查找或复制 TeamX 私有凭据。已有原生登录可直接使用；没有时先通过 `bin/scn login https://scion.opencsg.com` 完成交互登录，或用 `--credentials-file /绝对路径/credentials.json` 指定已有登录文件。凭据不写进提示词。
+需要 Python 3 和已登录的原生 **scn 0.1.33**。脚本使用你的原生 CLI 登录，必须通过 `--repo` 和 `--subject` 显式指定仓库及预期账号；它与 TeamX 页面里的受管登录分别配置，不会自动查找或复制 TeamX 私有凭据。已有原生登录可直接使用；没有时先通过 `bin/scn login https://scion.opencsg.com` 完成交互登录，或用 `--credentials-file /绝对路径/credentials.json` 指定已有登录文件。凭据不写进提示词。
 
 在 TeamX 仓库根目录执行：
 

@@ -19,7 +19,7 @@ architect 负责复杂需求的设计，developer 修改代码、测试并提交
 首次使用 Scion，按 [Scion 使用说明](../../../docs/scion.zh.md)完成登录、连接、成员工具和 Workspace 配置，再发送需求。
 
 1. 按[团队配置说明](../README.md)配置 DSH 和模型，启动 TeamX，新建「软件开发」Room。服务不自动加载 `.env`。
-2. 安装所选工具：GitLab 使用固定 glab 及 [teamx-gitlab](../../../tools/gitlab/README.zh.md)；Scion 使用固定 scn 0.1.13，可配套 [teamx-scion](../../../tools/scion/README.zh.md)。程序路径由服务配置，成员不自行搜索安装或登录。
+2. 安装所选工具：GitLab 使用固定 glab 及 [teamx-gitlab](../../../tools/gitlab/README.zh.md)；Scion 使用固定 scn 0.1.33，可配套 [teamx-scion](../../../tools/scion/README.zh.md)。程序路径由服务配置，成员不自行搜索安装或登录。
 3. 在「设置 → 平台连接」保存并验证对应连接。Scion 填写程序路径和实例，自动检测当前服务已有账号，或在页面用 PAT 登录；后台管理 profile ID。凭据不放进角色或消息。
 4. 在需要平台工具的成员「工具设置」中分别选择已验证连接并「应用」。每成员每工具独立绑定，展示实际账号和实例。工具开关不是平台权限沙箱。
 5. 在 Workspace 设置选择 Git / Scion、仓库和连接，并显式应用。每个 membership 独立初始化；clone 连接不自动启用成员工具。保留已有文件，回访不自动同步或切分支。详见 [Workspace 文档](../../../docs/workspace.zh.md)。

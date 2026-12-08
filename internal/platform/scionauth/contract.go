@@ -9,10 +9,12 @@ import (
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
-const CLIVersion = "0.1.13"
+const CLIVersion = "0.1.33"
 
 func ValidProfile(p platform.CLIProfile) bool {
-	return p.Version == 1 && p.Brand == "scion" && p.CLIVersion == CLIVersion && tool.OpaqueID(p.Profile) &&
+	// Saved profiles are credential evidence. Keep the previous release's
+	// evidence readable; execution still probes the current pinned CLI version.
+	return p.Version == 1 && p.Brand == "scion" && (p.CLIVersion == CLIVersion || p.CLIVersion == "0.1.13") && tool.OpaqueID(p.Profile) &&
 		filepath.IsAbs(p.Executable) && filepath.Clean(p.Executable) == p.Executable && !strings.ContainsAny(p.Executable, "\x00\r\n")
 }
 

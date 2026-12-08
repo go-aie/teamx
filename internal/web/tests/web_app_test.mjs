@@ -142,7 +142,7 @@ test("Scion connection discovers a managed account and saves its profile without
   await ui.el("connection-scion-executable").emit("change");
   ui.el("connection-scion-profile").value="c".repeat(32);
   await ui.el("connection-form").emit("submit");
-  assert.equal(item.provider,"scion");assert.equal(item.cli_profile.brand,"scion");assert.equal(item.cli_profile.cli_version,"0.1.13");
+  assert.equal(item.provider,"scion");assert.equal(item.cli_profile.brand,"scion");assert.equal(item.cli_profile.cli_version,"0.1.33");
   assert.equal(item.cli_profile.profile,"c".repeat(32));assert.equal(item.validation.username,"alice");
   assert.equal(ui.el("connection-validation").hidden,false);
   assert.equal(ui.el("connection-scion-profile").value,"c".repeat(32));

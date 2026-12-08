@@ -102,7 +102,8 @@ try {
       check(entry.archive.includes(dependency.version), `Archive version mismatch: ${name}/${t}`);
       if (name === 'scn') {
         sha(entry.binary_sha256);
-        check(/^https:\/\/api\.github\.com\/repos\/OpenCSGs\/scion\/releases\/assets\/\d+$/.test(entry.github_asset_api), `Invalid scn release API URL: ${t}`);
+        same(entry.scion_asset_api, entry.url, `scn release API URL mismatch: ${t}`);
+        same(entry.url, `https://scion.opencsg.com/api/v1/repos/OpenCSG/scion-team/scion/-/releases/${scn.tag}/assets/${entry.archive}`, `Invalid scn release API URL: ${t}`);
       }
     }
   }

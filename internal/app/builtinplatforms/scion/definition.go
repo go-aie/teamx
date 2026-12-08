@@ -22,7 +22,7 @@ func Definition() platforms.Definition {
 		Notifications: scion.NotificationCapabilities(),
 		Connection:    &platforms.Connection{Authentication: &platforms.Authentication{New: newAuthentication, Actions: []string{"discover", "login", "logout", "status", "cancel"}}, ValidMemberAccount: validMemberAccount, Bind: BindConnection, Normalize: registry.Normalize, ValidProfile: func(_ string, p platform.CLIProfile) bool { return scion.ValidProfile(p) }},
 		Tool: &platforms.Tool{Process: processAdapter(), Guidance: toolGuidance(), Executable: "teamx-scion", OverrideEnvironment: "TEAMX_SCION_BIN", Definition: tool.Definition{
-			Name: "scion", Description: "Scion native repository and Review CLI; uses account permissions", Version: "scn 0.1.13", Provider: "scion",
+			Name: "scion", Description: "Scion native repository and Review CLI; uses account permissions", Version: "scn " + scion.CLIVersion, Provider: "scion",
 			Environment: map[string]string{"SCION_ENDPOINT": "instance", "SCION_HUB": "instance", "SCION_CREDENTIALS_FILE": "credentials_file", "SCION_CREDENTIALS": "credential_mode", "SCION_NO_DAEMON": "no_daemon", "SCION_CONFIG_FILE": "config_file"},
 		}},
 	}

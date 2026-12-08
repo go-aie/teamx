@@ -23,7 +23,7 @@ import os,sys,json,time
 args=sys.argv[1:]
 base=os.path.dirname(os.path.realpath(sys.argv[0]))
 if args==['--version']:
- print('scn 0.1.13');sys.exit()
+ print('scn 0.1.33');sys.exit()
 assert 'SCION_TOKEN' not in os.environ
 path=os.environ['SCION_CREDENTIALS_FILE']
 origin=os.environ['SCION_ENDPOINT']

@@ -62,9 +62,9 @@ import fs from 'node:fs';
 const args = process.argv.slice(2);
 fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify(args));
 const input = fs.readFileSync(0, 'utf8');
-if (!input.includes('Authorization: Bearer private_test_token')) process.exit(3);
+if (!input.includes('Authorization: Bearer private_test.token-JWT_~')) process.exit(3);
 if (args.includes('--location-trusted')) process.exit(4);
-if (args.at(-1).endsWith('/2')) { process.stderr.write(input); process.exit(22); }
+if (args.at(-1).includes('-failure.tar.gz')) { process.stderr.write(input); process.exit(22); }
 fs.writeFileSync(args[args.indexOf('--output') + 1], 'verified archive');
 `, { mode: 0o755 });
   // A .mjs interpreter is not required for a Node shebang executable.
@@ -72,19 +72,25 @@ fs.writeFileSync(args[args.indexOf('--output') + 1], 'verified archive');
   const previous = process.env.PATH;
   process.env.PATH = bin + p.delimiter + previous;
   t.after(() => { process.env.PATH = previous; });
-  const entry = { archive: 'scn-0.1.13.tar.gz', sha256: hash('verified archive'), url: 'https://github.com/OpenCSGs/scion/releases/download/v0.1.13/scn-0.1.13.tar.gz',
-    github_asset_api: 'https://api.github.com/repos/OpenCSGs/scion/releases/assets/1' };
-  const options = { cache, offline: false, scnToken: 'private_test_token' };
+  const url = 'https://scion.opencsg.com/api/v1/repos/OpenCSG/scion-team/scion/-/releases/v0.1.33/assets/scn-v0.1.33-aarch64-apple-darwin.tar.gz';
+  const entry = { archive: 'scn-v0.1.33-aarch64-apple-darwin.tar.gz', sha256: hash('verified archive'), url, scion_asset_api: url };
+  const options = { cache, offline: false, scnToken: 'private_test.token-JWT_~' };
   assert.equal(fs.readFileSync(downloadDependency(entry, options), 'utf8'), 'verified archive');
   assert.ok(!fs.readFileSync(record, 'utf8').includes(options.scnToken));
+  assert.equal(JSON.parse(fs.readFileSync(record, 'utf8')).at(-1), url);
   assert.equal(downloadDependency(entry, { cache, offline: true }), p.join(cache, entry.sha256 + '-' + entry.archive));
   fs.writeFileSync(p.join(cache, entry.sha256 + '-' + entry.archive), 'corrupted');
   assert.throws(() => downloadDependency(entry, options), /Corrupt cache/);
   fs.rmSync(p.join(cache, entry.sha256 + '-' + entry.archive));
   assert.throws(() => downloadDependency(entry, { cache, offline: true }), /Offline cache missing/);
-  assert.throws(() => downloadDependency({ ...entry, github_asset_api: entry.github_asset_api.replace('/1', '/2') }, options), e => {
+  const failedURL = url.replace('.tar.gz', '-failure.tar.gz');
+  assert.throws(() => downloadDependency({ ...entry, url: failedURL, scion_asset_api: failedURL }, options), e => {
     assert.match(e.message, /Download failed/); assert.ok(!String(e).includes(options.scnToken)); return true;
   });
   assert.deepEqual(fs.readdirSync(cache), []);
-  assert.throws(() => downloadDependency({ ...entry, github_asset_api: 'https://other.invalid/releases/assets/1' }, options), /Invalid scn release API URL/);
+  for (const invalidURL of [url.replace('scion.opencsg.com', 'other.invalid'), url.replace('OpenCSG/scion-team/scion', 'other/repo'), url + '?token=unexpected']) {
+    assert.throws(() => downloadDependency({ ...entry, url: invalidURL, scion_asset_api: invalidURL }, options), /Invalid scn release API URL/);
+  }
+  assert.throws(() => downloadDependency({ ...entry, scion_asset_api: failedURL }, options), /Invalid scn release API URL/);
+  assert.throws(() => downloadDependency(entry, { ...options, scnToken: 'token\nheader' }), /Invalid scn release download token/);
 });

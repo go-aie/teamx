@@ -23,7 +23,7 @@ func fakeScn(t *testing.T, version, body string) string {
 	return path
 }
 
-const pinnedVersionScript = "printf 'scn 0.1.13\\n'; exit 0"
+const pinnedVersionScript = "printf 'scn 0.1.33\\n'; exit 0"
 
 func testApp(bin string) (*app, *bytes.Buffer, *bytes.Buffer) {
 	out, stderr := &bytes.Buffer{}, &bytes.Buffer{}

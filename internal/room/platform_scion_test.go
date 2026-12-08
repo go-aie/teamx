@@ -18,7 +18,7 @@ args=sys.argv[1:]
 base=os.path.dirname(os.path.realpath(sys.argv[0]))
 if '--help' in args or args==['--version']:
  assert 'SCION_CREDENTIALS_FILE' not in os.environ
- print('scn 0.1.13' if args==['--version'] else 'native help');sys.exit()
+ print('scn 0.1.33' if args==['--version'] else 'native help');sys.exit()
 assert 'SCION_TOKEN' not in os.environ
 assert 'MODEL_API_KEY' not in os.environ
 assert os.environ['SCION_HUB']==os.environ['SCION_ENDPOINT']

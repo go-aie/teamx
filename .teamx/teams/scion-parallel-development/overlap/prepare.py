@@ -64,7 +64,7 @@ class Scion:
         self.env = env
         self.prefix = ["--endpoint", args.endpoint, "--hub", args.endpoint, "--repo", args.repo, "--json"]
         version = self.command(["--version"], Path.cwd()).strip()
-        require(version == "scn 0.1.13", "scn 0.1.13 is required; pass --scn /absolute/path/scn")
+        require(version == "scn 0.1.33", "scn 0.1.33 is required; pass --scn /absolute/path/scn")
 
     def command(self, arguments, cwd):
         result = subprocess.run([self.executable, *arguments], cwd=cwd, env=self.env,
@@ -220,7 +220,7 @@ def prepare(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--publish", action="store_true", help="create and publish ONE new base branch")
-    parser.add_argument("--scn", help="native scn 0.1.13 executable path")
+    parser.add_argument("--scn", help="native scn 0.1.33 executable path")
     parser.add_argument("--endpoint", default="https://scion.opencsg.com")
     parser.add_argument("--repo", required=True, help="explicit canonical repository")
     parser.add_argument("--subject", required=True, help="expected native login subject")

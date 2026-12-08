@@ -6,7 +6,7 @@ export function scionSettingsFixture() {
   api.scion = [];
   api.platforms.push({id:"scion", name:"Scion", provider:"scion", supports_notifications:true,
     url:"https://scion.invalid", version:1, validation:{status:"valid",username:"alice"},
-    cli_profile:{version:1,brand:"scion",profile:"a".repeat(32),executable:"/service/scn",cli_version:"0.1.13"}});
+    cli_profile:{version:1,brand:"scion",profile:"a".repeat(32),executable:"/service/scn",cli_version:"0.1.33"}});
   api.tools.bindings.push({agent_id:"a",membership_id:"member-a",tool:"scion",platform_id:"scion"});
   api.hook = (path, body) => {
     if (path === "/v1/ui") return {managed:true,installation_id:"scion-settings",service_epoch:api.epoch,

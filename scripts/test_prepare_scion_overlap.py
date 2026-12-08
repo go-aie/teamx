@@ -23,7 +23,7 @@ state["model_secret_inherited"]="EXPERIMENT_API_KEY" in os.environ
 config.write_text(json.dumps(state))
 def emit(value):print(json.dumps(value))
 if args==["--version"]:
- print("scn 0.1.13");sys.exit(0)
+ print("scn 0.1.33");sys.exit(0)
 assert args[:7]==["--endpoint","https://scion.example.com","--hub","https://scion.example.com","--repo","demo/teamx-demo","--json"],args
 args=args[7:];command=args[0]
 if command=="whoami":emit({"subject":{"identity":"other","anonymous":"anonymous"}.get(state.get("mode"),"demo-user"),"endpoint":"https://other.invalid" if state.get("mode")=="instance" else "https://scion.example.com","auth_required":True})

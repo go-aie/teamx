@@ -160,7 +160,7 @@ test('a recent Scion card remains reachable without loading its original human m
 function scionLoginFixture({existing=false}={}) {
  const api=fixture('account');api.op.input={provider:'scion',kind:'account',origin:'https://scion.example'};api.op.draft={};
  api.platforms.splice(0);
- const profile={version:1,brand:'scion',profile:'c'.repeat(32),executable:'/service/scn',cli_version:'0.1.13'};
+ const profile={version:1,brand:'scion',profile:'c'.repeat(32),executable:'/service/scn',cli_version:'0.1.33'};
  if(existing)api.platforms.push({id:'old-account',version:7,name:'我的 Scion',provider:'scion',url:api.op.input.origin,cli_profile:{...profile,profile:'d'.repeat(32)},validation:{status:'failed',error_code:'credential_unavailable'},references:[]});
  api.loginResult={status:'succeeded',username:'alice',cli_profile:profile};api.verifyFailed=false;
  api.hook=(path,body)=>{
@@ -224,7 +224,7 @@ test('failed Scion login or verification never submits the selection',async()=>{
  const api=scionLoginFixture(),ui=await launch(api);await settle();
  api.loginResult={status:'failed',error_code:'login_failed'};await loginFromCard(ui);
  assert.equal(api.platforms.length,0);assert.equal(writes(api).length,0);
- api.loginResult={status:'succeeded',username:'alice',cli_profile:{version:1,brand:'scion',profile:'c'.repeat(32),executable:'/service/scn',cli_version:'0.1.13'}};
+ api.loginResult={status:'succeeded',username:'alice',cli_profile:{version:1,brand:'scion',profile:'c'.repeat(32),executable:'/service/scn',cli_version:'0.1.33'}};
  api.verifyFailed=true;await loginFromCard(ui);
  assert.equal(api.op.status,'waiting');assert.equal(writes(api).length,0);assert.match(card(ui).children[9].textContent,/核验失败/);
 });

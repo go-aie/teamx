@@ -2,13 +2,13 @@
 
 > 脱敏说明：历史验收身份和目标已通用化；原始回执保留在本地私有材料。示例值不表示示例环境已经验收，原结果与限制不变。
 
-`teamx-scion` 是只依赖 Go 标准库的原生 CLI 封装，每次先核对 **scn 0.1.13**，再原样执行命令。不导入 TeamX 内部包，不调用内部协议，不重写 Review API。通过 TeamX 开发与评审的首次配置见 [Scion 使用说明](../../docs/scion.zh.md)；本文维护安装、认证与执行细节。[接入方案](../../docs/SCION-SOFTWARE-DEVELOPMENT-PLAN.zh.md)的 S1–S4 已实施，真实流程与未验项见 [Scion 验证与待验项](../../docs/scion.zh.md#验证与待验项)。
+`teamx-scion` 是只依赖 Go 标准库的原生 CLI 封装，每次先核对 **scn 0.1.33**，再原样执行命令。不导入 TeamX 内部包，不调用内部协议，不重写 Review API。通过 TeamX 开发与评审的首次配置见 [Scion 使用说明](../../docs/scion.zh.md)；本文维护安装、认证与执行细节。[接入方案](../../docs/SCION-SOFTWARE-DEVELOPMENT-PLAN.zh.md)的 S1–S4 已实施，真实流程与未验项见 [Scion 验证与待验项](../../docs/scion.zh.md#验证与待验项)。
 
 ## 安装
 
-新的 standard／full 包包含固定 **scn 0.1.13**，与 `teamx-scion` 一起安装；core、旧包及源码运行可按下述方法自行提供原生程序。封装本身不自动下载、安装或升级。
+新的 standard／full 包包含固定 **scn 0.1.33**，与 `teamx-scion` 一起安装；core、旧包及源码运行可按下述方法自行提供原生程序。封装本身不自动下载、安装或升级。已保存的 0.1.13 连接资料继续作为账号凭据证据读取，实际执行仍须使用 0.1.33。
 
-[scn.lock.json](scn.lock.json) 固定官方 [GitHub v0.1.13 发布](https://github.com/OpenCSGs/scion/releases/tag/v0.1.13) 的四个平台归档、归档 SHA-256 和原生二进制 SHA-256；归档摘要已与该发布的 `SHA256SUMS` 核对。这与早期实例发布的 macOS arm64 归档是不同发布文件，不复用旧摘要。
+[scn.lock.json](scn.lock.json) 固定官方 [Scion v0.1.33 发布](https://scion.opencsg.com/OpenCSG/scion-team/scion/releases/v0.1.33) 的四个平台归档、归档 SHA-256 和原生二进制 SHA-256；归档摘要已与该发布的 `SHA256SUMS` 核对。不复用旧版本的归档或摘要。
 
 1. 下载与服务系统、架构对应的归档及 `SHA256SUMS`；需要登录的仓库使用有读取权限的账号，凭据不要写进命令参数、仓库或共享日志。
 2. 核对发布清单及 lock 中的摘要，检查压缩包内容，再解包到新的空目录。
@@ -54,7 +54,7 @@ bin/teamx-scion review comment --help
 | 变量 | 含义 |
 | --- | --- |
 | `SCION_ENDPOINT` | 明确的仓库服务地址 |
-| `SCION_HUB` | 明确的 Review Hub 地址；v0.1.13 默认推导至 7088，当前实例必须显式设置 |
+| `SCION_HUB` | 明确的 Review Hub 地址；TeamX 始终显式设置，不依赖 CLI 的默认推导 |
 | `SCION_REPO` | 仓库 canonical name，原生 `--repo` 也可指定 |
 | `SCION_CREDENTIALS_FILE` | 已登录的隔离凭据文件绝对路径；未提供时只使用本次临时空路径 |
 | `SCION_AUTHOR` | 明确的非秘密提交作者，如 `Developer <dev@example.com>`；也可使用原生 `--author` |
@@ -135,7 +135,7 @@ chmod 0600 "$scion_profile_root/credentials.json"
     "brand": "scion",
     "profile": "0123456789abcdef0123456789abcdef",
     "executable": "/absolute/path/teamx-scion",
-    "cli_version": "0.1.13"
+    "cli_version": "0.1.33"
   }
 }
 ```

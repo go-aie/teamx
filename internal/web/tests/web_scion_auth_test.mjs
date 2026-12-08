@@ -2,7 +2,7 @@ import {platformGuidance} from "./platform_guidance_fixture.mjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {launch,settle,withOnboarding} from "./web_app_harness.mjs";
-const profile=(id="a",executable="/service/scn")=>({version:1,brand:"scion",profile:id.repeat(32),executable,cli_version:"0.1.13"});
+const profile=(id="a",executable="/service/scn")=>({version:1,brand:"scion",profile:id.repeat(32),executable,cli_version:"0.1.33"});
 function fixture(){
  const api={calls:[],platforms:[],profiles:[{profile:"a".repeat(32),username:"alice"}],view:null,hook:null,async request(path,data){
   api.calls.push({path,data:structuredClone(data)});
@@ -267,8 +267,8 @@ test("Scion opens the PAT form only from login and clears a cancelled draft",asy
  assert.equal(ui.el("connection-scion-login-panel").hidden,false);
 });
 
-test("managed Scion discovery preserves saved profile evidence and omits historical execution choices",async()=>{
- const api=fixture(),old=profile("a","/removed-release/scn");
+test("managed Scion discovery preserves saved profile evidence across CLI upgrades and omits historical execution choices",async()=>{
+ const api=fixture(),old={...profile("a","/removed-release/scn"),cli_version:"0.1.13"};
  api.platforms=[{id:"c".repeat(32),name:"Scion",provider:"scion",url:"https://scion.example",version:2,cli_profile:old,validation:{status:"valid",username:"alice"},references:[]}];
  api.hook=(path)=>{
   if(path.startsWith("/v1/platforms?"))return {platforms:structuredClone(api.platforms),scion_managed_program:true};

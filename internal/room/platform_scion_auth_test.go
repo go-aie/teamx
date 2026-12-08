@@ -14,7 +14,7 @@ import os,sys,json,time
 from pathlib import Path
 a=sys.argv[1:];root=Path(__file__).parent
 assert 'SCION_TOKEN' not in os.environ
-if a==['--version']:print('scn 0.1.13');sys.exit()
+if a==['--version']:print('scn 0.1.33');sys.exit()
 f=Path(os.environ['SCION_CREDENTIALS_FILE']);origin=os.environ['SCION_ENDPOINT']
 assert os.environ['SCION_HUB']==origin
 if a==['--json','login',origin,'--with-token']:

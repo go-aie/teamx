@@ -15,7 +15,7 @@ import (
 func TestPinnedScnOffline(t *testing.T) {
 	bin := os.Getenv("TEAMX_SCN_BIN")
 	if bin == "" {
-		t.Skip("set TEAMX_SCN_BIN to the verified scn 0.1.13 release")
+		t.Skip("set TEAMX_SCN_BIN to the verified scn 0.1.33 release")
 	}
 	for _, args := range [][]string{
 		{"--version"}, {"--help"}, {"help", "review"}, {"--json", "review", "show", "--help"},

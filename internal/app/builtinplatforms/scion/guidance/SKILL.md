@@ -9,7 +9,7 @@ recovery, not credential searches, direct scn execution or another account.
 
 ## Read and assist
 
-The fixed tool is scn 0.1.13, with native JSON, stdout/stderr and exit status.
+The fixed tool is scn 0.1.33, with native JSON, stdout/stderr and exit status.
 The selected connection supplies instance and Hub. There is no GitLab MR/PR shim.
 For reads without a work copy, name the verified repository explicitly:
 

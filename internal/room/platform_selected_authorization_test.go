@@ -107,7 +107,7 @@ func (a *selectedScionAuthorization) Login(ctx context.Context, e platforms.Conn
 	if e.DataRoot != a.root || origin != "https://scion.invalid" || pat.Reveal() != "selected-pat" || execution.Executable != "/selected/scn" {
 		return platform.CLIProfile{}, platform.Validation{}, ErrIdentity
 	}
-	return platform.CLIProfile{Version: 1, Brand: "scion", CLIVersion: "0.1.13", Profile: id, Executable: execution.Executable}, platform.Validation{Username: "selected"}, nil
+	return platform.CLIProfile{Version: 1, Brand: "scion", CLIVersion: "0.1.33", Profile: id, Executable: execution.Executable}, platform.Validation{Username: "selected"}, nil
 }
 func (a *selectedScionAuthorization) Logout(e platforms.ConnectionEnvironment, origin string, p platform.CLIProfile) error {
 	a.logout.Add(1)
@@ -215,7 +215,7 @@ func TestSelectedAuthorizationMissingCapabilityHasNoFallback(t *testing.T) {
 				input = profileAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, Executable: p.Executable, Brand: p.Brand}
 			}
 			if provider == "scion" && action == "logout" {
-				profile := platform.CLIProfile{Version: 1, Brand: "scion", CLIVersion: "0.1.13", Profile: strings.Repeat("c", 32), Executable: "/selected/scn"}
+				profile := platform.CLIProfile{Version: 1, Brand: "scion", CLIVersion: "0.1.33", Profile: strings.Repeat("c", 32), Executable: "/selected/scn"}
 				input = scionAuthRequest{ServiceEpoch: m.epoch, Caller: humanCaller, URL: "https://scion.invalid", Profile: &profile}
 			}
 			if provider == "gitlab" && action == "prepare" {

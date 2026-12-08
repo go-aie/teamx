@@ -56,7 +56,7 @@ export function createScionConnection({ env, runtime, connectionsUI, settingsUI,
   function scionProfileDraft() {
     const saved = connectionsUI.platforms.selected?.cli_profile;
     if (managedProgram() && saved?.brand === "scion" && saved.profile === $("connection-scion-profile").value.trim()) return {...saved};
-    return {version:1, executable:$("connection-scion-executable").value.trim(), profile:$("connection-scion-profile").value.trim(), brand:"scion", cli_version:"0.1.13"}; }
+    return {version:1, executable:$("connection-scion-executable").value.trim(), profile:$("connection-scion-profile").value.trim(), brand:"scion", cli_version:"0.1.33"}; }
 
   function renderScionAccount() {
     if (disposed) return;

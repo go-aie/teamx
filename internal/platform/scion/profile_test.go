@@ -29,7 +29,7 @@ func profileFixture(t *testing.T) (string, platform.CLIProfile, string) {
 	script := `#!/usr/bin/env -S python3 -S
 import os,sys,json
 if sys.argv[1:]==['--version']:
- print('scn 0.1.13');sys.exit()
+ print('scn 0.1.33');sys.exit()
 assert 'SCION_TOKEN' not in os.environ
 assert os.environ['SCION_CONFIG_FILE'].startswith(os.path.dirname(os.environ['SCION_CREDENTIALS_FILE']))
 assert os.environ['SCION_HUB']==os.environ['SCION_ENDPOINT']
@@ -72,6 +72,32 @@ func TestProfileEvidenceAndSnapshotIdentity(t *testing.T) {
 	}
 	if got := VerifyProfile(context.Background(), root, origin, p, Definition(p.Executable)); got.ErrorCode != "credential_unavailable" {
 		t.Fatal(got)
+	}
+}
+
+func TestLegacyProfileRequiresCurrentPinnedCLI(t *testing.T) {
+	root, p, file := profileFixture(t)
+	p.CLIVersion = "0.1.13"
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := VerifyProfile(context.Background(), root, origin, p, Definition(p.Executable))
+	if got.Status != "valid" || got.Account.ID.Value != "alice" {
+		t.Fatalf("saved profile was rejected after CLI upgrade: %+v", got)
+	}
+	if _, err := Prepare(context.Background(), root, origin, p, got.Account, t.TempDir(), Definition(p.Executable)); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(file)
+	if err != nil || string(after) != string(before) {
+		t.Fatal("CLI upgrade changed saved credentials", err)
+	}
+	if err := os.WriteFile(p.Executable, []byte("#!/bin/sh\nprintf 'scn 0.1.13\\n'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got := VerifyProfile(context.Background(), root, origin, p, Definition(p.Executable)); got.ErrorCode != "cli_version_mismatch" {
+		t.Fatalf("legacy CLI was accepted: %+v", got)
 	}
 }
 
@@ -140,7 +166,7 @@ func TestDestinationAndOperatorArguments(t *testing.T) {
 		{"clone", "http://scion.invalid/repo", "dir"},
 		{"remote", "set-url", "origin", "https://evil.invalid/repo"},
 		{"--json", "login", origin}, {"token", "ls"}, {"config", "set", "x", "y"}, {"daemon", "run"},
-		{"self-update", "--version", "v0.1.13"}, {"-qC", "/tmp", "login", origin},
+		{"self-update", "--version", "v0.1.33"}, {"-qC", "/tmp", "login", origin},
 	} {
 		if Help(args) || ValidateArguments(origin, args) == nil {
 			t.Fatal("unsafe arguments accepted", args)

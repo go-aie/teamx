@@ -15,7 +15,7 @@ mode=(root/'mode').read_text()
 assert 'SCION_TOKEN' not in os.environ
 assert 'MODEL_API_KEY' not in os.environ
 if a==['--version']:
- print('scn 0.2.0' if mode=='version' else 'scn 0.1.13');sys.exit()
+ print('scn 0.2.0' if mode=='version' else 'scn 0.1.33');sys.exit()
 assert os.environ['SCION_HUB']==os.environ['SCION_ENDPOINT']
 assert os.environ['SCION_CREDENTIALS']=='file'
 assert os.environ['SCION_NO_DAEMON']=='1'

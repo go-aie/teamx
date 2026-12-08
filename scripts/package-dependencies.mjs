@@ -47,10 +47,10 @@ export function downloadDependency(entry, { cache, offline, scnToken = '' }) {
   must(!offline, `Offline cache missing: ${entry.archive}`);
   console.log(`Downloading pinned ${entry.archive}`);
   const tmp = path + `.${process.pid}.tmp`;
-  const authenticated = entry.github_asset_api && scnToken;
+  const authenticated = entry.scion_asset_api && scnToken;
   if (authenticated) {
-    must(/^https:\/\/api\.github\.com\/repos\/OpenCSGs\/scion\/releases\/assets\/\d+$/.test(entry.github_asset_api), 'Invalid scn release API URL');
-    must(/^[A-Za-z0-9_]+$/.test(scnToken), 'Invalid scn release download token');
+    must(/^https:\/\/scion\.opencsg\.com\/api\/v1\/repos\/OpenCSG\/scion-team\/scion\/-\/releases\/v\d+\.\d+\.\d+\/assets\/scn-v\d+\.\d+\.\d+-[A-Za-z0-9_-]+\.tar\.gz$/.test(entry.scion_asset_api) && entry.scion_asset_api === entry.url, 'Invalid scn release API URL');
+    must(/^[A-Za-z0-9._~-]+$/.test(scnToken), 'Invalid scn release download token');
   }
   try {
     const args = [
@@ -72,7 +72,7 @@ export function downloadDependency(entry, { cache, offline, scnToken = '' }) {
       '--output',
       tmp,
       ...(authenticated ? ['--config', '-', '--header', 'Accept: application/octet-stream'] : []),
-      authenticated ? entry.github_asset_api : entry.url
+      authenticated ? entry.scion_asset_api : entry.url
     ];
     try {
       run('curl', args, authenticated ? {
@@ -80,7 +80,7 @@ export function downloadDependency(entry, { cache, offline, scnToken = '' }) {
         stdio: ['pipe', 'pipe', 'pipe']
       } : {});
     } catch {
-      throw Error(`Download failed: ${entry.archive}. ${entry.github_asset_api ? "For private Scion releases set TEAMX_SCN_DOWNLOAD_TOKEN, or " : "Please "}prefill ${path} with the verified archive.`);
+      throw Error(`Download failed: ${entry.archive}. ${entry.scion_asset_api ? "For private Scion releases set TEAMX_SCN_DOWNLOAD_TOKEN, or " : "Please "}prefill ${path} with the verified archive.`);
     }
     must(
       hash(fs.readFileSync(tmp)) === entry.sha256,

@@ -4,7 +4,7 @@ architect 拆解并分配任务，developer-a、developer-b、developer-c 在独
 
 ## 使用
 
-1. 配置可用的 DSH、默认模型和 scn 0.1.13，复用已有、验证通过的 Scion 平台。
+1. 配置可用的 DSH、默认模型和 scn 0.1.33，复用已有、验证通过的 Scion 平台。
 2. 新建「Scion 并行开发」Room，为四个成员分别启用该平台的工具。
 3. 在 Workspace 中选择测试仓库、基线分支及平台，应用并等待各成员的独立副本准备完成。
 4. 在 Room 明确需求和允许发布的任务分支范围，由 architect 分配后开始；查看三项开发交付、集成版本与测试结果。

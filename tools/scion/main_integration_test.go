@@ -33,12 +33,12 @@ func TestNativeArgumentsStreamsAndExitCodes(t *testing.T) {
 func TestVersionGate(t *testing.T) {
 	for _, tc := range []struct{ name, version string }{
 		{"wrong", "printf 'scn 0.1.14\\n'; exit 0"},
-		{"extra-output", "printf 'scn 0.1.13 unexpected\\n'; exit 0"},
+		{"extra-output", "printf 'scn 0.1.33 unexpected\\n'; exit 0"},
 		{"failed", "printf 'secret-native-probe-error' >&2; exit 5"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, out, stderr := testApp(fakeScn(t, tc.version, "printf 'BUSINESS EXECUTED'"))
-			if code := a.run(context.Background(), []string{"review", "create"}); code != 127 || out.Len() != 0 || !strings.Contains(stderr.String(), "require scn 0.1.13") || strings.Contains(stderr.String(), "secret") {
+			if code := a.run(context.Background(), []string{"review", "create"}); code != 127 || out.Len() != 0 || !strings.Contains(stderr.String(), "require scn 0.1.33") || strings.Contains(stderr.String(), "secret") {
 				t.Fatalf("version gate: code=%d out=%q stderr=%q", code, out, stderr)
 			}
 		})

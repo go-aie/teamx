@@ -655,19 +655,19 @@
       "archive_selection": "P2 selects the official .lzma asset for darwin-arm64 from the same fixed release after tar.gz HTTP 504; other targets retain tar.gz. All target SHA-256 values are fixed before assembly; no automatic format/source fallback."
     },
     "scn": {
-      "version": "0.1.13",
+      "version": "0.1.33",
       "contract": "tools/scion/scn.lock.json",
       "status": "included",
       "included_profiles": [
         "standard",
         "full"
       ],
-      "expected_version": "scn 0.1.13",
+      "expected_version": "scn 0.1.33",
       "license": {
         "spdx": "Apache-2.0",
         "file": "packaging/licenses/scn-Apache-2.0.txt",
         "sha256": "8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb",
-        "source": "https://github.com/OpenCSGs/scion/blob/v0.1.13/LICENSE"
+        "source": "https://scion.opencsg.com/OpenCSG/scion-team/scion/blob/v0.1.33/LICENSE"
       },
       "blockers": []
     }

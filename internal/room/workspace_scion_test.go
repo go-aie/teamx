@@ -15,7 +15,7 @@ import os,sys,json,time
 args=sys.argv[1:];root=os.path.dirname(os.path.realpath(sys.argv[0]))
 assert 'SCION_TOKEN' not in os.environ
 assert 'MODEL_API_KEY' not in os.environ
-if args==['--version']:print('scn 0.1.13');sys.exit()
+if args==['--version']:print('scn 0.1.33');sys.exit()
 origin=os.environ['SCION_ENDPOINT'];assert os.environ['SCION_HUB']==origin
 path=os.environ['SCION_CREDENTIALS_FILE'];subject=json.load(open(path))[origin]
 if args[:2]==['--json','whoami']:
