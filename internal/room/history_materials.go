@@ -87,11 +87,15 @@ func (s *inputSession) historyReadMaterials(ctx context.Context, h *historyQueri
 		Entries  []map[string]json.RawMessage `json:"entries"`
 		Next     string                       `json:"next_cursor,omitempty"`
 		Warnings []string                     `json:"warnings,omitempty"`
+		Stop     string                       `json:"stop_reason,omitempty"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, err
 	}
 	p := &historyPage{body: body}
+	if out.Stop != "" {
+		return p, nil
+	}
 	v := q.streams[0]
 	end := len(v.locations) - offset
 	var room RoomSnapshot
@@ -195,6 +199,9 @@ func (s *inputSession) historyReadMaterials(ctx context.Context, h *historyQueri
 		}
 		out.Entries = out.Entries[1:]
 		out.Next = q.cursor(offset + len(out.Entries))
+		if out.Next == "" {
+			return &historyPage{body: historyBudgetStop(q.tool)}, nil
+		}
 	}
 	// Drop image blocks unused after the final text budget and remap
 	// every index to the actual MCP content array.

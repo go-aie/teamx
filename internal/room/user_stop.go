@@ -11,15 +11,17 @@ import (
 // the event publication intent here too, so a crash/lost reply can be repaired
 // with the same Room event rather than a second notification system.
 type userStop struct {
-	ExecutionID uint64    `json:"execution_id"`
-	Turn        uint64    `json:"turn"`
-	Generation  string    `json:"generation,omitempty"`
-	Actor       Author    `json:"actor"`
-	Name        string    `json:"name,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	Outcome     string    `json:"outcome,omitempty"`
-	FinishedAt  time.Time `json:"finished_at,omitempty"`
-	Published   bool      `json:"published,omitempty"`
+	WorkID           string    `json:"work_id,omitempty"`
+	ExpectedRevision uint64    `json:"expected_revision,omitempty"`
+	ExecutionID      uint64    `json:"execution_id"`
+	Turn             uint64    `json:"turn"`
+	Generation       string    `json:"generation,omitempty"`
+	Actor            Author    `json:"actor"`
+	Name             string    `json:"name,omitempty"`
+	CreatedAt        time.Time `json:"created_at"`
+	Outcome          string    `json:"outcome,omitempty"`
+	FinishedAt       time.Time `json:"finished_at,omitempty"`
+	Published        bool      `json:"published,omitempty"`
 }
 
 const (
@@ -64,6 +66,9 @@ func (m *MemberAgent) publishUserStop(ctx context.Context) error {
 	}
 	// An interrupted service may have saved the intent without saving the
 	// result. Inactivity alone is not proof that the execution settled.
+	if r.Outcome == "" && r.WorkID != "" {
+		return ErrBusy
+	}
 	if r.Outcome == "" {
 		m.finishUserStop(false)
 		r = m.userStop
@@ -78,6 +83,12 @@ func (m *MemberAgent) publishUserStop(ctx context.Context) error {
 	target := "当前执行"
 	if r.Name != "" {
 		target = "「" + r.Name + "」当前执行"
+	}
+	if r.WorkID != "" {
+		target = "本次处理"
+		if r.Name != "" {
+			target = "「" + r.Name + "」本次处理"
+		}
 	}
 	summary := "用户已停止" + target
 	if r.Outcome != userStopConfirmed {

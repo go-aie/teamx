@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/calendar"
+	"github.com/go-aie/teamx/internal/inputstream"
 )
 
 type calendarQuery struct {
@@ -221,7 +222,14 @@ func (s *service) calendarCallView(ctx context.Context, op string, data json.Raw
 		if err := decodeRequestJSON(string(data), &q); err != nil {
 			return nil, err
 		}
+		recoveringInput, err := s.store.recoveringInputWork(id, inputstream.Execution{Generation: binding.Generation, Turn: binding.Turn})
+		if err != nil {
+			return nil, err
+		}
 		return h.call(ctx, false, func(_ context.Context, state *calendar.State) (any, error) {
+			if r := state.Runs[q.RunID]; recoveringInput && r != nil && r.Status == "queued" {
+				return nil, calendar.Fail("run_busy", "run_id", "finish input recovery before claiming another scheduled run")
+			}
 			r, err := state.Claim(q.RunID, binding, id.MembershipID, time.Now().UTC())
 			if err != nil {
 				return nil, err

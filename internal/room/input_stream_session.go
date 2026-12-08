@@ -22,6 +22,8 @@ type inputSession struct {
 	service    *service
 	storage    *platformInputStorage
 	execution  inputstream.Execution
+	workMu     sync.RWMutex
+	workID     string // Bound by the persisted running checkpoint, never tool arguments.
 	images     bool
 	validate   func(context.Context) error // Original lifecycle/access/Session gate.
 }
@@ -67,6 +69,16 @@ func newInputSession(ctx context.Context, svc *service, p *platformInputStorage,
 	agent, err := p.store.runningTurnLocked(p.id, turn)
 	if err != nil {
 		return nil, err
+	}
+	if agent.Turn.WorkID != "" {
+		work, err := p.loadContinuationLocked()
+		if err != nil {
+			return nil, err
+		}
+		if work.WorkID != agent.Turn.WorkID || work.CurrentExecution != s.execution || workExecution(agent.Turn) != s.execution || work.Closure != nil {
+			return nil, ErrIdentity
+		}
+		s.workID = work.WorkID
 	}
 	if p.generation != "" && p.generation != generation {
 		old, err := p.engine().Execution.State(inputstream.Execution{Generation: p.generation, Turn: turn})
@@ -189,4 +201,20 @@ func (s *inputSession) mutateInput(ctx context.Context, fn func(*inputstream.Rep
 		return err
 	}
 	return p.result(fn(p.repository))
+}
+
+// Late Calendar/input association is published by the input owner while other
+// admitted tools may still inspect the same execution.
+func (s *inputSession) inputWorkID() string {
+	if s == nil {
+		return ""
+	}
+	s.workMu.RLock()
+	defer s.workMu.RUnlock()
+	return s.workID
+}
+func (s *inputSession) setInputWorkID(id string) {
+	s.workMu.Lock()
+	s.workID = id
+	s.workMu.Unlock()
 }

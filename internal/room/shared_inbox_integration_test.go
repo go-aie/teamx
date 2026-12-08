@@ -247,6 +247,18 @@ func TestSharedInboxConsumedMemberReleaseWithoutLoadedOwner(t *testing.T) {
 	if err := confirm(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	// A confirmed read now protects an unfinished input work. This fixture
+	// exercises release after normal handling, including an unloaded owner.
+	{
+		agent, err := s.store.LoadAgent(a.storage.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent.Turn.Status, agent.Turn.EndKind = "completed", "end_turn"
+		if err := s.store.SaveAgent(agent); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := s.store.retireMemberInputs(t.Context(), members[0].MembershipID); err != nil {
 		t.Fatal(err)
 	}
@@ -263,6 +275,14 @@ func TestSharedInboxConsumedMemberReleaseWithoutLoadedOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := confirm(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	agent, err := s.store.LoadAgent(b.storage.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.Turn.Status, agent.Turn.EndKind = "completed", "end_turn"
+	if err := s.store.SaveAgent(agent); err != nil {
 		t.Fatal(err)
 	}
 	if err := maintainSharedAndWait(t.Context(), h.m, s); err != nil {

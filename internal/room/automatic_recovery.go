@@ -120,6 +120,21 @@ func (s *service) requestMemberRecovery(ctx context.Context, id MemberIdentity, 
 // Called after the platform lifecycle gate has cancelled and joined admitted
 // calls. Unknown receipts must be resolved before work can be reoffered.
 func (s *service) checkSessionRecovery(id MemberIdentity) error {
+	if s.unifiedInputs {
+		if p := s.store.continuationInputHandle(id); p != nil && p.continuation.Load() != nil {
+			if err := p.run(context.Background(), "work_context", func(context.Context) error {
+				p.store.mu.Lock()
+				defer p.store.mu.Unlock()
+				v, err := p.loadContinuationLocked()
+				if err != nil || v.Closure != nil {
+					return err
+				}
+				return p.continuationBarrierLocked(v)
+			}); err != nil {
+				return fmt.Errorf("input work delivery requires settlement: %w", err)
+			}
+		}
+	}
 	agent, err := s.store.LoadAgent(id)
 	if err != nil {
 		return err

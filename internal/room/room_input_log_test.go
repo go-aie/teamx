@@ -61,6 +61,12 @@ func TestRoomInputClearProtectsDurablePageAcrossRestart(t *testing.T) {
 	if err := s.coordinate(h.ctx, func(r inputstream.ExecutionStorage) error { return r.Seal(s.execution) }); err != nil {
 		t.Fatal(err)
 	}
+	// Native settlement releases the page; unfinished input work still retains
+	// its body until a matching terminal result closes the continuation.
+	roomError[ClearReceipt](t, h, clear, ErrBusy)
+	if err := finishContinuationTest(h, s, "completed"); err != nil {
+		t.Fatal(err)
+	}
 	roomCall[ClearReceipt](t, h, clear)
 	h.reload(t, true)
 	state, err := h.store.LoadRoom()

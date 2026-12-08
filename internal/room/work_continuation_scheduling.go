@@ -1,0 +1,234 @@
+package room
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/go-aie/teamx/internal/agent/dsh"
+	"github.com/go-aie/teamx/internal/inputstream"
+)
+
+func workContinuationDelay(attempt int) time.Duration {
+	return [...]time.Duration{15 * time.Second, time.Minute, 5 * time.Minute}[min(max(attempt, 0), 2)]
+}
+
+type continuationSchedulingStore interface {
+	prepareInputWork(context.Context, MemberIdentity, inputstream.Execution, *workContinuationView) (workContinuation, error)
+	reserveInputWork(context.Context, MemberIdentity, inputstream.Execution, string) error
+	grantInputWork(context.Context, MemberIdentity, *workContinuationView, time.Time) error
+}
+
+// Calendar keeps its own run state; this only limits new work during input
+// recovery, using the same durable association as Prompt preparation.
+func (s *Store) recoveringInputWork(id MemberIdentity, e inputstream.Execution) (bool, error) {
+	if s.continuationStatus(id) == nil {
+		return false, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, err := s.loadMemberContinuationLocked(id)
+	if err != nil {
+		return false, err
+	}
+	return v.Closure == nil && v.CurrentExecution == e && v.Origin.Execution != e, nil
+}
+
+func (m *MemberAgent) pendingContinuation() *workContinuationView {
+	if m.Inputs == nil {
+		return nil
+	}
+	if store, ok := m.Store.(continuationControlStore); ok {
+		return store.continuationStatus(m.Options.MemberIdentity)
+	}
+	return nil
+}
+
+// An open root owns this member's input admission, including when newer input
+// or Calendar work arrives. The original scheduler still owns every slot.
+func (m *MemberAgent) workReady() bool {
+	if v := m.pendingContinuation(); v != nil {
+		return m.continuationReady(v)
+	}
+	return m.roomReady() || m.inboxReady() || m.AdditionalWorkReady != nil && m.AdditionalWorkReady()
+}
+func (m *MemberAgent) continuationReady(v *workContinuationView) bool {
+	if !m.continuationEligible(v) {
+		return false
+	}
+	t := m.state.Turn
+	// A completed original rotation is the authority for a replacement target.
+	// The input root remains bound to the old attempt until the next checkpoint.
+	if m.continuationRotated(v) {
+		return true
+	}
+	return v.Execution.Generation == m.currentGeneration &&
+		(m.session != nil && (t.EndKind == "max_tokens" || t.EndKind == "max_turn_requests" || t.EndKind == "cancelled") || m.ResumeContinuation)
+}
+
+func (m *MemberAgent) continuationRotated(v *workContinuationView) bool {
+	r := m.rotationRecord
+	return r != nil && r.Phase == "completed" && r.From == v.Execution.Generation && r.To == m.currentGeneration
+}
+
+// Shared by Prompt admission and backend preparation. A pending root must not
+// rotate a backend during backoff, after exhaustion, or through an input gate.
+// Backend settlement and business outcome checks remain in the original owners.
+func (m *MemberAgent) continuationEligible(v *workContinuationView) bool {
+	t := m.state.Turn
+	return m.enabled && v.State != "blocked" && v.AutoResumeAttempts < 3 && !m.now().Before(v.NextAt) &&
+		!m.inboxPolling && m.inputStatus != nil && m.inputStatus.Blocked == "" &&
+		(m.sessionRecovery == nil || !m.sessionRecovery.Blocked &&
+			(!(m.RecoveryPending || m.sessionRecovery.Stage != "backend") || !m.now().Before(m.sessionRecovery.NextAt))) &&
+		t != nil && t.WorkID == v.WorkID && workExecution(t) == v.Execution && t.StopIntent != stopIntentUser &&
+		(t.Status == "failed" || t.Status == "interrupted") &&
+		(m.userStop == nil || m.userStop.WorkID != v.WorkID && m.userStop.Turn != t.Number)
+}
+func (m *MemberAgent) healthyContinuation(w *memberTurn) bool {
+	t := w.state.Turn
+	return !m.fault && w.session != nil && !w.stopRequested && !w.userStopped.Load() && t != nil && t.WorkID != "" &&
+		(t.EndKind == "max_tokens" || t.EndKind == "max_turn_requests")
+}
+func (m *MemberAgent) grantContinuation() error {
+	v := m.pendingContinuation()
+	if v == nil {
+		return nil
+	}
+	store, ok := m.Store.(continuationSchedulingStore)
+	if !ok {
+		return ErrIdentity
+	}
+	return store.grantInputWork(m.owner, m.Options.MemberIdentity, v, m.now())
+}
+
+func (s *Store) prepareInputWork(ctx context.Context, id MemberIdentity, e inputstream.Execution, expected *workContinuationView) (workContinuation, error) {
+	p := s.continuationInputHandle(id)
+	if p == nil {
+		return workContinuation{}, ErrIdentity
+	}
+	var work string
+	var revision uint64
+	if expected != nil {
+		work, revision = expected.WorkID, expected.Revision
+	}
+	return p.prepareContinuation(ctx, e, work, revision)
+}
+func (s *Store) reserveInputWork(ctx context.Context, id MemberIdentity, e inputstream.Execution, work string) error {
+	p := s.continuationInputHandle(id)
+	if p == nil {
+		return ErrIdentity
+	}
+	return p.run(ctx, "work_context", func(context.Context) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err := p.checkLocked(); err != nil {
+			return err
+		}
+		v, err := p.loadContinuationLocked()
+		if err != nil {
+			return err
+		}
+		a, err := p.loadContinuationAgentLocked()
+		if err != nil {
+			return err
+		}
+		control, err := s.loadSchedulingLocked(id)
+		if err != nil {
+			return err
+		}
+		if v.Closure != nil || v.WorkID != work || v.CurrentExecution != e || a.Turn == nil || a.Turn.Status != "running" || a.Turn.WorkID != work || workExecution(a.Turn) != e || v.AutoResumeAttempts >= 3 || control.UserStop != nil && (control.UserStop.WorkID == work || control.UserStop.Turn == e.Turn) {
+			return ErrBusy
+		}
+		v.AutoResumeAttempts++
+		return p.saveContinuationLocked(v)
+	})
+}
+func (s *Store) grantInputWork(ctx context.Context, id MemberIdentity, expected *workContinuationView, now time.Time) error {
+	p := s.continuationInputHandle(id)
+	if p == nil {
+		return ErrIdentity
+	}
+	return p.run(ctx, "work_context", func(context.Context) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err := p.checkLocked(); err != nil {
+			return err
+		}
+		v, err := p.loadContinuationLocked()
+		if err != nil {
+			return err
+		}
+		if v.Closure != nil || v.WorkID != expected.WorkID || v.Revision != expected.Revision || v.RetryGrants == ^uint64(0) {
+			return ErrConflict
+		}
+		a, err := p.loadContinuationAgentLocked()
+		if err != nil {
+			return err
+		}
+		if a.Turn == nil || a.Turn.WorkID != v.WorkID || workExecution(a.Turn) != v.CurrentExecution || a.Turn.Status == "running" {
+			return ErrBusy
+		}
+		control, err := s.loadSchedulingLocked(id)
+		if err != nil {
+			return err
+		}
+		if control.UserStop != nil && control.UserStop.WorkID == v.WorkID {
+			return ErrBusy
+		}
+		v.AutoResumeAttempts, v.NextAt = 0, now
+		v.RetryGrants++
+		v.LastRetryAt = now
+		return p.saveContinuationLocked(v)
+	})
+}
+
+// Structured, pure budget/refusal stops only. A joined protocol, storage or
+// cleanup error must never acquire the healthy Session continuation exemption.
+func workTurnEndKind(backend Backend, err error) string {
+	if err == nil {
+		return "end_turn"
+	}
+	if policy, ok := backend.(interface{ workEndKind(error) string }); ok {
+		return policy.workEndKind(err)
+	}
+	return ""
+}
+func (b dshBackend) workEndKind(err error) string {
+	reason := ""
+	var walk func(error) bool
+	walk = func(e error) bool {
+		if e == errBackendPaused {
+			return true
+		}
+		if stop, ok := e.(*dsh.StopError); ok {
+			if stop.Reason != "max_tokens" && stop.Reason != "max_turn_requests" && stop.Reason != "refusal" {
+				return false
+			}
+			if reason != "" && reason != stop.Reason {
+				return false
+			}
+			reason = stop.Reason
+			return true
+		}
+		switch e := e.(type) {
+		case interface{ Unwrap() []error }:
+			for _, child := range e.Unwrap() {
+				if !walk(child) {
+					return false
+				}
+			}
+			return true
+		case interface{ Unwrap() error }:
+			return walk(e.Unwrap())
+		}
+		return false
+	}
+	if errors.Is(err, errBackendDisabled) || !walk(err) {
+		return ""
+	}
+	return reason
+}
+
+// A joined owned close permits lazy reopening of this same generation only
+// through the adapter's original resume/configuration checks.
+func (b dshBackend) afterOwnedClose() Backend { b.recover = true; return b }

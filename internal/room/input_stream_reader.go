@@ -139,6 +139,12 @@ func (s *inputSession) readPage(ctx context.Context, q inputstream.ReadRequest, 
 	if a.Phase == "failed_before_output" {
 		return fail(fmt.Errorf("%w: %s", inputstream.ErrBlocked, a.Failure))
 	}
+	if err := s.recordContinuationPage(ctx, a); err != nil {
+		if errors.Is(err, errWorkContextCapacity) {
+			err = errors.Join(err, &inputSourceUnavailable{Reason: "work_context_capacity"})
+		}
+		return fail(err)
+	}
 	if a.Phase == "reserved" {
 		prepare := s.preparePlatformPage
 		if roomRead {

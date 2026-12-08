@@ -30,6 +30,7 @@ type platformInputStorage struct {
 	maintenanceNext   int
 	owner             actorx.Addr
 	operations        atomic.Uint64
+	continuation      atomic.Pointer[workContinuationView]
 	projection        atomic.Pointer[inputProjection]
 	catalogs          []*inputstream.Catalog
 	generation        string
@@ -155,6 +156,9 @@ func (s *Store) openPlatformInputStorage(id MemberIdentity, adapters map[notific
 		return nil, err
 	} else if exists {
 		handle.generation = state.Execution.Generation
+	}
+	if err := handle.initializeContinuationLocked(); err != nil {
+		return nil, err
 	}
 	if s.inputOwners.runtime == nil {
 		s.inputOwners.runtime, err = actorx.NewRuntime(context.Background(), actorx.WithInstanceLimit(maxMembers+1))

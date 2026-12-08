@@ -129,7 +129,7 @@ func (a *MemberInputActor) dispatch(ctx actorx.Context) {
 		// readable projection and fence uncertain persistence through Store.
 		var refreshErr error
 		switch op.Name {
-		case "execution_state", "saved_result", "lookup_page", "read_entries", "maintenance_candidates", "admission_candidates", "check_execution", "catalog", "cache_catalog", "barrier", "input_context", "list_streams", "charge_discovery", "save_exposure", "configure_preferences":
+		case "work_context", "execution_state", "saved_result", "lookup_page", "read_entries", "maintenance_candidates", "admission_candidates", "check_execution", "catalog", "cache_catalog", "barrier", "input_context", "list_streams", "charge_discovery", "save_exposure", "configure_preferences":
 		case "maintenance", "preview_history":
 			refreshErr = a.p.refreshHistoryProjection()
 		default:

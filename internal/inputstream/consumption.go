@@ -272,6 +272,20 @@ func (r *Repository) loadCoordinator() error {
 	r.coordinator = &s
 	return nil
 }
+
+// LoadExecutionState reads the same validated coordinator without opening body
+// partitions or taking ownership of execution. Offline Room retention uses it
+// under its existing Store serial boundary. It never repairs or writes files.
+func LoadExecutionState(dir string, member Member) (CoordinatorState, bool, error) {
+	r := &Repository{dir: dir, member: member}
+	if err := r.loadCoordinator(); err != nil {
+		return CoordinatorState{}, false, err
+	}
+	if r.coordinator == nil {
+		return CoordinatorState{}, false, nil
+	}
+	return r.stateCopy(), true, nil
+}
 func (r *Repository) saveCoordinator(s CoordinatorState) error {
 	s.Checksum = ""
 	s.Checksum = checksumState(s)

@@ -406,3 +406,7 @@ G4 可选开发交付使用 `python3 build/gmail_delivery.py --output NEW_PRIVAT
 四平台完整矩阵显式使用 `python3 testdata/platform-matrix/acceptance.py --teamx-root . --all-combinations --output OUTPUT_MATRIX`，检查报告的 expected／unique 均为 16；省略选择参数仍为原八组合。资源代表使用 `python3 build/resource_matrix.py --representatives --output OUTPUT_RESOURCES`，覆盖空、四个单选、原三平台和全部七个 SDK 候选，逐格验证实际编译输入、符号、embed／HTTP、桌面／手机浏览器及同一候选的生产打包输入接纳；不制作归档。
 
 独立作者与第二同型仓库继续使用上面的 `--contracts-only`／`--contributions-only`，每项新建私有输出目录。联合旧状态／撤权／取消结清／关闭超时与重开、race 分组、最终源码／候选／SDK 摘要及 Linux 差异证据关联见 [M3.3 冻结记录](implementation/architecture/platform-modularization-m33.zh.md)。生产输入未变化才可保留已关联的实际 Linux 收据；变化后重跑受影响差异，不能以本机通过代替 Linux。M3 完成不代表全仓／完整 e2e、真实平台／模型或 M4 的归档安装／升级／备份恢复通过。
+
+## Agent 输入工作续办
+
+W1a–W4 的定向工程、真实模型任务、DSH 内部重试／故障换代／重启、桌面／手机控制及正常路径成本入口见 [W4 验收记录](implementation/agent-work-continuation-w4.zh.md)。真实验收使用隔离目录和各自 opt-in；模型、运行时与浏览器结果分别报告。成本采样需显式设置 `TEAMX_WORK_COST=1`，不会随普通核心回归默认运行。记录同时列出既有 e2e 编译限制和实际采用条件；被排除或跳过的测试不算通过。

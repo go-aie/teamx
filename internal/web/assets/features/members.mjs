@@ -567,18 +567,19 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
   function renderMemberActions(member, actions, mode) {
     const execution = member.execution;
     const signature = JSON.stringify([member.agent_id, agentName(member), member.membership_id, member.status, execution?.paused, execution?.active, execution?.environment_control?.phase,
-      execution?.session_reset_required, execution?.inbox_recovery, execution?.input_recovery, execution?.inbox?.recovery_blocked, state.connected, discussionBusy(), memberBusy.has(member.membership_id), member.unread_count, execution?.agent?.turn?.status, mode]);
+      execution?.session_reset_required, execution?.work_continuation, execution?.inbox_recovery, execution?.input_recovery, execution?.inbox?.recovery_blocked, state.connected, discussionBusy(), memberBusy.has(member.membership_id), member.unread_count, execution?.agent?.turn?.status, mode]);
     if (actions.dataset.signature === signature) return;
     actions.dataset.signature = signature;
     actions.replaceChildren();
     if (!execution) return;
-    const enable = !recovering(member) && (execution.paused || execution.session_reset_required || member.status === "backend_blocked" || member.status === "budget_exhausted");
+    const enable = !recovering(member) && (execution.paused || execution.session_reset_required || member.status === "backend_blocked" || member.status === "budget_exhausted" || execution.work_continuation?.reason === "work_resume_exhausted");
     const add = (label, action) => {
       const button = document.createElement("button"); button.type = "button"; button.className = "secondary-button button-compact"; button.textContent = label;
       button.setAttribute("aria-label", `${label} ${agentName(member)}`);
       button.disabled = memberBusy.has(member.membership_id) || !state.connected || discussionBusy() || member.status === "checkpoint_failed" || member.status === "rotating" && action !== "pause" || ["waiting","ready","finishing"].includes(execution.environment_control?.phase) && action!=="pause";
       button.addEventListener("click", () => controlMember(member, action)); actions.append(button);
     };
+    if (mode === "primary" && !execution.active && execution.work_continuation) add("停止本次处理", "cancel");
     if (mode === "primary") add(enable ? "启用" : "暂停", enable ? "run" : "pause");
     if (mode === "recovery" && (execution.inbox_recovery || execution.input_recovery) && !execution.active && !execution.paused && !execution.inbox?.recovery_blocked && !execution.input_recovery?.blocked && ["completed", "failed", "interrupted"].includes(execution.agent?.turn?.status) && ["inbox_waiting", "inbox_stalled"].includes(member.status)) add("继续读取收件箱", "inbox/continue");
   }
@@ -894,7 +895,9 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
     try {
       const identity = { agent_id: member.agent_id, membership_id: member.membership_id };
       const failedUnread = member.unread_count > 0 && ["failed", "interrupted"].includes(member.execution?.agent?.turn?.status);
-      await rpc(`/v1/member/${action}`, { ...identity, retry: action === "run" && failedUnread }, info);
+      const work = member.execution?.work_continuation;
+      const target = action === "cancel" && work ? { work_id: work.work_id, expected_revision: work.revision } : {};
+      await rpc(`/v1/member/${action}`, { ...identity, ...target, retry: action === "run" && failedUnread }, info);
       await refresh();
     } catch (error) { if (currentView(version)) notice("sync-error", `${agentName(member)} 操作未确认，请查看成员状态。${error.message}`); }
     finally { memberBusy.delete(member.membership_id); renderMembers(); }

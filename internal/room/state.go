@@ -248,6 +248,9 @@ const (
 )
 
 type TurnRecord struct {
+	WorkID         string `json:"work_id,omitempty"`
+	WorkGeneration string `json:"work_generation,omitempty"`
+	EndKind        string `json:"end_kind,omitempty"`
 	// Empty identifies older checkpoints; new turns record whether the user stopped them.
 	StopIntent       string `json:"stop_intent,omitempty"`
 	InboxStart       uint64 `json:"inbox_start,omitempty"`
@@ -282,6 +285,13 @@ func (s AgentSnapshot) validate() error {
 		return nil
 	}
 	t := s.Turn
+	if t.WorkID == "" {
+		if t.WorkGeneration != "" || t.EndKind != "" {
+			return ErrInvalid
+		}
+	} else if s.InputStateRef != "input-state.json" || !validText(t.WorkID) || !validText(t.WorkGeneration) || (t.EndKind != "" && t.EndKind != "end_turn" && t.EndKind != "max_tokens" && t.EndKind != "max_turn_requests" && t.EndKind != "refusal" && t.EndKind != "cancelled" && t.EndKind != "service_interrupted") || (t.Status == "completed" && t.EndKind != "end_turn") || (t.Status != "completed" && t.EndKind == "end_turn" || t.Status == "running" && t.EndKind != "" || t.EndKind == "service_interrupted" && t.Status != "interrupted") {
+		return ErrInvalid
+	}
 	if t.StopIntent != "" && t.StopIntent != stopIntentNone && t.StopIntent != stopIntentUser {
 		return ErrInvalid
 	}

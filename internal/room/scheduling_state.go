@@ -32,6 +32,10 @@ type memberScheduling struct {
 func (s *Store) loadScheduling(id MemberIdentity) (memberScheduling, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.loadSchedulingLocked(id)
+}
+
+func (s *Store) loadSchedulingLocked(id MemberIdentity) (memberScheduling, error) {
 	path, _, err := s.memberPath(id, "collaboration.json", false)
 	if err != nil {
 		return memberScheduling{}, err
@@ -43,8 +47,11 @@ func (s *Store) loadScheduling(id MemberIdentity) (memberScheduling, error) {
 	if (state.Version != formatVersion && state.Version != schedulingVersion) || state.MemberIdentity != id {
 		return state, ErrIdentity
 	}
-	if r := state.UserStop; r != nil && (r.ExecutionID == 0 || r.ExecutionID > state.Used || r.Turn == 0 || r.Turn > state.Used || r.CreatedAt.IsZero() || r.Actor.Kind != "human" || !validText(r.Actor.ID) || r.Generation != "" && !validSessionGeneration(r.Generation) || r.Name != "" && !validText(r.Name)) {
+	if r := state.UserStop; r != nil && (r.ExecutionID == 0 || r.ExecutionID > state.Used || r.Turn == 0 || r.Turn > state.Used || r.CreatedAt.IsZero() || r.Actor.Kind != "human" || !validText(r.Actor.ID) || r.Generation != "" && (r.WorkID == "" && !validSessionGeneration(r.Generation) || r.WorkID != "" && !validWorkGeneration(r.Generation)) || r.Name != "" && !validText(r.Name)) {
 		return state, fmt.Errorf("%w: user stop", ErrInvalid)
+	}
+	if r := state.UserStop; r != nil && ((r.WorkID == "") != (r.ExpectedRevision == 0) || r.WorkID != "" && !validText(r.WorkID)) {
+		return state, fmt.Errorf("%w: user stop target", ErrInvalid)
 	}
 	if r := state.UserStop; r != nil && (r.Outcome != "" && r.Outcome != userStopConfirmed && r.Outcome != userStopUnconfirmed || (r.Outcome == "") != r.FinishedAt.IsZero()) {
 		return state, fmt.Errorf("%w: user stop outcome", ErrInvalid)
@@ -165,7 +172,11 @@ func (s *service) restoreScheduling(member *recoveredMember, agent AgentSnapshot
 	}
 	member.used = state.Used
 	member.limit = max(s.maxTurns, state.Limit)
-	safe := agent.Turn == nil || member.contextReset || member.runtimeResume && state.UserStop == nil || ((agent.Turn.Status == "completed" || agent.Turn.Status == "interrupted") && member.backendResume)
+	inputResume := agent.Turn != nil && agent.Turn.WorkID != "" && member.backendResume &&
+		(agent.Turn.EndKind == "max_tokens" || agent.Turn.EndKind == "max_turn_requests" || agent.Turn.EndKind == "cancelled")
+	interrupted := agent.Turn != nil && agent.Turn.Status == "interrupted" &&
+		(agent.Turn.WorkID == "" || agent.Turn.EndKind == "cancelled" || agent.Turn.EndKind == "service_interrupted")
+	safe := agent.Turn == nil || member.contextReset || member.runtimeResume && state.UserStop == nil || inputResume || ((agent.Turn.Status == "completed" || interrupted) && member.backendResume)
 	if r := state.SessionRecovery; r != nil && r.Stage == "rotation" && !r.Blocked {
 		rotation, err := s.store.loadRotation(member.id)
 		if err != nil {

@@ -46,6 +46,18 @@ func (p *platformInputStorage) maintenanceFactsLocked(provider string, inventory
 		return f, err
 	}
 	f.Retention = time.Duration(policy.AfterDays) * 24 * time.Hour
+	work, workErr := p.loadContinuationLocked()
+	if workErr != nil && !errors.Is(workErr, os.ErrNotExist) {
+		return f, workErr
+	}
+	protected := map[inputstream.Location]bool{}
+	if workErr == nil && work.Closure == nil {
+		for _, page := range work.Pages {
+			for _, l := range page.Locations {
+				protected[l] = true
+			}
+		}
+	}
 	expired := []inputstream.Location{}
 	revisions := []string{inventory.Revision}
 	deadline := time.Now().Add(10 * time.Millisecond)
@@ -92,7 +104,7 @@ func (p *platformInputStorage) maintenanceFactsLocked(provider string, inventory
 		} else {
 			return f, err
 		}
-		if fact.SourceConfirmed && policy.SkipExpired && notification.Expired(entry.Item.CreatedAt, policy.Cutoff(now)) {
+		if !protected[l] && fact.SourceConfirmed && policy.SkipExpired && notification.Expired(entry.Item.CreatedAt, policy.Cutoff(now)) {
 			expired = append(expired, l)
 		}
 		f.Records[l.Seq] = fact
@@ -124,7 +136,11 @@ func (p *platformInputStorage) maintenanceFactsLocked(provider string, inventory
 			}
 		}
 	}
-	return p.engine().Consumption.ConsumptionRelease(provider, f)
+	out, err := p.engine().Consumption.ConsumptionRelease(provider, f)
+	if err == nil && workErr == nil && work.Closure == nil {
+		overlayContinuationProtection(&out, work, inputstream.PrivatePartitionRef(inputMember(p.id), provider))
+	}
+	return out, err
 }
 func (p *platformInputStorage) maintain(provider string, inventory inputSourceInventory, now time.Time) (inputstream.ReclaimPlan, error) {
 	return inputOwnerValue(context.Background(), p, "maintenance", func(ctx context.Context) (inputstream.ReclaimPlan, error) {
@@ -141,6 +157,7 @@ func (p *platformInputStorage) maintainOwned(provider string, inventory inputSou
 	if err != nil {
 		return inputstream.ReclaimPlan{}, err
 	}
+
 	plan, err := p.engine().Reclamation.PrepareReclaim(provider, f, now)
 	if err != nil {
 		return plan, p.result(err)

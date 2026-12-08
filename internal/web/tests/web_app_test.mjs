@@ -4952,3 +4952,53 @@ for(const snapshot of [undefined,[]])test(`unknown or empty capability snapshot 
  assert.equal(ui.el("platform-suggestions").hidden,true);
  assert.equal(api.calls.some(c=>c.path==="/v1/send"),false);
 });
+
+test("idle retained work exposes an exact stop target while paused and keeps active stop separate", async () => {
+  const api = server([makeRoom("A")]);
+  const member = {agent_id:"reviewer",membership_id:"generation-reviewer",status:"paused",runner:{profile:"runtime"},
+    execution:{active:false,paused:true,work_continuation:{work_id:"saved-work",revision:9,state:"blocked",reason:"paused"},agent:{turn_number:3,turn:{status:"failed"}}}};
+  api.hook = (path,data) => {
+    if(path === "/v1/member/list") return {members:[structuredClone(member)]};
+    if(path === "/v1/member/activity") return {member:structuredClone(member)};
+    if(path === "/v1/member/cancel") {
+      assert.equal(data.work_id,"saved-work");assert.equal(data.expected_revision,9);
+      assert.equal(data.execution_id,undefined);assert.equal(data.membership_id,member.membership_id);
+      delete member.execution.work_continuation;
+      return structuredClone(member.execution);
+    }
+  };
+  const ui=await launch(api);
+  await ui.el("members").children[0].querySelector(".member-summary").emit("click");await settle();
+  const stop=ui.el("agent-actions").children.find(button=>button.textContent === "停止本次处理");
+  assert.ok(stop);assert.equal(stop.disabled,false);assert.equal(stop.getAttribute("aria-label"),"停止本次处理 reviewer");
+  assert.equal(ui.el("agent-recovery-actions").children.some(button=>button.textContent === "停止本次处理"),false);
+  await stop.emit("click");await settle();
+  assert.equal(api.calls.filter(call=>call.path === "/v1/member/cancel").length,1);
+  assert.equal(ui.el("agent-actions").children.some(button=>button.textContent === "停止本次处理"),false);
+  assert.equal(member.execution.paused,true);
+  assert.equal(api.calls.some(call=>/^\/v1\/member\/(pause|run)$/.test(call.path)),false);
+});
+
+test("exhausted input work exposes finite retry without unread messages", async () => {
+  const api=server([makeRoom("A")]);
+  const member={agent_id:"reviewer",membership_id:"generation-reviewer",status:"idle",unread_count:0,runner:{profile:"runtime"},
+    execution:{active:false,paused:false,work_continuation:{work_id:"saved-work",revision:19,state:"blocked",reason:"work_resume_exhausted",auto_resume_attempts:3},agent:{turn_number:4,turn:{status:"failed"}}}};
+  api.hook=(path,data)=>{
+    if(path==="/v1/member/list")return {members:[structuredClone(member)]};
+    if(path==="/v1/member/activity")return {member:structuredClone(member)};
+    if(path==="/v1/member/run"){
+      assert.equal(data.agent_id,member.agent_id);
+      member.execution.work_continuation={...member.execution.work_continuation,revision:20,state:"pending",reason:"",auto_resume_attempts:0};
+      return structuredClone(member.execution);
+    }
+  };
+  const ui=await launch(api);
+  await ui.el("members").children[0].querySelector(".member-summary").emit("click");await settle();
+  const enable=ui.el("agent-actions").children.find(button=>button.textContent==="启用");
+  assert.ok(enable);assert.equal(enable.disabled,false);
+  assert.match(ui.el("agent-error").textContent,/自动续办次数已用完/);
+  assert.ok(ui.el("agent-actions").children.some(button=>button.textContent==="停止本次处理"));
+  await enable.emit("click");await settle();
+  assert.equal(api.calls.filter(call=>call.path==="/v1/member/run").length,1);
+  assert.equal(api.calls.some(call=>call.path==="/v1/send"),false);
+});

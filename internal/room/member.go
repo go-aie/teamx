@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-aie/actorx"
 	"github.com/go-aie/teamx/internal/app/agents"
+	"github.com/go-aie/teamx/internal/inputstream"
 )
 
 const defaultMaxTurns uint64 = 16
@@ -27,6 +28,7 @@ type MemberAgent struct {
 
 	Inputs               func(context.Context) (unifiedInputStatus, error)
 	ClaimInputRecovery   func(context.Context) error
+	CheckContinuation    func(context.Context) error
 	inputStatus          *unifiedInputStatus
 	Observe              func()
 	ObserveEnabled       func() bool
@@ -43,6 +45,7 @@ type MemberAgent struct {
 	RequestRotation      func(context.Context, MemberIdentity, string) error
 	RequestRecovery      func(context.Context, MemberIdentity, string) error
 	RecoveryPending      bool // Startup candidate; armed only after HTTP is serving.
+	ResumeContinuation   bool // Startup verified the original backend and terminal input binding.
 	recoveryArmed        bool
 	recoveryAttempted    bool
 	sessionRecovery      *sessionRecovery
@@ -258,6 +261,36 @@ func (m *MemberAgent) status() MemberStatus {
 		copy := *m.latest
 		result.Notification = &copy
 	}
+	if store, ok := m.Store.(continuationControlStore); ok {
+		result.WorkContinuation = store.continuationStatus(m.Options.MemberIdentity)
+		if v := result.WorkContinuation; v != nil {
+			if m.active {
+				v.State = "running"
+			} else if m.userStop != nil && m.userStop.WorkID == v.WorkID {
+				v.State, v.Reason = "blocked", "waiting_for_stop_settlement"
+			} else if m.state.Turn != nil && m.state.Turn.EndKind == "" && !m.continuationReady(v) && !m.canRecoverSession() && (m.state.Turn.Status == "failed" || m.state.Turn.Status == "interrupted") {
+				v.State, v.Reason = "blocked", m.state.Turn.Error
+			} else if m.inputStatus != nil && m.inputStatus.Blocked != "" {
+				v.State, v.Reason = "blocked", m.inputStatus.Blocked
+			} else if v.Execution.Generation != m.currentGeneration && !m.continuationRotated(v) {
+				v.State = "blocked"
+				if v.Reason == "" {
+					v.Reason = "work_generation_requires_reconciliation"
+				}
+			} else if m.paused || m.fault || result.Error != "" || m.BackendBlocked != "" {
+				v.State = "blocked"
+				if v.Reason == "" {
+					v.Reason = result.Error
+				}
+				if v.Reason == "" {
+					v.Reason = m.BackendBlocked
+				}
+				if v.Reason == "" {
+					v.Reason = "paused"
+				}
+			}
+		}
+	}
 	result.Notice = executionNotice(result)
 	return result
 }
@@ -338,6 +371,16 @@ func (m *MemberAgent) Control(ctx actorx.Context, msg ControlMember) (MemberStat
 			m.cancel()
 		}
 	case "cancel":
+		if msg.WorkID != "" || msg.ExpectedRevision != 0 {
+			if msg.ExecutionID != 0 || msg.WorkID == "" || msg.ExpectedRevision == 0 {
+				return m.status(), ErrRequest
+			}
+			if err := m.stopIdleContinuation(ctx, msg); err != nil {
+				return m.status(), err
+			}
+			m.schedule()
+			return m.status(), nil
+		}
 		// Bind the request to one admitted attempt. A delayed click must never
 		// cancel a later turn, including one in a replacement Session.
 		if msg.ExecutionID == 0 {
@@ -394,6 +437,11 @@ func (m *MemberAgent) Control(ctx actorx.Context, msg ControlMember) (MemberStat
 		}
 		if m.active && msg.Retry {
 			return MemberStatus{}, ErrBusy
+		}
+		if !m.active && (msg.Action == "enable" || msg.Retry) {
+			if err := m.grantContinuation(); err != nil {
+				return m.status(), err
+			}
 		}
 		if m.BackendBlocked != "" {
 			if msg.Action != "enable" {
@@ -494,7 +542,7 @@ func (m *MemberAgent) BindScheduler(_ actorx.Context, msg bindTurnScheduler) (st
 func (m *MemberAgent) ready() bool {
 	return (m.CapabilityReady == nil || m.CapabilityReady()) && m.ModelGate == "" && (m.ExecutionFrozen == nil || !m.ExecutionFrozen.Load()) && !m.active && !m.paused && !m.fault && m.BackendBlocked == "" &&
 		m.rotationWork == nil && (m.rotation == nil || (m.rotation.Status != "waiting" && m.rotation.Status != "closing")) &&
-		(m.rotationRecord == nil || m.rotationRecord.Phase == "completed") && (m.automaticRotation() || m.turnsUsed < m.turnLimit) && (m.roomReady() || m.inboxReady() || m.AdditionalWorkReady != nil && m.AdditionalWorkReady()) && !m.now().Before(m.due)
+		(m.rotationRecord == nil || m.rotationRecord.Phase == "completed") && (m.automaticRotation() || m.turnsUsed < m.turnLimit) && m.workReady() && !m.now().Before(m.due)
 }
 
 func (m *MemberAgent) roomReady() bool {
@@ -617,6 +665,16 @@ func (m *MemberAgent) withdrawTurn() {
 
 func (m *MemberAgent) schedule() {
 	defer m.observeStatus()
+	if m.userStop != nil && m.userStop.WorkID != "" && m.userStop.Outcome == "" {
+		m.withdrawTurn()
+		if err := m.completeIdleContinuationStop(m.owner); err != nil {
+			m.lastError = "waiting for work stop settlement: " + err.Error()
+			return
+		}
+		if strings.HasPrefix(m.lastError, "waiting for work stop settlement: ") {
+			m.lastError = ""
+		}
+	}
 	if m.userStop != nil && !m.userStop.Published {
 		ctx, cancel := context.WithTimeout(m.owner, time.Second)
 		err := m.publishUserStop(ctx)
@@ -642,6 +700,10 @@ func (m *MemberAgent) schedule() {
 		return
 	}
 	if m.CapabilityReady != nil && !m.CapabilityReady() {
+		m.withdrawTurn()
+		return
+	}
+	if v := m.pendingContinuation(); v != nil && !m.active && !m.continuationEligible(v) {
 		m.withdrawTurn()
 		return
 	}
@@ -714,8 +776,14 @@ func (m *MemberAgent) Granted(_ actorx.Context, msg agents.TurnGranted) error {
 		return nil
 	}
 	request, room, id := m.request, m.Room, m.Options.MemberIdentity
+	checkContinuation := m.CheckContinuation
+	continuing := m.pendingContinuation() != nil
 	_, err := actorx.StartTask(m.owner, func(ctx context.Context) (MemberList, error) {
-		return room.Call[MemberList](ctx, ListMembers{id.RoomIdentity})
+		list, err := room.Call[MemberList](ctx, ListMembers{id.RoomIdentity})
+		if err == nil && continuing && checkContinuation != nil {
+			err = checkContinuation(ctx)
+		}
+		return list, err
 	}, func(list MemberList, err error) bool {
 		defer m.observeStatus()
 		m.checking = false
@@ -842,7 +910,10 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 	opts, backend, store := m.Options, m.Backend, m.Store
 	unified := m.Inputs != nil
 	claimRecovery := m.ClaimInputRecovery
-	recoverInput := m.inputStatus != nil && m.inputStatus.Recovery != nil
+	recoverInput := m.inputStatus != nil && m.inputStatus.Recovery != nil && m.pendingContinuation() == nil
+	continuation := m.pendingContinuation()
+	generation := m.currentGeneration
+	inputWork := unified && generation != "" && (continuation != nil || m.roomReady() || m.inboxReady())
 	work := &memberTurn{session: m.session, state: m.state}
 	// Capture immutable inputs before transferring the Session to the task.
 	cancel, err := actorx.StartTask(m.owner, func(ctx context.Context) (_ struct{}, runErr error) {
@@ -859,13 +930,24 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 			work.state.LastOfferedInboxSeq = 0
 			work.state.LastOfferedInboxThrough = 0
 		}
+		if inputWork {
+			preparer, ok := store.(continuationSchedulingStore)
+			if !ok {
+				return struct{}{}, ErrIdentity
+			}
+			w, err := preparer.prepareInputWork(ctx, opts.MemberIdentity, inputstream.Execution{Generation: generation, Turn: work.state.TurnNumber}, continuation)
+			if err != nil {
+				return struct{}{}, fmt.Errorf("prepare input work: %w", err)
+			}
+			work.state.Turn.WorkID, work.state.Turn.WorkGeneration = w.WorkID, generation
+		}
 		if unified && recoverInput && claimRecovery != nil {
 			if err := claimRecovery(ctx); err != nil {
 				return struct{}{}, err
 			}
 		}
 		if err := store.SaveAgent(work.state); err != nil {
-			return struct{}{}, err
+			return struct{}{}, fmt.Errorf("running checkpoint: %w", err)
 		}
 		work.started = true
 		var binding turnExecution
@@ -876,6 +958,19 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 		// make external tool effects transactional or safe to replay.
 		defer func() {
 			store.finishMCPTurn(opts.MemberIdentity, work.state.TurnNumber)
+			// A Calendar turn may have acquired its input association during a
+			// formal read. Join admitted reads before adopting that checkpoint.
+			if unified && work.state.Turn.WorkID == "" {
+				if loader, ok := store.(interface {
+					LoadAgent(MemberIdentity) (AgentSnapshot, error)
+				}); ok {
+					saved, err := loader.LoadAgent(opts.MemberIdentity)
+					runErr = errors.Join(runErr, err)
+					if err == nil && saved.Turn != nil && saved.Turn.Number == work.state.TurnNumber {
+						work.state.Turn.WorkID, work.state.Turn.WorkGeneration = saved.Turn.WorkID, saved.Turn.WorkGeneration
+					}
+				}
+			}
 			if v := recover(); v != nil {
 				runErr = fmt.Errorf("backend panic: %v", v)
 				// A backend panic may abandon activity; join cleanup before
@@ -896,6 +991,15 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 				work.state.Turn.Status = "interrupted"
 				work.state.Turn.Error = ctx.Err().Error()
 				runErr = errors.Join(runErr, ctx.Err())
+				if work.state.Turn.WorkID != "" {
+					work.state.Turn.Error = runErr.Error()
+				}
+			}
+			if work.state.Turn.WorkID != "" {
+				work.state.Turn.EndKind = workTurnEndKind(backend, runErr)
+				if ctx.Err() != nil && backendTurnCancellation(backend, runErr) {
+					work.state.Turn.EndKind = "cancelled"
+				}
 			}
 			if work.userStopped.Load() {
 				work.state.Turn.StopIntent = stopIntentUser
@@ -927,6 +1031,11 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 		if m.ExecutionBinding != nil {
 			binding, _ = m.ExecutionBinding(work.state.TurnNumber)
 		}
+		if continuation != nil {
+			if err := store.(continuationSchedulingStore).reserveInputWork(ctx, opts.MemberIdentity, workExecution(work.state.Turn), work.state.Turn.WorkID); err != nil {
+				return struct{}{}, err
+			}
+		}
 		return struct{}{}, work.session.Run(ctx, input)
 	}, func(_ struct{}, err error) bool {
 		defer m.observeStatus()
@@ -950,7 +1059,16 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 			if errors.Is(err, errBackendDisabled) {
 				m.BackendBlocked = m.lastError
 			}
-			m.backendRecoveryResult(err, work.session != nil || work.openSettled, work.stopRequested || work.userStopped.Load())
+			if m.healthyContinuation(work) {
+				m.paused = !m.enabled
+				m.lastError = ""
+				m.RecoveryPending, m.recoveryArmed = false, false
+				m.sessionRecovery = nil
+				m.rotationNext = time.Time{}
+				_ = m.persistScheduling(m.enabled, m.turnsUsed)
+			} else {
+				m.backendRecoveryResult(err, work.session != nil || work.openSettled, work.stopRequested || work.userStopped.Load())
+			}
 		} else {
 			m.RecoveryPending, m.recoveryArmed = false, false
 			if m.recoveryAttempted || m.sessionRecovery != nil {
@@ -980,6 +1098,7 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 		return
 	}
 	m.session = nil
+	m.ResumeContinuation = false
 	m.work = work
 	// Count admitted attempts, including failed or canceled turns. Failed task
 	// admission consumes nothing, and run/retry never renews the allowance.

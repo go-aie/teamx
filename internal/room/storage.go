@@ -328,6 +328,54 @@ func (s *Store) SaveAgent(v AgentSnapshot) error {
 func (s *Store) saveAgentSnapshot(v AgentSnapshot) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.check(true); err != nil {
+		return err
+	}
+	if s.platformInputs[v.MembershipID] == nil {
+		w, err := s.loadMemberContinuationLocked(v.MemberIdentity)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err == nil && w.Closure == nil {
+			return ErrConflict
+		}
+	}
+	if p := s.platformInputs[v.MembershipID]; p != nil {
+		w, err := p.loadContinuationLocked()
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err == nil && w.Closure == nil {
+			// A worker may have captured its snapshot before a formal read
+			// established the association. Preserve only the same checkpoint.
+			if v.Turn != nil && v.Turn.WorkID == "" && v.Turn.Number == w.CurrentExecution.Turn {
+				previous, err := p.loadContinuationAgentLocked()
+				if err != nil {
+					return err
+				}
+				if previous.Turn != nil && previous.Turn.WorkID == w.WorkID && workExecution(previous.Turn) == w.CurrentExecution {
+					t := *v.Turn
+					t.WorkID, t.WorkGeneration = w.WorkID, w.CurrentExecution.Generation
+					if t.Status == "completed" {
+						t.EndKind = "end_turn"
+					}
+					v.Turn = &t
+				}
+			}
+			if v.Turn == nil || v.Turn.WorkID != w.WorkID || workExecution(v.Turn) != w.CurrentExecution {
+				previous, err := p.loadContinuationAgentLocked()
+				if err != nil {
+					return err
+				}
+				if err := p.reconcileContinuationLocked(&w, previous); err != nil {
+					return err
+				}
+				if w.Closure == nil {
+					return ErrConflict
+				}
+			}
+		}
+	}
 	if err := v.validate(); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
@@ -346,6 +394,39 @@ func (s *Store) saveAgentSnapshot(v AgentSnapshot) error {
 	if err := s.checkAgentInboxTurnLocked(v); err != nil {
 		return err
 	}
+	var work *workContinuation
+	if v.Turn != nil && v.Turn.WorkID != "" {
+		p := s.platformInputs[v.MembershipID]
+		if p == nil {
+			return ErrIdentity
+		}
+		w, err := p.loadContinuationLocked()
+		if err != nil {
+			return err
+		}
+		if w.WorkID != v.Turn.WorkID || w.CurrentExecution != workExecution(v.Turn) {
+			return ErrConflict
+		}
+		if w.Closure != nil && (v.Turn.Status == "running" || w.Closure.EndKind == "end_turn" && v.Turn.Status != "completed") {
+			return ErrConflict
+		}
+		if w.Closure == nil && v.Turn.Status != "running" {
+			before := workChecksum(w)
+			if err := p.captureContinuationEvidenceLocked(&w); err != nil {
+				return err
+			}
+			if workChecksum(w) != before {
+				if err := p.saveContinuationLocked(w); err != nil {
+					return err
+				}
+				w, err = p.loadContinuationLocked()
+				if err != nil {
+					return err
+				}
+			}
+		}
+		work = &w
+	}
 
 	if p := s.platformInputs[v.MembershipID]; p != nil && p.generation != "" {
 		v.InputStateRef = "input-state.json"
@@ -355,7 +436,13 @@ func (s *Store) saveAgentSnapshot(v AgentSnapshot) error {
 			}
 		}
 	}
-	return s.save(path, v, maxPrivateFileBytes)
+	if err := s.save(path, v, maxPrivateFileBytes); err != nil {
+		return err
+	}
+	if work != nil {
+		return s.platformInputs[v.MembershipID].reconcileContinuationLocked(work, v)
+	}
+	return nil
 }
 
 func (s *Store) checkAgentInboxTurnLocked(v AgentSnapshot) error {

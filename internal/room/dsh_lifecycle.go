@@ -162,6 +162,9 @@ func recoverableDSHHistory(agent AgentSnapshot) bool {
 	if agent.Turn != nil && agent.Turn.StopIntent == stopIntentUser {
 		return false
 	}
+	if t := agent.Turn; t != nil && t.WorkID != "" && t.Status == "interrupted" && t.EndKind != "cancelled" && t.EndKind != "service_interrupted" {
+		return false
+	}
 	if agent.Turn == nil || agent.Turn.Status == "completed" || agent.Turn.Status == "interrupted" {
 		return true
 	}

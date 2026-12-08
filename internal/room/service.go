@@ -52,6 +52,8 @@ type apiRequest struct {
 	ServiceInfo
 	Caller             Caller                        `json:"caller"`
 	TurnNumber         uint64                        `json:"turn_number,omitempty"`
+	WorkID             string                        `json:"work_id,omitempty"`
+	ExpectedRevision   uint64                        `json:"expected_revision,omitempty"`
 	ExecutionID        uint64                        `json:"execution_id,omitempty"`
 	Policy             *PolicyChange                 `json:"policy,omitempty"`
 	ActionResolve      *actionResolveRequest         `json:"action_resolve,omitempty"`
@@ -784,7 +786,7 @@ func (s *service) control(ctx context.Context, req apiRequest, action string) (M
 					if s.beginPlatformMemberChange != nil {
 						releasePlatform, err = s.beginPlatformMemberChange(taskCtx, id)
 					}
-					if err == nil && req.recovering {
+					if err == nil && (req.recovering || s.unifiedInputs && s.store.continuationStatus(id) != nil) {
 						err = s.checkSessionRecovery(id)
 					}
 					return err
@@ -810,7 +812,7 @@ func (s *service) control(ctx context.Context, req apiRequest, action string) (M
 				stopName = s.agentName(id.AgentID, id.MembershipID)
 			}
 			result, err := s.target(member.MembershipID).Call[MemberStatus](callCtx, ControlMember{MemberIdentity: id, Action: action,
-				ExecutionID: req.ExecutionID, stopActor: req.Caller.Author, stopName: stopName, environmentID: req.environmentID, environmentOwner: req.environmentOwner,
+				ExecutionID: req.ExecutionID, WorkID: req.WorkID, ExpectedRevision: req.ExpectedRevision, stopActor: req.Caller.Author, stopName: stopName, environmentID: req.environmentID, environmentOwner: req.environmentOwner,
 				automatic: req.automatic, recovering: req.recovering, automaticInbox: req.automaticInbox, automaticInputs: req.automaticInputs, Retry: req.Retry, Cancel: req.Cancel, Resume: req.Resume, State: state, OperationID: req.OperationID, FromGeneration: req.FromGeneration, Reason: req.RotationReason, ContinueRotation: req.ContinueRotation, Replenish: rotationReplenish, lease: lease, internalPause: req.internalPause, expectedPause: req.expectedPause})
 			if err != nil {
 				lease.close()

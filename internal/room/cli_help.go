@@ -16,7 +16,9 @@ const rootCLIHelp = `Usage: teamx COMMAND [--help]
   skill usage                   Read TeamX interface and execution guidance
   platforms skill/list/connect/selection/chats/projects/member  Selected account integrations and current-member setup
   platforms upgrade           Upgrade platform model and references offline (--rooms-dir ROOT)
-  member add/list/remove/run/pause/session rotate/status
+  member add/list/remove/run/pause/cancel/session rotate/status
+  member cancel --agent ID --work-id ID --expected-revision N  Stop the exact idle work
+  member cancel --agent ID --execution-id N  Stop the exact active execution
   calendar list/get/update/claim/finish  Direct-conversation scheduled tasks (--help)
   send                          Publish Room messages
   inbox read                    Room messages/events and saved notifications

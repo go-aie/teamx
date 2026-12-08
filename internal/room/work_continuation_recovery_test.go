@@ -1,0 +1,639 @@
+package room
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"github.com/go-aie/actorx"
+	"github.com/go-aie/teamx/internal/app/agents"
+	"github.com/go-aie/teamx/internal/inputstream"
+	"github.com/go-aie/teamx/internal/platform"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/go-aie/teamx/internal/agent/dsh"
+)
+
+func continuationRecoveryConfig(f *continuationSchedulerFixture, m *MemberAgent, b *dshBackend) {
+	m.SessionMaxTurns = 16
+	m.RequestRotation, m.RequestRecovery = f.svc.requestMemberRotation, f.svc.requestMemberRecovery
+	m.CheckContinuation = func(context.Context) error { return f.svc.checkSessionRecovery(f.id) }
+}
+
+func TestWorkContinuationRecoveryEmptyInboxAndThreshold(t *testing.T) {
+	for _, threshold := range []bool{false, true} {
+		t.Run(map[bool]string{false: "failure", true: "threshold"}[threshold], func(t *testing.T) {
+			f := continuationSchedulerWith(t, func(f *continuationSchedulerFixture, m *MemberAgent, b *dshBackend) {
+				continuationRecoveryConfig(f, m, b)
+				if threshold {
+					m.SessionMaxTurns = 1
+				}
+			})
+			a := f.attempt(t)
+			readInputStream(t, a.input, "request", roomStreamRef(f.id), 20, true)
+			root := inspectContinuation(t, a.input).WorkID
+			if threshold {
+				f.finish <- &dsh.StopError{Reason: "max_tokens"}
+			} else {
+				f.finish <- dsh.ErrUnavailable
+			}
+			first := f.settled(t, 1)
+			if first.WorkContinuation == nil || f.h.list(t).Members[0].UnreadCount != 0 {
+				t.Fatal(first)
+			}
+			f.quiet(t)
+			f.advance(16 * time.Second)
+			next := f.attempt(t)
+			v := inspectContinuation(t, next.input)
+			if v.WorkID != root || v.AutoResumeAttempts != 1 || next.input.execution.Generation == a.input.execution.Generation || f.opens.Load() != 2 {
+				t.Fatal(v, f.opens.Load())
+			}
+			if !strings.Contains(next.prompt[len(next.prompt)-1].Text, "saved_request_preview") {
+				t.Fatal(next.prompt)
+			}
+			f.finish <- nil
+			done := f.settled(t, 2)
+			if done.WorkContinuation != nil || done.Rotation == nil || done.Rotation.Status != "completed" {
+				t.Fatal(done)
+			}
+			f.advance(24 * time.Hour)
+			f.quiet(t)
+		})
+	}
+}
+
+func TestWorkContinuationRecoveryFreshOpenFailure(t *testing.T) {
+	for _, mode := range []string{"settled", "unsettled", "authentication"} {
+		t.Run(mode, func(t *testing.T) {
+			var opens atomic.Int32
+			f := continuationSchedulerWith(t, func(f *continuationSchedulerFixture, m *MemberAgent, b *dshBackend) {
+				continuationRecoveryConfig(f, m, b)
+				open := b.open
+				b.open = func(ctx context.Context, opts dsh.Options) (dshComponent, error) {
+					if opens.Add(1) == 2 {
+						if mode != "unsettled" {
+							if err := os.MkdirAll(opts.StateDir, 0700); err != nil {
+								return nil, err
+							}
+							if err := os.WriteFile(filepath.Join(opts.StateDir, "settled.json"), []byte(`{"version":1}`), 0600); err != nil {
+								return nil, err
+							}
+						}
+						err := errors.Join(dsh.ErrTransportClosed, io.EOF)
+						if mode == "authentication" {
+							err = errors.Join(err, dsh.ErrAuthentication)
+						}
+						return nil, err
+					}
+					return open(ctx, opts)
+				}
+			})
+			a := f.attempt(t)
+			readInputStream(t, a.input, "read", roomStreamRef(f.id), 20, true)
+			root := inspectContinuation(t, a.input).WorkID
+			f.finish <- dsh.ErrUnavailable
+			f.settled(t, 1)
+			f.advance(16 * time.Second)
+			second := f.settled(t, 2)
+			if second.WorkContinuation == nil || second.WorkContinuation.WorkID != root || second.WorkContinuation.AutoResumeAttempts != 0 {
+				t.Fatal(second)
+			}
+			if mode != "settled" {
+				f.advance(24 * time.Hour)
+				f.quiet(t)
+				if opens.Load() != 2 || second.SessionRecovery == nil || !second.SessionRecovery.Blocked {
+					t.Fatal(second, opens.Load())
+				}
+				return
+			}
+			f.advance(16 * time.Second)
+			next := f.attempt(t)
+			v := inspectContinuation(t, next.input)
+			if v.WorkID != root || v.AutoResumeAttempts != 1 || opens.Load() != 3 {
+				t.Fatal(v, opens.Load())
+			}
+			f.finish <- nil
+			f.settled(t, 3)
+		})
+	}
+}
+
+func TestWorkContinuationRecoveryContinuesOriginalRotation(t *testing.T) {
+	var calls atomic.Int32
+	f := continuationSchedulerWith(t, func(f *continuationSchedulerFixture, m *MemberAgent, b *dshBackend) {
+		continuationRecoveryConfig(f, m, b)
+		f.svc.beginPlatformMemberChange = func(context.Context, MemberIdentity) (func(), error) {
+			if calls.Add(1) == 1 {
+				return nil, context.DeadlineExceeded
+			}
+			return func() {}, nil
+		}
+	})
+	a := f.attempt(t)
+	readInputStream(t, a.input, "read", roomStreamRef(f.id), 20, true)
+	root := inspectContinuation(t, a.input).WorkID
+	f.finish <- dsh.ErrUnavailable
+	f.settled(t, 1)
+	f.advance(16 * time.Second)
+	failed := waitMember(t, f.h.ctx, f.addr, f.id, func(s MemberStatus) bool { return s.Rotation != nil && s.Rotation.Status == "failed" })
+	f.advance(time.Hour)
+	next := f.attempt(t)
+	s := inspectMember(t, f.h.ctx, f.addr, f.id)
+	if s.Rotation.OperationID != failed.Rotation.OperationID || inspectContinuation(t, next.input).WorkID != root {
+		t.Fatal(s, failed)
+	}
+	f.finish <- nil
+	f.settled(t, 2)
+}
+
+func TestWorkContinuationRecoveryExhaustionDoesNotPrepareBackend(t *testing.T) {
+	f := continuationSchedulerWith(t, continuationRecoveryConfig)
+	a := f.attempt(t)
+	readInputStream(t, a.input, "read", roomStreamRef(f.id), 20, true)
+	for i := 0; i <= 3; i++ {
+		f.finish <- dsh.ErrUnavailable
+		s := f.settled(t, uint64(i+1))
+		if s.WorkContinuation.AutoResumeAttempts != i {
+			t.Fatal(s)
+		}
+		f.advance(24 * time.Hour)
+		if i < 3 {
+			f.attempt(t)
+		}
+	}
+	f.quiet(t)
+	s := inspectMember(t, f.h.ctx, f.addr, f.id)
+	if f.opens.Load() != 4 || s.WorkContinuation.Reason != "work_resume_exhausted" {
+		t.Fatal(s, f.opens.Load())
+	}
+}
+
+// Reopen the actual directory and original production startup reconciliation.
+// Only the component and its independently stored settlement evidence are controlled.
+func TestWorkContinuationRecoveryStartup(t *testing.T) {
+	for _, mode := range []string{"normal", "interrupted", "interrupted-reset", "prepared", "paused", "stop-intent", "unsettled", "hard-cancel", "hard-cancel-window", "workspace"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newContinuationSchedulerFixture(t)
+			a := f.attempt(t)
+			readInputStream(t, a.input, "read", roomStreamRef(f.id), 20, true)
+			f.finish <- &dsh.StopError{Reason: "max_tokens"}
+			s := f.settled(t, 1)
+			root := s.WorkContinuation.WorkID
+			if mode == "paused" {
+				controlMember(t, f.h, f.addr, f.id, "pause", *s.Notification, false, false)
+			}
+			if err := f.h.rt.Close(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			snapshot, err := f.h.store.LoadAgent(f.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "interrupted" || mode == "interrupted-reset" {
+				snapshot.Turn.Status = "running"
+				snapshot.Turn.EndKind = ""
+				snapshot.Turn.Error = ""
+			}
+			if mode == "hard-cancel" || mode == "hard-cancel-window" {
+				snapshot.Turn.Status = "interrupted"
+				snapshot.Turn.EndKind = ""
+				snapshot.Turn.Error = "context canceled and snapshot invalid"
+			}
+			if err := f.h.store.SaveAgent(snapshot); err != nil {
+				t.Fatal(err)
+			}
+			scheduling, err := f.h.store.loadScheduling(f.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "stop-intent" {
+				scheduling.UserStop = &userStop{WorkID: root, ExpectedRevision: s.WorkContinuation.Revision, Turn: 1, Generation: s.WorkContinuation.Execution.Generation, ExecutionID: 1, Actor: humanCaller.Author, CreatedAt: time.Now().UTC()}
+			}
+			if mode == "prepared" {
+				if _, err := f.h.store.prepareInputWork(f.h.ctx, f.id, inputstream.Execution{Generation: s.CurrentGeneration, Turn: 2}, s.WorkContinuation); err != nil {
+					t.Fatal(err)
+				}
+				scheduling.Used++
+			}
+			if mode == "workspace" {
+				target := sessionGenerationForOperation(strings.Repeat("d", 32))
+				if err := f.h.store.save(adapterOptions(f.h.store, f.id).StatePath, sessionReference{Version: formatVersion, MemberIdentity: f.id, Directory: target, Pending: true}, maxPrivateFileBytes); err != nil {
+					t.Fatal(err)
+				}
+				scheduling.SessionGeneration, scheduling.SessionStartUsed = target, scheduling.Used
+			}
+			if mode == "hard-cancel" {
+				scheduling.SessionRecovery = &sessionRecovery{Stage: "backend", Blocked: true, Error: snapshot.Turn.Error}
+			}
+			if err := f.h.store.saveScheduling(scheduling); err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(f.h.store.dir, "agents", f.id.MembershipID, s.CurrentGeneration)
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "interrupted-reset" {
+				if err := os.WriteFile(filepath.Join(dir, "settled.json"), []byte(`{"version":1}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ref := map[string]any{"version": 1, "sessionId": "old-controlled-session", "configSHA256": "test", "stopped": mode != "unsettled" && mode != "interrupted-reset"}
+			data, _ := json.Marshal(ref)
+			if err := os.WriteFile(filepath.Join(dir, "backend.json"), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			path := f.h.store.dir
+			if err := f.h.store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			f.h.store, err = OpenStore(path, f.id.RoomID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			room, err := NewRoom(f.h.store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.h.rt, err = actorx.NewRuntime(f.h.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.h.addr, err = f.h.rt.Spawn(room)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.h.scheduler, err = f.h.rt.Spawn(agents.NewTurnScheduler(f.h.id, agents.SchedulingSerial, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			state, err := f.h.store.LoadRoom()
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc := &service{ctx: f.h.ctx, store: f.h.store, room: f.h.addr, info: ServiceInfo{RoomIdentity: f.h.id, ServiceEpoch: "reopened-service"}, unifiedInputs: true, inputAdapters: storageAdapters(), targets: map[string]actorx.Addr{}, dshProfiles: map[string]dshProfile{state.Members[0].Runner.Profile: {}}, cliPath: os.Args[0], endpoint: "http://127.0.0.1:1", maxTurns: 16}
+			if mode == "workspace" {
+				svc.workspaceOperationID = strings.Repeat("d", 32)
+			}
+			if _, err := svc.inputStorage(f.id); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.loadMembers(state); err != nil {
+				t.Fatal(err)
+			}
+			m := svc.newMember(f.id, state.Members[0].Runner, svc.recovered[0].state).(*MemberAgent)
+			access, _, _ := accessFixture(t)
+			backend := m.Backend.(dshBackend)
+			backend.access, backend.inputService = access, svc
+			backend.open = func(context.Context, dsh.Options) (dshComponent, error) {
+				f.opens.Add(1)
+				return &adapterComponent{runPrompt: func(ctx context.Context, prompt []dsh.ContentBlock) (dsh.TurnResult, error) {
+					live, _ := f.h.store.activeSessions.Load(f.id)
+					f.entered <- continuationAttempt{input: live.(*dshSession).input, prompt: prompt}
+					select {
+					case err := <-f.finish:
+						return dsh.TurnResult{StopReason: "end_turn"}, err
+					case <-ctx.Done():
+						return dsh.TurnResult{}, ctx.Err()
+					}
+				}}, nil
+			}
+			m.Backend = backend
+			m.now = func() time.Time { return time.Unix(0, f.clock.Load()) }
+			f.addr, err = f.h.spawn(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc.setTarget(f.id.MembershipID, f.addr)
+			roomCall[MemberInfo](t, f.h, AttachMember{MemberIdentity: f.id, Target: f.addr})
+			if f.opens.Load() != 1 {
+				t.Fatal("startup ran before readiness")
+			}
+			f.advance(time.Hour)
+			if err := svc.resumeMembers(f.h.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "paused" || mode == "stop-intent" || mode == "unsettled" || mode == "hard-cancel" || mode == "hard-cancel-window" || mode == "workspace" {
+				f.quiet(t)
+				current := inspectMember(t, f.h.ctx, f.addr, f.id)
+				if f.opens.Load() != 1 {
+					t.Fatal("blocked startup opened a backend", current)
+				}
+				if mode == "workspace" && (current.WorkContinuation == nil || current.WorkContinuation.AutoResumeAttempts != 0 || current.WorkContinuation.RetryGrants != 0 || current.WorkContinuation.Reason != "work_generation_requires_reconciliation") {
+					t.Fatal("workspace change silently resumed/reset pending work", current)
+				}
+				if mode == "stop-intent" && current.WorkContinuation != nil {
+					t.Fatal("durable stop did not close", current)
+				}
+				return
+			}
+			next := f.attempt(t)
+			work := inspectContinuation(t, next.input)
+			if work.WorkID != root || work.AutoResumeAttempts != 1 || (next.input.execution.Generation == s.CurrentGeneration) == (mode == "interrupted-reset") {
+				t.Fatal(work)
+			}
+			f.finish <- nil
+			number := uint64(2)
+			if mode == "prepared" {
+				number = 3
+			}
+			done := f.settled(t, number)
+			if done.WorkContinuation != nil || f.h.list(t).Members[0].UnreadCount != 0 {
+				t.Fatal(done)
+			}
+		})
+	}
+}
+
+func TestWorkContinuationRecoveryCalendarOnlyAndLateInput(t *testing.T) {
+	for _, mixed := range []bool{false, true} {
+		t.Run(map[bool]string{false: "calendar-only", true: "mixed"}[mixed], func(t *testing.T) {
+			state := historyRoom(1, "previously consumed")
+			state.Members[0].ReadThrough = 1
+			var due atomic.Bool
+			due.Store(true)
+			f := continuationSchedulerState(t, state, func(f *continuationSchedulerFixture, m *MemberAgent, b *dshBackend) {
+				continuationRecoveryConfig(f, m, b)
+				m.AdditionalWorkReady = due.Load
+			})
+			a := f.attempt(t)
+			due.Store(false)
+			snapshot, err := f.h.store.LoadAgent(f.id)
+			if err != nil || snapshot.Turn.WorkID != "" {
+				t.Fatal("calendar-only prebuilt input work", snapshot, err)
+			}
+			// An empty formal read is still Calendar-only.
+			readInputStream(t, a.input, "empty", roomStreamRef(f.id), 20, true)
+			snapshot, err = f.h.store.LoadAgent(f.id)
+			if err != nil || snapshot.Turn.WorkID != "" {
+				t.Fatal(snapshot, err)
+			}
+			if !mixed {
+				f.finish <- nil
+				done := f.settled(t, 1)
+				if done.WorkContinuation != nil || done.Agent.Turn.WorkID != "" {
+					t.Fatal(done)
+				}
+				return
+			}
+			appendMemberInput(t, f.h, 2, 2)
+			readInputStream(t, a.input, "late", roomStreamRef(f.id), 20, true)
+			root := inspectContinuation(t, a.input).WorkID
+			snapshot, err = f.h.store.LoadAgent(f.id)
+			if err != nil || snapshot.Turn.WorkID != root {
+				t.Fatal(snapshot, err)
+			}
+			f.finish <- dsh.ErrUnavailable
+			first := f.settled(t, 1)
+			if first.Agent.Turn.WorkID != root {
+				t.Fatal("worker lost late input association", first)
+			}
+			f.advance(16 * time.Second)
+			next := f.attempt(t)
+			if inspectContinuation(t, next.input).WorkID != root {
+				t.Fatal("mixed continuation changed root")
+			}
+			f.finish <- nil
+			done := f.settled(t, 2)
+			if done.WorkContinuation != nil || done.Agent.Turn.EndKind != "end_turn" {
+				t.Fatal(done)
+			}
+		})
+	}
+}
+
+func TestWorkContinuationRecoveryWaitsForOwnedCleanupAndPause(t *testing.T) {
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	f := continuationSchedulerWith(t, func(f *continuationSchedulerFixture, m *MemberAgent, b *dshBackend) {
+		continuationRecoveryConfig(f, m, b)
+		open := b.open
+		b.open = func(ctx context.Context, opts dsh.Options) (dshComponent, error) {
+			component, err := open(ctx, opts)
+			component.(*adapterComponent).close = func(context.Context) error { entered <- struct{}{}; <-release; return nil }
+			return component, err
+		}
+	})
+	a := f.attempt(t)
+	readInputStream(t, a.input, "read", roomStreamRef(f.id), 20, true)
+	f.finish <- dsh.ErrUnavailable
+	select {
+	case <-entered:
+	case <-f.h.ctx.Done():
+		t.Fatal("cleanup never entered")
+	}
+	f.advance(time.Hour)
+	f.quiet(t)
+	active := inspectMember(t, f.h.ctx, f.addr, f.id)
+	if !active.Active || f.opens.Load() != 1 {
+		t.Fatal("old process not joined before replacement", active)
+	}
+	controlMember(t, f.h, f.addr, f.id, "pause", *active.Notification, false, false)
+	close(release)
+	f.settled(t, 1)
+	f.advance(time.Hour)
+	f.quiet(t)
+	if f.opens.Load() != 1 {
+		t.Fatal("pause overwritten by cleanup callback")
+	}
+}
+
+func TestWorkContinuationRecoveryActionOutcomes(t *testing.T) {
+	for _, outcome := range []string{"succeeded", "unknown"} {
+		t.Run(outcome, func(t *testing.T) {
+			action := referenceExecuteTest(t, "discussion")
+			action.result = func(int) platform.TargetActionResult { return action.outcome(outcome, "never") }
+			if _, err := action.run(); err != nil {
+				t.Fatal(err)
+			}
+			action.h.store.mu.Lock()
+			records, err := action.h.store.loadActionsLocked(action.h.id)
+			action.h.store.mu.Unlock()
+			if err != nil || len(records) != 1 {
+				t.Fatal(records, err)
+			}
+			f := continuationSchedulerWith(t, continuationRecoveryConfig)
+			a := f.attempt(t)
+			readInputStream(t, a.input, "read", roomStreamRef(f.id), 20, true)
+			// This combination uses the ledger's supported context-free shape.
+			records[0].Request.UnitRef, records[0].Request.ObjectRef = "", ""
+			f.h.store.mu.Lock()
+			err = f.h.store.saveActionLocked(f.id, records[0])
+			f.h.store.mu.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := f.h.store.actionPath(f.id, action.q.ID)
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.finish <- dsh.ErrUnavailable
+			f.settled(t, 1)
+			f.advance(time.Hour)
+			if outcome == "unknown" {
+				f.quiet(t)
+				if f.opens.Load() != 1 {
+					t.Fatal("unknown action allowed a replacement")
+				}
+				if err := f.svc.checkSessionRecovery(f.id); err == nil {
+					t.Fatal("unknown ledger gate lost")
+				}
+			} else {
+				next := f.attempt(t)
+				q := action.q
+				q.UnitRef, q.ObjectRef = "", ""
+				q.TurnNumber = next.input.execution.Turn
+				receipt, err := f.h.store.existingReferenceAction(f.id, q)
+				if err != nil || receipt == nil || receipt.Status != "succeeded" {
+					t.Fatal(receipt, err)
+				}
+				f.finish <- nil
+				f.settled(t, 2)
+			}
+			after, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(before, after) || action.calls.Load() != 1 {
+				t.Fatal("recovery changed/reissued original action", err)
+			}
+		})
+	}
+}
+
+func TestWorkContinuationRecoverySharedDeliveryBarrier(t *testing.T) {
+	for _, confirmed := range []bool{false, true} {
+		t.Run(map[bool]string{false: "unconfirmed", true: "confirmed"}[confirmed], func(t *testing.T) {
+			f := continuationSchedulerWith(t, continuationRecoveryConfig)
+			a := f.attempt(t)
+			readInputStream(t, a.input, "room", roomStreamRef(f.id), 20, true)
+			if _, err := f.svc.configureSharedMembers(f.h.ctx, 0, []MemberIdentity{f.id}); err != nil {
+				t.Fatal(err)
+			}
+			receiveSharedFixture(t, a.input, "shared", "42")
+			readInputStream(t, a.input, "shared", sharedRef(t, a.input), 20, confirmed)
+			original := inspectContinuation(t, a.input)
+			f.finish <- dsh.ErrUnavailable
+			f.settled(t, 1)
+			f.advance(time.Hour)
+			if !confirmed {
+				f.quiet(t)
+				if f.opens.Load() != 1 || f.svc.checkSessionRecovery(f.id) == nil {
+					t.Fatal("shared barrier allowed replacement")
+				}
+				return
+			}
+			next := f.attempt(t)
+			v := inspectContinuation(t, next.input)
+			if v.WorkID != original.WorkID || len(v.Pages) != 2 || v.Pages[1].Evidence == nil || v.Pages[1].Shared == nil || v.Pages[1].Shared.Request.Grant != original.Pages[1].Shared.Request.Grant {
+				t.Fatal(v)
+			}
+			f.finish <- nil
+			f.settled(t, 2)
+		})
+	}
+}
+
+func TestWorkContinuationRecoveryExplicitRetryAfterFaultExhaustion(t *testing.T) {
+	f := continuationSchedulerWith(t, continuationRecoveryConfig)
+	a := f.attempt(t)
+	readInputStream(t, a.input, "read", roomStreamRef(f.id), 20, true)
+	root := inspectContinuation(t, a.input).WorkID
+	for i := 0; i <= 3; i++ {
+		f.finish <- dsh.ErrUnavailable
+		f.settled(t, uint64(i+1))
+		f.advance(time.Hour)
+		if i < 3 {
+			f.attempt(t)
+		}
+	}
+	f.quiet(t)
+	if _, err := f.svc.control(f.h.ctx, apiRequest{AgentID: f.id.AgentID, MembershipID: f.id.MembershipID}, "enable"); err != nil {
+		t.Fatal(err)
+	}
+	next := f.attempt(t)
+	w := inspectContinuation(t, next.input)
+	if w.WorkID != root || w.RetryGrants != 1 || w.AutoResumeAttempts != 1 {
+		t.Fatal(w)
+	}
+	f.finish <- nil
+	f.settled(t, 5)
+}
+
+func TestWorkContinuationRecoveryDiscussionRestartPreservesPending(t *testing.T) {
+	f := continuationSchedulerWith(t, continuationRecoveryConfig)
+	a := f.attempt(t)
+	readInputStream(t, a.input, "read", roomStreamRef(f.id), 20, true)
+	f.finish <- &dsh.StopError{Reason: "max_tokens"}
+	s := f.settled(t, 1)
+	if _, err := f.svc.startDiscussionRestart(apiRequest{Caller: humanCaller, RestartID: strings.Repeat("a", 32)}); err != nil {
+		t.Fatal(err)
+	}
+	result := awaitDiscussion(t, f.svc)
+	now := inspectMember(t, f.h.ctx, f.addr, f.id)
+	if result.Status != "failed" || now.WorkContinuation == nil || now.WorkContinuation.WorkID != s.WorkContinuation.WorkID || !now.Paused || now.WorkContinuation.AutoResumeAttempts != 0 {
+		t.Fatal(result, now)
+	}
+	f.advance(time.Hour)
+	f.quiet(t)
+	room, err := f.h.store.LoadRoom()
+	if err != nil || room.ClearedThrough != 0 {
+		t.Fatal("discussion restart discarded protected inputs", room, err)
+	}
+}
+
+func TestWorkContinuationRecoveryRemovalDoesNotTransferRoot(t *testing.T) {
+	f := continuationSchedulerWith(t, continuationRecoveryConfig)
+	a := f.attempt(t)
+	readInputStream(t, a.input, "read", roomStreamRef(f.id), 20, true)
+	f.finish <- &dsh.StopError{Reason: "max_tokens"}
+	f.settled(t, 1)
+	if _, err := f.svc.remove(apiRequest{AgentID: f.id.AgentID, MembershipID: f.id.MembershipID}); err != nil {
+		t.Fatal(err)
+	}
+	fresh := f.id
+	fresh.MembershipID = "replacement-membership"
+	roomCall[MemberInfo](t, f.h, AddMember{MemberIdentity: fresh, Runner: RunnerConfig{Kind: "dsh", Profile: "fixture-ignore"}, Target: f.h.target})
+	if _, err := f.svc.inputStorage(fresh); err != nil {
+		t.Fatal(err)
+	}
+	if f.h.store.continuationStatus(fresh) != nil {
+		t.Fatal("old work transferred to a new membership")
+	}
+	if _, err := f.h.store.LoadAgent(f.id); !errors.Is(err, ErrIdentity) {
+		t.Fatal("removed membership retained admission", err)
+	}
+	f.advance(time.Hour)
+	f.quiet(t)
+}
+
+func TestWorkContinuationRecoveryPrivateInputWithoutRoomUnread(t *testing.T) {
+	f := continuationSchedulerState(t, historyRoom(0, ""), func(f *continuationSchedulerFixture, m *MemberAgent, b *dshBackend) {
+		continuationRecoveryConfig(f, m, b)
+		p := f.h.store.continuationInputHandle(f.id)
+		receivePlatform(t, p, storedGitLab(f.id, "private", "events", "7", "42", "saved private request"))
+	})
+	a := f.attempt(t)
+	readInputStream(t, a.input, "private", streamFor(t, a.input, "saved private request"), 20, true)
+	root := inspectContinuation(t, a.input)
+	f.finish <- dsh.ErrUnavailable
+	f.settled(t, 1)
+	f.advance(16 * time.Second)
+	next := f.attempt(t)
+	work := inspectContinuation(t, next.input)
+	context, err := next.input.continuationContext(f.h.ctx, true)
+	if err != nil || work.WorkID != root.WorkID || len(work.Pages) != 1 || work.Pages[0].Kind != "" || work.Pages[0].Evidence == nil || len(context.Streams) != 1 || context.MaterialCount != 1 {
+		t.Fatal(work, context, err)
+	}
+	f.finish <- nil
+	f.settled(t, 2)
+}

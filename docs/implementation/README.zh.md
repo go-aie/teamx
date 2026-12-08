@@ -6,6 +6,12 @@
 
 | 记录 | 范围 |
 | --- | --- |
+| [Agent 中断工作续办 W1a](agent-work-continuation-w1a.zh.md) | 隔离最小链路、原证明、准确 cursor 与成本基线；产品调度尚不创建工作 |
+| [Agent 中断工作续办 W1b](agent-work-continuation-w1b.zh.md) | 三类正文及离线保护、附件引用复用、准确停止、重开／未知提交与容量背压；自动续办及采用仍待后续批次 |
+| [Agent 中断工作续办 W2](agent-work-continuation-w2.zh.md) | 准确 History／重建／预算、单一相关上下文与新人类入口；工程及真实 Agent 小样本通过，自动调度及采用留后续 |
+| [Agent 中断工作续办 W3a](agent-work-continuation-w3a.zh.md) | 健康同 Session 空 Inbox 自动续办、持久次数／退避、精确停止与有限重试；故障换代／重启及采用留 W3b／W4 |
+| [Agent 中断工作续办 W3b](agent-work-continuation-w3b.zh.md) | 故障换代／重启、Calendar／管理边界及原安全门禁；真实 DSH＋受控上游 CLI／MCP 验证通过，完整验收及采用留 W4 |
+| [Agent 中断工作续办 W4](agent-work-continuation-w4.zh.md) | 完整工程矩阵、八项真实模型样本、DSH 故障／重启复验、桌面／手机准确停止和成本；隔离验收通过，既有全量测试与实际采用条件单列 |
 | [平台模块化 M1：GitLab 项目读取](architecture/platform-modularization-m1.zh.md) | 所选 API／CLI 贡献、原准入／lease／Call、取消与晚结果保护；空／GitLab 单选／原默认的依赖和实际符号探针，其他平台残留明确保留 |
 | [平台模块化 M2a：Scion 完整边界](architecture/platform-modularization-m2a.zh.md) | 授权会话、仓库读取、成员通知与 Workspace 归属；原 writer／取消和实际结清；四组合 selected/v1 的依赖／符号、API／CLI、嵌入资源与浏览器验证；保留全量 Room 超时限制 |
 | [平台模块化 M2b：GitLab 完整边界](architecture/platform-modularization-m2b.zh.md) | 原生授权／托管应用／连接与 CLI、耦合通知／成员配置／历史 codec、Workspace 和 UI 归属；保留原提交与结清 owner；四组合依赖／符号、资源／浏览器与阶段回归通过，列明既有飞书测试及真实环境限制 |

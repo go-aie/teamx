@@ -41,6 +41,19 @@ func (s *service) loadMembers(state RoomSnapshot) error {
 		} else if err != nil {
 			return fmt.Errorf("restore %s agent: %w", member.AgentID, err)
 		}
+		if s.unifiedInputs {
+			if v := s.store.continuationStatus(id); v != nil && v.Execution.Turn == agent.TurnNumber+1 {
+				// The turn allowance was reserved before preparing this binding.
+				// Record the interrupted preparation, never borrow an older success.
+				agent.TurnNumber = v.Execution.Turn
+				agent.LastOfferedUnreadSeq = 0
+				agent.InputStateRef = "input-state.json"
+				agent.Turn = &TurnRecord{Number: agent.TurnNumber, Status: "interrupted", StopIntent: stopIntentNone,
+					EndKind: "service_interrupted",
+					WorkID:  v.WorkID, WorkGeneration: v.Execution.Generation, SnapshotSeq: state.LatestSeq,
+					Error: "service stopped during input work preparation; backend settlement requires verification"}
+			}
+		}
 		// The operator's intent is committed independently of the worker. A
 		// crash before the terminal checkpoint must still preserve a Stop.
 		if scheduling, err := s.store.loadScheduling(id); err == nil {
@@ -56,7 +69,13 @@ func (s *service) loadMembers(state RoomSnapshot) error {
 		}
 		opts := SessionOptions{MemberIdentity: id, StatePath: filepath.Join(s.store.dir, "agents", id.MembershipID, "session.json")}
 		rotationReady := rotationErr == nil && (rotation == nil || rotation.Phase == "completed")
-		backend, err := s.inspectBackendRecovery(opts, member.Runner, agent, rotationReady)
+		inspected := agent
+		if agent.Turn != nil && agent.Turn.WorkID != "" && agent.Turn.Status == "running" {
+			turn := *agent.Turn
+			turn.Status, turn.EndKind = "interrupted", "service_interrupted"
+			inspected.Turn = &turn
+		}
+		backend, err := s.inspectBackendRecovery(opts, member.Runner, inspected, rotationReady)
 		if err != nil {
 			return fmt.Errorf("restore %s DSH reference: %w", member.AgentID, err)
 		}
@@ -82,6 +101,9 @@ func (s *service) loadMembers(state RoomSnapshot) error {
 			switch agent.Turn.Status {
 			case "running":
 				agent.Turn.Status = "interrupted"
+				if agent.Turn.WorkID != "" {
+					agent.Turn.EndKind = "service_interrupted"
+				}
 				agent.Turn.Error = "service stopped before turn settlement; tool effects may have occurred"
 				recovered.notice = "running turn marked interrupted; original turn will not be replayed"
 			case "interrupted":
@@ -141,7 +163,7 @@ func (s *service) newMember(id MemberIdentity, runner RunnerConfig, restored *Ag
 		member.Inbox = nil
 		member.Inputs = func(ctx context.Context) (unifiedInputStatus, error) {
 			v, err := s.inputStatus(ctx, id)
-			if err == nil && v.Recovery != nil {
+			if err == nil && (v.Recovery != nil || s.store.continuationStatus(id) != nil) {
 				if e := s.checkSessionRecovery(id); e != nil {
 					v.Ready = false
 					v.Blocked = e.Error()
@@ -149,7 +171,13 @@ func (s *service) newMember(id MemberIdentity, runner RunnerConfig, restored *Ag
 			}
 			return v, err
 		}
+		member.CheckContinuation = func(ctx context.Context) error { return s.checkSessionRecovery(id) }
 		member.ClaimInputRecovery = func(ctx context.Context) error { return s.claimInputRecovery(ctx, id) }
+		for _, recovered := range s.recovered {
+			if recovered.id == id {
+				member.ResumeContinuation = recovered.resume && recovered.backendResume
+			}
+		}
 		member.state.InputStateRef = "input-state.json"
 	}
 	return member
@@ -194,7 +222,7 @@ func (s *service) resumeMembers(ctx context.Context) error {
 			}
 		}
 		if member.resume {
-			_, err := s.control(ctx, apiRequest{AgentID: member.id.AgentID, MembershipID: member.id.MembershipID, Retry: member.contextReset && !member.runtimeResume && member.state.Turn != nil && member.state.Turn.Status != "completed"}, "run")
+			_, err := s.control(ctx, apiRequest{AgentID: member.id.AgentID, MembershipID: member.id.MembershipID, Retry: member.contextReset && !member.runtimeResume && s.store.continuationStatus(member.id) == nil && member.state.Turn != nil && member.state.Turn.Status != "completed"}, "run")
 			if err != nil {
 				return fmt.Errorf("resume %s: %w", member.id.AgentID, err)
 			}

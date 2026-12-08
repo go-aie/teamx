@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-aie/actorx"
 	"github.com/go-aie/teamx/internal/calendar"
+	"github.com/go-aie/teamx/internal/inputstream"
 )
 
 // CalendarService owns routing and the single process scheduler, never tasks.
@@ -207,6 +208,9 @@ func (s *service) supplyCalendar(ctx context.Context, id MemberIdentity, turn ui
 	}
 	b, err := s.calendarBinding(id, turn)
 	if err != nil {
+		return nil, err
+	}
+	if recovering, err := s.store.recoveringInputWork(id, inputstream.Execution{Generation: b.Generation, Turn: b.Turn}); err != nil || recovering {
 		return nil, err
 	}
 	v, err := h.call(ctx, false, func(_ context.Context, state *calendar.State) (any, error) {

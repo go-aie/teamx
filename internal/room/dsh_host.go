@@ -239,7 +239,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 			s.input, err = newInputSession(ctx, svc, p, ref.Directory, policy.CurrentTurn, capabilities.Images, func(ctx context.Context) error { return ctx.Err() })
 		}
 		if err != nil {
-			return nil, dshFailure(err)
+			return nil, dshFailure(fmt.Errorf("begin input execution: %w", err))
 		}
 		c, e := s.input.catalog(ctx)
 		if e != nil {
@@ -267,7 +267,11 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		}
 		notification = "Input directory (JSON):\n" + string(b)
 	}
-	if svc := s.backend.inputService; svc != nil {
+	workContext, err := s.input.continuationContext(ctx, !s.recoverySupplied)
+	if err != nil {
+		return nil, dshFailure(err)
+	}
+	if svc := s.backend.inputService; svc != nil && workContext == nil {
 		work, e := svc.supplyCalendar(ctx, s.opts.MemberIdentity, policy.CurrentTurn)
 		if e != nil {
 			return nil, dshFailure(e)
@@ -315,7 +319,12 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 	if !materialPromptFits(prompt) {
 		return nil, dshFailure(errors.New("DSH material prompt exceeds text/frame budget"))
 	}
-	if !s.recoverySupplied && s.backend.recoveryContext != nil {
+	if workContext != nil {
+		prompt, err = workContext.appendTo(prompt)
+		if err != nil {
+			return nil, dshFailure(err)
+		}
+	} else if !s.recoverySupplied && s.backend.recoveryContext != nil {
 		recovery, err := s.backend.recoveryContext(ctx, input, policy.CurrentTurn)
 		if err != nil {
 			return nil, dshFailure(err)
@@ -375,7 +384,9 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		} else if s.inbox != nil {
 			runErr = errors.Join(runErr, s.inbox.confirmationError())
 		}
-		if runErr == nil {
+		kind := s.backend.workEndKind(runErr)
+		workStopped := s.input != nil && s.input.inputWorkID() != "" && (kind == "max_tokens" || kind == "max_turn_requests")
+		if runErr == nil || workStopped {
 			s.recoverySupplied = true
 			s.policyToken = policy.PolicyToken
 			s.timeZone = settings.TimeZone

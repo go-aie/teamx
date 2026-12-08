@@ -93,6 +93,12 @@ func (m *roomManager) maintainSharedBatch(ctx context.Context, s *service, p *sh
 		g := v.root.Grants[gid]
 		check := func(member *platformInputStorage) ([]inputstream.MemberRelease, error) {
 			out := []inputstream.MemberRelease{}
+			s.store.mu.Lock()
+			workProtection, workErr := s.store.continuationProtectionLocked()
+			s.store.mu.Unlock()
+			if workErr != nil {
+				return out, workErr
+			}
 			c, err := inputstream.LoadSharedConsumption(s.store.dir, g.Member, v.root.Inbox, g.ID)
 			if err != nil {
 				for _, q := range requests {
@@ -134,7 +140,7 @@ func (m *roomManager) maintainSharedBatch(ctx context.Context, s *service, p *sh
 				}
 			}
 			for _, q := range requests {
-				protected := false
+				protected := workProtection[q.Location]
 				if member != nil {
 					state, exists, err := member.repository.CurrentState()
 					if err != nil {
@@ -208,6 +214,15 @@ func (m *roomManager) maintainSharedBatch(ctx context.Context, s *service, p *sh
 		evidence = append(evidence, released...)
 	}
 	_, err = sharedOwnerValue(ctx, p, func() (inputstream.ReclaimPlan, error) {
+		s.store.mu.Lock()
+		defer s.store.mu.Unlock()
+		if err := s.store.check(true); err != nil {
+			return inputstream.ReclaimPlan{}, err
+		}
+		protected, err := s.store.continuationProtectionLocked()
+		if err != nil {
+			return inputstream.ReclaimPlan{}, err
+		}
 		current := p.view.Load()
 		if current.snapshot.Through != b.snapshot.Through || current.snapshot.Reclaimed != b.snapshot.Reclaimed {
 			return inputstream.ReclaimPlan{}, ErrConflict
@@ -218,10 +233,20 @@ func (m *roomManager) maintainSharedBatch(ctx context.Context, s *service, p *sh
 			confirmed := proof.Status == "released" && m.notifications.ReleaseCurrent(proof)
 			facts.Records[l.Seq] = inputstream.ReleaseFacts{Revision: inputstream.Ref("source_release_", proof), SourceConfirmed: confirmed, ReceiptReleased: confirmed}
 		}
-		facts, err := p.repository.OverlaySharedProtection(facts, evidence)
+		facts, err = p.repository.OverlaySharedProtection(facts, evidence)
 		if err != nil {
 			return inputstream.ReclaimPlan{}, err
 		}
+		for l := range protected {
+			if l.Partition == current.snapshot.Partition {
+				fact, ok := facts.Records[l.Seq]
+				if ok {
+					fact.InFlight = true
+					facts.Records[l.Seq] = fact
+				}
+			}
+		}
+		facts.Revision = inputstream.Ref("work_release_", facts.Revision, facts.Records)
 		plan, err := p.repository.PrepareReclaim(p.input.Codec.Descriptor().Provider, facts, now)
 		if err != nil || plan.Through == plan.Snapshot.Reclaimed {
 			return plan, err
@@ -295,6 +320,19 @@ func (p *platformInputStorage) compactSharedProofs(state inputstream.Coordinator
 	}
 	root := shared.view.Load().root
 	keep := map[string]bool{}
+	p.store.mu.Lock()
+	work, workErr := p.loadContinuationLocked()
+	p.store.mu.Unlock()
+	if workErr != nil && !errors.Is(workErr, os.ErrNotExist) {
+		return workErr
+	}
+	if workErr == nil && work.Closure == nil {
+		for _, page := range work.Pages {
+			if page.Kind == "shared" {
+				keep[page.ID] = true
+			}
+		}
+	}
 	for _, a := range state.Attempts {
 		keep[a.ID] = true
 	}

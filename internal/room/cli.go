@@ -184,7 +184,7 @@ func runCLIWithCatalog(ctx context.Context, args []string, stdin io.Reader, stdo
 	operation := ""
 	if command == "member" {
 		if len(args) == 0 {
-			return fmt.Errorf("usage: teamx member add/list/remove/run/pause [ROOM] --agent ID")
+			return fmt.Errorf("usage: teamx member add/list/remove/run/pause/cancel [ROOM] --agent ID")
 		}
 		operation, args = args[0], args[1:]
 		if operation == "session" {
@@ -193,7 +193,7 @@ func runCLIWithCatalog(ctx context.Context, args []string, stdin io.Reader, stdo
 			}
 			operation, args = "session/"+args[0], args[1:]
 		}
-		if operation != "add" && operation != "list" && operation != "remove" && operation != "run" && operation != "pause" && operation != "session/rotate" && operation != "session/status" {
+		if operation != "add" && operation != "list" && operation != "remove" && operation != "run" && operation != "pause" && operation != "cancel" && operation != "session/rotate" && operation != "session/status" {
 			return ErrRequest
 		}
 	} else if command != "send" {
@@ -218,7 +218,8 @@ func runCLIWithCatalog(ctx context.Context, args []string, stdin io.Reader, stdo
 	var agent, runner, profile, text, messageID string
 	var retry, cancelTurn, resume, continueRotation bool
 	var operationID, fromGeneration, rotationReason string
-	var replyTo uint64
+	var replyTo, executionID, expectedRevision uint64
+	var workID string
 	switch command {
 	case "member":
 		if operation != "list" {
@@ -230,6 +231,11 @@ func runCLIWithCatalog(ctx context.Context, args []string, stdin io.Reader, stdo
 		}
 		if operation == "run" {
 			flags.BoolVar(&retry, "retry", false, "offer current unread again without replaying an old call stack")
+		}
+		if operation == "cancel" {
+			flags.Uint64Var(&executionID, "execution-id", 0, "exact active execution from member list")
+			flags.StringVar(&workID, "work-id", "", "exact idle work from member list")
+			flags.Uint64Var(&expectedRevision, "expected-revision", 0, "work revision from member list; required with --work-id")
 		}
 		if operation == "pause" {
 			flags.BoolVar(&cancelTurn, "cancel", false, "cancel current turn and wait for settlement before any later turn")
@@ -256,6 +262,9 @@ func runCLIWithCatalog(ctx context.Context, args []string, stdin io.Reader, stdo
 	if command == "member" && operation == "add" && !(RunnerConfig{Kind: runner, Profile: profile}).valid() {
 		return fmt.Errorf("%w: member add requires a DSH profile", ErrRequest)
 	}
+	if command == "member" && operation == "cancel" && !((executionID > 0 && workID == "" && expectedRevision == 0) || (executionID == 0 && workID != "" && expectedRevision > 0)) {
+		return fmt.Errorf("cancel requires either --execution-id or --work-id with --expected-revision")
+	}
 	client := cliClient{endpoint: strings.TrimRight(endpoint, "/"), http: &http.Client{Timeout: 10 * time.Second}}
 	req, err := client.identity(ctx, roomID, env)
 	if err != nil {
@@ -267,6 +276,7 @@ func runCLIWithCatalog(ctx context.Context, args []string, stdin io.Reader, stdo
 		}
 		req.AgentID, req.Runner = agent, RunnerConfig{Kind: runner, Profile: profile}
 		req.Retry, req.Cancel, req.Resume = retry, cancelTurn, resume
+		req.ExecutionID, req.WorkID, req.ExpectedRevision = executionID, workID, expectedRevision
 		switch operation {
 		case "list":
 			var result serviceMembers
@@ -295,6 +305,9 @@ func runCLIWithCatalog(ctx context.Context, args []string, stdin io.Reader, stdo
 					if b := m.Execution.TurnBudget; b != nil {
 						fmt.Fprintf(&output, " turns_used=%d turn_limit=%d", b.Used, b.Limit)
 					}
+					if w := m.Execution.WorkContinuation; w != nil {
+						fmt.Fprintf(&output, " work_id=%s work_revision=%d work_state=%s work_reason=%q", w.WorkID, w.Revision, w.State, w.Reason)
+					}
 					if r := m.Execution.Rotation; r != nil {
 						fmt.Fprintf(&output, " rotation=%s operation_id=%s reason=%s phase=%s from_generation=%s to_generation=%s private_context_reset=%t rotation_error=%q", r.Status, r.OperationID, r.Reason, r.Phase, r.FromGeneration, r.ToGeneration, r.ContextReset, r.Error)
 					}
@@ -302,7 +315,7 @@ func runCLIWithCatalog(ctx context.Context, args []string, stdin io.Reader, stdo
 				fmt.Fprintln(&output)
 			}
 			return writeOutput(stdout, output.Bytes())
-		case "remove", "run", "pause", "session/rotate", "session/status":
+		case "remove", "run", "pause", "cancel", "session/rotate", "session/status":
 			var list serviceMembers
 			if err := client.request(ctx, "/v1/member/list", &req, &list); err != nil {
 				return err
@@ -339,7 +352,7 @@ func runCLIWithCatalog(ctx context.Context, args []string, stdin io.Reader, stdo
 				return ErrIdentity
 			}
 		}
-		if operation == "run" || operation == "pause" || operation == "session/rotate" || operation == "session/status" {
+		if operation == "run" || operation == "pause" || operation == "cancel" || operation == "session/rotate" || operation == "session/status" {
 			var result MemberStatus
 			if err := client.request(ctx, "/v1/member/"+operation, &req, &result); err != nil {
 				if operation == "session/rotate" {

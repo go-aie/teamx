@@ -91,17 +91,38 @@ func (r *Store) roomInputProtected(through uint64) error {
 	if err := r.roomRetentionProtected(through); err != nil {
 		return err
 	}
+	if through == 0 {
+		return nil
+	}
+	protected, err := r.continuationProtectionLocked()
+	if err != nil {
+		return err
+	}
+	room, err := r.loadRoom()
+	if err != nil {
+		return err
+	}
+	for l := range protected {
+		if l.Partition == roomPartitionRef(room.RoomIdentity) && l.Seq <= through {
+			return ErrBusy
+		}
+	}
 	if through > 0 {
 		var disk RoomSnapshot
 		if err := readSnapshot(filepath.Join(r.dir, "room.json"), &disk, maxRoomFileBytes); err == nil && through > disk.ClearedThrough {
 			for _, m := range disk.Members {
 				if r.platformInputs[m.MembershipID] == nil {
-					_, err := os.Stat(filepath.Join(r.dir, "agents", m.MembershipID, "input-state.json"))
-					if err == nil {
-						return ErrBusy
-					}
-					if !errors.Is(err, os.ErrNotExist) {
+					id := MemberIdentity{RoomIdentity: disk.RoomIdentity, AgentID: m.AgentID, MembershipID: m.MembershipID}
+					state, exists, err := inputstream.LoadExecutionState(r.dir, inputMember(id))
+					if err != nil {
 						return err
+					}
+					if exists && !state.Closed {
+						for _, a := range state.Attempts {
+							if a.Kind == "room" && a.Phase != "failed_before_output" && a.From < through {
+								return ErrBusy
+							}
+						}
 					}
 				}
 			}

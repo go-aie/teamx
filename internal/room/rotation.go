@@ -147,6 +147,9 @@ func (m *MemberAgent) prepareRotation(msg ControlMember) error {
 		continuing := msg.ContinueRotation && m.rotationRecord != nil && m.rotationRecord.Automatic &&
 			m.rotationRecord.OperationID == msg.OperationID && m.enabled && !m.fault &&
 			(m.ExecutionFrozen == nil || !m.ExecutionFrozen.Load())
+		if v := m.pendingContinuation(); v != nil && !m.continuationEligible(v) {
+			return ErrConflict
+		}
 		if (!eligible && !continuing) || m.active || (!continuing && msg.FromGeneration != m.currentGeneration) {
 			return ErrConflict
 		}
