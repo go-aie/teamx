@@ -10,7 +10,7 @@ const platformConnectHelp = `Usage: teamx platforms COMMAND [--help]
   skill [--topic notifications|tools|selection]  Read the requested setup workflow (omit topic for complete guidance)
   list                        Find existing connections and application compatibility
   connect                     Connect or repair an account (connect --help)
-  selection                   Show an account/group/project/repository selection card (--help)
+  selection                   Show a selected provider's account/group/project/repository/filter card (--help)
   member                      Configure the current member (--help)
 Use teamx platforms COMMAND SUBCOMMAND --help for its parameters and recovery.
 Available integrations follow the selected declarations; list shows existing accounts.
@@ -29,7 +29,7 @@ Use teamx platforms connect COMMAND --help for parameters and recovery.
 `
 
 const platformSelectionHelp = `Usage: teamx platforms selection COMMAND [--help]
-  start          Show an account/group/project/repository selection card
+  start          Show a selected provider's account/group/project/repository/filter card
   status         Read a selection by ID or original human source
   update         Replace a draft using its observed version (advanced)
   wait           Explicit bounded wait (advanced; normal start uses --notify inbox)
@@ -100,9 +100,9 @@ var platformConnectCommandHelps = map[string]referenceCommandHelp{
 
 var platformSelectionCommandHelps = map[string]referenceCommandHelp{
 	"start": {
-		"platforms selection start --kind account|groups|projects|repositories --operation-id ID --source-seq SEQ [--provider PROVIDER --origin URL] [--platform-id ID --platform-version V --query NAME] [--name NAME] [--message TEXT] [--notify inbox|none]",
+		"platforms selection start --kind KIND --operation-id ID --source-seq SEQ [--provider PROVIDER --origin URL] [--platform-id ID --platform-version V --query NAME] [--name NAME] [--message TEXT] [--notify inbox|none]",
 		"Show an account, group, project or repository selection card for the original human.",
-		platformInteractionMessageHelp + "--kind: form kind; --operation-id: stable ID; --source-seq: real human request. Group/project/repository forms require exact --platform-id/--platform-version; --query is initial search; --name is the initial connection name. Choose --provider explicitly from the selected declarations. Native picker fields and protected login rules are in platforms skill --topic selection. Selection alone enables no tools or notifications. An optional Workspace choice is human-only and uses the exact notification source; inspect its separate status and original ID before retry.",
+		platformInteractionMessageHelp + "--kind: form kind; --operation-id: stable ID; --source-seq: real human request. Group/project/repository forms require exact --platform-id/--platform-version; --query is initial search; --name is the initial connection name. Choose --provider explicitly from the selected declarations. Native picker fields and protected login rules are in platforms skill --topic selection. --context JSON and --native JSON carry bounded, versioned provider-owned context and initial draft when declared; selection update --native JSON replaces that native draft. Context is immutable. Selection alone enables no tools or notifications. An optional Workspace choice is human-only and uses the exact notification source; inspect its separate status and original ID before retry.",
 		"Selection ID/status/version, draft, card and continuation. Output is already JSON; omit --json.",
 		"teamx platforms selection start --provider PROVIDER --kind account --name NAME --operation-id OP --source-seq SEQ --message 'Please complete this step in the card below.' --notify inbox",
 		platformOperationIdentity + "Read platforms skill --topic selection directly for the card workflow and result recovery. Let the component search/paginate; do not enumerate candidates first or replace the card with text. Only the original human submits. A submitted selection is not a connection or notification change; verify latest intent and use existing connect/member commands afterward. Same ID/input recover the receipt; unknown requires status, never a replacement. After confirming receipt/subscription, end the turn without polling for clicks. Forms expire after 24h.",

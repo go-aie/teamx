@@ -16,6 +16,10 @@
 | [平台模块化 M3.2L：Linux 多用户差异](architecture/platform-modularization-m32l.zh.md) | 实际三平台 standard／selected-v1 的普通 UID、双用户／Space 隔离、受限账号访问、原通知／Workspace 支持范围及实际 SRT／ACP；生命周期与个人入口回归通过，日常服务保持不变 |
 | [平台模块化 M3.3：联合验收与合同冻结](architecture/platform-modularization-m33.zh.md) | 16 唯一静态组合、七个内置资源／浏览器代表、独立作者／第二仓库、旧状态与 race；最终输入关联实际 Linux／SRT，冻结公开／内部及错误／存储边界，M4 另验 |
 | [平台模块化 M4：默认产品与实际交付](architecture/platform-modularization-m4.zh.md) | 无平台 core、旧包／配方与简洁包名兼容；六份本机归档、三份 Linux 归档、快照／离线消费者、真实 launchd／systemd 安装、同组合升级及备份恢复；日常服务保持不变 |
+| [Gmail 标签对话卡片与双入口 LF3b](gmail-lf3b.zh.md) | 共用编辑器、原生选择载荷、不可变确认、成员配置引用与真实回执、旧版本拒绝；浏览器／真实模型／真实 Gmail 分别记录，保留自然新来信门槛 |
+| [Gmail 通知设置与标签编辑 LF3a](gmail-lf3a.zh.md) | 共用值编辑组件、设置详情搜索／包含排除／清空／恢复、失效标签与诊断；原 HTTP 保存及作用域围栏，受控桌面／手机通过；对话卡片另属 LF3b |
+| [Gmail 通知过滤与保存 LF2](gmail-lf2.zh.md) | Config／State v2、单封标签过滤、HTTP／成员 CLI、旧 v1 覆盖保护、独立来源离线事务和恢复；真实过滤来信及设置／卡片另验 |
+| [Gmail 标签发现 LF1](gmail-lf1.zh.md) | 受限标签目录 HTTP／成员 CLI、完整性校验和原租约单次 401 恢复；受控／race 与真实个人账号 28 个标签查询通过，过滤与界面另属 LF2／LF3 |
 | [Gmail 个人可选交付与兼容](gmail-g4.zh.md) | G4 所验 macOS ARM64 开发交付完成：16 静态选择、7 份 core／standard／full 代表归档、完整 smoke、实际消费者及第二版本兼容；缺授权／codec 拒绝且保存树不变，未生产安装或发布 |
 | [Gmail 个人通知与持久 Inbox](gmail-g2.zh.md) | G2 已实施：历史增量／恢复、原 pending／持久收件确认、成员设置／卡片、保存引用；真实 19:00 起点回补 3 封、Agent 与桌面／移动视口通过，真实新到信另验 |
 | [Gmail 个人只读工具](gmail-g1b.zh.md) | G1b：搜索／分页、受限 MIME／正文／会话、账号与成员游标隔离、只读引用；真实个人单账号、Agent 指引及桌面／移动视口恢复通过，通知与交付另验 |

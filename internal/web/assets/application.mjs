@@ -635,7 +635,7 @@ export async function createApp(overrides = {}) {
   install(interactionsUI, createPlatformInteractions({
     env, runtime, conversationUI, settingsUI, roomsUI,
     cardFactories(context, providers){
-      const selected=createSelectedPlatformCards(context,providers,connectionsUI);
+      const selected=createSelectedPlatformCards({...context,notificationsUI},providers,connectionsUI);
       repositoryCards=selected.scion;
       return selected.factories;
     }

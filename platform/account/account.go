@@ -143,13 +143,14 @@ type AccountQueries struct {
 
 // Bind returns a pure query adapter; only the invocation receives admitted access.
 type AccountQuery struct {
-	Target       bool
-	OperationID  string
-	Timeout      time.Duration
-	Decode       func(json.RawMessage) (AccountQueryRequest, error)
-	MemberQuery  func(string, string) (Query, error)
-	MemberResult func(Account, QueryResult) any
-	Bind         func() QueryFunc
+	HumanReadDiagnostics bool
+	Target               bool
+	OperationID          string
+	Timeout              time.Duration
+	Decode               func(json.RawMessage) (AccountQueryRequest, error)
+	MemberQuery          func(string, string) (Query, error)
+	MemberResult         func(Account, QueryResult) any
+	Bind                 func() QueryFunc
 }
 type AccountQueryRequest = internal.AccountQueryRequest
 type QueryIdentity = internal.QueryIdentity

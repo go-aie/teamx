@@ -31,10 +31,25 @@ type Config struct {
 	IntervalSeconds int                 `json:"interval_seconds"`
 	BackfillSeconds int                 `json:"backfill_seconds"`
 	BackfillStart   time.Time           `json:"backfill_start,omitzero"`
+	LabelFilter     LabelFilter         `json:"label_filter"`
+}
+
+// Historical operation receipts retain the exact v1 config shape. In
+// particular reading a completed receipt must not add a v2 clear-filter field.
+// Invalid v1 filters are still serialized so strict decoding rejects them.
+func (c Config) MarshalJSON() ([]byte, error) {
+	type plain Config
+	if c.Version != 1 || !c.LabelFilter.Empty() {
+		return json.Marshal(plain(c))
+	}
+	return json.Marshal(struct {
+		plain
+		LabelFilter *LabelFilter `json:"label_filter,omitempty"`
+	}{plain: plain(c)})
 }
 
 func DefaultConfig(id string) Config {
-	return Config{Version: 1, PlatformID: id, Label: "INBOX", IntervalSeconds: 60}
+	return Config{Version: 2, PlatformID: id, Label: "INBOX", IntervalSeconds: 60}
 }
 func DecodeConfig(b json.RawMessage) (Config, error) {
 	var c Config
@@ -48,9 +63,17 @@ func validBackfill(seconds int, start time.Time) bool {
 	return e == nil && normalized.Equal(start)
 }
 func NormalizeConfig(c Config) (Config, error) {
-	if c.Version != 1 || !tool.OpaqueID(c.PlatformID) || !c.Target.Valid() || c.Target.Mode != "inbox" || c.Label != "INBOX" || c.IntervalSeconds < MinIntervalSeconds || c.IntervalSeconds > MaxIntervalSeconds || !validBackfill(c.BackfillSeconds, c.BackfillStart) {
+	if (c.Version != 1 && c.Version != 2) || !tool.OpaqueID(c.PlatformID) || !c.Target.Valid() || c.Target.Mode != "inbox" || c.Label != "INBOX" || c.IntervalSeconds < MinIntervalSeconds || c.IntervalSeconds > MaxIntervalSeconds || !validBackfill(c.BackfillSeconds, c.BackfillStart) {
 		return c, notification.ErrRequest
 	}
+	if c.Version == 1 && !c.LabelFilter.Empty() {
+		return c, notification.ErrRequest
+	}
+	filter, err := NormalizeLabelFilter(c.LabelFilter)
+	if err != nil {
+		return c, err
+	}
+	c.LabelFilter = filter
 	return c, nil
 }
 
@@ -138,7 +161,7 @@ func (s State) Metadata() notification.Metadata {
 }
 func (s State) Validate(owner platform.RoomIdentity) error {
 	c, e := NormalizeConfig(s.Config)
-	if e != nil || c != s.Config || s.Schema != 1 || owner != s.RoomIdentity || owner.RoomID == "" || owner.RoomInstance == "" || !tool.OpaqueID(s.SubscriptionID) || s.SubscriptionVersion == 0 || !s.Binding.Valid() || s.Binding.PlatformID != c.PlatformID || s.Baseline.IsZero() || s.DedupFloor.Before(s.Baseline) || s.Observed == nil || s.Inbox == nil || s.Skipped == nil || s.RuntimeState.Validate(c.Enabled) != nil || s.HistoryID != "" && !validHistory(s.HistoryID) || !validToken(s.HistoryToken) || len(s.HistoryTokens) > 1000 {
+	if e != nil || !EqualConfig(c, s.Config) || c.Version != 2 || s.Schema != 2 || owner != s.RoomIdentity || owner.RoomID == "" || owner.RoomInstance == "" || !tool.OpaqueID(s.SubscriptionID) || s.SubscriptionVersion == 0 || !s.Binding.Valid() || s.Binding.PlatformID != c.PlatformID || s.Baseline.IsZero() || s.DedupFloor.Before(s.Baseline) || s.Observed == nil || s.Inbox == nil || s.Skipped == nil || s.RuntimeState.Validate(c.Enabled) != nil || s.HistoryID != "" && !validHistory(s.HistoryID) || !validToken(s.HistoryToken) || len(s.HistoryTokens) > 1000 {
 		return notification.ErrInvalid
 	}
 	if !c.BackfillStart.IsZero() && !c.BackfillStart.Equal(s.Baseline) {
@@ -239,6 +262,10 @@ func Configure(owner platform.RoomIdentity, current *State, b Binding, c Config,
 	if c.BackfillStart.After(now) {
 		return State{}, notification.ErrRequest
 	}
+	if current != nil && c.Version == 1 && !current.Config.LabelFilter.Empty() {
+		return State{}, fmt.Errorf("%w: observe version 2 config before replacing label_filter", notification.ErrRequest)
+	}
+	c.Version = 2
 	var n State
 	if current == nil {
 		baseline, e := notification.BackfillBaseline(c.BackfillSeconds, c.BackfillStart, now)
@@ -253,7 +280,7 @@ func Configure(owner platform.RoomIdentity, current *State, b Binding, c Config,
 		baseline = baseline.UTC().Truncate(time.Second)
 		c.BackfillSeconds = 0
 		c.BackfillStart = baseline
-		n = State{RoomIdentity: owner, Schema: 1, SubscriptionID: hex.EncodeToString(id[:]), Baseline: baseline, DedupFloor: baseline, Observed: map[string]Observation{}, Inbox: map[string]notification.Item{}, Skipped: map[string]int{}, HistoryTokens: []string{}}
+		n = State{RoomIdentity: owner, Schema: 2, SubscriptionID: hex.EncodeToString(id[:]), Baseline: baseline, DedupFloor: baseline, Observed: map[string]Observation{}, Inbox: map[string]notification.Item{}, Skipped: map[string]int{}, HistoryTokens: []string{}}
 	} else {
 		n = current.Clone()
 		if b == (Binding{}) && !c.Enabled {
@@ -328,7 +355,7 @@ func (s State) QueryPaused() bool { return s.RuntimeState.QueryPaused() }
 
 func validObservation(reason string) bool {
 	switch reason {
-	case "delivered", "outside_inbox", "before_start", "message_unavailable", "expired":
+	case "delivered", "outside_inbox", "before_start", "message_unavailable", "expired", "label_filtered":
 		return true
 	}
 	return false

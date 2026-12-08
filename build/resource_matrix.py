@@ -115,7 +115,12 @@ def main():
             if mask == 7:
                 default_inputs = main['files']
                 for path, digest in main['files'].items():
-                    assert matrix.sha(ROOT / path) == digest, path
+                    # Development embeds full; the original-three selection has
+                    # declared JS/CSS/embed derivations. Check those exact bytes,
+                    # preserving original-source checks for every other input.
+                    transformed = {item['path'] for item in resources['transforms']}
+                    expected_digest = resources['derived_inputs'][path] if path in transformed else matrix.sha(ROOT / path)
+                    assert expected_digest == digest, path
 
             def inspect_ui(endpoint):
                 served = cell / 'served-assets'

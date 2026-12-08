@@ -9,12 +9,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 )
 
 // These explicit offline commands convert local notification settings/scopes.
 // They never start collectors, query a provider, or change progress and receipts.
 func runNotificationsUpgradeWithCatalog(args []string, stdout, stderr io.Writer, catalog *platforms.Catalog) error {
-	id, legacy, selected := catalog.LegacyNotificationUpgrade()
+	_, legacy, selected := catalog.LegacyNotificationUpgrade()
 	if len(args) == 0 || (args[0] != "upgrade" && (!selected || args[0] != legacy.Command)) {
 		return fmt.Errorf("usage: teamx notifications upgrade --rooms-dir ROOT (service must be stopped)")
 	}
@@ -56,13 +58,17 @@ func runNotificationsUpgradeWithCatalog(args []string, stdout, stderr io.Writer,
 	if err != nil {
 		return err
 	}
-	extra := ""
-	if selected {
-		if adapter, ok := m.notificationAdapters[id]; ok {
-			extra = fmt.Sprintf(" %s sources schema %d;", legacy.Label, adapter.Source.Schema())
-		}
+	formats := []string{}
+	for id, adapter := range m.notificationAdapters {
+		formats = append(formats, fmt.Sprintf("%s/%s schema %d", id.Provider, id.Channel, adapter.Source.Schema()))
 	}
-	_, err = fmt.Fprintf(stdout, "Notification scope format: coupled settings schema %d, sources schema 3;%s upgraded %d files. Subscription IDs, progress, frozen routes and receipts are preserved. Private .vN.bak backups and %s support recovery. After new deliveries, recover the latest complete state with a compatible binary; do not replace it with a pre-upgrade backup.\n", notificationGroupSchema, extra, count, m.notificationUpgradeJournal())
+	sort.Strings(formats)
+	journals := []string{m.notificationUpgradeJournal()}
+	for name := range m.sourceUpgradeTransactions() {
+		journals = append(journals, name)
+	}
+	sort.Strings(journals)
+	_, err = fmt.Fprintf(stdout, "Notification formats: %s; upgraded %d files. Subscription IDs, progress, frozen routes and receipts are preserved. Private .vN.bak backups and %s support recovery. After new deliveries, recover the latest complete state with a compatible binary; do not replace it with a pre-upgrade backup.\n", strings.Join(formats, ", "), count, strings.Join(journals, ", "))
 	return err
 }
 

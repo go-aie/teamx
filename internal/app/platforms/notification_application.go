@@ -19,6 +19,9 @@ import (
 // subscription owner admits, versions, persists and drains every candidate.
 // Inspect returns a provider-owned, nonpersistent observation, never a writer.
 type NotificationApplication struct {
+	ValidSelectionReceipt func(SelectionEvidence, notification.Target, any, string) bool
+	// SelectionConfig is a pure adapter from a confirmed native selection.
+	SelectionConfig      func(SelectionEvidence, notification.Target) (NotificationSelectionConfig, error)
 	Range                *RangeNotification
 	ChannelConfiguration *ChannelConfiguration
 	// LegacyMember preserves Scion's existing schema-4 member protocol, including
@@ -231,7 +234,14 @@ type ProjectNotificationHost interface {
 
 // NotificationMemberRequest contains the admitted member's current settings and
 // a provider-owned typed patch. It carries no repository, writer or manager.
+type NotificationSelectionConfig struct {
+	Config         any
+	SubscriptionID string
+	Version        uint64
+}
+
 type NotificationMemberRequest struct {
+	Selection                                       *SelectionEvidence
 	NotificationEnabled                             *bool
 	PlatformID                                      string
 	Target                                          notification.Target
@@ -243,6 +253,9 @@ type NotificationMemberRequest struct {
 }
 type NotificationMemberResult struct {
 	Config any
+	// Preserved records the ordinary completed receipt without reconfiguring an
+	// existing subscription when the normalized complete configuration is equal.
+	Preserved bool
 }
 
 type NotificationCurrentHost interface {

@@ -41,7 +41,11 @@ type notificationEnvelope struct {
 }
 
 func checkMemberNotificationsUpgrade(root string) error {
-	for _, name := range []string{memberNotificationsJournal, larkSearchUpgradeJournal} {
+	names, err := notificationUpgradeJournals(root)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
 		var j platformUpgrade
 		err := readLarkUpgradeJournal(filepath.Join(root, name), &j)
 		if errors.Is(err, os.ErrNotExist) {
@@ -55,6 +59,49 @@ func checkMemberNotificationsUpgrade(root string) error {
 		}
 	}
 	return nil
+}
+
+// Discover source-owned transactions even when that capability is not selected.
+func notificationUpgradeJournals(root string) ([]string, error) {
+	names := []string{memberNotificationsJournal, larkSearchUpgradeJournal}
+	paths, err := filepath.Glob(filepath.Join(root, "*.notifications-upgrade.json"))
+	if err != nil {
+		return nil, err
+	}
+	for _, path := range paths {
+		names = append(names, filepath.Base(path))
+	}
+	return names, nil
+}
+
+func (m *roomManager) sourceUpgradeTransactions() map[string]notification.SourceID {
+	transactions := map[string]notification.SourceID{}
+	for id, adapter := range m.notificationAdapters {
+		if u := m.platformCatalog.NotificationUpgrade(id); u != nil && u.SourceOnly {
+			transactions[u.Journal(adapter.Source.Schema())] = id
+		}
+	}
+	return transactions
+}
+
+// Always plan and validate the whole tree before selecting the transaction's
+// write set. This also checks unselected/invalid sources and cross-file identity.
+func (m *roomManager) planNotificationTransaction(overrides map[string]json.RawMessage, source *notification.SourceID) (platformUpgrade, error) {
+	j, err := m.planMemberNotificationsUpgrade(overrides)
+	if err != nil {
+		return j, err
+	}
+	files := j.Files[:0]
+	for _, f := range j.Files {
+		var wire notificationEnvelope
+		_ = json.Unmarshal(f.Before, &wire)
+		u := m.platformCatalog.NotificationUpgrade(wire.SourceID)
+		if source != nil && wire.SourceID == *source || source == nil && (u == nil || !u.SourceOnly) {
+			files = append(files, f)
+		}
+	}
+	j.Files = files
+	return j, nil
 }
 
 // Only this offline boundary decodes the old writable formats. Both providers'
@@ -248,7 +295,8 @@ func (m *roomManager) planMemberNotificationsUpgrade(overrides map[string]json.R
 				slot := sourcePlatform{meta.Key.Source, meta.PlatformID}
 				format := formats[slot]
 				format.Count++
-				format.Legacy = format.Legacy || envelope.Schema < 3
+				u := m.platformCatalog.NotificationUpgrade(meta.Key.Source)
+				format.Legacy = format.Legacy || envelope.Schema < 3 && (u == nil || !u.SourceOnly)
 				if format.Legacy && format.Count > 1 {
 					return j, fmt.Errorf("%w: Room %s platform %s has duplicate legacy %s subscriptions", ErrConflict, owner.RoomID, meta.PlatformID, meta.Key.Source.Channel)
 				}
@@ -342,21 +390,68 @@ func (m *roomManager) planMemberNotificationsUpgrade(overrides map[string]json.R
 }
 
 func (m *roomManager) upgradeMemberNotificationsLocked() (int, error) {
-	path := filepath.Join(m.store.dir, m.notificationUpgradeJournal())
-	for _, name := range []string{memberNotificationsJournal, larkSearchUpgradeJournal} {
-		if filepath.Join(m.store.dir, name) == path {
-			continue
-		}
-		var other platformUpgrade
-		err := readLarkUpgradeJournal(filepath.Join(m.store.dir, name), &other)
+	transactions := m.sourceUpgradeTransactions()
+	names, err := notificationUpgradeJournals(m.store.dir)
+	if err != nil {
+		return 0, err
+	}
+	overrides := map[string]json.RawMessage{}
+	pending := map[string]platformUpgrade{}
+	completed := map[string]platformUpgrade{}
+	for _, name := range names {
+		var prior platformUpgrade
+		err := readLarkUpgradeJournal(filepath.Join(m.store.dir, name), &prior)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return 0, err
 		}
-		if other.Version != 1 || !other.Complete {
+		if prior.Version != 1 {
+			return 0, ErrVersion
+		}
+		if prior.Complete {
+			completed[name] = prior
+			continue
+		}
+		if _, ok := transactions[name]; !ok && name != m.notificationUpgradeJournal() {
 			return 0, fmt.Errorf("%w: restore the source capabilities that started %s", ErrVersion, name)
+		}
+		pending[name] = prior
+		for _, f := range prior.Files {
+			if _, exists := overrides[f.Path]; exists {
+				return 0, ErrInvalid
+			}
+			overrides[f.Path] = f.Before
+		}
+	}
+	if _, err := m.planMemberNotificationsUpgrade(overrides); err != nil {
+		return 0, err
+	}
+	for name, j := range pending {
+		var source *notification.SourceID
+		if id, ok := transactions[name]; ok {
+			source = &id
+		}
+		if err := m.validateNotificationTransaction(j, source); err != nil {
+			return 0, err
+		}
+	}
+	// Completed journals are immutable recovery evidence. Detect conflicts for
+	// every selected transaction before another transaction can write anything.
+	selected := map[string]*notification.SourceID{m.notificationUpgradeJournal(): nil}
+	for name, id := range transactions {
+		selected[name] = &id
+	}
+	for name, source := range selected {
+		if prior, ok := completed[name]; ok {
+			next, err := m.planNotificationTransaction(overrides, source)
+			if err != nil {
+				return 0, err
+			}
+			if len(next.Files) > 0 && !reflect.DeepEqual(prior.Files, next.Files) {
+				return 0, ErrConflict
+			}
 		}
 	}
 	// Finish a journal produced by the historical Lark upgrader before
@@ -385,6 +480,29 @@ func (m *roomManager) upgradeMemberNotificationsLocked() (int, error) {
 		return 0, err
 	}
 
+	count, err := m.upgradeNotificationTransaction(m.notificationUpgradeJournal(), nil)
+	if err != nil {
+		return count, err
+	}
+	ordered := make([]string, 0, len(transactions))
+	for name := range transactions {
+		ordered = append(ordered, name)
+	}
+	sort.Strings(ordered)
+	for _, name := range ordered {
+		id := transactions[name]
+		n, err := m.upgradeNotificationTransaction(name, &id)
+		count += n
+		if err != nil {
+			return count, err
+		}
+	}
+	return count, nil
+}
+
+func (m *roomManager) upgradeNotificationTransaction(name string, source *notification.SourceID) (int, error) {
+	path := filepath.Join(m.store.dir, name)
+
 	var prior platformUpgrade
 	err := readLarkUpgradeJournal(path, &prior)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -394,9 +512,9 @@ func (m *roomManager) upgradeMemberNotificationsLocked() (int, error) {
 		return 0, ErrVersion
 	}
 	if err == nil && !prior.Complete {
-		return len(prior.Files), m.commitMemberNotificationsUpgrade(prior)
+		return len(prior.Files), m.commitNotificationTransaction(prior, name, source)
 	}
-	next, err := m.planMemberNotificationsUpgrade(nil)
+	next, err := m.planNotificationTransaction(nil, source)
 	if err != nil {
 		return 0, err
 	}
@@ -409,10 +527,14 @@ func (m *roomManager) upgradeMemberNotificationsLocked() (int, error) {
 	if err := m.store.save(path, next, platformUpgradeLimit); err != nil {
 		return 0, err
 	}
-	return len(next.Files), m.commitMemberNotificationsUpgrade(next)
+	return len(next.Files), m.commitNotificationTransaction(next, name, source)
 }
 
 func (m *roomManager) commitMemberNotificationsUpgrade(j platformUpgrade) error {
+	return m.commitNotificationTransaction(j, m.notificationUpgradeJournal(), nil)
+}
+
+func (m *roomManager) validateNotificationTransaction(j platformUpgrade, source *notification.SourceID) error {
 	if j.Version != 1 || j.Complete || len(j.Files) == 0 {
 		return ErrInvalid
 	}
@@ -440,12 +562,19 @@ func (m *roomManager) commitMemberNotificationsUpgrade(j platformUpgrade) error 
 			return ErrConflict
 		}
 	}
-	expected, err := m.planMemberNotificationsUpgrade(overrides)
+	expected, err := m.planNotificationTransaction(overrides, source)
 	if err != nil {
 		return err
 	}
 	if !reflect.DeepEqual(j, expected) {
 		return ErrInvalid
+	}
+	return nil
+}
+
+func (m *roomManager) commitNotificationTransaction(j platformUpgrade, name string, source *notification.SourceID) error {
+	if err := m.validateNotificationTransaction(j, source); err != nil {
+		return err
 	}
 	// Write the entire backup set before replacing any original. The journal is
 	// durable already; unknown writes latch the store and startup blocks until resume.
@@ -465,5 +594,5 @@ func (m *roomManager) commitMemberNotificationsUpgrade(j platformUpgrade) error 
 		}
 	}
 	j.Complete = true
-	return m.store.save(filepath.Join(m.store.dir, m.notificationUpgradeJournal()), j, platformUpgradeLimit)
+	return m.store.save(filepath.Join(m.store.dir, name), j, platformUpgradeLimit)
 }

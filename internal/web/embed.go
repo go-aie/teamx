@@ -41,6 +41,7 @@ import "embed"
 //go:embed assets/features/gitlab-notifications.mjs
 //go:embed assets/features/gitlab-settings-dom.mjs
 //go:embed assets/features/gitlab-settings.mjs
+//go:embed assets/features/gmail-label-filter.mjs
 //go:embed assets/features/gmail-notifications.mjs
 //go:embed assets/features/gmail-settings.mjs
 //go:embed assets/features/human-read.mjs
@@ -48,6 +49,7 @@ import "embed"
 //go:embed assets/features/interaction-cards/connection.mjs
 //go:embed assets/features/interaction-cards/controls.mjs
 //go:embed assets/features/interaction-cards/gitlab.mjs
+//go:embed assets/features/interaction-cards/gmail-labels.mjs
 //go:embed assets/features/interaction-cards/gmail.mjs
 //go:embed assets/features/interaction-cards/lark.mjs
 //go:embed assets/features/interaction-cards/results.mjs

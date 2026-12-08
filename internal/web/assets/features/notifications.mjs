@@ -13,7 +13,7 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
   const { document, window, Option, setTimeout, clearTimeout, request } = env;
   const { state, $, notice, setSelectOptions } = runtime;
 
-  const polling = createPollingNotifications({env,runtime,workspaceUI,settingsUI,notificationsUI:{notificationScopeKey,notificationWritePending,beginNotificationWrite,renderNotificationPlatforms,renderNotificationSource},roomsUI});
+  const polling = createPollingNotifications({env,runtime,workspaceUI,settingsUI,notificationsUI:{notificationPlatforms,notificationScopeKey,notificationWritePending,beginNotificationWrite,renderNotificationPlatforms,renderNotificationSource},roomsUI});
 
   const larkNotifications = () => profileUI.notifications;
   const rangeMessagesDraft = () => larkNotifications()?.draft();

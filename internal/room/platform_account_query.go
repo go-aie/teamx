@@ -211,7 +211,7 @@ func (m *roomManager) serveAccountQuery(w http.ResponseWriter, r *http.Request, 
 	}
 	if err != nil {
 		err = managedPlatformError(err)
-		if member {
+		if member || op.HumanReadDiagnostics {
 			writePlatformSetupReadError(w, err)
 		} else if errors.Is(err, platform.ErrCredential) {
 			w.WriteHeader(http.StatusUnauthorized)

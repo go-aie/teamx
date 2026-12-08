@@ -4,6 +4,8 @@
 
 **当前决策：Gmail 平台适配管理 Google OAuth，通知与工具统一调用 Gmail REST API；对话消息卡片是必需入口，设置页提供同一操作的管理与恢复。近期顺序为 G1a → G1b → G2 → G4。** G3 写入与 G5 Linux 多用户分别按需求推进。默认 GitLab／飞书／Scion 组合保持不变。
 
+**2026-12-08 补充：** [第 12 节：通知标签过滤](#12-通知标签过滤lf1lf2lf3alf3b-已实施)以 `fcec7db` 及当前工作树为核对基线，作为现有 G2 的后续增强方案；状态为**LF1 标签发现、LF2 过滤／保存／升级及 LF3a／LF3b 两个界面入口已实施；真实新来信增量验收独立记录**。LF1 真实目录证据见[标签发现实施记录](implementation/gmail-lf1.zh.md)，LF2 受控配置／采集／升级证据及真实来信未验边界见[过滤与保存实施记录](implementation/gmail-lf2.zh.md)，LF3a 设置编辑证据见[设置详情记录](implementation/gmail-lf3a.zh.md)，LF3b 对话卡片、回执与双入口证据见[对话卡片记录](implementation/gmail-lf3b.zh.md)。本节明确标签发现、包含／排除规则、保存与增量处理、生效边界、**平台通知设置详情与对话标签选择卡片**及分步验收。两个入口都能搜索、多选并恢复已有选择，共用配置保存规则。第 7 节保留现有 INBOX 新邮件合同，第 12 节在此基础上增加过滤，不把 Gmail 搜索、通知过滤和 Gmail 邮箱规则写入混为同一能力。
+
 ## 1. 路线、范围与证据
 
 ### 1.1 为什么调整
@@ -376,3 +378,276 @@ Gmail不再增加helper、宿主CLI、下载项、二进制许可或程序探测
 成本主要在OAuth账号与回调、原registry合同的小范围扩展，以及通知恢复正确性；不是REST接口覆盖不足。出现多处Gmail业务分派、任意HTTP／表单引擎、第二个存储／刷新writer、强制迁移全部旧平台或绕过动作回执时，应收缩当批设计。公共层可以有必要增量，验收标准是**原生逻辑集中在Gmail、共享owner保持、平台可排除、旧平台可独立回归**，不以“零核心改动”替代实际边界证明。
 
 方案修订时保留的原 G0／P6 证据不变。G1a 现已完成个人本机、单账号的卡片连接及最小读取验收，证据与限制见 [G1a 实施记录](implementation/gmail-g1a.zh.md)。G1b 只读工具及 G2 通知的所验范围与缺项分别见其实施记录；真实新增邮件、写入、多用户及发布保持各自门槛。
+
+## 12. 通知标签过滤（LF1／LF2／LF3a／LF3b 已实施）
+
+状态：**LF1 标签发现、LF2 过滤／保存／升级及 LF3a／LF3b 两个界面入口已实施；真实新来信增量验收独立记录。** LF1 的真实个人账号目录证据见[标签发现记录](implementation/gmail-lf1.zh.md)，LF2 的正常 HTTP／CLI 配置、采集、离线升级与恢复验证及未验项见[过滤与保存记录](implementation/gmail-lf2.zh.md)。LF3a 的设置编辑证据见[设置详情记录](implementation/gmail-lf3a.zh.md)，LF3b 的对话卡片与成员回执、双入口及真实验证边界见[对话卡片记录](implementation/gmail-lf3b.zh.md)。核对日期：2026-12-08；源码：`fcec7db` 及当前工作树。保留 **LF1 → LF2 → LF3** 三个主阶段，实际实施顺序为 **LF1 → LF2 → LF3a → LF3b**：LF1 提供标签发现，LF2 提供过滤与保存正确性，LF3a 完成设置详情和共用编辑组件，LF3b 复用组件完成对话卡片及双入口验收。LF3a／LF3b 是 LF3 的两个内部步骤；完整产品完成需全部出口通过。LF 仅作实施批次名，不进入长期代码、测试或用户文案。
+
+**收敛原则：** 保留 Gmail 原生过滤、双入口和单一订阅 writer；升级限 Gmail 的格式转换及必要事务接点，不统一改造其他平台日志；通用 Selection 只管理原有身份、账号、草稿和选择结果，预期通知版本由 Gmail 原生上下文携带，在最终保存时执行原版本检查；卡片展示既有成员配置回执，不增加应用配置任务或独立执行状态机。
+
+### 12.1 目标、现状与范围
+
+目标是让用户在现有 Gmail 通知设置中，按标签选择需要接收或排除的收件箱新邮件。用户看到标签名称，内部保存当前账号的确切标签 ID。例如“排除推广和社交”“只接收工作邮件或重要邮件”。默认保持现有接收行为，升级和打开页面不会自动排除任何类别。
+
+| 当前接点 | 已有行为／本次需要处理的差异 |
+| --- | --- |
+| [`notification_state.go`](../internal/platform/gmail/notification_state.go) | `Config.version=2`，固定 `INBOX`，默认 60 秒，支持包含／排除 `label_filter`。`State`／Source schema 为 2；起点固定，修改保留原进度；旧快照沿离线升级入口转换 |
+| [`notification_source.go`](../internal/platform/gmail/notification_source.go) | 回补用 `messages.list(labelIds=INBOX,q=时间窗口)`；增量用 `history.list(historyTypes=messageAdded)`，当前没有传 `labelId`。读取详情先核对固定扫描结束时间，再检查 INBOX／SPAM／TRASH／DRAFT、起点和标签过滤，同步提交 observation、计数、pending 与候选位置 |
+| [`Gmail NotificationApplication`](../internal/app/builtinplatforms/gmail/notifications.go) | 已接入原配置解码、成员配置、恢复、视图和执行准入；支持在原订阅内更新周期和开关 |
+| [`definition.go`](../internal/app/builtinplatforms/gmail/definition.go) | 工具现有 search／message／thread；原生连接保留 `NotificationRead` 和工具读取；LF1 已增加标签列表 `Queries` 和严格 `AccountHTTP` 适配。正常 builtin 装配来自 [`gmail.Extension`](../builtin/platforms/gmail/extension.go) |
+| [`账号查询声明`](../internal/app/platforms/account_queries.go)、[`账号查询 owner`](../internal/room/platform_account_query.go) | 已有普通元数据查询、human／member 路由、CLI 贡献、Call、账号和版本前后核验，可以承接标签发现；无需创建 Selection 或先启用通知 |
+| [`gmail-notifications.mjs`](../internal/web/assets/features/gmail-notifications.mjs)、[`notification-polling.mjs`](../internal/web/assets/features/notification-polling.mjs) | Gmail 贡献接收说明、起点、诊断和摘要；公共表单负责开关、周期、保存、版本及旧响应围栏。LF3a 已增加独立 `filterElement`、有界账号查询函数、平台观察版本与作用域存活判定；底层请求／取消和保存仍归公共协调器 |
+| [`通知升级贡献`](../internal/app/platforms/notification_upgrade.go)、[`离线升级 owner`](../internal/room/member_notifications_upgrade.go) | 可复用全量预检、备份、日志和中断恢复；但当前 journal 选择偏向 Range／Lark，不能仅新增 Gmail converter 就宣称新 schema 升级完整 |
+
+本轮已通过现有个人连接实际读取 `users.labels.list`，确认能得到系统及自定义标签的 `id/name/type`；具体账号、标签名称和 ID 不写为产品默认或固定测试数据。这个只读查询不等于过滤配置、真实新邮件增量或升级链已验收。
+
+首批包含：标签列表、按名称搜索列表、包含／排除多选、原订阅更新、诊断、平台通知设置详情、对话中的标签选择卡片及原成员命令配置。设置详情与卡片均为必需入口，不能以“用户在聊天中输入标签名称”替代可点击选择。首批不包含：任意 Gmail 搜索表达式、发件人／主题／正文匹配、独立规则引擎、通知历史重放、归档邮件订阅、标签变更触发通知、Pub/Sub，以及创建 Gmail 标签或邮箱过滤器。G3 写入、G5 多用户保持独立范围。
+
+### 12.2 API 能力及取舍
+
+| 官方接口 | 支持及本方案用法 |
+| --- | --- |
+| [`users.labels.list`](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.labels/list) | 返回当前邮箱的标签 ID、名称和类型；`gmail.readonly` 已足够。接口没有分页参数，返回完整列表后在 TeamX 本地搜索／展示 |
+| [`users.messages.list`](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list) | `q` 支持大部分 Gmail 搜索语法；多个 `labelIds` 要求全部匹配。本方案保留回补的 INBOX＋固定时间窗口，不直接把多选包含列表传成多个 `labelIds` |
+| [`users.history.list`](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.history/list) | 支持单个 `labelId` 和事件类型，**不支持 `q`**。本方案保留现有 messageAdded 增量，不按每个标签建立独立游标 |
+| [`搜索差异说明`](https://developers.google.com/workspace/gmail/api/guides/filtering) | API 与 Gmail 界面在别名扩展、跨消息匹配等方面有差异，不能宣称支持完全等价的 Gmail 搜索 |
+
+首批选定**候选详情中的 `labelIds` 本地判定**：回补和增量经过同一个纯过滤函数，再进入原 observed／pending 提交。即使只包含一个标签也先保持同一查询形状，避免规则切换时重建游标，或多标签 OR 被错误实现为 API 的 AND。
+
+这会减少进入 TeamX Inbox 的邮件数量，**不会按相同比例减少 Gmail API 请求或正文读取**。第一版继续复用现有单次详情读取及超大响应 metadata 回退；不增加“先 metadata、再 full”的两次读取，也不做服务器端过滤优化。后续如有实际配额压力，再单独评估，并证明回补、增量及修改规则后的语义一致。
+
+### 12.3 用户可理解的匹配合同
+
+匹配作用于**单封邮件**。同一 thread 的其他邮件标签不能代替当前邮件的标签。
+
+```text
+接收 = 现有 INBOX 新邮件条件成立
+    且（包含列表为空，或命中包含列表中的任意一个标签）
+    且 没有命中排除列表中的任何标签
+```
+
+| 配置 | 含义 |
+| --- | --- |
+| 包含为空、排除为空 | 接收全部符合原合同的收件箱新邮件 |
+| 包含“工作邮件”“重要” | 命中任意一个即可；邮件仍需在 INBOX |
+| 排除“推广”“社交” | 命中其中任意一个则不接收 |
+| 包含“工作邮件”，排除“推广” | 先满足工作标签；同时有推广标签则排除 |
+| 同一 ID 同时包含和排除 | 保存时拒绝并指明冲突；底层匹配函数仍采用排除优先 |
+
+收件箱、垃圾邮件、已删除和草稿属于固定范围限制，不能用包含标签覆盖。选择自定义标签不会扩大到已归档邮件。列表可提供分类、重要、星标、未读和自定义标签；不把 INBOX／SPAM／TRASH／DRAFT／SENT／CHAT 等与范围不符的标签作为可选条件，也不把所有 `system` 标签机械变成独立功能。允许的系统标签首批固定为 `CATEGORY_PERSONAL`、`CATEGORY_PROMOTIONS`、`CATEGORY_SOCIAL`、`CATEGORY_UPDATES`、`CATEGORY_FORUMS`、`IMPORTANT`、`STARRED`、`UNREAD`；其他系统标签仍可在标签发现结果中查看。
+
+界面把 `CATEGORY_PERSONAL` 显示为“主要”，推广／社交／更新／论坛同理；自定义名称使用 API 原值。系统名称映射仅用于显示。`UNREAD` 表示处理时仍未读；用户提前读过可能导致跳过，之后改成未读不会触发补发。星标和重要等也按处理时状态判断。
+
+“新邮件”仍按第 7 节定义：messageAdded 候选在首次可靠处理时读取的标签决定结果。之后手工打标签、取消排除标签或移回收件箱，不生成第二次通知；自动打标签若晚于首次判定，也不承诺补发。Gmail 自动规则应在来信处理时打上目标标签，本功能不承诺捕捉邮件所有瞬时标签状态。
+
+### 12.4 标签发现：同一授权与账号查询入口
+
+LF1 已在 Gmail 自有贡献中增加 `Queries`，operation ID 为 `gmail-labels`；沿现有 Catalog 精确路由和 CLI 注册机制，入口为：
+
+```text
+POST /v1/platform/gmail/gmail-labels        人类设置查询
+POST /v1/platforms/member/gmail-labels      当前成员查询
+teamx platforms gmail-labels --platform-id ID --platform-version V [--query NAME]
+```
+
+以上 HTTP／CLI 合同已由 LF1 实现。人类请求携带原 `QueryIdentity`、确切 platform ID／version；从通知页面发起时还携带原 Room 身份，前端绑定目标成员作用域。成员入口沿原 member envelope／当前成员账号准入，不通过 human 路由冒充人类。服务端只要求原已核验连接／成员账号准入，不要求通知已启用，也不要求额外授予正文工具。
+
+Gmail `ConnectionRuntime.AccountHTTP` 增加严格、只读的标签协议：固定原生 `GET users/me/labels`，只接受内部精确 `labels` 路径、固定 fields 投影，不接受自定 origin／userId／headers／HTTP method。账号查询从 `SelectionAccess.Read` 消费它，token 只通过原 `sourceAccountRead → acquireAccountAccess` 租约交给受限原生 reader；不读取 registry 文件或另建刷新器。公共 `account.Declaration` 投影如被使用，也必须供应相同 Queries 和 AccountHTTP，不能只改未被正式装配消费的工厂。
+
+建议返回 `{platform_id, platform_version, account, labels:[{id,name,type}], complete:true}`。`--query` 是标签显示名称的本地包含搜索，不解释为 Gmail 邮件搜索；无 query 返回全部标签，空 `page_token` 之外的分页输入拒绝。响应最多 4 MiB、标签最多 10,000、查询超时 30 秒；超限、解析错误、重复 ID、缺少必需字段或非法类型返回明确失败，不能截断后宣称完整。增加严格长度／UTF-8／控制字符校验，显示用文本节点。列表自身只返回名称、ID、类型，不取邮件正文或标签下邮件数量。
+
+首批不建立持久标签缓存。页面首次展开筛选时查询一次，并提供“刷新标签”；名称搜索在页面已取得的列表中完成，不随每个输入字符访问 Google。列表只保存在当前账号／服务代次／页面作用域内，换号、关闭或切换作用域时丢弃。账号版本读前后由原 owner 核验；旧请求即使返回也不能更新新账号页面。
+
+错误不解释为空列表：401／403 按已有 Gmail 诊断提示账号授权／权限，429／配额失败提供重试；沿原刷新 owner，不自动登录。LF1 已将 `readAdmittedAccount` 的“拒绝 token 后刷新一次”循环提取为原 owner 下的受限读取机制，供 `sourceAccountRead` 和邮件工具共用。过期 token／首次及持续 401 均有受控检查，真实账号另通过一次必要刷新；不复制刷新 writer，也不递归重试。
+
+### 12.5 配置、校验与版本
+
+LF2 已将 Config 升到 version 2，保留 `label:"INBOX"` 表达固定基础范围，新增单一 `label_filter`，不再加另一套 `scope_mode` 或独立分类布尔配置：
+
+```json
+{
+  "version": 2,
+  "platform_id": "PLATFORM_ID",
+  "target": {"mode": "inbox", "agent_id": "AGENT_ID", "membership_id": "MEMBERSHIP_ID"},
+  "enabled": true,
+  "label": "INBOX",
+  "interval_seconds": 60,
+  "backfill_seconds": 0,
+  "label_filter": {
+    "include_any": ["Label_example_work", "IMPORTANT"],
+    "exclude_any": ["CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL"]
+  }
+}
+```
+
+上述 ID 仅作占位；更新已有订阅时必须携带观察到的固定 `backfill_start`，不能用示例的首次配置覆盖已固定起点。列表均为空表示不加过滤，默认不主动排除推广或社交。
+
+校验规则：
+
+- 严格拒绝未知字段；包含／排除各最多 100 个 ID，每个 ID 最多 256 UTF-8 字节，非空且无控制字符／首尾空白；排序、去重后保存，`nil` 和空列表规范为同一种表示。系统标签只接受 12.3 所列集合；自定义 ID 按原生不透明字符串处理，不从显示名或 `Label_数字` 规律推算。
+- 同一 ID 不得同时出现于两组；不得把 INBOX／SPAM 等固定范围 ID 当过滤项。对既有订阅仍校验相同 account／generation／target、固定起点和观察版本。
+- 不在每次保存时远程验证标签存在性。配置接口负责结构和固定语义，标签发现负责当前账号目录；这允许断网或撤权后暂停，也避免为一个标签多选增加新的远程配置事务。手填格式正确但不存在的 ID 不代表已验证存在；UI／CLI 必须准确说明这一边界。
+- 名称不参与匹配，不把名称写成授权证据。重命名不改变原 ID 的规则；完整目录中找不到已选 ID 时显示“标签不可用：ID”，保留选择，允许用户移除。目录读取失败／不完整不能用来认定标签已删除。
+- 已删除的包含 ID 不会匹配任何邮件；若全部包含 ID 均失效，不会退化为“全部接收”。失效的排除 ID 保留在配置并提示，不能自动删除或按同名新标签替换。同名重建产生不同 ID 时需要重新选择。
+
+需要区分**配置保留**与**排除实际有效**：Gmail [删除标签](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.labels/delete)会从邮件上移除该标签。删除的排除 ID 即使仍保存在 TeamX，也可能不再命中，相关邮件可能被接收。完整目录确认某个排除标签不可用时，设置页和卡片提示“排除标签已失效，相关邮件可能被接收，请检查规则”；不承诺删除标签后接收范围绝不变化。首批不增加后台目录巡检、标签删除订阅、自动停采或逐封存在性验证。目录查询失败只表示本次无法核验，不修改配置，不将包含列表清空或自动切换为全部接收。
+
+`Config` 加入 slice 后不再可用 Go `==/!=`；现有 `State.Validate` 的 `c != s.Config` 必须改为显式规范化相等比较，覆盖 `label_filter`、原字段和 `time.Time` 语义。`State.Clone` 保持深复制；对已规范化配置的无变化判断不能因列表顺序不同产生额外重配置。
+
+正常设置保存沿 `POST /v1/platform/notifications/configure`；Agent 沿原 `platforms member notifications --notification-channel messages --notification-config JSON` 的完整配置模式，保留 operation ID／source seq／观察版本及结果未知恢复。纯开关、周期修改、重新授权和接入接续都必须保留过滤器；旧的无过滤配置不得悄悄清空已经保存的过滤器。version 1 请求仅用于无过滤旧合同：已有非空过滤器时拒绝完整 v1 覆盖，提示先观察 v2 配置；纯开关请求照常保留配置。v2 完整请求的缺省／空过滤器表示明确清空，UI 始终提交完整当前值。
+
+### 12.6 采集、生效时间和持久顺序
+
+在 Gmail 原生包实现纯函数，如 `MatchLabelFilter(filter, labelIDs)`；回补、正常 history、游标失效恢复和超大详情 metadata 回退都调用同一函数。优先复用详情已有 `labelIds`；不增加按标签逐一查询或新游标。
+
+一次候选处理的必要顺序：
+
+1. 沿现有 page／scope 读取固定候选；观察到已处理 ID 则按原去重推进，不再远程取详情。
+2. 校验 ID、标签及 `internalDate` 等原生字段。初始化／恢复扫描中若邮件晚于固定 `Scan.Until`，按原合同交给扫描锚点后的 history，**不写 observed 或过滤计数**；此判断应早于任何终局过滤决定，避免晚到邮件被提前标记跳过。
+3. 先执行原 INBOX／Spam／Trash／Draft、baseline／保留边界检查；原原因保持优先，符合基础条件时再执行标签过滤。
+4. 命中则生成原 notification.Item；不命中则保存 observation reason `label_filtered` 并增加 `Skipped["label_filtered"]`。不产生 Inbox 条目，也不伪造已投递回执。
+5. **同一次持久提交**保存 observation、pending（如有）、跳过计数和 `Page.Done`；只有页内全部候选已有可靠结论，才推进 page token／最终 historyId。读取或保存失败不得越过候选。
+
+保持现有原生响应解释：在固定详情读取协议下，合法空标签集合，以及按该协议表示空集合的省略／null，不应仅因没有标签报 invalid_response；它们没有 INBOX 标签，按原 `outside_inbox` 原因可靠跳过并推进。`labelIds` 类型错误、JSON 损坏或其他必需身份字段无法核验才返回 invalid_response 并保留进度。请求协议必须继续读取完整的标签字段，不能人为通过 fields 投影排除标签后再把缺省解释为空。正文不完整不影响已可靠取得的标签判定。
+
+`validObservation`、State 全量校验、诊断投影及失败测试均增加 `label_filtered`，但该原因只用于**满足原收件箱范围后**被新增规则排除的邮件。保持账号＋message ID 的 item key、账号＋thread 分组以及原投递去重身份，不把 filter digest 或新订阅版本拼入邮件 key。
+
+规则更新采用**保存完成后、后续候选判定生效**的合同，避免另建规则时间轴：
+
+| 更新时的邮件状态 | 更新后的行为 |
+| --- | --- |
+| 已经进入成员 Inbox | 保留，不删除、不重写 |
+| 已生成 Source pending，尚未投递 | 保留原条目和原投递身份，沿原结清路径继续；规则修改不是撤回 |
+| 已经 observed 为跳过 | 不重新判定、不自动补发；重复 history 仍去重 |
+| 已列入 page，但尚未完成可靠判定 | 使用保存后的规则；可包含较早到达但仍在积压中的邮件 |
+| 正在读详情，读回前配置已改变 | 原 subscription version 围栏阻止旧结果提交；保留原候选位置，由新版本重读判定 |
+
+因此 UI 文案为“保存后，对尚未处理的收件箱新邮件生效；已接收和已跳过的邮件不追溯调整”。不宣称“仅接收保存时刻以后到达的邮件”。保存过滤器不重设 baseline／DedupFloor／historyId，不清空 Scan、Page、Observed、Inbox，也不另建订阅。无需再增加 FilterVersion：原 SubscriptionVersion 足够围住在途请求。
+
+暂停／恢复沿原配置与 pending 规则；“立即同步”只唤醒采集，不重新搜索已跳过邮件。累计过滤数包含旧规则时期的结果，显示为“累计因标签过滤跳过 N 封”，不能称为“当前规则排除总数”。观察列表或刷新标签不改变通知状态。
+
+### 12.7 保存格式与升级
+
+LF2 已将 Gmail 原生 State／Source schema 从 1 升到 2，与 Config v2 一起明确新过滤能力；保存输入 `gmail.notification` codec 仍为 schema 1，因为实际投递内容／分组／摘要未变。平台 registry、OAuth scopes、授权材料格式和其他平台 Source schema 不因本功能升级。
+
+旧快照通过 Gmail 专属纯 converter 转换：严格解码、验证旧 State 和 v1 配置，加入空过滤器并改为 Config v2／State schema 2；保留订阅 ID／版本、账号绑定、起点、完整分页／扫描进度、Observed、Skipped、原 pending 条目及其 DeliveryID。转换不增加订阅版本、不调用 Gmail、不触发重新授权。新 Source 的正常 Decode 只接纳 schema 2；旧格式处理集中于升级边界，不塞入 runner。
+
+沿现有 `teamx notifications upgrade --rooms-dir ROOT` 离线入口补入 Gmail `Source.Upgrade`，继续使用原目录锁、全量候选预检、私有备份、提交 owner 和中断恢复。**本功能不统一更换其他平台的事务日志，不预设新增全局 `notifications-upgrade-v2.json`。** Gmail 只提供严格的纯 converter 和本次升级贡献，不创建自己的文件 writer 或运行时迁移分支。
+
+实施前的 journal 选择和启动检查偏向 Range／Lark，不能假定只注册 converter 就已可用。LF2 先用 Gmail-only、Gmail＋Lark 两种保存树确定最小接点：若原 owner 缺少本次事务的区分能力，只补“由所选升级贡献声明事务标识和转换范围”的窄适配，复用现有 `NotificationUpgrade.Journal` 等声明；本次 journal 只登记 Gmail 需要变更的文件及必要关联记录，其他平台保留原日志和目标格式。全量预检仍须在任何写入前验证保存树及所需能力，不把“只转换 Gmail”解释为跳过其他来源的合法性检查。新增事务必须参与原启动阻断、备份和重启恢复，不能绕过原 owner 单独改 JSON。
+
+LF2 实际接点：`NotificationUpgrade.SourceOnly` 声明来源独立事务，复用 `Journal` 指定 `gmail.notifications-upgrade.json`。原 owner 先对全树与未完成事务预检，再分别提交原平台事务和 Gmail 事务；Gmail 日志只登记自身 Source 文件。启动按受限 `.notifications-upgrade.json` 后缀发现新事务，即使未选 Gmail 也阻断未完成升级；恢复必须具备原贡献。原 `member-notifications-upgrade.json`、`lark-search-upgrade.json` 及历史 Lark 事务继续沿原合同处理，没有引入全局新日志。
+
+旧的 Lark／成员 complete 日志不作为本次转换的完成证据，也不被覆盖或按新 converter 重算。已有未完成事务按原合同先恢复；原能力不足时明确要求用匹配版本恢复，再开始本次升级。若最小接点仍要求改变既有平台升级的选取／恢复语义，应先单独列明影响和回归证据，不能作为标签功能顺手实施的升级框架重构。只有这项接点核验通过，才能进入 LF2 的格式落盘；不因发现现有 journal 不足而取消备份、恢复或旧版本拒绝要求。
+
+LF2 的升级影响清单已固定，详见[实施记录](implementation/gmail-lf2.zh.md#格式影响与升级接点)：Source envelope、native state、现有待处理配置／结果记录是否嵌入 v1 Config，以及旧完成 journal。v1 结果记录保留历史语义，重读不得解释为清空 v2 过滤器；确需转换的持久类型纳入同一离线预检和备份。不能只改 JSON 示例后让旧订阅启动失败。
+
+未选 Gmail 而保存目录含 Gmail 数据时，沿既有缺能力检查在写入前拒绝。旧二进制不支持新 Source schema；回滚使用升级前完整备份及匹配版本，不能降 schema 数字或丢弃新字段后强行启动。没有 Gmail 订阅的目录无需为了本功能重建平台连接。
+
+### 12.8 界面、对话和引导
+
+#### 12.8.1 平台通知设置详情
+
+继续使用当前成员的 Gmail 通知详情，在“接收说明”之后、检查周期和固定起点之外，显示可展开的“邮件筛选”；不另建设置页面或占用聊天主页。
+
+- 默认摘要“全部收件箱新邮件”；配置后摘要如“包含 2 个标签 · 排除推广、社交”，详情展示准确已选名称及必要 ID。标签列表按分类／状态／自定义分组，支持名称搜索、多选及显式刷新。
+- 两组控件分别标为“只接收带有以下任一标签的邮件”“排除带有以下任一标签的邮件”；包含组说明“留空表示全部”。可给“排除推广和社交”的显式快捷操作，但不默认勾选，不另存一份布尔配置。
+- 加载、失败、无匹配搜索、没有自定义标签、已选标签不可用分别显示。标签读取失败不清空草稿或旧配置，仍能暂停；加载中不阻断无关开关／周期编辑。不以刷新结果覆盖未保存的选择。
+- 公共 polling presentation 只增加实际需要的窄上下文：受限标签加载函数／当前平台观察版本，以及作用域存活判定；底层 request、写入和服务 epoch 仍归公共协调器。可用独立 `filterElement` 插槽插入 Gmail 内容，避免把筛选硬塞进“接收说明”或公共层出现 Gmail 分支。公共控制禁用逻辑需尊重原生控件的加载／不可用状态。
+- 原 `current(scope)`、dirty/version conflict、取消／dispose 和成员切换围栏覆盖标签请求。切换成员、Room、平台或服务代次后丢弃晚结果；单纯 SSE 状态刷新不重取标签、不丢草稿。保留键盘可操作、显式按钮、移动宽度和原返回路径。
+
+#### 12.8.2 对话中的标签选择卡片
+
+用户说“帮我筛选 Gmail 通知”“选择接收哪些标签”等，Agent 在原对话中创建 Gmail 标签选择卡片，用户直接点击选择。沿原 `platforms selection` 操作和 interaction 时间线增加 Gmail 所属选择类型，建议 kind 为 `gmail_notification_labels`；它与现有 `gmail_authorization` 授权卡片是两个独立用途，不因打开标签卡片重新登录。
+
+正常路径为：
+
+1. 固定当前成员、确切 Gmail 连接和当前通知配置。唯一明确的连接可直接使用，账号／目标不明确时先选择，不根据邮箱显示名猜身份。通知已配置时恢复原包含／排除项；首次配置使用空过滤器。单纯调整过滤保留原开关，不能把已暂停通知顺便开启；用户明确要求首次开启时，卡片显示将开启通知及首次接收起点。
+2. 对话中显示“Gmail 通知 · 邮件筛选”卡片，标明账号和接收成员，展示“包含任一标签”“排除任一标签”两组控件。支持标签名称搜索、分类／状态／自定义分组、多选、刷新标签、清空过滤及“排除推广和社交”快捷操作；始终显示已选项，不因搜索隐藏而清掉选择。用户无须输入 labelId。
+3. 用户在卡片中勾选，草稿沿原 selection update 保存；同步状态刷新或重新打开对话可恢复**已保存的卡片草稿**。尚未提交成功的本地编辑继续按原 dirty/version 规则保留，不能把浏览器内存状态描述为已持久保存。卡片底部显示规则摘要、12.6 的生效说明以及是否保持暂停／首次开启。
+4. 用户点击“确认并保存”后，提交固定版本的选择结果，并沿原 continuation 唤醒负责成员。Agent 仅把卡片确认的标签过滤合入同一观察版本的通知配置，通过原成员通知命令保存；首次配置也走同一 writer。无需再次向用户索取同内容确认，不由卡片 handler 直接写订阅文件。
+5. 卡片先显示“选择已提交，正在保存通知设置”，只有原成员配置回执确认成功后才显示“通知设置已保存”和最终过滤摘要。选择提交成功、Agent 已读结果或 continuation handled 均不等于通知配置已保存。保存失败、尚待 Agent 接续或结果未知时显示准确状态及“打开通知设置”，不能仅凭 selection completed 宣称成功。
+
+用户说“只看工作邮件”时，可根据完整标签目录生成预选草稿，再展示同一卡片供确认；名称歧义或无法找到时在卡片说明并允许用户选择，不能猜 ID。“只接收 A”与“也接收 B”分别对应替换和追加，不从含糊语言自动清空旧排除项。明确、无需选项的直接配置请求仍可走原成员命令；需要用户选择时必须提供卡片，不能退化为要求用户复制 ID 或阅读整份标签 JSON。
+
+“取消”只取消这次选择，不改变已有通知；关闭设置、离开对话或页面卸载不等于取消。已完成卡片只读显示原确认结果与真实保存状态，不能复用旧提交版本再次修改通知。通过原 source seq／operation ID 恢复同一次操作；取消、过期、服务重启或目标不可用后按原操作状态恢复或重开，不自动创建新的选择。用户没有要求筛选时，普通 Gmail 接入仍按既有默认流程进行，不强制每次连接都多走一张卡片。
+
+#### 12.8.3 两入口共用与必要接点
+
+设置详情和对话卡片共用 Gmail 标签查询、规范化后的 `label_filter`、标签分组／显示名／搜索／包含与排除多选组件，以及 12.3 的匹配合同。两者的草稿和交互生命周期分别由原设置表单、原 selection owner 管理，不建立第二份生效配置或跨入口草稿同步库。设置页直接提交人类配置、卡片沿成员配置接续，最终都落到同一 NotificationApplication／订阅 owner。
+
+| 接点 | 本批必需的补充 |
+| --- | --- |
+| [`SelectionInput／SelectionDraft`](../internal/app/platforms/selections.go) | LF3b 已补充标签选择合同。Input 的可选 `context` 是有界、版本化的原生上下文载荷，Gmail 自有 DTO 保存 SourceID、预期订阅 ID／版本及本次启用意图；首次配置表达“预期原订阅不存在”。Draft 的原生 `native` 载荷有界且版本化，由 Gmail 严格解码 `{version, label_filter}`。公共层不新增专用 NotificationScope 模型，也不借用 chat_ids／events_filter／repository 来装标签 |
+| 原 selection owner／Gmail contribution | 主机继续负责原成员、账号、操作和草稿版本的准入／前后核验；Gmail 负责原生上下文／草稿校验和摘要。候选查询、草稿更新和选择提交**不增加通用 owner 对通知状态的逐步查询**。上下文中的通知版本只是冻结的观察值，不是权限凭证；最终成员配置必须携带它，由原订阅 writer 检查实际订阅 ID／版本（首次为不存在），冲突即停止。旧平台对不属于自己的原生上下文／草稿载荷保持拒绝 |
+| 原选择提交与 continuation | 标签候选复用 LF1 的有界 reader 和账号租约；同一保存不增加远程存在性验证。selection 仍只保存人类选择。接续使用原 operation receipt，绑定确切 selection operation ID／result version 与通知配置操作，重复观察或丢响应先核对原回执，不能产生第二次配置 |
+| 原 interaction 结果展示 | Gmail 卡片通过有界引用关联既有成员配置操作，等待／失败／unknown／成功均由原 operation receipt 的实际状态投影；引用须核对同一 User／Space、成员、账号、selection operation ID／result version。若通用视图缺接点，只补结果引用／读取投影，不新增“应用配置任务”、独立保存状态或第二套重试器。selection 的终局结果仍不可变，应用状态属于关联回执的只读显示 |
+| Gmail 前端贡献 | 在现有 interaction-cards 下新增标签选择 spec／贡献，共用标签编辑组件；复用 selection shell、作用域围栏和时间线恢复。现 shell 的“选择已保存”不能作为 Gmail 通知保存成功文案，需允许所属贡献提供准确的提交／应用结果文案 |
+
+通知过滤之外的启用意图应随原人类请求在不可变操作上下文中固定，不能放在可任意改写的标签草稿中。首次配置创建的起点由原服务器逻辑固定；调整既有订阅不修改起点、周期或其他设置。Gmail 接续从原确认结果构造请求，沿已存在的 `configureSelectedNotification` 订阅 ID／版本检查提交，不为标签过滤另加一套并发控制。native 草稿建议总量不超过 16 KiB，标签数量及 ID 上限复用 12.5；上下文单独有小于整个请求预算的固定上限，整个请求仍服从现有 selection handler 的 32 KiB 和后续配置入口更严格的限制，超限明确拒绝，不为选择卡片扩大公共请求预算。上下文和结果均不保存 token 或邮件正文。新增可选持久字段需纳入严格读写／版本能力检查，旧选择记录的解码、恢复和重复提交保持兼容，新格式不能让旧版本静默忽略。
+
+设置页与卡片可能同时打开：任一入口保存成功后，另一个旧版本草稿不得覆盖。已有视图可提前提示变化；即使编辑时尚未察觉，最终保存也必须由原订阅版本检查拒绝，卡片显示“通知设置已变化，请载入最新设置后重新确认”。通过显式重新加载／重开操作取得新的冻结版本，保留必要草稿供用户比较，但不自动合并旧选择并重提。避免仅为提前检测变化而让通用 Selection 在每一步读取通知状态。`立即同步` 仍只唤醒采集，不应用选择草稿。
+
+成员被替换、账号切换、Room／服务代次变化、慢查询晚返回、取消／过期与重复点击都沿原围栏拒绝。Agent 暂停或接续失败时已确认选择可恢复，但通知未保存前不能显示已生效；用户若转到设置页保存，原卡片接续必须因版本冲突停止，不能再覆盖设置。打开“完整设置”应定位同一账号、同一成员的 Gmail 通知详情，保留原对话返回路径。
+
+#### 12.8.4 指引与能力说明
+
+同步 `definition.go` 中 platform Summary、setup／notification／tool Skill、`connection.go` help、标签查询／选择 CLI help 和相关测试夹具，写明“需要人类选择标签时创建卡片、提交选择后核对真实保存回执”。明确标签发现与通知开关独立、通知过滤与工具 search 独立。允许用户在 Gmail 自己设置自动打标签，但 TeamX 首批不替用户创建邮箱规则或下载／读取额外邮件来预览匹配量。
+
+### 12.9 文件归属与分步交付
+
+| 批次 | 实施归属及任务 | 可独立核对的出口 |
+| --- | --- | --- |
+| LF1：标签发现（已实施） | `internal/platform/gmail` 新增有界 labels reader／原生字段校验；`internal/app/builtinplatforms/gmail` 增加 Queries、严格 AccountHTTP、human／member DTO／CLI；同步真实 builtin 装配及必要的 Declaration 投影 | 正常 HTTP／CLI 可列出当前账号标签，通知关闭时也可查询；受限 token 租约、超时、关闭、换号和列表完整性通过。只声明标签发现可用 |
+| LF2：过滤与保存（已实施） | 先核验现有升级 owner 的 Gmail 事务接点；Gmail Config v2／纯 matcher／State schema 2／过滤 observation／Configure；Gmail 专属转换及必要窄适配，不统一替换其他平台日志；原成员配置、订阅版本、pending／dedup 和恢复集成 | 通过正常配置入口可保存两组标签；Gmail-only／混合保存树升级及恢复通过，其他平台状态和旧事务恢复语义保持；旧 pending／分页／起点保留，失败不推进进度。此批可以通过 CLI 使用，不声明设置页已交付 |
+| LF3a：设置详情与共用编辑组件（已实施） | Gmail 设置 presentation、共用标签编辑组件、必要公共 polling 插槽和受限加载上下文；摘要／诊断／样式及设置入口指引；复用 LF1 查询和 LF2 配置入口 | 设置详情可搜索、包含／排除多选、清空、保存并恢复已有规则；加载失败／失效标签、草稿与并发冲突、作用域切换及桌面／手机通过。只声明设置入口可用，不声明对话卡片已交付 |
+| LF3b：对话卡片与双入口验收（已实施；真实新来信门槛独立记录） | 复用 LF3a 组件；Gmail Selection 贡献、有界原生上下文／草稿载荷、对话卡片和既有成员配置回执的只读投影；同步选择及接续 Skill／help／文档 | 正常对话可创建、选择、恢复、确认和取消卡片；selection 接续及原回执展示准确，跨入口旧版本在最终保存时被拒绝。双入口桌面／手机、真实对话接续、真实账号来信和所选资源检查通过后，才声明所验范围完整交付 |
+
+LF3 按以下顺序实施，不在 LF3a 中提前引入 Selection 持久字段或回执关联：
+
+1. **LF3a 先完成一条可独立使用的设置路径。** 实现共用编辑组件及设置详情接入，沿正常 HTTP 保存并重开核对；确认首次配置、已有过滤器修改、暂停时保留开关、失败和版本冲突均正确。组件只处理标签数据、选择值及编辑事件，查询身份、保存和生命周期由所属入口管理，避免为未来卡片预建通用表单框架。
+2. **LF3b 再完成对话接续。** 在已验组件上接入原 Selection／interaction，增加必要的原生上下文和草稿载荷，绑定原成员配置回执；验证提交、取消、过期、重复提交、Agent 暂停及 unknown 恢复。设置页先保存／卡片先保存两种并发次序均验收，旧请求不得改写新规则。
+
+LF2 的升级接点核验属于该阶段的首个检查点，不另拆准备阶段。真实标签查询在 LF1 核对，过滤与增量证据在 LF2 尽早补齐，LF3a 验设置浏览器路径，LF3b 验真实对话卡片及双入口闭环；已有证据在账号／代码／合同仍适用时复用，变更影响到的部分定向重验，不在每一步机械重复完整真实平台矩阵。缺失的真实来信等证据保留为明确未验项，完整交付前补齐。
+
+核心文件分工：Gmail 原生规则与持久 DTO 放在 `internal/platform/gmail`；平台工厂／账号查询／成员配置／视图放在 `internal/app/builtinplatforms/gmail`；Room 只补已有账号读取或升级 owner 的通用缺口，不解释标签类别和 Gmail 查询语法。首批不新增常驻进程、数据库、Scope writer、通知执行器或前端全局标签状态库。
+
+建议新增文件为 `internal/platform/gmail/labels.go`（列表读取与标签字段）、`label_filter.go`（纯匹配与规范化）、`notification_upgrade.go`（旧 State 纯转换），以及 `internal/app/builtinplatforms/gmail/label_queries.go`（查询声明／DTO／CLI）、`label_selection.go`（标签选择贡献）和 `notification_upgrade.go`（升级贡献）；前端增加共用 `gmail-label-filter.mjs` 及 `interaction-cards/gmail-labels.mjs`。实际拆分按职责保持简洁。现有 Config／State／runner、Definition／MemberConfig／View 和前端 contribution 在各自文件修改。共享 owner 的变更限于已核实的 401 读取复用、离线事务窄适配、有界原生选择载荷及回执引用／展示，并附旧消费者回归；通知版本比较继续使用已有配置入口，不把 Gmail 标签逻辑或通知状态查询加入通用 Selection。
+
+实施时保持以下核心不变量，作为每批评审边界：
+
+- 标签匹配、observed、pending 和候选页推进继续在原提交边界内完成，失败不越过候选。
+- 过滤器更新不清空 historyId、Scan／Page、去重记录或 pending，不重设接收起点。
+- 原 item key、DeliveryID、投递确认、过期和容量规则保持，过滤跳过不能伪装为已投递。
+- 账号刷新、租约、成员准入、取消和关闭继续归原 owner；新标签读取不建立第二条凭据链。
+- 设置页和卡片最终落入同一订阅 writer，Selection 不写配置，卡片不维护第二份应用结果。
+
+LF1 不依赖通知升级；LF2 必须先通过升级与保存正确性，再进入 LF3a；LF3b 依赖 LF3a 的共用组件和设置路径。每一步可独立评审和记录验证结果，但 LF3a 完成不等于 LF3 完成；设置详情与对话卡片都是完整产品的必需入口，不将 LF3b 作为可选后续项。每批记录实际接点、检查结果及未验项；LF1／LF2／LF3a／LF3b 已按各自实施指令实施；LF3b 实际证据及缺口见实施记录。两个界面已接入同一 writer，受控 API、真实模型和真实 Google 各自验收，不能以界面实现补记真实自然新来信。本轮未停止或升级当前日常服务；真实邮件读取仅限用户授权的隔离账号样本。LF3b 已验证三封近期真实邮件（一封接收、两封过滤）、真实卡片及保存／暂停／重开；十分钟内无自然新来信，真实新增投递门槛仍按记录保留。
+
+### 12.10 验证矩阵与完成标准
+
+| 层级 | 必须覆盖的行为 |
+| --- | --- |
+| 原生组件 | 包含 OR、排除任一、两组 AND、空列表、冲突／非法系统标签／上限、规范化和深复制；单封与 thread 差异、未读判定；空／省略／null 标签沿原 outside_inbox 推进，类型错误／损坏响应不推进；metadata 回退、晚于 Scan.Until 不提前标记 |
+| 账号查询 | 仅固定 labels GET；human／member 准入和精确平台版本；通知未开仍可查；token 过期／401、403、429、超时／取消、错误不是空列表、超限不截断、换号／关闭后晚响应无效 |
+| 采集与投递 | 回补／history／失效恢复相同匹配；全页都被过滤仍正常推进；跳过与命中混合、同 thread 多封不同标签、重复 history、提交失败／失去确认、容量及过期；过滤不生成假投递证明 |
+| 配置生命周期 | 初次带过滤开启；积压候选／在途详情读时更新；旧请求不能提交，未判定候选用新规则；已投递和 pending 保留；已跳过不重发；暂停／恢复、纯开关、周期、同账号重新授权不清过滤器；v1 完整覆盖保护和 v2 显式清空 |
+| 升级 | 人工构造旧 schema 1 保存树，含未完成扫描、history 分页、pending 及不同 observation；Gmail-only／混合树、全量预检失败零写入、备份、重启续跑、旧完成／未完成 journal、缺 Gmail 能力拒绝；其他平台文件及旧日志不被替换，原恢复合同保持；升级后重复投递去重和不重新授权 |
+| 设置前端（LF3a） | 名称搜索／分组／多选／快捷排除／清空；加载、失败、目录缺失 ID；保存后重开恢复、未保存草稿、并发版本冲突；成员／Room／服务切换和晚返回、刷新不自动保存；键盘与桌面／手机实际布局。此步不要求已有对话卡片 |
+| 对话选择与双入口（LF3b） | 正常对话创建卡片，已有包含／排除项预选，搜索后保留隐藏已选项，草稿保存／刷新恢复、取消／过期／重复提交；首次开启意图与调整时保持暂停；选择已提交但配置未保存／失败／unknown 时不宣称成功；Agent 接续及真实配置回执；设置页先保存使旧卡片冲突，反向同理；旧平台选择与历史操作恢复回归 |
+| 标签目录变化 | 重命名继续使用原 ID；全部包含 ID 失效仍不退化为全接收；排除 ID 被删除后按当前实际标签匹配，明确提示可能失去排除效果，不断言范围不变；目录读取失败不改配置、不误报删除，不增加后台巡检 |
+| 真实账号 | 查询实际目录；指定账号现有匹配和不匹配历史样本的有限回补；自然新来信经 history 到确切成员 Inbox；保存后重启及暂停／恢复。重命名／删除等远端写入用受控夹具，需真实操作时另按明确授权执行 |
+
+后续实施可沿当前测试约定使用以下入口；它们是各阶段建议检查命令；LF1 实际结果及历史 e2e 编译限制见[标签发现记录](implementation/gmail-lf1.zh.md)，LF2 实际结果见[过滤与保存记录](implementation/gmail-lf2.zh.md)，LF3a 实际结果见[设置详情记录](implementation/gmail-lf3a.zh.md)；未执行的后续阶段检查不宣称通过：
+
+```sh
+go test ./internal/platform/gmail ./internal/app/builtinplatforms/gmail ./internal/app/platforms
+go test ./internal/room -run 'Gmail|AccountQuery|MemberNotificationsUpgrade|PlatformSelection'
+make test-integration TEST_PACKAGES=./internal/room TEST_RUN='Gmail|AccountQuery|MemberNotificationsUpgrade|PlatformSelection'
+go test -race -tags=integration ./internal/room -run 'Gmail|AccountQuery|MemberNotificationsUpgrade|PlatformSelection' -timeout=5m
+node --test internal/web/tests/web_gmail_notifications_test.mjs internal/web/tests/web_notification_extension_test.mjs internal/web/tests/web_member_notifications_test.mjs internal/web/tests/web_platform_selection_test.mjs internal/web/tests/web_interaction_cards_test.mjs
+```
+
+新增测试以行为命名并正确归入 core／integration／e2e；核对正则实际匹配到目标用例。模块装配还需覆盖 Gmail-only、未选 Gmail、常用全组合的声明和资源，不机械重跑全部交付矩阵。涉及公共读取／升级行为时补 GitLab／Lark／Scion 的受影响回归。真实浏览器和 Gmail 验收使用隔离实例、独立订阅与明确样本，保留现有服务；不自动发送测试邮件。
+
+完整完成标准：用户在**平台通知设置详情和对话标签选择卡片**均无需手填 labelId 即可搜索、多选并恢复已有选择；选择提交与通知实际保存状态由原回执准确区分，跨入口旧版本在最终保存时不能覆盖；回补与增量一致；修改规则不丢进度、不重放历史、不撤回已有输入；合法无标签邮件不堵塞进度；标签删除和查询失败不导致 TeamX 自动清空／替换规则，排除失效可能影响实际接收的边界准确展示；旧保存树可升级并恢复，其他平台升级及投递合同保持。授权、成员和平台可排除边界保持，不增加通用 Selection 的通知业务依赖。实际目录查询、本地夹具、真实对话卡片及配置接续、真实 history 新来信、浏览器和交付证据分别记录，不能相互替代。任一真实链路未验时，明确所验范围，不借本功能补记原 G2 缺失的验收。

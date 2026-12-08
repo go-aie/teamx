@@ -101,3 +101,18 @@ test("Gmail separates settings and diagnostics while preserving the saved baseli
  await ui.el("close-notification").emit("click");assert.equal(ui.el("notification-attention").parentElement,ui.el("notification-body-attention"));
  await open(ui);assert.equal(ui.el("notification-attention").parentElement,ui.el("notification-polling-attention-slot"));
 });
+
+test("Gmail interval and pause edits preserve filters saved through the member CLI",async()=>{
+ const {api,records}=setup("gmail"),filter={include_any:["work","IMPORTANT"],exclude_any:["CATEGORY_SOCIAL"]};
+ const config={version:2,platform_id:"account",target:target("a"),enabled:true,label:"INBOX",interval_seconds:60,backfill_seconds:0,backfill_start:"2026-12-03T11:00:00Z",label_filter:structuredClone(filter)};
+ records.push({provider:"gmail",channel:"updates",platform_id:"account",target:target("a"),config,subscription_id:"subscription",subscription_version:4,status:"running",baseline:config.backfill_start});
+ const ui=await launch(api);await open(ui);
+ ui.el("notification-polling-interval").value="75";await ui.el("notification-polling-interval").emit("input");
+ await ui.el("notification-polling").emit("submit");await settle();
+ ui.el("notification-polling-enabled").checked=false;await ui.el("notification-polling-enabled").emit("change");
+ await ui.el("notification-polling").emit("submit");await settle();
+ assert.equal(records[0].config.interval_seconds,75);assert.equal(records[0].config.enabled,false);
+ assert.deepEqual(records[0].config.label_filter,filter);assert.equal(records[0].config.backfill_start,config.backfill_start);
+ const writes=api.calls.filter(c=>c.path.endsWith("notifications/configure"));assert.equal(writes.length,2);
+ for(const write of writes){assert.equal(write.body.config.version,2);assert.deepEqual(write.body.config.label_filter,filter);}
+});

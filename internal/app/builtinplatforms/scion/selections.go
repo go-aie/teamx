@@ -24,6 +24,9 @@ func selection() *platforms.Selection {
 }
 func validText(s string) bool { return strings.TrimSpace(s) != "" && utf8.ValidString(s) }
 func validSelectionInput(in platforms.SelectionInput) bool {
+	if in.Context != nil {
+		return false
+	}
 	if in.Provider != "scion" {
 		return false
 	}
@@ -41,6 +44,9 @@ func validSelectionInput(in platforms.SelectionInput) bool {
 }
 
 func validSelectionDraft(in platforms.SelectionInput, d platforms.SelectionDraft) bool {
+	if d.Native != nil {
+		return false
+	}
 	if d.Workspace != nil && (in.Kind != "repositories" || d.Workspace.Version == 0) {
 		return false
 	}

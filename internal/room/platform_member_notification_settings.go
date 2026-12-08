@@ -34,6 +34,14 @@ func (m *roomManager) reserveSelectedMemberNotificationsLocked(v platformMemberV
 		return op, ErrRequest
 	}
 	q := platforms.NotificationMemberRequest{PlatformID: v.PlatformID, Target: platformMemberTarget(v.MemberIdentity), Account: v.account, Now: m.notifications.Now(), NotificationEnabled: req.Input.Enabled}
+	if req.Input.Selection != nil {
+		s, _, err := m.selectionMemberConfigLocked(req)
+		if err != nil {
+			return op, err
+		}
+		e := s.evidence()
+		q.Selection = &e
+	}
 	if v.SubscriptionID != "" {
 		cfg, err := json.Marshal(v.Notification.Config)
 		if err != nil {
@@ -64,7 +72,14 @@ func (m *roomManager) reserveSelectedMemberNotificationsLocked(v platformMemberV
 		return op, ErrInvalid
 	}
 	op.Schema = 5
+	if req.Input.Selection != nil {
+		op.Schema = 6
+	}
 	op.Notification = &memberNotificationSettings{Channel: id.Channel, Config: raw}
+	if result.Preserved {
+		op.Status, op.ResultVersion = "completed", 1
+		op.Result = onboardingStep{Status: "preserved", Version: v.NotificationVersion}
+	}
 	return op, m.savePlatformMemberLocked(op)
 }
 
@@ -74,7 +89,7 @@ func (m *roomManager) validSelectedMemberReceipt(op platformMemberOperation) boo
 	if !m.validRepositoryMemberReceipt(op) {
 		return false
 	}
-	if op.Schema != 5 {
+	if op.Schema != 5 && op.Schema != 6 {
 		return op.Notification == nil
 	}
 	app, ok := m.platformCatalog.NotificationApplication(notification.SourceID{Provider: op.Account.Provider, Channel: op.Notification.Channel})

@@ -246,7 +246,7 @@ func (m *roomManager) configurePlatformMember(ctx context.Context, kind string, 
 		m.mu.Unlock()
 		return op, err
 	}
-	if err := m.checkPlatformMemberSourceLocked(req, kind); err != nil {
+	if err := m.checkPlatformMemberSourceLocked(req, kind); err != nil && req.Input.Selection == nil {
 		m.mu.Unlock()
 		return op, err
 	}
@@ -280,6 +280,13 @@ func (m *roomManager) configurePlatformMember(ctx context.Context, kind string, 
 		m.mu.Unlock()
 		return op, err
 	}
+	if req.Input.Selection != nil {
+		result, e := m.checkSelectionMemberAdmissionLocked(req, v, source)
+		if e != nil || result.Status != "" {
+			m.mu.Unlock()
+			return result, e
+		}
+	}
 	if !m.validSelectedMemberInput(v.Account.Provider, kind, *req.Input) || kind == "tool" && m.platformToolType(v.Account.Provider) == "" {
 		m.mu.Unlock()
 		return op, ErrRequest
@@ -298,8 +305,11 @@ func (m *roomManager) configurePlatformMember(ctx context.Context, kind string, 
 		op = platformMemberOperation{Schema: 1, MemberIdentity: req.member(), ID: req.OperationID, Kind: kind, Source: source, Input: *req.Input, Account: v.Account, Status: "unknown", Result: onboardingStep{Status: "unknown", ErrorCode: "submission_unconfirmed"}, CreatedAt: time.Now().UTC()}
 		op.Schema = m.repositoryMemberSchema(v.Account.Provider, op.Schema)
 		op, err = m.reservePlatformMemberNotificationsLocked(v, req, op)
+		if errors.Is(err, ErrConflict) && req.Input.Selection != nil {
+			op, err = m.selectionMemberFailureLocked(req, v, source, "conflict")
+		}
 		m.mu.Unlock()
-		if err != nil || op.Status == "completed" {
+		if err != nil || op.Status != "unknown" {
 			return op, err
 		}
 		return m.applyPlatformMemberNotifications(ctx, req, op)
@@ -372,8 +382,11 @@ func (m *roomManager) configurePlatformMember(ctx context.Context, kind string, 
 	}
 	if kind == "notifications" {
 		op, err = m.reservePlatformMemberNotificationsLocked(v, req, op)
+		if errors.Is(err, ErrConflict) && req.Input.Selection != nil {
+			op, err = m.selectionMemberFailureLocked(req, v, source, "conflict")
+		}
 		m.mu.Unlock()
-		if err != nil || op.Status == "completed" {
+		if err != nil || op.Status != "unknown" {
 			return op, err
 		}
 		return m.applyPlatformMemberNotifications(ctx, req, op)

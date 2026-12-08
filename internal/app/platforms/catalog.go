@@ -109,6 +109,7 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 	providers, tools := map[string]bool{}, map[string]bool{}
 	queryPaths, queryCommands := map[string]bool{}, map[string]bool{}
 	notificationWorkspaces := map[string]bool{}
+	notificationUpgradeNames := map[string]bool{}
 	sharedProjectInput := false
 	legacySelection := false
 	legacyUpgrade := false
@@ -250,6 +251,9 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 						return nil, fmt.Errorf("%s: incomplete range application", p)
 					}
 				}
+				if a.SelectionConfig != nil && (a.Settings == nil || a.MemberConfig == nil || a.ValidSelectionReceipt == nil || d.Selection == nil || d.Selection.ResultOperation != "member") {
+					return nil, fmt.Errorf("%s: incomplete selection result adapter", p)
+				}
 				if s := a.Settings; s != nil && (s.Decode == nil || s.ConfigHeader == nil || s.Defaults == nil || (a.MemberConfig == nil && a.Range == nil) || s.Polling != nil && (s.Polling.Channel != source.ID.Channel || s.Polling.Label == "" || s.Polling.MinInterval < 1 || s.Polling.MaxInterval < s.Polling.MinInterval)) {
 					return nil, fmt.Errorf("%s: incomplete notification settings", p)
 				}
@@ -278,6 +282,16 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 			impl := source.New()
 			if missingImplementation(impl) || impl.ID() != source.ID || impl.Schema() <= 0 {
 				return nil, fmt.Errorf("%s: notification implementation missing or mismatched", p)
+			}
+			if u := source.Upgrade; u != nil && u.SourceOnly {
+				name := u.Journal(impl.Schema())
+				if name != path.Base(name) || !strings.HasSuffix(name, ".notifications-upgrade.json") || strings.ContainsAny(name, "\\\r\n\x00") {
+					return nil, fmt.Errorf("%s: invalid source upgrade journal", p)
+				}
+				if notificationUpgradeNames[name] {
+					return nil, fmt.Errorf("%s: duplicate source upgrade journal", p)
+				}
+				notificationUpgradeNames[name] = true
 			}
 			registered[source.ID.Channel] = true
 		}
@@ -332,7 +346,7 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 				}
 			}
 		}
-		if s := d.Selection; s != nil && (s.ValidInput == nil || s.ValidDraft == nil || s.ValidResult == nil || s.Summary == nil || s.Bind == nil || s.Timeout <= 0) {
+		if s := d.Selection; s != nil && (s.ValidInput == nil || s.ValidDraft == nil || s.ValidResult == nil || s.Summary == nil || s.Bind == nil || s.Timeout <= 0 || s.ResultOperation != "" && s.ResultOperation != "member") {
 			return nil, fmt.Errorf("%s: incomplete selection capability", p)
 		}
 		if g := d.NotificationGroup; g != nil {

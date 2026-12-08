@@ -25,3 +25,49 @@
 .gmail-settings.is-existing .connection-identity-row { padding-bottom:0; }
 .gmail-settings.is-existing .connection-account { margin-bottom:0; }
 .gmail-settings.is-existing .connection-manage { margin:0; }
+
+.gmail-notification-filter { margin-block:12px; min-width:0; }
+.notification-body .gmail-notification-help > summary,.gmail-notification-filter > summary { display:grid; align-items:center; gap:8px; box-sizing:border-box; min-height:36px; padding:0 6px; border-radius:var(--radius-control); line-height:20px; cursor:pointer; }
+.gmail-notification-help > summary { grid-template-columns:8px minmax(0,1fr); }
+.gmail-notification-filter > summary { grid-template-columns:8px auto minmax(0,1fr) auto; font-size:var(--font-body); }
+.gmail-notification-filter[open] > summary { grid-template-columns:8px minmax(0,1fr) auto; }
+.gmail-notification-filter[open] > summary .quiet { display:none; }
+.gmail-notification-filter[open] > .gmail-label-filter { margin-top:10px; }
+.gmail-notification-help > summary::before,.gmail-notification-filter > summary::before { margin:0; justify-self:center; }
+.gmail-notification-filter > summary:has(.gmail-label-action:hover) { background:transparent; }
+.gmail-notification-filter > summary .quiet { margin:0; min-width:0; font-size:var(--font-small); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.gmail-label-filter { min-width:0; font-size:var(--font-body); }
+.gmail-label-toolbar { display:flex; flex:none; align-items:center; gap:4px; margin:0; }
+.gmail-label-toolbar[hidden] { display:none; }
+.gmail-label-toolbar .gmail-label-action { margin:0; width:36px; height:36px; min-height:36px; padding:0; color:var(--muted); }
+.gmail-label-refresh .navigation-icon { width:16px; height:16px; }
+.gmail-label-action:hover:not(:disabled) { color:var(--accent); background:var(--surface-hover); }
+.gmail-label-card-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; }
+.gmail-label-card-heading > strong { min-width:0; }
+.gmail-label-groups { display:grid; gap:16px; }
+.gmail-label-section { min-width:0; }
+.gmail-label-section-heading { display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 8px; margin-bottom:6px; }
+.gmail-label-section-title { font-weight:500; }
+.gmail-label-filter .gmail-label-section-heading > p { margin:0; font-size:var(--font-small); }
+.gmail-label-picker { min-width:0; margin:0; }
+.gmail-label-picker > input { width:100%; box-sizing:border-box; margin-top:10px; }
+.gmail-label-options { max-height:224px; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; margin-top:6px; }
+.gmail-label-filter .gmail-label-group-title { color:var(--muted); font-size:var(--font-small); margin:10px 6px 4px; }
+.gmail-label-filter label.gmail-label-choice { display:flex; gap:8px; align-items:center; min-height:36px; box-sizing:border-box; padding:8px 6px; margin:0; font-size:var(--font-body); line-height:1.5; font-weight:400; border-radius:4px; cursor:pointer; }
+.gmail-label-choice:hover { background:var(--surface-hover); }
+.gmail-label-filter .gmail-label-choice input { width:15px; height:15px; flex:none; margin:0; padding:0; }
+.gmail-label-choice span { min-width:0; overflow-wrap:anywhere; }
+.gmail-label-choice:has(input:disabled) { opacity:.55; cursor:default; }
+.gmail-label-selected { display:flex; flex-wrap:wrap; gap:6px; }
+.gmail-label-selected:not(:empty) { margin-top:8px; }
+.gmail-label-selected .gmail-label-chip { display:flex; align-items:center; gap:8px; max-width:100%; min-height:30px; padding:4px 8px; border-radius:var(--radius-control); background:var(--soft); color:var(--text-secondary); font-size:var(--font-small); line-height:1.5; text-align:left; }
+.gmail-label-chip > span:first-child { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.gmail-label-chip > span:last-child { flex:none; }
+.gmail-label-chip:hover:not(:disabled) { background:var(--surface-hover); }
+.gmail-label-filter > .quiet,.gmail-label-filter > .gmail-label-warning { margin:10px 0 0; font-size:var(--font-small); line-height:1.6; }
+.gmail-label-warning { color:var(--danger); overflow-wrap:anywhere; }
+@media (pointer:coarse) {
+ .notification-body .gmail-notification-help > summary,.gmail-notification-filter > summary { min-height:44px; }
+ .gmail-label-toolbar .gmail-label-action { width:44px; height:44px; min-height:44px; }
+ .gmail-label-filter label.gmail-label-choice,.gmail-label-selected .gmail-label-chip { min-height:44px; }
+}

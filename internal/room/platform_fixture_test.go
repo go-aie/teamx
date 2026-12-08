@@ -155,6 +155,12 @@ func fixtureHTTPHandler(next http.Handler) http.Handler {
 		if service, ok := next.(*service); ok && service.humanRead != nil {
 			owner = service.humanRead.operator
 		}
+		if manager, ok := next.(*roomManager); ok && manager.config.access != nil {
+			a := manager.config.access
+			scope := authorizedSpace{Subject: a.subject(), SpaceContext: a.space}
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), spaceContextKey{}, scope)))
+			return
+		}
 		next.ServeHTTP(w, fixtureHumanRequest(r, owner))
 	})
 }

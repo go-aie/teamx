@@ -23,30 +23,31 @@ type memberNotificationSettings struct {
 }
 
 type platformMemberInput struct {
-	Notification            *memberNotificationSettings `json:"notification,omitempty"`
-	PlatformID              string                      `json:"platform_id"`
-	PlatformVersion         uint64                      `json:"platform_version"`
-	NotificationVersion     uint64                      `json:"notification_version"`
-	ExpectedBindingRevision *uint64                     `json:"expected_binding_revision,omitempty"`
-	ToolRevision            uint64                      `json:"tool_revision,omitempty"`
-	Actions                 []string                    `json:"actions,omitempty"`
-	Enabled                 *bool                       `json:"enabled,omitempty"`
-	EventsEnabled           *bool                       `json:"events_enabled,omitempty"`
-	ProjectID               int64                       `json:"project_id,omitempty"`
-	ProjectPath             string                      `json:"project_path,omitempty"`
-	EventsFilter            *json.RawMessage            `json:"events_filter,omitempty"`
-	TodosFilter             *json.RawMessage            `json:"todos_filter,omitempty"`
-	TodosEnabled            *bool                       `json:"todos_enabled,omitempty"`
-	AddChatIDs              []string                    `json:"add_chat_ids,omitempty"`
-	RemoveChatIDs           []string                    `json:"remove_chat_ids,omitempty"`
-	GroupMessageMode        string                      `json:"group_message_mode,omitempty"`
-	Groups                  *platformMemberGroupPatch   `json:"groups,omitempty"`
-	Private                 *platformMemberPrivatePatch `json:"private,omitempty"`
-	Scion                   *platformMemberScionPatch   `json:"scion,omitempty"`
+	Selection               *platforms.SelectionResultReference `json:"selection,omitempty"`
+	Notification            *memberNotificationSettings         `json:"notification,omitempty"`
+	PlatformID              string                              `json:"platform_id"`
+	PlatformVersion         uint64                              `json:"platform_version"`
+	NotificationVersion     uint64                              `json:"notification_version"`
+	ExpectedBindingRevision *uint64                             `json:"expected_binding_revision,omitempty"`
+	ToolRevision            uint64                              `json:"tool_revision,omitempty"`
+	Actions                 []string                            `json:"actions,omitempty"`
+	Enabled                 *bool                               `json:"enabled,omitempty"`
+	EventsEnabled           *bool                               `json:"events_enabled,omitempty"`
+	ProjectID               int64                               `json:"project_id,omitempty"`
+	ProjectPath             string                              `json:"project_path,omitempty"`
+	EventsFilter            *json.RawMessage                    `json:"events_filter,omitempty"`
+	TodosFilter             *json.RawMessage                    `json:"todos_filter,omitempty"`
+	TodosEnabled            *bool                               `json:"todos_enabled,omitempty"`
+	AddChatIDs              []string                            `json:"add_chat_ids,omitempty"`
+	RemoveChatIDs           []string                            `json:"remove_chat_ids,omitempty"`
+	GroupMessageMode        string                              `json:"group_message_mode,omitempty"`
+	Groups                  *platformMemberGroupPatch           `json:"groups,omitempty"`
+	Private                 *platformMemberPrivatePatch         `json:"private,omitempty"`
+	Scion                   *platformMemberScionPatch           `json:"scion,omitempty"`
 }
 
 func (in platformMemberInput) pureNotificationToggle() bool {
-	return in.Notification == nil && in.Enabled != nil && in.Scion == nil && !in.hasRangeNotificationFields() && in.TodosEnabled == nil && in.EventsEnabled == nil && in.ProjectID == 0 && in.ProjectPath == "" && in.EventsFilter == nil && in.TodosFilter == nil && len(in.Actions) == 0 && in.ExpectedBindingRevision == nil && in.ToolRevision == 0
+	return in.Selection == nil && in.Notification == nil && in.Enabled != nil && in.Scion == nil && !in.hasRangeNotificationFields() && in.TodosEnabled == nil && in.EventsEnabled == nil && in.ProjectID == 0 && in.ProjectPath == "" && in.EventsFilter == nil && in.TodosFilter == nil && len(in.Actions) == 0 && in.ExpectedBindingRevision == nil && in.ToolRevision == 0
 }
 
 type platformMemberRequest struct {
@@ -89,6 +90,11 @@ func (m *roomManager) platformMemberPath(id string) string {
 }
 
 func (m *roomManager) validPlatformMemberInput(kind string, in platformMemberInput) bool {
+	if in.Selection != nil {
+		plain := in
+		plain.Selection = nil
+		return kind == "notifications" && validSelectionReference(in.Selection) && in.Notification != nil && in.Enabled == nil && m.validPlatformMemberInput(kind, plain)
+	}
 	if in.Notification != nil {
 		plain := in
 		plain.Notification = nil
@@ -122,10 +128,10 @@ func (m *roomManager) validPlatformMemberInput(kind string, in platformMemberInp
 }
 
 func (m *roomManager) validPlatformMemberOperation(op platformMemberOperation) bool {
-	if (op.Schema != 1 && op.Schema != 2 && op.Schema != 3 && op.Schema != 4 && op.Schema != 5) || !tool.OpaqueID(op.ID) || !tool.OpaqueID(op.RoomInstance) || !validText(op.RoomID) || !validText(op.AgentID) || !safeMembershipID(op.MembershipID) || !validHumanEvidence(op.Source) || !m.validPlatformMemberInput(op.Kind, op.Input) || !op.Account.Valid() || op.CreatedAt.IsZero() {
+	if (op.Schema != 1 && op.Schema != 2 && op.Schema != 3 && op.Schema != 4 && op.Schema != 5 && op.Schema != 6) || !tool.OpaqueID(op.ID) || !tool.OpaqueID(op.RoomInstance) || !validText(op.RoomID) || !validText(op.AgentID) || !safeMembershipID(op.MembershipID) || !validHumanEvidence(op.Source) || !m.validPlatformMemberInput(op.Kind, op.Input) || !op.Account.Valid() || op.CreatedAt.IsZero() {
 		return false
 	}
-	if op.Schema == 5 {
+	if op.Schema == 5 || op.Schema == 6 {
 		if op.Kind != "notifications" || op.Notification == nil || !tool.ValidName(op.Notification.Channel) || len(op.Notification.Config) == 0 || len(op.Notification.Config) > 32<<10 || !json.Valid(op.Notification.Config) || op.Config != nil || op.GroupConfig != nil || op.ScionConfig != nil || len(op.RequestedActions) > 0 || op.Authorization != nil || op.Capabilities != nil {
 			return false
 		}
@@ -137,7 +143,7 @@ func (m *roomManager) validPlatformMemberOperation(op platformMemberOperation) b
 	for _, v := range verifications {
 		evidenceCount += len(v.IDs)
 	}
-	if !m.validPlatformMemberProviderInput(op.Account.Provider, op.Kind, op.Input) || len(op.Chats) != evidenceCount {
+	if !m.validSelectionMemberReceipt(op) || !m.validPlatformMemberProviderInput(op.Account.Provider, op.Kind, op.Input) || len(op.Chats) != evidenceCount {
 		return false
 	}
 	if op.Project != nil && (m.notificationGroup() == nil || !m.notificationGroup().ValidateMemberProject(op.Project, op.Input.ProjectID, op.Input.ProjectPath)) || op.Project == nil && op.Input.ProjectID != 0 {

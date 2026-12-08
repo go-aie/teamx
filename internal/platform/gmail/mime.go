@@ -89,6 +89,11 @@ func normalize(n nativeMessage) (Message, error) {
 	if !validMessageID(n.ID) || !validMessageID(n.ThreadID) || n.Payload == nil || n.InternalDate == "" || len(n.Snippet) > 16384 {
 		return Message{}, failure("invalid_response")
 	}
+	for _, id := range n.LabelIDs {
+		if !labelText(id, 256) || strings.TrimSpace(id) != id {
+			return Message{}, failure("invalid_response")
+		}
+	}
 	m := Message{ID: n.ID, ThreadID: n.ThreadID, HistoryID: n.HistoryID, LabelIDs: n.LabelIDs, InternalDate: n.InternalDate, Snippet: n.Snippet, Headers: []Header{}, Attachments: []Attachment{}, BodyFormat: "text/plain", Complete: true}
 	size := 0
 	for _, h := range n.Payload.Headers {

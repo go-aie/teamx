@@ -74,13 +74,16 @@ type QueryCommand struct {
 // AccountQuery declares an ordinary account lookup using admitted access.
 // It creates no Selection or durable state.
 type AccountQuery struct {
-	Target       bool
-	OperationID  string
-	Timeout      time.Duration
-	Decode       func(json.RawMessage) (AccountQueryRequest, error)
-	MemberQuery  func(query, token string) (AccountQueryInput, error)
-	MemberResult func(registry.Account, AccountQueryResult) any
-	Bind         func(ConnectionRuntime) AccountQueryFunc
+	// HumanReadDiagnostics opts a new human route into the same bounded native
+	// read errors as its member route. Existing human wire contracts stay intact.
+	HumanReadDiagnostics bool
+	Target               bool
+	OperationID          string
+	Timeout              time.Duration
+	Decode               func(json.RawMessage) (AccountQueryRequest, error)
+	MemberQuery          func(query, token string) (AccountQueryInput, error)
+	MemberResult         func(registry.Account, AccountQueryResult) any
+	Bind                 func(ConnectionRuntime) AccountQueryFunc
 }
 type AccountQueries struct {
 	Operations []AccountQuery

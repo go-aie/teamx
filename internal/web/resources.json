@@ -38,6 +38,7 @@
     "assets/features/gitlab-notifications.mjs",
     "assets/features/gitlab-settings-dom.mjs",
     "assets/features/gitlab-settings.mjs",
+    "assets/features/gmail-label-filter.mjs",
     "assets/features/gmail-notifications.mjs",
     "assets/features/gmail-settings.mjs",
     "assets/features/human-read.mjs",
@@ -45,6 +46,7 @@
     "assets/features/interaction-cards/connection.mjs",
     "assets/features/interaction-cards/controls.mjs",
     "assets/features/interaction-cards/gitlab.mjs",
+    "assets/features/interaction-cards/gmail-labels.mjs",
     "assets/features/interaction-cards/gmail.mjs",
     "assets/features/interaction-cards/lark.mjs",
     "assets/features/interaction-cards/results.mjs",
@@ -152,8 +154,10 @@
       "assets/styles/gitlab.css"
     ],
     "gmail": [
+      "assets/features/gmail-label-filter.mjs",
       "assets/features/gmail-notifications.mjs",
       "assets/features/gmail-settings.mjs",
+      "assets/features/interaction-cards/gmail-labels.mjs",
       "assets/features/interaction-cards/gmail.mjs",
       "assets/features/notification-gmail.mjs",
       "assets/styles/gmail.css"

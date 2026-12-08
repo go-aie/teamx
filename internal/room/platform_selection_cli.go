@@ -47,6 +47,8 @@ func runPlatformSelectionCLIWithCatalog(ctx context.Context, args []string, stdo
 		f.StringVar(&in.PlatformID, "platform-id", "", "verified account for group search")
 		f.Uint64Var(&in.PlatformVersion, "platform-version", 0, "account version")
 		f.StringVar(&in.Query, "query", "", "initial candidate search")
+		f.Func("context", "bounded provider-owned versioned context JSON; see selected platform skill", func(v string) error { raw := json.RawMessage(v); in.Context = &raw; return nil })
+		f.Func("native", "bounded provider-owned initial native draft JSON", func(v string) error { raw := json.RawMessage(v); draft.Native = &raw; return nil })
 		f.StringVar(&draft.Name, "name", "", "initial connection name")
 		f.StringVar(&mode, "notify", "", "inbox or none")
 		req.Input = &in
@@ -54,6 +56,7 @@ func runPlatformSelectionCLIWithCatalog(ctx context.Context, args []string, stdo
 	case "status":
 		f.Uint64Var(&req.SourceSeq, "source-seq", 0, "original human request seq")
 	case "update":
+		f.Func("native", "bounded provider-owned native draft JSON", func(v string) error { raw := json.RawMessage(v); draft.Native = &raw; return nil })
 		f.Uint64Var(&req.Version, "version", 0, "observed draft version")
 		f.StringVar(&draft.PlatformID, "selected-platform-id", "", "selected connection ID")
 		f.Uint64Var(&draft.PlatformVersion, "selected-platform-version", 0, "selected connection version")

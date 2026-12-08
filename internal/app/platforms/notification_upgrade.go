@@ -11,10 +11,15 @@ import (
 // retains directory locks, whole-set preflight, backups and journal publication.
 // Convert also strictly decodes the destination; it never binds a runtime.
 type NotificationUpgrade struct {
-	Legacy   *LegacyNotificationUpgrade
-	Supports func(from, to int) bool
-	Convert  func(json.RawMessage, int, int, platform.RoomIdentity) (json.RawMessage, notification.State, error)
-	Journal  func(schema int) string
+	// SourceOnly opts into a separate transaction containing only this source's
+	// conversions. Whole-directory validation and the existing writer still apply.
+	// Its journal uses the discoverable .notifications-upgrade.json suffix so a
+	// binary without this source can also fence interrupted upgrades at startup.
+	SourceOnly bool
+	Legacy     *LegacyNotificationUpgrade
+	Supports   func(from, to int) bool
+	Convert    func(json.RawMessage, int, int, platform.RoomIdentity) (json.RawMessage, notification.State, error)
+	Journal    func(schema int) string
 }
 
 func (c *Catalog) NotificationUpgrade(id notification.SourceID) *NotificationUpgrade {

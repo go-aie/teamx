@@ -382,6 +382,10 @@ python3 scripts/computer_view_acceptance.py --run --group \
 
 ## Gmail 通知
 
+LF3b 对话卡片、成员回执及两入口并发的复跑入口见[实施记录](implementation/gmail-lf3b.zh.md)。真实浏览器、模型、Google 均显式 opt-in；近期邮件最多 3 封，自然来信最多 1 封／10 分钟，远端写入禁止。全套历史 e2e 编译故障不由单项验收替代。
+
+标签设置 LF3a 的入口与证据见[实施记录](implementation/gmail-lf3a.zh.md)：`node --test internal/web/tests/web_gmail_label_filter_test.mjs` 覆盖正常表单及请求／版本围栏；`node internal/web/tests/gmail_label_filter_browser.mjs NEW_OUTPUT_DIR` 检查生产页面的桌面／手机布局与 HTTP 保存重开，使用受控 API，不访问 Google。
+
 G2 的组件、正常卡片／成员配置、持久 Inbox／确认、重开／关闭与只读真实验收见[实施记录](implementation/gmail-g2.zh.md)。真实入口 `TestRealGmailPersonalNotifications` 必须指定原隔离账号根、时间起点及最多三封的明确授权；重开用 `TEAMX_GMAIL_NOTIFICATION_REUSE=1`，禁止增加 Gmail 读取。真实历史回补、真实增量、新来信、模型和浏览器分别记证据，默认测试不访问 Google。
 
 G4 可选开发交付使用 `python3 build/gmail_delivery.py --output NEW_PRIVATE_DIR`：四平台 16 选择、旧默认身份、原 SDK／资源摘要、代表档位归档、原 doctor／完整 smoke、实际归档重新接纳／第二版本升级／跨组合拒绝。真实大归档升级专项允许十二分钟，日常测试预算不变；运行耗时较长，不加入日常组件入口。该验收器只使用原生目标、隔离源码及临时 HOME，不访问 Google 或注册生产服务。所验组合、实际 macOS ARM64 范围、既有 Scion 失败及首次专项超时见 [G4 记录](implementation/gmail-g4.zh.md)。

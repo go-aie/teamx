@@ -15,19 +15,29 @@ import (
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
 
+const MaxSelectionContextBytes = 8 << 10
+const MaxSelectionNativeBytes = 16 << 10
+
+type SelectionResultReference struct {
+	OperationID   string `json:"operation_id"`
+	ResultVersion uint64 `json:"result_version"`
+}
+
 type SelectionInput struct {
-	Kind            string `json:"kind"`
-	Provider        string `json:"provider,omitempty"`
-	Origin          string `json:"origin,omitempty"`
-	PlatformID      string `json:"platform_id,omitempty"`
-	PlatformVersion uint64 `json:"platform_version,omitempty"`
-	Query           string `json:"query,omitempty"`
+	Context         *json.RawMessage `json:"context,omitempty"`
+	Kind            string           `json:"kind"`
+	Provider        string           `json:"provider,omitempty"`
+	Origin          string           `json:"origin,omitempty"`
+	PlatformID      string           `json:"platform_id,omitempty"`
+	PlatformVersion uint64           `json:"platform_version,omitempty"`
+	Query           string           `json:"query,omitempty"`
 }
 
 // These are the existing wire fields, not common native object models. Native
 // values MUST be decoded strictly by the selected codec before use or storage.
 // Keeping their JSON representation avoids a storage migration or dual format.
 type SelectionDraft struct {
+	Native           *json.RawMessage          `json:"native,omitempty"`
 	Workspace        *SelectionWorkspaceChoice `json:"workspace,omitempty"`
 	Repository       *json.RawMessage          `json:"repository,omitempty"`
 	PlatformID       string                    `json:"platform_id,omitempty"`
@@ -57,6 +67,8 @@ type SelectionEvidence struct {
 // Selection declares pure validation and a query bound to the same selected
 // account runtime. The host retains admission, Calls, leases and final commit.
 type Selection struct {
+	// ResultOperation names an existing receipt family; it never applies a result.
+	ResultOperation       string
 	LegacyDefault         bool
 	ConfigureDraftFlags   func(*flag.FlagSet) func() *json.RawMessage
 	ValidInput            func(SelectionInput) bool

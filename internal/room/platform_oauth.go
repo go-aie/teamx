@@ -292,14 +292,21 @@ func (m *roomManager) sourceAccountRead(owner RoomIdentity, account registry.Acc
 		if reader == nil {
 			return response, ErrRequest
 		}
+		if m.connectionProviders[account.Identity.Provider].Authorization != nil {
+			err = m.withAdmittedAccountRead(ctx, owner, account, func(use context.Context, c platform.AccessCredential) error {
+				var readErr error
+				response, readErr = reader(use, account.URL, c, m.platformHTTP, path, q, h, limit)
+				return readErr
+			})
+			if err != nil {
+				return platforms.SelectionHTTPResponse{}, err
+			}
+			return response, nil
+		}
 		var useCtx context.Context
 		var credential platform.AccessCredential
 		var finish func() error
-		if m.connectionProviders[account.Identity.Provider].Authorization != nil {
-			useCtx, credential, finish, err = m.acquireAccountAccess(ctx, owner, account, 30*time.Second)
-		} else {
-			useCtx, credential, finish, err = m.acquireSourceAccess(ctx, owner, account, 30*time.Second)
-		}
+		useCtx, credential, finish, err = m.acquireSourceAccess(ctx, owner, account, 30*time.Second)
 		if err != nil {
 			return response, err
 		}

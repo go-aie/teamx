@@ -92,9 +92,16 @@ func nativeWait(t *testing.T, m *roomManager, id string) platformConnectOperatio
 	t.Fatal("native operation did not settle")
 	return platformConnectOperation{}
 }
-func connectNative(t *testing.T) (*roomManager, *service, platformConnectRequest, platformConnectOperation, chan bool) {
+func connectNative(t *testing.T, beforeConnect ...func(*roomManager, *service)) (*roomManager, *service, platformConnectRequest, platformConnectOperation, chan bool) {
 	t.Helper()
-	m, svc, req, approved := nativeFixture(t)
+	return connectNativeWithInputs(t, false, beforeConnect...)
+}
+func connectNativeWithInputs(t *testing.T, unified bool, beforeConnect ...func(*roomManager, *service)) (*roomManager, *service, platformConnectRequest, platformConnectOperation, chan bool) {
+	t.Helper()
+	m, svc, req, approved := nativeFixtureWithInputs(t, unified)
+	for _, prepare := range beforeConnect {
+		prepare(m, svc)
+	}
 	op := connectHTTP(t, m, "start", req)
 	view := nativeControl(t, m, req, op, "native-application", json.RawMessage(nativeTestClient))
 	op.Version = view.Version

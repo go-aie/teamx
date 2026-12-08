@@ -59,6 +59,7 @@ type platformSelectionRequest struct {
 	PageToken     string                  `json:"page_token,omitempty"`
 }
 type platformSelectionView struct {
+	Application    *selectionApplicationView   `json:"application,omitempty"`
 	SourceAuthor   Author                      `json:"source_author"`
 	WorkspaceOffer *notificationWorkspaceOffer `json:"workspace_offer,omitempty"`
 	Workspace      *notificationWorkspaceLink  `json:"workspace,omitempty"`
@@ -74,7 +75,7 @@ func (m *roomManager) selectionPath(id string) string {
 }
 func (m *roomManager) validSelectionDraft(in platformSelectionInput, d platformSelectionDraft) bool {
 	h, ok := m.selectionHandler(in)
-	return ok && h.ValidDraft(in, d)
+	return ok && (d.Native == nil || len(*d.Native) <= platforms.MaxSelectionNativeBytes && json.Valid(*d.Native)) && h.ValidDraft(in, d)
 }
 func (m *roomManager) readPlatformSelectionLocked(id string) (platformSelection, error) {
 	var s platformSelection
@@ -94,7 +95,7 @@ func (m *roomManager) readPlatformSelectionLocked(id string) (platformSelection,
 	if err = readSnapshot(m.selectionPath(id), &s, 128<<10); err != nil {
 		return s, err
 	}
-	if s.Schema != 1 || s.ID != id || !validInteractionMessage(s.Message) || !tool.OpaqueID(s.RoomInstance) || !safeMembershipID(s.MembershipID) || !validText(s.RoomID) || !validText(s.AgentID) || !validHumanEvidence(s.Source) || s.Version == 0 || s.CreatedAt.IsZero() || !s.ExpiresAt.After(s.CreatedAt) || !m.validSelectionInput(s.Input) || !m.validSelectionDraft(s.Input, s.Draft) || !m.validSelectionDraft(s.Input, s.InitialDraft) {
+	if (s.Schema != 1 && s.Schema != 2) || s.Schema == 1 && (s.Input.Context != nil || s.Draft.Native != nil || s.InitialDraft.Native != nil) || s.Schema == 2 && s.Input.Context == nil || s.ID != id || !validInteractionMessage(s.Message) || !tool.OpaqueID(s.RoomInstance) || !safeMembershipID(s.MembershipID) || !validText(s.RoomID) || !validText(s.AgentID) || !validHumanEvidence(s.Source) || s.Version == 0 || s.CreatedAt.IsZero() || !s.ExpiresAt.After(s.CreatedAt) || !m.validSelectionInput(s.Input) || !m.validSelectionDraft(s.Input, s.Draft) || !m.validSelectionDraft(s.Input, s.InitialDraft) {
 		return s, ErrInvalid
 	}
 	if s.ResultActor != (Author{}) && (s.ResultActor.Kind != "human" || !validText(s.ResultActor.ID)) {
@@ -115,7 +116,7 @@ func (m *roomManager) readPlatformSelectionLocked(id string) (platformSelection,
 }
 func (m *roomManager) validSelectionInput(in platformSelectionInput) bool {
 	h, ok := m.selectionHandler(in)
-	return ok && h.ValidInput(in)
+	return ok && (in.Context == nil || len(*in.Context) <= platforms.MaxSelectionContextBytes && json.Valid(*in.Context)) && h.ValidInput(in)
 }
 func (m *roomManager) savePlatformSelectionLocked(s platformSelection) error {
 	if err := m.store.check(true); err != nil {
@@ -193,6 +194,9 @@ func (m *roomManager) selectionViewLocked(s platformSelection) (platformSelectio
 			v.Workspace = m.notificationWorkspaceLinkLocked(in)
 		}
 	}
+	if err == nil {
+		v.Application, err = m.selectionApplicationLocked(s)
+	}
 	return v, err
 }
 func (m *roomManager) checkSelectionCallerLocked(ctx context.Context, req platformSelectionRequest, s *platformSelection, human bool) error {
@@ -234,7 +238,7 @@ func (m *roomManager) startPlatformSelectionLocked(ctx context.Context, req plat
 		if prior.MemberIdentity != (MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}) {
 			return s, ErrIdentity
 		}
-		if prior.Source.Seq != req.SourceSeq || prior.Message != req.Message || prior.Input != *req.Input || !reflect.DeepEqual(prior.InitialDraft, d) {
+		if prior.Source.Seq != req.SourceSeq || prior.Message != req.Message || !reflect.DeepEqual(prior.Input, *req.Input) || !reflect.DeepEqual(prior.InitialDraft, d) {
 			return s, ErrConflict
 		}
 		return prior, nil
@@ -271,6 +275,9 @@ func (m *roomManager) startPlatformSelectionLocked(ctx context.Context, req plat
 	}
 	now := time.Now().UTC()
 	s = platformSelection{Schema: 1, MemberIdentity: MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, ID: req.OperationID, Message: req.Message, Source: source, Input: *req.Input, InitialDraft: d, Draft: d, Version: 1, Status: "waiting", CreatedAt: now, ExpiresAt: now.Add(24 * time.Hour)}
+	if s.Input.Context != nil {
+		s.Schema = 2
+	}
 	if err := m.prepareSelectionLocked(ctx, &s, s.memberRequest(req.ServiceInfo)); err != nil {
 		return s, err
 	}

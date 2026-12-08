@@ -17,7 +17,7 @@ func accountDefinition(a account.Declaration) platforms.Definition {
 	if queries := a.Queries; queries != nil {
 		d.Queries = &platforms.AccountQueries{Routes: append([]platforms.QueryRoute{}, queries.Routes...), Commands: append([]platforms.QueryCommand{}, queries.Commands...)}
 		for _, op := range queries.Operations {
-			q := platforms.AccountQuery{Target: op.Target, OperationID: op.OperationID, Timeout: op.Timeout, Decode: op.Decode, MemberQuery: op.MemberQuery, MemberResult: op.MemberResult}
+			q := platforms.AccountQuery{HumanReadDiagnostics: op.HumanReadDiagnostics, Target: op.Target, OperationID: op.OperationID, Timeout: op.Timeout, Decode: op.Decode, MemberQuery: op.MemberQuery, MemberResult: op.MemberResult}
 			if bind := op.Bind; bind != nil {
 				q.Bind = func(platforms.ConnectionRuntime) platforms.AccountQueryFunc { return bind() }
 			}

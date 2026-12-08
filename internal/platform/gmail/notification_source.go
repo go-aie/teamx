@@ -23,7 +23,7 @@ type NotificationRead func(context.Context, QueryScope, string, url.Values) (jso
 type Source struct{ Read NotificationRead }
 
 func (*Source) ID() notification.SourceID { return MessagesSourceID }
-func (*Source) Schema() int               { return 1 }
+func (*Source) Schema() int               { return 2 }
 func (*Source) Decode(b []byte, owner platform.RoomIdentity) (notification.State, error) {
 	var s State
 	if inputstream.StrictDecode(b, &s) != nil || s.Validate(owner) != nil {
@@ -257,6 +257,13 @@ func (r *runner) Step(ctx context.Context) (time.Duration, bool) {
 			return r.invalid(n, now)
 		}
 		created := time.UnixMilli(createdMillis).UTC()
+		// Later arrivals belong to history after the fixed scan anchor, even
+		// when their current labels would otherwise exclude them.
+		if n.Scan != nil && created.After(n.Scan.Until) {
+			n.Page.Done++
+			n.Page.MetadataOnly = false
+			return commit()
+		}
 		reason := "delivered"
 		if !slices.Contains(m.LabelIDs, "INBOX") || slices.Contains(m.LabelIDs, "SPAM") || slices.Contains(m.LabelIDs, "TRASH") || slices.Contains(m.LabelIDs, "DRAFT") {
 			reason = "outside_inbox"
@@ -264,12 +271,8 @@ func (r *runner) Step(ctx context.Context) (time.Duration, bool) {
 			reason = "before_start"
 		} else if notification.Expired(created, n.ExpiredBefore) {
 			reason = "expired"
-		} else if n.Scan != nil && created.After(n.Scan.Until) {
-			// History from the scan anchor covers this later arrival. Do not mark it
-			// observed now: doing so would suppress the later messageAdded event.
-			n.Page.Done++
-			n.Page.MetadataOnly = false
-			return commit()
+		} else if !MatchLabelFilter(n.Config.LabelFilter, m.LabelIDs) {
+			reason = "label_filtered"
 		}
 		key := messageKey(n.Binding.Account, m.ID)
 		n.Observed[key] = Observation{Created: created, Reason: reason}

@@ -1,3 +1,4 @@
+import {createGmailLabelCards} from "./gmail-labels.mjs";
 import {createConnectionCard,updateConnectionCard} from "./connection.mjs";
 import {connectionResult} from "./results.mjs";
 
@@ -112,5 +113,5 @@ export function createGmailCards(context) {
     card.clearSensitive=()=>{input.value="";};
     return card;
   }
-  return [["gmail","connect","gmail_authorization",create]];
+  return [["gmail","connect","gmail_authorization",create],...createGmailLabelCards(context)];
 }

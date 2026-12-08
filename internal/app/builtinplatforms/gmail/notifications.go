@@ -20,6 +20,8 @@ func accountBinding(a registry.Account) native.Binding {
 }
 func notificationApplication() *platforms.NotificationApplication {
 	return &platforms.NotificationApplication{
+		SelectionConfig:       labelSelectionConfig,
+		ValidSelectionReceipt: validLabelSelectionReceipt,
 		Settings: &platforms.NotificationSettings{
 			Decode:   func(b json.RawMessage) (any, error) { return native.DecodeConfig(b) },
 			Defaults: func(id string, t notification.Target) any { c := native.DefaultConfig(id); c.Target = t; return c },
@@ -42,10 +44,21 @@ func notificationApplication() *platforms.NotificationApplication {
 					return platforms.NotificationMemberResult{}, notification.ErrInvalid
 				}
 			}
+			if q.Selection != nil && q.Config != nil {
+				base, ok := decodeLabelContext(q.Selection.Input)
+				check := c
+				check.LabelFilter = native.LabelFilter{}
+				if !ok || !native.EqualConfig(check, base.BaseConfig) {
+					return platforms.NotificationMemberResult{}, notification.ErrConflict
+				}
+			}
 			if q.Patch != nil {
 				v, ok := q.Patch.(native.Config)
 				if !ok || v.PlatformID != q.PlatformID || v.Target != q.Target {
 					return platforms.NotificationMemberResult{}, notification.ErrRequest
+				}
+				if v.Version == 1 && !c.LabelFilter.Empty() {
+					return platforms.NotificationMemberResult{}, fmt.Errorf("%w: observe version 2 config before replacing label_filter", notification.ErrRequest)
 				}
 				c = v
 			}
@@ -61,7 +74,9 @@ func notificationApplication() *platforms.NotificationApplication {
 				c.BackfillStart = baseline.UTC().Truncate(time.Second)
 			}
 			c, e := native.NormalizeConfig(c)
-			return platforms.NotificationMemberResult{Config: c}, e
+			c.Version = 2
+			old, exists := q.Config.(native.Config)
+			return platforms.NotificationMemberResult{Config: c, Preserved: e == nil && exists && native.EqualConfig(old, c)}, e
 		},
 		NeedsRecovery: func(state notification.State, verified bool) bool {
 			s, ok := platforms.NotificationNative(state).(native.State)

@@ -9,15 +9,15 @@ export function createPollingNotifications({env,runtime,workspaceUI,notification
   // Return the shared member preference before removing this temporary form.
   const attention=scope?.controls?.attentionSlot?.firstChild;
   if(attention)$("notification-body-attention").append(attention);
-  scope?.presentation?.dispose?.();form?.remove();form=null;scope=null;
+  scope?.readController?.abort();scope?.presentation?.dispose?.();form?.remove();form=null;scope=null;
  }
- function current(s){return s===scope && s.ws===workspaceUI.workspaceView && state.catalog?.service_epoch===s.epoch && s.ws.notificationScope===s.key && s.ws.notificationChannel==="polling" && $("notification-detail").open;}
+ function current(s){return s===scope && s.platformVersion===notificationsUI.notificationPlatforms(s.ws).find(p=>p.id===s.item.id)?.version && s.room===JSON.stringify(s.ws.room) && s.ws===workspaceUI.workspaceView && state.catalog?.service_epoch===s.epoch && s.ws.notificationScope===s.key && s.ws.notificationChannel==="polling" && $("notification-detail").open;}
  function render(item,target,view){
   const meta=metadata(item),ws=workspaceUI.workspaceView;
   if(!meta || ws?.notificationChannel!=="polling" || !$("notification-detail").open){dispose();return;}
   const key=notificationsUI.notificationScopeKey(target,item.id);
-  if(scope?.key!==key || scope.ws!==ws){
-   dispose();scope={ws,key,epoch:state.catalog.service_epoch,item,target,view,meta};const s=scope;
+  if(scope?.key!==key || scope.ws!==ws || scope.epoch!==state.catalog.service_epoch || scope.platformVersion!==item.version || scope.room!==JSON.stringify(ws.room)){
+   dispose();scope={ws,key,readController:new AbortController(),epoch:state.catalog.service_epoch,platformVersion:item.version,room:JSON.stringify(ws.room),item:structuredClone(item),target:structuredClone(target),view,meta};const s=scope;
    form=document.createElement("form");form.id="notification-polling";form.className="notification-polling-form notification-settings";
    const channel=document.createElement("details"),heading=document.createElement("summary"),disclosure=document.createElement("span"),body=document.createElement("div"),attentionSlot=document.createElement("div");
    const title=document.createElement("span"),enabledLabel=document.createElement("label"),enabled=document.createElement("input"),intervalLabel=document.createElement("label"),interval=document.createElement("input"),save=document.createElement("button"),sync=document.createElement("button"),feedback=document.createElement("p"),status=document.createElement("span");
@@ -32,8 +32,14 @@ export function createPollingNotifications({env,runtime,workspaceUI,notification
    s.controls={enabled,interval,save,sync,feedback,status,attentionSlot};
    const edited=()=>{s.dirty=true;if(current(s))render(item,target,s.view);};enabled.addEventListener("change",edited);interval.addEventListener("input",edited);
    const actions=document.createElement("div");actions.className="notification-settings-actions form-actions";actions.append(save,feedback);
-   s.presentation=createSelectedPollingPresentation(item.provider,{document,settingsUI,config:cfg,view,edited});
-   title.textContent=s.presentation?.label || meta.label;enabled.setAttribute("aria-label",`启用${title.textContent}`);disclosure.append(title,status);heading.append(enabledLabel,disclosure);channel.append(heading,body);if(s.presentation)body.append(s.presentation.element);
+   s.presentation=createSelectedPollingPresentation(item.provider,{document,settingsUI,config:cfg,view,edited,current:()=>current(s),platformVersion:s.platformVersion,loadAccountQuery:async operation=>{
+    if(!current(s) || !/^[a-z][a-z0-9-]*$/.test(operation))throw Error("设置作用域已变化，请重新打开。");
+    const result=await request(`/v1/platform/${s.item.provider}/${operation}`,{service_epoch:s.epoch,caller:{kind:"human",id:s.ws.operator},...JSON.parse(s.room),platform_id:s.item.id,platform_version:s.platformVersion,target:structuredClone(s.target)},undefined,35000,s.readController.signal);
+    if(!current(s))throw Error("设置作用域已变化，请重新打开。");
+    if(result.platform_id!==s.item.id || result.platform_version!==s.platformVersion)throw Error("账号版本已变化，请重新打开设置。");
+    return result;
+   }});
+   title.textContent=s.presentation?.label || meta.label;enabled.setAttribute("aria-label",`启用${title.textContent}`);disclosure.append(title,status);heading.append(enabledLabel,disclosure);channel.append(heading,body);if(s.presentation)body.append(s.presentation.element);if(s.presentation?.filterElement)body.append(s.presentation.filterElement);
    const advanced=document.createElement("details"),advancedLabel=document.createElement("summary"),rows=document.createElement("div"),diagnostics=document.createElement("details"),diagnosticsLabel=document.createElement("summary");
    advanced.id="notification-polling-advanced";advanced.className="notification-advanced";advancedLabel.textContent="高级设置";rows.className="notification-settings-row";
    if(s.presentation?.advanced)rows.append(s.presentation.advanced);rows.append(intervalRow);advanced.append(advancedLabel,rows);if(s.presentation?.help)advanced.append(s.presentation.help);
@@ -43,19 +49,21 @@ export function createPollingNotifications({env,runtime,workspaceUI,notification
    sync.addEventListener("click",()=>void change(s,"sync",null,feedback));
   }
   if(scope && !scope.dirty){scope.view=view;const cfg=view?.config || meta.config;scope.controls.enabled.checked=!!cfg.enabled;scope.controls.interval.value=String(cfg.interval_seconds);}
-  scope.presentation?.update(view);
+  scope.presentation?.update(view,{dirty:!!scope.dirty});
   scope.controls.status.textContent=[view?.status==="paused" ? "账号需要核验" : "",view?.pending ? `待投递 ${view.pending}` : "",view?.delivery_error_code ? "投递需要处理" : ""].filter(Boolean).join(" · ");
   scope.controls.status.hidden=!scope.controls.status.textContent;
   const conflict=scope.dirty && (scope.view?.subscription_id!==view?.subscription_id || scope.view?.subscription_version!==view?.subscription_version);
   if(conflict)scope.controls.feedback.textContent="设置已变化，请关闭后重新打开并核对。";
   const busy=conflict || notificationsUI.notificationWritePending(ws,key) || !ws.notificationsConnected || roomsUI.managementBusy();
-  for(const control of form.querySelectorAll("input,button"))control.disabled=busy || control.dataset?.fixed==="true";
+  for(const control of form.querySelectorAll("input,button"))control.disabled=busy || control.dataset?.fixed==="true" || control.dataset?.unavailable==="true";
+  scope.presentation?.setDisabled?.(busy);
   scope.controls.save.disabled=busy || !!view?.subscription_id && !scope.dirty;
   scope.controls.sync.disabled=busy || !view?.subscription_id || !view.config.enabled;
  }
  async function change(s,action,config,feedback){
   if(!current(s) || notificationsUI.notificationWritePending(s.ws,s.key) || (action==="sync" ? s.controls.sync.disabled : s.controls.save.disabled))return;
   notificationsUI.beginNotificationWrite(s.ws,s.key);
+  s.presentation?.setDisabled?.(true);
   if(feedback)feedback.textContent="正在保存…";
   for(const control of form?.querySelectorAll("input,button") || [])control.disabled=true;
   notificationsUI.renderNotificationPlatforms();

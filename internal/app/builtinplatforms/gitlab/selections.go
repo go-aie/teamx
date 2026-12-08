@@ -24,6 +24,9 @@ func selection() *platforms.Selection {
 }
 func validText(s string) bool { return strings.TrimSpace(s) != "" && utf8.ValidString(s) }
 func validSelectionInput(in platforms.SelectionInput) bool {
+	if in.Context != nil {
+		return false
+	}
 	if in.Provider != "gitlab" || !gitlab.ValidProjectSearch(in.Query) {
 		return false
 	}
@@ -34,6 +37,9 @@ func validSelectionInput(in platforms.SelectionInput) bool {
 	return in.Kind == "projects" && in.Origin == "" && tool.OpaqueID(in.PlatformID) && in.PlatformVersion > 0
 }
 func validSelectionDraft(in platforms.SelectionInput, d platforms.SelectionDraft) bool {
+	if d.Native != nil {
+		return false
+	}
 	if d.Repository != nil || d.Workspace != nil || len(d.ChatIDs) != 0 || d.GroupMessageMode != "" {
 		return false
 	}
