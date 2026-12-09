@@ -38,7 +38,7 @@ func (u uiUpdate) valid() bool {
 		if u.RoomID != "" || u.RoomInstance != "" || u.RoomServiceEpoch != "" || u.AgentID != "" || u.MembershipID != "" {
 			return false
 		}
-	case "calendar", "messages", "members", "workspace", "notifications", "tools", "human_read", "interactions", "activity", "inbox", "policy":
+	case "collaboration", "calendar", "messages", "members", "workspace", "notifications", "tools", "human_read", "interactions", "activity", "inbox", "policy":
 		if u.RoomID == "" || u.RoomInstance == "" || u.RoomServiceEpoch == "" {
 			return false
 		}
@@ -223,6 +223,26 @@ func (h *uiUpdateHub) markSubscribedRooms(topics ...string) {
 		for _, topic := range topics {
 			h.mark(roomUIUpdate(topic, info))
 		}
+	}
+}
+
+// A managed commit may run without the Room service or manager gate. Resolve
+// only live subscriptions for this immutable Room identity; never wake other
+// Rooms or open a service just to publish an invalidation.
+func (h *uiUpdateHub) markRoomIdentity(topic string, id RoomIdentity) {
+	if h == nil || h.listeners.Load() == 0 {
+		return
+	}
+	h.mu.Lock()
+	rooms := map[ServiceInfo]struct{}{}
+	for sub := range h.subs {
+		if sub.room.RoomIdentity == id {
+			rooms[sub.room] = struct{}{}
+		}
+	}
+	h.mu.Unlock()
+	for info := range rooms {
+		h.mark(roomUIUpdate(topic, info))
 	}
 }
 

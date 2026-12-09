@@ -40,6 +40,17 @@ func (m *roomManager) restoreRuntimes() error {
 	}
 	m.recoveryStarted = true
 	for _, entry := range m.index.Rooms {
+		if entry.Selection.Collaboration && entry.Status == "ready" {
+			control, err := m.loadCollaborationControl(entry.RoomIdentity)
+			if err != nil {
+				return err
+			}
+			if control.DispatchEnabled && !control.Ended {
+				m.startCollaborationDispatchLocked(entry.RoomIdentity)
+			}
+		}
+	}
+	for _, entry := range m.index.Rooms {
 		if entry.Status == "creating" || m.runtimes[entry.RoomIdentity] != nil {
 			continue
 		}

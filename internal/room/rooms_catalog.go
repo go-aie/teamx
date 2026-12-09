@@ -99,6 +99,9 @@ func (m *roomManager) serveRoomsCatalog(w http.ResponseWriter, r *http.Request) 
 		if err != nil {
 			summary.SummaryStatus, summary.SummaryError = "unavailable", err.Error()
 		} else {
+			if saved.Collaboration != nil {
+				summary.Collaboration = &collaborationSummary{Source: saved.Collaboration.Definition.Source, Root: saved.Collaboration.Definition.Root}
+			}
 			for _, member := range saved.Members {
 				summary.Members = append(summary.Members, teamMemberSummary{ID: member.AgentID, Name: member.Name, AgentName: view.names.name(MemberIdentity{RoomIdentity: base.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID})})
 			}

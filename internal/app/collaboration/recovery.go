@@ -31,7 +31,7 @@ func (r *Runner) Control(ctx context.Context, id, action string, revision uint64
 			return nil
 		}
 	} else {
-		if id == "" || (revision != 0 && revision != r.record.ControlRevision) || len(r.record.ControlReceipts) >= 256 || r.record.ControlPending != "" || (r.record.StopID != "" && action != "reconcile") || r.record.Terminal() || (action != "pause" && action != "continue" && action != "reconcile") {
+		if id == "" || (revision != 0 && revision != r.record.ControlRevision) || len(r.record.ControlReceipts) >= 256 || r.record.ControlPending != "" || ((r.record.StopID != "" || r.record.StopRequested) && action != "reconcile") || r.record.Terminal() || (action != "pause" && action != "continue" && action != "reconcile") {
 			r.mu.Unlock()
 			return taskapi.ErrConflict
 		}
@@ -55,6 +55,13 @@ func (r *Runner) Control(ctx context.Context, id, action string, revision uint64
 		}
 	} else if e := r.host.Settle(ctx); e != nil {
 		return e
+	}
+	r.mu.Lock()
+	r.record.LocalSettled = true
+	err := r.save()
+	r.mu.Unlock()
+	if err != nil {
+		return err
 	}
 	if action != "pause" {
 		if e := r.reconcile(ctx); e != nil {

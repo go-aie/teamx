@@ -1,6 +1,6 @@
 import { compactViewport } from "../client.mjs";
 // Room/member sidebars, responsive visibility and width persistence.
-export function createLayout({ env, roomsUI, runtime, notificationsUI, membersUI, settingsUI, userMenuUI, filesUI, calendarUI, environmentUI, conversationToolsUI }) {
+export function createLayout({ env, roomsUI, runtime, notificationsUI, membersUI, settingsUI, userMenuUI, filesUI, calendarUI, environmentUI, conversationToolsUI, collaborationUI }) {
   const { document, window } = env;
   const { state, $, storage } = runtime;
 
@@ -15,6 +15,7 @@ export function createLayout({ env, roomsUI, runtime, notificationsUI, membersUI
 
   // Content features retain their own view state; layout owns the shared rail.
   function hideAuxiliary() {
+    if (auxiliary === "collaboration") collaborationUI.hide();
     if (auxiliary === "files") filesUI.hide();
     if (auxiliary === "calendar") calendarUI.hide();
     if (auxiliary === "environment") environmentUI.hide();
@@ -50,8 +51,8 @@ export function createLayout({ env, roomsUI, runtime, notificationsUI, membersUI
 
   const panelsKey = "teamx.room-panels";
 
-  const panels = { rooms: true, members: true, roomWidth: null, memberWidth: null, fileWidth: null, calendarWidth: null, environmentWidth: null };
-  const auxiliaryWidthKey = () => ({files:"fileWidth", calendar:"calendarWidth", environment:"environmentWidth"})[auxiliary];
+  const panels = { rooms: true, members: true, roomWidth: null, memberWidth: null, fileWidth: null, calendarWidth: null, environmentWidth: null, collaborationWidth: null };
+  const auxiliaryWidthKey = () => ({files:"fileWidth", calendar:"calendarWidth", environment:"environmentWidth",collaboration:"collaborationWidth"})[auxiliary];
 
   let sidebarResize = null;
 
@@ -294,7 +295,7 @@ export function createLayout({ env, roomsUI, runtime, notificationsUI, membersUI
     try {
       const saved = JSON.parse(storage?.getItem(panelsKey));
       for (const side of ["rooms", "members"]) if (typeof saved?.[side] === "boolean") panels[side] = saved[side];
-      for (const key of ["roomWidth", "memberWidth", "fileWidth", "calendarWidth", "environmentWidth"]) if (Number.isFinite(saved?.[key]) && saved[key] > 0) panels[key] = saved[key];
+      for (const key of ["roomWidth", "memberWidth", "fileWidth", "calendarWidth", "environmentWidth", "collaborationWidth"]) if (Number.isFinite(saved?.[key]) && saved[key] > 0) panels[key] = saved[key];
     } catch { /* Sidebars remain usable when tab storage is unavailable. */ }
 
     $("toggle-rooms").addEventListener("click", () => {

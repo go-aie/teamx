@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
@@ -51,9 +52,16 @@ type collaborationJournal struct {
 	Assignments []collaborationMemberRecord     `json:"assignments"`
 	Pending     *collaborationMemberTransaction `json:"pending,omitempty"`
 }
+type collaborationDispatchView struct {
+	ObservedAt time.Time `json:"observed_at"`
+	Error      string    `json:"error,omitempty"`
+}
+
 type collaborationView struct {
-	Executions []collaboration.ExecutionView `json:"executions,omitempty"`
-	Scope      *collaboration.Definition     `json:"scope,omitempty"`
+	MaxParallelWorkers int                           `json:"max_parallel_workers"`
+	Dispatch           *collaborationDispatchView    `json:"dispatch,omitempty"`
+	Executions         []collaboration.ExecutionView `json:"executions,omitempty"`
+	Scope              *collaboration.Definition     `json:"scope,omitempty"`
 	RoomIdentity
 	ID          string                     `json:"id"`
 	Revision    uint64                     `json:"revision"`
@@ -89,7 +97,11 @@ func (m *roomManager) loadCollaborationJournal(id RoomIdentity) (collaborationJo
 	return j, nil
 }
 func (m *roomManager) saveCollaborationJournal(j collaborationJournal) error {
-	return m.store.save(m.collaborationJournalPath(j.RoomIdentity), j, maxCollaborationJournalBytes)
+	err := m.store.save(m.collaborationJournalPath(j.RoomIdentity), j, maxCollaborationJournalBytes)
+	if err == nil {
+		m.updates.markRoomIdentity("collaboration", j.RoomIdentity)
+	}
+	return err
 }
 func (m *roomManager) initializeCollaborationJournal(c managedRoomConfig) error {
 	if c.Collaboration == nil {
@@ -184,6 +196,9 @@ func (m *roomManager) readCollaboration(req collaborationMemberRequest) (collabo
 		err = m.checkCollaborationJournal(e, j)
 	}
 	view := j.view()
+	if d := m.collaborationDispatchers[req.RoomIdentity]; d != nil {
+		view.Dispatch = &collaborationDispatchView{ObservedAt: d.ObservedAt, Error: d.Error}
+	}
 	if err == nil {
 		for _, a := range j.Assignments {
 			run, e := m.loadCollaborationExecution(req.RoomIdentity, a.ID)
@@ -201,6 +216,14 @@ func (m *roomManager) readCollaboration(req collaborationMemberRequest) (collabo
 		if err == nil && c.Collaboration != nil {
 			definition := c.Collaboration.Definition
 			view.Scope = &definition
+			view.MaxParallelWorkers = definition.MaxParallelWorkers
+			control, controlErr := m.loadCollaborationControl(req.RoomIdentity)
+			if controlErr != nil {
+				return view, controlErr
+			}
+			if control.MaxParallelWorkers != 0 {
+				view.MaxParallelWorkers = control.MaxParallelWorkers
+			}
 		}
 	}
 	return view, err
@@ -265,7 +288,7 @@ func (m *roomManager) changeCollaborationMember(req collaborationMemberRequest, 
 	}
 	for _, a := range j.Assignments {
 		run, loadErr := m.loadCollaborationExecution(req.RoomIdentity, a.ID)
-		if loadErr == nil && !run.Terminal() {
+		if loadErr == nil && a.ID == req.AssignmentID && action == "retire" && (!run.Terminal() || !run.LocalSettled || run.Phase == "submitted") {
 			m.mu.Unlock()
 			return j.view(), ErrBusy
 		}
@@ -331,10 +354,9 @@ func (m *roomManager) changeCollaborationMember(req collaborationMemberRequest, 
 		}
 	}
 	rt := m.reserveRuntimeLocked(req.RoomIdentity)
-	if rt.service != nil {
-		rt.service.beginClosing()
+	if rt.service == nil {
+		m.cancelPlatformCallsLocked(func(c *platformCall) bool { return c.owner == req.RoomIdentity })
 	}
-	m.cancelPlatformCallsLocked(func(c *platformCall) bool { return c.owner == req.RoomIdentity })
 	m.mu.Unlock()
 	err = m.runCollaborationMember(e, &j, rt)
 	m.mu.Lock()
@@ -356,7 +378,15 @@ func (m *roomManager) reserveCollaborationMember(req collaborationMemberRequest,
 		for _, a := range j.Assignments {
 			assignments = append(assignments, a.Assignment)
 		}
-		if err := c.Collaboration.Definition.Admit(assignments, req.Task); err != nil {
+		definition := c.Collaboration.Definition
+		control, err := m.loadCollaborationControl(c.RoomIdentity)
+		if err != nil {
+			return err
+		}
+		if control.MaxParallelWorkers != 0 {
+			definition.MaxParallelWorkers = control.MaxParallelWorkers
+		}
+		if err := definition.Admit(assignments, req.Task); err != nil {
 			return ErrConflict
 		}
 		if len(c.Members) >= maxMembers {
@@ -434,22 +464,17 @@ func (m *roomManager) runCollaborationMember(e roomIndexEntry, j *collaborationJ
 	ctx := rt.operationContext
 	cleanup, cancel := context.WithTimeout(ctx, serviceShutdownTimeout)
 	defer cancel()
-	if err := m.stopRoomGrants(cleanup, e.RoomIdentity); err != nil {
-		return err
-	}
-	if err := m.waitPlatformCalls(cleanup, &e.RoomIdentity); err != nil {
-		return err
-	}
-	if rt.service != nil {
-		if err := rt.service.close(cleanup); err != nil {
+	live := rt.service
+	if live == nil {
+		if err := m.stopRoomGrants(cleanup, e.RoomIdentity); err != nil {
 			return err
 		}
-		m.mu.Lock()
-		m.setRuntimeServiceLocked(e.RoomIdentity, nil)
-		m.mu.Unlock()
-	}
-	if err := m.checkRoomSettled(e.RoomID); err != nil {
-		return err
+		if err := m.waitPlatformCalls(cleanup, &e.RoomIdentity); err != nil {
+			return err
+		}
+		if err := m.checkRoomSettled(e.RoomID); err != nil {
+			return err
+		}
 	}
 	p := j.Pending
 	if p.Preparation != nil && !preparationGroupSettled(p.Preparation.PID) {
@@ -498,13 +523,26 @@ func (m *roomManager) runCollaborationMember(e roomIndexEntry, j *collaborationJ
 		} else {
 			// Retirement requires terminal, locally settled execution and a closed
 			// continuation. Reading history alone cannot settle those responsibilities.
-			store, err := openStoreWithCatalog(m.roomDir(e.RoomID), e.RoomID, nil, m.platformCatalog)
-			if err != nil {
-				return err
+			var store *Store
+			if live != nil {
+				store = live.store
+			} else {
+				var err error
+				store, err = openStoreWithCatalog(m.roomDir(e.RoomID), e.RoomID, nil, m.platformCatalog)
+				if err != nil {
+					return err
+				}
+				defer store.Close()
 			}
-			defer store.Close()
 			for i, a := range j.Assignments {
 				if a.ID == p.AssignmentID {
+					if live != nil {
+						if run := live.collaborationExecution(a.ID); run != nil {
+							if err := run.Close(cleanup); err != nil {
+								return err
+							}
+						}
+					}
 					state, err := store.LoadAgent(a.Worker)
 					if err != nil && !errors.Is(err, os.ErrNotExist) {
 						return err
@@ -533,7 +571,9 @@ func (m *roomManager) runCollaborationMember(e roomIndexEntry, j *collaborationJ
 						j.Assignments[i].ReadProof = &proof
 					}
 
+					store.mu.Lock()
 					continuation, err := store.loadMemberContinuationLocked(a.Worker)
+					store.mu.Unlock()
 					if err != nil && !errors.Is(err, os.ErrNotExist) {
 						return err
 					}
@@ -542,8 +582,10 @@ func (m *roomManager) runCollaborationMember(e roomIndexEntry, j *collaborationJ
 					}
 				}
 			}
-			if err := store.Close(); err != nil {
-				return err
+			if live == nil {
+				if err := store.Close(); err != nil {
+					return err
+				}
 			}
 		}
 		p.Phase = "committing"
@@ -554,9 +596,38 @@ func (m *roomManager) runCollaborationMember(e roomIndexEntry, j *collaborationJ
 			return err
 		}
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.commitCollaborationMember(e, j)
+	assignment, action := p.AssignmentID, p.Action
+	var err error
+	for {
+		m.mu.Lock()
+		err = m.commitCollaborationMember(e, j)
+		m.mu.Unlock()
+		if !errors.Is(err, ErrBusy) {
+			break
+		}
+		select {
+		case <-cleanup.Done():
+			return cleanup.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err != nil || live == nil {
+		return err
+	}
+	if action == "prepare" {
+		return m.attachCollaborationMember(e.RoomIdentity, assignment, live)
+	}
+	for _, a := range j.Assignments {
+		if a.ID == assignment {
+			if err := live.retireCollaborationRuntime(cleanup, a); err != nil {
+				return err
+			}
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			return m.finishCollaborationMember(j)
+		}
+	}
+	return ErrIdentity
 }
 
 // Only a durable committing intent may repair the config/roster pair. It carries
@@ -577,54 +648,43 @@ func (m *roomManager) commitCollaborationMember(e roomIndexEntry, j *collaborati
 	if err := validateInitialization(e, roomInitialization{Config: p.After}, m.platformCatalog); err != nil {
 		return err
 	}
-	store, err := openStoreWithCatalog(m.roomDir(e.RoomID), e.RoomID, nil, m.platformCatalog)
+	var err error
+	if live, _ := m.runtimeServiceLocked(e.RoomIdentity); live != nil {
+		_, err = live.room.Call[RoomSnapshot](live.ctx, applyCollaborationRoster{RoomIdentity: e.RoomIdentity, Transaction: *p, Assignments: j.Assignments})
+	} else {
+		store, openErr := openStoreWithCatalog(m.roomDir(e.RoomID), e.RoomID, nil, m.platformCatalog)
+		if openErr != nil {
+			return openErr
+		}
+		defer store.Close()
+		state, loadErr := store.LoadRoom()
+		if loadErr != nil {
+			return loadErr
+		}
+		next, updateErr := collaborationRoster(state, *p, j.Assignments)
+		if updateErr != nil {
+			return updateErr
+		}
+		err = store.SaveRoom(next)
+	}
 	if err != nil {
-		return err
-	}
-	defer store.Close()
-	state, err := store.LoadRoom()
-	if err != nil {
-		return err
-	}
-	if checkManagedSnapshotIdentity(p.Before, state) != nil && checkManagedSnapshotIdentity(p.After, state) != nil {
-		return ErrIdentity
-	}
-	members := []MemberState{}
-	for _, member := range p.After.Members {
-		saved := member.MemberState
-		saved.ReadThrough = state.ClearedThrough
-		for _, old := range state.Members {
-			if old.MembershipID == member.MembershipID {
-				saved = old
-			}
-		}
-		members = append(members, saved)
-	}
-	if !reflect.DeepEqual(state.Members, members) {
-		if state.Revision == ^uint64(0) {
-			return ErrCapacity
-		}
-		state.Revision++
-	}
-	if p.Action == "retire" {
-		for _, a := range j.Assignments {
-			if a.ID == p.AssignmentID {
-				if a.RetiredMember == nil {
-					return ErrInvalid
-				}
-				if proof, ok := state.ReadProofs[a.Worker.MembershipID]; ok && (a.ReadProof == nil || !reflect.DeepEqual(proof, *a.ReadProof)) {
-					return ErrConflict
-				}
-				delete(state.ReadProofs, a.Worker.MembershipID)
-			}
-		}
-	}
-	state.Members = members
-	if err := store.SaveRoom(state); err != nil {
 		return err
 	}
 	if err := m.store.save(path, p.After, maxPrivateFileBytes); err != nil {
 		return err
+	}
+	// The roster/config commit does not release a live retirement slot.
+	// Original input owners must also quiesce before the journal archives it.
+	if live, _ := m.runtimeServiceLocked(e.RoomIdentity); live != nil && p.Action == "retire" {
+		return nil
+	}
+	return m.finishCollaborationMember(j)
+}
+
+func (m *roomManager) finishCollaborationMember(j *collaborationJournal) error {
+	p := j.Pending
+	if p == nil || p.Phase != "committing" {
+		return ErrInvalid
 	}
 	for i, a := range j.Assignments {
 		if a.ID == p.AssignmentID {

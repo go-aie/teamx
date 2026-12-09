@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/go-aie/teamx/internal/agent/dsh"
+	"github.com/go-aie/teamx/internal/app/collaboration"
 )
 
 // This adapter selects the only persisted backend currently accepted by TeamX.
@@ -203,7 +204,22 @@ func (s *service) memberBackend(runner RunnerConfig) dshBackend {
 	if s.humanRead != nil {
 		backend.ownerUserID = s.humanRead.operator
 	}
+	config, extra := s.collaborationProfile(runner.Profile)
 	backend.checkWorkspace = func() error {
+		if s.collaborationRun != nil {
+			state, err := s.store.LoadRoom()
+			if err != nil {
+				return err
+			}
+			for _, member := range state.Members {
+				if member.Runner.Profile == runner.Profile && member.Participation == ParticipationWorker && !s.collaborationAdmitted(MemberIdentity{RoomIdentity: state.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID}) {
+					return collaboration.ErrPrepared
+				}
+			}
+		}
+		if extra && config.checkWorkspace != nil {
+			return config.checkWorkspace(runner.Profile)
+		}
 		if s.checkWorkspace != nil {
 			return s.checkWorkspace(runner.Profile)
 		}
@@ -211,6 +227,9 @@ func (s *service) memberBackend(runner RunnerConfig) dshBackend {
 	}
 	backend.isDirect, backend.access, backend.settings = s.isDirect, s.access, s.settings
 	backend.profile, backend.turnTimeout = s.dshProfiles[runner.Profile], s.dshTurnTimeout
+	if extra {
+		backend.profile = config.dshProfiles[runner.Profile]
+	}
 	backend.environment = s.environment
 	backend.prepare, backend.recoveryContext = s.prepareRoomMaterials, s.prepareDSHRecoveryContext
 	backend.platformIdentities = s.platformIdentities
@@ -226,7 +245,11 @@ func (s *service) memberBackend(runner RunnerConfig) dshBackend {
 	if s.models != nil {
 		backend.models = s.models
 		backend.credentials = s.models.Credentials
-		if target, ok := s.modelTargets[runner.Profile]; ok {
+		targets := s.modelTargets
+		if extra {
+			targets = config.modelTargets
+		}
+		if target, ok := targets[runner.Profile]; ok {
 			backend.model = &target
 		}
 	}
@@ -279,7 +302,7 @@ func (s *service) inspectBackendRecovery(opts SessionOptions, runner RunnerConfi
 	if err != nil {
 		return result, err
 	}
-	if _, ok := s.dshProfiles[runner.Profile]; !ok {
+	if !s.hasProfile(runner.Profile) {
 		result.blocked = "DSH profile unavailable: " + runner.Profile
 	} else if exists {
 		// Local recovery eligibility and the external execution gate are

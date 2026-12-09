@@ -217,7 +217,10 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 	if _, err := r.caller(msg.Caller); err != nil {
 		return err
 	}
-	if msg.Caller.Kind == "agent" && r.state.participation(MemberIdentity{RoomIdentity: r.state.RoomIdentity, AgentID: msg.Caller.ID, MembershipID: msg.Caller.MembershipID}) == ParticipationWorker {
+	if msg.controlledQuestion && (!msg.FollowupNotice || msg.DurablePublication || msg.ReplyTo != 0 || msg.Caller.Kind != "agent") {
+		return ErrIdentity
+	}
+	if msg.Caller.Kind == "agent" && r.state.participation(MemberIdentity{RoomIdentity: r.state.RoomIdentity, AgentID: msg.Caller.ID, MembershipID: msg.Caller.MembershipID}) == ParticipationWorker && !msg.controlledQuestion {
 		return fmt.Errorf("%w: workers must use directed collaboration messages", ErrIdentity)
 	}
 	if !validMentions(msg.Text, msg.Mentions) {

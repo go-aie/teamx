@@ -308,6 +308,13 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 			notification += "\n" + text
 		}
 	}
+	if svc := s.backend.inputService; svc != nil && svc.collaborationRun != nil {
+		text, e := svc.collaborationConstraintNotice(s.opts.MemberIdentity)
+		if e != nil {
+			return nil, dshFailure(e)
+		}
+		notification += "\n" + text
+	}
 	notification += s.backend.computerMembers().turnNotice(s.opts.MemberIdentity)
 	prompt := []dsh.ContentBlock{{Type: "text", Text: "Member policy context (JSON):\n" + string(body) + "\n\n" + dshTimeContext(settings, started, s.timeZone) + "\n" + notification}}
 	var materials *dshMaterials

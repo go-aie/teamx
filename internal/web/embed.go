@@ -26,6 +26,7 @@ import "embed"
 //go:embed assets/features/browser-navigation.mjs
 //go:embed assets/features/calendar-dates.mjs
 //go:embed assets/features/calendar.mjs
+//go:embed assets/features/collaboration.mjs
 //go:embed assets/features/composer-actions.mjs
 //go:embed assets/features/computer-settings.mjs
 //go:embed assets/features/connections.mjs
@@ -114,6 +115,7 @@ import "embed"
 //go:embed assets/styles/base.css
 //go:embed assets/styles/browser.css
 //go:embed assets/styles/calendar.css
+//go:embed assets/styles/collaboration.css
 //go:embed assets/styles/controls.css
 //go:embed assets/styles/conversation-tools.css
 //go:embed assets/styles/conversation.css

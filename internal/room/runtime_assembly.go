@@ -269,12 +269,6 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 	config.checkWorkspace = func(profile string) error {
 		for _, member := range saved.Members {
 			if member.Runner.Profile == profile {
-				if config.collaborationRun != nil && member.Participation == ParticipationWorker {
-					worker := config.collaborationRun.Worker()
-					if worker.AgentID != member.AgentID || worker.MembershipID != member.MembershipID || !config.collaborationRun.Admitted() {
-						return collaboration.ErrPrepared
-					}
-				}
 				if saved.Workspace.MemberDirectories[member.MembershipID] == "" {
 					return checkWorkspaceDirectory(dir, member.Workspace)
 				}

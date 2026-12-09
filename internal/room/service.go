@@ -124,17 +124,21 @@ type apiError struct {
 }
 
 type service struct {
-	collaborationRun   *collaboration.Runner
-	hostTools          hostToolPolicy
-	execution          agent.ExecutionFactory
-	executionResources *executionResources
-	ownComputer        *computerController // only explicit single-Room runtime owns this controller
-	environment        []string
-	calendars          *CalendarService
-	ownCalendars       bool
-	calendarMu         sync.Mutex
-	calendar           *calendarHandle
-	calendarRunning    atomic.Bool
+	settleCollaborationTools func(context.Context, MemberIdentity) error
+	collaborationRun         *collaboration.Runner
+	collaborationMu          sync.RWMutex
+	collaborationRuns        map[string]*collaboration.Runner
+	collaborationConfigs     map[string]serviceConfig
+	hostTools                hostToolPolicy
+	execution                agent.ExecutionFactory
+	executionResources       *executionResources
+	ownComputer              *computerController // only explicit single-Room runtime owns this controller
+	environment              []string
+	calendars                *CalendarService
+	ownCalendars             bool
+	calendarMu               sync.Mutex
+	calendar                 *calendarHandle
+	calendarRunning          atomic.Bool
 
 	maintainShared            atomic.Pointer[sharedInboxMaintenance]
 	checkWorkspace            func(string) error
@@ -311,14 +315,23 @@ func startConfiguredService(dir, roomID string, config serviceConfig, assemble f
 		updates = newUIUpdateHub()
 	}
 	info := ServiceInfo{RoomIdentity: state.RoomIdentity, ServiceEpoch: epoch}
+	collaborationMode := state.Version == collaborationRoomVersion
 	room.observeMessages = func() {
 		updates.mark(roomUIUpdate("messages", info))
+		if collaborationMode {
+			updates.mark(roomUIUpdate("collaboration", info))
+		}
 		updates.mark(roomUIUpdate("members", info))
 		updates.mark(roomUIUpdate("human_read", info))
 		updates.mark(uiUpdate{Topic: "catalog"})
 	}
 	room.observeCatalog = func() { updates.mark(uiUpdate{Topic: "catalog"}) }
-	room.observeMembers = func() { updates.mark(roomUIUpdate("members", info)) }
+	room.observeMembers = func() {
+		updates.mark(roomUIUpdate("members", info))
+		if collaborationMode {
+			updates.mark(roomUIUpdate("collaboration", info))
+		}
+	}
 	addr, err := rt.Spawn(room)
 	if err != nil {
 		return nil, err
@@ -532,8 +545,8 @@ func (s *service) close(ctx context.Context) error {
 		}
 		cleanupErr = errors.Join(cleanupErr, exit.Reason)
 	}
-	if s.collaborationRun != nil {
-		if err := s.collaborationRun.Close(ctx); err != nil {
+	for _, run := range s.collaborationExecutions() {
+		if err := run.Close(ctx); err != nil {
 			return err
 		}
 	}
@@ -727,7 +740,7 @@ func (s *service) control(ctx context.Context, req apiRequest, action string) (M
 	for _, member := range list.Members {
 		if member.AgentID == req.AgentID && member.MembershipID == req.MembershipID {
 			if action == "rotate" {
-				if _, ok := s.dshProfiles[member.Runner.Profile]; !ok {
+				if !s.hasProfile(member.Runner.Profile) {
 					return MemberStatus{}, fmt.Errorf("%w: DSH profile unavailable", ErrRequest)
 				}
 			}
@@ -1102,6 +1115,10 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result, err = callRoomWrite[PostReceipt](r.Context(), s.room, PostMessage{RoomIdentity: req.RoomIdentity, Caller: req.Caller,
 			ClientMessageID: req.ClientMessageID, Text: req.Text, ReplyTo: req.ReplyTo, Mentions: req.Mentions, Attachments: req.Attachments, inferMentions: inferred,
 			WorkspaceRootID: requestWorkspaceRoot(r, req.ServiceInfo, req.Caller)})
+		if err == nil && req.Caller.Kind == "human" && req.ReplyTo != 0 && s.collaborationRun != nil {
+			// Public receipt is already committed. Delivery retries from maintenance.
+			_ = s.syncAllCollaborationAnswers(r.Context())
+		}
 	case "/v1/read":
 		if s.unifiedInputs && req.Caller.Kind == "agent" && req.Mode == ReadUnread {
 			err = ErrVersion

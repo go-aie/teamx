@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/agent/dsh"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/notification"
@@ -58,7 +59,12 @@ type roomSummary struct {
 }
 
 // Runtime observations belong only to the HTTP catalog, never rooms.json.
+type collaborationSummary struct {
+	Source RoomIdentity    `json:"source"`
+	Root   taskapi.TaskRef `json:"root"`
+}
 type roomRuntimeSummary struct {
+	Collaboration *collaborationSummary `json:"collaboration,omitempty"`
 	roomSummary
 	LastMessagePreview *roomMessagePreview `json:"last_message_preview,omitempty"`
 	Busy               bool                `json:"busy"`
@@ -173,10 +179,11 @@ type roomsIndex struct {
 // The root lock owns catalog mutations and live services. Catalog reads use
 // the published immutable view. Durable operations outlive their HTTP caller.
 type roomManager struct {
-	ownComputer         *computerController // assigned only by the owning SpaceRuntime
-	environmentInputsMu sync.Mutex
-	environmentInputs   map[string]map[*environmentInputStream]bool
-	calendars           *CalendarService
+	collaborationDispatchers map[RoomIdentity]*collaborationDispatcher
+	ownComputer              *computerController // assigned only by the owning SpaceRuntime
+	environmentInputsMu      sync.Mutex
+	environmentInputs        map[string]map[*environmentInputStream]bool
+	calendars                *CalendarService
 
 	catalog                   atomic.Pointer[roomsCatalogSnapshot]
 	updates                   *uiUpdateHub

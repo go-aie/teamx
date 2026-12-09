@@ -65,6 +65,7 @@ func (a *Room) Bindings() []actorx.Binding {
 		actorx.HandleDeferred(a.Add),
 		actorx.HandleDeferred(a.AppendDirected),
 		actorx.HandleDeferred(a.AppendEvent),
+		actorx.HandleDeferred(a.ApplyCollaborationRoster),
 		actorx.Handle(a.Attach),
 		actorx.HandleDeferred(a.Clear),
 		actorx.HandleDeferred(a.Confirm),

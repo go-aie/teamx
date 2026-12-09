@@ -158,3 +158,34 @@ func TestExecutionRecoveryDormantAssemblyDoesNotMutateNativeClaim(t *testing.T) 
 		t.Fatal("failed assembly acquired execution or released an unverified claim")
 	}
 }
+
+func TestExecutionFailedHostCloseCannotResumeAsOperatorPause(t *testing.T) {
+	source := &executionSource{}
+	fail := true
+	runner := executionFixture(t, source, ExecutionHost{Settle: func(context.Context) error {
+		if fail {
+			return taskapi.ErrUnavailable
+		}
+		return nil
+	}})
+	if err := runner.Begin(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.Close(t.Context()); !errors.Is(err, taskapi.ErrUnavailable) {
+		t.Fatal(err)
+	}
+	saved := runner.Snapshot()
+	if !saved.StopRequested || saved.Terminal() {
+		t.Fatal("host stop intention lost", saved)
+	}
+	if err := runner.Control(t.Context(), "resume-failed-host-close", "continue", saved.ControlRevision); !errors.Is(err, taskapi.ErrConflict) {
+		t.Fatal("host stop became a resumable operator pause", err)
+	}
+	fail = false
+	if err := runner.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if runner.Snapshot().Phase != "released" || source.transitioned.Load() != 1 {
+		t.Fatal("retry did not release original responsibility", runner.Snapshot())
+	}
+}

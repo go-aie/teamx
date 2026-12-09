@@ -799,9 +799,9 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     icon.hidden = direct || !state.info;
     if (!icon.hidden) icon.textContent = "#";
     $("empty").querySelector("h2").textContent = availability ? availability.title : !state.info ? "开始一个新任务"
-      : direct ? "想先处理什么？" : "从一条消息开始";
+      : direct ? "想先处理什么？" : roomsUI.selectedEntry()?.collaboration ? "与负责人沟通" : "从一条消息开始";
     $("empty").querySelector("p").textContent = availability ? availability.message : !state.info ? "从左侧新建私信与助理交流，或新建房间与团队协作。"
-      : direct ? "告诉我你想处理的事，也可以粘贴一段内容。" : "发送任务或想法，让房间里的 Agent 一起参与。";
+      : direct ? "告诉我你想处理的事，也可以粘贴一段内容。" : roomsUI.selectedEntry()?.collaboration ? "在主对话补充整体要求；针对执行者的补充请打开任务详情。" : "发送任务或想法，让房间里的 Agent 一起参与。";
   }
 
   function renderConversation() {
@@ -811,7 +811,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     $("member-rail").setAttribute("aria-label", direct ? "助理详情" : "房间详情");
     $("member-sidebar").setAttribute("aria-label", direct ? "助理详情" : "房间成员");
     $("policy-empty").textContent = `可以在${direct ? "私信" : "房间"}中告诉 Agent 今后应如何处理。`;
-    const recipient = `发送给 ${name || (direct ? "个人助理" : "会话")}`;
+    const recipient = roomsUI.selectedEntry()?.collaboration ? "发给负责人：输入消息" : `发送给 ${name || (direct ? "个人助理" : "会话")}`;
     $("message-input").placeholder = recipient;
     $("message-input-label").textContent = recipient;
     $("rename-room").title = `修改${type}名称`;

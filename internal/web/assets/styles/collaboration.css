@@ -1,0 +1,22 @@
+.collaboration-page { min-width:0; }
+.collaboration-page .auxiliary-header h2 { position:static; transform:none; width:auto; text-align:left; }
+.collaboration-body { padding:16px; overflow:auto; flex:1; min-height:0; }
+.collaboration-body h3 { font-size:14px; margin:24px 0 8px; }
+.collaboration-page #collaboration-freshness,.collaboration-page #collaboration-error { margin:0; padding:8px 16px; font-size:12px; }
+.collaboration-page #collaboration-error { color:var(--danger,#a13c35); }
+.collaboration-actions { display:flex; flex-wrap:wrap; gap:8px; padding:8px 16px; border-bottom:1px solid var(--divider); }
+.collaboration-body .collaboration-actions { padding:12px 0; }
+.collaboration-task { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; padding:16px 0; text-align:left; background:none; border:0; border-bottom:1px solid var(--divider); border-radius:0; color:var(--text); }
+button.collaboration-task:hover { background:var(--surface-hover); }
+.collaboration-text { white-space:pre-wrap; overflow-wrap:anywhere; }
+.collaboration-body select,.collaboration-body textarea { width:100%; margin:8px 0; }
+.collaboration-body pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; }
+.collaboration-links { padding:8px 16px; display:flex; gap:8px; flex-wrap:wrap; border-bottom:1px solid var(--divider); }
+.collaboration-links[hidden] { display:none; }
+.collaboration-create { width:min(560px,calc(100vw - 24px)); max-height:90dvh; overflow:auto; }
+.collaboration-create header { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+#collaboration-create-form { display:grid; gap:16px; }
+#collaboration-create-form label { display:grid; gap:6px; font-size:13px; }
+#collaboration-create-form input,#collaboration-create-form select { width:100%; min-width:0; }
+#collaboration-open { white-space:nowrap; flex-shrink:0; font-size:12px; }
+@media(max-width:640px) { .collaboration-page .auxiliary-header { height:auto; min-height:64px; flex-wrap:wrap; } .collaboration-page .auxiliary-header h2 { flex-basis:100%; font-size:15px; } #collaboration-open { padding:6px; } }

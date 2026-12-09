@@ -7,6 +7,7 @@ import { dismissOnBackdrop } from "./dialogs.mjs";
 import { request, sameService, compactViewport } from "./client.mjs";
 import { renderMessageBody } from "./markdown.mjs";
 import { createSettings } from "./features/settings.mjs";
+import { createCollaboration } from "./features/collaboration.mjs";
 import { createRooms } from "./features/rooms.mjs";
 import { createConversationTools } from "./features/conversation-tools.mjs";
 import { createFiles } from "./features/files.mjs";
@@ -52,6 +53,7 @@ export async function createApp(overrides = {}) {
   const request = env.request;
   const settingsUI = {};
   const roomsUI = {};
+  const collaborationUI = {};
   const layoutUI = {};
   const filesUI = {};
   const environmentUI = {};
@@ -125,6 +127,7 @@ export async function createApp(overrides = {}) {
     if (compactViewport(window)) {
       if (layoutUI.membersPanelOpen?.()) layers.push({ id:"members", close:layoutUI.closeMobilePanels });
     }
+    if (collaborationUI.isOpen) layers.push({id:collaborationUI.navigationID,close:collaborationUI.back});
     if (filesUI.isOpen) layers.push({id:filesUI.navigationID, close:filesUI.back});
     if (calendarUI.visible?.()) layers.push({id:calendarUI.navigationID, close:calendarUI.back});
     if (environmentUI.isOpen) layers.push({id:"environment", close:environmentUI.back});
@@ -157,6 +160,7 @@ export async function createApp(overrides = {}) {
     updateConnection?.stop(); scheduler.pause();
     if (!state.suspended) viewVersion++;
     state.suspended = true; state.connected = false; state.catalogConnected = false;
+    collaborationUI.connectionChanged?.();
     $("connection").textContent = window.navigator?.onLine === false ? "网络已断开 · 草稿已保留" : "页面已暂停刷新";
     $("connection").classList.add("offline");
     if (window.navigator?.onLine === false) notice("sync-error", "网络已断开，草稿已保留。");
@@ -325,6 +329,7 @@ export async function createApp(overrides = {}) {
     if (!currentView(version) || !current()) return;
     roomsUI.acceptCatalog(catalog);
     state.catalog = catalog; state.catalogConnected = true;
+    collaborationUI.syncEntry?.();
     filesUI.syncIdentity?.();
     environmentUI.syncIdentity?.();
     roomViews.scope([state.installationID, catalog.service_epoch, catalog.operator]);
@@ -337,6 +342,7 @@ export async function createApp(overrides = {}) {
     if (!current()) return;
     interactionsUI.restoreAuthorizationSelection(catalog);
     roomsUI.initializeSelection(catalog);
+    collaborationUI.syncEntry?.();
     const room = roomsUI.selectedEntry(catalog);
     if (room?.service) selectView(room.service, catalog.operator);
     else if (state.info && !workspaceUI.workspaceObservation()) selectView(null, catalog.operator);
@@ -420,7 +426,7 @@ export async function createApp(overrides = {}) {
   }
 
   function readDetails(options) {
-    return Promise.all([interactionsUI.refreshPlatformInteractions(options), membersUI.activity.refresh(options),
+    return Promise.all([collaborationUI.refresh(options),interactionsUI.refreshPlatformInteractions(options), membersUI.activity.refresh(options),
       policyUI.refreshMemberPolicy(options), inboxUI.refreshMemberInbox(options)]);
   }
 
@@ -533,6 +539,7 @@ export async function createApp(overrides = {}) {
   }
 
   function enterRoom() {
+    collaborationUI.syncEntry?.();
     if (state.suspended) return;
     roomsUI.renderRooms(); conversationUI.composerState();
     if (!updateConnection) { void refresh(); return; }
@@ -608,8 +615,9 @@ export async function createApp(overrides = {}) {
     env, runtime, layoutUI, workspaceUI, conversationUI, settingsUI, membersUI, userMenuUI
   }));
   install(layoutUI, createLayout({
-    env, roomsUI, runtime, notificationsUI, membersUI, settingsUI, userMenuUI, filesUI, calendarUI, environmentUI, conversationToolsUI
+    env, roomsUI, runtime, notificationsUI, membersUI, settingsUI, userMenuUI, filesUI, calendarUI, environmentUI, conversationToolsUI, collaborationUI
   }));
+  install(collaborationUI,createCollaboration({env,runtime,roomsUI,layoutUI,membersUI}));
   install(filesUI, createFiles({env, runtime, layoutUI, membersUI, conversationToolsUI}));
   install(environmentUI, createEnvironment({env, runtime, layoutUI, conversationToolsUI}));
   install(conversationToolsUI, createConversationTools({env,runtime,roomsUI,layoutUI,filesUI,calendarUI,environmentUI}));
@@ -740,6 +748,7 @@ export async function createApp(overrides = {}) {
     }
     return result;
   }, () => active() && chatReadable());
+  register("collaboration",collaborationUI.refresh,()=>active() && collaborationUI.isOpen);
   register("calendar",calendarUI.refresh,()=>active() && chatReadable());
   register("human_read", conversationUI.pollHumanRead, () => active() && chatReadable());
   register("interactions", interactionsUI.refreshPlatformInteractions, () => active() && chatReadable());
@@ -821,6 +830,7 @@ export async function createApp(overrides = {}) {
 
   dateTimeUI.mount();
   calendarUI.mount();
+  collaborationUI.mount();
   settingsUI.mount();
   roomsUI.mount();
   layoutUI.mount();

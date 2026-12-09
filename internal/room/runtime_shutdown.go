@@ -33,6 +33,10 @@ func (m *roomManager) shutdown(ctx context.Context) error {
 	m.mu.Lock()
 	m.closing = true
 	var authDone []<-chan struct{}
+	for _, d := range m.collaborationDispatchers {
+		d.cancel()
+		authDone = append(authDone, d.done)
+	}
 	if m.modelControl != nil {
 		m.modelControl.cancel()
 		done := make(chan struct{})

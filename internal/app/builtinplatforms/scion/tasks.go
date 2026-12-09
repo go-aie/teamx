@@ -188,6 +188,9 @@ func bindTaskFacts(access platforms.SelectionAccess, root taskapi.TaskRef) (*Tas
 
 func taskSource() *platforms.TaskSource {
 	return &platforms.TaskSource{
+		TaskURL: func(ref taskapi.TaskRef) string {
+			return ref.Instance + "/" + ref.Scope + "/issues/" + url.PathEscape(ref.NativeID)
+		},
 		WorkspaceVersion: func(root taskapi.TaskRef, dir string) (string, error) {
 			return workspacescion.InitialVersion(context.Background(), workspace.Source{URL: root.Instance + "/" + root.Scope}, dir)
 		},

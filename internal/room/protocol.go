@@ -61,9 +61,10 @@ type MemberList struct {
 }
 
 type PostMessage struct {
-	Attachments   []RoomAttachmentInput
-	Mentions      []MessageMention
-	inferMentions bool
+	controlledQuestion bool // trusted saved-question publication; never decoded from HTTP
+	Attachments        []RoomAttachmentInput
+	Mentions           []MessageMention
+	inferMentions      bool
 	RoomIdentity
 	Caller             Caller
 	ClientMessageID    string

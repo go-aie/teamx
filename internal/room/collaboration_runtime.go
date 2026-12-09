@@ -1,0 +1,127 @@
+package room
+
+import (
+	"context"
+	"errors"
+
+	"github.com/go-aie/actorx"
+	"github.com/go-aie/teamx/internal/app/collaboration"
+)
+
+// The first runner remains the immutable collaboration-mode marker. Additional
+// assignments share the original Room, scheduler, Store and Backend factory.
+func (s *service) collaborationExecutions() []*collaboration.Runner {
+	s.collaborationMu.RLock()
+	defer s.collaborationMu.RUnlock()
+	out := make([]*collaboration.Runner, 0, len(s.collaborationRuns)+1)
+	if s.collaborationRun != nil {
+		out = append(out, s.collaborationRun)
+	}
+	for _, r := range s.collaborationRuns {
+		if r != s.collaborationRun {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+func (s *service) collaborationExecution(id string) *collaboration.Runner {
+	for _, r := range s.collaborationExecutions() {
+		if r.AssignmentID() == id {
+			return r
+		}
+	}
+	return nil
+}
+func (s *service) collaborationWorker(id MemberIdentity) *collaboration.Runner {
+	for _, r := range s.collaborationExecutions() {
+		if r.Worker() == id {
+			return r
+		}
+	}
+	return nil
+}
+func (s *service) addCollaborationExecution(r *collaboration.Runner) {
+	s.collaborationMu.Lock()
+	defer s.collaborationMu.Unlock()
+	if s.collaborationRuns == nil {
+		s.collaborationRuns = map[string]*collaboration.Runner{}
+	}
+	s.collaborationRuns[r.Worker().MembershipID] = r
+}
+func (s *service) collaborationProfile(profile string) (serviceConfig, bool) {
+	s.collaborationMu.RLock()
+	defer s.collaborationMu.RUnlock()
+	c, ok := s.collaborationConfigs[profile]
+	return c, ok
+}
+func (s *service) hasProfile(profile string) bool {
+	if _, ok := s.collaborationProfile(profile); ok {
+		return true
+	}
+	_, ok := s.dshProfiles[profile]
+	return ok
+}
+
+// Install only a newly committed identity. Existing profiles, Sessions and
+// workspaces remain frozen; readers take an immutable per-profile snapshot.
+func (m *roomManager) attachCollaborationMember(id RoomIdentity, assignment string, s *service) error {
+	m.mu.Lock()
+	j, err := m.loadCollaborationJournal(id)
+	m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	var member managedMember
+	for _, a := range j.Assignments {
+		if a.ID == assignment {
+			member = a.Member
+		}
+	}
+	if member.AgentID == "" {
+		return ErrIdentity
+	}
+	if !s.target(member.MembershipID).IsZero() {
+		return nil
+	}
+	c, err := m.workspaceActivationConfig(id, "", s.collaborationRun)
+	if err != nil {
+		return err
+	}
+	s.collaborationMu.Lock()
+	if s.collaborationConfigs == nil {
+		s.collaborationConfigs = map[string]serviceConfig{}
+	}
+	s.collaborationConfigs[member.Runner.Profile] = c
+	s.collaborationMu.Unlock()
+	worker := MemberIdentity{RoomIdentity: id, AgentID: member.AgentID, MembershipID: member.MembershipID}
+	target, err := s.spawnMember(worker, member.Runner, nil)
+	if err != nil {
+		return err
+	}
+	s.setTarget(member.MembershipID, target)
+	_, err = s.room.Call[MemberInfo](s.ctx, AttachMember{MemberIdentity: worker, Target: target})
+	if err != nil {
+		_ = target.Stop(nil)
+		_, _ = target.Wait(s.ctx)
+		s.setTarget(member.MembershipID, actorx.Addr{})
+	}
+	return err
+}
+func (s *service) retireCollaborationRuntime(ctx context.Context, a collaborationMemberRecord) error {
+	if r := s.collaborationExecution(a.ID); r != nil {
+		e := r.Snapshot()
+		if !e.Terminal() || !e.LocalSettled || e.Phase == "submitted" {
+			return ErrBusy
+		}
+		if err := r.Close(ctx); err != nil {
+			return err
+		}
+	}
+	if err := s.closeSharedMember(ctx, a.Worker); err != nil {
+		return err
+	}
+	s.inboxMu.Lock()
+	err := s.stopInboxLocked(ctx, a.Worker.MembershipID)
+	s.inboxMu.Unlock()
+	return errors.Join(err, s.settleMemberRemoval(a.Worker.MembershipID))
+}

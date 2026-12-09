@@ -83,7 +83,7 @@ func validateCollaborationJournalRecords(e roomIndexEntry, c managedRoomConfig, 
 			pending = &copy
 		}
 	}
-	if active > c.Collaboration.Definition.MaxParallelWorkers || len(j.Assignments) > collaboration.MaxTasks {
+	if active > collaboration.MaxParallelWorkers || len(j.Assignments) > collaboration.MaxTasks {
 		return ErrCapacity
 	}
 	p := j.Pending

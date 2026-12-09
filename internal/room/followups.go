@@ -56,6 +56,7 @@ type followupResolutionAttempt struct {
 }
 
 type followupUnit struct {
+	AssignmentID string `json:"assignment_id,omitempty"`
 	followupHeader
 	Ref          string                `json:"unit_ref"`
 	ObjectRef    string                `json:"object_ref"`
@@ -238,6 +239,13 @@ func (s *Store) loadUnitLocked(id MemberIdentity, objectRef, ref string) (follow
 	if u.Version != followupSchema || u.MemberIdentity != id || u.ObjectRef != objectRef || u.Ref != ref ||
 		u.Ref != referenceDigest("unit_", u.TargetRef) || u.Revision == 0 || u.TurnNumber == 0 || !validFollowupStatus(u.Status) || u.UpdatedAt.IsZero() {
 		return u, ErrInvalid
+	}
+	if u.AssignmentID != "" {
+		expected := referenceDigest("ref_", id, "assignment", u.AssignmentID)
+		if !safeMembershipID(u.AssignmentID) || u.TargetRef != expected || u.ObjectRef != expected || len(u.Actions) != 0 || len(u.Instructions) != 0 {
+			return u, ErrInvalid
+		}
+		return u, s.validateFollowupConversationLocked(id, u)
 	}
 	t, err := s.loadTargetLocked(id, objectRef, u.TargetRef)
 	if err != nil {

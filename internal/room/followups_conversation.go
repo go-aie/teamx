@@ -89,6 +89,12 @@ func (s *Store) conversationUnitLocked(id MemberIdentity, c followupCommand) (fo
 }
 
 func (s *Store) validateQuestionTargetLocked(id MemberIdentity, u followupUnit, refs []string) error {
+	if u.AssignmentID != "" {
+		if len(refs) != 0 {
+			return ErrIdentity
+		}
+		return nil
+	}
 	if len(refs) > 16 {
 		return ErrCapacity
 	}
@@ -122,7 +128,7 @@ func (s *Store) validateFollowupConversationLocked(id MemberIdentity, u followup
 	for _, q := range u.Questions {
 		if q.Ref != questionReference(u, q) || seen[q.Ref] || q.TargetRef != u.TargetRef || !reflect.DeepEqual(q.MessageRefs, canonicalMessageRefs(q.MessageRefs)) || !handlingText(q.Text) ||
 			q.ClientMessageID != followupNoticeID(id, u.Ref, q.Ref) || len(q.Answers) > 16 ||
-			(q.Proposed != nil && !validFollowupIntent(*q.Proposed, u.TargetRef != u.ObjectRef)) {
+			(q.Proposed != nil && (u.AssignmentID != "" || !validFollowupIntent(*q.Proposed, u.TargetRef != u.ObjectRef))) {
 			return ErrInvalid
 		}
 		if err := s.validateQuestionTargetLocked(id, u, q.MessageRefs); err != nil {
@@ -172,7 +178,7 @@ func (s *Store) prepareFollowupQuestion(id MemberIdentity, c followupQuestionCha
 	if !handlingText(q.Text) {
 		return u, q, invalidField("text", "required nonempty text, at most 4096 bytes")
 	}
-	if q.Proposed != nil && !validFollowupIntent(*q.Proposed, u.TargetRef != u.ObjectRef) {
+	if q.Proposed != nil && (u.AssignmentID != "" || !validFollowupIntent(*q.Proposed, u.TargetRef != u.ObjectRef)) {
 		return u, q, invalidField("proposed", "requires the target's operation and body or constraints, each at most 4096 bytes")
 	}
 	if err := s.validateQuestionTargetLocked(id, u, q.MessageRefs); err != nil {

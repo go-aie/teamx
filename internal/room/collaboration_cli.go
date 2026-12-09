@@ -11,7 +11,13 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
-const collaborationCLIHelp = `Usage: teamx collaboration status|checkpoint|delivery|start|finish|stop|pause|continue|reconcile|control --assignment ID [--room ROOM] [--id STABLE_ID] [--revision N] [--input FILE|-]
+const collaborationCLIHelp = `Usage: teamx collaboration message|question|question_read|publish_question|reply|constraints|status|checkpoint|delivery|start|finish|stop|pause|continue|reconcile|control --assignment ID [--room ROOM] [--id STABLE_ID] [--revision N] [--input FILE|-]
+constraints (operator): --input {"source_seq":N}, --revision is the current constraints revision (initially 0). Requires a fully settled global pause; source_seq must be the operator's saved public message. Replaces supplemental constraint context within the frozen scope; does not grant permissions. Retry the same --id and source on uncertainty.
+message|question|question_read|publish_question|reply accept JSON via --input and an exact --assignment.
+message: {"text":"...","target_assignment_id":"...","target_membership_id":"...","shared":false}; use empty target_assignment_id for the lead. --id is stable; shared also notifies lead.
+question (worker): {"text":"business question","turn_number":CURRENT_TURN}; saves the original matters question and alerts lead without public send.
+question_read / publish_question (lead/operator): {"object_ref":"...","unit_ref":"...","question_ref":"..."}; publication uses only the saved original author and text.
+reply (operator): same refs plus source_seq of an explicit human reply_to the published question; alternatively text with stable --id publishes the selected saved question and records a real human reply. Answers are also recovered automatically; lead availability is not required. Business answers and technical approval never grant platform/backend permissions.
 status reads the current Assignment; checkpoint/delivery accept a JSON object from --input (default stdin).
 checkpoint input: {"checkpoint":{"stage":"impl","progress":"actual progress","branch":"task/name","commit":"exact revision"},"waiting":"explicit reason"}
 delivery input: {"delivery":{"base":"exact baseline","branch":"task/name","commit":"exact published revision","changes":["changed paths"],"verification_refs":["actual command/result references"],"dependencies":[],"unverified":[],"review_id":""}}
@@ -19,7 +25,7 @@ A member may submit only its own worker checkpoint/delivery; the operator may re
 start (human): --revision is the prepared member journal revision; optional --input supplies {"dependencies":[{"task":TASK_REF,"commit":"exact version"}]}. Requires the selected task source, prepared Workspace and one prepared Assignment.
 finish (lead/operator): input {"action":"close_completed"} or {"action":"submit"}; explicitly accepts the saved delivery after verification. Remote exact versions are rechecked. Review submission is not task completion.
 stop (human): settles the original member/Session/tools before releasing the native claim. It does not complete or archive the task.
-The service owns claim handles and renewals. Never issue native claim/complete/release commands or inspect private credentials. Retry with the same ID and arguments; unknown outcomes require reconciliation, not a new ID. control (human): --input {"action":"status|pause_dispatch|continue_dispatch|pause|continue|end|stop_task|continue_task","task":TASK_REF}; --revision refers to the collaboration control record (initially 1). continue_task requires the old Assignment to be archived and clears only that task stop. stop_task requires --assignment and settles, releases and archives that exact Assignment; it retains the task stop across later global continue. Other actions omit task.
+The service owns claim handles and renewals. Never issue native claim/complete/release commands or inspect private credentials. Retry with the same ID and arguments; unknown outcomes require reconciliation, not a new ID. control (human): dispatch uses {"action":"dispatch","preset":"FROZEN_WORKER_ROLE"} to enable native ready dispatch for this Room. While dispatch is paused, set_parallel accepts {"action":"set_parallel","max_parallel_workers":1} (1-31); lowering never cancels existing assignments. control --input {"action":"status|pause_dispatch|continue_dispatch|pause|continue|end|stop_task|continue_task","task":TASK_REF}; --revision refers to the collaboration control record (initially 1). continue_task requires the old Assignment to be archived and clears only that task stop. stop_task requires --assignment and settles, releases and archives that exact Assignment; it retains the task stop across later global continue. Other actions omit task.
 pause/continue/reconcile (human) require --revision from execution status control_revision and a stable --id. Pause retains the lease; continue verifies ownership and original input/action settlement. Unknown writes are inspected without replay. A restart remains paused until an explicit continue.
 `
 
@@ -29,7 +35,7 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 	}
 	action, args := args[0], args[1:]
 	switch action {
-	case "status", "checkpoint", "delivery", "start", "finish", "stop", "pause", "continue", "reconcile", "control":
+	case "constraints", "message", "question", "question_read", "publish_question", "reply", "status", "checkpoint", "delivery", "start", "finish", "stop", "pause", "continue", "reconcile", "control":
 	default:
 		return ErrRequest
 	}
@@ -49,7 +55,7 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 	if e := flags.Parse(args); e != nil {
 		return e
 	}
-	if flags.NArg() != 0 || *assignment == "" && action != "control" {
+	if flags.NArg() != 0 || *assignment == "" && action != "control" && action != "constraints" {
 		return ErrRequest
 	}
 	inputProvided := false
@@ -58,8 +64,30 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 			inputProvided = true
 		}
 	})
+	coordination := action == "message" || action == "question" || action == "question_read" || action == "publish_question" || action == "reply"
+	var coordinationBody collaborationCoordinationRequest
+	if coordination {
+		reader := stdin
+		if *input != "-" {
+			f, e := os.Open(*input)
+			if e != nil {
+				return e
+			}
+			defer f.Close()
+			reader = f
+		}
+		decoder := json.NewDecoder(io.LimitReader(reader, 64<<10))
+		decoder.DisallowUnknownFields()
+		if e := decoder.Decode(&coordinationBody); e != nil {
+			return e
+		}
+		var extra any
+		if decoder.Decode(&extra) != io.EOF {
+			return ErrRequest
+		}
+	}
 	req := collaborationExecutionRequest{AssignmentID: *assignment, OperationID: *id, ExpectedRevision: *rev}
-	if action == "control" || action == "checkpoint" || action == "delivery" || action == "finish" || action == "start" && inputProvided {
+	if action == "constraints" || action == "control" || action == "checkpoint" || action == "delivery" || action == "finish" || action == "start" && inputProvided {
 		var reader io.Reader = stdin
 		if *input != "-" {
 			f, e := os.Open(*input)
@@ -70,12 +98,15 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 			reader = f
 		}
 		var body struct {
-			Checkpoint   json.RawMessage             `json:"checkpoint"`
-			Waiting      string                      `json:"waiting"`
-			Delivery     json.RawMessage             `json:"delivery"`
-			Action       string                      `json:"action"`
-			Dependencies []taskapi.DependencyVersion `json:"dependencies"`
-			Task         taskapi.TaskRef             `json:"task"`
+			Checkpoint         json.RawMessage             `json:"checkpoint"`
+			Waiting            string                      `json:"waiting"`
+			Delivery           json.RawMessage             `json:"delivery"`
+			Action             string                      `json:"action"`
+			Dependencies       []taskapi.DependencyVersion `json:"dependencies"`
+			SourceSeq          uint64                      `json:"source_seq"`
+			Task               taskapi.TaskRef             `json:"task"`
+			Preset             string                      `json:"preset"`
+			MaxParallelWorkers int                         `json:"max_parallel_workers"`
 		}
 		decoder := json.NewDecoder(io.LimitReader(reader, 64<<10))
 		decoder.DisallowUnknownFields()
@@ -96,7 +127,10 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 				return e
 			}
 		}
+		req.SourceSeq = body.SourceSeq
 		req.Task = body.Task
+		req.Preset = body.Preset
+		req.MaxParallelWorkers = body.MaxParallelWorkers
 		req.Dependencies = body.Dependencies
 		req.Waiting = body.Waiting
 		req.Action = taskapi.Action(body.Action)
@@ -128,7 +162,15 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 		}
 	}
 	var result json.RawMessage
-	if e := client.request(ctx, "/v1/collaboration/"+action, req, &result); e != nil {
+	var payload any = req
+	if coordination {
+		coordinationBody.ServiceInfo = req.ServiceInfo
+		coordinationBody.Caller = req.Caller
+		coordinationBody.AssignmentID = req.AssignmentID
+		coordinationBody.OperationID = req.OperationID
+		payload = coordinationBody
+	}
+	if e := client.request(ctx, "/v1/collaboration/"+action, payload, &result); e != nil {
 		return e
 	}
 	data, e := json.Marshal(result)

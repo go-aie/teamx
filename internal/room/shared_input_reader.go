@@ -193,6 +193,18 @@ func (s *service) closeSharedMember(ctx context.Context, id MemberIdentity) erro
 	if p == nil {
 		return nil
 	}
+	// Managed workers have no shared grants by default. After their roster
+	// retirement there is no member reader to load, and no grant to revoke.
+	hasGrant := false
+	for _, g := range p.view.Load().root.Grants {
+		if g.Member == inputMember(id) && g.Status != "closed" {
+			hasGrant = true
+			break
+		}
+	}
+	if !hasGrant {
+		return nil
+	}
 	member, err := s.inputStorage(id)
 	if err != nil {
 		return err

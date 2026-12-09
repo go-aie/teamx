@@ -21,6 +21,7 @@
 @import url("./styles/date-time-picker.css");
 @import url("./styles/files.css");
 @import url("./styles/auxiliary.css");
+@import url("./styles/collaboration.css");
 @import url("./styles/conversation-tools.css");
 
 .member-model { display:flex; align-items:center; gap:8px; flex:none; min-width:0; min-height:44px; box-sizing:border-box; padding:4px var(--panel-space); border-bottom:1px solid var(--line); }

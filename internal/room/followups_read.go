@@ -258,6 +258,12 @@ func (s *Store) listFollowupsLocked(id MemberIdentity, q followupQuery) (followu
 			continue
 		}
 		v := unitSummary(u)
+		if u.AssignmentID != "" {
+			v.Kind = "assignment"
+			v.TargetLabel = "Assignment " + u.AssignmentID
+			items = append(items, v)
+			continue
+		}
 		target, err := s.loadTargetLocked(id, u.ObjectRef, u.TargetRef)
 		if err != nil {
 			return page, err

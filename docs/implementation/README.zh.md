@@ -6,6 +6,9 @@
 
 | 记录 | 范围 |
 | --- | --- |
+| [Scion 协作 C4a：单任务界面](scion-collaboration-c4a.zh.md) | 关联 Room 发起、定向补充、活动与控制、UI updates；桌面／手机 Chromium 与单项 race，所选资源验证；多任务产品和真实模型组合留后续 |
+| [Scion 协作 C3a：串并行派发](scion-collaboration-c3a.zh.md) | 原生 ready／准确依赖版本、动态并发与在线成员事务、停止优先级及多 Assignment 恢复；确定性重叠执行与后置解锁验证，真实多模型组合另验 |
+| [Scion 协作 C3b：协调与人工答复](scion-collaboration-c3b.zh.md) | 定向同伴消息、原问题公开／真实答复、暂停恢复、去重进展提醒及补充约束修订；实现与本地退出验收完成，归档／重启／迟到答复／新身份约束及相关 race 通过；真实组合另验 |
 | [Agent 执行中输入 L0](agent-running-input-l0.zh.md) | 固定 DSH 安装包的两个 hook、原 ACP turn 与持久日志、根身份／公开依赖及 macOS SRT 最小路径探针通过；业务闭环与 Linux 采用留后续 |
 | [Agent 执行中输入 L1](agent-running-input-l1.zh.md) | native＋MCP 私信两个检查点、正式消费与真实模型纠偏通过；取消／限额／查询降级／后续调度保持，群聊与安装采用留 L2／L3 |
 | [Agent 执行中输入 L2](agent-running-input-l2.zh.md) | 双成员真实群聊、CLI、续办／Calendar、分页／图片和旧 Session 安全轮换／重启通过；最终安装与 Linux SRT 采用留 L3 |

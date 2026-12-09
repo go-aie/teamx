@@ -6,6 +6,7 @@ import "github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 // Catalog never binds an account, discovers a program or starts maintenance.
 // The host supplies access scoped to each admitted, settled account Call.
 type TaskSource struct {
+	TaskURL          func(taskapi.TaskRef) string
 	Facts            func(SelectionAccess, taskapi.TaskRef) (taskapi.TaskFacts, error)
 	Claims           func(SelectionAccess, taskapi.TaskRef, taskapi.PrivateClaims) (taskapi.TaskClaims, error)
 	Deliveries       func(SelectionAccess, taskapi.TaskRef) (taskapi.TaskDeliveries, error)
