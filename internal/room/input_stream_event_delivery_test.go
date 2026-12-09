@@ -186,6 +186,10 @@ func TestRoomClearProtectsAnEventBeforeItsFirstRead(t *testing.T) {
 	if err := s.storage.repository.Seal(s.execution); err != nil {
 		t.Fatal(err)
 	}
+	roomError[ClearReceipt](t, h, req, ErrBusy)
+	if err := finishContinuationTest(h, s, "completed"); err != nil {
+		t.Fatal(err)
+	}
 	cleared := roomCall[ClearReceipt](t, h, req)
 	state, err := h.store.LoadRoom()
 	if err != nil || cleared.ClearedThrough != pageOnly.Seq || len(state.Messages) != 0 {

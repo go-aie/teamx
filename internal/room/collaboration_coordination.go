@@ -9,10 +9,12 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
 type collaborationCoordinationRequest struct {
-	Target string `json:"target_membership,omitempty"`
+	Task   taskapi.TaskRef `json:"task,omitempty"`
+	Target string          `json:"target_membership,omitempty"`
 	ServiceInfo
 	Caller             Caller `json:"caller"`
 	AssignmentID       string `json:"assignment_id"`
@@ -32,7 +34,7 @@ type collaborationCoordinationRequest struct {
 // facts and remains the single publisher and receipt owner.
 func (m *roomManager) coordinateCollaboration(ctx context.Context, req collaborationCoordinationRequest, action string) (any, error) {
 	if action == "message" && req.Target != "" && req.Caller.Kind == "human" {
-		return m.collaborationSupplement(ctx, collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: req.RoomIdentity, ServiceEpoch: req.ServiceEpoch, Caller: req.Caller, AssignmentID: req.AssignmentID, OperationID: req.OperationID}, Text: req.Text, Target: req.Target})
+		return m.collaborationSupplement(ctx, collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: req.RoomIdentity, ServiceEpoch: req.ServiceEpoch, Caller: req.Caller, AssignmentID: req.AssignmentID, OperationID: req.OperationID, Task: req.Task}, Text: req.Text, Target: req.Target})
 	}
 	m.mu.Lock()
 	var err error

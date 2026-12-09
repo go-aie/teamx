@@ -217,7 +217,12 @@ func (s *Store) sharedInputs(create bool) (*sharedInputStorage, error) {
 	if s.sharedInput != nil {
 		return s.sharedInput, nil
 	}
-	inbox := sharedInboxIdentity(RoomIdentity{RoomID: s.roomID, RoomInstance: s.instance})
+	// SaveRoom publishes the Store identity under mu. Keep the same lock order
+	// as openPlatformInputStorage while opening a new shared input handle.
+	s.mu.Lock()
+	id := RoomIdentity{RoomID: s.roomID, RoomInstance: s.instance}
+	s.mu.Unlock()
+	inbox := sharedInboxIdentity(id)
 	if !create {
 		if _, err := os.Stat(s.dir + "/shared-inboxes/" + inbox.ID + "/partition.json"); errors.Is(err, os.ErrNotExist) {
 			return nil, nil

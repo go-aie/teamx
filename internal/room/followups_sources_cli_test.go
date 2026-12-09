@@ -110,6 +110,9 @@ func TestMattersCLIInputSourcesAndDiscussion(t *testing.T) {
 		receivePlatform(t, a.storage, item)
 	}
 	receivePlatform(t, a.storage, storedGitLab(aID, "pending", "events", "7", "56", "leave unread"))
+	if err := finishContinuationTest(h, a, "completed"); err != nil {
+		t.Fatal(err)
+	}
 	a = begin(aID, 2) // freeze bounds after receiving the records
 	listed, err := a.listInputStreams(h.ctx, []byte(`{}`))
 	if err != nil {
@@ -128,6 +131,9 @@ func TestMattersCLIInputSourcesAndDiscussion(t *testing.T) {
 	first := readInputStream(t, a, "first", stream, 10000, true)
 	if len(first.Entries) != 25 || first.Remaining != 2 {
 		t.Fatal(first)
+	}
+	if err := finishContinuationTest(h, a, "completed"); err != nil {
+		t.Fatal(err)
 	}
 	a = begin(aID, 3)
 	last := readInputStream(t, a, "last", stream, 10000, true)

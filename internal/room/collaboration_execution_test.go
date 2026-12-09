@@ -509,3 +509,55 @@ func TestCollaborationExecutionManagerCloseSettlesAndReleases(t *testing.T) {
 		t.Fatal("shutdown did not settle the native responsibility", string(calls))
 	}
 }
+
+func TestCollaborationCLIRequiresStableWriteIDBeforeIO(t *testing.T) {
+	for _, action := range []string{"checkpoint", "delivery", "start", "finish", "stop", "pause", "continue", "reconcile", "constraints"} {
+		t.Run(action, func(t *testing.T) {
+			err := runCollaborationCLI(t.Context(), []string{action, "--assignment", "assignment"}, nil, io.Discard, io.Discard, func(k string) string {
+				if k != "TEAMX_ENDPOINT" && k != "TEAMX_ROOM_ID" {
+					t.Fatal("missing ID must fail before reading identity or credentials")
+				}
+				return ""
+			})
+			if !errors.Is(err, ErrRequest) || !strings.Contains(err.Error(), "--id STABLE_ID") {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestCollaborationExecutionLeadRunsWithoutWorkerClaim(t *testing.T) {
+	started := make(chan MemberIdentity, 8)
+	m, room, req, _ := collaborationExecutionFixture(t, func(_ *service, id MemberIdentity, ctx context.Context) error {
+		started <- id
+		<-ctx.Done()
+		return ctx.Err()
+	}, nil)
+	collaborationExecutionOperation(t, m, "start", req)
+	m.mu.Lock()
+	svc, _ := m.runtimeServiceLocked(room.RoomIdentity)
+	m.mu.Unlock()
+	lead := svc.collaborationRun.Lead()
+	outsider := lead
+	outsider.MembershipID = "unknown-membership"
+	if !svc.collaborationAdmitted(lead) || svc.collaborationAdmitted(outsider) {
+		t.Fatal("lead/worker admission boundary")
+	}
+	if _, err := svc.room.Call[PostReceipt](t.Context(), PostMessage{RoomIdentity: room.RoomIdentity, Caller: humanCaller, ClientMessageID: "lead-public-input", Text: "Summarize the collaboration scope."}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.control(t.Context(), apiRequest{AgentID: lead.AgentID, MembershipID: lead.MembershipID}, "enable"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(8 * time.Second)
+	for {
+		select {
+		case id := <-started:
+			if id == lead {
+				return
+			}
+		case <-deadline:
+			t.Fatal("lead did not execute its public input without a worker claim")
+		}
+	}
+}

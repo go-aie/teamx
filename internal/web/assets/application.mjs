@@ -715,10 +715,10 @@ export async function createApp(overrides = {}) {
     return result;
   }, active, globalScope);
   register("catalog", async options => {
-    const before = viewVersion, result = await readCatalog(options);
+    const before = viewVersion, wasChatReadable = chatReadable(), result = await readCatalog(options);
     if (result && updateConnection && !refreshTask) {
       updateConnection.ensure();
-      if (before !== viewVersion || !workspaceUI.workspaceView?.connected || !state.connected) {
+      if (before !== viewVersion || !workspaceUI.workspaceView?.connected || !state.connected || !wasChatReadable && chatReadable()) {
         resources.workspace.invalidate(); observeChat();
       }
       roomsUI.recoverSelection();
@@ -748,7 +748,7 @@ export async function createApp(overrides = {}) {
     }
     return result;
   }, () => active() && chatReadable());
-  register("collaboration",collaborationUI.refresh,()=>active() && collaborationUI.isOpen);
+  register("collaboration",collaborationUI.refresh,()=>active() && !!roomsUI.selectedEntry()?.collaboration);
   register("calendar",calendarUI.refresh,()=>active() && chatReadable());
   register("human_read", conversationUI.pollHumanRead, () => active() && chatReadable());
   register("interactions", interactionsUI.refreshPlatformInteractions, () => active() && chatReadable());

@@ -592,11 +592,25 @@ func (r *Runner) Progress(ctx context.Context, id string, p taskapi.Checkpoint, 
 func (r *Runner) active() bool {
 	return !r.record.Paused && !r.record.Terminal() && r.record.Claim != "" && r.record.PendingID == "" && r.record.Phase != "blocked" && r.record.Phase != "stopping" && r.record.Phase != "finalizing"
 }
+
+// Optional empty arrays have the same contract as omitted arrays, including
+// after omitempty persistence and replay of an original delivery request.
+func canonicalDelivery(d taskapi.Delivery) taskapi.Delivery {
+	if len(d.Dependencies) == 0 {
+		d.Dependencies = nil
+	}
+	if len(d.Unverified) == 0 {
+		d.Unverified = nil
+	}
+	return d
+}
+
 func (r *Runner) Deliver(ctx context.Context, id string, d taskapi.Delivery) error {
+	d = canonicalDelivery(d)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.record.DeliveryID != "" {
-		if r.record.DeliveryID == id && reflect.DeepEqual(r.record.Delivery, &d) {
+		if r.record.DeliveryID == id && r.record.Delivery != nil && reflect.DeepEqual(canonicalDelivery(*r.record.Delivery), d) {
 			if r.host.DeliveryReady != nil {
 				return r.host.DeliveryReady(ctx, r.record)
 			}
@@ -610,7 +624,7 @@ func (r *Runner) Deliver(ctx context.Context, id string, d taskapi.Delivery) err
 	if _, ok := r.record.ProgressReceipts[id]; ok || id == r.record.StartID || id == r.record.FinishID {
 		return taskapi.ErrConflict
 	}
-	if d.Base != r.record.Baseline || !reflect.DeepEqual(d.Dependencies, r.record.Dependencies) {
+	if d.Base != r.record.Baseline || !slices.Equal(d.Dependencies, r.record.Dependencies) {
 		return taskapi.ErrInvalid
 	}
 	allowed := false

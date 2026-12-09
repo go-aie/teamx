@@ -145,10 +145,10 @@ func TestConversationGitLabSettingsRealDSH(t *testing.T) {
 		ops, e := m.platformMemberStatusLocked(query)
 		selections, se := m.platformSelectionsLocked()
 		m.mu.Unlock()
-		if e != nil || se != nil || len(ops) != 1 || ops[0].Status != "completed" || ops[0].Result.Status != "applied" || ops[0].MemberIdentity != id || ops[0].Account != after.Account || ops[0].Source.Seq != source.Seq || ops[0].Result.Version != before.NotificationVersion+1 || after.NotificationVersion != ops[0].Result.Version || !reflect.DeepEqual(ops[0].GitLabConfig, &after.GitLab.Config) {
+		if e != nil || se != nil || len(ops) != 1 || ops[0].Status != "completed" || ops[0].Result.Status != "applied" || ops[0].MemberIdentity != id || ops[0].Account != after.Account || ops[0].Source.Seq != source.Seq || ops[0].Result.Version != before.NotificationVersion+1 || after.NotificationVersion != ops[0].Result.Version || !reflect.DeepEqual(ops[0].GroupConfig, &after.Group.Config) {
 			t.Fatal("GitLab request/receipt/authoritative configuration mismatch", e, se)
 		}
-		if !check(before.GitLab.Config, after.GitLab.Config) || after.Baseline != initial.Config.BackfillStart || after.GitLab.Config.IntervalSeconds != 61 || after.BindingRevision != before.BindingRevision || after.ToolEnabled != before.ToolEnabled || len(selections) != 0 || len(after.GitLab.Errors) != 0 || after.GitLab.Pending["events"] || after.GitLab.Pending["todos"] {
+		if !check(nativeGroupConfigForTest(before.Group.Config), nativeGroupConfigForTest(after.Group.Config)) || after.Baseline != initial.Config.BackfillStart || nativeGroupConfigForTest(after.Group.Config).IntervalSeconds != 61 || after.BindingRevision != before.BindingRevision || after.ToolEnabled != before.ToolEnabled || len(selections) != 0 || len(after.Group.Errors) != 0 || after.Group.Pending["events"] || after.Group.Pending["todos"] {
 			t.Fatal("GitLab change violated requested fields or source application boundary")
 		}
 		op := ops[0]

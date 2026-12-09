@@ -2,6 +2,7 @@ package collaboration
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -215,5 +216,33 @@ func TestExecutionPostClaimScopeFailureNeverStartsWorker(t *testing.T) {
 	}
 	if s.acquired.Load() != 1 || s.transitioned.Load() != 1 || r.Snapshot().Phase != "released" {
 		t.Fatal(r.Snapshot().View())
+	}
+}
+
+func TestExecutionDeliveryEmptyArraysSurviveReceiptReplay(t *testing.T) {
+	s := &executionSource{}
+	r := executionFixture(t, s, ExecutionHost{})
+	if err := r.Begin(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	d := taskapi.Delivery{Base: "base", Commit: "version", Branch: "task/one", Changes: []string{"file"}, VerificationRefs: []string{"saved test"}, Dependencies: []taskapi.DependencyVersion{}, Unverified: []string{}}
+	if err := r.Deliver(t.Context(), "delivery-empty-arrays", d); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	data, err := json.Marshal(r.record)
+	if err == nil {
+		err = json.Unmarshal(data, &r.record)
+	}
+	r.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.Deliver(t.Context(), "delivery-empty-arrays", d); err != nil {
+		t.Fatal("same delivery changed after persistence", err)
+	}
+	d.Dependencies = []taskapi.DependencyVersion{{Task: s.d.Integration, Commit: "other"}}
+	if err = r.Deliver(t.Context(), "delivery-empty-arrays", d); !errors.Is(err, taskapi.ErrConflict) {
+		t.Fatal("changed dependency accepted", err)
 	}
 }

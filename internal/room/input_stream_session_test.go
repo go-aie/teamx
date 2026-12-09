@@ -179,6 +179,10 @@ func TestUnifiedUnusedProviderDoesNotExpandBaseInformation(t *testing.T) {
 		t.Fatal(err)
 	}
 	schema := marshalMCPToolsWithPrefix(t, newInputMCPHTTP(true), "inbox_")
+	baseCodecs, err := inputStorageCodecs(storageAdapters(), h.store.notificationCapabilities)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// A registered unused native adapter and its longer field vocabulary remain
 	// outside Session instructions and static tool schemas.
 	s.service.inputAdapters = storageAdapters()
@@ -191,7 +195,7 @@ func TestUnifiedUnusedProviderDoesNotExpandBaseInformation(t *testing.T) {
 		return notification.Capabilities{Input: &notification.InputCapability{Codec: approvalFixtureCodec{}, EncodeStoredInput: func(notification.Item) (inputstream.AppendRequest, error) { return inputstream.AppendRequest{}, nil }}}
 	}
 	codecs, err := inputStorageCodecs(s.service.inputAdapters, h.store.notificationCapabilities)
-	if err != nil || len(codecs) != 4 {
+	if err != nil || len(codecs) != len(baseCodecs)+1 {
 		t.Fatal("additional native source was not assembled", len(codecs), err)
 	}
 	after, err := backend.componentOptions(opts, sessionReference{})

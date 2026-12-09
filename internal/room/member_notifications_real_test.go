@@ -249,7 +249,7 @@ func TestMemberNotificationsReal(t *testing.T) {
 		cfg.IntervalSeconds = 60
 		cfg.BackfillStart = input.Start
 		opID, _ := newOpaqueID()
-		req := platformOnboardingRequest{ServiceEpoch: m.epoch, Caller: humanCaller, OperationID: opID, platformOnboardingSpec: platformOnboardingSpec{MemberIdentity: id, PlatformID: c.ID, Provider: "lark", Origin: c.URL, PreserveExisting: true, Lark: &cfg}}
+		req := platformOnboardingRequest{ServiceEpoch: m.epoch, Caller: humanCaller, OperationID: opID, platformOnboardingSpec: platformOnboardingSpec{MemberIdentity: id, PlatformID: c.ID, Provider: "lark", Origin: c.URL, PreserveExisting: true, Lark: rangeConfigPtrForTest(cfg)}}
 		var op platformOnboarding
 		if err := d.managementRequest("/v1/platforms/onboarding/prepare", req, &op); err != nil {
 			t.Fatal(err)

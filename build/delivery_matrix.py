@@ -33,7 +33,10 @@ def main():
     parser.add_argument('--resume', action='store_true', help='recheck retained archives in an existing evidence directory')
     parser.add_argument('--jobs', type=int, choices=(1, 2), default=1, help='independent archive builds and isolated installations')
     parser.add_argument('--archives-only', action='store_true', help='native archive gate only; Linux systemd installation uses linux_delivery_matrix.py')
+    parser.add_argument('--collaboration', action='store_true', help='Bounded collaboration delivery: empty core, Scion standard, Scion core host-dependency contract; archives only.')
     args = parser.parse_args()
+    if args.collaboration:
+        assert args.archives_only and not args.products, '--collaboration requires --archives-only and excludes --products'
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=args.resume, mode=0o700)
     if args.resume and (out / 'summary.json').exists():
@@ -100,6 +103,7 @@ def main():
         stem = archive.name.removesuffix('.tar.gz')
         with tarfile.open(archive, 'r:gz') as tar:
             def read(path): return tar.extractfile(stem + '/' + path).read()
+            tar_names = set(tar.getnames())
             manifest = json.loads(read('manifest.json'))
             record = json.loads(read('share/teamx/build/record.json'))
             build_recipe = json.loads(read('share/teamx/build/recipe.json'))
@@ -136,6 +140,11 @@ def main():
                     owner = gate.owner_of(package)
                     assert owner is None or owner in selected, package
         if profile == 'core':
+            if 'scion' in selected:
+                assert 'scn' in manifest['delivery']['host_dependencies']
+                assert 'scn' not in manifest['delivery']['bundled_dependencies']
+                assert 'scn' not in manifest['dependencies']
+                assert stem + '/bin/scn' not in tar_names
             if not selected:
                 symbol_cell = cell / 'archive-symbols'
                 symbol_cell.mkdir(exist_ok=args.resume)
@@ -210,6 +219,11 @@ def main():
         def standard_package(mask):
             selected = [p for i, p in enumerate(gate.PROVIDERS) if mask & 1 << i]
             return package(source, '-'.join(selected) or 'none', selected, 'standard')
+        if args.collaboration:
+            for name, selected, profile in [('none-core', [], 'core'), ('scion', ['scion'], 'standard'), ('scion-core', ['scion'], 'core')]:
+                package(source, name, selected, profile)
+            summary.update(status='passed', scope='bounded collaboration archives; no installation')
+            return
         if args.products:
             products = [('product-standard', ['gitlab', 'lark', 'scion'], 'standard', 'legacy-full/v1', True),
                         ('custom-gmail', ['gmail'], 'standard', 'selected/v1', False),

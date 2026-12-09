@@ -442,6 +442,9 @@ func (m *roomManager) changeToolBindingLocked(ctx context.Context, req toolBindi
 
 // Agent tools add process-only preparation after the shared platform admission.
 func (m *roomManager) prepareToolLocked(ctx context.Context, req toolsRequest) (tool.Process, *platformCall, context.Context, error) {
+	if svc, _ := m.runtimeServiceLocked(req.RoomIdentity); svc != nil && req.Caller.Kind == "agent" && !svc.collaborationAdmitted(MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}) {
+		return tool.Process{}, nil, nil, ErrConflict
+	}
 	if req.Tool == "workspace-git" {
 		return m.prepareWorkspaceGitLocked(ctx, req)
 	}

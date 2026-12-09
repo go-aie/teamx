@@ -79,21 +79,27 @@ func (r *Runner) Control(ctx context.Context, id, action string, revision uint64
 			r.mu.Unlock()
 			return taskapi.ErrConflict
 		}
+		pendingDelivery := r.record.Delivery != nil
 		r.record.Paused = false
 		r.record.Phase = "running"
 		r.record.Error = ""
-		r.record.LocalSettled = false
+		r.record.LocalSettled = pendingDelivery
+		if pendingDelivery {
+			r.record.Phase = "delivery_ready"
+		}
 		e := r.save()
 		r.mu.Unlock()
 		if e != nil {
 			return e
 		}
-		if e = r.host.Start(ctx); e != nil {
-			r.mu.Lock()
-			r.record.Paused = true
-			_ = r.save()
-			r.mu.Unlock()
-			return e
+		if !pendingDelivery {
+			if e = r.host.Start(ctx); e != nil {
+				r.mu.Lock()
+				r.record.Paused = true
+				_ = r.save()
+				r.mu.Unlock()
+				return e
+			}
 		}
 	}
 	r.mu.Lock()

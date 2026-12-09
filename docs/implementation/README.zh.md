@@ -6,6 +6,8 @@
 
 | 记录 | 范围 |
 | --- | --- |
+| [Scion 协作 C5：组合验收与交付边界](scion-collaboration-c5.zh.md) | 本机代表性范围通过：真实自动 ready、运行中失效取消／结清、输入／重启组合、历史回归及容量边界；三项归档和实际归档进程的浏览器真实 Epic 通过；Linux amd64 部署差异补验通过，日常采用／多用户编码扩展另验 |
+| [Scion 协作 C4b：多任务产品界面](scion-collaboration-c4b.zh.md) | 共享任务依赖快照、成员／历史、原问题答复、并发控制及准确集成交付；确定性多任务 Chromium 验证，真实组合留 C5 |
 | [Scion 协作 C4a：单任务界面](scion-collaboration-c4a.zh.md) | 关联 Room 发起、定向补充、活动与控制、UI updates；桌面／手机 Chromium 与单项 race，所选资源验证；多任务产品和真实模型组合留后续 |
 | [Scion 协作 C3a：串并行派发](scion-collaboration-c3a.zh.md) | 原生 ready／准确依赖版本、动态并发与在线成员事务、停止优先级及多 Assignment 恢复；确定性重叠执行与后置解锁验证，真实多模型组合另验 |
 | [Scion 协作 C3b：协调与人工答复](scion-collaboration-c3b.zh.md) | 定向同伴消息、原问题公开／真实答复、暂停恢复、去重进展提醒及补充约束修订；实现与本地退出验收完成，归档／重启／迟到答复／新身份约束及相关 race 通过；真实组合另验 |

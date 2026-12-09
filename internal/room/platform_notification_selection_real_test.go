@@ -367,7 +367,7 @@ func settingsPlatformRealRun(t *testing.T, root, provider string, run int, scena
 		if provider == "lark" {
 			return v.Config != nil && v.Config.Enabled
 		}
-		return v.GitLab.Config.Enabled
+		return v.Group.Config.Enabled
 	}
 	label := map[string]string{"lark": "飞书", "gitlab": "GitLab"}[provider]
 	if scenario == "tools" {
@@ -417,7 +417,7 @@ func settingsPlatformRealRun(t *testing.T, root, provider string, run int, scena
 			if index != 1 && skillReads == 0 {
 				t.Error("new Session did not load its directly routed tool workflow")
 			}
-			if writes != 1 || after.ToolEnabled != on || before.NotificationVersion != after.NotificationVersion || !before.Baseline.Equal(after.Baseline) || !reflect.DeepEqual(before.Config, after.Config) || !reflect.DeepEqual(before.GitLab, after.GitLab) {
+			if writes != 1 || after.ToolEnabled != on || before.NotificationVersion != after.NotificationVersion || !before.Baseline.Equal(after.Baseline) || !reflect.DeepEqual(before.Config, after.Config) || !reflect.DeepEqual(before.Group, after.Group) {
 				t.Fatal("tool-only workflow changed unrelated settings", before, after, trace)
 			}
 			if provider == "lark" && on {
@@ -489,7 +489,7 @@ func settingsPlatformRealRun(t *testing.T, root, provider string, run int, scena
 					}
 				}
 			}
-			if tc.keep && (before.NotificationVersion != after.NotificationVersion || before.BindingRevision != after.BindingRevision || !before.Baseline.Equal(after.Baseline) || !reflect.DeepEqual(before.Config, after.Config) || !reflect.DeepEqual(before.GitLab, after.GitLab)) {
+			if tc.keep && (before.NotificationVersion != after.NotificationVersion || before.BindingRevision != after.BindingRevision || !before.Baseline.Equal(after.Baseline) || !reflect.DeepEqual(before.Config, after.Config) || !reflect.DeepEqual(before.Group, after.Group)) {
 				t.Fatal("onboarding changed a saved choice or connection-only scope", tc.text, before, after)
 			}
 			if !tc.keep {
@@ -511,13 +511,13 @@ func settingsPlatformRealRun(t *testing.T, root, provider string, run int, scena
 			if tc.on {
 				if initialSetup == nil {
 					initialSetup = &after
-					if provider == "lark" && (!rangeConfigForTest(after.Config).Private.Enabled || rangeConfigForTest(after.Config).Private.Scope != "all" || !rangeConfigForTest(after.Config).Groups.Enabled || rangeConfigForTest(after.Config).Groups.Scope != "all" || !rangeConfigForTest(after.Config).Groups.AtMe || !rangeConfigForTest(after.Config).Groups.AtAll) || provider == "gitlab" && (!after.GitLab.Config.Todos.Enabled || after.GitLab.Config.Events.Enabled) {
+					if provider == "lark" && (!rangeConfigForTest(after.Config).Private.Enabled || rangeConfigForTest(after.Config).Private.Scope != "all" || !rangeConfigForTest(after.Config).Groups.Enabled || rangeConfigForTest(after.Config).Groups.Scope != "all" || !rangeConfigForTest(after.Config).Groups.AtMe || !rangeConfigForTest(after.Config).Groups.AtAll) || provider == "gitlab" && (!nativeGroupConfigForTest(after.Group.Config).Todos.Enabled || nativeGroupConfigForTest(after.Group.Config).Events.Enabled) {
 						t.Error("onboarding changed first-use defaults", after)
 					}
 					if after.Baseline.Before(started.Truncate(time.Second)) {
 						t.Error("onboarding enabled an unrequested history window", after.Baseline)
 					}
-				} else if !initialSetup.Baseline.Equal(after.Baseline) || !reflect.DeepEqual(initialSetup.Config, after.Config) || provider == "gitlab" && !reflect.DeepEqual(initialSetup.GitLab.Config, after.GitLab.Config) || provider == "lark" && !reflect.DeepEqual(initialSetup.Tool.ActionAuthorization.Grants, after.Tool.ActionAuthorization.Grants) {
+				} else if !initialSetup.Baseline.Equal(after.Baseline) || !reflect.DeepEqual(initialSetup.Config, after.Config) || provider == "gitlab" && !reflect.DeepEqual(initialSetup.Group.Config, after.Group.Config) || provider == "lark" && !reflect.DeepEqual(initialSetup.Tool.ActionAuthorization.Grants, after.Tool.ActionAuthorization.Grants) {
 					t.Error("repeated onboarding changed saved ranges, reception start or tool grants", after)
 				}
 			}
@@ -679,7 +679,7 @@ func settingsPlatformRealRun(t *testing.T, root, provider string, run int, scena
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(initial.GitLab.Config.Todos, want.Todos) || initial.GitLab.Config.Events.Enabled {
+		if !reflect.DeepEqual(nativeGroupConfigForTest(initial.Group.Config).Todos, want.Todos) || nativeGroupConfigForTest(initial.Group.Config).Events.Enabled {
 			t.Fatal("first enable differs from manual default")
 		}
 	}
@@ -726,7 +726,7 @@ func settingsPlatformRealRun(t *testing.T, root, provider string, run int, scena
 	toggle("关闭"+label+"通知", false)
 	toggle("开启"+label+"通知", true)
 	restored := view()
-	if preserved.Baseline != restored.Baseline || provider == "lark" && !reflect.DeepEqual(preserved.Config, restored.Config) || provider == "gitlab" && !reflect.DeepEqual(preserved.GitLab.Config, restored.GitLab.Config) {
+	if preserved.Baseline != restored.Baseline || provider == "lark" && !reflect.DeepEqual(preserved.Config, restored.Config) || provider == "gitlab" && !reflect.DeepEqual(preserved.Group.Config, restored.Group.Config) {
 		t.Fatal("toggle changed saved scope, filters or reception start")
 	}
 	showCard()

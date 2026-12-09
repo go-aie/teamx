@@ -9,6 +9,7 @@ const assert=require('node:assert/strict');
  await page.goto(endpoint);
  await page.locator(`[data-room-key*='${source.room_instance}'] .room-choice`).click();
  await page.locator('#collaboration-open').click();
+ await page.locator('#collaboration-mode').selectOption('single');
  await page.locator('#collaboration-name').fill('C4a 单任务浏览器');
  await page.locator('#collaboration-repo').fill('fixture/repo');await page.locator('#collaboration-root').fill('1');
  await page.locator('#collaboration-team').selectOption('software-development');

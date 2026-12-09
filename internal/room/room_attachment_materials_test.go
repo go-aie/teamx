@@ -492,6 +492,10 @@ func TestRoomAttachmentMaterialsReadProtectionAndRetention(t *testing.T) {
 				if err := s.coordinate(h.ctx, func(r inputstream.ExecutionStorage) error { return r.Seal(s.execution) }); err != nil {
 					t.Fatal(err)
 				}
+				roomError[ClearReceipt](t, h, ClearMessages{RoomIdentity: h.id, Caller: humanCaller, ThroughSeq: 1}, ErrBusy)
+				if err := finishContinuationTest(h, s, "completed"); err != nil {
+					t.Fatal(err)
+				}
 			}
 			roomCall[ClearReceipt](t, h, ClearMessages{RoomIdentity: h.id, Caller: humanCaller, ThroughSeq: 1})
 			if _, err := os.Stat(h.store.attachmentPath(one.Attachment.ID)); !errors.Is(err, os.ErrNotExist) {

@@ -12,12 +12,14 @@ import (
 )
 
 type collaborationDispatcher struct {
-	iteration  sync.Mutex
-	cancel     context.CancelFunc
-	done       chan struct{}
-	wake       chan struct{}
-	Error      string    `json:"error,omitempty"`
-	ObservedAt time.Time `json:"observed_at,omitempty"`
+	// Shared source observation; browser reads never start another source poll.
+	observation taskapi.Observation
+	iteration   sync.Mutex
+	cancel      context.CancelFunc
+	done        chan struct{}
+	wake        chan struct{}
+	Error       string    `json:"error,omitempty"`
+	ObservedAt  time.Time `json:"observed_at,omitempty"`
 }
 
 // One bounded, non-overlapping dispatch loop per explicitly enabled Room.
@@ -53,6 +55,7 @@ func (m *roomManager) startCollaborationDispatchLocked(id RoomIdentity) {
 			if err != nil {
 				d.Error = err.Error()
 			}
+			m.updates.markRoomIdentity("collaboration", id)
 			m.mu.Unlock()
 			select {
 			case <-ctx.Done():
@@ -166,6 +169,9 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 	binding := &collaborationTaskBinding{m: m, definition: definition, account: account, source: source}
 	scope, err := binding.ReadScope(ctx, taskapi.Scope{Root: definition.Root, Limit: collaboration.MaxTasks})
 	m.mu.Lock()
+	if err == nil && loop != nil {
+		loop.observation = scope
+	}
 	svc, _ := m.runtimeServiceLocked(id)
 	m.mu.Unlock()
 	if svc != nil {

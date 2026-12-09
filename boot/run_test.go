@@ -74,7 +74,7 @@ func TestRootHelpUsesSelectedComposition(t *testing.T) {
 	}{
 		{"empty", nil, "Selected platform declarations: none"},
 		{"local", []extension.Extension{{Name: "local", Tools: []platform.Tool{{Name: "local", Executable: "/must-not-run"}}}}, "Selected tool declarations: local"},
-		{"standard", builtinplatforms.Extensions(), "Selected platform declarations: gitlab, lark, scion"},
+		{"default", builtinplatforms.Extensions(), "Selected platform declarations: gitlab, gmail, lark, scion"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			selected, err := extension.Compose(test.extensions...)

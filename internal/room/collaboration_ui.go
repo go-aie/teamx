@@ -24,14 +24,30 @@ type collaborationUIRequest struct {
 	Target          string          `json:"target_membership,omitempty"`
 }
 type collaborationTaskView struct {
-	Kind        string          `json:"kind"`
-	Ref         taskapi.TaskRef `json:"ref"`
-	Title       string          `json:"title"`
-	Body        string          `json:"body"`
-	Acceptance  string          `json:"acceptance"`
-	State       taskapi.State   `json:"state"`
-	NativeState string          `json:"native_state"`
-	URL         string          `json:"url,omitempty"`
+	Parent        *taskapi.TaskRef            `json:"parent,omitempty"`
+	Relations     []collaborationRelationView `json:"relations,omitempty"`
+	ReviewPending bool                        `json:"review_pending"`
+	Kind          string                      `json:"kind"`
+	Ref           taskapi.TaskRef             `json:"ref"`
+	Title         string                      `json:"title"`
+	Body          string                      `json:"body"`
+	Acceptance    string                      `json:"acceptance"`
+	State         taskapi.State               `json:"state"`
+	NativeState   string                      `json:"native_state"`
+	URL           string                      `json:"url,omitempty"`
+}
+type collaborationRelationView struct {
+	Kind       string           `json:"kind"`
+	Target     *taskapi.TaskRef `json:"target,omitempty"`
+	Unresolved string           `json:"unresolved,omitempty"`
+	State      taskapi.State    `json:"state"`
+}
+type collaborationQuestionView struct {
+	AssignmentID string           `json:"assignment_id"`
+	Worker       MemberIdentity   `json:"worker"`
+	ObjectRef    string           `json:"object_ref"`
+	UnitRef      string           `json:"unit_ref"`
+	Question     followupQuestion `json:"question"`
 }
 type collaborationMessageView struct {
 	Seq     uint64   `json:"seq"`
@@ -42,10 +58,26 @@ type collaborationMessageView struct {
 }
 type collaborationUIView struct {
 	collaborationView
-	Control  collaborationControl       `json:"control"`
-	Presets  []teamMemberSummary        `json:"presets"`
-	Messages []collaborationMessageView `json:"messages"`
-	ReadAt   time.Time                  `json:"read_at"`
+	Control        collaborationControl        `json:"control"`
+	Presets        []teamMemberSummary         `json:"presets"`
+	Messages       []collaborationMessageView  `json:"messages"`
+	ReadAt         time.Time                   `json:"read_at"`
+	Tasks          []collaborationTaskView     `json:"tasks"`
+	ObservedAt     time.Time                   `json:"observed_at"`
+	Stale          bool                        `json:"stale"`
+	RefreshSeconds int                         `json:"refresh_seconds"`
+	Questions      []collaborationQuestionView `json:"questions"`
+}
+
+func (m *roomManager) collaborationTaskProjection(t taskapi.Task) collaborationTaskView {
+	v := collaborationTaskView{Kind: t.Kind, Ref: t.Ref, Title: t.Title, Body: t.Body, Acceptance: t.Acceptance, State: t.State, NativeState: t.NativeState, Parent: t.Parent, ReviewPending: t.AwaitingIndependentReview || t.Handoff != nil && t.State != taskapi.Completed}
+	if source, ok := m.platformCatalog.TaskSource(t.Ref.Provider); ok && source.TaskURL != nil {
+		v.URL = source.TaskURL(t.Ref)
+	}
+	for _, r := range t.Relations {
+		v.Relations = append(v.Relations, collaborationRelationView{r.Kind, r.Target, r.UnresolvedTargetID, r.State})
+	}
+	return v
 }
 
 func (m *roomManager) collaborationOptions(req collaborationUIRequest) (any, error) {
@@ -105,11 +137,7 @@ func (m *roomManager) collaborationPreview(ctx context.Context, req collaboratio
 	}
 	tasks := []collaborationTaskView{}
 	for _, t := range observation.Tasks {
-		link := ""
-		if source.TaskURL != nil {
-			link = source.TaskURL(t.Ref)
-		}
-		tasks = append(tasks, collaborationTaskView{t.Kind, t.Ref, t.Title, t.Body, t.Acceptance, t.State, t.NativeState, link})
+		tasks = append(tasks, m.collaborationTaskProjection(t))
 	}
 	return struct {
 		Tasks      []collaborationTaskView `json:"tasks"`
@@ -144,20 +172,63 @@ func (m *roomManager) collaborationProjection(req collaborationUIRequest) (colla
 	if err != nil {
 		return v, err
 	}
-	if req.AssignmentID != "" {
+	v.RefreshSeconds = 10
+	v.Stale = true
+	if d := m.collaborationDispatchers[req.RoomIdentity]; d != nil {
+		v.ObservedAt = d.observation.ObservedAt
+		v.Stale = d.Error != "" || d.observation.Root != base.Scope.Root || d.observation.Truncated || time.Since(v.ObservedAt) > 55*time.Second
+		for _, t := range d.observation.Tasks {
+			if slices.Contains(base.Scope.Tasks, t.Ref) {
+				v.Tasks = append(v.Tasks, m.collaborationTaskProjection(t))
+			}
+		}
+		if len(v.Tasks) != len(base.Scope.Tasks) {
+			v.Stale = true
+		}
+	}
+	// Read the original per-assignment question snapshot, including retired
+	// members. Only questions actually published for humans enter this view.
+	store := &Store{dir: m.roomDir(req.RoomID)}
+	if svc, _ := m.runtimeServiceLocked(req.RoomIdentity); svc != nil {
+		store = svc.store
+	}
+	store.mu.Lock()
+	for _, a := range j.Assignments {
+		ref := referenceDigest("ref_", a.Worker, "assignment", a.ID)
+		u, e := store.loadUnitLocked(a.Worker, ref, referenceDigest("unit_", ref))
+		if errors.Is(e, os.ErrNotExist) {
+			continue
+		}
+		if e != nil {
+			store.mu.Unlock()
+			return v, e
+		}
+		for _, q := range u.Questions {
+			if receipt, ok := state.FollowupNoticeReceipts[q.ClientMessageID]; ok && receipt.Author == (Author{Kind: "agent", ID: a.Worker.AgentID}) && receipt.MembershipID == a.Worker.MembershipID && receipt.Digest == noticeDigest(q.Text) {
+				q.Seq = receipt.Seq
+				v.Questions = append(v.Questions, collaborationQuestionView{a.ID, a.Worker, u.ObjectRef, u.Ref, q})
+			}
+		}
+	}
+	store.mu.Unlock()
+	if req.AssignmentID != "" || req.Task != (taskapi.TaskRef{}) {
 		var selected *collaboration.Assignment
 		for i := range base.Assignments {
 			if base.Assignments[i].ID == req.AssignmentID {
 				selected = &base.Assignments[i]
 			}
 		}
-		if selected == nil {
+		if selected == nil && (req.AssignmentID != "" || !slices.Contains(base.Scope.Tasks, req.Task)) {
 			return v, ErrIdentity
+		}
+		sourceRef := "task:" + req.Task.NativeID
+		if selected != nil {
+			sourceRef = "assignment:" + selected.ID
 		}
 		// The original Room Seq and current input owner's acknowledgement are the
 		// only read status. A delivery never asserts business task completion.
 		for _, msg := range state.Messages {
-			if msg.Directed == nil || msg.Directed.SourceRef != "assignment:"+selected.ID {
+			if msg.Directed == nil || (msg.Directed.SourceRef != sourceRef && !slices.Contains(msg.Directed.ArtifactRefs, sourceRef)) {
 				continue
 			}
 			read := true
@@ -212,10 +283,18 @@ func (m *roomManager) collaborationSupplement(ctx context.Context, req collabora
 			selected = &j.Assignments[i]
 		}
 	}
-	if selected == nil {
+	var c managedRoomConfig
+	if err = readSnapshot(filepath.Join(m.roomDir(req.RoomID), "room-config.json"), &c, maxPrivateFileBytes); err != nil {
+		return PostReceipt{}, err
+	}
+	if selected == nil && (req.AssignmentID != "" || !slices.Contains(c.Collaboration.Definition.Tasks, req.Task) || req.Target != c.Collaboration.Definition.Lead.MembershipID) {
 		return PostReceipt{}, ErrIdentity
 	}
-	msg := AppendDirectedMessage{RoomIdentity: req.RoomIdentity, Caller: req.Caller, ClientMessageID: req.OperationID, Text: req.Text, Directed: RoomDirected{Targets: []string{req.Target}, Category: "human_update", SourceRef: "assignment:" + selected.ID}}
+	sourceRef := "task:" + req.Task.NativeID
+	if selected != nil {
+		sourceRef = "assignment:" + selected.ID
+	}
+	msg := AppendDirectedMessage{RoomIdentity: req.RoomIdentity, Caller: req.Caller, ClientMessageID: req.OperationID, Text: req.Text, Directed: RoomDirected{Targets: []string{req.Target}, Category: "human_update", SourceRef: sourceRef}}
 	state, err := readPublishedRoom(m.roomDir(req.RoomID), req.RoomIdentity)
 	if err != nil {
 		return PostReceipt{}, err
@@ -226,10 +305,6 @@ func (m *roomManager) collaborationSupplement(ctx context.Context, req collabora
 			return PostReceipt{}, ErrConflict
 		}
 		return PostReceipt{RoomIdentity: req.RoomIdentity, Seq: receipt.Seq, ClientMessageID: req.OperationID}, nil
-	}
-	var c managedRoomConfig
-	if err = readSnapshot(filepath.Join(m.roomDir(req.RoomID), "room-config.json"), &c, maxPrivateFileBytes); err != nil {
-		return PostReceipt{}, err
 	}
 	if req.Target != c.Collaboration.Definition.Lead.MembershipID {
 		if req.Target != selected.Worker.MembershipID {

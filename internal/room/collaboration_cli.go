@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -19,6 +20,7 @@ question (worker): {"text":"business question","turn_number":CURRENT_TURN}; save
 question_read / publish_question (lead/operator): {"object_ref":"...","unit_ref":"...","question_ref":"..."}; publication uses only the saved original author and text.
 reply (operator): same refs plus source_seq of an explicit human reply_to the published question; alternatively text with stable --id publishes the selected saved question and records a real human reply. Answers are also recovered automatically; lead availability is not required. Business answers and technical approval never grant platform/backend permissions.
 status reads the current Assignment; checkpoint/delivery accept a JSON object from --input (default stdin).
+checkpoint, delivery, start, finish, stop, pause, continue, reconcile and constraints REQUIRE --id STABLE_ID. Reuse that exact ID and payload on retry; the ID is a CLI flag, not a JSON field.
 checkpoint input: {"checkpoint":{"stage":"impl","progress":"actual progress","branch":"task/name","commit":"exact revision"},"waiting":"explicit reason"}
 delivery input: {"delivery":{"base":"exact baseline","branch":"task/name","commit":"exact published revision","changes":["changed paths"],"verification_refs":["actual command/result references"],"dependencies":[],"unverified":[],"review_id":""}}
 A member may submit only its own worker checkpoint/delivery; the operator may record evidence. A delivery is pending technical verification; normal turn completion and input reads never complete the task.
@@ -57,6 +59,12 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 	}
 	if flags.NArg() != 0 || *assignment == "" && action != "control" && action != "constraints" {
 		return ErrRequest
+	}
+	switch action {
+	case "checkpoint", "delivery", "start", "finish", "stop", "pause", "continue", "reconcile", "constraints":
+		if *id == "" {
+			return fmt.Errorf("collaboration %s requires --id STABLE_ID; reuse the same ID and payload on retry: %w", action, ErrRequest)
+		}
 	}
 	inputProvided := false
 	flags.Visit(func(f *flag.Flag) {

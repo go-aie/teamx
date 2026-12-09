@@ -15,6 +15,7 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform/registry"
+	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
 type collaborationAccountKey struct{}
@@ -221,7 +222,7 @@ func (b *collaborationTaskBinding) VerifyVersion(ctx context.Context, t taskapi.
 }
 
 func (s *service) collaborationAdmitted(id MemberIdentity) bool {
-	if s.collaborationRun == nil {
+	if s.collaborationRun == nil || id == s.collaborationRun.Lead() {
 		return true
 	}
 	run := s.collaborationWorker(id)
@@ -264,7 +265,7 @@ func (m *roomManager) startCollaborationExecution(req collaborationExecutionRequ
 	}
 	if old, e := m.loadCollaborationExecution(req.RoomIdentity, req.AssignmentID); e == nil {
 		m.mu.Unlock()
-		if old.StartID != req.OperationID || old.JournalRevision != req.ExpectedRevision || !reflect.DeepEqual(old.Dependencies, req.Dependencies) {
+		if old.StartID != req.OperationID || old.JournalRevision != req.ExpectedRevision || !slices.Equal(old.Dependencies, req.Dependencies) {
 			return old.View(), ErrConflict
 		}
 		return old.View(), nil
@@ -341,6 +342,10 @@ func (m *roomManager) startCollaborationExecution(req collaborationExecutionRequ
 		m.mu.Unlock()
 		return collaboration.ExecutionView{}, ErrBusy
 	}
+	if e = m.bindCollaborationWorkerToolLocked(req, d, selected); e != nil {
+		m.mu.Unlock()
+		return collaboration.ExecutionView{}, e
+	}
 	rt := m.reserveRuntimeLocked(req.RoomIdentity)
 	record := collaboration.Execution{Version: 1, ControlRevision: 1, Initiator: req.Caller.ID, Assignment: selected.Assignment, StartID: req.OperationID, JournalRevision: req.ExpectedRevision, Revision: 1, Phase: "reserved", Baseline: baseline, Dependencies: req.Dependencies}
 	if len(constraints.Revisions) > 0 {
@@ -375,6 +380,39 @@ func (m *roomManager) startCollaborationExecution(req collaborationExecutionRequ
 		return runner.Snapshot().View(), e
 	}
 	return record.View(), e
+}
+
+// The selected repository account is part of the explicit execution scope.
+// Bind only its declared tool through the original owner before acquiring a
+// claim. Never inherit sibling tools, action grants or notification inputs.
+func (m *roomManager) bindCollaborationWorkerToolLocked(req collaborationExecutionRequest, d collaboration.Definition, selected collaborationMemberRecord) error {
+	typ, ok := m.platformCatalog.Types().LookupType(d.Root.Provider)
+	if !ok || typ.ToolType == "" {
+		return taskapi.ErrUnsupported
+	}
+	f, err := m.readToolBindingsLocked(req.RoomIdentity)
+	if err != nil {
+		return err
+	}
+	b := tool.Binding{AgentID: selected.Worker.AgentID, MembershipID: selected.Worker.MembershipID, Tool: typ.ToolType, PlatformID: d.PlatformID}
+	for _, old := range f.Disabled {
+		if old.AgentID == b.AgentID && old.MembershipID == b.MembershipID && old.Tool == b.Tool {
+			return ErrConflict // A saved revocation is never undone by dispatch.
+		}
+	}
+	for _, old := range f.Bindings {
+		if old.AgentID == b.AgentID && old.MembershipID == b.MembershipID && old.Tool == b.Tool {
+			if old.PlatformID != b.PlatformID {
+				return ErrConflict
+			}
+			return nil
+		}
+	}
+	_, waits, err := m.changeToolBindingLocked(context.Background(), toolBindingChange{ServiceEpoch: req.ServiceEpoch, RoomIdentity: req.RoomIdentity, Caller: req.Caller, ExpectedBindingRevision: new(uint64), Binding: b, Enabled: true, PlatformVersion: d.PlatformVersion})
+	if err == nil && len(waits) != 0 {
+		return ErrBusy
+	}
+	return err
 }
 
 func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req collaborationExecutionRequest, action string) (collaboration.ExecutionView, error) {

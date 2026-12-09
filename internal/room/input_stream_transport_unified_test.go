@@ -29,6 +29,7 @@ func TestUnifiedMCPAuthenticationOutputAndTerminalBarrier(t *testing.T) {
 	}
 	agent, _ := h.store.LoadAgent(s.storage.id)
 	agent.Turn.Status = "completed"
+	agent.Turn.EndKind = "end_turn"
 	if err := h.store.SaveAgent(agent); !errors.Is(err, inputstream.ErrBusy) {
 		t.Fatal("terminal barrier", err)
 	}

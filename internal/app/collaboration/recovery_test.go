@@ -189,3 +189,32 @@ func TestExecutionFailedHostCloseCannotResumeAsOperatorPause(t *testing.T) {
 		t.Fatal("retry did not release original responsibility", runner.Snapshot())
 	}
 }
+
+func TestExecutionRecoveryContinuePreservesPendingDelivery(t *testing.T) {
+	s := &executionSource{}
+	var starts atomic.Int32
+	r := executionFixture(t, s, ExecutionHost{Start: func(context.Context) error { starts.Add(1); return nil }})
+	if err := r.Begin(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	delivery := taskapi.Delivery{Base: "base", Commit: "version", Branch: "task/one", Changes: []string{"file"}, VerificationRefs: []string{"saved test result"}}
+	if err := r.Deliver(t.Context(), "saved-delivery", delivery); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Control(t.Context(), "pause-delivered", "pause", r.Snapshot().ControlRevision); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Control(t.Context(), "continue-delivered", "continue", r.Snapshot().ControlRevision); err != nil {
+		t.Fatal(err)
+	}
+	got := r.Snapshot()
+	if got.Phase != "delivery_ready" || got.Paused || !got.LocalSettled || got.DeliveryID != "saved-delivery" || got.Delivery.Commit != "version" || starts.Load() != 1 || s.acquired.Load() != 1 {
+		t.Fatal(got.View(), starts.Load())
+	}
+	if err := r.Finish(t.Context(), "accept-delivered", "operator", taskapi.CloseCompleted); err != nil {
+		t.Fatal(err)
+	}
+	if r.Snapshot().Phase != "completed" || s.transitioned.Load() != 1 {
+		t.Fatal(r.Snapshot().View())
+	}
+}

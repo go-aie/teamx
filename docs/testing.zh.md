@@ -414,3 +414,15 @@ G4 可选开发交付使用 `python3 build/gmail_delivery.py --output NEW_PRIVAT
 ## Agent 输入工作续办
 
 W1a–W4 的定向工程、真实模型任务、DSH 内部重试／故障换代／重启、桌面／手机控制及正常路径成本入口见 [W4 验收记录](implementation/agent-work-continuation-w4.zh.md)。真实验收使用隔离目录和各自 opt-in；模型、运行时与浏览器结果分别报告。成本采样需显式设置 `TEAMX_WORK_COST=1`，不会随普通核心回归默认运行。记录同时列出既有 e2e 编译限制和实际采用条件；被排除或跳过的测试不算通过。
+
+## Scion 协作 C4b 产品界面
+
+多任务任务／成员视图、原问题答复、控制／并发、手机／键盘及最终交付使用显式启用的确定性 Chromium 验收：
+
+```sh
+TEAMX_COLLABORATION_UI_BROWSER=1 \
+TEAMX_COLLABORATION_SCREENSHOTS_DIR="$PWD/.local/c4b-ui-evidence" \
+go test -race ./internal/room -run '^TestCollaborationUI' -count=1 -timeout=6m
+```
+
+模型及任务源为受控组件；原 HTTP／Room／成员／输入和 Runner owner 保留实际路径。`multi-report.json`、截图与日志关联同一协作、任务和 Assignment。不开启开关时浏览器跳过，不能计为通过。范围、失败修复及 core／Scion SDK 资源候选见 [C4b 实施记录](implementation/scion-collaboration-c4b.zh.md)，真实模型／Hub 和日常部署属于 C5。

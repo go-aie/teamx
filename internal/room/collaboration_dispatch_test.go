@@ -229,6 +229,23 @@ func TestCollaborationDispatchOverlapAndSuccessor(t *testing.T) {
 	if workers[0] == workers[1] {
 		t.Fatal("worker identity reused")
 	}
+	m.mu.Lock()
+	bindings, bindingErr := m.readToolBindingsLocked(req.RoomIdentity)
+	m.mu.Unlock()
+	if bindingErr != nil {
+		t.Fatal(bindingErr)
+	}
+	for _, worker := range workers {
+		found := false
+		for _, binding := range bindings.Bindings {
+			if binding.AgentID == worker.AgentID && binding.MembershipID == worker.MembershipID && binding.Tool == "scion" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("automatically started worker has no selected repository tool", worker)
+		}
+	}
 	j := waitDispatch(t, m, req, func(j collaborationJournal) bool { return len(j.Assignments) == 2 })
 	var b collaborationMemberRecord
 	for _, a := range j.Assignments {
