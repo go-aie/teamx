@@ -18,6 +18,7 @@ func TestExecutionNoticeSeparatesRecoveryAndOperatorDiagnostics(t *testing.T) {
 		{MemberStatus{Status: "recovering", Error: "internal failure"}, "session_recovering"},
 		{MemberStatus{Status: "backend_blocked", SessionResetRequired: true, Error: "internal failure"}, "session_unavailable"},
 		{MemberStatus{Status: "checkpoint_failed", Error: "internal failure"}, "state_unavailable"},
+		{MemberStatus{Status: "work_blocked"}, "work_blocked"},
 		{MemberStatus{Error: "automatic Session recovery blocked: 1 action outcomes require inspection"}, "action_outcome_unknown"},
 		{MemberStatus{Error: dsh.ErrAuthentication.Error()}, "model_authentication"},
 		{MemberStatus{Error: dsh.ErrRateLimited.Error()}, "model_rate_limited"},

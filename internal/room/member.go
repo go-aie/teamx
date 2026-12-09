@@ -289,6 +289,9 @@ func (m *MemberAgent) status() MemberStatus {
 					v.Reason = "paused"
 				}
 			}
+			if result.Status == "idle" && v.State == "blocked" && v.Reason != "waiting_for_stop_settlement" {
+				result.Status = "work_blocked"
+			}
 		}
 	}
 	result.Notice = executionNotice(result)

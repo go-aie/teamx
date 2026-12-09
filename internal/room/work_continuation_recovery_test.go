@@ -26,6 +26,30 @@ func continuationRecoveryConfig(f *continuationSchedulerFixture, m *MemberAgent,
 	m.CheckContinuation = func(context.Context) error { return f.svc.checkSessionRecovery(f.id) }
 }
 
+func TestWorkContinuationBlockedStatusPreservesSchedulingAndDiagnostics(t *testing.T) {
+	f := continuationSchedulerWith(t, continuationRecoveryConfig)
+	a := f.attempt(t)
+	readInputStream(t, a.input, "request", roomStreamRef(f.id), 20, true)
+	f.finish <- errors.New("runtime inspection failed")
+	f.settled(t, 1)
+	// Acknowledging the scheduling pause clears the current error, while the
+	// unresolved work still owns admission and retains the original failure.
+	list := f.h.list(t)
+	n := UnreadChanged{MemberIdentity: f.id, Revision: list.Revision, LatestSeq: list.LatestSeq,
+		NewestUnreadSeq: list.Members[0].NewestUnreadSeq, UnreadCount: list.Members[0].UnreadCount}
+	s := controlMember(t, f.h, f.addr, f.id, "run", n, false, false)
+	if s.Active || s.Paused || s.Status != "work_blocked" || s.WorkContinuation == nil || s.WorkContinuation.State != "blocked" ||
+		s.Error != "" || s.Notice == nil || s.Notice.Code != "work_blocked" || !strings.Contains(s.WorkContinuation.Reason, "runtime inspection failed") {
+		t.Fatal("blocked retained work was presented as idle", s)
+	}
+	f.advance(time.Hour)
+	f.quiet(t)
+	paused, err := f.addr.Call[MemberStatus](f.h.ctx, ControlMember{MemberIdentity: f.id, Action: "pause"})
+	if err != nil || paused.Status != "paused" || !paused.Paused {
+		t.Fatal("explicit pause must retain priority", paused, err)
+	}
+}
+
 func TestWorkContinuationRecoveryEmptyInboxAndThreshold(t *testing.T) {
 	for _, threshold := range []bool{false, true} {
 		t.Run(map[bool]string{false: "failure", true: "threshold"}[threshold], func(t *testing.T) {

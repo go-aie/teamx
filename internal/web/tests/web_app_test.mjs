@@ -5045,3 +5045,32 @@ test("exhausted input work exposes finite retry without unread messages", async 
   assert.equal(api.calls.filter(call=>call.path==="/v1/member/run").length,1);
   assert.equal(api.calls.some(call=>call.path==="/v1/send"),false);
 });
+
+for (const status of ["idle", "work_blocked"]) test(`blocked input work shows failure and original diagnostic (${status})`, async () => {
+  const api=server([makeRoom("A")]);
+  const reason="DSH member paused; inspect backend failure before continuing\nexecution exit status 1";
+  const member={agent_id:"reviewer",membership_id:"generation-reviewer",status,unread_count:3,runner:{profile:"runtime"},
+    execution:{active:false,paused:false,work_continuation:{work_id:"saved-work",revision:3,state:"blocked",reason},agent:{turn_number:2,turn:{status:"failed",error:reason}}}};
+  api.hook=(path,data)=>{
+    if(path==="/v1/member/list")return {members:[structuredClone(member)]};
+    if(path==="/v1/member/activity")return {member:structuredClone(member)};
+    if(path==="/v1/member/run"){
+      assert.equal(data.membership_id,member.membership_id);
+      assert.equal(data.retry,true);
+      return structuredClone(member.execution);
+    }
+  };
+  const ui=await launch(api);
+  const row=ui.el("members").children[0];
+  assert.equal(row.querySelector(".member-status").textContent,"处理受阻");
+  assert.equal(row.querySelector(".member-summary").dataset.state,"error");
+  await row.querySelector(".member-summary").emit("click");await settle();
+  assert.equal(ui.el("agent-status").textContent,"处理受阻");
+  assert.match(ui.el("agent-error").textContent,/处理受阻/);
+  assert.equal(ui.el("agent-diagnostics").hidden,false);
+  assert.equal(ui.el("agent-diagnostic-error").textContent,reason);
+  const retry=ui.el("agent-actions").children.find(button=>button.textContent==="启用");
+  assert.ok(retry);await retry.emit("click");await settle();
+  assert.equal(api.calls.filter(c=>c.path==="/v1/member/run").length,1);
+  assert.equal(api.calls.some(c=>c.path==="/v1/send"),false);
+});

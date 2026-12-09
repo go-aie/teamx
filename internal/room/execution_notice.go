@@ -56,6 +56,9 @@ func executionNotice(s MemberStatus) *ExecutionNotice {
 	if notice := inboxRecoveryNotice(s); notice != nil {
 		return notice
 	}
+	if s.Status == "work_blocked" {
+		return &ExecutionNotice{Code: "work_blocked", Message: "本次处理受阻，输入材料已保留。请查看诊断详情，处理原因后重试。"}
+	}
 	if s.Error == "" {
 		return nil
 	}
