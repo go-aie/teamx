@@ -43,7 +43,21 @@ func (m *MemberAgent) requestSessionChange(request func(context.Context, MemberI
 		defer m.observeStatus()
 		m.rotationRequest = false
 		if errors.Is(err, ErrBusy) || errors.Is(err, ErrConflict) {
-			m.rotationNext = m.now().Add(100 * time.Millisecond)
+			// Keep one short retry for ordinary admission races. Persistent
+			// contention uses the existing durable backoff, without allocating a
+			// different operation or resetting earlier recovery attempts.
+			m.lastError = "automatic rotation admission: " + err.Error()
+			if m.sessionRecovery != nil && m.sessionRecovery.Stage == "admission" {
+				m.deferSessionChange("admission", m.lastError, true)
+			} else {
+				if m.sessionRecovery == nil {
+					m.sessionRecovery = &sessionRecovery{}
+				}
+				m.sessionRecovery.Stage, m.sessionRecovery.Error = "admission", m.lastError
+				m.rotationNext = m.now().Add(100 * time.Millisecond)
+				m.sessionRecovery.NextAt = m.rotationNext
+				_ = m.persistScheduling(m.enabled, m.turnsUsed)
+			}
 		}
 		if err != nil && !errors.Is(err, ErrBusy) && !errors.Is(err, ErrConflict) && !errors.Is(err, ErrClosing) {
 			m.lastError = "automatic rotation admission: " + err.Error()

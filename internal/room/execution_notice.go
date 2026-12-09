@@ -17,6 +17,42 @@ func (m *MemberAgent) recoveringSession() bool {
 		(m.sessionRecovery == nil || !m.sessionRecovery.Blocked)
 }
 
+// Presentation of existing scheduling gates, not another recovery state machine.
+// A startup fault pause is distinct from the durable user enable/pause intent.
+func (m *MemberAgent) recoveryWaitNotice() *ExecutionNotice {
+	if m.rotation != nil && (m.rotation.Status == "waiting" || m.rotation.Status == "closing") {
+		return nil
+	}
+	if m.inputStatus != nil && m.inputStatus.Blocked != "" {
+		return &ExecutionNotice{Code: "recovery_check_failed", Message: "恢复受阻，输入或操作结果尚未通过核验。记录已保留，请查看诊断详情。"}
+	}
+	if v := m.pendingContinuation(); v != nil && v.State == "blocked" {
+		return &ExecutionNotice{Code: "recovery_check_failed", Message: "恢复受阻，本次处理需要检查。输入材料已保留，请查看诊断详情。"}
+	}
+	if m.CapabilityReady != nil && !m.CapabilityReady() {
+		return &ExecutionNotice{Code: "session_recovering", Message: "正在等待运行环境或任务就绪，之后自动检查恢复。"}
+	}
+	if m.RecoveryPending && !m.recoveryArmed || m.ExecutionFrozen != nil && m.ExecutionFrozen.Load() {
+		return &ExecutionNotice{Code: "session_recovering", Message: "正在等待服务就绪，之后自动检查恢复。"}
+	}
+	if r := m.sessionRecovery; r != nil && r.NextAt.After(m.now()) {
+		message := "助理正在等待自动恢复，下次重试 " + r.NextAt.Format(time.RFC3339) + "。"
+		if r.Stage == "admission" {
+			message = "恢复暂未获准执行，下次检查 " + r.NextAt.Format(time.RFC3339) + "。"
+		}
+		return &ExecutionNotice{Code: "session_recovering", Message: message}
+	}
+	if v := m.pendingContinuation(); v != nil {
+		if v.NextAt.After(m.now()) {
+			return &ExecutionNotice{Code: "session_recovering", Message: "正在等待本次处理的续办时间，之后自动检查恢复。"}
+		}
+		if m.inboxPolling || m.inputStatus == nil {
+			return &ExecutionNotice{Code: "session_recovering", Message: "正在核验输入和操作结果，完成后再恢复。"}
+		}
+	}
+	return nil
+}
+
 // Safe authored messages are separate from the full error chain retained for
 // diagnostics. Saved snapshots contain strings, so only known diagnostics are
 // recognized; unrecognized text is never copied into the user-facing message.

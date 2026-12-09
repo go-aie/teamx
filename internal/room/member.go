@@ -295,6 +295,21 @@ func (m *MemberAgent) status() MemberStatus {
 		}
 	}
 	result.Notice = executionNotice(result)
+	if result.Status == "recovering" {
+		if notice := m.recoveryWaitNotice(); notice != nil {
+			result.Notice = notice
+			if notice.Code == "recovery_check_failed" {
+				result.Status = "backend_blocked"
+				if m.inputStatus != nil && m.inputStatus.Blocked != "" {
+					if result.Error == "" {
+						result.Error = m.inputStatus.Blocked
+					} else if !strings.Contains(result.Error, m.inputStatus.Blocked) {
+						result.Error += "\n" + m.inputStatus.Blocked
+					}
+				}
+			}
+		}
+	}
 	return result
 }
 
@@ -578,7 +593,7 @@ func (m *MemberAgent) pollInbox() {
 		// another poll here would repeatedly withdraw a continuation whose
 		// settlement check takes longer than the polling interval. The granted
 		// turn still passes CheckContinuation before it can start.
-		if !m.active && m.request != nil && m.pendingContinuation() != nil {
+		if !m.active && (m.request != nil || m.rotationRequest) && m.pendingContinuation() != nil {
 			return
 		}
 		m.inboxPolling = true

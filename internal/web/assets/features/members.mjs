@@ -534,7 +534,7 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
     notice("agent-enable-hint", effects.length ? `启用将${effects.join("，并")}。` : "");
     notice("agent-error", executionMessage(member));
     $("agent-error").classList.toggle("form-error", !isExecutionPending(member) && !(execution?.inbox_recovery || execution?.input_recovery));
-    renderDiagnostics("agent", recovering(member) ? "" : memberExecutionDiagnostic(member));
+    renderDiagnostics("agent", memberExecutionDiagnostic(member));
     if (memberToolsView?.cli) {
       const signature = JSON.stringify([state.connected, state.catalogConnected, discussionBusy()]);
       if (memberToolsView.availability !== signature) {
@@ -833,7 +833,7 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
     notice("activity-execution-error", executionMessage(member));
     $("activity-execution-error").classList.toggle("form-error", !isExecutionPending(member) && !(execution?.inbox_recovery || execution?.input_recovery));
     const live = !!data.current_output, output = data.current_output || data.last_output;
-    renderDiagnostics("activity", recovering(member) ? "" : [...new Set([memberExecutionDiagnostic(member), output?.error, rotation?.error].filter(Boolean))].join("\n"));
+    renderDiagnostics("activity", [...new Set([memberExecutionDiagnostic(member), output?.error, rotation?.error].filter(Boolean))].join("\n"));
     if (!output) {
       $("activity-output").hidden = true;
       $("activity-jump-latest").hidden = true;

@@ -76,7 +76,8 @@ test("Session recovery shows progress with pause and keeps internal failures in 
   assert.equal(ui.el("agent-status").textContent,"正在恢复");
   assert.equal(ui.el("agent-status").classList.contains("running"),true);
   assert.equal(ui.el("agent-error").classList.contains("form-error"),false);
-  assert.equal(ui.el("agent-diagnostics").hidden,true);
+  assert.equal(ui.el("agent-diagnostics").hidden,false);
+  assert.equal(ui.el("agent-diagnostic-error").textContent,raw);
   assert.equal(ui.el("agent-enable-hint").hidden,true);
   assert.equal(ui.el("agent-actions").children[0].textContent,"暂停");
   assert.equal(ui.el("execution-hint").dataset.phase,"recovering");
@@ -87,14 +88,17 @@ test("Session recovery shows progress with pause and keeps internal failures in 
   assert.equal(ui.el("activity-status").textContent,"正在恢复");
   assert.equal(ui.el("activity-execution-error").classList.contains("form-error"),false);
   assert.equal(ui.el("activity-output-error").hidden,true);
-  assert.equal(ui.el("activity-diagnostics").hidden,true);
+  assert.equal(ui.el("activity-diagnostics").hidden,false);
 
   member.execution.session_recovery={stage:"backend",attempts:3,next_at:"2026-11-25T09:30:00Z"};
   member.execution.notice.message="助理正在等待自动恢复，下次重试 2026-11-25T09:30:00Z。";
+  member.execution.work_continuation={state:"pending",next_at:"2099-01-01T00:00:00Z"};
   await ui.refresh();await settle();
   assert.match(ui.el("agent-error").textContent,/等待自动恢复/);
   assert.equal(ui.el("agent-enable-hint").hidden,true);
   assert.equal(ui.el("agent-actions").children[0].textContent,"暂停");
+  assert.equal(ui.el("agent-diagnostics").hidden,false);
+  delete member.execution.work_continuation;
 
   member.status="backend_blocked";
   member.execution.notice={code:"session_unavailable",message:"助理暂时无法恢复。对话和任务记录已保留，可查看诊断详情。"};

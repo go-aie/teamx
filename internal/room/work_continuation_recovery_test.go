@@ -201,12 +201,16 @@ func TestWorkContinuationRecoveryExhaustionDoesNotPrepareBackend(t *testing.T) {
 // Reopen the actual directory and original production startup reconciliation.
 // Only the component and its independently stored settlement evidence are controlled.
 func TestWorkContinuationRecoveryStartup(t *testing.T) {
-	for _, mode := range []string{"normal", "interrupted", "interrupted-reset", "prepared", "paused", "stop-intent", "unsettled", "hard-cancel", "hard-cancel-window", "workspace"} {
+	for _, mode := range []string{"normal", "interrupted", "interrupted-reset", "configuration-upgrade", "configuration-limit-upgrade", "configuration-request-limit-upgrade", "prepared", "paused", "stop-intent", "unsettled", "hard-cancel", "hard-cancel-window", "workspace"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newContinuationSchedulerFixture(t)
 			a := f.attempt(t)
 			readInputStream(t, a.input, "read", roomStreamRef(f.id), 20, true)
-			f.finish <- &dsh.StopError{Reason: "max_tokens"}
+			reason := "max_tokens"
+			if mode == "configuration-request-limit-upgrade" {
+				reason = "max_turn_requests"
+			}
+			f.finish <- &dsh.StopError{Reason: reason}
 			s := f.settled(t, 1)
 			root := s.WorkContinuation.WorkID
 			if mode == "paused" {
@@ -223,6 +227,9 @@ func TestWorkContinuationRecoveryStartup(t *testing.T) {
 				snapshot.Turn.Status = "running"
 				snapshot.Turn.EndKind = ""
 				snapshot.Turn.Error = ""
+			}
+			if mode == "configuration-upgrade" {
+				snapshot.Turn.Status, snapshot.Turn.EndKind, snapshot.Turn.Error = "interrupted", "cancelled", "context canceled"
 			}
 			if mode == "hard-cancel" || mode == "hard-cancel-window" {
 				snapshot.Turn.Status = "interrupted"
@@ -301,6 +308,9 @@ func TestWorkContinuationRecoveryStartup(t *testing.T) {
 				t.Fatal(err)
 			}
 			svc := &service{ctx: f.h.ctx, store: f.h.store, room: f.h.addr, info: ServiceInfo{RoomIdentity: f.h.id, ServiceEpoch: "reopened-service"}, unifiedInputs: true, inputAdapters: storageAdapters(), targets: map[string]actorx.Addr{}, dshProfiles: map[string]dshProfile{state.Members[0].Runner.Profile: {}}, cliPath: os.Args[0], endpoint: "http://127.0.0.1:1", maxTurns: 16}
+			if strings.HasPrefix(mode, "configuration-") {
+				svc.dshProfiles[state.Members[0].Runner.Profile] = dshProfile{BinaryPath: os.Args[0], Workspace: t.TempDir(), Instructions: "updated public instructions"}
+			}
 			if mode == "workspace" {
 				svc.workspaceOperationID = strings.Repeat("d", 32)
 			}
@@ -309,6 +319,9 @@ func TestWorkContinuationRecoveryStartup(t *testing.T) {
 			}
 			if err := svc.loadMembers(state); err != nil {
 				t.Fatal(err)
+			}
+			if strings.HasPrefix(mode, "configuration-") && (!svc.recovered[0].recovery || svc.recovered[0].backendResume || !strings.Contains(svc.recovered[0].blocked, "requires settled Session rotation")) {
+				t.Fatal("configuration mismatch did not require safe recovery", svc.recovered[0])
 			}
 			m := svc.newMember(f.id, state.Members[0].Runner, svc.recovered[0].state).(*MemberAgent)
 			access, _, _ := accessFixture(t)
@@ -358,8 +371,15 @@ func TestWorkContinuationRecoveryStartup(t *testing.T) {
 			}
 			next := f.attempt(t)
 			work := inspectContinuation(t, next.input)
-			if work.WorkID != root || work.AutoResumeAttempts != 1 || (next.input.execution.Generation == s.CurrentGeneration) == (mode == "interrupted-reset") {
+			rotated := mode == "interrupted-reset" || strings.HasPrefix(mode, "configuration-")
+			if work.WorkID != root || work.AutoResumeAttempts != 1 || (next.input.execution.Generation == s.CurrentGeneration) == rotated {
 				t.Fatal(work)
+			}
+			if strings.HasPrefix(mode, "configuration-") {
+				after, err := os.ReadFile(filepath.Join(dir, "backend.json"))
+				if err != nil || string(after) != string(data) {
+					t.Fatal("upgrade rewrote old backend evidence", err)
+				}
 			}
 			f.finish <- nil
 			number := uint64(2)

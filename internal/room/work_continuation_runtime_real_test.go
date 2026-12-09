@@ -3,6 +3,7 @@
 package room
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/go-aie/actorx"
 	"github.com/go-aie/teamx/internal/agent/dsh"
+	"github.com/go-aie/teamx/internal/agent/srt"
 )
 
 // Real DSH/ACP, formal input/flush/confirmation, shell and owned process cleanup.
@@ -36,7 +38,7 @@ func TestWorkContinuationRealRuntimeFailure(t *testing.T) {
 	defer imageRealReport(t, out, report)
 	t.Setenv("TEAMX_WORK_FIXTURE_KEY", "synthetic-work-continuation")
 	rows := []map[string]any{}
-	for _, mode := range []string{"mcp-internal-retry", "mcp", "cli-restart"} {
+	for _, mode := range []string{"mcp-internal-retry", "mcp", "cli-restart", "instructions-upgrade"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := filepath.Join(out, mode)
 			workspace := filepath.Join(dir, "workspace")
@@ -77,7 +79,7 @@ func TestWorkContinuationRealRuntimeFailure(t *testing.T) {
 				mu.Lock()
 				traces = append(traces, map[string]any{"continuation": continuation, "tool_results": tools})
 				mu.Unlock()
-				if !independent && !continuation && tools >= 2 && (mode != "mcp-internal-retry" || failures.Load() < 2) {
+				if !independent && !continuation && tools >= 2 && mode != "instructions-upgrade" && (mode != "mcp-internal-retry" || failures.Load() < 2) {
 					failures.Add(1)
 					w.Header().Set("Content-Type", "application/json")
 					if mode == "mcp-internal-retry" {
@@ -90,6 +92,9 @@ func TestWorkContinuationRealRuntimeFailure(t *testing.T) {
 				}
 				delta := map[string]any{"role": "assistant", "content": "WORK_CONTINUATION_DONE"}
 				finish := "stop"
+				if mode == "instructions-upgrade" && !independent && !continuation && tools >= 2 {
+					finish = "length"
+				}
 				if tools < 2 {
 					name := "bash"
 					args := map[string]any{"command": "printf committed >> effect.txt", "description": "Commit local acceptance effect once"}
@@ -118,8 +123,19 @@ func TestWorkContinuationRealRuntimeFailure(t *testing.T) {
 					}
 					if independent {
 						if tools == 0 {
-							args = map[string]any{"command": `"$TEAMX_CLI" inbox read --stream ` + roomStreamRef(MemberIdentity{RoomIdentity: id.RoomIdentity, AgentID: "B", MembershipID: "generation-B"}), "description": "Read independent member input"}
-							name = "bash"
+							stream := roomStreamRef(MemberIdentity{RoomIdentity: id.RoomIdentity, AgentID: "B", MembershipID: "generation-B"})
+							if mode == "cli-restart" {
+								args = map[string]any{"command": `"$TEAMX_CLI" inbox read --stream ` + stream, "description": "Read independent member input"}
+								name = "bash"
+							} else {
+								name = ""
+								for _, tool := range q.Tools {
+									if strings.HasSuffix(tool.Function.Name, "inbox_read") {
+										name = tool.Function.Name
+									}
+								}
+								args = map[string]any{"stream_ref": stream}
+							}
 						} else {
 							args = map[string]any{"command": "printf B >> independent.txt", "description": "Independent local effect"}
 							name = "bash"
@@ -163,6 +179,26 @@ func TestWorkContinuationRealRuntimeFailure(t *testing.T) {
 			access.internal, access.public = endpoint, endpoint
 			server.Start()
 			defer server.Close()
+			var execution *srt.Factory
+			if release := os.Getenv("TEAMX_RUNNING_INPUT_RELEASE"); release != "" && os.Getenv("TEAMX_RUNNING_INPUT_SRT") == "1" {
+				if os.Geteuid() == 0 {
+					t.Fatal("SRT acceptance requires an ordinary UID")
+				}
+				config, err := srt.InstalledConfig(release, []string{dir}, []string{endpoint, upstream.URL})
+				if err != nil {
+					t.Fatal(err)
+				}
+				execution = srt.New(config)
+				if err := execution.Check(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				routed, err := execution.RouteEndpoint(endpoint)
+				if err != nil {
+					t.Fatal(err)
+				}
+				access.disabled, access.executionRequiresAuth, access.executionOrigin = false, true, routed
+				report["srt"] = true
+			}
 			profile := dshProfile{BinaryPath: cfg.Runtime.DSH.BinaryPath, BinaryArgs: cfg.Runtime.DSH.BinaryArgs, Artifact: cfg.Runtime.DSH.Artifact, Workspace: workspace, Instructions: "Execute only the controlled local acceptance tools. Never send messages or use external platforms.", Model: dsh.ModelConfig{Protocol: "openai-completions", BaseURL: upstream.URL + "/v1", ModelID: "fixture", APIKeyEnv: "TEAMX_WORK_FIXTURE_KEY"}}
 			independentProfile := profile
 			independentProfile.Model.ModelID = "independent"
@@ -178,7 +214,11 @@ func TestWorkContinuationRealRuntimeFailure(t *testing.T) {
 				if mode == "cli-restart" {
 					inboxMode = "cli"
 				}
-				svc, err = startService(filepath.Join(dir, "room"), id.RoomID, serviceConfig{unifiedInputs: true, persistentScheduling: true, access: access, endpoint: endpoint, cliPath: productionFixtureCLI(t), maxTurns: 16, inboxMode: inboxMode, dshTurnTimeout: 4 * time.Minute, dshProfiles: map[string]dshProfile{state.Members[0].Runner.Profile: profile, "independent": independentProfile}}, func(s *service, state RoomSnapshot) error {
+				config := serviceConfig{unifiedInputs: true, persistentScheduling: true, access: access, endpoint: endpoint, cliPath: runningInputCLI(t), maxTurns: 16, inboxMode: inboxMode, dshTurnTimeout: 4 * time.Minute, dshProfiles: map[string]dshProfile{state.Members[0].Runner.Profile: profile, "independent": independentProfile}}
+				if execution != nil {
+					config.execution = execution.ForSpace(access.space.OwnerUserID, access.space.SpaceID)
+				}
+				svc, err = startService(filepath.Join(dir, "room"), id.RoomID, config, func(s *service, state RoomSnapshot) error {
 					if err := s.loadMembers(state); err != nil {
 						return err
 					}
@@ -259,7 +299,7 @@ func TestWorkContinuationRealRuntimeFailure(t *testing.T) {
 				report["cases"] = rows
 				return
 			}
-			if first.Agent.Turn.Status != "failed" || first.WorkContinuation == nil || first.WorkContinuation.AutoResumeAttempts != 0 || failures.Load() < 2 {
+			if first.Agent.Turn.Status != "failed" || first.WorkContinuation == nil || first.WorkContinuation.AutoResumeAttempts != 0 || mode != "instructions-upgrade" && failures.Load() < 2 {
 				t.Fatal("missing final upstream failure", first, failures.Load())
 			}
 			root := first.WorkContinuation.WorkID
@@ -267,7 +307,8 @@ func TestWorkContinuationRealRuntimeFailure(t *testing.T) {
 			if err != nil || room.Members[0].ReadThrough != 1 {
 				t.Fatal("failure preceded formal confirmation", room, err)
 			}
-			if mode == "cli-restart" {
+			var oldEvidence []byte
+			if mode == "cli-restart" || mode == "instructions-upgrade" {
 				closeCtx, closeCancel := context.WithTimeout(context.Background(), 30*time.Second)
 				err := svc.close(closeCtx)
 				closeCancel()
@@ -275,7 +316,19 @@ func TestWorkContinuationRealRuntimeFailure(t *testing.T) {
 				if !backendCleanupSettled(err) {
 					t.Fatal("restart before shutdown settled", err)
 				}
+				if mode == "instructions-upgrade" {
+					oldEvidence, err = os.ReadFile(filepath.Join(oldDir, "backend.json"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					guide := dshAgentGuide
+					dshAgentGuide += "\nPublic instructions updated during isolated upgrade acceptance."
+					defer func() { dshAgentGuide = guide }()
+				}
 				start()
+				if mode == "instructions-upgrade" && (!svc.recovered[0].recovery || svc.recovered[0].backendResume || !strings.Contains(svc.recovered[0].blocked, "requires settled Session rotation")) {
+					t.Fatal("changed public instructions bypassed compatibility check", svc.recovered[0])
+				}
 				if err := svc.resumeMembers(ctx); err != nil {
 					t.Fatal(err)
 				}
@@ -283,6 +336,12 @@ func TestWorkContinuationRealRuntimeFailure(t *testing.T) {
 			done := waitMember(t, ctx, svc.target(id.MembershipID), id, func(s MemberStatus) bool { return !s.Active && s.Agent.TurnNumber == 2 })
 			if done.Agent.Turn.Status != "completed" || done.Agent.Turn.WorkID != root || done.WorkContinuation != nil || done.CurrentGeneration == first.CurrentGeneration || opens.Load() != 2 {
 				t.Fatal("real continuation failed", done, opens.Load())
+			}
+			if mode == "instructions-upgrade" {
+				after, err := os.ReadFile(filepath.Join(oldDir, "backend.json"))
+				if err != nil || !bytes.Equal(oldEvidence, after) {
+					t.Fatal("upgrade rewrote original backend evidence", err)
+				}
 			}
 			effect, err := os.ReadFile(filepath.Join(workspace, "effect.txt"))
 			if err != nil || string(effect) != "committed" {

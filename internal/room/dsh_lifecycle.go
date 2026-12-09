@@ -323,11 +323,15 @@ func (s *service) inspectBackendRecovery(opts SessionOptions, runner RunnerConfi
 			result.recovery = agent.Turn != nil && agent.Turn.Status == "failed" && recoverableDSHHistory(agent) && localReset()
 			result.notice = "DSH original session will resume lazily using current tool identity"
 			opts.CLIPath, opts.CLIEnv = s.cliPath, s.toolEnv(opts.MemberIdentity)
-			if config, configErr := b.componentOptions(opts, ref); configErr == nil && config.BinaryPath != "" {
+			config, configErr := b.componentOptions(opts, ref)
+			if configErr != nil {
+				result.resume, result.recovery = false, false
+				result.blocked = "DSH recovery configuration unavailable: " + configErr.Error()
+			} else if config.BinaryPath != "" {
 				if configErr = b.selectedFactory().CheckResumeConfig(launchOptions(config)); configErr != nil {
 					result.blocked = "DSH configuration requires settled Session rotation: " + configErr.Error()
 					result.resume = false
-					result.recovery = rotationReady && recoverableDSHHistory(agent) && localReset()
+					result.recovery = rotationReady && (recoverableDSHHistory(agent) || errors.Is(configErr, dsh.ErrRecoveryUnsupported) && s.limitedInputWork(agent)) && localReset()
 				}
 			}
 		}
@@ -359,6 +363,21 @@ func (s *service) inspectBackendRecovery(opts SessionOptions, runner RunnerConfi
 		}
 	}
 	return result, nil
+}
+
+// A pure structured limit leaves a healthy Session and an unfinished input
+// root. After a configuration upgrade that Session cannot be resumed, but the
+// exact saved work can use the existing settled rotation. EndKind is authored
+// only after workEndKind rejects mixed cleanup/protocol/storage failures.
+func (s *service) limitedInputWork(a AgentSnapshot) bool {
+	t := a.Turn
+	if !s.unifiedInputs || t == nil || t.Status != "failed" || t.StopIntent == stopIntentUser ||
+		(t.EndKind != "max_tokens" && t.EndKind != "max_turn_requests") {
+		return false
+	}
+	v := s.store.continuationStatus(a.MemberIdentity)
+	return v != nil && v.State != "blocked" && v.AutoResumeAttempts < 3 &&
+		v.WorkID == t.WorkID && v.Execution == workExecution(t)
 }
 
 func (b dshBackend) activity(id MemberIdentity, active bool) (backendActivity, error) {
