@@ -2,20 +2,22 @@ import { compactViewport } from "../client.mjs";
 import { createFolderIcon, createSettingsIcon } from "../icons.mjs";
 
 // One registry drives desktop shortcuts and the complete conversation menu.
-export function createConversationTools({ env, runtime, roomsUI, layoutUI, filesUI, calendarUI, environmentUI }) {
+export function createConversationTools({ env, runtime, roomsUI, layoutUI, filesUI, calendarUI, environmentUI, collaborationUI }) {
   const { document, window } = env, { $, state } = runtime;
   const tools = [
     {key:"files", label:"文件", shortcut:"conversation-files", action:"conversation-open-files", open:opener=>filesUI.open(opener), active:()=>filesUI.isOpen},
     {key:"calendar", label:"日历", shortcut:"conversation-calendar", action:"conversation-open-calendar", open:()=>calendarUI.open(), active:()=>calendarUI.visible()},
     {key:"environment", label:"电脑", shortcut:"conversation-environment", action:"conversation-open-environment", open:opener=>environmentUI.open(opener), active:()=>environmentUI.isOpen},
     {key:"settings", label:"设置", shortcut:"conversation-details", action:"conversation-open-details", open:()=>layoutUI.toggleDetails(), active:()=>layoutUI.membersPanelOpen()},
+    {key:"collaboration", get label(){return roomsUI.selectedEntry()?.collaboration?'任务与协作':'协作开发';}, shortcut:"collaboration-open", action:"conversation-open-collaboration", open:()=>collaborationUI.open(), active:()=>collaborationUI.isOpen},
   ];
   const preferences = new Map();
   let key = "", pinned = {}, storage;
   try { storage = env.localStorage; } catch { /* Preferences also work in memory. */ }
 
   const available = tool => (tool.key !== "calendar" || roomsUI.isDirect()) &&
-    (tool.key !== "environment" || !state.deploymentManaged);
+    (tool.key !== "environment" || !state.deploymentManaged) &&
+    (tool.key !== "collaboration" || state.managed && !!roomsUI.selectedEntry());
   const visibleTools = () => tools.filter(available);
   function load() {
     const next = JSON.stringify(["teamx.conversation-tools", state.installationID || "", state.operator]);
@@ -36,11 +38,12 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
     const mobile = compactViewport(window);
     for (const tool of tools) {
       const enabled = available(tool), shortcut = $(tool.shortcut), action = $(tool.action), pin = $(`conversation-pin-${tool.key}`);
-      shortcut.hidden = mobile || !enabled || !pinned[tool.key]; shortcut.disabled = !state.info;
+      shortcut.hidden = mobile || !enabled || !pinned[tool.key]; shortcut.disabled = !state.info || tool.key === "collaboration" && !state.catalogConnected;
       shortcut.setAttribute("aria-expanded", String(tool.active()));
       $(`conversation-tool-${tool.key}`).hidden = !enabled;
-      action.disabled = !state.info; action.setAttribute("aria-expanded", String(tool.active()));
+      action.disabled = shortcut.disabled; action.setAttribute("aria-expanded", String(tool.active()));
       action.setAttribute("aria-label", tool.label); action.title = tool.label;
+      if(tool.key === "collaboration") action.querySelector("span").textContent = tool.label;
       pin.hidden = mobile; pin.setAttribute("aria-checked", String(pinned[tool.key]));
       const label = `${pinned[tool.key] ? "取消固定" : "固定"}${tool.label}`;
       pin.setAttribute("aria-label", label); pin.title = label;

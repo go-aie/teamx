@@ -175,6 +175,9 @@ func TestCollaborationUIMultiBrowser(t *testing.T) {
 	f.tasks[3].Kind = "task"
 	f.tasks[3].Relations = append(f.tasks[3].Relations, taskapi.Relation{Kind: "blocked_by", Target: &f.tasks[2].Ref, State: taskapi.Open})
 	f.mu.Unlock()
+	m.defaultRuntime = m.teams["software-development"].Runtime
+	m.teams = map[string]teamDefinition{}
+	m.publishRoomsCatalogLocked()
 	var source RoomIdentity
 	for _, r := range m.index.Rooms {
 		if !r.Selection.Collaboration {

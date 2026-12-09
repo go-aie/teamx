@@ -20,6 +20,7 @@ type collaborationUIRequest struct {
 	PlatformID      string          `json:"platform_id,omitempty"`
 	PlatformVersion uint64          `json:"platform_version,omitempty"`
 	Root            taskapi.TaskRef `json:"root,omitempty"`
+	TaskURL         string          `json:"task_url,omitempty"`
 	Text            string          `json:"text,omitempty"`
 	Target          string          `json:"target_membership,omitempty"`
 }
@@ -101,12 +102,30 @@ func (m *roomManager) collaborationOptions(req collaborationUIRequest) (any, err
 		}
 		accounts = append(accounts, p)
 	}
+	var binding *workspaceBinding
+	if req.RoomIdentity != (RoomIdentity{}) {
+		e, eErr := m.workspaceRoom(req.RoomIdentity)
+		if eErr != nil {
+			return nil, eErr
+		}
+		c, eErr := m.readWorkspaceRoomConfig(e)
+		if eErr != nil {
+			return nil, eErr
+		}
+		if c.Workspace != nil && c.Workspace.Binding != nil {
+			b := *c.Workspace.Binding
+			if _, ok := m.platformCatalog.TaskSource(b.Provider); ok {
+				binding = &b
+			}
+		}
+	}
 	return struct {
 		Accounts        []managedPlatform `json:"accounts"`
+		Workspace       *workspaceBinding `json:"workspace,omitempty"`
 		Restricted      bool              `json:"restricted"`
 		DefaultParallel int               `json:"default_parallel"`
 		MaxParallel     int               `json:"max_parallel"`
-	}{accounts, m.config.hostTools.restricted, collaboration.DefaultParallelWorkers, collaboration.MaxParallelWorkers}, nil
+	}{accounts, binding, m.config.hostTools.restricted, collaboration.DefaultParallelWorkers, collaboration.MaxParallelWorkers}, nil
 }
 
 func (m *roomManager) collaborationPreview(ctx context.Context, req collaborationUIRequest) (any, error) {
@@ -114,6 +133,39 @@ func (m *roomManager) collaborationPreview(ctx context.Context, req collaboratio
 	if err := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller); err != nil {
 		m.mu.Unlock()
 		return nil, err
+	}
+	if req.TaskURL != "" {
+		file, err := m.readPlatforms()
+		if err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
+		provider := ""
+		for _, p := range file.Platforms {
+			if p.ID == req.PlatformID {
+				provider = p.Provider
+			}
+		}
+		a, _, err := m.resolvePlatformAccountLocked(req.RoomIdentity, req.PlatformID, provider)
+		if err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
+		if a.PlatformVersion != req.PlatformVersion {
+			m.mu.Unlock()
+			return nil, ErrConflict
+		}
+		source, ok := m.platformCatalog.TaskSource(a.Identity.Provider)
+		if !ok || source.ResolveTaskURL == nil {
+			m.mu.Unlock()
+			return nil, taskapi.ErrUnsupported
+		}
+		root, err := source.ResolveTaskURL(a.Identity.Instance, req.TaskURL)
+		if err != nil || req.Root != (taskapi.TaskRef{}) && req.Root != root {
+			m.mu.Unlock()
+			return nil, invalidField("task_url", "任务链接与所选连接不匹配，或不是有效的任务链接。")
+		}
+		req.Root = root
 	}
 	source, ok := m.platformCatalog.TaskSource(req.Root.Provider)
 	m.mu.Unlock()
@@ -140,9 +192,10 @@ func (m *roomManager) collaborationPreview(ctx context.Context, req collaboratio
 		tasks = append(tasks, m.collaborationTaskProjection(t))
 	}
 	return struct {
+		Root       taskapi.TaskRef         `json:"root"`
 		Tasks      []collaborationTaskView `json:"tasks"`
 		ObservedAt time.Time               `json:"observed_at"`
-	}{tasks, observation.ObservedAt}, nil
+	}{req.Root, tasks, observation.ObservedAt}, nil
 }
 
 func (m *roomManager) collaborationProjection(req collaborationUIRequest) (collaborationUIView, error) {

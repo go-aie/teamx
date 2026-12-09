@@ -773,6 +773,7 @@ func executionPath(path string, catalog *platforms.Catalog) bool {
 	}
 	switch path {
 	case "/v1/inputs", "/v1/tools/list", "/v1/tools/run", "/v1/tools/skill", "/v1/skills/usage",
+		"/v1/collaboration/plan", "/v1/collaboration/launch", "/v1/collaboration/overview",
 		"/v1/collaboration/message", "/v1/collaboration/question", "/v1/collaboration/question_read", "/v1/collaboration/publish_question", "/v1/collaboration/status", "/v1/collaboration/checkpoint", "/v1/collaboration/delivery", "/v1/collaboration/finish",
 		"/v1/actions/execute", "/v1/actions/resolve", "/v1/actions/read", "/v1/actions/list",
 		"/v1/platforms/list", "/v1/platforms/skill",

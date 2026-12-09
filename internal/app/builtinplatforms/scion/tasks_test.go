@@ -13,6 +13,27 @@ import (
 	"github.com/go-aie/teamx/internal/platform/scion"
 )
 
+func TestTaskLinkResolutionStaysWithSelectedInstance(t *testing.T) {
+	source := taskSource()
+	ref := taskapi.TaskRef{Provider: "scion", Instance: "https://scion.example.invalid", Scope: "org/group/repo", NativeID: "42"}
+	got, err := source.ResolveTaskURL(ref.Instance, source.TaskURL(ref))
+	if err != nil || got != ref {
+		t.Fatal("native link roundtrip lost nested repository identity", got, err)
+	}
+	for _, link := range []string{
+		"https://other.invalid/org/repo/issues/42",
+		"http://scion.example.invalid/org/repo/issues/42",
+		"https://user@scion.example.invalid/org/repo/issues/42",
+		"https://scion.example.invalid/org/repo/issues/42?account=other",
+		"https://scion.example.invalid/org/../repo/issues/42",
+		"https://scion.example.invalid/org/repo/issues/0",
+	} {
+		if _, err := source.ResolveTaskURL(ref.Instance, link); err == nil {
+			t.Fatal("invalid or cross-account link accepted", link)
+		}
+	}
+}
+
 func TestTaskErrorKeepsVerifiedClaimRejections(t *testing.T) {
 	for _, tc := range []struct{ native, want error }{
 		{scion.ErrTaskConflict, taskapi.ErrConflict},

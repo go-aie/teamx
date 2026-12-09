@@ -7,6 +7,7 @@ import "github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 // The host supplies access scoped to each admitted, settled account Call.
 type TaskSource struct {
 	TaskURL          func(taskapi.TaskRef) string
+	ResolveTaskURL   func(instance, link string) (taskapi.TaskRef, error)
 	Facts            func(SelectionAccess, taskapi.TaskRef) (taskapi.TaskFacts, error)
 	Claims           func(SelectionAccess, taskapi.TaskRef, taskapi.PrivateClaims) (taskapi.TaskClaims, error)
 	Deliveries       func(SelectionAccess, taskapi.TaskRef) (taskapi.TaskDeliveries, error)

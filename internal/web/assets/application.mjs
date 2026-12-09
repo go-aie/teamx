@@ -617,10 +617,10 @@ export async function createApp(overrides = {}) {
   install(layoutUI, createLayout({
     env, roomsUI, runtime, notificationsUI, membersUI, settingsUI, userMenuUI, filesUI, calendarUI, environmentUI, conversationToolsUI, collaborationUI
   }));
-  install(collaborationUI,createCollaboration({env,runtime,roomsUI,layoutUI,membersUI}));
+  install(collaborationUI,createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conversationToolsUI}));
   install(filesUI, createFiles({env, runtime, layoutUI, membersUI, conversationToolsUI}));
   install(environmentUI, createEnvironment({env, runtime, layoutUI, conversationToolsUI}));
-  install(conversationToolsUI, createConversationTools({env,runtime,roomsUI,layoutUI,filesUI,calendarUI,environmentUI}));
+  install(conversationToolsUI, createConversationTools({env,runtime,roomsUI,layoutUI,filesUI,calendarUI,environmentUI,collaborationUI}));
   install(workspaceUI, createWorkspace({
     env, runtime, notificationsUI, membersUI, roomsUI, conversationUI, settingsUI, connectionsUI, repositoryUI, sourceUI, profileUI
   }));

@@ -10,9 +10,13 @@ const fs=require('node:fs');
   await page.goto(endpoint);await page.locator('#app-loading').waitFor({state:'hidden'});
   if(phase==='create'){
    await page.locator(`[data-room-key*='${q.source.room_instance}'] .room-choice`).click();
-   await page.locator('#collaboration-open').click();await page.locator('#collaboration-account').selectOption(q.account_id);
+   await page.locator('#collaboration-open').click();
+   await page.locator('#collaboration-create-advanced summary').click();
+   await page.locator('#collaboration-create-form > details > summary').first().click();
+   const account=page.locator('#collaboration-account');
+   if(await account.isVisible())await account.selectOption(q.account_id);
+   else assert.equal(await account.inputValue(),q.account_id);
    await page.locator('#collaboration-name').fill(q.marker);await page.locator('#collaboration-repo').fill(q.repo);await page.locator('#collaboration-root').fill(String(q.epic));
-   await page.locator('#collaboration-team').selectOption('software-development');await page.locator('#collaboration-lead').selectOption('reviewer');await page.locator('#collaboration-worker').selectOption('developer');
    await page.locator('#collaboration-parallel').fill('2');await page.locator('#collaboration-branches').fill(q.branches.join(','));
    assert.equal(await page.locator('#collaboration-mode').inputValue(),'dispatch');
    await page.locator('#collaboration-preview').click();await page.locator('#collaboration-integration').selectOption(String(q.tasks[2]));

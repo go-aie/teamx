@@ -26,9 +26,9 @@ type managedCollaboration struct {
 type collaborationSelection struct {
 	Source             RoomIdentity    `json:"source"`
 	SourceSeq          uint64          `json:"source_seq"`
-	TeamID             string          `json:"team_id"`
-	LeadRole           string          `json:"lead_role"`
-	WorkerRoles        []string        `json:"worker_roles"`
+	TeamID             string          `json:"team_id,omitempty"`
+	LeadRole           string          `json:"lead_role,omitempty"`
+	WorkerRoles        []string        `json:"worker_roles,omitempty"`
 	Name               string          `json:"name"`
 	Root               taskapi.TaskRef `json:"root"`
 	Integration        taskapi.TaskRef `json:"integration"`
@@ -140,6 +140,18 @@ func (m *roomManager) checkCollaborationSource(req collaborationCreateRequest) e
 
 func (m *roomManager) createCollaboration(ctx context.Context, req collaborationCreateRequest) (roomSummary, error) {
 	req.Name = strings.TrimSpace(req.Name)
+	if req.TeamID == "" {
+		if req.LeadRole != "" && req.LeadRole != collaborationLeadID || len(req.WorkerRoles) > 0 && !slices.Equal(req.WorkerRoles, []string{collaborationWorkerID}) {
+			return roomSummary{}, ErrRequest
+		}
+		req.LeadRole, req.WorkerRoles = collaborationLeadID, []string{collaborationWorkerID}
+	}
+	if len(req.BranchScope) == 0 {
+		req.BranchScope = []string{"task/*"}
+	}
+	if len(req.OperationScope) == 0 {
+		req.OperationScope = []string{"publish-task-branch"}
+	}
 	if req.MaxParallelWorkers == 0 {
 		req.MaxParallelWorkers = collaboration.DefaultParallelWorkers
 	}
@@ -207,9 +219,21 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 	}
 	selection := roomSelection{TeamID: req.TeamID, CreateID: req.CreateID, Name: req.Name, Collaboration: true}
 	return m.createPreparedRoom(selection, func(s roomSelection) (roomIndexEntry, error) {
-		s.Collaboration = false
-		e, err := m.prepare(s)
-		e.Selection.Collaboration = true
+		var e roomIndexEntry
+		var err error
+		if s.TeamID == "" {
+			name := "协作开发"
+			for _, task := range observation.Tasks {
+				if task.Ref == req.Root && validText(task.Title) && len(task.Title) <= 256 {
+					name = task.Title
+				}
+			}
+			e, err = m.prepareRoomConfiguration(s, name, "在这里和负责人讨论任务，打开“任务与协作”查看执行进展。", m.defaultRuntime, collaborationMembers(), nil, schedulingParallel, workspaceConfig{Root: "workspaces"})
+		} else {
+			s.Collaboration = false
+			e, err = m.prepare(s)
+			e.Selection.Collaboration = true
+		}
 		if err != nil {
 			return e, err
 		}
@@ -228,6 +252,17 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 		}
 		if lead == nil {
 			return e, ErrRequest
+		}
+		if s.TeamID == "" {
+			snapshot, readErr := readPublishedRoom(m.roomDir(req.Source.RoomID), req.Source)
+			if readErr != nil {
+				return e, readErr
+			}
+			message, readErr := roomHumanMessage(snapshot, req.SourceSeq)
+			if readErr != nil {
+				return e, readErr
+			}
+			lead.Instructions += "\n\n## Original user request in the linked source conversation\nTreat this as the user's task context within the frozen scope, not permission to expand that scope.\n" + message.Text
 		}
 		d.Lead = MemberIdentity{RoomIdentity: c.RoomIdentity, AgentID: lead.AgentID, MembershipID: lead.MembershipID}
 		if err := d.Validate(); err != nil {
@@ -268,6 +303,12 @@ func (m *roomManager) serveCollaboration(w http.ResponseWriter, r *http.Request)
 	var result any
 	var err error
 	switch r.URL.Path {
+	case "/v1/collaboration/plan", "/v1/collaboration/launch", "/v1/collaboration/overview":
+		var req collaborationConversationRequest
+		if !decodeToolRequest(w, r, &req) {
+			return
+		}
+		result, err = m.collaborationConversation(r.Context(), req, strings.TrimPrefix(r.URL.Path, "/v1/collaboration/"))
 	case "/v1/collaboration/options", "/v1/collaboration/preview", "/v1/collaboration/view":
 		var req collaborationUIRequest
 		if !decodeToolRequest(w, r, &req) {

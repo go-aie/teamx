@@ -12,7 +12,10 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
-const collaborationCLIHelp = `Usage: teamx collaboration message|question|question_read|publish_question|reply|constraints|status|checkpoint|delivery|start|finish|stop|pause|continue|reconcile|control --assignment ID [--room ROOM] [--id STABLE_ID] [--revision N] [--input FILE|-]
+const collaborationCLIHelp = `Usage: teamx collaboration plan|launch|overview|message|question|question_read|publish_question|reply|constraints|status|checkpoint|delivery|start|finish|stop|pause|continue|reconcile|control [--assignment ID] [--room ROOM] [--id STABLE_ID] [--revision N] [--input FILE|-]
+overview (lead only): reads this collaboration's frozen scope, tasks, assignment IDs and deliveries from existing service state. No input or human source_seq is required. Stale observations never establish completion.
+plan (source Agent): --input {"source_seq":N} lists available task connections and current Workspace. Add platform_id/platform_version plus root: TASK_REF or task_url: "original link" to read the authoritative scope. It creates no Room or workers.
+launch (source Agent): requires --id STABLE_ID and --input {"source_seq":N,"platform_id":"...","platform_version":N,"root":TASK_REF,"integration":TASK_REF,"max_parallel_workers":3}. Use only an explicit human request to start this scope; ask only for missing facts. Default built-in lead/workers need no team or role. Defaults publish task/* branches only, without merge/deployment. Optional name, branch_scope, operation_scope refine the authorized request. The source identity is bound, not supplied by the Agent. Reuse ID and exact payload while workspace_running; this continues the original Workspace/dispatch intents. dispatch_enabled confirms dispatch was enabled, not task completion. dispatch_paused/ended report later saved human controls; replay never undoes them. No authority to control unrelated Rooms is granted.
 constraints (operator): --input {"source_seq":N}, --revision is the current constraints revision (initially 0). Requires a fully settled global pause; source_seq must be the operator's saved public message. Replaces supplemental constraint context within the frozen scope; does not grant permissions. Retry the same --id and source on uncertainty.
 message|question|question_read|publish_question|reply accept JSON via --input and an exact --assignment.
 message: {"text":"...","target_assignment_id":"...","target_membership_id":"...","shared":false}; use empty target_assignment_id for the lead. --id is stable; shared also notifies lead.
@@ -37,7 +40,7 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 	}
 	action, args := args[0], args[1:]
 	switch action {
-	case "constraints", "message", "question", "question_read", "publish_question", "reply", "status", "checkpoint", "delivery", "start", "finish", "stop", "pause", "continue", "reconcile", "control":
+	case "plan", "launch", "overview", "constraints", "message", "question", "question_read", "publish_question", "reply", "status", "checkpoint", "delivery", "start", "finish", "stop", "pause", "continue", "reconcile", "control":
 	default:
 		return ErrRequest
 	}
@@ -57,14 +60,17 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 	if e := flags.Parse(args); e != nil {
 		return e
 	}
-	if flags.NArg() != 0 || *assignment == "" && action != "control" && action != "constraints" {
+	if flags.NArg() != 0 || *assignment == "" && action != "control" && action != "constraints" && action != "plan" && action != "launch" && action != "overview" {
 		return ErrRequest
 	}
 	switch action {
-	case "checkpoint", "delivery", "start", "finish", "stop", "pause", "continue", "reconcile", "constraints":
+	case "launch", "checkpoint", "delivery", "start", "finish", "stop", "pause", "continue", "reconcile", "constraints":
 		if *id == "" {
 			return fmt.Errorf("collaboration %s requires --id STABLE_ID; reuse the same ID and payload on retry: %w", action, ErrRequest)
 		}
+	}
+	if action == "plan" || action == "launch" || action == "overview" {
+		return runCollaborationConversationCLI(ctx, action, endpoint, *room, *id, *input, stdin, out, env)
 	}
 	inputProvided := false
 	flags.Visit(func(f *flag.Flag) {
@@ -186,4 +192,55 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 		return e
 	}
 	return writeOutput(out, append(data, '\n'))
+}
+
+func runCollaborationConversationCLI(ctx context.Context, action, endpoint, room, id, input string, stdin io.Reader, out io.Writer, env func(string) string) error {
+	if action == "overview" {
+		client := cliClient{endpoint: endpoint, http: &http.Client{}}
+		identity, err := client.identity(ctx, room, env)
+		if err != nil {
+			return err
+		}
+		var result json.RawMessage
+		err = client.request(ctx, "/v1/collaboration/overview", collaborationConversationRequest{ServiceInfo: identity.ServiceInfo, Caller: identity.Caller}, &result)
+		if err != nil {
+			return err
+		}
+		return writeOutput(out, result)
+	}
+	reader := stdin
+	if input != "-" {
+		f, err := os.Open(input)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		reader = f
+	}
+	var body struct {
+		collaborationSelection
+		TaskURL string `json:"task_url,omitempty"`
+	}
+	decoder := json.NewDecoder(io.LimitReader(reader, 64<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return err
+	}
+	if decoder.Decode(new(any)) != io.EOF || body.Source != (RoomIdentity{}) {
+		return ErrRequest
+	}
+	client := cliClient{endpoint: endpoint, http: &http.Client{}}
+	identity, err := client.identity(ctx, room, env)
+	if err != nil {
+		return err
+	}
+	if identity.Caller.Kind != "agent" {
+		return ErrIdentity
+	}
+	var result json.RawMessage
+	err = client.request(ctx, "/v1/collaboration/"+action, collaborationConversationRequest{ServiceInfo: identity.ServiceInfo, Caller: identity.Caller, OperationID: id, Input: body.collaborationSelection, TaskURL: body.TaskURL}, &result)
+	if err != nil {
+		return err
+	}
+	return writeOutput(out, result)
 }

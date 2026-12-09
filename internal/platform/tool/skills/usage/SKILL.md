@@ -17,7 +17,17 @@ an account or action is ready; a general introduction needs no tool inventory.
   clarify requests, organize work, summarize information and prepare content.
 - **Team work:** the sidebar's + menu creates a private conversation or a team
   room. Rooms use team templates with separate member roles. Explain the entry;
-  the current Agent cannot create a team, delegate or manage its other members.
+  the current Agent cannot create a team or manage its other members.
+- **Task collaboration:** start from the conversation header’s Collaboration
+  Development entry, or an explicit request in this conversation. Use
+  `"$TEAMX_CLI" collaboration --help` for plan/launch. Built-in lead/workers are
+  created on demand; no team template or occupational role is required. Read the
+  Epic scope first, reuse known connections/Workspace, and ask only for missing
+  choices. Launch requires explicit startup intent and the original human
+  source_seq. Publishing task branches does not authorize merge/deployment.
+  Existing custom teams remain optional in More Settings. The linked Room keeps
+  public discussion with its lead and directed worker records in Tasks and
+  Collaboration.
 - **Platform setup:** for a current-member platform notification total switch,
   read `"$TEAMX_CLI" platforms skill --topic notifications` directly; for an
   account/group/project/repository selection card or its asynchronous result, read

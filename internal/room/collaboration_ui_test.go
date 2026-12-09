@@ -89,6 +89,9 @@ func TestCollaborationUIBrowser(t *testing.T) {
 			source = e.RoomIdentity
 		}
 	}
+	m.defaultRuntime = m.teams["software-development"].Runtime
+	m.teams = map[string]teamDefinition{}
+	m.publishRoomsCatalogLocked()
 	server := browserTestServer(t, m)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()

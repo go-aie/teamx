@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
@@ -188,6 +189,7 @@ func bindTaskFacts(access platforms.SelectionAccess, root taskapi.TaskRef) (*Tas
 
 func taskSource() *platforms.TaskSource {
 	return &platforms.TaskSource{
+		ResolveTaskURL: resolveTaskURL,
 		TaskURL: func(ref taskapi.TaskRef) string {
 			return ref.Instance + "/" + ref.Scope + "/issues/" + url.PathEscape(ref.NativeID)
 		},
@@ -229,4 +231,24 @@ func taskSource() *platforms.TaskSource {
 			return &taskDeliveries{facts: f, execute: a.Execute}, nil
 		},
 	}
+}
+
+// Parsing belongs to the native contribution; a link never selects a different
+// account or bypasses the normal authoritative task read.
+func resolveTaskURL(instance, link string) (taskapi.TaskRef, error) {
+	u, err := url.Parse(link)
+	base, baseErr := url.Parse(instance)
+	if err != nil || baseErr != nil || u.Scheme != base.Scheme || u.Host != base.Host || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return taskapi.TaskRef{}, taskapi.ErrInvalid
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) < 4 || parts[len(parts)-2] != "issues" {
+		return taskapi.TaskRef{}, taskapi.ErrInvalid
+	}
+	number, repo := parts[len(parts)-1], strings.Join(parts[:len(parts)-2], "/")
+	n, err := strconv.ParseInt(number, 10, 64)
+	if err != nil || n <= 0 || strconv.FormatInt(n, 10) != number || !scionsettings.ValidRepository(repo) {
+		return taskapi.TaskRef{}, taskapi.ErrInvalid
+	}
+	return taskapi.TaskRef{Provider: "scion", Instance: instance, Scope: repo, NativeID: number}, nil
 }

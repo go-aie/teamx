@@ -187,6 +187,11 @@ func (m *roomManager) readCollaboration(req collaborationMemberRequest) (collabo
 	if err := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller); err != nil {
 		return collaborationView{}, err
 	}
+	return m.readCollaborationLocked(req.RoomIdentity)
+}
+
+func (m *roomManager) readCollaborationLocked(id RoomIdentity) (collaborationView, error) {
+	req := collaborationMemberRequest{RoomIdentity: id}
 	e, err := m.workspaceRoom(req.RoomIdentity)
 	if err != nil || !e.Selection.Collaboration {
 		return collaborationView{}, ErrIdentity

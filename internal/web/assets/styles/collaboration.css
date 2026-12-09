@@ -15,7 +15,17 @@ button.collaboration-task:hover { background:var(--surface-hover); }
 .collaboration-links[hidden] { display:none; }
 .collaboration-create { width:min(560px,calc(100vw - 24px)); max-height:90dvh; overflow:auto; }
 .collaboration-create header { display:flex; align-items:center; justify-content:space-between; gap:16px; }
-#collaboration-create-form { display:grid; gap:16px; }
+.collaboration-create-options { border-top:1px solid var(--divider); padding:12px 0 0; }
+.collaboration-create-options summary { cursor:pointer; font-size:13px; padding:4px 0; }
+.collaboration-create-options[open] { display:grid; gap:12px; }
+.collaboration-create-options label { margin-top:12px; }
+.collaboration-create p { margin:0; font-size:13px; line-height:1.6; overflow-wrap:anywhere; }
+.collaboration-create h3 { margin:0 0 8px; font-size:16px; }
+.collaboration-create ul { padding-left:20px; font-size:13px; line-height:1.8; }
+.collaboration-create label[hidden] { display:none !important; }
+.collaboration-repository-results { display:grid; gap:4px; max-height:180px; overflow:auto; }
+.collaboration-repository-results button { text-align:left; overflow-wrap:anywhere; }
+#collaboration-create-form { display:grid; gap:16px; padding:20px 24px; }
 #collaboration-create-form label { display:grid; gap:6px; font-size:13px; }
 #collaboration-create-form input,#collaboration-create-form select { width:100%; min-width:0; }
 #collaboration-open { white-space:nowrap; flex-shrink:0; font-size:12px; }
@@ -38,4 +48,4 @@ button.collaboration-task:hover { background:var(--surface-hover); }
 .collaboration-task[data-parent] { padding-left:12px; }
 .collaboration-body details > summary { cursor:pointer; padding:16px 0; }
 .collaboration-body button:focus-visible,.collaboration-overview button:focus-visible { outline:2px solid var(--text); outline-offset:2px; }
-#collaboration-attention { white-space:nowrap; font-size:12px; }
+#collaboration-attention { white-space:nowrap; font-size:12px; align-self:flex-start; margin:8px 16px; }

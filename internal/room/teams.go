@@ -291,6 +291,20 @@ func (m *roomManager) prepare(selection roomSelection) (roomIndexEntry, error) {
 			w.Root = team.Workspace.Root // Repository/binding are suggestions only.
 		}
 	}
+	e, err := m.prepareRoomConfiguration(selection, defaultName, openingMessage, sourceRuntime, members, resources, mode, w)
+	if err != nil {
+		return e, err
+	}
+	return e, validateInitialization(e, *e.Initialization, m.platformCatalog)
+}
+
+// Both templates and built-in collaboration use the same identity allocation
+// and frozen configuration. Callers validate the complete initialization before
+// its first durable commit.
+func (m *roomManager) prepareRoomConfiguration(selection roomSelection, defaultName, openingMessage string, sourceRuntime *teamRuntime, members []teamMember, resources []roomResource, mode schedulingMode, w workspaceConfig) (roomIndexEntry, error) {
+	if sourceRuntime == nil {
+		return roomIndexEntry{}, fmt.Errorf("%w: runtime is missing in config.toml", ErrRequest)
+	}
 	// Reuse identity allocation and durable initialization, with no runtime lookup.
 	id, err := newOpaqueID()
 	if err != nil {
@@ -335,7 +349,7 @@ func (m *roomManager) prepare(selection roomSelection) (roomIndexEntry, error) {
 		}
 	}
 	e.Initialization = init
-	return e, validateInitialization(e, *init, m.platformCatalog)
+	return e, nil
 }
 
 func newRoomEntry(selection roomSelection, id, instance, name string) roomIndexEntry {
@@ -345,6 +359,9 @@ func newRoomEntry(selection roomSelection, id, instance, name string) roomIndexE
 }
 
 func validSelection(s roomSelection) bool {
+	if s.Collaboration {
+		return !s.IsDirect && s.AgentRoleID == "" && (s.TeamID == "" || teamIdentifier(s.TeamID))
+	}
 	if s.IsDirect {
 		return s.TeamID == "" && teamIdentifier(s.AgentRoleID)
 	}
@@ -353,6 +370,9 @@ func validSelection(s roomSelection) bool {
 func managedRunner(c managedRoomConfig, agent string) RunnerConfig {
 	if c.IsDirect {
 		return RunnerConfig{Kind: "dsh", Profile: "agent/" + c.AgentRoleID}
+	}
+	if c.TeamID == "" {
+		return RunnerConfig{Kind: "dsh", Profile: "collaboration/" + agent}
 	}
 	return RunnerConfig{Kind: "dsh", Profile: "team/" + c.TeamID + "/" + agent}
 }

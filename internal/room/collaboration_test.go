@@ -36,6 +36,9 @@ func collaborationMembersFixture(t *testing.T) (*roomManager, collaborationCreat
  assert args[4] in ['show','ls']
  print(open(root+('/show.json' if args[4]=='show' else '/ls.json')).read());sys.exit()
 mode=open(root+'/mode').read()`, 1)
+	fixture = strings.Replace(fixture, "mode=open(root+'/mode').read()", `if args[:3]==['--json','repo','ls']:
+ print(json.dumps(dict(schema='scion.cli.repos/v1',repos=[dict(schema='scion.cli.repo/v1',name='fixture/repo',created_at_ms=100,description='test repository')],truncated=False)));sys.exit()
+mode=open(root+'/mode').read()`, 1)
 	fixture = strings.ReplaceAll(fixture, "demo/teamx-demo", "fixture/repo")
 	if err := os.WriteFile(filepath.Join(dir, "scn"), []byte(fixture), 0700); err != nil {
 		t.Fatal(err)
@@ -188,7 +191,7 @@ func TestCollaborationMembersCreatePrepareRetireAndNewIdentity(t *testing.T) {
 
 func TestCollaborationMembersMissingSourceAndAdmission(t *testing.T) {
 	m := testManagerWithCatalog(t, t.TempDir(), managerTestProfiles(t), emptyPlatformCatalog())
-	req := collaborationCreateRequest{ServiceEpoch: m.epoch, Caller: humanCaller, CreateID: "unsupported", collaborationSelection: collaborationSelection{WorkerRoles: []string{"developer"}}}
+	req := collaborationCreateRequest{ServiceEpoch: m.epoch, Caller: humanCaller, CreateID: "unsupported", collaborationSelection: collaborationSelection{}}
 	w := managerHTTP(m, "/v1/collaboration/create", req)
 	if w.Code != 409 || !strings.Contains(w.Body.String(), "task_source_unsupported") || len(m.index.Rooms) != 0 || len(m.runtimes) != 0 {
 		t.Fatal(w.Code, w.Body.String())

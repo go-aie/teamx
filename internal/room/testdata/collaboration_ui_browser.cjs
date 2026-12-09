@@ -9,11 +9,20 @@ const assert=require('node:assert/strict');
  await page.goto(endpoint);
  await page.locator(`[data-room-key*='${source.room_instance}'] .room-choice`).click();
  await page.locator('#collaboration-open').click();
+ assert.equal(await page.locator('#collaboration-team').inputValue(),'');
+ assert.equal(await page.locator('#collaboration-lead').isVisible(),false);
+ assert.equal(await page.locator('#collaboration-create-advanced').getAttribute('open'),null);
+ async function shot(name){if(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR){await page.waitForFunction(()=>{const el=document.querySelector('#collaboration-create-dialog');return !el.open||getComputedStyle(el).opacity==='1';});const fs=require('node:fs');fs.mkdirSync(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR,{recursive:true});await page.screenshot({animations:'disabled',path:process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR+'/'+name+'.png'});}}
+ await shot('create-desktop');
+ await page.setViewportSize({width:390,height:844});await shot('create-phone');
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ await page.setViewportSize({width:1440,height:1000});
+ await page.locator('#collaboration-create-advanced summary').click();
+ await page.locator('#collaboration-create-form > details > summary').first().click();
  await page.locator('#collaboration-mode').selectOption('single');
  await page.locator('#collaboration-name').fill('C4a 单任务浏览器');
- await page.locator('#collaboration-repo').fill('fixture/repo');await page.locator('#collaboration-root').fill('1');
- await page.locator('#collaboration-team').selectOption('software-development');
- await page.locator('#collaboration-lead').selectOption('reviewer');await page.locator('#collaboration-worker').selectOption('developer');
+ await page.locator('#collaboration-repo').fill('fixture');await page.locator('#collaboration-find-repositories').click();
+ await page.locator('#collaboration-repositories button').filter({hasText:'fixture/repo'}).click().catch(async e=>{console.log('REPOSITORY_STATUS',await page.locator('#collaboration-repository-status').textContent());throw e;});await page.locator('#collaboration-root').fill('1');
  await page.locator('#collaboration-preview').click();await page.locator('#collaboration-first-task').waitFor();
  let lostCreate=false;
  await page.route('**/v1/collaboration/create',async route=>{const response=await route.fetch();if(!lostCreate){lostCreate=true;await route.abort('failed');}else await route.fulfill({response});});
@@ -61,10 +70,10 @@ const assert=require('node:assert/strict');
  await page.context().setOffline(false);await page.waitForTimeout(1500);
  await page.reload();await page.locator('#collaboration-open').click();await page.locator('#collaboration-list button.collaboration-task').first().click();
  assert.equal(await page.locator('#collaboration-input').inputValue(),'保留任务草稿');
- if(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR){const fs=require('node:fs');fs.mkdirSync(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR,{recursive:true});await page.screenshot({path:process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR+'/single-task-desktop.png'});}
+ if(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR){const fs=require('node:fs');fs.mkdirSync(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR,{recursive:true});await page.screenshot({animations:'disabled',path:process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR+'/single-task-desktop.png'});}
  await page.setViewportSize({width:390,height:844});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
- if(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR){const fs=require('node:fs');fs.mkdirSync(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR,{recursive:true});await page.screenshot({path:process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR+'/single-task-phone.png'});}
+ if(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR){const fs=require('node:fs');fs.mkdirSync(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR,{recursive:true});await page.screenshot({animations:'disabled',path:process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR+'/single-task-phone.png'});}
  await page.locator('#collaboration-stop-task').click();
  await page.waitForFunction(()=>document.querySelector('#collaboration-status')?.textContent.includes('已归档')).catch(async e=>{throw new Error(e.message+'; UI: '+await page.locator('#collaboration-error').textContent()+'; status: '+await page.locator('#collaboration-status').textContent());});
  assert.equal(await page.locator('#collaboration-toggle-task').count(),0);

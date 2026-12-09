@@ -48,6 +48,8 @@ func collaborationExecutionFixture(t *testing.T, run func(*service, MemberIdenti
 	end := strings.Index(string(fixture)[begin:], "mode=open(root+'/mode').read()") + begin
 	command := `def save(v):
  p=root+'/child-'+str(os.getpid())+'.tmp';json.dump(v,open(p,'w'));os.replace(p,root+'/child.json')
+if args[:3]==['--json','repo','ls']:
+ print(json.dumps(dict(schema='scion.cli.repos/v1',repos=[dict(schema='scion.cli.repo/v1',name='fixture/repo',created_at_ms=100,description='test repository')],truncated=False)));sys.exit()
 if args[:4]==['--json','--repo','fixture/repo','issue']:
  open(root+'/task-calls','a').write(json.dumps(args)+'\n')
  v=json.load(open(root+'/child.json'));i=v['issue'];now=int(time.time()*1000)
@@ -511,7 +513,7 @@ func TestCollaborationExecutionManagerCloseSettlesAndReleases(t *testing.T) {
 }
 
 func TestCollaborationCLIRequiresStableWriteIDBeforeIO(t *testing.T) {
-	for _, action := range []string{"checkpoint", "delivery", "start", "finish", "stop", "pause", "continue", "reconcile", "constraints"} {
+	for _, action := range []string{"launch", "checkpoint", "delivery", "start", "finish", "stop", "pause", "continue", "reconcile", "constraints"} {
 		t.Run(action, func(t *testing.T) {
 			err := runCollaborationCLI(t.Context(), []string{action, "--assignment", "assignment"}, nil, io.Discard, io.Discard, func(k string) string {
 				if k != "TEAMX_ENDPOINT" && k != "TEAMX_ROOM_ID" {

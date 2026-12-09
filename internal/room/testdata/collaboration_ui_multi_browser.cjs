@@ -11,12 +11,14 @@ const fs=require('node:fs');
   const screenshots=process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR;
   async function shot(name){if(screenshots){fs.mkdirSync(screenshots,{recursive:true});await page.screenshot({path:screenshots+'/'+name+'.png'});}}
   await page.addInitScript(()=>{window.observedUpdates=[];const Original=window.EventSource;window.EventSource=class extends Original{constructor(...args){super(...args);for(const kind of ['hello','invalidate','resync'])this.addEventListener(kind,e=>{window.observedUpdates.push(JSON.parse(e.data));if(window.observedUpdates.length>100)window.observedUpdates.shift();});}}});
+  async function openCollaboration(){if(page.viewportSize().width<=640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}else await page.locator('#collaboration-open').click();}
   await page.goto(endpoint);
   await page.locator(`[data-room-key*='${source.room_instance}'] .room-choice`).click();
-  await page.locator('#collaboration-open').click();
+  await openCollaboration();
+ await page.locator('#collaboration-create-advanced summary').click();
+ await page.locator('#collaboration-create-form > details > summary').first().click();
   await page.locator('#collaboration-name').fill('C4b 多任务浏览器');
-  await page.locator('#collaboration-repo').fill('fixture/repo');await page.locator('#collaboration-root').fill('1');
-  await page.locator('#collaboration-team').selectOption('software-development');await page.locator('#collaboration-lead').selectOption('reviewer');await page.locator('#collaboration-worker').selectOption('developer');
+  await page.locator('#collaboration-url').fill('https://scion.invalid/fixture/repo/issues/1');
   await page.locator('#collaboration-parallel').fill('2');
   await page.locator('#collaboration-preview').click();await page.locator('#collaboration-integration').selectOption('4');
   assert.equal(await page.locator('#collaboration-mode').inputValue(),'dispatch');
@@ -95,7 +97,7 @@ const fs=require('node:fs');
   await page.waitForFunction(()=>document.querySelector('#collaboration-dispatch-toggle')?.textContent==='继续派发');
   await page.locator('#collaboration-controls summary').click();await page.locator('#collaboration-limit').fill('1');await page.locator('#collaboration-save-limit').click();
   v=await view();assert.equal(v.control.max_parallel_workers,1);assert.equal(v.assignments.filter(a=>a.phase!=='archived').length,2);
-  await page.reload();await page.locator('#collaboration-open').click();await page.locator('#collaboration-list').getByText('并发上限 1',{exact:false}).waitFor();
+  await page.reload();await openCollaboration();await page.locator('#collaboration-list').getByText('并发上限 1',{exact:false}).waitFor();
   await page.locator('#collaboration-controls summary').click();await page.locator('#collaboration-limit').fill('2');await page.locator('#collaboration-save-limit').click();await page.locator('#collaboration-dispatch-toggle').click();
   v=await until(v=>!v.control.dispatch_paused&&v.control.max_parallel_workers===2);
 
@@ -136,7 +138,7 @@ const fs=require('node:fs');
   assert.equal(await page.locator('#collaboration-input').inputValue(),'手机前端草稿');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await shot('multi-phone-answer');
   await page.context().setOffline(true);await page.waitForTimeout(500);assert.match(await page.locator('#collaboration-freshness').textContent(),/中断|同步/);
-  await page.context().setOffline(false);await page.reload();await page.locator(`[data-room-key*='${base.room_instance}'] .room-choice`).click();await page.locator('#collaboration-open').click();await page.locator('#collaboration-task-3').click();
+  await page.context().setOffline(false);await page.reload();await page.locator(`[data-room-key*='${base.room_instance}'] .room-choice`).click();await openCollaboration();await page.locator('#collaboration-task-3').click();
   assert.equal(await page.locator('#collaboration-input').inputValue(),'手机前端草稿');await page.locator('#collaboration-questions').getByText(base.caller.id+'：保留按钮并提示',{exact:false}).waitFor();
   await page.locator('#collaboration-back').click();await page.setViewportSize({width:1440,height:1000});
 
@@ -149,8 +151,8 @@ const fs=require('node:fs');
   await page.locator('#collaboration-task-4').click();await page.locator('#collaboration-dependencies').getByText(commits[2],{exact:false}).waitFor();
   assert.match(await page.locator('#collaboration-final').textContent(),/尚未完成/);
   await deliver('4');await page.locator('#collaboration-back').click();
-  await page.waitForFunction(()=>document.querySelector('#collaboration-final')?.textContent.includes('任务与集成交付已完成'));
-  assert.match(await page.locator('#collaboration-final').textContent(),/目标分支合入／部署未执行/);await shot('final-delivery');await page.locator('#collaboration-close').click();try{await page.locator('#messages').getByText('协作集成交付完成',{exact:false}).waitFor();}catch(e){await shot('summary-failure');console.log('UPDATES',JSON.stringify(await page.evaluate(()=>window.observedUpdates)),'READ RESPONSES',JSON.stringify(readResponses.slice(-5)));console.log('MAIN',await page.locator('#messages').textContent(),'READS',JSON.stringify(reads.slice(-4)));if(reads.length){const last=reads.at(-1);console.log('DIRECT READ',await page.request.post(last.url,{headers:{Origin:endpoint},data:{...last.body,mode:'latest',latest:50,after:undefined,snapshot_seq:undefined}}).then(r=>r.text()));}throw e;}assert.equal(await page.locator('#messages .message').count(),publicCount+1);await shot('final-summary-main');await page.locator('#collaboration-open').click();
+  await page.waitForFunction(()=>document.querySelector('#collaboration-final')?.textContent.includes('任务与集成交付已完成')).catch(async e=>{console.log('FINAL_UI',await page.locator('#collaboration-final').textContent(),'VIEW',JSON.stringify(await view()));throw e;});
+  assert.match(await page.locator('#collaboration-final').textContent(),/目标分支合入／部署未执行/);await shot('final-delivery');await page.locator('#collaboration-close').click();try{await page.locator('#messages').getByText('协作集成交付完成',{exact:false}).waitFor();}catch(e){await shot('summary-failure');console.log('UPDATES',JSON.stringify(await page.evaluate(()=>window.observedUpdates)),'READ RESPONSES',JSON.stringify(readResponses.slice(-5)));console.log('MAIN',await page.locator('#messages').textContent(),'READS',JSON.stringify(reads.slice(-4)));if(reads.length){const last=reads.at(-1);console.log('DIRECT READ',await page.request.post(last.url,{headers:{Origin:endpoint},data:{...last.body,mode:'latest',latest:50,after:undefined,snapshot_seq:undefined}}).then(r=>r.text()));}throw e;}assert.equal(await page.locator('#messages .message').count(),publicCount+1);await shot('final-summary-main');await openCollaboration();
   await page.locator('#collaboration-task-4').click();assert.match(await page.locator('#collaboration-delivery').textContent(),new RegExp(commits[4]));assert.match(await page.locator('#collaboration-delivery').textContent(),/未验项/);
   // Explicit projection contrasts: pending review, unknown ownership and stale
   // source observations must suppress the success presentation.
@@ -158,7 +160,7 @@ const fs=require('node:fs');
    console.log('projection contrast',contrast);
    let applied;const intercepted=new Promise(resolve=>applied=resolve);
    await page.route('**/v1/collaboration/view',async route=>{const response=await route.fetch(),body=await response.json();body.tasks.find(t=>t.ref.native_id==='4').title='集成验证 · '+contrast;if(contrast==='review'){body.tasks.find(t=>t.ref.native_id==='4').review_pending=true;body.executions.at(-1).phase='submitted';}if(contrast==='unknown')body.executions.at(-1).phase='claim_unknown';if(contrast==='stale')body.stale=true;if(contrast==='unverified')body.executions.at(-1).delivery.unverified=['尚待独立集成检查'];await route.fulfill({response,json:body});applied();});
-   await page.locator('#collaboration-close').click();await page.locator('#collaboration-open').click();await Promise.race([intercepted,new Promise((_,reject)=>setTimeout(()=>reject(new Error('projection request did not arrive: '+contrast)),25000))]);
+   await page.locator('#collaboration-close').click();await openCollaboration();await Promise.race([intercepted,new Promise((_,reject)=>setTimeout(()=>reject(new Error('projection request did not arrive: '+contrast)),25000))]);
    await page.locator('#collaboration-task-4').getByText(contrast,{exact:false}).waitFor();
    assert.match(await page.locator('#collaboration-final').textContent(),/尚未完成/);
    await page.unrouteAll({behavior:'wait'});
