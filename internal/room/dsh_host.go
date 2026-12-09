@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -158,6 +159,7 @@ func (h *sessionHost) PrepareOpen(ctx context.Context) (agent.Launch, error) {
 		return agent.Launch{}, ErrIdentity
 	}
 	s.backend, s.revoke, s.inbox = b, revoke, inbox
+	s.runningInput = dsh.RunningInputEntry(componentOpts) != ""
 	h.prepared = true
 	return launchOptions(componentOpts), nil
 }
@@ -372,7 +374,15 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 				return nil, dshFailure(e)
 			}
 		}
-		if e = saveDSHDiagnostic(path, map[string]string{"token": token, "endpoint": endpoint}); e != nil {
+		binding := map[string]any{"token": token, "endpoint": endpoint}
+		if s.input.unified && s.runningInput {
+			mode := "mcp"
+			if s.backend.inputService.inboxMode == "cli" {
+				mode = "cli"
+			}
+			binding["live_input"] = map[string]any{"version": 1, "start_seq": strconv.FormatUint(s.input.startSeq, 10), "inbox_mode": mode, "check_timeout_ms": 1000}
+		}
+		if e = saveDSHDiagnostic(path, binding); e != nil {
 			return nil, dshFailure(e)
 		}
 		releases = append(releases, func() { _ = os.Remove(path) })

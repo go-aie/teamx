@@ -73,11 +73,11 @@ bash ./install-offline.sh
 
 新的 core 默认不含平台，Gmail 仍需通过显式配方选择。历史 core 包含原三平台能力；需要原有能力或访问旧数据时，保留旧包或使用匹配的兼容构建。新旧 core 的能力组合不同，不自动裁剪数据或跨组合替换；core 的常驻安装限制保持，已有 standard 的安装与同组合升级不受影响。
 
-模型服务、API Key、平台账号和开发任务自己的工具链由使用者准备。standard／full 包含固定 scn 0.1.33，无需在服务机器另装 Scion CLI。DSH 固定为 `0.2.2-rc.1` 预发布版本，精确依赖见包内 `manifest.json`。
+模型服务、API Key、平台账号和开发任务自己的工具链由使用者准备。standard／full 包含固定 scn 0.1.33，无需在服务机器另装 Scion CLI。DSH 固定为 `0.2.3-alpha.4` 预发布版本，包内 Node 为 `26.13.1`，精确依赖见包内 `manifest.json`。
 
 归档有 `darwin-arm64`（Apple Silicon Mac）、`darwin-amd64`（Intel Mac）、`linux-amd64` 和 `linux-arm64` 四个构建目标。基线为 macOS 15 或 Ubuntu 24.04／glibc 2.39；常驻部署首期验收目标为 macOS arm64、Linux amd64 standard，其他目标的局部验证不扩大此声明。不支持 Windows 或 Alpine/musl。
 
-系统需要 Bash、curl（联网安装）、tar、SHA-256 工具、证书、进程观察权限及可写私有目录。macOS 的 DSH 工具需要 `/usr/bin/sandbox-exec`；Linux 需要可用的沙箱后端和动态库，具体以 `manifest.json` 的 `qualification_baseline` 为准。安装器不会安装任务工具链或全部系统依赖。
+系统需要 Bash、curl（联网安装）、tar、SHA-256 工具、证书、进程观察权限及可写私有目录。macOS 的 DSH 工具需要 `/usr/bin/sandbox-exec`；Linux 的 Node 26 需要 `libatomic1`；还需可用的沙箱后端和动态库，具体以 `manifest.json` 的 `qualification_baseline` 为准。安装器不会安装任务工具链或全部系统依赖。
 
 正式 Release 提供全局 `SHA256SUMS` 和逐包摘要，开发快照提供同名 `.tar.gz.sha256`。从可信渠道取得摘要；摘要不代替签名。安装脚本在执行包内程序前自动核对归档摘要，也可先手工核对：
 
@@ -112,14 +112,14 @@ Ubuntu 22.04：
 
 ```sh
 sudo apt-get install bubblewrap=0.6.1-1ubuntu0.3 socat=1.7.4.1-3ubuntu4 ripgrep=13.0.0-2ubuntu0.1 \
-  libstdc++6 libgcc-s1 libcap2 libselinux1 libssl3 libwrap0 ca-certificates
+  libstdc++6 libgcc-s1 libatomic1 libcap2 libselinux1 libssl3 libwrap0 ca-certificates
 ```
 
 Ubuntu 24.04：
 
 ```sh
 sudo apt-get install bubblewrap=0.9.0-1build1 socat=1.8.0.0-4build3 ripgrep=14.1.0-1 \
-  libstdc++6 libgcc-s1 libcap2 libselinux1 libpcre2-8-0 libssl3t64 libwrap0 ca-certificates
+  libstdc++6 libgcc-s1 libatomic1 libcap2 libselinux1 libpcre2-8-0 libssl3t64 libwrap0 ca-certificates
 ```
 
 归档的 `share/teamx/srt-runtime.json` 列出这些包的固定 HTTPS 下载地址、包摘要、`/usr/bin/bwrap`、`/usr/bin/socat`、`/usr/bin/rg` 的程序摘要、动态库和内核前置。服务账号必须能创建 user／mount／PID／IPC／network namespaces，并使用 seccomp、procfs；Ubuntu 的 AppArmor、宿主容器或服务管理器也须允许这些操作。保留宿主安全策略；TeamX 不自动修改 sysctl、AppArmor 或容器权限。选中 SRT 后，实际 namespace 检查失败会拒绝启动，不回退原生。

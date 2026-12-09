@@ -12,6 +12,7 @@ import (
 // CLI and MCP share this member service and the same durable coordinator.
 type inputSession struct {
 	executionContext context.Context // Original turn cancellation, independent of HTTP request lifetime.
+	startSeq         uint64          // Immutable Room admission bound of this execution, not a read cursor.
 
 	receiptMu  sync.Mutex
 	receiptErr error // Latest receipt result; diagnostics only, never consumption authority.
@@ -70,6 +71,7 @@ func newInputSession(ctx context.Context, svc *service, p *platformInputStorage,
 	if err != nil {
 		return nil, err
 	}
+	s.startSeq = agent.Turn.SnapshotSeq
 	if agent.Turn.WorkID != "" {
 		work, err := p.loadContinuationLocked()
 		if err != nil {
@@ -130,13 +132,7 @@ func (s *inputSession) check(ctx context.Context) error {
 		return s.storage.run(ctx, "check_execution", s.check)
 	}
 
-	if s.service.closing.Load() || s.service.restarting.Load() {
-		return ErrClosing
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := s.validate(ctx); err != nil {
+	if err := s.checkLifecycle(ctx); err != nil {
 		return err
 	}
 	p := s.storage
@@ -154,6 +150,39 @@ func (s *inputSession) check(ctx context.Context) error {
 	}
 	_, err = p.engine().Execution.State(e)
 	return p.result(err)
+}
+
+func (s *inputSession) checkLifecycle(ctx context.Context) error {
+	if s.executionContext != nil && s.executionContext.Err() != nil || s.service.closing.Load() || s.service.restarting.Load() {
+		return ErrClosing
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.validate(ctx)
+}
+
+// Reminder queries never join the durable input owner's uncancellable queue.
+// They share the original lifecycle, native running-turn and generation gates,
+// but need no repository/receipt state and may be cancelled independently.
+func (s *inputSession) checkUpdates(ctx context.Context) error {
+	if err := s.checkLifecycle(ctx); err != nil {
+		return err
+	}
+	p := s.storage
+	p.store.mu.Lock()
+	defer p.store.mu.Unlock()
+	if err := p.checkLocked(); err != nil {
+		return err
+	}
+	e, err := p.executionLocked(s.execution.Turn)
+	if err != nil {
+		return err
+	}
+	if e != s.execution {
+		return ErrIdentity
+	}
+	return ctx.Err()
 }
 func (s *inputSession) acquire(ctx context.Context) (func(), error) {
 	p := s.storage

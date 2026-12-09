@@ -571,6 +571,13 @@ func (m *MemberAgent) pollInbox() {
 		if m.inboxPolling || m.now().Before(m.inboxNext) {
 			return
 		}
+		// Finish admission against the last completed input inspection. Starting
+		// another poll here would repeatedly withdraw a continuation whose
+		// settlement check takes longer than the polling interval. The granted
+		// turn still passes CheckContinuation before it can start.
+		if !m.active && m.request != nil && m.pendingContinuation() != nil {
+			return
+		}
 		m.inboxPolling = true
 		m.inboxNext = m.now().Add(250 * time.Millisecond)
 		_, err := actorx.StartTask(m.owner, m.Inputs, func(v unifiedInputStatus, err error) bool {

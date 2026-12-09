@@ -15,7 +15,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => { interrupted = true; child?.kill(signal); });
 }
 try {
-  if (process.platform !== 'linux' || process.getuid() === 0 || process.versions.node !== '24.22.2') {
+  if (process.platform !== 'linux' || process.getuid() === 0 || !['24.22.2', '26.13.1'].includes(process.versions.node)) {
     throw new Error('unverified SRT host or Node version');
   }
   ({ SandboxManager: manager } = await import(pathToFileURL(`${config.Runtime}/node_modules/@anthropic-ai/sandbox-runtime/dist/index.js`)));

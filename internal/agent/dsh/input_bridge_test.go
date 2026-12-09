@@ -97,3 +97,68 @@ func TestInputBridgeUpgradeRequiresSettledRotationForExistingPlainSession(t *tes
 		t.Fatal("settled rotation reused private Session identity")
 	}
 }
+
+func TestRunningInputRequiresVerifiedInstalledEntry(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "lib"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	entry := filepath.Join(dir, "lib", "bin.js")
+	if err := os.WriteFile(entry, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{InputBridge: true, BinaryPath: "/usr/bin/node", BinaryArgs: []string{entry}}
+	for _, version := range []string{"0.2.2-rc.1", "0.2.3-alpha.4", "0.2.3-alpha.5"} {
+		body := `{"name":"@deepseek-ai/dsh","version":"` + version + `","bin":{"dsh":"lib/bin.js"}}`
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		supported := RunningInputEntry(opts) != ""
+		if supported != (version == "0.2.3-alpha.4") {
+			t.Fatal(version, supported)
+		}
+	}
+	opts.InputBridge = false
+	if RunningInputEntry(opts) != "" {
+		t.Fatal("enabled without the original input bridge")
+	}
+}
+
+func TestRunningInputPackagedLauncher(t *testing.T) {
+	root := t.TempDir()
+	entry := filepath.Join(root, "runtime/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js")
+	if err := os.MkdirAll(filepath.Dir(entry), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(entry, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(filepath.Dir(entry)), "package.json"), []byte(`{"name":"@deepseek-ai/dsh","version":"0.2.3-alpha.4","bin":{"dsh":"lib/bin.js"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	launcher, err := os.ReadFile("../../../packaging/dsh-launcher")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(root, "bin/dsh")
+	if err := os.Mkdir(filepath.Dir(binary), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binary, launcher, 0700); err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{InputBridge: true, BinaryPath: binary}
+	physicalEntry, err := filepath.EvalSymlinks(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := RunningInputEntry(opts); got != physicalEntry {
+		t.Fatalf("packaged launcher not recognized: %q", got)
+	}
+	if err := os.WriteFile(binary, append(launcher, []byte("\n# modified\n")...), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if RunningInputEntry(opts) != "" {
+		t.Fatal("unverified launcher accepted")
+	}
+}

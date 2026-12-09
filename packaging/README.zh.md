@@ -22,7 +22,7 @@ SSH 目标用 `--host` 指定，端口可用 `--port` 覆盖；JSON 不接受 ho
 | `standard`（默认） | core 的内容，加 glab、lark-cli、scn 及配套资源 | 平台账号由用户连接；不包含 Git |
 | `full` | standard 的内容，加完整 Git 运行时 | 保留 Git／TLS 运行库和对应源码材料约束；仅用于开发／实验 |
 
-各包均按统一 lock 组装，不从开发机复制运行时或私有状态。standard／full 包含固定 scn 0.1.33，原生文件、README 与许可证来自官方发布归档。DSH 固定为 `0.2.2-rc.1` 预发布版本，精确依赖见 [dependencies.lock.json](dependencies.lock.json)。
+各包均按统一 lock 组装，不从开发机复制运行时或私有状态。standard／full 包含固定 scn 0.1.33，原生文件、README 与许可证来自官方发布归档。DSH 固定为 `0.2.3-alpha.4` 预发布版本，包内 Node 为 `26.13.1`，精确依赖见 [dependencies.lock.json](dependencies.lock.json)。
 
 仅 `linux-amd64 standard` 追加可显式选择的 SRT 资源，默认仍为原生 DSH。SRT 使用 [runtime.lock.json](srt/runtime.lock.json) 和与执行层完全一致的 npm lock，构建通过包内 npm `ci --ignore-scripts` 安装完整依赖，不使用实验目录、home 或 `latest`。SRT 锁与组装脚本也进入归档的源码输入摘要；离线缓存使用独立的目标／锁摘要目录。归档 inventory、npm lock、运行时摘要和无凭据模块加载检查纳入原 smoke。
 

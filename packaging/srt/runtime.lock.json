@@ -57,6 +57,7 @@
   "host_libraries": [
     "libc6",
     "libstdc++6",
+    "libatomic1",
     "libgcc-s1",
     "libcap2",
     "libselinux1",
@@ -127,6 +128,7 @@
       "host_libraries": [
         "libc6",
         "libstdc++6",
+        "libatomic1",
         "libgcc-s1",
         "libcap2",
         "libselinux1",

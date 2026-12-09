@@ -443,6 +443,10 @@ func (a *serverAccess) wrap(next http.Handler) http.Handler {
 			a.serveMCP(w, r)
 			return
 		}
+		if r.URL.Path == "/v1/agent/input-updates" {
+			a.serveInputUpdates(w, r)
+			return
+		}
 		if r.URL.Path == "/healthz" && r.Method == "GET" {
 			w.Header().Set("Content-Type", "application/json")
 			status := map[string]any{"status": "running"}

@@ -348,6 +348,7 @@ func dshNotification(input UnreadChanged) string {
 }
 
 type dshSession struct {
+	runningInput       bool // Fixed from the verified launch configuration, never a per-turn probe.
 	releaseResources   func()
 	computerCapability computerCapability
 	computerGeneration string

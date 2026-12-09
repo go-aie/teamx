@@ -6,6 +6,10 @@
 
 | 记录 | 范围 |
 | --- | --- |
+| [Agent 执行中输入 L0](agent-running-input-l0.zh.md) | 固定 DSH 安装包的两个 hook、原 ACP turn 与持久日志、根身份／公开依赖及 macOS SRT 最小路径探针通过；业务闭环与 Linux 采用留后续 |
+| [Agent 执行中输入 L1](agent-running-input-l1.zh.md) | native＋MCP 私信两个检查点、正式消费与真实模型纠偏通过；取消／限额／查询降级／后续调度保持，群聊与安装采用留 L2／L3 |
+| [Agent 执行中输入 L2](agent-running-input-l2.zh.md) | 双成员真实群聊、CLI、续办／Calendar、分页／图片和旧 Session 安全轮换／重启通过；最终安装与 Linux SRT 采用留 L3 |
+| [Agent 执行中输入 L3](agent-running-input-l3.zh.md) | DSH 0.2.3-alpha.4／Node 26.13.1、最终归档、Linux SRT 与真实模型纠偏及安全升级通过；本地 macOS 已采用，日常 Linux 未升级 |
 | [Agent 中断工作续办 W1a](agent-work-continuation-w1a.zh.md) | 隔离最小链路、原证明、准确 cursor 与成本基线；产品调度尚不创建工作 |
 | [Agent 中断工作续办 W1b](agent-work-continuation-w1b.zh.md) | 三类正文及离线保护、附件引用复用、准确停止、重开／未知提交与容量背压；自动续办及采用仍待后续批次 |
 | [Agent 中断工作续办 W2](agent-work-continuation-w2.zh.md) | 准确 History／重建／预算、单一相关上下文与新人类入口；工程及真实 Agent 小样本通过，自动调度及采用留后续 |

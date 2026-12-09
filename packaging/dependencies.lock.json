@@ -52,6 +52,7 @@
           "glibc",
           "libstdc++",
           "libgcc_s",
+          "libatomic",
           "system CA store"
         ]
       },
@@ -84,6 +85,7 @@
           "glibc",
           "libstdc++",
           "libgcc_s",
+          "libatomic",
           "system CA store"
         ]
       },
@@ -197,8 +199,8 @@
       "contract": "go.mod",
       "usage": "three first-party binaries"
     },
-    "node": "24.22.2",
-    "npm": "11.19.1",
+    "node": "26.13.1",
+    "npm": "11.20.0",
     "pnpm": {
       "version": "11.28.5",
       "usage": "only if building the exact DSH source commit as an explicit fallback"
@@ -206,35 +208,35 @@
   },
   "dependencies": {
     "node": {
-      "version": "24.22.2",
-      "source": "https://nodejs.org/dist/v24.22.2/",
+      "version": "26.13.1",
+      "source": "https://nodejs.org/dist/v26.13.1/",
       "checksums": {
-        "url": "https://nodejs.org/dist/v24.22.2/SHASUMS256.txt",
-        "sha256": "aec92ae945293821c22aed4c37b97741688254bac353b861fc9fb25b81ce4567"
+        "url": "https://nodejs.org/dist/v26.13.1/SHASUMS256.txt",
+        "sha256": "41f4c8ff7c0634558469d6f6c8744cecf417d3fd0aed5c57b3c2c571335a62dc"
       },
       "license": {
         "spdx": "MIT",
         "file": "packaging/licenses/Node-LICENSE.txt",
-        "sha256": "5888dbb9a1d2b18f2c3e6c5f6af1b39de658372b402a0577b002777f14c62ace",
-        "source": "https://raw.githubusercontent.com/nodejs/node/v24.22.2/LICENSE",
+        "sha256": "8e603aa87c70d36e497004f0dec63111511cb61b7d65ace12e10ea791599286c",
+        "source": "https://raw.githubusercontent.com/nodejs/node/v26.13.1/LICENSE",
         "bundled_notices": "Node-LICENSE.txt includes bundled third-party notices; preserve the complete runtime as well."
       },
       "platforms": {
         "darwin-arm64": {
-          "archive": "node-v24.22.2-darwin-arm64.tar.gz",
-          "url": "https://nodejs.org/dist/v24.22.2/node-v24.22.2-darwin-arm64.tar.gz",
-          "sha256": "aa9549349e47dffaa42dcf95d6e06ade8c4bdafc980979883b88767670df385a",
+          "archive": "node-v26.13.1-darwin-arm64.tar.gz",
+          "url": "https://nodejs.org/dist/v26.13.1/node-v26.13.1-darwin-arm64.tar.gz",
+          "sha256": "aec2514ea1ceb2ba52455e9ec65986f6749a06dd759e5db2a72e6889668c9735",
           "layout": {
             "strip_components": 1,
             "destination": "runtime/node",
             "preserve": "complete archive"
           },
-          "verification": "archive_sha256_and_version_verified"
+          "verification": "upstream_checksum"
         },
         "linux-amd64": {
-          "archive": "node-v24.22.2-linux-x64.tar.xz",
-          "url": "https://nodejs.org/dist/v24.22.2/node-v24.22.2-linux-x64.tar.xz",
-          "sha256": "48cc0e21e048790e54c0cf5749c2725005313d652651c40b7a21feb9697aaf75",
+          "archive": "node-v26.13.1-linux-x64.tar.xz",
+          "url": "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-x64.tar.xz",
+          "sha256": "5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864",
           "layout": {
             "strip_components": 1,
             "destination": "runtime/node",
@@ -243,9 +245,9 @@
           "verification": "upstream_checksum"
         },
         "linux-arm64": {
-          "archive": "node-v24.22.2-linux-arm64.tar.xz",
-          "url": "https://nodejs.org/dist/v24.22.2/node-v24.22.2-linux-arm64.tar.xz",
-          "sha256": "eb187837a2230d4047161ac0be008584e16b46f726e9c9490ee35dc6b17d9ba8",
+          "archive": "node-v26.13.1-linux-arm64.tar.xz",
+          "url": "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-arm64.tar.xz",
+          "sha256": "89e1853138db51e8b82d3e98ba9c0d3f2956a28e5e55ea1b7e12d25aae92d5dd",
           "layout": {
             "strip_components": 1,
             "destination": "runtime/node",
@@ -254,9 +256,9 @@
           "verification": "upstream_checksum"
         },
         "darwin-amd64": {
-          "archive": "node-v24.22.2-darwin-x64.tar.gz",
-          "url": "https://nodejs.org/dist/v24.22.2/node-v24.22.2-darwin-x64.tar.gz",
-          "sha256": "d5e336d588c45be0c37dbd52cc29895593009ca4997a77a1fd02815131ed0e52",
+          "archive": "node-v26.13.1-darwin-x64.tar.gz",
+          "url": "https://nodejs.org/dist/v26.13.1/node-v26.13.1-darwin-x64.tar.gz",
+          "sha256": "82bb96078a24ca50b9c9a38f2379e6be6d87171fcd400fc14c8934b3bce96e2f",
           "layout": {
             "strip_components": 1,
             "destination": "runtime/node",
@@ -269,27 +271,27 @@
         "runtime/node/bin/node",
         "--version"
       ],
-      "expected_version": "v24.22.2",
+      "expected_version": "v26.13.1",
       "blockers": []
     },
     "dsh": {
-      "version": "0.2.2-rc.1",
-      "tag": "dsh-v0.2.2-rc.1",
-      "commit": "66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db",
+      "version": "0.2.3-alpha.4",
+      "tag": "dsh-v0.2.3-alpha.4",
+      "commit": "da0d9842537f4ce472691d53ad9467eaa5a0b0a8",
       "prerelease": true,
-      "release": "https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.1",
+      "release": "https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4",
       "source_kind": "npm",
       "package": "@deepseek-ai/dsh",
-      "minimum_node": "24.9.0",
+      "minimum_node": "^24.22.3 || >=26.13.1",
       "artifact": {
-        "url": "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.2.2-rc.1.tgz",
-        "integrity": "sha512-ijR9UEVYkG15Q/Q79JzvzLBzQOQfc63VLr9n6flpwHPhr5IKn2UxthnSoto/P9l7qGd7pPvI1Ra6TW7LH3oKpg==",
-        "sha256": "ad21968aed0337a326b853507a23b30eacbbec4d67ab07f3b6fde69b75b19cd6",
+        "url": "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.2.3-alpha.4.tgz",
+        "integrity": "sha512-3kGUvztI16kWRm0ThLscWnwH5fPRJeN2I0Ajue+hiTBZPNttctUuW64nP3NpHPELADD8OZG86e6qiyBvKkoIlA==",
+        "sha256": "bc058441e43841d8e1d24623ef25ef3047df46841db515556b918bcf9c622597",
         "verification": "tarball_sha256_and_npm_integrity_verified"
       },
       "upstream_lock": {
-        "url": "https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db/pnpm-lock.yaml",
-        "sha256": "aa1293f2e8d3ee82cb3cfcb0e65ba8a0ef73ab80fad4c35d7ed2f7c67b95a625",
+        "url": "https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/da0d9842537f4ce472691d53ad9467eaa5a0b0a8/pnpm-lock.yaml",
+        "sha256": "4c56c222f1069b0451fe7b09f726ae3bcf146fc3b2cdd28f89925287daaceace",
         "purpose": "source fallback provenance; not an npm deployment lock"
       },
       "layout": {
@@ -301,13 +303,13 @@
         "spdx": "MIT",
         "file": "packaging/licenses/DSH-MIT.txt",
         "sha256": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
-        "source": "https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db/LICENSE"
+        "source": "https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/da0d9842537f4ce472691d53ad9467eaa5a0b0a8/LICENSE"
       },
       "verify_argv": [
         "bin/dsh",
         "--version"
       ],
-      "expected_version": "0.2.2-rc.1",
+      "expected_version": "0.2.3-alpha.4",
       "acp": {
         "identity": "not_observed",
         "capabilities": "not_accepted",
@@ -323,9 +325,9 @@
           "version": "0.0.1"
         },
         "identity_evidence": {
-          "package": "@deepseek-ai/dsh-acp@0.2.2-rc.1",
+          "package": "@deepseek-ai/dsh-acp@0.2.3-alpha.4",
           "file": "lib/index.js",
-          "integrity": "sha512-z0NCGE6JcxcCocwiq4pCAt7qb4OHkpuFjw8hd8GvF/dDt6aeVhCvPQ1t4YsHOlttKXRLK3xf1F/9m7TS/gFt9w==",
+          "integrity": "sha512-3tUmOjszkgTTxYB4exTGzGyJMNaKq6ty7Bjw+2LAxatAuSs3vqbCFsEE0Q6s2abTxE1+FGGnvGT6dUMiTQrsZg==",
           "verification": "static inspection of integrity-verified official npm tarball; not an ACP handshake"
         }
       },
@@ -380,17 +382,17 @@
       ],
       "deployment_lock": {
         "file": "packaging/dsh/package-lock.json",
-        "sha256": "32d6292ff1222f9d47d0708e905046f2a2e7828691c1b54271880c1be4028044",
+        "sha256": "d9bf8f2eb251c6df456ae66fe4ff237197c4d542662a3fbf9dea70929178a299",
         "package_json": "packaging/dsh/package.json",
-        "package_json_sha256": "21b1e9063bc54a96e7199718278dbca38dc058be463426101580ec5a113ff62d",
+        "package_json_sha256": "93e463a1b38efe5edfba4b3b865d7a972ec83af572cac360f58fffe167268640",
         "lockfile_version": 3,
-        "package_count": 724,
+        "package_count": 726,
         "generator": {
-          "node": "24.22.2",
-          "npm": "11.19.1"
+          "node": "26.13.1",
+          "npm": "11.19.0"
         },
-        "installation": "npm ci --omit=dev --include=optional on each target; review the listed lifecycle scripts before enabling them; never npm install at startup",
-        "verification": "package-lock-only with scripts disabled; no runtime deployed"
+        "installation": "npm ci --omit=dev --ignore-scripts --no-audit --no-fund on each target; never install at startup",
+        "verification": "L0 verified dependency closure, pruned probe-only packages with npm package-lock-only; final installation acceptance tracked separately"
       },
       "native_archive_inspection": {
         "node-pty": {

@@ -75,12 +75,16 @@ try {
   same(dependencies.scn.included_profiles, ['standard', 'full']);
   same(dependencies.scn.expected_version, `scn ${scn.version}`);
   check(read('internal/platform/scionauth/contract.go').toString().includes(`const CLIVersion = "${scn.version}"`), 'scn runtime contract drift');
-  same(dependencies.dsh.version, '0.2.2-rc.1');
-  same(dependencies.dsh.tag, 'dsh-v0.2.2-rc.1');
+  same(dependencies.dsh.version, '0.2.3-alpha.4');
+  same(dependencies.dsh.tag, `dsh-v${dependencies.dsh.version}`);
   same(dependencies.dsh.prerelease, true);
   check(dependencies.node.version.split('.').map(Number)[0] >= 24, 'Node does not satisfy DSH minimum');
-  const [major, minor] = dependencies.node.version.split('.').map(Number);
-  check(major > 24 || minor >= 9, 'DSH requires Node >=24.9');
+  const [major, minor, patch] = dependencies.node.version.split('.').map(Number);
+  check(major === 24 && (minor > 22 || minor === 22 && patch >= 3) ||
+    major > 26 || major === 26 && (minor > 13 || minor === 13 && patch >= 1),
+    'DSH requires Node ^24.22.3 || >=26.13.1');
+  same(dependencies.dsh.minimum_node, '^24.22.3 || >=26.13.1');
+  same(lock.build_tools.node, dependencies.node.version);
   same(read('go.mod').toString().match(/^go (\S+)$/m)?.[1], lock.build_tools.go.version.split('.').slice(0, 2).join('.'), 'Go module contract drift');
 
   for (const [name, dependency] of Object.entries(dependencies)) {

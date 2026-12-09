@@ -65,6 +65,9 @@
 .agent-profile-status .member-status::before { flex:none; }
 #agent-actions { flex:none; margin:0; }
 #agent-actions button { font-size:var(--font-small); min-height:32px; padding:4px 8px; }
+#agent-actions .member-work-more { width:32px; height:32px; padding:0; font-size:22px; line-height:1; }
+.member-work-menu { position:fixed; inset:auto; margin:0; width:180px; max-width:calc(100vw - 24px); box-sizing:border-box; }
+.member-work-menu button { display:block; width:100%; min-height:36px; text-align:left; }
 #agent-model-alert { font-size:var(--font-small); }
 #agent-model-alert[data-state="error"] { color:var(--danger); }
 #agent-model-alert[data-state="busy"] { color:var(--accent); }

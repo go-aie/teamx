@@ -12,7 +12,7 @@
 
 | 机器 | 要求 |
 | --- | --- |
-| 构建机 | 匹配的原生 Linux amd64 环境；Go 1.27.1、Node（本轮为 24.22.2）、Git、curl、tar、xz；足够的模块／npm 缓存和磁盘空间 |
+| 构建机 | 匹配的原生 Linux amd64 环境；Go 1.27.1、Node（打包锁为 26.13.1）、Git、curl、tar、xz；足够的模块／npm 缓存和磁盘空间 |
 | 运行机 | 所选 Ubuntu／glibc 基线、systemd；安装管理使用 sudo，核心以专用普通账号执行；运行完整归档无需预装 Go 或 Node |
 | 选择 SRT 的运行机 | 固定宿主工具和动态库、服务账号可用的 user／mount／PID／IPC／network namespace、seccomp、procfs；实际检查失败拒绝启动，不降级原生 |
 
@@ -72,11 +72,11 @@ sha256sum -c teamx-dev-COMMIT-linux-amd64-standard.tar.gz.sha256
 ```sh
 # Ubuntu 22.04 amd64
 sudo apt-get install bubblewrap=0.6.1-1ubuntu0.3 socat=1.7.4.1-3ubuntu4 ripgrep=13.0.0-2ubuntu0.1 \
-  libstdc++6 libgcc-s1 libcap2 libselinux1 libpcre2-8-0 libssl3 libwrap0 ca-certificates
+  libstdc++6 libgcc-s1 libatomic1 libcap2 libselinux1 libpcre2-8-0 libssl3 libwrap0 ca-certificates
 
 # Ubuntu 24.04 amd64：仅在这一宿主使用此组
 sudo apt-get install bubblewrap=0.9.0-1build1 socat=1.8.0.0-4build3 ripgrep=14.1.0-1 \
-  libstdc++6 libgcc-s1 libcap2 libselinux1 libpcre2-8-0 libssl3t64 libwrap0 ca-certificates
+  libstdc++6 libgcc-s1 libatomic1 libcap2 libselinux1 libpcre2-8-0 libssl3t64 libwrap0 ca-certificates
 ```
 
 对应合同为 [runtime.lock.json](../packaging/srt/runtime.lock.json)，归档中是 `share/teamx/srt-runtime.json`。它包含固定 `.deb` 来源／摘要、程序摘要、库和内核要求。软件源找不到固定版本时，使用合同中的可信包和摘要准备依赖，不改装 `latest` 或跳过检查。不要同时执行两组安装命令。

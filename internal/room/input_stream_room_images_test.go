@@ -40,6 +40,18 @@ func TestUnifiedRoomFormalImagesShareBudgetAndRecheckCachedAuthority(t *testing.
 		}
 		return nil
 	}}
+	// A live reminder must not download the pending image, reserve its page or
+	// spend the formal per-execution image budget.
+	roomCall[PostReceipt](t, h, h.post(humanCaller, "live-image-update", "请结合上面的图片，只做分析"))
+	access, _, _ := accessFixture(t)
+	token, revoke, err := access.issueInputBinding(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer revoke()
+	if v := queryRunningInput(t, access, token, "0"); v.Through != "3" || downloads != 0 || checks != 0 {
+		t.Fatal("reminder prepared image materials", v, downloads, checks)
+	}
 	c, err := s.legacyCatalog(h.ctx)
 	if err != nil {
 		t.Fatal(err)

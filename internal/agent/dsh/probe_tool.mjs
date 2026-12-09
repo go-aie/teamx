@@ -20,7 +20,7 @@ export function apply(ctx, config) {
         return config.receipt;
       },
     });
-    const names = [...agent.ctx.tools.view(agent).visible.keys()];
+    const names = agent.ctx.tools.getAll(agent).map(tool => tool.name);
     if (names.length !== 1 || names[0] !== 'teamx_probe') throw new Error('probe tool isolation failed');
   });
   ctx.on('agent/request', (_event, next) => {

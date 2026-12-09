@@ -182,3 +182,156 @@ test('native Computer operations never transparently replay network, 409 or 5xx 
     } finally {events.get('dispose')?.();globalThis.fetch=original;rmSync(dir,{recursive:true,force:true});}
   }
 });
+
+// The live-input state machine uses the same public hook shapes as the installed
+// runtime. Its message factory and HTTP responses are controllable here; the
+// service/process tests separately exercise the installed public implementation.
+const {installRunningInput} = await import('./input_bridge.mjs');
+function liveFixture(t, fetchUpdate, timeout=1000) {
+  const dir=mkdtempSync(join(tmpdir(),'teamx-live-input-'));
+  const bindingPath=join(dir,'input-execution.json'), runtimeSessionPath=join(dir,'runtime-session.json');
+  const binding={token:'one',endpoint:'http://localhost:1234',live_input:{version:1,start_seq:'9007199254740993',inbox_mode:'mcp',check_timeout_ms:timeout}};
+  const save=()=>writeFileSync(bindingPath,JSON.stringify(binding));save();
+  writeFileSync(runtimeSessionPath,JSON.stringify({version:1,session_id:'root'}));
+  const events=new Map(),queue=[],diagnostics=[];let ids=0;
+  const agent={session:{id:'root'},inbox:{remove:id=>{const i=queue.findIndex(m=>m.id===id);if(i<0)return false;queue.splice(i,1);return true;}},inject:m=>queue.push(m)};
+  const controller=new AbortController();
+  const event={agent,turn:41,step:1,signal:controller.signal};
+  const ctx={on:(name,fn)=>events.set(name,fn),logger:{warn:msg=>diagnostics.push(msg)}};
+  installRunningInput(ctx,{bindingPath,runtimeSessionPath},fetchUpdate,Promise.resolve(spec=>({id:`test-${++ids}`,...spec})));
+  t.after(()=>{events.get('dispose')();rmSync(dir,{recursive:true,force:true});});
+  const enter={kind:'enter',messages:[{id:'original'}],startsRequestSeries:true};
+  const pre=(decision=enter,e=event)=>events.get('agent/pre-step')(e,async()=>decision);
+  const stop=(e=event)=>events.get('agent/turn-stopping')(e);
+  return {events,event,agent,queue,controller,binding,save,enter,pre,stop,diagnostics};
+}
+const updated=through=>Response.json({status:'updated',through_seq:through,stream_ref:'stream_verified'});
+
+test('running input: exact root, retained waterfall result, uint64 deduplication and new binding',async t=>{
+  const calls=[];
+  const f=liveFixture(t,async request=>{calls.push({body:await request.json(),auth:request.headers.get('Authorization')});return updated('9007199254740994');});
+  const child={...f.agent,session:{id:'child'}};
+  assert.equal(await f.pre(f.enter,{...f.event,agent:child}),f.enter);
+  assert.equal(calls.length,0);
+  const rejection={kind:'reject',reason:'original-policy'};
+  assert.equal(await f.pre(rejection),rejection);assert.equal(calls.length,0);
+  const originalError=new Error('other hook failed');
+  await assert.rejects(f.events.get('agent/pre-step')(f.event,async()=>{throw originalError;}),e=>e===originalError);
+  const first=await f.pre();
+  assert.equal(first.startsRequestSeries,true);assert.equal(first.messages[0],f.enter.messages[0]);
+  assert.equal(first.messages[1].source.kind,'teamx-input-update');
+  assert.match(first.messages[1].content[0].text,/#9007199254740994/);
+  assert.match(first.messages[1].content[0].text,/inbox_read.*stream_verified/);
+  assert.equal((await f.pre()).messages.length,1);
+  await f.stop();assert.equal(f.queue.length,0);
+  assert.deepEqual(calls.map(c=>c.body.after_seq),['9007199254740993','9007199254740994','9007199254740994']);
+  f.binding.token='two';f.save();
+  assert.equal((await f.pre()).messages.length,2);
+  assert.equal(calls.at(-1).auth,'Bearer two');
+  assert.equal(calls.at(-1).body.after_seq,'9007199254740993');
+});
+
+test('running input: stopping hint is claimed once and only its own queued hint is cleaned',async t=>{
+  for(const exit of ['reject','cancel','idle','disposed','binding','claim']) {
+    const f=liveFixture(t,async()=>updated('9007199254740995'));
+    f.queue.push({id:'another-plugin'});
+    await f.stop();assert.equal(f.queue.length,2);
+    const hint=f.queue[1];
+    if(exit==='reject')await f.pre({kind:'reject'});
+    if(exit==='cancel')f.controller.abort();
+    if(exit==='idle')f.events.get('agent/status')({agent:f.agent,status:'idle'});
+    if(exit==='disposed')f.events.get('agent/disposed')({agent:f.agent});
+    if(exit==='binding'){f.binding.token='changed';f.save();await f.pre();}
+    if(exit==='claim') {
+      f.queue.splice(1,1);
+      const result=await f.pre({...f.enter,messages:[hint]});
+      assert.deepEqual(result.messages,[hint]);
+    }
+    assert.deepEqual(f.queue,[{id:'another-plugin'}],exit);
+  }
+});
+
+test('running input: cancelled and superseded HTTP results never append or inject',async t=>{
+  for(const exit of ['cancel','binding','root']) {
+    let f;
+    f=liveFixture(t,async()=>{
+      if(exit==='cancel')f.controller.abort();
+      if(exit==='binding'){f.binding.token='later';f.save();}
+      if(exit==='root')f.agent.session.id='new-root';
+      return updated('9007199254740996');
+    });
+    assert.equal(await f.pre(),f.enter,exit);
+    assert.deepEqual(f.queue,[]);
+  }
+});
+
+test('running input: unavailable queries and one total timeout preserve original progress',async t=>{
+  for(const failure of ['network','server','timeout','body-timeout']) {
+    let calls=0;
+    const f=liveFixture(t,async request=>{
+      calls++;
+      if(failure==='network')throw new Error('private transport text');
+      if(failure==='server')return new Response('{}',{status:503});
+      if(failure==='body-timeout')return {ok:true,text:()=>new Promise(()=>{})};
+      return new Promise(()=>{});
+    },20);
+    // Keep a handle alive while AbortSignal.timeout's unreferenced timer fires.
+    const keeper=setInterval(()=>{},1000);
+    try {
+      const started=performance.now();
+      assert.equal(await f.pre(),f.enter);
+      await f.stop();
+      assert.ok(performance.now()-started<500);
+      assert.equal(calls,2);assert.equal(f.queue.length,0);
+      assert.ok(f.diagnostics.length<=1);
+      assert.ok(f.diagnostics.every(m=>!m.includes('private')));
+    } finally {clearInterval(keeper);}
+  }
+});
+
+test('running input: revoked or incompatible endpoint disables only the current execution',async t=>{
+  for(const status of [401,403,404,405,410]) {
+    let calls=0;
+    const f=liveFixture(t,async()=>{calls++;return new Response('{}',{status});});
+    assert.equal(await f.pre(),f.enter);await f.stop();await f.pre();
+    assert.equal(calls,1);
+    f.binding.token='next';f.save();await f.pre();assert.equal(calls,2);
+  }
+});
+
+test('running input: token ceiling stays sticky and does not cause a stopping query or injection',async t=>{
+  let calls=0;
+  const f=liveFixture(t,async()=>{calls++;return Response.json({status:'unchanged'});});
+  assert.equal(await f.pre(),f.enter);
+  f.events.get('agent/assistant-stream')({agent:f.agent,frame:{type:'start',turn:f.event.turn,attemptId:'limited'}});
+  f.events.get('agent/assistant-stream')({agent:f.agent,frame:{type:'chunk',attemptId:'limited',chunk:{type:'finish',reason:{kind:'max-tokens'}}}});
+  await f.stop();assert.equal(await f.pre(),f.enter);
+  assert.equal(calls,1);assert.deepEqual(f.queue,[]);
+});
+
+test('running input: cancellation inside an injected-message listener also cleans that hint',async t=>{
+ const f=liveFixture(t,async()=>updated('9007199254740995'));
+ f.agent.inject=message=>{f.queue.push(message);f.controller.abort();};
+ await f.stop();assert.deepEqual(f.queue,[]);
+});
+
+test('running input: member positions and CLI hints remain execution-local', async t => {
+  const afterA=[], afterB=[];
+  const a=liveFixture(t,async request=>{afterA.push((await request.json()).after_seq);return updated('9007199254741000');});
+  const b=liveFixture(t,async request=>{afterB.push((await request.json()).after_seq);return updated('9007199254741000');});
+  b.binding.live_input.inbox_mode='cli';b.save();
+  const firstA=await a.pre();
+  assert.equal(firstA.messages.length,2);
+  assert.match(firstA.messages[1].content[0].text,/inbox_read MCP/);
+  assert.equal(await a.pre(),a.enter);
+  const firstB=await b.pre();
+  assert.equal(firstB.messages.length,2);
+  assert.match(firstB.messages[1].content[0].text,/"\$TEAMX_CLI" inbox read --stream stream_verified/);
+  assert.deepEqual(afterA,['9007199254740993','9007199254741000']);
+  assert.deepEqual(afterB,['9007199254740993']);
+  a.binding.token='replacement';a.save();
+  assert.equal((await a.pre()).messages.length,2);
+  assert.equal(await b.pre(),b.enter);
+  assert.equal(afterA.at(-1),'9007199254740993');
+  assert.equal(afterB.at(-1),'9007199254741000');
+});

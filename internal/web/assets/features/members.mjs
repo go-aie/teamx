@@ -15,6 +15,16 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
   const executionMessage = member => memberExecutionMessage(member, settingsUI.formatDate);
   const memberBusy = new Set();
   const stopRequests = new Map();
+  let memberActionMenu = null;
+
+  function closeMemberActionMenu(restoreFocus = false) {
+    if (!memberActionMenu) return;
+    const {menu, toggle} = memberActionMenu;
+    memberActionMenu = null;
+    menu.hidePopover?.(); menu.hidden = true;
+    toggle.setAttribute("aria-expanded", "false");
+    if (restoreFocus) toggle.focus({preventScroll:true});
+  }
   const memberListKey = "teamx.member-list-expanded";
   let memberListExpanded = false;
   try { memberListExpanded = JSON.parse(storage?.getItem(memberListKey)) === true; } catch { /* Start with compact avatars. */ }
@@ -538,6 +548,7 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
   }
 
   async function selectAgentTab(tab) {
+    closeMemberActionMenu();
     notificationsUI.invalidateNavigation();
     const member = selectedAgent();
     if (!$("activity-dialog").open || !member) return;
@@ -569,18 +580,48 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
     const signature = JSON.stringify([member.agent_id, agentName(member), member.membership_id, member.status, execution?.paused, execution?.active, execution?.environment_control?.phase,
       execution?.session_reset_required, execution?.work_continuation, execution?.inbox_recovery, execution?.input_recovery, execution?.inbox?.recovery_blocked, state.connected, discussionBusy(), memberBusy.has(member.membership_id), member.unread_count, execution?.agent?.turn?.status, mode]);
     if (actions.dataset.signature === signature) return;
+    if (memberActionMenu && actions.contains(memberActionMenu.menu)) closeMemberActionMenu();
     actions.dataset.signature = signature;
     actions.replaceChildren();
     if (!execution) return;
     const enable = !recovering(member) && (execution.paused || execution.session_reset_required || member.status === "backend_blocked" || member.status === "budget_exhausted" || execution.work_continuation?.reason === "work_resume_exhausted");
-    const add = (label, action) => {
+    const add = (label, action, parent = actions) => {
       const button = document.createElement("button"); button.type = "button"; button.className = "secondary-button button-compact"; button.textContent = label;
       button.setAttribute("aria-label", `${label} ${agentName(member)}`);
       button.disabled = memberBusy.has(member.membership_id) || !state.connected || discussionBusy() || member.status === "checkpoint_failed" || member.status === "rotating" && action !== "pause" || ["waiting","ready","finishing"].includes(execution.environment_control?.phase) && action!=="pause";
-      button.addEventListener("click", () => controlMember(member, action)); actions.append(button);
+      button.addEventListener("click", () => { closeMemberActionMenu(); return controlMember(member, action); }); parent.append(button);
+      return button;
     };
-    if (mode === "primary" && !execution.active && execution.work_continuation) add("停止本次处理", "cancel");
     if (mode === "primary") add(enable ? "启用" : "暂停", enable ? "run" : "pause");
+    if (mode === "primary" && !execution.active && execution.work_continuation) {
+      const toggle = document.createElement("button"), menu = document.createElement("div");
+      toggle.type = "button"; toggle.className = "icon-button member-work-more"; toggle.textContent = "⋯"; toggle.title = "更多操作";
+      toggle.setAttribute("aria-label", `更多操作 ${agentName(member)}`); toggle.setAttribute("aria-haspopup", "menu"); toggle.setAttribute("aria-expanded", "false");
+      menu.id = "agent-work-menu"; menu.className = "member-work-menu menu-surface"; menu.hidden = true;
+      menu.setAttribute("role", "menu"); menu.setAttribute("aria-label", `${agentName(member)} 的更多操作`); menu.setAttribute("popover", "auto");
+      toggle.setAttribute("aria-controls", menu.id); actions.append(toggle, menu);
+      const stop = add("停止本次处理", "cancel", menu);
+      stop.className = "text-button"; stop.setAttribute("role", "menuitem"); stop.tabIndex = -1; toggle.disabled = stop.disabled;
+      const open = () => {
+        closeMemberActionMenu(); memberActionMenu = {menu, toggle}; menu.hidden = false; menu.showPopover?.();
+        toggle.setAttribute("aria-expanded", "true");
+        const anchor = toggle.getBoundingClientRect(), rect = menu.getBoundingClientRect();
+        menu.style.setProperty("left", `${Math.max(12, Math.min(anchor.right - rect.width, window.innerWidth - rect.width - 12))}px`);
+        menu.style.setProperty("top", `${anchor.bottom + rect.height + 6 <= window.innerHeight - 12 ? anchor.bottom + 6 : Math.max(12, anchor.top - rect.height - 6)}px`);
+        stop.focus({preventScroll:true});
+      };
+      toggle.addEventListener("click", () => memberActionMenu?.menu === menu ? closeMemberActionMenu(true) : open());
+      toggle.addEventListener("keydown", event => {
+        if (["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); open(); }
+      });
+      menu.addEventListener("toggle", event => {
+        if (event.newState === "closed" && memberActionMenu?.menu === menu) closeMemberActionMenu();
+      });
+      menu.addEventListener("keydown", event => {
+        if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) { event.preventDefault(); stop.focus(); }
+        if (["Escape", "Tab"].includes(event.key)) { event.preventDefault(); event.stopPropagation(); closeMemberActionMenu(true); }
+      });
+    }
     if (mode === "recovery" && (execution.inbox_recovery || execution.input_recovery) && !execution.active && !execution.paused && !execution.inbox?.recovery_blocked && !execution.input_recovery?.blocked && ["completed", "failed", "interrupted"].includes(execution.agent?.turn?.status) && ["inbox_waiting", "inbox_stalled"].includes(member.status)) add("继续读取收件箱", "inbox/continue");
   }
 
@@ -885,6 +926,7 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
   }
 
   function closeAgentDetail() {
+    closeMemberActionMenu();
     returningActivity = activityReturn;
     $("activity-dialog").close();
   }
@@ -932,6 +974,14 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
   }
 
   function mount() {
+    document.addEventListener("pointerdown", event => {
+      if (memberActionMenu && !memberActionMenu.menu.contains(event.target) && !memberActionMenu.toggle.contains(event.target)) closeMemberActionMenu();
+    });
+    document.addEventListener("focusin", event => {
+      if (memberActionMenu && !memberActionMenu.menu.contains(event.target) && !memberActionMenu.toggle.contains(event.target)) closeMemberActionMenu();
+    });
+    window.addEventListener("resize", () => closeMemberActionMenu());
+    document.addEventListener("scroll", () => closeMemberActionMenu(), true);
     renderMemberListToggle();
     $("toggle-member-list").addEventListener("click", () => {
       memberListExpanded = !memberListExpanded;

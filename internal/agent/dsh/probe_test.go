@@ -26,7 +26,7 @@ const config = patches.flatMap(p => p.insert || []).find(p => p.id === 'teamx-pr
 const retries = patches.find(p => p.id === 'llm-pi-ai').config.providers.teamx.retryPolicy.maxRetries;
 const events = new Map(); let tool;
 apply({on:(name,fn)=>events.set(name,fn),provide:()=>{}}, config);
-const agent = {ctx:{tools:{restrict:({allow})=>assert.deepEqual(allow,[]),register:value=>{tool=value;},view:()=>({visible:new Map([['teamx_probe',{}]])})}}};
+const agent = {ctx:{tools:{restrict:({allow})=>assert.deepEqual(allow,[]),register:value=>{tool=value;},getAll:scope=>{assert.equal(scope,agent);return [{name:'teamx_probe'}];}}}};
 events.get('agent/created')({agent});
 let requests = 0;
 const request = () => events.get('agent/request')({agent},()=>{requests++;});

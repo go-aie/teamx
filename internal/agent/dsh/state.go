@@ -383,10 +383,18 @@ func profile(opts Options) []map[string]any {
 
 func inputBridgeConfig(opts Options) map[string]any {
 	c := map[string]any{"bindingPath": InputBindingPath(opts.StateDir, opts.Execution)}
+	if entry := RunningInputEntry(opts); entry != "" {
+		c["runtimeEntry"] = entry
+		c["runtimeSessionPath"] = runtimeSessionPath(opts)
+	}
 	if _, ok := opts.Execution.(agent.EndpointRouter); ok {
 		c["executionProxy"] = true
 	}
 	return c
+}
+
+func runtimeSessionPath(opts Options) string {
+	return filepath.Join(filepath.Dir(InputBindingPath(opts.StateDir, opts.Execution)), "runtime-session.json")
 }
 
 func provider(model ModelConfig) string {

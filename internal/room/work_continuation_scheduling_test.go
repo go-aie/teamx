@@ -168,6 +168,52 @@ func TestWorkContinuationSchedulerEmptyInboxAndSuccess(t *testing.T) {
 	f.advance(24 * time.Hour)
 	f.quiet(t)
 }
+
+func TestWorkContinuationSlowInputPollDoesNotWithdrawCheckedTurn(t *testing.T) {
+	var slow atomic.Bool
+	f := continuationSchedulerWith(t, func(_ *continuationSchedulerFixture, m *MemberAgent, _ *dshBackend) {
+		m.now = time.Now
+		inputs := m.Inputs
+		m.Inputs = func(ctx context.Context) (unifiedInputStatus, error) {
+			if slow.Load() {
+				select {
+				case <-time.After(350 * time.Millisecond):
+				case <-ctx.Done():
+					return unifiedInputStatus{}, ctx.Err()
+				}
+			}
+			return inputs(ctx)
+		}
+		m.CheckContinuation = func(ctx context.Context) error {
+			select {
+			case <-time.After(350 * time.Millisecond):
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	})
+	a := f.attempt(t)
+	readInputStream(t, a.input, "request", roomStreamRef(f.id), 20, true)
+	root := inspectContinuation(t, a.input).WorkID
+	slow.Store(true)
+	f.finish <- &dsh.StopError{Reason: "max_tokens"}
+	status := f.settled(t, 1)
+	controlMember(t, f.h, f.addr, f.id, "enable", *status.Notification, false, false)
+	select {
+	case next := <-f.entered:
+		if got := inspectContinuation(t, next.input); got.WorkID != root || got.AutoResumeAttempts != 1 {
+			t.Fatal(got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("input polling repeatedly withdrew the continuation admission")
+	}
+	f.finish <- nil
+	if done := f.settled(t, 2); done.WorkContinuation != nil {
+		t.Fatal(done)
+	}
+}
+
 func TestWorkContinuationSchedulerBudgetNewInputAndExplicitRetry(t *testing.T) {
 	f := newContinuationSchedulerFixture(t)
 	a := f.attempt(t)

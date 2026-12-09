@@ -69,6 +69,10 @@ JSON 中测试的 `pass` / `fail` 事件包含 `Elapsed`。串行父测试通常
 
 ## Agent 执行观察与退出边界
 
+运行中用户输入 L0 的安装包能力验收使用[独立夹具](../scripts/agent_running_input_probe/README.zh.md)：固定 DSH、隔离 ACP profile、本地确定性模型及 SRT 最小文件探针，无真实模型凭据；它不进入日常组件测试，也不代表正式 Inbox 闭环或 Linux 交付通过。
+
+L2 群聊、CLI 和安全升级／重启使用同目录的 `service.mjs group|cli|upgrade NEW_OUTPUT_DIRECTORY`；真实群聊追加 `--real-model` 并提供已有默认模型配置。入口保存编译闭包、安装摘要和日志；当前无关 e2e 源码漂移使用透明 overlay 隔离，不替换生产链路。范围与结果见 [L2 记录](implementation/agent-running-input-l2.zh.md)，最终安装和 Linux SRT 仍归 L3。
+
 执行归属的组件回归和微基准位于 `internal/agent/dsh`。真实 native／SRT 工具、后台 job、内部子任务及故障关闭使用 `internal/agent/srt` 的 `TestLinuxExecutionBoundaries`，需 `e2e && linux`、显式 `TEAMX_EXECUTION_BOUNDARIES=1`、普通 UID 和独立锁定运行时，不调用真实模型。两 Session 的扫描配对测量由 `scripts/execution_observation_compare.py` 显式运行，不进入日常测试。
 
 准备条件、复跑命令、性能口径与正常取消尚不能复用的边界见[执行故障恢复闭环](implementation/execution-recovery.zh.md#阶段二边界与精简决策)。安全收回的 PASS 不代表原 Session 可正常续接。

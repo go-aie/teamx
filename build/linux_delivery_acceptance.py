@@ -36,6 +36,7 @@ def main():
     parser.add_argument('--srt', action='store_true', help='multi-user SRT instead of personal native')
     parser.add_argument('--srt-probe', type=Path, help='explicit compiled installed DSH/ACP probe')
     parser.add_argument('--restore', action='store_true')
+    parser.add_argument('--runtime-only', action='store_true', help='focus final runtime acceptance; archive full smoke owns HTTP/resources')
     args = parser.parse_args()
     assert Path('/.dockerenv').exists() and Path('/proc/1/comm').read_text().strip() == 'systemd'
     assert os.environ.get('TEAMX_P5B4_CONTAINER') == '1' and os.geteuid() == 0
@@ -161,19 +162,20 @@ allowed_subjects = ['offline-delivery-only']
         if args.srt_probe:
             os.chown(evidence, account.pw_uid, account.pw_gid)
             probe_execution('srt-initial')
-        # The same installed binary gets an independent offline ACP context to
-        # expose ready UI resources and actual member-bound Skills. It never
-        # receives the service Home, deployment credentials or real accounts.
-        resource_output = evidence / 'resources'
-        resource_output.mkdir()
-        os.chown(resource_output, account.pw_uid, account.pw_gid)
-        # The evidence mount contains synthetic material only. Allow the
-        # ordinary account to traverse it, while keeping reports private.
-        evidence.chmod(0o755)
-        run('installed-resources', ['runuser', '-u', 'teamx', '--', 'python3',
-            '/source/build/installed_resources.py', '--release', release, '--output', resource_output])
-        report['installed_guidance'] = read(resource_output / 'installed-resources.json')
-        report['checks'].append('installed HTTP bytes match SDK; omitted resources 404; effective offline Skills')
+        if not args.runtime_only:
+            # The same installed binary gets an independent offline ACP context to
+            # expose ready UI resources and actual member-bound Skills. It never
+            # receives the service Home, deployment credentials or real accounts.
+            resource_output = evidence / 'resources'
+            resource_output.mkdir()
+            os.chown(resource_output, account.pw_uid, account.pw_gid)
+            # The evidence mount contains synthetic material only. Allow the
+            # ordinary account to traverse it, while keeping reports private.
+            evidence.chmod(0o755)
+            run('installed-resources', ['runuser', '-u', 'teamx', '--', 'python3',
+                '/source/build/installed_resources.py', '--release', release, '--output', resource_output])
+            report['installed_guidance'] = read(resource_output / 'installed-resources.json')
+            report['checks'].append('installed HTTP bytes match SDK; omitted resources 404; effective offline Skills')
         if args.other:
             report['other_archive_sha256'] = digest(args.other)
             before, current = inventory(), os.readlink(root / 'current')

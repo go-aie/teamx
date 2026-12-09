@@ -2,7 +2,10 @@
 // identifiers or confirmation controls enter model tool arguments.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID, createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+import { dirname, sep } from 'node:path';
 export const name = 'teamx-input-bridge';
 const retryableTools = new Set(['inbox_list', 'inbox_read', 'history_list', 'history_read']);
 export const inject = ['tools', 'shellEnv', 'sessions'];
@@ -42,6 +45,20 @@ export function apply(ctx, config) {
   const executions = new Map();
   let shellRestore;
   const fetchOriginal = globalThis.fetch;
+  if (config.runtimeEntry && config.runtimeSessionPath) {
+    // Resolve from the explicit, host-validated installation, never from the
+    // copied plugin's private directory or an ambient/global package search.
+    let factory;
+    try {
+      const require = createRequire(config.runtimeEntry);
+      const entry = realpathSync(require.resolve('@deepseek-ai/dsh-llm'));
+      const modules = realpathSync(dirname(dirname(dirname(dirname(config.runtimeEntry)))));
+      const pkg = JSON.parse(readFileSync(require.resolve('@deepseek-ai/dsh-llm/package.json'), 'utf8'));
+      if (!entry.startsWith(modules + sep) || pkg.name !== '@deepseek-ai/dsh-llm' || pkg.version !== '0.2.3-alpha.4') throw new Error('Unverified message factory');
+      factory = import(pathToFileURL(entry).href).then(m => m.createUserMessage).catch(() => undefined);
+    } catch { factory = Promise.resolve(undefined); }
+    installRunningInput(ctx, config, fetchOriginal, factory);
+  } else ctx.logger?.debug?.('TeamX input update disabled: unverified installed runtime');
   async function retryFetch(request) {
     for (let i = 0; i < 3; i++) {
       try {
@@ -193,4 +210,148 @@ export function apply(ctx, config) {
     const receipts = pending.get(exec.agent) ?? []; receipts.push(execution); pending.set(exec.agent, receipts);
   });
   ctx.provide('teamxInputBridgeReady', true);
+}
+
+// Independent from the receipt/durability branch above. Only failures owned by
+// this optional reminder path are isolated; next() is always outside its catch.
+export function installRunningInput(ctx, config, fetchUpdate, factory) {
+  const states = new Map();
+  const diagnostics = new Set();
+  const uint64 = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value) && BigInt(value) <= 18446744073709551615n;
+  function clean(state) {
+    if (state?.pending) {
+      try { state.agent.inbox.remove(state.pending); } catch { diagnostic(state, 'cleanup unavailable'); }
+      state.pending = undefined;
+    }
+  }
+  function drop(agent) {
+    const state = states.get(agent);
+    if (state) { clean(state); state.signal.removeEventListener('abort', state.abort); states.delete(agent); }
+  }
+  function bindingFor(agent) {
+    const root = JSON.parse(readFileSync(config.runtimeSessionPath, 'utf8'));
+    if (root.version !== 1 || root.session_id !== agent.session.id) return;
+    const binding = JSON.parse(readFileSync(config.bindingPath, 'utf8'));
+    const live = binding.live_input;
+    if (!binding.token || typeof binding.endpoint !== 'string' || live?.version !== 1 || !uint64(live.start_seq) || !['mcp', 'cli'].includes(live.inbox_mode) || !Number.isInteger(live.check_timeout_ms) || live.check_timeout_ms < 1 || live.check_timeout_ms > 1000) return;
+    return { ...binding, key: canonical(binding) };
+  }
+  function current(state) {
+    return !state.signal.aborted && states.get(state.agent) === state && bindingFor(state.agent)?.key === state.binding.key;
+  }
+  function stateFor(event) {
+    const binding = bindingFor(event.agent);
+    const old = states.get(event.agent);
+    if (!binding || event.signal.aborted) { drop(event.agent); return; }
+    if (old && old.binding.key === binding.key && old.turn === event.turn && old.signal === event.signal) return old;
+    drop(event.agent);
+    const state = {agent: event.agent, binding, turn: event.turn, signal: event.signal, after: binding.live_input.start_seq, disabled: false, diagnostics: new Set()};
+    state.abort = () => clean(state);
+    event.signal.addEventListener('abort', state.abort, {once: true});
+    states.set(event.agent, state);
+    return state;
+  }
+  function diagnostic(state, code) {
+    const seen = state?.diagnostics ?? diagnostics;
+    if (seen.has(code)) return;
+    seen.add(code);
+    try { ctx.logger?.warn?.('TeamX input update: ' + code); } catch { /* Diagnostics cannot stop the original step. */ }
+  }
+  async function check(event) {
+    let state;
+    try {
+      state = stateFor(event);
+      if (!state || state.disabled || state.limited) return;
+      const deadline = AbortSignal.timeout(state.binding.live_input.check_timeout_ms);
+      const signal = AbortSignal.any([event.signal, deadline]);
+      // One deadline covers factory readiness, HTTP body and validation, even
+      // when an unavailable transport fails to honor cancellation promptly.
+      let abort;
+      const cancelled = new Promise((_, reject) => {
+        abort = () => reject(new Error('update check cancelled'));
+        signal.addEventListener('abort', abort, {once: true});
+        if (signal.aborted) abort();
+      });
+      let result;
+      try {
+        result = await Promise.race([cancelled, (async () => {
+          const createUserMessage = await factory;
+          if (typeof createUserMessage !== 'function') return {unsupported: true};
+          const response = await fetchUpdate(new Request(state.binding.endpoint.replace(/\/$/, '') + '/v1/agent/input-updates', {
+            method: 'POST', headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + state.binding.token},
+            body: JSON.stringify({after_seq: state.after}), signal,
+          }));
+          if (!response.ok) {
+            await response.body?.cancel();
+            return {unsupported: [401,403,404,405,410,426].includes(response.status), failed: true};
+          }
+          const body = await response.text();
+          if (body.length > 4096) return {unsupported: true};
+          try { return {value: JSON.parse(body), createUserMessage}; }
+          catch { return {unsupported: true}; }
+        })()]);
+      } finally { signal.removeEventListener('abort', abort); }
+      if (!current(state)) return;
+      if (result.unsupported) { state.disabled = true; diagnostic(state, 'binding disabled'); return; }
+      if (result.failed) { diagnostic(state, 'query unavailable'); return; }
+      const value = result.value;
+      if (value?.status === 'unchanged') return;
+      if (value?.status !== 'updated' || !uint64(value.through_seq) || typeof value.stream_ref !== 'string' || !/^stream_[a-zA-Z0-9_-]+$/.test(value.stream_ref)) {
+        state.disabled = true; diagnostic(state, 'incompatible response'); return;
+      }
+      if (BigInt(value.through_seq) <= BigInt(state.after)) return;
+      const read = state.binding.live_input.inbox_mode === 'cli'
+        ? `Use "$TEAMX_CLI" inbox read --stream ${value.stream_ref}.`
+        : `Use the discovered inbox_read MCP tool with stream_ref="${value.stream_ref}".`;
+      const message = result.createUserMessage({source: {kind: 'teamx-input-update'}, content: [{type: 'text', text:
+        `Runtime reminder: this Room has new user input through message #${value.through_seq}. If not already formally read, read Inbox in order through that message, then adjust affected work according to the actual user intent and your role. ${read} An exhausted page only ends its fixed range; read subsequent pages/ranges as needed. This reminder contains no task body or new authorization.`}]});
+      if (!current(state)) return;
+      return {state, message, through: value.through_seq};
+    } catch {
+      diagnostic(state, event.signal.aborted ? 'cancelled' : 'query failed or timed out');
+    }
+  }
+  ctx.on('agent/pre-step', async (event, next) => {
+    const decision = await next();
+    if (decision.kind !== 'enter') { drop(event.agent); return decision; }
+    // A previously injected reminder has now been claimed (or removed by an
+    // earlier policy). Never reach into another plugin's messages or queue.
+    clean(states.get(event.agent));
+    const update = await check(event);
+    if (!update) return decision;
+    try {
+      if (!current(update.state)) return decision;
+      const result = {...decision, messages: [...decision.messages, update.message]};
+      update.state.after = update.through;
+      return result;
+    } catch { diagnostic(update.state, 'message unavailable'); return decision; }
+  });
+  ctx.on('agent/turn-stopping', async event => {
+    const update = await check(event);
+    if (!update) return;
+    try {
+      if (!current(update.state)) return;
+      // Register ownership before inject: its synchronous inserted listeners
+      // may cancel the Agent before inject returns.
+      update.state.pending = update.message.id;
+      event.agent.inject(update.message);
+      if (!current(update.state)) { clean(update.state); return; }
+      update.state.after = update.through;
+    } catch { clean(update.state); diagnostic(update.state, 'injection unavailable'); }
+  });
+  // alpha.4 also calls turn-stopping after max-tokens. Observe its public
+  // stream contract so a reminder cannot extend a budget-limited turn. This
+  // flag stays sticky for the execution, just like the runtime's outcome.
+  ctx.on('agent/assistant-stream', ({agent, frame}) => {
+    const state = states.get(agent);
+    if (!state) return;
+    if (frame.type === 'start' && frame.turn === state.turn) state.attempt = frame.attemptId;
+    if (frame.type === 'chunk' && frame.attemptId === state.attempt && frame.chunk.type === 'finish' && frame.chunk.reason.kind === 'max-tokens') {
+      state.limited = true;
+      clean(state);
+    }
+  });
+  ctx.on('agent/status', ({agent, status}) => { if (status === 'idle') drop(agent); });
+  ctx.on('agent/disposed', ({agent}) => drop(agent));
+  ctx.on('dispose', () => { for (const agent of states.keys()) drop(agent); });
 }

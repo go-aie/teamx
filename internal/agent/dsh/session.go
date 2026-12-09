@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -32,6 +33,7 @@ type Session struct {
 	versionProcess agent.Execution
 	conn           *connection
 	id             string
+	runtimeSession string // Ephemeral root identity, removed after owned cleanup.
 	supportsClose  bool
 	supportsImage  bool
 	mu             sync.Mutex
@@ -215,6 +217,16 @@ func open(ctx context.Context, opts Options, resume bool) (openedSession *Sessio
 	s.mu.Lock()
 	s.id = created.SessionID
 	s.mu.Unlock()
+	if RunningInputEntry(opts) != "" {
+		path := runtimeSessionPath(opts)
+		s.runtimeSession = path
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			return nil, err
+		}
+		if err := atomicJSON(filepath.Dir(path), filepath.Base(path), map[string]any{"version": 1, "session_id": s.id}); err != nil {
+			return nil, err
+		}
+	}
 	value, err := modelValue(created.ConfigOptions, opts.Model)
 	if err != nil {
 		return nil, err
@@ -556,6 +568,9 @@ func (s *Session) startCleanup() {
 				s.versionProcess.Stop(s.opts.Limits.CancelTimeout)
 			}
 			s.workers.Wait()
+			if s.runtimeSession != "" {
+				_ = os.Remove(s.runtimeSession)
+			}
 			// Only an opened, healthy session with successful protocol close
 			// and natural process exit can authorize a later normal resume.
 			s.mu.Lock()
