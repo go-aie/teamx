@@ -116,7 +116,7 @@ func (s *service) prepareDSHMaterialsFor(ctx context.Context, input UnreadChange
 	// Stable channel order; sequence numbers are never compared across channels.
 	after := turn.StartReadThrough
 	for after < turn.SnapshotSeq && remaining > 0 {
-		page, readErr := s.room.Call[ReadPage](prep, ReadMessages{RoomIdentity: input.RoomIdentity, Caller: agentCallerIdentity(input.MemberIdentity), Mode: ReadRange, After: &after, SnapshotSeq: &turn.SnapshotSeq})
+		page, readErr := s.room.Call[ReadPage](prep, ReadMessages{RoomIdentity: input.RoomIdentity, Caller: agentCallerIdentity(input.MemberIdentity), SubscriptionPreview: true, Mode: ReadRange, After: &after, SnapshotSeq: &turn.SnapshotSeq})
 		if readErr != nil {
 			result.notes = append(result.notes, fmt.Sprintf("Room #%d..#%d not scanned: preview unavailable or preparation timed out.", after+1, turn.SnapshotSeq))
 			break
@@ -138,6 +138,9 @@ func (s *service) prepareDSHMaterialsFor(ctx context.Context, input UnreadChange
 				continue
 			}
 			notices = append(notices, materialNotice{request: attachmentRequest{ServiceInfo: s.info, Seq: message.Seq}, source: *message.Source, author: message.Author.ID, created: message.CreatedAt, text: message.Text, images: found})
+		}
+		if remaining > 0 {
+			after = page.NextAfter
 		}
 	}
 	if after < turn.SnapshotSeq && remaining == 0 {

@@ -175,7 +175,7 @@ func projectHumanRead(room RoomSnapshot, file humanReadFile, displayName string,
 	}
 	matcher := newHumanMentionMatcher(file.OperatorID, displayName)
 	for _, message := range room.Messages {
-		if message.Author == (Author{Kind: "human", ID: file.OperatorID}) {
+		if !room.publicMessage(message) || message.Author == (Author{Kind: "human", ID: file.OperatorID}) {
 			continue
 		}
 		mentioned := matcher.matches(message.Text)
@@ -282,6 +282,7 @@ func (h *humanReadStore) update(store *Store, delta humanReadDelta, displayName 
 
 func readableHumanSeq(room RoomSnapshot, operator string, seq uint64) bool {
 	return seq > room.ClearedThrough && seq <= room.LatestSeq &&
+		room.publicMessage(room.Messages[seq-room.ClearedThrough-1]) &&
 		room.Messages[seq-room.ClearedThrough-1].Author != (Author{Kind: "human", ID: operator})
 }
 

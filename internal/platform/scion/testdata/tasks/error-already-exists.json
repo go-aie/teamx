@@ -1,0 +1,8 @@
+{
+  "schema": "scion.cli.error/v1",
+  "error": "AlreadyExists: ",
+  "reason": null,
+  "retryable": false,
+  "exit_code": 1,
+  "hint": null
+}

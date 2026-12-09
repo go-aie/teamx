@@ -48,6 +48,7 @@ type inputNotificationBody struct {
 	Evidence          string                    `json:"evidence_note,omitempty"`
 }
 type inputRoomBody struct {
+	Directed    *agentRoomDirected    `json:"directed,omitempty"`
 	Attachments []agentRoomAttachment `json:"attachments,omitempty"`
 	Seq         uint64                `json:"seq"`
 	Author      Author                `json:"author"`
@@ -146,7 +147,7 @@ func projectInputBody(v inputPageContent) inputBody {
 	}
 	if v.room {
 		for _, m := range v.roomEntries {
-			out.Entries = append(out.Entries, inputRoomBody{Attachments: m.Attachments, Seq: m.Seq, Author: m.Author, Name: m.AgentName, Text: m.Text, Created: m.CreatedAt, Reply: m.ReplyTo, Event: m.Event, Source: m.Source})
+			out.Entries = append(out.Entries, inputRoomBody{Directed: m.Directed, Attachments: m.Attachments, Seq: m.Seq, Author: m.Author, Name: m.AgentName, Text: m.Text, Created: m.CreatedAt, Reply: m.ReplyTo, Event: m.Event, Source: m.Source})
 		}
 	} else {
 		for _, e := range v.notifications {

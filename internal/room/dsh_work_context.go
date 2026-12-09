@@ -116,7 +116,7 @@ func (s *inputSession) continuationContext(ctx context.Context, fresh bool) (*ds
 		}
 	}
 	for _, m := range room.Messages {
-		if m.Seq > through && m.Author.Kind == "human" && m.Event == nil && roomDeliverable(m, p.id) {
+		if m.Seq > through && m.Author.Kind == "human" && (m.ordinary() || m.Type == "directed") && room.deliverable(m, p.id) {
 			w.NewHuman = true
 		}
 	}
@@ -139,7 +139,7 @@ func (s *inputSession) continuationContext(ctx context.Context, fresh bool) (*ds
 			}
 		}
 		for _, m := range room.Messages {
-			if original[m.Seq] && m.Author.Kind == "human" && m.Event == nil {
+			if original[m.Seq] && m.Author.Kind == "human" && (m.ordinary() || m.Type == "directed") {
 				view := projectRoomMessage(s.service.labelMessage(ReadPage{Messages: []RoomMessage{m}}).Messages[0])
 				b, _ := json.Marshal(view)
 				if len(w.Preview) < 4 && len(b) <= 4<<10 {

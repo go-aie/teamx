@@ -186,7 +186,7 @@ func (s *service) calendarCallView(ctx context.Context, op string, data json.Raw
 					return nil, err
 				}
 				for _, m := range saved.Messages {
-					if m.Seq == q.HumanSource.MessageSeq && m.Author.Kind == "human" && m.Source == nil && m.Event == nil {
+					if m.Seq == q.HumanSource.MessageSeq && m.Author.Kind == "human" && m.Source == nil && m.ordinary() {
 						source = calendar.Source{MessageSeq: m.Seq, Operator: m.Author.ID, Text: m.Text}
 						break
 					}

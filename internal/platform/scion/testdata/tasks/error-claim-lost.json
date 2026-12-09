@@ -1,0 +1,8 @@
+{
+  "schema": "scion.cli.error/v1",
+  "error": "Aborted: the claim on issue 2 is gone or expired; stop and do not submit",
+  "reason": "CLAIM_LOST",
+  "retryable": false,
+  "exit_code": 1,
+  "hint": null
+}

@@ -13,6 +13,7 @@ import (
 // Definition declares static capabilities; it does not access accounts or start queries.
 func Definition() platforms.Definition {
 	return platforms.Definition{
+		Collaboration: taskSource(),
 		Queries:       repositoryQueries(),
 		Workspace:     workspaceApplication(),
 		Selection:     selection(),

@@ -67,6 +67,7 @@ type Source struct {
 // optional implementations must agree. Factories and source binders are pure;
 // codec implementations are immutable. No capability grants execution access.
 type Definition struct {
+	Collaboration               *TaskSource
 	NotificationGroup           *NotificationGroup
 	RecoverNotificationsOnStart bool
 	OAuthApplications           *OAuthApplications
@@ -120,6 +121,9 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 			return nil, fmt.Errorf("platform factory missing")
 		}
 		d := factory()
+		if d.Collaboration != nil && (d.Collaboration.Facts == nil || d.Connection == nil || d.Connection.Bind == nil || d.Workspace == nil) {
+			return nil, fmt.Errorf("incomplete collaboration task source")
+		}
 		if d.Selection != nil && d.Selection.LegacyDefault {
 			if legacySelection {
 				return nil, fmt.Errorf("duplicate legacy selection default")
@@ -456,6 +460,10 @@ func sameChannels(a, b []string) bool {
 }
 
 func cloneDefinition(d Definition) Definition {
+	if d.Collaboration != nil {
+		v := *d.Collaboration
+		d.Collaboration = &v
+	}
 	if d.NotificationGroup != nil {
 		g := *d.NotificationGroup
 		g.Channels = slices.Clone(g.Channels)

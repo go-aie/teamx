@@ -37,13 +37,13 @@ func roomEventKey(e RoomEvent) string      { return inputstream.Ref("event_", e.
 func roomEventDigest(m RoomMessage) string { b, _ := json.Marshal(m); return inputstream.Digest(b) }
 func validateRoomEvent(m RoomMessage) error {
 	if m.Event == nil {
-		if m.Type != "" && m.Type != "message" {
+		if !m.ordinary() && !(m.Type == "directed" && m.Directed != nil) {
 			return ErrInvalid
 		}
 		return nil
 	}
 	e := m.Event
-	if m.Type != "event" || !validText(e.ID) || !validText(e.Kind) || e.SourceSeq >= m.Seq || !validText(e.OperationID) || e.ResultVersion == 0 || !validText(e.ResultRef) || e.Actor != m.Author || len(e.Targets) > maxMembers || e.Actor.Kind != "human" && e.Actor.Kind != "system" {
+	if m.Directed != nil || m.Type != "event" || !validText(e.ID) || !validText(e.Kind) || e.SourceSeq >= m.Seq || !validText(e.OperationID) || e.ResultVersion == 0 || !validText(e.ResultRef) || e.Actor != m.Author || len(e.Targets) > maxMembers || e.Actor.Kind != "human" && e.Actor.Kind != "system" {
 		return ErrInvalid
 	}
 	seen := map[string]bool{}
@@ -55,13 +55,22 @@ func validateRoomEvent(m RoomMessage) error {
 	}
 	return nil
 }
-func roomDeliverable(m RoomMessage, id MemberIdentity) bool {
+func roomDeliverable(m RoomMessage, id MemberIdentity, participation Participation) bool {
+	if m.Directed != nil {
+		return slices.Contains(m.Directed.Targets, id.MembershipID)
+	}
 	if m.Event != nil {
 		return slices.Contains(m.Event.Targets, id.MembershipID)
+	}
+	if participation == ParticipationWorker {
+		return false
 	}
 	return !(m.Author.Kind == "agent" && m.Author.ID == id.AgentID && (m.AuthorMembershipID == "" || m.AuthorMembershipID == id.MembershipID))
 }
 func roomVisible(m RoomMessage, caller Caller, history bool) bool {
+	if m.Directed != nil {
+		return caller.Kind == "human" || caller.Kind == "agent" && (m.Author == caller.Author && m.AuthorMembershipID == caller.MembershipID || slices.Contains(m.Directed.Targets, caller.MembershipID))
+	}
 	if m.Event == nil {
 		return true
 	}

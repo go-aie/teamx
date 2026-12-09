@@ -49,6 +49,7 @@ type Author = identity.Author
 type RoomMessage struct {
 	Attachments        []RoomAttachment   `json:"attachments,omitempty"`
 	Type               string             `json:"type,omitempty"`
+	Directed           *RoomDirected      `json:"directed,omitempty"`
 	Event              *RoomEvent         `json:"event,omitempty"`
 	AuthorMembershipID string             `json:"author_membership_id,omitempty"`
 	WorkspaceRootID    string             `json:"workspace_root_id,omitempty"`
@@ -85,16 +86,18 @@ func (r *RunnerConfig) UnmarshalJSON(data []byte) error {
 }
 
 type MemberState struct {
-	AgentID      string       `json:"agent_id"`
-	MembershipID string       `json:"membership_id"`
-	ReadThrough  uint64       `json:"read_through"`
-	Runner       RunnerConfig `json:"runner"`
+	Participation Participation `json:"participation,omitempty"`
+	AgentID       string        `json:"agent_id"`
+	MembershipID  string        `json:"membership_id"`
+	ReadThrough   uint64        `json:"read_through"`
+	Runner        RunnerConfig  `json:"runner"`
 }
 
 type RoomSnapshot struct {
-	InputLog      *roomLogRoot                `json:"input_log,omitempty"`
-	EventReceipts map[string]roomEventReceipt `json:"event_receipts,omitempty"`
-	Version       int                         `json:"version"`
+	DirectedReceipts map[string]roomEventReceipt `json:"directed_receipts,omitempty"`
+	InputLog         *roomLogRoot                `json:"input_log,omitempty"`
+	EventReceipts    map[string]roomEventReceipt `json:"event_receipts,omitempty"`
+	Version          int                         `json:"version"`
 	RoomIdentity
 	IsDirect               bool                             `json:"is_direct"`
 	LatestSeq              uint64                           `json:"latest_seq"`
@@ -110,7 +113,7 @@ type RoomSnapshot struct {
 // Ordinary messages store their deduplication key (Author, ClientMessageID).
 // Integration receipts remain authoritative after their chat bodies are cleared.
 func (s RoomSnapshot) validate() error {
-	if err := validateHeader(s.Version, s.RoomIdentity); err != nil {
+	if err := s.validateRoomHeader(); err != nil {
 		return err
 	}
 	if len(s.Messages) > maxMessages || len(s.Members) > maxMembers {
@@ -158,6 +161,12 @@ func (s RoomSnapshot) validate() error {
 		if !validRoomMessageText(m.Text, len(m.Attachments)) || !validRoomAttachments(m) {
 			return fmt.Errorf("message %d: invalid text", i+1)
 		}
+		if m.Directed != nil && s.Version != collaborationRoomVersion {
+			return ErrVersion
+		}
+		if err := validateRoomDirected(m); err != nil {
+			return err
+		}
 		if err := validateRoomEvent(m); err != nil {
 			return err
 		}
@@ -170,6 +179,9 @@ func (s RoomSnapshot) validate() error {
 	}
 	if bytes > maxHistoryBytes {
 		return fmt.Errorf("history byte capacity exceeded")
+	}
+	if err := s.validateDirectedReceipts(); err != nil {
+		return err
 	}
 	if len(s.EventReceipts) > maxRoomReceipts {
 		return ErrCapacity

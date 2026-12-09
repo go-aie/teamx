@@ -356,9 +356,13 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     $("conversation-loading").hidden = !loading;
     $("messages").setAttribute("aria-busy", String(loading));
     $("empty").hidden = loading || state.messages.size !== 0;
-    $("load-history").hidden = state.oldest <= state.clearedThrough + 1;
+    $("load-history").hidden = !hasEarlierMessages();
     renderDivider(); renderReply(); renderMentionNotice();
     scheduleMessageViewing();
+  }
+
+  function hasEarlierMessages() {
+    return state.oldest > Math.max(state.clearedThrough + 1, state.timelineStart || 0);
   }
 
   function renderMessageContent(container, message) {
@@ -629,7 +633,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
   }
 
   async function loadHistory(target = null, fixedTarget = false) {
-    if (historyTask || !state.info || state.oldest <= state.clearedThrough + 1) return;
+    if (historyTask || !state.info || !hasEarlierMessages()) return;
     const task = {controller:new AbortController(), version:runtime.viewVersion, key:readingKey(), visit,
       cleared:state.clearedThrough, info:{...state.info}, loaded:0, target};
     historyTask = task;
@@ -645,7 +649,9 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
         // If the target lands at the first node of a batch, fetch just the
         // missing preceding context without expanding a snapshot beyond 50.
         const after = Math.max(task.cleared, target && messageNodes.has(target) ? target-6 : oldest-51);
-        const read = await readPages({mode:"range", after, snapshot_seq:oldest-1}, task.info, task.controller.signal);
+        const params = state.timelineStart === undefined ? {mode:"range", after, snapshot_seq:oldest-1}
+          : {mode:"latest", latest:50, snapshot_seq:oldest-1};
+        const read = await readPages(params, task.info, task.controller.signal);
         if (!validHistory(task) || read.clearedThrough < state.clearedThrough) return;
         if (read.clearedThrough > task.cleared) {
           applyClear(read.clearedThrough);
@@ -663,7 +669,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
           target = reviewTarget();
           if (!target) return;
         }
-      } while (target && state.oldest > task.cleared+1 &&
+      } while (target && hasEarlierMessages() &&
         (!messageNodes.has(target) || state.oldest > Math.max(task.cleared+1,target-5)));
       if (target && validHistory(task)) {
         if (!messageNodes.has(target)) throw new Error("目标消息已不可用，请重新选择。");

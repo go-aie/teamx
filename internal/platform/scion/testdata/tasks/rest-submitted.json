@@ -1,0 +1,34 @@
+{
+  "issue": {
+    "repo": "fixture/repo",
+    "number": "2",
+    "title": "Fixture task",
+    "body": "Synthetic task body",
+    "state": "ISSUE_STATE_OPEN",
+    "createdAtMs": "100",
+    "updatedAtMs": "200",
+    "kind": "task",
+    "parentNumber": "1",
+    "relations": [
+      {
+        "kind": "blocked_by",
+        "repo": "other/repo",
+        "number": "3",
+        "state": "ISSUE_STATE_CLOSED",
+        "closeReason": "completed"
+      }
+    ],
+    "submission": {
+      "repo": "fixture/repo",
+      "number": "2",
+      "runId": "fixture-submission-private",
+      "fencingToken": "8",
+      "review": "3",
+      "revision": "1",
+      "head": "0123456789abcdef",
+      "phase": "submitted",
+      "submittedAtMs": "200",
+      "deadlineAtMs": "600"
+    }
+  }
+}

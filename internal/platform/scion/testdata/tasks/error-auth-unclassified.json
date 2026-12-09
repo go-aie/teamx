@@ -1,0 +1,8 @@
+{
+  "schema": "scion.cli.error/v1",
+  "error": "Unauthenticated: unknown token",
+  "reason": null,
+  "retryable": false,
+  "exit_code": 5,
+  "hint": "log in with `scn login https://scion.invalid` (in a browser), or with a token: `scn login https://scion.invalid --with-token < token.txt` (make one on the server's tokens page, https://scion.invalid/profile?tab=tokens, or ask an administrator); or set SCION_TOKEN"
+}

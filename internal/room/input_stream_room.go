@@ -38,18 +38,22 @@ func (s *inputSession) addRoomCatalog(c *inputstream.Catalog) error {
 		return ErrIdentity
 	}
 	records := []inputstream.StoredRecord{}
-	human, event := false, false
+	human, event, directed := false, false, false
 	for _, m := range state.Messages {
-		if m.Seq <= member.ReadThrough || !roomDeliverable(m, id) {
+		if m.Seq <= member.ReadThrough || !state.deliverable(m, id) {
 			continue
 		}
 		records = append(records, inputstream.StoredRecord{Location: inputstream.Location{Partition: roomPartitionRef(id.RoomIdentity), Seq: m.Seq}, ReceivedAt: m.CreatedAt})
-		human = human || m.Author.Kind == "human" && m.Event == nil
+		human = human || m.Author.Kind == "human" && m.ordinary()
+		directed = directed || m.Type == "directed"
 		event = event || m.Event != nil
 	}
 	hints := []string{}
 	if human {
 		hints = append(hints, "有待交付的人类消息")
+	}
+	if directed {
+		hints = append(hints, "有待交付的定向协作消息")
 	}
 	if event {
 		hints = append(hints, "有待交付的交互事件")
@@ -141,7 +145,7 @@ func (s *inputSession) roomEntries(a inputstream.ReadAttempt) ([]RoomMessage, er
 			return nil, ErrIdentity
 		}
 		m := state.Messages[l.Seq-state.ClearedThrough-1]
-		if !roomDeliverable(m, s.storage.id) {
+		if !state.deliverable(m, s.storage.id) {
 			return nil, ErrIdentity
 		}
 		out = append(out, m)
@@ -159,7 +163,7 @@ func (s *inputSession) prepareRoomPage(ctx context.Context, a inputstream.ReadAt
 		return err
 	}
 	for _, m := range room.Messages {
-		if m.Seq > a.Through && m.Seq <= a.Snapshot.Through && roomDeliverable(m, s.storage.id) {
+		if m.Seq > a.Through && m.Seq <= a.Snapshot.Through && room.deliverable(m, s.storage.id) {
 			page.remaining++
 		}
 	}
@@ -213,7 +217,7 @@ func (r *Room) ConfirmInput(ctx actorx.Context, msg ConfirmInputRead, reply acto
 	}
 	expected := []uint64{}
 	for _, m := range r.state.Messages[a.From-r.state.ClearedThrough : a.Through-r.state.ClearedThrough] {
-		if roomDeliverable(m, msg.MemberIdentity) {
+		if r.state.deliverable(m, msg.MemberIdentity) {
 			expected = append(expected, m.Seq)
 		}
 	}

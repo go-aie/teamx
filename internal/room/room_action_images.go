@@ -91,7 +91,7 @@ func (s *service) prepareRoomActionImages(ctx context.Context, refs []roomAction
 			return nil, ErrReadExpired
 		}
 		msg := room.Messages[ref.MessageSeq-room.ClearedThrough-1]
-		if msg.Seq != ref.MessageSeq || msg.Author.Kind != "human" || msg.Event != nil || msg.Source != nil || !roomVisible(msg, agentCallerIdentity(call.MemberIdentity), true) || !roomDeliverable(msg, call.MemberIdentity) {
+		if msg.Seq != ref.MessageSeq || msg.Author.Kind != "human" || !msg.ordinary() || msg.Source != nil || !roomVisible(msg, agentCallerIdentity(call.MemberIdentity), true) || !room.deliverable(msg, call.MemberIdentity) {
 			return nil, ErrIdentity
 		}
 		n := slices.IndexFunc(msg.Attachments, func(a RoomAttachment) bool { return a.ID == ref.AttachmentID })

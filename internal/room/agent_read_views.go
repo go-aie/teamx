@@ -2,6 +2,7 @@ package room
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -394,7 +395,21 @@ func projectRoomAttachments(attachments []RoomAttachment) []agentRoomAttachment 
 
 // Room storage revision and confirmation protocol are not decision inputs.
 // Mention bindings stay internal; Agent text uses the current display names.
+type agentRoomDirected struct {
+	Category     string   `json:"category"`
+	SourceRef    string   `json:"source_ref,omitempty"`
+	ArtifactRefs []string `json:"artifact_refs,omitempty"`
+}
+
+func projectRoomDirected(d *RoomDirected) *agentRoomDirected {
+	if d == nil {
+		return nil
+	}
+	return &agentRoomDirected{d.Category, d.SourceRef, slices.Clone(d.ArtifactRefs)}
+}
+
 type agentRoomMessage struct {
+	Directed        *agentRoomDirected    `json:"directed,omitempty"`
 	Attachments     []agentRoomAttachment `json:"attachments,omitempty"`
 	Type            string                `json:"type,omitempty"`
 	Event           *agentRoomEvent       `json:"event,omitempty"`
@@ -413,7 +428,7 @@ func projectRoomMessage(m RoomMessage) agentRoomMessage {
 		m.ClientMessageID = ""
 	}
 	m.Text = calendarEventText(m.Text, m.Event)
-	return agentRoomMessage{Attachments: projectRoomAttachments(m.Attachments), Type: m.Type, Event: projectRoomEvent(m.Event), Seq: m.Seq, ClientMessageID: m.ClientMessageID, Author: m.Author, AgentName: m.AgentName,
+	return agentRoomMessage{Directed: projectRoomDirected(m.Directed), Attachments: projectRoomAttachments(m.Attachments), Type: m.Type, Event: projectRoomEvent(m.Event), Seq: m.Seq, ClientMessageID: m.ClientMessageID, Author: m.Author, AgentName: m.AgentName,
 		Text: renderMentionText(m, func(at MessageMention) string {
 			if at.AgentName != "" {
 				return at.AgentName

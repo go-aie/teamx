@@ -1,0 +1,321 @@
+package room
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/app/platforms"
+)
+
+// Only immutable intent and frozen role configuration live in the Room config.
+// Native facts remain remote; member operations are owned by the journal below.
+type managedCollaboration struct {
+	Request       collaborationSelection   `json:"request"`
+	Definition    collaboration.Definition `json:"definition"`
+	WorkerPresets []managedMember          `json:"worker_presets"`
+}
+
+type collaborationSelection struct {
+	Source             RoomIdentity    `json:"source"`
+	SourceSeq          uint64          `json:"source_seq"`
+	TeamID             string          `json:"team_id"`
+	LeadRole           string          `json:"lead_role"`
+	WorkerRoles        []string        `json:"worker_roles"`
+	Name               string          `json:"name"`
+	Root               taskapi.TaskRef `json:"root"`
+	Integration        taskapi.TaskRef `json:"integration"`
+	PlatformID         string          `json:"platform_id"`
+	PlatformVersion    uint64          `json:"platform_version"`
+	MaxParallelWorkers int             `json:"max_parallel_workers"`
+	BranchScope        []string        `json:"branch_scope"`
+	OperationScope     []string        `json:"operation_scope"`
+}
+
+type collaborationCreateRequest struct {
+	ServiceEpoch string `json:"service_epoch"`
+	Caller       Caller `json:"caller"`
+	CreateID     string `json:"create_id"`
+	collaborationSelection
+}
+
+func (m *roomManager) checkCollaborationHuman(epoch string, caller Caller) error {
+	if m.closing {
+		return ErrClosing
+	}
+	if epoch != m.epoch || caller.Kind != "human" || !validText(caller.ID) || caller.MembershipID != "" {
+		return ErrIdentity
+	}
+	return m.store.check(true)
+}
+
+func validateCollaborationConfig(e roomIndexEntry, c managedRoomConfig) error {
+	if c.Collaboration == nil {
+		if e.Selection.Collaboration {
+			return ErrInvalid
+		}
+		return nil // C1's native-input fixtures may use the version without orchestration.
+	}
+	x := c.Collaboration
+	if !e.Selection.Collaboration || c.Version != collaborationConfigVersion || c.IsDirect || x.Definition.Validate() != nil ||
+		x.Definition.ID != e.CreateID || x.Definition.Lead.RoomIdentity != c.RoomIdentity || x.Request.TeamID != c.TeamID ||
+		x.Request.Root != x.Definition.Root || x.Request.Integration != x.Definition.Integration ||
+		x.Request.Source != x.Definition.Source || x.Request.SourceSeq != x.Definition.SourceSeq ||
+		x.Request.PlatformID != x.Definition.PlatformID || x.Request.PlatformVersion != x.Definition.PlatformVersion ||
+		x.Request.MaxParallelWorkers != x.Definition.MaxParallelWorkers ||
+		!reflect.DeepEqual(x.Request.BranchScope, x.Definition.BranchScope) || !reflect.DeepEqual(x.Request.OperationScope, x.Definition.OperationScope) ||
+		len(x.WorkerPresets) == 0 || len(x.WorkerPresets) != len(x.Request.WorkerRoles) {
+		return ErrInvalid
+	}
+	lead := false
+	for _, member := range c.Members {
+		if member.Participation == ParticipationLead {
+			lead = MemberIdentity{RoomIdentity: c.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID} == x.Definition.Lead && member.AgentID == x.Request.LeadRole
+		}
+	}
+	if !lead {
+		return ErrIdentity
+	}
+	seen := map[string]bool{}
+	for i, p := range x.WorkerPresets {
+		if seen[p.AgentID] || p.AgentID != x.Request.WorkerRoles[i] || !validText(p.Instructions) || p.Participation != ParticipationWorker || p.MembershipID != "" || p.Workspace != "" {
+			return ErrInvalid
+		}
+		seen[p.AgentID] = true
+	}
+	return nil
+}
+
+// Retry checks the immutable request before looking at current roles, accounts
+// or task facts. A lost response cannot allocate a replacement Room.
+func (m *roomManager) collaborationCreateReceipt(req collaborationCreateRequest) (roomSummary, bool, error) {
+	for _, e := range m.index.Rooms {
+		if e.CreateID != req.CreateID {
+			continue
+		}
+		var c managedRoomConfig
+		if e.Initialization != nil {
+			c = e.Initialization.Config
+		} else if err := readSnapshot(filepath.Join(m.roomDir(e.RoomID), "room-config.json"), &c, maxPrivateFileBytes); err != nil {
+			return roomSummary{}, true, err
+		}
+		if !e.Selection.Collaboration || c.Collaboration == nil || !reflect.DeepEqual(c.Collaboration.Request, req.collaborationSelection) {
+			return roomSummary{}, true, ErrConflict
+		}
+		if e.Status == "deleting" {
+			return roomSummary{}, true, ErrConflict
+		}
+		result, err := m.createPreparedRoom(e.Selection, func(roomSelection) (roomIndexEntry, error) { return roomIndexEntry{}, ErrConflict })
+		return result, true, err
+	}
+	return roomSummary{}, false, nil
+}
+
+func (m *roomManager) checkCollaborationSource(req collaborationCreateRequest) error {
+	e, err := m.workspaceRoom(req.Source)
+	if err != nil || e.Status != "ready" {
+		return ErrIdentity
+	}
+	if m.roomBusyLocked(req.Source) {
+		return ErrBusy
+	}
+	state, err := readPublishedRoom(m.roomDir(e.RoomID), e.RoomIdentity)
+	if err != nil {
+		return err
+	}
+	for _, msg := range state.Messages {
+		if msg.Seq == req.SourceSeq && msg.ordinary() && msg.Author.Kind == "human" && msg.Author.ID == req.Caller.ID {
+			return nil
+		}
+	}
+	return ErrIdentity
+}
+
+func (m *roomManager) createCollaboration(ctx context.Context, req collaborationCreateRequest) (roomSummary, error) {
+	req.Name = strings.TrimSpace(req.Name)
+	if req.MaxParallelWorkers == 0 {
+		req.MaxParallelWorkers = collaboration.DefaultParallelWorkers
+	}
+	if !safeMembershipID(req.CreateID) || req.CreateID == defaultAssistantCreateID || req.MaxParallelWorkers < 1 || req.MaxParallelWorkers > collaboration.MaxParallelWorkers || len(req.WorkerRoles) == 0 || len(req.WorkerRoles) > 31 {
+		return roomSummary{}, ErrRequest
+	}
+	m.mu.Lock()
+	if err := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller); err != nil {
+		m.mu.Unlock()
+		return roomSummary{}, err
+	}
+	if result, found, err := m.collaborationCreateReceipt(req); found {
+		m.mu.Unlock()
+		return result, err
+	}
+	source, ok := m.platformCatalog.TaskSource(req.Root.Provider)
+	if !ok {
+		m.mu.Unlock()
+		return roomSummary{}, taskapi.ErrUnsupported
+	}
+	if m.config.hostTools.restricted {
+		m.mu.Unlock()
+		return roomSummary{}, hostToolUnavailable("managed_repository")
+	}
+	if err := m.checkCollaborationSource(req); err != nil {
+		m.mu.Unlock()
+		return roomSummary{}, err
+	}
+	m.mu.Unlock()
+	var observation taskapi.Observation
+	_, err := m.readQueryAccount(ctx, req.Root.Provider, platforms.AccountQueryRequest{QueryIdentity: platforms.QueryIdentity{ServiceInfo: ServiceInfo{RoomIdentity: req.Source, ServiceEpoch: req.ServiceEpoch}, Caller: req.Caller}, PlatformID: req.PlatformID, PlatformVersion: req.PlatformVersion}, false, 45*time.Second, func(ctx context.Context, a platforms.SelectionAccess) error {
+		facts, err := source.Facts(a, req.Root)
+		if err != nil {
+			return err
+		}
+		observation, err = facts.ReadScope(ctx, taskapi.Scope{Root: req.Root, Limit: collaboration.MaxTasks})
+		return err
+	})
+	if err != nil {
+		return roomSummary{}, err
+	}
+	if observation.Root != req.Root || observation.Truncated || observation.ObservedAt.IsZero() || len(observation.Tasks) == 0 || len(observation.Tasks) > collaboration.MaxTasks {
+		return roomSummary{}, ErrCapacity
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller); err != nil {
+		return roomSummary{}, err
+	}
+	if result, found, err := m.collaborationCreateReceipt(req); found {
+		return result, err
+	}
+	if err := m.checkCollaborationSource(req); err != nil {
+		return roomSummary{}, err
+	}
+	if m.busy {
+		return roomSummary{}, ErrBusy
+	}
+	a, _, err := m.resolvePlatformAccountLocked(req.Source, req.PlatformID, req.Root.Provider)
+	if err != nil {
+		return roomSummary{}, err
+	}
+	if a.PlatformVersion != req.PlatformVersion || a.Identity.Instance != req.Root.Instance {
+		return roomSummary{}, ErrConflict
+	}
+	selection := roomSelection{TeamID: req.TeamID, CreateID: req.CreateID, Name: req.Name, Collaboration: true}
+	return m.createPreparedRoom(selection, func(s roomSelection) (roomIndexEntry, error) {
+		s.Collaboration = false
+		e, err := m.prepare(s)
+		e.Selection.Collaboration = true
+		if err != nil {
+			return e, err
+		}
+		c := &e.Initialization.Config
+		x := &managedCollaboration{Request: req.collaborationSelection}
+		d := collaboration.Definition{ID: req.CreateID, Source: req.Source, SourceSeq: req.SourceSeq, Root: req.Root, Integration: req.Integration, PlatformID: req.PlatformID, PlatformVersion: req.PlatformVersion, MaxParallelWorkers: req.MaxParallelWorkers, BranchScope: slices.Clone(req.BranchScope), OperationScope: slices.Clone(req.OperationScope)}
+		for _, t := range observation.Tasks {
+			d.Tasks = append(d.Tasks, t.Ref)
+		}
+		var lead *managedMember
+		for _, member := range c.Members {
+			if member.AgentID == req.LeadRole {
+				v := member
+				lead = &v
+			}
+		}
+		if lead == nil {
+			return e, ErrRequest
+		}
+		d.Lead = MemberIdentity{RoomIdentity: c.RoomIdentity, AgentID: lead.AgentID, MembershipID: lead.MembershipID}
+		if err := d.Validate(); err != nil {
+			return e, ErrRequest
+		}
+		for _, id := range req.WorkerRoles {
+			found := false
+			for _, member := range c.Members {
+				if member.AgentID == id {
+					member.Participation = ParticipationWorker
+					member.MembershipID = ""
+					member.Workspace = ""
+					x.WorkerPresets = append(x.WorkerPresets, member)
+					found = true
+					break
+				}
+			}
+			if !found {
+				return e, ErrRequest
+			}
+		}
+		lead.Participation = ParticipationLead
+		x.Definition = d
+		c.Version = collaborationConfigVersion
+		c.Collaboration = x
+		c.Members = []managedMember{*lead}
+		c.Scheduling = schedulingParallel
+		e.AgentNames = nil
+		return e, validateInitialization(e, *e.Initialization, m.platformCatalog)
+	})
+}
+
+func (m *roomManager) serveCollaboration(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var result any
+	var err error
+	switch r.URL.Path {
+	case "/v1/collaboration/create":
+		var req collaborationCreateRequest
+		if !decodeToolRequest(w, r, &req) {
+			return
+		}
+		result, err = m.createCollaboration(r.Context(), req)
+	case "/v1/collaboration/read", "/v1/collaboration/prepare", "/v1/collaboration/retire":
+		var req collaborationMemberRequest
+		if !decodeToolRequest(w, r, &req) {
+			return
+		}
+		if r.URL.Path == "/v1/collaboration/read" {
+			result, err = m.readCollaboration(req)
+		} else {
+			result, err = m.changeCollaborationMember(req, strings.TrimPrefix(r.URL.Path, "/v1/collaboration/"))
+		}
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(result)
+}
+
+// Keep startup recognition separate from mutable team templates.
+func (m *roomManager) recoverCollaborationMembers() error {
+	for _, e := range m.index.Rooms {
+		if !e.Selection.Collaboration || e.Status != "ready" {
+			continue
+		}
+		j, err := m.loadCollaborationJournal(e.RoomIdentity)
+		if err != nil {
+			return err
+		}
+		if err := m.checkCollaborationJournal(e, j); err != nil {
+			return err
+		}
+		if j.Pending != nil && j.Pending.Phase == "committing" {
+			if err := m.commitCollaborationMember(e, &j); err != nil {
+				return err
+			}
+		}
+		if err := m.checkCollaborationJournal(e, j); err != nil {
+			return err
+		}
+	}
+	return nil
+}

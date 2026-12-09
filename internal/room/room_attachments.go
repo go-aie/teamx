@@ -104,7 +104,7 @@ func validRoomAttachments(m RoomMessage) bool {
 	if len(m.Attachments) == 0 {
 		return true
 	}
-	if m.Author.Kind != "human" || m.Source != nil || m.Event != nil || len(m.Attachments) > roomAttachmentCount {
+	if m.Author.Kind != "human" || m.Source != nil || !m.ordinary() || len(m.Attachments) > roomAttachmentCount {
 		return false
 	}
 	var total int64
@@ -131,6 +131,10 @@ func attachmentIDsEqual(a []RoomAttachment, b []RoomAttachmentInput) bool {
 }
 func roomMessageBytes(m RoomMessage) int {
 	n := len(m.Text) + len(m.WorkspaceRootID)
+	if m.Directed != nil {
+		b, _ := json.Marshal(m.Directed)
+		n += len(b)
+	}
 	if len(m.Attachments) > 0 {
 		b, _ := json.Marshal(m.Attachments)
 		n += len(b)

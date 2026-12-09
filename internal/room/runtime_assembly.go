@@ -6,6 +6,9 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+
+	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
 func (m *roomManager) copyIndex() roomsIndex {
@@ -158,6 +161,22 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 	}
 	if err := m.validateRoomSnapshot(saved); err != nil {
 		return serviceConfig{}, err
+	}
+	if saved.Version == collaborationConfigVersion {
+		if saved.Collaboration == nil {
+			return serviceConfig{}, collaboration.ErrPrepared
+		}
+		if _, ok := m.platformCatalog.TaskSource(saved.Collaboration.Definition.Root.Provider); !ok {
+			return serviceConfig{}, taskapi.ErrUnsupported
+		}
+		j, err := m.loadCollaborationJournal(id)
+		if err != nil {
+			return serviceConfig{}, err
+		}
+		if err := m.checkCollaborationJournal(entry, j); err != nil {
+			return serviceConfig{}, err
+		}
+		return serviceConfig{}, collaboration.ErrPrepared
 	}
 	// Only a completed application (or its committed executor) authorizes a bound configuration.
 	if saved.Workspace != nil && (saved.WorkspaceVersion > 1 || saved.Workspace.Repository != nil || saved.Workspace.Binding != nil) && !authorized {

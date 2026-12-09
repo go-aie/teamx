@@ -95,6 +95,15 @@ type SelectionAccess struct {
 	Account registry.Account
 	Read    func(context.Context, string, url.Values, http.Header, int64) (SelectionHTTPResponse, error)
 	Execute func(context.Context, ...string) ([]byte, error)
+	// WithPrepared keeps a provider's supplementary native API request inside
+	// the admitted Call and the same verified private account preparation.
+	// The callback must finish all I/O before returning; values cannot escape.
+	WithPrepared func(context.Context, func(context.Context, PreparedAccount) error) error
+}
+
+type PreparedAccount struct {
+	Values    map[string]string
+	Transport http.RoundTripper
 }
 type SelectionQuery struct {
 	Input            SelectionInput

@@ -245,7 +245,7 @@ export async function createApp(overrides = {}) {
       (!state.managed || previous?.status === "ready" && state.catalog.operator === state.operator)) {
       const messages = [...state.messages.values()].sort((a, b) => a.seq - b.seq).slice(-roomViewCacheLimits.messages);
       const position = conversationUI.capturePosition(new Set(messages.map(message => message.seq)));
-      if (position) roomViews.put(state.info, { messages, members: state.members, lastSeq: state.lastSeq, clearedThrough: state.clearedThrough, position });
+      if (position) roomViews.put(state.info, { messages, members: state.members, lastSeq: state.lastSeq, clearedThrough: state.clearedThrough, timelineStart: state.timelineStart, position });
       else roomViews.forget(state.info);
     }
     roomViews.scope([state.installationID, state.catalog?.service_epoch || serverIdentity?.[1], operator]);
@@ -267,6 +267,7 @@ export async function createApp(overrides = {}) {
     notice("notification-next-step", "");
     state.draft = info ? conversationUI.drafts.get(info, operator) : {};
     state.messages.clear(); state.lastSeq = 0; state.clearedThrough = 0; state.restart = null; state.members = [];
+    state.timelineStart = cached?.timelineStart;
     if (cached) {
       for (const message of cached.messages) state.messages.set(message.seq, message);
       state.lastSeq = cached.lastSeq; state.clearedThrough = cached.clearedThrough; state.members = cached.members;
@@ -398,6 +399,7 @@ export async function createApp(overrides = {}) {
     if (!currentView(version) || !current() || read.clearedThrough < state.clearedThrough || read.snapshot < state.lastSeq) return;
     const position = preview ? conversationUI.capturePosition() : null;
     const cleared = conversationUI.applyClear(read.clearedThrough);
+    state.timelineStart = read.timelineStart;
     state.messagePreview = false; state.messagesReady = !observation; state.messagesLoading = false;
     if (preview) conversationUI.replaceMessages(read.messages);
     if (read.messages.length || cleared || initial) {

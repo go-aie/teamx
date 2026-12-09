@@ -46,7 +46,7 @@ func readHumanReadCatalogFiles(dir string, identity RoomIdentity, operator, disp
 			}
 			return room, err, unavailable
 		}
-		if room.RoomIdentity != identity || room.Version != formatVersion || room.LatestSeq < room.ClearedThrough ||
+		if room.RoomIdentity != identity || room.validateRoomHeader() != nil || room.LatestSeq < room.ClearedThrough ||
 			len(room.Messages) > maxMessages || uint64(len(room.Messages)) != room.LatestSeq-room.ClearedThrough {
 			return room, ErrInvalid, unavailable
 		}

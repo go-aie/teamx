@@ -385,7 +385,7 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 				if err := readSnapshot(roomPath, &state, maxRoomFileBytes); err != nil {
 					return inventory, err
 				}
-				if err := validateHeader(state.Version, state.RoomIdentity); err != nil {
+				if err := state.validateRoomHeader(); err != nil {
 					return inventory, err
 				}
 				if err := scan(filepath.Join(roomDir, "room-config.json"), true); err != nil {

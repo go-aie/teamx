@@ -1,0 +1,8 @@
+{
+  "schema": "scion.cli.error/v1",
+  "error": "PermissionDenied: claiming an issue needs action_write on fixture/repo",
+  "reason": null,
+  "retryable": false,
+  "exit_code": 5,
+  "hint": null
+}

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 )
@@ -271,6 +272,22 @@ func (m *roomManager) startWorkspaceApply(req workspaceApplyRequest) (workspaceO
 	if err != nil {
 		return workspaceOperation{}, err
 	}
+	if saved.Collaboration != nil {
+		if canonical.Repository != nil {
+			d := saved.Collaboration.Definition
+			b := canonical.Binding
+			if b == nil || b.Provider != d.Root.Provider || b.URL != d.Root.Instance || b.Project != d.Root.Scope || b.PlatformID != d.PlatformID {
+				return workspaceOperation{}, ErrConflict
+			}
+		}
+		j, err := m.loadCollaborationJournal(saved.RoomIdentity)
+		if err != nil {
+			return workspaceOperation{}, err
+		}
+		if j.Pending != nil || slices.ContainsFunc(saved.Members, func(v managedMember) bool { return v.Participation == ParticipationWorker }) {
+			return workspaceOperation{}, ErrConflict
+		}
+	}
 	if err := validateMemberDirectories(input, saved.Members); err != nil {
 		return workspaceOperation{}, err
 	}
@@ -290,10 +307,10 @@ func (m *roomManager) startWorkspaceApply(req workspaceApplyRequest) (workspaceO
 		}
 		svc = nil
 	}
-	if svc == nil && replacement == nil && !directoryOnly {
+	if svc == nil && saved.Collaboration == nil && replacement == nil && !directoryOnly {
 		return workspaceOperation{}, ErrIdentity
 	}
-	if svc == nil && directoryOnly {
+	if svc == nil && (directoryOnly || saved.Collaboration != nil) {
 		if err := m.checkClosedWorkspaceSettledLocked(entry); err != nil {
 			return workspaceOperation{}, err
 		}
@@ -358,6 +375,8 @@ func (m *roomManager) startWorkspaceApply(req workspaceApplyRequest) (workspaceO
 		sourceEpoch = replacement.SourceEpoch
 	} else if svc != nil {
 		sourceEpoch = svc.info.ServiceEpoch
+	} else if saved.Collaboration != nil {
+		sourceEpoch = m.epoch
 	}
 	op := workspaceOperation{Timings: map[string]int64{"local_checks": time.Since(checkedAt).Milliseconds()}, PreviousConfig: &previous, SourceEpoch: sourceEpoch, RoomIdentity: req.RoomIdentity, OperationID: req.OperationID, ReplacesOperationID: req.ReplacesOperationID, PreviousVersion: req.ExpectedVersion, TargetVersion: req.ExpectedVersion + 1, Target: target, RequestTarget: &canonical, Status: "running", Phase: "waiting", CreatedAt: now, UpdatedAt: now}
 	for _, member := range saved.Members {
@@ -689,6 +708,15 @@ func (m *roomManager) runWorkspace(op workspaceOperation, rt *roomRuntime) {
 	}
 	runErr = errors.Join(runErr, store.Close())
 	if runErr != nil {
+		return
+	}
+	// A collaboration prepared in C2a commits the existing Workspace operation
+	// without assembling a model. Membership transactions remain its only roster writer.
+	if op.PreparedConfig.Collaboration != nil {
+		op.Status = "completed"
+		if err := advance("completed"); err != nil {
+			runErr = err
+		}
 		return
 	}
 	// Assemble while the operation still blocks all external mutations.

@@ -1,0 +1,8 @@
+{
+  "schema": "scion.cli.error/v1",
+  "error": "Aborted: issue 2 is already claimed by fixture-agent",
+  "reason": "ALREADY_CLAIMED",
+  "retryable": false,
+  "exit_code": 1,
+  "hint": null
+}

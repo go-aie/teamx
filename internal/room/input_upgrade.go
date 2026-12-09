@@ -294,7 +294,7 @@ func (u *inputUpgrade) readRoomHeader() (RoomSnapshot, *inputUpgradeMarker, erro
 		}
 		return room, nil, err
 	}
-	if err := validateHeader(room.Version, room.RoomIdentity); err != nil {
+	if err := room.validateRoomHeader(); err != nil {
 		return room, nil, err
 	}
 	return room, nil, nil

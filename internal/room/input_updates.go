@@ -157,7 +157,7 @@ func (s *inputSession) inputUpdates(state RoomSnapshot, after uint64) (inputUpda
 		if m.Seq <= bound {
 			break
 		}
-		if m.Author.Kind == "human" && m.Event == nil && m.Source == nil && roomDeliverable(m, id) {
+		if m.Author.Kind == "human" && m.ordinary() && m.Source == nil && state.deliverable(m, id) {
 			through = m.Seq
 			break
 		}

@@ -96,7 +96,7 @@ func (s *inputSession) legacyCatalog(ctx context.Context) (*frozen.Catalog, erro
 	}
 	records := []core.StoredRecord{}
 	for _, m := range state.Messages {
-		if m.Seq <= through || !roomDeliverable(m, p.id) {
+		if m.Seq <= through || !state.deliverable(m, p.id) {
 			continue
 		}
 		b, _ := json.Marshal(m)

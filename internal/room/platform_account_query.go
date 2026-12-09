@@ -99,7 +99,7 @@ func (m *roomManager) readQueryAccount(ctx context.Context, provider string, req
 		call.agentID, call.membershipID = req.Caller.ID, req.Caller.MembershipID
 	}
 	call.Call = m.platformCalls.Register(call, cancel)
-	access := platforms.SelectionAccess{Owner: req.RoomIdentity, Target: req.Target, Account: a, Read: m.accountQueryRead(callCtx, req.RoomIdentity, a), Execute: m.accountQueryExecute(callCtx, req.RoomIdentity, a)}
+	access := platforms.SelectionAccess{Owner: req.RoomIdentity, Target: req.Target, Account: a, Read: m.accountQueryRead(callCtx, req.RoomIdentity, a), Execute: m.accountQueryExecute(callCtx, req.RoomIdentity, a), WithPrepared: m.accountQueryPrepared(callCtx, req.RoomIdentity, a)}
 	m.mu.Unlock()
 	defer m.finishPlatformCall(call)
 	err = read(callCtx, access)

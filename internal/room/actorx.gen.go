@@ -63,6 +63,7 @@ func (a *MemberInputActor) Bindings() []actorx.Binding {
 func (a *Room) Bindings() []actorx.Binding {
 	return []actorx.Binding{
 		actorx.HandleDeferred(a.Add),
+		actorx.HandleDeferred(a.AppendDirected),
 		actorx.HandleDeferred(a.AppendEvent),
 		actorx.Handle(a.Attach),
 		actorx.HandleDeferred(a.Clear),

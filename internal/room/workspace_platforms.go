@@ -68,7 +68,7 @@ func (m *roomManager) prepareWorkspacePlatform(ctx context.Context, req *workspa
 		return nil
 	}
 	svc, _ := m.runtimeServiceLocked(req.RoomIdentity)
-	if !replacement && (svc == nil || svc.closing.Load()) {
+	if !replacement && saved.Collaboration == nil && (svc == nil || svc.closing.Load()) {
 		m.mu.Unlock()
 		return ErrIdentity
 	}

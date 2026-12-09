@@ -133,7 +133,7 @@ func (s *service) prepareDSHRecoveryContext(ctx context.Context, input UnreadCha
 	r.roomSnapshotSeq = turn.SnapshotSeq
 	preview, cancel := context.WithTimeout(ctx, dshRecoveryPreviewTimeout)
 	defer cancel()
-	page, err := s.room.Call[ReadPage](preview, ReadMessages{RoomIdentity: input.RoomIdentity, Caller: agentCallerIdentity(input.MemberIdentity), Mode: ReadLatest, Latest: dshRecoveryRoomMessages, SnapshotSeq: &turn.SnapshotSeq})
+	page, err := s.room.Call[ReadPage](preview, ReadMessages{RoomIdentity: input.RoomIdentity, Caller: agentCallerIdentity(input.MemberIdentity), SubscriptionPreview: true, Mode: ReadLatest, Latest: dshRecoveryRoomMessages, SnapshotSeq: &turn.SnapshotSeq})
 	if err != nil {
 		if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, ErrReadExpired) {
 			return nil, err

@@ -125,6 +125,7 @@ export async function readPages(read, params, signal) {
   let page;
   let snapshot = params.snapshot_seq;
   let clearedThrough;
+  let timelineStart;
   do {
     signal?.throwIfAborted();
     page = await read(params);
@@ -133,11 +134,13 @@ export async function readPages(read, params, signal) {
     if (page.snapshot_seq !== snapshot) throw new Error("消息快照已变化，请刷新重试。");
     clearedThrough ??= page.cleared_through || 0;
     if ((page.cleared_through || 0) !== clearedThrough) throw new Error("消息已被清空，请刷新重试。");
+    timelineStart ??= page.timeline_start;
+    if (page.timeline_start !== timelineStart) throw new Error("消息视图已变化，请刷新重试。");
     messages.push(...page.messages);
     if (page.has_more && page.next_after <= (params.after || 0)) throw new Error("消息分页没有前进，请刷新重试。");
     params = { mode: "range", after: page.next_after, snapshot_seq: snapshot };
   } while (page.has_more);
-  return { messages, snapshot, clearedThrough };
+  return { messages, snapshot, clearedThrough, ...(timelineStart === undefined ? {} : {timelineStart}) };
 }
 
 // Late responses for a closed drawer or a different membership must never

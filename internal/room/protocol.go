@@ -107,6 +107,8 @@ const (
 // Unread continuations use ReadUnread + NextAfter + SnapshotSeq + Remaining,
 // after confirming the preceding page. Limit counts others' messages, not self.
 type ReadMessages struct {
+	SubscriptionPreview bool // trusted automatic preview; worker gets deliverable messages only
+	PublicTimeline      bool // human conversation view; never changes Agent delivery/proofs
 	RoomIdentity
 	Caller      Caller
 	Mode        ReadMode
@@ -123,6 +125,7 @@ type ReadPage struct {
 	Revision       uint64        `json:"revision"`
 	SnapshotSeq    uint64        `json:"snapshot_seq"`
 	ClearedThrough uint64        `json:"cleared_through"`
+	TimelineStart  *uint64       `json:"timeline_start,omitempty"` // first public Seq in a collaboration snapshot, or zero
 	Messages       []RoomMessage `json:"messages"`
 	FromExclusive  uint64        `json:"from_exclusive"`
 	ScannedThrough uint64        `json:"scanned_through"`

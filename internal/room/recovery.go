@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/go-aie/actorx"
+	"github.com/go-aie/teamx/internal/app/collaboration"
 )
 
 type recoveredMember struct {
@@ -28,6 +29,9 @@ type recoveredMember struct {
 // Validate all current members before spawning any of them. The Room table is
 // authoritative: orphan directories are deliberately never enumerated.
 func (s *service) loadMembers(state RoomSnapshot) error {
+	if state.Version == collaborationRoomVersion {
+		return collaboration.ErrPrepared
+	}
 	for _, member := range state.Members {
 		id := MemberIdentity{RoomIdentity: state.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID}
 		if s.cliPath == "" || s.endpoint == "" {

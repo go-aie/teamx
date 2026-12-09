@@ -1,0 +1,12 @@
+{
+  "issue": {
+    "repo": "fixture/repo",
+    "number": "1",
+    "title": "Fixture Epic",
+    "body": "Synthetic task body",
+    "state": "ISSUE_STATE_OPEN",
+    "createdAtMs": "100",
+    "updatedAtMs": "200",
+    "kind": "epic"
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "issue": {
+    "repo": "fixture/repo",
+    "number": "2",
+    "title": "Fixture task",
+    "body": "Synthetic task body",
+    "state": "ISSUE_STATE_OPEN",
+    "createdAtMs": "100",
+    "updatedAtMs": "200",
+    "kind": "task",
+    "parentNumber": "1",
+    "relations": [
+      {
+        "kind": "blocked_by",
+        "repo": "other/repo",
+        "number": "3",
+        "state": "ISSUE_STATE_CLOSED",
+        "closeReason": "completed"
+      }
+    ],
+    "claim": {
+      "repo": "fixture/repo",
+      "number": "2",
+      "runId": "fixture-run-private",
+      "fencingToken": "7",
+      "leaseExpiresAtMs": "500",
+      "claimedAtMs": "100",
+      "heartbeatAtMs": "200",
+      "stage": "test",
+      "lastProgress": "tests passed",
+      "lastBranch": "task",
+      "lastCommit": "0123456789abcdef"
+    }
+  }
+}

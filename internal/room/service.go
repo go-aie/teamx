@@ -17,6 +17,8 @@ import (
 	"github.com/go-aie/actorx"
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/app/agents"
+	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/calendar"
 	"github.com/go-aie/teamx/internal/identity"
@@ -1100,7 +1102,8 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		result, err = s.room.Call[ReadPage](r.Context(), ReadMessages{RoomIdentity: req.RoomIdentity, Caller: req.Caller,
-			Mode: req.Mode, Latest: req.Latest, After: req.After, SnapshotSeq: req.SnapshotSeq, Limit: req.Limit, Peek: req.Peek})
+			Mode: req.Mode, Latest: req.Latest, After: req.After, SnapshotSeq: req.SnapshotSeq, Limit: req.Limit, Peek: req.Peek,
+			PublicTimeline: req.Caller.Kind == "human"})
 		if err == nil {
 			result = s.labelMessage(result.(ReadPage))
 		}
@@ -1156,12 +1159,27 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		}{"user_authorization_required", "Complete authorization for this connection before enabling tools.", "not_applied", required.Capabilities})
 		return
 	}
+	if errors.Is(err, taskapi.ErrInvalid) {
+		err = ErrRequest
+	}
+	if errors.Is(err, taskapi.ErrConflict) {
+		err = ErrConflict
+	}
 	code, status := "failed", http.StatusInternalServerError
+	for _, known := range []error{taskapi.ErrUnsupported, taskapi.ErrUnavailable, collaboration.ErrPrepared} {
+		if errors.Is(err, known) {
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(apiError{Error: known.Error(), Code: known.Error(), Message: known.Error()})
+			return
+		}
+	}
 	var notificationErr interface {
 		error
 		NotificationCode() string
 	}
 	switch {
+	case errors.Is(err, taskapi.ErrPermissionDenied):
+		code, status = "task_permission_denied", http.StatusForbidden
 	case errors.As(err, &notificationErr) && notificationErr.NotificationCode() == "permission_denied":
 		code, status = "permission_denied", http.StatusForbidden
 	case errors.Is(err, ErrVersion):

@@ -5,13 +5,65 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"os"
 	"reflect"
 	"sync"
 
 	"github.com/go-aie/teamx/internal/app/platforms"
+	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
+
+func (m *roomManager) accountQueryPrepared(parent context.Context, owner RoomIdentity, account registry.Account) func(context.Context, func(context.Context, platforms.PreparedAccount) error) error {
+	runtime := m.connectionProviders[account.Identity.Provider].Runtime
+	if runtime.AccountProcess == nil || runtime.AccountProcess.Prepare == nil || runtime.Program == nil || account.CLIProfile == nil {
+		return nil
+	}
+	environment := m.connectionEnvironment()
+	transport := m.platformHTTP
+	return func(ctx context.Context, request func(context.Context, platforms.PreparedAccount) error) error {
+		if request == nil {
+			return ErrRequest
+		}
+		use, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stop := context.AfterFunc(parent, cancel)
+		defer stop()
+		if parent.Err() != nil {
+			return parent.Err()
+		}
+		if use.Err() != nil {
+			return use.Err()
+		}
+		m.mu.Lock()
+		current, _, err := m.resolvePlatformAccountLocked(owner, account.PlatformID, account.Identity.Provider)
+		if err == nil && !reflect.DeepEqual(current, account) {
+			err = ErrConflict
+		}
+		m.mu.Unlock()
+		if err != nil {
+			return err
+		}
+		execution, err := runtime.Program(environment, account.CLIProfile)
+		if err != nil {
+			return accountExecutionError("cli_unavailable")
+		}
+		private, err := platform.PrivateTemp(m.config.platformTempRoot, "teamx-account-api-")
+		if err != nil {
+			return accountExecutionError("credential_unavailable")
+		}
+		defer os.RemoveAll(private)
+		values, err := runtime.AccountProcess.Prepare(use, environment, account, execution, private)
+		if err != nil {
+			return err
+		}
+		if use.Err() != nil {
+			return use.Err()
+		}
+		return request(use, platforms.PreparedAccount{Values: values, Transport: transport})
+	}
+}
 
 // Native output is discarded on failure; stderr never crosses diagnostics.
 type accountExecutionError string

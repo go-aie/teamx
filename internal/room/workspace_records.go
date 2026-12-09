@@ -226,13 +226,19 @@ func (m *roomManager) validateWorkspaceOperations() error {
 			if err != nil {
 				return err
 			}
-			if len(op.Members) != len(config.Members) ||
+			if (!(config.Collaboration != nil && op.finished()) && len(op.Members) != len(config.Members)) ||
 				(op.Status == "completed" && config.WorkspaceVersion < op.TargetVersion) ||
 				(op.Status == "superseded" && config.WorkspaceVersion < op.PreviousVersion) ||
 				(!op.finished() && config.WorkspaceVersion != op.PreviousVersion && config.WorkspaceVersion != op.TargetVersion) {
 				return fmt.Errorf("%w: workspace operation version or members", ErrInvalid)
 			}
 			for i, member := range config.Members {
+				if config.Collaboration != nil && op.finished() {
+					if err := m.validateCollaborationWorkspaceRoster(config, op); err != nil {
+						return err
+					}
+					break // completed operations retain their original, known identities
+				}
 				if op.Members[i].MembershipID != member.MembershipID || op.Members[i].AgentID != member.AgentID {
 					return ErrIdentity
 				}

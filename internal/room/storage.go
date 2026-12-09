@@ -248,6 +248,11 @@ func (s *Store) SaveRoom(v RoomSnapshot) error {
 	if v.RoomID != s.roomID || (s.instance != "" && v.RoomInstance != s.instance) {
 		return ErrIdentity
 	}
+	if v.InputLog == nil {
+		if err := s.checkParticipationCommit(v); err != nil {
+			return err
+		}
+	}
 	if err := s.verifyNewAttachmentsLocked(v); err != nil {
 		return err
 	}

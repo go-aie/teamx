@@ -113,6 +113,9 @@ func (r *Room) Add(ctx actorx.Context, msg AddMember, reply actorx.Reply[MemberI
 			return ErrConflict
 		}
 	}
+	if r.state.Version == collaborationRoomVersion {
+		return fmt.Errorf("%w: collaboration membership requires managed assignment lifecycle", ErrConflict)
+	}
 	if r.state.IsDirect {
 		return fmt.Errorf("%w: direct conversation membership is fixed", ErrConflict)
 	}
@@ -141,6 +144,9 @@ func (r *Room) Remove(ctx actorx.Context, msg RemoveMember, reply actorx.Reply[M
 	i, err := r.member(msg.AgentID, msg.MembershipID)
 	if err != nil {
 		return err
+	}
+	if r.state.Version == collaborationRoomVersion {
+		return fmt.Errorf("%w: collaboration membership requires managed assignment lifecycle", ErrConflict)
 	}
 	if r.state.IsDirect {
 		return fmt.Errorf("%w: delete the direct conversation instead of removing its agent", ErrConflict)
@@ -211,6 +217,9 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 	if _, err := r.caller(msg.Caller); err != nil {
 		return err
 	}
+	if msg.Caller.Kind == "agent" && r.state.participation(MemberIdentity{RoomIdentity: r.state.RoomIdentity, AgentID: msg.Caller.ID, MembershipID: msg.Caller.MembershipID}) == ParticipationWorker {
+		return fmt.Errorf("%w: workers must use directed collaboration messages", ErrIdentity)
+	}
 	if !validMentions(msg.Text, msg.Mentions) {
 		return ErrRequest
 	}
@@ -236,11 +245,14 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 	if (msg.FollowupNotice || msg.DurablePublication) && len(r.state.FollowupNoticeReceipts) >= maxRoomReceipts {
 		return ErrCapacity
 	}
+	if _, ok := r.state.DirectedReceipts[directedMessageKey(RoomMessage{Author: msg.Caller.Author, AuthorMembershipID: msg.Caller.MembershipID, ClientMessageID: msg.ClientMessageID})]; ok {
+		return ErrConflict
+	}
 	bytes := 0
 	for _, m := range r.state.Messages {
 		bytes += roomMessageBytes(m)
 		if m.Author == msg.Caller.Author && m.ClientMessageID == msg.ClientMessageID {
-			if m.Text != msg.Text || m.ReplyTo != msg.ReplyTo || !attachmentIDsEqual(m.Attachments, msg.Attachments) || (msg.FollowupNotice || msg.DurablePublication) || !msg.inferMentions && !slices.Equal(m.Mentions, msg.Mentions) {
+			if !m.ordinary() || m.Text != msg.Text || m.ReplyTo != msg.ReplyTo || !attachmentIDsEqual(m.Attachments, msg.Attachments) || (msg.FollowupNotice || msg.DurablePublication) || !msg.inferMentions && !slices.Equal(m.Mentions, msg.Mentions) {
 				return ErrConflict
 			}
 			reply.Complete(PostReceipt{RoomIdentity: r.state.RoomIdentity, Seq: m.Seq, ClientMessageID: m.ClientMessageID}, nil)
@@ -253,6 +265,9 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 				return err
 			}
 		}
+	}
+	if msg.ReplyTo > r.state.ClearedThrough && !roomVisible(r.state.Messages[msg.ReplyTo-r.state.ClearedThrough-1], msg.Caller, true) {
+		return ErrIdentity
 	}
 	if msg.ReplyTo != 0 && msg.ReplyTo <= r.state.ClearedThrough {
 		return ErrRequest
@@ -327,8 +342,8 @@ func (r *Room) Clear(ctx actorx.Context, msg ClearMessages, reply actorx.Reply[C
 			b, _ := json.Marshal(m)
 			sizes[m.Seq] = len(b) + 1
 			records = append(records, inputstream.StoredRecord{Location: inputstream.Location{Partition: partition, Seq: m.Seq}, CreatedAt: m.CreatedAt, ReceivedAt: m.CreatedAt})
-			pendingEvent := m.Event != nil && slices.ContainsFunc(r.state.Members, func(member MemberState) bool {
-				return member.ReadThrough < m.Seq && slices.Contains(m.Event.Targets, member.MembershipID)
+			pendingEvent := (m.Event != nil || m.Directed != nil) && slices.ContainsFunc(r.state.Members, func(member MemberState) bool {
+				return member.ReadThrough < m.Seq && r.state.deliverable(m, MemberIdentity{RoomIdentity: r.state.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID})
 			})
 			facts.Records[m.Seq] = inputstream.ReleaseFacts{Revision: facts.Revision, SourceConfirmed: true, BusinessReleased: true, Skipped: true, InFlight: pendingEvent}
 		}
@@ -371,6 +386,12 @@ func (r *Room) Read(_ actorx.Context, msg ReadMessages) (ReadPage, error) {
 	if snapshot < r.state.ClearedThrough {
 		return ReadPage{}, ErrReadExpired
 	}
+	reader := MemberIdentity{RoomIdentity: r.state.RoomIdentity, AgentID: msg.Caller.ID, MembershipID: msg.Caller.MembershipID}
+	if msg.PublicTimeline && (msg.Caller.Kind != "human" || msg.Mode == ReadUnread) {
+		return ReadPage{}, ErrRequest
+	}
+	public := msg.PublicTimeline && r.state.Version == collaborationRoomVersion
+	subscribed := msg.SubscriptionPreview && i >= 0 && r.state.Members[i].Participation == ParticipationWorker
 	from, remaining := uint64(0), 0
 	switch msg.Mode {
 	case ReadAll:
@@ -381,7 +402,19 @@ func (r *Room) Read(_ actorx.Context, msg ReadMessages) (ReadPage, error) {
 		if msg.After != nil || msg.Latest <= 0 || msg.Latest > maxMessages {
 			return ReadPage{}, ErrRequest
 		}
-		if uint64(msg.Latest) < snapshot {
+		if subscribed || public {
+			matched := 0
+			for j := int(snapshot-r.state.ClearedThrough) - 1; j >= 0; j-- {
+				m := r.state.Messages[j]
+				if public && r.state.publicMessage(m) || subscribed && r.state.deliverable(m, reader) {
+					matched++
+					if matched == msg.Latest {
+						from = m.Seq - 1
+						break
+					}
+				}
+			}
+		} else if uint64(msg.Latest) < snapshot {
 			from = snapshot - uint64(msg.Latest)
 		}
 	case ReadRange:
@@ -428,12 +461,22 @@ func (r *Room) Read(_ actorx.Context, msg ReadMessages) (ReadPage, error) {
 		Revision: r.state.Revision, SnapshotSeq: snapshot, FromExclusive: from,
 		ScannedThrough: from, ClearedThrough: r.state.ClearedThrough, Messages: make([]RoomMessage, 0),
 	}
+	if public {
+		start := uint64(0)
+		for _, m := range r.state.Messages[:snapshot-r.state.ClearedThrough] {
+			if r.state.publicMessage(m) {
+				start = m.Seq
+				break
+			}
+		}
+		page.TimelineStart = &start
+	}
 	if i >= 0 {
 		page.UnreadCount, _ = r.unread(r.state.Members[i])
 	}
 	bytes := 0
 	for _, m := range r.state.Messages[from-r.state.ClearedThrough : snapshot-r.state.ClearedThrough] {
-		self := !roomVisible(m, msg.Caller, msg.Mode != ReadUnread) || msg.Mode == ReadUnread && !roomDeliverable(m, MemberIdentity{RoomIdentity: r.state.RoomIdentity, AgentID: msg.Caller.ID, MembershipID: msg.Caller.MembershipID})
+		self := public && !r.state.publicMessage(m) || !roomVisible(m, msg.Caller, msg.Mode != ReadUnread) || (msg.Mode == ReadUnread || subscribed) && !r.state.deliverable(m, reader)
 		if !self {
 			if len(page.Messages) == maxPageMessages || bytes+roomMessageBytes(m) > maxPageBytes {
 				break
@@ -557,7 +600,7 @@ func (r *Room) caller(c Caller) (int, error) {
 func (r *Room) unread(m MemberState) (int, uint64) {
 	count, newest := 0, uint64(0)
 	for _, message := range r.state.Messages[m.ReadThrough-r.state.ClearedThrough:] {
-		if roomDeliverable(message, MemberIdentity{RoomIdentity: r.state.RoomIdentity, AgentID: m.AgentID, MembershipID: m.MembershipID}) {
+		if r.state.deliverable(message, MemberIdentity{RoomIdentity: r.state.RoomIdentity, AgentID: m.AgentID, MembershipID: m.MembershipID}) {
 			count++
 			newest = message.Seq
 		}

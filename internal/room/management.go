@@ -93,11 +93,12 @@ func summarizeRoomMessage(message RoomMessage) *roomMessagePreview {
 }
 
 type roomSelection struct {
-	IsDirect    bool   `json:"is_direct"`
-	AgentRoleID string `json:"agent_role_id,omitempty"`
-	TeamID      string `json:"team_id,omitempty"`
-	CreateID    string `json:"create_id"`
-	Name        string `json:"name,omitempty"`
+	Collaboration bool   `json:"collaboration,omitempty"`
+	IsDirect      bool   `json:"is_direct"`
+	AgentRoleID   string `json:"agent_role_id,omitempty"`
+	TeamID        string `json:"team_id,omitempty"`
+	CreateID      string `json:"create_id"`
+	Name          string `json:"name,omitempty"`
 }
 
 type roomCreateRequest struct {
@@ -122,16 +123,17 @@ type managedMember struct {
 const managedConfigVersion = 2
 
 type managedRoomConfig struct {
-	Scheduling                  schedulingMode   `json:"scheduling,omitempty"`
-	ModelMigrationRuntimeDigest string           `json:"model_migration_runtime_digest,omitempty"`
-	PlatformToolsVersion        int              `json:"platform_tools_version,omitempty"`
-	Workspace                   *workspaceConfig `json:"workspace"`
-	WorkspaceVersion            uint64           `json:"workspace_version"`
-	TeamID                      string           `json:"team_id,omitempty"`
-	AgentRoleID                 string           `json:"agent_role_id,omitempty"`
-	IsDirect                    bool             `json:"is_direct"`
-	Runtime                     *teamRuntime     `json:"runtime"`
-	Version                     int              `json:"version"`
+	Collaboration               *managedCollaboration `json:"collaboration,omitempty"`
+	Scheduling                  schedulingMode        `json:"scheduling,omitempty"`
+	ModelMigrationRuntimeDigest string                `json:"model_migration_runtime_digest,omitempty"`
+	PlatformToolsVersion        int                   `json:"platform_tools_version,omitempty"`
+	Workspace                   *workspaceConfig      `json:"workspace"`
+	WorkspaceVersion            uint64                `json:"workspace_version"`
+	TeamID                      string                `json:"team_id,omitempty"`
+	AgentRoleID                 string                `json:"agent_role_id,omitempty"`
+	IsDirect                    bool                  `json:"is_direct"`
+	Runtime                     *teamRuntime          `json:"runtime"`
+	Version                     int                   `json:"version"`
 	RoomIdentity
 	Name            string          `json:"name"`
 	OpeningMessage  string          `json:"opening_message"`
@@ -297,6 +299,9 @@ func openRoomManagerWithCatalog(dir string, maxTurns uint64, upgrade *inputUpgra
 		return nil, err
 	}
 	m.publishAgentNames()
+	if err := m.recoverCollaborationMembers(); err != nil {
+		return nil, err
+	}
 	if err := m.validateIndexState(upgrade == nil); err != nil {
 		return nil, fmt.Errorf("%w: rooms.json: %w", ErrInvalid, err)
 	}
@@ -447,13 +452,16 @@ func validateInitialization(e roomIndexEntry, init roomInitialization, catalogs 
 	if _, err := c.Scheduling.effective(); err != nil {
 		return err
 	}
+	if err := validateCollaborationConfig(e, c); err != nil {
+		return err
+	}
 	encoded, err := json.Marshal(c)
 	if err != nil || int64(len(encoded)+1) > maxPrivateFileBytes {
 		return ErrCapacity
 	}
 	// The catalog owns the current display name. Creation selections and frozen
 	// configs retain the original name so creation receipts remain idempotent.
-	if !((c.Version == formatVersion && c.MaxTurns > 0 && c.SessionMaxTurns == 0) || (c.Version == managedConfigVersion && c.SessionMaxTurns > 0 && c.MaxTurns == 0)) || c.RoomIdentity != e.RoomIdentity || (e.Status == "creating" && c.Name != e.Name) ||
+	if !((c.Version == formatVersion && c.MaxTurns > 0 && c.SessionMaxTurns == 0) || ((c.Version == managedConfigVersion || c.Version == collaborationConfigVersion) && c.SessionMaxTurns > 0 && c.MaxTurns == 0)) || c.RoomIdentity != e.RoomIdentity || (e.Status == "creating" && c.Name != e.Name) ||
 		(e.Selection.Name != "" && c.Name != e.Selection.Name) || c.TeamID != e.TeamID ||
 		c.IsDirect != e.IsDirect || c.AgentRoleID != e.AgentRoleID || !validRoomSource(e) ||
 		!validText(c.Name) || len(c.Name) > 256 || !validText(c.OpeningMessage) || len(c.OpeningMessage) > maxTextBytes ||
@@ -469,7 +477,10 @@ func validateInitialization(e roomIndexEntry, init roomInitialization, catalogs 
 	if err := validateTeamRuntime(*c.Runtime); err != nil {
 		return err
 	}
-	snapshot := RoomSnapshot{Version: formatVersion, RoomIdentity: c.RoomIdentity, IsDirect: c.IsDirect, Messages: []RoomMessage{}, Members: []MemberState{}}
+	snapshot := RoomSnapshot{Version: c.roomVersion(), RoomIdentity: c.RoomIdentity, IsDirect: c.IsDirect, Messages: []RoomMessage{}, Members: []MemberState{}}
+	if c.Version == collaborationConfigVersion {
+		snapshot.InputLog = &roomLogRoot{Version: 1}
+	}
 	for _, member := range c.Members {
 		if member.ModelSelection != nil {
 			if member.ModelSelectionVersion == 0 || member.ModelSelection.validate() != nil {
@@ -517,13 +528,17 @@ func validateInitialization(e roomIndexEntry, init roomInitialization, catalogs 
 // A repeated create_id must retain the same selection, even if the selected
 // team was later removed. Ready Rooms never reload their template.
 func (m *roomManager) create(selection roomSelection) (roomSummary, error) {
-	if selection.CreateID == defaultAssistantCreateID {
+	if selection.Collaboration || selection.CreateID == defaultAssistantCreateID {
 		return roomSummary{}, fmt.Errorf("%w: reserved system create_id", ErrRequest)
 	}
 	return m.createRoom(selection)
 }
 
 func (m *roomManager) createRoom(selection roomSelection) (roomSummary, error) {
+	return m.createPreparedRoom(selection, m.prepare)
+}
+
+func (m *roomManager) createPreparedRoom(selection roomSelection, prepare func(roomSelection) (roomIndexEntry, error)) (roomSummary, error) {
 	selection.Name = strings.TrimSpace(selection.Name)
 	if !safeMembershipID(selection.CreateID) || !validSelection(selection) || len(selection.Name) > 256 ||
 		(selection.Name != "" && !validText(selection.Name)) {
@@ -553,7 +568,7 @@ func (m *roomManager) createRoom(selection roomSelection) (roomSummary, error) {
 		if len(m.index.Rooms) >= maxRooms {
 			return roomSummary{}, ErrCapacity
 		}
-		e, err := m.prepare(selection)
+		e, err := prepare(selection)
 		if err != nil {
 			return roomSummary{}, err
 		}
@@ -657,12 +672,15 @@ func (m *roomManager) initialize(e roomIndexEntry) error {
 			return err
 		}
 	}
+	if err := m.initializeCollaborationJournal(init.Config); err != nil {
+		return err
+	}
 	if errors.Is(loadErr, os.ErrNotExist) {
-		state = RoomSnapshot{Version: formatVersion, RoomIdentity: e.RoomIdentity, IsDirect: e.IsDirect, Messages: []RoomMessage{}, Members: []MemberState{}}
+		state = RoomSnapshot{Version: init.Config.roomVersion(), RoomIdentity: e.RoomIdentity, IsDirect: e.IsDirect, Messages: []RoomMessage{}, Members: []MemberState{}}
 		for _, member := range init.Config.Members {
 			state.Members = append(state.Members, member.MemberState)
 		}
-		if m.config.unifiedInputs {
+		if m.config.unifiedInputs || init.Config.Version == collaborationConfigVersion {
 			state.InputLog = &roomLogRoot{Version: 1, Segments: []roomLogSegment{}}
 		}
 		return store.SaveRoom(state)
@@ -745,6 +763,10 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/v1/updates" {
 		m.serveUIUpdates(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/collaboration/") {
+		m.serveCollaboration(w, r)
 		return
 	}
 	if r.URL.Path == "/v1/environments" || strings.HasPrefix(r.URL.Path, "/v1/environment/") {

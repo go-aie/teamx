@@ -180,7 +180,10 @@ func (store *Store) indexRoomHistory(room RoomSnapshot) {
 	}
 	index := &roomHistoryIndex{key: key, records: make([]RoomMessage, 0, len(room.Messages))}
 	for _, m := range room.Messages {
-		metadata := RoomMessage{Seq: m.Seq, CreatedAt: m.CreatedAt}
+		metadata := RoomMessage{Type: m.Type, Author: m.Author, AuthorMembershipID: m.AuthorMembershipID, Seq: m.Seq, CreatedAt: m.CreatedAt}
+		if m.Directed != nil {
+			metadata.Directed = &RoomDirected{Targets: slices.Clone(m.Directed.Targets)}
+		}
 		if m.Event != nil {
 			metadata.Event = &RoomEvent{Targets: slices.Clone(m.Event.Targets)}
 		}

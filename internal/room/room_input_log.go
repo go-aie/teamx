@@ -53,6 +53,10 @@ func cloneRoomLogMessages(messages []RoomMessage) []RoomMessage {
 			source := *m.Source
 			m.Source = &source
 		}
+		if m.Directed != nil {
+			d := cloneRoomDirected(*m.Directed)
+			m.Directed = &d
+		}
 		if m.Event != nil {
 			event := *m.Event
 			event.Targets = slices.Clone(event.Targets)
@@ -207,6 +211,9 @@ func (s *Store) prepareRoomLog(v RoomSnapshot) (*roomLogRoot, error) {
 		return nil, fmt.Errorf("%w: Room requires explicit data upgrade", ErrVersion)
 	}
 	if err == nil {
+		if err := checkRoomParticipationCommit(old, v); err != nil {
+			return nil, err
+		}
 		if err := s.readRoomLog(&old); err != nil {
 			return nil, err
 		}

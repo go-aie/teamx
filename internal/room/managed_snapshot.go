@@ -23,7 +23,34 @@ func validateManagedSnapshot(c managedRoomConfig, snapshot RoomSnapshot) error {
 	return checkManagedSnapshotIdentity(c, snapshot)
 }
 
+func (c managedRoomConfig) roomVersion() int {
+	if c.Version == collaborationConfigVersion {
+		return collaborationRoomVersion
+	}
+	return formatVersion
+}
+
 func checkManagedSnapshotIdentity(c managedRoomConfig, snapshot RoomSnapshot) error {
+	if snapshot.Version != c.roomVersion() {
+		return ErrVersion
+	}
+	if c.Version == collaborationConfigVersion {
+		if len(c.Members) != len(snapshot.Members) {
+			return ErrIdentity
+		}
+		for _, configured := range c.Members {
+			found := false
+			for _, saved := range snapshot.Members {
+				if configured.AgentID == saved.AgentID && configured.MembershipID == saved.MembershipID && configured.Participation == saved.Participation && configured.Runner == saved.Runner {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return ErrIdentity
+			}
+		}
+	}
 	if snapshot.RoomIdentity != c.RoomIdentity || snapshot.IsDirect != c.IsDirect {
 		return fmt.Errorf("%w: room snapshot and configuration disagree", ErrIdentity)
 	}

@@ -216,6 +216,9 @@ func (c *modelController) memberProfileLocked(id MemberIdentity) (dshProfile, er
 	}
 	for _, member := range saved.Members {
 		if member.AgentID == id.AgentID && member.MembershipID == id.MembershipID {
+			if saved.Collaboration != nil && member.Participation == ParticipationWorker {
+				return dshProfile{}, ErrConflict
+			}
 			p := saved.Runtime.profile()
 			p.Instructions = memberWorkspaceInstructions(*saved.Workspace, member, c.manager.platformCatalog)
 			p.Workspace = resolveMemberWorkspace(c.manager.roomDir(id.RoomID), *saved.Workspace, member).Directory

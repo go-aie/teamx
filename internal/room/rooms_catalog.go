@@ -73,8 +73,12 @@ func (m *roomManager) serveRoomsCatalog(w http.ResponseWriter, r *http.Request) 
 		summary.HumanRead = reading
 		if snapshotErr != nil {
 			summary.SummaryStatus, summary.SummaryError = "unavailable", snapshotErr.Error()
-		} else if len(snapshot.Messages) > 0 {
-			last := snapshot.Messages[len(snapshot.Messages)-1]
+		} else if snapshot.Version == collaborationRoomVersion {
+			// Never let a stale index timestamp keep internal activity at the
+			// top of the human conversation list (including internal-only Rooms).
+			summary.LastMessageAt, summary.LastMessagePreview = nil, nil
+		}
+		if last, ok := snapshot.lastPublicMessage(); snapshotErr == nil && ok {
 			summary.LastMessageAt = &last.CreatedAt
 			summary.LastMessagePreview = summarizeRoomMessage(last)
 			if last.Author.Kind == "agent" {

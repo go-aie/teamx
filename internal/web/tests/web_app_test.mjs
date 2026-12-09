@@ -4342,6 +4342,40 @@ function historyServer(count=240,mentions=[1,70,195]) {
 }
 const loadedSequences=ui=>ui.el("messages").children.filter(el=>el.id?.startsWith("message-")).map(el=>Number(el.id.slice(8)));
 
+test("collaboration history crosses hidden ranges, retains public cursors and restores its cached view",async()=>{
+  const api=historyServer(0,[]),seqs=Array.from({length:61},(_,i)=>101+i*101);
+  api.history.set("A",seqs.map(seq=>message(seq,"公共结论")));
+  let latest=seqs.at(-1)+200;
+  api.historyResponse=data=>{
+    if(data.room_id==="B")return {messages:[],snapshot_seq:0,has_more:false};
+    const snapshot=data.snapshot_seq??latest;
+    let messages=api.history.get("A").filter(m=>m.seq<=snapshot && m.seq>(data.after||0));
+    if(data.mode==="latest")messages=messages.slice(-data.latest);
+    return {messages,snapshot_seq:snapshot,cleared_through:0,timeline_start:seqs[0],has_more:false};
+  };
+  const ui=await launch(api);await settle();
+  assert.deepEqual(loadedSequences(ui),seqs.slice(-50));
+  assert.equal(ui.el("load-history").hidden,false);
+  const newest=mentionElement(ui,seqs.at(-1));
+  await ui.el("load-history").emit("click");
+  assert.deepEqual(loadedSequences(ui),seqs);
+  assert.equal(ui.el("load-history").hidden,true,"the hidden prefix does not create an empty history page");
+  assert.equal(mentionElement(ui,seqs.at(-1)),newest);
+  assert.equal(ui.el("review-notice").textContent,"");
+  const older=api.calls.filter(c=>c.path==="/v1/read" && c.data.snapshot_seq!==undefined).at(-1).data;
+  assert.equal(older.mode,"latest");assert.equal(older.latest,50);assert.equal(older.snapshot_seq,seqs[11]-1);
+  const previous=latest;latest+=100;
+  api.history.get("A").push(message(latest,"新的公共结论"));
+  await ui.refresh();
+  assert.ok(loadedSequences(ui).includes(latest));
+  assert.ok(api.calls.some(c=>c.path==="/v1/read" && c.data.mode==="range" && c.data.after===previous));
+  await ui.select("B");await ui.select("A");await settle();
+  assert.deepEqual(loadedSequences(ui),[...seqs,latest].slice(-50));
+  await ui.el("load-history").emit("click");
+  assert.deepEqual(loadedSequences(ui),[...seqs,latest]);
+  assert.equal(ui.el("load-history").hidden,true);
+});
+
 test("automatic locating loads bounded continuous prefixes, shares the manual gate and preserves retained nodes during live append",async()=>{
   const api=historyServer();let builds=0;
   api.history.get("A").at(-1).reply_to=1;

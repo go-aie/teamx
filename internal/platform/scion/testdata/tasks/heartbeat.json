@@ -1,0 +1,17 @@
+{
+  "schema": "scion.cli.issue-claim/v1",
+  "repo": "fixture/repo",
+  "number": 2,
+  "agent_id": "fixture-user",
+  "agent_name": "fixture-agent",
+  "run_id": "fixture-run-private",
+  "fencing_token": 7,
+  "lease_expires_at_ms": 500,
+  "claimed_at_ms": 100,
+  "heartbeat_at_ms": 200,
+  "stage": "",
+  "last_progress": "",
+  "last_branch": "",
+  "last_commit": "",
+  "exclusive": false
+}
