@@ -3,6 +3,7 @@ package scion
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"time"
 )
@@ -46,6 +47,34 @@ type TaskFailure struct {
 	Exit int
 }
 
+// TaskExecutionError preserves only verified structured business reasons at
+// the account-process boundary, whose failed stdout is otherwise discarded.
+func TaskExecutionError(code int, data []byte) error {
+	var f struct {
+		Schema, Reason string
+		Exit           int `json:"exit_code"`
+	}
+	if json.Unmarshal(data, &f) != nil || f.Schema != "scion.cli.error/v1" || f.Exit != code {
+		return nil
+	}
+	var kind error
+	if code == 1 {
+		switch f.Reason {
+		case "ALREADY_CLAIMED":
+			kind = ErrTaskConflict
+		case "CLAIM_LOST":
+			kind = ErrTaskOwnershipLost
+		}
+	}
+	if code == 5 && f.Reason == "PERMISSION_DENIED" {
+		kind = ErrTaskPermission
+	}
+	if kind == nil {
+		return nil
+	}
+	return &TaskFailure{Kind: kind, Exit: code}
+}
+
 func (e *TaskFailure) Error() string { return e.Kind.Error() }
 func (e *TaskFailure) Unwrap() error { return e.Kind }
 
@@ -57,6 +86,11 @@ func (c *TaskClient) execute(ctx context.Context, write bool, args ...string) ([
 	}
 	args = append([]string{"--json", "--repo", c.repo, "issue"}, args...)
 	b, err := c.run(ctx, c.query, args...)
+	for _, kind := range []error{ErrTaskConflict, ErrTaskOwnershipLost, ErrTaskPermission} {
+		if errors.Is(err, kind) {
+			return nil, &TaskFailure{Kind: kind}
+		}
+	}
 	if len(b) > MaxNotificationOutput {
 		return nil, c.badResponse(write)
 	}
@@ -73,7 +107,7 @@ func (c *TaskClient) execute(ctx context.Context, write bool, args ...string) ([
 		if failure.Exit == 5 && failure.Reason == "PERMISSION_DENIED" {
 			kind = ErrTaskPermission
 		}
-		// Confirmed by the isolated real Hub C0b probe. The bare gRPC
+		// Isolated real Hub probes confirm these structured reasons. Bare gRPC
 		// status and diagnostic text are deliberately not classification input.
 		if write && failure.Exit == 1 {
 			switch failure.Reason {

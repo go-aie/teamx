@@ -157,6 +157,9 @@ func runCLIWithCatalog(ctx context.Context, args []string, stdin io.Reader, stdo
 		return writeOutput(stdout, []byte(rootHelpText(env, catalog)))
 	}
 	command, args := args[0], args[1:]
+	if command == "collaboration" {
+		return runCollaborationCLI(ctx, args, stdin, stdout, stderr, env)
+	}
 	if command == "calendar" {
 		return runCalendarCLI(ctx, args, stdin, stdout, stderr, env)
 	}

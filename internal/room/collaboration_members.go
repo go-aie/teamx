@@ -52,7 +52,8 @@ type collaborationJournal struct {
 	Pending     *collaborationMemberTransaction `json:"pending,omitempty"`
 }
 type collaborationView struct {
-	Scope *collaboration.Definition `json:"scope,omitempty"`
+	Executions []collaboration.ExecutionView `json:"executions,omitempty"`
+	Scope      *collaboration.Definition     `json:"scope,omitempty"`
 	RoomIdentity
 	ID          string                     `json:"id"`
 	Revision    uint64                     `json:"revision"`
@@ -184,6 +185,17 @@ func (m *roomManager) readCollaboration(req collaborationMemberRequest) (collabo
 	}
 	view := j.view()
 	if err == nil {
+		for _, a := range j.Assignments {
+			run, e := m.loadCollaborationExecution(req.RoomIdentity, a.ID)
+			if e == nil {
+				view.Executions = append(view.Executions, run.View())
+			} else if !errors.Is(e, os.ErrNotExist) {
+				err = e
+				break
+			}
+		}
+	}
+	if err == nil {
 		var c managedRoomConfig
 		err = readSnapshot(filepath.Join(m.roomDir(e.RoomID), "room-config.json"), &c, maxPrivateFileBytes)
 		if err == nil && c.Collaboration != nil {
@@ -250,6 +262,17 @@ func (m *roomManager) changeCollaborationMember(req collaborationMemberRequest, 
 	if err != nil {
 		m.mu.Unlock()
 		return j.view(), err
+	}
+	for _, a := range j.Assignments {
+		run, loadErr := m.loadCollaborationExecution(req.RoomIdentity, a.ID)
+		if loadErr == nil && !run.Terminal() {
+			m.mu.Unlock()
+			return j.view(), ErrBusy
+		}
+		if loadErr != nil && !errors.Is(loadErr, os.ErrNotExist) {
+			m.mu.Unlock()
+			return j.view(), loadErr
+		}
 	}
 	if action == "prepare" {
 		if c.Workspace.Repository != nil {
@@ -473,8 +496,8 @@ func (m *roomManager) runCollaborationMember(e roomIndexEntry, j *collaborationJ
 				}
 			}
 		} else {
-			// C2a has never admitted a model or a native claim. Recorded execution or
-			// continuation responsibility needs C2b/C2c's settlement adapter, not a fake read.
+			// Retirement requires terminal, locally settled execution and a closed
+			// continuation. Reading history alone cannot settle those responsibilities.
 			store, err := openStoreWithCatalog(m.roomDir(e.RoomID), e.RoomID, nil, m.platformCatalog)
 			if err != nil {
 				return err
@@ -486,7 +509,14 @@ func (m *roomManager) runCollaborationMember(e roomIndexEntry, j *collaborationJ
 					if err != nil && !errors.Is(err, os.ErrNotExist) {
 						return err
 					}
-					if state.Turn != nil {
+					run, executionErr := m.loadCollaborationExecution(e.RoomIdentity, a.ID)
+					if executionErr != nil && !errors.Is(executionErr, os.ErrNotExist) {
+						return executionErr
+					}
+					if executionErr == nil && (!run.Terminal() || run.Phase == "submitted" || !run.LocalSettled) {
+						return ErrBusy
+					}
+					if state.Turn != nil && executionErr != nil {
 						return ErrBusy
 					}
 					room, err := store.LoadRoom()

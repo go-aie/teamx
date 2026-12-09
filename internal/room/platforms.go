@@ -177,11 +177,11 @@ func (m *roomManager) verifyPlatform(ctx context.Context, req managedPlatformReq
 
 // Room ownership is checked here; connection owns the verified account and
 // exact credential snapshot. No notification or Workspace is required.
-func (m *roomManager) resolvePlatformAccountLocked(owner RoomIdentity, id, provider string) (registry.Account, platform.Secret, error) {
+func (m *roomManager) resolvePlatformAccountLocked(owner RoomIdentity, id, provider string, allowClosing ...bool) (registry.Account, platform.Secret, error) {
 	if m.connectionProviders[provider].Runtime.OAuthAccess != nil && !m.sourceEnabled(provider) {
 		return registry.Account{}, platform.Secret{}, hostToolUnavailable("managed_" + provider)
 	}
-	if m.closing {
+	if m.closing && (len(allowClosing) != 1 || !allowClosing[0]) {
 		return registry.Account{}, platform.Secret{}, ErrClosing
 	}
 	if err := m.store.check(true); err != nil {

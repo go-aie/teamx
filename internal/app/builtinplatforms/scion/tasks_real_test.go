@@ -31,12 +31,12 @@ import (
 // Opt-in native acceptance through the selected application contribution and
 // its real account preparation. No Room/worker, claim store or maintenance.
 func TestTaskSourceRealHubAdapter(t *testing.T) {
-	if os.Getenv("TEAMX_SCION_C0B_ADAPTER_REAL") != "1" {
-		t.Skip("explicit C0b selected-adapter isolated Hub write opt-in required")
+	if os.Getenv("TEAMX_SCION_TEST_ADAPTER_REAL") != "1" {
+		t.Skip("set TEAMX_SCION_TEST_ADAPTER_REAL=1: selected-adapter isolated Hub write opt-in required")
 	}
 	program, root, profileID := os.Getenv("TEAMX_SCN_BIN"), os.Getenv("TEAMX_SCION_PROFILE_ROOT"), os.Getenv("TEAMX_SCION_PROFILE_ID")
 	origin, repo, subject := os.Getenv("TEAMX_SCION_INSTANCE"), os.Getenv("TEAMX_SCION_REPO"), os.Getenv("TEAMX_SCION_SUBJECT")
-	output := os.Getenv("TEAMX_SCION_C0B_OUTPUT")
+	output := os.Getenv("TEAMX_SCION_TEST_OUTPUT_DIR")
 	if !filepath.IsAbs(program) || !filepath.IsAbs(root) || !filepath.IsAbs(output) || len(profileID) != 32 || subject == "" || len(filepath.Base(output)) > 64 {
 		t.Fatal("explicit absolute CLI/profile root/new evidence directory, profile ID and expected subject required")
 	}
@@ -100,7 +100,7 @@ func TestTaskSourceRealHubAdapter(t *testing.T) {
 		return response, nil
 	})
 	prepare := func(ctx context.Context, use func(context.Context, platforms.PreparedAccount) error) error {
-		private, e := platform.PrivateTemp("", "teamx-c0b-adapter-")
+		private, e := platform.PrivateTemp("", "teamx-task-probe-adapter-")
 		if e != nil {
 			return e
 		}
@@ -127,7 +127,7 @@ func TestTaskSourceRealHubAdapter(t *testing.T) {
 	access := platforms.SelectionAccess{Account: a, Execute: execute, WithPrepared: prepare}
 	var nativeRoot int64
 	create := func(label string, parent int64) int64 {
-		args := []string{"--json", "--repo", repo, "issue", "create", "C0b " + filepath.Base(output) + " " + label, "--kind", "task", "--body", "Isolated formal adapter acceptance. No worker or code changes.", "--idempotency-key", "c0b-" + filepath.Base(output) + "-" + label}
+		args := []string{"--json", "--repo", repo, "issue", "create", "Task probe " + filepath.Base(output) + " " + label, "--kind", "task", "--body", "Isolated formal adapter acceptance. No worker or code changes.", "--idempotency-key", "task-probe-" + filepath.Base(output) + "-" + label}
 		if parent == 0 {
 			args[7] = "epic"
 		} else {
@@ -204,7 +204,7 @@ func TestTaskSourceRealHubAdapter(t *testing.T) {
 			}
 		})
 	}
-	p, err := facts.native.Acquire(t.Context(), pre, "C0b formal adapter")
+	p, err := facts.native.Acquire(t.Context(), pre, "Task probe formal adapter")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestTaskSourceRealHubAdapter(t *testing.T) {
 	if err != nil || len(ready.Tasks) != 1 || ready.Tasks[0].Ref.NativeID != strconv.FormatInt(n, 10) {
 		t.Fatal("fenced completion did not unlock candidate", err)
 	}
-	first, err := facts.native.Acquire(t.Context(), n, "C0b formal A")
+	first, err := facts.native.Acquire(t.Context(), n, "Task probe formal A")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestTaskSourceRealHubAdapter(t *testing.T) {
 	if _, err := facts.native.Transition(t.Context(), first.Lease(), native.TaskRelease, 0, ""); err != nil {
 		t.Fatal(err)
 	}
-	second, err := facts.native.Acquire(t.Context(), n, "C0b formal B")
+	second, err := facts.native.Acquire(t.Context(), n, "Task probe formal B")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -278,16 +278,25 @@ func (m *roomManager) runOpen(op roomOpen, rt *roomRuntime) {
 	svc := rt.service
 	var runErr error
 	if svc == nil {
-		config, err := m.activationConfig(op.RoomIdentity)
-		runErr = err
-		if runErr == nil {
+		var saved managedRoomConfig
+		readErr := readSnapshot(filepath.Join(m.roomDir(op.RoomID), "room-config.json"), &saved, maxPrivateFileBytes)
+		var config serviceConfig
+		var err error
+		if readErr == nil && saved.Collaboration != nil {
+			svc, runErr = m.recoverCollaborationOpen(op.RoomIdentity, saved, rt)
+		} else {
+			config, err = m.activationConfig(op.RoomIdentity)
+			runErr = err
+		}
+
+		if runErr == nil && svc == nil {
 			var saved managedRoomConfig
 			runErr = readSnapshot(filepath.Join(m.roomDir(op.RoomID), "room-config.json"), &saved, maxPrivateFileBytes)
 			if runErr == nil {
 				_, runErr = m.ensureWorkspaces(rt.operationContext, saved, false)
 			}
 		}
-		if runErr == nil {
+		if runErr == nil && svc == nil {
 			svc, runErr = m.factory(m.roomDir(op.RoomID), op.RoomID, config)
 			if svc != nil {
 				svc.settleTools = func(ctx context.Context) error { return m.waitPlatformCalls(ctx, &op.RoomIdentity) }

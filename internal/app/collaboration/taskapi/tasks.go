@@ -94,7 +94,10 @@ type InspectRequest struct {
 	ClaimRef         ClaimRef // May be empty after an acquisition response was lost.
 }
 type Checkpoint struct {
-	Stage, Progress, Branch, Commit string
+	Stage    string `json:"stage,omitempty"`
+	Progress string `json:"progress,omitempty"`
+	Branch   string `json:"branch,omitempty"`
+	Commit   string `json:"commit,omitempty"`
 }
 type RenewRequest struct {
 	Task       TaskRef
@@ -146,6 +149,41 @@ type TaskClaims interface {
 	Inspect(context.Context, InspectRequest) (ClaimResult, error)
 	Renew(context.Context, RenewRequest) (ClaimResult, error)
 	Transition(context.Context, TransitionRequest) (ClaimResult, error)
+}
+
+// PrivateClaims stores opaque provider records under the host's private Store.
+// Its keys are host-generated intent IDs, never file paths or model input.
+type PrivateClaims interface {
+	Load(context.Context, ClaimRef) ([]byte, error)
+	Save(context.Context, ClaimRef, []byte) error
+}
+
+type Delivery struct {
+	Base             string              `json:"base"`
+	Branch           string              `json:"branch"`
+	Commit           string              `json:"commit"`
+	Changes          []string            `json:"changes"`
+	VerificationRefs []string            `json:"verification_refs"`
+	Dependencies     []DependencyVersion `json:"dependencies,omitempty"`
+	Unverified       []string            `json:"unverified,omitempty"`
+	ReviewID         string              `json:"review_id,omitempty"`
+}
+type DependencyVersion struct {
+	Task   TaskRef `json:"task"`
+	Commit string  `json:"commit"`
+}
+
+// Verification establishes remote version availability only. It cannot turn
+// model-reported commands into independently executed tests.
+type DeliveryVerification struct {
+	Base       string    `json:"base"`
+	Commit     string    `json:"commit"`
+	Review     *Handoff  `json:"review,omitempty"`
+	ObservedAt time.Time `json:"observed_at"`
+}
+type TaskDeliveries interface {
+	VerifyDelivery(context.Context, TaskRef, Delivery) (DeliveryVerification, error)
+	VerifyVersion(context.Context, TaskRef, string) error
 }
 
 // Errors distinguish an explicit rejection from an uncertain remote outcome.

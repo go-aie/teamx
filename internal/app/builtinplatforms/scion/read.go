@@ -36,6 +36,9 @@ func accountProcess() *platforms.AccountProcess {
 			}
 		}
 		if code != 0 {
+			if err := scion.TaskExecutionError(code, data); err != nil {
+				return err
+			}
 			return notificationQueryError((Accounts{}).NativeErrorCode(code, data))
 		}
 		return nil

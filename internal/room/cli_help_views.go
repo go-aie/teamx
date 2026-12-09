@@ -27,11 +27,15 @@ Member business commands:
   matters                       Restore and maintain business followups
   actions                       Resolve targets, execute and inspect managed actions
   policy                        Read, save and publish member long-term rules
+  collaboration                 Assignment status, checkpoints and pending delivery
   calendar                      Direct-conversation scheduled tasks
   skill usage                   Read TeamX interface and execution guidance
   tools list/run/skill           Bound platform entries and standalone tools
   workspace-git                 Git network operations for a bound Workspace
 `
+	}
+	if !agent {
+		text += "  collaboration                 Managed single-Assignment execution (--help)\n"
 	}
 	if shared {
 		text = strings.ReplaceAll(text, "  workspace-git                 Git network operations for a bound Workspace\n", "")
@@ -86,6 +90,9 @@ func localCLIHelp(args []string, env func(string) string, catalog *platforms.Cat
 		return "", false
 	}
 	path := args[:len(args)-1]
+	if len(path) > 0 && path[0] == "collaboration" {
+		return collaborationCLIHelp, true
+	}
 	if len(path) == 0 {
 		return "", false
 	}

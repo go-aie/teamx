@@ -13,7 +13,7 @@ import (
 )
 
 func TestPreparedTaskSourcePermissionKeepsSafeDomainError(t *testing.T) {
-	m, req, _ := c2aFixture(t)
+	m, req, _ := collaborationMembersFixture(t)
 	calls := 0
 	m.platformHTTP = workspaceHTTPFunc(func(*http.Request) (*http.Response, error) {
 		calls++
@@ -27,7 +27,7 @@ func TestPreparedTaskSourcePermissionKeepsSafeDomainError(t *testing.T) {
 }
 
 func TestPreparedAccountQueryRetainsCallAndCredentialsUntilHTTPSettles(t *testing.T) {
-	m, req, dir := c2aFixture(t)
+	m, req, dir := collaborationMembersFixture(t)
 	private, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

@@ -120,7 +120,7 @@ func (m *roomManager) activationConfig(id RoomIdentity) (serviceConfig, error) {
 	return m.workspaceActivationConfig(id, "")
 }
 
-func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string) (serviceConfig, error) {
+func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string, runs ...*collaboration.Runner) (serviceConfig, error) {
 	var saved managedRoomConfig
 	dir := m.roomDir(id.RoomID)
 	if err := readSnapshot(filepath.Join(dir, "room-config.json"), &saved, maxPrivateFileBytes); err != nil {
@@ -143,7 +143,16 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 	authorized := false
 	authorizedOperationID := ""
 	for _, op := range m.index.WorkspaceOperations {
-		if op.RoomIdentity == id && (op.Status == "completed" || op.OperationID == applying && op.ConfigCommitted && len(op.SessionsUpdated) == len(op.Members)) && op.PreparedConfig != nil && equalWorkspaceRoomConfig(saved, *op.PreparedConfig) {
+		matches := op.PreparedConfig != nil && equalWorkspaceRoomConfig(saved, *op.PreparedConfig)
+		if !matches && saved.Collaboration != nil && op.PreparedConfig != nil && op.Status == "completed" && m.validateCollaborationWorkspaceRoster(saved, op) == nil {
+			// A completed Workspace receipt predates later managed member
+			// transactions. The journal separately verifies every current worker's
+			// frozen preset, identity, directory and preparation receipt below.
+			historical := *op.PreparedConfig
+			historical.Members = saved.Members
+			matches = equalWorkspaceRoomConfig(saved, historical)
+		}
+		if op.RoomIdentity == id && (op.Status == "completed" || op.OperationID == applying && op.ConfigCommitted && len(op.SessionsUpdated) == len(op.Members)) && matches {
 			authorized = true
 			authorizedOperationID = op.OperationID
 		}
@@ -176,7 +185,9 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 		if err := m.checkCollaborationJournal(entry, j); err != nil {
 			return serviceConfig{}, err
 		}
-		return serviceConfig{}, collaboration.ErrPrepared
+		if len(runs) != 1 || runs[0] == nil || j.Pending != nil {
+			return serviceConfig{}, collaboration.ErrPrepared
+		}
 	}
 	// Only a completed application (or its committed executor) authorizes a bound configuration.
 	if saved.Workspace != nil && (saved.WorkspaceVersion > 1 || saved.Workspace.Repository != nil || saved.Workspace.Binding != nil) && !authorized {
@@ -248,6 +259,9 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 		profiles[member.Runner.Profile] = p
 	}
 	config := m.config
+	if len(runs) == 1 {
+		config.collaborationRun = runs[0]
+	}
 	config.platformCatalog = m.platformCatalog
 	config.calendars = m.calendars
 	config.platformIdentities = m.platformHumanIdentities
@@ -255,6 +269,12 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 	config.checkWorkspace = func(profile string) error {
 		for _, member := range saved.Members {
 			if member.Runner.Profile == profile {
+				if config.collaborationRun != nil && member.Participation == ParticipationWorker {
+					worker := config.collaborationRun.Worker()
+					if worker.AgentID != member.AgentID || worker.MembershipID != member.MembershipID || !config.collaborationRun.Admitted() {
+						return collaboration.ErrPrepared
+					}
+				}
 				if saved.Workspace.MemberDirectories[member.MembershipID] == "" {
 					return checkWorkspaceDirectory(dir, member.Workspace)
 				}

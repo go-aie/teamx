@@ -124,6 +124,7 @@ type apiError struct {
 }
 
 type service struct {
+	collaborationRun   *collaboration.Runner
 	hostTools          hostToolPolicy
 	execution          agent.ExecutionFactory
 	executionResources *executionResources
@@ -327,7 +328,7 @@ func startConfiguredService(dir, roomID string, config serviceConfig, assemble f
 	if err != nil {
 		return nil, err
 	}
-	s := &service{hostTools: config.hostTools, execution: config.execution, executionResources: config.executionResources, checkWorkspace: config.checkWorkspace, unifiedInputs: state.InputLog != nil, inputAdapters: config.inputAdapters,
+	s := &service{collaborationRun: config.collaborationRun, hostTools: config.hostTools, execution: config.execution, executionResources: config.executionResources, checkWorkspace: config.checkWorkspace, unifiedInputs: state.InputLog != nil, inputAdapters: config.inputAdapters,
 		updates: updates, updatesDone: make(chan struct{}), ownUpdates: config.updates == nil,
 		agentNames:           config.agentNames,
 		access:               config.access,
@@ -530,6 +531,11 @@ func (s *service) close(ctx context.Context) error {
 			return fmt.Errorf("member cleanup incomplete (store still owned): %w", err)
 		}
 		cleanupErr = errors.Join(cleanupErr, exit.Reason)
+	}
+	if s.collaborationRun != nil {
+		if err := s.collaborationRun.Close(ctx); err != nil {
+			return err
+		}
 	}
 	if s.ownComputer != nil {
 		if err := s.ownComputer.closeContext(ctx); err != nil {
@@ -1166,7 +1172,7 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		err = ErrConflict
 	}
 	code, status := "failed", http.StatusInternalServerError
-	for _, known := range []error{taskapi.ErrUnsupported, taskapi.ErrUnavailable, collaboration.ErrPrepared} {
+	for _, known := range []error{taskapi.ErrUnsupported, taskapi.ErrUnavailable, taskapi.ErrOutcomeUnknown, taskapi.ErrOwnershipLost, collaboration.ErrPrepared} {
 		if errors.Is(err, known) {
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(apiError{Error: known.Error(), Code: known.Error(), Message: known.Error()})

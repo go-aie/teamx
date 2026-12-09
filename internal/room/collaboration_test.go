@@ -19,7 +19,7 @@ import (
 
 // The selected Scion adapter, account Call and native subprocess are real. Only
 // its remote JSON is deterministic; this never contacts a Hub or runs a model.
-func c2aFixture(t *testing.T) (*roomManager, collaborationCreateRequest, string) {
+func collaborationMembersFixture(t *testing.T) (*roomManager, collaborationCreateRequest, string) {
 	t.Helper()
 	m, source, c, dir := scionWorkspaceManager(t)
 	var svc *service
@@ -78,9 +78,9 @@ mode=open(root+'/mode').read()`, 1)
 	root := taskapi.TaskRef{Provider: "scion", Instance: c.URL, Scope: "fixture/repo", NativeID: "1"}
 	integration := root
 	integration.NativeID = "2"
-	return m, collaborationCreateRequest{ServiceEpoch: m.epoch, Caller: humanCaller, CreateID: "c2a-create", collaborationSelection: collaborationSelection{Source: source.RoomIdentity, SourceSeq: state.LatestSeq, TeamID: "software-development", LeadRole: "reviewer", WorkerRoles: []string{"developer"}, Name: "Scoped work", Root: root, Integration: integration, PlatformID: c.ID, PlatformVersion: c.Version, BranchScope: []string{"task/*"}, OperationScope: []string{"publish-task-branch"}}}, dir
+	return m, collaborationCreateRequest{ServiceEpoch: m.epoch, Caller: humanCaller, CreateID: "collaboration-create", collaborationSelection: collaborationSelection{Source: source.RoomIdentity, SourceSeq: state.LatestSeq, TeamID: "software-development", LeadRole: "reviewer", WorkerRoles: []string{"developer"}, Name: "Scoped work", Root: root, Integration: integration, PlatformID: c.ID, PlatformVersion: c.Version, BranchScope: []string{"task/*"}, OperationScope: []string{"publish-task-branch"}}}, dir
 }
-func c2aCreate(t *testing.T, m *roomManager, req collaborationCreateRequest) roomSummary {
+func createCollaborationRoom(t *testing.T, m *roomManager, req collaborationCreateRequest) roomSummary {
 	t.Helper()
 	w := managerHTTP(m, "/v1/collaboration/create", req)
 	var result roomSummary
@@ -89,7 +89,7 @@ func c2aCreate(t *testing.T, m *roomManager, req collaborationCreateRequest) roo
 	}
 	return result
 }
-func c2aChange(t *testing.T, m *roomManager, action string, req collaborationMemberRequest) collaborationView {
+func collaborationMemberOperation(t *testing.T, m *roomManager, action string, req collaborationMemberRequest) collaborationView {
 	t.Helper()
 	w := managerHTTP(m, "/v1/collaboration/"+action, req)
 	var result collaborationView
@@ -98,16 +98,16 @@ func c2aChange(t *testing.T, m *roomManager, action string, req collaborationMem
 	}
 	return result
 }
-func c2aRequest(m *roomManager, r roomSummary, id string) collaborationMemberRequest {
+func collaborationMemberTestRequest(m *roomManager, r roomSummary, id string) collaborationMemberRequest {
 	return collaborationMemberRequest{ServiceEpoch: m.epoch, Caller: humanCaller, RoomIdentity: r.RoomIdentity, OperationID: id}
 }
-func TestCollaborationC2aCreatePrepareRetireAndNewIdentity(t *testing.T) {
-	m, req, dir := c2aFixture(t)
+func TestCollaborationMembersCreatePrepareRetireAndNewIdentity(t *testing.T) {
+	m, req, dir := collaborationMembersFixture(t)
 	before, err := readPublishedRoom(m.roomDir(req.Source.RoomID), req.Source)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := c2aCreate(t, m, req)
+	r := createCollaborationRoom(t, m, req)
 	c, state := readManagedRoom(t, m, r)
 	if c.Version != collaborationConfigVersion || state.Version != collaborationRoomVersion || len(c.Members) != 1 || c.Members[0].Participation != ParticipationLead || c.Collaboration.Definition.MaxParallelWorkers != 3 {
 		t.Fatal(c)
@@ -116,13 +116,13 @@ func TestCollaborationC2aCreatePrepareRetireAndNewIdentity(t *testing.T) {
 	if !reflect.DeepEqual(source, before) {
 		t.Fatal("source conversation changed")
 	}
-	read := c2aChange(t, m, "read", c2aRequest(m, r, ""))
+	read := collaborationMemberOperation(t, m, "read", collaborationMemberTestRequest(m, r, ""))
 	if read.Scope == nil || read.Scope.Root != req.Root || read.Scope.Lead != c.Collaboration.Definition.Lead {
 		t.Fatal("read lost fixed scope", read)
 	}
 	calls, _ := os.ReadFile(filepath.Join(dir, "queries"))
 	delete(m.teams, "software-development")
-	again := c2aCreate(t, m, req)
+	again := createCollaborationRoom(t, m, req)
 	more, _ := os.ReadFile(filepath.Join(dir, "queries"))
 	if again.RoomIdentity != r.RoomIdentity || string(calls) != string(more) {
 		t.Fatal("create replay lost frozen receipt")
@@ -132,15 +132,15 @@ func TestCollaborationC2aCreatePrepareRetireAndNewIdentity(t *testing.T) {
 	if w := managerHTTP(m, "/v1/collaboration/create", conflict); w.Code != 409 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	prepare := c2aRequest(m, r, "prepare-one")
+	prepare := collaborationMemberTestRequest(m, r, "prepare-one")
 	prepare.ExpectedRevision = 1
 	prepare.Task = req.Integration
 	prepare.Preset = "developer"
-	v := c2aChange(t, m, "prepare", prepare)
+	v := collaborationMemberOperation(t, m, "prepare", prepare)
 	if len(v.Assignments) != 1 || v.Assignments[0].Phase != "prepared" {
 		t.Fatal(v)
 	}
-	if retry := c2aChange(t, m, "prepare", prepare); !reflect.DeepEqual(v, retry) {
+	if retry := collaborationMemberOperation(t, m, "prepare", prepare); !reflect.DeepEqual(v, retry) {
 		t.Fatal("prepare replay changed identity")
 	}
 	c, state = readManagedRoom(t, m, r)
@@ -158,14 +158,14 @@ func TestCollaborationC2aCreatePrepareRetireAndNewIdentity(t *testing.T) {
 	if _, err := m.activationConfig(r.RoomIdentity); !errors.Is(err, collaboration.ErrPrepared) {
 		t.Fatal("prepared execution admitted", err)
 	}
-	retire := c2aRequest(m, r, "retire-one")
+	retire := collaborationMemberTestRequest(m, r, "retire-one")
 	retire.AssignmentID = v.Assignments[0].ID
 	retire.ExpectedRevision = v.Revision
-	archived := c2aChange(t, m, "retire", retire)
+	archived := collaborationMemberOperation(t, m, "retire", retire)
 	if archived.Assignments[0].Phase != "archived" {
 		t.Fatal(archived)
 	}
-	if retry := c2aChange(t, m, "retire", retire); !reflect.DeepEqual(archived, retry) {
+	if retry := collaborationMemberOperation(t, m, "retire", retire); !reflect.DeepEqual(archived, retry) {
 		t.Fatal("retire replay changed receipt")
 	}
 	c, state = readManagedRoom(t, m, r)
@@ -177,7 +177,7 @@ func TestCollaborationC2aCreatePrepareRetireAndNewIdentity(t *testing.T) {
 	}
 	prepare.OperationID = "prepare-next"
 	prepare.ExpectedRevision = archived.Revision
-	next := c2aChange(t, m, "prepare", prepare)
+	next := collaborationMemberOperation(t, m, "prepare", prepare)
 	if next.Assignments[1].Worker == v.Assignments[0].Worker {
 		t.Fatal("new assignment reused identity")
 	}
@@ -186,7 +186,7 @@ func TestCollaborationC2aCreatePrepareRetireAndNewIdentity(t *testing.T) {
 	}
 }
 
-func TestCollaborationC2aMissingSourceAndAdmission(t *testing.T) {
+func TestCollaborationMembersMissingSourceAndAdmission(t *testing.T) {
 	m := testManagerWithCatalog(t, t.TempDir(), managerTestProfiles(t), emptyPlatformCatalog())
 	req := collaborationCreateRequest{ServiceEpoch: m.epoch, Caller: humanCaller, CreateID: "unsupported", collaborationSelection: collaborationSelection{WorkerRoles: []string{"developer"}}}
 	w := managerHTTP(m, "/v1/collaboration/create", req)
@@ -204,11 +204,11 @@ func TestCollaborationC2aMissingSourceAndAdmission(t *testing.T) {
 	}
 }
 
-func TestCollaborationC2aSingleSlotAndFailedPreparation(t *testing.T) {
-	m, req, _ := c2aFixture(t)
+func TestCollaborationMembersSingleSlotAndFailedPreparation(t *testing.T) {
+	m, req, _ := collaborationMembersFixture(t)
 	req.MaxParallelWorkers = 1
-	r := c2aCreate(t, m, req)
-	prepare := c2aRequest(m, r, "prepare-one")
+	r := createCollaborationRoom(t, m, req)
+	prepare := collaborationMemberTestRequest(m, r, "prepare-one")
 	prepare.Task = req.Integration
 	prepare.Preset = "developer"
 	prepare.ExpectedRevision = 1
@@ -243,7 +243,7 @@ func TestCollaborationC2aSingleSlotAndFailedPreparation(t *testing.T) {
 	if err := os.Remove(blocked); err != nil {
 		t.Fatal(err)
 	}
-	v := c2aChange(t, m, "prepare", prepare)
+	v := collaborationMemberOperation(t, m, "prepare", prepare)
 	if v.Assignments[0].Worker != original || v.Assignments[0].Phase != "prepared" {
 		t.Fatal("retry replaced reserved worker")
 	}
@@ -253,19 +253,19 @@ func TestCollaborationC2aSingleSlotAndFailedPreparation(t *testing.T) {
 	}
 }
 
-func TestCollaborationC2aTransactionRecovery(t *testing.T) {
+func TestCollaborationMembersTransactionRecovery(t *testing.T) {
 	for _, action := range []string{"prepare", "retire"} {
 		for _, window := range []string{"config", "receipt", "unknown-config"} {
 			t.Run(action+"/"+window, func(t *testing.T) {
-				m, req, _ := c2aFixture(t)
-				r := c2aCreate(t, m, req)
-				q := c2aRequest(m, r, "prepare-one")
+				m, req, _ := collaborationMembersFixture(t)
+				r := createCollaborationRoom(t, m, req)
+				q := collaborationMemberTestRequest(m, r, "prepare-one")
 				q.Task = req.Integration
 				q.Preset = "developer"
 				q.ExpectedRevision = 1
 				if action == "retire" {
-					v := c2aChange(t, m, "prepare", q)
-					q = c2aRequest(m, r, "retire-one")
+					v := collaborationMemberOperation(t, m, "prepare", q)
+					q = collaborationMemberTestRequest(m, r, "retire-one")
 					q.AssignmentID = v.Assignments[0].ID
 					q.ExpectedRevision = v.Revision
 				}
@@ -312,7 +312,7 @@ func TestCollaborationC2aTransactionRecovery(t *testing.T) {
 				}
 				restored := testManagerWithCatalog(t, root, managerTestProfiles(t), catalog)
 				q.ServiceEpoch = restored.epoch
-				v := c2aChange(t, restored, action, q)
+				v := collaborationMemberOperation(t, restored, action, q)
 				want := "prepared"
 				if action == "retire" {
 					want = "archived"
@@ -328,9 +328,9 @@ func TestCollaborationC2aTransactionRecovery(t *testing.T) {
 	}
 }
 
-func TestCollaborationC2aRemovedContributionBlocksActivation(t *testing.T) {
-	m, req, _ := c2aFixture(t)
-	r := c2aCreate(t, m, req)
+func TestCollaborationMembersRemovedContributionBlocksActivation(t *testing.T) {
+	m, req, _ := collaborationMembersFixture(t)
+	r := createCollaborationRoom(t, m, req)
 	defs := m.platformCatalog.Definitions()
 	factories := []platforms.Factory{}
 	for _, d := range defs {
@@ -353,10 +353,10 @@ func TestCollaborationC2aRemovedContributionBlocksActivation(t *testing.T) {
 	}
 }
 
-func TestCollaborationC2aCreationRecoveryKeepsReservation(t *testing.T) {
+func TestCollaborationMembersCreationRecoveryKeepsReservation(t *testing.T) {
 	for _, window := range []string{"journal", "ready-receipt"} {
 		t.Run(window, func(t *testing.T) {
-			m, req, dir := c2aFixture(t)
+			m, req, dir := collaborationMembersFixture(t)
 			ops := m.store.ops
 			failed := false
 			m.store.ops.rename = func(from, to string) error {
@@ -396,7 +396,7 @@ func TestCollaborationC2aCreationRecoveryKeepsReservation(t *testing.T) {
 			restored := testManagerWithCatalog(t, root, managerTestProfiles(t), catalog)
 			restored.teams = nil // recovery uses only the original frozen config and identities
 			req.ServiceEpoch = restored.epoch
-			r := c2aCreate(t, restored, req)
+			r := createCollaborationRoom(t, restored, req)
 			after, _ := os.ReadFile(filepath.Join(dir, "queries"))
 			if r.RoomIdentity != reserved || string(calls) != string(after) {
 				t.Fatal("recovery replaced original reservation or queried again")
@@ -405,14 +405,14 @@ func TestCollaborationC2aCreationRecoveryKeepsReservation(t *testing.T) {
 	}
 }
 
-func TestCollaborationC2aArchiveRetainsNativeHistoryAndProof(t *testing.T) {
-	m, req, _ := c2aFixture(t)
-	r := c2aCreate(t, m, req)
-	prepare := c2aRequest(m, r, "prepare-proof")
+func TestCollaborationMembersArchiveRetainsNativeHistoryAndProof(t *testing.T) {
+	m, req, _ := collaborationMembersFixture(t)
+	r := createCollaborationRoom(t, m, req)
+	prepare := collaborationMemberTestRequest(m, r, "prepare-proof")
 	prepare.Task = req.Integration
 	prepare.Preset = "developer"
 	prepare.ExpectedRevision = 1
-	v := c2aChange(t, m, "prepare", prepare)
+	v := collaborationMemberOperation(t, m, "prepare", prepare)
 	worker := v.Assignments[0].Worker
 	store, err := openStoreWithCatalog(m.roomDir(r.RoomID), r.RoomID, nil, m.platformCatalog)
 	if err != nil {
@@ -460,10 +460,10 @@ func TestCollaborationC2aArchiveRetainsNativeHistoryAndProof(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	retire := c2aRequest(m, r, "retire-proof")
+	retire := collaborationMemberTestRequest(m, r, "retire-proof")
 	retire.AssignmentID = v.Assignments[0].ID
 	retire.ExpectedRevision = v.Revision
-	c2aChange(t, m, "retire", retire)
+	collaborationMemberOperation(t, m, "retire", retire)
 	after, err := readPublishedRoom(m.roomDir(r.RoomID), r.RoomIdentity)
 	if err != nil {
 		t.Fatal(err)
@@ -490,9 +490,9 @@ func TestCollaborationC2aArchiveRetainsNativeHistoryAndProof(t *testing.T) {
 	}
 }
 
-func TestCollaborationC2aNativeWorkspaceAndHistoricalRoster(t *testing.T) {
-	m, req, dir := c2aFixture(t)
-	r := c2aCreate(t, m, req)
+func TestCollaborationMembersNativeWorkspaceAndHistoricalRoster(t *testing.T) {
+	m, req, dir := collaborationMembersFixture(t)
+	r := createCollaborationRoom(t, m, req)
 	apply := workspaceApplyRequest{ServiceEpoch: m.epoch, Caller: humanCaller, RoomIdentity: r.RoomIdentity, OperationID: strings.Repeat("a", 32), ExpectedVersion: 1, PlatformVersion: req.PlatformVersion,
 		Target: workspaceConfig{Root: "workspaces", Repository: &workspaceRepository{Kind: "scion", URL: req.Root.Instance + "/" + req.Root.Scope}, Binding: &workspaceBinding{Provider: req.Root.Provider, URL: req.Root.Instance, Project: req.Root.Scope, PlatformID: req.PlatformID}}}
 	applyWorkspace(t, m, apply)
@@ -504,11 +504,11 @@ func TestCollaborationC2aNativeWorkspaceAndHistoricalRoster(t *testing.T) {
 	if err := os.WriteFile(sentinel, []byte("existing member must not be prepared again"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	prepare := c2aRequest(m, r, "prepare-native")
+	prepare := collaborationMemberTestRequest(m, r, "prepare-native")
 	prepare.Task = req.Integration
 	prepare.Preset = "developer"
 	prepare.ExpectedRevision = 1
-	v := c2aChange(t, m, "prepare", prepare)
+	v := collaborationMemberOperation(t, m, "prepare", prepare)
 	if _, err := os.Stat(sentinel); err != nil {
 		t.Fatal("existing member preparation marker changed", err)
 	}
@@ -538,10 +538,10 @@ func TestCollaborationC2aNativeWorkspaceAndHistoricalRoster(t *testing.T) {
 	if w := managerHTTP(m, "/v1/workspace/apply", apply); w.Code != 409 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	retire := c2aRequest(m, r, "retire-native")
+	retire := collaborationMemberTestRequest(m, r, "retire-native")
 	retire.AssignmentID = v.Assignments[0].ID
 	retire.ExpectedRevision = v.Revision
-	c2aChange(t, m, "retire", retire)
+	collaborationMemberOperation(t, m, "retire", retire)
 	if err := m.validateIndex(); err != nil {
 		t.Fatal("historical Workspace receipt invalidated by retirement", err)
 	}
@@ -551,15 +551,15 @@ func TestCollaborationC2aNativeWorkspaceAndHistoricalRoster(t *testing.T) {
 	}
 	restored := testManagerWithCatalog(t, root, managerTestProfiles(t), catalog)
 	if _, err := restored.activationConfig(r.RoomIdentity); !errors.Is(err, collaboration.ErrPrepared) {
-		t.Fatal("C2a Workspace enabled execution", err)
+		t.Fatal("prepared collaboration Workspace enabled execution", err)
 	}
 }
 
-func TestCollaborationC2aConcurrentReservationAndUnsettledRetirement(t *testing.T) {
-	m, req, _ := c2aFixture(t)
+func TestCollaborationMembersConcurrentReservationAndUnsettledRetirement(t *testing.T) {
+	m, req, _ := collaborationMembersFixture(t)
 	req.MaxParallelWorkers = 1
-	r := c2aCreate(t, m, req)
-	q := c2aRequest(m, r, "racing-one")
+	r := createCollaborationRoom(t, m, req)
+	q := collaborationMemberTestRequest(m, r, "racing-one")
 	q.Task = req.Integration
 	q.Preset = "developer"
 	q.ExpectedRevision = 1
@@ -592,7 +592,7 @@ func TestCollaborationC2aConcurrentReservationAndUnsettledRetirement(t *testing.
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	retire := c2aRequest(m, r, "unsettled-retirement")
+	retire := collaborationMemberTestRequest(m, r, "unsettled-retirement")
 	retire.AssignmentID = j.Assignments[0].ID
 	retire.ExpectedRevision = j.Revision
 	if _, err := m.changeCollaborationMember(retire, "retire"); err == nil {
@@ -617,8 +617,8 @@ func TestCollaborationC2aConcurrentReservationAndUnsettledRetirement(t *testing.
 	}
 }
 
-func TestCollaborationC2aRejectsIncompleteScope(t *testing.T) {
-	m, req, dir := c2aFixture(t)
+func TestCollaborationMembersRejectsIncompleteScope(t *testing.T) {
+	m, req, dir := collaborationMembersFixture(t)
 	path := filepath.Join(dir, "ls.json")
 	body, err := os.ReadFile(path)
 	if err != nil {

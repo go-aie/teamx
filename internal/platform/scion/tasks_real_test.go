@@ -24,8 +24,8 @@ import (
 )
 
 func TestTaskRealHubPreflight(t *testing.T) {
-	if os.Getenv("TEAMX_SCION_C0B_PREFLIGHT") != "1" {
-		t.Skip("explicit C0b read-only preflight opt-in required")
+	if os.Getenv("TEAMX_SCION_TEST_PREFLIGHT") != "1" {
+		t.Skip("set TEAMX_SCION_TEST_PREFLIGHT=1: read-only preflight opt-in required")
 	}
 	h := newTaskHubProbe(t)
 	h.command(t, "issue", "ls", "--state", "all", "--limit", "1")
@@ -33,13 +33,13 @@ func TestTaskRealHubPreflight(t *testing.T) {
 }
 
 func TestTaskRealHubExpiry(t *testing.T) {
-	if os.Getenv("TEAMX_SCION_C0B_EXPIRY") != "1" {
-		t.Skip("explicit C0b five-minute real lease expiry probe required")
+	if os.Getenv("TEAMX_SCION_TEST_LEASE_EXPIRY") != "1" {
+		t.Skip("set TEAMX_SCION_TEST_LEASE_EXPIRY=1: five-minute real lease expiry probe required")
 	}
 	h := newTaskHubProbe(t)
 	root := h.create(t, "epic", 0)
 	n := h.create(t, "expiry", root)
-	first, err := h.client.Acquire(t.Context(), n, "C0b expiry observer; no worker")
+	first, err := h.client.Acquire(t.Context(), n, "Task probe expiry observer; no worker")
 	if err != nil {
 		t.Fatal("initial expiry claim failed", err)
 	}
@@ -57,7 +57,7 @@ func TestTaskRealHubExpiry(t *testing.T) {
 	case <-timer.C:
 	}
 	h.ready(t, root, []int64{n})
-	second, err := h.client.Acquire(t.Context(), n, "C0b takeover observer; no worker")
+	second, err := h.client.Acquire(t.Context(), n, "Task probe takeover observer; no worker")
 	if err != nil {
 		t.Fatal("claim after native expiry failed", err)
 	}
@@ -84,13 +84,13 @@ func TestTaskRealHubExpiry(t *testing.T) {
 }
 
 func TestTaskRealHubPermission(t *testing.T) {
-	if os.Getenv("TEAMX_SCION_C0B_PERMISSION") != "1" {
-		t.Skip("explicit C0b temporary read-scoped token permission probe required")
+	if os.Getenv("TEAMX_SCION_TEST_PERMISSION") != "1" {
+		t.Skip("set TEAMX_SCION_TEST_PERMISSION=1: temporary read-scoped token permission probe required")
 	}
 	h := newTaskHubProbe(t)
 	root := h.create(t, "epic", 0)
 	n := h.create(t, "permission", root)
-	data := h.command(t, "token", "create", "--description", "C0b "+filepath.Base(h.output), "--scope", h.repo, "--action", "read", "--ttl", "10m")
+	data := h.command(t, "token", "create", "--description", "Task probe "+filepath.Base(h.output), "--scope", h.repo, "--action", "read", "--ttl", "10m")
 	var token struct{ Schema, ID, Subject, Token string }
 	if json.Unmarshal(data, &token) != nil || token.Schema != "scion.cli.token/v1" || token.ID == "" {
 		t.Fatal("temporary token response invalid; reconcile private metadata, do not retry")
@@ -123,7 +123,7 @@ func TestTaskRealHubPermission(t *testing.T) {
 	if _, err := reader.Read(t.Context(), n); err != nil {
 		t.Fatal("read-scoped caller cannot read the isolated task", err)
 	}
-	claim, err := reader.Acquire(t.Context(), n, "C0b read-only permission probe")
+	claim, err := reader.Acquire(t.Context(), n, "Task probe read-only permission probe")
 	if err == nil {
 		h.retainLease(t, claim.Lease())
 		t.Fatal("read-only token unexpectedly acquired a write claim")
@@ -139,20 +139,20 @@ func TestTaskRealHubPermission(t *testing.T) {
 }
 
 func TestTaskRealHubReviewHandoff(t *testing.T) {
-	if os.Getenv("TEAMX_SCION_C0B_REVIEW") != "1" {
-		t.Skip("explicit C0b isolated draft Review handoff probe required")
+	if os.Getenv("TEAMX_SCION_TEST_REVIEW_HANDOFF") != "1" {
+		t.Skip("set TEAMX_SCION_TEST_REVIEW_HANDOFF=1: isolated draft Review handoff probe required")
 	}
-	head := os.Getenv("TEAMX_SCION_C0B_REVIEW_HEAD")
+	head := os.Getenv("TEAMX_SCION_TEST_REVIEW_HEAD")
 	h := newTaskHubProbe(t)
-	if head == "" && os.Getenv("TEAMX_SCION_C0B_REVIEW_PREPARE") == "1" {
+	if head == "" && os.Getenv("TEAMX_SCION_TEST_REVIEW_PREPARE") == "1" {
 		head = h.prepareReviewVersion(t)
 	}
 	if !validObjectID(head) {
-		t.Fatal("explicit isolated Review changeset or C0B_REVIEW_PREPARE opt-in required")
+		t.Fatal("explicit isolated Review changeset or TEAMX_SCION_TEST_REVIEW_PREPARE opt-in required")
 	}
 	root := h.create(t, "epic", 0)
 	n := h.create(t, "review", root)
-	claim, err := h.client.Acquire(t.Context(), n, "C0b isolated Review probe; no worker")
+	claim, err := h.client.Acquire(t.Context(), n, "Isolated Review handoff probe; no worker")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestTaskRealHubReviewHandoff(t *testing.T) {
 	}
 	// Review an explicitly supplied existing isolated head. This probe does
 	// not create commits, publish branches or update the target branch.
-	data := h.command(t, "review", "create", head, "--target", h.defaultBranch, "--draft", "--title", "C0b "+filepath.Base(h.output), "--description", "Isolated native handoff probe using the existing head. No code changes, approval or merge.", "--request-id", "teamx-c0b-"+filepath.Base(h.output), "--issue", decimal(n), "--run-id="+claim.RunID, "--fencing-token="+strconv.FormatUint(claim.FencingToken, 10))
+	data := h.command(t, "review", "create", head, "--target", h.defaultBranch, "--draft", "--title", "Task probe "+filepath.Base(h.output), "--description", "Isolated native handoff probe using the existing head. No code changes, approval or merge.", "--request-id", "teamx-task-probe-"+filepath.Base(h.output), "--issue", decimal(n), "--run-id="+claim.RunID, "--fencing-token="+strconv.FormatUint(claim.FencingToken, 10))
 	var review struct {
 		Schema, Repo, Head string
 		Number             int64
@@ -219,7 +219,7 @@ func TestTaskRealHubReviewHandoff(t *testing.T) {
 		t.Fatal("second handoff failed", err)
 	}
 	h.retainLease(t, again.Submission.Lease())
-	released, err := h.client.Transition(t.Context(), again.Submission.Lease(), TaskReleaseSubmission, 0, "C0b probe finished without approval or merge")
+	released, err := h.client.Transition(t.Context(), again.Submission.Lease(), TaskReleaseSubmission, 0, "Task probe finished without approval or merge")
 	if err != nil || released.Issue == nil || released.Issue.State != "open" || released.Issue.Submission != nil || released.Issue.Claim != nil {
 		t.Fatal("release-submission became completion or retained occupancy", err)
 	}
@@ -227,8 +227,8 @@ func TestTaskRealHubReviewHandoff(t *testing.T) {
 }
 
 func TestTaskRealHubRecheckBoundaries(t *testing.T) {
-	if os.Getenv("TEAMX_SCION_C0B_RECHECK") != "1" {
-		t.Skip("explicit C0b isolated mutation/recheck boundary probe required")
+	if os.Getenv("TEAMX_SCION_TEST_RECHECK") != "1" {
+		t.Skip("set TEAMX_SCION_TEST_RECHECK=1: isolated mutation/recheck boundary probe required")
 	}
 	h := newTaskHubProbe(t)
 	root := h.create(t, "epic", 0)
@@ -242,7 +242,7 @@ func TestTaskRealHubRecheckBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.command(t, "issue", "reopen", decimal(pre))
-	claim, err := h.client.Acquire(t.Context(), n, "C0b recheck observer; no worker")
+	claim, err := h.client.Acquire(t.Context(), n, "Task probe recheck observer; no worker")
 	if err != nil {
 		t.Fatal("explicit claim behavior changed; re-audit stale-ready boundary", err)
 	}
@@ -276,7 +276,7 @@ func TestTaskRealHubRecheckBoundaries(t *testing.T) {
 	}
 	// Test the finalization race without any actual writer: complete releases
 	// A; B takes a new lease; an unqualified Issue close can still close it.
-	first, err := h.client.Acquire(t.Context(), n, "C0b finish observer A")
+	first, err := h.client.Acquire(t.Context(), n, "Task probe finish observer A")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +284,7 @@ func TestTaskRealHubRecheckBoundaries(t *testing.T) {
 	if _, err := h.client.Transition(t.Context(), first.Lease(), TaskComplete, 0, ""); err != nil {
 		t.Fatal(err)
 	}
-	second, err := h.client.Acquire(t.Context(), n, "C0b finish observer B")
+	second, err := h.client.Acquire(t.Context(), n, "Task probe finish observer B")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,8 +302,8 @@ func TestTaskRealHubRecheckBoundaries(t *testing.T) {
 // Native Hub REST calls are a feasibility probe only. This does not register
 // a production HTTP client or change the pinned CLI/account Call assembly.
 func TestTaskRealHubRESTSupplement(t *testing.T) {
-	if os.Getenv("TEAMX_SCION_C0B_REST") != "1" {
-		t.Skip("explicit C0b official REST supplement probe required")
+	if os.Getenv("TEAMX_SCION_TEST_REST") != "1" {
+		t.Skip("set TEAMX_SCION_TEST_REST=1: official REST supplement probe required")
 	}
 	h := newTaskHubProbe(t)
 	root := h.create(t, "epic", 0)
@@ -345,7 +345,7 @@ func TestTaskRealHubRESTSupplement(t *testing.T) {
 	if pageToken != "" || !seen[decimal(pre)] || !seen[decimal(n)] || len(seen) != 2 {
 		t.Fatal("official REST scope was incomplete")
 	}
-	first, err := h.client.Acquire(t.Context(), n, "C0b REST fence observer A")
+	first, err := h.client.Acquire(t.Context(), n, "Task probe REST fence observer A")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +353,7 @@ func TestTaskRealHubRESTSupplement(t *testing.T) {
 	if _, err := h.client.Transition(t.Context(), first.Lease(), TaskRelease, 0, ""); err != nil {
 		t.Fatal(err)
 	}
-	second, err := h.client.Acquire(t.Context(), n, "C0b REST fence observer B")
+	second, err := h.client.Acquire(t.Context(), n, "Task probe REST fence observer B")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -457,7 +457,7 @@ func (h *taskHubProbe) branch(t *testing.T, name string) taskProbeBranch {
 func (h *taskHubProbe) prepareReviewVersion(t *testing.T) string {
 	t.Helper()
 	base := h.branch(t, h.defaultBranch)
-	name := "teamx/c0b/" + filepath.Base(h.output)
+	name := "teamx/task-probe/" + filepath.Base(h.output)
 	h.command(t, "branch", "create", name, base.Changeset)
 	knownHead := base.Changeset
 	t.Cleanup(func() {
@@ -489,18 +489,18 @@ func (h *taskHubProbe) prepareReviewVersion(t *testing.T) string {
 	}
 	work := filepath.Join(h.private, "review-workcopy")
 	h.command(t, "clone", h.origin+"/"+h.repo, work, "--ref", name)
-	marker := "teamx-c0b-" + filepath.Base(h.output) + ".txt"
+	marker := "teamx-task-probe-" + filepath.Base(h.output) + ".txt"
 	f, err := os.OpenFile(filepath.Join(work, marker), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		t.Fatal("cannot create unique synthetic Review fixture")
 	}
-	_, writeErr := f.WriteString("Synthetic TeamX C0b Review lifecycle fixture. No product code.\n")
+	_, writeErr := f.WriteString("Synthetic TeamX Review lifecycle fixture. No product code.\n")
 	closeErr := f.Close()
 	if writeErr != nil || closeErr != nil {
 		t.Fatal("cannot save synthetic Review fixture")
 	}
-	h.command(t, "-C", work, "commit", "--author", "TeamX C0b <c0b@teamx.local>", "-m", "C0b isolated Review lifecycle fixture", "--", marker)
-	h.command(t, "-C", work, "land", "--fast-forward-only", "--request-id", "teamx-c0b-"+filepath.Base(h.output))
+	h.command(t, "-C", work, "commit", "--author", "TeamX Task Probe <task-probe@teamx.local>", "-m", "Isolated Review lifecycle fixture", "--", marker)
+	h.command(t, "-C", work, "land", "--fast-forward-only", "--request-id", "teamx-task-probe-"+filepath.Base(h.output))
 	published := h.branch(t, name)
 	if published.Changeset == base.Changeset || published.Version != initial.Version+1 {
 		t.Fatal("probe publication did not produce exactly one isolated branch update")
@@ -515,11 +515,11 @@ func (h *taskHubProbe) prepareReviewVersion(t *testing.T) string {
 
 // Explicit native-only probe. It creates a NEW Epic, never starts a worker,
 // never changes repository policy, and never touches pre-existing issues.
-// Passing this probe is NOT the C0b release gate: review, permission, expiry
-// and exact dependency identity need their own real evidence as documented.
+// This cycle alone does not establish native task lifecycle acceptance: review,
+// permission, expiry and exact dependency identity need separate real evidence.
 func TestTaskRealHubCycle(t *testing.T) {
-	if os.Getenv("TEAMX_SCION_C0B_REAL") != "1" {
-		t.Skip("explicit C0b isolated Hub write opt-in required")
+	if os.Getenv("TEAMX_SCION_TEST_HUB_CYCLE") != "1" {
+		t.Skip("set TEAMX_SCION_TEST_HUB_CYCLE=1: isolated Hub write opt-in required")
 	}
 	h := newTaskHubProbe(t)
 	ctx := t.Context()
@@ -547,7 +547,7 @@ func TestTaskRealHubCycle(t *testing.T) {
 	for range 2 {
 		go func() {
 			<-start
-			claim, err := h.client.Acquire(ctx, b, "C0b shared display label")
+			claim, err := h.client.Acquire(ctx, b, "Task probe shared display label")
 			results <- acquired{claim, err}
 		}()
 	}
@@ -573,24 +573,24 @@ func TestTaskRealHubCycle(t *testing.T) {
 		t.Fatalf("expected one atomic claim winner, observed %d; inspect private receipts", len(winners))
 	}
 	bc := winners[0]
-	if duplicate, err := h.client.Acquire(ctx, b, "C0b shared display label"); err == nil {
+	if duplicate, err := h.client.Acquire(ctx, b, "Task probe shared display label"); err == nil {
 		h.retainLease(t, duplicate.Lease())
 		t.Fatal("duplicate acquisition succeeded; inspect native receipts before permitting automation")
 	} else if !errors.Is(err, ErrTaskConflict) {
 		t.Fatal("duplicate claim lacked verified conflict classification", err)
 	}
-	cc, err := h.client.Acquire(ctx, c, "C0b shared display label")
+	cc, err := h.client.Acquire(ctx, c, "Task probe shared display label")
 	if err != nil {
 		t.Fatal("same-subject independent claim failed", err)
 	}
 	h.retainLease(t, cc.Lease())
 	h.ready(t, root, nil)
-	beat, err := h.client.Renew(ctx, bc.Lease(), TaskCheckpoint{Stage: "test", Progress: "C0b native semantic probe; no worker"})
+	beat, err := h.client.Renew(ctx, bc.Lease(), TaskCheckpoint{Stage: "test", Progress: "Native task semantic probe; no worker"})
 	if err != nil || beat.Expires < bc.Expires || beat.Progress == "" {
 		t.Fatal("heartbeat did not preserve lease/checkpoint", err)
 	}
 	stale := bc.Lease()
-	stale.RunID = "c0b-deliberately-invalid-handle"
+	stale.RunID = "task-probe-deliberately-invalid-handle"
 	if _, err := h.client.Renew(ctx, stale, TaskCheckpoint{}); !errors.Is(err, ErrTaskOwnershipLost) {
 		t.Fatal("invalid native handle did not return verified ownership loss", err)
 	}
@@ -626,7 +626,7 @@ func TestTaskRealHubCycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.command(t, "issue", "dep", "add", decimal(d), "--blocked-by", decimal(c))
-	if claim, err := h.client.Acquire(ctx, d, "C0b stale candidate probe"); err == nil {
+	if claim, err := h.client.Acquire(ctx, d, "Task probe stale candidate probe"); err == nil {
 		h.retainLease(t, claim.Lease())
 		if _, err := h.client.Transition(ctx, claim.Lease(), TaskRelease, 0, ""); err != nil {
 			t.Fatal("release stale-candidate probe", err)
@@ -683,7 +683,7 @@ func TestTaskRealHubCycle(t *testing.T) {
 		}
 		return b, err
 	}, QueryScope{}, h.repo)
-	_, acquireErr := lostClient.Acquire(ctx, lostTask, "C0b shared display label")
+	_, acquireErr := lostClient.Acquire(ctx, lostTask, "Task probe shared display label")
 	if diagnosticLease != nil {
 		h.retainLease(t, *diagnosticLease)
 	}
@@ -694,7 +694,7 @@ func TestTaskRealHubCycle(t *testing.T) {
 	if err != nil || unknown.Ownership != TaskOwnershipUnknown || unknown.Issue.Claim == nil {
 		t.Fatal("unknown acquisition was incorrectly recovered from shared account/label", err)
 	}
-	h.note(t, "native_cycle", "observed; this does not release C0b automation gates")
+	h.note(t, "native_cycle", "observed; this does not establish worker execution or recovery acceptance")
 }
 
 func decimal(n int64) string { return strconv.FormatInt(n, 10) }
@@ -711,7 +711,7 @@ type taskHubProbe struct {
 
 func newTaskHubProbe(t *testing.T) *taskHubProbe {
 	t.Helper()
-	h := &taskHubProbe{program: os.Getenv("TEAMX_SCN_BIN"), origin: os.Getenv("TEAMX_SCION_INSTANCE"), repo: os.Getenv("TEAMX_SCION_REPO"), output: os.Getenv("TEAMX_SCION_C0B_OUTPUT")}
+	h := &taskHubProbe{program: os.Getenv("TEAMX_SCN_BIN"), origin: os.Getenv("TEAMX_SCION_INSTANCE"), repo: os.Getenv("TEAMX_SCION_REPO"), output: os.Getenv("TEAMX_SCION_TEST_OUTPUT_DIR")}
 	subject, source := os.Getenv("TEAMX_SCION_SUBJECT"), os.Getenv("TEAMX_SCION_TEST_CREDENTIALS")
 	if !filepath.IsAbs(h.program) || !filepath.IsAbs(source) || !filepath.IsAbs(h.output) || !validInstance(h.origin) || !validRepository(h.repo) || subject == "" {
 		t.Fatal("explicit absolute CLI/credential/new output paths, HTTPS instance, repository and expected subject required")
@@ -837,7 +837,7 @@ func (h *taskHubProbe) create(t *testing.T, name string, parent int64) int64 {
 	if name == "epic" {
 		kind = "epic"
 	}
-	args := []string{"issue", "create", "C0b " + filepath.Base(h.output) + " " + name, "--kind", kind, "--body", "Isolated TeamX C0b native probe. No model or worker. No repository code writes.", "--idempotency-key", "teamx-c0b-" + filepath.Base(h.output) + "-" + name}
+	args := []string{"issue", "create", "Task probe " + filepath.Base(h.output) + " " + name, "--kind", kind, "--body", "Isolated TeamX native task probe. No model or worker. No repository code writes.", "--idempotency-key", "teamx-task-probe-" + filepath.Base(h.output) + "-" + name}
 	if parent != 0 {
 		args = append(args, "--parent", decimal(parent))
 	}
@@ -879,7 +879,7 @@ func (h *taskHubProbe) retainLease(t *testing.T, lease TaskLease) {
 			}
 		}
 		if i.Ownership == TaskOwned && i.Issue.Submission != nil {
-			if _, err := h.client.Transition(ctx, lease, TaskReleaseSubmission, 0, "C0b probe cleanup"); err != nil {
+			if _, err := h.client.Transition(ctx, lease, TaskReleaseSubmission, 0, "Task probe cleanup"); err != nil {
 				t.Error("original submission cleanup failed; inspect private receipts")
 			}
 		}

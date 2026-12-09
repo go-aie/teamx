@@ -1,5 +1,6 @@
-// Package collaboration owns collaboration scope and assignment identity. It
-// does not run members, open Sessions, access credentials or edit task facts.
+// Package collaboration owns collaboration scope, assignment identity and task
+// execution intents through injected host capabilities. It does not open
+// Sessions, access credentials or depend on provider schemas.
 package collaboration
 
 import (

@@ -457,6 +457,13 @@ func (m *roomManager) prepareToolLocked(ctx context.Context, req toolsRequest) (
 	if definition.InternalOnly {
 		return p, nil, nil, ErrRequest
 	}
+	if entry, readErr := m.workspaceRoom(req.RoomIdentity); readErr == nil && entry.Selection.Collaboration {
+		if source, ok := m.platformCatalog.TaskSource(definition.Provider); ok && source.ManagedArguments != nil {
+			if err := source.ManagedArguments(req.Args); err != nil {
+				return p, nil, nil, err
+			}
+		}
+	}
 	if len(req.Args) > 4096 {
 		return p, nil, nil, ErrRequest
 	}

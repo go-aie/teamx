@@ -66,7 +66,7 @@ func TestTaskPinnedCLIContract(t *testing.T) {
 		}
 		env = append(env, v)
 	}
-	env = append(env, "HOME="+private, "SCION_CONFIG_FILE="+filepath.Join(private, "config"), "SCION_CREDENTIALS_FILE="+filepath.Join(private, "credentials"), "SCION_CREDENTIALS=file", "SCION_NO_DAEMON=1", "SCION_TOKEN=c0a-synthetic-token")
+	env = append(env, "HOME="+private, "SCION_CONFIG_FILE="+filepath.Join(private, "config"), "SCION_CREDENTIALS_FILE="+filepath.Join(private, "credentials"), "SCION_CREDENTIALS=file", "SCION_NO_DAEMON=1", "SCION_TOKEN=task-contract-synthetic-token")
 	fixture := ""
 	run := func(ctx context.Context, _ QueryScope, args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, program, append([]string{"--endpoint", server.URL, "--hub", server.URL}, args...)...)
@@ -137,17 +137,17 @@ func TestTaskPinnedCLIContract(t *testing.T) {
 	if !slices.ContainsFunc(graph.Edges, func(edge map[string]any) bool {
 		return edge["from"] == float64(3) && edge["to"] == float64(2) && edge["kind"] == "blocked_by"
 	}) {
-		t.Fatal("numeric graph projection changed; re-audit the C0b dependency identity gate")
+		t.Fatal("numeric graph projection changed; re-audit dependency identity resolution")
 	}
 	for _, edge := range graph.Edges {
 		if _, ok := edge["repo"]; ok {
-			t.Fatal("graph now carries dependency identity; re-audit the C0b unresolved gate")
+			t.Fatal("graph now carries dependency identity; re-audit unresolved dependency handling")
 		}
 		if _, ok := edge["from_repo"]; ok {
-			t.Fatal("graph now carries dependency identity; re-audit the C0b unresolved gate")
+			t.Fatal("graph now carries dependency identity; re-audit unresolved dependency handling")
 		}
 		if _, ok := edge["to_repo"]; ok {
-			t.Fatal("graph now carries dependency identity; re-audit the C0b unresolved gate")
+			t.Fatal("graph now carries dependency identity; re-audit unresolved dependency handling")
 		}
 	}
 	graphProbe.Store(false)
@@ -230,7 +230,7 @@ func taskRPCFixture(w http.ResponseWriter, r *http.Request) {
 	case "ExchangeToken":
 		status = "12" // Native PAT fallback, no real credentials.
 	case "GetServerInfo":
-		b = taskPBBytes(1, taskPB(taskPBString(1, "1.0"), taskPBBytes(3, taskPBInt(1, 100)), taskPBInt(5, 1), taskPBString(6, "c0a-fixture")))
+		b = taskPBBytes(1, taskPB(taskPBString(1, "1.0"), taskPBBytes(3, taskPBInt(1, 100)), taskPBInt(5, 1), taskPBString(6, "task-contract-fixture")))
 	case "GetRepo":
 	case "GetIssue":
 		b = taskPBBytes(1, taskPBIssue(1, 1, ""))

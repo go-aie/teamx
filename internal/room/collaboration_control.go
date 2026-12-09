@@ -1,0 +1,276 @@
+package room
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+)
+
+type collaborationControlReceipt struct {
+	AssignmentID     string          `json:"assignment_id,omitempty"`
+	ResumeWorkers    bool            `json:"resume_workers,omitempty"`
+	Task             taskapi.TaskRef `json:"task,omitempty"`
+	Action           string          `json:"action"`
+	ExpectedRevision uint64          `json:"expected_revision"`
+	Done             bool            `json:"done"`
+}
+type collaborationControl struct {
+	RoomIdentity
+	Version        int                                    `json:"version"`
+	Revision       uint64                                 `json:"revision"`
+	DispatchPaused bool                                   `json:"dispatch_paused"`
+	Paused         bool                                   `json:"paused"`
+	Ended          bool                                   `json:"ended"`
+	Stopped        []taskapi.TaskRef                      `json:"stopped,omitempty"`
+	Pending        string                                 `json:"pending,omitempty"`
+	Receipts       map[string]collaborationControlReceipt `json:"receipts,omitempty"`
+}
+
+func (m *roomManager) collaborationControlPath(id RoomIdentity) string {
+	return filepath.Join(m.roomDir(id.RoomID), "collaboration", "control.json")
+}
+func (m *roomManager) loadCollaborationControl(id RoomIdentity) (collaborationControl, error) {
+	var v collaborationControl
+	e := readSnapshot(m.collaborationControlPath(id), &v, maxCollaborationJournalBytes)
+	if errors.Is(e, os.ErrNotExist) {
+		return collaborationControl{RoomIdentity: id, Version: 1, Revision: 1}, nil
+	}
+	if e == nil && (v.RoomIdentity != id || v.Version != 1 || v.Revision == 0 || len(v.Receipts) > 256) {
+		e = ErrIdentity
+	}
+	return v, e
+}
+func (m *roomManager) saveCollaborationControl(v collaborationControl) error {
+	return m.store.save(m.collaborationControlPath(v.RoomIdentity), v, maxCollaborationJournalBytes)
+}
+func (m *roomManager) collaborationStartAllowed(id RoomIdentity, task taskapi.TaskRef) error {
+	v, e := m.loadCollaborationControl(id)
+	if e != nil {
+		return e
+	}
+	if v.Ended || v.Paused || v.DispatchPaused || v.Pending != "" || slices.Contains(v.Stopped, task) {
+		return ErrBusy
+	}
+	return nil
+}
+
+// The global intent precedes cancellation and is independent of model turns.
+// At most one explicitly selected Assignment may run at a time.
+func (m *roomManager) controlCollaboration(req collaborationExecutionRequest) (collaborationControl, error) {
+	m.mu.Lock()
+	if e := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller); e != nil {
+		m.mu.Unlock()
+		return collaborationControl{}, e
+	}
+	entry, e := m.workspaceRoom(req.RoomIdentity)
+	if e != nil || !entry.Selection.Collaboration {
+		m.mu.Unlock()
+		return collaborationControl{}, ErrIdentity
+	}
+	v, e := m.loadCollaborationControl(req.RoomIdentity)
+	if e != nil {
+		m.mu.Unlock()
+		return v, e
+	}
+	if req.Action == "status" {
+		m.mu.Unlock()
+		return v, nil
+	}
+	if !safeMembershipID(req.OperationID) {
+		m.mu.Unlock()
+		return v, ErrRequest
+	}
+	if req.Action == "stop_task" {
+		j, err := m.loadCollaborationJournal(req.RoomIdentity)
+		if err != nil {
+			m.mu.Unlock()
+			return v, err
+		}
+		found := false
+		for _, a := range j.Assignments {
+			if a.ID == req.AssignmentID {
+				if req.Task != (taskapi.TaskRef{}) && req.Task != a.Task {
+					m.mu.Unlock()
+					return v, ErrIdentity
+				}
+				req.Task = a.Task
+				found = true
+			}
+		}
+		if !found {
+			m.mu.Unlock()
+			return v, ErrIdentity
+		}
+	}
+	receipt, exists := v.Receipts[req.OperationID]
+	if exists {
+		if receipt.AssignmentID != req.AssignmentID || receipt.Action != string(req.Action) || receipt.Task != req.Task || receipt.ExpectedRevision != req.ExpectedRevision {
+			m.mu.Unlock()
+			return v, ErrConflict
+		}
+		if receipt.Done {
+			m.mu.Unlock()
+			return v, nil
+		}
+	} else {
+		if v.Revision != req.ExpectedRevision || v.Pending != "" || len(v.Receipts) >= 256 || v.Ended || m.roomBusyLocked(req.RoomIdentity) {
+			m.mu.Unlock()
+			return v, ErrConflict
+		}
+		wasPaused := v.Paused
+		switch req.Action {
+		case "stop_task":
+			if !slices.Contains(v.Stopped, req.Task) {
+				v.Stopped = append(v.Stopped, req.Task)
+			}
+		case "continue_task":
+			j, err := m.loadCollaborationJournal(req.RoomIdentity)
+			if err != nil {
+				m.mu.Unlock()
+				return v, err
+			}
+			known := false
+			for _, a := range j.Assignments {
+				if a.Task == req.Task {
+					known = true
+					if a.Phase != "archived" {
+						_, executionErr := m.loadCollaborationExecution(req.RoomIdentity, a.ID)
+						if a.Phase != "prepared" || !errors.Is(executionErr, os.ErrNotExist) {
+							m.mu.Unlock()
+							return v, ErrBusy
+						}
+					}
+				}
+			}
+			if !known || !slices.Contains(v.Stopped, req.Task) {
+				m.mu.Unlock()
+				return v, ErrIdentity
+			}
+			v.Stopped = slices.DeleteFunc(v.Stopped, func(t taskapi.TaskRef) bool { return t == req.Task })
+		case "pause_dispatch":
+			v.DispatchPaused = true
+		case "continue_dispatch":
+			v.DispatchPaused = false
+		case "pause":
+			v.Paused = true
+			v.DispatchPaused = true
+		case "continue":
+			v.Paused = false
+			v.DispatchPaused = false
+		case "end":
+			v.Ended = true
+			v.Paused = true
+			v.DispatchPaused = true
+		default:
+			m.mu.Unlock()
+			return v, ErrRequest
+		}
+		if v.Receipts == nil {
+			v.Receipts = map[string]collaborationControlReceipt{}
+		}
+		v.Pending = req.OperationID
+		v.Receipts[req.OperationID] = collaborationControlReceipt{AssignmentID: req.AssignmentID, ResumeWorkers: wasPaused && req.Action == "continue", Task: req.Task, Action: string(req.Action), ExpectedRevision: req.ExpectedRevision}
+		v.Revision++
+		if e = m.saveCollaborationControl(v); e != nil {
+			m.mu.Unlock()
+			return v, e
+		}
+	}
+	receipt = v.Receipts[req.OperationID]
+	svc, _ := m.runtimeServiceLocked(req.RoomIdentity)
+	if svc != nil && svc.collaborationRun != nil {
+		svc.collaborationRun.Freeze(v.Paused || v.Ended)
+	}
+	j, e := m.loadCollaborationJournal(req.RoomIdentity)
+	m.mu.Unlock()
+	if e != nil {
+		return v, e
+	}
+	if req.Action == "pause" || req.Action == "end" || req.Action == "continue" && receipt.ResumeWorkers || req.Action == "stop_task" {
+		for _, a := range j.Assignments {
+			if req.Action == "stop_task" && a.ID != req.AssignmentID {
+				continue
+			}
+			run, err := m.loadCollaborationExecution(req.RoomIdentity, a.ID)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return v, err
+			}
+			if run.Terminal() {
+				continue
+			}
+			if req.Action == "continue" && slices.Contains(v.Stopped, a.Task) {
+				continue
+			}
+			if svc == nil || svc.collaborationRun == nil {
+				restore := req
+				restore.AssignmentID = a.ID
+				if err = m.restoreCollaborationExecution(restore); err != nil {
+					return v, err
+				}
+				m.mu.Lock()
+				svc, _ = m.runtimeServiceLocked(req.RoomIdentity)
+				m.mu.Unlock()
+			}
+			if svc == nil || svc.collaborationRun == nil {
+				return v, ErrBusy
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), serviceShutdownTimeout)
+			if req.Action == "end" || req.Action == "stop_task" {
+				err = svc.collaborationRun.Stop(ctx, collaborationDerivedID("end", req.OperationID, a.ID))
+			} else if req.Action == "continue" {
+				err = svc.collaborationRun.Control(ctx, collaborationDerivedID("continue", req.OperationID, a.ID), "continue", 0)
+			} else {
+				err = svc.collaborationRun.Control(ctx, collaborationDerivedID("pause", req.OperationID, a.ID), "pause", 0)
+			}
+			cancel()
+			if err != nil {
+				return v, err
+			}
+		}
+	}
+	if req.Action == "stop_task" || req.Action == "end" {
+		for _, a := range j.Assignments {
+			if a.Phase == "archived" || req.Action == "stop_task" && a.ID != req.AssignmentID {
+				continue
+			}
+			m.mu.Lock()
+			latest, err := m.loadCollaborationJournal(req.RoomIdentity)
+			m.mu.Unlock()
+			if err != nil {
+				return v, err
+			}
+			_, err = m.changeCollaborationMember(collaborationMemberRequest{ServiceEpoch: req.ServiceEpoch, Caller: req.Caller, RoomIdentity: req.RoomIdentity, OperationID: collaborationDerivedID("retire", req.OperationID, a.ID), ExpectedRevision: latest.Revision, AssignmentID: a.ID}, "retire")
+			if err != nil {
+				return v, err
+			}
+		}
+	}
+	// Every resumed Assignment has passed its original ownership/input gates.
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current, e := m.loadCollaborationControl(req.RoomIdentity)
+	if e != nil {
+		return current, e
+	}
+	r := current.Receipts[req.OperationID]
+	r.Done = true
+	current.Receipts[req.OperationID] = r
+	current.Pending = ""
+	current.Revision++
+	return current, m.saveCollaborationControl(current)
+}
+
+// Derived intents stay within the original path/ID bounds for 128-byte IDs.
+func collaborationDerivedID(action, id, assignment string) string {
+	sum := sha256.Sum256([]byte(action + "\x00" + id + "\x00" + assignment))
+	return fmt.Sprintf("%s-%x", action, sum)
+}

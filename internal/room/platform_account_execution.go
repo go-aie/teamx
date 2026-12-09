@@ -37,7 +37,7 @@ func (m *roomManager) accountQueryPrepared(parent context.Context, owner RoomIde
 			return use.Err()
 		}
 		m.mu.Lock()
-		current, _, err := m.resolvePlatformAccountLocked(owner, account.PlatformID, account.Identity.Provider)
+		current, _, err := m.resolvePlatformAccountLocked(owner, account.PlatformID, account.Identity.Provider, ctx.Value(collaborationAccountKey{}) == true)
 		if err == nil && !reflect.DeepEqual(current, account) {
 			err = ErrConflict
 		}
@@ -111,7 +111,7 @@ func (m *roomManager) accountQueryExecute(parent context.Context, owner RoomIden
 			return nil, err
 		}
 		m.mu.Lock()
-		current, _, err := m.resolvePlatformAccountLocked(owner, account.PlatformID, account.Identity.Provider)
+		current, _, err := m.resolvePlatformAccountLocked(owner, account.PlatformID, account.Identity.Provider, ctx.Value(collaborationAccountKey{}) == true)
 		if err == nil && !reflect.DeepEqual(current, account) {
 			err = ErrConflict
 		}

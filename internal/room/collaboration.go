@@ -268,6 +268,18 @@ func (m *roomManager) serveCollaboration(w http.ResponseWriter, r *http.Request)
 	var result any
 	var err error
 	switch r.URL.Path {
+	case "/v1/collaboration/control":
+		var req collaborationExecutionRequest
+		if !decodeToolRequest(w, r, &req) {
+			return
+		}
+		result, err = m.controlCollaboration(req)
+	case "/v1/collaboration/pause", "/v1/collaboration/continue", "/v1/collaboration/reconcile", "/v1/collaboration/start", "/v1/collaboration/status", "/v1/collaboration/checkpoint", "/v1/collaboration/delivery", "/v1/collaboration/finish", "/v1/collaboration/stop":
+		var req collaborationExecutionRequest
+		if !decodeToolRequest(w, r, &req) {
+			return
+		}
+		result, err = m.collaborationExecutionOperation(r.Context(), req, strings.TrimPrefix(r.URL.Path, "/v1/collaboration/"))
 	case "/v1/collaboration/create":
 		var req collaborationCreateRequest
 		if !decodeToolRequest(w, r, &req) {

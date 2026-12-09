@@ -29,7 +29,7 @@ type recoveredMember struct {
 // Validate all current members before spawning any of them. The Room table is
 // authoritative: orphan directories are deliberately never enumerated.
 func (s *service) loadMembers(state RoomSnapshot) error {
-	if state.Version == collaborationRoomVersion {
+	if state.Version == collaborationRoomVersion && s.collaborationRun == nil {
 		return collaboration.ErrPrepared
 	}
 	for _, member := range state.Members {
@@ -160,7 +160,12 @@ func (s *service) newMember(id MemberIdentity, runner RunnerConfig, restored *Ag
 	if s.models != nil {
 		gate = s.models.gate(id)
 	}
-	member := &MemberAgent{CapabilityReady: func() bool { return s.computerReady(id) }, AdditionalWorkReady: func() bool { return s.additionalWorkReady(id) }, ObserveTurnFinished: s.calendarTurnFinished, ExecutionBinding: func(turn uint64) (turnExecution, error) { return s.executionBindingForTurn(id, turn) }, ObserveEnabled: func() bool { return s.updates.observesRoom(s.info) }, Observe: func() { s.invalidate("members", id); s.invalidate("activity", id) }, ModelGate: gate, Options: opts, Store: s.store, Room: s.room, Restored: restored,
+	member := &MemberAgent{CapabilityReady: func() bool { return s.computerReady(id) && s.collaborationAdmitted(id) }, AdditionalWorkReady: func() bool { return s.additionalWorkReady(id) }, ObserveTurnFinished: func(id MemberIdentity, b turnExecution, t TurnRecord, ok bool) {
+		s.calendarTurnFinished(id, b, t, ok)
+		if s.collaborationRun != nil && id == s.collaborationRun.Worker() {
+			s.collaborationRun.TurnFinished(t.Number, t.WorkID)
+		}
+	}, ExecutionBinding: func(turn uint64) (turnExecution, error) { return s.executionBindingForTurn(id, turn) }, ObserveEnabled: func() bool { return s.updates.observesRoom(s.info) }, Observe: func() { s.invalidate("members", id); s.invalidate("activity", id) }, ModelGate: gate, Options: opts, Store: s.store, Room: s.room, Restored: restored,
 		Inbox:   func(ctx context.Context) (InboxStatus, error) { return s.memberInboxStatus(ctx, id) },
 		Backend: s.executionBackend(runner, resumeBackend), MergeWindow: s.mergeWindow, MaxTurns: s.maxTurns, SessionMaxTurns: s.maxTurns, RequestRotation: s.requestMemberRotation, RequestRecovery: s.requestMemberRecovery, RecoveryPending: recovery, BackendBlocked: blocked, PersistentScheduling: true, RestoredTurnsUsed: used, RestoredTurnLimit: limit, ExecutionFrozen: s.grantsFrozen}
 	if s.unifiedInputs {
@@ -210,6 +215,9 @@ func (s *service) attachMembers(state RoomSnapshot) error {
 // paused throughout reattachment; their tools now have a live endpoint and the
 // new ServiceEpoch. Only settled turns resume automatic notification handling.
 func (s *service) resumeMembers(ctx context.Context) error {
+	if s.collaborationRun != nil {
+		return nil
+	}
 	s.calendarRunning.Store(true)
 	// A batch interrupted by shutdown may have rotated only some members.
 	// Keep the whole team paused until the operator resolves or retries it.

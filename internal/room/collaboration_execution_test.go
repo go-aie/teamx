@@ -1,0 +1,511 @@
+package room
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/platform/registry"
+)
+
+// Real selected contribution, account Calls, native child process, HTTP facts,
+// Store, Room, MemberAgent, Backend factory, Session and input owner. Only Hub
+// responses and the model component are deterministic; no production writes.
+func collaborationExecutionFixture(t *testing.T, run func(*service, MemberIdentity, context.Context) error, closed func(MemberIdentity)) (*roomManager, roomSummary, collaborationExecutionRequest, string) {
+	t.Helper()
+	m, create, dir := collaborationMembersFixture(t)
+	childData, e := os.ReadFile(filepath.Join(dir, "ls.json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	var page map[string]any
+	_ = json.Unmarshal(childData, &page)
+	child := page["issues"].([]any)[0].(map[string]any)
+	child["relations"] = []any{}
+	body, _ := json.Marshal(map[string]any{"issue": child})
+	if e = os.WriteFile(filepath.Join(dir, "child.json"), body, 0600); e != nil {
+		t.Fatal(e)
+	}
+	fixture, e := os.ReadFile(filepath.Join(dir, "scn"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	begin := strings.Index(string(fixture), "if args[:4]==")
+	end := strings.Index(string(fixture)[begin:], "mode=open(root+'/mode').read()") + begin
+	command := `def save(v):
+ p=root+'/child-'+str(os.getpid())+'.tmp';json.dump(v,open(p,'w'));os.replace(p,root+'/child.json')
+if args[:4]==['--json','--repo','fixture/repo','issue']:
+ open(root+'/task-calls','a').write(json.dumps(args)+'\n')
+ v=json.load(open(root+'/child.json'));i=v['issue'];now=int(time.time()*1000)
+ cli=dict(i);cli.update(schema='scion.cli.issue/v1',number=2,state='open' if i['state']=='ISSUE_STATE_OPEN' else 'closed',created_at_ms=100,updated_at_ms=200,parent_number=1,relations=[])
+ if args[4]=='claim':
+  action=args[5]
+  if action=='2':
+   if open(root+'/mode').read()=='claim-conflict':
+    print(json.dumps(dict(schema='scion.cli.error/v1',reason='ALREADY_CLAIMED',exit_code=1,message='private native diagnostic')));sys.exit(1)
+   assert i.get('claim') is None
+   claim=dict(schema='scion.cli.issue-claim/v1',repo='fixture/repo',number=2,run_id='fixture-run-private',fencing_token=7,lease_expires_at_ms=now+90000,claimed_at_ms=now,heartbeat_at_ms=now,stage='',last_progress='',last_branch='',last_commit='')
+   i['claim']=dict(repo='fixture/repo',number='2',runId=claim['run_id'],fencingToken='7',leaseExpiresAtMs=str(claim['lease_expires_at_ms']),claimedAtMs=str(now),heartbeatAtMs=str(now))
+   save(v);claim['issue']=cli;print(json.dumps(claim));sys.exit()
+  assert '--run-id=fixture-run-private' in args and '--fencing-token=7' in args
+  if action=='heartbeat':
+   c=i['claim'];c['leaseExpiresAtMs']=str(now+300000);c['heartbeatAtMs']=str(now)
+   claim=dict(schema='scion.cli.issue-claim/v1',repo='fixture/repo',number=2,run_id=c['runId'],fencing_token=7,lease_expires_at_ms=now+300000,claimed_at_ms=int(c['claimedAtMs']),heartbeat_at_ms=now,stage='',last_progress='',last_branch='',last_commit='')
+   save(v);print(json.dumps(claim));sys.exit()
+  if action=='release':
+   i.pop('claim',None);save(v);cli.pop('claim',None);print(json.dumps(cli));sys.exit()
+  if action=='submit':
+   i.pop('claim',None)
+   sub=dict(schema='scion.cli.issue-submission/v1',repo='fixture/repo',number=2,run_id='fixture-run-private',fencing_token=7,review=9,revision=1,head='c1'+'b'*64,phase='submitted',submitted_at_ms=now,deadline_at_ms=now+300000)
+   i['submission']=dict(repo='fixture/repo',number='2',runId=sub['run_id'],fencingToken='7',review='9',revision='1',head=sub['head'],phase='submitted',submittedAtMs=str(now),deadlineAtMs=str(now+300000))
+   save(v);cli.pop('claim',None);cli['submission']=dict(sub);sub['issue']=cli;print(json.dumps(sub));sys.exit()
+  raise AssertionError(action)
+ raise AssertionError(args)
+if args[:4]==['--json','--repo','fixture/repo','rev-parse']:
+ print(json.dumps(dict(schema='scion.cli.rev-parse/v1',id=args[4])));sys.exit()
+if args[-2:]==['branch','ls']:
+ print(json.dumps(dict(schema='scion.cli.branches/v1',repo='fixture/repo',branches=[dict(name='main',changeset='c1'+'a'*64),dict(name='task/one',changeset='c1'+'b'*64)])));sys.exit()
+if args[:5]==['--json','--repo','fixture/repo','review','show']:
+ print(json.dumps(dict(schema='scion.cli.review/v1',repo='fixture/repo',number=9,revision=1,head='c1'+'b'*64,state='open')));sys.exit()
+`
+	fixture = []byte(string(fixture[:begin]) + command + string(fixture[end:]))
+	if e = os.WriteFile(filepath.Join(dir, "scn"), fixture, 0700); e != nil {
+		t.Fatal(e)
+	}
+	if out, err := exec.Command(filepath.Join(dir, "scn"), "--version").CombinedOutput(); err != nil {
+		t.Fatal(string(out), err)
+	}
+	m.platformHTTP = workspaceHTTPFunc(func(req *http.Request) (*http.Response, error) {
+		var e error
+		if req.URL.Host != "scion.invalid" || req.Header.Get("Authorization") != "Bearer alice" {
+			return nil, errors.New("wrong pinned account")
+		}
+		var data []byte
+		if strings.HasSuffix(req.URL.Path, "/1") {
+			data, e = os.ReadFile(filepath.Join(dir, "show.json"))
+		} else {
+			data, e = os.ReadFile(filepath.Join(dir, "child.json"))
+			if e != nil {
+				return nil, e
+			}
+			var state map[string]any
+			_ = json.Unmarshal(data, &state)
+			i := state["issue"].(map[string]any)
+			if req.Method == "PATCH" {
+				var b map[string]any
+				if json.NewDecoder(req.Body).Decode(&b) != nil || b["runId"] != "fixture-run-private" || b["fencingToken"] != "7" {
+					return nil, errors.New("missing fencing")
+				}
+				i["state"] = "ISSUE_STATE_CLOSED"
+				i["closeReason"] = "completed"
+				delete(i, "claim")
+				data, _ = json.Marshal(state)
+				e = os.WriteFile(filepath.Join(dir, "child.json"), data, 0600)
+				if e == nil {
+					e = os.WriteFile(filepath.Join(dir, "closed-remotely"), []byte("once"), 0600)
+				}
+			} else if !strings.HasSuffix(req.URL.Path, "/2") {
+				items := []any{i}
+				if req.URL.Query().Get("readyOnly") == "true" && (i["claim"] != nil || i["submission"] != nil || i["state"] != "ISSUE_STATE_OPEN") {
+					items = []any{}
+				}
+				data, _ = json.Marshal(map[string]any{"issues": items, "totalCount": strconv.Itoa(len(items))})
+			}
+		}
+		if e != nil {
+			return nil, e
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(data))), Header: http.Header{}}, nil
+	})
+	room := createCollaborationRoom(t, m, create)
+	applyWorkspace(t, m, workspaceApplyRequest{ServiceEpoch: m.epoch, Caller: humanCaller, RoomIdentity: room.RoomIdentity, OperationID: strings.Repeat("a", 32), ExpectedVersion: 1, PlatformVersion: create.PlatformVersion, Target: workspaceConfig{Root: "workspaces", Repository: &workspaceRepository{Kind: "scion", URL: create.Root.Instance + "/" + create.Root.Scope}, Binding: &workspaceBinding{Provider: create.Root.Provider, URL: create.Root.Instance, Project: create.Root.Scope, PlatformID: create.PlatformID}}})
+	if op := awaitWorkspace(t, m); op.Status != "completed" {
+		t.Fatal(op)
+	}
+	prepare := collaborationMemberTestRequest(m, room, "prepare-execution")
+	prepare.Task = create.Integration
+	prepare.Preset = "developer"
+	prepare.ExpectedRevision = 1
+	view := collaborationMemberOperation(t, m, "prepare", prepare)
+	access, _, _ := accessFixture(t)
+	m.config.access = access
+	m.factory = func(dir, id string, c serviceConfig) (*service, error) {
+		var s *service
+		var e error
+		factory := controlledActivationFactory(func(id MemberIdentity, ctx context.Context) error {
+			if run != nil {
+				return run(s, id, ctx)
+			}
+			return nil
+		}, closed)
+		s, e = factory(dir, id, c)
+		return s, e
+	}
+	req := collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: room.RoomIdentity, ServiceEpoch: m.epoch}, Caller: humanCaller, AssignmentID: view.Assignments[0].ID, OperationID: "start-execution", ExpectedRevision: view.Revision}
+	return m, room, req, dir
+}
+
+func collaborationExecutionOperation(t *testing.T, m *roomManager, action string, req collaborationExecutionRequest) collaboration.ExecutionView {
+	t.Helper()
+	w := managerHTTP(m, "/v1/collaboration/"+action, req)
+	var v collaboration.ExecutionView
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil {
+		record, _ := m.loadCollaborationExecution(req.RoomIdentity, req.AssignmentID)
+		t.Fatal(action, w.Code, w.Body.String(), record.View())
+	}
+	return v
+}
+func waitCollaborationExecution(t *testing.T, m *roomManager, req collaborationExecutionRequest, phase string) collaboration.ExecutionView {
+	t.Helper()
+	deadline := time.After(10 * time.Second)
+	for {
+		v := collaborationExecutionOperation(t, m, "status", req)
+		if v.Phase == phase {
+			return v
+		}
+		select {
+		case <-deadline:
+			t.Fatal("assignment did not reach", phase, v)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+func collaborationTestDelivery() taskapi.Delivery {
+	return taskapi.Delivery{Base: "c1" + strings.Repeat("a", 64), Branch: "task/one", Commit: "c1" + strings.Repeat("b", 64), Changes: []string{"result.go"}, VerificationRefs: []string{"go test ./component: saved command and result"}}
+}
+
+func TestCollaborationExecutionTurnReadAndDelivery(t *testing.T) {
+	var ran atomic.Int32
+	m, room, req, dir := collaborationExecutionFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
+		a, e := s.store.LoadAgent(id)
+		if e != nil {
+			return e
+		}
+		p, e := s.inputStorage(id)
+		if e != nil {
+			return e
+		}
+		execution := workExecution(a.Turn)
+		input, e := newInputSession(ctx, s, p, execution.Generation, execution.Turn, false, func(ctx context.Context) error { return ctx.Err() })
+		if e != nil {
+			return e
+		}
+		data, _ := json.Marshal(map[string]any{"stream_ref": roomStreamRef(id)})
+		_, flush, release, e := input.readStream(ctx, "assignment-formal-read", data)
+		if release != nil {
+			defer release()
+		}
+		if e != nil {
+			return e
+		}
+		if e = flush(ctx); e != nil {
+			return e
+		}
+		release()
+		if e = input.receiveCall(ctx, "assignment-formal-read"); e != nil {
+			return e
+		}
+		ran.Add(1)
+		return nil
+	}, nil)
+	start := collaborationExecutionOperation(t, m, "start", req)
+	v := waitCollaborationExecution(t, m, req, "needs_attention")
+	if ran.Load() != 1 || v.HandoffSeq == 0 || v.WorkID == "" || v.Turn != 1 {
+		m.mu.Lock()
+		svc, _ := m.runtimeServiceLocked(req.RoomIdentity)
+		m.mu.Unlock()
+		a, _ := svc.store.LoadAgent(v.Assignment.Worker)
+		t.Fatal(v, ran.Load(), a.Turn)
+	}
+	if replay := collaborationExecutionOperation(t, m, "start", req); replay.Assignment != start.Assignment {
+		t.Fatal("start changed identity")
+	}
+	state, e := readPublishedRoom(m.roomDir(room.RoomID), room.RoomIdentity)
+	if e != nil {
+		t.Fatal(e)
+	}
+	directed := 0
+	for _, msg := range state.Messages {
+		if msg.Directed != nil {
+			directed++
+			if msg.Directed.Category != "assignment_ready" || len(msg.Directed.Targets) != 1 || msg.Directed.Targets[0] != v.Assignment.Worker.MembershipID {
+				t.Fatal(msg)
+			}
+		}
+	}
+	if directed != 1 || state.Members[1].ReadThrough < v.HandoffSeq || len(state.ReadProofs) == 0 {
+		t.Fatal("handoff not durably formally consumed", state.Members, directed)
+	}
+	if _, e = os.Stat(filepath.Join(dir, "closed-remotely")); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("normal turn closed task")
+	}
+	// The private native handle is neither model input nor public projection.
+	public, _ := json.Marshal(struct {
+		V collaboration.ExecutionView
+		M []RoomMessage
+	}{v, state.Messages})
+	if strings.Contains(string(public), "fixture-run-private") || strings.Contains(string(public), "fencing_token") || strings.Contains(string(public), "ClaimRef") {
+		t.Fatal("private handle leaked")
+	}
+	private := filepath.Join(m.roomDir(room.RoomID), "collaboration", "claims", req.AssignmentID, req.OperationID+".json")
+	info, e := os.Stat(private)
+	if e != nil || info.Mode().Perm() != 0600 {
+		t.Fatal("private handle not protected", e)
+	}
+	delivery := req
+	delivery.OperationID = "deliver-one"
+	d := collaborationTestDelivery()
+	delivery.Delivery = &d
+	v = collaborationExecutionOperation(t, m, "delivery", delivery)
+	if v.Phase != "delivery_ready" || v.Verification != nil {
+		t.Fatal(v)
+	}
+	collaborationExecutionOperation(t, m, "delivery", delivery)
+	finish := req
+	finish.OperationID = "accept-one"
+	finish.Action = taskapi.CloseCompleted
+	v = collaborationExecutionOperation(t, m, "finish", finish)
+	if v.Phase != "completed" || v.AcceptedBy != humanCaller.ID || v.Verification == nil {
+		t.Fatal(v)
+	}
+	collaborationExecutionOperation(t, m, "finish", finish)
+	var child map[string]any
+	data, _ := os.ReadFile(filepath.Join(dir, "child.json"))
+	_ = json.Unmarshal(data, &child)
+	if child["issue"].(map[string]any)["closeReason"] != "completed" {
+		t.Fatal(child)
+	}
+	if _, e = m.activationConfig(room.RoomIdentity); !errors.Is(e, collaboration.ErrPrepared) {
+		t.Fatal("ordinary restore bypassed collaboration recovery gate", e)
+	}
+}
+
+func TestCollaborationExecutionStopWaitsForSessionAndRenews(t *testing.T) {
+	entered := make(chan struct{})
+	cancelled := make(chan struct{})
+	settle := make(chan struct{})
+	var closed atomic.Bool
+	m, _, req, dir := collaborationExecutionFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
+		close(entered)
+		<-ctx.Done()
+		close(cancelled)
+		<-settle
+		return ctx.Err()
+	}, func(MemberIdentity) { closed.Store(true) })
+	collaborationExecutionOperation(t, m, "start", req)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		m.mu.Lock()
+		svc, _ := m.runtimeServiceLocked(req.RoomIdentity)
+		m.mu.Unlock()
+		a, _ := svc.store.LoadAgent(svc.collaborationRun.Snapshot().Assignment.Worker)
+		t.Fatal("worker did not run", a.Turn)
+	}
+	deadline := time.After(5 * time.Second)
+	for {
+		data, _ := os.ReadFile(filepath.Join(dir, "task-calls"))
+		if strings.Contains(string(data), "heartbeat") {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("lease was not maintained independently of worker")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	done := make(chan error, 1)
+	stop := req
+	stop.OperationID = "stop-one"
+	go func() { _, e := m.collaborationExecutionOperation(context.Background(), stop, "stop"); done <- e }()
+	select {
+	case <-cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("original turn not cancelled")
+	}
+	calls, _ := os.ReadFile(filepath.Join(dir, "task-calls"))
+	if strings.Contains(string(calls), "release") || closed.Load() {
+		t.Fatal("release preceded physical settlement")
+	}
+	v := collaborationExecutionOperation(t, m, "status", req)
+	if v.Phase != "stopping" {
+		t.Fatal(v)
+	}
+	close(settle)
+	select {
+	case e := <-done:
+		if e != nil {
+			t.Fatal(e)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("cleanup did not finish")
+	}
+	v = collaborationExecutionOperation(t, m, "status", req)
+	if v.Phase != "released" || !closed.Load() {
+		t.Fatal(v)
+	}
+	calls, _ = os.ReadFile(filepath.Join(dir, "task-calls"))
+	if strings.Count(string(calls), `"release"`) != 1 {
+		t.Fatal("release replayed", string(calls))
+	}
+	collaborationExecutionOperation(t, m, "stop", stop)
+}
+
+func TestCollaborationExecutionReviewAndWorkerAuthority(t *testing.T) {
+	m, _, req, _ := collaborationExecutionFixture(t, nil, nil)
+	collaborationExecutionOperation(t, m, "start", req)
+	v := waitCollaborationExecution(t, m, req, "needs_attention")
+	m.mu.Lock()
+	svc, _ := m.runtimeServiceLocked(req.RoomIdentity)
+	m.mu.Unlock()
+	worker := req
+	worker.ServiceInfo = svc.info
+	worker.Caller = agentCaller(v.Assignment.Worker.AgentID, v.Assignment.Worker.MembershipID)
+	worker.OperationID = "deliver-review"
+	credential, revoke, e := svc.access.issueExecution(executionBinding{ServiceInfo: svc.info, Caller: worker.Caller})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer revoke()
+	handler := svc.access.wrap(selectedAccessHandler{catalog: m.platformCatalog, Handler: fixtureHTTPHandler(m)})
+	data, _ := json.Marshal(worker)
+	if w := accessRequest(handler, "POST", "/v1/collaboration/status", credential, "", string(data), nil); w.Code != 200 {
+		t.Fatal("delegated status unavailable", w.Code, w.Body.String())
+	}
+	for _, action := range []string{"start", "finish", "stop", "create", "prepare", "retire"} {
+		if w := accessRequest(handler, "POST", "/v1/collaboration/"+action, credential, "", string(data), nil); w.Code != 403 {
+			t.Fatal("delegated credential reached management", action, w.Code)
+		}
+	}
+	// Exercise the actual CLI identity envelope and HTTP route with a bound
+	// delegated token. No manager credential is inherited by this worker.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { r.Host = "127.0.0.1:8088"; handler.ServeHTTP(w, r) }))
+	defer server.Close()
+	values := map[string]string{"TEAMX_ENDPOINT": server.URL, "TEAMX_ROOM_ID": svc.info.RoomID, "TEAMX_ROOM_INSTANCE": svc.info.RoomInstance, "TEAMX_SERVICE_EPOCH": svc.info.ServiceEpoch, "TEAMX_AGENT_ID": worker.Caller.ID, "TEAMX_MEMBERSHIP_ID": worker.Caller.MembershipID, "TEAMX_EXECUTION_TOKEN": credential}
+	var out bytes.Buffer
+	if e := runCollaborationCLI(t.Context(), []string{"status", "--assignment", req.AssignmentID}, nil, &out, io.Discard, func(k string) string { return values[k] }); e != nil {
+		t.Fatal(e)
+	}
+	out.Reset()
+	if e := runCollaborationCLI(t.Context(), []string{"checkpoint", "--assignment", req.AssignmentID, "--id", "checkpoint-cli"}, strings.NewReader(`{"checkpoint":{"stage":"review","progress":"delivery prepared"},"waiting":"technical acceptance"}`), &out, io.Discard, func(k string) string { return values[k] }); e != nil {
+		t.Fatal(e)
+	}
+	var checkpoint collaboration.ExecutionView
+	if json.Unmarshal(out.Bytes(), &checkpoint) != nil || checkpoint.Checkpoint.Progress != "delivery prepared" || checkpoint.Waiting != "technical acceptance" {
+		t.Fatal(out.String())
+	}
+	m.mu.Lock()
+	accounts, readErr := m.platforms.Load()
+	m.mu.Unlock()
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	account := managedPlatform{Platform: registry.Public(accounts, accounts.Platforms[0])}
+	bindCLITool(t, m, req.RoomIdentity, MemberState{AgentID: worker.Caller.ID, MembershipID: worker.Caller.MembershipID}, account, "scion", 0)
+	for _, args := range [][]string{{"issue", "claim", "2"}, {"--repo", "fixture/repo", "issue", "close", "2"}, {"issue", "claim", "complete", "2"}} {
+		m.mu.Lock()
+		_, _, _, err := m.prepareToolLocked(t.Context(), toolsRequest{ServiceInfo: svc.info, Caller: worker.Caller, Tool: account.ToolEntryID, Args: args})
+		m.mu.Unlock()
+		if !errors.Is(err, taskapi.ErrPermissionDenied) {
+			t.Fatal("native tool bypassed managed claim", args, err)
+		}
+	}
+	d := collaborationTestDelivery()
+	d.ReviewID = "9"
+	worker.Delivery = &d
+	collaborationExecutionOperation(t, m, "delivery", worker)
+	worker.Action = taskapi.Submit
+	if w := managerHTTP(m, "/v1/collaboration/finish", worker); w.Code != 403 {
+		t.Fatal("worker accepted own delivery", w.Code, w.Body.String())
+	}
+	finish := req
+	finish.OperationID = "accept-review"
+	finish.Action = taskapi.Submit
+	var config managedRoomConfig
+	if e := readSnapshot(filepath.Join(m.roomDir(req.RoomID), "room-config.json"), &config, maxPrivateFileBytes); e != nil {
+		t.Fatal(e)
+	}
+	lead := config.Collaboration.Definition.Lead
+	finish.ServiceInfo = svc.info
+	finish.Caller = agentCaller(lead.AgentID, lead.MembershipID)
+	leadToken, releaseLead, e := svc.access.issueExecution(executionBinding{ServiceInfo: svc.info, Caller: finish.Caller})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer releaseLead()
+	data, _ = json.Marshal(finish)
+	w := accessRequest(handler, "POST", "/v1/collaboration/finish", leadToken, "", string(data), nil)
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil {
+		t.Fatal("lead technical acceptance failed", w.Code, w.Body.String())
+	}
+	if v.Phase != "submitted" || v.Verification == nil || v.Verification.Review.Head != d.Commit {
+		t.Fatal(v)
+	}
+	if v.AcceptedBy != "agent:"+lead.AgentID+"/"+lead.MembershipID {
+		t.Fatal("technical acceptance impersonated operator", v.AcceptedBy)
+	}
+	if v.Phase == "completed" {
+		t.Fatal("review counted as completed task")
+	}
+}
+
+func TestCollaborationExecutionNativeClaimConflictDoesNotRunOrRetry(t *testing.T) {
+	var started atomic.Bool
+	m, _, req, dir := collaborationExecutionFixture(t, func(*service, MemberIdentity, context.Context) error { started.Store(true); return nil }, nil)
+	if e := os.WriteFile(filepath.Join(dir, "mode"), []byte("claim-conflict"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	w := managerHTTP(m, "/v1/collaboration/start", req)
+	if w.Code != 409 || strings.Contains(w.Body.String(), "private native diagnostic") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	run, e := m.loadCollaborationExecution(req.RoomIdentity, req.AssignmentID)
+	if e != nil || run.Phase != "rejected" || started.Load() {
+		t.Fatal(run.View(), e)
+	}
+	collaborationExecutionOperation(t, m, "start", req)
+	data, _ := os.ReadFile(filepath.Join(dir, "task-calls"))
+	if strings.Count(string(data), `"claim"`) != 1 {
+		t.Fatal("claim conflict was retried", string(data))
+	}
+}
+
+func TestCollaborationExecutionManagerCloseSettlesAndReleases(t *testing.T) {
+	entered := make(chan struct{})
+	m, _, req, dir := collaborationExecutionFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error {
+		close(entered)
+		<-ctx.Done()
+		return ctx.Err()
+	}, nil)
+	collaborationExecutionOperation(t, m, "start", req)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker did not enter")
+	}
+	if e := m.close(); e != nil {
+		t.Fatal(e)
+	}
+	run, e := m.loadCollaborationExecution(req.RoomIdentity, req.AssignmentID)
+	if e != nil || run.Phase != "released" {
+		t.Fatal(run.View(), e)
+	}
+	calls, _ := os.ReadFile(filepath.Join(dir, "task-calls"))
+	if strings.Count(string(calls), `"release"`) != 1 {
+		t.Fatal("shutdown did not settle the native responsibility", string(calls))
+	}
+}

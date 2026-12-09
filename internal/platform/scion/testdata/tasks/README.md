@@ -16,7 +16,7 @@ Its Issue, claim, heartbeat, submission and release responses establish CLI
 serialization shapes only. They do not establish that complete closes an
 Issue, release preserves its state, a submission verifies a Review, lease
 tokens rotate, ready filters are honored, or concurrent claims are atomic on
-any target Hub. Those checks belong to C0b.
+any target Hub. Those checks require separate real Hub lifecycle probes.
 
 The nonempty relation contains an explicit target repository on the synthetic
 RPC wire. This CLI drops that field from JSON. The application must preserve

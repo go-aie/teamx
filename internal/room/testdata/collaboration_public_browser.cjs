@@ -29,9 +29,9 @@ const assert = require('node:assert/strict');
       assert.ok(room.human_read.unread_count<=fixture.seqs.length);
       assert.equal(room.last_message_preview.text,'公共结论 60');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth<=innerWidth),true);
-      if (process.env.TEAMX_C1B_SCREENSHOTS) {
-        require('node:fs').mkdirSync(process.env.TEAMX_C1B_SCREENSHOTS,{recursive:true});
-        await page.screenshot({path:`${process.env.TEAMX_C1B_SCREENSHOTS}/public-${width}.png`,animations:'disabled'});
+      if (process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR) {
+        require('node:fs').mkdirSync(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR,{recursive:true});
+        await page.screenshot({path:`${process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR}/public-${width}.png`,animations:'disabled'});
       }
       // Reload discards the DOM but the server still selects visible latest records.
       await page.reload();

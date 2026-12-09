@@ -710,8 +710,8 @@ func (m *roomManager) runWorkspace(op workspaceOperation, rt *roomRuntime) {
 	if runErr != nil {
 		return
 	}
-	// A collaboration prepared in C2a commits the existing Workspace operation
-	// without assembling a model. Membership transactions remain its only roster writer.
+	// Collaboration preparation commits the existing Workspace operation without
+	// assembling a model. Membership transactions remain its only roster writer.
 	if op.PreparedConfig.Collaboration != nil {
 		op.Status = "completed"
 		if err := advance("completed"); err != nil {

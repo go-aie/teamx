@@ -128,6 +128,30 @@ func (m *roomManager) runtimeRecoveryNeeded(owner RoomIdentity) (bool, error) {
 		return false, calendarErr
 	}
 	needed := calendarErr == nil
+	m.mu.Lock()
+	entries := append([]roomIndexEntry(nil), m.index.Rooms...)
+	m.mu.Unlock()
+	for _, entry := range entries {
+		if entry.RoomIdentity != owner || !entry.Selection.Collaboration {
+			continue
+		}
+		j, e := m.loadCollaborationJournal(owner)
+		if e != nil {
+			return false, e
+		}
+		for _, a := range j.Assignments {
+			if a.Phase != "prepared" {
+				continue
+			}
+			run, e := m.loadCollaborationExecution(owner, a.ID)
+			if e != nil && !errors.Is(e, os.ErrNotExist) {
+				return false, e
+			}
+			if e == nil && !run.Terminal() {
+				needed = true
+			}
+		}
+	}
 	for _, member := range state.Members {
 		id := MemberIdentity{RoomIdentity: owner, AgentID: member.AgentID, MembershipID: member.MembershipID}
 		intent, err := store.loadScheduling(id)

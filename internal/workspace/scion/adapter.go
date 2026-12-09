@@ -23,6 +23,22 @@ type Adapter struct {
 
 var _ workspace.Repository = Adapter{}
 
+// InitialVersion is read under the host's managed Workspace ownership, before
+// starting a newly prepared member. Pending local commits are not a baseline.
+func InitialVersion(ctx context.Context, source workspace.Source, target string) (string, error) {
+	if _, err := (Adapter{Source: source}).Check(ctx, target, false); err != nil {
+		return "", err
+	}
+	var state struct {
+		Base string
+		Head *string
+	}
+	if readJSON(filepath.Join(target, ".scion/state.json"), &state) != nil || !objectID(state.Base) || state.Head != nil {
+		return "", errors.New("Scion initial version requires a verified baseline without pending commits")
+	}
+	return state.Base, nil
+}
+
 // Normalize retains the original backend API while sharing pure configuration rules.
 func Normalize(s workspace.Source) (workspace.Source, error) {
 	return scionconfig.Normalize(s)

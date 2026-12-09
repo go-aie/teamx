@@ -11,6 +11,8 @@ import (
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform/scion"
 	scionsettings "github.com/go-aie/teamx/internal/platform/scion/settings"
+	"github.com/go-aie/teamx/internal/workspace"
+	workspacescion "github.com/go-aie/teamx/internal/workspace/scion"
 )
 
 // TaskFacts is the typed application adapter. The selected task-source
@@ -155,33 +157,73 @@ func (a *TaskFacts) Ready(ctx context.Context, s taskapi.Scope) (taskapi.Observa
 	return result, nil
 }
 
-func taskSource() *platforms.TaskSource {
-	return &platforms.TaskSource{Facts: func(access platforms.SelectionAccess, root taskapi.TaskRef) (taskapi.TaskFacts, error) {
-		a := access.Account
-		if access.Execute == nil || access.WithPrepared == nil {
-			return nil, taskapi.ErrUnsupported
-		}
-		if a.CLIProfile == nil || root.Provider != a.Identity.Provider || root.Instance != a.Identity.Instance {
-			return nil, taskapi.ErrInvalid
-		}
-		q := scion.QueryScope{Owner: access.Owner, PlatformVersion: a.PlatformVersion, Profile: *a.CLIProfile,
-			Binding: scion.Binding{PlatformID: a.PlatformID, Generation: a.Generation, Account: a.Identity, CredentialVersion: a.CredentialVersion, Fingerprint: a.CredentialFingerprint}}
-		facts, err := NewTaskFacts(root.Scope, func(ctx context.Context, _ scion.QueryScope, args ...string) ([]byte, error) {
-			return access.Execute(ctx, args...)
-		}, q, func(ctx context.Context, method, path string, values url.Values, body []byte) (response scion.TaskHTTPResponse, err error) {
-			err = access.WithPrepared(ctx, func(use context.Context, prepared platforms.PreparedAccount) error {
-				run, e := scion.TaskHTTPFromPrepared(a.Identity.Instance, root.Scope, prepared.Values, prepared.Transport)
-				if e != nil {
-					return e
-				}
-				response, e = run(use, method, path, values, body)
+func bindTaskFacts(access platforms.SelectionAccess, root taskapi.TaskRef) (*TaskFacts, error) {
+	a := access.Account
+	if access.Execute == nil || access.WithPrepared == nil {
+		return nil, taskapi.ErrUnsupported
+	}
+	if a.CLIProfile == nil || root.Provider != a.Identity.Provider || root.Instance != a.Identity.Instance {
+		return nil, taskapi.ErrInvalid
+	}
+	q := scion.QueryScope{Owner: access.Owner, PlatformVersion: a.PlatformVersion, Profile: *a.CLIProfile,
+		Binding: scion.Binding{PlatformID: a.PlatformID, Generation: a.Generation, Account: a.Identity, CredentialVersion: a.CredentialVersion, Fingerprint: a.CredentialFingerprint}}
+	facts, err := NewTaskFacts(root.Scope, func(ctx context.Context, _ scion.QueryScope, args ...string) ([]byte, error) {
+		return access.Execute(ctx, args...)
+	}, q, func(ctx context.Context, method, path string, values url.Values, body []byte) (response scion.TaskHTTPResponse, err error) {
+		err = access.WithPrepared(ctx, func(use context.Context, prepared platforms.PreparedAccount) error {
+			run, e := scion.TaskHTTPFromPrepared(a.Identity.Instance, root.Scope, prepared.Values, prepared.Transport)
+			if e != nil {
 				return e
-			})
-			return response, err
+			}
+			response, e = run(use, method, path, values, body)
+			return e
 		})
-		if err == nil {
-			_, err = facts.number(root)
-		}
-		return facts, err
-	}}
+		return response, err
+	})
+	if err == nil {
+		_, err = facts.number(root)
+	}
+	return facts, err
+}
+
+func taskSource() *platforms.TaskSource {
+	return &platforms.TaskSource{
+		WorkspaceVersion: func(root taskapi.TaskRef, dir string) (string, error) {
+			return workspacescion.InitialVersion(context.Background(), workspace.Source{URL: root.Instance + "/" + root.Scope}, dir)
+		},
+		ManagedArguments: func(args []string) error {
+			for i, arg := range args {
+				if arg == "issue" {
+					if i+1 < len(args) {
+						switch args[i+1] {
+						case "show", "ls", "ready", "tree", "graph", "workbench", "--help", "-h":
+							return nil
+						}
+					}
+					return taskapi.ErrPermissionDenied
+				}
+			}
+			return nil
+		},
+		Facts: func(a platforms.SelectionAccess, r taskapi.TaskRef) (taskapi.TaskFacts, error) {
+			return bindTaskFacts(a, r)
+		},
+		Claims: func(a platforms.SelectionAccess, r taskapi.TaskRef, s taskapi.PrivateClaims) (taskapi.TaskClaims, error) {
+			f, e := bindTaskFacts(a, r)
+			if e != nil {
+				return nil, e
+			}
+			if s == nil {
+				return nil, taskapi.ErrInvalid
+			}
+			return &taskClaims{facts: f, store: s}, nil
+		},
+		Deliveries: func(a platforms.SelectionAccess, r taskapi.TaskRef) (taskapi.TaskDeliveries, error) {
+			f, e := bindTaskFacts(a, r)
+			if e != nil {
+				return nil, e
+			}
+			return &taskDeliveries{facts: f, execute: a.Execute}, nil
+		},
+	}
 }
