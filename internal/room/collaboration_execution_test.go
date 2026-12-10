@@ -25,7 +25,7 @@ import (
 // Real selected contribution, account Calls, native child process, HTTP facts,
 // Store, Room, MemberAgent, Backend factory, Session and input owner. Only Hub
 // responses and the model component are deterministic; no production writes.
-func collaborationExecutionFixture(t *testing.T, run func(*service, MemberIdentity, context.Context) error, closed func(MemberIdentity)) (*roomManager, roomSummary, collaborationExecutionRequest, string) {
+func collaborationExecutionFixture(t *testing.T, run func(*service, MemberIdentity, context.Context) error, closed func(MemberIdentity), runLead ...bool) (*roomManager, roomSummary, collaborationExecutionRequest, string) {
 	t.Helper()
 	m, create, dir := collaborationMembersFixture(t)
 	childData, e := os.ReadFile(filepath.Join(dir, "ls.json"))
@@ -138,6 +138,31 @@ if args[:5]==['--json','--repo','fixture/repo','review','show']:
 	if op := awaitWorkspace(t, m); op.Status != "completed" {
 		t.Fatal(op)
 	}
+	// Assignment fixtures isolate worker behavior. Lifecycle tests explicitly
+	// opt into a running lead, including its input/settlement responsibilities.
+	if len(runLead) == 0 || !runLead[0] {
+		entry, err := m.workspaceRoom(room.RoomIdentity)
+		if err != nil {
+			t.Fatal(err)
+		}
+		config, err := m.readWorkspaceRoomConfig(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, err := openStoreWithCatalog(m.roomDir(room.RoomID), room.RoomID, nil, m.platformCatalog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lead := config.Collaboration.Definition.Lead
+		generation, err := storedSessionBackend(store).sessionGeneration(SessionOptions{MemberIdentity: lead, StatePath: filepath.Join(store.dir, "agents", lead.MembershipID, "session.json")})
+		if err == nil {
+			err = store.saveScheduling(memberScheduling{Version: schedulingVersion, MemberIdentity: lead, SessionGeneration: generation, Enabled: false})
+		}
+		closeErr := store.Close()
+		if err != nil || closeErr != nil {
+			t.Fatal(err, closeErr)
+		}
+	}
 	prepare := collaborationMemberTestRequest(m, room, "prepare-execution")
 	prepare.Task = create.Integration
 	prepare.Preset = "developer"
@@ -149,6 +174,11 @@ if args[:5]==['--json','--repo','fixture/repo','review','show']:
 		var s *service
 		var e error
 		factory := controlledActivationFactory(func(id MemberIdentity, ctx context.Context) error {
+			// Most assignment tests model only a worker. Lead execution is enabled
+			// normally, but its backend behavior is supplied by lifecycle tests.
+			if s.collaborationRun != nil && id == s.collaborationRun.Lead() && run == nil {
+				return collaborationConsumeInput(ctx, s, id)
+			}
 			if run != nil {
 				return run(s, id, ctx)
 			}
@@ -534,7 +564,7 @@ func TestCollaborationExecutionLeadRunsWithoutWorkerClaim(t *testing.T) {
 		started <- id
 		<-ctx.Done()
 		return ctx.Err()
-	}, nil)
+	}, nil, true)
 	collaborationExecutionOperation(t, m, "start", req)
 	m.mu.Lock()
 	svc, _ := m.runtimeServiceLocked(room.RoomIdentity)
@@ -546,9 +576,6 @@ func TestCollaborationExecutionLeadRunsWithoutWorkerClaim(t *testing.T) {
 		t.Fatal("lead/worker admission boundary")
 	}
 	if _, err := svc.room.Call[PostReceipt](t.Context(), PostMessage{RoomIdentity: room.RoomIdentity, Caller: humanCaller, ClientMessageID: "lead-public-input", Text: "Summarize the collaboration scope."}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.control(t.Context(), apiRequest{AgentID: lead.AgentID, MembershipID: lead.MembershipID}, "enable"); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.After(8 * time.Second)

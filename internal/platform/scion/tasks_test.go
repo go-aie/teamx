@@ -18,6 +18,30 @@ func taskFixture(t *testing.T, name string) []byte {
 	}
 	return b
 }
+
+func TestTaskRenewPreservesSafeFailureClassifications(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		data  []byte
+		cause error
+		want  error
+	}{
+		{"timeout", nil, errors.Join(context.DeadlineExceeded, errors.New("PRIVATE-RUN-TOKEN")), context.DeadlineExceeded},
+		{"cancelled", nil, context.Canceled, context.Canceled},
+		{"invalid-response", []byte(`{"schema":"unrecognized","private":"PRIVATE-RUN-TOKEN"}`), nil, ErrTaskResponse},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, err := NewTaskClient(func(context.Context, QueryScope, ...string) ([]byte, error) { return tc.data, tc.cause }, QueryScope{}, "fixture/repo")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = client.Renew(t.Context(), TaskLease{Repo: "fixture/repo", Number: 2, RunID: "private-run", FencingToken: 7}, TaskCheckpoint{})
+			if !errors.Is(err, ErrTaskUnknown) || !errors.Is(err, tc.want) || strings.Contains(err.Error(), "PRIVATE-RUN-TOKEN") {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 func taskFixtureClient(t *testing.T, name string, want []string) *TaskClient {
 	t.Helper()
 	c, err := NewTaskClient(func(ctx context.Context, q QueryScope, args ...string) ([]byte, error) {

@@ -3,10 +3,38 @@ package room
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/go-aie/actorx"
 	"github.com/go-aie/teamx/internal/app/collaboration"
 )
+
+// Global pause/end withdraws the lead's grants and joins its current turn,
+// preserving its independent saved enable intent for an explicit continue.
+func (s *service) settleCollaborationLead(ctx context.Context) error {
+	id := s.collaborationRun.Lead()
+	target := s.target(id.MembershipID)
+	if _, err := target.Call[MemberStatus](ctx, ControlMember{MemberIdentity: id, Action: "settle"}); err != nil {
+		return err
+	}
+	for {
+		status, err := target.Call[MemberStatus](ctx, InspectMember{id})
+		if err != nil {
+			return err
+		}
+		if !status.Active {
+			if s.settleCollaborationTools != nil {
+				return s.settleCollaborationTools(ctx, id)
+			}
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
 
 // The first runner remains the immutable collaboration-mode marker. Additional
 // assignments share the original Room, scheduler, Store and Backend factory.

@@ -226,6 +226,7 @@ func (r *Runner) reconcile(ctx context.Context) error {
 		r.record.LocalSettled = true
 	}
 	r.record.Error = ""
+	r.record.RenewalFailure = nil
 	return r.save()
 }
 

@@ -112,8 +112,16 @@ func (m *roomManager) coordinateCollaboration(ctx context.Context, req collabora
 		if a.Phase != "prepared" {
 			return nil, ErrBusy
 		}
-		if !human && !isLead && !svc.collaborationAdmitted(a.Worker) {
-			return nil, ErrBusy
+		if !human && !isLead {
+			admitted := svc.collaborationAdmitted(a.Worker)
+			if req.TargetMembershipID == lead.MembershipID && req.TargetAssignmentID == "" {
+				if run := svc.collaborationWorker(a.Worker); run != nil {
+					admitted = run.CanReport()
+				}
+			}
+			if !admitted {
+				return nil, ErrBusy
+			}
 		}
 		validTarget := req.TargetMembershipID == lead.MembershipID && req.TargetAssignmentID == ""
 		for _, target := range j.Assignments {

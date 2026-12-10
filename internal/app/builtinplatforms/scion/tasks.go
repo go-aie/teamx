@@ -96,22 +96,33 @@ func (a *TaskFacts) fact(i scion.TaskIssue) taskapi.Task {
 	return t
 }
 func taskError(err error) error {
+	var kind error
 	switch {
 	case err == nil:
 		return nil
 	case errors.Is(err, scion.ErrTaskRequest):
-		return taskapi.ErrInvalid
+		kind = taskapi.ErrInvalid
 	case errors.Is(err, scion.ErrTaskUnknown):
-		return taskapi.ErrOutcomeUnknown
+		kind = taskapi.ErrOutcomeUnknown
 	case errors.Is(err, scion.ErrTaskConflict):
-		return taskapi.ErrConflict
+		kind = taskapi.ErrConflict
 	case errors.Is(err, scion.ErrTaskOwnershipLost):
-		return taskapi.ErrOwnershipLost
+		kind = taskapi.ErrOwnershipLost
 	case errors.Is(err, scion.ErrTaskPermission):
-		return taskapi.ErrPermissionDenied
+		kind = taskapi.ErrPermissionDenied
 	default:
-		return taskapi.ErrUnavailable
+		kind = taskapi.ErrUnavailable
 	}
+	// Preserve only known classifications, never native text/private handles.
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return errors.Join(kind, context.DeadlineExceeded)
+	case errors.Is(err, context.Canceled):
+		return errors.Join(kind, context.Canceled)
+	case errors.Is(err, scion.ErrTaskResponse):
+		return errors.Join(kind, taskapi.ErrInvalidResponse)
+	}
+	return kind
 }
 func (a *TaskFacts) ReadScope(ctx context.Context, s taskapi.Scope) (taskapi.Observation, error) {
 	n, err := a.number(s.Root)

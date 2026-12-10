@@ -58,6 +58,7 @@ type Execution struct {
 	FinishAction         taskapi.Action
 	StopID               string
 	Error                string
+	RenewalFailure       *RenewalFailure
 	HandoffText          string
 	HandoffSeq           uint64
 	Turn                 uint64
@@ -73,7 +74,17 @@ type ProgressReceipt struct {
 	Checkpoint taskapi.Checkpoint
 	Waiting    string
 }
+
+// Only bounded classifications are saved; native diagnostics can contain
+// credentials and private claim handles and must never enter this projection.
+type RenewalFailure struct {
+	Reason         string    `json:"reason"`
+	ObservedAt     time.Time `json:"observed_at"`
+	OutcomeUnknown bool      `json:"outcome_unknown"`
+}
+
 type ExecutionView struct {
+	RenewalFailure     *RenewalFailure               `json:"renewal_failure,omitempty"`
 	LastProgressAt     time.Time                     `json:"last_progress_at"`
 	ProgressEpoch      uint64                        `json:"progress_epoch"`
 	ConstraintRevision uint64                        `json:"constraint_revision"`
@@ -133,6 +144,7 @@ type Runner struct {
 type executionAdmission struct {
 	phase             string
 	expires, observed time.Time
+	reportable        bool
 }
 
 func (r *Runner) Lead() identity.MemberIdentity { return r.definition.Lead }
@@ -143,7 +155,8 @@ func (r *Runner) publishAdmission() {
 	if r.record.Paused {
 		phase = "paused"
 	}
-	r.admission.Store(&executionAdmission{phase, r.record.ExpiresAt, r.record.ObservedAt})
+	r.admission.Store(&executionAdmission{phase: phase, expires: r.record.ExpiresAt, observed: r.record.ObservedAt,
+		reportable: r.record.HandoffSeq != 0 && !r.record.Terminal() && !r.record.StopRequested && r.record.Phase != "stopping" && r.record.Phase != "finalizing"})
 }
 
 func NewRunner(d Definition, e Execution, f taskapi.TaskFacts, c taskapi.TaskClaims, v taskapi.TaskDeliveries, h ExecutionHost) (*Runner, error) {
@@ -200,10 +213,18 @@ func (e Execution) View() ExecutionView {
 	if revision == 0 {
 		revision = 1
 	}
-	return ExecutionView{LastProgressAt: e.LastProgressAt, ProgressEpoch: e.ProgressEpoch, ConstraintRevision: e.ConstraintRevision, ControlRevision: revision, Paused: e.Paused, LocalSettled: e.LocalSettled, Baseline: e.Baseline, Dependencies: e.Dependencies, Assignment: e.Assignment, Revision: e.Revision, Phase: e.Phase, ExpiresAt: e.ExpiresAt, ObservedAt: e.ObservedAt, Checkpoint: e.Checkpoint, Delivery: e.Delivery, Verification: e.Verification, AcceptedBy: e.AcceptedBy, Error: e.Error, HandoffSeq: e.HandoffSeq, Turn: e.Turn, WorkID: e.WorkID, Waiting: e.Waiting}
+	return ExecutionView{RenewalFailure: e.RenewalFailure, LastProgressAt: e.LastProgressAt, ProgressEpoch: e.ProgressEpoch, ConstraintRevision: e.ConstraintRevision, ControlRevision: revision, Paused: e.Paused, LocalSettled: e.LocalSettled, Baseline: e.Baseline, Dependencies: e.Dependencies, Assignment: e.Assignment, Revision: e.Revision, Phase: e.Phase, ExpiresAt: e.ExpiresAt, ObservedAt: e.ObservedAt, Checkpoint: e.Checkpoint, Delivery: e.Delivery, Verification: e.Verification, AcceptedBy: e.AcceptedBy, Error: e.Error, HandoffSeq: e.HandoffSeq, Turn: e.Turn, WorkID: e.WorkID, Waiting: e.Waiting}
 }
 func (e Execution) Terminal() bool {
 	return e.Phase == "completed" || e.Phase == "submitted" || e.Phase == "released" || e.Phase == "rejected"
+}
+func (r *Runner) LeadAdmitted() bool { return !r.externallyPaused.Load() }
+
+// Reporting a saved delivery or a blocked execution grants no model execution
+// or native mutation permission. The host still checks exact member/target IDs.
+func (r *Runner) CanReport() bool {
+	a := r.admission.Load()
+	return !r.externallyPaused.Load() && a != nil && a.reportable
 }
 func (r *Runner) Freeze(v bool) { r.externallyPaused.Store(v) }
 func (r *Runner) Admitted() bool {
@@ -422,20 +443,11 @@ func (r *Runner) maintain() {
 				r.mu.Unlock()
 				continue
 			}
+			var attention *Execution
 			if time.Until(r.record.ExpiresAt) <= 2*time.Minute && r.record.PendingID == "" {
-				r.record.PendingID = "renew-" + r.record.UpdatedAt.Format("20060102T150405.000000000")
-				r.record.PendingAction = "renew"
-				if r.save() == nil {
-					c, e := r.claims.Renew(r.ctx, taskapi.RenewRequest{Task: r.record.Assignment.Task, RequestID: taskapi.RequestID(r.record.PendingID), ClaimRef: r.record.Claim, Checkpoint: r.record.Checkpoint})
-					if e == nil && c.Ownership == taskapi.Owned && c.Task == r.record.Assignment.Task && time.Until(c.ExpiresAt) > 30*time.Second {
-						r.record.ExpiresAt = c.ExpiresAt
-						r.record.PendingID, r.record.PendingAction = "", ""
-						_ = r.save()
-					} else {
-						r.record.Phase = "blocked"
-						r.record.Error = "lease_renewal_requires_reconciliation"
-						_ = r.save()
-					}
+				if r.renewLease(r.ctx) {
+					v := cloneExecution(r.record)
+					attention = &v
 				}
 			}
 			blocked := r.record.Phase == "blocked" || time.Until(r.record.ExpiresAt) <= 30*time.Second
@@ -445,7 +457,22 @@ func (r *Runner) maintain() {
 				_ = r.save()
 			}
 			r.mu.Unlock()
+			if attention != nil && r.host.Attention != nil {
+				_ = r.host.Attention(r.ctx, *attention)
+			}
 			if blocked {
+				// A completed operator continue must not be followed by a stale
+				// maintenance pause computed before its read-only reconciliation.
+				if !r.controlMu.TryLock() {
+					continue
+				}
+				r.mu.Lock()
+				stillBlocked := !r.record.Terminal() && (r.record.Phase == "blocked" || time.Until(r.record.ExpiresAt) <= 30*time.Second)
+				r.mu.Unlock()
+				if !stillBlocked {
+					r.controlMu.Unlock()
+					continue
+				}
 				ctx, cancel := context.WithTimeout(r.ctx, 15*time.Second)
 				if r.host.Pause != nil {
 					_ = r.host.Pause(ctx)
@@ -453,9 +480,53 @@ func (r *Runner) maintain() {
 					_ = r.host.Settle(ctx)
 				}
 				cancel()
+				r.controlMu.Unlock()
 			}
 		}
 	}
+}
+
+// Called with mu held. A pending renewal is never replayed: reconciliation
+// must inspect the original private claim before another mutation is admitted.
+func (r *Runner) renewLease(ctx context.Context) bool {
+	r.record.PendingID = "renew-" + r.record.UpdatedAt.Format("20060102T150405.000000000")
+	r.record.PendingAction = "renew"
+	if r.save() != nil {
+		return false
+	}
+	c, err := r.claims.Renew(ctx, taskapi.RenewRequest{Task: r.record.Assignment.Task, RequestID: taskapi.RequestID(r.record.PendingID), ClaimRef: r.record.Claim, Checkpoint: r.record.Checkpoint})
+	if err == nil && c.Ownership == taskapi.Owned && c.Task == r.record.Assignment.Task && c.ClaimRef == r.record.Claim && !c.ObservedAt.IsZero() && time.Since(c.ObservedAt) < time.Minute && time.Until(c.ExpiresAt) > 30*time.Second {
+		r.record.ExpiresAt = c.ExpiresAt
+		r.record.PendingID, r.record.PendingAction = "", ""
+		r.record.RenewalFailure = nil
+		_ = r.save()
+		return false
+	}
+	reason := "invalid_response"
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		reason = "timeout"
+	case errors.Is(err, context.Canceled):
+		reason = "cancelled"
+	case errors.Is(err, taskapi.ErrPermissionDenied):
+		reason = "permission_denied"
+	case errors.Is(err, taskapi.ErrOwnershipLost), err == nil && c.Task == r.record.Assignment.Task && (c.Ownership == taskapi.Lost || c.Ownership == taskapi.Released):
+		reason = "ownership_lost"
+	case errors.Is(err, taskapi.ErrInvalidResponse):
+		reason = "invalid_response"
+	case errors.Is(err, taskapi.ErrInvalid):
+		reason = "invalid_request"
+	case errors.Is(err, taskapi.ErrConflict):
+		reason = "conflict"
+	case errors.Is(err, taskapi.ErrOutcomeUnknown):
+		reason = "outcome_unknown"
+	case err != nil:
+		reason = "unavailable"
+	}
+	r.record.Phase = "blocked"
+	r.record.Error = "lease_renewal_requires_reconciliation"
+	r.record.RenewalFailure = &RenewalFailure{Reason: reason, ObservedAt: time.Now().UTC(), OutcomeUnknown: errors.Is(err, taskapi.ErrOutcomeUnknown) || reason == "invalid_response" || reason == "unavailable" || reason == "timeout" || reason == "cancelled"}
+	return r.save() == nil
 }
 func (r *Runner) refreshFacts() {
 	defer close(r.refreshDone)

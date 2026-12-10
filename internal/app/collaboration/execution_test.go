@@ -24,6 +24,7 @@ type executionSource struct {
 	reads                     atomic.Int32
 	expires                   time.Duration
 	inspect                   func(taskapi.InspectRequest) (taskapi.ClaimResult, error)
+	renew                     func(taskapi.RenewRequest) (taskapi.ClaimResult, error)
 }
 
 func (s *executionSource) ReadScope(ctx context.Context, q taskapi.Scope) (taskapi.Observation, error) {
@@ -53,8 +54,11 @@ func (s *executionSource) Inspect(_ context.Context, req taskapi.InspectRequest)
 	}
 	return s.result(), nil
 }
-func (s *executionSource) Renew(context.Context, taskapi.RenewRequest) (taskapi.ClaimResult, error) {
+func (s *executionSource) Renew(_ context.Context, req taskapi.RenewRequest) (taskapi.ClaimResult, error) {
 	s.renewed.Add(1)
+	if s.renew != nil {
+		return s.renew(req)
+	}
 	v := s.result()
 	v.ExpiresAt = time.Now().Add(5 * time.Minute)
 	return v, nil

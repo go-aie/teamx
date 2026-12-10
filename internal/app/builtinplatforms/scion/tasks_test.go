@@ -34,6 +34,25 @@ func TestTaskLinkResolutionStaysWithSelectedInstance(t *testing.T) {
 	}
 }
 
+func TestTaskFailureAdapterRetainsSafeRenewalDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		failure *scion.TaskFailure
+		want    error
+	}{
+		{"timeout", &scion.TaskFailure{Kind: scion.ErrTaskUnknown, TimedOut: true}, context.DeadlineExceeded},
+		{"cancelled", &scion.TaskFailure{Kind: scion.ErrTaskUnknown, Canceled: true}, context.Canceled},
+		{"invalid-response", &scion.TaskFailure{Kind: scion.ErrTaskUnknown, InvalidResponse: true}, taskapi.ErrInvalidResponse},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := taskError(tc.failure)
+			if !errors.Is(err, taskapi.ErrOutcomeUnknown) || !errors.Is(err, tc.want) {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestTaskErrorKeepsVerifiedClaimRejections(t *testing.T) {
 	for _, tc := range []struct{ native, want error }{
 		{scion.ErrTaskConflict, taskapi.ErrConflict},

@@ -6,6 +6,7 @@
 
 | 记录 | 范围 |
 | --- | --- |
+| [协作负责人启动、交付交接与续租诊断修复](collaboration-lifecycle-recovery.zh.md) | 按保存意图运行负责人、交付后定向报告、整体／成员暂停和重启边界、续租分类与原操作只读核对；隔离组件及 race 验证，现有服务恢复另验 |
 | [协作发起链路组合验收](collaboration-launch-acceptance.zh.md) | L3：正常库／空库／中断恢复组合、生产浏览器和同模型六次真实 DSH；补全 scope 数组及任务根帮助，真实平台与产物升级仍独立验收 |
 | [协作同来源跨 ID 防重复](collaboration-launch-intent.zh.md) | L2b：原创建锁内两次复查同来源意图、冲突返回原 launch／Room、保留原 ID 恢复和新 human 消息启动；历史多候选只读查询，组合验收留 L3 |
 | [协作仓库预检与就绪状态](collaboration-repository-preflight.zh.md) | L1b：创建前只读基线检查、plan 独立 readiness、创建后复核与原部分结果／同 ID 恢复；跨 ID 去重及组合验收留后续 |

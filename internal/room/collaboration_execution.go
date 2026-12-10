@@ -222,8 +222,11 @@ func (b *collaborationTaskBinding) VerifyVersion(ctx context.Context, t taskapi.
 }
 
 func (s *service) collaborationAdmitted(id MemberIdentity) bool {
-	if s.collaborationRun == nil || id == s.collaborationRun.Lead() {
+	if s.collaborationRun == nil {
 		return true
+	}
+	if id == s.collaborationRun.Lead() {
+		return s.collaborationRun.LeadAdmitted()
 	}
 	run := s.collaborationWorker(id)
 	return run != nil && run.Admitted()
@@ -638,7 +641,11 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 				return e
 			},
 			Attention: func(ctx context.Context, v collaboration.Execution) error {
-				_, e := callRoomWrite[PostReceipt](ctx, svc.room, AppendRoomEvent{RoomIdentity: req.RoomIdentity, Event: RoomEvent{ID: collaborationDerivedID("attention", fmt.Sprint(v.ProgressEpoch), selected.ID), Kind: "attention_required", OperationID: v.StartID, ResultVersion: 1, ResultRef: "assignment:" + selected.ID, Targets: []string{d.Lead.MembershipID}, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: "Assignment needs attention; inspect saved progress, waiting reason and original questions before continuing.", CreatedAt: v.LastProgressAt})
+				alert := fmt.Sprint(v.ProgressEpoch)
+				if v.RenewalFailure != nil {
+					alert += ":renew:" + v.RenewalFailure.ObservedAt.Format(time.RFC3339Nano)
+				}
+				_, e := callRoomWrite[PostReceipt](ctx, svc.room, AppendRoomEvent{RoomIdentity: req.RoomIdentity, Event: RoomEvent{ID: collaborationDerivedID("attention", alert, selected.ID), Kind: "attention_required", OperationID: v.StartID, ResultVersion: 1, ResultRef: "assignment:" + selected.ID, Targets: []string{d.Lead.MembershipID}, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: "Assignment needs attention; inspect saved progress, waiting reason and original questions before continuing.", CreatedAt: v.LastProgressAt})
 				return e
 			},
 		})
@@ -676,6 +683,9 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 	}
 	if e == nil && svc != nil {
 		svc.addCollaborationExecution(runner)
+		// Assembly leaves actors paused. Restore only the lead's saved intent;
+		// Begin/Control remains the sole owner of worker execution admission.
+		e = svc.resumeMembers(rt.operationContext)
 		m.mu.Lock()
 		m.startCollaborationDispatchLocked(req.RoomIdentity)
 		m.mu.Unlock()

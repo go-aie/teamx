@@ -222,16 +222,38 @@ func (s *service) attachMembers(state RoomSnapshot) error {
 // paused throughout reattachment; their tools now have a live endpoint and the
 // new ServiceEpoch. Only settled turns resume automatic notification handling.
 func (s *service) resumeMembers(ctx context.Context) error {
-	if s.collaborationRun != nil {
+	if s.collaborationRun != nil && !s.collaborationRun.LeadAdmitted() {
 		return nil
 	}
-	s.calendarRunning.Store(true)
+	if s.collaborationRun == nil {
+		s.calendarRunning.Store(true)
+	}
 	// A batch interrupted by shutdown may have rotated only some members.
 	// Keep the whole team paused until the operator resolves or retries it.
 	if restart := s.discussionRestartStatus(); restart != nil && restart.Status != "completed" {
 		return nil
 	}
 	for _, member := range s.recovered {
+		var expectedPause *uint64
+		if s.collaborationRun != nil {
+			// Workers resume only through their Assignment owner. The lead has
+			// its own saved scheduling intent and needs no native task claim.
+			if member.id != s.collaborationRun.Lead() {
+				continue
+			}
+			status, err := s.target(member.id.MembershipID).Call[MemberStatus](ctx, InspectMember{member.id})
+			if err != nil {
+				return err
+			}
+			current, err := s.store.loadScheduling(member.id)
+			if err != nil {
+				return err
+			}
+			if !current.Enabled {
+				continue // Never undo a member-level human pause.
+			}
+			expectedPause = &status.PauseRevision
+		}
 		if s.models != nil && s.models.gate(member.id) != "" {
 			continue
 		}
@@ -241,7 +263,7 @@ func (s *service) resumeMembers(ctx context.Context) error {
 			}
 		}
 		if member.resume {
-			_, err := s.control(ctx, apiRequest{AgentID: member.id.AgentID, MembershipID: member.id.MembershipID, Retry: member.contextReset && !member.runtimeResume && s.store.continuationStatus(member.id) == nil && member.state.Turn != nil && member.state.Turn.Status != "completed"}, "run")
+			_, err := s.control(ctx, apiRequest{AgentID: member.id.AgentID, MembershipID: member.id.MembershipID, expectedPause: expectedPause, Retry: member.contextReset && !member.runtimeResume && s.store.continuationStatus(member.id) == nil && member.state.Turn != nil && member.state.Turn.Status != "completed"}, "run")
 			if err != nil {
 				return fmt.Errorf("resume %s: %w", member.id.AgentID, err)
 			}

@@ -43,8 +43,9 @@ func NewTaskClient(run NativeExecute, query QueryScope, repo string) (*TaskClien
 // TaskFailure is sanitized. Native diagnostics may contain private lease data.
 // Cause is intentionally not retained or exposed through Error/Unwrap.
 type TaskFailure struct {
-	Kind error
-	Exit int
+	Kind                                error
+	Exit                                int
+	TimedOut, Canceled, InvalidResponse bool
 }
 
 // TaskExecutionError preserves only verified structured business reasons at
@@ -77,12 +78,15 @@ func TaskExecutionError(code int, data []byte) error {
 
 func (e *TaskFailure) Error() string { return e.Kind.Error() }
 func (e *TaskFailure) Unwrap() error { return e.Kind }
+func (e *TaskFailure) Is(target error) bool {
+	return e.TimedOut && target == context.DeadlineExceeded || e.Canceled && target == context.Canceled || e.InvalidResponse && target == ErrTaskResponse
+}
 
 func (c *TaskClient) execute(ctx context.Context, write bool, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, TaskQueryTimeout)
 	defer cancel()
 	if ctx.Err() != nil {
-		return nil, &TaskFailure{Kind: ErrTaskUnavailable}
+		return nil, &TaskFailure{Kind: ErrTaskUnavailable, TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded), Canceled: errors.Is(ctx.Err(), context.Canceled)}
 	}
 	args = append([]string{"--json", "--repo", c.repo, "issue"}, args...)
 	b, err := c.run(ctx, c.query, args...)
@@ -124,13 +128,13 @@ func (c *TaskClient) execute(ctx context.Context, write bool, args ...string) ([
 		if write {
 			kind = ErrTaskUnknown
 		}
-		return nil, &TaskFailure{Kind: kind}
+		return nil, &TaskFailure{Kind: kind, TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded), Canceled: errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled)}
 	}
 	return b, nil
 }
 func (c *TaskClient) badResponse(write bool) error {
 	if write {
-		return &TaskFailure{Kind: ErrTaskUnknown}
+		return &TaskFailure{Kind: ErrTaskUnknown, InvalidResponse: true}
 	}
 	return ErrTaskResponse
 }

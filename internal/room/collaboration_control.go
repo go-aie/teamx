@@ -237,6 +237,14 @@ func (m *roomManager) controlCollaboration(req collaborationExecutionRequest) (c
 	if e != nil {
 		return v, e
 	}
+	if svc != nil && svc.collaborationRun != nil && (req.Action == "pause" || req.Action == "end") {
+		ctx, cancel := context.WithTimeout(context.Background(), serviceShutdownTimeout)
+		err := svc.settleCollaborationLead(ctx)
+		cancel()
+		if err != nil {
+			return v, err
+		}
+	}
 	if req.Action == "pause" || req.Action == "end" || req.Action == "continue" && receipt.ResumeWorkers || req.Action == "stop_task" {
 		for _, a := range j.Assignments {
 			if req.Action == "stop_task" && a.ID != req.AssignmentID {
@@ -299,11 +307,19 @@ func (m *roomManager) controlCollaboration(req collaborationExecutionRequest) (c
 			}
 		}
 	}
+	if req.Action == "continue" && svc != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), serviceShutdownTimeout)
+		err := svc.resumeMembers(ctx)
+		cancel()
+		if err != nil {
+			return v, err // Keep the original control receipt pending for retry.
+		}
+	}
 	// Every resumed Assignment has passed its original ownership/input gates.
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	current, e := m.loadCollaborationControl(req.RoomIdentity)
 	if e != nil {
+		m.mu.Unlock()
 		return current, e
 	}
 	r := current.Receipts[req.OperationID]
@@ -315,6 +331,7 @@ func (m *roomManager) controlCollaboration(req collaborationExecutionRequest) (c
 	if err == nil && current.DispatchEnabled && !current.Ended {
 		m.startCollaborationDispatchLocked(req.RoomIdentity)
 	}
+	m.mu.Unlock()
 	return current, err
 }
 

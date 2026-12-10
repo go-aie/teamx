@@ -190,6 +190,7 @@ type TaskDeliveries interface {
 // Neither Unavailable nor OutcomeUnknown permits blind mutation retries.
 var (
 	ErrInvalid          = errors.New("task_request_invalid")
+	ErrInvalidResponse  = errors.New("task_response_invalid")
 	ErrUnsupported      = errors.New("task_source_unsupported")
 	ErrUnavailable      = errors.New("task_source_unavailable")
 	ErrConflict         = errors.New("task_claim_conflict")
