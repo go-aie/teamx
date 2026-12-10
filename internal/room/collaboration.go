@@ -166,7 +166,7 @@ func (m *roomManager) checkCollaborationLaunchIntent(req collaborationCreateRequ
 		diagnostic.Reason = "multiple_launches_for_source"
 		diagnostic.Hint = "Read launch-status --source-seq for this original message and inspect every candidate; do not choose, merge or delete automatically."
 		view = collaborationLaunchView{LaunchID: req.CreateID, SourceSeq: req.SourceSeq, Status: "not_applied",
-			Effects:    collaborationLaunchEffects{Room: "not_started", Workspace: "not_started", Dispatch: "not_started"},
+			Effects:    collaborationLaunchEffects{Lead: "not_started", Room: "not_started", Workspace: "not_started", Dispatch: "not_started"},
 			Query:      collaborationLaunchStatusQuery{SourceSeq: req.SourceSeq},
 			NextAction: diagnostic.Hint}
 	}
@@ -411,13 +411,19 @@ func (m *roomManager) serveCollaboration(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		result, err = m.reviseCollaborationConstraints(r.Context(), req)
+	case "/v1/collaboration/prepare-lead":
+		var req collaborationExecutionRequest
+		if !decodeToolRequest(w, r, &req) {
+			return
+		}
+		result, err = m.prepareCollaborationLead(req)
 	case "/v1/collaboration/control":
 		var req collaborationExecutionRequest
 		if !decodeToolRequest(w, r, &req) {
 			return
 		}
 		result, err = m.controlCollaboration(req)
-	case "/v1/collaboration/pause", "/v1/collaboration/continue", "/v1/collaboration/reconcile", "/v1/collaboration/start", "/v1/collaboration/status", "/v1/collaboration/checkpoint", "/v1/collaboration/delivery", "/v1/collaboration/finish", "/v1/collaboration/stop":
+	case "/v1/collaboration/acceptance", "/v1/collaboration/request_changes", "/v1/collaboration/pause", "/v1/collaboration/continue", "/v1/collaboration/reconcile", "/v1/collaboration/start", "/v1/collaboration/status", "/v1/collaboration/checkpoint", "/v1/collaboration/delivery", "/v1/collaboration/finish", "/v1/collaboration/stop":
 		var req collaborationExecutionRequest
 		if !decodeToolRequest(w, r, &req) {
 			return

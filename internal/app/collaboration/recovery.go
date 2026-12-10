@@ -31,7 +31,7 @@ func (r *Runner) Control(ctx context.Context, id, action string, revision uint64
 			return nil
 		}
 	} else {
-		if id == "" || (revision != 0 && revision != r.record.ControlRevision) || len(r.record.ControlReceipts) >= 256 || r.record.ControlPending != "" || ((r.record.StopID != "" || r.record.StopRequested) && action != "reconcile") || r.record.Terminal() || (action != "pause" && action != "continue" && action != "reconcile") {
+		if id == "" || r.record.idUsed(id) || (revision != 0 && revision != r.record.ControlRevision) || len(r.record.ControlReceipts) >= 256 || r.record.ControlPending != "" || ((r.record.StopID != "" || r.record.StopRequested) && action != "reconcile") || r.record.Terminal() || (action != "pause" && action != "continue" && action != "reconcile") {
 			r.mu.Unlock()
 			return taskapi.ErrConflict
 		}
@@ -79,20 +79,23 @@ func (r *Runner) Control(ctx context.Context, id, action string, revision uint64
 			r.mu.Unlock()
 			return taskapi.ErrConflict
 		}
-		pendingDelivery := r.record.Delivery != nil
+		pendingDelivery := r.record.Delivery != nil && r.record.TechnicalID == ""
 		r.record.Paused = false
 		r.record.Phase = "running"
 		r.record.Error = ""
 		r.record.LocalSettled = pendingDelivery
 		if pendingDelivery {
 			r.record.Phase = "delivery_ready"
+			if r.record.FinishID != "" {
+				r.record.Phase = "finalizing"
+			}
 		}
 		e := r.save()
 		r.mu.Unlock()
 		if e != nil {
 			return e
 		}
-		if !pendingDelivery {
+		if !pendingDelivery && r.recordTechnicalPending() == "" {
 			if e = r.host.Start(ctx); e != nil {
 				r.mu.Lock()
 				r.record.Paused = true
@@ -138,11 +141,11 @@ func (r *Runner) reconcile(ctx context.Context) error {
 		return nil
 	}
 	ref := r.record.Claim
-	c, e := r.claims.Inspect(ctx, taskapi.InspectRequest{Task: r.record.Assignment.Task, ClaimRef: ref, AcquireRequestID: taskapi.RequestID(r.record.StartID)})
+	c, e := r.claims.Inspect(ctx, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: ref, AcquireRequestID: taskapi.RequestID(r.record.StartID)})
 	if e != nil {
 		return e
 	}
-	if c.Task != r.record.Assignment.Task || c.ObservedAt.IsZero() || time.Since(c.ObservedAt) > time.Minute {
+	if c.Task != r.assignment.Task || c.ObservedAt.IsZero() || time.Since(c.ObservedAt) > time.Minute {
 		return taskapi.ErrUnavailable
 	}
 	// The adapter may recover only the private record of this exact intent.
@@ -152,9 +155,9 @@ func (r *Runner) reconcile(ctx context.Context) error {
 	}
 	pending := r.record.PendingAction
 	switch {
-	case pending == string(taskapi.CloseCompleted) && r.record.Verification != nil && c.Fact != nil && c.Fact.State == taskapi.Completed && !c.Fact.Claimed && c.Fact.Handoff == nil:
+	case pending == string(taskapi.CloseCompleted) && r.record.Verification != nil && c.Fact != nil && c.Fact.Ref == r.assignment.Task && c.Fact.State == taskapi.Completed && !c.Fact.Claimed && c.Fact.Handoff == nil:
 		r.record.Phase = "completed"
-	case pending == string(taskapi.Submit) && c.Ownership == taskapi.Submitted && c.Fact != nil && c.Fact.Handoff != nil && r.record.Verification != nil && r.record.Verification.Review != nil && r.record.Delivery != nil && c.Fact.Handoff.ReviewID == r.record.Delivery.ReviewID && c.Fact.Handoff.Head == r.record.Verification.Commit && c.Fact.Handoff.Revision == r.record.Verification.Review.Revision:
+	case pending == string(taskapi.Submit) && c.Ownership == taskapi.Submitted && c.Fact != nil && c.Fact.Ref == r.assignment.Task && c.Fact.Handoff != nil && r.record.Verification != nil && r.record.Verification.Review != nil && r.record.Delivery != nil && c.Fact.Handoff.ReviewID == r.record.Delivery.ReviewID && c.Fact.Handoff.Head == r.record.Verification.Commit && c.Fact.Handoff.Revision == r.record.Verification.Review.Revision:
 		r.record.Phase = "submitted"
 	case c.Ownership == taskapi.Released || c.Ownership == taskapi.Lost && ref != "":
 		// Local execution must be joined independently of expiry/remote ownership.
@@ -179,7 +182,7 @@ func (r *Runner) reconcile(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		task, err := ScopeCheck(r.definition, r.record.Assignment.Task, o)
+		task, err := ScopeCheck(r.definition, r.assignment.Task, o)
 		if err != nil || !dependencySetMatches(task, r.record.Dependencies) {
 			return taskapi.ErrConflict
 		}
@@ -195,6 +198,9 @@ func (r *Runner) reconcile(ctx context.Context) error {
 		}
 		if r.record.Delivery != nil {
 			r.record.Phase = "delivery_ready"
+			if r.record.FinishID != "" {
+				r.record.Phase = "finalizing"
+			}
 		}
 		// Republish the original stable notification only when its receipt was lost.
 		if r.record.HandoffText != "" && r.record.HandoffSeq == 0 {
@@ -222,6 +228,10 @@ func (r *Runner) reconcile(ctx context.Context) error {
 			_ = r.save()
 			return err
 		}
+		if f, ok := r.record.FinishReceipts[r.record.FinishID]; ok && (r.record.Phase == "completed" || r.record.Phase == "submitted") {
+			f.Done = true
+			r.record.FinishReceipts[r.record.FinishID] = f
+		}
 		r.record.PendingID, r.record.PendingAction = "", ""
 		r.record.LocalSettled = true
 	}
@@ -246,4 +256,10 @@ func (r *Runner) AbortAssembly(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (r *Runner) recordTechnicalPending() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.record.TechnicalPending
 }

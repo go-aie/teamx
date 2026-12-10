@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
 type collaborationControlReceipt struct {
@@ -23,6 +24,7 @@ type collaborationControlReceipt struct {
 	Done               bool            `json:"done"`
 }
 type collaborationControl struct {
+	LeadPreparation *collaborationLeadPreparation `json:"lead_preparation,omitempty"`
 	RoomIdentity
 	Version            int                                    `json:"version"`
 	MaxParallelWorkers int                                    `json:"max_parallel_workers,omitempty"`
@@ -50,6 +52,12 @@ func (m *roomManager) loadCollaborationControl(id RoomIdentity) (collaborationCo
 	if e == nil && (v.RoomIdentity != id || v.Version != 1 || v.Revision == 0 || len(v.Receipts) > 256 || v.MaxParallelWorkers < 0 || v.MaxParallelWorkers > 31 || v.DispatchEnabled && (v.Preset == "" || v.Initiator == "")) {
 		e = ErrIdentity
 	}
+	if e == nil && v.LeadPreparation != nil {
+		p := v.LeadPreparation
+		if p.Member.RoomIdentity != id || !safeMembershipID(p.Member.AgentID) || !safeMembershipID(p.Member.MembershipID) || !tool.OpaqueID(p.PlatformID) || p.PlatformVersion == 0 || p.BindingRevision == 0 {
+			e = ErrIdentity
+		}
+	}
 	return v, e
 }
 func (m *roomManager) saveCollaborationControl(v collaborationControl) error {
@@ -66,6 +74,22 @@ func (m *roomManager) collaborationStartAllowed(id RoomIdentity, task taskapi.Ta
 	}
 	if v.Ended || v.Paused || v.DispatchPaused || v.Pending != "" || slices.Contains(v.Stopped, task) {
 		return ErrBusy
+	}
+	if v.LeadPreparation != nil {
+		entry, err := m.workspaceRoom(id)
+		if err != nil {
+			return err
+		}
+		c, err := m.readWorkspaceRoomConfig(entry)
+		if err != nil {
+			return err
+		}
+		if c.Collaboration == nil || !v.LeadPreparation.matches(c.Collaboration.Definition) {
+			return ErrIdentity
+		}
+		if reason := m.collaborationLeadToolReasonLocked(c.Collaboration.Definition); reason != "" {
+			return collaborationLeadPreparationError(reason)
+		}
 	}
 	return nil
 }

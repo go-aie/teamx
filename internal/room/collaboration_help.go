@@ -40,7 +40,7 @@ teamx collaboration launch --id STABLE_ID --input - <<'JSON'
 JSON
 root and integration each require the complete TaskRef: provider, instance, scope, native_id. Use authoritative plan results and the selected TaskSource's path rules; native_id is a string. Generic lead/workers need no team or role. root is the exact requested task root returned by plan; integration is the selected final delivery task in that scope. Do not replace the root with the integration task. Optional name is a string. branch_scope and operation_scope are arrays of strings; their defaults are ["task/*"] and ["publish-task-branch"]. Reuse those defaults for ordinary task-branch work; do not invent permission names such as no-merge or task-branches-only. Omit these fields when no narrower scope was requested. Task-branch publication does not authorize merge or deployment.
 The same human source message, platform and task root can admit only one launch. A different ID, name or option returns a conflict with the original launch/Room reference and performs no recovery. Inspect that result before explicitly resuming its exact input. A new explicit human message may authorize another launch for the same root. Historical duplicates require launch-status --source-seq SEQ; never choose one automatically.
-Read collaboration launch-status --id STABLE_ID (or --source-seq SEQ if the ID is lost) for saved stages and operation references. Querying never continues creation. Reuse the same ID and exact input for uncertainty or workspace_running. repository_preflight with outcome=not_applied means this launch created no Room or Workspace; resolve the blocker under the original human authorization and retain the same ID/input. A failure can occur after Room creation; never switch IDs to probe or infer that nothing was created. Repository baseline failures require checking the exact repository; initialization needs explicit authorization. dispatch_enabled confirms dispatch admission, not completion. Replays preserve dispatch_paused/ended human controls.
+Read collaboration launch-status --id STABLE_ID (or --source-seq SEQ if the ID is lost) for saved stages and operation references. Querying never continues creation. Reuse the same ID and exact input for uncertainty or workspace_running. repository_preflight with outcome=not_applied means this launch created no Room or Workspace; resolve the blocker under the original human authorization and retain the same ID/input. A failure can occur after Room creation; never switch IDs to probe or infer that nothing was created. Repository baseline failures require checking the exact repository; initialization needs explicit authorization. dispatch_enabled confirms dispatch admission, not completion. After Workspace preparation, launch prepares the frozen lead's selected platform tool before dispatch. lead_preparation_blocked retains the original Room and exact member configuration target. Replays preserve revoked/disabled tools and dispatch_paused/ended human controls.
 overview is lead-only in the target collaboration; status --assignment ID reads an Assignment, not a launch or Room ID. This command grants no unrelated Room control.
 `, true
 	case "launch-status":
@@ -50,13 +50,14 @@ Source Room's current non-worker member only: read the saved result associated w
 Examples:
 teamx collaboration launch-status --id ORIGINAL_LAUNCH_ID
 teamx collaboration launch-status --source-seq 1
-Provide exactly one selector; no --input, --assignment or --revision. This reads only original Room, Workspace and control records: no remote I/O, runtime start, initialization or recovery. Use plan for fresh repository facts. Missing Workspace records mean workspace_not_reserved, not a diagnosed repository failure. Multiple historical matches are listed with a warning; never select, merge or delete automatically.
+Provide exactly one selector; no --input, --assignment or --revision. This reads only original Room, Workspace, lead preparation and control records: no remote I/O, runtime start, initialization or recovery. Use plan for fresh repository facts. Missing Workspace records mean workspace_not_reserved, not a diagnosed repository failure. Multiple historical matches are listed with a warning; never select, merge or delete automatically.
 A partial launch retains its original ID/input. Resolve the reported prerequisite before explicitly continuing that same launch; Workspace recovery and human pause/end remain with their existing owners. Dispatch admission is not task completion. overview is for the target lead; status --assignment ID is for an Assignment.
 `, true
 	case "overview":
 		return `Usage: teamx collaboration overview
 Target collaboration lead only: reads this collaboration's frozen scope, tasks, exact Assignment IDs and saved deliveries. No --input or source_seq is required.
 Example: teamx collaboration overview
+Read progress.tasks for stage, runtime_state, reasons, next owner, exact TaskRef/Assignment, delivery and historical attempts. progress.counts classifies leaf tasks only; freshness and dispatch_freshness keep source and ready observations separate. Version availability never proves independent testing. Reading does not enable tools, resume execution or query the task provider.
 Source-conversation Agents and workers cannot use overview to inspect launch results. Sources use launch-status --id LAUNCH_ID or --source-seq SEQ to inspect their linked result; uncertain launches retain the same ID and input. status --assignment ID reads an exact Assignment. Stale observations never prove completion; private peer bodies and claim handles are not returned.
 `, true
 	case "status":
@@ -65,7 +66,42 @@ Read the exact Assignment under the current member/operator permissions.
 Example: teamx collaboration status --assignment RETURNED_ASSIGNMENT_ID
 --assignment is required; launch IDs and Room IDs are not Assignment IDs. Target leads use collaboration overview for scope and Assignment references. Source Agents use launch-status --id LAUNCH_ID or --source-seq SEQ for their linked result and retain the same launch ID/input on uncertainty; do not use status to diagnose a launch or infer snapshot corruption.
 `, true
-	case "constraints", "message", "question", "question_read", "publish_question", "reply", "checkpoint", "delivery", "start", "finish", "stop", "pause", "continue", "reconcile", "control":
+	case "acceptance":
+		return `Usage: teamx collaboration acceptance --assignment ID --id STABLE_ID --revision EXECUTION_REVISION --input FILE|-
+Lead/operator: record a technical conclusion for status delivery_id/delivery_digest. --revision is status revision, never control_revision. The host supplies reviewer/time; checks describe real evidence at the exact commit. Sources are author_report, independent_execution or manual. External references remain reviewer supplied, not managed tool receipts.
+Example:
+teamx collaboration acceptance --assignment ID --id REVIEW_ID --revision 7 --input - <<'JSON'
+{"acceptance":{"delivery_id":"DELIVERY_ID","delivery_digest":"STATUS_DIGEST","decision":"accepted","checks":[{"commit":"EXACT_COMMIT","description":"Actual check","result":"passed","source":"manual","executor":"ACTUAL_VERIFIER","evidence":["ACTUAL_RECORD"],"required":true}],"resolutions":[],"summary":"Technical conclusion"}}
+JSON
+Decisions: accepted, ready_for_review, needs_verification, changes_requested. Results: passed, failed, pending. accepted/ready_for_review require a passed check, no failed checks, all required checks passed and every original unverified item resolved once. A resolution uses zero-based index, original (exact text), outcome (verified, out_of_scope, review_pending), reason and evidence array. review_pending is only for ready_for_review. A mandatory failure cannot be relabeled out_of_scope to bypass task requirements. Actual review sufficiency remains the reviewer's responsibility.
+Saving does not complete a task. finish must cite delivery_id and this acceptance_id. Native independent review is still enforced. New technical requests and delivery revisions invalidate old conclusions immediately. Same ID/body/revision retries return the original receipt before current revision checks. Bounds: 64 conclusions, 64 checks/resolutions each, and the original snapshot size budget.
+`, true
+	case "request_changes":
+		return `Usage: teamx collaboration request_changes --assignment ID --id STABLE_ID --revision EXECUTION_REVISION --input FILE|-
+Lead/operator: explicitly admit supplemental verification (kind=verification) or code rework (kind=rework) for the exact current delivery. Reference a saved acceptance_id or an exact published original Assignment question_ref.
+Example:
+teamx collaboration request_changes --assignment ID --id REQUEST_ID --revision 8 --input - <<'JSON'
+{"request_changes":{"delivery_id":"DELIVERY_ID","acceptance_id":"CONCLUSION_ID","kind":"verification","summary":"Specific supplemental checks and evidence required"}}
+JSON
+This immediately invalidates old acceptance and saves one directed request for the same Assignment, Membership, claim and Session. A normal message cannot reopen a delivery_ready worker. It cannot lift pause/stop, rebind revoked tools, retry unknown actions or acquire another claim. Requires valid ownership, current scope/dependencies and original action/input recovery checks. Paused or uncertain executions require the operator's existing control path.
+The worker submits delivery with supersedes_delivery_id and current execution revision; verification can retain the commit, rework requires a new exact commit. Status retains the original request, publication seq and prior records. Retry the same ID/body/revision on uncertainty. A known pre-native-write finish failure can be superseded only after confirmed physical settlement; its old finish ID then returns collaboration_finish_superseded. An unknown native write can only be inspected through reconciliation.
+`, true
+	case "delivery":
+		return `Usage: teamx collaboration delivery --assignment ID --id STABLE_ID [--revision EXECUTION_REVISION] --input FILE|-
+Worker/operator: save the exact authored delivery. Lead cannot rewrite it. Initial input:
+{"delivery":{"base":"EXACT_BASE","branch":"task/name","commit":"EXACT_COMMIT","changes":["path"],"verification_refs":["ACTUAL_RECORD"],"dependencies":[],"unverified":[],"notes":[]}}
+After an admitted technical request, revision input adds supersedes_delivery_id and requires --revision from status revision:
+{"supersedes_delivery_id":"CURRENT_DELIVERY_ID","delivery":{"base":"EXACT_BASE","branch":"task/name","commit":"EXACT_COMMIT","changes":["path"],"verification_refs":["ACTUAL_RECORD"],"dependencies":[],"unverified":[],"notes":[]}}
+Keep original baseline, branch/operation scope and exact dependency versions. Use actual unresolved requirements in unverified; notes preserves historical or out-of-scope reminders. Old items are never automatically reclassified. Verification can retain a commit; code rework must publish a new exact commit. All old versions and receipts remain intact, and replaying an old ID cannot roll back the current delivery. Revisions invalidate prior acceptance. Paused, stopped, archived or uncertain execution cannot be revised. Reuse the exact ID/body/revision on retry; status exposes original records and current digest. A saved delivery does not complete the task.
+`, true
+	case "finish":
+		return `Usage: teamx collaboration finish --assignment ID --id STABLE_ID --input FILE|-
+Lead/operator: request native completion using the latest valid technical conclusion for the exact current delivery:
+{"action":"close_completed","delivery_id":"SAVED_DELIVERY_ID","acceptance_id":"ACCEPTED_ID"}
+For native review handoff, use action=submit with a ready_for_review acceptance and an exact saved ReviewID/revision/head. Submission leaves review unfinished; it is never final acceptance or task completion.
+The original Runner rechecks scope/dependencies, remote versions, ownership/fencing and physical settlement. Status distinguishes conclusion saved, finalizing, unknown native result and completed. Never infer completion from AcceptedBy or a saved finish ID. Same ID/body retries restore the original receipt. A known pre-write failure may retry that intent, or be explicitly superseded by request_changes after settlement; the old ID remains invalid. Unknown native writes are only inspected by the operator's original reconciliation path, never replayed with another ID. This grants no merge, deployment or wider-scope permission.
+`, true
+	case "prepare-lead", "constraints", "message", "question", "question_read", "publish_question", "reply", "checkpoint", "start", "stop", "pause", "continue", "reconcile", "control":
 		return collaborationCLIHelp, true
 	}
 	return "", false

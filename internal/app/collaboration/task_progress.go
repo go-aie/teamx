@@ -1,0 +1,577 @@
+package collaboration
+
+import (
+	"slices"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/identity"
+)
+
+// Progress is a read model, never admission or a second durable task state.
+// Source times and owner revisions deliberately remain separate.
+type Progress struct {
+	RuntimeComplete   bool              `json:"runtime_complete"`
+	Unclassified      int               `json:"unclassified"` // missing native facts cannot identify leaf vs container
+	PendingAnswers    int               `json:"pending_answers"`
+	OperatorItems     int               `json:"operator_items"`
+	DispatchFreshness ProgressFreshness `json:"dispatch_freshness"`
+	Tasks             []TaskProgress    `json:"tasks"`
+	Counts            map[string]int    `json:"counts"`
+	Total             int               `json:"total"`
+	Occupied          int               `json:"occupied"`
+	Running           int               `json:"running"`
+	Freshness         ProgressFreshness `json:"freshness"`
+}
+type ProgressFreshness struct {
+	ObservedAt time.Time `json:"observed_at"`
+	Complete   bool      `json:"complete"`
+	Stale      bool      `json:"stale"`
+	Error      string    `json:"error,omitempty"`
+}
+type ProgressReason struct {
+	Code         string           `json:"code"`
+	Impact       string           `json:"impact"`
+	Owner        string           `json:"owner"`
+	AssignmentID string           `json:"assignment_id,omitempty"`
+	Task         *taskapi.TaskRef `json:"task_ref,omitempty"`
+	QuestionRef  string           `json:"question_ref,omitempty"`
+}
+type ProgressNext struct {
+	Owner        string                   `json:"owner"`
+	Action       string                   `json:"action"`
+	Task         taskapi.TaskRef          `json:"task_ref"`
+	AssignmentID string                   `json:"assignment_id,omitempty"`
+	Member       *identity.MemberIdentity `json:"member,omitempty"`
+	PlatformID   string                   `json:"platform_id,omitempty"`
+}
+type ProgressNative struct {
+	State         taskapi.State       `json:"state"`
+	NativeState   string              `json:"native_state"`
+	Claimed       bool                `json:"claimed"`
+	ReviewPending bool                `json:"review_pending"`
+	Handoff       *taskapi.Handoff    `json:"handoff,omitempty"`
+	Checkpoint    *taskapi.Checkpoint `json:"checkpoint,omitempty"`
+	ObservedAt    time.Time           `json:"observed_at"`
+}
+type ProgressDelivery struct {
+	ID                  string `json:"id"`
+	Commit              string `json:"commit"`
+	Acceptance          string `json:"acceptance"`
+	VersionVerified     bool   `json:"version_verified"`
+	TestEvidence        string `json:"test_evidence"`
+	RepeatsAssignmentID string `json:"repeats_assignment_id,omitempty"`
+}
+type ProgressAttempt struct {
+	DeliveryID   string                  `json:"delivery_id,omitempty"`
+	AssignmentID string                  `json:"assignment_id"`
+	Attempt      int                     `json:"attempt"`
+	Worker       identity.MemberIdentity `json:"worker"`
+	Archived     bool                    `json:"archived"`
+	Phase        string                  `json:"phase"`
+	Commit       string                  `json:"commit,omitempty"`
+	Error        string                  `json:"error,omitempty"`
+}
+type ProgressQuestion struct {
+	AssignmentID string                  `json:"assignment_id"`
+	Owner        identity.MemberIdentity `json:"owner"`
+	ObjectRef    string                  `json:"object_ref"`
+	UnitRef      string                  `json:"unit_ref"`
+	ID           string                  `json:"id"`
+	Seq          uint64                  `json:"seq"`
+	Answered     bool                    `json:"answered"`
+}
+type ProgressBasis struct {
+	ExecutionObservedAt time.Time             `json:"execution_observed_at"`
+	Room                identity.RoomIdentity `json:"room"`
+	JournalRevision     uint64                `json:"journal_revision"`
+	ControlRevision     uint64                `json:"control_revision"`
+	ExecutionRevision   uint64                `json:"execution_revision,omitempty"`
+	ScopeObservedAt     time.Time             `json:"scope_observed_at"`
+	ReadyObservedAt     time.Time             `json:"ready_observed_at"`
+	RuntimeObservedAt   time.Time             `json:"runtime_observed_at"`
+}
+type TaskProgress struct {
+	Task         taskapi.TaskRef    `json:"task_ref"`
+	Container    bool               `json:"container"`
+	AssignmentID string             `json:"assignment_id,omitempty"`
+	Attempt      int                `json:"attempt,omitempty"`
+	Stage        string             `json:"stage"`
+	RuntimeState string             `json:"runtime_state"`
+	Native       *ProgressNative    `json:"native,omitempty"`
+	Reasons      []ProgressReason   `json:"reasons"`
+	Next         ProgressNext       `json:"next"`
+	Delivery     *ProgressDelivery  `json:"delivery,omitempty"`
+	Questions    []ProgressQuestion `json:"questions,omitempty"`
+	History      []ProgressAttempt  `json:"history,omitempty"`
+	Freshness    ProgressFreshness  `json:"freshness"`
+	Basis        ProgressBasis      `json:"basis"`
+}
+
+// DispatchDecision is recorded by the existing dispatch owner, including remote
+// dependency-version verification. Reading Progress never queries the provider.
+type DispatchDecision struct {
+	Task       taskapi.TaskRef `json:"task_ref"`
+	Code       string          `json:"code"`
+	ObservedAt time.Time       `json:"observed_at"`
+}
+type ProgressInput struct {
+	DispatchDisabled                 bool
+	DispatchError                    string
+	Definition                       Definition
+	Scope                            taskapi.Observation
+	Assignments                      []Assignment // original journal order, including archived attempts
+	Executions                       []Execution
+	Runtime                          map[identity.MemberIdentity]string
+	RuntimeObservedAt                time.Time
+	Questions                        []ProgressQuestion // already filtered by the caller's visibility rules
+	Dispatch                         []DispatchDecision
+	ReadyAt                          time.Time
+	SourceError                      string
+	LeadToolReason                   string // bounded classification from the Room tool binding owner
+	JournalRevision, ControlRevision uint64
+	DispatchPaused, Paused, Ended    bool
+	Stopped                          []taskapi.TaskRef
+	Now                              time.Time
+}
+
+func ProjectProgress(in ProgressInput) Progress {
+	type operatorItem struct {
+		Task                 taskapi.TaskRef
+		AssignmentID, Action string
+	}
+	operatorItems := map[operatorItem]bool{}
+	out := Progress{Tasks: []TaskProgress{}, Counts: map[string]int{}, RuntimeComplete: true}
+	// The caller supplies the observation clock; projecting never reads time.
+	now := in.Now
+	facts := map[taskapi.TaskRef]taskapi.Task{}
+	complete := in.Scope.Root == in.Definition.Root && !in.Scope.Truncated && len(in.Scope.Tasks) == len(in.Definition.Tasks)
+	for _, t := range in.Scope.Tasks {
+		if _, ok := facts[t.Ref]; ok || !slices.Contains(in.Definition.Tasks, t.Ref) {
+			complete = false
+		}
+		facts[t.Ref] = t
+	}
+	out.Freshness = ProgressFreshness{ObservedAt: in.Scope.ObservedAt, Complete: complete, Stale: !complete || !freshProgressTime(now, in.Scope.ObservedAt) || in.SourceError != "", Error: in.SourceError}
+	out.DispatchFreshness = ProgressFreshness{ObservedAt: in.ReadyAt, Complete: !in.ReadyAt.IsZero(), Stale: !freshProgressTime(now, in.ReadyAt) || in.DispatchPaused || in.DispatchDisabled || in.Paused || in.Ended, Error: in.DispatchError}
+	seenWorkers := map[identity.MemberIdentity]bool{}
+	for _, a := range in.Assignments {
+		if a.Phase == "archived" {
+			continue
+		}
+		out.Occupied++
+		if seenWorkers[a.Worker] {
+			continue
+		}
+		seenWorkers[a.Worker] = true
+		state := in.Runtime[a.Worker]
+		if state == "running" {
+			out.Running++
+		}
+		if state == "" || state == "unknown" {
+			out.RuntimeComplete = false
+		}
+	}
+	runs := map[string]Execution{}
+	for _, e := range in.Executions {
+		runs[e.Assignment.ID] = e
+	}
+	for _, ref := range in.Definition.Tasks {
+		p := TaskProgress{Task: ref, Stage: "unknown", RuntimeState: "unknown", Reasons: []ProgressReason{}, Freshness: out.Freshness,
+			Next: ProgressNext{Owner: "none", Action: "none", Task: ref}, Basis: ProgressBasis{Room: in.Definition.Lead.RoomIdentity, JournalRevision: in.JournalRevision, ControlRevision: in.ControlRevision, ScopeObservedAt: in.Scope.ObservedAt, ReadyObservedAt: in.ReadyAt, RuntimeObservedAt: in.RuntimeObservedAt}}
+		fact, exists := facts[ref]
+		if exists {
+			p.Container = fact.Kind == "epic"
+			for _, t := range in.Scope.Tasks {
+				if t.Parent != nil && *t.Parent == ref {
+					p.Container = true
+				}
+			}
+			p.Native = &ProgressNative{State: fact.State, NativeState: fact.NativeState, Claimed: fact.Claimed, ReviewPending: fact.AwaitingIndependentReview || fact.Handoff != nil && fact.State != taskapi.Completed, Handoff: fact.Handoff, Checkpoint: fact.Checkpoint, ObservedAt: in.Scope.ObservedAt}
+		}
+		add := func(code, impact, owner string) {
+			p.Reasons = append(p.Reasons, ProgressReason{Code: code, Impact: impact, Owner: owner, AssignmentID: p.AssignmentID})
+		}
+		next := func(owner, action string) {
+			p.Next.Owner, p.Next.Action, p.Next.AssignmentID = owner, action, p.AssignmentID
+		}
+		var selected *Assignment
+		active, attempt := 0, 0
+		for i := range in.Assignments {
+			a := &in.Assignments[i]
+			if a.Task != ref {
+				continue
+			}
+			attempt++
+			e, has := runs[a.ID]
+			h := ProgressAttempt{AssignmentID: a.ID, Attempt: attempt, Worker: a.Worker, Archived: a.Phase == "archived", Phase: a.Phase}
+			if has && e.Assignment.Task == a.Task && e.Assignment.Worker == a.Worker {
+				h.Phase = e.Phase
+				if e.Error != "" {
+					h.Error = "execution_error"
+				}
+				if e.RenewalFailure != nil {
+					h.Error = "renewal_" + e.RenewalFailure.Reason
+				}
+				if e.Delivery != nil {
+					h.Commit = e.Delivery.Commit
+					h.DeliveryID = e.DeliveryID
+				}
+			}
+			p.History = append(p.History, h)
+			if a.Phase != "archived" {
+				active++
+				selected = a
+				p.Attempt = attempt
+			} else if active == 0 {
+				selected = a
+				p.Attempt = attempt
+			}
+		}
+		var e Execution
+		hasRun := false
+		if selected != nil {
+			p.AssignmentID = selected.ID
+			e, hasRun = runs[selected.ID]
+			if hasRun && (e.Assignment.Task != ref || e.Assignment.Worker != selected.Worker) {
+				active = 2
+				hasRun = false
+			}
+			p.RuntimeState = in.Runtime[selected.Worker]
+			if p.RuntimeState == "" {
+				p.RuntimeState = "unknown"
+			}
+			if selected.Phase == "archived" {
+				p.RuntimeState = "retired"
+			}
+			p.Basis.ExecutionRevision = e.Revision
+			p.Basis.ExecutionObservedAt = e.ObservedAt
+		}
+		if active > 1 {
+			// There is no current owner to select when identities conflict.
+			p.AssignmentID = ""
+			p.Attempt = 0
+			p.RuntimeState = "unknown"
+			p.Basis.ExecutionRevision = 0
+			p.Basis.ExecutionObservedAt = time.Time{}
+			hasRun = false
+		}
+		if hasRun && e.Delivery != nil {
+			p.Delivery = &ProgressDelivery{ID: e.DeliveryID, Commit: e.Delivery.Commit, Acceptance: "pending", VersionVerified: e.Verification != nil && e.Verification.Commit == e.Delivery.Commit && e.Verification.Base == e.Delivery.Base, TestEvidence: "author_reported"}
+			if len(e.Delivery.VerificationRefs) == 0 {
+				p.Delivery.TestEvidence = "unknown"
+			}
+			if a := e.currentAcceptance(); a != nil {
+				p.Delivery.Acceptance = a.Decision
+				for _, c := range a.Checks {
+					if c.Source == "independent_execution" && c.Result == "passed" {
+						p.Delivery.TestEvidence = "reviewer_reported_independent"
+					}
+				}
+			}
+			if len(e.Acceptances) == 0 && e.Phase == "completed" && e.AcceptedBy != "" {
+				p.Delivery.Acceptance = "legacy_completed"
+			}
+			for _, h := range p.History {
+				if h.AssignmentID == p.AssignmentID {
+					break
+				}
+				if h.Commit == e.Delivery.Commit {
+					p.Delivery.RepeatsAssignmentID = h.AssignmentID
+				}
+			}
+		}
+		switch {
+		case active > 1:
+			add("identity_conflict", "blocks_execution", "operator")
+			next("operator", "inspect_conflicting_assignments")
+		case !exists:
+			add("task_observation_missing", "blocks_conclusion", "external")
+			next("external", "refresh_source")
+		case hasRun && (e.Phase == "claim_unknown" || e.Phase == "outcome_unknown" || e.PendingID != "" && e.Phase != "finalizing" && e.Phase != "stopping" && !e.Terminal()):
+			add("write_outcome_unknown", "blocks_execution", "operator")
+			next("operator", "reconcile")
+		case hasRun && (e.Phase == "stopping" || e.StopRequested && !e.Terminal() || (e.Phase == "released" || e.Phase == "rejected") && !e.LocalSettled):
+			p.Stage = "stopping"
+			next("none", "await_settlement")
+		case hasRun && e.Phase == "finalizing":
+			p.Stage = "finalizing"
+			next("none", "await_completion")
+			if f, ok := e.FinishReceipts[e.FinishID]; ok && !f.NativeStarted && f.FailureStage != "" {
+				add("finish_prewrite_failed", "blocks_completion", "lead")
+				next("lead", "retry_finish_or_request_changes")
+			}
+		case hasRun && e.Phase == "completed":
+			if fact.State == taskapi.Completed && !fact.Claimed && fact.Handoff == nil && e.LocalSettled && p.Delivery != nil && p.Delivery.VersionVerified && e.AcceptedBy != "" && (len(e.Acceptances) == 0 || e.currentAcceptance() != nil && e.currentAcceptance().Decision == "accepted") && !p.Freshness.Stale {
+				p.Stage = "completed"
+			} else {
+				add("completion_needs_reconciliation", "blocks_conclusion", "operator")
+				next("operator", "reconcile")
+			}
+		case fact.State == taskapi.Completed:
+			if selected == nil && (fact.Claimed || fact.Handoff != nil) {
+				add("native_state_conflict", "blocks_conclusion", "external")
+				next("external", "inspect_native_task")
+			} else if selected == nil {
+				if !p.Freshness.Stale {
+					p.Stage = "native_completed"
+				} else {
+					next("external", "refresh_source")
+				}
+			} else {
+				add("native_local_mismatch", "blocks_conclusion", "operator")
+				next("operator", "reconcile")
+			}
+		case hasRun && (e.Phase == "released" || e.Phase == "rejected"):
+			p.Stage = "stopped"
+			add("execution_"+e.Phase, "stopped", "operator")
+			next("operator", "inspect_execution")
+		case fact.Handoff != nil || fact.AwaitingIndependentReview || hasRun && e.Phase == "submitted":
+			p.Stage = "native_review"
+			next("external", "review")
+		case fact.State != taskapi.Open:
+			add("native_not_completed", "blocks_dispatch", "external")
+			next("external", "inspect_native_task")
+		case hasRun && e.TechnicalID != "":
+			p.Stage = "supplemental_verification"
+			for _, q := range e.TechnicalRequests {
+				if q.ID == e.TechnicalID && q.Kind == "rework" {
+					p.Stage = "reworking"
+				}
+			}
+			next("worker", "revise_delivery")
+		case p.Delivery != nil:
+			p.Stage = "awaiting_acceptance"
+			next("lead", "verify_delivery")
+			if a := e.currentAcceptance(); a != nil {
+				switch a.Decision {
+				case "accepted":
+					p.Stage = "accepted"
+					next("lead", "finish_delivery")
+				case "ready_for_review":
+					p.Stage = "ready_for_review"
+					next("lead", "submit_review")
+				case "needs_verification":
+					p.Stage = "needs_verification"
+				case "changes_requested":
+					p.Stage = "changes_requested"
+					next("lead", "request_changes")
+				}
+			}
+		case selected != nil && !hasRun:
+			if selected.Phase == "archived" {
+				p.Stage = "not_started"
+			} else {
+				p.Stage = "preparing"
+				next("operator", "prepare_execution")
+			}
+		case hasRun:
+			switch e.Phase {
+			case "reserved", "claiming", "handing_off":
+				p.Stage = "preparing"
+				next("worker", "await_execution")
+			case "running", "waiting", "needs_attention":
+				p.Stage = "executing"
+				next("worker", "continue_execution")
+				if p.RuntimeState == "idle" && e.Waiting == "" || e.Phase == "needs_attention" {
+					p.Stage = "needs_check"
+					next("lead", "inspect_progress")
+					add("no_usable_delivery", "needs_attention", "lead")
+				}
+			default:
+				add("execution_blocked", "blocks_execution", "operator")
+				next("operator", "reconcile")
+			}
+		default:
+			p.Stage = "not_started"
+			for _, r := range fact.Relations {
+				if r.Kind != "blocked_by" {
+					continue
+				}
+				if r.Target == nil || r.UnresolvedTargetID != "" {
+					p.Stage = "unknown"
+					add("dependency_unresolved", "blocks_dispatch", "external")
+					next("external", "resolve_dependency")
+					continue
+				}
+				dep, ok := facts[*r.Target]
+				if !ok || !slices.Contains(in.Definition.Tasks, *r.Target) {
+					p.Stage = "unknown"
+					add("dependency_outside_scope", "blocks_dispatch", "external")
+					p.Reasons[len(p.Reasons)-1].Task = r.Target
+					next("external", "resolve_dependency")
+					continue
+				}
+				if r.State != taskapi.Completed || dep.State != taskapi.Completed {
+					if p.Stage != "unknown" {
+						p.Stage = "waiting_dependencies"
+					}
+					add("dependency_incomplete", "blocks_dispatch", "external")
+					p.Reasons[len(p.Reasons)-1].Task = r.Target
+				}
+			}
+			if p.Stage == "waiting_dependencies" {
+				next("external", "await_dependencies")
+			}
+			if p.Stage == "not_started" {
+				decision := ""
+				if !in.DispatchPaused && !in.DispatchDisabled && !in.Paused && !in.Ended && freshProgressTime(now, in.ReadyAt) && !p.Freshness.Stale {
+					for _, d := range in.Dispatch {
+						if d.Task == ref && freshProgressTime(now, d.ObservedAt) {
+							decision = d.Code
+						}
+					}
+				}
+				switch decision {
+				case "eligible", "capacity":
+					p.Stage = "waiting_dispatch"
+					next("none", "await_dispatch")
+					if decision == "capacity" {
+						add("parallel_capacity", "blocks_dispatch", "none")
+					}
+				case "dependency_version_missing", "dependency_version_unavailable":
+					p.Stage = "waiting_dependency_verification"
+					add(decision, "blocks_dispatch", "lead")
+					next("lead", "verify_dependency_version")
+				case "":
+					add("ready_unobserved", "blocks_dispatch", "external")
+					next("external", "await_ready_observation")
+				default:
+					add(decision, "blocks_dispatch", "operator")
+					next("operator", "inspect_dispatch")
+				}
+			}
+		}
+		if hasRun && e.Error != "" && selected.Phase != "archived" {
+			add("execution_error", "needs_attention", "operator")
+		}
+		if hasRun && e.Paused || in.Paused {
+			add("execution_paused", "blocks_execution", "operator")
+		}
+		if in.DispatchDisabled {
+			add("dispatch_disabled", "blocks_dispatch", "operator")
+		}
+		if in.DispatchPaused {
+			add("dispatch_paused", "blocks_dispatch", "operator")
+		}
+		if in.Ended {
+			add("collaboration_ended", "blocks_dispatch", "operator")
+		}
+		if slices.Contains(in.Stopped, ref) {
+			add("task_stopped", "blocks_dispatch", "operator")
+		}
+		if (p.Stage == "awaiting_acceptance" || p.Stage == "needs_verification") && in.LeadToolReason != "" {
+			add(in.LeadToolReason, "blocks_acceptance", "operator")
+			next("operator", "configure_lead_tool")
+			p.Next.Member = &in.Definition.Lead
+			p.Next.PlatformID = in.Definition.PlatformID
+		}
+		if hasRun && e.Phase == "blocked" {
+			add("execution_authority_unavailable", "blocks_execution", "operator")
+			next("operator", "reconcile")
+		}
+		for _, q := range in.Questions {
+			belongs := false
+			for _, h := range p.History {
+				belongs = belongs || h.AssignmentID == q.AssignmentID && (h.Worker == q.Owner || q.Owner == in.Definition.Lead)
+			}
+			if !belongs {
+				continue
+			}
+			p.Questions = append(p.Questions, q)
+			if !q.Answered {
+				out.PendingAnswers++
+				add("human_answer_pending", "needs_answer", "operator")
+				p.Reasons[len(p.Reasons)-1].AssignmentID = q.AssignmentID
+				p.Reasons[len(p.Reasons)-1].QuestionRef = q.ID
+			}
+		}
+		if (in.Paused || hasRun && e.Paused) && p.Stage != "unknown" && p.Stage != "completed" && p.Stage != "native_completed" && p.Stage != "stopped" && p.Stage != "stopping" && p.Stage != "finalizing" && p.Next.Action != "reconcile" {
+			if in.Paused {
+				next("operator", "continue_collaboration")
+			} else {
+				next("operator", "continue_execution")
+			}
+		}
+		if p.Stage == "not_started" && in.DispatchPaused {
+			next("operator", "continue_dispatch")
+		}
+		if p.Stage == "not_started" && in.DispatchDisabled {
+			next("operator", "enable_dispatch")
+		}
+		if p.Stage == "not_started" && slices.Contains(in.Stopped, ref) {
+			next("operator", "continue_task")
+		}
+		if in.Ended && p.Stage != "unknown" && p.Stage != "stopping" && p.Stage != "finalizing" {
+			next("none", "none")
+		}
+		if p.Next.Action != "configure_lead_tool" {
+			p.Next.Member = nil
+			p.Next.PlatformID = ""
+		}
+		if p.Next.Owner == "lead" {
+			p.Next.Member = &in.Definition.Lead
+		}
+		if p.Next.Owner == "worker" && selected != nil {
+			p.Next.Member = &selected.Worker
+		}
+		if p.Next.Action == "configure_lead_tool" {
+			operatorItems[operatorItem{Action: "configure_lead_tool"}] = true
+		}
+		if !p.Container && p.Next.Owner == "operator" && (p.Next.Action == "reconcile" || p.Next.Action == "inspect_conflicting_assignments" || p.Next.Action == "continue_execution" || p.Next.Action == "continue_collaboration" || p.Next.Action == "continue_dispatch" || p.Next.Action == "continue_task" || p.Next.Action == "enable_dispatch") {
+			key := operatorItem{Task: p.Task, AssignmentID: p.AssignmentID, Action: p.Next.Action}
+			if p.Next.Action == "continue_collaboration" || p.Next.Action == "continue_dispatch" || p.Next.Action == "enable_dispatch" {
+				key = operatorItem{Action: p.Next.Action}
+			}
+			operatorItems[key] = true
+		}
+
+		if p.Freshness.Stale {
+			add("source_stale", "blocks_conclusion", "external")
+		}
+		if p.Container {
+			p.Stage = "container"
+		} else if !exists {
+			out.Unclassified++
+		} else {
+			out.Total++
+			out.Counts[p.Stage]++
+		}
+		out.Tasks = append(out.Tasks, p)
+	}
+	// Direct dependency responsibility follows the same already projected owner.
+	// Never walk a graph recursively or turn a cycle into a success/ready claim.
+	byRef := map[taskapi.TaskRef]int{}
+	for i, p := range out.Tasks {
+		byRef[p.Task] = i
+	}
+	for i := range out.Tasks {
+		p := &out.Tasks[i]
+		if p.Stage != "waiting_dependencies" {
+			continue
+		}
+		for j := range p.Reasons {
+			reason := &p.Reasons[j]
+			if reason.Code != "dependency_incomplete" || reason.Task == nil {
+				continue
+			}
+			index, ok := byRef[*reason.Task]
+			if !ok {
+				continue
+			}
+			dep := out.Tasks[index]
+			if dep.Stage == "waiting_dependencies" || dep.Stage == "unknown" || dep.Next.Owner == "none" {
+				continue
+			}
+			reason.Owner = dep.Next.Owner
+			if p.Next.Action == "await_dependencies" {
+				p.Next = dep.Next
+			}
+		}
+	}
+	out.OperatorItems = len(operatorItems)
+	return out
+}
+func freshProgressTime(now, at time.Time) bool {
+	return !now.IsZero() && !at.IsZero() && !at.After(now.Add(5*time.Second)) && now.Sub(at) <= 55*time.Second
+}

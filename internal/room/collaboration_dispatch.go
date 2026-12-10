@@ -12,8 +12,11 @@ import (
 )
 
 type collaborationDispatcher struct {
+	scopeError string
 	// Shared source observation; browser reads never start another source poll.
 	observation taskapi.Observation
+	readyAt     time.Time
+	decisions   []collaboration.DispatchDecision
 	iteration   sync.Mutex
 	cancel      context.CancelFunc
 	done        chan struct{}
@@ -48,6 +51,18 @@ func (m *roomManager) startCollaborationDispatchLocked(id RoomIdentity) {
 		for {
 			use, stop := context.WithTimeout(ctx, 45*time.Second)
 			err := m.dispatchCollaboration(use, id)
+			m.mu.Lock()
+			svc, _ := m.runtimeServiceLocked(id)
+			notifyErr := m.notifyCollaborationLeadToolLocked(use, id)
+			m.mu.Unlock()
+			if err == nil {
+				err = notifyErr
+			}
+			if svc != nil && svc.collaborationLead != (MemberIdentity{}) {
+				if answerErr := svc.syncCollaborationAnswers(use, svc.collaborationLead, svc.collaborationLead); err == nil {
+					err = answerErr
+				}
+			}
 			stop()
 			m.mu.Lock()
 			d.ObservedAt = time.Now().UTC()
@@ -169,8 +184,14 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 	binding := &collaborationTaskBinding{m: m, definition: definition, account: account, source: source}
 	scope, err := binding.ReadScope(ctx, taskapi.Scope{Root: definition.Root, Limit: collaboration.MaxTasks})
 	m.mu.Lock()
+	if loop != nil && err != nil {
+		loop.scopeError = "scope_observation_failed"
+	}
 	if err == nil && loop != nil {
+		loop.scopeError = ""
 		loop.observation = scope
+		loop.readyAt = time.Time{}
+		loop.decisions = nil
 	}
 	svc, _ := m.runtimeServiceLocked(id)
 	m.mu.Unlock()
@@ -197,9 +218,27 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 	for _, a := range j.Assignments {
 		assignments = append(assignments, a.Assignment)
 	}
-	candidates, err := collaboration.Candidates(definition, scope, ready, assignments, control.Stopped, limit)
+	candidates, decisions, err := collaboration.CandidatesExplained(definition, scope, ready, assignments, control.Stopped, limit)
 	if err != nil {
 		return err
+	}
+	m.mu.Lock()
+	if loop != nil {
+		loop.readyAt, loop.decisions = ready.ObservedAt, decisions
+	}
+	m.mu.Unlock()
+	recordDecision := func(ref taskapi.TaskRef, code string) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if loop == nil {
+			return
+		}
+		for i := range loop.decisions {
+			if loop.decisions[i].Task == ref {
+				loop.decisions[i].Code = code
+				return
+			}
+		}
 	}
 	// A prepared member with no execution is an already reserved slot, not an
 	// occupied native claim. Resume that original reservation in ready order.
@@ -215,6 +254,7 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 			}
 		}
 		if rejected {
+			recordDecision(task.Ref, "rejection_cooldown")
 			continue
 		}
 		include := false
@@ -255,6 +295,7 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 		deps, err := collaboration.DependencyVersions(candidate, scope, runs)
 		if err != nil {
 			blocked = errors.Join(blocked, err)
+			recordDecision(candidate.Ref, "dependency_version_missing")
 			continue
 		}
 		available := true
@@ -262,12 +303,14 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 			if err = binding.VerifyVersion(ctx, v.Task, v.Commit); err != nil {
 				blocked = errors.Join(blocked, err)
 				available = false
+				recordDecision(candidate.Ref, "dependency_version_unavailable")
 				break
 			}
 		}
 		if !available {
 			continue
 		}
+		recordDecision(candidate.Ref, "eligible")
 		// Every reservation repeats the current durable human-intent gate. A stale
 		// ready response cannot clear a stop, a pause, or a newly lowered limit.
 		m.mu.Lock()

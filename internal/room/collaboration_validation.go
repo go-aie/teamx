@@ -10,6 +10,12 @@ import (
 )
 
 func validateCollaborationJournalRecords(e roomIndexEntry, c managedRoomConfig, j collaborationJournal, catalog *platforms.Catalog) error {
+	return validateCollaborationJournalReadRecords(e, c, j, catalog, false)
+}
+
+// Read projections must be able to explain competing task responsibilities.
+// All other record/roster checks and every write admission remain strict.
+func validateCollaborationJournalReadRecords(e roomIndexEntry, c managedRoomConfig, j collaborationJournal, catalog *platforms.Catalog, allowTaskConflict bool) error {
 	seenIDs, seenOps, seenMembers, seenAgents := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	activeTasks := map[taskapi.TaskRef]bool{}
 	active := 0
@@ -73,7 +79,7 @@ func validateCollaborationJournalRecords(e roomIndexEntry, c managedRoomConfig, 
 		}
 		if a.Phase != "archived" {
 			active++
-			if activeTasks[a.Task] {
+			if activeTasks[a.Task] && !allowTaskConflict {
 				return ErrInvalid
 			}
 			activeTasks[a.Task] = true

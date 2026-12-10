@@ -1,0 +1,568 @@
+package collaboration
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"path"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/identity"
+)
+
+var (
+	ErrCapacity   = errors.New("collaboration_execution_capacity")
+	ErrSuperseded = errors.New("collaboration_finish_superseded")
+)
+
+// Evidence describes what the reviewer actually checked. External references
+// are reviewer supplied; their presence is not a managed tool execution receipt.
+type AcceptanceCheck struct {
+	Commit      string   `json:"commit"`
+	Description string   `json:"description"`
+	Result      string   `json:"result"` // passed, failed, pending
+	Source      string   `json:"source"` // author_report, independent_execution, manual
+	Executor    string   `json:"executor"`
+	Evidence    []string `json:"evidence"`
+	Required    bool     `json:"required"`
+}
+type AcceptanceResolution struct {
+	Index    int      `json:"index"` // zero-based original Unverified index
+	Original string   `json:"original"`
+	Outcome  string   `json:"outcome"` // verified, out_of_scope, review_pending
+	Reason   string   `json:"reason"`
+	Evidence []string `json:"evidence"`
+}
+type AcceptanceInput struct {
+	DeliveryID     string                 `json:"delivery_id"`
+	DeliveryDigest string                 `json:"delivery_digest"`
+	Decision       string                 `json:"decision"`
+	Checks         []AcceptanceCheck      `json:"checks"`
+	Resolutions    []AcceptanceResolution `json:"resolutions,omitempty"`
+	Summary        string                 `json:"summary"`
+}
+type Acceptance struct {
+	AcceptanceInput
+	ID        string    `json:"id"`
+	Reviewer  string    `json:"reviewer"`
+	CreatedAt time.Time `json:"created_at"`
+	Epoch     uint64    `json:"epoch"`
+	Revision  uint64    `json:"revision"`
+}
+type DeliveryVersion struct {
+	Author     identity.MemberIdentity `json:"author"`
+	ID         string                  `json:"id"`
+	Delivery   taskapi.Delivery        `json:"delivery"`
+	Supersedes string                  `json:"supersedes_delivery_id,omitempty"`
+	RecordedBy string                  `json:"recorded_by,omitempty"`
+	CreatedAt  time.Time               `json:"created_at"`
+	Revision   uint64                  `json:"revision,omitempty"`
+}
+type TechnicalInput struct {
+	DeliveryID   string `json:"delivery_id"`
+	AcceptanceID string `json:"acceptance_id,omitempty"`
+	QuestionRef  string `json:"question_ref,omitempty"`
+	Kind         string `json:"kind"` // verification, rework
+	Summary      string `json:"summary"`
+}
+type TechnicalRequest struct {
+	TechnicalInput
+	ID        string    `json:"id"`
+	Reviewer  string    `json:"reviewer"`
+	CreatedAt time.Time `json:"created_at"`
+	Revision  uint64    `json:"revision"`
+	Seq       uint64    `json:"seq,omitempty"`
+}
+type FinishReceipt struct {
+	By            string         `json:"by"`
+	Action        taskapi.Action `json:"action"`
+	DeliveryID    string         `json:"delivery_id"`
+	AcceptanceID  string         `json:"acceptance_id"`
+	NativeStarted bool           `json:"native_started"`
+	FailureStage  string         `json:"failure_stage,omitempty"`
+	Superseded    bool           `json:"superseded"`
+	Done          bool           `json:"done"`
+}
+
+func DeliveryDigest(task taskapi.TaskRef, d *taskapi.Delivery) string {
+	if d == nil {
+		return ""
+	}
+	b, _ := json.Marshal(struct {
+		Task     taskapi.TaskRef
+		Delivery taskapi.Delivery
+	}{task, canonicalDelivery(*d)})
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+func (e Execution) deliveryVersions() []DeliveryVersion {
+	if len(e.DeliveryVersions) == 0 && e.Delivery != nil {
+		return []DeliveryVersion{{ID: e.DeliveryID, Delivery: *e.Delivery, Author: e.Assignment.Worker, CreatedAt: e.DeliveryAt}}
+	}
+	return e.DeliveryVersions
+}
+func (e Execution) idUsed(id string) bool {
+	if id == e.StartID || id == e.StopID || id == e.DeliveryID || id == e.FinishID {
+		return true
+	}
+	if _, ok := e.ProgressReceipts[id]; ok {
+		return true
+	}
+	if _, ok := e.ControlReceipts[id]; ok {
+		return true
+	}
+	if _, ok := e.FinishReceipts[id]; ok {
+		return true
+	}
+	for _, d := range e.deliveryVersions() {
+		if d.ID == id {
+			return true
+		}
+	}
+	for _, a := range e.Acceptances {
+		if a.ID == id {
+			return true
+		}
+	}
+	for _, q := range e.TechnicalRequests {
+		if q.ID == id {
+			return true
+		}
+	}
+	return false
+}
+func boundedText(s string, max int) bool {
+	return strings.TrimSpace(s) != "" && len(s) <= max && !strings.ContainsRune(s, 0)
+}
+func boundedList(xs []string, max int, required bool) bool {
+	if len(xs) > max || required && len(xs) == 0 {
+		return false
+	}
+	for _, s := range xs {
+		if !boundedText(s, 4096) {
+			return false
+		}
+	}
+	return true
+}
+
+// Leave space for the Room identity envelope and store metadata. Check before
+// publication, cancellation or native writes; historical records are never cut.
+func executionCapacity(e Execution) error {
+	b, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	if len(b) > (8<<20)-(64<<10) {
+		return ErrCapacity
+	}
+	return nil
+}
+func (r *Runner) commitTechnical(e Execution) error {
+	if err := executionCapacity(e); err != nil {
+		return err
+	}
+	r.record = cloneExecution(e)
+	return r.save()
+}
+func canonicalAcceptance(a AcceptanceInput) AcceptanceInput {
+	if len(a.Resolutions) == 0 {
+		a.Resolutions = nil
+	}
+	if len(a.Checks) == 0 {
+		a.Checks = nil
+	}
+	return a
+}
+func (e Execution) currentAcceptance() *Acceptance {
+	if e.TechnicalID != "" {
+		return nil
+	}
+	for i := len(e.Acceptances) - 1; i >= 0; i-- {
+		a := e.Acceptances[i]
+		if a.DeliveryID == e.DeliveryID && a.DeliveryDigest == DeliveryDigest(e.Assignment.Task, e.Delivery) && a.Epoch == e.AcceptanceEpoch {
+			return &a
+		}
+	}
+	return nil
+}
+func (e Execution) acceptanceAllows(id string, action taskapi.Action) bool {
+	a := e.currentAcceptance()
+	return a != nil && a.ID == id && (action == taskapi.CloseCompleted && a.Decision == "accepted" || action == taskapi.Submit && a.Decision == "ready_for_review")
+}
+func validateAcceptance(a AcceptanceInput, e Execution) error {
+	if e.Delivery == nil || a.DeliveryID != e.DeliveryID || a.DeliveryDigest != DeliveryDigest(e.Assignment.Task, e.Delivery) ||
+		!slices.Contains([]string{"accepted", "ready_for_review", "needs_verification", "changes_requested"}, a.Decision) ||
+		!boundedText(a.Summary, 8192) || len(a.Checks) > 64 || len(a.Resolutions) > 64 {
+		return taskapi.ErrInvalid
+	}
+	final := a.Decision == "accepted" || a.Decision == "ready_for_review"
+	if final && (len(a.Checks) == 0 || a.Decision == "accepted" && e.Delivery.ReviewID != "" || a.Decision == "ready_for_review" && e.Delivery.ReviewID == "") {
+		return taskapi.ErrConflict
+	}
+	passed := false
+	for _, c := range a.Checks {
+		if c.Commit != e.Delivery.Commit || !boundedText(c.Description, 4096) || !boundedText(c.Executor, 512) ||
+			!slices.Contains([]string{"passed", "failed", "pending"}, c.Result) || !slices.Contains([]string{"author_report", "independent_execution", "manual"}, c.Source) || !boundedList(c.Evidence, 16, true) {
+			return taskapi.ErrInvalid
+		}
+		if c.Result == "passed" {
+			passed = true
+		}
+		if final && (c.Result == "failed" || c.Required && c.Result != "passed") {
+			return taskapi.ErrConflict
+		}
+		if c.Source == "independent_execution" && (c.Executor == e.Assignment.Worker.AgentID || c.Executor == "agent:"+e.Assignment.Worker.AgentID+"/"+e.Assignment.Worker.MembershipID) {
+			return taskapi.ErrConflict
+		}
+	}
+	if final && !passed {
+		return taskapi.ErrConflict
+	}
+	seen := map[int]bool{}
+	for _, v := range a.Resolutions {
+		if v.Index < 0 || v.Index >= len(e.Delivery.Unverified) || seen[v.Index] || v.Original != e.Delivery.Unverified[v.Index] || !boundedText(v.Reason, 4096) || !boundedList(v.Evidence, 16, true) || !slices.Contains([]string{"verified", "out_of_scope", "review_pending"}, v.Outcome) {
+			return taskapi.ErrInvalid
+		}
+		seen[v.Index] = true
+		if final && v.Outcome == "review_pending" && a.Decision != "ready_for_review" {
+			return taskapi.ErrConflict
+		}
+	}
+	if final && len(seen) != len(e.Delivery.Unverified) {
+		return taskapi.ErrConflict
+	}
+	return nil
+}
+func (r *Runner) Accept(ctx context.Context, id, by string, revision uint64, a AcceptanceInput) error {
+	a = canonicalAcceptance(a)
+	r.mu.Lock()
+	for _, old := range r.record.Acceptances {
+		if old.ID == id {
+			r.mu.Unlock()
+			if old.Reviewer == by && old.Revision == revision && reflect.DeepEqual(canonicalAcceptance(old.AcceptanceInput), a) {
+				return nil
+			}
+			return taskapi.ErrConflict
+		}
+	}
+	r.mu.Unlock()
+	if !r.controlMu.TryLock() {
+		return taskapi.ErrConflict
+	}
+	defer r.controlMu.Unlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a = canonicalAcceptance(a)
+	for _, old := range r.record.Acceptances {
+		if old.ID == id {
+			if old.Reviewer == by && old.Revision == revision && reflect.DeepEqual(canonicalAcceptance(old.AcceptanceInput), a) {
+				return nil
+			}
+			return taskapi.ErrConflict
+		}
+	}
+	if id == "" || by == "" || revision == 0 || revision != r.record.Revision || r.record.idUsed(id) || !r.active() || r.record.Phase != "delivery_ready" || r.record.TechnicalID != "" {
+		return taskapi.ErrConflict
+	}
+	if len(r.record.Acceptances) >= 64 {
+		return ErrCapacity
+	}
+	if err := validateAcceptance(a, r.record); err != nil {
+		return err
+	}
+	next := cloneExecution(r.record)
+	next.Acceptances = append(next.Acceptances, Acceptance{AcceptanceInput: a, ID: id, Reviewer: by, Revision: revision, CreatedAt: time.Now().UTC(), Epoch: next.AcceptanceEpoch})
+	return r.commitTechnical(next)
+}
+
+func (r *Runner) DeliverRevision(ctx context.Context, id, by string, revision uint64, supersedes string, d taskapi.Delivery) error {
+	d = canonicalDelivery(d)
+	r.mu.Lock()
+	for _, old := range r.record.deliveryVersions() {
+		if old.ID == id {
+			snapshot := cloneExecution(r.record)
+			r.mu.Unlock()
+			if old.Supersedes != supersedes || old.RecordedBy != by && old.RecordedBy != "" || old.Revision != revision || !reflect.DeepEqual(canonicalDelivery(old.Delivery), d) {
+				return taskapi.ErrConflict
+			}
+			if old.ID == snapshot.DeliveryID && r.host.DeliveryReady != nil {
+				return r.host.DeliveryReady(ctx, snapshot)
+			}
+			return nil
+		}
+	}
+	r.mu.Unlock()
+	if !r.controlMu.TryLock() {
+		return taskapi.ErrConflict
+	}
+	defer r.controlMu.Unlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	d = canonicalDelivery(d)
+	for _, old := range r.record.deliveryVersions() {
+		if old.ID == id {
+			if old.Supersedes != supersedes || old.RecordedBy != by && old.RecordedBy != "" || old.Revision != revision || !reflect.DeepEqual(canonicalDelivery(old.Delivery), d) {
+				return taskapi.ErrConflict
+			}
+			if old.ID == r.record.DeliveryID && r.host.DeliveryReady != nil {
+				return r.host.DeliveryReady(ctx, r.record)
+			}
+			return nil
+		}
+	}
+	if id == "" || r.record.idUsed(id) || !r.active() || r.record.FinishID != "" {
+		return taskapi.ErrConflict
+	}
+	if r.record.Delivery != nil {
+		if supersedes != r.record.DeliveryID || revision == 0 || revision != r.record.Revision || r.record.TechnicalID == "" || r.record.TechnicalPending != "" && r.record.TechnicalRequests[len(r.record.TechnicalRequests)-1].Seq == 0 {
+			return taskapi.ErrConflict
+		}
+		for _, q := range r.record.TechnicalRequests {
+			if q.ID == r.record.TechnicalID && q.Kind == "rework" && r.record.Delivery.Commit == d.Commit {
+				return taskapi.ErrConflict
+			}
+		}
+	} else if supersedes != "" {
+		return taskapi.ErrConflict
+	}
+	if !boundedText(d.Base, 256) || !boundedText(d.Commit, 256) || d.Commit == "HEAD" || !boundedText(d.Branch, 1024) || !boundedList(d.Changes, 256, true) || !boundedList(d.VerificationRefs, 64, true) || !boundedList(d.Unverified, 64, false) || !boundedList(d.Notes, 64, false) || len(d.ReviewID) > 512 || strings.ContainsRune(d.ReviewID, 0) {
+		return taskapi.ErrInvalid
+	}
+	if d.Base != r.record.Baseline || !slices.Equal(d.Dependencies, r.record.Dependencies) {
+		return taskapi.ErrInvalid
+	}
+	allowed := false
+	for _, pattern := range r.definition.BranchScope {
+		ok, _ := path.Match(pattern, d.Branch)
+		allowed = allowed || ok
+	}
+	if !allowed || !slices.Contains(r.definition.OperationScope, "publish-task-branch") {
+		return taskapi.ErrPermissionDenied
+	}
+	next := cloneExecution(r.record)
+	next.DeliveryVersions = next.deliveryVersions()
+	if len(next.DeliveryVersions) >= 32 {
+		return ErrCapacity
+	}
+	next.DeliveryAt = time.Now().UTC()
+	next.DeliveryVersions = append(next.DeliveryVersions, DeliveryVersion{ID: id, Delivery: d, Author: next.Assignment.Worker, Supersedes: supersedes, RecordedBy: by, Revision: revision, CreatedAt: next.DeliveryAt})
+	next.DeliveryID = id
+	next.Delivery = &d
+	next.Verification = nil
+	next.AcceptedBy = ""
+	next.AcceptanceEpoch++
+	next.TechnicalID = ""
+	next.Phase = "delivery_ready"
+	if err := r.commitTechnical(next); err != nil {
+		return err
+	}
+	if r.host.DeliveryReady != nil {
+		return r.host.DeliveryReady(ctx, r.record)
+	}
+	return nil
+}
+
+func (r *Runner) RequestChanges(ctx context.Context, id, by string, revision uint64, input TechnicalInput) error {
+	r.mu.Lock()
+	for _, old := range r.record.TechnicalRequests {
+		if old.ID == id && r.record.TechnicalPending != id {
+			r.mu.Unlock()
+			if old.Reviewer != by || old.Revision != revision || old.TechnicalInput != input {
+				return taskapi.ErrConflict
+			}
+			return nil
+		}
+	}
+	r.mu.Unlock()
+	if !r.controlMu.TryLock() {
+		return taskapi.ErrConflict
+	}
+	defer r.controlMu.Unlock()
+	r.mu.Lock()
+	for _, old := range r.record.TechnicalRequests {
+		if old.ID == id {
+			same := old.Reviewer == by && old.Revision == revision && old.TechnicalInput == input
+			r.mu.Unlock()
+			if !same {
+				return taskapi.ErrConflict
+			}
+			r.mu.Lock()
+			pending := r.record.TechnicalPending == id
+			r.mu.Unlock()
+			if !pending {
+				return nil
+			}
+			return r.resumeTechnicalLocked(ctx)
+		}
+	}
+	if id == "" || by == "" || revision == 0 || revision != r.record.Revision || r.record.idUsed(id) || r.externallyPaused.Load() || r.record.Paused || r.record.StopRequested || r.record.ControlPending != "" || r.record.PendingID != "" || r.record.TechnicalID != "" || r.record.Delivery == nil || input.DeliveryID != r.record.DeliveryID || (input.AcceptanceID == "" && input.QuestionRef == "") || !slices.Contains([]string{"verification", "rework"}, input.Kind) || !boundedText(input.Summary, 8192) || len(input.QuestionRef) > 512 || strings.ContainsRune(input.QuestionRef, 0) {
+		r.mu.Unlock()
+		return taskapi.ErrConflict
+	}
+	if input.AcceptanceID != "" && !slices.ContainsFunc(r.record.Acceptances, func(a Acceptance) bool {
+		return a.ID == input.AcceptanceID && a.DeliveryID == input.DeliveryID && a.Epoch == r.record.AcceptanceEpoch
+	}) {
+		r.mu.Unlock()
+		return taskapi.ErrConflict
+	}
+	// A pre-write failure can be superseded only after physical settlement.
+	if r.record.FinishID != "" {
+		f, ok := r.record.FinishReceipts[r.record.FinishID]
+		if !ok || f.NativeStarted || f.FailureStage == "" || f.FailureStage == "settlement" || !r.record.LocalSettled || r.record.Phase != "finalizing" {
+			r.mu.Unlock()
+			return taskapi.ErrOutcomeUnknown
+		}
+	} else if !r.active() || r.record.Phase != "delivery_ready" {
+		r.mu.Unlock()
+		return taskapi.ErrConflict
+	}
+	if len(r.record.TechnicalRequests) >= 64 {
+		r.mu.Unlock()
+		return ErrCapacity
+	}
+	if r.host.TechnicalReady == nil {
+		r.mu.Unlock()
+		return taskapi.ErrUnsupported
+	}
+	r.mu.Unlock()
+	if err := r.checkTechnicalRecovery(ctx); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	if revision != r.record.Revision || r.externallyPaused.Load() || r.record.Paused || r.record.StopRequested || r.record.ControlPending != "" || r.record.PendingID != "" || (r.record.Phase != "delivery_ready" && r.record.Phase != "finalizing") {
+		r.mu.Unlock()
+		return taskapi.ErrConflict
+	}
+	next := cloneExecution(r.record)
+	if next.FinishID != "" {
+		f := next.FinishReceipts[next.FinishID]
+		f.Superseded = true
+		next.FinishReceipts[next.FinishID] = f
+		next.FinishID = ""
+		next.FinishAction = ""
+	}
+	next.AcceptedBy = ""
+	next.AcceptanceEpoch++
+	next.TechnicalID = id
+	next.TechnicalPending = id
+	next.Phase = "delivery_ready"
+	next.LastProgressAt = time.Now().UTC()
+	next.ProgressEpoch++
+	next.ProgressAlerted = false
+	next.ProgressAlertPending = false
+	next.TechnicalRequests = append(next.TechnicalRequests, TechnicalRequest{TechnicalInput: input, ID: id, Reviewer: by, Revision: revision, CreatedAt: time.Now().UTC()})
+	err := r.commitTechnical(next)
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return r.resumeTechnicalLocked(ctx)
+}
+func (r *Runner) checkTechnicalRecovery(ctx context.Context) error {
+	if r.host.CheckTechnical != nil {
+		if err := r.host.CheckTechnical(); err != nil {
+			return err
+		}
+	}
+	if r.host.CheckRecovery != nil {
+		if err := r.host.CheckRecovery(ctx); err != nil {
+			return err
+		}
+	}
+	r.mu.Lock()
+	ref := r.record.Claim
+	task := r.assignment.Task
+	r.mu.Unlock()
+	c, err := r.claims.Inspect(ctx, taskapi.InspectRequest{Task: task, ClaimRef: ref})
+	if err != nil {
+		return err
+	}
+	if ref == "" || c.Task != task || c.Ownership != taskapi.Owned || c.ObservedAt.IsZero() || time.Since(c.ObservedAt) > time.Minute || time.Until(c.ExpiresAt) <= 30*time.Second {
+		return taskapi.ErrOwnershipLost
+	}
+	o, err := r.facts.ReadScope(ctx, taskapi.Scope{Root: r.definition.Root, Limit: MaxTasks})
+	if err != nil {
+		return err
+	}
+	fact, err := ScopeCheck(r.definition, task, o)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	deps := slices.Clone(r.record.Dependencies)
+	r.mu.Unlock()
+	if !dependencySetMatches(fact, deps) {
+		return taskapi.ErrConflict
+	}
+	if err = r.checkDependencies(ctx, fact, deps); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.record.ObservedAt = o.ObservedAt
+	r.record.ExpiresAt = c.ExpiresAt
+	r.mu.Unlock()
+	return nil
+}
+func (r *Runner) resumeTechnical(ctx context.Context) error {
+	if !r.controlMu.TryLock() {
+		return nil
+	}
+	defer r.controlMu.Unlock()
+	return r.resumeTechnicalLocked(ctx)
+}
+
+// controlMu is held; mu is deliberately released across Room/MemberAgent calls.
+func (r *Runner) resumeTechnicalLocked(ctx context.Context) error {
+	r.mu.Lock()
+	if r.record.TechnicalPending == "" {
+		r.mu.Unlock()
+		return nil
+	}
+	if r.externallyPaused.Load() || !r.active() {
+		r.mu.Unlock()
+		return taskapi.ErrConflict
+	}
+	q := r.record.TechnicalRequests[len(r.record.TechnicalRequests)-1]
+	snapshot := cloneExecution(r.record)
+	r.mu.Unlock()
+	if err := r.checkTechnicalRecovery(ctx); err != nil {
+		return err
+	}
+	if q.Seq == 0 {
+		seq, err := r.host.TechnicalReady(ctx, snapshot, q)
+		if err != nil {
+			return err
+		}
+		if seq == 0 {
+			return taskapi.ErrInvalidResponse
+		}
+		r.mu.Lock()
+		if !r.active() {
+			r.mu.Unlock()
+			return taskapi.ErrConflict
+		}
+		r.record.TechnicalRequests[len(r.record.TechnicalRequests)-1].Seq = seq
+		r.record.Phase = "running"
+		r.record.Waiting = ""
+		r.record.LocalSettled = false
+		err = r.save()
+		r.mu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
+	if err := r.host.Start(ctx); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.record.TechnicalPending = ""
+	return r.save()
+}

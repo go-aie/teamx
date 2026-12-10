@@ -61,7 +61,8 @@ func TestExecutionRecoveryLostCloseIsInspectedWithoutRepeating(t *testing.T) {
 	if e := r.Deliver(t.Context(), "delivery", taskapi.Delivery{Base: "base", Commit: "version", Branch: "task/one", Changes: []string{"file"}, VerificationRefs: []string{"saved test result"}}); e != nil {
 		t.Fatal(e)
 	}
-	if e := r.Finish(t.Context(), "finish", "operator", taskapi.CloseCompleted); !errors.Is(e, taskapi.ErrOutcomeUnknown) {
+	acceptanceID := saveExecutionAcceptance(t, r, "operator")
+	if e := r.Finish(t.Context(), "finish", "operator", taskapi.CloseCompleted, "delivery", acceptanceID); !errors.Is(e, taskapi.ErrOutcomeUnknown) {
 		t.Fatal(e)
 	}
 	closed.Store(true)
@@ -211,7 +212,8 @@ func TestExecutionRecoveryContinuePreservesPendingDelivery(t *testing.T) {
 	if got.Phase != "delivery_ready" || got.Paused || !got.LocalSettled || got.DeliveryID != "saved-delivery" || got.Delivery.Commit != "version" || starts.Load() != 1 || s.acquired.Load() != 1 {
 		t.Fatal(got.View(), starts.Load())
 	}
-	if err := r.Finish(t.Context(), "accept-delivered", "operator", taskapi.CloseCompleted); err != nil {
+	acceptanceID := saveExecutionAcceptance(t, r, "operator")
+	if err := r.Finish(t.Context(), "accept-delivered", "operator", taskapi.CloseCompleted, "saved-delivery", acceptanceID); err != nil {
 		t.Fatal(err)
 	}
 	if r.Snapshot().Phase != "completed" || s.transitioned.Load() != 1 {

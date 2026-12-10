@@ -179,7 +179,7 @@ func (r *Room) Attach(_ actorx.Context, msg AttachMember) (MemberInfo, error) {
 	if msg.Target.IsZero() {
 		return MemberInfo{}, ErrRequest
 	}
-	if old := r.targets[msg.MembershipID]; !old.IsZero() && old != msg.Target {
+	if old := r.targets[msg.MembershipID]; !old.IsZero() && old != msg.Target && old != msg.settledTarget {
 		return MemberInfo{}, ErrConflict
 	}
 	changed := r.targets[msg.MembershipID] != msg.Target

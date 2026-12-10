@@ -263,6 +263,20 @@ go test -tags=e2e ./internal/room -run '^TestScionRealDSHCollaboration$' -count=
 
 失败后先检查原 Room、分支、pending、Review 和评论，不直接重跑新建流程。`TestScionRealDSHReviewContinuation` 只用于已经核实的既有 Review，`TEAMX_SCION_S4_SOURCE` 指向原证据根；从修正阶段续验时设置 `TEAMX_SCION_S4_START=correction` 及 `TEAMX_SCION_S4_PRIOR_EVIDENCE`。保留工作副本和原回执，通过正式恢复门禁继续，不重建 Review 或重放未知写入。
 
+### 任务协作测试
+
+协作测试按能力命名：`TestCollaborationMembers*` 验证成员事务，`TestCollaborationExecution*` 验证单任务执行，`TestCollaborationRecovery*` 与 `TestExecutionRecovery*` 验证控制和恢复。阶段编号只用于方案和实施证据，不作为测试或环境变量名称。
+
+协作状态事实使用 `TestTaskProgress*`、`TestDispatchExplanations*` 与 `TestCollaborationProgress*`：覆盖八任务双执行历史、原生／本地／模型运行状态分离、同源 view／overview、陈旧 ready、工具绑定只读及双责任诊断。命令与证据边界见 [P1 实施记录](implementation/collaboration-progress-p1.zh.md)。
+
+验收闭环使用 `TestExecutionAcceptance*`、`TestExecutionTechnical*`、`TestExecutionFinish*` 和 `TestCollaborationAcceptanceTechnical*`／`TestCollaborationAcceptancePrewrite*`，覆盖准确交付结论、未验项、原成员技术准入、修订失效、完成前失败、未知写入及稳定回执；命令和真实验收边界见 [P2b 实施记录](implementation/collaboration-acceptance-p2b.zh.md)。
+
+确定性回归不连接真实 Hub 或模型：
+
+```sh
+go test -race ./internal/app/collaboration ./internal/room -run '^(TestExecution|TestCollaboration|TestPrepared)' -count=1 -timeout=12m
+```
+
 协作发起的正常库／空库／中断恢复组合入口为 `TestCollaborationLaunchBrowser` 与 `TestCollaborationLaunchRealDSH`（均为 `-tags=e2e`，独立 opt-in）。前者使用真实 Chromium 和受控执行后端，后者用同一模型独立执行两种仓库状态各三次；平台均为模拟 Scion，不访问真实 Hub。配置、全新输出目录及证据边界见[协作发起链路组合验收](implementation/collaboration-launch-acceptance.zh.md)。
 
 ## Web 更新通知与自动读取

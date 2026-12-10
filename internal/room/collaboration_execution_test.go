@@ -201,6 +201,27 @@ func collaborationExecutionOperation(t *testing.T, m *roomManager, action string
 	}
 	return v
 }
+
+// The test caller explicitly records its fixture review before requesting native completion.
+func collaborationTestAccept(t *testing.T, m *roomManager, req collaborationExecutionRequest) collaborationExecutionRequest {
+	t.Helper()
+	v, err := m.collaborationExecutionOperation(context.Background(), req, "status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := collaboration.AcceptanceInput{DeliveryID: v.DeliveryID, DeliveryDigest: v.DeliveryDigest, Decision: "accepted", Summary: "Reviewed exact fixture delivery", Checks: []collaboration.AcceptanceCheck{{Commit: v.Delivery.Commit, Description: "Review saved test evidence", Result: "passed", Source: "manual", Executor: req.Caller.ID, Evidence: v.Delivery.VerificationRefs, Required: true}}}
+	accept := req
+	accept.OperationID = "technical-" + req.OperationID
+	accept.ExpectedRevision = v.Revision
+	accept.Acceptance = &a
+	if _, err = m.collaborationExecutionOperation(context.Background(), accept, "acceptance"); err != nil {
+		t.Fatal(err)
+	}
+	req.DeliveryID = v.DeliveryID
+	req.AcceptanceID = accept.OperationID
+	return req
+}
+
 func waitCollaborationExecution(t *testing.T, m *roomManager, req collaborationExecutionRequest, phase string) collaboration.ExecutionView {
 	t.Helper()
 	deadline := time.After(10 * time.Second)
@@ -310,6 +331,7 @@ func TestCollaborationExecutionTurnReadAndDelivery(t *testing.T) {
 	finish := req
 	finish.OperationID = "accept-one"
 	finish.Action = taskapi.CloseCompleted
+	finish = collaborationTestAccept(t, m, finish)
 	v = collaborationExecutionOperation(t, m, "finish", finish)
 	if v.Phase != "completed" || v.AcceptedBy != humanCaller.ID || v.Verification == nil {
 		t.Fatal(v)
@@ -418,7 +440,7 @@ func TestCollaborationExecutionReviewAndWorkerAuthority(t *testing.T) {
 	if w := accessRequest(handler, "POST", "/v1/collaboration/status", credential, "", string(data), nil); w.Code != 200 {
 		t.Fatal("delegated status unavailable", w.Code, w.Body.String())
 	}
-	for _, action := range []string{"start", "finish", "stop", "create", "prepare", "retire"} {
+	for _, action := range []string{"start", "finish", "acceptance", "request_changes", "stop", "create", "prepare", "retire"} {
 		if w := accessRequest(handler, "POST", "/v1/collaboration/"+action, credential, "", string(data), nil); w.Code != 403 {
 			t.Fatal("delegated credential reached management", action, w.Code)
 		}
@@ -479,6 +501,29 @@ func TestCollaborationExecutionReviewAndWorkerAuthority(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer releaseLead()
+	v, e = m.collaborationExecutionOperation(t.Context(), finish, "status")
+	if e != nil {
+		t.Fatal(e)
+	}
+	conclusion := collaboration.AcceptanceInput{DeliveryID: v.DeliveryID, DeliveryDigest: v.DeliveryDigest, Decision: "ready_for_review", Summary: "Ready for exact native review", Checks: []collaboration.AcceptanceCheck{{Commit: d.Commit, Description: "Fixture review preparation", Result: "passed", Source: "manual", Executor: lead.AgentID, Evidence: []string{"fixture://review"}, Required: true}}}
+	accept := finish
+	accept.OperationID = "ready-for-review"
+	accept.ExpectedRevision = v.Revision
+	accept.Acceptance = &conclusion
+	acceptData, _ := json.Marshal(map[string]any{"acceptance": conclusion})
+	leadValues := map[string]string{}
+	for k, v := range values {
+		leadValues[k] = v
+	}
+	leadValues["TEAMX_AGENT_ID"] = lead.AgentID
+	leadValues["TEAMX_MEMBERSHIP_ID"] = lead.MembershipID
+	leadValues["TEAMX_EXECUTION_TOKEN"] = leadToken
+	out.Reset()
+	if err := runCollaborationCLI(t.Context(), []string{"acceptance", "--assignment", req.AssignmentID, "--id", accept.OperationID, "--revision", strconv.FormatUint(v.Revision, 10)}, bytes.NewReader(acceptData), &out, io.Discard, func(k string) string { return leadValues[k] }); err != nil {
+		t.Fatal(err)
+	}
+	finish.DeliveryID = v.DeliveryID
+	finish.AcceptanceID = accept.OperationID
 	data, _ = json.Marshal(finish)
 	w := accessRequest(handler, "POST", "/v1/collaboration/finish", leadToken, "", string(data), nil)
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil {
@@ -543,7 +588,7 @@ func TestCollaborationExecutionManagerCloseSettlesAndReleases(t *testing.T) {
 }
 
 func TestCollaborationCLIRequiresStableWriteIDBeforeIO(t *testing.T) {
-	for _, action := range []string{"launch", "checkpoint", "delivery", "start", "finish", "stop", "pause", "continue", "reconcile", "constraints"} {
+	for _, action := range []string{"launch", "checkpoint", "delivery", "acceptance", "request_changes", "start", "finish", "stop", "pause", "continue", "reconcile", "constraints"} {
 		t.Run(action, func(t *testing.T) {
 			err := runCollaborationCLI(t.Context(), []string{action, "--assignment", "assignment"}, nil, io.Discard, io.Discard, func(k string) string {
 				if k != "TEAMX_ENDPOINT" && k != "TEAMX_ROOM_ID" {

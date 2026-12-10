@@ -13,8 +13,9 @@ import (
 )
 
 type collaborationCoordinationRequest struct {
-	Task   taskapi.TaskRef `json:"task,omitempty"`
-	Target string          `json:"target_membership,omitempty"`
+	QuestionOwner *MemberIdentity `json:"question_owner,omitempty"`
+	Task          taskapi.TaskRef `json:"task,omitempty"`
+	Target        string          `json:"target_membership,omitempty"`
 	ServiceInfo
 	Caller             Caller `json:"caller"`
 	AssignmentID       string `json:"assignment_id"`
@@ -137,31 +138,43 @@ func (m *roomManager) coordinateCollaboration(ctx context.Context, req collabora
 		}
 		return callRoomWrite[PostReceipt](ctx, svc.room, msg)
 	}
+	owner := a.Worker // Historical callers without question_owner retain worker semantics.
+	if req.QuestionOwner != nil {
+		owner = *req.QuestionOwner
+	} else if action == "question" && isLead {
+		owner = lead
+	}
+	if owner != a.Worker && owner != lead || !human && !isLead && owner != caller {
+		return nil, ErrIdentity
+	}
 	if action == "question" {
-		if !own || !svc.collaborationAdmitted(a.Worker) || !handlingText(req.Text) {
+		if caller != owner || !svc.collaborationAdmitted(owner) || a.Phase != "prepared" || !handlingText(req.Text) {
 			return nil, ErrIdentity
 		}
-		if err = svc.store.initReferenceFollowups(a.Worker); err != nil {
+		if err = svc.store.initReferenceFollowups(owner); err != nil {
 			return nil, err
 		}
-		u, err := svc.store.ensureAssignmentFollowup(a.Worker, a.ID, req.TurnNumber)
+		u, err := svc.store.ensureAssignmentFollowup(owner, a.ID, req.TurnNumber)
 		if err != nil {
 			return nil, err
 		}
-		u, q, err := svc.store.prepareFollowupQuestion(a.Worker, followupQuestionChange{followupCommand: followupCommand{ObjectRef: u.ObjectRef, UnitRef: u.Ref, Revision: u.Revision, TurnNumber: req.TurnNumber}, Text: req.Text})
+		u, q, err := svc.store.prepareFollowupQuestion(owner, followupQuestionChange{followupCommand: followupCommand{ObjectRef: u.ObjectRef, UnitRef: u.Ref, Revision: u.Revision, TurnNumber: req.TurnNumber}, Text: req.Text})
 		if err != nil {
 			return nil, err
 		}
-		_, err = callRoomWrite[PostReceipt](ctx, svc.room, AppendDirectedMessage{RoomIdentity: req.RoomIdentity, Caller: agentCallerIdentity(a.Worker), ClientMessageID: q.ClientMessageID + "-lead", Text: q.Text, Directed: RoomDirected{Targets: []string{lead.MembershipID}, Category: "attention_required", SourceRef: "assignment:" + a.ID, ArtifactRefs: []string{q.Ref, u.ObjectRef, u.Ref}}})
+		if owner == lead {
+			return u, nil // The lead publishes its saved original question explicitly.
+		}
+		_, err = callRoomWrite[PostReceipt](ctx, svc.room, AppendDirectedMessage{RoomIdentity: req.RoomIdentity, Caller: agentCallerIdentity(owner), ClientMessageID: q.ClientMessageID + "-lead", Text: q.Text, Directed: RoomDirected{Targets: []string{lead.MembershipID}, Category: "attention_required", SourceRef: "assignment:" + a.ID, ArtifactRefs: []string{q.Ref, u.ObjectRef, u.Ref}}})
 		return u, err
 	}
 	// Never impersonate the worker at the private matters API. This trusted
 	// adapter loads the original owner and permits only saved question content.
 	svc.store.mu.Lock()
-	u, err := svc.store.loadUnitLocked(a.Worker, req.ObjectRef, req.UnitRef)
+	u, err := svc.store.loadUnitLocked(owner, req.ObjectRef, req.UnitRef)
 	svc.store.mu.Unlock()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load original collaboration question: %w", err)
 	}
 	if u.AssignmentID != a.ID {
 		return nil, ErrIdentity
@@ -187,10 +200,10 @@ func (m *roomManager) coordinateCollaboration(ctx context.Context, req collabora
 			return nil, e
 		}
 		if receipt, ok := state.FollowupNoticeReceipts[q.ClientMessageID]; ok {
-			if receipt.Author != (Author{Kind: "agent", ID: a.Worker.AgentID}) || receipt.MembershipID != a.Worker.MembershipID || receipt.Digest != noticeDigest(q.Text) {
+			if receipt.Author != (Author{Kind: "agent", ID: owner.AgentID}) || receipt.MembershipID != owner.MembershipID || receipt.Digest != noticeDigest(q.Text) {
 				return nil, ErrIdentity
 			}
-			if e = svc.store.linkSavedQuestion(a.Worker, u.ObjectRef, u.Ref, q.Ref, receipt.Seq); e != nil {
+			if e = svc.store.linkSavedQuestion(owner, u.ObjectRef, u.Ref, q.Ref, receipt.Seq); e != nil {
 				return nil, e
 			}
 			return PostReceipt{RoomIdentity: req.RoomIdentity, Seq: receipt.Seq, ClientMessageID: q.ClientMessageID}, nil
@@ -198,12 +211,12 @@ func (m *roomManager) coordinateCollaboration(ctx context.Context, req collabora
 		if a.Phase != "prepared" {
 			return nil, ErrBusy
 		}
-		receipt, e := callRoomWrite[PostReceipt](ctx, svc.room, PostMessage{RoomIdentity: req.RoomIdentity, Caller: agentCallerIdentity(a.Worker), ClientMessageID: q.ClientMessageID, Text: q.Text, FollowupNotice: true, controlledQuestion: true})
+		receipt, e := callRoomWrite[PostReceipt](ctx, svc.room, PostMessage{RoomIdentity: req.RoomIdentity, Caller: agentCallerIdentity(owner), ClientMessageID: q.ClientMessageID, Text: q.Text, FollowupNotice: true, controlledQuestion: true})
 		if e != nil {
-			return nil, e
+			return nil, fmt.Errorf("publish original collaboration question: %w", e)
 		}
-		if e = svc.store.linkSavedQuestion(a.Worker, u.ObjectRef, u.Ref, q.Ref, receipt.Seq); e != nil {
-			return nil, e
+		if e = svc.store.linkSavedQuestion(owner, u.ObjectRef, u.Ref, q.Ref, receipt.Seq); e != nil {
+			return nil, fmt.Errorf("link original collaboration question: %w", e)
 		}
 		return receipt, nil
 	case "reply":
@@ -234,12 +247,12 @@ func (m *roomManager) coordinateCollaboration(ctx context.Context, req collabora
 		if !human || req.SourceSeq == 0 {
 			return nil, ErrIdentity
 		}
-		if err = svc.syncCollaborationAnswers(ctx, a.Worker, lead); err != nil {
+		if err = svc.syncCollaborationAnswers(ctx, owner, lead); err != nil {
 			return nil, err
 		}
 		svc.store.mu.Lock()
 		defer svc.store.mu.Unlock()
-		u, err = svc.store.loadUnitLocked(a.Worker, u.ObjectRef, u.Ref)
+		u, err = svc.store.loadUnitLocked(owner, u.ObjectRef, u.Ref)
 		if err != nil {
 			return nil, err
 		}
@@ -339,6 +352,9 @@ func (s *service) syncCollaborationAnswers(ctx context.Context, worker, lead Mem
 					if len(q.Answers) != 0 {
 						continue
 					}
+					if worker == lead {
+						continue
+					}
 					_, e = callRoomWrite[PostReceipt](ctx, s.room, AppendDirectedMessage{RoomIdentity: worker.RoomIdentity, Caller: agentCallerIdentity(worker), ClientMessageID: q.ClientMessageID + "-lead", Text: q.Text, Directed: RoomDirected{Targets: []string{lead.MembershipID}, Category: "attention_required", SourceRef: "assignment:" + unit.AssignmentID, ArtifactRefs: []string{q.Ref, unit.ObjectRef, unit.Ref}}})
 					if e != nil {
 						return e
@@ -416,6 +432,11 @@ func (s *service) syncCollaborationAnswers(ctx context.Context, worker, lead Mem
 }
 
 func (s *service) syncAllCollaborationAnswers(ctx context.Context) error {
+	if s.collaborationLead != (MemberIdentity{}) {
+		if err := s.syncCollaborationAnswers(ctx, s.collaborationLead, s.collaborationLead); err != nil {
+			return err
+		}
+	}
 	for _, r := range s.collaborationExecutions() {
 		if err := s.syncCollaborationAnswers(ctx, r.Worker(), r.Lead()); err != nil {
 			return err

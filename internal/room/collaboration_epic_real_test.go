@@ -514,6 +514,7 @@ func TestCollaborationEpicRealCoding(t *testing.T) {
 		req.ExpectedRevision = delivered.ControlRevision
 		req.OperationID = "accept-" + req.AssignmentID
 		req.Action = taskapi.CloseCompleted
+		req = collaborationTestAccept(t, m, req)
 		finished := collaborationExecutionOperation(t, m, "finish", req)
 		if finished.Phase != "completed" {
 			t.Fatal(finished)

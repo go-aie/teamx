@@ -159,6 +159,7 @@ type PrivateClaims interface {
 }
 
 type Delivery struct {
+	Notes            []string            `json:"notes,omitempty"`
 	Base             string              `json:"base"`
 	Branch           string              `json:"branch"`
 	Commit           string              `json:"commit"`

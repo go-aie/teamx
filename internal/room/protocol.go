@@ -40,7 +40,8 @@ type ListMembers struct{ RoomIdentity }
 // It never joins a member, advances its cursor or changes the Room revision.
 type AttachMember struct {
 	MemberIdentity
-	Target actorx.Addr
+	Target        actorx.Addr
+	settledTarget actorx.Addr // host CAS, only after the prior target was physically joined
 }
 
 type MemberInfo struct {

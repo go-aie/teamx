@@ -6,6 +6,9 @@
 
 | 记录 | 范围 |
 | --- | --- |
+| [协作验收闭环 P2b](collaboration-acceptance-p2b.zh.md) | 准确交付验收、原 finish 门禁、补充核验／返工、版本修订、稳定回执与原成员恢复；真实组合验收留 P5 |
+| [协作能力与原问题 P2a](collaboration-capability-questions-p2a.zh.md) | 新 launch 的 Lead 准备、撤权与人工控制保护、旧房间显式配置事件、Lead 原问题及真实答复归属；验收写入和组合验收留后续 |
+| [协作状态事实 P1](collaboration-progress-p1.zh.md) | 共用阶段／运行状态／原因与责任人、完整身份和历史、scope／ready 来源及派发解释；human view／Lead overview 同源，能力准备／验收闭环及 UI 留后续 |
 | [协作负责人启动、交付交接与续租诊断修复](collaboration-lifecycle-recovery.zh.md) | 按保存意图运行负责人、交付后定向报告、整体／成员暂停和重启边界、续租分类与原操作只读核对；隔离组件及 race 验证，现有服务恢复另验 |
 | [协作发起链路组合验收](collaboration-launch-acceptance.zh.md) | L3：正常库／空库／中断恢复组合、生产浏览器和同模型六次真实 DSH；补全 scope 数组及任务根帮助，真实平台与产物升级仍独立验收 |
 | [协作同来源跨 ID 防重复](collaboration-launch-intent.zh.md) | L2b：原创建锁内两次复查同来源意图、冲突返回原 launch／Room、保留原 ID 恢复和新 human 消息启动；历史多候选只读查询，组合验收留 L3 |

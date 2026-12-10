@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/go-aie/actorx"
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
@@ -25,15 +26,20 @@ type collaborationExecutionRequest struct {
 	Preset             string          `json:"preset,omitempty"`
 	MaxParallelWorkers int             `json:"max_parallel_workers,omitempty"`
 	ServiceInfo
-	Caller           Caller                      `json:"caller"`
-	AssignmentID     string                      `json:"assignment_id"`
-	OperationID      string                      `json:"operation_id,omitempty"`
-	ExpectedRevision uint64                      `json:"expected_revision,omitempty"`
-	Checkpoint       taskapi.Checkpoint          `json:"checkpoint,omitempty"`
-	Waiting          string                      `json:"waiting,omitempty"`
-	Delivery         *taskapi.Delivery           `json:"delivery,omitempty"`
-	Action           taskapi.Action              `json:"action,omitempty"`
-	Dependencies     []taskapi.DependencyVersion `json:"dependencies,omitempty"`
+	Caller               Caller                         `json:"caller"`
+	AssignmentID         string                         `json:"assignment_id"`
+	OperationID          string                         `json:"operation_id,omitempty"`
+	Acceptance           *collaboration.AcceptanceInput `json:"acceptance,omitempty"`
+	Technical            *collaboration.TechnicalInput  `json:"request_changes,omitempty"`
+	DeliveryID           string                         `json:"delivery_id,omitempty"`
+	AcceptanceID         string                         `json:"acceptance_id,omitempty"`
+	SupersedesDeliveryID string                         `json:"supersedes_delivery_id,omitempty"`
+	ExpectedRevision     uint64                         `json:"expected_revision,omitempty"`
+	Checkpoint           taskapi.Checkpoint             `json:"checkpoint,omitempty"`
+	Waiting              string                         `json:"waiting,omitempty"`
+	Delivery             *taskapi.Delivery              `json:"delivery,omitempty"`
+	Action               taskapi.Action                 `json:"action,omitempty"`
+	Dependencies         []taskapi.DependencyVersion    `json:"dependencies,omitempty"`
 }
 type collaborationExecutionFile struct {
 	RoomIdentity
@@ -246,7 +252,9 @@ func (s *service) settleCollaborationWorker(ctx context.Context, id MemberIdenti
 		return exit.Reason
 	}
 	if s.settleCollaborationTools != nil {
-		return s.settleCollaborationTools(ctx, id)
+		if err := s.settleCollaborationTools(ctx, id); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -345,7 +353,7 @@ func (m *roomManager) startCollaborationExecution(req collaborationExecutionRequ
 		m.mu.Unlock()
 		return collaboration.ExecutionView{}, ErrBusy
 	}
-	if e = m.bindCollaborationWorkerToolLocked(req, d, selected); e != nil {
+	if e = m.bindCollaborationMemberToolLocked(req, d, selected.Worker); e != nil {
 		m.mu.Unlock()
 		return collaboration.ExecutionView{}, e
 	}
@@ -388,16 +396,30 @@ func (m *roomManager) startCollaborationExecution(req collaborationExecutionRequ
 // The selected repository account is part of the explicit execution scope.
 // Bind only its declared tool through the original owner before acquiring a
 // claim. Never inherit sibling tools, action grants or notification inputs.
-func (m *roomManager) bindCollaborationWorkerToolLocked(req collaborationExecutionRequest, d collaboration.Definition, selected collaborationMemberRecord) error {
+func (m *roomManager) bindCollaborationMemberToolLocked(req collaborationExecutionRequest, d collaboration.Definition, member MemberIdentity) error {
+	if member.RoomIdentity != req.RoomIdentity || d.Lead.RoomIdentity != req.RoomIdentity {
+		return ErrIdentity
+	}
 	typ, ok := m.platformCatalog.Types().LookupType(d.Root.Provider)
 	if !ok || typ.ToolType == "" {
 		return taskapi.ErrUnsupported
+	}
+	source, ok := m.platformCatalog.TaskSource(d.Root.Provider)
+	if !ok || source.Claims == nil || source.Deliveries == nil || source.WorkspaceVersion == nil {
+		return taskapi.ErrUnsupported
+	}
+	if _, err := m.toolDefinition(typ.ToolType); err != nil {
+		return err
 	}
 	f, err := m.readToolBindingsLocked(req.RoomIdentity)
 	if err != nil {
 		return err
 	}
-	b := tool.Binding{AgentID: selected.Worker.AgentID, MembershipID: selected.Worker.MembershipID, Tool: typ.ToolType, PlatformID: d.PlatformID}
+	account, _, err := m.resolvePlatformAccountLocked(req.RoomIdentity, d.PlatformID, d.Root.Provider)
+	if err != nil || account.PlatformVersion != d.PlatformVersion || account.Identity.Instance != d.Root.Instance {
+		return ErrConflict
+	}
+	b := tool.Binding{AgentID: member.AgentID, MembershipID: member.MembershipID, Tool: typ.ToolType, PlatformID: d.PlatformID}
 	for _, old := range f.Disabled {
 		if old.AgentID == b.AgentID && old.MembershipID == b.MembershipID && old.Tool == b.Tool {
 			return ErrConflict // A saved revocation is never undone by dispatch.
@@ -405,7 +427,7 @@ func (m *roomManager) bindCollaborationWorkerToolLocked(req collaborationExecuti
 	}
 	for _, old := range f.Bindings {
 		if old.AgentID == b.AgentID && old.MembershipID == b.MembershipID && old.Tool == b.Tool {
-			if old.PlatformID != b.PlatformID {
+			if old.PlatformID != b.PlatformID || old.PlatformGeneration != account.Generation {
 				return ErrConflict
 			}
 			return nil
@@ -486,7 +508,7 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 		identity := MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}
 		lead = identity == config.Collaboration.Definition.Lead
 		worker := identity == snapshot.Assignment.Worker
-		if (!worker && !lead) || (lead && action != "status" && action != "finish") || (worker && action == "finish") {
+		if (!worker && !lead) || (lead && action != "status" && action != "finish" && action != "acceptance" && action != "request_changes") || (worker && (action == "finish" || action == "acceptance" || action == "request_changes")) {
 			return collaboration.ExecutionView{}, ErrIdentity
 		}
 	}
@@ -496,6 +518,10 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 	// Mutation work is owned by the service, independent of HTTP disconnects.
 	use, cancel := context.WithTimeout(context.Background(), serviceShutdownTimeout)
 	defer cancel()
+	by := req.Caller.ID
+	if req.Caller.Kind == "agent" {
+		by = "agent:" + req.Caller.ID + "/" + req.Caller.MembershipID
+	}
 	switch action {
 	case "status":
 	case "pause", "continue", "reconcile":
@@ -529,7 +555,38 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 		if req.Delivery == nil {
 			e = ErrRequest
 		} else {
-			e = runner.Deliver(use, req.OperationID, *req.Delivery)
+			revision := req.ExpectedRevision
+			if req.SupersedesDeliveryID == "" {
+				revision = 0
+			}
+			e = runner.DeliverRevision(use, req.OperationID, by, revision, req.SupersedesDeliveryID, *req.Delivery)
+		}
+	case "acceptance":
+		if req.Acceptance == nil {
+			e = ErrRequest
+		} else {
+			e = runner.Accept(use, req.OperationID, by, req.ExpectedRevision, *req.Acceptance)
+		}
+	case "request_changes":
+		if req.Technical != nil && req.Technical.QuestionRef != "" && !slices.ContainsFunc(snapshot.TechnicalRequests, func(q collaboration.TechnicalRequest) bool { return q.ID == req.OperationID }) {
+			m.mu.Lock()
+			j, err := m.loadCollaborationJournal(req.RoomIdentity)
+			state, readErr := readPublishedRoom(m.roomDir(req.RoomID), req.RoomIdentity)
+			var qs []collaborationQuestionView
+			if err == nil && readErr == nil {
+				qs, err = m.collaborationQuestionsLocked(req.RoomIdentity, j, state)
+			}
+			m.mu.Unlock()
+			if err != nil || readErr != nil || !slices.ContainsFunc(qs, func(q collaborationQuestionView) bool {
+				return q.AssignmentID == req.AssignmentID && q.Question.Ref == req.Technical.QuestionRef
+			}) {
+				return snapshot.View(), ErrIdentity
+			}
+		}
+		if req.Technical == nil {
+			e = ErrRequest
+		} else {
+			e = runner.RequestChanges(use, req.OperationID, by, req.ExpectedRevision, *req.Technical)
 		}
 	case "finish":
 		if req.Caller.Kind != "human" && !lead {
@@ -539,7 +596,7 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 			if lead {
 				by = "agent:" + req.Caller.ID + "/" + req.Caller.MembershipID
 			}
-			e = runner.Finish(use, req.OperationID, by, req.Action)
+			e = runner.Finish(use, req.OperationID, by, req.Action, req.DeliveryID, req.AcceptanceID)
 		}
 	case "stop":
 		if req.Caller.Kind != "human" {
@@ -598,6 +655,32 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 				defer m.mu.Unlock()
 				return m.collaborationStartAllowed(req.RoomIdentity, selected.Task)
 			},
+			CheckTechnical: func() error {
+				m.mu.Lock()
+				defer m.mu.Unlock()
+				control, err := m.loadCollaborationControl(req.RoomIdentity)
+				if err != nil {
+					return err
+				}
+				if control.Paused || control.Ended || control.Pending != "" || slices.Contains(control.Stopped, selected.Task) {
+					return ErrBusy
+				}
+				journal, err := m.loadCollaborationJournal(req.RoomIdentity)
+				if err != nil {
+					return err
+				}
+				if !slices.ContainsFunc(journal.Assignments, func(a collaborationMemberRecord) bool {
+					return a.ID == selected.ID && a.Phase == "prepared" && a.Worker == selected.Worker
+				}) {
+					return ErrIdentity
+				}
+				memberDefinition := d
+				memberDefinition.Lead = selected.Worker
+				if reason := m.collaborationLeadToolReasonLocked(memberDefinition); reason != "" {
+					return collaborationLeadPreparationError(reason)
+				}
+				return nil
+			},
 			Coordinate: func(ctx context.Context) error { return svc.syncCollaborationAnswers(ctx, selected.Worker, d.Lead) },
 			Save:       func(v collaboration.Execution) error { return m.saveCollaborationExecution(req.RoomIdentity, v) },
 			Handoff: func(ctx context.Context, v collaboration.Execution) (uint64, error) {
@@ -636,8 +719,35 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 				}
 				return svc.settleCollaborationWorker(ctx, selected.Worker)
 			},
+			TechnicalReady: func(ctx context.Context, v collaboration.Execution, q collaboration.TechnicalRequest) (uint64, error) {
+				var previous actorx.Addr
+				if v.LocalSettled {
+					target := svc.target(selected.Worker.MembershipID)
+					if !target.IsZero() {
+						if _, err := target.Call[MemberStatus](ctx, InspectMember{selected.Worker}); err != nil {
+							exit, waitErr := target.Wait(ctx)
+							if waitErr != nil {
+								return 0, waitErr
+							}
+							if exit.Reason != nil {
+								return 0, exit.Reason
+							}
+							previous = target
+						}
+					}
+				}
+				if err := m.attachCollaborationMember(req.RoomIdentity, selected.ID, svc, previous); err != nil {
+					return 0, err
+				}
+				caller := Caller{Author: Author{Kind: "human", ID: q.Reviewer}}
+				if q.Reviewer == "agent:"+d.Lead.AgentID+"/"+d.Lead.MembershipID {
+					caller = Caller{Author: Author{Kind: "agent", ID: d.Lead.AgentID}, MembershipID: d.Lead.MembershipID}
+				}
+				receipt, err := callRoomWrite[PostReceipt](ctx, svc.room, AppendDirectedMessage{RoomIdentity: req.RoomIdentity, Caller: caller, ClientMessageID: collaborationDerivedID("technical", q.ID, selected.ID), Text: fmt.Sprintf("Technical request %s (%s) for Assignment %s, delivery %s. Retain the original scope, input proofs and Session. Submit an explicit delivery revision after this work.\n%s", q.ID, q.Kind, selected.ID, q.DeliveryID, q.Summary), Directed: RoomDirected{Targets: []string{selected.Worker.MembershipID}, Category: "message", SourceRef: "assignment:" + selected.ID}})
+				return receipt.Seq, err
+			},
 			DeliveryReady: func(ctx context.Context, v collaboration.Execution) error {
-				_, e := callRoomWrite[PostReceipt](ctx, svc.room, AppendRoomEvent{RoomIdentity: req.RoomIdentity, Event: RoomEvent{ID: "assignment-delivery-" + selected.ID, Kind: "delivery_ready", OperationID: v.DeliveryID, ResultVersion: 1, ResultRef: "assignment:" + selected.ID, Targets: []string{d.Lead.MembershipID}, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: "Assignment delivery saved; remote versions and technical acceptance are still pending.", CreatedAt: v.DeliveryAt})
+				_, e := callRoomWrite[PostReceipt](ctx, svc.room, AppendRoomEvent{RoomIdentity: req.RoomIdentity, Event: RoomEvent{ID: collaborationDerivedID("delivery", v.DeliveryID, selected.ID), Kind: "delivery_ready", OperationID: v.DeliveryID, ResultVersion: 1, ResultRef: "assignment:" + selected.ID, Targets: []string{d.Lead.MembershipID}, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: "Assignment delivery saved; remote versions and technical acceptance are still pending.", CreatedAt: v.DeliveryAt})
 				return e
 			},
 			Attention: func(ctx context.Context, v collaboration.Execution) error {

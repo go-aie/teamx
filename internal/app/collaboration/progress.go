@@ -13,7 +13,7 @@ func (r *Runner) CheckProgress(ctx context.Context, now time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e := &r.record
-	if e.Paused || e.Terminal() || e.Delivery != nil || e.LastProgressAt.IsZero() || r.host.Attention == nil {
+	if e.Paused || e.Terminal() || e.Delivery != nil && e.TechnicalID == "" || e.LastProgressAt.IsZero() || r.host.Attention == nil {
 		return nil
 	}
 	if !e.ProgressAlertPending && now.Sub(e.LastProgressAt) < NoProgressInterval {

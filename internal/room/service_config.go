@@ -18,6 +18,7 @@ import (
 // concrete until an actual second backend defines its own configuration.
 type serviceConfig struct {
 	commandExecution   command.Run // current service release; independent of retained Agent execution
+	collaborationLead  MemberIdentity
 	collaborationRun   *collaboration.Runner
 	platformBinDir     string // Physical control-plane release; independent of saved Session execution.
 	platformTempRoot   string // Space-owned tool/CLI temporary material in restricted deployments.

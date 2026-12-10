@@ -58,8 +58,8 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   const attention=$('collaboration-attention');attention.hidden=!pending.length;attention.textContent=`待你答复 ${pending.length}`;
   const integration=tasks().find(t=>t.ref.native_id===view.scope.integration.native_id),a=integration&&latest(integration.ref),e=execution(a);
   const sourceStale=view.stale||!state.catalogConnected||!state.connected;
-  const success=!sourceStale&&!view.control.pending&&view.status==='prepared'&&leaf.length>0&&completed===leaf.length&&!leaf.some(t=>t.review_pending)&&!pending.length&&view.assignments.every(a=>a.phase==='archived'||execution(a)?.phase==='completed'&&execution(a)?.local_settled)&&e?.phase==='completed'&&e.local_settled&&e.delivery&&e.verification?.commit===e.delivery.commit&&e.accepted_by&&e.delivery.verification_refs?.length&&!e.delivery.unverified?.length;
-  $('collaboration-final').textContent=success?`任务与集成交付已完成 · ${e.delivery.branch} · ${e.delivery.commit}\n验证记录：${e.delivery.verification_refs.join('；')}\n未验项：${e.delivery.unverified?.join('；')||'执行者未列出；实际验证范围见记录'}\n操作范围：${view.scope.operation_scope.join('、')}。目标分支合入／部署未执行。`:`整体尚未完成${sourceStale?' · 来源待同步':leaf.some(t=>t.review_pending)||view.executions?.some(e=>e.phase==='submitted')?' · 等待评审':pending.length?' · 等待答复':' · 以原生任务、执行结清和集成验证为准'}`;
+  const success=!sourceStale&&!view.control.pending&&view.status==='prepared'&&leaf.length>0&&completed===leaf.length&&!leaf.some(t=>t.review_pending)&&!pending.length&&view.assignments.every(a=>a.phase==='archived'||execution(a)?.phase==='completed'&&execution(a)?.local_settled)&&e?.phase==='completed'&&e.local_settled&&e.delivery&&e.verification?.commit===e.delivery.commit&&e.accepted_by&&e.delivery.verification_refs?.length&&(e.delivery_accepted??!e.delivery.unverified?.length);
+  $('collaboration-final').textContent=success?`任务与集成交付已完成 · ${e.delivery.branch} · ${e.delivery.commit}\n验证记录：${e.delivery.verification_refs.join('；')}\n${e.current_acceptance_id?'原交付未验项（处理结论见验收记录）':'未验项'}：${e.delivery.unverified?.join('；')||'执行者未列出；实际验证范围见记录'}\n操作范围：${view.scope.operation_scope.join('、')}。目标分支合入／部署未执行。`:`整体尚未完成${sourceStale?' · 来源待同步':leaf.some(t=>t.review_pending)||view.executions?.some(e=>e.phase==='submitted')?' · 等待评审':pending.length?' · 等待答复':' · 以原生任务、执行结清和集成验证为准'}`;
  }
  function renderControls(){
   const controls=$('collaboration-controls');controls.replaceChildren();
@@ -98,12 +98,12 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
  function renderQuestions(a){
   const box=$('collaboration-questions');box.replaceChildren();
   for(const item of questions(a?.id).filter(q=>q.assignment_id===a?.id)){
-   const q=item.question,section=node('section');section.className='collaboration-question';section.append(node('h3',q.answers?.length?'已保存答复':'需要你确认'),node('p',q.text),node('p',`来源：${workerLabel(view.assignments.find(a=>a.id===item.assignment_id))} · ${title(task())} · 原消息 #${q.room_seq}`,'muted'));
+   const q=item.question,section=node('section');section.className='collaboration-question';section.append(node('h3',q.answers?.length?'已保存答复':'需要你确认'),node('p',q.text),node('p',`来源：${item.question_owner?.membership_id===view.scope?.lead?.membership_id?'负责人':workerLabel(view.assignments.find(a=>a.id===item.assignment_id))} · ${title(task())} · 原消息 #${q.room_seq}`,'muted'));
    if(q.answers?.length){section.append(node('p',q.answers.map(a=>`${a.message.author.id}：${a.message.text}`).join('\n')));}
    else{
     const name=JSON.stringify(['teamx.collaboration.answer',state.installationID,state.operator,room()?.room_instance,item.assignment_id,q.question_ref]);
     const input=node('textarea');input.id='collaboration-answer-'+q.question_ref;input.rows=3;input.className='field-control';input.setAttribute('aria-label','答复：'+q.text);input.value=recall(name)||'';input.addEventListener('input',()=>remember(name,input.value));
-    const submit=button('保存并返回原执行者',async()=>{if(!input.value.trim())return;const text=input.value;if(await write('reply',{assignment_id:item.assignment_id,object_ref:item.object_ref,unit_ref:item.unit_ref,question_ref:q.question_ref,text}))remember(name,'');},'collaboration-answer-submit-'+q.question_ref);submit.disabled=busy||detailLoading||!state.connected;section.append(input,submit,node('p','此处保存业务答复。工具或平台授权请使用执行活动中的原申请入口；技术评审和转述不会授予权限。','muted'));
+    const submit=button('保存并返回提问者',async()=>{if(!input.value.trim())return;const text=input.value;if(await write('reply',{assignment_id:item.assignment_id,question_owner:item.question_owner,object_ref:item.object_ref,unit_ref:item.unit_ref,question_ref:q.question_ref,text}))remember(name,'');},'collaboration-answer-submit-'+q.question_ref);submit.disabled=busy||detailLoading||!state.connected;section.append(input,submit,node('p','此处保存业务答复。工具或平台授权请使用执行活动中的原申请入口；技术评审和转述不会授予权限。','muted'));
    }
    box.append(section);
   }
@@ -256,7 +256,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   const previewBox=node('div');previewBox.id='collaboration-preview-result';form.append(previewBox);
   form.append(field('最多同时执行几项任务','collaboration-parallel','number',String(options.default_parallel)));
   $('collaboration-parallel').min='1';$('collaboration-parallel').max=String(options.max_parallel);
-  form.append(node('p','按任务需要创建执行者，只发布任务分支，不合入目标分支或部署。','muted'));
+  form.append(node('p','负责人将启用本次所选平台工具以检查交付。按任务需要创建执行者，只发布任务分支，不合入目标分支或部署。','muted'));
   const advanced=node('details');advanced.className='collaboration-create-options';advanced.id='collaboration-create-advanced';advanced.append(node('summary','更多设置'));
   for(const [label,id,type,value]of [['协作名称（默认使用任务名称）','name','text',''],['任务分支范围','branches','text','task/*'],['启动方式','mode','select',''],['自定义团队（可选）','team','select',''],['负责人角色','lead','select',''],['工作角色','worker','select','']])advanced.append(field(label,'collaboration-'+id,type,value));
   form.append(advanced);
@@ -321,10 +321,12 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
     ws=await request('/v1/workspace?'+q);
    }
    if(ws.operation?.status!=='completed')throw new Error('工作区仍在准备。稍后点击“核对并继续原创建”。');
+   const preparedControl=await call('prepare-lead',{operation_id:c.create_id},c.room);
+   if(preparedControl.paused||preparedControl.dispatch_paused||preparedControl.ended||preparedControl.pending)throw new Error('协作已有人工暂停、结束或待核对的控制，请使用原协作控制入口处理。');
    let v=await call('view',{},c.room);
    let a;
    if(c.mode==='dispatch'){
-    c.dispatch_revision??=v.control.revision;remember(pendingKey(),{creation:c});
+    c.dispatch_revision=preparedControl.receipts?.[c.start_id]?.expected_revision??v.control.revision;remember(pendingKey(),{creation:c});
     await call('control',{action:'dispatch',preset:v.presets[0].id,operation_id:c.start_id,expected_revision:c.dispatch_revision},c.room);
    }else{
     a=v.assignments.find(a=>a.prepare_id===c.prepare_id);

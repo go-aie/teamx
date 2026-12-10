@@ -1,0 +1,210 @@
+package room
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/platform/tool"
+)
+
+type collaborationProgressView struct {
+	questions []collaborationQuestionView // endpoint-private decoration, never serialized to Lead
+	collaborationView
+	Tasks      []collaborationTaskView `json:"tasks"`
+	Progress   collaboration.Progress  `json:"progress"`
+	ObservedAt time.Time               `json:"observed_at"`
+	Stale      bool                    `json:"stale"`
+}
+
+func (m *roomManager) collaborationProjection(req collaborationUIRequest) (collaborationUIView, error) {
+	m.mu.Lock()
+	err := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller)
+	m.mu.Unlock()
+	if err != nil {
+		return collaborationUIView{}, err
+	}
+	facts, err := m.readCollaborationProgress(context.Background(), req.RoomIdentity)
+	if err != nil {
+		return collaborationUIView{}, err
+	}
+	v, err := m.collaborationHumanProjection(req, facts.collaborationView, facts.questions)
+	if err != nil {
+		return v, err
+	}
+	v.collaborationView, v.Tasks, v.ObservedAt, v.Stale = facts.collaborationView, facts.Tasks, facts.ObservedAt, facts.Stale
+	v.Progress = &facts.Progress
+	return v, nil
+}
+
+// Called only after the endpoint has authenticated its human or exact lead.
+// All source and capability reads are local; runtime inspection has a bounded
+// timeout and happens outside the catalog lock, through the original actor.
+func (m *roomManager) readCollaborationProgress(ctx context.Context, id RoomIdentity) (collaborationProgressView, error) {
+	m.mu.Lock()
+	v, in, svc, err := m.collaborationProgressInputLocked(id)
+	m.mu.Unlock()
+	if err != nil {
+		return v, err
+	}
+	in.Runtime = map[MemberIdentity]string{}
+	if svc != nil {
+		for _, a := range in.Assignments {
+			if a.Phase == "archived" {
+				continue
+			}
+			target := svc.target(a.Worker.MembershipID)
+			if target.IsZero() {
+				continue
+			}
+			use, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+			status, e := target.Call[MemberStatus](use, InspectMember{a.Worker})
+			cancel()
+			if e != nil {
+				continue
+			}
+			state := "unknown"
+			switch {
+			case status.Active:
+				state = "running"
+			case status.Status == "waiting":
+				state = "queued"
+			case status.Status == "idle" || status.Status == "paused" || status.Status == "budget_exhausted" || status.Status == "backend_blocked" || status.Status == "checkpoint_failed":
+				state = "idle"
+			}
+			in.Runtime[a.Worker] = state
+		}
+	}
+	in.Now = time.Now().UTC()
+	in.RuntimeObservedAt = in.Now
+	v.Progress = collaboration.ProjectProgress(in)
+	v.Stale, v.ObservedAt = v.Progress.Freshness.Stale, v.Progress.Freshness.ObservedAt
+	return v, nil
+}
+
+func (m *roomManager) collaborationProgressInputLocked(id RoomIdentity) (collaborationProgressView, collaboration.ProgressInput, *service, error) {
+	v := collaborationProgressView{Tasks: []collaborationTaskView{}, Stale: true}
+	in := collaboration.ProgressInput{}
+	base, runs, err := m.readCollaborationFactsLocked(id)
+	if err != nil {
+		return v, in, nil, err
+	}
+	if base.Scope == nil {
+		return v, in, nil, ErrIdentity
+	}
+	v.collaborationView = base
+	in.Definition = *base.Scope
+	in.Assignments = base.Assignments
+	in.JournalRevision = base.Revision
+	control, err := m.loadCollaborationControl(id)
+	if err != nil {
+		return v, in, nil, err
+	}
+	in.ControlRevision = control.Revision
+	in.DispatchPaused = control.DispatchPaused
+	in.DispatchDisabled = !control.DispatchEnabled
+	in.Paused, in.Ended, in.Stopped = control.Paused, control.Ended, control.Stopped
+	in.Executions = runs
+	if d := m.collaborationDispatchers[id]; d != nil {
+		in.Scope = d.observation
+		in.SourceError = d.scopeError
+		in.ReadyAt = d.readyAt
+		in.Dispatch = slices.Clone(d.decisions)
+		if d.Error != "" {
+			in.DispatchError = "dispatch_failed"
+		}
+		for _, t := range in.Scope.Tasks {
+			if slices.Contains(base.Scope.Tasks, t.Ref) {
+				v.Tasks = append(v.Tasks, m.collaborationTaskProjection(t))
+			}
+		}
+	}
+	in.LeadToolReason = m.collaborationLeadToolReasonLocked(in.Definition)
+	j, err := m.loadCollaborationJournal(id)
+	if err != nil {
+		return v, in, nil, err
+	}
+	state, err := readPublishedRoom(m.roomDir(id.RoomID), id)
+	if err != nil {
+		return v, in, nil, err
+	}
+	questions, err := m.collaborationQuestionsLocked(id, j, state)
+	if err != nil {
+		return v, in, nil, err
+	}
+	v.questions = questions
+	for _, q := range questions {
+		in.Questions = append(in.Questions, collaboration.ProgressQuestion{AssignmentID: q.AssignmentID, Owner: q.QuestionOwner, ObjectRef: q.ObjectRef, UnitRef: q.UnitRef, ID: q.Question.Ref, Seq: q.Question.Seq, Answered: len(q.Question.Answers) > 0})
+	}
+	svc, _ := m.runtimeServiceLocked(id)
+	return v, in, svc, nil
+}
+
+// This describes saved binding facts only. It never calls Prepare, acquires a
+// credential, enables a tool, or promises that a remote call will succeed.
+func (m *roomManager) collaborationLeadToolReasonLocked(d collaboration.Definition) string {
+	typ, ok := m.platformCatalog.Types().LookupType(d.Root.Provider)
+	if !ok || typ.ToolType == "" {
+		return "lead_tool_unsupported"
+	}
+	f, err := m.readToolBindingsLocked(d.Lead.RoomIdentity)
+	if err != nil {
+		return "lead_tool_unknown"
+	}
+	matches := func(b tool.Binding) bool {
+		return b.AgentID == d.Lead.AgentID && b.MembershipID == d.Lead.MembershipID && b.Tool == typ.ToolType
+	}
+	for _, b := range f.Disabled {
+		if matches(b) {
+			return "lead_tool_disabled"
+		}
+	}
+	for _, b := range f.Bindings {
+		if !matches(b) {
+			continue
+		}
+		if b.PlatformID != d.PlatformID {
+			return "lead_tool_account_mismatch"
+		}
+		platforms, err := m.readPlatforms()
+		if err != nil {
+			return "lead_tool_unknown"
+		}
+		for _, p := range platforms.Platforms {
+			if p.ID == d.PlatformID {
+				if p.Provider != d.Root.Provider || p.Version != d.PlatformVersion || p.Generation != b.PlatformGeneration {
+					return "lead_tool_account_mismatch"
+				}
+				return ""
+			}
+		}
+		return "lead_tool_account_unavailable"
+	}
+	return "lead_tool_missing"
+}
+
+// Keep task identities complete when a directed source reference is created.
+// Assignment references remain stable for their original owner.
+func collaborationTaskSourceRef(ref taskapi.TaskRef) string {
+	return referenceDigest("task_", ref.Provider, ref.Instance, ref.Scope, ref.NativeID)
+}
+
+// Historical bare references are readable only when the frozen scope establishes
+// exactly one full identity. New writes always carry the complete identity.
+func collaborationLegacyTaskSourceRef(d collaboration.Definition, ref taskapi.TaskRef) string {
+	count := 0
+	for _, task := range d.Tasks {
+		if task.NativeID == ref.NativeID {
+			count++
+			if task != ref {
+				return ""
+			}
+		}
+	}
+	if count != 1 {
+		return ""
+	}
+	return "task:" + ref.NativeID
+}

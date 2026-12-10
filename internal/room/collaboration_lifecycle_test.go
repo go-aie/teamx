@@ -59,7 +59,8 @@ func TestCollaborationLifecycleDeliveryWakesLeadAndPublishesAcceptance(t *testin
 				accepted <- err
 				return err
 			}
-			_, err := manager.collaborationExecutionOperation(ctx, collaborationExecutionRequest{ServiceInfo: s.info, Caller: agentCallerIdentity(id), AssignmentID: assignment, OperationID: "lead-accept-delivery", Action: taskapi.CloseCompleted}, "finish")
+			finish := collaborationTestAccept(t, manager, collaborationExecutionRequest{ServiceInfo: s.info, Caller: agentCallerIdentity(id), AssignmentID: assignment, OperationID: "lead-finish-delivery", Action: taskapi.CloseCompleted})
+			_, err := manager.collaborationExecutionOperation(ctx, finish, "finish")
 			if err == nil {
 				_, err = callRoomWrite[PostReceipt](ctx, s.room, PostMessage{RoomIdentity: id.RoomIdentity, Caller: agentCallerIdentity(id), ClientMessageID: "lead-public-acceptance", Text: "已核验保存的交付，任务已完成。"})
 			}

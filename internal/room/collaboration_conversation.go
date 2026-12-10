@@ -35,26 +35,12 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 		return nil, err
 	}
 	if action == "overview" {
-		defer m.mu.Unlock()
 		if c.Collaboration == nil || c.Collaboration.Definition.Lead != (MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}) {
+			m.mu.Unlock()
 			return nil, &requestDiagnostic{cause: ErrIdentity, Reason: "not_collaboration_lead", Message: "overview is available only to this collaboration's lead", Hint: "Source Agents read collaboration launch-status --id LAUNCH_ID (or --source-seq SEQ) for their linked result; retain the same launch ID and input on uncertainty. status requires an exact Assignment ID; this denial does not indicate a damaged snapshot."}
 		}
-		base, err := m.readCollaborationLocked(req.RoomIdentity)
-		if err != nil {
-			return nil, err
-		}
-		v := struct {
-			collaborationView
-			Tasks []collaborationTaskView `json:"tasks"`
-			Stale bool                    `json:"stale"`
-		}{collaborationView: base, Stale: true}
-		if d := m.collaborationDispatchers[req.RoomIdentity]; d != nil {
-			v.Stale = d.Error != "" || d.observation.Truncated || d.observation.Root != base.Scope.Root || time.Since(d.observation.ObservedAt) > 55*time.Second
-			for _, task := range d.observation.Tasks {
-				v.Tasks = append(v.Tasks, m.collaborationTaskProjection(task))
-			}
-		}
-		return v, nil
+		m.mu.Unlock()
+		return m.readCollaborationProgress(ctx, req.RoomIdentity)
 	}
 	for _, member := range c.Members {
 		if member.AgentID == req.Caller.ID && member.MembershipID == req.Caller.MembershipID && member.Participation == ParticipationWorker {
@@ -106,7 +92,7 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 		m.mu.Lock()
 		e, saved, found, readErr := m.readCollaborationCreate(req.OperationID)
 		v := collaborationLaunchView{LaunchID: req.OperationID, SourceSeq: req.Input.SourceSeq, Status: "launch_unverified",
-			Effects:    collaborationLaunchEffects{Room: "unknown", Workspace: "unknown", Dispatch: "unknown"},
+			Effects:    collaborationLaunchEffects{Lead: "unknown", Room: "unknown", Workspace: "unknown", Dispatch: "unknown"},
 			Query:      collaborationLaunchStatusQuery{OperationID: req.OperationID},
 			NextAction: "Read launch-status with the original ID before any retry. Retain the exact original launch input; never probe with a new ID."}
 		if found && readErr == nil && saved.Collaboration.Request.Source == req.RoomIdentity && saved.Collaboration.Request.SourceSeq == req.Input.SourceSeq {
@@ -121,7 +107,7 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 			if !found && readErr == nil && errors.As(resultErr, &preflight) {
 				launchStage = "repository_preflight"
 				v.Status = "not_applied"
-				v.Effects = collaborationLaunchEffects{Room: "not_started", Workspace: "not_started", Dispatch: "not_started"}
+				v.Effects = collaborationLaunchEffects{Lead: "not_started", Room: "not_started", Workspace: "not_started", Dispatch: "not_started"}
 				v.NextAction = "Resolve the repository prerequisite under the original human authorization, then retry the same launch ID and input. No Room or Workspace was created."
 			}
 			v.FailedStage = launchStage
@@ -189,9 +175,21 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 	if op.Status != "completed" {
 		return nil, nil
 	}
+	launchStage = "lead_preparation"
+	control, err := m.prepareCollaborationLead(collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: room.RoomIdentity, ServiceEpoch: epoch}, Caller: human, OperationID: req.OperationID})
+	if err != nil {
+		return nil, fmt.Errorf("prepare collaboration lead: %w", err)
+	}
+	if control.Paused || control.DispatchPaused || control.Ended || control.Pending != "" {
+		return nil, nil
+	}
 	launchStage = "dispatch"
 	controlID := collaborationDerivedID("launch", req.OperationID, room.RoomInstance)
-	_, err = m.controlCollaboration(collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: room.RoomIdentity, ServiceEpoch: epoch}, Caller: human, OperationID: controlID, ExpectedRevision: 1, Action: "dispatch", Preset: collaborationWorkerID})
+	dispatchRevision := control.Revision
+	if receipt, ok := control.Receipts[controlID]; ok {
+		dispatchRevision = receipt.ExpectedRevision
+	}
+	_, err = m.controlCollaboration(collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: room.RoomIdentity, ServiceEpoch: epoch}, Caller: human, OperationID: controlID, ExpectedRevision: dispatchRevision, Action: "dispatch", Preset: collaborationWorkerID})
 	if err != nil {
 		return nil, fmt.Errorf("enable collaboration dispatch: %w", err)
 	}

@@ -127,6 +127,7 @@ type apiError struct {
 
 type service struct {
 	settleCollaborationTools func(context.Context, MemberIdentity) error
+	collaborationLead        MemberIdentity
 	collaborationRun         *collaboration.Runner
 	collaborationMu          sync.RWMutex
 	collaborationRuns        map[string]*collaboration.Runner
@@ -343,7 +344,7 @@ func startConfiguredService(dir, roomID string, config serviceConfig, assemble f
 	if err != nil {
 		return nil, err
 	}
-	s := &service{collaborationRun: config.collaborationRun, hostTools: config.hostTools, execution: config.execution, executionResources: config.executionResources, checkWorkspace: config.checkWorkspace, unifiedInputs: state.InputLog != nil, inputAdapters: config.inputAdapters,
+	s := &service{collaborationLead: config.collaborationLead, collaborationRun: config.collaborationRun, hostTools: config.hostTools, execution: config.execution, executionResources: config.executionResources, checkWorkspace: config.checkWorkspace, unifiedInputs: state.InputLog != nil, inputAdapters: config.inputAdapters,
 		updates: updates, updatesDone: make(chan struct{}), ownUpdates: config.updates == nil,
 		agentNames:           config.agentNames,
 		access:               config.access,
@@ -1117,7 +1118,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result, err = callRoomWrite[PostReceipt](r.Context(), s.room, PostMessage{RoomIdentity: req.RoomIdentity, Caller: req.Caller,
 			ClientMessageID: req.ClientMessageID, Text: req.Text, ReplyTo: req.ReplyTo, Mentions: req.Mentions, Attachments: req.Attachments, inferMentions: inferred,
 			WorkspaceRootID: requestWorkspaceRoot(r, req.ServiceInfo, req.Caller)})
-		if err == nil && req.Caller.Kind == "human" && req.ReplyTo != 0 && s.collaborationRun != nil {
+		if err == nil && req.Caller.Kind == "human" && req.ReplyTo != 0 && s.collaborationLead != (MemberIdentity{}) {
 			// Public receipt is already committed. Delivery retries from maintenance.
 			_ = s.syncAllCollaborationAnswers(r.Context())
 		}
@@ -1211,7 +1212,7 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		err = ErrConflict
 	}
 	code, status := "failed", http.StatusInternalServerError
-	for _, known := range []error{taskapi.ErrUnsupported, taskapi.ErrUnavailable, taskapi.ErrOutcomeUnknown, taskapi.ErrOwnershipLost, collaboration.ErrPrepared} {
+	for _, known := range []error{taskapi.ErrUnsupported, taskapi.ErrUnavailable, taskapi.ErrOutcomeUnknown, taskapi.ErrOwnershipLost, collaboration.ErrPrepared, collaboration.ErrCapacity, collaboration.ErrSuperseded} {
 		if errors.Is(err, known) {
 			writeFailure(http.StatusConflict, apiError{Error: known.Error(), Code: known.Error(), Message: known.Error()})
 			return

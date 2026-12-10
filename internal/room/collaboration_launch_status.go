@@ -33,13 +33,24 @@ type collaborationLaunchControl struct {
 	Ended           bool   `json:"ended"`
 }
 
+type collaborationLaunchLead struct {
+	Member          MemberIdentity `json:"member"`
+	PlatformID      string         `json:"platform_id"`
+	PlatformVersion uint64         `json:"platform_version"`
+	Prepared        bool           `json:"prepared"`
+	Status          string         `json:"status"`
+	Blocker         string         `json:"blocker,omitempty"`
+}
+
 type collaborationLaunchEffects struct {
+	Lead      string `json:"lead_preparation"`
 	Room      string `json:"room"`
 	Workspace string `json:"workspace"`
 	Dispatch  string `json:"dispatch"`
 }
 
 type collaborationLaunchView struct {
+	Lead        *collaborationLaunchLead       `json:"lead_preparation,omitempty"`
 	FailedStage string                         `json:"failed_stage,omitempty"`
 	LaunchID    string                         `json:"launch_id"`
 	SourceSeq   uint64                         `json:"source_seq"`
@@ -78,7 +89,7 @@ func (m *roomManager) collaborationLaunchViewLocked(e roomIndexEntry, c managedR
 	summary.Error = ""
 	v := collaborationLaunchView{LaunchID: e.CreateID, SourceSeq: c.Collaboration.Request.SourceSeq,
 		Room:   &summary,
-		Status: "room_created", Effects: collaborationLaunchEffects{Room: "created", Workspace: "not_started", Dispatch: "not_started"},
+		Status: "room_created", Effects: collaborationLaunchEffects{Lead: "not_started", Room: "created", Workspace: "not_started", Dispatch: "not_started"},
 		Query:      collaborationLaunchStatusQuery{OperationID: e.CreateID},
 		NextAction: "Inspect launch-status with the original ID. Continue only the same authorized launch and exact input after its blocker is resolved; never probe with a new ID."}
 	if e.Status != "ready" {
@@ -116,6 +127,29 @@ func (m *roomManager) collaborationLaunchViewLocked(e roomIndexEntry, c managedR
 	if err != nil {
 		return v, err
 	}
+	if e.Status == "ready" {
+		d := c.Collaboration.Definition
+		v.Lead = &collaborationLaunchLead{Member: d.Lead, PlatformID: d.PlatformID, PlatformVersion: d.PlatformVersion, Status: "not_started"}
+		v.Effects.Lead = "not_started"
+		if control.LeadPreparation != nil {
+			if !control.LeadPreparation.matches(d) {
+				return v, ErrIdentity
+			}
+			if v.Status == "workspace_completed" {
+				v.Status = "lead_prepared"
+			}
+			v.Lead.Prepared, v.Lead.Status, v.Effects.Lead = true, "ready", "prepared"
+		}
+		reason := m.collaborationLeadToolReasonLocked(d)
+		if reason != "" {
+			v.Lead.Status, v.Lead.Blocker = "blocked", reason
+			if v.Workspace != nil && v.Workspace.Status == "completed" {
+				v.Status, v.Blocker = "lead_preparation_blocked", reason
+			}
+		} else if !v.Lead.Prepared {
+			v.Lead.Status = "binding_available"
+		}
+	}
 	// Revision 1 with no receipts is the reader's default, not a saved effect.
 	if control.Revision > 1 || len(control.Receipts) != 0 {
 		id := collaborationDerivedID("launch", e.CreateID, e.RoomInstance)
@@ -152,6 +186,13 @@ func (m *roomManager) collaborationLaunchViewLocked(e roomIndexEntry, c managedR
 	}
 	if v.Status == "dispatch_enabled" {
 		v.NextAction = "Dispatch admission is saved; this does not establish task completion."
+		if v.Lead != nil && v.Lead.Blocker != "" {
+			v.Blocker = v.Lead.Blocker
+			v.NextAction = "Dispatch was enabled, but the lead tool now requires explicit repair through member platform configuration. Launch replay never restores revoked tools."
+		}
+	}
+	if v.Status == "lead_preparation_blocked" {
+		v.NextAction = "Inspect the exact lead member platform configuration and repair its reported blocker explicitly. Retain the original launch ID/input; no worker is started by this read."
 	}
 	if e.Status == "deleting" {
 		v.Status, v.Blocker = "room_deleting", "room_deleting"

@@ -319,6 +319,14 @@ func (m *roomManager) runOpen(op roomOpen, rt *roomRuntime) {
 		}
 		if runErr == nil {
 			runErr = svc.resumeMembers(rt.operationContext)
+			if runErr == nil && svc.collaborationLead != (MemberIdentity{}) {
+				// Repair saved publication/answer gaps with the original followup
+				// owner even when there is no live worker maintenance left.
+				_ = svc.syncAllCollaborationAnswers(rt.operationContext)
+				m.mu.Lock()
+				_ = m.notifyCollaborationLeadToolLocked(rt.operationContext, op.RoomIdentity)
+				m.mu.Unlock()
+			}
 		}
 	}
 	m.mu.Lock()

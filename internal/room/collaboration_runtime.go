@@ -3,6 +3,8 @@ package room
 import (
 	"context"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/go-aie/actorx"
@@ -92,7 +94,7 @@ func (s *service) hasProfile(profile string) bool {
 
 // Install only a newly committed identity. Existing profiles, Sessions and
 // workspaces remain frozen; readers take an immutable per-profile snapshot.
-func (m *roomManager) attachCollaborationMember(id RoomIdentity, assignment string, s *service) error {
+func (m *roomManager) attachCollaborationMember(id RoomIdentity, assignment string, s *service, settled ...actorx.Addr) error {
 	m.mu.Lock()
 	j, err := m.loadCollaborationJournal(id)
 	m.mu.Unlock()
@@ -108,30 +110,42 @@ func (m *roomManager) attachCollaborationMember(id RoomIdentity, assignment stri
 	if member.AgentID == "" {
 		return ErrIdentity
 	}
-	if !s.target(member.MembershipID).IsZero() {
+	old := s.target(member.MembershipID)
+	var previous actorx.Addr
+	if len(settled) > 0 {
+		previous = settled[0]
+	}
+	if !old.IsZero() && old != previous {
 		return nil
 	}
-	c, err := m.workspaceActivationConfig(id, "", s.collaborationRun)
-	if err != nil {
-		return err
+	if previous.IsZero() {
+		c, err := m.workspaceActivationConfig(id, "", s.collaborationRun)
+		if err != nil {
+			return err
+		}
+		s.collaborationMu.Lock()
+		if s.collaborationConfigs == nil {
+			s.collaborationConfigs = map[string]serviceConfig{}
+		}
+		s.collaborationConfigs[member.Runner.Profile] = c
+		s.collaborationMu.Unlock()
 	}
-	s.collaborationMu.Lock()
-	if s.collaborationConfigs == nil {
-		s.collaborationConfigs = map[string]serviceConfig{}
-	}
-	s.collaborationConfigs[member.Runner.Profile] = c
-	s.collaborationMu.Unlock()
 	worker := MemberIdentity{RoomIdentity: id, AgentID: member.AgentID, MembershipID: member.MembershipID}
-	target, err := s.spawnMember(worker, member.Runner, nil)
+	var target actorx.Addr
+	if previous.IsZero() {
+		target, err = s.spawnMember(worker, member.Runner, nil)
+	} else {
+		target, err = s.spawnSettledCollaborationMember(worker, member.Runner)
+	}
 	if err != nil {
 		return err
 	}
 	s.setTarget(member.MembershipID, target)
-	_, err = s.room.Call[MemberInfo](s.ctx, AttachMember{MemberIdentity: worker, Target: target})
+	_, err = s.room.Call[MemberInfo](s.ctx, AttachMember{MemberIdentity: worker, Target: target, settledTarget: previous})
 	if err != nil {
 		_ = target.Stop(nil)
 		_, _ = target.Wait(s.ctx)
-		s.setTarget(member.MembershipID, actorx.Addr{})
+		s.setTarget(member.MembershipID, old)
 	}
 	return err
 }
@@ -152,4 +166,44 @@ func (s *service) retireCollaborationRuntime(ctx context.Context, a collaboratio
 	err := s.stopInboxLocked(ctx, a.Worker.MembershipID)
 	s.inboxMu.Unlock()
 	return errors.Join(err, s.settleMemberRemoval(a.Worker.MembershipID))
+}
+
+// Restore the original Session and turn/scheduling evidence after the finish
+// owner joined this member. This never rotates a Session or retries an old turn.
+func (s *service) spawnSettledCollaborationMember(id MemberIdentity, runner RunnerConfig) (actorx.Addr, error) {
+	agent, err := s.store.LoadAgent(id)
+	if err != nil {
+		return actorx.Addr{}, err
+	}
+	if agent.Turn != nil && agent.Turn.Status == "running" {
+		return actorx.Addr{}, ErrBusy
+	}
+	opts := SessionOptions{MemberIdentity: id, StatePath: filepath.Join(s.store.dir, "agents", id.MembershipID, "session.json")}
+	backend, err := s.inspectBackendRecovery(opts, runner, agent, true)
+	if err != nil {
+		return actorx.Addr{}, err
+	}
+	if backend.blocked != "" || !backend.resume {
+		return actorx.Addr{}, fmt.Errorf("%w: original collaboration Session cannot resume", ErrBusy)
+	}
+	restored := recoveredMember{id: id, automatic: true, backendResume: true}
+	if err = s.restoreScheduling(&restored, agent); err != nil {
+		return actorx.Addr{}, err
+	}
+	member, ok := s.memberFactory(id, runner, &agent).(*MemberAgent)
+	if !ok {
+		return actorx.Addr{}, ErrInvalid
+	}
+	selected, ok := member.Backend.(dshBackend)
+	if !ok {
+		return actorx.Addr{}, ErrInvalid
+	}
+	selected.recover = true
+	member.Backend = selected
+	member.BackendBlocked = ""
+	member.RecoveryPending = false
+	member.ResumeContinuation = false
+	member.RestoredTurnsUsed = restored.used
+	member.RestoredTurnLimit = restored.limit
+	return spawnScheduledMember(s.rt, member, s.scheduler)
 }

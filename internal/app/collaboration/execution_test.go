@@ -137,8 +137,9 @@ func TestExecutionUnknownAcquireAndTransitionNeverReplay(t *testing.T) {
 		if e := r.Deliver(t.Context(), "deliver", d); e != nil {
 			t.Fatal(e)
 		}
+		acceptanceID := saveExecutionAcceptance(t, r, "human")
 		for range 2 {
-			if e := r.Finish(t.Context(), "finish", "human", taskapi.CloseCompleted); !errors.Is(e, taskapi.ErrOutcomeUnknown) {
+			if e := r.Finish(t.Context(), "finish", "human", taskapi.CloseCompleted, "deliver", acceptanceID); !errors.Is(e, taskapi.ErrOutcomeUnknown) {
 				t.Fatal(e)
 			}
 		}

@@ -309,6 +309,7 @@ func TestCollaborationRecoveryRealCoding(t *testing.T) {
 	}
 	req.OperationID = "accept-real"
 	req.Action = taskapi.CloseCompleted
+	req = collaborationTestAccept(t, m, req)
 	finished := collaborationExecutionOperation(t, m, "finish", req)
 	if finished.Phase != "completed" {
 		t.Fatal(finished)

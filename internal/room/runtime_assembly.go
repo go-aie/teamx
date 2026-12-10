@@ -259,6 +259,10 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 		profiles[member.Runner.Profile] = p
 	}
 	config := m.config
+	config.collaborationLead = MemberIdentity{}
+	if saved.Collaboration != nil {
+		config.collaborationLead = saved.Collaboration.Definition.Lead
+	}
 	if len(runs) == 1 {
 		config.collaborationRun = runs[0]
 	}

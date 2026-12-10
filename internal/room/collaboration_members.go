@@ -123,6 +123,9 @@ func (m *roomManager) initializeCollaborationJournal(c managedRoomConfig) error 
 // Cross-check the journal, frozen config and Room roster. Transitional states
 // accept only the two recorded rosters, never a best-effort union.
 func (m *roomManager) checkCollaborationJournal(e roomIndexEntry, j collaborationJournal) error {
+	return m.checkCollaborationJournalRead(e, j, false)
+}
+func (m *roomManager) checkCollaborationJournalRead(e roomIndexEntry, j collaborationJournal, allowTaskConflict bool) error {
 	var c managedRoomConfig
 	if err := readSnapshot(filepath.Join(m.roomDir(e.RoomID), "room-config.json"), &c, maxPrivateFileBytes); err != nil {
 		return err
@@ -133,7 +136,7 @@ func (m *roomManager) checkCollaborationJournal(e roomIndexEntry, j collaboratio
 	if err := validateInitialization(e, roomInitialization{Config: c}, m.platformCatalog); err != nil {
 		return err
 	}
-	if err := validateCollaborationJournalRecords(e, c, j, m.platformCatalog); err != nil {
+	if err := validateCollaborationJournalReadRecords(e, c, j, m.platformCatalog, allowTaskConflict); err != nil {
 		return err
 	}
 	expected := map[string]managedMember{}
@@ -191,14 +194,20 @@ func (m *roomManager) readCollaboration(req collaborationMemberRequest) (collabo
 }
 
 func (m *roomManager) readCollaborationLocked(id RoomIdentity) (collaborationView, error) {
+	view, _, err := m.readCollaborationFactsLocked(id)
+	return view, err
+}
+
+func (m *roomManager) readCollaborationFactsLocked(id RoomIdentity) (collaborationView, []collaboration.Execution, error) {
+	var runs []collaboration.Execution
 	req := collaborationMemberRequest{RoomIdentity: id}
 	e, err := m.workspaceRoom(req.RoomIdentity)
 	if err != nil || !e.Selection.Collaboration {
-		return collaborationView{}, ErrIdentity
+		return collaborationView{}, nil, ErrIdentity
 	}
 	j, err := m.loadCollaborationJournal(req.RoomIdentity)
 	if err == nil && !m.roomBusyLocked(req.RoomIdentity) {
-		err = m.checkCollaborationJournal(e, j)
+		err = m.checkCollaborationJournalRead(e, j, true)
 	}
 	view := j.view()
 	if d := m.collaborationDispatchers[req.RoomIdentity]; d != nil {
@@ -209,6 +218,7 @@ func (m *roomManager) readCollaborationLocked(id RoomIdentity) (collaborationVie
 			run, e := m.loadCollaborationExecution(req.RoomIdentity, a.ID)
 			if e == nil {
 				view.Executions = append(view.Executions, run.View())
+				runs = append(runs, run)
 			} else if !errors.Is(e, os.ErrNotExist) {
 				err = e
 				break
@@ -224,14 +234,14 @@ func (m *roomManager) readCollaborationLocked(id RoomIdentity) (collaborationVie
 			view.MaxParallelWorkers = definition.MaxParallelWorkers
 			control, controlErr := m.loadCollaborationControl(req.RoomIdentity)
 			if controlErr != nil {
-				return view, controlErr
+				return view, runs, controlErr
 			}
 			if control.MaxParallelWorkers != 0 {
 				view.MaxParallelWorkers = control.MaxParallelWorkers
 			}
 		}
 	}
-	return view, err
+	return view, runs, err
 }
 
 // reserve/save runs under the catalog gate; physical cleanup and preparation do

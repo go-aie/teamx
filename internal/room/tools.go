@@ -402,7 +402,8 @@ func (m *roomManager) changeToolBindingLocked(ctx context.Context, req toolBindi
 			candidate.ActionAuthorization = old.ActionAuthorization
 		}
 		if req.Enabled == (i < len(f.Bindings)) && reflect.DeepEqual(old, candidate) {
-			return f, nil, nil
+			saveAttempted = true // The saved binding already exists; publication can still be uncertain.
+			return f, nil, m.notifyCollaborationLeadToolLocked(ctx, req.RoomIdentity)
 		}
 	}
 	if f.Disabled == nil {
@@ -437,7 +438,8 @@ func (m *roomManager) changeToolBindingLocked(ctx context.Context, req toolBindi
 	pending := m.cancelPlatformCallsLocked(func(c *platformCall) bool {
 		return c.owner == req.RoomIdentity && c.tool == b.Tool && c.platformID == b.PlatformID && c.agentID == b.AgentID && c.membershipID == b.MembershipID
 	})
-	return f, pending, nil
+	err = m.notifyCollaborationLeadToolLocked(ctx, req.RoomIdentity)
+	return f, pending, err
 }
 
 // Agent tools add process-only preparation after the shared platform admission.

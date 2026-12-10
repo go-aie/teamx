@@ -38,7 +38,7 @@ an account or action is ready; a general introduction needs no tool inventory.
   requires an authorized baseline; do not initialize it automatically. Failures
   can follow Room creation: retain the same launch ID and exact input on
   uncertainty. Read `"$TEAMX_CLI" collaboration launch-status --id ORIGINAL_ID`
-  (or `--source-seq SEQ` if the ID is lost) for saved Room/Workspace/dispatch
+  (or `--source-seq SEQ` if the ID is lost) for saved Room/Workspace/lead-preparation/dispatch
   results. The query never resumes creation, starts a runtime or checks the
   platform; use plan for fresh repository facts. Inspect multiple historical
   matches separately without choosing, merging or deleting automatically.
@@ -46,8 +46,29 @@ an account or action is ready; a general introduction needs no tool inventory.
   ID/name/options returns the original reference without resuming it. Use the
   original ID/input for authorized recovery. Another launch of the same root
   requires a new explicit human request.
+  After Workspace preparation, launch prepares only the frozen lead's selected
+  platform tool before the first worker claim. It adds no notifications or sibling
+  grants. A disabled/mismatched tool blocks preparation without changing the launch
+  ID. Replays never restore revocation or undo human pause/end. Existing Rooms use
+  explicit member platform configuration for repair; its event lets the lead
+  continue authorized verification without another generic approval question.
+  For a concrete human decision, the lead may save and publish an original
+  Assignment question with its own complete question_owner identity; replies
+  return to that owner without waking the worker. See collaboration --help.
   `overview` is only for the target collaboration lead;
   `status --assignment ID` reads an exact Assignment, not a launch or Room ID.
+  Lead/operator technical conclusions use `collaboration acceptance --help`:
+  cite the exact delivery_id/delivery_digest, actual commit-bound checks and an
+  explicit resolution for every original unverified item. Author reports and
+  independent execution are different evidence. `finish` requires that current
+  delivery_id and a valid acceptance_id; native review submission is unfinished.
+  For worker supplemental checks or code rework, use `request_changes --help`;
+  ordinary messages cannot reopen delivery_ready. The admitted original worker
+  submits delivery with supersedes_delivery_id and execution revision; code rework
+  needs a new exact commit. Old acceptance becomes invalid immediately. Keep the
+  original stable ID/body/revision on uncertain responses. Unknown native writes
+  require the operator's original reconciliation, without replay. These technical
+  writes use Execution.Revision, while human controls use control_revision.
 - **Platform setup:** for a current-member platform notification total switch,
   read `"$TEAMX_CLI" platforms skill --topic notifications` directly; for an
   account/group/project/repository selection card or its asynchronous result, read

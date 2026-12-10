@@ -12,16 +12,22 @@ import (
 // Candidates uses the provider's native ready order. Parentage never supplies
 // dependencies, and an empty or incomplete observation never asserts completion.
 func Candidates(d Definition, scope, ready taskapi.Observation, active []Assignment, stopped []taskapi.TaskRef, limit int) ([]taskapi.Task, error) {
+	tasks, _, err := CandidatesExplained(d, scope, ready, active, stopped, limit)
+	return tasks, err
+}
+
+// CandidatesExplained returns bounded explanations from the same admission pass.
+func CandidatesExplained(d Definition, scope, ready taskapi.Observation, active []Assignment, stopped []taskapi.TaskRef, limit int) ([]taskapi.Task, []DispatchDecision, error) {
 	if limit < 1 || limit > MaxParallelWorkers || ready.Root != d.Root || ready.Truncated || ready.ObservedAt.IsZero() || time.Since(ready.ObservedAt) > time.Minute {
-		return nil, taskapi.ErrUnavailable
+		return nil, nil, taskapi.ErrUnavailable
 	}
 	if scope.Root != d.Root || scope.Truncated || scope.ObservedAt.IsZero() || time.Since(scope.ObservedAt) > time.Minute || len(scope.Tasks) != len(d.Tasks) {
-		return nil, taskapi.ErrUnavailable
+		return nil, nil, taskapi.ErrUnavailable
 	}
 	scopeSeen := map[taskapi.TaskRef]bool{}
 	for _, t := range scope.Tasks {
 		if scopeSeen[t.Ref] || !slices.Contains(d.Tasks, t.Ref) {
-			return nil, taskapi.ErrConflict
+			return nil, nil, taskapi.ErrConflict
 		}
 		scopeSeen[t.Ref] = true
 	}
@@ -35,26 +41,48 @@ func Candidates(d Definition, scope, ready taskapi.Observation, active []Assignm
 	}
 	seen := map[taskapi.TaskRef]bool{}
 	out := []taskapi.Task{}
+	decisions := []DispatchDecision{}
+	record := func(t taskapi.Task, code string) {
+		decisions = append(decisions, DispatchDecision{Task: t.Ref, Code: code, ObservedAt: ready.ObservedAt})
+	}
 	for _, t := range ready.Tasks {
 		if seen[t.Ref] || !slices.Contains(d.Tasks, t.Ref) {
-			return nil, taskapi.ErrConflict
+			return nil, nil, taskapi.ErrConflict
 		}
 		seen[t.Ref] = true
-		if occupied[t.Ref] || slices.Contains(stopped, t.Ref) || t.Claimed {
+		if occupied[t.Ref] {
+			record(t, "assignment_occupied")
+			continue
+		}
+		if slices.Contains(stopped, t.Ref) {
+			record(t, "task_stopped")
+			continue
+		}
+		if t.Claimed {
+			record(t, "native_claimed")
 			continue
 		}
 		checked, err := ScopeCheck(d, t.Ref, scope)
 		if err != nil {
 			if errors.Is(err, taskapi.ErrUnavailable) || errors.Is(err, taskapi.ErrUnsupported) {
-				return nil, err
+				return nil, nil, err
 			}
+			record(t, "scope_rejected")
 			continue
 		}
 		if len(out)+used < limit {
 			out = append(out, checked)
+			record(t, "eligible")
+		} else {
+			record(t, "capacity")
 		}
 	}
-	return out, nil
+	for _, t := range scope.Tasks {
+		if !seen[t.Ref] {
+			record(t, "native_not_ready")
+		}
+	}
+	return out, decisions, nil
 }
 
 // DependencyVersions records only exact, published predecessor deliveries.

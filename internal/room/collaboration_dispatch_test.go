@@ -272,6 +272,7 @@ func TestCollaborationDispatchOverlapAndSuccessor(t *testing.T) {
 	collaborationExecutionOperation(t, m, "delivery", finish)
 	finish.OperationID = "accept-b"
 	finish.Action = taskapi.CloseCompleted
+	finish = collaborationTestAccept(t, m, finish)
 	collaborationExecutionOperation(t, m, "finish", finish)
 	dispatchControl(t, m, req, "continue_dispatch", "resume-one", 0)
 	// Refresh synchronously as well to make the absence assertion independent of ticker timing.
