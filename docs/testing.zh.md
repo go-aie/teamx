@@ -271,6 +271,8 @@ go test -tags=e2e ./internal/room -run '^TestScionRealDSHCollaboration$' -count=
 
 验收闭环使用 `TestExecutionAcceptance*`、`TestExecutionTechnical*`、`TestExecutionFinish*` 和 `TestCollaborationAcceptanceTechnical*`／`TestCollaborationAcceptancePrewrite*`，覆盖准确交付结论、未验项、原成员技术准入、修订失效、完成前失败、未知写入及稳定回执；命令和真实验收边界见 [P2b 实施记录](implementation/collaboration-acceptance-p2b.zh.md)。
 
+验收诊断与 Agent 纠错使用 `TestFinish*Diagnostic*`、`TestAcceptanceDiagnostic*`、`TestTechnical*Diagnostic*`、`TestCollaborationAcceptanceDiagnostic*`。真实 Lead 小专项独立通过 `TEAMX_COLLABORATION_ACCEPTANCE_REAL=1`、绝对 `TEAMX_COLLABORATION_ACCEPTANCE_CONFIG` 和全新 `TEAMX_COLLABORATION_ACCEPTANCE_OUTPUT` 运行 `go test -tags=e2e ./internal/room -run '^TestCollaborationAcceptanceRealDSH$' -count=1 -timeout=16m`；它使用实际 MemberAgent／DSH／生产 CLI／HTTP／Runner，任务源与 worker 受控，包含已有 Session 漏验收、正常完成、有效结论复用、失效结论及未知原生写入。具体证据、预算和受控平台边界见 [P3.1 实施记录](implementation/collaboration-acceptance-diagnostics-p31.zh.md)，不全部推迟到 P5，也不计为真实 Scion 验收。
+
 侧栏与入口统一使用 `TestCollaborationUISidebarBrowser`（`TEAMX_COLLABORATION_UI_BROWSER=1`）：实际私信来源、原 launch 接续／来源关联、桌面 400px／展开／390px 手机、页签／键盘、受限 Markdown 和草稿／目标／IME；与原单／多任务浏览器同一 opt-in。前端展示与私信可见性测试、core／Scion 资源候选的实际编译和 embed／HTTP 检查，以及证据边界见 [P3 实施记录](implementation/collaboration-sidebar-p3.zh.md)。真实模型／真实平台组合留 P5。
 
 确定性回归不连接真实 Hub 或模型：

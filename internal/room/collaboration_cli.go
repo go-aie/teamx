@@ -44,7 +44,7 @@ pause/continue/reconcile (human) require --revision from execution status contro
 
 func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, out, stderr io.Writer, env func(string) string) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
-		return writeOutput(out, []byte(collaborationCLIHelp))
+		return writeOutput(out, []byte(collaborationCLIHelp+collaborationAcceptanceWorkflow))
 	}
 	action, args := args[0], args[1:]
 	help, known := collaborationHelpText(action)

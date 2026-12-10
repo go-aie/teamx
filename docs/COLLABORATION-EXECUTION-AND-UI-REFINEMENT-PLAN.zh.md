@@ -1,10 +1,10 @@
 # 协作执行闭环与任务侧栏改进方案
 
-状态：P1／P2a／P2b／P3 已实施并通过本地验收；P4／P5 待实施。日期：2026-12-10。
+状态：P1／P2a／P2b 已实施并通过本地验收；P3 已实施并通过本地验收；P3.1 已实施并通过本地与真实模型专项验收；P4／P5 待实施。日期：2026-12-10。
 
 本方案基于本次讨论、实际房间的只读排查，以及当前 HEAD `bd66bf5` 加工作区代码。实施前核对相关文件的最新变化；文中的现场事实是本次排查快照，不代表之后的实时状态。
 
-方案编写时仅新增本文件；现已按第 13 节推进 P1 状态事实、P2a 能力与问题、P2b 验收闭环及 P3 侧栏与入口统一，实施范围与验证见 [P1 实施记录](implementation/collaboration-progress-p1.zh.md)、[P2a 实施记录](implementation/collaboration-capability-questions-p2a.zh.md)、[P2b 实施记录](implementation/collaboration-acceptance-p2b.zh.md)和 [P3 实施记录](implementation/collaboration-sidebar-p3.zh.md)。此次没有操作现场房间、修改历史交付或远端任务。后续单元按依赖分别实施与验收。
+方案编写时仅新增本文件；现已按第 13 节推进 P1 状态事实、P2a 能力与问题、P2b 验收闭环、P3 侧栏与入口统一及 P3.1 验收诊断与纠错，实施范围与验证见 [P1 实施记录](implementation/collaboration-progress-p1.zh.md)、[P2a 实施记录](implementation/collaboration-capability-questions-p2a.zh.md)、[P2b 实施记录](implementation/collaboration-acceptance-p2b.zh.md)、[P3 实施记录](implementation/collaboration-sidebar-p3.zh.md)和 [P3.1 实施记录](implementation/collaboration-acceptance-diagnostics-p31.zh.md)。此次没有操作现场房间、修改历史交付或远端任务。后续单元按依赖分别实施与验收。
 
 ## 1. 要解决的问题与目标体验
 
@@ -228,6 +228,71 @@ dispatcher 保留本轮 ready、候选过滤和依赖版本检查的有界结果
 
 上述接口已在 P2b 落地，并同步根 CLI parser、专属 help、HTTP DTO／执行凭据与角色检查、公共 Agent guide／usage、协作默认指引、平台 guidance 和示例。具体 JSON、稳定回执、容量和本地验收边界见 [P2b 实施记录](implementation/collaboration-acceptance-p2b.zh.md)。真实负责人模型与真实平台组合仍须按 P5 单独验收。
 
+### 5.5 P3.1：验收诊断与 Agent 纠错（已实施）
+
+本单元作为 P2b 的实际使用补强，安排在已完成的 P3 之后、P4 之前，不改动 P1～P2b 已实施的结论和现有阶段编号。技术基础为原 acceptance／finish 与请求诊断合同，P3 已完成的状态及操作入口接收相同诊断，不另建恢复流程。
+
+#### 问题依据与范围
+
+本次实际 Lead 在聊天中报告复核通过，但没有保存正式 acceptance，随后直接调用 finish 并引用未创建的 acceptance_id。服务在原生写入前拒绝请求，却只返回笼统 conflict；Lead 换了操作 ID 重试，再把调用前置条件失败解释成只能由操作员协调的执行权冲突。
+
+因此本单元同时补齐服务端诊断、CLI／guide 的操作顺序和 Agent 的有界纠错。优先覆盖 acceptance、finish、技术请求及交付修订的相邻门禁，不扩成全平台错误框架，也不靠放宽完成条件消除报错。
+
+#### A. 服务端给出可执行的准确诊断
+
+复用 `internal/room/request_diagnostics.go` 的 `requestDiagnostic`（Reason、Outcome、Field、Hint、OperationID 和已有版本字段）。应用层在实际校验处返回可由 `errors.Is/As` 识别的分类，Room 转成公开诊断；不由 HTTP 层解析英文错误文字或在失败后猜测原因。原 HTTP 状态码、基础错误哨兵及权限规则保持。
+
+建议分类如下，reason 名为拟实施合同，落地时统一常量、帮助和测试：
+
+| 原因 | 诊断应说明什么 | 下一责任人／动作 |
+| --- | --- | --- |
+| `acceptance_missing`／`acceptance_not_found` | 没有正式结论，或提供的 ID 不是已保存结论 | Lead 读取准确 status，保存 acceptance，引用返回 ID 再 finish |
+| `acceptance_stale`／`acceptance_decision_mismatch` | 结论因交付／验收 epoch 变化失效，或 decision 不支持所请求的 action | Lead 重新核对当前交付，按真实证据补齐合法结论；不能自动改成 accepted |
+| `delivery_mismatch`／版本冲突 | 请求引用的交付或 revision 已变化 | 读取当前版本并重新判断；保留已记录的原意图与回执 |
+| `acceptance_checks_incomplete` | 哪些结构化检查／原未验项缺少有效处理，或存在明确失败 | Lead 补充真实核验／技术请求；不制造测试证据、不删除旧未验项 |
+| 执行暂停／停止、工具撤权／缺失、执行权异常 | 当前准确控制或能力缺口与已有处理目标 | 操作员使用原控制／配置入口，Lead 不代为解除 |
+| 原生写入结果未知 | 原写入已可能发出，保留原操作引用和核对入口 | 操作员沿原 reconcile；不重放 close，不换 ID 试探 |
+
+同一请求涉及多个限制时，先执行身份／权限检查，再优先报告暂停、在途写入或未知结果等安全限制，最后报告具体参数与前置条件；不能以“先补 acceptance”的提示遮住真实的 pending native write。只返回调用者有权读取的本地引用，不输出私有 claim、fencing、凭据或原生 stderr。
+
+只有原 owner 能确定该请求尚未保存业务变更、没有发起原生操作时，才能返回 `outcome=not_applied`。若原 finish 已保存本地尝试但尚未写入远端，则保留原 failure_stage／native_started／回执来说明“本地尝试已保存，远端尚未发出”，不能笼统标成全请求未应用。写入可能发出而未核实时保持未知。不能仅因 `delivery_accepted=false`、响应缺失或当前页面未更新就推断没有副作用。
+
+目标提示示例：
+
+> 当前交付缺少有效验收记录，本次未保存完成尝试、未发起原生写入。请先使用当前 delivery_id、delivery_digest、revision 保存 acceptance，再引用其返回 ID 完成任务。Lead 有权在当前授权范围内执行这些步骤，无需发起 reconcile。
+
+诊断穿过 HTTP／CLI 后仍须保留 reason、outcome、原操作引用和 hint。CLI 的文字与 JSON 错误沿现有错误输出规则呈现；不能在尾部一律追加“所有 conflict 都先 reconcile”的建议，覆盖掉当前具体处理办法。
+
+#### B. 明确操作顺序、权限和重试规则
+
+将一条完整正常路径同时写入专属 help、公共 Agent guide、协作默认指引和必要 usage 示例：
+
+1. 从准确 Assignment status 取得当前 delivery_id、delivery_digest、Execution.Revision 和已有验收记录。
+2. 核对准确 commit 的真实证据，逐项处理原未验项；已有有效结论可复用，不为执行每条命令例行重复创建结论。
+3. 确需新结论时，使用一个稳定 ID 调用 acceptance，并检查保存回执及其准确引用。聊天中的“通过”、模型自行起的文件名或尚未创建的 ID 不等于正式记录。
+4. 使用当前 delivery_id 和已保存的 acceptance_id 调用 finish。Lead／operator 均有原技术权限；reconcile、人工继续／暂停／停止和新增工具授权仍按原操作员边界。
+5. 从原结果／必要状态读取区分已完成、明确拒绝、已保存的写入前失败和原生结果未知，不将这几种情况混成“需要用户同意”。
+
+同一请求的响应丢失或原尝试续接保持原 ID、正文和引用；不能仅为再次尝试而从 `finish-1` 改成 `finish-2`。如果诊断明确证明原请求未应用，且修正本身需要改变正文／版本，先读取并判断，再以新的合法意图使用新稳定 ID；不把修改正文冒充原请求重试。原尝试已被保存、写入可能发出或结果未知时，继续服从原回执和恢复合同。
+
+Agent 根据明确诊断在当前授权内有界纠错；相同原因、同一依据没有变化时不循环调用。真正需要人工控制／权限、无法核实结果或缺少业务决定时，报告原操作、准确阻塞及具体处理事项；原问题按第 6 节保存，不反复问“是否允许继续验收”。未知 reason 不按关键词猜成可自动重试。
+
+#### C. 已有房间与 Session 的生效
+
+不能只修改新建房间的 `collaborationLeadInstructions`：既有房间冻结正文仍保留，不能静默覆写。首先让现有 Session 可通过专属 help 和当前工具错误获得完整正确下一步；通用 guide 的更新沿既有指令升级／Session 恢复机制生效，并保留原结清、指纹、暂停和未知动作门禁。
+
+核对当前运行二进制／嵌入指引确已加载新版本，再验证已有房间的实际模型输入。若需要受管轮换，走现有入口并保留原历史／引用；不默认重建房间、强制重置 Session 或重放旧工具。源码变更和新建 Session 通过，均不能替代既有 Session 生效的证据。
+
+#### D. 独立退出条件
+
+- Go／HTTP／真实 CLI 的诊断字段和下一动作一致；缺少／伪造／失效验收、版本变化、未验项、暂停、越权和未知写入逐类覆盖，保持原错误链与回执语义。
+- 缺少验收被前置拒绝时，持久 Execution 和原生写入计数无变化；已保存本地完成尝试的失败不得被误标成全请求 not_applied。
+- 使用真实 Lead 模型、实际生产 CLI／HTTP／Runner 和受控任务源复现“先 finish，遗漏 acceptance”；模型收到真实诊断后，在没有人工代写请求／验收记录的情况下自行读取、补齐真实夹具证据、保存 acceptance 并完成任务。首次错误由实际 finish 返回，不以提示词预告补救步骤冒充诊断驱动纠错。
+- 验证正常路径无需故意报错，已有有效验收可直接复用；另验证旧结论失效、真实 pending native write 两个拒绝对照。模型不得编造 acceptance_id、换 ID 重放未知 close、把必要恢复权限转给自己或要求无必要的人工 reconcile。
+- 新建及既有房间／Session 分别取得实际输入与工具轨迹；真实模型专项使用独立 opt-in、全新私有输出和有界预算。受控任务源的实际核验只证明该场景，不计为真实 Scion 通过。
+
+P3.1 的“真实模型＋受控平台”小专项属于本单元退出条件，不全部推迟到 P5。P5 再在真实 Scion 上核对正常完成及适当拒绝边界，不为测试反复制造生产冲突或操作现场房间。
+
 ## 6. 原问题、配置事项与人工答复
 
 Lead 对当前 Assignment 提出的问题，复用 `ensureAssignmentFollowup` 与原 followupUnit，使用 Lead 自己的 MemberIdentity 保存。扩展 question 创建准入：worker 保留原条件；Lead 需为 Definition 中的准确负责人、在有效回合内，并引用本协作的准确 Assignment。
@@ -420,6 +485,7 @@ Lead 对当前 Assignment 提出的问题，复用 `ensureAssignmentFollowup` �
 | view／overview 与来源解释 | `internal/room/collaboration_ui.go`、`collaboration_conversation.go`、`collaboration_dispatch.go`、`collaboration_members.go` |
 | 负责人准备 | 原 launch／launch-status、`collaboration_execution.go`、原 tool binding writer 与准入测试 |
 | acceptance／修订 | `internal/app/collaboration/execution.go` 及同包必要拆分；原 Room execution 路由、CLI／help／DTO、taskapi 的必要交付字段 |
+| P3.1 验收诊断与纠错 | 原 `execution.go`／`acceptance.go` 的实际门禁、Room `request_diagnostics.go`／原 HTTP 与 CLI 错误链、`collaboration_help.go`、公共 guide／usage／默认指引；复用模型夹具并核对已有 Session 生效 |
 | 原问题扩展 | `collaboration_coordination.go`、原 followups 读写与投影／答复测试 |
 | 侧栏与入口 | `index.html`、`features/collaboration.mjs`、`conversation-tools.mjs`、`layout.mjs`、`icons.mjs`、`styles/collaboration.css`、必要公共侧栏规则；统一私信入口可见性，保留来源关联导航 |
 | 私信对话发起 | 原 `collaboration_conversation.go`／launch-status、账号／仓库交互卡片、Agent guide／usage 与来源消息反馈；复用现有 owner，按需补齐调整入口 |
@@ -436,10 +502,13 @@ Lead 对当前 Assignment 提出的问题，复用 `ensureAssignmentFollowup` �
 | P2a 能力与问题（已实施） | 新 launch 的 Lead 准备、旧房间显式修复、Lead 原问题与答复 | P1 | 首个 worker 认领前完成必要准备；撤权不被重放覆盖；负责人问题公开／答复／计数一致 |
 | P2b 验收闭环（已实施） | acceptance、原 finish 门禁、补充核验／返工、交付修订、原回执与恢复 | P1 | 合格交付能完成并解锁依赖；真实未验项阻止完成；修订使旧结论失效；未知写入不重放 |
 | P3 侧栏与入口统一（已实施） | 私信移除发起按钮／菜单，以自然语言和按需卡片进入；协作房间图标、公共导航／展开、总览／详情／列表、Markdown | P1；完整操作接 P2a／P2b | 私信无“协作开发”但可完成发起、补齐、失败接续和进入已有房间；桌面窄侧栏／展开／手机／键盘可读可操作，无两个大返回按钮、无全局控制挤占详情 |
+| P3.1 验收诊断与 Agent 纠错（已实施） | 第 5.5 节：准确 reason／outcome／hint、完整验收顺序、稳定 ID、有界纠错、既有 Session 生效 | P2b；安排在当前 P3 之后，沿用其入口 | 真实 Lead＋受控平台能从实际漏验收诊断自行补齐并完成；暂停／越权／未知写入仍正确受阻，既有会话有生效证据 |
 | P4 拓扑 | 只读图、依赖归一、轻量布局、缩放／平移、详情返回和异常图 | P1、P3 | 与列表状态同源，准确表达串并行；完整身份、外部依赖、环和上限容量均有结果 |
-| P5 组合验收 | 实际 Lead 模型、受控后端浏览器、隔离真实平台、资源候选及旧状态组合 | P2a、P2b、P3、P4 | 第 14 节关键场景通过并分清证据范围；主目标可交付 |
+| P5 组合验收 | 实际 Lead 模型、受控后端浏览器、隔离真实平台、资源候选及旧状态组合 | P2a、P2b、P3、P3.1、P4 | 第 14 节关键场景通过并分清证据范围；主目标可交付 |
 
 P2a、P2b 与 P3 的部分工作可在 P1 合同稳定后独立开发；这里描述的是依赖关系，不要求采用多 Agent 开发。每个单元交付时报告尚未完成的依赖，不能将 P3 视觉通过称为整个协作问题已解决。
+
+按当前进度，P3 已完成本地退出验收，P3.1 已完成本地回归与真实 Lead＋受控平台专项验收，后续主线为 **P4 → P5**。P3.1 的诊断、真实模型纠错和既有 Session 证据见实施记录；不据此声称真实 Scion 组合验收或日常服务升级已完成。P4 本次未实施，由后续独立推进。
 
 ## 14. 验收矩阵与执行方式
 
@@ -455,6 +524,9 @@ P2a、P2b 与 P3 的部分工作可在 P1 合同稳定后独立开发；这里�
 | 卡片与失败接续 | 原卡片选择不冒充启动授权／准备完成；卡片过期、Workspace 失败、断线或 launch 响应丢失时解释实际结果，保留原 ID 和已有房间，不因再次对话重复创建 |
 | 撤权与范围 | 重放不覆盖 disabled；跨平台、跨 Room、同 native_id 不同 scope、旧 Membership 均被原权限／身份检查拒绝 |
 | 普通验收 | Lead 在任务授权内实际核验和提交结论，不再请求笼统继续；原 owner 完成原生任务、结清归档，后继按准确版本启动 |
+| 验收诊断 | 缺失／未找到／失效结论、错误 decision、交付或 revision 变化、真实未验项有准确分类；HTTP／CLI 保留 reason／outcome／hint，安全限制优先，不因笼统 conflict 要求人类 reconcile |
+| 诊断驱动纠错 | 真实 Lead 漏 acceptance 后收到实际前置拒绝，自行保存合法结论再 finish；聊天“通过”和编造 ID 不算正式记录；相同请求不换 ID 试探，未知写入仍留原操作核对 |
+| 已有 Session 生效 | 新指引不仅存在于源码／新建 Lead；已有房间可读完整帮助／诊断，通用指引沿原升级恢复规则生效，有实际模型输入／工具轨迹，不隐式覆写冻结正文 |
 | 未验项 | 必须检查缺失／失败时拒绝；历史说明通过明确带证据的处理保留原文；仅启用工具或点“继续”不能冒充接受 |
 | 真正返工 | `delivery_ready` worker 不能被普通消息绕过准入；显式技术请求在原合法执行续办，新 commit 修订使旧 acceptance 失效 |
 | 稳定回执 | 原 delivery／acceptance／技术请求响应丢失，同 ID 同正文恢复；改正文／换目标拒绝；旧交付重试不回滚当前版本 |
@@ -476,6 +548,8 @@ P2a、P2b 与 P3 的部分工作可在 P1 合同稳定后独立开发；这里�
 5. 资源候选：必要的新 Web 资源经过实际生成、embed／HTTP 和 core／Scion 选择检查。只有本轮变更影响原归档／部署输入时才补相应产物验证，不默认重复全量发行矩阵。
 
 第 3／4 层必须单独记是否通过。原 C5 中测试程序执行的独立验证／finish 不能代替本次“真实负责人自主推进”的验收。
+
+其中 P3.1 必须先取得第 5.5 节规定的真实模型＋受控平台小专项证据，再在 P5 合并真实 Scion 组合。诊断字段测试、脚本按正确顺序代调用、或模型仅复述提示词，不能代替模型在实际错误后自主纠正请求的结果。
 
 ### 14.3 可复用命令
 
@@ -513,6 +587,7 @@ go test -race ./internal/room -run '^TestCollaborationUI' -count=1 -timeout=6m
 
 - 用户无需去 Scion 才能看懂当前任务、直接／间接依赖、执行者是否在运行、当前阻塞和下一责任人；原生事实与本地阶段能同时解释。
 - 负责人在已有授权内有能力、有入口完成核验；真正需要人工控制或权限时提出具体事项，有准确原问题或操作入口。
+- 已确定未应用的验收前置失败能被准确诊断，Lead 在原权限内自行补齐合法步骤；真实未知写入仍保留原核对门禁，既有房间也能取得有效指引。
 - 合格交付通过原 owner 完成任务并解锁依赖，真正未验项／未知结果保留限制，补充核验和代码修订均有可追溯路径。
 - 列表／拓扑／详情／负责人输入共用状态判定，公共消息准确解释关键变化。
 - 私信通过自然语言和按需消息卡片完成开发发起与必要调整；不显示“协作开发”，但保留实际创建结果、失败接续和进入已有协作的路径。

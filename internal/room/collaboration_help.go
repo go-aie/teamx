@@ -13,7 +13,42 @@ const collaborationLaunchExample = `{
   "operation_scope": ["publish-task-branch"]
 }`
 
+// Existing sessions obtain this current guidance through offline CLI help; their
+// frozen role text is never silently rewritten.
+const collaborationAcceptanceWorkflow = `
+Technical acceptance workflow (lead/operator):
+1. teamx collaboration status --assignment ASSIGNMENT_ID
+   Read delivery_id, delivery_digest, revision (Execution.Revision), current_acceptance_id, acceptances and finish_receipts. Inspect the actual commit and evidence. Reuse an existing current valid decision when appropriate; do not create duplicate conclusions routinely.
+2. When a new conclusion is needed, verify the exact commit and resolve every original unverified item, then re-read status immediately before saving with one stable ID and its current execution revision:
+   teamx collaboration acceptance --assignment ASSIGNMENT_ID --id REVIEW_ID --revision EXECUTION_REVISION --input - <<'JSON'
+{"acceptance":{"delivery_id":"CURRENT_DELIVERY_ID","delivery_digest":"CURRENT_DIGEST","decision":"accepted","checks":[{"commit":"EXACT_COMMIT","description":"Actual check","result":"passed","source":"manual","executor":"ACTUAL_VERIFIER","evidence":["ACTUAL_RECORD"],"required":true}],"resolutions":[],"summary":"Evidence-based conclusion"}}
+JSON
+   Inspect the saved receipt and returned acceptance ID. Chat approval, a filename or an invented acceptance_id is not a saved conclusion. Only status.delivery.unverified supplies resolution items: absent/empty unverified means resolutions=[]; never convert verification_refs or notes into requirements. Never fabricate checks or automatically change a decision to accepted. Native review requires ready_for_review/submit, not close_completed.
+3. teamx collaboration finish --assignment ASSIGNMENT_ID --id FINISH_ID --input - <<'JSON'
+{"action":"close_completed","delivery_id":"CURRENT_DELIVERY_ID","acceptance_id":"SAVED_REVIEW_ID"}
+JSON
+   Read actual completion/receipt; a saved conclusion or finish attempt alone is not completion.
+Diagnostics survive HTTP/CLI as reason, outcome, original_operation_id, field, versions and hint:
+- acceptance_missing / acceptance_not_found: this precondition rejection saved no finish attempt and issued no native write. Read status, verify evidence, save acceptance and cite its returned ID. Lead/operator already have technical authority; no unnecessary human reconcile or generic permission question.
+- acceptance_stale / acceptance_decision_mismatch / delivery_mismatch / execution_revision_conflict: re-read current status and reassess the exact evidence and action; never automatically promote a conclusion.
+- acceptance_checks_incomplete: inspect the named check/resolution field and supply real verification or request_changes. Do not erase original unverified text.
+- execution_paused / execution_stopped / execution_control_pending / tool unavailable: operator uses the original controls or exact member platform configuration; technical writes cannot lift restrictions or restore grants.
+- finish_prewrite_failed, outcome=attempt_saved: the local attempt is already saved. Inspect finish_receipts failure_stage/native_started; preserve the original ID/body for retry, or explicitly supersede with request_changes only after physical settlement.
+- execution_operation_in_progress: wait for the original operation/settlement and inspect status; a saved finish returns outcome=attempt_saved and its original ID, never bypass it with new technical writes.
+- execution_settlement_pending, outcome=attempt_saved: physical settlement is not confirmed, native writing has not started; inspect the original attempt and settlement/control owner, do not replace it.
+- native_write_unknown, outcome=unknown: only the operator reconciles the original operation; never replay close or change IDs to probe.
+A lost response or continuation uses exactly the original ID/body/revision. Only a definite outcome=not_applied rejection permits correcting a changed body/version as a new stable intent after reading current status; it is not a replay. If the reason and basis have not changed, stop repeating calls and report the exact blocker. Unknown reasons never imply automatic retry. Pause/continue/reconcile/stop and new tool authorization remain operator-only. Existing sessions read this current help and actual errors; common guide upgrades follow the original settled Session recovery/fingerprint gates, preserving frozen role text, history and unknown-action restrictions.
+`
+
 func collaborationHelpText(action string) (string, bool) {
+	text, ok := collaborationOperationHelpText(action)
+	if ok && (action == "" || action == "status" || action == "acceptance" || action == "finish" || action == "request_changes" || action == "delivery") {
+		text += collaborationAcceptanceWorkflow
+	}
+	return text, ok
+}
+
+func collaborationOperationHelpText(action string) (string, bool) {
 	switch action {
 	case "":
 		return collaborationCLIHelp, true

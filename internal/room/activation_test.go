@@ -63,7 +63,7 @@ func openRoomOK(t *testing.T, m *roomManager, target roomSummary, id string) *se
 
 // Use the production adapter, persisted references, recovery and scheduler.
 // Only DSH's subprocess/model component is substituted with a controlled one.
-func controlledActivationFactory(run func(MemberIdentity, context.Context) error, closeSession func(MemberIdentity)) func(string, string, serviceConfig) (*service, error) {
+func controlledActivationFactory(run func(MemberIdentity, context.Context) error, closeSession func(MemberIdentity), configure ...func(*MemberAgent, *dshBackend)) func(string, string, serviceConfig) (*service, error) {
 	return func(dir, id string, config serviceConfig) (*service, error) {
 		return startService(dir, id, config, func(s *service, state RoomSnapshot) error {
 			// This factory owns a synthetic component, not a real ACP executable.
@@ -107,6 +107,9 @@ func controlledActivationFactory(run func(MemberIdentity, context.Context) error
 						record["stopped"] = true
 						return save()
 					}}, nil
+				}
+				for _, apply := range configure {
+					apply(m, &backend)
 				}
 				m.Backend = backend
 				return m

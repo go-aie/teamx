@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path"
 	"reflect"
 	"slices"
@@ -197,46 +198,73 @@ func (e Execution) acceptanceAllows(id string, action taskapi.Action) bool {
 	return a != nil && a.ID == id && (action == taskapi.CloseCompleted && a.Decision == "accepted" || action == taskapi.Submit && a.Decision == "ready_for_review")
 }
 func validateAcceptance(a AcceptanceInput, e Execution) error {
-	if e.Delivery == nil || a.DeliveryID != e.DeliveryID || a.DeliveryDigest != DeliveryDigest(e.Assignment.Task, e.Delivery) ||
-		!slices.Contains([]string{"accepted", "ready_for_review", "needs_verification", "changes_requested"}, a.Decision) ||
-		!boundedText(a.Summary, 8192) || len(a.Checks) > 64 || len(a.Resolutions) > 64 {
+	if e.Delivery == nil || a.DeliveryID != e.DeliveryID {
+		return rejected(taskapi.ErrInvalid, ReasonDeliveryMismatch, "acceptance.delivery_id", acceptanceNext, "")
+	}
+	if a.DeliveryDigest != DeliveryDigest(e.Assignment.Task, e.Delivery) {
+		return rejected(taskapi.ErrInvalid, ReasonDeliveryMismatch, "acceptance.delivery_digest", acceptanceNext, "")
+	}
+	if !slices.Contains([]string{"accepted", "ready_for_review", "needs_verification", "changes_requested"}, a.Decision) {
+		return rejected(taskapi.ErrInvalid, ReasonAcceptanceDecision, "acceptance.decision", "Use an evidence-based decision: accepted, ready_for_review, needs_verification or changes_requested. Never promote a decision to bypass incomplete checks.", "")
+	}
+	if !boundedText(a.Summary, 8192) || len(a.Checks) > 64 || len(a.Resolutions) > 64 {
 		return taskapi.ErrInvalid
 	}
 	final := a.Decision == "accepted" || a.Decision == "ready_for_review"
-	if final && (len(a.Checks) == 0 || a.Decision == "accepted" && e.Delivery.ReviewID != "" || a.Decision == "ready_for_review" && e.Delivery.ReviewID == "") {
-		return taskapi.ErrConflict
+	if final && (a.Decision == "accepted" && e.Delivery.ReviewID != "" || a.Decision == "ready_for_review" && e.Delivery.ReviewID == "") {
+		return rejected(taskapi.ErrConflict, ReasonAcceptanceDecision, "acceptance.decision", "Preserve native independent review: accepted requires no pending native ReviewID; ready_for_review requires the exact native ReviewID. Reassess evidence; do not automatically promote a decision.", "")
+	}
+	if final && len(a.Checks) == 0 {
+		return rejected(taskapi.ErrConflict, ReasonAcceptanceChecks, "acceptance.checks", "A final conclusion needs actual commit-bound checks with evidence; run the required verification or save needs_verification/request_changes instead. Never fabricate evidence.", "")
 	}
 	passed := false
-	for _, c := range a.Checks {
-		if c.Commit != e.Delivery.Commit || !boundedText(c.Description, 4096) || !boundedText(c.Executor, 512) ||
-			!slices.Contains([]string{"passed", "failed", "pending"}, c.Result) || !slices.Contains([]string{"author_report", "independent_execution", "manual"}, c.Source) || !boundedList(c.Evidence, 16, true) {
-			return taskapi.ErrInvalid
+	for i, c := range a.Checks {
+		field := fmt.Sprintf("acceptance.checks[%d]", i)
+		if c.Commit != e.Delivery.Commit {
+			return rejected(taskapi.ErrInvalid, ReasonDeliveryMismatch, field+".commit", "Checks must refer to the exact current delivery commit. Read status and verify that version.", "")
+		}
+		if !boundedText(c.Description, 4096) || !boundedText(c.Executor, 512) || !slices.Contains([]string{"passed", "failed", "pending"}, c.Result) || !slices.Contains([]string{"author_report", "independent_execution", "manual"}, c.Source) || !boundedList(c.Evidence, 16, true) {
+			return rejected(taskapi.ErrInvalid, ReasonAcceptanceChecks, field, "Supply a real verifier, allowed result/source and actual evidence for this check. Author reports are not independent execution.", "")
 		}
 		if c.Result == "passed" {
 			passed = true
 		}
 		if final && (c.Result == "failed" || c.Required && c.Result != "passed") {
-			return taskapi.ErrConflict
+			return rejected(taskapi.ErrConflict, ReasonAcceptanceChecks, field+".result", "A failed check or incomplete required check blocks a final conclusion. Perform real supplemental verification or request rework; do not erase or relabel the failure.", "")
 		}
 		if c.Source == "independent_execution" && (c.Executor == e.Assignment.Worker.AgentID || c.Executor == "agent:"+e.Assignment.Worker.AgentID+"/"+e.Assignment.Worker.MembershipID) {
-			return taskapi.ErrConflict
+			return rejected(taskapi.ErrConflict, ReasonAcceptanceChecks, field+".source", "The author's execution is not independent verification. Preserve its actual source and arrange independent checks when required.", "")
 		}
 	}
 	if final && !passed {
-		return taskapi.ErrConflict
+		return rejected(taskapi.ErrConflict, ReasonAcceptanceChecks, "acceptance.checks", "No check passed. Obtain real evidence before a final conclusion.", "")
 	}
 	seen := map[int]bool{}
-	for _, v := range a.Resolutions {
-		if v.Index < 0 || v.Index >= len(e.Delivery.Unverified) || seen[v.Index] || v.Original != e.Delivery.Unverified[v.Index] || !boundedText(v.Reason, 4096) || !boundedList(v.Evidence, 16, true) || !slices.Contains([]string{"verified", "out_of_scope", "review_pending"}, v.Outcome) {
-			return taskapi.ErrInvalid
+	for i, v := range a.Resolutions {
+		field := fmt.Sprintf("acceptance.resolutions[%d]", i)
+		if v.Index < 0 || v.Index >= len(e.Delivery.Unverified) {
+			hint := fmt.Sprintf("Resolution index is outside delivery.unverified (current item count: %d). Read status.delivery.unverified; never derive unresolved items from verification_refs or notes. Do not resubmit this unchanged payload.", len(e.Delivery.Unverified))
+			if len(e.Delivery.Unverified) == 0 {
+				hint = "Current delivery.unverified is empty: resolutions must be empty. verification_refs are author evidence, not unverified requirements. Do not fabricate resolutions or resubmit this unchanged payload; read current status and correct the new intent."
+			}
+			return rejected(taskapi.ErrInvalid, ReasonAcceptanceChecks, field+".index", hint, "")
+		}
+		if seen[v.Index] {
+			return rejected(taskapi.ErrInvalid, ReasonAcceptanceChecks, field+".index", "This original unverified index is already resolved in this request; provide exactly one evidenced resolution per original item. Do not resubmit the duplicate.", "")
+		}
+		if v.Original != e.Delivery.Unverified[v.Index] {
+			return rejected(taskapi.ErrInvalid, ReasonAcceptanceChecks, field+".original", "Read status.delivery.unverified at the specified index and preserve that exact original text. Do not substitute verification_refs, notes or a paraphrase; do not resubmit the unchanged mismatch.", "")
+		}
+		if !boundedText(v.Reason, 4096) || !boundedList(v.Evidence, 16, true) || !slices.Contains([]string{"verified", "out_of_scope", "review_pending"}, v.Outcome) {
+			return rejected(taskapi.ErrInvalid, ReasonAcceptanceChecks, field, "Resolve each exact original unverified item once by index and unchanged original text, with a specific reason and actual evidence.", "")
 		}
 		seen[v.Index] = true
 		if final && v.Outcome == "review_pending" && a.Decision != "ready_for_review" {
-			return taskapi.ErrConflict
+			return rejected(taskapi.ErrConflict, ReasonAcceptanceChecks, field+".outcome", "A pending native review cannot be accepted as completed; review_pending requires ready_for_review.", "")
 		}
 	}
 	if final && len(seen) != len(e.Delivery.Unverified) {
-		return taskapi.ErrConflict
+		return rejected(taskapi.ErrConflict, ReasonAcceptanceChecks, "acceptance.resolutions", "Every original unverified item needs an explicit evidenced resolution. Preserve its original text; tool enablement or continue is not verification.", "")
 	}
 	return nil
 }
@@ -254,7 +282,7 @@ func (r *Runner) Accept(ctx context.Context, id, by string, revision uint64, a A
 	}
 	r.mu.Unlock()
 	if !r.controlMu.TryLock() {
-		return taskapi.ErrConflict
+		return r.technicalBusy(id)
 	}
 	defer r.controlMu.Unlock()
 	r.mu.Lock()
@@ -268,13 +296,27 @@ func (r *Runner) Accept(ctx context.Context, id, by string, revision uint64, a A
 			return taskapi.ErrConflict
 		}
 	}
-	if id == "" || by == "" || revision == 0 || revision != r.record.Revision || r.record.idUsed(id) || !r.active() || r.record.Phase != "delivery_ready" || r.record.TechnicalID != "" {
+	if err := r.technicalSafety(id); err != nil {
+		return err
+	}
+	if r.record.FinishID != "" {
+		return r.savedFinishConflict()
+	}
+
+	if revision == 0 || revision != r.record.Revision {
+		return revisionRejected(revision, r.record.Revision, id)
+	}
+	if id == "" || by == "" || r.record.idUsed(id) || !r.active() || r.record.Phase != "delivery_ready" || r.record.TechnicalID != "" {
 		return taskapi.ErrConflict
 	}
 	if len(r.record.Acceptances) >= 64 {
 		return ErrCapacity
 	}
 	if err := validateAcceptance(a, r.record); err != nil {
+		var d *Diagnostic
+		if errors.As(err, &d) {
+			d.OperationID = id
+		}
 		return err
 	}
 	next := cloneExecution(r.record)
@@ -300,7 +342,7 @@ func (r *Runner) DeliverRevision(ctx context.Context, id, by string, revision ui
 	}
 	r.mu.Unlock()
 	if !r.controlMu.TryLock() {
-		return taskapi.ErrConflict
+		return r.technicalBusy(id)
 	}
 	defer r.controlMu.Unlock()
 	r.mu.Lock()
@@ -316,6 +358,19 @@ func (r *Runner) DeliverRevision(ctx context.Context, id, by string, revision ui
 			}
 			return nil
 		}
+	}
+	if err := r.technicalSafety(id); err != nil {
+		return err
+	}
+	if r.record.FinishID != "" {
+		return r.savedFinishConflict()
+	}
+
+	if r.record.Delivery != nil && (supersedes != r.record.DeliveryID) {
+		return rejected(taskapi.ErrConflict, ReasonDeliveryMismatch, "supersedes_delivery_id", "Read status and the admitted technical request; revise only the exact current delivery, preserving old versions.", id)
+	}
+	if r.record.Delivery != nil && (revision == 0 || revision != r.record.Revision) {
+		return revisionRejected(revision, r.record.Revision, id)
 	}
 	if id == "" || r.record.idUsed(id) || !r.active() || r.record.FinishID != "" {
 		return taskapi.ErrConflict
@@ -382,7 +437,7 @@ func (r *Runner) RequestChanges(ctx context.Context, id, by string, revision uin
 	}
 	r.mu.Unlock()
 	if !r.controlMu.TryLock() {
-		return taskapi.ErrConflict
+		return r.technicalBusy(id)
 	}
 	defer r.controlMu.Unlock()
 	r.mu.Lock()
@@ -402,26 +457,51 @@ func (r *Runner) RequestChanges(ctx context.Context, id, by string, revision uin
 			return r.resumeTechnicalLocked(ctx)
 		}
 	}
-	if id == "" || by == "" || revision == 0 || revision != r.record.Revision || r.record.idUsed(id) || r.externallyPaused.Load() || r.record.Paused || r.record.StopRequested || r.record.ControlPending != "" || r.record.PendingID != "" || r.record.TechnicalID != "" || r.record.Delivery == nil || input.DeliveryID != r.record.DeliveryID || (input.AcceptanceID == "" && input.QuestionRef == "") || !slices.Contains([]string{"verification", "rework"}, input.Kind) || !boundedText(input.Summary, 8192) || len(input.QuestionRef) > 512 || strings.ContainsRune(input.QuestionRef, 0) {
+	if err := r.technicalSafety(id); err != nil {
 		r.mu.Unlock()
-		return taskapi.ErrConflict
+		return err
 	}
-	if input.AcceptanceID != "" && !slices.ContainsFunc(r.record.Acceptances, func(a Acceptance) bool {
-		return a.ID == input.AcceptanceID && a.DeliveryID == input.DeliveryID && a.Epoch == r.record.AcceptanceEpoch
-	}) {
-		r.mu.Unlock()
-		return taskapi.ErrConflict
-	}
-	// A pre-write failure can be superseded only after physical settlement.
 	if r.record.FinishID != "" {
 		f, ok := r.record.FinishReceipts[r.record.FinishID]
 		if !ok || f.NativeStarted || f.FailureStage == "" || f.FailureStage == "settlement" || !r.record.LocalSettled || r.record.Phase != "finalizing" {
+			err := r.record.finishRecoveryBlock()
 			r.mu.Unlock()
-			return taskapi.ErrOutcomeUnknown
+			return err
 		}
-	} else if !r.active() || r.record.Phase != "delivery_ready" {
+	}
+	if revision == 0 || revision != r.record.Revision {
+		err := revisionRejected(revision, r.record.Revision, id)
+		r.mu.Unlock()
+		return err
+	}
+	if r.record.Delivery == nil || input.DeliveryID != r.record.DeliveryID {
+		r.mu.Unlock()
+		return rejected(taskapi.ErrConflict, ReasonDeliveryMismatch, "request_changes.delivery_id", "Read current status and preserve the exact delivery and original technical intent.", id)
+	}
+	if id == "" || by == "" || r.record.idUsed(id) || r.record.TechnicalID != "" || (input.AcceptanceID == "" && input.QuestionRef == "") || !slices.Contains([]string{"verification", "rework"}, input.Kind) || !boundedText(input.Summary, 8192) || len(input.QuestionRef) > 512 || strings.ContainsRune(input.QuestionRef, 0) {
 		r.mu.Unlock()
 		return taskapi.ErrConflict
+	}
+	if input.AcceptanceID != "" {
+		found := false
+		for _, a := range r.record.Acceptances {
+			if a.ID != input.AcceptanceID {
+				continue
+			}
+			found = true
+			if a.DeliveryID != input.DeliveryID || a.Epoch != r.record.AcceptanceEpoch {
+				r.mu.Unlock()
+				return rejected(taskapi.ErrConflict, ReasonAcceptanceStale, "request_changes.acceptance_id", acceptanceNext, id)
+			}
+		}
+		if !found {
+			r.mu.Unlock()
+			return rejected(taskapi.ErrConflict, ReasonAcceptanceNotFound, "request_changes.acceptance_id", acceptanceNext, id)
+		}
+	}
+	if r.record.FinishID == "" && (!r.active() || r.record.Phase != "delivery_ready") {
+		r.mu.Unlock()
+		return rejected(taskapi.ErrConflict, ReasonExecutionUnavailable, "assignment_id", "Read exact Assignment status; technical work requires a current saved delivery and a legal execution phase.", id)
 	}
 	if len(r.record.TechnicalRequests) >= 64 {
 		r.mu.Unlock()

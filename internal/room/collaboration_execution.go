@@ -624,7 +624,7 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 		m.startCollaborationDispatchLocked(req.RoomIdentity)
 		m.mu.Unlock()
 	}
-	return runner.Snapshot().View(), e
+	return runner.Snapshot().View(), collaborationDiagnostic(e)
 }
 
 func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionRequest, record collaboration.Execution, c managedRoomConfig, selected collaborationMemberRecord, rt *roomRuntime) (*service, *collaboration.Runner, error) {
@@ -677,7 +677,7 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 				memberDefinition := d
 				memberDefinition.Lead = selected.Worker
 				if reason := m.collaborationLeadToolReasonLocked(memberDefinition); reason != "" {
-					return collaborationLeadPreparationError(reason)
+					return collaborationWorkerToolDiagnostic(reason, selected.Worker)
 				}
 				return nil
 			},

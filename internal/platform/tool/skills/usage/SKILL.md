@@ -67,8 +67,23 @@ an account or action is ready; a general introduction needs no tool inventory.
   return to that owner without waking the worker. See collaboration --help.
   `overview` is only for the target collaboration lead;
   `status --assignment ID` reads an exact Assignment, not a launch or Room ID.
+  Read `collaboration finish --help` for the complete status → actual commit
+  verification → acceptance save/receipt → finish JSON workflow. Reuse a current
+  valid conclusion. Chat approval and invented IDs are not saved acceptance.
+  Follow reason/outcome/field/hint: acceptance_missing/not_found + not_applied
+  allows authorized correction without unnecessary human reconcile; stale
+  decisions/versions require reassessment, never automatic accepted. Keep real
+  checks and every original unverified item. attempt_saved preserves the local
+  finish receipt (failure_stage/native_started); unknown native writes require
+  operator reconciliation and must never be replayed with another ID. A lost
+  response keeps the exact original ID/body/revision. Only a confirmed
+  not_applied rejection permits a changed body/version as a new stable intent.
+  Do not repeat an unchanged reason/basis or guess retryability for unknown
+  reasons. Pause/stop/pending controls and tool grants retain operator ownership.
   Lead/operator technical conclusions use `collaboration acceptance --help`:
-  cite the exact delivery_id/delivery_digest, actual commit-bound checks and an
+  Use only delivery.unverified for resolution items; absent/empty means
+  resolutions=[], never derive items from verification_refs or notes.
+  Cite the exact delivery_id/delivery_digest, actual commit-bound checks and an
   explicit resolution for every original unverified item. Author reports and
   independent execution are different evidence. `finish` requires that current
   delivery_id and a valid acceptance_id; native review submission is unfinished.

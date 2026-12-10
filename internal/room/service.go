@@ -1156,9 +1156,17 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeAPIError(w http.ResponseWriter, err error) {
+	var diagnostic *requestDiagnostic
+	errors.As(err, &diagnostic)
 	var launchError *collaborationLaunchError
 	errors.As(err, &launchError)
 	writeFailure := func(status int, failure apiError) {
+		if diagnostic != nil {
+			failure.Outcome, failure.OperationID, failure.Record = diagnostic.Outcome, diagnostic.OperationID, diagnostic.Record
+			failure.Error, failure.Message = diagnostic.Error(), diagnostic.Message
+			failure.Field, failure.ExpectedVersion, failure.ActualVersion, failure.Hint = diagnostic.Field, diagnostic.ExpectedVersion, diagnostic.ActualVersion, diagnostic.Hint
+			failure.Reason = diagnostic.Reason
+		}
 		if launchError != nil {
 			failure.Launch = &launchError.Launch
 			failure.OperationID = launchError.Launch.LaunchID
@@ -1276,13 +1284,6 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		hint = "Read the affected record and reassess; reconcile uncertain writes before any resend."
 	}
 	failure := apiError{Error: message, Code: code, Message: message, Hint: hint}
-	var diagnostic *requestDiagnostic
-	if errors.As(err, &diagnostic) {
-		failure.Outcome, failure.OperationID, failure.Record = diagnostic.Outcome, diagnostic.OperationID, diagnostic.Record
-		failure.Error, failure.Message = diagnostic.Error(), diagnostic.Message
-		failure.Field, failure.ExpectedVersion, failure.ActualVersion, failure.Hint = diagnostic.Field, diagnostic.ExpectedVersion, diagnostic.ActualVersion, diagnostic.Hint
-		failure.Reason = diagnostic.Reason
-	}
 	var directory workspaceDirectoryError
 	if errors.As(err, &directory) {
 		failure.Code, failure.Error, failure.Message, failure.Hint = string(directory), string(directory), string(directory), "Inspect the saved directory and server.workspace_roots; restore the directory or apply a new target."

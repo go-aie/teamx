@@ -729,25 +729,41 @@ func (r *Runner) Finish(ctx context.Context, id, by string, action taskapi.Actio
 	if len(refs) == 2 {
 		deliveryID, acceptanceID = refs[0], refs[1]
 	}
-	if old, ok := r.record.FinishReceipts[id]; ok {
-		if old.By != by || old.Action != action || old.DeliveryID != deliveryID || old.AcceptanceID != acceptanceID {
-			r.mu.Unlock()
-			return taskapi.ErrConflict
+	old, exists := r.record.FinishReceipts[id]
+	sameReceipt := exists && old.By == by && old.Action == action && old.DeliveryID == deliveryID && old.AcceptanceID == acceptanceID
+	if sameReceipt && old.Superseded {
+		r.mu.Unlock()
+		return ErrSuperseded
+	}
+	if sameReceipt && old.Done {
+		r.mu.Unlock()
+		return nil
+	}
+	if r.record.PendingID != "" || r.record.Phase == "outcome_unknown" {
+		err := r.technicalSafety(id)
+		// Preserve the original sentinel: only the same saved finish's
+		// pending-native continuation returned ErrOutcomeUnknown. New intents
+		// remain conflicts, with the same precise unknown outcome diagnostic.
+		if sameReceipt && r.record.FinishID == id && r.record.AcceptedBy == by && r.record.FinishAction == action && !r.record.Terminal() && r.record.PendingID != "" {
+			err.(*Diagnostic).Cause = taskapi.ErrOutcomeUnknown
 		}
-		if old.Superseded {
-			r.mu.Unlock()
-			return ErrSuperseded
-		}
-		if old.Done {
-			r.mu.Unlock()
-			return nil
-		}
+		r.mu.Unlock()
+		return err
+	}
+	if exists && !sameReceipt {
+		r.mu.Unlock()
+		return taskapi.ErrConflict
+	}
+	if e := r.technicalSafety(id); e != nil {
+		r.mu.Unlock()
+		return e
 	}
 	retry := r.record.FinishID != ""
 	if retry {
 		if r.record.FinishID != id || r.record.AcceptedBy != by || r.record.FinishAction != action {
+			err := &Diagnostic{Cause: taskapi.ErrConflict, Reason: ReasonOperationConflict, Field: "operation_id", OperationID: r.record.FinishID, Outcome: "attempt_saved", Hint: "A finish intent is already saved. Read its original receipt and preserve that ID/body; do not create another close attempt."}
 			r.mu.Unlock()
-			return taskapi.ErrConflict
+			return err
 		}
 		if r.record.Terminal() {
 			r.mu.Unlock()
@@ -758,12 +774,18 @@ func (r *Runner) Finish(ctx context.Context, id, by string, action taskapi.Actio
 			return taskapi.ErrOutcomeUnknown
 		}
 	}
-	if r.externallyPaused.Load() || r.record.Paused || r.record.StopRequested || r.record.ControlPending != "" ||
-		(r.record.Phase != "delivery_ready" && !(retry && r.record.Phase == "finalizing")) || id == "" || by == "" ||
-		r.record.Delivery == nil || deliveryID != r.record.DeliveryID || r.record.TechnicalID != "" ||
-		(action != taskapi.CloseCompleted && action != taskapi.Submit) || !r.record.acceptanceAllows(acceptanceID, action) {
+	if (r.record.Phase != "delivery_ready" && !(retry && r.record.Phase == "finalizing")) || id == "" || by == "" ||
+		(action != taskapi.CloseCompleted && action != taskapi.Submit) {
 		r.mu.Unlock()
-		return taskapi.ErrConflict
+		return rejected(taskapi.ErrConflict, ReasonExecutionUnavailable, "assignment_id", "Read exact Assignment status and original receipts; this phase/action cannot finish. Do not infer an ownership conflict or request reconcile without an unknown write.", id)
+	}
+	if r.record.Delivery == nil || deliveryID != r.record.DeliveryID {
+		r.mu.Unlock()
+		return rejected(taskapi.ErrConflict, ReasonDeliveryMismatch, "delivery_id", acceptanceNext, id)
+	}
+	if e := r.record.requireAcceptance(acceptanceID, action, id); e != nil {
+		r.mu.Unlock()
+		return e
 	}
 	d := *r.record.Delivery
 	if action == taskapi.CloseCompleted && d.ReviewID != "" || action == taskapi.Submit && d.ReviewID == "" {
@@ -811,6 +833,11 @@ func (r *Runner) Finish(ctx context.Context, id, by string, action taskapi.Actio
 			attempt.FailureStage = stage
 			r.record.FinishReceipts[id] = attempt
 			_ = r.save()
+			outcome, reason, hint := "attempt_saved", "finish_prewrite_failed", "The original local finish attempt is saved; native writing has not started. Read status.finish_receipts failure_stage/native_started and preserve the original ID/body. Retry that intent, or explicitly request technical work after physical settlement. Do not label the whole request not_applied."
+			if attempt.NativeStarted {
+				outcome, reason, hint = "unknown", ReasonNativeUnknown, "A native write may have started. Read the original finish receipt; only the operator may reconcile this intent. Never replay close or change IDs to probe."
+			}
+			err = &Diagnostic{Cause: err, Reason: reason, Outcome: outcome, OperationID: id, Field: "operation_id", Hint: hint}
 			r.mu.Unlock()
 		}
 	}()
