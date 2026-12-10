@@ -2,7 +2,7 @@ import { compactViewport } from "../client.mjs";
 import { createFolderIcon, createSettingsIcon, createCollaborationIcon } from "../icons.mjs";
 
 // One registry drives desktop shortcuts and the complete conversation menu.
-export function createConversationTools({ env, runtime, roomsUI, layoutUI, filesUI, calendarUI, environmentUI, collaborationUI }) {
+export function createConversationTools({ env, runtime, roomsUI, layoutUI, filesUI, calendarUI, environmentUI, collaborationUI, membersUI }) {
   const { document, window } = env, { $, state } = runtime;
   const tools = [
     {key:"collaboration", label:"协作", shortcut:"collaboration-open", action:"conversation-open-collaboration", open:()=>collaborationUI.open(), active:()=>collaborationUI.isOpen},
@@ -57,6 +57,7 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
   }
   function activate(tool, opener, toggle = false) {
     if (!available(tool)) return;
+    membersUI.clearActivitySourceReturn();
     close();
     if (tool.key === "collaboration" && tool.active()) { collaborationUI.close(false); (opener === $(tool.action) ? $("room-menu-label") : opener).focus({preventScroll:true}); }
     else if (toggle && tool.key === "files" && tool.active()) { filesUI.close({focus:false}); opener.focus({preventScroll:true}); }

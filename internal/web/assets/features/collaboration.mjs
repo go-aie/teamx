@@ -1,6 +1,7 @@
 import { dependencyGraph } from "./collaboration-graph.mjs";
 import { createTopology } from "./collaboration-topology.mjs";
 import { randomUUID } from "../random-id.mjs";
+import { captureReturnView } from "../view-return.mjs";
 import { markdownHTML } from "../markdown.mjs";
 import { createMoreIcon, createListIcon, createCollaborationIcon } from "../icons.mjs";
 import { taskKey, sameTask, stageLabel, runtimeLabel, reasonLabel, nextLabel, taskListSummary, matchesFilter, summaryLabel, taskVisual, createStageBadge, deliveryOverview, acceptanceLabel } from "./collaboration-presentation.mjs";
@@ -11,7 +12,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
  const {document,request,window}=env, {$,state,storage}=runtime;
  let detailLoading=false;
  let sourceRefreshing=false;
- let opened=false,view=null,selected='',busy=false,generation=0,error='',listScroll=0,activity=false;
+ let opened=false,view=null,selected='',busy=false,generation=0,error='',listScroll=0;
  let historyOpen=false;
  let draftKey='',operation=null,creation=null,options=null,tab='tasks',taskView='tasks',filter='all',moreOpen=false,parallelOpen=false,parallelDraft='';
  const detailScroll=new Map(), roomViews=new Map();
@@ -111,7 +112,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   list.setAttribute('aria-labelledby',`collaboration-${tab}-tab`);
   if(tab==='members'){
    const lead=state.members.find(m=>m.membership_id===view.scope.lead.membership_id);
-   const leadButton=button(`负责人 · ${lead?.name||view.scope.lead.agent_id}`,()=>openActivity(lead),'collaboration-lead-activity');leadButton.disabled=!lead||!state.connected;list.append(leadButton);
+   const leadButton=button(`负责人 · ${lead?.name||view.scope.lead.agent_id}`,event=>openActivity(lead,'activity',event.currentTarget||event.target),'collaboration-lead-activity');leadButton.disabled=!lead||!state.connected;list.append(leadButton);
    const history=node('details');history.open=historyOpen;history.addEventListener('toggle',()=>{historyOpen=history.open;});history.append(Object.assign(node('summary',`历史执行（${view.assignments.filter(a=>a.phase==='archived').length}）`),{id:'collaboration-member-history-summary'}));
    for(const a of view.assignments){const t=tasks().find(t=>sameTask(t.ref,a.task));const b=button(`${title(t)} · ${workerLabel(a)} · ${status(a,execution(a))}`,()=>select(a.id),`collaboration-member-${a.id}`);b.className='collaboration-task';(a.phase==='archived'?history:list).append(b);}
    list.append(history);
@@ -168,7 +169,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   const nextActions=$('collaboration-next-actions');nextActions.replaceChildren();
   if(!historical&&p?.next?.action==='configure_lead_tool'){
    const lead=state.members.find(m=>m.membership_id===p.next.member?.membership_id);
-   const b=button('配置负责人工具',()=>openActivity(lead,'profile'),'collaboration-configure-lead');b.disabled=!lead||!state.connected;nextActions.append(b);
+   const b=button('配置负责人工具',event=>openActivity(lead,'profile',event.currentTarget||event.target),'collaboration-configure-lead');b.disabled=!lead||!state.connected;nextActions.append(b);
   }
   const requirement=[t?.body,t?.acceptance].filter(Boolean).join('\n\n')||'任务要求暂未取得，请核对连接。';
   if($('collaboration-requirement').dataset.source!==requirement){$('collaboration-requirement').innerHTML=markdownHTML(requirement);$('collaboration-requirement').dataset.source=requirement;}
@@ -197,7 +198,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   }else if(!e&&a?.phase==='prepared')actions.append(button('启动执行',()=>write('start',{assignment_id:a.id,expected_revision:view.revision}),'collaboration-start-prepared'));
   else if(!a&&t?.state==='open'&&!view.control.dispatch_enabled){const b=button('开始此任务',()=>startTask(t.ref),'collaboration-start-task');b.disabled=view.stale||blocked(t).length>0||view.control.paused||view.control.dispatch_paused||view.control.ended||view.assignments.filter(a=>a.phase!=='archived').length>=view.max_parallel_workers;actions.append(b);}
   const current=state.members.find(m=>m.membership_id===a?.worker.membership_id);
-  const activityButton=button('查看执行活动',()=>openActivity(current),'collaboration-activity');activityButton.disabled=!state.connected;if(a&&current&&!historical)actions.prepend(activityButton);
+  const activityButton=button('查看执行活动',event=>openActivity(current,'activity',event.currentTarget||event.target),'collaboration-activity');activityButton.disabled=!state.connected;if(a&&current&&!historical)actions.prepend(activityButton);
   const unavailable=$('collaboration-activity-unavailable');unavailable.hidden=!a||!!current&&state.connected&&!historical;unavailable.textContent=historical?'本页为历史执行，活动详情见诊断记录':!current?(a?.phase==='archived'?'执行者已归档，执行活动不可用':'执行者不在当前成员中，执行活动不可用'):'连接中断，恢复后可查看执行活动';
   if(e?.waiting||e?.error)actions.append(node('p','受阻时请查看执行活动中的原始原因和可用处理入口。当前后端未提供审批入口时，此处不能批准操作。','muted'));
   const secondary=[...actions.querySelectorAll('button')].filter(b=>['collaboration-toggle-task','collaboration-stop-task','collaboration-reconcile'].includes(b.id));
@@ -320,7 +321,18 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
  function saveRoomView(){if(!selected)listScroll=$('collaboration-list').scrollTop;if(view)roomViews.set(JSON.stringify([state.installationID,state.operator,state.catalog?.service_epoch,view.room_instance]),{selected,tab,taskView,filter,listScroll,historyOpen,topology:topology.snapshot()});}
  function hide(){while(closeMenus()){}saveRoomView();saveDraft();opened=false;$('collaboration-page').hidden=true;generation++;}
  function close(focus=true){hide();layoutUI.closeAuxiliary('collaboration');if(focus)($('collaboration-open').hidden?$('room-menu-label'):$('collaboration-open')).focus();}
- function openActivity(member,tab='activity'){if(!member||!state.connected)return;saveDraft();activity=key();layoutUI.showMemberContent();membersUI.openMemberActivity(member,$('collaboration-activity'),tab,{fromConversation:true});}
+ function openActivity(member,agentTab='activity',opener=document.activeElement){
+  if(!member||!state.connected)return;
+  saveDraft();
+  const source=key(),expanded=layoutUI.auxiliaryExpanded,openerID=opener?.id;
+  const origin=captureReturnView(env,runtime,{opener,valid:()=>source===key()&&!!room()?.collaboration,scroll:['collaboration-list','collaboration-detail']});
+  membersUI.openMemberActivity(member,opener,agentTab,{returnTo:{label:'返回协作',current:origin.current,restore(){
+   opened=true;$('collaboration-page').hidden=false;layoutUI.openAuxiliary('collaboration');
+   if(expanded&&!layoutUI.auxiliaryExpanded)layoutUI.toggleAuxiliaryExpanded();
+   render();origin.restore(document.getElementById(openerID)||$('collaboration-back'));
+   runtime.navigationChanged();void refresh();
+  }}});
+ }
  async function retryOperation(){if(!operation)return;return write(operation.action,Object.fromEntries(Object.entries(operation.payload).filter(([k])=>!['caller','service_epoch','room_id','room_instance','operation_id'].includes(k))));}
  async function write(action,payload){
   if(busy)return;
@@ -508,7 +520,6 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
    if(picker&&window.CSS?.supports?.('selector(select:open)')&&picker.matches(':open')){e.stopPropagation();return;}
    e.preventDefault();back();
   });
-  $('activity-dialog').addEventListener('close',()=>{if(!activity)return;const source=activity;activity=false;if(source!==key()||!room()?.collaboration)return;opened=true;panel.hidden=false;layoutUI.openAuxiliary('collaboration');void refresh();});
  }
  return {mount,syncEntry,connectionChanged,refresh,open,hide,close,back,get isOpen(){return opened;},get navigationID(){return 'collaboration:'+selected;}};
 }

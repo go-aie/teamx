@@ -21,8 +21,10 @@ class Element {
   }
   contains(target) { return target === this || this.children.some(child => child.contains?.(target)); }
   get options() { return this.children; }
+  get selectedOptions() { return this.options.filter(option => option.value === this.value); }
   get firstChild() { return this.children[0] || null; }
   append(...children) { for(const child of children.flatMap(child => child.tag === "fragment" ? [...child.children] : [child])) { child.remove();this.children.push(child);child.parentElement=this; } }
+  prepend(...children) { for (const child of [...children].reverse()) this.insertBefore(child, this.firstChild); }
   insertBefore(child, before) {
     if (child.tag === "fragment") { for (const item of [...child.children]) this.insertBefore(item, before); return; }
     child.remove(); const i=this.children.indexOf(before); this.children.splice(i<0?this.children.length:i,0,child); child.parentElement=this;
@@ -81,7 +83,7 @@ export async function openWorkspaceSettings(ui) {
 }
 export async function launch(api, saved = new Map(), environment = {}) {
   const elements = new Map([...html.matchAll(/id="([^"]+)"/g)].map(match => [match[1], new Element()]));
-  for (const id of ["connection-provider", "team", "profile", "workspace-connection", "onboarding-room", "onboarding-member", "onboarding-backfill"]) elements.get(id).tag = "select";
+  for (const id of ["connection-provider", "team", "profile", "workspace-connection", "onboarding-room", "onboarding-member", "onboarding-backfill", "collaboration-target"]) elements.get(id).tag = "select";
   for (const [, id] of html.matchAll(/<template id="([^"]+)"/g)) elements.get(id).content = { firstElementChild: new Element() };
   for (const [, id, value] of html.matchAll(/<input id="(gitlab-(?:events-type|todos-reason|todos-type)-[^"]+)" type="checkbox" value="([^"]+)"/g)) {
     elements.get(id).tag = "input"; elements.get(id).value = value; elements.get(id).checked = false;

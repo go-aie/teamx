@@ -433,7 +433,7 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
     return roomsUI.selectedEntry()?.members?.find(role => role.id === member.agent_id);
   }
 
-  function openMemberActivity(member, opener, tab = "profile", { readingView = null, fromConversation = false, automatic = false } = {}) {
+  function openMemberActivity(member, opener, tab = "profile", { readingView = null, fromConversation = false, automatic = false, returnTo = null } = {}) {
     const conversationFocus=automatic && document.activeElement?.closest?.("#conversation") ? document.activeElement : null;
     layoutUI.showMemberContent?.();
     notice("notification-next-step", "");
@@ -441,12 +441,12 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
     if (!state.connected || !state.info) return;
     const current = state.members.find(item => item.agent_id === member.agent_id && item.membership_id === member.membership_id);
     if (!current) return;
-    if (fromConversation && $("activity-dialog").open && !$("activity-dialog").hidden &&
+    if (!returnTo && fromConversation && $("activity-dialog").open && !$("activity-dialog").hidden &&
       activityMember?.membership_id === current.membership_id && agentTab === tab) return Promise.resolve();
     activityNavigation++;
-    if (fromConversation || !$("activity-dialog").open || activityMember?.membership_id !== current.membership_id) {
-      const previous = $("activity-dialog").open && !$("activity-dialog").hidden && selectedAgent();
-      activityReturn = { view: captureReturnView(env, runtime, { opener }), panel: layoutUI.captureMemberPanel(), fromConversation, automatic,
+    if (returnTo || fromConversation || !$("activity-dialog").open || activityMember?.membership_id !== current.membership_id) {
+      const previous = !returnTo && $("activity-dialog").open && !$("activity-dialog").hidden && selectedAgent();
+      activityReturn = { view: captureReturnView(env, runtime, { opener }), panel: layoutUI.captureMemberPanel(), fromConversation, automatic, returnTo,
         previous: previous ? { member: previous, page:activityPage, tab: agentTab, back: activityReturn, inbox: inboxUI.captureReadingView() } : null };
       activityPage = ++nextActivityPage;
     }
@@ -475,9 +475,10 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
 
   function renderActivityNavigation() {
     const button = $("close-activity");
+    const source = activityReturn?.returnTo;
     const root = !activityReturn?.previous && (roomsUI.isDirect() || activityReturn?.fromConversation);
-    const direction = root && !compactViewport(window) ? "close" : "left";
-    const label = root ? compactViewport(window) ? "返回对话" : roomsUI.isDirect() ? "关闭设置" : "关闭成员详情" : "返回设置";
+    const direction = !source && root && !compactViewport(window) ? "close" : "left";
+    const label = source ? source.label : root ? compactViewport(window) ? "返回对话" : roomsUI.isDirect() ? "关闭设置" : "关闭成员详情" : "返回设置";
     button.hidden = false;
     button.setAttribute("aria-label", label); button.title = label;
     button.classList.toggle("agent-detail-close", direction === "close");
@@ -931,6 +932,11 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
     $("activity-dialog").close();
   }
 
+  function clearActivitySourceReturn() {
+    for (let back = activityReturn; back; back = back.previous?.back) back.returnTo = null;
+    renderActivityNavigation();
+  }
+
   async function controlMember(member, action) {
     const info = state.info, version = runtime.viewVersion;
     memberBusy.add(member.membership_id); renderMembers();
@@ -1054,6 +1060,11 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
       activityScrollMember = ""; activityFollowing = true; activityScrollTop = 0; $("activity-jump-latest").hidden = true;
       activityTimelineContext = ""; activityTimelineRows.clear(); $("activity-timeline").replaceChildren();
       renderActivityControls();
+      if (back?.returnTo?.current()) {
+        back.returnTo.restore();
+        activityFocus = null;
+        return;
+      }
       if (back?.view.current()) {
         if (roomsUI.isDirect() && !back.previous) { layoutUI.collapseMembers(); layoutUI.savePanels(); layoutUI.renderPanels(); }
         else back.panel();
@@ -1129,6 +1140,7 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
     renderActivityNavigation,
     participantCount,
     openMemberActivity,
+    clearActivitySourceReturn,
     syncDirectDetail,
     statusNames,
     selectAgentTab,
