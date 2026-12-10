@@ -3,7 +3,16 @@ import assert from "node:assert/strict";
 import {launch,settle} from "./web_app_harness.mjs";
 import {fixture} from "./web_member_platform_fixture.mjs";
 import {markdownHTML} from "../assets/markdown.mjs";
-import {messageDisplayText, resolveAgentName} from "../assets/agent-names.mjs";
+import {messageDisplayText, resolveAgentName, compactAgentName} from "../assets/agent-names.mjs";
+
+test("generated worker names use unique prefixes while custom names retain their text",()=>{
+ const member={agent_id:'worker-db52f094'+ '0'.repeat(24)},peer={agent_id:'worker-db52f0941'+ '0'.repeat(23)};
+ assert.equal(compactAgentName(member,[member]),'worker-db52f094');
+ assert.equal(compactAgentName(member,[member,peer]),'worker-db52f0940');
+ assert.equal(compactAgentName(peer,[member,peer]),'worker-db52f0941');
+ assert.equal(compactAgentName({...member,agent_name:'接口开发助手'},[member,peer]),'接口开发助手');
+ assert.equal(compactAgentName({agent_id:'worker-custom-name'}),'worker-custom-name');
+});
 
 function namesFixture({direct=false,duplicate=false}={}){
  const api=fixture();const name=duplicate ? "同名" : "编程助手";

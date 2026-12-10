@@ -1,6 +1,28 @@
 // Presentation of the server's progress facts. No dispatch or completion rules live here.
+import { agentName, compactAgentName } from '../agent-names.mjs';
+import { renderAvatar } from '../avatars.mjs';
+
 export const taskKey = ref => JSON.stringify([ref?.provider, ref?.instance, ref?.scope, ref?.native_id]);
 export const sameTask = (a,b) => !!a && !!b && taskKey(a) === taskKey(b);
+export function taskWorker(p, assignments = [], members = []) {
+ if (!['preparing','executing','reworking','supplemental_verification'].includes(p?.stage)) return null;
+ const a=assignments.find(a=>a.id===p.assignment_id&&sameTask(a.task,p.task_ref)&&a.phase!=='archived');
+ if (!a?.worker?.agent_id || !a.worker.membership_id) return null;
+ const member=members.find(m=>m.agent_id===a.worker.agent_id&&m.membership_id===a.worker.membership_id);
+ return {name:agentName(member||a.worker),label:compactAgentName(member||a.worker,members),agentID:a.worker.agent_id,member};
+}
+export function createTaskWorkerLabel(document, worker, {onOpen,id,disabled=false}={}) {
+ if (!worker) return null;
+ const label=document.createElement(onOpen?'button':'span');label.className='collaboration-task-worker';label.title='执行者：'+worker.name;
+ if(id)label.id=id;
+ const avatar=document.createElement('span');renderAvatar(document,avatar,{kind:'agent',id:worker.agentID,name:worker.name});avatar.setAttribute('aria-hidden','true');
+ const name=document.createElement('span');name.className='collaboration-worker-name';name.textContent=worker.label;label.append(avatar,name);
+ if(onOpen){
+  label.type='button';label.disabled=disabled||!worker.member;label.setAttribute('aria-label',`查看 ${worker.name} 的执行活动`);
+  label.addEventListener('click',event=>{event.stopPropagation();onOpen(worker.member,label);});
+ }
+ return label;
+}
 export const stageLabels = {
  merged_awaiting_task_completion:'已合入，待任务收尾',source_completed_awaiting_settlement:'来源已完成，待本地结清',awaiting_review:'待评审',merge_pending:'合并排队，待确认',merged_awaiting_verification:'已合入，待结果核验',
  unknown:'状态待核实',container:'任务范围',waiting_dependencies:'等待依赖',waiting_dependency_verification:'等待依赖版本核验',waiting_dispatch:'等待派发',preparing:'准备中／执行已安排',executing:'执行中',needs_check:'需要核对',awaiting_acceptance:'已交付，待验收',accepted:'技术已接受，等待完成',ready_for_review:'技术已通过，等待提交评审',needs_verification:'待补充核验',changes_requested:'等待发起返工',supplemental_verification:'补充核验中',reworking:'返工中',native_review:'待原生评审',finalizing:'正在完成',stopping:'正在停止',completed:'已完成',native_completed:'原生已完成',stopped:'已停止',not_started:'未启动',

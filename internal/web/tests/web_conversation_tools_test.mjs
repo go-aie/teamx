@@ -160,7 +160,7 @@ test("collaboration shortcut and menu toggle the panel, and the remembered task 
  const graph=()=>{
   assert.equal(ui.el('collaboration-topology-tab').getAttribute('aria-checked'),'true');
   assert.equal(ui.el('collaboration-list').classList.contains('collaboration-topology'),true);
-  assert.ok(ui.el('collaboration-list').querySelectorAll('button').some(n=>n.className==='collaboration-graph-node'));
+  assert.ok(ui.el('collaboration-list').querySelectorAll('button').some(n=>n.className==='collaboration-graph-open'));
  };
  await ui.el('collaboration-open').emit('click');await settle();
  await ui.el('collaboration-topology-tab').emit('click');graph();
@@ -177,5 +177,5 @@ test("collaboration shortcut and menu toggle the panel, and the remembered task 
  const reloaded=await launch(api,session,{localStorage:storage});
  await reloaded.el('collaboration-open').emit('click');await settle();
  assert.equal(reloaded.el('collaboration-topology-tab').getAttribute('aria-checked'),'true');
- assert.ok(reloaded.el('collaboration-list').querySelectorAll('button').some(n=>n.className==='collaboration-graph-node'));
+ assert.ok(reloaded.el('collaboration-list').querySelectorAll('button').some(n=>n.className==='collaboration-graph-open'));
 });

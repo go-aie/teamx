@@ -1,6 +1,15 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {sameTask,taskKey,stageLabel,matchesFilter,summaryLabel,nextLabel,reasonLabel,taskListSummary,taskVisual,deliveryOverview,codeBlockerLabel,codePolicySummary,codeReceiptRows} from '../assets/features/collaboration-presentation.mjs';
+import {sameTask,taskKey,stageLabel,matchesFilter,summaryLabel,nextLabel,reasonLabel,taskListSummary,taskVisual,taskWorker,deliveryOverview,codeBlockerLabel,codePolicySummary,codeReceiptRows} from '../assets/features/collaboration-presentation.mjs';
+
+test('worker labels require the current assignment, full task identity and exact membership',()=>{
+ const task={provider:'scion',instance:'https://example.invalid',scope:'repo',native_id:'3'},worker={agent_id:'worker-db52f094'+'0'.repeat(24),membership_id:'original'};
+ const a={id:'current',task,worker,phase:'prepared'},p={task_ref:task,stage:'executing',assignment_id:a.id};
+ const replacement={...worker,membership_id:'replacement',agent_name:'后来成员'};
+ assert.deepEqual(taskWorker(p,[a],[replacement]),{name:worker.agent_id,label:'worker-db52f094',agentID:worker.agent_id,member:undefined});
+ for(const assignment of [{...a,id:'old'},{...a,phase:'archived'},{...a,task:{...task,scope:'other'}}])assert.equal(taskWorker(p,[assignment]),null);
+ for(const stage of ['waiting_dependencies','completed','native_completed','stopped'])assert.equal(taskWorker({...p,stage},[a]),null);
+});
 
 test('equal native numbers in separate scopes never match task or dependency identity',()=>{
  const a={provider:'scion',instance:'https://example.invalid',scope:'a/repo',native_id:'3'};

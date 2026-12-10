@@ -1,4 +1,4 @@
-import { agentName } from "../agent-names.mjs";
+import { agentName, compactAgentName } from "../agent-names.mjs";
 import { compactViewport } from "../client.mjs";
 import { createActivityReader, sameService } from "../client.mjs";
 import { renderAvatar } from "../avatars.mjs";
@@ -747,7 +747,8 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
       const running = execution?.active;
       const label = member.status === "closing" ? "清理中" : running ? "运行中" : isWorkBlocked(member) ? "处理受阻" : statusNames[member.status] || member.status;
       const role = memberRole(member);
-      el.querySelector(".member-name").textContent = agentName(member);
+      el.querySelector(".member-name").textContent = compactAgentName(member, state.members);
+      el.querySelector(".member-name").title = agentName(member);
       const summary = el.querySelector(".member-summary");
       summary.dataset.activityMember = member.membership_id;
       summary.setAttribute("aria-label", `查看 ${agentName(member)} 的详情，${label}${runtimeFailed(member) ? "，运行异常" : ""}`);

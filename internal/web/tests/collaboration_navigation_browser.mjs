@@ -43,6 +43,8 @@ const browser=await chromium.launch({headless:true});
 try {
   for(const [name,width,height] of [['desktop',1440,900],['phone',390,844],['small-phone',320,740]]){
     api=collaborationNavigationFixture();
+    api.members[1].agent_id='worker-db52f094be0fd5b47cad01a3e843cd1d';
+    api.view.assignments[0].worker.agent_id=api.members[1].agent_id;
     api.view.assignments.push(...Array.from({length:25},(_,i)=>({...api.view.assignments[0],id:`history-${i}`,phase:'archived'})));
     const context=await browser.newContext({viewport:{width,height},isMobile:width<640,hasTouch:width<640}),page=await context.newPage();
     page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.stack));
@@ -50,6 +52,11 @@ try {
     await page.evaluate(async()=>{window.navigationApp=await(await import('/ui/application.mjs')).createApp();});
     await page.waitForFunction(()=>document.getElementById('connection').textContent==='服务已连接');
     if(width<640)await page.getByRole('button',{name:/Review/}).first().click();
+    assert.equal(await page.locator('#members .member-name').nth(1).textContent(),'worker-db52f094');
+    if(width>=640){
+      await page.locator('#toggle-member-list').click();
+      await page.screenshot({path:resolve(output,`${name}-worker-members.png`)});
+    }
     await page.evaluate(()=>document.querySelectorAll('.member-summary')[1].click());
     await page.locator('#agent-tab-inbox').click();
     if(width<640){
@@ -62,6 +69,37 @@ try {
       else {await page.locator('#room-menu-label').click();const target={'#collaboration-open':'#conversation-open-collaboration','#conversation-files':'#conversation-open-files','#conversation-details':'#conversation-open-details'}[id];await page.locator(target).click();}
     };
     await clickTool('#collaboration-open');
+    if(width>=640)await page.locator('#collaboration-expand').click();
+    const worker=page.locator('#collaboration-list .collaboration-task-worker');
+    assert.equal(await worker.locator('.collaboration-worker-name').textContent(),'worker-db52f094');
+    assert.equal(await worker.getAttribute('title'),'执行者：'+api.members[1].agent_id);
+    const checkWorker=async key=>{
+      assert.equal(await worker.locator('.avatar').getAttribute('data-avatar-tone'),await page.locator('#members .avatar').nth(1).getAttribute('data-avatar-tone'));
+      assert.equal(await worker.evaluate(el=>!!el.parentElement.closest('button')),false,'worker and task are separate buttons');
+      const id=await worker.getAttribute('id');
+      await worker.focus();await page.keyboard.press(key);
+      await page.locator('#activity-dialog').waitFor({state:'visible'});
+      assert.equal(await page.locator('#close-activity').getAttribute('aria-label'),'返回协作');
+      await page.locator('#close-activity').click();
+      await page.locator('#collaboration-list').waitFor({state:'visible'});
+      await page.waitForFunction(id=>document.activeElement?.id===id,id);
+      await page.locator('#collaboration-tasks-tab').focus();
+    };
+    const checkMeta=async()=>{
+      const boxes=await page.locator('#collaboration-list .collaboration-task-meta').evaluateAll(elements=>elements.map(el=>{
+        const box=el.getBoundingClientRect(),parent=el.closest('.collaboration-task-row,.collaboration-graph-node').getBoundingClientRect();
+        return {inside:box.left>=parent.left&&box.right<=parent.right,children:[...el.children].every(child=>{const r=child.getBoundingClientRect();return r.left>=parent.left&&r.right<=parent.right;})};
+      }));
+      assert.ok(boxes.length&&boxes.every(box=>box.inside&&box.children),JSON.stringify(boxes));
+    };
+    await checkWorker('Enter');await checkMeta();await page.screenshot({path:resolve(output,`${name}-worker-list.png`)});
+    if(width>=640)await page.locator('.collaboration-task-row').screenshot({path:resolve(output,`${name}-worker-list-detail.png`)});
+    await page.locator('#collaboration-topology-tab').click();
+    assert.equal(await worker.locator('.collaboration-worker-name').textContent(),'worker-db52f094');
+    await checkWorker('Space');await checkMeta();await page.screenshot({path:resolve(output,`${name}-worker-topology.png`)});
+    if(width>=640)await page.locator('.collaboration-graph-node').screenshot({path:resolve(output,`${name}-worker-topology-detail.png`)});
+    await page.locator('#collaboration-list-view').click();
+    if(width>=640)await page.locator('#collaboration-expand').click();
     await page.locator('#collaboration-members-tab').click();
     await page.locator('#collaboration-member-history-summary').click();
     if(width>=640)await page.locator('#collaboration-expand').click();
