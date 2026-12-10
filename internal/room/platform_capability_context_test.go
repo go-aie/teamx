@@ -169,7 +169,7 @@ func TestSingleRoomCapabilityProjectionUsesSelectedDeployment(t *testing.T) {
 			}
 			defer closeService(t, svc)
 			expected := svc.currentPlatformGuidance()
-			if tc.empty && len(expected) != 0 || !tc.empty && len(expected) != 3 {
+			if tc.empty && len(expected) != 0 || !tc.empty && len(expected) != 4 {
 				t.Fatal(expected)
 			}
 			for _, p := range expected {
@@ -184,7 +184,14 @@ func TestSingleRoomCapabilityProjectionUsesSelectedDeployment(t *testing.T) {
 			var ui struct {
 				Providers []platforms.GuidanceView `json:"platform_guidance"`
 			}
-			if json.Unmarshal(w.Body.Bytes(), &ui) != nil || !reflect.DeepEqual(ui.Providers, expected) {
+			// Public notification config is an interface: compare its JSON
+			// projection, not concrete native config structs against decoded maps.
+			encoded, err := json.Marshal(expected)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var projected []platforms.GuidanceView
+			if json.Unmarshal(encoded, &projected) != nil || json.Unmarshal(w.Body.Bytes(), &ui) != nil || !reflect.DeepEqual(ui.Providers, projected) {
 				t.Fatal(w.Body.String())
 			}
 			backend := svc.memberBackend(RunnerConfig{Kind: "dsh", Profile: "fixture-fail,ignore"})

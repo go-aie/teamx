@@ -128,7 +128,11 @@ func TestInputToolsMinimalContract(t *testing.T) {
 	guide := unifiedAgentGuide()
 	// Input takes only stream_ref/limit; business actions still require the
 	// current turn_number. Check that field in the intake guidance only.
-	intake, _, found := strings.Cut(guide, "\n\nAfter Session rotation")
+	_, contract, found := strings.Cut(guide, "Input contract: inbox_streams/v3.")
+	if !found {
+		t.Fatal("input contract missing")
+	}
+	intake, _, found := strings.Cut(contract, "\n\nAfter Session rotation")
 	if !found || strings.Contains(intake, "turn_number") {
 		t.Fatal("input guidance requires a business turn parameter")
 	}

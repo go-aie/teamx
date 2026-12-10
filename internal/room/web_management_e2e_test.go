@@ -1,4 +1,4 @@
-//go:build integration || e2e
+//go:build e2e
 
 package room
 
@@ -13,6 +13,9 @@ import (
 )
 
 func TestManagedWebUIEndToEnd(t *testing.T) {
+	if os.Getenv("TEAMX_WEB_MANAGEMENT_E2E") != "1" {
+		t.Skip("explicit app/HTTP acceptance; core HTTP and DOM behavior run separately")
+	}
 	parallelFixtureTest(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -22,7 +25,7 @@ func TestManagedWebUIEndToEnd(t *testing.T) {
 	m.teams = map[string]teamDefinition{"sample": testTeamDefinition(t)}
 	m.publishRoomsCatalogLocked()
 	m.factory = controlledActivationFactory(nil, nil)
-	server := httptest.NewUnstartedServer(fixtureHTTPHandler(m))
+	server := httptest.NewUnstartedServer(m)
 	m.config.endpoint = "http://" + server.Listener.Addr().String()
 	server.Start()
 	defer server.Close()
@@ -42,6 +45,9 @@ func TestManagedWebUIEndToEnd(t *testing.T) {
 }
 
 func TestWorkspaceAppHTTPBinding(t *testing.T) {
+	if os.Getenv("TEAMX_WEB_MANAGEMENT_E2E") != "1" {
+		t.Skip("explicit app/HTTP acceptance; Workspace lifecycle and DOM behavior run separately")
+	}
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("Node required")
@@ -55,7 +61,7 @@ func TestWorkspaceAppHTTPBinding(t *testing.T) {
 	m.platformHTTP = workspaceHTTPFunc(f.http)
 	m.platformProject = func(context.Context, string, string, workspaceSecret) (int64, error) { return 7, nil }
 	c := platformTestSave(t, m, platformTestRequest(m))
-	server := httptest.NewUnstartedServer(fixtureHTTPHandler(m))
+	server := httptest.NewUnstartedServer(m)
 	m.config.endpoint = "http://" + server.Listener.Addr().String()
 	server.Start()
 	defer server.Close()

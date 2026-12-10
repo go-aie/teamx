@@ -20,7 +20,7 @@ an account or action is ready; a general introduction needs no tool inventory.
   the current Agent cannot create a team or manage its other members.
 - **Task collaboration:** in a private conversation, describe the request in
   natural language; no Collaboration Development toolbar or menu entry is shown.
-  Ordinary Rooms keep that entry; collaboration Rooms expose Tasks and
+  Ordinary Rooms also use conversation requests; collaboration Rooms expose Tasks and
   Collaboration for observation and control. Ordinary development requests stay
   in the current conversation unless the human requests task collaboration.
   Reuse account/repository cards only when a choice is missing; use conversation

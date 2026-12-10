@@ -153,7 +153,16 @@ func TestDSHTimeSupplyLifecycleAndPolicyIndependence(t *testing.T) {
 		t.Fatal(err)
 	}
 	run(true, true)
-	if !reflect.DeepEqual(opened[0], opened[1]) {
+	first, resumed := opened[0], opened[1]
+	if first.ResumeFrozenInstructions || !resumed.ResumeFrozenInstructions {
+		t.Fatal("recovery did not select the original frozen instructions")
+	}
+	// The activity callback is rebuilt per open and is explicitly excluded from
+	// Session identity. The resume flag selects how to read that same identity;
+	// neither is frozen configuration. Non-nil functions are never DeepEqual.
+	first.ObserveActivity, resumed.ObserveActivity = nil, nil
+	first.ResumeFrozenInstructions, resumed.ResumeFrozenInstructions = false, false
+	if !reflect.DeepEqual(first, resumed) {
 		t.Fatal("time zone changed frozen options/recovery fingerprint")
 	}
 	if err := session.Close(h.ctx); err != nil {

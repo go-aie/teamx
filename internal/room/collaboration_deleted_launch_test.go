@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration"
 )
 
 func TestCollaborationDeletedLaunchQueryReplayAndRestart(t *testing.T) {
@@ -49,10 +51,13 @@ func TestCollaborationDeletedLaunchQueryReplayAndRestart(t *testing.T) {
 	}
 	assertDeleted(matches.Launches[0])
 	// Both production source CLI and human create paths must stop before even
-	// Room initialization, regardless of changed launch options.
-	{
+	// code-policy preflight, regardless of changed launch options.
+	for _, code := range []bool{false, true} {
 		input := in.collaborationSelection
 		input.Source, input.Name = RoomIdentity{}, "changed name"
+		if code {
+			input.CodePolicy = &collaboration.CodePolicy{Version: 1}
+		}
 		body, _ := json.Marshal(input)
 		out.Reset()
 		err := runCollaborationCLI(t.Context(), []string{"launch", "--id", in.CreateID, "--input", "-"}, bytes.NewReader(body), &out, io.Discard, env)
@@ -68,6 +73,7 @@ func TestCollaborationDeletedLaunchQueryReplayAndRestart(t *testing.T) {
 			t.Fatal("replay lost original receipt", err)
 		}
 		assertDeleted(v)
+		in.CodePolicy = input.CodePolicy
 		w := managerHTTP(m, "/v1/collaboration/create", in)
 		if w.Code != http.StatusConflict || json.Unmarshal(w.Body.Bytes(), &failure) != nil || failure.Launch == nil {
 			t.Fatal(w.Code, w.Body.String())
@@ -92,7 +98,7 @@ func TestCollaborationDeletedLaunchQueryReplayAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertDeleted(value.(collaborationLaunchView))
-	in.ServiceEpoch = restored.epoch
+	in.ServiceEpoch, in.CodePolicy = restored.epoch, nil
 	if _, err := restored.createCollaboration(t.Context(), in); !errors.Is(err, ErrConflict) {
 		t.Fatal("restart replay admitted", err)
 	}

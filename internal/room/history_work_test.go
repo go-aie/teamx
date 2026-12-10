@@ -387,22 +387,30 @@ func TestWorkContinuationDSHPromptUsesOneWorkContextEveryAttempt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := inspectContinuation(t, s)
-	execution := inputstream.Execution{Generation: ref.Directory, Turn: s.execution.Turn + 1}
-	w, err = s.storage.prepareContinuation(h.ctx, execution, w.WorkID, w.Revision)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, err := h.store.LoadAgent(s.storage.id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.TurnNumber = execution.Turn
-	a.Turn = &TurnRecord{Number: execution.Turn, WorkID: w.WorkID, WorkGeneration: execution.Generation, Status: "running", SnapshotSeq: 1}
-	if err = h.store.SaveAgent(a); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
+	execution := inputstream.Execution{Generation: ref.Directory, Turn: s.execution.Turn}
+	for attempt := range 2 {
+		if attempt > 0 {
+			// A completed Run closes its input transport. A continuation keeps
+			// the Work and Session, but admission allocates a new native Turn.
+			if err := finishContinuationTest(h, s, "failed"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w := inspectContinuation(t, s)
+		execution.Turn++
+		w, err = s.storage.prepareContinuation(h.ctx, execution, w.WorkID, w.Revision)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := h.store.LoadAgent(s.storage.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.TurnNumber = execution.Turn
+		a.Turn = &TurnRecord{Number: execution.Turn, WorkID: w.WorkID, WorkGeneration: execution.Generation, Status: "running", SnapshotSeq: 1}
+		if err = h.store.SaveAgent(a); err != nil {
+			t.Fatal(err)
+		}
 		if err = session.Run(h.ctx, UnreadChanged{MemberIdentity: s.storage.id, LatestSeq: 1}); err != nil {
 			t.Fatal(err)
 		}

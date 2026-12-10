@@ -15,6 +15,7 @@
 - `SelectionInput.context` 上限 8 KiB，`SelectionDraft.native` 上限 16 KiB；整个请求仍为 32 KiB。Gmail 原生 DTO version 1 严格校验 SourceID、预期订阅 ID／版本、确切 Config v2 基础配置及过滤值。基础配置的过滤器为空，原已选过滤器单独放入初始 native 草稿；开关等意图不可由人类标签草稿改变。
 - 原选择记录 schema 1 保持历史形状；含新上下文的选择记录为 schema 2。schema 1 不接受新增原生字段，旧 GitLab／Lark／Scion 贡献均明确拒绝不属于自己的载荷。旧版本遇到新记录不能忽略未知格式。没有改 Source schema、OAuth 格式或通知配置版本。
 - Gmail 贡献负责纯解析、摘要和标签查询，候选复用 LF1 的受限 reader、账号租约和 Call。选择提交只核对原生结构与本地 ID，不增加远端存在性检查。通用 Selection 不查询通知状态，也不写通知配置。
+- C3a 后，Agent 可用 `platforms member notifications --from-selection PICK_ID --result-version 1 --source-seq SEQ`；CLI 从原冻结结果生成下面的完整请求，不再由 Agent 手拼应用配置 JSON。实现及后续验证见 [C3a 记录](platform-configuration-cli-c3a.zh.md)。
 - 接续通过原 `platforms member notifications` 完整配置模式，附 `--selection-operation-id`／`--selection-result-version`。配置操作 ID 由原选择 ID／结果版本稳定派生，并投影为 `selection.application.operation_id`。重复请求先读原回执；不能换一个 ID 再应用。
 - `NotificationApplication.SelectionConfig` 是 Gmail 所属的纯结果适配：确认过滤值合入冻结的基础配置。原成员 owner 核对同一 Space 下的成员、账号、原人类 source／actor、选择 ID／结果版本、完整配置和预期订阅 ID／版本。最终仍调用原 `configureSelectedNotification`，没有新执行器、应用任务或重试器。
 - 带选择引用的成员配置回执使用 schema 6，原 schema 1–5 不改写。回执必须能反查原不可变选择、同一来源及确切配置；原 schema 5 通知解码和历史 v1 Config 语义保持。卡片读取此原回执的只读投影，没有独立应用状态文件。

@@ -40,10 +40,20 @@ make test-integration TEST_PACKAGES='./internal/room ./internal/platform/gitlab'
 | --- | --- | --- |
 | 核心 | 状态转换、数据校验、权限、存储提交边界、Actor 生命周期和快速组件回归 | 无额外构建标签 |
 | integration | 本地 CLI 协议、HTTP/前端组合、独立进程重启、Git 仓库操作、完整业务链路与组合矩阵 | `integration` |
+| 页面整体验收 | Node DOM 替身串联真实 HTTP 的完整页面操作；日常由 DOM 行为和 Go HTTP／生命周期测试分别覆盖 | `e2e`，显式开启 `TEAMX_WEB_MANAGEMENT_E2E=1` |
 | 浏览器功能 | 原生 EventSource、实际 DOM、焦点／滚动／触摸、页面恢复与跨会话隔离 | `e2e`，另加各功能场景的显式开关 |
 | 专项验收／测量 | 长时间静置、满容量性能、已安装工具、真实平台／模型与实体手机 | `e2e`，长窗口、容量和真实依赖分别显式选择 |
 
 `e2e` 会同时编入核心和本地集成；带标签全跑不等于“仅跑 e2e”。浏览器功能开关不会开启长窗口或满容量专项。
+
+旧页面串联验收按需单独执行，不再进入日常 integration：
+
+```sh
+TEAMX_WEB_MANAGEMENT_E2E=1 go test -tags=e2e ./internal/room \
+  -run '^(TestManagedWebUIEndToEnd|TestWorkspaceAppHTTPBinding)$' -count=1 -timeout=3m -v
+```
+
+这些场景使用 DOM 替身，不能代替真实浏览器验收；显式入口的失败也仍须如实记录。
 
 integration 文件使用 `//go:build integration || e2e`，使 e2e 同时具备本地测试的辅助代码。真实验收函数必须受 `e2e` 标签保护，不能仅靠环境变量在默认测试中跳过。复用的辅助函数留在普通 `*_test.go`；不得将模拟器或测试开关加入正式 CLI。
 
@@ -285,6 +295,22 @@ P5 在原 `TestCollaborationEpicRealCoding` 总写入开关下增加 `TEAMX_SCIO
 go test -race ./internal/app/collaboration ./internal/room -run '^(TestExecution|TestCollaboration|TestPrepared)' -count=1 -timeout=12m
 ```
 
+原生任务生命周期和所选适配器的真实探针使用独立开关，详见[输入条件与复跑命令](implementation/scion-collaboration-c0b.zh.md#运行与检查)：
+
+| 环境变量 | 用途 |
+| --- | --- |
+| `TEAMX_SCION_TEST_PREFLIGHT=1` | 只读预检 |
+| `TEAMX_SCION_TEST_HUB_CYCLE=1` | 隔离任务的认领、续租与释放闭环 |
+| `TEAMX_SCION_TEST_LEASE_EXPIRY=1` | 真实租约过期与接管 |
+| `TEAMX_SCION_TEST_PERMISSION=1` | 临时受限令牌的权限验证 |
+| `TEAMX_SCION_TEST_REVIEW_HANDOFF=1` | 准确版本的 Review 交接 |
+| `TEAMX_SCION_TEST_RECHECK=1` | 任务变化后的事实核对 |
+| `TEAMX_SCION_TEST_REST=1` | 官方 REST 补充及句柄校验 |
+| `TEAMX_SCION_TEST_ADAPTER_REAL=1` | 所选平台适配器的真实账号调用 |
+| `TEAMX_SCION_TEST_OUTPUT_DIR` | 上述探针各自的全新绝对证据目录 |
+
+Review 探针另需 `TEAMX_SCION_TEST_REVIEW_HEAD`，或显式设置 `TEAMX_SCION_TEST_REVIEW_PREPARE=1` 准备合成版本。单任务真实编码／恢复入口为 `TestCollaborationRecoveryRealCoding`（`-tags=collaboration_real`），独立受 `TEAMX_SCION_TEST_CODING_RECOVERY=1` 控制；需要准确隔离仓库、私有凭据、模型配置及全新 `TEAMX_DSH_OUTPUT`，会发布任务分支，不作为普通回归执行。公共时间线浏览器夹具的可选截图目录使用 `TEAMX_COLLABORATION_SCREENSHOTS_DIR`。
+
 协作发起的正常库／空库／中断恢复组合入口为 `TestCollaborationLaunchBrowser` 与 `TestCollaborationLaunchRealDSH`（均为 `-tags=e2e`，独立 opt-in）。前者使用真实 Chromium 和受控执行后端，后者用同一模型独立执行两种仓库状态各三次；平台均为模拟 Scion，不访问真实 Hub。配置、全新输出目录及证据边界见[协作发起链路组合验收](implementation/collaboration-launch-acceptance.zh.md)。
 
 ## Web 更新通知与自动读取
@@ -438,6 +464,7 @@ G4 可选开发交付使用 `python3 build/gmail_delivery.py --output NEW_PRIVAT
 ## Agent 输入工作续办
 
 W1a–W4 的定向工程、真实模型任务、DSH 内部重试／故障换代／重启、桌面／手机控制及正常路径成本入口见 [W4 验收记录](implementation/agent-work-continuation-w4.zh.md)。真实验收使用隔离目录和各自 opt-in；模型、运行时与浏览器结果分别报告。成本采样需显式设置 `TEAMX_WORK_COST=1`，不会随普通核心回归默认运行。记录同时列出既有 e2e 编译限制和实际采用条件；被排除或跳过的测试不算通过。
+
 
 ## Scion 协作 C4b 产品界面
 

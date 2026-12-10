@@ -1,8 +1,8 @@
 # 测试分层与执行效率改造方案
 
-**执行状态（2026-11-24）：F1 平台配置首组、F2 Lark 配置 CLI 首族、F3 文本 ledger 恢复切片已实施，分别见[核心规则减装配](implementation/platform-configuration-rules.zh.md)、[编译 CLI 夹具记录](implementation/lark-configuration-cli.zh.md)和[动作 ledger 恢复分工](implementation/action-ledger-recovery.zh.md)。F2 净收益波动较大，F3 尚未证明稳定提速，均不继续扩散；F4 Workspace 夹具隔离与四槽并行已实施，见[Workspace 夹具隔离](implementation/workspace-fixture-isolation.zh.md)。F5 统一验收与停止决策已交付，但全仓健康门槛仍未通过、预算未达成，见[最终验收记录](implementation/test-suite-final-validation.zh.md)；其他 CLI 族不继续扩展。** §10.9 是此前已落地的快速优化；§1–§10 的历史计时和阶段编号保留作对照，不再作为新一轮的机械实施顺序。已实施首组以外仍为待评估方案，后续按用户授权推进。
+**执行状态（2026-11-24）：F1 平台配置首组、F2 Lark 配置 CLI 首族、F3 文本 ledger 恢复切片已实施，分别见[核心规则减装配](implementation/platform-configuration-rules.zh.md)、[编译 CLI 夹具记录](implementation/lark-configuration-cli.zh.md)和[动作 ledger 恢复分工](implementation/action-ledger-recovery.zh.md)。F2 净收益波动较大，F3 尚未证明稳定提速，均不继续扩散；F4 Workspace 夹具隔离与四槽并行已实施，见[Workspace 夹具隔离](implementation/workspace-fixture-isolation.zh.md)。F5 统一验收与停止决策已交付，当时全仓健康门槛未通过、预算未达成，见[最终验收记录](implementation/test-suite-final-validation.zh.md)；其他 CLI 族不继续扩展。** §10.9 是此前已落地的快速优化；§1–§10 的历史计时和阶段编号保留作对照，不再作为新一轮的机械实施顺序。已实施首组以外仍为待评估方案，后续按用户授权推进。
 
-F1–F4 及 F2 就绪回执修正的原提交为 `1231182`，本次将可独立提交的 F5 Todos 时序修复、测量入口与验收记录 amend 到同一提交。§10.9 的独立优化、并行 Space／DSH 迁移及依赖 Space 的 F5 身份接线仍保留在工作区。下文计时与源码摘要对应当时完整工作树，不能作为独立提交快照的全仓通过证明。F5 固定了包含当时并行迁移的完整快照，后续工作区改动不自动继承其结果。
+F1–F5 的独立收口提交为 `fbd21ba`，包含 F2 就绪回执修正、F5 独立 Todos 时序修复、测量入口与验收记录。F5 完整工作树的测量坐标仍保留原提交 `1231182` 加当时迁移中的源码；后续 Space／DSH 等继续独立演进。下文历史计时不能作为独立提交或当前版本的全仓通过证明，本轮新评估以 §12 的盘点版本为准。
 
 **后续职责梳理与实施（2026-11-25）：全仓盘点及 G1–G4 取舍见 [§12](#12-测试职责重划与重型组合收缩g-系列)。G1 已实施：Lark 图文发送规则与协议下沉、上层重型组合退出，见[职责拆分与验证记录](implementation/lark-image-action-responsibilities.zh.md)。G2–G4 未实施。** G2 面向默认核心反馈，G3 面向消息／Inbox／History 主路径；不再按旧阶段编号继续扩大编译夹具或并发范围。先减少必须执行的重型工作，再考虑剩余夹具成本。
 
@@ -551,6 +551,8 @@ H5.1 依赖分离后，删除 `input_stream_comparison_dsh_real_test.go` 的 dis
 | F5：整轮验收与停止决策 | 收口；检查为主 | 当前源码的健康度、核心预算和完整集成实际收益可核对 | 只在成组改造后补全量；未达预算则按新分布选择下一项 |
 
 F1 与 F2 首族已实施；两者没有代码上的强制前置关系，计时对照仍应顺序执行。F2 首族有净改善但样本波动较大，当前不扩散；F3 文本恢复切片已交付，未证明稳定提速并停止扩散。F4 已独立交付，保留局部并行范围；F5 不要求机械完成所有候选。**“实施 F1”只授权 F1；“实施 F2 首族”不包含所有 provider 的迁移。**
+
+本表保留 F 系列的原设计与实施历史。下一次实施优先从 §12 选择 G1；G 系列按测试职责和可退出的重型工作重新划界，不是重做 F1–F4，也不要求连续实施所有阶段。
 
 ### 11.3 F1：核心规则减装配
 

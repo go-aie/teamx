@@ -1,5 +1,7 @@
 # 实施记录
 
+> 脱敏说明：本文历史验收中的身份、实例、目标和本机标识已通用化；示例值不表示该示例环境曾通过验收。原始目标及回执保留在本地私有材料，原结果与未验边界不变。
+
 这里保存已实施阶段和被替代方案的历史记录。阶段性验收记录已去重，仍需维护的验证方法和未完成项保存在对应模块说明；保留方案只用于追溯设计。当前使用方法见[项目说明](../../README.md)、[Server 架构](../server.zh.md)、[通知手册](../notifications.zh.md)和[飞书说明](../lark.zh.md)；待实施方案继续保留在 `docs/`。
 
 本目录只提交可维护的实施说明。验收日志、截图及 JSON 报告保留在本地，不纳入版本控制；复验入口与结论记录在对应 Markdown 中。
@@ -52,6 +54,10 @@
 | [Scion 协作 C4a：单任务界面](scion-collaboration-c4a.zh.md) | 关联 Room 发起、定向补充、活动与控制、UI updates；桌面／手机 Chromium 与单项 race，所选资源验证；多任务产品和真实模型组合留后续 |
 | [Scion 协作 C3a：串并行派发](scion-collaboration-c3a.zh.md) | 原生 ready／准确依赖版本、动态并发与在线成员事务、停止优先级及多 Assignment 恢复；确定性重叠执行与后置解锁验证，真实多模型组合另验 |
 | [Scion 协作 C3b：协调与人工答复](scion-collaboration-c3b.zh.md) | 定向同伴消息、原问题公开／真实答复、暂停恢复、去重进展提醒及补充约束修订；实现与本地退出验收完成，归档／重启／迟到答复／新身份约束及相关 race 通过；真实组合另验 |
+| [Scion 协作 C2c：控制与恢复](scion-collaboration-c2c.zh.md) | 持久控制、认领对账、原输入续办、执行后归档与新身份；恢复故障验证及一项隔离真实编码闭环通过 |
+| [Scion 协作 C2b：单任务执行](scion-collaboration-c2b.zh.md) | 持久认领／私有句柄、原 MemberAgent 与定向输入、独立续租、交付核验、原生收尾及基本取消；确定性服务验证，完整恢复与真实编码留 C2c |
+| [Scion 协作 C2a：受管成员事务](scion-collaboration-c2a.zh.md) | 关联 Room、固定任务源／角色、独立 worker／Workspace 准备及归档事务；故障重试与本地对账，模型／任务执行留 C2b／C2c |
+| [Scion 协作 C1b：公共展示投影](scion-collaboration-c1b.zh.md) | 统一时间线／会话预览／人的未读与提及分类、原 Seq 分页；定向 race、前端及桌面／手机 Chromium 验证，完整 e2e 的既有阻碍单列 |
 | [Agent 执行中输入 L0](agent-running-input-l0.zh.md) | 固定 DSH 安装包的两个 hook、原 ACP turn 与持久日志、根身份／公开依赖及 macOS SRT 最小路径探针通过；业务闭环与 Linux 采用留后续 |
 | [Agent 执行中输入 L1](agent-running-input-l1.zh.md) | native＋MCP 私信两个检查点、正式消费与真实模型纠偏通过；取消／限额／查询降级／后续调度保持，群聊与安装采用留 L2／L3 |
 | [Agent 执行中输入 L2](agent-running-input-l2.zh.md) | 双成员真实群聊、CLI、续办／Calendar、分页／图片和旧 Session 安全轮换／重启通过；最终安装与 Linux SRT 采用留 L3 |
@@ -108,7 +114,12 @@
 | [独立 SRT 隔离检查](srt-independent-isolation.zh.md) | 空间 S3a.1：文件、网络与监督条件的独立实测；DSH 接入见执行记录 |
 | [SRT 与 DSH 隔离检查](srt-dsh-isolation.zh.md) | SRT 包装 DSH 的原始兼容性证据与边界 |
 | [OpenCSG SSO 与用户生命周期](opencsg-auth-preflight.zh.md) | S4a 代码及本地闭环；Linux 安装实例真实单账号登录／模型首用、显式开放认证后准入；真实多账号／远端撤权及正式门槛保留 |
+| [测试改造最终验收](test-suite-final-validation.zh.md) | F5：固定快照完整 integration／race、身份与时序夹具修正、成本分布及停止决策；CLI／Space 失败与未达预算保留 |
+| [Workspace 夹具隔离](workspace-fixture-isolation.zh.md) | F4：私有 Git／HOME 环境、真实准备与重启边界、四槽并行和局部成本对照 |
 | [Lark 图文动作职责拆分](lark-image-action-responsibilities.zh.md) | provider 真实发送协议、Room 账本与租约承接、重型组合退出及整族验证 |
+| [动作 ledger 恢复分工](action-ledger-recovery.zh.md) | 测试 F3：四类真实落盘故障改由新组件重读，保留文本／图片真实进程恢复；回执与身份补强、健康修复和局部收益判断 |
+| [Lark 配置族编译 CLI 夹具](lark-configuration-cli.zh.md) | F2 首族：只读原生协议、私有身份／scope／门闩、真实进程取消；整族对照、构建复用与扩散门槛 |
+| [平台配置规则减装配](platform-configuration-rules.zh.md) | F1：补丁规则最小依赖、单成员连接夹具、请求拒绝及正式访问身份修复；相关族对照与未验边界 |
 | [空间执行隔离路线验证](space-execution-isolation.zh.md) | 空间 S3a 历史探针：DSH／文件／Shell／CLI、UID／容器及取消恢复证据保留；每空间业务 worker 路线已被替代，下一步 S3a.1 验证 SRT |
 | [空间与执行资源准入](space-resource-admission.zh.md) | 空间 S3b 部分实现：共享核心中的空间／占有 Session 额度及结清释放保留；SRT 接入、工具链／硬资源与组合验收仍未完成 |
 | [Agent 执行环境接入与恢复](agent-execution.zh.md) | 空间 S3b.1 完成：原生／SRT 执行合同、非 root 真实 DSH 的 MCP／CLI 回调、取消／故障／重启恢复／轮换及资源结清；多用户仍关闭 |
@@ -117,11 +128,6 @@
 | [多空间创建、切换与独立运行](spaces-create-switch-s2a.zh.md) | 空间 S2a：创建／改名／切换、私有运行时与凭据、目录占用、后台恢复、双真实 DSH 与双 AIO 验收；归档／重开留 S2b |
 | [默认空间与正式身份](space-identity-s1a.zh.md) | 空间 S1a：可恢复 User／Space 登记、原地归属、统一默认空间授权、浏览器与执行身份；运行时装配见 S1b |
 | [默认空间运行时与部署装配](space-runtime-s1b.zh.md) | 空间 S1b：实际个人组合、默认 SpaceRuntime、配置与资源归属、原关闭权威、超时保留及原 Session 恢复；S1 完成；创建／切换见 S2a |
-| [测试改造最终验收](test-suite-final-validation.zh.md) | F5：固定快照完整 integration／race、身份与时序夹具修正、成本分布及停止决策；CLI／Space 失败与未达预算保留 |
-| [Workspace 夹具隔离](workspace-fixture-isolation.zh.md) | F4：私有 Git／HOME 环境、真实准备与重启边界、四槽并行和局部成本对照 |
-| [动作 ledger 恢复分工](action-ledger-recovery.zh.md) | 测试 F3：四类真实落盘故障改由新组件重读，保留文本／图片真实进程恢复；回执与身份补强、健康修复和局部收益判断 |
-| [Lark 配置族编译 CLI 夹具](lark-configuration-cli.zh.md) | F2 首族：只读原生协议、私有身份／scope／门闩、真实进程取消；整族对照、构建复用与扩散门槛 |
-| [平台配置规则减装配](platform-configuration-rules.zh.md) | F1：补丁规则最小依赖、单成员连接夹具、请求拒绝及正式访问身份修复；相关族对照与未验边界 |
 | [Computer 首版发布与采用](computer/release-adoption.zh.md) | C4：旧 MCP／environment 入口退出、可选 Runtime 打包、双真实 DSH 与 Chromium 组合、升级采用与无容器复核 |
 | [Computer 本机 Docker 托管启停](computer/docker-lifecycle.zh.md) | 本机固定镜像、全局创建／启动／结清停止、资源归属与重启恢复；发布与真实平台验收边界单列 |
 | [Computer 成员能力与 Agent 执行](computer/agent-capabilities.zh.md) | C2：统一 MCP、成员开关、Session 能力、外部执行结清／轮换；真实模型文本／像素任务、关闭后请求 Schema 和离线普通回合证据 |
@@ -208,8 +214,59 @@
 | [日历界面与任务信息分层](calendar/refinement.zh.md) | 紧凑工具栏、月历导航、分钟时间轴、分层表单与详情；桌面及手机视口验证 |
 | [私信日历首版交付与组合验收](calendar/release.zh.md) | C4 重复任务、会话隔离、暂停恢复、离线周期、受管服务重建与页面组合；汇总 C1–C3 证据，区分真实模型、受控执行和模拟视口 |
 | [会话日历体验与管理](calendar/experience.zh.md) | C3 周视图、手机日程、任务编辑、历史与聊天跳转；浏览器视口模拟，首版组合与交付见上条 |
+| [会话目录独立读取](unified-inbox-catalog.zh.md) | 统一 Inbox S1：不可变目录、锁外摘要、健康及 settings 投影、阻塞期间列表与 Chromium 验收 |
+| [共享项目 Inbox 与双成员消费](unified-inbox-shared.zh.md) | 统一 Inbox S5：正常配置、Grant、固定页与独立消费、释放及回收，真实平台／双成员模型／页面和重启证据 |
+| [每 Room 通知 owner 与来源释放](unified-inbox-notification-owner.zh.md) | 统一 Inbox S4：独立来源 owner、可靠投递与释放、并发和分层验证 |
+| [共用持久 writer](unified-inbox-writer.zh.md) | 统一 Inbox S3：健康准入、不同路径并发、独立提交结果、冻结、关闭结清与私有服务重启 |
 | [Agent 历史入口收敛与生产路径验收](agent-history-h4.zh.md) | 默认 History MCP、旧 CLI 退出及生产路径验证；现有运行服务的切换独立记录 |
 | [Agent 历史恢复与集成验收](agent-history-h3.zh.md) | H3 隔离 Agent／恢复指引、真实 DSH 代表任务、真实 GitLab／飞书图文、工具集安全刷新及容量并发；旧命令和正式服务切换留 H4 |
 | [Agent 历史 MCP 与图文交付](agent-history-h2.zh.md) | H2 隔离两工具、HTTP／CLI 模式、材料与账号复用、输出生命周期和真实 DSH／ACP 图文小样本；生产尚未启用 |
 | [Agent 历史读取视图与续页](agent-history-h1.zh.md) | H1 保留流目录、固定快照、正文续页、预算与只读边界 |
+| [Agent 输入流真实验收与启用](agent-input-streams-acceptance.zh.md) | 阶段 6 隔离真实验收、图文及重启证据，授权启用待确认目标 |
+| [Agent 输入格式升级与启动恢复](agent-input-streams-upgrade.zh.md) | 阶段 5 正常启动、备份校验、逐文件续做、消费守恒与 Session 换代 |
+| [Agent 输入流整体审查](agent-input-streams-review.zh.md) | 阶段 4B 交付、存储、回收、成员 Inbox 只读浏览及迁移引用；含格式基线与复验状态 |
+| [Agent 两工具输入](agent-input-streams-simple.zh.md) | 阶段 4A list/read、框架隐藏绑定与持久图文确认；候选 55/55、P90 门槛及本地回归通过，未迁移或启用生产 |
+| [Room 与统一 Agent 输入](agent-input-streams-unified.zh.md) | 阶段 4 共享时间线、统一交付／Session／关注设置与隔离验证；模型正确性和成本门禁尚未通过，不启用生产 |
+| [Agent 平台按流读取](agent-input-streams-consumption.zh.md) | 阶段 3 检查点、共用正式页／额度、来源与图文、输出后确认、恢复及权威回收；未切换生产 |
+| [Agent 平台可靠存储](agent-input-streams-storage.zh.md) | 阶段 2 通用／原生边界、分段日志、容量、回收与故障恢复；生产消费与升级留后续阶段 |
+| [Agent 输入简化四工具对照](agent-input-streams-views.zh.md) | 阶段 1B 隔离 stats/list/preview/read 候选、128 次真实 DSH 对照及不采用决议；原四工具合同保留 |
+| [Agent 输入发现工具对照](agent-input-streams-discovery.zh.md) | 阶段 1A 隔离 find/read 候选、四工具真实 DSH 对照及工具合同决议；生产集成仍按后续阶段 |
+| [Web 更新通知通道](web-updates-channel.zh.md) | S1a 后端 SSE、消息安装通知、认证与生命周期、真实浏览器基线；生产切换见 S2b |
+| [Web 更新通知来源](web-updates-sources.zh.md) | S1b 状态安装、后台及到期通知覆盖；生产切换见 S2b |
+| [Web 读取调度与刷新拆分](web-updates-reads.zh.md) | S2a dirty、读取限频、串行与共享读取、上下文隔离及独立入口；生产切换见 S2b |
+| [Web 生产 SSE 切换](web-updates-subscription.zh.md) | S2b 单连接、恢复、业务显示轮询移除和浏览器基础验收；组合见下条 |
+| [Web 更新组合验收与性能](web-updates-performance.zh.md) | S3 同机配对、固定分页负载、延迟／CPU／内存、完整组合回归及设备／部署边界 |
+| [配置组合验收与发布检查](configuration-combination-acceptance.zh.md) | 跨入口／跨领域恢复、桌面／手机 Chromium、真实 DSH＋模拟提供方；真实平台门槛与部署约束保留 |
+| [通知观察保护与规则记录级并发](configuration-observation.zh.md) | 准确通知观察前提、规则记录级写入及历史幂等证据兼容；配置意图方案阶段二 |
+| [工具绑定配置意图与并发检查](configuration-intent-tools.zh.md) | 准确绑定版本、Agent／设置页／onboarding 合同、幂等和未知结果保护；配置意图方案阶段一 |
+| [Scion 协作 C0b 原生核验](scion-collaboration-c0b.zh.md) | C0b 完成：真实原生语义、完整依赖身份、官方 ready／分页及有句柄关闭正式接入；原账号 Call 结清和真实适配丢响应核对通过，执行／恢复仍属 C2b／C2c |
 | [Scion 对话配置](scion-conversation-configuration.zh.md) | 已有账号选择、成员工具和 Issue 通知配置、同源回执与独立验收 |
+| [Scion 共享账号真实并发验收](scion-parallel-acceptance.zh.md) | 真实 DSH 编码重叠、共享 demo-user 远端发布、Room 交接、独立集成测试与重启；含误建分支的授权清理记录 |
+| [Scion 并行团队与环境准备](scion-parallel-environment.zh.md) | 四成员并行模板、共享 demo-user 平台、正常成员工具入口和独立工作副本／基线；真实编码结果见上 |
+| [Room 调度](room-scheduling.zh.md) | 串行／并发调度、配置快照和生命周期验证；真实平台环境见上 |
+| [GitHub Release 自动发布简化](github-release-simplification.zh.md) | 移除资格审批、同次运行 8 包自动发布、草稿恢复与当前操作指南；真实 GitHub 发布闭环尚未验证 |
+| [统一安装入口](server-installer.zh.md) | 单次脚本安装、离线归档、PATH 命令、发行资产与服务管理衔接 |
+| [最终归档、浏览器与发行资格](server-release-acceptance.zh.md) | W6 同归档模型／浏览器声明、只读 24 小时观察工具、Linux arm64 原生容器／amd64 模拟证据与正式发行门槛 |
+| [常驻部署、归档与手动升级](server-deployment.zh.md) | W5 systemd／LaunchAgent、归档安装、完整备份恢复、手动升级与真实出口限制 |
+| [模型删除、迁移与交付](model-deletion-migration-delivery.zh.md) | 删除替换、旧配置／凭据一次迁移、旧 Session 恢复、专项与发行验收 |
+| [在线模型管理](model-live-apply.zh.md) | 集中列表、默认／固定选择、逐成员安全切换与恢复；后续交付见上 |
+| [模型首次使用闭环](model-first-use.zh.md) | 直接启动、首次认证、网页真实验证与托管凭据、默认助理及重启；在线管理及旧数据迁移见上 |
+| [桌面／手机共用 Web 体验](server-web-experience.zh.md) | W3 布局、触控、输入法、浏览器返回、展示轮询与恢复；真实手机软键盘／后台冻结仍待验 |
+| [Server 访问与模型设置](server-access.zh.md) | W2 管理 token／内存会话、Agent 执行凭据、受保护模型设置、规范代理；本机 HTTPS／真实模型已验，公网与真机待验 |
+| [独立 Server 生命周期与版本目录](server-lifecycle.zh.md) | W1 可取消服务核心、home／版本根、最少登记、受限设置状态与正常停止；认证见 W2，部署留待 W5 |
+| [常驻 Server 与 Web Client 基础](server-web-foundation.zh.md) | W0 固定契约、隔离 standard 后台生命周期、Linux 官方加密存储探针；真实平台／原生 Linux／手机与后续实现仍待验 |
+| [飞书连接与工具授权验收](lark-connection-authorization-a4.zh.md) | A4 旧故障复现、真实 Chromium／DSH、三种真实消息动作与同 ID 防重；OAuth 负向／自动延续、本人重载／稳定索引排除与全量集成门槛未齐 |
+| [飞书连接与补全授权](lark-connection-authorization-a3.zh.md) | A3 统一登录、精确账号补权、共享 profile 恢复及界面／Agent 引导；真实验收待 A4 |
+| [飞书成员工具统一配置](lark-connection-authorization-a2.zh.md) | A2 共同启用服务、指定动作、证据与回执隔离；连接与真实验收待后续阶段 |
+| [飞书搜索采集能力](lark-search-capabilities.zh.md) | S1 只读工具、真实 API 合同与覆盖矩阵；话题群和索引延迟等仍待补验，未切换正式采集 |
+| [Session 自动轮换](session-auto-rotation/SESSION-AUTO-ROTATION-PLAN.zh.md) | S1–S3 方案；用量策略另行设计 |
+| [时区与时间上下文](timezone/TIMEZONE-AND-AGENT-TIME-CONTEXT-PLAN.zh.md) | T1–T3 方案 |
+| [飞书本人自聊](lark-self-send/LARK-SELF-SEND-PLAN.zh.md) | S1–S3 方案；真实平台故障注入未执行 |
+| [打包与发行](packaging/README.zh.md) | 各阶段实施、平台验证和发行边界 |
+| [MCP 默认切换与最小恢复](teamx-mcp-default.zh.md) | HTTP 默认接入、Session 受控轮换、仅状态唤醒、持久有限恢复与继续操作 |
+| [MCP Inbox 图文读取](teamx-mcp-inbox.zh.md) | 正式读取、分页缓存、图片预算、确认失败与凭据生命周期；真实 DSH 多图／平台下载已验，默认切换及恢复见上条 |
+| [HTTP MCP 接入与输出确认](teamx-mcp-http.zh.md) | 同服务鉴权、ACP HTTP 配置、实际输出后确认与在途屏障；正式 Inbox 读取见上，默认切换及恢复见上条 |
+| [成员通知订阅](../MEMBER-NOTIFICATION-SUBSCRIPTIONS-PLAN.zh.md) | M1–M5 实施记录在本目录，完整验收仍有未执行项 |
+| [旧通知收件箱方案](legacy-agent-inbox/ASSISTANT-NOTIFICATION-INBOX-PLAN.zh.md)、[旧策略与动作方案](legacy-agent-inbox/AGENT-POLICY-ACTION-SIMPLIFICATION-PLAN.zh.md) | 已被稳定引用与跟进设计替代，仅供追溯 |
+
+验收结束后，清理不再需要的本地二进制、可恢复源码副本及一次性脚本；保留最终报告、必要截图、未解决问题的失败证据、远端回执和防重发记录。完成的方案按功能归档并同步修正引用，不重复保留正文或逐阶段验收流水账。

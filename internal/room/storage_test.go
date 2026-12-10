@@ -212,7 +212,7 @@ func TestInvalidSnapshots(t *testing.T) {
 		want   error
 	}{
 		{name: "truncated", raw: `{"version":1,`, want: ErrInvalid},
-		{name: "unsupported version", change: func(s *RoomSnapshot) { s.Version++ }, want: ErrVersion},
+		{name: "unsupported version", change: func(s *RoomSnapshot) { s.Version = collaborationRoomVersion + 1 }, want: ErrVersion},
 		{name: "missing version", change: func(s *RoomSnapshot) { s.Version = 0 }, want: ErrVersion},
 		{name: "wrong room", change: func(s *RoomSnapshot) { s.RoomID = "other" }, want: ErrIdentity},
 		{name: "missing identity", change: func(s *RoomSnapshot) { s.RoomInstance = "" }, want: ErrInvalid},

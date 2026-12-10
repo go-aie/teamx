@@ -224,7 +224,7 @@ func TestPlatformNativeQueryBoundariesAndSameRecord(t *testing.T) {
 }
 func TestInputStorageUsesStaticSourceAssembly(t *testing.T) {
 	codecs, err := inputStorageCodecs(storageAdapters(), notificationCapabilities)
-	if err != nil || len(codecs) != 3 {
+	if err != nil || len(codecs) != 4 {
 		t.Fatal(codecs, err)
 	}
 	before := []inputstream.Descriptor{}
@@ -235,11 +235,16 @@ func TestInputStorageUsesStaticSourceAssembly(t *testing.T) {
 	adapters := storageAdapters()
 	delete(adapters, notification.SourceID{Provider: "gitlab", Channel: "todos"})
 	after, err := inputStorageCodecs(adapters, notificationCapabilities)
-	if err != nil || len(after) != 3 {
+	if err != nil || len(after) != 4 {
 		t.Fatal(after, err)
 	}
-	if len(after[0].Descriptor().Channels) != 1 || !reflect.DeepEqual(after[1].Descriptor(), before[1]) || !reflect.DeepEqual(after[2].Descriptor(), before[2]) {
+	if len(after[0].Descriptor().Channels) != 1 {
 		t.Fatal("independent source assembly lost")
+	}
+	for i := 1; i < len(after); i++ {
+		if !reflect.DeepEqual(after[i].Descriptor(), before[i]) {
+			t.Fatal("unrelated source changed", before[i], after[i].Descriptor())
+		}
 	}
 }
 
