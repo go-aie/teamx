@@ -5,11 +5,11 @@ import { createFolderIcon, createSettingsIcon, createCollaborationIcon } from ".
 export function createConversationTools({ env, runtime, roomsUI, layoutUI, filesUI, calendarUI, environmentUI, collaborationUI }) {
   const { document, window } = env, { $, state } = runtime;
   const tools = [
+    {key:"collaboration", get label(){return roomsUI.selectedEntry()?.collaboration?'协作':'协作开发';}, shortcut:"collaboration-open", action:"conversation-open-collaboration", open:()=>collaborationUI.open(), active:()=>collaborationUI.isOpen},
     {key:"files", label:"文件", shortcut:"conversation-files", action:"conversation-open-files", open:opener=>filesUI.open(opener), active:()=>filesUI.isOpen},
     {key:"calendar", label:"日历", shortcut:"conversation-calendar", action:"conversation-open-calendar", open:()=>calendarUI.open(), active:()=>calendarUI.visible()},
     {key:"environment", label:"电脑", shortcut:"conversation-environment", action:"conversation-open-environment", open:opener=>environmentUI.open(opener), active:()=>environmentUI.isOpen},
     {key:"settings", label:"设置", shortcut:"conversation-details", action:"conversation-open-details", open:()=>layoutUI.toggleDetails(), active:()=>layoutUI.membersPanelOpen()},
-    {key:"collaboration", get label(){return roomsUI.selectedEntry()?.collaboration?'协作':'协作开发';}, shortcut:"collaboration-open", action:"conversation-open-collaboration", open:()=>collaborationUI.open(), active:()=>collaborationUI.isOpen},
   ];
   const preferences = new Map();
   let key = "", pinned = {}, storage;
@@ -65,6 +65,11 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
     render();
   }
   function mount() {
+    // Use the registry order for both surfaces and their keyboard navigation.
+    for (const tool of tools) {
+      $("conversation-actions").insertBefore($(tool.shortcut), $("room-menu-label"));
+      $("conversation-menu").append($(`conversation-tool-${tool.key}`));
+    }
     for (const [kind, createIcon] of [["files", createFolderIcon], ["settings", createSettingsIcon], ["collaboration", createCollaborationIcon]]) {
       const tool = tools.find(tool => tool.key === kind);
       for (const id of [tool.shortcut, tool.action]) $(id).insertBefore(createIcon(document), $(id).firstChild);

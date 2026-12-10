@@ -12,7 +12,25 @@ const reasons = {
 };
 export const reasonLabel = r => (reasons[r.code] || '状态需要核对') + (r.task_ref ? ` · #${r.task_ref.native_id}` : '');
 const actions={inspect_conflicting_assignments:'核对冲突执行',refresh_source:'等待来源更新',reconcile:'核对原执行权与写入结果',await_settlement:'等待原执行结清',await_completion:'等待原完成事务',retry_finish_or_request_changes:'重试原完成或发起技术处理',inspect_native_task:'核对原生任务',inspect_execution:'查看执行记录',review:'等待原生评审',revise_delivery:'处理技术请求并修订交付',verify_delivery:'核验准确交付版本',finish_delivery:'通过原完成接口完成任务',submit_review:'提交原生评审',request_changes:'发起技术返工',prepare_execution:'准备执行',await_execution:'等待已安排执行',continue_execution:'继续执行',inspect_progress:'核对业务进展',resolve_dependency:'核对依赖身份',await_dependencies:'等待直接依赖完成',await_dispatch:'等待原调度派发',verify_dependency_version:'核验依赖准确版本',await_ready_observation:'等待原生就绪观察',inspect_dispatch:'核对派发原因',configure_lead_tool:'配置负责人本次平台工具',continue_collaboration:'继续协作',continue_dispatch:'继续派发',enable_dispatch:'启用派发',continue_task:'继续本任务',none:'等待已有流程更新'};
-export const nextLabel = p => `下一步：${ownerLabel(p?.next?.owner)} · ${actions[p?.next?.action] || '核对当前状态'}`;
+const sameRepository = (a,b) => !!a && !!b && a.provider===b.provider && a.instance===b.instance && a.scope===b.scope;
+export const taskRefLabel = (ref,relative) => sameRepository(ref,relative) ? `#${ref.native_id}` : [ref?.provider!==relative?.provider?ref?.provider:'',ref?.instance!==relative?.instance?ref?.instance:'',ref?.scope,`#${ref?.native_id||'未知'}`].filter(Boolean).join(' · ');
+export const nextLabel = p => {
+ const target=p?.next?.task_ref,other=target?.native_id && p?.task_ref && !sameTask(target,p.task_ref);
+ const subject=other?`下一步（前置任务 ${taskRefLabel(target,p.task_ref)}）`:'下一步';
+ return `${subject}：${ownerLabel(p?.next?.owner)} · ${actions[p?.next?.action] || '核对当前状态'}`;
+};
+export function taskListSummary(p) {
+ const reasons=(p?.reasons||[]).filter(r=>r.code!=='source_stale'),dependencies=new Map();
+ for(const r of reasons)if(r.code==='dependency_incomplete'&&r.task_ref)dependencies.set(taskKey(r.task_ref),r.task_ref);
+ const parts=[];
+ if(p?.stage==='waiting_dependencies'&&dependencies.size)parts.push(`等待前置任务 ${[...dependencies.values()].map(ref=>taskRefLabel(ref,p.task_ref)).join('、')} 完成`);
+ for(const r of reasons){
+  if(r.code==='dependency_incomplete'&&r.task_ref&&p?.stage==='waiting_dependencies'&&dependencies.size)continue;
+  const label=r.code==='human_answer_pending'?'等待你答复':reasonLabel(r);if(!parts.includes(label))parts.push(label);
+ }
+ const summary=parts.slice(0,2).join('；');
+ return [summary,p?.next?.owner==='operator'?nextLabel(p):''].filter(Boolean).join('\n');
+}
 export function matchesFilter(p,filter) {
  if(filter==='all')return true;
  if(filter==='executing')return ['executing','preparing','reworking','supplemental_verification'].includes(p?.stage);
