@@ -50,6 +50,31 @@ const fs=require('node:fs');
   await page.keyboard.press('Escape');assert.equal(await page.locator('#collaboration-page').isVisible(),true);
   await page.locator('#collaboration-expand').click();assert.equal(await page.locator('#collaboration-expand').getAttribute('aria-expanded'),'true');
   await page.waitForFunction(()=>document.querySelector('#collaboration-page').getBoundingClientRect().width>1000);const expanded=await page.locator('#collaboration-page').boundingBox();assert.ok(expanded.width>bounds.width+200);await shot('expanded');
+  // The header Back button navigates to its named parent without restoring
+  // panel size. Escape still exits the expanded layer before leaving a detail.
+  for(const parent of ['tasks','topology','members']){
+   await page.locator('#collaboration-'+(parent==='members'?'members':'tasks')+'-tab').click();
+   if(parent==='members')await page.locator('#collaboration-member-history-summary').click();
+   else await page.locator(parent==='topology'?'#collaboration-topology-tab':'#collaboration-list-view').click();
+   const item=page.locator(parent==='topology'?'.collaboration-graph-node':'#collaboration-list button.collaboration-task').first();
+   const itemID=await item.getAttribute('id');
+   await item.click();await page.locator('#collaboration-detail').waitFor({state:'visible'});
+   const backLabel=parent==='members'?'返回成员列表':parent==='topology'?'返回任务依赖图':'返回任务列表';
+   assert.equal(await page.locator('#collaboration-back').getAttribute('aria-label'),backLabel);
+   await page.locator('#collaboration-back').click();
+   await page.locator('#collaboration-list').waitFor({state:'visible'});
+   assert.equal(await page.locator('#collaboration-detail').isVisible(),false);
+   assert.equal(await page.locator('#collaboration-expand').getAttribute('aria-expanded'),'true');
+   await page.waitForFunction(id=>document.activeElement?.id===id,itemID).catch(async e=>{console.log('BACK_FOCUS',parent,itemID,await page.evaluate(()=>document.activeElement?.id));throw e;});
+  }
+  await page.locator('#collaboration-tasks-tab').click();await page.locator('#collaboration-list-view').click();
+  await page.locator('#collaboration-list button.collaboration-task').first().click();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#collaboration-expand').getAttribute('aria-expanded'),'false');
+  assert.equal(await page.locator('#collaboration-detail').isVisible(),true);
+  await page.locator('#collaboration-back').click();
+  await page.locator('#collaboration-list').waitFor({state:'visible'});
+  await page.locator('#collaboration-expand').click();
   await page.keyboard.press('Escape');assert.equal(await page.locator('#collaboration-expand').getAttribute('aria-expanded'),'false');
   // Only descriptive content is supplied at the HTTP projection seam. No execution fact is invented.
   const text='任务要求与受限 Markdown';

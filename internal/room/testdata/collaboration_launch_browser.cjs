@@ -25,7 +25,7 @@ const conversation=require('./collaboration_browser_launch.cjs');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await page.screenshot({animations:'disabled',path:path.join(out,'recovered-phone.png')});
   if(!await page.locator('#collaboration-stop-task').isVisible())await page.locator('#collaboration-task-controls summary').click();await page.locator('#collaboration-stop-task').click();
-  await page.waitForFunction(()=>document.querySelector('#collaboration-status')?.textContent.includes('已归档'));
+  await page.waitForFunction(()=>document.querySelector('#collaboration-execution-meta')?.textContent.includes('已归档'));
   assert.deepEqual(errors,[]);
   Object.assign(report,{status:'passed',response_discarded:true,same_launch_id_and_input:true,rooms_added:1,stop_settled:true});
  }finally{

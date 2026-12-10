@@ -53,7 +53,7 @@ const conversation=require('./collaboration_browser_launch.cjs');
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  if(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR){const fs=require('node:fs');fs.mkdirSync(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR,{recursive:true});await page.screenshot({animations:'disabled',path:process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR+'/single-task-phone.png'});}
  if(!await page.locator('#collaboration-stop-task').isVisible())await page.locator('#collaboration-task-controls summary').click();await page.locator('#collaboration-stop-task').click();
- await page.waitForFunction(()=>document.querySelector('#collaboration-status')?.textContent.includes('已归档')).catch(async e=>{throw new Error(e.message+'; UI: '+await page.locator('#collaboration-error').textContent()+'; status: '+await page.locator('#collaboration-status').textContent());});
+ await page.waitForFunction(()=>document.querySelector('#collaboration-execution-meta')?.textContent.includes('已归档')).catch(async e=>{throw new Error(e.message+'; UI: '+await page.locator('#collaboration-error').textContent()+'; status: '+await page.locator('#collaboration-status').textContent());});
  assert.equal(await page.locator('#collaboration-toggle-task').count(),0);
  assert.equal(requests.some(r=>r.path.endsWith('/create')),false);
  assert.deepEqual(errors,[]);

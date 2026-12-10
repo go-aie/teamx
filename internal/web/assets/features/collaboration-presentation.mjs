@@ -53,13 +53,31 @@ export function taskListSummary(p) {
  const reasons=(p?.reasons||[]).filter(r=>r.code!=='source_stale'),dependencies=new Map();
  for(const r of reasons)if(r.code==='dependency_incomplete'&&r.task_ref)dependencies.set(taskKey(r.task_ref),r.task_ref);
  const parts=[];
- if(p?.stage==='waiting_dependencies'&&dependencies.size)parts.push(`等待前置任务 ${[...dependencies.values()].map(ref=>taskRefLabel(ref,p.task_ref)).join('、')} 完成`);
+ if(p?.stage==='waiting_dependencies'&&dependencies.size)parts.push(`等待 ${[...dependencies.values()].map(ref=>taskRefLabel(ref,p.task_ref)).join('、')} 完成`);
  for(const r of reasons){
   if(r.code==='dependency_incomplete'&&r.task_ref&&p?.stage==='waiting_dependencies'&&dependencies.size)continue;
+  if(r.code==='execution_blocked'&&reasons.some(other=>other.code==='execution_error'&&taskKey(other.task_ref)===taskKey(r.task_ref)))continue;
   const label=r.code==='human_answer_pending'?'等待你答复':reasonLabel(r);if(!parts.includes(label))parts.push(label);
  }
- const summary=parts.slice(0,2).join('；');
- return [summary,p?.next?.owner==='operator'?nextLabel(p):''].filter(Boolean).join('\n');
+ // Rows and graph nodes explain the current state; steps and evidence live in detail.
+ return parts.slice(0,2).join('；')||(p?.next?.owner==='operator'?'需要你处理':'');
+}
+export const acceptanceLabel = decision => ({accepted:'技术接受',ready_for_review:'可提交原生评审',needs_verification:'需要补充核验',changes_requested:'需要返工'})[decision] || decision || '暂无结论';
+// Summaries use the saved current delivery and its active acceptance only.
+// A version lookup or an author's command report is not an independent test.
+export function deliveryOverview(e,p) {
+ const d=e?.delivery;if(!d)return null;
+ const current=!!e.assignment?.id&&p?.assignment_id===e.assignment.id&&p?.delivery?.id===e.delivery_id&&p.delivery.commit===d.commit;
+ const record=current&&e.current_acceptance_id&&e.delivery_id?(e.acceptances||[]).find(r=>r.id===e.current_acceptance_id&&r.delivery_id===e.delivery_id&&r.decision===p.delivery.acceptance):undefined;
+ const versionVerified=!!d.commit&&(e.verification?.commit===d.commit&&e.verification.base===d.base||current&&p.delivery.version_verified===true);
+ const checks=(record?.checks||[]).filter(c=>c.source==='independent_execution'&&c.commit===d.commit);
+ const counts={passed:0,failed:0,pending:0};for(const c of checks)counts[c.result in counts?c.result:'pending']++;
+ const independent=checks.length?Object.entries(counts).filter(([,n])=>n).map(([result,n])=>`${n} 项${{passed:'通过',failed:'失败',pending:'待核验'}[result]}`).join(' · ')+'（评审者报告）':'暂无当前版本的独立核验记录';
+ const limitations=(d.unverified||[]).map((text,index)=>{
+  const resolution=record?.resolutions?.find(r=>r.index===index&&r.original===text);
+  return {text,outcome:resolution?.outcome,reason:resolution?.reason};
+ });
+ return {record,versionVerified,independent,limitations,decision:record?acceptanceLabel(record.decision):e.accepted_by?'已记录技术接收，暂无当前验收记录':'暂无技术验收结论'};
 }
 export function matchesFilter(p,filter) {
  if(filter==='all')return true;

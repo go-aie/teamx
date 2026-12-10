@@ -35,7 +35,7 @@ export function dependencyGraph(tasks, progress=[], root, limit=256) {
  return {nodes,edges,diagnostics:[...new Set(diagnostics)],root:byKey.get(taskKey(root))?.task};
 }
 
-export function layoutGraph(graph,{width=252,height=148,gapX=68,gapY=24}={}) {
+export function layoutGraph(graph,{width=252,height=120,gapX=68,gapY=24}={}) {
  const columns=new Map(),byKey=new Map(graph.nodes.map(n=>[n.key,n]));
  const natural=new Intl.Collator('en',{numeric:true}).compare;
  for(const n of graph.nodes){if(!columns.has(n.layer))columns.set(n.layer,[]);columns.get(n.layer).push(n);}
