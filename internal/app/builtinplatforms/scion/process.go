@@ -12,6 +12,8 @@ import (
 
 func processAdapter() *platforms.ProcessAdapter {
 	return &platforms.ProcessAdapter{
+		CodeArguments:             scion.CodeArguments,
+		CodeVerificationArguments: scion.CodeVerificationArguments,
 		WorkspaceArguments: func(args []string) (bool, error) {
 			help, err := scion.WorkspaceArguments(args)
 			if err != nil {

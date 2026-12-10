@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 )
 
 // TaskRef is an identity, never a query, credential or completion assertion.
@@ -159,15 +161,17 @@ type PrivateClaims interface {
 }
 
 type Delivery struct {
-	Notes            []string            `json:"notes,omitempty"`
-	Base             string              `json:"base"`
-	Branch           string              `json:"branch"`
-	Commit           string              `json:"commit"`
-	Changes          []string            `json:"changes"`
-	VerificationRefs []string            `json:"verification_refs"`
-	Dependencies     []DependencyVersion `json:"dependencies,omitempty"`
-	Unverified       []string            `json:"unverified,omitempty"`
-	ReviewID         string              `json:"review_id,omitempty"`
+	PublicationID    string                  `json:"publication_id,omitempty"`
+	ReviewSnapshot   *codeapi.ReviewSnapshot `json:"review_snapshot,omitempty"`
+	Notes            []string                `json:"notes,omitempty"`
+	Base             string                  `json:"base"`
+	Branch           string                  `json:"branch"`
+	Commit           string                  `json:"commit"`
+	Changes          []string                `json:"changes"`
+	VerificationRefs []string                `json:"verification_refs"`
+	Dependencies     []DependencyVersion     `json:"dependencies,omitempty"`
+	Unverified       []string                `json:"unverified,omitempty"`
+	ReviewID         string                  `json:"review_id,omitempty"`
 }
 type DependencyVersion struct {
 	Task   TaskRef `json:"task"`

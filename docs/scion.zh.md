@@ -49,6 +49,8 @@ Linux amd64 standard＋SRT 的新构建可为普通 Room 显式初始化 Scion W
 
 该入口仍需可用模型、准确 Scion 连接和个人部署的本地编码能力。源码调整、确定性浏览器验收与日常服务采用分别记录，见[本次实施记录](implementation/scion-collaboration-onboarding.zh.md)。
 
+显式代码评审与合入策略已完成固定受限组合的正式入口联调，见[P3.8b 记录](implementation/scion-collaboration-code-integration-p38b.zh.md)；P4 已在同一固定 macOS arm64 隔离组合完成综合验收，见[P4 记录](implementation/scion-collaboration-code-acceptance-p4.zh.md)；日常服务尚未采用。所选任务／代码／评审绑定、目标保护和安全收尾门禁分别核对，缺项不启动。普通协作继续按已授权的任务分支范围执行；如原请求要求最终目标合入，不会自动降为普通协作。原 plan 提供独立任务／代码／评审来源、目标及授权的只读能力报告。公共回执可在任务详情“代码与评审回执”查看，作者版本通过、合并排队、已合入待结果核验均不代表任务完成；模型活动也不代表业务推进。负责人核验记录属于具名报告。见 [P3.7 记录](implementation/scion-collaboration-code-product-p37.zh.md)。
+
 ### 3. 新建软件开发 Room
 
 新建「软件开发」Room，先完成下面的工具和 Workspace 配置，再发送需求。新模板只影响新建 Room；已有 Room 保留旧角色快照。使用 `~/.teamx/teams/` 或自定义团队目录时，先将更新后的软件开发团队模板同步到实际加载目录。
@@ -130,3 +132,8 @@ PAT 仅由密码框直接提交登录接口，不写入聊天记录、选择草�
 操作型 e2e 测试仍须分别显式启用，并提供独立配置／数据目录和私有凭据；新增目标输入不代替原授权及防重放检查。每次设置 `TEAMX_SCION_ORIGIN`（无路径、查询、片段或凭据的 HTTPS origin）、`TEAMX_SCION_REPO`（canonical repo）及 `TEAMX_SCION_SUBJECT`（预期登录账号），缺失或不合法时直接失败，没有真实账号或仓库默认值。测试继续核对实际平台与原生读回身份。
 
 并行写入另须设置 `TEAMX_SCION_PARALLEL_WRITE` 为本次 `TEAMX_SCION_REPO` 加 `/task-branches`；Review 接续须显式提供正整数 `TEAMX_SCION_REVIEW_NUMBER`，并核对原 Room、账号、实例、仓库及原 Review，不从文档中的旧验收编号推断目标。示例值必须在执行前替换，私有输入和回执不提交到 Git。
+
+新代码评审流程的 P3.1—P3.4 已完成隔离组件验证：准确准备、受管发布、Review／交付绑定、独立验收和原责任返工。完整策略 launch 仍拒绝缺失能力；这些组件不构成日常可启动的部分流程。普通 Room 与既有协作保持原规则。Scion 真实串接及合入／完成仍按各自门槛单独验收，详见[P3.4 阶段记录](implementation/scion-collaboration-code-verification-p34.zh.md)。
+
+
+代码评审完整策略的原会话 plan／launch、原 HTTP／Workspace／成员入口已在“准确单目标凭据＋评审期间维护原 claim”的固定隔离组合贯通，见[P3.8b 记录](implementation/scion-collaboration-code-integration-p38b.zh.md)。先用原消息 source_seq 查询 plan 选项，取得 space_id 和账号版本，再明确三项绑定、Epic／最终目标及原人类授权；缺项不能降为普通协作。P4 已完成上述固定 macOS arm64 隔离组合验收，其他实际部署组合尚未验收，Mac／Linux 日常服务尚未因本轮更新。评审期间不能继续编码，原服务须持续维护原责任；关闭结果缺少持久成功证据时保持 unknown，等待人工核对，不能重放 merge／close、重新认领或强制解锁依赖。

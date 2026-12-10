@@ -477,6 +477,28 @@ func (m *roomManager) prepareToolLocked(ctx context.Context, req toolsRequest) (
 	if definition.Provider != "" && !hasAdapter {
 		return p, nil, nil, ErrRequest
 	}
+	if entry, readErr := m.workspaceRoom(req.RoomIdentity); readErr == nil && entry.Selection.Collaboration {
+		config, readErr := m.readWorkspaceRoomConfig(entry)
+		if readErr != nil {
+			return p, nil, nil, readErr
+		}
+		if config.Collaboration != nil && config.Collaboration.Definition.CodePolicy != nil {
+			policy := config.Collaboration.Definition.CodePolicy
+			if definition.Provider == policy.Bindings.Repository.Repository.Provider {
+				if !hasAdapter || adapter.CodeArguments == nil {
+					return p, nil, nil, ErrRequest
+				}
+				arguments := adapter.CodeArguments
+				lead := config.Collaboration.Definition.Lead
+				if req.Caller.ID == lead.AgentID && req.Caller.MembershipID == lead.MembershipID && adapter.CodeVerificationArguments != nil {
+					arguments = adapter.CodeVerificationArguments
+				}
+				if err := arguments(req.Args); err != nil {
+					return p, nil, nil, toolRuntimeError(err)
+				}
+			}
+		}
+	}
 	var memberCommand isolatedMemberCommand
 	if hasAdapter {
 		if m.config.hostTools.restricted && adapter.WorkspaceArguments != nil {

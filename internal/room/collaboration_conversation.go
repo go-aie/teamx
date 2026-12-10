@@ -73,6 +73,19 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 		}
 	}
 	m.mu.Unlock()
+	if req.Input.CodePolicy != nil {
+		req.Input.Source = req.RoomIdentity
+		report, err := m.inspectCollaborationCode(ctx, req.Input, human, epoch)
+		if err != nil {
+			return nil, err
+		}
+		if action == "plan" {
+			return report, nil
+		}
+		if err := report.Check(); err != nil {
+			return nil, err
+		}
+	}
 	query := collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: req.RoomIdentity, ServiceEpoch: epoch, Caller: human}, PlatformID: req.Input.PlatformID, PlatformVersion: req.Input.PlatformVersion, Root: req.Input.Root, TaskURL: req.TaskURL}
 	if action == "plan" {
 		if req.Input.PlatformID == "" && req.Input.Root == (taskapi.TaskRef{}) && req.TaskURL == "" {
@@ -142,7 +155,11 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 	}
 	// Stable child operations reuse the original Workspace and dispatch owners;
 	// no second launch journal, worker pool or execution state machine is added.
-	workspaceReq := workspaceApplyRequest{ServiceEpoch: epoch, Caller: human, RoomIdentity: room.RoomIdentity, OperationID: collaborationLaunchWorkspaceID(req.OperationID), ExpectedVersion: 1, PlatformVersion: req.Input.PlatformVersion, Target: collaborationWorkspace(req.Input.Root, req.Input.PlatformID)}
+	workspace, version, err := m.collaborationPolicyWorkspace(req.Input)
+	if err != nil {
+		return nil, err
+	}
+	workspaceReq := workspaceApplyRequest{ServiceEpoch: epoch, Caller: human, RoomIdentity: room.RoomIdentity, OperationID: collaborationLaunchWorkspaceID(req.OperationID), ExpectedVersion: 1, PlatformVersion: version, Target: workspace}
 	launchStage = "workspace_verification"
 	if err := m.prepareWorkspacePlatform(ctx, &workspaceReq); err != nil {
 		return nil, fmt.Errorf("verify collaboration Workspace: %w", err)
@@ -180,6 +197,10 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 	}
 	if op.Status != "completed" {
 		return nil, nil
+	}
+	launchStage = "epic_preparation"
+	if err := m.prepareCollaborationEpic(ctx, room.RoomIdentity); err != nil {
+		return nil, err
 	}
 	launchStage = "lead_preparation"
 	control, err := m.prepareCollaborationLead(collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: room.RoomIdentity, ServiceEpoch: epoch}, Caller: human, OperationID: req.OperationID})

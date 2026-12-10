@@ -52,6 +52,7 @@ type collaborationLaunchEffects struct {
 type collaborationLaunchView struct {
 	Deletion    *collaborationDeletionView     `json:"deletion,omitempty"`
 	End         *collaborationLaunchEnd        `json:"end,omitempty"`
+	Epic        *collaborationEpicPreparation  `json:"epic_preparation,omitempty"`
 	Lead        *collaborationLaunchLead       `json:"lead_preparation,omitempty"`
 	FailedStage string                         `json:"failed_stage,omitempty"`
 	LaunchID    string                         `json:"launch_id"`
@@ -142,9 +143,17 @@ func (m *roomManager) collaborationLaunchViewLocked(e roomIndexEntry, c managedR
 	if err != nil {
 		return v, err
 	}
+	if c.Collaboration.Definition.CodePolicy != nil {
+		v.Epic = control.EpicPreparation
+		if !m.collaborationEpicReady(c, control) && v.Status == "workspace_completed" {
+			v.Status = "epic_preparation_unverified"
+			v.Blocker = "epic_preparation_unverified"
+			v.NextAction = "Keep the original launch ID and input. Reconcile the saved Epic preparation; an unknown branch write must not be repeated or taken over."
+		}
+	}
 	if e.Status == "ready" {
-		d := c.Collaboration.Definition
-		v.Lead = &collaborationLaunchLead{Member: d.Lead, PlatformID: d.PlatformID, PlatformVersion: d.PlatformVersion, Status: "not_started"}
+		d := collaborationToolDefinition(c.Collaboration.Definition)
+		v.Lead = &collaborationLaunchLead{Member: d.Lead, PlatformID: collaborationTaskAccess(d).PlatformID, PlatformVersion: collaborationTaskAccess(d).PlatformVersion, Status: "not_started"}
 		v.Effects.Lead = "not_started"
 		if control.LeadPreparation != nil {
 			if !control.LeadPreparation.matches(d) {

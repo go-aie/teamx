@@ -1,0 +1,231 @@
+package scion
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	native "github.com/go-aie/teamx/internal/platform/scion"
+)
+
+type nativeReviewFixture struct {
+	t                        *testing.T
+	a                        *scionReviews
+	q                        codeapi.ReviewWrite
+	head, target             string
+	revision                 int64
+	writes                   int
+	lost, unknown, truncated bool
+	requests                 map[string]map[string]any
+	args                     []string
+	mutateStatus             func(map[string]any)
+}
+
+func newNativeReviewFixture(t *testing.T) *nativeReviewFixture {
+	t.Helper()
+	r := codeapi.RepositoryRef{Provider: "scion", Instance: "https://scion.invalid", RepositoryID: "code/independent"}
+	head := "c1" + strings.Repeat("b", 64)
+	f := &nativeReviewFixture{t: t, head: head, target: "epics/one", requests: map[string]map[string]any{}}
+	f.q = codeapi.ReviewWrite{RequestID: "original-create", Publication: codeapi.Publication{RequestID: "original-publication", Head: codeapi.BranchHead{Branch: codeapi.BranchRef{Repository: r, Name: "tasks/one"}, Version: codeapi.VersionRef{Repository: r, ID: head}}, ObservedAt: time.Now().UTC()}, Target: codeapi.BranchRef{Repository: r, Name: f.target}, Title: "Actual change", Body: "Actual checks"}
+	f.a = &scionReviews{binding: codeapi.ReviewBinding{Provider: "scion", Instance: r.Instance, Scope: r.RepositoryID, Repository: r}, execute: f.run, fence: func(context.Context) (native.TaskLease, error) {
+		return native.TaskLease{Repo: r.RepositoryID, Number: 7, RunID: "private-run", FencingToken: 11}, nil
+	}}
+	return f
+}
+func (f *nativeReviewFixture) run(_ context.Context, args ...string) ([]byte, error) {
+	f.t.Helper()
+	if len(args) < 5 || args[0] != "--json" || args[1] != "--repo" || args[2] != f.a.binding.Scope {
+		f.t.Fatal("wrong selected executor", args)
+	}
+	command := args[3:]
+	var out any
+	switch command[0] {
+	case "branch":
+		out = map[string]any{"schema": "scion.cli.branches/v1", "repo": f.a.binding.Scope, "branches": []map[string]string{{"name": "tasks/one", "changeset": f.head}, {"name": f.target, "changeset": "c1" + strings.Repeat("a", 64)}}, "truncated": f.truncated}
+	case "review":
+		switch command[1] {
+		case "create", "push":
+			f.writes++
+			f.args = append([]string(nil), command...)
+			value := func(flag string) string {
+				for i, s := range command {
+					if s == flag && i+1 < len(command) {
+						return command[i+1]
+					}
+				}
+				return ""
+			}
+			if value("--request-id") == "" || value("--issue") != "7" || !strings.Contains(strings.Join(command, " "), "--run-id=private-run --fencing-token=11") {
+				f.t.Fatal("native write lost request/fence")
+			}
+			operation := "create_review"
+			if command[1] == "push" {
+				operation = "push_revision"
+				f.head = command[3]
+			}
+			f.revision++
+			f.requests[value("--request-id")] = map[string]any{"schema": "scion.cli.review-write-status/v1", "repo": f.a.binding.Scope, "request_id": value("--request-id"), "operation": operation, "state": "succeeded", "head": f.head, "review_number": 23}
+			if f.lost {
+				return nil, errors.New("private native error must not escape")
+			}
+			out = map[string]string{"ignored": "write response is not a trusted snapshot"}
+		case "show":
+			out = map[string]any{"schema": "scion.cli.review/v1", "repo": f.a.binding.Scope, "number": 23, "head": f.head, "target": f.target, "revision": f.revision, "state": "open"}
+		case "op-status":
+			v := f.requests[command[2]]
+			if v == nil || f.unknown {
+				v = map[string]any{"schema": "scion.cli.review-write-status/v1", "repo": f.a.binding.Scope, "request_id": command[2], "state": "unknown"}
+			}
+			copy := map[string]any{}
+			for k, x := range v {
+				copy[k] = x
+			}
+			if f.mutateStatus != nil {
+				f.mutateStatus(copy)
+			}
+			out = copy
+		default:
+			f.t.Fatal("unexpected review command", command)
+		}
+	default:
+		f.t.Fatal("unexpected native command", command)
+	}
+	return json.Marshal(out)
+}
+func TestCodeReviewNativeCreateUpdateAndReadonlyRecovery(t *testing.T) {
+	f := newNativeReviewFixture(t)
+	f.lost = true
+	if _, err := f.a.Create(t.Context(), f.q); !errors.Is(err, codeapi.ErrOutcomeUnknown) || strings.Contains(err.Error(), "private") {
+		t.Fatal(err)
+	}
+	f.lost = false
+	s, err := f.a.InspectWrite(t.Context(), f.q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := []string{"review", "create", f.q.Publication.Head.Version.ID, "--target", "epics/one", "--title", f.q.Title, "--description", f.q.Body, "--request-id", "original-create", "--issue", "7", "--run-id=private-run", "--fencing-token=11"}
+	if !reflect.DeepEqual(f.args, expected) || f.writes != 1 || s.Token != "1" || s.Head != f.q.Publication.Head.Version || s.Target.Branch != f.q.Target {
+		t.Fatal(f.args, s)
+	}
+	f.q.Existing = &s
+	f.q.RequestID = "original-update"
+	f.q.Publication.RequestID = "publication-two"
+	f.q.Publication.Head.Version.ID = "c1" + strings.Repeat("c", 64)
+	f.head = f.q.Publication.Head.Version.ID
+	// Review head remains old until push; native branch read observes the new
+	// publication, while show still names the old Review head.
+	original := f.a.execute
+	f.a.execute = func(ctx context.Context, args ...string) ([]byte, error) {
+		if len(args) > 4 && args[3] == "review" && args[4] == "show" && f.revision == 1 {
+			b, e := original(ctx, args...)
+			var v map[string]any
+			_ = json.Unmarshal(b, &v)
+			v["head"] = s.Head.ID
+			b, _ = json.Marshal(v)
+			return b, e
+		}
+		return original(ctx, args...)
+	}
+	updated, err := f.a.Update(t.Context(), f.q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected = []string{"review", "push", "23", f.q.Publication.Head.Version.ID, "--expected-revision", "1", "--expected-head", s.Head.ID, "--request-id", "original-update", "--issue", "7", "--run-id=private-run", "--fencing-token=11"}
+	if f.writes != 2 || !reflect.DeepEqual(expected, f.args) || updated.Review != s.Review || updated.Token != "2" {
+		t.Fatal(f.args, updated)
+	}
+	if _, err = f.a.InspectWrite(t.Context(), f.q); err != nil || f.writes != 2 {
+		t.Fatal(err)
+	}
+	if _, err = f.a.Merge(t.Context(), codeapi.MergeRequest{}); !errors.Is(err, codeapi.ErrUnsupported) {
+		t.Fatal("target gate relaxed", err)
+	}
+	if _, err = f.a.InspectMerge(t.Context(), codeapi.MergeRequest{}); !errors.Is(err, codeapi.ErrUnsupported) || f.writes != 2 {
+		t.Fatal("unproven native merge recovery/write enabled", err)
+	}
+}
+func TestCodeReviewNativeRecoveryRejectsAmbiguousOrDriftedFacts(t *testing.T) {
+	for _, mode := range []string{"unknown", "request", "operation", "repo", "head", "review", "target", "later-revision", "truncated"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newNativeReviewFixture(t)
+			s, err := f.a.Create(t.Context(), f.q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch mode {
+			case "unknown":
+				f.unknown = true
+			case "target":
+				f.target = "other"
+			case "later-revision":
+				f.revision = 2
+			case "truncated":
+				f.truncated = true
+			default:
+				f.mutateStatus = func(v map[string]any) {
+					switch mode {
+					case "request":
+						v["request_id"] = "other"
+					case "operation":
+						v["operation"] = "push_revision"
+					case "repo":
+						v["repo"] = "other"
+					case "head":
+						v["head"] = "c1" + strings.Repeat("c", 64)
+					case "review":
+						v["review_number"] = 24
+					}
+				}
+			}
+			if _, err = f.a.InspectWrite(t.Context(), f.q); err == nil {
+				t.Fatal("ambiguous intent or snapshot accepted", s)
+			}
+			if f.writes != 1 {
+				t.Fatal("inspection wrote")
+			}
+		})
+	}
+}
+func TestCodeReviewNativePrewriteRejections(t *testing.T) {
+	for _, mode := range []string{"wrong-publication", "target", "foreign-repo", "missing-fence", "lost-fence", "stale-version"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newNativeReviewFixture(t)
+			switch mode {
+			case "wrong-publication":
+				f.q.Publication.Head.Version.ID = "c1" + strings.Repeat("c", 64)
+			case "target":
+				f.q.Target = f.q.Publication.Head.Branch
+			case "foreign-repo":
+				f.q.Target.Repository.RepositoryID = "other"
+			case "missing-fence":
+				f.a.fence = nil
+			case "lost-fence":
+				f.a.fence = func(context.Context) (native.TaskLease, error) {
+					return native.TaskLease{}, errors.New("ownership rejected")
+				}
+			case "stale-version":
+				s, err := f.a.Create(t.Context(), f.q)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.q.Existing = &s
+				f.q.Existing.Token = "old-token"
+				f.writes = 0
+			}
+			var err error
+			if f.q.Existing == nil {
+				_, err = f.a.Create(t.Context(), f.q)
+			} else {
+				_, err = f.a.Update(t.Context(), f.q)
+			}
+			if err == nil || !errors.Is(err, codeapi.ErrNotApplied) || f.writes != 0 {
+				t.Fatal(err, f.writes)
+			}
+		})
+	}
+}

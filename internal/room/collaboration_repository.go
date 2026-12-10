@@ -41,11 +41,21 @@ func collaborationWorkspace(root taskapi.TaskRef, platformID string) workspaceCo
 // All remote I/O runs outside manager.mu using the original account Call and
 // credential isolation. This reserves no Room, Workspace, member or native claim.
 func (m *roomManager) collaborationRepositoryPreflight(ctx context.Context, owner RoomIdentity, root taskapi.TaskRef, platformID string, version uint64) (collaborationRepositoryReadiness, projectPlatformResolution, error) {
-	v := collaborationRepositoryReadiness{Status: "blocked", Provider: root.Provider, Repository: root.Scope}
-	w, err := normalizeWorkspace(collaborationWorkspace(root, platformID), true, m.platformCatalog)
+	return m.collaborationWorkspacePreflight(ctx, owner, collaborationWorkspace(root, platformID), version)
+}
+
+// The new policy supplies an explicit repository Workspace. Task scope is used
+// only by the legacy wrapper above; account/process ownership remains shared.
+func (m *roomManager) collaborationWorkspacePreflight(ctx context.Context, owner RoomIdentity, input workspaceConfig, version uint64) (collaborationRepositoryReadiness, projectPlatformResolution, error) {
+	v := collaborationRepositoryReadiness{Status: "blocked"}
+	if input.Binding == nil || input.Repository == nil {
+		return v, projectPlatformResolution{}, ErrRequest
+	}
+	v.Provider, v.Repository = input.Binding.Provider, input.Binding.Project
+	w, err := normalizeWorkspace(input, true, m.platformCatalog)
 	var resolved projectPlatformResolution
 	if err == nil {
-		if !m.collaborationProviderAvailable(root.Provider) {
+		if !m.collaborationProviderAvailable(input.Binding.Provider) {
 			err = hostToolUnavailable("managed_repository")
 		} else {
 			err = m.checkWorkspaceRepository(&w)
@@ -60,7 +70,7 @@ func (m *roomManager) collaborationRepositoryPreflight(ctx context.Context, owne
 		m.mu.Unlock()
 	}
 	if err == nil {
-		app, ok := m.platformCatalog.WorkspaceApplication(root.Provider)
+		app, ok := m.platformCatalog.WorkspaceApplication(input.Binding.Provider)
 		if !ok {
 			err = ErrRequest
 		} else {

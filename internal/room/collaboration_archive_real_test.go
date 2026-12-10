@@ -3,7 +3,10 @@
 package room
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,7 +25,21 @@ func TestCollaborationArchiveRealEpic(t *testing.T) {
 		t.Skip("explicit extracted archive, demo writes and real model opt-in required")
 	}
 	origin, repo, subject := collaborationRealInputs(t)
+	runCollaborationArchiveReal(t, origin, repo, subject, "", false)
+}
+
+func runCollaborationArchiveReal(t *testing.T, origin, repo, subject, ca string, code bool) {
+	t.Helper()
 	output := collaborationRealOutput(t)
+	if code {
+		t.Cleanup(func() {
+			for _, path := range []string{"model-credentials", "data/scion-profiles", "admin-token"} {
+				if err := os.RemoveAll(filepath.Join(output, path)); err != nil {
+					t.Error("isolated credential cleanup", err)
+				}
+			}
+		})
+	}
 	release := os.Getenv("TEAMX_COLLABORATION_RELEASE")
 	if !filepath.IsAbs(release) {
 		t.Fatal("absolute extracted verified archive required")
@@ -88,6 +105,11 @@ func TestCollaborationArchiveRealEpic(t *testing.T) {
 	}
 	cfg.Env["TEAMX_SCION_BIN"] = filepath.Join(release, "bin/teamx-scion")
 	cfg.Env["TEAMX_SCN_BIN"] = filepath.Join(release, "bin/scn")
+	if ca != "" {
+		cfg.Env["TEAMX_SCION_TLS_CA_FILE"] = ca
+		cfg.Env["SSL_CERT_FILE"] = ca
+		t.Setenv("SSL_CERT_FILE", ca)
+	}
 	t.Setenv("TEAMX_SCION_BIN", cfg.Env["TEAMX_SCION_BIN"])
 	t.Setenv("TEAMX_SCN_BIN", cfg.Env["TEAMX_SCN_BIN"])
 	m, e := newTeamRoomManager(dataRoot, teams, 24, cfg.Runtime)
@@ -95,6 +117,17 @@ func TestCollaborationArchiveRealEpic(t *testing.T) {
 		t.Fatal(e)
 	}
 	m.config.environment = startupEnvironment(cfg.Env)
+	if ca != "" {
+		pem, err := os.ReadFile(ca)
+		pool := x509.NewCertPool()
+		if err != nil || !pool.AppendCertsFromPEM(pem) {
+			t.Fatal("isolated CA unavailable")
+		}
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+		m.platformHTTP = transport
+		defer transport.CloseIdleConnections()
+	}
 	defer m.close()
 	credentials, e := os.ReadFile(os.Getenv("TEAMX_SCION_TEST_CREDENTIALS"))
 	if e != nil {
@@ -125,6 +158,8 @@ func TestCollaborationArchiveRealEpic(t *testing.T) {
 		t.Fatal(e)
 	}
 	input := map[string]any{"output": output, "release": release, "config": configPath, "token_file": tokenPath, "credentials_file": credentialPath, "origin": origin, "repo": repo, "subject": subject, "account_id": account.ID, "account_version": account.Version, "operator": cfg.Access.OperatorID}
+	input["ca_file"] = ca
+	input["code_workflow"] = code
 	input["preflight_only"] = os.Getenv("TEAMX_SCION_TEST_ARCHIVE_PREFLIGHT") == "1"
 	encoded, _ = json.MarshalIndent(input, "", "  ")
 	inputPath := filepath.Join(output, "input.json")

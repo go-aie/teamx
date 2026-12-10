@@ -6,9 +6,28 @@
 
 | 记录 | 范围 |
 | --- | --- |
+| [协作代码综合验收 P4](scion-collaboration-code-acceptance-p4.zh.md) | 同一固定 macOS arm64 归档的非 Scion 真实 Git 合同、真实模型并行／返工／最终合入、浏览器及重启；失败记录与只读结清审计保留，日常服务未采用，关闭无证据仍 unknown |
 | [删除后查询与旧 launch 防重放 P3](collaboration-conversation-lifecycle-p3.zh.md) | 原 catalog 删除后投影、只读合并查询、原 ID 写前拒绝及来源／Space 隔离；浏览器、真实模型／平台和原生包组合证据 |
 | [协作房间安全删除 P2](collaboration-conversation-delete-p2.zh.md) | 人工／来源先 end 再进入原 delete owner、最小 catalog 凭据／容量与恢复、原 UI 衔接；删除后查询与组合验收已接续 P3 |
 | [原对话结束协作 P1](collaboration-conversation-end-p1.zh.md) | 来源授权与 source-end、原 control 回执／结清、只读结束结果、submitted／暂停责任终止及同 ID 重启续接；删除和真实组合验收留 P2／P3 |
+| [Scion 合入与收尾阻塞定位](scion-collaboration-code-blocker-diagnosis.zh.md) | 追到当前官方固定源码的目标 CAS／submission 消费／默认分支自动关闭条件，给出最小上游修复；已修复 TeamX 的 SUBMISSION_LOST 误归 unknown，P3.8 门槛仍待上游接通 |
+| [协作正式入口联调 P3.8b](scion-collaboration-code-integration-p38b.zh.md) | 原认证入口／Workspace／成员／工具贯通准确准备、发布、评审返工、Epic／最终目标合入、结果核验、依赖和完成；同一固定隔离组合及持久成功恢复通过；后续 P4 已收口，日常服务未采用 |
+| [协作受限组合接入 P3.8a](scion-collaboration-code-retained-claim-p38a.zh.md) | 固定隔离 Core／Hub 的排队／重启／到期保护、原 claim 收尾与成功证据恢复、unknown 封闭及原 Runner 结清／依赖通过；补原宿主最小装配；正式入口后续由 P3.8b 收口 |
+| [受限组合历史探针](scion-collaboration-code-restricted-claim.zh.md) | 直接 retarget／受限合入／原 claim fenced close 的原始证据；按当时完整自动恢复标准停止，保留历史判定 |
+| [协作代码联调准备 P3.8](scion-collaboration-code-integration-p38.zh.md) | 已有交接／拒绝补测；当前范围调整为正常自动闭环、已有证据恢复及缺证据异常停住待人工处理，后续 P3.8a 已完成固定隔离组合与最小接入，P3.8b 已在同一固定隔离组合完成正式入口联调，后续 P4 已在固定 macOS arm64 组合收口 |
+| [协作产品入口与指导 P3.7](scion-collaboration-code-product-p37.zh.md) | 原 UI／overview 公共代码回执、准确阶段与责任人、来源与授权摘要、缺能力提示及 CLI／Agent 指导；完整 Scion 准入保持关闭 |
+| [协作完成与依赖闭环 P3.6](scion-collaboration-code-completion-p36.zh.md) | 准确合入结果独立验收、原正式完成／只读恢复、本地结清、依赖与最终目标包含性及人类受限授权；通用隔离组件，Scion 原生收尾与完整准入仍关闭 |
+| [协作受管合入 P3.5](scion-collaboration-code-merge-p35.zh.md) | 原 Runner 合入门禁、跨 Runner 目标协调、实际输入／结果回执、pending／unknown 只读恢复及 CLI／HTTP；通用隔离组件，Scion 原生目标保护与完整准入仍关闭 |
+| [协作独立核验与原责任返工 P3.4](scion-collaboration-code-verification-p34.zh.md) | 作者版本／准确 Review 独立验收、原责任交接与两段返工、旧结论失效和只读恢复；通用隔离组件，完整策略及 Scion 合入／完成仍关闭 |
+| [协作 Review 与交付绑定 P3.3](scion-collaboration-code-review-p33.zh.md) | 原 Review 创建／更新、准确 Snapshot 与交付门禁、原意图只读恢复、CLI／HTTP 和工具限制；隔离组件验收，真实 Scion 串接及完整准入仍待后续 |
+| [协作受管发布 P3.2](scion-collaboration-code-publication-p32.zh.md) | 原 Runner 发布意图／实际 head 回执、锁外 I/O、只读恢复、CLI／HTTP 与新代码策略工具限制；真实 Git 与受控 Scion 组件，完整准入仍关闭 |
+| [协作准确代码准备 P3.1](scion-collaboration-code-preparation-p31.zh.md) | 原 Runner 锁外准备、持久意图／回执、Baseline 冻结、维护／取消竞态与只读恢复；真实 Git 与受控 Scion 组件，完整新策略准入仍关闭 |
+| [协作代码评审生命周期 P2.1](scion-collaboration-lifecycle-p21.zh.md) | 编码准入、执行权维护／观察、业务完成和归档分开判定；旧 submitted 责任、暂停／续租／停止／恢复和退役行为回归，新业务动作未接入 |
+| [协作代码装配与回归 P2.3](scion-collaboration-assembly-p23.zh.md) | 正常 Catalog／独立账号／Workspace 只读链路、Runner 能力接口、步骤投影、新旧格式与缺能力拒绝；新写入口关闭，两项 Scion 门槛仍未通过 |
+| [协作代码绑定与策略 P2.2](scion-collaboration-code-policy.zh.md) | 独立三类绑定、冻结授权、格式兼容拒绝、完整策略预检及原入口写前拒绝；新写入口关闭，后续装配与回归见 P2.3，两项 Scion 门槛仍未通过 |
+| [协作代码评审边界冻结 P1.3](scion-collaboration-boundary-freeze.zh.md) | P1 消费者合同冻结，作者／结果验收、正式分步收尾、缺能力拒绝及上游复验条件；Scion 目标保护和安全收尾仍未通过，后续见 P2.1／P2.2 |
+| [协作代码评审原生合同 P1.2](scion-collaboration-native-review-contract.zh.md) | 固定官方 CLI／真实 Hub 隔离核验完成：准确准备、包含性、返工与丢响应恢复；目标原子保护及 land 后任务收尾两项阻塞，后续冻结见 P1.3 |
+| [协作代码评审最小接口草案 P1.1](scion-collaboration-code-contracts.zh.md) | 三类独立绑定、中性版本／评审引用、执行权／代码／评审消费者合同与小夹具；原生反馈见 P1.2，边界冻结见 P1.3，生产接入待后续 |
 | [协作执行组合验收 P5](collaboration-combination-p5.zh.md) | 真实 Lead 自主验收／finish、隔离 Scion 串并行与恢复、浏览器、旧状态和资源分层证据 |
 | [协作任务拓扑 P4](collaboration-topology-p4.zh.md) | 同源只读图、完整身份与依赖归一、环与外部依赖、画布导航；256 项容量、受控浏览器及 core／Scion 资源候选 |
 | [协作验收诊断与纠错 P3.1](collaboration-acceptance-diagnostics-p31.zh.md) | 精确 reason／outcome／hint、完整验收顺序与稳定 ID；真实 Lead 自主纠错、结论复用、失效与未知写入对照、已有 Session 生效证据 |

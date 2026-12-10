@@ -82,3 +82,5 @@ restart inspect saved effects before recovering expired OAuth. Use
 late subscription uses the same stable event and none cannot retract queued ones.
 Delivery, consumption, acknowledgment and business completion are independent.
 Selection and member operations have their own complete recovery sections below.
+
+Explicit code-policy collaboration has separate task/repository/review bindings. Read `collaboration plan --help` and scoped operation help; account setup cannot supply missing native target protection, safe completion or launch capabilities. The admitted Scion combination retains the original claim under continuous service maintenance during review (coding disabled) and uses a same-subject exact-target land credential. Lost close success evidence stays unknown for operator inspection; never replay close, reacquire or force dependency completion.

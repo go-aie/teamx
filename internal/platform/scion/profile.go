@@ -31,6 +31,7 @@ func Definition(executable string) tool.Definition {
 	return tool.Definition{Name: "scion", Provider: "scion", Executable: executable, Environment: map[string]string{
 		"SCION_ENDPOINT": "instance", "SCION_HUB": "instance", "SCION_CREDENTIALS_FILE": "credentials_file",
 		"SCION_CREDENTIALS": "credential_mode", "SCION_NO_DAEMON": "no_daemon", "SCION_CONFIG_FILE": "config_file",
+		"SCION_TLS_CA_FILE": "tls_ca_file", "TEAMX_SCION_ISOLATED": "tls_ca_configured",
 	}}
 }
 
@@ -80,6 +81,24 @@ func Snapshot(root, origin string, p platform.CLIProfile, private string) (strin
 
 func Values(origin, path string) map[string]string {
 	return map[string]string{"instance": origin, "credentials_file": path, "credential_mode": "file", "no_daemon": "1", "config_file": filepath.Join(filepath.Dir(path), "scion-config.json")}
+}
+
+// ProgramValues includes only the deployment-selected extra trust anchor. It
+// does not inherit agent/native TLS variables or disable certificate checks.
+// The wrapper marker permits this explicit CA through its runtime allowlist;
+// backend selection and process settlement remain with the original owner.
+func ProgramValues(origin, path string, execution tool.Definition) map[string]string {
+	values := Values(origin, path)
+	env := execution.ProcessEnvironment
+	if env == nil {
+		env = os.Environ()
+	}
+	for _, entry := range env {
+		if ca, ok := strings.CutPrefix(entry, "TEAMX_SCION_TLS_CA_FILE="); ok && ca != "" {
+			values["tls_ca_file"], values["tls_ca_configured"] = ca, "1"
+		}
+	}
+	return values
 }
 
 // boundedOutput stops a misbehaving executable before unbounded allocation.
@@ -155,7 +174,7 @@ func verifyWithRun(ctx context.Context, origin string, p platform.CLIProfile, pa
 		return result
 	}
 	out.data, stderr.data = nil, nil
-	process.Values = Values(origin, path)
+	process.Values = ProgramValues(origin, path, execution)
 	code = invoke("--json", "whoami", origin)
 	switch {
 	case out.overflow || stderr.overflow:
@@ -231,5 +250,5 @@ func Prepare(ctx context.Context, root, origin string, profile platform.CLIProfi
 	if actual.Account != expected {
 		return nil, failure("identity_mismatch")
 	}
-	return Values(origin, path), nil
+	return ProgramValues(origin, path, execution), nil
 }

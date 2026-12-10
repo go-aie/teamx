@@ -24,7 +24,7 @@ func validateManagedSnapshot(c managedRoomConfig, snapshot RoomSnapshot) error {
 }
 
 func (c managedRoomConfig) roomVersion() int {
-	if c.Version == collaborationConfigVersion {
+	if isCollaborationConfig(c.Version) {
 		return collaborationRoomVersion
 	}
 	return formatVersion
@@ -34,7 +34,7 @@ func checkManagedSnapshotIdentity(c managedRoomConfig, snapshot RoomSnapshot) er
 	if snapshot.Version != c.roomVersion() {
 		return ErrVersion
 	}
-	if c.Version == collaborationConfigVersion {
+	if isCollaborationConfig(c.Version) {
 		if len(c.Members) != len(snapshot.Members) {
 			return ErrIdentity
 		}

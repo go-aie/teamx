@@ -385,7 +385,7 @@ func (h *taskHubProbe) rest(t *testing.T, method, resource string, body any) (in
 	t.Helper()
 	credential, err := os.ReadFile(h.values["credentials_file"])
 	var secrets map[string]string
-	if err != nil || json.Unmarshal(credential, &secrets) != nil || secrets[h.origin] == "" {
+	if err != nil || json.Unmarshal(credential, &secrets) != nil || secrets[h.hubOrigin()] == "" {
 		t.Fatal("frozen REST credential unavailable")
 	}
 	parts := strings.Split(h.repo, "/")
@@ -395,7 +395,7 @@ func (h *taskHubProbe) rest(t *testing.T, method, resource string, body any) (in
 			parts[i] = "%2D"
 		}
 	}
-	endpoint := h.origin + "/api/v1/repos/" + strings.Join(parts, "/") + "/-" + resource
+	endpoint := h.hubOrigin() + "/api/v1/repos/" + strings.Join(parts, "/") + "/-" + resource
 	var input []byte
 	if body != nil {
 		input, err = json.Marshal(body)
@@ -409,7 +409,7 @@ func (h *taskHubProbe) rest(t *testing.T, method, resource string, body any) (in
 	if err != nil {
 		t.Fatal("REST probe request invalid")
 	}
-	req.Header.Set("Authorization", "Bearer "+secrets[h.origin])
+	req.Header.Set("Authorization", "Bearer "+secrets[h.hubOrigin()])
 	req.Header.Set("Content-Type", "application/json")
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	started := time.Now().UTC()
@@ -703,6 +703,7 @@ func ptr[T any](v T) *T      { return &v }
 type taskHubProbe struct {
 	client                *TaskClient
 	program, origin, repo string
+	hub                   string // Optional separate loopback Hub in isolated native tests.
 	private, output       string
 	sequence              atomic.Uint64
 	values                map[string]string
@@ -789,7 +790,7 @@ func (h *taskHubProbe) invoke(ctx context.Context, values map[string]string, arg
 	defer cancel()
 	out, diagnostic := &taskProbeBuffer{limit: MaxNotificationOutput, cancel: cancel}, &taskProbeBuffer{limit: 64 << 10, cancel: cancel}
 	started := time.Now().UTC()
-	code := (tool.Process{Definition: Definition(h.program), Directory: h.private, Values: values, Output: out, Error: diagnostic}).Run(ctx, append([]string{"--endpoint", h.origin, "--hub", h.origin}, args...))
+	code := (tool.Process{Definition: Definition(h.program), Directory: h.private, Values: values, Output: out, Error: diagnostic}).Run(ctx, append([]string{"--endpoint", h.origin, "--hub", h.hubOrigin()}, args...))
 	// Contains private native handles. No receipt or argv is printed to test
 	// logs or committed as a fixture without a separate redaction step.
 	recordedOut, recordedErr := string(out.data), string(diagnostic.data)
@@ -812,6 +813,13 @@ func (h *taskHubProbe) invoke(ctx context.Context, values map[string]string, arg
 		return out.data, errors.New("native probe failed; inspect private receipt")
 	}
 	return out.data, nil
+}
+
+func (h *taskHubProbe) hubOrigin() string {
+	if h.hub != "" {
+		return h.hub
+	}
+	return h.origin
 }
 
 func (h *taskHubProbe) command(t *testing.T, args ...string) []byte {

@@ -437,7 +437,7 @@ func TestCollaborationExecutionStopWaitsForSessionAndRenews(t *testing.T) {
 }
 
 func TestCollaborationExecutionReviewAndWorkerAuthority(t *testing.T) {
-	m, _, req, _ := collaborationExecutionFixture(t, nil, nil)
+	m, room, req, _ := collaborationExecutionFixture(t, nil, nil)
 	collaborationExecutionOperation(t, m, "start", req)
 	v := waitCollaborationExecution(t, m, req, "needs_attention")
 	m.mu.Lock()
@@ -554,6 +554,20 @@ func TestCollaborationExecutionReviewAndWorkerAuthority(t *testing.T) {
 	}
 	if v.Phase == "completed" {
 		t.Fatal("review counted as completed task")
+	}
+	run := svc.collaborationExecution(req.AssignmentID)
+	submitted := run.Snapshot()
+	if !submitted.CodingEnded() || submitted.BusinessCompleted() || submitted.CanArchive() || !submitted.LocalSettled || run.Admitted() || run.CanReport() {
+		t.Fatal("submitted responsibility lost its lifecycle gates", submitted.View())
+	}
+	read := collaborationMemberOperation(t, m, "read", collaborationMemberTestRequest(m, room, ""))
+	retire := collaborationMemberTestRequest(m, room, "retire-submitted")
+	retire.ExpectedRevision, retire.AssignmentID = read.Revision, req.AssignmentID
+	if _, err := m.changeCollaborationMember(retire, "retire"); !errors.Is(err, ErrBusy) {
+		t.Fatal("submitted worker retired through management", err)
+	}
+	if err := svc.retireCollaborationRuntime(t.Context(), collaborationMemberRecord{Assignment: submitted.Assignment}); !errors.Is(err, ErrBusy) {
+		t.Fatal("submitted worker retired through runtime", err)
 	}
 }
 

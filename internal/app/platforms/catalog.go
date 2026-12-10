@@ -67,6 +67,8 @@ type Source struct {
 // optional implementations must agree. Factories and source binders are pure;
 // codec implementations are immutable. No capability grants execution access.
 type Definition struct {
+	CodeRepository              *CodeRepositorySource
+	CodeReviews                 *CodeReviewSource
 	Collaboration               *TaskSource
 	NotificationGroup           *NotificationGroup
 	RecoverNotificationsOnStart bool
@@ -121,6 +123,16 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 			return nil, fmt.Errorf("platform factory missing")
 		}
 		d := factory()
+		if d.CodeRepository != nil && (d.CodeRepository.Workspace == nil || d.Workspace == nil) {
+			return nil, fmt.Errorf("incomplete code repository source")
+		}
+		if d.CodeReviews != nil && (d.CodeReviews.Validate == nil || d.Connection == nil || d.Connection.Bind == nil || (d.CodeReviews.MergeCommit || d.CodeReviews.TargetProtection) && (d.CodeReviews.Bind == nil || d.CodeReviews.Combination == nil)) {
+			return nil, fmt.Errorf("incomplete code review source")
+		}
+		if d.Collaboration != nil && d.Collaboration.SafeCodeCompletion && d.Collaboration.Authority == nil {
+			return nil, fmt.Errorf("incomplete code task authority")
+		}
+
 		if d.Collaboration != nil && (d.Collaboration.Facts == nil || d.Connection == nil || d.Connection.Bind == nil || d.Workspace == nil) {
 			return nil, fmt.Errorf("incomplete collaboration task source")
 		}
@@ -466,6 +478,14 @@ func sameChannels(a, b []string) bool {
 }
 
 func cloneDefinition(d Definition) Definition {
+	if d.CodeRepository != nil {
+		v := *d.CodeRepository
+		d.CodeRepository = &v
+	}
+	if d.CodeReviews != nil {
+		v := *d.CodeReviews
+		d.CodeReviews = &v
+	}
 	if d.Collaboration != nil {
 		v := *d.Collaboration
 		d.Collaboration = &v

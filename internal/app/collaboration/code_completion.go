@@ -1,0 +1,407 @@
+package collaboration
+
+import (
+	"context"
+	"errors"
+	"reflect"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/identity"
+)
+
+// One completion intent extends the original FinishReceipt owner. Claim is the
+// original private generation, including after native liveness has ended.
+type CodeCompletion struct {
+	Assignment Assignment
+	Bindings   codeapi.Bindings
+	BindingID  string
+	Claim      taskapi.ClaimRef
+	Request    taskapi.CompletionRequest
+	State      string // planned, pending, applied, not_applied
+	Receipt    *taskapi.CompletionObservation
+}
+type CompletionView struct {
+	RequestID       string `json:"request_id"`
+	MergeRequestID  string `json:"merge_request_id"`
+	State           string `json:"state"`
+	SourceCompleted bool   `json:"source_completed"`
+}
+
+func (e Execution) completionView() *CompletionView {
+	c := e.CodeCompletion
+	if c == nil {
+		return nil
+	}
+	return &CompletionView{string(c.Request.RequestID), c.Request.Merge.RequestID, c.State, c.State == "applied" && c.Receipt != nil}
+}
+
+// A later human grant is bounded to one Assignment, repository/target and
+// original source message. It does not mutate the frozen Definition.
+type FinalMergeAuthorization struct {
+	ID           string                `json:"id"`
+	By           string                `json:"by"`
+	Source       identity.RoomIdentity `json:"source"`
+	SourceSeq    uint64                `json:"source_seq"`
+	AssignmentID string                `json:"assignment_id"`
+	Target       codeapi.BranchRef     `json:"target"`
+	Revision     uint64                `json:"revision"`
+}
+
+// AuthorizeFinalMerge is called only by the authenticated human host after it
+// verifies the actual original source message. No technical verdict grants it.
+func (r *Runner) AuthorizeFinalMerge(ctx context.Context, id, by string, revision uint64, source identity.RoomIdentity, seq uint64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p := r.definition.CodePolicy
+	if p == nil || r.assignment.Task != r.definition.Integration {
+		return codeapi.ErrUnsupported
+	}
+	grant := FinalMergeAuthorization{id, by, source, seq, r.assignment.ID, p.Target, revision}
+	if old := r.record.FinalAuthorization; old != nil {
+		if *old == grant {
+			return nil
+		}
+		return codeapi.ErrConflict
+	}
+	if by != p.Authorization.HumanID || source != r.definition.Source || seq == 0 {
+		return taskapi.ErrPermissionDenied
+	}
+	if err := r.codeTechnicalSafety(id); err != nil {
+		return err
+	}
+	if revision == 0 || revision != r.record.Revision {
+		return revisionRejected(revision, r.record.Revision, id)
+	}
+	if !codeText(id) || r.record.idUsed(id) {
+		return codeapi.ErrConflict
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r.record.FinalAuthorization = &grant
+	if err := r.save(); err != nil {
+		r.record.FinalAuthorization = nil
+		return err
+	}
+	return nil
+}
+
+func completionUnknown(id string, cause error) error {
+	return &Diagnostic{Cause: errors.Join(codeapi.ErrOutcomeUnknown, cause), Reason: "code_completion_unknown", Field: "operation_id", OperationID: id, Outcome: "unknown", Hint: "Code is already merged. Preserve the original finish ID/body and responsibility. Only operator reconcile inspects official completion read-only; do not merge again, reacquire or issue an unfenced close."}
+}
+func (r *Runner) completionMatches(c *CodeCompletion) bool {
+	m := r.record.appliedMerge()
+	return c != nil && r.host.Code != nil && c.Assignment == r.assignment && c.Bindings == r.host.Code.Bindings && c.BindingID == r.host.Code.BindingID && c.Claim == r.record.Claim && c.Request.Task == r.assignment.Task && m != nil && reflect.DeepEqual(c.Request.Merge, *m.Receipt)
+}
+func (r *Runner) checkCompletion(c *CodeCompletion, o taskapi.CompletionObservation) error {
+	if o.RequestID != c.Request.RequestID || o.Task != c.Request.Task || o.MergeRequestID != c.Request.Merge.RequestID || o.Fact.Ref != o.Task || o.Fact.State != taskapi.Completed || o.Fact.Claimed || o.Fact.Handoff != nil || !freshCode(o.ObservedAt) {
+		return codeapi.ErrConflict
+	}
+	return nil
+}
+
+func (r *Runner) finishCode(ctx context.Context, id, by string, refs ...string) error {
+	if len(refs) != 2 {
+		return taskapi.ErrInvalid
+	}
+	r.mu.Lock()
+	if _, err := r.codeVerifier(by); err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	if old, ok := r.record.FinishReceipts[id]; ok {
+		if old.By != by || old.Action != taskapi.CloseCompleted || old.DeliveryID != refs[0] || old.AcceptanceID != refs[1] {
+			r.mu.Unlock()
+			return codeapi.ErrConflict
+		}
+		if old.Done {
+			r.mu.Unlock()
+			return nil
+		}
+		c := r.record.CodeCompletion
+		if c == nil || string(c.Request.RequestID) != id {
+			r.mu.Unlock()
+			return codeapi.ErrConflict
+		}
+		state := c.State
+		r.mu.Unlock()
+		if state == "pending" {
+			return completionUnknown(id, nil)
+		}
+		if state == "not_applied" {
+			return codeapi.ErrNotApplied
+		}
+		return r.runCodeCompletion(ctx, false)
+	}
+	if err := r.resultSafety(id); err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	if !r.host.Code.Closure.SafeTaskCompletion {
+		r.mu.Unlock()
+		return &codeapi.ClosureUnsupported{Missing: []codeapi.ClosureBlocker{codeapi.MissingSafeTaskCompletion}}
+	}
+	if !codeText(id) || r.record.idUsed(id) || r.record.CodeCompletion != nil || r.record.FinishID != "" || r.record.DeliveryID != refs[0] || len(r.record.FinishReceipts) >= 64 {
+		r.mu.Unlock()
+		return codeapi.ErrConflict
+	}
+	if err := r.record.requireAcceptance(refs[1], taskapi.CloseCompleted, id); err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	before := cloneExecution(r.record)
+	if r.record.FinishReceipts == nil {
+		r.record.FinishReceipts = map[string]FinishReceipt{}
+	}
+	r.record.FinishReceipts[id] = FinishReceipt{By: by, Action: taskapi.CloseCompleted, DeliveryID: refs[0], AcceptanceID: refs[1]}
+	r.record.FinishID = id
+	r.record.FinishAction = taskapi.CloseCompleted
+	r.record.CodeCompletion = &CodeCompletion{Assignment: r.assignment, Bindings: r.host.Code.Bindings, BindingID: r.host.Code.BindingID, Claim: r.record.Claim, State: "planned", Request: taskapi.CompletionRequest{Task: r.assignment.Task, RequestID: taskapi.RequestID(id), Merge: *r.record.appliedMerge().Receipt}}
+	err := r.save()
+	if err != nil {
+		r.record = before
+	}
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return r.runCodeCompletion(ctx, false)
+}
+
+func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c := cloneExecution(r.record).CodeCompletion
+	if !r.completionMatches(c) {
+		return codeapi.ErrConflict
+	}
+	id := string(c.Request.RequestID)
+	if c.State == "planned" && inspect {
+		return nil
+	}
+	if c.State == "pending" && !inspect {
+		return completionUnknown(id, nil)
+	}
+	if c.State == "not_applied" {
+		return codeapi.ErrNotApplied
+	}
+	if !inspect {
+		if err := r.resultSafety(id); err != nil {
+			return err
+		}
+	}
+	if !r.host.Code.Closure.SafeTaskCompletion {
+		return &codeapi.ClosureUnsupported{Missing: []codeapi.ClosureBlocker{codeapi.MissingSafeTaskCompletion}}
+	}
+	before := cloneExecution(r.record)
+	use, finish, err := r.codeInspection(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	stage := "settlement"
+	if c.State == "planned" {
+		r.mu.Unlock()
+		err = r.host.Settle(use)
+		r.mu.Lock()
+		if err == nil {
+			r.record.LocalSettled = true
+			stage = "result_verification"
+			r.mu.Unlock()
+			err = r.inspectCodeResult(use, before)
+			r.mu.Lock()
+		}
+		if err == nil {
+			err = r.resultSafety(id)
+		}
+		if err == nil && (use.Err() != nil || r.record.ControlRevision != before.ControlRevision) {
+			err = codeapi.ErrConflict
+		}
+		if err == nil {
+			err = r.record.requireAcceptance(r.record.FinishReceipts[id].AcceptanceID, taskapi.CloseCompleted, id)
+		}
+		if err == nil {
+			r.record.CodeCompletion.State = "pending"
+			f := r.record.FinishReceipts[id]
+			f.NativeStarted = true
+			f.FailureStage = ""
+			r.record.FinishReceipts[id] = f
+			err = r.save()
+			// A failed persistence is never permission to issue the write.
+			if err != nil {
+				return completionUnknown(id, err)
+			}
+			c.State = "pending"
+			stage = "task_completion"
+			c.Request.ClaimRef = c.Claim
+			r.mu.Unlock()
+			var o taskapi.CompletionObservation
+			o, err = r.host.Code.Authority.Complete(use, c.Request)
+			r.mu.Lock()
+			if err == nil {
+				err = r.checkCompletion(c, o)
+			}
+			if err == nil {
+				r.record.CodeCompletion.State = "applied"
+				r.record.CodeCompletion.Receipt = &o
+			}
+		}
+	} else if c.State == "pending" && inspect {
+		stage = "task_completion"
+		c.Request.ClaimRef = c.Claim
+		r.mu.Unlock()
+		var o taskapi.CompletionObservation
+		o, err = r.host.Code.Authority.InspectCompletion(use, c.Request)
+		r.mu.Lock()
+		if err == nil {
+			err = r.checkCompletion(c, o)
+		}
+		if err == nil {
+			r.record.CodeCompletion.State = "applied"
+			r.record.CodeCompletion.Receipt = &o
+		}
+	}
+	if err != nil {
+		f := r.record.FinishReceipts[id]
+		f.FailureStage = stage
+		r.record.FinishReceipts[id] = f
+		if f.NativeStarted && errors.Is(err, codeapi.ErrNotApplied) {
+			r.record.CodeCompletion.State = "not_applied"
+		}
+		if saveErr := r.save(); saveErr != nil {
+			return saveErr
+		}
+		if r.record.CodeCompletion.State == "pending" {
+			return completionUnknown(id, err)
+		}
+		return err
+	}
+	if r.record.CodeCompletion.State != "applied" {
+		return codeapi.ErrConflict
+	}
+	// Persist proven remote completion before local cleanup; cleanup failure never
+	// repeats Complete. Recover re-inspects the exact remote generation before join.
+	if err = r.save(); err != nil {
+		r.record.CodeCompletion.State = "pending"
+		r.record.CodeCompletion.Receipt = nil
+		return completionUnknown(id, err)
+	}
+	if c.State == "applied" {
+		c.Request.ClaimRef = c.Claim
+		r.mu.Unlock()
+		var o taskapi.CompletionObservation
+		o, err = r.host.Code.Authority.InspectCompletion(use, c.Request)
+		r.mu.Lock()
+		if err == nil {
+			err = r.checkCompletion(c, o)
+		}
+		if err != nil {
+			r.record.CodeCompletion.State = "pending"
+			r.record.Phase = "blocked"
+			r.record.AcceptedBy = ""
+			f := r.record.FinishReceipts[id]
+			f.Done = false
+			f.FailureStage = "task_completion"
+			r.record.FinishReceipts[id] = f
+			if saveErr := r.save(); saveErr != nil {
+				return saveErr
+			}
+			return completionUnknown(id, err)
+		}
+	}
+	// Recheck exact result acceptance, current target and dependency ancestry
+	// after source completion too; an early source close cannot skip this gate.
+	err = r.record.requireAcceptance(r.record.FinishReceipts[id].AcceptanceID, taskapi.CloseCompleted, id)
+	if err == nil {
+		completedSnapshot := cloneExecution(r.record)
+		r.mu.Unlock()
+		err = r.inspectCodeResult(use, completedSnapshot)
+		r.mu.Lock()
+	}
+	if err != nil {
+		f := r.record.FinishReceipts[id]
+		f.Done = false
+		f.FailureStage = "result_verification"
+		r.record.FinishReceipts[id] = f
+		if r.record.BusinessCompleted() {
+			r.record.Phase = "blocked"
+			r.record.AcceptedBy = ""
+		}
+		if saveErr := r.save(); saveErr != nil {
+			return saveErr
+		}
+		return err
+	}
+	r.mu.Unlock()
+	err = r.host.Settle(use)
+	if err == nil {
+		err = r.closeWork(use)
+	}
+	r.mu.Lock()
+	f := r.record.FinishReceipts[id]
+	if err != nil {
+		r.record.LocalSettled = false
+		f.FailureStage = "local_cleanup"
+		r.record.FinishReceipts[id] = f
+		_ = r.save()
+		return err
+	}
+	r.record.LocalSettled = true
+	// Late facts survive pause/stop, but do not advance business under its control.
+	if use.Err() != nil || r.record.StopRequested || (!inspect && (r.record.ControlRevision != before.ControlRevision || r.record.Paused || r.externallyPaused.Load())) {
+		return r.save()
+	}
+	previous := cloneExecution(r.record)
+	r.record.Verification = &taskapi.DeliveryVerification{Base: r.record.Delivery.Base, Commit: r.record.Delivery.Commit, ObservedAt: r.record.CodeCompletion.Receipt.ObservedAt}
+	r.record.Phase = "completed"
+	r.record.AcceptedBy = f.By
+	r.record.Error = ""
+	r.record.PendingID = ""
+	r.record.PendingAction = ""
+	f.Done = true
+	f.FailureStage = ""
+	r.record.FinishReceipts[id] = f
+	if err = r.save(); err != nil {
+		r.record = previous
+		return err
+	}
+	return nil
+}
+
+// A merge can end responsibility while a maintenance response is lost. Clear
+// only that original maintenance intent after a fresh exact-generation read;
+// neither an editing grant nor an open task is required after landing.
+func (r *Runner) reconcileMergedAuthority(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.record.PendingID == "" {
+		return nil
+	}
+	if r.record.PendingAction != "maintain" {
+		return taskapi.ErrOutcomeUnknown
+	}
+	pending, claim := r.record.PendingID, r.record.Claim
+	use, finish, err := r.codeInspection(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	r.mu.Unlock()
+	o, err := r.host.Code.Authority.Observe(use, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: claim})
+	r.mu.Lock()
+	if err != nil {
+		return err
+	}
+	if use.Err() != nil || r.record.PendingID != pending || o.Task != r.assignment.Task || o.ClaimRef != claim || !freshCode(o.ObservedAt) {
+		return taskapi.ErrOutcomeUnknown
+	}
+	if o.Responsibility == taskapi.ResponsibilityEnded {
+		r.record.Authority = &o
+	} else if err = r.acceptAuthority(o); err != nil {
+		return err
+	}
+	r.record.PendingID = ""
+	r.record.PendingAction = ""
+	return r.save()
+}

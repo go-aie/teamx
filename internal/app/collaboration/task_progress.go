@@ -4,6 +4,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/identity"
 )
@@ -92,6 +93,7 @@ type ProgressBasis struct {
 	RuntimeObservedAt   time.Time             `json:"runtime_observed_at"`
 }
 type TaskProgress struct {
+	Code         *ProgressCode      `json:"code,omitempty"`
 	Task         taskapi.TaskRef    `json:"task_ref"`
 	Container    bool               `json:"container"`
 	AssignmentID string             `json:"assignment_id,omitempty"`
@@ -106,6 +108,20 @@ type TaskProgress struct {
 	History      []ProgressAttempt  `json:"history,omitempty"`
 	Freshness    ProgressFreshness  `json:"freshness"`
 	Basis        ProgressBasis      `json:"basis"`
+}
+
+// Public receipts from the original execution owner, never native authority
+// handles or a second workflow state. Stage/Next retain their existing owner.
+type ProgressCode struct {
+	Completion         *CompletionView            `json:"completion,omitempty"`
+	FinalAuthorization *FinalMergeAuthorization   `json:"final_authorization,omitempty"`
+	Bindings           codeapi.Bindings           `json:"bindings"`
+	Preparation        *PreparationView           `json:"preparation,omitempty"`
+	Publications       []PublicationView          `json:"publications,omitempty"`
+	Reviews            []ReviewView               `json:"reviews,omitempty"`
+	Observation        *codeapi.ReviewObservation `json:"observation,omitempty"`
+	Merges             []MergeView                `json:"merges,omitempty"`
+	LocalSettled       bool                       `json:"local_settled"`
 }
 
 // DispatchDecision is recorded by the existing dispatch owner, including remote
@@ -256,6 +272,11 @@ func ProjectProgress(in ProgressInput) Progress {
 			p.Basis.ExecutionObservedAt = time.Time{}
 			hasRun = false
 		}
+		if hasRun && in.Definition.CodePolicy != nil {
+			p.Code = &ProgressCode{Completion: e.completionView(), FinalAuthorization: e.FinalAuthorization, Bindings: in.Definition.CodePolicy.Bindings,
+				Preparation: e.preparationView(), Publications: e.publicationViews(), Reviews: e.reviewViews(),
+				Observation: e.CodeReviewObservation, Merges: e.mergeViews(), LocalSettled: e.LocalSettled}
+		}
 		if hasRun && e.Delivery != nil {
 			p.Delivery = &ProgressDelivery{ID: e.DeliveryID, Commit: e.Delivery.Commit, Acceptance: "pending", VersionVerified: e.Verification != nil && e.Verification.Commit == e.Delivery.Commit && e.Verification.Base == e.Delivery.Base, TestEvidence: "author_reported"}
 			if len(e.Delivery.VerificationRefs) == 0 {
@@ -269,7 +290,7 @@ func ProjectProgress(in ProgressInput) Progress {
 					}
 				}
 			}
-			if len(e.Acceptances) == 0 && e.Phase == "completed" && e.AcceptedBy != "" {
+			if len(e.Acceptances) == 0 && e.BusinessCompleted() && e.AcceptedBy != "" {
 				p.Delivery.Acceptance = "legacy_completed"
 			}
 			for _, h := range p.History {
@@ -288,10 +309,22 @@ func ProjectProgress(in ProgressInput) Progress {
 		case !exists:
 			add("task_observation_missing", "blocks_conclusion", "external")
 			next("external", "refresh_source")
-		case hasRun && (e.Phase == "claim_unknown" || e.Phase == "outcome_unknown" || e.PendingID != "" && e.Phase != "finalizing" && e.Phase != "stopping" && !e.Terminal()):
+		case hasRun && (e.Phase == "claim_unknown" || e.Phase == "outcome_unknown" || e.codeTransitionUnknown() || e.PendingID != "" && e.Phase != "finalizing" && e.Phase != "stopping" && !e.CodingEnded()):
 			add("write_outcome_unknown", "blocks_execution", "operator")
 			next("operator", "reconcile")
-		case hasRun && (e.Phase == "stopping" || e.StopRequested && !e.Terminal() || (e.Phase == "released" || e.Phase == "rejected") && !e.LocalSettled):
+		case hasRun && e.unresolvedMerge() != nil:
+			m := e.unresolvedMerge()
+			if m.State == codeapi.MergePending {
+				p.Stage = "merge_pending"
+				add("merge_pending", "blocks_completion", "operator")
+			} else {
+				add("write_outcome_unknown", "blocks_execution", "operator")
+			}
+			next("operator", "reconcile")
+		case hasRun && e.codeTransitionPending():
+			p.Stage = "finalizing"
+			next("none", "await_transition")
+		case hasRun && (e.Phase == "stopping" || e.StopRequested && !e.CodingEnded() || (e.Phase == "released" || e.Phase == "rejected") && !e.LocalSettled):
 			p.Stage = "stopping"
 			next("none", "await_settlement")
 		case hasRun && e.Phase == "finalizing":
@@ -301,13 +334,36 @@ func ProjectProgress(in ProgressInput) Progress {
 				add("finish_prewrite_failed", "blocks_completion", "lead")
 				next("lead", "retry_finish_or_request_changes")
 			}
-		case hasRun && e.Phase == "completed":
+		case hasRun && e.BusinessCompleted():
 			if fact.State == taskapi.Completed && !fact.Claimed && fact.Handoff == nil && e.LocalSettled && p.Delivery != nil && p.Delivery.VersionVerified && e.AcceptedBy != "" && (len(e.Acceptances) == 0 || e.currentAcceptance() != nil && e.currentAcceptance().Decision == "accepted") && !p.Freshness.Stale {
 				p.Stage = "completed"
 			} else {
 				add("completion_needs_reconciliation", "blocks_conclusion", "operator")
 				next("operator", "reconcile")
 			}
+		case hasRun && e.CodeCompletion != nil:
+			p.Stage = "merged_awaiting_task_completion"
+			add("task_completion_pending", "blocks_completion", "lead")
+			next("lead", "retry_original_finish")
+			if e.CodeCompletion.State == "pending" {
+				add("write_outcome_unknown", "blocks_completion", "operator")
+				next("operator", "reconcile")
+			}
+			if e.CodeCompletion.State == "applied" {
+				p.Stage = "source_completed_awaiting_settlement"
+				next("lead", "retry_original_finish")
+			}
+		case hasRun && e.appliedMerge() != nil && e.currentAcceptance() != nil && e.currentAcceptance().Subject != nil && e.currentAcceptance().Subject.Stage == codeapi.VerifyResult && e.currentAcceptance().Decision == "accepted":
+			p.Stage = "merged_awaiting_task_completion"
+			add("task_completion_pending", "blocks_completion", "lead")
+			next("lead", "finish")
+		case hasRun && e.appliedMerge() != nil:
+			p.Stage = "merged_awaiting_verification"
+			if a := e.currentAcceptance(); a != nil && a.Subject != nil && a.Subject.Stage == codeapi.VerifyResult && a.Decision != "accepted" {
+				add("merge_result_verification_failed_or_pending", "blocks_completion", "lead")
+			}
+			add("merge_result_verification_pending", "blocks_completion", "lead")
+			next("lead", "verify_merge_result")
 		case fact.State == taskapi.Completed:
 			if selected == nil && (fact.Claimed || fact.Handoff != nil) {
 				add("native_state_conflict", "blocks_conclusion", "external")
@@ -326,6 +382,22 @@ func ProjectProgress(in ProgressInput) Progress {
 			p.Stage = "stopped"
 			add("execution_"+e.Phase, "stopped", "operator")
 			next("operator", "inspect_execution")
+		case hasRun && in.Definition.CodePolicy != nil && e.TechnicalID != "":
+			p.Stage = "supplemental_verification"
+			for _, q := range e.TechnicalRequests {
+				if q.ID == e.TechnicalID && q.Kind == "rework" {
+					p.Stage = "reworking"
+				}
+			}
+			next("worker", "revise_delivery")
+		case hasRun && in.Definition.CodePolicy != nil && e.reviewHandedOff():
+			p.Stage = "awaiting_review"
+			next("lead", "verify_delivery")
+			if a := e.currentAcceptance(); a != nil && a.Decision == "accepted" {
+				p.Stage = "accepted"
+				add("managed_merge_unavailable", "blocks_completion", "external")
+				next("external", "await_managed_merge")
+			}
 		case fact.Handoff != nil || fact.AwaitingIndependentReview || hasRun && e.Phase == "submitted":
 			p.Stage = "native_review"
 			next("external", "review")
@@ -367,7 +439,7 @@ func ProjectProgress(in ProgressInput) Progress {
 			}
 		case hasRun:
 			switch e.Phase {
-			case "reserved", "claiming", "handing_off":
+			case "reserved", "claiming", "preparing_code", "handing_off":
 				p.Stage = "preparing"
 				next("worker", "await_execution")
 			case "running", "waiting", "needs_attention":

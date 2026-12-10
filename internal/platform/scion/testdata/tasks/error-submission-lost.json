@@ -1,0 +1,6 @@
+{
+  "schema": "scion.cli.error/v1",
+  "exit_code": 1,
+  "reason": "SUBMISSION_LOST",
+  "message": "private retired submission diagnostic"
+}

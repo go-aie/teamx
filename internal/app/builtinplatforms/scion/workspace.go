@@ -77,6 +77,12 @@ func executeWorkspace(ctx context.Context, host platforms.WorkspaceHost, dir str
 		return nil, err
 	}
 	env := map[string]string{"HOME": private, "XDG_CONFIG_HOME": private, "XDG_CACHE_HOME": private, "TMPDIR": private, "SCION_ENDPOINT": host.Account.URL, "SCION_HUB": host.Account.URL, "SCION_CREDENTIALS_FILE": path, "SCION_CREDENTIALS": "file", "SCION_NO_DAEMON": "1", "SCION_CONFIG_FILE": filepath.Join(private, "config.json")}
+	values := scion.ProgramValues(host.Account.URL, path, execution)
+	for _, key := range []string{"SCION_TLS_CA_FILE", "TEAMX_SCION_ISOLATED"} {
+		if value := values[execution.Environment[key]]; value != "" {
+			env[key] = value
+		}
+	}
 	// Override every inherited allowlisted key, including absent keys, with
 	// the service-captured inputs. Agent/process environment changes cannot
 	// select another native binary or proxy midway through preparation.

@@ -1,0 +1,46 @@
+package scion
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestCodeVerificationOnlyDetachesExactVersion(t *testing.T) {
+	version := "c1" + strings.Repeat("a", 64)
+	for _, args := range [][]string{{"switch", "--detach", version}, {"--json", "switch", "--detach", version}} {
+		if CodeVerificationArguments(args) != nil || CodeArguments(args) == nil {
+			t.Fatal("verifier exception changed author admission", args)
+		}
+	}
+	for _, args := range [][]string{{"switch", "main"}, {"switch", "--detach", "HEAD"}, {"switch", "--detach", "abc"}, {"switch", "--detach", version, "--force"}, {"--repo", "other", "switch", "--detach", version}, {"switch", "-c", "other", "--base", version}, {"land"}, {"review", "land", "1"}} {
+		if CodeVerificationArguments(args) == nil {
+			t.Fatal("verifier bypass", args)
+		}
+	}
+}
+
+func TestCodeArgumentsProtectManagedPublication(t *testing.T) {
+	for _, args := range [][]string{
+		{"status"}, {"--json", "diff"}, {"commit", "-m", "change", "src/file"}, {"commit", "--amend", "--message=updated"},
+		{"branch"}, {"branch", "ls", "--json"}, {"branch", "--show-current"}, {"remote", "-v"}, {"review", "show", "2"}, {"issue", "ready"}, {"land", "--status", "original"}, {"help", "land"}, {"resolve", "file"}, {"restore", "file"},
+	} {
+		if err := CodeArguments(args); err != nil {
+			t.Errorf("allowed %q: %v", args, err)
+		}
+	}
+	for _, args := range [][]string{
+		{"land"}, {"land", "--ff-only"}, {"push"}, {"land", "--status=x", "--request-id", "new"}, {"land", "--status", "id", "--fast-forward-only"},
+		{"branch", "other"}, {"branch", "create", "other"}, {"branch", "rm", "task"}, {"branch", "-d", "task"}, {"branch", "ls", "other"},
+		{"switch", "main"}, {"checkout", "main"}, {"sync"}, {"pull"}, {"rebase"}, {"reset", "--hard"}, {"merge", "main"}, {"checkpoint", "restore", "id"}, {"undo"}, {"op", "restore", "1"},
+		{"--repo=other", "status"}, {"status", "--repo", "other"}, {"--endpoint", "https://other", "land"}, {"commit", "-Cother", "-m", "x"},
+		{"review", "create"}, {"review", "push", "1"}, {"review", "land", "1"}, {"repo", "edit"}, {"commit", "--future-publish-flag"}, {"commit", "-m"}, {"unknown-write"},
+	} {
+		if err := CodeArguments(args); err == nil {
+			t.Errorf("write bypass %q", args)
+		}
+	}
+	// The broader native Workspace tool remains available to ordinary Rooms.
+	if _, err := WorkspaceArguments([]string{"land", "--fast-forward-only"}); err != nil {
+		t.Fatal("ordinary Room regressed", err)
+	}
+}

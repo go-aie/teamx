@@ -14,7 +14,7 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
-const collaborationCLIHelp = `Usage: teamx collaboration plan|launch|launch-status|end|delete|prepare-lead|overview|message|question|question_read|publish_question|reply|constraints|status|checkpoint|delivery|acceptance|request_changes|start|finish|stop|pause|continue|reconcile|control [--assignment ID] [--room ROOM] [--id STABLE_ID] [--revision N] [--input FILE|-]
+const collaborationCLIHelp = `Usage: teamx collaboration plan|launch|launch-status|end|delete|prepare-lead|overview|message|question|question_read|publish_question|reply|constraints|status|checkpoint|publish|delivery|review|merge|acceptance|request_changes|start|finish|stop|pause|continue|reconcile|control [--assignment ID] [--room ROOM] [--id STABLE_ID] [--revision N] [--input FILE|-]
 end (source Agent): explicit new human instruction from the original launch author only. Read end --help. Use --id END_OPERATION_ID --revision CONTROL_REVISION and input {"source_seq":NEW_HUMAN_SEQ,"launch_id":"ORIGINAL_LAUNCH_ID","target":{"room_id":"...","room_instance":"..."}}. Settles and releases through the original control owner, retires workers and retains history. Reuse the original ID/input/revision after uncertainty; launch-status uses the launch ID or original startup source sequence. Report ended only when end.done and end.responsibility_settled are true. No source delete, pause, resume or reconcile authority is granted.
 delete (source Agent): a separate explicit deletion instruction from the original human author may end and permanently delete the exact linked target. Read delete --help. Keep its own stable operation ID, original input and first revision. Only deletion.deleted with deleted_at confirms removal. A capability question, pause or end alone never authorizes deletion. Existing unknown-outcome gates remain with the operator.
 launch-status (source Agent): --id LAUNCH_ID or --source-seq START_SEQ reads saved linked Room/Workspace/lead-preparation/control and deletion receipts, including after target removal. No input, remote check, runtime startup or recovery. Only deletion.deleted with deleted_at confirms deletion; a deleted result has no Room link. Multiple historical matches are listed without choosing one. Never relaunch a deleting/deleted original launch.
@@ -30,23 +30,25 @@ question (worker/lead): {"text":"business question","turn_number":CURRENT_TURN};
 question_read / publish_question (lead/operator): {"object_ref":"...","unit_ref":"...","question_ref":"..."}; include question_owner with the exact {room_id,room_instance,agent_id,membership_id} returned by view/overview (omission retains historical worker ownership). publication uses only the saved original author and text.
 reply (operator): same refs plus source_seq of an explicit human reply_to the published question; alternatively text with stable --id publishes the selected saved question and records a real human reply. Include the same question_owner. Answers are also recovered automatically; lead availability is not required. Lead-owned answers return only to the lead; they never wake the worker. Business answers and technical approval never grant platform/backend permissions.
 status requires --assignment ID and reads that exact Assignment, not a launch ID or Room ID; checkpoint/delivery accept a JSON object from --input (default stdin).
-checkpoint, delivery, acceptance, request_changes, start, finish, stop, pause, continue, reconcile and constraints REQUIRE --id STABLE_ID. Reuse that exact ID and payload on retry; the ID is a CLI flag, not a JSON field.
+checkpoint, publish, review, merge, delivery, acceptance, request_changes, start, finish, stop, pause, continue, reconcile and constraints REQUIRE --id STABLE_ID. Reuse that exact ID and payload on retry; the ID is a CLI flag, not a JSON field.
 checkpoint input: {"checkpoint":{"stage":"impl","progress":"actual progress","branch":"task/name","commit":"exact revision"},"waiting":"explicit reason"}
 delivery input: {"delivery":{"base":"exact baseline","branch":"task/name","commit":"exact published revision","changes":["changed paths"],"verification_refs":["actual command/result references"],"dependencies":[],"unverified":[],"notes":[],"review_id":""}}
 A member may submit only its own worker checkpoint/delivery; the operator may record evidence. A delivery is pending technical verification; normal turn completion and input reads never complete the task.
 start (human): --revision is the prepared member journal revision; optional --input supplies {"dependencies":[{"task":TASK_REF,"commit":"exact version"}]}. Requires the selected task source, prepared Workspace and one prepared Assignment.
+publish (original worker, code policy only): --revision is execution revision. JSON input {"publish":{"expected_head":{"repository":{"provider":"...","instance":"...","repository_id":"..."},"id":"EXACT_COMMIT"}}}. The host fixes the prepared directory and unique task branch. Read publications in status for the actual remote head; a rewritten head needs new checks. Preserve ID/body/revision on retry. Unknown outcomes require operator reconcile, which only inspects the saved intent. This step does not create a Review or complete a task; complete code-policy launch remains unavailable until all gates pass.
+merge (lead/operator, explicit code policy): --revision is execution revision; input {"merge":{"delivery_id":"SAVED_ID","acceptance_id":"ACCEPTED_AUTHOR_ID"}}. Read merge --help and status.code_merges. Target protection, frozen human authorization, current independent review and settled author execution are mandatory. Pending/unknown only permits operator read-only reconcile. Generic isolated coverage does not enable Scion native merge, result completion or full launch.
 acceptance (lead/operator): requires --revision from execution status revision, not control_revision. JSON input {"acceptance":{"delivery_id":"SAVED_ID","delivery_digest":"SAVED_DIGEST","decision":"accepted","checks":[{"commit":"EXACT_COMMIT","description":"actual check","result":"passed","source":"manual","executor":"actual verifier","evidence":["actual external record"],"required":true}],"resolutions":[],"summary":"technical conclusion"}}. Read delivery_id/delivery_digest from status. Decisions: accepted, ready_for_review, needs_verification, changes_requested. Sources: author_report, independent_execution, manual; external references are reviewer assertions, never fabricated tool receipts. checks must name the exact commit. Every original unverified item needs one resolution {"index":0,"original":"exact original text","outcome":"verified|out_of_scope|review_pending","reason":"specific reason","evidence":["actual record"]}; review_pending is permitted only for ready_for_review. Failed checks and missing required checks block acceptance. Natural-language scope and evidence sufficiency remain the actual reviewer's responsibility. The host supplies reviewer/time/digest ownership. Saving acceptance does not close the task.
 request_changes (lead/operator): --revision is execution revision. Input {"request_changes":{"delivery_id":"SAVED_ID","acceptance_id":"SAVED_CONCLUSION_ID","kind":"verification","summary":"specific supplemental checks"}}. kind is verification or rework; reference a saved acceptance or an exact published Assignment question_ref. This invalidates old acceptance immediately and delivers one stable directed input to the same worker/Membership/Session without acquiring a new claim. It cannot lift pause/stop, restore revoked tools or bypass unknown actions. Use status to inspect the saved request and publication seq; retry same ID/body/revision after a lost response.
 delivery revision (worker/operator): --revision is execution revision; input {"supersedes_delivery_id":"CURRENT_DELIVERY_ID","delivery":{...}} after an admitted technical request. Keep original baseline, branch/operation scope and exact dependencies. Verification may reuse the commit; rework requires a new exact commit. Prior delivery bodies/receipts remain readable; retrying an old ID cannot roll back the current version. notes holds historical/out-of-scope reminders; unverified holds unresolved requirements. Old unverified text is never silently reclassified.
 finish (lead/operator): input {"action":"close_completed","delivery_id":"SAVED_ID","acceptance_id":"ACCEPTED_ID"} or {"action":"submit","delivery_id":"SAVED_ID","acceptance_id":"READY_FOR_REVIEW_ID"}. Requires the latest valid conclusion for the exact current delivery. close_completed requires accepted; submit requires ready_for_review and an exact native ReviewID/revision/head, and leaves review unfinished. Remote exact versions, latest scope/dependencies, claim ownership and local settlement are rechecked. A pre-native-write failure retains failure_stage for retry with the same ID/body; only an explicit request_changes after confirmed settlement can supersede it. The old finish ID then returns collaboration_finish_superseded. An uncertain native write is only inspected, never replayed.
 stop (human): settles the original member/Session/tools before releasing the native claim. It does not complete or archive the task.
-The service owns claim handles and renewals. Never issue native claim/complete/release commands or inspect private credentials. Retry with the same ID and arguments; unknown outcomes require reconciliation, not a new ID. control (human): dispatch uses {"action":"dispatch","preset":"FROZEN_WORKER_ROLE"} to enable native ready dispatch for this Room. While dispatch is paused, set_parallel accepts {"action":"set_parallel","max_parallel_workers":1} (1-31); lowering never cancels existing assignments. control JSON input: {"action":"status|pause_dispatch|continue_dispatch|pause|continue|end|stop_task|continue_task","task":TASK_REF}; --revision refers to the collaboration control record (initially 1). continue_task requires the old Assignment to be archived and clears only that task stop. stop_task requires --assignment and settles, releases and archives that exact Assignment; it retains the task stop across later global continue. Other actions omit task.
+The service owns claim handles and renewals. Never issue native claim/complete/release commands or inspect private credentials. Retry with the same ID and arguments; unknown outcomes require reconciliation, not a new ID. control (human): dispatch uses {"action":"dispatch","preset":"FROZEN_WORKER_ROLE"} to enable native ready dispatch for this Room. While dispatch is paused, set_parallel accepts {"action":"set_parallel","max_parallel_workers":1} (1-31); lowering never cancels existing assignments. control JSON input: {"action":"status|pause_dispatch|continue_dispatch|pause|continue|end|stop_task|continue_task","task":TASK_REF}; --revision refers to the collaboration control record (initially 1). continue_task requires the old Assignment to be archived and clears only that task stop. stop_task requires --assignment and settles, releases and archives that exact Assignment; it retains the task stop across later global continue. Other actions omit task. For an explicit code-policy final target, the original human may use control --assignment ID with {"action":"authorize_final","source_seq":ORIGINAL_SOURCE_HUMAN_MESSAGE_SEQ} and --revision EXECUTION_REVISION to save a bounded target grant; this action does not use control_revision, mutate Definition, or bypass native gates. See merge --help.
 pause/continue/reconcile (human) require --revision from execution status control_revision and a stable --id. Pause retains the lease; continue verifies ownership and original input/action settlement. Unknown writes are inspected without replay. A restart remains paused until an explicit continue.
 `
 
 func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, out, stderr io.Writer, env func(string) string) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
-		return writeOutput(out, []byte(collaborationCLIHelp+collaborationAcceptanceWorkflow))
+		return writeOutput(out, []byte(collaborationCLIHelp+collaborationAcceptanceWorkflow+collaborationCodeAcceptanceHelp))
 	}
 	action, args := args[0], args[1:]
 	help, known := collaborationHelpText(action)
@@ -138,12 +140,12 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 		return ErrRequest
 	}
 	switch action {
-	case "prepare-lead", "launch", "checkpoint", "delivery", "acceptance", "request_changes", "start", "finish", "stop", "pause", "continue", "reconcile", "constraints":
+	case "prepare-lead", "launch", "checkpoint", "publish", "review", "merge", "delivery", "acceptance", "request_changes", "start", "finish", "stop", "pause", "continue", "reconcile", "constraints":
 		if *id == "" {
 			return fmt.Errorf("collaboration %s requires --id STABLE_ID; reuse the same ID and payload on retry: %w", action, ErrRequest)
 		}
 	}
-	if (action == "acceptance" || action == "request_changes") && *rev == 0 {
+	if (action == "merge" || action == "review" || action == "publish" || action == "acceptance" || action == "request_changes") && *rev == 0 {
 		return invalidField("revision", "--revision requires the exact Execution.Revision from collaboration status; control_revision is for human controls")
 	}
 	if action == "plan" || action == "launch" || action == "overview" {
@@ -178,7 +180,7 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 		}
 	}
 	req := collaborationExecutionRequest{AssignmentID: *assignment, OperationID: *id, ExpectedRevision: *rev}
-	if action == "constraints" || action == "control" || action == "checkpoint" || action == "delivery" || action == "acceptance" || action == "request_changes" || action == "finish" || action == "start" && inputProvided {
+	if action == "merge" || action == "review" || action == "constraints" || action == "control" || action == "checkpoint" || action == "publish" || action == "delivery" || action == "acceptance" || action == "request_changes" || action == "finish" || action == "start" && inputProvided {
 		var reader io.Reader = stdin
 		if *input != "-" {
 			f, e := os.Open(*input)
@@ -189,6 +191,9 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 			reader = f
 		}
 		var body struct {
+			Merge                *collaboration.MergeInput      `json:"merge"`
+			Review               *collaboration.ReviewInput     `json:"review"`
+			Publish              *collaboration.PublishInput    `json:"publish"`
 			Acceptance           *collaboration.AcceptanceInput `json:"acceptance"`
 			Technical            *collaboration.TechnicalInput  `json:"request_changes"`
 			DeliveryID           string                         `json:"delivery_id"`
@@ -223,6 +228,9 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 				return e
 			}
 		}
+		req.Publish = body.Publish
+		req.Review = body.Review
+		req.Merge = body.Merge
 		req.Acceptance = body.Acceptance
 		req.Technical = body.Technical
 		req.DeliveryID = body.DeliveryID

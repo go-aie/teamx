@@ -1,0 +1,536 @@
+package collaboration
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+)
+
+// These bounded records extend the original finish/technical receipts. Native
+// request parameters and the original responsibility remain private.
+type CodeTransition struct {
+	Claim      taskapi.ClaimRef // Original private generation, persisted separately from the public API request.
+	Assignment Assignment
+	Bindings   codeapi.Bindings
+	BindingID  string
+	Request    taskapi.AuthorityTransition
+	State      string // planned (no write), pending (inspect only), applied, not_applied
+}
+type CodeTransitionView struct {
+	RequestID string                  `json:"request_id"`
+	Action    taskapi.AuthorityAction `json:"action"`
+	State     string                  `json:"state"`
+	Snapshot  *codeapi.ReviewSnapshot `json:"snapshot,omitempty"`
+}
+
+func (e Execution) transitionViews() []CodeTransitionView {
+	var out []CodeTransitionView
+	for _, v := range e.CodeTransitions {
+		out = append(out, CodeTransitionView{string(v.Request.RequestID), v.Request.Action, v.State, v.Request.Review})
+	}
+	return out
+}
+func (e Execution) codeTransitionPending() bool {
+	for _, v := range e.CodeTransitions {
+		if v.State == "planned" || v.State == "pending" {
+			return true
+		}
+	}
+	return false
+}
+func (e Execution) codeTransitionUnknown() bool {
+	for _, v := range e.CodeTransitions {
+		if v.State == "pending" {
+			return true
+		}
+	}
+	return false
+}
+
+func (e Execution) reviewHandedOff() bool {
+	for i := len(e.CodeTransitions) - 1; i >= 0; i-- {
+		v := e.CodeTransitions[i]
+		if v.State == "applied" {
+			return v.Request.Action == taskapi.EnterReview
+		}
+	}
+	return false
+}
+func transitionUnknown(id string, cause error) error {
+	return &Diagnostic{Cause: errors.Join(codeapi.ErrOutcomeUnknown, cause), Reason: "code_transition_unknown", Field: "operation_id", OperationID: id, Outcome: "unknown", Hint: "Preserve the original finish/request_changes ID and body. The operator reconciles the saved responsibility transition read-only; do not reacquire, replay submit/resume, change Review or lift pause."}
+}
+func (r *Runner) transitionMatches(v CodeTransition) bool {
+	return r.host.Code != nil && v.Assignment == r.assignment && v.Bindings == r.host.Code.Bindings && v.BindingID == r.host.Code.BindingID && v.Claim == r.record.Claim && v.Request.Task == r.assignment.Task && v.Request.Review != nil && v.Request.Review.Target.Branch == r.reviewTarget()
+}
+func (r *Runner) addCodeTransition(id string, action taskapi.AuthorityAction) {
+	s := *r.record.currentCodeReview()
+	if observed := r.record.CodeReviewObservation; observed != nil && s.SameCandidate(observed.Snapshot) {
+		s = observed.Snapshot
+	}
+	r.record.CodeTransitions = append(r.record.CodeTransitions, CodeTransition{Claim: r.record.Claim, Assignment: r.assignment, Bindings: r.host.Code.Bindings, BindingID: r.host.Code.BindingID, Request: taskapi.AuthorityTransition{Task: r.assignment.Task, ClaimRef: r.record.Claim, RequestID: taskapi.RequestID(id), Action: action, Review: &s}, State: "planned"})
+}
+
+func (r *Runner) submitCode(ctx context.Context, id, by string, action taskapi.Action, refs ...string) error {
+	// Completion remains closed until merge/result/official task closure exists.
+	if action != taskapi.Submit || len(refs) != 2 {
+		return codeapi.ErrUnsupported
+	}
+	r.mu.Lock()
+	if r.host.Code == nil || r.host.Code.Reviews == nil {
+		r.mu.Unlock()
+		return codeapi.ErrUnsupported
+	}
+	if old, ok := r.record.FinishReceipts[id]; ok {
+		if old.By != by || old.Action != action || old.DeliveryID != refs[0] || old.AcceptanceID != refs[1] {
+			r.mu.Unlock()
+			return taskapi.ErrConflict
+		}
+		if old.Superseded {
+			r.mu.Unlock()
+			return ErrSuperseded
+		}
+		if old.Done {
+			r.mu.Unlock()
+			return nil
+		}
+		r.mu.Unlock()
+		return r.runCodeTransition(ctx, id, false)
+	}
+	if _, err := r.codeVerifier(by); err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	if err := r.codeTechnicalSafety(id); err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	if !codeText(id) || r.record.idUsed(id) || r.record.FinishID != "" || r.record.Phase != "delivery_ready" || r.record.reviewHandedOff() || r.record.TechnicalID != "" || r.record.DeliveryID != refs[0] || r.preparationDone != nil || len(r.record.FinishReceipts) >= 64 || len(r.record.CodeTransitions) >= 128 {
+		r.mu.Unlock()
+		return codeapi.ErrConflict
+	}
+	if err := r.record.requireAcceptance(refs[1], taskapi.Submit, id); err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	next := cloneExecution(r.record)
+	if next.FinishReceipts == nil {
+		next.FinishReceipts = map[string]FinishReceipt{}
+	}
+	next.FinishReceipts[id] = FinishReceipt{By: by, Action: action, DeliveryID: refs[0], AcceptanceID: refs[1]}
+	next.FinishID = id
+	next.FinishAction = action
+	r.record = next
+	r.addCodeTransition(id, taskapi.EnterReview)
+	err := r.save()
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return r.runCodeTransition(ctx, id, false)
+}
+
+func (r *Runner) requestCodeChanges(ctx context.Context, id, by string, revision uint64, input TechnicalInput) error {
+	r.mu.Lock()
+	if r.host.Code == nil || r.host.Code.Reviews == nil {
+		r.mu.Unlock()
+		return codeapi.ErrUnsupported
+	}
+	for _, old := range r.record.TechnicalRequests {
+		if old.ID != id {
+			continue
+		}
+		if old.Reviewer != by || old.Revision != revision || old.TechnicalInput != input {
+			r.mu.Unlock()
+			return taskapi.ErrConflict
+		}
+		pending := r.record.TechnicalPending == id
+		r.mu.Unlock()
+		if !pending {
+			return nil
+		}
+		return r.resumeCodeTechnical(ctx)
+	}
+	if _, err := r.codeVerifier(by); err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	if err := r.codeTechnicalSafety(id); err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	if revision == 0 || revision != r.record.Revision {
+		err := revisionRejected(revision, r.record.Revision, id)
+		r.mu.Unlock()
+		return err
+	}
+	if !codeText(id) || r.record.idUsed(id) || r.record.TechnicalID != "" || r.preparationDone != nil || r.host.TechnicalReady == nil || r.record.Delivery == nil || r.record.DeliveryID != input.DeliveryID || (r.record.Phase != "delivery_ready" && r.record.Phase != "awaiting_review") || (input.Kind != "verification" && input.Kind != "rework") || !boundedText(input.Summary, 8192) || len(input.QuestionRef) > 512 || strings.ContainsRune(input.QuestionRef, 0) || (input.AcceptanceID == "" && input.QuestionRef == "") || len(r.record.TechnicalRequests) >= 64 || len(r.record.CodeTransitions) >= 128 {
+		r.mu.Unlock()
+		return codeapi.ErrConflict
+	}
+	if input.AcceptanceID != "" {
+		a := r.record.currentAcceptance()
+		if a == nil || a.ID != input.AcceptanceID {
+			r.mu.Unlock()
+			return rejected(codeapi.ErrConflict, ReasonAcceptanceStale, "request_changes.acceptance_id", acceptanceNext, id)
+		}
+	}
+	before := cloneExecution(r.record)
+	use, finish, err := r.codeInspection(ctx)
+	if err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	action := taskapi.EditCode
+	if before.reviewHandedOff() {
+		action = taskapi.ResumeEditing
+	}
+	r.mu.Unlock()
+	observed, grant, err := r.inspectCodeCandidate(use, before, action)
+	r.mu.Lock()
+	canceled := use.Err()
+	finish()
+	if err != nil {
+		if errors.Is(err, codeapi.ErrConflict) || errors.Is(err, taskapi.ErrOwnershipLost) {
+			r.record.AcceptanceEpoch++
+			if saveErr := r.save(); saveErr != nil {
+				err = saveErr
+			}
+		}
+		r.mu.Unlock()
+		return err
+	}
+	if canceled != nil {
+		r.mu.Unlock()
+		return canceled
+	}
+	if r.record.ControlRevision != before.ControlRevision || r.record.DeliveryID != before.DeliveryID || r.record.AcceptanceEpoch != before.AcceptanceEpoch {
+		r.mu.Unlock()
+		return codeapi.ErrConflict
+	}
+	if err = r.codeTechnicalSafety(id); err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	if err = r.acceptAuthority(grant); err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	r.record.CodeReviewObservation = &observed
+	next := cloneExecution(r.record)
+	next.AcceptanceEpoch++
+	next.AcceptedBy = ""
+	next.TechnicalID = id
+	next.TechnicalPending = id
+	next.TechnicalRequests = append(next.TechnicalRequests, TechnicalRequest{TechnicalInput: input, ID: id, Reviewer: by, Revision: revision, CreatedAt: time.Now().UTC()})
+	if next.FinishID != "" {
+		f := next.FinishReceipts[next.FinishID]
+		if !f.Done && (f.NativeStarted || f.FailureStage == "" || !next.LocalSettled) {
+			r.mu.Unlock()
+			return codeapi.ErrConflict
+		}
+		f.Superseded = true
+		next.FinishReceipts[next.FinishID] = f
+		next.FinishID = ""
+		next.FinishAction = ""
+	}
+	r.record = next
+	if before.reviewHandedOff() {
+		r.addCodeTransition(id, taskapi.ResumeEditing)
+	}
+	err = r.save()
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return r.resumeCodeTechnical(ctx)
+}
+
+// The original I/O slot makes transition/settlement cancellable by pause/stop.
+// A pending record is never written again, including a same-ID retry.
+func (r *Runner) runCodeTransition(ctx context.Context, id string, inspect bool) error {
+	r.mu.Lock()
+	index := -1
+	for i, v := range r.record.CodeTransitions {
+		if string(v.Request.RequestID) == id {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		r.mu.Unlock()
+		return codeapi.ErrConflict
+	}
+	v := r.record.CodeTransitions[index]
+	v.Request.ClaimRef = v.Claim
+	if !r.transitionMatches(v) {
+		r.mu.Unlock()
+		return codeapi.ErrConflict
+	}
+	if v.State == "applied" {
+		r.mu.Unlock()
+		return nil
+	}
+	if v.State == "not_applied" && !inspect && v.Request.Action == taskapi.EnterReview && !r.record.FinishReceipts[id].NativeStarted && !r.record.FinishReceipts[id].Superseded {
+		r.record.CodeTransitions[index].State = "planned"
+		v.State = "planned"
+	}
+	if v.State == "not_applied" {
+		r.mu.Unlock()
+		return rejected(codeapi.ErrNotApplied, "code_transition_not_applied", "operation_id", "The original transition is proven not applied. Keep its receipt; correct the precondition through the original control path.", id)
+	}
+	if !inspect && v.State == "pending" {
+		r.mu.Unlock()
+		return transitionUnknown(id, nil)
+	}
+	if inspect && v.State == "planned" {
+		r.mu.Unlock()
+		return nil
+	} // no write was issued
+	if !inspect {
+		if err := r.technicalSafety(id); err != nil {
+			r.mu.Unlock()
+			return err
+		}
+	}
+	before := cloneExecution(r.record)
+	use, finish, err := r.codeInspection(ctx)
+	if err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	r.mu.Unlock()
+	if !inspect {
+		// Physically join the author, retaining its WorkContinuation and Session.
+		err = r.host.Settle(use)
+		if err == nil {
+			var grant taskapi.AuthorityObservation
+			var observed codeapi.ReviewObservation
+			observed, grant, err = r.inspectCodeCandidate(use, before, v.Request.Action)
+			r.mu.Lock()
+			r.record.LocalSettled = true
+			if err == nil {
+				r.record.CodeReviewObservation = &observed
+			}
+			if err == nil {
+				err = r.acceptAuthority(grant)
+			}
+			if err == nil {
+				err = r.technicalSafety(id)
+			}
+			if err == nil && (use.Err() != nil || r.record.ControlRevision != before.ControlRevision || r.record.DeliveryID != before.DeliveryID) {
+				err = codeapi.ErrConflict
+			}
+			if err == nil && v.Request.Action == taskapi.EnterReview {
+				err = r.record.requireAcceptance(before.FinishReceipts[id].AcceptanceID, taskapi.Submit, id)
+			}
+			if err == nil {
+				r.record.LocalSettled = true
+				r.record.CodeTransitions[index].State = "pending"
+				if v.Request.Action == taskapi.EnterReview {
+					f := r.record.FinishReceipts[id]
+					f.NativeStarted = true
+					r.record.FinishReceipts[id] = f
+				}
+				err = r.save()
+			}
+			r.mu.Unlock()
+		}
+	}
+	var grant taskapi.AuthorityObservation
+	called := false
+	if err == nil {
+		called = true
+		if inspect {
+			grant, err = r.host.Code.Authority.InspectTransition(use, v.Request)
+		} else {
+			grant, err = r.host.Code.Authority.Transition(use, v.Request)
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	defer finish()
+	if err == nil {
+		required := taskapi.EditCode
+		if v.Request.Action == taskapi.EnterReview {
+			required = taskapi.ResumeEditing
+		}
+		if !grant.Allows(required, time.Now()) || v.Request.Action == taskapi.EnterReview && grant.Allows(taskapi.EditCode, time.Now()) {
+			err = taskapi.ErrOwnershipLost
+		} else {
+			err = r.acceptAuthority(grant)
+		}
+	}
+	if err != nil {
+		if !called {
+			r.record.CodeTransitions[index].State = "not_applied"
+			if v.Request.Action == taskapi.EnterReview {
+				f := r.record.FinishReceipts[id]
+				f.NativeStarted = false
+				f.FailureStage = "preflight"
+				r.record.FinishReceipts[id] = f
+			}
+		}
+		if called && errors.Is(err, codeapi.ErrNotApplied) {
+			r.record.CodeTransitions[index].State = "not_applied"
+		} else if called {
+			r.record.CodeTransitions[index].State = "pending"
+		}
+		if saveErr := r.save(); saveErr != nil {
+			return saveErr
+		}
+		if called && !errors.Is(err, codeapi.ErrNotApplied) {
+			return transitionUnknown(id, err)
+		}
+		return err
+	}
+	previous := cloneExecution(r.record)
+	r.record.CodeTransitions[index].State = "applied"
+	if v.Request.Action == taskapi.EnterReview {
+		f := r.record.FinishReceipts[id]
+		f.Done = true
+		r.record.FinishReceipts[id] = f
+		r.record.FinishID = ""
+		r.record.FinishAction = ""
+	}
+	// Native facts are retained even if control won. Late results never start a
+	// model or lift a retained pause; explicit continue owns further advancement.
+	if !r.record.StopRequested && !r.record.Paused && !r.externallyPaused.Load() && r.record.ControlRevision == before.ControlRevision && !inspect {
+		if v.Request.Action == taskapi.EnterReview {
+			r.record.Phase = "awaiting_review"
+		} else {
+			r.record.Phase = "delivery_ready"
+		}
+	}
+	if err = r.save(); err != nil {
+		r.record.CodeTransitions[index].State = "pending"
+		r.record.FinishReceipts = previous.FinishReceipts
+		return transitionUnknown(id, err)
+	}
+	if !inspect && (use.Err() != nil || r.record.Paused || r.record.StopRequested || r.record.ControlRevision != before.ControlRevision) {
+		return codeapi.ErrConflict
+	}
+	return nil
+}
+
+func (r *Runner) reconcileCodeTransitions(ctx context.Context) error {
+	snapshot := r.Snapshot()
+	for i, v := range snapshot.CodeTransitions {
+		if v.State == "planned" && snapshot.StopRequested {
+			r.mu.Lock()
+			r.record.CodeTransitions[i].State = "not_applied"
+			err := r.save()
+			r.mu.Unlock()
+			if err != nil {
+				return err
+			}
+		}
+		if v.State == "pending" {
+			if err := r.runCodeTransition(ctx, string(v.Request.RequestID), true); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (r *Runner) resumeCodeTechnical(ctx context.Context) error {
+	r.mu.Lock()
+	if r.record.TechnicalPending == "" {
+		r.mu.Unlock()
+		return nil
+	}
+	if err := r.technicalSafety(r.record.TechnicalPending); err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	q := r.record.TechnicalRequests[len(r.record.TechnicalRequests)-1]
+	needTransition := false
+	for _, v := range r.record.CodeTransitions {
+		if string(v.Request.RequestID) == q.ID && v.State != "applied" {
+			needTransition = true
+		}
+	}
+	r.mu.Unlock()
+	if needTransition {
+		if err := r.runCodeTransition(ctx, q.ID, false); err != nil {
+			return err
+		}
+	}
+	r.mu.Lock()
+	if r.record.codeTransitionPending() || !r.codeAllowed() || r.preparationDone != nil {
+		r.mu.Unlock()
+		return codeapi.ErrConflict
+	}
+	before := cloneExecution(r.record)
+	use, finish, err := r.codeInspection(ctx)
+	if err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	r.mu.Unlock()
+	_, grant, err := r.inspectCodeCandidate(use, before, taskapi.EditCode)
+	r.mu.Lock()
+	if err == nil {
+		err = r.acceptAuthority(grant)
+	}
+	if err == nil {
+		err = r.technicalSafety(q.ID)
+	}
+	if err == nil && (use.Err() != nil || r.record.ControlRevision != before.ControlRevision || r.record.TechnicalPending != q.ID) {
+		err = codeapi.ErrConflict
+	}
+	snapshot := cloneExecution(r.record)
+	r.mu.Unlock()
+	if err == nil && q.Seq == 0 {
+		var seq uint64
+		seq, err = r.host.TechnicalReady(use, snapshot, q)
+		r.mu.Lock()
+		if err == nil && seq == 0 {
+			err = taskapi.ErrInvalidResponse
+		}
+		if err == nil {
+			r.record.TechnicalRequests[len(r.record.TechnicalRequests)-1].Seq = seq
+			err = r.save()
+		}
+		r.mu.Unlock()
+	}
+	r.mu.Lock()
+	if err == nil {
+		err = r.technicalSafety(q.ID)
+	}
+	if err == nil && (use.Err() != nil || r.record.ControlRevision != before.ControlRevision || !r.codeAllowed()) {
+		err = codeapi.ErrConflict
+	}
+	if err == nil {
+		r.record.Phase = "running"
+		r.record.Waiting = ""
+		r.record.LocalSettled = false
+		err = r.save()
+	}
+	// Serialize Start with the original control owner. Release the cancellable
+	// slot first so pause can join it; then recheck its durable control revision.
+	finish()
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	r.controlMu.Lock()
+	defer r.controlMu.Unlock()
+	r.mu.Lock()
+	if r.record.ControlRevision != before.ControlRevision || !r.active() || !r.codeAllowed() {
+		r.mu.Unlock()
+		return codeapi.ErrConflict
+	}
+	r.mu.Unlock()
+	if err = r.host.Start(ctx); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.record.TechnicalPending = ""
+	return r.save()
+}

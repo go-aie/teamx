@@ -1,0 +1,473 @@
+package collaboration
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+)
+
+type reviewGit struct {
+	*preparationGit
+	published atomic.Int32
+}
+
+func (g *reviewGit) Publish(ctx context.Context, q codeapi.PublishRequest) (codeapi.Publication, error) {
+	if g.git("rev-parse", "HEAD") != q.ExpectedHead.ID {
+		return codeapi.Publication{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
+	}
+	g.git("push", "origin", "HEAD:refs/heads/"+q.Branch.Name)
+	g.published.Add(1)
+	return g.InspectPublication(ctx, q)
+}
+func (g *reviewGit) InspectPublication(_ context.Context, q codeapi.PublishRequest) (codeapi.Publication, error) {
+	out := strings.Fields(g.git("ls-remote", "origin", "refs/heads/"+q.Branch.Name))
+	if len(out) != 2 || out[0] != q.ExpectedHead.ID {
+		return codeapi.Publication{}, codeapi.ErrConflict
+	}
+	return codeapi.Publication{RequestID: q.RequestID, Head: codeapi.BranchHead{Branch: q.Branch, Version: q.ExpectedHead}, ObservedAt: time.Now().UTC()}, nil
+}
+
+func (g *reviewGit) ReadBranch(_ context.Context, q codeapi.BranchRef) (codeapi.BranchObservation, error) {
+	fields := strings.Fields(g.git("ls-remote", "origin", "refs/heads/"+q.Name))
+	if len(fields) != 2 {
+		return codeapi.BranchObservation{}, codeapi.ErrConflict
+	}
+	return codeapi.BranchObservation{Head: codeapi.BranchHead{Branch: q, Version: codeapi.VersionRef{Repository: q.Repository, ID: fields[0]}}, ObservedAt: time.Now().UTC()}, nil
+}
+func (g *reviewGit) InspectWorkspace(_ context.Context, q codeapi.PrepareRequest) (codeapi.VersionObservation, error) {
+	g.requestMu.Lock()
+	original := g.request
+	g.requestMu.Unlock()
+	if original == nil || !reflect.DeepEqual(*original, q) || g.git("status", "--porcelain") != "" || g.git("branch", "--show-current") != q.Branch.Name || g.git("merge-base", q.Base.ID, "HEAD") != q.Base.ID {
+		return codeapi.VersionObservation{}, codeapi.ErrConflict
+	}
+	return codeapi.VersionObservation{Version: codeapi.VersionRef{Repository: g.ref, ID: g.git("rev-parse", "HEAD")}, ObservedAt: time.Now().UTC()}, nil
+}
+
+type reviewService struct {
+	codeapi.Reviews
+	mu                         sync.Mutex
+	binding                    codeapi.ReviewBinding
+	saved                      map[string]codeapi.ReviewSnapshot
+	current                    codeapi.ReviewSnapshot
+	creates, updates, inspects atomic.Int32
+	lost                       bool
+	entered                    chan struct{}
+	release                    chan struct{}
+	bad                        func(*codeapi.ReviewSnapshot)
+}
+
+func (v *reviewService) Create(ctx context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
+	v.creates.Add(1)
+	return v.write(ctx, q)
+}
+func (v *reviewService) Update(ctx context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
+	v.updates.Add(1)
+	return v.write(ctx, q)
+}
+func (v *reviewService) write(ctx context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
+	v.mu.Lock()
+	if v.saved == nil {
+		v.saved = map[string]codeapi.ReviewSnapshot{}
+	}
+	token := "candidate/token:a"
+	if q.Existing != nil {
+		token = "candidate/token:b"
+	}
+	s := codeapi.ReviewSnapshot{Review: codeapi.ReviewRef{Provider: v.binding.Provider, Instance: v.binding.Instance, Scope: v.binding.Scope, Repository: v.binding.Repository, NativeID: "original-review"}, Head: q.Publication.Head.Version, Target: codeapi.BranchHead{Branch: q.Target, Version: codeapi.VersionRef{Repository: q.Target.Repository, ID: "actual-target-input"}}, Token: token, State: codeapi.ReviewOpen, ObservedAt: time.Now().UTC()}
+	if v.bad != nil {
+		v.bad(&s)
+	}
+	v.current = s
+	v.saved[q.RequestID] = s
+	v.mu.Unlock()
+	if v.entered != nil {
+		close(v.entered)
+		select {
+		case <-ctx.Done():
+		case <-v.release:
+		}
+	}
+	if v.lost {
+		return codeapi.ReviewSnapshot{}, codeapi.ErrOutcomeUnknown
+	}
+	return s, nil
+}
+func (v *reviewService) InspectWrite(_ context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
+	v.inspects.Add(1)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	s, ok := v.saved[q.RequestID]
+	if !ok {
+		return s, codeapi.ErrOutcomeUnknown
+	}
+	s.ObservedAt = time.Now().UTC()
+	return s, nil
+}
+func (v *reviewService) Read(_ context.Context, _ codeapi.ReviewRef) (codeapi.ReviewObservation, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	s := v.current
+	s.ObservedAt = time.Now().UTC()
+	return codeapi.ReviewObservation{Snapshot: s}, nil
+}
+func reviewFixture(t *testing.T) (*preparationHarness, *reviewService, *reviewGit) {
+	t.Helper()
+	h := preparationFixture(t)
+	g := &reviewGit{preparationGit: h.g}
+	v := &reviewService{binding: h.r.host.Code.Bindings.Review}
+	h.r.host.Code.Repository = g
+	h.r.host.Code.Reviews = v
+	if err := h.r.Begin(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return h, v, g
+}
+func reviewPublish(t *testing.T, h *preparationHarness, name string) ReviewInput {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(h.g.dir, name+".txt"), []byte(name), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h.g.git("add", ".")
+	h.g.git("commit", "-m", name)
+	head := codeapi.VersionRef{Repository: h.g.ref, ID: h.g.git("rev-parse", "HEAD")}
+	if err := h.r.Publish(t.Context(), "publish-"+name, h.r.Worker(), h.r.Snapshot().Revision, PublishInput{ExpectedHead: head}); err != nil {
+		t.Fatal(err)
+	}
+	return ReviewInput{PublicationID: "publish-" + name, Title: "Review " + name, Body: "Actual code and verification"}
+}
+func reviewDelivery(h *preparationHarness) taskapi.Delivery {
+	e := h.r.Snapshot()
+	s := *e.currentCodeReview()
+	return taskapi.Delivery{Base: e.Baseline, Branch: e.CodePreparation.Request.Branch.Name, Commit: s.Head.ID, Changes: []string{"one.txt"}, VerificationRefs: []string{"actual fixture check"}, ReviewID: s.Review.NativeID, PublicationID: e.CodeReviews[len(e.CodeReviews)-1].Input.PublicationID, ReviewSnapshot: &s}
+}
+func TestCodeReviewRealPublicationAndDeliveryBinding(t *testing.T) {
+	h, v, g := reviewFixture(t)
+	in := reviewPublish(t, h, "one")
+	revision := h.r.Snapshot().Revision
+	if err := h.r.Review(t.Context(), "review-one", h.r.Worker(), revision, in); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.r.Review(t.Context(), "review-one", h.r.Worker(), revision, in); err != nil {
+		t.Fatal(err)
+	}
+	e := h.r.Snapshot()
+	s := e.currentCodeReview()
+	if g.published.Load() != 1 || v.creates.Load() != 1 || s == nil || s.Head.ID != h.g.git("rev-parse", "HEAD") || s.Target.Branch != h.r.definition.CodePolicy.Target || s.Token != "candidate/token:a" {
+		t.Fatal(e.View())
+	}
+	d := reviewDelivery(h)
+	for name, change := range map[string]func(*taskapi.Delivery){"missing-publication": func(d *taskapi.Delivery) { d.PublicationID = "" }, "missing-snapshot": func(d *taskapi.Delivery) { d.ReviewSnapshot = nil }, "token": func(d *taskapi.Delivery) { d.ReviewSnapshot.Token = "old" }, "target": func(d *taskapi.Delivery) { d.ReviewSnapshot.Target.Branch.Name = "other" }, "commit": func(d *taskapi.Delivery) { d.Commit = h.g.base }, "review-id": func(d *taskapi.Delivery) { d.ReviewID = "unmanaged" }} {
+		t.Run(name, func(t *testing.T) {
+			var copy taskapi.Delivery
+			b, _ := json.Marshal(d)
+			_ = json.Unmarshal(b, &copy)
+			change(&copy)
+			if err := h.r.Deliver(t.Context(), "bad-"+name, copy); err == nil {
+				t.Fatal("invalid delivery accepted")
+			}
+		})
+	}
+	if err := h.r.Deliver(t.Context(), "delivery", d); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.r.Deliver(t.Context(), "delivery", d); err != nil {
+		t.Fatal(err)
+	}
+	e = h.r.Snapshot()
+	if e.Phase != "delivery_ready" || e.BusinessCompleted() || e.CanArchive() || e.View().DeliveryDigest == "" {
+		t.Fatal(e.View())
+	}
+	b, _ := json.Marshal(e.View())
+	for _, secret := range []string{h.g.dir, "private-original-owner", "account-generation-and-program-fingerprint"} {
+		if strings.Contains(string(b), secret) {
+			t.Fatal("private evidence leaked")
+		}
+	}
+}
+func TestCodeReviewUpdatesOriginalAndRejectsOldDelivery(t *testing.T) {
+	h, v, _ := reviewFixture(t)
+	one := reviewPublish(t, h, "one")
+	if err := h.r.Review(t.Context(), "review-one", h.r.Worker(), h.r.Snapshot().Revision, one); err != nil {
+		t.Fatal(err)
+	}
+	old := reviewDelivery(h)
+	baseline := h.r.Snapshot().Baseline
+	two := reviewPublish(t, h, "two")
+	if err := h.r.Review(t.Context(), "review-two", h.r.Worker(), h.r.Snapshot().Revision, two); err != nil {
+		t.Fatal(err)
+	}
+	e := h.r.Snapshot()
+	if v.creates.Load() != 1 || v.updates.Load() != 1 || e.Baseline != baseline || len(e.CodeReviews) != 2 || e.CodeReviews[1].Snapshot.Review != e.CodeReviews[0].Snapshot.Review || e.CodeReviews[1].Snapshot.Token == old.ReviewSnapshot.Token {
+		t.Fatal(e.View())
+	}
+	if err := h.r.Deliver(t.Context(), "old-delivery", old); err == nil {
+		t.Fatal("stale candidate accepted")
+	}
+	current := reviewDelivery(h)
+	if DeliveryDigest(e.Assignment.Task, &old) == DeliveryDigest(e.Assignment.Task, &current) {
+		t.Fatal("digest ignored snapshot")
+	}
+	if err := h.r.Deliver(t.Context(), "current-delivery", current); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestCodeReviewLostResponseAndSaveFailureInspectOnly(t *testing.T) {
+	for _, mode := range []string{"response", "save"} {
+		t.Run(mode, func(t *testing.T) {
+			h, v, _ := reviewFixture(t)
+			in := reviewPublish(t, h, "one")
+			revision := h.r.Snapshot().Revision
+			if mode == "response" {
+				v.lost = true
+			} else {
+				h.r.mu.Lock()
+				h.fail = func(e Execution) bool { return len(e.CodeReviews) > 0 && e.CodeReviews[0].Snapshot != nil }
+				h.r.mu.Unlock()
+			}
+			if err := h.r.Review(t.Context(), "original-review-request", h.r.Worker(), revision, in); err == nil {
+				t.Fatal("injected failure absent")
+			}
+			h.r.mu.Lock()
+			h.fail = nil
+			h.r.mu.Unlock()
+			if err := h.r.Review(t.Context(), "original-review-request", h.r.Worker(), revision, in); !errors.Is(err, codeapi.ErrOutcomeUnknown) {
+				t.Fatal(err)
+			}
+			if err := h.r.Review(t.Context(), "another-review-request", h.r.Worker(), h.r.Snapshot().Revision, in); err == nil {
+				t.Fatal("unknown write allowed new request")
+			}
+			// Reload the durable journal; no replacement responsibility or remote write.
+			raw, err := os.ReadFile(h.journal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var saved Execution
+			if json.Unmarshal(raw, &saved) != nil {
+				t.Fatal("journal")
+			}
+			old := h.r
+			if err := old.Control(t.Context(), "retain", "pause", 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := old.Close(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			h.r, err = newRunner(old.definition, saved, h.f, nil, nil, old.host)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := h.r.Recover(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			e := h.r.Snapshot()
+			if e.currentCodeReview() == nil || !e.Paused || v.creates.Load() != 1 || v.inspects.Load() != 1 || h.a.acquired.Load() != 1 {
+				t.Fatal(e.View())
+			}
+		})
+	}
+}
+func TestCodeReviewPauseAndMaintenanceDuringIO(t *testing.T) {
+	h, v, _ := reviewFixture(t)
+	in := reviewPublish(t, h, "one")
+	v.entered = make(chan struct{})
+	v.release = make(chan struct{})
+	result := make(chan error, 1)
+	go func() { result <- h.r.Review(t.Context(), "review-one", h.r.Worker(), h.r.Snapshot().Revision, in) }()
+	awaitPreparation(t, v.entered)
+	before := h.a.maintained.Load()
+	h.r.mu.Lock()
+	h.r.record.Authority.Maintenance.DueAt = time.Now()
+	h.r.mu.Unlock()
+	h.r.maintainCode(t.Context())
+	if h.a.maintained.Load() <= before {
+		t.Fatal("Review I/O blocked maintenance")
+	}
+	if err := h.r.Control(t.Context(), "pause-review", "pause", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; err == nil {
+		t.Fatal("late success accepted after pause")
+	}
+	e := h.r.Snapshot()
+	if !e.Paused || !e.LocalSettled || e.currentCodeReview() != nil || h.r.Admitted() || v.creates.Load() != 1 {
+		t.Fatal(e.View())
+	}
+	if err := h.r.reconcileReviews(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if h.r.Admitted() || h.started.Load() != 1 || !h.r.Snapshot().Paused {
+		t.Fatal("inspection resumed model")
+	}
+}
+func TestCodeReviewRejectsExternalChangesAndIdentity(t *testing.T) {
+	for _, mode := range []string{"retarget", "external-head", "closed", "foreign-review", "stale-publication", "worker", "binding"} {
+		t.Run(mode, func(t *testing.T) {
+			h, v, _ := reviewFixture(t)
+			in := reviewPublish(t, h, "one")
+			worker := h.r.Worker()
+			if mode == "worker" {
+				worker.MembershipID = "other"
+				if err := h.r.Review(t.Context(), "review", worker, h.r.Snapshot().Revision, in); !errors.Is(err, taskapi.ErrPermissionDenied) {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err := h.r.Review(t.Context(), "review", worker, h.r.Snapshot().Revision, in); err != nil {
+				t.Fatal(err)
+			}
+			d := reviewDelivery(h)
+			v.mu.Lock()
+			switch mode {
+			case "retarget":
+				v.current.Target.Branch.Name = "other"
+			case "external-head":
+				v.current.Head.ID = "changed"
+			case "closed":
+				v.current.State = codeapi.ReviewClosed
+			case "foreign-review":
+				v.current.Review.Scope = "elsewhere"
+			}
+			v.mu.Unlock()
+			if mode == "stale-publication" {
+				h.g.git("push", "--force", "origin", h.g.base+":refs/heads/"+d.Branch)
+			}
+			if mode == "binding" {
+				h.r.mu.Lock()
+				h.r.record.CodeReviews[0].BindingID = "other"
+				h.r.mu.Unlock()
+			}
+			if err := h.r.Deliver(t.Context(), "delivery", d); err == nil {
+				t.Fatal("changed facts accepted")
+			}
+			if h.r.Snapshot().Delivery != nil {
+				t.Fatal("rejected delivery persisted")
+			}
+		})
+	}
+}
+func TestCodeReviewUnknownStatusDoesNotCreate(t *testing.T) {
+	h, v, _ := reviewFixture(t)
+	in := reviewPublish(t, h, "one")
+	v.lost = true
+	_ = h.r.Review(t.Context(), "original", h.r.Worker(), h.r.Snapshot().Revision, in)
+	v.mu.Lock()
+	v.saved = nil
+	v.mu.Unlock()
+	if err := h.r.reconcileReviews(t.Context()); !errors.Is(err, codeapi.ErrOutcomeUnknown) {
+		t.Fatal(err)
+	}
+	if v.creates.Load() != 1 || !h.r.Snapshot().reviewPending() {
+		t.Fatal("unknown intent replaced")
+	}
+}
+func TestCodeReviewWrongAdapterSnapshotBlocked(t *testing.T) {
+	for _, bad := range []func(*codeapi.ReviewSnapshot){func(s *codeapi.ReviewSnapshot) { s.Target.Branch.Name = "other" }, func(s *codeapi.ReviewSnapshot) { s.Review.Repository.RepositoryID = "other" }, func(s *codeapi.ReviewSnapshot) { s.Token = "" }, func(s *codeapi.ReviewSnapshot) { s.ObservedAt = time.Now().Add(-time.Hour) }} {
+		h, v, _ := reviewFixture(t)
+		v.bad = bad
+		in := reviewPublish(t, h, "one")
+		if err := h.r.Review(t.Context(), "review", h.r.Worker(), h.r.Snapshot().Revision, in); err == nil {
+			t.Fatal("invalid snapshot saved")
+		}
+		if !reflect.DeepEqual(h.r.Snapshot().CodeReviews[0].Snapshot, (*codeapi.ReviewSnapshot)(nil)) {
+			t.Fatal("invalid snapshot exposed")
+		}
+	}
+}
+
+func TestCodeReviewDeliveryRecoveryRemainsAwaitingVerification(t *testing.T) {
+	h, v, _ := reviewFixture(t)
+	in := reviewPublish(t, h, "one")
+	if err := h.r.Review(t.Context(), "review", h.r.Worker(), h.r.Snapshot().Revision, in); err != nil {
+		t.Fatal(err)
+	}
+	d := reviewDelivery(h)
+	if err := h.r.Deliver(t.Context(), "delivery", d); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.r.Control(t.Context(), "pause", "pause", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.r.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.r.Control(t.Context(), "continue", "continue", 0); err != nil {
+		t.Fatal(err)
+	}
+	e := h.r.Snapshot()
+	if e.Phase != "delivery_ready" || e.Paused || h.r.Admitted() || h.started.Load() != 1 || !e.LocalSettled || e.BusinessCompleted() || v.creates.Load() != 1 {
+		t.Fatal(e.View())
+	}
+}
+func TestCodeReviewKnownPreconditionRejectionIsCorrectable(t *testing.T) {
+	h, v, _ := reviewFixture(t)
+	in := reviewPublish(t, h, "one")
+	// Simulate an external source pointer change after a saved publication.
+	h.g.git("push", "--force", "origin", h.g.base+":refs/heads/"+h.r.Snapshot().CodePreparation.Request.Branch.Name)
+	revision := h.r.Snapshot().Revision
+	err := h.r.Review(t.Context(), "rejected", h.r.Worker(), revision, in)
+	var diagnostic *Diagnostic
+	if !errors.As(err, &diagnostic) || diagnostic.Outcome != "not_applied" || h.r.Snapshot().reviewPending() || v.creates.Load() != 0 {
+		t.Fatal(err)
+	}
+	h.g.git("push", "origin", "HEAD:refs/heads/"+h.r.Snapshot().CodePreparation.Request.Branch.Name)
+	if err = h.r.Review(t.Context(), "corrected", h.r.Worker(), h.r.Snapshot().Revision, in); err != nil {
+		t.Fatal(err)
+	}
+	if v.creates.Load() != 1 || h.r.Snapshot().currentCodeReview() == nil {
+		t.Fatal("known rejection forced reconciliation")
+	}
+}
+
+func TestCodeReviewStopRetainsUnknownWriteResponsibility(t *testing.T) {
+	h, v, _ := reviewFixture(t)
+	in := reviewPublish(t, h, "one")
+	v.lost = true
+	_ = h.r.Review(t.Context(), "original", h.r.Worker(), h.r.Snapshot().Revision, in)
+	v.mu.Lock()
+	known := v.saved
+	v.saved = nil
+	v.mu.Unlock()
+	if err := h.r.Stop(t.Context(), "stop"); err == nil {
+		t.Fatal("unknown Review allowed responsibility release")
+	}
+	e := h.r.Snapshot()
+	if h.a.ended.Load() || !e.LocalSettled || !e.StopRequested || !e.reviewPending() {
+		t.Fatal(e.View())
+	}
+	v.mu.Lock()
+	v.saved = known
+	v.mu.Unlock()
+	if err := h.r.Stop(t.Context(), "stop"); err != nil {
+		t.Fatal(err)
+	}
+	if !h.a.ended.Load() || v.creates.Load() != 1 || h.r.Snapshot().Phase != "released" {
+		t.Fatal(h.r.Snapshot().View())
+	}
+}
+
+func TestCodeReviewKnownRejectedPublicationPreservesUsableReceipt(t *testing.T) {
+	h, _, _ := reviewFixture(t)
+	in := reviewPublish(t, h, "one")
+	wrong := PublishInput{ExpectedHead: codeapi.VersionRef{Repository: h.g.ref, ID: h.g.base}}
+	if err := h.r.Publish(t.Context(), "rejected-publication", h.r.Worker(), h.r.Snapshot().Revision, wrong); err == nil {
+		t.Fatal("wrong head accepted")
+	}
+	if err := h.r.Review(t.Context(), "review", h.r.Worker(), h.r.Snapshot().Revision, in); err != nil {
+		t.Fatal("known rejected attempt hid successful publication", err)
+	}
+	if err := h.r.Deliver(t.Context(), "delivery", reviewDelivery(h)); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -112,8 +112,18 @@ func DependencyVersions(t taskapi.Task, scope taskapi.Observation, executions []
 				latest = &executions[i]
 			}
 		}
+		if latest != nil && latest.CodePreparation != nil {
+			one := t
+			one.Relations = []taskapi.Relation{rel}
+			deps, err := CompletedCodeDependencies(one, scope, executions)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, deps[0].Delivery)
+			continue
+		}
 		if latest != nil {
-			if latest.Phase != "completed" {
+			if !latest.BusinessCompleted() {
 				return nil, taskapi.ErrOutcomeUnknown
 			}
 			if latest.Delivery != nil && latest.Verification != nil && latest.Verification.Commit == latest.Delivery.Commit {

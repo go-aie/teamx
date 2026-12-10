@@ -66,3 +66,42 @@ func TestTaskProcessBusinessFailureSurvivesDiscardedOutput(t *testing.T) {
 		t.Fatal("diagnostic text became ownership evidence", e)
 	}
 }
+
+func TestTaskSubmissionLostRetainsOriginalOwnerAndNeverRetries(t *testing.T) {
+	data := taskFixture(t, "error-submission-lost")
+	for _, discarded := range []bool{false, true} {
+		for _, action := range []TaskTransition{TaskResume, TaskReleaseSubmission} {
+			t.Run(string(action)+map[bool]string{false: "/native-json", true: "/discarded-output"}[discarded], func(t *testing.T) {
+				calls := 0
+				lease := TaskLease{"fixture/repo", 2, "original-private-run", 9}
+				c, err := NewTaskClient(func(_ context.Context, _ QueryScope, args ...string) ([]byte, error) {
+					calls++
+					command := strings.Join(args, " ")
+					if !strings.Contains(command, "issue claim "+string(action)+" 2") || !strings.Contains(command, "--run-id="+lease.RunID) || !strings.Contains(command, "--fencing-token=9") {
+						t.Fatal("lost original submission request", args)
+					}
+					if discarded {
+						return nil, TaskExecutionError(1, data)
+					}
+					return data, errors.New("private native exit")
+				}, QueryScope{}, lease.Repo)
+				if err != nil {
+					t.Fatal(err)
+				}
+				result, err := c.Transition(t.Context(), lease, action, 0, "")
+				if !errors.Is(err, ErrTaskOwnershipLost) || errors.Is(err, ErrTaskUnknown) || calls != 1 || result.Issue != nil || result.Claim != nil || result.Submission != nil || strings.Contains(err.Error(), "private") {
+					t.Fatal("lost submission became unknown, completion, or a replacement write", result, err, calls)
+				}
+			})
+		}
+	}
+	for _, data := range [][]byte{
+		[]byte(`{"schema":"scion.cli.error/v1","exit_code":1,"reason":null,"message":"SUBMISSION_LOST"}`),
+		[]byte(`{"schema":"future","exit_code":1,"reason":"SUBMISSION_LOST"}`),
+		[]byte(`{"schema":"scion.cli.error/v1","exit_code":4,"reason":"SUBMISSION_LOST"}`),
+	} {
+		if err := TaskExecutionError(1, data); err != nil {
+			t.Fatal("unverified response became ownership evidence", err)
+		}
+	}
+}

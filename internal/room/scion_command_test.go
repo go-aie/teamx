@@ -13,6 +13,43 @@ import (
 	"github.com/go-aie/teamx/internal/execution/command"
 )
 
+func TestScionMemberToolUsesDeploymentCA(t *testing.T) {
+	t.Setenv("SCION_TLS_CA_FILE", "/agent/unselected.pem")
+	m, room, svc, account, members, _ := scionRoomFixture(t)
+	program := account.CLIProfile.Executable
+	script, err := os.ReadFile(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script = []byte(strings.Replace(string(script), "assert 'SCION_TOKEN' not in os.environ", "assert 'SCION_TOKEN' not in os.environ\nassert os.environ['SCION_TLS_CA_FILE']=='/deployment/selected.pem'\nassert os.environ['TEAMX_SCION_ISOLATED']=='1'", 1))
+	if err = os.WriteFile(program, script, 0700); err != nil {
+		t.Fatal(err)
+	}
+	m.config.environment = []string{"PATH=" + os.Getenv("PATH"), "TEAMX_SCION_BIN=" + program, "TEAMX_SCION_TLS_CA_FILE=/deployment/selected.pem"}
+	// Consume the production catalog declaration, not the native profile helper
+	// used by older fixtures: the regression was a divergent member declaration.
+	for _, definition := range m.platformCatalog.Tools(func(string, string) string { return program }) {
+		if definition.Provider == "scion" {
+			m.toolCatalog[len(m.toolCatalog)-1].Environment = definition.Environment
+		}
+	}
+	account = verifyScion(t, m, account)
+	bindCLITool(t, m, room.RoomIdentity, members[0], account, "scion", 0)
+	req := toolsRequest{ServiceInfo: svc.info, Caller: agentCaller(members[0].AgentID, members[0].MembershipID), Tool: account.ToolEntryID, Args: []string{"--json", "branch", "ls"}}
+	m.mu.Lock()
+	p, call, ctx, err := m.prepareToolLocked(t.Context(), req)
+	m.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.finishPlatformCall(call)
+	var output, diagnostic bytes.Buffer
+	p.Output, p.Error = &output, &diagnostic
+	if code := p.Run(ctx, req.Args); code != 23 || output.String() != "native-result\n" {
+		t.Fatal(code, output.String(), diagnostic.String())
+	}
+}
+
 // Explicit synthetic backend for existing account/Space component fixtures.
 // It is not isolation evidence; the opt-in Linux tests use the actual SRT.
 func scionFixtureCommand(ctx context.Context, r command.Request) command.Result {

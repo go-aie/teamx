@@ -171,7 +171,7 @@ func TestTaskVerifiedRejectionsRequireStructuredReason(t *testing.T) {
 	for _, tc := range []struct {
 		fixture string
 		want    error
-	}{{"error-already-claimed", ErrTaskConflict}, {"error-claim-lost", ErrTaskOwnershipLost}} {
+	}{{"error-already-claimed", ErrTaskConflict}, {"error-claim-lost", ErrTaskOwnershipLost}, {"error-submission-lost", ErrTaskOwnershipLost}} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			original := taskFixture(t, tc.fixture)
 			for _, edit := range []func(map[string]any){

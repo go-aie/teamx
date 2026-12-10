@@ -141,7 +141,7 @@ func Login(ctx context.Context, root, origin, id string, pat platform.Secret, ex
 	if e != nil {
 		return profile, validation, failure("credential_unavailable")
 	}
-	process := tool.Process{TempRoot: privateRoot, Definition: execution, Values: Values(origin, path), Input: strings.NewReader(pat.Reveal()), Output: out, Error: io.Discard}
+	process := tool.Process{TempRoot: privateRoot, Definition: execution, Values: ProgramValues(origin, path, execution), Input: strings.NewReader(pat.Reveal()), Output: out, Error: io.Discard}
 	code := process.Run(ctx, []string{"--json", "login", origin, "--with-token"})
 	if ctx.Err() != nil {
 		if ctx.Err() == context.DeadlineExceeded {

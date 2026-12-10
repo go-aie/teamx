@@ -1,0 +1,366 @@
+package collaboration
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"sync"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+)
+
+type MergeInput struct {
+	DeliveryID   string `json:"delivery_id"`
+	AcceptanceID string `json:"acceptance_id"`
+}
+
+// CodeMerge belongs to the original execution owner, independently of finish.
+// In particular a merged receipt never completes the task or releases its slot.
+type CodeMerge struct {
+	Assignment Assignment
+	Bindings   codeapi.Bindings
+	BindingID  string
+	By         string
+	Revision   uint64
+	Input      MergeInput
+	Request    codeapi.MergeRequest
+	State      codeapi.MergeState
+	Receipt    *codeapi.MergeResult
+}
+type MergeView struct {
+	RequestID string `json:"request_id"`
+	MergeInput
+	State   codeapi.MergeState   `json:"state"`
+	Receipt *codeapi.MergeResult `json:"receipt,omitempty"`
+}
+
+func (e Execution) mergeViews() []MergeView {
+	var out []MergeView
+	for _, m := range e.CodeMerges {
+		out = append(out, MergeView{m.Request.RequestID, m.Input, m.State, m.Receipt})
+	}
+	return out
+}
+func (e Execution) unresolvedMerge() *CodeMerge {
+	for i := range e.CodeMerges {
+		m := &e.CodeMerges[i]
+		if m.State != codeapi.MergeRejected && (m.State != codeapi.MergeApplied || m.Receipt == nil) {
+			return m
+		}
+	}
+	return nil
+}
+func (e Execution) appliedMerge() *CodeMerge {
+	for i := range e.CodeMerges {
+		if e.CodeMerges[i].State == codeapi.MergeApplied && e.CodeMerges[i].Receipt != nil {
+			return &e.CodeMerges[i]
+		}
+	}
+	return nil
+}
+
+// MergeCoordinator is shared by all execution hosts in one application,
+// regardless of task/review provider or Room. The key is the code repository
+// and target branch. Unknown/queued writes retain the reservation until an
+// original-intent inspection proves rejection or a verified merge result.
+// Restore retained intents before admitting new writes after application boot.
+type MergeCoordinator struct {
+	mu     sync.Mutex
+	owners map[codeapi.BranchRef]mergeOwner
+}
+type mergeOwner struct {
+	Assignment Assignment
+	RequestID  string
+}
+
+// Restore is atomic and read-only with respect to execution records. The
+// application calls it for every Room before admitting its first code write.
+func (c *MergeCoordinator) Restore(executions []Execution) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	next := make(map[codeapi.BranchRef]mergeOwner, len(c.owners))
+	for k, v := range c.owners {
+		next[k] = v
+	}
+	for _, e := range executions {
+		for _, m := range e.CodeMerges {
+			if m.State == codeapi.MergeRejected || m.State == codeapi.MergeApplied && m.Receipt != nil {
+				continue
+			}
+			k := m.Request.Expected.Target.Branch
+			owner := mergeOwner{m.Assignment, m.Request.RequestID}
+			if m.Assignment != e.Assignment || m.Request.RequestID == "" || k.Name == "" || k.Repository != m.Bindings.Repository.Repository || m.Request.Strategy != codeapi.MergeCommit {
+				return codeapi.ErrConflict
+			}
+			if old, ok := next[k]; ok && old != owner {
+				return codeapi.ErrConflict
+			}
+			next[k] = owner
+		}
+	}
+	c.owners = next
+	return nil
+}
+
+func (c *MergeCoordinator) reserve(m CodeMerge) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.owners == nil {
+		c.owners = make(map[codeapi.BranchRef]mergeOwner)
+	}
+	k, owner := m.Request.Expected.Target.Branch, mergeOwner{m.Assignment, m.Request.RequestID}
+	if old, ok := c.owners[k]; ok && old != owner {
+		return false
+	}
+	c.owners[k] = owner
+	return true
+}
+func (c *MergeCoordinator) release(m CodeMerge) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	k := m.Request.Expected.Target.Branch
+	if c.owners[k] == (mergeOwner{m.Assignment, m.Request.RequestID}) {
+		delete(c.owners, k)
+	}
+}
+
+func mergeStatus(id string, state codeapi.MergeState, cause error) error {
+	if state == codeapi.MergeRejected {
+		return rejected(errors.Join(codeapi.ErrNotApplied, cause), "code_merge_rejected", "merge", "The original merge was definitely not applied. Inspect current facts and perform explicit rework/reverification before saving a new intent.", id)
+	}
+	if state == codeapi.MergePending {
+		return &Diagnostic{Cause: codeapi.ErrConflict, Reason: "code_merge_pending", Field: "merge", OperationID: id, Outcome: "pending", Hint: "The original merge is queued or gate-pending. Only operator reconcile inspects it read-only; do not issue another merge or complete the task."}
+	}
+	return &Diagnostic{Cause: errors.Join(codeapi.ErrOutcomeUnknown, cause), Reason: "code_merge_unknown", Field: "merge", OperationID: id, Outcome: "unknown", Hint: "Preserve the exact original merge intent. Only operator reconcile inspects that request read-only; do not replay merge, change IDs, rework, release responsibility or complete the task."}
+}
+func mergeTargetBusy(id string) error {
+	return rejected(codeapi.ErrConflict, "code_merge_target_busy", "merge", "Another original merge owns this repository/target. Wait for its verified result or operator reconciliation, then reassess current status before retrying. No merge intent was saved by this invocation.", id)
+}
+func (r *Runner) mergeMatches(m CodeMerge) bool {
+	return r.host.Code != nil && m.Assignment == r.assignment && m.Bindings == r.host.Code.Bindings && m.BindingID == r.host.Code.BindingID && m.Request.Expected.Target.Branch == r.reviewTarget() && m.Request.Expected.Head.Repository == m.Bindings.Repository.Repository && m.Request.Strategy == codeapi.MergeCommit
+}
+func (r *Runner) mergeAuthorization() error {
+	p, s := r.definition.CodePolicy, r.host.Code
+	if p == nil || s == nil || s.Reviews == nil || s.Repository == nil || s.Merges == nil || !s.MergeCommit {
+		return codeapi.ErrUnsupported
+	}
+	if !s.Closure.TargetProtection {
+		return &codeapi.ClosureUnsupported{Missing: []codeapi.ClosureBlocker{codeapi.MissingTargetProtection}}
+	}
+	allowed := p.Authorization.MergeEpic
+	if r.assignment.Task == r.definition.Integration {
+		allowed = p.Authorization.MergeFinal
+		if a := r.record.FinalAuthorization; a != nil {
+			allowed = allowed || a.AssignmentID == r.assignment.ID && a.Target == p.Target && a.Source == r.definition.Source && a.SourceSeq > 0 && a.By == p.Authorization.HumanID
+		}
+	}
+	if !allowed {
+		return rejected(taskapi.ErrPermissionDenied, "code_merge_not_authorized", "merge", "The frozen human authorization does not permit this target. Preserve the policy and obtain the original operator's explicit target authorization; technical approval grants no merge permission.", "")
+	}
+	return nil
+}
+
+// Merge accepts only saved delivery/conclusion IDs; the host fixes all native
+// write parameters. Same-ID replay returns evidence before revision/control
+// checks, and never calls Merge a second time.
+func (r *Runner) Merge(ctx context.Context, id, by string, revision uint64, input MergeInput) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, err := r.codeVerifier(by); err != nil {
+		return err
+	}
+	for _, old := range r.record.CodeMerges {
+		if old.Request.RequestID != id {
+			continue
+		}
+		if old.By != by || old.Revision != revision || old.Input != input || !r.mergeMatches(old) {
+			return codeapi.ErrConflict
+		}
+		if old.State == codeapi.MergeApplied && old.Receipt != nil {
+			return nil
+		}
+		return mergeStatus(id, old.State, nil)
+	}
+	if err := r.mergeAuthorization(); err != nil {
+		return err
+	}
+	if err := r.codeTechnicalSafety(id); err != nil {
+		return err
+	}
+	if revision == 0 || revision != r.record.Revision {
+		return revisionRejected(revision, r.record.Revision, id)
+	}
+	if !codeText(id) || r.record.idUsed(id) || !codeText(input.DeliveryID) || !codeText(input.AcceptanceID) || len(r.record.CodeMerges) >= 32 || r.record.Phase != "awaiting_review" || !r.record.reviewHandedOff() || !r.record.LocalSettled || r.record.DeliveryID != input.DeliveryID {
+		return codeapi.ErrConflict
+	}
+	a := r.record.currentAcceptance()
+	if a == nil || a.ID != input.AcceptanceID || a.Decision != "accepted" || a.Subject == nil || a.Subject.Stage != codeapi.VerifyAuthor {
+		return rejected(codeapi.ErrConflict, ReasonAcceptanceStale, "acceptance_id", "Merge needs the latest independent accepted conclusion on this exact author version and Review snapshot.", id)
+	}
+	before := cloneExecution(r.record)
+	m := CodeMerge{Assignment: r.assignment, Bindings: r.host.Code.Bindings, BindingID: r.host.Code.BindingID, By: by, Revision: revision, Input: input, State: codeapi.MergePending, Request: codeapi.MergeRequest{RequestID: id, Expected: *before.currentCodeReview(), Strategy: codeapi.MergeCommit}}
+	use, finish, err := r.codeInspection(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	if !r.host.Code.Merges.reserve(m) {
+		return mergeTargetBusy(id)
+	}
+	// All preflight I/O runs after target reservation and outside Runner.mu.
+	r.mu.Unlock()
+	observed, grant, err := r.inspectCodeCandidate(use, before, taskapi.MergeReview)
+	if err == nil && r.host.CheckTechnical != nil {
+		// Recheck local admission after potentially slow reads, without
+		// acquiring a Room/manager lock beneath Runner.mu.
+		err = r.host.CheckTechnical()
+	}
+	r.mu.Lock()
+	if err == nil && (use.Err() != nil || r.record.ControlRevision != before.ControlRevision || r.record.AcceptanceEpoch != before.AcceptanceEpoch || r.record.DeliveryID != before.DeliveryID || !r.record.LocalSettled) {
+		err = codeapi.ErrConflict
+	}
+	if err == nil {
+		err = r.codeTechnicalSafety(id)
+	}
+	if err == nil {
+		err = r.mergeAuthorization()
+	}
+	if err == nil {
+		err = r.acceptAuthority(grant)
+	}
+	if err == nil {
+		r.record.CodeReviewObservation = &observed
+		a = r.record.currentAcceptance()
+		if a == nil || a.ID != input.AcceptanceID || !observed.MergeAllowed {
+			err = codeapi.ErrConflict
+		}
+	}
+	if err != nil {
+		r.host.Code.Merges.release(m)
+		if errors.Is(err, codeapi.ErrConflict) || errors.Is(err, taskapi.ErrOwnershipLost) {
+			r.record.AcceptanceEpoch++
+			if saveErr := r.save(); saveErr != nil {
+				return saveErr
+			}
+		}
+		return err
+	}
+	m.Request.Expected = observed.Snapshot // actual preflight tip, never called actual merge input
+	r.record.CodeMerges = append(r.record.CodeMerges, m)
+	if err = r.save(); err != nil {
+		return err
+	} // retain reservation; inspect only
+	index := len(r.record.CodeMerges) - 1
+	r.mu.Unlock()
+	result, err := r.host.Code.Reviews.Merge(use, m.Request)
+	if err == nil {
+		err = r.checkMergeResult(use, m, result)
+	}
+	r.mu.Lock()
+	return r.saveMergeResult(index, m, result, err)
+}
+
+func (r *Runner) checkMergeResult(ctx context.Context, m CodeMerge, result codeapi.MergeResult) error {
+	q := m.Request
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if result.RequestID != q.RequestID || !result.Snapshot.SameVersion(q.Expected) || result.AuthorHead != q.Expected.Head || !freshCode(result.ObservedAt) {
+		return codeapi.ErrConflict
+	}
+	switch result.State {
+	case codeapi.MergePending, codeapi.MergeRejected, codeapi.MergeUnknown:
+		if result.Result != nil {
+			return codeapi.ErrConflict
+		}
+		return nil
+	case codeapi.MergeApplied:
+		if result.Result == nil || result.Result.Repository != q.Expected.Head.Repository || !codeText(result.Result.ID) || result.TargetBefore.Repository != q.Expected.Head.Repository || !codeText(result.TargetBefore.ID) {
+			return codeapi.ErrConflict
+		}
+		// Both actual parents must be present in the result. Mere object
+		// existence and a current branch read are not a merge receipt.
+		required := []codeapi.VersionRef{result.AuthorHead, result.TargetBefore}
+		proof, err := r.host.Code.Repository.Contains(ctx, codeapi.ContainmentRequest{Version: *result.Result, Required: required})
+		if err != nil {
+			return err
+		}
+		if proof.Version != *result.Result || !reflect.DeepEqual(proof.Required, required) || !proof.Contains || !freshCode(proof.ObservedAt) {
+			return codeapi.ErrConflict
+		}
+		return nil
+	default:
+		return codeapi.ErrConflict
+	}
+}
+
+// Called under mu. Actual facts survive a concurrent pause/stop or ended
+// authority. No follow-on write, model resume, finish or dependency release.
+func (r *Runner) saveMergeResult(index int, m CodeMerge, result codeapi.MergeResult, err error) error {
+	current := &r.record.CodeMerges[index]
+	if !r.mergeMatches(*current) || !reflect.DeepEqual(current.Request, m.Request) {
+		return codeapi.ErrConflict
+	}
+	if err != nil {
+		current.State, current.Receipt = codeapi.MergeUnknown, nil
+		if errors.Is(err, codeapi.ErrNotApplied) {
+			current.State = codeapi.MergeRejected
+		}
+	} else {
+		if result.Result != nil {
+			version := *result.Result
+			result.Result = &version
+		}
+		current.State, current.Receipt = result.State, &result
+	}
+	if saveErr := r.save(); saveErr != nil {
+		current.State, current.Receipt = codeapi.MergeUnknown, nil
+		return saveErr
+	}
+	if current.State == codeapi.MergeApplied || current.State == codeapi.MergeRejected {
+		r.host.Code.Merges.release(m)
+	}
+	if current.State == codeapi.MergeApplied {
+		return nil
+	}
+	return mergeStatus(m.Request.RequestID, current.State, err)
+}
+
+func (r *Runner) reconcileMerges(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := range r.record.CodeMerges {
+		m := r.record.CodeMerges[i]
+		if m.State == codeapi.MergeRejected || m.State == codeapi.MergeApplied && m.Receipt != nil {
+			continue
+		}
+		if !r.mergeMatches(m) || r.host.Code.Merges == nil || !r.host.Code.Merges.reserve(m) {
+			return codeapi.ErrConflict
+		}
+		if r.host.CheckRecovery != nil {
+			r.mu.Unlock()
+			err := r.host.CheckRecovery(ctx)
+			r.mu.Lock()
+			if err != nil {
+				return err
+			}
+		}
+		use, finish, err := r.codeInspection(ctx)
+		if err != nil {
+			return err
+		}
+		r.mu.Unlock()
+		result, err := r.host.Code.Reviews.InspectMerge(use, m.Request)
+		if err == nil {
+			err = r.checkMergeResult(use, m, result)
+		}
+		r.mu.Lock()
+		err = r.saveMergeResult(i, m, result, err)
+		finish()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}

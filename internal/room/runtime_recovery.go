@@ -158,7 +158,7 @@ func (m *roomManager) runtimeRecoveryNeeded(owner RoomIdentity) (bool, error) {
 			if e != nil && !errors.Is(e, os.ErrNotExist) {
 				return false, e
 			}
-			if e == nil && !run.Terminal() {
+			if e == nil && !run.CodingEnded() {
 				needed = true
 			}
 		}

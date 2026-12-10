@@ -37,20 +37,34 @@ func taskAPIPath(repo string) string {
 // TaskHTTPFromPrepared consumes only the already verified private snapshot.
 // Callers must use it within the preparation callback, before private cleanup.
 func TaskHTTPFromPrepared(origin, repo string, values map[string]string, transport http.RoundTripper) (TaskHTTPExecute, error) {
-	if !validInstance(origin) || !validRepository(repo) || values["instance"] != origin {
+	if !validRepository(repo) {
 		return nil, ErrTaskRequest
+	}
+	secret, err := preparedScionCredential(origin, values)
+	if err != nil {
+		return nil, err
+	}
+	return taskHTTPForCredential(origin, repo, secret, transport), nil
+}
+
+func preparedScionCredential(origin string, values map[string]string) (string, error) {
+	if !validInstance(origin) || values["instance"] != origin {
+		return "", ErrTaskRequest
 	}
 	f, err := os.Open(values["credentials_file"])
 	if err != nil {
-		return nil, ErrTaskUnavailable
+		return "", ErrTaskUnavailable
 	}
 	b, readErr := io.ReadAll(io.LimitReader(f, (1<<20)+1))
 	closeErr := f.Close()
 	var credentials map[string]string
 	if readErr != nil || closeErr != nil || len(b) > 1<<20 || json.Unmarshal(b, &credentials) != nil || !platform.ValidCredential(credentials[origin]) {
-		return nil, ErrTaskUnavailable
+		return "", ErrTaskUnavailable
 	}
-	secret := credentials[origin]
+	return credentials[origin], nil
+}
+
+func taskHTTPForCredential(origin, repo, secret string, transport http.RoundTripper) TaskHTTPExecute {
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	base := taskAPIPath(repo)
 	return func(ctx context.Context, method, path string, q url.Values, body []byte) (TaskHTTPResponse, error) {
@@ -84,7 +98,7 @@ func TaskHTTPFromPrepared(origin, repo string, values map[string]string, transpo
 			return TaskHTTPResponse{}, ErrTaskResponse
 		}
 		return TaskHTTPResponse{Status: response.StatusCode, Data: data}, nil
-	}, nil
+	}
 }
 
 type taskCloseBody struct {
@@ -194,6 +208,8 @@ type taskRESTIssue struct {
 	ParentNumber            taskProtoInt `json:"parentNumber"`
 	Created                 taskProtoInt `json:"createdAtMs"`
 	Updated                 taskProtoInt `json:"updatedAtMs"`
+	Closed                  taskProtoInt `json:"closedAtMs"`
+	ClosedBy                string       `json:"closedBy"`
 	DeferUntil              taskProtoInt `json:"deferUntilMs"`
 	Relations               []struct {
 		Kind, Repo  string
@@ -240,7 +256,7 @@ func taskRESTState(s string) string {
 	return ""
 }
 func (r taskRESTIssue) issue(repo string) (TaskIssue, error) {
-	i := TaskIssue{rest: true, Repo: r.Repo, Number: int64(r.Number), Title: r.Title, Body: r.Body, Acceptance: r.Acceptance, DesignDoc: r.DesignDoc, State: taskRESTState(r.State), CloseReason: r.CloseReason, Kind: r.Kind, ParentRepo: r.ParentRepo, ParentNumber: int64(r.ParentNumber), Created: int64(r.Created), Updated: int64(r.Updated), DeferUntil: int64(r.DeferUntil), AwaitingIndependentReview: r.AwaitingIndependentReview}
+	i := TaskIssue{rest: true, Repo: r.Repo, Number: int64(r.Number), Title: r.Title, Body: r.Body, Acceptance: r.Acceptance, DesignDoc: r.DesignDoc, State: taskRESTState(r.State), CloseReason: r.CloseReason, Kind: r.Kind, ParentRepo: r.ParentRepo, ParentNumber: int64(r.ParentNumber), Created: int64(r.Created), Updated: int64(r.Updated), Closed: int64(r.Closed), ClosedBy: r.ClosedBy, DeferUntil: int64(r.DeferUntil), AwaitingIndependentReview: r.AwaitingIndependentReview}
 	relations := make([]TaskRelation, 0, len(r.Relations))
 	seen := map[string]bool{}
 	for _, edge := range r.Relations {

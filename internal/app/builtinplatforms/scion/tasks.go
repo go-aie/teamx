@@ -200,7 +200,9 @@ func bindTaskFacts(access platforms.SelectionAccess, root taskapi.TaskRef) (*Tas
 
 func taskSource() *platforms.TaskSource {
 	return &platforms.TaskSource{
-		ResolveTaskURL: resolveTaskURL,
+		Authority:          retainedAuthority,
+		SafeCodeCompletion: true,
+		ResolveTaskURL:     resolveTaskURL,
 		TaskURL: func(ref taskapi.TaskRef) string {
 			return ref.Instance + "/" + ref.Scope + "/issues/" + url.PathEscape(ref.NativeID)
 		},

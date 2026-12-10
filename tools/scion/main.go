@@ -140,8 +140,9 @@ func nativeEnvironment(source []string, private string, runtime bool) []string {
 		}
 	}
 	if runtime {
-		// Only the explicitly selected isolated service path supplies this
-		// marker. Preserve native defaults and the credential-free probe.
+		// Only service-selected execution supplies this extra-CA marker.
+		// Backend isolation is selected separately. Preserve native defaults
+		// and the credential-free probe.
 		if envValue(source, "TEAMX_SCION_ISOLATED") == "1" {
 			if ca := envValue(source, "SCION_TLS_CA_FILE"); ca != "" {
 				env = append(env, "SCION_TLS_CA_FILE="+ca)

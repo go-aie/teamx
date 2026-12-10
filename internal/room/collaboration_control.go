@@ -27,6 +27,7 @@ type collaborationControlReceipt struct {
 	Done               bool                              `json:"done"`
 }
 type collaborationControl struct {
+	EpicPreparation *collaborationEpicPreparation `json:"epic_preparation,omitempty"`
 	LeadPreparation *collaborationLeadPreparation `json:"lead_preparation,omitempty"`
 	RoomIdentity
 	Version            int                                    `json:"version"`
@@ -76,6 +77,13 @@ func (m *roomManager) loadCollaborationControl(id RoomIdentity) (collaborationCo
 			}
 		}
 	}
+	if e == nil && v.EpicPreparation != nil {
+		p := v.EpicPreparation
+		if !safeMembershipID(p.RequestID) || len(p.BindingID) != 64 || p.Base.ID == "" || p.Base.Repository != p.Branch.Repository || p.Branch.Name == "" ||
+			(p.State != "pending" && p.State != "unknown" && p.State != "prepared") || p.State == "prepared" && p.ObservedAt.IsZero() {
+			e = ErrIdentity
+		}
+	}
 	return v, e
 }
 func (m *roomManager) saveCollaborationControl(v collaborationControl) error {
@@ -97,7 +105,7 @@ func (m *roomManager) collaborationStartAllowed(id RoomIdentity, task taskapi.Ta
 	if v.Ended || v.Paused || v.DispatchPaused || v.Pending != "" || slices.Contains(v.Stopped, task) {
 		return ErrBusy
 	}
-	if v.LeadPreparation != nil {
+	{
 		entry, err := m.workspaceRoom(id)
 		if err != nil {
 			return err
@@ -106,10 +114,13 @@ func (m *roomManager) collaborationStartAllowed(id RoomIdentity, task taskapi.Ta
 		if err != nil {
 			return err
 		}
-		if c.Collaboration == nil || !v.LeadPreparation.matches(c.Collaboration.Definition) {
+		if c.Collaboration == nil || !m.collaborationEpicReady(c, v) || (v.LeadPreparation != nil && !v.LeadPreparation.matches(c.Collaboration.Definition)) {
 			return ErrIdentity
 		}
-		if reason := m.collaborationLeadToolReasonLocked(c.Collaboration.Definition); reason != "" {
+		if c.Collaboration.Definition.CodePolicy != nil && v.LeadPreparation == nil {
+			return collaborationLeadPreparationError("lead_preparation_not_recorded")
+		}
+		if reason := m.collaborationLeadToolReasonLocked(c.Collaboration.Definition); v.LeadPreparation != nil && reason != "" {
 			return collaborationLeadPreparationError(reason)
 		}
 	}
@@ -129,6 +140,15 @@ func (m *roomManager) controlCollaborationFromSource(ctx context.Context, req co
 }
 
 func (m *roomManager) controlCollaborationWithDeletion(ctx context.Context, req collaborationExecutionRequest, source *collaborationSourceEndRequest, deletion *collaborationDeletionRecord) (collaborationControl, error) {
+	if req.Action == "authorize_final" {
+		_, err := m.collaborationExecutionOperation(context.Background(), req, "authorize_final")
+		if err != nil {
+			return collaborationControl{}, err
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.loadCollaborationControl(req.RoomIdentity)
+	}
 	m.mu.Lock()
 	var authorization *collaborationSourceAuthorization
 	if source != nil {
@@ -273,9 +293,13 @@ func (m *roomManager) controlCollaborationWithDeletion(ctx context.Context, req 
 				m.mu.Unlock()
 				return v, err
 			}
-			if c.Workspace == nil || c.Workspace.Repository == nil || c.Workspace.Binding == nil {
+			if !m.collaborationEpicReady(c, v) || c.Workspace == nil || c.Workspace.Repository == nil || c.Workspace.Binding == nil {
 				m.mu.Unlock()
 				return v, ErrConflict
+			}
+			if c.Collaboration.Definition.CodePolicy != nil && (v.LeadPreparation == nil || !v.LeadPreparation.matches(c.Collaboration.Definition) || m.collaborationLeadToolReasonLocked(c.Collaboration.Definition) != "") {
+				m.mu.Unlock()
+				return v, collaborationLeadPreparationError("lead_preparation_unavailable")
 			}
 			found := false
 			for _, p := range c.Collaboration.WorkerPresets {
@@ -373,7 +397,7 @@ func (m *roomManager) controlCollaborationWithDeletion(ctx context.Context, req 
 				return v, err
 			}
 			terminating := req.Action == "end" || req.Action == "stop_task"
-			if terminating && run.CanArchive() || !terminating && run.Terminal() {
+			if terminating && run.CanArchive() || !terminating && run.CodingEnded() {
 				continue
 			}
 			if req.Action == "continue" && slices.Contains(v.Stopped, a.Task) {

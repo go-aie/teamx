@@ -1,0 +1,579 @@
+//go:build e2e
+
+package room
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"encoding/pem"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/app/platforms"
+	executioncommand "github.com/go-aie/teamx/internal/execution/command"
+	"github.com/go-aie/teamx/internal/platform"
+	native "github.com/go-aie/teamx/internal/platform/scion"
+	"github.com/go-aie/teamx/internal/platform/tool"
+	"golang.org/x/net/http2"
+)
+
+// Real authenticated entry, Account Calls, Workspace, Runner and official
+// Core/Hub. Deterministic author/verifier actions replace the model, reserved
+// for P4. Only an explicitly supplied disposable loopback fixture may be used.
+func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
+	path := os.Getenv("TEAMX_SCION_TEST_ISOLATED_CONFIG")
+	if path == "" {
+		t.Skip("explicit isolated official Core/Hub fixture required")
+	}
+	var config struct{ Core, Hub, Credentials, CLI, Subject, Root string }
+	b, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(b, &config) != nil || config.Subject != "probe-author" {
+		t.Fatal("invalid isolated configuration")
+	}
+	for _, address := range []string{config.Core, config.Hub} {
+		u, e := url.Parse(address)
+		if e != nil || u.Scheme != "http" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || net.ParseIP(u.Hostname()) == nil || !net.ParseIP(u.Hostname()).IsLoopback() || u.Port() == "" {
+			t.Fatal("disposable loopback backend required")
+		}
+	}
+	core, _ := url.Parse(config.Core)
+	hub, _ := url.Parse(config.Hub)
+	backend := &http2.Transport{AllowHTTP: true, DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}}
+	defer backend.CloseIdleConnections()
+	proxy := httputil.NewSingleHostReverseProxy(core)
+	proxy.Transport = backend
+	proxy.Director = func(r *http.Request) {
+		target := core
+		if strings.HasPrefix(r.URL.Path, "/api/v1/") || strings.HasPrefix(r.URL.Path, "/scion.hub.") {
+			target = hub
+		}
+		r.URL.Scheme, r.URL.Host, r.Host = target.Scheme, target.Host, target.Host
+	}
+	server := httptest.NewUnstartedServer(proxy)
+	certificate, caPEM := codeEntryFixtureTLS(t)
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	origin := server.URL
+	private, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(private, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ca := filepath.Join(private, "ca.pem")
+	if err := os.WriteFile(ca, caPEM, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var credentials map[string]string
+	b, err = os.ReadFile(config.Credentials)
+	if err != nil || json.Unmarshal(b, &credentials) != nil || credentials[config.Core] == "" {
+		t.Fatal("fixture credential unavailable")
+	}
+	credential := filepath.Join(private, "credentials.json")
+	b, _ = json.Marshal(map[string]string{origin: credentials[config.Core]})
+	if err := os.WriteFile(credential, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(dir string, args ...string) []byte {
+		t.Helper()
+		if dir != "" {
+			args = append([]string{"-C", dir}, args...)
+		}
+		cmd := exec.CommandContext(t.Context(), config.CLI, args...)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + private, "SCION_ENDPOINT=" + origin, "SCION_HUB=" + origin, "SCION_CREDENTIALS_FILE=" + credential, "SCION_TLS_CA_FILE=" + ca, "SCION_NO_DAEMON=1"}
+		var out, diagnostic bytes.Buffer
+		cmd.Stdout = &out
+		cmd.Stderr = &diagnostic
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("native %v: %v; %s; %s", args, err, out.String(), diagnostic.String())
+		}
+		return out.Bytes()
+	}
+	stamp := strconv.FormatInt(time.Now().UnixNano(), 10)
+	repo := "probe/entry-" + stamp
+	command := func(args ...string) []byte { return run("", append([]string{"--json", "--repo", repo}, args...)...) }
+	run("", "--json", "repo", "create", repo)
+	root := taskapi.TaskRef{Provider: "scion", Instance: origin, Scope: repo}
+	newTask := func(name, kind, parent string) taskapi.TaskRef {
+		args := []string{"issue", "create", name, "--kind", kind, "--body", "Isolated deterministic entry integration", "--idempotency-key", stamp + "-" + name}
+		if parent != "" {
+			args = append(args, "--parent", parent)
+		}
+		var issue native.TaskIssue
+		if json.Unmarshal(command(args...), &issue) != nil || issue.Number == 0 {
+			t.Fatal("fixture task creation")
+		}
+		r := root
+		r.NativeID = strconv.FormatInt(issue.Number, 10)
+		return r
+	}
+	root = newTask("epic", "epic", "")
+	first := newTask("first", "task", root.NativeID)
+	final := newTask("final", "task", root.NativeID)
+	command("issue", "dep", "add", final.NativeID, "--blocked-by", first.NativeID)
+	m := activationTestManager(t)
+	m.defaultRuntime = m.teams["software-development"].Runtime
+	m.config.environment = append(os.Environ(), "TEAMX_SCION_TLS_CA_FILE="+ca)
+	var closeWrites, mergeWrites atomic.Int32
+	nativeHTTP := server.Client().Transport
+	m.platformHTTP = workspaceHTTPFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodPatch {
+			closeWrites.Add(1)
+		}
+		if strings.HasSuffix(r.URL.Path, "/land") {
+			mergeWrites.Add(1)
+		}
+		return nativeHTTP.RoundTrip(r)
+	})
+	// Fixture-only CA injection, with the real binary and original process owner.
+	// No product TLS/credential policy is relaxed for loopback acceptance.
+	connection := m.connectionProviders["scion"]
+	originalProgram := connection.Runtime.Program
+	fixtureProgram := func(e platforms.ConnectionEnvironment, p *platform.CLIProfile) (tool.Definition, error) {
+		d, err := originalProgram(e, p)
+		d.TempRoot = private
+		d.Execute = func(ctx context.Context, r executioncommand.Request) executioncommand.Result {
+			cmd := exec.CommandContext(ctx, r.Executable, r.Args...)
+			cmd.Dir = r.Directory
+			cmd.Env = append(r.Environment, "SCION_TLS_CA_FILE="+ca)
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = r.Stdin, r.Stdout, r.Stderr
+			err := cmd.Run()
+			code := 0
+			if err != nil {
+				code = 1
+			}
+			if cmd.ProcessState != nil {
+				code = cmd.ProcessState.ExitCode()
+			}
+			return executioncommand.Result{ExitCode: code, Settled: true}
+		}
+		return d, err
+	}
+	connection.Runtime.Program = fixtureProgram
+	connection.Runtime.VerifyIdentity = func(ctx context.Context, e platforms.ConnectionEnvironment, origin string, p platform.CLIProfile) platform.Validation {
+		d, err := fixtureProgram(e, &p)
+		if err != nil {
+			return platform.Validation{Status: "failed"}
+		}
+		v := native.VerifyProfile(ctx, e.DataRoot, origin, p, d)
+		if v.Status != "valid" {
+			t.Log("fixture verification", v.ErrorCode, "root matches", e.DataRoot == m.store.dir, "private matches", d.TempRoot == private)
+		}
+		return v
+	}
+	connection.VerifyProfile = func(ctx context.Context, origin string, p platform.CLIProfile) platform.Validation {
+		return connection.Runtime.VerifyIdentity(ctx, m.connectionEnvironment(), origin, p)
+	}
+	m.connectionProviders["scion"] = connection
+	var factories []platforms.Factory
+	for _, definition := range m.platformCatalog.Definitions() {
+		if definition.Type.Provider == "scion" {
+			w := *definition.Workspace
+			originalExecute := w.Execute
+			w.Execute = func(ctx context.Context, h platforms.WorkspaceHost, dir string, env map[string]string, bin string, args ...string) ([]byte, error) {
+				originalRun := h.Run
+				h.Run = func(ctx context.Context, dir string, env map[string]string, bin string, args ...string) ([]byte, error) {
+					env["SCION_TLS_CA_FILE"] = ca
+					return originalRun(ctx, dir, env, bin, args...)
+				}
+				return originalExecute(ctx, h, dir, env, bin, args...)
+			}
+			definition.Workspace = &w
+		}
+		factories = append(factories, func() platforms.Definition { return definition })
+	}
+	m.platformCatalog, err = platforms.NewCatalog(factories...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.workspaceRun = func(ctx context.Context, dir string, env map[string]string, bin string, args ...string) ([]byte, error) {
+		env["SCION_TLS_CA_FILE"] = ca
+		return runPreparation(ctx, dir, env, bin, args...)
+	}
+	m.factory = func(dir, id string, c serviceConfig) (*service, error) {
+		var svc *service
+		f := controlledActivationFactory(func(member MemberIdentity, ctx context.Context) error {
+			if svc.collaborationWorker(member) != nil {
+				if err := consumeDispatchHandoff(svc, member, ctx); err != nil {
+					return err
+				}
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		}, nil)
+		var e error
+		svc, e = f(dir, id, c)
+		return svc, e
+	}
+	source := managerCreate(t, m, "code-entry-source")
+	sourceService := openRoomOK(t, m, source, "open-code-source")
+	managedPost(t, m, sourceService, "Authorize isolated code workflow including Epic and final target writes")
+	state, err := sourceService.store.LoadRoom()
+	if err != nil {
+		t.Fatal(err)
+	}
+	access, _, _ := accessFixture(t)
+	m.config.access = access
+	profile := &platform.CLIProfile{Version: 1, Brand: "scion", Profile: strings.Repeat("c", 32), CLIVersion: native.CLIVersion, Executable: config.CLI}
+	savedCredential := filepath.Join(m.store.dir, "scion-profiles", profile.Profile, "credentials.json")
+	if err := os.MkdirAll(filepath.Dir(savedCredential), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(savedCredential, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	account := platformTestSave(t, m, managedPlatformRequest{ServiceEpoch: m.epoch, Caller: humanCaller, ID: strings.Repeat("d", 32), Name: "Isolated code entry", Provider: "scion", URL: origin, CLIProfile: profile})
+	probePrivate := filepath.Join(private, "snapshot-check")
+	if err := os.Mkdir(probePrivate, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := native.Snapshot(m.store.dir, origin, *profile, probePrivate); err != nil {
+		t.Fatal("explicit credential snapshot", err)
+	}
+	account = verifyScion(t, m, account)
+	a := codeapi.AccessRef{SpaceID: access.space.SpaceID, PlatformID: account.ID, PlatformVersion: account.Version}
+	repository := codeapi.RepositoryRef{Provider: "scion", Instance: origin, RepositoryID: repo}
+	policy := &collaboration.CodePolicy{Version: collaboration.CodePolicyVersion, Bindings: codeapi.Bindings{Task: codeapi.TaskBinding{Provider: "scion", Instance: origin, Scope: repo, Access: a}, Repository: codeapi.RepositoryBinding{Repository: repository, Kind: "scion", Access: a}, Review: codeapi.ReviewBinding{Provider: "scion", Instance: origin, Scope: repo, Repository: repository, Access: a}}, Target: codeapi.BranchRef{Repository: repository, Name: "main"}, Epic: codeapi.BranchRef{Repository: repository, Name: "epics/entry"}, TaskBranchPrefix: "tasks/entry/", Strategy: codeapi.MergeCommit, Authorization: collaboration.CodeAuthorization{Source: source.RoomIdentity, SourceSeq: state.LatestSeq, HumanID: humanCaller.ID, CreateEpic: true, MergeEpic: true, MergeFinal: true}}
+	in := collaborationSelection{SourceSeq: state.LatestSeq, Root: root, Integration: final, PlatformID: account.ID, PlatformVersion: account.Version, CodePolicy: policy, MaxParallelWorkers: 1}
+	caller := agentCallerIdentity(MemberIdentity{RoomIdentity: source.RoomIdentity, AgentID: state.Members[0].AgentID, MembershipID: state.Members[0].MembershipID})
+	_, env := collaborationDiagnosticEndpoint(t, m, sourceService, caller, func(h http.Handler) http.Handler { return h })
+	optionsBody, _ := json.Marshal(map[string]any{"source_seq": in.SourceSeq})
+	var optionsOut bytes.Buffer
+	if err := runCollaborationCLI(t.Context(), []string{"plan"}, bytes.NewReader(optionsBody), &optionsOut, &optionsOut, func(k string) string { return env[k] }); err != nil {
+		t.Fatal("discover exact code access", err)
+	}
+	var options struct {
+		SpaceID string `json:"space_id"`
+	}
+	if json.Unmarshal(optionsOut.Bytes(), &options) != nil || options.SpaceID == "" {
+		t.Fatal("public plan omitted access identity")
+	}
+	policy.Bindings.Task.Access.SpaceID = options.SpaceID
+	policy.Bindings.Repository.Access.SpaceID = options.SpaceID
+	policy.Bindings.Review.Access.SpaceID = options.SpaceID
+	body, _ := json.Marshal(in)
+	cli := func(action string) []byte {
+		t.Helper()
+		args := []string{action}
+		if action == "launch" {
+			args = append(args, "--id", "code-entry-launch")
+		}
+		var out bytes.Buffer
+		if e := runCollaborationCLI(t.Context(), args, bytes.NewReader(body), &out, &out, func(k string) string { return env[k] }); e != nil {
+			t.Fatal(action, e, out.String())
+		}
+		return out.Bytes()
+	}
+	var report collaboration.CodePreflight
+	if json.Unmarshal(cli("plan"), &report) != nil || report.Check() != nil {
+		t.Fatal("actual combination preflight", report)
+	}
+	var launch collaborationLaunchView
+	if json.Unmarshal(cli("launch"), &launch) != nil || launch.Status != "dispatch_enabled" || launch.Room == nil || launch.Epic == nil || launch.Epic.State != "prepared" {
+		t.Fatal("formal launch", launch)
+	}
+	room := *launch.Room
+	t.Log("formal entry launched", room.RoomID, first.NativeID, final.NativeID)
+	// The original launch ID recovers the same Room and startup evidence.
+	var replay collaborationLaunchView
+	if json.Unmarshal(cli("launch"), &replay) != nil || replay.Room == nil || replay.Room.RoomIdentity != room.RoomIdentity {
+		t.Fatal("launch replay", replay)
+	}
+	waitTask := func(task taskapi.TaskRef) *collaboration.Runner {
+		t.Helper()
+		deadline := time.Now().Add(35 * time.Second)
+		for time.Now().Before(deadline) {
+			m.mu.Lock()
+			svc, _ := m.runtimeServiceLocked(room.RoomIdentity)
+			m.mu.Unlock()
+			if svc != nil {
+				for _, r := range svc.collaborationExecutions() {
+					e := r.Snapshot()
+					if e.Assignment.Task == task && r.Admitted() && e.HandoffSeq != 0 {
+						return r
+					}
+				}
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		p, e := m.readCollaborationProgress(t.Context(), room.RoomIdentity)
+		t.Fatal("task did not enter original Runner", task, p, e)
+		return nil
+	}
+	operate := func(r *collaboration.Runner, action, id string, caller Caller, change func(*collaborationExecutionRequest)) collaboration.ExecutionView {
+		t.Helper()
+		e := r.Snapshot()
+		m.mu.Lock()
+		service, _ := m.runtimeServiceLocked(room.RoomIdentity)
+		m.mu.Unlock()
+		q := collaborationExecutionRequest{ServiceInfo: service.info, Caller: caller, AssignmentID: e.Assignment.ID, OperationID: id, ExpectedRevision: e.Revision}
+		if change != nil {
+			change(&q)
+		}
+		// Authority maintenance may advance the execution revision between the
+		// snapshot and HTTP admission. Only an explicit pre-write revision
+		// refusal permits refreshing that observation; never retry an unknown
+		// mutation or change the original business payload.
+		for attempt := 0; attempt < 3; attempt++ {
+			response := managerHTTP(m, "/v1/collaboration/"+action, q)
+			if response.Code == http.StatusOK {
+				var view collaboration.ExecutionView
+				if json.Unmarshal(response.Body.Bytes(), &view) != nil {
+					t.Fatal("invalid public execution response")
+				}
+				return view
+			}
+			var failure apiError
+			if json.Unmarshal(response.Body.Bytes(), &failure) != nil || failure.Reason != "execution_revision_conflict" || failure.Outcome != "not_applied" {
+				t.Fatal(action, response.Code, response.Body.String())
+			}
+			q.ExpectedRevision = r.Snapshot().Revision
+		}
+		t.Fatal("execution observation did not stabilize", action)
+		return collaboration.ExecutionView{}
+	}
+	var completed []collaboration.Execution
+	for index, task := range []taskapi.TaskRef{first, final} {
+		r := waitTask(task)
+		initial := r.Snapshot()
+		directory := initial.CodePreparation.Request.Directory
+		worker := agentCallerIdentity(initial.Assignment.Worker)
+		lead := agentCallerIdentity(r.Lead())
+		by := "agent:" + lead.ID + "/" + lead.MembershipID
+		if index == 1 {
+			if len(initial.CodePreparation.Dependencies) != 1 || initial.CodePreparation.Dependencies[0].Result != *completed[0].CodeMerges[0].Receipt.Result {
+				t.Fatal("dependency result lost")
+			}
+			if b, err := os.ReadFile(filepath.Join(directory, "proof-first.txt")); err != nil || string(b) != "reworked\n" {
+				t.Fatal("downstream tree omitted required actual result", err)
+			}
+		}
+		file := "proof-first.txt"
+		if index == 1 {
+			file = "proof-final.txt"
+		}
+		// Exact author changes are deterministic fixture work, using the same member
+		// Workspace. Publishing/Review/finish/merge all go through production APIs.
+		publishDelivery := func(round int, supersedes string) collaboration.Execution {
+			t.Helper()
+			content := "initial\n"
+			if round == 2 {
+				content = "reworked\n"
+			}
+			if index == 1 {
+				content = "final\n"
+			}
+			if err := os.WriteFile(filepath.Join(directory, file), []byte(content), 0600); err != nil {
+				t.Fatal(err)
+			}
+			run(directory, "add", file)
+			run(directory, "commit", "-m", file+strconv.Itoa(round), "--author", "Probe <probe@example.invalid>")
+			var rev struct{ ID string }
+			if json.Unmarshal(run(directory, "--json", "rev-parse", "HEAD"), &rev) != nil || rev.ID == "" {
+				t.Fatal("author head")
+			}
+			suffix := strconv.Itoa(index) + "-" + strconv.Itoa(round)
+			operate(r, "publish", "publish-"+suffix, worker, func(q *collaborationExecutionRequest) {
+				q.Publish = &collaboration.PublishInput{ExpectedHead: codeapi.VersionRef{Repository: repository, ID: rev.ID}}
+			})
+			e := r.Snapshot()
+			publication := e.CodePublications[len(e.CodePublications)-1]
+			operate(r, "review", "review-"+suffix, worker, func(q *collaborationExecutionRequest) {
+				q.Review = &collaboration.ReviewInput{PublicationID: publication.Request.RequestID, Title: "Isolated author " + suffix, Body: "Deterministic entry integration"}
+			})
+			e = r.Snapshot()
+			snapshot := e.CodeReviews[len(e.CodeReviews)-1].Snapshot
+			operate(r, "delivery", "delivery-"+suffix, worker, func(q *collaborationExecutionRequest) {
+				q.SupersedesDeliveryID = supersedes
+				q.Delivery = &taskapi.Delivery{Base: e.Baseline, Dependencies: e.Dependencies, Branch: publication.Request.Branch.Name, Commit: snapshot.Head.ID, ReviewID: snapshot.Review.NativeID, PublicationID: publication.Request.RequestID, ReviewSnapshot: snapshot, Changes: []string{file}, VerificationRefs: []string{"fixture author wrote and read exact file"}}
+			})
+			return r.Snapshot()
+		}
+		verify := func(branch string, version codeapi.VersionRef, label string) {
+			t.Helper()
+			path := filepath.Join(private, label)
+			run("", "clone", origin+"/"+repo, path, "--ref", branch)
+			var rev struct{ ID string }
+			if json.Unmarshal(run(path, "--json", "rev-parse", "HEAD"), &rev) != nil || rev.ID != version.ID {
+				t.Fatal("independent exact version", rev.ID, version.ID)
+			}
+			b, e := os.ReadFile(filepath.Join(path, file))
+			if e != nil || len(b) == 0 {
+				t.Fatal("independent actual tree", e)
+			}
+			if index == 1 {
+				b, e = os.ReadFile(filepath.Join(path, "proof-first.txt"))
+				if e != nil || string(b) != "reworked\n" {
+					t.Fatal("final result omitted prior work", e)
+				}
+			}
+		}
+		accept := func(id, decision string, result bool) {
+			t.Helper()
+			e := r.Snapshot()
+			snapshot := *e.Delivery.ReviewSnapshot
+			version := snapshot.Head
+			stage := codeapi.VerifyAuthor
+			mergeID := ""
+			if result {
+				m := e.CodeMerges[len(e.CodeMerges)-1]
+				snapshot = m.Receipt.Snapshot
+				version = *m.Receipt.Result
+				stage = codeapi.VerifyResult
+				mergeID = m.Request.RequestID
+			}
+			branch := e.Delivery.Branch
+			if result {
+				branch = snapshot.Target.Branch.Name
+			}
+			verify(branch, version, "verify-"+id)
+			operate(r, "acceptance", id, lead, func(q *collaborationExecutionRequest) {
+				q.Acceptance = &collaboration.AcceptanceInput{DeliveryID: e.DeliveryID, DeliveryDigest: collaboration.DeliveryDigest(task, e.Delivery), Decision: decision, Subject: &codeapi.VerificationSubject{Stage: stage, Snapshot: snapshot, Version: version, MergeRequestID: mergeID}, Checks: []collaboration.AcceptanceCheck{{Commit: version.ID, Description: "Independent clone checked exact version and actual files", Result: "passed", Source: "independent_execution", Executor: by, Evidence: []string{"actual isolated independent clone and file read"}, Required: true}}, Summary: "Exact independent fixture verification"}
+			})
+		}
+		finish := func(id, acceptance string, action taskapi.Action) {
+			t.Helper()
+			e := r.Snapshot()
+			operate(r, "finish", id, lead, func(q *collaborationExecutionRequest) {
+				q.Action = action
+				q.DeliveryID = e.DeliveryID
+				q.AcceptanceID = acceptance
+			})
+		}
+		firstDelivery := publishDelivery(1, "")
+		accept(fmtID("ready", index), "ready_for_review", false)
+		finish(fmtID("submit", index), fmtID("ready", index), taskapi.Submit)
+		if r.Admitted() || r.Snapshot().Authority.Allows(taskapi.EditCode, time.Now()) {
+			t.Fatal("review kept editing admitted")
+		}
+		if index == 0 {
+			accept("pre-rework", "accepted", false)
+			operate(r, "request_changes", "original-rework", lead, func(q *collaborationExecutionRequest) {
+				q.Technical = &collaboration.TechnicalInput{DeliveryID: firstDelivery.DeliveryID, AcceptanceID: "pre-rework", Kind: "rework", Summary: "Change proof to reworked and verify new version"}
+			})
+			reworked := publishDelivery(2, firstDelivery.DeliveryID)
+			if reworked.Assignment != initial.Assignment || reworked.Claim != initial.Claim || reworked.Baseline != initial.Baseline || reworked.CodeReviews[0].Snapshot.Review != reworked.CodeReviews[1].Snapshot.Review {
+				t.Fatal("rework replaced original responsibility")
+			}
+			m.mu.Lock()
+			service, _ := m.runtimeServiceLocked(room.RoomIdentity)
+			m.mu.Unlock()
+			stale := collaborationExecutionRequest{ServiceInfo: service.info, Caller: lead, AssignmentID: reworked.Assignment.ID, OperationID: "stale-author-finish", Action: taskapi.Submit, DeliveryID: reworked.DeliveryID, AcceptanceID: fmtID("ready", index)}
+			if w := managerHTTP(m, "/v1/collaboration/finish", stale); w.Code == 200 {
+				t.Fatal("old verdict admitted revised head")
+			}
+			accept("ready-reworked", "ready_for_review", false)
+			finish("submit-reworked", "ready-reworked", taskapi.Submit)
+		}
+		accept(fmtID("accepted", index), "accepted", false)
+		e := r.Snapshot()
+		operate(r, "merge", fmtID("merge", index), lead, func(q *collaborationExecutionRequest) {
+			q.Merge = &collaboration.MergeInput{DeliveryID: e.DeliveryID, AcceptanceID: fmtID("accepted", index)}
+		})
+		if r.Snapshot().BusinessCompleted() {
+			t.Fatal("merge completed task before result verification")
+		}
+		accept(fmtID("result", index), "accepted", true)
+		finish(fmtID("complete", index), fmtID("result", index), taskapi.CloseCompleted)
+		e = r.Snapshot()
+		if !e.BusinessCompleted() || !e.CanArchive() || e.CodeCompletion == nil || e.CodeCompletion.State != "applied" {
+			t.Fatal("original finish/local settlement", e.View())
+		}
+		completed = append(completed, e)
+	}
+
+	// Refresh the actual human projection, then reconstruct the service using the
+	// same durable source, claim and completion receipts. No business replay.
+	projectionReq := collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{ServiceEpoch: m.epoch, Caller: humanCaller, RoomIdentity: room.RoomIdentity}}
+	projection, err := m.refreshCollaborationProjection(t.Context(), projectionReq)
+	if err != nil || projection.Progress == nil || projection.Progress.Counts["completed"] != 2 || projection.CodeWorkflow == nil || len(projection.CodeWorkflow.Missing) != 0 {
+		t.Fatal("actual UI projection did not confirm final completion", err, projection.Progress)
+	}
+	if closeWrites.Load() != 2 || mergeWrites.Load() != 2 {
+		t.Fatal("normal flow replayed merge/close", closeWrites.Load(), mergeWrites.Load())
+	}
+	home, configuration, factory, catalog, connections, httpTransport := m.store.dir, m.config, m.factory, m.platformCatalog, m.connectionProviders, m.platformHTTP
+	if err := m.close(); err != nil {
+		t.Fatal("settle original service", err)
+	}
+	m, err = openRoomManagerWithCatalog(home, 7, nil, catalog)
+	if err != nil {
+		t.Fatal("reopen durable manager", err)
+	}
+	m.config, m.factory, m.connectionProviders, m.platformHTTP = configuration, factory, connections, httpTransport
+	t.Cleanup(func() {
+		if err := m.close(); err != nil {
+			t.Error("restored manager settlement", err)
+		}
+	})
+	openRoomOK(t, m, room, "restore-code-success")
+	for _, before := range completed {
+		after, err := m.loadCollaborationExecution(room.RoomIdentity, before.Assignment.ID)
+		if err != nil || !after.BusinessCompleted() || !after.CanArchive() || after.CodeCompletion == nil || after.CodeCompletion.Receipt == nil || after.CodeCompletion.Request.RequestID != before.CodeCompletion.Request.RequestID {
+			t.Fatal("saved successful completion lost on service reconstruction", err)
+		}
+	}
+	if closeWrites.Load() != 2 || mergeWrites.Load() != 2 {
+		t.Fatal("service restore replayed merge/close")
+	}
+	var issue native.TaskIssue
+	if json.Unmarshal(command("issue", "show", root.NativeID), &issue) != nil || issue.State != "open" {
+		t.Fatal("container Epic was automatically closed")
+	}
+	output := filepath.Join(config.Root, "entry-evidence-"+stamp)
+	if err := os.Mkdir(output, 0700); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = json.MarshalIndent(map[string]any{"launch": launch, "first": completed[0].View(), "final": completed[1].View(), "real_model": false, "archive": false, "projection": projection, "close_writes": closeWrites.Load(), "merge_writes": mergeWrites.Load(), "service_reconstructed": true}, "", "  ")
+	if err := os.WriteFile(filepath.Join(output, "result.json"), b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("real entry through final target completed; public evidence", output)
+}
+
+func codeEntryFixtureTLS(t *testing.T) (tls.Certificate, []byte) {
+	t.Helper()
+	pub, key, e := ed25519.GenerateKey(rand.Reader)
+	if e != nil {
+		t.Fatal(e)
+	}
+	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Isolated Scion probe CA"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	caDER, e := x509.CreateCertificate(rand.Reader, ca, ca, pub, key)
+	if e != nil {
+		t.Fatal(e)
+	}
+	leaf := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "127.0.0.1"}, NotBefore: ca.NotBefore, NotAfter: ca.NotAfter, BasicConstraintsValid: true, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, KeyUsage: x509.KeyUsageDigitalSignature}
+	der, e := x509.CreateCertificate(rand.Reader, leaf, ca, pub, key)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return tls.Certificate{Certificate: [][]byte{der, caDER}, PrivateKey: key}, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
+}
+
+func fmtID(prefix string, index int) string { return prefix + "-" + strconv.Itoa(index) }

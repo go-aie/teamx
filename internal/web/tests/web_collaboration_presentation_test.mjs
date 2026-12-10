@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {sameTask,taskKey,stageLabel,matchesFilter,summaryLabel,nextLabel,reasonLabel,taskListSummary,taskVisual,deliveryOverview} from '../assets/features/collaboration-presentation.mjs';
+import {sameTask,taskKey,stageLabel,matchesFilter,summaryLabel,nextLabel,reasonLabel,taskListSummary,taskVisual,deliveryOverview,codeBlockerLabel,codePolicySummary,codeReceiptRows} from '../assets/features/collaboration-presentation.mjs';
 
 test('equal native numbers in separate scopes never match task or dependency identity',()=>{
  const a={provider:'scion',instance:'https://example.invalid',scope:'a/repo',native_id:'3'};
@@ -89,4 +89,44 @@ test('delivery limitations use only resolutions for the current delivery and exa
  assert.equal(result.limitations[0].outcome,undefined);
  assert.equal(result.limitations[1].outcome,'out_of_scope');
  assert.equal(deliveryOverview({...e,delivery_id:'new'},p).limitations[1].outcome,undefined);
+});
+
+
+test('code stages and next owners do not turn queues or author approval into completion',()=>{
+ for(const stage of ['awaiting_review','merge_pending','merged_awaiting_verification','merged_awaiting_task_completion','source_completed_awaiting_settlement']){
+  const p={stage,runtime_state:'idle',next:{owner:stage==='merge_pending'?'operator':'lead'}};
+  assert.notEqual(stageLabel(p),'状态待核实');assert.equal(taskVisual(p).tone,'attention');
+  assert.equal(taskVisual(p).moving,false);assert.equal(matchesFilter(p,'acceptance'),true);
+ }
+ assert.match(stageLabel({stage:'accepted',code:{}}),/作者版本.*待受管合入/);
+ assert.equal(stageLabel({stage:'accepted'}),'技术已接受，等待完成');
+ assert.match(nextLabel({next:{owner:'lead',action:'verify_merge_result'}}),/负责人.*准确合入结果/);
+ assert.match(nextLabel({next:{owner:'external',action:'await_managed_merge'}}),/来源.*接通/);
+ assert.match(reasonLabel({code:'merge_pending'}),/尚未确认合入/);
+ assert.equal(codeBlockerLabel('future_blocker'),'future_blocker');
+ assert.match(codeBlockerLabel('target_protection_unsupported'),/原子保护/);
+ assert.match(codeBlockerLabel('safe_task_completion_unsupported'),/安全任务收尾/);
+});
+
+test('code receipt presentation keeps independent sources, full versions and result evidence separate',()=>{
+ const repo={provider:'git',instance:'local',repository_id:'code/repo'};
+ const snapshot={review:{provider:'review',instance:'remote',scope:'reviews',native_id:'opaque'},head:{id:'author-full-version'},target:{branch:{name:'epic'},version:{id:'observed-tip'}},token:'opaque-token'};
+ const policy={bindings:{task_binding:{provider:'tasks',instance:'task-host',scope:'task/scope'},repository_binding:{repository:repo},review_binding:snapshot.review},epic:{name:'epic'},target:{name:'main'},authorization:{merge_epic:true}};
+ const summary=codePolicySummary(policy).join('\n');
+ for(const value of ['tasks','task/scope','code/repo','reviews','epic','main','等待用户授权','不含部署'])assert.ok(summary.includes(value),value);
+ assert.match(codePolicySummary(policy,{id:'later-human-grant'}).join(' '),/已保存后续人类授权/);
+ assert.deepEqual(codePolicySummary(null),[]);assert.deepEqual(codeReceiptRows(null),[]);
+ const code={preparation:{state:'prepared',branch:{name:'task/one'},base:{id:'initial'}},reviews:[{request_id:'create-original',state:'saved',snapshot}],merges:[{request_id:'merge-original',state:'merged',receipt:{author_head:snapshot.head,target_before:{id:'actual-input'},result:{id:'actual-result'}}}],completion:{request_id:'finish-original',state:'applied',source_completed:true,merge_request_id:'merge-original'},final_authorization:{target:{name:'main'},by:'human',source_seq:31},local_settled:false};
+ const text=codeReceiptRows(code).map(row=>row.join(': ')).join('\n');
+ for(const value of ['initial','author-full-version','opaque-token','observed-tip','actual-input','actual-result','尚未确认物理结清','不等于后端自动测试','finish-original','已确认来源完成','原人类消息 #31'])assert.ok(text.includes(value),value);
+ assert.match(text,/作者版本结论、合入结果核验、任务来源完成分别确认/);
+ assert.match(codeReceiptRows({merges:[{request_id:'original',state:'pending'}]}).flat().join(' '),/排队或等待门禁/);
+});
+
+test('retained Scion review and uncertain close explain maintenance and operator ownership',()=>{
+ const policy={bindings:{review_binding:{provider:'scion'}},authorization:{}};
+ assert.match(codePolicySummary(policy).join(' '),/服务须持续续租；编码关闭/);
+ const pending=codeReceiptRows({completion:{request_id:'original-close',state:'pending',source_completed:false,merge_request_id:'original-merge'}}).flat().join(' ');
+ assert.match(pending,/人工核对/);assert.match(pending,/不重放或解锁依赖/);
+ assert.doesNotMatch(pending,/已确认来源完成/);
 });

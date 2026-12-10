@@ -18,6 +18,7 @@ import (
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/app/agents"
 	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/calendar"
@@ -109,20 +110,21 @@ type serviceMembers struct {
 }
 
 type apiError struct {
-	Launch          *collaborationLaunchView `json:"launch,omitempty"`
-	TaskID          string                   `json:"task_id,omitempty"`
-	RunID           string                   `json:"run_id,omitempty"`
-	Record          *agentPolicyRecord       `json:"record,omitempty"`
-	Outcome         string                   `json:"outcome,omitempty"`
-	OperationID     string                   `json:"operation_id,omitempty"`
-	Error           string                   `json:"error"` // retained for existing HTTP clients
-	Code            string                   `json:"code"`
-	Message         string                   `json:"message"`
-	Field           string                   `json:"field,omitempty"`
-	Reason          string                   `json:"reason,omitempty"`
-	ExpectedVersion *uint64                  `json:"expected_version,omitempty"`
-	ActualVersion   *uint64                  `json:"actual_version,omitempty"`
-	Hint            string                   `json:"hint,omitempty"`
+	CodePreflight   *collaboration.CodePreflight `json:"code_preflight,omitempty"`
+	Launch          *collaborationLaunchView     `json:"launch,omitempty"`
+	TaskID          string                       `json:"task_id,omitempty"`
+	RunID           string                       `json:"run_id,omitempty"`
+	Record          *agentPolicyRecord           `json:"record,omitempty"`
+	Outcome         string                       `json:"outcome,omitempty"`
+	OperationID     string                       `json:"operation_id,omitempty"`
+	Error           string                       `json:"error"` // retained for existing HTTP clients
+	Code            string                       `json:"code"`
+	Message         string                       `json:"message"`
+	Field           string                       `json:"field,omitempty"`
+	Reason          string                       `json:"reason,omitempty"`
+	ExpectedVersion *uint64                      `json:"expected_version,omitempty"`
+	ActualVersion   *uint64                      `json:"actual_version,omitempty"`
+	Hint            string                       `json:"hint,omitempty"`
 }
 
 type service struct {
@@ -1184,6 +1186,12 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(failure)
 	}
+
+	var policyError *collaboration.CodePolicyUnsupported
+	if errors.As(err, &policyError) {
+		writeFailure(http.StatusConflict, apiError{Error: policyError.Error(), Code: "code_policy_unsupported", Message: "The selected code workflow cannot launch.", Outcome: "not_applied", CodePreflight: &policyError.Preflight})
+		return
+	}
 	var calendarErr *calendar.Error
 	if errors.As(err, &calendarErr) {
 		status := http.StatusBadRequest
@@ -1216,14 +1224,14 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		}{"user_authorization_required", "Complete authorization for this connection before enabling tools.", "not_applied", required.Capabilities})
 		return
 	}
-	if errors.Is(err, taskapi.ErrInvalid) {
+	if errors.Is(err, taskapi.ErrInvalid) || errors.Is(err, codeapi.ErrInvalid) {
 		err = ErrRequest
 	}
-	if errors.Is(err, taskapi.ErrConflict) {
+	if errors.Is(err, taskapi.ErrConflict) || errors.Is(err, codeapi.ErrConflict) {
 		err = ErrConflict
 	}
 	code, status := "failed", http.StatusInternalServerError
-	for _, known := range []error{taskapi.ErrUnsupported, taskapi.ErrUnavailable, taskapi.ErrOutcomeUnknown, taskapi.ErrOwnershipLost, collaboration.ErrPrepared, collaboration.ErrCapacity, collaboration.ErrSuperseded} {
+	for _, known := range []error{codeapi.ErrUnsupported, codeapi.ErrUnavailable, codeapi.ErrOutcomeUnknown, taskapi.ErrUnsupported, taskapi.ErrUnavailable, taskapi.ErrOutcomeUnknown, taskapi.ErrOwnershipLost, collaboration.ErrPrepared, collaboration.ErrCapacity, collaboration.ErrSuperseded} {
 		if errors.Is(err, known) {
 			writeFailure(http.StatusConflict, apiError{Error: known.Error(), Code: known.Error(), Message: known.Error()})
 			return

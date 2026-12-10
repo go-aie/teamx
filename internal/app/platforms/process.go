@@ -14,7 +14,11 @@ type ProcessAdapter struct {
 	Arguments func([]string, bool) (bool, error)
 	// WorkspaceArguments is selected only for a host-admitted isolated member copy.
 	WorkspaceArguments func([]string) (bool, error)
-	Prepare            func(ProcessRequest) (tool.Process, error)
+	CodeArguments      func([]string) error
+	// CodeVerificationArguments is selected only for the frozen Lead, to read
+	// an exact immutable version in its own Workspace without moving a branch.
+	CodeVerificationArguments func([]string) error
+	Prepare                   func(ProcessRequest) (tool.Process, error)
 }
 
 // ProcessRequest contains per-invocation snapshots fixed by the owner. HelpProfile

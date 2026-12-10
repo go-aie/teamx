@@ -273,7 +273,7 @@ func (m *roomManager) startWorkspaceApply(req workspaceApplyRequest) (workspaceO
 	}
 	if saved.Collaboration != nil {
 		if canonical.Repository != nil {
-			d := saved.Collaboration.Definition
+			d := collaborationToolDefinition(saved.Collaboration.Definition)
 			b := canonical.Binding
 			if b == nil || b.Provider != d.Root.Provider || b.URL != d.Root.Instance || b.Project != d.Root.Scope || b.PlatformID != d.PlatformID {
 				return workspaceOperation{}, ErrConflict

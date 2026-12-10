@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/identity"
 )
@@ -18,62 +19,72 @@ import (
 // Execution is one Assignment's durable responsibility, separate from its
 // member transaction and from the original member/input execution records.
 type Execution struct {
-	DeliveryVersions     []DeliveryVersion
-	Acceptances          []Acceptance
-	TechnicalRequests    []TechnicalRequest
-	TechnicalID          string
-	TechnicalPending     string
-	AcceptanceEpoch      uint64
-	FinishReceipts       map[string]FinishReceipt
-	StopRequested        bool // durable stop intent, including host shutdown without a public operation ID
-	LastProgressAt       time.Time
-	ProgressEpoch        uint64
-	ProgressAlerted      bool
-	ProgressAlertPending bool
-	Constraints          string
-	ConstraintRevision   uint64
-	ControlRevision      uint64
-	Initiator            string
-	Paused               bool
-	LocalSettled         bool
-	ControlReceipts      map[string]ExecutionControlReceipt
-	ControlPending       string
-	Version              int
-	Assignment           Assignment
-	Baseline             string
-	Dependencies         []taskapi.DependencyVersion
-	StartID              string
-	JournalRevision      uint64
-	Revision             uint64
-	Phase                string
-	Claim                taskapi.ClaimRef
-	ExpiresAt            time.Time
-	UpdatedAt            time.Time
-	ObservedAt           time.Time
-	Checkpoint           taskapi.Checkpoint
-	ProgressReceipts     map[string]ProgressReceipt
-	PendingID            string
-	PendingAction        string
-	DeliveryID           string
-	DeliveryAt           time.Time
-	Delivery             *taskapi.Delivery
-	Verification         *taskapi.DeliveryVerification
-	AcceptedBy           string
-	FinishID             string
-	FinishAction         taskapi.Action
-	StopID               string
-	Error                string
-	RenewalFailure       *RenewalFailure
-	HandoffText          string
-	HandoffSeq           uint64
-	Turn                 uint64
-	WorkID               string
-	Waiting              string
+	CodeCompletion        *CodeCompletion
+	FinalAuthorization    *FinalMergeAuthorization
+	CodeMerges            []CodeMerge
+	CodeReviewObservation *codeapi.ReviewObservation
+	CodeTransitions       []CodeTransition
+	CodeReviews           []CodeReview
+	CodePublications      []CodePublication
+	CodePreparation       *CodePreparation
+	Authority             *taskapi.AuthorityObservation
+	DeliveryVersions      []DeliveryVersion
+	Acceptances           []Acceptance
+	TechnicalRequests     []TechnicalRequest
+	TechnicalID           string
+	TechnicalPending      string
+	AcceptanceEpoch       uint64
+	FinishReceipts        map[string]FinishReceipt
+	StopRequested         bool // durable stop intent, including host shutdown without a public operation ID
+	LastProgressAt        time.Time
+	ProgressEpoch         uint64
+	ProgressAlerted       bool
+	ProgressAlertPending  bool
+	Constraints           string
+	ConstraintRevision    uint64
+	ControlRevision       uint64
+	Initiator             string
+	Paused                bool
+	LocalSettled          bool
+	ControlReceipts       map[string]ExecutionControlReceipt
+	ControlPending        string
+	Version               int
+	Assignment            Assignment
+	Baseline              string
+	Dependencies          []taskapi.DependencyVersion
+	StartID               string
+	JournalRevision       uint64
+	Revision              uint64
+	Phase                 string
+	Claim                 taskapi.ClaimRef
+	ExpiresAt             time.Time
+	UpdatedAt             time.Time
+	ObservedAt            time.Time
+	Checkpoint            taskapi.Checkpoint
+	ProgressReceipts      map[string]ProgressReceipt
+	PendingID             string
+	PendingAction         string
+	DeliveryID            string
+	DeliveryAt            time.Time
+	Delivery              *taskapi.Delivery
+	Verification          *taskapi.DeliveryVerification
+	AcceptedBy            string
+	FinishID              string
+	FinishAction          taskapi.Action
+	StopID                string
+	Error                 string
+	RenewalFailure        *RenewalFailure
+	HandoffText           string
+	HandoffSeq            uint64
+	Turn                  uint64
+	WorkID                string
+	Waiting               string
 }
 type ExecutionControlReceipt struct {
-	Action   string
-	Revision uint64
-	Done     bool
+	Cancelled bool `json:"cancelled,omitempty"`
+	Action    string
+	Revision  uint64
+	Done      bool
 }
 type ProgressReceipt struct {
 	Checkpoint taskapi.Checkpoint
@@ -89,40 +100,49 @@ type RenewalFailure struct {
 }
 
 type ExecutionView struct {
-	DeliveryAccepted    bool                          `json:"delivery_accepted"`
-	CurrentAcceptanceID string                        `json:"current_acceptance_id,omitempty"`
-	DeliveryID          string                        `json:"delivery_id,omitempty"`
-	DeliveryDigest      string                        `json:"delivery_digest,omitempty"`
-	DeliveryVersions    []DeliveryVersion             `json:"delivery_versions,omitempty"`
-	Acceptances         []Acceptance                  `json:"acceptances,omitempty"`
-	TechnicalRequests   []TechnicalRequest            `json:"technical_requests,omitempty"`
-	TechnicalID         string                        `json:"technical_id,omitempty"`
-	FinishReceipts      map[string]FinishReceipt      `json:"finish_receipts,omitempty"`
-	RenewalFailure      *RenewalFailure               `json:"renewal_failure,omitempty"`
-	LastProgressAt      time.Time                     `json:"last_progress_at"`
-	ProgressEpoch       uint64                        `json:"progress_epoch"`
-	ConstraintRevision  uint64                        `json:"constraint_revision"`
-	ControlRevision     uint64                        `json:"control_revision"`
-	Paused              bool                          `json:"paused"`
-	LocalSettled        bool                          `json:"local_settled"`
-	Baseline            string                        `json:"baseline"`
-	Dependencies        []taskapi.DependencyVersion   `json:"dependencies,omitempty"`
-	Assignment          Assignment                    `json:"assignment"`
-	Revision            uint64                        `json:"revision"`
-	Phase               string                        `json:"phase"`
-	ExpiresAt           time.Time                     `json:"expires_at,omitempty"`
-	ObservedAt          time.Time                     `json:"observed_at,omitempty"`
-	Checkpoint          taskapi.Checkpoint            `json:"checkpoint"`
-	Delivery            *taskapi.Delivery             `json:"delivery,omitempty"`
-	Verification        *taskapi.DeliveryVerification `json:"verification,omitempty"`
-	AcceptedBy          string                        `json:"accepted_by,omitempty"`
-	Error               string                        `json:"error,omitempty"`
-	HandoffSeq          uint64                        `json:"handoff_seq,omitempty"`
-	Turn                uint64                        `json:"turn,omitempty"`
-	WorkID              string                        `json:"work_id,omitempty"`
-	Waiting             string                        `json:"waiting,omitempty"`
+	CodeCompletion        *CompletionView               `json:"code_completion,omitempty"`
+	FinalAuthorization    *FinalMergeAuthorization      `json:"final_authorization,omitempty"`
+	CodeMerges            []MergeView                   `json:"code_merges,omitempty"`
+	CodeReviewObservation *codeapi.ReviewObservation    `json:"code_review_observation,omitempty"`
+	CodeTransitions       []CodeTransitionView          `json:"code_transitions,omitempty"`
+	CodeReviews           []ReviewView                  `json:"code_reviews,omitempty"`
+	Publications          []PublicationView             `json:"publications,omitempty"`
+	CodePreparation       *PreparationView              `json:"code_preparation,omitempty"`
+	DeliveryAccepted      bool                          `json:"delivery_accepted"`
+	CurrentAcceptanceID   string                        `json:"current_acceptance_id,omitempty"`
+	DeliveryID            string                        `json:"delivery_id,omitempty"`
+	DeliveryDigest        string                        `json:"delivery_digest,omitempty"`
+	DeliveryVersions      []DeliveryVersion             `json:"delivery_versions,omitempty"`
+	Acceptances           []Acceptance                  `json:"acceptances,omitempty"`
+	TechnicalRequests     []TechnicalRequest            `json:"technical_requests,omitempty"`
+	TechnicalID           string                        `json:"technical_id,omitempty"`
+	FinishReceipts        map[string]FinishReceipt      `json:"finish_receipts,omitempty"`
+	RenewalFailure        *RenewalFailure               `json:"renewal_failure,omitempty"`
+	LastProgressAt        time.Time                     `json:"last_progress_at"`
+	ProgressEpoch         uint64                        `json:"progress_epoch"`
+	ConstraintRevision    uint64                        `json:"constraint_revision"`
+	ControlRevision       uint64                        `json:"control_revision"`
+	Paused                bool                          `json:"paused"`
+	LocalSettled          bool                          `json:"local_settled"`
+	Baseline              string                        `json:"baseline"`
+	Dependencies          []taskapi.DependencyVersion   `json:"dependencies,omitempty"`
+	Assignment            Assignment                    `json:"assignment"`
+	Revision              uint64                        `json:"revision"`
+	Phase                 string                        `json:"phase"`
+	ExpiresAt             time.Time                     `json:"expires_at,omitempty"`
+	ObservedAt            time.Time                     `json:"observed_at,omitempty"`
+	Checkpoint            taskapi.Checkpoint            `json:"checkpoint"`
+	Delivery              *taskapi.Delivery             `json:"delivery,omitempty"`
+	Verification          *taskapi.DeliveryVerification `json:"verification,omitempty"`
+	AcceptedBy            string                        `json:"accepted_by,omitempty"`
+	Error                 string                        `json:"error,omitempty"`
+	HandoffSeq            uint64                        `json:"handoff_seq,omitempty"`
+	Turn                  uint64                        `json:"turn,omitempty"`
+	WorkID                string                        `json:"work_id,omitempty"`
+	Waiting               string                        `json:"waiting,omitempty"`
 }
 type ExecutionHost struct {
+	Code           *CodeServices
 	CheckTechnical func() error
 	CheckStart     func() error
 	SharedFacts    bool // Room owner refreshes the fixed scope once for all assignments.
@@ -139,45 +159,58 @@ type ExecutionHost struct {
 	TechnicalReady func(context.Context, Execution, TechnicalRequest) (uint64, error)
 }
 type Runner struct {
-	assignment       Assignment // immutable; host identity lookups never acquire mu
-	closed           atomic.Bool
-	controlMu        sync.Mutex
-	maintenanceReady atomic.Bool
-	externallyPaused atomic.Bool
-	admission        atomic.Pointer[executionAdmission]
-	mu               sync.Mutex
-	record           Execution
-	definition       Definition
-	facts            taskapi.TaskFacts
-	claims           taskapi.TaskClaims
-	deliveries       taskapi.TaskDeliveries
-	host             ExecutionHost
-	ctx              context.Context
-	cancel           context.CancelFunc
-	done             chan struct{}
-	refresh          chan struct{}
-	refreshDone      chan struct{}
-}
-type executionAdmission struct {
-	phase             string
-	expires, observed time.Time
-	reportable        bool
+	assignment        Assignment // immutable; host identity lookups never acquire mu
+	closed            atomic.Bool
+	controlMu         sync.Mutex
+	maintenanceReady  atomic.Bool
+	externallyPaused  atomic.Bool
+	admission         atomic.Pointer[executionAdmission]
+	mu                sync.Mutex
+	record            Execution
+	definition        Definition
+	facts             taskapi.TaskFacts
+	claims            taskapi.TaskClaims
+	deliveries        taskapi.TaskDeliveries
+	host              ExecutionHost
+	ctx               context.Context
+	cancel            context.CancelFunc
+	done              chan struct{}
+	refresh           chan struct{}
+	refreshDone       chan struct{}
+	preparationCancel context.CancelFunc
+	preparationDone   chan struct{}
 }
 
 func (r *Runner) Lead() identity.MemberIdentity { return r.definition.Lead }
 
 func (r *Runner) Worker() identity.MemberIdentity { return r.assignment.Worker }
 func (r *Runner) publishAdmission() {
-	phase := r.record.Phase
-	if r.record.Paused {
-		phase = "paused"
+	if r.definition.CodePolicy != nil {
+		r.publishCodeAdmission()
+		return
 	}
-	r.admission.Store(&executionAdmission{phase: phase, expires: r.record.ExpiresAt, observed: r.record.ObservedAt,
-		reportable: r.record.HandoffSeq != 0 && !r.record.Terminal() && !r.record.StopRequested && r.record.Phase != "stopping" && r.record.Phase != "finalizing"})
+	r.admission.Store(&executionAdmission{coding: r.record.codingPhaseAllowed(), expires: r.record.ExpiresAt, observed: r.record.ObservedAt,
+		reportable: r.record.canReport()})
 }
 
 func NewRunner(d Definition, e Execution, f taskapi.TaskFacts, c taskapi.TaskClaims, v taskapi.TaskDeliveries, h ExecutionHost) (*Runner, error) {
-	if d.Validate() != nil || e.Version != 1 || e.StartID == "" || e.Assignment.Phase != "prepared" || e.Assignment.Worker.RoomIdentity != d.Lead.RoomIdentity || !slices.Contains(d.Tasks, e.Assignment.Task) || f == nil || c == nil || v == nil || h.Save == nil || h.Handoff == nil || h.Start == nil || h.Settle == nil {
+	if d.CodePolicy != nil {
+		if h.Code == nil {
+			return nil, codeapi.ErrUnsupported
+		}
+		if err := d.CodePolicy.Preflight(h.Code.Capabilities()).Check(); err != nil {
+			return nil, err
+		}
+	}
+
+	return newRunner(d, e, f, c, v, h)
+}
+
+// Construction after the public complete-workflow gate. Isolated step tests
+// exercise the same Runner without registering a partial production workflow.
+func newRunner(d Definition, e Execution, f taskapi.TaskFacts, c taskapi.TaskClaims, v taskapi.TaskDeliveries, h ExecutionHost) (*Runner, error) {
+	code := d.CodePolicy != nil
+	if d.Validate() != nil || e.Version != 1 || e.StartID == "" || e.Assignment.Phase != "prepared" || e.Assignment.Worker.RoomIdentity != d.Lead.RoomIdentity || !slices.Contains(d.Tasks, e.Assignment.Task) || f == nil || (!code && (c == nil || v == nil || e.CodePreparation != nil || len(e.CodePublications) != 0 || len(e.CodeReviews) != 0 || len(e.CodeMerges) != 0 || len(e.CodeTransitions) != 0 || e.CodeReviewObservation != nil || e.Authority != nil || e.CodeCompletion != nil || e.FinalAuthorization != nil)) || (code && (h.Code == nil || h.Code.Bindings != d.CodePolicy.Bindings || h.Code.Authority == nil || h.Code.Repository == nil)) || h.Save == nil || h.Handoff == nil || h.Start == nil || h.Settle == nil {
 		return nil, taskapi.ErrInvalid
 	}
 	if e.ControlRevision == 0 {
@@ -189,10 +222,32 @@ func NewRunner(d Definition, e Execution, f taskapi.TaskFacts, c taskapi.TaskCla
 			e.LastProgressAt = time.Now().UTC()
 		}
 	}
+	// A restored unresolved merge reserves the shared target before any runner
+	// can admit a new write. Application restore must precede write admission.
+	var retainedMerge *CodeMerge
+	for i := range e.CodeMerges {
+		m := e.CodeMerges[i]
+		if !code || h.Code.Reviews == nil || h.Code.Merges == nil || m.Assignment != e.Assignment || m.Bindings != h.Code.Bindings || m.BindingID != h.Code.BindingID || !codeText(m.Request.RequestID) || m.Request.Strategy != codeapi.MergeCommit {
+			return nil, codeapi.ErrConflict
+		}
+		if m.State != codeapi.MergeRejected && (m.State != codeapi.MergeApplied || m.Receipt == nil) {
+			if retainedMerge != nil {
+				return nil, codeapi.ErrConflict
+			}
+			retainedMerge = &e.CodeMerges[i]
+		}
+	}
+	if retainedMerge != nil && !h.Code.Merges.reserve(*retainedMerge) {
+		return nil, codeapi.ErrConflict
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Runner{assignment: e.Assignment, definition: d, record: e, facts: f, claims: c, deliveries: v, host: h, ctx: ctx, cancel: cancel, done: make(chan struct{}), refresh: make(chan struct{}, 1), refreshDone: make(chan struct{})}
+	if e.CodeCompletion != nil && !r.completionMatches(e.CodeCompletion) {
+		cancel()
+		return nil, codeapi.ErrConflict
+	}
 	// Restored records never open admission before reconciliation.
-	r.admission.Store(&executionAdmission{phase: "recovering"})
+	r.admission.Store(&executionAdmission{})
 	go r.maintain()
 	if h.SharedFacts {
 		close(r.refreshDone)
@@ -226,6 +281,9 @@ func cloneExecution(e Execution) Execution {
 	b, _ := json.Marshal(e)
 	var c Execution
 	_ = json.Unmarshal(b, &c)
+	if c.Authority != nil && e.Authority != nil {
+		c.Authority.ClaimRef = e.Authority.ClaimRef
+	}
 	return c
 }
 func (e Execution) View() ExecutionView {
@@ -239,13 +297,10 @@ func (e Execution) View() ExecutionView {
 		acceptanceID = a.ID
 	}
 	accepted := e.acceptanceAllows(acceptanceID, taskapi.CloseCompleted)
-	if len(e.Acceptances) == 0 && e.Phase == "completed" && e.AcceptedBy != "" && e.Delivery != nil && len(e.Delivery.Unverified) == 0 {
+	if len(e.Acceptances) == 0 && e.BusinessCompleted() && e.AcceptedBy != "" && e.Delivery != nil && len(e.Delivery.Unverified) == 0 {
 		accepted = true
 	}
-	return ExecutionView{DeliveryAccepted: accepted, CurrentAcceptanceID: acceptanceID, DeliveryID: e.DeliveryID, DeliveryDigest: DeliveryDigest(e.Assignment.Task, e.Delivery), DeliveryVersions: e.deliveryVersions(), Acceptances: e.Acceptances, TechnicalRequests: e.TechnicalRequests, TechnicalID: e.TechnicalID, FinishReceipts: e.FinishReceipts, RenewalFailure: e.RenewalFailure, LastProgressAt: e.LastProgressAt, ProgressEpoch: e.ProgressEpoch, ConstraintRevision: e.ConstraintRevision, ControlRevision: revision, Paused: e.Paused, LocalSettled: e.LocalSettled, Baseline: e.Baseline, Dependencies: e.Dependencies, Assignment: e.Assignment, Revision: e.Revision, Phase: e.Phase, ExpiresAt: e.ExpiresAt, ObservedAt: e.ObservedAt, Checkpoint: e.Checkpoint, Delivery: e.Delivery, Verification: e.Verification, AcceptedBy: e.AcceptedBy, Error: e.Error, HandoffSeq: e.HandoffSeq, Turn: e.Turn, WorkID: e.WorkID, Waiting: e.Waiting}
-}
-func (e Execution) Terminal() bool {
-	return e.Phase == "completed" || e.Phase == "submitted" || e.Phase == "released" || e.Phase == "rejected"
+	return ExecutionView{CodeCompletion: e.completionView(), FinalAuthorization: e.FinalAuthorization, CodeMerges: e.mergeViews(), CodeReviewObservation: e.CodeReviewObservation, CodeTransitions: e.transitionViews(), CodeReviews: e.reviewViews(), Publications: e.publicationViews(), CodePreparation: e.preparationView(), DeliveryAccepted: accepted, CurrentAcceptanceID: acceptanceID, DeliveryID: e.DeliveryID, DeliveryDigest: DeliveryDigest(e.Assignment.Task, e.Delivery), DeliveryVersions: e.deliveryVersions(), Acceptances: e.Acceptances, TechnicalRequests: e.TechnicalRequests, TechnicalID: e.TechnicalID, FinishReceipts: e.FinishReceipts, RenewalFailure: e.RenewalFailure, LastProgressAt: e.LastProgressAt, ProgressEpoch: e.ProgressEpoch, ConstraintRevision: e.ConstraintRevision, ControlRevision: revision, Paused: e.Paused, LocalSettled: e.LocalSettled, Baseline: e.Baseline, Dependencies: e.Dependencies, Assignment: e.Assignment, Revision: e.Revision, Phase: e.Phase, ExpiresAt: e.ExpiresAt, ObservedAt: e.ObservedAt, Checkpoint: e.Checkpoint, Delivery: e.Delivery, Verification: e.Verification, AcceptedBy: e.AcceptedBy, Error: e.Error, HandoffSeq: e.HandoffSeq, Turn: e.Turn, WorkID: e.WorkID, Waiting: e.Waiting}
 }
 func (r *Runner) LeadAdmitted() bool { return !r.externallyPaused.Load() }
 
@@ -260,8 +315,7 @@ func (r *Runner) Admitted() bool {
 	if r.externallyPaused.Load() {
 		return false
 	}
-	a := r.admission.Load()
-	return a != nil && (a.phase == "running" || a.phase == "waiting" || a.phase == "needs_attention") && time.Until(a.expires) > 30*time.Second && !a.observed.IsZero() && time.Since(a.observed) < 60*time.Second
+	return r.admission.Load().allowsCoding(time.Now())
 }
 
 // ScopeCheck uses native ready before acquisition and fresh dependency facts
@@ -340,6 +394,9 @@ func (r *Runner) checkDependencies(ctx context.Context, t taskapi.Task, versions
 	return nil
 }
 func (r *Runner) Begin(ctx context.Context) error {
+	if r.definition.CodePolicy != nil {
+		return r.beginCode(ctx)
+	}
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
@@ -394,7 +451,7 @@ func (r *Runner) Begin(ctx context.Context) error {
 		_ = r.save()
 		return e
 	}
-	if c.Task != r.assignment.Task || c.Ownership != taskapi.Owned || c.ClaimRef == "" || time.Until(c.ExpiresAt) <= 30*time.Second {
+	if c.Task != r.assignment.Task || c.Ownership != taskapi.Owned || c.ClaimRef == "" || !legacyClaimUsable(c.ExpiresAt, time.Now()) {
 		r.record.Phase = "claim_unknown"
 		_ = r.save()
 		return taskapi.ErrOutcomeUnknown
@@ -422,7 +479,7 @@ func (r *Runner) Begin(ctx context.Context) error {
 		return e
 	}
 	owned, e := r.claims.Inspect(ctx, taskapi.InspectRequest{Task: task.Ref, ClaimRef: r.record.Claim})
-	if e != nil || owned.Task != r.assignment.Task || owned.ObservedAt.IsZero() || time.Since(owned.ObservedAt) > time.Minute || owned.Ownership != taskapi.Owned || time.Until(owned.ExpiresAt) <= 30*time.Second {
+	if e != nil || owned.Task != r.assignment.Task || owned.ObservedAt.IsZero() || time.Since(owned.ObservedAt) > time.Minute || owned.Ownership != taskapi.Owned || !legacyClaimUsable(owned.ExpiresAt, time.Now()) {
 		r.record.Phase = "blocked"
 		_ = r.save()
 		return taskapi.ErrOwnershipLost
@@ -467,20 +524,25 @@ func (r *Runner) maintain() {
 		case <-r.ctx.Done():
 			return
 		case <-ticker.C:
+			if r.definition.CodePolicy != nil {
+				r.maintainCode(r.ctx)
+				r.pauseBlockedCode(r.ctx)
+				continue
+			}
 			r.mu.Lock()
-			if !r.maintenanceReady.Load() || r.record.Terminal() || r.record.Claim == "" {
+			if !r.maintenanceReady.Load() || !r.record.needsClaimMaintenance() {
 				r.mu.Unlock()
 				continue
 			}
 			var attention *Execution
-			if time.Until(r.record.ExpiresAt) <= 2*time.Minute && r.record.PendingID == "" {
+			if legacyRenewalDue(r.record.ExpiresAt, time.Now()) && r.record.PendingID == "" {
 				if r.renewLease(r.ctx) {
 					v := cloneExecution(r.record)
 					attention = &v
 				}
 			}
-			blocked := r.record.Phase == "blocked" || time.Until(r.record.ExpiresAt) <= 30*time.Second
-			if time.Until(r.record.ExpiresAt) <= 30*time.Second && r.record.Phase != "blocked" {
+			blocked := r.record.Phase == "blocked" || !legacyClaimUsable(r.record.ExpiresAt, time.Now())
+			if !legacyClaimUsable(r.record.ExpiresAt, time.Now()) && r.record.Phase != "blocked" {
 				r.record.Phase = "blocked"
 				r.record.Error = "lease_expired_or_unverified"
 				_ = r.save()
@@ -501,7 +563,7 @@ func (r *Runner) maintain() {
 					continue
 				}
 				r.mu.Lock()
-				stillBlocked := !r.record.Terminal() && (r.record.Phase == "blocked" || time.Until(r.record.ExpiresAt) <= 30*time.Second)
+				stillBlocked := r.record.legacyClaimActive() && (r.record.Phase == "blocked" || !legacyClaimUsable(r.record.ExpiresAt, time.Now()))
 				r.mu.Unlock()
 				if !stillBlocked {
 					r.controlMu.Unlock()
@@ -529,7 +591,7 @@ func (r *Runner) renewLease(ctx context.Context) bool {
 		return false
 	}
 	c, err := r.claims.Renew(ctx, taskapi.RenewRequest{Task: r.assignment.Task, RequestID: taskapi.RequestID(r.record.PendingID), ClaimRef: r.record.Claim, Checkpoint: r.record.Checkpoint})
-	if err == nil && c.Ownership == taskapi.Owned && c.Task == r.assignment.Task && c.ClaimRef == r.record.Claim && !c.ObservedAt.IsZero() && time.Since(c.ObservedAt) < time.Minute && time.Until(c.ExpiresAt) > 30*time.Second {
+	if err == nil && c.Ownership == taskapi.Owned && c.Task == r.assignment.Task && c.ClaimRef == r.record.Claim && !c.ObservedAt.IsZero() && time.Since(c.ObservedAt) < time.Minute && legacyClaimUsable(c.ExpiresAt, time.Now()) {
 		r.record.ExpiresAt = c.ExpiresAt
 		r.record.PendingID, r.record.PendingAction = "", ""
 		r.record.RenewalFailure = nil
@@ -581,9 +643,13 @@ func (r *Runner) refreshFacts() {
 // RefreshObservation consumes one Room-owned scope observation. Lease renewal
 // remains independent, and each private claim is inspected through its owner.
 func (r *Runner) RefreshObservation(ctx context.Context, o taskapi.Observation, e error) {
+	if r.definition.CodePolicy != nil {
+		r.refreshCodeFacts(o, e)
+		return
+	}
 	r.mu.Lock()
 	ref := r.record.Claim
-	skip := !r.maintenanceReady.Load() || r.record.Terminal() || r.record.Phase == "reserved" || r.record.Phase == "claiming" || r.record.Phase == "claim_unknown"
+	skip := !r.maintenanceReady.Load() || !r.record.needsClaimObservation()
 	r.mu.Unlock()
 	if skip {
 		return
@@ -595,13 +661,13 @@ func (r *Runner) RefreshObservation(ctx context.Context, o taskapi.Observation, 
 	var owned taskapi.ClaimResult
 	if e == nil {
 		owned, e = r.claims.Inspect(ctx, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: ref})
-		if e == nil && (owned.Ownership != taskapi.Owned || time.Until(owned.ExpiresAt) <= 30*time.Second) {
+		if e == nil && (owned.Ownership != taskapi.Owned || !legacyClaimUsable(owned.ExpiresAt, time.Now())) {
 			e = taskapi.ErrOwnershipLost
 		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.record.Terminal() && r.record.Phase != "stopping" && r.record.Phase != "finalizing" && r.record.PendingID == "" {
+	if r.record.canRefreshTaskFacts() {
 		if e == nil {
 			task, check := ScopeCheck(r.definition, r.assignment.Task, o)
 			e = check
@@ -623,7 +689,7 @@ func (r *Runner) RefreshObservation(ctx context.Context, o taskapi.Observation, 
 func (r *Runner) TurnFinished(turn uint64, workID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if turn < r.record.Turn || r.record.Terminal() {
+	if turn < r.record.Turn || r.record.CodingEnded() {
 		return
 	}
 	r.record.Turn, r.record.WorkID = turn, workID
@@ -695,7 +761,7 @@ func (r *Runner) Progress(ctx context.Context, id string, p taskapi.Checkpoint, 
 	return nil
 }
 func (r *Runner) active() bool {
-	return !r.externallyPaused.Load() && !r.record.StopRequested && r.record.ControlPending == "" && !r.record.Paused && !r.record.Terminal() && r.record.Claim != "" && r.record.PendingID == "" && r.record.Phase != "blocked" && r.record.Phase != "stopping" && r.record.Phase != "finalizing"
+	return !r.externallyPaused.Load() && r.record.acceptsBusinessUpdates()
 }
 
 // Optional empty arrays have the same contract as omitted arrays, including
@@ -721,6 +787,12 @@ func (r *Runner) Deliver(ctx context.Context, id string, d taskapi.Delivery) err
 // native transition and physical settlement owner. The authenticated host binds
 // the reviewer; neither the conclusion nor completion grants tool permissions.
 func (r *Runner) Finish(ctx context.Context, id, by string, action taskapi.Action, refs ...string) (err error) {
+	if r.definition.CodePolicy != nil {
+		if action == taskapi.CloseCompleted {
+			return r.finishCode(ctx, id, by, refs...)
+		}
+		return r.submitCode(ctx, id, by, action, refs...)
+	}
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()
 	r.mu.Lock()
@@ -744,7 +816,7 @@ func (r *Runner) Finish(ctx context.Context, id, by string, action taskapi.Actio
 		// Preserve the original sentinel: only the same saved finish's
 		// pending-native continuation returned ErrOutcomeUnknown. New intents
 		// remain conflicts, with the same precise unknown outcome diagnostic.
-		if sameReceipt && r.record.FinishID == id && r.record.AcceptedBy == by && r.record.FinishAction == action && !r.record.Terminal() && r.record.PendingID != "" {
+		if sameReceipt && r.record.FinishID == id && r.record.AcceptedBy == by && r.record.FinishAction == action && !r.record.CodingEnded() && r.record.PendingID != "" {
 			err.(*Diagnostic).Cause = taskapi.ErrOutcomeUnknown
 		}
 		r.mu.Unlock()
@@ -765,7 +837,7 @@ func (r *Runner) Finish(ctx context.Context, id, by string, action taskapi.Actio
 			r.mu.Unlock()
 			return err
 		}
-		if r.record.Terminal() {
+		if r.record.CodingEnded() {
 			r.mu.Unlock()
 			return nil
 		}
@@ -890,7 +962,7 @@ func (r *Runner) Finish(ctx context.Context, id, by string, action taskapi.Actio
 	r.record.Verification = &verification
 	stage = "claim_inspection"
 	owned, e := r.claims.Inspect(ctx, taskapi.InspectRequest{Task: task.Ref, ClaimRef: r.record.Claim})
-	if e != nil || owned.Task != task.Ref || owned.ObservedAt.IsZero() || time.Since(owned.ObservedAt) > time.Minute || owned.Ownership != taskapi.Owned || time.Until(owned.ExpiresAt) <= 30*time.Second {
+	if e != nil || owned.Task != task.Ref || owned.ObservedAt.IsZero() || time.Since(owned.ObservedAt) > time.Minute || owned.Ownership != taskapi.Owned || !legacyClaimUsable(owned.ExpiresAt, time.Now()) {
 		return taskapi.ErrOwnershipLost
 	}
 	if r.externallyPaused.Load() || r.record.Paused || r.record.StopRequested {
@@ -929,6 +1001,9 @@ func (r *Runner) Finish(ctx context.Context, id, by string, action taskapi.Actio
 	return r.save()
 }
 func (r *Runner) Stop(ctx context.Context, ids ...string) error {
+	if r.definition.CodePolicy != nil {
+		return r.stopCode(ctx, ids...)
+	}
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()
 	r.mu.Lock()
@@ -941,7 +1016,7 @@ func (r *Runner) Stop(ctx context.Context, ids ...string) error {
 	}
 	r.record.StopRequested = true
 	submission := r.record.Phase == "submitted" && len(ids) > 0
-	if r.record.Terminal() && !submission {
+	if !r.record.legacyClaimActive() && !submission {
 		r.mu.Unlock()
 		if e := r.host.Settle(ctx); e != nil {
 			return e
@@ -976,7 +1051,7 @@ func (r *Runner) Stop(ctx context.Context, ids ...string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.record.LocalSettled = true
-	if r.record.Terminal() {
+	if !r.record.legacyClaimActive() {
 		return r.save()
 	}
 	if r.record.Claim == "" {
@@ -1038,7 +1113,7 @@ func (r *Runner) Close(ctx context.Context) error {
 	var e error
 	r.mu.Lock()
 	settled := r.record.CanArchive()
-	retain := r.record.Paused && r.record.StopID == "" && !r.record.StopRequested && r.record.Phase != "stopping" && r.record.PendingAction != string(taskapi.Release) && r.record.PendingAction != string(taskapi.ReleaseSubmission) && !r.record.Terminal()
+	retain := r.record.Paused && r.record.StopID == "" && !r.record.StopRequested && r.record.Phase != "stopping" && r.record.PendingAction != string(taskapi.Release) && r.record.PendingAction != string(taskapi.ReleaseSubmission) && r.record.legacyClaimActive()
 	r.mu.Unlock()
 	if settled {
 		// A durable terminal settlement may be restored after its member has
@@ -1047,7 +1122,10 @@ func (r *Runner) Close(ctx context.Context) error {
 		e = r.closeWork(ctx)
 	} else if retain {
 		r.controlMu.Lock()
-		e = r.host.Settle(ctx)
+		e = r.joinPreparation(ctx)
+		if e == nil {
+			e = r.host.Settle(ctx)
+		}
 		if e == nil {
 			r.mu.Lock()
 			r.record.LocalSettled = true

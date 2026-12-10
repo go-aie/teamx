@@ -63,7 +63,7 @@ func TaskExecutionError(code int, data []byte) error {
 		switch f.Reason {
 		case "ALREADY_CLAIMED":
 			kind = ErrTaskConflict
-		case "CLAIM_LOST":
+		case "CLAIM_LOST", "SUBMISSION_LOST":
 			kind = ErrTaskOwnershipLost
 		}
 	}
@@ -117,7 +117,7 @@ func (c *TaskClient) execute(ctx context.Context, write bool, args ...string) ([
 			switch failure.Reason {
 			case "ALREADY_CLAIMED":
 				kind = ErrTaskConflict
-			case "CLAIM_LOST":
+			case "CLAIM_LOST", "SUBMISSION_LOST":
 				kind = ErrTaskOwnershipLost
 			}
 		}

@@ -1,0 +1,196 @@
+package collaboration
+
+import (
+	"context"
+	"reflect"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+)
+
+func (e Execution) resultSubject() *codeapi.VerificationSubject {
+	m := e.appliedMerge()
+	if m == nil || m.Receipt.Result == nil {
+		return nil
+	}
+	return &codeapi.VerificationSubject{Stage: codeapi.VerifyResult, Snapshot: m.Receipt.Snapshot, Version: *m.Receipt.Result, MergeRequestID: m.Request.RequestID}
+}
+
+func validateResultAcceptance(a AcceptanceInput, e Execution, by string) error {
+	s := e.resultSubject()
+	if s == nil || a.Subject == nil || !a.Subject.SameSubject(*s) || a.Decision == "ready_for_review" {
+		return codeapi.ErrConflict
+	}
+	if err := validateAcceptance(a, e); err != nil {
+		return err
+	}
+	if a.Decision == "accepted" {
+		independent := false
+		for _, c := range a.Checks {
+			if c.Source == "independent_execution" {
+				if c.Executor != by {
+					return taskapi.ErrPermissionDenied
+				}
+				independent = independent || c.Required && c.Result == "passed"
+			}
+		}
+		if !independent {
+			return rejected(codeapi.ErrConflict, ReasonAcceptanceChecks, "acceptance.checks", "Independently run required checks on the exact merge result and name the authenticated verifier. Author-version reports cannot verify this result.", "")
+		}
+	}
+	return nil
+}
+
+// Unlike author safety, this admits only verification/closure of an already
+// merged result. It grants neither editing nor a new merge, even after the
+// source has ended the original authority or completed the task early.
+func (r *Runner) resultSafety(id string) error {
+	if r.record.StopRequested {
+		return r.controlRejection(ReasonExecutionStopped, "assignment_id", "The original stop remains authoritative.", id)
+	}
+	if r.record.Paused || r.externallyPaused.Load() {
+		return r.controlRejection(ReasonExecutionPaused, "assignment_id", "Use the original operator continue path before advancing completion.", id)
+	}
+	if r.record.ControlPending != "" || r.record.PendingID != "" || r.record.unresolvedMerge() != nil || r.record.codeTransitionPending() || r.record.publicationPending() || r.record.reviewPending() || r.record.CodingEnded() {
+		return codeapi.ErrConflict
+	}
+	if r.host.Code == nil || r.host.Code.Reviews == nil || r.record.appliedMerge() == nil {
+		return codeapi.ErrUnsupported
+	}
+	return nil
+}
+
+// Inspect the original applied merge and real target ancestry. Neither an open
+// task/Review nor a live editing claim is a prerequisite for result validation.
+func (r *Runner) inspectCodeResult(ctx context.Context, e Execution) error {
+	if r.host.CheckTechnical != nil {
+		if err := r.host.CheckTechnical(); err != nil {
+			return err
+		}
+	}
+	if r.host.CheckRecovery != nil {
+		if err := r.host.CheckRecovery(ctx); err != nil {
+			return err
+		}
+	}
+	m := e.appliedMerge()
+	if m == nil || !r.mergeMatches(*m) {
+		return codeapi.ErrConflict
+	}
+	observed, err := r.host.Code.Reviews.InspectMerge(ctx, m.Request)
+	if err != nil {
+		return err
+	}
+	if err = r.checkMergeResult(ctx, *m, observed); err != nil {
+		return err
+	}
+	if observed.State != codeapi.MergeApplied || observed.Result == nil || *observed.Result != *m.Receipt.Result || observed.TargetBefore != m.Receipt.TargetBefore {
+		return codeapi.ErrConflict
+	}
+	required := []codeapi.VersionRef{*observed.Result}
+	for _, dep := range r.host.Code.Dependencies {
+		required = append(required, dep.Result)
+	}
+	// The final task must account for every required leaf from the original
+	// task source. Parentage identifies containers, never creates a task graph.
+	scope, err := r.facts.ReadScope(ctx, taskapi.Scope{Root: r.definition.Root, Limit: MaxTasks})
+	if err != nil {
+		return err
+	}
+	if e.CodeCompletion != nil && e.CodeCompletion.State == "applied" {
+		completed := false
+		for _, fact := range scope.Tasks {
+			if fact.Ref == r.assignment.Task {
+				completed = fact.State == taskapi.Completed && !fact.Claimed && fact.Handoff == nil
+			}
+		}
+		if !completed {
+			return codeapi.ErrConflict
+		}
+	}
+	task, err := scopeCheckCode(r.definition, e, scope)
+	if err != nil {
+		return err
+	}
+	if err = r.checkCodeDependencies(task); err != nil {
+		return err
+	}
+	if err = r.checkFinalCodeDependencies(scope); err != nil {
+		return err
+	}
+	branch, err := r.host.Code.Repository.ReadBranch(ctx, m.Request.Expected.Target.Branch)
+	if err != nil {
+		return err
+	}
+	if branch.Head.Branch != m.Request.Expected.Target.Branch || branch.Head.Version.Repository != m.Bindings.Repository.Repository || !codeText(branch.Head.Version.ID) || !freshCode(branch.ObservedAt) {
+		return codeapi.ErrConflict
+	}
+	// Both the immutable result and the current authorized target must retain all
+	// required results. Mere availability of a predecessor object is insufficient.
+	for _, version := range []codeapi.VersionRef{*observed.Result, branch.Head.Version} {
+		proof, err := r.host.Code.Repository.Contains(ctx, codeapi.ContainmentRequest{Version: version, Required: required})
+		if err != nil {
+			return err
+		}
+		if proof.Version != version || !reflect.DeepEqual(proof.Required, required) || !proof.Contains || !freshCode(proof.ObservedAt) {
+			return codeapi.ErrConflict
+		}
+	}
+	return ctx.Err()
+}
+
+func (r *Runner) acceptCodeResult(ctx context.Context, id, by string, revision uint64, a AcceptanceInput) error {
+	a = canonicalAcceptance(a)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, old := range r.record.Acceptances {
+		if old.ID == id {
+			if old.Reviewer == by && old.Revision == revision && reflect.DeepEqual(canonicalAcceptance(old.AcceptanceInput), a) {
+				return nil
+			}
+			return codeapi.ErrConflict
+		}
+	}
+	verifier, err := r.codeVerifier(by)
+	if err != nil {
+		return err
+	}
+	if err = r.resultSafety(id); err != nil {
+		return err
+	}
+	if r.record.CodeCompletion != nil || !codeText(id) || r.record.idUsed(id) || len(r.record.Acceptances) >= 64 {
+		return codeapi.ErrConflict
+	}
+	if revision == 0 || revision != r.record.Revision {
+		return revisionRejected(revision, r.record.Revision, id)
+	}
+	if err = validateResultAcceptance(a, r.record, by); err != nil {
+		return err
+	}
+	before := cloneExecution(r.record)
+	use, finish, err := r.codeInspection(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	r.mu.Unlock()
+	err = r.inspectCodeResult(use, before)
+	r.mu.Lock()
+	if err != nil {
+		return err
+	}
+	if use.Err() != nil || r.record.ControlRevision != before.ControlRevision || r.record.AcceptanceEpoch != before.AcceptanceEpoch || r.record.DeliveryID != before.DeliveryID {
+		return codeapi.ErrConflict
+	}
+	if err = r.resultSafety(id); err != nil {
+		return err
+	}
+	next := cloneExecution(r.record)
+	next.Acceptances = append(next.Acceptances, Acceptance{AcceptanceInput: a, Verifier: verifier, ID: id, Reviewer: by, Revision: revision, Epoch: next.AcceptanceEpoch, CreatedAt: time.Now().UTC()})
+	if err = r.commitTechnical(next); err != nil {
+		r.record.Acceptances = before.Acceptances
+		return err
+	}
+	return nil
+}

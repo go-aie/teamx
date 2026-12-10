@@ -23,6 +23,8 @@ type TaskIssue struct {
 	ParentNumber              int64           `json:"parent_number"`
 	Created                   int64           `json:"created_at_ms"`
 	Updated                   int64           `json:"updated_at_ms"`
+	Closed                    int64           `json:"closed_at_ms"`
+	ClosedBy                  string          `json:"closed_by"`
 	DeferUntil                int64           `json:"defer_until_ms"`
 	Relations                 *[]TaskRelation `json:"relations"`
 	Claim                     *TaskClaim      `json:"claim"`

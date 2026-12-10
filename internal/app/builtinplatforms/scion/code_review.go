@@ -1,0 +1,272 @@
+package scion
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/app/platforms"
+	native "github.com/go-aie/teamx/internal/platform/scion"
+)
+
+// Partial review contribution inside an admitted Account Call. The bridge can
+// use a native Issue fence only when all three independently resolved bindings
+// identify the same Scion account/repository. It never upgrades merge support.
+func reviewDrafts(a platforms.SelectionAccess, b codeapi.Bindings, task taskapi.TaskRef, claim taskapi.ClaimRef, store taskapi.PrivateClaims) (codeapi.Reviews, error) {
+	r := b.Review
+	if err := codeReviewSource().Validate(r, a.Account); err != nil {
+		return nil, err
+	}
+	if a.Execute == nil || store == nil || claim == "" || b.Task.Provider != "scion" || b.Task.Instance != r.Instance || b.Task.Scope != r.Scope || b.Task.Access != r.Access || b.Repository.Repository != r.Repository || b.Repository.Access != r.Access || task.Provider != b.Task.Provider || task.Instance != b.Task.Instance || task.Scope != b.Task.Scope {
+		return nil, codeapi.ErrUnsupported
+	}
+	facts, err := bindTaskFacts(a, task)
+	if err != nil {
+		return nil, err
+	}
+	claims := &taskClaims{facts: facts, store: store}
+	return &scionReviews{binding: r, execute: a.Execute, fence: func(ctx context.Context) (native.TaskLease, error) {
+		l, err := claims.lease(ctx, task, claim)
+		if err != nil {
+			return l, err
+		}
+		observed, err := facts.native.Inspect(ctx, l.Number, &l)
+		if err != nil {
+			return l, taskError(err)
+		}
+		if observed.Ownership != native.TaskOwned || observed.Issue.State != "open" || observed.Issue.Claim == nil || observed.Issue.Claim.Expires-time.Now().UnixMilli() <= 30000 {
+			return l, taskapi.ErrOwnershipLost
+		}
+		return l, nil
+	}}, nil
+}
+
+type scionReviews struct {
+	binding codeapi.ReviewBinding
+	execute func(context.Context, ...string) ([]byte, error)
+	fence   func(context.Context) (native.TaskLease, error)
+	managed *scionManagedReviews
+}
+
+func reviewText(s string, n int) bool {
+	return strings.TrimSpace(s) != "" && len(s) <= n && !strings.ContainsRune(s, 0)
+}
+func reviewNumber(s string) bool {
+	n, e := strconv.ParseInt(s, 10, 64)
+	return e == nil && n > 0 && strconv.FormatInt(n, 10) == s
+}
+func (a *scionReviews) ref(id string) codeapi.ReviewRef {
+	b := a.binding
+	return codeapi.ReviewRef{Provider: b.Provider, Instance: b.Instance, Scope: b.Scope, NativeID: id, Repository: b.Repository}
+}
+func (a *scionReviews) valid(q codeapi.ReviewWrite) bool {
+	r := a.binding.Repository
+	if !reviewText(q.RequestID, 4096) || !reviewText(q.Title, 512) || !reviewText(q.Body, 16384) || q.Publication.RequestID == "" || q.Publication.ObservedAt.IsZero() || q.Publication.Head.Branch.Repository != r || !validBindingProject(q.Publication.Head.Branch.Name) || q.Publication.Head.Version.Repository != r || !scionCodeID(q.Publication.Head.Version.ID) || q.Target.Repository != r || !validBindingProject(q.Target.Name) || strings.HasPrefix(q.Target.Name, "-") || q.Target == q.Publication.Head.Branch {
+		return false
+	}
+	if q.Existing != nil {
+		s := q.Existing
+		if s.Review != a.ref(s.Review.NativeID) || !reviewNumber(s.Review.NativeID) || s.Head.Repository != r || !scionCodeID(s.Head.ID) || !reviewNumber(s.Token) || s.Target.Branch != q.Target || s.Target.Version.Repository != r || !scionCodeID(s.Target.Version.ID) || s.ObservedAt.IsZero() || s.State != codeapi.ReviewOpen {
+			return false
+		}
+	}
+	return true
+}
+func (a *scionReviews) read(ctx context.Context, out any, args ...string) error {
+	b, err := a.execute(ctx, append([]string{"--json", "--repo", a.binding.Scope}, args...)...)
+	if err != nil {
+		return codeapi.ErrUnavailable
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if len(b) > 1<<20 || json.Unmarshal(b, out) != nil {
+		return codeapi.ErrConflict
+	}
+	return nil
+}
+func (a *scionReviews) Read(ctx context.Context, ref codeapi.ReviewRef) (codeapi.ReviewObservation, error) {
+	if ref != a.ref(ref.NativeID) || !reviewNumber(ref.NativeID) {
+		return codeapi.ReviewObservation{}, codeapi.ErrInvalid
+	}
+	var v struct {
+		Schema, Repo, Head, Target, State string
+		Number, Revision                  int64
+		Draft                             bool
+		Readiness                         *struct{ Ready bool }
+		CandidateVerification             *struct{ State string } `json:"candidate_verification"`
+	}
+	if err := a.read(ctx, &v, "review", "show", ref.NativeID); err != nil {
+		return codeapi.ReviewObservation{}, err
+	}
+	if v.Schema != "scion.cli.review/v1" || v.Repo != a.binding.Scope || strconv.FormatInt(v.Number, 10) != ref.NativeID || v.Revision <= 0 || !scionCodeID(v.Head) || !validBindingProject(v.Target) || (v.State != "open" && v.State != "closed" && v.State != "landed") {
+		return codeapi.ReviewObservation{}, codeapi.ErrConflict
+	}
+	var branches struct {
+		Schema, Repo string
+		Branches     *[]struct{ Name, Changeset string }
+		Truncated    bool
+	}
+	if err := a.read(ctx, &branches, "branch", "ls"); err != nil {
+		return codeapi.ReviewObservation{}, err
+	}
+	if branches.Schema != "scion.cli.branches/v1" || branches.Repo != a.binding.Scope || branches.Truncated || branches.Branches == nil {
+		return codeapi.ReviewObservation{}, codeapi.ErrConflict
+	}
+	target := ""
+	for _, branch := range *branches.Branches {
+		if branch.Name == v.Target {
+			if target != "" || !scionCodeID(branch.Changeset) {
+				return codeapi.ReviewObservation{}, codeapi.ErrConflict
+			}
+			target = branch.Changeset
+		}
+	}
+	if target == "" {
+		return codeapi.ReviewObservation{}, codeapi.ErrConflict
+	}
+	repo := a.binding.Repository
+	state := codeapi.ReviewState(v.State)
+	if v.State == "landed" {
+		state = codeapi.ReviewMerged
+	}
+	s := codeapi.ReviewSnapshot{Review: ref, Head: codeapi.VersionRef{Repository: repo, ID: v.Head}, Target: codeapi.BranchHead{Branch: codeapi.BranchRef{Repository: repo, Name: v.Target}, Version: codeapi.VersionRef{Repository: repo, ID: target}}, Token: strconv.FormatInt(v.Revision, 10), State: state, ObservedAt: time.Now().UTC()}
+	if a.managed != nil {
+		allowed := v.State == "open" && !v.Draft && v.Readiness != nil && v.Readiness.Ready && (v.CandidateVerification == nil || (v.CandidateVerification.State != "queued" && v.CandidateVerification.State != "verifying"))
+		reason := ""
+		if !allowed {
+			reason = "native_review_not_ready"
+		}
+		return codeapi.ReviewObservation{Snapshot: s, MergeAllowed: allowed, BlockReason: reason}, nil
+	}
+	// P1.3's missing target guard is unaffected by create/update/read support.
+	return codeapi.ReviewObservation{Snapshot: s, BlockReason: string(codeapi.MissingTargetProtection)}, nil
+}
+func (a *scionReviews) Create(ctx context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
+	if !a.valid(q) || q.Existing != nil {
+		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrInvalid)
+	}
+	return a.write(ctx, q)
+}
+func (a *scionReviews) Update(ctx context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
+	if !a.valid(q) || q.Existing == nil {
+		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrInvalid)
+	}
+	current, err := a.Read(ctx, q.Existing.Review)
+	if err != nil {
+		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, err)
+	}
+	if !current.Snapshot.SameCandidate(*q.Existing) {
+		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
+	}
+	return a.write(ctx, q)
+}
+func (a *scionReviews) write(ctx context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
+	if a.fence == nil {
+		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrUnsupported)
+	}
+	// Validate the actual source pointer independently of model input and the
+	// durable host receipt. No publish occurs through this Review adapter.
+	var branches struct {
+		Schema, Repo string
+		Branches     *[]struct{ Name, Changeset string }
+		Truncated    bool
+	}
+	if err := a.read(ctx, &branches, "branch", "ls"); err != nil {
+		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, err)
+	}
+	if branches.Schema != "scion.cli.branches/v1" || branches.Repo != a.binding.Scope || branches.Truncated || branches.Branches == nil {
+		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
+	}
+	matches := 0
+	for _, b := range *branches.Branches {
+		if b.Name == q.Publication.Head.Branch.Name {
+			if b.Changeset != q.Publication.Head.Version.ID {
+				return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
+			}
+			matches++
+		}
+	}
+	if matches != 1 {
+		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
+	}
+	l, err := a.fence(ctx)
+	if err != nil {
+		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, err)
+	}
+	if l.Repo != a.binding.Scope || l.Number <= 0 || l.RunID == "" || l.FencingToken == 0 {
+		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrInvalid)
+	}
+	args := []string{"review", "create", q.Publication.Head.Version.ID, "--target", q.Target.Name, "--title", q.Title, "--description", q.Body}
+	if q.Existing != nil {
+		args = []string{"review", "push", q.Existing.Review.NativeID, q.Publication.Head.Version.ID, "--expected-revision", q.Existing.Token, "--expected-head", q.Existing.Head.ID}
+	}
+	args = append(args, "--request-id", q.RequestID, "--issue", strconv.FormatInt(l.Number, 10), "--run-id="+l.RunID, "--fencing-token="+strconv.FormatUint(l.FencingToken, 10))
+	if _, err = a.execute(ctx, append([]string{"--json", "--repo", a.binding.Scope}, args...)...); err != nil {
+		return codeapi.ReviewSnapshot{}, codeapi.ErrOutcomeUnknown
+	}
+	return a.InspectWrite(ctx, q)
+}
+func (a *scionReviews) InspectWrite(ctx context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
+	if !a.valid(q) {
+		return codeapi.ReviewSnapshot{}, codeapi.ErrInvalid
+	}
+	var v struct {
+		Schema, Repo, Operation, State, Head string
+		RequestID                            string `json:"request_id"`
+		ReviewNumber                         int64  `json:"review_number"`
+	}
+	if err := a.read(ctx, &v, "review", "op-status", q.RequestID); err != nil {
+		return codeapi.ReviewSnapshot{}, err
+	}
+	operation := "create_review"
+	if q.Existing != nil {
+		operation = "push_revision"
+	}
+	if v.Schema != "scion.cli.review-write-status/v1" || v.Repo != a.binding.Scope || v.RequestID != q.RequestID || v.Operation != operation || v.State != "succeeded" || v.ReviewNumber <= 0 || v.Head != q.Publication.Head.Version.ID {
+		return codeapi.ReviewSnapshot{}, codeapi.ErrOutcomeUnknown
+	}
+	ref := a.ref(strconv.FormatInt(v.ReviewNumber, 10))
+	if q.Existing != nil && ref != q.Existing.Review {
+		return codeapi.ReviewSnapshot{}, codeapi.ErrConflict
+	}
+	current, err := a.Read(ctx, ref)
+	if err != nil {
+		return codeapi.ReviewSnapshot{}, err
+	}
+	s := current.Snapshot
+	if s.Head != q.Publication.Head.Version || s.Target.Branch != q.Target || s.State != codeapi.ReviewOpen {
+		return codeapi.ReviewSnapshot{}, codeapi.ErrConflict
+	}
+	expectedRevision := int64(1)
+	if q.Existing != nil {
+		previous, e := strconv.ParseInt(q.Existing.Token, 10, 64)
+		if e != nil || previous == 1<<63-1 {
+			return codeapi.ReviewSnapshot{}, codeapi.ErrConflict
+		}
+		expectedRevision = previous + 1
+	}
+	if s.Token != strconv.FormatInt(expectedRevision, 10) {
+		return codeapi.ReviewSnapshot{}, codeapi.ErrConflict
+	}
+	return s, nil
+}
+func (a *scionReviews) Merge(ctx context.Context, q codeapi.MergeRequest) (codeapi.MergeResult, error) {
+	if a.managed == nil {
+		return codeapi.MergeResult{}, codeapi.ErrUnsupported
+	}
+	return a.managed.merge(ctx, q)
+}
+func (a *scionReviews) InspectMerge(ctx context.Context, q codeapi.MergeRequest) (codeapi.MergeResult, error) {
+	if a.managed == nil {
+		return codeapi.MergeResult{}, codeapi.ErrUnsupported
+	}
+	return a.managed.inspect(ctx, q)
+}
+
+var _ codeapi.Reviews = (*scionReviews)(nil)

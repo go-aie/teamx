@@ -62,7 +62,7 @@ func (m *roomManager) refreshCollaborationProjection(ctx context.Context, req co
 		if !ok {
 			return nil, nil, taskapi.ErrUnsupported
 		}
-		account, _, err := m.resolvePlatformAccountLocked(req.RoomIdentity, d.PlatformID, d.Root.Provider)
+		account, _, err := m.resolvePlatformAccountLocked(req.RoomIdentity, collaborationTaskAccess(d).PlatformID, d.Root.Provider)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -214,6 +214,7 @@ func (m *roomManager) collaborationProgressInputLocked(id RoomIdentity) (collabo
 // This describes saved binding facts only. It never calls Prepare, acquires a
 // credential, enables a tool, or promises that a remote call will succeed.
 func (m *roomManager) collaborationLeadToolReasonLocked(d collaboration.Definition) string {
+	d = collaborationToolDefinition(d)
 	typ, ok := m.platformCatalog.Types().LookupType(d.Root.Provider)
 	if !ok || typ.ToolType == "" {
 		return "lead_tool_unsupported"
@@ -234,7 +235,7 @@ func (m *roomManager) collaborationLeadToolReasonLocked(d collaboration.Definiti
 		if !matches(b) {
 			continue
 		}
-		if b.PlatformID != d.PlatformID {
+		if b.PlatformID != collaborationTaskAccess(d).PlatformID {
 			return "lead_tool_account_mismatch"
 		}
 		platforms, err := m.readPlatforms()
@@ -242,8 +243,8 @@ func (m *roomManager) collaborationLeadToolReasonLocked(d collaboration.Definiti
 			return "lead_tool_unknown"
 		}
 		for _, p := range platforms.Platforms {
-			if p.ID == d.PlatformID {
-				if p.Provider != d.Root.Provider || p.Version != d.PlatformVersion || p.Generation != b.PlatformGeneration {
+			if p.ID == collaborationTaskAccess(d).PlatformID {
+				if p.Provider != d.Root.Provider || p.Version != collaborationTaskAccess(d).PlatformVersion || p.Generation != b.PlatformGeneration {
 					return "lead_tool_account_mismatch"
 				}
 				return ""

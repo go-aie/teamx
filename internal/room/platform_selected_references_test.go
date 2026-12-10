@@ -174,6 +174,8 @@ func TestSelectedWorkspaceApplicationsRetainAccountCallsAndMissingCapabilityProt
 			replaceReferenceApplication(t, m, provider, func(d *platforms.Definition) {
 				d.Workspace = nil
 				d.Collaboration = nil // TaskSource requires the Workspace capability.
+				d.CodeRepository = nil
+				d.CodeReviews = nil
 				// The dependent intent entry is absent in the same composition.
 				for i := range d.Sources {
 					a := d.Sources[i].Application

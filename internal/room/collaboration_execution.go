@@ -21,14 +21,17 @@ import (
 
 type collaborationAccountKey struct{}
 type collaborationExecutionRequest struct {
-	SourceSeq          uint64          `json:"source_seq,omitempty"`
-	Task               taskapi.TaskRef `json:"task,omitempty"`
-	Preset             string          `json:"preset,omitempty"`
-	MaxParallelWorkers int             `json:"max_parallel_workers,omitempty"`
+	Merge              *collaboration.MergeInput  `json:"merge,omitempty"`
+	Review             *collaboration.ReviewInput `json:"review,omitempty"`
+	SourceSeq          uint64                     `json:"source_seq,omitempty"`
+	Task               taskapi.TaskRef            `json:"task,omitempty"`
+	Preset             string                     `json:"preset,omitempty"`
+	MaxParallelWorkers int                        `json:"max_parallel_workers,omitempty"`
 	ServiceInfo
 	Caller               Caller                         `json:"caller"`
 	AssignmentID         string                         `json:"assignment_id"`
 	OperationID          string                         `json:"operation_id,omitempty"`
+	Publish              *collaboration.PublishInput    `json:"publish,omitempty"`
 	Acceptance           *collaboration.AcceptanceInput `json:"acceptance,omitempty"`
 	Technical            *collaboration.TechnicalInput  `json:"request_changes,omitempty"`
 	DeliveryID           string                         `json:"delivery_id,omitempty"`
@@ -129,29 +132,31 @@ type collaborationTaskBinding struct {
 }
 
 func (b *collaborationTaskBinding) call(ctx context.Context, fn func(context.Context, platforms.SelectionAccess) error) error {
-	m := b.m
-	d := b.definition
+	return b.m.collaborationAccountCall(ctx, b.definition.Lead.RoomIdentity, b.account, 45*time.Second, fn)
+}
+
+func (m *roomManager) collaborationAccountCall(ctx context.Context, owner RoomIdentity, frozen registry.Account, timeout time.Duration, fn func(context.Context, platforms.SelectionAccess) error) error {
 	ctx = context.WithValue(ctx, collaborationAccountKey{}, true)
 	m.mu.Lock()
-	a, _, e := m.resolvePlatformAccountLocked(d.Lead.RoomIdentity, d.PlatformID, d.Root.Provider, true)
-	if e == nil && !reflect.DeepEqual(a, b.account) {
+	a, _, e := m.resolvePlatformAccountLocked(owner, frozen.PlatformID, frozen.Identity.Provider, true)
+	if e == nil && !reflect.DeepEqual(a, frozen) {
 		e = ErrConflict
 	}
 	if e != nil {
 		m.mu.Unlock()
 		return e
 	}
-	use, cancel := context.WithTimeout(ctx, 45*time.Second)
-	call := &platformCall{owner: d.Lead.RoomIdentity, platformID: a.PlatformID, account: a}
+	use, cancel := context.WithTimeout(ctx, timeout)
+	call := &platformCall{owner: owner, platformID: a.PlatformID, account: a}
 	call.Call = m.platformCalls.Register(call, cancel)
-	access := platforms.SelectionAccess{Owner: d.Lead.RoomIdentity, Account: a, Execute: m.accountQueryExecute(use, d.Lead.RoomIdentity, a), WithPrepared: m.accountQueryPrepared(use, d.Lead.RoomIdentity, a)}
+	access := platforms.SelectionAccess{Owner: owner, Account: a, Execute: m.accountQueryExecute(use, owner, a), WithPrepared: m.accountQueryPrepared(use, owner, a)}
 	m.mu.Unlock()
 	defer m.finishPlatformCall(call)
 	e = fn(use, access)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	current, _, check := m.resolvePlatformAccountLocked(d.Lead.RoomIdentity, d.PlatformID, d.Root.Provider, true)
-	if check != nil || !reflect.DeepEqual(current, b.account) {
+	current, _, check := m.resolvePlatformAccountLocked(owner, frozen.PlatformID, frozen.Identity.Provider, true)
+	if check != nil || !reflect.DeepEqual(current, frozen) {
 		if e == nil {
 			return taskapi.ErrOutcomeUnknown
 		}
@@ -329,7 +334,7 @@ func (m *roomManager) startCollaborationExecution(req collaborationExecutionRequ
 	}
 	d := c.Collaboration.Definition
 	source, ok := m.platformCatalog.TaskSource(d.Root.Provider)
-	if !ok || source.Claims == nil || source.Deliveries == nil || source.WorkspaceVersion == nil {
+	if !ok || d.CodePolicy == nil && (source.Claims == nil || source.Deliveries == nil || source.WorkspaceVersion == nil) {
 		m.mu.Unlock()
 		return collaboration.ExecutionView{}, taskapi.ErrUnsupported
 	}
@@ -337,16 +342,19 @@ func (m *roomManager) startCollaborationExecution(req collaborationExecutionRequ
 		m.mu.Unlock()
 		return collaboration.ExecutionView{}, hostToolUnavailable("managed_repository")
 	}
-	if c.Workspace == nil || c.Workspace.Repository == nil || c.Workspace.Binding == nil || c.Workspace.Binding.PlatformID != d.PlatformID {
+	if c.Workspace == nil || c.Workspace.Repository == nil || c.Workspace.Binding == nil || c.Workspace.Binding.PlatformID != collaborationToolDefinition(d).PlatformID {
 		m.mu.Unlock()
 		return collaboration.ExecutionView{}, ErrConflict
 	}
-	account, _, e := m.resolvePlatformAccountLocked(req.RoomIdentity, d.PlatformID, d.Root.Provider)
-	if e != nil || account.PlatformVersion != d.PlatformVersion || account.Identity.Instance != d.Root.Instance {
+	account, _, e := m.resolvePlatformAccountLocked(req.RoomIdentity, collaborationTaskAccess(d).PlatformID, d.Root.Provider)
+	if e != nil || account.PlatformVersion != collaborationTaskAccess(d).PlatformVersion || account.Identity.Instance != d.Root.Instance {
 		m.mu.Unlock()
 		return collaboration.ExecutionView{}, ErrConflict
 	}
-	baseline, e := source.WorkspaceVersion(selected.Task, resolveMemberWorkspace(m.roomDir(req.RoomID), *c.Workspace, selected.Member).Directory)
+	baseline := ""
+	if d.CodePolicy == nil {
+		baseline, e = source.WorkspaceVersion(selected.Task, resolveMemberWorkspace(m.roomDir(req.RoomID), *c.Workspace, selected.Member).Directory)
+	}
 	if e != nil {
 		m.mu.Unlock()
 		return collaboration.ExecutionView{}, ErrConflict
@@ -400,6 +408,8 @@ func (m *roomManager) startCollaborationExecution(req collaborationExecutionRequ
 // Bind only its declared tool through the original owner before acquiring a
 // claim. Never inherit sibling tools, action grants or notification inputs.
 func (m *roomManager) bindCollaborationMemberToolLocked(req collaborationExecutionRequest, d collaboration.Definition, member MemberIdentity) error {
+	codePolicy := d.CodePolicy != nil
+	d = collaborationToolDefinition(d)
 	if member.RoomIdentity != req.RoomIdentity || d.Lead.RoomIdentity != req.RoomIdentity {
 		return ErrIdentity
 	}
@@ -408,7 +418,7 @@ func (m *roomManager) bindCollaborationMemberToolLocked(req collaborationExecuti
 		return taskapi.ErrUnsupported
 	}
 	source, ok := m.platformCatalog.TaskSource(d.Root.Provider)
-	if !ok || source.Claims == nil || source.Deliveries == nil || source.WorkspaceVersion == nil {
+	if !codePolicy && (!ok || source.Claims == nil || source.Deliveries == nil || source.WorkspaceVersion == nil) {
 		return taskapi.ErrUnsupported
 	}
 	if _, err := m.toolDefinition(typ.ToolType); err != nil {
@@ -418,11 +428,11 @@ func (m *roomManager) bindCollaborationMemberToolLocked(req collaborationExecuti
 	if err != nil {
 		return err
 	}
-	account, _, err := m.resolvePlatformAccountLocked(req.RoomIdentity, d.PlatformID, d.Root.Provider)
-	if err != nil || account.PlatformVersion != d.PlatformVersion || account.Identity.Instance != d.Root.Instance {
+	account, _, err := m.resolvePlatformAccountLocked(req.RoomIdentity, collaborationTaskAccess(d).PlatformID, d.Root.Provider)
+	if err != nil || account.PlatformVersion != collaborationTaskAccess(d).PlatformVersion || account.Identity.Instance != d.Root.Instance {
 		return ErrConflict
 	}
-	b := tool.Binding{AgentID: member.AgentID, MembershipID: member.MembershipID, Tool: typ.ToolType, PlatformID: d.PlatformID}
+	b := tool.Binding{AgentID: member.AgentID, MembershipID: member.MembershipID, Tool: typ.ToolType, PlatformID: collaborationTaskAccess(d).PlatformID}
 	for _, old := range f.Disabled {
 		if old.AgentID == b.AgentID && old.MembershipID == b.MembershipID && old.Tool == b.Tool {
 			return ErrConflict // A saved revocation is never undone by dispatch.
@@ -436,7 +446,7 @@ func (m *roomManager) bindCollaborationMemberToolLocked(req collaborationExecuti
 			return nil
 		}
 	}
-	_, waits, err := m.changeToolBindingLocked(context.Background(), toolBindingChange{ServiceEpoch: req.ServiceEpoch, RoomIdentity: req.RoomIdentity, Caller: req.Caller, ExpectedBindingRevision: new(uint64), Binding: b, Enabled: true, PlatformVersion: d.PlatformVersion})
+	_, waits, err := m.changeToolBindingLocked(context.Background(), toolBindingChange{ServiceEpoch: req.ServiceEpoch, RoomIdentity: req.RoomIdentity, Caller: req.Caller, ExpectedBindingRevision: new(uint64), Binding: b, Enabled: true, PlatformVersion: collaborationTaskAccess(d).PlatformVersion})
 	if err == nil && len(waits) != 0 {
 		return ErrBusy
 	}
@@ -511,7 +521,7 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 		identity := MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}
 		lead = identity == config.Collaboration.Definition.Lead
 		worker := identity == snapshot.Assignment.Worker
-		if (!worker && !lead) || (lead && action != "status" && action != "finish" && action != "acceptance" && action != "request_changes") || (worker && (action == "finish" || action == "acceptance" || action == "request_changes")) {
+		if (!worker && !lead) || (lead && action != "merge" && action != "status" && action != "finish" && action != "acceptance" && action != "request_changes") || (worker && (action == "merge" || action == "finish" || action == "acceptance" || action == "request_changes")) {
 			return collaboration.ExecutionView{}, ErrIdentity
 		}
 	}
@@ -526,6 +536,36 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 		by = "agent:" + req.Caller.ID + "/" + req.Caller.MembershipID
 	}
 	switch action {
+	case "authorize_final":
+		if req.Caller.Kind != "human" {
+			e = ErrIdentity
+			break
+		}
+		m.mu.Lock()
+		entry, readErr := m.workspaceRoom(req.RoomIdentity)
+		var config managedRoomConfig
+		if readErr == nil {
+			config, readErr = m.readWorkspaceRoomConfig(entry)
+		}
+		if readErr == nil && config.Collaboration == nil {
+			readErr = ErrIdentity
+		}
+		if readErr == nil {
+			d := config.Collaboration.Definition
+			readErr = m.checkCollaborationSource(collaborationCreateRequest{Caller: req.Caller, collaborationSelection: collaborationSelection{Source: d.Source, SourceSeq: req.SourceSeq}})
+		}
+		m.mu.Unlock()
+		if readErr != nil {
+			e = readErr
+			break
+		}
+		e = runner.AuthorizeFinalMerge(use, req.OperationID, by, req.ExpectedRevision, config.Collaboration.Definition.Source, req.SourceSeq)
+	case "publish":
+		if req.Caller.Kind != "agent" || req.Publish == nil {
+			e = ErrIdentity
+		} else {
+			e = runner.Publish(use, req.OperationID, MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, req.ExpectedRevision, *req.Publish)
+		}
 	case "status":
 	case "pause", "continue", "reconcile":
 		if action == "continue" {
@@ -554,6 +594,18 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 		}
 	case "checkpoint":
 		e = runner.Progress(use, req.OperationID, req.Checkpoint, req.Waiting)
+	case "merge":
+		if req.Merge == nil {
+			e = ErrRequest
+		} else {
+			e = runner.Merge(use, req.OperationID, by, req.ExpectedRevision, *req.Merge)
+		}
+	case "review":
+		if req.Review == nil || req.Caller.Kind != "agent" {
+			e = ErrIdentity
+		} else {
+			e = runner.Review(use, req.OperationID, MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, req.ExpectedRevision, *req.Review)
+		}
 	case "delivery":
 		if req.Delivery == nil {
 			e = ErrRequest
@@ -636,14 +688,30 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 		return nil, nil, hostToolUnavailable("managed_repository")
 	}
 	source, ok := m.platformCatalog.TaskSource(d.Root.Provider)
-	if !ok || source.Claims == nil || source.Deliveries == nil {
+	if !ok || d.CodePolicy == nil && (source.Claims == nil || source.Deliveries == nil) {
 		return nil, nil, taskapi.ErrUnsupported
 	}
+	platformID, platformVersion := collaborationTaskAccess(d).PlatformID, collaborationTaskAccess(d).PlatformVersion
+	if d.CodePolicy != nil {
+		platformID, platformVersion = d.CodePolicy.Bindings.Task.Access.PlatformID, d.CodePolicy.Bindings.Task.Access.PlatformVersion
+	}
 	m.mu.Lock()
-	account, _, e := m.resolvePlatformAccountLocked(req.RoomIdentity, d.PlatformID, d.Root.Provider)
+	account, _, e := m.resolvePlatformAccountLocked(req.RoomIdentity, platformID, d.Root.Provider)
 	m.mu.Unlock()
-	if e != nil || account.PlatformVersion != d.PlatformVersion || account.Identity.Instance != d.Root.Instance {
+	if e != nil || account.PlatformVersion != platformVersion || account.Identity.Instance != d.Root.Instance {
 		return nil, nil, ErrConflict
+	}
+	binding := &collaborationTaskBinding{m: m, definition: d, account: account, private: collaborationPrivateClaims{m, req.RoomIdentity, selected.ID}, source: source}
+	var code *collaboration.CodeServices
+	if d.CodePolicy != nil {
+		ctx := rt.operationContext
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		code, e = m.assembleCollaborationCode(ctx, c, selected, record, binding)
+		if e != nil {
+			return nil, nil, e
+		}
 	}
 	m.mu.Lock()
 	svc, _ := m.runtimeServiceLocked(req.RoomIdentity)
@@ -653,8 +721,8 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 		e = m.attachCollaborationMember(req.RoomIdentity, selected.ID, svc)
 	}
 	if e == nil {
-		binding := &collaborationTaskBinding{m: m, definition: d, account: account, private: collaborationPrivateClaims{m, req.RoomIdentity, selected.ID}, source: source}
 		runner, e = collaboration.NewRunner(d, record, binding, binding, binding, collaboration.ExecutionHost{
+			Code:        code,
 			SharedFacts: true,
 			CheckStart: func() error {
 				m.mu.Lock()

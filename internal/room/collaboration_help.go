@@ -42,8 +42,14 @@ A lost response or continuation uses exactly the original ID/body/revision. Only
 
 func collaborationHelpText(action string) (string, bool) {
 	text, ok := collaborationOperationHelpText(action)
+	if ok && (action == "" || action == "plan" || action == "launch") {
+		text += "\nCode policy preflight: first plan with only source_seq to obtain space_id and current account IDs/versions for each binding.access; never guess access identities. Optional code_policy freezes version=1, bindings (task_binding/repository_binding/review_binding), target, epic, task_branch_prefix, strategy=merge_commit and authorization tied to the original human source. This is a fixed mandatory-review workflow, including independent result verification and no deployment. plan returns summary, all missing capabilities, independently resolved sources (including observed repository head), and fixed workflow steps. Source resolution is not authority to write; unavailable steps remain closed.  When a required capability is missing, launch returns code_policy_unsupported with outcome=not_applied and code_preflight before any startup write. An admitted launch uses the original create/Workspace/control owners to prepare the unique Epic at the observed target head before dispatch. Startup uncertainty retains the original launch ID and input; use launch-status for read-only evidence. Native target protection and safe task completion are separate blockers. The admitted Scion combination uses a same-subject exact-target land token and retains the original claim through review under continuous service maintenance; coding remains disabled during review. Expired or taken-over claims stop writes. Missing native Review readiness or queue evidence blocks merge/recovery. A persisted successful close can be rechecked; close without saved success stays unknown for operator inspection, never replayed or force-completed. Do not remove the policy to bypass rejection. Ordinary launches retain their task-branch semantics.\n"
+	}
+	if ok && (action == "" || action == "delivery" || action == "status") {
+		text += collaborationCodeReviewHelp
+	}
 	if ok && (action == "" || action == "status" || action == "acceptance" || action == "finish" || action == "request_changes" || action == "delivery") {
-		text += collaborationAcceptanceWorkflow
+		text += collaborationAcceptanceWorkflow + collaborationCodeAcceptanceHelp
 	}
 	return text, ok
 }
@@ -109,6 +115,7 @@ A partial launch retains its original ID/input. Resolve the reported prerequisit
 Target collaboration lead only: reads this collaboration's frozen scope, tasks, exact Assignment IDs and saved deliveries. No --input or source_seq is required.
 Example: teamx collaboration overview
 Read progress.tasks for stage, runtime_state, reasons, next owner, exact TaskRef/Assignment, delivery and historical attempts. progress.counts classifies leaf tasks only; freshness and dispatch_freshness keep source and ready observations separate. Version availability never proves independent testing. Reading does not enable tools, resume execution or query the task provider.
+For code-policy Assignments, progress.tasks[].code exposes public preparation/publication/Review/merge receipts with independent task/code/review bindings and local_settled. Stages awaiting_review, accepted, merge_pending and merged_awaiting_verification describe saved business facts, not model activity. accepted is an author-version conclusion; a merged receipt still requires exact-result verification, official task completion and local settlement. Follow next/reasons; never interpret a pending queue or native early completion as delivery success. Read status for original operation IDs and full acceptance history. Scion requires the admitted exact-target credential and continuously maintained original claim combination. Missing close success evidence remains unknown for operator inspection, without replay or dependency unlock.
 Source-conversation Agents and workers cannot use overview to inspect launch results. Sources use launch-status --id LAUNCH_ID or --source-seq SEQ to inspect their linked result; uncertain launches retain the same ID and input. status --assignment ID reads an exact Assignment. Stale observations never prove completion; private peer bodies and claim handles are not returned.
 `, true
 	case "status":
@@ -137,6 +144,15 @@ JSON
 This immediately invalidates old acceptance and saves one directed request for the same Assignment, Membership, claim and Session. A normal message cannot reopen a delivery_ready worker. It cannot lift pause/stop, rebind revoked tools, retry unknown actions or acquire another claim. Requires valid ownership, current scope/dependencies and original action/input recovery checks. Paused or uncertain executions require the operator's existing control path.
 The worker submits delivery with supersedes_delivery_id and current execution revision; verification can retain the commit, rework requires a new exact commit. Status retains the original request, publication seq and prior records. Retry the same ID/body/revision on uncertainty. A known pre-native-write finish failure can be superseded only after confirmed physical settlement; its old finish ID then returns collaboration_finish_superseded. An unknown native write can only be inspected through reconciliation.
 `, true
+	case "publish":
+		return `Usage: teamx collaboration publish --assignment ID --id STABLE_ID --revision EXECUTION_REVISION --input FILE|-
+Original worker, code policy only. Input {"publish":{"expected_head":{"repository":{"provider":"scion","instance":"https://scion.example","repository_id":"owner/repository"},"id":"EXACT_COMMIT"}}}. The host fixes the original prepared directory, repository and unique task branch. Commit and test before requesting publish; read status publications for the actual remote head. A changed head does not inherit old test conclusions.
+Reuse the exact ID/body/revision after response loss; replay never publishes twice. An unknown write requires operator reconcile of the original intent; status is read-only. A definite code_publication_precondition with outcome=not_applied allows correcting prerequisites and saving a new intent at the current revision. This action creates no Review and does not finish the task. Full code-policy launch remains closed until all required steps and native gates pass. Ordinary collaboration retains its existing task-branch tools.
+`, true
+	case "merge":
+		return collaborationCodeMergeHelp, true
+	case "review":
+		return collaborationCodeReviewHelp, true
 	case "delivery":
 		return `Usage: teamx collaboration delivery --assignment ID --id STABLE_ID [--revision EXECUTION_REVISION] --input FILE|-
 Worker/operator: save the exact authored delivery. Lead cannot rewrite it. Initial input:

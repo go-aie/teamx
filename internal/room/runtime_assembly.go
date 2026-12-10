@@ -178,7 +178,7 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 	if err := m.validateRoomSnapshot(saved); err != nil {
 		return serviceConfig{}, err
 	}
-	if saved.Version == collaborationConfigVersion {
+	if isCollaborationConfig(saved.Version) {
 		if saved.Collaboration == nil {
 			return serviceConfig{}, collaboration.ErrPrepared
 		}

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/identity"
 )
@@ -25,6 +26,7 @@ var (
 // Evidence describes what the reviewer actually checked. External references
 // are reviewer supplied; their presence is not a managed tool execution receipt.
 type AcceptanceCheck struct {
+	TargetInput bool     `json:"target_input,omitempty"` // This check also depends on the observed target tip.
 	Commit      string   `json:"commit"`
 	Description string   `json:"description"`
 	Result      string   `json:"result"` // passed, failed, pending
@@ -41,20 +43,22 @@ type AcceptanceResolution struct {
 	Evidence []string `json:"evidence"`
 }
 type AcceptanceInput struct {
-	DeliveryID     string                 `json:"delivery_id"`
-	DeliveryDigest string                 `json:"delivery_digest"`
-	Decision       string                 `json:"decision"`
-	Checks         []AcceptanceCheck      `json:"checks"`
-	Resolutions    []AcceptanceResolution `json:"resolutions,omitempty"`
-	Summary        string                 `json:"summary"`
+	Subject        *codeapi.VerificationSubject `json:"subject,omitempty"`
+	DeliveryID     string                       `json:"delivery_id"`
+	DeliveryDigest string                       `json:"delivery_digest"`
+	Decision       string                       `json:"decision"`
+	Checks         []AcceptanceCheck            `json:"checks"`
+	Resolutions    []AcceptanceResolution       `json:"resolutions,omitempty"`
+	Summary        string                       `json:"summary"`
 }
 type Acceptance struct {
 	AcceptanceInput
-	ID        string    `json:"id"`
-	Reviewer  string    `json:"reviewer"`
-	CreatedAt time.Time `json:"created_at"`
-	Epoch     uint64    `json:"epoch"`
-	Revision  uint64    `json:"revision"`
+	Verifier  *identity.MemberIdentity `json:"verifier,omitempty"`
+	ID        string                   `json:"id"`
+	Reviewer  string                   `json:"reviewer"`
+	CreatedAt time.Time                `json:"created_at"`
+	Epoch     uint64                   `json:"epoch"`
+	Revision  uint64                   `json:"revision"`
 }
 type DeliveryVersion struct {
 	Author     identity.MemberIdentity `json:"author"`
@@ -109,6 +113,32 @@ func (e Execution) deliveryVersions() []DeliveryVersion {
 	return e.DeliveryVersions
 }
 func (e Execution) idUsed(id string) bool {
+	if e.FinalAuthorization != nil && e.FinalAuthorization.ID == id {
+		return true
+	}
+	for _, m := range e.CodeMerges {
+		if m.Request.RequestID == id {
+			return true
+		}
+	}
+	for _, v := range e.CodeTransitions {
+		if string(v.Request.RequestID) == id {
+			return true
+		}
+	}
+	for _, v := range e.CodeReviews {
+		if v.Request.RequestID == id {
+			return true
+		}
+	}
+	for _, p := range e.CodePublications {
+		if p.Request.RequestID == id {
+			return true
+		}
+	}
+	if e.CodePreparation != nil && id == e.CodePreparation.Request.RequestID {
+		return true
+	}
 	if id == e.StartID || id == e.StopID || id == e.DeliveryID || id == e.FinishID {
 		return true
 	}
@@ -187,7 +217,7 @@ func (e Execution) currentAcceptance() *Acceptance {
 	}
 	for i := len(e.Acceptances) - 1; i >= 0; i-- {
 		a := e.Acceptances[i]
-		if a.DeliveryID == e.DeliveryID && a.DeliveryDigest == DeliveryDigest(e.Assignment.Task, e.Delivery) && a.Epoch == e.AcceptanceEpoch {
+		if a.DeliveryID == e.DeliveryID && a.DeliveryDigest == DeliveryDigest(e.Assignment.Task, e.Delivery) && a.Epoch == e.AcceptanceEpoch && e.acceptanceCandidateMatches(a) {
 			return &a
 		}
 	}
@@ -195,6 +225,9 @@ func (e Execution) currentAcceptance() *Acceptance {
 }
 func (e Execution) acceptanceAllows(id string, action taskapi.Action) bool {
 	a := e.currentAcceptance()
+	if a != nil && a.Subject != nil && action == taskapi.CloseCompleted {
+		return a.ID == id && a.Subject.Stage == codeapi.VerifyResult && a.Decision == "accepted"
+	}
 	return a != nil && a.ID == id && (action == taskapi.CloseCompleted && a.Decision == "accepted" || action == taskapi.Submit && a.Decision == "ready_for_review")
 }
 func validateAcceptance(a AcceptanceInput, e Execution) error {
@@ -211,7 +244,7 @@ func validateAcceptance(a AcceptanceInput, e Execution) error {
 		return taskapi.ErrInvalid
 	}
 	final := a.Decision == "accepted" || a.Decision == "ready_for_review"
-	if final && (a.Decision == "accepted" && e.Delivery.ReviewID != "" || a.Decision == "ready_for_review" && e.Delivery.ReviewID == "") {
+	if final && a.Subject == nil && (a.Decision == "accepted" && e.Delivery.ReviewID != "" || a.Decision == "ready_for_review" && e.Delivery.ReviewID == "") {
 		return rejected(taskapi.ErrConflict, ReasonAcceptanceDecision, "acceptance.decision", "Preserve native independent review: accepted requires no pending native ReviewID; ready_for_review requires the exact native ReviewID. Reassess evidence; do not automatically promote a decision.", "")
 	}
 	if final && len(a.Checks) == 0 {
@@ -220,8 +253,16 @@ func validateAcceptance(a AcceptanceInput, e Execution) error {
 	passed := false
 	for i, c := range a.Checks {
 		field := fmt.Sprintf("acceptance.checks[%d]", i)
-		if c.Commit != e.Delivery.Commit {
-			return rejected(taskapi.ErrInvalid, ReasonDeliveryMismatch, field+".commit", "Checks must refer to the exact current delivery commit. Read status and verify that version.", "")
+		expectedCommit := e.Delivery.Commit
+		if a.Subject != nil && a.Subject.Stage == codeapi.VerifyResult {
+			expectedCommit = a.Subject.Version.ID
+		}
+		if c.Commit != expectedCommit {
+			hint := "Checks must refer to the exact current delivery commit. Read status and verify that version."
+			if a.Subject != nil && a.Subject.Stage == codeapi.VerifyResult {
+				hint = "Checks must refer to the exact saved merge result. Read the original merge receipt and verify that immutable result version."
+			}
+			return rejected(taskapi.ErrInvalid, ReasonDeliveryMismatch, field+".commit", hint, "")
 		}
 		if !boundedText(c.Description, 4096) || !boundedText(c.Executor, 512) || !slices.Contains([]string{"passed", "failed", "pending"}, c.Result) || !slices.Contains([]string{"author_report", "independent_execution", "manual"}, c.Source) || !boundedList(c.Evidence, 16, true) {
 			return rejected(taskapi.ErrInvalid, ReasonAcceptanceChecks, field, "Supply a real verifier, allowed result/source and actual evidence for this check. Author reports are not independent execution.", "")
@@ -269,6 +310,12 @@ func validateAcceptance(a AcceptanceInput, e Execution) error {
 	return nil
 }
 func (r *Runner) Accept(ctx context.Context, id, by string, revision uint64, a AcceptanceInput) error {
+	if r.definition.CodePolicy != nil {
+		return r.acceptCode(ctx, id, by, revision, a)
+	}
+	if a.Subject != nil {
+		return taskapi.ErrInvalid
+	}
 	a = canonicalAcceptance(a)
 	r.mu.Lock()
 	for _, old := range r.record.Acceptances {
@@ -341,6 +388,14 @@ func (r *Runner) DeliverRevision(ctx context.Context, id, by string, revision ui
 		}
 	}
 	r.mu.Unlock()
+	var proof *codeDeliveryProof
+	if r.definition.CodePolicy != nil {
+		var err error
+		proof, err = r.inspectCodeDelivery(ctx, d)
+		if err != nil {
+			return err
+		}
+	}
 	if !r.controlMu.TryLock() {
 		return r.technicalBusy(id)
 	}
@@ -398,8 +453,23 @@ func (r *Runner) DeliverRevision(ctx context.Context, id, by string, revision ui
 		ok, _ := path.Match(pattern, d.Branch)
 		allowed = allowed || ok
 	}
-	if !allowed || !slices.Contains(r.definition.OperationScope, "publish-task-branch") {
+	if r.definition.CodePolicy != nil {
+		allowed = r.record.CodePreparation != nil && d.Branch == r.record.CodePreparation.Request.Branch.Name && slices.Contains(r.definition.OperationScope, "code-workflow")
+	} else {
+		allowed = allowed && slices.Contains(r.definition.OperationScope, "publish-task-branch")
+	}
+	if !allowed {
 		return taskapi.ErrPermissionDenied
+	}
+	if r.definition.CodePolicy != nil {
+		if proof == nil {
+			return codeapi.ErrConflict
+		}
+		if err := r.checkCodeDelivery(d, proof); err != nil {
+			return err
+		}
+	} else if d.PublicationID != "" || d.ReviewSnapshot != nil {
+		return taskapi.ErrInvalid
 	}
 	next := cloneExecution(r.record)
 	next.DeliveryVersions = next.deliveryVersions()
@@ -425,6 +495,9 @@ func (r *Runner) DeliverRevision(ctx context.Context, id, by string, revision ui
 }
 
 func (r *Runner) RequestChanges(ctx context.Context, id, by string, revision uint64, input TechnicalInput) error {
+	if r.definition.CodePolicy != nil {
+		return r.requestCodeChanges(ctx, id, by, revision, input)
+	}
 	r.mu.Lock()
 	for _, old := range r.record.TechnicalRequests {
 		if old.ID == id && r.record.TechnicalPending != id {
@@ -564,7 +637,7 @@ func (r *Runner) checkTechnicalRecovery(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if ref == "" || c.Task != task || c.Ownership != taskapi.Owned || c.ObservedAt.IsZero() || time.Since(c.ObservedAt) > time.Minute || time.Until(c.ExpiresAt) <= 30*time.Second {
+	if ref == "" || c.Task != task || c.Ownership != taskapi.Owned || c.ObservedAt.IsZero() || time.Since(c.ObservedAt) > time.Minute || !legacyClaimUsable(c.ExpiresAt, time.Now()) {
 		return taskapi.ErrOwnershipLost
 	}
 	o, err := r.facts.ReadScope(ctx, taskapi.Scope{Root: r.definition.Root, Limit: MaxTasks})
@@ -591,6 +664,9 @@ func (r *Runner) checkTechnicalRecovery(ctx context.Context) error {
 	return nil
 }
 func (r *Runner) resumeTechnical(ctx context.Context) error {
+	if r.definition.CodePolicy != nil {
+		return r.resumeCodeTechnical(ctx)
+	}
 	if !r.controlMu.TryLock() {
 		return nil
 	}

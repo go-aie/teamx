@@ -45,10 +45,12 @@ func TestProductionImportBoundaries(t *testing.T) {
 		pureLark := pkg.ImportPath == root+"platform/lark/types"
 		pureScion := pkg.ImportPath == root+"platform/scion/types" || pkg.ImportPath == root+"workspace/scion/config"
 		pureTasks := pkg.ImportPath == root+"app/collaboration/taskapi"
-		if pureTasks {
+		pureCode := pkg.ImportPath == root+"app/collaboration/codeapi"
+		if pureTasks || pureCode {
 			for _, imported := range pkg.Imports {
-				if imported != "context" && imported != "errors" && imported != "time" {
-					t.Errorf("taskapi contains a runtime or non-contract dependency: %s", imported)
+				if imported != "context" && imported != "errors" && imported != "time" &&
+					!(pureTasks && imported == root+"app/collaboration/codeapi") {
+					t.Errorf("%s contains a runtime or non-contract dependency: %s", pkg.ImportPath, imported)
 				}
 			}
 		}
@@ -71,10 +73,11 @@ func TestProductionImportBoundaries(t *testing.T) {
 					within(dep, root+"agent/dsh") || within(dep, root+"web") ||
 					within(dep, root+"app/platforms") || within(dep, "github.com/go-aie/teamx/agent")
 			}
-			// Catalog and selected native adapters may reference the pure task
-			// contract, never the collaboration owner or its execution runtime.
+			// Catalog and selected native adapters may reference pure consumer
+			// contracts, never the collaboration owner or its execution runtime.
 			if within(pkg.ImportPath, root+"app/platforms") || nativeProvider(pkg.ImportPath) != "" {
-				forbidden = forbidden || within(dep, root+"app/collaboration") && !within(dep, root+"app/collaboration/taskapi")
+				forbidden = forbidden || within(dep, root+"app/collaboration") &&
+					dep != root+"app/collaboration/taskapi" && dep != root+"app/collaboration/codeapi"
 			}
 			// M3 freezes a provider-free core closure, including native values,
 			// settings and OAuth helpers. Historical wire values live in neutral
@@ -139,7 +142,7 @@ func TestProductionImportBoundaries(t *testing.T) {
 	if !checked[root+"execution/command"] {
 		t.Error("production graph missing command execution")
 	}
-	for _, name := range []string{"cmd/teamx", "internal/room", "internal/identity", "internal/persistence", "internal/app/agents", "internal/app/platforms", "internal/app/platformtools", "internal/app/collaboration/taskapi", "internal/inputstream", "internal/agent/dsh", "internal/platform", "internal/platform/gitlab/types", "internal/platform/lark/types", "internal/platform/scion/types", "internal/workspace/scion/config", "internal/workspace", "internal/calendar"} {
+	for _, name := range []string{"cmd/teamx", "internal/room", "internal/identity", "internal/persistence", "internal/app/agents", "internal/app/platforms", "internal/app/platformtools", "internal/app/collaboration/taskapi", "internal/app/collaboration/codeapi", "internal/inputstream", "internal/agent/dsh", "internal/platform", "internal/platform/gitlab/types", "internal/platform/lark/types", "internal/platform/scion/types", "internal/workspace/scion/config", "internal/workspace", "internal/calendar"} {
 		if !checked["github.com/go-aie/teamx/"+name] {
 			t.Errorf("production graph missing %s", name)
 		}

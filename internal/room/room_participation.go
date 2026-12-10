@@ -12,6 +12,14 @@ import (
 const collaborationRoomVersion = 2
 const collaborationConfigVersion = 3
 
+// New strategy metadata has an outer discriminator old builds already reject.
+// No production creation path emits this format before full launch admission.
+const codeCollaborationConfigVersion = 4
+
+func isCollaborationConfig(v int) bool {
+	return v == collaborationConfigVersion || v == codeCollaborationConfigVersion
+}
+
 type Participation string
 
 const (

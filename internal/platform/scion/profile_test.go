@@ -75,6 +75,33 @@ func TestProfileEvidenceAndSnapshotIdentity(t *testing.T) {
 	}
 }
 
+func TestProfileDeploymentCAUsesSelectedProgramEnvironment(t *testing.T) {
+	t.Setenv("SCION_TLS_CA_FILE", "/agent/untrusted.pem")
+	t.Setenv("TEAMX_SCION_TLS_CA_FILE", "/host/unselected.pem")
+	root, p, _ := profileFixture(t)
+	data, err := os.ReadFile(p.Executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = []byte(strings.Replace(string(data), "assert 'SCION_TOKEN' not in os.environ", "assert 'SCION_TOKEN' not in os.environ\nassert os.environ['SCION_TLS_CA_FILE']=='/deployment/selected.pem'\nassert os.environ['TEAMX_SCION_ISOLATED']=='1'", 1))
+	if err = os.WriteFile(p.Executable, data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	execution := Definition(p.Executable)
+	execution.ProcessEnvironment = []string{"PATH=" + os.Getenv("PATH"), "TEAMX_SCION_TLS_CA_FILE=/deployment/selected.pem"}
+	v := VerifyProfile(t.Context(), root, origin, p, execution)
+	if v.Status != "valid" {
+		t.Fatal(v)
+	}
+	if _, err = Prepare(t.Context(), root, origin, p, v.Account, t.TempDir(), execution); err != nil {
+		t.Fatal(err)
+	}
+	execution.ProcessEnvironment = []string{"PATH=" + os.Getenv("PATH"), "SCION_TLS_CA_FILE=/agent/untrusted.pem"}
+	if VerifyProfile(t.Context(), root, origin, p, execution).Status == "valid" {
+		t.Fatal("unselected native TLS environment admitted")
+	}
+}
+
 func TestLegacyProfileRequiresCurrentPinnedCLI(t *testing.T) {
 	root, p, file := profileFixture(t)
 	p.CLIVersion = "0.1.13"

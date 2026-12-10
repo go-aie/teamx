@@ -1,0 +1,355 @@
+package collaboration
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/identity"
+)
+
+// The worker selects a saved publication, never a target, native handle or an
+// arbitrary Review. Updates always retain the first Review on this Assignment.
+type ReviewInput struct {
+	PublicationID string `json:"publication_id"`
+	Title         string `json:"title"`
+	Body          string `json:"body"`
+}
+type CodeReview struct {
+	Assignment Assignment
+	Bindings   codeapi.Bindings
+	BindingID  string
+	Revision   uint64
+	Input      ReviewInput
+	Request    codeapi.ReviewWrite
+	State      string
+	Snapshot   *codeapi.ReviewSnapshot
+}
+type ReviewView struct {
+	RequestID     string                  `json:"request_id"`
+	PublicationID string                  `json:"publication_id"`
+	State         string                  `json:"state"`
+	Snapshot      *codeapi.ReviewSnapshot `json:"snapshot,omitempty"`
+}
+
+func (e Execution) reviewViews() []ReviewView {
+	var out []ReviewView
+	for _, v := range e.CodeReviews {
+		out = append(out, ReviewView{v.Request.RequestID, v.Input.PublicationID, v.State, v.Snapshot})
+	}
+	return out
+}
+func (e Execution) reviewPending() bool {
+	for _, v := range e.CodeReviews {
+		if v.State != "not_applied" && (v.State != "saved" || v.Snapshot == nil) {
+			return true
+		}
+	}
+	return false
+}
+func (e Execution) currentCodeReviewRecord() *CodeReview {
+	if e.reviewPending() {
+		return nil
+	}
+	for i := len(e.CodeReviews) - 1; i >= 0; i-- {
+		if e.CodeReviews[i].State == "saved" && e.CodeReviews[i].Snapshot != nil {
+			return &e.CodeReviews[i]
+		}
+	}
+	return nil
+}
+func (e Execution) currentCodeReview() *codeapi.ReviewSnapshot {
+	if v := e.currentCodeReviewRecord(); v != nil {
+		return v.Snapshot
+	}
+	return nil
+}
+func (e Execution) currentCodePublication() *CodePublication {
+	if e.publicationPending() {
+		return nil
+	}
+	for i := len(e.CodePublications) - 1; i >= 0; i-- {
+		if e.CodePublications[i].State == "published" && e.CodePublications[i].Receipt != nil {
+			return &e.CodePublications[i]
+		}
+	}
+	return nil
+}
+
+func reviewRejection(id string) error {
+	return rejected(codeapi.ErrConflict, "review_not_applied", "review", "The saved Review request was rejected before native writing. Read the current publication/snapshot and correct the specific precondition with a new stable intent; do not repeat the unchanged request or reconcile an unknown write.", id)
+}
+
+func reviewUnknown(id string, cause error) error {
+	return &Diagnostic{Cause: errors.Join(codeapi.ErrOutcomeUnknown, cause), Reason: "code_review_unknown", Field: "review", OperationID: id, Outcome: "unknown", Hint: "Preserve the original Review ID/body/revision. Only the operator reconciles this original request through read-only inspection; do not create another Review, replace the intent or submit a delivery on an uncertain result."}
+}
+func (e Execution) pendingReviewID() string {
+	for _, v := range e.CodeReviews {
+		if v.State != "not_applied" && (v.State != "saved" || v.Snapshot == nil) {
+			return v.Request.RequestID
+		}
+	}
+	return ""
+}
+
+func (r *Runner) reviewTarget() codeapi.BranchRef {
+	if r.assignment.Task == r.definition.Integration {
+		return r.definition.CodePolicy.Target
+	}
+	return r.definition.CodePolicy.Epic
+}
+func (r *Runner) validReview(s codeapi.ReviewSnapshot, head codeapi.VersionRef) bool {
+	b := r.host.Code.Bindings.Review
+	return s.Review.Provider == b.Provider && s.Review.Instance == b.Instance && s.Review.Scope == b.Scope && s.Review.Repository == b.Repository && codeText(s.Review.NativeID) && s.Head == head && s.Target.Branch == r.reviewTarget() && s.Target.Version.Repository == b.Repository && codeText(s.Target.Version.ID) && codeText(s.Token) && s.State == codeapi.ReviewOpen && freshCode(s.ObservedAt)
+}
+func (r *Runner) reviewMatches(v CodeReview) bool {
+	if v.Assignment != r.assignment || v.Bindings != r.host.Code.Bindings || v.BindingID != r.host.Code.BindingID || v.Request.Target != r.reviewTarget() {
+		return false
+	}
+	if v.Request.Title != v.Input.Title || v.Request.Body != v.Input.Body || !codeText(v.Request.RequestID) {
+		return false
+	}
+	var previous *codeapi.ReviewSnapshot
+	found := false
+	for _, old := range r.record.CodeReviews {
+		if old.Request.RequestID == v.Request.RequestID {
+			found = true
+			break
+		}
+		if old.State == "saved" && old.Snapshot != nil {
+			previous = old.Snapshot
+		}
+	}
+	if !found || (previous == nil) != (v.Request.Existing == nil) || previous != nil && !previous.SameVersion(*v.Request.Existing) {
+		return false
+	}
+	for _, p := range r.record.CodePublications {
+		if p.Request.RequestID == v.Input.PublicationID && p.State == "published" && p.Receipt != nil && r.publicationMatches(p) && p.Receipt.RequestID == v.Request.Publication.RequestID && p.Receipt.Head == v.Request.Publication.Head {
+			return true
+		}
+	}
+	return false
+}
+func (r *Runner) Review(ctx context.Context, id string, worker identity.MemberIdentity, revision uint64, input ReviewInput) error {
+	r.mu.Lock()
+	if r.definition.CodePolicy == nil || r.host.Code == nil || r.host.Code.Reviews == nil {
+		r.mu.Unlock()
+		return codeapi.ErrUnsupported
+	}
+	if worker != r.assignment.Worker {
+		r.mu.Unlock()
+		return taskapi.ErrPermissionDenied
+	}
+	for _, old := range r.record.CodeReviews {
+		if old.Request.RequestID != id {
+			continue
+		}
+		if old.Revision != revision || old.Input != input || !r.reviewMatches(old) {
+			r.mu.Unlock()
+			return codeapi.ErrConflict
+		}
+		r.mu.Unlock()
+		if old.State == "saved" && old.Snapshot != nil {
+			return nil
+		}
+		if old.State == "not_applied" {
+			return reviewRejection(id)
+		}
+		return reviewUnknown(id, codeapi.ErrOutcomeUnknown)
+	}
+	if pending := r.record.pendingReviewID(); pending != "" {
+		r.mu.Unlock()
+		return reviewUnknown(pending, codeapi.ErrOutcomeUnknown)
+	}
+	if err := r.technicalSafety(id); err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	if !codeText(id) || r.record.idUsed(id) || revision == 0 || revision != r.record.Revision || !r.active() || !r.record.codingPhaseAllowed() || !r.codeAllowed() || r.record.publicationPending() || r.record.reviewPending() || r.record.codeTransitionPending() || r.preparationDone != nil || len(r.record.CodeReviews) >= 32 || !codeText(input.PublicationID) || !boundedText(input.Title, 512) || !boundedText(input.Body, 16384) {
+		r.mu.Unlock()
+		return codeapi.ErrConflict
+	}
+	p := r.record.currentCodePublication()
+	if p == nil || p.Request.RequestID != input.PublicationID || p.State != "published" || p.Receipt == nil || !r.publicationMatches(*p) {
+		r.mu.Unlock()
+		return codeapi.ErrConflict
+	}
+	q := codeapi.ReviewWrite{RequestID: id, Publication: *p.Receipt, Target: r.reviewTarget(), Title: input.Title, Body: input.Body}
+	if old := r.record.currentCodeReview(); old != nil {
+		copy := *old
+		q.Existing = &copy
+	}
+	r.record.CodeReviews = append(r.record.CodeReviews, CodeReview{Assignment: r.assignment, Bindings: r.host.Code.Bindings, BindingID: r.host.Code.BindingID, Revision: revision, Input: input, Request: q, State: "pending"})
+	if err := r.save(); err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	return r.reviewIO(ctx, len(r.record.CodeReviews)-1, false) // consumes mu
+}
+
+// Shares the original Runner's cancellable I/O slot; no state/control lock is
+// held across account I/O. Intent recovery is inspection only, even after a
+// failed local save or an unknown native operation status.
+func (r *Runner) reviewIO(ctx context.Context, index int, inspect bool) error {
+	if r.preparationDone != nil || !r.reviewMatches(r.record.CodeReviews[index]) {
+		r.mu.Unlock()
+		return codeapi.ErrConflict
+	}
+	v := r.record.CodeReviews[index]
+	control := r.record.ControlRevision
+	use, cancel := context.WithTimeout(ctx, 45*time.Second)
+	stop := context.AfterFunc(r.ctx, cancel)
+	done := make(chan struct{})
+	r.preparationCancel, r.preparationDone = cancel, done
+	r.mu.Unlock()
+	defer func() {
+		cancel()
+		stop()
+		r.mu.Lock()
+		r.preparationCancel, r.preparationDone = nil, nil
+		close(done)
+		r.mu.Unlock()
+	}()
+	var s codeapi.ReviewSnapshot
+	var err error
+	if !inspect {
+		if r.host.CheckTechnical != nil {
+			err = r.host.CheckTechnical()
+		}
+		if err == nil {
+			var branch codeapi.BranchObservation
+			branch, err = r.host.Code.Repository.ReadBranch(use, v.Request.Publication.Head.Branch)
+			if err == nil && (branch.Head != v.Request.Publication.Head || !freshCode(branch.ObservedAt)) {
+				err = codeapi.ErrConflict
+			}
+		}
+		if err == nil && v.Request.Existing != nil {
+			var observed codeapi.ReviewObservation
+			observed, err = r.host.Code.Reviews.Read(use, v.Request.Existing.Review)
+			if err == nil && (!observed.Snapshot.SameCandidate(*v.Request.Existing) || !freshCode(observed.Snapshot.ObservedAt)) {
+				err = codeapi.ErrConflict
+			}
+		}
+	}
+	if err == nil && !inspect {
+		err = r.checkReviewWriteAdmission(use, control)
+	}
+	if err != nil && !inspect {
+		err = errors.Join(codeapi.ErrNotApplied, err)
+	}
+	if err == nil {
+		switch {
+		case inspect:
+			s, err = r.host.Code.Reviews.InspectWrite(use, v.Request)
+		case v.Request.Existing == nil:
+			s, err = r.host.Code.Reviews.Create(use, v.Request)
+		default:
+			s, err = r.host.Code.Reviews.Update(use, v.Request)
+		}
+	}
+	if err == nil && (!r.validReview(s, v.Request.Publication.Head.Version) || v.Request.Existing != nil && s.Review != v.Request.Existing.Review) {
+		err = codeapi.ErrConflict
+	}
+	var grant taskapi.AuthorityObservation
+	if err == nil {
+		grant, err = r.host.Code.Authority.Observe(use, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: r.Snapshot().Claim})
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	current := &r.record.CodeReviews[index]
+	if !r.reviewMatches(*current) || !reflect.DeepEqual(current.Request, v.Request) {
+		return codeapi.ErrConflict
+	}
+	if err == nil {
+		err = r.acceptAuthority(grant)
+	}
+	if err == nil && (use.Err() != nil || (!inspect && r.record.StopRequested) || r.record.ControlRevision != control || r.record.PendingID != "" || !inspect && (r.record.Paused || r.externallyPaused.Load() || r.record.Phase == "blocked")) {
+		err = codeapi.ErrOutcomeUnknown
+	}
+	if err != nil {
+		if errors.Is(err, codeapi.ErrNotApplied) {
+			current.State = "not_applied"
+			r.record.Error = ""
+			if saveErr := r.save(); saveErr != nil {
+				return saveErr
+			}
+			return reviewRejection(v.Request.RequestID)
+		}
+		current.State = "unknown"
+		if errors.Is(err, codeapi.ErrConflict) {
+			current.State = "blocked"
+		}
+		r.record.Error = "code_review_requires_reconciliation"
+		if !r.record.StopRequested {
+			r.record.Phase = "blocked"
+		}
+		_ = r.save()
+		return reviewUnknown(v.Request.RequestID, err)
+	}
+	// Old author conclusions cannot authorize a new candidate. Historical
+	// snapshots/deliveries are retained; P3.4 owns formal rework admission.
+	if old := r.record.currentCodeReview(); old == nil || !old.SameCandidate(s) {
+		r.record.AcceptanceEpoch++
+	}
+	current.Snapshot, current.State = &s, "saved"
+	r.record.Error = ""
+	if err = r.save(); err != nil {
+		current.Snapshot, current.State = nil, "unknown"
+		return err
+	}
+	return nil
+}
+func (r *Runner) reconcileReviews(ctx context.Context) error {
+	r.mu.Lock()
+	count := len(r.record.CodeReviews)
+	latest := -1
+	for i, v := range r.record.CodeReviews {
+		if v.State != "not_applied" {
+			latest = i
+		}
+	}
+	r.mu.Unlock()
+	for i := 0; i < count; i++ {
+		r.mu.Lock()
+		// Historical successful snapshots remain immutable evidence. The latest
+		// request is re-inspected before resuming; no write is replayed.
+		if r.record.CodeReviews[i].State == "not_applied" || i != latest && r.record.CodeReviews[i].State == "saved" && r.record.CodeReviews[i].Snapshot != nil {
+			r.mu.Unlock()
+			continue
+		}
+		if err := r.reviewIO(ctx, i, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Recheck source facts and the original bounded grant immediately before a
+// Review mutation. Reads remain outside Runner/control locks; cancellation and
+// later controls win before admission, without a replacement acquire.
+func (r *Runner) checkReviewWriteAdmission(ctx context.Context, control uint64) error {
+	facts, err := r.facts.ReadScope(ctx, taskapi.Scope{Root: r.definition.Root, Limit: MaxTasks})
+	var task taskapi.Task
+	if err == nil {
+		task, err = r.codeScopeCheck(facts)
+	}
+	if err == nil {
+		err = r.checkCodeDependencies(task)
+	}
+	var grant taskapi.AuthorityObservation
+	if err == nil {
+		grant, err = r.host.Code.Authority.Observe(ctx, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: r.Snapshot().Claim})
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err == nil {
+		err = r.acceptAuthority(grant)
+	}
+	if err == nil && (ctx.Err() != nil || r.record.ControlRevision != control || r.record.StopRequested || r.record.Paused || r.externallyPaused.Load() || r.record.ControlPending != "" || r.record.PendingID != "" || r.record.Phase == "blocked") {
+		err = codeapi.ErrConflict
+	}
+	return err
+}

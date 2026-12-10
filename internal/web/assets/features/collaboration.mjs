@@ -4,7 +4,7 @@ import { randomUUID } from "../random-id.mjs";
 import { captureReturnView } from "../view-return.mjs";
 import { markdownHTML } from "../markdown.mjs";
 import { createMoreIcon, createListIcon, createCollaborationIcon } from "../icons.mjs";
-import { taskKey, sameTask, stageLabel, runtimeLabel, reasonLabel, nextLabel, taskListSummary, matchesFilter, summaryLabel, taskVisual, createStageBadge, deliveryOverview, acceptanceLabel } from "./collaboration-presentation.mjs";
+import { taskKey, sameTask, stageLabel, runtimeLabel, reasonLabel, nextLabel, taskListSummary, matchesFilter, summaryLabel, taskVisual, createStageBadge, deliveryOverview, acceptanceLabel, codeBlockerLabel, codePolicySummary, codeReceiptRows } from "./collaboration-presentation.mjs";
 
 // One inspector over managed operations. Pending writes retain their original
 // identities and payloads; navigation never changes a saved recipient.
@@ -80,10 +80,13 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   const attention=$('collaboration-attention');attention.hidden=!count&&!items;
   attention.textContent=[count?`待你答复 ${count}`:'',items?`需你处理 ${items}`:''].filter(Boolean).join(' · ');
   attention.setAttribute('aria-label',attention.textContent);
+  const capability=$('collaboration-code-availability');capability.textContent=view.code_workflow?.missing?.length?'完整代码评审与合入暂不可启动：'+view.code_workflow.missing.map(codeBlockerLabel).join('；')+'。当前所选来源的能力说明不替代启动核对。':'';capability.hidden=!capability.textContent;
   const integration=tasks().find(t=>sameTask(t.ref,view.scope.integration)),a=integration&&currentAssignment(integration),e=execution(a);
+  const policy=$('collaboration-code-policy');policy.hidden=!view.scope.code_policy;policy.textContent=codePolicySummary(view.scope.code_policy,progress(integration)?.code?.final_authorization).join('\n');
   const sourceStale=view.stale||!p?.freshness.complete||!state.catalogConnected||!state.connected;
   const success=!sourceStale&&!view.control.pending&&view.status==='prepared'&&p.total>0&&p.counts.completed===p.total&&e?.delivery;
-  $('collaboration-final').textContent=success?`任务与集成交付已完成 · ${e.delivery.branch} · ${e.delivery.commit}\n验证记录：${e.delivery.verification_refs?.join('；')||'见原记录'}\n原交付未验项：${e.delivery.unverified?.join('；')||'执行者未列出'}；处理结论见验收记录。\n操作范围：${view.scope.operation_scope.join('、')}。目标分支合入／部署未执行。`:`整体尚未完成${sourceStale?' · 来源待同步':' · 以任务阶段与集成交付为准'}`;
+  const result=progress(integration)?.code?.merges?.find(m=>m.state==='merged'&&m.receipt?.result)?.receipt.result.id;
+  $('collaboration-final').textContent=success&&view.scope.code_policy?`任务及最终目标交付已完成 · ${view.scope.code_policy.target.name} · ${result||'准确结果见原回执'}\n结果核验：见具名负责人报告。任务来源完成与本地结清已由服务确认；不含部署。`:success?`任务与集成交付已完成 · ${e.delivery.branch} · ${e.delivery.commit}\n验证记录：${e.delivery.verification_refs?.join('；')||'见原记录'}\n原交付未验项：${e.delivery.unverified?.join('；')||'执行者未列出'}；处理结论见验收记录。\n操作范围：${view.scope.operation_scope.join('、')}。目标分支合入／部署未执行。`:`整体尚未完成${sourceStale?' · 来源待同步':' · 以任务阶段与集成交付为准'}`;
   $('collaboration-delivery-open').hidden=!success;
   $('collaboration-scope').textContent=`范围：${view.scope.root.scope} · #${view.scope.root.native_id} · 并发上限 ${view.max_parallel_workers}`;
  }
@@ -223,9 +226,13 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   $('collaboration-input').placeholder='输入仅针对当前任务的补充…';
   $('collaboration-messages').replaceChildren(...(view.messages||[]).map(m=>node('p',`${authorLabel(m.author)} → ${m.target_memberships.map(recipientLabel).join('、')} · #${m.seq} · ${m.read?'已确认读取':'已保存／待读取'}\n${m.text}`)));
   const deliveryState=deliveryOverview(e,p);renderDelivery(e,p,deliveryState);
+  const code=p?.assignment_id===a?.id?p?.code:historical&&view.scope.code_policy&&e?{completion:e.code_completion,final_authorization:e.final_authorization,preparation:e.code_preparation,publications:e.publications,reviews:e.code_reviews,observation:e.code_review_observation,merges:e.code_merges,local_settled:e.local_settled}:null;
+  $('collaboration-code-records').hidden=!code;
+  $('collaboration-code-facts').replaceChildren(...codeReceiptRows(code).map(([label,value])=>node('p',label+'：'+value)));
   const acceptance=$('collaboration-acceptances');acceptance.replaceChildren();
   for(const record of e?.acceptances||[]){
-   const box=node('details');box.id='collaboration-acceptance-'+record.id;const heading=node('summary',`${record.id===deliveryState?.record?.id?'当前有效结论':'历史结论'} · ${acceptanceLabel(record.decision)}`);heading.id=box.id+'-summary';box.append(heading,node('p',record.summary),node('p',`评审者：${record.reviewer} · 交付 ${record.delivery_id} · ${new Date(record.created_at).toLocaleString()}`,'muted'));
+   const box=node('details');box.id='collaboration-acceptance-'+record.id;const heading=node('summary',`${record.id===deliveryState?.record?.id?'当前有效结论':'历史结论'} · ${acceptanceLabel(record.decision)}`);heading.id=box.id+'-summary';box.append(heading,node('p',record.summary),node('p',`${record.subject?.stage==='author'?'作者版本核验':record.subject?.stage==='merge_result'?'合入结果核验':'技术验收'} · 负责人报告\n评审者：${record.reviewer} · 交付 ${record.delivery_id} · ${new Date(record.created_at).toLocaleString()}`,'muted'));
+   if(record.subject)box.append(node('p',`核验对象版本：${record.subject.version.id} · Review #${record.subject.snapshot.review.native_id} · 评审版本 ${record.subject.snapshot.token}`,'muted'));
    for(const check of record.checks||[])box.append(node('p',`${check.description} · ${{passed:'通过',failed:'失败',pending:'待核验'}[check.result]||check.result}\n${check.commit} · ${{author_report:'作者报告',independent_execution:'独立执行',manual:'人工外部记录'}[check.source]||check.source} · ${check.executor}\n${(check.evidence||[]).join('；')}`));
    for(const resolution of record.resolutions||[])box.append(node('p',`原未验项：${resolution.original}\n${{verified:'已验证',out_of_scope:'明确不属本次范围',review_pending:'等待评审'}[resolution.outcome]||resolution.outcome} · ${resolution.reason}\n${(resolution.evidence||[]).join('；')}`));
    acceptance.append(box);
@@ -250,7 +257,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   field('版本存在性',overview.versionVerified?'已核实准确版本':'待核验');
   field('作者验证',d.verification_refs?.length?`已提供 ${d.verification_refs.length} 条报告`:'未提供验证报告');
   field('独立核验',overview.independent);field('技术结论',overview.decision);
-  $('collaboration-operation-scope').textContent=`操作范围：${view.scope.operation_scope.map(value=>value==='publish-task-branch'?'发布任务分支':value).join('、')}；目标分支合入／部署未执行。`;
+  $('collaboration-operation-scope').textContent=view.scope.code_policy?'代码操作按冻结授权推进；合入回执、结果核验与任务完成分别确认；不含部署。':`操作范围：${view.scope.operation_scope.map(value=>value==='publish-task-branch'?'发布任务分支':value).join('、')}；目标分支合入／部署未执行。`;
   part('准确版本',[d.commit||'尚未提供']);part('变更文件',d.changes?.length?d.changes:['未列出']);
   if(d.notes?.length)part('作者说明',d.notes);
   if(e?.checkpoint?.progress)part('最近进展报告',[e.checkpoint.progress]);

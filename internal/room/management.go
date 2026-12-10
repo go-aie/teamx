@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/agent/dsh"
+	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
@@ -181,6 +182,8 @@ type roomsIndex struct {
 // The root lock owns catalog mutations and live services. Catalog reads use
 // the published immutable view. Durable operations outlive their HTTP caller.
 type roomManager struct {
+	codeMerges               collaboration.MergeCoordinator
+	codeMergesRestored       bool
 	collaborationDispatchers map[RoomIdentity]*collaborationDispatcher
 	ownComputer              *computerController // assigned only by the owning SpaceRuntime
 	environmentInputsMu      sync.Mutex
@@ -488,7 +491,7 @@ func validateInitialization(e roomIndexEntry, init roomInitialization, catalogs 
 	}
 	// The catalog owns the current display name. Creation selections and frozen
 	// configs retain the original name so creation receipts remain idempotent.
-	if !((c.Version == formatVersion && c.MaxTurns > 0 && c.SessionMaxTurns == 0) || ((c.Version == managedConfigVersion || c.Version == collaborationConfigVersion) && c.SessionMaxTurns > 0 && c.MaxTurns == 0)) || c.RoomIdentity != e.RoomIdentity || (e.Status == "creating" && c.Name != e.Name) ||
+	if !((c.Version == formatVersion && c.MaxTurns > 0 && c.SessionMaxTurns == 0) || ((c.Version == managedConfigVersion || isCollaborationConfig(c.Version)) && c.SessionMaxTurns > 0 && c.MaxTurns == 0)) || c.RoomIdentity != e.RoomIdentity || (e.Status == "creating" && c.Name != e.Name) ||
 		(e.Selection.Name != "" && c.Name != e.Selection.Name) || c.TeamID != e.TeamID ||
 		c.IsDirect != e.IsDirect || c.AgentRoleID != e.AgentRoleID || !validRoomSource(e) ||
 		!validText(c.Name) || len(c.Name) > 256 || !validText(c.OpeningMessage) || len(c.OpeningMessage) > maxTextBytes ||
@@ -505,7 +508,7 @@ func validateInitialization(e roomIndexEntry, init roomInitialization, catalogs 
 		return err
 	}
 	snapshot := RoomSnapshot{Version: c.roomVersion(), RoomIdentity: c.RoomIdentity, IsDirect: c.IsDirect, Messages: []RoomMessage{}, Members: []MemberState{}}
-	if c.Version == collaborationConfigVersion {
+	if isCollaborationConfig(c.Version) {
 		snapshot.InputLog = &roomLogRoot{Version: 1}
 	}
 	for _, member := range c.Members {
@@ -707,7 +710,7 @@ func (m *roomManager) initialize(e roomIndexEntry) error {
 		for _, member := range init.Config.Members {
 			state.Members = append(state.Members, member.MemberState)
 		}
-		if m.config.unifiedInputs || init.Config.Version == collaborationConfigVersion {
+		if m.config.unifiedInputs || isCollaborationConfig(init.Config.Version) {
 			state.InputLog = &roomLogRoot{Version: 1, Segments: []roomLogSegment{}}
 		}
 		return store.SaveRoom(state)

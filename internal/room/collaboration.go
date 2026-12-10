@@ -23,19 +23,20 @@ type managedCollaboration struct {
 }
 
 type collaborationSelection struct {
-	Source             RoomIdentity    `json:"source"`
-	SourceSeq          uint64          `json:"source_seq"`
-	TeamID             string          `json:"team_id,omitempty"`
-	LeadRole           string          `json:"lead_role,omitempty"`
-	WorkerRoles        []string        `json:"worker_roles,omitempty"`
-	Name               string          `json:"name"`
-	Root               taskapi.TaskRef `json:"root"`
-	Integration        taskapi.TaskRef `json:"integration"`
-	PlatformID         string          `json:"platform_id"`
-	PlatformVersion    uint64          `json:"platform_version"`
-	MaxParallelWorkers int             `json:"max_parallel_workers"`
-	BranchScope        []string        `json:"branch_scope"`
-	OperationScope     []string        `json:"operation_scope"`
+	CodePolicy         *collaboration.CodePolicy `json:"code_policy,omitempty"`
+	Source             RoomIdentity              `json:"source"`
+	SourceSeq          uint64                    `json:"source_seq"`
+	TeamID             string                    `json:"team_id,omitempty"`
+	LeadRole           string                    `json:"lead_role,omitempty"`
+	WorkerRoles        []string                  `json:"worker_roles,omitempty"`
+	Name               string                    `json:"name"`
+	Root               taskapi.TaskRef           `json:"root"`
+	Integration        taskapi.TaskRef           `json:"integration"`
+	PlatformID         string                    `json:"platform_id"`
+	PlatformVersion    uint64                    `json:"platform_version"`
+	MaxParallelWorkers int                       `json:"max_parallel_workers"`
+	BranchScope        []string                  `json:"branch_scope"`
+	OperationScope     []string                  `json:"operation_scope"`
 }
 
 type collaborationCreateRequest struct {
@@ -57,17 +58,33 @@ func (m *roomManager) checkCollaborationHuman(epoch string, caller Caller) error
 
 func validateCollaborationConfig(e roomIndexEntry, c managedRoomConfig) error {
 	if c.Collaboration == nil {
-		if e.Selection.Collaboration {
+		if e.Selection.Collaboration || c.Version == codeCollaborationConfigVersion {
 			return ErrInvalid
 		}
 		return nil // C1's native-input fixtures may use the version without orchestration.
 	}
 	x := c.Collaboration
-	if !e.Selection.Collaboration || c.Version != collaborationConfigVersion || c.IsDirect || x.Definition.Validate() != nil ||
+
+	expectedFormat := collaborationConfigVersion
+	accountMatches := x.Request.PlatformID == x.Definition.PlatformID && x.Request.PlatformVersion == x.Definition.PlatformVersion
+	if x.Definition.CodePolicy != nil {
+		expectedFormat = codeCollaborationConfigVersion
+		access := x.Definition.CodePolicy.Bindings.Task.Access
+		accountMatches = x.Request.PlatformID == access.PlatformID && x.Request.PlatformVersion == access.PlatformVersion
+	} else if x.Request.CodePolicy != nil || x.Definition.Version != 0 || c.Version == codeCollaborationConfigVersion {
+		return ErrVersion
+	}
+	if c.Version != expectedFormat {
+		return ErrVersion
+	}
+	if !reflect.DeepEqual(x.Request.CodePolicy, x.Definition.CodePolicy) {
+		return ErrIdentity
+	}
+	if !e.Selection.Collaboration || !isCollaborationConfig(c.Version) || c.IsDirect || x.Definition.Validate() != nil ||
 		x.Definition.ID != e.CreateID || x.Definition.Lead.RoomIdentity != c.RoomIdentity || x.Request.TeamID != c.TeamID ||
 		x.Request.Root != x.Definition.Root || x.Request.Integration != x.Definition.Integration ||
 		x.Request.Source != x.Definition.Source || x.Request.SourceSeq != x.Definition.SourceSeq ||
-		x.Request.PlatformID != x.Definition.PlatformID || x.Request.PlatformVersion != x.Definition.PlatformVersion ||
+		!accountMatches ||
 		x.Request.MaxParallelWorkers != x.Definition.MaxParallelWorkers ||
 		!reflect.DeepEqual(x.Request.BranchScope, x.Definition.BranchScope) || !reflect.DeepEqual(x.Request.OperationScope, x.Definition.OperationScope) ||
 		len(x.WorkerPresets) == 0 || len(x.WorkerPresets) != len(x.Request.WorkerRoles) {
@@ -198,6 +215,29 @@ func (m *roomManager) checkCollaborationSource(req collaborationCreateRequest) e
 }
 
 func (m *roomManager) createCollaboration(ctx context.Context, req collaborationCreateRequest) (roomSummary, error) {
+	if req.CodePolicy != nil {
+		m.mu.Lock()
+
+		err := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller)
+		if err == nil {
+			err = m.checkCollaborationSource(req)
+		}
+		if err == nil {
+			err = m.checkCollaborationDeletedLaunch(req)
+		}
+		m.mu.Unlock()
+		if err != nil {
+			return roomSummary{}, err
+		}
+		report, err := m.inspectCollaborationCode(ctx, req.collaborationSelection, req.Caller, req.ServiceEpoch)
+		if err != nil {
+			return roomSummary{}, err
+		}
+		if err := report.Check(); err != nil {
+			return roomSummary{}, err
+		}
+	}
+
 	req.Name = strings.TrimSpace(req.Name)
 	if req.TeamID == "" {
 		if req.LeadRole != "" && req.LeadRole != collaborationLeadID || len(req.WorkerRoles) > 0 && !slices.Equal(req.WorkerRoles, []string{collaborationWorkerID}) {
@@ -207,9 +247,18 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 	}
 	if len(req.BranchScope) == 0 {
 		req.BranchScope = []string{"task/*"}
+		if req.CodePolicy != nil {
+			req.BranchScope = []string{req.CodePolicy.TaskBranchPrefix + "*"}
+		}
 	}
 	if len(req.OperationScope) == 0 {
 		req.OperationScope = []string{"publish-task-branch"}
+		if req.CodePolicy != nil {
+			req.OperationScope = []string{"code-workflow"}
+		}
+	}
+	if req.CodePolicy != nil && !slices.Contains(req.OperationScope, "code-workflow") {
+		return roomSummary{}, ErrRequest
 	}
 	if req.MaxParallelWorkers == 0 {
 		req.MaxParallelWorkers = collaboration.DefaultParallelWorkers
@@ -259,7 +308,11 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 	if observation.Root != req.Root || observation.Truncated || observation.ObservedAt.IsZero() || len(observation.Tasks) == 0 || len(observation.Tasks) > collaboration.MaxTasks {
 		return roomSummary{}, ErrCapacity
 	}
-	_, repository, err := m.collaborationRepositoryPreflight(ctx, req.Source, req.Root, req.PlatformID, req.PlatformVersion)
+	workspace, version, err := m.collaborationPolicyWorkspace(req.collaborationSelection)
+	if err != nil {
+		return roomSummary{}, err
+	}
+	_, repository, err := m.collaborationWorkspacePreflight(ctx, req.Source, workspace, version)
 	if err != nil {
 		return roomSummary{}, err
 	}
@@ -313,6 +366,10 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 		c := &e.Initialization.Config
 		x := &managedCollaboration{Request: req.collaborationSelection}
 		d := collaboration.Definition{ID: req.CreateID, Source: req.Source, SourceSeq: req.SourceSeq, Root: req.Root, Integration: req.Integration, PlatformID: req.PlatformID, PlatformVersion: req.PlatformVersion, MaxParallelWorkers: req.MaxParallelWorkers, BranchScope: slices.Clone(req.BranchScope), OperationScope: slices.Clone(req.OperationScope)}
+		if req.CodePolicy != nil {
+			d.Version, d.CodePolicy = collaboration.CodeDefinitionVersion, req.CodePolicy
+			d.PlatformID, d.PlatformVersion = "", 0
+		}
 		for _, t := range observation.Tasks {
 			d.Tasks = append(d.Tasks, t.Ref)
 		}
@@ -360,6 +417,9 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 		lead.Participation = ParticipationLead
 		x.Definition = d
 		c.Version = collaborationConfigVersion
+		if d.CodePolicy != nil {
+			c.Version = codeCollaborationConfigVersion
+		}
 		c.Collaboration = x
 		c.Members = []managedMember{*lead}
 		c.Scheduling = schedulingParallel
@@ -433,14 +493,14 @@ func (m *roomManager) serveCollaboration(w http.ResponseWriter, r *http.Request)
 		if !decodeToolRequest(w, r, &req) {
 			return
 		}
-		result, err = m.prepareCollaborationLead(req)
+		result, err = m.prepareCollaborationLeadWithEpic(r.Context(), req)
 	case "/v1/collaboration/control":
 		var req collaborationExecutionRequest
 		if !decodeToolRequest(w, r, &req) {
 			return
 		}
 		result, err = m.controlCollaboration(req)
-	case "/v1/collaboration/acceptance", "/v1/collaboration/request_changes", "/v1/collaboration/pause", "/v1/collaboration/continue", "/v1/collaboration/reconcile", "/v1/collaboration/start", "/v1/collaboration/status", "/v1/collaboration/checkpoint", "/v1/collaboration/delivery", "/v1/collaboration/finish", "/v1/collaboration/stop":
+	case "/v1/collaboration/merge", "/v1/collaboration/review", "/v1/collaboration/acceptance", "/v1/collaboration/request_changes", "/v1/collaboration/pause", "/v1/collaboration/continue", "/v1/collaboration/reconcile", "/v1/collaboration/start", "/v1/collaboration/status", "/v1/collaboration/checkpoint", "/v1/collaboration/delivery", "/v1/collaboration/publish", "/v1/collaboration/finish", "/v1/collaboration/stop":
 		var req collaborationExecutionRequest
 		if !decodeToolRequest(w, r, &req) {
 			return

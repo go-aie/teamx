@@ -201,6 +201,39 @@ supported sources, reception choices and tool limits. Account permissions,
 enabled tool capabilities and user authorization are separate prerequisites for
 an external write.
 
+
+For explicit code-policy collaboration, keep the task, code repository and review
+bindings independent. Read plan's summary/sources/missing/steps and report every
+blocker, including target_protection_unsupported and
+safe_task_completion_unsupported separately. Source resolution or isolated
+component coverage does not make full launch available. Preserve the requested
+policy and original authorization; do not silently use task-branch collaboration
+as a substitute. Use the selected source's capability report for launch availability.
+The admitted Scion combination keeps the original claim maintained through review
+while coding is disabled, and lands with a same-subject exact-target credential.
+A persisted successful close can be rechecked; missing success evidence remains
+unknown for operator inspection, without replay, reacquisition or dependency unlock.
+Use overview progress.tasks[].code and exact Assignment status for public
+preparation, publication, Review and merge receipts; stage/reasons/next come from
+the original service and model runtime is separate. Workers use managed publish,
+review create/update and a bound delivery. Leads actually verify the exact author
+version independently, then save an author-subject acceptance and submit; formal
+request_changes resumes the original responsibility, never ordinary chat.
+An accepted author version is not an accepted merge result. Pending merge is not
+merged; applied merge is not official task completion or physical settlement.
+Verify the exact immutable merge result independently, then save acceptance
+with subject.stage=merge_result and the original merge request/snapshot/result.
+Only finish close_completed with that result acceptance may confirm official
+source completion and local cleanup. A source completed flag alone cannot
+unlock dependencies; their merged results must be contained in the prepared
+baseline and final result. Preserve original finish receipts after failure;
+never merge again to repair task completion. See acceptance/finish --help.
+Native completion requires the selected source's explicit capabilities. Never bypass missing native gates with
+native land/close, another account or reacquisition. Unknown writes keep the
+original intent for operator read-only reconcile. Follow existing authorized
+steps without generic permission requests; user control and tool grants retain
+their original owners. No deployment is included.
+
 ## Execution and recovery
 
 Pause or enable collaboration through member controls. Members follow normal

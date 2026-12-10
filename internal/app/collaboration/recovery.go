@@ -17,6 +17,9 @@ func (r *Runner) closeWork(ctx context.Context) error {
 // Control saves the operator's intent before cancellation or recovery. Receipts
 // are checked before revisions so a lost response cannot allocate another run.
 func (r *Runner) Control(ctx context.Context, id, action string, revision uint64) error {
+	if r.definition.CodePolicy != nil {
+		return r.controlCode(ctx, id, action, revision)
+	}
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()
 	r.mu.Lock()
@@ -31,7 +34,7 @@ func (r *Runner) Control(ctx context.Context, id, action string, revision uint64
 			return nil
 		}
 	} else {
-		if id == "" || r.record.idUsed(id) || (revision != 0 && revision != r.record.ControlRevision) || len(r.record.ControlReceipts) >= 256 || r.record.ControlPending != "" || ((r.record.StopID != "" || r.record.StopRequested) && action != "reconcile") || r.record.Terminal() || (action != "pause" && action != "continue" && action != "reconcile") {
+		if id == "" || r.record.idUsed(id) || (revision != 0 && revision != r.record.ControlRevision) || len(r.record.ControlReceipts) >= 256 || r.record.ControlPending != "" || ((r.record.StopID != "" || r.record.StopRequested) && action != "reconcile") || r.record.CodingEnded() || (action != "pause" && action != "continue" && action != "reconcile") {
 			r.mu.Unlock()
 			return taskapi.ErrConflict
 		}
@@ -75,7 +78,7 @@ func (r *Runner) Control(ctx context.Context, id, action string, revision uint64
 			}
 		}
 		r.mu.Lock()
-		if r.record.Terminal() || r.record.StopID != "" || r.record.Claim == "" || r.record.PendingID != "" || time.Until(r.record.ExpiresAt) <= 30*time.Second || r.record.HandoffSeq == 0 {
+		if r.record.CodingEnded() || r.record.StopID != "" || r.record.Claim == "" || r.record.PendingID != "" || !legacyClaimUsable(r.record.ExpiresAt, time.Now()) || r.record.HandoffSeq == 0 {
 			r.mu.Unlock()
 			return taskapi.ErrConflict
 		}
@@ -117,6 +120,9 @@ func (r *Runner) Control(ctx context.Context, id, action string, revision uint64
 // Recover performs read-only reconciliation. It never replays an uncertain
 // native mutation or model turn and never removes a retained operator pause.
 func (r *Runner) Recover(ctx context.Context) error {
+	if r.definition.CodePolicy != nil {
+		return r.recoverCode(ctx)
+	}
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()
 	r.mu.Lock()
@@ -130,6 +136,9 @@ func (r *Runner) Recover(ctx context.Context) error {
 }
 
 func (r *Runner) reconcile(ctx context.Context) error {
+	if r.definition.CodePolicy != nil {
+		return r.reconcileCode(ctx)
+	}
 	if r.host.CheckRecovery != nil {
 		if e := r.host.CheckRecovery(ctx); e != nil {
 			return e
@@ -137,7 +146,7 @@ func (r *Runner) reconcile(ctx context.Context) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.record.Terminal() {
+	if !r.record.legacyClaimActive() {
 		return nil
 	}
 	ref := r.record.Claim
@@ -162,7 +171,7 @@ func (r *Runner) reconcile(ctx context.Context) error {
 	case c.Ownership == taskapi.Released || c.Ownership == taskapi.Lost && ref != "":
 		// Local execution must be joined independently of expiry/remote ownership.
 		r.record.Phase = "released"
-	case c.Ownership == taskapi.Owned && ref != "" && time.Until(c.ExpiresAt) > 30*time.Second:
+	case c.Ownership == taskapi.Owned && ref != "" && legacyClaimUsable(c.ExpiresAt, time.Now()):
 		r.record.ExpiresAt = c.ExpiresAt
 		r.maintenanceReady.Store(true)
 		// A confirmed live lease can be maintained before a slow graph refresh.
@@ -216,7 +225,7 @@ func (r *Runner) reconcile(ctx context.Context) error {
 		_ = r.save()
 		return taskapi.ErrOwnershipLost
 	}
-	if r.record.Terminal() {
+	if !r.record.legacyClaimActive() {
 		r.mu.Unlock()
 		err := r.host.Settle(ctx)
 		if err == nil {

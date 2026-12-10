@@ -31,8 +31,16 @@ const fs=require('node:fs');
   }else{
    const room=JSON.parse(fs.readFileSync(q.output+'/created-room.json'));
    await page.locator(`[data-room-key*='${room.room_instance}'] .room-choice`).click();await page.locator('#collaboration-open').click();
-   await page.waitForFunction(()=>document.querySelector('#collaboration-final')?.textContent.startsWith('任务与集成交付已完成'));
-   assert.match(await page.locator('#collaboration-summary').textContent(),/已完成 3\/3/);assert.match(await page.locator('#collaboration-final').textContent(),/目标分支合入／部署未执行/);
+   await page.waitForFunction(code=>document.querySelector('#collaboration-final')?.textContent.startsWith(code?'任务及最终目标交付已完成':'任务与集成交付已完成'),phase==='code-delivery');
+   assert.match(await page.locator('#collaboration-summary').textContent(),/已完成 3\/3/);
+   if(phase==='code-delivery'){
+    assert.match(await page.locator('#collaboration-final').textContent(),/main.*c1/s);
+    assert.match(await page.locator('#collaboration-final').textContent(),/负责人报告.*不含部署/s);
+    assert.equal(await page.locator('#collaboration-code-availability').isVisible(),false);
+    await page.locator('#collaboration-list button.collaboration-task').first().click();
+    await page.locator('#collaboration-code-records summary').click();
+    assert.match(await page.locator('#collaboration-code-facts').innerText(),/c1/);
+   }else assert.match(await page.locator('#collaboration-final').textContent(),/目标分支合入／部署未执行/);
   }
   await page.screenshot({path:q.output+'/'+phase+'-desktop.png'});await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:q.output+'/'+phase+'-mobile.png'});
   assert.deepEqual(errors,[]);fs.writeFileSync(q.output+'/'+phase+'-browser.json',JSON.stringify({status:'passed',errors},null,2));

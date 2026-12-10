@@ -1,0 +1,22 @@
+package scion
+
+import (
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"strings"
+	"testing"
+)
+
+func TestCodeRepositoryUsesExplicitIdentity(t *testing.T) {
+	b := codeapi.RepositoryBinding{Repository: codeapi.RepositoryRef{Provider: "scion", Instance: "https://scion.invalid", RepositoryID: "code/independent"}, Kind: "scion", Access: codeapi.AccessRef{SpaceID: "space", PlatformID: strings.Repeat("a", 32), PlatformVersion: 1}}
+	source, binding, err := codeRepositorySource().Workspace(b)
+	if err != nil || source.URL != "https://scion.invalid/code/independent" || binding.Project != "code/independent" || binding.PlatformID != strings.Repeat("a", 32) {
+		t.Fatal(source, binding, err)
+	}
+	b.Kind = "git"
+	if _, _, err := codeRepositorySource().Workspace(b); err == nil {
+		t.Fatal("mismatched Workspace kind accepted")
+	}
+	if codeRepositorySource().Preparation == nil || codeRepositorySource().Bind == nil || codeReviewSource().Bind == nil || codeReviewSource().Combination == nil || !codeReviewSource().TargetProtection || !taskSource().SafeCodeCompletion || taskSource().Authority == nil {
+		t.Fatal("retained-claim contribution not assembled")
+	}
+}

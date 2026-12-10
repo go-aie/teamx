@@ -32,6 +32,23 @@ func TestCollaborationTaskSourceSelectedComposition(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			repository, repositoryOK := catalog.CodeRepository("scion")
+			reviews, reviewOK := catalog.CodeReviews("scion")
+			if repositoryOK != tc.available || reviewOK != tc.available {
+				t.Fatal("code sources ignored selected composition")
+			}
+			if repositoryOK {
+				repository.Workspace = nil
+				reviews.Validate = nil
+				defs := catalog.Definitions()
+				defs[0].CodeRepository.Workspace = nil
+				defs[0].CodeReviews.Validate = nil
+				repository, _ = catalog.CodeRepository("scion")
+				reviews, _ = catalog.CodeReviews("scion")
+				if repository.Workspace == nil || repository.Bind == nil || reviews.Validate == nil || reviews.Bind == nil || reviews.Combination == nil || !reviews.TargetProtection {
+					t.Fatal("code contributions mutable or retained combination missing")
+				}
+			}
 			source, ok := catalog.TaskSource("scion")
 			if ok != tc.available || ok && source.Facts == nil {
 				t.Fatal("task source did not follow selection")

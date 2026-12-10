@@ -333,12 +333,12 @@ func (m *roomManager) changeCollaborationMember(req collaborationMemberRequest, 
 			}
 		}
 		d := c.Collaboration.Definition
-		account, _, bindingErr := m.resolvePlatformAccountLocked(c.RoomIdentity, d.PlatformID, d.Root.Provider)
+		account, _, bindingErr := m.resolvePlatformAccountLocked(c.RoomIdentity, collaborationTaskAccess(d).PlatformID, d.Root.Provider)
 		if bindingErr != nil {
 			m.mu.Unlock()
 			return j.view(), bindingErr
 		}
-		if account.PlatformVersion != d.PlatformVersion || account.Identity.Instance != d.Root.Instance {
+		if account.PlatformVersion != collaborationTaskAccess(d).PlatformVersion || account.Identity.Instance != d.Root.Instance {
 			m.mu.Unlock()
 			return j.view(), ErrConflict
 		}

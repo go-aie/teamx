@@ -16,6 +16,7 @@ import (
 // Browser projections are human-only and contain neither runtime configuration
 // nor private claim records. Native facts stay behind the selected contribution.
 type collaborationUIRequest struct {
+	CodePolicy *collaboration.CodePolicy `json:"code_policy,omitempty"`
 	collaborationMemberRequest
 	PlatformID      string          `json:"platform_id,omitempty"`
 	PlatformVersion uint64          `json:"platform_version,omitempty"`
@@ -62,6 +63,7 @@ type collaborationMessageView struct {
 	Read    bool     `json:"read"`
 }
 type collaborationUIView struct {
+	CodeWorkflow *collaborationCodeWorkflowOption `json:"code_workflow,omitempty"`
 	collaborationView
 	Progress       *collaboration.Progress     `json:"progress,omitempty"`
 	Control        collaborationControl        `json:"control"`
@@ -97,6 +99,7 @@ func (m *roomManager) collaborationOptions(req collaborationUIRequest) (any, err
 		return nil, err
 	}
 	accounts := []managedPlatform{}
+	codeWorkflows := []collaborationCodeWorkflowOption{}
 	available := !m.config.hostTools.restricted
 	for _, c := range file.Platforms {
 		if _, ok := m.platformCatalog.TaskSource(c.Provider); !ok {
@@ -111,6 +114,7 @@ func (m *roomManager) collaborationOptions(req collaborationUIRequest) (any, err
 			return nil, e
 		}
 		accounts = append(accounts, p)
+		codeWorkflows = append(codeWorkflows, m.collaborationCodeWorkflowOption(p.ID, p.Provider, p.Provider))
 	}
 	var binding *workspaceBinding
 	if req.RoomIdentity != (RoomIdentity{}) {
@@ -130,12 +134,23 @@ func (m *roomManager) collaborationOptions(req collaborationUIRequest) (any, err
 		}
 	}
 	return struct {
-		Accounts        []managedPlatform `json:"accounts"`
-		Workspace       *workspaceBinding `json:"workspace,omitempty"`
-		Restricted      bool              `json:"restricted"`
-		DefaultParallel int               `json:"default_parallel"`
-		MaxParallel     int               `json:"max_parallel"`
-	}{accounts, binding, !available, collaboration.DefaultParallelWorkers, collaboration.MaxParallelWorkers}, nil
+		SpaceID         string                            `json:"space_id"`
+		CodeWorkflows   []collaborationCodeWorkflowOption `json:"code_workflows"`
+		Accounts        []managedPlatform                 `json:"accounts"`
+		Workspace       *workspaceBinding                 `json:"workspace,omitempty"`
+		Restricted      bool                              `json:"restricted"`
+		DefaultParallel int                               `json:"default_parallel"`
+		MaxParallel     int                               `json:"max_parallel"`
+	}{m.collaborationSpaceID(), codeWorkflows, accounts, binding, !available, collaboration.DefaultParallelWorkers, collaboration.MaxParallelWorkers}, nil
+}
+
+// Called while holding manager.mu. This public identity lets plan clients form
+// exact code access references without guessing a service-private value.
+func (m *roomManager) collaborationSpaceID() string {
+	if m.config.access != nil {
+		return m.config.access.space.SpaceID
+	}
+	return ""
 }
 
 func (m *roomManager) collaborationPreview(ctx context.Context, req collaborationUIRequest) (any, error) {
@@ -143,6 +158,11 @@ func (m *roomManager) collaborationPreview(ctx context.Context, req collaboratio
 	if err := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller); err != nil {
 		m.mu.Unlock()
 		return nil, err
+	}
+
+	if req.CodePolicy != nil {
+		m.mu.Unlock()
+		return m.inspectCollaborationCode(ctx, collaborationSelection{Source: req.RoomIdentity, SourceSeq: req.CodePolicy.Authorization.SourceSeq, Root: req.Root, PlatformID: req.PlatformID, PlatformVersion: req.PlatformVersion, CodePolicy: req.CodePolicy}, req.Caller, req.ServiceEpoch)
 	}
 	if req.TaskURL != "" {
 		file, err := m.readPlatforms()
@@ -219,6 +239,18 @@ func (m *roomManager) collaborationHumanProjection(req collaborationUIRequest, b
 	}
 	var err error
 	v := collaborationUIView{collaborationView: base, Messages: []collaborationMessageView{}, ReadAt: time.Now().UTC()}
+	if base.Scope != nil {
+		taskProvider, reviewProvider := base.Scope.Root.Provider, base.Scope.Root.Provider
+		platformID := collaborationTaskAccess(*base.Scope).PlatformID
+		if policy := base.Scope.CodePolicy; policy != nil {
+			taskProvider, reviewProvider = policy.Bindings.Task.Provider, policy.Bindings.Review.Provider
+		}
+		option := m.collaborationCodeWorkflowOption(platformID, taskProvider, reviewProvider)
+		if base.Scope.CodePolicy != nil {
+			option.Missing = nil
+		} // Already admitted; per-step observations carry current blockers.
+		v.CodeWorkflow = &option
+	}
 	v.Control, err = m.loadCollaborationControl(req.RoomIdentity)
 	if err != nil {
 		return v, err
@@ -359,7 +391,7 @@ func (m *roomManager) collaborationSupplement(ctx context.Context, req collabora
 			return PostReceipt{}, ErrIdentity
 		}
 		run, e := m.loadCollaborationExecution(req.RoomIdentity, selected.ID)
-		if selected.Phase != "prepared" || e != nil || run.Terminal() {
+		if selected.Phase != "prepared" || e != nil || run.CodingEnded() {
 			if e != nil && !errors.Is(e, os.ErrNotExist) {
 				return PostReceipt{}, e
 			}

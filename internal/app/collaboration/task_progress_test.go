@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/identity"
 )
@@ -48,6 +49,45 @@ func taskProgressFixture() ProgressInput {
 	in.Runtime = map[identity.MemberIdentity]string{in.Assignments[1].Worker: "idle"}
 	in.LeadToolReason = "lead_tool_missing"
 	return in
+}
+
+func TestCodeProgressPublicReceiptsPreserveVersionsAndIdentity(t *testing.T) {
+	in := taskProgressFixture()
+	d, _ := codePolicyFixture()
+	in.Definition.CodePolicy = d.CodePolicy
+	e := &in.Executions[1]
+	e.Claim = "PRIVATE_CLAIM"
+	e.CodePreparation = &CodePreparation{State: "prepared", BindingID: "PRIVATE_BINDING", Request: codeapi.PrepareRequest{RequestID: "prepare", Directory: "/PRIVATE_DIRECTORY", Base: codeapi.VersionRef{ID: "initial"}}}
+	e.CodePublications = []CodePublication{{State: "published", Receipt: &codeapi.Publication{Head: codeapi.BranchHead{Version: codeapi.VersionRef{ID: "author"}}}}}
+	e.CodeReviews = []CodeReview{{State: "saved", Snapshot: &codeapi.ReviewSnapshot{Token: "opaque-review-token", Head: codeapi.VersionRef{ID: "author"}}}}
+	e.CodeMerges = []CodeMerge{{State: codeapi.MergeApplied, Receipt: &codeapi.MergeResult{AuthorHead: codeapi.VersionRef{ID: "author"}, TargetBefore: codeapi.VersionRef{ID: "actual-target-input"}, Result: &codeapi.VersionRef{ID: "landed-result"}}}}
+	before, _ := json.Marshal(in)
+	p := ProjectProgress(in).Tasks[1]
+	if p.Code == nil || p.Code.Bindings != d.CodePolicy.Bindings || p.Code.Preparation.Base.ID != "initial" || p.Code.Publications[0].Receipt.Head.Version.ID != "author" || p.Code.Reviews[0].Snapshot.Token != "opaque-review-token" || p.Code.Merges[0].Receipt.TargetBefore.ID != "actual-target-input" || p.Code.Merges[0].Receipt.Result.ID != "landed-result" || p.Code.LocalSettled {
+		t.Fatal(p.Code)
+	}
+	if p.Stage != "merged_awaiting_verification" || p.Next.Owner != "lead" || p.Next.Action != "verify_merge_result" {
+		t.Fatal(p)
+	}
+	raw, _ := json.Marshal(p)
+	for _, secret := range []string{"PRIVATE_CLAIM", "PRIVATE_BINDING", "PRIVATE_DIRECTORY"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatal("private execution data exposed", secret)
+		}
+	}
+	after, _ := json.Marshal(in)
+	if string(before) != string(after) {
+		t.Fatal("projection changed execution facts")
+	}
+	in.Assignments = append(in.Assignments, in.Assignments[1])
+	if ProjectProgress(in).Tasks[1].Code != nil {
+		t.Fatal("ambiguous assignment exposed current code receipts")
+	}
+	in.Assignments = in.Assignments[:2]
+	in.Definition.CodePolicy = nil
+	if ProjectProgress(in).Tasks[1].Code != nil {
+		t.Fatal("legacy workflow acquired code policy projection")
+	}
 }
 func hasProgressReason(p TaskProgress, code string) bool {
 	for _, r := range p.Reasons {

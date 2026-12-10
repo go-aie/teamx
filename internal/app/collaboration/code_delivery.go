@@ -1,0 +1,121 @@
+package collaboration
+
+import (
+	"context"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+)
+
+type codeDeliveryProof struct {
+	Control  uint64
+	Snapshot codeapi.ReviewSnapshot
+}
+
+// Caller holds mu. Explicit publication/snapshot references make the digest
+// versioned; observing a ReviewID alone is insufficient for this workflow.
+func (r *Runner) checkCodeDelivery(d taskapi.Delivery, proof *codeDeliveryProof) error {
+	if r.host.Code == nil || r.host.Code.Reviews == nil {
+		return codeapi.ErrUnsupported
+	}
+	if pending := r.record.pendingReviewID(); pending != "" {
+		return reviewUnknown(pending, codeapi.ErrOutcomeUnknown)
+	}
+	current := r.record.currentCodeReview()
+	if r.record.publicationPending() || r.record.reviewPending() || r.record.codeTransitionPending() || current == nil || d.PublicationID == "" || d.ReviewSnapshot == nil || !d.ReviewSnapshot.SameVersion(*current) || !d.ReviewSnapshot.ObservedAt.Equal(current.ObservedAt) || d.ReviewID != current.Review.NativeID || d.Commit != current.Head.ID || !r.preparationMatches(r.record.CodePreparation) || r.record.CodePreparation.Receipt == nil || d.Branch != r.record.CodePreparation.Request.Branch.Name {
+		return rejected(codeapi.ErrConflict, "review_binding_required", "delivery.review_snapshot", "Publish the exact task branch and create/update its managed Review, then cite that saved publication_id and exact review_snapshot in delivery. Preserve the original baseline.", "")
+	}
+	review := r.record.currentCodeReviewRecord()
+	if review == nil || review.Input.PublicationID != d.PublicationID || !r.reviewMatches(*review) {
+		return codeapi.ErrConflict
+	}
+	publication := r.record.currentCodePublication()
+	if publication == nil || publication.Request.RequestID != d.PublicationID || publication.Receipt.Head.Version != current.Head {
+		return codeapi.ErrConflict
+	}
+
+	if proof != nil && (proof.Control != r.record.ControlRevision || !proof.Snapshot.SameCandidate(*current) || !r.validReview(proof.Snapshot, current.Head)) {
+		return codeapi.ErrConflict
+	}
+	return nil
+}
+
+func (r *Runner) inspectCodeDelivery(ctx context.Context, d taskapi.Delivery) (*codeDeliveryProof, error) {
+	r.mu.Lock()
+	if err := r.technicalSafety(""); err != nil {
+		r.mu.Unlock()
+		return nil, err
+	}
+	if err := r.checkCodeDelivery(d, nil); err != nil {
+		r.mu.Unlock()
+		return nil, err
+	}
+	if !r.active() || !r.codeAllowed() || r.preparationDone != nil {
+		r.mu.Unlock()
+		return nil, codeapi.ErrConflict
+	}
+	control := r.record.ControlRevision
+	current := *r.record.currentCodeReview()
+	branch := r.record.CodePreparation.Request.Branch
+	use, cancel := context.WithTimeout(ctx, 45*time.Second)
+	stop := context.AfterFunc(r.ctx, cancel)
+	done := make(chan struct{})
+	r.preparationCancel, r.preparationDone = cancel, done
+	r.mu.Unlock()
+	defer func() {
+		cancel()
+		stop()
+		r.mu.Lock()
+		r.preparationCancel, r.preparationDone = nil, nil
+		close(done)
+		r.mu.Unlock()
+	}()
+	if r.host.CheckTechnical != nil {
+		if err := r.host.CheckTechnical(); err != nil {
+			return nil, err
+		}
+	}
+	remote, err := r.host.Code.Repository.ReadBranch(use, branch)
+	if err != nil {
+		return nil, err
+	}
+	if remote.Head.Branch != branch || remote.Head.Version != current.Head || !freshCode(remote.ObservedAt) {
+		return nil, codeapi.ErrConflict
+	}
+	observed, err := r.host.Code.Reviews.Read(use, current.Review)
+	if err != nil {
+		return nil, err
+	}
+	if !observed.Snapshot.SameCandidate(current) || !r.validReview(observed.Snapshot, current.Head) {
+		return nil, codeapi.ErrConflict
+	}
+	facts, err := r.facts.ReadScope(use, taskapi.Scope{Root: r.definition.Root, Limit: MaxTasks})
+	if err != nil {
+		return nil, err
+	}
+	task, err := r.codeScopeCheck(facts)
+	if err != nil {
+		return nil, err
+	}
+	if err = r.checkCodeDependencies(task); err != nil {
+		return nil, err
+	}
+	grant, err := r.host.Code.Authority.Observe(use, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: r.Snapshot().Claim})
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err = r.acceptAuthority(grant); err != nil {
+		return nil, err
+	}
+	proof := &codeDeliveryProof{Control: control, Snapshot: observed.Snapshot}
+	if use.Err() != nil || !r.active() || r.record.ControlRevision != control {
+		return nil, codeapi.ErrConflict
+	}
+	if err = r.checkCodeDelivery(d, proof); err != nil {
+		return nil, err
+	}
+	return proof, nil
+}

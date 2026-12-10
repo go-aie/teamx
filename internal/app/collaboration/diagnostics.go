@@ -1,6 +1,7 @@
 package collaboration
 
 import (
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
@@ -49,6 +50,13 @@ func revisionRejected(expected, actual uint64, id string) error {
 
 // The caller holds mu. Safety gates precede technical parameter diagnostics.
 func (r *Runner) technicalSafety(id string) error {
+	if m := r.record.unresolvedMerge(); m != nil {
+		return mergeStatus(m.Request.RequestID, m.State, codeapi.ErrOutcomeUnknown)
+	}
+	if m := r.record.appliedMerge(); m != nil {
+		return rejected(codeapi.ErrConflict, "code_already_merged", "merge", "The saved merge is applied. Preserve its exact result for separate result verification and official task completion; author acceptance/rework and a second merge cannot alter that fact.", m.Request.RequestID)
+	}
+
 	if r.record.PendingID != "" || r.record.Phase == "outcome_unknown" {
 		original := r.record.PendingID
 		if original == "" {

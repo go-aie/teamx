@@ -19,6 +19,7 @@ type taskClaims struct {
 type privateTaskClaim struct {
 	Task  taskapi.TaskRef
 	Lease scion.TaskLease
+	Code  *privateCodeClaim `json:",omitempty"`
 }
 
 func (a *taskClaims) lease(ctx context.Context, task taskapi.TaskRef, ref taskapi.ClaimRef) (scion.TaskLease, error) {
@@ -37,7 +38,7 @@ func (a *taskClaims) lease(ctx context.Context, task taskapi.TaskRef, ref taskap
 	return v.Lease, nil
 }
 func (a *taskClaims) save(ctx context.Context, task taskapi.TaskRef, ref taskapi.ClaimRef, l scion.TaskLease) error {
-	b, e := json.Marshal(privateTaskClaim{task, l})
+	b, e := json.Marshal(privateTaskClaim{Task: task, Lease: l})
 	if e != nil {
 		return taskapi.ErrOutcomeUnknown
 	}

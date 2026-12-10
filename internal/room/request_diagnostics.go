@@ -204,6 +204,10 @@ func prefixDiagnostic(err error, prefix string) error {
 // responses containing only code/error. No retries are performed here.
 func (e apiError) cliError() error {
 	message := e.Message
+	if e.CodePreflight != nil {
+		data, _ := json.Marshal(e.CodePreflight)
+		message += "; code_preflight=" + string(data)
+	}
 	if e.Launch != nil {
 		// Preserve the bounded structured result in CLI errors, even if the
 		// underlying cause has no authored message.

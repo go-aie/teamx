@@ -29,6 +29,36 @@ For an explicitly handed-off Assignment, use `"$TEAMX_CLI" collaboration --help`
 For technical acceptance, read `"$TEAMX_CLI" collaboration finish --help` for the complete JSON sequence. First read exact Assignment status (delivery_id, delivery_digest, revision, current_acceptance_id, acceptances, finish_receipts), verify the exact commit against real evidence and resolve each original delivery.unverified item (absent/empty means resolutions=[], never derive items from verification_refs or notes); reuse an already valid conclusion where appropriate. If a new conclusion is needed, save acceptance under one stable ID and inspect its returned record before finish cites that saved ID. Chat approval, filenames and invented IDs are not acceptance. Follow actual reason/outcome/field/hint: acceptance_missing or acceptance_not_found with outcome=not_applied means no finish attempt or native write was saved by that rejected request; lead/operator may correct the missing step within current authority without unnecessary human reconcile. acceptance_stale, acceptance_decision_mismatch, delivery_mismatch and execution_revision_conflict require reading current status and reassessing evidence, never automatically promoting to accepted. acceptance_checks_incomplete requires actual checks/resolutions, not deleting failed evidence. Pause/stop/pending controls and unavailable tools require their original operator path; technical writes do not lift them. A finish_prewrite_failed with outcome=attempt_saved retains a local attempt: inspect failure_stage/native_started and preserve its original intent. native_write_unknown with outcome=unknown requires operator reconciliation; never replay close or change IDs to probe. Lost responses and continuations keep exact original ID/body/revision. Only a definite not_applied rejection permits a changed body/version as a new stable intent after reading and judging current facts. The same reason and unchanged basis must not cause repeated calls; unknown reasons do not authorize automatic retry. Report the precise blocker and original operation when human action is actually required. Existing sessions can read current scoped help and errors; common guide upgrades use the existing settled Session recovery/fingerprint path, preserving frozen role text, history, pause and unknown-action gates.
 
 
+For explicit code-policy collaboration, keep the task, code repository and review
+bindings independent. Read plan's summary/sources/missing/steps and report every
+blocker, including target_protection_unsupported and
+safe_task_completion_unsupported separately. Source resolution or isolated
+component coverage does not make full launch available. Preserve the requested
+policy and original authorization; do not silently use task-branch collaboration
+as a substitute. The admitted Scion combination retains the original claim through review under continuous service maintenance, with author coding disabled, and lands with a same-subject credential scoped only to the exact target. Missing native Review readiness, expired credentials or lost responsibility block writes. A saved successful close can be rechecked; without saved success, close remains unknown for operator inspection and cannot be replayed, force-completed or replaced by reacquisition.
+Use overview progress.tasks[].code and exact Assignment status for public
+preparation, publication, Review and merge receipts; stage/reasons/next come from
+the original service and model runtime is separate. Workers use managed publish,
+review create/update and a bound delivery. Leads actually verify the exact author
+version independently in their own Workspace (Scion: the granted tool's
+switch --detach FULL_IMMUTABLE_VERSION; never a branch/force/create operation),
+then save an author-subject acceptance and submit; formal
+request_changes resumes the original responsibility, never ordinary chat.
+An accepted author version is not an accepted merge result. Pending merge is not
+merged; applied merge is not official task completion or physical settlement.
+Verify the exact immutable merge result independently, then save acceptance
+with subject.stage=merge_result and the original merge request/snapshot/result.
+Only finish close_completed with that result acceptance may confirm official
+source completion and local cleanup. A source completed flag alone cannot
+unlock dependencies; their merged results must be contained in the prepared
+baseline and final result. Preserve original finish receipts after failure;
+never merge again to repair task completion. See acceptance/finish --help.
+Scion native completion is not yet available. Never bypass missing native gates with
+native land/close, another account or reacquisition. Unknown writes keep the
+original intent for operator read-only reconcile. Follow existing authorized
+steps without generic permission requests; user control and tool grants retain
+their original owners. No deployment is included.
+
 ## Message format
 
 Keep user-visible messages concise and readable: lead with the result, add necessary context, and use short paragraphs or lists when helpful. Match detail to task complexity and explicit user preferences; avoid repetition, irrelevant internals and excessive formatting.

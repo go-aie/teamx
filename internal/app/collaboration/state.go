@@ -20,6 +20,8 @@ var ErrPrepared = errors.New("collaboration_prepared_execution_unavailable")
 // Definition is immutable after creation. Binding references an existing account;
 // it never contains credentials or a provider's native claim handle.
 type Definition struct {
+	Version            int                     `json:"version,omitempty"`
+	CodePolicy         *CodePolicy             `json:"code_policy,omitempty"`
 	ID                 string                  `json:"id"`
 	Source             identity.RoomIdentity   `json:"source"`
 	SourceSeq          uint64                  `json:"source_seq"`
@@ -35,10 +37,25 @@ type Definition struct {
 }
 
 func (d Definition) Validate() error {
+	if d.CodePolicy == nil {
+		if d.Version != 0 {
+			return taskapi.ErrInvalid
+		}
+	} else {
+		if d.Version != CodeDefinitionVersion || d.CodePolicy.Validate(d.Root, d.Source, d.SourceSeq) != nil {
+			return taskapi.ErrInvalid
+		}
+	}
+
 	if d.ID == "" || d.Source.RoomID == "" || d.Source.RoomInstance == "" || d.SourceSeq == 0 ||
-		d.PlatformID == "" || d.PlatformVersion == 0 || d.Lead.AgentID == "" || d.Lead.MembershipID == "" ||
+		(d.CodePolicy == nil && (d.PlatformID == "" || d.PlatformVersion == 0)) || d.Lead.AgentID == "" || d.Lead.MembershipID == "" ||
 		d.Lead.RoomID == "" || d.Lead.RoomInstance == "" || d.MaxParallelWorkers < 1 || d.MaxParallelWorkers > MaxParallelWorkers ||
 		len(d.Tasks) == 0 || len(d.Tasks) > MaxTasks || len(d.BranchScope) == 0 || len(d.OperationScope) == 0 || !validRef(d.Root) {
+		return taskapi.ErrInvalid
+	}
+	// New records deliberately leave legacy account fields empty. Old builds
+	// ignore unknown JSON fields but reject these records before execution.
+	if d.CodePolicy != nil && (d.PlatformID != "" || d.PlatformVersion != 0) {
 		return taskapi.ErrInvalid
 	}
 	seen := map[taskapi.TaskRef]bool{}

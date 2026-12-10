@@ -202,7 +202,7 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 		m.mu.Unlock()
 		return taskapi.ErrUnsupported
 	}
-	account, _, err := m.resolvePlatformAccountLocked(id, definition.PlatformID, definition.Root.Provider)
+	account, _, err := m.resolvePlatformAccountLocked(id, collaborationTaskAccess(definition).PlatformID, definition.Root.Provider)
 	m.mu.Unlock()
 	if err != nil {
 		return err
@@ -219,7 +219,7 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 			return loadErr
 		}
 		runs = append(runs, e)
-		if control.DispatchEnabled && a.Phase != "archived" && e.Terminal() && e.Phase != "submitted" && e.LocalSettled {
+		if control.DispatchEnabled && a.Phase != "archived" && e.CanArchive() {
 			_, err = m.changeCollaborationMember(collaborationMemberRequest{ServiceEpoch: m.epoch, Caller: Caller{Author: Author{Kind: "human", ID: control.Initiator}}, RoomIdentity: id, AssignmentID: a.ID, OperationID: collaborationDerivedID("auto-retire", e.StartID, a.ID), ExpectedRevision: j.Revision}, "retire")
 			if err != nil {
 				return err

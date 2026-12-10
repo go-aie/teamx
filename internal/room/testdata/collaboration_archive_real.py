@@ -21,6 +21,7 @@ out, release = Path(q['output']), Path(q['release'])
 report = {'status': 'failed', 'scope': 'extracted archive process; real Hub/model; browser default automatic dispatch', 'results': []}
 native_env = {k: v for k, v in os.environ.items() if not k.startswith(('TEAMX_', 'SCION_', 'DSH_'))}
 native_env.update(SCION_ENDPOINT=q['origin'], SCION_HUB=q['origin'], SCION_CREDENTIALS='file', SCION_CREDENTIALS_FILE=q['credentials_file'], SCION_NO_DAEMON='1', SCION_CONFIG_FILE=str(out/'native-config.json'))
+if q.get('ca_file'): native_env['SCION_TLS_CA_FILE']=q['ca_file']
 created, process, base = [], None, None
 
 def save(name, value):
@@ -102,6 +103,11 @@ try:
         api('/v1/member/pause',{**source_identity,'agent_id':m['agent_id'],'membership_id':m['membership_id'],'cancel':True})
     if q.get('preflight_only'):
         report['scope']='archive process/configuration/selected connection preflight only; no model task'
+        report['status']='passed'
+        raise SystemExit(0)
+    if q.get('code_workflow'):
+        from collaboration_code_archive_real import run
+        run(globals())
         report['status']='passed'
         raise SystemExit(0)
     q['marker']=out.name
@@ -189,7 +195,13 @@ except Exception as e:
     (out/'failure-trace.txt').write_text(traceback.format_exc());(out/'failure-trace.txt').chmod(0o600)
     raise
 finally:
-    if base and report.get('room'):
+    # The code journey ends with a deliberately read-only process restart.
+    # Its tasks/claims are already completed and archived; do not append a new
+    # control write while that restarted service is still restoring resources.
+    completed_restart=q.get('code_workflow') and report.get('restart_retained_completed_receipts') and len(report.get('results',[]))==3 and all(e.get('phase')=='completed' and e.get('local_settled') for e in report['results'])
+    if completed_restart:
+        report['local_cleanup']='business completed and archived; process shutdown after read-only restart'
+    elif base and report.get('room'):
         try:
             auth={'service_epoch':ready['service_epoch'],'caller':{'kind':'human','id':q['operator']},**report['room']}
             v=api('/v1/collaboration/view',auth)
@@ -198,7 +210,11 @@ finally:
         except Exception as e:report['local_cleanup']='requires inspection';report['status']='failed'
     if process:
         process.send_signal(signal.SIGTERM)
-        try:process.wait(60)
+        try:
+            code=process.wait(60)
+            report['process_cleanup']='settled'
+            report['process_exit_code']=code
+            if code!=0:report['status']='failed'
         except subprocess.TimeoutExpired:report['status']='failed';report['process_cleanup']='requires inspection'
     clean=True
     for task in reversed(created):
@@ -210,4 +226,6 @@ finally:
     report['issues_cleaned']=clean
     if not clean:report['status']='failed'
     save('report.json',report)
-if report['status']!='passed':raise RuntimeError('archive acceptance or cleanup incomplete')
+    # Also override a pending SystemExit(0) from the bounded scenario branches.
+    # A successful business body must never hide failed teardown in Go's exit.
+    if report['status']!='passed':raise RuntimeError('archive acceptance or cleanup incomplete')
