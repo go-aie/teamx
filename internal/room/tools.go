@@ -477,8 +477,19 @@ func (m *roomManager) prepareToolLocked(ctx context.Context, req toolsRequest) (
 	if definition.Provider != "" && !hasAdapter {
 		return p, nil, nil, ErrRequest
 	}
+	var memberCommand isolatedMemberCommand
 	if hasAdapter {
-		help, err = adapter.Arguments(req.Args, m.config.hostTools.restricted)
+		if m.config.hostTools.restricted && adapter.WorkspaceArguments != nil {
+			memberCommand, err = m.isolatedToolWorkspaceLocked(req, definition.Provider)
+			if err != nil {
+				return p, nil, nil, err
+			}
+		}
+		if memberCommand.directory != "" {
+			help, err = adapter.WorkspaceArguments(req.Args)
+		} else {
+			help, err = adapter.Arguments(req.Args, m.config.hostTools.restricted)
+		}
 		if err != nil {
 			return p, nil, nil, toolRuntimeError(err)
 		}
@@ -518,6 +529,12 @@ func (m *roomManager) prepareToolLocked(ctx context.Context, req toolsRequest) (
 			}
 		}
 		environment := m.platformExecutionEnvironment()
+		if memberCommand.directory != "" {
+			if !help && admission.account.URL != memberCommand.origin {
+				return p, nil, nil, ErrConflict
+			}
+			p.Directory, environment.CommandExecution = memberCommand.directory, memberCommand.run
+		}
 		p, err = adapter.Prepare(platforms.ProcessRequest{Environment: environment, Process: p, Account: admission.account, HelpProfile: profile, Args: req.Args, Help: help, Restricted: m.config.hostTools.restricted})
 		if err != nil {
 			return p, nil, nil, toolRuntimeError(err)

@@ -492,17 +492,17 @@ func (m *roomManager) runCollaborationMember(e roomIndexEntry, j *collaborationJ
 		}
 	}
 	p := j.Pending
-	if p.Preparation != nil && !preparationGroupSettled(p.Preparation.PID) {
+	if p.Preparation != nil && !m.preparationSettled(p.Preparation) {
 		return ErrBusy
 	}
 	if p.Phase != "committing" {
 		if p.Action == "prepare" {
 			// Reuse Workspace's path, platform-account, process and incomplete-clone rules.
-			tracked := context.WithValue(ctx, preparationTrackerKey{}, preparationTracker(func(phase string, pid int) error {
-				if phase == "settled" {
+			tracked := context.WithValue(ctx, preparationTrackerKey{}, preparationTracker(func(process workspacePreparationProcess) error {
+				if process.Phase == "settled" {
 					p.Preparation = nil
 				} else {
-					p.Preparation = &workspacePreparationProcess{Phase: phase, PID: pid}
+					p.Preparation = &process
 				}
 				m.mu.Lock()
 				defer m.mu.Unlock()

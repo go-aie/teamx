@@ -1,6 +1,6 @@
 // Disposable gRPC fixture for the pinned scn. Synthetic accounts only.
 // Minimal wire contract exercised by the locked scn (see the dated R0 record).
-// Empty repository only: this fixture cannot establish a valid Workspace base.
+// Empty by default. R2.1 explicitly opts into one synthetic nonempty baseline.
 import fs from 'node:fs';
 import http from 'node:http';
 import http2 from 'node:http2';
@@ -11,9 +11,23 @@ const bindHost = process.argv[3] ?? '127.0.0.1';
 if (!['127.0.0.1', '::1'].includes(bindHost)) throw Error('fixture must stay on loopback');
 const bytes = (field, value) => {
   const data = Buffer.from(value);
-  if (data.length > 127) throw new Error('fixture field too long');
-  return Buffer.concat([Buffer.from([field * 8 + 2, data.length]), data]);
+  const length = []; let n = data.length;
+  do { length.push((n & 127) | (n > 127 ? 128 : 0)); n >>>= 7; } while (n);
+  return Buffer.concat([Buffer.from([field * 8 + 2, ...length]), data]);
 };
+// Canonical Scion tree encoding with a real BLAKE3 content digest. The commit
+// identity is synthetic; this fixture is not a production Scion server.
+const blob = Buffer.from('R2.1 fixture baseline\n');
+const blobID = Buffer.from('010191e5a9f89565b670ba8c822079730538c67b88eb6ae72e0fda3363a6b1ad44c7', 'hex');
+const tree = Buffer.from('02010109524541444d452e6d6401010191e5a9f89565b670ba8c822079730538c67b88eb6ae72e0fda3363a6b1ad44c716', 'hex');
+const treeID = Buffer.from('0102d9773ac9712fe4ec4d4354479fc4caeae5a4d13942c305c330e5e1f2c73e1315', 'hex');
+const commitID = Buffer.from('0103' + 'aa'.repeat(32), 'hex');
+function fields(data) {
+  let i = 0; const out = [];
+  function integer() { let n = 0, shift = 0; do { const b = data[i++]; n += (b & 127) * 2 ** shift; if (!(b & 128)) return n; shift += 7; } while (i < data.length && shift < 35); throw Error('invalid fixture request'); }
+  while (i < data.length) { const tag = integer(); if ((tag & 7) === 0) integer(); else if ((tag & 7) === 2) { const length = integer(); out.push([tag >>> 3, data.subarray(i, i + length)]); i += length; } else throw Error('unsupported fixture field'); }
+  return out;
+}
 const info = bytes(1, Buffer.concat([
   bytes(1, '1.0'), bytes(3, Buffer.from([8, 100])), Buffer.from([40, 1]), bytes(6, 'r0-fixture'),
 ]));
@@ -24,29 +38,49 @@ function handler(endpoint, stream, headers) {
   calls.push({ endpoint, method, authenticated: headers.authorization === 'Bearer r0-synthetic-token' });
   fs.writeFileSync(`${directory}/requests.json`, JSON.stringify(calls), { mode: 0o600 });
   // Never store the request body or authorization header.
-  stream.on('data', () => {});
+  const chunks = [];
+  stream.on('data', chunk => chunks.push(chunk));
   stream.on('end', () => {
+    const nonempty = fs.existsSync(`${directory}/workspace-nonempty`);
     // Opt-in R1b contention check: delay only the synthetic Review read.
     // Leave the default R0/R1a fixture unchanged and cap the delay at 7s.
     const delayFile = `${directory}/delay-reviews-ms`;
-    const delay = method === 'ListReviews' && fs.existsSync(delayFile)
+    let delay = method === 'ListReviews' && fs.existsSync(delayFile)
       ? Number(fs.readFileSync(delayFile, 'utf8')) : 0;
+    if (nonempty && method === 'ResolveRef') {
+      fs.writeFileSync(`${directory}/clone-started`, '1', { mode: 0o600 });
+      if (fs.existsSync(`${directory}/delay-clone-ms`)) delay = Number(fs.readFileSync(`${directory}/delay-clone-ms`, 'utf8'));
+    }
     if (!Number.isInteger(delay) || delay < 0 || delay > 7000) throw Error('invalid fixture delay');
     const respond = () => {
       if (stream.destroyed) return;
       let status = '0';
       let body = Buffer.alloc(0);
+      let bodies;
       if (method === 'GetServerInfo') body = info;
       else if (method === 'ExchangeToken') status = '12'; // permitted native fallback to PAT
       else if (headers.authorization !== 'Bearer r0-synthetic-token') status = '16';
       else if (method === 'WhoAmI') body = bytes(1, 'r0-fixture-user');
-      else if (method === 'GetRepo') body = bytes(1, Buffer.concat([bytes(1, 'fixture/repo'), bytes(2, 'main')]));
-      else if (method === 'ResolveRef') status = '5'; // empty repository, explicitly not a real revision
+      else if (method === 'GetRepo') body = bytes(1, Buffer.concat([bytes(1, nonempty ? 'user/fixture/repo' : 'fixture/repo'), bytes(2, 'main')]));
+      else if (nonempty && method === 'ListRefs') body = bytes(1, Buffer.concat([bytes(1, 'main'), bytes(2, commitID), Buffer.from([24, 1])]));
+      else if (nonempty && method === 'ResolveRef') {
+        if (fs.existsSync(`${directory}/fail-clone`)) status = '13';
+        else body = Buffer.concat([bytes(1, commitID), bytes(2, treeID), Buffer.from([24, 1])]);
+      }
+      else if (nonempty && method === 'GetObjects') {
+        bodies = fields(Buffer.concat(chunks).subarray(5)).filter(([key]) => key === 2).map(([, want]) => {
+          const id = fields(want).find(([key]) => key === 1)?.[1];
+          const data = id?.equals(treeID) ? tree : id?.equals(blobID) ? blob : undefined;
+          if (!data) throw Error('unrecognized fixture object');
+          return Buffer.concat([bytes(1, id), bytes(3, data), Buffer.from([32, 1, 40, 1, 48, data.length])]);
+        });
+      }
+      else if (method === 'ResolveRef') status = '5'; // default empty repository
       else if (!['ListRepos', 'ListReviews', 'ListRefs'].includes(method)) status = '12';
       stream.respond({ ':status': 200, 'content-type': 'application/grpc' }, { waitForTrailers: true });
       stream.on('wantTrailers', () => {
         const trailers = { 'grpc-status': status };
-        if (method === 'ResolveRef') {
+        if (method === 'ResolveRef' && status === '5') {
           const detail = bytes(3, Buffer.concat([
             bytes(1, 'type.googleapis.com/google.rpc.ErrorInfo'),
             bytes(2, Buffer.concat([bytes(1, 'REF_NOT_FOUND'), bytes(2, 'scion.dev')])),
@@ -56,9 +90,11 @@ function handler(endpoint, stream, headers) {
         stream.sendTrailers(trailers);
       });
       if (status === '0') {
-        const prefix = Buffer.alloc(5);
-        prefix.writeUInt32BE(body.length, 1);
-        stream.write(Buffer.concat([prefix, body]));
+        for (const data of bodies ?? [body]) {
+          const prefix = Buffer.alloc(5);
+          prefix.writeUInt32BE(data.length, 1);
+          stream.write(Buffer.concat([prefix, data]));
+        }
       }
       stream.end();
     };

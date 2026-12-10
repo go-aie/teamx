@@ -270,7 +270,7 @@ func (m *roomManager) checkWorkspaceDirectoryClaimsLocked(owner RoomIdentity, mo
 }
 
 func (m *roomManager) validateEffectiveWorkspace(saved managedRoomConfig) error {
-	if err := m.config.hostTools.checkRepository(saved.Workspace); err != nil {
+	if err := m.checkWorkspaceRepository(saved.Workspace); err != nil {
 		return err
 	}
 	if saved.Workspace == nil {

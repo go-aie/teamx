@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/platforms"
+	"github.com/go-aie/teamx/internal/execution/command"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/workspace"
 )
@@ -19,7 +20,23 @@ func workspaceApplicationRequest(saved managedRoomConfig, initial bool) platform
 func (m *roomManager) workspaceHost(r projectPlatformResolution, run platform.Execute) platforms.WorkspaceHost {
 	check := func() error { m.mu.Lock(); defer m.mu.Unlock(); return m.checkProjectPlatformLocked(r) }
 	read := m.sourceAccountRead(r.owner, r.account)
-	return platforms.WorkspaceHost{Environment: m.connectionEnvironment(), Runtime: m.connectionProviders[r.record.Provider].Runtime, Account: r.account, Run: run, Request: ErrRequest, Conflict: ErrConflict, Identity: ErrIdentity, Invalid: ErrInvalid, Check: check,
+	environment := m.platformExecutionEnvironment()
+	if m.config.hostTools.restricted {
+		environment.CommandExecution = func(ctx context.Context, q command.Request) command.Result {
+			backend := m.config.commandExecution
+			if !privatePreparationDirectory(m.config.platformTempRoot, q.Directory) {
+				if m.config.workspaceCommands == nil || !m.workspaceCommandDirectory(r.owner, q.Directory) {
+					return command.Result{ExitCode: -1, Failure: "workspace_authority", Settled: true}
+				}
+				backend = m.config.workspaceCommands(q.Directory)
+			}
+			if backend == nil {
+				return command.Result{ExitCode: -1, Failure: "workspace_backend", Settled: true}
+			}
+			return backend(ctx, q)
+		}
+	}
+	return platforms.WorkspaceHost{Environment: environment, RunCommand: runCommandPreparation, Runtime: m.connectionProviders[r.record.Provider].Runtime, Account: r.account, Run: run, Request: ErrRequest, Conflict: ErrConflict, Identity: ErrIdentity, Invalid: ErrInvalid, Check: check,
 		Read: func(ctx context.Context, path string, q url.Values, h http.Header, limit int64) (platforms.SelectionHTTPResponse, error) {
 			if err := check(); err != nil {
 				return platforms.SelectionHTTPResponse{}, err
@@ -42,8 +59,8 @@ func (m *roomManager) connectionExecute(owner RoomIdentity, w workspaceConfig, r
 
 func (m *roomManager) platformWorkspaceExecute(owner RoomIdentity, w workspaceConfig, run platform.Execute) platform.Execute {
 	return func(ctx context.Context, dir string, env map[string]string, executable string, args ...string) ([]byte, error) {
-		if m.config.hostTools.restricted {
-			return nil, hostToolUnavailable("managed_repository")
+		if err := m.checkWorkspaceRepository(&w); err != nil {
+			return nil, err
 		}
 		if w.Binding == nil {
 			return nil, ErrRequest

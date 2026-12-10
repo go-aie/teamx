@@ -66,3 +66,48 @@ GOOS=linux GOARCH=amd64 go test -c -tags=integration \
 测试参数为 `-test.run='^TestScionCommandBudget$' -test.v -test.timeout=210s`，外层超时可设 240 秒。缺少描述符会跳过，不能算作验收通过。并发上限为四：fixture 的 Review 读取延迟七秒，在业务请求到达后启动工具、账号和服务 REST，断言三者均在原预算内、慢通知仍在途时完成。默认 fixture 不延迟；只支持测试目录中 `delay-reviews-ms` 的 0–7000 毫秒显式值。
 
 全部账号与远端响应均为合成数据，服务私有 CLI 测量走原 Call／Execute 接缝的仓库读取，没有创建真实 claim。真实任务适配与续租的组合证据沿用 R1a 定向测试；本入口不证明 R2 clone 或 R4 实际 worker 负载。取回日志、核对输入及服务连续性、确认本次进程退出后，删除本次目录和私钥；不得变更既有服务或 Space。
+
+## R2.1 Workspace 与准备恢复入口
+
+沿上面的独立 release／临时 CA／普通 UID 装配，另将 `command_workload.py` 复制为受保护的 `RELEASE/bin/r21-workload`，设置 `TEAMX_COMMAND_TEST_WORKLOAD` 指向它。须在生成 `command_config` 之前放好全部受保护材料。分别交叉编译 Room 的 integration 测试和 SRT 测试：
+
+```sh
+GOOS=linux GOARCH=amd64 go test -c -tags=integration -o /tmp/room-workspace.test ./internal/room
+GOOS=linux GOARCH=amd64 go test -c -o /tmp/srt-workspace.test ./internal/agent/srt
+```
+
+在 Linux 源码快照的 `internal/room` 目录运行 `room-workspace.test -test.run='^TestScionWorkspaceSRTPreparation$' -test.v -test.timeout=210s`。测试显式注入候选 Workspace 能力，调用正式 apply／retry 和原后台准备，覆盖失败现场、正常管理器重启、显式重试、取消与可信运行记录、三成员 clone／status、同伴与控制面文件拒绝和离线 revisit。模型组件使用现有受控替身；不调用真实模型或真实平台写入。
+
+`fixture.mjs` 默认仍是原来的空仓库；只有该入口创建 `workspace-nonempty` 时才返回 `user/fixture/repo`、合成 changeset 和具有正确 BLAKE3 摘要的 tree／blob。实际锁定 scn 必须经真实 SRT 下载并写出非空工作副本，不能用手工目录替代。它证明执行与准备合同，不证明真实 Scion 服务或完整开发闭环。
+
+运行 `srt-workspace.test -test.run='^TestCommandSRTPreparationRecovery$' -test.v -test.timeout=90s` 验证调用方在 running 持久化后直接退出：reaper 继续结清，新进程核对回执；仍在运行、回执损坏或临时根权限失效均拒绝。`TEAMX_COMMAND_RECOVERY_ROOT` 是该用例的内部子进程标记，操作者不要设置。另运行原 `TestCommandSRTContract` 回归退出／signal、取消／反压、后代、FD 和双 Space 合同。
+
+原 CLI／账号／通知消费者可用同一 Room 二进制的 `TestScionCommandFormalToolRead` 复核。所有入口缺少 `TEAMX_COMMAND_TEST_CONFIG` 会跳过；跳过不能算通过。结果与源码／产物摘要见 [R2.1 记录](../../docs/implementation/scion-execution-r21.zh.md)，结束后按原规则取回证据、清理本次测试树并核对日常服务未改变。
+
+## R3 首批组合与故障入口
+
+[R3 记录](../../docs/implementation/scion-execution-r3.zh.md)区分真实 SRT 故障、合成副作用、正式多用户装配、真实平台／模型与浏览器结果。继续使用上述受保护 release、普通 UID、空 capabilities、no-new-privileges 和独立有界 unit；禁止在日常服务单元内强杀进程。`command_workload.py` 可用任意受保护文件名安装，统一由 `TEAMX_COMMAND_TEST_WORKLOAD` 指向。
+
+`TestCommandSRTFaultCombinations` 覆盖双 Space 四成员、一侧取消、Node supervisor 和实际 HTTP relay 的定向 SIGKILL。HTTP relay 故障必须导致已有代理连接关闭；普通 HTTP 拒绝响应不能替代故障证据。合成写入后杀 supervisor，只读取原结果，不重放。
+
+`TestCommandSRTMissingSettlementRetainsCaller` 在单独子进程中强杀本次 reaper，验证原调用仍在等待、running 记录及合成凭据保留、恢复拒绝和副作用未重放。探针最终清理本次子进程和按启动身份核对的后代；外层 unit 仍须有时限及 cgroup 收尾。本项证明保守保留，不证明缺回执时能够自动恢复。原 `TestCommandSRTContract`、`TestCommandSRTPreparationRecovery` 和 Room 的准备／正式调用入口继续使用。
+
+普通 Room 组合入口为 `TestScionRestrictedRoomFirstCombination`，交叉编译时使用 `-tags=integration,e2e`。当前与保留产物必须位于同一受保护安装根的 `releases/` 下；当前产物使用本次 helper／wrapper，保留产物的 DSH／CLI 不改动。设置：
+
+| 环境变量 | 内容 |
+| --- | --- |
+| `TEAMX_SCION_R3_REAL` | 显式 `1` |
+| `TEAMX_SCION_R3_STAGE` | 先 `before`，该进程正常结束后另启 `after` |
+| `TEAMX_HOSTED_RELEASE` | 当前受保护物理 release |
+| `TEAMX_R3_RETAINED_RELEASE` | 同安装根的受保护旧 release |
+| `TEAMX_R3_LISTEN` | 两阶段保持相同的独立 loopback 地址 |
+| `TEAMX_DSH_OUTPUT` | `before` 新建、`after` 复用的绝对私有目录 |
+| `TEAMX_SCION_CONFIG` | 隔离复制的模型配置，旁边只有本次复制的模型凭据 |
+| `TEAMX_SCION_TEST_CREDENTIALS` | 仅供本次 Space 复制的指定 Scion 凭据文件 |
+| `TEAMX_SCION_ORIGIN`／`TEAMX_SCION_REPO`／`TEAMX_SCION_SUBJECT` | 明确的验收 origin、非空仓库与预期 subject |
+
+该入口通过原多用户登录和两套 Space 设置验证模型；历史 Space launcher 由验收装配提供，部署本身仍使用当前 release。它创建自己的普通 Room／成员副本，执行真实平台只读调用、四成员并发及受控在途工具撤权，保留原 DSH generation／Session／冻结模型快照后退出。`after` 重新登录并打开原 Room，以原 Session 回忆代码，不能换成新建 Room 或模型快照修补。
+
+两阶段分别等待 `browser-STAGE-ready.json`。从私有 `browser-STAGE-0.json`／`browser-STAGE-1.json` 取回 cookie 输入，对两个 Space 各运行 `internal/room/testdata/scion_combination_browser.cjs ENDPOINT INPUT OUTPUT`；浏览器成功后才在远端私有目录创建 `browser-STAGE-completed`。两个 owner、两阶段、桌面／手机均需通过；cookie、日志、截图和模型／平台资料不得提交。若本轮 before 的浏览器未完成，`TEAMX_SCION_R3_CONTINUE=1` 可显式重开原输出目录及原 Room，保留失败报告并核对原 Session／快照；不得以新建 Room 或快照补写替代恢复。HTTP 输入身份 Provider 为受控实现，不能计为真实外部 SSO 验收。
+
+源码／产物摘要、受影响 C5／native 回归、日常服务前后对照和全部临时材料清理须一并闭合；入口跳过或单独进程通过不能代替 R3 完成。

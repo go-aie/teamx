@@ -1,6 +1,7 @@
 // Command-only supervision. DSH supervision and recovery identity stay separate.
 // Host config fd 3 and receipt fd 4 never enter the sandbox.
 import fs from 'node:fs';
+import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { randomBytes, createHmac, timingSafeEqual } from 'node:crypto';
@@ -45,6 +46,19 @@ try {
   result = JSON.parse(signed.data);
   if (!Number.isInteger(result.exit_code) || result.exit_code < -1 || result.exit_code > 255 ||
       (result.signal && !/^[1-9][0-9]?$/.test(result.signal))) throw Error('status');
+  // The pinned runtime logs unexpected bridge exits without failing the
+  // command. A dead local relay must not be reported as a platform exit (or
+  // success). Inspect only its private local sockets, never the remote origin.
+  const bridges = [...new Set([manager.getLinuxHttpSocketPath(), manager.getLinuxSocksSocketPath()])];
+  if (bridges.some(path => !path)) throw Error('network bridge');
+  for (const path of bridges) await new Promise((resolve, reject) => {
+    let connected = false;
+    const socket = net.createConnection(path);
+    socket.once('connect', () => { connected = true; socket.destroy(); });
+    socket.once('error', reject);
+    socket.once('close', () => { if (connected) resolve(); });
+    socket.setTimeout(1000, () => socket.destroy(Error('network bridge')));
+  });
   await manager.cleanupAfterCommand();
   await manager.reset();
 } catch {

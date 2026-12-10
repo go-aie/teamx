@@ -1,10 +1,12 @@
 # Linux 多用户 Scion SRT 隔离接入方案
 
-日期：2026-11-29；收敛更新：2026-12-09；R0 复验与 R1 验收：2026-12-10。状态：**R0 当前 Linux 组合复验通过，旧失败记录保留；R1a.1、R1a.2 与 R1b 完成，R1 通过；R2–R4 尚未实施**。
+日期：2026-11-29；收敛更新：2026-12-09；R0 至 R3 验证更新：2026-12-10。状态：**R0 当前 Linux 组合复验通过，旧失败记录保留；R1 通过；R2.1 与 R2.2 的候选范围通过，R2 完成；R3 首批冻结组合通过；R4 尚未实施**。
 
-评估基线为 HEAD `6e099a55c63c37b0e7ab086f009836bf3bf5232c` 加当前工作区，并对照[协作方案](SCION-MULTI-AGENT-COLLABORATION-PLAN.zh.md)与[C5 记录](implementation/scion-collaboration-c5.zh.md)。R0 的实际源码与依赖摘要、结果及边界见[2026-12-10 复验记录](implementation/scion-execution-r0-20261210.zh.md)；[R1a.1 记录](implementation/scion-execution-r1a1.zh.md)覆盖正式成员工具接缝；[R1a.2 记录](implementation/scion-execution-r1a2.zh.md)覆盖账号、通知、WithPrepared 与服务私有消费者，准备记录扩展仍由 R2 推进。
+评估基线为 HEAD `6e099a55c63c37b0e7ab086f009836bf3bf5232c` 加当前工作区，并对照[协作方案](SCION-MULTI-AGENT-COLLABORATION-PLAN.zh.md)与[C5 记录](implementation/scion-collaboration-c5.zh.md)。R0 的实际源码与依赖摘要、结果及边界见[2026-12-10 复验记录](implementation/scion-execution-r0-20261210.zh.md)；[R1a.1 记录](implementation/scion-execution-r1a1.zh.md)覆盖正式成员工具接缝；[R1a.2 记录](implementation/scion-execution-r1a2.zh.md)覆盖账号、通知、WithPrepared 与服务私有消费者；[R2.1 记录](implementation/scion-execution-r21.zh.md)覆盖候选 Workspace、准备记录与基本恢复，各次实施以其冻结源码摘要为准。
 
 **主线：R0 新组合复验 → R1a 正式隔离调用 → R1b Linux 调用预算复核与必要优化 → R2 普通 Room 开发闭环 → R3 首批组合验收 → R4 Linux 协作增量接入。** 保留六个里程碑，R1a／R2／R4 各分两个实施单元，共九个单元。R1b 不强制交付缓存或减少核验次数，达标可以不改代码。R2 只在隔离候选中验证，R3 是普通 Room 首批支持出口，R4 单独开放协作。
+
+[R2.2 记录](implementation/scion-execution-r22.zh.md)补充普通 Room、真实开发／Review 与浏览器证据，以及未恢复的旧候选、固定产物和服务收尾边界。
 
 ## 1. 目标与版本差异
 
@@ -50,7 +52,7 @@
 | [协作 Runner](../internal/app/collaboration/execution.go)、[动态成员](../internal/room/collaboration_members.go)、[派发](../internal/room/collaboration_dispatch.go) | 续租、控制、准备／归档、并发与恢复 | R4 适配部署准入和准备记录，回归原维护顺序 |
 | [Agent SRT](../internal/agent/srt/factory.go)、[Space 恢复](../internal/room/space_runtime.go) | DSH Session、固定依赖、策略和 retained release | 只复用确实需要的底层检查，不改 DSH supervisor 或恢复摘要 |
 
-当前受限部署仍在仓库检查、Workspace 执行、成员 cwd、通知关联及协作创建／准备／启动处拒绝工作副本能力。`WorkspaceApplication.Isolated` 目前只是环境过滤后的 native preparation，不是 SRT。删除这些判断不会自动获得隔离。
+R2.1 为显式注入已验证 Workspace 命令能力的隔离候选贯通仓库检查、apply／retry 和准备执行；R2.2 再接通普通 Room 成员 cwd、产品入口及原通知关联。R3 已在正式 SpaceRuntime 装配中绑定有效 SRT、真实 User／Space 和单成员目录能力，普通 Room 可使用所选 Scion；Git、Linux 协作和缺少隔离能力的组合仍拒绝。`WorkspaceApplication.Isolated` 本身仍不等于 SRT，个人版继续环境过滤后的 native preparation，多用户还必须具备明确的执行能力。
 
 ### 2.2 证据的适用范围
 
@@ -143,7 +145,7 @@ type Result struct {
 
 保留物理路径、符号链接、预存硬链接、挂载别名与扫描上限检查。0700／0600 不能单独证明同 UID 隔离，需验证 `/proc`、环境、FD、socket 和并发临时路径；不授权共享临时根、Room 根或 Space 数据根。
 
-当前 Scion Workspace 使用系统临时目录。多用户装配应提供受信私有临时根，与 `Process.TempRoot` 沿同一规则；缺失或不安全时拒绝。个人版沿现有临时目录规则，不要求同步搬迁。原始 profile 只由宿主读取，核验和业务使用同一份已固定凭据快照。
+个人版 Scion Workspace 继续使用系统临时目录。R2.1 多用户候选使用受信私有临时根，与 `Process.TempRoot` 沿同一规则；缺失或不安全时拒绝，恢复时也复核根与回执目录。原始 profile 只由宿主读取，核验和业务使用同一份已固定凭据快照。
 
 clone 优先由核心预建成员独占空目标，并核对实际 cwd 需要；不能因现有 adapter 从父目录启动而授权多成员共享父目录。新版需复验预建目录及正式非空仓库；空仓库 `base=null` 只证明目录兼容，不满足现有 Workspace.Check。
 
@@ -211,7 +213,7 @@ claim 丢失后禁止后续写入并取消／结清原执行；在途远端写�
 
 ### 7.3 仅开放已交付能力
 
-R0–R3 保留 Linux 协作创建／worker 准备／启动门禁；R2 仅在隔离候选中按规范化 repository kind 接通普通 Room Scion，R3 验收后才声明首批支持，不整体关闭 restricted 或连带开放 Git。managed_repositories 可作为摘要，必要时增加最小可用类型列表，不建设动态能力 registry。
+R0–R3 保留 Linux 协作创建／worker 准备／启动门禁；R2 仅在隔离候选中按规范化 repository kind 接通普通 Room Scion，R3 已完成该冻结组合的首批支持出口，并移除内部候选开关，保留实际 SRT 与所选平台准入，不整体关闭 restricted 或连带开放 Git。managed_repositories 可作为摘要，必要时增加最小可用类型列表，不建设动态能力 registry。
 
 apply／retry／ensureWorkspaces／后台准备／恢复、成员 cwd 与原通知 offer／intent／retry 使用一致判断；页面复用原 [workspace.mjs](../internal/web/assets/features/workspace.mjs) 和[通知关联](../internal/room/notification_workspace.go)。目录选择、未受管外部目录及其他平台保持原规则。
 
@@ -274,17 +276,23 @@ R1a 与 R1b 合起来是原 R1；R1b 测量达标且不改代码也是有效出�
 
 #### R2.1：Workspace 准备与基本恢复
 
+**2026-12-10 已完成，候选范围通过。** 私有根、预建独占目标、最小 cwd、可信启动记录、基本取消、失败现场、显式 retry、管理器重启及调用方丢失后的回执核对已贯通。固定 Linux 组合以真实 SRT／wrapper／scn 拉取合成非空远端，三个成员的成功准备共 8.838 秒，保留逐次核验与原预算，无优化。真实平台、模型及浏览器闭环仍由 R2.2 推进；常规部署和 Linux 协作未开放。源码、证据与限制见 [R2.1 记录](implementation/scion-execution-r21.zh.md)。
+
 多用户 Workspace 接入受信临时根、独占 clone 目标、最小 cwd 授权与可信启动记录，覆盖核验、clone、revisit 和工作副本命令。沿原 apply／retry／后台准备／恢复贯通，补测 clone／准备耗时。R1b 未启用优化时保留原核验；启用时只在同一多用户上下文复用证据。
 
 出口包含基本取消、starting／运行／结清记录、失败现场、显式重试、基本重启恢复和成员副本隔离，不留到 R3。个人 Workspace、协作动态准备与 native 记录做受影响回归；本单元不开放 Linux 协作。
 
 #### R2.2：普通 Room 开发与产品闭环
 
+**2026-12-10 已完成，候选范围通过。** 内部候选接通原普通 Room、成员工具 cwd、按仓库类型显示的页面与原通知关联。固定 Linux／SRT／Scion／真实模型与 Chromium 组合用时 450.12 秒，完成准备失败与同 operation 重试、显式作者及路径提交、任务分支发布、同一 Review 两次 revision 与 full head 的独立评审。独立原生核对确认最终 6 项测试、作者／文件范围、版本评论及 main 保持不变。早期失败、受控身份 Provider、恢复探针未恢复和产物边界分别保留；详见 [R2.2 记录](implementation/scion-execution-r22.zh.md)。常规部署、Git 和 Linux 协作保持关闭。
+
 仅在隔离候选中按 Scion 类型接通普通 Room、成员 cwd 和原通知仓库关联，更新对应页面与指导。正式 Room 完成初始化、Agent 修改／测试、显式 commit、任务分支发布、Review 创建／更新和准确 head 的独立评审，浏览器验证准备、失败重试及通知关联。
 
 出口为隔离候选中的普通 Room 正常开发和产品闭环通过。R2.1 与 R2.2 均通过才完成 R2；Linux 协作与 Git 仍拒绝，R3 前不声明普通 Room 首批支持，也不改变现有服务。
 
 ### R3：首批组合与原流程回归
+
+**2026-12-10 已完成，首批冻结组合通过。** 正式 SpaceRuntime 接通普通 Room Scion；修复结清回执身份错配和失效代理被回报为业务退出的缺口。真实 Linux 的双 Space／四成员、在途撤权、supervisor／HTTP relay 故障、调用方与 reaper 强杀、记录缺口及原 Session 恢复通过。两个独立进程复用原 Room、generation、Session ID 和逐字节模型快照，两个 Space 的桌面／手机刷新重进通过。Web 复用 R2.2 已验证完整基线，并行协作 UI 不计入本轮；源码、早期失败与收尾见 [R3 记录](implementation/scion-execution-r3.zh.md)。日常服务未升级，Git 与 Linux 协作保持关闭。
 
 补齐双 Space／多成员并发、一侧撤权取消、supervisor／proxy 故障、强杀、核心重启、记录缺口、PID 复用与未知写入核对。验证浏览器刷新／重进、旧 CLI／保留 release 与原 DSH Session 恢复，不用新建 Room 替代升级兼容检查。
 
@@ -361,4 +369,4 @@ Linux 验收使用候选产物、真实 SRT、普通 UID 和原多用户装配�
 3. 真实自动并行与后置集成、claim 失效取消结清、维护预算、双 Space、暂停重启、准确交付和退役均通过；原模型输入／业务权限机制不变。
 4. 同一候选源码／产物与实际采用范围可追溯；未安装／未升级的日常服务不宣称已采用，整个平台发行与现场升级仍独立处理。
 
-R0 与 R1（R1a＋R1b）已通过，下一实施单元为 R2.1。后续每个阶段只增加通过其出口所需的最小差异；共用业务与生命周期，保留个人版 native 和多用户 SRT 应有的执行差别。
+R0、R1（R1a＋R1b）、R2（R2.1＋R2.2）与 R3 的首批冻结范围已通过，下一实施单元为 R4.1。后续每个阶段只增加通过其出口所需的最小差异；共用业务与生命周期，保留个人版 native 和多用户 SRT 应有的执行差别。首批支持限已验组合，R4 与整个多用户发行门槛继续独立处理，不自动升级既有服务。

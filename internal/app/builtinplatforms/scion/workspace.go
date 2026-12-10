@@ -52,7 +52,14 @@ func workspaceApplication() *platforms.WorkspaceApplication {
 }
 
 func executeWorkspace(ctx context.Context, host platforms.WorkspaceHost, dir string, _ map[string]string, _ string, args ...string) (out []byte, err error) {
-	private, err := os.MkdirTemp("", "teamx-scion-workspace-")
+	root := ""
+	if host.Environment.RequireIsolation {
+		root = host.Environment.TempRoot
+		if root == "" || host.RunCommand == nil {
+			return nil, tool.ErrIsolation
+		}
+	}
+	private, err := platform.PrivateTemp(root, "teamx-scion-workspace-")
 	if err != nil {
 		return nil, host.Invalid
 	}
@@ -82,11 +89,25 @@ func executeWorkspace(ctx context.Context, host platforms.WorkspaceHost, dir str
 	if !tool.ExecutableAvailable(execution.Executable) || !tool.DependenciesAvailable(execution) {
 		return nil, fmt.Errorf("cli_unavailable: %w", exec.ErrNotFound)
 	}
+	run := host.Run
+	if host.Environment.RequireIsolation {
+		if execution.Execute == nil {
+			return nil, tool.ErrIsolation
+		}
+		run = func(ctx context.Context, _ string, env map[string]string, _ string, args ...string) ([]byte, error) {
+			cwd := private
+			verification := len(args) == 1 && args[0] == "--version" || len(args) > 1 && args[0] == "--json" && args[1] == "whoami"
+			if dir != "" && !verification {
+				cwd = dir
+			}
+			return host.RunCommand(ctx, execution, cwd, env, args...)
+		}
+	}
 	// Track version/identity processes as well as clone. All commands see the
 	// same pinned credentials; a profile replaced mid-call cannot switch users.
 	var verificationErr error
 	validation := scion.VerifyWithRun(ctx, host.Account.URL, *profile, path, execution, func(ctx context.Context, args ...string) ([]byte, error) {
-		out, err := host.Run(ctx, dir, env, execution.Executable, args...)
+		out, err := run(ctx, dir, env, execution.Executable, args...)
 		if err != nil {
 			verificationErr = err
 		}
@@ -101,7 +122,7 @@ func executeWorkspace(ctx context.Context, host platforms.WorkspaceHost, dir str
 	if err := scion.ValidateArguments(host.Account.URL, args); err != nil {
 		return nil, err
 	}
-	out, err = host.Run(ctx, dir, env, execution.Executable, args...)
+	out, err = run(ctx, dir, env, execution.Executable, args...)
 	if checkErr := host.Check(); checkErr != nil {
 		return nil, checkErr
 	}

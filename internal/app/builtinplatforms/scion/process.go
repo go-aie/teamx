@@ -12,6 +12,7 @@ import (
 
 func processAdapter() *platforms.ProcessAdapter {
 	return &platforms.ProcessAdapter{
+		WorkspaceArguments: scion.WorkspaceArguments,
 		Program: func(e platforms.ConnectionEnvironment, d tool.Definition, _ bool) tool.Definition {
 			execution, _ := (Accounts{}).Program(e, nil)
 			return bindExecution(d, execution)

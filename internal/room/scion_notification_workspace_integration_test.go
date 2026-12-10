@@ -3,6 +3,8 @@
 package room
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-aie/teamx/internal/execution/command"
 	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/scion"
 )
@@ -108,8 +111,35 @@ func awaitScionWorkspaceLink(t *testing.T, m *roomManager, id, status string) *n
 }
 
 func TestScionNotificationWorkspaceManualInitializesEveryMember(t *testing.T) {
+	for _, isolated := range []bool{false, true} {
+		t.Run(map[bool]string{false: "personal", true: "candidate"}[isolated], func(t *testing.T) {
+			testScionNotificationWorkspaceInitializesEveryMember(t, isolated)
+		})
+	}
+}
+
+func testScionNotificationWorkspaceInitializesEveryMember(t *testing.T, isolated bool) {
 	m, room, _, c, member, dir := scionNotificationHarness(t)
 	enableScionNotificationWorkspaceFixture(t, m, dir)
+	if isolated {
+		m.config.hostTools.restricted = true
+		m.config.environment = append(os.Environ(), "TEAMX_SCION_BIN="+c.CLIProfile.Executable)
+		m.config.platformTempRoot = filepath.Join(m.store.dir, "platform-tmp")
+		if err := os.Mkdir(m.config.platformTempRoot, 0700); err != nil {
+			t.Fatal(err)
+		}
+		m.config.platformTempRoot, _ = filepath.EvalSymlinks(m.config.platformTempRoot)
+		m.config.commandExecution = func(ctx context.Context, r command.Request) command.Result {
+			var diagnostic bytes.Buffer
+			r.Stderr = &diagnostic
+			result := scionFixtureCommand(ctx, r)
+			if result.Failure != "" || result.ExitCode != 0 {
+				t.Logf("synthetic command %v: %+v stderr=%s", r.Args, result, diagnostic.String())
+			}
+			return result
+		}
+		m.config.workspaceCommands = func(string) command.Run { return scionFixtureCommand }
+	}
 	before, _ := readManagedRoom(t, m, room)
 	offer := queryWorkspace(t, m, room, "").ScionWorkspaceOffer
 	if offer == nil || offer.Version != before.WorkspaceVersion || offer.Members != len(before.Members) {

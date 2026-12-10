@@ -17,7 +17,8 @@ import (
 // Configuration belongs to service assembly. DSH launch/model parameters stay
 // concrete until an actual second backend defines its own configuration.
 type serviceConfig struct {
-	commandExecution   command.Run // current service release; independent of retained Agent execution
+	commandExecution   command.Run              // current service release; independent of retained Agent execution
+	workspaceCommands  func(string) command.Run // verified deployment; binds a frozen member directory, never its parent
 	collaborationLead  MemberIdentity
 	collaborationRun   *collaboration.Runner
 	platformBinDir     string // Physical control-plane release; independent of saved Session execution.

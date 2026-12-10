@@ -19,8 +19,17 @@ import (
 var commandSupervisor string
 
 // Commands binds the current deployment, independently of retained DSH factories.
-// R1a.1 admits only private call directories, never a member work copy.
 func (f *Factory) Commands(user, space, root, helper string) command.Run {
+	return f.commands(user, space, root, helper, "")
+}
+
+// WorkspaceCommands binds one frozen, host-admitted member directory. It does
+// not grant its parent, siblings or the Space root.
+func (f *Factory) WorkspaceCommands(user, space, root, helper, workspace string) command.Run {
+	return f.commands(user, space, root, helper, workspace)
+}
+
+func (f *Factory) commands(user, space, root, helper, workspace string) command.Run {
 	return func(ctx context.Context, r command.Request) command.Result {
 		bad := command.Result{ExitCode: -1, Failure: "isolation_policy", Settled: true}
 		if user == "" || space == "" || ctx.Err() != nil {
@@ -29,7 +38,7 @@ func (f *Factory) Commands(user, space, root, helper string) command.Run {
 		if _, err := f.runtimeIdentity(); err != nil {
 			return bad
 		}
-		p, err := f.commandPolicy(root, helper, r)
+		p, err := f.workspaceCommandPolicy(root, helper, workspace, r)
 		if err != nil {
 			return bad
 		}
@@ -48,7 +57,11 @@ func (f *Factory) Commands(user, space, root, helper string) command.Run {
 		if err != nil {
 			return bad
 		}
-		return command.RunSupervised(ctx, command.Launch{Helper: helper, Node: f.config.Node.Path, Runtime: f.config.Runtime.Path,
+		recoveryRoot := ""
+		if command.Observed(ctx) {
+			recoveryRoot = root
+		}
+		return command.RunSupervised(ctx, command.Launch{RecoveryRoot: recoveryRoot, Helper: helper, Node: f.config.Node.Path, Runtime: f.config.Runtime.Path,
 			Supervisor: commandSupervisor, Temp: temp, Policy: policy, Executable: r.Executable, Args: r.Args, Environment: env, Directory: r.Directory}, r)
 	}
 }
@@ -67,6 +80,10 @@ func (f *Factory) commandProgram(path string) bool {
 }
 
 func (f *Factory) commandPolicy(root, helper string, r command.Request) (policy, error) {
+	return f.workspaceCommandPolicy(root, helper, "", r)
+}
+
+func (f *Factory) workspaceCommandPolicy(root, helper, workspace string, r command.Request) (policy, error) {
 	p := f.basePolicy()
 	bad := errors.New("command resources outside deployment authority")
 	physicalRoot, err := physical(root)
@@ -84,10 +101,19 @@ func (f *Factory) commandPolicy(root, helper string, r command.Request) (policy,
 	if !protected {
 		return p, bad
 	}
+	if workspace != "" {
+		valid := false
+		for _, private := range f.config.PrivateRoots {
+			valid = valid || workspace != private && within(private, workspace)
+		}
+		if !valid || within(workspace, root) || within(root, workspace) {
+			return p, bad
+		}
+	}
 	paths := slices.Concat(r.ReadPaths, r.WritePaths, []string{r.Directory})
 	for _, path := range sortedUnique(paths) {
 		real, err := physical(path)
-		if err != nil || real != path || root == path || !within(root, path) {
+		if err != nil || real != path || root == path || !within(root, path) && path != workspace {
 			return p, bad
 		}
 		info, err := os.Lstat(path)
@@ -153,6 +179,9 @@ func (f *Factory) commandEnvironment(input []string) ([]string, error) {
 		case "HOME", "XDG_CONFIG_HOME", "TMPDIR", "TZ", "SCION_ENDPOINT", "SCION_HUB", "SCION_CREDENTIALS_FILE", "SCION_CREDENTIALS", "SCION_NO_DAEMON", "SCION_CONFIG_FILE":
 			env = append(env, item)
 		case "TEAMX_SCN_BIN":
+			if value == "" {
+				continue
+			}
 			if !f.commandProgram(value) {
 				return nil, errors.New("unapproved command dependency")
 			}
@@ -163,6 +192,9 @@ func (f *Factory) commandEnvironment(input []string) ([]string, error) {
 			}
 			env = append(env, item)
 		case "SSL_CERT_FILE", "SSL_CERT_DIR", "SCION_TLS_CA_FILE":
+			if value == "" {
+				continue
+			}
 			// Custom trust material must already belong to the deployment's
 			// protected read grants; never grant an inherited host pathname.
 			if !f.commandProgram(value) && !within("/etc/ssl/certs", value) {

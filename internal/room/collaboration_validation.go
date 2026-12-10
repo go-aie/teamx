@@ -110,7 +110,7 @@ func validateCollaborationJournalReadRecords(e roomIndexEntry, c managedRoomConf
 	if !reflect.DeepEqual(before, after) {
 		return ErrConflict
 	}
-	if p.Preparation != nil && (p.Action != "prepare" || p.Phase != "preparing" || (p.Preparation.Phase != "starting" || p.Preparation.PID != 0) && (p.Preparation.Phase != "running" || p.Preparation.PID <= 0)) {
+	if p.Preparation != nil && (p.Action != "prepare" || p.Phase != "preparing" || !p.Preparation.valid()) {
 		return ErrInvalid
 	}
 	wanted := slices.Clone(p.Before.Members)

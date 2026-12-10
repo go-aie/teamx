@@ -11,6 +11,7 @@ import (
 
 // Launch contains service-selected programs and policy, never request options.
 type Launch struct {
+	RecoveryRoot                            string // Space-private root; enabled only for durable preparation
 	ReceiptKey                              string // single-use inner receipt authentication, consumed from a pipe before workload start
 	Helper, Node, Runtime, Supervisor, Temp string
 	Policy                                  json.RawMessage

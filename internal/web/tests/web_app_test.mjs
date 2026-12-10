@@ -3786,6 +3786,29 @@ test("Scion Workspace rejects unverified and mismatched platforms before retaini
   }
 });
 
+test("isolated Workspace candidate offers Scion only and rejects a stale Git form", async () => {
+  const api=workspaceServer();
+  Object.assign(api.workspaces.get("A"),{managed_repositories:true,repository_kinds:["scion"]});
+  api.platforms.push({id:"c".repeat(32),provider:"scion",name:"Scion",url:"https://scion.invalid",version:3,validation:{status:"valid",username:"alice"}});
+  const ui=await launch(api,new Map(),{beforeStart:({el,document})=>{
+    for(const kind of ["git","scion"]){const option=document.createElement("option");option.value=kind;el("workspace-kind").append(option);}
+  }});await editWorkspace(ui);
+  assert.equal(ui.el("workspace-select-settings").hidden,false);
+  assert.equal(ui.el("workspace-kind").value,"scion");
+  assert.equal(ui.el("workspace-kind").options.find(o=>o.value==="git").disabled,true);
+  assert.equal(ui.el("workspace-platform").checked,true);
+  ui.el("workspace-repo-url").value="https://scion.invalid/demo/teamx-demo";
+  ui.el("workspace-connection").value="c".repeat(32);
+  ui.el("workspace-kind").value="git";
+  await ui.el("workspace-form").emit("submit");
+  assert.equal(api.calls.some(c=>c.path==="/v1/workspace/apply"),false);
+  assert.match(ui.el("workspace-error").textContent,/仓库类型/);
+  ui.el("workspace-kind").value="scion";await ui.el("workspace-kind").emit("change");
+  ui.el("workspace-connection").value="c".repeat(32);
+  await ui.el("workspace-form").emit("submit");
+  assert.equal(api.calls.find(c=>c.path==="/v1/workspace/apply").data.target.repository.kind,"scion");
+});
+
 test("GitLab project picker searches remotely, pages the current query and saves a single project",async()=>{
   const {api}=todosServer({enabled:true});
   const project=(id,path)=>({id,name:"同名项目",path_with_namespace:path});

@@ -10,8 +10,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"testing"
 
+	"github.com/go-aie/teamx/guidance"
 	builtingitlab "github.com/go-aie/teamx/internal/app/builtinplatforms/gitlab"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
@@ -306,6 +308,9 @@ func TestScionAccountQueryWithoutSelectionOrNotifications(t *testing.T) {
 	definition.RecoverNotificationsOnStart = false
 	delete(definition.Guidance.Setup, "notifications")
 	delete(definition.Guidance.Setup, "selection")
+	definition.Guidance.MemberExamples = slices.DeleteFunc(definition.Guidance.MemberExamples, func(e guidance.MemberExample) bool {
+		return e.Action == "notifications"
+	})
 	factories := []platforms.Factory{func() platforms.Definition { return definition }}
 	// Retain unrelated selected schemas because this populated fixture already
 	// contains their durable accounts. Only Scion loses the unrelated capabilities.

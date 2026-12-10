@@ -1,10 +1,21 @@
 # Scion
 
 Use the exact enabled {{ENTRY}} with its selected Space connection. Commands run in
-a private directory, without a work copy. Name the repository with --repo OWNER/REPO.
+a private directory for remote operations. Name the repository with --repo OWNER/REPO.
 Use native --help for the pinned scn syntax. Remote issue and review commands,
-whoami, and repo ls/info/rules are available. Host paths, -C, clone/import and
-work-copy commands are unavailable; --suggest - reads stdin instead of a file.
+whoami, and repo ls/info/rules are available. Work-copy commands require an
+explicitly initialized managed Scion Workspace in an ordinary Room on the
+verified Linux amd64 standard/SRT deployment.
+In that case commands use only this member's copy;
+clone/import and -C remain unavailable. Initialization does not enable the tool.
+For development use a unique task branch, modify and test in your own Workspace,
+then commit with explicit paths and --author 'Name <email>'. land publishes the
+task branch; verify its actual full head before creating or pushing a Review.
+Independent review uses switch --detach FULL_HEAD, verifies the clean actual
+base/head and runs tests before a versioned ordinary Review comment. Re-read the
+Review revision before publishing conclusions. Merge/close require the user's
+specific decision. Linux collaboration and Git remain unavailable. Without a
+managed copy use --suggest - for stdin instead of a file.
 Native account permissions still apply. Tool access does not authorize publishing;
 follow the user's requested scope. After interruption check the original remote
 result before retrying a write. Never search credentials or switch accounts.

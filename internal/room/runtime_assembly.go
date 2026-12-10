@@ -35,7 +35,7 @@ func (m *roomManager) checkWorkspacePreparationSettled(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, op := range m.index.WorkspaceOperations {
-		if op.RoomID == id && op.Preparation != nil && !preparationGroupSettled(op.Preparation.PID) {
+		if op.RoomID == id && op.Preparation != nil && !m.preparationSettled(op.Preparation) {
 			return fmt.Errorf("%w: workspace preparation settlement is unverified", ErrBusy)
 		}
 	}
@@ -57,7 +57,7 @@ func (m *roomManager) checkRoomSettled(id string) error {
 func (m *roomManager) checkClosedWorkspaceSettledLocked(entry roomIndexEntry) error {
 	id, expected := entry.RoomID, entry.RoomIdentity
 	for _, op := range m.index.WorkspaceOperations {
-		if op.RoomIdentity == expected && op.Preparation != nil && !preparationGroupSettled(op.Preparation.PID) {
+		if op.RoomIdentity == expected && op.Preparation != nil && !m.preparationSettled(op.Preparation) {
 			return ErrBusy
 		}
 	}

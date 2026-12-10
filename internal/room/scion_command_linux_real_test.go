@@ -33,6 +33,10 @@ func TestScionCommandFormalToolRead(t *testing.T) {
 }
 
 func scionCommandFormalToolRead(t *testing.T, budget bool) {
+	scionCommandAcceptance(t, budget, false)
+}
+
+func scionCommandAcceptance(t *testing.T, budget, workspace bool) {
 	manifest := os.Getenv("TEAMX_COMMAND_TEST_CONFIG")
 	if manifest == "" {
 		t.Skip("set TEAMX_COMMAND_TEST_CONFIG for isolated Linux acceptance")
@@ -136,7 +140,7 @@ func scionCommandFormalToolRead(t *testing.T, budget bool) {
 			r.Stderr = io.MultiWriter(r.Stderr, &diagnostic)
 		}
 		result := actual(ctx, r)
-		if result.Failure != "" || result.ExitCode != 0 {
+		if workspace || result.Failure != "" || result.ExitCode != 0 {
 			t.Logf("synthetic command %v: %+v stdout=%s stderr=%s", r.Args, result, out.String(), diagnostic.String())
 		}
 		return result
@@ -147,6 +151,25 @@ func scionCommandFormalToolRead(t *testing.T, budget bool) {
 	m.toolCatalog = nil
 	server := httptest.NewServer(m)
 	defer server.Close()
+	if workspace {
+		m.factory = controlledActivationFactory(nil, nil)
+		m.config.endpoint, m.config.cliPath = server.URL, helper
+		// The controlled activation still checks its host model environment.
+		// Commands must filter this synthetic key along with every model secret.
+		saved, _ := readManagedRoom(t, m, room)
+		m.config.environment = append(m.config.environment, saved.Runtime.Model.APIKeyEnv+"=offline-test-only")
+		m.config.workspaceCommands = func(path string) command.Run {
+			run := factory.WorkspaceCommands("owner", "space", root, helper, path)
+			return func(ctx context.Context, r command.Request) command.Result {
+				start := time.Now()
+				result := run(ctx, r)
+				t.Logf("R21 member command args=%v elapsed_ms=%d result=%+v", r.Args, time.Since(start).Milliseconds(), result)
+				return result
+			}
+		}
+		scionWorkspaceSRTWorkflow(t, m, room, c, fixtureDir)
+		return
+	}
 	if budget {
 		scionCommandBudget(t, m, room, svc, c, members[0], server.URL, root, fixtureDir, actual)
 		return

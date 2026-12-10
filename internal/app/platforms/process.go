@@ -12,7 +12,9 @@ import (
 type ProcessAdapter struct {
 	Program   func(ConnectionEnvironment, tool.Definition, bool) tool.Definition
 	Arguments func([]string, bool) (bool, error)
-	Prepare   func(ProcessRequest) (tool.Process, error)
+	// WorkspaceArguments is selected only for a host-admitted isolated member copy.
+	WorkspaceArguments func([]string) (bool, error)
+	Prepare            func(ProcessRequest) (tool.Process, error)
 }
 
 // ProcessRequest contains per-invocation snapshots fixed by the owner. HelpProfile

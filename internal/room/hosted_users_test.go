@@ -185,10 +185,10 @@ func hostedRequest(s *spaceServer, path string, body any, cookie *http.Cookie, t
 		reader = bytes.NewReader(data)
 		method = http.MethodPost
 	}
-	r := httptest.NewRequest(method, "https://teamx.example"+path, reader)
+	r := httptest.NewRequest(method, s.access.public+path, reader)
 	r.RemoteAddr = "127.0.0.1:1234"
 	if body != nil && token == "" {
-		r.Header.Set("Origin", "https://teamx.example")
+		r.Header.Set("Origin", s.access.public)
 	}
 	if cookie != nil {
 		r.AddCookie(cookie)

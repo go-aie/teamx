@@ -41,6 +41,7 @@ type workspaceResponse struct {
 	WorkspaceOffers     []notificationWorkspaceSourceOffer `json:"notification_workspace_offers,omitempty"`
 	ScionWorkspaceOffer *notificationWorkspaceOffer        `json:"scion_workspace_offer,omitempty"`
 	ManagedRepositories bool                               `json:"managed_repositories"`
+	RepositoryKinds     []string                           `json:"repository_kinds"`
 	RoomIdentity
 	Scheduling       schedulingMode                   `json:"scheduling"`
 	Workspace        *workspaceConfig                 `json:"workspace"`
@@ -68,7 +69,8 @@ func (m *roomManager) workspaceStatus(id RoomIdentity, operationID string) (work
 	if err != nil {
 		return workspaceResponse{}, err
 	}
-	result := workspaceResponse{ManagedRepositories: !m.config.hostTools.restricted, RoomIdentity: id, Scheduling: mode, Workspace: saved.Workspace, Version: saved.WorkspaceVersion, CredentialStatus: "missing"}
+	kinds := m.workspaceRepositoryKinds()
+	result := workspaceResponse{ManagedRepositories: len(kinds) != 0, RepositoryKinds: kinds, RoomIdentity: id, Scheduling: mode, Workspace: saved.Workspace, Version: saved.WorkspaceVersion, CredentialStatus: "missing"}
 	for _, source := range m.platformCatalog.NotificationWorkspaceSources() {
 		if offer := m.notificationWorkspaceOfferLocked(id, source); offer != nil {
 			result.WorkspaceOffers = append(result.WorkspaceOffers, notificationWorkspaceSourceOffer{source, *offer})
@@ -86,7 +88,7 @@ func (m *roomManager) workspaceStatus(id RoomIdentity, operationID string) (work
 		}
 	}
 	// Suggestions are display-only; they never alter this Room's saved config.
-	if team, ok := m.teams[saved.TeamID]; ok && team.Workspace != nil && !m.config.hostTools.restricted {
+	if team, ok := m.teams[saved.TeamID]; ok && team.Workspace != nil && m.checkWorkspaceRepository(team.Workspace) == nil {
 		suggestion, err := normalizeWorkspace(*team.Workspace, true, m.platformCatalog)
 		if err == nil {
 			result.Suggestions = &suggestion
@@ -107,9 +109,7 @@ func (m *roomManager) workspaceStatus(id RoomIdentity, operationID string) (work
 	}
 	for _, op := range m.index.WorkspaceOperations {
 		if op.RoomIdentity == id && (operationID == "" || op.OperationID == operationID) {
-			copy := cloneWorkspaceOperation(op)
-			// Internal recovery material is not a public runtime/configuration export.
-			copy.PreparedConfig, copy.PreviousConfig, copy.RequestTarget, copy.RetainedSessions = nil, nil, nil, nil
+			copy := workspaceOperationView(op)
 			result.Operation = &copy
 			result.CanRevise = op.revisable() && !m.roomBusyLocked(id) && equalWorkspaceRoomConfig(saved, *op.PreviousConfig)
 			if !copy.finished() && copy.SourceEpoch != "" {
@@ -201,14 +201,13 @@ func (m *roomManager) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	op.PreparedConfig, op.PreviousConfig, op.RequestTarget, op.RetainedSessions = nil, nil, nil, nil
-	_ = json.NewEncoder(w).Encode(op)
+	_ = json.NewEncoder(w).Encode(workspaceOperationView(op))
 }
 
 // Called under the catalog mutex. Identity is checked before receiving a new
 // credential into storage; duplicate requests never overwrite its first value.
 func (m *roomManager) startWorkspaceApply(req workspaceApplyRequest) (workspaceOperation, error) {
-	if err := m.config.hostTools.checkRepository(&req.Target); err != nil {
+	if err := m.checkWorkspaceRepository(&req.Target); err != nil {
 		return workspaceOperation{}, err
 	}
 	checkedAt := time.Now()
@@ -405,7 +404,7 @@ func (m *roomManager) retryWorkspace(id RoomIdentity, operationID string) (works
 		if op.RoomIdentity != id {
 			return workspaceOperation{}, ErrIdentity
 		}
-		if err := m.config.hostTools.checkRepository(&op.Target); err != nil {
+		if err := m.checkWorkspaceRepository(&op.Target); err != nil {
 			return workspaceOperation{}, err
 		}
 		if op.Status != "failed" {
@@ -418,8 +417,11 @@ func (m *roomManager) retryWorkspace(id RoomIdentity, operationID string) (works
 			return workspaceOperation{}, ErrRequest
 		}
 		if op.Preparation != nil {
-			if !preparationGroupSettled(op.Preparation.PID) {
+			if !m.preparationSettled(op.Preparation) {
 				return workspaceOperation{}, ErrBusy
+			}
+			if err := m.cleanRecoveredPreparation(op.Preparation); err != nil {
+				return workspaceOperation{}, err
 			}
 			op.Preparation = nil
 		}
@@ -500,7 +502,7 @@ func (m *roomManager) runWorkspace(op workspaceOperation, rt *roomRuntime) {
 		m.notifications.EnsureRoomLocked(op.RoomIdentity)
 		m.mu.Unlock()
 	}()
-	if err := m.config.hostTools.checkRepository(&op.Target); err != nil {
+	if err := m.checkWorkspaceRepository(&op.Target); err != nil {
 		runErr = err
 		code = "capability_unavailable"
 		return
@@ -519,11 +521,11 @@ func (m *roomManager) runWorkspace(op workspaceOperation, rt *roomRuntime) {
 		op.Phase, op.UpdatedAt = phase, time.Now().UTC()
 		return m.saveWorkspaceOperation(op)
 	}
-	tracked := context.WithValue(rt.operationContext, preparationTrackerKey{}, preparationTracker(func(phase string, pid int) error {
-		if phase == "settled" {
+	tracked := context.WithValue(rt.operationContext, preparationTrackerKey{}, preparationTracker(func(p workspacePreparationProcess) error {
+		if p.Phase == "settled" {
 			op.Preparation = nil
 		} else {
-			op.Preparation = &workspacePreparationProcess{Phase: phase, PID: pid}
+			op.Preparation = &p
 		}
 		op.UpdatedAt = time.Now().UTC()
 		return m.saveWorkspaceOperation(op)

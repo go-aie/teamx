@@ -42,11 +42,11 @@ func (e preparationExitError) ExitCode() int { return e.code }
 func (e preparationExitError) ExitOutput() []byte { return e.output }
 
 type preparationTrackerKey struct{}
-type preparationTracker func(string, int) error
+type preparationTracker func(workspacePreparationProcess) error
 
 func trackPreparation(ctx context.Context, phase string, pid int) error {
 	if track, ok := ctx.Value(preparationTrackerKey{}).(preparationTracker); ok {
-		return track(phase, pid)
+		return track(workspacePreparationProcess{Phase: phase, PID: pid})
 	}
 	return nil
 }

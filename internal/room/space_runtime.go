@@ -15,6 +15,7 @@ import (
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/agent/srt"
+	"github.com/go-aie/teamx/internal/execution/command"
 )
 
 // SpaceRuntime owns one registered business root. It delegates settlement to
@@ -99,7 +100,11 @@ func newSpaceRuntime(startup startupConfig, config serviceConfig, factories spac
 		// Bind command execution before retained Agent release selection. Tools
 		// always use the current trusted service programs and deployment policy.
 		if selected, ok := config.execution.(*srt.Factory); ok && config.platformBinDir != "" {
-			r.config.commandExecution = selected.Commands(r.OwnerUserID, r.SpaceID, filepath.Join(roots.Home, "platform-tmp"), filepath.Join(config.platformBinDir, "teamx"))
+			root, helper := filepath.Join(roots.Home, "platform-tmp"), filepath.Join(config.platformBinDir, "teamx")
+			r.config.commandExecution = selected.Commands(r.OwnerUserID, r.SpaceID, root, helper)
+			r.config.workspaceCommands = func(path string) command.Run {
+				return selected.WorkspaceCommands(r.OwnerUserID, r.SpaceID, root, helper, path)
+			}
 		}
 	}
 	if config.execution != nil {

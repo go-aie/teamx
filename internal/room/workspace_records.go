@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/go-aie/teamx/internal/app/platforms"
+	"github.com/go-aie/teamx/internal/execution/command"
 	"maps"
 	"math"
 	"path/filepath"
@@ -22,8 +23,10 @@ type workspaceMemberPathRecord struct {
 // Durable intent and progress only. Saving/loading this record never prepares a
 // workspace, rotates a Session, or publishes Target as effective configuration.
 type workspacePreparationProcess struct {
-	Phase string `json:"phase"` // starting or running; no command, arguments or environment
-	PID   int    `json:"pid,omitempty"`
+	Command          *command.Observation `json:"command,omitempty"`
+	PrivateDirectory string               `json:"private_directory,omitempty"`
+	Phase            string               `json:"phase"` // starting or running; no command, arguments or environment
+	PID              int                  `json:"pid,omitempty"`
 }
 
 type workspaceOperation struct {
@@ -104,7 +107,7 @@ func (op workspaceOperation) validate(catalogs ...*platforms.Catalog) error {
 	phase := workspaceOperationPhase(op.Phase)
 	if op.Preparation != nil {
 		p := op.Preparation
-		if phase < workspaceOperationPhase("preparing") || op.Status == "completed" || (p.Phase != "starting" || p.PID != 0) && (p.Phase != "running" || p.PID <= 0) {
+		if phase < workspaceOperationPhase("preparing") || op.Status == "completed" || !p.valid() {
 			return ErrInvalid
 		}
 	}
@@ -400,6 +403,10 @@ func cloneWorkspaceOperation(op workspaceOperation) workspaceOperation {
 	}
 	if op.Preparation != nil {
 		p := *op.Preparation
+		if p.Command != nil {
+			c := *p.Command
+			p.Command = &c
+		}
 		op.Preparation = &p
 	}
 	// Config contains maps and nested runtime values; use the snapshot codec to own them.
@@ -438,6 +445,17 @@ func cloneWorkspaceOperation(op workspaceOperation) workspaceOperation {
 	if op.Target.Binding != nil {
 		binding := *op.Target.Binding
 		op.Target.Binding = &binding
+	}
+	return op
+}
+
+// Durable execution identity and private cleanup paths belong to the recovery
+// owner. Keep the existing public preparation phase/PID projection unchanged.
+func workspaceOperationView(op workspaceOperation) workspaceOperation {
+	op = cloneWorkspaceOperation(op)
+	op.PreparedConfig, op.PreviousConfig, op.RequestTarget, op.RetainedSessions = nil, nil, nil, nil
+	if op.Preparation != nil {
+		op.Preparation.Command, op.Preparation.PrivateDirectory = nil, ""
 	}
 	return op
 }

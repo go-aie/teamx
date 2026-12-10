@@ -41,7 +41,7 @@ func (m *roomManager) workspaceRepositoryAdapter(run platform.Execute, w workspa
 // durable ownership and settle Sessions before using initial=true. Preparation
 // never edits effective room/member/Session snapshots or enables scheduling.
 func (m *roomManager) ensureWorkspaces(ctx context.Context, saved managedRoomConfig, initial bool) (preparedWorkspaces, error) {
-	if err := m.config.hostTools.checkRepository(saved.Workspace); err != nil {
+	if err := m.checkWorkspaceRepository(saved.Workspace); err != nil {
 		return preparedWorkspaces{}, err
 	}
 	m.mu.Lock()
@@ -61,7 +61,7 @@ func (m *roomManager) ensureWorkspaces(ctx context.Context, saved managedRoomCon
 	if err := m.validateEffectiveWorkspace(saved); err != nil {
 		return preparedWorkspaces{}, err
 	}
-	p := workspacePreparer{catalog: m.platformCatalog, access: func(context.Context, string, managedRoomConfig, bool) (workspace.Access, error) {
+	p := workspacePreparer{cloneInTarget: m.config.hostTools.restricted, catalog: m.platformCatalog, access: func(context.Context, string, managedRoomConfig, bool) (workspace.Access, error) {
 		return workspace.Access{Env: map[string]string{}}, nil
 	}, run: runPreparation, repository: m.workspaceRepositoryAdapter,
 		write: func(name string, v any) error {

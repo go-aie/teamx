@@ -62,7 +62,9 @@ Workspace 是 Agent 实际工作的目录。新房间为每位成员准备独立
 | GitLab 仓库 | 使用已验证的 GitLab OAuth 连接准备仓库认证 |
 | Scion 仓库 | 使用已验证的 Scion 连接准备原生工作副本 |
 
-standard 包未附带 Git，使用 Git 仓库前需在服务机器安装。Scion 也需另行准备固定版本 CLI，见[Scion 指南](scion.zh.md#首次配置)。
+页面只提供当前部署可用的仓库类型。Linux amd64 standard＋有效 SRT 的新构建为普通 Room 提供 Scion：各成员使用独立受管副本，成员工具仍须显式启用；Git、Linux 协作和未受管目录的原限制保持。能力由所选平台与可信部署装配判断，缺少隔离后端、私有材料或必要端点授权时拒绝，不新增 Space 设置。组合及恢复证据见 [R3 记录](implementation/scion-execution-r3.zh.md)，日常服务的升级采用单独处理。
+
+standard 包未附带 Git，使用 Git 仓库前需在服务机器安装。Scion 使用固定版本 CLI，新的 standard／full 包已附带；其他安装方式见[Scion 指南](scion.zh.md#首次配置)。
 
 ## 初始化仓库
 

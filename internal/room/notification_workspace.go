@@ -54,11 +54,11 @@ func (m *roomManager) notificationWorkspaceOfferLocked(owner RoomIdentity, sourc
 	if _, ok := m.platformCatalog.NotificationWorkspace(source); !ok {
 		return nil
 	}
-	if m.closing || m.config.hostTools.restricted || m.notifications.Source(source) == nil {
+	if m.closing || !m.workspaceProviderAvailable(source.Provider) || m.notifications.Source(source) == nil {
 		return nil
 	}
 	entry, err := m.workspaceRoom(owner)
-	if err != nil {
+	if err != nil || m.config.hostTools.restricted && entry.Selection.Collaboration {
 		return nil
 	}
 	saved, err := m.readWorkspaceRoomConfig(entry)
@@ -331,6 +331,9 @@ func (m *roomManager) notificationWorkspaceTargetLocked(in notificationWorkspace
 	source, binding := native.Target(a, in.Repository)
 	w.Repository = &workspaceRepository{Kind: app.Kind, URL: source.URL, Branch: source.Branch}
 	w.Binding = &binding
+	if err := m.checkWorkspaceRepository(&w); err != nil {
+		return workspaceConfig{}, err
+	}
 	return w, nil
 }
 

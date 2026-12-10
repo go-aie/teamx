@@ -58,10 +58,49 @@ func RunSupervised(ctx context.Context, c Launch, r Request) Result {
 		return bad
 	}
 	defer receipt.Close()
+	observation := Observation{Phase: "starting"}
+	recordFailed := false
+	if Observed(ctx) {
+		if c.RecoveryRoot == "" {
+			return bad
+		}
+		dir, err := os.MkdirTemp(c.RecoveryRoot, "command-recovery-")
+		if err != nil {
+			return bad
+		}
+		_ = receipt.Close()
+		observation.Receipt = filepath.Join(dir, "settled.json")
+		receipt, err = os.OpenFile(observation.Receipt, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		if err != nil {
+			_ = os.RemoveAll(dir)
+			return bad
+		}
+		defer receipt.Close()
+		if f, err := os.Open(dir); err == nil {
+			_ = f.Sync()
+			_ = f.Close()
+		}
+		if err := observe(ctx, observation); err != nil {
+			_ = os.RemoveAll(dir)
+			return bad
+		}
+	}
+	settled := func() {
+		o := observation
+		o.Phase = "settled"
+		if observe(ctx, o) != nil {
+			recordFailed = true
+			return
+		}
+		if observation.Receipt != "" {
+			_ = os.RemoveAll(filepath.Dir(observation.Receipt))
+		}
+	}
 	use, cancel := context.WithCancel(ctx)
 	defer cancel()
 	ready, readyWriter, err := os.Pipe()
 	if err != nil {
+		settled()
 		return bad
 	}
 	defer ready.Close()
@@ -71,6 +110,7 @@ func RunSupervised(ctx context.Context, c Launch, r Request) Result {
 	cmd.ExtraFiles = []*os.File{config, receipt, readyWriter}
 	input, owned, err := inputFile(r.Stdin)
 	if err != nil {
+		settled()
 		return bad
 	}
 	if owned {
@@ -86,7 +126,16 @@ func RunSupervised(ctx context.Context, c Launch, r Request) Result {
 		cmd.Stderr = cancelWriter{r.Stderr, cancel}
 	}
 	if err := cmd.Start(); err != nil {
+		settled()
 		return bad
+	}
+	if Observed(ctx) {
+		observation.Phase, observation.PID = "running", cmd.Process.Pid
+		observation.BootID, observation.StartTime, err = processIdentity(cmd.Process.Pid)
+		if err != nil || observe(ctx, observation) != nil {
+			recordFailed = true
+			cancel()
+		}
 	}
 	_ = readyWriter.Close()
 	done, watched := make(chan struct{}), make(chan struct{})
@@ -118,6 +167,10 @@ func RunSupervised(ctx context.Context, c Launch, r Request) Result {
 	if err != nil && result.Failure == "" {
 		result.Failure = "supervisor_io"
 	}
+	settled()
+	if recordFailed {
+		result.Failure = "preparation_record"
+	}
 	return result
 }
 
@@ -131,7 +184,13 @@ func readLaunch(fd uintptr) (Launch, error) {
 
 func writeResult(fd uintptr, r Result) {
 	f := os.NewFile(fd, "command-result")
-	_ = json.NewEncoder(f).Encode(r)
+	boot, start, err := processIdentity(os.Getpid())
+	if err != nil {
+		// Missing identity cannot become durable permission to recover.
+		r.Settled = false
+	}
+	_ = json.NewEncoder(f).Encode(settlementReceipt{Result: r, PID: os.Getpid(), BootID: boot, StartTime: start})
+	_ = f.Sync()
 	_ = f.Close()
 }
 
@@ -188,6 +247,11 @@ func hostMain() {
 	if err != nil {
 		writeResult(4, r)
 		return
+	}
+	// The caller can disappear during preparation. The surviving reaper owns
+	// supervisor scratch cleanup as well as descendant/proxy settlement.
+	if c.RecoveryRoot != "" {
+		defer os.RemoveAll(c.Temp)
 	}
 	data, _ := json.Marshal(c)
 	config, err := controlFile(data)

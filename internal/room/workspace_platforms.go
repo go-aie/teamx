@@ -20,7 +20,7 @@ func (m *roomManager) resolveWorkspacePlatformLocked(owner RoomIdentity, w works
 }
 
 func (m *roomManager) prepareWorkspacePlatform(ctx context.Context, req *workspaceApplyRequest) error {
-	if err := m.config.hostTools.checkRepository(&req.Target); err != nil {
+	if err := m.checkWorkspaceRepository(&req.Target); err != nil {
 		return err
 	}
 	m.mu.Lock()

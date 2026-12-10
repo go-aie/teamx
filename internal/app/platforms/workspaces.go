@@ -46,6 +46,7 @@ type WorkspaceHost struct {
 	Runtime                              ConnectionRuntime
 	Account                              registry.Account
 	Run                                  platform.Execute
+	RunCommand                           func(context.Context, tool.Definition, string, map[string]string, ...string) ([]byte, error)
 	Read                                 AccountRead
 	Acquire                              func(context.Context, time.Duration) (context.Context, platform.AccessCredential, func() error, error)
 	VerifyProject                        func(context.Context, string) (int64, error)

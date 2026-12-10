@@ -12,7 +12,9 @@ TeamX 支持原生 `scn` 或配套 `teamx-scion`，无需重新编译 TeamX。�
 
 个人版和多用户版的默认空间、新建空间均可接入 Scion。连接、登录凭据和操作回执由当前空间独立保存；新空间不会继承默认空间的账号，本地退出一个空间的登录不会删除其他空间凭据。同一服务中的空间复用服务选择的 CLI 程序，各自使用私有凭据文件；同一账号／PAT 的远端权限和撤销结果仍由平台决定。
 
-多用户服务支持连接、成员工具及 Issue 新建通知。工具在私有目录执行远端 Issue／Review、whoami 与 repo ls/info/rules 命令，仓库使用 `--repo OWNER/REPO` 指定；禁止 `-C`、clone/import、工作副本命令及宿主文件输入，Review 建议使用 `--suggest -` 从 stdin 提交。后文的 Workspace 开发流程适用于个人部署。模块开放不代表 Linux 原生 `scn` 已安装或真实账号验收已完成。
+多用户服务支持连接、成员工具及 Issue 新建通知。没有受管工作副本时，工具在私有目录执行远端 Issue／Review、whoami 与 repo ls/info/rules 命令，仓库使用 `--repo OWNER/REPO` 指定；宿主文件输入和工作副本命令不可用，Review 建议使用 `--suggest -` 从 stdin 提交。
+
+Linux amd64 standard＋SRT 的新构建可为普通 Room 显式初始化 Scion Workspace，并沿下文流程开发、发布任务分支及独立评审。每个成员的工具仅使用自己的受管副本，初始化与工具启用仍分别确认；`-C`、成员自行 clone/import、Git 和 Linux 协作继续拒绝。页面按实际可用类型提供仓库设置及原通知中的「同时设为工作仓库」。部署须选入 Scion、提供受保护的固定程序及私有临时根，并授权实际 Scion origin；缺少有效隔离能力时拒绝，没有 native 回退或 Space 开关。组合、恢复与采用边界见 [R3 记录](implementation/scion-execution-r3.zh.md)。既有服务需另行构建升级才采用，模块开放、原生程序安装与真实账号验收分别确认。
 
 ### 2. 在页面配置 Scion 连接
 

@@ -24,6 +24,8 @@ elif mode == 'hang':
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     print('started', flush=True)
     time.sleep(60)
+elif mode == 'sleep':
+    time.sleep(1)
 elif mode == 'flood':
     while True:
         sys.stdout.buffer.write(b'x' * 65536)
@@ -83,5 +85,38 @@ elif mode == 'socket':
     finally:
         if sock is not None:
             sock.close()
+elif mode in ('hold', 'write-hang', 'proxy-fault'):
+    for name in sys.argv[2:]:
+        try:
+            Path(name).read_bytes()
+        except (PermissionError, FileNotFoundError):
+            pass
+        else:
+            raise AssertionError('concurrent member readable')
+    if mode == 'write-hang':
+        with open('effect', 'a') as output:
+            output.write('once\n')
+            output.flush()
+            os.fsync(output.fileno())
+    if mode == 'proxy-fault':
+        from urllib.parse import urlparse
+        proxy = urlparse(os.environ['HTTP_PROXY'])
+        connection = socket.create_connection((proxy.hostname, proxy.port), timeout=5)
+    Path('started').write_text('ready')
+    if mode == 'proxy-fault':
+        while not Path('continue').exists():
+            time.sleep(0.02)
+        try:
+            connection.sendall(b'CONNECT unavailable.invalid:443 HTTP/1.1\r\nHost: unavailable.invalid:443\r\n\r\n')
+            result = connection.recv(1024)
+        except OSError:
+            result = b''
+        # A healthy denied proxy would return an HTTP response. The killed
+        # HTTP relay and its connected fork must instead close this stream.
+        assert result == b'', result[:80]
+        sys.exit(5)
+    while not Path('continue').exists():
+        time.sleep(0.02)
+    print('completed')
 else:
     raise AssertionError('unknown workload')

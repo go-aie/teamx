@@ -140,6 +140,11 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
     return repositoryUI.backend?.(kind) || sourceUI.backend?.(kind) || {kind:"git",provider:"",suffix:".git",bindingRequired:false,requireVerified:false,bindingLabel:"绑定平台连接",emptyConnections:"平台",permissionHint:"选择同类型连接，应用时核实仓库访问权限。",credentialLabel:()=>"平台连接已配置"};
   }
 
+  function repositoryKinds() {
+    const data = workspaceView?.data;
+    return Array.isArray(data?.repository_kinds) ? data.repository_kinds : data?.managed_repositories === false ? [] : null;
+  }
+
   function renderWorkspacePlatforms() {
     const ws = workspaceView;
     if (!ws) return;
@@ -190,7 +195,9 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
     $("workspace-root").value = current.root || "workspaces";
     // Suggestions only prefill text. Their checkboxes remain off until selected.
     $("workspace-repository").checked = !!target.repository;
-    $("workspace-kind").value = target.repository?.kind || suggestion.repository?.kind || "git";
+    const kinds = repositoryKinds();
+    const preferred = target.repository?.kind || suggestion.repository?.kind || "git";
+    $("workspace-kind").value = !kinds || kinds.includes(preferred) ? preferred : kinds[0] || preferred;
     $("workspace-repo-url").value = target.repository?.url || suggestion.repository?.url || "";
     $("workspace-branch").value = target.repository ? target.repository.branch || "" : suggestion.repository?.branch || "main";
     $("workspace-platform").checked = !!target.binding;
@@ -222,7 +229,12 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
     $("workspace-paths").replaceChildren(...(data?.members || []).map(member => {
       const item = document.createElement("li"); item.textContent = `${resolveAgentName(state.members, member.agent_id, member.membership_id)} · ${member.directory_source === "external" ? "指定目录" : "默认目录"}：${member.effective_directory || member.workspace}（默认：${member.default_directory || member.workspace}）`; return item;
     }));
-    const repositories = data?.managed_repositories !== false;
+    const kinds = repositoryKinds();
+    const repositories = kinds ? kinds.length > 0 : data?.managed_repositories !== false;
+    for (const option of $("workspace-kind").options) {
+      option.disabled = !!kinds && !kinds.includes(option.value);
+      option.hidden = option.disabled;
+    }
     $("workspace-repository-option").hidden = !repositories;
     const repo = !!current?.repository, binding = !!current?.binding;
     const backend = workspaceBackend($("workspace-kind").value);
@@ -285,6 +297,8 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
     if (old?.member_directories) target.member_directories = { ...old.member_directories };
     if (git) {
       const kind = $("workspace-kind").value || "git", backend=workspaceBackend(kind);
+      const kinds = repositoryKinds();
+      if (kinds && !kinds.includes(kind)) throw new Error("当前部署不支持此仓库类型。");
       target.repository = old?.repository ? { ...old.repository } : { url: $("workspace-repo-url").value.trim() };
       if (!old?.repository) target.repository.kind = kind;
       if (!old?.repository && $("workspace-branch").value.trim()) target.repository.branch = $("workspace-branch").value.trim();

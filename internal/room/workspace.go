@@ -17,12 +17,13 @@ type preparedWorkspaces struct {
 }
 
 type workspacePreparer struct {
-	catalog    *platforms.Catalog
-	run        platform.Execute
-	write      func(string, any) error
-	remove     func(string) error
-	repository func(platform.Execute, workspaceConfig) (workspace.Repository, error)
-	access     func(context.Context, string, managedRoomConfig, bool) (workspace.Access, error)
+	cloneInTarget bool
+	catalog       *platforms.Catalog
+	run           platform.Execute
+	write         func(string, any) error
+	remove        func(string) error
+	repository    func(platform.Execute, workspaceConfig) (workspace.Repository, error)
+	access        func(context.Context, string, managedRoomConfig, bool) (workspace.Access, error)
 }
 
 func (p workspacePreparer) ensure(ctx context.Context, dir string, saved managedRoomConfig, initial bool) (preparedWorkspaces, error) {
@@ -94,7 +95,14 @@ func (p workspacePreparer) ensure(ctx context.Context, dir string, saved managed
 			}{w.Repository.URL}); err != nil {
 				return result, err
 			}
-			if err := repository.Clone(ctx, dir, target, env); err != nil {
+			cwd := dir
+			if p.cloneInTarget {
+				if err := os.MkdirAll(target, 0700); err != nil {
+					return result, err
+				}
+				cwd = target
+			}
+			if err := repository.Clone(ctx, cwd, target, env); err != nil {
 				return result, err
 			}
 			if _, err := repository.Check(ctx, target, false); err != nil {
