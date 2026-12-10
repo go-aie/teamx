@@ -668,11 +668,11 @@ func (s *inputSession) historyEntry(v historyStream, l inputstream.Location, roo
 		if link.Version != followupSchema || link.MemberIdentity != e.MemberIdentity || link.SourceRef != inputSourceRef(e) || link.Seq != l.Seq || link.DeliveryID != item.DeliveryID || link.Source != item.Source || link.Location == nil || *link.Location != l || link.Revision == 0 {
 			return nil, inputstream.ErrCorrupt
 		}
-		if err := validateFollowupResolution(e, link.Resolution, link.Access); err != nil {
+		if err := p.store.validateFollowupResolution(e, link.Resolution, link.Access); err != nil {
 			return nil, err
 		}
 		if link.LastAttempt != nil {
-			if err := validateFollowupResolution(e, link.LastAttempt.Resolution, link.LastAttempt.Access); err != nil {
+			if err := p.store.validateFollowupResolution(e, link.LastAttempt.Resolution, link.LastAttempt.Access); err != nil {
 				return nil, err
 			}
 		}

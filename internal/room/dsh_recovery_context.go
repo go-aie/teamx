@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/go-aie/teamx/internal/agent/dsh"
@@ -41,18 +40,9 @@ func (s *Store) recoveryBusinessContext(id MemberIdentity, turn TurnRecord) (*ds
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := &dshRecoveryContext{matters: agentFollowupPage{Items: []agentFollowupSummary{}, Complete: true}}
-	exists, err := s.followupSchemaExistsLocked(id)
-	if err != nil {
-		return nil, err
-	}
-	if !exists {
-		if err := checkEmptyFollowupRoot(s.followupRoot(id)); err != nil {
-			return nil, err
-		}
-		if _, err := os.Lstat(s.actionRoot(id)); !errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("%w: actions without followup schema", ErrVersion)
-		}
-		return r, nil
+	read, exists, err := s.recoveryReadLocked(id)
+	if err != nil || !exists {
+		return r, err
 	}
 
 	preferred := map[string]bool{}
@@ -69,7 +59,7 @@ func (s *Store) recoveryBusinessContext(id MemberIdentity, turn TurnRecord) (*ds
 				locations[l] = true
 			}
 		}
-		if err := s.visitInputSourcesLocked(id, func(link followupEvent) error {
+		if err := read.visitSources(func(link followupEvent) error {
 			if link.Location != nil && locations[*link.Location] && link.ObjectRef != "" {
 				preferred[link.ObjectRef] = true
 			}
@@ -77,7 +67,7 @@ func (s *Store) recoveryBusinessContext(id MemberIdentity, turn TurnRecord) (*ds
 		}); err != nil {
 			return nil, err
 		}
-	} else if err := s.visitFollowupEventsLocked(id, func(e followupEvent) error {
+	} else if err := read.visitEvents(func(e followupEvent) error {
 		if e.Location == nil && e.Seq > turn.InboxStart && e.Seq <= turn.InboxSnapshotSeq && e.ObjectRef != "" {
 			preferred[e.ObjectRef] = true
 		}
@@ -85,7 +75,7 @@ func (s *Store) recoveryBusinessContext(id MemberIdentity, turn TurnRecord) (*ds
 	}); err != nil {
 		return nil, err
 	}
-	page, err := s.listFollowupsLocked(id, followupQuery{Limit: dshRecoveryMatters, preferredObjects: preferred})
+	page, err := read.list(followupQuery{Limit: dshRecoveryMatters, preferredObjects: preferred})
 	if err != nil {
 		return nil, err
 	}
@@ -93,25 +83,9 @@ func (s *Store) recoveryBusinessContext(id MemberIdentity, turn TurnRecord) (*ds
 	// This first page uses relevance ordering. Standard matters list supplies its
 	// own continuation; do not expose a cursor for a different query order.
 	r.matters.Next = ""
-	actions, err := s.loadActionsLocked(id)
+	r.unknownActions, err = read.unknownActions()
 	if err != nil {
 		return nil, err
-	}
-	for _, a := range actions {
-		if a.Status == "unknown" {
-			r.unknownActions++
-		}
-	}
-	units, err := s.followupUnitsLocked(id, "")
-	if err != nil {
-		return nil, err
-	}
-	for _, u := range units {
-		for _, a := range u.Actions {
-			if !a.Ledger && a.Status == "unknown" {
-				r.unknownActions++
-			}
-		}
 	}
 	return r, nil
 }

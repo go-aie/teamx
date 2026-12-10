@@ -382,38 +382,63 @@ func (s *service) limitedInputWork(a AgentSnapshot) bool {
 }
 
 func (b dshBackend) activity(id MemberIdentity, active bool) (backendActivity, error) {
-	var result backendActivity
+	// Only membership validation belongs under the business lock. Model
+	// snapshot/redaction and bounded diagnostic I/O are independent observations.
 	b.store.mu.Lock()
-	defer b.store.mu.Unlock()
 	path, err := b.store.dshPath(id, "dsh-turn.json", false)
+	live, wasLive := b.store.activeSessions.Load(id)
+	b.store.mu.Unlock()
 	if err != nil {
 		return backendActivity{}, err
 	}
-	if live, ok := b.store.activeSessions.Load(id); ok {
-		result.current = live.(activeSessionOutput).currentActivity()
-		return result, nil
+	var reader activeSessionOutput
+	if wasLive {
+		reader = live.(activeSessionOutput)
+	}
+	result := readBackendActivity(path, reader, active)
+
+	// Removal, replacement, shutdown or a live-turn change during the read
+	// cannot publish an orphaned or mislabeled private snapshot.
+	b.store.mu.Lock()
+	_, err = b.store.dshPath(id, "dsh-turn.json", false)
+	current, isLive := b.store.activeSessions.Load(id)
+	b.store.mu.Unlock()
+	if err != nil {
+		return backendActivity{}, err
+	}
+	if wasLive != isLive || wasLive && current != live {
+		return backendActivity{}, ErrConflict
+	}
+	return result, nil
+}
+
+func readBackendActivity(path string, live activeSessionOutput, active bool) backendActivity {
+	var result backendActivity
+	if live != nil {
+		result.current = live.currentActivity()
+		return result
 	}
 	if active {
 		// Opening a backend can take time before a component is available.
 		// Do not mislabel the prior completed turn as the current activity.
 		result.current = &backendDiagnostic{}
-		return result, nil
+		return result
 	}
 	var output backendDiagnostic
 	if err := readSnapshot(path, &output, maxPrivateFileBytes); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			result.error = "私有输出暂不可读：" + err.Error()
 		}
-		return result, nil
+		return result
 	}
 	info, err := os.Stat(path)
 	if err != nil {
 		result.error = "私有输出时间不可读：" + err.Error()
-		return result, nil
+		return result
 	}
 	updated := info.ModTime().UTC()
 	result.last, result.updated = &output, &updated
-	return result, nil
+	return result
 }
 
 func (s *dshSession) currentActivity() *backendDiagnostic {

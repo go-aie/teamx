@@ -26,8 +26,9 @@ type MemberAgent struct {
 	ExecutionBinding    func(uint64) (turnExecution, error)
 	ObserveTurnFinished func(MemberIdentity, turnExecution, TurnRecord, bool)
 
-	Inputs               func(context.Context) (unifiedInputStatus, error)
-	ClaimInputRecovery   func(context.Context) error
+	Inputs             func(context.Context) (unifiedInputStatus, error)
+	ClaimInputRecovery func(context.Context) error
+	// CheckContinuation gates both pending Work and stalled input before a new turn.
 	CheckContinuation    func(context.Context) error
 	inputStatus          *unifiedInputStatus
 	Observe              func()
@@ -801,12 +802,12 @@ func (m *MemberAgent) Granted(_ actorx.Context, msg agents.TurnGranted) error {
 		return nil
 	}
 	request, room, id := m.request, m.Room, m.Options.MemberIdentity
-	checkContinuation := m.CheckContinuation
-	continuing := m.pendingContinuation() != nil
+	checkRecovery := m.CheckContinuation
+	recovering := m.pendingContinuation() != nil || m.Inputs != nil && m.inputStatus != nil && m.inputStatus.Recovery != nil
 	_, err := actorx.StartTask(m.owner, func(ctx context.Context) (MemberList, error) {
 		list, err := room.Call[MemberList](ctx, ListMembers{id.RoomIdentity})
-		if err == nil && continuing && checkContinuation != nil {
-			err = checkContinuation(ctx)
+		if err == nil && recovering && checkRecovery != nil {
+			err = checkRecovery(ctx)
 		}
 		return list, err
 	}, func(list MemberList, err error) bool {
@@ -816,7 +817,7 @@ func (m *MemberAgent) Granted(_ actorx.Context, msg agents.TurnGranted) error {
 			m.schedule()
 			return true
 		}
-		m.checked = &checkedTurn{request: request, list: list, err: err}
+		m.checked = &checkedTurn{request: request, list: list, err: err, recovering: recovering}
 		m.schedule()
 		return true
 	}, nil)
@@ -832,9 +833,10 @@ func (m *MemberAgent) Granted(_ actorx.Context, msg agents.TurnGranted) error {
 type startGrantedTurn struct{ ID uint64 }
 
 type checkedTurn struct {
-	request *agents.RequestTurn
-	list    MemberList
-	err     error
+	recovering bool
+	request    *agents.RequestTurn
+	list       MemberList
+	err        error
 }
 
 func (m *MemberAgent) StartGranted(_ actorx.Context, msg startGrantedTurn) error {
@@ -865,6 +867,11 @@ func (m *MemberAgent) StartGranted(_ actorx.Context, msg startGrantedTurn) error
 		m.lastError = err.Error()
 		if errors.Is(err, ErrIdentity) {
 			m.paused = true
+		}
+		if checked.recovering {
+			// A failed safety check grants no execution. Keep the error visible
+			// and retry admission with backoff, rather than rescan on every tick.
+			m.due = m.now().Add(workContinuationDelay(0))
 		}
 		m.releaseTurn()
 		return nil

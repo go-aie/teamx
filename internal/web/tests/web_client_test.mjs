@@ -127,7 +127,7 @@ test("uncertain sends are never automatically retried by the transport", async (
 test("timeout aborts a request; API errors retain their code and write outcome", async () => {
   await assert.rejects(request("/v1/send", {}, async (_, { signal }) => {
     return new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("aborted"))));
-  }, 5), /aborted/);
+  }, 5), error => error.name === "TimeoutError" && error.cause?.message === "aborted");
   await assert.rejects(request("/v1/send", {}, async () => ({ ok: false,
     json: async () => ({ code: "busy", error: "Room commit pending", outcome: "not_applied" }) })),
     (error) => error.code === "busy" && error.message === "Room commit pending" && error.outcome === "not_applied");
@@ -143,6 +143,21 @@ test("picker cancellation aborts transport, including an already cancelled signa
     assert.equal(signal.aborted, true);
     throw new Error("cancelled");
   }, 1000, controller.signal), /cancelled/);
+});
+
+test("request timeout has a readable cause and never retries the request", async () => {
+  let calls = 0;
+  await assert.rejects(request("/v1/member/activity", {}, async (_, { signal }) => {
+    calls++;
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), {once:true}));
+  }, 1), error => error.name === "TimeoutError" && error.code === "request_timeout" && /请求超时/.test(error.message) && !!error.cause);
+  assert.equal(calls, 1);
+});
+
+test("a received API outcome survives a deadline during response decoding", async () => {
+  await assert.rejects(request("/v1/send", {}, async () => ({ok:false, status:409,
+    json:async () => { await new Promise(resolve => setTimeout(resolve,5)); return {code:"busy", outcome:"not_applied"}; }
+  }), 1), error => error.status === 409 && error.code === "busy" && error.outcome === "not_applied");
 });
 
 test("late private output cannot replace a different member or a closed drawer", async () => {

@@ -135,20 +135,31 @@ func (s *service) checkSessionRecovery(id MemberIdentity) error {
 			}
 		}
 	}
-	agent, err := s.store.LoadAgent(id)
+	if _, err := s.store.LoadAgent(id); err != nil {
+		return err
+	}
+	return s.store.checkRecoveryBusiness(id)
+}
+
+// Admission checks saved identity, source, unit and action evidence without
+// constructing a relevance-sorted prompt preview. No input body or consumption
+// receipt is required: these associations may outlive reclaimed content.
+func (s *Store) checkRecoveryBusiness(id MemberIdentity) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	read, exists, err := s.recoveryReadLocked(id)
+	if err != nil || !exists {
+		return err
+	}
+	if err := read.visitEvents(func(followupEvent) error { return nil }); err != nil {
+		return err
+	}
+	unknown, err := read.unknownActions()
 	if err != nil {
 		return err
 	}
-	var turn TurnRecord
-	if agent.Turn != nil {
-		turn = *agent.Turn
-	}
-	facts, err := s.store.recoveryBusinessContext(id, turn)
-	if err != nil {
-		return err
-	}
-	if facts.unknownActions > 0 {
-		return fmt.Errorf("automatic Session recovery blocked: %d action outcomes require inspection", facts.unknownActions)
+	if unknown > 0 {
+		return fmt.Errorf("automatic Session recovery blocked: %d action outcomes require inspection", unknown)
 	}
 	return nil
 }

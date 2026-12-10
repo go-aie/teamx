@@ -170,15 +170,11 @@ func (s *service) newMember(id MemberIdentity, runner RunnerConfig, restored *Ag
 		Backend: s.executionBackend(runner, resumeBackend), MergeWindow: s.mergeWindow, MaxTurns: s.maxTurns, SessionMaxTurns: s.maxTurns, RequestRotation: s.requestMemberRotation, RequestRecovery: s.requestMemberRecovery, RecoveryPending: recovery, BackendBlocked: blocked, PersistentScheduling: true, RestoredTurnsUsed: used, RestoredTurnLimit: limit, ExecutionFrozen: s.grantsFrozen}
 	if s.unifiedInputs {
 		member.Inbox = nil
+		// Polls observe the committed input projection. Recovery admission is
+		// checked by ClaimInputRecovery and CheckContinuation before execution;
+		// an open root during a running turn must not trigger business scans.
 		member.Inputs = func(ctx context.Context) (unifiedInputStatus, error) {
-			v, err := s.inputStatus(ctx, id)
-			if err == nil && (v.Recovery != nil || s.store.continuationStatus(id) != nil) {
-				if e := s.checkSessionRecovery(id); e != nil {
-					v.Ready = false
-					v.Blocked = e.Error()
-				}
-			}
-			return v, err
+			return s.inputStatus(ctx, id)
 		}
 		member.CheckContinuation = func(ctx context.Context) error { return s.checkSessionRecovery(id) }
 		member.ClaimInputRecovery = func(ctx context.Context) error { return s.claimInputRecovery(ctx, id) }

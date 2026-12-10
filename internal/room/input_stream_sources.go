@@ -88,6 +88,14 @@ func (s *Store) authorizeInputLocationLocked(id MemberIdentity, turn uint64, l i
 // A stable source reference names a saved association, independently of input
 // content, deduplication receipts and the currently opened input repository.
 func (s *Store) inputSourceLocked(id MemberIdentity, ref string) (followupEvent, error) {
+	return newFollowupRead(s, id).source(ref)
+}
+
+func (r *followupRead) source(ref string) (followupEvent, error) {
+	s, id := r.store, r.id
+	if link, ok := r.sources[ref]; ok {
+		return link, nil
+	}
 	var link followupEvent
 	if !validOpaqueRef(ref, "src_") {
 		return link, ErrRequest
@@ -99,7 +107,11 @@ func (s *Store) inputSourceLocked(id MemberIdentity, ref string) (followupEvent,
 	if link.Location == nil || link.MemberIdentity != id || link.SourceRef != ref {
 		return link, ErrIdentity
 	}
-	return s.validateFollowupRecordLocked(id, link)
+	link, err = r.validateRecord(link)
+	if err == nil {
+		r.sources[ref] = link
+	}
+	return link, err
 }
 
 // Only the input store's committed retention boundary can report expiry.
@@ -120,6 +132,11 @@ func (s *Store) inputSourceContentLocked(id MemberIdentity, ref string) (followu
 	return validated, &entry, err
 }
 func (s *Store) visitInputSourcesLocked(id MemberIdentity, visit func(followupEvent) error) error {
+	return newFollowupRead(s, id).visitSources(visit)
+}
+
+func (r *followupRead) visitSources(visit func(followupEvent) error) error {
+	s, id := r.store, r.id
 	paths, err := os.ReadDir(filepath.Join(s.followupRoot(id), "input-sources"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -133,7 +150,7 @@ func (s *Store) visitInputSourcesLocked(id MemberIdentity, visit func(followupEv
 			return ErrInvalid
 		}
 		ref := name[:len(name)-5]
-		link, err := s.inputSourceLocked(id, ref)
+		link, err := r.source(ref)
 		if err != nil {
 			return err
 		}

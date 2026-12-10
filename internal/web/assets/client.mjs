@@ -8,7 +8,8 @@ export async function request(path, payload, fetcher = globalThis.fetch, timeout
   const abort = () => controller.abort();
   if (signal?.aborted) abort();
   else signal?.addEventListener("abort", abort, { once: true });
-  const timer = setTimeout(() => controller.abort(), timeout);
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeout);
   try {
     const response = await fetcher(spaceURL(path), { method: payload ? "POST" : "GET", cache: "no-store",
       headers: payload ? { "Content-Type": "application/json" } : {},
@@ -28,6 +29,14 @@ export async function request(path, payload, fetcher = globalThis.fetch, timeout
     }
     if (!spaceCacheCurrent() || result.space_id && !/\/v1\/access\/session(?:\/renew)?$/.test(path) && !observeSpaceReset(result)) throw new Error("此空间已重置，正在重新加载。");
     return result;
+  } catch (error) {
+    if (timedOut && error?.status === undefined) {
+      const failure = new Error("请求超时，请稍后重试。", { cause: error });
+      failure.name = "TimeoutError";
+      failure.code = "request_timeout";
+      throw failure;
+    }
+    throw error;
   } finally { clearTimeout(timer); signal?.removeEventListener("abort", abort); }
 }
 

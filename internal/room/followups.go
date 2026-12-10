@@ -226,6 +226,15 @@ func (s *Store) loadTargetLocked(id MemberIdentity, objectRef, ref string) (stor
 }
 
 func (s *Store) loadUnitLocked(id MemberIdentity, objectRef, ref string) (followupUnit, error) {
+	return newFollowupRead(s, id).unit(objectRef, ref)
+}
+
+func (r *followupRead) unit(objectRef, ref string) (followupUnit, error) {
+	s, id := r.store, r.id
+	key := [2]string{objectRef, ref}
+	if u, ok := r.units[key]; ok {
+		return u, nil
+	}
 	var u followupUnit
 	if !validOpaqueRef(objectRef, "ref_") {
 		return u, invalidField("object_ref", "required stable ref_ reference")
@@ -260,9 +269,10 @@ func (s *Store) loadUnitLocked(id MemberIdentity, objectRef, ref string) (follow
 	if err := validateReferenceActions(u, t.Target); err != nil {
 		return u, err
 	}
-	if err := s.projectUnitActionsLocked(id, &u); err != nil {
+	if err := r.projectActions(&u); err != nil {
 		return u, err
 	}
+	r.units[key] = u
 	return u, nil
 }
 
@@ -303,6 +313,11 @@ func (s *Store) loadFollowupEventLocked(e InboxEntry) (followupEvent, error) {
 // Business reads do not reopen the original Inbox entry. Source identity was
 // checked against that entry before committing the association.
 func (s *Store) followupEventAtLocked(id MemberIdentity, seq uint64) (followupEvent, error) {
+	return newFollowupRead(s, id).event(seq)
+}
+
+func (read *followupRead) event(seq uint64) (followupEvent, error) {
+	s, id := read.store, read.id
 	var r followupEvent
 	if seq == 0 {
 		return r, ErrRequest
@@ -314,7 +329,7 @@ func (s *Store) followupEventAtLocked(id MemberIdentity, seq uint64) (followupEv
 	if r.Seq != seq || r.Location != nil {
 		return r, ErrInvalid
 	}
-	return s.validateFollowupRecordLocked(id, r)
+	return read.validateRecord(r)
 }
 
 // Use the retained input at association creation/update and explicit content
@@ -333,6 +348,11 @@ func (s *Store) validateFollowupEventLocked(e InboxEntry, r followupEvent, conte
 }
 
 func (s *Store) validateFollowupRecordLocked(id MemberIdentity, r followupEvent) (followupEvent, error) {
+	return newFollowupRead(s, id).validateRecord(r)
+}
+
+func (read *followupRead) validateRecord(r followupEvent) (followupEvent, error) {
+	s, id := read.store, read.id
 	if r.Version != followupSchema || r.MemberIdentity != id || validateMemberHeader(formatVersion, id) != nil ||
 		r.Seq == 0 || r.Revision == 0 || !validText(r.DeliveryID) || !validIntegrationSource(r.Source) || !validOpaqueRef(r.SourceRef, "src_") {
 		return r, ErrInvalid
@@ -377,7 +397,7 @@ func (s *Store) validateFollowupRecordLocked(id MemberIdentity, r followupEvent)
 		if !sameNativeTarget(t.Target, verifiedResolutionTarget(r.Resolution)) {
 			return r, ErrInvalid
 		}
-		if _, err := s.loadUnitLocked(id, r.ObjectRef, referenceDigest("unit_", r.ObjectRef)); err != nil && !(r.ContextOnly && errors.Is(err, os.ErrNotExist)) {
+		if _, err := read.unit(r.ObjectRef, referenceDigest("unit_", r.ObjectRef)); err != nil && !(r.ContextOnly && errors.Is(err, os.ErrNotExist)) {
 			return r, err
 		}
 	} else if r.ObjectRef != "" || r.TargetRef != "" {

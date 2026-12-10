@@ -478,21 +478,6 @@ func (s *Store) finishReferenceAction(id MemberIdentity, q referenceActionReques
 	return referenceActionReceipt{}, ErrRequest
 }
 
-// No independent action index: a unit view is rebuilt from the authoritative
-// member records on every read. Saving business progress strips this projection.
-func (s *Store) projectUnitActionsLocked(id MemberIdentity, u *followupUnit) error {
-	actions, err := s.loadActionsLocked(id)
-	if err != nil {
-		return err
-	}
-	for _, a := range actions {
-		if a.Request.UnitRef == u.Ref && a.Request.ObjectRef == u.ObjectRef {
-			u.Actions = append(u.Actions, a)
-		}
-	}
-	return nil
-}
-
 func (s *Store) queryActions(id MemberIdentity, key, object, unit string) ([]referenceAction, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

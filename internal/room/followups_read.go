@@ -106,6 +106,11 @@ func unitSummary(u followupUnit) followupSummary {
 }
 
 func (s *Store) followupUnitsLocked(id MemberIdentity, object string) ([]followupUnit, error) {
+	return newFollowupRead(s, id).allUnits(object)
+}
+
+func (r *followupRead) allUnits(object string) ([]followupUnit, error) {
+	s, id := r.store, r.id
 	root := filepath.Join(s.followupRoot(id), "objects")
 	if object != "" {
 		if !validOpaqueRef(object, "ref_") {
@@ -121,7 +126,7 @@ func (s *Store) followupUnitsLocked(id MemberIdentity, object string) ([]followu
 	for _, path := range files {
 		obj := filepath.Base(filepath.Dir(filepath.Dir(path)))
 		ref := strings.TrimSuffix(filepath.Base(path), ".json")
-		u, err := s.loadUnitLocked(id, obj, ref)
+		u, err := r.unit(obj, ref)
 		if err != nil {
 			return nil, err
 		}
@@ -131,12 +136,17 @@ func (s *Store) followupUnitsLocked(id MemberIdentity, object string) ([]followu
 }
 
 func (s *Store) visitFollowupEventsLocked(id MemberIdentity, visit func(followupEvent) error) error {
+	return newFollowupRead(s, id).visitEvents(visit)
+}
+
+func (r *followupRead) visitEvents(visit func(followupEvent) error) error {
+	s, id := r.store, r.id
 	if err := s.visitLegacyFollowupEvents(id, func(seq uint64) (followupEvent, error) {
-		return s.followupEventAtLocked(id, seq)
+		return r.event(seq)
 	}, visit); err != nil {
 		return err
 	}
-	return s.visitInputSourcesLocked(id, visit)
+	return r.visitSources(visit)
 }
 
 func (s *Store) visitLegacyFollowupEvents(id MemberIdentity, eventAt func(uint64) (followupEvent, error), visit func(followupEvent) error) error {
@@ -173,6 +183,11 @@ func (s *Store) listFollowups(id MemberIdentity, q followupQuery) (followupPage,
 }
 
 func (s *Store) listFollowupsLocked(id MemberIdentity, q followupQuery) (followupPage, error) {
+	return newFollowupRead(s, id).list(q)
+}
+
+func (r *followupRead) list(q followupQuery) (followupPage, error) {
+	s, id := r.store, r.id
 	page := followupPage{Items: []followupSummary{}}
 	if err := s.checkFollowupsLocked(id, false); err != nil {
 		return page, err
@@ -196,7 +211,7 @@ func (s *Store) listFollowupsLocked(id MemberIdentity, q followupQuery) (followu
 		}
 		after = parts[1]
 	}
-	units, err := s.followupUnitsLocked(id, q.ObjectRef)
+	units, err := r.allUnits(q.ObjectRef)
 	if err != nil {
 		return page, err
 	}
@@ -222,7 +237,7 @@ func (s *Store) listFollowupsLocked(id MemberIdentity, q followupQuery) (followu
 	// no URL parsing, provider-specific ID conversion or remote lookup belongs here.
 	var items []followupSummary
 	objects := map[string]platform.TargetResolution{}
-	if err := s.visitFollowupEventsLocked(id, func(e followupEvent) error {
+	if err := r.visitEvents(func(e followupEvent) error {
 		if e.ObjectRef == "" {
 			if q.ObjectRef == "" {
 				items = append(items, followupSummary{Ref: e.SourceRef, Kind: "unresolved_source", Revision: e.Revision,
