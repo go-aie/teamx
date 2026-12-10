@@ -79,3 +79,18 @@ func TestOnlyStandardLibraryDependencies(t *testing.T) {
 		t.Fatalf("standalone tool imported nonstandard dependencies: %s", out)
 	}
 }
+
+func TestPrivateCARequiresExplicitIsolatedRuntime(t *testing.T) {
+	source := []string{"SCION_TLS_CA_FILE=/protected/ca.pem", "SCION_TOKEN=must-not-pass"}
+	if envValue(nativeEnvironment(source, t.TempDir(), true), "SCION_TLS_CA_FILE") != "" {
+		t.Fatal("native environment changed")
+	}
+	source = append(source, "TEAMX_SCION_ISOLATED=1")
+	if envValue(nativeEnvironment(source, t.TempDir(), false), "SCION_TLS_CA_FILE") != "" {
+		t.Fatal("probe gained TLS inputs")
+	}
+	child := nativeEnvironment(source, t.TempDir(), true)
+	if envValue(child, "SCION_TLS_CA_FILE") != "/protected/ca.pem" || envValue(child, "SCION_TOKEN") != "" || envValue(child, "TEAMX_SCION_ISOLATED") != "" {
+		t.Fatal("wrong isolated TLS environment")
+	}
+}

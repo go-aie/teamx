@@ -48,7 +48,7 @@ func (m *roomManager) executeNotificationAccount(ctx context.Context, access pla
 	use, cancel := notification.QueryContext(ctx, 30*time.Second)
 	call := &platformCall{owner: access.Key.Owner, tool: access.Key.Source.Provider, platformID: a.PlatformID, account: a, agentID: access.Target.AgentID, membershipID: access.Target.MembershipID, subscription: access.Key}
 	call.Call = m.platformCalls.Register(call, cancel)
-	environment := m.connectionEnvironment()
+	environment := m.platformExecutionEnvironment()
 	m.mu.Unlock()
 	defer m.finishPlatformCall(call)
 	defer cancel()

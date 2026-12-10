@@ -8,6 +8,7 @@ import (
 	"net/url"
 
 	"github.com/go-aie/teamx/internal/app/platformtools"
+	"github.com/go-aie/teamx/internal/execution/command"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
@@ -15,12 +16,15 @@ import (
 // ConnectionEnvironment is fixed by Space startup, never by a browser request.
 // Directory uses the original Space path checks and durable directory writer.
 type ConnectionEnvironment struct {
-	DataRoot       string
-	ManagedProgram bool
-	BinDir         string
-	Environment    []string
-	Scoped         bool
-	Directory      func(relative string) (string, error)
+	CommandExecution command.Run // explicitly selected for business CLI and internal verification
+	RequireIsolation bool
+	TempRoot         string
+	DataRoot         string
+	ManagedProgram   bool
+	BinDir           string
+	Environment      []string
+	Scoped           bool
+	Directory        func(relative string) (string, error)
 }
 
 // ConnectionRuntime is a selected capability bundle, not a common native

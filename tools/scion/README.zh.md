@@ -61,6 +61,8 @@ bin/teamx-scion review comment --help
 
 `SCION_TOKEN` 始终被过滤，即使操作者环境中存在也不会覆盖已保存登录。其他 `SCION_*`、Git 环境、SSH agent、其他平台和模型凭据均不传入原生进程。版本探测只用空凭据和临时配置，不注入上述运行输入。原生参数保留，帮助由 scn 自己解析，不通过扫描参数中的 `--help` 改变认证或执行方式。
 
+Linux 多用户的已准入 Scion 调用由部署显式注入 SRT；缺少该能力时拒绝执行。需要额外 CA 时，部署可设置 `TEAMX_SCION_TLS_CA_FILE`，文件须已在受保护 release 的只读授权内。该隔离路径将 CA 传给 scn 的 `SCION_TLS_CA_FILE`，继续核验证书、主机名和部署批准的 origin；wrapper 的空凭据版本探测保持原规则。成员工具、账号查询、通知、服务私有 CLI 及其必要核验共用该隔离路径，见 [R1a.2 记录](../../docs/implementation/scion-execution-r1a2.zh.md)；操作者登录／检测保留原 native 路径。个人部署保持原环境规则。
+
 独立运行由操作者明确提供 endpoint、Hub 和 profile。TeamX S2 在服务端约束连接身份与凭据目的地址；独立封装本身没有成员连接上下文。工具使用账号实际权限，不构成平台权限沙箱。不要把 shell 中已有的全局配置当作成员绑定。
 
 操作者可用**原生 scn** 为独立 profile 登录；目录权限为 0700、凭据文件为 0600，通过 stdin 提供可交换 PAT：

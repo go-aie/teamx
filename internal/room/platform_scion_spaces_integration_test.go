@@ -184,7 +184,13 @@ func testScionSpacesCredentialIsolationLogoutAndRestart(t *testing.T, shared boo
 	exe := scionSpacesProgram(t)
 	t.Setenv("TEAMX_SCION_BIN", exe)
 	home := t.TempDir()
-	s, endpoint, stop := startSpaceServerFixture(t, home, func(r *SpaceRuntime) { r.config.hostTools.restricted = shared })
+	configure := func(r *SpaceRuntime) {
+		r.config.hostTools.restricted = shared
+		if shared {
+			r.config.commandExecution = scionFixtureCommand
+		}
+	}
+	s, endpoint, stop := startSpaceServerFixture(t, home, configure)
 	a := waitSpaceState(t, s, s.initial.SpaceID, "ready")
 	bID := strings.Repeat("b", 32)
 	b := createReadyPlatformSpace(t, s, endpoint, bID)
@@ -322,7 +328,7 @@ func testScionSpacesCredentialIsolationLogoutAndRestart(t *testing.T, shared boo
 		t.Fatal("B logout altered A", err)
 	}
 	stop()
-	s2, endpoint2, _ := startSpaceServerFixture(t, home, func(r *SpaceRuntime) { r.config.hostTools.restricted = shared })
+	s2, endpoint2, _ := startSpaceServerFixture(t, home, configure)
 	a2 := waitSpaceState(t, s2, a.SpaceID, "ready")
 	b2 := waitSpaceState(t, s2, bID, "ready")
 	var checked managedPlatform

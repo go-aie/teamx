@@ -397,7 +397,8 @@ func (m *roomManager) serveToolRun(w http.ResponseWriter, r *http.Request) {
 	}
 	defer input.Close()
 	defer feed.Close()
-	go func() { _, _ = io.Copy(feed, toolInput); _ = feed.Close() }()
+	inputDone := make(chan struct{})
+	go func() { defer close(inputDone); _, _ = io.Copy(feed, toolInput); _ = feed.Close() }()
 	stream := &toolStream{w: w, cancel: call.Cancel, limited: m.config.hostTools.restricted, remaining: 16 << 20}
 	process.Input = input
 	process.Output = toolStreamWriter{stream, "stdout"}
@@ -413,6 +414,9 @@ func (m *roomManager) serveToolRun(w http.ResponseWriter, r *http.Request) {
 	// Stop the request upload even when stdin was never read by the tool.
 	_ = controller.SetReadDeadline(time.Now())
 	_ = r.Body.Close()
+	// The original Call also owns the upload copier. In shared-host mode its
+	// bounded in-memory reader is released by closing the process input pipe.
+	<-inputDone
 	stream.mu.Lock()
 	_ = json.NewEncoder(w).Encode(toolFrame{Stream: "exit", Code: code})
 	_ = controller.Flush()

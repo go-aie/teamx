@@ -57,7 +57,7 @@ func (Accounts) Program(e platforms.ConnectionEnvironment, original *platform.CL
 		d.Dependencies = []tool.ExecutableDependency{{Name: "scn", OverrideEnvironment: "TEAMX_SCN_BIN"}}
 		d = tool.BindProgramDependencies(d, e.BinDir, e.Environment)
 	}
-	return d, nil
+	return isolateExecution(e, d)
 }
 
 func (a Accounts) VerifyIdentity(ctx context.Context, e platforms.ConnectionEnvironment, origin string, p platform.CLIProfile) platform.Validation {

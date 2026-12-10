@@ -16,8 +16,13 @@ import (
 	"github.com/go-aie/teamx/internal/platform/scion"
 )
 
-func TestScionRepositorySelectionCLI(t *testing.T) {
-	m, svc, req, _, _ := scionRepositorySelectionFixture(t)
+func TestScionRepositorySelectionCLI(t *testing.T)         { testScionRepositorySelectionCLI(t, false) }
+func TestScionIsolatedRepositorySelectionCLI(t *testing.T) { testScionRepositorySelectionCLI(t, true) }
+func testScionRepositorySelectionCLI(t *testing.T, isolated bool) {
+	m, svc, req, _, dir := scionRepositorySelectionFixture(t)
+	if isolated {
+		scionConsumerIsolation(t, m, filepath.Join(dir, "scn"))
+	}
 	client, endpoint := toolPipeServer(t, m)
 	env := cliToolEnv(endpoint, svc, MemberState{AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID})
 	run := func(args []string) platformSelectionView {

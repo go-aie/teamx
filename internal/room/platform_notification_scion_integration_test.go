@@ -240,7 +240,18 @@ func TestScionNotificationRejectsSharedTargetAndRangeChanges(t *testing.T) {
 	}
 }
 func TestScionNotificationCredentialRecovery(t *testing.T) {
+	testScionNotificationCredentialRecovery(t, false)
+}
+
+func TestScionIsolatedNotificationCredentialRecovery(t *testing.T) {
+	testScionNotificationCredentialRecovery(t, true)
+}
+
+func testScionNotificationCredentialRecovery(t *testing.T, isolated bool) {
 	m, _, _, c, id, _ := scionNotificationHarness(t)
+	if isolated {
+		scionConsumerIsolation(t, m, c.CLIProfile.Executable)
+	}
 	cfg := scion.DefaultConfig(c.ID)
 	cfg.Repository = "Owner/repo"
 	cfg.Target = inboxTarget(id)
@@ -269,9 +280,20 @@ func TestScionNotificationCredentialRecovery(t *testing.T) {
 	}
 }
 func TestScionNotificationCancelSettlesPrivateCredentials(t *testing.T) {
+	testScionNotificationCancelSettlesPrivateCredentials(t, false)
+}
+
+func TestScionIsolatedNotificationCancelSettlesPrivateCredentials(t *testing.T) {
+	testScionNotificationCancelSettlesPrivateCredentials(t, true)
+}
+
+func testScionNotificationCancelSettlesPrivateCredentials(t *testing.T, isolated bool) {
 	for _, action := range []string{"cancel", "pause", "logout", "revoke"} {
 		t.Run(action, func(t *testing.T) {
 			m, room, _, c, id, dir := scionNotificationHarness(t)
+			if isolated {
+				scionConsumerIsolation(t, m, c.CLIProfile.Executable)
+			}
 			cfg := scion.DefaultConfig(c.ID)
 			cfg.Repository = "Owner/repo"
 			cfg.Target = inboxTarget(id)

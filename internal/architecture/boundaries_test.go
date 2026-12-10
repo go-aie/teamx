@@ -61,6 +61,11 @@ func TestProductionImportBoundaries(t *testing.T) {
 		}
 		for _, dep := range pkg.Deps {
 			forbidden := within(dep, root+"inputstreamtest") || within(dep, root+"testutil")
+			if within(pkg.ImportPath, root+"execution/command") {
+				// The command contract/reaper owns OS resources only, never a
+				// provider, Room, DSH, account or business lifecycle.
+				forbidden = forbidden || strings.HasPrefix(dep, "github.com/go-aie/teamx/")
+			}
 			if within(pkg.ImportPath, root+"app/collaboration") {
 				forbidden = forbidden || nativeProvider(dep) != "" ||
 					within(dep, root+"agent/dsh") || within(dep, root+"web") ||
@@ -130,6 +135,9 @@ func TestProductionImportBoundaries(t *testing.T) {
 				t.Errorf("production boundary crossed: %s depends on %s", pkg.ImportPath, dep)
 			}
 		}
+	}
+	if !checked[root+"execution/command"] {
+		t.Error("production graph missing command execution")
 	}
 	for _, name := range []string{"cmd/teamx", "internal/room", "internal/identity", "internal/persistence", "internal/app/agents", "internal/app/platforms", "internal/app/platformtools", "internal/app/collaboration/taskapi", "internal/inputstream", "internal/agent/dsh", "internal/platform", "internal/platform/gitlab/types", "internal/platform/lark/types", "internal/platform/scion/types", "internal/workspace/scion/config", "internal/workspace", "internal/calendar"} {
 		if !checked["github.com/go-aie/teamx/"+name] {

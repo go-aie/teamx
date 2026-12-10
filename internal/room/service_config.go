@@ -9,6 +9,7 @@ import (
 	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/platforms"
+	"github.com/go-aie/teamx/internal/execution/command"
 	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
@@ -16,6 +17,7 @@ import (
 // Configuration belongs to service assembly. DSH launch/model parameters stay
 // concrete until an actual second backend defines its own configuration.
 type serviceConfig struct {
+	commandExecution   command.Run // current service release; independent of retained Agent execution
 	collaborationRun   *collaboration.Runner
 	platformBinDir     string // Physical control-plane release; independent of saved Session execution.
 	platformTempRoot   string // Space-owned tool/CLI temporary material in restricted deployments.

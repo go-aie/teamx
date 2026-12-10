@@ -20,7 +20,7 @@ func (m *roomManager) accountQueryPrepared(parent context.Context, owner RoomIde
 	if runtime.AccountProcess == nil || runtime.AccountProcess.Prepare == nil || runtime.Program == nil || account.CLIProfile == nil {
 		return nil
 	}
-	environment := m.connectionEnvironment()
+	environment := m.platformExecutionEnvironment()
 	transport := m.platformHTTP
 	return func(ctx context.Context, request func(context.Context, platforms.PreparedAccount) error) error {
 		if request == nil {
@@ -98,7 +98,7 @@ func (m *roomManager) accountQueryExecute(parent context.Context, owner RoomIden
 	if runtime.AccountProcess == nil || runtime.Program == nil || account.CLIProfile == nil {
 		return nil
 	}
-	environment := m.connectionEnvironment()
+	environment := m.platformExecutionEnvironment()
 	return func(ctx context.Context, args ...string) ([]byte, error) {
 		use, cancel := context.WithCancel(ctx)
 		defer cancel()

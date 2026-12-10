@@ -115,7 +115,7 @@ func (m *roomManager) bindPlatformConnections() {
 				if adapter.Runtime.VerifyIdentity != nil {
 					verify := adapter.Runtime.VerifyIdentity
 					adapter.VerifyProfile = func(ctx context.Context, origin string, p platform.CLIProfile) platform.Validation {
-						return verify(ctx, m.connectionEnvironment(), origin, p)
+						return verify(ctx, m.platformExecutionEnvironment(), origin, p)
 					}
 				}
 			}

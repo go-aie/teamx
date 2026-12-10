@@ -515,7 +515,8 @@ func (m *roomManager) prepareToolLocked(ctx context.Context, req toolsRequest) (
 				}
 			}
 		}
-		p, err = adapter.Prepare(platforms.ProcessRequest{Environment: m.connectionEnvironment(), Process: p, Account: admission.account, HelpProfile: profile, Args: req.Args, Help: help, Restricted: m.config.hostTools.restricted})
+		environment := m.platformExecutionEnvironment()
+		p, err = adapter.Prepare(platforms.ProcessRequest{Environment: environment, Process: p, Account: admission.account, HelpProfile: profile, Args: req.Args, Help: help, Restricted: m.config.hostTools.restricted})
 		if err != nil {
 			return p, nil, nil, toolRuntimeError(err)
 		}

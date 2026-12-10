@@ -140,6 +140,9 @@ func verifyWithRun(ctx context.Context, origin string, p platform.CLIProfile, pa
 		if code == 127 {
 			result.ErrorCode = "cli_unavailable"
 		}
+		if code == 125 && execution.Execute != nil {
+			result.ErrorCode = "isolation_failed"
+		}
 		if ctx.Err() != nil {
 			result.ErrorCode = "cancelled"
 		}
@@ -163,6 +166,8 @@ func verifyWithRun(ctx context.Context, origin string, p platform.CLIProfile, pa
 		result.ErrorCode = "cancelled"
 	case code == 127:
 		result.ErrorCode = "cli_unavailable"
+	case code == 125 && execution.Execute != nil:
+		result.ErrorCode = "isolation_failed"
 	case code == 5:
 		result.ErrorCode = "credential_rejected"
 	case code != 0:
@@ -187,8 +192,15 @@ func verifyWithRun(ctx context.Context, origin string, p platform.CLIProfile, pa
 
 func VerifyProfile(ctx context.Context, root, origin string, p platform.CLIProfile, execution tool.Definition) platform.Validation {
 	result := platform.Validation{Status: "failed", CheckedAt: time.Now().UTC(), ErrorCode: "credential_unavailable"}
-	privateRoot, err := filepath.EvalSymlinks(filepath.Join(root, "scion-profiles"))
-	if err != nil {
+	privateRoot := execution.TempRoot
+	if execution.Execute == nil {
+		var err error
+		privateRoot, err = filepath.EvalSymlinks(filepath.Join(root, "scion-profiles"))
+		if err != nil {
+			return result
+		}
+	} else if privateRoot == "" {
+		result.ErrorCode = "isolation_failed"
 		return result
 	}
 	private, err := platform.PrivateTemp(privateRoot, ".scion-verify-")
@@ -211,6 +223,9 @@ func Prepare(ctx context.Context, root, origin string, profile platform.CLIProfi
 	}
 	actual := VerifyFile(ctx, origin, profile, path, execution)
 	if actual.Status != "valid" {
+		if actual.ErrorCode == "isolation_failed" {
+			return nil, tool.ErrIsolation
+		}
 		return nil, failure(actual.ErrorCode)
 	}
 	if actual.Account != expected {

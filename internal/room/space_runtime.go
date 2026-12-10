@@ -95,6 +95,13 @@ func newSpaceRuntime(startup startupConfig, config serviceConfig, factories spac
 	startup.Server.TrustedProxies = nil
 	startup.installationID = ""
 	r := &SpaceRuntime{SpaceContext: access.space, roots: roots, startup: startup, config: config, defaults: startup.Runtime, factories: factories}
+	if config.hostTools.restricted {
+		// Bind command execution before retained Agent release selection. Tools
+		// always use the current trusted service programs and deployment policy.
+		if selected, ok := config.execution.(*srt.Factory); ok && config.platformBinDir != "" {
+			r.config.commandExecution = selected.Commands(r.OwnerUserID, r.SpaceID, filepath.Join(roots.Home, "platform-tmp"), filepath.Join(config.platformBinDir, "teamx"))
+		}
+	}
 	if config.execution != nil {
 		retained, err := retainedSpaceExecutionConfig(access.authority().config, startup)
 		if err != nil {

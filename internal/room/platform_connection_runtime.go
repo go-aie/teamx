@@ -55,3 +55,13 @@ func (m *roomManager) connectionEnvironment() platforms.ConnectionEnvironment {
 		ManagedProgram: m.config.platformBinDir != "" || m.config.hostTools.restricted, BinDir: m.config.platformBinDir,
 		Environment: slices.Clone(m.config.environment)}
 }
+
+// Business execution and identity verification share the Space-bound backend.
+// Operator login/discover keep connectionEnvironment and their fixed native path.
+func (m *roomManager) platformExecutionEnvironment() platforms.ConnectionEnvironment {
+	e := m.connectionEnvironment()
+	if m.config.hostTools.restricted {
+		e.RequireIsolation, e.CommandExecution, e.TempRoot = true, m.config.commandExecution, m.config.platformTempRoot
+	}
+	return e
+}

@@ -3,6 +3,7 @@ package room
 import (
 	"context"
 	"encoding/json"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"io"
 	"net/http"
 	"os"
@@ -27,6 +28,12 @@ func TestPreparedTaskSourcePermissionKeepsSafeDomainError(t *testing.T) {
 }
 
 func TestPreparedAccountQueryRetainsCallAndCredentialsUntilHTTPSettles(t *testing.T) {
+	testPreparedAccountHTTPSettlement(t, false)
+}
+func TestScionIsolatedPreparedAccountHTTPSettlement(t *testing.T) {
+	testPreparedAccountHTTPSettlement(t, true)
+}
+func testPreparedAccountHTTPSettlement(t *testing.T, isolated bool) {
 	m, req, dir := collaborationMembersFixture(t)
 	private, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -35,7 +42,14 @@ func TestPreparedAccountQueryRetainsCallAndCredentialsUntilHTTPSettles(t *testin
 	if err := os.Chmod(private, 0700); err != nil {
 		t.Fatal(err)
 	}
-	m.config.platformTempRoot = private
+	if isolated {
+		scionConsumerIsolation(t, m, filepath.Join(dir, "scn"))
+	}
+	if isolated {
+		private = m.config.platformTempRoot
+	} else {
+		m.config.platformTempRoot = private
+	}
 	started, released := make(chan struct{}), make(chan struct{})
 	canceled := make(chan struct{})
 	unblocked := false
@@ -61,7 +75,19 @@ func TestPreparedAccountQueryRetainsCallAndCredentialsUntilHTTPSettles(t *testin
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	result := make(chan error, 1)
-	go func() { _, err := m.createCollaboration(ctx, req); result <- err }()
+	var binding *collaborationTaskBinding
+	if isolated {
+		binding = scionConsumerTaskBinding(t, m, req)
+	}
+	go func() {
+		if isolated {
+			_, err := binding.ReadScope(ctx, taskapi.Scope{Root: req.Root, Limit: 2})
+			result <- err
+		} else {
+			_, err := m.createCollaboration(ctx, req)
+			result <- err
+		}
+	}()
 	select {
 	case <-started:
 	case err := <-result:

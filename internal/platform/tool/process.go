@@ -9,11 +9,14 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/go-aie/teamx/internal/execution/command"
 	"github.com/go-aie/teamx/internal/platform"
 )
 
 // Definition registers a reusable executable or a bounded built-in dispatcher.
 type Definition struct {
+	Execute            command.Run            `json:"-"` // explicit isolated backend; nil preserves native execution
+	TempRoot           string                 `json:"-"` // temporary material for internal verification on that backend
 	ProcessEnvironment []string               `json:"-"` // nil inherits the host; filtering remains mandatory
 	InternalOnly       bool                   `json:"internal_only,omitempty"`
 	Name               string                 `json:"name"`
@@ -55,6 +58,9 @@ type Process struct {
 	Prepare func(context.Context, string) (map[string]string, error) `json:"-"`
 }
 
+// ErrIsolation distinguishes backend failure from a native permission exit.
+var ErrIsolation = errors.New("tool isolation failed")
+
 func (Process) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, "[REDACTED tool process]") }
 
 // Run uses a small environment allowlist. Model credentials, operator tokens,
@@ -64,7 +70,11 @@ func (p Process) Run(ctx context.Context, args []string) int {
 		io.WriteString(p.Error, "tool dependency unavailable on TeamX server (exit 127). Operator: repair the registered executable dependencies beside the tool or on the server PATH, or fix the configured dependency override. Agent shell PATH/env changes do not affect server tools.\n")
 		return 127
 	}
-	private, err := platform.PrivateTemp(p.TempRoot, "teamx-tool-")
+	root := p.TempRoot
+	if root == "" && p.Definition.Execute != nil {
+		root = p.Definition.TempRoot
+	}
+	private, err := platform.PrivateTemp(root, "teamx-tool-")
 	if err != nil {
 		io.WriteString(p.Error, "cannot prepare tool environment\n")
 		return 127
@@ -76,6 +86,10 @@ func (p Process) Run(ctx context.Context, args []string) int {
 			if ctx.Err() != nil {
 				io.WriteString(p.Error, "tool interrupted before execution\n")
 				return 130
+			}
+			if errors.Is(err, ErrIsolation) {
+				io.WriteString(p.Error, "tool isolation failed during preparation; remote result unconfirmed; query before retry\n")
+				return 125
 			}
 			fmt.Fprintf(p.Error, "tool preparation failed: %s; operator must verify the connection before retry\n", err)
 			return 5
@@ -99,6 +113,24 @@ func (p Process) Run(ctx context.Context, args []string) int {
 	}
 	if p.Args != nil {
 		args = p.Args
+	}
+	if p.Definition.Execute != nil {
+		result := p.Definition.Execute(ctx, command.Request{Executable: p.Definition.Executable, Args: args, Directory: dir,
+			Environment: env, ReadPaths: []string{private}, WritePaths: []string{private}, Stdin: p.Input, Stdout: p.Output, Stderr: p.Error})
+		if !result.Settled {
+			// A backend must never return an unconfirmed settlement to a caller
+			// whose defers release credentials and the original Call.
+			select {}
+		}
+		if ctx.Err() != nil || result.Signal != "" {
+			io.WriteString(p.Error, "tool interrupted; remote result unconfirmed; query before retry\n")
+			return 130
+		}
+		if result.Failure != "" {
+			io.WriteString(p.Error, "tool isolation or process I/O failed; remote result unconfirmed; query before retry\n")
+			return 125
+		}
+		return result.ExitCode
 	}
 	cmd := exec.CommandContext(ctx, p.Definition.Executable, args...)
 	cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, env, p.Input, p.Output, p.Error

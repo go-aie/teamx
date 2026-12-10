@@ -48,6 +48,11 @@
 | [Gmail G0：官方 CLI 与部署合同](gmail-g0.zh.md) | 历史 CLI 路线评估；当前方案已转为 TeamX 原生 OAuth／REST，实际个人连接及读取见 G1a／G1b |
 | [仓库脱敏 S4：v0.0.5 发行](repository-sanitization-s4.zh.md) | S3 干净历史接续、8 包原生构建及下载复验、公开前源码／实际产物扫描、正式发行与临时凭据清理 |
 | [执行故障恢复与归属边界](execution-recovery.zh.md) | 观察容错、EOF 后自动恢复、真实 native／SRT 工具及内部子任务退出边界、局部索引与扫描对照；取消／结清屏障保留 |
+| [Scion 执行 R1b：Linux 调用预算复核](scion-execution-r1b.zh.md) | 六类正式消费者首次／连续调用与四路有界并发达标；保留逐次核验，无缓存或生产优化，R1 完成 |
+| [Scion 执行 R1a.2：共用消费者与内部核验](scion-execution-r1a2.zh.md) | 账号、通知、WithPrepared 与服务私有消费者接通同一后端；Linux 15 条命令、慢业务与续租并发、HTTP 凭据寿命与通知生命周期通过，R1a 完成 |
+| [Scion 执行 R1a.1：正式工具与命令结清](scion-execution-r1a1.zh.md) | 正式 tools run 及内部 version／whoami 进入 SRT；可信退出与 signal、I/O、取消、后代／代理结清和双 Space 基础拒绝通过；其余消费者见 R1a.2 |
+| [Scion 执行 R0：2026-12-10 复验](scion-execution-r0-20261210.zh.md) | scn 0.1.33／Node 26.13.1／SRT 0.0.83 的 Core／Hub 代理、TLS、旁路拒绝、目录及基础结清通过，成功核验低于 8 秒；正式工具接入见 R1a.1 |
+| [Scion 执行 R0：旧组合兼容性与基线](scion-execution-r0.zh.md) | 保留 2026-11-30 的 scn 0.1.13 gRPC 代理失败和历史调用／目录／生命周期证据 |
 | [Session 运行环境兼容：阶段 3](session-runtime-s3.zh.md) | 同一归档双用户升级／重启／备份恢复与原会话通过，冷读校验优化及线上采用完成；线上 7 个当前目标仅确认兼容预检通过 |
 | [Session 运行环境兼容：阶段 2](session-runtime-s2.zh.md) | 旧受管描述／精确基线、备份导入、旧收据规范化、历史前置失败与原 pending；隔离 Linux 原会话／无映射新代恢复通过，线上采用留阶段 3 |
 | [Session 运行环境兼容：阶段 1](session-runtime-s1.zh.md) | 双摘要与统一比较、新收据／新 generation、真实宿主库更新后的原 Session 恢复；旧数据适配见阶段 2 |

@@ -140,6 +140,13 @@ func nativeEnvironment(source []string, private string, runtime bool) []string {
 		}
 	}
 	if runtime {
+		// Only the explicitly selected isolated service path supplies this
+		// marker. Preserve native defaults and the credential-free probe.
+		if envValue(source, "TEAMX_SCION_ISOLATED") == "1" {
+			if ca := envValue(source, "SCION_TLS_CA_FILE"); ca != "" {
+				env = append(env, "SCION_TLS_CA_FILE="+ca)
+			}
+		}
 		// These are explicit standalone inputs, injected by the service
 		// from a member's selected connection. Never forward SCION_TOKEN or a
 		// global config, keychain, daemon, Git credential or model environment.

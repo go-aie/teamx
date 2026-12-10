@@ -28,15 +28,21 @@ func processAdapter() *platforms.ProcessAdapter {
 		},
 		Prepare: func(q platforms.ProcessRequest) (tool.Process, error) {
 			e, p, a, profile, args, help := q.Environment, q.Process, q.Account, q.HelpProfile, q.Args, q.Help
+			if q.Restricted {
+				e.RequireIsolation, e.TempRoot = true, p.TempRoot
+			}
 			if help {
+				var err error
 				if profile != nil && scion.ValidProfile(*profile) {
-					execution, err := (Accounts{}).Program(e, profile)
-					if err != nil {
-						return p, err
+					var execution tool.Definition
+					execution, err = (Accounts{}).Program(e, profile)
+					if err == nil {
+						p.Definition = bindExecution(p.Definition, execution)
 					}
-					p.Definition = bindExecution(p.Definition, execution)
+				} else {
+					p.Definition, err = isolateExecution(e, p.Definition)
 				}
-				return p, nil
+				return p, err
 			}
 			if a.CLIProfile == nil || !scion.ValidProfile(*a.CLIProfile) {
 				return p, platform.ErrCredential
@@ -61,5 +67,6 @@ func processAdapter() *platforms.ProcessAdapter {
 
 func bindExecution(d, execution tool.Definition) tool.Definition {
 	d.Executable, d.Dependencies, d.ProcessEnvironment = execution.Executable, execution.Dependencies, execution.ProcessEnvironment
+	d.Execute, d.TempRoot = execution.Execute, execution.TempRoot
 	return d
 }
