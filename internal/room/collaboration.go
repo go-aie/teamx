@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -93,29 +92,86 @@ func validateCollaborationConfig(e roomIndexEntry, c managedRoomConfig) error {
 	return nil
 }
 
-// Retry checks the immutable request before looking at current roles, accounts
-// or task facts. A lost response cannot allocate a replacement Room.
-func (m *roomManager) collaborationCreateReceipt(req collaborationCreateRequest) (roomSummary, bool, error) {
+// Read only the original catalog entry and frozen configuration. In particular,
+// an initializing Room must not be completed just to inspect its receipt.
+// Caller holds m.mu; no runtime or native adapter is consulted.
+func (m *roomManager) readCollaborationCreate(createID string) (roomIndexEntry, managedRoomConfig, bool, error) {
 	for _, e := range m.index.Rooms {
-		if e.CreateID != req.CreateID {
+		if e.CreateID != createID {
 			continue
 		}
-		var c managedRoomConfig
-		if e.Initialization != nil {
-			c = e.Initialization.Config
-		} else if err := readSnapshot(filepath.Join(m.roomDir(e.RoomID), "room-config.json"), &c, maxPrivateFileBytes); err != nil {
-			return roomSummary{}, true, err
+		c, err := m.readWorkspaceRoomConfig(e)
+		if err != nil {
+			return e, c, true, err
 		}
-		if !e.Selection.Collaboration || c.Collaboration == nil || !reflect.DeepEqual(c.Collaboration.Request, req.collaborationSelection) {
-			return roomSummary{}, true, ErrConflict
+		if !e.Selection.Collaboration || c.Collaboration == nil {
+			return e, c, true, ErrConflict
 		}
-		if e.Status == "deleting" {
-			return roomSummary{}, true, ErrConflict
-		}
-		result, err := m.createPreparedRoom(e.Selection, func(roomSelection) (roomIndexEntry, error) { return roomIndexEntry{}, ErrConflict })
-		return result, true, err
+		return e, c, true, nil
 	}
-	return roomSummary{}, false, nil
+	return roomIndexEntry{}, managedRoomConfig{}, false, nil
+}
+
+// Retry still belongs to the original create owner. Only this path may finish
+// initialization after checking the exact immutable request.
+func (m *roomManager) collaborationCreateReceipt(req collaborationCreateRequest) (roomSummary, bool, error) {
+	e, c, found, err := m.readCollaborationCreate(req.CreateID)
+	if !found || err != nil {
+		return roomSummary{}, found, err
+	}
+	if !reflect.DeepEqual(c.Collaboration.Request, req.collaborationSelection) || e.Status == "deleting" {
+		return roomSummary{}, true, ErrConflict
+	}
+	result, err := m.createPreparedRoom(e.Selection, func(roomSelection) (roomIndexEntry, error) { return roomIndexEntry{}, ErrConflict })
+	return result, true, err
+}
+
+// Caller holds the original create lock. Only accepted create records in this
+// Space count; names, defaults and other launch options cannot create new human
+// intent. The exact-ID receipt above still owns immutable-input recovery.
+func (m *roomManager) checkCollaborationLaunchIntent(req collaborationCreateRequest) error {
+	var existing roomIndexEntry
+	var saved managedRoomConfig
+	count := 0
+	for _, e := range m.index.Rooms {
+		if !e.Selection.Collaboration {
+			continue
+		}
+		c, err := m.readWorkspaceRoomConfig(e)
+		if err != nil {
+			return err
+		}
+		r := c.Collaboration.Request
+		if r.Source == req.Source && r.SourceSeq == req.SourceSeq && r.PlatformID == req.PlatformID && r.Root == req.Root {
+			existing, saved = e, c
+			count++
+		}
+	}
+	if count == 0 {
+		return nil
+	}
+	diagnostic := &requestDiagnostic{cause: ErrConflict, Field: "create_id", Reason: "launch_intent_already_accepted",
+		Message: "This human source message already has an accepted launch for this platform and task root; no new launch was created.",
+		Hint:    "Read the original launch-status; resume only its exact ID and input under the original authorization. A different name or launch option does not authorize another launch."}
+	var view collaborationLaunchView
+	if count == 1 {
+		var err error
+		view, err = m.collaborationLaunchViewLocked(existing, saved)
+		if err != nil {
+			return err
+		}
+		diagnostic.OperationID = existing.CreateID
+	} else {
+		// Historical duplicates remain separate. Do not select a recovery owner.
+		diagnostic.Reason = "multiple_launches_for_source"
+		diagnostic.Hint = "Read launch-status --source-seq for this original message and inspect every candidate; do not choose, merge or delete automatically."
+		view = collaborationLaunchView{LaunchID: req.CreateID, SourceSeq: req.SourceSeq, Status: "not_applied",
+			Effects:    collaborationLaunchEffects{Room: "not_started", Workspace: "not_started", Dispatch: "not_started"},
+			Query:      collaborationLaunchStatusQuery{SourceSeq: req.SourceSeq},
+			NextAction: diagnostic.Hint}
+	}
+	view.FailedStage = "launch_admission"
+	return &collaborationLaunchError{cause: diagnostic, Launch: view}
 }
 
 func (m *roomManager) checkCollaborationSource(req collaborationCreateRequest) error {
@@ -180,6 +236,10 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 		m.mu.Unlock()
 		return roomSummary{}, err
 	}
+	if err := m.checkCollaborationLaunchIntent(req); err != nil {
+		m.mu.Unlock()
+		return roomSummary{}, err
+	}
 	m.mu.Unlock()
 	var observation taskapi.Observation
 	_, err := m.readQueryAccount(ctx, req.Root.Provider, platforms.AccountQueryRequest{QueryIdentity: platforms.QueryIdentity{ServiceInfo: ServiceInfo{RoomIdentity: req.Source, ServiceEpoch: req.ServiceEpoch}, Caller: req.Caller}, PlatformID: req.PlatformID, PlatformVersion: req.PlatformVersion}, false, 45*time.Second, func(ctx context.Context, a platforms.SelectionAccess) error {
@@ -196,6 +256,10 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 	if observation.Root != req.Root || observation.Truncated || observation.ObservedAt.IsZero() || len(observation.Tasks) == 0 || len(observation.Tasks) > collaboration.MaxTasks {
 		return roomSummary{}, ErrCapacity
 	}
+	_, repository, err := m.collaborationRepositoryPreflight(ctx, req.Source, req.Root, req.PlatformID, req.PlatformVersion)
+	if err != nil {
+		return roomSummary{}, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller); err != nil {
@@ -207,8 +271,14 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 	if err := m.checkCollaborationSource(req); err != nil {
 		return roomSummary{}, err
 	}
+	if err := m.checkCollaborationLaunchIntent(req); err != nil {
+		return roomSummary{}, err
+	}
 	if m.busy {
 		return roomSummary{}, ErrBusy
+	}
+	if err := m.checkProjectPlatformLocked(repository); err != nil {
+		return roomSummary{}, err
 	}
 	a, _, err := m.resolvePlatformAccountLocked(req.Source, req.PlatformID, req.Root.Provider)
 	if err != nil {
@@ -303,6 +373,12 @@ func (m *roomManager) serveCollaboration(w http.ResponseWriter, r *http.Request)
 	var result any
 	var err error
 	switch r.URL.Path {
+	case "/v1/collaboration/launch-status":
+		var req collaborationLaunchStatusRequest
+		if !decodeToolRequest(w, r, &req) {
+			return
+		}
+		result, err = m.collaborationLaunchStatus(r.Context(), req)
 	case "/v1/collaboration/plan", "/v1/collaboration/launch", "/v1/collaboration/overview":
 		var req collaborationConversationRequest
 		if !decodeToolRequest(w, r, &req) {

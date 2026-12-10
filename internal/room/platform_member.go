@@ -204,6 +204,11 @@ func (m *roomManager) configurePlatformMember(ctx context.Context, kind string, 
 		}
 	}()
 	originalReq := req
+	if req.Input != nil {
+		if err := validatePlatformMemberSelectionInput(*req.Input); err != nil {
+			return returned, prefixDiagnostic(err, "input.")
+		}
+	}
 	shortTool := req.ObserveCurrent && kind == "tool"
 	if req.ObserveCurrent && !shortTool {
 		return m.configureCurrentPlatformMemberNotifications(ctx, kind, req)

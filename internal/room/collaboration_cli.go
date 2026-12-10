@@ -8,21 +8,24 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
-const collaborationCLIHelp = `Usage: teamx collaboration plan|launch|overview|message|question|question_read|publish_question|reply|constraints|status|checkpoint|delivery|start|finish|stop|pause|continue|reconcile|control [--assignment ID] [--room ROOM] [--id STABLE_ID] [--revision N] [--input FILE|-]
+const collaborationCLIHelp = `Usage: teamx collaboration plan|launch|launch-status|overview|message|question|question_read|publish_question|reply|constraints|status|checkpoint|delivery|start|finish|stop|pause|continue|reconcile|control [--assignment ID] [--room ROOM] [--id STABLE_ID] [--revision N] [--input FILE|-]
+launch-status (source Agent): --id LAUNCH_ID or --source-seq SEQ reads only saved linked Room/Workspace/control results. No input, remote check, runtime startup or creation recovery. Multiple historical matches are listed without choosing one.
 overview (lead only): reads this collaboration's frozen scope, tasks, assignment IDs and deliveries from existing service state. No input or human source_seq is required. Stale observations never establish completion.
-plan (source Agent): --input {"source_seq":N} lists available task connections and current Workspace. Add platform_id/platform_version plus root: TASK_REF or task_url: "original link" to read the authoritative scope. It creates no Room or workers.
-launch (source Agent): requires --id STABLE_ID and --input {"source_seq":N,"platform_id":"...","platform_version":N,"root":TASK_REF,"integration":TASK_REF,"max_parallel_workers":3}. Use only an explicit human request to start this scope; ask only for missing facts. Default built-in lead/workers need no team or role. Defaults publish task/* branches only, without merge/deployment. Optional name, branch_scope, operation_scope refine the authorized request. The source identity is bound, not supplied by the Agent. Reuse ID and exact payload while workspace_running; this continues the original Workspace/dispatch intents. dispatch_enabled confirms dispatch was enabled, not task completion. dispatch_paused/ended report later saved human controls; replay never undoes them. No authority to control unrelated Rooms is granted.
-constraints (operator): --input {"source_seq":N}, --revision is the current constraints revision (initially 0). Requires a fully settled global pause; source_seq must be the operator's saved public message. Replaces supplemental constraint context within the frozen scope; does not grant permissions. Retry the same --id and source on uncertainty.
+--input FILE|- accepts a file path or stdin, never inline JSON. Use plan --help and launch --help for complete TaskRef/stdin examples. TaskRef contains provider, instance, scope and native_id (string); obtain exact values from the selected task source.
+plan (source Agent): JSON input {"source_seq":N} lists available task connections and current Workspace. Add platform_id/platform_version plus root: TASK_REF or task_url: "original link" to read the authoritative scope. It creates no Room or workers. Read task_readiness and repository_readiness separately; repository_readiness includes verified branch/changeset or an accurate blocker. Readiness is an observation and launch rechecks it.
+launch (source Agent): requires --id STABLE_ID and JSON input {"source_seq":N,"platform_id":"...","platform_version":N,"root":TASK_REF,"integration":TASK_REF,"max_parallel_workers":3}. Use only an explicit human request to start this scope; ask only for missing facts. Default built-in lead/workers need no team or role. Defaults publish task/* branches only, without merge/deployment. Optional name, branch_scope, operation_scope refine the authorized request. The source identity is bound, not supplied by the Agent. Reuse ID and exact payload while workspace_running or on uncertainty; failures can follow Room creation. dispatch_enabled confirms dispatch was enabled, not task completion. dispatch_paused/ended report later saved human controls; replay never undoes them. No authority to control unrelated Rooms is granted.
+constraints (operator): JSON input {"source_seq":N}, --revision is the current constraints revision (initially 0). Requires a fully settled global pause; source_seq must be the operator's saved public message. Replaces supplemental constraint context within the frozen scope; does not grant permissions. Retry the same --id and source on uncertainty.
 message|question|question_read|publish_question|reply accept JSON via --input and an exact --assignment.
 message: {"text":"...","target_assignment_id":"...","target_membership_id":"...","shared":false}; use empty target_assignment_id for the lead. --id is stable; shared also notifies lead.
 question (worker): {"text":"business question","turn_number":CURRENT_TURN}; saves the original matters question and alerts lead without public send.
 question_read / publish_question (lead/operator): {"object_ref":"...","unit_ref":"...","question_ref":"..."}; publication uses only the saved original author and text.
 reply (operator): same refs plus source_seq of an explicit human reply_to the published question; alternatively text with stable --id publishes the selected saved question and records a real human reply. Answers are also recovered automatically; lead availability is not required. Business answers and technical approval never grant platform/backend permissions.
-status reads the current Assignment; checkpoint/delivery accept a JSON object from --input (default stdin).
+status requires --assignment ID and reads that exact Assignment, not a launch ID or Room ID; checkpoint/delivery accept a JSON object from --input (default stdin).
 checkpoint, delivery, start, finish, stop, pause, continue, reconcile and constraints REQUIRE --id STABLE_ID. Reuse that exact ID and payload on retry; the ID is a CLI flag, not a JSON field.
 checkpoint input: {"checkpoint":{"stage":"impl","progress":"actual progress","branch":"task/name","commit":"exact revision"},"waiting":"explicit reason"}
 delivery input: {"delivery":{"base":"exact baseline","branch":"task/name","commit":"exact published revision","changes":["changed paths"],"verification_refs":["actual command/result references"],"dependencies":[],"unverified":[],"review_id":""}}
@@ -30,7 +33,7 @@ A member may submit only its own worker checkpoint/delivery; the operator may re
 start (human): --revision is the prepared member journal revision; optional --input supplies {"dependencies":[{"task":TASK_REF,"commit":"exact version"}]}. Requires the selected task source, prepared Workspace and one prepared Assignment.
 finish (lead/operator): input {"action":"close_completed"} or {"action":"submit"}; explicitly accepts the saved delivery after verification. Remote exact versions are rechecked. Review submission is not task completion.
 stop (human): settles the original member/Session/tools before releasing the native claim. It does not complete or archive the task.
-The service owns claim handles and renewals. Never issue native claim/complete/release commands or inspect private credentials. Retry with the same ID and arguments; unknown outcomes require reconciliation, not a new ID. control (human): dispatch uses {"action":"dispatch","preset":"FROZEN_WORKER_ROLE"} to enable native ready dispatch for this Room. While dispatch is paused, set_parallel accepts {"action":"set_parallel","max_parallel_workers":1} (1-31); lowering never cancels existing assignments. control --input {"action":"status|pause_dispatch|continue_dispatch|pause|continue|end|stop_task|continue_task","task":TASK_REF}; --revision refers to the collaboration control record (initially 1). continue_task requires the old Assignment to be archived and clears only that task stop. stop_task requires --assignment and settles, releases and archives that exact Assignment; it retains the task stop across later global continue. Other actions omit task.
+The service owns claim handles and renewals. Never issue native claim/complete/release commands or inspect private credentials. Retry with the same ID and arguments; unknown outcomes require reconciliation, not a new ID. control (human): dispatch uses {"action":"dispatch","preset":"FROZEN_WORKER_ROLE"} to enable native ready dispatch for this Room. While dispatch is paused, set_parallel accepts {"action":"set_parallel","max_parallel_workers":1} (1-31); lowering never cancels existing assignments. control JSON input: {"action":"status|pause_dispatch|continue_dispatch|pause|continue|end|stop_task|continue_task","task":TASK_REF}; --revision refers to the collaboration control record (initially 1). continue_task requires the old Assignment to be archived and clears only that task stop. stop_task requires --assignment and settles, releases and archives that exact Assignment; it retains the task stop across later global continue. Other actions omit task.
 pause/continue/reconcile (human) require --revision from execution status control_revision and a stable --id. Pause retains the lease; continue verifies ownership and original input/action settlement. Unknown writes are inspected without replay. A restart remains paused until an explicit continue.
 `
 
@@ -39,13 +42,18 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 		return writeOutput(out, []byte(collaborationCLIHelp))
 	}
 	action, args := args[0], args[1:]
-	switch action {
-	case "plan", "launch", "overview", "constraints", "message", "question", "question_read", "publish_question", "reply", "status", "checkpoint", "delivery", "start", "finish", "stop", "pause", "continue", "reconcile", "control":
-	default:
+	help, known := collaborationHelpText(action)
+	if !known {
 		return ErrRequest
+	}
+	for _, arg := range args {
+		if arg == "--help" || arg == "-h" {
+			return writeOutput(out, []byte(help))
+		}
 	}
 	flags := flag.NewFlagSet("collaboration "+action, flag.ContinueOnError)
 	flags.SetOutput(stderr)
+	flags.Usage = func() { _, _ = io.WriteString(stderr, help) }
 	endpoint := env("TEAMX_ENDPOINT")
 	if endpoint == "" {
 		endpoint = "http://127.0.0.1:8088"
@@ -54,11 +62,36 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 	room := flags.String("room", env("TEAMX_ROOM_ID"), "Room ID")
 	assignment := flags.String("assignment", "", "exact Assignment ID")
 	id := flags.String("id", "", "stable operation ID")
+	sourceSeq := flags.Uint64("source-seq", 0, "original human source sequence for launch-status")
 	rev := flags.Uint64("revision", 0, "prepared member journal revision")
 	input := flags.String("input", "-", "JSON input file or stdin")
 	_ = flags.Bool("json", true, "write JSON")
 	if e := flags.Parse(args); e != nil {
 		return e
+	}
+	provided := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { provided[f.Name] = true })
+	if action == "launch-status" {
+		if flags.NArg() != 0 || (*id == "") == (*sourceSeq == 0) || provided["input"] || provided["assignment"] || provided["revision"] {
+			return invalidField("launch-status", "provide exactly one of --id LAUNCH_ID or --source-seq SEQ; no --input, --assignment or --revision")
+		}
+		client := cliClient{endpoint: endpoint, http: &http.Client{}}
+		identity, err := client.identity(ctx, *room, env)
+		if err != nil {
+			return err
+		}
+		var result json.RawMessage
+		err = client.request(ctx, "/v1/collaboration/launch-status", collaborationLaunchStatusRequest{ServiceInfo: identity.ServiceInfo, Caller: identity.Caller, OperationID: *id, SourceSeq: *sourceSeq}, &result)
+		if err != nil {
+			return err
+		}
+		return writeOutput(out, result)
+	}
+	if provided["source-seq"] {
+		return invalidField("source-seq", "--source-seq is only used by launch-status; launch and plan obtain source_seq from --input")
+	}
+	if action == "status" && *assignment == "" {
+		return missingCollaborationAssignment()
 	}
 	if flags.NArg() != 0 || *assignment == "" && action != "control" && action != "constraints" && action != "plan" && action != "launch" && action != "overview" {
 		return ErrRequest
@@ -210,9 +243,12 @@ func runCollaborationConversationCLI(ctx context.Context, action, endpoint, room
 	}
 	reader := stdin
 	if input != "-" {
+		if strings.HasPrefix(strings.TrimSpace(input), "{") || strings.HasPrefix(strings.TrimSpace(input), "[") {
+			return invalidField("input", "--input accepts a file path or '-' for stdin, never inline JSON; use collaboration "+action+" --help for a stdin example")
+		}
 		f, err := os.Open(input)
 		if err != nil {
-			return err
+			return invalidField("input", "cannot open input file; --input requires FILE or '-' for stdin; use collaboration "+action+" --help")
 		}
 		defer f.Close()
 		reader = f

@@ -191,11 +191,14 @@ func (m *roomManager) collaborationPreview(ctx context.Context, req collaboratio
 	for _, t := range observation.Tasks {
 		tasks = append(tasks, m.collaborationTaskProjection(t))
 	}
+	repository, _, _ := m.collaborationRepositoryPreflight(ctx, req.RoomIdentity, req.Root, req.PlatformID, req.PlatformVersion)
 	return struct {
-		Root       taskapi.TaskRef         `json:"root"`
-		Tasks      []collaborationTaskView `json:"tasks"`
-		ObservedAt time.Time               `json:"observed_at"`
-	}{req.Root, tasks, observation.ObservedAt}, nil
+		Root          taskapi.TaskRef                  `json:"root"`
+		Tasks         []collaborationTaskView          `json:"tasks"`
+		ObservedAt    time.Time                        `json:"observed_at"`
+		TaskReadiness string                           `json:"task_readiness"`
+		Repository    collaborationRepositoryReadiness `json:"repository_readiness"`
+	}{req.Root, tasks, observation.ObservedAt, "ready", repository}, nil
 }
 
 func (m *roomManager) collaborationProjection(req collaborationUIRequest) (collaborationUIView, error) {

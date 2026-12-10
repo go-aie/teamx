@@ -109,18 +109,20 @@ type serviceMembers struct {
 }
 
 type apiError struct {
-	TaskID          string             `json:"task_id,omitempty"`
-	RunID           string             `json:"run_id,omitempty"`
-	Record          *agentPolicyRecord `json:"record,omitempty"`
-	Outcome         string             `json:"outcome,omitempty"`
-	OperationID     string             `json:"operation_id,omitempty"`
-	Error           string             `json:"error"` // retained for existing HTTP clients
-	Code            string             `json:"code"`
-	Message         string             `json:"message"`
-	Field           string             `json:"field,omitempty"`
-	ExpectedVersion *uint64            `json:"expected_version,omitempty"`
-	ActualVersion   *uint64            `json:"actual_version,omitempty"`
-	Hint            string             `json:"hint,omitempty"`
+	Launch          *collaborationLaunchView `json:"launch,omitempty"`
+	TaskID          string                   `json:"task_id,omitempty"`
+	RunID           string                   `json:"run_id,omitempty"`
+	Record          *agentPolicyRecord       `json:"record,omitempty"`
+	Outcome         string                   `json:"outcome,omitempty"`
+	OperationID     string                   `json:"operation_id,omitempty"`
+	Error           string                   `json:"error"` // retained for existing HTTP clients
+	Code            string                   `json:"code"`
+	Message         string                   `json:"message"`
+	Field           string                   `json:"field,omitempty"`
+	Reason          string                   `json:"reason,omitempty"`
+	ExpectedVersion *uint64                  `json:"expected_version,omitempty"`
+	ActualVersion   *uint64                  `json:"actual_version,omitempty"`
+	Hint            string                   `json:"hint,omitempty"`
 }
 
 type service struct {
@@ -1153,6 +1155,23 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeAPIError(w http.ResponseWriter, err error) {
+	var launchError *collaborationLaunchError
+	errors.As(err, &launchError)
+	writeFailure := func(status int, failure apiError) {
+		if launchError != nil {
+			failure.Launch = &launchError.Launch
+			failure.OperationID = launchError.Launch.LaunchID
+			failure.Outcome = "unknown"
+			if launchError.Launch.Status == "not_applied" && launchError.Launch.Effects.Room == "not_started" {
+				failure.Outcome = "not_applied"
+			}
+			if launchError.Launch.Room != nil {
+				failure.Outcome = "partial"
+			}
+		}
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(failure)
+	}
 	var calendarErr *calendar.Error
 	if errors.As(err, &calendarErr) {
 		status := http.StatusBadRequest
@@ -1162,17 +1181,20 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		if calendarErr.Code == "version_conflict" || calendarErr.Code == "operation_conflict" || calendarErr.Code == "run_busy" {
 			status = http.StatusConflict
 		}
-		w.WriteHeader(status)
 		failure := apiError{Error: calendarErr.Message, Code: calendarErr.Code, Message: calendarErr.Message, Field: calendarErr.Field, TaskID: calendarErr.TaskID, RunID: calendarErr.RunID}
 		if calendarErr.ActualVersion != 0 {
 			failure.ActualVersion = &calendarErr.ActualVersion
 		}
-		_ = json.NewEncoder(w).Encode(failure)
+		writeFailure(status, failure)
 		return
 	}
 
 	var required *userAuthorizationRequired
 	if errors.As(err, &required) {
+		if launchError != nil {
+			writeFailure(http.StatusConflict, apiError{Code: "user_authorization_required", Error: "Complete authorization for this connection before enabling tools.", Message: "Complete authorization for this connection before enabling tools."})
+			return
+		}
 		w.WriteHeader(http.StatusConflict)
 		_ = json.NewEncoder(w).Encode(struct {
 			Code         string                 `json:"code"`
@@ -1191,8 +1213,7 @@ func writeAPIError(w http.ResponseWriter, err error) {
 	code, status := "failed", http.StatusInternalServerError
 	for _, known := range []error{taskapi.ErrUnsupported, taskapi.ErrUnavailable, taskapi.ErrOutcomeUnknown, taskapi.ErrOwnershipLost, collaboration.ErrPrepared} {
 		if errors.Is(err, known) {
-			w.WriteHeader(http.StatusConflict)
-			_ = json.NewEncoder(w).Encode(apiError{Error: known.Error(), Code: known.Error(), Message: known.Error()})
+			writeFailure(http.StatusConflict, apiError{Error: known.Error(), Code: known.Error(), Message: known.Error()})
 			return
 		}
 	}
@@ -1259,11 +1280,11 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		failure.Outcome, failure.OperationID, failure.Record = diagnostic.Outcome, diagnostic.OperationID, diagnostic.Record
 		failure.Error, failure.Message = diagnostic.Error(), diagnostic.Message
 		failure.Field, failure.ExpectedVersion, failure.ActualVersion, failure.Hint = diagnostic.Field, diagnostic.ExpectedVersion, diagnostic.ActualVersion, diagnostic.Hint
+		failure.Reason = diagnostic.Reason
 	}
 	var directory workspaceDirectoryError
 	if errors.As(err, &directory) {
 		failure.Code, failure.Error, failure.Message, failure.Hint = string(directory), string(directory), string(directory), "Inspect the saved directory and server.workspace_roots; restore the directory or apply a new target."
 	}
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(failure)
+	writeFailure(status, failure)
 }

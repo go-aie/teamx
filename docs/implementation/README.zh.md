@@ -6,6 +6,11 @@
 
 | 记录 | 范围 |
 | --- | --- |
+| [协作发起链路组合验收](collaboration-launch-acceptance.zh.md) | L3：正常库／空库／中断恢复组合、生产浏览器和同模型六次真实 DSH；补全 scope 数组及任务根帮助，真实平台与产物升级仍独立验收 |
+| [协作同来源跨 ID 防重复](collaboration-launch-intent.zh.md) | L2b：原创建锁内两次复查同来源意图、冲突返回原 launch／Room、保留原 ID 恢复和新 human 消息启动；历史多候选只读查询，组合验收留 L3 |
+| [协作仓库预检与就绪状态](collaboration-repository-preflight.zh.md) | L1b：创建前只读基线检查、plan 独立 readiness、创建后复核与原部分结果／同 ID 恢复；跨 ID 去重及组合验收留后续 |
+| [协作 launch 原结果查询与部分结果](collaboration-launch-status.zh.md) | L2a：来源 launch-status 纯读取、原阶段／部分结果与 CLI 保留、权限及无副作用／原 ID 恢复；预检前移与跨 ID 去重留后续 |
+| [协作仓库验证与命令诊断](collaboration-verification-diagnostics.zh.md) | L1a：仓库／分支原因、角色与 Assignment 缺参诊断、TaskRef／stdin 同源帮助；保留创建顺序与部分创建边界，查询／预检前移留后续 |
 | [Scion 协作 C5：组合验收与交付边界](scion-collaboration-c5.zh.md) | 本机代表性范围通过：真实自动 ready、运行中失效取消／结清、输入／重启组合、历史回归及容量边界；三项归档和实际归档进程的浏览器真实 Epic 通过；Linux amd64 部署差异补验通过，日常采用／多用户编码扩展另验 |
 | [Scion 协作 C4b：多任务产品界面](scion-collaboration-c4b.zh.md) | 共享任务依赖快照、成员／历史、原问题答复、并发控制及准确集成交付；确定性多任务 Chromium 验证，真实组合留 C5 |
 | [Scion 协作 C4a：单任务界面](scion-collaboration-c4a.zh.md) | 关联 Room 发起、定向补充、活动与控制、UI updates；桌面／手机 Chromium 与单项 race，所选资源验证；多任务产品和真实模型组合留后续 |

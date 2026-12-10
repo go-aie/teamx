@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +24,13 @@ func TestCollaborationConversationLaunchBoundSourceAndReplay(t *testing.T) {
 	m.defaultRuntime = m.teams["software-development"].Runtime
 	m.teams = map[string]teamDefinition{}
 	m.mu.Unlock()
+	// This is a new explicit request, separate from dispatchFixture's launch.
+	managedPost(t, m, source, "start-another-collaboration")
+	latest, err := source.store.LoadRoom()
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.SourceSeq = latest.LatestSeq
 	in.TeamID, in.LeadRole, in.WorkerRoles = "", "", nil
 	in.Source, in.Name = RoomIdentity{}, "Conversation launch"
 	caller := agentCallerIdentity(MemberIdentity{RoomIdentity: source.info.RoomIdentity, AgentID: snapshot.Members[0].AgentID, MembershipID: snapshot.Members[0].MembershipID})
@@ -146,4 +154,8 @@ func TestCollaborationConversationOverviewOnlyLead(t *testing.T) {
 			t.Fatal("worker obtained lead/source capabilities", action)
 		}
 	}
+	if _, err := m.collaborationLaunchStatus(t.Context(), collaborationLaunchStatusRequest{ServiceInfo: q.ServiceInfo, Caller: q.Caller, OperationID: "original-launch"}); !errors.Is(err, ErrIdentity) {
+		t.Fatal("worker obtained launch result access", err)
+	}
+
 }

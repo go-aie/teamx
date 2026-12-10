@@ -263,6 +263,8 @@ go test -tags=e2e ./internal/room -run '^TestScionRealDSHCollaboration$' -count=
 
 失败后先检查原 Room、分支、pending、Review 和评论，不直接重跑新建流程。`TestScionRealDSHReviewContinuation` 只用于已经核实的既有 Review，`TEAMX_SCION_S4_SOURCE` 指向原证据根；从修正阶段续验时设置 `TEAMX_SCION_S4_START=correction` 及 `TEAMX_SCION_S4_PRIOR_EVIDENCE`。保留工作副本和原回执，通过正式恢复门禁继续，不重建 Review 或重放未知写入。
 
+协作发起的正常库／空库／中断恢复组合入口为 `TestCollaborationLaunchBrowser` 与 `TestCollaborationLaunchRealDSH`（均为 `-tags=e2e`，独立 opt-in）。前者使用真实 Chromium 和受控执行后端，后者用同一模型独立执行两种仓库状态各三次；平台均为模拟 Scion，不访问真实 Hub。配置、全新输出目录及证据边界见[协作发起链路组合验收](implementation/collaboration-launch-acceptance.zh.md)。
+
 ## Web 更新通知与自动读取
 
 生产会话页面使用统一 SSE；无变化时不进行周期显示读取。普通调度回归使用注入时钟和 EventSource，不依赖浏览器、真实模型或外部平台：

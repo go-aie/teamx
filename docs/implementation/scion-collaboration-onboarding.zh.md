@@ -2,6 +2,8 @@
 
 日期：2026-12-09。对应[协作方案](../SCION-MULTI-AGENT-COLLABORATION-PLAN.zh.md)第 4、10、11 节的交互修订。本次修改实现、方案、用户说明和 Agent 指引；没有升级日常服务。下列本地证据不替代原 C5 快照，也不代表用新通用指引重跑了真实模型／Hub 或安装归档验收。
 
+2026-12-10 补充：仓库验证、角色诊断与 TaskRef／stdin 帮助见[协作仓库验证与命令诊断](collaboration-verification-diagnostics.zh.md)；[只读 launch 查询与部分结果](collaboration-launch-status.zh.md)、[创建前仓库预检](collaboration-repository-preflight.zh.md)及[同来源跨 ID 防重复](collaboration-launch-intent.zh.md)已实施，[隔离组合验收](collaboration-launch-acceptance.zh.md)通过。新 launch 在创建 Room 前检查仓库基线；预检后的变化仍由最终检查拒绝，若已创建 Room 则保留实际部分结果，沿原 ID／输入查询和恢复。
+
 ## 默认使用方式
 
 在私信或普通 Room 顶部点击「协作开发」，手机从原会话菜单进入。粘贴 Epic／父任务链接并查看范围；也可展开仓库／编号方式，复用现有 Scion 仓库目录查询查找仓库。Workspace 已有准确绑定时带出相应账号和仓库；单个连接直接显示名称，多连接才需要选择。
@@ -27,6 +29,8 @@
 `teamx collaboration plan` 使用当前执行身份和原人类 `source_seq`，读取已有连接／Workspace，或核对指定链接／TaskRef 的任务范围。缺少账号或仓库选择时沿用既有平台选择卡片；只有缺少的任务信息需要补问。
 
 `teamx collaboration launch --id STABLE_ID --input FILE|-` 在明确的人类启动请求下接续创建、Workspace 和默认 ready 派发。请求固定当前来源 Room，不接受跨会话来源或伪造人类消息；服务从原消息取真实作者。默认通用成员，不允许来源 Agent 借此指定任意团队管理其他会话。
+
+准确输入结构和可运行 stdin 示例分别读取 `collaboration plan --help`、`collaboration launch --help`。`--input` 只接受文件路径或 `-`，不接受内联 JSON；TaskRef 的四个字段须来自已选 TaskSource。任务读取成功不证明仓库已有有效分支基线；空库需要明确授权后建立可用基线。失败或结果不确定时保留原 launch ID 和输入，不能换 ID 探测。来源 Agent 使用 `collaboration launch-status --id ORIGINAL_ID` 查询已保存阶段；ID 丢失时按 `--source-seq SEQ` 查关联结果。查询不继续创建、不启动目标 runtime、不访问平台；多个历史结果全部保留且不自动选择。来源 Agent 不使用负责人专用 `overview` 查询发起结果；`status --assignment ID` 只读准确 Assignment。
 
 launch 的子操作使用稳定 ID，沿原创建、Workspace 准备／校验和 control owner 执行，不另建 launch journal。正常准备直接等待原 Workspace owner 的完成信号，最多 45 秒，不让模型自行计时轮询；超过预算或断线仍沿原回执继续。相同请求恢复原 Room／Workspace／派发回执；用户后来保存的暂停／结束意愿不会被重试撤销。`workspace_running` 表示准备中，`dispatch_enabled` 表示派发已启用，`dispatch_paused`／`ended` 保留后来的真实控制状态，均不代表任务完成。
 

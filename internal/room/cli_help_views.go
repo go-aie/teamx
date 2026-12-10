@@ -91,7 +91,10 @@ func localCLIHelp(args []string, env func(string) string, catalog *platforms.Cat
 	}
 	path := args[:len(args)-1]
 	if len(path) > 0 && path[0] == "collaboration" {
-		return collaborationCLIHelp, true
+		if len(path) == 1 {
+			return collaborationHelpText("")
+		}
+		return collaborationHelpText(path[1])
 	}
 	if len(path) == 0 {
 		return "", false

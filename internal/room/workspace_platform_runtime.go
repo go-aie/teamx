@@ -70,3 +70,24 @@ func (m *roomManager) platformWorkspaceExecute(owner RoomIdentity, w workspaceCo
 		return app.Execute(useCtx, m.workspaceHost(r, run), dir, env, executable, args...)
 	}
 }
+
+// Verification pins the original account across every native read. A changed
+// account is rejected before another process can use it.
+func (m *roomManager) pinnedWorkspaceExecute(r projectPlatformResolution, app platforms.WorkspaceApplication, run platform.Execute) platform.Execute {
+	return func(ctx context.Context, dir string, env map[string]string, executable string, args ...string) ([]byte, error) {
+		m.mu.Lock()
+		if err := m.checkProjectPlatformLocked(r); err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
+		if app.TrackCall {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithCancel(ctx)
+			call := &platformCall{owner: r.owner, tool: r.record.Provider, platformID: r.record.ID, account: r.account}
+			call.Call = m.platformCalls.Register(call, cancel)
+			defer m.finishPlatformCall(call)
+		}
+		m.mu.Unlock()
+		return app.Execute(ctx, m.workspaceHost(r, run), dir, env, executable, args...)
+	}
+}

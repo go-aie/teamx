@@ -61,6 +61,11 @@ An Agent offer, earlier enable request or unchecked card items do not authorize 
 new source, removal or scope replacement. Full settings may already satisfy the
 requested save; verify it before skipping. A member save needs no acknowledge.
 A completed selection does not prove account connection or tool/notification setup.
+The legacy member `--selection-operation-id` / `--selection-result-version` flags
+apply only to complete native notification configs, not account, repository,
+group or project choices. Follow the provider's existing source-edit
+workflow for those partial results; never combine the binding flags with patches
+or `--enabled`. Acknowledgement below does not save configuration.
 
 ### Acknowledge, recover or edit
 

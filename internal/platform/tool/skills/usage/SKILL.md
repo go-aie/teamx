@@ -20,7 +20,11 @@ an account or action is ready; a general introduction needs no tool inventory.
   the current Agent cannot create a team or manage its other members.
 - **Task collaboration:** start from the conversation header’s Collaboration
   Development entry, or an explicit request in this conversation. Use
-  `"$TEAMX_CLI" collaboration --help` for plan/launch. Built-in lead/workers are
+  `"$TEAMX_CLI" collaboration plan --help` and
+  `"$TEAMX_CLI" collaboration launch --help` for TaskRef and stdin examples, including scope array types and defaults.
+  Keep the requested root separate from its final integration task.
+  `--input` accepts a file path or `-` for stdin, never inline JSON.
+  Built-in lead/workers are
   created on demand; no team template or occupational role is required. Read the
   Epic scope first, reuse known connections/Workspace, and ask only for missing
   choices. Launch requires explicit startup intent and the original human
@@ -28,6 +32,22 @@ an account or action is ready; a general introduction needs no tool inventory.
   Existing custom teams remain optional in More Settings. The linked Room keeps
   public discussion with its lead and directed worker records in Tasks and
   Collaboration.
+  Plan reports task_readiness and repository_readiness separately; inspect the
+  verified branch/changeset or blocker. Launch checks before creating the Room
+  and again during Workspace preparation. Readiness remains an observation. An empty repository
+  requires an authorized baseline; do not initialize it automatically. Failures
+  can follow Room creation: retain the same launch ID and exact input on
+  uncertainty. Read `"$TEAMX_CLI" collaboration launch-status --id ORIGINAL_ID`
+  (or `--source-seq SEQ` if the ID is lost) for saved Room/Workspace/dispatch
+  results. The query never resumes creation, starts a runtime or checks the
+  platform; use plan for fresh repository facts. Inspect multiple historical
+  matches separately without choosing, merging or deleting automatically.
+  The same human message, platform and task root admit one launch; changing
+  ID/name/options returns the original reference without resuming it. Use the
+  original ID/input for authorized recovery. Another launch of the same root
+  requires a new explicit human request.
+  `overview` is only for the target collaboration lead;
+  `status --assignment ID` reads an exact Assignment, not a launch or Room ID.
 - **Platform setup:** for a current-member platform notification total switch,
   read `"$TEAMX_CLI" platforms skill --topic notifications` directly; for an
   account/group/project/repository selection card or its asynchronous result, read

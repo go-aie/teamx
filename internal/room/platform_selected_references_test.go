@@ -17,6 +17,8 @@ import (
 
 func replaceReferenceApplication(t *testing.T, m *roomManager, provider string, change func(*platforms.Definition)) {
 	t.Helper()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var factories []platforms.Factory
 	for _, d := range m.platformCatalog.Definitions() {
 		if d.Type.Provider == provider {
@@ -171,6 +173,7 @@ func TestSelectedWorkspaceApplicationsRetainAccountCallsAndMissingCapabilityProt
 			}
 			replaceReferenceApplication(t, m, provider, func(d *platforms.Definition) {
 				d.Workspace = nil
+				d.Collaboration = nil // TaskSource requires the Workspace capability.
 				// The dependent intent entry is absent in the same composition.
 				for i := range d.Sources {
 					a := d.Sources[i].Application

@@ -30,6 +30,20 @@ func validatePlatformMemberRequestFields(path string, req platformMemberRequest,
 			}
 		}
 	}
+	if path == "/v1/platforms/member/notifications" && req.Input != nil && req.Input.Selection != nil {
+		if err := validatePlatformMemberSelectionInput(*req.Input); err != nil {
+			return prefixDiagnostic(err, "input.")
+		}
+		// Explicit null/zero overrides are still mixed modes, even when the DTO
+		// alone would look like an omitted field.
+		for name := range input {
+			switch strings.ToLower(name) {
+			case "selection", "notification", "platform_id", "platform_version", "notification_version":
+			default:
+				return invalidMemberSelectionCombination("input." + name)
+			}
+		}
+	}
 	if req.ObserveCurrent {
 		if path != "/v1/platforms/member/notifications" && path != "/v1/platforms/member/tool" && path != "/v1/platforms/member/get" {
 			return invalidField("observe_current", "current observation is limited to member total switches and member get")

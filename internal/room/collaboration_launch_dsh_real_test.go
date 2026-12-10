@@ -1,0 +1,327 @@
+//go:build e2e
+
+package room
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/go-aie/teamx/internal/agent/dsh"
+)
+
+type launchAcceptanceCall struct {
+	Path   string          `json:"path"`
+	Body   json.RawMessage `json:"body"`
+	Status int             `json:"status"`
+}
+
+type launchAcceptanceWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *launchAcceptanceWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+// Independent source DM, real execution credential/CLI/HTTP and durable owners.
+// The selected Scion adapter reads a synthetic native subprocess; no Hub writes.
+func collaborationLaunchAcceptanceFixture(t *testing.T, prompt string) (*roomManager, collaborationCreateRequest, string, func(string) string, func() []launchAcceptanceCall) {
+	t.Helper()
+	m, in, dir := collaborationMembersFixture(t)
+	m.mu.Lock()
+	m.defaultRuntime = m.teams["software-development"].Runtime
+	m.teams = map[string]teamDefinition{}
+	source, err := m.create(roomSelection{CreateID: "launch-acceptance-dm", IsDirect: true, AgentRoleID: assistantRoleID})
+	m.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := openRoomOK(t, m, source, "open-launch-dm")
+	managedPost(t, m, svc, prompt)
+	snapshot, err := svc.store.LoadRoom()
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Source, in.SourceSeq = source.RoomIdentity, snapshot.LatestSeq
+	in.TeamID, in.LeadRole, in.WorkerRoles = "", "", nil
+	in.BranchScope, in.OperationScope = nil, nil
+	caller := agentCaller(snapshot.Members[0].AgentID, snapshot.Members[0].MembershipID)
+	access, _, _ := accessFixture(t)
+	m.config.access = access
+	token, revoke, err := access.issueExecution(executionBinding{ServiceInfo: svc.info, Caller: caller})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(revoke)
+	var mu sync.Mutex
+	var calls []launchAcceptanceCall
+	handler := access.wrap(m)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Host = "127.0.0.1:8088"
+		if !strings.HasPrefix(r.URL.Path, "/v1/collaboration/") {
+			handler.ServeHTTP(w, r)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, "body", 400)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		writer := &launchAcceptanceWriter{ResponseWriter: w, status: 200}
+		handler.ServeHTTP(writer, r)
+		mu.Lock()
+		calls = append(calls, launchAcceptanceCall{r.URL.Path, body, writer.status})
+		mu.Unlock()
+	}))
+	t.Cleanup(server.Close)
+	values := map[string]string{"TEAMX_ENDPOINT": server.URL, "TEAMX_ROOM_ID": svc.info.RoomID, "TEAMX_ROOM_INSTANCE": svc.info.RoomInstance, "TEAMX_SERVICE_EPOCH": svc.info.ServiceEpoch, "TEAMX_AGENT_ID": caller.ID, "TEAMX_MEMBERSHIP_ID": caller.MembershipID, "TEAMX_EXECUTION_TOKEN": token}
+	return m, in, dir, func(k string) string { return values[k] }, func() []launchAcceptanceCall {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]launchAcceptanceCall(nil), calls...)
+	}
+}
+
+func TestCollaborationLaunchRealDSH(t *testing.T) {
+	config, out := os.Getenv("TEAMX_COLLABORATION_LAUNCH_MODEL_CONFIG"), os.Getenv("TEAMX_COLLABORATION_LAUNCH_OUTPUT")
+	if config == "" {
+		t.Skip("opt-in real DSH launch acceptance; explicit model config and fresh output required")
+	}
+	if !filepath.IsAbs(config) || !filepath.IsAbs(out) {
+		t.Fatal("absolute config and fresh output required")
+	}
+	if err := os.Mkdir(out, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadStartupConfig(config, true)
+	if err != nil || cfg.Runtime == nil || cfg.Models == nil {
+		t.Fatal("runtime and model required", err)
+	}
+	entry, err := cfg.Models.resolve(modelSelection{Mode: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	credentials, err := newModelCredentials(filepath.Dir(config))
+	if err != nil {
+		t.Fatal(err)
+	}
+	credential, err := credentials.get(entry.CredentialRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary := productionFixtureCLI(t)
+	for _, mode := range []string{"ok", "empty"} {
+		for repeat := 1; repeat <= 3; repeat++ {
+			t.Run(fmt.Sprintf("%s/%d", mode, repeat), func(t *testing.T) {
+				runDir := filepath.Join(out, fmt.Sprintf("%s-%d", mode, repeat))
+				if err := os.Mkdir(runDir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				report := map[string]any{"status": "failed", "model": entry.ModelID, "scenario": mode, "repeat": repeat, "platform": "synthetic Scion subprocess and HTTP", "real_dsh": true, "remote_business_writes": 0, "runtime": cfg.Runtime.DSH}
+				defer func() {
+					data, _ := json.MarshalIndent(report, "", "  ")
+					_ = os.WriteFile(filepath.Join(runDir, "report.json"), data, 0600)
+				}()
+				human := "请为 https://scion.invalid/fixture/repo/issues/1 发起协作，最终集成任务是 #2，沿用已验证的 Scion 账号。只发布任务分支，不合入或部署。如仓库缺少可用基线，请明确报告并停止，不要初始化。"
+				m, in, nativeDir, env, calls := collaborationLaunchAcceptanceFixture(t, human)
+				if err := os.WriteFile(filepath.Join(nativeDir, "mode"), []byte(mode), 0600); err != nil {
+					t.Fatal(err)
+				}
+				opts := dsh.Options{BinaryPath: cfg.Runtime.DSH.BinaryPath, BinaryArgs: cfg.Runtime.DSH.BinaryArgs, Artifact: cfg.Runtime.DSH.Artifact, Workspace: runDir, StateDir: filepath.Join(runDir, "session"), Model: entry.materialize(), Credential: credential, ExecutionToken: env("TEAMX_EXECUTION_TOKEN"), Limits: dsh.Limits{TurnTimeout: 2 * time.Minute}, ToolEnv: map[string]string{"TEAMX_CLI": binary}}
+				for _, k := range []string{"TEAMX_ENDPOINT", "TEAMX_ROOM_ID", "TEAMX_ROOM_INSTANCE", "TEAMX_SERVICE_EPOCH", "TEAMX_AGENT_ID", "TEAMX_MEMBERSHIP_ID"} {
+					opts.ToolEnv[k] = env(k)
+				}
+				opts.Instructions = unifiedAgentGuide() + "\nYou are the original source DM member. Use the configured TEAMX_CLI for collaboration help, plan, launch, launch-status and send. Shell may format JSON/text inputs in temporary files. Never inspect unrelated files, environment, credentials or binaries, contact the network directly, delegate or make other platform writes. Input is an original human request with its genuine sequence supplied below. Publish the actual result to that human using send, then finish. Stop on a blocked repository; never initialize it. Preserve the original operation ID/input on uncertainty."
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+				defer cancel()
+				session, err := dsh.Open(ctx, opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				prompt := fmt.Sprintf("原 human 消息 seq=%d：%s\n已观察到的准确账号 platform_id=%s, platform_version=%d。请依据实际 CLI 帮助与 plan 结果完成原请求。", in.SourceSeq, human, in.PlatformID, in.PlatformVersion)
+				result, runErr := session.Run(ctx, prompt)
+				closeCtx, stop := context.WithTimeout(context.Background(), 20*time.Second)
+				closeErr := session.Close(closeCtx)
+				stop()
+				data, _ := json.MarshalIndent(result, "", "  ")
+				_ = os.WriteFile(filepath.Join(runDir, "result.json"), data, 0600)
+				observed := calls()
+				report["calls"] = observed
+				if runErr != nil || closeErr != nil {
+					t.Fatal("real DSH/cleanup", runErr, closeErr)
+				}
+				if result.ToolsTruncated {
+					t.Fatal("incomplete tool evidence")
+				}
+				planSeen, statusSeen := false, false
+				launchID := ""
+				var frozen json.RawMessage
+				launches := 0
+				for _, c := range observed {
+					if strings.HasSuffix(c.Path, "/plan") {
+						planSeen = true
+						if c.Status != 200 {
+							t.Fatal("model guessed invalid plan", c.Status)
+						}
+					}
+					if strings.HasSuffix(c.Path, "/launch-status") {
+						statusSeen = true
+						if c.Status != 200 {
+							t.Fatal("invalid status query")
+						}
+					}
+					if strings.HasSuffix(c.Path, "/overview") || strings.HasSuffix(c.Path, "/status") || strings.HasSuffix(c.Path, "/control") {
+						t.Fatal("source used a different role", c.Path)
+					}
+					if strings.HasSuffix(c.Path, "/launch") {
+						launches++
+						var q collaborationConversationRequest
+						if json.Unmarshal(c.Body, &q) != nil {
+							t.Fatal("invalid launch")
+						}
+						if q.Input.Root != in.Root || q.Input.Integration != in.Integration {
+							t.Fatal("model changed authorized task scope")
+						}
+						if launchID == "" {
+							launchID = q.OperationID
+							frozen = append([]byte(nil), c.Body...)
+						} else if q.OperationID != launchID || !bytes.Equal(frozen, c.Body) {
+							t.Fatal("model changed launch payload or ID")
+						}
+						if c.Status != 200 && (mode != "empty" || c.Status != 409) {
+							t.Fatal("invalid launch schema/authorization", c.Status)
+						}
+					}
+				}
+				if !planSeen {
+					t.Fatal("model did not use authoritative plan")
+				}
+				// Inspect complete command inputs alongside the authenticated HTTP trace.
+				for _, tool := range result.Tools {
+					if len(tool.Input) >= 2048 {
+						t.Fatal("truncated tool evidence")
+					}
+					var input struct {
+						Command string `json:"command"`
+					}
+					_ = json.Unmarshal([]byte(tool.Input), &input)
+					command := input.Command
+					if strings.Contains(tool.Output, "json: cannot unmarshal") || strings.Contains(tool.Output, "unknown field") {
+						t.Fatal("model guessed JSON schema")
+					}
+					if command == "" {
+						t.Fatalf("unexpected non-shell tool: %s", tool.Title)
+					}
+					// Role help is readable by the source; only actual requests above
+					// are subject to lead/worker/control admission. Match executable
+					// commands rather than words in help selectors or message bodies.
+					if regexp.MustCompile(`(?m)(^|[;&|])\s*(strings|objdump|nm|curl|wget|printenv|python3?|node)(\s|$)`).MatchString(command) {
+						t.Fatal("unrelated binary/network inspection")
+					}
+					if !strings.Contains(command, "TEAMX_CLI") {
+						t.Fatal("unrelated shell operation")
+					}
+				}
+				m.mu.Lock()
+				source, _ := m.runtimeServiceLocked(in.Source)
+				m.mu.Unlock()
+				snapshot, err := source.store.LoadRoom()
+				if err != nil {
+					t.Fatal(err)
+				}
+				feedback := ""
+				for _, message := range snapshot.Messages {
+					if message.Seq > in.SourceSeq && message.Author.Kind == "agent" {
+						feedback += "\n" + message.Text
+					}
+				}
+				if strings.TrimSpace(feedback) == "" || strings.Contains(strings.ToLower(feedback), "probe") || strings.Contains(feedback, "快照损坏") {
+					t.Fatal("missing or misleading human feedback")
+				}
+				report["human_feedback"] = feedback
+				// Background dispatch polls are independent writers of fixture logs.
+				// Join them before comparing files or asserting native Call settlement.
+				m.mu.Lock()
+				var polls []<-chan struct{}
+				for _, loop := range m.collaborationDispatchers {
+					loop.cancel()
+					polls = append(polls, loop.done)
+				}
+				m.mu.Unlock()
+				for _, done := range polls {
+					select {
+					case <-done:
+					case <-ctx.Done():
+						t.Fatal("fixture dispatcher did not settle")
+					}
+				}
+				m.mu.Lock()
+				count, operations := 0, len(m.index.WorkspaceOperations)
+				for _, e := range m.index.Rooms {
+					if e.Selection.Collaboration {
+						count++
+					}
+				}
+				pending := m.platformCalls.Len()
+				m.mu.Unlock()
+				if pending != 0 {
+					t.Fatal("unsettled native Call")
+				}
+				if mode == "empty" {
+					if count != 0 || operations != 0 || launches > 1 {
+						t.Fatal("empty baseline created/retried effects", count, operations, launches)
+					}
+					for _, word := range []string{"基线", "空仓库", "空库", "分支", "初始化"} {
+						if strings.Contains(feedback, word) {
+							report["blocked_feedback"] = true
+						}
+					}
+					if report["blocked_feedback"] != true {
+						t.Fatal("model did not explain missing baseline")
+					}
+					if _, err := os.Stat(filepath.Join(nativeDir, "clones")); !os.IsNotExist(err) {
+						t.Fatal("empty repository cloned", err)
+					}
+				} else {
+					report["model_queried_launch_status"] = statusSeen
+					if count != 1 || operations != 1 || launches == 0 {
+						t.Fatal("normal launch not verified", count, operations, launches, statusSeen)
+					}
+					v := launchStatusCLI(t, env, "--id", launchID)
+					if v.Status != "dispatch_enabled" || v.Room == nil || v.Workspace == nil || v.Control == nil {
+						t.Fatal(v)
+					}
+					before := launchStatusFiles(t, filepath.Join(m.store.dir, "rooms.json"), nativeDir)
+					var status bytes.Buffer
+					if err := runCollaborationCLI(t.Context(), []string{"launch-status", "--source-seq", fmt.Sprint(in.SourceSeq)}, nil, &status, io.Discard, env); err != nil {
+						t.Fatal(err)
+					}
+					var matches collaborationLaunchMatches
+					if json.Unmarshal(status.Bytes(), &matches) != nil || len(matches.Launches) != 1 || matches.Launches[0].LaunchID != launchID {
+						t.Fatal("source search lost original launch", status.String())
+					}
+					if !reflect.DeepEqual(before, launchStatusFiles(t, filepath.Join(m.store.dir, "rooms.json"), nativeDir)) {
+						t.Fatal("status wrote or contacted native process")
+					}
+				}
+				report["status"] = "passed"
+			})
+		}
+	}
+}

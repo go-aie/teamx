@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -29,9 +30,16 @@ func (b *preparationOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-type preparationExitError struct{ code int }
+type preparationExitError struct {
+	code   int
+	output []byte
+}
 
 func (e preparationExitError) ExitCode() int { return e.code }
+
+// Only isolated native preparation retains bounded stdout for error-envelope
+// classification. It is never part of Error(), API output, or persisted state.
+func (e preparationExitError) ExitOutput() []byte { return e.output }
 
 type preparationTrackerKey struct{}
 type preparationTracker func(string, int) error
@@ -52,9 +60,10 @@ func runPreparation(ctx context.Context, dir string, env map[string]string, exec
 }
 
 type preparationCommandOptions struct {
-	timeout     time.Duration
-	outputLimit int
-	isolated    bool
+	timeout             time.Duration
+	outputLimit         int
+	isolated            bool
+	retainFailureOutput bool
 }
 
 func runPreparationCommand(ctx context.Context, dir string, env map[string]string, options preparationCommandOptions, executable string, args ...string) ([]byte, error) {
@@ -97,7 +106,7 @@ func runPreparationCommand(ctx context.Context, dir string, env map[string]strin
 		return nil, err
 	}
 	if ctx.Err() != nil {
-		return nil, errors.New("workspace preparation timed out or cancelled; preserve and inspect target")
+		return nil, fmt.Errorf("workspace preparation stopped; preserve and inspect target: %w", ctx.Err())
 	}
 	if out.overflow {
 		return nil, errors.New("workspace preparation output exceeded limit")
@@ -105,7 +114,11 @@ func runPreparationCommand(ctx context.Context, dir string, env map[string]strin
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
-			return nil, preparationExitError{code: exit.ExitCode()}
+			var output []byte
+			if options.retainFailureOutput {
+				output = bytes.TrimSpace(out.buffer.Bytes())
+			}
+			return nil, preparationExitError{code: exit.ExitCode(), output: output}
 		}
 
 		return nil, errors.New("workspace preparation failed; preserve and inspect target")

@@ -110,7 +110,8 @@ func (m *roomManager) ensureWorkspaces(ctx context.Context, saved managedRoomCon
 				return filepath.Join(dir, filepath.FromSlash(relative)), nil
 			}
 			q := workspaceApplicationRequest(saved, initial)
-			return app.Prepare(ctx, host, q)
+			access, err := app.Prepare(ctx, host, q)
+			return access, workspaceDiagnostic(err)
 		}
 	}
 	return p.ensure(ctx, m.roomDir(saved.RoomID), saved, initial)

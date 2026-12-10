@@ -54,7 +54,17 @@ single-source enable must not silently awaken another dormant source.
 Independent selected sources accept --notification-channel CHANNEL and
 --notification-config JSON in complete mode. Use the exact native schema from
 platforms skill; configuration cannot select another account or target.
-Confirmed native selections may bind --selection-operation-id ID and --selection-result-version V with the original deterministic application operation ID. Inspect the existing member receipt before retry; selection acknowledgement does not apply configuration.
+Only a confirmed selection that supplies a complete native notification config
+may bind --selection-operation-id ID and --selection-result-version V, together
+with --notification-channel and --notification-config and the original deterministic
+application operation ID. These flags do not apply to Scion repository choices,
+Lark group ranges, GitLab project patches or account choices. Never combine them
+with --enabled or source/range/filter flags. For Scion, use the confirmed repository
+in the complete edit command above, without selection binding flags.
+Inspect the existing member receipt before retry; selection acknowledgement does
+not apply configuration. Invalid parameter combinations save no configuration;
+they do not indicate platform downtime. Timeouts and unknown/partial results need
+the original receipt and authoritative settings; never replace the ID or replay.
 Native scope, filter, ID and first-use rules are in the selected provider's complete platforms skill. Pending/errors use existing settings retry-apply recovery. Tools and external writes are separate.
 For pure switch recovery read platforms skill --topic notifications; for a card
 read platforms skill --topic selection. Complex edits use complete platforms skill.
@@ -151,7 +161,7 @@ func runPlatformMemberCLIWithCatalog(ctx context.Context, args []string, stdout,
 			}
 			return in.Selection
 		}
-		f.Func("selection-operation-id", "original confirmed selection ID; bind the native config receipt", func(v string) error { ref().OperationID = v; return nil })
+		f.Func("selection-operation-id", "confirmed complete native config selection ID only; not Scion/Lark/GitLab patches or account choices", func(v string) error { ref().OperationID = v; return nil })
 		f.Func("selection-result-version", "exact immutable selection result version", func(v string) error { n, e := strconv.ParseUint(v, 10, 64); ref().ResultVersion = n; return e })
 		settings := func() *memberNotificationSettings {
 			if in.Notification == nil {
@@ -240,6 +250,18 @@ func runPlatformMemberCLIWithCatalog(ctx context.Context, args []string, stdout,
 		}
 	}
 	if action == "notifications" {
+		if err := validatePlatformMemberSelectionInput(in); err != nil {
+			return err
+		}
+		if in.Selection != nil {
+			for name := range present {
+				switch name {
+				case "platform-id", "platform-version", "notification-version", "operation-id", "source-seq", "selection-operation-id", "selection-result-version", "notification-channel", "notification-config", "json":
+				default:
+					return invalidMemberSelectionCombination(name)
+				}
+			}
+		}
 		full := present["platform-version"] || present["notification-version"] || present["operation-id"]
 		if full {
 			for _, name := range []string{"platform-version", "notification-version", "operation-id"} {

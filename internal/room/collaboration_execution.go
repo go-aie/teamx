@@ -428,6 +428,10 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 			return collaboration.ExecutionView{}, e
 		}
 		if action == "status" {
+			if req.AssignmentID == "" {
+				m.mu.Unlock()
+				return collaboration.ExecutionView{}, missingCollaborationAssignment()
+			}
 			record, e := m.loadCollaborationExecution(req.RoomIdentity, req.AssignmentID)
 			m.mu.Unlock()
 			return record.View(), e
@@ -444,6 +448,9 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 		e = m.checkCollaborationHuman(req.ServiceEpoch, req.Caller)
 	} else {
 		e = m.checkToolMemberLocked(ctx, toolsRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller})
+	}
+	if e == nil && action == "status" && req.AssignmentID == "" {
+		e = missingCollaborationAssignment()
 	}
 	if e == nil && (!safeMembershipID(req.AssignmentID) || svc == nil || svc.collaborationRun == nil || rt.busy && !rt.resuming) {
 		e = ErrBusy

@@ -5,6 +5,7 @@ package room
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -86,7 +87,20 @@ func TestScionWorkspaceApplyThreeMembersAndLocalRevisit(t *testing.T) {
 
 func TestScionWorkspaceRefAndIdentityPreflight(t *testing.T) {
 	parallelFixtureTest(t)
-	for _, mode := range []string{"empty", "wrong", "missing-branch", "changed-account"} {
+	for mode, expected := range map[string]struct {
+		status int
+		reason string
+	}{
+		"empty":           {http.StatusConflict, "repository_empty"},
+		"wrong":           {http.StatusConflict, "repository_identity_changed"},
+		"missing-branch":  {http.StatusConflict, "branch_not_found"},
+		"changed-account": {http.StatusForbidden, "repository_identity_changed"},
+		"no-changeset":    {http.StatusConflict, "branch_without_changeset"},
+		"permission":      {http.StatusForbidden, "permission_denied"},
+		"read-failed":     {http.StatusInternalServerError, "repository_read_failed"},
+		"bad-schema":      {http.StatusInternalServerError, "repository_invalid_response"},
+		"truncated":       {http.StatusInternalServerError, "repository_read_incomplete"},
+	} {
 		t.Run(mode, func(t *testing.T) {
 			m, room, c, dir := scionWorkspaceManager(t)
 			req := scionWorkspaceRequest(m, room, c)
@@ -100,8 +114,9 @@ func TestScionWorkspaceRefAndIdentityPreflight(t *testing.T) {
 			}
 			before, _ := readManagedRoom(t, m, room)
 			r := managerHTTP(m, "/v1/workspace/apply", req)
-			if r.Code == 200 {
-				t.Fatal("accepted", mode)
+			var failure apiError
+			if r.Code != expected.status || json.Unmarshal(r.Body.Bytes(), &failure) != nil || failure.Reason != expected.reason || strings.Contains(r.Body.String(), "PRIVATE_") || failure.Outcome != "" {
+				t.Fatal(mode, r.Code, r.Body.String())
 			}
 			after, _ := readManagedRoom(t, m, room)
 			if !reflect.DeepEqual(before, after) || len(m.index.WorkspaceOperations) != 0 {

@@ -20,6 +20,7 @@ type requestDiagnostic struct {
 	cause           error
 	Message         string
 	Field           string
+	Reason          string
 	ExpectedVersion *uint64
 	ActualVersion   *uint64
 	Hint            string
@@ -29,6 +30,9 @@ func (e *requestDiagnostic) Error() string {
 	message := e.Message
 	if e.Field != "" {
 		message = e.Field + ": " + message
+	}
+	if e.Reason != "" {
+		message = e.Reason + ": " + message
 	}
 	if e.ExpectedVersion != nil {
 		message += fmt.Sprintf(" (expected=%d actual=%d)", *e.ExpectedVersion, *e.ActualVersion)
@@ -200,6 +204,15 @@ func prefixDiagnostic(err error, prefix string) error {
 // responses containing only code/error. No retries are performed here.
 func (e apiError) cliError() error {
 	message := e.Message
+	if e.Launch != nil {
+		// Preserve the bounded structured result in CLI errors, even if the
+		// underlying cause has no authored message.
+		data, _ := json.Marshal(e.Launch)
+		message += "; launch=" + string(data)
+	}
+	if e.Reason != "" {
+		message = e.Reason + ": " + message
+	}
 	if e.TaskID != "" {
 		message += "; task_id=" + e.TaskID
 	}
@@ -244,7 +257,9 @@ func configurationNotApplied(err error) error {
 	var d *requestDiagnostic
 	if errors.As(err, &d) {
 		copy := *d
-		copy.Outcome = "not_applied"
+		if copy.Outcome == "" {
+			copy.Outcome = "not_applied"
+		}
 		return &copy
 	}
 	return &requestDiagnostic{cause: err, Message: err.Error(), Outcome: "not_applied", Hint: "Inspect the exact target and account before reconciling the request."}

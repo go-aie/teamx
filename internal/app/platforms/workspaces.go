@@ -38,6 +38,7 @@ type WorkspaceRequest struct {
 type WorkspaceVerification struct {
 	ProjectID int64
 	Branch    string
+	Changeset string
 }
 
 type WorkspaceHost struct {

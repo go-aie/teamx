@@ -25,7 +25,11 @@ open(root+'/calls','a').write(json.dumps(args)+'\n')
 if args[:3]==['--json','repo','info']:
  print(json.dumps({'schema':'scion.cli.repo/v1','name':'wrong/repo' if mode=='wrong' else args[3],'default_branch':'main'}));sys.exit()
 if args[-2:]==['branch','ls']:
- print(json.dumps({'schema':'scion.cli.branches/v1','repo':'demo/teamx-demo','branches':[] if mode=='empty' else [{'name':'main','changeset':'c1'+'a'*64}]}));sys.exit()
+ if mode=='permission':
+  print(json.dumps({'schema':'scion.cli.error/v1','reason':'PERMISSION_DENIED','exit_code':5,'error':'PRIVATE_NATIVE_SECRET'}));print('PRIVATE_STDERR_SECRET',file=sys.stderr);sys.exit(5)
+ if mode=='read-failed':
+  print('PRIVATE_READ_SECRET');sys.exit(4)
+ print(json.dumps({'schema':'wrong-schema' if mode=='bad-schema' else 'scion.cli.branches/v1','repo':'demo/teamx-demo','branches':[] if mode in ['empty','truncated'] else [{'name':'main','changeset':'' if mode=='no-changeset' else 'c1'+'a'*64}],'truncated':mode=='truncated'}));sys.exit()
 assert args[0]=='clone'
 assert os.path.exists(args[2]+'.clone-pending')
 assert args[3:]==['--ref','main']

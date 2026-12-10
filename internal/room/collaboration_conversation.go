@@ -2,7 +2,7 @@ package room
 
 import (
 	"context"
-	"crypto/sha256"
+	"errors"
 	"fmt"
 	"time"
 
@@ -19,7 +19,7 @@ type collaborationConversationRequest struct {
 	TaskURL     string                 `json:"task_url,omitempty"`
 }
 
-func (m *roomManager) collaborationConversation(ctx context.Context, req collaborationConversationRequest, action string) (any, error) {
+func (m *roomManager) collaborationConversation(ctx context.Context, req collaborationConversationRequest, action string) (result any, resultErr error) {
 	m.mu.Lock()
 	if err := m.checkToolMemberLocked(ctx, toolsRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller}); err != nil {
 		m.mu.Unlock()
@@ -37,7 +37,7 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 	if action == "overview" {
 		defer m.mu.Unlock()
 		if c.Collaboration == nil || c.Collaboration.Definition.Lead != (MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}) {
-			return nil, ErrIdentity
+			return nil, &requestDiagnostic{cause: ErrIdentity, Reason: "not_collaboration_lead", Message: "overview is available only to this collaboration's lead", Hint: "Source Agents read collaboration launch-status --id LAUNCH_ID (or --source-seq SEQ) for their linked result; retain the same launch ID and input on uncertainty. status requires an exact Assignment ID; this denial does not indicate a damaged snapshot."}
 		}
 		base, err := m.readCollaborationLocked(req.RoomIdentity)
 		if err != nil {
@@ -74,7 +74,7 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 	if readErr == nil {
 		message, readErr = roomHumanMessage(snapshot, req.Input.SourceSeq)
 	}
-	if readErr != nil || action == "launch" && !safeMembershipID(req.OperationID) {
+	if readErr != nil || !roomVisible(message, req.Caller, true) || action == "launch" && !safeMembershipID(req.OperationID) {
 		m.mu.Unlock()
 		return nil, ErrIdentity
 	}
@@ -92,17 +92,70 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 		return nil, ErrRequest // Conversation starts use built-in responsibilities.
 	}
 	req.Input.Source = req.RoomIdentity
+	// Even an initialization/Workspace/control error may follow a catalog save.
+	// Re-read only the original receipt, never the create recovery path.
+	launchStage := "room_creation"
+	defer func() {
+		// A cross-ID admission conflict already carries the original receipt (or
+		// a source query for historical duplicates). Never replace it with an
+		// unknown projection of the rejected new ID or continue the old launch.
+		var conflict *collaborationLaunchError
+		if errors.As(resultErr, &conflict) {
+			return
+		}
+		m.mu.Lock()
+		e, saved, found, readErr := m.readCollaborationCreate(req.OperationID)
+		v := collaborationLaunchView{LaunchID: req.OperationID, SourceSeq: req.Input.SourceSeq, Status: "launch_unverified",
+			Effects:    collaborationLaunchEffects{Room: "unknown", Workspace: "unknown", Dispatch: "unknown"},
+			Query:      collaborationLaunchStatusQuery{OperationID: req.OperationID},
+			NextAction: "Read launch-status with the original ID before any retry. Retain the exact original launch input; never probe with a new ID."}
+		if found && readErr == nil && saved.Collaboration.Request.Source == req.RoomIdentity && saved.Collaboration.Request.SourceSeq == req.Input.SourceSeq {
+			v, readErr = m.collaborationLaunchViewLocked(e, saved)
+			if readErr != nil {
+				v.Status, v.Blocker = "launch_unverified", "saved_state_unavailable"
+				v.Effects.Workspace, v.Effects.Dispatch = "unknown", "unknown"
+			}
+		}
+		if resultErr != nil {
+			var preflight *collaborationRepositoryPreflightError
+			if !found && readErr == nil && errors.As(resultErr, &preflight) {
+				launchStage = "repository_preflight"
+				v.Status = "not_applied"
+				v.Effects = collaborationLaunchEffects{Room: "not_started", Workspace: "not_started", Dispatch: "not_started"}
+				v.NextAction = "Resolve the repository prerequisite under the original human authorization, then retry the same launch ID and input. No Room or Workspace was created."
+			}
+			v.FailedStage = launchStage
+			var diagnostic *requestDiagnostic
+			if errors.As(resultErr, &diagnostic) && diagnostic.Reason != "" {
+				v.Blocker = diagnostic.Reason
+			}
+			if errors.Is(resultErr, ErrCommitUnknown) {
+				v.Status, v.Blocker = "launch_unverified", "commit_unknown"
+				v.Effects.Workspace, v.Effects.Dispatch = "unknown", "unknown"
+			}
+		}
+		m.mu.Unlock()
+		if resultErr != nil {
+			resultErr = &collaborationLaunchError{cause: resultErr, Launch: v}
+		} else if readErr != nil {
+			resultErr = &collaborationLaunchError{cause: readErr, Launch: v}
+			result = nil
+		} else {
+			result = v
+		}
+	}()
 	room, err := m.createCollaboration(ctx, collaborationCreateRequest{ServiceEpoch: epoch, Caller: human, CreateID: req.OperationID, collaborationSelection: req.Input})
 	if err != nil {
 		return nil, fmt.Errorf("create linked collaboration: %w", err)
 	}
 	// Stable child operations reuse the original Workspace and dispatch owners;
 	// no second launch journal, worker pool or execution state machine is added.
-	sum := sha256.Sum256([]byte("collaboration-workspace\x00" + req.OperationID))
-	workspaceReq := workspaceApplyRequest{ServiceEpoch: epoch, Caller: human, RoomIdentity: room.RoomIdentity, OperationID: fmt.Sprintf("%x", sum[:16]), ExpectedVersion: 1, PlatformVersion: req.Input.PlatformVersion, Target: workspaceConfig{Root: "workspaces", Repository: &workspaceRepository{Kind: req.Input.Root.Provider, URL: req.Input.Root.Instance + "/" + req.Input.Root.Scope}, Binding: &workspaceBinding{Provider: req.Input.Root.Provider, URL: req.Input.Root.Instance, Project: req.Input.Root.Scope, PlatformID: req.Input.PlatformID}}}
+	workspaceReq := workspaceApplyRequest{ServiceEpoch: epoch, Caller: human, RoomIdentity: room.RoomIdentity, OperationID: collaborationLaunchWorkspaceID(req.OperationID), ExpectedVersion: 1, PlatformVersion: req.Input.PlatformVersion, Target: collaborationWorkspace(req.Input.Root, req.Input.PlatformID)}
+	launchStage = "workspace_verification"
 	if err := m.prepareWorkspacePlatform(ctx, &workspaceReq); err != nil {
 		return nil, fmt.Errorf("verify collaboration Workspace: %w", err)
 	}
+	launchStage = "workspace_reservation"
 	m.mu.Lock()
 	op, err := m.startWorkspaceApply(workspaceReq)
 	var prepared <-chan struct{}
@@ -115,6 +168,7 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 	}
 	// Join the existing owner for ordinary preparation instead of making the
 	// model poll. Long preparation/disconnects still retain the same receipt.
+	launchStage = "workspace_preparation"
 	if prepared != nil {
 		budget := time.NewTimer(45 * time.Second)
 		defer budget.Stop()
@@ -133,25 +187,13 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 		}
 	}
 	if op.Status != "completed" {
-		return struct {
-			Room   roomSummary `json:"room"`
-			Status string      `json:"status"`
-		}{room, "workspace_" + op.Status}, nil
+		return nil, nil
 	}
+	launchStage = "dispatch"
 	controlID := collaborationDerivedID("launch", req.OperationID, room.RoomInstance)
-	control, err := m.controlCollaboration(collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: room.RoomIdentity, ServiceEpoch: epoch}, Caller: human, OperationID: controlID, ExpectedRevision: 1, Action: "dispatch", Preset: collaborationWorkerID})
+	_, err = m.controlCollaboration(collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: room.RoomIdentity, ServiceEpoch: epoch}, Caller: human, OperationID: controlID, ExpectedRevision: 1, Action: "dispatch", Preset: collaborationWorkerID})
 	if err != nil {
 		return nil, fmt.Errorf("enable collaboration dispatch: %w", err)
 	}
-	status := "dispatch_enabled"
-	if control.Paused || control.DispatchPaused {
-		status = "dispatch_paused"
-	}
-	if control.Ended {
-		status = "ended"
-	}
-	return struct {
-		Room   roomSummary `json:"room"`
-		Status string      `json:"status"`
-	}{room, status}, nil
+	return nil, nil
 }

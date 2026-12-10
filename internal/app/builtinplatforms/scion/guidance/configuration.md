@@ -38,6 +38,16 @@ truncation means incomplete candidates. Use verified `draft.repository.name` and
 teamx platforms member notifications --platform-id ID --platform-version V --notification-version 0 --operation-id NOTIFICATION_STEP_ID --source-seq SEQ --enabled true --scion-repository OWNER/REPO --scion-object-type issue --scion-backfill-start RFC3339
 ```
 
+Use the exact observed notification version (explicit `0` only when absent).
+The repository card provides a partial choice, not a complete native notification
+config. Do not add `--selection-operation-id` or `--selection-result-version` to
+this command; those legacy flags bind complete native configs only. Keep the
+original human seq and stable notification step ID. `invalid_combination` /
+`not_applied` reports a rejected parameter combination with no configuration saved,
+not a Scion outage. Correct the command using the same observation; a timeout or
+unknown/partial result instead requires the original member status and settings
+before further writes. Acknowledging the card does not enable notifications/tools.
+
 Omit start for now, or use `--scion-backfill-seconds 86400` for the last day;
 never supply both. Interpret “today” as midnight in the user's timezone with an
 explicit RFC3339 offset/UTC. Only Issue creations still open when polled are

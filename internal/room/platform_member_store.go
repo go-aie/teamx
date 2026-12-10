@@ -89,11 +89,36 @@ func (m *roomManager) platformMemberPath(id string) string {
 	return filepath.Join(m.store.dir, "platform-member", id+".json")
 }
 
+func invalidMemberSelectionCombination(field string) error {
+	return &requestDiagnostic{
+		cause: ErrRequest, Field: field, Reason: "invalid_combination", Outcome: "not_applied",
+		Message: "selection binding (--selection-operation-id/--selection-result-version) requires a complete native notification config (--notification-channel and --notification-config); it cannot include --enabled, Scion repository patches, Lark ranges or GitLab project fields; no configuration was saved",
+		Hint:    "For Scion, use the confirmed repository in the existing complete edit command with the observed platform/notification versions, original source sequence and stable member operation ID, without selection binding flags. Read platforms skill for the provider's source-edit workflow. Selection acknowledgement does not apply configuration.",
+	}
+}
+
+// The legacy binding protocol accepts a complete native config, not a partial
+// repository/range/project result. Check this before reading accounts or receipts.
+func validatePlatformMemberSelectionInput(in platformMemberInput) error {
+	if in.Selection == nil {
+		return nil
+	}
+	plain := in
+	plain.Selection, plain.Notification = nil, nil
+	if in.Notification == nil || len(in.Notification.Config) == 0 || !reflect.DeepEqual(plain, platformMemberInput{PlatformID: in.PlatformID, PlatformVersion: in.PlatformVersion, NotificationVersion: in.NotificationVersion}) {
+		return invalidMemberSelectionCombination("selection")
+	}
+	if !validSelectionReference(in.Selection) {
+		return invalidField("selection", "provide both the original confirmed selection operation ID and its exact immutable result version")
+	}
+	return nil
+}
+
 func (m *roomManager) validPlatformMemberInput(kind string, in platformMemberInput) bool {
 	if in.Selection != nil {
 		plain := in
 		plain.Selection = nil
-		return kind == "notifications" && validSelectionReference(in.Selection) && in.Notification != nil && in.Enabled == nil && m.validPlatformMemberInput(kind, plain)
+		return kind == "notifications" && validatePlatformMemberSelectionInput(in) == nil && m.validPlatformMemberInput(kind, plain)
 	}
 	if in.Notification != nil {
 		plain := in

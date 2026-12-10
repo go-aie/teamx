@@ -19,3 +19,10 @@ When other repository providers are selected, keep `--provider scion` and the ex
 Scion account/source throughout this workflow. Scion creation identities and
 schema-4 notification fields do not apply to another provider. A Workspace retry
 uses its original operation and source; it never replays notification setup.
+
+A repository result is not a complete notification config. Apply authorized
+notification setup through the Scion complete member edit workflow, preserving
+observed versions; omit the legacy `--selection-operation-id` and
+`--selection-result-version` binding flags. Selection acknowledgement only marks
+the result handled. Report saved notifications and Workspace failure separately;
+use the existing Workspace retry for its failure without enabling notifications again.

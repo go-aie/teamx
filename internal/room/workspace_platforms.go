@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/platforms"
 )
 
 // Requires manager.mu. The caller supplies a validated effective Workspace or a
@@ -80,7 +83,6 @@ func (m *roomManager) prepareWorkspacePlatform(ctx context.Context, req *workspa
 	if err == nil && req.PlatformVersion != resolved.record.Version {
 		err = ErrConflict
 	}
-	verify := m.platformProject
 	m.mu.Unlock()
 	if err != nil {
 		return err
@@ -94,16 +96,9 @@ func (m *roomManager) prepareWorkspacePlatform(ctx context.Context, req *workspa
 	if !ok {
 		return ErrRequest
 	}
-	host := m.workspaceHost(resolved, m.platformWorkspaceExecute(req.RoomIdentity, normalized, runPreparation))
-	if app.Isolated {
-		host.Run = m.platformWorkspaceExecute(req.RoomIdentity, normalized, runIsolatedPreparation)
-	}
-	host.VerifyProject = func(ctx context.Context, project string) (int64, error) {
-		return m.verifyAccountProject(ctx, req.RoomIdentity, resolved.account, project, verify)
-	}
-	result, err := app.Verify(ctx, host, workspaceApplicationRequest(managedRoomConfig{RoomIdentity: req.RoomIdentity, Workspace: &normalized}, true))
+	result, err := m.verifyWorkspaceRepository(ctx, req.RoomIdentity, normalized, resolved, app)
 	if err != nil {
-		return fmt.Errorf("%w: repository or branch verification failed", err)
+		return err
 	}
 	if result.ProjectID > 0 && (normalized.Binding.ProjectID != 0 && normalized.Binding.ProjectID != result.ProjectID || saved.Workspace != nil && saved.Workspace.Binding != nil && saved.Workspace.Binding.PlatformID != "" && saved.Workspace.Binding.ProjectID != result.ProjectID) {
 		return ErrConflict
@@ -132,4 +127,33 @@ func (m *roomManager) workspacePlatformTargetLocked(w workspaceConfig, resolved 
 		w.Repository = &repo
 	}
 	return w, nil
+}
+
+// No target Room or Workspace operation is needed: owner may be the source
+// conversation. Both preflight and final admission use the same bounded read.
+func (m *roomManager) verifyWorkspaceRepository(ctx context.Context, owner RoomIdentity, w workspaceConfig, resolved projectPlatformResolution, app platforms.WorkspaceApplication) (platforms.WorkspaceVerification, error) {
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	run := runPreparation
+	if app.Isolated {
+		run = runIsolatedPreparation
+	}
+	host := m.workspaceHost(resolved, m.pinnedWorkspaceExecute(resolved, app, run))
+	m.mu.Lock()
+	verify := m.platformProject
+	m.mu.Unlock()
+	host.VerifyProject = func(ctx context.Context, project string) (int64, error) {
+		return m.verifyAccountProject(ctx, owner, resolved.account, project, verify)
+	}
+	result, err := app.Verify(ctx, host, workspaceApplicationRequest(managedRoomConfig{RoomIdentity: owner, Workspace: &w}, true))
+	if err != nil {
+		return result, fmt.Errorf("%w: repository or branch verification failed", workspaceDiagnostic(err))
+	}
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	if err := host.Check(); err != nil {
+		return result, err
+	}
+	return result, nil
 }

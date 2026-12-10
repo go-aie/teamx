@@ -2,12 +2,12 @@ package scion
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"github.com/go-aie/teamx/internal/platform/notification"
 	scionconfig "github.com/go-aie/teamx/internal/workspace/scion/config"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"unicode"
@@ -29,16 +29,19 @@ func workspaceApplication() *platforms.WorkspaceApplication {
 			return workspacescion.Adapter{Source: s, Run: workspace.Execute(run)}
 		},
 		Verify: func(ctx context.Context, h platforms.WorkspaceHost, q platforms.WorkspaceRequest) (platforms.WorkspaceVerification, error) {
-			branch, err := scion.VerifyRepository(ctx, h.Run, q.Binding.Project, q.Source.Branch)
+			baseline, err := scion.InspectRepository(ctx, h.Run, q.Binding.Project, q.Source.Branch)
 			if err != nil {
-				return platforms.WorkspaceVerification{}, h.Request
+				return platforms.WorkspaceVerification{}, err
 			}
-			return platforms.WorkspaceVerification{Branch: branch}, nil
+			return platforms.WorkspaceVerification{Branch: baseline.Branch, Changeset: baseline.Changeset}, nil
 		},
 		Prepare: func(ctx context.Context, h platforms.WorkspaceHost, q platforms.WorkspaceRequest) (workspace.Access, error) {
 			if q.Initial {
 				branch, err := scion.VerifyRepository(ctx, h.Run, q.Binding.Project, q.Source.Branch)
-				if err != nil || branch != q.Source.Branch {
+				if err != nil {
+					return workspace.Access{}, err
+				}
+				if branch != q.Source.Branch {
 					return workspace.Access{}, h.Conflict
 				}
 			}
@@ -77,7 +80,7 @@ func executeWorkspace(ctx context.Context, host platforms.WorkspaceHost, dir str
 		env[dep.OverrideEnvironment] = workspaceEnvironmentValue(execution.ProcessEnvironment, dep.OverrideEnvironment)
 	}
 	if !tool.ExecutableAvailable(execution.Executable) || !tool.DependenciesAvailable(execution) {
-		return nil, errors.New("cli_unavailable")
+		return nil, fmt.Errorf("cli_unavailable: %w", exec.ErrNotFound)
 	}
 	// Track version/identity processes as well as clone. All commands see the
 	// same pinned credentials; a profile replaced mid-call cannot switch users.
