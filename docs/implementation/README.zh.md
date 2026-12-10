@@ -61,6 +61,8 @@
 | [Gmail G0：官方 CLI 与部署合同](gmail-g0.zh.md) | 历史 CLI 路线评估；当前方案已转为 TeamX 原生 OAuth／REST，实际个人连接及读取见 G1a／G1b |
 | [仓库脱敏 S4：v0.0.5 发行](repository-sanitization-s4.zh.md) | S3 干净历史接续、8 包原生构建及下载复验、公开前源码／实际产物扫描、正式发行与临时凭据清理 |
 | [执行故障恢复与归属边界](execution-recovery.zh.md) | 观察容错、EOF 后自动恢复、真实 native／SRT 工具及内部子任务退出边界、局部索引与扫描对照；取消／结清屏障保留 |
+| [Scion 执行 R4.2：真实并行与故障组合](scion-execution-r42.zh.md) | 同一最终 Linux／SRT 候选 802.66 秒完整通过：双 Space 并行、慢准备续租、claim 失效结清、恢复、准确依赖原生集成、三份独立测试／完成、退役与稳定页面；内部 candidate 门禁移除，发行及日常服务采用另行处理 |
+| [Scion 执行 R4.1：多用户装配与单 worker 生命周期](scion-execution-r41.zh.md) | 候选能力、动态私有副本与原准备记录；正式 Linux／SRT 的单 worker 停止、暂停、续租、编码交付、恢复、独立测试、关闭及退役通过，R4.2 与日常服务采用另验 |
 | [Scion 执行 R3：首批组合与原流程回归](scion-execution-r3.zh.md) | 正式装配、回执身份与代理故障修复；Linux 并发／强杀、原 Session／保留 release 和双 Space 浏览器通过，Web 复用 R2.2 基线，日常服务未升级，R4 另验 |
 | [Scion 执行 R2.2：普通 Room 与产品闭环](scion-execution-r22.zh.md) | 隔离候选的成员 cwd、Scion 类型入口、原通知关联与真实开发／Review／浏览器组合通过；R2 完成，R3 与 Linux 协作另验 |
 | [Scion 执行 R2.1：Workspace 准备与基本恢复](scion-execution-r21.zh.md) | 候选私有根、最小授权、启动／结清回执、失败重试及基本恢复通过；真实产品闭环见 R2.2 |

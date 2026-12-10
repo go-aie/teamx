@@ -1037,9 +1037,15 @@ func (r *Runner) Close(ctx context.Context) error {
 	// that join. Repeated Close never replays an uncertain native transition.
 	var e error
 	r.mu.Lock()
+	settled := r.record.CanArchive()
 	retain := r.record.Paused && r.record.StopID == "" && !r.record.StopRequested && r.record.Phase != "stopping" && r.record.PendingAction != string(taskapi.Release) && r.record.PendingAction != string(taskapi.ReleaseSubmission) && !r.record.Terminal()
 	r.mu.Unlock()
-	if retain {
+	if settled {
+		// A durable terminal settlement may be restored after its member has
+		// retired. Do not settle that absent actor again or rewrite the
+		// business receipt. The original continuation owner still closes work.
+		e = r.closeWork(ctx)
+	} else if retain {
 		r.controlMu.Lock()
 		e = r.host.Settle(ctx)
 		if e == nil {

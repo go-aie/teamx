@@ -78,6 +78,11 @@ func TestScionRestrictedMemberWorkspaceTool(t *testing.T) {
 		}
 	}
 	before := len(calls)
+	if out, err := run(saved.Members[0], "--", "status"); err == nil {
+		t.Fatal("extra separator was admitted", out)
+	} else if message := out + err.Error(); !strings.Contains(message, "without an extra -- separator") || strings.Contains(message, "Outcome may be uncertain") {
+		t.Fatal("local argument rejection lost its actionable diagnosis", message)
+	}
 	for _, args := range [][]string{{"-C", "../other", "status"}, {"clone", "https://scion.invalid/other", "other"}, {"import", "other"}, {"login"}} {
 		if out, err := run(saved.Members[0], args...); err == nil {
 			t.Fatal("unmanaged command admitted", args, out)

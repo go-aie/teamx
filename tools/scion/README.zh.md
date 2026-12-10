@@ -63,7 +63,9 @@ bin/teamx-scion review comment --help
 
 Linux 多用户的已准入 Scion 调用由部署显式注入 SRT；缺少该能力时拒绝执行。需要额外 CA 时，部署可设置 `TEAMX_SCION_TLS_CA_FILE`，文件须已在受保护 release 的只读授权内。该隔离路径将 CA 传给 scn 的 `SCION_TLS_CA_FILE`，继续核验证书、主机名和部署批准的 origin；wrapper 的空凭据版本探测保持原规则。成员工具、账号查询、通知、服务私有 CLI 及其必要核验共用该隔离路径，见 [R1a.2 记录](../../docs/implementation/scion-execution-r1a2.zh.md)；操作者登录／检测保留原 native 路径。个人部署保持原环境规则。
 
-Linux amd64 standard＋SRT 的新构建可将普通 Room 的已准入成员工具绑定到一个显式初始化的受管 Scion 副本，执行显式 commit、任务分支 land 与 Review 创建／更新。业务命令复核原副本的仓库身份；version／whoami 仍使用本次私有材料，同伴副本、Space 根和原 profile 不授权。成员 `-C`、clone/import、Git 和 Linux 协作继续拒绝。沿原部署能力选择，无新增配置、缓存或个人版迁移要求；既有服务不自动升级，见 [R3 记录](../../docs/implementation/scion-execution-r3.zh.md)。
+Linux amd64 standard＋SRT 的新构建可将普通 Room 的已准入成员工具绑定到一个显式初始化的受管 Scion 副本，执行显式 commit、任务分支 land 与 Review 创建／更新。业务命令复核原副本的仓库身份；version／whoami 仍使用本次私有材料，同伴副本、Space 根和原 profile 不授权。成员 `-C`、clone/import 和 Git 继续拒绝。沿原部署能力选择，无新增配置、缓存或个人版迁移要求；既有服务不自动升级，见 [R3 记录](../../docs/implementation/scion-execution-r3.zh.md)。
+
+同一组合的新构建支持 Scion 协作的并行独立副本、准确依赖的原生 `cherry-pick`、任务分支发布、交付与退役。部署须具备真实 owner、有效 SRT、私有账号／成员目录命令及任务源必要能力，无新增用户开关。R4.1／R4.2 已通过，见 [R4.2 记录](../../docs/implementation/scion-execution-r42.zh.md)；完整代码评审／目标合入策略、正式发行及日常服务升级仍分别处理。
 
 独立运行由操作者明确提供 endpoint、Hub 和 profile。TeamX S2 在服务端约束连接身份与凭据目的地址；独立封装本身没有成员连接上下文。工具使用账号实际权限，不构成平台权限沙箱。不要把 shell 中已有的全局配置当作成员绑定。
 

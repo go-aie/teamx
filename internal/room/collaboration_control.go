@@ -68,6 +68,9 @@ func (m *roomManager) saveCollaborationControl(v collaborationControl) error {
 	return err
 }
 func (m *roomManager) collaborationStartAllowed(id RoomIdentity, task taskapi.TaskRef) error {
+	if !m.collaborationProviderAvailable(task.Provider) {
+		return hostToolUnavailable("managed_repository")
+	}
 	v, e := m.loadCollaborationControl(id)
 	if e != nil {
 		return e

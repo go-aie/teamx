@@ -45,7 +45,11 @@ func (m *roomManager) collaborationRepositoryPreflight(ctx context.Context, owne
 	w, err := normalizeWorkspace(collaborationWorkspace(root, platformID), true, m.platformCatalog)
 	var resolved projectPlatformResolution
 	if err == nil {
-		err = m.config.hostTools.checkRepository(&w)
+		if !m.collaborationProviderAvailable(root.Provider) {
+			err = hostToolUnavailable("managed_repository")
+		} else {
+			err = m.checkWorkspaceRepository(&w)
+		}
 	}
 	if err == nil {
 		m.mu.Lock()

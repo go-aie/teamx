@@ -228,7 +228,7 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 		m.mu.Unlock()
 		return roomSummary{}, taskapi.ErrUnsupported
 	}
-	if m.config.hostTools.restricted {
+	if !m.collaborationProviderAvailable(req.Root.Provider) {
 		m.mu.Unlock()
 		return roomSummary{}, hostToolUnavailable("managed_repository")
 	}

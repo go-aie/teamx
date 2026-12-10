@@ -19,7 +19,26 @@ import (
 func TestCollaborationUIMultiProjection(t *testing.T) {
 	m, req, f, refs := dispatchFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
 	dispatchControl(t, m, req, "dispatch", "ui-dispatch", 0)
-	waitDispatch(t, m, req, func(j collaborationJournal) bool { return len(j.Assignments) == 2 })
+	waitDispatch(t, m, req, func(j collaborationJournal) bool {
+		if len(j.Assignments) != 2 {
+			return false
+		}
+		svc, _ := m.runtimeServiceLocked(req.RoomIdentity)
+		if svc == nil {
+			return false
+		}
+		for _, a := range j.Assignments {
+			execution, err := m.loadCollaborationExecution(req.RoomIdentity, a.ID)
+			if err != nil || execution.HandoffSeq == 0 {
+				return false
+			}
+			agent, err := svc.store.LoadAgent(a.Worker)
+			if err != nil || agent.Turn == nil || agent.Turn.Status != "running" {
+				return false
+			}
+		}
+		return true
+	})
 	q := collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: req.RoomIdentity, ServiceEpoch: m.epoch, Caller: humanCaller, Task: refs[2]}}
 	v, err := m.collaborationProjection(q)
 	if err != nil || v.Stale || len(v.Tasks) != 4 || len(v.Tasks[3].Relations) != 1 || v.Tasks[3].Relations[0].Target.NativeID != "2" {

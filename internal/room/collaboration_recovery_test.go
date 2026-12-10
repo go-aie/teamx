@@ -269,3 +269,76 @@ func TestCollaborationRecoveryControlStopArchivesAndExplicitTaskContinue(t *test
 		t.Fatal("new task inherited old membership")
 	}
 }
+
+func TestCollaborationRecoveryOpensArchivedWorkersWithoutRevivingThem(t *testing.T) {
+	for _, unsettled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("unsettled=%t", unsettled), func(t *testing.T) {
+			m, room, req, dir := collaborationExecutionFixture(t, nil, nil)
+			started := collaborationExecutionOperation(t, m, "start", req)
+			waitCollaborationExecution(t, m, req, "needs_attention")
+			req.OperationID = "stop-for-archived-open"
+			stopped := collaborationExecutionOperation(t, m, "stop", req)
+			if !stopped.LocalSettled || stopped.Phase != "released" {
+				t.Fatal(stopped)
+			}
+			read := collaborationMemberOperation(t, m, "read", collaborationMemberTestRequest(m, room, ""))
+			retire := collaborationMemberTestRequest(m, room, "retire-for-archived-open")
+			retire.AssignmentID = req.AssignmentID
+			retire.ExpectedRevision = read.Revision
+			collaborationMemberOperation(t, m, "retire", retire)
+			root, catalog, config, factory := m.store.dir, m.platformCatalog, m.config, m.factory
+			if err := m.close(); err != nil {
+				t.Fatal(err)
+			}
+			restored := testManagerWithCatalog(t, root, nil, catalog)
+			restored.config, restored.factory = config, factory
+			restored.platformHTTP = m.platformHTTP
+			restored.config.access, _, _ = accessFixture(t)
+			if unsettled {
+				record, err := restored.loadCollaborationExecution(room.RoomIdentity, req.AssignmentID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				record.LocalSettled = false
+				if err := restored.saveCollaborationExecution(room.RoomIdentity, record); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := os.ReadFile(restored.collaborationExecutionPath(room.RoomIdentity, req.AssignmentID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls, _ := os.ReadFile(filepath.Join(dir, "task-calls"))
+			beginManagedOpen(t, restored, room, "reopen-archived")
+			opened := awaitLatestOpen(t, restored)
+			if unsettled {
+				if opened.Status != "failed" {
+					t.Fatal("unsettled archived execution admitted", opened)
+				}
+				return
+			}
+			if opened.Status != "completed" {
+				t.Fatal(opened)
+			}
+			restored.mu.Lock()
+			svc, _ := restored.runtimeServiceLocked(room.RoomIdentity)
+			restored.mu.Unlock()
+			run := svc.collaborationExecution(req.AssignmentID)
+			if run == nil || run.Admitted() || run.Snapshot().Assignment != started.Assignment || !svc.target(started.Assignment.Worker.MembershipID).IsZero() {
+				t.Fatal("archived worker was revived")
+			}
+			state, err := svc.store.LoadRoom()
+			if err != nil || len(state.Members) != 1 {
+				t.Fatal("archived member rejoined roster", err, state.Members)
+			}
+			after, err := os.ReadFile(restored.collaborationExecutionPath(room.RoomIdentity, req.AssignmentID))
+			if err != nil || string(before) != string(after) {
+				t.Fatal("settled execution was rewritten", err)
+			}
+			afterCalls, _ := os.ReadFile(filepath.Join(dir, "task-calls"))
+			if string(calls) != string(afterCalls) {
+				t.Fatal("archived restore replayed a native mutation")
+			}
+		})
+	}
+}

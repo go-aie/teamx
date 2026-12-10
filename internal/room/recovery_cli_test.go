@@ -50,7 +50,10 @@ func startRecoveryProcess(t *testing.T, ctx context.Context, binary, dir string,
 		}
 	})
 	if err := json.NewDecoder(pipe).Decode(p); err != nil {
-		t.Fatal("recovery readiness", err)
+		_ = p.cmd.Process.Kill()
+		_ = p.cmd.Wait()
+		p.waited = true
+		t.Fatal("recovery readiness", err, p.logs.String())
 	}
 	return p
 }

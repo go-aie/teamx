@@ -65,7 +65,9 @@ func (a Adapter) Clone(ctx context.Context, parent, target string, env map[strin
 	}
 	return nil
 }
-func (a Adapter) Configure(context.Context, string, bool, workspace.Access) error { return nil }
+func (a Adapter) Configure(_ context.Context, target string, initial bool, access workspace.Access) error {
+	return configureLocalExcludes(target, initial, access.RootIgnorePaths)
+}
 
 func (a Adapter) Check(_ context.Context, target string, initial bool) (bool, error) {
 	entries, err := os.ReadDir(target)

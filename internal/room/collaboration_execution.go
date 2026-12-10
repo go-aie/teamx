@@ -248,7 +248,10 @@ func (s *service) settleCollaborationWorker(ctx context.Context, id MemberIdenti
 	if e != nil {
 		return e
 	}
-	if exit.Reason != nil {
+	// An unhealthy Session may still carry the backend's verified physical
+	// settlement receipt. Stop may release its claim after joining tools; it
+	// never authorizes resuming that Session or retrying the interrupted work.
+	if !backendCleanupSettled(exit.Reason) {
 		return exit.Reason
 	}
 	if s.settleCollaborationTools != nil {
@@ -330,7 +333,7 @@ func (m *roomManager) startCollaborationExecution(req collaborationExecutionRequ
 		m.mu.Unlock()
 		return collaboration.ExecutionView{}, taskapi.ErrUnsupported
 	}
-	if m.config.hostTools.restricted {
+	if !m.collaborationProviderAvailable(d.Root.Provider) {
 		m.mu.Unlock()
 		return collaboration.ExecutionView{}, hostToolUnavailable("managed_repository")
 	}
@@ -477,7 +480,7 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 	if e == nil && action == "status" && req.AssignmentID == "" {
 		e = missingCollaborationAssignment()
 	}
-	if e == nil && (!safeMembershipID(req.AssignmentID) || svc == nil || svc.collaborationRun == nil || rt.busy && !rt.resuming) {
+	if e == nil && (!safeMembershipID(req.AssignmentID) || svc == nil || svc.collaborationRun == nil || rt.busy && !rt.resuming && (req.Caller.Kind != "agent" || !m.unchangedCollaborationMemberLocked(rt, MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}))) {
 		e = ErrBusy
 	}
 	if e != nil {
@@ -629,6 +632,9 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 
 func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionRequest, record collaboration.Execution, c managedRoomConfig, selected collaborationMemberRecord, rt *roomRuntime) (*service, *collaboration.Runner, error) {
 	d := c.Collaboration.Definition
+	if !m.collaborationProviderAvailable(d.Root.Provider) {
+		return nil, nil, hostToolUnavailable("managed_repository")
+	}
 	source, ok := m.platformCatalog.TaskSource(d.Root.Provider)
 	if !ok || source.Claims == nil || source.Deliveries == nil {
 		return nil, nil, taskapi.ErrUnsupported
@@ -708,6 +714,9 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 				return svc.checkSessionRecovery(selected.Worker)
 			},
 			CloseWork: func(ctx context.Context) error {
+				if selected.Phase == "archived" && record.CanArchive() {
+					return nil // The original retirement already closed this work.
+				}
 				if svc == nil {
 					return ErrBusy
 				}
@@ -915,6 +924,10 @@ func (m *roomManager) restoreCollaborationExecution(req collaborationExecutionRe
 		m.mu.Unlock()
 		return e
 	}
+	if !m.collaborationProviderAvailable(c.Collaboration.Definition.Root.Provider) {
+		m.mu.Unlock()
+		return hostToolUnavailable("managed_repository")
+	}
 	rt := m.reserveRuntimeLocked(req.RoomIdentity)
 	m.mu.Unlock()
 	// Store lock plus backend-owned process/action checks precede construction.
@@ -981,7 +994,36 @@ func (m *roomManager) recoverCollaborationOpen(id RoomIdentity, c managedRoomCon
 		_ = runner.Recover(rt.operationContext)
 	}
 	if svc == nil {
-		return nil, collaboration.ErrPrepared
+		// Once every worker is archived, the original terminal Runner still
+		// supplies the collaboration-mode marker and lead controls. Restore it
+		// without attaching its retired worker or reconciling settled work.
+		// Prepared reservations and any unsettled record retain the old gate.
+		var archived *collaborationMemberRecord
+		var terminal collaboration.Execution
+		for i := range j.Assignments {
+			selected := &j.Assignments[i]
+			if selected.Phase != "archived" {
+				return nil, collaboration.ErrPrepared
+			}
+			record, err := m.loadCollaborationExecution(id, selected.ID)
+			if errors.Is(err, os.ErrNotExist) {
+				continue // A preparation-only member never owned an execution.
+			}
+			if err != nil {
+				return nil, err
+			}
+			if !record.CanArchive() {
+				return nil, collaboration.ErrPrepared
+			}
+			archived, terminal = selected, record
+		}
+		if archived == nil {
+			return nil, collaboration.ErrPrepared
+		}
+		req := collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: id, ServiceEpoch: m.epoch}, Caller: Caller{Author: Author{Kind: "human", ID: terminal.Initiator}}, AssignmentID: archived.ID, OperationID: terminal.StartID}
+		var err error
+		svc, _, err = m.assembleCollaborationExecution(req, terminal, c, *archived, rt)
+		return svc, err
 	}
 	return svc, nil
 }

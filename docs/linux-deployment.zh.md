@@ -187,9 +187,11 @@ curl -fsS https://assistant.example.com/v1/access/method
 
 GitLab CLI 同样使用控制面绑定的 `teamx-gitlab` 与其同目录 `glab`；管理员覆盖分别为 `TEAMX_GITLAB_BIN`、`TEAMX_GLAB_BIN`，必须使用规范化绝对路径并重启服务。可用性检查与执行共享固定的原生路径，安装缺失或覆盖错误不回退到 PATH。CLI 故障只影响外部工具，HTTP 通知、账号核验与内置评论／回复继续使用原账号及权限。
 
-Scion 与飞书、GitLab 共用个人／多用户的平台目录，不再因部署模式拒绝连接。多用户 Scion 使用 Space 私有凭据，可接入账号、Issue 通知及远端 Issue／Review 工具；普通 Room 的受管 Scion 副本按下段的部署能力开放，Git 与 Linux 协作继续限制。新 standard 包包含固定原生 `scn 0.1.33`，服务绑定当前物理 release 中的程序，无需管理员另装。旧包仍须提供固定版本及可信程序路径；缺少程序时返回依赖不可用。各平台的真实账号验收与模块开放分别确认，旧 Session 的程序引用仍按原生命周期保留。
+Scion 与飞书、GitLab 共用个人／多用户的平台目录，不再因部署模式拒绝连接。多用户 Scion 使用 Space 私有凭据，可接入账号、Issue 通知及远端 Issue／Review 工具；普通 Room 和 Scion 协作的受管副本按下段的部署能力开放，Git 继续限制。新 standard 包包含固定原生 `scn 0.1.33`，服务绑定当前物理 release 中的程序，无需管理员另装。旧包仍须提供固定版本及可信程序路径；缺少程序时返回依赖不可用。各平台的真实账号验收与模块开放分别确认，旧 Session 的程序引用仍按原生命周期保留。
 
-新构建在 Linux amd64 standard＋有效 SRT、选入 Scion 且部署授权实际 Scion origin 时，沿原普通 Room 提供 Scion Workspace、独立成员 cwd 和通知仓库关联。执行能力绑定真实 User／Space 和当前受信服务 CLI；旧 Agent 的 DSH／CLI／Session 仍可保留旧 release，Scion 命令独立使用当前服务程序。无新增 Space 开关，缺能力即拒绝；Git 和 Linux 协作继续保持门禁。组合及恢复范围见 [R3 记录](implementation/scion-execution-r3.zh.md)，这不解除正式多用户发行门槛，也不安装、升级或重启既有服务。
+新构建在 Linux amd64 standard＋有效 SRT、选入 Scion 且部署授权实际 Scion origin 时，沿原普通 Room 提供 Scion Workspace、独立成员 cwd 和通知仓库关联。执行能力绑定真实 User／Space 和当前受信服务 CLI；旧 Agent 的 DSH／CLI／Session 仍可保留旧 release，Scion 命令独立使用当前服务程序。无新增 Space 开关，缺能力即拒绝，Git 仍受原限制。普通 Room 的组合及恢复范围见 [R3 记录](implementation/scion-execution-r3.zh.md)，这不解除正式多用户发行门槛，也不安装、升级或重启既有服务。
+
+同一组合已通过 R4.1／R4.2 的 Scion 协作验收，新构建移除了内部 candidate 门禁。创建、动态准备、启动、派发、恢复及页面选项共用原能力判断，要求真实 owner、SRT、私有临时根、账号／成员目录命令，以及 Claims／Deliveries／WorkspaceVersion；缺能力仍拒绝。双 Space 并行、慢准备续租、claim 失效结清、准确依赖集成、交付及退役的范围见 [R4.2 记录](implementation/scion-execution-r42.zh.md)。正式发行、完整打包／安装升级及 Mac／Linux 日常服务采用仍独立，本轮未升级或重启既有服务。
 
 恢复时先只读检查程序、原账号与权限，再观察原通知查询；采集仍可能等待原退避到期。若接入记录只有工具未完成，读取原 operation 并继续该步骤，不重建连接、订阅或重走 OAuth。`unknown/submission_unconfirmed` 保持原结果核对规则。[程序绑定的 3A 产物验收](implementation/platform-program-dependencies.zh.md#linux-安装产物验收3a)已固定候选归档与 SHA-256；[本轮 3B](implementation/platform-program-dependencies.zh.md#目标-linux-服务恢复3b)使用同一份包完成原生 Ubuntu 22.04／glibc 2.35 的 systemd 升级，原通知和成员工具恢复已确认。用户选择成员“开启工具”恢复，原 onboarding 未续跑；实际刷新、第三方写入及未检查的旧 Session 不计作通过。
 

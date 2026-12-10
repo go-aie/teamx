@@ -12,7 +12,13 @@ import (
 
 func processAdapter() *platforms.ProcessAdapter {
 	return &platforms.ProcessAdapter{
-		WorkspaceArguments: scion.WorkspaceArguments,
+		WorkspaceArguments: func(args []string) (bool, error) {
+			help, err := scion.WorkspaceArguments(args)
+			if err != nil {
+				return false, &platformtools.Diagnostic{Field: "args", Cause: err, Message: "use tools run ENTRY followed directly by native arguments, without an extra -- separator; -C, clone/import, login and configuration commands are unavailable"}
+			}
+			return help, nil
+		},
 		Program: func(e platforms.ConnectionEnvironment, d tool.Definition, _ bool) tool.Definition {
 			execution, _ := (Accounts{}).Program(e, nil)
 			return bindExecution(d, execution)

@@ -185,6 +185,10 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 		return err
 	}
 	definition := c.Collaboration.Definition
+	if !m.collaborationProviderAvailable(definition.Root.Provider) {
+		m.mu.Unlock()
+		return hostToolUnavailable("managed_repository")
+	}
 	source, ok := m.platformCatalog.TaskSource(definition.Root.Provider)
 	if !ok {
 		m.mu.Unlock()

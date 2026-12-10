@@ -23,7 +23,7 @@ func (m *roomManager) isolatedToolWorkspaceLocked(req toolsRequest, provider str
 	if err != nil {
 		return isolatedMemberCommand{}, err
 	}
-	if entry.Selection.Collaboration {
+	if entry.Selection.Collaboration && !m.collaborationProviderAvailable(provider) {
 		return isolatedMemberCommand{}, hostToolUnavailable("managed_repository")
 	}
 	saved, err := m.readWorkspaceRoomConfig(entry)

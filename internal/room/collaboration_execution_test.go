@@ -214,7 +214,24 @@ func collaborationTestAccept(t *testing.T, m *roomManager, req collaborationExec
 	accept.OperationID = "technical-" + req.OperationID
 	accept.ExpectedRevision = v.Revision
 	accept.Acceptance = &a
-	if _, err = m.collaborationExecutionOperation(context.Background(), accept, "acceptance"); err != nil {
+	for attempt := 0; attempt < 3; attempt++ {
+		_, err = m.collaborationExecutionOperation(context.Background(), accept, "acceptance")
+		if err == nil {
+			break
+		}
+		var rejected *requestDiagnostic
+		if !errors.As(err, &rejected) || rejected.Reason != collaboration.ReasonRevisionConflict || rejected.Outcome != "not_applied" {
+			t.Fatal(err)
+		}
+		// Maintenance may advance Revision after the read. Reassess only a
+		// confirmed local rejection, retaining the exact reviewed delivery.
+		current, readErr := m.collaborationExecutionOperation(context.Background(), req, "status")
+		if readErr != nil || current.DeliveryID != v.DeliveryID || current.DeliveryDigest != v.DeliveryDigest {
+			t.Fatal("reviewed delivery changed", readErr)
+		}
+		accept.ExpectedRevision = current.Revision
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	req.DeliveryID = v.DeliveryID

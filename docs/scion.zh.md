@@ -14,7 +14,9 @@ TeamX 支持原生 `scn` 或配套 `teamx-scion`，无需重新编译 TeamX。�
 
 多用户服务支持连接、成员工具及 Issue 新建通知。没有受管工作副本时，工具在私有目录执行远端 Issue／Review、whoami 与 repo ls/info/rules 命令，仓库使用 `--repo OWNER/REPO` 指定；宿主文件输入和工作副本命令不可用，Review 建议使用 `--suggest -` 从 stdin 提交。
 
-Linux amd64 standard＋SRT 的新构建可为普通 Room 显式初始化 Scion Workspace，并沿下文流程开发、发布任务分支及独立评审。每个成员的工具仅使用自己的受管副本，初始化与工具启用仍分别确认；`-C`、成员自行 clone/import、Git 和 Linux 协作继续拒绝。页面按实际可用类型提供仓库设置及原通知中的「同时设为工作仓库」。部署须选入 Scion、提供受保护的固定程序及私有临时根，并授权实际 Scion origin；缺少有效隔离能力时拒绝，没有 native 回退或 Space 开关。组合、恢复与采用边界见 [R3 记录](implementation/scion-execution-r3.zh.md)。既有服务需另行构建升级才采用，模块开放、原生程序安装与真实账号验收分别确认。
+Linux amd64 standard＋SRT 的新构建可为普通 Room 显式初始化 Scion Workspace，并沿下文流程开发、发布任务分支及独立评审。每个成员的工具仅使用自己的受管副本，初始化与工具启用仍分别确认；`-C`、成员自行 clone/import 和 Git 继续拒绝。页面按实际可用类型提供仓库设置及原通知中的「同时设为工作仓库」。部署须选入 Scion、提供受保护的固定程序及私有临时根，并授权实际 Scion origin；缺少有效隔离能力时拒绝，没有 native 回退或 Space 开关。普通 Room 的组合、恢复与采用边界见 [R3 记录](implementation/scion-execution-r3.zh.md)。既有服务需另行构建升级才采用，模块开放、原生程序安装与真实账号验收分别确认。
+
+同一组合的新构建现已支持 Scion 协作的动态独立副本、并行 worker、依赖后的自动集成、准确交付、暂停恢复和退役。准入使用原部署能力判断，须具备真实 owner、SRT、私有账号／成员目录命令及 Scion Claims／Deliveries／WorkspaceVersion，无新增用户开关。R4.1／R4.2 已通过，见 [R4.2 记录](implementation/scion-execution-r42.zh.md)。正式发行及 Mac／Linux 日常服务升级另行处理；完整代码评审与目标合入策略仍按其独立门槛判断。
 
 ### 2. 在页面配置 Scion 连接
 

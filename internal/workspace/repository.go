@@ -21,10 +21,11 @@ type Source struct {
 // Access contains public runtime references only. Author is a lazy platform
 // lookup; it must never return access material or be called during a revisit.
 type Access struct {
-	Env          map[string]string
-	ResourceDir  string // Immutable platform resources; no credentials.
-	Instructions string
-	Author       func(context.Context) (string, string, error)
+	RootIgnorePaths []string // Backend-created, root-relative artifacts, never credentials.
+	Env             map[string]string
+	ResourceDir     string // Immutable platform resources; no credentials.
+	Instructions    string
+	Author          func(context.Context) (string, string, error)
 }
 
 type Repository interface {

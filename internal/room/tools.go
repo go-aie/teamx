@@ -163,14 +163,14 @@ func (m *roomManager) checkToolMemberAdmissionLocked(ctx context.Context, req to
 		return ErrClosing
 	}
 	svc, rt := m.runtimeServiceLocked(req.RoomIdentity)
-	if m.busy || rt != nil && rt.busy && !rt.resuming {
+	id := MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}
+	if m.busy || rt != nil && rt.busy && !rt.resuming && !m.unchangedCollaborationMemberLocked(rt, id) {
 		return ErrBusy
 	}
 	if svc == nil || svc.closing.Load() || svc.restarting.Load() || req.ServiceInfo != svc.info || req.Caller.Kind != "agent" {
 		return ErrIdentity
 	}
 
-	id := MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}
 	if m.platformMemberChanges[id] {
 		return ErrBusy
 	}

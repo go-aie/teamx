@@ -303,7 +303,7 @@ func (m *roomManager) changeCollaborationMember(req collaborationMemberRequest, 
 	}
 	for _, a := range j.Assignments {
 		run, loadErr := m.loadCollaborationExecution(req.RoomIdentity, a.ID)
-		if loadErr == nil && a.ID == req.AssignmentID && action == "retire" && (!run.Terminal() || !run.LocalSettled || run.Phase == "submitted") {
+		if loadErr == nil && a.ID == req.AssignmentID && action == "retire" && !run.CanArchive() {
 			m.mu.Unlock()
 			return j.view(), ErrBusy
 		}
@@ -338,7 +338,7 @@ func (m *roomManager) changeCollaborationMember(req collaborationMemberRequest, 
 		m.mu.Unlock()
 		return j.view(), taskapi.ErrUnsupported
 	}
-	if m.config.hostTools.restricted {
+	if !m.collaborationProviderAvailable(c.Collaboration.Definition.Root.Provider) {
 		m.mu.Unlock()
 		return j.view(), hostToolUnavailable("managed_repository")
 	}
@@ -369,6 +369,7 @@ func (m *roomManager) changeCollaborationMember(req collaborationMemberRequest, 
 		}
 	}
 	rt := m.reserveRuntimeLocked(req.RoomIdentity)
+	rt.collaborationMemberOperation = j.Pending.OperationID
 	if rt.service == nil {
 		m.cancelPlatformCallsLocked(func(c *platformCall) bool { return c.owner == req.RoomIdentity })
 	}
@@ -492,8 +493,20 @@ func (m *roomManager) runCollaborationMember(e roomIndexEntry, j *collaborationJ
 		}
 	}
 	p := j.Pending
-	if p.Preparation != nil && !m.preparationSettled(p.Preparation) {
-		return ErrBusy
+	if p.Preparation != nil {
+		if !m.preparationSettled(p.Preparation) {
+			return ErrBusy
+		}
+		if err := m.cleanRecoveredPreparation(p.Preparation); err != nil {
+			return err
+		}
+		p.Preparation = nil
+		m.mu.Lock()
+		err := m.saveCollaborationJournal(*j)
+		m.mu.Unlock()
+		if err != nil {
+			return err
+		}
 	}
 	if p.Phase != "committing" {
 		if p.Action == "prepare" {
@@ -566,7 +579,7 @@ func (m *roomManager) runCollaborationMember(e roomIndexEntry, j *collaborationJ
 					if executionErr != nil && !errors.Is(executionErr, os.ErrNotExist) {
 						return executionErr
 					}
-					if executionErr == nil && (!run.Terminal() || run.Phase == "submitted" || !run.LocalSettled) {
+					if executionErr == nil && !run.CanArchive() {
 						return ErrBusy
 					}
 					if state.Turn != nil && executionErr != nil {
@@ -727,4 +740,30 @@ func applyCollaborationWorkspace(member managedMember, prepared preparedWorkspac
 		member.Instructions += "\n\n" + prepared.Instructions
 	}
 	return member
+}
+
+// A membership transaction owns only its changing member. Peers whose full
+// configuration survives both recorded rosters retain their admitted tools.
+// The runtime owner check prevents a stale journal from opening another gate.
+func (m *roomManager) unchangedCollaborationMemberLocked(rt *roomRuntime, id MemberIdentity) bool {
+	if rt == nil || rt.collaborationMemberOperation == "" {
+		return false
+	}
+	entry, err := m.workspaceRoom(id.RoomIdentity)
+	if err != nil {
+		return false
+	}
+	j, err := m.loadCollaborationJournal(id.RoomIdentity)
+	if err != nil || j.Pending == nil || j.Pending.OperationID != rt.collaborationMemberOperation || m.checkCollaborationJournal(entry, j) != nil {
+		return false
+	}
+	for _, before := range j.Pending.Before.Members {
+		if before.AgentID != id.AgentID || before.MembershipID != id.MembershipID {
+			continue
+		}
+		return slices.ContainsFunc(j.Pending.After.Members, func(after managedMember) bool {
+			return reflect.DeepEqual(before, after)
+		})
+	}
+	return false
 }

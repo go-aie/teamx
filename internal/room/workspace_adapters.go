@@ -111,6 +111,11 @@ func (m *roomManager) ensureWorkspaces(ctx context.Context, saved managedRoomCon
 			}
 			q := workspaceApplicationRequest(saved, initial)
 			access, err := app.Prepare(ctx, host, q)
+			if err == nil && m.config.hostTools.restricted {
+				if backend, ok := m.config.execution.(interface{ RepositoryExcludes() []string }); ok {
+					access.RootIgnorePaths = backend.RepositoryExcludes()
+				}
+			}
 			return access, workspaceDiagnostic(err)
 		}
 	}

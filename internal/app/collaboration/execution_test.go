@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -249,5 +250,31 @@ func TestExecutionDeliveryEmptyArraysSurviveReceiptReplay(t *testing.T) {
 	d.Dependencies = []taskapi.DependencyVersion{{Task: s.d.Integration, Commit: "other"}}
 	if err = r.Deliver(t.Context(), "delivery-empty-arrays", d); !errors.Is(err, taskapi.ErrConflict) {
 		t.Fatal("changed dependency accepted", err)
+	}
+}
+
+func TestExecutionClosePreservesRestoredTerminalSettlement(t *testing.T) {
+	for _, phase := range []string{"completed", "released", "rejected"} {
+		for _, settled := range []bool{false, true} {
+			t.Run(phase+fmt.Sprint("/settled=", settled), func(t *testing.T) {
+				var settlements, writes, closedWork atomic.Int32
+				source := &executionSource{}
+				r := executionFixture(t, source, ExecutionHost{CloseWork: func(context.Context) error { closedWork.Add(1); return nil }, Settle: func(context.Context) error { settlements.Add(1); return nil }, Save: func(Execution) error { writes.Add(1); return nil }})
+				r.mu.Lock()
+				r.record.Phase = phase
+				r.record.LocalSettled = settled
+				r.mu.Unlock()
+				if err := r.Close(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				expected := int32(1)
+				if settled {
+					expected = 0
+				}
+				if settlements.Load() != expected || writes.Load() != expected || closedWork.Load() != 1 || !r.closed.Load() || source.transitioned.Load() != 0 {
+					t.Fatal("terminal settlement changed", settlements.Load(), writes.Load(), source.transitioned.Load())
+				}
+			})
+		}
 	}
 }

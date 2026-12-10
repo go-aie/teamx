@@ -152,7 +152,7 @@ func (m *roomManager) attachCollaborationMember(id RoomIdentity, assignment stri
 func (s *service) retireCollaborationRuntime(ctx context.Context, a collaborationMemberRecord) error {
 	if r := s.collaborationExecution(a.ID); r != nil {
 		e := r.Snapshot()
-		if !e.Terminal() || !e.LocalSettled || e.Phase == "submitted" {
+		if !e.CanArchive() {
 			return ErrBusy
 		}
 		if err := r.Close(ctx); err != nil {

@@ -3,6 +3,7 @@ package room
 import (
 	"context"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -77,11 +78,44 @@ func TestFixtureProcess(t *testing.T) {
 	switch {
 	case len(args) > 0 && args[0] == "serve":
 		// Synthetic backends model business behavior without a real DSH session.
-		// This test-only binary injects its trusted HTTP boundary; the production
-		// executable has no flag or environment switch to disable access control.
+		// Their legacy native reads use a separate trusted test endpoint. Keep
+		// production startup, recovery and shutdown on the registered Space path;
+		// do not disable its identity boundary to expose the fixture protocol.
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		err = runServer(ctx, args[1:], os.Stdout, os.Stderr, serverOptions{create: newFixtureService, access: func(startupConfig, string) (*serverAccess, error) { return nil, nil }})
+		var native *httptest.Server
+		defer func() {
+			if native != nil {
+				native.Close()
+			}
+		}()
+		var info ServiceInfo
+		err = runServer(ctx, args[1:], os.Stdout, os.Stderr, serverOptions{create: func(dir, roomID string, config serviceConfig) (*service, error) {
+			native = httptest.NewUnstartedServer(nil)
+			config.endpoint = "http://" + native.Listener.Addr().String()
+			config.access = nil
+			svc, err := newFixtureService(dir, roomID, config)
+			if err != nil {
+				return nil, err
+			}
+			info = svc.info
+			native.Config.Handler = fixtureHTTPHandler(svc)
+			native.Start()
+			return svc, nil
+		}, ready: func(any) error {
+			return writeJSON(os.Stdout, struct {
+				ServiceInfo
+				Endpoint string `json:"endpoint"`
+			}{info, native.URL})
+		}, access: func(c startupConfig, endpoint string) (*serverAccess, error) {
+			c.Access.OperatorID = "owner_" + strings.Repeat("a", 32)
+			c.Access.LoginEnabled = new(false)
+			access, err := newServerAccess(c, endpoint)
+			if err == nil {
+				bindFixtureAccessSubject(access, humanOperator())
+			}
+			return access, err
+		}})
 	case len(args) > 0 && args[0] == "demo":
 		err = demo(args[1:], os.Stdout, os.Stderr)
 	default:

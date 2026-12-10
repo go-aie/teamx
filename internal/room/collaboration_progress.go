@@ -55,7 +55,7 @@ func (m *roomManager) refreshCollaborationProjection(ctx context.Context, req co
 			return nil, nil, ErrBusy
 		}
 		d := *base.Scope
-		if m.config.hostTools.restricted {
+		if !m.collaborationProviderAvailable(d.Root.Provider) {
 			return nil, nil, hostToolUnavailable("managed_repository")
 		}
 		source, ok := m.platformCatalog.TaskSource(d.Root.Provider)

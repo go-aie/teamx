@@ -19,14 +19,15 @@ const maxRoomOpens = 10000
 // mu protects the registry and each operation slot. A slot is reserved before
 // assembly; only its worker closes operationDone. Long work runs without mu.
 type roomRuntime struct {
-	service          *service
-	status           string
-	err              string
-	busy             bool
-	resuming         bool // initial scheduling may call tools before opening finishes
-	operationDone    chan struct{}
-	operationContext context.Context
-	operationCancel  context.CancelFunc
+	collaborationMemberOperation string // owner of the current membership transaction only
+	service                      *service
+	status                       string
+	err                          string
+	busy                         bool
+	resuming                     bool // initial scheduling may call tools before opening finishes
+	operationDone                chan struct{}
+	operationContext             context.Context
+	operationCancel              context.CancelFunc
 }
 
 // All helpers below require mu. Execution ownership and lifecycle exclusion
@@ -79,6 +80,7 @@ func (m *roomManager) finishRuntimeLocked(rt *roomRuntime, err error) {
 		rt.operationCancel()
 	}
 	rt.busy, rt.resuming = false, false
+	rt.collaborationMemberOperation = ""
 	rt.err = ""
 	if err != nil {
 		rt.status, rt.err = "failed", err.Error()

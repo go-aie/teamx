@@ -14,7 +14,7 @@ import (
 )
 
 // Repository kinds require both the selected platform and its verified command
-// capability. Restricted deployments retain the Git and collaboration gates.
+// capability. Restricted deployments retain the Git gate.
 func (m *roomManager) workspaceRepositoryKinds() []string {
 	kinds := []string{}
 	if !m.config.hostTools.restricted {
@@ -74,6 +74,26 @@ func (m *roomManager) workspaceCommandDirectory(owner RoomIdentity, path string)
 	saved, err := m.readWorkspaceRoomConfig(entry)
 	if err != nil {
 		return false
+	}
+	if saved.Collaboration != nil {
+		j, err := m.loadCollaborationJournal(owner)
+		if err != nil {
+			return false
+		}
+		if p := j.Pending; p != nil {
+			if !m.collaborationProviderAvailable(saved.Collaboration.Definition.Root.Provider) || m.checkCollaborationJournal(entry, j) != nil {
+				return false
+			}
+			if p.Action == "prepare" && p.Phase == "preparing" {
+				for _, a := range j.Assignments {
+					if a.ID == p.AssignmentID && a.Phase == "preparing" && filepath.Join(m.roomDir(owner.RoomID), a.Member.Workspace) == path {
+						return true
+					}
+				}
+			}
+			// Existing members retain their own tool authority while this new
+			// member is prepared. The preparer itself receives only the new path.
+		}
 	}
 	for _, member := range saved.Members {
 		if filepath.Join(m.roomDir(owner.RoomID), member.Workspace) == path {

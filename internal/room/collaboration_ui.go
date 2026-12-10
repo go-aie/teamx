@@ -97,10 +97,15 @@ func (m *roomManager) collaborationOptions(req collaborationUIRequest) (any, err
 		return nil, err
 	}
 	accounts := []managedPlatform{}
+	available := !m.config.hostTools.restricted
 	for _, c := range file.Platforms {
 		if _, ok := m.platformCatalog.TaskSource(c.Provider); !ok {
 			continue
 		}
+		if !m.collaborationProviderAvailable(c.Provider) {
+			continue
+		}
+		available = true
 		p, e := m.publicPlatformLocked(c.Platform)
 		if e != nil {
 			return nil, e
@@ -130,7 +135,7 @@ func (m *roomManager) collaborationOptions(req collaborationUIRequest) (any, err
 		Restricted      bool              `json:"restricted"`
 		DefaultParallel int               `json:"default_parallel"`
 		MaxParallel     int               `json:"max_parallel"`
-	}{accounts, binding, m.config.hostTools.restricted, collaboration.DefaultParallelWorkers, collaboration.MaxParallelWorkers}, nil
+	}{accounts, binding, !available, collaboration.DefaultParallelWorkers, collaboration.MaxParallelWorkers}, nil
 }
 
 func (m *roomManager) collaborationPreview(ctx context.Context, req collaborationUIRequest) (any, error) {

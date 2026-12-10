@@ -32,7 +32,7 @@ func WorkspaceArguments(args []string) (bool, error) {
 			continue
 		}
 		switch arg {
-		case "status", "diff", "log", "show", "commit", "branch", "switch", "land", "sync", "rebase", "resolve", "restore", "rev-parse", "issue", "review", "repo", "whoami", "version", "help":
+		case "status", "diff", "log", "show", "commit", "branch", "switch", "cherry-pick", "land", "sync", "rebase", "resolve", "restore", "rev-parse", "issue", "review", "repo", "whoami", "version", "help":
 			return Help(args), nil
 		default:
 			return false, failure("host_filesystem_unavailable")
