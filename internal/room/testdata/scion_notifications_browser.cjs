@@ -10,7 +10,9 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),path
    await page.locator('#member-notification-add-toggle').click();
    await page.locator(`#member-notification-add-options [data-platform-id="${input.platform_id}"]`).hover();
    await page.locator(`#member-notification-add-options [data-platform-id="${input.platform_id}"] [data-action="settings"]`).click();
-   await page.locator('#scion-repository-summary').click();await page.locator('#scion-repository-search').fill('OpenCSG/scion');await page.locator('#scion-repository-options input[value="OpenCSG/scion"]').check();await page.locator('#scion-advanced-settings > summary').click();await page.locator('#scion-backfill').selectOption('86400');
+   await page.locator('#scion-repository-summary').click();await page.locator('#scion-repository-search').fill(input.repository);
+   await page.locator(`#scion-repository-options input[value=${JSON.stringify(input.repository)}]`).check();
+   await page.locator('#scion-advanced-settings > summary').click();await page.locator('#scion-backfill').selectOption('86400');
    const verify=page.waitForResponse(r=>r.url().endsWith('/v1/platform/notifications/verify'));await page.locator('#scion-verify').click();assert.equal((await verify).status(),200);
    // This acceptance deliberately exercises real read-only notifications only.
    if(await page.locator('#scion-workspace-option').isVisible())await page.locator('#scion-workspace-enabled').uncheck();
@@ -19,14 +21,16 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),path
   await page.locator('#scion-advanced-settings').evaluate(e=>{e.open=true;});
   await page.locator('#scion-backfill-locked').waitFor({state:'visible'});
   assert.equal(await page.locator('#scion-backfill').isVisible(),false);
-  assert.equal(await page.locator('#scion-repository').isDisabled(),true);assert.equal(await page.locator('#scion-repository').inputValue(),'OpenCSG/scion');
+  assert.equal(await page.locator('#scion-repository').isDisabled(),true);assert.equal(await page.locator('#scion-repository').inputValue(),input.repository);
   assert.match(await page.locator('#notification-panel-workitems').textContent(),/不含评论、Review/);
   assert.equal(await page.locator('#notification-panel-gitlab').isVisible(),false);
   await page.screenshot({path:path.join(out,input.mode+'-desktop.png'),fullPage:true});
   await page.setViewportSize({width:390,height:844});
-  await page.locator('#room-menu-label').click();await page.locator('#conversation-open-details').click();
-  await page.locator('.member-summary').first().click();await page.locator('#agent-tab-platforms').click();
-  await page.getByRole('button',{name:'编辑 Scion 的通知设置',exact:true}).click();
+  if(!await page.locator('#notification-detail').isVisible()){
+   await page.locator('#room-menu-label').click();await page.locator('#conversation-open-details').click();
+   await page.locator('.member-summary').first().click();await page.locator('#agent-tab-platforms').click();
+   await page.getByRole('button',{name:'编辑 Scion 的通知设置',exact:true}).click();
+  }
   await page.locator('#notification-panel-workitems').waitFor({state:'visible'});assert.equal(await page.locator('#notification-detail').evaluate(e=>e.scrollWidth>e.clientWidth+1),false);
   await page.screenshot({path:path.join(out,input.mode+'-mobile.png'),fullPage:true});assert.deepEqual(errors,[]);
   console.log(JSON.stringify({browser:'Chromium',mode:input.mode,desktop:true,mobile:true,real_api:true,page_errors:errors}));

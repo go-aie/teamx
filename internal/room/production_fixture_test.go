@@ -19,6 +19,15 @@ var productionFixtureBuild struct {
 // the entire suite, including parallel tests and their subprocess cleanup.
 func productionFixtureCLI(t *testing.T) string {
 	t.Helper()
+	// Acceptance can exercise the exact extracted artifact against the original
+	// HTTP owners. Never rebuild and silently substitute a requested candidate.
+	if candidate := os.Getenv("TEAMX_TEST_CLI"); candidate != "" {
+		info, err := os.Stat(candidate)
+		if !filepath.IsAbs(candidate) || err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+			t.Fatal("TEAMX_TEST_CLI must be an absolute executable regular file")
+		}
+		return candidate
+	}
 	productionFixtureBuild.Do(func() {
 		productionFixtureBuild.dir, productionFixtureBuild.err = os.MkdirTemp("", "teamx-production-fixture-*")
 		if productionFixtureBuild.err != nil {

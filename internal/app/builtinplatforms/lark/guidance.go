@@ -28,7 +28,11 @@ var resolveHelp string
 var executeHelp string
 
 func platformGuidance() *guidance.Platform {
-	return &guidance.Platform{Label: "飞书", Summary: "会话消息、文档读取与已授权的消息发送。", Onboarding: &guidance.Onboarding{Label: "接入飞书", Request: "帮我接入飞书"}, Setup: map[string]string{
+	return &guidance.Platform{MemberExamples: []guidance.MemberExample{
+		{Action: "notifications", Summary: "Add a verified group, preserving the other saved settings.", Args: []string{"--platform-id", "ID", "--platform-version", "V", "--notification-version", "N", "--operation-id", "STEP_ID", "--source-seq", "SEQ", "--add-chat-id", "CHAT_ID"}},
+		{Action: "tool", Summary: "Initial tool setup for the exact verified account; saved grants can later use the short switch.", Args: []string{"--platform-id", "ID", "--platform-version", "V", "--operation-id", "TOOL_STEP_ID", "--source-seq", "SEQ", "--enabled", "true"}},
+		{Action: "notifications", Summary: "Add confirmed card groups with the original notification observation; preserve unrelated settings.", Args: []string{"--lark-from-selection", "PICK_ID", "--result-version", "RESULT_VERSION", "--source-seq", "SEQ", "--notification-version", "N", "--lark-selection-mode", "add"}},
+	}, Label: "飞书", Summary: "会话消息、文档读取与已授权的消息发送。", Onboarding: &guidance.Onboarding{Label: "接入飞书", Request: "帮我接入飞书"}, Setup: map[string]string{
 		"configuration": setupConfiguration,
 		"notifications": setupNotifications,
 		"tools":         setupTools,

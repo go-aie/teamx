@@ -33,10 +33,12 @@ func ReadPlatformSkill(topic string) ([]byte, error) {
 		parts = append(parts, "SKILL.md", "notifications.md", "tools.md", "member-recovery.md", "selection.md", "configuration.md")
 	case "notifications", "tools":
 		parts = append(parts, topic+".md", "member-recovery.md")
+	case "configuration":
+		parts = append(parts, "SKILL.md", "notifications.md", "tools.md", "member-recovery.md", "selection.md", "configuration.md")
 	case "selection":
 		parts = append(parts, "selection.md")
 	default:
-		return nil, fmt.Errorf("%w: unknown platform skill topic %q; use notifications, tools or selection, or omit --topic for the complete guide", fs.ErrNotExist, topic)
+		return nil, fmt.Errorf("%w: unknown platform skill topic %q; use configuration, notifications, tools or selection, or omit --topic for the complete guide", fs.ErrNotExist, topic)
 	}
 	var result bytes.Buffer
 	for _, part := range parts {

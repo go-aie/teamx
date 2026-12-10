@@ -15,6 +15,16 @@ import (
 
 func repositoryMemberApplication() *platforms.RepositoryMemberApplication {
 	return &platforms.RepositoryMemberApplication{
+		SelectionPatch: func(s platforms.SelectionEvidence) (*notification.RepositoryPatch, error) {
+			if s.Input.Kind != "repositories" || s.Status != "completed" || !validSelectionInput(s.Input) || !validSelectionDraft(s.Input, s.Draft) || !validSelectionResult(s) {
+				return nil, notification.ErrRequest
+			}
+			var repo scion.RepositoryEvidence
+			if s.Draft.Repository == nil || !platforms.DecodeSelectionValue(*s.Draft.Repository, &repo) || !repo.Valid() {
+				return nil, notification.ErrRequest
+			}
+			return &notification.RepositoryPatch{Repository: &repo.Name}, nil
+		},
 		Schema: 4, ValidPatch: settings.ValidMemberPatch, ValidReceipt: validRepositoryMemberReceipt,
 		CheckBinding: func(state notification.State, a registry.Account) (bool, error) {
 			s, ok := platforms.NotificationNative(state).(scion.State)

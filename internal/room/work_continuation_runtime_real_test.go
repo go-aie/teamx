@@ -71,6 +71,9 @@ func TestWorkContinuationRealRuntimeFailure(t *testing.T) {
 				for _, m := range q.Messages {
 					if strings.Contains(string(m.Content), "Input work continuation:") {
 						continuation = true
+						// Original-session resume retains earlier tool results.
+						// Script only the remaining work in the current wake.
+						tools = 0
 					}
 					if m.Role == "tool" {
 						tools++
@@ -236,7 +239,15 @@ func TestWorkContinuationRealRuntimeFailure(t *testing.T) {
 							} else {
 								oldDir = opts.StateDir
 							}
-							return dsh.Open(ctx, opts)
+							open := dsh.Open
+							if b.recover {
+								open = dsh.Resume
+							}
+							session, err := open(ctx, opts)
+							if err != nil {
+								return nil, err
+							}
+							return session, nil
 						}
 						m.Backend = b
 						return m
@@ -307,7 +318,7 @@ func TestWorkContinuationRealRuntimeFailure(t *testing.T) {
 			if err != nil || room.Members[0].ReadThrough != 1 {
 				t.Fatal("failure preceded formal confirmation", room, err)
 			}
-			var oldEvidence []byte
+			var oldEvidence, oldGuide []byte
 			if mode == "cli-restart" || mode == "instructions-upgrade" {
 				closeCtx, closeCancel := context.WithTimeout(context.Background(), 30*time.Second)
 				err := svc.close(closeCtx)
@@ -321,26 +332,44 @@ func TestWorkContinuationRealRuntimeFailure(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
+					oldGuide, err = os.ReadFile(filepath.Join(oldDir, "home", "AGENTS.md"))
+					if err != nil {
+						t.Fatal(err)
+					}
 					guide := dshAgentGuide
 					dshAgentGuide += "\nPublic instructions updated during isolated upgrade acceptance."
 					defer func() { dshAgentGuide = guide }()
 				}
 				start()
-				if mode == "instructions-upgrade" && (!svc.recovered[0].recovery || svc.recovered[0].backendResume || !strings.Contains(svc.recovered[0].blocked, "requires settled Session rotation")) {
-					t.Fatal("changed public instructions bypassed compatibility check", svc.recovered[0])
+				if mode == "instructions-upgrade" && (!svc.recovered[0].backendResume || svc.recovered[0].blocked != "") {
+					t.Fatal("guide-only update did not preserve original Session admission", svc.recovered[0])
 				}
 				if err := svc.resumeMembers(ctx); err != nil {
 					t.Fatal(err)
 				}
 			}
 			done := waitMember(t, ctx, svc.target(id.MembershipID), id, func(s MemberStatus) bool { return !s.Active && s.Agent.TurnNumber == 2 })
-			if done.Agent.Turn.Status != "completed" || done.Agent.Turn.WorkID != root || done.WorkContinuation != nil || done.CurrentGeneration == first.CurrentGeneration || opens.Load() != 2 {
+			wantRotation := mode != "instructions-upgrade"
+			if done.Agent.Turn.Status != "completed" || done.Agent.Turn.WorkID != root || done.WorkContinuation != nil || (done.CurrentGeneration != first.CurrentGeneration) != wantRotation || opens.Load() != 2 {
 				t.Fatal("real continuation failed", done, opens.Load())
 			}
 			if mode == "instructions-upgrade" {
 				after, err := os.ReadFile(filepath.Join(oldDir, "backend.json"))
-				if err != nil || !bytes.Equal(oldEvidence, after) {
-					t.Fatal("upgrade rewrote original backend evidence", err)
+				// Successful original-session resume consumes the stopped marker;
+				// the same live generation may update its runtime observations.
+				// Its native identity/configuration and frozen guide stay intact.
+				var beforeRef, afterRef struct {
+					SessionID    string `json:"sessionId"`
+					ConfigSHA256 string `json:"configSHA256"`
+					BinarySHA256 string `json:"binarySHA256"`
+					Workspace    string `json:"workspace"`
+				}
+				if err != nil || json.Unmarshal(oldEvidence, &beforeRef) != nil || json.Unmarshal(after, &afterRef) != nil || beforeRef != afterRef || beforeRef.SessionID == "" {
+					t.Fatal("guide update replaced original Session or configuration", err)
+				}
+				guide, err := os.ReadFile(filepath.Join(oldDir, "home", "AGENTS.md"))
+				if err != nil || !bytes.Equal(oldGuide, guide) {
+					t.Fatal("guide update rewrote frozen instructions", err)
 				}
 			}
 			effect, err := os.ReadFile(filepath.Join(workspace, "effect.txt"))

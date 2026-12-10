@@ -30,8 +30,24 @@ type Onboarding struct {
 // Metadata is readable before connecting and proves no readiness or authorization.
 // Onboarding requires an implemented connection path; descriptions alone grant none.
 type Platform struct {
-	Label      string
-	Summary    string
-	Setup      map[string]string
-	Onboarding *Onboarding
+	Label          string
+	Summary        string
+	Setup          map[string]string
+	Onboarding     *Onboarding
+	MemberExamples []MemberExample
+}
+
+// MemberExample describes an existing complete member command. Args are literal
+// argv, with named fixture placeholders; they are never evaluated as shell code.
+type MemberExample struct {
+	Action  string // notifications or tool
+	Summary string
+	Args    []string
+}
+
+func (e MemberExample) Topic() string {
+	if e.Action == "tool" {
+		return "tools"
+	}
+	return "configuration"
 }

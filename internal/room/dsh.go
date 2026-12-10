@@ -280,6 +280,7 @@ func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) 
 	component := dsh.Options{Execution: b.execution, ExecutionBinding: agent.ExecutionBinding{UserID: operator, SpaceID: space, MemberIdentity: opts.MemberIdentity, Generation: ref.Directory}, BinaryPath: p.BinaryPath, BinaryArgs: p.BinaryArgs, Artifact: p.Artifact, Workspace: p.Workspace,
 		StateDir: filepath.Join(filepath.Dir(opts.StatePath), ref.Directory), Instructions: instructions, Model: p.Model.Clone(), Environment: b.environment, ToolEnv: toolEnv, Limits: dsh.Limits{TextBytes: 64 << 10, TurnTimeout: b.turnTimeout}}
 	component.InputBridge = b.inputService != nil
+	component.ResumeFrozenInstructions = b.recover
 	if b.store.observe != nil {
 		component.ObserveActivity = func() { b.store.changed("activity", opts.MemberIdentity) }
 	}

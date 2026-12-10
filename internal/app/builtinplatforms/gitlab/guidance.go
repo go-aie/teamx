@@ -34,7 +34,12 @@ var resolveHelp string
 var executeHelp string
 
 func platformGuidance() *guidance.Platform {
-	return &guidance.Platform{Label: "GitLab", Summary: "个人待办、项目 Issue／MR 进展与已授权的项目操作。", Onboarding: &guidance.Onboarding{Label: "接入 GitLab", Request: "帮我接入GitLab"}, Setup: map[string]string{
+	return &guidance.Platform{MemberExamples: []guidance.MemberExample{
+		{Action: "notifications", Summary: "Apply confirmed project/filter; account and operation IDs are derived: omit their flags. Enable activity only if requested.", Args: []string{"--gitlab-from-selection", "PICK_ID", "--result-version", "RESULT_VERSION", "--source-seq", "SEQ", "--notification-version", "N", "--events-enabled", "true"}},
+		{Action: "notifications", Summary: "Enable personal to-dos only; false disables this source only.", Args: []string{"--platform-id", "ID", "--platform-version", "V", "--notification-version", "N", "--operation-id", "STEP_ID", "--source-seq", "SEQ", "--todos-enabled", "true"}},
+		{Action: "notifications", Summary: "Receive activity for the exact verified project.", Args: []string{"--platform-id", "ID", "--platform-version", "V", "--notification-version", "N", "--operation-id", "STEP_ID", "--source-seq", "SEQ", "--events-enabled", "true", "--project-id", "PROJECT_ID", "--project-path", "namespace/project"}},
+		{Action: "tool", Summary: "Initial tool setup for the exact verified account; saved grants can later use the short switch.", Args: []string{"--platform-id", "ID", "--platform-version", "V", "--operation-id", "TOOL_STEP_ID", "--source-seq", "SEQ", "--enabled", "true"}},
+	}, Label: "GitLab", Summary: "个人待办、项目 Issue／MR 进展与已授权的项目操作。", Onboarding: &guidance.Onboarding{Label: "接入 GitLab", Request: "帮我接入GitLab"}, Setup: map[string]string{
 		"configuration": setupConfiguration,
 		"notifications": setupNotifications,
 		"tools":         setupTools,

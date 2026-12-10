@@ -12,6 +12,9 @@ import (
 // family and its legacy member grammar. Native schema and evidence never become
 // a general form language or a second notification writer.
 type RangeNotification struct {
+	// SelectionPatch projects a confirmed group choice into the existing member
+	// patch. The CLI supplies an explicit add/replace intent; no binding is saved.
+	SelectionPatch func(SelectionEvidence, string) (json.RawMessage, error)
 	ConfigKey      string
 	Normalize      func(NotificationConfig) (NotificationConfig, error)
 	Defaults       func(string, int) NotificationConfig

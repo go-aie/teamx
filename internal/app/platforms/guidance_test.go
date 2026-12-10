@@ -141,3 +141,37 @@ func TestPlatformGuidanceOnboardingRequiresImplementedConnection(t *testing.T) {
 		}
 	}
 }
+
+func TestPlatformMemberExamplesPublicCloneAndProviderResources(t *testing.T) {
+	d := gitlabplatform.Definition()
+	c, err := platforms.NewCatalog(func() platforms.Definition { return d })
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := d.Guidance.MemberExamples[0].Args[1]
+	d.Guidance.MemberExamples[0].Args[1] = "MUTATED"
+	snapshot, _ := c.PlatformGuidance("gitlab")
+	snapshot.MemberExamples[0].Args[1] = "MUTATED_AGAIN"
+	defs := c.Definitions()
+	defs[0].Guidance.MemberExamples[0].Args[1] = "MUTATED_DEFINITION"
+	got, _ := c.PlatformGuidance("gitlab")
+	if got.MemberExamples[0].Args[1] != original {
+		t.Fatal("example argv escaped Catalog")
+	}
+	data, err := c.ReadPlatformSkillForProvider("configuration", "gitlab", nil)
+	if err != nil || !strings.Contains(string(data), got.MemberExamples[0].Command()) || strings.Contains(string(data), "MUTATED") {
+		t.Fatal(string(data), err)
+	}
+	disabled, err := c.ReadPlatformSkillForProvider("configuration", "gitlab", map[string]string{"gitlab": "DISABLED_DEPLOYMENT"})
+	if err != nil || !strings.Contains(string(disabled), "DISABLED_DEPLOYMENT") || strings.Contains(string(disabled), got.MemberExamples[0].Command()) {
+		t.Fatal(string(disabled), err)
+	}
+	if _, err := c.ReadPlatformSkillForProvider("configuration", "lark", nil); err == nil {
+		t.Fatal("unselected resource exposed")
+	}
+	d = gitlabplatform.Definition()
+	d.Guidance.MemberExamples[0].Action = "invented"
+	if _, err := platforms.NewCatalog(func() platforms.Definition { return d }); err == nil {
+		t.Fatal("unsupported use accepted")
+	}
+}

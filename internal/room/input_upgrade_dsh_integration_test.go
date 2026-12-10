@@ -138,7 +138,7 @@ func TestInputUpgradeRotatesSettledDSHContract(t *testing.T) {
 		t.Fatal(h.ctx.Err())
 	}
 	if opts.StateDir == filepath.Dir(oldBackendPath) || !opts.InputBridge || len(opts.MCPServers) != 1 ||
-		!strings.Contains(opts.Instructions, inputstream.Contract) || strings.Contains(opts.Instructions, "turn_number=current_turn") {
+		!strings.Contains(opts.Instructions, inputstream.Contract) || strings.Contains(opts.Instructions, "Inbox entry mode: "+mcpInboxContract) {
 		t.Fatal("recovered Session received wrong tool configuration", opts.StateDir)
 	}
 	select {

@@ -57,6 +57,7 @@ func (s *service) checkRuntimePreflightRecovery(ctx context.Context, b dshBacken
 		return err
 	}
 	if exists {
+		config.ResumeFrozenInstructions = true
 		if err := frozen.selectedFactory().CheckResumeConfig(launchOptions(config)); err != nil {
 			return err
 		}

@@ -77,6 +77,7 @@ func TestInputBridgeUpgradeRequiresSettledRotationForExistingPlainSession(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
+	opts.ResumeFrozenInstructions = true // Frozen prose cannot hide a changed bridge contract.
 	if err = CheckResumeConfig(opts); !errors.Is(err, ErrRecoveryUnsupported) {
 		t.Fatal("old retry bridge resumed silently", err)
 	}

@@ -23,6 +23,7 @@ import (
 )
 
 func Definition() platforms.Definition {
+	selectionExample := guidance.MemberExample{Action: "notifications", Summary: "Save the exact human-confirmed Gmail label selection, or return its original receipt; preserve frozen settings and paused intent.", Args: []string{"--from-selection", "PICK_ID", "--result-version", "RESULT_VERSION", "--source-seq", "SEQ"}}
 	return platforms.Definition{RecoverNotificationsOnStart: true,
 		Queries:       labelQueries(),
 		Selection:     labelSelection(),
@@ -48,8 +49,12 @@ func Definition() platforms.Definition {
 				}, Reads: platformtools.Reads{AccountMessages: messageReader(r), AccountTarget: targetReader(r)}}
 			},
 		},
-		Tool:     &platforms.Tool{Bind: func(h platformtools.Host) platformtools.Runtime { return reader{h} }, Definition: tool.Definition{Name: "gmail", Provider: "gmail", Description: "Gmail search, message and thread text; read only", InternalOnly: true}, Guidance: &guidance.Tool{Default: guidance.ToolText{Skill: toolSkill}}},
-		Guidance: &guidance.Platform{Label: "Gmail", Summary: "个人 Gmail 搜索、邮件与会话正文读取。支持按标签过滤 INBOX 新邮件通知，可在对话卡片及成员通知设置中搜索、多选标签，也可独立查询当前账号标签目录。", Onboarding: &guidance.Onboarding{Label: "接入 Gmail", Request: "帮我接入Gmail"}, Setup: map[string]string{"configuration": setupSkill, "notifications": notificationSkill, "tools": strings.ReplaceAll(toolSkill, "{{ENTRY}}", "ENTRY"), "selection": labelSelectionSkill}},
+		Tool: &platforms.Tool{Bind: func(h platformtools.Host) platformtools.Runtime { return reader{h} }, Definition: tool.Definition{Name: "gmail", Provider: "gmail", Description: "Gmail search, message and thread text; read only", InternalOnly: true}, Guidance: &guidance.Tool{Default: guidance.ToolText{Skill: toolSkill}}},
+		Guidance: &guidance.Platform{MemberExamples: []guidance.MemberExample{
+			{Action: "notifications", Summary: "Edit the independent messages source using its complete native config; preserve the observed subscription and reception start.", Args: []string{"--platform-id", "ID", "--platform-version", "V", "--notification-version", "N", "--operation-id", "STEP_ID", "--source-seq", "SEQ", "--notification-channel", "messages", "--notification-config", "CONFIG_JSON"}},
+			{Action: "tool", Summary: "Initial tool setup for the exact verified account; saved grants can later use the short switch.", Args: []string{"--platform-id", "ID", "--platform-version", "V", "--operation-id", "TOOL_STEP_ID", "--source-seq", "SEQ", "--enabled", "true"}},
+			selectionExample,
+		}, Label: "Gmail", Summary: "个人 Gmail 搜索、邮件与会话正文读取。支持按标签过滤 INBOX 新邮件通知，可在对话卡片及成员通知设置中搜索、多选标签，也可独立查询当前账号标签目录。", Onboarding: &guidance.Onboarding{Label: "接入 Gmail", Request: "帮我接入Gmail"}, Setup: map[string]string{"configuration": setupSkill, "notifications": notificationSkill, "tools": strings.ReplaceAll(toolSkill, "{{ENTRY}}", "ENTRY"), "selection": strings.ReplaceAll(labelSelectionSkill, "{{CONFIRMED_SELECTION_COMMAND}}", selectionExample.Markdown())}},
 	}
 }
 func messageReader(r *native.Reader) func(context.Context, registry.Account, platform.AccessCredential, http.RoundTripper, platformtools.MessageReadRequest) (json.RawMessage, error) {
@@ -240,6 +245,7 @@ func Declaration() account.Declaration {
 	// The public account projection supplies no notification Source. Its setup
 	// guidance must describe only capabilities present in this composition.
 	g := *d.Guidance
+	g.MemberExamples = []guidance.MemberExample{d.Guidance.MemberExamples[1]}
 	g.Summary = "个人 Gmail 只读工具与账号标签目录。"
 	g.Setup = map[string]string{
 		"configuration": "Gmail personal Desktop OAuth account and read-only tools. This account-only declaration supplies no notification source. Connect using platforms connect start --provider gmail --name Gmail --account-username EXPECTED_EMAIL --notifications=false --operation-id OPAQUE_ID --source-seq HUMAN_SEQ. The human imports the Google Desktop client and authorizes in the connection card. Never request tokens or client secrets in chat. Reuse the observed exact platform-id/platform-version; no automatic login or account switching. Discover labels using platforms gmail-labels --platform-id ID --platform-version V [--query NAME], independently of tool enablement. Linux multi-user is unavailable.",

@@ -18,22 +18,18 @@ teamx platforms connect start --provider gitlab --origin URL --name NAME --platf
 teamx platforms connect start --provider gitlab --origin URL --name NAME --application-id APP_ID --account-username USER --operation-id OP_ID --source-seq SEQ --message "请在下方卡片完成账号连接，完成后我会继续配置通知和工具。" --notify inbox
 ```
 
-A unique compatible application needs no redundant approval. For personal setup
-without a compatible choice, omit `--application-id`: the same operation returns
-application setup with official URL, callback, required api scope and compatibility.
-If the instance is unknown, also omit `--origin`; do not invent a placeholder or
-ask for application secrets in chat. The human may edit the card's instance until
-an application is bound for authorization. `configured_origin` in operation status
-records this choice separately from immutable start input; use the confirmed
-account/connection in the final receipt for subsequent configuration.
-Direct the human to the inline application form on the original message. The card
-and platform settings share the same application controls and import rules; the
-card handles instance entry, application choice/import and authorization without
-opening Settings. Never ask for Client ID/Secret in chat messages.
-An explicitly bound application cannot be silently replaced. Never collect browser
-secrets or authorization URLs. Recover the original operation after interruption;
-account mismatch/conflict must not select a replacement. Finish requested member
-steps before reporting onboarding complete.
+A unique compatible application needs no extra approval. Personal setup without
+one omits `--application-id`; the operation returns official URL, callback,
+required api scope and compatibility. Unknown instance also omits `--origin`;
+never invent values or request application secrets in chat. The human edits the
+instance until an application is bound. Status `configured_origin` records that
+choice separately from immutable input; subsequent steps use the final confirmed
+account/connection.
+Use the inline form on the original message for instance, application choice/import
+and authorization. It shares Settings controls/import rules without opening Settings.
+Never silently replace a bound application or collect browser secrets/authorization
+URLs. Recover the original operation after interruption; mismatch/conflict cannot
+select a replacement. Finish requested member steps before reporting completion.
 
 ## GitLab personal to-dos, project activity and filters
 
@@ -42,18 +38,11 @@ versions, desired config and per-source state. Version 0 with no collector IDs i
 an unsaved draft even if default switches are true. A saved version with pending
 sources/errors is partial application; use settings retry-apply, not a new save.
 
-```sh
-# Personal to-dos only; false disables this source only.
-teamx platforms member notifications --platform-id ID --platform-version V --notification-version N --operation-id STEP_ID --source-seq SEQ --todos-enabled true
-# Activity for one exact project verified under this account.
-teamx platforms member notifications --platform-id ID --platform-version V --notification-version N --operation-id STEP_ID --source-seq SEQ --events-enabled true --project-id PROJECT_ID --project-path namespace/project
-```
+Examples below also appear in `platforms member notifications --provider gitlab --help`.
 
-New personal subscriptions cover accessible projects from save time, leaving
-activity off. No Workspace/clone is needed and no separate Workspace to-do scope
-exists. Activity supports one project per member/account; another replaces it.
-Explain this for multiple-project requests. `--events-enabled false` disables
-activity while preserving personal to-dos. Total switches use the common command.
+Personal subscriptions cover accessible projects from save time with activity
+off; no Workspace is needed. Activity covers one project per member/account; choosing another replaces
+it. `--events-enabled false` preserves personal to-dos. Total switches use the common command.
 
 For a requested card, use selection directly. To resolve a named project for a
 configuration request, use `platforms projects --platform-id ID --platform-version
@@ -61,12 +50,18 @@ V --query NAME [--page-token PAGE]`. Follow numeric `next_page` until 0, includi
 empty pages; compare native id and full path_with_namespace. Use a project card
 for a real choice. Visibility does not grant business-write permission.
 
-Submit all requested source/filter edits together, preserving omitted fields and
-following shared dormant-source rules. Other providers' scope flags do not apply.
-Repeat filter flags: `--todo-reason mentioned|assigned|review_requested|other`,
-`--todo-type merge_request|work_item`, and
-`--event-type note|push|merge_request.opened|merge_request.merged|merge_request.closed`.
-An explicitly empty personal dimension selects none; empty event types means all
-activity. Retain the full chosen filter when replacing a draft. After a complex
-save, verify current config/project, baseline, untouched sources and no pending
-errors through member get.
+A confirmed project card can use the selection example below with the original
+member-get notification version (explicit 0 only if absent). It derives the
+account, project, optional card filter and stable operation ID. Omitted filter
+preserves it; explicit empty filter means all activity. Empty/account choices
+cannot apply. Draft replacements retain the full chosen filter.
+No source is enabled by selection alone; explicitly request
+`--events-enabled true` when needed. Omitted Todos stays paused.
+
+Combine requested source/filter edits once. Do not override card project/filter
+or mix binding flags. Other edits use the full command. Repeat `--todo-reason`
+(mentioned|assigned|review_requested|other), `--todo-type`
+(merge_request|work_item); empty selects none. Full commands also accept repeated
+`--event-type` (note|push|merge_request.opened|merge_request.merged|merge_request.closed);
+empty means all activity. Verify config, baseline, untouched sources and pending
+errors with member get; saved desired version is not collector application.

@@ -328,6 +328,7 @@ func (s *service) inspectBackendRecovery(opts SessionOptions, runner RunnerConfi
 				result.resume, result.recovery = false, false
 				result.blocked = "DSH recovery configuration unavailable: " + configErr.Error()
 			} else if config.BinaryPath != "" {
+				config.ResumeFrozenInstructions = true
 				if configErr = b.selectedFactory().CheckResumeConfig(launchOptions(config)); configErr != nil {
 					result.blocked = "DSH configuration requires settled Session rotation: " + configErr.Error()
 					result.resume = false

@@ -78,7 +78,12 @@ type Options struct {
 	Workspace    string
 	StateDir     string
 	Instructions string
-	Model        ModelConfig
+	// ResumeFrozenInstructions explicitly restores the original generation's
+	// materialized Instructions during Resume/CheckResumeConfig. The original
+	// complete configuration digest must still match. Open always uses Instructions.
+	// Callers changing an instruction-only execution contract must rotate instead.
+	ResumeFrozenInstructions bool
+	Model                    ModelConfig
 	// Credential is an immutable per-process binding. Nil retains the legacy
 	// environment path; an explicitly empty binding never falls back to it.
 	Credential  *Credential `json:"-"`

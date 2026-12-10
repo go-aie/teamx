@@ -14,7 +14,7 @@ import (
 	"github.com/go-aie/teamx/internal/platform/scion"
 )
 
-func enableScionNotificationWorkspaceFixture(t *testing.T, m *roomManager, dir string) *service {
+func enableScionNotificationWorkspaceFixture(t *testing.T, m *roomManager, dir string, factories ...func(string, string, serviceConfig) (*service, error)) *service {
 	t.Helper()
 	path := filepath.Join(dir, "scn")
 	data, err := os.ReadFile(path)
@@ -40,6 +40,9 @@ if args[0]=='clone':
 	}
 	m.config.endpoint, m.config.cliPath = "http://127.0.0.1:1", os.Args[0]
 	m.factory = controlledActivationFactory(nil, nil)
+	if len(factories) > 0 {
+		m.factory = factories[0]
+	}
 	// The notification fixture deliberately has no member actors. Assemble the
 	// controlled members here so the automatic binding can observe settled turns.
 	m.mu.Lock()

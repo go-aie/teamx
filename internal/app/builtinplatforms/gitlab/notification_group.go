@@ -31,7 +31,7 @@ func decodeGroupConfig(b []byte) (settings.NotificationConfig, error) {
 	return c, nil
 }
 func notificationGroup() *platforms.NotificationGroup {
-	return &platforms.NotificationGroup{Provider: "gitlab", Upgrade: upgradeGroupSettings, File: "gitlab-notifications.json", Path: "/v1/platform/gitlab/notifications", ViewKey: "gitlab", ListKey: "gitlab_platforms", MemberKey: "gitlab_notifications", Schema: 4, MemberPatch: decodeMemberPatch, Generation: groupGeneration, ValidateMemberInput: validGroupMemberInput, ValidateMemberProject: validGroupMemberProject, ConfigureMemberFlags: configureGroupMemberFlags, Channels: []string{"events", "todos"},
+	return &platforms.NotificationGroup{Provider: "gitlab", SelectionPatch: projectSelectionPatch, Upgrade: upgradeGroupSettings, File: "gitlab-notifications.json", Path: "/v1/platform/gitlab/notifications", ViewKey: "gitlab", ListKey: "gitlab_platforms", MemberKey: "gitlab_notifications", Schema: 4, MemberPatch: decodeMemberPatch, Generation: groupGeneration, ValidateMemberInput: validGroupMemberInput, ValidateMemberProject: validGroupMemberProject, ConfigureMemberFlags: configureGroupMemberFlags, Channels: []string{"events", "todos"},
 		Decode: func(b json.RawMessage) (platforms.NotificationGroupConfig, error) {
 			c, e := decodeGroupConfig(b)
 			if e != nil {

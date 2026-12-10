@@ -58,6 +58,12 @@ config.write_text('[server]\nlisten="127.0.0.1:0"\ndata_dir="./data"\nteams_dir=
 config.chmod(0o600)
 caller = {'kind': 'human', 'id': 'owner_11111111111111111111111111111111'}
 
+class APIError(RuntimeError):
+    def __init__(self, path, error):
+        self.status = error.code
+        self.body = json.load(error)
+        super().__init__(f'{path}: HTTP {self.status} {json.dumps(self.body)}')
+
 class Server:
     def __init__(self, number, extra=()):
         self.log_path = out / f'server-{number}.log'
@@ -70,6 +76,17 @@ class Server:
                 line = self.process.stdout.readline()
             assert line, self.log_path.read_text()
             self.ready = json.loads(line)
+            # Installation readiness supplies the endpoint; the live Room
+            # catalog owns the current service epoch, including after restart.
+            self.catalog_failure = None
+            try:
+                self.ready['service_epoch'] = self.request('/v1/rooms')['service_epoch']
+            except APIError as error:
+                # A missing codec now blocks activation of the whole Space
+                # before a Room can be opened. Positive starts must still work.
+                if tuple(extra) != ('--fixture-without-codec',) or error.status != 503 or error.body.get('code') != 'space_unavailable':
+                    raise
+                self.catalog_failure = error.body
         except BaseException:
             self.stop()
             raise
@@ -82,7 +99,7 @@ class Server:
             with urllib.request.urlopen(request, timeout=20) as response:
                 return json.load(response)
         except urllib.error.HTTPError as error:
-            raise RuntimeError(f'{path}: HTTP {error.code} {error.read().decode()}')
+            raise APIError(path, error)
 
     def command(self, **values):
         return dict(service_epoch=self.ready['service_epoch'], caller=caller, **values)
@@ -96,7 +113,7 @@ class Server:
             except RuntimeError as error:
                 # A source snapshot publication can briefly hold the existing
                 # Room change gate. Retry this exact open operation only.
-                if '"code":"busy"' not in str(error) or time.monotonic() >= deadline:
+                if not isinstance(error, APIError) or error.status != 409 or error.body.get('code') != 'busy' or time.monotonic() >= deadline:
                     raise
                 time.sleep(.05)
         while opened['status'] == 'running':
@@ -185,8 +202,12 @@ def body_digests():
 before = body_digests()
 server = Server(4, ['--fixture-without-codec'])
 try:
-    failed = server.open(identity, 'open-missing-codec')
-    assert failed['status'] == 'failed' and failed.get('error') == 'input_version_unsupported', failed
+    if server.catalog_failure is not None:
+        failed = dict(server.catalog_failure, stage='space_activation')
+        assert failed['code'] == 'space_unavailable', failed
+    else:
+        failed = server.open(identity, 'open-missing-codec')
+        assert failed['status'] == 'failed' and failed.get('error') == 'input_version_unsupported', failed
     assert body_digests() == before, 'missing codec changed saved bodies'
 finally:
     server.stop()

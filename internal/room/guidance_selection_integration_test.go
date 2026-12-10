@@ -80,6 +80,18 @@ func TestSelectedGuidanceThroughMemberResourcesAndOfflineHelp(t *testing.T) {
 				t.Fatal("shared help recommended a fixed provider", path, text)
 			}
 		}
+		var memberHelp bytes.Buffer
+		if err := runPlatformMemberCLIWithCatalog(t.Context(), []string{"member", "notifications", "--help-all"}, &memberHelp, &memberHelp, func(string) string { t.Fatal("offline help read context"); return "" }, nil, m.platformCatalog); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(memberHelp.String(), "--group-chat-id") != (tc.name == "full") || strings.Contains(memberHelp.String(), "--scion-repository") != (tc.name != "empty") {
+			t.Fatal("member help exposed unselected declarations", tc.name, memberHelp.String())
+		}
+		if tc.name != "full" {
+			if err := runPlatformMemberCLIWithCatalog(t.Context(), []string{"member", "notifications", "--provider", "lark", "--help"}, &memberHelp, &memberHelp, func(string) string { t.Fatal("unselected help read context"); return "" }, nil, m.platformCatalog); err == nil {
+				t.Fatal("uncompiled provider help accepted")
+			}
+		}
 		for _, op := range []string{"resolve", "execute"} {
 			var out, stderr bytes.Buffer
 			if err := runCLIWithCatalog(t.Context(), []string{"actions", op, "--help"}, nil, &out, &stderr, func(string) string { return "" }, m.platformCatalog); err != nil {
@@ -209,5 +221,55 @@ func TestPlatformCapabilitiesSharedByUIAgentListAndUsage(t *testing.T) {
 				t.Fatal("disabled platform recommends onboarding", expected)
 			}
 		})
+	}
+}
+
+func TestSelectedProviderConfigurationResources(t *testing.T) {
+	m, svc, member, _ := assistantConnectFixture(t)
+	client, endpoint := toolPipeServer(t, m)
+	env := cliToolEnv(endpoint, svc, member)
+	for _, provider := range []string{"scion", "lark", "gitlab"} {
+		for _, topic := range []string{"configuration", "notifications", "tools", "selection", ""} {
+			var out bytes.Buffer
+			args := []string{"skill", "--provider", provider}
+			if topic != "" {
+				args = append(args, "--topic", topic)
+			}
+			if err := runPlatformConnectWithClient(t.Context(), args, &out, &out, env, client); err != nil {
+				t.Fatal(err)
+			}
+			text := out.String()
+			for _, other := range []string{"Scion", "Feishu", "GitLab"} {
+				expected := map[string]string{"scion": "Scion", "lark": "Feishu", "gitlab": "GitLab"}[provider]
+				if strings.Contains(text, other) != (other == expected) {
+					t.Fatal("provider resource isolation", provider, topic, other)
+				}
+			}
+			if strings.Count(text, "# TeamX platform settings") != 1 || !strings.Contains(text, "latest human corrections and revocations") {
+				t.Fatal("shared boundary missing")
+			}
+			if topic == "configuration" {
+				g, _ := m.platformCatalog.PlatformGuidance(provider)
+				for _, e := range g.MemberExamples {
+					if !strings.Contains(text, e.Command()) {
+						t.Fatal("example differs from CLI help", provider, e.Command())
+					}
+				}
+			}
+		}
+	}
+	req := platformConnectRequest{ServiceInfo: svc.info, Caller: agentCaller(member.AgentID, member.MembershipID), Provider: "not-compiled", Topic: "configuration"}
+	if w := managerHTTP(m, "/v1/platforms/skill", req); w.Code != 400 {
+		t.Fatal("uncompiled provider", w.Code, w.Body.String())
+	}
+	m.config.setApplicationSource("gitlab", gitlaboauth.Disabled{})
+	req.Provider = "gitlab"
+	w := managerHTTP(m, "/v1/platforms/skill", req)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "GitLab is unavailable in this deployment") || strings.Contains(w.Body.String(), "connect start --provider gitlab") || strings.Contains(w.Body.String(), "--todos-enabled") {
+		t.Fatal("disabled deployment recommended configuration", w.Code, w.Body.String())
+	}
+	req.Caller = agentCaller("unrelated", member.MembershipID)
+	if w := managerHTTP(m, "/v1/platforms/skill", req); w.Code == 200 {
+		t.Fatal("resource crossed member identity")
 	}
 }

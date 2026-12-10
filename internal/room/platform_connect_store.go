@@ -21,6 +21,7 @@ type platformConnectInput = platforms.ConnectionInput
 type platformConnectRequest struct {
 	ServiceInfo
 	Caller        Caller                `json:"caller"`
+	Provider      string                `json:"provider,omitempty"`
 	Topic         string                `json:"topic,omitempty"`
 	OperationID   string                `json:"operation_id,omitempty"`
 	Message       string                `json:"message,omitempty"`

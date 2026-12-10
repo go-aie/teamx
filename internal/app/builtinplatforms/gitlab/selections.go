@@ -2,6 +2,7 @@ package gitlab
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform/gitlab"
+	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
@@ -145,4 +147,19 @@ func (a Accounts) SelectionQuery(ctx context.Context, access platforms.Selection
 
 func validMemberAccount(a registry.Account) bool {
 	return a.Identity.Provider == "gitlab" && a.Identity.Valid()
+}
+
+// projectSelectionPatch keeps an omitted filter distinct from an explicitly
+// empty filter (all activity). Selecting a project never enables either source.
+func projectSelectionPatch(s platforms.SelectionEvidence) (json.RawMessage, error) {
+	if s.Status != "completed" || s.Input.Kind != "projects" || !validSelectionInput(s.Input) || !validSelectionDraft(s.Input, s.Draft) || !validSelectionResult(s) || s.Draft.ProjectID <= 0 {
+		return nil, notification.ErrRequest
+	}
+	p := memberPatchWire{ProjectID: s.Draft.ProjectID, ProjectPath: s.Draft.ProjectPath}
+	if s.Draft.EventsFilter != nil {
+		if !platforms.DecodeSelectionValue(*s.Draft.EventsFilter, &p.EventsFilter) {
+			return nil, notification.ErrRequest
+		}
+	}
+	return json.Marshal(p)
 }

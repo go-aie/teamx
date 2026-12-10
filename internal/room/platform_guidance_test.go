@@ -193,8 +193,8 @@ func TestPlatformMemberHelpFocusesOnRequestedCommand(t *testing.T) {
 				t.Fatal("unfocused help", out.String())
 			}
 			if action == "notifications" {
-				for _, flag := range []string{"-enabled", "-private-chat-id", "-group-at-all", "-todos-enabled", "-event-type", "-notification-version"} {
-					if !strings.Contains(errs.String(), flag) {
+				for _, flag := range []string{"--enabled", "--notification-version", "--provider", "--help-all"} {
+					if !strings.Contains(out.String(), flag) {
 						t.Fatal("missing customization field", flag)
 					}
 				}

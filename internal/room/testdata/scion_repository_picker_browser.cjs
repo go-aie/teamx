@@ -50,10 +50,13 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
   await page.locator('#scion-repository-summary').click();await page.locator('#scion-save').click();await page.locator('#scion-repository').waitFor();
   assert.equal(await page.locator('#scion-repository').isDisabled(),true);assert.equal(await page.locator('#scion-repository-picker').isVisible(),false);
   await page.setViewportSize({width:390,height:844});
-  if(await page.locator('#workspace').evaluate(e=>!e.classList.contains('rooms-collapsed') && e.classList.contains('members-collapsed')))await page.locator('#room-list .room-choice[aria-current="true"]').click();
-  await page.locator('#room-menu-label').click();await page.locator('#conversation-open-details').click();
-  await page.locator('.member-summary').first().click();await page.locator('#agent-tab-platforms').click();
-  await page.getByRole('button',{name:'编辑 Scion 的通知设置',exact:true}).click();await page.locator('#scion-repository').waitFor();
+  if(!await page.locator('#notification-detail').isVisible()){
+   if(await page.locator('#workspace').evaluate(e=>!e.classList.contains('rooms-collapsed') && e.classList.contains('members-collapsed')))await page.locator('#room-list .room-choice[aria-current="true"]').click();
+   await page.locator('#room-menu-label').click();await page.locator('#conversation-open-details').click();
+   await page.locator('.member-summary').first().click();await page.locator('#agent-tab-platforms').click();
+   await page.getByRole('button',{name:'编辑 Scion 的通知设置',exact:true}).click();
+  }
+  await page.locator('#scion-repository').waitFor();
   assert.equal(await page.locator('#notification-detail').evaluate(e=>e.scrollWidth>e.clientWidth+1),false);
   if(out)await page.screenshot({path:path.join(out,'settings-mobile.png')});
   await page.setViewportSize({width:320,height:844});await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth);

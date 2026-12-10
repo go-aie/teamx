@@ -21,8 +21,11 @@ schema-4 notification fields do not apply to another provider. A Workspace retry
 uses its original operation and source; it never replays notification setup.
 
 A repository result is not a complete notification config. Apply authorized
-notification setup through the Scion complete member edit workflow, preserving
-observed versions; omit the legacy `--selection-operation-id` and
+notification setup through `platforms skill --provider scion --topic configuration`:
+prefer its `--scion-from-selection` example with the original human seq, exact
+`result_version` and explicitly observed notification version (0 if absent).
+The CLI derives account/repository/operation ID and submits the original patch.
+Without a card, the complete member edit remains available. Omit the legacy `--selection-operation-id` and
 `--selection-result-version` binding flags. Selection acknowledgement only marks
 the result handled. Report saved notifications and Workspace failure separately;
 use the existing Workspace retry for its failure without enabling notifications again.

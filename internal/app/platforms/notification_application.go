@@ -46,6 +46,9 @@ type NotificationApplication struct {
 // RepositoryMemberApplication is the adapter for the existing member wire
 // protocol. It is not a general repository notification configuration model.
 type RepositoryMemberApplication struct {
+	// SelectionPatch only projects a confirmed repository choice into the old
+	// patch. It creates no server-side selection binding or application state.
+	SelectionPatch func(SelectionEvidence) (*notification.RepositoryPatch, error)
 	Schema         int
 	ValidPatch     func(notification.RepositoryPatch) bool
 	ValidReceipt   func(RepositoryMemberReceipt) bool

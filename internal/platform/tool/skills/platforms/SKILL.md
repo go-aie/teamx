@@ -1,16 +1,18 @@
 # Connect platforms and configure member tools or notifications
 
-Use this guide for human requests to connect a selected platform or configure
-this member's notifications and tools. It needs no prior platform connection or
-tool binding. Read the known task directly: `platforms skill --topic notifications` for notification
-total switches, `platforms skill --topic tools` for member tool settings, or
-`platforms skill --topic selection` for cards and their results. Each topic is
-self-contained; no index or full-guide read is needed first. Reuse guidance already
-available; reading the complete guide supplies all three workflows. Interface questions use `"$TEAMX_CLI" skill usage`.
+For human requests to connect a selected platform or configure this member's tools
+and notifications; no prior connection/binding is needed. Read the known task
+directly: `platforms skill --topic notifications|tools|selection` (one topic).
+For a known provider, `platforms skill --provider PROVIDER --topic configuration`
+includes connection, source edits, tools, selection and shared authority/recovery.
+Reuse available guidance; no index/full-guide read is required. The full guide
+contains all workflows. Interface help: `"$TEAMX_CLI" skill usage`.
 
-Every `teamx` example means `"$TEAMX_CLI"`; replace placeholders with verified
-values. Connect/selection commands already return JSON. Use the relevant
-subcommand's `--help` for field details and settings for unsupported operations.
+Use `"$TEAMX_CLI"` for `teamx` examples; replace placeholders with verified values.
+Connect/selection return JSON; selection has no `--json`. Other commands follow
+their own `--help`. Provider filtering exists only in `platforms skill` and
+member `--help`, never `platforms list`; match its rows by provider. Use settings
+for unsupported operations.
 
 ## Choose the operation
 
@@ -36,6 +38,8 @@ For combined onboarding:
    result. Publish one concise outcome through `send`, naming your member,
    account and actual notification/tool outcomes, including partial success.
    Ordinary final output is private; omit internal IDs unless needed for recovery.
+   Quote `send --text` literally: backticks in double quotes execute commands.
+   After a committed send, never change its content and retry the same ID.
 
 Connection, subscription, tool binding and reminder rules are separate results;
 none proves event reception, reminder delivery or authority for business writes.
@@ -43,9 +47,11 @@ Partial success has no combined rollback; report each actual outcome.
 
 ## Connection lifecycle
 
-Each connection, selection and complex member step uses its own stable
-32-character hexadecimal operation ID and the original human source seq. Repeated
-identical ID/input recovers its receipt; changed input conflicts. Recover the
+Connections, selections and complete member edits use distinct 32-character hex
+operation IDs and the original human seq. Selection convenience commands derive
+IDs/account: omit `--operation-id`, `--platform-id`, `--platform-version`.
+`member status` accepts operation ID OR source seq, never both. Repeated identical
+ID/input recovers its receipt; changed input conflicts. Recover the
 original connection ID, or `connect status --source-seq SEQ`, before starting a
 replacement. Failed/partial reads do not establish absence. Newer human intent
 must be checked before continuing any asynchronous result.

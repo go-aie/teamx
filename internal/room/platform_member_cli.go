@@ -8,6 +8,7 @@ import (
 	"github.com/go-aie/teamx/internal/app/platforms"
 
 	"github.com/go-aie/teamx/internal/platform/notification"
+	"github.com/go-aie/teamx/internal/platform/tool"
 	"io"
 	"net/http"
 	"strconv"
@@ -18,7 +19,8 @@ const platformMemberHelp = `Usage:
   teamx platforms member notifications --platform-id ID --source-seq SEQ --enabled true|false
   teamx platforms member tool --platform-id ID --source-seq SEQ --enabled true|false
   teamx platforms member get --platform-id ID [--platform-version V]
-  teamx platforms member notifications --help
+  teamx platforms member notifications [--provider PROVIDER] --help
+  teamx platforms member notifications --help-all
   teamx platforms member tool --help
   teamx platforms member status --operation-id ID | --source-seq SEQ
 
@@ -40,7 +42,7 @@ func platformMemberActionHelp(action string) string {
 
 Pure switches observe current state and recover the original receipt in one call.
 Use the original human seq; do not generate an operation ID or first get/status.
-First enable follows the selected provider prerequisites in the complete platforms skill.
+First enable follows platforms skill --provider PROVIDER --topic configuration.
 Existing settings retain sources, filters and
 reception start. No source in saved settings requires an explicit source choice.
 Historical receipts describe that operation, not necessarily current settings.
@@ -51,23 +53,15 @@ Omitted source fields are preserved; first customization enables only requested
 sources. Explicit enabled false overrides source enables. Collect all fields for
 the same account/source in one operation. A pure switch may restore both sources;
 single-source enable must not silently awaken another dormant source.
-Independent selected sources accept --notification-channel CHANNEL and
---notification-config JSON in complete mode. Use the exact native schema from
-platforms skill; configuration cannot select another account or target.
-Only a confirmed selection that supplies a complete native notification config
-may bind --selection-operation-id ID and --selection-result-version V, together
-with --notification-channel and --notification-config and the original deterministic
-application operation ID. These flags do not apply to Scion repository choices,
-Lark group ranges, GitLab project patches or account choices. Never combine them
-with --enabled or source/range/filter flags. For Scion, use the confirmed repository
-in the complete edit command above, without selection binding flags.
-Inspect the existing member receipt before retry; selection acknowledgement does
-not apply configuration. Invalid parameter combinations save no configuration;
-they do not indicate platform downtime. Timeouts and unknown/partial results need
-the original receipt and authoritative settings; never replace the ID or replay.
-Native scope, filter, ID and first-use rules are in the selected provider's complete platforms skill. Pending/errors use existing settings retry-apply recovery. Tools and external writes are separate.
-For pure switch recovery read platforms skill --topic notifications; for a card
-read platforms skill --topic selection. Complex edits use complete platforms skill.
+Use --provider PROVIDER --help for that platform's registered fields and examples;
+--help-all displays every registered parameter. These help options perform no I/O.
+Read platforms skill --provider PROVIDER --topic configuration for a self-contained
+source-edit workflow. Only complete native config results support selection binding;
+partial scope choices use the provider's available CLI convenience or original
+complete edit command without binding flags.
+Invalid combinations save no configuration. Unknown/partial outcomes require the
+original member status and authoritative settings; never replace the ID to replay.
+Tools, Workspace and external writes have separate results and authority.
 
 Flags:
 `
@@ -75,8 +69,13 @@ Flags:
 		return "Usage: teamx platforms member get --platform-id ID [--platform-version V]\n\nOmit version to read current verified account/configuration; explicit V must be nonzero and current. This read creates no subscription, receipt or reception start.\n\nFlags:\n"
 	case "tool":
 		return `Usage:
-  teamx platforms member tool --platform-id ID --source-seq SEQ --enabled true|false
   teamx platforms member tool --platform-id ID --platform-version V --operation-id ID --source-seq SEQ --enabled true|false [--binding-revision N] [--action OP ...]
+  teamx platforms member tool --platform-id ID --source-seq SEQ --enabled true|false
+
+Initial setup: member get with binding_revision=0 and no saved binding requires
+complete setup (first line). Do not try the short switch to discover this prerequisite.
+Existing saved binding: the short switch (second line) restores its grants only.
+A completed setup receipt needs no extra restore under the same human source.
 
 The short switch restores only an exact saved binding and grants, with no get/status
 or client operation ID. Retain the original human seq. No saved binding, missing
@@ -114,6 +113,14 @@ func runPlatformMemberCLIWithCatalog(ctx context.Context, args []string, stdout,
 		}
 	}
 	var nativeFlags []func() *notification.RepositoryPatch
+	owners := map[string]string{}
+	provider := ""
+	help, helpAll := false, false
+	fromSelection := ""
+	fromScionSelection := ""
+	fromLarkSelection, larkSelectionMode := "", ""
+	fromGitLabSelection := ""
+	resultVersion := uint64(0)
 	var groupFlags []func() json.RawMessage
 	action := args[0]
 	args = args[1:]
@@ -130,7 +137,7 @@ func runPlatformMemberCLIWithCatalog(ctx context.Context, args []string, stdout,
 	f.SetOutput(stderr)
 	f.Usage = func() {
 		_ = writeOutput(stdout, []byte(platformMemberActionHelp(action)))
-		f.PrintDefaults()
+		writePlatformMemberFlags(stdout, f, owners, provider, helpAll, action, catalog)
 	}
 	req := platformMemberRequest{}
 	in := platformMemberInput{}
@@ -140,7 +147,7 @@ func runPlatformMemberCLIWithCatalog(ctx context.Context, args []string, stdout,
 		req.Input = &in
 	}
 	if action == "status" || action == "notifications" || action == "tool" {
-		f.StringVar(&req.OperationID, "operation-id", "", "stable configuration operation ID")
+		f.StringVar(&req.OperationID, "operation-id", "", "stable 32-character hexadecimal configuration operation ID")
 		f.Uint64Var(&req.SourceSeq, "source-seq", 0, "original human Room message sequence")
 	}
 	if action == "notifications" || action == "tool" {
@@ -155,13 +162,40 @@ func runPlatformMemberCLIWithCatalog(ctx context.Context, args []string, stdout,
 		})
 	}
 	if action == "notifications" {
+		if gitlabMemberSelectionApplication(catalog) != nil {
+			f.StringVar(&fromGitLabSelection, "gitlab-from-selection", "", "confirmed GitLab project selection ID; requires explicit --notification-version and --result-version; does not enable sources")
+		}
+		if larkMemberSelectionApplication(catalog) != nil {
+			f.StringVar(&fromLarkSelection, "lark-from-selection", "", "confirmed Feishu group selection ID; requires explicit --lark-selection-mode, --notification-version and --result-version")
+			f.StringVar(&larkSelectionMode, "lark-selection-mode", "", "add selected groups or replace the complete specified group list; required with --lark-from-selection")
+		}
+		if scionMemberSelectionApplication(catalog) != nil {
+			f.StringVar(&fromScionSelection, "scion-from-selection", "", "confirmed Scion repository selection ID; requires explicit --notification-version and --result-version")
+		}
+		for _, d := range catalog.Definitions() {
+			if d.Selection == nil || d.Selection.ResultOperation != "member" {
+				continue
+			}
+			for _, source := range d.Sources {
+				if a := source.Application; a != nil && a.SelectionConfig != nil && a.Settings != nil {
+					f.StringVar(&fromSelection, "from-selection", "", "confirmed native notification selection ID; derives the original complete request")
+					break
+				}
+			}
+			if f.Lookup("from-selection") != nil {
+				break
+			}
+		}
+		if f.Lookup("from-selection") != nil || f.Lookup("scion-from-selection") != nil || f.Lookup("lark-from-selection") != nil || f.Lookup("gitlab-from-selection") != nil {
+			f.Uint64Var(&resultVersion, "result-version", 0, "exact confirmed result version for a selection convenience command")
+		}
 		ref := func() *platforms.SelectionResultReference {
 			if in.Selection == nil {
 				in.Selection = &platforms.SelectionResultReference{}
 			}
 			return in.Selection
 		}
-		f.Func("selection-operation-id", "confirmed complete native config selection ID only; not Scion/Lark/GitLab patches or account choices", func(v string) error { ref().OperationID = v; return nil })
+		f.Func("selection-operation-id", "confirmed complete native config selection ID only; not partial scope patches or account choices", func(v string) error { ref().OperationID = v; return nil })
 		f.Func("selection-result-version", "exact immutable selection result version", func(v string) error { n, e := strconv.ParseUint(v, 10, 64); ref().ResultVersion = n; return e })
 		settings := func() *memberNotificationSettings {
 			if in.Notification == nil {
@@ -177,27 +211,12 @@ func runPlatformMemberCLIWithCatalog(ctx context.Context, args []string, stdout,
 			settings().Config = json.RawMessage(v)
 			return nil
 		})
-		for _, d := range catalog.Definitions() {
-			for _, source := range d.Sources {
-				if source.Application != nil && source.Application.LegacyMember != nil {
-					collect := source.Application.LegacyMember.ConfigureFlags(f)
-					nativeFlags = append(nativeFlags, collect)
-				}
-			}
-		}
-		for _, d := range catalog.Definitions() {
-			if d.NotificationGroup != nil {
-				groupFlags = append(groupFlags, d.NotificationGroup.ConfigureMemberFlags(f))
-			}
+		var err error
+		nativeFlags, groupFlags, owners, err = registerPlatformMemberFlags(f, catalog)
+		if err != nil {
+			return err
 		}
 		f.Uint64Var(&in.NotificationVersion, "notification-version", 0, "required observed exact subscription version (explicit 0 if absent)")
-		for _, d := range catalog.Definitions() {
-			for _, source := range d.Sources {
-				if source.Application != nil && source.Application.Range != nil {
-					groupFlags = append(groupFlags, source.Application.Range.ConfigureFlags(f))
-				}
-			}
-		}
 
 	}
 	if action == "tool" {
@@ -210,12 +229,37 @@ func runPlatformMemberCLIWithCatalog(ctx context.Context, args []string, stdout,
 			return err
 		})
 	}
+	f.StringVar(&provider, "provider", "", "help only: filter to a selected compiled provider")
+	f.BoolVar(&help, "help", false, "show help without credentials or network")
+	f.BoolVar(&help, "h", false, "show help")
+	f.BoolVar(&helpAll, "help-all", false, "show every registered parameter")
 	_ = f.Bool("json", true, "JSON output")
 	if err := f.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return nil
 		}
 		return err
+	}
+	if provider != "" {
+		found := false
+		for _, d := range catalog.Definitions() {
+			found = found || d.Type.Provider == provider
+		}
+		if !found {
+			return invalidField("provider", "provider is unavailable in this build")
+		}
+	}
+	if f.NArg() != 0 {
+		return ErrRequest
+	}
+	if help || helpAll {
+		f.Usage()
+		return nil
+	}
+	providerPresent := false
+	f.Visit(func(v *flag.Flag) { providerPresent = providerPresent || v.Name == "provider" })
+	if providerPresent {
+		return invalidField("provider", "--provider is for help only; writes use the exact platform-id")
 	}
 	for _, collect := range groupFlags {
 		if err := json.Unmarshal(collect(), &in); err != nil {
@@ -234,6 +278,100 @@ func runPlatformMemberCLIWithCatalog(ctx context.Context, args []string, stdout,
 	}
 	present := map[string]bool{}
 	f.Visit(func(f *flag.Flag) { present[f.Name] = true })
+	scionSelectionMode := present["scion-from-selection"]
+	larkSelection := present["lark-from-selection"] || present["lark-selection-mode"]
+	gitlabSelection := present["gitlab-from-selection"]
+	selectionMode := present["from-selection"] || present["result-version"] && !scionSelectionMode && !larkSelection && !gitlabSelection
+	if gitlabSelection {
+		for name := range present {
+			switch name {
+			case "gitlab-from-selection", "result-version", "source-seq", "notification-version", "enabled", "events-enabled", "todos-enabled", "todo-reason", "todo-type", "json":
+			default:
+				return &requestDiagnostic{cause: ErrRequest, Field: name, Reason: "invalid_combination", Outcome: "not_applied", Message: "--gitlab-from-selection derives the account, project, card event filter and operation ID; retain --notification-version and explicitly request source changes"}
+			}
+		}
+		if !tool.OpaqueID(fromGitLabSelection) {
+			return invalidField("gitlab-from-selection", "provide the original confirmed GitLab project selection ID")
+		}
+		if !present["result-version"] || resultVersion != 1 {
+			return invalidField("result-version", "provide the exact immutable result version (1)")
+		}
+		if req.SourceSeq == 0 {
+			return invalidField("source-seq", "provide the original human source sequence")
+		}
+		if !present["notification-version"] {
+			return invalidField("notification-version", "retain the exact member get observation; explicitly supply 0 only if absent")
+		}
+	}
+	if larkSelection {
+		for name := range present {
+			switch name {
+			case "lark-from-selection", "lark-selection-mode", "result-version", "source-seq", "notification-version", "enabled", "group-enabled", "group-at-me", "group-at-all", "private-enabled", "json":
+			default:
+				return &requestDiagnostic{cause: ErrRequest, Field: name, Reason: "invalid_combination", Outcome: "not_applied", Message: "--lark-from-selection derives the account, selected groups, card message mode and operation ID; use explicit --lark-selection-mode add|replace and retain --notification-version"}
+			}
+		}
+		if !tool.OpaqueID(fromLarkSelection) {
+			return invalidField("lark-from-selection", "provide the original confirmed Feishu group selection ID")
+		}
+		if larkSelectionMode != "add" && larkSelectionMode != "replace" {
+			return invalidField("lark-selection-mode", "explicitly choose add or replace; replace requires the complete intended group list, including choices outside the current page")
+		}
+		if !present["result-version"] || resultVersion != 1 {
+			return invalidField("result-version", "provide the exact immutable result version (1)")
+		}
+		if req.SourceSeq == 0 {
+			return invalidField("source-seq", "provide the original human source sequence")
+		}
+		if !present["notification-version"] {
+			return invalidField("notification-version", "retain the exact member get observation; explicitly supply 0 only if absent")
+		}
+		if larkSelectionMode == "add" && in.Groups != nil && in.Groups.Enabled != nil && !*in.Groups.Enabled {
+			return invalidField("group-enabled", "adding groups enables their reception; use replace for an explicit dormant list edit")
+		}
+	}
+	if scionSelectionMode {
+		for name := range present {
+			switch name {
+			case "scion-from-selection", "result-version", "source-seq", "notification-version", "enabled", "scion-object-type", "scion-interval-seconds", "scion-backfill-seconds", "scion-backfill-start", "json":
+			default:
+				return &requestDiagnostic{cause: ErrRequest, Field: name, Reason: "invalid_combination", Outcome: "not_applied", Message: "--scion-from-selection derives the account, repository and operation ID; supply only --result-version, --source-seq, --notification-version and Scion business options"}
+			}
+		}
+		if !tool.OpaqueID(fromScionSelection) {
+			return invalidField("scion-from-selection", "provide the original confirmed Scion repository selection ID")
+		}
+		if !present["result-version"] || resultVersion != 1 {
+			return invalidField("result-version", "provide the exact immutable result version (1)")
+		}
+		if req.SourceSeq == 0 {
+			return invalidField("source-seq", "provide the original human source sequence")
+		}
+		if !present["notification-version"] {
+			return invalidField("notification-version", "retain the exact member get observation; explicitly supply 0 only if absent")
+		}
+		if present["scion-backfill-seconds"] && present["scion-backfill-start"] {
+			return invalidField("scion-backfill-start", "provide only one reception start")
+		}
+	}
+	if selectionMode {
+		for name := range present {
+			switch name {
+			case "from-selection", "result-version", "source-seq", "json":
+			default:
+				return &requestDiagnostic{cause: ErrRequest, Field: name, Reason: "invalid_combination", Outcome: "not_applied", Message: "--from-selection accepts only --result-version and the original --source-seq; account, observed versions, config and operation ID come from the confirmed result"}
+			}
+		}
+		if !present["from-selection"] || !tool.OpaqueID(fromSelection) {
+			return invalidField("from-selection", "provide the original confirmed selection ID")
+		}
+		if !present["result-version"] || resultVersion != 1 {
+			return invalidField("result-version", "provide the exact immutable result version (1)")
+		}
+		if req.SourceSeq == 0 {
+			return invalidField("source-seq", "provide the original human source sequence")
+		}
+	}
 	if action == "tool" {
 		full := present["platform-version"] || present["binding-revision"] || present["operation-id"] || present["action"]
 		if full {
@@ -249,7 +387,7 @@ func runPlatformMemberCLIWithCatalog(ctx context.Context, args []string, stdout,
 			req.ObserveCurrent = true
 		}
 	}
-	if action == "notifications" {
+	if action == "notifications" && !selectionMode && !scionSelectionMode && !larkSelection && !gitlabSelection {
 		if err := validatePlatformMemberSelectionInput(in); err != nil {
 			return err
 		}
@@ -300,6 +438,34 @@ func runPlatformMemberCLIWithCatalog(ctx context.Context, args []string, stdout,
 		return ErrIdentity
 	}
 	req.ServiceInfo, req.Caller = identity.ServiceInfo, identity.Caller
+	if gitlabSelection {
+		req, err = platformMemberFromGitLabSelection(ctx, client, catalog, req, fromGitLabSelection, resultVersion)
+		if err != nil {
+			return fmt.Errorf("operation_id=%s source_seq=%d; inspect the original selection and member status; never refresh observations or replay unknown submissions: %w", selectionApplicationID(fromGitLabSelection, resultVersion), req.SourceSeq, err)
+		}
+	}
+	if larkSelection {
+		req, err = platformMemberFromLarkSelection(ctx, client, catalog, req, fromLarkSelection, resultVersion, larkSelectionMode)
+		if err != nil {
+			return fmt.Errorf("operation_id=%s source_seq=%d; inspect the original selection and member status; never refresh observations or replay unknown submissions: %w", selectionApplicationID(fromLarkSelection, resultVersion), req.SourceSeq, err)
+		}
+	}
+	if scionSelectionMode {
+		req, err = platformMemberFromScionSelection(ctx, client, catalog, req, fromScionSelection, resultVersion)
+		if err != nil {
+			return fmt.Errorf("operation_id=%s source_seq=%d; inspect the original selection and member status; never refresh observations or replay unknown submissions: %w", selectionApplicationID(fromScionSelection, resultVersion), req.SourceSeq, err)
+		}
+	}
+	if selectionMode {
+		var receipt json.RawMessage
+		req, receipt, err = platformMemberFromSelection(ctx, client, catalog, req, fromSelection, resultVersion)
+		if err != nil {
+			return fmt.Errorf("operation_id=%s source_seq=%d; inspect the original selection and member status; never refresh observations or replay unknown submissions: %w", selectionApplicationID(fromSelection, resultVersion), req.SourceSeq, err)
+		}
+		if receipt != nil {
+			return writeJSON(stdout, receipt)
+		}
+	}
 	path := "/v1/platforms/member/" + action
 	var result json.RawMessage // Preserve uint64 source sequences and revisions exactly.
 	var wire any = req

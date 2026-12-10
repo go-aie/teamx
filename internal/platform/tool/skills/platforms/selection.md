@@ -1,5 +1,8 @@
 ## Selection cards and results
 
+Selection commands return JSON; no `--json`. Read `platforms/selection/PICK_ID`
+with `platforms selection status --operation-id PICK_ID`, never `get` or `--id`.
+
 Use this workflow for account, group, project or repository
 cards and `platforms/selection/PICK_ID` results. A card-only request authorizes a
 choice, not account/tool/notification configuration.
@@ -55,7 +58,7 @@ and optional events filter; repository `draft.repository.name/created_at_ms`.
 | Original request | Next step |
 | --- | --- |
 | Card/choice only | Do not read member configuration, start a connection or change notifications/tools. Verify the selected value, acknowledge and report the choice. |
-| Choice plus explicit configuration | Read the complete platforms skill only if missing. Its source-edit workflow is required before deriving notification fields; a total-switch topic or CLI flag help does not provide that workflow. Verify current account/member settings and original step receipts; preserve observed versions and newer intent. Apply only missing requested work with its own ID and original source; then acknowledge and report actual outcomes. |
+| Choice plus explicit configuration | Read platforms skill --provider PROVIDER --topic configuration, or the complete platforms skill only if missing. Its source-edit workflow is required before deriving notification fields; a total-switch topic or CLI flag help does not provide that workflow. Verify current account/member settings and original step receipts; preserve observed versions and newer intent. Apply only missing requested work with its own ID and original source; then acknowledge and report actual outcomes. |
 
 An Agent offer, earlier enable request or unchecked card items do not authorize a
 new source, removal or scope replacement. Full settings may already satisfy the
@@ -64,7 +67,8 @@ A completed selection does not prove account connection or tool/notification set
 The legacy member `--selection-operation-id` / `--selection-result-version` flags
 apply only to complete native notification configs, not account, repository,
 group or project choices. Follow the provider's existing source-edit
-workflow for those partial results; never combine the binding flags with patches
+workflow for those partial results, including its available CLI convenience;
+never combine the binding flags with patches
 or `--enabled`. Acknowledgement below does not save configuration.
 
 ### Acknowledge, recover or edit

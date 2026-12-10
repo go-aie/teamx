@@ -75,15 +75,27 @@ reception. Preserve the existing message mode and start in both cases.
 | Replace specified personnel chats | `--private-scope specified` and repeat `--private-chat-id CHAT_ID` |
 | Clear the specified private list | A single `--private-chat-id ''` |
 
-For example, add a verified group while preserving the saved settings:
+Confirmed group cards can use the add example below: `--lark-from-selection`
+requires exact result/source/notification versions and explicit
+`--lark-selection-mode add|replace`. `add` preserves unselected groups; `replace`
+requires human intent and the complete list across pages. Clarify unclear intent.
+For exclusive reception overall, also use `--private-enabled false`.
 
-```sh
-teamx platforms member notifications --platform-id ID --platform-version V --notification-version N --operation-id STEP_ID --source-seq SEQ --add-chat-id CHAT_ID
-```
+Account/version, groups, explicit card message mode and operation ID are derived;
+do not override them or mix binding/range flags. Omitted card mode preserves saved
+conditions. Optional `--enabled`, `--group-enabled`, `--group-at-me`,
+`--group-at-all`, `--private-enabled` follow the rules below; replacement alone
+keeps paused groups paused. Other edits use the complete command. Preserve retry
+options/observations and inspect original receipts on unknown results; acknowledge
+separately. Run help separately and replace placeholders before submitting.
 
-All source edits require exact platform ID/version, stable operation ID, original
-human source seq and observed `--notification-version N` (0 means absent; omission
-is rejected). Add/remove and
+Complete and confirmed-card examples appear below and in
+`platforms member notifications --provider lark --help`.
+
+Complete edits require platform ID/version and operation ID; confirmed-card commands
+must OMIT `--platform-id`, `--platform-version` and `--operation-id`. Both require
+original source seq and observed `--notification-version N` (0 means absent).
+Query `member status` with operation ID OR source seq, never both. Add/remove and
 replacement are mutually exclusive; never add and remove the same ID. Switching
 all to specified requires explicit scope and the complete intended list, including
 choices outside the current page. Unchecked card items never remove subscriptions.

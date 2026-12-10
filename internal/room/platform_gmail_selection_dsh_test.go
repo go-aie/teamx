@@ -5,10 +5,13 @@ package room
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,9 +48,25 @@ func TestGmailLabelSelectionRealDSHContinuation(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	legacy := os.Getenv("TEAMX_GMAIL_SELECTION_MODEL_PATH") == "legacy"
 	t.Setenv("USER", humanCaller.ID)
 	var server *httptest.Server
-	m, svc, member, req, _ := gmailSelectionFixtureWithInputs(t, true, true, func(m *roomManager, svc *service) { server = browserTestServer(t, m) })
+	var notificationWrites atomic.Int32
+	var callsMu sync.Mutex
+	calls := map[string]int{}
+	m, svc, member, req, _ := gmailSelectionFixtureWithInputs(t, true, true, func(m *roomManager, svc *service) {
+		server = browserTestServer(t, m, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/v1/platforms/") {
+				callsMu.Lock()
+				calls[r.URL.Path]++
+				callsMu.Unlock()
+			}
+			if r.URL.Path == "/v1/platforms/member/notifications" {
+				notificationWrites.Add(1)
+			}
+			m.ServeHTTP(w, r)
+		}))
+	})
 	defer server.Close()
 	m.config.endpoint = server.URL
 	svc.endpoint = server.URL
@@ -58,8 +77,12 @@ func TestGmailLabelSelectionRealDSHContinuation(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer revoke()
-	report := map[string]any{"status": "failed", "real_dsh": true, "gmail": "controlled metadata", "remote_writes": 0}
+	report := map[string]any{"status": "failed", "real_dsh": true, "model": model.ModelID, "gmail": "controlled metadata", "remote_writes": 0}
+	report["legacy_complete_request"] = legacy
 	defer func() {
+		callsMu.Lock()
+		defer callsMu.Unlock()
+		report["request_counts"] = calls
 		data, _ := json.MarshalIndent(report, "", "  ")
 		_ = os.WriteFile(filepath.Join(out, "report.json"), data, 0600)
 	}()
@@ -92,10 +115,15 @@ func TestGmailLabelSelectionRealDSHContinuation(t *testing.T) {
 		if e != nil || ce != nil {
 			t.Fatal("real DSH run", e, ce)
 		}
+		for _, call := range result.Tools {
+			if call.Status == "failed" || strings.Contains(call.Output, "flag provided but not defined:") || strings.Contains(call.Output, "invalid room request") {
+				t.Fatal("model command failed or guessed parameters", name, call.Title)
+			}
+		}
 		return result
 	}
 	payload, _ := json.Marshal(map[string]any{"operation_id": req.OperationID, "source_seq": req.SourceSeq, "input": req.Input, "draft": req.Draft})
-	first := run("create", "You are the bound TeamX member. Use shell only for the TEAMX_CLI platform commands needed below. Read platforms skill --topic selection. Follow the user's original request and exact observed data. Create exactly one Gmail label selection card using the supplied original operation ID/source and frozen context/native draft, --notify inbox. Do not submit or configure before the human chooses. Do not inspect other files, network, tools, credentials or mail; no other shell commands, web or delegation. End the turn once the card start receipt is confirmed.", "用户要求通过 Gmail 标签卡片选择接收规则，并保持暂停。Use this exact observed input and native initial draft to create the card:\n"+string(payload), opts)
+	first := run("create", unifiedAgentGuide()+"\nYou are the bound TeamX member. Use only the inherited \"$TEAMX_CLI\" environment variable for platform commands; do not overwrite it, use a system-installed teamx or invoke a skill tool. Read \"$TEAMX_CLI\" platforms skill --provider gmail --topic selection. Follow the user's original request and exact observed data. Create exactly one Gmail label selection card using the supplied original operation ID/source unchanged and frozen context/native draft, --notify inbox. Do not generate another ID. Do not submit or configure before the human chooses. Do not inspect other files, network, tools, credentials or mail; no other shell commands, web or delegation. End the turn once the card start receipt is confirmed.", "用户要求通过 Gmail 标签卡片选择接收规则，并保持暂停。Use this exact observed input and native initial draft to create the card:\n"+string(payload), opts)
 	m.mu.Lock()
 	created, err := m.readPlatformSelectionLocked(req.OperationID)
 	m.mu.Unlock()
@@ -145,7 +173,27 @@ func TestGmailLabelSelectionRealDSHContinuation(t *testing.T) {
 	}
 	reader.rememberDirectory(directory)
 	raw, _ := json.Marshal(directory)
-	second := run("continue", "You are the original TeamX member continuing a human-confirmed Gmail label selection. First formally read the Room stream using inbox_read and locate user_selection/result_ref. Read the selected Gmail selection workflow with TEAMX_CLI platforms skill --topic selection; query the original selection status from result_ref. Inspect its deterministic application member receipt before applying. If absent, merge only draft.native.label_filter into input.context.base_config and call the original member notifications command with both selection reference flags and frozen versions as instructed by the workflow. Preserve paused state. Verify actual completed member receipt and acknowledge that exact selection result. No second human confirmation. No other settings, platforms, mail reads, shell operations, network, files, web or delegation. Use only the formal input MCP tools and TEAMX_CLI platform commands required for this step. End privately with GMAIL_LABEL_SELECTION_APPLIED after actual receipt success.\n"+unifiedAgentGuide(), "Input directory (JSON):\n"+string(raw), opts)
+	workflow := "query the original selection status from result_ref and follow that workflow to save or recover its original member receipt."
+	if legacy {
+		// Exercise the pre-C3a documented request without an old binary, different
+		// model or changed service contract. This is comparison-only test input.
+		workflow = "For this legacy comparison run, use the still-supported complete request instead of the new shortcut: query the original selection, inspect its deterministic application member receipt, and if absent merge only draft.native.label_filter into input.context.base_config. Call member notifications with --platform-id ID --platform-version V --notification-version FROZEN_VERSION --operation-id APPLICATION_ID --source-seq ORIGINAL_HUMAN_SEQ --notification-channel messages --notification-config COMPLETE_CONFIRMED_JSON --selection-operation-id SELECTION_ID --selection-result-version 1. Keep all original frozen values. Do not use --from-selection in this legacy comparison."
+	}
+	second := run("continue", "You are the original TeamX member continuing a human-confirmed Gmail label selection. First formally read the Room stream using inbox_read and locate user_selection/result_ref. Read the selected Gmail selection workflow with \"$TEAMX_CLI\" platforms skill --provider gmail --topic selection; "+workflow+" Preserve paused state. Verify actual completed member receipt and acknowledge that exact selection result. No second human confirmation. No other settings, platforms, mail reads, shell operations, network, files, web or delegation. Use only the formal input MCP tools and inherited \"$TEAMX_CLI\" platform commands required for this step. End privately with GMAIL_LABEL_SELECTION_APPLIED after actual receipt success.\n"+unifiedAgentGuide(), "Input directory (JSON):\n"+string(raw), opts)
+	usedShortCommand := false
+	usedCompleteCommand := false
+	for _, call := range second.Tools {
+		usedShortCommand = usedShortCommand || strings.Contains(call.Input, "--from-selection")
+		usedCompleteCommand = usedCompleteCommand || strings.Contains(call.Input, "--notification-config")
+		if !legacy && (strings.Contains(call.Input, "--notification-config") || strings.Contains(call.Input, "--selection-operation-id")) {
+			t.Fatal("model still assembled the complete configuration request")
+		}
+	}
+	if (!legacy && !usedShortCommand) || (legacy && (!usedCompleteCommand || usedShortCommand)) || notificationWrites.Load() != 1 {
+		t.Fatal("model did not use the selected comparison path exactly once", notificationWrites.Load())
+	}
+	report["short_selection_command"] = usedShortCommand
+	report["notification_submissions"] = notificationWrites.Load()
 	m.mu.Lock()
 	applied, e := m.readPlatformMemberLocked(selectionApplicationID(req.OperationID, 1))
 	selected, se := m.readPlatformSelectionLocked(req.OperationID)
@@ -168,6 +216,6 @@ func TestGmailLabelSelectionRealDSHContinuation(t *testing.T) {
 	report["model_applied_confirmed_result"] = true
 	report["continuation_tool_calls"] = len(second.Tools)
 	report["formal_input_settled"] = true
-	report["status"] = "passed"
 	runGmailSelectionBrowser(t, server.URL, view, "opaque-work", filepath.Join(out, "browser"), true)
+	report["status"] = "passed"
 }

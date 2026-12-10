@@ -302,6 +302,23 @@ func TestGmailSelectionUnknownReceiptNeverReplaysAfterReopen(t *testing.T) {
 			if gmailSourceState(t, reopened, member.RoomIdentity).SubscriptionVersion != version {
 				t.Fatal("original receipt was reapplied")
 			}
+			// The new CLI must recover this original schema 6 receipt by reading,
+			// including unknown after restart, without another writer submission.
+			client, endpoint := toolPipeServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/platforms/member/notifications" {
+					t.Error("short CLI resubmitted an existing receipt")
+				}
+				reopened.ServeHTTP(w, r)
+			}))
+			env := cliToolEnv(endpoint, svc, MemberState{AgentID: member.Caller.ID, MembershipID: member.Caller.MembershipID})
+			var out bytes.Buffer
+			if err := runPlatformMemberCLI(t.Context(), gmailSelectionCLIArgs(s), &out, &out, env, client); err != nil {
+				t.Fatal(err, out.String())
+			}
+			var recovered platformMemberOperation
+			if json.Unmarshal(out.Bytes(), &recovered) != nil || recovered.Status != want || !reflect.DeepEqual(current, gmailSourceState(t, reopened, member.RoomIdentity)) {
+				t.Fatal("short CLI changed an unknown/completed operation after reopen", out.String())
+			}
 			q := selectionQuery(req, false)
 			q.ServiceInfo = svc.info
 			view := selectionCall(t, reopened, "status", q, false)

@@ -263,6 +263,9 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 				}
 
 				if member := a.LegacyMember; member != nil {
+					if member.SelectionPatch != nil && d.Selection == nil {
+						return nil, fmt.Errorf("%s: repository member selection requires a selection contribution", p)
+					}
 					if member.Schema != 4 || member.ValidPatch == nil || member.ValidReceipt == nil || member.CheckBinding == nil || member.ConfigureFlags == nil || a.Settings == nil {
 						return nil, fmt.Errorf("%s: incomplete legacy repository member", p)
 					}
@@ -363,6 +366,9 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 			}
 			if g.Provider != p || g.Schema != 4 || g.File != p+"-notifications.json" || g.Path != "/v1/platform/"+p+"/notifications" || g.ViewKey != p || g.ListKey != p+"_platforms" || g.MemberKey != p+"_notifications" || len(g.Channels) == 0 || g.Decode == nil || g.Normalize == nil || g.Defaults == nil || g.ValidateSources == nil || g.Prepare == nil || g.Channel == nil || g.ChannelEnabled == nil || g.ConfigApplied == nil || g.AccountApplied == nil || g.Legacy == nil || g.Backfill == nil || g.MemberPatch == nil || g.Upgrade == nil || g.Generation == nil || g.ValidateMemberInput == nil || g.ValidateMemberProject == nil || g.ConfigureMemberFlags == nil {
 				return nil, fmt.Errorf("%s: incomplete coupled notification family", p)
+			}
+			if g.SelectionPatch != nil && d.Selection == nil {
+				return nil, fmt.Errorf("%s: notification selection patch requires selection", p)
 			}
 			seenChannels := map[string]bool{}
 			for _, ch := range g.Channels {

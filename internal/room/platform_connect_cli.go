@@ -69,7 +69,8 @@ func runPlatformConnectClient(ctx context.Context, args []string, stdout, stderr
 	}
 	req := platformConnectRequest{}
 	if action == "skill" {
-		f.StringVar(&req.Topic, "topic", "", "notifications, tools or selection; omit for complete setup guidance")
+		f.StringVar(&req.Topic, "topic", "", "configuration, notifications, tools or selection; omit for complete setup guidance")
+		f.StringVar(&req.Provider, "provider", "", "selected compiled provider; omit for all selected providers")
 	}
 	input := platformConnectInput{}
 	var nativeFlags []func() json.RawMessage

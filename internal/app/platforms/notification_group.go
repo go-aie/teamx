@@ -14,6 +14,8 @@ import (
 // through the existing notification.Manager, and share this accepted revision.
 // It is optional; independent sources keep their existing Settings path.
 type NotificationGroup struct {
+	// SelectionPatch is a pure CLI adapter to the original member request.
+	SelectionPatch                                    func(SelectionEvidence) (json.RawMessage, error)
 	ConfigureMemberFlags                              func(*flag.FlagSet) func() json.RawMessage
 	Provider, File, Path, ViewKey, ListKey, MemberKey string
 	Upgrade                                           func(platform.RoomIdentity, json.RawMessage, []notification.State) (json.RawMessage, error)

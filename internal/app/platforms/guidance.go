@@ -75,6 +75,22 @@ func validatePlatformGuidance(d Definition) error {
 		return nil
 	}
 	g := d.Guidance
+	for _, e := range g.MemberExamples {
+		if e.Action != "notifications" && e.Action != "tool" || e.Action == "notifications" && len(d.Sources) == 0 || e.Action == "tool" && d.Tool == nil {
+			return fmt.Errorf("unsupported member example action %q", e.Action)
+		}
+		if err := validateText(e.Summary); err != nil {
+			return err
+		}
+		if len(e.Args) == 0 || len(e.Args)%2 != 0 || len(e.Command()) > GuidanceLimit {
+			return fmt.Errorf("invalid member example argv")
+		}
+		for i, arg := range e.Args {
+			if strings.ContainsAny(arg, "\r\n") || i%2 == 0 && (!strings.HasPrefix(arg, "--") || strings.ContainsAny(arg, " =")) {
+				return fmt.Errorf("invalid member example argument")
+			}
+		}
+	}
 	for _, text := range []string{g.Label, g.Summary} {
 		if text != "" && (strings.TrimSpace(text) == "" || len(text) > 1024 || strings.ContainsAny(text, "\r\n") || strings.Contains(text, "{{")) {
 			return fmt.Errorf("invalid platform summary")
@@ -139,6 +155,10 @@ func clonePlatformGuidance(g *guidance.Platform) *guidance.Platform {
 	}
 	v := *g
 	v.Setup = maps.Clone(g.Setup)
+	v.MemberExamples = slices.Clone(g.MemberExamples)
+	for i := range v.MemberExamples {
+		v.MemberExamples[i].Args = slices.Clone(v.MemberExamples[i].Args)
+	}
 	if g.Onboarding != nil {
 		o := *g.Onboarding
 		v.Onboarding = &o
@@ -216,6 +236,19 @@ func (c *Catalog) ReadToolSkill(name, entry, topic string, restricted bool) ([]b
 // ReadPlatformSkill composes shared rules once and selected provider tasks in
 // Catalog order. Disabled maps contain deployment reasons, not account readiness.
 func (c *Catalog) ReadPlatformSkill(topic string, disabled map[string]string) ([]byte, error) {
+	return c.ReadPlatformSkillForProvider(topic, "", disabled)
+}
+
+func (c *Catalog) ReadPlatformSkillForProvider(topic, provider string, disabled map[string]string) ([]byte, error) {
+	if provider != "" {
+		found := false
+		for _, d := range c.Definitions() {
+			found = found || d.Type.Provider == provider
+		}
+		if !found {
+			return nil, fmt.Errorf("provider %q is unavailable in this build", provider)
+		}
+	}
 	base, err := tool.ReadPlatformSkill(topic)
 	if err != nil {
 		return nil, err
@@ -224,6 +257,9 @@ func (c *Catalog) ReadPlatformSkill(topic string, disabled map[string]string) ([
 	out.Write(base)
 	if c != nil {
 		for _, d := range c.definitions {
+			if provider != "" && d.Type.Provider != provider {
+				continue
+			}
 			g := d.Guidance
 			if g == nil {
 				continue
@@ -233,7 +269,7 @@ func (c *Catalog) ReadPlatformSkill(topic string, disabled map[string]string) ([
 				continue
 			}
 			tasks := []string{topic}
-			if topic == "" {
+			if topic == "" || topic == "configuration" {
 				tasks = []string{"connect", "notifications", "tools", "selection", "configuration"}
 			}
 			for _, task := range tasks {
@@ -241,6 +277,11 @@ func (c *Catalog) ReadPlatformSkill(topic string, disabled map[string]string) ([
 					out.WriteString("\n")
 					out.WriteString(text)
 					out.WriteString("\n")
+				}
+				for _, example := range g.MemberExamples {
+					if example.Topic() == task {
+						out.WriteString(example.Markdown())
+					}
 				}
 			}
 		}

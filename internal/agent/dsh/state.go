@@ -168,6 +168,16 @@ func CheckResumeConfig(opts Options) error {
 }
 func checkResumeConfig(opts *Options, ref reference) error {
 	dir := opts.StateDir
+	if opts.ResumeFrozenInstructions {
+		// Both callers hold the original directory lock. Load only this
+		// generation's existing text; the digest comparison below authenticates
+		// it together with the requested model, input bridge and capabilities.
+		text, err := readFrozenInstructions(dir, opts.Limits.InputBytes)
+		if err != nil {
+			return err
+		}
+		opts.Instructions = text
+	}
 	scripts, err := scriptDigests(opts.BinaryArgs)
 	if err != nil {
 		return err
@@ -211,6 +221,39 @@ func checkResumeConfig(opts *Options, ref reference) error {
 		}
 	}
 	return nil
+}
+
+func readFrozenInstructions(dir string, limit int) (string, error) {
+	if limit <= 0 || limit > 1<<20 {
+		limit = 1 << 20
+	}
+	fail := func() (string, error) {
+		return "", fmt.Errorf("%w: frozen Session instructions unavailable or invalid", ErrRecoveryUnsupported)
+	}
+	home := filepath.Join(dir, "home")
+	info, err := os.Lstat(home)
+	if err != nil || !info.IsDir() {
+		return fail()
+	}
+	path := filepath.Join(home, "AGENTS.md")
+	info, err = os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > int64(limit) {
+		return fail()
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return fail()
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return fail()
+	}
+	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	if err != nil || len(data) > limit {
+		return fail()
+	}
+	return string(data), nil
 }
 
 func prepare(opts *Options, resume bool) (*os.File, reference, error) {

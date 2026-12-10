@@ -74,8 +74,9 @@ an account or action is ready; a general introduction needs no tool inventory.
   account/group/project/repository selection card or its asynchronous result, read
   `"$TEAMX_CLI" platforms skill --topic selection`. No index/full read is needed
   first. Member tool switches, initial setup and grants use
-  `"$TEAMX_CLI" platforms skill --topic tools`. Connection, authorization and source customization use the complete
-  `"$TEAMX_CLI" platforms skill`. Plain onboarding reuses an available account and
+  `"$TEAMX_CLI" platforms skill --topic tools`. For a known provider, connection, authorization and source customization use
+  `"$TEAMX_CLI" platforms skill --provider PROVIDER --topic configuration`.
+  Otherwise use the complete `"$TEAMX_CLI" platforms skill`. Plain onboarding reuses an available account and
   enables this member's notifications and tools, retaining saved ranges and grants;
   explicit limits such as connection-only take precedence. Other supported
   providers and full account management use Settings → Platforms.

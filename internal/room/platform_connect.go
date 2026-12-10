@@ -235,7 +235,7 @@ func (m *roomManager) servePlatformConnect(w http.ResponseWriter, r *http.Reques
 		writeAPIError(w, err)
 		return
 	}
-	if req.Notify != nil && (action != "start" && action != "authorize" && action != "notify" || *req.Notify != "inbox" && *req.Notify != "none") || req.ResultVersion != 0 && action != "acknowledge" || req.Topic != "" && action != "skill" {
+	if req.Notify != nil && (action != "start" && action != "authorize" && action != "notify" || *req.Notify != "inbox" && *req.Notify != "none") || req.ResultVersion != 0 && action != "acknowledge" || (req.Topic != "" || req.Provider != "") && action != "skill" {
 		writeAPIError(w, ErrRequest)
 		return
 	}
@@ -245,10 +245,20 @@ func (m *roomManager) servePlatformConnect(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		if action == "skill" {
-			data, err := m.platformCatalog.ReadPlatformSkill(req.Topic, m.disabledPlatformGuidanceLocked())
+			if req.Provider != "" {
+				found := false
+				for _, d := range m.platformCatalog.Definitions() {
+					found = found || d.Type.Provider == req.Provider
+				}
+				if !found {
+					writeAPIError(w, invalidField("provider", "provider is unavailable in this build"))
+					return
+				}
+			}
+			data, err := m.platformCatalog.ReadPlatformSkillForProvider(req.Topic, req.Provider, m.disabledPlatformGuidanceLocked())
 			if err != nil {
 				if errors.Is(err, fs.ErrNotExist) {
-					err = &requestDiagnostic{cause: ErrRequest, Field: "topic", Message: "Unknown platform skill topic.", Hint: "Use --topic notifications, --topic tools or --topic selection; omit --topic for complete connection, customization and recovery guidance."}
+					err = &requestDiagnostic{cause: ErrRequest, Field: "topic", Message: "Unknown platform skill topic.", Hint: "Use --topic configuration, notifications, tools or selection; optionally filter by --provider. Omit --topic for complete guidance."}
 				}
 				writeAPIError(w, err)
 				return

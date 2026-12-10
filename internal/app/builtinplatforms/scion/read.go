@@ -2,6 +2,7 @@ package scion
 
 import (
 	"context"
+	"errors"
 
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
@@ -37,6 +38,9 @@ func accountProcess() *platforms.AccountProcess {
 		}
 		if code != 0 {
 			if err := scion.TaskExecutionError(code, data); err != nil {
+				if errors.Is(err, scion.ErrTaskPermission) {
+					return errors.Join(err, notificationQueryError("permission_denied"))
+				}
 				return err
 			}
 			return notificationQueryError((Accounts{}).NativeErrorCode(code, data))

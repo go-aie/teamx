@@ -45,9 +45,12 @@ type Launch struct {
 	MCPServers                                    []MCPHTTPServer `json:"-"`
 	CapabilityDigest                              string
 	InputBridge                                   bool
-	ObserveActivity                               func() `json:"-"`
-	TurnTimeout                                   time.Duration
-	TextBytes                                     int
+	// ResumeFrozenInstructions selects the saved generation's Instructions only
+	// for original-session recovery; all other compatibility checks still apply.
+	ResumeFrozenInstructions bool
+	ObserveActivity          func() `json:"-"`
+	TurnTimeout              time.Duration
+	TextBytes                int
 }
 
 type Credential struct {

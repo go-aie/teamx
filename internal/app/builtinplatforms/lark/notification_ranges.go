@@ -48,6 +48,22 @@ func projectRangeConfig(c settings.Config) platforms.NotificationConfig {
 }
 func rangeApplication() *platforms.RangeNotification {
 	return &platforms.RangeNotification{ConfigKey: "lark",
+		SelectionPatch: func(s platforms.SelectionEvidence, mode string) (json.RawMessage, error) {
+			if s.Status != "completed" || s.Input.Kind != "groups" || !validSelectionInput(s.Input) || !validSelectionDraft(s.Input, s.Draft) || !validSelectionResult(s) {
+				return nil, notification.ErrRequest
+			}
+			in := rangeMemberInput{GroupMessageMode: s.Draft.GroupMessageMode}
+			ids := append([]string(nil), s.Draft.ChatIDs...)
+			switch mode {
+			case "add":
+				in.AddChatIDs = ids
+			case "replace":
+				in.Groups = &settings.GroupPatch{Scope: "specified", ChatIDs: &ids}
+			default:
+				return nil, notification.ErrRequest
+			}
+			return json.Marshal(in)
+		},
 		Normalize: func(c platforms.NotificationConfig) (platforms.NotificationConfig, error) {
 			v, e := rangeConfig(c)
 			if e != nil {
