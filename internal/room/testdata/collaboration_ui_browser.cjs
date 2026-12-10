@@ -30,7 +30,7 @@ const assert=require('node:assert/strict');
  // Workspace is asynchronous. Explicit reconciliation always uses the original intent.
  for(let i=0;i<10;i++){
   const done=await page.locator('#collaboration-create-dialog').evaluate(n=>!n.open);if(done)break;
-  if(await page.locator('#collaboration-create-retry').isVisible())await page.locator('#collaboration-create-retry').click();
+  if(await page.locator('#collaboration-create-retry').isVisible()){try{await page.locator('#collaboration-create-retry').click({timeout:1000});}catch(e){if(await page.locator('#collaboration-create-dialog').evaluate(n=>n.open))throw e;}}
   await page.waitForTimeout(300);
  }
  await page.locator('#collaboration-detail').waitFor({state:'visible'});

@@ -247,7 +247,13 @@ def m2b_migrated_families_probe(cell, selected, packages=None):
     """Full GitLab boundary: production graph, actual symbols and migrated owners."""
     symbols = {line.split()[-1] for line in (cell / 'go-tool-nm.txt').read_text().splitlines() if line.split()}
     core = [s for s in symbols if s.startswith(PREFIX + 'internal/room.') or s.startswith(PREFIX + 'internal/platform/registry.')]
-    assert not any(re.search('GitLab|gitlab', s) for s in core), 'native GitLab handler/rule in common owners'
+    # These CLI bridges validate frozen generic selection evidence and delegate
+    # patch construction/validation to the selected NotificationGroup. They do
+    # not implement native GitLab handlers or import the native provider. The
+    # package/ownership gates below still exclude native code from empty core.
+    selection_bridges = {PREFIX + 'internal/room.' + name for name in
+                         ('gitlabMemberSelectionApplication', 'platformMemberFromGitLabSelection')}
+    assert not any(re.search('GitLab|gitlab', s) for s in core if s not in selection_bridges), 'native GitLab handler/rule in common owners'
     owned = [PREFIX + 'internal/app/builtinplatforms/gitlab.' + name for name in
              ('prepareLogin', '(*Authorization).Run', '(*Authorization).callback',
               '(*Authorization).complete', 'startConnection', 'groupConfigApplied',

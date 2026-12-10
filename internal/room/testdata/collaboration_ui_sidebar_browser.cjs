@@ -10,7 +10,7 @@ const fs=require('node:fs');
   const output=process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR;
   async function shot(name){if(output){fs.mkdirSync(output,{recursive:true});await page.screenshot({animations:'disabled',path:output+'/p3-'+name+'.png'});}}
 
-  async function choose(id){if(page.viewportSize().width<=640&&await page.locator('#mobile-back-to-rooms').isVisible())await page.locator('#mobile-back-to-rooms').click();await page.locator(`[data-room-key*='${id.room_instance}'] .room-choice`).click().catch(async e=>{await shot('failure');console.log('PAGE',await page.locator('body').innerText());throw e;});}
+  async function choose(id){await page.locator('#app-loading').waitFor({state:'hidden'});if(page.viewportSize().width<=640&&await page.locator('#room-rail').evaluate(n=>n.inert)&&await page.locator('#mobile-back-to-rooms').isVisible())await page.locator('#mobile-back-to-rooms').click();await page.locator(`[data-room-key*='${id.room_instance}'] .room-choice`).click().catch(async e=>{await shot('failure');console.log('PAGE',await page.locator('body').innerText());throw e;});}
   async function privateEntry(){
    await page.locator('#collaboration-links').getByText('进入协作',{exact:false}).waitFor();
    assert.equal(await page.locator('#collaboration-open').isVisible(),false);

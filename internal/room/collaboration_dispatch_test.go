@@ -173,7 +173,7 @@ func dispatchControl(t *testing.T, m *roomManager, req collaborationExecutionReq
 	req.ExpectedRevision = c.Revision
 	req.AssignmentID = ""
 	req.MaxParallelWorkers = limit
-	if action == "dispatch" {
+	if action == "dispatch" && req.Preset == "" {
 		req.Preset = "developer"
 	}
 	v, err := m.controlCollaboration(req)

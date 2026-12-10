@@ -46,7 +46,7 @@ def main():
     summary_lock = threading.Lock()
     summary = {'status': 'incomplete', 'archives': [], 'installations': [],
                'verifier_inputs': {p: matrix.sha(ROOT / p) for p in (
-                   'build/delivery_matrix.py', 'internal/room/service_native_integration_test.go',
+                   'build/delivery_matrix.py', 'testdata/platform-matrix/acceptance.py', 'internal/room/service_native_integration_test.go',
                    'internal/web/tests/selected_resources_browser.mjs')},
                'limits': ['Native host only; archive-only runs do not qualify service installation.',
                           'Explicit local dirty source snapshot; unsigned development archives, no publication.',

@@ -11,7 +11,7 @@ const fs=require('node:fs');
   const screenshots=process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR;
   async function shot(name){if(screenshots){fs.mkdirSync(screenshots,{recursive:true});await page.screenshot({path:screenshots+'/'+name+'.png'});}}
   await page.addInitScript(()=>{window.observedUpdates=[];const Original=window.EventSource;window.EventSource=class extends Original{constructor(...args){super(...args);for(const kind of ['hello','invalidate','resync'])this.addEventListener(kind,e=>{window.observedUpdates.push(JSON.parse(e.data));if(window.observedUpdates.length>100)window.observedUpdates.shift();});}}});
-  async function openCollaboration(){if(page.viewportSize().width<=640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}else await page.locator('#collaboration-open').click();}
+  async function openCollaboration(expectedTask=false){await page.waitForFunction(task=>{const b=document.querySelector('#collaboration-open');return b&&!b.disabled&&(!task||b.getAttribute('aria-label')==='任务与协作');},expectedTask);if(page.viewportSize().width<=640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}else await page.locator('#collaboration-open').click();}
   await page.goto(endpoint);
   await page.locator(`[data-room-key*='${source.room_instance}'] .room-choice`).click();
   await openCollaboration();
@@ -27,7 +27,7 @@ const fs=require('node:fs');
   await page.locator('#collaboration-create-submit').click();
   for(let i=0;i<20;i++){
    if(await page.locator('#collaboration-create-dialog').evaluate(n=>!n.open))break;
-   if(await page.locator('#collaboration-create-retry').isVisible())await page.locator('#collaboration-create-retry').click();
+   if(await page.locator('#collaboration-create-retry').isVisible()){try{await page.locator('#collaboration-create-retry').click({timeout:1000});}catch(e){if(await page.locator('#collaboration-create-dialog').evaluate(n=>n.open))throw e;}}
    await page.waitForTimeout(250);
   }
   await page.locator('#collaboration-list').waitFor({state:'visible'});
@@ -138,12 +138,12 @@ const fs=require('node:fs');
   assert.equal(await page.locator('#collaboration-input').inputValue(),'手机前端草稿');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await shot('multi-phone-answer');
   await page.context().setOffline(true);await page.waitForTimeout(500);assert.match(await page.locator('#collaboration-freshness').textContent(),/中断|同步/);
-  await page.context().setOffline(false);await page.reload();await page.locator(`[data-room-key*='${base.room_instance}'] .room-choice`).click();await openCollaboration();await page.locator('#collaboration-task-3').click();
+  await page.context().setOffline(false);await page.reload();await page.locator('#app-loading').waitFor({state:'hidden'});await page.locator(`[data-room-key*='${base.room_instance}'] .room-choice`).click();await openCollaboration();await page.locator('#collaboration-task-3').click();
   assert.equal(await page.locator('#collaboration-input').inputValue(),'手机前端草稿');await page.locator('#collaboration-questions').getByText(base.caller.id+'：保留按钮并提示',{exact:false}).waitFor();
   await page.locator('#collaboration-back').click();await page.setViewportSize({width:1440,height:1000});
 
   const commits={2:'c1'+'b'.repeat(64),3:'c1'+'c'.repeat(64),4:'c1'+'d'.repeat(64)};
-  async function deliver(id){v=await view();const a=current(v,id),e=run(v,a);await call('delivery',{assignment_id:a.id,operation_id:'browser-delivery-'+id,delivery:{base:e.baseline,branch:'task/'+id,commit:commits[id],changes:['result-'+id+'.go'],verification_refs:['fixture: go test ./component-'+id+' — exit 0'],...(e.dependencies?{dependencies:e.dependencies}:{}),unverified:[]}});const status=await call('status',{assignment_id:a.id});await call('acceptance',{assignment_id:a.id,operation_id:'browser-accept-'+id,expected_revision:status.revision,acceptance:{delivery_id:status.delivery_id,delivery_digest:status.delivery_digest,decision:'accepted',summary:'Controlled browser fixture review of the exact delivery',checks:[{commit:commits[id],description:'Controlled fixture evidence review',result:'passed',source:'manual',executor:base.caller.id,evidence:['fixture://component-'+id],required:true}],resolutions:[]}});await call('finish',{assignment_id:a.id,operation_id:'browser-finish-'+id,action:'close_completed',delivery_id:status.delivery_id,acceptance_id:'browser-accept-'+id});}
+  async function deliver(id){v=await view();const a=current(v,id),e=run(v,a);await call('delivery',{assignment_id:a.id,operation_id:'browser-delivery-'+id,delivery:{base:e.baseline,branch:'task/'+id,commit:commits[id],changes:['result-'+id+'.go'],verification_refs:['fixture: go test ./component-'+id+' — exit 0'],...(e.dependencies?{dependencies:e.dependencies}:{}),unverified:[]}});let status;for(let attempt=0;attempt<3;attempt++){status=await call('status',{assignment_id:a.id});const response=await page.request.post(endpoint+'/v1/collaboration/acceptance',{headers:{Origin:endpoint},data:{...base,assignment_id:a.id,operation_id:'browser-accept-'+id,expected_revision:status.revision,acceptance:{delivery_id:status.delivery_id,delivery_digest:status.delivery_digest,decision:'accepted',summary:'Controlled browser fixture review of the exact delivery',checks:[{commit:commits[id],description:'Controlled fixture evidence review',result:'passed',source:'manual',executor:base.caller.id,evidence:['fixture://component-'+id],required:true}],resolutions:[]}}});const result=await response.json();if(response.status()===200)break;assert.equal(result.reason,'execution_revision_conflict');assert.equal(result.outcome,'not_applied');assert.ok(attempt<2,JSON.stringify(result));}await call('finish',{assignment_id:a.id,operation_id:'browser-finish-'+id,action:'close_completed',delivery_id:status.delivery_id,acceptance_id:'browser-accept-'+id});}
   await deliver('2');
   v=await until(v=>current(v,'2').phase==='archived');assert.equal(current(v,'4'),undefined);
   await deliver('3');v=await until(v=>run(v,current(v,'4'))?.phase==='running');
@@ -158,12 +158,30 @@ const fs=require('node:fs');
   // source observations must suppress the success presentation.
   for(const contrast of ['review','unknown','stale','unverified']){
    console.log('projection contrast',contrast);
-   let applied;const intercepted=new Promise(resolve=>applied=resolve);
-   await page.route('**/v1/collaboration/view',async route=>{const response=await route.fetch(),body=await response.json();body.tasks.find(t=>t.ref.native_id==='4').title='集成验证 · '+contrast;if(contrast==='review'){body.tasks.find(t=>t.ref.native_id==='4').review_pending=true;body.executions.at(-1).phase='submitted';}if(contrast==='unknown')body.executions.at(-1).phase='claim_unknown';if(contrast==='stale')body.stale=true;if(contrast==='unverified')body.executions.at(-1).delivery.unverified=['尚待独立集成检查'];const p=body.progress.tasks.find(p=>p.task_ref.native_id==='4');p.stage=contrast==='review'?'native_review':contrast==='unknown'?'unknown':contrast==='unverified'?'needs_verification':'completed';if(contrast!=='stale'){body.progress.counts.completed--;body.progress.counts[p.stage]=1;}else body.progress.freshness.stale=true;await route.fulfill({response,json:body});applied();});
-   await page.locator('#collaboration-close').click();await openCollaboration();await Promise.race([intercepted,new Promise((_,reject)=>setTimeout(()=>reject(new Error('projection request did not arrive: '+contrast)),25000))]);
-   if(await page.locator('#collaboration-back').isVisible())await page.locator('#collaboration-back').click();await page.locator('#collaboration-task-4').getByText(contrast,{exact:false}).waitFor();
-   assert.match(await page.locator('#collaboration-final').textContent(),/尚未完成/);
-   await page.unrouteAll({behavior:'wait'});
+   // Each artificial source snapshot owns a fresh page. Navigating a page
+   // with an intercepted in-flight refresh can cancel/handle that route.
+   const sample=await browser.newPage({viewport:{width:1440,height:1000}});
+   sample.setDefaultTimeout(25000);sample.on('pageerror',e=>errors.push(e.message));
+   try{
+    await sample.route('**/v1/collaboration/view',async route=>{
+     const response=await route.fetch(),body=await response.json();
+     body.tasks.find(t=>t.ref.native_id==='4').title='集成验证 · '+contrast;
+     if(contrast==='review'){body.tasks.find(t=>t.ref.native_id==='4').review_pending=true;body.executions.at(-1).phase='submitted';}
+     if(contrast==='unknown')body.executions.at(-1).phase='claim_unknown';
+     if(contrast==='stale')body.stale=true;
+     if(contrast==='unverified')body.executions.at(-1).delivery.unverified=['尚待独立集成检查'];
+     const p=body.progress.tasks.find(p=>p.task_ref.native_id==='4');
+     p.stage=contrast==='review'?'native_review':contrast==='unknown'?'unknown':contrast==='unverified'?'needs_verification':'completed';
+     if(contrast!=='stale'){body.progress.counts.completed--;body.progress.counts[p.stage]=1;}else body.progress.freshness.stale=true;
+     await route.fulfill({response,json:body});
+    });
+    await sample.goto(endpoint);await sample.locator('#app-loading').waitFor({state:'hidden'});
+    await sample.locator(`[data-room-key*='${base.room_instance}'] .room-choice`).click();
+    await sample.waitForFunction(()=>document.querySelector('#collaboration-open')?.getAttribute('aria-label')==='任务与协作');
+    await sample.locator('#collaboration-open').click();
+    await sample.locator('#collaboration-task-4').getByText(contrast,{exact:false}).waitFor();
+    assert.match(await sample.locator('#collaboration-final').textContent(),/尚未完成/);
+   }finally{await sample.unrouteAll({behavior:'wait'});await sample.close();}
   }
   assert.deepEqual(errors,[]);
   console.log('C4b: native dependency versions, final delivery evidence, review/unknown/stale contrasts, phone, keyboard, reentry and reconnect passed');

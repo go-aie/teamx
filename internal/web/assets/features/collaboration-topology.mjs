@@ -1,0 +1,55 @@
+import {dependencyGraph,layoutGraph} from './collaboration-graph.mjs';
+import {stageLabel,reasonLabel,matchesFilter} from './collaboration-presentation.mjs';
+
+export function createTopology({document,window,onSelect,nodeID}) {
+ let host,signature='',graph,layout,viewport,canvas,status,zoom=1,position={left:0,top:0},selected='',observer,frame;
+ const pointers=new Map();let gesture,moved=false;
+ document.fonts?.addEventListener('loadingdone',()=>{if(viewport?.isConnected)measure();});
+ const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
+ function remember(){if(viewport?.getClientRects().length)position={left:viewport.scrollLeft,top:viewport.scrollTop};}
+ function apply(){if(!canvas)return;canvas.style.width=layout.width*zoom+'px';canvas.style.height=layout.height*zoom+'px';const content=canvas.firstChild;content.style.transform=`scale(${zoom})`;status.textContent=Math.round(zoom*100)+'%';viewport.scrollLeft=position.left;viewport.scrollTop=position.top;}
+ function scale(value){remember();const old=zoom;zoom=Math.max(.5,Math.min(2,value));position={left:(position.left+viewport.clientWidth/2)*zoom/old-viewport.clientWidth/2,top:(position.top+viewport.clientHeight/2)*zoom/old-viewport.clientHeight/2};apply();remember();}
+ function fit(){zoom=Math.max(.5,Math.min(1,(viewport.clientWidth-16)/layout.width,(viewport.clientHeight-16)/layout.height));position={left:0,top:0};apply();}
+ function reset(){zoom=1;position={left:0,top:0};apply();}
+ function measure(){if(!canvas||!viewport.clientWidth)return;remember();const content=canvas.firstChild;let height=148;for(const n of content.querySelectorAll('button'))height=Math.max(height,n.scrollHeight);layout=layoutGraph(graph,{height});const focused=document.activeElement?.id;draw();apply();if(focused)document.getElementById(focused)?.focus({preventScroll:true});}
+ function draw(){
+  const content=el('div',undefined,'collaboration-graph-content');content.style.width=layout.width+'px';content.style.height=layout.height+'px';
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('width',layout.width);svg.setAttribute('height',layout.height);svg.setAttribute('aria-hidden','true');
+  const defs=document.createElementNS(ns,'defs'),marker=document.createElementNS(ns,'marker');marker.id='collaboration-arrow';for(const [k,v]of Object.entries({viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:7,markerHeight:7,orient:'auto-start-reverse'}))marker.setAttribute(k,v);const arrow=document.createElementNS(ns,'path');arrow.setAttribute('d','M 0 0 L 10 5 L 0 10 z');marker.append(arrow);defs.append(marker);svg.append(defs);
+  const byKey=new Map(layout.nodes.map(n=>[n.key,n]));
+  for(const edge of graph.edges){const a=byKey.get(edge.from),b=byKey.get(edge.to),path=document.createElementNS(ns,'path'),x=a.x+a.width,y=a.y+a.height/2,tx=b.x,ty=b.y+b.height/2;path.setAttribute('d',a===b?`M ${x} ${y} C ${x+44} ${y-80},${a.x-44} ${y-80},${tx} ${ty}`:`M ${x} ${y} C ${x+34} ${y},${tx-34} ${ty},${tx} ${ty}`);path.setAttribute('marker-end','url(#collaboration-arrow)');if(a.cyclic&&b.cyclic)path.classList.add('cycle');svg.append(path);}
+  content.append(svg);
+  for(const n of layout.nodes){const b=el('button',undefined,'collaboration-graph-node');b.type='button';b.id=nodeID(n.task.ref);b.dataset.taskKey=n.key;b.dataset.stage=n.progress?.stage||'unknown';b.dataset.dimmed=String(!matchesFilter(n.progress,host.dataset.filter));b.setAttribute('aria-pressed',String(selected===n.key));b.style.cssText=`left:${n.x}px;top:${n.y}px;width:${n.width}px;min-height:${n.height}px`;
+   const dependency=n.incoming.map(k=>{const t=byKey.get(k).task;return `${t.ref.scope} · #${t.ref.native_id}`;});
+   b.append(el('span',`#${n.task.ref.native_id} ${n.task.title||`任务 #${n.task.ref.native_id}`}`,'collaboration-graph-title'),el('span',stageLabel(n.progress),'collaboration-stage'));
+   const reason=n.progress?.reasons?.find(r=>r.code!=='source_stale');if(reason)b.append(el('span',reasonLabel(reason),'collaboration-graph-reason'));
+   b.setAttribute('aria-label',`#${n.task.ref.native_id} ${n.task.title||''} · ${stageLabel(n.progress)} · ${reason?reasonLabel(reason):''} · ${n.cyclic?'依赖环，需核对 · ':''}前置：${dependency.join('、')||'无范围内前置'} · ${n.external.join('；')}`);
+   b.append(el('span','前置：'+(dependency.join('、')||'无范围内前置'),'collaboration-graph-dependencies'));
+   for(const message of n.external)b.append(el('span',message,'collaboration-graph-dependencies'));
+   if(n.task.parent)b.title=`所属：${n.task.parent.scope} · #${n.task.parent.native_id}`;
+   if(n.cyclic)b.append(el('span','依赖环，需核对','collaboration-graph-warning'));
+   b.addEventListener('keydown',()=>{moved=false;});b.addEventListener('click',e=>{if(moved){e.preventDefault();return;}selected=n.key;remember();onSelect(n.task.ref);});content.append(b);
+  }
+  canvas.replaceChildren(content);
+ }
+ function render(container,{tasks,progress,root,filter}){
+  host=container;host.dataset.filter=filter;
+  const next=JSON.stringify([tasks,progress,root,filter]);if(signature===next&&viewport?.isConnected){for(const b of viewport.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.taskKey===selected));return;}
+  remember();signature=next;observer?.disconnect();pointers.clear();gesture={};graph=dependencyGraph(tasks,progress,root);layout=layoutGraph(graph);host.replaceChildren();
+  const title=el('h3',graph.root?.title||'任务依赖');host.append(title,el('p','前置 → 后继；同层可并行，实际执行仍由就绪条件与并发名额决定。筛选仅淡化节点，保留依赖上下文。','muted'));
+  for(const message of graph.diagnostics)host.append(el('p',message+'；可切换列表核对。','collaboration-graph-warning'));
+  if(!graph.nodes.length){host.append(el('p','当前没有可绘制的执行任务，请使用列表核对来源。'));return;}
+  const controls=el('div',undefined,'collaboration-graph-controls');controls.setAttribute('aria-label','拓扑画布控制');
+  for(const [id,label,action]of [['out','缩小',()=>scale(zoom/1.2)],['in','放大',()=>scale(zoom*1.2)],['fit','适配画布',fit],['reset','重置',reset]]){const b=el('button',label,'secondary-button');b.type='button';b.id='collaboration-graph-'+id;b.addEventListener('click',action);controls.append(b);}
+  status=el('output');controls.append(status);host.append(controls);controls.title='大图最小缩放 50%，其余内容可滚动或拖动查看。';
+  viewport=el('div',undefined,'collaboration-graph-viewport');viewport.id='collaboration-graph-viewport';viewport.tabIndex=0;viewport.setAttribute('aria-label','任务依赖画布，可滚动、拖动或用方向键平移；按 Tab 访问任务');
+  canvas=el('div',undefined,'collaboration-graph-canvas');viewport.append(canvas);host.append(viewport);draw();apply();
+  viewport.addEventListener('scroll',remember);
+  viewport.addEventListener('wheel',e=>{if(e.ctrlKey){e.preventDefault();scale(zoom*Math.exp(-e.deltaY*.01));}},{passive:false});
+  viewport.addEventListener('pointerdown',e=>{if(e.button!==0)return;moved=false;pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});gesture={x:e.clientX,y:e.clientY,left:viewport.scrollLeft,top:viewport.scrollTop};if(pointers.size===2){const [a,b]=[...pointers.values()];gesture={distance:Math.hypot(a.x-b.x,a.y-b.y),zoom};}if(!e.target.closest('button'))viewport.setPointerCapture(e.pointerId);});
+  viewport.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId))return;pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pointers.size===2&&gesture.distance){const [a,b]=[...pointers.values()];scale(gesture.zoom*Math.hypot(a.x-b.x,a.y-b.y)/gesture.distance);moved=true;}else if(pointers.size===1&&gesture.x!==undefined){const dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;if(Math.abs(dx)+Math.abs(dy)>6){moved=true;viewport.scrollLeft=gesture.left-dx;viewport.scrollTop=gesture.top-dy;}}});
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])viewport.addEventListener(type,e=>{pointers.delete(e.pointerId);gesture={};});
+  observer=window.ResizeObserver?new window.ResizeObserver(()=>{window.cancelAnimationFrame(frame);frame=window.requestAnimationFrame(measure);}):null;observer?.observe(viewport);
+ }
+ return {render,resetRoom(){remember();observer?.disconnect();window.cancelAnimationFrame(frame);viewport=null;canvas=null;signature='';position={left:0,top:0};zoom=1;selected='';},snapshot(){remember();return {zoom,position:{...position},selected};},restore(saved){observer?.disconnect();window.cancelAnimationFrame(frame);viewport=null;canvas=null;signature='';zoom=saved?.zoom||1;position=saved?.position||{left:0,top:0};selected=saved?.selected||'';}};
+}

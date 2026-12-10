@@ -275,6 +275,10 @@ go test -tags=e2e ./internal/room -run '^TestScionRealDSHCollaboration$' -count=
 
 侧栏与入口统一使用 `TestCollaborationUISidebarBrowser`（`TEAMX_COLLABORATION_UI_BROWSER=1`）：实际私信来源、原 launch 接续／来源关联、桌面 400px／展开／390px 手机、页签／键盘、受限 Markdown 和草稿／目标／IME；与原单／多任务浏览器同一 opt-in。前端展示与私信可见性测试、core／Scion 资源候选的实际编译和 embed／HTTP 检查，以及证据边界见 [P3 实施记录](implementation/collaboration-sidebar-p3.zh.md)。真实模型／真实平台组合留 P5。
 
+任务拓扑使用 `internal/web/tests/collaboration_graph_test.mjs`（无 DOM）与同一 opt-in 的 `TestCollaborationUITopologyBrowser`（真实 Chromium）：完整身份、串并行、外部依赖／环、256 项容量、缩放／拖动／触屏及详情返回。图状态与列表共用原投影；受控 Room 和只读异常／容量样本的证据边界见 [P4 实施记录](implementation/collaboration-topology-p4.zh.md)。
+
+P5 在原 `TestCollaborationEpicRealCoding` 总写入开关下增加 `TEAMX_SCION_TEST_EPIC_LEAD=1`，使用通用角色、自动 ready 派发和真实 Lead 自行核验／acceptance／finish。`TestCollaborationP5LeadEvidenceExisting` 可通过 `TEAMX_COLLABORATION_EVIDENCE_DIR` 只读复核保留的模型工具日志。隔离目标、全新目录及分层证据见 [P5 实施记录](implementation/collaboration-combination-p5.zh.md)；受控浏览器、真实模型、真实平台、资源候选及日常服务采用分别报告。
+
 确定性回归不连接真实 Hub 或模型：
 
 ```sh

@@ -1,10 +1,10 @@
 # 协作执行闭环与任务侧栏改进方案
 
-状态：P1／P2a／P2b 已实施并通过本地验收；P3 已实施并通过本地验收；P3.1 已实施并通过本地与真实模型专项验收；P4／P5 待实施。日期：2026-12-10。
+状态：P1／P2a／P2b 已实施并通过本地验收；P3 已实施并通过本地验收；P3.1 已实施并通过本地与真实模型专项验收；P4 已实施并通过本地验收；P5 已实施并通过本机分层验收。日期：2026-12-10。
 
 本方案基于本次讨论、实际房间的只读排查，以及当前 HEAD `bd66bf5` 加工作区代码。实施前核对相关文件的最新变化；文中的现场事实是本次排查快照，不代表之后的实时状态。
 
-方案编写时仅新增本文件；现已按第 13 节推进 P1 状态事实、P2a 能力与问题、P2b 验收闭环、P3 侧栏与入口统一及 P3.1 验收诊断与纠错，实施范围与验证见 [P1 实施记录](implementation/collaboration-progress-p1.zh.md)、[P2a 实施记录](implementation/collaboration-capability-questions-p2a.zh.md)、[P2b 实施记录](implementation/collaboration-acceptance-p2b.zh.md)、[P3 实施记录](implementation/collaboration-sidebar-p3.zh.md)和 [P3.1 实施记录](implementation/collaboration-acceptance-diagnostics-p31.zh.md)。此次没有操作现场房间、修改历史交付或远端任务。后续单元按依赖分别实施与验收。
+方案编写时仅新增本文件；现已按第 13 节推进 P1 状态事实、P2a 能力与问题、P2b 验收闭环、P3 侧栏与入口统一、P3.1 验收诊断与纠错、P4 拓扑及 P5 组合验收，实施范围与验证见 [P1 实施记录](implementation/collaboration-progress-p1.zh.md)、[P2a 实施记录](implementation/collaboration-capability-questions-p2a.zh.md)、[P2b 实施记录](implementation/collaboration-acceptance-p2b.zh.md)、[P3 实施记录](implementation/collaboration-sidebar-p3.zh.md)、[P3.1 实施记录](implementation/collaboration-acceptance-diagnostics-p31.zh.md)、[P4 实施记录](implementation/collaboration-topology-p4.zh.md)和 [P5 实施记录](implementation/collaboration-combination-p5.zh.md)。未操作现场房间、历史交付或正式远端任务；P5 仅在新建隔离任务／分支中执行真实写入并按原回执清理。日常服务采用与其他部署组合独立验收。
 
 ## 1. 要解决的问题与目标体验
 
@@ -503,12 +503,12 @@ Lead 对当前 Assignment 提出的问题，复用 `ensureAssignmentFollowup` �
 | P2b 验收闭环（已实施） | acceptance、原 finish 门禁、补充核验／返工、交付修订、原回执与恢复 | P1 | 合格交付能完成并解锁依赖；真实未验项阻止完成；修订使旧结论失效；未知写入不重放 |
 | P3 侧栏与入口统一（已实施） | 私信移除发起按钮／菜单，以自然语言和按需卡片进入；协作房间图标、公共导航／展开、总览／详情／列表、Markdown | P1；完整操作接 P2a／P2b | 私信无“协作开发”但可完成发起、补齐、失败接续和进入已有房间；桌面窄侧栏／展开／手机／键盘可读可操作，无两个大返回按钮、无全局控制挤占详情 |
 | P3.1 验收诊断与 Agent 纠错（已实施） | 第 5.5 节：准确 reason／outcome／hint、完整验收顺序、稳定 ID、有界纠错、既有 Session 生效 | P2b；安排在当前 P3 之后，沿用其入口 | 真实 Lead＋受控平台能从实际漏验收诊断自行补齐并完成；暂停／越权／未知写入仍正确受阻，既有会话有生效证据 |
-| P4 拓扑 | 只读图、依赖归一、轻量布局、缩放／平移、详情返回和异常图 | P1、P3 | 与列表状态同源，准确表达串并行；完整身份、外部依赖、环和上限容量均有结果 |
-| P5 组合验收 | 实际 Lead 模型、受控后端浏览器、隔离真实平台、资源候选及旧状态组合 | P2a、P2b、P3、P3.1、P4 | 第 14 节关键场景通过并分清证据范围；主目标可交付 |
+| P4 拓扑（已实施） | 只读图、依赖归一、轻量布局、缩放／平移、详情返回和异常图 | P1、P3 | 与列表状态同源，准确表达串并行；完整身份、外部依赖、环和上限容量均有结果 |
+| P5 组合验收（已实施） | 实际 Lead 模型、受控后端浏览器、隔离真实平台、资源候选及旧状态组合 | P2a、P2b、P3、P3.1、P4 | 第 14 节关键场景通过并分清证据范围；主目标可交付 |
 
 P2a、P2b 与 P3 的部分工作可在 P1 合同稳定后独立开发；这里描述的是依赖关系，不要求采用多 Agent 开发。每个单元交付时报告尚未完成的依赖，不能将 P3 视觉通过称为整个协作问题已解决。
 
-按当前进度，P3 已完成本地退出验收，P3.1 已完成本地回归与真实 Lead＋受控平台专项验收，后续主线为 **P4 → P5**。P3.1 的诊断、真实模型纠错和既有 Session 证据见实施记录；不据此声称真实 Scion 组合验收或日常服务升级已完成。P4 本次未实施，由后续独立推进。
+P1 至 P5 已在本机代表性范围完成分层验收。P5 包含真实 Lead 独立核验／正式 acceptance／finish、隔离真实 Scion 串并行与准确依赖、人工答复／配置、暂停重启、实际 Chromium、旧状态及有界三项归档。真实模型、平台、浏览器和产物分别取证，失败与接续不改写为首轮通过；源码快照的并行变化另列。具体结果见 [P5 实施记录](implementation/collaboration-combination-p5.zh.md)。Mac／Linux 日常服务采用、现场房间操作及 Linux／多用户仓库执行组合仍独立安排，本轮没有升级日常服务。
 
 ## 14. 验收矩阵与执行方式
 

@@ -19,7 +19,7 @@ const collaborationAcceptanceWorkflow = `
 Technical acceptance workflow (lead/operator):
 1. teamx collaboration status --assignment ASSIGNMENT_ID
    Read delivery_id, delivery_digest, revision (Execution.Revision), current_acceptance_id, acceptances and finish_receipts. Inspect the actual commit and evidence. Reuse an existing current valid decision when appropriate; do not create duplicate conclusions routinely.
-2. When a new conclusion is needed, verify the exact commit and resolve every original unverified item, then re-read status immediately before saving with one stable ID and its current execution revision:
+2. When a new conclusion is needed, verify the exact commit and resolve every original unverified item, then re-read status immediately before saving with one stable ID and its current execution revision. Fetch status and submit the prepared conclusion in the SAME shell/tool call, checking the delivery ID/digest still match the verified evidence. Do not hardcode a revision copied from an earlier model turn: ordinary maintenance can advance it while the model is thinking. A rejected unchanged attempt is not progress; follow the bounded correction rules below:
    teamx collaboration acceptance --assignment ASSIGNMENT_ID --id REVIEW_ID --revision EXECUTION_REVISION --input - <<'JSON'
 {"acceptance":{"delivery_id":"CURRENT_DELIVERY_ID","delivery_digest":"CURRENT_DIGEST","decision":"accepted","checks":[{"commit":"EXACT_COMMIT","description":"Actual check","result":"passed","source":"manual","executor":"ACTUAL_VERIFIER","evidence":["ACTUAL_RECORD"],"required":true}],"resolutions":[],"summary":"Evidence-based conclusion"}}
 JSON

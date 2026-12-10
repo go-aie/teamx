@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -35,11 +36,15 @@ func TestCollaborationEpicRealCoding(t *testing.T) {
 	if _, err := exec.LookPath("zstd"); err != nil {
 		t.Fatal("zstd is required to verify actual DSH model input logs before remote writes", err)
 	}
-	automatic := os.Getenv("TEAMX_SCION_TEST_EPIC_DISPATCH") == "1"
+	autonomous := os.Getenv("TEAMX_SCION_TEST_EPIC_LEAD") == "1"
+	automatic := autonomous || os.Getenv("TEAMX_SCION_TEST_EPIC_DISPATCH") == "1"
 	loss := os.Getenv("TEAMX_SCION_TEST_EPIC_CLAIM_LOSS") == "1"
+	if autonomous && loss {
+		t.Fatal("autonomous acceptance and claim-loss are separate scenarios")
+	}
 	origin, repo, subject := collaborationRealInputs(t)
 	output := collaborationRealOutput(t)
-	report := map[string]any{"status": "failed", "scope": "Isolated parallel Epic with exact dependency integration"}
+	report := map[string]any{"status": "failed", "scope": "Isolated parallel Epic with exact dependency integration", "autonomous_lead": autonomous}
 	defer collaborationRealReport(t, output, report)
 	cfg, e := readStartupConfig(os.Getenv("TEAMX_SCION_CONFIG"), true, false)
 	if e != nil || cfg.Runtime == nil {
@@ -95,7 +100,7 @@ func TestCollaborationEpicRealCoding(t *testing.T) {
 		t.Fatal(err)
 	}
 	report["model"] = model.ModelID
-	files, err := exec.Command("git", "-C", "../..", "ls-files", "-z").Output()
+	files, err := exec.Command("git", "-C", "../..", "ls-files", "--cached", "--others", "--exclude-standard", "-z").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +270,11 @@ func TestCollaborationEpicRealCoding(t *testing.T) {
 	}
 	taskRoot := refs[0]
 	taskRoot.NativeID = strconv.FormatInt(epic, 10)
-	room := createCollaborationRoom(t, m, collaborationCreateRequest{ServiceEpoch: m.epoch, Caller: humanCaller, CreateID: "epic-real-create", collaborationSelection: collaborationSelection{Source: sourceRoom.RoomIdentity, SourceSeq: sourceMsg.Seq, TeamID: "software-development", LeadRole: "reviewer", WorkerRoles: []string{"developer"}, Name: "Isolated parallel Epic", Root: taskRoot, Integration: refs[2], PlatformID: account.ID, PlatformVersion: account.Version, MaxParallelWorkers: 2, BranchScope: branchesByTask, OperationScope: []string{"publish-task-branch"}}})
+	teamID, leadRole, workerRole := "software-development", "reviewer", "developer"
+	if autonomous {
+		teamID, leadRole, workerRole = "", collaborationLeadID, collaborationWorkerID
+	}
+	room := createCollaborationRoom(t, m, collaborationCreateRequest{ServiceEpoch: m.epoch, Caller: humanCaller, CreateID: "epic-real-create", collaborationSelection: collaborationSelection{Source: sourceRoom.RoomIdentity, SourceSeq: sourceMsg.Seq, TeamID: teamID, LeadRole: leadRole, WorkerRoles: []string{workerRole}, Name: "Isolated parallel Epic", Root: taskRoot, Integration: refs[2], PlatformID: account.ID, PlatformVersion: account.Version, MaxParallelWorkers: 2, BranchScope: branchesByTask, OperationScope: []string{"publish-task-branch"}}})
 	owned = room.RoomIdentity
 	report["room"] = owned
 	workspace := scionWorkspaceRequest(m, room, account)
@@ -276,7 +285,23 @@ func TestCollaborationEpicRealCoding(t *testing.T) {
 	if op := awaitWorkspace(t, m); op.Status != "completed" {
 		t.Fatal(op.Status, op.ErrorCode)
 	}
-	req := collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: owned, ServiceEpoch: m.epoch}, Caller: humanCaller}
+	req := collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: owned, ServiceEpoch: m.epoch}, Caller: humanCaller, Preset: workerRole}
+	// Read-only status may overlap the original Room input commit. Do not
+	// abort live dispatch/cleanup because a transient read reports busy.
+	executionStatus := func(req collaborationExecutionRequest) collaboration.ExecutionView {
+		t.Helper()
+		for until := time.Now().Add(30 * time.Second); ; {
+			v, err := m.collaborationExecutionOperation(t.Context(), req, "status")
+			if err == nil {
+				return v
+			}
+			if !errors.Is(err, ErrBusy) || time.Now().After(until) {
+				t.Fatal("status", err)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+
 	prepare := func(i int) collaboration.Assignment {
 		read := collaborationMemberOperation(t, m, "read", collaborationMemberTestRequest(m, room, ""))
 		p := collaborationMemberTestRequest(m, room, fmt.Sprintf("prepare-%d", i))
@@ -407,7 +432,7 @@ func TestCollaborationEpicRealCoding(t *testing.T) {
 	report["human_reply"] = q
 	// Cancel and resume the original alpha execution, preserving input identity.
 	req.AssignmentID = assignments[0].ID
-	current := collaborationExecutionOperation(t, m, "status", req)
+	current := executionStatus(req)
 	req.ExpectedRevision = current.ControlRevision
 	req.OperationID = "pause-alpha"
 	paused := collaborationExecutionOperation(t, m, "pause", req)
@@ -469,13 +494,25 @@ func TestCollaborationEpicRealCoding(t *testing.T) {
 		req.AssignmentID = assignments[i].ID
 		deadline = time.Now().Add(10 * time.Minute)
 		var delivered collaboration.ExecutionView
+		recoverySent := false
 		for {
-			delivered = collaborationExecutionOperation(t, m, "status", req)
-			if delivered.Phase == "delivery_ready" {
+			delivered = executionStatus(req)
+			if delivered.Phase == "delivery_ready" || autonomous && delivered.Phase == "completed" {
 				break
 			}
 			if delivered.Delivery != nil && delivered.Phase == "running" {
 				t.Fatal("pending delivery was replaced by running", delivered)
+			}
+			if autonomous && !recoverySent && delivered.Phase == "needs_attention" && delivered.Delivery == nil && !delivered.Paused {
+				// One explicit operator recovery input, never an acceptance or
+				// permission change. Keep its original directed publication receipt.
+				recovery := collaborationCoordinationRequest{ServiceInfo: req.ServiceInfo, Caller: humanCaller, AssignmentID: assignments[i].ID, OperationID: "p5-resume-incomplete-" + assignments[i].ID, TargetAssignmentID: assignments[i].ID, TargetMembershipID: assignments[i].Worker.MembershipID, Text: "The resumed turn ended without a delivery. Read current status and formal input, then perform the original implementation, actual tests, publish only the assigned branch and save formal delivery. Do not stop after announcing continuation. No scope or permission change."}
+				receipt, err := m.coordinateCollaboration(t.Context(), recovery, "message")
+				if err != nil {
+					t.Fatal(err)
+				}
+				report["operator_recovery_"+assignments[i].ID] = receipt
+				recoverySent = true
 			}
 			if delivered.Phase == "blocked" || time.Now().After(deadline) {
 				t.Fatal("real delivery failed", delivered)
@@ -511,11 +548,59 @@ func TestCollaborationEpicRealCoding(t *testing.T) {
 		if i == 2 && len(delivered.Dependencies) != 2 {
 			t.Fatal("missing exact dependency handoff", delivered.Dependencies)
 		}
-		req.ExpectedRevision = delivered.ControlRevision
-		req.OperationID = "accept-" + req.AssignmentID
-		req.Action = taskapi.CloseCompleted
-		req = collaborationTestAccept(t, m, req)
-		finished := collaborationExecutionOperation(t, m, "finish", req)
+		var finished collaboration.ExecutionView
+		if autonomous {
+			lead := leadView.Scope.Lead
+			if i == 0 {
+				// Explicit operator repair of this pre-existing room, through the
+				// original binding owner; projection and restart cannot grant it.
+				bindCLITool(t, m, owned, MemberState{AgentID: lead.AgentID, MembershipID: lead.MembershipID}, account, "scion", 0)
+			}
+			prompt := fmt.Sprintf("Verify Assignment %s using your own Scion tool and independent workspace. Read overview, status and collaboration finish --help. Clone the saved task branch into a unique subdirectory of your workspace, check its exact full commit and run python3 -m unittest discover -s %s -v there. Preserve the frozen scope and main. Author your own commit-bound acceptance with independent_execution evidence from your actual command results. Prepare its JSON first, then in ONE shell/tool call read current status, check the delivery ID/digest and submit using that freshly parsed revision (never paste a revision from a previous tool result). Do not delegate or create subagents. Then finish through collaboration with the returned acceptance ID. Do not ask generic permission. Never use the operator's test output, inspect peer or harness directories, merge, deploy or mutate native issues directly. Native completion through collaboration finish is authorized. Report only meaningful changes; final overall summary will be requested separately.", req.AssignmentID, folder)
+			if _, err := svc.room.Call[PostReceipt](t.Context(), PostMessage{RoomIdentity: owned, Caller: humanCaller, ClientMessageID: "lead-verify-" + req.AssignmentID, Text: prompt}); err != nil {
+				t.Fatal(err)
+			}
+			if i == 0 {
+				if _, err := svc.control(t.Context(), apiRequest{AgentID: lead.AgentID, MembershipID: lead.MembershipID}, "enable"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			deadline = time.Now().Add(5 * time.Minute)
+			for {
+				finished = executionStatus(req)
+				if finished.Phase == "completed" && finished.LocalSettled {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("lead did not complete authorized acceptance", finished)
+				}
+				time.Sleep(time.Second)
+			}
+			if len(finished.Acceptances) == 0 {
+				t.Fatal("no saved lead acceptance")
+			}
+			for _, a := range finished.Acceptances {
+				if a.Reviewer != "agent:"+lead.AgentID+"/"+lead.MembershipID {
+					t.Fatal("acceptance not authored by exact lead", a.Reviewer)
+				}
+				if a.Decision != "accepted" {
+					t.Fatal("unexpected lead decision", a.Decision)
+				}
+				independent := false
+				for _, check := range a.Checks {
+					independent = independent || check.Source == "independent_execution" && check.Commit == finished.Delivery.Commit && check.Result == "passed"
+				}
+				if !independent {
+					t.Fatal("missing exact independent lead check")
+				}
+			}
+		} else {
+			req.ExpectedRevision = delivered.ControlRevision
+			req.OperationID = "accept-" + req.AssignmentID
+			req.Action = taskapi.CloseCompleted
+			req = collaborationTestAccept(t, m, req)
+			finished = collaborationExecutionOperation(t, m, "finish", req)
+		}
 		if finished.Phase != "completed" {
 			t.Fatal(finished)
 		}
@@ -559,11 +644,24 @@ func TestCollaborationEpicRealCoding(t *testing.T) {
 	report["formal_input_evidence"] = inputEvidence
 	lead := leadView.Scope.Lead
 	finalText := fmt.Sprintf("The operator independently verified all three published versions and completed the native leaf tasks. Read the original collaboration delivery facts, then publish exactly one final public summary citing integration task #%s, commit %s, and independent unittest results. Quote the FULL commit string without abbreviation. State no target branch merge or deployment occurred. Do not call native issue mutations.", refs[2].NativeID, results[2].Delivery.Commit)
-	if _, err := svc.room.Call[PostReceipt](t.Context(), PostMessage{RoomIdentity: owned, Caller: humanCaller, ClientMessageID: "request-final-summary", Text: finalText}); err != nil {
-		t.Fatal(err)
+	if autonomous {
+		finalText = fmt.Sprintf("Read overview and your own saved acceptance receipts. Publish exactly one final public summary beginning P5_FINAL, citing integration task #%s, FULL commit %s, actual independent tests and completion. State no target branch merge or deployment occurred. Do not repeat this final summary on routine updates.", refs[2].NativeID, results[2].Delivery.Commit)
 	}
-	if _, err := svc.control(t.Context(), apiRequest{AgentID: lead.AgentID, MembershipID: lead.MembershipID}, "enable"); err != nil {
-		t.Fatal(err)
+	finalMessage := PostMessage{RoomIdentity: owned, Caller: humanCaller, ClientMessageID: "request-final-summary", Text: finalText}
+	for until := time.Now().Add(30 * time.Second); ; {
+		_, err := callRoomWrite[PostReceipt](t.Context(), svc.room, finalMessage)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, ErrBusy) || time.Now().After(until) {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !autonomous {
+		if _, err := svc.control(t.Context(), apiRequest{AgentID: lead.AgentID, MembershipID: lead.MembershipID}, "enable"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	deadline = time.Now().Add(3 * time.Minute)
 	for {
@@ -573,7 +671,7 @@ func TestCollaborationEpicRealCoding(t *testing.T) {
 		}
 		count := 0
 		for _, msg := range state.Messages {
-			if msg.Author.ID == lead.AgentID && strings.Contains(msg.Text, results[2].Delivery.Commit) {
+			if msg.Author.ID == lead.AgentID && strings.Contains(msg.Text, results[2].Delivery.Commit) && (!autonomous || strings.Contains(msg.Text, "P5_FINAL")) {
 				count++
 			}
 		}

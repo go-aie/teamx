@@ -6,6 +6,8 @@
 
 | 记录 | 范围 |
 | --- | --- |
+| [协作执行组合验收 P5](collaboration-combination-p5.zh.md) | 真实 Lead 自主验收／finish、隔离 Scion 串并行与恢复、浏览器、旧状态和资源分层证据 |
+| [协作任务拓扑 P4](collaboration-topology-p4.zh.md) | 同源只读图、完整身份与依赖归一、环与外部依赖、画布导航；256 项容量、受控浏览器及 core／Scion 资源候选 |
 | [协作验收诊断与纠错 P3.1](collaboration-acceptance-diagnostics-p31.zh.md) | 精确 reason／outcome／hint、完整验收顺序与稳定 ID；真实 Lead 自主纠错、结论复用、失效与未知写入对照、已有 Session 生效证据 |
 | [协作侧栏与入口统一 P3](collaboration-sidebar-p3.zh.md) | 私信自然语言入口、原来源找回、公共侧栏导航、同源状态列表及 Markdown；受控浏览器与资源候选验证，真实组合留 P5 |
 | [协作验收闭环 P2b](collaboration-acceptance-p2b.zh.md) | 准确交付验收、原 finish 门禁、补充核验／返工、版本修订、稳定回执与原成员恢复；真实组合验收留 P5 |

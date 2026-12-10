@@ -19,6 +19,20 @@ const fs=require('node:fs');
    assert.match(await page.locator('#collaboration-final').textContent(),/目标分支合入／部署未执行/);
   }
   await page.screenshot({path:out+'/'+phase+'-desktop.png'});
+  if(process.env.TEAMX_SCION_TEST_EPIC_LEAD==='1'){
+   await page.locator('#collaboration-topology-tab').click();
+   const nodes=page.locator('.collaboration-graph-node');await nodes.first().waitFor();
+   assert.equal(await nodes.count(),3);
+   assert.equal(await page.locator('.collaboration-graph-content svg > path').count(),2);
+   const selected=nodes.first();const nodeID=await selected.getAttribute('id');
+   await selected.focus();await page.keyboard.press('Enter');
+   await page.locator('#collaboration-detail').waitFor({state:'visible'});
+   await page.locator('#collaboration-back').click();
+   assert.equal(await page.locator('#collaboration-topology-tab').getAttribute('aria-selected'),'true');
+   assert.equal(await page.evaluate(()=>document.activeElement.id),nodeID);
+   await page.screenshot({path:out+'/'+phase+'-topology.png'});
+   await page.locator('#collaboration-tasks-tab').click();
+  }
   if(phase==='question'){
    await page.locator('#collaboration-close').click();
    await page.locator('#collaboration-attention').click();
