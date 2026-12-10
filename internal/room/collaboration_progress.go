@@ -39,6 +39,75 @@ func (m *roomManager) collaborationProjection(req collaborationUIRequest) (colla
 	return v, nil
 }
 
+// Explicit source refresh is an observation, never a dispatch/control command.
+// It shares the existing maintenance cache and source read with automatic updates.
+func (m *roomManager) refreshCollaborationProjection(ctx context.Context, req collaborationUIRequest) (collaborationUIView, error) {
+	m.mu.Lock()
+	binding, loop, err := func() (*collaborationTaskBinding, *collaborationDispatcher, error) {
+		if err := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller); err != nil {
+			return nil, nil, err
+		}
+		base, _, err := m.readCollaborationFactsLocked(req.RoomIdentity)
+		if err != nil {
+			return nil, nil, err
+		}
+		if base.Scope == nil || m.closing {
+			return nil, nil, ErrBusy
+		}
+		d := *base.Scope
+		if m.config.hostTools.restricted {
+			return nil, nil, hostToolUnavailable("managed_repository")
+		}
+		source, ok := m.platformCatalog.TaskSource(d.Root.Provider)
+		if !ok {
+			return nil, nil, taskapi.ErrUnsupported
+		}
+		account, _, err := m.resolvePlatformAccountLocked(req.RoomIdentity, d.PlatformID, d.Root.Provider)
+		if err != nil {
+			return nil, nil, err
+		}
+		if m.collaborationDispatchers[req.RoomIdentity] == nil {
+			m.startCollaborationDispatchLocked(req.RoomIdentity)
+		}
+		return &collaborationTaskBinding{m: m, definition: d, account: account, source: source}, m.collaborationDispatchers[req.RoomIdentity], nil
+	}()
+	m.mu.Unlock()
+	if err != nil {
+		return collaborationUIView{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	// Join a source read already underway. Otherwise wait for the original
+	// dispatch iteration so observation cannot race its ready/claim decisions.
+	m.mu.Lock()
+	pending := loop.scopeRead
+	m.mu.Unlock()
+	if pending != nil {
+		select {
+		case <-ctx.Done():
+			return collaborationUIView{}, ctx.Err()
+		case <-pending.done:
+			err = pending.err
+		}
+	} else {
+		ticker := time.NewTicker(25 * time.Millisecond)
+		defer ticker.Stop()
+		for !loop.iteration.TryLock() {
+			select {
+			case <-ctx.Done():
+				return collaborationUIView{}, ctx.Err()
+			case <-ticker.C:
+			}
+		}
+		_, err = m.observeCollaborationScope(ctx, req.RoomIdentity, binding, loop)
+		loop.iteration.Unlock()
+	}
+	if err != nil {
+		return collaborationUIView{}, err
+	}
+	return m.collaborationProjection(req)
+}
+
 // Called only after the endpoint has authenticated its human or exact lead.
 // All source and capability reads are local; runtime inspection has a bounded
 // timeout and happens outside the catalog lock, through the original actor.

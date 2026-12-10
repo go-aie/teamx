@@ -4,7 +4,9 @@
 
 2026-12-10 补充：仓库验证、角色诊断与 TaskRef／stdin 帮助见[协作仓库验证与命令诊断](collaboration-verification-diagnostics.zh.md)；[只读 launch 查询与部分结果](collaboration-launch-status.zh.md)、[创建前仓库预检](collaboration-repository-preflight.zh.md)及[同来源跨 ID 防重复](collaboration-launch-intent.zh.md)已实施，[隔离组合验收](collaboration-launch-acceptance.zh.md)通过。新 launch 在创建 Room 前检查仓库基线；预检后的变化仍由最终检查拒绝，若已创建 Room 则保留实际部分结果，沿原 ID／输入查询和恢复。
 
-## 默认使用方式
+## 默认使用方式（2026-12-09 历史快照）
+
+当前入口已按[侧栏与入口统一](collaboration-sidebar-p3.zh.md)收敛：私信和普通 Room 通过自然语言发起协作及创建／调整 Epic，不再提供下面记录的创建表单入口；协作任务房间保留“协作”观察与控制面板。
 
 在私信或普通 Room 顶部点击「协作开发」，手机从原会话菜单进入。粘贴 Epic／父任务链接并查看范围；也可展开仓库／编号方式，复用现有 Scion 仓库目录查询查找仓库。Workspace 已有准确绑定时带出相应账号和仓库；单个连接直接显示名称，多连接才需要选择。
 

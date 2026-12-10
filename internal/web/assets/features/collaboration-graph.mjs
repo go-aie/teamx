@@ -36,6 +36,43 @@ export function dependencyGraph(tasks, progress=[], root, limit=256) {
 }
 
 export function layoutGraph(graph,{width=252,height=148,gapX=68,gapY=24}={}) {
- const rows=new Map();const nodes=graph.nodes.map(n=>{const row=rows.get(n.layer)||0;rows.set(n.layer,row+1);return {...n,x:24+n.layer*(width+gapX),y:24+row*(height+gapY),width,height};});
+ const columns=new Map(),byKey=new Map(graph.nodes.map(n=>[n.key,n]));
+ const natural=new Intl.Collator('en',{numeric:true}).compare;
+ for(const n of graph.nodes){if(!columns.has(n.layer))columns.set(n.layer,[]);columns.get(n.layer).push(n);}
+ const layers=[...columns.keys()].sort((a,b)=>a-b);
+ for(const group of columns.values())group.sort((a,b)=>natural(a.key,b.key));
+ const positions=()=>new Map([...columns.values()].flatMap(group=>group.map((n,i)=>[n.key,i])));
+ // Count crossings for each pair of layers in O(E log V). Edges sharing an
+ // endpoint are not crossings; cycles remain visible but do not order a column.
+ function score(){
+  const rows=positions(),pairs=new Map();let distance=0,crossings=0;
+  for(const e of graph.edges){const a=byKey.get(e.from),b=byKey.get(e.to);if(a.layer===b.layer)continue;
+   const pair=`${a.layer}:${b.layer}`;if(!pairs.has(pair))pairs.set(pair,[]);
+   const x=rows.get(e.from),y=rows.get(e.to);pairs.get(pair).push([x,y]);distance+=Math.abs(x-y);
+  }
+  for(const edges of pairs.values()){
+   edges.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const tree=new Array(graph.nodes.length+2).fill(0);let seen=0;
+   for(let i=0;i<edges.length;){let end=i;while(end<edges.length&&edges[end][0]===edges[i][0])end++;
+    for(let j=i;j<end;j++){let before=0;for(let k=edges[j][1]+1;k>0;k-=k&-k)before+=tree[k];crossings+=seen-before;}
+    for(let j=i;j<end;j++){for(let k=edges[j][1]+1;k<tree.length;k+=k&-k)tree[k]++;seen++;}i=end;
+   }
+  }
+  return [crossings,distance];
+ }
+ let best=new Map([...columns].map(([layer,group])=>[layer,[...group]])),bestScore=score();
+ // Fixed sweeps depend only on identities and edges, never stage/runtime. A
+ // refresh of task state therefore cannot move the user's target underneath them.
+ for(let sweep=0;sweep<4;sweep++)for(const forward of [true,false]){
+  for(const layer of forward?layers:[...layers].reverse()){
+   const rows=positions(),group=columns.get(layer),ranks=new Map(group.map(n=>{
+    const neighbors=(forward?n.incoming:n.outgoing).map(k=>byKey.get(k)).filter(v=>v.layer!==layer);
+    return [n.key,neighbors.length?neighbors.reduce((sum,v)=>sum+rows.get(v.key),0)/neighbors.length:rows.get(n.key)];
+   }));
+   group.sort((a,b)=>ranks.get(a.key)-ranks.get(b.key)||rows.get(a.key)-rows.get(b.key)||natural(a.key,b.key));
+  }
+  const next=score();if(next[0]<bestScore[0]||next[0]===bestScore[0]&&next[1]<bestScore[1]){bestScore=next;best=new Map([...columns].map(([layer,group])=>[layer,[...group]]));}
+ }
+ const rows=new Map([...best.values()].flatMap(group=>group.map((n,i)=>[n.key,i])));
+ const nodes=graph.nodes.map(n=>({...n,x:24+n.layer*(width+gapX),y:24+rows.get(n.key)*(height+gapY),width,height}));
  return {nodes,width:Math.max(320,...nodes.map(n=>n.x+n.width+24)),height:Math.max(240,...nodes.map(n=>n.y+n.height+24))};
 }

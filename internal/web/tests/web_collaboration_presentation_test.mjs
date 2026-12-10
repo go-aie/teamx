@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {sameTask,taskKey,stageLabel,matchesFilter,summaryLabel,nextLabel,reasonLabel,taskListSummary} from '../assets/features/collaboration-presentation.mjs';
+import {sameTask,taskKey,stageLabel,matchesFilter,summaryLabel,nextLabel,reasonLabel,taskListSummary,taskVisual} from '../assets/features/collaboration-presentation.mjs';
 
 test('equal native numbers in separate scopes never match task or dependency identity',()=>{
  const a={provider:'scion',instance:'https://example.invalid',scope:'a/repo',native_id:'3'};
@@ -41,4 +41,18 @@ test('leaf summary preserves server categories and incomplete scope without inve
  assert.match(summaryLabel({...progress,unclassified:1}),/范围待同步/);
  assert.match(summaryLabel({...progress,counts:{native_completed:8}}),/^已完成 0\/8 · 原生已完成 8/);
  assert.equal(stageLabel(null),'状态待核实');assert.equal(summaryLabel(null),'任务状态待同步');
+});
+
+test('shared state visuals animate actual work and processing, while waiting, stale facts and pauses stay static',()=>{
+ const running={stage:'executing',runtime_state:'running'};
+ assert.equal(taskVisual(running).moving,true);
+ for(const p of [null,{...running,runtime_state:'queued'},{...running,runtime_state:'idle'},{...running,freshness:{stale:true}},{...running,reasons:[{code:'execution_paused'}]},{...running,reasons:[{code:'execution_error'}]},{...running,questions:[{answered:false}]},{stage:'waiting_dependencies',runtime_state:'running'},{stage:'awaiting_acceptance',runtime_state:'running'}])assert.equal(taskVisual(p).moving,false);
+ assert.equal(taskVisual({stage:'waiting_dependencies'}).tone,'neutral');
+ assert.equal(taskVisual({...running,questions:[{answered:false}]}).tone,'attention');
+ assert.equal(taskVisual({stage:'unknown'}).tone,'danger');
+ assert.equal(taskVisual({stage:'completed'}).tone,'success');
+ assert.equal(taskVisual({stage:'native_completed'}).tone,'success');
+ assert.equal(taskVisual({stage:'stopping'}).moving,true);
+ assert.equal(taskVisual({stage:'finalizing',freshness:{stale:true}}).moving,false);
+ assert.match(taskVisual({...running,runtime_state:'queued'}).hint,/排队/);
 });

@@ -13,8 +13,10 @@ import (
 
 type collaborationDispatcher struct {
 	scopeError string
-	// Shared source observation; browser reads never start another source poll.
+	// Ordinary browser reads use this observation. Explicit refresh joins the
+	// maintenance owner's in-flight source read rather than starting another poll.
 	observation taskapi.Observation
+	scopeRead   *collaborationScopeRead
 	readyAt     time.Time
 	decisions   []collaboration.DispatchDecision
 	iteration   sync.Mutex
@@ -23,6 +25,43 @@ type collaborationDispatcher struct {
 	wake        chan struct{}
 	Error       string    `json:"error,omitempty"`
 	ObservedAt  time.Time `json:"observed_at,omitempty"`
+}
+
+type collaborationScopeRead struct {
+	done        chan struct{}
+	observation taskapi.Observation
+	err         error
+}
+
+func (m *roomManager) observeCollaborationScope(ctx context.Context, id RoomIdentity, binding *collaborationTaskBinding, loop *collaborationDispatcher) (taskapi.Observation, error) {
+	m.mu.Lock()
+	if pending := loop.scopeRead; pending != nil {
+		m.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return taskapi.Observation{}, ctx.Err()
+		case <-pending.done:
+			return pending.observation, pending.err
+		}
+	}
+	pending := &collaborationScopeRead{done: make(chan struct{})}
+	loop.scopeRead = pending
+	m.mu.Unlock()
+	pending.observation, pending.err = binding.ReadScope(ctx, taskapi.Scope{Root: binding.definition.Root, Limit: collaboration.MaxTasks})
+	m.mu.Lock()
+	if pending.err != nil {
+		loop.scopeError = "scope_observation_failed"
+	} else {
+		loop.scopeError = ""
+		loop.observation = pending.observation
+		loop.readyAt = time.Time{}
+		loop.decisions = nil
+	}
+	loop.scopeRead = nil
+	close(pending.done)
+	m.updates.markRoomIdentity("collaboration", id)
+	m.mu.Unlock()
+	return pending.observation, pending.err
 }
 
 // One bounded, non-overlapping dispatch loop per explicitly enabled Room.
@@ -182,17 +221,13 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 		}
 	}
 	binding := &collaborationTaskBinding{m: m, definition: definition, account: account, source: source}
-	scope, err := binding.ReadScope(ctx, taskapi.Scope{Root: definition.Root, Limit: collaboration.MaxTasks})
+	var scope taskapi.Observation
+	if loop != nil {
+		scope, err = m.observeCollaborationScope(ctx, id, binding, loop)
+	} else {
+		scope, err = binding.ReadScope(ctx, taskapi.Scope{Root: definition.Root, Limit: collaboration.MaxTasks})
+	}
 	m.mu.Lock()
-	if loop != nil && err != nil {
-		loop.scopeError = "scope_observation_failed"
-	}
-	if err == nil && loop != nil {
-		loop.scopeError = ""
-		loop.observation = scope
-		loop.readyAt = time.Time{}
-		loop.decisions = nil
-	}
 	svc, _ := m.runtimeServiceLocked(id)
 	m.mu.Unlock()
 	if svc != nil {

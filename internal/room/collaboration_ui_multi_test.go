@@ -105,7 +105,7 @@ func TestCollaborationUIMultiBrowser(t *testing.T) {
 	}
 	var manager *roomManager
 	failures := make(chan error, 32)
-	m, _, f, _ := dispatchFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
+	m, existing, f, _ := dispatchFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
 		manager.mu.Lock()
 		j, err := manager.loadCollaborationJournal(id.RoomIdentity)
 		manager.mu.Unlock()
@@ -265,7 +265,7 @@ func TestCollaborationUIMultiBrowser(t *testing.T) {
 	server := browserTestServer(t, m)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
-	raw, _ := json.Marshal(source)
+	raw, _ := json.Marshal(collaborationBrowserLaunchFixture(t, m, source, existing.RoomIdentity, "C4b 多任务浏览器", "c4b-conversation-launch", "4"))
 	cmd := exec.CommandContext(ctx, "node", "testdata/collaboration_ui_multi_browser.cjs", server.URL, string(raw))
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out

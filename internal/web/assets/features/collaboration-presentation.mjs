@@ -6,6 +6,36 @@ export const stageLabels = {
 };
 export const stageLabel = p => stageLabels[p?.stage] || '状态待核实';
 export const runtimeLabel = p => ({running:'当前回合运行中',queued:'当前回合排队中',idle:'当前回合空闲',retired:'执行者已退役',unknown:'回合状态未知'})[p?.runtime_state] || '尚未取得回合状态';
+
+// Shared visual semantics for rows and graph nodes; the server still owns stages.
+export function taskVisual(p) {
+ const stage=p?.stage, codes=new Set((p?.reasons||[]).map(r=>r.code));
+ const pending=p?.questions?.some(q=>!q.answered)||codes.has('human_answer_pending');
+ let tone='neutral',mark='wait';
+ if(['completed','native_completed'].includes(stage)){tone='success';mark='check';}
+ else if(stage==='unknown'||['needs_check'].includes(stage)||codes.has('execution_error')){tone='danger';mark='alert';}
+ else if(['stopping','stopped','not_started'].includes(stage)){mark=stage==='stopped'?'stop':'wait';}
+ else if(pending){tone='attention';mark='review';}
+ else if(codes.has('execution_paused')||codes.has('dispatch_paused')){mark='pause';}
+ else if(['preparing','executing','reworking','supplemental_verification','finalizing'].includes(stage)){tone='active';mark='run';}
+ else if(['awaiting_acceptance','accepted','ready_for_review','needs_verification','changes_requested','native_review'].includes(stage)||p?.next?.owner==='operator'){tone='attention';mark='review';}
+ const working=['preparing','executing','reworking','supplemental_verification'].includes(stage);
+ const moving=!pending&&!codes.has('execution_paused')&&!codes.has('execution_error')&&!p?.freshness?.stale&&
+  ((tone==='active'&&working&&p?.runtime_state==='running')||['finalizing','stopping'].includes(stage));
+ if(moving)mark='run';
+ else if(working&&mark==='run')mark=p?.runtime_state==='queued'?'wait':'pause';
+ return {tone,mark,moving,hint:stageLabel(p)+(working?' · '+runtimeLabel(p):'')};
+}
+
+export function createStageBadge(document,p) {
+ const visual=taskVisual(p),badge=document.createElement('span');badge.className='collaboration-stage';badge.title=visual.hint;
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ for(const [name,value] of Object.entries({viewBox:'0 0 16 16','aria-hidden':'true',focusable:'false',class:'collaboration-state-icon'}))svg.setAttribute(name,value);
+ const path=document.createElementNS('http://www.w3.org/2000/svg','path');
+ const shapes={check:'m3 8 3 3 7-7',alert:'M8 2 1.5 14h13ZM8 6v3m0 2v.1',wait:'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2Zm0 3v3l2 1',pause:'M5 4v8m6-8v8',stop:'M4 4h8v8H4Z',review:'M3 3h10v8H8l-4 3v-3H3Zm3 3h4m-4 2h3',run:'M14 8a6 6 0 1 1-6-6'};
+ path.setAttribute('d',shapes[visual.mark]);svg.append(path);
+ svg.dataset.moving=String(visual.moving);const label=document.createElement('span');label.textContent=stageLabel(p);badge.append(svg,label);return badge;
+}
 export const ownerLabel = value => ({lead:'负责人',worker:'执行者',operator:'操作员',external:'任务来源／外部',none:'无需操作'})[value] || '待核对';
 const reasons = {
  identity_conflict:'同一任务存在多个未归档责任，需要核对身份',task_observation_missing:'任务来源尚未取得',write_outcome_unknown:'原写入结果不确定，仅可核对原意图',finish_prewrite_failed:'完成前检查失败，可重试原完成或发起技术处理',completion_needs_reconciliation:'本地完成与原生状态需要核对',native_state_conflict:'原生状态与本地记录冲突',native_local_mismatch:'原生完成与本地执行记录不一致',native_not_completed:'原生任务尚未完成',no_usable_delivery:'回合已结束，尚无可用交付或明确后续',execution_blocked:'执行受阻',dependency_unresolved:'依赖未解析',dependency_outside_scope:'依赖在当前范围之外',dependency_incomplete:'依赖尚未完成',parallel_capacity:'等待并发名额',ready_unobserved:'尚未取得当前原生就绪观察',execution_error:'当前执行出现错误',execution_paused:'执行已暂停',dispatch_disabled:'尚未启用自动派发',dispatch_paused:'派发已暂停',collaboration_ended:'协作已结束',task_stopped:'本任务已显式停止',lead_tool_missing:'负责人平台工具未配置',lead_tool_disabled:'负责人平台工具已停用',lead_tool_unknown:'负责人工具配置待核对',lead_tool_unsupported:'当前平台能力不可用',lead_tool_account_mismatch:'负责人工具账号或版本不匹配',lead_tool_account_unavailable:'负责人工具账号不可用',execution_authority_unavailable:'执行权不可用',human_answer_pending:'正式问题等待你答复',source_stale:'来源状态已陈旧',dependency_version_missing:'依赖缺少准确交付版本',dependency_version_unverified:'依赖版本尚未核验',execution_released:'原执行已停止',execution_rejected:'原执行未启动',

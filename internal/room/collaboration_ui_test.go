@@ -80,9 +80,9 @@ func TestCollaborationUIBrowser(t *testing.T) {
 	if os.Getenv("TEAMX_COLLABORATION_UI_BROWSER") != "1" {
 		t.Skip("optional actual Chromium acceptance")
 	}
-	m, _, _, _ := collaborationExecutionFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error { <-ctx.Done(); return ctx.Err() }, nil)
-	// The browser starts in the existing ordinary source conversation and creates
-	// a new Room using real managed operations. Only Hub and model are fixtures.
+	m, existing, _, _ := collaborationExecutionFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error { <-ctx.Done(); return ctx.Err() }, nil)
+	// The controlled source Agent launches through the original conversation
+	// owner; the browser navigates the real association and task panel.
 	var source RoomIdentity
 	for _, e := range m.index.Rooms {
 		if !e.Selection.Collaboration {
@@ -95,7 +95,7 @@ func TestCollaborationUIBrowser(t *testing.T) {
 	server := browserTestServer(t, m)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	fixture, _ := json.Marshal(source)
+	fixture, _ := json.Marshal(collaborationBrowserLaunchFixture(t, m, source, existing.RoomIdentity, "C4a 单任务浏览器", "c4a-conversation-launch"))
 	cmd := exec.CommandContext(ctx, "node", "testdata/collaboration_ui_browser.cjs", server.URL, string(fixture))
 	if out, err := cmd.CombinedOutput(); err != nil {
 

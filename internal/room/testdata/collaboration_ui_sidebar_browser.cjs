@@ -11,8 +11,9 @@ const fs=require('node:fs');
   async function shot(name){if(output){fs.mkdirSync(output,{recursive:true});await page.screenshot({animations:'disabled',path:output+'/p3-'+name+'.png'});}}
 
   async function choose(id){await page.locator('#app-loading').waitFor({state:'hidden'});if(page.viewportSize().width<=640&&await page.locator('#room-rail').evaluate(n=>n.inert)&&await page.locator('#mobile-back-to-rooms').isVisible())await page.locator('#mobile-back-to-rooms').click();await page.locator(`[data-room-key*='${id.room_instance}'] .room-choice`).click().catch(async e=>{await shot('failure');console.log('PAGE',await page.locator('body').innerText());throw e;});}
+  const sourceLink=()=>page.locator('#collaboration-links button').filter({hasText:fixture.collaboration_name});
   async function privateEntry(){
-   await page.locator('#collaboration-links').getByText('进入协作',{exact:false}).waitFor();
+   await sourceLink().waitFor();
    assert.equal(await page.locator('#collaboration-open').isVisible(),false);
    await page.locator('#room-menu-label').click();assert.equal(await page.locator('#conversation-tool-collaboration').isVisible(),false);
    await page.keyboard.press('Escape');
@@ -22,7 +23,7 @@ const fs=require('node:fs');
   await page.reload();await choose(fixture.source);await privateEntry();
   await page.setViewportSize({width:390,height:844});await privateEntry();await shot('private-phone');
   await page.context().setOffline(true);await page.waitForTimeout(200);await page.context().setOffline(false);await page.reload();await choose(fixture.source);await privateEntry();
-  await page.locator('#collaboration-links button').click();await page.locator('#conversation').waitFor({state:'visible'});await open();
+  await sourceLink().click();await page.locator('#conversation').waitFor({state:'visible'});await open();
   await page.locator('#collaboration-list button.collaboration-task').first().waitFor();
   assert.equal(await page.locator('#collaboration-close').isVisible(),true);
   await page.setViewportSize({width:1440,height:1000});
@@ -80,8 +81,25 @@ const fs=require('node:fs');
   await page.locator('#collaboration-list button.collaboration-task').first().focus();await page.keyboard.press('Enter');
   assert.equal(await page.locator('#collaboration-input').inputValue(),'保留原目标与草稿');
   await page.locator('#collaboration-back').click();await page.locator('#collaboration-close').click();
-  await choose(fixture.source);await privateEntry();await page.locator('#collaboration-links button').click();await open();
-  assert.equal(await page.locator('#collaboration-page').isVisible(),true);assert.deepEqual(errors,[]);
+  await choose(fixture.source);await privateEntry();await sourceLink().click();await open();
+  assert.equal(await page.locator('#collaboration-page').isVisible(),true);
+  // Both entry surfaces toggle, and a stored topology preference must draw a
+  // graph on reentry and a full page reload.
+  await page.setViewportSize({width:1440,height:1000});
+  if(await page.locator('#collaboration-detail').isVisible())await page.locator('#collaboration-back').click();
+  await page.locator('#collaboration-tasks-tab').click();await page.locator('#collaboration-topology-tab').click();
+  await page.locator('.collaboration-graph-node').first().waitFor();
+  await page.locator('#collaboration-open').click();assert.equal(await page.locator('#collaboration-page').isVisible(),false);
+  assert.equal(await page.locator('#collaboration-open').getAttribute('aria-expanded'),'false');
+  await page.locator('#collaboration-open').click();await page.locator('.collaboration-graph-node').first().waitFor();
+  await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();assert.equal(await page.locator('#collaboration-page').isVisible(),false);
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'room-menu-label');
+  await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();await page.locator('.collaboration-graph-node').first().waitFor();
+  await page.reload();await choose(fixture.collaboration);await open();
+  await page.locator('.collaboration-graph-node').first().waitFor();assert.equal(await page.locator('#collaboration-topology-tab').getAttribute('aria-checked'),'true');
+  assert.equal(await page.locator('#collaboration-list button.collaboration-task').count(),0);
+  await page.locator('#collaboration-members-tab').click();await page.locator('#collaboration-tasks-tab').click();await page.locator('.collaboration-graph-node').first().waitFor();
+  await shot('toggle-topology-reentry');assert.deepEqual(errors,[]);
   console.log('P3: actual private source + original launch replay + source link; private desktop/phone/reload/reconnect visibility, 400px/expanded/mobile layout, tabs/keyboard, Markdown safety, draft/target/IME and navigation passed (controlled model/native service).');
  }finally{for(const context of browser.contexts())for(const page of context.pages())await page.unrouteAll({behavior:'wait'});await browser.close();}
 })().catch(e=>{console.error(e);process.exit(1)});

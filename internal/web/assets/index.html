@@ -78,7 +78,7 @@
           <h1 id="room-heading"><span id="room-name"></span><span id="room-title-count" hidden></span></h1>
         </div>
         <div id="conversation-actions" class="room-actions">
-          <button id="collaboration-open" class="icon-button conversation-shortcut" type="button" aria-label="协作开发" title="协作开发" aria-controls="collaboration-page" hidden></button>
+          <button id="collaboration-open" class="icon-button conversation-shortcut" type="button" aria-label="协作" title="协作" aria-controls="collaboration-page" hidden></button>
           <button id="conversation-files" class="icon-button conversation-shortcut" type="button" aria-label="文件" title="文件" aria-controls="files-page" aria-expanded="false" data-conversation-shortcut="files"></button>
           <button id="conversation-calendar" class="icon-button conversation-shortcut" type="button" aria-label="日历" title="日历" aria-controls="calendar-page" aria-expanded="false" data-conversation-shortcut="calendar" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="2.5" width="18" height="19" rx="1"/><path d="M3 7h18"/><text id="calendar-icon-day" x="12" y="18" text-anchor="middle"></text></svg></button>
           <button id="conversation-environment" class="icon-button conversation-shortcut" type="button" aria-label="电脑" title="电脑" aria-controls="environment-page" aria-expanded="false" data-conversation-shortcut="environment"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></button>
@@ -102,8 +102,8 @@
               <button id="conversation-pin-settings" class="icon-button conversation-pin" type="button" role="menuitemcheckbox" aria-label="取消固定设置" title="取消固定设置" aria-checked="true" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-head" d="M9 3h6l-1 6 3 4v2H7v-2l3-4Z"/><path d="M12 15v6"/></svg></button>
             </div>
             <div id="conversation-tool-collaboration" class="conversation-menu-row" role="none" hidden>
-              <button id="conversation-open-collaboration" class="conversation-menu-action" type="button" role="menuitem" tabindex="-1"><span>协作开发</span></button>
-              <button id="conversation-pin-collaboration" class="icon-button conversation-pin" type="button" role="menuitemcheckbox" aria-label="取消固定协作开发" title="取消固定协作开发" aria-checked="true" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-head" d="M9 3h6l-1 6 3 4v2H7v-2l3-4Z"/><path d="M12 15v6"/></svg></button>
+              <button id="conversation-open-collaboration" class="conversation-menu-action" type="button" role="menuitem" tabindex="-1"><span>协作</span></button>
+              <button id="conversation-pin-collaboration" class="icon-button conversation-pin" type="button" role="menuitemcheckbox" aria-label="取消固定协作" title="取消固定协作" aria-checked="true" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-head" d="M9 3h6l-1 6 3 4v2H7v-2l3-4Z"/><path d="M12 15v6"/></svg></button>
             </div>
           </div>
         </div>
@@ -224,6 +224,7 @@
           <nav aria-label="协作视图">
             <div role="tablist" aria-label="协作内容"><button type="button" id="collaboration-tasks-tab" role="tab" aria-controls="collaboration-list" aria-selected="true">任务</button><button type="button" id="collaboration-members-tab" role="tab" aria-controls="collaboration-list" aria-selected="false" tabindex="-1">成员</button></div>
             <div id="collaboration-task-tools" class="collaboration-task-tools">
+              <button id="collaboration-refresh" type="button" class="icon-button" aria-label="刷新任务状态" title="刷新任务状态" aria-busy="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg></button>
               <div class="collaboration-view-switch" role="radiogroup" aria-label="任务视图"><button type="button" id="collaboration-list-view" class="icon-button" role="radio" aria-label="列表" title="列表" aria-checked="true" aria-controls="collaboration-list"></button><button type="button" id="collaboration-topology-tab" class="icon-button" role="radio" aria-label="依赖图" title="依赖图" aria-checked="false" aria-controls="collaboration-list" tabindex="-1"></button></div>
               <select id="collaboration-filter" class="field-control" aria-label="筛选任务"><option value="all">全部任务</option><option value="executing">执行中</option><option value="acceptance">待验收</option><option value="dependencies">等待依赖</option><option value="attention">需处理</option><option value="questions">待你答复</option><option value="blocked">异常／配置</option></select>
             </div>

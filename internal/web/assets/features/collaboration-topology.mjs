@@ -1,10 +1,10 @@
 import {dependencyGraph,layoutGraph} from './collaboration-graph.mjs';
-import {stageLabel,reasonLabel,matchesFilter} from './collaboration-presentation.mjs';
+import {stageLabel,reasonLabel,matchesFilter,taskVisual,createStageBadge} from './collaboration-presentation.mjs';
 import {createCanvasToolIcon} from '../icons.mjs';
 
 export function createTopology({document,window,onSelect,nodeID}) {
  let host,signature='',graph,layout,viewport,canvas,status,zoom=1,position={left:0,top:0},selected='',observer,frame;
- const pointers=new Map();let gesture,moved=false;
+ const pointers=new Map();let gesture,moved=false,deferred,measurementDeferred=false;
  document.fonts?.addEventListener('loadingdone',()=>{if(viewport?.isConnected)measure();});
  const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
  function remember(){if(viewport?.getClientRects().length)position={left:viewport.scrollLeft,top:viewport.scrollTop};}
@@ -12,7 +12,7 @@ export function createTopology({document,window,onSelect,nodeID}) {
  function scale(value){remember();const old=zoom;zoom=Math.max(.5,Math.min(2,value));position={left:(position.left+viewport.clientWidth/2)*zoom/old-viewport.clientWidth/2,top:(position.top+viewport.clientHeight/2)*zoom/old-viewport.clientHeight/2};apply();remember();}
  function fit(){zoom=Math.max(.5,Math.min(1,(viewport.clientWidth-16)/layout.width,(viewport.clientHeight-16)/layout.height));position={left:0,top:0};apply();}
  function reset(){zoom=1;position={left:0,top:0};apply();}
- function measure(){if(!canvas||!viewport.clientWidth)return;remember();const content=canvas.firstChild;let height=148;for(const n of content.querySelectorAll('button'))height=Math.max(height,n.scrollHeight);layout=layoutGraph(graph,{height});const focused=document.activeElement?.id;draw();apply();if(focused)document.getElementById(focused)?.focus({preventScroll:true});}
+ function measure(){if(pointers.size){measurementDeferred=true;return;}measurementDeferred=false;if(!canvas||!viewport.clientWidth)return;remember();const content=canvas.firstChild;let height=148;for(const n of content.querySelectorAll('button'))height=Math.max(height,n.scrollHeight);layout=layoutGraph(graph,{height});const focused=document.activeElement?.id;draw();apply();if(focused)document.getElementById(focused)?.focus({preventScroll:true});}
  function draw(){
   const content=el('div',undefined,'collaboration-graph-content');content.style.width=layout.width+'px';content.style.height=layout.height+'px';
   const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('width',layout.width);svg.setAttribute('height',layout.height);svg.setAttribute('aria-hidden','true');
@@ -22,7 +22,8 @@ export function createTopology({document,window,onSelect,nodeID}) {
   content.append(svg);
   for(const n of layout.nodes){const b=el('button',undefined,'collaboration-graph-node');b.type='button';b.id=nodeID(n.task.ref);b.dataset.taskKey=n.key;b.dataset.stage=n.progress?.stage||'unknown';b.dataset.dimmed=String(!matchesFilter(n.progress,host.dataset.filter));b.setAttribute('aria-pressed',String(selected===n.key));b.style.cssText=`left:${n.x}px;top:${n.y}px;width:${n.width}px;min-height:${n.height}px`;
    const dependency=n.incoming.map(k=>{const t=byKey.get(k).task;return `${t.ref.provider===n.task.ref.provider&&t.ref.instance===n.task.ref.instance&&t.ref.scope===n.task.ref.scope?'':t.ref.scope+' · '}#${t.ref.native_id}`;});
-   b.append(el('span',`#${n.task.ref.native_id} ${n.task.title||`任务 #${n.task.ref.native_id}`}`,'collaboration-graph-title'),el('span',stageLabel(n.progress),'collaboration-stage'));
+   b.dataset.tone=taskVisual(n.progress).tone;
+   b.append(el('span',`#${n.task.ref.native_id} ${n.task.title||`任务 #${n.task.ref.native_id}`}`,'collaboration-graph-title'),createStageBadge(document,n.progress));
    const reason=n.progress?.reasons?.find(r=>r.code!=='source_stale');if(reason)b.append(el('span',reasonLabel(reason),'collaboration-graph-reason'));
    b.setAttribute('aria-label',`#${n.task.ref.native_id} ${n.task.title||''} · ${stageLabel(n.progress)} · ${reason?reasonLabel(reason):''} · ${n.cyclic?'依赖环，需核对 · ':''}前置：${dependency.join('、')||'无范围内前置'} · ${n.external.join('；')}`);
    b.append(el('span','前置：'+(dependency.join('、')||'无范围内前置'),'collaboration-graph-dependencies'));
@@ -33,17 +34,22 @@ export function createTopology({document,window,onSelect,nodeID}) {
   }
   canvas.replaceChildren(content);
  }
- function render(container,{tasks,progress,root,filter}){
+ function render(container,data){
+  // Keep the owned viewport until a pan/pinch ends; source updates must not
+  // discard pointer capture or reset an in-progress gesture.
+  if(pointers.size){deferred={container,data};return;}
+  deferred=null;const {tasks,progress,root,filter}=data;
+  const zoomOpen=!!viewport?.isConnected&&host===container&&!!host.querySelector('.collaboration-graph-zoom-menu')?.open;
   host=container;host.dataset.filter=filter;
   const next=JSON.stringify([tasks,progress,root,filter]);if(signature===next&&viewport?.isConnected){for(const b of viewport.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.taskKey===selected));return;}
   remember();signature=next;observer?.disconnect();pointers.clear();gesture={};graph=dependencyGraph(tasks,progress,root);layout=layoutGraph(graph);host.replaceChildren();
   const heading=el('div',undefined,'collaboration-graph-heading'),title=el('h3',graph.root?.title||'任务依赖');
-  const help=el('details',undefined,'collaboration-graph-help'),helpSummary=el('summary','说明');helpSummary.title='依赖图说明';help.append(helpSummary,el('p','箭头从前置指向后继。就绪且有并发名额时执行；筛选仅淡化节点，保留依赖上下文。可拖动、双指缩放，或用方向键平移。缩放范围 50%–200%，大图可滚动查看。'));heading.append(title,help);host.append(heading);
+  const help=el('details',undefined,'collaboration-graph-help'),helpSummary=el('summary','说明');helpSummary.title='依赖图说明';help.append(helpSummary,el('p','箭头从前置指向后继；同列上下按依赖关系排布，不表示执行优先级。状态色条与文字对应，动态标记表示正在运行或处理。就绪且有并发名额时执行；筛选仅淡化节点，保留依赖上下文。可拖动、双指缩放，或用方向键平移。缩放范围 50%–200%，大图可滚动查看。'));heading.append(title,help);host.append(heading);
   for(const message of graph.diagnostics)host.append(el('p',message+'；可切换列表核对。','collaboration-graph-warning'));
   if(!graph.nodes.length){host.append(el('p','当前没有可绘制的执行任务，请使用列表核对来源。'));return;}
   const controls=el('div',undefined,'collaboration-graph-controls');controls.setAttribute('role','group');controls.setAttribute('aria-label','依赖图画布控制');
   for(const [id,label,action]of [['out','缩小',()=>scale(zoom/1.2)],['in','放大',()=>scale(zoom*1.2)],['fit','适应视图',fit]]){const b=el('button',undefined,'icon-button');b.type='button';b.id='collaboration-graph-'+id;b.title=label;b.setAttribute('aria-label',label);b.append(createCanvasToolIcon(document,id));b.addEventListener('click',action);controls.append(b);}
-  const zoomMenu=el('details',undefined,'collaboration-graph-zoom-menu'),zoomSummary=el('summary');zoomSummary.title='缩放与视图';zoomSummary.setAttribute('aria-label','缩放与视图');status=el('span',undefined,'collaboration-graph-scale');zoomSummary.append(status);zoomMenu.append(zoomSummary);
+  const zoomMenu=el('details',undefined,'collaboration-graph-zoom-menu'),zoomSummary=el('summary');zoomMenu.open=zoomOpen;zoomSummary.title='缩放与视图';zoomSummary.setAttribute('aria-label','缩放与视图');status=el('span',undefined,'collaboration-graph-scale');zoomSummary.append(status);zoomMenu.append(zoomSummary);
   const zoomOptions=el('div',undefined,'collaboration-graph-zoom-options');for(const [id,label,action]of [['actual','恢复 100%',()=>scale(1)],['reset','重置视图',reset]]){const b=el('button',label);b.type='button';b.id='collaboration-graph-'+id;b.addEventListener('click',()=>{action();zoomMenu.open=false;zoomSummary.focus();});zoomOptions.append(b);}zoomMenu.append(zoomOptions);controls.insertBefore(zoomMenu,controls.children[1]);
   const workspace=el('div',undefined,'collaboration-graph-workspace');host.append(workspace);
   viewport=el('div',undefined,'collaboration-graph-viewport');viewport.id='collaboration-graph-viewport';viewport.tabIndex=0;viewport.setAttribute('aria-label','任务依赖画布，可滚动、拖动或用方向键平移；按 Tab 访问任务');
@@ -57,8 +63,8 @@ export function createTopology({document,window,onSelect,nodeID}) {
   viewport.addEventListener('wheel',e=>{if(e.ctrlKey){e.preventDefault();scale(zoom*Math.exp(-e.deltaY*.01));}},{passive:false});
   viewport.addEventListener('pointerdown',e=>{if(e.button!==0)return;moved=false;pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});gesture={x:e.clientX,y:e.clientY,left:viewport.scrollLeft,top:viewport.scrollTop};if(pointers.size===2){const [a,b]=[...pointers.values()];gesture={distance:Math.hypot(a.x-b.x,a.y-b.y),zoom};}if(!e.target.closest('button'))viewport.setPointerCapture(e.pointerId);});
   viewport.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId))return;pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pointers.size===2&&gesture.distance){const [a,b]=[...pointers.values()];scale(gesture.zoom*Math.hypot(a.x-b.x,a.y-b.y)/gesture.distance);moved=true;}else if(pointers.size===1&&gesture.x!==undefined){const dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;if(Math.abs(dx)+Math.abs(dy)>6){moved=true;viewport.scrollLeft=gesture.left-dx;viewport.scrollTop=gesture.top-dy;}}});
-  for(const type of ['pointerup','pointercancel','lostpointercapture'])viewport.addEventListener(type,e=>{pointers.delete(e.pointerId);gesture={};});
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])viewport.addEventListener(type,e=>{pointers.delete(e.pointerId);gesture={};if(!pointers.size&&(deferred||measurementDeferred))window.requestAnimationFrame(()=>{const next=deferred;if(next)render(next.container,next.data);else if(measurementDeferred)measure();});});
   observer=window.ResizeObserver?new window.ResizeObserver(()=>{window.cancelAnimationFrame(frame);frame=window.requestAnimationFrame(measure);}):null;observer?.observe(viewport);
  }
- return {render,resetRoom(){remember();observer?.disconnect();window.cancelAnimationFrame(frame);viewport=null;canvas=null;signature='';position={left:0,top:0};zoom=1;selected='';},snapshot(){remember();return {zoom,position:{...position},selected};},restore(saved){observer?.disconnect();window.cancelAnimationFrame(frame);viewport=null;canvas=null;signature='';zoom=saved?.zoom||1;position=saved?.position||{left:0,top:0};selected=saved?.selected||'';}};
+ return {render,resetRoom(){remember();observer?.disconnect();window.cancelAnimationFrame(frame);pointers.clear();deferred=null;viewport=null;canvas=null;signature='';position={left:0,top:0};zoom=1;selected='';},snapshot(){remember();return {zoom,position:{...position},selected};},restore(saved){observer?.disconnect();window.cancelAnimationFrame(frame);pointers.clear();deferred=null;viewport=null;canvas=null;signature='';zoom=saved?.zoom||1;position=saved?.position||{left:0,top:0};selected=saved?.selected||'';}};
 }

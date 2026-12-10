@@ -10,7 +10,7 @@ function toolFixture() {
   api.members.splice(1); api.direct = true; api.operator = "tester";
   api.request = async (path, ...args) => {
     const result = await request(path, ...args);
-    if (path === "/v1/rooms") { result.rooms[0].is_direct = api.direct; result.operator = api.operator; }
+    if (path === "/v1/rooms") { result.rooms[0].is_direct = api.direct; result.rooms[0].collaboration = api.collaboration; result.operator = api.operator; }
     return result;
   };
   api.hook = path => path === "/v1/calendar/list" ? {revision:1,time_zone:"Asia/Shanghai",tasks:[],occurrences:[],days:[]} : undefined;
@@ -105,7 +105,7 @@ test("blocked browser storage retains pin choices for the current page", async (
   await pin(ui, "files"); assert.equal(ui.el("conversation-files").hidden, false);
 });
 
-test("private conversations suppress collaboration shortcut, menu and pin without losing ordinary Room preferences", async () => {
+test("only collaboration Rooms expose task controls; ordinary/private conversations retain natural-language entry and saved pin preferences", async () => {
   const api=toolFixture(), storage=localStorage(), ui=await launch(api,new Map(),{localStorage:storage});
   const hidden=()=>{
     assert.equal(ui.el('collaboration-open').hidden,true);
@@ -116,11 +116,27 @@ test("private conversations suppress collaboration shortcut, menu and pin withou
   await menu(ui);await ui.el('conversation-menu').emit('keydown',{key:'End'});
   assert.equal(ui.document.activeElement,ui.el('conversation-open-details'));
   api.direct=false;await ui.refresh();
+  hidden();
+  // A historical pinned preference cannot expose the old launch form.
+  const before=api.calls.length;
+  await ui.el('collaboration-open').emit('click');await ui.el('conversation-open-collaboration').emit('click');await settle();
+  assert.equal(api.calls.slice(before).some(c=>c.path.startsWith('/v1/collaboration/')),false);
+  assert.equal(ui.el('collaboration-create-dialog').open,false);
+  api.collaboration={source:{room_instance:'source-room'}};await ui.refresh();
   assert.equal(ui.el('collaboration-open').hidden,false);
+  assert.equal(ui.el('collaboration-open').getAttribute('aria-label'),'协作');
+  assert.equal(ui.el('conversation-open-collaboration').getAttribute('aria-label'),'协作');
   await pin(ui,'collaboration');assert.equal(ui.el('collaboration-open').hidden,true);
   api.direct=true;await ui.refresh();hidden();
   api.direct=false;await ui.refresh();assert.equal(ui.el('collaboration-open').hidden,true);
   await pin(ui,'collaboration');assert.equal(ui.el('collaboration-open').hidden,false);
+  api.collaboration=undefined;await ui.refresh();hidden();
+  api.collaboration={source:{room_instance:'source-room'}};await ui.refresh();
+  assert.equal(ui.el('collaboration-open').hidden,false);
+  ui.window.innerWidth=390;await ui.window.emit('resize');await menu(ui);
+  assert.equal(ui.el('collaboration-open').hidden,true);
+  assert.equal(ui.el('conversation-tool-collaboration').hidden,false);
+  assert.equal(ui.el('conversation-pin-collaboration').hidden,true);
   api.direct=true;await ui.refresh();hidden();
   ui.window.innerWidth=390;await ui.window.emit('resize');await menu(ui);hidden();
   const reloaded=await launch(api,new Map(),{localStorage:storage});
@@ -128,4 +144,38 @@ test("private conversations suppress collaboration shortcut, menu and pin withou
   assert.equal(reloaded.el('conversation-tool-collaboration').hidden,true);
   const calls=api.calls.length;await reloaded.el('collaboration-open').emit('click');await settle();
   assert.equal(api.calls.slice(calls).some(c=>c.path.startsWith('/v1/collaboration/')),false,'stale activation cannot open the private launch form');
+});
+
+test("collaboration shortcut and menu toggle the panel, and the remembered task view always matches its content", async () => {
+ const api=toolFixture(),storage=localStorage(),session=new Map();api.direct=false;api.collaboration={source:{room_instance:'source-room'}};
+ const previous=api.hook,ref={provider:'scion',instance:'https://example.invalid',scope:'repo',native_id:'2'};
+ api.hook=path=>path==='/v1/collaboration/view'?{
+  room_id:'R',room_instance:'instance-R',revision:1,status:'prepared',max_parallel_workers:3,
+  scope:{root:ref,integration:ref,lead:{membership_id:'member-a'},operation_scope:['publish-task-branch']},
+  control:{revision:1,dispatch_enabled:true},presets:[],assignments:[],executions:[],questions:[],messages:[],
+  tasks:[{ref,title:'A task',kind:'task',relations:[]}],
+  progress:{tasks:[{task_ref:ref,stage:'waiting_dispatch',reasons:[]}],counts:{waiting_dispatch:1},total:1,freshness:{complete:true}},
+ }:previous(path);
+ const ui=await launch(api,session,{localStorage:storage});
+ const graph=()=>{
+  assert.equal(ui.el('collaboration-topology-tab').getAttribute('aria-checked'),'true');
+  assert.equal(ui.el('collaboration-list').classList.contains('collaboration-topology'),true);
+  assert.ok(ui.el('collaboration-list').querySelectorAll('button').some(n=>n.className==='collaboration-graph-node'));
+ };
+ await ui.el('collaboration-open').emit('click');await settle();
+ await ui.el('collaboration-topology-tab').emit('click');graph();
+ await ui.el('collaboration-open').emit('click');assert.equal(ui.el('collaboration-page').hidden,true);
+ assert.equal(ui.el('collaboration-open').getAttribute('aria-expanded'),'false');
+ assert.equal(ui.document.activeElement,ui.el('collaboration-open'));
+ await menu(ui);await ui.el('conversation-open-collaboration').emit('click');await settle();graph();
+ await menu(ui);await ui.el('conversation-open-collaboration').emit('click');
+ assert.equal(ui.el('collaboration-page').hidden,true);assert.equal(ui.document.activeElement,ui.el('room-menu-label'));
+ api.collaboration=undefined;await ui.refresh();
+ api.collaboration={source:{room_instance:'source-room'}};await ui.refresh();
+ await ui.el('collaboration-open').emit('click');await settle();graph();
+ await ui.el('collaboration-members-tab').emit('click');await ui.el('collaboration-tasks-tab').emit('click');graph();
+ const reloaded=await launch(api,session,{localStorage:storage});
+ await reloaded.el('collaboration-open').emit('click');await settle();
+ assert.equal(reloaded.el('collaboration-topology-tab').getAttribute('aria-checked'),'true');
+ assert.ok(reloaded.el('collaboration-list').querySelectorAll('button').some(n=>n.className==='collaboration-graph-node'));
 });

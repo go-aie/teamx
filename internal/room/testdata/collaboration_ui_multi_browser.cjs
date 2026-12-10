@@ -1,8 +1,9 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
+const conversation=require('./collaboration_browser_launch.cjs');
 (async()=>{
- const [endpoint,raw]=process.argv.slice(2),source=JSON.parse(raw),browser=await chromium.launch({headless:true});
+ const [endpoint,raw]=process.argv.slice(2),fixture=JSON.parse(raw),browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[],requests=[],reads=[],readResponses=[];
   page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(25000);
@@ -12,27 +13,11 @@ const fs=require('node:fs');
   async function shot(name){if(screenshots){fs.mkdirSync(screenshots,{recursive:true});await page.screenshot({path:screenshots+'/'+name+'.png'});}}
   await page.addInitScript(()=>{window.observedUpdates=[];const Original=window.EventSource;window.EventSource=class extends Original{constructor(...args){super(...args);for(const kind of ['hello','invalidate','resync'])this.addEventListener(kind,e=>{window.observedUpdates.push(JSON.parse(e.data));if(window.observedUpdates.length>100)window.observedUpdates.shift();});}}});
   async function openCollaboration(expectedTask=false){await page.waitForFunction(task=>{const b=document.querySelector('#collaboration-open');return b&&!b.disabled&&(!task||b.getAttribute('aria-label')==='协作');},expectedTask);if(page.viewportSize().width<=640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}else await page.locator('#collaboration-open').click();}
-  await page.goto(endpoint);
-  await page.locator(`[data-room-key*='${source.room_instance}'] .room-choice`).click();
-  await openCollaboration();
- await page.locator('#collaboration-create-advanced summary').click();
- await page.locator('#collaboration-create-form > details > summary').first().click();
-  await page.locator('#collaboration-name').fill('C4b 多任务浏览器');
-  await page.locator('#collaboration-url').fill('https://scion.invalid/fixture/repo/issues/1');
-  await page.locator('#collaboration-parallel').fill('2');
-  await page.locator('#collaboration-preview').click();await page.locator('#collaboration-integration').selectOption('4');
-  assert.equal(await page.locator('#collaboration-mode').inputValue(),'dispatch');
-  let lostDispatch=false;
-  await page.route('**/v1/collaboration/control',async route=>{const data=route.request().postDataJSON();if(data.action==='dispatch'&&!lostDispatch){const response=await route.fetch();assert.equal(response.status(),200);lostDispatch=true;await route.abort('failed');}else await route.continue();});
-  await page.locator('#collaboration-create-submit').click();
-  for(let i=0;i<20;i++){
-   if(await page.locator('#collaboration-create-dialog').evaluate(n=>!n.open))break;
-   if(await page.locator('#collaboration-create-retry').isVisible()){try{await page.locator('#collaboration-create-retry').click({timeout:1000});}catch(e){if(await page.locator('#collaboration-create-dialog').evaluate(n=>n.open))throw e;}}
-   await page.waitForTimeout(250);
-  }
-  await page.locator('#collaboration-list').waitFor({state:'visible'});
-  const dispatch=requests.find(r=>r.path.endsWith('/control')&&r.body.action==='dispatch').body;
-  const base={service_epoch:dispatch.service_epoch,caller:dispatch.caller,room_id:dispatch.room_id,room_instance:dispatch.room_instance};
+  await conversation.sourceEntry(page,endpoint,fixture);
+  const launched=fixture.launched;
+  await conversation.enter(page,launched);
+  const catalog=await page.request.get(endpoint+'/v1/rooms').then(r=>r.json());
+  const base={service_epoch:catalog.service_epoch,caller:{kind:'human',id:catalog.operator},room_id:launched.room.room_id,room_instance:launched.room.room_instance};
   let n=0;
   async function call(action,payload={}){const r=await page.request.post(endpoint+'/v1/collaboration/'+action,{headers:{Origin:endpoint},data:{...base,...payload}});assert.equal(r.status(),200,action+': '+await r.text());return r.json();}
   const view=()=>call('view');
@@ -45,9 +30,9 @@ const fs=require('node:fs');
   await page.locator('#collaboration-task-2').getByText('后端实现',{exact:false}).waitFor();
   await page.waitForFunction(()=>document.querySelector('#collaboration-task-4')?.textContent.includes('#2')&&document.querySelector('#collaboration-task-4')?.textContent.includes('等待依赖'));
   assert.match(await page.locator('#collaboration-summary').textContent(),/已完成 0\/3/);
-  assert.equal(lostDispatch,true);
+  assert.equal(requests.some(r=>r.path.endsWith('/create')),false);
   await page.waitForFunction(()=>document.querySelector('#collaboration-occupancy')?.textContent.includes('占用执行名额 2/2')&&document.querySelector('#collaboration-attention')?.textContent.includes('1'));
-  await shot('multi-desktop');console.log('created, original dispatch receipt recovered, two parallel workers, native dependencies visible');
+  await shot('multi-desktop');console.log('conversation launch/replay completed, two parallel workers, native dependencies visible');
 
   // Both the main header and task list use actual published questions. With
   // the lead paused, one click opens the original source and a second answers.

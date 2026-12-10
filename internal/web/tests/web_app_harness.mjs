@@ -63,6 +63,7 @@ class Element {
     this.selectionStart = this.selectionEnd = start + text.length;
   }
   getBoundingClientRect() { return this.rect || { top: 0, bottom: this.clientHeight, left: 0, right: this.clientWidth, width: this.clientWidth, height: this.clientHeight }; }
+  getClientRects() { return this.hidden ? [] : [this.getBoundingClientRect()]; }
   setPointerCapture(id) { this.capturedPointers.add(id); }
   hasPointerCapture(id) { return this.capturedPointers.has(id); }
   releasePointerCapture(id) { this.capturedPointers.delete(id); }
@@ -119,6 +120,7 @@ export async function launch(api, saved = new Map(), environment = {}) {
     };
   }
   const window = new Element("window"); window.innerWidth = 1440; window.innerHeight = 900;
+  window.requestAnimationFrame = fn => fn(); window.cancelAnimationFrame = () => {};
   window.Event = Event;
   window.getComputedStyle = () => ({ getPropertyValue: name => name === "--rooms-default-width" ? "240px" : "340px" });
   window.confirm = text => api.confirm ? api.confirm(text) : true;

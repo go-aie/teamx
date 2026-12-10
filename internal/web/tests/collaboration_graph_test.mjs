@@ -48,3 +48,15 @@ test('same numbers across providers and instances remain separate nodes',()=>{
  const a=task(1),b={...task(1),ref:{...ref(1),instance:'https://another.invalid'}},c={...task(1),ref:{...ref(1),provider:'another'}};
  assert.equal(dependencyGraph([a,b,c]).nodes.length,3);
 });
+
+test('same-layer order reduces crossing branches and is independent of input order and runtime changes',()=>{
+ const tasks=[task(1),task(2),task(3,[dep(2)]),task(4,[dep(1)]),task(10)];
+ const coordinates=tasks=>Object.fromEntries(layoutGraph(dependencyGraph(tasks)).nodes.map(n=>[n.key,[n.x,n.y]]));
+ const first=coordinates(tasks),byID=Object.fromEntries(layoutGraph(dependencyGraph(tasks)).nodes.map(n=>[n.task.ref.native_id,n]));
+ assert.ok((byID['1'].y-byID['2'].y)*(byID['4'].y-byID['3'].y)>0,'two independent branches must not cross');
+ assert.deepEqual(coordinates([...tasks].reverse()),first);
+ const progress=tasks.map((t,i)=>({task_ref:t.ref,stage:i%2?'completed':'executing',runtime_state:'running'}));
+ assert.deepEqual(Object.fromEntries(layoutGraph(dependencyGraph(tasks,progress)).nodes.map(n=>[n.key,[n.x,n.y]])),first);
+ const disconnected=layoutGraph(dependencyGraph([task(10),task(2),task(1)]));
+ assert.deepEqual([...disconnected.nodes].sort((a,b)=>a.y-b.y).map(n=>n.task.ref.native_id),['1','2','10']);
+});

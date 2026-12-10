@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,7 +27,7 @@ func TestCollaborationLaunchBrowser(t *testing.T) {
 	}
 	for _, mode := range []string{"ok", "empty"} {
 		t.Run(mode, func(t *testing.T) {
-			m, _, _, dir := collaborationExecutionFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error { <-ctx.Done(); return ctx.Err() }, nil)
+			m, existing, _, dir := collaborationExecutionFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error { <-ctx.Done(); return ctx.Err() }, nil)
 			var source RoomIdentity
 			for _, e := range m.index.Rooms {
 				if !e.Selection.Collaboration {
@@ -51,7 +52,34 @@ func TestCollaborationLaunchBrowser(t *testing.T) {
 				t.Fatal(err)
 			}
 			server := browserTestServer(t, m)
-			raw, _ := json.Marshal(source)
+			request := collaborationBrowserLaunchRequest(t, m, source, existing.RoomIdentity, "协作链路验收 "+mode, "browser-conversation-launch-"+mode)
+			if mode == "empty" {
+				m.mu.Lock()
+				before := len(m.index.Rooms)
+				m.mu.Unlock()
+				clones, _ := os.ReadFile(filepath.Join(dir, "clones"))
+				claims, _ := os.ReadFile(filepath.Join(dir, "task-calls"))
+				_, launchErr := m.collaborationConversation(t.Context(), request, "launch")
+				var blocked *collaborationRepositoryPreflightError
+				if !errors.As(launchErr, &blocked) {
+					t.Fatal("empty repository did not block launch", launchErr)
+				}
+				m.mu.Lock()
+				after := len(m.index.Rooms)
+				m.mu.Unlock()
+				afterClones, _ := os.ReadFile(filepath.Join(dir, "clones"))
+				afterClaims, _ := os.ReadFile(filepath.Join(dir, "task-calls"))
+				if before != after || !bytes.Equal(clones, afterClones) || !bytes.Equal(claims, afterClaims) {
+					t.Fatal("blocked launch created effects")
+				}
+				// Only the test explicitly establishes the synthetic baseline.
+				if err := os.WriteFile(filepath.Join(dir, "mode"), []byte("ok"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fixture := collaborationBrowserLaunched(t, m, request)
+			fixture["empty_checked"] = mode == "empty"
+			raw, _ := json.Marshal(fixture)
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "node", "testdata/collaboration_launch_browser.cjs", server.URL, string(raw), dir, filepath.Join(out, mode), mode)

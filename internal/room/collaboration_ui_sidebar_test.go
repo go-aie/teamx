@@ -64,7 +64,7 @@ func TestCollaborationUISidebarBrowser(t *testing.T) {
 	if replayed.Room == nil || replayed.Room.RoomIdentity != launched.Room.RoomIdentity {
 		t.Fatal("launch replaced source association")
 	}
-	fixture, _ := json.Marshal(map[string]any{"source": direct.RoomIdentity, "collaboration": launched.Room.RoomIdentity})
+	fixture, _ := json.Marshal(map[string]any{"source": direct.RoomIdentity, "collaboration": launched.Room.RoomIdentity, "collaboration_name": launched.Room.Name})
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	command := exec.CommandContext(ctx, "node", "testdata/collaboration_ui_sidebar_browser.cjs", server.URL, string(fixture))

@@ -5,7 +5,7 @@ import { createFolderIcon, createSettingsIcon, createCollaborationIcon } from ".
 export function createConversationTools({ env, runtime, roomsUI, layoutUI, filesUI, calendarUI, environmentUI, collaborationUI }) {
   const { document, window } = env, { $, state } = runtime;
   const tools = [
-    {key:"collaboration", get label(){return roomsUI.selectedEntry()?.collaboration?'协作':'协作开发';}, shortcut:"collaboration-open", action:"conversation-open-collaboration", open:()=>collaborationUI.open(), active:()=>collaborationUI.isOpen},
+    {key:"collaboration", label:"协作", shortcut:"collaboration-open", action:"conversation-open-collaboration", open:()=>collaborationUI.open(), active:()=>collaborationUI.isOpen},
     {key:"files", label:"文件", shortcut:"conversation-files", action:"conversation-open-files", open:opener=>filesUI.open(opener), active:()=>filesUI.isOpen},
     {key:"calendar", label:"日历", shortcut:"conversation-calendar", action:"conversation-open-calendar", open:()=>calendarUI.open(), active:()=>calendarUI.visible()},
     {key:"environment", label:"电脑", shortcut:"conversation-environment", action:"conversation-open-environment", open:opener=>environmentUI.open(opener), active:()=>environmentUI.isOpen},
@@ -17,7 +17,7 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
 
   const available = tool => (tool.key !== "calendar" || roomsUI.isDirect()) &&
     (tool.key !== "environment" || !state.deploymentManaged) &&
-    (tool.key !== "collaboration" || state.managed && !!roomsUI.selectedEntry() && !roomsUI.isDirect());
+    (tool.key !== "collaboration" || state.managed && !!roomsUI.selectedEntry()?.collaboration && !roomsUI.isDirect());
   const visibleTools = () => tools.filter(available);
   function load() {
     const next = JSON.stringify(["teamx.conversation-tools", state.installationID || "", state.operator]);
@@ -58,7 +58,8 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
   function activate(tool, opener, toggle = false) {
     if (!available(tool)) return;
     close();
-    if (toggle && tool.key === "files" && tool.active()) { filesUI.close({focus:false}); opener.focus({preventScroll:true}); }
+    if (tool.key === "collaboration" && tool.active()) { collaborationUI.close(false); (opener === $(tool.action) ? $("room-menu-label") : opener).focus({preventScroll:true}); }
+    else if (toggle && tool.key === "files" && tool.active()) { filesUI.close({focus:false}); opener.focus({preventScroll:true}); }
     else if (toggle && tool.key === "calendar" && tool.active()) calendarUI.backToChat();
     else if (toggle && tool.key === "environment" && tool.active()) environmentUI.close();
     else void tool.open(opener);
