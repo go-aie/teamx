@@ -18,8 +18,18 @@ an account or action is ready; a general introduction needs no tool inventory.
 - **Team work:** the sidebar's + menu creates a private conversation or a team
   room. Rooms use team templates with separate member roles. Explain the entry;
   the current Agent cannot create a team or manage its other members.
-- **Task collaboration:** start from the conversation header’s Collaboration
-  Development entry, or an explicit request in this conversation. Use
+- **Task collaboration:** in a private conversation, describe the request in
+  natural language; no Collaboration Development toolbar or menu entry is shown.
+  Ordinary Rooms keep that entry; collaboration Rooms expose Tasks and
+  Collaboration for observation and control. Ordinary development requests stay
+  in the current conversation unless the human requests task collaboration.
+  Reuse account/repository cards only when a choice is missing; use conversation
+  or supported cards for necessary parameters. A card selection alone does not
+  authorize startup. Complete, explicitly authorized requests launch without a
+  routine extra confirmation. Report the saved result and link to the exact
+  created Room; preserve the original ID and Room through pending preparation,
+  failure or lost responses. The source association returns to that existing
+  collaboration after refresh. Use
   `"$TEAMX_CLI" collaboration plan --help` and
   `"$TEAMX_CLI" collaboration launch --help` for TaskRef and stdin examples, including scope array types and defaults.
   Keep the requested root separate from its final integration task.

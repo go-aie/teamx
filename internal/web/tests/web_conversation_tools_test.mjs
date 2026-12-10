@@ -104,3 +104,28 @@ test("blocked browser storage retains pin choices for the current page", async (
   assert.equal(ui.el("conversation-files").hidden, true);
   await pin(ui, "files"); assert.equal(ui.el("conversation-files").hidden, false);
 });
+
+test("private conversations suppress collaboration shortcut, menu and pin without losing ordinary Room preferences", async () => {
+  const api=toolFixture(), storage=localStorage(), ui=await launch(api,new Map(),{localStorage:storage});
+  const hidden=()=>{
+    assert.equal(ui.el('collaboration-open').hidden,true);
+    assert.equal(ui.el('conversation-tool-collaboration').hidden,true);
+    assert.equal(ui.el('collaboration-open').children.length,1,'sync keeps the icon');
+  };
+  hidden();
+  await menu(ui);await ui.el('conversation-menu').emit('keydown',{key:'End'});
+  assert.equal(ui.document.activeElement,ui.el('conversation-open-details'));
+  api.direct=false;await ui.refresh();
+  assert.equal(ui.el('collaboration-open').hidden,false);
+  await pin(ui,'collaboration');assert.equal(ui.el('collaboration-open').hidden,true);
+  api.direct=true;await ui.refresh();hidden();
+  api.direct=false;await ui.refresh();assert.equal(ui.el('collaboration-open').hidden,true);
+  await pin(ui,'collaboration');assert.equal(ui.el('collaboration-open').hidden,false);
+  api.direct=true;await ui.refresh();hidden();
+  ui.window.innerWidth=390;await ui.window.emit('resize');await menu(ui);hidden();
+  const reloaded=await launch(api,new Map(),{localStorage:storage});
+  assert.equal(reloaded.el('collaboration-open').hidden,true);
+  assert.equal(reloaded.el('conversation-tool-collaboration').hidden,true);
+  const calls=api.calls.length;await reloaded.el('collaboration-open').emit('click');await settle();
+  assert.equal(api.calls.slice(calls).some(c=>c.path.startsWith('/v1/collaboration/')),false,'stale activation cannot open the private launch form');
+});

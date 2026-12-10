@@ -43,16 +43,16 @@ const fs=require('node:fs');
   let v=await until(v=>v.assignments.length===2&&v.executions?.length===2&&v.executions.every(e=>e.phase==='running')&&v.questions?.length===1);
   const original2=current(v,'2');assert.notEqual(original2.worker.membership_id,current(v,'3').worker.membership_id);
   await page.locator('#collaboration-task-2').getByText('后端实现',{exact:false}).waitFor();
-  await page.waitForFunction(()=>document.querySelector('#collaboration-task-4')?.textContent.includes('等待依赖 #2、#3'));
+  await page.waitForFunction(()=>document.querySelector('#collaboration-task-4')?.textContent.includes('#2')&&document.querySelector('#collaboration-task-4')?.textContent.includes('等待依赖'));
   assert.match(await page.locator('#collaboration-summary').textContent(),/已完成 0\/3/);
   assert.equal(lostDispatch,true);
-  await page.waitForFunction(()=>document.querySelector('#collaboration-summary')?.textContent.includes('未结清 2')&&document.querySelector('#collaboration-attention')?.textContent.includes('1'));
+  await page.waitForFunction(()=>document.querySelector('#collaboration-occupancy')?.textContent.includes('占用执行名额 2/2')&&document.querySelector('#collaboration-attention')?.textContent.includes('1'));
   await shot('multi-desktop');console.log('created, original dispatch receipt recovered, two parallel workers, native dependencies visible');
 
   // Both the main header and task list use actual published questions. With
   // the lead paused, one click opens the original source and a second answers.
   await page.locator('#collaboration-close').click();await page.locator('#collaboration-attention').click();
-  await page.locator('#collaboration-questions').getByText('权限不足时，隐藏按钮还是保留并提示？',{exact:true}).waitFor();
+  await page.locator('#collaboration-questions').getByText('权限不足时，隐藏按钮还是保留并提示？',{exact:true}).waitFor().catch(async e=>{await shot('question-failure');console.log('QUESTION_UI',await page.locator('#collaboration-page').innerText(),'QUESTION_VIEW',JSON.stringify((await view()).questions));throw e;});
   const answer=page.locator('#collaboration-questions textarea');await answer.fill('保留按钮并提示');
   await page.waitForFunction(()=>{const b=document.querySelector('#collaboration-questions button');return b&&!b.disabled});await answer.focus();await page.keyboard.press('Tab');assert.match(await page.evaluate(()=>document.activeElement.textContent),/保存并返回/);
   let lostAnswer=false;
@@ -88,17 +88,17 @@ const fs=require('node:fs');
   await page.waitForFunction(()=>document.querySelector('#collaboration-progress')?.textContent==='内部业务进展 99');
   assert.equal(await page.locator('#messages .message').count(),publicCount);
   await call('checkpoint',{assignment_id:original2.id,operation_id:'browser-no-approval',waiting:'缺少工具权限；当前后端没有可交互审批入口',checkpoint:{stage:'blocked',progress:'需要恢复原工具权限'}});
-  await page.locator('#collaboration-evidence').getByText('缺少工具权限',{exact:false}).waitFor();
+  if(!await page.locator('#collaboration-evidence').isVisible())await page.locator('#collaboration-diagnostics summary').click();await page.locator('#collaboration-evidence').getByText('缺少工具权限',{exact:false}).waitFor();
   assert.equal(await page.locator('#collaboration-detail button').filter({hasText:/批准|同意授权/}).count(),0);
   console.log('task drafts/targets, late-response fencing, private records and 100 quiet updates passed');
 
   // Changing the persisted limit below occupied slots does not evict workers.
-  await page.locator('#collaboration-back').click();await page.locator('#collaboration-dispatch-toggle').click();
+  await page.locator('#collaboration-back').click();if(!await page.locator('#collaboration-dispatch-toggle').isVisible())await page.locator('#collaboration-controls summary').click();await page.locator('#collaboration-dispatch-toggle').click();
   await page.waitForFunction(()=>document.querySelector('#collaboration-dispatch-toggle')?.textContent==='继续派发');
-  await page.locator('#collaboration-controls summary').click();await page.locator('#collaboration-limit').fill('1');await page.locator('#collaboration-save-limit').click();
+  if(!await page.locator('#collaboration-limit').isVisible())await page.locator('#collaboration-controls summary').click();await page.locator('#collaboration-limit').fill('1');await page.locator('#collaboration-save-limit').click();
   v=await view();assert.equal(v.control.max_parallel_workers,1);assert.equal(v.assignments.filter(a=>a.phase!=='archived').length,2);
   await page.reload();await openCollaboration();await page.locator('#collaboration-list').getByText('并发上限 1',{exact:false}).waitFor();
-  await page.locator('#collaboration-controls summary').click();await page.locator('#collaboration-limit').fill('2');await page.locator('#collaboration-save-limit').click();await page.locator('#collaboration-dispatch-toggle').click();
+  if(!await page.locator('#collaboration-limit').isVisible())await page.locator('#collaboration-controls summary').click();await page.locator('#collaboration-limit').fill('2');await page.locator('#collaboration-save-limit').click();await page.locator('#collaboration-dispatch-toggle').click();
   v=await until(v=>!v.control.dispatch_paused&&v.control.max_parallel_workers===2);
 
   // Make eight additional, fully settled original identities through managed
@@ -107,7 +107,7 @@ const fs=require('node:fs');
    v=await view();const old=current(v,'2');
    if(i===0){
     await page.locator('#collaboration-task-2').click();
-    const stopped=page.locator('#collaboration-stop-task').click();
+    if(!await page.locator('#collaboration-stop-task').isVisible())await page.locator('#collaboration-task-controls summary').click();const stopped=page.locator('#collaboration-stop-task').click();
     await page.waitForFunction(()=>document.querySelector('#collaboration-status')?.textContent.includes('停止处理中'));
     await shot('stopping-settlement');await stopped;
     await page.waitForFunction(()=>document.querySelector('#collaboration-status')?.textContent.includes('已归档'));
@@ -143,7 +143,7 @@ const fs=require('node:fs');
   await page.locator('#collaboration-back').click();await page.setViewportSize({width:1440,height:1000});
 
   const commits={2:'c1'+'b'.repeat(64),3:'c1'+'c'.repeat(64),4:'c1'+'d'.repeat(64)};
-  async function deliver(id){v=await view();const a=current(v,id),e=run(v,a);await call('delivery',{assignment_id:a.id,operation_id:'browser-delivery-'+id,delivery:{base:e.baseline,branch:'task/'+id,commit:commits[id],changes:['result-'+id+'.go'],verification_refs:['fixture: go test ./component-'+id+' — exit 0'],...(e.dependencies?{dependencies:e.dependencies}:{}),unverified:[]}});await call('finish',{assignment_id:a.id,operation_id:'browser-finish-'+id,action:'close_completed'});}
+  async function deliver(id){v=await view();const a=current(v,id),e=run(v,a);await call('delivery',{assignment_id:a.id,operation_id:'browser-delivery-'+id,delivery:{base:e.baseline,branch:'task/'+id,commit:commits[id],changes:['result-'+id+'.go'],verification_refs:['fixture: go test ./component-'+id+' — exit 0'],...(e.dependencies?{dependencies:e.dependencies}:{}),unverified:[]}});const status=await call('status',{assignment_id:a.id});await call('acceptance',{assignment_id:a.id,operation_id:'browser-accept-'+id,expected_revision:status.revision,acceptance:{delivery_id:status.delivery_id,delivery_digest:status.delivery_digest,decision:'accepted',summary:'Controlled browser fixture review of the exact delivery',checks:[{commit:commits[id],description:'Controlled fixture evidence review',result:'passed',source:'manual',executor:base.caller.id,evidence:['fixture://component-'+id],required:true}],resolutions:[]}});await call('finish',{assignment_id:a.id,operation_id:'browser-finish-'+id,action:'close_completed',delivery_id:status.delivery_id,acceptance_id:'browser-accept-'+id});}
   await deliver('2');
   v=await until(v=>current(v,'2').phase==='archived');assert.equal(current(v,'4'),undefined);
   await deliver('3');v=await until(v=>run(v,current(v,'4'))?.phase==='running');
@@ -159,9 +159,9 @@ const fs=require('node:fs');
   for(const contrast of ['review','unknown','stale','unverified']){
    console.log('projection contrast',contrast);
    let applied;const intercepted=new Promise(resolve=>applied=resolve);
-   await page.route('**/v1/collaboration/view',async route=>{const response=await route.fetch(),body=await response.json();body.tasks.find(t=>t.ref.native_id==='4').title='集成验证 · '+contrast;if(contrast==='review'){body.tasks.find(t=>t.ref.native_id==='4').review_pending=true;body.executions.at(-1).phase='submitted';}if(contrast==='unknown')body.executions.at(-1).phase='claim_unknown';if(contrast==='stale')body.stale=true;if(contrast==='unverified')body.executions.at(-1).delivery.unverified=['尚待独立集成检查'];await route.fulfill({response,json:body});applied();});
+   await page.route('**/v1/collaboration/view',async route=>{const response=await route.fetch(),body=await response.json();body.tasks.find(t=>t.ref.native_id==='4').title='集成验证 · '+contrast;if(contrast==='review'){body.tasks.find(t=>t.ref.native_id==='4').review_pending=true;body.executions.at(-1).phase='submitted';}if(contrast==='unknown')body.executions.at(-1).phase='claim_unknown';if(contrast==='stale')body.stale=true;if(contrast==='unverified')body.executions.at(-1).delivery.unverified=['尚待独立集成检查'];const p=body.progress.tasks.find(p=>p.task_ref.native_id==='4');p.stage=contrast==='review'?'native_review':contrast==='unknown'?'unknown':contrast==='unverified'?'needs_verification':'completed';if(contrast!=='stale'){body.progress.counts.completed--;body.progress.counts[p.stage]=1;}else body.progress.freshness.stale=true;await route.fulfill({response,json:body});applied();});
    await page.locator('#collaboration-close').click();await openCollaboration();await Promise.race([intercepted,new Promise((_,reject)=>setTimeout(()=>reject(new Error('projection request did not arrive: '+contrast)),25000))]);
-   await page.locator('#collaboration-task-4').getByText(contrast,{exact:false}).waitFor();
+   if(await page.locator('#collaboration-back').isVisible())await page.locator('#collaboration-back').click();await page.locator('#collaboration-task-4').getByText(contrast,{exact:false}).waitFor();
    assert.match(await page.locator('#collaboration-final').textContent(),/尚未完成/);
    await page.unrouteAll({behavior:'wait'});
   }

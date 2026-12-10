@@ -83,3 +83,12 @@ export function createFolderIcon(document) {
   path.setAttribute("d", "M3 8V6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8Zm0 0h18");
   svg.append(path); return svg;
 }
+
+// Task nodes and a dependency branch, shared by toolbar and conversation menu.
+export function createCollaborationIcon(document) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [key,value] of Object.entries({viewBox:"0 0 24 24", "aria-hidden":"true", focusable:"false"})) svg.setAttribute(key,value);
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", "M9 6h4v12h2M13 6h2M3 3h6v6H3ZM15 3h6v6h-6ZM15 15h6v6h-6Z");
+  svg.append(path); return svg;
+}

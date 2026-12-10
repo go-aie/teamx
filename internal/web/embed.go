@@ -26,6 +26,7 @@ import "embed"
 //go:embed assets/features/browser-navigation.mjs
 //go:embed assets/features/calendar-dates.mjs
 //go:embed assets/features/calendar.mjs
+//go:embed assets/features/collaboration-presentation.mjs
 //go:embed assets/features/collaboration.mjs
 //go:embed assets/features/composer-actions.mjs
 //go:embed assets/features/computer-settings.mjs

@@ -6,6 +6,7 @@
 
 | 记录 | 范围 |
 | --- | --- |
+| [协作侧栏与入口统一 P3](collaboration-sidebar-p3.zh.md) | 私信自然语言入口、原来源找回、公共侧栏导航、同源状态列表及 Markdown；受控浏览器与资源候选验证，真实组合留 P5 |
 | [协作验收闭环 P2b](collaboration-acceptance-p2b.zh.md) | 准确交付验收、原 finish 门禁、补充核验／返工、版本修订、稳定回执与原成员恢复；真实组合验收留 P5 |
 | [协作能力与原问题 P2a](collaboration-capability-questions-p2a.zh.md) | 新 launch 的 Lead 准备、撤权与人工控制保护、旧房间显式配置事件、Lead 原问题及真实答复归属；验收写入和组合验收留后续 |
 | [协作状态事实 P1](collaboration-progress-p1.zh.md) | 共用阶段／运行状态／原因与责任人、完整身份和历史、scope／ready 来源及派发解释；human view／Lead overview 同源，能力准备／验收闭环及 UI 留后续 |

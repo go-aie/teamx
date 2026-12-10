@@ -29,7 +29,8 @@
  .auxiliary-close .auxiliary-close-icon { display:none; }
  /* Nested details already have their own one-level return action. */
  .calendar-header:has(> #calendar-detail-close:not([hidden])) > #calendar-close,
- .files-header:has(> #files-back:not([hidden])) > #files-close { display:none; }
+ .files-header:has(> #files-back:not([hidden])) > #files-close,
+ .collaboration-header:has(> #collaboration-back:not([hidden])) > #collaboration-close { display:none; }
  .auxiliary-header > h2,.files-header > .files-heading {
    position:absolute; left:50%; transform:translateX(-50%); flex:none;
    width:calc(100% - 2 * var(--auxiliary-title-inset)); margin:0; text-align:center;
@@ -39,5 +40,7 @@
  .environment-page .auxiliary-header { --auxiliary-title-inset:132px; }
  #environment-control { margin-inline-start:auto; }
  .calendar-header-actions { margin-left:auto; }
- #calendar-expand, #environment-expand { display:none; }
+ .collaboration-header:has(> #collaboration-back:not([hidden])) { --auxiliary-title-inset:56px; }
+ #collaboration-expand { margin-inline-start:auto; }
+ #calendar-expand, #environment-expand, #collaboration-expand { display:none; }
 }

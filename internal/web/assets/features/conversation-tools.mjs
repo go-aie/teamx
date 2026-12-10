@@ -1,5 +1,5 @@
 import { compactViewport } from "../client.mjs";
-import { createFolderIcon, createSettingsIcon } from "../icons.mjs";
+import { createFolderIcon, createSettingsIcon, createCollaborationIcon } from "../icons.mjs";
 
 // One registry drives desktop shortcuts and the complete conversation menu.
 export function createConversationTools({ env, runtime, roomsUI, layoutUI, filesUI, calendarUI, environmentUI, collaborationUI }) {
@@ -17,7 +17,7 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
 
   const available = tool => (tool.key !== "calendar" || roomsUI.isDirect()) &&
     (tool.key !== "environment" || !state.deploymentManaged) &&
-    (tool.key !== "collaboration" || state.managed && !!roomsUI.selectedEntry());
+    (tool.key !== "collaboration" || state.managed && !!roomsUI.selectedEntry() && !roomsUI.isDirect());
   const visibleTools = () => tools.filter(available);
   function load() {
     const next = JSON.stringify(["teamx.conversation-tools", state.installationID || "", state.operator]);
@@ -40,6 +40,7 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
       const enabled = available(tool), shortcut = $(tool.shortcut), action = $(tool.action), pin = $(`conversation-pin-${tool.key}`);
       shortcut.hidden = mobile || !enabled || !pinned[tool.key]; shortcut.disabled = !state.info || tool.key === "collaboration" && !state.catalogConnected;
       shortcut.setAttribute("aria-expanded", String(tool.active()));
+      shortcut.setAttribute("aria-label", tool.label); shortcut.title = tool.label;
       $(`conversation-tool-${tool.key}`).hidden = !enabled;
       action.disabled = shortcut.disabled; action.setAttribute("aria-expanded", String(tool.active()));
       action.setAttribute("aria-label", tool.label); action.title = tool.label;
@@ -55,6 +56,7 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
     runtime.navigationChanged();
   }
   function activate(tool, opener, toggle = false) {
+    if (!available(tool)) return;
     close();
     if (toggle && tool.key === "files" && tool.active()) { filesUI.close({focus:false}); opener.focus({preventScroll:true}); }
     else if (toggle && tool.key === "calendar" && tool.active()) calendarUI.backToChat();
@@ -63,7 +65,7 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
     render();
   }
   function mount() {
-    for (const [kind, createIcon] of [["files", createFolderIcon], ["settings", createSettingsIcon]]) {
+    for (const [kind, createIcon] of [["files", createFolderIcon], ["settings", createSettingsIcon], ["collaboration", createCollaborationIcon]]) {
       const tool = tools.find(tool => tool.key === kind);
       for (const id of [tool.shortcut, tool.action]) $(id).insertBefore(createIcon(document), $(id).firstChild);
     }

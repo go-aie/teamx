@@ -1,0 +1,70 @@
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+(async()=>{
+ const [endpoint,raw]=process.argv.slice(2),fixture=JSON.parse(raw),browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];
+  page.setDefaultTimeout(20000);page.on('pageerror',e=>errors.push(e.message));
+  page.on('response',async r=>{if(r.status()>=400&&/collaboration|rooms\/open/.test(r.url()))console.log('HTTP',r.status(),r.url(),await r.text());});
+  const output=process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR;
+  async function shot(name){if(output){fs.mkdirSync(output,{recursive:true});await page.screenshot({animations:'disabled',path:output+'/p3-'+name+'.png'});}}
+
+  async function choose(id){if(page.viewportSize().width<=640&&await page.locator('#mobile-back-to-rooms').isVisible())await page.locator('#mobile-back-to-rooms').click();await page.locator(`[data-room-key*='${id.room_instance}'] .room-choice`).click().catch(async e=>{await shot('failure');console.log('PAGE',await page.locator('body').innerText());throw e;});}
+  async function privateEntry(){
+   await page.locator('#collaboration-links').getByText('进入协作',{exact:false}).waitFor();
+   assert.equal(await page.locator('#collaboration-open').isVisible(),false);
+   await page.locator('#room-menu-label').click();assert.equal(await page.locator('#conversation-tool-collaboration').isVisible(),false);
+   await page.keyboard.press('Escape');
+  }
+  async function open(){await page.waitForFunction(()=>{const b=document.querySelector('#collaboration-open');return b?.getAttribute('aria-label')==='任务与协作'&&!b.disabled;}).catch(async e=>{await shot('open-failure');console.log('OPEN_PAGE',await page.locator('body').innerText(),'BUTTON',await page.locator('#collaboration-open').evaluate(n=>n.outerHTML));throw e;});if(page.viewportSize().width<=640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}else await page.locator('#collaboration-open').click();}
+  await page.goto(endpoint);await choose(fixture.source);await privateEntry();await shot('private-desktop');
+  await page.reload();await choose(fixture.source);await privateEntry();
+  await page.setViewportSize({width:390,height:844});await privateEntry();await shot('private-phone');
+  await page.context().setOffline(true);await page.waitForTimeout(200);await page.context().setOffline(false);await page.reload();await choose(fixture.source);await privateEntry();
+  await page.locator('#collaboration-links button').click();await page.locator('#conversation').waitFor({state:'visible'});await open();
+  await page.locator('#collaboration-list button.collaboration-task').first().waitFor();
+  assert.equal(await page.locator('#collaboration-close').isVisible(),true);
+  await page.setViewportSize({width:1440,height:1000});
+  await page.locator('#collaboration-tasks-tab').focus();await page.keyboard.press('ArrowRight');
+  assert.equal(await page.locator('#collaboration-members-tab').getAttribute('aria-selected'),'true');
+  await page.keyboard.press('ArrowLeft');assert.equal(await page.locator('#collaboration-tasks-tab').getAttribute('aria-selected'),'true');
+  await page.locator('#member-resizer').focus();await page.keyboard.press('Home');
+  await page.waitForFunction(()=>Math.round(document.querySelector('#collaboration-page').getBoundingClientRect().width)===400);
+  const bounds=await page.locator('#collaboration-page').boundingBox();assert.equal(Math.round(bounds.width),400);
+  const header=await page.locator('#collaboration-page header').boundingBox();assert.ok(header.height<=80);await shot('list-400');
+  await page.locator('#collaboration-expand').click();assert.equal(await page.locator('#collaboration-expand').getAttribute('aria-expanded'),'true');
+  await page.waitForFunction(()=>document.querySelector('#collaboration-page').getBoundingClientRect().width>1000);const expanded=await page.locator('#collaboration-page').boundingBox();assert.ok(expanded.width>bounds.width+200);await shot('expanded');
+  await page.keyboard.press('Escape');assert.equal(await page.locator('#collaboration-expand').getAttribute('aria-expanded'),'false');
+  // Only descriptive content is supplied at the HTTP projection seam. No execution fact is invented.
+  const text='任务要求与受限 Markdown';
+  await page.route('**/v1/collaboration/view',async route=>{const response=await route.fetch(),body=await response.json();for(const t of body.tasks||[])if(t.kind!=='epic'){t.title='长任务标题 · '.repeat(12);t.body='## '+text+'\n\n**验收**：验证准确版本。\n\n[安全链接](https://example.invalid/check) [危险链接](javascript:alert(1))\n\n<script>window.p3Unsafe=true</script>\n\n```go\n'+('long_code_without_wrap_'.repeat(30))+'\n```\n\n| 检查 | 结果 |\n|---|---|\n| 版本 | 通过 |';}await route.fulfill({response,json:body});});
+  await page.locator('#collaboration-close').click();await open();await page.locator('#collaboration-list button.collaboration-task').first().click();
+  await page.locator('#collaboration-requirement h2').getByText(text).waitFor();
+  assert.equal(await page.locator('#collaboration-controls').isVisible(),false);
+  assert.equal(await page.locator('#collaboration-back').isVisible(),true);assert.equal(await page.locator('#collaboration-close').isVisible(),true);
+  assert.equal(await page.locator('#collaboration-requirement script').count(),0);assert.equal(await page.locator('#collaboration-requirement a[href^="javascript:"]').count(),0);
+  assert.equal(await page.evaluate(()=>window.p3Unsafe),undefined);assert.equal(await page.locator('#collaboration-requirement strong').textContent(),'验收');
+  const title=await page.locator('#collaboration-title').boundingBox(),close=await page.locator('#collaboration-close').boundingBox();assert.ok(title.x+title.width<=close.x);
+  await page.locator('#collaboration-input').fill('保留原目标与草稿');const target=await page.locator('#collaboration-target').inputValue();
+  await page.locator('#collaboration-input').focus();
+  await page.locator('#collaboration-input').evaluate(n=>{window.p3Input=n;n.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));});
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));await page.waitForTimeout(400);
+  assert.equal(await page.locator('#collaboration-input').evaluate(n=>n===window.p3Input),true);
+  await page.locator('#collaboration-input').evaluate(n=>n.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true})));
+  assert.equal(await page.locator('#collaboration-input').inputValue(),'保留原目标与草稿');assert.equal(await page.locator('#collaboration-target').inputValue(),target);
+  await page.locator('#collaboration-detail').evaluate(n=>n.scrollTop=0);await shot('detail-400');
+  await page.setViewportSize({width:390,height:844});
+  assert.equal(await page.locator('#collaboration-close').isVisible(),false);assert.equal(await page.locator('#collaboration-back').isVisible(),true);
+  assert.equal(await page.locator('#collaboration-expand').isVisible(),false);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  const detail=await page.locator('#collaboration-detail').evaluate(n=>({width:n.clientWidth,scroll:n.scrollWidth}));assert.equal(detail.scroll,detail.width);
+  await shot('detail-phone');await page.keyboard.press('Escape');
+  await page.locator('#collaboration-list').waitFor({state:'visible'});assert.equal(await page.locator('#collaboration-close').isVisible(),true);
+  await page.locator('#collaboration-list button.collaboration-task').first().focus();await page.keyboard.press('Enter');
+  assert.equal(await page.locator('#collaboration-input').inputValue(),'保留原目标与草稿');
+  await page.locator('#collaboration-back').click();await page.locator('#collaboration-close').click();
+  await choose(fixture.source);await privateEntry();await page.locator('#collaboration-links button').click();await open();
+  assert.equal(await page.locator('#collaboration-page').isVisible(),true);assert.deepEqual(errors,[]);
+  console.log('P3: actual private source + original launch replay + source link; private desktop/phone/reload/reconnect visibility, 400px/expanded/mobile layout, tabs/keyboard, Markdown safety, draft/target/IME and navigation passed (controlled model/native service).');
+ }finally{for(const context of browser.contexts())for(const page of context.pages())await page.unrouteAll({behavior:'wait'});await browser.close();}
+})().catch(e=>{console.error(e);process.exit(1)});

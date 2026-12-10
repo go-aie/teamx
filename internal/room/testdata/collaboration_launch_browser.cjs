@@ -59,7 +59,7 @@ const path=require('node:path');
   }
   assert.equal(lost,true);
   await page.locator('#collaboration-detail').waitFor({state:'visible'});
-  assert.match(await page.locator('#collaboration-status').textContent(),/执行中/);
+  await page.waitForFunction(()=>document.querySelector('#collaboration-status')?.textContent.includes('执行中'));assert.match(await page.locator('#collaboration-status').textContent(),/执行中/);
   await page.waitForFunction(()=>document.querySelector('#collaboration-title')?.textContent==='Fixture task');
   const after=await catalog();assert.equal(after.rooms.length,before.rooms.length+1);
   assert.equal(new Set(creates.map(q=>q.create_id)).size,1);
@@ -68,7 +68,7 @@ const path=require('node:path');
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await page.screenshot({animations:'disabled',path:path.join(out,'recovered-phone.png')});
-  await page.locator('#collaboration-stop-task').click();
+  if(!await page.locator('#collaboration-stop-task').isVisible())await page.locator('#collaboration-task-controls summary').click();await page.locator('#collaboration-stop-task').click();
   await page.waitForFunction(()=>document.querySelector('#collaboration-status')?.textContent.includes('已归档'));
   assert.deepEqual(errors,[]);
   Object.assign(report,{status:'passed',response_lost:true,same_create_id_and_input:true,rooms_added:1,stop_settled:true});

@@ -271,6 +271,8 @@ go test -tags=e2e ./internal/room -run '^TestScionRealDSHCollaboration$' -count=
 
 验收闭环使用 `TestExecutionAcceptance*`、`TestExecutionTechnical*`、`TestExecutionFinish*` 和 `TestCollaborationAcceptanceTechnical*`／`TestCollaborationAcceptancePrewrite*`，覆盖准确交付结论、未验项、原成员技术准入、修订失效、完成前失败、未知写入及稳定回执；命令和真实验收边界见 [P2b 实施记录](implementation/collaboration-acceptance-p2b.zh.md)。
 
+侧栏与入口统一使用 `TestCollaborationUISidebarBrowser`（`TEAMX_COLLABORATION_UI_BROWSER=1`）：实际私信来源、原 launch 接续／来源关联、桌面 400px／展开／390px 手机、页签／键盘、受限 Markdown 和草稿／目标／IME；与原单／多任务浏览器同一 opt-in。前端展示与私信可见性测试、core／Scion 资源候选的实际编译和 embed／HTTP 检查，以及证据边界见 [P3 实施记录](implementation/collaboration-sidebar-p3.zh.md)。真实模型／真实平台组合留 P5。
+
 确定性回归不连接真实 Hub 或模型：
 
 ```sh

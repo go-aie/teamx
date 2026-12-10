@@ -78,7 +78,7 @@
           <h1 id="room-heading"><span id="room-name"></span><span id="room-title-count" hidden></span></h1>
         </div>
         <div id="conversation-actions" class="room-actions">
-          <button id="collaboration-open" class="secondary-button conversation-shortcut" type="button" hidden>协作开发</button>
+          <button id="collaboration-open" class="icon-button conversation-shortcut" type="button" aria-label="协作开发" title="协作开发" aria-controls="collaboration-page" hidden></button>
           <button id="conversation-files" class="icon-button conversation-shortcut" type="button" aria-label="文件" title="文件" aria-controls="files-page" aria-expanded="false" data-conversation-shortcut="files"></button>
           <button id="conversation-calendar" class="icon-button conversation-shortcut" type="button" aria-label="日历" title="日历" aria-controls="calendar-page" aria-expanded="false" data-conversation-shortcut="calendar" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="2.5" width="18" height="19" rx="1"/><path d="M3 7h18"/><text id="calendar-icon-day" x="12" y="18" text-anchor="middle"></text></svg></button>
           <button id="conversation-environment" class="icon-button conversation-shortcut" type="button" aria-label="电脑" title="电脑" aria-controls="environment-page" aria-expanded="false" data-conversation-shortcut="environment"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></button>
@@ -194,7 +194,40 @@
     </section>
     <aside id="member-rail" class="member-rail" aria-label="团队成员与详情">
       <div id="member-resizer" class="sidebar-resizer member-resizer" role="separator" tabindex="0" aria-label="调整右侧栏宽度" aria-orientation="vertical" aria-controls="member-rail" title="左右拖动调整宽度"></div>
-<section id="collaboration-page" class="auxiliary-page collaboration-page" aria-label="任务与协作" hidden><header class="auxiliary-header"><button type="button" id="collaboration-close" class="secondary-button">返回主对话</button><button type="button" id="collaboration-back" class="secondary-button" hidden>返回任务列表</button><h2 id="collaboration-title">任务与协作</h2></header><p id="collaboration-freshness" class="muted" role="status"></p><p id="collaboration-error" role="status" hidden></p><div id="collaboration-controls" class="collaboration-actions"></div><div id="collaboration-overview" class="collaboration-overview"><p id="collaboration-summary"></p><p id="collaboration-final" class="collaboration-text"></p><nav aria-label="协作视图"><button type="button" id="collaboration-tasks-tab" class="secondary-button">任务</button><button type="button" id="collaboration-members-tab" class="secondary-button">成员</button><label>筛选 <select id="collaboration-filter" class="field-control"><option value="all">全部任务</option><option value="questions">待你答复</option><option value="blocked">受阻／待核对</option></select></label></nav></div><div id="collaboration-list" class="collaboration-body"></div><div id="collaboration-detail" class="collaboration-body" hidden><p id="collaboration-status"></p><a id="collaboration-native" target="_blank" rel="noopener noreferrer" hidden></a><div id="collaboration-task-controls" class="collaboration-actions"></div><div id="collaboration-questions"></div><h3>依赖与原生状态</h3><p id="collaboration-dependencies" class="collaboration-text"></p><h3>任务要求与验收</h3><p id="collaboration-requirement" class="collaboration-text"></p><h3>当前进展</h3><p id="collaboration-progress"></p><p id="collaboration-evidence" class="collaboration-text muted"></p><h3>定向补充</h3><label for="collaboration-target">发送目标</label><select id="collaboration-target" class="field-control"></select><textarea id="collaboration-input" class="field-control" aria-label="任务补充" rows="3" placeholder="输入仅针对当前任务的补充…"></textarea><button type="button" id="collaboration-send" class="primary">发送补充</button><h3>协作记录（最近 100 条）</h3><div id="collaboration-messages" class="collaboration-text"></div><h3>交付与验证</h3><p id="collaboration-baseline" class="collaboration-text muted"></p><pre id="collaboration-delivery"></pre></div></section>
+<section id="collaboration-page" class="auxiliary-page collaboration-page" aria-label="任务与协作" hidden>
+        <header class="auxiliary-header collaboration-header">
+          <button type="button" id="collaboration-back" class="icon-button back-button" aria-label="返回任务列表" title="返回任务列表" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg></button>
+          <h2 id="collaboration-title">任务与协作</h2>
+          <button id="collaboration-expand" type="button" class="icon-button" aria-label="展开" title="展开" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="collaboration-expand-icon" d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></svg></button>
+          <button type="button" id="collaboration-close" class="icon-button back-button auxiliary-close" aria-label="关闭任务与协作" title="关闭任务与协作"><svg class="navigation-icon auxiliary-back-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg><svg class="auxiliary-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+        </header>
+        <p id="collaboration-global-status" class="collaboration-global-status" role="status" hidden></p>
+        <p id="collaboration-freshness" class="muted" role="status"></p>
+        <p id="collaboration-error" role="status" hidden></p>
+        <div id="collaboration-overview" class="collaboration-overview">
+          <p id="collaboration-summary"></p><p id="collaboration-occupancy" class="muted"></p>
+          <details id="collaboration-result"><summary>集成交付与范围</summary><p id="collaboration-final" class="collaboration-text"></p></details>
+          <div id="collaboration-controls" class="collaboration-actions"></div>
+          <nav aria-label="协作视图">
+            <div role="tablist" aria-label="协作内容"><button type="button" id="collaboration-tasks-tab" role="tab" aria-controls="collaboration-list" aria-selected="true">任务</button><button type="button" id="collaboration-members-tab" role="tab" aria-controls="collaboration-list" aria-selected="false" tabindex="-1">成员</button></div>
+            <label>筛选 <select id="collaboration-filter" class="field-control"><option value="all">全部任务</option><option value="executing">执行中</option><option value="acceptance">待验收</option><option value="dependencies">等待依赖</option><option value="attention">需处理</option><option value="questions">待你答复</option><option value="blocked">异常／配置</option></select></label>
+          </nav>
+        </div>
+        <div id="collaboration-list" class="collaboration-body" role="tabpanel" aria-labelledby="collaboration-tasks-tab"></div>
+        <div id="collaboration-detail" class="collaboration-body" hidden>
+          <p id="collaboration-status"></p><p id="collaboration-reasons" class="collaboration-text"></p><p id="collaboration-next"></p><div id="collaboration-next-actions" class="collaboration-actions"></div>
+          <a id="collaboration-native" target="_blank" rel="noopener noreferrer" hidden></a>
+          <div id="collaboration-task-controls" class="collaboration-actions"></div>
+          <h3>任务要求与验收</h3><div id="collaboration-requirement" class="markdown-body"></div>
+          <h3>当前进展</h3><p id="collaboration-progress"></p>
+          <h3>交付与验证</h3><p id="collaboration-baseline" class="collaboration-text muted"></p><pre id="collaboration-delivery"></pre><div id="collaboration-acceptances" class="collaboration-text"></div>
+          <h3>依赖与采用版本</h3><div id="collaboration-dependencies" class="collaboration-text"></div>
+          <div id="collaboration-questions"></div>
+          <h3>协作记录（最近 100 条）</h3><div id="collaboration-messages" class="collaboration-text"></div>
+          <h3>定向补充</h3><label for="collaboration-target">发送目标</label><select id="collaboration-target" class="field-control"></select><textarea id="collaboration-input" class="field-control" aria-label="任务补充" rows="3" placeholder="输入仅针对当前任务的补充…"></textarea><button type="button" id="collaboration-send" class="primary">发送补充</button>
+          <details id="collaboration-diagnostics"><summary>历史执行与诊断</summary><div id="collaboration-history"></div><p id="collaboration-evidence" class="collaboration-text muted"></p></details>
+        </div>
+      </section>
       <section id="environment-page" class="auxiliary-page environment-page" aria-label="电脑" hidden>
         <header class="auxiliary-header">
           <h2>电脑</h2>

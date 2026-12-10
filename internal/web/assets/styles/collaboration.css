@@ -1,12 +1,11 @@
-.collaboration-page { min-width:0; }
-.collaboration-page .auxiliary-header h2 { position:static; transform:none; width:auto; text-align:left; }
-.collaboration-body { padding:16px; overflow:auto; flex:1; min-height:0; }
+.collaboration-page { min-width:0; container:collaboration / inline-size; }
+.collaboration-body { overflow-wrap:anywhere; padding:16px; overflow:auto; flex:1; min-height:0; }
 .collaboration-body h3 { font-size:14px; margin:24px 0 8px; }
 .collaboration-page #collaboration-freshness,.collaboration-page #collaboration-error { margin:0; padding:8px 16px; font-size:12px; }
 .collaboration-page #collaboration-error { color:var(--danger,#a13c35); }
 .collaboration-actions { display:flex; flex-wrap:wrap; gap:8px; padding:8px 16px; border-bottom:1px solid var(--divider); }
 .collaboration-body .collaboration-actions { padding:12px 0; }
-.collaboration-task { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; padding:16px 0; text-align:left; background:none; border:0; border-bottom:1px solid var(--divider); border-radius:0; color:var(--text); }
+.collaboration-task { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:4px 12px; width:100%; padding:16px 0; text-align:left; background:none; border:0; border-bottom:1px solid var(--divider); border-radius:0; color:var(--text); }
 button.collaboration-task:hover { background:var(--surface-hover); }
 .collaboration-text { white-space:pre-wrap; overflow-wrap:anywhere; }
 .collaboration-body select,.collaboration-body textarea { width:100%; margin:8px 0; }
@@ -28,14 +27,12 @@ button.collaboration-task:hover { background:var(--surface-hover); }
 #collaboration-create-form { display:grid; gap:16px; padding:20px 24px; }
 #collaboration-create-form label { display:grid; gap:6px; font-size:13px; }
 #collaboration-create-form input,#collaboration-create-form select { width:100%; min-width:0; }
-#collaboration-open { white-space:nowrap; flex-shrink:0; font-size:12px; }
-@media(max-width:640px) { .collaboration-page .auxiliary-header { height:auto; min-height:64px; flex-wrap:wrap; } .collaboration-page .auxiliary-header h2 { flex-basis:100%; font-size:15px; } #collaboration-open { padding:6px; } }
-.collaboration-overview { padding:8px 16px; border-bottom:1px solid var(--divider); }
-.collaboration-overview p { margin:8px 0; font-size:13px; }
+.collaboration-overview { padding:8px 16px; border-bottom:1px solid var(--divider); flex:none; max-height:55%; overflow:auto; }
+.collaboration-overview p { overflow-wrap:anywhere; margin:8px 0; font-size:13px; }
 .collaboration-overview nav { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .collaboration-overview nav label { display:flex; align-items:center; gap:6px; margin-left:auto; font-size:12px; }
 .collaboration-overview nav select { width:auto; max-width:180px; }
-.collaboration-overview [aria-pressed=true] { font-weight:600; background:var(--surface-hover); }
+.collaboration-overview [aria-selected=true] { font-weight:600; background:var(--surface-hover); }
 .collaboration-actions details { min-width:0; max-width:100%; }
 .collaboration-actions details summary { cursor:pointer; padding:8px; font-size:13px; }
 .collaboration-actions details[open] { flex-basis:100%; }
@@ -49,3 +46,42 @@ button.collaboration-task:hover { background:var(--surface-hover); }
 .collaboration-body details > summary { cursor:pointer; padding:16px 0; }
 .collaboration-body button:focus-visible,.collaboration-overview button:focus-visible { outline:2px solid var(--text); outline-offset:2px; }
 #collaboration-attention { white-space:nowrap; font-size:12px; align-self:flex-start; margin:8px 16px; }
+
+.collaboration-task-title { font-weight:600; min-width:0; }
+.collaboration-stage { font-size:12px; }
+.collaboration-task-reason,.collaboration-task-meta { grid-column:1/-1; font-size:12px; }
+.collaboration-task-meta { font-size:11px; }
+.collaboration-task[data-stage=completed] .collaboration-stage { color:var(--accent); }
+.collaboration-task[data-stage=unknown] .collaboration-stage { color:var(--danger); }
+.collaboration-overview [role=tablist] { display:flex; gap:4px; }
+.collaboration-overview [role=tab] { border:0; border-radius:6px; background:none; padding:8px 12px; font:inherit; font-size:13px; cursor:pointer; color:var(--text); }
+.collaboration-overview [role=tab][aria-selected=true] { background:var(--surface-hover); }
+.collaboration-overview .collaboration-actions { padding:0; border:0; }
+.collaboration-global-status { margin:0; padding:8px 16px; background:var(--surface-hover); font-size:12px; overflow-wrap:anywhere; }
+#collaboration-freshness { font-size:11px; }
+#collaboration-freshness[data-warning=true] { background:var(--surface-hover); color:var(--text); }
+#collaboration-result { font-size:12px; padding-bottom:8px; }
+#collaboration-result summary { cursor:pointer; padding:4px 0; }
+#collaboration-result[data-complete=true] > summary { font-weight:600; }
+#collaboration-status { font-weight:600; line-height:1.7; margin-top:0; }
+#collaboration-next { font-size:13px; line-height:1.7; }
+#collaboration-reasons { font-size:13px; line-height:1.7; }
+#collaboration-next-actions:empty { display:none; }
+#collaboration-native { font-size:12px; }
+#collaboration-requirement { font-size:13px; line-height:1.8; overflow-wrap:anywhere; min-width:0; }
+#collaboration-requirement > :first-child { margin-top:0; }
+#collaboration-requirement pre { overflow-x:auto; white-space:pre; max-width:100%; padding:12px; background:var(--surface-hover); }
+#collaboration-requirement table { display:block; overflow-x:auto; max-width:100%; border-collapse:collapse; }
+#collaboration-requirement th,#collaboration-requirement td { padding:6px 10px; border:1px solid var(--divider); }
+#collaboration-history { display:grid; gap:8px; }
+#collaboration-history button { text-align:left; overflow-wrap:anywhere; white-space:normal; }
+#collaboration-acceptances { font-size:12px; }
+#collaboration-dependencies button { display:block; text-align:left; margin:6px 0; }
+#collaboration-task-controls > details { align-self:flex-start; }
+#collaboration-task-controls > details[open] { flex-basis:100%; }
+@container collaboration (max-width:460px) {
+ .collaboration-task { grid-template-columns:minmax(0,1fr); }
+ .collaboration-task-title,.collaboration-stage { grid-column:1; }
+ .collaboration-overview nav label { margin-left:0; }
+ .collaboration-overview nav { gap:8px 16px; }
+}

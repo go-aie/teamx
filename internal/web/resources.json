@@ -23,6 +23,7 @@
     "assets/features/browser-navigation.mjs",
     "assets/features/calendar-dates.mjs",
     "assets/features/calendar.mjs",
+    "assets/features/collaboration-presentation.mjs",
     "assets/features/collaboration.mjs",
     "assets/features/composer-actions.mjs",
     "assets/features/computer-settings.mjs",

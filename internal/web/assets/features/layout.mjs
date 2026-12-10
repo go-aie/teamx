@@ -139,8 +139,8 @@ export function createLayout({ env, roomsUI, runtime, notificationsUI, membersUI
     workspace.classList.toggle("auxiliary-open", !!auxiliary);
     workspace.classList.toggle("auxiliary-cover", auxiliaryCover);
     workspace.classList.toggle("auxiliary-expanded", !!auxiliary && auxiliaryExpanded);
-    for (const kind of ["files", "calendar", "environment"]) {
-      const close = $(`${kind}-close`), closeLabel = mobile ? "返回" : `关闭${{files:"文件",calendar:"日历",environment:"电脑"}[kind]}`;
+    for (const kind of ["files", "calendar", "environment", "collaboration"]) {
+      const close = $(`${kind}-close`), closeLabel = mobile ? "返回" : `关闭${{files:"文件",calendar:"日历",environment:"电脑",collaboration:"任务与协作"}[kind]}`;
       close.title = closeLabel; close.setAttribute("aria-label", closeLabel);
       const expand = $(`${kind}-expand`), label = auxiliaryExpanded ? "还原" : "展开";
       expand.title = label; expand.setAttribute("aria-label", label);

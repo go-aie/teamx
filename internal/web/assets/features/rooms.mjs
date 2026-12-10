@@ -905,6 +905,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     get renameTarget() { return renameTarget; },
     reconcileManagement,
     selectRoom,
+    startSelection,
     restoreConversation,
     get selectedRoom() { return selectedRoom; },
     renderTeams,
