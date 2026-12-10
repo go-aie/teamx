@@ -194,23 +194,34 @@
     </section>
     <aside id="member-rail" class="member-rail" aria-label="团队成员与详情">
       <div id="member-resizer" class="sidebar-resizer member-resizer" role="separator" tabindex="0" aria-label="调整右侧栏宽度" aria-orientation="vertical" aria-controls="member-rail" title="左右拖动调整宽度"></div>
-<section id="collaboration-page" class="auxiliary-page collaboration-page" aria-label="任务与协作" hidden>
+<section id="collaboration-page" class="auxiliary-page collaboration-page" aria-label="协作" hidden>
         <header class="auxiliary-header collaboration-header">
           <button type="button" id="collaboration-back" class="icon-button back-button" aria-label="返回任务列表" title="返回任务列表" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg></button>
-          <h2 id="collaboration-title">任务与协作</h2>
+          <h2 id="collaboration-title">协作</h2>
+          <details id="collaboration-info" class="collaboration-header-menu" name="collaboration-header">
+            <summary id="collaboration-info-summary" class="text-button">详情</summary>
+            <div class="collaboration-menu-body">
+              <p id="collaboration-freshness" class="muted"></p>
+              <p id="collaboration-occupancy" class="muted"></p>
+              <p id="collaboration-scope" class="muted"></p>
+              <h3>交付与范围</h3><p id="collaboration-final" class="collaboration-text"></p>
+            </div>
+          </details>
+          <div id="collaboration-controls"></div>
           <button id="collaboration-expand" type="button" class="icon-button" aria-label="展开" title="展开" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="collaboration-expand-icon" d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></svg></button>
-          <button type="button" id="collaboration-close" class="icon-button back-button auxiliary-close" aria-label="关闭任务与协作" title="关闭任务与协作"><svg class="navigation-icon auxiliary-back-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg><svg class="auxiliary-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+          <button type="button" id="collaboration-close" class="icon-button back-button auxiliary-close" aria-label="关闭协作" title="关闭协作"><svg class="navigation-icon auxiliary-back-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg><svg class="auxiliary-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
         </header>
         <p id="collaboration-global-status" class="collaboration-global-status" role="status" hidden></p>
-        <p id="collaboration-freshness" class="muted" role="status"></p>
+        <p id="collaboration-source-warning" class="collaboration-global-status" role="status" hidden></p>
         <p id="collaboration-error" role="status" hidden></p>
         <div id="collaboration-overview" class="collaboration-overview">
-          <p id="collaboration-summary"></p><p id="collaboration-occupancy" class="muted"></p>
-          <details id="collaboration-result"><summary>集成交付与范围</summary><p id="collaboration-final" class="collaboration-text"></p></details>
-          <div id="collaboration-controls" class="collaboration-actions"></div>
+          <div class="collaboration-progress-row"><p id="collaboration-summary"></p><button id="collaboration-delivery-open" type="button" class="text-button" hidden>查看交付</button></div>
           <nav aria-label="协作视图">
-            <div role="tablist" aria-label="协作内容"><button type="button" id="collaboration-tasks-tab" role="tab" aria-controls="collaboration-list" aria-selected="true">任务</button><button type="button" id="collaboration-members-tab" role="tab" aria-controls="collaboration-list" aria-selected="false" tabindex="-1">成员</button><button type="button" id="collaboration-topology-tab" role="tab" aria-controls="collaboration-list" aria-selected="false" tabindex="-1">拓扑</button></div>
-            <label>筛选 <select id="collaboration-filter" class="field-control"><option value="all">全部任务</option><option value="executing">执行中</option><option value="acceptance">待验收</option><option value="dependencies">等待依赖</option><option value="attention">需处理</option><option value="questions">待你答复</option><option value="blocked">异常／配置</option></select></label>
+            <div role="tablist" aria-label="协作内容"><button type="button" id="collaboration-tasks-tab" role="tab" aria-controls="collaboration-list" aria-selected="true">任务</button><button type="button" id="collaboration-members-tab" role="tab" aria-controls="collaboration-list" aria-selected="false" tabindex="-1">成员</button></div>
+            <div id="collaboration-task-tools" class="collaboration-task-tools">
+              <div class="collaboration-view-switch" role="radiogroup" aria-label="任务视图"><button type="button" id="collaboration-list-view" role="radio" aria-checked="true" aria-controls="collaboration-list">列表</button><button type="button" id="collaboration-topology-tab" role="radio" aria-checked="false" aria-controls="collaboration-list" tabindex="-1">依赖图</button></div>
+              <select id="collaboration-filter" class="field-control" aria-label="筛选任务"><option value="all">全部任务</option><option value="executing">执行中</option><option value="acceptance">待验收</option><option value="dependencies">等待依赖</option><option value="attention">需处理</option><option value="questions">待你答复</option><option value="blocked">异常／配置</option></select>
+            </div>
           </nav>
         </div>
         <div id="collaboration-list" class="collaboration-body" role="tabpanel" aria-labelledby="collaboration-tasks-tab"></div>

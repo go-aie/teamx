@@ -1,5 +1,6 @@
 import {dependencyGraph,layoutGraph} from './collaboration-graph.mjs';
 import {stageLabel,reasonLabel,matchesFilter} from './collaboration-presentation.mjs';
+import {createCanvasToolIcon} from '../icons.mjs';
 
 export function createTopology({document,window,onSelect,nodeID}) {
  let host,signature='',graph,layout,viewport,canvas,status,zoom=1,position={left:0,top:0},selected='',observer,frame;
@@ -7,7 +8,7 @@ export function createTopology({document,window,onSelect,nodeID}) {
  document.fonts?.addEventListener('loadingdone',()=>{if(viewport?.isConnected)measure();});
  const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
  function remember(){if(viewport?.getClientRects().length)position={left:viewport.scrollLeft,top:viewport.scrollTop};}
- function apply(){if(!canvas)return;canvas.style.width=layout.width*zoom+'px';canvas.style.height=layout.height*zoom+'px';const content=canvas.firstChild;content.style.transform=`scale(${zoom})`;status.textContent=Math.round(zoom*100)+'%';viewport.scrollLeft=position.left;viewport.scrollTop=position.top;}
+ function apply(){if(!canvas)return;canvas.style.width=layout.width*zoom+'px';canvas.style.height=layout.height*zoom+'px';const content=canvas.firstChild;content.style.transform=`scale(${zoom})`;status.textContent=Math.round(zoom*100)+'%';status.parentElement.setAttribute('aria-label','缩放与视图，当前 '+status.textContent);viewport.scrollLeft=position.left;viewport.scrollTop=position.top;}
  function scale(value){remember();const old=zoom;zoom=Math.max(.5,Math.min(2,value));position={left:(position.left+viewport.clientWidth/2)*zoom/old-viewport.clientWidth/2,top:(position.top+viewport.clientHeight/2)*zoom/old-viewport.clientHeight/2};apply();remember();}
  function fit(){zoom=Math.max(.5,Math.min(1,(viewport.clientWidth-16)/layout.width,(viewport.clientHeight-16)/layout.height));position={left:0,top:0};apply();}
  function reset(){zoom=1;position={left:0,top:0};apply();}
@@ -20,7 +21,7 @@ export function createTopology({document,window,onSelect,nodeID}) {
   for(const edge of graph.edges){const a=byKey.get(edge.from),b=byKey.get(edge.to),path=document.createElementNS(ns,'path'),x=a.x+a.width,y=a.y+a.height/2,tx=b.x,ty=b.y+b.height/2;path.setAttribute('d',a===b?`M ${x} ${y} C ${x+44} ${y-80},${a.x-44} ${y-80},${tx} ${ty}`:`M ${x} ${y} C ${x+34} ${y},${tx-34} ${ty},${tx} ${ty}`);path.setAttribute('marker-end','url(#collaboration-arrow)');if(a.cyclic&&b.cyclic)path.classList.add('cycle');svg.append(path);}
   content.append(svg);
   for(const n of layout.nodes){const b=el('button',undefined,'collaboration-graph-node');b.type='button';b.id=nodeID(n.task.ref);b.dataset.taskKey=n.key;b.dataset.stage=n.progress?.stage||'unknown';b.dataset.dimmed=String(!matchesFilter(n.progress,host.dataset.filter));b.setAttribute('aria-pressed',String(selected===n.key));b.style.cssText=`left:${n.x}px;top:${n.y}px;width:${n.width}px;min-height:${n.height}px`;
-   const dependency=n.incoming.map(k=>{const t=byKey.get(k).task;return `${t.ref.scope} · #${t.ref.native_id}`;});
+   const dependency=n.incoming.map(k=>{const t=byKey.get(k).task;return `${t.ref.provider===n.task.ref.provider&&t.ref.instance===n.task.ref.instance&&t.ref.scope===n.task.ref.scope?'':t.ref.scope+' · '}#${t.ref.native_id}`;});
    b.append(el('span',`#${n.task.ref.native_id} ${n.task.title||`任务 #${n.task.ref.native_id}`}`,'collaboration-graph-title'),el('span',stageLabel(n.progress),'collaboration-stage'));
    const reason=n.progress?.reasons?.find(r=>r.code!=='source_stale');if(reason)b.append(el('span',reasonLabel(reason),'collaboration-graph-reason'));
    b.setAttribute('aria-label',`#${n.task.ref.native_id} ${n.task.title||''} · ${stageLabel(n.progress)} · ${reason?reasonLabel(reason):''} · ${n.cyclic?'依赖环，需核对 · ':''}前置：${dependency.join('、')||'无范围内前置'} · ${n.external.join('；')}`);
@@ -36,14 +37,22 @@ export function createTopology({document,window,onSelect,nodeID}) {
   host=container;host.dataset.filter=filter;
   const next=JSON.stringify([tasks,progress,root,filter]);if(signature===next&&viewport?.isConnected){for(const b of viewport.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.taskKey===selected));return;}
   remember();signature=next;observer?.disconnect();pointers.clear();gesture={};graph=dependencyGraph(tasks,progress,root);layout=layoutGraph(graph);host.replaceChildren();
-  const title=el('h3',graph.root?.title||'任务依赖');host.append(title,el('p','前置 → 后继；同层可并行，实际执行仍由就绪条件与并发名额决定。筛选仅淡化节点，保留依赖上下文。','muted'));
+  const heading=el('div',undefined,'collaboration-graph-heading'),title=el('h3',graph.root?.title||'任务依赖');
+  const help=el('details',undefined,'collaboration-graph-help'),helpSummary=el('summary','说明');helpSummary.title='依赖图说明';help.append(helpSummary,el('p','箭头从前置指向后继。就绪且有并发名额时执行；筛选仅淡化节点，保留依赖上下文。可拖动、双指缩放，或用方向键平移。缩放范围 50%–200%，大图可滚动查看。'));heading.append(title,help);host.append(heading);
   for(const message of graph.diagnostics)host.append(el('p',message+'；可切换列表核对。','collaboration-graph-warning'));
   if(!graph.nodes.length){host.append(el('p','当前没有可绘制的执行任务，请使用列表核对来源。'));return;}
-  const controls=el('div',undefined,'collaboration-graph-controls');controls.setAttribute('aria-label','拓扑画布控制');
-  for(const [id,label,action]of [['out','缩小',()=>scale(zoom/1.2)],['in','放大',()=>scale(zoom*1.2)],['fit','适配画布',fit],['reset','重置',reset]]){const b=el('button',label,'secondary-button');b.type='button';b.id='collaboration-graph-'+id;b.addEventListener('click',action);controls.append(b);}
-  status=el('output');controls.append(status);host.append(controls);controls.title='大图最小缩放 50%，其余内容可滚动或拖动查看。';
+  const controls=el('div',undefined,'collaboration-graph-controls');controls.setAttribute('role','group');controls.setAttribute('aria-label','依赖图画布控制');
+  for(const [id,label,action]of [['out','缩小',()=>scale(zoom/1.2)],['in','放大',()=>scale(zoom*1.2)],['fit','适应视图',fit]]){const b=el('button',undefined,'icon-button');b.type='button';b.id='collaboration-graph-'+id;b.title=label;b.setAttribute('aria-label',label);b.append(createCanvasToolIcon(document,id));b.addEventListener('click',action);controls.append(b);}
+  const zoomMenu=el('details',undefined,'collaboration-graph-zoom-menu'),zoomSummary=el('summary');zoomSummary.title='缩放与视图';zoomSummary.setAttribute('aria-label','缩放与视图');status=el('span',undefined,'collaboration-graph-scale');zoomSummary.append(status);zoomMenu.append(zoomSummary);
+  const zoomOptions=el('div',undefined,'collaboration-graph-zoom-options');for(const [id,label,action]of [['actual','恢复 100%',()=>scale(1)],['reset','重置视图',reset]]){const b=el('button',label);b.type='button';b.id='collaboration-graph-'+id;b.addEventListener('click',()=>{action();zoomMenu.open=false;zoomSummary.focus();});zoomOptions.append(b);}zoomMenu.append(zoomOptions);controls.insertBefore(zoomMenu,controls.children[1]);
+  const workspace=el('div',undefined,'collaboration-graph-workspace');host.append(workspace);
   viewport=el('div',undefined,'collaboration-graph-viewport');viewport.id='collaboration-graph-viewport';viewport.tabIndex=0;viewport.setAttribute('aria-label','任务依赖画布，可滚动、拖动或用方向键平移；按 Tab 访问任务');
-  canvas=el('div',undefined,'collaboration-graph-canvas');viewport.append(canvas);host.append(viewport);draw();apply();
+  canvas=el('div',undefined,'collaboration-graph-canvas');viewport.append(canvas);workspace.append(viewport,controls);draw();apply();
+  workspace.addEventListener('pointerdown',e=>{if(!zoomMenu.contains(e.target))zoomMenu.open=false;if(!help.contains(e.target))help.open=false;});
+  heading.addEventListener('keydown',e=>{if(e.key==='Escape'&&help.open){e.preventDefault();e.stopPropagation();help.open=false;helpSummary.focus();}});
+  controls.addEventListener('keydown',e=>{if(e.key==='Escape'&&zoomMenu.open){e.preventDefault();e.stopPropagation();zoomMenu.open=false;zoomSummary.focus();}});
+  controls.addEventListener('focusout',e=>{if(!controls.contains(e.relatedTarget))zoomMenu.open=false;});
+  help.addEventListener('focusout',e=>{if(!help.contains(e.relatedTarget))help.open=false;});
   viewport.addEventListener('scroll',remember);
   viewport.addEventListener('wheel',e=>{if(e.ctrlKey){e.preventDefault();scale(zoom*Math.exp(-e.deltaY*.01));}},{passive:false});
   viewport.addEventListener('pointerdown',e=>{if(e.button!==0)return;moved=false;pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});gesture={x:e.clientX,y:e.clientY,left:viewport.scrollLeft,top:viewport.scrollTop};if(pointers.size===2){const [a,b]=[...pointers.values()];gesture={distance:Math.hypot(a.x-b.x,a.y-b.y),zoom};}if(!e.target.closest('button'))viewport.setPointerCapture(e.pointerId);});

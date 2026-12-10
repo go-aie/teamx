@@ -28,10 +28,10 @@ const fs=require('node:fs');
    await selected.focus();await page.keyboard.press('Enter');
    await page.locator('#collaboration-detail').waitFor({state:'visible'});
    await page.locator('#collaboration-back').click();
-   assert.equal(await page.locator('#collaboration-topology-tab').getAttribute('aria-selected'),'true');
+   assert.equal(await page.locator('#collaboration-topology-tab').getAttribute('aria-checked'),'true');
    assert.equal(await page.evaluate(()=>document.activeElement.id),nodeID);
    await page.screenshot({path:out+'/'+phase+'-topology.png'});
-   await page.locator('#collaboration-tasks-tab').click();
+   await page.locator('#collaboration-list-view').click();
   }
   if(phase==='question'){
    await page.locator('#collaboration-close').click();

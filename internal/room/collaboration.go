@@ -298,7 +298,7 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 					name = task.Title
 				}
 			}
-			e, err = m.prepareRoomConfiguration(s, name, "在这里和负责人讨论任务，打开“任务与协作”查看执行进展。", m.defaultRuntime, collaborationMembers(), nil, schedulingParallel, workspaceConfig{Root: "workspaces"})
+			e, err = m.prepareRoomConfiguration(s, name, "在这里和负责人讨论任务，打开“协作”查看执行进展。", m.defaultRuntime, collaborationMembers(), nil, schedulingParallel, workspaceConfig{Root: "workspaces"})
 		} else {
 			s.Collaboration = false
 			e, err = m.prepare(s)

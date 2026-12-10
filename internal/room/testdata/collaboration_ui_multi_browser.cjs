@@ -11,7 +11,7 @@ const fs=require('node:fs');
   const screenshots=process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR;
   async function shot(name){if(screenshots){fs.mkdirSync(screenshots,{recursive:true});await page.screenshot({path:screenshots+'/'+name+'.png'});}}
   await page.addInitScript(()=>{window.observedUpdates=[];const Original=window.EventSource;window.EventSource=class extends Original{constructor(...args){super(...args);for(const kind of ['hello','invalidate','resync'])this.addEventListener(kind,e=>{window.observedUpdates.push(JSON.parse(e.data));if(window.observedUpdates.length>100)window.observedUpdates.shift();});}}});
-  async function openCollaboration(expectedTask=false){await page.waitForFunction(task=>{const b=document.querySelector('#collaboration-open');return b&&!b.disabled&&(!task||b.getAttribute('aria-label')==='任务与协作');},expectedTask);if(page.viewportSize().width<=640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}else await page.locator('#collaboration-open').click();}
+  async function openCollaboration(expectedTask=false){await page.waitForFunction(task=>{const b=document.querySelector('#collaboration-open');return b&&!b.disabled&&(!task||b.getAttribute('aria-label')==='协作');},expectedTask);if(page.viewportSize().width<=640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}else await page.locator('#collaboration-open').click();}
   await page.goto(endpoint);
   await page.locator(`[data-room-key*='${source.room_instance}'] .room-choice`).click();
   await openCollaboration();
@@ -93,12 +93,12 @@ const fs=require('node:fs');
   console.log('task drafts/targets, late-response fencing, private records and 100 quiet updates passed');
 
   // Changing the persisted limit below occupied slots does not evict workers.
-  await page.locator('#collaboration-back').click();if(!await page.locator('#collaboration-dispatch-toggle').isVisible())await page.locator('#collaboration-controls summary').click();await page.locator('#collaboration-dispatch-toggle').click();
+  await page.locator('#collaboration-back').click();if(!await page.locator('#collaboration-dispatch-toggle').isVisible())await page.locator('#collaboration-control-summary').click();await page.locator('#collaboration-dispatch-toggle').click();
   await page.waitForFunction(()=>document.querySelector('#collaboration-dispatch-toggle')?.textContent==='继续派发');
-  if(!await page.locator('#collaboration-limit').isVisible())await page.locator('#collaboration-controls summary').click();await page.locator('#collaboration-limit').fill('1');await page.locator('#collaboration-save-limit').click();
+  if(!await page.locator('#collaboration-parallel-summary').isVisible())await page.locator('#collaboration-control-summary').click();if(!await page.locator('#collaboration-limit').isVisible())await page.locator('#collaboration-parallel-summary').click();await page.locator('#collaboration-limit').fill('1');await page.locator('#collaboration-save-limit').click();
   v=await view();assert.equal(v.control.max_parallel_workers,1);assert.equal(v.assignments.filter(a=>a.phase!=='archived').length,2);
-  await page.reload();await openCollaboration();await page.locator('#collaboration-list').getByText('并发上限 1',{exact:false}).waitFor();
-  if(!await page.locator('#collaboration-limit').isVisible())await page.locator('#collaboration-controls summary').click();await page.locator('#collaboration-limit').fill('2');await page.locator('#collaboration-save-limit').click();await page.locator('#collaboration-dispatch-toggle').click();
+  await page.reload();await openCollaboration();await page.locator('#collaboration-info-summary').click();await page.locator('#collaboration-scope').getByText('并发上限 1',{exact:false}).waitFor();await page.locator('#collaboration-info-summary').click();
+  if(!await page.locator('#collaboration-parallel-summary').isVisible())await page.locator('#collaboration-control-summary').click();if(!await page.locator('#collaboration-limit').isVisible())await page.locator('#collaboration-parallel-summary').click();await page.locator('#collaboration-limit').fill('2');await page.locator('#collaboration-save-limit').click();await page.locator('#collaboration-control-summary').click();await page.locator('#collaboration-dispatch-toggle').click();
   v=await until(v=>!v.control.dispatch_paused&&v.control.max_parallel_workers===2);
 
   // Make eight additional, fully settled original identities through managed
@@ -152,7 +152,7 @@ const fs=require('node:fs');
   assert.match(await page.locator('#collaboration-final').textContent(),/尚未完成/);
   await deliver('4');await page.locator('#collaboration-back').click();
   await page.waitForFunction(()=>document.querySelector('#collaboration-final')?.textContent.includes('任务与集成交付已完成')).catch(async e=>{console.log('FINAL_UI',await page.locator('#collaboration-final').textContent(),'VIEW',JSON.stringify(await view()));throw e;});
-  assert.match(await page.locator('#collaboration-final').textContent(),/目标分支合入／部署未执行/);await shot('final-delivery');await page.locator('#collaboration-close').click();try{await page.locator('#messages').getByText('协作集成交付完成',{exact:false}).waitFor();}catch(e){await shot('summary-failure');console.log('UPDATES',JSON.stringify(await page.evaluate(()=>window.observedUpdates)),'READ RESPONSES',JSON.stringify(readResponses.slice(-5)));console.log('MAIN',await page.locator('#messages').textContent(),'READS',JSON.stringify(reads.slice(-4)));if(reads.length){const last=reads.at(-1);console.log('DIRECT READ',await page.request.post(last.url,{headers:{Origin:endpoint},data:{...last.body,mode:'latest',latest:50,after:undefined,snapshot_seq:undefined}}).then(r=>r.text()));}throw e;}assert.equal(await page.locator('#messages .message').count(),publicCount+1);await shot('final-summary-main');await openCollaboration();
+  assert.match(await page.locator('#collaboration-final').textContent(),/目标分支合入／部署未执行/);await shot('final-delivery');await page.locator('#collaboration-delivery-open').click();await page.locator('#collaboration-final').waitFor({state:'visible'});await shot('final-delivery-info');await page.keyboard.press('Escape');await page.locator('#collaboration-close').click();try{await page.locator('#messages').getByText('协作集成交付完成',{exact:false}).waitFor();}catch(e){await shot('summary-failure');console.log('UPDATES',JSON.stringify(await page.evaluate(()=>window.observedUpdates)),'READ RESPONSES',JSON.stringify(readResponses.slice(-5)));console.log('MAIN',await page.locator('#messages').textContent(),'READS',JSON.stringify(reads.slice(-4)));if(reads.length){const last=reads.at(-1);console.log('DIRECT READ',await page.request.post(last.url,{headers:{Origin:endpoint},data:{...last.body,mode:'latest',latest:50,after:undefined,snapshot_seq:undefined}}).then(r=>r.text()));}throw e;}assert.equal(await page.locator('#messages .message').count(),publicCount+1);await shot('final-summary-main');await openCollaboration();
   await page.locator('#collaboration-task-4').click();assert.match(await page.locator('#collaboration-delivery').textContent(),new RegExp(commits[4]));assert.match(await page.locator('#collaboration-delivery').textContent(),/未验项/);
   // Explicit projection contrasts: pending review, unknown ownership and stale
   // source observations must suppress the success presentation.
@@ -177,10 +177,10 @@ const fs=require('node:fs');
     });
     await sample.goto(endpoint);await sample.locator('#app-loading').waitFor({state:'hidden'});
     await sample.locator(`[data-room-key*='${base.room_instance}'] .room-choice`).click();
-    await sample.waitForFunction(()=>document.querySelector('#collaboration-open')?.getAttribute('aria-label')==='任务与协作');
+    await sample.waitForFunction(()=>document.querySelector('#collaboration-open')?.getAttribute('aria-label')==='协作');
     await sample.locator('#collaboration-open').click();
     await sample.locator('#collaboration-task-4').getByText(contrast,{exact:false}).waitFor();
-    assert.match(await sample.locator('#collaboration-final').textContent(),/尚未完成/);
+    assert.match(await sample.locator('#collaboration-final').textContent(),/尚未完成/);assert.equal(await sample.locator('#collaboration-delivery-open').isVisible(),false);if(contrast==='stale')assert.equal(await sample.locator('#collaboration-source-warning').isVisible(),true);
    }finally{await sample.unrouteAll({behavior:'wait'});await sample.close();}
   }
   assert.deepEqual(errors,[]);

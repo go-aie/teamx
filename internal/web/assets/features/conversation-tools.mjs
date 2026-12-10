@@ -9,7 +9,7 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
     {key:"calendar", label:"日历", shortcut:"conversation-calendar", action:"conversation-open-calendar", open:()=>calendarUI.open(), active:()=>calendarUI.visible()},
     {key:"environment", label:"电脑", shortcut:"conversation-environment", action:"conversation-open-environment", open:opener=>environmentUI.open(opener), active:()=>environmentUI.isOpen},
     {key:"settings", label:"设置", shortcut:"conversation-details", action:"conversation-open-details", open:()=>layoutUI.toggleDetails(), active:()=>layoutUI.membersPanelOpen()},
-    {key:"collaboration", get label(){return roomsUI.selectedEntry()?.collaboration?'任务与协作':'协作开发';}, shortcut:"collaboration-open", action:"conversation-open-collaboration", open:()=>collaborationUI.open(), active:()=>collaborationUI.isOpen},
+    {key:"collaboration", get label(){return roomsUI.selectedEntry()?.collaboration?'协作':'协作开发';}, shortcut:"collaboration-open", action:"conversation-open-collaboration", open:()=>collaborationUI.open(), active:()=>collaborationUI.isOpen},
   ];
   const preferences = new Map();
   let key = "", pinned = {}, storage;

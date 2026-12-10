@@ -76,6 +76,23 @@ export function createPlusIcon(document) {
   path.setAttribute("d", "M12 5v14M5 12h14"); svg.append(path); return svg;
 }
 
+export function createCanvasToolIcon(document, action) {
+  if (action === 'fit') return createImageToolIcon(document, 'fit');
+  const svg = createPlusIcon(document);
+  if (action === 'out') svg.firstChild.setAttribute('d', 'M5 12h14');
+  return svg;
+}
+
+export function createMoreIcon(document) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
+  for (const x of [5, 12, 19]) {
+    const dot = document.createElementNS(svg.namespaceURI, 'circle');
+    dot.setAttribute('cx', x); dot.setAttribute('cy', '12'); dot.setAttribute('r', '1'); svg.append(dot);
+  }
+  return svg;
+}
+
 export function createFolderIcon(document) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true");
