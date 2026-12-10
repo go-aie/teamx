@@ -16,6 +16,7 @@ type inputSession struct {
 
 	receiptMu  sync.Mutex
 	receiptErr error // Latest receipt result; diagnostics only, never consumption authority.
+	readErr    error // Safe preparation diagnostic while a formal page remains pending.
 	knownMu    sync.Mutex
 	known      map[string]bool
 	owner      *mcpInboxSession

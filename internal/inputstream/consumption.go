@@ -673,8 +673,9 @@ func (r *Repository) Handoff(e Execution, id string) error {
 	return r.stop("page_handoff")
 }
 
-// Abort is server-only and may be called solely for a proven local source
-// failure. Handoff and Abort serialize under the same repository mutex.
+// Abort is server-only and requires a proven failure before output, with
+// preparation and accepted operations joined. It never consumes input or
+// renews material budgets. Handoff and Abort share the repository mutex.
 func (r *Repository) Abort(e Execution, id, reason string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

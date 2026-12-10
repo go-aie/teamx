@@ -104,11 +104,27 @@ func (s *inputSession) preparePlatformPage(ctx context.Context, a inputstream.Re
 func (s *inputSession) readPage(ctx context.Context, q inputstream.ReadRequest, render inputPageRenderer) (*mcp.CallToolResult, func(context.Context) error, error) {
 	var a inputstream.ReadAttempt
 	var err error
+	stage := "lookup"
+	handoffAttempted := false
 	fail := func(err error) (*mcp.CallToolResult, func(context.Context) error, error) {
+		s.recordReadFailure(a.ID, stage, err)
 		var local *inputSourceUnavailable
-		if errors.As(err, &local) && (a.Phase == "reserved" || a.Phase == "prepared") {
-			if abortErr := s.coordinate(ctx, func(r inputstream.ExecutionStorage) error { return r.Abort(s.execution, a.ID, local.Reason) }); abortErr != nil {
-				return nil, nil, abortErr
+		reason := ""
+		switch {
+		case errors.Is(err, ErrCommitUnknown), errors.Is(err, inputstream.ErrCommitUnknown):
+		case errors.As(err, &local):
+			reason = local.Reason
+		case errors.Is(err, context.DeadlineExceeded):
+			reason = "input_preparation_timeout"
+		case errors.Is(err, context.Canceled):
+			reason = "input_preparation_canceled"
+		}
+		// Preparation has returned and accepted owner operations have joined.
+		// Abort rechecks the durable phase under the repository lock. Never
+		// release after even attempting handoff, including a lost commit reply.
+		if reason != "" && !handoffAttempted && (a.Phase == "reserved" || a.Phase == "prepared") {
+			if abortErr := s.coordinate(context.WithoutCancel(ctx), func(r inputstream.ExecutionStorage) error { return r.Abort(s.execution, a.ID, reason) }); abortErr != nil {
+				return nil, nil, errors.Join(err, abortErr)
 			}
 		}
 		return nil, nil, err
@@ -119,6 +135,7 @@ func (s *inputSession) readPage(ctx context.Context, q inputstream.ReadRequest, 
 		return fail(lookupErr)
 	}
 	roomRead := s.unified && (q.Stream == roomStreamRef(s.storage.id) || previous != nil && previous.Kind == "room" || parent != nil && parent.Kind == "room")
+	stage = "reserve"
 	if previous != nil {
 		a = *previous
 	} else if roomRead {
@@ -139,6 +156,7 @@ func (s *inputSession) readPage(ctx context.Context, q inputstream.ReadRequest, 
 	if a.Phase == "failed_before_output" {
 		return fail(fmt.Errorf("%w: %s", inputstream.ErrBlocked, a.Failure))
 	}
+	stage = "associate"
 	if err := s.recordContinuationPage(ctx, a); err != nil {
 		if errors.Is(err, errWorkContextCapacity) {
 			err = errors.Join(err, &inputSourceUnavailable{Reason: "work_context_capacity"})
@@ -146,6 +164,7 @@ func (s *inputSession) readPage(ctx context.Context, q inputstream.ReadRequest, 
 		return fail(err)
 	}
 	if a.Phase == "reserved" {
+		stage = "prepare"
 		prepare := s.preparePlatformPage
 		if roomRead {
 			prepare = s.prepareRoomPage
@@ -154,6 +173,7 @@ func (s *inputSession) readPage(ctx context.Context, q inputstream.ReadRequest, 
 			return fail(err)
 		}
 	}
+	stage = "validate"
 	var notices []materialNotice
 	if !roomRead {
 		entries, e := s.entries(a)
@@ -171,6 +191,7 @@ func (s *inputSession) readPage(ctx context.Context, q inputstream.ReadRequest, 
 	if err := s.checkMaterials(ctx, notices, nil); err != nil {
 		return fail(err)
 	}
+	stage = "result"
 	data, err := s.inputResult(ctx, a.ID)
 	if err != nil {
 		return fail(err)
@@ -183,6 +204,8 @@ func (s *inputSession) readPage(ctx context.Context, q inputstream.ReadRequest, 
 	if err != nil {
 		return fail(err)
 	}
+	stage = "handoff"
+	handoffAttempted = true
 	if a.Kind == "shared" {
 		p := s.storage.store.sharedHandle.Load()
 		if p == nil || a.Shared == nil {
@@ -195,6 +218,9 @@ func (s *inputSession) readPage(ctx context.Context, q inputstream.ReadRequest, 
 	if err := s.coordinate(ctx, func(r inputstream.ExecutionStorage) error { return r.Handoff(s.execution, a.ID) }); err != nil {
 		return fail(err)
 	}
+	s.receiptMu.Lock()
+	s.readErr = nil
+	s.receiptMu.Unlock()
 	confirmOwned := func(ctx context.Context) error {
 		if err := s.checkMaterials(ctx, notices, nil); err != nil {
 			return err

@@ -32,7 +32,15 @@ func inputBodyDigest(data []byte) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// Preserve the receipt failure alongside the durable pending-page barrier so
+// A client timeout can precede server preparation cleanup. Close admission and
+// join accepted reads before inspecting their final durable delivery state.
+// The member's later terminal checkpoint repeats this idempotent join.
+func (s *inputSession) finishDelivery() error {
+	s.storage.store.finishMCPTurn(s.storage.id, s.execution.Turn)
+	return s.confirmationError()
+}
+
+// Preserve preparation and receipt failures alongside the pending-page barrier so
 // terminal diagnostics explain why the page could not settle.
 func (s *inputSession) confirmationError() error {
 	barrier := s.storage.barrier(s.execution)
@@ -40,12 +48,12 @@ func (s *inputSession) confirmationError() error {
 		return nil
 	}
 	s.receiptMu.Lock()
-	receiptErr := s.receiptErr
+	receiptErr, readErr := s.receiptErr, s.readErr
 	s.receiptMu.Unlock()
 	if receiptErr != nil {
-		return errors.Join(fmt.Errorf("input result receipt confirmation failed: %w", receiptErr), barrier)
+		return errors.Join(readErr, fmt.Errorf("input result receipt confirmation failed: %w", receiptErr), barrier)
 	}
-	return barrier
+	return errors.Join(readErr, barrier)
 }
 
 func (s *inputSession) receiveGroupBodies(ctx context.Context, group string, digests []string) (err error) {

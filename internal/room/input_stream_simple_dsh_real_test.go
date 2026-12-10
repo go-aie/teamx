@@ -74,6 +74,23 @@ func TestInputSimplePersistentRealDSH(t *testing.T) {
 	}
 	s = startPlatformReader(t, h, s.storage, s.service, 2)
 	s.images = imageMode
+	preparationTimeout := os.Getenv("TEAMX_INPUT_SIMPLE_PREPARATION_TIMEOUT") == "1"
+	var preparationChecks atomic.Int32
+	if preparationTimeout {
+		if s.service.materialAttachments == nil {
+			s.service.materialAttachments = &materialAttachments{}
+		}
+		original := s.service.materialAttachments.checkInbox
+		s.service.materialAttachments.checkInbox = func(ctx context.Context, info ServiceInfo, reader attachmentReader, notices []materialNotice) error {
+			if preparationChecks.Add(1) == 1 {
+				return context.DeadlineExceeded
+			}
+			if original != nil {
+				return original(ctx, info, reader, notices)
+			}
+			return ctx.Err()
+		}
+	}
 	a, _, _ := accessFixture(t)
 	initial, _ := issueInboxCredential(t, a, s.service, s.storage.id, false)
 	token, revoke, err := a.issueInputBinding(s)
@@ -106,6 +123,9 @@ func TestInputSimplePersistentRealDSH(t *testing.T) {
 		stateDir = filepath.Join(t.TempDir(), "runtime")
 	}
 	instructions := `Use only supplied inbox tools for this isolated read-only task. No shell, file, environment, network, delegation or external actions. First read the Room human message, then list the directory with limit=1, formally read MR !42 one entry at a time until both saved messages have been read. Report both exact RECEIPT markers and preserve the no-comment/no-merge restriction. At most 12 tool calls.` + "\n" + unifiedAgentGuide()
+	if preparationTimeout {
+		instructions += "\nOne notification preparation will time out before delivery. Retry that same stream with another inbox_read call; an error does not mean the saved message was consumed."
+	}
 	if imageFile != "" {
 		instructions += "\nThe first saved notice includes a screenshot. Transcribe the error text visible in the screenshot in addition to reporting the markers. If no image is supplied, state that it cannot be read."
 	}
@@ -174,6 +194,7 @@ func TestInputSimplePersistentRealDSH(t *testing.T) {
 	result, runErr := session.Run(ctx, "Input directory (JSON):\n"+string(b))
 	state, stateErr := s.storage.repository.State(s.execution)
 	report := map[string]any{"instructions": opts.Instructions, "transport": transport, "directory": directory, "result_text": result.Text, "tools": result.Tools, "stop_reason": result.StopReason, "elapsed_seconds": time.Since(start).Seconds(), "state": state, "image_fixture": imageMode, "fixture_downloads": downloads.Load(), "material_sha256": imageDigest, "pixel_text_match": expectedVisual != "" && strings.Contains(strings.ToLower(result.Text), strings.ToLower(expectedVisual)), "external_platform_requests": 0, "external_writes": 0, "contract": inputstream.Contract, "bridge": "framework invocation -> immutable execution token + logical ID -> final text/native images -> durable Session flush -> body proof -> native consumption"}
+	report["preparation_timeout_injected"] = preparationTimeout && preparationChecks.Load() > 0
 	if imageFile != "" {
 		delete(report, "result_text")
 	}
@@ -189,6 +210,17 @@ func TestInputSimplePersistentRealDSH(t *testing.T) {
 	}
 	if state.Used != 2 || h.list(t).Members[0].ReadThrough != 1 || s.storage.repository.Barrier(s.execution) != nil {
 		t.Fatal("incomplete durable delivery", state.Used)
+	}
+	if preparationTimeout {
+		aborted := 0
+		for _, a := range state.Attempts {
+			if a.Phase == "failed_before_output" && a.Failure == "input_preparation_timeout" {
+				aborted++
+			}
+		}
+		if aborted != 1 || s.confirmationError() != nil {
+			t.Fatal("preparation timeout was not recovered exactly once", aborted, s.confirmationError())
+		}
 	}
 	if imageMode && (state.MaterialImages != 1 || downloads.Load() != 1) {
 		t.Fatal("image was not durably delivered", state.MaterialImages, downloads.Load())

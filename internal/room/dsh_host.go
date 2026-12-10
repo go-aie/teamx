@@ -397,7 +397,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 	return &agent.PreparedTurn{Prompt: prompt, Close: release, Finish: func(result agent.TurnResult, runErr error) error {
 		runErr = errors.Join(runErr, s.backend.computerMembers().finish(s.opts.MemberIdentity, s.computerGeneration, policy.CurrentTurn))
 		if s.input != nil {
-			runErr = errors.Join(runErr, s.input.confirmationError())
+			runErr = errors.Join(runErr, s.input.finishDelivery())
 		} else if s.inbox != nil {
 			runErr = errors.Join(runErr, s.inbox.confirmationError())
 		}
