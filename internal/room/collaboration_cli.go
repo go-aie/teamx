@@ -14,8 +14,10 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
-const collaborationCLIHelp = `Usage: teamx collaboration plan|launch|launch-status|prepare-lead|overview|message|question|question_read|publish_question|reply|constraints|status|checkpoint|delivery|acceptance|request_changes|start|finish|stop|pause|continue|reconcile|control [--assignment ID] [--room ROOM] [--id STABLE_ID] [--revision N] [--input FILE|-]
-launch-status (source Agent): --id LAUNCH_ID or --source-seq SEQ reads only saved linked Room/Workspace/lead-preparation/control results. No input, remote check, runtime startup or creation recovery. Multiple historical matches are listed without choosing one.
+const collaborationCLIHelp = `Usage: teamx collaboration plan|launch|launch-status|end|delete|prepare-lead|overview|message|question|question_read|publish_question|reply|constraints|status|checkpoint|delivery|acceptance|request_changes|start|finish|stop|pause|continue|reconcile|control [--assignment ID] [--room ROOM] [--id STABLE_ID] [--revision N] [--input FILE|-]
+end (source Agent): explicit new human instruction from the original launch author only. Read end --help. Use --id END_OPERATION_ID --revision CONTROL_REVISION and input {"source_seq":NEW_HUMAN_SEQ,"launch_id":"ORIGINAL_LAUNCH_ID","target":{"room_id":"...","room_instance":"..."}}. Settles and releases through the original control owner, retires workers and retains history. Reuse the original ID/input/revision after uncertainty; launch-status uses the launch ID or original startup source sequence. Report ended only when end.done and end.responsibility_settled are true. No source delete, pause, resume or reconcile authority is granted.
+delete (source Agent): a separate explicit deletion instruction from the original human author may end and permanently delete the exact linked target. Read delete --help. Keep its own stable operation ID, original input and first revision. Only deletion.deleted with deleted_at confirms removal. A capability question, pause or end alone never authorizes deletion. Existing unknown-outcome gates remain with the operator.
+launch-status (source Agent): --id LAUNCH_ID or --source-seq START_SEQ reads saved linked Room/Workspace/lead-preparation/control and deletion receipts, including after target removal. No input, remote check, runtime startup or recovery. Only deletion.deleted with deleted_at confirms deletion; a deleted result has no Room link. Multiple historical matches are listed without choosing one. Never relaunch a deleting/deleted original launch.
 overview (lead only): reads this collaboration's frozen scope, tasks, assignment IDs and deliveries from existing service state. No input or human source_seq is required. progress contains shared task stages, runtime states, reasons, next owners, leaf counts and source/dispatch freshness; native state, delivery and model runtime are separate facts. Stale observations never establish completion.
 --input FILE|- accepts a file path or stdin, never inline JSON. Use plan --help and launch --help for complete TaskRef/stdin examples. TaskRef contains provider, instance, scope and native_id (string); obtain exact values from the selected task source.
 plan (source Agent): JSON input {"source_seq":N} lists available task connections and current Workspace. Add platform_id/platform_version plus root: TASK_REF or task_url: "original link" to read the authoritative scope. It creates no Room or workers. Read task_readiness and repository_readiness separately; repository_readiness includes verified branch/changeset or an accurate blocker. Readiness is an observation and launch rechecks it.
@@ -76,6 +78,40 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 	}
 	provided := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { provided[f.Name] = true })
+	if action == "end" || action == "delete" {
+		if flags.NArg() != 0 || *id == "" || *rev == 0 || provided["assignment"] || provided["source-seq"] || provided["room"] && *room != env("TEAMX_ROOM_ID") {
+			return invalidField("end", "provide --id END_OPERATION_ID, --revision CONTROL_REVISION and --input FILE|- in the bound source Room; no --assignment or --source-seq")
+		}
+		reader := stdin
+		if *input != "-" {
+			f, err := os.Open(*input)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			reader = f
+		}
+		var body collaborationSourceEndInput
+		decoder := json.NewDecoder(io.LimitReader(reader, 64<<10))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&body); err != nil {
+			return err
+		}
+		var extra any
+		if decoder.Decode(&extra) != io.EOF {
+			return ErrRequest
+		}
+		client := cliClient{endpoint: endpoint, http: &http.Client{}}
+		identity, err := client.identity(ctx, *room, env)
+		if err != nil {
+			return err
+		}
+		var result json.RawMessage
+		if err := client.request(ctx, "/v1/collaboration/source-"+action, collaborationSourceEndRequest{ServiceInfo: identity.ServiceInfo, Caller: identity.Caller, OperationID: *id, ExpectedRevision: *rev, collaborationSourceEndInput: body}, &result); err != nil {
+			return err
+		}
+		return writeOutput(out, result)
+	}
 	if action == "launch-status" {
 		if flags.NArg() != 0 || (*id == "") == (*sourceSeq == 0) || provided["input"] || provided["assignment"] || provided["revision"] {
 			return invalidField("launch-status", "provide exactly one of --id LAUNCH_ID or --source-seq SEQ; no --input, --assignment or --revision")

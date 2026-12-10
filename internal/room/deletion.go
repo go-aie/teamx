@@ -13,6 +13,13 @@ import (
 // Called with mu held. The persisted phase records authorization to remove
 // data only after execution has settled. A restart never replays this operation.
 func (m *roomManager) startDeletion(target RoomIdentity) (roomSummary, error) {
+	return m.startDeletionWithRecord(target, nil)
+}
+
+func (m *roomManager) startDeletionWithRecord(target RoomIdentity, record *collaborationDeletionRecord) (roomSummary, error) {
+	if m.closing {
+		return roomSummary{}, ErrClosing
+	}
 	if err := m.store.check(true); err != nil {
 		return roomSummary{}, err
 	}
@@ -21,6 +28,11 @@ func (m *roomManager) startDeletion(target RoomIdentity) (roomSummary, error) {
 	}
 	if m.roomBusyLocked(target) {
 		return roomSummary{}, ErrBusy
+	}
+	if rt := m.runtimes[target]; rt != nil {
+		if rt.ending {
+			return roomSummary{}, ErrBusy
+		}
 	}
 	next := m.copyIndex()
 	at := -1
@@ -34,6 +46,23 @@ func (m *roomManager) startDeletion(target RoomIdentity) (roomSummary, error) {
 		return roomSummary{}, ErrIdentity
 	}
 	e := &next.Rooms[at]
+	if record != nil {
+		if record.Target != target || validateCollaborationDeletion(*record) != nil {
+			return roomSummary{}, ErrIdentity
+		}
+		found := false
+		for _, saved := range next.CollaborationDeletions {
+			if saved.Target == target {
+				if !sameCollaborationDeletion(saved, *record) {
+					return roomSummary{}, ErrConflict
+				}
+				found = true
+			}
+		}
+		if !found {
+			next.CollaborationDeletions = append(next.CollaborationDeletions, *record)
+		}
+	}
 	if e.Status != "deleting" {
 		phase := "closing"
 		if e.Status == "creating" {
@@ -51,6 +80,12 @@ func (m *roomManager) startDeletion(target RoomIdentity) (roomSummary, error) {
 	}
 	if err := m.saveIndex(next); err != nil {
 		return roomSummary{}, err
+	}
+	if loop := m.collaborationDispatchers[target]; loop != nil {
+		loop.cancel()
+		if pending := loop.scopeRead; pending != nil {
+			pending.cancel()
+		}
 	}
 	rt := m.reserveRuntimeLocked(target)
 	if rt.service != nil {
@@ -86,7 +121,31 @@ func (m *roomManager) runDeletion(target roomSummary, rt *roomRuntime) {
 		}
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), serviceShutdownTimeout)
-	runErr = m.stopRoomGrants(ctx, target.RoomIdentity)
+	m.mu.Lock()
+	loop := m.collaborationDispatchers[target.RoomIdentity]
+	var scope *collaborationScopeRead
+	if loop != nil {
+		scope = loop.scopeRead
+	}
+	m.mu.Unlock()
+	// No dispatcher or independent explicit scope query may outlive removal.
+	if loop != nil {
+		select {
+		case <-loop.done:
+		case <-ctx.Done():
+			runErr = ctx.Err()
+		}
+	}
+	if runErr == nil && scope != nil {
+		select {
+		case <-scope.done:
+		case <-ctx.Done():
+			runErr = ctx.Err()
+		}
+	}
+	if runErr == nil {
+		runErr = m.stopRoomGrants(ctx, target.RoomIdentity)
+	}
 	if runErr == nil {
 		runErr = m.waitPlatformCalls(ctx, &target.RoomIdentity)
 	}
@@ -123,6 +182,16 @@ func (m *roomManager) runDeletion(target roomSummary, rt *roomRuntime) {
 		}
 	}
 	if target.DeletionPhase != "removing" {
+		m.mu.Lock()
+		entry, entryErr := m.workspaceRoom(target.RoomIdentity)
+		if entryErr == nil && entry.Selection.Collaboration {
+			entryErr = m.collaborationDeletionJournalSettledLocked(target.RoomIdentity, false)
+		}
+		m.mu.Unlock()
+		if entryErr != nil {
+			runErr = entryErr
+			return
+		}
 		if err := m.checkDeletionSettled(target.RoomIdentity); err != nil {
 			runErr = err
 			return
@@ -183,8 +252,14 @@ func (m *roomManager) runDeletion(target roomSummary, rt *roomRuntime) {
 	if next.DefaultAssistant != nil && next.DefaultAssistant.RoomIdentity == target.RoomIdentity {
 		next.DefaultAssistant.Status = "deleted"
 	}
+	for i := range next.CollaborationDeletions {
+		if next.CollaborationDeletions[i].Target == target.RoomIdentity {
+			next.CollaborationDeletions[i].DeletedAt = time.Now().UTC()
+		}
+	}
 	runErr = m.saveIndex(next)
 	if runErr == nil {
+		delete(m.collaborationDispatchers, target.RoomIdentity)
 		m.notifications.ForgetRoomLocked(target.RoomIdentity)
 		delete(m.notificationGroups, target.RoomIdentity)
 	}

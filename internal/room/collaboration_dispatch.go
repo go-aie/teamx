@@ -28,6 +28,7 @@ type collaborationDispatcher struct {
 }
 
 type collaborationScopeRead struct {
+	cancel      context.CancelFunc
 	done        chan struct{}
 	observation taskapi.Observation
 	err         error
@@ -44,7 +45,14 @@ func (m *roomManager) observeCollaborationScope(ctx context.Context, id RoomIden
 			return pending.observation, pending.err
 		}
 	}
-	pending := &collaborationScopeRead{done: make(chan struct{})}
+	entry, entryErr := m.workspaceRoom(id)
+	if entryErr != nil || entry.Status != "ready" || m.closing {
+		m.mu.Unlock()
+		return taskapi.Observation{}, ErrBusy
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	pending := &collaborationScopeRead{done: make(chan struct{}), cancel: cancel}
 	loop.scopeRead = pending
 	m.mu.Unlock()
 	pending.observation, pending.err = binding.ReadScope(ctx, taskapi.Scope{Root: binding.definition.Root, Limit: collaboration.MaxTasks})

@@ -13,6 +13,13 @@ import (
 
 func (m *roomManager) copyIndex() roomsIndex {
 	next := m.index
+	next.CollaborationDeletions = append([]collaborationDeletionRecord{}, m.index.CollaborationDeletions...)
+	for i := range next.CollaborationDeletions {
+		if a := next.CollaborationDeletions[i].Authorization; a != nil {
+			copy := *a
+			next.CollaborationDeletions[i].Authorization = &copy
+		}
+	}
 	if next.DefaultAssistant != nil {
 		record := *next.DefaultAssistant
 		next.DefaultAssistant = &record

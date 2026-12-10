@@ -313,6 +313,15 @@ func (m *roomManager) changeCollaborationMember(req collaborationMemberRequest, 
 		}
 	}
 	if action == "prepare" {
+		control, err := m.loadCollaborationControl(req.RoomIdentity)
+		if err != nil {
+			m.mu.Unlock()
+			return j.view(), err
+		}
+		if !matched && (control.Ended || control.Pending != "") {
+			m.mu.Unlock()
+			return j.view(), ErrBusy
+		}
 		if c.Workspace.Repository != nil {
 			authorized := false
 			for _, op := range m.index.WorkspaceOperations {

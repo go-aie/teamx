@@ -35,6 +35,7 @@ func (m *roomManager) publishRoomsCatalogLocked() {
 		}
 		if svc, rt := m.runtimeServiceLocked(entry.RoomIdentity); rt != nil {
 			summary.RuntimeStatus, summary.RuntimeError = rt.status, rt.err
+			summary.Busy = summary.Busy || rt.ending
 			if rt.status == "ready" && svc != nil && !svc.closing.Load() {
 				info := svc.info
 				summary.Service = &info
@@ -104,6 +105,17 @@ func (m *roomManager) serveRoomsCatalog(w http.ResponseWriter, r *http.Request) 
 			}
 			for _, member := range saved.Members {
 				summary.Members = append(summary.Members, teamMemberSummary{ID: member.AgentID, Name: member.Name, AgentName: view.names.name(MemberIdentity{RoomIdentity: base.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID})})
+			}
+		}
+		if saved.Collaboration != nil && base.Status == "ready" {
+			if control, readErr := m.loadCollaborationControl(base.RoomIdentity); readErr == nil {
+				for _, receipt := range control.Receipts {
+					if receipt.Deletion != nil {
+						v := deletionView(*receipt.Deletion, control, roomIndexEntry{roomSummary: base.roomSummary})
+						summary.Deletion = &v
+						break
+					}
+				}
 			}
 		}
 		rooms = append(rooms, summary)

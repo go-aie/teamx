@@ -115,6 +115,9 @@ func (m *roomManager) readCollaborationCreate(createID string) (roomIndexEntry, 
 // Retry still belongs to the original create owner. Only this path may finish
 // initialization after checking the exact immutable request.
 func (m *roomManager) collaborationCreateReceipt(req collaborationCreateRequest) (roomSummary, bool, error) {
+	if err := m.checkCollaborationDeletedLaunch(req); err != nil {
+		return roomSummary{}, true, err
+	}
 	e, c, found, err := m.readCollaborationCreate(req.CreateID)
 	if !found || err != nil {
 		return roomSummary{}, found, err
@@ -373,6 +376,18 @@ func (m *roomManager) serveCollaboration(w http.ResponseWriter, r *http.Request)
 	var result any
 	var err error
 	switch r.URL.Path {
+	case "/v1/collaboration/source-delete":
+		var req collaborationSourceEndRequest
+		if !decodeToolRequest(w, r, &req) {
+			return
+		}
+		result, err = m.deleteCollaborationFromSource(r.Context(), req)
+	case "/v1/collaboration/source-end":
+		var req collaborationSourceEndRequest
+		if !decodeToolRequest(w, r, &req) {
+			return
+		}
+		result, err = m.endCollaborationFromSource(r.Context(), req)
 	case "/v1/collaboration/launch-status":
 		var req collaborationLaunchStatusRequest
 		if !decodeToolRequest(w, r, &req) {

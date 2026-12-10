@@ -338,7 +338,7 @@ func TestCollaborationLaunchStatusWorkspaceFailureRunningAndRestart(t *testing.T
 		t.Fatal(err, out.String())
 	}
 	v := launchStatusCLI(t, env, "--id", "workspace-failed-launch")
-	if v.Status != "workspace_failed" || v.Workspace == nil || v.Workspace.Phase != "preparing" || v.Control != nil || v.Effects.Dispatch != "not_started" {
+	if v.Status != "workspace_failed" || v.Workspace == nil || v.Workspace.Phase != "preparing" || v.Control == nil || v.Control.Revision != 1 || v.Control.OperationID != "" || v.Effects.Dispatch != "not_started" {
 		t.Fatal(v)
 	}
 	m.mu.Lock()

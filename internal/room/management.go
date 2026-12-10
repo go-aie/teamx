@@ -64,7 +64,8 @@ type collaborationSummary struct {
 	Root   taskapi.TaskRef `json:"root"`
 }
 type roomRuntimeSummary struct {
-	Collaboration *collaborationSummary `json:"collaboration,omitempty"`
+	Deletion      *collaborationDeletionView `json:"deletion,omitempty"`
+	Collaboration *collaborationSummary      `json:"collaboration,omitempty"`
 	roomSummary
 	LastMessagePreview *roomMessagePreview `json:"last_message_preview,omitempty"`
 	Busy               bool                `json:"busy"`
@@ -167,13 +168,14 @@ type roomIndexEntry struct {
 }
 
 type roomsIndex struct {
-	DefaultAssistant    *defaultAssistantRecord `json:"default_assistant,omitempty"`
-	OwnedRooms          []RoomIdentity          `json:"owned_rooms,omitempty"`
-	Opens               []roomOpen              `json:"opens,omitempty"`
-	Shutdowns           []roomShutdown          `json:"shutdowns,omitempty"`
-	Version             int                     `json:"version"`
-	Rooms               []roomIndexEntry        `json:"rooms"`
-	WorkspaceOperations []workspaceOperation    `json:"workspace_operations,omitempty"`
+	CollaborationDeletions []collaborationDeletionRecord `json:"collaboration_deletions,omitempty"`
+	DefaultAssistant       *defaultAssistantRecord       `json:"default_assistant,omitempty"`
+	OwnedRooms             []RoomIdentity                `json:"owned_rooms,omitempty"`
+	Opens                  []roomOpen                    `json:"opens,omitempty"`
+	Shutdowns              []roomShutdown                `json:"shutdowns,omitempty"`
+	Version                int                           `json:"version"`
+	Rooms                  []roomIndexEntry              `json:"rooms"`
+	WorkspaceOperations    []workspaceOperation          `json:"workspace_operations,omitempty"`
 }
 
 // The root lock owns catalog mutations and live services. Catalog reads use
@@ -299,6 +301,13 @@ func openRoomManagerWithCatalog(dir string, maxTurns uint64, upgrade *inputUpgra
 	if err != nil {
 		return nil, err
 	}
+	convertedIndex := m.index.Version == 3
+	if convertedIndex {
+		if len(m.index.CollaborationDeletions) != 0 {
+			return nil, ErrVersion
+		}
+		m.index.Version = roomsIndexVersion
+	}
 	if err := m.checkSavedPlatformCapabilities(upgrade != nil); err != nil {
 		return nil, err
 	}
@@ -311,6 +320,11 @@ func openRoomManagerWithCatalog(dir string, maxTurns uint64, upgrade *inputUpgra
 	}
 	if err := m.validateIndexState(upgrade == nil); err != nil {
 		return nil, fmt.Errorf("%w: rooms.json: %w", ErrInvalid, err)
+	}
+	if convertedIndex {
+		if err := m.saveIndex(m.copyIndex()); err != nil {
+			return nil, err
+		}
 	}
 	for i, op := range m.index.Opens {
 		if op.Status == "running" {
@@ -375,6 +389,9 @@ func (m *roomManager) close() error {
 
 func (m *roomManager) saveIndex(next roomsIndex) error {
 	if err := m.store.check(true); err != nil {
+		return err
+	}
+	if err := collaborationDeletionCapacity(next); err != nil {
 		return err
 	}
 	if err := m.store.save(m.indexPath(), next, maxRoomsFileBytes); err != nil {
@@ -444,6 +461,9 @@ func (m *roomManager) validateIndexState(checkRoomSnapshots bool) error {
 		default:
 			return ErrInvalid
 		}
+	}
+	if err := m.validateCollaborationDeletions(); err != nil {
+		return err
 	}
 	if err := m.validateRuntimesIndex(); err != nil {
 		return err
@@ -932,6 +952,10 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.serveRoomsCatalog(w, r)
 		return
 	}
+	if r.URL.Path == "/v1/rooms/delete" {
+		m.serveRoomDeletion(w, r)
+		return
+	}
 	if !m.mu.TryLock() {
 		writeAPIError(w, ErrBusy)
 		return
@@ -961,8 +985,7 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, ErrRequest)
 		return
 	}
-	if (r.URL.Path == "/v1/rooms/create" && req.RoomIdentity != (RoomIdentity{})) ||
-		(r.URL.Path == "/v1/rooms/delete" && req.roomSelection != (roomSelection{})) {
+	if req.RoomIdentity != (RoomIdentity{}) {
 		writeAPIError(w, ErrRequest)
 		return
 	}
@@ -970,21 +993,11 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, ErrIdentity)
 		return
 	}
-	var result any
-	var err error
-	if r.URL.Path == "/v1/rooms/delete" {
-		result, err = m.startDeletion(req.RoomIdentity)
-	} else {
-		if req.RoomIdentity != (RoomIdentity{}) {
-			writeAPIError(w, ErrRequest)
-			return
-		}
-		if m.busy {
-			writeAPIError(w, ErrBusy)
-			return
-		}
-		result, err = m.create(req.roomSelection)
+	if m.busy {
+		writeAPIError(w, ErrBusy)
+		return
 	}
+	result, err := m.create(req.roomSelection)
 	if err != nil {
 		writeAPIError(w, err)
 		return

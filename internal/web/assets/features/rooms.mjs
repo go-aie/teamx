@@ -195,7 +195,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     return state.management?.kind === "delete" && roomKey(state.management.payload) === roomKey(room) ? state.management : null;
   }
 
-  const hasDeletion = room => room.status === "deleting" || !!deletionOperation(room);
+  const hasDeletion = room => room.status === "deleting" || !!room.deletion || !!deletionOperation(room);
 
   function selectRoom(room) {
     const entry = room && (state.catalog?.rooms.find(entry => entry.room_id === room.room_id && entry.room_instance === room.room_instance) || room);
@@ -571,12 +571,16 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     const confirm = !deletion.submitted;
     const stale = deletion.operator !== state.operator || !room || confirm && deletion.epoch !== state.catalog.service_epoch;
     const error = deletion.error || room?.error || "";
-    const failed = deletion.rejected || room?.status === "deleting" && !!room.error;
+    const failed = deletion.rejected || room?.status === "deleting" && !!room.error || !!room?.deletion;
+    const ending = !!room?.collaboration && room.status === "ready" && !room?.deletion?.end_done;
     $("delete-dialog").dataset.phase = confirm ? "confirm" : pending ? "running" : failed ? "failed" : "unknown";
-    $("delete-title").textContent = `${pending ? "正在删除" : "删除"}${conversationType(deletion.room)}「${deletion.room.name}」${confirm ? "？" : ""}`;
+    $("delete-title").textContent = `${pending && ending ? "正在结束协作" : pending ? "正在删除" : "删除"}${conversationType(deletion.room)}「${deletion.room.name}」${confirm ? "？" : ""}`;
     $("delete-message").textContent = stale ? "会话或服务状态已变化，请关闭弹窗后重新选择会话。"
-      : confirm ? "将停止该会话并删除消息、所有 Agent 私有会话（含历史会话）、诊断和工作区文件。此操作无法撤销。"
-      : pending ? "正在停止 Agent、等待会话结束并删除数据…"
+      : confirm ? (room?.collaboration ? "将先结束协作、结清责任，再删除消息、所有 Agent 私有会话（含历史会话）、诊断和房间工作区。保留最小删除凭据；远端任务和外部目录不随之删除。此操作无法撤销。" : "将停止该会话并删除消息、所有 Agent 私有会话（含历史会话）、诊断和工作区文件。此操作无法撤销。")
+      : pending && ending ? "正在结束协作、结清执行并释放责任，完成后继续删除数据…"
+      : pending ? (room?.deletion_phase === "removing" ? "正在删除房间数据…" : "正在停止 Agent、等待会话结束并删除数据…")
+      : room?.deletion?.end_done ? "协作已结束，删除尚未受理。核对问题后可重试删除。"
+      : room?.deletion ? "协作结束尚未完成，需要处理后重试原操作。历史仍保留。"
       : failed ? "删除未完成，修复问题后可重试。" : "删除结果尚未确认，请核对会话状态后重试。";
     $("delete-background-hint").hidden = !pending;
     $("delete-details").hidden = !error || confirm || !!pending;
@@ -596,7 +600,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     if (isDefaultAssistant(room) && room.status !== "deleting") return;
     const op = deletionOperation(room);
     if (!state.catalogConnected || !hasDeletion(room) && (state.management || room.busy || state.catalog.busy || state.catalog.write_error)) return;
-    deletion = { room, operator:state.operator, epoch:state.catalog.service_epoch, submitted:room.status === "deleting" || !!op, error:op?.error || "" };
+    deletion = { room, operator:state.operator, epoch:state.catalog.service_epoch, submitted:room.status === "deleting" || !!room.deletion || !!op, error:op?.error || "" };
     if (op) { op.background = false; saveManagement(); }
     renderDeletion(); $("delete-dialog").showModal(); $("delete-dismiss").focus();
   }

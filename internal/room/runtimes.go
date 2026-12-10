@@ -13,12 +13,14 @@ import (
 	"github.com/go-aie/teamx/internal/app/agents"
 )
 
-const roomsIndexVersion = 3
+const roomsIndexVersion = 4
 const maxRoomOpens = 10000
 
 // mu protects the registry and each operation slot. A slot is reserved before
 // assembly; only its worker closes operationDone. Long work runs without mu.
 type roomRuntime struct {
+	ending                       bool // original end owner; never occupies its restore/member operation slot
+	endDone                      chan struct{}
 	collaborationMemberOperation string // owner of the current membership transaction only
 	service                      *service
 	status                       string

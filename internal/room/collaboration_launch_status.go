@@ -50,6 +50,8 @@ type collaborationLaunchEffects struct {
 }
 
 type collaborationLaunchView struct {
+	Deletion    *collaborationDeletionView     `json:"deletion,omitempty"`
+	End         *collaborationLaunchEnd        `json:"end,omitempty"`
 	Lead        *collaborationLaunchLead       `json:"lead_preparation,omitempty"`
 	FailedStage string                         `json:"failed_stage,omitempty"`
 	LaunchID    string                         `json:"launch_id"`
@@ -62,6 +64,19 @@ type collaborationLaunchView struct {
 	Effects     collaborationLaunchEffects     `json:"effects"`
 	Query       collaborationLaunchStatusQuery `json:"query"`
 	NextAction  string                         `json:"next_action"`
+}
+
+type collaborationLaunchEnd struct {
+	OperationID           string       `json:"operation_id,omitempty"`
+	SourceOperationID     string       `json:"source_operation_id,omitempty"`
+	Target                RoomIdentity `json:"target"`
+	ExpectedRevision      uint64       `json:"expected_revision,omitempty"`
+	Done                  bool         `json:"done"`
+	Pending               bool         `json:"pending"`
+	ResponsibilitySettled bool         `json:"responsibility_settled"`
+	Blocker               string       `json:"blocker,omitempty"`
+	NextOwner             string       `json:"next_owner,omitempty"`
+	NextAction            string       `json:"next_action,omitempty"`
 }
 
 type collaborationLaunchStatusQuery struct {
@@ -151,6 +166,9 @@ func (m *roomManager) collaborationLaunchViewLocked(e roomIndexEntry, c managedR
 		}
 	}
 	// Revision 1 with no receipts is the reader's default, not a saved effect.
+	if e.Status == "ready" {
+		v.Control = &collaborationLaunchControl{Revision: control.Revision}
+	}
 	if control.Revision > 1 || len(control.Receipts) != 0 {
 		id := collaborationDerivedID("launch", e.CreateID, e.RoomInstance)
 		ref := ""
@@ -166,7 +184,26 @@ func (m *roomManager) collaborationLaunchViewLocked(e roomIndexEntry, c managedR
 			v.Status, v.Effects.Dispatch, v.Blocker = "dispatch_paused", "paused", "human_control"
 		}
 		if control.Ended {
-			v.Status, v.Effects.Dispatch, v.Blocker = "ended", "ended", "human_control"
+			v.Status, v.Effects.Dispatch, v.Blocker = "end_pending", "pending", "control_pending"
+			v.End = &collaborationLaunchEnd{Target: e.RoomIdentity, Pending: control.Pending != "", Blocker: "end_unverified", NextOwner: "operator", NextAction: "Inspect the original control end receipt; do not infer settlement from Ended alone."}
+			for id, receipt := range control.Receipts {
+				if receipt.Action != "end" {
+					continue
+				}
+				v.End.OperationID, v.End.ExpectedRevision = id, receipt.ExpectedRevision
+				if receipt.Source != nil {
+					v.End.SourceOperationID = receipt.Source.OperationID
+				}
+				v.End.Done = receipt.Done
+				v.End.ResponsibilitySettled = receipt.Done && control.Pending == ""
+				v.End.Blocker = "end_settlement_pending"
+				v.End.NextAction = "Retry only the original end operation with its original input and expected revision; unknown native writes require the existing operator reconciliation."
+				if v.End.ResponsibilitySettled {
+					v.Status, v.Effects.Dispatch, v.Blocker = "ended", "ended", "human_control"
+					v.End.Blocker, v.End.NextOwner, v.End.NextAction = "", "", "History is retained. This does not complete unfinished native tasks."
+				}
+				break
+			}
 		}
 		if control.Pending != "" {
 			v.Effects.Dispatch = "pending"
@@ -183,6 +220,17 @@ func (m *roomManager) collaborationLaunchViewLocked(e roomIndexEntry, c managedR
 	}
 	if v.Status == "dispatch_paused" || v.Status == "ended" {
 		v.NextAction = "Preserve the saved human control. Only the existing human control workflow may resume or change it."
+	}
+	if v.End != nil {
+		v.NextAction = v.End.NextAction
+	}
+	for _, receipt := range control.Receipts {
+		if receipt.Deletion != nil {
+			deletion := deletionView(*receipt.Deletion, control, e)
+			v.Deletion = &deletion
+			v.NextAction = deletion.NextAction
+			break
+		}
 	}
 	if v.Status == "dispatch_enabled" {
 		v.NextAction = "Dispatch admission is saved; this does not establish task completion."
@@ -204,28 +252,12 @@ func (m *roomManager) collaborationLaunchViewLocked(e roomIndexEntry, c managedR
 func (m *roomManager) collaborationLaunchStatus(ctx context.Context, req collaborationLaunchStatusRequest) (any, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := m.checkToolMemberLocked(ctx, toolsRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller}); err != nil {
+	snapshot, err := m.collaborationSourceSnapshotLocked(ctx, req.ServiceInfo, req.Caller)
+	if err != nil {
 		return nil, err
 	}
 	if (req.OperationID == "") == (req.SourceSeq == 0) || req.OperationID != "" && !safeMembershipID(req.OperationID) {
 		return nil, invalidField("launch-status", "provide exactly one of --id LAUNCH_ID or --source-seq SEQ")
-	}
-	source, err := m.workspaceRoom(req.RoomIdentity)
-	if err != nil {
-		return nil, err
-	}
-	c, err := m.readWorkspaceRoomConfig(source)
-	if err != nil {
-		return nil, err
-	}
-	for _, member := range c.Members {
-		if member.AgentID == req.Caller.ID && member.MembershipID == req.Caller.MembershipID && member.Participation == ParticipationWorker {
-			return nil, ErrIdentity
-		}
-	}
-	snapshot, err := readPublishedRoom(m.roomDir(source.RoomID), source.RoomIdentity)
-	if err != nil {
-		return nil, err
 	}
 	visibleSource := func(seq uint64) bool {
 		message, err := roomHumanMessage(snapshot, seq)
@@ -235,7 +267,35 @@ func (m *roomManager) collaborationLaunchStatus(ctx context.Context, req collabo
 		return nil, ErrIdentity
 	}
 	matches := collaborationLaunchMatches{Launches: []collaborationLaunchView{}}
+	seen := map[RoomIdentity]bool{}
+	// Catalog provenance takes precedence even while a target entry remains:
+	// removing may already have deleted its configuration and control files.
+	for _, d := range m.index.CollaborationDeletions {
+		seen[d.Target] = true
+		if req.OperationID != "" && d.LaunchID != req.OperationID {
+			continue
+		}
+		message, messageErr := roomHumanMessage(snapshot, d.StartSeq)
+		if d.Source != req.RoomIdentity || req.SourceSeq != 0 && d.StartSeq != req.SourceSeq || d.StartHumanID == "" || messageErr != nil || message.Author.ID != d.StartHumanID || !roomVisible(message, req.Caller, true) {
+			if req.OperationID != "" {
+				return nil, ErrIdentity
+			}
+			continue
+		}
+		v := m.collaborationDeletionLaunchViewLocked(d)
+		if req.OperationID != "" {
+			return v, nil
+		}
+		if len(matches.Launches) == 20 {
+			matches.Truncated = true
+			continue
+		}
+		matches.Launches = append(matches.Launches, v)
+	}
 	for _, entry := range m.index.Rooms {
+		if seen[entry.RoomIdentity] {
+			continue
+		}
 		if req.OperationID != "" && entry.CreateID != req.OperationID {
 			continue
 		}
@@ -297,8 +357,10 @@ func (m *roomManager) collaborationLaunchStatus(ctx context.Context, req collabo
 // Carry source-bound launch evidence, or an explicit unknown result. This
 // cannot grant access to another source or continue an operation on a read.
 type collaborationLaunchError struct {
-	cause  error
-	Launch collaborationLaunchView
+	cause       error
+	Launch      collaborationLaunchView
+	OperationID string // optional source control operation, distinct from launch
+	Outcome     string // optional source operation outcome
 }
 
 func (e *collaborationLaunchError) Error() string { return e.cause.Error() }

@@ -65,6 +65,38 @@ an account or action is ready; a general introduction needs no tool inventory.
   For a concrete human decision, the lead may save and publish an original
   Assignment question with its own complete question_owner identity; replies
   return to that owner without waking the worker. See collaboration --help.
+  For an explicit newer instruction from the original human author to end an
+  exact linked collaboration, read `"$TEAMX_CLI" collaboration end --help`.
+  First query launch-status for the full target and control.revision. The END
+  command takes its own stable --id, the first --revision and JSON source_seq of
+  that newer human instruction, original launch_id and exact target. Reuse that
+  END ID/body/revision after uncertainty or restart; query using the original
+  LAUNCH ID or startup message sequence. Only end.done and
+  end.responsibility_settled confirm ending; pending or Ended intent do not.
+  History stays readable and unfinished native tasks remain unfinished.
+  Capability questions authorize no write; pause is not end, end is not deletion,
+  and multiple targets require clarification. Source end grants no source
+  pause/continue/reconcile/delete or broader platform/tool authority. Damaged,
+  creating or unsettled Workspace targets need the existing human workflow.
+  For lifecycle inquiries, read launch-status with the original launch ID or
+  startup message sequence; do not plan or relaunch to discover existing targets.
+  The query includes deletion receipts after removal. Only deletion.deleted with
+  deleted_at proves removal; never send a removed Room link or infer success
+  from absence. Deleting/deleted original launch IDs cannot restart a Room.
+  An ended target with deletion_not_submitted retains history. Reading never
+  resumes end/delete. Keep the canonical deletion.operation_id, first
+  deletion.expected_revision and original input for explicit retries with current
+  source credentials. Multiple/truncated matches require clarification. Publish
+  the actual result or clarification through send; final output is private.
+  A separate explicit new deletion instruction from the original author may use
+  `"$TEAMX_CLI" collaboration delete --help` for that exact linked target. Read
+  launch-status first, use a distinct stable DELETE ID and the current control
+  revision, and pass the newer human source_seq, original launch_id and full
+  target. The original end settles responsibility before deleting Room-owned
+  data. Remote objects and external workspaces remain; minimal evidence stays.
+  Keep the DELETE ID, original body and first revision on retry. Do not ask for
+  another generic confirmation of an unambiguous authorized deletion. Unknown
+  outcomes remain with the original operator; this grants no wider authority.
   `overview` is only for the target collaboration lead;
   `status --assignment ID` reads an exact Assignment, not a launch or Room ID.
   Read `collaboration finish --help` for the complete status → actual commit

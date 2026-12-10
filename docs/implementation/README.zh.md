@@ -6,6 +6,9 @@
 
 | 记录 | 范围 |
 | --- | --- |
+| [删除后查询与旧 launch 防重放 P3](collaboration-conversation-lifecycle-p3.zh.md) | 原 catalog 删除后投影、只读合并查询、原 ID 写前拒绝及来源／Space 隔离；浏览器、真实模型／平台和原生包组合证据 |
+| [协作房间安全删除 P2](collaboration-conversation-delete-p2.zh.md) | 人工／来源先 end 再进入原 delete owner、最小 catalog 凭据／容量与恢复、原 UI 衔接；删除后查询与组合验收已接续 P3 |
+| [原对话结束协作 P1](collaboration-conversation-end-p1.zh.md) | 来源授权与 source-end、原 control 回执／结清、只读结束结果、submitted／暂停责任终止及同 ID 重启续接；删除和真实组合验收留 P2／P3 |
 | [协作执行组合验收 P5](collaboration-combination-p5.zh.md) | 真实 Lead 自主验收／finish、隔离 Scion 串并行与恢复、浏览器、旧状态和资源分层证据 |
 | [协作任务拓扑 P4](collaboration-topology-p4.zh.md) | 同源只读图、完整身份与依赖归一、环与外部依赖、画布导航；256 项容量、受控浏览器及 core／Scion 资源候选 |
 | [协作验收诊断与纠错 P3.1](collaboration-acceptance-diagnostics-p31.zh.md) | 精确 reason／outcome／hint、完整验收顺序与稳定 ID；真实 Lead 自主纠错、结论复用、失效与未知写入对照、已有 Session 生效证据 |

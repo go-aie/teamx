@@ -1177,6 +1177,9 @@ func writeAPIError(w http.ResponseWriter, err error) {
 			if launchError.Launch.Room != nil {
 				failure.Outcome = "partial"
 			}
+			if launchError.Outcome != "" {
+				failure.Outcome, failure.OperationID = launchError.Outcome, launchError.OperationID
+			}
 		}
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(failure)

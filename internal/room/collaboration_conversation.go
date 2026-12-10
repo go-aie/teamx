@@ -66,6 +66,12 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 	}
 	human := Caller{Author: message.Author}
 	epoch := m.epoch
+	if action == "launch" {
+		if err := m.checkCollaborationDeletedLaunch(collaborationCreateRequest{CreateID: req.OperationID, Caller: human, collaborationSelection: collaborationSelection{Source: req.RoomIdentity, SourceSeq: req.Input.SourceSeq}}); err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
+	}
 	m.mu.Unlock()
 	query := collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: req.RoomIdentity, ServiceEpoch: epoch, Caller: human}, PlatformID: req.Input.PlatformID, PlatformVersion: req.Input.PlatformVersion, Root: req.Input.Root, TaskURL: req.TaskURL}
 	if action == "plan" {

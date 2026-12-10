@@ -3,6 +3,7 @@ package room
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -14,14 +15,16 @@ import (
 )
 
 type collaborationControlReceipt struct {
-	AssignmentID       string          `json:"assignment_id,omitempty"`
-	ResumeWorkers      bool            `json:"resume_workers,omitempty"`
-	Task               taskapi.TaskRef `json:"task,omitempty"`
-	Action             string          `json:"action"`
-	MaxParallelWorkers int             `json:"max_parallel_workers,omitempty"`
-	Preset             string          `json:"preset,omitempty"`
-	ExpectedRevision   uint64          `json:"expected_revision"`
-	Done               bool            `json:"done"`
+	Deletion           *collaborationDeletionRecord      `json:"deletion,omitempty"`
+	Source             *collaborationSourceAuthorization `json:"source,omitempty"`
+	AssignmentID       string                            `json:"assignment_id,omitempty"`
+	ResumeWorkers      bool                              `json:"resume_workers,omitempty"`
+	Task               taskapi.TaskRef                   `json:"task,omitempty"`
+	Action             string                            `json:"action"`
+	MaxParallelWorkers int                               `json:"max_parallel_workers,omitempty"`
+	Preset             string                            `json:"preset,omitempty"`
+	ExpectedRevision   uint64                            `json:"expected_revision"`
+	Done               bool                              `json:"done"`
 }
 type collaborationControl struct {
 	LeadPreparation *collaborationLeadPreparation `json:"lead_preparation,omitempty"`
@@ -58,12 +61,28 @@ func (m *roomManager) loadCollaborationControl(id RoomIdentity) (collaborationCo
 			e = ErrIdentity
 		}
 	}
+	if e == nil {
+		for id, receipt := range v.Receipts {
+			if d := receipt.Deletion; d != nil && (receipt.Action != "end" || d.Target != v.RoomIdentity || d.EndOperationID != id || !d.DeletedAt.IsZero() || validateCollaborationDeletion(*d) != nil) {
+				e = ErrIdentity
+				break
+			}
+			if source := receipt.Source; source != nil {
+				digest, err := hex.DecodeString(source.RequestDigest)
+				if receipt.Action != "end" || receipt.ExpectedRevision == 0 || validateMemberHeader(formatVersion, source.Member) != nil || !safeMembershipID(source.OperationID) || !safeMembershipID(source.LaunchID) || source.SourceSeq == 0 || !validText(source.HumanID) || err != nil || len(digest) != sha256.Size {
+					e = ErrIdentity
+					break
+				}
+			}
+		}
+	}
 	return v, e
 }
 func (m *roomManager) saveCollaborationControl(v collaborationControl) error {
 	err := m.store.save(m.collaborationControlPath(v.RoomIdentity), v, maxCollaborationJournalBytes)
 	if err == nil {
 		m.updates.markRoomIdentity("collaboration", v.RoomIdentity)
+		m.updates.mark(uiUpdate{Topic: "catalog"})
 	}
 	return err
 }
@@ -100,7 +119,30 @@ func (m *roomManager) collaborationStartAllowed(id RoomIdentity, task taskapi.Ta
 // The global intent precedes cancellation and is independent of model turns.
 // Existing assignments retain their own execution and settlement owners.
 func (m *roomManager) controlCollaboration(req collaborationExecutionRequest) (collaborationControl, error) {
+	return m.controlCollaborationFromSource(context.Background(), req, nil)
+}
+
+// Source authorization is checked under the same catalog lock as the original
+// control admission. Only this package can pass the trusted source request.
+func (m *roomManager) controlCollaborationFromSource(ctx context.Context, req collaborationExecutionRequest, source *collaborationSourceEndRequest) (collaborationControl, error) {
+	return m.controlCollaborationWithDeletion(ctx, req, source, nil)
+}
+
+func (m *roomManager) controlCollaborationWithDeletion(ctx context.Context, req collaborationExecutionRequest, source *collaborationSourceEndRequest, deletion *collaborationDeletionRecord) (collaborationControl, error) {
 	m.mu.Lock()
+	var authorization *collaborationSourceAuthorization
+	if source != nil {
+		var err error
+		action := "end"
+		if deletion != nil {
+			action = "delete"
+		}
+		req, authorization, err = m.authorizeCollaborationSourceOperationLocked(ctx, *source, action)
+		if err != nil {
+			m.mu.Unlock()
+			return collaborationControl{}, err
+		}
+	}
 	if e := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller); e != nil {
 		m.mu.Unlock()
 		return collaborationControl{}, e
@@ -113,7 +155,7 @@ func (m *roomManager) controlCollaboration(req collaborationExecutionRequest) (c
 		}
 	}
 	entry, e := m.workspaceRoom(req.RoomIdentity)
-	if e != nil || !entry.Selection.Collaboration {
+	if e != nil || !entry.Selection.Collaboration || entry.Status != "ready" {
 		m.mu.Unlock()
 		return collaborationControl{}, ErrIdentity
 	}
@@ -129,6 +171,26 @@ func (m *roomManager) controlCollaboration(req collaborationExecutionRequest) (c
 	if !safeMembershipID(req.OperationID) {
 		m.mu.Unlock()
 		return v, ErrRequest
+	}
+	if req.Action == "end" {
+		rt := m.runtimes[req.RoomIdentity]
+		if rt == nil {
+			rt = &roomRuntime{status: "closed"}
+			m.runtimes[req.RoomIdentity] = rt
+		}
+		if rt.ending {
+			m.mu.Unlock()
+			return v, ErrBusy
+		}
+		rt.ending, rt.endDone = true, make(chan struct{})
+		m.catalogChangedLocked()
+		defer func() {
+			m.mu.Lock()
+			rt.ending = false
+			close(rt.endDone)
+			m.catalogChangedLocked()
+			m.mu.Unlock()
+		}()
 	}
 	if req.Action == "stop_task" {
 		j, err := m.loadCollaborationJournal(req.RoomIdentity)
@@ -154,7 +216,14 @@ func (m *roomManager) controlCollaboration(req collaborationExecutionRequest) (c
 	}
 	receipt, exists := v.Receipts[req.OperationID]
 	if exists {
-		if receipt.AssignmentID != req.AssignmentID || receipt.Action != string(req.Action) || receipt.Task != req.Task || receipt.ExpectedRevision != req.ExpectedRevision || receipt.MaxParallelWorkers != req.MaxParallelWorkers || receipt.Preset != req.Preset {
+		// Authenticated human management may continue the saved end without
+		// requiring the original source messages. It cannot change its body or
+		// replace the saved source proof. Source retries must match that proof.
+		sameSource := source == nil || receipt.Source != nil && authorization != nil && *receipt.Source == *authorization
+		if deletion != nil && (receipt.Deletion == nil || !sameCollaborationDeletion(*receipt.Deletion, *deletion)) {
+			sameSource = false
+		}
+		if !sameSource || receipt.AssignmentID != req.AssignmentID || receipt.Action != string(req.Action) || receipt.Task != req.Task || receipt.ExpectedRevision != req.ExpectedRevision || receipt.MaxParallelWorkers != req.MaxParallelWorkers || receipt.Preset != req.Preset {
 			m.mu.Unlock()
 			return v, ErrConflict
 		}
@@ -245,7 +314,7 @@ func (m *roomManager) controlCollaboration(req collaborationExecutionRequest) (c
 			v.Receipts = map[string]collaborationControlReceipt{}
 		}
 		v.Pending = req.OperationID
-		v.Receipts[req.OperationID] = collaborationControlReceipt{AssignmentID: req.AssignmentID, ResumeWorkers: wasPaused && req.Action == "continue", Task: req.Task, Action: string(req.Action), ExpectedRevision: req.ExpectedRevision, MaxParallelWorkers: req.MaxParallelWorkers, Preset: req.Preset}
+		v.Receipts[req.OperationID] = collaborationControlReceipt{Deletion: deletion, Source: authorization, AssignmentID: req.AssignmentID, ResumeWorkers: wasPaused && req.Action == "continue", Task: req.Task, Action: string(req.Action), ExpectedRevision: req.ExpectedRevision, MaxParallelWorkers: req.MaxParallelWorkers, Preset: req.Preset}
 		v.Revision++
 		if e = m.saveCollaborationControl(v); e != nil {
 			m.mu.Unlock()
@@ -259,10 +328,29 @@ func (m *roomManager) controlCollaboration(req collaborationExecutionRequest) (c
 			run.Freeze(v.Paused || v.Ended)
 		}
 	}
+	loop := m.collaborationDispatchers[req.RoomIdentity]
+	m.mu.Unlock()
+	// Freeze precedes joining an already entered dispatch iteration. Preparation
+	// checks the same control gate before reserving members, so the fresh journal
+	// below cannot miss a late Assignment. Never wait while holding manager.mu.
+	if req.Action == "end" && loop != nil {
+		loop.iteration.Lock()
+		defer loop.iteration.Unlock()
+	}
+	m.mu.Lock()
 	j, e := m.loadCollaborationJournal(req.RoomIdentity)
+	svc, _ = m.runtimeServiceLocked(req.RoomIdentity)
 	m.mu.Unlock()
 	if e != nil {
 		return v, e
+	}
+	if req.Action == "end" && j.Pending != nil {
+		return v, ErrBusy
+	}
+	if req.Action == "end" && svc == nil {
+		if err := m.checkRoomSettled(req.RoomID); err != nil {
+			return v, err
+		}
 	}
 	if svc != nil && svc.collaborationRun != nil && (req.Action == "pause" || req.Action == "end") {
 		ctx, cancel := context.WithTimeout(context.Background(), serviceShutdownTimeout)
@@ -284,7 +372,8 @@ func (m *roomManager) controlCollaboration(req collaborationExecutionRequest) (c
 			if err != nil {
 				return v, err
 			}
-			if run.Terminal() {
+			terminating := req.Action == "end" || req.Action == "stop_task"
+			if terminating && run.CanArchive() || !terminating && run.Terminal() {
 				continue
 			}
 			if req.Action == "continue" && slices.Contains(v.Stopped, a.Task) {
@@ -348,6 +437,19 @@ func (m *roomManager) controlCollaboration(req collaborationExecutionRequest) (c
 	if e != nil {
 		m.mu.Unlock()
 		return current, e
+	}
+	if req.Action == "end" {
+		latest, err := m.loadCollaborationJournal(req.RoomIdentity)
+		if err != nil || latest.Pending != nil {
+			m.mu.Unlock()
+			return current, errors.Join(err, ErrBusy)
+		}
+		for _, a := range latest.Assignments {
+			if a.Phase != "archived" {
+				m.mu.Unlock()
+				return current, ErrBusy
+			}
+		}
 	}
 	r := current.Receipts[req.OperationID]
 	r.Done = true

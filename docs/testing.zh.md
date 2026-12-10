@@ -450,3 +450,10 @@ go test -race ./internal/room -run '^TestCollaborationUI' -count=1 -timeout=6m
 ```
 
 模型及任务源为受控组件；原 HTTP／Room／成员／输入和 Runner owner 保留实际路径。`multi-report.json`、截图与日志关联同一协作、任务和 Assignment。不开启开关时浏览器跳过，不能计为通过。范围、失败修复及 core／Scion SDK 资源候选见 [C4b 实施记录](implementation/scion-collaboration-c4b.zh.md)，真实模型／Hub 和日常部署属于 C5。
+
+
+### 协作房间安全删除 P2
+
+人工／来源的原 end→delete、catalog 容量／schema、暂停责任释放、断开与重启恢复以及普通删除回归使用 `TestCollaborationSourceDelete`、`TestCollaborationDeletionCatalog` 和 `TestManagedDeletion`，按 integration／race 入口执行。显式 Chromium 入口为 `TEAMX_COLLABORATION_DELETION_BROWSER=1 go test -tags=e2e ./internal/room -run '^TestCollaborationDeletionBrowser$' -count=1 -v -timeout=4m`，需要 `NODE_PATH="$PWD/packaging/verifier/node_modules"`。桌面和手机视口使用隔离服务／实际 UI，模型与平台响应受控。命令、实际结果及 P3 公开门槛见 [P2 实施记录](implementation/collaboration-conversation-delete-p2.zh.md)。
+
+P3 的删除后只读查询、旧 launch 重放、重启和跨来源／Space 隔离使用 `TestCollaborationDeletedLaunch` 与 `TestCollaborationDeletionLaunch`；Chromium 同时检查两个标签页及重载。真实模型使用 `TestCollaborationLifecycleRealDSH`（`e2e`），真实平台责任释放使用 `TestCollaborationLifecycleRealPlatform`（`e2e,collaboration_real`），均须显式独立配置、输出和开关。解压包 CLI／DSH、Linux 隔离安装与日常服务边界见 [P3 实施记录](implementation/collaboration-conversation-lifecycle-p3.zh.md)。

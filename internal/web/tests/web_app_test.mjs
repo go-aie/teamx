@@ -5101,3 +5101,45 @@ for (const status of ["idle", "work_blocked"]) test(`blocked input work shows fa
   assert.equal(api.calls.filter(c=>c.path==="/v1/member/run").length,1);
   assert.equal(api.calls.some(c=>c.path==="/v1/send"),false);
 });
+
+test("collaboration deletion shows end settlement before original closing/removing progress", async () => {
+  const room = makeRoom("A"), api = server([room, makeRoom("B")]);
+  room.collaboration = {source:{room_id:"B",room_instance:"instance-B"}};
+  let complete;
+  api.hook = path => path === "/v1/rooms/delete" ? new Promise(resolve => { complete = resolve; }) : undefined;
+  const ui = await launch(api);
+  let confirmation;
+  api.confirm = text => { confirmation=text; return true; };
+  await ui.delete("A");
+  assert.match(confirmation,/先结束协作、结清责任/);
+  assert.match(confirmation,/最小删除凭据/);
+  assert.match(ui.el("delete-title").textContent,/正在结束协作/);
+  assert.match(ui.el("delete-message").textContent,/释放责任/);
+  room.deletion={operation_id:"delete-a",end_pending:true,end_done:false};
+  room.busy=true;
+  await ui.refresh();
+  assert.equal(room.status,"ready");
+  assert.match(ui.el("delete-message").textContent,/结清执行/);
+  room.status="deleting";room.deletion_phase="closing";
+  complete(structuredClone(room));await settle();await ui.refresh();
+  assert.match(ui.el("delete-message").textContent,/等待会话结束并删除/);
+  room.deletion_phase="removing";await ui.refresh();
+  assert.equal(ui.el("delete-message").textContent,"正在删除房间数据…");
+  assert.equal(api.calls.filter(call=>call.path==="/v1/rooms/delete").length,1);
+});
+
+test("ended collaboration keeps deletion retry reachable after catalog capacity rejection and reload", async () => {
+  const room=makeRoom("A"),api=server([room,makeRoom("B")]);
+  room.collaboration={source:{room_id:"B",room_instance:"instance-B"}};
+  room.deletion={operation_id:"delete-a",end_pending:false,end_done:true,blocker:"deletion_not_submitted"};
+  const ui=await launch(api);
+  // Saved control intent alone makes the existing entry open the delete dialog.
+  assert.equal(api.calls.some(call=>call.path==="/v1/rooms/delete"),false);
+  await ui.select("A");
+  assert.equal(ui.el("delete-dialog").dataset.phase,"failed");
+  assert.match(ui.el("delete-message").textContent,/协作已结束，删除尚未受理/);
+  assert.equal(ui.el("delete-submit").textContent,"重试删除");
+  await ui.el("delete-submit").emit("click");await settle();
+  assert.equal(api.calls.filter(call=>call.path==="/v1/rooms/delete").length,1);
+  assert.deepEqual(api.catalog.rooms.map(room=>room.name),["B"]);
+});

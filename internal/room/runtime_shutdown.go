@@ -65,6 +65,9 @@ func (m *roomManager) shutdown(ctx context.Context) error {
 		owners[entry.RoomIdentity] = nil
 	}
 	for owner, rt := range m.runtimes {
+		if rt.ending {
+			authDone = append(authDone, rt.endDone)
+		}
 		owners[owner] = rt
 		if rt.service != nil {
 			rt.service.freeze()
