@@ -781,11 +781,7 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 			Coordinate: func(ctx context.Context) error { return svc.syncCollaborationAnswers(ctx, selected.Worker, d.Lead) },
 			Save:       func(v collaboration.Execution) error { return m.saveCollaborationRunnerExecution(req.RoomIdentity, v) },
 			Handoff: func(ctx context.Context, v collaboration.Execution) (uint64, error) {
-				receipt, e := callRoomWrite[PostReceipt](ctx, svc.room, AppendDirectedMessage{RoomIdentity: req.RoomIdentity, Caller: Caller{Author: Author{Kind: "human", ID: record.Initiator}}, ClientMessageID: "assignment-" + v.StartID, Text: v.HandoffText, Directed: RoomDirected{Targets: []string{selected.Worker.MembershipID}, Category: "assignment_ready", SourceRef: "assignment:" + selected.ID}})
-				if e == nil && d.CodePolicy != nil && d.CodePolicy.SubtaskMergeMode == collaboration.SubtaskMergeAuto && selected.Task == d.Integration {
-					_, e = callRoomWrite[PostReceipt](ctx, svc.room, AppendRoomEvent{RoomIdentity: req.RoomIdentity, Event: RoomEvent{ID: collaborationDerivedID("integration-ready", v.StartID, selected.ID), Kind: "attention_required", OperationID: v.StartID, ResultVersion: 1, ResultRef: "assignment:" + selected.ID, Targets: []string{d.Lead.MembershipID}, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: "Automatic subtasks are complete. Final integration is ready; retain independent Lead verification of its exact candidate and merge result.", CreatedAt: v.CodePreparation.Receipt.ObservedAt})
-				}
-				return receipt.Seq, e
+				return svc.collaborationAssignmentReady(ctx, v)
 			},
 			Start: func(ctx context.Context) error {
 				action := "run"
@@ -903,6 +899,13 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 		m.mu.Unlock()
 	}
 	return svc, runner, e
+}
+
+// Assignment readiness belongs to the worker. Lead verification starts at the
+// final worker's formal delivery, not while its Epic baseline is being prepared.
+func (s *service) collaborationAssignmentReady(ctx context.Context, v collaboration.Execution) (uint64, error) {
+	receipt, err := callRoomWrite[PostReceipt](ctx, s.room, AppendDirectedMessage{RoomIdentity: v.Assignment.Worker.RoomIdentity, Caller: Caller{Author: Author{Kind: "human", ID: v.Initiator}}, ClientMessageID: "assignment-" + v.StartID, Text: v.HandoffText, Directed: RoomDirected{Targets: []string{v.Assignment.Worker.MembershipID}, Category: "assignment_ready", SourceRef: "assignment:" + v.Assignment.ID}})
+	return receipt.Seq, err
 }
 
 func (s *service) collaborationDeliveryReady(ctx context.Context, d collaboration.Definition, v collaboration.Execution) error {

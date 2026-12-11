@@ -23,6 +23,10 @@ def run(g):
     q['marker'] = out.name
     folder = 'm4code'
     native('--json', 'repo', 'create', q['repo'])
+    # Main already exists. Require a real native approval on final integration
+    # too, independently of the original human's TeamX target authorization.
+    native('--json', 'repo', 'protect', q['repo'], 'main', '--check', 'scion/review', '--no-force')
+    report['final_native_approval_required'] = True
     # Real native scion/review protection requires an independent account, even
     # when TeamX intentionally omits ordinary Lead technical acceptance.
     report['platform_accounts'] = {'author': q['subject'], 'reviewer': q['reviewer_subject']}
@@ -38,7 +42,7 @@ def run(g):
         return n
 
     lead_requirements = ('Two independent leaves then final integration. Final result requires alpha.value()=="ALPHA_V2" and beta.value()=="BETA". '
-                         'Follow the frozen merge mode. For automatic ordinary subtasks the backend alone handles handoff/merge/completion; no Lead technical acceptance or tests for those leaves. '
+                         'Follow the frozen merge mode. For automatic ordinary subtasks the backend alone handles handoff/merge/completion; no Lead technical acceptance or tests for those leaves. Do not independently test or check out leaf heads, leaf merge results, or the Epic baseline, even as combined baseline verification. Wait for the final integration worker formal delivery, then test only its exact author candidate and actual merge result. '
                          'For reviewed tasks independently check exact author versions in your own Workspace, including the external ALPHA_V2 requirement. '
                          'Alpha initial self-tests deliberately use ALPHA: record the actual failed independent requirement, formally request_changes with kind=rework on that original delivery/Review, and have the worker update its implementation AND test to ALPHA_V2. '
                          'After successful checks save ready_for_review, finish submit, save accepted author verdict, managed merge, independently test the EXACT actual merge result, save merge_result accepted and finish close_completed. '
@@ -77,7 +81,9 @@ def run(g):
     api('/v1/member/run', {**source_auth, 'agent_id': source_agent['agent_id'], 'membership_id': source_agent['membership_id']})
     save('scenario.json', q)
 
-    def browser(phase):
+    def browser(phase, operation=None):
+        if operation is not None:
+            save(phase + '-operation.json', operation)
         p = subprocess.run(['node', 'testdata/collaboration_merge_m4_browser.cjs', str(out / 'scenario.json'), g['base'], phase], capture_output=True, timeout=240)
         (out / (phase + '-browser.log')).write_bytes(p.stdout + p.stderr)
         assert p.returncode == 0, 'M4 browser failed: ' + phase
@@ -178,7 +184,7 @@ def run(g):
                 assert [m['request_id'] for m in after.get('code_merges', [])] == [m['request_id'] for m in prior.get('code_merges', [])]
                 save('resume-view.json', restored)
                 if any(o['kind'] == 'operator_reconcile' and o['status'] == 'pending' and o.get('write_available') for o in restored.get('operations', [])):
-                    browser('reconcile')
+                    browser('reconcile', op)
                 browser('resume')
                 merge_recovered = True
                 report['merge_lost_response_restart_original_request'] = True
@@ -191,7 +197,7 @@ def run(g):
                 if key in approved:
                     continue
                 save('approval-before-' + number + '.json', op)
-                browser('approval')
+                browser('approval', op)
                 # A true different native human credential, no TeamX acceptance
                 # or approval mutation by an Agent sharing the author account.
                 env = dict(g['native_env'], SCION_CREDENTIALS_FILE=q['reviewer_credentials'])
@@ -204,14 +210,14 @@ def run(g):
             if op['kind'] == 'final_authorization' and op['status'] == 'pending' and op.get('write_available') and op.get('notice_seq') and not final_authorized:
                 assert len([e for e in executions if e['phase'] == 'completed' and e['local_settled']]) == 2
                 save('authorization-before.json', op)
-                browser('authorize-loss')
+                browser('authorize-loss', op)
                 before = view()
                 save('authorization-after-lost-response.json', before)
                 restored = restart('authorization-loss')
                 granted = next(e for e in restored['executions'] if e['assignment']['id'] == op['assignment_id'])
                 original_grant = next(e for e in before['executions'] if e['assignment']['id'] == op['assignment_id'])
                 assert granted['final_authorization'] == original_grant['final_authorization']
-                browser('authorized')
+                browser('authorized', op)
                 save('resume-view.json', restored)
                 browser('resume')
                 report['authorization_lost_response_restart_original_grant'] = True

@@ -139,3 +139,68 @@ python3 scripts/collaboration-merge-evidence.py /ABS/completed-private-output
 ```
 
 `M4_MODE` 另一个合法值为 `lead_review`；`M4_RECOVERY=crash` 执行真实服务崩溃及原合入响应丢失，`normal` 只在业务完成后正常关闭并核对原授权／完成恢复。自动模式的归档须明确是上述隔离候选；工作区公开门禁仍会拒绝，不能把原普通发布构建当成已放行候选。模型／账号初始化、真实人类按钮和原请求写入仍由原入口负责，不接受驱动代写技术结论或合入回执。
+
+
+## 有界收尾复验（2026-12-11）
+
+本节承接上文失败出口，保持原失败报告和原始候选，不将诊断继续后的完成改写为正常通过。公开自动启动仍关闭，Mac／Linux 日常服务均未采用本轮构建。
+
+### 收尾接点
+
+- 原 Room 循环复用 Runner 的有界只读观察，为评审子任务及最终集成刷新原 Review；原人工事项据真实平台观察解决，并沿原持久事件唤醒 Lead。自动子任务仍由后端推进；浏览器查询不获取平台事实，暂停和未决原操作继续优先。
+- `ready_for_review` 后的 next／guidance 明确要求原 `finish action=submit`，该交接不依赖最终目标权限。交接后仍需真实 `accepted` 作者结论；完成这些前置条件后才出现最终授权事项。
+- 受管合入先诊断缺交接、未结清和缺少当前作者结论，再诊断缺最终权限；所有门禁均在保存合入意图、预留目标或执行平台 I/O 前校验。没有放宽独立验收或目标权限。
+- 评审／最终任务误用 `automatic_delivery_id` 时返回字段级 `not_applied`，说明应保存真实技术结论并引用 `acceptance_id`／原问题；不再把本地模式错误混同为需要操作员核对的未知写入。普通自动子任务的准入条件保持原样。
+- Agent guide、Scion managed-code、usage Skill、合入帮助和状态指导同步区分原始 `approved=false`／可选 checks 与真正 required 原生门禁。受管 next 允许合入时，由原受管入口重新核对真实要求，不从原始字段发明第二项批准。
+- 真实浏览器夹具修正「查看任务」定位断言：它进入既有任务详情；Review／核验链接仍定位独立查看器。新合成仓库的 Epic 与已有 main 均真实配置 `scion/review` required check，最终平台批准和 TeamX 原用户目标授权分别验收。
+
+### 固定收尾候选
+
+| 项目 | 固定值 |
+| --- | --- |
+| 源码 | `source04/`；沿 `source01 → source02 → source03 → source04` 的限定修正，见 `candidate06-overlay.json`；不是共享工作区全部改动的快照 |
+| 归档 | `packages06/teamx-dev-e273167c1001-dirty-darwin-arm64-standard.tar.gz` |
+| SHA-256 | `c14f52845eaa286a80f1020b912d265f00527fcdece80d17652a57b69e2a1191` |
+| 解包 | `release06/teamx-dev-e273167c1001-dirty-darwin-arm64-standard/` |
+| 构建核对 | 主程序 1,036 项、含 helper 的源码输入 1,045 项；`candidate06-compiler-input-audit.json` 无漂移 |
+| 运行组合 | macOS arm64／个人版／standard；DSH `0.2.3-alpha.4`，Scion CLI `0.1.33`、Core `0.1.35`、同一固定官方 Hub 源码 |
+| 最终夹具 | `hub04/` 新回环后端、全新模型数据目录和合成仓库；不同原生作者／批准账号，Epic 与 main 均 required |
+| 驱动 | 固定编译的 `m4-followup.test` 只做原 bootstrap／HTTPS 传输；实际业务使用解包程序。哈希见 `followup-driver.json`，Python／浏览器版本见 `journey-final-driver-manifest.json` |
+
+自动启动例外仍只在上述隔离候选的阶段门禁内；没有复制回公开源码。真实旅程串行执行，避免重复编译和回归负载干扰正常路径。
+
+### 回归与失败轮次
+
+| 检查 | 结果 |
+| --- | --- |
+| 首批完整核心／CodeAPI／TaskAPI integration＋race | 全通过；核心 711.108s，`followup-core-race.log` |
+| 扩大 Room 协作 integration＋race | 1,050.185s 通过，`followup-room-race02.log`；在交接补充修正前完成 |
+| 交接／next／合入补充后的代码核心 race | 478.005s 通过，`followup-final-code-race.log` |
+| 同轮受影响 Room 扩大 race | 235.978s 通过，`followup-final-room-race.log` |
+| 最后返工字段诊断及原返工／自动边界 race | 32.884s 通过，`followup-rework-diagnostics-race.log` |
+| 最后状态指导／原批准唤醒／实际 CLI race | 39.712s 通过，`followup-final-guidance-race.log` |
+| Scion 原生 required／optional 门禁分类 race | 1.322s 通过，`followup-native-gates-race.log` |
+| DSH 恢复拒绝／正常关闭／结清边界 race | 5.879s 通过，`followup-dsh-boundary-race.log`；证明安全拒绝，不是崩溃恢复成功 |
+| 资源清单／embed | 52.157s 通过，`followup-resources.log`；最后指导内容另由最终归档的输入核对与完整冒烟覆盖 |
+| 最终归档完整冒烟 | 76.18s 通过，打包总计 231.52s，`package06.log` |
+
+以上完整回归、后续补充后的受影响回归和真实归档出口分别记账，不把较早完整回归冒充最后每一行改动后的整组重跑。本轮未改 Web 业务模块，没有再次把前轮 1,253 项 Web 历史结果计作新增真实证据。
+
+首轮扩大 Room 回归含启动示例旧断言及磁盘写满；失败日志保留在 `followup-room-race.log`，工作区启动示例更新后扩大补跑通过。并行重复编译也导致自动驱动未进入业务；之后固定并复用已编译驱动。仅清理过期且无运行引用的 Go 临时构建和旧打包依赖，保留原归档、日志和失败证据；范围见两个 `followup-*-cleanup.json`。
+
+中间真实失败均不计通过：
+
+- `lead_review-normal02` 两个严格子任务已自行完成，其中 Alpha 在原责任／同 Review 返工；最终集成停在 `ready_for_review`，未交接时合入只得到通用冲突。它暴露交接前诊断遗漏，原现场保存在 `bounded-stop-view.json`，没有补发诊断继续。
+- `auto-normal04` 无故障注入仍遇到一次合入响应超时；原请求保持 `unknown` 且未重放。原卡片只读核对仍无法证明结果，保留阻塞，最终停止该异常样本。此轮含 worker 自动恢复和操作员卡片动作，不是纯正常零调用证据；原归档进程已结清，未把未知结果写成完成。
+- `auto-normal05` 正常完成两个自动子任务，最终交接、作者结论和目标授权也已保存，真实 Lead 收到授权事件。Lead 随后把 main 未配置为 required 的原始 `approved=false`／pending 检查误作必需批准，浏览器等待超时；这不是授权未保存或 Lead 未被唤醒。原生分类事实已是 `merge_allowed=true`，模型误判和本轮失败保留。后续同步指导，并在最终夹具明确配置 main required，单独验收平台批准与用户授权。
+- `lead_review-normal03` 在评审模式误用自动模式返工字段，多次收到通用冲突后停止等待人工。没有代写技术结论；据实际字段补齐明确 `not_applied` 诊断后，以新合成对象复验。
+
+### 独立的 DSH 生命周期阻塞
+
+本轮没有实现跨服务启动的崩溃接管。当前 DSH 适配器明确只接受正常关闭与匹配状态的原会话恢复；运行中 owner 掌握进程／后代归属并在物理结清后落盘。服务被强杀后，仅知道 PID 退出或原平台已经合入，仍不足以补出原会话结清证明。`ExecutionIdentity` 的运行时指纹也不是跨启动的物理进程归属证明。
+
+解决该项需要原生命周期模块独立完成跨启动归属与结清证据、受支持的会话恢复合同及原业务回执恢复，再按真实崩溃出口复验；不是放宽 `CheckResume`／`CheckReset`、补写 `settled.json` 或重放旧调用。原 `auto05` 失败仍有效，正常完成后的关闭／重启不替代它。该依赖保持 M4 综合门禁关闭，不覆盖公共 Hub、Linux／多用户／SRT 或其他组合。
+
+### 最终真实旅程
+
+正在以最终固定候选串行执行 `auto-normal06` 与 `lead_review-normal04`。结果、正常路径 Lead 调用审计及最终清理以本节完成后的记录为准；当前不据组件通过放行 M4。

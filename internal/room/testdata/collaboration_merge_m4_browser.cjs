@@ -56,7 +56,18 @@ const fs=require('node:fs');
    }
   }else{
    const kind=phase==='approval'?'native_approval':phase==='reconcile'?'operator_reconcile':'final_authorization';
-   const card=page.locator(`.collaboration-operation-card[data-kind='${kind}'][data-status='${phase==='authorized'?'resolved':'pending'}']`).first();await card.waitFor();
+   // Bind the browser to the original durable notification. A preliminary
+   // projection can briefly be attached to the launch message before its
+   // notice receipt arrives; it is not the mentioned notification under test.
+   let operationFile=q.output+`/${phase}-operation.json`;
+   if(!fs.existsSync(operationFile)&&phase==='approval'){
+    const inputs=fs.readdirSync(q.output).filter(n=>/^approval-before-\d+\.json$/.test(n)).sort((a,b)=>fs.statSync(q.output+'/'+b).mtimeMs-fs.statSync(q.output+'/'+a).mtimeMs);
+    if(inputs.length)operationFile=q.output+'/'+inputs[0];
+   }
+   if(!fs.existsSync(operationFile)&&['authorize-loss','authorized'].includes(phase))operationFile=q.output+'/authorization-before.json';
+   const expected=fs.existsSync(operationFile)?JSON.parse(fs.readFileSync(operationFile)):null;
+   const host=expected?.notice_seq?page.locator(`#message-${expected.notice_seq}`):page;
+   const card=host.locator(`.collaboration-operation-card[data-kind='${kind}'][data-status='${phase==='authorized'?'resolved':'pending'}']`).first();await card.waitFor();
    const message=card.locator('xpath=ancestor::*[starts-with(@id,"message-")][1]');assert.match(await message.innerText(),/@/);
    const review=card.getByRole('link',{name:phase==='reconcile'?'查看任务':'查看 Review 详情',exact:true});await review.waitFor();
    for(const width of [1440,390]){

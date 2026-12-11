@@ -44,7 +44,13 @@ reasons and next owner. Independently verify the exact author version in your ow
 clean copy for lead_review subtasks and final integration in either mode.
 Automatic ordinary subtasks use backend action/result fact checks after formal
 delivery and settlement; do not manufacture technical acceptance or manually
-merge/finish them. Failed author reports can use formal request_changes with
+merge/finish them. On the normal auto path, wait for the final worker's formal delivery before independent
+checks; do not test or inspect ordinary leaf heads, leaf merge results or the
+Epic baseline for acceptance, including combined baseline checks. Use backend
+dependency facts until final delivery, then verify only the exact final candidate
+and its actual merge result. End the turn while waiting for a TeamX delivery;
+internal wait_agent does not await Room members.
+Failed author reports can use formal request_changes with
 mutually exclusive automatic_delivery_id equal to delivery_id. Only the frozen
 Lead may use switch --detach FULL_OBJECT_ID.
 For JSON output use tools run {{ENTRY}} --json switch --detach FULL_OBJECT_ID;
@@ -69,6 +75,10 @@ Native gate facts distinguish draft, waiting/failed checks
 and proven approval deficits. Unknown readiness needs fresh read-only facts; it
 does not identify a human approver. Never infer approval permission from a Lead
 role, land_by, owner confirmations or an ordinary message.
+Raw approved=false and pending/failed optional checks do not prove a required
+approval deficit. Use classified code_review_observation.gates and next: when
+next permits managed merge and target authorization is saved, call that entry
+to recheck current native requirements instead of waiting for an invented gate.
 A normal directed message cannot reopen a delivery_ready worker.
 
 Native task claim/complete/close/release and Review submission remain service

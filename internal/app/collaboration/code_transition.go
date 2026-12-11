@@ -180,9 +180,13 @@ func (r *Runner) requestCodeChanges(ctx context.Context, id, by string, revision
 		r.mu.Unlock()
 		return codeapi.ErrConflict
 	}
-	if input.AutomaticDeliveryID != "" && (!automaticTask(r.definition, r.record) || input.AutomaticDeliveryID != r.record.DeliveryID || input.AcceptanceID != "" || input.QuestionRef != "") {
+	if input.AutomaticDeliveryID != "" && !automaticTask(r.definition, r.record) {
 		r.mu.Unlock()
-		return codeapi.ErrConflict
+		return rejected(codeapi.ErrConflict, "automatic_delivery_not_allowed", "request_changes.automatic_delivery_id", "automatic_delivery_id is only for ordinary auto subtasks. This Assignment requires independent review (lead_review or final integration). Save the actual changes_requested/needs_verification technical conclusion on this exact delivery, then reference its acceptance_id, or use an original published question_ref. This request saved no intent or native write; correct this not_applied input, not operator reconciliation.", id)
+	}
+	if input.AutomaticDeliveryID != "" && (input.AutomaticDeliveryID != r.record.DeliveryID || input.AcceptanceID != "" || input.QuestionRef != "") {
+		r.mu.Unlock()
+		return rejected(codeapi.ErrConflict, "automatic_delivery_invalid", "request_changes.automatic_delivery_id", "Use only the exact current automatic delivery_id, without acceptance_id or question_ref. This request saved no intent; preserve any previously saved original operation separately.", id)
 	}
 	if input.AcceptanceID != "" {
 		a := r.record.currentAcceptance()

@@ -157,7 +157,11 @@ to auto; without that choice retain lead_review. auto currently reports
 automatic_subtask_merge_unavailable until combined M4 acceptance opens public launch.
 For already admitted isolated auto subtasks, the Room backend owns handoff, merge
 and exact-result completion after formal delivery; do not send routine requests
-for Lead acceptance. Both modes retain final independent integration verification; final-target merge waits for the
+for Lead acceptance. On the normal auto path wait for the final integration worker's formal
+delivery before independent tests; do not test ordinary leaf heads, leaf merge
+results or the Epic baseline, including combined baseline checks. Final checks
+bind only that delivered candidate and its actual merge result. End the turn to
+await a TeamX delivery event. Both modes retain final independent integration verification; final-target merge waits for the
 original human unless already authorized. The collaboration Room's
 final authorization card saves that target grant and wakes the Lead automatically;
 no separate continue message is required. Native approval stays on the platform;
@@ -177,6 +181,10 @@ accepted author conclusion after handoff. Save that conclusion before waiting fo
 the final authorization card, which requires it and author settlement. Native draft, checks
 and proven approval deficits remain separate; unknown or stale readiness does
 not identify a human approver.
+Raw approved=false or optional pending/failed checks alone do not require human
+approval. Use classified code_review_observation.gates and next/guidance; when
+managed merge is next and the target grant exists, invoke that entry for fresh
+native checks rather than inventing a further approval requirement.
 
 ## Execution and recovery
 

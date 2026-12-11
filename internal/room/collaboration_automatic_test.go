@@ -304,6 +304,30 @@ func TestCollaborationAutomaticNotificationAndControl(t *testing.T) {
 	e := r.Snapshot()
 	final := d
 	final.Integration = e.Assignment.Task
+	pending := e
+	pending.Delivery, pending.DeliveryID = nil, ""
+	pending.Initiator, pending.HandoffText = humanCaller.ID, "Prepare the final integration from the saved dependency results."
+	for range 2 {
+		if _, err := svc.collaborationAssignmentReady(t.Context(), pending); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state, _ = svc.store.LoadRoom()
+	premature, workerInputs := 0, 0
+	for _, msg := range state.Messages {
+		if msg.Event != nil && msg.Event.ResultRef == "assignment:"+req.AssignmentID && msg.Event.Kind == "attention_required" {
+			premature++
+		}
+		if msg.Directed != nil && msg.Directed.Category == "assignment_ready" && msg.ClientMessageID == "assignment-"+pending.StartID {
+			workerInputs++
+			if len(msg.Directed.Targets) != 1 || msg.Directed.Targets[0] != pending.Assignment.Worker.MembershipID {
+				t.Fatal("final assignment went to the wrong owner", msg)
+			}
+		}
+	}
+	if premature != count || workerInputs != 1 {
+		t.Fatal("final preparation must not wake Lead before delivery or duplicate worker input", premature, count, workerInputs)
+	}
 	for range 2 {
 		if err := svc.collaborationDeliveryReady(t.Context(), final, e); err != nil {
 			t.Fatal(err)

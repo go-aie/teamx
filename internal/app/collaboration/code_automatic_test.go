@@ -237,7 +237,7 @@ func TestCodeAutomaticAuthorReportAdmission(t *testing.T) {
 }
 
 func TestCodeAutomaticCannotReplaceStrictOrFinalChecks(t *testing.T) {
-	for _, kind := range []string{"strict", "v1-policy", "final", "worker-finish", "empty-acceptance", "worker-merge", "paused", "stopped"} {
+	for _, kind := range []string{"strict", "v1-policy", "final", "strict-rework-reference", "final-rework-reference", "worker-finish", "empty-acceptance", "worker-merge", "paused", "stopped"} {
 		t.Run(kind, func(t *testing.T) {
 			h, a, v, _, d := automaticFixture(t)
 			deliverAutomatic(t, h, d)
@@ -253,6 +253,17 @@ func TestCodeAutomaticCannotReplaceStrictOrFinalChecks(t *testing.T) {
 			case "final":
 				h.r.definition.Integration = h.r.assignment.Task
 				err = h.r.SubmitAutomatic(t.Context(), "blocked")
+			case "strict-rework-reference", "final-rework-reference":
+				if kind == "strict-rework-reference" {
+					h.r.definition.CodePolicy.SubtaskMergeMode = SubtaskMergeLeadReview
+				} else {
+					h.r.definition.Integration = h.r.assignment.Task
+				}
+				err = h.r.RequestChanges(t.Context(), "blocked", codeReviewer(h), h.r.Snapshot().Revision, TechnicalInput{DeliveryID: "delivery-one", AutomaticDeliveryID: "delivery-one", Kind: "rework", Summary: "Actual failed check"})
+				var diagnostic *Diagnostic
+				if !errors.As(err, &diagnostic) || diagnostic.Reason != "automatic_delivery_not_allowed" || diagnostic.Outcome != "not_applied" || len(h.r.Snapshot().TechnicalRequests) != 0 {
+					t.Fatal("strict rework must explain its required saved conclusion without creating an intent", err)
+				}
 			case "worker-finish":
 				err = h.r.Finish(t.Context(), "blocked", "agent:"+h.r.Worker().AgentID+"/"+h.r.Worker().MembershipID, taskapi.Submit, "delivery-one", "")
 			case "empty-acceptance":

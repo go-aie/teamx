@@ -476,6 +476,21 @@ func TestCollaborationOperationFinalGuidanceFollowsTechnicalConclusion(t *testin
 	c, _ := m.loadCollaborationControl(room.RoomIdentity)
 	m.mu.Unlock()
 	e := r.Snapshot()
+	d := *base.Scope
+	policy := *d.CodePolicy
+	policy.SubtaskMergeMode = collaboration.SubtaskMergeAuto
+	d.CodePolicy = &policy
+	pending := e
+	pending.Delivery, pending.Acceptances, pending.CodeReviews, pending.CodeTransitions = nil, nil, nil, nil
+	pending.Phase = "running"
+	beforeDelivery := localCollaborationExecutionGuidance(pending, pending.View(), c, d)
+	if beforeDelivery == nil || beforeDelivery.Owner != "worker" || !strings.Contains(beforeDelivery.Hint, "formal final delivery") {
+		t.Fatal("automatic final preparation must wait for the worker rather than test the Epic baseline", beforeDelivery)
+	}
+	pending.Phase = "needs_attention"
+	if g := localCollaborationExecutionGuidance(pending, pending.View(), c, d); g != nil && g.Owner == "worker" {
+		t.Fatal("a recorded final-worker failure must not look like normal delivery waiting", g)
+	}
 	e.Acceptances[len(e.Acceptances)-1].Decision = "ready_for_review"
 	transitions := e.CodeTransitions
 	e.CodeTransitions = nil
