@@ -1,4 +1,5 @@
 import { agentName, compactAgentName } from "../agent-names.mjs";
+import { createExecutionHint } from "../execution-hint.mjs";
 import { compactViewport } from "../client.mjs";
 import { createActivityReader, sameService } from "../client.mjs";
 import { renderAvatar } from "../avatars.mjs";
@@ -16,6 +17,14 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
   const memberBusy = new Set();
   const stopRequests = new Map();
   let memberActionMenu = null;
+  const executionHint = createExecutionHint({env, runtime, stopRequests, onStop:stopMember,
+    avatarOptions:() => ({direct:roomsUI.isDirect(),defaultAssistant:roomsUI.isDefaultAssistant()}),
+    onOpen(member, opener, returnTo) {
+      const restorePanel = layoutUI.captureMemberPanel();
+      const source = returnTo && {...returnTo, restore() { restorePanel(); returnTo.restore(); }};
+      return openMemberActivity(member, opener, "activity", {fromConversation:true, returnTo:source});
+    }
+  });
 
   function closeMemberActionMenu(restoreFocus = false) {
     if (!memberActionMenu) return;
@@ -495,7 +504,7 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
     notificationsUI.renderContextViews();
     renderActivityNavigation();
     const selected=selectedAgent();
-    $("activity-title").textContent = !roomsUI.isDirect() && selected ? `${agentName(selected)} · 设置` : "设置";
+    $("activity-title").textContent = !roomsUI.isDirect() && selected ? `${compactAgentName(selected, state.members)} · 设置` : "设置";
     $("agent-profile-name").textContent = selected ? agentName(selected) : "";
     if (selected) renderAvatar(document, $("activity-avatar"), {kind:"agent",id:selected.agent_id,name:agentName(selected),roomID:state.info?.room_id,direct:roomsUI.isDirect(),defaultAssistant:roomsUI.isDefaultAssistant()});
     $("agent-tabs").hidden = false;
@@ -642,75 +651,23 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
     const running = available ? state.members.filter(member => member.execution?.active || member.status === "running") : [];
     const waiting = available ? state.members.filter(member => member.status === "waiting" && !member.execution?.active && !member.execution?.paused) : [];
     const restoring = available ? state.members.filter(recovering) : [];
-    const names = members => members.map(agentName).join("、");
-    // Active covers Session opening, model work and tools; it does not identify a thinking phase.
-    const feedback = available ? [...stopRequests].filter(([id, request]) =>
-      request.phase === "error" && ![...running, ...waiting].some(member => member.membership_id === id)) : [];
-    const feedbackText = feedback.length ? "停止未确认" : "";
-    const text = running.length ? `${names(running)} 正在处理…` : waiting.length ? `${names(waiting)} 正在等待执行…` : restoring.length ? `${names(restoring)} 正在恢复…` : feedbackText;
-    const queue = running.length && waiting.length ? `${names(waiting)} 等待执行` : "";
-    const hint = $("execution-hint");
-    const primary = running.length ? running : waiting.length ? waiting : restoring;
-    const phaseText = running.length ? "正在处理…" : waiting.length ? "正在等待执行…" : "正在恢复…";
-    const signature = JSON.stringify([runtime.viewVersion, text, queue, primary.map(member => [member.membership_id, member.execution?.execution_id,
-      member.execution?.stopping]), [...stopRequests]]);
-    if (hint.dataset.signature === signature) return;
+    const seen = new Set(), items = [];
+    for (const [group, members] of [["running",running],["waiting",waiting],["recovering",restoring]]) {
+      for (const member of members) if (!seen.has(member.membership_id)) {
+        seen.add(member.membership_id); items.push({group,member});
+      }
+    }
+    if (available) for (const [id,request] of stopRequests) {
+      const member = state.members.find(m => m.membership_id === id);
+      if (member && request.phase === "error" && !seen.has(id)) items.push({group:"attention",member});
+    }
+    const signature = JSON.stringify([runtime.viewVersion, state.members.map(m => [m.agent_id,agentName(m)]),
+      items.map(({group,member:m}) => [group,m.membership_id,m.execution?.execution_id,m.execution?.stopping]), [...stopRequests]]);
+    if ($("execution-hint").dataset.signature === signature) return;
+    $("execution-hint").dataset.signature = signature;
     const follow = conversationUI.nearBottom();
-    hint.dataset.signature = signature;
-    hint.hidden = !text;
-    hint.dataset.phase = running.length ? "running" : waiting.length ? "waiting" : restoring.length ? "recovering" : "stopped";
-    const content = $("execution-text");
-    content.replaceChildren();
-    const mixedPhases = primary.some(member => member.execution?.stopping ||
-      ["requesting", "settling"].includes(stopRequests.get(member.membership_id)?.phase));
-    for (const [index, member] of primary.entries()) {
-      if (index) {
-        const separator = document.createElement("span"); separator.textContent = "、"; content.append(separator);
-      }
-      const button = document.createElement("button");
-      const name = agentName(member);
-      const request = stopRequests.get(member.membership_id);
-      const stopping = member.execution?.stopping || ["requesting", "settling"].includes(request?.phase);
-      button.type = "button"; button.className = "execution-member";
-      button.textContent = stopping ? `${name} 正在停止…` : primary.length === 1 || mixedPhases ? `${name} ${phaseText}` : name;
-      button.append(createNavigationIcon(document));
-      button.dataset.activityMember = member.membership_id;
-      button.setAttribute("aria-label", `查看详情 ${name}`);
-      button.title = `查看 ${name} 的详情`;
-      button.addEventListener("click", () => openMemberActivity(member, button, "activity", {fromConversation:true}));
-      content.append(button);
-      if (member.execution?.active && member.execution.execution_id) {
-        const stop = document.createElement("button");
-        stop.type = "button"; stop.className = "execution-stop";
-        stop.dataset.stopMember = member.membership_id;
-        stop.setAttribute("aria-label", `停止 ${name}`); stop.title = `停止 ${name} 当前回合`;
-        stop.disabled = stopping;
-        const icon = document.createElement("span"); icon.setAttribute("aria-hidden", "true"); stop.append(icon);
-        const version = runtime.viewVersion;
-        stop.addEventListener("click", () => { if (currentView(version)) return stopMember(member); });
-        content.append(stop);
-      }
-      if (request?.phase === "error") {
-        const error = document.createElement("span"); error.className = "execution-feedback";
-        error.textContent = "停止未确认"; error.title = request.error || member.execution?.error || "请查看成员状态";
-        content.append(error);
-      }
-    }
-    if (primary.length > 1 && !mixedPhases) {
-      const phase = document.createElement("span"); phase.textContent = ` ${phaseText}`; content.append(phase);
-    }
-    for (const [id, request] of feedback) {
-      const status = document.createElement("span"); status.className = "execution-feedback";
-      const member = state.members.find(member => member.membership_id === id);
-      const name = agentName(member);
-      status.textContent = `${primary.length || feedback.length > 1 ? `${name} ` : ""}停止未确认`;
-      status.title = request.error || member.execution?.error || "";
-      content.append(status);
-    }
-    $("execution-queue").textContent = queue;
-    $("execution-queue").hidden = !queue;
-    hint.title = [text, queue].filter(Boolean).join(" · ");
-    $("timeline-wrap").classList.toggle("has-activity", !!text);
+    executionHint.render(items);
+    $("timeline-wrap").classList.toggle("has-activity", !!items.length);
     if (follow) $("timeline").scrollTop = $("timeline").scrollHeight;
   }
 
@@ -975,12 +932,15 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
 
   function resetActivity() {
     stopRequests.clear();
+    executionHint.reset();
+    $("execution-hint").dataset.signature = "";
     activity.close(); $("activity-dialog").close();
     activitySignature = ""; activityMember = null;
     memberModelStatus = {}; renderMemberProfile();
   }
 
   function mount() {
+    executionHint.mount();
     document.addEventListener("pointerdown", event => {
       if (memberActionMenu && !memberActionMenu.menu.contains(event.target) && !memberActionMenu.toggle.contains(event.target)) closeMemberActionMenu();
     });

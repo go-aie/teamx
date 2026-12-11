@@ -1343,7 +1343,7 @@ test("member list and activity details share the right sidebar, with back, colla
   await toggle.emit("click"); await settle();
   assert.equal(panel.open, false); assert.equal(ui.el("member-rail").inert, true);
   const collapsedReads = reads().length; await ui.refresh(); await settle(); assert.equal(reads().length, collapsedReads);
-  await ui.el("execution-text").children[0].emit("click"); await settle();
+  await ui.el("execution-text").children[0].children[0].emit("click"); await settle();
   assert.equal(panel.open, true); assert.equal(ui.el("member-rail").inert, false);
   assert.equal(toggle.attributes["aria-expanded"], "true"); assert.equal(list.hidden, true);
   await ui.select("B");
@@ -1449,15 +1449,16 @@ test("execution hints open the matching member activity without sending or chang
   const ui = await launch(api);
   assert.equal(ui.el("members").children[0].querySelector(".member-name").textContent, "reviewer");
   assert.equal(ui.el("members").children[0].querySelector(".member-profile").textContent, "审查员");
-  assert.equal(ui.el("execution-queue").textContent, "developer 等待执行");
-  const buttons = () => ui.el("execution-text").children.filter(child => child.tag === "button");
+  assert.equal(ui.el("execution-avatars").children.length,2);
+  const buttons = () => ui.el("execution-text").children.map(row => row.children[0]);
   const reads = () => api.calls.filter(call => call.path === "/v1/member/activity");
   const open = async button => {
     await button.emit("click"); await settle();
     assert.equal(ui.el("activity-dialog").open, true);
   };
   const close = async () => { await ui.el("close-activity").emit("click"); await settle(); };
-  assert.equal(buttons()[0].textContent, "reviewer 正在处理…");
+  assert.equal(buttons()[0].children[1].textContent, "reviewer");
+  assert.match(ui.el("execution-phase").textContent, /处理中/);
   await open(buttons()[0]);
   assert.equal(ui.el("activity-title").textContent, "reviewer · 设置");
   assert.equal(ui.selectedAgent()?.membership_id, "generation-reviewer");
@@ -1466,7 +1467,7 @@ test("execution hints open the matching member activity without sending or chang
   await close();
   members[1].status = "running"; members[1].execution.active = true;
   await ui.refresh(); await settle();
-  assert.deepEqual(buttons().map(button => button.textContent), ["reviewer", "developer"]);
+  assert.deepEqual(buttons().map(button => button.children[1].textContent), ["reviewer", "developer"]);
   await open(buttons()[1]); assert.equal(ui.selectedAgent()?.membership_id, members[1].membership_id); await close();
   const oldButton = buttons()[1];
   members[1].membership_id = "replacement-developer";
@@ -1478,7 +1479,8 @@ test("execution hints open the matching member activity without sending or chang
   members[0].status = "idle"; members[0].execution.active = false;
   members[1].status = "waiting"; members[1].execution.active = false;
   await ui.refresh(); await settle();
-  assert.equal(buttons()[0].textContent, "developer 正在等待执行…");
+  assert.equal(buttons()[0].children[1].textContent, "developer");
+  assert.equal(ui.el("execution-phase").textContent, "等待执行");
   await open(buttons()[0]); assert.equal(ui.selectedAgent()?.membership_id, members[1].membership_id); await close();
   assert.equal(api.calls.some(call => /^\/v1\/(send|member\/(run|pause|cancel))$/.test(call.path)), false);
 });
@@ -1499,18 +1501,18 @@ test("stop icon cancels only the current execution and hides the hint after sett
     }
   };
   const ui = await launch(api);
-  const stop = () => ui.el("execution-text").children.find(child => child.dataset.stopMember);
-  const detail = () => ui.el("execution-text").children.find(child => child.dataset.activityMember);
+  const stop = () => ui.el("execution-text").children.map(row => row.children[1]).find(child => child.dataset.stopMember);
+  const detail = () => ui.el("execution-text").children.map(row => row.children[0]).find(child => child.dataset.activityMember);
   const original = stop();
   assert.equal(original.getAttribute("aria-label"), "停止 reviewer");
   await detail().emit("click"); await settle();
   assert.deepEqual(ui.el("agent-actions").children.map(button => button.textContent), ["暂停"]);
   const pending = original.emit("click"); await settle();
-  assert.equal(stop().disabled,true); assert.match(detail().textContent,/正在停止/);
+  assert.equal(stop().disabled,true); assert.match(elementText(detail()),/正在停止/);
   await original.emit("click"); await settle();
   assert.equal(api.calls.filter(call => call.path === "/v1/member/cancel").length,1);
   accept(); await pending;
-  assert.match(detail().textContent,/正在停止/);
+  assert.match(elementText(detail()),/正在停止/);
   assert.doesNotMatch(elementText(ui.el("execution-text")),/已停止/);
   member.status="idle";member.execution.active=false;member.execution.stopping=false;delete member.execution.execution_id;
   await ui.refresh();
@@ -1522,11 +1524,11 @@ test("stop icon cancels only the current execution and hides the hint after sett
   assert.equal(member.execution.paused,false);
   await ui.draft("纠正：只检查，不要修改"); await ui.el("compose").emit("submit");
   member.status="waiting";await ui.refresh();
-  assert.match(detail().textContent,/正在等待执行/);
+  assert.match(ui.el("execution-phase").textContent,/等待执行/);
   assert.doesNotMatch(elementText(ui.el("execution-text")),/已停止/);
   member.status="running";member.execution.active=true;member.execution.execution_id=8;
   await ui.refresh();
-  assert.match(detail().textContent,/正在处理/);assert.equal(stop().disabled,false);
+  assert.match(ui.el("execution-phase").textContent,/处理中/);assert.equal(stop().disabled,false);
   await original.emit("click");
   assert.equal(api.calls.filter(call => call.path === "/v1/member/cancel").length,1);
   assert.equal(api.calls.some(call => /^\/v1\/member\/(pause|run)$/.test(call.path)),false);
@@ -1547,7 +1549,7 @@ test("stop icons isolate members and unconfirmed requests never replay on refres
     }
   };
   const ui = await launch(api);
-  const stop = id => ui.el("execution-text").children.find(child => child.dataset.stopMember===`member-${id}`);
+  const stop = id => ui.el("execution-text").children.map(row => row.children[1]).find(child => child.dataset.stopMember===`member-${id}`);
   await stop("developer").emit("click");
   assert.match(elementText(ui.el("execution-text")),/停止未确认/);
   assert.equal(stop("reviewer").disabled,false);assert.equal(stop("developer").disabled,false);
@@ -1555,7 +1557,8 @@ test("stop icons isolate members and unconfirmed requests never replay on refres
   assert.equal(api.calls.filter(call => call.path === "/v1/member/cancel").length,1);
   members[1].status="idle";members[1].execution.active=false;
   await ui.refresh();
-  assert.match(elementText(ui.el("execution-text")),/developer 停止未确认/);
+  assert.match(ui.el("execution-phase").textContent,/停止未确认/);
+  assert.match(elementText(ui.el("execution-list")),/developer[\s\S]*停止未确认/);
   assert.equal(stop("reviewer").disabled,false);
   members[1].status="running";members[1].execution.active=true;
   await ui.refresh();
@@ -1577,7 +1580,7 @@ test("late stop responses cannot change another Room or a replacement member", a
     if (path === "/v1/member/cancel") return new Promise(resolve => accept=()=>resolve({active:false,paused:false}));
   };
   const ui = await launch(api);
-  const stop = () => ui.el("execution-text").children.find(child => child.dataset.stopMember);
+  const stop = () => ui.el("execution-text").children.map(row => row.children[1]).find(child => child.dataset.stopMember);
   const original = stop(), pending = original.emit("click");await settle();
   await ui.select("B");accept();await pending;
   await original.emit("click");

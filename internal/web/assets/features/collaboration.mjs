@@ -2,7 +2,7 @@ import { dependencyGraph } from "./collaboration-graph.mjs";
 import { createTopology } from "./collaboration-topology.mjs";
 import { randomUUID } from "../random-id.mjs";
 import { captureReturnView } from "../view-return.mjs";
-import { agentName } from "../agent-names.mjs";
+import { agentName, compactAgentName } from "../agent-names.mjs";
 import { markdownHTML } from "../markdown.mjs";
 import { createMoreIcon, createListIcon, createCollaborationIcon } from "../icons.mjs";
 import { taskKey, sameTask, stageLabel, runtimeLabel, reasonLabel, nextLabel, taskListSummary, matchesFilter, summaryLabel, taskVisual, createStageBadge, taskWorker, createTaskWorkerLabel, deliveryOverview, acceptanceLabel, codeBlockerLabel, codePolicySummary, codeReceiptRows } from "./collaboration-presentation.mjs";
@@ -117,7 +117,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   list.setAttribute('aria-labelledby',`collaboration-${tab}-tab`);
   if(tab==='members'){
    const lead=state.members.find(m=>m.membership_id===view.scope.lead.membership_id);
-   const leadButton=button(`负责人 · ${lead?.name||view.scope.lead.agent_id}`,event=>openActivity(lead,'activity',event.currentTarget||event.target),'collaboration-lead-activity');leadButton.disabled=!lead||!state.connected;list.append(leadButton);
+   const leadButton=button(`负责人 · ${lead?compactAgentName(lead,state.members):view.scope.lead.agent_id}`,event=>openActivity(lead,'activity',event.currentTarget||event.target),'collaboration-lead-activity');leadButton.disabled=!lead||!state.connected;list.append(leadButton);
    const history=node('details');history.open=historyOpen;history.addEventListener('toggle',()=>{historyOpen=history.open;});history.append(Object.assign(node('summary',`历史执行（${view.assignments.filter(a=>a.phase==='archived').length}）`),{id:'collaboration-member-history-summary'}));
    for(const a of view.assignments){const t=tasks().find(t=>sameTask(t.ref,a.task));const b=button(`${title(t)} · ${workerLabel(a)} · ${status(a,execution(a))}`,()=>select(a.id),`collaboration-member-${a.id}`);b.className='collaboration-task';(a.phase==='archived'?history:list).append(b);}
    list.append(history);

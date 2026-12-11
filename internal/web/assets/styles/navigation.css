@@ -360,7 +360,7 @@
   .rooms-collapsed .room-rail-header { justify-content:flex-start; }
   .workspace:not(.managed) .conversation { height:calc(100dvh - 64px); }
   .room-actions { gap:6px; }
-  .execution-hint { left:32px; max-width:calc(100% - 64px); }
+  .execution-hint { left:32px; width:calc(100% - 64px); }
 }
 @media(hover:hover) and (pointer:fine) {
   .room-delete { opacity:0; }

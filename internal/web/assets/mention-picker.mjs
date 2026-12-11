@@ -1,4 +1,4 @@
-import { agentName } from "./agent-names.mjs";
+import { agentName, compactAgentName } from "./agent-names.mjs";
 import { memberMentionRanges } from "./client.mjs";
 
 // Mentions remain ordinary Room text; choosing a member never changes delivery.
@@ -17,12 +17,13 @@ export function createMentionPicker({ document, input, list, mirror, members, op
     currentDraft.mentions=(currentDraft.mentions || []).flatMap(at=>at.end<=start ? [at] : at.start>=oldEnd ? [{...at,start:at.start+delta,end:at.end+delta}] : []);
     previousText=value;
   }
-  const names=()=>[...members().flatMap(m=>[agentName(m),m.agent_id]),operator()];
+  const label = member => compactAgentName(member, members());
+  const names=()=>[...members().flatMap(m=>[label(m),agentName(m),m.agent_id]),operator()];
   function boundMentions(){
     reconcile();const bound=(draft()?.mentions || []).map(at=>({...at}));
     for(const at of memberMentionRanges(input.value,names())){
       if(bound.some(b=>at.start<b.end && at.end>b.start))continue;
-      const choices=members().filter(m=>m.agent_id===at.name || agentName(m)===at.name);
+      const choices=members().filter(m=>m.agent_id===at.name || agentName(m)===at.name || label(m)===at.name);
       if(choices.length===1)bound.push({start:at.start,end:at.end,kind:"agent",id:choices[0].agent_id,membership_id:choices[0].membership_id});
     }
     return bound.sort((a,b)=>a.start-b.start);
@@ -71,10 +72,10 @@ export function createMentionPicker({ document, input, list, mirror, members, op
     if (!at || !context || at.start !== context.start || at.end !== context.end || at.query !== context.query ||
       !members().some(m => m.agent_id === member.agent_id && m.membership_id === member.membership_id)) { close(); return; }
     const separator = /^\s/u.test(input.value.slice(at.end)) ? "" : " ";
-    const label=`@${agentName(member)}`;
-    input.setRangeText(`${label}${separator}`, at.start, at.end, "end");
+    const mention=`@${label(member)}`;
+    input.setRangeText(`${mention}${separator}`, at.start, at.end, "end");
     reconcile();
-    if(draft())draft().mentions=[...(draft().mentions || []),{start:at.start,end:at.start+label.length,kind:"agent",id:member.agent_id,membership_id:member.membership_id}].sort((a,b)=>a.start-b.start);
+    if(draft())draft().mentions=[...(draft().mentions || []),{start:at.start,end:at.start+mention.length,kind:"agent",id:member.agent_id,membership_id:member.membership_id}].sort((a,b)=>a.start-b.start);
     close(); input.focus(); changed();
   }
 
@@ -91,14 +92,15 @@ export function createMentionPicker({ document, input, list, mirror, members, op
     if (!at) { close(); return; }
     const previous = context?.start === at.start && context.query === at.query ? choices[selected] : null;
     context = at;
-    choices = members().filter(m => [m.agent_id,agentName(m)].some(name=>name.toLocaleLowerCase().includes(at.query.toLocaleLowerCase())));
+    choices = members().filter(m => [m.agent_id,agentName(m),label(m)].some(name=>name.toLocaleLowerCase().includes(at.query.toLocaleLowerCase())));
     if (!choices.length) { close(); return; }
     selected = Math.max(0, choices.findIndex(m => m.membership_id === previous?.membership_id && m.agent_id === previous?.agent_id));
     list.replaceChildren(...choices.map((member, index) => {
       const option = document.createElement("button");
       option.type = "button"; option.tabIndex = -1; option.id = `mention-option-${index}`;
       option.className = "mention-option"; option.setAttribute("role", "option");
-      option.textContent = `@${agentName(member)}${members().filter(m=>agentName(m)===agentName(member)).length>1 ? ` · ${member.agent_id}` : ""}`;
+      option.textContent = `@${label(member)}${members().filter(m=>label(m)===label(member)).length>1 ? ` · ${member.agent_id}` : ""}`;
+      option.title = agentName(member);
       option.addEventListener("pointerdown", event => { event.preventDefault(); });
       option.addEventListener("click", () => choose(member));
       return option;

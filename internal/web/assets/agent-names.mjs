@@ -2,9 +2,12 @@ import { imageSummary } from "./attachment-drafts.mjs";
 
 // Display labels never become routing keys.
 export const agentName = member => member?.agent_name || member?.agent_id || member?.id || "";
-// Only generated worker labels are abbreviated; identities and custom names stay intact.
+// Built-in labels are abbreviated for display; identities and custom names stay intact.
 export function compactAgentName(member, members = []) {
   const name = agentName(member);
+  if (member?.agent_id === "collaboration-lead" && name === "collaboration-lead" &&
+    !members.some(other => other.agent_id !== member.agent_id &&
+      [agentName(other), other.agent_id].some(label => label?.toLocaleLowerCase() === "lead"))) return "lead";
   if (!/^worker-[0-9a-f]{32}$/.test(name)) return name;
   const peers = new Set(members.map(agentName));
   let length = 8;
@@ -13,7 +16,7 @@ export function compactAgentName(member, members = []) {
 }
 export function resolveAgentName(members, id, membership, fallback = id) {
   const member = members.find(m => m.agent_id === id && (!membership || m.membership_id === membership));
-  return member ? agentName(member) : fallback;
+  return member ? compactAgentName(member, members) : fallback;
 }
 
 // Plain-text previews use the same bound identities as the message body.

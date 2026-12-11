@@ -20,6 +20,7 @@ import "embed"
 //go:embed assets/date-time-picker.mjs
 //go:embed assets/dialogs.mjs
 //go:embed assets/environment-viewer.mjs
+//go:embed assets/execution-hint.mjs
 //go:embed assets/features/access-settings.mjs
 //go:embed assets/features/attachments.mjs
 //go:embed assets/features/browser-lifecycle.mjs

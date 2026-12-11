@@ -143,11 +143,15 @@
         <div class="timeline-jumps" role="group" aria-label="消息跳转">
           <button id="jump-latest" class="timeline-jump" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 6 6 6-6M6 12l6 6 6-6"/></svg><span>回到最新消息</span></button>
         </div>
-        <div id="execution-hint" class="execution-hint" role="status" aria-live="polite" aria-atomic="true" hidden>
-          <span class="execution-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        <div id="execution-hint" class="execution-hint" hidden>
+          <span id="execution-phase" class="execution-phase" role="status" aria-live="polite" aria-atomic="true"></span>
           <span id="execution-text" class="execution-text"></span>
-          <span id="execution-queue" class="execution-queue" hidden></span>
+          <button id="execution-toggle" class="execution-toggle" type="button" aria-label="查看 Agent 活动" aria-haspopup="dialog" aria-controls="execution-popover" aria-expanded="false" hidden><span id="execution-avatars" class="execution-avatar-stack" aria-hidden="true"></span><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
         </div>
+        <section id="execution-popover" class="execution-popover menu-surface" popover="manual" role="dialog" aria-labelledby="execution-popover-title" hidden>
+          <div class="execution-popover-header"><h2 id="execution-popover-title">Agent 活动</h2><button id="execution-close" class="text-button" type="button" aria-label="关闭 Agent 活动">×</button></div>
+          <div id="execution-list" class="execution-list"></div>
+        </section>
       </div>
       <form id="compose" class="compose">
         <div id="reply-context" class="reply-context" role="group" aria-label="当前引用" hidden>
