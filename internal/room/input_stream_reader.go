@@ -118,6 +118,10 @@ func (s *inputSession) readPage(ctx context.Context, q inputstream.ReadRequest, 
 			reason = "input_preparation_timeout"
 		case errors.Is(err, context.Canceled):
 			reason = "input_preparation_canceled"
+		case errors.Is(err, ErrClosing):
+			// Lifecycle gates can close independently of the request context.
+			// The same pre-handoff settlement rules still apply.
+			reason = "input_preparation_closing"
 		}
 		// Preparation has returned and accepted owner operations have joined.
 		// Abort rechecks the durable phase under the repository lock. Never

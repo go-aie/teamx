@@ -29,6 +29,8 @@ func (s *inputSession) recordReadFailure(page, stage string, err error) {
 		reason = "timeout"
 	case errors.Is(err, context.Canceled):
 		reason = "canceled"
+	case errors.Is(err, ErrClosing):
+		reason = "closing"
 	case errors.Is(err, ErrIdentity):
 		reason = "identity_unavailable"
 	case errors.Is(err, ErrConflict):

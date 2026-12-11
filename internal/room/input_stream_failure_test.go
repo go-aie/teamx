@@ -75,6 +75,59 @@ func TestInputPreparationCancellationReleasesOnlyUndeliveredPage(t *testing.T) {
 	}
 }
 
+func TestInputPreparationClosingAfterPrepareReleasesUndeliveredPage(t *testing.T) {
+	for _, gate := range []string{"turn", "service", "restart"} {
+		t.Run(gate, func(t *testing.T) {
+			h, p, svc, id := platformReaderFixture(t)
+			receivePlatform(t, p, storedGitLab(id, "pending", "events", "7", "42", "saved text"))
+			s := startPlatformReader(t, h, p, svc, 1)
+			ref := streamFor(t, s, "saved text")
+			turn, cancel := context.WithCancel(h.ctx)
+			defer cancel()
+			s.executionContext = turn
+			// Close the execution after the preparation check, while its owner
+			// can still commit the prepared body. The next validation sees closing.
+			svc.materialAttachments = &materialAttachments{checkInbox: func(context.Context, ServiceInfo, attachmentReader, []materialNotice) error {
+				switch gate {
+				case "turn":
+					cancel()
+				case "service":
+					svc.closing.Store(true)
+				case "restart":
+					svc.restarting.Store(true)
+				}
+				return nil
+			}}
+			args, _ := json.Marshal(map[string]any{"stream_ref": ref})
+			body, _, release, err := s.readStream(h.ctx, "closing-call", args)
+			if release != nil {
+				release()
+			}
+			if body != nil || !errors.Is(err, ErrClosing) {
+				t.Fatal("closing read handed off output", body, err)
+			}
+			state, err := p.repository.State(s.execution)
+			if err != nil || len(state.Attempts) != 1 {
+				t.Fatal(state, err)
+			}
+			a := state.Attempts[0]
+			if a.ResultDigest == "" || a.Phase != "failed_before_output" || a.Failure != "input_preparation_closing" || state.Used != 0 || s.finishDelivery() != nil {
+				t.Fatal("prepared page did not settle", state, s.confirmationError())
+			}
+			pending, err := p.repository.PendingStream(s.execution, ref)
+			if err != nil || len(pending) != 1 {
+				t.Fatal("closing consumed input", pending, err)
+			}
+			s.receiptMu.Lock()
+			diagnostic := s.readErr
+			s.receiptMu.Unlock()
+			if !errors.Is(diagnostic, ErrClosing) || !strings.Contains(diagnostic.Error(), "stage=validate") || !strings.Contains(diagnostic.Error(), "reason=closing") {
+				t.Fatal("missing closing diagnostic", diagnostic)
+			}
+		})
+	}
+}
+
 func TestInputPreparationFailurePreservesSafeTerminalDiagnostic(t *testing.T) {
 	h, p, svc, id := platformReaderFixture(t)
 	receivePlatform(t, p, storedGitLab(id, "pending", "events", "7", "42", "saved text"))
@@ -108,11 +161,11 @@ func TestInputPreparationFailurePreservesSafeTerminalDiagnostic(t *testing.T) {
 }
 
 func TestInputPreparationCancellationPreservesHandoffAndUnknownCommit(t *testing.T) {
-	for _, mode := range []string{"handoff", "unknown"} {
+	for _, mode := range []string{"handoff", "unknown", "closing_handoff", "closing_unknown"} {
 		t.Run(mode, func(t *testing.T) {
 			h, s := unifiedReaderFixture(t, 1)
 			args, _ := json.Marshal(map[string]any{"stream_ref": roomStreamRef(s.storage.id)})
-			if mode == "handoff" {
+			if strings.HasSuffix(mode, "handoff") {
 				_, _, release, err := s.readStream(h.ctx, "first-call", args)
 				if release != nil {
 					release()
@@ -122,8 +175,11 @@ func TestInputPreparationCancellationPreservesHandoffAndUnknownCommit(t *testing
 				}
 			}
 			cause := error(context.DeadlineExceeded)
-			if mode == "unknown" {
-				cause = errors.Join(context.DeadlineExceeded, inputstream.ErrCommitUnknown)
+			if strings.HasPrefix(mode, "closing_") {
+				cause = ErrClosing
+			}
+			if strings.HasSuffix(mode, "unknown") {
+				cause = errors.Join(cause, inputstream.ErrCommitUnknown)
 			}
 			s.service.materialAttachments = &materialAttachments{check: func(context.Context, ServiceInfo, attachmentReader, TurnRecord, []materialNotice, []*attachmentAccess) error {
 				return cause
@@ -137,7 +193,7 @@ func TestInputPreparationCancellationPreservesHandoffAndUnknownCommit(t *testing
 			}
 			state, _ := s.storage.repository.State(s.execution)
 			want := "reserved"
-			if mode == "handoff" {
+			if strings.HasSuffix(mode, "handoff") {
 				want = "awaiting_confirmation"
 			}
 			if len(state.Attempts) != 1 || state.Attempts[0].Phase != want || !errors.Is(s.confirmationError(), inputstream.ErrBusy) || h.list(t).Members[0].ReadThrough != 0 {
