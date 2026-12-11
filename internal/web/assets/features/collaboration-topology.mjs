@@ -19,17 +19,22 @@ export function createTopology({document,window,onSelect,onOpenWorker,nodeID}) {
  function draw(){
   const content=el('div',undefined,'collaboration-graph-content');content.style.width=layout.width+'px';content.style.height=layout.height+'px';
   const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('width',layout.width);svg.setAttribute('height',layout.height);svg.setAttribute('aria-hidden','true');
-  const defs=document.createElementNS(ns,'defs');
-  for(const state of ['pending','satisfied','active','cycle']){const marker=document.createElementNS(ns,'marker');marker.id='collaboration-arrow-'+state;marker.dataset.state=state;for(const [k,v]of Object.entries({viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:7,markerHeight:7,orient:'auto-start-reverse'}))marker.setAttribute(k,v);const arrow=document.createElementNS(ns,'path');arrow.setAttribute('d','M 0 0 L 10 5 L 0 10 z');marker.append(arrow);defs.append(marker);}svg.append(defs);
+  const defs=document.createElementNS(ns,'defs'),arrowSize=12;
+  // Anchor at the arrow's base: a heavier shaft must not show through its tip.
+  // Marker size stays independent of line weight, including hover/selection.
+  for(const state of ['pending','satisfied','active','cycle']){const marker=document.createElementNS(ns,'marker');marker.id='collaboration-arrow-'+state;marker.dataset.state=state;for(const [k,v]of Object.entries({viewBox:'0 0 10 10',refX:0,refY:5,markerWidth:arrowSize,markerHeight:arrowSize,markerUnits:'userSpaceOnUse',orient:'auto-start-reverse'}))marker.setAttribute(k,v);const arrow=document.createElementNS(ns,'path');arrow.setAttribute('d','M 0 0 L 10 5 L 0 10 z');marker.append(arrow);defs.append(marker);}svg.append(defs);
   const byKey=new Map(layout.nodes.map(n=>[n.key,n]));
   for(const edge of graph.edges){
-   const a=byKey.get(edge.from),b=byKey.get(edge.to),path=document.createElementNS(ns,'path'),x=a.x+a.width,y=a.y+a.height/2,tx=b.x,ty=b.y+b.height/2;
+   const a=byKey.get(edge.from),b=byKey.get(edge.to),path=document.createElementNS(ns,'path'),x=a.x+a.width,y=a.y+a.height/2,shaftX=b.x-3-arrowSize,ty=b.y+b.height/2,tailX=shaftX-6;
    // Completion satisfies this predecessor; it does not imply the successor
    // is ready. Stale observations never advertise a satisfied/active path.
    const satisfied=taskVisual(a.progress).tone==='success'&&!a.progress?.freshness?.stale;
    const state=a.cyclic&&a.component===b.component?'cycle':!satisfied?'pending':taskVisual(b.progress).tone==='active'&&!b.progress?.freshness?.stale?'active':'satisfied';
    path.dataset.state=state;path.dataset.from=a.key;path.dataset.to=b.key;
-   path.setAttribute('d',a===b?`M ${x} ${y} C ${x+44} ${y-80},${a.x-44} ${y-80},${tx} ${ty}`:`M ${x} ${y} C ${x+34} ${y},${tx-34} ${ty},${tx} ${ty}`);path.setAttribute('marker-end',`url(#collaboration-arrow-${state})`);if(state==='cycle')path.classList.add('cycle');svg.append(path);
+   // Finish with a short horizontal shaft ending at the arrow's base.
+   // The arrow extends beyond it, stopping 3px before the card border.
+   const curve=a===b?`M ${x} ${y} C ${x+44} ${y-80},${tailX-44} ${y-80},${tailX} ${ty}`:`M ${x} ${y} C ${x+24} ${y},${tailX-24} ${ty},${tailX} ${ty}`;
+   path.setAttribute('d',curve+` L ${shaftX} ${ty}`);path.setAttribute('marker-end',`url(#collaboration-arrow-${state})`);if(state==='cycle')path.classList.add('cycle');svg.append(path);
   }
   content.append(svg);
   for(const n of layout.nodes){const b=el('div',undefined,'collaboration-graph-node');b.id=nodeID(n.task.ref);b.dataset.taskKey=n.key;b.dataset.stage=n.progress?.stage||'unknown';b.dataset.dimmed=String(!matchesFilter(n.progress,host.dataset.filter));b.dataset.selected=String(selected===n.key);b.style.cssText=`left:${n.x}px;top:${n.y}px;width:${n.width}px;min-height:${n.height}px`;

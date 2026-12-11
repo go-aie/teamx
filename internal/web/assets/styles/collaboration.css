@@ -210,10 +210,10 @@ button.collaboration-task-worker:disabled { opacity:1; cursor:default; }
 .collaboration-graph-content > svg [data-state=satisfied] { --collaboration-edge:color-mix(in srgb,var(--collaboration-success) 78%,var(--surface)); }
 .collaboration-graph-content > svg [data-state=active] { --collaboration-edge:var(--collaboration-active); }
 .collaboration-graph-content > svg [data-state=cycle] { --collaboration-edge:var(--danger); }
-.collaboration-graph-content > svg > path { fill:none; stroke:var(--collaboration-edge); stroke-width:1.5; }
+.collaboration-graph-content > svg > path { fill:none; stroke:var(--collaboration-edge); stroke-width:1.75; stroke-linecap:butt; }
 .collaboration-graph-content > svg marker path { fill:var(--collaboration-edge); }
 .collaboration-graph-content > svg > path:is([data-state=pending],[data-state=cycle]) { stroke-dasharray:5 3; }
-.collaboration-graph-content > svg > path[data-state=active] { stroke-width:2.25; }
+.collaboration-graph-content > svg > path[data-state=active] { stroke-width:2.5; }
 .collaboration-graph-content > svg > path[data-emphasized=true] { stroke-width:2.75; }
 .collaboration-graph-node { position:absolute; display:grid; align-content:start; justify-items:start; grid-template-columns:minmax(0,1fr); gap:6px; padding:10px 12px; border:1px solid var(--divider); border-radius:8px; background:var(--surface,var(--bg)); color:var(--text); text-align:left; font:inherit; font-size:12px; line-height:1.4; overflow-wrap:anywhere; cursor:pointer; }
 .collaboration-graph-node:hover { background:var(--surface-subtle); }

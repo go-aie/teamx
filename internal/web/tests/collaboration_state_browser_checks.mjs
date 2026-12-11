@@ -45,6 +45,24 @@ export async function checkCollaborationStates({page,api,refresh,name,output,wid
   assert.equal(edges.find(e=>e.from==='12'&&e.to==='13').state,'satisfied');
   assert.ok(edges.filter(e=>e.from==='15').every(e=>e.state==='pending'&&e.dash!=='none'));
   assert.ok(edges.every(e=>e.color===e.arrow&&e.animation==='none'),'arrows match lines; dependency lines never animate');
+  const checkArrows=async()=>{
+    const geometry=await page.locator('.collaboration-graph-content > svg > path').evaluateAll(paths=>paths.map(p=>{
+      const marker=document.querySelector(p.getAttribute('marker-end').slice(4,-1)),matrix=p.getScreenCTM(),scale=Math.hypot(matrix.a,matrix.b);
+      const length=p.getTotalLength(),end=p.getPointAtLength(length),behind=p.getPointAtLength(length-5);
+      const target=[...document.querySelectorAll('.collaboration-graph-node')].find(n=>n.dataset.taskKey===p.dataset.to);
+      const weight=marker.markerUnits.baseVal===SVGMarkerElement.SVG_MARKERUNITS_STROKEWIDTH?parseFloat(getComputedStyle(p).strokeWidth):1;
+      const width=marker.markerWidth.baseVal.value*weight,height=marker.markerHeight.baseVal.value*weight;
+      const arrow=marker.firstChild.getBBox(),offset=(arrow.x+arrow.width-marker.refX.baseVal.value)/marker.viewBox.baseVal.width*width;
+      const tip=new DOMPoint(end.x+offset,end.y).matrixTransform(matrix),box=target.getBoundingClientRect();
+      return {width,height,offset,dy:end.y-behind.y,dx:end.x-behind.x,gap:(box.left-tip.x)/scale,ratio:height/parseFloat(getComputedStyle(p).strokeWidth),cap:getComputedStyle(p).strokeLinecap};
+    }));
+    assert.equal(new Set(geometry.map(g=>`${g.width},${g.height}`)).size,1,'arrows keep equal sizes across line weights and states');
+    assert.ok(geometry.every(g=>Math.abs(g.dy)<.01&&g.dx>4.9),'curves approach every arrow horizontally');
+    assert.ok(geometry.every(g=>g.offset>=g.width&&g.cap==='butt'),'shafts stop at arrow bases and cannot protrude through tips');
+    assert.ok(geometry.every(g=>g.ratio>4),'arrowheads stay distinct from emphasized line weights');
+    assert.ok(geometry.every(g=>g.gap>2&&g.gap<4),'arrow tips leave a small gap before the card border');
+  };
+  await checkArrows();
   assert.notEqual((await surface(graphNode(15))).border,(await surface(graphNode(17))).border);
   assert.notEqual((await surface(graphNode(12))).background,(await surface(graphNode(17))).background);
   assert.equal(await graphNode(15).locator('[data-moving=true]').count(),1);
@@ -55,6 +73,7 @@ export async function checkCollaborationStates({page,api,refresh,name,output,wid
   const before=await positions();
   await page.locator('#graph-collaboration-task-15-open').focus();
   assert.equal(await page.locator('svg > path[data-emphasized=true]').count(),2,'keyboard focus reveals successors');
+  await checkArrows();
   await page.locator('#collaboration-tasks-tab').focus();
   assert.equal(await page.locator('svg > path[data-emphasized=true]').count(),0);
   if(width>=640){
@@ -68,6 +87,17 @@ export async function checkCollaborationStates({page,api,refresh,name,output,wid
   await page.locator('.collaboration-graph-viewport').click({position:{x:8,y:8}});
   assert.equal(await page.locator('svg > path[data-emphasized=true]').count(),0,'clearing selection restores ordinary dependency lines');
   await page.screenshot({path:resolve(output,`${name}-states-topology.png`)});
+  if(width>=640){
+    for(let i=0;i<6;i++)await page.getByRole('button',{name:'放大',exact:true}).click();
+    assert.equal(await page.locator('.collaboration-graph-scale').textContent(),'200%');await checkArrows();
+    await graphNode(15).scrollIntoViewIfNeeded();
+    await page.locator('.collaboration-graph-viewport').evaluate(n=>n.scrollLeft=0);
+    await page.screenshot({path:resolve(output,`${name}-arrows-200.png`)});
+    await page.locator('#graph-collaboration-task-12-open').evaluate(n=>n.focus({preventScroll:true}));await checkArrows();
+    await page.screenshot({path:resolve(output,`${name}-arrows-200-emphasized.png`)});
+    await page.locator('#collaboration-tasks-tab').focus();
+    await page.getByRole('button',{name:'适应视图',exact:true}).click();
+  }
   states[3].runtime_state='queued';await refresh();
   assert.equal(await graphNode(15).locator('[data-moving=true]').count(),0);
   states[0].freshness={stale:true};await refresh();
