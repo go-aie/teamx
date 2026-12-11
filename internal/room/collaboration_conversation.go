@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
@@ -15,10 +16,11 @@ import (
 // original human request. It receives no cross-Room member/control authority.
 type collaborationConversationRequest struct {
 	ServiceInfo
-	Caller      Caller                 `json:"caller"`
-	OperationID string                 `json:"operation_id,omitempty"`
-	Input       collaborationSelection `json:"input"`
-	TaskURL     string                 `json:"task_url,omitempty"`
+	Caller        Caller                 `json:"caller"`
+	OperationID   string                 `json:"operation_id,omitempty"`
+	Input         collaborationSelection `json:"input"`
+	TaskURL       string                 `json:"task_url,omitempty"`
+	IntegrationID string                 `json:"integration_id,omitempty"`
 }
 
 func (m *roomManager) collaborationConversation(ctx context.Context, req collaborationConversationRequest, action string) (result any, resultErr error) {
@@ -76,6 +78,17 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 	}
 	m.mu.Unlock()
 	req.Input.Source = req.RoomIdentity
+	if action == "launch" {
+		var pending any
+		req, pending, err = m.resolveCollaborationLaunchInput(ctx, req, human, epoch)
+		if err != nil || pending != nil {
+			return pending, err
+		}
+		req, err = m.resolveCollaborationLaunchIntegration(ctx, req, human, epoch)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if req.Input.CodePolicy != nil && !(action == "launch" && (req.Input.ConfirmStart || req.Input.Integration == (taskapi.TaskRef{}))) {
 		req.Input.Source = req.RoomIdentity
 		report, err := m.inspectCollaborationCode(ctx, req.Input, human, epoch)
@@ -124,7 +137,7 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 		}
 		return preview, nil
 	}
-	if req.TaskURL != "" || req.Input.TeamID != "" || req.Input.LeadRole != "" || len(req.Input.WorkerRoles) != 0 {
+	if req.Input.TeamID != "" || req.Input.LeadRole != "" || len(req.Input.WorkerRoles) != 0 {
 		return nil, ErrRequest // Conversation starts use built-in responsibilities.
 	}
 	req.Input.Source = req.RoomIdentity
@@ -162,12 +175,6 @@ func (m *roomManager) launchCollaborationFromSource(ctx context.Context, req col
 	if readErr != nil {
 		return nil, readErr
 	}
-	if !historical {
-		req.Input, err = m.resolveCollaborationDefaults(ctx, req.Input, human, epoch)
-		if err != nil {
-			return nil, err
-		}
-	}
 	// Even an initialization/Workspace/control error may follow a catalog save.
 	// Re-read only the original receipt, never the create recovery path.
 	launchStage := "room_creation"
@@ -194,11 +201,16 @@ func (m *roomManager) launchCollaborationFromSource(ctx context.Context, req col
 		}
 		if resultErr != nil {
 			var preflight *collaborationRepositoryPreflightError
-			if !found && readErr == nil && errors.As(resultErr, &preflight) {
+			var unsupported *collaboration.CodePolicyUnsupported
+			if !found && readErr == nil && (errors.As(resultErr, &preflight) || errors.As(resultErr, &unsupported)) {
 				launchStage = "repository_preflight"
+				if unsupported != nil {
+					launchStage = "code_preflight"
+					v.Blocker = "code_policy_unsupported"
+				}
 				v.Status = "not_applied"
 				v.Effects = collaborationLaunchEffects{Lead: "not_started", Room: "not_started", Workspace: "not_started", Dispatch: "not_started"}
-				v.NextAction = "Resolve the repository prerequisite under the original human authorization, then retry the same launch ID and input. No Room or Workspace was created."
+				v.NextAction = "Report the prerequisite blocker now and finish the source turn. No Room or Workspace was created; do not poll launch-status or retry unchanged prerequisites. After an authorized repair, retry the same launch ID and input."
 			}
 			v.FailedStage = launchStage
 			var diagnostic *requestDiagnostic
@@ -220,6 +232,12 @@ func (m *roomManager) launchCollaborationFromSource(ctx context.Context, req col
 			result = v
 		}
 	}()
+	if !historical {
+		req.Input, err = m.resolveCollaborationDefaults(ctx, req.Input, human, epoch)
+		if err != nil {
+			return nil, err
+		}
+	}
 	room, err := m.createCollaboration(ctx, collaborationCreateRequest{ServiceEpoch: epoch, Caller: human, CreateID: req.OperationID, collaborationSelection: req.Input})
 	if err != nil {
 		return nil, fmt.Errorf("create linked collaboration: %w", err)

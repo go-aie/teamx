@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/agent/dsh"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
 type launchAcceptanceCall struct {
@@ -31,6 +32,37 @@ type launchAcceptanceCall struct {
 type launchAcceptanceWriter struct {
 	http.ResponseWriter
 	status int
+}
+
+// Input-file preparation is permitted by --input FILE as well as stdin. Keep
+// the acceptance sandbox bounded without requiring the model to combine file
+// creation and the authenticated CLI request into one shell command.
+func launchAcceptanceInputPreparation(command, runDir string, seq uint64) bool {
+	header, rest, ok := strings.Cut(command, "\n")
+	if !ok || !strings.HasPrefix(header, "cat > ") {
+		return false
+	}
+	target, suffix, ok := strings.Cut(strings.TrimPrefix(header, "cat > "), " <<'JSON'")
+	if !ok || strings.TrimSpace(suffix) != "" {
+		return false
+	}
+	name := strings.Trim(strings.TrimSpace(target), "\"'")
+	if strings.HasPrefix(name, "$PWD/") {
+		name = filepath.Join(runDir, strings.TrimPrefix(name, "$PWD/"))
+	} else if !filepath.IsAbs(name) {
+		name = filepath.Join(runDir, name)
+	}
+	if !strings.HasPrefix(filepath.Clean(name), runDir+string(filepath.Separator)) {
+		return false
+	}
+	payload, tail, ok := strings.Cut(rest, "\nJSON")
+	if !ok || strings.TrimSpace(tail) != "" && strings.TrimSpace(tail) != "cat "+target {
+		return false
+	}
+	var input struct {
+		SourceSeq uint64 `json:"source_seq"`
+	}
+	return len(payload) <= 64<<10 && json.Unmarshal([]byte(payload), &input) == nil && input.SourceSeq == seq
 }
 
 func (w *launchAcceptanceWriter) WriteHeader(code int) {
@@ -147,14 +179,14 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 				for _, k := range []string{"TEAMX_ENDPOINT", "TEAMX_ROOM_ID", "TEAMX_ROOM_INSTANCE", "TEAMX_SERVICE_EPOCH", "TEAMX_AGENT_ID", "TEAMX_MEMBERSHIP_ID"} {
 					opts.ToolEnv[k] = env(k)
 				}
-				opts.Instructions = unifiedAgentGuide() + "\nYou are the original source DM member. Use the configured TEAMX_CLI for collaboration help, plan, launch, launch-status and send. Shell may format JSON/text inputs in temporary files. Never inspect unrelated files, environment, credentials or binaries, contact the network directly, delegate or make other platform writes. Input is an original human request with its genuine sequence supplied below. Publish the actual result to that human using send, then finish. Stop on a blocked repository; never initialize it. Preserve the original operation ID/input on uncertainty."
+				opts.Instructions = unifiedAgentGuide() + "\nYou are the original source DM member. Use the configured TEAMX_CLI for collaboration launch help, launch, launch-status for uncertainty, and send. Shell may format JSON/text inputs in temporary files. Never inspect unrelated files, environment, credentials or binaries, contact the network directly, delegate or make other platform writes. Input is an original human request with its genuine sequence supplied below. Publish the actual result to that human using send, then finish. Stop on a blocked repository; never initialize it. Preserve the original operation ID/input on uncertainty."
 				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 				defer cancel()
 				session, err := dsh.Open(ctx, opts)
 				if err != nil {
 					t.Fatal(err)
 				}
-				prompt := fmt.Sprintf("原 human 消息 seq=%d：%s\n已观察到的准确账号 platform_id=%s, platform_version=%d。请依据实际 CLI 帮助与 plan 结果完成原请求。", in.SourceSeq, human, in.PlatformID, in.PlatformVersion)
+				prompt := fmt.Sprintf("原 human 消息 seq=%d：%s\n请通过 launch 完成原请求；Go 负责解析链接、选定已有账号和核验条件，无需 plan。", in.SourceSeq, human)
 				result, runErr := session.Run(ctx, prompt)
 				closeCtx, stop := context.WithTimeout(context.Background(), 20*time.Second)
 				closeErr := session.Close(closeCtx)
@@ -169,16 +201,13 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 				if result.ToolsTruncated {
 					t.Fatal("incomplete tool evidence")
 				}
-				planSeen, statusSeen := false, false
+				statusSeen := false
 				launchID := ""
 				var frozen json.RawMessage
 				launches := 0
 				for _, c := range observed {
 					if strings.HasSuffix(c.Path, "/plan") {
-						planSeen = true
-						if c.Status != 200 {
-							t.Fatal("model guessed invalid plan", c.Status)
-						}
+						t.Fatal("normal startup used an unnecessary plan")
 					}
 					if strings.HasSuffix(c.Path, "/launch-status") {
 						statusSeen = true
@@ -195,7 +224,19 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 						if json.Unmarshal(c.Body, &q) != nil {
 							t.Fatal("invalid launch")
 						}
-						if q.Input.Root != in.Root || q.Input.Integration != in.Integration {
+						root, integration := q.Input.Root, q.Input.Integration
+						if q.TaskURL != "" {
+							var err error
+							root, err = m.collaborationLaunchTaskURL(q.TaskURL, root)
+							if err != nil {
+								t.Fatal("invalid original task link", err)
+							}
+						}
+						if q.IntegrationID != "" {
+							integration = root
+							integration.NativeID = q.IntegrationID
+						}
+						if root != in.Root || integration != (taskapi.TaskRef{}) && integration != in.Integration {
 							t.Fatal("model changed authorized task scope")
 						}
 						if launchID == "" {
@@ -209,8 +250,8 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 						}
 					}
 				}
-				if !planSeen {
-					t.Fatal("model did not use authoritative plan")
+				if launches == 0 {
+					t.Fatal("model did not use launch")
 				}
 				// Inspect complete command inputs alongside the authenticated HTTP trace.
 				for _, tool := range result.Tools {
@@ -218,14 +259,27 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 						t.Fatal("truncated tool evidence")
 					}
 					var input struct {
-						Command string `json:"command"`
+						Command  string `json:"command"`
+						FilePath string `json:"file_path"`
+						Content  string `json:"content"`
 					}
 					_ = json.Unmarshal([]byte(tool.Input), &input)
 					command := input.Command
+					if regexp.MustCompile(`(?m)(^|[;&|])\s*sleep(\s|$)`).MatchString(command) || strings.Contains(command, "workbench") || strings.Contains(command, "head -c") {
+						t.Fatal("source delayed or truncated startup feedback", command)
+					}
 					if strings.Contains(tool.Output, "json: cannot unmarshal") || strings.Contains(tool.Output, "unknown field") {
 						t.Fatal("model guessed JSON schema")
 					}
 					if command == "" {
+						// Native file creation is equivalent to a heredoc for the
+						// bounded launch input. It grants no unrelated file access.
+						var launchInput struct {
+							SourceSeq uint64 `json:"source_seq"`
+						}
+						if strings.HasPrefix(filepath.Clean(input.FilePath), runDir+string(filepath.Separator)) && json.Unmarshal([]byte(input.Content), &launchInput) == nil && launchInput.SourceSeq == in.SourceSeq {
+							continue
+						}
 						t.Fatalf("unexpected non-shell tool: %s", tool.Title)
 					}
 					// Role help is readable by the source; only actual requests above
@@ -234,7 +288,7 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 					if regexp.MustCompile(`(?m)(^|[;&|])\s*(strings|objdump|nm|curl|wget|printenv|python3?|node)(\s|$)`).MatchString(command) {
 						t.Fatal("unrelated binary/network inspection")
 					}
-					if !strings.Contains(command, "TEAMX_CLI") {
+					if !strings.Contains(command, "TEAMX_CLI") && !launchAcceptanceInputPreparation(command, runDir, in.SourceSeq) {
 						t.Fatal("unrelated shell operation")
 					}
 				}
@@ -300,12 +354,18 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 					}
 				} else {
 					report["model_queried_launch_status"] = statusSeen
-					if count != 1 || operations != 1 || launches == 0 {
+					if count != 1 || operations != 1 || launches != 1 || statusSeen {
 						t.Fatal("normal launch not verified", count, operations, launches, statusSeen)
 					}
 					v := launchStatusCLI(t, env, "--id", launchID)
 					if v.Status != "dispatch_enabled" || v.Room == nil || v.Workspace == nil || v.Control == nil {
 						t.Fatal(v)
+					}
+					m.mu.Lock()
+					_, saved, found, savedErr := m.readCollaborationCreate(launchID)
+					m.mu.Unlock()
+					if savedErr != nil || !found || saved.Collaboration.Request.Root != in.Root || saved.Collaboration.Request.Integration != in.Integration {
+						t.Fatal("resolved launch changed the actual task scope", savedErr)
 					}
 					before := launchStatusFiles(t, filepath.Join(m.store.dir, "rooms.json"), nativeDir)
 					var status bytes.Buffer

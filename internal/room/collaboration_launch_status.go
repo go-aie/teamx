@@ -51,6 +51,8 @@ type collaborationLaunchEffects struct {
 }
 
 type collaborationLaunchView struct {
+	Missing     []string                       `json:"missing_fields,omitempty"`
+	Selection   *collaborationLaunchSelection  `json:"selection,omitempty"`
 	Startup     *collaborationStartup          `json:"startup,omitempty"`
 	Deletion    *collaborationDeletionView     `json:"deletion,omitempty"`
 	End         *collaborationLaunchEnd        `json:"end,omitempty"`
@@ -68,6 +70,11 @@ type collaborationLaunchView struct {
 	Effects     collaborationLaunchEffects     `json:"effects"`
 	Query       collaborationLaunchStatusQuery `json:"query"`
 	NextAction  string                         `json:"next_action"`
+}
+
+type collaborationLaunchSelection struct {
+	OperationID string `json:"operation_id"`
+	Status      string `json:"status"`
 }
 
 type collaborationLaunchEnd struct {
@@ -246,7 +253,7 @@ func (m *roomManager) collaborationLaunchViewLocked(e roomIndexEntry, c managedR
 		}
 	}
 	if v.Status == "dispatch_enabled" {
-		v.NextAction = "Dispatch admission is saved; this does not establish task completion."
+		v.NextAction = "Report that collaboration started and send room_link verbatim now, then finish the source turn. The linked Room lead owns worker startup and progress. Do not sleep, poll or inspect native workbench to wait for a worker. Dispatch admission does not establish task completion."
 		if v.Lead != nil && v.Lead.Blocker != "" {
 			v.Blocker = v.Lead.Blocker
 			v.NextAction = "Dispatch was enabled, but the lead tool now requires explicit repair through member platform configuration. Launch replay never restores revoked tools."
@@ -413,6 +420,24 @@ func (m *roomManager) collaborationLaunchStatus(ctx context.Context, req collabo
 			continue
 		}
 		matches.Launches = append(matches.Launches, v)
+	}
+	// Account selection precedes any execution reservation. Recover its existing
+	// card from the original launch ID without creating cards or querying accounts.
+	if req.OperationID != "" && len(matches.Launches) == 0 {
+		selections, err := m.platformSelectionsLocked()
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range selections {
+			if s.Input.Kind != "account" || s.ID != collaborationLaunchAccountID(req.OperationID, s.Input.Origin) {
+				continue
+			}
+			message, messageErr := roomHumanMessage(snapshot, s.Source.Seq)
+			if s.MemberIdentity != (MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}) || messageErr != nil || message.Author != s.Source.Author || !visibleSource(s.Source.Seq) {
+				return nil, ErrIdentity
+			}
+			return collaborationLaunchAccountChoice(collaborationConversationRequest{OperationID: req.OperationID, Input: collaborationSelection{SourceSeq: s.Source.Seq}}, s), nil
+		}
 	}
 	if req.OperationID != "" {
 		return nil, ErrIdentity

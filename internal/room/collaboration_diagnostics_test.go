@@ -45,7 +45,7 @@ func TestCollaborationStdinHelpExamplesThroughAuthenticatedCLI(t *testing.T) {
 	replace := strings.NewReplacer("https://scion.example", in.Root.Instance, "owner/repository", in.Root.Scope, "PLATFORM_ID", in.PlatformID,
 		`"source_seq":1`, fmt.Sprintf(`"source_seq":%d`, in.SourceSeq), `"source_seq": 1`, fmt.Sprintf(`"source_seq": %d`, in.SourceSeq),
 		`"platform_version":1`, fmt.Sprintf(`"platform_version":%d`, in.PlatformVersion), `"platform_version": 1`, fmt.Sprintf(`"platform_version": %d`, in.PlatformVersion),
-		`"native_id":"2"`, `"native_id":"`+in.Root.NativeID+`"`, `"native_id":"3"`, `"native_id":"`+in.Integration.NativeID+`"`, "/issues/2", "/issues/"+in.Root.NativeID)
+		`"native_id":"2"`, `"native_id":"`+in.Root.NativeID+`"`, `"native_id":"3"`, `"native_id":"`+in.Integration.NativeID+`"`, `"integration_id": "3"`, `"integration_id": "`+in.Integration.NativeID+`"`, "/issues/2", "/issues/"+in.Root.NativeID)
 	for _, action := range []string{"plan", "launch"} {
 		t.Run(action, func(t *testing.T) {
 			help, _ := collaborationHelpText(action)

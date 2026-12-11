@@ -19,9 +19,9 @@ end (source Agent): explicit new human instruction from the original launch auth
 delete (source Agent): a separate explicit deletion instruction from the original human author may end and permanently delete the exact linked target. Read delete --help. Keep its own stable operation ID, original input and first revision. Only deletion.deleted with deleted_at confirms removal. A capability question, pause or end alone never authorizes deletion. Existing unknown-outcome gates remain with the operator.
 launch-status (source Agent): --id LAUNCH_ID or --source-seq START_SEQ reads saved linked Room/Workspace/lead-preparation/control and deletion receipts, including after target removal. No input, remote check, runtime startup or recovery. Only deletion.deleted with deleted_at confirms deletion; a deleted result has no Room link. Multiple historical matches are listed without choosing one. Never relaunch a deleting/deleted original launch.
 overview (lead only): reads this collaboration's frozen scope, tasks, assignment IDs and deliveries from existing service state. No input or human source_seq is required. progress contains shared task stages, runtime states, reasons, next owners, leaf counts and source/dispatch freshness; native state, delivery and model runtime are separate facts. Stale observations never establish completion.
---input FILE|- accepts a file path or stdin, never inline JSON. Use plan --help and launch --help for complete TaskRef/stdin examples. TaskRef contains provider, instance, scope and native_id (string); obtain exact values from the selected task source.
-plan (source Agent): JSON input {"source_seq":N} lists available task connections and current Workspace. Add platform_id/platform_version plus root: TASK_REF or task_url: "original link" to read the authoritative scope. It creates no Room or workers. Read task_readiness and repository_readiness separately; repository_readiness includes verified branch/changeset or an accurate blocker. Readiness is an observation and launch rechecks it.
-launch (source Agent): requires --id STABLE_ID and JSON input {"source_seq":N,"platform_id":"...","platform_version":N,"root":TASK_REF,"integration":TASK_REF,"max_parallel_workers":3}. Use only an explicit human request to start this scope; ask only for missing facts. Default built-in lead/workers need no team or role. Defaults publish task/* branches only, without merge/deployment. Optional name, branch_scope, operation_scope refine the authorized request. The source identity is bound, not supplied by the Agent. The lead receives the selected platform tool after Workspace preparation and before dispatch. A lead_preparation_blocked result retains the Room and exact member configuration target. Reuse ID and exact payload while workspace_running or on uncertainty; failures can follow Room creation. dispatch_enabled confirms dispatch was enabled, not task completion. dispatch_paused/ended report later saved human controls; replay never undoes them. No authority to control unrelated Rooms is granted.
+--input FILE|- accepts a file path or stdin, never inline JSON. Use launch --help for the normal startup entry and stdin example. plan is optional preview/diagnosis. TaskRef contains provider, instance, scope and native_id (string); obtain exact values from the selected task source.
+plan (source Agent, optional read-only preview/diagnosis): discovers task connections/current Workspace or inspects a task scope. Not required before launch. It creates no Room or workers; readiness is an observation, not startup authorization.
+launch (source Agent): --id STABLE_ID and JSON input {"source_seq":N,"task_url":"original Epic/task link"}. The normal startup entry; no plan required. Go resolves account/task/defaults and checks prerequisites. needs_input uses conversation/account cards; awaiting_confirmation uses the original startup card. dispatch_enabled means immediately send room_link and finish; do not sleep, poll or wait for workers. Worker progress belongs to the linked Room. Pending/failure retains the same ID/input and actual Room; query launch-status before recovery. Built-in roles need no team selection. Read launch --help.
 constraints (operator): JSON input {"source_seq":N}, --revision is the current constraints revision (initially 0). Requires a fully settled global pause; source_seq must be the operator's saved public message. Replaces supplemental constraint context within the frozen scope; does not grant permissions. Retry the same --id and source on uncertainty.
 prepare-lead (operator): --id ORIGINAL_CREATE_ID --room COLLABORATION_ROOM prepares only the frozen lead's selected platform tool after Workspace preparation. The original control record keeps its receipt. Replays preserve revoked/disabled tools, pause and end; existing Rooms use member platform configuration for explicit repair. It grants no notifications, sibling tools or new action authorization.
 message|question|question_read|publish_question|reply accept JSON via --input and an exact --assignment.
@@ -128,7 +128,7 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 		if err != nil {
 			return err
 		}
-		return writeOutput(out, result)
+		return writeCollaborationLaunchOutput(out, result)
 	}
 	if provided["source-seq"] {
 		return invalidField("source-seq", "--source-seq is only used by launch-status; launch and plan obtain source_seq from --input")
@@ -320,7 +320,8 @@ func runCollaborationConversationCLI(ctx context.Context, action, endpoint, room
 	}
 	var body struct {
 		collaborationSelection
-		TaskURL string `json:"task_url,omitempty"`
+		TaskURL       string `json:"task_url,omitempty"`
+		IntegrationID string `json:"integration_id,omitempty"`
 	}
 	decoder := json.NewDecoder(io.LimitReader(reader, 64<<10))
 	decoder.DisallowUnknownFields()
@@ -339,9 +340,12 @@ func runCollaborationConversationCLI(ctx context.Context, action, endpoint, room
 		return ErrIdentity
 	}
 	var result json.RawMessage
-	err = client.request(ctx, "/v1/collaboration/"+action, collaborationConversationRequest{ServiceInfo: identity.ServiceInfo, Caller: identity.Caller, OperationID: id, Input: body.collaborationSelection, TaskURL: body.TaskURL}, &result)
+	err = client.request(ctx, "/v1/collaboration/"+action, collaborationConversationRequest{ServiceInfo: identity.ServiceInfo, Caller: identity.Caller, OperationID: id, Input: body.collaborationSelection, TaskURL: body.TaskURL, IntegrationID: body.IntegrationID}, &result)
 	if err != nil {
 		return err
+	}
+	if action == "launch" {
+		return writeCollaborationLaunchOutput(out, result)
 	}
 	return writeOutput(out, result)
 }

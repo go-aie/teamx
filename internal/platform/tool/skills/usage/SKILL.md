@@ -32,15 +32,22 @@ an account or action is ready; a general introduction needs no tool inventory.
   report the saved state without inventing a link. Preserve the original ID and Room through pending preparation,
   failure or lost responses. The source association returns to that existing
   collaboration after refresh. Use
-  `"$TEAMX_CLI" collaboration plan --help` and
-  `"$TEAMX_CLI" collaboration launch --help` for TaskRef and stdin examples, including scope array types and defaults.
-  Keep the requested root separate from its final integration task.
+  `"$TEAMX_CLI" collaboration launch --help` for the single normal startup entry.
+  Launch with the original human source_seq, stable ID and original task_url or
+  known exact root; no preliminary plan is required. If the human names the final task, use integration_id as its exact native number string (e.g. "28" for #28); Go resolves the TaskRef within the original scope. Go resolves identities,
+  account, defaults and unique integration, and checks scope/repository/capabilities.
   `--input` accepts a file path or `-` for stdin, never inline JSON.
-  Built-in lead/workers are
-  created on demand; no team template or occupational role is required. Read the
-  Epic scope first, reuse known connections/Workspace, and ask only for missing
-  choices. Launch requires explicit startup intent and the original human
-  source_seq. Publishing task branches does not authorize merge/deployment.
+  needs_input names missing user facts and may create an existing account card;
+  after its result, continue the original launch ID/input. awaiting_confirmation
+  points to the original startup card; the human completes remaining scope choices.
+  Do not ask for internal policy/connection versions or reconstruct code_policy.
+  Read launch output directly: no head, character slicing or custom Python filter.
+  On dispatch_enabled, send the startup confirmation and exact room_link now,
+  then finish. Worker startup and progress belong to the linked Room and its lead.
+  Do not sleep, poll or inspect native issues/workbench to wait for workers.
+  plan is optional read-only preview/diagnosis, not a startup prerequisite.
+  Built-in lead/workers are created on demand; no team template is required.
+  Publishing task branches does not authorize merge/deployment.
   Existing custom teams remain optional in More Settings. The linked Room keeps
   public discussion with its lead and directed worker records in Tasks and
   Collaboration.
@@ -52,7 +59,9 @@ an account or action is ready; a general introduction needs no tool inventory.
   uncertainty. Read `"$TEAMX_CLI" collaboration launch-status --id ORIGINAL_ID`
   (or `--source-seq SEQ` if the ID is lost) for saved Room/Workspace/lead-preparation/dispatch
   results. The query never resumes creation, starts a runtime or checks the
-  platform; use plan for fresh repository facts. Inspect multiple historical
+  platform; use plan for an explicitly requested fresh preview/diagnosis.
+  A known not_applied result with all effects not_started needs only a blocker
+  report; do not poll status or retry unchanged prerequisites. Inspect multiple historical
   matches separately without choosing, merging or deleting automatically.
   The same human message, platform and task root admit one launch; changing
   ID/name/options returns the original reference without resuming it. Use the
@@ -205,7 +214,7 @@ an external write.
 
 
 For explicit code-policy collaboration, keep the task, code repository and review
-bindings independent. Read plan's summary/sources/missing/steps and report every
+bindings independent. For an explicitly requested read-only preview, inspect plan's summary/sources/missing/steps and report every
 blocker, including target_protection_unsupported and
 safe_task_completion_unsupported separately. Source resolution or isolated
 component coverage does not make full launch available. Preserve the requested

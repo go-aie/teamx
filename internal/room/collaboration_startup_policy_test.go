@@ -93,8 +93,8 @@ func TestCollaborationDefaultCodePolicyAuthenticatedCLI(t *testing.T) {
 		if err := runCollaborationCLI(t.Context(), []string{"launch", "--id", "confirm-code-cli"}, bytes.NewReader(raw), &out, io.Discard, env); err != nil {
 			t.Fatal(err)
 		}
-		var card collaborationStartup
-		if err := json.Unmarshal(out.Bytes(), &card); err != nil || card.Status != "waiting" || card.SourceAuthor != humanCaller.Author || card.Version != 1 || card.MembershipID != env("TEAMX_MEMBERSHIP_ID") {
+		var card collaborationLaunchView
+		if err := json.Unmarshal(out.Bytes(), &card); err != nil || card.Status != "awaiting_confirmation" || card.Selection == nil || card.Selection.OperationID != "confirm-code-cli" || card.Startup != nil {
 			t.Fatal(err, out.String())
 		}
 	}
@@ -103,7 +103,7 @@ func TestCollaborationDefaultCodePolicyAuthenticatedCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	var status collaborationLaunchView
-	if err := json.Unmarshal(out.Bytes(), &status); err != nil || status.Status != "awaiting_confirmation" || status.Startup == nil || status.Startup.ID != "confirm-code-cli" || status.Room != nil {
+	if err := json.Unmarshal(out.Bytes(), &status); err != nil || status.Status != "awaiting_confirmation" || status.Selection == nil || status.Selection.OperationID != "confirm-code-cli" || status.Room != nil {
 		t.Fatal("lost card receipt cannot be recovered read-only", err, out.String())
 	}
 	out.Reset()
