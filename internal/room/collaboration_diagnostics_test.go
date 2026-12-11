@@ -61,7 +61,13 @@ func TestCollaborationStdinHelpExamplesThroughAuthenticatedCLI(t *testing.T) {
 			args := strings.Fields(lines[len(lines)-1])
 			var out bytes.Buffer
 			if err := runCLIWithCatalog(t.Context(), args[1:], strings.NewReader(replace.Replace(body)), &out, io.Discard, env, m.platformCatalog); err != nil {
+				if action == "launch" && strings.Contains(err.Error(), "code_policy_unsupported") {
+					return
+				}
 				t.Fatal(err, out.String())
+			}
+			if action == "launch" {
+				t.Fatal("default code example bypassed unsupported workflow gates", out.String())
 			}
 			var result map[string]json.RawMessage
 			if err := json.Unmarshal(out.Bytes(), &result); err != nil {

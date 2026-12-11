@@ -23,6 +23,9 @@ type managedCollaboration struct {
 }
 
 type collaborationSelection struct {
+	DeliveryMode       string                    `json:"delivery_mode,omitempty"`
+	TargetBranch       string                    `json:"target_branch,omitempty"`
+	ConfirmStart       bool                      `json:"confirm_start,omitempty"`
 	CodePolicy         *collaboration.CodePolicy `json:"code_policy,omitempty"`
 	Source             RoomIdentity              `json:"source"`
 	SourceSeq          uint64                    `json:"source_seq"`
@@ -215,6 +218,32 @@ func (m *roomManager) checkCollaborationSource(req collaborationCreateRequest) e
 }
 
 func (m *roomManager) createCollaboration(ctx context.Context, req collaborationCreateRequest) (roomSummary, error) {
+	m.mu.Lock()
+	if err := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller); err != nil {
+		m.mu.Unlock()
+		return roomSummary{}, err
+	}
+	if req.ConfirmStart {
+		m.mu.Unlock()
+		return roomSummary{}, &requestDiagnostic{cause: ErrConflict, Reason: "startup_confirmation_required", Outcome: "not_applied", Message: "请先在源会话的协作启动卡片确认交付范围。", Hint: "Use collaboration launch with confirm_start=true, or the human startup card endpoint; create cannot skip confirmation."}
+	}
+	if err := m.checkCollaborationStartupIntentLocked(req); err != nil {
+		m.mu.Unlock()
+		return roomSummary{}, err
+	}
+	_, saved, found, savedErr := m.readCollaborationCreate(req.CreateID)
+	historical := found && savedErr == nil && saved.Collaboration.Request.CodePolicy == nil && saved.Collaboration.Request.DeliveryMode == ""
+	m.mu.Unlock()
+	if savedErr != nil {
+		return roomSummary{}, savedErr
+	}
+	var resolveErr error
+	if !historical {
+		req.collaborationSelection, resolveErr = m.resolveCollaborationDefaults(ctx, req.collaborationSelection, req.Caller, req.ServiceEpoch)
+	}
+	if resolveErr != nil {
+		return roomSummary{}, resolveErr
+	}
 	if req.CodePolicy != nil {
 		m.mu.Lock()
 
@@ -330,6 +359,9 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 	if err := m.checkCollaborationLaunchIntent(req); err != nil {
 		return roomSummary{}, err
 	}
+	if err := m.checkCollaborationStartupIntentLocked(req); err != nil {
+		return roomSummary{}, err
+	}
 	if m.busy {
 		return roomSummary{}, ErrBusy
 	}
@@ -436,6 +468,12 @@ func (m *roomManager) serveCollaboration(w http.ResponseWriter, r *http.Request)
 	var result any
 	var err error
 	switch r.URL.Path {
+	case "/v1/collaboration/startup", "/v1/collaboration/startup-confirm", "/v1/collaboration/startup-cancel":
+		var req collaborationStartupRequest
+		if !decodeToolRequest(w, r, &req) {
+			return
+		}
+		result, err = m.controlCollaborationStartup(r.Context(), req, strings.TrimPrefix(r.URL.Path, "/v1/collaboration/"))
 	case "/v1/collaboration/source-delete":
 		var req collaborationSourceEndRequest
 		if !decodeToolRequest(w, r, &req) {

@@ -81,7 +81,7 @@ mode=open(root+'/mode').read()`, 1)
 	root := taskapi.TaskRef{Provider: "scion", Instance: c.URL, Scope: "fixture/repo", NativeID: "1"}
 	integration := root
 	integration.NativeID = "2"
-	return m, collaborationCreateRequest{ServiceEpoch: m.epoch, Caller: humanCaller, CreateID: "collaboration-create", collaborationSelection: collaborationSelection{Source: source.RoomIdentity, SourceSeq: state.LatestSeq, TeamID: "software-development", LeadRole: "reviewer", WorkerRoles: []string{"developer"}, Name: "Scoped work", Root: root, Integration: integration, PlatformID: c.ID, PlatformVersion: c.Version, BranchScope: []string{"task/*"}, OperationScope: []string{"publish-task-branch"}}}, dir
+	return m, collaborationCreateRequest{ServiceEpoch: m.epoch, Caller: humanCaller, CreateID: "collaboration-create", collaborationSelection: collaborationSelection{DeliveryMode: "task_branch", Source: source.RoomIdentity, SourceSeq: state.LatestSeq, TeamID: "software-development", LeadRole: "reviewer", WorkerRoles: []string{"developer"}, Name: "Scoped work", Root: root, Integration: integration, PlatformID: c.ID, PlatformVersion: c.Version, BranchScope: []string{"task/*"}, OperationScope: []string{"publish-task-branch"}}}, dir
 }
 func createCollaborationRoom(t *testing.T, m *roomManager, req collaborationCreateRequest) roomSummary {
 	t.Helper()

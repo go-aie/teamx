@@ -202,10 +202,16 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 			}
 			selectionViews = append(selectionViews, view)
 		}
+		startups, err := m.collaborationStartupsLocked(req.RoomIdentity, req.Caller.ID)
+		if err != nil {
+			writeAPIError(w, err)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(struct {
-			Interactions []platformConnectInteractionView `json:"interactions"`
-			Selections   []platformSelectionView          `json:"selections"`
-		}{views, selectionViews})
+			Interactions   []platformConnectInteractionView `json:"interactions"`
+			Selections     []platformSelectionView          `json:"selections"`
+			Collaborations []collaborationStartup           `json:"collaborations"`
+		}{views, selectionViews, startups})
 		return
 	}
 	if (action != "cancel" && action != "authorize" && action != "configure" && action != "native-application" && action != "native-authorize" && action != "native-stop") || req.Version == 0 {

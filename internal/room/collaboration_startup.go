@@ -1,0 +1,429 @@
+package room
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+)
+
+// A startup card stores only the choice awaiting the original human. Execution
+// receipts, recovery, Workspace and dispatch stay with the original launch.
+type collaborationStartup struct {
+	Schema int `json:"schema"`
+	MemberIdentity
+	ID           string                       `json:"operation_id"`
+	SourceAuthor Author                       `json:"source_author"`
+	SourceSeq    uint64                       `json:"source_seq"`
+	CreatedAt    time.Time                    `json:"created_at"`
+	Version      uint64                       `json:"version"`
+	Status       string                       `json:"status"`
+	Initial      collaborationSelection       `json:"initial"`
+	Selection    collaborationSelection       `json:"selection"`
+	Tasks        []collaborationTaskView      `json:"tasks"`
+	Preflight    *collaboration.CodePreflight `json:"preflight,omitempty"`
+	Launch       *collaborationLaunchView     `json:"launch,omitempty"`
+	Blocker      string                       `json:"blocker,omitempty"`
+}
+
+type collaborationStartupRequest struct {
+	ServiceInfo
+	Caller             Caller                  `json:"caller"`
+	OperationID        string                  `json:"operation_id"`
+	Version            uint64                  `json:"version,omitempty"`
+	Input              *collaborationSelection `json:"input,omitempty"`
+	DeliveryMode       string                  `json:"delivery_mode,omitempty"`
+	TargetBranch       string                  `json:"target_branch,omitempty"`
+	Integration        taskapi.TaskRef         `json:"integration,omitempty"`
+	MaxParallelWorkers int                     `json:"max_parallel_workers,omitempty"`
+}
+
+func (m *roomManager) collaborationStartupPath(id string) string {
+	return filepath.Join(m.store.dir, "collaboration-startups", id+".json")
+}
+
+// A missing flag or different launch ID cannot bypass a human card already
+// attached to this exact source request. Cancellation ends that original intent.
+func (m *roomManager) checkCollaborationStartupIntentLocked(req collaborationCreateRequest) error {
+	startups, err := m.collaborationStartupsLocked(req.Source, req.Caller.ID)
+	if err != nil {
+		return err
+	}
+	for _, s := range startups {
+		if s.SourceSeq != req.SourceSeq || s.Initial.Root != req.Root {
+			continue
+		}
+		if s.ID != req.CreateID || s.Status == "waiting" || s.Status == "cancelled" {
+			return &requestDiagnostic{cause: ErrConflict, Reason: "startup_confirmation_required", Outcome: "not_applied", OperationID: s.ID, Message: "请在原协作启动卡片中确认交付范围；取消后需要新的明确启动请求。", Hint: "Use the original startup card. Do not change IDs or omit confirm_start to bypass the human decision."}
+		}
+		if err := m.checkCollaborationStartupOwnerLocked(s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *roomManager) checkCollaborationStartupOwnerLocked(s collaborationStartup) error {
+	svc, _ := m.runtimeServiceLocked(s.RoomIdentity)
+	if svc == nil {
+		return ErrIdentity
+	}
+	state, err := svc.store.LoadRoom()
+	if err != nil {
+		return err
+	}
+	for _, member := range state.Members {
+		if member.AgentID == s.AgentID && member.MembershipID == s.MembershipID && member.Participation != ParticipationWorker {
+			return nil
+		}
+	}
+	return ErrIdentity
+}
+func (m *roomManager) readCollaborationStartupLocked(id string) (collaborationStartup, error) {
+	var s collaborationStartup
+	if !safeMembershipID(id) {
+		return s, ErrRequest
+	}
+	if err := m.store.check(false); err != nil {
+		return s, err
+	}
+	info, err := os.Lstat(m.collaborationStartupPath(id))
+	if err != nil {
+		return s, err
+	}
+	if !info.Mode().IsRegular() {
+		return s, ErrInvalid
+	}
+	if err := readSnapshot(m.collaborationStartupPath(id), &s, 512<<10); err != nil {
+		return s, err
+	}
+	if s.Schema != 1 || s.ID != id || s.Version == 0 || s.SourceSeq == 0 || s.CreatedAt.IsZero() || s.SourceAuthor.Kind != "human" || !validText(s.SourceAuthor.ID) || !safeMembershipID(s.MembershipID) || s.Initial.Source != s.RoomIdentity || s.Initial.SourceSeq != s.SourceSeq || s.Selection.Source != s.RoomIdentity || s.Selection.SourceSeq != s.SourceSeq {
+		return s, ErrInvalid
+	}
+	if s.Selection.Root != s.Initial.Root || s.Selection.PlatformID != s.Initial.PlatformID || s.Selection.PlatformVersion != s.Initial.PlatformVersion {
+		return s, ErrIdentity
+	}
+	switch s.Status {
+	case "waiting", "accepted", "cancelled", "completed":
+	default:
+		return s, ErrInvalid
+	}
+	return s, nil
+}
+func (m *roomManager) saveCollaborationStartupLocked(s collaborationStartup) error {
+	if err := m.store.check(true); err != nil {
+		return err
+	}
+	if err := m.store.save(m.collaborationStartupPath(s.ID), s, 512<<10); err != nil {
+		return err
+	}
+	m.invalidateRoomLocked("interactions", s.MemberIdentity)
+	return nil
+}
+func (m *roomManager) collaborationStartupsLocked(room RoomIdentity, humanID string) ([]collaborationStartup, error) {
+	entries, err := os.ReadDir(filepath.Dir(m.collaborationStartupPath("unused")))
+	if errors.Is(err, os.ErrNotExist) {
+		return []collaborationStartup{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) > 1000 {
+		return nil, ErrCapacity
+	}
+	result := []collaborationStartup{}
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		s, err := m.readCollaborationStartupLocked(strings.TrimSuffix(entry.Name(), ".json"))
+		if err != nil {
+			return nil, err
+		}
+		if s.RoomIdentity == room && (humanID == "" || s.SourceAuthor.ID == humanID) {
+			result = append(result, s)
+		}
+	}
+	return result, nil
+}
+
+func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req collaborationConversationRequest, human Caller) (any, error) {
+	in := req.Input
+	in.Source = req.RoomIdentity
+	m.mu.Lock()
+	err := m.checkCollaborationHuman(m.epoch, human)
+	if err == nil {
+		err = m.checkCollaborationSource(collaborationCreateRequest{Caller: human, collaborationSelection: in})
+	}
+	if err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	if s, err := m.readCollaborationStartupLocked(req.OperationID); err == nil {
+		m.mu.Unlock()
+		if s.SourceAuthor != human.Author || s.RoomIdentity != req.RoomIdentity || !reflect.DeepEqual(s.Initial, in) {
+			return nil, ErrConflict
+		}
+		return s, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		m.mu.Unlock()
+		return nil, err
+	}
+	if err := m.checkCollaborationStartupIntentLocked(collaborationCreateRequest{CreateID: req.OperationID, Caller: human, collaborationSelection: in}); err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	_, _, found, err := m.readCollaborationCreate(req.OperationID)
+	if err != nil || found {
+		m.mu.Unlock()
+		if err == nil {
+			err = ErrConflict
+		}
+		return nil, err
+	}
+	svc, _ := m.runtimeServiceLocked(req.RoomIdentity)
+	snapshot, err := svc.store.LoadRoom()
+	owner := MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}
+	if req.Caller.Kind == "human" && err == nil {
+		for _, member := range snapshot.Members {
+			if member.Participation != ParticipationWorker {
+				owner.AgentID, owner.MembershipID = member.AgentID, member.MembershipID
+				break
+			}
+		}
+	}
+	epoch := m.epoch
+	m.mu.Unlock()
+	if err != nil || !safeMembershipID(owner.MembershipID) {
+		return nil, ErrIdentity
+	}
+	value, err := m.collaborationPreview(ctx, collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: req.RoomIdentity, ServiceEpoch: epoch, Caller: human}, PlatformID: in.PlatformID, PlatformVersion: in.PlatformVersion, Root: in.Root})
+	if err != nil {
+		return nil, err
+	}
+	preview := value.(collaborationPreviewView)
+	selection := in
+	selection.ConfirmStart = false
+	if selection.Integration == (taskapi.TaskRef{}) {
+		selection.Integration = defaultCollaborationIntegration(preview.Tasks)
+	}
+	if selection.MaxParallelWorkers == 0 {
+		selection.MaxParallelWorkers = collaboration.DefaultParallelWorkers
+	}
+	if selection.DeliveryMode == "" {
+		if source, ok := m.platformCatalog.TaskSource(in.Root.Provider); ok && source.DefaultCodeBindings != nil {
+			selection.DeliveryMode = "code"
+		} else {
+			selection.DeliveryMode = "task_branch"
+		}
+	}
+	if selection.TargetBranch == "" && selection.DeliveryMode == "code" {
+		selection.TargetBranch = preview.Repository.Branch
+	}
+	if selection.CodePolicy != nil {
+		selection.DeliveryMode = "code"
+		selection.TargetBranch = selection.CodePolicy.Target.Name
+	}
+	s := collaborationStartup{Schema: 1, MemberIdentity: owner, ID: req.OperationID, SourceAuthor: human.Author, SourceSeq: in.SourceSeq, CreatedAt: time.Now().UTC(), Version: 1, Status: "waiting", Initial: in, Selection: selection, Tasks: preview.Tasks}
+	if resolved, e := m.resolveCollaborationDefaults(ctx, selection, human, epoch); e == nil && resolved.CodePolicy != nil {
+		report, e := m.inspectCollaborationCode(ctx, resolved, human, epoch)
+		if e == nil {
+			s.Preflight = &report
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkCollaborationHuman(epoch, human); err != nil {
+		return nil, err
+	}
+	if old, err := m.readCollaborationStartupLocked(s.ID); err == nil {
+		if !reflect.DeepEqual(old.Initial, in) || old.SourceAuthor != s.SourceAuthor {
+			return nil, ErrConflict
+		}
+		return old, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if err := m.checkCollaborationStartupIntentLocked(collaborationCreateRequest{CreateID: req.OperationID, Caller: human, collaborationSelection: in}); err != nil {
+		return nil, err
+	}
+	if err := m.saveCollaborationStartupLocked(s); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (m *roomManager) controlCollaborationStartup(ctx context.Context, req collaborationStartupRequest, action string) (any, error) {
+	m.mu.Lock()
+	err := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller)
+	if err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	if action == "startup" {
+		m.mu.Unlock()
+		if req.Input == nil || req.Input.Source != (RoomIdentity{}) && req.Input.Source != req.RoomIdentity {
+			return nil, ErrRequest
+		}
+		in := *req.Input
+		in.Source = req.RoomIdentity
+		return m.prepareCollaborationStartup(ctx, collaborationConversationRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller, OperationID: req.OperationID, Input: in}, req.Caller)
+	}
+	s, err := m.readCollaborationStartupLocked(req.OperationID)
+	if err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	if s.RoomIdentity != req.RoomIdentity || s.SourceAuthor != req.Caller.Author {
+		m.mu.Unlock()
+		return nil, ErrIdentity
+	}
+	if s.Status == "cancelled" || s.Status == "completed" {
+		m.mu.Unlock()
+		return s, nil
+	}
+	if req.Input != nil || req.Version != s.Version {
+		m.mu.Unlock()
+		return nil, ErrConflict
+	}
+	if action == "startup-cancel" {
+		if s.Status != "waiting" {
+			m.mu.Unlock()
+			return nil, ErrConflict
+		}
+		s.Status = "cancelled"
+		s.Version++
+		err = m.saveCollaborationStartupLocked(s)
+		m.mu.Unlock()
+		return s, err
+	}
+	if action != "startup-confirm" {
+		m.mu.Unlock()
+		return nil, ErrRequest
+	}
+	if err := m.checkCollaborationSource(collaborationCreateRequest{Caller: req.Caller, collaborationSelection: s.Selection}); err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	svc, _ := m.runtimeServiceLocked(s.RoomIdentity)
+	snapshot, err := svc.store.LoadRoom()
+	available := false
+	for _, member := range snapshot.Members {
+		if member.AgentID == s.AgentID && member.MembershipID == s.MembershipID && member.Participation != ParticipationWorker {
+			available = true
+		}
+	}
+	if err != nil || !available {
+		m.mu.Unlock()
+		return nil, ErrIdentity
+	}
+	selection := s.Selection
+	if s.Status == "waiting" {
+		if selection.CodePolicy != nil && (req.DeliveryMode != "" && req.DeliveryMode != "code" || req.TargetBranch != selection.CodePolicy.Target.Name) {
+			m.mu.Unlock()
+			return nil, ErrConflict
+		}
+		if req.DeliveryMode != "" {
+			selection.DeliveryMode = req.DeliveryMode
+		}
+		selection.TargetBranch = req.TargetBranch
+		if req.Integration != (taskapi.TaskRef{}) {
+			selection.Integration = req.Integration
+		}
+		if req.MaxParallelWorkers != 0 {
+			selection.MaxParallelWorkers = req.MaxParallelWorkers
+		}
+		if selection.Integration == (taskapi.TaskRef{}) || selection.MaxParallelWorkers < 1 || selection.MaxParallelWorkers > collaboration.MaxParallelWorkers || !validCollaborationTarget(selection.TargetBranch) {
+			m.mu.Unlock()
+			return nil, ErrRequest
+		}
+		eligible := false
+		for _, t := range s.Tasks {
+			if t.Ref == selection.Integration && t.Kind != "epic" {
+				eligible = true
+			}
+		}
+		if !eligible {
+			m.mu.Unlock()
+			return nil, ErrRequest
+		}
+	} else if req.DeliveryMode != "" && req.DeliveryMode != selection.DeliveryMode || req.TargetBranch != selection.TargetBranch || req.Integration != (taskapi.TaskRef{}) && req.Integration != selection.Integration || req.MaxParallelWorkers != 0 && req.MaxParallelWorkers != selection.MaxParallelWorkers {
+		m.mu.Unlock()
+		return nil, ErrConflict
+	}
+	m.mu.Unlock()
+	resolved, err := m.resolveCollaborationDefaults(ctx, selection, req.Caller, req.ServiceEpoch)
+	if err != nil {
+		return nil, err
+	}
+	if resolved.CodePolicy != nil {
+		report, e := m.inspectCollaborationCode(ctx, resolved, req.Caller, req.ServiceEpoch)
+		if e != nil {
+			return nil, e
+		}
+		if e = report.Check(); e != nil {
+			return nil, e
+		}
+		s.Preflight = &report
+	} else {
+		s.Preflight = nil
+	}
+	m.mu.Lock()
+	current, err := m.readCollaborationStartupLocked(s.ID)
+	if err == nil && (current.Version != s.Version || current.Status != s.Status) {
+		err = ErrConflict
+	}
+	if err == nil {
+		err = m.checkCollaborationHuman(req.ServiceEpoch, req.Caller)
+	}
+	if err == nil {
+		err = m.checkCollaborationStartupOwnerLocked(s)
+	}
+	if err == nil && s.Status == "waiting" {
+		s.Selection = resolved
+		s.Status = "accepted"
+		s.Version++
+		err = m.saveCollaborationStartupLocked(s)
+	}
+	m.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	result, launchErr := m.launchCollaborationFromSource(ctx, collaborationConversationRequest{ServiceInfo: req.ServiceInfo, OperationID: s.ID, Input: s.Selection}, req.Caller, req.ServiceEpoch)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	latest, readErr := m.readCollaborationStartupLocked(s.ID)
+	if readErr != nil {
+		return nil, readErr
+	}
+	if latest.Status == "completed" {
+		return latest, nil
+	}
+	s = latest
+	if launch, ok := result.(collaborationLaunchView); ok {
+		s.Launch = &launch
+		if launch.Status == "dispatch_enabled" {
+			s.Status = "completed"
+		}
+	}
+	var failed *collaborationLaunchError
+	if errors.As(launchErr, &failed) {
+		s.Launch = &failed.Launch
+	}
+	if launchErr != nil {
+		s.Blocker = "启动尚未完成，请核对原启动记录后继续同一操作。"
+	} else {
+		s.Blocker = ""
+	}
+	s.Version++
+	if err := m.saveCollaborationStartupLocked(s); err != nil {
+		return nil, err
+	}
+	return s, nil
+}

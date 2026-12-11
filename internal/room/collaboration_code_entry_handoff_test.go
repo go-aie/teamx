@@ -23,6 +23,7 @@ import (
 func TestCodeEntrySelectedScionRefusalAndLegacyPlan(t *testing.T) {
 	m, in, dir, env := collaborationSourceCLIFixture(t)
 	in.CodePolicy = roomCodePolicy(in)
+	in.DeliveryMode = "code"
 	p := in.CodePolicy
 	a := p.Bindings.Task.Access
 	a.SpaceID = m.config.access.space.SpaceID
@@ -109,6 +110,7 @@ func TestCodeEntrySelectedScionRefusalAndLegacyPlan(t *testing.T) {
 	}
 	// A separate ordinary request retains its original plan semantics.
 	input.CodePolicy = nil
+	input.DeliveryMode = "task_branch"
 	body, _ = json.Marshal(input)
 	out.Reset()
 	if err := runCollaborationCLI(t.Context(), []string{"plan"}, bytes.NewReader(body), &out, io.Discard, env); err != nil {

@@ -14,8 +14,9 @@ import (
 const collaborationManagedCodeWrites = true
 
 type collaborationCodeWorkflowOption struct {
-	PlatformID string   `json:"platform_id"`
-	Missing    []string `json:"missing"`
+	DefaultDeliveryMode string   `json:"default_delivery_mode"`
+	PlatformID          string   `json:"platform_id"`
+	Missing             []string `json:"missing"`
 }
 
 // Connection-level capability preview only. Exact independent bindings,
@@ -24,7 +25,11 @@ func (m *roomManager) collaborationCodeWorkflowOption(platformID, taskProvider, 
 	caps := collaboration.CodeCapabilities{}
 	// Connection options have no exact three-source combination or issuer
 	// observation. These closure gates remain unresolved until preflight.
-	return collaborationCodeWorkflowOption{platformID, caps.CompletionBlockers()}
+	mode := "task_branch"
+	if source, ok := m.platformCatalog.TaskSource(taskProvider); ok && source.DefaultCodeBindings != nil {
+		mode = "code"
+	}
+	return collaborationCodeWorkflowOption{DefaultDeliveryMode: mode, PlatformID: platformID, Missing: caps.CompletionBlockers()}
 }
 
 // Validate frozen input before resolving any source. The pure value check never

@@ -21,6 +21,7 @@ func scionCodeInput(t *testing.T) (*roomManager, collaborationCreateRequest, str
 	m.config.access = access
 	m.mu.Unlock()
 	in.CodePolicy = roomCodePolicy(in)
+	in.DeliveryMode = "code"
 	p := in.CodePolicy
 	a := p.Bindings.Task.Access
 	a.SpaceID = access.space.SpaceID

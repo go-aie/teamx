@@ -47,6 +47,7 @@
     "assets/features/gmail-settings.mjs",
     "assets/features/human-read.mjs",
     "assets/features/inbox.mjs",
+    "assets/features/interaction-cards/collaboration-startup.mjs",
     "assets/features/interaction-cards/connection.mjs",
     "assets/features/interaction-cards/controls.mjs",
     "assets/features/interaction-cards/gitlab.mjs",

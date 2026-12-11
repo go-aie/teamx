@@ -32,6 +32,7 @@ func roomCodePolicy(in collaborationCreateRequest) *collaboration.CodePolicy {
 func TestCodePolicyLaunchRefusesBeforeEffects(t *testing.T) {
 	m, in, _ := collaborationMembersFixture(t)
 	in.CodePolicy = roomCodePolicy(in)
+	in.DeliveryMode = "code"
 	m.mu.Lock()
 	rooms, runtimes := len(m.index.Rooms), len(m.runtimes)
 	m.mu.Unlock()
@@ -61,6 +62,7 @@ func TestCodePolicyLaunchRefusesBeforeEffects(t *testing.T) {
 func TestCodePolicyRejectsForgedAuthorizationAndLegacyConfig(t *testing.T) {
 	m, in, _ := collaborationMembersFixture(t)
 	in.CodePolicy = roomCodePolicy(in)
+	in.DeliveryMode = "code"
 	in.CodePolicy.Authorization.HumanID = "another-human"
 	if _, err := m.createCollaboration(t.Context(), in); !errors.Is(err, ErrIdentity) {
 		t.Fatal(err)
@@ -79,6 +81,7 @@ func TestCodePolicyHTTPRefusalIsStructured(t *testing.T) {
 	in := collaborationCreateRequest{Caller: humanCaller, collaborationSelection: collaborationSelection{Source: RoomIdentity{RoomID: "source", RoomInstance: "instance"}, SourceSeq: 1, PlatformID: "account", PlatformVersion: 1}}
 	in.Root.Provider, in.Root.Instance, in.Root.Scope, in.Root.NativeID = "tasks", "task-store", "scope", "epic"
 	in.CodePolicy = roomCodePolicy(in)
+	in.DeliveryMode = "code"
 	report, err := collaborationCodePreflight(in.collaborationSelection, in.Caller.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -98,6 +101,7 @@ func TestCodePolicyHTTPRefusalIsStructured(t *testing.T) {
 func TestCodePolicyConversationPlanAndLaunch(t *testing.T) {
 	m, in, _, env := collaborationSourceCLIFixture(t)
 	in.CodePolicy = roomCodePolicy(in)
+	in.DeliveryMode = "code"
 	input := in.collaborationSelection
 	input.Source = RoomIdentity{}
 	input.TeamID, input.LeadRole, input.WorkerRoles = "", "", nil

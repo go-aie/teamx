@@ -41,6 +41,19 @@ type collaborationTaskView struct {
 	NativeState   string                      `json:"native_state"`
 	URL           string                      `json:"url,omitempty"`
 }
+type collaborationPreviewView struct {
+	Integration          taskapi.TaskRef                  `json:"integration,omitempty"`
+	CodeBlocker          string                           `json:"code_blocker,omitempty"`
+	Root                 taskapi.TaskRef                  `json:"root"`
+	Tasks                []collaborationTaskView          `json:"tasks"`
+	ObservedAt           time.Time                        `json:"observed_at"`
+	TaskReadiness        string                           `json:"task_readiness"`
+	Repository           collaborationRepositoryReadiness `json:"repository_readiness"`
+	DeliveryMode         string                           `json:"delivery_mode,omitempty"`
+	CodePolicy           *collaboration.CodePolicy        `json:"code_policy,omitempty"`
+	CodePreflight        *collaboration.CodePreflight     `json:"code_preflight,omitempty"`
+	ConfirmationRequired bool                             `json:"confirmation_required,omitempty"`
+}
 type collaborationRelationView struct {
 	Kind       string           `json:"kind"`
 	Target     *taskapi.TaskRef `json:"target,omitempty"`
@@ -222,13 +235,7 @@ func (m *roomManager) collaborationPreview(ctx context.Context, req collaboratio
 		tasks = append(tasks, m.collaborationTaskProjection(t))
 	}
 	repository, _, _ := m.collaborationRepositoryPreflight(ctx, req.RoomIdentity, req.Root, req.PlatformID, req.PlatformVersion)
-	return struct {
-		Root          taskapi.TaskRef                  `json:"root"`
-		Tasks         []collaborationTaskView          `json:"tasks"`
-		ObservedAt    time.Time                        `json:"observed_at"`
-		TaskReadiness string                           `json:"task_readiness"`
-		Repository    collaborationRepositoryReadiness `json:"repository_readiness"`
-	}{req.Root, tasks, observation.ObservedAt, "ready", repository}, nil
+	return collaborationPreviewView{Root: req.Root, Tasks: tasks, ObservedAt: observation.ObservedAt, TaskReadiness: "ready", Repository: repository}, nil
 }
 
 func (m *roomManager) collaborationHumanProjection(req collaborationUIRequest, base collaborationView, questions []collaborationQuestionView) (collaborationUIView, error) {

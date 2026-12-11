@@ -50,6 +50,7 @@ type collaborationLaunchEffects struct {
 }
 
 type collaborationLaunchView struct {
+	Startup     *collaborationStartup          `json:"startup,omitempty"`
 	Deletion    *collaborationDeletionView     `json:"deletion,omitempty"`
 	End         *collaborationLaunchEnd        `json:"end,omitempty"`
 	Epic        *collaborationEpicPreparation  `json:"epic_preparation,omitempty"`
@@ -351,6 +352,62 @@ func (m *roomManager) collaborationLaunchStatus(ctx context.Context, req collabo
 		}
 		if req.OperationID != "" {
 			return v, nil
+		}
+		matches.Launches = append(matches.Launches, v)
+	}
+	// A lost response while collecting human intent has no target Room yet.
+	// Recover the original card read-only through the same source status API.
+	startups, err := m.collaborationStartupsLocked(req.RoomIdentity, "")
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range startups {
+		if req.OperationID != "" && s.ID != req.OperationID || req.SourceSeq != 0 && s.SourceSeq != req.SourceSeq {
+			continue
+		}
+		message, messageErr := roomHumanMessage(snapshot, s.SourceSeq)
+		if messageErr != nil || message.Author != s.SourceAuthor || !visibleSource(s.SourceSeq) {
+			if req.OperationID != "" {
+				return nil, ErrIdentity
+			}
+			continue
+		}
+		recorded := false
+		for _, entry := range m.index.Rooms {
+			if entry.CreateID == s.ID {
+				recorded = true
+				break
+			}
+		}
+		for _, d := range m.index.CollaborationDeletions {
+			if d.LaunchID == s.ID {
+				recorded = true
+				break
+			}
+		}
+		if recorded {
+			continue
+		}
+		status := "awaiting_confirmation"
+		next := "The original human confirms delivery scope in the saved source startup card. Reading starts no Room or workers; do not change IDs or remove confirmation."
+		if s.Status == "cancelled" {
+			status = "startup_cancelled"
+			next = "This startup was cancelled; a new launch requires a new explicit human request."
+		} else if s.Status != "waiting" {
+			status = "startup_accepted"
+			next = "Continue only the original saved human card and its frozen launch input. Inspect original uncertainty; never allocate a replacement ID."
+		}
+		card := s
+		v := collaborationLaunchView{LaunchID: s.ID, SourceSeq: s.SourceSeq, Status: status, Startup: &card, Effects: collaborationLaunchEffects{Room: "not_started", Workspace: "not_started", Lead: "not_started", Dispatch: "not_started"}, Query: collaborationLaunchStatusQuery{OperationID: s.ID}, NextAction: next}
+		if status == "startup_accepted" {
+			v.Effects = collaborationLaunchEffects{Room: "unknown", Workspace: "unknown", Lead: "unknown", Dispatch: "unknown"}
+		}
+		if req.OperationID != "" {
+			return v, nil
+		}
+		if len(matches.Launches) == 20 {
+			matches.Truncated = true
+			continue
 		}
 		matches.Launches = append(matches.Launches, v)
 	}

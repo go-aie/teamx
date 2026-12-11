@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"reflect"
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
@@ -73,7 +75,8 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 		}
 	}
 	m.mu.Unlock()
-	if req.Input.CodePolicy != nil {
+	req.Input.Source = req.RoomIdentity
+	if req.Input.CodePolicy != nil && !(action == "launch" && (req.Input.ConfirmStart || req.Input.Integration == (taskapi.TaskRef{}))) {
 		req.Input.Source = req.RoomIdentity
 		report, err := m.inspectCollaborationCode(ctx, req.Input, human, epoch)
 		if err != nil {
@@ -91,12 +94,80 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 		if req.Input.PlatformID == "" && req.Input.Root == (taskapi.TaskRef{}) && req.TaskURL == "" {
 			return m.collaborationOptions(query)
 		}
-		return m.collaborationPreview(ctx, query)
+		result, err := m.collaborationPreview(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		preview := result.(collaborationPreviewView)
+		if req.Input.Integration == (taskapi.TaskRef{}) {
+			req.Input.Integration = defaultCollaborationIntegration(preview.Tasks)
+		}
+		req.Input.Root = preview.Root
+		resolved, resolveErr := m.resolveCollaborationDefaults(ctx, req.Input, human, epoch)
+		preview.DeliveryMode = resolved.DeliveryMode
+		preview.ConfirmationRequired = req.Input.ConfirmStart || req.Input.Integration == (taskapi.TaskRef{})
+		preview.Integration = req.Input.Integration
+		if resolveErr != nil {
+			preview.CodeBlocker = "code_policy_resolution_blocked"
+			var diagnostic *requestDiagnostic
+			if errors.As(resolveErr, &diagnostic) && diagnostic.Reason != "" {
+				preview.CodeBlocker = diagnostic.Reason
+			}
+		}
+		if resolveErr == nil && resolved.CodePolicy != nil {
+			preview.CodePolicy = resolved.CodePolicy
+			report, err := m.inspectCollaborationCode(ctx, resolved, human, epoch)
+			if err != nil {
+				return nil, err
+			}
+			preview.CodePreflight = &report
+		}
+		return preview, nil
 	}
 	if req.TaskURL != "" || req.Input.TeamID != "" || req.Input.LeadRole != "" || len(req.Input.WorkerRoles) != 0 {
 		return nil, ErrRequest // Conversation starts use built-in responsibilities.
 	}
 	req.Input.Source = req.RoomIdentity
+	if req.Input.ConfirmStart || req.Input.Integration == (taskapi.TaskRef{}) {
+		return m.prepareCollaborationStartup(ctx, req, human)
+	}
+	return m.launchCollaborationFromSource(ctx, req, human, epoch)
+}
+
+// Source Agents and confirmed human cards share the original launch owners.
+func (m *roomManager) launchCollaborationFromSource(ctx context.Context, req collaborationConversationRequest, human Caller, epoch string) (result any, resultErr error) {
+	var err error
+	m.mu.Lock()
+	startup, startupErr := m.readCollaborationStartupLocked(req.OperationID)
+	m.mu.Unlock()
+	if startupErr == nil {
+		if startup.RoomIdentity != req.RoomIdentity || startup.SourceAuthor != human.Author || startup.SourceSeq != req.Input.SourceSeq || startup.Initial.Root != req.Input.Root || startup.Initial.PlatformID != req.Input.PlatformID {
+			return nil, ErrIdentity
+		}
+		if startup.Status == "waiting" || startup.Status == "cancelled" {
+			return startup, nil
+		}
+		if !reflect.DeepEqual(startup.Selection, req.Input) {
+			return nil, ErrConflict
+		}
+	} else if !errors.Is(startupErr, os.ErrNotExist) {
+		return nil, startupErr
+	}
+	// Preserve an existing legacy request verbatim. New omitted policies resolve
+	// through the same backend default used by direct UI creation.
+	m.mu.Lock()
+	_, saved, found, readErr := m.readCollaborationCreate(req.OperationID)
+	historical := found && readErr == nil && saved.Collaboration.Request.CodePolicy == nil && saved.Collaboration.Request.DeliveryMode == ""
+	m.mu.Unlock()
+	if readErr != nil {
+		return nil, readErr
+	}
+	if !historical {
+		req.Input, err = m.resolveCollaborationDefaults(ctx, req.Input, human, epoch)
+		if err != nil {
+			return nil, err
+		}
+	}
 	// Even an initialization/Workspace/control error may follow a catalog save.
 	// Re-read only the original receipt, never the create recovery path.
 	launchStage := "room_creation"

@@ -1,5 +1,6 @@
 import {interactionView} from "./interaction-view.mjs";
 import {pageSpaceID} from "../space-context.mjs";
+import {createCollaborationStartupCard} from "./interaction-cards/collaboration-startup.mjs";
 // Owns snapshots, scope fencing and timeline hosts. Factories own their cards.
 export function createPlatformInteractions({env,runtime,conversationUI,settingsUI,roomsUI,cardFactories}) {
   const {document,window,request}=env,{state,notice}=runtime;
@@ -14,6 +15,7 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
     begin(id){platformInteractionState.busy.add(id);platformInteractionState.errors.delete(id);renderPlatformInteractions();},
     end(id){platformInteractionState.busy.delete(id);renderPlatformInteractions();}};
   const actions={identity:op=>({...state.info,caller:{kind:"human",id:state.operator},operation_id:op.operation_id}),
+    openCollaboration:room=>{if(room)roomsUI.startSelection(room);},
     accept(receipt){platformInteractionState.operations=platformInteractionState.operations.map(op=>op.operation_id===receipt.operation_id && op.version<=receipt.version ? receipt : op);},
     reconcile:reconcileInteractions,rememberAuthorization,cancelConnection:cancelPlatformInteraction,openSettings:()=>settingsUI.openSettings("platforms"),
     async readOperation(id){await reconcileInteractions();if(platformInteractionState.observationFailed)return null;return platformInteractionState.operations.find(op=>op.operation_id===id);}};
@@ -134,7 +136,7 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
       let card=s.views.get(view.id);
       if(card && card.factoryKey!==factoryKey){card.dispose();s.views.delete(view.id);card=null;}
       if(!card) {
-        const create=factories.get(key(view.provider,view.operationType,view.kind));
+        const create=view.operationType==='collaboration'?op=>createCollaborationStartupCard({env,runtime,actions,scope},op):factories.get(key(view.provider,view.operationType,view.kind));
         if(create)card=create(op);
         else card=readOnlyCard(view);
         card.factoryKey=factoryKey;s.views.set(view.id,card);
@@ -164,7 +166,7 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
       const data=await request("/v1/platforms/interactions/list",{...info,caller:{kind:"human",id:operator}},undefined,5000);
       if(!currentGeneration(generation) || !current())return;
       // Do not let a list read begun before cancellation replace its newer receipt.
-      s.operations=[...data.interactions,...(data.selections || [])].map(op=>{const old=s.operations.find(old=>old.operation_id===op.operation_id);return old && old.version>op.version ? old : op;});
+      s.operations=[...data.interactions,...(data.selections || []),...(data.collaborations||[])].map(op=>{const old=s.operations.find(old=>old.operation_id===op.operation_id);return old && old.version>op.version ? old : op;});
       s.observationFailed=false;notice("platform-interaction-error","");renderPlatformInteractions();
       await revealAuthorizationReturn(generation);
     }catch(error){

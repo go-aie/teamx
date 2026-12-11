@@ -3,12 +3,25 @@ package scion
 import (
 	"context"
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	native "github.com/go-aie/teamx/internal/platform/scion"
 	"github.com/go-aie/teamx/internal/workspace"
 )
+
+func defaultCodeBindings(t taskapi.TaskRef, a codeapi.AccessRef) (codeapi.Bindings, error) {
+	if t.Provider != "scion" || !validBindingProject(t.Scope) || t.Instance == "" {
+		return codeapi.Bindings{}, codeapi.ErrInvalid
+	}
+	r := codeapi.RepositoryRef{Provider: "scion", Instance: t.Instance, RepositoryID: t.Scope}
+	return codeapi.Bindings{
+		Task:       codeapi.TaskBinding{Provider: t.Provider, Instance: t.Instance, Scope: t.Scope, Access: a},
+		Repository: codeapi.RepositoryBinding{Repository: r, Kind: "scion", Access: a},
+		Review:     codeapi.ReviewBinding{Provider: "scion", Instance: t.Instance, Scope: t.Scope, Repository: r, Access: a},
+	}, nil
+}
 
 func codeRepositorySource() *platforms.CodeRepositorySource {
 	return &platforms.CodeRepositorySource{Preparation: preparationRepository, Bind: preparationRepository, Workspace: func(b codeapi.RepositoryBinding) (workspace.Source, *platform.ProjectBinding, error) {
