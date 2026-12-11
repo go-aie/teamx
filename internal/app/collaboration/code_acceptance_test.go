@@ -609,7 +609,7 @@ func TestCodeReviewTaskHandoffFactsRetainOriginalResponsibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.r.refreshCodeFacts(observed, nil)
+	h.r.refreshCodeFacts(t.Context(), observed, nil)
 	if h.r.Snapshot().Phase != "awaiting_review" {
 		t.Fatal("task handoff blocked code authority")
 	}

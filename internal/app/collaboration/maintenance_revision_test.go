@@ -241,7 +241,7 @@ func TestCodeBlockedSettlementAndRepeatedFactsAreIdempotent(t *testing.T) {
 	r.maintenanceReady.Store(true)
 	for range 5 {
 		r.pauseBlockedCode(t.Context())
-		r.refreshCodeFacts(taskapi.Observation{}, taskapi.ErrUnavailable)
+		r.refreshCodeFacts(t.Context(), taskapi.Observation{}, taskapi.ErrUnavailable)
 	}
 	if pauses != 1 || saves != 1 || r.record.Revision != 8 || !r.record.LocalSettled || r.record.Error != "code_review_requires_reconciliation" {
 		t.Fatal(pauses, saves, r.record.Revision, r.record.Error)

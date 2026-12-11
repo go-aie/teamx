@@ -19,6 +19,7 @@ import (
 // Execution is one Assignment's durable responsibility, separate from its
 // member transaction and from the original member/input execution records.
 type Execution struct {
+	ScopeFailure          *ScopeFailure
 	CodeCompletion        *CodeCompletion
 	FinalAuthorization    *FinalMergeAuthorization
 	CodeMerges            []CodeMerge
@@ -102,6 +103,7 @@ type RenewalFailure struct {
 }
 
 type ExecutionView struct {
+	ScopeFailure          *codeapi.Failure              `json:"scope_failure,omitempty"`
 	RecoveryFailure       *codeapi.Failure              `json:"recovery_failure,omitempty"`
 	CodeCompletion        *CompletionView               `json:"code_completion,omitempty"`
 	FinalAuthorization    *FinalMergeAuthorization      `json:"final_authorization,omitempty"`
@@ -154,6 +156,7 @@ type ExecutionHost struct {
 	Handoff        func(context.Context, Execution) (uint64, error)
 	Start          func(context.Context) error
 	Pause          func(context.Context) error
+	Resume         func(context.Context) error // only the host-owned, physically settled system pause
 	CheckRecovery  func(context.Context) error
 	CloseWork      func(context.Context) error
 	Settle         func(context.Context) error // joins original Session/tools; cancellation alone is insufficient
@@ -321,7 +324,7 @@ func (e Execution) View() ExecutionView {
 	if len(e.Acceptances) == 0 && e.BusinessCompleted() && e.AcceptedBy != "" && e.Delivery != nil && len(e.Delivery.Unverified) == 0 {
 		accepted = true
 	}
-	return ExecutionView{RecoveryFailure: e.RecoveryFailure, CodeCompletion: e.completionView(), FinalAuthorization: e.FinalAuthorization, CodeMerges: e.mergeViews(), CodeReviewObservation: e.CodeReviewObservation, CodeTransitions: e.transitionViews(), CodeReviews: e.reviewViews(), Publications: e.publicationViews(), CodePreparation: e.preparationView(), DeliveryAccepted: accepted, CurrentAcceptanceID: acceptanceID, DeliveryID: e.DeliveryID, DeliveryDigest: DeliveryDigest(e.Assignment.Task, e.Delivery), DeliveryVersions: e.deliveryVersions(), Acceptances: e.Acceptances, TechnicalRequests: e.TechnicalRequests, TechnicalID: e.TechnicalID, FinishReceipts: e.FinishReceipts, RenewalFailure: e.RenewalFailure, LastProgressAt: e.LastProgressAt, ProgressEpoch: e.ProgressEpoch, ConstraintRevision: e.ConstraintRevision, ControlRevision: revision, Paused: e.Paused, LocalSettled: e.LocalSettled, Baseline: e.Baseline, Dependencies: e.Dependencies, Assignment: e.Assignment, Revision: e.Revision, Phase: e.Phase, ExpiresAt: e.ExpiresAt, ObservedAt: e.ObservedAt, Checkpoint: e.Checkpoint, Delivery: e.Delivery, Verification: e.Verification, AcceptedBy: e.AcceptedBy, Error: e.Error, HandoffSeq: e.HandoffSeq, Turn: e.Turn, WorkID: e.WorkID, Waiting: e.Waiting}
+	return ExecutionView{ScopeFailure: e.scopeFailureView(), RecoveryFailure: e.RecoveryFailure, CodeCompletion: e.completionView(), FinalAuthorization: e.FinalAuthorization, CodeMerges: e.mergeViews(), CodeReviewObservation: e.CodeReviewObservation, CodeTransitions: e.transitionViews(), CodeReviews: e.reviewViews(), Publications: e.publicationViews(), CodePreparation: e.preparationView(), DeliveryAccepted: accepted, CurrentAcceptanceID: acceptanceID, DeliveryID: e.DeliveryID, DeliveryDigest: DeliveryDigest(e.Assignment.Task, e.Delivery), DeliveryVersions: e.deliveryVersions(), Acceptances: e.Acceptances, TechnicalRequests: e.TechnicalRequests, TechnicalID: e.TechnicalID, FinishReceipts: e.FinishReceipts, RenewalFailure: e.RenewalFailure, LastProgressAt: e.LastProgressAt, ProgressEpoch: e.ProgressEpoch, ConstraintRevision: e.ConstraintRevision, ControlRevision: revision, Paused: e.Paused, LocalSettled: e.LocalSettled, Baseline: e.Baseline, Dependencies: e.Dependencies, Assignment: e.Assignment, Revision: e.Revision, Phase: e.Phase, ExpiresAt: e.ExpiresAt, ObservedAt: e.ObservedAt, Checkpoint: e.Checkpoint, Delivery: e.Delivery, Verification: e.Verification, AcceptedBy: e.AcceptedBy, Error: e.Error, HandoffSeq: e.HandoffSeq, Turn: e.Turn, WorkID: e.WorkID, Waiting: e.Waiting}
 }
 func (r *Runner) LeadAdmitted() bool { return !r.externallyPaused.Load() }
 
@@ -670,7 +673,7 @@ func (r *Runner) refreshFacts() {
 // remains independent, and each private claim is inspected through its owner.
 func (r *Runner) RefreshObservation(ctx context.Context, o taskapi.Observation, e error) {
 	if r.definition.CodePolicy != nil {
-		r.refreshCodeFacts(o, e)
+		r.refreshCodeFacts(ctx, o, e)
 		return
 	}
 	r.mu.Lock()

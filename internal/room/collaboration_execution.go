@@ -730,6 +730,7 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 		e = m.attachCollaborationMember(req.RoomIdentity, selected.ID, svc)
 	}
 	if e == nil {
+		pauseOwner := &collaborationWorkerPause{service: func() *service { return svc }, id: selected.Worker}
 		runner, e = collaboration.NewRunner(d, record, binding, binding, binding, collaboration.ExecutionHost{
 			Code:        code,
 			SharedFacts: true,
@@ -775,15 +776,20 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 				if runner.Snapshot().Paused == false && runner.Snapshot().ControlPending != "" {
 					action = "enable"
 				}
-				_, e := svc.control(ctx, apiRequest{AgentID: selected.Worker.AgentID, MembershipID: selected.Worker.MembershipID}, action)
+				// A code continuation may have already consumed its assignment
+				// message. Resume the retained WorkID rather than waiting for new
+				// unread input; initial handoff has no prior work to retry.
+				retry := d.CodePolicy != nil && runner.Snapshot().WorkID != ""
+				_, e := svc.control(ctx, apiRequest{AgentID: selected.Worker.AgentID, MembershipID: selected.Worker.MembershipID, Retry: retry}, action)
 				return e
 			},
 			Pause: func(ctx context.Context) error {
 				if svc == nil {
 					return ErrBusy
 				}
-				return svc.pauseCollaborationWorker(ctx, selected.Worker)
+				return pauseOwner.pause(ctx)
 			},
+			Resume: pauseOwner.resume,
 			CheckRecovery: func(ctx context.Context) error {
 				if svc == nil {
 					return ErrBusy

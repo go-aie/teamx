@@ -51,6 +51,16 @@ func taskProgressFixture() ProgressInput {
 	return in
 }
 
+func TestProgressScopeFailureDoesNotClaimAuthorityLost(t *testing.T) {
+	in := taskProgressFixture()
+	e := &in.Executions[1]
+	e.Phase, e.Error = "blocked", "task_facts_require_reconciliation"
+	p := ProjectProgress(in).Tasks[1]
+	if !hasProgressReason(p, "task_facts_require_reconciliation") || hasProgressReason(p, "execution_authority_unavailable") || hasProgressReason(p, "execution_error") {
+		t.Fatal("scope failure mislabeled as an authority failure", p.Reasons)
+	}
+}
+
 func TestCodeProgressPublicReceiptsPreserveVersionsAndIdentity(t *testing.T) {
 	in := taskProgressFixture()
 	d, _ := codePolicyFixture()

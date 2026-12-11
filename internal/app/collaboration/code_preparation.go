@@ -703,6 +703,7 @@ func (r *Runner) reconcileCode(ctx context.Context) (err error) {
 		r.mu.Unlock()
 		return taskapi.ErrConflict
 	}
+	r.record.ScopeFailure = nil
 	r.record.ObservedAt = facts.ObservedAt
 	r.record.Phase = "paused"
 	r.record.Error = ""
@@ -1065,34 +1066,6 @@ func (r *Runner) settleCodeStopAuthority(ctx context.Context) error {
 	}
 	r.record.PendingID, r.record.PendingAction = "", ""
 	return r.save()
-}
-
-func (r *Runner) refreshCodeFacts(o taskapi.Observation, err error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !r.maintenanceReady.Load() || r.record.CodingEnded() || r.record.StopRequested {
-		return
-	}
-	if err == nil {
-		var task taskapi.Task
-		task, err = scopeCheckCode(r.definition, r.record, o)
-		if err == nil && !dependencySetMatches(task, r.record.Dependencies) {
-			err = taskapi.ErrConflict
-		}
-	}
-	if err != nil {
-		changed := r.record.Phase != "blocked" || r.record.Error == ""
-		r.record.Phase = "blocked"
-		if r.record.Error == "" {
-			r.record.Error = "task_facts_require_reconciliation"
-		}
-		if changed {
-			_ = r.save()
-		}
-	} else {
-		r.record.ObservedAt = o.ObservedAt
-		_ = r.saveFreshness()
-	}
 }
 
 // Match the original maintenance owner's physical pause behavior after a lost

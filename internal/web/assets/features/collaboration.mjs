@@ -180,8 +180,8 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   const released=!historical&&e?.phase==='released';
   let recoveryTitle='',recoveryDescription='';
   if(needsReconcile){
-   recoveryTitle=pendingReconcile&&!busy?'核对结果待确认':paused?'任务已暂停，需核对执行权':'执行结果待核对';
-   recoveryDescription=pendingReconcile&&!busy?'核对请求尚未确认，请重试原核对。已有工作已保留。':e.renewal_failure?.reason==='ownership_lost'?'原执行权已失效，请核对后重新安排。已有工作已保留。':e.renewal_failure?.outcome_unknown?'续约结果未确认，已暂停执行。已有工作已保留。':e.renewal_failure?'续约失败，请先核对执行权。已有工作已保留。':'原执行权或写入结果尚未确认，请先核对。已有工作已保留。';
+   recoveryTitle=pendingReconcile&&!busy?'核对结果待确认':e.error==='task_facts_require_reconciliation'?'任务状态待核对':paused?'任务已暂停，需核对执行权':'执行结果待核对';
+   recoveryDescription=pendingReconcile&&!busy?'核对请求尚未确认，请重试原核对。已有工作已保留。':e.error==='task_facts_require_reconciliation'?'任务状态检查未通过，执行已暂停。已有代码和评审记录已保留。':e.renewal_failure?.reason==='ownership_lost'?'原执行权已失效，请核对后重新安排。已有工作已保留。':e.renewal_failure?.outcome_unknown?'续约结果未确认，已暂停执行。已有工作已保留。':e.renewal_failure?'续约失败，请先核对执行权。已有工作已保留。':'原执行权或写入结果尚未确认，请先核对。已有工作已保留。';
   }else if(continuing){
    recoveryTitle=confirmedPause?'执行权已确认，任务待继续':'任务已暂停';
    recoveryDescription='已有工作已保留，可以继续任务。';

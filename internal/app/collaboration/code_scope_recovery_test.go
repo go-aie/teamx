@@ -1,0 +1,213 @@
+package collaboration
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+)
+
+type scopeRecoveryAuthority struct {
+	taskapi.Authority
+	grant   taskapi.AuthorityObservation
+	err     error
+	reads   int
+	request taskapi.InspectRequest
+	onRead  func()
+}
+
+func (a *scopeRecoveryAuthority) Observe(_ context.Context, q taskapi.InspectRequest) (taskapi.AuthorityObservation, error) {
+	a.reads++
+	a.request = q
+	if a.onRead != nil {
+		a.onRead()
+	}
+	return a.grant, a.err
+}
+
+func scopeRecoveryFixture() (*Runner, taskapi.Observation, *scopeRecoveryAuthority, *int) {
+	now := time.Now().UTC()
+	task := taskapi.TaskRef{Provider: "fixture", Instance: "local", Scope: "repo", NativeID: "1"}
+	a := &scopeRecoveryAuthority{grant: taskapi.AuthorityObservation{Task: task, ClaimRef: "original-private-owner", Responsibility: taskapi.ResponsibilityHeld, Allowed: []taskapi.AuthorityAction{taskapi.EditCode}, ObservedAt: now, ValidUntil: now.Add(time.Minute), Maintenance: taskapi.AuthorityMaintenance{Kind: taskapi.ObserveAuthority, DueAt: now.Add(30 * time.Second)}}}
+	starts := 0
+	e := Execution{Version: 1, Assignment: Assignment{ID: "original", Task: task}, Phase: "running", Claim: a.grant.ClaimRef, Authority: &a.grant, ControlRevision: 3, Revision: 7, HandoffSeq: 17, WorkID: "original-work", CodePreparation: &CodePreparation{State: "prepared", Receipt: &codeapi.Preparation{}}, ObservedAt: now}
+	r := &Runner{assignment: e.Assignment, definition: Definition{Root: task, Tasks: []taskapi.TaskRef{task}, CodePolicy: &CodePolicy{}}, record: e, host: ExecutionHost{Code: &CodeServices{Authority: a}, Save: func(Execution) error { return nil }, Pause: func(context.Context) error { return nil }, Resume: func(context.Context) error { starts++; return nil }}}
+	r.maintenanceReady.Store(true)
+	r.publishAdmission()
+	return r, taskapi.Observation{Root: task, Tasks: []taskapi.Task{{Ref: task, Kind: "code", State: taskapi.Open}}, ObservedAt: now}, a, &starts
+}
+
+func TestCodeScopeTransientFailureRecoversOriginalExecution(t *testing.T) {
+	r, scope, a, starts := scopeRecoveryFixture()
+	r.record.CodePublications = []CodePublication{{State: "published", Receipt: &codeapi.Publication{RequestID: "original-publication"}}}
+	r.record.CodeReviews = []CodeReview{{State: "saved", Snapshot: &codeapi.ReviewSnapshot{Review: codeapi.ReviewRef{NativeID: "3"}, Token: "original-review-version"}}}
+	before := r.Snapshot()
+	r.RefreshObservation(t.Context(), taskapi.Observation{}, errors.Join(taskapi.ErrUnavailable, errors.New("PRIVATE_NATIVE_SECRET")))
+	blocked := r.Snapshot()
+	if blocked.Phase != "blocked" || r.Admitted() || blocked.ScopeFailure == nil || blocked.ScopeFailure.Failure.Stage != "scope_read" || blocked.ScopeFailure.Failure.Reason != "unavailable" {
+		t.Fatal("read failure did not withdraw admission", blocked.View())
+	}
+	public, _ := json.Marshal(blocked.View())
+	if strings.Contains(string(public), "PRIVATE_NATIVE_SECRET") || strings.Contains(string(public), "original-private-owner") {
+		t.Fatal("private details exposed", string(public))
+	}
+	r.pauseBlockedCode(t.Context())
+	r.RefreshObservation(t.Context(), scope, nil)
+	after := r.Snapshot()
+	if !r.Admitted() || after.Phase != before.Phase || after.Error != "" || after.ScopeFailure != nil || after.RecoveryFailure != nil || after.LocalSettled || *starts != 1 || a.reads != 1 {
+		t.Fatal("successful read left the original worker stuck", after.View(), *starts, a.reads)
+	}
+	if after.Assignment != before.Assignment || after.HandoffSeq != before.HandoffSeq || after.WorkID != before.WorkID || a.request.ClaimRef != before.Claim || a.request.Task != before.Assignment.Task || a.request.AcquireRequestID != "" {
+		t.Fatal("recovery replaced original responsibility or input")
+	}
+	if !reflect.DeepEqual(after.CodePublications, before.CodePublications) || !reflect.DeepEqual(after.CodeReviews, before.CodeReviews) {
+		t.Fatal("recovery changed confirmed publication/Review receipts")
+	}
+	r.RefreshObservation(t.Context(), scope, nil)
+	if *starts != 1 || a.reads != 1 {
+		t.Fatal("recovery repeated", *starts, a.reads)
+	}
+}
+
+func TestCodeScopeFailureCannotBypassGates(t *testing.T) {
+	for _, mode := range []string{"permission", "conflict", "invalid-response", "truncated", "future", "changed-dependency", "human-pause", "human-control", "global-pause", "stop", "pending-control", "pending-write", "pending-publication", "pending-review", "other-error", "other-recovery", "renewal-failure", "missing-preparation", "unsettled", "legacy", "restored", "later-permission"} {
+		t.Run(mode, func(t *testing.T) {
+			r, scope, a, starts := scopeRecoveryFixture()
+			err := error(taskapi.ErrUnavailable)
+			switch mode {
+			case "permission":
+				err = taskapi.ErrPermissionDenied
+			case "conflict":
+				err = taskapi.ErrConflict
+			case "invalid-response":
+				err = taskapi.ErrInvalidResponse
+			}
+			r.RefreshObservation(t.Context(), taskapi.Observation{}, err)
+			r.pauseBlockedCode(t.Context())
+			switch mode {
+			case "truncated":
+				bad := scope
+				bad.Truncated = true
+				r.RefreshObservation(t.Context(), bad, nil)
+			case "future":
+				bad := scope
+				bad.ObservedAt = time.Now().Add(time.Minute)
+				r.RefreshObservation(t.Context(), bad, nil)
+			case "changed-dependency":
+				bad := scope
+				bad.Tasks = append([]taskapi.Task(nil), scope.Tasks...)
+				bad.Tasks[0].Relations = []taskapi.Relation{{Kind: "blocked_by", Target: &scope.Root, State: taskapi.Completed}}
+				r.RefreshObservation(t.Context(), bad, nil)
+			case "human-pause":
+				r.record.Paused = true
+			case "human-control":
+				r.record.ControlRevision++
+			case "global-pause":
+				r.Freeze(true)
+			case "stop":
+				r.record.StopRequested = true
+			case "pending-control":
+				r.record.ControlPending = "human"
+			case "pending-write":
+				r.record.PendingID = "original-write"
+			case "pending-publication":
+				r.record.CodePublications = []CodePublication{{State: "unknown"}}
+			case "pending-review":
+				r.record.CodeReviews = []CodeReview{{State: "unknown"}}
+			case "other-error":
+				r.record.Error = "code_review_requires_reconciliation"
+			case "other-recovery":
+				r.record.RecoveryFailure = &codeapi.Failure{Stage: "recovery", Reason: "outcome_unknown"}
+			case "renewal-failure":
+				r.record.RenewalFailure = &RenewalFailure{Reason: "outcome_unknown"}
+			case "missing-preparation":
+				r.record.CodePreparation = nil
+			case "unsettled":
+				r.record.LocalSettled = false
+			case "legacy":
+				r.record.ScopeFailure = nil
+			case "restored":
+				r.record.Paused = true
+				r.record.ControlRevision++
+			case "later-permission":
+				r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrPermissionDenied)
+			}
+			r.RefreshObservation(t.Context(), scope, nil)
+			if *starts != 0 || a.reads != 0 || r.Admitted() {
+				t.Fatal("unsafe automatic continuation", mode, r.Snapshot().View(), *starts, a.reads)
+			}
+		})
+	}
+}
+
+func TestCodeScopeRecoveryChecksOriginalAuthorityAndSession(t *testing.T) {
+	for _, mode := range []string{"temporary-read", "lost", "foreign", "expired", "permission", "unknown-session-action", "global-control-during-read", "start-gate", "worker-tool", "save-failed", "resume-failed"} {
+		t.Run(mode, func(t *testing.T) {
+			r, scope, a, starts := scopeRecoveryFixture()
+			r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrUnavailable)
+			r.pauseBlockedCode(t.Context())
+			switch mode {
+			case "temporary-read":
+				a.err = taskapi.ErrUnavailable
+			case "lost":
+				a.grant.Responsibility = taskapi.ResponsibilityLost
+			case "foreign":
+				a.grant.ClaimRef = "other-owner"
+			case "expired":
+				a.grant.ValidUntil = time.Now().Add(-time.Second)
+			case "permission":
+				a.err = taskapi.ErrPermissionDenied
+			case "unknown-session-action":
+				r.host.CheckRecovery = func(context.Context) error { return errors.New("unknown actions require inspection") }
+			case "global-control-during-read":
+				a.onRead = func() { r.Freeze(true) }
+			case "start-gate":
+				r.host.CheckStart = func() error { return taskapi.ErrPermissionDenied }
+			case "worker-tool":
+				r.host.CheckTechnical = func() error { return taskapi.ErrPermissionDenied }
+			case "save-failed":
+				r.host.Save = func(e Execution) error {
+					if e.ScopeFailure == nil {
+						return errors.New("disk failed")
+					}
+					return nil
+				}
+			case "resume-failed":
+				r.host.Resume = func(context.Context) error { *starts++; return errors.New("start response lost") }
+			}
+			r.RefreshObservation(t.Context(), scope, nil)
+			if r.Admitted() || mode != "resume-failed" && *starts != 0 || mode == "resume-failed" && *starts != 1 {
+				t.Fatal("unsafe recovery", mode, r.Snapshot().View(), *starts)
+			}
+			if mode == "temporary-read" {
+				a.err = nil
+				r.RefreshObservation(t.Context(), scope, nil)
+				if !r.Admitted() || *starts != 1 {
+					t.Fatal("temporary original-authority read remained wedged", r.Snapshot().View())
+				}
+			} else {
+				previous := *starts
+				r.RefreshObservation(t.Context(), scope, nil)
+				if *starts != previous {
+					t.Fatal("repeated a rejected/unknown start")
+				}
+			}
+		})
+	}
+}
+
+func TestCodeScopeFailureRepeatedReadsPreserveRevision(t *testing.T) {
+	r, _, _, _ := scopeRecoveryFixture()
+	r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrUnavailable)
+	before := r.Snapshot()
+	r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrUnavailable)
+	if after := r.Snapshot(); !reflect.DeepEqual(before, after) {
+		t.Fatal("repeated read failure rewrote business state")
+	}
+}

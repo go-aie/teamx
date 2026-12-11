@@ -514,7 +514,7 @@ func ProjectProgress(in ProgressInput) Progress {
 				}
 			}
 		}
-		if hasRun && e.Error != "" && selected.Phase != "archived" {
+		if hasRun && e.Error != "" && e.Error != "task_facts_require_reconciliation" && selected.Phase != "archived" {
 			add("execution_error", "needs_attention", "operator")
 		}
 		if hasRun && e.Paused || in.Paused {
@@ -539,7 +539,11 @@ func ProjectProgress(in ProgressInput) Progress {
 			p.Next.PlatformID = in.Definition.PlatformID
 		}
 		if hasRun && e.Phase == "blocked" {
-			add("execution_authority_unavailable", "blocks_execution", "operator")
+			reason := "execution_authority_unavailable"
+			if e.Error == "task_facts_require_reconciliation" {
+				reason = "task_facts_require_reconciliation"
+			}
+			add(reason, "blocks_execution", "operator")
 			next("operator", "reconcile")
 		}
 		for _, q := range in.Questions {

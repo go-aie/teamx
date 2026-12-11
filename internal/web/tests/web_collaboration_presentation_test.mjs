@@ -2,6 +2,12 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {sameTask,taskKey,stageLabel,matchesFilter,summaryLabel,nextLabel,reasonLabel,taskListSummary,taskVisual,taskWorker,deliveryOverview,codeBlockerLabel,codePolicySummary,codeReceiptRows} from '../assets/features/collaboration-presentation.mjs';
 
+test('scope failures explain task state without claiming authority was lost',()=>{
+ const p={stage:'unknown',reasons:[{code:'execution_blocked'},{code:'task_facts_require_reconciliation'}]};
+ assert.equal(taskListSummary(p),'任务状态待核对');
+ assert.equal(reasonLabel({code:'execution_authority_unavailable'}),'执行权不可用');
+});
+
 test('worker labels require the current assignment, full task identity and exact membership',()=>{
  const task={provider:'scion',instance:'https://example.invalid',scope:'repo',native_id:'3'},worker={agent_id:'worker-db52f094'+'0'.repeat(24),membership_id:'original'};
  const a={id:'current',task,worker,phase:'prepared'},p={task_ref:task,stage:'executing',assignment_id:a.id};
