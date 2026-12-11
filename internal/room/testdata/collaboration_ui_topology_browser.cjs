@@ -44,7 +44,7 @@ const fs=require('node:fs');
  assert.equal(await page.locator('#collaboration-graph-in svg').count(),1);
  await graph.evaluate(n=>n.scrollLeft=90);const left=await graph.evaluate(n=>n.scrollLeft);
  await page.locator('#graph-collaboration-task-2-open').focus();await page.keyboard.press('Enter');await page.locator('#collaboration-detail').waitFor({state:'visible'});
- await page.locator('#collaboration-input').fill('拓扑任务草稿');await page.locator('#collaboration-activity').click();await page.locator('#activity-dialog').waitFor({state:'visible'});await page.locator('#close-activity').click();await page.locator('#collaboration-detail').waitFor({state:'visible'});await page.keyboard.press('Escape');
+ await page.locator('#collaboration-input').fill('拓扑任务草稿');await page.locator('#collaboration-details-toggle').click();await page.locator('#collaboration-activity').click();await page.locator('#activity-dialog').waitFor({state:'visible'});await page.locator('#close-activity').click();await page.locator('#collaboration-detail').waitFor({state:'visible'});await page.keyboard.press('Escape');
  assert.equal(await page.locator('#collaboration-topology-tab').getAttribute('aria-checked'),'true');assert.equal(await page.locator('.collaboration-graph-scale').textContent(),zoom);
  assert.equal(await graph.evaluate(n=>n.scrollLeft),left);assert.equal(await page.evaluate(()=>document.activeElement.id),'graph-collaboration-task-2-open');
  await page.keyboard.press('Enter');assert.equal(await page.locator('#collaboration-input').inputValue(),'拓扑任务草稿');await page.locator('#collaboration-back').click();

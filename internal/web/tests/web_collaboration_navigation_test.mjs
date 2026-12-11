@@ -92,11 +92,114 @@ test('worker activity returns to the selected task, draft and dependency view',a
   const node=ui.el('collaboration-list').querySelectorAll('button').find(el=>el.className==='collaboration-graph-open');
   await node.emit('click');await settle();
   ui.el('collaboration-detail').scrollTop=83;ui.el('collaboration-input').value='留给执行者的草稿';await ui.el('collaboration-input').emit('input');
-  await ui.click('collaboration-activity');assert.equal(ui.selectedAgent().agent_id,'b');
+  await ui.click('collaboration-details-toggle');await ui.click('collaboration-activity');assert.equal(ui.selectedAgent().agent_id,'b');
   await ui.click('close-activity');
   assert.equal(ui.el('collaboration-detail').hidden,false);assert.equal(ui.el('collaboration-detail').scrollTop,83);
   assert.equal(ui.el('collaboration-input').value,'留给执行者的草稿');assert.equal(ui.el('collaboration-title').textContent,'任务搜索接口');
   await ui.click('collaboration-back');assert.equal(ui.el('collaboration-topology-tab').getAttribute('aria-checked'),'true');
+});
+
+function renewalFailure(api) {
+  const a=api.view.assignments[0],p=api.view.progress.tasks[0];
+  const e={assignment:a,phase:'blocked',paused:false,control_revision:1,error:'lease_renewal_requires_reconciliation',renewal_failure:{reason:'outcome_unknown',outcome_unknown:true}};
+  api.view.executions=[e];Object.assign(p,{stage:'unknown',runtime_state:'idle',reasons:[{code:'write_outcome_unknown'},{code:'execution_error'}],next:{owner:'operator',action:'reconcile',task_ref:a.task}});
+  api.members[1].execution={active:false,paused:true};
+  return {e,p};
+}
+
+test('renewal recovery is directly actionable and diagnostics expand without writing',async()=>{
+  const ui=await setup();renewalFailure(ui.api);await ui.open();await ui.click('collaboration-task-2');
+  const actions=ui.el('collaboration-task-controls'),buttons=()=>actions.querySelectorAll('button');
+  assert.equal(ui.el('collaboration-reconcile').parentElement,actions);
+  assert.equal(ui.el('collaboration-reconcile').className,'primary');
+  assert.ok(ui.el('collaboration-status').children[0].children[1].textContent.includes('任务已暂停'));
+  assert.match(ui.el('collaboration-reasons').textContent,/续约结果未确认/);
+  assert.equal(ui.el('collaboration-next').textContent,'');
+  assert.ok(!buttons().some(b=>b.textContent==='暂停任务'));
+  assert.equal(ui.el('collaboration-stop-task').parentElement.parentElement.id,'collaboration-task-menu');
+  assert.equal(ui.el('collaboration-task-menu-summary').getAttribute('aria-label'),'更多任务操作');
+  assert.equal(ui.el('collaboration-execution-details').open,false);
+  await ui.click('collaboration-details-toggle');
+  assert.equal(ui.el('collaboration-execution-details').open,true);
+  assert.match(ui.el('collaboration-evidence').textContent,/lease_renewal_requires_reconciliation/);
+  await ui.reads.details();assert.equal(ui.el('collaboration-execution-details').open,true);
+  await ui.click('collaboration-details-toggle');assert.equal(ui.el('collaboration-execution-details').open,false);
+  ui.el('collaboration-task-menu').open=true;
+  await ui.el('collaboration-page').emit('keydown',{key:'Escape'});await settle();
+  assert.equal(ui.el('collaboration-task-menu').open,false);assert.equal(ui.el('collaboration-detail').hidden,false);
+  assert.equal(ui.api.calls.filter(c=>c.path.startsWith('/v1/collaboration/')&&c.path!=='/v1/collaboration/view').length,0);
+});
+
+test('reconciliation shows progress then requires an explicit continue of the original assignment',async()=>{
+  const ui=await setup(),{e,p}=renewalFailure(ui.api),oldHook=ui.api.hook;let resolve;
+  ui.api.hook=(path,body)=>{
+    if(path==='/v1/collaboration/reconcile')return new Promise(done=>{resolve=done;});
+    if(path==='/v1/collaboration/continue'){e.paused=false;e.phase='running';p.stage='executing';p.next={owner:'worker',action:'continue_execution'};return {};}
+    return oldHook(path,body);
+  };
+  await ui.open();await ui.click('collaboration-task-2');
+  const pending=ui.el('collaboration-reconcile').emit('click');await settle();
+  assert.equal(ui.el('collaboration-reconcile').textContent,'正在核对…');
+  assert.equal(ui.el('collaboration-reconcile').disabled,true);
+  await ui.el('collaboration-reconcile').emit('click');
+  assert.equal(ui.api.calls.filter(c=>c.path==='/v1/collaboration/reconcile').length,1);
+  Object.assign(e,{phase:'paused',paused:true,error:'',renewal_failure:null,control_revision:2});
+  Object.assign(p,{stage:'unknown',reasons:[{code:'execution_blocked'},{code:'execution_paused'}],next:{owner:'operator',action:'reconcile'}});
+  resolve({});await pending;await settle();
+  assert.equal(ui.el('collaboration-toggle-task').textContent,'继续任务');
+  assert.equal(ui.el('collaboration-toggle-task').parentElement,ui.el('collaboration-task-controls'));
+  assert.match(ui.el('collaboration-status').children[0].children[1].textContent,/执行权已确认/);
+  assert.equal(ui.el('collaboration-status').dataset.tone,'neutral');
+  assert.equal(ui.api.calls.filter(c=>c.path==='/v1/collaboration/continue').length,0);
+  await ui.click('collaboration-toggle-task');
+  const calls=ui.api.calls.filter(c=>['/v1/collaboration/reconcile','/v1/collaboration/continue'].includes(c.path));
+  assert.deepEqual(calls.map(c=>[c.path,c.body.assignment_id,c.body.expected_revision]),[['/v1/collaboration/reconcile',e.assignment.id,1],['/v1/collaboration/continue',e.assignment.id,2]]);
+});
+
+test('lost execution rights lead through original execution archival before rearrangement',async()=>{
+  const ui=await setup(),{e,p}=renewalFailure(ui.api),oldHook=ui.api.hook;
+  ui.api.hook=(path,body)=>{
+    if(path==='/v1/collaboration/reconcile'){Object.assign(e,{phase:'released',paused:true,error:'',renewal_failure:null});Object.assign(p,{stage:'stopped',reasons:[{code:'execution_released'}],next:{owner:'operator',action:'inspect_execution'}});return {};}
+    if(path==='/v1/collaboration/control'&&body.action==='stop_task'){e.assignment.phase='archived';ui.api.view.control.revision++;return {};}
+    if(path==='/v1/collaboration/control'&&body.action==='continue_task')return {};
+    return oldHook(path,body);
+  };
+  await ui.open();await ui.click('collaboration-task-2');await ui.click('collaboration-reconcile');
+  assert.equal(ui.el('collaboration-stop-task').textContent,'归档原执行');
+  assert.ok(!ui.el('collaboration-task-controls').querySelectorAll('button').some(b=>b.textContent==='继续任务'));
+  await ui.click('collaboration-stop-task');assert.equal(ui.el('collaboration-restart-task').textContent,'重新安排此任务');
+  await ui.click('collaboration-restart-task');
+  assert.deepEqual(ui.api.calls.filter(c=>c.path==='/v1/collaboration/control').map(c=>[c.body.action,c.body.assignment_id,c.body.expected_revision]),[['stop_task',e.assignment.id,1],['continue_task',undefined,2]]);
+});
+
+test('a lost reconciliation response retries the exact original operation before offering continue',async()=>{
+  const ui=await setup(),{e,p}=renewalFailure(ui.api),oldHook=ui.api.hook;let attempts=0;
+  ui.api.hook=(path,body)=>{
+    if(path==='/v1/collaboration/reconcile'){
+      Object.assign(e,{phase:'paused',paused:true,error:'',renewal_failure:null,control_revision:2});
+      Object.assign(p,{stage:'unknown',reasons:[{code:'execution_blocked'},{code:'execution_paused'}]});
+      if(++attempts===1)throw Object.assign(new Error('response lost'),{code:'unavailable'});
+      return {};
+    }
+    return oldHook(path,body);
+  };
+  await ui.open();await ui.click('collaboration-task-2');await ui.click('collaboration-reconcile');
+  assert.equal(ui.el('collaboration-reconcile').textContent,'重试核对');
+  assert.match(ui.el('collaboration-reasons').textContent,/重试原核对/);
+  await ui.click('collaboration-reconcile');
+  const calls=ui.api.calls.filter(c=>c.path==='/v1/collaboration/reconcile');
+  assert.equal(calls.length,2);assert.deepEqual(calls[0].body,calls[1].body);
+  assert.equal(ui.el('collaboration-toggle-task').textContent,'继续任务');
+  assert.equal(ui.api.calls.filter(c=>c.path==='/v1/collaboration/continue').length,0);
+});
+
+test('a waiting task never gets a recovery action meant for its dependency',async()=>{
+  const ui=await setup(),p=ui.api.view.progress.tasks[0],a=ui.api.view.assignments[0];
+  ui.api.view.executions=[{assignment:a,phase:'running',control_revision:1}];
+  p.stage='waiting_dependencies';p.next={owner:'operator',action:'reconcile',task_ref:{...a.task,native_id:'other'}};
+  await ui.open();await ui.click('collaboration-task-2');
+  assert.ok(!ui.el('collaboration-task-controls').querySelectorAll('button').some(b=>b.textContent==='核对执行权'));
+  assert.match(ui.el('collaboration-next').textContent,/前置任务 #other/);
 });
 
 for(const entry of ['conversation-open-details','conversation-open-files','conversation-open-environment','conversation-open-collaboration'])test(`manual ${entry} ends the temporary collaboration return`,async()=>{

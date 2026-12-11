@@ -135,8 +135,13 @@ button.collaboration-task-worker:disabled { opacity:1; cursor:default; }
 #collaboration-history button { text-align:left; overflow-wrap:anywhere; white-space:normal; }
 #collaboration-acceptances { font-size:12px; }
 #collaboration-dependencies button { display:block; text-align:left; margin:6px 0; }
-#collaboration-task-controls > details { align-self:flex-start; }
-#collaboration-task-controls > details[open] { flex-basis:100%; }
+#collaboration-task-controls { align-items:center; }
+#collaboration-task-controls > .collaboration-task-menu { position:relative; align-self:center; flex-basis:auto; margin-left:auto; }
+#collaboration-detail .collaboration-task-menu > summary { display:flex; align-items:center; justify-content:center; width:var(--control-height); height:var(--control-height); padding:7px; margin:0; }
+.collaboration-task-menu > .collaboration-menu-body { top:calc(100% + 4px); width:min(200px,calc(100cqw - 32px)); }
+#collaboration-detail .collaboration-control-menu #collaboration-stop-task { color:var(--danger); }
+#collaboration-execution-details[open] { padding:12px 0; }
+#collaboration-execution-details > p:first-of-type { margin-top:0; }
 #collaboration-detail .collaboration-detail-content { max-width:880px; margin-inline:auto; min-width:0; font-size:13px; line-height:1.75; }
 #collaboration-detail p { white-space:pre-wrap; overflow-wrap:anywhere; }
 #collaboration-detail p:empty { display:none; }

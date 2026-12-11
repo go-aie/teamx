@@ -50,14 +50,14 @@ export function taskVisual(p) {
  return {tone,mark,moving,hint:stageLabel(p)+(working?' · '+runtimeLabel(p):'')};
 }
 
-export function createStageBadge(document,p) {
- const visual=taskVisual(p),badge=document.createElement('span');badge.className='collaboration-stage';badge.title=visual.hint;
+export function createStageBadge(document,p,{label=stageLabel(p),visual=taskVisual(p)}={}) {
+ const badge=document.createElement('span');badge.className='collaboration-stage';badge.title=visual.hint;
  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
  for(const [name,value] of Object.entries({viewBox:'0 0 16 16','aria-hidden':'true',focusable:'false',class:'collaboration-state-icon'}))svg.setAttribute(name,value);
  const path=document.createElementNS('http://www.w3.org/2000/svg','path');
  const shapes={check:'m3 8 3 3 7-7',alert:'M8 2 1.5 14h13ZM8 6v3m0 2v.1',wait:'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2Zm0 3v3l2 1',pause:'M5 4v8m6-8v8',stop:'M4 4h8v8H4Z',review:'M3 3h10v8H8l-4 3v-3H3Zm3 3h4m-4 2h3',run:'M14 8a6 6 0 1 1-6-6'};
  path.setAttribute('d',shapes[visual.mark]);svg.append(path);
- svg.dataset.moving=String(visual.moving);const label=document.createElement('span');label.textContent=stageLabel(p);badge.append(svg,label);return badge;
+ svg.dataset.moving=String(visual.moving);const text=document.createElement('span');text.textContent=label;badge.append(svg,text);return badge;
 }
 export const ownerLabel = value => ({lead:'负责人',worker:'执行者',operator:'操作员',external:'任务来源／外部',none:'无需操作'})[value] || '待核对';
 const reasons = {

@@ -141,6 +141,7 @@ try {
     await page.locator('#collaboration-tasks-tab').click();
     await page.locator('#collaboration-task-2').click();
     await page.locator('#collaboration-input').fill('返回后继续编辑');
+    await page.locator('#collaboration-details-toggle').click();
     await page.locator('#collaboration-activity').click();
     assert.equal(await page.locator('#close-activity').getAttribute('aria-label'),'返回协作');
     await page.locator('#close-activity').click();
@@ -149,6 +150,67 @@ try {
     await page.waitForFunction(()=>document.activeElement?.id==='collaboration-activity');
     console.log(`${name}: worker returns to task draft`);
     assert.equal(api.calls.filter(c=>c.path.startsWith('/v1/collaboration/')&&c.path!=='/v1/collaboration/view').length,0);
+
+    const a=api.view.assignments[0],p=api.view.progress.tasks[0];
+    const e={assignment:a,phase:'blocked',paused:false,control_revision:1,error:'lease_renewal_requires_reconciliation',renewal_failure:{reason:'outcome_unknown',outcome_unknown:true},checkpoint:{stage:'impl',progress:'正在实现创建与更新 API'},expires_at:'2026-12-11T07:18:43+08:00'};
+    api.view.executions=[e];
+    Object.assign(p,{stage:'unknown',runtime_state:'idle',reasons:[{code:'write_outcome_unknown'},{code:'execution_error'}],next:{owner:'operator',action:'reconcile',task_ref:a.task}});
+    api.members[1].execution={active:false,paused:true};
+    api.view.tasks[0].title='T2 串行：任务创建/更新 API';
+    await page.locator('#collaboration-execution-details').evaluate(el=>{el.open=false;});
+    const refresh=()=>page.evaluate(async()=>{await window.navigationApp.refresh();await window.navigationApp.reads.details();});
+    await refresh();
+    const checkBounds=async()=>{
+      const boxes=await page.locator('#collaboration-task-controls > *,#collaboration-task-menu .collaboration-menu-body').evaluateAll(elements=>elements.filter(el=>el.getClientRects().length).map(el=>{const r=el.getBoundingClientRect(),host=el.closest('#collaboration-detail').getBoundingClientRect();return {left:r.left,right:r.right,hostLeft:host.left,hostRight:host.right};}));
+      assert.ok(boxes.length&&boxes.every(r=>r.left>=r.hostLeft&&r.right<=r.hostRight),JSON.stringify(boxes));
+    };
+    assert.match(await page.locator('#collaboration-status').textContent(),/任务已暂停，需核对执行权/);
+    assert.equal(await page.locator('#collaboration-task-controls > #collaboration-reconcile').isVisible(),true);
+    assert.equal(await page.getByRole('button',{name:'暂停任务',exact:true}).count(),0);
+    assert.equal(await page.locator('#collaboration-activity').isVisible(),false);
+    await checkBounds();await page.screenshot({path:resolve(output,`${name}-recovery.png`)});
+    await page.locator('#collaboration-task-menu-summary').click();
+    assert.equal(await page.locator('#collaboration-stop-task').isVisible(),true);
+    await checkBounds();await page.screenshot({path:resolve(output,`${name}-recovery-menu.png`)});
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#collaboration-detail').isVisible(),true);
+    assert.equal(await page.locator('#collaboration-task-menu').evaluate(el=>el.open),false);
+    await page.locator('#collaboration-details-toggle').click();
+    assert.equal(await page.locator('#collaboration-evidence').isVisible(),true);
+    assert.equal(await page.locator('#collaboration-activity').isVisible(),true);
+    await page.screenshot({path:resolve(output,`${name}-recovery-details.png`)});
+    await page.locator('#collaboration-details-toggle').click();
+
+    const originalHook=api.hook;let finishReconcile;
+    api.hook=(path,body)=>{
+      if(path==='/v1/collaboration/reconcile')return new Promise(done=>{finishReconcile=done;});
+      if(path==='/v1/collaboration/continue'){
+        Object.assign(e,{phase:'running',paused:false});Object.assign(p,{stage:'executing',runtime_state:'running',reasons:[],next:{owner:'worker',action:'continue_execution'}});api.members[1].execution={active:true,paused:false};return {};
+      }
+      if(path==='/v1/collaboration/control'&&body.action==='stop_task'){a.phase='archived';api.view.control.revision++;return {};}
+      return originalHook(path,body);
+    };
+    await page.locator('#collaboration-reconcile').click();
+    await page.getByRole('button',{name:'正在核对…',exact:true}).waitFor();
+    assert.equal(await page.locator('#collaboration-reconcile').isDisabled(),true);
+    Object.assign(e,{phase:'paused',paused:true,error:'',renewal_failure:null,control_revision:2});
+    Object.assign(p,{stage:'unknown',reasons:[{code:'execution_blocked'},{code:'execution_paused'}],next:{owner:'operator',action:'reconcile'}});
+    finishReconcile({});
+    await page.getByRole('button',{name:'继续任务',exact:true}).waitFor();
+    assert.equal(api.calls.filter(c=>c.path==='/v1/collaboration/continue').length,0);
+    await page.screenshot({path:resolve(output,`${name}-recovery-confirmed.png`)});
+    await page.locator('#collaboration-toggle-task').click();
+    await page.waitForFunction(()=>document.getElementById('collaboration-status').textContent==='执行中');
+    assert.deepEqual(api.calls.filter(c=>['/v1/collaboration/reconcile','/v1/collaboration/continue'].includes(c.path)).map(c=>[c.path,c.body.assignment_id,c.body.expected_revision]),[['/v1/collaboration/reconcile',a.id,1],['/v1/collaboration/continue',a.id,2]]);
+
+    Object.assign(e,{phase:'released',paused:true});Object.assign(p,{stage:'stopped',runtime_state:'idle',reasons:[{code:'execution_released'}],next:{owner:'operator',action:'inspect_execution'}});
+    api.members[1].execution={active:false,paused:true};await refresh();
+    assert.equal(await page.getByRole('button',{name:'归档原执行',exact:true}).isVisible(),true);
+    assert.equal(await page.getByRole('button',{name:'继续任务',exact:true}).count(),0);
+    await page.screenshot({path:resolve(output,`${name}-recovery-released.png`)});
+    await page.locator('#collaboration-stop-task').click();
+    await page.getByRole('button',{name:'重新安排此任务',exact:true}).waitFor();
+    console.log(`${name}: recovery, details, overflow and original-assignment continuation passed`);
     await context.close();
   }
   assert.deepEqual(errors,[]);
