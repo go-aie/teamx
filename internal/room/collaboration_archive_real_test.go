@@ -161,6 +161,23 @@ func runCollaborationArchiveReal(t *testing.T, origin, repo, subject, ca string,
 	input["ca_file"] = ca
 	input["code_workflow"] = code
 	input["agent_simplification"] = code && os.Getenv("TEAMX_SCION_TEST_AGENT_SIMPLIFICATION") == "1"
+	if mode := os.Getenv("TEAMX_COLLABORATION_M4_MODE"); mode != "" {
+		if !code || mode != "auto" && mode != "lead_review" {
+			t.Fatal("M4 requires a code archive and an explicit supported merge mode")
+		}
+		input["merge_mode"] = mode
+		input["reviewer_credentials"] = os.Getenv("TEAMX_COLLABORATION_M4_REVIEWER_CREDENTIALS")
+		input["reviewer_subject"] = os.Getenv("TEAMX_COLLABORATION_M4_REVIEWER")
+		input["transport_evidence"] = os.Getenv("TEAMX_COLLABORATION_M4_TRANSPORT_EVIDENCE")
+		recovery := os.Getenv("TEAMX_COLLABORATION_M4_RECOVERY")
+		if recovery == "" {
+			recovery = "crash"
+		}
+		if recovery != "normal" && recovery != "crash" {
+			t.Fatal("M4 recovery must be normal or crash")
+		}
+		input["recovery_mode"] = recovery
+	}
 	input["preflight_only"] = os.Getenv("TEAMX_SCION_TEST_ARCHIVE_PREFLIGHT") == "1"
 	encoded, _ = json.MarshalIndent(input, "", "  ")
 	inputPath := filepath.Join(output, "input.json")

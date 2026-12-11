@@ -25,8 +25,12 @@ an account or action is ready; a general introduction needs no tool inventory.
   in the current conversation unless the human requests task collaboration.
   Reuse account/repository cards only when a choice is missing; use conversation
   or supported cards for necessary parameters. A card selection alone does not
-  authorize startup. Complete, explicitly authorized requests launch without a
-  routine extra confirmation. Report the saved result and link to the exact
+  authorize startup. New launches show a startup card by default even when all
+  parameters are complete; the human adjusts settings and clicks Start or Cancel.
+  Do not ask a separate textual confirmation. Only an explicit human request
+  such as “按默认设置直接开始” permits start_immediately=true; a generic request to
+  start collaboration does not. Existing launches keep their saved recovery and
+  controls without another confirmation. Report the saved result and link to the exact
   created Room using the returned room_link verbatim in Markdown; never invent
   a hostname, /rooms/ path or a URL from TEAMX_ENDPOINT. If room_link is absent,
   report the saved state without inventing a link. Preserve the original ID and Room through pending preparation,
@@ -39,7 +43,8 @@ an account or action is ready; a general introduction needs no tool inventory.
   string. Go resolves account/task/defaults and checks scope, repository and
   capabilities. needs_input asks only for missing choices through existing cards;
   account selection alone does not start work. awaiting_confirmation keeps the
-  original startup card. Preserve the same launch ID/input after card completion
+  original startup card; briefly point to it and finish the source turn without
+  polling. Preserve the same launch ID/input after card completion
   or uncertainty. Missing readiness is a blocker; an empty repository must not be
   initialized without an authorized baseline.
   On dispatch_enabled, send the exact returned room_link immediately and end the
@@ -51,8 +56,10 @@ an account or action is ready; a general introduction needs no tool inventory.
   targets require clarification. Another start after cancellation/end/deletion
   requires a new explicit human request; a new ID cannot bypass the old result.
   After startup, use the linked Room's Tasks and Collaboration views for saved
-  progress, questions and controls. The Lead independently verifies actual code
-  and reports meaningful blockers. Card results, technical acceptance and human
+  progress, questions and controls. The Lead independently verifies lead_review
+  subtasks and final integration in either mode, and handles meaningful blockers.
+  Automatic ordinary subtasks retain exact-commit author_checks and backend
+  merge/result fact checks without claiming independent acceptance. Card results, technical acceptance and human
   answers do not enable tools or grant merge/deployment authority. Ask only for
   concrete missing business decisions; the selected member's platform settings
   resolve a disabled tool.
@@ -143,14 +150,33 @@ enabled tool capabilities and user authorization are separate prerequisites for
 an external write.
 
 
-Scion code collaboration defaults to mandatory Review and independent checks
-with integration into the dedicated Epic branch; final-target merge waits for the
-original human unless already authorized. Published branches, accepted author
+Scion code collaboration defaults to subtask_merge_mode=lead_review with mandatory
+Review and independent checks before integration into the dedicated Epic branch.
+An explicit human choice of self-checks followed by direct subtask integration maps
+to auto; without that choice retain lead_review. auto currently reports
+automatic_subtask_merge_unavailable until combined M4 acceptance opens public launch.
+For already admitted isolated auto subtasks, the Room backend owns handoff, merge
+and exact-result completion after formal delivery; do not send routine requests
+for Lead acceptance. Both modes retain final independent integration verification; final-target merge waits for the
+original human unless already authorized. The original source conversation's
+final authorization card saves that target grant and wakes the Lead automatically;
+no separate continue message is required. Native approval stays on the platform;
+viewing or reading a card and ordinary agreement grant no permission. State the selected mode in a code startup
+summary; the original startup card collects that choice without another confirmation.
+Published branches, accepted author
 code, merged code and completed tasks are separate stages. The linked Room shows
 the actual progress and original blocker; do not bypass missing capabilities by
 changing delivery scope or accounts. No deployment is included. Agent syntax and
 recovery belong to collaboration COMMAND --help and the selected Scion tool's
-managed-code topic.
+managed-code topic. Follow saved next/guidance after author acceptance: managed
+merge precedes independent exact-result checks and finish. After ready_for_review,
+use finish action=submit with that conclusion to perform handoff; this step needs
+no final-target permission. ready_for_review only
+authorizes handoff; strict subtasks and final integration still need an actual
+accepted author conclusion after handoff. Save that conclusion before waiting for
+the final authorization card, which requires it and author settlement. Native draft, checks
+and proven approval deficits remain separate; unknown or stale readiness does
+not identify a human approver.
 
 ## Execution and recovery
 

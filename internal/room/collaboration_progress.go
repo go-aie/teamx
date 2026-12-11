@@ -36,6 +36,17 @@ func (m *roomManager) collaborationProjection(req collaborationUIRequest) (colla
 	}
 	v.collaborationView, v.Tasks, v.ObservedAt, v.Stale = facts.collaborationView, facts.Tasks, facts.ObservedAt, facts.Stale
 	v.Progress = &facts.Progress
+	v.Operations = m.collaborationOperationViews(facts.collaborationView, facts.Progress, v.Control)
+	if facts.Scope != nil {
+		for i := range v.Operations {
+			if v.Operations[i].WriteAvailable {
+				if _, err := m.operationSourceService(facts.Scope.Source, v.Operations[i].HumanID, facts.Scope.SourceSeq); err != nil {
+					v.Operations[i].WriteAvailable = false
+					v.Operations[i].Unavailable = "原会话或发起成员已不可用；保留原记录，请从协作详情核对。"
+				}
+			}
+		}
+	}
 	return v, nil
 }
 

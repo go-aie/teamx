@@ -50,6 +50,7 @@ func TestManagedScionLocalRejectionAndHelpThroughAuthenticatedCLI(t *testing.T) 
 	p.Bindings = codeapi.Bindings{Task: codeapi.TaskBinding{Provider: "scion", Instance: in.Root.Instance, Scope: in.Root.Scope, Access: access}, Repository: codeapi.RepositoryBinding{Repository: repository, Kind: "scion", Access: access}, Review: codeapi.ReviewBinding{Provider: "scion", Instance: in.Root.Instance, Scope: in.Root.Scope, Repository: repository, Access: access}}
 	p.Target.Repository, p.Epic.Repository = repository, repository
 	c.Version = codeCollaborationConfigVersion
+	c.Collaboration.Request.DeliveryMode = "code"
 	c.Collaboration.Request.CodePolicy = p
 	c.Collaboration.Definition.CodePolicy = p
 	c.Collaboration.Definition.Version = collaboration.CodeDefinitionVersion

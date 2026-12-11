@@ -99,7 +99,7 @@ func (m *roomManager) loadCollaborationJournal(id RoomIdentity) (collaborationJo
 func (m *roomManager) saveCollaborationJournal(j collaborationJournal) error {
 	err := m.store.save(m.collaborationJournalPath(j.RoomIdentity), j, maxCollaborationJournalBytes)
 	if err == nil {
-		m.updates.markRoomIdentity("collaboration", j.RoomIdentity)
+		m.markCollaborationViewsChanged(j.RoomIdentity)
 	}
 	return err
 }

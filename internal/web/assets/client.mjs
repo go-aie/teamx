@@ -25,6 +25,7 @@ export async function request(path, payload, fetcher = globalThis.fetch, timeout
       error.code = result.code;
       error.field = result.field;
       error.outcome = result.outcome;
+      error.codePreflight = result.code_preflight;
       throw error;
     }
     if (!spaceCacheCurrent() || result.space_id && !/\/v1\/access\/session(?:\/renew)?$/.test(path) && !observeSpaceReset(result)) throw new Error("此空间已重置，正在重新加载。");

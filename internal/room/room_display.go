@@ -6,7 +6,7 @@ package room
 // In collaboration Rooms, directed bodies and operation records belong in
 // details; leads publish conclusions as ordinary public messages.
 func (s RoomSnapshot) publicMessage(m RoomMessage) bool {
-	return s.Version != collaborationRoomVersion || m.ordinary()
+	return s.Version != collaborationRoomVersion || m.ordinary() || m.Event != nil && m.Event.Kind == "collaboration_action_required"
 }
 
 func (s RoomSnapshot) lastPublicMessage() (RoomMessage, bool) {

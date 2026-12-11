@@ -19,6 +19,8 @@ import (
 // Execution is one Assignment's durable responsibility, separate from its
 // member transaction and from the original member/input execution records.
 type Execution struct {
+	OperationNotices      []OperationNotice
+	NoticeActions         []NoticeAction
 	ScopeFailure          *ScopeFailure
 	CodeCompletion        *CodeCompletion
 	FinalAuthorization    *FinalMergeAuthorization
@@ -103,6 +105,7 @@ type RenewalFailure struct {
 }
 
 type ExecutionView struct {
+	OperationNotices      []OperationNotice             `json:"operation_notices,omitempty"`
 	ScopeFailure          *codeapi.Failure              `json:"scope_failure,omitempty"`
 	Guidance              *ExecutionGuidance            `json:"guidance,omitempty"`
 	RecoveryFailure       *codeapi.Failure              `json:"recovery_failure,omitempty"`
@@ -215,7 +218,7 @@ func NewRunner(d Definition, e Execution, f taskapi.TaskFacts, c taskapi.TaskCla
 		if h.Code == nil {
 			return nil, codeapi.ErrUnsupported
 		}
-		if err := d.CodePolicy.Preflight(h.Code.Capabilities()).Check(); err != nil {
+		if err := d.CodePolicy.preflight(h.Code.Capabilities(), true).Check(); err != nil {
 			return nil, err
 		}
 	}
@@ -227,7 +230,7 @@ func NewRunner(d Definition, e Execution, f taskapi.TaskFacts, c taskapi.TaskCla
 // exercise the same Runner without registering a partial production workflow.
 func newRunner(d Definition, e Execution, f taskapi.TaskFacts, c taskapi.TaskClaims, v taskapi.TaskDeliveries, h ExecutionHost) (*Runner, error) {
 	code := d.CodePolicy != nil
-	if d.Validate() != nil || e.Version != 1 || e.StartID == "" || e.Assignment.Phase != "prepared" || e.Assignment.Worker.RoomIdentity != d.Lead.RoomIdentity || !slices.Contains(d.Tasks, e.Assignment.Task) || f == nil || (!code && (c == nil || v == nil || e.CodePreparation != nil || len(e.CodePublications) != 0 || len(e.CodeReviews) != 0 || len(e.CodeMerges) != 0 || len(e.CodeTransitions) != 0 || e.CodeReviewObservation != nil || e.Authority != nil || e.CodeCompletion != nil || e.FinalAuthorization != nil)) || (code && (h.Code == nil || h.Code.Bindings != d.CodePolicy.Bindings || h.Code.Authority == nil || h.Code.Repository == nil)) || h.Save == nil || h.Handoff == nil || h.Start == nil || h.Settle == nil {
+	if d.Validate() != nil || e.ValidateFormat() != nil || e.validateCodePolicyFormat(d) != nil || e.StartID == "" || e.Assignment.Phase != "prepared" || e.Assignment.Worker.RoomIdentity != d.Lead.RoomIdentity || !slices.Contains(d.Tasks, e.Assignment.Task) || f == nil || (!code && (c == nil || v == nil || e.CodePreparation != nil || len(e.CodePublications) != 0 || len(e.CodeReviews) != 0 || len(e.CodeMerges) != 0 || len(e.CodeTransitions) != 0 || e.CodeReviewObservation != nil || e.Authority != nil || e.CodeCompletion != nil || e.FinalAuthorization != nil)) || (code && (h.Code == nil || h.Code.Bindings != d.CodePolicy.Bindings || h.Code.Authority == nil || h.Code.Repository == nil)) || h.Save == nil || h.Handoff == nil || h.Start == nil || h.Settle == nil {
 		return nil, taskapi.ErrInvalid
 	}
 	if e.ControlRevision == 0 {
@@ -285,7 +288,7 @@ func (r *Runner) saveFreshness() error {
 }
 
 func (r *Runner) saveVersion(advance bool) error {
-	if err := executionCapacity(r.record); err != nil {
+	if err := r.record.ValidateFormat(); err != nil {
 		r.publishAdmission()
 		return err
 	}
@@ -330,10 +333,10 @@ func (e Execution) View() ExecutionView {
 		acceptanceID = a.ID
 	}
 	accepted := e.acceptanceAllows(acceptanceID, taskapi.CloseCompleted)
-	if len(e.Acceptances) == 0 && e.BusinessCompleted() && e.AcceptedBy != "" && e.Delivery != nil && len(e.Delivery.Unverified) == 0 {
+	if e.CodePreparation == nil && len(e.Acceptances) == 0 && e.BusinessCompleted() && e.AcceptedBy != "" && e.Delivery != nil && len(e.Delivery.Unverified) == 0 {
 		accepted = true
 	}
-	return ExecutionView{ScopeFailure: e.scopeFailureView(), RecoveryFailure: e.RecoveryFailure, CodeCompletion: e.completionView(), FinalAuthorization: e.FinalAuthorization, CodeMerges: e.mergeViews(), CodeReviewObservation: e.CodeReviewObservation, CodeTransitions: e.transitionViews(), CodeReviews: e.reviewViews(), Publications: e.publicationViews(), CodePreparation: e.preparationView(), DeliveryAccepted: accepted, CurrentAcceptanceID: acceptanceID, DeliveryID: e.DeliveryID, DeliveryDigest: DeliveryDigest(e.Assignment.Task, e.Delivery), DeliveryVersions: e.deliveryVersions(), Acceptances: e.Acceptances, TechnicalRequests: e.TechnicalRequests, TechnicalID: e.TechnicalID, FinishReceipts: e.FinishReceipts, RenewalFailure: e.RenewalFailure, LastProgressAt: e.LastProgressAt, ProgressEpoch: e.ProgressEpoch, ConstraintRevision: e.ConstraintRevision, ControlRevision: revision, Paused: e.Paused, LocalSettled: e.LocalSettled, Baseline: e.Baseline, Dependencies: e.Dependencies, Assignment: e.Assignment, Revision: e.Revision, Phase: e.Phase, ExpiresAt: e.ExpiresAt, ObservedAt: e.ObservedAt, Checkpoint: e.Checkpoint, Delivery: e.Delivery, Verification: e.Verification, AcceptedBy: e.AcceptedBy, Error: e.Error, HandoffSeq: e.HandoffSeq, Turn: e.Turn, WorkID: e.WorkID, Waiting: e.Waiting}
+	return ExecutionView{OperationNotices: e.OperationNotices, ScopeFailure: e.scopeFailureView(), RecoveryFailure: e.RecoveryFailure, CodeCompletion: e.completionView(), FinalAuthorization: e.FinalAuthorization, CodeMerges: e.mergeViews(), CodeReviewObservation: e.CodeReviewObservation, CodeTransitions: e.transitionViews(), CodeReviews: e.reviewViews(), Publications: e.publicationViews(), CodePreparation: e.preparationView(), DeliveryAccepted: accepted, CurrentAcceptanceID: acceptanceID, DeliveryID: e.DeliveryID, DeliveryDigest: DeliveryDigest(e.Assignment.Task, e.Delivery), DeliveryVersions: e.deliveryVersions(), Acceptances: e.Acceptances, TechnicalRequests: e.TechnicalRequests, TechnicalID: e.TechnicalID, FinishReceipts: e.FinishReceipts, RenewalFailure: e.RenewalFailure, LastProgressAt: e.LastProgressAt, ProgressEpoch: e.ProgressEpoch, ConstraintRevision: e.ConstraintRevision, ControlRevision: revision, Paused: e.Paused, LocalSettled: e.LocalSettled, Baseline: e.Baseline, Dependencies: e.Dependencies, Assignment: e.Assignment, Revision: e.Revision, Phase: e.Phase, ExpiresAt: e.ExpiresAt, ObservedAt: e.ObservedAt, Checkpoint: e.Checkpoint, Delivery: e.Delivery, Verification: e.Verification, AcceptedBy: e.AcceptedBy, Error: e.Error, HandoffSeq: e.HandoffSeq, Turn: e.Turn, WorkID: e.WorkID, Waiting: e.Waiting}
 }
 func (r *Runner) LeadAdmitted() bool { return !r.externallyPaused.Load() }
 
@@ -806,6 +809,9 @@ func (r *Runner) active() bool {
 // Optional empty arrays have the same contract as omitted arrays, including
 // after omitempty persistence and replay of an original delivery request.
 func canonicalDelivery(d taskapi.Delivery) taskapi.Delivery {
+	if len(d.AuthorChecks) == 0 {
+		d.AuthorChecks = nil
+	}
 	if len(d.Notes) == 0 {
 		d.Notes = nil
 	}

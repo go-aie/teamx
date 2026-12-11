@@ -1,3 +1,4 @@
+import {parseCollaborationLink} from "./collaboration-links.mjs";
 import { installSessionController, observeAuthentication, beforeAuthenticatedRequest, temporaryAuthentication, authenticationMessage } from "./session.mjs";
 import { spaceURL, spaceStorage, mountSpacePicker } from "./space-context.mjs";
 import { mountSpaceReset } from "./space-reset.mjs";
@@ -7,7 +8,7 @@ import { fillModelParameters, readModelParameters, syncModelProtocol, modelDraft
 const $ = id => document.getElementById(id);
 function returnToApp() {
   const hash=location.hash || "";
-  location.replace(spaceURL("/") + (hash.startsWith("#platform-connection=") || hash==="#platform-settings" || parseRoomLink(hash) ? hash : ""));
+  location.replace(spaceURL("/") + (hash.startsWith("#platform-connection=") || hash==="#platform-settings" || parseRoomLink(hash) || parseCollaborationLink(hash) ? hash : ""));
 }
 let runtimeEpoch = "";
 let version = 0, requestID, polling = false, configuredKey = false, active = true;

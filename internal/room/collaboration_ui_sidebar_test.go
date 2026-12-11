@@ -27,7 +27,7 @@ func TestCollaborationUISidebarBrowser(t *testing.T) {
 	server := browserTestServer(t, m)
 	direct := createDirectConversation(t, m, directSelection("p3-private-source"))
 	svc := openRoomOK(t, m, direct, "p3-open-source")
-	managedPost(t, m, svc, "请启动任务协作，按原任务范围执行，只发布任务分支。")
+	managedPost(t, m, svc, "请启动任务协作，按原任务范围执行，只发布任务分支，直接开始。")
 	snapshot, err := svc.store.LoadRoom()
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +40,7 @@ func TestCollaborationUISidebarBrowser(t *testing.T) {
 	input.LeadRole = ""
 	input.WorkerRoles = nil
 	sourceCaller := agentCallerIdentity(MemberIdentity{RoomIdentity: direct.RoomIdentity, AgentID: snapshot.Members[0].AgentID, MembershipID: snapshot.Members[0].MembershipID})
-	request := collaborationConversationRequest{ServiceInfo: svc.info, Caller: sourceCaller, OperationID: "p3-private-launch", Input: input}
+	request := collaborationConversationRequest{ServiceInfo: svc.info, Caller: sourceCaller, OperationID: "p3-private-launch", Input: input, StartImmediately: true}
 	if _, err = m.collaborationConversation(t.Context(), request, "plan"); err != nil {
 		t.Fatal(err)
 	}

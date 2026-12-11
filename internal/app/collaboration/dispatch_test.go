@@ -56,29 +56,29 @@ func TestDispatchDependencyVersionsFailClosed(t *testing.T) {
 	b := taskapi.TaskRef{Provider: "fixture", Instance: "local", Scope: "repo", NativeID: "b"}
 	task := taskapi.Task{Relations: []taskapi.Relation{{Kind: "blocked_by", Target: &b, State: taskapi.Completed}}}
 	scope := taskapi.Observation{Tasks: []taskapi.Task{{Ref: b, State: taskapi.Completed}}}
-	if _, err := DependencyVersions(task, scope, nil); err == nil {
+	if _, err := DependencyVersions(Definition{}, task, scope, nil); err == nil {
 		t.Fatal("completed alone supplied a version")
 	}
 	e := Execution{Assignment: Assignment{Task: b}, Phase: "completed", Delivery: &taskapi.Delivery{Commit: "exact-b"}, Verification: &taskapi.DeliveryVerification{Commit: "exact-b"}}
-	got, err := DependencyVersions(task, scope, []Execution{e})
+	got, err := DependencyVersions(Definition{}, task, scope, []Execution{e})
 	if err != nil || len(got) != 1 || got[0].Commit != "exact-b" {
 		t.Fatal(got, err)
 	}
 	e.Phase = "outcome_unknown"
-	if _, err = DependencyVersions(task, scope, []Execution{e}); err == nil {
+	if _, err = DependencyVersions(Definition{}, task, scope, []Execution{e}); err == nil {
 		t.Fatal("unknown result unlocked successor")
 	}
 	e.Phase = "submitted"
-	if _, err = DependencyVersions(task, scope, []Execution{e}); err == nil {
+	if _, err = DependencyVersions(Definition{}, task, scope, []Execution{e}); err == nil {
 		t.Fatal("review unlocked successor")
 	}
 	e.Phase = "completed"
 	scope.Tasks[0].Checkpoint = &taskapi.Checkpoint{Commit: "different"}
-	if _, err = DependencyVersions(task, scope, []Execution{e}); err == nil {
+	if _, err = DependencyVersions(Definition{}, task, scope, []Execution{e}); err == nil {
 		t.Fatal("changed version accepted")
 	}
 	scope.Tasks[0].State = taskapi.Open
-	if _, err = DependencyVersions(task, scope, []Execution{e}); err == nil {
+	if _, err = DependencyVersions(Definition{}, task, scope, []Execution{e}); err == nil {
 		t.Fatal("reopened predecessor accepted")
 	}
 }

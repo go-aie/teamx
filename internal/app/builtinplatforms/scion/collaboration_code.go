@@ -34,7 +34,7 @@ func codeRepositorySource() *platforms.CodeRepositorySource {
 	}}
 }
 func codeReviewSource() *platforms.CodeReviewSource {
-	return &platforms.CodeReviewSource{Drafts: reviewDrafts, Bind: managedReviews, MergeCommit: true, TargetProtection: true, Combination: retainedCombination, Validate: func(b codeapi.ReviewBinding, a registry.Account) error {
+	return &platforms.CodeReviewSource{ReviewURL: reviewURL, Drafts: reviewDrafts, Bind: managedReviews, MergeCommit: true, TargetProtection: true, Combination: retainedCombination, Validate: func(b codeapi.ReviewBinding, a registry.Account) error {
 		if b.Provider != "scion" || b.Repository.Provider != "scion" || b.Repository.Instance != b.Instance || b.Scope != b.Repository.RepositoryID ||
 			a.Identity.Provider != b.Provider || a.Identity.Instance != b.Instance || a.PlatformID != b.Access.PlatformID || a.PlatformVersion != b.Access.PlatformVersion || !validBindingProject(b.Scope) {
 			return codeapi.ErrInvalid

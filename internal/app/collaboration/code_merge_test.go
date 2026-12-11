@@ -150,6 +150,43 @@ func runMerge(t *testing.T, h *preparationHarness, input MergeInput) error {
 	return h.r.Merge(t.Context(), "merge-one", codeReviewer(h), h.r.Snapshot().Revision, input)
 }
 
+func TestCodeMergeReportsAuthorConclusionBeforeFinalAuthorization(t *testing.T) {
+	for _, mode := range []SubtaskMergeMode{SubtaskMergeLeadReview, SubtaskMergeAuto} {
+		t.Run(string(mode), func(t *testing.T) {
+			h, reviews, input := mergeFixture(t)
+			h.r.definition.CodePolicy.SubtaskMergeMode = mode
+			h.r.definition.CodePolicy.Authorization.MergeFinal = false
+			accepted := h.r.record.Acceptances[len(h.r.record.Acceptances)-1]
+			h.r.record.Acceptances = h.r.record.Acceptances[:len(h.r.record.Acceptances)-1]
+			transitions := h.r.record.CodeTransitions
+			h.r.record.CodeTransitions = nil
+			h.r.record.Phase, h.r.record.LocalSettled = "delivery_ready", false
+			input.AcceptanceID = "ready"
+			var handoff *Diagnostic
+			if err := runMerge(t, h, input); !errors.As(err, &handoff) || handoff.Reason != "code_merge_handoff_required" || !strings.Contains(handoff.Hint, "action=submit") {
+				t.Fatal("missing handoff must explain the actual prerequisite", err)
+			}
+			h.r.record.CodeTransitions = transitions
+			h.r.record.Phase, h.r.record.LocalSettled = "awaiting_review", true
+			for _, id := range []string{"", "ready"} {
+				input.AcceptanceID = id
+				err := runMerge(t, h, input)
+				var diagnostic *Diagnostic
+				if !errors.As(err, &diagnostic) || diagnostic.Reason != ReasonAcceptanceStale || !strings.Contains(diagnostic.Hint, "After handoff") {
+					t.Fatal("missing conclusion must not ask for premature authorization", err)
+				}
+			}
+			h.r.record.Acceptances = append(h.r.record.Acceptances, accepted)
+			input.AcceptanceID = accepted.ID
+			err := runMerge(t, h, input)
+			var diagnostic *Diagnostic
+			if !errors.As(err, &diagnostic) || diagnostic.Reason != "code_merge_not_authorized" || reviews.writes.Load() != 0 || len(h.r.Snapshot().CodeMerges) != 0 {
+				t.Fatal("authorization must still precede any merge intent or write", err)
+			}
+		})
+	}
+}
+
 // A process restart does not invoke Stop/release. Join background owners while
 // retaining the durable intent and remote responsibility for the next process.
 func crashMergeRunner(r *Runner) {

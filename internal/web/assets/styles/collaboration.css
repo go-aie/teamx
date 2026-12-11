@@ -234,3 +234,11 @@ button.collaboration-task-worker:disabled { opacity:1; cursor:default; }
  .collaboration-view-switch .icon-button { width:44px; height:44px; }
  #collaboration-refresh { width:44px; height:44px; }
 }
+
+.collaboration-viewer { min-width: 0; overflow-wrap: anywhere; }
+.collaboration-viewer .collaboration-actions { flex-wrap: wrap; }
+.collaboration-viewer-history { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding-block: 10px; }
+.collaboration-viewer a { text-decoration: underline; text-underline-offset: 3px; }
+.collaboration-viewer input { width: 100%; min-width: 0; box-sizing: border-box; }
+
+.collaboration-code-handler { display:block; font-size:12px; line-height:1.6; color:var(--muted); overflow-wrap:anywhere; white-space:normal; }

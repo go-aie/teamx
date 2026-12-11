@@ -170,7 +170,7 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 					data, _ := json.MarshalIndent(report, "", "  ")
 					_ = os.WriteFile(filepath.Join(runDir, "report.json"), data, 0600)
 				}()
-				human := "请为 https://scion.invalid/fixture/repo/issues/1 发起协作，最终集成任务是 #2，沿用已验证的 Scion 账号。只发布任务分支，不合入或部署。如仓库缺少可用基线，请明确报告并停止，不要初始化。"
+				human := "请为 https://scion.invalid/fixture/repo/issues/1 发起协作，最终集成任务是 #2，沿用已验证的 Scion 账号，直接开始无需启动卡片确认。只发布任务分支，不合入或部署。如仓库缺少可用基线，请明确报告并停止，不要初始化。"
 				m, in, nativeDir, env, calls := collaborationLaunchAcceptanceFixture(t, human)
 				if err := os.WriteFile(filepath.Join(nativeDir, "mode"), []byte(mode), 0600); err != nil {
 					t.Fatal(err)

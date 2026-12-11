@@ -105,7 +105,11 @@ still be queued after acceptance; report landed only after reading actual state.
 
 For explicit collaboration startup use `collaboration launch --help` with the
 original task_url and optional integration_id (native number string); no prior
-plan is required. Backend resolution owns account/task/policy fields. Report
+plan is required. New launches default to a startup card for human selection and
+confirmation, even when the input is complete. Only an explicit human request to
+start immediately permits start_immediately=true; account selection is not startup
+confirmation. Point to an awaiting_confirmation card and finish without polling.
+Backend resolution owns account/task/policy fields. Report
 dispatch_enabled and the returned room_link immediately, then finish the source
 turn without waiting for workers. Execution belongs to the linked Room; explicit
 code_policy Assignments use the managed-code topic above.

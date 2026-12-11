@@ -22,7 +22,7 @@ func roomCodePolicy(in collaborationCreateRequest) *collaboration.CodePolicy {
 	taskAccess := a
 	taskAccess.PlatformID = in.PlatformID
 	taskAccess.PlatformVersion = in.PlatformVersion
-	return &collaboration.CodePolicy{Version: collaboration.CodePolicyVersion, Bindings: codeapi.Bindings{
+	return &collaboration.CodePolicy{Version: collaboration.CodePolicyVersion, SubtaskMergeMode: collaboration.SubtaskMergeLeadReview, Bindings: codeapi.Bindings{
 		Task:       codeapi.TaskBinding{Provider: in.Root.Provider, Instance: in.Root.Instance, Scope: in.Root.Scope, Access: taskAccess},
 		Repository: codeapi.RepositoryBinding{Repository: repo, Kind: "git", Access: a},
 		Review:     codeapi.ReviewBinding{Provider: "independent-reviews", Instance: "reviews", Scope: "review-space", Repository: repo, Access: a}},
@@ -118,7 +118,7 @@ func TestCodePolicyConversationPlanAndLaunch(t *testing.T) {
 		t.Fatal(err, out.String())
 	}
 	out.Reset()
-	err = runCollaborationCLI(t.Context(), []string{"launch", "--id", in.CreateID}, bytes.NewReader(data), &out, io.Discard, env)
+	err = runCollaborationCLI(t.Context(), []string{"launch", "--id", in.CreateID}, bytes.NewReader(launchImmediateSelection(t, input)), &out, io.Discard, env)
 	if err == nil {
 		t.Fatal("unsupported launch succeeded")
 	}

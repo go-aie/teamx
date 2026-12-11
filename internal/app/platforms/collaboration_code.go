@@ -20,6 +20,9 @@ type CodeRepositorySource struct {
 	Bind        func(WorkspaceHost, codeapi.RepositoryBinding) (codeapi.Repository, error)
 }
 type CodeReviewSource struct {
+	// ReviewURL is a pure presentation contribution for this review provider.
+	// Empty means that it has no supported web page; it never calls a backend.
+	ReviewURL func(codeapi.ReviewRef) string
 	// Drafts supplies isolated versioned Review operations, without advertising
 	// target protection, merge or complete-workflow readiness.
 	Drafts   func(SelectionAccess, codeapi.Bindings, taskapi.TaskRef, taskapi.ClaimRef, taskapi.PrivateClaims) (codeapi.Reviews, error)

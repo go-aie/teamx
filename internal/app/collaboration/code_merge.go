@@ -18,6 +18,7 @@ type MergeInput struct {
 // CodeMerge belongs to the original execution owner, independently of finish.
 // In particular a merged receipt never completes the task or releases its slot.
 type CodeMerge struct {
+	Basis      CodeActionBasis `json:",omitzero"`
 	Assignment Assignment
 	Bindings   codeapi.Bindings
 	BindingID  string
@@ -29,7 +30,8 @@ type CodeMerge struct {
 	Receipt    *codeapi.MergeResult
 }
 type MergeView struct {
-	RequestID string `json:"request_id"`
+	Basis     CodeActionBasis `json:"basis,omitzero"`
+	RequestID string          `json:"request_id"`
 	MergeInput
 	State   codeapi.MergeState   `json:"state"`
 	Receipt *codeapi.MergeResult `json:"receipt,omitempty"`
@@ -38,7 +40,7 @@ type MergeView struct {
 func (e Execution) mergeViews() []MergeView {
 	var out []MergeView
 	for _, m := range e.CodeMerges {
-		out = append(out, MergeView{m.Request.RequestID, m.Input, m.State, m.Receipt})
+		out = append(out, MergeView{m.Basis, m.Request.RequestID, m.Input, m.State, m.Receipt})
 	}
 	return out
 }
@@ -165,16 +167,22 @@ func (r *Runner) mergeAuthorization() error {
 // write parameters. Same-ID replay returns evidence before revision/control
 // checks, and never calls Merge a second time.
 func (r *Runner) Merge(ctx context.Context, id, by string, revision uint64, input MergeInput) error {
+	return r.mergeCode(ctx, id, by, revision, input, false)
+}
+
+func (r *Runner) mergeCode(ctx context.Context, id, by string, revision uint64, input MergeInput, automatic bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, err := r.codeVerifier(by); err != nil {
-		return err
+	if !automatic {
+		if _, err := r.codeVerifier(by); err != nil {
+			return err
+		}
 	}
 	for _, old := range r.record.CodeMerges {
 		if old.Request.RequestID != id {
 			continue
 		}
-		if old.By != by || old.Revision != revision || old.Input != input || !r.mergeMatches(old) {
+		if (old.Basis.Kind == "automatic") != automatic || old.By != by || old.Revision != revision || old.Input != input || !r.mergeMatches(old) {
 			return codeapi.ErrConflict
 		}
 		if old.State == codeapi.MergeApplied && old.Receipt != nil {
@@ -182,24 +190,32 @@ func (r *Runner) Merge(ctx context.Context, id, by string, revision uint64, inpu
 		}
 		return mergeStatus(id, old.State, nil)
 	}
-	if err := r.mergeAuthorization(); err != nil {
-		return err
-	}
 	if err := r.codeTechnicalSafety(id); err != nil {
 		return err
 	}
 	if revision == 0 || revision != r.record.Revision {
 		return revisionRejected(revision, r.record.Revision, id)
 	}
-	if !codeText(id) || r.record.idUsed(id) || !codeText(input.DeliveryID) || !codeText(input.AcceptanceID) || len(r.record.CodeMerges) >= 32 || r.record.Phase != "awaiting_review" || !r.record.reviewHandedOff() || !r.record.LocalSettled || r.record.DeliveryID != input.DeliveryID {
+	if !codeText(id) || r.record.idUsed(id) || !codeText(input.DeliveryID) || len(r.record.CodeMerges) >= 32 || r.record.DeliveryID != input.DeliveryID {
 		return codeapi.ErrConflict
 	}
-	a := r.record.currentAcceptance()
-	if a == nil || a.ID != input.AcceptanceID || a.Decision != "accepted" || a.Subject == nil || a.Subject.Stage != codeapi.VerifyAuthor {
-		return rejected(codeapi.ErrConflict, ReasonAcceptanceStale, "acceptance_id", "Merge needs the latest independent accepted conclusion on this exact author version and Review snapshot.", id)
+	if !r.record.reviewHandedOff() {
+		return rejected(codeapi.ErrConflict, "code_merge_handoff_required", "finish", "ready_for_review is a technical conclusion, not a completed handoff. Use the existing finish entry with action=submit and the saved ready_for_review acceptance_id/delivery_id to hand off and settle the author. This does not require final-target authorization. Then save the actual post-handoff accepted author conclusion and follow next; do not wait for an authorization card before handoff.", id)
+	}
+	if r.record.Phase != "awaiting_review" || !r.record.LocalSettled {
+		return rejected(codeapi.ErrConflict, ReasonSettlementPending, "finish", "The original handoff must finish settling the author before merge. Preserve its original finish ID and receipt; wait for settlement, not final authorization.", id)
+	}
+	basis := r.record.actionBasis(input.AcceptanceID, automatic, taskapi.Action(taskapi.MergeReview))
+	if err := r.record.requireCodeBasis(r.definition, basis, input.AcceptanceID, taskapi.Action(taskapi.MergeReview), id); err != nil {
+		return err
+	}
+	// Explain the missing author conclusion before requesting final authority.
+	// Authorization is still mandatory before reservation, I/O or saving intent.
+	if err := r.mergeAuthorization(); err != nil {
+		return err
 	}
 	before := cloneExecution(r.record)
-	m := CodeMerge{Assignment: r.assignment, Bindings: r.host.Code.Bindings, BindingID: r.host.Code.BindingID, By: by, Revision: revision, Input: input, State: codeapi.MergePending, Request: codeapi.MergeRequest{RequestID: id, Expected: *before.currentCodeReview(), Strategy: codeapi.MergeCommit}}
+	m := CodeMerge{Basis: basis, Assignment: r.assignment, Bindings: r.host.Code.Bindings, BindingID: r.host.Code.BindingID, By: by, Revision: revision, Input: input, State: codeapi.MergePending, Request: codeapi.MergeRequest{RequestID: id, Expected: *before.currentCodeReview(), Strategy: codeapi.MergeCommit}}
 	use, finish, err := r.codeInspection(ctx)
 	if err != nil {
 		return err
@@ -231,8 +247,8 @@ func (r *Runner) Merge(ctx context.Context, id, by string, revision uint64, inpu
 	}
 	if err == nil {
 		r.record.CodeReviewObservation = &observed
-		a = r.record.currentAcceptance()
-		if a == nil || a.ID != input.AcceptanceID || !observed.MergeAllowed {
+		err = r.record.requireCodeBasis(r.definition, basis, input.AcceptanceID, taskapi.Action(taskapi.MergeReview), id)
+		if err == nil && (!observed.MergeAllowed || len(observed.Gates) != 0) {
 			err = codeapi.ErrConflict
 		}
 	}

@@ -6,6 +6,7 @@ import vm from "node:vm";
 import { webcrypto } from "node:crypto";
 import { randomUUID } from "../assets/random-id.mjs";
 import { parseRoomLink } from "../assets/room-links.mjs";
+import {parseCollaborationLink,collaborationLink} from "../assets/collaboration-links.mjs";
 import * as modelForm from "../assets/model-form.mjs";
 import { settle } from "./web_app_harness.mjs";
 
@@ -92,7 +93,7 @@ async function launch(api, saved = new Map(), hash = "") {
   const timers=[],navigation=[],documentEvents=new Map();
   const document={hidden:false,body:{},activeElement:null,getElementById:el,addEventListener:(name,fn)=>{const previous=documentEvents.get(name);documentEvents.set(name,()=>{previous?.();fn();});}};
   let controller;
-  vm.runInNewContext(source, {createSessionController,temporaryAuthentication,authenticationMessage,parseRoomLink,
+  vm.runInNewContext(source, {createSessionController,temporaryAuthentication,authenticationMessage,parseRoomLink,parseCollaborationLink,
     installSessionController: options => { controller = createSessionController({...options,setTimer:fn=>timers.push(fn),clearTimer:()=>{}}); controller.start(false); return controller; },
     observeAuthentication:(...args)=>controller?.observe(...args),beforeAuthenticatedRequest:(...args)=>controller?.beforeRequest(...args),...modelForm,randomUUID,URL,crypto:webcrypto, spaceURL:path=>path,spaceStorage:storage=>storage,mountSpacePicker:()=>{},mountSpaceReset:()=>{},
     document,navigator:{onLine:true},
@@ -266,7 +267,7 @@ test("a setup read started before submission cannot settle the newer uncertain w
 
 
 test("login preserves fixed platform and Room return fragments and performs no authorization write",async()=>{
-  for(const hash of ["#platform-connection="+encodeURIComponent(JSON.stringify({operation_id:"original"})),"#platform-settings","#room/saved/"+"a".repeat(32),"#https://attacker.invalid"]){
+  for(const hash of ["#platform-connection="+encodeURIComponent(JSON.stringify({operation_id:"original"})),"#platform-settings","#room/saved/"+"a".repeat(32),collaborationLink({installation_id:"installation",room_id:"original",room_instance:"original-instance",assignment_id:"assignment",kind:"review",object_id:"original-review"}),"#collaboration/%broken","#https://attacker.invalid"]){
     let logged=false;const writes=[];
     const ui=await launch(async(path,body)=>{
       if(body)writes.push({path,body});
@@ -276,7 +277,7 @@ test("login preserves fixed platform and Room return fragments and performs no a
       throw Error(path);
     },new Map(),hash);
     ui.el("token").value="management-token";await ui.el("login-form").emit("submit");await settle();
-    assert.deepEqual(ui.navigation,["/"+(hash.startsWith("#platform-") || parseRoomLink(hash)?hash:"")]);
+    assert.deepEqual(ui.navigation,["/"+(hash.startsWith("#platform-") || parseRoomLink(hash) || parseCollaborationLink(hash)?hash:"")]);
     assert.deepEqual(writes.map(v=>v.path),["/v1/access/login"]);
   }
 });

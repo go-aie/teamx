@@ -1,0 +1,415 @@
+package room
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+	"unicode/utf16"
+
+	"github.com/go-aie/teamx/internal/app/collaboration"
+)
+
+type collaborationOperationRequest struct {
+	ServiceInfo
+	Caller        Caller                      `json:"caller"`
+	Collaboration RoomIdentity                `json:"collaboration"`
+	AssignmentID  string                      `json:"assignment_id"`
+	OperationID   string                      `json:"operation_id"`
+	NoticeKey     string                      `json:"notice_key"`
+	NoticeSeq     uint64                      `json:"notice_seq"`
+	ActionID      string                      `json:"action_id"`
+	Action        string                      `json:"action"`
+	Basis         collaborationOperationBasis `json:"basis"`
+}
+
+// The original Execution save is the final control fence for a new grant.
+// Holding the manager lock through this commit serializes it with pause/end;
+// existing grants remain historical facts and can still be settled/recovered.
+func (m *roomManager) saveCollaborationRunnerExecution(id RoomIdentity, e collaboration.Execution) error {
+	if e.FinalAuthorization == nil {
+		return m.saveCollaborationExecution(id, e)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	old, err := m.loadCollaborationExecution(id, e.Assignment.ID)
+	if err != nil {
+		return err
+	}
+	if old.FinalAuthorization == nil {
+		control, er := m.loadCollaborationControl(id)
+		if er != nil {
+			return er
+		}
+		if m.closing || control.Paused || control.Ended || control.Pending != "" || slices.Contains(control.Stopped, e.Assignment.Task) {
+			return ErrBusy
+		}
+	}
+	return m.saveCollaborationExecution(id, e)
+}
+
+func (m *roomManager) notifyCollaborationFinalAuthorization(ctx context.Context, svc *service, d collaboration.Definition, e collaboration.Execution) error {
+	a := e.FinalAuthorization
+	if a == nil || a.CreatedAt.IsZero() {
+		return nil
+	} // historical grants predate the new notification receipt
+	_, err := callRoomWrite[PostReceipt](ctx, svc.room, AppendRoomEvent{RoomIdentity: d.Lead.RoomIdentity, Event: RoomEvent{ID: a.ID + "-authorized", Kind: "human_update", OperationID: a.ID, ResultVersion: 1, ResultRef: "assignment:" + e.Assignment.ID, Targets: []string{d.Lead.MembershipID}, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: "原用户已授权本次协作合入指定最终目标；请继续当前有效核验及受管合入。", CreatedAt: a.CreatedAt})
+	return err
+}
+
+func operationStale() error {
+	return &requestDiagnostic{cause: ErrConflict, Reason: "collaboration_operation_stale", Outcome: "not_applied", Message: "事项或展示版本已变化，请刷新后重新核对。"}
+}
+
+// Observation timestamps describe freshness, not a changed user-visible object.
+// Status is re-projected separately; revisions and exact object identity fence writes.
+func sameCollaborationOperationBasis(a, b collaborationOperationBasis) bool {
+	if a.Progress.Room != b.Progress.Room || a.Progress.ExecutionRevision != b.Progress.ExecutionRevision || a.Progress.JournalRevision != b.Progress.JournalRevision || a.Progress.ControlRevision != b.Progress.ControlRevision || a.DeliveryID != b.DeliveryID || a.DeliveryDigest != b.DeliveryDigest || a.OriginalOperationID != b.OriginalOperationID {
+		return false
+	}
+	if a.Review == nil || b.Review == nil {
+		return a.Review == nil && b.Review == nil
+	}
+	return a.Review.SameVersion(*b.Review) && a.Review.State == b.Review.State
+}
+
+// Called by the original bounded dispatch owner. Queries never enter here.
+func (m *roomManager) syncCollaborationOperations(ctx context.Context, id RoomIdentity) error {
+	m.mu.Lock()
+	svc, _ := m.runtimeServiceLocked(id)
+	facts, in, _, err := m.collaborationProgressInputLocked(id)
+	control, ce := m.loadCollaborationControl(id)
+	m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if ce != nil {
+		return ce
+	}
+	if svc == nil || facts.Scope == nil || facts.Scope.CodePolicy == nil {
+		return nil
+	}
+	in.Now = time.Now().UTC()
+	views := m.collaborationOperationViews(facts.collaborationView, collaboration.ProjectProgress(in), control)
+	var failures []error
+	for _, r := range svc.collaborationExecutions() {
+		if er := m.syncCollaborationExecutionOperations(ctx, id, svc, *facts.Scope, views, r); er != nil {
+			failures = append(failures, er)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (m *roomManager) syncCollaborationExecutionOperations(ctx context.Context, id RoomIdentity, svc *service, d collaboration.Definition, views []collaborationOperationView, r *collaboration.Runner) error {
+	var err error
+
+	e := r.Snapshot()
+	if e.Version < 2 {
+		return nil
+	}
+	for _, v := range views {
+		if v.AssignmentID != e.Assignment.ID || v.Status != "pending" {
+			continue
+		}
+		found := false
+		for _, n := range e.OperationNotices {
+			found = found || n.Key == v.ID
+		}
+		if found {
+			continue
+		}
+		prefix := "@" + v.HumanID
+		reason := map[string]string{"final_authorization": "需要你授权本次协作合入 " + v.Target.Name, "native_approval": "需要平台有权账号批准；请协调处理（你不一定拥有平台批准权限）", "operator_reconcile": "需要操作员核对原操作；不会重新合入"}[v.Kind]
+		n := collaboration.OperationNotice{Key: v.ID, Kind: v.Kind, Source: d.Source, HumanID: v.HumanID, Text: fmt.Sprintf("%s %s\n任务 #%s", prefix, reason, v.Task.NativeID), CreatedAt: time.Now().UTC()}
+		b, _ := json.Marshal(v.Basis)
+		n.Basis = string(b)
+		if err = r.SaveOperationNotice(n); err != nil {
+			return err
+		}
+	}
+	e = r.Snapshot()
+	if err := m.notifyCollaborationFinalAuthorization(ctx, svc, d, e); err != nil {
+		return err
+	}
+
+	for _, n := range e.OperationNotices {
+		if n.Seq != 0 {
+			continue
+		}
+		source, er := m.operationSourceService(n.Source, n.HumanID, d.SourceSeq)
+		if er != nil {
+			continue
+		} // removed/unavailable source remains visible in collaboration details
+		prefix := "@" + n.HumanID
+		receipt, er := callRoomWrite[PostReceipt](ctx, source.room, AppendRoomEvent{RoomIdentity: n.Source, Event: RoomEvent{ID: n.Key, Kind: "collaboration_action_required", OperationID: n.Key, ResultVersion: 1, ResultRef: "assignment:" + e.Assignment.ID, SourceSeq: d.SourceSeq, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: n.Text, CreatedAt: n.CreatedAt, Mentions: []MessageMention{{Start: 0, End: len(utf16.Encode([]rune(prefix))), Kind: "human", ID: n.HumanID}}})
+		if er != nil {
+			return er
+		}
+		n.Seq = receipt.Seq
+		if er = r.SaveOperationNotice(n); er != nil {
+			return er
+		}
+	}
+	for _, v := range views {
+		if v.AssignmentID != e.Assignment.ID || v.Status != "resolved" || v.Kind == "final_authorization" || v.Progress.Next.Owner != "lead" {
+			continue
+		}
+		mode, er := d.EffectiveCodeMergeMode(e.Assignment.Task)
+		if er != nil {
+			return er
+		}
+		if mode == collaboration.SubtaskMergeAuto {
+			continue
+		}
+		for _, n := range e.OperationNotices {
+			if n.Key != v.ID {
+				continue
+			}
+			_, er = callRoomWrite[PostReceipt](ctx, svc.room, AppendRoomEvent{RoomIdentity: id, Event: RoomEvent{ID: n.Key + "-resolved", Kind: "human_update", OperationID: n.Key, ResultVersion: 1, ResultRef: "assignment:" + e.Assignment.ID, Targets: []string{d.Lead.MembershipID}, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: "原人工阻塞已有处理结果，请检查当前事实并继续原任务。", CreatedAt: n.CreatedAt})
+			if er != nil {
+				return er
+			}
+		}
+	}
+	for _, a := range r.Snapshot().NoticeActions {
+		if !a.Done {
+			if er := m.resumeCollaborationNoticeAction(ctx, id, r, a); er != nil {
+				return er
+			}
+		}
+	}
+	return nil
+}
+
+// Never substitute a different Room instance or human when the source is gone.
+func (m *roomManager) operationSourceService(id RoomIdentity, human string, seq uint64) (*service, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, err := m.workspaceRoom(id); err != nil {
+		return nil, err
+	}
+	state, err := readPublishedRoom(m.roomDir(id.RoomID), id)
+	if err != nil {
+		return nil, err
+	}
+	msg, err := roomHumanMessage(state, seq)
+	if err != nil || msg.Author.ID != human {
+		return nil, ErrIdentity
+	}
+	startups, er := m.collaborationStartupsLocked(id, human)
+	if er != nil {
+		return nil, er
+	}
+	for _, s := range startups {
+		if s.SourceSeq == seq && !slices.ContainsFunc(state.Members, func(v MemberState) bool { return v.AgentID == s.AgentID && v.MembershipID == s.MembershipID }) {
+			return nil, ErrIdentity
+		}
+	}
+	svc, rt := m.runtimeServiceLocked(id)
+	if svc == nil || rt.busy {
+		return nil, ErrBusy
+	}
+	return svc, nil
+}
+
+func (m *roomManager) handleCollaborationOperation(ctx context.Context, q collaborationOperationRequest) (any, error) {
+	m.mu.Lock()
+	err := m.checkCollaborationHuman(q.ServiceEpoch, q.Caller)
+	entry, ee := m.workspaceRoom(q.Collaboration)
+	var c managedRoomConfig
+	if ee == nil {
+		c, ee = m.readWorkspaceRoomConfig(entry)
+	}
+	svc, _ := m.runtimeServiceLocked(q.Collaboration)
+	m.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if ee != nil || c.Collaboration == nil || c.Collaboration.Definition.CodePolicy == nil || svc == nil {
+		return nil, ErrIdentity
+	}
+	d := c.Collaboration.Definition
+	if q.RoomIdentity != d.Source || q.Caller.ID != d.CodePolicy.Authorization.HumanID || !safeMembershipID(q.ActionID) || q.NoticeKey != q.OperationID {
+		return nil, ErrIdentity
+	}
+	r := svc.collaborationExecution(q.AssignmentID)
+	if r == nil {
+		if err = m.restoreCollaborationExecution(collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: q.Collaboration, ServiceEpoch: q.ServiceEpoch}, Caller: q.Caller, AssignmentID: q.AssignmentID}); err != nil {
+			return nil, err
+		}
+		m.mu.Lock()
+		svc, _ = m.runtimeServiceLocked(q.Collaboration)
+		m.mu.Unlock()
+		if svc != nil {
+			r = svc.collaborationExecution(q.AssignmentID)
+		}
+		if r == nil {
+			return nil, ErrBusy
+		}
+	}
+	if _, err = m.operationSourceService(d.Source, q.Caller.ID, d.SourceSeq); err != nil {
+		return nil, err
+	}
+	e := r.Snapshot()
+	var notice *collaboration.OperationNotice
+	for i := range e.OperationNotices {
+		if e.OperationNotices[i].Key == q.NoticeKey {
+			notice = &e.OperationNotices[i]
+		}
+	}
+	if notice == nil || notice.Seq == 0 || notice.Seq != q.NoticeSeq || notice.Source != d.Source || notice.HumanID != q.Caller.ID {
+		return nil, ErrIdentity
+	}
+	if q.Action != "authorize_final" && q.Action != "defer" && q.Action != "reconcile" {
+		return nil, ErrRequest
+	}
+	if (notice.Kind == "final_authorization") != (q.Action != "reconcile") || notice.Kind == "native_approval" {
+		return nil, ErrRequest
+	}
+	b, _ := json.Marshal(q.Basis)
+	a := collaboration.NoticeAction{CreatedAt: time.Now().UTC(), ID: q.ActionID, NoticeKey: q.NoticeKey, Action: q.Action, Basis: string(b), Revision: q.Basis.Progress.ExecutionRevision, ControlRevision: e.ControlRevision}
+	if a.Action == "authorize_final" {
+		a.Text = fmt.Sprintf("我授权本次协作的最终集成任务 #%s 合入 %s。", e.Assignment.Task.NativeID, d.CodePolicy.Target.Name)
+	}
+	a.ResumeReview = a.Action == "reconcile" && e.Delivery != nil && e.TechnicalID == "" && !e.Paused && e.LocalSettled
+	retry := false
+	for _, old := range e.NoticeActions {
+		if old.ID == a.ID {
+			if old.NoticeKey != a.NoticeKey || old.Action != a.Action || old.Basis != a.Basis || old.Text != a.Text {
+				return nil, ErrConflict
+			}
+			a = old
+			retry = true
+		}
+	}
+	if !retry {
+		view, er := m.collaborationProjection(collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: q.Collaboration, ServiceEpoch: m.epoch, Caller: q.Caller}})
+		if er != nil {
+			return nil, er
+		}
+		matched := false
+		for _, v := range view.Operations {
+			if v.ID == q.OperationID && v.Status == "pending" && v.WriteAvailable && sameCollaborationOperationBasis(v.Basis, q.Basis) {
+				matched = true
+			}
+		}
+		if !matched {
+			return nil, operationStale()
+		}
+		if er = r.SaveNoticeAction(a); er != nil {
+			return nil, er
+		}
+	}
+	// Continue with a service-owned budget even when the browser disconnects.
+	use, cancel := context.WithTimeout(context.Background(), serviceShutdownTimeout)
+	defer cancel()
+	if err = m.resumeCollaborationNoticeAction(use, q.Collaboration, r, a); err != nil {
+		return nil, err
+	}
+	return m.collaborationProjection(collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: q.Collaboration, ServiceEpoch: m.epoch, Caller: q.Caller}})
+}
+
+func (m *roomManager) resumeCollaborationNoticeAction(ctx context.Context, id RoomIdentity, r *collaboration.Runner, a collaboration.NoticeAction) error {
+	for _, saved := range r.Snapshot().NoticeActions {
+		if saved.ID == a.ID {
+			if saved.NoticeKey != a.NoticeKey || saved.Action != a.Action || saved.Basis != a.Basis || saved.Revision != a.Revision || saved.ControlRevision != a.ControlRevision || saved.Text != a.Text || saved.ResumeReview != a.ResumeReview || !saved.CreatedAt.Equal(a.CreatedAt) {
+				return ErrConflict
+			}
+			a = saved
+		}
+	}
+	if a.Done {
+		if a.Failure != "" {
+			return operationStale()
+		}
+		return nil
+	}
+	e := r.Snapshot()
+	var n collaboration.OperationNotice
+	for _, v := range e.OperationNotices {
+		if v.Key == a.NoticeKey {
+			n = v
+		}
+	}
+	m.mu.Lock()
+	entry, err := m.workspaceRoom(id)
+	var c managedRoomConfig
+	if err == nil {
+		c, err = m.readWorkspaceRoomConfig(entry)
+	}
+	targetSvc, _ := m.runtimeServiceLocked(id)
+	m.mu.Unlock()
+	if err != nil || c.Collaboration == nil || targetSvc == nil {
+		return ErrIdentity
+	}
+	d := c.Collaboration.Definition
+	switch a.Action {
+	case "defer":
+		n.Deferred = true
+		if err = r.SaveOperationNotice(n); err != nil {
+			return err
+		}
+	case "authorize_final":
+		if e.FinalAuthorization != nil && e.FinalAuthorization.ID != a.ID {
+			a.Done = true
+			return r.SaveNoticeAction(a)
+		}
+		if e.FinalAuthorization == nil && e.Revision != a.Revision {
+			a.Done = true
+			a.Failure = "stale"
+			if err = r.SaveNoticeAction(a); err != nil {
+				return err
+			}
+			return operationStale()
+		}
+		source, er := m.operationSourceService(n.Source, n.HumanID, d.SourceSeq)
+		if er != nil {
+			return er
+		}
+		// Stable original parameters and time even if the display has since changed.
+		receipt, er := callRoomWrite[PostReceipt](ctx, source.room, AppendRoomEvent{RoomIdentity: n.Source, Event: RoomEvent{ID: a.ID, Kind: "collaboration_final_authorization", OperationID: a.ID, ResultVersion: 1, ResultRef: "assignment:" + e.Assignment.ID, SourceSeq: n.Seq, Actor: Author{Kind: "human", ID: n.HumanID}}, Summary: a.Text, CreatedAt: a.CreatedAt})
+		if er != nil {
+			return er
+		}
+		a.SourceSeq = receipt.Seq
+		if er = r.SaveNoticeAction(a); er != nil {
+			return er
+		}
+		if er = r.AuthorizeFinalMerge(ctx, a.ID, n.HumanID, a.Revision, n.Source, a.SourceSeq); er != nil {
+			return er
+		}
+		if er = m.notifyCollaborationFinalAuthorization(ctx, targetSvc, d, r.Snapshot()); er != nil {
+			return er
+		}
+
+	case "reconcile":
+		if _, saved := e.ControlReceipts[a.ID]; !saved && e.Revision != a.Revision {
+			a.Done = true
+			a.Failure = "stale"
+			if err = r.SaveNoticeAction(a); err != nil {
+				return err
+			}
+			return operationStale()
+		}
+		if err = r.Control(ctx, a.ID, "reconcile", a.ControlRevision); err != nil {
+			return err
+		}
+		if err = r.ResumeNoticeReview(ctx, a.ID); err != nil {
+			return err
+		}
+		// The original loop observes the resulting facts; only a resolved original
+		// operation can restore the next owner. No write replay or invented success.
+	default:
+		return ErrRequest
+	}
+	a.Done = true
+	if err = r.SaveNoticeAction(a); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.startCollaborationDispatchLocked(id)
+	m.mu.Unlock()
+	return nil
+}

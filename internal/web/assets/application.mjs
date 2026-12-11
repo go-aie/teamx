@@ -531,7 +531,7 @@ export async function createApp(overrides = {}) {
     if (!refreshTask) {
       const round = {};
       refreshTask = sync(round, reuse).then(() => round).finally(() => {
-        refreshTask = null; updateConnection?.ensure(); roomsUI.restoreRoomLink(); roomsUI.recoverSelection();
+        refreshTask = null; updateConnection?.ensure(); roomsUI.restoreRoomLink(); void collaborationUI.restoreLink(); roomsUI.recoverSelection();
       });
       refreshResult = refreshTask.then(() => round.configuration);
     }
@@ -584,6 +584,7 @@ export async function createApp(overrides = {}) {
     forgetRoomView: room => roomViews.forget(room),
     enterRoom,
     navigationChanged: navigation.sync,
+    replaceNavigationURL: navigation.replaceURL,
     conversationToolsChanged: () => conversationToolsUI.render?.(),
     conversationVisibilityChanged: () => {
       conversationUI.conversationVisibilityChanged();

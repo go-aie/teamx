@@ -70,11 +70,13 @@ type DeliveryVersion struct {
 	Revision   uint64                  `json:"revision,omitempty"`
 }
 type TechnicalInput struct {
-	DeliveryID   string `json:"delivery_id"`
-	AcceptanceID string `json:"acceptance_id,omitempty"`
-	QuestionRef  string `json:"question_ref,omitempty"`
-	Kind         string `json:"kind"` // verification, rework
-	Summary      string `json:"summary"`
+	// Automatic failures may reference the exact delivery without inventing an acceptance.
+	AutomaticDeliveryID string `json:"automatic_delivery_id,omitempty"`
+	DeliveryID          string `json:"delivery_id"`
+	AcceptanceID        string `json:"acceptance_id,omitempty"`
+	QuestionRef         string `json:"question_ref,omitempty"`
+	Kind                string `json:"kind"` // verification, rework
+	Summary             string `json:"summary"`
 }
 type TechnicalRequest struct {
 	TechnicalInput
@@ -85,14 +87,16 @@ type TechnicalRequest struct {
 	Seq       uint64    `json:"seq,omitempty"`
 }
 type FinishReceipt struct {
-	By            string         `json:"by"`
-	Action        taskapi.Action `json:"action"`
-	DeliveryID    string         `json:"delivery_id"`
-	AcceptanceID  string         `json:"acceptance_id"`
-	NativeStarted bool           `json:"native_started"`
-	FailureStage  string         `json:"failure_stage,omitempty"`
-	Superseded    bool           `json:"superseded"`
-	Done          bool           `json:"done"`
+	Basis          CodeActionBasis `json:"basis,omitzero"`
+	ResultVerified bool            `json:"result_verified,omitempty"`
+	By             string          `json:"by"`
+	Action         taskapi.Action  `json:"action"`
+	DeliveryID     string          `json:"delivery_id"`
+	AcceptanceID   string          `json:"acceptance_id"`
+	NativeStarted  bool            `json:"native_started"`
+	FailureStage   string          `json:"failure_stage,omitempty"`
+	Superseded     bool            `json:"superseded"`
+	Done           bool            `json:"done"`
 }
 
 func DeliveryDigest(task taskapi.TaskRef, d *taskapi.Delivery) string {
@@ -457,6 +461,12 @@ func (r *Runner) DeliverRevision(ctx context.Context, id, by string, revision ui
 	if !boundedText(d.Base, 256) || !boundedText(d.Commit, 256) || d.Commit == "HEAD" || !boundedText(d.Branch, 1024) || !boundedList(d.Changes, 256, true) || !boundedList(d.VerificationRefs, 64, true) || !boundedList(d.Unverified, 64, false) || !boundedList(d.Notes, 64, false) || len(d.ReviewID) > 512 || strings.ContainsRune(d.ReviewID, 0) {
 		return taskapi.ErrInvalid
 	}
+	if err := validateAuthorChecks(d, false); err != nil {
+		return err
+	}
+	if len(d.AuthorChecks) != 0 && (r.record.Version < 2 || r.definition.CodePolicy == nil) {
+		return taskapi.ErrInvalid
+	}
 	if d.Base != r.record.Baseline || !slices.Equal(d.Dependencies, r.record.Dependencies) {
 		return taskapi.ErrInvalid
 	}
@@ -509,6 +519,9 @@ func (r *Runner) DeliverRevision(ctx context.Context, id, by string, revision ui
 func (r *Runner) RequestChanges(ctx context.Context, id, by string, revision uint64, input TechnicalInput) error {
 	if r.definition.CodePolicy != nil {
 		return r.requestCodeChanges(ctx, id, by, revision, input)
+	}
+	if input.AutomaticDeliveryID != "" {
+		return taskapi.ErrInvalid
 	}
 	r.mu.Lock()
 	for _, old := range r.record.TechnicalRequests {

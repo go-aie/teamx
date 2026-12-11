@@ -12,7 +12,7 @@ import (
 // original Review and actual merged result. No checkpoint-only fallback exists
 // for code policy. The host supplies these to the same preparation/containment
 // path; readiness continues to belong exclusively to the task source.
-func CompletedCodeDependencies(t taskapi.Task, scope taskapi.Observation, executions []Execution) ([]CodeDependency, error) {
+func CompletedCodeDependencies(d Definition, t taskapi.Task, scope taskapi.Observation, executions []Execution) ([]CodeDependency, error) {
 	if scope.Truncated || !freshCode(scope.ObservedAt) {
 		return nil, taskapi.ErrUnavailable
 	}
@@ -42,10 +42,8 @@ func CompletedCodeDependencies(t taskapi.Task, scope taskapi.Observation, execut
 		if latest == nil || !latest.BusinessCompleted() || !latest.CanArchive() || latest.CodeCompletion == nil || latest.CodeCompletion.State != "applied" || latest.CodeCompletion.Receipt == nil || latest.Delivery == nil || latest.CodePreparation == nil || latest.CodePreparation.Receipt == nil {
 			return nil, taskapi.ErrOutcomeUnknown
 		}
-		c := latest.CodeCompletion
 		m := latest.appliedMerge()
-		a := latest.currentAcceptance()
-		if m == nil || m.Receipt.Result == nil || a == nil || a.Subject == nil || a.Subject.Stage != codeapi.VerifyResult || a.Decision != "accepted" || !latest.acceptanceAllows(a.ID, taskapi.CloseCompleted) || !latest.FinishReceipts[string(c.Request.RequestID)].Done || c.Receipt.Task != *rel.Target || c.Receipt.Fact.Ref != *rel.Target || c.Receipt.Fact.State != taskapi.Completed || c.Receipt.MergeRequestID != m.Request.RequestID || c.Request.Merge.RequestID != m.Request.RequestID || !reflect.DeepEqual(c.Request.Merge, *m.Receipt) || c.Claim != latest.Claim || c.Assignment != latest.Assignment || m.Assignment != latest.Assignment || c.Bindings != m.Bindings || c.BindingID != m.BindingID || c.Receipt.RequestID != c.Request.RequestID || c.Receipt.Fact.Claimed || c.Receipt.Fact.Handoff != nil || m.Receipt.AuthorHead.ID != latest.Delivery.Commit {
+		if !latest.completedCodeBasis(d) {
 			return nil, codeapi.ErrConflict
 		}
 		out = append(out, CodeDependency{Delivery: taskapi.DependencyVersion{Task: *rel.Target, Commit: latest.Delivery.Commit}, Result: *m.Receipt.Result, Review: m.Receipt.Snapshot.Review})

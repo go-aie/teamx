@@ -25,7 +25,7 @@ func TestCollaborationConversationLaunchBoundSourceAndReplay(t *testing.T) {
 	m.teams = map[string]teamDefinition{}
 	m.mu.Unlock()
 	// This is a new explicit request, separate from dispatchFixture's launch.
-	managedPost(t, m, source, "start-another-collaboration")
+	managedPost(t, m, source, "start another collaboration immediately")
 	latest, err := source.store.LoadRoom()
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func TestCollaborationConversationLaunchBoundSourceAndReplay(t *testing.T) {
 	if _, err := m.collaborationConversation(t.Context(), bad, "launch"); err == nil {
 		t.Fatal("invented human source accepted")
 	}
-	body, _ := json.Marshal(in)
+	body := launchImmediateSelection(t, in)
 	var result struct {
 		Room   roomSummary `json:"room"`
 		Status string      `json:"status"`

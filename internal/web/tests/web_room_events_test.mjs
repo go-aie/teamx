@@ -43,3 +43,10 @@ test("only the known calendar protocol suffix is removed; titles and unrelated t
   const message = { ...due, text: due.text.replace(title, detailedTitle) };
   assert.equal(roomEventDisplayText(message), `定时任务到期：${detailedTitle}`);
 });
+
+test('collaboration notices keep structured mention rendering and a real interaction host',async()=>{
+ const api=fixture();const msg={seq:1,type:'event',author:{kind:'system',id:'collaboration'},text:'@tester 需要你授权本次协作合入 main',mentions:[{start:0,end:7,kind:'human',id:'tester'}],created_at:due.created_at,event:{event_type:'collaboration_action_required',operation_id:'original-notice',result_ref:'assignment:original'}};
+ api.hook=path=>path==='/v1/read'?{messages:[msg],snapshot_seq:1,cleared_through:0,has_more:false}:undefined;
+ const ui=await launch(api),el=ui.el('messages').children.find(n=>n.id==='message-1');
+ assert.ok(el.querySelector('.message-interactions'));assert.equal(el.querySelector('.author').textContent,'协作通知');assert.equal(el.querySelector('.reply-button').listeners.click,undefined);assert.deepEqual(msg.mentions,[{start:0,end:7,kind:'human',id:'tester'}]);
+});

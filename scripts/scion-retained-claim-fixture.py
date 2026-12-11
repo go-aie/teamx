@@ -23,6 +23,7 @@ def main():
     parser.add_argument("--pg-share", type=Path)
     parser.add_argument("--source-revision", required=True)
     parser.add_argument("--source-archive-sha256", required=True)
+    parser.add_argument("--reviewer-subject", help="Optional distinct disposable human approval account")
     args = parser.parse_args()
     root = args.work_dir.resolve()
     root.mkdir(mode=0o700)  # Existing directories are never adopted.
@@ -31,6 +32,7 @@ def main():
     children = {}
     pg_started = False
     credential = root / "credentials.json"
+    reviewer_credential = root / "reviewer-credentials.json"
     stopping = False
 
     def stop(*_):
@@ -69,6 +71,13 @@ def main():
         secret = next(line.removeprefix("token: ").strip() for line in out.splitlines() if line.startswith("token: "))
         credential.write_text(json.dumps({coreurl: secret, huburl: secret}))
         credential.chmod(0o600)
+        if args.reviewer_subject:
+            if args.reviewer_subject == "probe-author" or args.reviewer_subject.startswith("agent:"):
+                raise ValueError("reviewer must be a different human subject")
+            reviewer_out = run([args.server.resolve(), "admin", "token", "create", "--meta", base + "/core", "--subject", args.reviewer_subject, "--group", "admins", "--ttl", "1h"])
+            reviewer_secret = next(line.removeprefix("token: ").strip() for line in reviewer_out.splitlines() if line.startswith("token: "))
+            reviewer_credential.write_text(json.dumps({coreurl: reviewer_secret, huburl: reviewer_secret}))
+            reviewer_credential.chmod(0o600)
         commands = {
             "core": [args.server.resolve(), "server", "--listen", f"127.0.0.1:{coreport}", "--meta", base + "/core", "--blobs", root / "blobs", "--auth-required", "--no-git", "--drain-grace", "0s"],
             "hub": [args.hub.resolve(), "serve", "--listen", f"127.0.0.1:{hubport}", "--core", coreurl, "--public-url", huburl, "--db", base + "/hub", "--drain-grace-secs", "0"],
@@ -95,6 +104,8 @@ def main():
         start("core")  # Hub startup depends on an already listening Core.
         start("hub")
         config = {"core": coreurl, "hub": huburl, "credentials": str(credential), "cli": str(args.cli.resolve()), "subject": "probe-author", "root": str(root), "proto": str(args.proto_dir.resolve())}
+        if args.reviewer_subject:
+            config.update(reviewer_subject=args.reviewer_subject, reviewer_credentials=str(reviewer_credential))
         (root / "config.json").write_text(json.dumps(config, indent=2))
         provenance = {"source_revision": args.source_revision, "source_archive_sha256": args.source_archive_sha256, "binaries": {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in (("core", args.server), ("hub", args.hub), ("cli", args.cli))}}
         (root / "provenance.json").write_text(json.dumps(provenance, indent=2))
@@ -136,6 +147,7 @@ def main():
                 pg_stopped = result.returncode == 0
         finally:
             credential.unlink(missing_ok=True)
+            reviewer_credential.unlink(missing_ok=True)
             (root / "settled.json").write_text(json.dumps({"children_exited": all(p.poll() is not None for p in children.values()), "postgres_stopped": pg_stopped, "credential_removed": not credential.exists()}))
             print("isolated cleanup recorded; private credential removed", flush=True)
         if not pg_stopped:

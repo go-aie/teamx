@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
@@ -22,10 +23,12 @@ type CodeCompletion struct {
 	Receipt    *taskapi.CompletionObservation
 }
 type CompletionView struct {
-	RequestID       string `json:"request_id"`
-	MergeRequestID  string `json:"merge_request_id"`
-	State           string `json:"state"`
-	SourceCompleted bool   `json:"source_completed"`
+	Basis           CodeActionBasis `json:"basis,omitzero"`
+	ResultVerified  bool            `json:"result_verified"`
+	RequestID       string          `json:"request_id"`
+	MergeRequestID  string          `json:"merge_request_id"`
+	State           string          `json:"state"`
+	SourceCompleted bool            `json:"source_completed"`
 }
 
 func (e Execution) completionView() *CompletionView {
@@ -33,12 +36,14 @@ func (e Execution) completionView() *CompletionView {
 	if c == nil {
 		return nil
 	}
-	return &CompletionView{string(c.Request.RequestID), c.Request.Merge.RequestID, c.State, c.State == "applied" && c.Receipt != nil}
+	f := e.FinishReceipts[string(c.Request.RequestID)]
+	return &CompletionView{f.Basis, f.ResultVerified, string(c.Request.RequestID), c.Request.Merge.RequestID, c.State, c.State == "applied" && c.Receipt != nil}
 }
 
 // A later human grant is bounded to one Assignment, repository/target and
 // original source message. It does not mutate the frozen Definition.
 type FinalMergeAuthorization struct {
+	CreatedAt    time.Time             `json:"created_at,omitempty"`
 	ID           string                `json:"id"`
 	By           string                `json:"by"`
 	Source       identity.RoomIdentity `json:"source"`
@@ -57,7 +62,12 @@ func (r *Runner) AuthorizeFinalMerge(ctx context.Context, id, by string, revisio
 	if p == nil || r.assignment.Task != r.definition.Integration {
 		return codeapi.ErrUnsupported
 	}
-	grant := FinalMergeAuthorization{id, by, source, seq, r.assignment.ID, p.Target, revision}
+	grant := FinalMergeAuthorization{ID: id, By: by, Source: source, SourceSeq: seq, AssignmentID: r.assignment.ID, Target: p.Target, Revision: revision}
+	if r.record.FinalAuthorization != nil {
+		grant.CreatedAt = r.record.FinalAuthorization.CreatedAt
+	} else {
+		grant.CreatedAt = time.Now().UTC()
+	}
 	if old := r.record.FinalAuthorization; old != nil {
 		if *old == grant {
 			return nil
@@ -79,9 +89,11 @@ func (r *Runner) AuthorizeFinalMerge(ctx context.Context, id, by string, revisio
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	before := cloneExecution(r.record)
 	r.record.FinalAuthorization = &grant
 	if err := r.save(); err != nil {
-		r.record.FinalAuthorization = nil
+		r.record = before
+		r.publishAdmission()
 		return err
 	}
 	return nil
@@ -102,16 +114,22 @@ func (r *Runner) checkCompletion(c *CodeCompletion, o taskapi.CompletionObservat
 }
 
 func (r *Runner) finishCode(ctx context.Context, id, by string, refs ...string) error {
+	return r.finishCodeWithBasis(ctx, id, by, false, refs...)
+}
+
+func (r *Runner) finishCodeWithBasis(ctx context.Context, id, by string, automatic bool, refs ...string) error {
 	if len(refs) != 2 {
 		return taskapi.ErrInvalid
 	}
 	r.mu.Lock()
-	if _, err := r.codeVerifier(by); err != nil {
-		r.mu.Unlock()
-		return err
+	if !automatic {
+		if _, err := r.codeVerifier(by); err != nil {
+			r.mu.Unlock()
+			return err
+		}
 	}
 	if old, ok := r.record.FinishReceipts[id]; ok {
-		if old.By != by || old.Action != taskapi.CloseCompleted || old.DeliveryID != refs[0] || old.AcceptanceID != refs[1] {
+		if (old.Basis.Kind == "automatic") != automatic || old.By != by || old.Action != taskapi.CloseCompleted || old.DeliveryID != refs[0] || old.AcceptanceID != refs[1] {
 			r.mu.Unlock()
 			return codeapi.ErrConflict
 		}
@@ -146,7 +164,8 @@ func (r *Runner) finishCode(ctx context.Context, id, by string, refs ...string) 
 		r.mu.Unlock()
 		return codeapi.ErrConflict
 	}
-	if err := r.record.requireAcceptance(refs[1], taskapi.CloseCompleted, id); err != nil {
+	basis := r.record.actionBasis(refs[1], automatic, taskapi.CloseCompleted)
+	if err := r.record.requireCodeBasis(r.definition, basis, refs[1], taskapi.CloseCompleted, id); err != nil {
 		r.mu.Unlock()
 		return err
 	}
@@ -154,7 +173,7 @@ func (r *Runner) finishCode(ctx context.Context, id, by string, refs ...string) 
 	if r.record.FinishReceipts == nil {
 		r.record.FinishReceipts = map[string]FinishReceipt{}
 	}
-	r.record.FinishReceipts[id] = FinishReceipt{By: by, Action: taskapi.CloseCompleted, DeliveryID: refs[0], AcceptanceID: refs[1]}
+	r.record.FinishReceipts[id] = FinishReceipt{Basis: basis, By: by, Action: taskapi.CloseCompleted, DeliveryID: refs[0], AcceptanceID: refs[1]}
 	r.record.FinishID = id
 	r.record.FinishAction = taskapi.CloseCompleted
 	r.record.CodeCompletion = &CodeCompletion{Assignment: r.assignment, Bindings: r.host.Code.Bindings, BindingID: r.host.Code.BindingID, Claim: r.record.Claim, State: "planned", Request: taskapi.CompletionRequest{Task: r.assignment.Task, RequestID: taskapi.RequestID(id), Merge: *r.record.appliedMerge().Receipt}}
@@ -219,12 +238,13 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 			err = codeapi.ErrConflict
 		}
 		if err == nil {
-			err = r.record.requireAcceptance(r.record.FinishReceipts[id].AcceptanceID, taskapi.CloseCompleted, id)
+			err = r.record.requireCodeBasis(r.definition, r.record.FinishReceipts[id].Basis, r.record.FinishReceipts[id].AcceptanceID, taskapi.CloseCompleted, id)
 		}
 		if err == nil {
 			r.record.CodeCompletion.State = "pending"
 			f := r.record.FinishReceipts[id]
 			f.NativeStarted = true
+			f.ResultVerified = r.record.Version >= 2
 			f.FailureStage = ""
 			r.record.FinishReceipts[id] = f
 			err = r.save()
@@ -312,7 +332,7 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 	}
 	// Recheck exact result acceptance, current target and dependency ancestry
 	// after source completion too; an early source close cannot skip this gate.
-	err = r.record.requireAcceptance(r.record.FinishReceipts[id].AcceptanceID, taskapi.CloseCompleted, id)
+	err = r.record.requireCodeBasis(r.definition, r.record.FinishReceipts[id].Basis, r.record.FinishReceipts[id].AcceptanceID, taskapi.CloseCompleted, id)
 	if err == nil {
 		completedSnapshot := cloneExecution(r.record)
 		r.mu.Unlock()
@@ -322,6 +342,7 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 	if err != nil {
 		f := r.record.FinishReceipts[id]
 		f.Done = false
+		f.ResultVerified = false
 		f.FailureStage = "result_verification"
 		r.record.FinishReceipts[id] = f
 		if r.record.BusinessCompleted() {
@@ -360,6 +381,7 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 	r.record.PendingID = ""
 	r.record.PendingAction = ""
 	f.Done = true
+	f.ResultVerified = r.record.Version >= 2
 	f.FailureStage = ""
 	r.record.FinishReceipts[id] = f
 	if err = r.save(); err != nil {

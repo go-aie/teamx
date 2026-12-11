@@ -4,7 +4,7 @@ export function createBrowserNavigation({ env, layers, root = () => ({id:"root"}
   const { window } = env;
   const owner = `${Date.now()}-${Math.random()}`;
   let pages = [], position = 0, generation = 0, identity, pending = null;
-  let mounted = false, scheduled = false, returning = false;
+  let mounted = false, scheduled = false, returning = false, desiredURL = null;
   let traversal = Promise.resolve();
   const supported = () => window.history?.pushState && window.history?.replaceState && window.history?.go;
   const valid = page => page && page.root.valid?.() !== false && page.layer?.valid?.() !== false;
@@ -58,12 +58,26 @@ export function createBrowserNavigation({ env, layers, root = () => ({id:"root"}
     }
     append(next);
   }
+  // A feature can return to a retained parent via asynchronous history.go.
+  // Apply its URL only after that landing, so a stale parent hash cannot reopen
+  // the object the feature just closed.
+  function flushURL() {
+    if(!desiredURL || pending!==null || returning)return;
+    const update=desiredURL;
+    if(update.valid()===false || update.key!==read().key){desiredURL=null;return;}
+    desiredURL=null;window.history?.replaceState?.(window.history.state,"",update.url);
+  }
+  function replaceURL(url,valid=()=>true) {
+    desiredURL={url,valid,key:read().key};
+    if(!mounted || !supported()){queueMicrotask(flushURL);return;}
+    sync();
+  }
   function sync() {
     if (!mounted || scheduled) return;
     scheduled = true;
     // Feature handlers may close a menu and open a detail in the same event.
     // Record the completed transition, not its intermediate DOM states.
-    queueMicrotask(() => { scheduled = false; syncNow(); });
+    queueMicrotask(() => { scheduled = false; syncNow(); flushURL(); });
   }
   async function returnTo(index) {
     const epoch = generation;
@@ -154,5 +168,5 @@ export function createBrowserNavigation({ env, layers, root = () => ({id:"root"}
       attributes:true, subtree:true, attributeFilter:["open", "hidden", "class"]
     });
   }
-  return {mount, sync};
+  return {mount, sync, replaceURL};
 }

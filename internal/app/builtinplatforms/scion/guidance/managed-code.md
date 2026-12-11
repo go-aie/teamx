@@ -30,13 +30,23 @@ saved publication, then collaboration delivery --help. Publish takes expected_he
 publication_id and review_request_id (the saved TeamX operation ID), plus the
 actual checked commit; the host restores the original baseline, branch,
 dependencies and saved Review snapshot. Never select a latest or uncertain Review. Report actual checks, unresolved
-unverified items and evidence. Publication, Review and delivery are separate facts.
+unverified items and evidence. New-format deliveries support author_checks bound
+to the exact commit (description, result, required, evidence); source and executor
+are fixed to the worker's author report, never independent execution. Automatic
+subtasks require a required passed check, all required checks passed, no failed
+checks and no unverified items. Do not list waiting for Lead as a fixed unverified
+requirement in automatic mode. Publication, Review and delivery are separate facts.
 Native push/land, branch-pointer writes and Review create/push/edit/close/approve/
 land do not replace these managed operations.
 
 Lead: use collaboration overview and status --assignment ID for actual stage,
 reasons and next owner. Independently verify the exact author version in your own
-clean copy; only the frozen Lead may use switch --detach FULL_OBJECT_ID.
+clean copy for lead_review subtasks and final integration in either mode.
+Automatic ordinary subtasks use backend action/result fact checks after formal
+delivery and settlement; do not manufacture technical acceptance or manually
+merge/finish them. Failed author reports can use formal request_changes with
+mutually exclusive automatic_delivery_id equal to delivery_id. Only the frozen
+Lead may use switch --detach FULL_OBJECT_ID.
 For JSON output use tools run {{ENTRY}} --json switch --detach FULL_OBJECT_ID;
 --json goes before switch, with no additional switch options. Confirm the exact
 version using tools run {{ENTRY}} rev-parse HEAD before running the real checks.
@@ -48,6 +58,17 @@ omits executor; external reports retain their source/executor. Read
 finish --help for Review handoff/completion, request_changes --help for rework,
 and merge --help for an authorized merge. Accepted author code is not accepted
 merge-result code; independently check the actual merge result before completion.
+After accepted author verification and settlement, follow the saved next step
+through managed merge. After saving ready_for_review, use finish with action=submit
+and that conclusion to perform handoff; this does not need final-target permission.
+ready_for_review only authorizes handoff: after handoff,
+save an actual accepted author conclusion before waiting for final authorization.
+The final authorization card requires that conclusion and author settlement;
+neither a handoff nor missing final permission replaces technical acceptance.
+Native gate facts distinguish draft, waiting/failed checks
+and proven approval deficits. Unknown readiness needs fresh read-only facts; it
+does not identify a human approver. Never infer approval permission from a Lead
+role, land_by, owner confirmations or an ordinary message.
 A normal directed message cannot reopen a delivery_ready worker.
 
 Native task claim/complete/close/release and Review submission remain service
@@ -83,3 +104,10 @@ Use the current turn supplied by the runtime for original questions. A Session
 rotation threshold is not a task-wide turn budget; idle, turn ended and string
 length are not proof of exhaustion. If live runtime facts are unavailable, report
 unknown rather than reading private configuration or diagnosing a limit.
+
+When a final target needs the original human's authorization, use the source
+conversation's final authorization card or the existing authorize_final entry.
+The service publishes a durable human mention and wakes the Lead after the
+saved grant; no separate "continue" message is needed. Native platform approval
+must be performed by an eligible account on the platform. A Review link,
+ordinary agreement or reading a notice is not approval or authorization.

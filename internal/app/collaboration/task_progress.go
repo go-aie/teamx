@@ -113,6 +113,7 @@ type TaskProgress struct {
 // Public receipts from the original execution owner, never native authority
 // handles or a second workflow state. Stage/Next retain their existing owner.
 type ProgressCode struct {
+	MergeMode          SubtaskMergeMode           `json:"merge_mode"`
 	Completion         *CompletionView            `json:"completion,omitempty"`
 	FinalAuthorization *FinalMergeAuthorization   `json:"final_authorization,omitempty"`
 	Bindings           codeapi.Bindings           `json:"bindings"`
@@ -273,7 +274,8 @@ func ProjectProgress(in ProgressInput) Progress {
 			hasRun = false
 		}
 		if hasRun && in.Definition.CodePolicy != nil {
-			p.Code = &ProgressCode{Completion: e.completionView(), FinalAuthorization: e.FinalAuthorization, Bindings: in.Definition.CodePolicy.Bindings,
+			mode, _ := in.Definition.EffectiveCodeMergeMode(e.Assignment.Task)
+			p.Code = &ProgressCode{MergeMode: mode, Completion: e.completionView(), FinalAuthorization: e.FinalAuthorization, Bindings: in.Definition.CodePolicy.Bindings,
 				Preparation: e.preparationView(), Publications: e.publicationViews(), Reviews: e.reviewViews(),
 				Observation: e.CodeReviewObservation, Merges: e.mergeViews(), LocalSettled: e.LocalSettled}
 		}
@@ -290,8 +292,12 @@ func ProjectProgress(in ProgressInput) Progress {
 					}
 				}
 			}
-			if len(e.Acceptances) == 0 && e.BusinessCompleted() && e.AcceptedBy != "" {
+			if in.Definition.CodePolicy == nil && len(e.Acceptances) == 0 && e.BusinessCompleted() && e.AcceptedBy != "" {
 				p.Delivery.Acceptance = "legacy_completed"
+			}
+			if e.completedCodeBasis(in.Definition) && e.CodeCompletion != nil && e.FinishReceipts[string(e.CodeCompletion.Request.RequestID)].Basis.Kind == "automatic" {
+				p.Delivery.Acceptance = "automatic_completed"
+				p.Delivery.TestEvidence = "author_reported"
 			}
 			for _, h := range p.History {
 				if h.AssignmentID == p.AssignmentID {
@@ -335,7 +341,7 @@ func ProjectProgress(in ProgressInput) Progress {
 				next("lead", "retry_finish_or_request_changes")
 			}
 		case hasRun && e.BusinessCompleted():
-			if fact.State == taskapi.Completed && !fact.Claimed && fact.Handoff == nil && e.LocalSettled && p.Delivery != nil && p.Delivery.VersionVerified && e.AcceptedBy != "" && (len(e.Acceptances) == 0 || e.currentAcceptance() != nil && e.currentAcceptance().Decision == "accepted") && !p.Freshness.Stale {
+			if fact.State == taskapi.Completed && !fact.Claimed && fact.Handoff == nil && e.LocalSettled && p.Delivery != nil && p.Delivery.VersionVerified && (in.Definition.CodePolicy != nil && e.completedCodeBasis(in.Definition) || in.Definition.CodePolicy == nil && e.AcceptedBy != "" && (len(e.Acceptances) == 0 || e.currentAcceptance() != nil && e.currentAcceptance().Decision == "accepted")) && !p.Freshness.Stale {
 				p.Stage = "completed"
 			} else {
 				add("completion_needs_reconciliation", "blocks_conclusion", "operator")
@@ -345,13 +351,29 @@ func ProjectProgress(in ProgressInput) Progress {
 			p.Stage = "merged_awaiting_task_completion"
 			add("task_completion_pending", "blocks_completion", "lead")
 			next("lead", "retry_original_finish")
+			if e.FinishReceipts[string(e.CodeCompletion.Request.RequestID)].Basis.Kind == "automatic" {
+				p.Reasons[len(p.Reasons)-1].Owner = "service"
+				next("service", "automatic_finish")
+			}
 			if e.CodeCompletion.State == "pending" {
 				add("write_outcome_unknown", "blocks_completion", "operator")
 				next("operator", "reconcile")
 			}
 			if e.CodeCompletion.State == "applied" {
 				p.Stage = "source_completed_awaiting_settlement"
-				next("lead", "retry_original_finish")
+				if e.FinishReceipts[string(e.CodeCompletion.Request.RequestID)].Basis.Kind == "automatic" {
+					next("service", "automatic_finish")
+				} else {
+					next("lead", "retry_original_finish")
+				}
+			}
+		case hasRun && e.appliedMerge() != nil && e.appliedMerge().Basis.Kind == "automatic":
+			p.Stage = "merged_awaiting_verification"
+			if n := e.CodeReviewNext(in.Definition, now); n != nil {
+				next(n.Owner, n.Action)
+				for _, reason := range n.Reasons {
+					add(reason, "blocks_completion", n.Owner)
+				}
 			}
 		case hasRun && e.appliedMerge() != nil && e.currentAcceptance() != nil && e.currentAcceptance().Subject != nil && e.currentAcceptance().Subject.Stage == codeapi.VerifyResult && e.currentAcceptance().Decision == "accepted":
 			p.Stage = "merged_awaiting_task_completion"
@@ -395,8 +417,16 @@ func ProjectProgress(in ProgressInput) Progress {
 			next("lead", "verify_delivery")
 			if a := e.currentAcceptance(); a != nil && a.Decision == "accepted" {
 				p.Stage = "accepted"
-				add("managed_merge_unavailable", "blocks_completion", "external")
-				next("external", "await_managed_merge")
+			}
+			observationClock := now
+			if p.Freshness.Stale {
+				observationClock = time.Time{}
+			}
+			if n := e.CodeReviewNext(in.Definition, observationClock); n != nil {
+				next(n.Owner, n.Action)
+				for _, reason := range n.Reasons {
+					add(reason, "blocks_completion", n.Owner)
+				}
 			}
 		case fact.Handoff != nil || fact.AwaitingIndependentReview || hasRun && e.Phase == "submitted":
 			p.Stage = "native_review"
@@ -412,6 +442,14 @@ func ProjectProgress(in ProgressInput) Progress {
 				}
 			}
 			next("worker", "revise_delivery")
+		case p.Delivery != nil && automaticTask(in.Definition, e):
+			p.Stage = "awaiting_automatic_handoff"
+			if n := e.CodeReviewNext(in.Definition, now); n != nil {
+				next(n.Owner, n.Action)
+				for _, reason := range n.Reasons {
+					add(reason, "blocks_completion", n.Owner)
+				}
+			}
 		case p.Delivery != nil:
 			p.Stage = "awaiting_acceptance"
 			next("lead", "verify_delivery")
@@ -568,6 +606,9 @@ func ProjectProgress(in ProgressInput) Progress {
 			} else {
 				next("operator", "continue_execution")
 			}
+		}
+		if hasRun && slices.Contains(in.Stopped, ref) && !e.CodingEnded() && p.Stage != "stopping" && p.Stage != "finalizing" && p.Next.Action != "reconcile" {
+			next("operator", "inspect_execution")
 		}
 		if p.Stage == "not_started" && in.DispatchPaused {
 			next("operator", "continue_dispatch")

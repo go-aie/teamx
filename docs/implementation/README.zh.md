@@ -8,6 +8,14 @@
 
 | 记录 | 范围 |
 | --- | --- |
+| [协作默认启动确认](collaboration-startup-default-confirmation.zh.md) | 默认原卡片选择后启动、显式即时启动参数、取消及已有启动恢复边界；复用现有执行流程 |
+| [协作合入方式综合验收 M4](collaboration-merge-m4.zh.md) | 同一隔离归档的两档真实旅程、不同平台账号批准、授权响应丢失与重启；集成修正、真实恢复阻塞及放行边界分别记录 |
+| [协作通知、最终授权与处理恢复 M3b](collaboration-merge-m3b.zh.md) | 原会话 human mention、持久通知去重、原用户目标授权／暂不授权、原核对及正确 owner 恢复；真实平台／模型汇合仍留 M4 |
+| [协作原循环自动推进 M2b](collaboration-merge-modes-m2b.zh.md) | 原 dispatcher 有界自动收尾、稳定请求、通知选择、控制及重启恢复；隔离宿主验证，公开放行仍留 M4 |
+| [协作状态接入与展示 M3a.2](collaboration-merge-m3a2.zh.md) | 源会话只读事项、两档及完成依据、列表／拓扑／详情与处理人筛选；通知和卡片写入留 M3b |
+| [协作统一动作及完成依据 M2a](collaboration-merge-modes-m2a.zh.md) | 作者报告、reviewed／automatic 原动作依据、准确结果与来源完成／结清、进度和依赖共用判定；自动调度及综合放行留 M2b／M4 |
+| [协作合入方式启动交互 M1b](collaboration-merge-modes-m1b.zh.md) | 原启动卡片直接选择、准确模式／授权说明、旧卡片兼容与同 ID 重试；真实 HTTP 桌面／窄屏浏览器，自动执行及完整 launch 留 M2b／M4 |
+| [协作合入事实与下一步 M0](collaboration-merge-m0.zh.md) | 有据的 Scion 原生门禁、严格 next／guidance、授权与结清提示；扩大 Room race 固定候选整组通过，真实综合旅程不在本阶段 |
 | [协作代码综合验收 P4](scion-collaboration-code-acceptance-p4.zh.md) | 同一固定 macOS arm64 归档的非 Scion 真实 Git 合同、真实模型并行／返工／最终合入、浏览器及重启；失败记录与只读结清审计保留，日常服务未采用，关闭无证据仍 unknown |
 | [删除后查询与旧 launch 防重放 P3](collaboration-conversation-lifecycle-p3.zh.md) | 原 catalog 删除后投影、只读合并查询、原 ID 写前拒绝及来源／Space 隔离；浏览器、真实模型／平台和原生包组合证据 |
 | [协作房间安全删除 P2](collaboration-conversation-delete-p2.zh.md) | 人工／来源先 end 再进入原 delete owner、最小 catalog 凭据／容量与恢复、原 UI 衔接；删除后查询与组合验收已接续 P3 |

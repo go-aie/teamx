@@ -94,7 +94,7 @@ func TestPlatformConfigurationCollaborationRealRepository(t *testing.T) {
 			in.PlatformID, in.PlatformVersion = account.ID, account.Version
 			in.Source = RoomIdentity{}
 			in.TeamID, in.LeadRole, in.WorkerRoles = "", "", nil
-			body, _ := json.Marshal(in.collaborationSelection)
+			body := launchImmediateSelection(t, in.collaborationSelection)
 			run := func(environment func(string) string, args ...string) ([]byte, error) {
 				cmd := exec.CommandContext(t.Context(), binary, append([]string{"collaboration"}, args...)...)
 				cmd.Stdin = bytes.NewReader(body)

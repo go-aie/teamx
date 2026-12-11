@@ -79,7 +79,7 @@ func TestCodeEntrySelectedScionRefusalAndLegacyPlan(t *testing.T) {
 	}
 	for range 2 {
 		out.Reset()
-		err := runCollaborationCLI(t.Context(), []string{"launch", "--id", in.CreateID}, bytes.NewReader(body), &out, io.Discard, env)
+		err := runCollaborationCLI(t.Context(), []string{"launch", "--id", in.CreateID}, bytes.NewReader(launchImmediateSelection(t, input)), &out, io.Discard, env)
 		if err == nil {
 			t.Fatal("incomplete workflow launched")
 		}

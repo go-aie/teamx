@@ -167,7 +167,7 @@ func TestCodeCompletionSeparateFactsAndDependencyRelease(t *testing.T) {
 	h.a.ended.Store(true) // formal source may complete on land
 	scope, _ := h.r.facts.ReadScope(t.Context(), taskapi.Scope{})
 	child := taskapi.Task{Relations: []taskapi.Relation{{Kind: "blocked_by", Target: &before.Assignment.Task, State: taskapi.Completed}}}
-	if _, err := DependencyVersions(child, scope, []Execution{before}); err == nil {
+	if _, err := DependencyVersions(h.r.definition, child, scope, []Execution{before}); err == nil {
 		t.Fatal("early native completion unlocked dependencies")
 	}
 	if err := finishResult(h); err == nil || a.writes.Load() != 0 {
@@ -187,14 +187,14 @@ func TestCodeCompletionSeparateFactsAndDependencyRelease(t *testing.T) {
 	if err := finishResult(h); err != nil || a.writes.Load() != 1 {
 		t.Fatal("finish replayed", err)
 	}
-	deps, err := CompletedCodeDependencies(child, scope, []Execution{e})
+	deps, err := CompletedCodeDependencies(h.r.definition, child, scope, []Execution{e})
 	if err != nil || len(deps) != 1 || deps[0].Delivery.Commit != e.Delivery.Commit || deps[0].Result != *e.CodeMerges[0].Receipt.Result {
 		t.Fatal(deps, err)
 	}
 	for _, mutate := range []func(*Execution){func(e *Execution) { e.LocalSettled = false }, func(e *Execution) { e.Phase = "awaiting_review" }, func(e *Execution) { e.CodeCompletion.State = "pending" }, func(e *Execution) { e.Acceptances[len(e.Acceptances)-1].Decision = "needs_verification" }} {
 		bad := cloneExecution(e)
 		mutate(&bad)
-		if _, err := DependencyVersions(child, scope, []Execution{bad}); err == nil {
+		if _, err := DependencyVersions(h.r.definition, child, scope, []Execution{bad}); err == nil {
 			t.Fatal("incomplete predecessor released dependency")
 		}
 	}
@@ -507,7 +507,7 @@ func TestCodeCompletedDependencyPreparesRealMergedBaseline(t *testing.T) {
 	if err != nil || len(candidates) != 1 || candidates[0].Ref != child {
 		t.Fatal(candidates, err)
 	}
-	deps, err := CompletedCodeDependencies(candidates[0], scope, []Execution{parent})
+	deps, err := CompletedCodeDependencies(d, candidates[0], scope, []Execution{parent})
 	if err != nil {
 		t.Fatal(err)
 	}

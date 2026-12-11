@@ -17,6 +17,26 @@ func launchLinkInput(in collaborationCreateRequest) map[string]any {
 	return map[string]any{"source_seq": in.SourceSeq, "task_url": in.Root.Instance + "/" + in.Root.Scope + "/issues/" + in.Root.NativeID, "delivery_mode": "task_branch"}
 }
 
+func launchImmediateLinkInput(in collaborationCreateRequest) map[string]any {
+	input := launchLinkInput(in)
+	input["start_immediately"] = true
+	return input
+}
+
+// Execution/recovery fixtures explicitly opt into immediate startup; ordinary
+// requests exercise the default card through launchLinkInput instead.
+func launchImmediateSelection(t *testing.T, input collaborationSelection) []byte {
+	t.Helper()
+	body, err := json.Marshal(struct {
+		collaborationSelection
+		StartImmediately bool `json:"start_immediately"`
+	}{input, true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
 func launchLinkCLI(t *testing.T, env func(string) string, id string, input any) collaborationLaunchView {
 	t.Helper()
 	body, err := json.Marshal(input)
@@ -36,7 +56,7 @@ func launchLinkCLI(t *testing.T, env func(string) string, id string, input any) 
 
 func TestCollaborationLaunchLinkWithoutPlanAndReplay(t *testing.T) {
 	m, in, _, env := collaborationSourceCLIFixture(t)
-	input := launchLinkInput(in)
+	input := launchImmediateLinkInput(in)
 	first := launchLinkCLI(t, env, "link-only-launch", input)
 	if first.Status != "dispatch_enabled" || first.Room == nil || first.RoomLink == "" || !strings.Contains(first.NextAction, "then finish") {
 		t.Fatal(first)
@@ -49,6 +69,9 @@ func TestCollaborationLaunchLinkWithoutPlanAndReplay(t *testing.T) {
 	if err != nil || config.Collaboration.Request.Root != in.Root || config.Collaboration.Request.Integration != in.Integration || config.Collaboration.Request.PlatformID != in.PlatformID {
 		t.Fatal("Go did not derive the exact authorized input", err)
 	}
+	// The new default cannot add a card when recovering an accepted launch,
+	// including a caller that no longer sends the transport-only immediate flag.
+	delete(input, "start_immediately")
 	again := launchLinkCLI(t, env, "link-only-launch", input)
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -70,7 +93,7 @@ func TestCollaborationLaunchLinkMismatchAndBlockedRepository(t *testing.T) {
 	for _, mode := range []string{"mismatch", "empty"} {
 		t.Run(mode, func(t *testing.T) {
 			m, in, dir, env := collaborationSourceCLIFixture(t)
-			input := launchLinkInput(in)
+			input := launchImmediateLinkInput(in)
 			if mode == "mismatch" {
 				root := in.Root
 				root.NativeID = "999"
@@ -131,18 +154,76 @@ func TestCollaborationLaunchAccountCardAndContinuation(t *testing.T) {
 	if selected.Status != "completed" || len(m.index.Rooms) != before {
 		t.Fatal("account selection started business work")
 	}
-	started := launchLinkCLI(t, env, "account-choice-launch", input)
-	if started.Status != "dispatch_enabled" || started.Room == nil {
-		t.Fatal("same launch did not consume original selection", started)
+	ready := launchLinkCLI(t, env, "account-choice-launch", input)
+	if ready.Status != "awaiting_confirmation" || ready.Selection == nil || len(m.index.Rooms) != before || len(m.index.WorkspaceOperations) != 0 {
+		t.Fatal("account choice skipped startup confirmation", ready)
+	}
+	m.mu.Lock()
+	card, err := m.readCollaborationStartupLocked("account-choice-launch")
+	m.mu.Unlock()
+	if err != nil || card.Selection.PlatformID != in.PlatformID {
+		t.Fatal("startup lost selected account", err)
+	}
+	value, err := m.controlCollaborationStartup(t.Context(), collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: humanCaller, OperationID: card.ID, Version: card.Version,
+		DeliveryMode: "task_branch", Integration: card.Selection.Integration}, "startup-confirm")
+	if err != nil || value.(collaborationStartup).Status != "completed" {
+		t.Fatal("confirmed account choice did not start original launch", err)
 	}
 }
 
-func TestCollaborationLaunchConfirmationUsesCompactCard(t *testing.T) {
+func TestCollaborationLaunchConfirmationDefaultsAndCancellation(t *testing.T) {
+	for _, variant := range []string{"minimal", "explicit_false", "forced_confirmation"} {
+		t.Run(variant, func(t *testing.T) {
+			m, in, dir, env := collaborationSourceCLIFixture(t)
+			input := launchLinkInput(in)
+			if variant == "explicit_false" {
+				input["start_immediately"] = false
+				input["confirm_start"] = false
+			} else if variant == "forced_confirmation" {
+				input["start_immediately"] = true
+				input["confirm_start"] = true
+			}
+			rooms := len(m.index.Rooms)
+			view := launchLinkCLI(t, env, "default-startup", input)
+			if view.Status != "awaiting_confirmation" || view.Selection == nil || view.Room != nil || len(m.index.Rooms) != rooms || len(m.index.WorkspaceOperations) != 0 {
+				t.Fatal("default/forced confirmation created execution resources", view)
+			}
+			m.mu.Lock()
+			card, err := m.readCollaborationStartupLocked("default-startup")
+			m.mu.Unlock()
+			if err != nil || card.Selection.Integration != in.Integration {
+				t.Fatal("default card lost derived integration", err)
+			}
+			_, err = m.controlCollaborationStartup(t.Context(), collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: humanCaller,
+				OperationID: card.ID, Version: card.Version}, "startup-cancel")
+			if err != nil {
+				t.Fatal(err)
+			}
+			input["start_immediately"] = true
+			if cancelled := launchLinkCLI(t, env, card.ID, input); cancelled.Status != "startup_cancelled" {
+				t.Fatal("immediate startup bypassed cancellation", cancelled)
+			}
+			body, _ := json.Marshal(input)
+			var out bytes.Buffer
+			if err := runCollaborationCLI(t.Context(), []string{"launch", "--id", "replacement-startup"}, bytes.NewReader(body), &out, io.Discard, env); err == nil || !strings.Contains(err.Error(), "startup_confirmation_required") {
+				t.Fatal("replacement ID bypassed cancelled card", err, out.String())
+			}
+			if len(m.index.Rooms) != rooms || len(m.index.WorkspaceOperations) != 0 {
+				t.Fatal("cancellation created execution resources")
+			}
+			if _, err := os.Stat(filepath.Join(dir, "clones")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("waiting/cancelled startup cloned a repository", err)
+			}
+		})
+	}
+}
+
+func TestCollaborationLaunchDefaultConfirmationUsesCompactCard(t *testing.T) {
 	m, in, _, env := collaborationSourceCLIFixture(t)
-	// Explicit confirmation uses the same existing card even when Go can derive
-	// a unique integration. The full policy/task bodies stay in the browser API.
+	// Complete input still waits for the human by default. Full policy/task
+	// bodies stay in the browser API; Go derives the unique integration.
 	input := launchLinkInput(in)
-	input["confirm_start"] = true
+	input["integration_id"] = in.Integration.NativeID
 	before := len(m.index.Rooms)
 	view := launchLinkCLI(t, env, "link-confirmation", input)
 	if view.Status != "awaiting_confirmation" || view.Selection == nil || view.Startup != nil || len(m.index.Rooms) != before {
@@ -169,12 +250,10 @@ func TestCollaborationLaunchConfirmationUsesCompactCard(t *testing.T) {
 	if len(compact) > 2000 || bytes.Contains(compact, []byte("Long task body")) {
 		t.Fatal("source receipt included the card's large diagnostic data")
 	}
-	// Omitting/changing the confirmation cannot bypass the pending human choice.
-	input["confirm_start"] = false
-	body, _ := json.Marshal(input)
-	var out bytes.Buffer
-	if err := runCollaborationCLI(t.Context(), []string{"launch", "--id", "link-confirmation"}, bytes.NewReader(body), &out, io.Discard, env); err == nil {
-		t.Fatal("pending confirmation bypassed")
+	// An explicit immediate flag cannot bypass an already pending human card.
+	input["start_immediately"] = true
+	if pending := launchLinkCLI(t, env, "link-confirmation", input); pending.Status != "awaiting_confirmation" || pending.Selection == nil || *pending.Selection != *view.Selection {
+		t.Fatal("pending confirmation bypassed", pending)
 	}
 	if len(m.index.Rooms) != before {
 		t.Fatal("bypassed confirmation created a Room")
@@ -188,7 +267,7 @@ func TestCollaborationLaunchConfirmationUsesCompactCard(t *testing.T) {
 	if done.Status != "completed" || done.Launch == nil || done.Launch.Control == nil {
 		t.Fatal("card did not complete the original launch", done)
 	}
-	input["confirm_start"] = true
+	delete(input, "start_immediately")
 	replayed := launchLinkCLI(t, env, "link-confirmation", input)
 	if replayed.Status != "dispatch_enabled" || replayed.Room == nil || replayed.Room.RoomIdentity != done.Launch.Room.RoomIdentity {
 		t.Fatal("original input no longer recovers the confirmed card", replayed)
@@ -208,7 +287,7 @@ func TestCollaborationLaunchIntegrationIDMustBeInOriginalScope(t *testing.T) {
 	for _, id := range []string{"2", "999"} {
 		t.Run(id, func(t *testing.T) {
 			m, in, _, env := collaborationSourceCLIFixture(t)
-			input := launchLinkInput(in)
+			input := launchImmediateLinkInput(in)
 			input["integration_id"] = id
 			before := len(m.index.Rooms)
 			body, _ := json.Marshal(input)
@@ -287,7 +366,7 @@ func TestCollaborationLaunchAmbiguousIntegrationNeedsHumanChoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := len(m.index.Rooms)
-	v := launchLinkCLI(t, env, "ambiguous-integration", launchLinkInput(in))
+	v := launchLinkCLI(t, env, "ambiguous-integration", launchImmediateLinkInput(in))
 	if v.Status != "awaiting_confirmation" || len(v.Missing) != 1 || v.Missing[0] != "integration" || v.Selection == nil || len(m.index.Rooms) != before || len(m.index.WorkspaceOperations) != 0 {
 		t.Fatal("ambiguous integration was guessed", v)
 	}

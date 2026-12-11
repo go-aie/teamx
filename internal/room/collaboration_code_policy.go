@@ -36,6 +36,9 @@ func (m *roomManager) collaborationCodeWorkflowOption(platformID, taskProvider, 
 // supplies execution access; native closure gates still require proven adapters.
 // Planning exposes all blockers; launch uses the same report before any write.
 func collaborationCodePreflight(input collaborationSelection, humanID string) (collaboration.CodePreflight, error) {
+	if _, err := collaborationMergeModeInput(input); err != nil {
+		return collaboration.CodePreflight{}, err
+	}
 	p := input.CodePolicy
 	if p == nil || p.Validate(input.Root, input.Source, input.SourceSeq) != nil {
 		return collaboration.CodePreflight{}, ErrRequest

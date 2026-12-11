@@ -27,7 +27,7 @@ func collaborationBrowserLaunchRequest(t *testing.T, m *roomManager, source, exi
 	}
 	room := roomSummary{RoomIdentity: source}
 	svc := openRoomOK(t, m, room, operationID+"-source")
-	posted := managerHTTP(m, "/v1/send", apiRequest{ServiceInfo: svc.info, Caller: Caller{Author: Author{Kind: "human", ID: humanOperator()}}, ClientMessageID: operationID + "-request", Text: "请启动任务协作，按 Epic 范围执行，只发布任务分支。"})
+	posted := managerHTTP(m, "/v1/send", apiRequest{ServiceInfo: svc.info, Caller: Caller{Author: Author{Kind: "human", ID: humanOperator()}}, ClientMessageID: operationID + "-request", Text: "请启动任务协作，按 Epic 范围执行，只发布任务分支，直接开始。"})
 	if posted.Code != 200 {
 		t.Fatal(posted.Code, posted.Body.String())
 	}
@@ -42,7 +42,7 @@ func collaborationBrowserLaunchRequest(t *testing.T, m *roomManager, source, exi
 		input.Integration.NativeID = integration[0]
 	}
 	caller := agentCallerIdentity(MemberIdentity{RoomIdentity: source, AgentID: snapshot.Members[0].AgentID, MembershipID: snapshot.Members[0].MembershipID})
-	return collaborationConversationRequest{ServiceInfo: svc.info, Caller: caller, OperationID: operationID, Input: input}
+	return collaborationConversationRequest{ServiceInfo: svc.info, Caller: caller, OperationID: operationID, Input: input, StartImmediately: true}
 }
 
 func collaborationBrowserLaunched(t *testing.T, m *roomManager, request collaborationConversationRequest) map[string]any {

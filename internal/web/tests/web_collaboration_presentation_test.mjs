@@ -2,6 +2,12 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {sameTask,taskKey,stageLabel,matchesFilter,summaryLabel,nextLabel,reasonLabel,taskListSummary,taskVisual,taskWorker,deliveryOverview,codeBlockerLabel,codePolicySummary,codeReceiptRows} from '../assets/features/collaboration-presentation.mjs';
 
+test('a rejected automatic merge asks for handling instead of claiming another automatic merge',()=>{
+ const p={code:{merge_mode:'auto'},stage:'awaiting_review',next:{owner:'lead',action:'request_changes'},reasons:[{code:'code_merge_rejected'}]};
+ assert.equal(stageLabel(p),'合入被拒绝，待处理');
+ assert.equal(reasonLabel(p.reasons[0]),'原合入请求已被拒绝，需核对并正式返工');
+});
+
 test('scope failures explain task state without claiming authority was lost',()=>{
  const p={stage:'unknown',reasons:[{code:'execution_blocked'},{code:'task_facts_require_reconciliation'}]};
  assert.equal(taskListSummary(p),'任务状态待核对');
@@ -118,6 +124,13 @@ test('code stages and next owners do not turn queues or author approval into com
  assert.match(nextLabel({next:{owner:'lead',action:'verify_merge_result'}}),/负责人.*准确合入结果/);
  assert.match(nextLabel({next:{owner:'external',action:'await_managed_merge'}}),/来源.*接通/);
  assert.match(reasonLabel({code:'merge_pending'}),/尚未确认合入/);
+ assert.match(nextLabel({next:{owner:'lead',action:'merge'}}),/负责人.*受管合入/);
+ assert.match(nextLabel({next:{owner:'external',action:'await_native_checks'}}),/平台检查/);
+ assert.match(nextLabel({next:{owner:'external',action:'await_native_approval'}}),/有权平台账号批准/);
+ assert.match(nextLabel({next:{owner:'operator',action:'authorize_final_merge'}}),/原用户.*最终目标/);
+ assert.match(reasonLabel({code:'native_gate_unknown'}),/事实不足.*只读观察/);
+ assert.match(reasonLabel({code:'native_approval_required'}),/批准者以平台事实为准/);
+ assert.match(reasonLabel({code:'managed_merge_unavailable'}),/缺少.*目标保护/);
  assert.equal(codeBlockerLabel('future_blocker'),'future_blocker');
  assert.match(codeBlockerLabel('target_protection_unsupported'),/原子保护/);
  assert.match(codeBlockerLabel('safe_task_completion_unsupported'),/安全任务收尾/);

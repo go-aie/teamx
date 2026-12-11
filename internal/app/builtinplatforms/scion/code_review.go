@@ -157,13 +157,7 @@ func (a *scionReviews) Read(ctx context.Context, ref codeapi.ReviewRef) (codeapi
 	if ref != a.ref(ref.NativeID) || !reviewNumber(ref.NativeID) {
 		return codeapi.ReviewObservation{}, codeapi.ErrInvalid
 	}
-	var v struct {
-		Schema, Repo, Head, Target, State string
-		Number, Revision                  int64
-		Draft                             bool
-		Readiness                         *struct{ Ready bool }
-		CandidateVerification             *struct{ State string } `json:"candidate_verification"`
-	}
+	var v nativeReviewDetail
 	if err := a.read(ctx, &v, "review", "show", ref.NativeID); err != nil {
 		return codeapi.ReviewObservation{}, err
 	}
@@ -200,12 +194,13 @@ func (a *scionReviews) Read(ctx context.Context, ref codeapi.ReviewRef) (codeapi
 	}
 	s := codeapi.ReviewSnapshot{Review: ref, Head: codeapi.VersionRef{Repository: repo, ID: v.Head}, Target: codeapi.BranchHead{Branch: codeapi.BranchRef{Repository: repo, Name: v.Target}, Version: codeapi.VersionRef{Repository: repo, ID: target}}, Token: strconv.FormatInt(v.Revision, 10), State: state, ObservedAt: time.Now().UTC()}
 	if a.managed != nil {
-		allowed := v.State == "open" && !v.Draft && v.Readiness != nil && v.Readiness.Ready && (v.CandidateVerification == nil || (v.CandidateVerification.State != "queued" && v.CandidateVerification.State != "verifying"))
+		gates := nativeReviewGates(v)
+		allowed := len(gates) == 0
 		reason := ""
 		if !allowed {
-			reason = "native_review_not_ready"
+			reason = gates[0].Code
 		}
-		return codeapi.ReviewObservation{Snapshot: s, MergeAllowed: allowed, BlockReason: reason}, nil
+		return codeapi.ReviewObservation{Snapshot: s, MergeAllowed: allowed, BlockReason: reason, Gates: gates}, nil
 	}
 	// P1.3's missing target guard is unaffected by create/update/read support.
 	return codeapi.ReviewObservation{Snapshot: s, BlockReason: string(codeapi.MissingTargetProtection)}, nil

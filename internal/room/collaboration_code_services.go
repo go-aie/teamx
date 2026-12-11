@@ -205,7 +205,7 @@ func (m *roomManager) assembleCollaborationCode(ctx context.Context, c managedRo
 		}
 		executions = append(executions, v)
 	}
-	dependencies, err := collaboration.CompletedCodeDependencies(*task, scope, executions)
+	dependencies, err := collaboration.CompletedCodeDependencies(tasks.definition, *task, scope, executions)
 	if err != nil {
 		return nil, err
 	}

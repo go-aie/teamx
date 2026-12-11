@@ -190,6 +190,7 @@ func TestCodeAssemblyConfigVersionAndLegacyIsolation(t *testing.T) {
 	}
 	p := roomCodePolicy(in)
 	c.Version = codeCollaborationConfigVersion
+	c.Collaboration.Request.DeliveryMode = "code"
 	c.Collaboration.Request.CodePolicy = p
 	c.Collaboration.Definition.CodePolicy = p
 	c.Collaboration.Definition.Version = collaboration.CodeDefinitionVersion

@@ -309,8 +309,9 @@ func runCollaborationConversationCLI(ctx context.Context, action, endpoint, room
 	}
 	var body struct {
 		collaborationSelection
-		TaskURL       string `json:"task_url,omitempty"`
-		IntegrationID string `json:"integration_id,omitempty"`
+		TaskURL          string `json:"task_url,omitempty"`
+		IntegrationID    string `json:"integration_id,omitempty"`
+		StartImmediately bool   `json:"start_immediately,omitempty"`
 	}
 	decoder := json.NewDecoder(io.LimitReader(reader, 64<<10))
 	decoder.DisallowUnknownFields()
@@ -329,7 +330,7 @@ func runCollaborationConversationCLI(ctx context.Context, action, endpoint, room
 		return ErrIdentity
 	}
 	var result json.RawMessage
-	err = client.request(ctx, "/v1/collaboration/"+action, collaborationConversationRequest{ServiceInfo: identity.ServiceInfo, Caller: identity.Caller, OperationID: id, Input: body.collaborationSelection, TaskURL: body.TaskURL, IntegrationID: body.IntegrationID}, &result)
+	err = client.request(ctx, "/v1/collaboration/"+action, collaborationConversationRequest{ServiceInfo: identity.ServiceInfo, Caller: identity.Caller, OperationID: id, Input: body.collaborationSelection, TaskURL: body.TaskURL, IntegrationID: body.IntegrationID, StartImmediately: body.StartImmediately}, &result)
 	if err != nil {
 		return err
 	}

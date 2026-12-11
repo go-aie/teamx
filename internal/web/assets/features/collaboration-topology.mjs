@@ -1,10 +1,10 @@
 import {dependencyGraph,layoutGraph} from './collaboration-graph.mjs';
-import {stageLabel,taskListSummary,taskRefLabel,matchesFilter,taskVisual,createStageBadge,taskWorker,createTaskWorkerLabel} from './collaboration-presentation.mjs';
+import {stageLabel,taskListSummary,codeHandlerLabel,taskRefLabel,matchesFilter,taskVisual,createStageBadge,taskWorker,createTaskWorkerLabel} from './collaboration-presentation.mjs';
 import {createCanvasToolIcon} from '../icons.mjs';
 
 export function createTopology({document,window,onSelect,onOpenWorker,nodeID}) {
  let host,signature='',graph,layout,viewport,canvas,status,zoom=1,position={left:0,top:0},selected='',observer,frame;
- let assignments=[],members=[],connected=false;
+ let assignments=[],members=[],connected=false,filterContext={};
  let hovered='',focused='';
  const pointers=new Map();let gesture,moved=false,deferred,measurementDeferred=false;
  document.fonts?.addEventListener('loadingdone',()=>{if(viewport?.isConnected)measure();});
@@ -37,17 +37,18 @@ export function createTopology({document,window,onSelect,onOpenWorker,nodeID}) {
    path.setAttribute('d',curve+` L ${shaftX} ${ty}`);path.setAttribute('marker-end',`url(#collaboration-arrow-${state})`);if(state==='cycle')path.classList.add('cycle');svg.append(path);
   }
   content.append(svg);
-  for(const n of layout.nodes){const b=el('div',undefined,'collaboration-graph-node');b.id=nodeID(n.task.ref);b.dataset.taskKey=n.key;b.dataset.stage=n.progress?.stage||'unknown';b.dataset.dimmed=String(!matchesFilter(n.progress,host.dataset.filter));b.dataset.selected=String(selected===n.key);b.style.cssText=`left:${n.x}px;top:${n.y}px;width:${n.width}px;min-height:${n.height}px`;
+  for(const n of layout.nodes){const b=el('div',undefined,'collaboration-graph-node');b.id=nodeID(n.task.ref);b.dataset.taskKey=n.key;b.dataset.stage=n.progress?.stage||'unknown';b.dataset.dimmed=String(!matchesFilter(n.progress,host.dataset.filter,filterContext));b.dataset.selected=String(selected===n.key);b.style.cssText=`left:${n.x}px;top:${n.y}px;width:${n.width}px;min-height:${n.height}px`;
    const open=el('button',undefined,'collaboration-graph-open');open.type='button';open.id=b.id+'-open';open.dataset.taskKey=n.key;open.setAttribute('aria-pressed',String(selected===n.key));b.append(open);
    const dependency=n.incoming.map(k=>taskRefLabel(byKey.get(k).task.ref,n.task.ref));
    b.dataset.tone=taskVisual(n.progress).tone;
    const fullTitle=`#${n.task.ref.native_id}\u00a0${n.task.title||`任务 #${n.task.ref.native_id}`}`,name=el('span',fullTitle,'collaboration-graph-title');name.title=fullTitle;
    const worker=taskWorker(n.progress,assignments,members),meta=el('span',undefined,'collaboration-task-meta'),workerName=createTaskWorkerLabel(document,worker,{id:b.id+'-worker',disabled:!connected,onOpen:(member,opener)=>{if(!moved){remember();onOpenWorker?.(member,opener);}}});
    meta.append(createStageBadge(document,n.progress));if(workerName)meta.append(workerName);b.append(name,meta);
+   const handler=codeHandlerLabel(n.progress);if(handler)b.append(el('span',handler,'collaboration-code-handler'));
    const summary=taskListSummary(n.progress),notes=el('span',undefined,'collaboration-graph-notes');
    // Keep dependency identities available to screen readers; visible edges
    // already convey them. Outside-scope relations and cycles stay visible.
-   open.setAttribute('aria-label',[fullTitle,stageLabel(n.progress),worker?'执行者：'+worker.name:'',summary,n.cyclic?'依赖环，需核对':'',dependency.length?'前置：'+dependency.join('、'):'',...n.external].filter(Boolean).join(' · '));
+   open.setAttribute('aria-label',[fullTitle,stageLabel(n.progress),handler,worker?'执行者：'+worker.name:'',summary,n.cyclic?'依赖环，需核对':'',dependency.length?'前置：'+dependency.join('、'):'',...n.external].filter(Boolean).join(' · '));
    if(n.cyclic)notes.append(el('span','依赖环，需核对','collaboration-graph-warning'));
    for(const message of n.external)notes.append(el('span',message,'collaboration-graph-dependencies'));
    if(summary)notes.append(el('span',summary,'collaboration-graph-reason'));
@@ -69,8 +70,9 @@ export function createTopology({document,window,onSelect,onOpenWorker,nodeID}) {
   deferred=null;const {tasks,progress,root,filter}=data;
   const zoomOpen=!!viewport?.isConnected&&host===container&&!!host.querySelector('.collaboration-graph-zoom-menu')?.open;
   host=container;host.dataset.filter=filter;
+  filterContext={operator:data.operator,operations:data.operations||[]};
   assignments=data.assignments||[];members=data.members||[];connected=!!data.connected;
-  const next=JSON.stringify([tasks,progress,root,filter,assignments,members.map(m=>[m.agent_id,m.membership_id,m.agent_name]),connected]);if(signature===next&&viewport?.isConnected){for(const b of viewport.querySelectorAll('div.collaboration-graph-node'))b.dataset.selected=String(b.dataset.taskKey===selected);for(const b of viewport.querySelectorAll('button.collaboration-graph-open'))b.setAttribute('aria-pressed',String(b.dataset.taskKey===selected));emphasizeEdges();return;}
+  const next=JSON.stringify([tasks,progress,root,filter,filterContext,assignments,members.map(m=>[m.agent_id,m.membership_id,m.agent_name]),connected]);if(signature===next&&viewport?.isConnected){for(const b of viewport.querySelectorAll('div.collaboration-graph-node'))b.dataset.selected=String(b.dataset.taskKey===selected);for(const b of viewport.querySelectorAll('button.collaboration-graph-open'))b.setAttribute('aria-pressed',String(b.dataset.taskKey===selected));emphasizeEdges();return;}
   remember();signature=next;observer?.disconnect();pointers.clear();gesture={};graph=dependencyGraph(tasks,progress,root);layout=layoutGraph(graph);host.replaceChildren();
   const heading=el('div',undefined,'collaboration-graph-heading'),title=el('h3',graph.root?.title||'任务依赖');
   const help=el('details',undefined,'collaboration-graph-help'),helpSummary=el('summary','说明');helpSummary.title='依赖图说明';help.append(helpSummary,el('p','箭头从前置指向后继；虚线表示前置尚未确认完成，浅绿实线表示前置已完成，蓝色实线突出通向执行中任务的已完成前置；前置已完成不代表后继已经就绪。悬停、聚焦或选中任务可突出后继连线。同列上下按依赖关系排布，不表示执行优先级。每个节点依次显示标题、状态和必要说明；图标与文字共同表达状态，动态标记表示正在运行或处理。长标题和说明可悬停查看全文，或打开任务详情。就绪且有并发名额时执行；筛选仅淡化节点，保留依赖上下文。可拖动、双指缩放，或用方向键平移。缩放范围 50%–200%，大图可滚动查看。'));heading.append(title,help);host.append(heading);

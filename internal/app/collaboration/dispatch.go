@@ -87,7 +87,7 @@ func CandidatesExplained(d Definition, scope, ready taskapi.Observation, active 
 
 // DependencyVersions records only exact, published predecessor deliveries.
 // Completed state without version evidence cannot unlock an execution handoff.
-func DependencyVersions(t taskapi.Task, scope taskapi.Observation, executions []Execution) ([]taskapi.DependencyVersion, error) {
+func DependencyVersions(d Definition, t taskapi.Task, scope taskapi.Observation, executions []Execution) ([]taskapi.DependencyVersion, error) {
 	var out []taskapi.DependencyVersion
 	for _, rel := range t.Relations {
 		if rel.Kind != "blocked_by" {
@@ -115,7 +115,7 @@ func DependencyVersions(t taskapi.Task, scope taskapi.Observation, executions []
 		if latest != nil && latest.CodePreparation != nil {
 			one := t
 			one.Relations = []taskapi.Relation{rel}
-			deps, err := CompletedCodeDependencies(one, scope, executions)
+			deps, err := CompletedCodeDependencies(d, one, scope, executions)
 			if err != nil {
 				return nil, err
 			}

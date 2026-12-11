@@ -1,0 +1,130 @@
+package collaboration
+
+import "github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+
+// ValidateFormat rejects semantic extensions under the old outer format. It
+// validates immutable historical references, without granting current admission.
+func (e Execution) ValidateFormat() error {
+	if e.Version < 1 || e.Version > 3 || len(e.DeliveryVersions) > 32 || len(e.CodeMerges) > 32 || len(e.CodeTransitions) > 128 || len(e.FinishReceipts) > 64 {
+		return taskapi.ErrInvalid
+	}
+	checkDelivery := func(d taskapi.Delivery) error {
+		if len(d.AuthorChecks) != 0 && e.Version < 2 {
+			return taskapi.ErrInvalid
+		}
+		return validateAuthorChecks(d, false)
+	}
+	if e.Delivery != nil {
+		if err := checkDelivery(*e.Delivery); err != nil {
+			return err
+		}
+	}
+	for _, v := range e.DeliveryVersions {
+		if err := checkDelivery(v.Delivery); err != nil {
+			return err
+		}
+	}
+	checkBasis := func(b CodeActionBasis, delivery, acceptance, by string) error {
+		if e.Version == 1 {
+			if b != (CodeActionBasis{}) {
+				return taskapi.ErrInvalid
+			}
+			return nil
+		}
+		if b.DeliveryID != delivery || b.DeliveryDigest == "" || b.Epoch > e.AcceptanceEpoch || b.AcceptanceID != acceptance {
+			return taskapi.ErrInvalid
+		}
+		found := false
+		for _, v := range e.deliveryVersions() {
+			if v.ID == delivery && b.DeliveryDigest == DeliveryDigest(e.Assignment.Task, &v.Delivery) {
+				found = true
+				if b.Kind == "automatic" {
+					if err := validateAuthorChecks(v.Delivery, true); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if !found {
+			return taskapi.ErrInvalid
+		}
+		switch b.Kind {
+		case "automatic":
+			if b.Actor != "policy" || acceptance != "" || by != "" {
+				return taskapi.ErrInvalid
+			}
+		case "reviewed":
+			if b.Actor != "verifier" || acceptance == "" || by == "" {
+				return taskapi.ErrInvalid
+			}
+		default:
+			return taskapi.ErrInvalid
+		}
+		return nil
+	}
+	for id, f := range e.FinishReceipts {
+		if err := checkBasis(f.Basis, f.DeliveryID, f.AcceptanceID, f.By); err != nil {
+			return err
+		}
+		if f.ResultVerified && e.Version < 2 {
+			return taskapi.ErrInvalid
+		}
+		if f.Basis.Kind == "automatic" && f.Action == taskapi.CloseCompleted {
+			c, m := e.CodeCompletion, e.appliedMerge()
+			if c == nil || string(c.Request.RequestID) != id || m == nil || m.Receipt.Result == nil || f.Basis.MergeRequestID != m.Request.RequestID || f.Basis.Result != *m.Receipt.Result || f.Done && !f.ResultVerified {
+				return taskapi.ErrInvalid
+			}
+		}
+	}
+	for _, m := range e.CodeMerges {
+		if err := checkBasis(m.Basis, m.Input.DeliveryID, m.Input.AcceptanceID, m.By); err != nil {
+			return err
+		}
+	}
+	for _, t := range e.CodeTransitions {
+		if t.Request.Action == taskapi.EnterReview {
+			f, ok := e.FinishReceipts[string(t.Request.RequestID)]
+			if !ok || t.Basis != f.Basis {
+				return taskapi.ErrInvalid
+			}
+		} else if t.Basis != (CodeActionBasis{}) {
+			return taskapi.ErrInvalid
+		}
+	}
+	for _, q := range e.TechnicalRequests {
+		if q.AutomaticDeliveryID != "" && (e.Version < 2 || q.AutomaticDeliveryID != q.DeliveryID || q.AcceptanceID != "" || q.QuestionRef != "") {
+			return taskapi.ErrInvalid
+		}
+	}
+	if err := e.validateNotices(); err != nil {
+		return err
+	}
+	return executionCapacity(e)
+}
+
+func (e Execution) validateCodePolicyFormat(d Definition) error {
+	if e.Version >= 2 && (d.CodePolicy == nil || d.Version != CodeDefinitionVersion) {
+		return taskapi.ErrInvalid
+	}
+	for _, n := range e.OperationNotices {
+		if n.Source != d.Source || n.HumanID != d.CodePolicy.Authorization.HumanID {
+			return taskapi.ErrInvalid
+		}
+	}
+	for _, f := range e.FinishReceipts {
+		if f.Basis.Kind == "automatic" && !automaticTask(d, e) {
+			return taskapi.ErrInvalid
+		}
+	}
+	for _, m := range e.CodeMerges {
+		if m.Basis.Kind == "automatic" && !automaticTask(d, e) {
+			return taskapi.ErrInvalid
+		}
+	}
+	for _, q := range e.TechnicalRequests {
+		if q.AutomaticDeliveryID != "" && !automaticTask(d, e) {
+			return taskapi.ErrInvalid
+		}
+	}
+	return nil
+}

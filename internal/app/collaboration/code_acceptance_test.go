@@ -666,18 +666,21 @@ func TestCodeAcceptanceCapacityPreservesPreviousConclusions(t *testing.T) {
 func TestCodeReviewProgressSeparatesTransitionAndCompletion(t *testing.T) {
 	in := taskProgressFixture()
 	in.LeadToolReason = ""
-	in.Definition.CodePolicy = &CodePolicy{}
+	in.Definition.CodePolicy = &CodePolicy{Authorization: CodeAuthorization{MergeEpic: true}}
 	e := &in.Executions[1]
 	repo := codeapi.RepositoryRef{Provider: "git", Instance: "local", RepositoryID: "code"}
 	s := codeapi.ReviewSnapshot{Review: codeapi.ReviewRef{Provider: "review", Instance: "local", Scope: "reviews", NativeID: "review", Repository: repo}, Head: codeapi.VersionRef{Repository: repo, ID: e.Delivery.Commit}, Token: "opaque", State: codeapi.ReviewOpen}
 	e.CodeReviews = []CodeReview{{State: "saved", Snapshot: &s}}
 	e.CodeTransitions = []CodeTransition{{State: "applied", Request: taskapi.AuthorityTransition{RequestID: "handoff", Action: taskapi.EnterReview}}}
 	e.Phase = "awaiting_review"
+	e.LocalSettled = true
+	s.ObservedAt = in.Now
+	e.CodeReviewObservation = &codeapi.ReviewObservation{Snapshot: s, MergeAllowed: true}
 	a := testAcceptance(*e)
 	a.Subject = &codeapi.VerificationSubject{Stage: codeapi.VerifyAuthor, Snapshot: s, Version: s.Head}
 	e.Acceptances = []Acceptance{{ID: "accepted", AcceptanceInput: a, Epoch: e.AcceptanceEpoch}}
 	p := ProjectProgress(in).Tasks[1]
-	if p.Stage != "accepted" || p.Next.Action != "await_managed_merge" || !hasProgressReason(p, "managed_merge_unavailable") {
+	if p.Stage != "accepted" || p.Next.Action != "merge" || hasProgressReason(p, "managed_merge_unavailable") {
 		t.Fatal(p)
 	}
 	e.CodeTransitions[0].State = "planned"

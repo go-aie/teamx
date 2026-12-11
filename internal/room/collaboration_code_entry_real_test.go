@@ -233,7 +233,7 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 	}
 	source := managerCreate(t, m, "code-entry-source")
 	sourceService := openRoomOK(t, m, source, "open-code-source")
-	managedPost(t, m, sourceService, "Authorize isolated code workflow including Epic and final target writes")
+	managedPost(t, m, sourceService, "Start isolated code workflow immediately including Epic and final target writes")
 	state, err := sourceService.store.LoadRoom()
 	if err != nil {
 		t.Fatal(err)
@@ -259,7 +259,7 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 	account = verifyScion(t, m, account)
 	a := codeapi.AccessRef{SpaceID: access.space.SpaceID, PlatformID: account.ID, PlatformVersion: account.Version}
 	repository := codeapi.RepositoryRef{Provider: "scion", Instance: origin, RepositoryID: repo}
-	policy := &collaboration.CodePolicy{Version: collaboration.CodePolicyVersion, Bindings: codeapi.Bindings{Task: codeapi.TaskBinding{Provider: "scion", Instance: origin, Scope: repo, Access: a}, Repository: codeapi.RepositoryBinding{Repository: repository, Kind: "scion", Access: a}, Review: codeapi.ReviewBinding{Provider: "scion", Instance: origin, Scope: repo, Repository: repository, Access: a}}, Target: codeapi.BranchRef{Repository: repository, Name: "main"}, Epic: codeapi.BranchRef{Repository: repository, Name: "epics/entry"}, TaskBranchPrefix: "tasks/entry/", Strategy: codeapi.MergeCommit, Authorization: collaboration.CodeAuthorization{Source: source.RoomIdentity, SourceSeq: state.LatestSeq, HumanID: humanCaller.ID, CreateEpic: true, MergeEpic: true, MergeFinal: true}}
+	policy := &collaboration.CodePolicy{Version: collaboration.CodePolicyVersion, SubtaskMergeMode: collaboration.SubtaskMergeLeadReview, Bindings: codeapi.Bindings{Task: codeapi.TaskBinding{Provider: "scion", Instance: origin, Scope: repo, Access: a}, Repository: codeapi.RepositoryBinding{Repository: repository, Kind: "scion", Access: a}, Review: codeapi.ReviewBinding{Provider: "scion", Instance: origin, Scope: repo, Repository: repository, Access: a}}, Target: codeapi.BranchRef{Repository: repository, Name: "main"}, Epic: codeapi.BranchRef{Repository: repository, Name: "epics/entry"}, TaskBranchPrefix: "tasks/entry/", Strategy: codeapi.MergeCommit, Authorization: collaboration.CodeAuthorization{Source: source.RoomIdentity, SourceSeq: state.LatestSeq, HumanID: humanCaller.ID, CreateEpic: true, MergeEpic: true, MergeFinal: true}}
 	in := collaborationSelection{SourceSeq: state.LatestSeq, Root: root, Integration: final, PlatformID: account.ID, PlatformVersion: account.Version, CodePolicy: policy, MaxParallelWorkers: 1}
 	caller := agentCallerIdentity(MemberIdentity{RoomIdentity: source.RoomIdentity, AgentID: state.Members[0].AgentID, MembershipID: state.Members[0].MembershipID})
 	_, env := collaborationDiagnosticEndpoint(t, m, sourceService, caller, func(h http.Handler) http.Handler { return h })
@@ -277,7 +277,7 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 	policy.Bindings.Task.Access.SpaceID = options.SpaceID
 	policy.Bindings.Repository.Access.SpaceID = options.SpaceID
 	policy.Bindings.Review.Access.SpaceID = options.SpaceID
-	body, _ := json.Marshal(in)
+	body := launchImmediateSelection(t, in)
 	cli := func(action string) []byte {
 		t.Helper()
 		args := []string{action}

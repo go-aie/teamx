@@ -22,7 +22,26 @@ type ReviewObservation struct {
 	Snapshot     ReviewSnapshot `json:"snapshot"`
 	MergeAllowed bool           `json:"merge_allowed"`
 	BlockReason  string         `json:"block_reason,omitempty"` // Bounded public classification, not native diagnostics.
+	Gates        []ReviewGate   `json:"gates,omitempty"`
 }
+
+// ReviewGate is a native fact, not a TeamX assignee or an approval request.
+// Multiple blockers may coexist. Approvers contains only public references to
+// eligible platform accounts actually supplied by the provider; omission means
+// unknown, never the collaboration initiator or a reviewer inferred by name.
+type ReviewGate struct {
+	Code      string   `json:"code"`
+	State     string   `json:"state"` // waiting, failed, unknown
+	Approvers []string `json:"approvers,omitempty"`
+}
+
+const (
+	ReviewDraft            = "review_draft"
+	NativeChecksPending    = "native_checks_pending"
+	NativeChecksFailed     = "native_checks_failed"
+	NativeApprovalRequired = "native_approval_required"
+	NativeGateUnknown      = "native_gate_unknown"
+)
 
 type MergeStrategy string
 

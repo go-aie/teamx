@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,16 +17,17 @@ type collaborationDispatcher struct {
 	scopeError string
 	// Ordinary browser reads use this observation. Explicit refresh joins the
 	// maintenance owner's in-flight source read rather than starting another poll.
-	observation taskapi.Observation
-	scopeRead   *collaborationScopeRead
-	readyAt     time.Time
-	decisions   []collaboration.DispatchDecision
-	iteration   sync.Mutex
-	cancel      context.CancelFunc
-	done        chan struct{}
-	wake        chan struct{}
-	Error       string    `json:"error,omitempty"`
-	ObservedAt  time.Time `json:"observed_at,omitempty"`
+	observation    taskapi.Observation
+	scopeRead      *collaborationScopeRead
+	readyAt        time.Time
+	decisions      []collaboration.DispatchDecision
+	iteration      sync.Mutex
+	cancel         context.CancelFunc
+	done           chan struct{}
+	wake           chan struct{}
+	Error          string    `json:"error,omitempty"`
+	ObservedAt     time.Time `json:"observed_at,omitempty"`
+	automaticAfter string    // round-robin cursor; never durable business state
 }
 
 type collaborationScopeRead struct {
@@ -67,7 +70,7 @@ func (m *roomManager) observeCollaborationScope(ctx context.Context, id RoomIden
 	}
 	loop.scopeRead = nil
 	close(pending.done)
-	m.updates.markRoomIdentity("collaboration", id)
+	m.markCollaborationViewsChanged(id)
 	m.mu.Unlock()
 	return pending.observation, pending.err
 }
@@ -110,6 +113,9 @@ func (m *roomManager) startCollaborationDispatchLocked(id RoomIdentity) {
 					err = answerErr
 				}
 			}
+			if noticeErr := m.syncCollaborationOperations(use, id); err == nil {
+				err = noticeErr
+			}
 			stop()
 			m.mu.Lock()
 			d.ObservedAt = time.Now().UTC()
@@ -117,7 +123,7 @@ func (m *roomManager) startCollaborationDispatchLocked(id RoomIdentity) {
 			if err != nil {
 				d.Error = err.Error()
 			}
-			m.updates.markRoomIdentity("collaboration", id)
+			m.markCollaborationViewsChanged(id)
 			m.mu.Unlock()
 			select {
 			case <-ctx.Done():
@@ -207,6 +213,10 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 	if err != nil {
 		return err
 	}
+	// Existing work closes before the new-dispatch gate, including when the
+	// user has disabled new reservations. The owner rechecks durable controls
+	// between steps and Runner repeats them before every actual write.
+	automaticErr := m.advanceCollaborationAutomatic(ctx, id, loop)
 	// Retire only confirmed terminal responsibilities. Submitted, unknown,
 	// waiting and cancelling work continues to occupy its original slot.
 	runs := []collaboration.Execution{}
@@ -251,7 +261,7 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 		return err
 	}
 	if !control.DispatchEnabled || control.DispatchPaused || control.Paused || control.Pending != "" {
-		return nil
+		return automaticErr
 	}
 	ready, err := binding.Ready(ctx, taskapi.Scope{Root: definition.Root, Limit: collaboration.MaxTasks})
 	if err != nil {
@@ -339,7 +349,7 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		deps, err := collaboration.DependencyVersions(candidate, scope, runs)
+		deps, err := collaboration.DependencyVersions(definition, candidate, scope, runs)
 		if err != nil {
 			blocked = errors.Join(blocked, err)
 			recordDecision(candidate.Ref, "dependency_version_missing")
@@ -409,5 +419,82 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 			return err
 		}
 	}
-	return blocked
+	return errors.Join(automaticErr, blocked)
+}
+
+const collaborationAutomaticStepBudget = 5 * time.Second
+
+// Keep time for source observation and independent new work in the 45s Room
+// iteration. A slow Runner cannot consume every tick ahead of the same peers.
+func (m *roomManager) advanceCollaborationAutomatic(ctx context.Context, id RoomIdentity, loop *collaborationDispatcher) error {
+	m.mu.Lock()
+	svc, _ := m.runtimeServiceLocked(id)
+	m.mu.Unlock()
+	if svc == nil {
+		return nil
+	}
+	runners := svc.collaborationExecutions()
+	slices.SortFunc(runners, func(a, b *collaboration.Runner) int {
+		return strings.Compare(a.AssignmentID(), b.AssignmentID())
+	})
+	start := 0
+	if loop != nil {
+		for i, r := range runners {
+			if r.AssignmentID() <= loop.automaticAfter {
+				start = i + 1
+			}
+		}
+	}
+	use, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	var result error
+	for i := range runners {
+		if use.Err() != nil {
+			break
+		}
+		r := runners[(start+i)%len(runners)]
+		before := r.Snapshot()
+		m.mu.Lock()
+		control, err := m.loadCollaborationControl(id)
+		allowed := err == nil && !m.closing && !control.Paused && !control.Ended && control.Pending == "" && !slices.Contains(control.Stopped, before.Assignment.Task)
+		m.mu.Unlock()
+		if err != nil {
+			return errors.Join(result, err)
+		}
+		if !allowed {
+			continue
+		}
+		if loop != nil {
+			loop.automaticAfter = r.AssignmentID()
+		}
+		step, stop := context.WithTimeout(use, collaborationAutomaticStepBudget)
+		if r.AutomaticSubtask() {
+			err = r.AdvanceAutomatic(step)
+		} else {
+			// Strict tasks and final integration need fresh native facts too.
+			// Their existing notices wake Lead after approval; business writes
+			// and independent conclusions remain with the original Lead.
+			err = r.RefreshCodeReview(step)
+		}
+		stop()
+		result = errors.Join(result, err)
+		after := r.Snapshot()
+		if err == nil && (before.Phase != after.Phase || before.FinishID != after.FinishID || len(before.CodeMerges) != len(after.CodeMerges)) {
+			m.mu.Lock()
+			m.wakeCollaborationDispatchLocked(id)
+			m.mu.Unlock()
+		}
+	}
+	return result
+}
+
+// Wake only an already retained owner. Save callbacks can run beneath Runner.mu
+// and must never construct a dispatcher or acquire manager.mu themselves.
+func (m *roomManager) wakeCollaborationDispatchLocked(id RoomIdentity) {
+	if d := m.collaborationDispatchers[id]; d != nil {
+		select {
+		case d.wake <- struct{}{}:
+		default:
+		}
+	}
 }

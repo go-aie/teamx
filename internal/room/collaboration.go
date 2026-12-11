@@ -23,23 +23,24 @@ type managedCollaboration struct {
 }
 
 type collaborationSelection struct {
-	DeliveryMode       string                    `json:"delivery_mode,omitempty"`
-	TargetBranch       string                    `json:"target_branch,omitempty"`
-	ConfirmStart       bool                      `json:"confirm_start,omitempty"`
-	CodePolicy         *collaboration.CodePolicy `json:"code_policy,omitempty"`
-	Source             RoomIdentity              `json:"source"`
-	SourceSeq          uint64                    `json:"source_seq"`
-	TeamID             string                    `json:"team_id,omitempty"`
-	LeadRole           string                    `json:"lead_role,omitempty"`
-	WorkerRoles        []string                  `json:"worker_roles,omitempty"`
-	Name               string                    `json:"name"`
-	Root               taskapi.TaskRef           `json:"root"`
-	Integration        taskapi.TaskRef           `json:"integration"`
-	PlatformID         string                    `json:"platform_id"`
-	PlatformVersion    uint64                    `json:"platform_version"`
-	MaxParallelWorkers int                       `json:"max_parallel_workers"`
-	BranchScope        []string                  `json:"branch_scope"`
-	OperationScope     []string                  `json:"operation_scope"`
+	SubtaskMergeMode   collaboration.SubtaskMergeMode `json:"subtask_merge_mode,omitempty"`
+	DeliveryMode       string                         `json:"delivery_mode,omitempty"`
+	TargetBranch       string                         `json:"target_branch,omitempty"`
+	ConfirmStart       bool                           `json:"confirm_start,omitempty"`
+	CodePolicy         *collaboration.CodePolicy      `json:"code_policy,omitempty"`
+	Source             RoomIdentity                   `json:"source"`
+	SourceSeq          uint64                         `json:"source_seq"`
+	TeamID             string                         `json:"team_id,omitempty"`
+	LeadRole           string                         `json:"lead_role,omitempty"`
+	WorkerRoles        []string                       `json:"worker_roles,omitempty"`
+	Name               string                         `json:"name"`
+	Root               taskapi.TaskRef                `json:"root"`
+	Integration        taskapi.TaskRef                `json:"integration"`
+	PlatformID         string                         `json:"platform_id"`
+	PlatformVersion    uint64                         `json:"platform_version"`
+	MaxParallelWorkers int                            `json:"max_parallel_workers"`
+	BranchScope        []string                       `json:"branch_scope"`
+	OperationScope     []string                       `json:"operation_scope"`
 }
 
 type collaborationCreateRequest struct {
@@ -61,7 +62,7 @@ func (m *roomManager) checkCollaborationHuman(epoch string, caller Caller) error
 
 func validateCollaborationConfig(e roomIndexEntry, c managedRoomConfig) error {
 	if c.Collaboration == nil {
-		if e.Selection.Collaboration || c.Version == codeCollaborationConfigVersion {
+		if e.Selection.Collaboration || isCodeCollaborationConfig(c.Version) {
 			return ErrInvalid
 		}
 		return nil // C1's native-input fixtures may use the version without orchestration.
@@ -72,9 +73,12 @@ func validateCollaborationConfig(e roomIndexEntry, c managedRoomConfig) error {
 	accountMatches := x.Request.PlatformID == x.Definition.PlatformID && x.Request.PlatformVersion == x.Definition.PlatformVersion
 	if x.Definition.CodePolicy != nil {
 		expectedFormat = codeCollaborationConfigVersion
+		if x.Definition.Version == 2 && x.Definition.CodePolicy.Version == 1 {
+			expectedFormat = legacyCodeCollaborationConfigVersion
+		}
 		access := x.Definition.CodePolicy.Bindings.Task.Access
 		accountMatches = x.Request.PlatformID == access.PlatformID && x.Request.PlatformVersion == access.PlatformVersion
-	} else if x.Request.CodePolicy != nil || x.Definition.Version != 0 || c.Version == codeCollaborationConfigVersion {
+	} else if x.Request.CodePolicy != nil || x.Request.SubtaskMergeMode != "" || x.Definition.Version != 0 || isCodeCollaborationConfig(c.Version) {
 		return ErrVersion
 	}
 	if c.Version != expectedFormat {
@@ -82,6 +86,11 @@ func validateCollaborationConfig(e roomIndexEntry, c managedRoomConfig) error {
 	}
 	if !reflect.DeepEqual(x.Request.CodePolicy, x.Definition.CodePolicy) {
 		return ErrIdentity
+	}
+	if x.Definition.CodePolicy != nil {
+		if _, err := collaborationMergeModeInput(x.Request); err != nil || c.Version == legacyCodeCollaborationConfigVersion && x.Request.SubtaskMergeMode != "" {
+			return ErrInvalid
+		}
 	}
 	if !e.Selection.Collaboration || !isCollaborationConfig(c.Version) || c.IsDirect || x.Definition.Validate() != nil ||
 		x.Definition.ID != e.CreateID || x.Definition.Lead.RoomIdentity != c.RoomIdentity || x.Request.TeamID != c.TeamID ||
@@ -243,6 +252,9 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 	m.mu.Unlock()
 	if savedErr != nil {
 		return roomSummary{}, savedErr
+	}
+	if found {
+		req.collaborationSelection = restoreCollaborationPolicyInput(req.collaborationSelection, saved.Collaboration.Request)
 	}
 	var resolveErr error
 	if !historical {
@@ -475,6 +487,12 @@ func (m *roomManager) serveCollaboration(w http.ResponseWriter, r *http.Request)
 	var result any
 	var err error
 	switch r.URL.Path {
+	case "/v1/collaboration/operation":
+		var req collaborationOperationRequest
+		if !decodeToolRequest(w, r, &req) {
+			return
+		}
+		result, err = m.handleCollaborationOperation(r.Context(), req)
 	case "/v1/collaboration/startup", "/v1/collaboration/startup-confirm", "/v1/collaboration/startup-cancel":
 		var req collaborationStartupRequest
 		if !decodeToolRequest(w, r, &req) {

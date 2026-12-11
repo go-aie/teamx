@@ -61,7 +61,7 @@ func (m *roomManager) loadCollaborationExecution(id RoomIdentity, assignment str
 		return f.Execution, ErrInvalid
 	}
 	e := readSnapshot(m.collaborationExecutionPath(id, assignment), &f, maxCollaborationJournalBytes)
-	if e == nil && (f.RoomIdentity != id || f.Execution.Version != 1 || f.Execution.Assignment.ID != assignment || f.Execution.Assignment.Worker.RoomIdentity != id || !safeMembershipID(f.Execution.StartID) || f.Execution.Revision == 0) {
+	if e == nil && (f.RoomIdentity != id || f.Execution.ValidateFormat() != nil || f.Execution.Assignment.ID != assignment || f.Execution.Assignment.Worker.RoomIdentity != id || !safeMembershipID(f.Execution.StartID) || f.Execution.Revision == 0) {
 		e = ErrIdentity
 	}
 	if e == nil && f.Execution.Initiator == "" {
@@ -81,7 +81,7 @@ func (m *roomManager) loadCollaborationExecution(id RoomIdentity, assignment str
 func (m *roomManager) saveCollaborationExecution(id RoomIdentity, e collaboration.Execution) error {
 	err := m.store.save(m.collaborationExecutionPath(id, e.Assignment.ID), collaborationExecutionFile{id, e}, maxCollaborationJournalBytes)
 	if err == nil {
-		m.updates.markRoomIdentity("collaboration", id)
+		m.markCollaborationViewsChanged(id)
 	}
 	return err
 }
@@ -373,6 +373,9 @@ func (m *roomManager) startCollaborationExecution(req collaborationExecutionRequ
 	}
 	rt := m.reserveRuntimeLocked(req.RoomIdentity)
 	record := collaboration.Execution{Version: 1, ControlRevision: 1, Initiator: req.Caller.ID, Assignment: selected.Assignment, StartID: req.OperationID, JournalRevision: req.ExpectedRevision, Revision: 1, Phase: "reserved", Baseline: baseline, Dependencies: req.Dependencies}
+	if d.CodePolicy != nil && d.Version == collaboration.CodeDefinitionVersion {
+		record.Version = 2
+	}
 	if len(constraints.Revisions) > 0 {
 		latest := constraints.Revisions[len(constraints.Revisions)-1]
 		record.Constraints = latest.Source.Text
@@ -566,6 +569,10 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 			break
 		}
 		e = runner.AuthorizeFinalMerge(use, req.OperationID, by, req.ExpectedRevision, config.Collaboration.Definition.Source, req.SourceSeq)
+		if e == nil {
+			e = m.notifyCollaborationFinalAuthorization(use, svc, config.Collaboration.Definition, runner.Snapshot())
+		}
+
 	case "publish":
 		if req.Caller.Kind != "agent" || req.Publish == nil && req.PublishCommit == nil {
 			e = ErrIdentity
@@ -686,7 +693,7 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 	default:
 		e = ErrRequest
 	}
-	if action == "finish" || action == "stop" || action == "reconcile" || action == "continue" || action == "pause" {
+	if action == "delivery" || action == "finish" || action == "stop" || action == "reconcile" || action == "continue" || action == "pause" || action == "authorize_final" {
 		m.mu.Lock()
 		m.startCollaborationDispatchLocked(req.RoomIdentity)
 		m.mu.Unlock()
@@ -773,9 +780,12 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 				return nil
 			},
 			Coordinate: func(ctx context.Context) error { return svc.syncCollaborationAnswers(ctx, selected.Worker, d.Lead) },
-			Save:       func(v collaboration.Execution) error { return m.saveCollaborationExecution(req.RoomIdentity, v) },
+			Save:       func(v collaboration.Execution) error { return m.saveCollaborationRunnerExecution(req.RoomIdentity, v) },
 			Handoff: func(ctx context.Context, v collaboration.Execution) (uint64, error) {
 				receipt, e := callRoomWrite[PostReceipt](ctx, svc.room, AppendDirectedMessage{RoomIdentity: req.RoomIdentity, Caller: Caller{Author: Author{Kind: "human", ID: record.Initiator}}, ClientMessageID: "assignment-" + v.StartID, Text: v.HandoffText, Directed: RoomDirected{Targets: []string{selected.Worker.MembershipID}, Category: "assignment_ready", SourceRef: "assignment:" + selected.ID}})
+				if e == nil && d.CodePolicy != nil && d.CodePolicy.SubtaskMergeMode == collaboration.SubtaskMergeAuto && selected.Task == d.Integration {
+					_, e = callRoomWrite[PostReceipt](ctx, svc.room, AppendRoomEvent{RoomIdentity: req.RoomIdentity, Event: RoomEvent{ID: collaborationDerivedID("integration-ready", v.StartID, selected.ID), Kind: "attention_required", OperationID: v.StartID, ResultVersion: 1, ResultRef: "assignment:" + selected.ID, Targets: []string{d.Lead.MembershipID}, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: "Automatic subtasks are complete. Final integration is ready; retain independent Lead verification of its exact candidate and merge result.", CreatedAt: v.CodePreparation.Receipt.ObservedAt})
+				}
 				return receipt.Seq, e
 			},
 			Start: func(ctx context.Context) error {
@@ -846,16 +856,10 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 				return receipt.Seq, err
 			},
 			DeliveryReady: func(ctx context.Context, v collaboration.Execution) error {
-				_, e := callRoomWrite[PostReceipt](ctx, svc.room, AppendRoomEvent{RoomIdentity: req.RoomIdentity, Event: RoomEvent{ID: collaborationDerivedID("delivery", v.DeliveryID, selected.ID), Kind: "delivery_ready", OperationID: v.DeliveryID, ResultVersion: 1, ResultRef: "assignment:" + selected.ID, Targets: []string{d.Lead.MembershipID}, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: "Assignment delivery saved; remote versions and technical acceptance are still pending.", CreatedAt: v.DeliveryAt})
-				return e
+				return svc.collaborationDeliveryReady(ctx, d, v)
 			},
 			Attention: func(ctx context.Context, v collaboration.Execution) error {
-				alert := fmt.Sprint(v.ProgressEpoch)
-				if v.RenewalFailure != nil {
-					alert += ":renew:" + v.RenewalFailure.ObservedAt.Format(time.RFC3339Nano)
-				}
-				_, e := callRoomWrite[PostReceipt](ctx, svc.room, AppendRoomEvent{RoomIdentity: req.RoomIdentity, Event: RoomEvent{ID: collaborationDerivedID("attention", alert, selected.ID), Kind: "attention_required", OperationID: v.StartID, ResultVersion: 1, ResultRef: "assignment:" + selected.ID, Targets: []string{d.Lead.MembershipID}, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: "Assignment needs attention; inspect saved progress, waiting reason and original questions before continuing.", CreatedAt: v.LastProgressAt})
-				return e
+				return svc.collaborationExecutionAttention(ctx, d, v)
 			},
 		})
 	}
@@ -900,6 +904,33 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 		m.mu.Unlock()
 	}
 	return svc, runner, e
+}
+
+func (s *service) collaborationDeliveryReady(ctx context.Context, d collaboration.Definition, v collaboration.Execution) error {
+	mode, _ := d.EffectiveCodeMergeMode(v.Assignment.Task)
+	if mode == collaboration.SubtaskMergeAuto {
+		return nil // The dispatcher owns normal automatic delivery, never Lead input.
+	}
+	_, err := callRoomWrite[PostReceipt](ctx, s.room, AppendRoomEvent{RoomIdentity: v.Assignment.Worker.RoomIdentity, Event: RoomEvent{ID: collaborationDerivedID("delivery", v.DeliveryID, v.Assignment.ID), Kind: "delivery_ready", OperationID: v.DeliveryID, ResultVersion: 1, ResultRef: "assignment:" + v.Assignment.ID, Targets: []string{d.Lead.MembershipID}, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: "Assignment delivery saved; remote versions and technical acceptance are still pending.", CreatedAt: v.DeliveryAt})
+	return err
+}
+
+func (s *service) collaborationExecutionAttention(ctx context.Context, d collaboration.Definition, v collaboration.Execution) error {
+	alert, created := fmt.Sprint(v.ProgressEpoch), v.LastProgressAt
+	mode, _ := d.EffectiveCodeMergeMode(v.Assignment.Task)
+	if mode == collaboration.SubtaskMergeAuto && v.Delivery != nil {
+		// Stable original business facts, not observation time or poll revision.
+		alert = fmt.Sprintf("automatic:%s:%s:%s:%s:%d", v.DeliveryID, v.FinishID, v.PendingID, v.Error, len(v.CodeMerges))
+		if n := v.CodeReviewNext(d, time.Now()); n != nil {
+			alert += fmt.Sprintf(":%s:%q", n.Action, n.Reasons)
+		}
+		created = v.DeliveryAt
+	}
+	if v.RenewalFailure != nil {
+		alert += ":renew:" + v.RenewalFailure.ObservedAt.Format(time.RFC3339Nano)
+	}
+	_, err := callRoomWrite[PostReceipt](ctx, s.room, AppendRoomEvent{RoomIdentity: v.Assignment.Worker.RoomIdentity, Event: RoomEvent{ID: collaborationDerivedID("attention", alert, v.Assignment.ID), Kind: "attention_required", OperationID: v.StartID, ResultVersion: 1, ResultRef: "assignment:" + v.Assignment.ID, Targets: []string{d.Lead.MembershipID}, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: "Assignment needs attention; inspect saved progress, waiting reason and original questions before continuing.", CreatedAt: created})
+	return err
 }
 
 // Pause uses the original member cancellation and waits for its turn owner to

@@ -9,14 +9,76 @@ import (
 	"github.com/go-aie/teamx/internal/identity"
 )
 
-const CodePolicyVersion = 1
-const CodeDefinitionVersion = 2
+const CodePolicyVersion = 2
+const CodeDefinitionVersion = 3
+
+type SubtaskMergeMode string
+
+const (
+	SubtaskMergeAuto       SubtaskMergeMode = "auto"
+	SubtaskMergeLeadReview SubtaskMergeMode = "lead_review"
+)
+
+func (m SubtaskMergeMode) Valid() bool {
+	return m == SubtaskMergeAuto || m == SubtaskMergeLeadReview
+}
+
+// ResolveSubtaskMergeMode defaults only new input. Saved policies must carry a
+// valid discriminator; v1 retains its original strict semantics verbatim.
+func ResolveSubtaskMergeMode(p *CodePolicy, requested SubtaskMergeMode) (SubtaskMergeMode, error) {
+	if requested != "" && !requested.Valid() {
+		return "", taskapi.ErrInvalid
+	}
+	if p != nil {
+		mode, err := p.MergeMode()
+		if err != nil || requested != "" && requested != mode {
+			return "", taskapi.ErrInvalid
+		}
+		return mode, nil
+	}
+	if requested == "" {
+		return SubtaskMergeLeadReview, nil
+	}
+	return requested, nil
+}
+
+func (p CodePolicy) MergeMode() (SubtaskMergeMode, error) {
+	if p.Version == 1 && p.SubtaskMergeMode == "" {
+		return SubtaskMergeLeadReview, nil
+	}
+	if p.Version == CodePolicyVersion && p.SubtaskMergeMode.Valid() {
+		return p.SubtaskMergeMode, nil
+	}
+	return "", taskapi.ErrInvalid
+}
+
+// EffectiveCodeMergeMode is a policy decision, not execution authorization.
+// The final integration task always retains independent Lead verification.
+func (d Definition) EffectiveCodeMergeMode(task taskapi.TaskRef) (SubtaskMergeMode, error) {
+	if d.CodePolicy == nil {
+		return "", taskapi.ErrInvalid
+	}
+	mode, err := d.CodePolicy.MergeMode()
+	if err != nil {
+		return "", err
+	}
+	for _, ref := range d.Tasks {
+		if ref == task {
+			if task == d.Integration {
+				return SubtaskMergeLeadReview, nil
+			}
+			return mode, nil
+		}
+	}
+	return "", taskapi.ErrInvalid
+}
 
 // CodePolicy is frozen with Definition. Bindings are independent; no source is
 // inferred from Root, and task scope is never interpreted as a repository.
 // Only code-bearing tasks belong in this fixed workflow.
 type CodePolicy struct {
 	Version          int                   `json:"version"`
+	SubtaskMergeMode SubtaskMergeMode      `json:"subtask_merge_mode,omitempty"`
 	Bindings         codeapi.Bindings      `json:"bindings"`
 	Target           codeapi.BranchRef     `json:"target"`
 	Epic             codeapi.BranchRef     `json:"epic"`
@@ -48,7 +110,8 @@ func validCodeAccess(a codeapi.AccessRef) bool {
 }
 func (p CodePolicy) Validate(root taskapi.TaskRef, source identity.RoomIdentity, seq uint64) error {
 	b, a := p.Bindings, p.Authorization
-	if p.Version != CodePolicyVersion || !codeText(b.Task.Provider) || !codeText(b.Task.Instance) || !codeText(b.Task.Scope) ||
+	_, modeErr := p.MergeMode()
+	if modeErr != nil || !codeText(b.Task.Provider) || !codeText(b.Task.Instance) || !codeText(b.Task.Scope) ||
 		b.Task.Provider != root.Provider || b.Task.Instance != root.Instance || b.Task.Scope != root.Scope ||
 		!validCodeAccess(b.Task.Access) || !validCodeRepository(b.Repository.Repository) || !codeText(b.Repository.Kind) || !validCodeAccess(b.Repository.Access) ||
 		!codeText(b.Review.Provider) || !codeText(b.Review.Instance) || !codeText(b.Review.Scope) || !validCodeAccess(b.Review.Access) ||
@@ -96,21 +159,30 @@ type CodeStepStatus struct {
 	Available bool   `json:"available"`
 }
 type CodeLaunchSummary struct {
-	Bindings                   codeapi.Bindings      `json:"bindings"`
-	Target                     codeapi.BranchRef     `json:"target"`
-	Epic                       codeapi.BranchRef     `json:"epic"`
-	TaskBranchPrefix           string                `json:"task_branch_prefix"`
-	Strategy                   codeapi.MergeStrategy `json:"strategy"`
-	MandatoryReview            bool                  `json:"mandatory_review"`
-	IndependentVerification    bool                  `json:"independent_verification"`
-	Authorization              CodeAuthorization     `json:"authorization"`
-	FinalAuthorizationRequired bool                  `json:"final_authorization_required"`
-	DeploymentIncluded         bool                  `json:"deployment_included"`
+	SubtaskMergeMode             SubtaskMergeMode      `json:"subtask_merge_mode"`
+	FinalIndependentVerification bool                  `json:"final_independent_verification"`
+	Bindings                     codeapi.Bindings      `json:"bindings"`
+	Target                       codeapi.BranchRef     `json:"target"`
+	Epic                         codeapi.BranchRef     `json:"epic"`
+	TaskBranchPrefix             string                `json:"task_branch_prefix"`
+	Strategy                     codeapi.MergeStrategy `json:"strategy"`
+	MandatoryReview              bool                  `json:"mandatory_review"`
+	IndependentVerification      bool                  `json:"independent_verification"` // Ordinary subtasks; final verification is separate.
+	Authorization                CodeAuthorization     `json:"authorization"`
+	FinalAuthorizationRequired   bool                  `json:"final_authorization_required"`
+	DeploymentIncluded           bool                  `json:"deployment_included"`
 }
 
 func (p CodePolicy) Preflight(c CodeCapabilities) CodePreflight {
+	return p.preflight(c, false)
+}
+
+// Runtime assembly uses the connected dispatcher chain. Public launch remains
+// gated separately until the combined M4 acceptance has passed.
+func (p CodePolicy) preflight(c CodeCapabilities, automaticRuntime bool) CodePreflight {
+	mode, _ := p.MergeMode()
 	r := CodePreflight{Summary: CodeLaunchSummary{Bindings: p.Bindings, Target: p.Target, Epic: p.Epic, TaskBranchPrefix: p.TaskBranchPrefix, Strategy: p.Strategy,
-		MandatoryReview: true, IndependentVerification: true, Authorization: p.Authorization, FinalAuthorizationRequired: !p.Authorization.MergeFinal}, Missing: []string{}}
+		SubtaskMergeMode: mode, MandatoryReview: true, IndependentVerification: mode == SubtaskMergeLeadReview, FinalIndependentVerification: true, Authorization: p.Authorization, FinalAuthorizationRequired: !p.Authorization.MergeFinal}, Missing: []string{}}
 	bindingRoot := taskapi.TaskRef{Provider: p.Bindings.Task.Provider, Instance: p.Bindings.Task.Instance, Scope: p.Bindings.Task.Scope}
 	checks := []struct {
 		ok     bool
@@ -129,11 +201,14 @@ func (p CodePolicy) Preflight(c CodeCapabilities) CodePreflight {
 		}
 	}
 	r.Missing = append(r.Missing, c.CompletionBlockers()...)
+	if mode == SubtaskMergeAuto && !automaticRuntime {
+		r.Missing = append(r.Missing, "automatic_subtask_merge_unavailable")
+	}
 	if !p.Authorization.CreateEpic {
 		r.Missing = append(r.Missing, "epic_creation_not_authorized")
 	}
 
-	// Interfaces are frozen now; P3 connects their durable owners one step at a time.
+	// Launch admission covers the complete workflow, not individual ready steps.
 	for _, step := range []string{"prepare", "publish", "review", "verify_author", "merge", "verify_result", "complete"} {
 		r.Steps = append(r.Steps, CodeStepStatus{Step: step, Available: c.ManagedWrites && len(r.Missing) == 0})
 	}

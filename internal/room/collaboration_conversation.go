@@ -16,11 +16,12 @@ import (
 // original human request. It receives no cross-Room member/control authority.
 type collaborationConversationRequest struct {
 	ServiceInfo
-	Caller        Caller                 `json:"caller"`
-	OperationID   string                 `json:"operation_id,omitempty"`
-	Input         collaborationSelection `json:"input"`
-	TaskURL       string                 `json:"task_url,omitempty"`
-	IntegrationID string                 `json:"integration_id,omitempty"`
+	Caller           Caller                 `json:"caller"`
+	OperationID      string                 `json:"operation_id,omitempty"`
+	Input            collaborationSelection `json:"input"`
+	TaskURL          string                 `json:"task_url,omitempty"`
+	IntegrationID    string                 `json:"integration_id,omitempty"`
+	StartImmediately bool                   `json:"start_immediately,omitempty"`
 }
 
 func (m *roomManager) collaborationConversation(ctx context.Context, req collaborationConversationRequest, action string) (result any, resultErr error) {
@@ -78,6 +79,10 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 	}
 	m.mu.Unlock()
 	req.Input.Source = req.RoomIdentity
+	if _, err := collaborationMergeModeInput(req.Input); err != nil {
+		return nil, err
+	}
+	confirmationRequired := false
 	if action == "launch" {
 		var pending any
 		req, pending, err = m.resolveCollaborationLaunchInput(ctx, req, human, epoch)
@@ -88,8 +93,12 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 		if err != nil {
 			return nil, err
 		}
+		confirmationRequired, err = m.collaborationLaunchConfirmationRequired(req)
+		if err != nil {
+			return nil, err
+		}
 	}
-	if req.Input.CodePolicy != nil && !(action == "launch" && (req.Input.ConfirmStart || req.Input.Integration == (taskapi.TaskRef{}))) {
+	if req.Input.CodePolicy != nil && !(action == "launch" && confirmationRequired) {
 		req.Input.Source = req.RoomIdentity
 		report, err := m.inspectCollaborationCode(ctx, req.Input, human, epoch)
 		if err != nil {
@@ -118,7 +127,7 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 		req.Input.Root = preview.Root
 		resolved, resolveErr := m.resolveCollaborationDefaults(ctx, req.Input, human, epoch)
 		preview.DeliveryMode = resolved.DeliveryMode
-		preview.ConfirmationRequired = req.Input.ConfirmStart || req.Input.Integration == (taskapi.TaskRef{})
+		preview.ConfirmationRequired = !req.StartImmediately || req.Input.ConfirmStart || req.Input.Integration == (taskapi.TaskRef{})
 		preview.Integration = req.Input.Integration
 		if resolveErr != nil {
 			preview.CodeBlocker = "code_policy_resolution_blocked"
@@ -141,10 +150,22 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 		return nil, ErrRequest // Conversation starts use built-in responsibilities.
 	}
 	req.Input.Source = req.RoomIdentity
-	if req.Input.ConfirmStart || req.Input.Integration == (taskapi.TaskRef{}) {
+	if confirmationRequired {
 		return m.prepareCollaborationStartup(ctx, req, human)
 	}
 	return m.launchCollaborationFromSource(ctx, req, human, epoch)
+}
+
+// New conversational launches wait for the human by default. A saved launch
+// keeps its original recovery owner rather than acquiring a new confirmation.
+func (m *roomManager) collaborationLaunchConfirmationRequired(req collaborationConversationRequest) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, _, found, err := m.readCollaborationCreate(req.OperationID)
+	if err != nil || found {
+		return false, err
+	}
+	return !req.StartImmediately || req.Input.ConfirmStart || req.Input.Integration == (taskapi.TaskRef{}), nil
 }
 
 // Source Agents and confirmed human cards share the original launch owners.
@@ -174,6 +195,9 @@ func (m *roomManager) launchCollaborationFromSource(ctx context.Context, req col
 	m.mu.Unlock()
 	if readErr != nil {
 		return nil, readErr
+	}
+	if found {
+		req.Input = restoreCollaborationPolicyInput(req.Input, saved.Collaboration.Request)
 	}
 	// Even an initialization/Workspace/control error may follow a catalog save.
 	// Re-read only the original receipt, never the create recovery path.

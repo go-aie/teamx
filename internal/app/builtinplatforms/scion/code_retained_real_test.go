@@ -513,8 +513,10 @@ func retainedRunnerFinish(t *testing.T, access platforms.SelectionAccess, bindin
 	lead := identity.MemberIdentity{RoomIdentity: room, AgentID: "lead", MembershipID: "lead-member"}
 	worker := identity.MemberIdentity{RoomIdentity: room, AgentID: "author", MembershipID: "original-author-member"}
 	assignment := collaboration.Assignment{ID: "normal", Task: finish.Task, Worker: worker, PrepareID: "original-member", Phase: "prepared"}
-	p := &collaboration.CodePolicy{Version: collaboration.CodePolicyVersion, Bindings: bindings, Target: snapshot.Target.Branch, Epic: codeapi.BranchRef{Repository: snapshot.Head.Repository, Name: "unused-epic"}, TaskBranchPrefix: "tasks/", Strategy: codeapi.MergeCommit, Authorization: collaboration.CodeAuthorization{Source: room, SourceSeq: 1, HumanID: access.Account.Identity.ID.Value, CreateEpic: true, MergeEpic: true, MergeFinal: true}}
-	d := collaboration.Definition{Version: collaboration.CodeDefinitionVersion, CodePolicy: p, ID: "isolated-native-continuation", Source: room, SourceSeq: 1, Root: finish.Task, Integration: finish.Task, Tasks: []taskapi.TaskRef{finish.Task}, Lead: lead, MaxParallelWorkers: 1, BranchScope: []string{"tasks/*"}, OperationScope: []string{"code-workflow"}}
+	// This continuation restores the original v1 strict execution and action
+	// receipts. Keep its legacy outer formats rather than silently upgrading it.
+	p := &collaboration.CodePolicy{Version: 1, Bindings: bindings, Target: snapshot.Target.Branch, Epic: codeapi.BranchRef{Repository: snapshot.Head.Repository, Name: "unused-epic"}, TaskBranchPrefix: "tasks/", Strategy: codeapi.MergeCommit, Authorization: collaboration.CodeAuthorization{Source: room, SourceSeq: 1, HumanID: access.Account.Identity.ID.Value, CreateEpic: true, MergeEpic: true, MergeFinal: true}}
+	d := collaboration.Definition{Version: 2, CodePolicy: p, ID: "isolated-native-continuation", Source: room, SourceSeq: 1, Root: finish.Task, Integration: finish.Task, Tasks: []taskapi.TaskRef{finish.Task}, Lead: lead, MaxParallelWorkers: 1, BranchScope: []string{"tasks/*"}, OperationScope: []string{"code-workflow"}}
 	facts, err := taskSource().Facts(access, finish.Task)
 	if err != nil {
 		t.Fatal(err)
@@ -532,6 +534,7 @@ func retainedRunnerFinish(t *testing.T, access platforms.SelectionAccess, bindin
 	prepared := codeapi.Preparation{RequestID: prepare.RequestID, Branch: prepare.Branch, Base: prepare.Base, ObservedAt: now}
 	reviewWrite := codeapi.ReviewWrite{RequestID: "review-normal", Publication: publication, Target: snapshot.Target.Branch, Title: "normal", Body: "Isolated synthetic review"}
 	e := collaboration.Execution{Version: 1, Assignment: assignment, StartID: "claim-normal", Revision: 1, Phase: "awaiting_review", Claim: finish.ClaimRef, Authority: &grant, Baseline: base, LocalSettled: true, ObservedAt: now, UpdatedAt: now, HandoffSeq: 1, DeliveryID: "delivery-normal", DeliveryAt: now, Delivery: delivery,
+		FinishReceipts:   map[string]collaboration.FinishReceipt{"handoff-normal-again": {By: "agent:" + lead.AgentID + "/" + lead.MembershipID, Action: taskapi.Submit, DeliveryID: "delivery-normal", NativeStarted: true, Done: true}},
 		CodePreparation:  &collaboration.CodePreparation{Assignment: assignment, Bindings: bindings, BindingID: bindingID, Request: prepare, Receipt: &prepared, State: "prepared"},
 		CodePublications: []collaboration.CodePublication{{Assignment: assignment, Bindings: bindings, BindingID: bindingID, Request: codeapi.PublishRequest{RequestID: publication.RequestID, Directory: work, Branch: publication.Head.Branch, ExpectedHead: publication.Head.Version}, State: "published", Receipt: &publication}},
 		CodeReviews:      []collaboration.CodeReview{{Assignment: assignment, Bindings: bindings, BindingID: bindingID, Input: collaboration.ReviewInput{PublicationID: publication.RequestID, Title: reviewWrite.Title, Body: reviewWrite.Body}, Request: reviewWrite, State: "saved", Snapshot: &snapshot}},
@@ -581,7 +584,7 @@ func retainedRunnerFinish(t *testing.T, access platforms.SelectionAccess, bindin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := collaboration.CompletedCodeDependencies(child, scope, []collaboration.Execution{before}); err == nil {
+	if _, err := collaboration.CompletedCodeDependencies(d, child, scope, []collaboration.Execution{before}); err == nil {
 		t.Fatal("merge unlocked dependency before native close/local settlement")
 	}
 	if err := runner.Finish(t.Context(), string(finish.RequestID), by, taskapi.CloseCompleted, e.DeliveryID, "result-normal"); err != nil {
@@ -595,7 +598,7 @@ func retainedRunnerFinish(t *testing.T, access platforms.SelectionAccess, bindin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if deps, err := collaboration.CompletedCodeDependencies(child, scope, []collaboration.Execution{final}); err != nil || len(deps) != 1 || deps[0].Result != *finish.Merge.Result {
+	if deps, err := collaboration.CompletedCodeDependencies(d, child, scope, []collaboration.Execution{final}); err != nil || len(deps) != 1 || deps[0].Result != *finish.Merge.Result {
 		t.Fatal("settled exact result did not unlock dependency", err)
 	}
 	return *final.CodeCompletion.Receipt

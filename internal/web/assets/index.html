@@ -233,13 +233,15 @@
             <div id="collaboration-task-tools" class="collaboration-task-tools">
               <button id="collaboration-refresh" type="button" class="icon-button" aria-label="刷新任务状态" title="刷新任务状态" aria-busy="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg></button>
               <div class="collaboration-view-switch" role="radiogroup" aria-label="任务视图"><button type="button" id="collaboration-list-view" class="icon-button" role="radio" aria-label="列表" title="列表" aria-checked="true" aria-controls="collaboration-list"></button><button type="button" id="collaboration-topology-tab" class="icon-button" role="radio" aria-label="依赖图" title="依赖图" aria-checked="false" aria-controls="collaboration-list" tabindex="-1"></button></div>
-              <select id="collaboration-filter" class="field-control" aria-label="筛选任务"><option value="all">全部任务</option><option value="executing">执行中</option><option value="acceptance">待验收</option><option value="dependencies">等待依赖</option><option value="attention">需处理</option><option value="questions">待你答复</option><option value="blocked">异常／配置</option></select>
+              <select id="collaboration-filter" class="field-control" aria-label="筛选任务"><option value="all">全部任务</option><option value="executing">执行中</option><option value="acceptance">待验收</option><option value="dependencies">等待依赖</option><option value="mine">需要我处理</option><option value="attention">需处理</option><option value="questions">待你答复</option><option value="blocked">异常／配置</option></select>
             </div>
           </nav>
         </div>
         <div id="collaboration-list" class="collaboration-body" role="tabpanel" aria-labelledby="collaboration-tasks-tab"></div>
         <div id="collaboration-detail" class="collaboration-body" hidden>
           <div class="collaboration-detail-content">
+          <div id="collaboration-object-view" hidden></div>
+          <div id="collaboration-task-content">
           <section class="collaboration-detail-overview" aria-label="任务概览">
             <div id="collaboration-status"></div><p id="collaboration-reasons" class="collaboration-text"></p><p id="collaboration-next"></p><div id="collaboration-next-actions" class="collaboration-actions"></div>
             <div id="collaboration-task-controls" class="collaboration-actions"></div>
@@ -268,6 +270,7 @@
             <details id="collaboration-diagnostics"><summary>历史执行</summary><div id="collaboration-history"></div></details>
           </section>
           <section class="collaboration-detail-section"><h3>定向补充</h3><label for="collaboration-target">发送目标</label><select id="collaboration-target" class="field-control"></select><textarea id="collaboration-input" class="field-control" aria-label="任务补充" rows="3" placeholder="输入仅针对当前任务的补充…"></textarea><button type="button" id="collaboration-send" class="primary">发送补充</button></section>
+          </div>
           </div>
         </div>
       </section>

@@ -89,7 +89,7 @@ func (m *roomManager) loadCollaborationControl(id RoomIdentity) (collaborationCo
 func (m *roomManager) saveCollaborationControl(v collaborationControl) error {
 	err := m.store.save(m.collaborationControlPath(v.RoomIdentity), v, maxCollaborationJournalBytes)
 	if err == nil {
-		m.updates.markRoomIdentity("collaboration", v.RoomIdentity)
+		m.markCollaborationViewsChanged(v.RoomIdentity)
 		m.updates.mark(uiUpdate{Topic: "catalog"})
 	}
 	return err

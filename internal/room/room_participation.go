@@ -14,10 +14,15 @@ const collaborationConfigVersion = 3
 
 // New strategy metadata has an outer discriminator old builds already reject.
 // No production creation path emits this format before full launch admission.
-const codeCollaborationConfigVersion = 4
+const legacyCodeCollaborationConfigVersion = 4
+const codeCollaborationConfigVersion = 5
+
+func isCodeCollaborationConfig(v int) bool {
+	return v == legacyCodeCollaborationConfigVersion || v == codeCollaborationConfigVersion
+}
 
 func isCollaborationConfig(v int) bool {
-	return v == collaborationConfigVersion || v == codeCollaborationConfigVersion
+	return v == collaborationConfigVersion || isCodeCollaborationConfig(v)
 }
 
 type Participation string

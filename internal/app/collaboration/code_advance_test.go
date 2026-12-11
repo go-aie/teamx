@@ -1,0 +1,328 @@
+package collaboration
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+)
+
+type automaticGateReviews struct {
+	codeapi.Reviews
+	gate string
+}
+
+func (v *automaticGateReviews) Read(ctx context.Context, q codeapi.ReviewRef) (codeapi.ReviewObservation, error) {
+	o, err := v.Reviews.Read(ctx, q)
+	if v.gate != "" {
+		state := "waiting"
+		if v.gate == codeapi.NativeChecksFailed {
+			state = "failed"
+		}
+		o.MergeAllowed = false
+		o.Gates = []codeapi.ReviewGate{{Code: v.gate, State: state}}
+	}
+	return o, err
+}
+
+func TestCodeAdvanceAutomaticStepsAndDependency(t *testing.T) {
+	h, a, v, c, d := automaticFixture(t)
+	attention := 0
+	h.r.host.Attention = func(context.Context, Execution) error { attention++; return nil }
+	deliverAutomatic(t, h, d)
+	for step := 1; step <= 3; step++ {
+		if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+			t.Fatal(step, err)
+		}
+		if a.writes.Load() != 1 || (v.writes.Load() == 1) != (step >= 2) || (c.writes.Load() == 1) != (step >= 3) {
+			t.Fatal("more than one step per invocation", step)
+		}
+	}
+	for range 3 {
+		if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := h.r.Snapshot()
+	if !e.completedCodeBasis(h.r.definition) || len(e.Acceptances) != 0 || attention != 0 || h.started.Load() != 1 || a.writes.Load() != 1 || v.writes.Load() != 1 || c.writes.Load() != 1 {
+		t.Fatal("normal automatic closure called Lead or replayed a write", e.View(), attention)
+	}
+	scope, _ := h.r.facts.ReadScope(t.Context(), taskapi.Scope{})
+	child := taskapi.Task{Relations: []taskapi.Relation{{Kind: "blocked_by", Target: &e.Assignment.Task, State: taskapi.Completed}}}
+	if deps, err := CompletedCodeDependencies(h.r.definition, child, scope, []Execution{e}); err != nil || len(deps) != 1 {
+		t.Fatal("automatic completion failed downstream admission", deps, err)
+	}
+}
+
+func TestCodeAdvanceAutomaticControlsAndWaiting(t *testing.T) {
+	for _, kind := range []string{"no-delivery", "strict", "final", "paused", "frozen", "stopped", "failed-report", "native-wait", "native-approval", "native-failure"} {
+		t.Run(kind, func(t *testing.T) {
+			h, a, v, c, d := automaticFixture(t)
+			attention := 0
+			gates := &automaticGateReviews{Reviews: v}
+			h.r.host.Code.Reviews = gates
+			h.r.host.Attention = func(context.Context, Execution) error { attention++; return nil }
+			if kind == "failed-report" {
+				d.AuthorChecks[0].Result = "failed"
+			}
+			if kind != "no-delivery" {
+				deliverAutomatic(t, h, d)
+			}
+			switch kind {
+			case "strict":
+				h.r.definition.CodePolicy.SubtaskMergeMode = SubtaskMergeLeadReview
+			case "final":
+				h.r.definition.Integration = h.r.assignment.Task
+			case "paused":
+				if err := h.r.Control(t.Context(), "operator-pause", "pause", 0); err != nil {
+					t.Fatal(err)
+				}
+			case "frozen":
+				h.r.Freeze(true)
+			case "stopped":
+				if err := h.r.Stop(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			case "native-wait", "native-approval", "native-failure":
+				if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				gates.gate = codeapi.NativeChecksPending
+				if kind == "native-approval" {
+					gates.gate = codeapi.NativeApprovalRequired
+				}
+				if kind == "native-failure" {
+					gates.gate = codeapi.NativeChecksFailed
+				}
+			}
+			if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if v.writes.Load() != 0 || c.writes.Load() != 0 || a.writes.Load() > 1 {
+				t.Fatal("control or gate bypassed")
+			}
+			if (kind == "failed-report" || kind == "native-failure") && attention != 1 {
+				t.Fatal("missing exception notification")
+			}
+			if kind == "native-wait" || kind == "native-approval" {
+				if attention != 0 {
+					t.Fatal("normal platform waiting woke Lead")
+				}
+				gates.gate = ""
+				if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if v.writes.Load() != 1 {
+					t.Fatal("platform readiness did not resume original owner")
+				}
+			}
+		})
+	}
+}
+
+func TestCodeAdvanceAutomaticPrewriteRestart(t *testing.T) {
+	h, a, v, c, d := automaticFixture(t)
+	deliverAutomatic(t, h, d)
+	var planned Execution
+	originalSave := h.r.host.Save
+	h.r.host.Save = func(e Execution) error {
+		if e.FinishID != "" && len(e.CodeTransitions) > 0 && e.CodeTransitions[0].State == "planned" {
+			planned = cloneExecution(e)
+		}
+		return originalSave(e)
+	}
+	settle := h.r.host.Settle
+	h.r.host.Settle = func(context.Context) error { return context.DeadlineExceeded }
+	if err := h.r.AdvanceAutomatic(t.Context()); err == nil || planned.FinishID == "" {
+		t.Fatal("no original prewrite intent", err)
+	}
+	h.r.host.Settle = settle
+	old := h.r
+	crashMergeRunner(old)
+	old.host.Code.Facts, old.host.Code.ManagedWrites = old.facts, true
+	restored, err := NewRunner(old.definition, planned, old.facts, nil, nil, old.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.r = restored
+	if err = h.r.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.r.AdvanceAutomatic(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if a.writes.Load() != 0 {
+		t.Fatal("restart wrote before continue")
+	}
+	if err = h.r.Control(t.Context(), "continue-original-plan", "continue", 0); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if err = h.r.AdvanceAutomatic(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := h.r.Snapshot()
+	if !e.completedCodeBasis(h.r.definition) || a.writes.Load() != 1 || v.writes.Load() != 1 || c.writes.Load() != 1 || !e.FinishReceipts[planned.FinishID].Done {
+		t.Fatal("prewrite restart replaced original intent", e.View())
+	}
+	// Freshness and control revisions never alter the original action identity.
+	changed := cloneExecution(planned)
+	changed.Revision++
+	changed.ControlRevision++
+	changed.ObservedAt = time.Now()
+	if changed.automaticActionID("automatic_submit") != planned.automaticActionID("automatic_submit") {
+		t.Fatal("observation minted a new operation")
+	}
+}
+
+func TestCodeAdvanceAutomaticRejectedIntentAndFormalSupplement(t *testing.T) {
+	h, a, v, c, d := automaticFixture(t)
+	attention := 0
+	h.r.host.Attention = func(context.Context, Execution) error { attention++; return nil }
+	deliverAutomatic(t, h, d)
+	if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	v.before = func() { v.allowed.Store(false) }
+	if err := h.r.AdvanceAutomatic(t.Context()); !errors.Is(err, codeapi.ErrNotApplied) {
+		t.Fatal("rejection lost", err)
+	}
+	if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if attention != 1 || v.writes.Load() != 1 {
+		t.Fatal("rejected intent retried")
+	}
+	e := h.r.Snapshot()
+	n := e.CodeReviewNext(h.r.definition, time.Now())
+	if n == nil || n.Owner != "lead" || n.Action != "request_changes" {
+		t.Fatal("projection disagrees with dispatcher", n)
+	}
+	v.before = nil
+	v.allowed.Store(true)
+	if err := h.r.RequestChanges(t.Context(), "supplement-rejected", codeReviewer(h), e.Revision, TechnicalInput{DeliveryID: e.DeliveryID, AutomaticDeliveryID: e.DeliveryID, Kind: "verification", Summary: "Supplement checks on original candidate"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.r.DeliverReferences(t.Context(), "supplemented-delivery", h.r.Worker().AgentID, h.r.Snapshot().Revision, e.DeliveryID, d); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !h.r.Snapshot().completedCodeBasis(h.r.definition) || a.writes.Load() != 3 || v.writes.Load() != 2 || c.writes.Load() != 1 {
+		t.Fatal("historical rejection blocked new formal delivery", h.r.Snapshot().View())
+	}
+}
+
+func TestCodeAdvanceAutomaticResultFailureNotifiesWithoutCompleting(t *testing.T) {
+	h, _, v, c, d := automaticFixture(t)
+	attention := 0
+	h.r.host.Attention = func(context.Context, Execution) error { attention++; return nil }
+	deliverAutomatic(t, h, d)
+	for range 2 {
+		if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repository := h.r.host.Code.Repository.(*mergeRepository)
+	repository.badProof = true
+	for range 2 {
+		if err := h.r.AdvanceAutomatic(t.Context()); err == nil {
+			t.Fatal("invalid result accepted")
+		}
+	}
+	before := h.r.Snapshot()
+	if attention != 1 || c.writes.Load() != 0 || before.BusinessCompleted() || before.CodeCompletion.State != "planned" {
+		t.Fatal("result failure hidden or completed", before.View())
+	}
+	repository.badProof = false
+	if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	after := h.r.Snapshot()
+	if !after.completedCodeBasis(h.r.definition) || v.writes.Load() != 1 || c.writes.Load() != 1 || !after.FinishReceipts[before.FinishID].Done {
+		t.Fatal("result recovery changed original intent", after.View())
+	}
+}
+
+func TestCodeAdvanceAutomaticOriginalRecovery(t *testing.T) {
+	for _, stage := range []string{"handoff", "merge", "completion", "queued"} {
+		t.Run(stage, func(t *testing.T) {
+			h, a, v, c, d := automaticFixture(t)
+			deliverAutomatic(t, h, d)
+			step := 1
+			if stage == "handoff" {
+				a.lose = taskapi.EnterReview
+			} else {
+				step = 2
+			}
+			if stage == "completion" {
+				step = 3
+				c.lose = true
+			}
+			if stage == "merge" {
+				v.lost = true
+			}
+			if stage == "queued" {
+				v.queued = true
+			}
+			for i := 1; i <= step; i++ {
+				err := h.r.AdvanceAutomatic(t.Context())
+				if i < step && err != nil {
+					t.Fatal(err)
+				}
+				if i == step && err == nil {
+					t.Fatal("lost/pending response treated as success")
+				}
+			}
+			before := h.r.Snapshot()
+			for range 2 {
+				_ = h.r.AdvanceAutomatic(t.Context())
+			}
+			if stage == "queued" {
+				if v.writes.Load() != 1 || c.writes.Load() != 0 || h.r.Snapshot().BusinessCompleted() {
+					t.Fatal("queued merge replayed or completed")
+				}
+				return
+			}
+			automaticRestart(t, h)
+			if err := h.r.Recover(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if !h.r.Snapshot().BusinessCompleted() {
+				if !h.r.Snapshot().Paused {
+					t.Fatal("recovery lifted pause")
+				}
+				if err := h.r.Control(t.Context(), "operator-continue", "continue", 0); err != nil {
+					t.Fatal(err)
+				}
+				for range 3 {
+					if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			after := h.r.Snapshot()
+			if !after.completedCodeBasis(h.r.definition) || a.writes.Load() != 1 || v.writes.Load() != 1 || c.writes.Load() != 1 || h.a.acquired.Load() != 1 {
+				t.Fatal("restart lost original intent or duplicated native writes", after.View())
+			}
+			for id := range before.FinishReceipts {
+				if _, ok := after.FinishReceipts[id]; !ok {
+					t.Fatal("changed original ID")
+				}
+			}
+			if err := h.r.AdvanceAutomatic(t.Context()); err != nil && !errors.Is(err, codeapi.ErrConflict) {
+				t.Fatal(err)
+			}
+		})
+	}
+}

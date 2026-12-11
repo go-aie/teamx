@@ -61,13 +61,13 @@ func TestCollaborationStdinHelpExamplesThroughAuthenticatedCLI(t *testing.T) {
 			args := strings.Fields(lines[len(lines)-1])
 			var out bytes.Buffer
 			if err := runCLIWithCatalog(t.Context(), args[1:], strings.NewReader(replace.Replace(body)), &out, io.Discard, env, m.platformCatalog); err != nil {
-				if action == "launch" && strings.Contains(err.Error(), "code_policy_unsupported") {
-					return
-				}
 				t.Fatal(err, out.String())
 			}
 			if action == "launch" {
-				t.Fatal("default code example bypassed unsupported workflow gates", out.String())
+				var view collaborationLaunchView
+				if err := json.Unmarshal(out.Bytes(), &view); err != nil || view.Status != "awaiting_confirmation" || view.Selection == nil || view.Room != nil || view.Effects.Room != "not_started" {
+					t.Fatal("default help example skipped startup confirmation", err, out.String())
+				}
 			}
 			var result map[string]json.RawMessage
 			if err := json.Unmarshal(out.Bytes(), &result); err != nil {
@@ -78,7 +78,7 @@ func TestCollaborationStdinHelpExamplesThroughAuthenticatedCLI(t *testing.T) {
 				if json.Unmarshal(result["root"], &root) != nil || root.NativeID != in.Root.NativeID {
 					t.Fatal(out.String())
 				}
-			} else if !bytes.Contains(result["status"], []byte("dispatch_enabled")) {
+			} else if !bytes.Contains(result["status"], []byte("awaiting_confirmation")) {
 				t.Fatal(out.String())
 			}
 		})
@@ -148,7 +148,7 @@ func TestCollaborationEmptyRepositoryBlocksBeforeCreation(t *testing.T) {
 	}
 	in.Source = RoomIdentity{}
 	in.TeamID, in.LeadRole, in.WorkerRoles = "", "", nil
-	body, _ := json.Marshal(in.collaborationSelection)
+	body := launchImmediateSelection(t, in.collaborationSelection)
 	var out bytes.Buffer
 	err := runCollaborationCLI(t.Context(), []string{"launch", "--id", "empty-launch", "--input", "-"}, bytes.NewReader(body), &out, io.Discard, env)
 	if err == nil || !strings.Contains(err.Error(), "repository_empty") || !strings.Contains(err.Error(), "conflict:") || !strings.Contains(err.Error(), "outcome=not_applied") || !strings.Contains(err.Error(), `"failed_stage":"repository_preflight"`) {

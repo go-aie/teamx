@@ -133,6 +133,12 @@ test("timeout aborts a request; API errors retain their code and write outcome",
     (error) => error.code === "busy" && error.message === "Room commit pending" && error.outcome === "not_applied");
 });
 
+test("startup policy refusal retains the structured preflight report", async () => {
+ const report={summary:{subtask_merge_mode:'auto'},missing:['automatic_subtask_merge_unavailable']};
+ await assert.rejects(request('/v1/collaboration/startup-confirm',{},async()=>({ok:false,status:409,json:async()=>({code:'code_policy_unsupported',outcome:'not_applied',code_preflight:report})})),
+  error=>error.code==='code_policy_unsupported' && error.outcome==='not_applied' && error.codePreflight===report);
+});
+
 test("picker cancellation aborts transport, including an already cancelled signal", async () => {
   const controller = new AbortController();
   const pending = request("/v1/platform/lark/chats", {}, async (_, { signal }) =>

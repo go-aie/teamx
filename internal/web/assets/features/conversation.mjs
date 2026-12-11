@@ -140,7 +140,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     else newDivider.remove();
   }
   const operatorNames = () => [state.operator, state.operatorDisplayName].filter(Boolean);
-  const authorName = (author, message) => author.kind === "human" && author.id === state.operator ? userMenuUI.displayName()
+  const authorName = (author, message) => message?.event?.event_type === "collaboration_action_required" ? "协作通知" : author.kind === "human" && author.id === state.operator ? userMenuUI.displayName()
     : author.kind === "agent" ? resolveAgentName(state.members,author.id,message?.author_membership_id,message?.agent_name || author.id) : author.id;
   const mentionLabel = at=>at.kind==="agent" ? resolveAgentName(state.members,at.id,at.membership_id,at.agent_name || at.id) : at.id===state.operator ? userMenuUI.displayName() : at.id;
   const displayText = message => message.type === "event" ? roomEventDisplayText(message) : messageDisplayText(message, mentionLabel);
@@ -372,7 +372,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
   }
 
   function messageElement(message, animate = true, interactionID = "") {
-    if (message.type === "event") {
+    if (message.type === "event" && message.event?.event_type !== "collaboration_action_required") {
       const event = document.createElement("div");
       event.id = `message-${message.seq}`;
       event.className = "room-event";
@@ -417,7 +417,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     time.textContent = settingsUI.formatDate(message.created_at, {hour:"2-digit",minute:"2-digit"});
     time.dateTime = message.created_at;
     time.title = settingsUI.formatDate(message.created_at);
-    if (interactionID) el.querySelector(".reply-button").remove();
+    if (interactionID || message.event?.event_type === "collaboration_action_required") el.querySelector(".reply-button").remove();
     else el.querySelector(".reply-button").addEventListener("click", () => beginReply(message));
     if (message.reply_to) {
       const ref = el.querySelector(".message-reference");
@@ -936,6 +936,12 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     const key=renderingKey();
     for(const entry of entries) {
       if(!interactionVisible(entry,messages))continue;
+      if(entry.sourceAttached) {
+        const original=messageNodes.get(entry.sourceSeq)?.element;
+        const host=original?.querySelector(".message-interactions");
+        if(host)hosts.set(entry.id,host);
+        continue;
+      }
       const message={author:{kind:"agent",id:entry.agentID},author_membership_id:entry.membershipID,text:entry.message || "",created_at:entry.createdAt};
       let row=interactionNodes.get(entry.id);
       if(!row){row={element:messageElement(message,false,entry.id)};interactionNodes.set(entry.id,row);}

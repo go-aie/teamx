@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
@@ -47,7 +48,7 @@ func TestCollaborationExecutionGuidanceLocalFacts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			before, _ := json.Marshal(tc.e)
 			v := tc.e.View()
-			v.Guidance = localCollaborationExecutionGuidance(tc.e, v, tc.c)
+			v.Guidance = localCollaborationExecutionGuidance(tc.e, v, tc.c, collaboration.Definition{})
 			if tc.owner == "" {
 				if v.Guidance != nil {
 					t.Fatal("unnecessary guidance", v.Guidance)
@@ -79,7 +80,7 @@ func TestCollaborationExecutionGuidanceKeepsAllUnresolvedReceipts(t *testing.T) 
 		FinishReceipts:   map[string]collaboration.FinishReceipt{"finish": {}},
 	}
 	v := e.View()
-	v.Guidance = localCollaborationExecutionGuidance(e, v, collaborationControl{})
+	v.Guidance = localCollaborationExecutionGuidance(e, v, collaborationControl{}, collaboration.Definition{})
 	body, _ := json.Marshal(compactCollaborationExecution(v, ""))
 	var got collaboration.ExecutionView
 	if err := json.Unmarshal(body, &got); err != nil || len(got.Publications) != 1 || len(got.CodeReviews) != 1 || len(got.CodeMerges) != 1 || len(got.CodeTransitions) != 1 || len(got.FinishReceipts) != 1 || got.Guidance.OperationID != "transition" {
@@ -199,10 +200,51 @@ func TestCollaborationExecutionGuidanceAuthorConclusionIsNotFinish(t *testing.T)
 func TestCollaborationExecutionGuidanceConfirmedWriteRemainsApplied(t *testing.T) {
 	e := collaboration.Execution{Phase: "blocked", RecoveryFailure: &codeapi.Failure{Reason: "permission_denied"}, CodeMerges: []collaboration.CodeMerge{{State: codeapi.MergeApplied, Request: codeapi.MergeRequest{RequestID: "confirmed-merge"}, Receipt: &codeapi.MergeResult{Result: &codeapi.VersionRef{ID: "confirmed-result"}}}}}
 	v := e.View()
-	v.Guidance = localCollaborationExecutionGuidance(e, v, collaborationControl{})
+	v.Guidance = localCollaborationExecutionGuidance(e, v, collaborationControl{}, collaboration.Definition{})
 	body, _ := json.Marshal(compactCollaborationExecution(v, ""))
 	var got collaboration.ExecutionView
 	if err := json.Unmarshal(body, &got); err != nil || got.Guidance == nil || got.Guidance.Owner != "operator" || len(got.CodeMerges) != 1 || got.CodeMerges[0].State != codeapi.MergeApplied || got.CodeMerges[0].Receipt.Result.ID != "confirmed-result" || strings.Contains(got.Guidance.Hint, "is unresolved") {
 		t.Fatal("blocked continuation lost confirmed result", string(body), err)
+	}
+}
+
+func TestCollaborationExecutionGuidanceStrictCodeNext(t *testing.T) {
+	for _, tc := range []struct {
+		name, gate, owner, hint string
+		control                 collaborationControl
+	}{
+		{name: "accepted author proceeds to merge", owner: "lead", hint: "existing managed merge entry"},
+		{name: "checks wait", gate: codeapi.NativeChecksPending, owner: "external", hint: "queued or running"},
+		{name: "checks failed", gate: codeapi.NativeChecksFailed, owner: "lead", hint: "formal request_changes"},
+		{name: "approval does not name the initiator", gate: codeapi.NativeApprovalRequired, owner: "external", hint: "approver is unknown"},
+		{name: "unknown", gate: codeapi.NativeGateUnknown, owner: "external", hint: "not a request for human approval"},
+		{name: "pause before merge", control: collaborationControl{Paused: true}, owner: "operator", hint: "Original controls block continuation"},
+		{name: "end before merge", control: collaborationControl{Ended: true}, owner: "operator", hint: "stopped or ending"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := codeapi.ReviewSnapshot{Review: codeapi.ReviewRef{NativeID: "23"}, Head: codeapi.VersionRef{ID: "author"}, Token: "1", State: codeapi.ReviewOpen, ObservedAt: time.Now()}
+			e := collaboration.Execution{Phase: "awaiting_review", LocalSettled: true, DeliveryID: "delivery", Delivery: &taskapi.Delivery{Commit: "author"}, CodeReviews: []collaboration.CodeReview{{State: "saved", Snapshot: &s}}, CodeReviewObservation: &codeapi.ReviewObservation{Snapshot: s, MergeAllowed: true}, CodeTransitions: []collaboration.CodeTransition{{State: "applied", Request: taskapi.AuthorityTransition{Action: taskapi.EnterReview}}}}
+			e.Assignment.Task.NativeID = "ordinary-subtask"
+			e.Acceptances = []collaboration.Acceptance{{ID: "independent-author", AcceptanceInput: collaboration.AcceptanceInput{DeliveryID: e.DeliveryID, DeliveryDigest: collaboration.DeliveryDigest(e.Assignment.Task, e.Delivery), Decision: "accepted", Subject: &codeapi.VerificationSubject{Stage: codeapi.VerifyAuthor, Snapshot: s, Version: s.Head}}}}
+			d := collaboration.Definition{CodePolicy: &collaboration.CodePolicy{Authorization: collaboration.CodeAuthorization{MergeEpic: true}}}
+			if tc.gate != "" {
+				e.CodeReviewObservation.MergeAllowed = false
+				state := "waiting"
+				if tc.gate == codeapi.NativeGateUnknown {
+					state = "unknown"
+				} else if tc.gate == codeapi.NativeChecksFailed {
+					state = "failed"
+				}
+				e.CodeReviewObservation.Gates = []codeapi.ReviewGate{{Code: tc.gate, State: state}}
+			}
+			v := e.View()
+			g := localCollaborationExecutionGuidance(e, v, tc.control, d)
+			if g == nil || g.Owner != tc.owner || !strings.Contains(g.Hint, tc.hint) || strings.Contains(g.Hint, "existing finish path") {
+				t.Fatal(g)
+			}
+			if tc.gate == "" && !tc.control.Paused && !tc.control.Ended && g.OperationID != "independent-author" {
+				t.Fatal("author acceptance ID lost", g)
+			}
+		})
 	}
 }

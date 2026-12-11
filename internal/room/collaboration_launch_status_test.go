@@ -335,7 +335,7 @@ func TestCollaborationLaunchStatusWorkspaceFailureRunningAndRestart(t *testing.T
 	}
 	in.Source = RoomIdentity{}
 	in.TeamID, in.LeadRole, in.WorkerRoles = "", "", nil
-	body, _ := json.Marshal(in.collaborationSelection)
+	body := launchImmediateSelection(t, in.collaborationSelection)
 	var out bytes.Buffer
 	if err = runCollaborationCLI(t.Context(), []string{"launch", "--id", "workspace-failed-launch"}, bytes.NewReader(body), &out, io.Discard, env); err != nil {
 		t.Fatal(err, out.String())

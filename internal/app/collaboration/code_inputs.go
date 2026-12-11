@@ -50,13 +50,14 @@ func (r *Runner) PublishCommit(ctx context.Context, id string, worker identity.M
 // DeliveryReferences is an Agent input only. The original full Delivery and
 // DeliveryVersion remain the sole persisted contract and retry receipt.
 type DeliveryReferences struct {
-	PublicationID    string   `json:"publication_id"`
-	ReviewRequestID  string   `json:"review_request_id"`
-	Commit           string   `json:"commit"`
-	Changes          []string `json:"changes"`
-	VerificationRefs []string `json:"verification_refs"`
-	Unverified       []string `json:"unverified,omitempty"`
-	Notes            []string `json:"notes,omitempty"`
+	AuthorChecks     []taskapi.AuthorCheck `json:"author_checks,omitempty"`
+	PublicationID    string                `json:"publication_id"`
+	ReviewRequestID  string                `json:"review_request_id"`
+	Commit           string                `json:"commit"`
+	Changes          []string              `json:"changes"`
+	VerificationRefs []string              `json:"verification_refs"`
+	Unverified       []string              `json:"unverified,omitempty"`
+	Notes            []string              `json:"notes,omitempty"`
 }
 
 func (r *Runner) DeliverReferences(ctx context.Context, id, by string, revision uint64, supersedes string, input DeliveryReferences) error {
@@ -134,5 +135,6 @@ func (r *Runner) deliveryFromReferences(id string, input DeliveryReferences) (ta
 	d := *old
 	d.Commit, d.Changes, d.VerificationRefs = input.Commit, input.Changes, input.VerificationRefs
 	d.Unverified, d.Notes = input.Unverified, input.Notes
+	d.AuthorChecks = input.AuthorChecks
 	return d, nil
 }

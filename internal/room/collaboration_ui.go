@@ -16,7 +16,8 @@ import (
 // Browser projections are human-only and contain neither runtime configuration
 // nor private claim records. Native facts stay behind the selected contribution.
 type collaborationUIRequest struct {
-	CodePolicy *collaboration.CodePolicy `json:"code_policy,omitempty"`
+	SubtaskMergeMode collaboration.SubtaskMergeMode `json:"subtask_merge_mode,omitempty"`
+	CodePolicy       *collaboration.CodePolicy      `json:"code_policy,omitempty"`
 	collaborationMemberRequest
 	PlatformID      string          `json:"platform_id,omitempty"`
 	PlatformVersion uint64          `json:"platform_version,omitempty"`
@@ -76,6 +77,8 @@ type collaborationMessageView struct {
 	Read    bool     `json:"read"`
 }
 type collaborationUIView struct {
+	Operations   []collaborationOperationView     `json:"operations,omitempty"`
+	ReviewLinks  []platforms.ReviewLink           `json:"review_links,omitempty"`
 	CodeWorkflow *collaborationCodeWorkflowOption `json:"code_workflow,omitempty"`
 	collaborationView
 	Progress       *collaboration.Progress     `json:"progress,omitempty"`
@@ -167,6 +170,9 @@ func (m *roomManager) collaborationSpaceID() string {
 }
 
 func (m *roomManager) collaborationPreview(ctx context.Context, req collaborationUIRequest) (any, error) {
+	if req.SubtaskMergeMode != "" && req.CodePolicy == nil {
+		return nil, invalidField("subtask_merge_mode", "请使用带原用户消息的 plan 预览合入方式，或提供完整 code_policy。")
+	}
 	m.mu.Lock()
 	if err := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller); err != nil {
 		m.mu.Unlock()
@@ -175,7 +181,7 @@ func (m *roomManager) collaborationPreview(ctx context.Context, req collaboratio
 
 	if req.CodePolicy != nil {
 		m.mu.Unlock()
-		return m.inspectCollaborationCode(ctx, collaborationSelection{Source: req.RoomIdentity, SourceSeq: req.CodePolicy.Authorization.SourceSeq, Root: req.Root, PlatformID: req.PlatformID, PlatformVersion: req.PlatformVersion, CodePolicy: req.CodePolicy}, req.Caller, req.ServiceEpoch)
+		return m.inspectCollaborationCode(ctx, collaborationSelection{Source: req.RoomIdentity, SourceSeq: req.CodePolicy.Authorization.SourceSeq, Root: req.Root, PlatformID: req.PlatformID, PlatformVersion: req.PlatformVersion, CodePolicy: req.CodePolicy, SubtaskMergeMode: req.SubtaskMergeMode}, req.Caller, req.ServiceEpoch)
 	}
 	if req.TaskURL != "" {
 		file, err := m.readPlatforms()
@@ -246,6 +252,7 @@ func (m *roomManager) collaborationHumanProjection(req collaborationUIRequest, b
 	}
 	var err error
 	v := collaborationUIView{collaborationView: base, Messages: []collaborationMessageView{}, ReadAt: time.Now().UTC()}
+	v.ReviewLinks = m.collaborationReviewLinks(base)
 	if base.Scope != nil {
 		taskProvider, reviewProvider := base.Scope.Root.Provider, base.Scope.Root.Provider
 		platformID := collaborationTaskAccess(*base.Scope).PlatformID

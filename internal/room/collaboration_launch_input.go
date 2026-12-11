@@ -249,7 +249,7 @@ func collaborationLaunchAccountChoice(req collaborationConversationRequest, s pl
 // ambiguous scope still uses the original human startup card. No repository
 // preflight is needed merely to derive this task; launch checks it before writes.
 func (m *roomManager) resolveCollaborationLaunchIntegration(ctx context.Context, req collaborationConversationRequest, human Caller, epoch string) (collaborationConversationRequest, error) {
-	if req.Input.ConfirmStart || req.Input.Integration != (taskapi.TaskRef{}) {
+	if !req.StartImmediately || req.Input.ConfirmStart || req.Input.Integration != (taskapi.TaskRef{}) {
 		return req, nil
 	}
 	source, ok := m.platformCatalog.TaskSource(req.Input.Root.Provider)

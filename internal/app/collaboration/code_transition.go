@@ -13,6 +13,7 @@ import (
 // These bounded records extend the original finish/technical receipts. Native
 // request parameters and the original responsibility remain private.
 type CodeTransition struct {
+	Basis      CodeActionBasis  `json:",omitzero"`
 	Claim      taskapi.ClaimRef // Original private generation, persisted separately from the public API request.
 	Assignment Assignment
 	Bindings   codeapi.Bindings
@@ -25,12 +26,13 @@ type CodeTransitionView struct {
 	Action    taskapi.AuthorityAction `json:"action"`
 	State     string                  `json:"state"`
 	Snapshot  *codeapi.ReviewSnapshot `json:"snapshot,omitempty"`
+	Basis     CodeActionBasis         `json:"basis,omitzero"`
 }
 
 func (e Execution) transitionViews() []CodeTransitionView {
 	var out []CodeTransitionView
 	for _, v := range e.CodeTransitions {
-		out = append(out, CodeTransitionView{string(v.Request.RequestID), v.Request.Action, v.State, v.Request.Review})
+		out = append(out, CodeTransitionView{string(v.Request.RequestID), v.Request.Action, v.State, v.Request.Review, v.Basis})
 	}
 	return out
 }
@@ -75,7 +77,10 @@ func (r *Runner) addCodeTransition(id string, action taskapi.AuthorityAction) {
 }
 
 func (r *Runner) submitCode(ctx context.Context, id, by string, action taskapi.Action, refs ...string) error {
-	// Completion remains closed until merge/result/official task closure exists.
+	return r.submitCodeWithBasis(ctx, id, by, action, false, refs...)
+}
+
+func (r *Runner) submitCodeWithBasis(ctx context.Context, id, by string, action taskapi.Action, automatic bool, refs ...string) error {
 	if action != taskapi.Submit || len(refs) != 2 {
 		return codeapi.ErrUnsupported
 	}
@@ -85,7 +90,7 @@ func (r *Runner) submitCode(ctx context.Context, id, by string, action taskapi.A
 		return codeapi.ErrUnsupported
 	}
 	if old, ok := r.record.FinishReceipts[id]; ok {
-		if old.By != by || old.Action != action || old.DeliveryID != refs[0] || old.AcceptanceID != refs[1] {
+		if (old.Basis.Kind == "automatic") != automatic || old.By != by || old.Action != action || old.DeliveryID != refs[0] || old.AcceptanceID != refs[1] {
 			r.mu.Unlock()
 			return taskapi.ErrConflict
 		}
@@ -100,9 +105,11 @@ func (r *Runner) submitCode(ctx context.Context, id, by string, action taskapi.A
 		r.mu.Unlock()
 		return r.runCodeTransition(ctx, id, false)
 	}
-	if _, err := r.codeVerifier(by); err != nil {
-		r.mu.Unlock()
-		return err
+	if !automatic {
+		if _, err := r.codeVerifier(by); err != nil {
+			r.mu.Unlock()
+			return err
+		}
 	}
 	if err := r.codeTechnicalSafety(id); err != nil {
 		r.mu.Unlock()
@@ -112,7 +119,8 @@ func (r *Runner) submitCode(ctx context.Context, id, by string, action taskapi.A
 		r.mu.Unlock()
 		return codeapi.ErrConflict
 	}
-	if err := r.record.requireAcceptance(refs[1], taskapi.Submit, id); err != nil {
+	basis := r.record.actionBasis(refs[1], automatic, taskapi.Submit)
+	if err := r.record.requireCodeBasis(r.definition, basis, refs[1], taskapi.Submit, id); err != nil {
 		r.mu.Unlock()
 		return err
 	}
@@ -120,11 +128,12 @@ func (r *Runner) submitCode(ctx context.Context, id, by string, action taskapi.A
 	if next.FinishReceipts == nil {
 		next.FinishReceipts = map[string]FinishReceipt{}
 	}
-	next.FinishReceipts[id] = FinishReceipt{By: by, Action: action, DeliveryID: refs[0], AcceptanceID: refs[1]}
+	next.FinishReceipts[id] = FinishReceipt{Basis: basis, By: by, Action: action, DeliveryID: refs[0], AcceptanceID: refs[1]}
 	next.FinishID = id
 	next.FinishAction = action
 	r.record = next
 	r.addCodeTransition(id, taskapi.EnterReview)
+	r.record.CodeTransitions[len(r.record.CodeTransitions)-1].Basis = basis
 	err := r.save()
 	r.mu.Unlock()
 	if err != nil {
@@ -167,7 +176,11 @@ func (r *Runner) requestCodeChanges(ctx context.Context, id, by string, revision
 		r.mu.Unlock()
 		return err
 	}
-	if !codeText(id) || r.record.idUsed(id) || r.record.TechnicalID != "" || r.preparationDone != nil || r.host.TechnicalReady == nil || r.record.Delivery == nil || r.record.DeliveryID != input.DeliveryID || (r.record.Phase != "delivery_ready" && r.record.Phase != "awaiting_review") || (input.Kind != "verification" && input.Kind != "rework") || !boundedText(input.Summary, 8192) || len(input.QuestionRef) > 512 || strings.ContainsRune(input.QuestionRef, 0) || (input.AcceptanceID == "" && input.QuestionRef == "") || len(r.record.TechnicalRequests) >= 64 || len(r.record.CodeTransitions) >= 128 {
+	if !codeText(id) || r.record.idUsed(id) || r.record.TechnicalID != "" || r.preparationDone != nil || r.host.TechnicalReady == nil || r.record.Delivery == nil || r.record.DeliveryID != input.DeliveryID || (r.record.Phase != "delivery_ready" && r.record.Phase != "awaiting_review") || (input.Kind != "verification" && input.Kind != "rework") || !boundedText(input.Summary, 8192) || len(input.QuestionRef) > 512 || strings.ContainsRune(input.QuestionRef, 0) || (input.AcceptanceID == "" && input.QuestionRef == "" && input.AutomaticDeliveryID == "") || len(r.record.TechnicalRequests) >= 64 || len(r.record.CodeTransitions) >= 128 {
+		r.mu.Unlock()
+		return codeapi.ErrConflict
+	}
+	if input.AutomaticDeliveryID != "" && (!automaticTask(r.definition, r.record) || input.AutomaticDeliveryID != r.record.DeliveryID || input.AcceptanceID != "" || input.QuestionRef != "") {
 		r.mu.Unlock()
 		return codeapi.ErrConflict
 	}
@@ -325,7 +338,8 @@ func (r *Runner) runCodeTransition(ctx context.Context, id string, inspect bool)
 				err = codeapi.ErrConflict
 			}
 			if err == nil && v.Request.Action == taskapi.EnterReview {
-				err = r.record.requireAcceptance(before.FinishReceipts[id].AcceptanceID, taskapi.Submit, id)
+				f := before.FinishReceipts[id]
+				err = r.record.requireCodeBasis(r.definition, v.Basis, f.AcceptanceID, taskapi.Submit, id)
 			}
 			if err == nil {
 				r.record.LocalSettled = true

@@ -24,6 +24,14 @@
 .collaboration-startup-card details > label { display: grid; gap: 5px; margin-top: 10px; }
 .collaboration-startup-card details input, .collaboration-startup-card details select { width: 100%; min-width: 0; box-sizing: border-box; }
 .collaboration-startup-card summary { cursor: pointer; color: var(--accent); }
+.collaboration-startup-merge { min-width: 0; margin: 12px 0; padding: 0; border: 0; }
+.collaboration-startup-merge[hidden] { display: none; }
+.collaboration-startup-merge legend { padding: 0; font-size: var(--font-body); font-weight: 500; }
+.collaboration-startup-merge label { display: flex; align-items: start; gap: 8px; min-height: 44px; padding-top: 8px; font-size: var(--font-body); line-height: 1.5; cursor: pointer; }
+.collaboration-startup-merge input { flex: none; width: auto; margin: 4px 0 0; }
+.collaboration-startup-merge label > span { min-width: 0; }
+.collaboration-startup-merge small { display: block; color: var(--muted); font-size: var(--font-small); }
+.collaboration-startup-merge p { color: var(--muted); font-size: var(--font-small); }
 .platform-selection-candidates { display: grid; gap: 8px; max-height: 240px; overflow-y: auto; margin: 12px 0; }
 .platform-selection-candidates label { display: flex; align-items: start; gap: 8px; font-size:var(--font-body); line-height: 1.6; overflow-wrap: anywhere; cursor: pointer; }
 .platform-selection-candidates input { flex: none; margin-top: 4px; }
@@ -93,3 +101,8 @@
 .direct-conversation .direct-member-icon { display:block; }
 
 .platform-selection-candidates input { accent-color: var(--accent); }
+
+.collaboration-operation-card { min-width: 0; overflow-wrap: anywhere; }
+.collaboration-operation-card h3 { margin: 0 0 8px; font-size: 14px; }
+.collaboration-operation-card p { white-space: pre-wrap; }
+.collaboration-operation-card .collaboration-actions { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -1,7 +1,8 @@
+import {parseCollaborationLink} from "./collaboration-links.mjs";
 // One controller per document. It only retries authentication reads/renewals;
 // business writes are never replayed after an authentication failure.
 import { parseRoomLink } from "./room-links.mjs";
-const returnHash = hash => hash === "#platform-settings" || parseRoomLink(hash) ? hash : "";
+const returnHash = hash => hash === "#platform-settings" || parseRoomLink(hash) || parseCollaborationLink(hash) ? hash : "";
 export const temporaryAuthentication = code => ["authentication_temporarily_unavailable", "session_storage_unavailable"].includes(code);
 export const authenticationMessage = "暂时无法验证登录，正在重试";
 export function createSessionController({ read, renew, document = globalThis.document, location = globalThis.location,

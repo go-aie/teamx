@@ -2,6 +2,8 @@
 
 正常启动使用 `collaboration launch`。用户通过自然语言明确发起协作；Go 解析任务、确定连接、补齐默认值并核验启动条件，Agent 根据回执补问或回复。`plan` 保留为可选的只读预览和诊断入口，不是启动前置步骤。
 
+新协作现已默认展示启动确认卡片，即使参数齐全也先由原用户选择或确认，再启动执行。仅原用户明确要求“按默认设置直接开始”等即时启动时传 `start_immediately=true`；普通“发起新的协作”、完整参数或账号选择均不代表跳过确认。`confirm_start=true` 仍强制确认，歧义的最终任务仍由卡片选择。已有启动重试与恢复不追加确认。具体实现与验证见[默认启动确认](collaboration-startup-default-confirmation.zh.md)。
+
 ## 输入与职责
 
 ```sh
@@ -22,7 +24,7 @@ JSON
 | 结果 | 源会话行为 |
 | --- | --- |
 | `needs_input` | 仅补充 `missing_fields` 对应的信息；已有账号卡片直接在源会话完成 |
-| `awaiting_confirmation` | 原用户在原启动卡片补齐或确认范围 |
+| `awaiting_confirmation` | 默认的新启动结果；提示原用户在原启动卡片补齐或确认范围，结束源回合，不另发文字确认或轮询 |
 | `dispatch_enabled` | 立即发送简短启动确认及原样的 `room_link`，结束本轮 |
 | `not_applied` 且全部效果为 `not_started` | 报告具体阻塞，停止重复检查；条件修复后才继续原操作 |
 | 准备未完成、部分失败或结果未知 | 如实报告原房间与阶段，保留原 ID、输入和恢复引用 |

@@ -161,6 +161,7 @@ type PrivateClaims interface {
 }
 
 type Delivery struct {
+	AuthorChecks     []AuthorCheck           `json:"author_checks,omitempty"`
 	PublicationID    string                  `json:"publication_id,omitempty"`
 	ReviewSnapshot   *codeapi.ReviewSnapshot `json:"review_snapshot,omitempty"`
 	Notes            []string                `json:"notes,omitempty"`
@@ -172,6 +173,16 @@ type Delivery struct {
 	Dependencies     []DependencyVersion     `json:"dependencies,omitempty"`
 	Unverified       []string                `json:"unverified,omitempty"`
 	ReviewID         string                  `json:"review_id,omitempty"`
+}
+
+// AuthorCheck is the current worker's report, never independent verification.
+// The authenticated delivery author supplies identity; inputs cannot name one.
+type AuthorCheck struct {
+	Commit      string   `json:"commit"`
+	Description string   `json:"description"`
+	Result      string   `json:"result"`
+	Required    bool     `json:"required"`
+	Evidence    []string `json:"evidence"`
 }
 type DependencyVersion struct {
 	Task   TaskRef `json:"task"`

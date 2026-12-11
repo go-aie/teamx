@@ -77,7 +77,7 @@ func TestCollaborationPlanRepositoryReadinessAndLaunchPreflight(t *testing.T) {
 			input := in.collaborationSelection
 			input.Source = RoomIdentity{}
 			input.TeamID, input.LeadRole, input.WorkerRoles = "", "", nil
-			body, _ := json.Marshal(input)
+			body := launchImmediateSelection(t, input)
 			var out bytes.Buffer
 			if err := runCollaborationCLI(t.Context(), []string{"plan"}, bytes.NewReader(body), &out, io.Discard, env); err != nil {
 				t.Fatal(err, out.String())
@@ -98,7 +98,7 @@ func TestCollaborationPlanRepositoryReadinessAndLaunchPreflight(t *testing.T) {
 				if plan.Repository.Status != "blocked" || plan.Repository.Blocker == nil || plan.Repository.Blocker.Reason != tc.reason || strings.Contains(out.String(), "PRIVATE") {
 					t.Fatal(out.String())
 				}
-				q := collaborationConversationRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: env("TEAMX_SERVICE_EPOCH")}, Caller: Caller{Author: Author{Kind: "agent", ID: env("TEAMX_AGENT_ID")}, MembershipID: env("TEAMX_MEMBERSHIP_ID")}, OperationID: "blocked-launch", Input: input}
+				q := collaborationConversationRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: env("TEAMX_SERVICE_EPOCH")}, Caller: Caller{Author: Author{Kind: "agent", ID: env("TEAMX_AGENT_ID")}, MembershipID: env("TEAMX_MEMBERSHIP_ID")}, OperationID: "blocked-launch", Input: input, StartImmediately: true}
 				raw, _ := json.Marshal(q)
 				w := accessRequest(m.config.access.wrap(m), http.MethodPost, "/v1/collaboration/launch", env("TEAMX_EXECUTION_TOKEN"), "", string(raw), nil)
 				var failure apiError
@@ -158,7 +158,7 @@ func TestCollaborationLaunchRechecksRepositoryAfterPreflight(t *testing.T) {
 			input := in.collaborationSelection
 			input.Source = RoomIdentity{}
 			input.TeamID, input.LeadRole, input.WorkerRoles = "", "", nil
-			body, _ := json.Marshal(input)
+			body := launchImmediateSelection(t, input)
 			var out bytes.Buffer
 			err := runCollaborationCLI(t.Context(), []string{"launch", "--id", "changed-after-preflight"}, bytes.NewReader(body), &out, io.Discard, env)
 			if err == nil || !strings.Contains(err.Error(), "outcome=partial") || !strings.Contains(err.Error(), `"failed_stage":"workspace_verification"`) || checks != 2 {
@@ -226,7 +226,7 @@ func TestCollaborationLaunchPreflightRetryAfterExplicitBaseline(t *testing.T) {
 	input := in.collaborationSelection
 	input.Source = RoomIdentity{}
 	input.TeamID, input.LeadRole, input.WorkerRoles = "", "", nil
-	body, _ := json.Marshal(input)
+	body := launchImmediateSelection(t, input)
 	var out bytes.Buffer
 	args := []string{"launch", "--id", "original-preflight-launch"}
 	if err := runCollaborationCLI(t.Context(), args, bytes.NewReader(body), &out, io.Discard, env); err == nil || !strings.Contains(err.Error(), "outcome=not_applied") {

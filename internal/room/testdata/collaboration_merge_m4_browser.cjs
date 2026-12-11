@@ -1,0 +1,100 @@
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+(async()=>{
+ const [input,endpoint,phase]=process.argv.slice(2),q=JSON.parse(fs.readFileSync(input)),browser=await chromium.launch({headless:true});
+ try{
+  const context=await browser.newContext({viewport:{width:1440,height:1000}});
+  const login=await context.request.post(endpoint+'/v1/access/login',{headers:{Origin:endpoint},data:{token:fs.readFileSync(q.token_file,'utf8')}});assert.equal(login.status(),200);
+  const page=await context.newPage(),errors=[],writes=[];
+  page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(180000);
+  page.on('request',r=>{if(['/v1/collaboration/startup-confirm','/v1/collaboration/operation'].some(path=>new URL(r.url()).pathname.endsWith(path)))writes.push(r.postDataJSON());});
+  await page.goto(endpoint);await page.locator('#app-loading').waitFor({state:'hidden'});
+  const selectRoom=async instance=>{
+   const close=page.locator('#collaboration-close');if(await close.isVisible())await close.click();
+   const choice=page.locator(`[data-room-key*='${instance}'] .room-choice`);
+   if(!await choice.isVisible()&&await page.locator('#mobile-back-to-rooms').isVisible())await page.locator('#mobile-back-to-rooms').click();
+   await choice.click();
+  };
+  const source=()=>selectRoom(q.source.room_instance);
+  const openCollaboration=async()=>{
+   if(await page.locator('#collaboration-open').isVisible())await page.locator('#collaboration-open').click();
+   else{await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}
+   await page.locator('#collaboration-page').waitFor();
+  };
+  await source();
+  if(phase==='startup'){
+   const card=page.locator('.collaboration-startup-card').last();await card.waitFor();
+   const choices=card.getByRole('group',{name:'子任务合入方式'});
+   const auto=choices.getByRole('radio',{name:/自动合入/}),reviewed=choices.getByRole('radio',{name:/评审后合入/});
+   assert.equal(await auto.isChecked(),q.merge_mode==='auto');assert.match(await card.innerText(),/main.*由你确认/);
+   for(const width of [1440,390]){
+    await page.setViewportSize({width,height:1000});await reviewed.focus();await page.keyboard.press('ArrowRight');assert.equal(await auto.isChecked(),true);await page.keyboard.press('ArrowLeft');assert.equal(await reviewed.isChecked(),true);
+    await (q.merge_mode==='auto'?auto:reviewed).check();
+    assert.equal(await card.evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
+    await page.screenshot({path:q.output+`/startup-${width}.png`});
+   }
+   await page.reload();await source();assert.equal(await auto.isChecked(),q.merge_mode==='auto');
+   await card.getByRole('button',{name:'开始协作',exact:true}).click();
+   const until=Date.now()+150000;
+   while(Date.now()<until){
+    if(await card.getByRole('button',{name:'进入协作',exact:true}).isVisible())break;
+    const start=card.getByRole('button',{name:/^(开始协作|核对并继续原启动)$/});if(await start.isVisible()&&await start.isEnabled())await start.click();
+    await page.waitForTimeout(1000);
+   }
+   await card.getByRole('button',{name:'进入协作',exact:true}).waitFor();
+   assert.ok(writes.length>=1);assert.ok(writes.every(w=>w.operation_id===writes[0].operation_id&&w.subtask_merge_mode===q.merge_mode));
+  }else if(phase==='resume'){
+   const restored=JSON.parse(fs.readFileSync(q.output+'/resume-view.json')),room=JSON.parse(fs.readFileSync(q.output+'/created-room.json'));
+   await selectRoom(room.room_instance);await openCollaboration();
+   for(const e of restored.executions.filter(e=>e.paused&&!['completed','released'].includes(e.phase))){
+    const n=e.assignment.task.native_id;await page.locator('#collaboration-list').getByRole('button',{name:new RegExp('^#'+n+'\\s')}).click();
+    const reconcile=page.locator('#collaboration-reconcile');
+    if(await reconcile.isVisible()){await reconcile.click();await page.getByRole('button',{name:'继续任务',exact:true}).waitFor();}
+    const resume=page.getByRole('button',{name:'继续任务',exact:true});if(await resume.isVisible()){await resume.click();await resume.waitFor({state:'hidden'});}
+   }
+  }else{
+   const kind=phase==='approval'?'native_approval':phase==='reconcile'?'operator_reconcile':'final_authorization';
+   const card=page.locator(`.collaboration-operation-card[data-kind='${kind}'][data-status='${phase==='authorized'?'resolved':'pending'}']`).first();await card.waitFor();
+   const message=card.locator('xpath=ancestor::*[starts-with(@id,"message-")][1]');assert.match(await message.innerText(),/@/);
+   const review=card.getByRole('link',{name:phase==='reconcile'?'查看任务':'查看 Review 详情',exact:true});await review.waitFor();
+   for(const width of [1440,390]){
+    await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:q.output+`/${phase}-${width}.png`});
+   }
+   // Actual internal historical object locator from the mentioned source card.
+   const href=await review.getAttribute('href');assert.ok(href.includes(phase==='reconcile'?'assignment':'review'));
+   const detail=await context.newPage();await detail.goto(new URL(href,endpoint).href);await detail.locator('#app-loading').waitFor({state:'hidden'});
+   await detail.locator(phase==='reconcile'?'#collaboration-detail':'#collaboration-viewer-heading').waitFor();await detail.screenshot({path:q.output+`/${phase}-review.png`});await detail.close();
+   if(phase==='authorize-loss'){
+    await card.getByRole('button',{name:'暂不授权',exact:true}).click();await card.getByText(/已选择暂不授权/).waitFor();
+    await page.reload();await source();await card.getByText(/已选择暂不授权/).waitFor();
+    let lost=false,finishLoss,failLoss;const lostResponse=new Promise((resolve,reject)=>{finishLoss=resolve;failLoss=reject;});
+    await page.route('**/v1/collaboration/operation',async route=>{
+     if(route.request().postDataJSON()?.action==='authorize_final'&&!lost){
+      try{const response=await route.fetch();assert.equal(response.status(),200);lost=true;await route.abort('failed');finishLoss();}catch(e){failLoss(e);}
+     }else await route.continue();
+    });
+    const authorize=card.getByRole('button',{name:/授权本次协作合入/});await authorize.focus();await page.keyboard.press('Enter');
+    await lostResponse;
+    await page.waitForFunction(()=>[...document.querySelectorAll(".collaboration-operation-card[data-kind='final_authorization']")].some(n=>n.textContent.includes('重试原操作')||n.dataset.status==='resolved'));
+    assert.equal(lost,true);assert.equal(writes.filter(w=>w.action==='authorize_final').length,1);
+    if(q.recovery_mode==='normal'){
+     // Prove normal final authorization wakes the real Lead without another
+     // human prompt/control. Restart after completion still loses the original
+     // HTTP response, while the auto journey separately crashes live owners.
+     const room=JSON.parse(fs.readFileSync(q.output+'/created-room.json'));
+     await selectRoom(room.room_instance);await openCollaboration();
+     await page.waitForFunction(()=>document.querySelector('#collaboration-summary')?.textContent.includes('已完成 3/3'));
+     await source();
+    }
+
+   }else if(phase==='reconcile'){
+    await card.getByRole('button',{name:'核对原操作',exact:true}).click();
+    await page.locator(".collaboration-operation-card[data-kind='operator_reconcile'][data-status='resolved']").waitFor();
+   }else if(phase==='authorized'){
+    assert.equal(await card.getByRole('button',{name:/授权本次协作合入/}).isDisabled(),true);
+   }else assert.equal(writes.length,0,'viewing cannot approve platform Review');
+  }
+  assert.deepEqual(errors,[]);fs.writeFileSync(q.output+`/${phase}-browser.json`,JSON.stringify({status:'passed',errors,writes},null,2));
+ }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exit(1)});

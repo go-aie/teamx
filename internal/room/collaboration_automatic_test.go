@@ -1,0 +1,412 @@
+package room
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/app/platforms"
+)
+
+// Only source/Review/repository responses are controlled. These tests exercise
+// the real dispatcher, Runner, durable Store and Room input event deduplication.
+type automaticRoomBackend struct {
+	*codeInputBackend
+	facts                            *dispatchTestSource
+	handed, completed, released      bool
+	merge                            *codeapi.MergeResult
+	transitions, merges, completions atomic.Int32
+	readWait                         atomic.Bool
+}
+
+func (b *automaticRoomBackend) Observe(context.Context, taskapi.InspectRequest) (taskapi.AuthorityObservation, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	g := b.grant()
+	g.Allowed = append(g.Allowed, taskapi.EnterReview)
+	if b.handed {
+		g.Allowed = []taskapi.AuthorityAction{taskapi.ResumeEditing, taskapi.MergeReview, taskapi.ReleaseResponsibility}
+	}
+	if b.completed || b.released {
+		g.Responsibility = taskapi.ResponsibilityEnded
+	}
+	return g, nil
+}
+func (b *automaticRoomBackend) Transition(ctx context.Context, q taskapi.AuthorityTransition) (taskapi.AuthorityObservation, error) {
+	b.mu.Lock()
+	if q.Action == taskapi.ReleaseResponsibility {
+		b.released = true
+	} else {
+		b.transitions.Add(1)
+		b.handed = true
+	}
+	b.mu.Unlock()
+	return b.Observe(ctx, taskapi.InspectRequest{})
+}
+func (b *automaticRoomBackend) Read(ctx context.Context, q codeapi.ReviewRef) (codeapi.ReviewObservation, error) {
+	if b.readWait.Load() {
+		<-ctx.Done()
+		return codeapi.ReviewObservation{}, ctx.Err()
+	}
+	o, err := b.codeInputBackend.Read(ctx, q)
+	o.MergeAllowed = true
+	return o, err
+}
+func (b *automaticRoomBackend) Merge(_ context.Context, q codeapi.MergeRequest) (codeapi.MergeResult, error) {
+	b.merges.Add(1)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	result := codeapi.VersionRef{Repository: q.Expected.Head.Repository, ID: "c1" + strings.Repeat("d", 64)}
+	m := codeapi.MergeResult{RequestID: q.RequestID, Snapshot: q.Expected, AuthorHead: q.Expected.Head, TargetBefore: q.Expected.Target.Version, Result: &result, State: codeapi.MergeApplied, ObservedAt: time.Now().UTC()}
+	b.merge = &m
+	return m, nil
+}
+func (b *automaticRoomBackend) InspectMerge(_ context.Context, q codeapi.MergeRequest) (codeapi.MergeResult, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.merge == nil || b.merge.RequestID != q.RequestID {
+		return codeapi.MergeResult{}, codeapi.ErrOutcomeUnknown
+	}
+	m := *b.merge
+	m.ObservedAt = time.Now().UTC()
+	return m, nil
+}
+func (b *automaticRoomBackend) ReadBranch(ctx context.Context, q codeapi.BranchRef) (codeapi.BranchObservation, error) {
+	o, err := b.codeInputBackend.ReadBranch(ctx, q)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.merge != nil && b.merge.Snapshot.Target.Branch == q {
+		o.Head.Version = *b.merge.Result
+	}
+	return o, err
+}
+func (b *automaticRoomBackend) Contains(_ context.Context, q codeapi.ContainmentRequest) (codeapi.Containment, error) {
+	return codeapi.Containment{ContainmentRequest: q, Contains: true, ObservedAt: time.Now().UTC()}, nil
+}
+func (b *automaticRoomBackend) Complete(_ context.Context, q taskapi.CompletionRequest) (taskapi.CompletionObservation, error) {
+	b.completions.Add(1)
+	b.mu.Lock()
+	b.completed = true
+	b.mu.Unlock()
+	b.facts.mu.Lock()
+	for i := range b.facts.tasks {
+		if b.facts.tasks[i].Ref == q.Task {
+			b.facts.tasks[i].State = taskapi.Completed
+		}
+	}
+	b.facts.mu.Unlock()
+	return taskapi.CompletionObservation{RequestID: q.RequestID, Task: q.Task, MergeRequestID: q.Merge.RequestID, Fact: taskapi.Task{Ref: q.Task, Kind: "code", State: taskapi.Completed}, ObservedAt: time.Now().UTC()}, nil
+}
+
+func automaticRoomFixture(t *testing.T) (*roomManager, *service, collaborationExecutionRequest, *collaboration.Runner, collaboration.Definition, *automaticRoomBackend) {
+	t.Helper()
+	m, svc, req, base := collaborationCodeInputFixture(t)
+	m.mu.Lock()
+	loop := m.collaborationDispatchers[req.RoomIdentity]
+	if loop != nil {
+		loop.cancel()
+	}
+	m.mu.Unlock()
+	if loop != nil {
+		<-loop.done
+	}
+	m.mu.Lock()
+	delete(m.collaborationDispatchers, req.RoomIdentity)
+	m.mu.Unlock()
+	old := svc.collaborationExecution(req.AssignmentID)
+	assignment := old.Snapshot().Assignment
+	if err := old.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	entry, _ := m.workspaceRoom(req.RoomIdentity)
+	c, err := m.readWorkspaceRoomConfig(entry)
+	m.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := c.Collaboration.Definition
+	p := roomCodePolicy(collaborationCreateRequest{Caller: humanCaller, collaborationSelection: collaborationSelection{Source: d.Source, SourceSeq: d.SourceSeq, Root: d.Root, PlatformID: d.PlatformID, PlatformVersion: d.PlatformVersion}})
+	p.SubtaskMergeMode = collaboration.SubtaskMergeAuto
+	d.Version, d.CodePolicy, d.PlatformID, d.PlatformVersion = collaboration.CodeDefinitionVersion, p, "", 0
+	d.BranchScope, d.OperationScope = []string{p.TaskBranchPrefix + "*"}, []string{"code-workflow"}
+	d.Integration = d.Root
+	d.Integration.NativeID = "final"
+	if !slices.Contains(d.Tasks, d.Integration) {
+		d.Tasks = append(d.Tasks, d.Integration)
+	}
+	parallel := d.Root
+	parallel.NativeID = "parallel"
+	d.Tasks = append(d.Tasks, parallel)
+	f := &dispatchTestSource{root: d.Root}
+	for _, ref := range d.Tasks {
+		kind := "code"
+		if ref == d.Root {
+			kind = "epic"
+		}
+		f.tasks = append(f.tasks, taskapi.Task{Ref: ref, Kind: kind, State: taskapi.Open})
+	}
+	b := &automaticRoomBackend{codeInputBackend: base, facts: f}
+	code := &collaboration.CodeServices{Bindings: p.Bindings, Facts: f, Authority: b, Repository: b, Reviews: b, Directory: t.TempDir(), BindingID: "auto-room-binding", MergeCommit: true, Closure: codeapi.ClosureGates{TargetProtection: true, SafeTaskCompletion: true}, ManagedWrites: true, Merges: &m.codeMerges}
+	r, err := collaboration.NewRunner(d, collaboration.Execution{Version: 2, Assignment: assignment, StartID: strings.Repeat("e", 32), Initiator: humanCaller.ID, Phase: "reserved"}, f, nil, nil, collaboration.ExecutionHost{Code: code, SharedFacts: true,
+		Save:    func(e collaboration.Execution) error { return m.saveCollaborationExecution(req.RoomIdentity, e) },
+		Handoff: func(context.Context, collaboration.Execution) (uint64, error) { return 17, nil }, Start: func(context.Context) error { return nil }, Settle: func(context.Context) error { return nil },
+		CheckTechnical: func() error {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			control, err := m.loadCollaborationControl(req.RoomIdentity)
+			if err == nil && (control.Paused || control.Ended || control.Pending != "" || slices.Contains(control.Stopped, assignment.Task)) {
+				return ErrBusy
+			}
+			return err
+		},
+		DeliveryReady: func(ctx context.Context, e collaboration.Execution) error {
+			return svc.collaborationDeliveryReady(ctx, d, e)
+		},
+		Attention: func(ctx context.Context, e collaboration.Execution) error {
+			return svc.collaborationExecutionAttention(ctx, d, e)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.addCollaborationExecution(r)
+	if err = r.Begin(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Close(context.Background()) })
+	// Install the same frozen Definition and Assignment the dispatcher reads.
+	c.Version = codeCollaborationConfigVersion
+	c.Collaboration.Definition = d
+	c.Collaboration.Request.CodePolicy = p
+	c.Collaboration.Request.SubtaskMergeMode = collaboration.SubtaskMergeAuto
+	c.Collaboration.Request.DeliveryMode = "code"
+	c.Collaboration.Request.Integration = d.Integration
+	c.Collaboration.Request.BranchScope, c.Collaboration.Request.OperationScope = d.BranchScope, d.OperationScope
+	if err = m.store.save(filepath.Join(m.roomDir(req.RoomID), "room-config.json"), c, maxPrivateFileBytes); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	j, err := m.loadCollaborationJournal(req.RoomIdentity)
+	if err == nil {
+		j.Assignments[0].Assignment = assignment
+		err = m.saveCollaborationJournal(j)
+	}
+	m.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var factories []platforms.Factory
+	for _, def := range m.platformCatalog.Definitions() {
+		if def.Type.Provider == d.Root.Provider {
+			source := *def.Collaboration
+			source.Facts = func(platforms.SelectionAccess, taskapi.TaskRef) (taskapi.TaskFacts, error) { return f, nil }
+			def.Collaboration = &source
+		}
+		factories = append(factories, func() platforms.Definition { return def })
+	}
+	m.platformCatalog, err = platforms.NewCatalog(factories...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.Publish(t.Context(), "auto-room-publish", r.Worker(), r.Snapshot().Revision, collaboration.PublishInput{ExpectedHead: codeapi.VersionRef{Repository: p.Epic.Repository, ID: base.commit}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = r.Review(t.Context(), "auto-room-review", r.Worker(), r.Snapshot().Revision, collaboration.ReviewInput{PublicationID: "auto-room-publish", Title: "Actual change", Body: "Author evidence"}); err != nil {
+		t.Fatal(err)
+	}
+	return m, svc, req, r, d, b
+}
+
+func deliverAutomaticRoom(t *testing.T, r *collaboration.Runner, b *automaticRoomBackend, failed bool) {
+	t.Helper()
+	result := "passed"
+	if failed {
+		result = "failed"
+	}
+	in := collaboration.DeliveryReferences{PublicationID: "auto-room-publish", ReviewRequestID: "auto-room-review", Commit: b.commit, Changes: []string{"one.txt"}, VerificationRefs: []string{"author check"}, AuthorChecks: []taskapi.AuthorCheck{{Commit: b.commit, Description: "Check actual change", Result: result, Required: true, Evidence: []string{"author test output"}}}}
+	if err := r.DeliverReferences(t.Context(), "auto-room-delivery", r.Worker().AgentID, 0, "", in); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCollaborationAutomaticDispatchWithoutNewReservations(t *testing.T) {
+	m, svc, req, r, d, b := automaticRoomFixture(t)
+	deliverAutomaticRoom(t, r, b, false)
+	for step := 0; step < 3; step++ {
+		if err := m.dispatchCollaboration(t.Context(), req.RoomIdentity); err != nil {
+			t.Fatal(step, err)
+		}
+	}
+	e := r.Snapshot()
+	if !e.BusinessCompleted() || !e.LocalSettled || len(e.Acceptances) != 0 || b.transitions.Load() != 1 || b.merges.Load() != 1 || b.completions.Load() != 1 {
+		t.Fatal(e.View())
+	}
+	scope, _ := b.facts.ReadScope(t.Context(), taskapi.Scope{})
+	child := taskapi.Task{Relations: []taskapi.Relation{{Kind: "blocked_by", Target: &e.Assignment.Task, State: taskapi.Completed}}}
+	if deps, err := collaboration.CompletedCodeDependencies(d, child, scope, []collaboration.Execution{e}); err != nil || len(deps) != 1 {
+		t.Fatal(deps, err)
+	}
+	state, err := svc.store.LoadRoom()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range state.Messages {
+		if msg.Event != nil && msg.Event.ResultRef == "assignment:"+req.AssignmentID && (msg.Event.Kind == "delivery_ready" || msg.Event.Kind == "attention_required") {
+			t.Fatal("normal auto subtask woke Lead", msg)
+		}
+	}
+}
+
+func TestCollaborationAutomaticDeliveryWakesRetainedLoop(t *testing.T) {
+	m, _, req, r, _, b := automaticRoomFixture(t)
+	input := collaboration.DeliveryReferences{PublicationID: "auto-room-publish", ReviewRequestID: "auto-room-review", Commit: b.commit, Changes: []string{"one.txt"}, VerificationRefs: []string{"author output"}, AuthorChecks: []taskapi.AuthorCheck{{Commit: b.commit, Description: "Actual author check", Result: "passed", Required: true, Evidence: []string{"author output"}}}}
+	req.OperationID, req.DeliveryReferences = strings.Repeat("d", 32), &input
+	if _, err := m.collaborationExecutionOperation(t.Context(), req, "delivery"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if r.Snapshot().BusinessCompleted() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("delivery and successful steps did not wake retained owner", r.Snapshot().View())
+}
+
+func TestCollaborationAutomaticNotificationAndControl(t *testing.T) {
+	m, svc, req, r, d, b := automaticRoomFixture(t)
+	deliverAutomaticRoom(t, r, b, true)
+	for range 2 {
+		if err := m.dispatchCollaboration(t.Context(), req.RoomIdentity); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state, _ := svc.store.LoadRoom()
+	count := 0
+	for _, msg := range state.Messages {
+		if msg.Event != nil && msg.Event.ResultRef == "assignment:"+req.AssignmentID && msg.Event.Kind == "attention_required" {
+			count++
+		}
+	}
+	if count != 1 || b.transitions.Load() != 0 {
+		t.Fatal("exception delivery not deduplicated", count)
+	}
+	// Final integration retains its original Lead delivery event.
+	e := r.Snapshot()
+	final := d
+	final.Integration = e.Assignment.Task
+	for range 2 {
+		if err := svc.collaborationDeliveryReady(t.Context(), final, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state, _ = svc.store.LoadRoom()
+	count = 0
+	for _, msg := range state.Messages {
+		if msg.Event != nil && msg.Event.Kind == "delivery_ready" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatal("final delivery lost or duplicated", count)
+	}
+	m.mu.Lock()
+	control, _ := m.loadCollaborationControl(req.RoomIdentity)
+	control.Paused = true
+	err := m.saveCollaborationControl(control)
+	m.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = m.dispatchCollaboration(t.Context(), req.RoomIdentity); err != nil {
+		t.Fatal(err)
+	}
+	if b.transitions.Load() != 0 {
+		t.Fatal("global pause bypassed")
+	}
+}
+
+func TestCollaborationAutomaticSlowPeerBudget(t *testing.T) {
+	m, svc, req, first, d, slow := automaticRoomFixture(t)
+	deliverAutomaticRoom(t, first, slow, false)
+	if err := first.AdvanceAutomatic(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	slow.readWait.Store(true)
+	assignment := first.Snapshot().Assignment
+	assignment.ID = strings.Repeat("f", 32)
+	assignment.Worker.MembershipID = strings.Repeat("a", 32)
+	assignment.Task.NativeID = "parallel"
+	b := &automaticRoomBackend{codeInputBackend: &codeInputBackend{task: assignment.Task, base: slow.base, commit: slow.commit}, facts: slow.facts}
+	code := &collaboration.CodeServices{Bindings: d.CodePolicy.Bindings, Facts: b.facts, Authority: b, Repository: b, Reviews: b, Directory: t.TempDir(), BindingID: "parallel-auto-binding", MergeCommit: true, Closure: codeapi.ClosureGates{TargetProtection: true, SafeTaskCompletion: true}, ManagedWrites: true, Merges: &m.codeMerges}
+	second, err := collaboration.NewRunner(d, collaboration.Execution{Version: 2, Assignment: assignment, StartID: strings.Repeat("b", 32), Phase: "reserved"}, b.facts, nil, nil, collaboration.ExecutionHost{Code: code, SharedFacts: true,
+		Save:    func(e collaboration.Execution) error { return m.saveCollaborationExecution(req.RoomIdentity, e) },
+		Handoff: func(context.Context, collaboration.Execution) (uint64, error) { return 18, nil }, Start: func(context.Context) error { return nil }, Settle: func(context.Context) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = second.Close(context.Background()) })
+	svc.addCollaborationExecution(second)
+	if err = second.Begin(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err = second.Publish(t.Context(), "auto-room-publish", second.Worker(), second.Snapshot().Revision, collaboration.PublishInput{ExpectedHead: codeapi.VersionRef{Repository: d.CodePolicy.Epic.Repository, ID: b.commit}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = second.Review(t.Context(), "auto-room-review", second.Worker(), second.Snapshot().Revision, collaboration.ReviewInput{PublicationID: "auto-room-publish", Title: "Parallel change", Body: "Author evidence"}); err != nil {
+		t.Fatal(err)
+	}
+	deliverAutomaticRoom(t, second, b, false)
+	start := time.Now()
+	err = m.advanceCollaborationAutomatic(t.Context(), req.RoomIdentity, &collaborationDispatcher{})
+	if err == nil || time.Since(start) > 8*time.Second {
+		t.Fatal("slow task escaped bounded step", err, time.Since(start))
+	}
+	if b.transitions.Load() != 1 || slow.merges.Load() != 0 {
+		t.Fatal("slow peer starved an independent task")
+	}
+	slow.readWait.Store(false)
+}
+
+func TestCollaborationAutomaticDurableHostControls(t *testing.T) {
+	m, _, req, r, _, b := automaticRoomFixture(t)
+	deliverAutomaticRoom(t, r, b, false)
+	for _, kind := range []string{"pause", "stop", "pending", "end"} {
+		m.mu.Lock()
+		c, err := m.loadCollaborationControl(req.RoomIdentity)
+		c.Paused, c.Ended, c.Pending, c.Stopped = false, false, "", nil
+		switch kind {
+		case "pause":
+			c.Paused = true
+		case "stop":
+			c.Stopped = []taskapi.TaskRef{r.Snapshot().Assignment.Task}
+		case "pending":
+			c.Pending = "original-pending-control"
+		case "end":
+			c.Ended = true
+		}
+		if err == nil {
+			err = m.saveCollaborationControl(c)
+		}
+		m.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = m.dispatchCollaboration(t.Context(), req.RoomIdentity); err != nil {
+			t.Fatal(kind, err)
+		}
+		if b.transitions.Load() != 0 || b.merges.Load() != 0 || b.completions.Load() != 0 {
+			t.Fatal("durable host control bypassed", kind)
+		}
+	}
+}

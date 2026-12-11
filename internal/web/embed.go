@@ -16,6 +16,7 @@ import "embed"
 //go:embed assets/avatars.mjs
 //go:embed assets/brand-mark.svg
 //go:embed assets/client.mjs
+//go:embed assets/collaboration-links.mjs
 //go:embed assets/confirmation.mjs
 //go:embed assets/date-time-picker.mjs
 //go:embed assets/dialogs.mjs
@@ -30,6 +31,7 @@ import "embed"
 //go:embed assets/features/collaboration-graph.mjs
 //go:embed assets/features/collaboration-presentation.mjs
 //go:embed assets/features/collaboration-topology.mjs
+//go:embed assets/features/collaboration-viewer.mjs
 //go:embed assets/features/collaboration.mjs
 //go:embed assets/features/composer-actions.mjs
 //go:embed assets/features/computer-settings.mjs
@@ -51,6 +53,7 @@ import "embed"
 //go:embed assets/features/gmail-settings.mjs
 //go:embed assets/features/human-read.mjs
 //go:embed assets/features/inbox.mjs
+//go:embed assets/features/interaction-cards/collaboration-operation.mjs
 //go:embed assets/features/interaction-cards/collaboration-startup.mjs
 //go:embed assets/features/interaction-cards/connection.mjs
 //go:embed assets/features/interaction-cards/controls.mjs

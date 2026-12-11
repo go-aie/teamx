@@ -77,7 +77,7 @@ func TestCollaborationDefaultCodePolicyAuthenticatedCLI(t *testing.T) {
 	}
 	before := len(m.index.Rooms)
 	out.Reset()
-	if err := runCollaborationCLI(t.Context(), []string{"launch", "--id", "default-code-cli"}, bytes.NewReader(raw), &out, io.Discard, env); err == nil {
+	if err := runCollaborationCLI(t.Context(), []string{"launch", "--id", "default-code-cli"}, bytes.NewReader(launchImmediateSelection(t, in.collaborationSelection)), &out, io.Discard, env); err == nil {
 		t.Fatal("CLI launched an unsupported code workflow")
 	}
 	if len(m.index.Rooms) != before {

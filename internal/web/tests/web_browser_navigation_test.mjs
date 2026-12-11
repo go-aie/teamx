@@ -118,3 +118,14 @@ test("startup does not record intermediate phone layouts and scope changes disca
   ui.scope = "other-operator"; ui.route = "chat-B"; await ui.sync();
   await ui.back(); assert.equal(ui.route, "list"); assert.deepEqual(ui.visits, ["list"]);
 });
+
+test('a feature URL follows the asynchronous parent landing and rejects an obsolete view',async()=>{
+ const ui=fixture();ui.navigation.mount();
+ await ui.open('task');await ui.open('review');
+ const writes=[],replace=ui.history.replaceState;
+ ui.history.replaceState=(state,title,url)=>{replace(state,title,url);if(url!==undefined)writes.push({url,index:ui.history.index});};
+ ui.layers.pop();ui.navigation.sync();ui.navigation.replaceURL('/#assignment');await settle();
+ assert.deepEqual(writes,[{url:'/#assignment',index:1}]);
+ ui.layers.pop();ui.navigation.sync();ui.navigation.replaceURL('/',()=>false);await settle();
+ assert.equal(ui.history.index,0);assert.equal(writes.length,1);
+});

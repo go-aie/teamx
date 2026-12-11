@@ -6,18 +6,20 @@ import {createCollaborationStartupCard} from '../assets/features/interaction-car
 import {interactionView} from '../assets/features/interaction-view.mjs';
 
 const ref=id=>({provider:'scion',instance:'https://scion.example',scope:'org/repo',native_id:id});
-const operation=()=>({schema:1,operation_id:'launch-one',room_id:'source',room_instance:'instance',agent_id:'agent',membership_id:'member',source_seq:7,source_author:{kind:'human',id:'tester'},created_at:'2026-12-11T01:00:00Z',version:1,status:'waiting',
- initial:{source_seq:7,root:ref('1')},selection:{delivery_mode:'code',root:ref('1'),integration:ref('2'),target_branch:'main',max_parallel_workers:3},tasks:[{ref:ref('1'),kind:'epic',title:'Epic'},{ref:ref('2'),kind:'task',title:'Final'}],preflight:{missing:['target_protection_unsupported']}});
+const operation=()=>({schema:2,operation_id:'launch-one',room_id:'source',room_instance:'instance',agent_id:'agent',membership_id:'member',source_seq:7,source_author:{kind:'human',id:'tester'},created_at:'2026-12-11T01:00:00Z',version:1,status:'waiting',
+ initial:{source_seq:7,root:ref('1')},selection:{delivery_mode:'code',subtask_merge_mode:'lead_review',root:ref('1'),integration:ref('2'),target_branch:'main',max_parallel_workers:3},tasks:[{ref:ref('1'),kind:'epic',title:'Epic'},{ref:ref('2'),kind:'task',title:'Final'}],preflight:{missing:['target_protection_unsupported']}});
 
-async function harness(request){
+async function harness(request,op=operation()){
  const ui=await launch(fixture()),busy=new Set(),errors=new Map(),accepted=[],opened=[];
  let generation=0;
- const scope={generation:()=>generation,current:g=>g===generation,busy:id=>busy.has(id),observationFailed:()=>false,error:id=>errors.get(id),begin:id=>busy.add(id),end:id=>busy.delete(id),setError:(id,e)=>errors.set(id,e)};
+ const scope={generation:()=>generation,current:g=>g===generation,busy:id=>busy.has(id),observationFailed:()=>false,error:id=>errors.get(id),begin:id=>busy.add(id),end:id=>busy.delete(id),clearError:id=>errors.delete(id),setError:(id,e)=>errors.set(id,e)};
  const context={env:{document:ui.document,request},runtime:{state:{catalog:{service_epoch:'manager'}},refresh:async()=>{}},scope,actions:{identity:op=>({room_id:op.room_id,room_instance:op.room_instance,service_epoch:'runtime',caller:{kind:'human',id:'tester'},operation_id:op.operation_id}),accept:receipt=>accepted.push(receipt),reconcile:async()=>{},openCollaboration:r=>opened.push(r)}};
- const card=createCollaborationStartupCard(context,operation()),element=card.element;
+ const card=createCollaborationStartupCard(context,op),element=card.element;
  const settings=element.children.find(n=>n.tag==='details'),controls=element.children.find(n=>n.className==='platform-connect-actions');
  const fields=settings.children.filter(n=>n.tag==='label').map(n=>n.children[0]);fields[3].reportValidity=()=>true;
- return {card,element,settings,fields,start:controls.children[0],cancel:controls.children[1],open:controls.children[2],accepted,opened,errors,leave:()=>generation++};
+ const mergeOptions=element.children.find(n=>n.tag==='fieldset'),radios=mergeOptions.children.filter(n=>n.tag==='label').map(n=>n.children[0]);
+ const choose=async value=>{for(const input of radios)input.checked=input.value===value;await radios.find(input=>input.checked).emit('input');};
+ return {card,element,settings,fields,mergeOptions,radios,choose,start:controls.children[0],cancel:controls.children[1],open:controls.children[2],accepted,opened,errors,leave:()=>generation++};
 }
 
 test('startup card shows delivery decisions and submits the original version under human manager identity',async()=>{
@@ -25,17 +27,17 @@ test('startup card shows delivery decisions and submits the original version und
  const h=await harness((path,body)=>{calls.push({path,body});return new Promise(r=>resolve=r);});
  assert.equal(interactionView(operation()).operationType,'collaboration');
  assert.match(h.element.children[2].textContent,/Review.*专属 Epic/);assert.match(h.element.children[3].textContent,/main.*由你确认/);
- assert.match(h.element.children[5].textContent,/暂不可启动/);
+ assert.match(h.element.children[6].textContent,/暂不可启动/);
  await h.start.emit('click');await h.start.emit('click');assert.equal(calls.length,1,'double-click must not start twice');
  assert.equal(calls[0].path,'/v1/collaboration/startup-confirm');
- assert.deepEqual(calls[0].body,{room_id:'source',room_instance:'instance',service_epoch:'manager',caller:{kind:'human',id:'tester'},operation_id:'launch-one',version:1,delivery_mode:'code',target_branch:'main',integration:ref('2'),max_parallel_workers:3});
+ assert.deepEqual(calls[0].body,{room_id:'source',room_instance:'instance',service_epoch:'manager',caller:{kind:'human',id:'tester'},operation_id:'launch-one',version:1,delivery_mode:'code',target_branch:'main',subtask_merge_mode:'lead_review',integration:ref('2'),max_parallel_workers:3});
  resolve({...operation(),version:3,status:'completed',launch:{room:{room_id:'result',room_instance:'result-instance'}}});await settle();
  h.card.update(h.accepted[0]);assert.equal(h.start.hidden,true);assert.equal(h.open.hidden,false);await h.open.emit('click');assert.equal(h.opened[0].room_id,'result');
 });
 
 test('adjusting delivery scope is an explicit human choice and cannot retain a hidden target',async()=>{
  const calls=[];const h=await harness(async(path,body)=>{calls.push({path,body});throw Error('original operation unavailable');});
- h.fields[0].value='non_code';await h.fields[0].emit('input');assert.equal(h.fields[1].parentElement.hidden,true);assert.equal(h.element.children[5].textContent,'');
+ h.fields[0].value='non_code';await h.fields[0].emit('input');assert.equal(h.fields[1].parentElement.hidden,true);assert.equal(h.element.children[6].textContent,'');
  await h.start.emit('click');await settle();assert.equal(calls[0].body.delivery_mode,'non_code');assert.equal(calls[0].body.target_branch,'');
  assert.match(h.errors.get('launch-one'),/original operation unavailable/);
 });
@@ -49,4 +51,76 @@ test('cancellation and late receipts preserve the original operation without tou
  let resolve;const calls=[];const h=await harness((path,body)=>{calls.push({path,body});return new Promise(r=>resolve=r);});
  await h.cancel.emit('click');assert.equal(calls[0].path,'/v1/collaboration/startup-cancel');assert.equal(calls[0].body.operation_id,'launch-one');
  h.leave();resolve({...operation(),status:'cancelled',version:2});await settle();assert.equal(h.accepted.length,0);
+});
+
+test('the resolved default is visible outside settings; polling preserves an explicit choice on the same ID',async()=>{
+ const calls=[],h=await harness(async(path,body)=>{calls.push(body);throw Error('reply lost');});
+ assert.equal(h.settings.open,false);assert.equal(h.mergeOptions.hidden,false);
+ assert.equal(h.radios[0].checked,true);assert.equal(h.radios[1].checked,false);
+ assert.equal(h.mergeOptions.children[0].textContent,'子任务合入方式');
+ await h.choose('auto');h.card.update(operation());assert.equal(h.radios[1].checked,true);
+ await h.start.emit('click');await settle();await h.start.emit('click');await settle();
+ assert.equal(calls.length,2);assert.deepEqual(calls[0],calls[1]);assert.equal(calls[0].subtask_merge_mode,'auto');
+ assert.equal(calls[0].operation_id,'launch-one');assert.equal(calls[0].version,1);
+});
+
+test('explicit natural-language selection renders the saved mode and the actual automatic preflight refusal',async()=>{
+ const op=operation();op.initial.subtask_merge_mode=op.selection.subtask_merge_mode='auto';
+ op.preflight={summary:{subtask_merge_mode:'auto'},missing:['automatic_subtask_merge_unavailable']};
+ const h=await harness(async()=>{throw Object.assign(Error('The selected code workflow cannot launch.'),{code:'code_policy_unsupported',codePreflight:op.preflight});},op);
+ assert.equal(h.radios[1].checked,true);assert.match(h.element.children[2].textContent,/自测后自动合入/);
+ assert.match(h.element.children[6].textContent,/自动合入暂不可用/);
+ await h.start.emit('click');await settle();assert.match(h.errors.get(op.operation_id),/自动合入暂不可用.*尚未开始协作/);
+ await h.choose('lead_review');assert.equal(h.element.children[6].textContent,'');assert.equal(h.errors.has(op.operation_id),false);
+});
+
+test('a changed choice uses the returned preflight reasons instead of the original strict-mode report',async()=>{
+ const h=await harness(async()=>{throw Object.assign(Error('workflow unsupported'),{code:'code_policy_unsupported',codePreflight:{missing:['automatic_subtask_merge_unavailable','new_platform_gate']}});});
+ await h.choose('auto');await h.start.emit('click');await settle();
+ assert.match(h.errors.get('launch-one'),/自动合入暂不可用.*new_platform_gate/);
+ assert.doesNotMatch(h.errors.get('launch-one'),/原子保护/);
+});
+
+test('legacy cards keep strict semantics and omit the new confirmation field',async()=>{
+ const op=operation();op.schema=1;delete op.selection.subtask_merge_mode;
+ const calls=[],h=await harness(async(_,body)=>{calls.push(body);return {...op,version:2,status:'accepted'};},op);
+ assert.equal(h.radios[0].checked,true);assert.equal(h.radios.every(input=>input.disabled),true);
+ assert.match(h.mergeOptions.children.at(-1).textContent,/旧启动卡片.*评审后合入/);
+ await h.start.emit('click');await settle();assert.equal('subtask_merge_mode' in calls[0],false);
+ h.card.update(h.accepted[0]);await h.start.emit('click');await settle();assert.equal(calls[1].operation_id,op.operation_id);
+ assert.equal('subtask_merge_mode' in calls[1],false);
+});
+
+test('accepted mode is frozen across retry and completed summaries still describe the saved choice',async()=>{
+ const op=operation();op.status='accepted';op.selection.subtask_merge_mode='auto';
+ const calls=[],h=await harness(async(_,body)=>{calls.push(body);return {...op,status:'completed',version:2};},op);
+ assert.equal(h.radios.every(input=>input.disabled),true);assert.equal(h.radios[1].checked,true);
+ await h.start.emit('click');await settle();assert.equal(calls[0].subtask_merge_mode,'auto');assert.equal(calls[0].operation_id,op.operation_id);
+ h.card.update(h.accepted[0]);assert.equal(h.radios[1].checked,true);assert.equal(h.start.hidden,true);
+});
+
+test('full policies keep their mode and show existing final authorization for the accurate target',async()=>{
+ const op=operation();op.selection.target_branch='release';
+ op.initial.code_policy=op.selection.code_policy={version:2,subtask_merge_mode:'lead_review',target:{name:'release'},authorization:{merge_final:true}};
+ const h=await harness(async()=>{},op);
+ assert.equal(h.radios.every(input=>input.disabled),true);assert.equal(h.fields[0].disabled,true);assert.equal(h.fields[1].disabled,true);
+ assert.match(h.element.children[3].textContent,/release.*合入已授权/);assert.doesNotMatch(h.element.children[3].textContent,/由你确认/);
+});
+
+test('preflight authorization is displayed only for its original final target',async()=>{
+ const op=operation();op.preflight.summary={target:{name:'main'},authorization:{merge_final:true}};
+ const h=await harness(async()=>{},op);assert.match(h.element.children[3].textContent,/main.*合入已授权/);
+ h.fields[1].value='release';await h.fields[1].emit('input');assert.match(h.element.children[3].textContent,/release.*由你确认/);
+});
+
+for(const mode of ['non_code','task_branch'])test(`${mode} hides merge options and sends no code strategy`,async()=>{
+ const calls=[],h=await harness(async(_,body)=>{calls.push(body);throw Error('fixture');});
+ await h.choose('auto');h.fields[0].value=mode;await h.fields[0].emit('input');assert.equal(h.mergeOptions.hidden,true);
+ await h.start.emit('click');await settle();assert.equal('subtask_merge_mode' in calls[0],false);assert.equal(calls[0].target_branch,'');
+});
+
+test('missing saved schema-2 mode cannot silently become the default on confirmation',async()=>{
+ const op=operation();delete op.selection.subtask_merge_mode;let writes=0;
+ const h=await harness(async()=>{writes++;},op);await h.start.emit('click');await settle();
+ assert.equal(writes,0);assert.match(h.element.children.at(-1).textContent,/合入方式不可用/);
 });

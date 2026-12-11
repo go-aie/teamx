@@ -106,7 +106,10 @@ try:
         report['status']='passed'
         raise SystemExit(0)
     if q.get('code_workflow'):
-        from collaboration_code_archive_real import run
+        if q.get('merge_mode'):
+            from collaboration_merge_m4_real import run
+        else:
+            from collaboration_code_archive_real import run
         run(globals())
         report['status']='passed'
         raise SystemExit(0)

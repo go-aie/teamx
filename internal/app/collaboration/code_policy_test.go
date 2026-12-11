@@ -20,7 +20,7 @@ func codePolicyFixture() (Definition, CodeCapabilities) {
 	bindings := codeapi.Bindings{Task: codeapi.TaskBinding{Provider: root.Provider, Instance: root.Instance, Scope: root.Scope, Access: access},
 		Repository: codeapi.RepositoryBinding{Repository: repo, Kind: "git", Access: access},
 		Review:     codeapi.ReviewBinding{Provider: "reviews", Instance: "review-store", Scope: "review-space", Repository: repo, Access: access}}
-	p := &CodePolicy{Version: CodePolicyVersion, Bindings: bindings, Target: codeapi.BranchRef{Repository: repo, Name: "main"}, Epic: codeapi.BranchRef{Repository: repo, Name: "epics/unique"}, TaskBranchPrefix: "tasks/unique/", Strategy: codeapi.MergeCommit,
+	p := &CodePolicy{Version: CodePolicyVersion, SubtaskMergeMode: SubtaskMergeLeadReview, Bindings: bindings, Target: codeapi.BranchRef{Repository: repo, Name: "main"}, Epic: codeapi.BranchRef{Repository: repo, Name: "epics/unique"}, TaskBranchPrefix: "tasks/unique/", Strategy: codeapi.MergeCommit,
 		Authorization: CodeAuthorization{Source: source, SourceSeq: 7, HumanID: "human", CreateEpic: true, MergeEpic: true}}
 	d := Definition{Version: CodeDefinitionVersion, CodePolicy: p, ID: "launch", Source: source, SourceSeq: 7, Root: root, Integration: root, Tasks: []taskapi.TaskRef{root}, Lead: identity.MemberIdentity{RoomIdentity: source, AgentID: "lead", MembershipID: "member"}, MaxParallelWorkers: 3, BranchScope: []string{"tasks/unique/*"}, OperationScope: []string{"code-workflow"}}
 	return d, CodeCapabilities{Bindings: bindings, TaskAuthority: true, Repository: true, Reviews: true, MergeCommit: true, Closure: codeapi.ClosureGates{TargetProtection: true, SafeTaskCompletion: true}, ManagedWrites: true}

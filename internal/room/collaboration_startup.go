@@ -33,6 +33,7 @@ type collaborationStartup struct {
 }
 
 type collaborationStartupRequest struct {
+	SubtaskMergeMode collaboration.SubtaskMergeMode `json:"subtask_merge_mode,omitempty"`
 	ServiceInfo
 	Caller             Caller                  `json:"caller"`
 	OperationID        string                  `json:"operation_id"`
@@ -60,7 +61,7 @@ func (m *roomManager) checkCollaborationStartupIntentLocked(req collaborationCre
 			continue
 		}
 		if s.ID != req.CreateID || s.Status == "waiting" || s.Status == "cancelled" {
-			return &requestDiagnostic{cause: ErrConflict, Reason: "startup_confirmation_required", Outcome: "not_applied", OperationID: s.ID, Message: "请在原协作启动卡片中确认交付范围；取消后需要新的明确启动请求。", Hint: "Use the original startup card. Do not change IDs or omit confirm_start to bypass the human decision."}
+			return &requestDiagnostic{cause: ErrConflict, Reason: "startup_confirmation_required", Outcome: "not_applied", OperationID: s.ID, Message: "请在原协作启动卡片中确认交付范围；取消后需要新的明确启动请求。", Hint: "Use the original startup card. Do not change IDs, omit confirm_start or set start_immediately to bypass the human decision."}
 		}
 		if err := m.checkCollaborationStartupOwnerLocked(s); err != nil {
 			return err
@@ -103,7 +104,7 @@ func (m *roomManager) readCollaborationStartupLocked(id string) (collaborationSt
 	if err := readSnapshot(m.collaborationStartupPath(id), &s, 512<<10); err != nil {
 		return s, err
 	}
-	if s.Schema != 1 || s.ID != id || s.Version == 0 || s.SourceSeq == 0 || s.CreatedAt.IsZero() || s.SourceAuthor.Kind != "human" || !validText(s.SourceAuthor.ID) || !safeMembershipID(s.MembershipID) || s.Initial.Source != s.RoomIdentity || s.Initial.SourceSeq != s.SourceSeq || s.Selection.Source != s.RoomIdentity || s.Selection.SourceSeq != s.SourceSeq {
+	if s.validateMergeFormat() != nil || s.ID != id || s.Version == 0 || s.SourceSeq == 0 || s.CreatedAt.IsZero() || s.SourceAuthor.Kind != "human" || !validText(s.SourceAuthor.ID) || !safeMembershipID(s.MembershipID) || s.Initial.Source != s.RoomIdentity || s.Initial.SourceSeq != s.SourceSeq || s.Selection.Source != s.RoomIdentity || s.Selection.SourceSeq != s.SourceSeq {
 		return s, ErrInvalid
 	}
 	if s.Selection.Root != s.Initial.Root || s.Selection.PlatformID != s.Initial.PlatformID || s.Selection.PlatformVersion != s.Initial.PlatformVersion {
@@ -116,7 +117,29 @@ func (m *roomManager) readCollaborationStartupLocked(id string) (collaborationSt
 	}
 	return s, nil
 }
+
+func (s collaborationStartup) validateMergeFormat() error {
+	if s.Schema != 1 && s.Schema != 2 {
+		return ErrVersion
+	}
+	for _, in := range []collaborationSelection{s.Initial, s.Selection} {
+		if _, err := collaborationMergeModeInput(in); err != nil {
+			return err
+		}
+		if s.Schema == 1 && (in.SubtaskMergeMode != "" || in.CodePolicy != nil && in.CodePolicy.Version != 1) {
+			return ErrVersion
+		}
+	}
+	if s.Schema == 2 && (s.Selection.DeliveryMode == "" || s.Selection.DeliveryMode == "code" && !s.Selection.SubtaskMergeMode.Valid()) {
+		return ErrInvalid
+	}
+	return nil
+}
+
 func (m *roomManager) saveCollaborationStartupLocked(s collaborationStartup) error {
+	if err := s.validateMergeFormat(); err != nil {
+		return err
+	}
 	if err := m.store.check(true); err != nil {
 		return err
 	}
@@ -156,6 +179,9 @@ func (m *roomManager) collaborationStartupsLocked(room RoomIdentity, humanID str
 func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req collaborationConversationRequest, human Caller) (any, error) {
 	in := req.Input
 	in.Source = req.RoomIdentity
+	if _, err := collaborationMergeModeInput(in); err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	err := m.checkCollaborationHuman(m.epoch, human)
 	if err == nil {
@@ -176,6 +202,10 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 		return nil, err
 	}
 	if err := m.checkCollaborationStartupIntentLocked(collaborationCreateRequest{CreateID: req.OperationID, Caller: human, collaborationSelection: in}); err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	if err := m.checkCollaborationLaunchIntent(collaborationCreateRequest{CreateID: req.OperationID, Caller: human, collaborationSelection: in}); err != nil {
 		m.mu.Unlock()
 		return nil, err
 	}
@@ -230,7 +260,14 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 		selection.DeliveryMode = "code"
 		selection.TargetBranch = selection.CodePolicy.Target.Name
 	}
-	s := collaborationStartup{Schema: 1, MemberIdentity: owner, ID: req.OperationID, SourceAuthor: human.Author, SourceSeq: in.SourceSeq, CreatedAt: time.Now().UTC(), Version: 1, Status: "waiting", Initial: in, Selection: selection, Tasks: preview.Tasks}
+	if selection.DeliveryMode == "code" {
+		mode, err := collaborationMergeModeInput(selection)
+		if err != nil {
+			return nil, err
+		}
+		selection.SubtaskMergeMode = mode
+	}
+	s := collaborationStartup{Schema: 2, MemberIdentity: owner, ID: req.OperationID, SourceAuthor: human.Author, SourceSeq: in.SourceSeq, CreatedAt: time.Now().UTC(), Version: 1, Status: "waiting", Initial: in, Selection: selection, Tasks: preview.Tasks}
 	if resolved, e := m.resolveCollaborationDefaults(ctx, selection, human, epoch); e == nil && resolved.CodePolicy != nil {
 		report, e := m.inspectCollaborationCode(ctx, resolved, human, epoch)
 		if e == nil {
@@ -251,6 +288,9 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 		return nil, err
 	}
 	if err := m.checkCollaborationStartupIntentLocked(collaborationCreateRequest{CreateID: req.OperationID, Caller: human, collaborationSelection: in}); err != nil {
+		return nil, err
+	}
+	if err := m.checkCollaborationLaunchIntent(collaborationCreateRequest{CreateID: req.OperationID, Caller: human, collaborationSelection: in}); err != nil {
 		return nil, err
 	}
 	if err := m.saveCollaborationStartupLocked(s); err != nil {
@@ -324,6 +364,10 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 		return nil, ErrIdentity
 	}
 	selection := s.Selection
+	if req.SubtaskMergeMode != "" && (!req.SubtaskMergeMode.Valid() || s.Schema == 1 && req.SubtaskMergeMode != collaboration.SubtaskMergeLeadReview) {
+		m.mu.Unlock()
+		return nil, invalidField("subtask_merge_mode", "旧启动卡片仅支持评审后合入；新卡片可选择 auto 或 lead_review。")
+	}
 	if s.Status == "waiting" {
 		if selection.CodePolicy != nil && (req.DeliveryMode != "" && req.DeliveryMode != "code" || req.TargetBranch != selection.CodePolicy.Target.Name) {
 			m.mu.Unlock()
@@ -331,6 +375,24 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 		}
 		if req.DeliveryMode != "" {
 			selection.DeliveryMode = req.DeliveryMode
+		}
+		if s.Schema == 2 {
+			if req.SubtaskMergeMode != "" {
+				selection.SubtaskMergeMode = req.SubtaskMergeMode
+			} else if selection.DeliveryMode != "code" {
+				selection.SubtaskMergeMode = ""
+			}
+			if selection.DeliveryMode == "code" {
+				mode, err := collaborationMergeModeInput(selection)
+				if err != nil {
+					m.mu.Unlock()
+					return nil, err
+				}
+				selection.SubtaskMergeMode = mode
+			}
+		} else if req.SubtaskMergeMode != "" && selection.DeliveryMode != "code" {
+			m.mu.Unlock()
+			return nil, ErrRequest
 		}
 		selection.TargetBranch = req.TargetBranch
 		if req.Integration != (taskapi.TaskRef{}) {
@@ -353,7 +415,7 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 			m.mu.Unlock()
 			return nil, ErrRequest
 		}
-	} else if req.DeliveryMode != "" && req.DeliveryMode != selection.DeliveryMode || req.TargetBranch != selection.TargetBranch || req.Integration != (taskapi.TaskRef{}) && req.Integration != selection.Integration || req.MaxParallelWorkers != 0 && req.MaxParallelWorkers != selection.MaxParallelWorkers {
+	} else if req.SubtaskMergeMode != "" && req.SubtaskMergeMode != selection.SubtaskMergeMode && !(s.Schema == 1 && req.SubtaskMergeMode == collaboration.SubtaskMergeLeadReview && selection.DeliveryMode == "code") || req.DeliveryMode != "" && req.DeliveryMode != selection.DeliveryMode || req.TargetBranch != selection.TargetBranch || req.Integration != (taskapi.TaskRef{}) && req.Integration != selection.Integration || req.MaxParallelWorkers != 0 && req.MaxParallelWorkers != selection.MaxParallelWorkers {
 		m.mu.Unlock()
 		return nil, ErrConflict
 	}
@@ -361,6 +423,12 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 	resolved, err := m.resolveCollaborationDefaults(ctx, selection, req.Caller, req.ServiceEpoch)
 	if err != nil {
 		return nil, err
+	}
+	if s.Schema == 1 && selection.CodePolicy == nil && resolved.CodePolicy != nil {
+		// This is the original strict intent, not a new-mode launch. Keep its
+		// saved selection readable as schema 1 and never rewrite an old policy.
+		resolved.CodePolicy.Version = 1
+		resolved.CodePolicy.SubtaskMergeMode = ""
 	}
 	if resolved.CodePolicy != nil {
 		report, e := m.inspectCollaborationCode(ctx, resolved, req.Caller, req.ServiceEpoch)
