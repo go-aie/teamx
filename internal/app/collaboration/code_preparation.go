@@ -852,6 +852,21 @@ func (r *Runner) stopCode(ctx context.Context, ids ...string) error {
 		_ = r.save()
 		return rejected(codeapi.ErrUnsupported, "code_merge_completion_pending", "merge", "Code is merged; preserve the original responsibility for result verification and official closure. Do not release or reacquire it.", "")
 	}
+	if r.record.publicationPending() || r.record.reviewPending() || r.record.codeTransitionPending() || r.record.unresolvedMerge() != nil {
+		_ = r.save()
+		return taskapi.ErrOutcomeUnknown
+	}
+	// Stop owns recovery after StopRequested: ordinary reconcile deliberately
+	// cannot reopen this execution. Inspect the original authority without
+	// replaying an acquire, heartbeat or uncertain release.
+	if r.record.Claim != "" || r.record.PendingID != "" {
+		if err := r.settleCodeStopAuthority(ctx); err != nil {
+			return err
+		}
+		if r.record.Phase == "released" {
+			return nil
+		}
+	}
 	if r.record.Claim == "" && r.record.PendingID == "" {
 		r.record.Phase = "released"
 		return r.save()
@@ -878,6 +893,43 @@ func (r *Runner) stopCode(ctx context.Context, ids ...string) error {
 	r.record.Phase = "released"
 	r.record.PendingID = ""
 	r.record.PendingAction = ""
+	r.record.Error = ""
+	return r.save()
+}
+
+// Called with mu and controlMu held, after physical settlement and inspection
+// of outstanding code writes. Ended is responsibility settlement, not success
+// of a release request or task completion.
+func (r *Runner) settleCodeStopAuthority(ctx context.Context) error {
+	pending := r.record.PendingAction
+	if pending != "" && pending != "acquire" && pending != "maintain" && pending != "release_responsibility" || r.record.PendingID != "" && pending == "" {
+		return taskapi.ErrOutcomeUnknown
+	}
+	use, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	o, err := r.host.Code.Authority.Observe(use, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: r.record.Claim, AcquireRequestID: taskapi.RequestID(r.record.StartID)})
+	if err != nil {
+		return err
+	}
+	if o.Task != r.assignment.Task || o.ClaimRef == "" || r.record.Claim != "" && o.ClaimRef != r.record.Claim || !freshCode(o.ObservedAt) {
+		return taskapi.ErrOutcomeUnknown
+	}
+	if o.Responsibility == taskapi.ResponsibilityEnded {
+		r.record.Authority = &o
+		r.record.Claim = o.ClaimRef
+		r.record.PendingID, r.record.PendingAction = "", ""
+		r.record.Phase, r.record.Error = "released", ""
+		return r.save()
+	}
+	// An uncertain release must never be issued a second time. A held grant
+	// does not establish that the original request was not applied.
+	if pending == "release_responsibility" {
+		return taskapi.ErrOutcomeUnknown
+	}
+	if err := r.acceptAuthority(o); err != nil {
+		return err
+	}
+	r.record.PendingID, r.record.PendingAction = "", ""
 	return r.save()
 }
 

@@ -112,7 +112,15 @@ func (a *retainedClaimAuthority) Observe(ctx context.Context, q taskapi.InspectR
 	}
 	now := time.Now().UTC()
 	o := taskapi.AuthorityObservation{Task: q.Task, ClaimRef: q.ClaimRef, Fact: got.Fact, ObservedAt: now, Responsibility: taskapi.ResponsibilityLost, ValidUntil: now.Add(10 * time.Second)}
-	if v.Code.Stage == "released" && got.Ownership == taskapi.Released {
+	// An expired/absent claim with no submission ends this responsibility even
+	// if the release receipt was never saved. Do not turn takeover, closure or
+	// a pending handoff into an ended observation or task completion.
+	// Inspect retains ExpiresAt only for the matching private lease; an expired
+	// matching claim is already classified Released, whereas takeover is not.
+	expiredOriginal := (got.Ownership == taskapi.Owned || got.Ownership == taskapi.Released) && !got.ExpiresAt.IsZero() && !got.ExpiresAt.After(now)
+	inactive := got.Fact != nil && got.Fact.State == taskapi.Open && got.Fact.Handoff == nil &&
+		(got.Ownership == taskapi.Released && !got.Fact.Claimed || expiredOriginal)
+	if v.Code.Stage == "released" && got.Ownership == taskapi.Released || inactive {
 		o.Responsibility = taskapi.ResponsibilityEnded
 		return o, nil
 	}

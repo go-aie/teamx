@@ -145,6 +145,9 @@ func (f *codeAuthorityFixture) rest(_ context.Context, method, path string, _ ur
 		c := *i.Claim
 		out["claim"] = map[string]any{"repo": c.Repo, "number": "7", "runId": c.RunID, "fencingToken": strconv.FormatUint(c.FencingToken, 10), "claimedAtMs": strconv.FormatInt(c.Claimed, 10), "heartbeatAtMs": strconv.FormatInt(c.Heartbeat, 10), "leaseExpiresAtMs": strconv.FormatInt(c.Expires, 10)}
 	}
+	if s := i.Submission; s != nil {
+		out["submission"] = map[string]any{"repo": s.Repo, "number": "7", "runId": s.RunID, "fencingToken": strconv.FormatUint(s.FencingToken, 10), "review": strconv.FormatInt(s.Review, 10), "revision": strconv.FormatInt(s.Revision, 10), "head": s.Head, "phase": s.Phase, "submittedAtMs": strconv.FormatInt(s.Submitted, 10), "deadlineAtMs": strconv.FormatInt(s.Deadline, 10)}
+	}
 	b, _ := json.Marshal(map[string]any{"issue": out})
 	return native.TaskHTTPResponse{Status: 200, Data: b}, nil
 }
@@ -285,6 +288,47 @@ func TestRetainedClaimLosesAdmissionBeforeCloseOnLifecycleConflict(t *testing.T)
 			}
 			if _, err := f.a.Complete(t.Context(), f.q); err == nil || f.writes != 0 {
 				t.Fatal("stale close reached native boundary", mode, err)
+			}
+		})
+	}
+}
+
+func TestRetainedClaimObservesInactiveResponsibilityForStop(t *testing.T) {
+	for _, mode := range []string{"expired", "absent", "held", "taken-over", "expired-takeover", "closed", "submission"} {
+		t.Run(mode, func(t *testing.T) {
+			f := codeAuthorityTest(t)
+			f.enter()
+			switch mode {
+			case "expired":
+				f.lease.Expires = time.Now().Add(-time.Second).UnixMilli()
+				f.lease.Heartbeat, f.lease.Claimed = f.lease.Expires-1000, f.lease.Expires-2000
+			case "absent":
+				f.issue.Claim = nil
+			case "taken-over", "expired-takeover":
+				c := f.lease
+				c.RunID, c.FencingToken = "another-run", c.FencingToken+1
+				if mode == "expired-takeover" {
+					c.Expires = time.Now().Add(-time.Second).UnixMilli()
+					c.Heartbeat, c.Claimed = c.Expires-1000, c.Expires-2000
+				}
+				f.issue.Claim = &c
+			case "closed":
+				f.issue.State, f.issue.CloseReason, f.issue.Claim = "closed", "completed", nil
+			case "submission":
+				// A bounded handoff remains responsibility, even without a claim.
+				f.issue.Claim = nil
+				f.issue.Submission = &native.TaskSubmission{Repo: f.lease.Repo, Number: f.lease.Number, RunID: f.lease.RunID, FencingToken: f.lease.FencingToken, Review: 23, Revision: 1, Head: f.q.Merge.AuthorHead.ID, Phase: "awaiting_review", Submitted: time.Now().UnixMilli(), Deadline: time.Now().Add(time.Minute).UnixMilli()}
+			}
+			o, err := f.a.Observe(t.Context(), taskapi.InspectRequest{Task: f.q.Task, ClaimRef: f.q.ClaimRef})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ended := mode == "expired" || mode == "absent"
+			if (o.Responsibility == taskapi.ResponsibilityEnded) != ended || o.Task != f.q.Task || o.ClaimRef != f.q.ClaimRef || f.writes != 0 || f.renews != 0 {
+				t.Fatal(mode, o)
+			}
+			if ended && (o.Allows(taskapi.EditCode, time.Now()) || o.Allows(taskapi.MergeReview, time.Now()) || o.Fact.State != taskapi.Open) {
+				t.Fatal("stop evidence manufactured business completion", o)
 			}
 		})
 	}
