@@ -19,7 +19,7 @@ import (
 
 // Real manager, original Execution owner, public core constructor and disk.
 // Only platform facts and the author/Lead records are synthetic.
-func collaborationOperationActionFixture(t *testing.T, final bool) (*roomManager, roomSummary, collaborationUIRequest, *collaboration.Runner) {
+func collaborationOperationActionFixture(t *testing.T, final bool, publish ...bool) (*roomManager, roomSummary, collaborationUIRequest, *collaboration.Runner) {
 	t.Helper()
 	m, room, q, _ := collaborationOperationsFixture(t)
 	m.mu.Lock()
@@ -55,17 +55,20 @@ func collaborationOperationActionFixture(t *testing.T, final bool) (*roomManager
 	control.DispatchEnabled = false
 	_ = m.saveCollaborationControl(control)
 	m.mu.Unlock()
-	r := installOperationActionRunner(t, m, room.RoomIdentity, d, e)
 	var err error
-	// Original source must be live to accept the actual durable publication.
-	source := mustSourceService(t, m, d.Source)
+	// The collaboration Room accepts durable notices and human confirmations.
+	source := mustSourceService(t, m, room.RoomIdentity)
 	if err = source.close(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	m.mu.Lock()
 	m.config.unifiedInputs = true
 	m.mu.Unlock()
-	eventLiveService(t, &eventHarness{m: m, room: roomSummary{RoomIdentity: d.Source}})
+	eventLiveService(t, &eventHarness{m: m, room: room})
+	r := installOperationActionRunner(t, m, room.RoomIdentity, d, e)
+	if len(publish) > 0 && !publish[0] {
+		return m, room, q, r
+	}
 	if err = m.syncCollaborationOperations(t.Context(), room.RoomIdentity); err != nil {
 		t.Fatal("sync notices", err)
 	}
@@ -112,7 +115,7 @@ func operationRequest(t *testing.T, m *roomManager, q collaborationUIRequest, ac
 	return collaborationOperationRequest{ServiceInfo: ServiceInfo{RoomIdentity: op.SourceRoom, ServiceEpoch: m.epoch}, Caller: humanCaller, Collaboration: op.RoomIdentity, AssignmentID: op.AssignmentID, OperationID: op.ID, NoticeKey: op.NoticeKey, NoticeSeq: op.NoticeSeq, ActionID: "action-" + action, Action: action, Basis: op.Basis}
 }
 func TestCollaborationOperationNoticePublicationRecovery(t *testing.T) {
-	m, room, q, r := collaborationOperationActionFixture(t, false)
+	m, room, _, r := collaborationOperationActionFixture(t, false)
 	e := r.Snapshot()
 	if len(e.OperationNotices) != 1 || e.OperationNotices[0].Seq == 0 || e.Version != 3 {
 		t.Fatal(e)
@@ -149,7 +152,7 @@ func TestCollaborationOperationNoticePublicationRecovery(t *testing.T) {
 	}
 	r = installOperationActionRunner(t, m, room.RoomIdentity, *base.Scope, saved)
 	// Same immutable Room event can always be retried, independent of live text.
-	receipt, err := callRoomWrite[PostReceipt](t.Context(), mustSourceService(t, m, n.Source).room, AppendRoomEvent{RoomIdentity: n.Source, Event: RoomEvent{ID: n.Key, Kind: "collaboration_action_required", OperationID: n.Key, ResultVersion: 1, ResultRef: "assignment:" + e.Assignment.ID, SourceSeq: q.BasisSourceSeq(m, t), Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: n.Text, CreatedAt: n.CreatedAt, Mentions: []MessageMention{{Start: 0, End: 1 + len([]rune(n.HumanID)), Kind: "human", ID: n.HumanID}}})
+	receipt, err := callRoomWrite[PostReceipt](t.Context(), mustSourceService(t, m, n.Source).room, AppendRoomEvent{RoomIdentity: n.Source, Event: RoomEvent{ID: n.Key, Kind: "collaboration_action_required", OperationID: n.Key, ResultVersion: 1, ResultRef: "assignment:" + e.Assignment.ID, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: n.Text, CreatedAt: n.CreatedAt, Mentions: []MessageMention{{Start: 0, End: 1 + len([]rune(n.HumanID)), Kind: "human", ID: n.HumanID}}})
 	if err != nil || receipt.Seq != n.Seq {
 		t.Fatal(receipt, err)
 	}
@@ -166,16 +169,6 @@ func TestCollaborationOperationNoticePublicationRecovery(t *testing.T) {
 	if count != 1 {
 		t.Fatal("duplicate notification", count)
 	}
-}
-func (q collaborationUIRequest) BasisSourceSeq(m *roomManager, t *testing.T) uint64 {
-	t.Helper()
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	base, err := m.readCollaborationLocked(q.RoomIdentity)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return base.Scope.SourceSeq
 }
 func mustSourceService(t *testing.T, m *roomManager, id RoomIdentity) *service {
 	t.Helper()
@@ -292,7 +285,7 @@ func TestCollaborationOperationActionBrowser(t *testing.T) {
 			m, room, q, _ := collaborationOperationActionFixture(t, true)
 			req := operationRequest(t, m, q, "authorize_final")
 			server := browserTestServer(t, m)
-			input, _ := json.Marshal(map[string]any{"source_instance": req.RoomInstance, "notice_seq": req.NoticeSeq, "room_instance": room.RoomInstance, "width": width})
+			input, _ := json.Marshal(map[string]any{"notice_seq": req.NoticeSeq, "room_instance": room.RoomInstance, "width": width})
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "node", "testdata/collaboration_operation_actions_browser.cjs", server.URL, string(input))

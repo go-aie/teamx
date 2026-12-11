@@ -122,7 +122,7 @@ func (m *roomManager) syncCollaborationExecutionOperations(ctx context.Context, 
 		}
 		prefix := "@" + v.HumanID
 		reason := map[string]string{"final_authorization": "需要你授权本次协作合入 " + v.Target.Name, "native_approval": "需要平台有权账号批准；请协调处理（你不一定拥有平台批准权限）", "operator_reconcile": "需要操作员核对原操作；不会重新合入"}[v.Kind]
-		n := collaboration.OperationNotice{Key: v.ID, Kind: v.Kind, Source: d.Source, HumanID: v.HumanID, Text: fmt.Sprintf("%s %s\n任务 #%s", prefix, reason, v.Task.NativeID), CreatedAt: time.Now().UTC()}
+		n := collaboration.OperationNotice{Key: v.ID, Kind: v.Kind, Source: id, HumanID: v.HumanID, Text: fmt.Sprintf("%s %s\n任务 #%s", prefix, reason, v.Task.NativeID), CreatedAt: time.Now().UTC()}
 		b, _ := json.Marshal(v.Basis)
 		n.Basis = string(b)
 		if err = r.SaveOperationNotice(n); err != nil {
@@ -135,15 +135,15 @@ func (m *roomManager) syncCollaborationExecutionOperations(ctx context.Context, 
 	}
 
 	for _, n := range e.OperationNotices {
-		if n.Seq != 0 {
+		if n.Seq != 0 || n.Source != id {
 			continue
 		}
-		source, er := m.operationSourceService(n.Source, n.HumanID, d.SourceSeq)
+		source, er := m.collaborationOperationService(id, n.HumanID)
 		if er != nil {
 			continue
-		} // removed/unavailable source remains visible in collaboration details
+		} // unavailable Room remains visible in collaboration details
 		prefix := "@" + n.HumanID
-		receipt, er := callRoomWrite[PostReceipt](ctx, source.room, AppendRoomEvent{RoomIdentity: n.Source, Event: RoomEvent{ID: n.Key, Kind: "collaboration_action_required", OperationID: n.Key, ResultVersion: 1, ResultRef: "assignment:" + e.Assignment.ID, SourceSeq: d.SourceSeq, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: n.Text, CreatedAt: n.CreatedAt, Mentions: []MessageMention{{Start: 0, End: len(utf16.Encode([]rune(prefix))), Kind: "human", ID: n.HumanID}}})
+		receipt, er := callRoomWrite[PostReceipt](ctx, source.room, AppendRoomEvent{RoomIdentity: n.Source, Event: RoomEvent{ID: n.Key, Kind: "collaboration_action_required", OperationID: n.Key, ResultVersion: 1, ResultRef: "assignment:" + e.Assignment.ID, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: n.Text, CreatedAt: n.CreatedAt, Mentions: []MessageMention{{Start: 0, End: len(utf16.Encode([]rune(prefix))), Kind: "human", ID: n.HumanID}}})
 		if er != nil {
 			return er
 		}
@@ -183,29 +183,21 @@ func (m *roomManager) syncCollaborationExecutionOperations(ctx context.Context, 
 	return nil
 }
 
-// Never substitute a different Room instance or human when the source is gone.
-func (m *roomManager) operationSourceService(id RoomIdentity, human string, seq uint64) (*service, error) {
+// The exact collaboration instance and frozen original human own all notices
+// after launch. Availability of the launch conversation is no longer required.
+func (m *roomManager) collaborationOperationService(id RoomIdentity, human string) (*service, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, err := m.workspaceRoom(id); err != nil {
-		return nil, err
-	}
-	state, err := readPublishedRoom(m.roomDir(id.RoomID), id)
+	entry, err := m.workspaceRoom(id)
 	if err != nil {
 		return nil, err
 	}
-	msg, err := roomHumanMessage(state, seq)
-	if err != nil || msg.Author.ID != human {
+	c, err := m.readWorkspaceRoomConfig(entry)
+	if err != nil {
+		return nil, err
+	}
+	if c.Collaboration == nil || c.Collaboration.Definition.Lead.RoomIdentity != id || c.Collaboration.Definition.CodePolicy == nil || c.Collaboration.Definition.CodePolicy.Authorization.HumanID != human {
 		return nil, ErrIdentity
-	}
-	startups, er := m.collaborationStartupsLocked(id, human)
-	if er != nil {
-		return nil, er
-	}
-	for _, s := range startups {
-		if s.SourceSeq == seq && !slices.ContainsFunc(state.Members, func(v MemberState) bool { return v.AgentID == s.AgentID && v.MembershipID == s.MembershipID }) {
-			return nil, ErrIdentity
-		}
 	}
 	svc, rt := m.runtimeServiceLocked(id)
 	if svc == nil || rt.busy {
@@ -231,7 +223,7 @@ func (m *roomManager) handleCollaborationOperation(ctx context.Context, q collab
 		return nil, ErrIdentity
 	}
 	d := c.Collaboration.Definition
-	if q.RoomIdentity != d.Source || q.Caller.ID != d.CodePolicy.Authorization.HumanID || !safeMembershipID(q.ActionID) || q.NoticeKey != q.OperationID {
+	if q.RoomIdentity != q.Collaboration || q.Caller.ID != d.CodePolicy.Authorization.HumanID || !safeMembershipID(q.ActionID) || q.NoticeKey != q.OperationID {
 		return nil, ErrIdentity
 	}
 	r := svc.collaborationExecution(q.AssignmentID)
@@ -249,7 +241,7 @@ func (m *roomManager) handleCollaborationOperation(ctx context.Context, q collab
 			return nil, ErrBusy
 		}
 	}
-	if _, err = m.operationSourceService(d.Source, q.Caller.ID, d.SourceSeq); err != nil {
+	if _, err = m.collaborationOperationService(q.Collaboration, q.Caller.ID); err != nil {
 		return nil, err
 	}
 	e := r.Snapshot()
@@ -259,7 +251,7 @@ func (m *roomManager) handleCollaborationOperation(ctx context.Context, q collab
 			notice = &e.OperationNotices[i]
 		}
 	}
-	if notice == nil || notice.Seq == 0 || notice.Seq != q.NoticeSeq || notice.Source != d.Source || notice.HumanID != q.Caller.ID {
+	if notice == nil || notice.Seq == 0 || notice.Seq != q.NoticeSeq || notice.Source != q.Collaboration || notice.HumanID != q.Caller.ID {
 		return nil, ErrIdentity
 	}
 	if q.Action != "authorize_final" && q.Action != "defer" && q.Action != "reconcile" {
@@ -352,7 +344,16 @@ func (m *roomManager) resumeCollaborationNoticeAction(ctx context.Context, id Ro
 			return err
 		}
 	case "authorize_final":
-		if e.FinalAuthorization != nil && e.FinalAuthorization.ID != a.ID {
+		if grant := e.FinalAuthorization; grant != nil {
+			if grant.ID == a.ID {
+				if a.SourceSeq != 0 && a.SourceSeq != grant.SourceSeq {
+					return ErrConflict
+				}
+				a.SourceSeq = grant.SourceSeq
+				if err = m.notifyCollaborationFinalAuthorization(ctx, targetSvc, d, e); err != nil {
+					return err
+				}
+			}
 			a.Done = true
 			return r.SaveNoticeAction(a)
 		}
@@ -364,20 +365,18 @@ func (m *roomManager) resumeCollaborationNoticeAction(ctx context.Context, id Ro
 			}
 			return operationStale()
 		}
-		source, er := m.operationSourceService(n.Source, n.HumanID, d.SourceSeq)
+		grantRoom, seq, er := m.publishCollaborationAuthorization(ctx, id, n, a, e.Assignment.ID)
 		if er != nil {
 			return er
 		}
-		// Stable original parameters and time even if the display has since changed.
-		receipt, er := callRoomWrite[PostReceipt](ctx, source.room, AppendRoomEvent{RoomIdentity: n.Source, Event: RoomEvent{ID: a.ID, Kind: "collaboration_final_authorization", OperationID: a.ID, ResultVersion: 1, ResultRef: "assignment:" + e.Assignment.ID, SourceSeq: n.Seq, Actor: Author{Kind: "human", ID: n.HumanID}}, Summary: a.Text, CreatedAt: a.CreatedAt})
-		if er != nil {
-			return er
+		if a.SourceSeq != 0 && a.SourceSeq != seq {
+			return ErrConflict
 		}
-		a.SourceSeq = receipt.Seq
+		a.SourceSeq = seq
 		if er = r.SaveNoticeAction(a); er != nil {
 			return er
 		}
-		if er = r.AuthorizeFinalMerge(ctx, a.ID, n.HumanID, a.Revision, n.Source, a.SourceSeq); er != nil {
+		if er = r.AuthorizeFinalMerge(ctx, a.ID, n.HumanID, a.Revision, grantRoom, a.SourceSeq); er != nil {
 			return er
 		}
 		if er = m.notifyCollaborationFinalAuthorization(ctx, targetSvc, d, r.Snapshot()); er != nil {
@@ -412,4 +411,38 @@ func (m *roomManager) resumeCollaborationNoticeAction(ctx context.Context, id Ro
 	m.startCollaborationDispatchLocked(id)
 	m.mu.Unlock()
 	return nil
+}
+
+// Recover a legacy published confirmation read-only. Never append to the launch
+// conversation, even when a pre-upgrade intent is resumed after a crash.
+func (m *roomManager) publishCollaborationAuthorization(ctx context.Context, id RoomIdentity, n collaboration.OperationNotice, a collaboration.NoticeAction, assignment string) (RoomIdentity, uint64, error) {
+	for _, room := range []RoomIdentity{id, n.Source} {
+		state, err := readPublishedRoom(m.roomDir(room.RoomID), room)
+		if err != nil {
+			continue
+		}
+		for _, msg := range state.Messages {
+			if msg.Event == nil || msg.Event.ID != a.ID {
+				continue
+			}
+			if msg.Event.Kind != "collaboration_final_authorization" || msg.Event.OperationID != a.ID || msg.Event.ResultRef != "assignment:"+assignment || msg.Author != (Author{Kind: "human", ID: n.HumanID}) || msg.Text != a.Text || !msg.CreatedAt.Equal(a.CreatedAt) {
+				return RoomIdentity{}, 0, ErrConflict
+			}
+			return room, msg.Seq, nil
+		}
+	}
+	// A saved sequence with no exact published event cannot be redirected.
+	if a.SourceSeq != 0 {
+		return RoomIdentity{}, 0, ErrIdentity
+	}
+	svc, err := m.collaborationOperationService(id, n.HumanID)
+	if err != nil {
+		return RoomIdentity{}, 0, err
+	}
+	noticeSeq := n.Seq
+	if n.Source != id {
+		noticeSeq = 0
+	}
+	receipt, err := callRoomWrite[PostReceipt](ctx, svc.room, AppendRoomEvent{RoomIdentity: id, Event: RoomEvent{ID: a.ID, Kind: "collaboration_final_authorization", OperationID: a.ID, ResultVersion: 1, ResultRef: "assignment:" + assignment, SourceSeq: noticeSeq, Actor: Author{Kind: "human", ID: n.HumanID}}, Summary: a.Text, CreatedAt: a.CreatedAt})
+	return id, receipt.Seq, err
 }

@@ -107,7 +107,7 @@ func (e Execution) validateCodePolicyFormat(d Definition) error {
 		return taskapi.ErrInvalid
 	}
 	for _, n := range e.OperationNotices {
-		if n.Source != d.Source || n.HumanID != d.CodePolicy.Authorization.HumanID {
+		if d.CodePolicy == nil || (n.Source != d.Source && n.Source != d.Lead.RoomIdentity) || n.HumanID != d.CodePolicy.Authorization.HumanID {
 			return taskapi.ErrInvalid
 		}
 	}

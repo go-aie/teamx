@@ -111,3 +111,5 @@ The service publishes a durable human mention and wakes the Lead after the
 saved grant; no separate "continue" message is needed. Native platform approval
 must be performed by an eligible account on the platform. A Review link,
 ordinary agreement or reading a notice is not approval or authorization.
+
+After a successful launch receipt, all collaboration progress, human decisions, final authorization and completion notices belong in the collaboration Room. Do not publish later collaboration messages to the launch conversation.

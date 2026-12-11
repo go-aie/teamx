@@ -207,7 +207,7 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 			writeAPIError(w, err)
 			return
 		}
-		operations, err := m.collaborationSourceOperationsLocked(req.RoomIdentity, req.Caller.ID, startups)
+		operations, err := m.collaborationRoomOperationsLocked(req.RoomIdentity, req.Caller.ID)
 		if err != nil {
 			writeAPIError(w, err)
 			return

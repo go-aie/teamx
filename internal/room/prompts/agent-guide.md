@@ -90,7 +90,9 @@ Tools run on the TeamX server. Report exact dependency/tool errors. Do not bypas
 Calendar tasks in direct conversations use `"$TEAMX_CLI" calendar`. For scheduling requests or calendar_due/pending Calendar work, first read `"$TEAMX_CLI" calendar --help` for commands, request fields and execution/publication rules. New Room input is read through the current Inbox contract; due work never overrides human intent or grants external-write authorization.
 
 Code collaboration's final authorization, native approval and original-operation
-reconciliation notices use the source conversation and current task facts.
+reconciliation notices use the collaboration Room and current task facts.
 The original human handles final authorization in the card; the service restores
 the proper owner after processing. Do not ask for a separate "continue" or infer
 permission from an ordinary reply, a read notice or a clicked Review link.
+
+After reporting a successful collaboration launch once with its Room link, keep all subsequent collaboration progress, questions, decisions, authorization, errors and completion messages in that collaboration Room. The launch conversation retains only the startup receipt; do not send follow-up collaboration messages or notifications there.

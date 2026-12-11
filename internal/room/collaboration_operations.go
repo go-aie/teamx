@@ -81,7 +81,7 @@ func (m *roomManager) collaborationOperationViews(base collaborationView, progre
 				// not merge admission; next and every write retain core checks.
 				a := e.FinalAuthorization
 				status = "stale"
-				if a.AssignmentID == p.AssignmentID && a.Target == policy.Target && a.Source == d.Source && a.By == policy.Authorization.HumanID && a.SourceSeq > 0 {
+				if a.Matches(*d, p.AssignmentID) {
 					status = "resolved"
 				}
 			}
@@ -103,7 +103,7 @@ func (m *roomManager) collaborationOperationViews(base collaborationView, progre
 		if kind == "" {
 			continue
 		}
-		v := collaborationOperationView{SourceRoom: d.Source, RoomIdentity: base.RoomIdentity, Kind: kind, Status: status, AssignmentID: p.AssignmentID, Task: p.Task, SourceAuthor: Author{Kind: "human", ID: policy.Authorization.HumanID}, SourceSeq: d.SourceSeq, HumanID: policy.Authorization.HumanID, Handler: handler, Target: policy.Target, Progress: p, Unavailable: "通知尚未发布或原会话不可用；请使用原业务入口处理。", Basis: collaborationOperationBasis{Progress: p.Basis, DeliveryID: e.DeliveryID, DeliveryDigest: e.DeliveryDigest}, AcceptanceID: e.CurrentAcceptanceID}
+		v := collaborationOperationView{SourceRoom: d.Lead.RoomIdentity, RoomIdentity: base.RoomIdentity, Kind: kind, Status: status, AssignmentID: p.AssignmentID, Task: p.Task, SourceAuthor: Author{Kind: "human", ID: policy.Authorization.HumanID}, HumanID: policy.Authorization.HumanID, Handler: handler, Target: policy.Target, Progress: p, Unavailable: "协作 Room 中的通知尚未发布；请稍后刷新或使用原业务入口处理。", Basis: collaborationOperationBasis{Progress: p.Basis, DeliveryID: e.DeliveryID, DeliveryDigest: e.DeliveryDigest}, AcceptanceID: e.CurrentAcceptanceID}
 		if kind == "native_approval" {
 			v.Unavailable = "请由平台有权账号在原平台批准；点击查看不会改变批准状态。"
 			snapshot := p.Code.Observation.Snapshot
@@ -178,10 +178,11 @@ func (m *roomManager) collaborationOperationViews(base collaborationView, progre
 		if kind == "native_approval" && v.Basis.Review != nil {
 			identity = v.Basis.Review.Token
 		}
-		v.ID = referenceDigest("operation_", base.RoomIdentity, p.AssignmentID, kind, identity)
+		v.ID = referenceDigest("room_operation_", base.RoomIdentity, p.AssignmentID, kind, identity)
 		for _, n := range e.OperationNotices {
-			if n.Key == v.ID {
+			if n.Key == v.ID && n.Source == d.Lead.RoomIdentity {
 				v.NoticeKey, v.NoticeSeq, v.Deferred = n.Key, n.Seq, n.Deferred
+				v.SourceSeq, v.CreatedAt = n.Seq, n.CreatedAt
 				if v.Status == "pending" && n.Seq > 0 && (kind == "final_authorization" || kind == "operator_reconcile" && v.Basis.OriginalOperationID != "") {
 					v.WriteAvailable = true
 					v.Unavailable = ""
@@ -194,6 +195,9 @@ func (m *roomManager) collaborationOperationViews(base collaborationView, progre
 	// from current original facts, never from notification read receipts.
 	for _, e := range base.Executions {
 		for _, n := range e.OperationNotices {
+			if n.Source != d.Lead.RoomIdentity {
+				continue
+			}
 			found := false
 			for _, v := range out {
 				found = found || v.ID == n.Key
@@ -227,7 +231,7 @@ func (m *roomManager) collaborationOperationViews(base collaborationView, progre
 			if control.Ended || slices.Contains(control.Stopped, e.Assignment.Task) {
 				status = "stopped"
 			}
-			v := collaborationOperationView{RoomIdentity: base.RoomIdentity, SourceRoom: d.Source, ID: n.Key, Kind: n.Kind, Status: status, SourceAuthor: Author{Kind: "human", ID: n.HumanID}, SourceSeq: d.SourceSeq, CreatedAt: n.CreatedAt, AssignmentID: e.Assignment.ID, Task: e.Assignment.Task, HumanID: n.HumanID, Handler: "operator", Target: policy.Target, Progress: p, Basis: b, NoticeKey: n.Key, NoticeSeq: n.Seq, Deferred: n.Deferred, Unavailable: "请核对当前任务事实。"}
+			v := collaborationOperationView{RoomIdentity: base.RoomIdentity, SourceRoom: d.Lead.RoomIdentity, ID: n.Key, Kind: n.Kind, Status: status, SourceAuthor: Author{Kind: "human", ID: n.HumanID}, SourceSeq: n.Seq, CreatedAt: n.CreatedAt, AssignmentID: e.Assignment.ID, Task: e.Assignment.Task, HumanID: n.HumanID, Handler: "operator", Target: policy.Target, Progress: p, Basis: b, NoticeKey: n.Key, NoticeSeq: n.Seq, Deferred: n.Deferred, Unavailable: "请核对当前任务事实。"}
 			if n.Kind == "native_approval" {
 				v.Handler = "platform_account"
 			}
@@ -251,80 +255,48 @@ func (m *roomManager) collaborationOperationViews(base collaborationView, progre
 
 // Called with the manager lock under the existing authenticated interaction
 // list endpoint. Uses local saved facts and the original dispatch cache only.
-func (m *roomManager) collaborationSourceOperationsLocked(source RoomIdentity, human string, startups []collaborationStartup) ([]collaborationOperationView, error) {
+func (m *roomManager) collaborationRoomOperationsLocked(id RoomIdentity, human string) ([]collaborationOperationView, error) {
 	out := []collaborationOperationView{}
-	for _, entry := range m.index.Rooms {
-		if !entry.Selection.Collaboration || entry.Status != "ready" {
-			continue
-		}
-		c, err := m.readWorkspaceRoomConfig(entry)
-		if err != nil {
-			return nil, err
-		}
-		if c.Collaboration == nil || c.Collaboration.Definition.Source != source || c.Collaboration.Definition.CodePolicy == nil {
-			continue
-		}
-		d := c.Collaboration.Definition
-		if d.CodePolicy.Authorization.HumanID != human {
-			continue
-		}
-		state, err := readPublishedRoom(m.roomDir(source.RoomID), source)
-		if err != nil {
-			return nil, err
-		}
-		msg, err := roomHumanMessage(state, d.SourceSeq)
-		if err != nil || msg.Author.ID != human {
-			continue
-		}
-		facts, in, _, err := m.collaborationProgressInputLocked(entry.RoomIdentity)
-		if err != nil {
-			return nil, err
-		}
-		in.Now = time.Now().UTC()
-		control, err := m.loadCollaborationControl(entry.RoomIdentity)
-		if err != nil {
-			return nil, err
-		}
-		views := m.collaborationOperationViews(facts.collaborationView, collaboration.ProjectProgress(in), control)
-		for i := range views {
-			views[i].CreatedAt = msg.CreatedAt
-			if views[i].NoticeSeq > 0 {
-				views[i].SourceSeq = views[i].NoticeSeq
-				for _, e := range facts.Executions {
-					for _, n := range e.OperationNotices {
-						if n.Key == views[i].NoticeKey {
-							views[i].CreatedAt = n.CreatedAt
-						}
-					}
-				}
-			}
-			for _, s := range startups {
-				if s.ID == d.ID && s.SourceSeq == d.SourceSeq {
-					owner := s.MemberIdentity
-					views[i].SourceMember = &owner
-					break
-				}
-			}
-			if owner := views[i].SourceMember; owner != nil && !slices.ContainsFunc(state.Members, func(v MemberState) bool { return v.AgentID == owner.AgentID && v.MembershipID == owner.MembershipID }) {
-				views[i].WriteAvailable = false
-				views[i].Unavailable = "原发起成员已移除；保留原记录，请从协作详情核对。"
-			}
-			// Attach a read-only view to the original human message. No
-			// synthetic publisher or notification is created by this query.
-			out = append(out, views[i])
+	entry, err := m.workspaceRoom(id)
+	if err != nil {
+		return nil, err
+	}
+	if !entry.Selection.Collaboration || entry.Status != "ready" {
+		return out, nil
+	}
+	c, err := m.readWorkspaceRoomConfig(entry)
+	if err != nil {
+		return nil, err
+	}
+	if c.Collaboration == nil || c.Collaboration.Definition.CodePolicy == nil || c.Collaboration.Definition.CodePolicy.Authorization.HumanID != human {
+		return out, nil
+	}
+	facts, in, _, err := m.collaborationProgressInputLocked(id)
+	if err != nil {
+		return nil, err
+	}
+	in.Now = time.Now().UTC()
+	control, err := m.loadCollaborationControl(id)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range m.collaborationOperationViews(facts.collaborationView, collaboration.ProjectProgress(in), control) {
+		// Timeline cards attach only to an actual notice in this Room. The launch
+		// conversation keeps its success receipt and never aggregates later work.
+		if v.SourceRoom == id && v.NoticeSeq > 0 {
+			out = append(out, v)
 		}
 	}
 	return out, nil
 }
 
-// Existing business commits and source observations invalidate both read
-// surfaces. Reading a card never calls this, publishes a message or wakes an
-// execution. Definition.Source is immutable; no second subscription index.
+// Business changes invalidate the collaboration timeline and detail together.
+// Definition.Source remains the immutable launch/authorization origin.
 func (m *roomManager) markCollaborationViewsChanged(id RoomIdentity) {
 	m.updates.markRoomIdentity("collaboration", id)
 	var c managedRoomConfig
 	if readSnapshot(filepath.Join(m.roomDir(id.RoomID), "room-config.json"), &c, maxPrivateFileBytes) == nil && c.Collaboration != nil && c.Collaboration.Definition.Lead.RoomIdentity == id && c.Collaboration.Definition.CodePolicy != nil {
-		m.updates.markRoomIdentity("interactions", c.Collaboration.Definition.Source)
+		m.updates.markRoomIdentity("interactions", id)
 	}
 }
 

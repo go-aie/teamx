@@ -158,7 +158,7 @@ automatic_subtask_merge_unavailable until combined M4 acceptance opens public la
 For already admitted isolated auto subtasks, the Room backend owns handoff, merge
 and exact-result completion after formal delivery; do not send routine requests
 for Lead acceptance. Both modes retain final independent integration verification; final-target merge waits for the
-original human unless already authorized. The original source conversation's
+original human unless already authorized. The collaboration Room's
 final authorization card saves that target grant and wakes the Lead automatically;
 no separate continue message is required. Native approval stays on the platform;
 viewing or reading a card and ordinary agreement grant no permission. State the selected mode in a code startup

@@ -121,8 +121,8 @@ func TestCollaborationOperationsActualProjectionReadOnly(t *testing.T) {
 	}
 }
 
-func TestCollaborationOperationsSourceAggregation(t *testing.T) {
-	m, room, _, _ := collaborationOperationsFixture(t)
+func TestCollaborationOperationsRoomAggregation(t *testing.T) {
+	m, room, _, r := collaborationOperationActionFixture(t, false)
 	m.mu.Lock()
 	base, err := m.readCollaborationLocked(room.RoomIdentity)
 	if err != nil {
@@ -130,7 +130,7 @@ func TestCollaborationOperationsSourceAggregation(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := *base.Scope
-	svc, _ := m.runtimeServiceLocked(d.Source)
+	svc, _ := m.runtimeServiceLocked(room.RoomIdentity)
 	info := svc.info
 	m.mu.Unlock()
 	req := platformConnectInteractionRequest{ServiceInfo: info, Caller: humanCaller}
@@ -145,7 +145,7 @@ func TestCollaborationOperationsSourceAggregation(t *testing.T) {
 			t.Fatal(w.Code, w.Body.String())
 		}
 		op := result.Operations[0]
-		if op.RoomIdentity != room.RoomIdentity || op.SourceMember != nil || op.SourceSeq != d.SourceSeq || op.Kind != "native_approval" || op.WriteAvailable {
+		if op.RoomIdentity != room.RoomIdentity || op.SourceMember != nil || op.SourceRoom != room.RoomIdentity || op.SourceSeq != r.Snapshot().OperationNotices[0].Seq || op.Kind != "native_approval" || op.WriteAvailable {
 			t.Fatal(op)
 		}
 		if i == 0 {
@@ -154,8 +154,18 @@ func TestCollaborationOperationsSourceAggregation(t *testing.T) {
 			t.Fatal("unstable read identity")
 		}
 	}
+	sourceReq := req
+	sourceReq.ServiceInfo = mustSourceService(t, m, d.Source).info
+	w := managerHTTP(m, "/v1/platforms/interactions/list", sourceReq)
+	var sourceResult struct {
+		Operations []collaborationOperationView `json:"collaboration_operations"`
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &sourceResult) != nil || len(sourceResult.Operations) != 0 {
+		t.Fatal("launch conversation received later operations", w.Code, w.Body.String())
+	}
+
 	req.Caller = Caller{Author: Author{Kind: "human", ID: "another"}}
-	w := managerHTTP(m, "/v1/platforms/interactions/list", req)
+	w = managerHTTP(m, "/v1/platforms/interactions/list", req)
 	if w.Code == 200 {
 		var result struct {
 			Operations []collaborationOperationView `json:"collaboration_operations"`
@@ -177,15 +187,9 @@ func TestCollaborationOperationsBrowser(t *testing.T) {
 		t.Skip("opt-in real Room operations projection browser")
 	}
 	t.Setenv("USER", humanCaller.ID)
-	m, room, q, _ := collaborationOperationsFixture(t)
-	m.mu.Lock()
-	base, err := m.readCollaborationLocked(room.RoomIdentity)
-	m.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
+	m, room, q, r := collaborationOperationActionFixture(t, false)
 	server := browserTestServer(t, m)
-	input, _ := json.Marshal(map[string]any{"room_instance": room.RoomInstance, "assignment_id": q.AssignmentID, "source_instance": base.Scope.Source.RoomInstance, "source_seq": base.Scope.SourceSeq})
+	input, _ := json.Marshal(map[string]any{"room_instance": room.RoomInstance, "assignment_id": q.AssignmentID, "notice_seq": r.Snapshot().OperationNotices[0].Seq})
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/collaboration_operations_browser.cjs", server.URL, string(input))
@@ -347,11 +351,11 @@ func TestCollaborationOperationsFrozenAutomaticModeUsesCoreNext(t *testing.T) {
 	}
 }
 
-func TestCollaborationOperationsSourceInvalidation(t *testing.T) {
+func TestCollaborationOperationsRoomInvalidation(t *testing.T) {
 	m, room, q, _ := collaborationOperationsFixture(t)
 	m.mu.Lock()
 	base, _ := m.readCollaborationLocked(room.RoomIdentity)
-	svc, _ := m.runtimeServiceLocked(base.Scope.Source)
+	svc, _ := m.runtimeServiceLocked(room.RoomIdentity)
 	info := svc.info
 	m.mu.Unlock()
 	source, err := m.updates.subscribe(uiUpdateSession{}, "", info)
@@ -359,7 +363,7 @@ func TestCollaborationOperationsSourceInvalidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer source.close()
-	foreign, err := m.updates.subscribe(uiUpdateSession{}, "", ServiceInfo{RoomIdentity: RoomIdentity{RoomID: "foreign", RoomInstance: "unrelated"}, ServiceEpoch: "runtime"})
+	foreign, err := m.updates.subscribe(uiUpdateSession{}, "", ServiceInfo{RoomIdentity: base.Scope.Source, ServiceEpoch: "runtime"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,10 +392,10 @@ func TestCollaborationOperationsSourceInvalidation(t *testing.T) {
 		}
 	}
 	if drain(source) != 1 {
-		t.Fatal("source operation query was not invalidated")
+		t.Fatal("collaboration operation query was not invalidated")
 	}
 	if drain(foreign) != 0 {
-		t.Fatal("unrelated source operation query invalidated")
+		t.Fatal("launch conversation operation query invalidated")
 	}
 	// Original member runtime notifications may arrive independently. Only
 	// this read model's invalidation is owned by collaboration mutations.

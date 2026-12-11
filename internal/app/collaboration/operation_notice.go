@@ -75,7 +75,7 @@ func (r *Runner) SaveOperationNotice(n OperationNotice) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	before := cloneExecution(r.record)
-	if r.definition.CodePolicy == nil || n.Source != r.definition.Source || n.HumanID != r.definition.CodePolicy.Authorization.HumanID {
+	if r.definition.CodePolicy == nil || (n.Source != r.definition.Source && n.Source != r.definition.Lead.RoomIdentity) || n.HumanID != r.definition.CodePolicy.Authorization.HumanID {
 		return taskapi.ErrPermissionDenied
 	}
 	if before.Version < 2 {

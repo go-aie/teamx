@@ -154,7 +154,7 @@ func (r *Runner) mergeAuthorization() error {
 	if r.assignment.Task == r.definition.Integration {
 		allowed = p.Authorization.MergeFinal
 		if a := r.record.FinalAuthorization; a != nil {
-			allowed = allowed || a.AssignmentID == r.assignment.ID && a.Target == p.Target && a.Source == r.definition.Source && a.SourceSeq > 0 && a.By == p.Authorization.HumanID
+			allowed = allowed || a.Matches(r.definition, r.assignment.ID)
 		}
 	}
 	if !allowed {

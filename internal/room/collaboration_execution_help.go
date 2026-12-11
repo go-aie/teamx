@@ -102,7 +102,7 @@ Operator: manage dispatch and collaboration controls using the saved control rec
 {"action":"dispatch","preset":"FROZEN_WORKER_ROLE"}
 Example: teamx collaboration control --id dispatch-1 --revision 1 --input control.json
 Actions: status, dispatch, pause_dispatch, continue_dispatch, pause, continue, end, stop_task, continue_task, set_parallel. set_parallel requires paused dispatch and max_parallel_workers=1..31; lowering never cancels Assignments. stop_task requires exact --assignment and settles/releases/archives it. continue_task uses task=FULL_TASK_REF, requires archived original Assignment and clears only its task stop; global continue never clears task stops. Other actions omit task.
-For code-policy authorize_final ONLY: original authenticated human, --assignment ID, --revision EXECUTION_REVISION and {"action":"authorize_final","source_seq":ORIGINAL_SOURCE_HUMAN_SEQ}. Returns a bounded target grant, not merge/result verification; see merge --help. No Lead self-authorization.
+For code-policy authorize_final ONLY: original authenticated human, --assignment ID, --revision EXECUTION_REVISION and {"action":"authorize_final","source_seq":COLLABORATION_ROOM_HUMAN_SEQ}. Returns a bounded target grant, not merge/result verification; see merge --help. No Lead self-authorization.
 Returns saved control state/receipt. Reuse the original ID/body/owner revision after uncertainty. Pending/unknown settlement retains original owner; never use technical writes to bypass human controls.
 `, true
 	}

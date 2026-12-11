@@ -120,3 +120,64 @@ func TestOperationNoticeReconcileRestoresOnlyItsReviewPause(t *testing.T) {
 		})
 	}
 }
+
+func TestOperationNoticeCollaborationRoomAndAuthorizationIdentity(t *testing.T) {
+	h, _, _, _, _ := automaticFixture(t)
+	h.r.mu.Lock()
+	h.r.definition.Integration = h.r.assignment.Task
+	d := h.r.definition
+	h.r.mu.Unlock()
+	n := OperationNotice{Key: "room-notice", Kind: "final_authorization", Source: d.Lead.RoomIdentity, HumanID: d.CodePolicy.Authorization.HumanID, Text: "authorize", Basis: "{}", CreatedAt: time.Now().UTC()}
+	if err := h.r.SaveOperationNotice(n); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.r.Snapshot().validateCodePolicyFormat(d); err != nil {
+		t.Fatal("room notice cannot be restored", err)
+	}
+	for _, kind := range []string{"foreign_room", "foreign_instance", "foreign_human"} {
+		bad := n
+		bad.Key = kind
+		switch kind {
+		case "foreign_room":
+			bad.Source.RoomID = "foreign"
+		case "foreign_instance":
+			bad.Source.RoomInstance = "foreign"
+		case "foreign_human":
+			bad.HumanID = "another"
+		}
+		if err := h.r.SaveOperationNotice(bad); err == nil {
+			t.Fatal("foreign notice admitted", kind)
+		}
+	}
+	revision := h.r.Snapshot().Revision
+	badRoom := d.Lead.RoomIdentity
+	badRoom.RoomInstance = "foreign"
+	if err := h.r.AuthorizeFinalMerge(t.Context(), "foreign-grant", n.HumanID, revision, badRoom, 42); err == nil {
+		t.Fatal("foreign instance authorized")
+	}
+	if err := h.r.AuthorizeFinalMerge(t.Context(), "room-grant", n.HumanID, revision, d.Lead.RoomIdentity, 42); err != nil {
+		t.Fatal(err)
+	}
+	a := h.r.Snapshot().FinalAuthorization
+	if a == nil || !a.Matches(d, h.r.assignment.ID) {
+		t.Fatal("room grant not recognized", a)
+	}
+	if err := h.r.mergeAuthorization(); err != nil {
+		t.Fatal("room grant not accepted by merge admission", err)
+	}
+	legacy := *a
+	legacy.Source = d.Source
+	if !legacy.Matches(d, h.r.assignment.ID) {
+		t.Fatal("legacy grant lost")
+	}
+	bad := *a
+	bad.Source.RoomInstance = "foreign"
+	if bad.Matches(d, h.r.assignment.ID) {
+		t.Fatal("foreign instance matched grant")
+	}
+	bad = *a
+	bad.Target.Name = "other"
+	if bad.Matches(d, h.r.assignment.ID) {
+		t.Fatal("foreign target matched grant")
+	}
+}

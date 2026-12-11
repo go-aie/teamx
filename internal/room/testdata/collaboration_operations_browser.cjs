@@ -11,10 +11,9 @@ const fs=require('node:fs');
   page.on('response',async r=>{if(new URL(r.url()).pathname.endsWith('/v1/platforms/interactions/list'))try{reads.push({status:r.status(),data:await r.json()});}catch{}});
   page.on('request',r=>{const path=new URL(r.url()).pathname;if(path.includes('/v1/collaboration/')&&!path.endsWith('/view'))writes.push(path);});
   await page.goto(endpoint);
-  await page.locator(`[data-room-key*='${f.source_instance}'] .room-choice`).click();
-  // Query aggregation attaches to the original message even for direct launch
-  // without a saved startup publisher. No new timeline message is manufactured.
-  const source=page.locator(`#message-${f.source_seq} .collaboration-operation-card`);
+  await page.locator(`[data-room-key*='${f.room_instance}'] .room-choice`).click();
+  // Query aggregation attaches to the durable notice in the collaboration Room.
+  const source=page.locator(`#message-${f.notice_seq} .collaboration-operation-card`);
   await source.waitFor().catch(async e=>{console.log('SOURCE DEBUG',JSON.stringify({reads,errors,body:await page.locator('body').innerText()}));throw e;});assert.match(await source.innerText(),/平台有权账号.*批准者尚未确定/);
   const review=source.getByRole('link',{name:'查看 Review 详情',exact:true});
   await review.focus();await page.keyboard.press('Enter');
@@ -40,6 +39,6 @@ const fs=require('node:fs');
   await page.close();
  }
  assert.deepEqual(errors,[]);assert.deepEqual(writes,[]);
- console.log('M3a.2: real source-query card, exact Review navigation, task detail, list/topology/mine filter, refresh, keyboard and 1440/390px passed; no collaboration writes.');
+ console.log('M3a.2: real collaboration Room notification card, exact Review navigation, task detail, list/topology/mine filter, refresh, keyboard and 1440/390px passed; no collaboration writes.');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exit(1)});

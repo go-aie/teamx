@@ -43,7 +43,7 @@ def run(g):
                          'Alpha initial self-tests deliberately use ALPHA: record the actual failed independent requirement, formally request_changes with kind=rework on that original delivery/Review, and have the worker update its implementation AND test to ALPHA_V2. '
                          'After successful checks save ready_for_review, finish submit, save accepted author verdict, managed merge, independently test the EXACT actual merge result, save merge_result accepted and finish close_completed. '
                          'Native platform approval is done by a different human account; never approve or bypass it. Wait for the original platform facts and notification. '
-                         'Final integration ALWAYS needs independent author and actual merge result checks. Final main authority is withheld until the original human uses the source card. '
+                         'Final integration ALWAYS needs independent author and actual merge result checks. Final main authority is withheld until the original human uses the collaboration Room card. '
                          'After ready_for_review, finish submit and save the actual accepted AUTHOR conclusion, then attempt managed merge. Only on the actual missing final authorization gate, end your turn and await the automatic human_update; after that event continue the same final workflow WITHOUT another human prompt. '
                          'Use current status and original stable operation IDs. On unknown writes end and await the original operator reconcile. Never sleep/poll for a human or call wait_agent. No deployment.')
     if mode == 'auto':

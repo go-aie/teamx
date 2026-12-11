@@ -91,6 +91,12 @@ func TestCodeNextStrictProgress(t *testing.T) {
 			p.Authorization.MergeFinal = false
 			e.FinalAuthorization = &FinalMergeAuthorization{AssignmentID: e.Assignment.ID, Target: p.Target, Source: in.Definition.Source, SourceSeq: 42, By: p.Authorization.HumanID}
 		}, "lead", "merge", ""},
+		{"saved collaboration Room grant", func(in *ProgressInput, e *Execution) {
+			in.Definition.Integration = e.Assignment.Task
+			p := in.Definition.CodePolicy
+			p.Authorization.MergeFinal = false
+			e.FinalAuthorization = &FinalMergeAuthorization{AssignmentID: e.Assignment.ID, Target: p.Target, Source: in.Definition.Lead.RoomIdentity, SourceSeq: 42, By: p.Authorization.HumanID}
+		}, "lead", "merge", ""},
 		{"foreign target grant", func(in *ProgressInput, e *Execution) {
 			in.Definition.Integration = e.Assignment.Task
 			in.Definition.CodePolicy.Authorization.MergeFinal = false

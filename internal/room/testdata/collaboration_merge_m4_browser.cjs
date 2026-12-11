@@ -17,12 +17,13 @@ const fs=require('node:fs');
    await choice.click();
   };
   const source=()=>selectRoom(q.source.room_instance);
+  const workflow=()=>selectRoom(JSON.parse(fs.readFileSync(q.output+'/created-room.json')).room_instance);
   const openCollaboration=async()=>{
    if(await page.locator('#collaboration-open').isVisible())await page.locator('#collaboration-open').click();
    else{await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}
    await page.locator('#collaboration-page').waitFor();
   };
-  await source();
+  if(phase==='startup')await source();else await workflow();
   if(phase==='startup'){
    const card=page.locator('.collaboration-startup-card').last();await card.waitFor();
    const choices=card.getByRole('group',{name:'子任务合入方式'});
@@ -67,7 +68,7 @@ const fs=require('node:fs');
    await detail.locator(phase==='reconcile'?'#collaboration-detail':'#collaboration-viewer-heading').waitFor();await detail.screenshot({path:q.output+`/${phase}-review.png`});await detail.close();
    if(phase==='authorize-loss'){
     await card.getByRole('button',{name:'暂不授权',exact:true}).click();await card.getByText(/已选择暂不授权/).waitFor();
-    await page.reload();await source();await card.getByText(/已选择暂不授权/).waitFor();
+    await page.reload();await workflow();await card.getByText(/已选择暂不授权/).waitFor();
     let lost=false,finishLoss,failLoss;const lostResponse=new Promise((resolve,reject)=>{finishLoss=resolve;failLoss=reject;});
     await page.route('**/v1/collaboration/operation',async route=>{
      if(route.request().postDataJSON()?.action==='authorize_final'&&!lost){
@@ -85,7 +86,7 @@ const fs=require('node:fs');
      const room=JSON.parse(fs.readFileSync(q.output+'/created-room.json'));
      await selectRoom(room.room_instance);await openCollaboration();
      await page.waitForFunction(()=>document.querySelector('#collaboration-summary')?.textContent.includes('已完成 3/3'));
-     await source();
+     await workflow();
     }
 
    }else if(phase==='reconcile'){

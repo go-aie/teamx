@@ -8,6 +8,7 @@
 
 | 记录 | 范围 |
 | --- | --- |
+| [协作 Room 通知收敛](collaboration-room-notifications.zh.md) | 创建成功后消息、通知和授权卡片留在协作 Room；原发起身份、旧通知和处理意图恢复保留 |
 | [协作默认启动确认](collaboration-startup-default-confirmation.zh.md) | 默认原卡片选择后启动、显式即时启动参数、取消及已有启动恢复边界；复用现有执行流程 |
 | [协作合入方式综合验收 M4](collaboration-merge-m4.zh.md) | 同一隔离归档的两档真实旅程、不同平台账号批准、授权响应丢失与重启；集成修正、真实恢复阻塞及放行边界分别记录 |
 | [协作通知、最终授权与处理恢复 M3b](collaboration-merge-m3b.zh.md) | 原会话 human mention、持久通知去重、原用户目标授权／暂不授权、原核对及正确 owner 恢复；真实平台／模型汇合仍留 M4 |

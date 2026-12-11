@@ -560,15 +560,14 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 			readErr = ErrIdentity
 		}
 		if readErr == nil {
-			d := config.Collaboration.Definition
-			readErr = m.checkCollaborationSource(collaborationCreateRequest{Caller: req.Caller, collaborationSelection: collaborationSelection{Source: d.Source, SourceSeq: req.SourceSeq}})
+			readErr = m.checkCollaborationSource(collaborationCreateRequest{Caller: req.Caller, collaborationSelection: collaborationSelection{Source: req.RoomIdentity, SourceSeq: req.SourceSeq}})
 		}
 		m.mu.Unlock()
 		if readErr != nil {
 			e = readErr
 			break
 		}
-		e = runner.AuthorizeFinalMerge(use, req.OperationID, by, req.ExpectedRevision, config.Collaboration.Definition.Source, req.SourceSeq)
+		e = runner.AuthorizeFinalMerge(use, req.OperationID, by, req.ExpectedRevision, req.RoomIdentity, req.SourceSeq)
 		if e == nil {
 			e = m.notifyCollaborationFinalAuthorization(use, svc, config.Collaboration.Definition, runner.Snapshot())
 		}

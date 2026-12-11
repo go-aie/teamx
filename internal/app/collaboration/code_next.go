@@ -125,7 +125,7 @@ func (e Execution) CodeReviewNext(d Definition, now time.Time) *CodeNext {
 	if e.Assignment.Task == d.Integration {
 		allowed = p.Authorization.MergeFinal
 		if grant := e.FinalAuthorization; grant != nil {
-			allowed = allowed || grant.AssignmentID == e.Assignment.ID && grant.Target == p.Target && grant.Source == d.Source && grant.SourceSeq > 0 && grant.By == p.Authorization.HumanID
+			allowed = allowed || grant.Matches(d, e.Assignment.ID)
 		}
 		if !allowed {
 			n.Owner, n.Action, n.Reasons = "operator", "authorize_final_merge", []string{"final_authorization_required"}

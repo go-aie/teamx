@@ -40,9 +40,9 @@ func (m *roomManager) collaborationProjection(req collaborationUIRequest) (colla
 	if facts.Scope != nil {
 		for i := range v.Operations {
 			if v.Operations[i].WriteAvailable {
-				if _, err := m.operationSourceService(facts.Scope.Source, v.Operations[i].HumanID, facts.Scope.SourceSeq); err != nil {
+				if _, err := m.collaborationOperationService(req.RoomIdentity, v.Operations[i].HumanID); err != nil {
 					v.Operations[i].WriteAvailable = false
-					v.Operations[i].Unavailable = "原会话或发起成员已不可用；保留原记录，请从协作详情核对。"
+					v.Operations[i].Unavailable = "协作 Room 暂不可用；请稍后重新核对。"
 				}
 			}
 		}

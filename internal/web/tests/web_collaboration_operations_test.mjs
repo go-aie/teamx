@@ -67,20 +67,20 @@ test('interaction aggregation routes operation kinds independently of startup, p
 
 test('authorization card binds exact source and display, retries original intent after response loss',async()=>{
  const ui=await launch(fixture()),requests=[];let calls=0,reconciled=0;
- const op={...operation('final_authorization'),handler:'original_user',source:{room_id:'R',room_instance:'source'},notice_key:'op',notice_seq:8,write_available:true,unavailable:'',basis:{delivery_id:'d',delivery_digest:'digest',progress:{execution_revision:7}}};
+ const op={...operation('final_authorization'),handler:'original_user',source:{room_id:'C',room_instance:'collaboration-instance'},notice_key:'op',notice_seq:8,write_available:true,unavailable:'',basis:{delivery_id:'d',delivery_digest:'digest',progress:{execution_revision:7}}};
  const env={document:ui.document,window:ui.window,request:async(path,payload)=>{requests.push([path,structuredClone(payload)]);if(++calls===1)throw Error('response lost');return {};}};
  const runtime={state:{operator:'tester',installationID:'install',catalog:{service_epoch:'m'}},refresh:async()=>{}};
  const card=createCollaborationOperationCard({env,runtime,actions:{reconcile:async()=>reconciled++}},op);
  const button=()=>card.element.querySelectorAll('button').find(b=>/授权本次|重试原/.test(b.textContent));
  await button().emit('click');await settle();assert.match(text(card.element),/response lost/);await button().emit('click');await settle();
  assert.equal(requests.length,2);assert.deepEqual(requests[0],requests[1]);
- const [path,payload]=requests[0];assert.equal(path,'/v1/collaboration/operation');assert.equal(payload.action,'authorize_final');assert.equal(payload.room_instance,'source');assert.equal(payload.collaboration.room_instance,'collaboration-instance');assert.equal(payload.notice_seq,8);assert.equal(payload.basis.delivery_digest,'digest');assert.equal(reconciled,1);
+ const [path,payload]=requests[0];assert.equal(path,'/v1/collaboration/operation');assert.equal(payload.action,'authorize_final');assert.equal(payload.room_instance,'collaboration-instance');assert.equal(payload.collaboration.room_instance,'collaboration-instance');assert.equal(payload.notice_seq,8);assert.equal(payload.basis.delivery_digest,'digest');assert.equal(reconciled,1);
  card.update({...op,status:'resolved',write_available:false});assert.equal(card.element.querySelectorAll('button').every(b=>b.disabled),true);card.dispose();
 });
 
 test('defer saves display intent and stale authorization requires a refreshed user click',async()=>{
  const ui=await launch(fixture()),requests=[];let generation=1;
- const op={...operation('final_authorization'),handler:'original_user',source:{room_id:'R',room_instance:'source'},notice_key:'op',notice_seq:8,write_available:true,unavailable:''};
+ const op={...operation('final_authorization'),handler:'original_user',source:{room_id:'C',room_instance:'collaboration-instance'},notice_key:'op',notice_seq:8,write_available:true,unavailable:''};
  const scope={generation:()=>generation,current:g=>g===generation,observationFailed:()=>false};
  const env={document:ui.document,window:ui.window,request:async(path,payload)=>{requests.push(payload);throw {code:'collaboration_operation_stale',message:'stale display'};}};
  const runtime={state:{operator:'tester',catalog:{service_epoch:'m'}}};let reads=0;

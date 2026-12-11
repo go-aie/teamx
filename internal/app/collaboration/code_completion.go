@@ -41,7 +41,7 @@ func (e Execution) completionView() *CompletionView {
 }
 
 // A later human grant is bounded to one Assignment, repository/target and
-// original source message. It does not mutate the frozen Definition.
+// authenticated human message. It does not mutate the frozen Definition.
 type FinalMergeAuthorization struct {
 	CreatedAt    time.Time             `json:"created_at,omitempty"`
 	ID           string                `json:"id"`
@@ -53,8 +53,15 @@ type FinalMergeAuthorization struct {
 	Revision     uint64                `json:"revision"`
 }
 
+// Matches retains historical source grants and accepts grants recorded in the
+// exact collaboration Room. Both require the frozen original human and target.
+func (a FinalMergeAuthorization) Matches(d Definition, assignmentID string) bool {
+	return d.CodePolicy != nil && a.AssignmentID == assignmentID && a.Target == d.CodePolicy.Target &&
+		(a.Source == d.Source || a.Source == d.Lead.RoomIdentity) && a.SourceSeq > 0 && a.By == d.CodePolicy.Authorization.HumanID
+}
+
 // AuthorizeFinalMerge is called only by the authenticated human host after it
-// verifies the actual original source message. No technical verdict grants it.
+// verifies the actual human message. No technical verdict grants it.
 func (r *Runner) AuthorizeFinalMerge(ctx context.Context, id, by string, revision uint64, source identity.RoomIdentity, seq uint64) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -74,7 +81,7 @@ func (r *Runner) AuthorizeFinalMerge(ctx context.Context, id, by string, revisio
 		}
 		return codeapi.ErrConflict
 	}
-	if by != p.Authorization.HumanID || source != r.definition.Source || seq == 0 {
+	if by != p.Authorization.HumanID || (source != r.definition.Source && source != r.definition.Lead.RoomIdentity) || seq == 0 {
 		return taskapi.ErrPermissionDenied
 	}
 	if err := r.codeTechnicalSafety(id); err != nil {
