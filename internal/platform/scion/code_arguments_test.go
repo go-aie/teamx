@@ -1,6 +1,7 @@
 package scion
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -16,6 +17,27 @@ func TestCodeVerificationOnlyDetachesExactVersion(t *testing.T) {
 		if CodeVerificationArguments(args) == nil {
 			t.Fatal("verifier bypass", args)
 		}
+	}
+}
+
+func TestCodeVerificationArgumentDiagnosticKeepsAdmission(t *testing.T) {
+	version := "c1" + strings.Repeat("a", 64)
+	for _, args := range [][]string{
+		{"switch", "--detach", version, "--json"},
+		{"switch", "--detach", version, "--force"},
+		{"switch", "--detach", "HEAD"},
+	} {
+		var diagnostic *CodeArgumentError
+		if err := CodeVerificationArguments(args); !errors.As(err, &diagnostic) || diagnostic.Reason != "managed_verification_arguments" || diagnostic.Field != "args" {
+			t.Fatal("malformed verifier switch needs its exact syntax", args, err)
+		}
+		if CodeArguments(args) == nil {
+			t.Fatal("author received verifier permission", args)
+		}
+	}
+	var diagnostic *CodeArgumentError
+	if err := CodeVerificationArguments([]string{"--repo", "PRIVATE", "switch", "--detach", version}); !errors.As(err, &diagnostic) || diagnostic.Reason != "managed_repository_override" {
+		t.Fatal("destination guard must precede syntax advice", err)
 	}
 }
 

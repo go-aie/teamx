@@ -110,6 +110,8 @@ func codeArgumentsDiagnostic(err error) error {
 		message, hint = "Help must contain only a command path and its help marker.", "Use tools run ENTRY review create --help or tools run ENTRY help review create, without execution options, paths or repository overrides."
 	case "managed_command_unavailable":
 		message, hint = "This command is unavailable in the managed code entry.", "Use tools run ENTRY review ls; Review operation queries use review op-status ORIGINAL_ID. Read tools skill ENTRY --topic managed-code."
+	case "managed_verification_arguments":
+		message, hint = "The frozen Lead's verification switch requires an exact immutable version and no extra switch arguments.", "Use tools run ENTRY --json switch --detach FULL_OBJECT_ID, with --json before switch. Use the exact version from the original delivery or merge receipt; omit force, branch creation and destination options. This local rejection saved no write intent."
 	}
 	return &platformtools.Diagnostic{Cause: err, Reason: d.Reason, Field: d.Field, Outcome: "not_applied", Message: message, Hint: hint}
 }

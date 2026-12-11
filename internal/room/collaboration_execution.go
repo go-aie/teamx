@@ -475,7 +475,10 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 			}
 			record, e := m.loadCollaborationExecution(req.RoomIdentity, req.AssignmentID)
 			m.mu.Unlock()
-			return record.View(), e
+			if e != nil {
+				return record.View(), e
+			}
+			return m.collaborationExecutionView(record), nil
 		}
 		m.mu.Unlock()
 		if e := m.restoreCollaborationExecution(req); e != nil {
@@ -688,7 +691,11 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 		m.startCollaborationDispatchLocked(req.RoomIdentity)
 		m.mu.Unlock()
 	}
-	return runner.Snapshot().View(), collaborationDiagnostic(e)
+	record := runner.Snapshot()
+	if e != nil {
+		return record.View(), collaborationDiagnostic(e)
+	}
+	return m.collaborationExecutionView(record), nil
 }
 
 func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionRequest, record collaboration.Execution, c managedRoomConfig, selected collaborationMemberRecord, rt *roomRuntime) (*service, *collaboration.Runner, error) {

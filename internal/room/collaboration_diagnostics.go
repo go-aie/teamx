@@ -18,6 +18,7 @@ func collaborationDiagnostic(err error) error {
 	return &requestDiagnostic{cause: err, Reason: d.Reason, Field: d.Field,
 		Message: "The collaboration operation cannot proceed under the current facts.",
 		Hint:    d.Hint, Outcome: d.Outcome, OperationID: d.OperationID,
+		MissingIndices:  d.MissingIndices,
 		ExpectedVersion: d.ExpectedVersion, ActualVersion: d.ActualVersion}
 }
 

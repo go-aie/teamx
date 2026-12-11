@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -19,7 +20,7 @@ import (
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
-func collaborationDiagnosticFixture(t *testing.T) (*roomManager, collaborationExecutionRequest, string, *service) {
+func collaborationDiagnosticFixture(t *testing.T, unverified ...string) (*roomManager, collaborationExecutionRequest, string, *service) {
 	t.Helper()
 	m, _, req, dir := collaborationExecutionFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
 		return collaborationConsumeInput(ctx, s, id)
@@ -27,6 +28,7 @@ func collaborationDiagnosticFixture(t *testing.T) (*roomManager, collaborationEx
 	collaborationExecutionOperation(t, m, "start", req)
 	waitCollaborationExecution(t, m, req, "needs_attention")
 	d := collaborationTestDelivery()
+	d.Unverified = unverified
 	delivery := req
 	delivery.OperationID, delivery.Delivery = "diagnostic-delivery", &d
 	v := collaborationExecutionOperation(t, m, "delivery", delivery)
@@ -36,6 +38,90 @@ func collaborationDiagnosticFixture(t *testing.T) (*roomManager, collaborationEx
 	req.ServiceInfo, req.Caller = svc.info, agentCallerIdentity(svc.collaborationRun.Lead())
 	req.OperationID, req.Action, req.DeliveryID = "diagnostic-finish", taskapi.CloseCompleted, v.DeliveryID
 	return m, req, dir, svc
+}
+
+func TestCollaborationMissingIndicesHTTPAndProductionCLI(t *testing.T) {
+	m, req, _, svc := collaborationDiagnosticFixture(t, "first check", "second check", "third check")
+	_, env := collaborationDiagnosticEndpoint(t, m, svc, req.Caller, nil)
+	binary := productionFixtureCLI(t)
+	before := svc.collaborationExecution(req.AssignmentID).Snapshot()
+	req.OperationID, req.ExpectedRevision = "correctable-acceptance", before.Revision
+	req.Acceptance = &collaboration.AcceptanceInput{DeliveryID: before.DeliveryID, DeliveryDigest: collaboration.DeliveryDigest(before.Assignment.Task, before.Delivery), Decision: "accepted", Summary: "Actual fixture conclusion",
+		Checks:      []collaboration.AcceptanceCheck{{Commit: before.Delivery.Commit, Description: "Actual fixture check", Executor: "operator", Source: "manual", Result: "passed", Required: true, Evidence: []string{"fixture://check"}}},
+		Resolutions: []collaboration.AcceptanceResolution{{Index: 1, Original: before.Delivery.Unverified[1], Outcome: "verified", Reason: "Actual fixture check", Evidence: []string{"fixture://check-1"}}}}
+	w := managerHTTP(m, "/v1/collaboration/acceptance", req)
+	var failure apiError
+	if err := json.Unmarshal(w.Body.Bytes(), &failure); err != nil || w.Code != 409 || failure.Field != "acceptance.resolutions" || failure.Reason != collaboration.ReasonAcceptanceChecks || failure.Outcome != "not_applied" || failure.OperationID != req.OperationID || !reflect.DeepEqual(failure.MissingIndices, []int{0, 2}) {
+		t.Fatal(w.Code, w.Body.String(), err)
+	}
+	run := func() ([]byte, []byte, error) {
+		t.Helper()
+		command := exec.CommandContext(t.Context(), binary, "collaboration", "acceptance", "--assignment", req.AssignmentID, "--id", req.OperationID, "--revision", fmt.Sprint(req.ExpectedRevision), "--input", "-")
+		command.Env = os.Environ()
+		for k, v := range env {
+			command.Env = append(command.Env, k+"="+v)
+		}
+		body, err := json.Marshal(map[string]any{"acceptance": req.Acceptance})
+		if err != nil {
+			t.Fatal(err)
+		}
+		command.Stdin = bytes.NewReader(body)
+		var stderr bytes.Buffer
+		command.Stderr = &stderr
+		stdout, err := command.Output()
+		return stdout, stderr.Bytes(), err
+	}
+	stdout, stderr, err := run()
+	if err == nil || len(stdout) != 0 {
+		t.Fatal("rejection must keep nonzero exit and empty stdout", string(stdout), string(stderr), err)
+	}
+	for _, want := range []string{"acceptance.resolutions", collaboration.ReasonAcceptanceChecks, "missing_indices=[0,2]", "outcome=not_applied", "original_operation_id=" + req.OperationID, failure.Hint} {
+		if !strings.Contains(string(stderr), want) {
+			t.Fatal("CLI lost diagnostic", want, string(stderr))
+		}
+	}
+	after := svc.collaborationExecution(req.AssignmentID).Snapshot()
+	if len(after.Acceptances) != 0 || after.Revision != before.Revision || after.FinishID != "" {
+		t.Fatal("rejected request saved acceptance/finish", after)
+	}
+	// An author may not learn missing requirements through the Lead-only endpoint.
+	unauthorized := req
+	unauthorized.Caller = agentCallerIdentity(before.Assignment.Worker)
+	w = managerHTTP(m, "/v1/collaboration/acceptance", unauthorized)
+	if w.Code != 403 || strings.Contains(w.Body.String(), "missing_indices") {
+		t.Fatal("permission must precede diagnostic disclosure", w.Code, w.Body.String())
+	}
+	for _, index := range failure.MissingIndices {
+		req.Acceptance.Resolutions = append(req.Acceptance.Resolutions, collaboration.AcceptanceResolution{Index: index, Original: before.Delivery.Unverified[index], Outcome: "verified", Reason: "Actual supplemental fixture check", Evidence: []string{"fixture://supplemental"}})
+	}
+	stdout, stderr, err = run()
+	var saved collaboration.ExecutionView
+	if err != nil || len(stderr) != 0 || json.Unmarshal(stdout, &saved) != nil || saved.CurrentAcceptanceID != req.OperationID || len(svc.collaborationExecution(req.AssignmentID).Snapshot().Acceptances) != 1 {
+		t.Fatal("corrected request must retain successful JSON stdout", string(stdout), string(stderr), err)
+	}
+}
+
+func TestCollaborationRecoveryOutcomeSurvivesHTTPAndCLI(t *testing.T) {
+	for _, tc := range []struct{ reason, outcome, hint string }{
+		{collaboration.ReasonNativeUnknown, "unknown", "Only the operator may reconcile the original intent read-only; never replay or replace its ID."},
+		{collaboration.ReasonSettlementPending, "attempt_saved", "Wait for original physical settlement; keep the original ID/body/revision."},
+		{"code_execution_requires_reconciliation", "applied", "The original result is saved; repair the original responsibility and do not repeat the write."},
+		{collaboration.ReasonRevisionConflict, "not_applied", "Read current facts and reassess evidence; do not automatically replace the version."},
+	} {
+		t.Run(tc.outcome, func(t *testing.T) {
+			app := &collaboration.Diagnostic{Cause: taskapi.ErrConflict, Reason: tc.reason, Outcome: tc.outcome, OperationID: "original-owner-operation", Field: "operation_id", Hint: tc.hint}
+			w := httptest.NewRecorder()
+			writeAPIError(w, collaborationDiagnostic(app))
+			var failure apiError
+			if json.Unmarshal(w.Body.Bytes(), &failure) != nil || w.Code != 409 || failure.Outcome != app.Outcome || failure.OperationID != app.OperationID || failure.Hint != app.Hint {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			cli := failure.cliError().Error()
+			if !strings.Contains(cli, "outcome="+app.Outcome) || !strings.Contains(cli, "original_operation_id="+app.OperationID) || !strings.Contains(cli, app.Hint) || strings.Contains(cli, "missing_indices") {
+				t.Fatal("transport reinterpreted original outcome", cli)
+			}
+		})
+	}
 }
 
 // Real bound execution credential and production CLI over the original manager.

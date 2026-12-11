@@ -1,6 +1,9 @@
 package scion
 
-import "strings"
+import (
+	"errors"
+	"strings"
+)
 
 // The verifier may detach its own clean copy at a full immutable version. A
 // branch name, create/force flag, destination override or chained action never
@@ -13,7 +16,12 @@ func CodeVerificationArguments(args []string) error {
 	if len(args)-i == 3 && args[i] == "switch" && args[i+1] == "--detach" && validObjectID(args[i+2]) {
 		return nil
 	}
-	return CodeArguments(args)
+	err := CodeArguments(args)
+	var diagnostic *CodeArgumentError
+	if len(args)-i >= 2 && args[i] == "switch" && args[i+1] == "--detach" && errors.As(err, &diagnostic) && diagnostic.Reason == "managed_code_write_required" {
+		return codeArgumentFailure("managed_verification_arguments", "args")
+	}
+	return err
 }
 
 // CodeArguments applies only to the new code policy. Native argument knowledge

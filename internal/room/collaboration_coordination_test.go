@@ -216,6 +216,16 @@ func TestCollaborationCoordinationExactTargetsAndReplay(t *testing.T) {
 	if err != nil || again.(PostReceipt).Seq != first.(PostReceipt).Seq {
 		t.Fatal(again, err)
 	}
+	m.mu.Lock()
+	stoppedService, _ := m.runtimeServiceLocked(room.RoomIdentity)
+	m.mu.Unlock()
+	stoppedWorker := compact
+	stoppedWorker.ServiceInfo = stoppedService.info
+	stoppedWorker.Caller = agentCallerIdentity(execution.Assignment.Worker)
+	stoppedWorker.OperationID = "new-message-from-stopped-worker"
+	if _, err := m.coordinateCollaboration(t.Context(), stoppedWorker, "message"); !errors.Is(err, ErrIdentity) {
+		t.Fatal("stopped worker authentication must precede message diagnostics", err)
+	}
 	view, err := m.readCollaboration(collaborationMemberRequest{RoomIdentity: room.RoomIdentity, ServiceEpoch: m.epoch, Caller: humanCaller})
 	if err != nil {
 		t.Fatal(err)
@@ -233,6 +243,21 @@ func TestCollaborationCoordinationExactTargetsAndReplay(t *testing.T) {
 	fresh.OperationID = "new-message-to-archived-worker"
 	if _, err := m.coordinateCollaboration(t.Context(), fresh, "message"); err == nil {
 		t.Fatal("archived worker received a new message")
+	} else {
+		var d *requestDiagnostic
+		if !errors.Is(err, ErrIdentity) || !errors.As(err, &d) || d.Reason != "message_target_inactive" || d.Field != "target" || d.OperationID != fresh.OperationID || d.Outcome != "not_applied" || !strings.Contains(d.Hint, execution.Assignment.Worker.MembershipID) || !strings.Contains(d.Hint, "Stop notifying this worker") {
+			t.Fatal("lost exact inactive recipient diagnostic", err)
+		}
+	}
+	associated := compact
+	associated.OperationID = "new-message-on-archived-assignment"
+	if _, err := m.coordinateCollaboration(t.Context(), associated, "message"); err == nil {
+		t.Fatal("archived associated Assignment admitted a message")
+	} else {
+		var d *requestDiagnostic
+		if !errors.Is(err, ErrBusy) || !errors.As(err, &d) || d.Reason != "message_assignment_inactive" || d.Field != "assignment_id" || d.OperationID != associated.OperationID || d.Outcome != "not_applied" || !strings.Contains(d.Hint, start.AssignmentID) || !strings.Contains(d.Hint, "do not retry unchanged") {
+			t.Fatal("lost original Assignment diagnostic", err)
+		}
 	}
 	for _, change := range []func(*collaborationCoordinationRequest){
 		func(r *collaborationCoordinationRequest) { r.Text = "changed compact body" },

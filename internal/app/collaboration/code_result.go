@@ -2,6 +2,7 @@ package collaboration
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"time"
 
@@ -166,6 +167,10 @@ func (r *Runner) acceptCodeResult(ctx context.Context, id, by string, revision u
 		return revisionRejected(revision, r.record.Revision, id)
 	}
 	if err = validateResultAcceptance(a, r.record, by); err != nil {
+		var d *Diagnostic
+		if errors.As(err, &d) {
+			d.OperationID = id
+		}
 		return err
 	}
 	before := cloneExecution(r.record)

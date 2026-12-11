@@ -11,6 +11,7 @@ type Diagnostic struct {
 	Cause                                     error
 	Reason, Field, Hint, OperationID, Outcome string
 	ExpectedVersion, ActualVersion            *uint64
+	MissingIndices                            []int
 }
 
 func (d *Diagnostic) Error() string { return d.Reason + "; " + d.Hint }

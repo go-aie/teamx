@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
@@ -155,7 +156,9 @@ func (m *roomManager) coordinateCollaborationMessage(ctx context.Context, req co
 		return PostReceipt{RoomIdentity: req.RoomIdentity, Seq: receipt.Seq, ClientMessageID: msg.ClientMessageID}, nil
 	}
 	if a.Phase != "prepared" {
-		return nil, ErrBusy
+		return nil, &requestDiagnostic{cause: ErrBusy, Field: "assignment_id", Reason: "message_assignment_inactive", Outcome: "not_applied", OperationID: req.OperationID,
+			Message: "The associated Assignment is no longer prepared for new messages.",
+			Hint:    fmt.Sprintf("Assignment %s (agent_id=%s membership_id=%s) has phase=%s. Stop this message attempt; do not retry unchanged or notify this worker again. The Lead/operator must use the original collaboration's existing result/control path. Historical same-ID/body message receipts remain recoverable.", a.ID, a.Worker.AgentID, a.Worker.MembershipID, a.Phase)}
 	}
 	caller := MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}
 	if req.Caller.Kind != "human" && caller != lead {
@@ -173,6 +176,11 @@ func (m *roomManager) coordinateCollaborationMessage(ctx context.Context, req co
 	if req.TargetAssignmentID != "" {
 		target, ok := collaborationMessageAssignment(j, req.TargetAssignmentID)
 		validTarget = ok && target.Worker.MembershipID == req.TargetMembershipID && target.Phase == "prepared"
+		if ok && target.Worker.MembershipID == req.TargetMembershipID && target.Phase != "prepared" {
+			return nil, &requestDiagnostic{cause: ErrIdentity, Field: "target", Reason: "message_target_inactive", Outcome: "not_applied", OperationID: req.OperationID,
+				Message: "The target Assignment cannot receive a new message.",
+				Hint:    fmt.Sprintf("Assignment %s (agent_id=%s membership_id=%s) has phase=%s. Stop notifying this worker; do not retry unchanged or select a replacement worker. The Lead/operator must use the original collaboration's saved result and existing control path. Historical same-ID/body message receipts remain recoverable.", target.ID, target.Worker.AgentID, target.Worker.MembershipID, target.Phase)}
+		}
 	}
 	if !validTarget {
 		return nil, collaborationMessageTargetError(ErrIdentity, "invalid_message_target", "The target does not identify an admitted recipient. An archived Assignment cannot receive a new message.")

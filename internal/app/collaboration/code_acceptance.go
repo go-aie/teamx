@@ -212,6 +212,10 @@ func (r *Runner) acceptCode(ctx context.Context, id, by string, revision uint64,
 		return codeapi.ErrConflict
 	}
 	if err = validateCodeAcceptance(a, r.record, by); err != nil {
+		var d *Diagnostic
+		if errors.As(err, &d) {
+			d.OperationID = id
+		}
 		return err
 	}
 	before := cloneExecution(r.record)

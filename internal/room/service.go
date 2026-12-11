@@ -125,6 +125,7 @@ type apiError struct {
 	ExpectedVersion *uint64                      `json:"expected_version,omitempty"`
 	ActualVersion   *uint64                      `json:"actual_version,omitempty"`
 	Hint            string                       `json:"hint,omitempty"`
+	MissingIndices  []int                        `json:"missing_indices,omitempty"`
 }
 
 type service struct {
@@ -1168,6 +1169,7 @@ func writeAPIError(w http.ResponseWriter, err error) {
 			failure.Error, failure.Message = diagnostic.Error(), diagnostic.Message
 			failure.Field, failure.ExpectedVersion, failure.ActualVersion, failure.Hint = diagnostic.Field, diagnostic.ExpectedVersion, diagnostic.ActualVersion, diagnostic.Hint
 			failure.Reason = diagnostic.Reason
+			failure.MissingIndices = diagnostic.MissingIndices
 		}
 		if launchError != nil {
 			failure.Launch = &launchError.Launch

@@ -62,7 +62,7 @@ func TestCollaborationAcceptanceInputsWire(t *testing.T) {
 	}
 }
 
-func collaborationAcceptanceInputFixture(t *testing.T) (*roomManager, *service, collaborationExecutionRequest, *codeInputBackend) {
+func collaborationAcceptanceInputFixture(t *testing.T, unverified ...string) (*roomManager, *service, collaborationExecutionRequest, *codeInputBackend) {
 	t.Helper()
 	m, svc, req, backend := collaborationCodeInputFixture(t)
 	runner := svc.collaborationExecution(req.AssignmentID)
@@ -72,7 +72,7 @@ func collaborationAcceptanceInputFixture(t *testing.T) (*roomManager, *service, 
 	req.OperationID, req.ExpectedRevision, req.Review = "acceptance-review", runner.Snapshot().Revision, &collaboration.ReviewInput{PublicationID: "acceptance-publication", Title: "Controlled code", Body: "Controlled author evidence"}
 	collaborationExecutionOperation(t, m, "review", req)
 	req.Review = nil
-	req.OperationID, req.DeliveryReferences = "acceptance-delivery", &collaboration.DeliveryReferences{PublicationID: "acceptance-publication", ReviewRequestID: "acceptance-review", Commit: backend.commit, Changes: []string{"controlled artifact"}, VerificationRefs: []string{"fixture author report only"}}
+	req.OperationID, req.DeliveryReferences = "acceptance-delivery", &collaboration.DeliveryReferences{PublicationID: "acceptance-publication", ReviewRequestID: "acceptance-review", Commit: backend.commit, Unverified: unverified, Changes: []string{"controlled artifact"}, VerificationRefs: []string{"fixture author report only"}}
 	collaborationExecutionOperation(t, m, "delivery", req)
 	req.DeliveryReferences = nil
 	req.Caller = agentCallerIdentity(runner.Lead())
@@ -124,10 +124,11 @@ func TestCollaborationAcceptanceInputsAuthenticatedCLI(t *testing.T) {
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"reason":"mixed_acceptance_input"`) {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	for _, text := range []string{collaborationLeadInstructions, collaborationCodeAcceptanceHelp} {
-		if !strings.Contains(text, "review_request_id") || !strings.Contains(text, "merge_request_id") || !strings.Contains(text, "target_input=true") {
-			t.Fatal("guidance missing bounded contract", text)
-		}
+	// Parameter details are available directly from the routed offline help,
+	// including for old/custom roles, without expanding the resident role.
+	help, ok := collaborationHelpText("acceptance")
+	if !ok || !strings.Contains(collaborationLeadInstructions, "acceptance --help") || !strings.Contains(help, "review_request_id") || !strings.Contains(help, "merge_request_id") || !strings.Contains(help, "target_input=true") {
+		t.Fatal("routed guidance missing bounded contract", help)
 	}
 }
 

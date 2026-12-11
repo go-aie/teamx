@@ -38,6 +38,15 @@ func TestManagedArgumentsExposeOnlyLocalDiagnostics(t *testing.T) {
 	}
 }
 
+func TestManagedVerifierSyntaxDiagnosticIsLocal(t *testing.T) {
+	var diagnostic *platformtools.Diagnostic
+	args := []string{"switch", "--detach", "c1" + strings.Repeat("a", 64), "--json"}
+	err := processAdapter().CodeVerificationArguments(args)
+	if !errors.As(err, &diagnostic) || diagnostic.Reason != "managed_verification_arguments" || diagnostic.Outcome != "not_applied" || diagnostic.Field != "args" || !strings.Contains(diagnostic.Hint, "--json switch --detach FULL_OBJECT_ID") || strings.Contains(diagnostic.Hint, args[2]) {
+		t.Fatal("local verifier rejection lost correction or leaked input", err)
+	}
+}
+
 func TestManagedWriteHelpUsesTeamXWithoutNativeProcess(t *testing.T) {
 	for _, tc := range []struct {
 		args    []string

@@ -107,10 +107,12 @@ func completionFixture(t *testing.T) (*preparationHarness, *mergeReviews, *compl
 	if err := runMerge(t, h, in); err != nil {
 		t.Fatal(err)
 	}
+	h.r.mu.Lock()
 	a := &completionAuthority{Authority: h.r.host.Code.Authority, h: h}
 	h.r.host.Code.Authority = a
 	h.r.host.Code.Closure.SafeTaskCompletion = true
 	h.r.facts = &completionFacts{h.f, a}
+	h.r.mu.Unlock()
 	return h, v, a
 }
 func resultAcceptance(t *testing.T, h *preparationHarness) AcceptanceInput {
@@ -203,6 +205,24 @@ func TestCodeCompletionSeparateFactsAndDependencyRelease(t *testing.T) {
 		}
 	}
 }
+func TestCodeResultMissingResolutionDiagnostic(t *testing.T) {
+	h, _, _ := completionFixture(t)
+	h.r.mu.Lock()
+	h.r.record.Delivery.Unverified = []string{"required result verification"}
+	h.r.mu.Unlock()
+	in := resultAcceptance(t, h)
+	before := h.r.Snapshot()
+	err := h.r.Accept(t.Context(), "result-missing-resolution", codeReviewer(h), before.Revision, in)
+	var d *Diagnostic
+	if !errors.Is(err, taskapi.ErrConflict) || !errors.As(err, &d) || d.OperationID != "result-missing-resolution" || d.Reason != ReasonAcceptanceChecks || d.Outcome != "not_applied" || !reflect.DeepEqual(d.MissingIndices, []int{0}) {
+		t.Fatal("result acceptance lost original operation or missing position", err)
+	}
+	after := h.r.Snapshot()
+	if after.Revision != before.Revision || len(after.Acceptances) != len(before.Acceptances) || after.FinishID != before.FinishID {
+		t.Fatal("missing resolution changed result acceptance", after)
+	}
+}
+
 func TestCodeResultAcceptanceRejectsWrongOrFailedEvidence(t *testing.T) {
 	h, _, a := completionFixture(t)
 	good := resultAcceptance(t, h)
@@ -381,18 +401,24 @@ func TestCodeFinalResultRequiresEveryLeafAndRealContainment(t *testing.T) {
 	for _, kind := range []string{"missing-leaf", "missing-ancestry"} {
 		t.Run(kind, func(t *testing.T) {
 			h, _, _ := completionFixture(t)
+			review := h.r.Snapshot().CodeMerges[0].Receipt.Snapshot.Review
+			if kind == "missing-ancestry" {
+				h.g.git("push", "origin", h.g.tip+":refs/heads/unmerged-required")
+			}
+			// The fixture runner already owns an active maintenance goroutine.
+			// Install changed task/dependency facts under its original lock.
+			h.r.mu.Lock()
 			dep := h.r.definition.Root
 			dep.NativeID = "required-leaf"
 			h.r.definition.Tasks = append(h.r.definition.Tasks, dep)
 			h.f.d = h.r.definition
 			if kind == "missing-ancestry" {
-				h.g.git("push", "origin", h.g.tip+":refs/heads/unmerged-required")
 				h.f.relations = []taskapi.Relation{{Kind: "blocked_by", Target: &dep, State: taskapi.Completed}}
 				version := taskapi.DependencyVersion{Task: dep, Commit: h.g.tip}
 				h.r.record.Dependencies = []taskapi.DependencyVersion{version}
-				review := h.r.Snapshot().CodeMerges[0].Receipt.Snapshot.Review
 				h.r.host.Code.Dependencies = []CodeDependency{{Delivery: version, Result: codeapi.VersionRef{Repository: h.g.ref, ID: h.g.tip}, Review: review}}
 			}
+			h.r.mu.Unlock()
 			a := resultAcceptance(t, h)
 			if err := h.r.Accept(t.Context(), "result-rejected", codeReviewer(h), h.r.Snapshot().Revision, a); err == nil {
 				t.Fatal("final result ignored missing required work")
@@ -403,10 +429,12 @@ func TestCodeFinalResultRequiresEveryLeafAndRealContainment(t *testing.T) {
 
 func TestCodeFinalMergeRejectsMissingLeafBeforeTargetWrite(t *testing.T) {
 	h, v, in := mergeFixture(t)
+	h.r.mu.Lock()
 	dep := h.r.definition.Root
 	dep.NativeID = "unaccounted-required-leaf"
 	h.r.definition.Tasks = append(h.r.definition.Tasks, dep)
 	h.f.d = h.r.definition
+	h.r.mu.Unlock()
 	if err := runMerge(t, h, in); err == nil || v.writes.Load() != 0 {
 		t.Fatal("final target advanced before required work was accounted for", err)
 	}

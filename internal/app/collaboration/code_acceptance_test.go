@@ -279,6 +279,11 @@ func TestCodeAcceptanceRejectsWrongEvidenceAndIdentity(t *testing.T) {
 			}
 			if err := h.r.Accept(t.Context(), "bad", by, h.r.Snapshot().Revision, input); err == nil {
 				t.Fatal("invalid conclusion accepted")
+			} else if mode == "unverified" {
+				var d *Diagnostic
+				if !errors.As(err, &d) || d.OperationID != "bad" || d.Outcome != "not_applied" || len(d.MissingIndices) != 1 || d.MissingIndices[0] != 0 {
+					t.Fatal("author acceptance lost missing-item diagnostic", err)
+				}
 			}
 			if len(h.r.Snapshot().Acceptances) != 0 {
 				t.Fatal("rejection saved a conclusion")

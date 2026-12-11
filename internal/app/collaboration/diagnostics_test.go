@@ -3,11 +3,98 @@ package collaboration
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
+
+func TestAcceptanceMissingIndicesCanBeCorrectedWithoutSavingRejectedIntent(t *testing.T) {
+	r := deliveredRunner(t, &executionSource{}, ExecutionHost{}, "same original", "same original", "third requirement")
+	e := r.Snapshot()
+	a := testAcceptance(e)
+	a.Resolutions = []AcceptanceResolution{{Index: 1, Original: e.Delivery.Unverified[1], Outcome: "verified", Reason: "Actual fixture check", Evidence: []string{"fixture://check-1"}}}
+	before, _ := json.Marshal(e)
+	err := r.Accept(t.Context(), "correctable", "lead", e.Revision, a)
+	var d *Diagnostic
+	if !errors.Is(err, taskapi.ErrConflict) || !errors.As(err, &d) || d.Reason != ReasonAcceptanceChecks || d.Field != "acceptance.resolutions" || d.OperationID != "correctable" || d.Outcome != "not_applied" || !reflect.DeepEqual(d.MissingIndices, []int{0, 2}) || !strings.Contains(d.Hint, "Do not repeat the unchanged request") {
+		t.Fatal(err, d)
+	}
+	after, _ := json.Marshal(r.Snapshot())
+	if string(after) != string(before) {
+		t.Fatal("missing resolutions saved an intent or changed execution")
+	}
+	// The reviewer supplies actual evidence; the diagnostic supplies positions only.
+	for _, index := range d.MissingIndices {
+		a.Resolutions = append(a.Resolutions, AcceptanceResolution{Index: index, Original: e.Delivery.Unverified[index], Outcome: "verified", Reason: "Actual fixture verification", Evidence: []string{"fixture://supplemental-check"}})
+	}
+	if err := r.Accept(t.Context(), "correctable", "lead", e.Revision, a); err != nil {
+		t.Fatal("corrected not_applied request", err)
+	}
+	if got := r.Snapshot(); len(got.Acceptances) != 1 || len(got.Acceptances[0].Resolutions) != 3 || got.FinishID != "" {
+		t.Fatal("acceptance must save full evidence without finishing", got)
+	}
+}
+
+func TestAcceptanceResolutionDiagnosticPositions(t *testing.T) {
+	r := deliveredRunner(t, &executionSource{}, ExecutionHost{}, "first", "second")
+	e := r.Snapshot()
+	for _, tc := range []struct {
+		name, field, hint string
+		indices           []int
+		wrongOriginal     bool
+	}{
+		{"negative", "acceptance.resolutions[0].index", "valid zero-based indices are 0 through 1", []int{-1}, false},
+		{"past-end", "acceptance.resolutions[0].index", "valid zero-based indices are 0 through 1", []int{2}, false},
+		{"duplicate", "acceptance.resolutions[1].index", "delivery.unverified[1] is already resolved", []int{1, 1}, false},
+		{"wrong-original", "acceptance.resolutions[0].original", "exactly match delivery.unverified[1]", []int{1}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := testAcceptance(e)
+			for _, index := range tc.indices {
+				original := "wrong original"
+				if index >= 0 && index < len(e.Delivery.Unverified) && !tc.wrongOriginal {
+					original = e.Delivery.Unverified[index]
+				}
+				a.Resolutions = append(a.Resolutions, AcceptanceResolution{Index: index, Original: original, Outcome: "verified", Reason: "Fixture evidence", Evidence: []string{"fixture://check"}})
+			}
+			err := r.Accept(t.Context(), "bad-resolution", "lead", e.Revision, a)
+			var d *Diagnostic
+			if !errors.Is(err, taskapi.ErrInvalid) || !errors.As(err, &d) || d.Field != tc.field || !strings.Contains(d.Hint, tc.hint) || len(d.MissingIndices) != 0 || d.Outcome != "not_applied" || d.OperationID != "bad-resolution" {
+				t.Fatal(err, d)
+			}
+		})
+	}
+	if len(r.Snapshot().Acceptances) != 0 {
+		t.Fatal("invalid resolutions saved")
+	}
+}
+
+func TestAcceptanceMissingIndicesBudget(t *testing.T) {
+	r := deliveredRunner(t, &executionSource{}, ExecutionHost{})
+	for _, count := range []int{0, 64, 65} {
+		e := r.Snapshot()
+		e.Delivery.Unverified = make([]string, count)
+		a := testAcceptance(e)
+		err := validateAcceptance(a, e)
+		if count == 0 {
+			if err != nil {
+				t.Fatal("no unverified items require no resolutions", err)
+			}
+			continue
+		}
+		var d *Diagnostic
+		if !errors.As(err, &d) || len(d.MissingIndices) != 64 || strings.Contains(d.Hint, "incomplete (first 64 only)") != (count > 64) {
+			t.Fatal(count, err)
+		}
+		for index, missing := range d.MissingIndices {
+			if index != missing {
+				t.Fatal("not original zero-based positions", d)
+			}
+		}
+	}
+}
 
 func TestFinishPreconditionDiagnosticsPreserveExecution(t *testing.T) {
 	for _, tc := range []struct {

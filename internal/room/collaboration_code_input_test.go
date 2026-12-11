@@ -161,10 +161,9 @@ func TestCollaborationCodeInputsAuthenticatedCLIAndLegacyIsolation(t *testing.T)
 	if len(svc.collaborationExecution(req.AssignmentID).Snapshot().CodePublications) != 0 || svc.collaborationExecution(req.AssignmentID).Snapshot().Delivery != nil {
 		t.Fatal("rejection changed execution")
 	}
-	// Current guidance advertises only implemented short inputs.
-	for _, text := range []string{collaborationWorkerInstructions, collaborationCodeReviewHelp} {
-		if !strings.Contains(text, "review_request_id") || strings.Contains(text, "expects a complete repository/version") {
-			t.Fatal(text)
-		}
+	// The resident role routes to the implemented short inputs in local help.
+	help, ok := collaborationHelpText("delivery")
+	if !ok || !strings.Contains(collaborationWorkerInstructions, "publish --help, review --help and delivery --help") || !strings.Contains(help, "review_request_id") || strings.Contains(help, "expects a complete repository/version") {
+		t.Fatal(help)
 	}
 }

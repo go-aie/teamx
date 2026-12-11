@@ -104,6 +104,7 @@ type RenewalFailure struct {
 
 type ExecutionView struct {
 	ScopeFailure          *codeapi.Failure              `json:"scope_failure,omitempty"`
+	Guidance              *ExecutionGuidance            `json:"guidance,omitempty"`
 	RecoveryFailure       *codeapi.Failure              `json:"recovery_failure,omitempty"`
 	CodeCompletion        *CompletionView               `json:"code_completion,omitempty"`
 	FinalAuthorization    *FinalMergeAuthorization      `json:"final_authorization,omitempty"`
@@ -145,6 +146,14 @@ type ExecutionView struct {
 	Turn                  uint64                        `json:"turn,omitempty"`
 	WorkID                string                        `json:"work_id,omitempty"`
 	Waiting               string                        `json:"waiting,omitempty"`
+}
+
+// ExecutionGuidance is an optional host-authored explanation of local facts.
+// It is never persisted and grants no execution or mutation permission.
+type ExecutionGuidance struct {
+	Owner       string `json:"owner"`
+	OperationID string `json:"operation_id,omitempty"`
+	Hint        string `json:"hint"`
 }
 type ExecutionHost struct {
 	Code           *CodeServices

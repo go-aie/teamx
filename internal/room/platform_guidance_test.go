@@ -3,6 +3,9 @@ package room
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,9 +15,22 @@ import (
 // Exercise the assembled backend instructions so saved/custom roles receive the
 // same shared guidance under both input contracts, without rewriting their role.
 func TestSharedGuidanceInEffectiveSessionInstructions(t *testing.T) {
+	// Actual pre-P3 role snapshots, rather than today's templates, exercise
+	// the common boundaries inherited by existing Rooms and new generations.
+	data, err := os.ReadFile("testdata/collaboration_roles_pre_p3.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved map[string]string
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved["Lead"] == "" || saved["Worker"] == "" {
+		t.Fatal("missing frozen roles")
+	}
 	for _, transport := range []string{"legacy", "cli", "http"} {
 		unified := transport != "legacy"
-		for _, role := range []string{assistantInstructions, collaborationLeadInstructions, collaborationWorkerInstructions, "Saved custom role: review changes only when requested.", "Previously frozen role: preserve original Assignment and full Review snapshot."} {
+		for _, role := range []string{assistantInstructions, collaborationLeadInstructions, collaborationWorkerInstructions, "Saved custom role: review changes only when requested.", saved["Lead"], saved["Worker"]} {
 			dir, id := recoveryFixture(t)
 			store := openTestStore(t, dir)
 			var delivered string
@@ -75,11 +91,16 @@ func TestSharedGuidanceInEffectiveSessionInstructions(t *testing.T) {
 				"A successful internal send_message does not establish Room publication",
 				"do not assume they inherit your complete instructions",
 				"## Member role\n\n" + strings.TrimSpace(role),
-				`target={"kind":"lead"}`,
-				`target={"kind":"assignment","id":"EXACT_TARGET_ASSIGNMENT"}`,
-				"Never combine target with legacy target fields",
-				"Reuse the returned question_ref and exact Assignment",
-				"with only that question_ref under the same Assignment",
+				"message --help",
+				"question --help and publish_question --help",
+				"original author, returned refs and exact Assignment",
+				"Independent checks use the exact version in your own legal Workspace",
+				"every unresolved requirement",
+				"Technical conclusions grant no merge, deployment, tool or control authority",
+				"Never replay unknown writes, repeat unchanged rejections or bypass pause/stop/revocation",
+				"saved attempts and unknown writes preserve the original ID/body/owner revision and recovery owner",
+				"Existing Room roles stay frozen",
+				"Use admitted Assignment status and original receipts, never private Room/configuration files",
 			} {
 				if !strings.Contains(delivered, contract) {
 					t.Fatalf("missing shared guidance %q (transport=%s)", contract, transport)
@@ -110,6 +131,23 @@ func TestSharedGuidanceInEffectiveSessionInstructions(t *testing.T) {
 			}
 			if unified && (!strings.Contains(delivered, "matters source --source SOURCE_REF") || !strings.Contains(delivered, "--cursor") || strings.Contains(delivered, "Inbox entries have type")) {
 				t.Fatal("stream source recovery guidance missing or legacy batch guidance leaked")
+			}
+			// Capability instructions remain conditional for all role snapshots.
+			opts := adapterOptions(store, id)
+			ref := sessionReference{Directory: filepath.Base(dshStateDir(opts.StatePath))}
+			for _, enabled := range []bool{false, true} {
+				cap := computerCapability{Enabled: enabled, Provider: "fixture", ContractDigest: "fixture-contract"}
+				if err := store.save(computerSnapshotPath(opts, ref.Directory), cap, maxPrivateFileBytes); err != nil {
+					t.Fatal(err)
+				}
+				b.recover = true
+				options, err := b.componentOptions(opts, ref)
+				if err != nil || !options.ResumeFrozenInstructions || (strings.Count(options.Instructions, computerAgentGuide) == 1) != enabled || (options.CapabilityDigest != "") != enabled {
+					t.Fatal("changed Computer/frozen recovery contract", transport, enabled, err)
+				}
+				if !strings.Contains(options.Instructions, "## Member role\n\n"+strings.TrimSpace(role)) {
+					t.Fatal("rewrote saved role during recovery")
+				}
 			}
 		}
 	}

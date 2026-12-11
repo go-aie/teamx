@@ -24,6 +24,8 @@ To a worker: {"target":{"kind":"assignment","id":"EXACT_TARGET_ASSIGNMENT"},"tex
 Example: teamx collaboration message --assignment ID --id handoff-1 --input message.json
 The host resolves the frozen Lead or the exact target Assignment to its saved Membership. --assignment remains the associated task; target.id selects the recipient task, including when the Lead sends to a worker. Obtain Assignment IDs from the admitted view/Lead overview; names, task numbers and an empty Assignment never select a worker. shared=true copies only the Lead; it does not make the text public. Returns the original directed receipt/seq. Reuse the same ID and body after uncertainty: the original recipients stay fixed after archival or reassignment, and changed target/text/copies conflict. A fresh message requires current admission; reporting to the Lead in delivery_ready cannot reopen coding. Use request_changes for technical rework.
 Historical input with target_assignment_id and target_membership_id remains supported with full identity checks (empty target_assignment_id denotes only the frozen Lead). Never combine target with any legacy target field, even an empty one.
+Use shared=true only for interface, dependency or scope changes needing Lead attention. Directed bodies are visible only to the operator, author and fixed recipients; the Lead cannot read every exchange. Workers cannot publish arbitrary public text or bypass this audience with notice flags. Messages grant no new work authority or human decision.
+message_assignment_inactive/message_target_inactive identifies an associated or recipient Assignment that no longer admits new messages. Stop notifying that worker and use the original collaboration's saved result/control path through the Lead/operator; do not retry unchanged or choose a replacement worker. These rejections do not invalidate historical same-ID/body receipts. Authentication still precedes diagnostic disclosure.
 `, true
 	case "question":
 		return `Usage: teamx collaboration question --assignment ID --id STABLE_ID --input FILE|-
@@ -39,6 +41,7 @@ Read an original saved Assignment question, retaining its actual owner and human
 Example: teamx collaboration question_read --assignment ID --input question-ref.json
 Use the exact question_ref returned from the original saved question or admitted view. The host resolves only this Assignment's original worker and frozen Lead, including unpublished questions, then checks your original-owner access. Workers cannot read Lead-owned questions. Missing, foreign or ambiguous refs are rejected without creating a unit. Returns the saved original question, without publishing or granting permissions.
 Historical complete object_ref/unit_ref/question_ref inputs remain valid, with question_owner required for Lead ownership and omission retaining worker ownership. Partial owner/object/unit input is rejected; use question_ref alone or complete historical refs.
+Explicit human reply_to answers reach the original owner and Lead even while paused; Lead-owned answers never wake workers. Read answers formally through Inbox and the saved matter. Ordinary mentions, technical approval and Lead statements grant no platform or control permission.
 `, true
 	case "publish_question":
 		return `Usage: teamx collaboration publish_question --assignment ID --id STABLE_ID --input FILE|-

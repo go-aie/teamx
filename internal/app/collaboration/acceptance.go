@@ -284,17 +284,17 @@ func validateAcceptance(a AcceptanceInput, e Execution) error {
 	for i, v := range a.Resolutions {
 		field := fmt.Sprintf("acceptance.resolutions[%d]", i)
 		if v.Index < 0 || v.Index >= len(e.Delivery.Unverified) {
-			hint := fmt.Sprintf("Resolution index is outside delivery.unverified (current item count: %d). Read status.delivery.unverified; never derive unresolved items from verification_refs or notes. Do not resubmit this unchanged payload.", len(e.Delivery.Unverified))
+			hint := fmt.Sprintf("Resolution index %d is outside delivery.unverified; valid zero-based indices are 0 through %d. Use the bound delivery_id/digest; never derive unresolved items from verification_refs or notes. Do not resubmit this unchanged payload.", v.Index, len(e.Delivery.Unverified)-1)
 			if len(e.Delivery.Unverified) == 0 {
 				hint = "Current delivery.unverified is empty: resolutions must be empty. verification_refs are author evidence, not unverified requirements. Do not fabricate resolutions or resubmit this unchanged payload; read current status and correct the new intent."
 			}
 			return rejected(taskapi.ErrInvalid, ReasonAcceptanceChecks, field+".index", hint, "")
 		}
 		if seen[v.Index] {
-			return rejected(taskapi.ErrInvalid, ReasonAcceptanceChecks, field+".index", "This original unverified index is already resolved in this request; provide exactly one evidenced resolution per original item. Do not resubmit the duplicate.", "")
+			return rejected(taskapi.ErrInvalid, ReasonAcceptanceChecks, field+".index", fmt.Sprintf("delivery.unverified[%d] is already resolved in this request; provide exactly one evidenced resolution per original item. Do not resubmit the duplicate.", v.Index), "")
 		}
 		if v.Original != e.Delivery.Unverified[v.Index] {
-			return rejected(taskapi.ErrInvalid, ReasonAcceptanceChecks, field+".original", "Read status.delivery.unverified at the specified index and preserve that exact original text. Do not substitute verification_refs, notes or a paraphrase; do not resubmit the unchanged mismatch.", "")
+			return rejected(taskapi.ErrInvalid, ReasonAcceptanceChecks, field+".original", fmt.Sprintf("original must exactly match delivery.unverified[%d] for the bound delivery_id/digest. Do not substitute verification_refs, notes or a paraphrase; do not resubmit the unchanged mismatch.", v.Index), "")
 		}
 		if !boundedText(v.Reason, 4096) || !boundedList(v.Evidence, 16, true) || !slices.Contains([]string{"verified", "out_of_scope", "review_pending"}, v.Outcome) {
 			return rejected(taskapi.ErrInvalid, ReasonAcceptanceChecks, field, "Resolve each exact original unverified item once by index and unchanged original text, with a specific reason and actual evidence.", "")
@@ -305,7 +305,19 @@ func validateAcceptance(a AcceptanceInput, e Execution) error {
 		}
 	}
 	if final && len(seen) != len(e.Delivery.Unverified) {
-		return rejected(taskapi.ErrConflict, ReasonAcceptanceChecks, "acceptance.resolutions", "Every original unverified item needs an explicit evidenced resolution. Preserve its original text; tool enablement or continue is not verification.", "")
+		d := rejected(taskapi.ErrConflict, ReasonAcceptanceChecks, "acceptance.resolutions", "Resolve the zero-based missing_indices in the bound delivery.unverified with actual evidence and exact original text before resubmitting. Do not repeat the unchanged request; tool enablement or continue is not verification.", "").(*Diagnostic)
+		// Valid deliveries contain at most 64 items. Bound diagnostics even for
+		// an oversized historical snapshot; never present a partial list as all.
+		for index := range e.Delivery.Unverified {
+			if !seen[index] {
+				if len(d.MissingIndices) == 64 {
+					d.Hint += " missing_indices is incomplete (first 64 only); inspect the bound delivery.unverified for all remaining items."
+					break
+				}
+				d.MissingIndices = append(d.MissingIndices, index)
+			}
+		}
+		return d
 	}
 	return nil
 }

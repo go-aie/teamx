@@ -24,6 +24,7 @@ type requestDiagnostic struct {
 	ExpectedVersion *uint64
 	ActualVersion   *uint64
 	Hint            string
+	MissingIndices  []int
 }
 
 func (e *requestDiagnostic) Error() string {
@@ -231,6 +232,10 @@ func (e apiError) cliError() error {
 	}
 	if e.Outcome != "" {
 		message += "; outcome=" + e.Outcome
+	}
+	if len(e.MissingIndices) != 0 {
+		data, _ := json.Marshal(e.MissingIndices)
+		message += "; missing_indices=" + string(data)
 	}
 	if message == "" {
 		return fmt.Errorf("%s: %s", e.Code, e.Error)

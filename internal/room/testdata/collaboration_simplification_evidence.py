@@ -13,10 +13,10 @@ from pathlib import Path
 import re
 
 
-def extract(root):
+def extract(root, journals=None):
     sessions, calls = [], []
     pattern = '*/agents/*/session.json.dsh*/home/sessions/*/*/session.v4.jsonl.zstd'
-    for journal in sorted((root / 'data/rooms').glob(pattern)):
+    for journal in sorted(journals if journals is not None else (root / 'data/rooms').glob(pattern)):
         with zstd.open(journal, 'rt') as stream:
             events = [json.loads(line) for line in stream]
         if events[0].get('version') != 4:

@@ -37,6 +37,9 @@ land do not replace these managed operations.
 Lead: use collaboration overview and status --assignment ID for actual stage,
 reasons and next owner. Independently verify the exact author version in your own
 clean copy; only the frozen Lead may use switch --detach FULL_OBJECT_ID.
+For JSON output use tools run {{ENTRY}} --json switch --detach FULL_OBJECT_ID;
+--json goes before switch, with no additional switch options. Confirm the exact
+version using tools run {{ENTRY}} rev-parse HEAD before running the real checks.
 Read collaboration acceptance --help: author-only subject uses stage=author,
 review_request_id and the actual checked commit; merge_result uses its exact
 merge_request_id and checked result commit. Author checks with target_input=true
