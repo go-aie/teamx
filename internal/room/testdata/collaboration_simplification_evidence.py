@@ -53,6 +53,10 @@ def extract(root):
             continue
         command = call['args'].get('command', '')
         for match in re.finditer(r'(?:\$TEAMX_CLI|\$\{TEAMX_CLI\})["\x27]?\s+([a-z_-]+)(?:\s+([a-z_-]+))?', command):
+            # T="$TEAMX_CLI" followed by a newline is a shell assignment,
+            # not an invocation of the next line as a TeamX subcommand.
+            if re.search(r'\b\w+=\s*$', command[:match.start()].rstrip('"\x27')):
+                continue
             commands.append({'call_id': call['id'], 'command': ' '.join(match.groups(default='')).strip(),
                              'journal': call['journal']})
     summary = {

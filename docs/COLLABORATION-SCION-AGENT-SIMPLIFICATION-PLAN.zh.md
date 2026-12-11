@@ -1,8 +1,8 @@
 # Collaboration 与 Scion 的 Agent 接口简化方案
 
-日期：2026-12-11。状态：**S0、S1、S2a/S2b 与 S3a/S3b 已实施；S4 综合验收进行中，已存在的启动简化作为基线保留**。基线见 [S0 实施记录](implementation/collaboration-scion-agent-simplification-s0.zh.md)，本地验证、首次失败及构建/部署边界见 [S1 实施记录](implementation/collaboration-scion-agent-simplification-s1.zh.md)；消息业务目标、兼容与恢复验证见 [S2a 实施记录](implementation/collaboration-scion-agent-simplification-s2a.zh.md)；原问题短引用、原 owner 与 notice 恢复见 [S2b 实施记录](implementation/collaboration-scion-agent-simplification-s2b.zh.md)；发布/交付装配、幂等兼容及模型验证见 [S3a 实施记录](implementation/collaboration-scion-agent-simplification-s3a.zh.md)；有限验收、完整 subject 边界、恢复与模型证据见 [S3b 实施记录](implementation/collaboration-scion-agent-simplification-s3b.zh.md)。
+日期：2026-12-11。状态：**S0、S1、S2a/S2b 与 S3a/S3b 已实施；S4 已在固定 macOS arm64 个人 standard 组合完成综合验收，已存在的启动简化作为基线保留**。基线见 [S0 实施记录](implementation/collaboration-scion-agent-simplification-s0.zh.md)，本地验证、首次失败及构建/部署边界见 [S1 实施记录](implementation/collaboration-scion-agent-simplification-s1.zh.md)；消息业务目标、兼容与恢复验证见 [S2a 实施记录](implementation/collaboration-scion-agent-simplification-s2a.zh.md)；原问题短引用、原 owner 与 notice 恢复见 [S2b 实施记录](implementation/collaboration-scion-agent-simplification-s2b.zh.md)；发布/交付装配、幂等兼容及模型验证见 [S3a 实施记录](implementation/collaboration-scion-agent-simplification-s3a.zh.md)；有限验收、完整 subject 边界、恢复与模型证据见 [S3b 实施记录](implementation/collaboration-scion-agent-simplification-s3b.zh.md)。
 
-S4 的候选、首次失败、修正与独立验证结果见 [S4 实施记录](implementation/collaboration-scion-agent-simplification-s4.zh.md)；验收收口前不报告整体完成。
+S4 的最终归档、真实模型 / Hub / 浏览器 / 重启、首次失败与修正见 [S4 实施记录](implementation/collaboration-scion-agent-simplification-s4.zh.md)。结论限定于固定官方 retained-claim 组合；既有平台根 Skill 大小检查失败和模型纠错单列保留，不代表仓库全绿或日常服务已采用。
 
 本文基于当前工作区代码梳理，最新复核 HEAD 为 `694e083 feat: simplify collaboration startup`；启动输入/返回、账号选择恢复、`integration_id`、指导及验收用例已包含在该提交中。本文同时按实际文件核对后续范围，开发前须重新检查提交与工作区差异。本文不授权修改运行中的协作、重新派发任务、平台写入、服务升级或 Session 轮换。
 
@@ -349,7 +349,7 @@ delivery 使用保存的 publication 和 Review 操作引用代替复制完整 s
 | S2b：原问题引用解析（已实施） | S1；不依赖 S2a 或 S3a | §5.2 已接入原问题读取/发布：在该 Assignment 原 worker 与冻结 Lead 内解析保存问题，未公开问题可首次发布；并发、旧合同、真实答复和原 owner 恢复见 [S2b 记录](implementation/collaboration-scion-agent-simplification-s2b.zh.md)。保留实际 turn_number 和原权限，不新增问题索引/请求账本；不代表 S4 完成 |
 | S3a：发布与交付装配（已实施） | S1；推荐先完成 S2a，但无硬业务依赖 | §5.3—5.4 已接入原 Runner：发布提交完整 commit，交付选择成功 publication / Review 操作引用。新旧输入、原回执、错引用、漂移、unknown、依赖与返工/重启验证见 [S3a 记录](implementation/collaboration-scion-agent-simplification-s3a.zh.md)。真实模型路径通过，保留原 Review 与 revision 门禁；不代表 S3b / S4 或日常服务已采用 |
 | S3b：有限验收简化（已实施） | 推荐在 S3a 通过后接入；不等待 S2b | §5.5 已接入原 Accept：普通 author / merge_result 从准确成功操作恢复 subject；target_input=true author 保留完整 subject。新旧输入、原 ID、返工/重启、目标前移、独立验收及真实模型 author 路径见 [S3b 记录](implementation/collaboration-scion-agent-simplification-s3b.zh.md)。SameCandidate/SameVersion、epoch、原 revision 和独立验收门禁不变；不代表 S4 或日常服务采用 |
-| S4：综合验收 | S1、S2a、S2b、S3a、S3b 的各自验收通过 | 在隔离环境复用既有完整闭环，核验新指导/接口、旧调用兼容、返工和原操作恢复；原责任、物理结算及完成后依赖放行不回退。分别报告真实模型/平台证据与部署采用 |
+| S4：综合验收（固定组合已完成） | S1、S2a、S2b、S3a、S3b 的各自验收通过 | 复用隔离 P4 归档旅程，真实源 / worker / Lead 完成 3/3、正式返工、原完整输入同 ID 恢复、准确最终合入、独立结果验收、原生完成 / 物理结清、浏览器及只读重启；见 [S4 记录](implementation/collaboration-scion-agent-simplification-s4.zh.md)。修正代码汇报准入、删除后人类重试、登录静态依赖及已保存最终授权的指导；保留原业务门禁。Mac / Linux 日常服务未由本轮升级，其他部署组合未验收 |
 
 每个增量都必须同时具备解析、原校验、相应帮助、回执和针对性验证，不先删字段再补后端。指导随该增量同步，不先全面替换为尚不可用的未来参数。只要正常路径已简化且原业务门禁保留，就可结束该单元，不以移除全部快照、所有版本字段或历史为完成目标。
 
