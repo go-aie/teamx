@@ -128,6 +128,13 @@ func (b dshBackend) latestModelSelection(opts SessionOptions) (dshBackend, error
 	if err := readSnapshot(filepath.Join(b.store.dir, "room-config.json"), &saved, maxPrivateFileBytes); err != nil {
 		return b, err
 	}
+	// Existing generations retain their frozen launcher. A newly selected
+	// generation uses the Room's configured launcher and its prepared validation,
+	// while preserving the member's workspace, role and tool bindings.
+	if saved.Runtime != nil && saved.Runtime.ManagedModels {
+		launcher := saved.Runtime.profile()
+		profile.BinaryPath, profile.BinaryArgs, profile.Artifact = launcher.BinaryPath, launcher.BinaryArgs, launcher.Artifact
+	}
 	for _, member := range saved.Members {
 		if saved.RoomIdentity == opts.RoomIdentity && member.AgentID == opts.AgentID && member.MembershipID == opts.MembershipID && member.ModelSelection != nil {
 			target, err := b.models.target(opts.MemberIdentity, *member.ModelSelection, member.ModelSelectionVersion, profile)
@@ -135,7 +142,7 @@ func (b dshBackend) latestModelSelection(opts SessionOptions) (dshBackend, error
 				return b, err
 			}
 			b.model = &target
-			b.profile.Model = target.Profile.Model.Clone()
+			b.profile = target.Profile
 			return b, nil
 		}
 	}
@@ -143,6 +150,9 @@ func (b dshBackend) latestModelSelection(opts SessionOptions) (dshBackend, error
 }
 
 func (b dshBackend) recoverableFailure(err error) bool {
+	if errors.Is(err, errRuntimeInspectionFailed) {
+		return false
+	}
 	if errors.Is(err, ErrInvalid) || errors.Is(err, ErrIdentity) || errors.Is(err, ErrVersion) || errors.Is(err, ErrRequest) || errors.Is(err, ErrCommitUnknown) || errors.Is(err, dsh.ErrCleanupPending) || errors.Is(err, dsh.ErrLocked) || errors.Is(err, dsh.ErrAuthentication) || errors.Is(err, dsh.ErrModelNotFound) || errors.Is(err, dsh.ErrQuotaExceeded) {
 		return false
 	}
@@ -338,6 +348,16 @@ func (s *service) inspectBackendRecovery(opts SessionOptions, runner RunnerConfi
 		}
 	} else if !ref.Pending && agent.Turn != nil {
 		result.blocked = "DSH recovery blocked: backend reference missing for recorded turn"
+	}
+	// Older versions persisted only the exit status of the runtime version
+	// probe. Pending references prove the business Session was never started;
+	// the snapshot must still validate before exposing explicit settled rotation.
+	if !exists && ref.Pending && ref.ManagedModel && pendingRuntimeInspectionFailure(agent) {
+		if _, err := b.restoreModelSnapshot(opts, ref); err != nil {
+			return result, err
+		}
+		result.resume, result.recovery = false, false
+		result.blocked = errRuntimeInspectionFailed.Error()
 	}
 	if runtimePreflightDiagnostic(agent) {
 		// A prelaunch identity failure must never choose automatic rotation.

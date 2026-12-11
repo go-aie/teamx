@@ -173,7 +173,10 @@ func (b dshBackend) checkModelRuntime(ctx context.Context, opts dsh.Options) err
 	}
 	actual, err := b.selectedFactory().InspectRuntime(ctx, launchOptions(opts))
 	if err != nil {
-		return err
+		if transientSessionError(err) || b.recoverableFailure(err) {
+			return err
+		}
+		return errors.Join(errRuntimeInspectionFailed, err)
 	}
 	return agent.CheckRuntimeCompatibility(actual, agent.RuntimeIdentity(b.model.Runtime))
 }

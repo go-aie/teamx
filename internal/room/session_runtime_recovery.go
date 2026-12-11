@@ -3,10 +3,21 @@ package room
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 
 	"github.com/go-aie/teamx/internal/agent/dsh"
 )
+
+var legacyRuntimeInspectionFailure = regexp.MustCompile(`^DSH member paused; inspect backend failure before continuing\nexecution exit status [0-9]+$`)
+
+func pendingRuntimeInspectionFailure(a AgentSnapshot) bool {
+	if a.Turn == nil || a.Turn.Status != "failed" {
+		return false
+	}
+	return legacyRuntimeInspectionFailure.MatchString(a.Turn.Error) ||
+		strings.HasPrefix(a.Turn.Error, errors.Join(errBackendPaused, errBackendDisabled, errRuntimeInspectionFailed).Error()+"\n")
+}
 
 // Recognition outside the exact chain can only deny recovery. In particular,
 // a joined network error must not route a prelaunch failure into generic rotation.

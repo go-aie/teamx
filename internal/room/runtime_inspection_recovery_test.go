@@ -1,0 +1,269 @@
+package room
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/internal/agent/dsh"
+)
+
+type failedRuntimeInspectionFactory struct {
+	agent.Factory
+	err error
+}
+
+func (f failedRuntimeInspectionFactory) InspectRuntime(context.Context, agent.Launch) (agent.RuntimeIdentity, error) {
+	return agent.RuntimeIdentity{}, f.err
+}
+
+func TestRuntimeInspectionFailureRequiresExplicitEnable(t *testing.T) {
+	b := dshBackend{model: &modelSessionSnapshot{}, factory: failedRuntimeInspectionFactory{defaultBackendFactory, errors.New("execution exit status 1")}}
+	err := b.checkModelRuntime(t.Context(), dsh.Options{})
+	if !errors.Is(err, errRuntimeInspectionFailed) {
+		t.Fatal("probe failure lost its stage", err)
+	}
+	err = dshFailure(err)
+	if !errors.Is(err, errBackendDisabled) || b.recoverableFailure(errors.Join(err, context.DeadlineExceeded)) {
+		t.Fatal("install failure entered automatic retry", err)
+	}
+	for _, transient := range []error{context.Canceled, context.DeadlineExceeded, dsh.ErrUnavailable, dsh.ErrCleanupPending} {
+		b.factory = failedRuntimeInspectionFactory{defaultBackendFactory, transient}
+		err := b.checkModelRuntime(t.Context(), dsh.Options{})
+		if !errors.Is(err, transient) || transient != dsh.ErrCleanupPending && errors.Is(err, errRuntimeInspectionFailed) {
+			t.Fatal("temporary probe failure lost its recovery semantics", err)
+		}
+	}
+}
+
+type inspectionRecoveryFactory struct {
+	agent.Factory
+	open func(context.Context, dsh.Options) (dshComponent, error)
+}
+
+func (f inspectionRecoveryFactory) OpenSession(ctx context.Context, host agent.Host, resume bool) (*agent.Session, error) {
+	return agent.OpenSession(ctx, f, host, resume)
+}
+func (f inspectionRecoveryFactory) Open(ctx context.Context, l agent.Launch, _ bool) (agent.Component, error) {
+	return f.open(ctx, componentOptions(l))
+}
+func (inspectionRecoveryFactory) InspectRuntime(ctx context.Context, l agent.Launch) (agent.RuntimeIdentity, error) {
+	if l.BinaryPath == "/old-development-runtime" {
+		return agent.RuntimeIdentity{}, errors.New("execution exit status 1")
+	}
+	result, err := successfulModelProbe(ctx, componentOptions(l))
+	return agent.RuntimeIdentity(result.Identity), err
+}
+
+func TestRuntimeInspectionPendingOpenEnableUsesValidatedLauncher(t *testing.T) {
+	var oldPath string
+	f := continuationSchedulerWith(t, func(f *continuationSchedulerFixture, m *MemberAgent, b *dshBackend) {
+		continuationRecoveryConfig(f, m, b)
+		credentials, err := newModelCredentials(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := testModelTarget(t, f.id, credentials)
+		old.Generation = sessionGenerationForOperation("12345678901234567890123456789012")
+		old.Profile.BinaryPath = "/old-development-runtime"
+		fresh := old.Profile
+		fresh.BinaryPath = os.Args[0]
+		entry := modelTestEntry("B")
+		entry.CredentialRef = old.CredentialRef
+		result, _ := successfulModelProbe(t.Context(), dsh.Options{BinaryPath: fresh.BinaryPath})
+		e := &modelExecution{Credentials: credentials, Catalog: modelCatalog{SchemaVersion: 1, Version: 1, Default: "B", Entries: []modelEntry{entry}},
+			Validations: map[string]modelValidation{"B": probedModelValidation(entry, result)}}
+		if err := e.prepareRuntimes(t.Context(), []dshProfile{fresh}, nil, agent.ExecutionBinding{}, func(ctx context.Context, o dsh.Options) (dsh.RuntimeIdentity, error) {
+			r, err := successfulModelProbe(ctx, o)
+			return r.Identity, err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		runtime := &teamRuntime{ManagedModels: true}
+		runtime.DSH.BinaryPath = fresh.BinaryPath
+		state, err := f.h.store.LoadRoom()
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved := managedRoomConfig{Version: managedConfigVersion, RoomIdentity: f.id.RoomIdentity, Runtime: runtime,
+			Members: []managedMember{{MemberState: state.Members[0], ModelSelection: &modelSelection{Mode: "default"}, ModelSelectionVersion: 1}}}
+		if err := writeServiceJSON(filepath.Join(f.h.store.dir, "room-config.json"), saved); err != nil {
+			t.Fatal(err)
+		}
+		b.model, b.models, b.credentials, b.profile = &old, e, credentials, old.Profile
+		b.factory = inspectionRecoveryFactory{defaultBackendFactory, b.open}
+		b.open = nil // Exercise the real PrepareOpen runtime probe, before ACP opens.
+		ref := sessionReference{Version: 1, MemberIdentity: f.id, Directory: old.Generation, Pending: true, ManagedModel: true}
+		if err := b.saveModelSnapshot(m.Options, ref); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.h.store.save(m.Options.StatePath, ref, maxPrivateFileBytes); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.h.store.saveScheduling(memberScheduling{Version: schedulingVersion, MemberIdentity: f.id, SessionGeneration: old.Generation}); err != nil {
+			t.Fatal(err)
+		}
+		oldPath = filepath.Join(filepath.Dir(m.Options.StatePath), old.Generation+".model.json")
+	})
+	failed := f.settled(t, 1)
+	if !failed.SessionResetRequired || f.opens.Load() != 0 || failed.WorkContinuation == nil {
+		t.Fatal("preflight started a component or lost input", failed)
+	}
+	before, _ := os.ReadFile(oldPath)
+	if _, err := f.svc.control(f.h.ctx, apiRequest{AgentID: f.id.AgentID, MembershipID: f.id.MembershipID}, "enable"); err != nil {
+		t.Fatal(err)
+	}
+	next := f.attempt(t)
+	v := inspectContinuation(t, next.input)
+	if v.WorkID != failed.WorkContinuation.WorkID || next.input.execution.Generation == failed.CurrentGeneration || f.opens.Load() != 1 {
+		t.Fatal("enable did not recover the original input on a fresh launcher", v)
+	}
+	after, _ := os.ReadFile(oldPath)
+	if string(before) != string(after) {
+		t.Fatal("enable modified old execution facts")
+	}
+	f.finish <- nil
+	done := f.settled(t, 2)
+	if done.WorkContinuation != nil || done.SessionResetRequired || done.Agent.Turn.Status != "completed" {
+		t.Fatal(done)
+	}
+}
+
+func TestPendingRuntimeInspectionHistoryRequiresValidUnstartedTarget(t *testing.T) {
+	for _, mode := range []string{"legacy", "current", "mixed", "completed", "started", "missing-snapshot", "existing-directory"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newRoomHarness(t, historyRoom(0, ""), nil)
+			id := h.memberID("A", "generation-A")
+			opts := adapterOptions(h.store, id)
+			credentials, err := newModelCredentials(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := testModelTarget(t, id, credentials)
+			target.Generation = sessionGenerationForOperation("12345678901234567890123456789012")
+			b := dshBackend{store: h.store, model: &target}
+			ref := sessionReference{Version: 1, MemberIdentity: id, Directory: target.Generation, Pending: mode != "started", ManagedModel: true}
+			if err := b.saveModelSnapshot(opts, ref); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.store.save(opts.StatePath, ref, maxPrivateFileBytes); err != nil {
+				t.Fatal(err)
+			}
+			a := AgentSnapshot{MemberIdentity: id, Turn: &TurnRecord{Status: "failed", WorkGeneration: ref.Directory,
+				Error: errors.Join(errBackendPaused, errors.New("execution exit status 1")).Error()}}
+			switch mode {
+			case "current":
+				a.Turn.Error = dshFailure(errors.Join(errRuntimeInspectionFailed, errors.New("execution exit status 1"))).Error()
+			case "mixed":
+				a.Turn.Error += "\ncleanup pending"
+			case "completed":
+				a.Turn.Status = "completed"
+			case "missing-snapshot":
+				if err := os.Remove(filepath.Join(filepath.Dir(opts.StatePath), ref.Directory+".model.json")); err != nil {
+					t.Fatal(err)
+				}
+			case "existing-directory":
+				if err := os.MkdirAll(filepath.Join(filepath.Dir(opts.StatePath), ref.Directory), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			svc := &service{ctx: t.Context(), store: h.store, dshProfiles: map[string]dshProfile{"fixture": {}}}
+			result, err := svc.inspectBackendRecovery(opts, RunnerConfig{Profile: "fixture"}, a, true)
+			if mode == "missing-snapshot" || mode == "existing-directory" {
+				if err == nil {
+					t.Fatal("invalid target authorized repair", result)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := mode == "legacy" || mode == "current"
+			if (result.blocked == errRuntimeInspectionFailed.Error()) != want || result.recovery || result.runtimeResume {
+				t.Fatal("incorrect repair eligibility", result)
+			}
+		})
+	}
+}
+
+func TestRuntimeInspectionEnableContinuesSameInputWork(t *testing.T) {
+	f := continuationSchedulerWith(t, continuationRecoveryConfig)
+	a := f.attempt(t)
+	readInputStream(t, a.input, "request", roomStreamRef(f.id), 20, true)
+	root := inspectContinuation(t, a.input).WorkID
+	f.finish <- errors.Join(errRuntimeInspectionFailed, errors.New("execution exit status 1"))
+	first := f.settled(t, 1)
+	if !first.SessionResetRequired || first.SessionRecovery != nil {
+		t.Fatal(first)
+	}
+	// A failure does not resume itself. Explicit enable owns retry admission,
+	// the service lifecycle lease, and the existing business settlement checks.
+	f.advance(workContinuationDelay(2))
+	f.quiet(t)
+	if _, err := f.svc.control(f.h.ctx, apiRequest{AgentID: f.id.AgentID, MembershipID: f.id.MembershipID}, "enable"); err != nil {
+		t.Fatal(err)
+	}
+	next := f.attempt(t)
+	v := inspectContinuation(t, next.input)
+	if v.WorkID != root || next.input.execution.Generation == a.input.execution.Generation || v.RetryGrants != 1 {
+		t.Fatal("enable lost or failed to rebind retained work", v)
+	}
+	f.finish <- nil
+	done := f.settled(t, 2)
+	if done.SessionResetRequired || done.WorkContinuation != nil || done.Agent.Turn.Status != "completed" {
+		t.Fatal(done)
+	}
+}
+
+func TestNewSessionSelectionUsesRoomLauncherAndPreservesFrozenSnapshot(t *testing.T) {
+	m, _, _ := onlineModelManager(t)
+	r := createDirectConversation(t, m, directSelection("runtime-inspection"))
+	saved, _ := readManagedRoom(t, m, r)
+	id := modelMember(t, m, r)
+	store, err := openStoreWithCatalog(m.roomDir(r.RoomID), r.RoomID, nil, m.platformCatalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	opts := adapterOptions(store, id)
+	old, err := m.activationConfigUnlockedForModelTest(r.RoomIdentity, saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Profile.BinaryPath = "/old-development-runtime"
+	old.Generation = sessionGenerationForOperation("12345678901234567890123456789012")
+	b := dshBackend{store: store, models: m.config.models, model: &old, profile: old.Profile}
+	ref := sessionReference{Version: 1, MemberIdentity: id, Directory: old.Generation, Pending: true, ManagedModel: true}
+	if err := b.saveModelSnapshot(opts, ref); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.save(opts.StatePath, ref, maxPrivateFileBytes); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(filepath.Dir(opts.StatePath), ref.Directory+".model.json")
+	before, _ := os.ReadFile(path)
+	next, err := b.latestModelSelection(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.profile.BinaryPath != saved.Runtime.DSH.BinaryPath || next.model.Profile.BinaryPath == old.Profile.BinaryPath ||
+		next.profile.Workspace != old.Profile.Workspace || next.profile.Instructions != old.Profile.Instructions || !reflect.DeepEqual(next.profile.ToolEnv, old.Profile.ToolEnv) {
+		t.Fatal("new target retained old launcher or lost member bindings", next.profile)
+	}
+	after, _ := os.ReadFile(path)
+	if string(before) != string(after) {
+		t.Fatal("selection rewrote frozen generation")
+	}
+	// The new launcher still requires its own prepared validation.
+	saved.Runtime.DSH.BinaryPath = "/unprepared-runtime"
+	if err := writeServiceJSON(filepath.Join(store.dir, "room-config.json"), saved); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.latestModelSelection(opts); !errors.Is(err, errModelExecutionUnavailable) {
+		t.Fatal("unverified launcher accepted", err)
+	}
+}

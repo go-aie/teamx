@@ -312,7 +312,7 @@ func dshFailure(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, dsh.ErrUncertain) || errors.Is(err, dsh.ErrUnavailable) || errors.Is(err, dsh.ErrRecoveryUnsupported) {
+	if errors.Is(err, errRuntimeInspectionFailed) || errors.Is(err, dsh.ErrUncertain) || errors.Is(err, dsh.ErrUnavailable) || errors.Is(err, dsh.ErrRecoveryUnsupported) {
 		err = errors.Join(errBackendDisabled, err)
 	}
 	return errors.Join(errBackendPaused, err)

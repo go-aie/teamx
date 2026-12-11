@@ -37,6 +37,11 @@ type sessionReference = agent.Reference
 var errBackendPaused = errors.New("DSH member paused; inspect backend failure before continuing")
 var errBackendDisabled = errors.New("DSH backend disabled; replacement execution is forbidden")
 
+// A launcher probe failed before a business Session was admitted. Keep this
+// distinct from transport/provider failures: explicit enable may rotate through
+// the normal settlement gates, but automatic retries cannot repair an install.
+var errRuntimeInspectionFailed = errors.New("Agent 运行时启动预检失败；启用时将尝试切换到已验证的运行时")
+
 type pendingBackendClose struct{ error }
 
 func (e *pendingBackendClose) Unwrap() error { return e.error }
