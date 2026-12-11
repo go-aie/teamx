@@ -144,7 +144,7 @@ func (f *codeAuthorityFixture) rest(_ context.Context, method, path string, _ ur
 	out := map[string]any{"repo": i.Repo, "number": "7", "title": i.Title, "kind": i.Kind, "state": "ISSUE_STATE_OPEN", "createdAtMs": strconv.FormatInt(i.Created, 10), "updatedAtMs": strconv.FormatInt(i.Updated, 10), "relations": []any{}}
 	if i.State == "closed" {
 		out["state"] = "ISSUE_STATE_CLOSED"
-		out["closeReason"] = "completed"
+		out["closeReason"] = i.CloseReason
 		out["closedAtMs"] = strconv.FormatInt(i.Closed, 10)
 		out["closedBy"] = i.ClosedBy
 	}
@@ -277,6 +277,9 @@ func TestRetainedClaimUnknownCloseNeverReplays(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if _, err := f.a.Observe(t.Context(), taskapi.InspectRequest{Task: f.q.Task, ClaimRef: f.q.ClaimRef}); !errors.Is(err, taskapi.ErrOutcomeUnknown) {
+				t.Fatal("external closure hid unresolved completion", err)
+			}
 			if f.writes != 1 {
 				t.Fatal("unknown close replayed", f.writes)
 			}
@@ -331,42 +334,50 @@ func TestRetainedClaimLosesAdmissionBeforeCloseOnLifecycleConflict(t *testing.T)
 }
 
 func TestRetainedClaimObservesInactiveResponsibilityForStop(t *testing.T) {
-	for _, mode := range []string{"expired", "absent", "held", "taken-over", "expired-takeover", "closed", "submission"} {
-		t.Run(mode, func(t *testing.T) {
-			f := codeAuthorityTest(t)
-			f.enter()
-			switch mode {
-			case "expired":
-				f.lease.Expires = time.Now().Add(-time.Second).UnixMilli()
-				f.lease.Heartbeat, f.lease.Claimed = f.lease.Expires-1000, f.lease.Expires-2000
-			case "absent":
-				f.issue.Claim = nil
-			case "taken-over", "expired-takeover":
-				c := f.lease
-				c.RunID, c.FencingToken = "another-run", c.FencingToken+1
-				if mode == "expired-takeover" {
-					c.Expires = time.Now().Add(-time.Second).UnixMilli()
-					c.Heartbeat, c.Claimed = c.Expires-1000, c.Expires-2000
+	for _, state := range []string{"open", "completed", "not_planned", "unknown-close"} {
+		for _, mode := range []string{"expired", "absent", "held", "taken-over", "expired-takeover", "submission"} {
+			t.Run(state+"/"+mode, func(t *testing.T) {
+				f := codeAuthorityTest(t)
+				f.enter()
+				wantState := taskapi.Open
+				if state != "open" {
+					f.issue.State, f.issue.CloseReason = "closed", state
+					wantState = taskState("closed", state)
 				}
-				f.issue.Claim = &c
-			case "closed":
-				f.issue.State, f.issue.CloseReason, f.issue.Claim = "closed", "completed", nil
-			case "submission":
-				// A bounded handoff remains responsibility, even without a claim.
-				f.issue.Claim = nil
-				f.issue.Submission = &native.TaskSubmission{Repo: f.lease.Repo, Number: f.lease.Number, RunID: f.lease.RunID, FencingToken: f.lease.FencingToken, Review: 23, Revision: 1, Head: f.q.Merge.AuthorHead.ID, Phase: "awaiting_review", Submitted: time.Now().UnixMilli(), Deadline: time.Now().Add(time.Minute).UnixMilli()}
-			}
-			o, err := f.a.Observe(t.Context(), taskapi.InspectRequest{Task: f.q.Task, ClaimRef: f.q.ClaimRef})
-			if err != nil {
-				t.Fatal(err)
-			}
-			ended := mode == "expired" || mode == "absent"
-			if (o.Responsibility == taskapi.ResponsibilityEnded) != ended || o.Task != f.q.Task || o.ClaimRef != f.q.ClaimRef || f.writes != 0 || f.renews != 0 {
-				t.Fatal(mode, o)
-			}
-			if ended && (o.Allows(taskapi.EditCode, time.Now()) || o.Allows(taskapi.MergeReview, time.Now()) || o.Fact.State != taskapi.Open) {
-				t.Fatal("stop evidence manufactured business completion", o)
-			}
-		})
+				switch mode {
+				case "expired":
+					f.lease.Expires = time.Now().Add(-time.Second).UnixMilli()
+					f.lease.Heartbeat, f.lease.Claimed = f.lease.Expires-1000, f.lease.Expires-2000
+				case "absent":
+					f.issue.Claim = nil
+				case "taken-over", "expired-takeover":
+					c := f.lease
+					c.RunID, c.FencingToken = "another-run", c.FencingToken+1
+					if mode == "expired-takeover" {
+						c.Expires = time.Now().Add(-time.Second).UnixMilli()
+						c.Heartbeat, c.Claimed = c.Expires-1000, c.Expires-2000
+					}
+					f.issue.Claim = &c
+				case "submission":
+					// A bounded handoff remains responsibility, even without a claim.
+					f.issue.Claim = nil
+					f.issue.Submission = &native.TaskSubmission{Repo: f.lease.Repo, Number: f.lease.Number, RunID: f.lease.RunID, FencingToken: f.lease.FencingToken, Review: 23, Revision: 1, Head: f.q.Merge.AuthorHead.ID, Phase: "awaiting_review", Submitted: time.Now().UnixMilli(), Deadline: time.Now().Add(time.Minute).UnixMilli()}
+				}
+				o, err := f.a.Observe(t.Context(), taskapi.InspectRequest{Task: f.q.Task, ClaimRef: f.q.ClaimRef})
+				if err != nil {
+					t.Fatal(err)
+				}
+				ended := mode == "expired" || mode == "absent"
+				if (o.Responsibility == taskapi.ResponsibilityEnded) != ended || o.Task != f.q.Task || o.ClaimRef != f.q.ClaimRef || f.writes != 0 || f.renews != 0 {
+					t.Fatal(mode, o)
+				}
+				if o.Fact == nil || o.Fact.State != wantState || o.Fact.CloseReason != f.issue.CloseReason {
+					t.Fatal("responsibility observation changed task facts", o)
+				}
+				if ended && len(o.Allowed) != 0 {
+					t.Fatal("ended responsibility retained write authority", o)
+				}
+			})
+		}
 	}
 }
