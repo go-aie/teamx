@@ -45,7 +45,7 @@ func workspaceApplication() *platforms.WorkspaceApplication {
 					return workspace.Access{}, h.Conflict
 				}
 			}
-			return workspace.Access{Env: map[string]string{}, Instructions: "当前 Workspace 是原生 Scion 工作副本。先运行 tools list，使用返回的准确平台入口执行 tools skill ENTRY 读取协议；日常命令使用成员显式启用的 Scion 平台。提交时显式提供 --author 'Name <email>'；提交作者与平台操作账号分别核对。"}, nil
+			return workspace.Access{Env: map[string]string{}, Instructions: "当前 Workspace 是原生 Scion 工作副本。复用已知的准确平台入口；缺少入口时才运行 tools list。显式 code_policy 协作直接读取 tools skill ENTRY --topic managed-code，普通 Room 使用 tools skill ENTRY；已读指导可复用。日常命令使用成员显式启用的 Scion 平台。提交时显式提供 --author 'Name <email>'；提交作者与平台操作账号分别核对。"}, nil
 		},
 		Execute: executeWorkspace,
 	}

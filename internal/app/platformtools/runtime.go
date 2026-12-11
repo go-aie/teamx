@@ -60,6 +60,7 @@ func Prepare(ctx context.Context, entry string, args []string, bind Bind, host H
 // maps it to its existing request/conflict sentinels without echoing input values.
 type Diagnostic struct {
 	Field, Message, Hint string
+	Reason, Outcome      string
 	Conflict             bool
 	Cause                error
 }

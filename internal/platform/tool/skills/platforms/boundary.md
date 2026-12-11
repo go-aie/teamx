@@ -23,7 +23,7 @@ Check receipts before reporting applied/preserved/pending/unknown results.
 Publish a concise outcome with `send`, naming your member, exact account and
 changed setting or selected value. Do not report delivery as reception or business
 completion. Member tools use `teamx platforms skill --topic tools`; connection,
-authorization and source customization use the complete `teamx platforms skill`.
+authorization and source customization use `teamx platforms skill --provider PROVIDER --topic configuration`.
 Read a fallback only when the required guidance is missing. Parameters and draft
 editing use the relevant command's `--help`; other members or bulk recovery use
 the human management interface.

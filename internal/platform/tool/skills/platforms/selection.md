@@ -58,7 +58,7 @@ and optional events filter; repository `draft.repository.name/created_at_ms`.
 | Original request | Next step |
 | --- | --- |
 | Card/choice only | Do not read member configuration, start a connection or change notifications/tools. Verify the selected value, acknowledge and report the choice. |
-| Choice plus explicit configuration | Read platforms skill --provider PROVIDER --topic configuration, or the complete platforms skill only if missing. Its source-edit workflow is required before deriving notification fields; a total-switch topic or CLI flag help does not provide that workflow. Verify current account/member settings and original step receipts; preserve observed versions and newer intent. Apply only missing requested work with its own ID and original source; then acknowledge and report actual outcomes. |
+| Choice plus explicit configuration | Read the provider configuration guidance only if missing: platforms skill --provider PROVIDER --topic configuration. Reuse an already read workflow. Its source-edit workflow is required before deriving notification fields; a total-switch topic or CLI flag help does not provide that workflow. Verify current account/member settings and original step receipts; preserve observed versions and newer intent. Apply only missing requested work with its own ID and original source; then acknowledge and report actual outcomes. |
 
 An Agent offer, earlier enable request or unchecked card items do not authorize a
 new source, removal or scope replacement. Full settings may already satisfy the
@@ -85,7 +85,7 @@ After interruption inspect history/receipts to finish missing work, including an
 unsent report. Inbox delivery, consumption and status do not acknowledge results.
 A connection that opened this card has its own result: acknowledge that connection
 before ending; the selection continues independently. `platforms/connect/ID`
-events use the complete guide's connection recovery, never selection status.
+events use the provider configuration guide's connection recovery, never selection status.
 
 Unknown starts/submissions stay under the original ID/source; never create a
 replacement to bypass uncertainty. Same ID/input recovers its receipt; changed

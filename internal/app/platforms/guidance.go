@@ -233,8 +233,9 @@ func (c *Catalog) ReadToolSkill(name, entry, topic string, restricted bool) ([]b
 	return []byte(text), nil
 }
 
-// ReadPlatformSkill composes shared rules once and selected provider tasks in
-// Catalog order. Disabled maps contain deployment reasons, not account readiness.
+// ReadPlatformSkill composes shared rules once. Unfiltered setup returns the
+// shared workflow and provider routes, not every provider's complete procedure.
+// Disabled maps contain deployment reasons, not account readiness.
 func (c *Catalog) ReadPlatformSkill(topic string, disabled map[string]string) ([]byte, error) {
 	return c.ReadPlatformSkillForProvider(topic, "", disabled)
 }
@@ -255,6 +256,7 @@ func (c *Catalog) ReadPlatformSkillForProvider(topic, provider string, disabled 
 	}
 	var out bytes.Buffer
 	out.Write(base)
+	routes := provider == "" && (topic == "" || topic == "configuration")
 	if c != nil {
 		for _, d := range c.definitions {
 			if provider != "" && d.Type.Provider != provider {
@@ -266,6 +268,10 @@ func (c *Catalog) ReadPlatformSkillForProvider(topic, provider string, disabled 
 			}
 			if reason := disabled[d.Type.Provider]; reason != "" {
 				fmt.Fprintf(&out, "\n## %s unavailable\n\n%s\n", d.Type.Provider, reason)
+				continue
+			}
+			if routes {
+				fmt.Fprintf(&out, "\n## %s\n\n%s\nRead this provider's complete setup before configuring: `teamx platforms skill --provider %s --topic configuration`. Reuse it once read; no preliminary guide is required for a known provider.\n", d.Type.Provider, g.Summary, d.Type.Provider)
 				continue
 			}
 			tasks := []string{topic}
@@ -287,7 +293,7 @@ func (c *Catalog) ReadPlatformSkillForProvider(topic, provider string, disabled 
 		}
 	}
 	if out.Len() > GuidanceLimit {
-		return nil, fmt.Errorf("guidance exceeds output limit")
+		return nil, fmt.Errorf("guidance exceeds output limit; use platforms skill --provider PROVIDER --topic configuration for the exact selected provider")
 	}
 	return out.Bytes(), nil
 }

@@ -44,3 +44,26 @@ func TestCodeArgumentsProtectManagedPublication(t *testing.T) {
 		t.Fatal("ordinary Room regressed", err)
 	}
 }
+
+func TestManagedCodeHelpCannotCarryExecution(t *testing.T) {
+	for _, args := range [][]string{
+		{}, {"--help"}, {"-h"}, {"--json", "--help"}, {"help", "review", "create"}, {"review", "create", "--help"},
+		{"--json", "review", "create", "-h"}, {"help", "land"}, {"branch", "--help"}, {"issue", "claim", "--help"}, {"commit", "--help"},
+	} {
+		if _, help := CodeHelpPath(args); !help || CodeArguments(args) != nil || CodeVerificationArguments(args) != nil {
+			t.Errorf("pure help rejected: %q", args)
+		}
+	}
+	for _, args := range [][]string{
+		{"review", "create", "--help", "--repo", "PRIVATE"}, {"help", "review", "create", "--repo=PRIVATE"},
+		{"--help", "land"}, {"review", "--help", "create"}, {"help", "review", "create", "--head", "PRIVATE"},
+		{"help", "review", "create", "/PRIVATE/file"}, {"review", "create", "PRIVATE", "--help"},
+		{"commit", "file", "--help"}, {"restore", "file", "--help"}, {"help", "commit", "file"}, {"commit", "-m", "PRIVATE", "--help"}, {"review", "create", "--help", "--"},
+		{"--repo", "PRIVATE", "--help"}, {"-qCPRIVATE", "review", "--help"},
+		{"land"}, {"review", "create"}, {"review", "push", "1"}, {"branch", "list"},
+	} {
+		if CodeArguments(args) == nil || CodeVerificationArguments(args) == nil {
+			t.Errorf("execution bypass: %q", args)
+		}
+	}
+}

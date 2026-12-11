@@ -114,7 +114,7 @@ func TestScionCodePublicationCommittedHeadAndReadonlyRecovery(t *testing.T) {
 	}
 }
 func TestScionCodePublicationPrewritePreservesCopy(t *testing.T) {
-	for _, mode := range []string{"dirty", "wrong-head", "wrong-branch", "wrong-repository", "sparse", "conflict", "metadata-symlink"} {
+	for _, mode := range []string{"dirty", "wrong-head", "short-id", "branch-as-version", "tag-as-version", "wrong-branch", "wrong-repository", "sparse", "conflict", "metadata-symlink"} {
 		t.Run(mode, func(t *testing.T) {
 			n := nativePublicationFixture(t)
 			switch mode {
@@ -122,6 +122,12 @@ func TestScionCodePublicationPrewritePreservesCopy(t *testing.T) {
 				n.dirty = true
 			case "wrong-head":
 				n.q.ExpectedHead.ID = n.base
+			case "short-id":
+				n.q.ExpectedHead.ID = n.local[:12]
+			case "branch-as-version":
+				n.q.ExpectedHead.ID = n.q.Branch.Name
+			case "tag-as-version":
+				n.q.ExpectedHead.ID = "v1.0"
 			case "wrong-branch":
 				n.q.Branch.Name = "main"
 			case "wrong-repository":

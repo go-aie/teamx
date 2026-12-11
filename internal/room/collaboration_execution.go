@@ -28,21 +28,24 @@ type collaborationExecutionRequest struct {
 	Preset             string                     `json:"preset,omitempty"`
 	MaxParallelWorkers int                        `json:"max_parallel_workers,omitempty"`
 	ServiceInfo
-	Caller               Caller                         `json:"caller"`
-	AssignmentID         string                         `json:"assignment_id"`
-	OperationID          string                         `json:"operation_id,omitempty"`
-	Publish              *collaboration.PublishInput    `json:"publish,omitempty"`
-	Acceptance           *collaboration.AcceptanceInput `json:"acceptance,omitempty"`
-	Technical            *collaboration.TechnicalInput  `json:"request_changes,omitempty"`
-	DeliveryID           string                         `json:"delivery_id,omitempty"`
-	AcceptanceID         string                         `json:"acceptance_id,omitempty"`
-	SupersedesDeliveryID string                         `json:"supersedes_delivery_id,omitempty"`
-	ExpectedRevision     uint64                         `json:"expected_revision,omitempty"`
-	Checkpoint           taskapi.Checkpoint             `json:"checkpoint,omitempty"`
-	Waiting              string                         `json:"waiting,omitempty"`
-	Delivery             *taskapi.Delivery              `json:"delivery,omitempty"`
-	Action               taskapi.Action                 `json:"action,omitempty"`
-	Dependencies         []taskapi.DependencyVersion    `json:"dependencies,omitempty"`
+	Caller               Caller                             `json:"caller"`
+	AssignmentID         string                             `json:"assignment_id"`
+	OperationID          string                             `json:"operation_id,omitempty"`
+	Publish              *collaboration.PublishInput        `json:"-"`
+	PublishCommit        *string                            `json:"-"`
+	Acceptance           *collaboration.AcceptanceInput     `json:"-"`
+	AcceptanceReference  *collaboration.AcceptanceReference `json:"-"`
+	Technical            *collaboration.TechnicalInput      `json:"request_changes,omitempty"`
+	DeliveryID           string                             `json:"delivery_id,omitempty"`
+	AcceptanceID         string                             `json:"acceptance_id,omitempty"`
+	SupersedesDeliveryID string                             `json:"supersedes_delivery_id,omitempty"`
+	ExpectedRevision     uint64                             `json:"expected_revision,omitempty"`
+	Checkpoint           taskapi.Checkpoint                 `json:"checkpoint,omitempty"`
+	Waiting              string                             `json:"waiting,omitempty"`
+	Delivery             *taskapi.Delivery                  `json:"-"`
+	DeliveryReferences   *collaboration.DeliveryReferences  `json:"-"`
+	Action               taskapi.Action                     `json:"action,omitempty"`
+	Dependencies         []taskapi.DependencyVersion        `json:"dependencies,omitempty"`
 }
 type collaborationExecutionFile struct {
 	RoomIdentity
@@ -561,8 +564,10 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 		}
 		e = runner.AuthorizeFinalMerge(use, req.OperationID, by, req.ExpectedRevision, config.Collaboration.Definition.Source, req.SourceSeq)
 	case "publish":
-		if req.Caller.Kind != "agent" || req.Publish == nil {
+		if req.Caller.Kind != "agent" || req.Publish == nil && req.PublishCommit == nil {
 			e = ErrIdentity
+		} else if req.PublishCommit != nil {
+			e = runner.PublishCommit(use, req.OperationID, MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, req.ExpectedRevision, *req.PublishCommit)
 		} else {
 			e = runner.Publish(use, req.OperationID, MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, req.ExpectedRevision, *req.Publish)
 		}
@@ -607,20 +612,24 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 			e = runner.Review(use, req.OperationID, MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, req.ExpectedRevision, *req.Review)
 		}
 	case "delivery":
-		if req.Delivery == nil {
+		if req.Delivery == nil && req.DeliveryReferences == nil {
 			e = ErrRequest
 		} else {
 			revision := req.ExpectedRevision
 			if req.SupersedesDeliveryID == "" {
 				revision = 0
 			}
-			e = runner.DeliverRevision(use, req.OperationID, by, revision, req.SupersedesDeliveryID, *req.Delivery)
+			if req.DeliveryReferences != nil {
+				e = runner.DeliverReferences(use, req.OperationID, by, revision, req.SupersedesDeliveryID, *req.DeliveryReferences)
+			} else {
+				e = runner.DeliverRevision(use, req.OperationID, by, revision, req.SupersedesDeliveryID, *req.Delivery)
+			}
 		}
 	case "acceptance":
 		if req.Acceptance == nil {
 			e = ErrRequest
 		} else {
-			e = runner.Accept(use, req.OperationID, by, req.ExpectedRevision, *req.Acceptance)
+			e = runner.AcceptReport(use, req.OperationID, by, req.ExpectedRevision, *req.Acceptance, req.AcceptanceReference)
 		}
 	case "request_changes":
 		if req.Technical != nil && req.Technical.QuestionRef != "" && !slices.ContainsFunc(snapshot.TechnicalRequests, func(q collaboration.TechnicalRequest) bool { return q.ID == req.OperationID }) {

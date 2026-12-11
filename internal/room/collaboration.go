@@ -223,6 +223,13 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 		m.mu.Unlock()
 		return roomSummary{}, err
 	}
+	// The deletion receipt authenticates its original source/human/sequence.
+	// Recover it before interpreting changed defaults or launch options; deleted
+	// targets must never enter new preparation, including through human create.
+	if err := m.checkCollaborationDeletedLaunch(req); err != nil {
+		m.mu.Unlock()
+		return roomSummary{}, err
+	}
 	if req.ConfirmStart {
 		m.mu.Unlock()
 		return roomSummary{}, &requestDiagnostic{cause: ErrConflict, Reason: "startup_confirmation_required", Outcome: "not_applied", Message: "请先在源会话的协作启动卡片确认交付范围。", Hint: "Use collaboration launch with confirm_start=true, or the human startup card endpoint; create cannot skip confirmation."}

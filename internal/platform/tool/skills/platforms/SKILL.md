@@ -5,8 +5,7 @@ and notifications; no prior connection/binding is needed. Read the known task
 directly: `platforms skill --topic notifications|tools|selection` (one topic).
 For a known provider, `platforms skill --provider PROVIDER --topic configuration`
 includes connection, source edits, tools, selection and shared authority/recovery.
-Reuse available guidance; no index/full-guide read is required. The full guide
-contains all workflows. Interface help: `"$TEAMX_CLI" skill usage`.
+Reuse available guidance; no index/full-guide read is required. Unfiltered setup contains shared workflows and routes to selected providers; read the exact provider procedure before configuring. Interface help: `"$TEAMX_CLI" skill usage`.
 
 Use `"$TEAMX_CLI"` for `teamx` examples; replace placeholders with verified values.
 Connect/selection return JSON; selection has no `--json`. Other commands follow
@@ -29,7 +28,7 @@ For combined onboarding:
    flow only for missing access or a real choice.
 2. Enable notifications through the total switch, preserving saved ranges,
    filters and start. First reception follows the selected provider's defaults
-   and prerequisites below. Explicit source requests use source/tool customization
+   and prerequisites in its provider configuration guide. Explicit source requests use source/tool customization
    with observed versions.
 3. Read `member get` for the tool binding. When `binding_revision=0` and tools
    have never been enabled, use complete tool setup with `--binding-revision 0`.

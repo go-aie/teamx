@@ -198,11 +198,16 @@ func TestCollaborationCoordinationQuestionHumanReplyWhilePaused(t *testing.T) {
 func TestCollaborationCoordinationExactTargetsAndReplay(t *testing.T) {
 	m, room, start, _ := collaborationExecutionFixture(t, nil, nil)
 	execution := collaborationExecutionOperation(t, m, "start", start)
-	_ = room
 	req := collaborationCoordinationRequest{ServiceInfo: start.ServiceInfo, Caller: humanCaller, AssignmentID: start.AssignmentID, OperationID: "local-supplement", Text: "Keep the existing interface.", TargetAssignmentID: start.AssignmentID, TargetMembershipID: execution.Assignment.Worker.MembershipID}
 	first, err := m.coordinateCollaboration(t.Context(), req, "message")
 	if err != nil {
 		t.Fatal(err)
+	}
+	compact := req
+	compact.TargetAssignmentID, compact.TargetMembershipID = "", ""
+	compact.MessageTarget = &collaborationMessageTarget{Kind: "assignment", ID: start.AssignmentID}
+	if replay, err := m.coordinateCollaboration(t.Context(), compact, "message"); err != nil || replay != first {
+		t.Fatal("legacy receipt through compact input", replay, err)
 	}
 	stop := start
 	stop.OperationID = "stop-before-replay"
@@ -210,6 +215,39 @@ func TestCollaborationCoordinationExactTargetsAndReplay(t *testing.T) {
 	again, err := m.coordinateCollaboration(t.Context(), req, "message")
 	if err != nil || again.(PostReceipt).Seq != first.(PostReceipt).Seq {
 		t.Fatal(again, err)
+	}
+	view, err := m.readCollaboration(collaborationMemberRequest{RoomIdentity: room.RoomIdentity, ServiceEpoch: m.epoch, Caller: humanCaller})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived := collaborationMemberOperation(t, m, "retire", collaborationMemberRequest{RoomIdentity: room.RoomIdentity, ServiceEpoch: m.epoch, Caller: humanCaller, AssignmentID: start.AssignmentID, OperationID: "archive-message-recipient", ExpectedRevision: view.Revision})
+	next := collaborationMemberOperation(t, m, "prepare", collaborationMemberRequest{RoomIdentity: room.RoomIdentity, ServiceEpoch: m.epoch, Caller: humanCaller, Task: execution.Assignment.Task, Preset: execution.Assignment.Preset, OperationID: "replacement-message-worker", ExpectedRevision: archived.Revision})
+	if len(next.Assignments) != 2 || next.Assignments[1].Worker.MembershipID == execution.Assignment.Worker.MembershipID {
+		t.Fatal("replacement reused original identity", next)
+	}
+	if replay, err := m.coordinateCollaboration(t.Context(), compact, "message"); err != nil || replay != first {
+		t.Fatal("archived original receipt", replay, err)
+	}
+	fresh := compact
+	fresh.AssignmentID = next.Assignments[1].ID
+	fresh.OperationID = "new-message-to-archived-worker"
+	if _, err := m.coordinateCollaboration(t.Context(), fresh, "message"); err == nil {
+		t.Fatal("archived worker received a new message")
+	}
+	for _, change := range []func(*collaborationCoordinationRequest){
+		func(r *collaborationCoordinationRequest) { r.Text = "changed compact body" },
+		func(r *collaborationCoordinationRequest) { r.MessageTarget = &collaborationMessageTarget{Kind: "lead"} },
+		func(r *collaborationCoordinationRequest) {
+			r.MessageTarget = &collaborationMessageTarget{Kind: "assignment", ID: next.Assignments[1].ID}
+		},
+		func(r *collaborationCoordinationRequest) { r.AssignmentID = next.Assignments[1].ID },
+		func(r *collaborationCoordinationRequest) { r.Shared = true },
+	} {
+		changed := compact
+		change(&changed)
+		if _, err := m.coordinateCollaboration(t.Context(), changed, "message"); !errors.Is(err, ErrConflict) {
+			t.Fatal("changed compact retry", err)
+		}
 	}
 	req.Text = "changed"
 	if _, err = m.coordinateCollaboration(t.Context(), req, "message"); !errors.Is(err, ErrConflict) {
@@ -220,6 +258,42 @@ func TestCollaborationCoordinationExactTargetsAndReplay(t *testing.T) {
 	req.TargetMembershipID = "replacement-member"
 	if _, err = m.coordinateCollaboration(t.Context(), req, "message"); err == nil {
 		t.Fatal("invented membership accepted")
+	}
+	// Reclaim the already delivered body through the ordinary Room owner; only
+	// the old directed receipt and historical Assignment remain for recovery.
+	m.mu.Lock()
+	svc, _ := m.runtimeServiceLocked(room.RoomIdentity)
+	m.mu.Unlock()
+	state, err := svc.store.LoadRoom()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, member := range state.Members {
+		id := MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID}
+		page, err := svc.room.Call[ReadPage](t.Context(), ReadMessages{RoomIdentity: room.RoomIdentity, Caller: agentCallerIdentity(id), Mode: ReadUnread})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page.ReadReceipt != "" {
+			if _, err := svc.room.Call[ReadConfirmation](t.Context(), ConfirmRead{MemberIdentity: id, ReadReceipt: page.ReadReceipt}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := svc.room.Call[ClearReceipt](t.Context(), ClearMessages{RoomIdentity: room.RoomIdentity, Caller: humanCaller, ThroughSeq: first.(PostReceipt).Seq}); err != nil {
+		t.Fatal("clear saved message body", err)
+	}
+	collaborationMemberOperation(t, m, "retire", collaborationMemberRequest{RoomIdentity: room.RoomIdentity, ServiceEpoch: m.epoch, Caller: humanCaller, AssignmentID: next.Assignments[1].ID, OperationID: "retire-unstarted-replacement", ExpectedRevision: next.Revision})
+	if err := m.close(); err != nil {
+		t.Fatal(err)
+	}
+	restored := testManagerWithCatalog(t, m.store.dir, nil, m.platformCatalog)
+	restored.factory, restored.config, restored.platformHTTP = m.factory, m.config, m.platformHTTP
+	restored.config.access, _, _ = accessFixture(t)
+	openRoomOK(t, restored, room, "message-receipt-restart")
+	compact.ServiceEpoch = restored.epoch
+	if replay, err := restored.coordinateCollaboration(t.Context(), compact, "message"); err != nil || replay != first {
+		t.Fatal("cleared archived receipt after restart", replay, err)
 	}
 }
 
@@ -353,7 +427,7 @@ func TestCollaborationCoordinationCLIDelegatedMessage(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { r.Host = "127.0.0.1:8088"; handler.ServeHTTP(w, r) }))
 	defer server.Close()
 	values := map[string]string{"TEAMX_ENDPOINT": server.URL, "TEAMX_ROOM_ID": svc.info.RoomID, "TEAMX_ROOM_INSTANCE": svc.info.RoomInstance, "TEAMX_SERVICE_EPOCH": svc.info.ServiceEpoch, "TEAMX_AGENT_ID": worker.ID, "TEAMX_MEMBERSHIP_ID": worker.MembershipID, "TEAMX_EXECUTION_TOKEN": token}
-	body, _ := json.Marshal(map[string]any{"text": "Please review the task interface.", "target_membership_id": config.Collaboration.Definition.Lead.MembershipID})
+	body, _ := json.Marshal(map[string]any{"text": "Please review the task interface.", "target": map[string]string{"kind": "lead"}})
 	var out bytes.Buffer
 	args := []string{"message", "--assignment", start.AssignmentID, "--id", "peer-cli-message"}
 	if err = runCollaborationCLI(t.Context(), args, bytes.NewReader(body), &out, io.Discard, func(k string) string { return values[k] }); err != nil {
@@ -371,10 +445,23 @@ func TestCollaborationCoordinationCLIDelegatedMessage(t *testing.T) {
 	if json.Unmarshal(out.Bytes(), &replay) != nil || replay.Seq != first.Seq {
 		t.Fatal(out.String())
 	}
+	out.Reset()
+	legacy, _ := json.Marshal(map[string]any{"text": "Please review the task interface.", "target_membership_id": config.Collaboration.Definition.Lead.MembershipID})
+	if err := runCollaborationCLI(t.Context(), args, bytes.NewReader(legacy), &out, io.Discard, func(k string) string { return values[k] }); err != nil || json.Unmarshal(out.Bytes(), &replay) != nil || replay != first {
+		t.Fatal("compact receipt through legacy CLI", err, out.String())
+	}
+	mixed := collaborationCoordinationRequest{ServiceInfo: svc.info, Caller: worker, AssignmentID: start.AssignmentID, OperationID: "mixed-target-rejection", MessageTarget: &collaborationMessageTarget{Kind: "lead"}, Text: "Do not publish this mixed request."}
+	data, _ := json.Marshal(mixed)
+	raw := strings.TrimSuffix(string(data), "}") + `,"target_assignment_id":""}`
+	w := accessRequest(handler, "POST", "/v1/collaboration/message", token, "", raw, nil)
+	var failure apiError
+	if json.Unmarshal(w.Body.Bytes(), &failure) != nil || w.Code != 400 || failure.Field != "target" || failure.Reason != "mixed_message_target" || failure.Outcome != "not_applied" {
+		t.Fatal("HTTP mixed-target diagnostic", w.Code, w.Body.String())
+	}
 	request := start
 	request.ServiceInfo = svc.info
 	request.Caller = worker
-	data, _ := json.Marshal(request)
+	data, _ = json.Marshal(request)
 	if w := accessRequest(handler, "POST", "/v1/collaboration/constraints", token, "", string(data), nil); w.Code != 403 {
 		t.Fatal("worker reached global revision", w.Code)
 	}
@@ -382,7 +469,7 @@ func TestCollaborationCoordinationCLIDelegatedMessage(t *testing.T) {
 
 // Uses the original question route during a real managed turn; the Backend and
 // remote Hub remain deterministic so failure windows do not write remotely.
-func collaborationSavedQuestionFixture(t *testing.T) (*roomManager, roomSummary, collaborationExecutionRequest, collaborationCoordinationRequest, PostReceipt) {
+func collaborationUnpublishedQuestionFixture(t *testing.T) (*roomManager, roomSummary, collaborationExecutionRequest, collaborationCoordinationRequest) {
 	t.Helper()
 	type result struct {
 		unit followupUnit
@@ -420,6 +507,12 @@ func collaborationSavedQuestionFixture(t *testing.T) (*roomManager, roomSummary,
 	}
 	q := saved.unit.Questions[0]
 	req := collaborationCoordinationRequest{ServiceInfo: start.ServiceInfo, Caller: humanCaller, AssignmentID: assignment, ObjectRef: saved.unit.ObjectRef, UnitRef: saved.unit.Ref, QuestionRef: q.Ref}
+	return m, room, start, req
+}
+
+func collaborationSavedQuestionFixture(t *testing.T) (*roomManager, roomSummary, collaborationExecutionRequest, collaborationCoordinationRequest, PostReceipt) {
+	t.Helper()
+	m, room, start, req := collaborationUnpublishedQuestionFixture(t)
 	value, err := m.coordinateCollaboration(t.Context(), req, "publish_question")
 	if err != nil {
 		t.Fatal(err)
@@ -454,7 +547,9 @@ func TestCollaborationCoordinationRestartRepairsHumanAnswerWithoutModel(t *testi
 	opened := openRoomOK(t, restored, room, "question-restart")
 	question.ServiceEpoch = restored.epoch
 	// Saved receipts survive restart and publication does not ask again.
-	replay, err := restored.coordinateCollaboration(t.Context(), question, "publish_question")
+	compact := question
+	compact.ObjectRef, compact.UnitRef, compact.QuestionOwner = "", "", nil
+	replay, err := restored.coordinateCollaboration(t.Context(), compact, "publish_question")
 	if err != nil || replay.(PostReceipt).Seq != published.Seq {
 		t.Fatal(replay, err)
 	}
@@ -559,7 +654,9 @@ func TestCollaborationCoordinationLateAnswerKeepsRetiredOwner(t *testing.T) {
 		}
 	}
 	// Even the original public receipt is retrievable after its author retired.
-	replay, err := m.coordinateCollaboration(t.Context(), question, "publish_question")
+	compact := question
+	compact.ObjectRef, compact.UnitRef, compact.QuestionOwner = "", "", nil
+	replay, err := m.coordinateCollaboration(t.Context(), compact, "publish_question")
 	if err != nil || replay.(PostReceipt).Seq != published.Seq {
 		t.Fatal(replay, err)
 	}
@@ -594,7 +691,7 @@ func TestCollaborationCoordinationPeerPrivacyAndSharedHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	peer := collaborationCoordinationRequest{ServiceInfo: svc.info, Caller: agentCallerIdentity(a.Worker), AssignmentID: a.ID, OperationID: "private-peer-message", TargetAssignmentID: b.ID, TargetMembershipID: b.Worker.MembershipID, Text: "The local helper takes the agreed argument."}
+	peer := collaborationCoordinationRequest{ServiceInfo: svc.info, Caller: agentCallerIdentity(a.Worker), AssignmentID: a.ID, OperationID: "private-peer-message", MessageTarget: &collaborationMessageTarget{Kind: "assignment", ID: b.ID}, Text: "The local helper takes the agreed argument."}
 	value, err := m.coordinateCollaboration(t.Context(), peer, "message")
 	if err != nil {
 		t.Fatal(err)
@@ -642,6 +739,26 @@ func TestCollaborationCoordinationPeerPrivacyAndSharedHandoff(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("shared interface change did not notify lead")
+	}
+	legacy := peer
+	legacy.MessageTarget = nil
+	legacy.TargetAssignmentID, legacy.TargetMembershipID = b.ID, b.Worker.MembershipID
+	if replay, err := m.coordinateCollaboration(t.Context(), legacy, "message"); err != nil || replay != shared {
+		t.Fatal("shared compact/legacy equivalence", replay, err)
+	}
+	for _, handoff := range []collaborationCoordinationRequest{
+		{ServiceInfo: svc.info, Caller: agentCallerIdentity(config.Collaboration.Definition.Lead), AssignmentID: a.ID, OperationID: "lead-to-worker", MessageTarget: &collaborationMessageTarget{Kind: "assignment", ID: a.ID}, Text: "Keep the current interface."},
+		{ServiceInfo: svc.info, Caller: agentCallerIdentity(a.Worker), AssignmentID: a.ID, OperationID: "worker-to-lead", MessageTarget: &collaborationMessageTarget{Kind: "lead"}, Text: "I will keep the current interface."},
+	} {
+		if _, err := m.coordinateCollaboration(t.Context(), handoff, "message"); err != nil {
+			t.Fatal(handoff.OperationID, err)
+		}
+	}
+	bad := peer
+	bad.OperationID = "missing-target-assignment"
+	bad.MessageTarget = &collaborationMessageTarget{Kind: "assignment", ID: "another-room-assignment"}
+	if _, err := m.coordinateCollaboration(t.Context(), bad, "message"); !errors.Is(err, ErrIdentity) {
+		t.Fatal("foreign or missing Assignment accepted", err)
 	}
 	peer.Caller = agentCallerIdentity(b.Worker)
 	peer.OperationID = "impersonated-peer-message"

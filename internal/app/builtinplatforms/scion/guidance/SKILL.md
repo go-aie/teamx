@@ -1,10 +1,15 @@
 # Scion native repositories and Review
 
+For an explicit code_policy Assignment, read `tools skill {{ENTRY}} --topic managed-code`
+directly and follow that workflow. The native development examples below apply
+to ordinary Rooms; managed repository/Review writes use collaboration entries.
+Reuse an already known exact entry and previously read topic.
+
 For native Scion work, reuse the known exact enabled entry; use `"$TEAMX_CLI" tools list`
 only when it is missing. Consult `tools run {{ENTRY}} --help` for unfamiliar commands;
 the service substitutes the exact entry here. Commands run in the current member's effective
-Workspace on the server. A shell's temporary cd/env is not forwarded; use native
--C for subdirectories. Missing programs, login or mismatched identity need operator
+Workspace on the server. A shell's temporary cd/env is not forwarded; ordinary Rooms may use native
+-C for subdirectories; managed code-policy Assignments cannot override the directory. Missing programs, login or mismatched identity need operator
 recovery, not credential searches, direct scn execution or another account.
 
 ## Read and assist
@@ -98,6 +103,9 @@ version and returned IDs; read remote author/body/revision/head before deciding.
 Never automatically resend, change backend or fall back to REST. Review land may
 still be queued after acceptance; report landed only after reading actual state.
 
-Scion task collaboration defaults to code development: backend-owned policy resolution, task publication, mandatory versioned Review, independent verification and integration into a dedicated Epic branch. Final-target merge waits for the original human unless explicitly authorized. Do not omit code_policy or select delivery_mode=task_branch/non_code to bypass unsupported capabilities. Choose task_branch only when the human explicitly asks for publication without integration, and non_code only for explicit investigation/analysis. If delivery scope, final task or authorization needs clarification, call launch with confirm_start=true under the original stable ID; the host presents a startup card and starts no workers until the original human confirms. Describe delivery scope, never ask the human to choose code_policy. A complete authorized request may launch directly; a request to prepare a confirmation card is not authorization to start. Waiting/cancelled cards cannot be bypassed by changing IDs or omitting the confirmation flag.
-
-For an explicit collaboration startup request, use `collaboration launch --help` directly with the original task_url and optional integration_id (the native task number as a string). Backend resolution owns TaskRef/account/policy fields; plan is optional preview or diagnosis. Report dispatch_enabled and the exact room_link immediately, then finish the source turn; worker progress belongs to the linked Room, so do not sleep or query native workbench to wait for it. The managed Scion code workflow retains the original claim under continuous maintenance during review with coding disabled, and uses a same-subject credential scoped to the exact target for land. Missing readiness or uncertain close evidence blocks further writes.
+For explicit collaboration startup use `collaboration launch --help` with the
+original task_url and optional integration_id (native number string); no prior
+plan is required. Backend resolution owns account/task/policy fields. Report
+dispatch_enabled and the returned room_link immediately, then finish the source
+turn without waiting for workers. Execution belongs to the linked Room; explicit
+code_policy Assignments use the managed-code topic above.

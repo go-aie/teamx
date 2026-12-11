@@ -24,7 +24,7 @@ func (r *Runner) checkCodeDelivery(d taskapi.Delivery, proof *codeDeliveryProof)
 	}
 	current := r.record.currentCodeReview()
 	if r.record.publicationPending() || r.record.reviewPending() || r.record.codeTransitionPending() || current == nil || d.PublicationID == "" || d.ReviewSnapshot == nil || !d.ReviewSnapshot.SameVersion(*current) || !d.ReviewSnapshot.ObservedAt.Equal(current.ObservedAt) || d.ReviewID != current.Review.NativeID || d.Commit != current.Head.ID || !r.preparationMatches(r.record.CodePreparation) || r.record.CodePreparation.Receipt == nil || d.Branch != r.record.CodePreparation.Request.Branch.Name {
-		return rejected(codeapi.ErrConflict, "review_binding_required", "delivery.review_snapshot", "Publish the exact task branch and create/update its managed Review, then cite that saved publication_id and exact review_snapshot in delivery. Preserve the original baseline.", "")
+		return rejected(codeapi.ErrConflict, "review_binding_required", "delivery.review_snapshot", "Publish the exact task branch and create/update its managed Review, then use saved publication_id, review_request_id and the actual checked commit in delivery. Historical complete inputs must retain the exact saved review_snapshot and original baseline. Read collaboration delivery --help.", "")
 	}
 	review := r.record.currentCodeReviewRecord()
 	if review == nil || review.Input.PublicationID != d.PublicationID || !r.reviewMatches(*review) {

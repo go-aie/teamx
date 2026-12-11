@@ -117,7 +117,7 @@ var referenceCommandHelps = map[string]referenceCommandHelp{
 		"--change: JSON with " + unitChangeHelp + "text, optional message_refs (verified native message refs), proposed {operation,body or constraints}.",
 		"Receipt with exact saved question, publication and send_receipt only when confirmed. publication=unconfirmed means saved, not published; published_link_pending means send confirmed but local linkage needs recovery. reused identifies question reuse; requires_read=true requires a fresh read.",
 		`teamx matters notify --change '{"object_ref":"ref_...","unit_ref":"unit_...","unit_version":1,"turn_number":1,"text":"May I send this?","proposed":{"operation":"object.comment","body":"Received"}}'`,
-		"Question is saved BEFORE public send. Identical requests reuse the question/receipt; reconcile uncertain sends with the same request. Read before asking again. Keep routine results private; important results use send with a stable ID and update evidence.",
+		"Question is saved BEFORE public send. Identical requests reuse the question/receipt; reconcile uncertain sends with the same request. Read before asking again. Publish the human-requested answer with send and a stable ID; routine internal progress may stay private. Update saved evidence when needed.",
 	},
 	"matters/reply": {
 		"matters reply --change JSON", "Associate an unambiguous real human answer.",

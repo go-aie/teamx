@@ -127,6 +127,9 @@ func TestCodePublicationRealGitReplayHistoryAndRecovery(t *testing.T) {
 	if err = h.r.Publish(t.Context(), "publish-one", e.Assignment.Worker, revision, input); err != nil || g.publications.Load() != 2 {
 		t.Fatal(err)
 	}
+	if err = h.r.PublishCommit(t.Context(), "publish-one", e.Assignment.Worker, revision, input.ExpectedHead.ID); err != nil || g.publications.Load() != 2 {
+		t.Fatal("compact retry selected the newer publication", err)
+	}
 	if err = h.r.Control(t.Context(), "pause", "pause", 0); err != nil {
 		t.Fatal(err)
 	}

@@ -306,7 +306,11 @@ func TestCodePreparationMaintainsAuthorityWithoutHoldingLocks(t *testing.T) {
 		}
 	}
 	after := h.r.Snapshot()
-	if after.Revision <= before.Revision || after.PendingID != "" || h.r.Admitted() {
+	// Maintenance refreshes the same grant without invalidating business input.
+	// Its actual evidence, durable intent and closed preparation admission matter.
+	if after.Revision != before.Revision || !after.Authority.ObservedAt.After(before.Authority.ObservedAt) ||
+		!after.Authority.Maintenance.DueAt.After(before.Authority.Maintenance.DueAt) || after.Authority.ClaimRef != before.Authority.ClaimRef ||
+		after.PendingID != "" || h.r.Admitted() {
 		t.Fatal("preparation overwrote maintenance or opened admission")
 	}
 	close(h.g.release)

@@ -14,7 +14,7 @@ import (
 func TestSharedGuidanceInEffectiveSessionInstructions(t *testing.T) {
 	for _, transport := range []string{"legacy", "cli", "http"} {
 		unified := transport != "legacy"
-		for _, role := range []string{assistantInstructions, "Saved custom role: review changes only when requested."} {
+		for _, role := range []string{assistantInstructions, collaborationLeadInstructions, collaborationWorkerInstructions, "Saved custom role: review changes only when requested.", "Previously frozen role: preserve original Assignment and full Review snapshot."} {
 			dir, id := recoveryFixture(t)
 			store := openTestStore(t, dir)
 			var delivered string
@@ -75,6 +75,11 @@ func TestSharedGuidanceInEffectiveSessionInstructions(t *testing.T) {
 				"A successful internal send_message does not establish Room publication",
 				"do not assume they inherit your complete instructions",
 				"## Member role\n\n" + strings.TrimSpace(role),
+				`target={"kind":"lead"}`,
+				`target={"kind":"assignment","id":"EXACT_TARGET_ASSIGNMENT"}`,
+				"Never combine target with legacy target fields",
+				"Reuse the returned question_ref and exact Assignment",
+				"with only that question_ref under the same Assignment",
 			} {
 				if !strings.Contains(delivered, contract) {
 					t.Fatalf("missing shared guidance %q (transport=%s)", contract, transport)
@@ -156,11 +161,11 @@ func TestTaskGuidanceKeepsRecoveryAndReuseContracts(t *testing.T) {
 		case "notifications":
 			want = append(want, "Do not first read member get/status", "completed save needs no acknowledge or extra get", "--source-seq ORIGINAL_SEQ", "never retry unknown work under a new source or ID")
 		case "tools":
-			want = append(want, "Do not first read member get/status", "only saved grants", "--binding-revision N", "--action message.send_self", "user_authorization_required", "completed save needs no acknowledge or extra get", "never retry unknown work under a new source or ID", "complete `platforms skill`")
+			want = append(want, "Do not first read member get/status", "only saved grants", "--binding-revision N", "--action message.send_self", "user_authorization_required", "completed save needs no acknowledge or extra get", "never retry unknown work under a new source or ID", "platforms skill --provider PROVIDER --topic configuration")
 		case "selection":
-			want = append(want, "--notify inbox", "--message \"GUIDANCE\"", "Do not send a second message", "end the turn without waiting for clicks", "original human request, latest intent", "continuation.handled_version", "--result-version RESULT_VERSION", "Do not read member configuration", "draft.workspace", "complete platforms skill only if missing", "selection update --help", "terminal")
+			want = append(want, "--notify inbox", "--message \"GUIDANCE\"", "Do not send a second message", "end the turn without waiting for clicks", "original human request, latest intent", "continuation.handled_version", "--result-version RESULT_VERSION", "Do not read member configuration", "draft.workspace", "provider configuration guidance only if missing", "selection update --help", "terminal")
 		default:
-			want = append(want, "--message \"GUIDANCE\"", "without a separate `send`", "source/tool customization", "observed versions", "60 seconds", "Unchecked is not ready", "connect authorize --platform-id ID", "image.upload", "unsupported host cannot send", "“只接收这个群”", "“群只接收这个群，其他设置保留”", "--private-enabled false")
+			want = append(want, "--message \"GUIDANCE\"", "without a separate `send`", "source/tool customization", "observed versions", "platforms skill --provider lark --topic configuration", "platforms skill --provider gitlab --topic configuration", "platforms skill --provider scion --topic configuration")
 		}
 		for _, contract := range want {
 			if !strings.Contains(text, contract) {
@@ -180,6 +185,37 @@ func TestTaskGuidanceKeepsRecoveryAndReuseContracts(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestPlatformSetupProviderRoutesRemainCompleteAndBounded(t *testing.T) {
+	catalog := defaultPlatformCatalog()
+	for _, provider := range []string{"gitlab", "lark", "scion"} {
+		data, err := catalog.ReadPlatformSkillForProvider("configuration", provider, nil)
+		if err != nil {
+			t.Fatal(provider, err)
+		}
+		for _, boundary := range []string{"latest human corrections and revocations", "cancelled intent", "--message \"GUIDANCE\""} {
+			if !strings.Contains(string(data), boundary) {
+				t.Fatal(provider, boundary)
+			}
+		}
+		if provider == "lark" {
+			for _, contract := range []string{"60 seconds", "Unchecked is not ready", "image.upload", "unsupported host cannot send", "“只接收这个群”", "“群只接收这个群，其他设置保留”", "--private-enabled false"} {
+				if !strings.Contains(string(data), contract) {
+					t.Fatal("provider workflow lost", contract)
+				}
+			}
+		}
+		t.Logf("provider=%s setup_bytes=%d", provider, len(data))
+	}
+	root, err := catalog.ReadPlatformSkill("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(root), "Unchecked is not ready") {
+		t.Fatal("unfiltered root still aggregates provider procedures")
+	}
+	t.Logf("shared setup and provider routes bytes=%d", len(root))
 }
 
 func TestPlatformMemberHelpFocusesOnRequestedCommand(t *testing.T) {

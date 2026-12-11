@@ -257,13 +257,29 @@ func newRunner(d Definition, e Execution, f taskapi.TaskFacts, c taskapi.TaskCla
 	return r, nil
 }
 func (r *Runner) save() error {
+	return r.saveVersion(true)
+}
+
+// Only successful refreshes of unchanged business facts, or the locked pending
+// renewal intent, may preserve the revision. They remain durable and update live
+// admission. Failures, controls and business writes still use save.
+func (r *Runner) saveFreshness() error {
+	return r.saveVersion(false)
+}
+
+func (r *Runner) saveVersion(advance bool) error {
 	if err := executionCapacity(r.record); err != nil {
 		r.publishAdmission()
 		return err
 	}
-	r.record.Revision++
+	if advance {
+		r.record.Revision++
+	}
 	r.record.UpdatedAt = time.Now().UTC()
 	if e := r.host.Save(r.record); e != nil {
+		if !advance {
+			r.record.Revision++
+		}
 		r.record.Phase = "blocked"
 		r.record.Error = "execution_persistence_unavailable"
 		r.publishAdmission()
@@ -585,9 +601,10 @@ func (r *Runner) maintain() {
 // Called with mu held. A pending renewal is never replayed: reconciliation
 // must inspect the original private claim before another mutation is admitted.
 func (r *Runner) renewLease(ctx context.Context) bool {
+	previouslyUsable := legacyClaimUsable(r.record.ExpiresAt, time.Now()) && r.record.RenewalFailure == nil
 	r.record.PendingID = "renew-" + r.record.UpdatedAt.Format("20060102T150405.000000000")
 	r.record.PendingAction = "renew"
-	if r.save() != nil {
+	if r.saveFreshness() != nil {
 		return false
 	}
 	c, err := r.claims.Renew(ctx, taskapi.RenewRequest{Task: r.assignment.Task, RequestID: taskapi.RequestID(r.record.PendingID), ClaimRef: r.record.Claim, Checkpoint: r.record.Checkpoint})
@@ -595,7 +612,11 @@ func (r *Runner) renewLease(ctx context.Context) bool {
 		r.record.ExpiresAt = c.ExpiresAt
 		r.record.PendingID, r.record.PendingAction = "", ""
 		r.record.RenewalFailure = nil
-		_ = r.save()
+		if previouslyUsable {
+			_ = r.saveFreshness()
+		} else {
+			_ = r.save()
+		}
 		return false
 	}
 	reason := "invalid_response"
@@ -678,11 +699,12 @@ func (r *Runner) RefreshObservation(ctx context.Context, o taskapi.Observation, 
 		if e == nil {
 			r.record.ObservedAt = o.ObservedAt
 			r.record.ExpiresAt = owned.ExpiresAt
+			_ = r.saveFreshness()
 		} else {
 			r.record.Phase = "blocked"
 			r.record.Error = "task_facts_require_reconciliation"
+			_ = r.save()
 		}
-		_ = r.save()
 	}
 }
 

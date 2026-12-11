@@ -160,6 +160,7 @@ func runCollaborationArchiveReal(t *testing.T, origin, repo, subject, ca string,
 	input := map[string]any{"output": output, "release": release, "config": configPath, "token_file": tokenPath, "credentials_file": credentialPath, "origin": origin, "repo": repo, "subject": subject, "account_id": account.ID, "account_version": account.Version, "operator": cfg.Access.OperatorID}
 	input["ca_file"] = ca
 	input["code_workflow"] = code
+	input["agent_simplification"] = code && os.Getenv("TEAMX_SCION_TEST_AGENT_SIMPLIFICATION") == "1"
 	input["preflight_only"] = os.Getenv("TEAMX_SCION_TEST_ARCHIVE_PREFLIGHT") == "1"
 	encoded, _ = json.MarshalIndent(input, "", "  ")
 	inputPath := filepath.Join(output, "input.json")

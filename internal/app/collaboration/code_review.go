@@ -168,7 +168,12 @@ func (r *Runner) Review(ctx context.Context, id string, worker identity.MemberId
 		r.mu.Unlock()
 		return err
 	}
-	if !codeText(id) || r.record.idUsed(id) || revision == 0 || revision != r.record.Revision || !r.active() || !r.record.codingPhaseAllowed() || !r.codeAllowed() || r.record.publicationPending() || r.record.reviewPending() || r.record.codeTransitionPending() || r.preparationDone != nil || len(r.record.CodeReviews) >= 32 || !codeText(input.PublicationID) || !boundedText(input.Title, 512) || !boundedText(input.Body, 16384) {
+	if revision == 0 || revision != r.record.Revision {
+		err := codeRevisionRejected(revision, r.record.Revision, id)
+		r.mu.Unlock()
+		return err
+	}
+	if !codeText(id) || r.record.idUsed(id) || !r.active() || !r.record.codingPhaseAllowed() || !r.codeAllowed() || r.record.publicationPending() || r.record.reviewPending() || r.record.codeTransitionPending() || r.preparationDone != nil || len(r.record.CodeReviews) >= 32 || !codeText(input.PublicationID) || !boundedText(input.Title, 512) || !boundedText(input.Body, 16384) {
 		r.mu.Unlock()
 		return codeapi.ErrConflict
 	}

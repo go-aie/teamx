@@ -50,7 +50,7 @@ it is not the normal switch path.
 
 Use a known exact verified account, otherwise platforms list. An actual account
 choice uses `platforms skill --topic selection`; a missing connection or requested
-authorization/capability repair uses the complete `platforms skill`. These are
+authorization/capability repair uses `platforms skill --provider PROVIDER --topic configuration`. These are
 explicit fallbacks; reuse guidance already present instead of reading it again.
 Never switch accounts after a failure.
 

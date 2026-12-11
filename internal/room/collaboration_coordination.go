@@ -13,9 +13,10 @@ import (
 )
 
 type collaborationCoordinationRequest struct {
-	QuestionOwner *MemberIdentity `json:"question_owner,omitempty"`
-	Task          taskapi.TaskRef `json:"task,omitempty"`
-	Target        string          `json:"target_membership,omitempty"`
+	MessageTarget *collaborationMessageTarget `json:"target,omitempty"`
+	QuestionOwner *MemberIdentity             `json:"question_owner,omitempty"`
+	Task          taskapi.TaskRef             `json:"task,omitempty"`
+	Target        string                      `json:"target_membership,omitempty"`
 	ServiceInfo
 	Caller             Caller `json:"caller"`
 	AssignmentID       string `json:"assignment_id"`
@@ -34,6 +35,11 @@ type collaborationCoordinationRequest struct {
 // The host checks assignment membership. Room sees only immutable delivery
 // facts and remains the single publisher and receipt owner.
 func (m *roomManager) coordinateCollaboration(ctx context.Context, req collaborationCoordinationRequest, action string) (any, error) {
+	if action == "message" {
+		if err := req.validateMessageTarget(); err != nil {
+			return nil, err
+		}
+	}
 	if action == "message" && req.Target != "" && req.Caller.Kind == "human" {
 		return m.collaborationSupplement(ctx, collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: req.RoomIdentity, ServiceEpoch: req.ServiceEpoch, Caller: req.Caller, AssignmentID: req.AssignmentID, OperationID: req.OperationID, Task: req.Task}, Text: req.Text, Target: req.Target})
 	}
@@ -83,60 +89,21 @@ func (m *roomManager) coordinateCollaboration(ctx context.Context, req collabora
 		return nil, ErrIdentity
 	}
 	if action == "message" {
-		if !safeMembershipID(req.OperationID) || !handlingText(req.Text) || !safeMembershipID(req.TargetMembershipID) {
-			return nil, ErrRequest
+		return m.coordinateCollaborationMessage(ctx, req, svc, j, a, lead)
+	}
+	// Compact reads/publications resolve saved facts before applying the same
+	// original-owner permission checks as the complete historical contract.
+	if action == "question_read" || action == "publish_question" {
+		if err := req.validateQuestionReference(); err != nil {
+			return nil, err
 		}
-		targets := []string{req.TargetMembershipID}
-		if req.Shared && req.TargetMembershipID != lead.MembershipID {
-			targets = append(targets, lead.MembershipID)
-		}
-		category := "message"
-		if human {
-			category = "human_update"
-		}
-		msg := AppendDirectedMessage{RoomIdentity: req.RoomIdentity, Caller: req.Caller, ClientMessageID: req.OperationID, Text: req.Text, Directed: RoomDirected{Targets: targets, Category: category, SourceRef: "assignment:" + a.ID, ArtifactRefs: []string{"assignment:" + req.TargetAssignmentID}}}
-		if req.TargetAssignmentID == "" {
-			msg.Directed.ArtifactRefs = nil
-		}
-		// First consult the original receipt, before current execution admission.
-		state, e := readPublishedRoom(m.roomDir(req.RoomID), req.RoomIdentity)
-		if e != nil {
-			return nil, e
-		}
-		candidate := RoomMessage{Author: req.Caller.Author, AuthorMembershipID: req.Caller.MembershipID, ClientMessageID: msg.ClientMessageID, Text: msg.Text, Directed: &msg.Directed}
-		if receipt, ok := state.DirectedReceipts[directedMessageKey(candidate)]; ok {
-			if receipt.Digest != directedMessageDigest(candidate) {
-				return nil, ErrConflict
+		if req.ObjectRef == "" && req.UnitRef == "" && req.QuestionOwner == nil {
+			owner, u, err := svc.store.resolveCollaborationQuestion(a, lead, req.QuestionRef)
+			if err != nil {
+				return nil, err
 			}
-			return PostReceipt{RoomIdentity: req.RoomIdentity, Seq: receipt.Seq, ClientMessageID: msg.ClientMessageID}, nil
+			req.QuestionOwner, req.ObjectRef, req.UnitRef = &owner, u.ObjectRef, u.Ref
 		}
-		if a.Phase != "prepared" {
-			return nil, ErrBusy
-		}
-		if !human && !isLead {
-			admitted := svc.collaborationAdmitted(a.Worker)
-			if req.TargetMembershipID == lead.MembershipID && req.TargetAssignmentID == "" {
-				if run := svc.collaborationWorker(a.Worker); run != nil {
-					admitted = run.CanReport()
-				}
-			}
-			if !admitted {
-				return nil, ErrBusy
-			}
-		}
-		validTarget := req.TargetMembershipID == lead.MembershipID && req.TargetAssignmentID == ""
-		for _, target := range j.Assignments {
-			if target.ID == req.TargetAssignmentID && target.Worker.MembershipID == req.TargetMembershipID && target.Phase == "prepared" {
-				validTarget = true
-			}
-		}
-		if !validTarget {
-			return nil, ErrIdentity
-		}
-		if req.TargetAssignmentID == "" {
-			msg.Directed.ArtifactRefs = nil
-		}
-		return callRoomWrite[PostReceipt](ctx, svc.room, msg)
 	}
 	owner := a.Worker // Historical callers without question_owner retain worker semantics.
 	if req.QuestionOwner != nil {
@@ -148,19 +115,31 @@ func (m *roomManager) coordinateCollaboration(ctx context.Context, req collabora
 		return nil, ErrIdentity
 	}
 	if action == "question" {
-		if caller != owner || !svc.collaborationAdmitted(owner) || a.Phase != "prepared" || !handlingText(req.Text) {
+		if caller != owner || !handlingText(req.Text) {
 			return nil, ErrIdentity
 		}
-		if err = svc.store.initReferenceFollowups(owner); err != nil {
-			return nil, err
+		if req.TurnNumber == 0 {
+			return nil, &requestDiagnostic{cause: ErrRequest, Field: "turn_number", Reason: "missing_question_turn", Outcome: "not_applied", Message: "Saving an original question requires your positive current business turn.", Hint: "Use the runtime-provided current turn, not a Session rotation limit or inferred count. Read collaboration question --help; do not inspect private configuration."}
 		}
-		u, err := svc.store.ensureAssignmentFollowup(owner, a.ID, req.TurnNumber)
+		u, q, saved, err := svc.store.savedCollaborationQuestion(owner, a.ID, req.Text)
 		if err != nil {
 			return nil, err
 		}
-		u, q, err := svc.store.prepareFollowupQuestion(owner, followupQuestionChange{followupCommand: followupCommand{ObjectRef: u.ObjectRef, UnitRef: u.Ref, Revision: u.Revision, TurnNumber: req.TurnNumber}, Text: req.Text})
-		if err != nil {
-			return nil, err
+		if !saved {
+			if !svc.collaborationAdmitted(owner) || a.Phase != "prepared" {
+				return nil, ErrIdentity
+			}
+			if err = svc.store.initReferenceFollowups(owner); err != nil {
+				return nil, err
+			}
+			u, err = svc.store.ensureAssignmentFollowup(owner, a.ID, req.TurnNumber)
+			if err != nil {
+				return nil, err
+			}
+			u, q, err = svc.store.prepareFollowupQuestion(owner, followupQuestionChange{followupCommand: followupCommand{ObjectRef: u.ObjectRef, UnitRef: u.Ref, Revision: u.Revision, TurnNumber: req.TurnNumber}, Text: req.Text})
+			if err != nil {
+				return nil, err
+			}
 		}
 		if owner == lead {
 			return u, nil // The lead publishes its saved original question explicitly.

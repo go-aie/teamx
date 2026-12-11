@@ -2,9 +2,12 @@ package scion
 
 import (
 	"context"
+	"errors"
+	"io"
 
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/app/platformtools"
+	"github.com/go-aie/teamx/internal/execution/command"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/scion"
 	"github.com/go-aie/teamx/internal/platform/tool"
@@ -12,8 +15,8 @@ import (
 
 func processAdapter() *platforms.ProcessAdapter {
 	return &platforms.ProcessAdapter{
-		CodeArguments:             scion.CodeArguments,
-		CodeVerificationArguments: scion.CodeVerificationArguments,
+		CodeArguments:             func(args []string) error { return codeArgumentsDiagnostic(scion.CodeArguments(args)) },
+		CodeVerificationArguments: func(args []string) error { return codeArgumentsDiagnostic(scion.CodeVerificationArguments(args)) },
 		WorkspaceArguments: func(args []string) (bool, error) {
 			help, err := scion.WorkspaceArguments(args)
 			if err != nil {
@@ -41,6 +44,20 @@ func processAdapter() *platforms.ProcessAdapter {
 				e.RequireIsolation, e.TempRoot = true, p.TempRoot
 			}
 			if help {
+				if path, pure := scion.CodeHelpPath(args); q.ManagedCode && pure && len(path) > 0 && scion.CodeArguments(path) != nil {
+					// A managed write's help explains its actual TeamX entry.
+					// No native process, account or credentials are needed.
+					p.Definition.Dependencies = nil
+					p.Definition.Execute = func(_ context.Context, request command.Request) command.Result {
+						_, err := io.WriteString(request.Stdout, managedNativeHelp(path, q.Entry))
+						result := command.Result{Settled: true}
+						if err != nil {
+							result.ExitCode = 1
+						}
+						return result
+					}
+					return p, nil
+				}
 				var err error
 				if profile != nil && scion.ValidProfile(*profile) {
 					var execution tool.Definition
@@ -78,4 +95,21 @@ func bindExecution(d, execution tool.Definition) tool.Definition {
 	d.Executable, d.Dependencies, d.ProcessEnvironment = execution.Executable, execution.Dependencies, execution.ProcessEnvironment
 	d.Execute, d.TempRoot = execution.Execute, execution.TempRoot
 	return d
+}
+
+func codeArgumentsDiagnostic(err error) error {
+	var d *scion.CodeArgumentError
+	if !errors.As(err, &d) {
+		return err
+	}
+	message, hint := "This native write is owned by the managed collaboration.", "Use collaboration publish --help, review --help or merge --help for the corresponding saved operation; native branch-pointer and Review writes are unavailable."
+	switch d.Reason {
+	case "managed_repository_override":
+		message, hint = "This collaboration is already bound to its repository and Workspace.", "Remove --repo, --endpoint, --hub and -C; query with tools run ENTRY review ls. Do not switch targets."
+	case "managed_help_arguments":
+		message, hint = "Help must contain only a command path and its help marker.", "Use tools run ENTRY review create --help or tools run ENTRY help review create, without execution options, paths or repository overrides."
+	case "managed_command_unavailable":
+		message, hint = "This command is unavailable in the managed code entry.", "Use tools run ENTRY review ls; Review operation queries use review op-status ORIGINAL_ID. Read tools skill ENTRY --topic managed-code."
+	}
+	return &platformtools.Diagnostic{Cause: err, Reason: d.Reason, Field: d.Field, Outcome: "not_applied", Message: message, Hint: hint}
 }

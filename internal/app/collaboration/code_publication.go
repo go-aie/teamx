@@ -83,7 +83,12 @@ func (r *Runner) Publish(ctx context.Context, id string, worker identity.MemberI
 		}
 		return publicationUnknown(id, codeapi.ErrOutcomeUnknown)
 	}
-	if !codeText(id) || r.record.idUsed(id) || revision == 0 || revision != r.record.Revision || !r.record.codingPhaseAllowed() || !r.active() || !r.codeAllowed() || r.record.publicationPending() || r.record.reviewPending() || r.record.codeTransitionPending() || r.preparationDone != nil || len(r.record.CodePublications) >= 32 || input.ExpectedHead.Repository != r.host.Code.Bindings.Repository.Repository || !codeText(input.ExpectedHead.ID) || !r.preparationMatches(r.record.CodePreparation) || r.record.CodePreparation.Receipt == nil {
+	if revision == 0 || revision != r.record.Revision {
+		err := codeRevisionRejected(revision, r.record.Revision, id)
+		r.mu.Unlock()
+		return err
+	}
+	if !codeText(id) || r.record.idUsed(id) || !r.record.codingPhaseAllowed() || !r.active() || !r.codeAllowed() || r.record.publicationPending() || r.record.reviewPending() || r.record.codeTransitionPending() || r.preparationDone != nil || len(r.record.CodePublications) >= 32 || input.ExpectedHead.Repository != r.host.Code.Bindings.Repository.Repository || !codeText(input.ExpectedHead.ID) || !r.preparationMatches(r.record.CodePreparation) || r.record.CodePreparation.Receipt == nil {
 		r.mu.Unlock()
 		return codeapi.ErrConflict
 	}

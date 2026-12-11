@@ -2,12 +2,17 @@ package scion
 
 import (
 	_ "embed"
+	"fmt"
+	"strings"
 
 	"github.com/go-aie/teamx/guidance"
 )
 
 //go:embed guidance/SKILL.md
 var toolSkill string
+
+//go:embed guidance/managed-code.md
+var managedCodeSkill string
 
 //go:embed guidance/restricted.md
 var restrictedSkill string
@@ -38,9 +43,34 @@ func platformGuidance() *guidance.Platform {
 }
 
 func toolGuidance() *guidance.Tool {
-	v := guidance.ToolText{Skill: toolSkill}
+	v := guidance.ToolText{Skill: toolSkill, Topics: map[string]string{"managed-code": managedCodeSkill}, Workflow: "For explicit code_policy Assignments, read tools skill {{ENTRY}} --topic managed-code directly. Ordinary Rooms use the native Skill; help never grants execution authority."}
 
 	r := v
 	r.Skill = restrictedSkill
 	return &guidance.Tool{Default: v, Restricted: &r}
+}
+
+// Native-write help is scoped to the requested operation. The complete managed
+// workflow remains a separately declared topic, never copied into every reply.
+func managedNativeHelp(path []string, entry string) string {
+	next := "Read the prepared Assignment and its stage before changing the work copy; use collaboration status --assignment ID."
+	switch path[0] {
+	case "review":
+		next = "Use collaboration review --help to create/update the saved Review from an exact publication."
+		if len(path) > 1 {
+			switch path[1] {
+			case "land":
+				next = "Lead: use collaboration merge --help for an explicitly authorized merge of the saved Review."
+			case "approve", "close", "comment", "verdict", "checks":
+				next = "Lead: use collaboration acceptance --help for independent conclusions and collaboration finish --help for managed handoff/completion."
+			}
+		}
+	case "land", "push":
+		next = "Worker: use collaboration publish --help for durable publication of the exact authored version."
+	case "branch":
+		next = "The original preparation owns the fixed task branch; do not create/move its pointer. Worker publication uses collaboration publish --help."
+	case "issue":
+		next = "The service owns native claims and responsibility. Technical handoff/completion uses collaboration finish --help; operator settlement/release uses collaboration stop --help."
+	}
+	return fmt.Sprintf("Managed Scion code_policy help: %s\nRepository, account and Workspace are already bound; the native write remains service owned.\n%s\nRead that TeamX command's help for its exact current contract. Help grants no current tool, phase, merge or completion authority.\nBound query: \"$TEAMX_CLI\" tools run %s review ls\nWorkflow: \"$TEAMX_CLI\" tools skill %s --topic managed-code\nA local parameter rejection is not evidence of Hub failure. Preserve original operation IDs/body/revision after response loss; unknown writes require original-intent operator read-only reconcile.\n", strings.Join(path, " "), next, entry, entry)
 }

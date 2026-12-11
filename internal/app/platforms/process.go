@@ -29,7 +29,9 @@ type ProcessRequest struct {
 	Account          registry.Account
 	HelpProfile      *platform.CLIProfile
 	Args             []string
+	Entry            string // exact bound entry for extension-owned documentation
 	Help, Restricted bool
+	ManagedCode      bool // frozen code-policy context; documentation only, never an authority grant
 }
 
 func (c *Catalog) ProcessAdapter(provider string) (ProcessAdapter, bool) {

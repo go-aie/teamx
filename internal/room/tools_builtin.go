@@ -89,16 +89,24 @@ func (h builtinToolHost) Execute(ctx context.Context, body json.RawMessage) (jso
 	return json.Marshal(projectSelectedActionReceipt(m.platformCatalog, result, action))
 }
 
+// Preserve original errors.Is contracts without placing private cause text in
+// requestDiagnostic.Error or its HTTP projection.
+type toolDiagnosticCause struct{ kind, cause error }
+
+func (e toolDiagnosticCause) Error() string   { return e.kind.Error() }
+func (e toolDiagnosticCause) Unwrap() []error { return []error{e.kind, e.cause} }
+
 func toolRuntimeError(err error) error {
 	var d *platformtools.Diagnostic
 	if errors.As(err, &d) {
 		if d.Field == "" && d.Message == "invalid request" {
 			return ErrRequest
 		}
+		cause := ErrRequest
 		if d.Conflict {
-			return conflictReason(d.Field, d.Message, d.Hint)
+			cause = ErrConflict
 		}
-		return invalidField(d.Field, d.Message)
+		return &requestDiagnostic{cause: toolDiagnosticCause{kind: cause, cause: d.Cause}, Field: d.Field, Message: d.Message, Hint: d.Hint, Reason: d.Reason, Outcome: d.Outcome}
 	}
 	return err
 }

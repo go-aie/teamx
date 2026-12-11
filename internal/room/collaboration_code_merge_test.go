@@ -87,4 +87,9 @@ func TestCodeMergeHTTPCLIAndLegacyIsolation(t *testing.T) {
 	if !ok || !strings.Contains(help, "ACTUAL target input") || !strings.Contains(help, "same-subject land credential scoped only to this exact target") || !strings.Contains(help, "close without persisted success evidence stays unknown") {
 		t.Fatal(help)
 	}
+	for _, text := range []string{help, collaborationLeadInstructions} {
+		if !strings.Contains(text, "status.final_authorization") || !strings.Contains(text, "duplicate") {
+			t.Fatal("saved final authorization recovery guidance missing", text)
+		}
+	}
 }

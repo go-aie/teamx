@@ -1,0 +1,74 @@
+# Scion managed code collaboration
+
+Use this topic only for an Assignment with explicit code_policy. The service
+binds the repository, account, task branch, initial baseline and your own
+Workspace. Reuse the known exact {{ENTRY}}; commands run on the TeamX server in
+that member's copy. Shell cd/env does not change it. Never add --repo, --endpoint,
+--hub or -C, access a peer copy, or run a separate scn to bypass admission.
+Ordinary Rooms retain their native workflow in the complete Skill. On restricted
+hosts without an admitted copy, work-copy execution remains unavailable.
+
+Read using the bound entry:
+
+```sh
+"$TEAMX_CLI" tools run {{ENTRY}} review ls
+"$TEAMX_CLI" tools run {{ENTRY}} review show NUMBER
+"$TEAMX_CLI" tools run {{ENTRY}} status
+```
+
+Scion is not Git. Full immutable ObjectIds are c1 plus 64 hexadecimal characters.
+Do not shorten them or substitute HEAD, a branch or a Git SHA. List branches
+with branch or branch ls; branch list creates a branch in the pinned native CLI.
+Commit in your own copy with explicit paths and --author 'Name <email>' after
+actual tests. There is no staging area. Use the bound Scion entry for status
+and commit; never run git status/add/commit in this copy. Do not change the
+prepared task branch.
+
+Worker: use collaboration publish --help with your exact authored version,
+then collaboration review --help to create/update the original Review from the
+saved publication, then collaboration delivery --help. Publish takes expected_head as the full authored ObjectId. Delivery selects
+publication_id and review_request_id (the saved TeamX operation ID), plus the
+actual checked commit; the host restores the original baseline, branch,
+dependencies and saved Review snapshot. Never select a latest or uncertain Review. Report actual checks, unresolved
+unverified items and evidence. Publication, Review and delivery are separate facts.
+Native push/land, branch-pointer writes and Review create/push/edit/close/approve/
+land do not replace these managed operations.
+
+Lead: use collaboration overview and status --assignment ID for actual stage,
+reasons and next owner. Independently verify the exact author version in your own
+clean copy; only the frozen Lead may use switch --detach FULL_OBJECT_ID.
+Read collaboration acceptance --help: author-only subject uses stage=author,
+review_request_id and the actual checked commit; merge_result uses its exact
+merge_request_id and checked result commit. Author checks with target_input=true
+retain the complete actual subject.snapshot/version. Own independent_execution
+omits executor; external reports retain their source/executor. Read
+finish --help for Review handoff/completion, request_changes --help for rework,
+and merge --help for an authorized merge. Accepted author code is not accepted
+merge-result code; independently check the actual merge result before completion.
+A normal directed message cannot reopen a delivery_ready worker.
+
+Native task claim/complete/close/release and Review submission remain service
+owned. The service maintains the original claim during review while coding is
+disabled. Missing readiness, expired authority, takeover or tool revocation blocks
+writes. Follow the original control/configuration owner; technical evidence does
+not grant permissions or authorize deployment.
+
+Pure help accepts review create --help or help review create without values,
+paths, destination overrides or executable flags. Managed native-write help
+returns this boundary and the corresponding TeamX entry, without issuing that
+write. Help availability never means current write admission.
+
+Local request diagnostics name reason, field, outcome and hint. For
+managed_repository_override + not_applied, remove the override and query review ls;
+this is a local rejection, not evidence of Hub failure. Likewise unsupported
+op-status/repo info does not diagnose connectivity: Review operations use
+review op-status ORIGINAL_ID. A read failure alone says nothing about a write's
+outcome. Only a definite not_applied request permits a corrected new intent.
+Saved intents/attempts retain their actual stage. A lost response preserves the
+original ID/body/revision; unknown native writes require the operator's original
+read-only reconcile, without replay, replacement IDs or reacquisition.
+
+Use the current turn supplied by the runtime for original questions. A Session
+rotation threshold is not a task-wide turn budget; idle, turn ended and string
+length are not proof of exhaustion. If live runtime facts are unavailable, report
+unknown rather than reading private configuration or diagnosing a limit.

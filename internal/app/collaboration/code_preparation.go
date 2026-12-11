@@ -62,7 +62,7 @@ func (r *Runner) codeAllowed() bool {
 	return r.record.Authority != nil && r.record.Authority.Task == r.assignment.Task && r.record.Authority.ClaimRef == r.record.Claim && r.record.Authority.Allows(taskapi.EditCode, time.Now())
 }
 func (r *Runner) publishCodeAdmission() {
-	a := &executionAdmission{code: true}
+	a := &executionAdmission{code: true, reportable: r.record.canReport()}
 	p := r.record.CodePreparation
 	if r.record.Authority != nil {
 		a.observed = r.record.Authority.ObservedAt
@@ -461,12 +461,13 @@ func (r *Runner) maintainCode(ctx context.Context) {
 	}
 	use, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	previous := *r.record.Authority
 	var o taskapi.AuthorityObservation
 	var err error
 	if r.record.Authority.Maintenance.Kind == taskapi.MaintainAuthority {
 		r.record.PendingID = "maintain-" + r.record.UpdatedAt.Format("20060102T150405.000000000")
 		r.record.PendingAction = "maintain"
-		if r.save() != nil {
+		if r.saveFreshness() != nil {
 			return
 		}
 		o, err = r.host.Code.Authority.Maintain(use, taskapi.RenewRequest{Task: r.assignment.Task, ClaimRef: r.record.Claim, RequestID: taskapi.RequestID(r.record.PendingID), Checkpoint: r.record.Checkpoint})
@@ -488,7 +489,27 @@ func (r *Runner) maintainCode(ctx context.Context) {
 	}
 	r.record.PendingID = ""
 	r.record.PendingAction = ""
-	_ = r.save()
+	if sameAuthorityGrant(previous, *r.record.Authority, time.Now()) {
+		_ = r.saveFreshness()
+	} else {
+		_ = r.save()
+	}
+}
+
+// Time refreshes do not change the business observation. Any change of owner,
+// responsibility, allowed actions, maintenance mode or source facts still does.
+func sameAuthorityGrant(previous, current taskapi.AuthorityObservation, now time.Time) bool {
+	if previous.Responsibility != taskapi.ResponsibilityHeld || !now.Before(previous.ValidUntil) {
+		return false
+	}
+	previous.ObservedAt, current.ObservedAt = time.Time{}, time.Time{}
+	previous.ValidUntil, current.ValidUntil = time.Time{}, time.Time{}
+	previous.Maintenance.DueAt, current.Maintenance.DueAt = time.Time{}, time.Time{}
+	previous.Allowed, current.Allowed = slices.Clone(previous.Allowed), slices.Clone(current.Allowed)
+	slices.Sort(previous.Allowed)
+	slices.Sort(current.Allowed)
+	previous.Allowed, current.Allowed = slices.Compact(previous.Allowed), slices.Compact(current.Allowed)
+	return reflect.DeepEqual(previous, current)
 }
 
 func (r *Runner) reconcileCode(ctx context.Context) error {
@@ -949,10 +970,11 @@ func (r *Runner) refreshCodeFacts(o taskapi.Observation, err error) {
 	if err != nil {
 		r.record.Phase = "blocked"
 		r.record.Error = "task_facts_require_reconciliation"
+		_ = r.save()
 	} else {
 		r.record.ObservedAt = o.ObservedAt
+		_ = r.saveFreshness()
 	}
-	_ = r.save()
 }
 
 // Match the original maintenance owner's physical pause behavior after a lost

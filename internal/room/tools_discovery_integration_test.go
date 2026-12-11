@@ -295,8 +295,10 @@ func TestToolDiscoveryScionDirectGuidanceAndHelp(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, after := mustContractJSON(toolDiscoveryBaseline(selections)), mustContractJSON(projectToolSelections(defaultPlatformCatalog(), false, selections))
-	if len(after) >= len(before) {
-		t.Fatal("Scion discovery did not shrink")
+	// S1 advertises the directly readable managed topic. Keep that bounded
+	// addition visible instead of requiring an index/full Skill read.
+	if len(after) > len(before)+512 || !bytes.Contains(after, []byte("managed-code")) || !strings.Contains(rows[0].Workflow, c.ToolEntryID) {
+		t.Fatal("Scion topic discovery is missing or unbounded", string(after))
 	}
 	t.Logf("Scion response bytes: before=%d after=%d", len(before), len(after))
 }

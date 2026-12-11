@@ -231,6 +231,11 @@ func TestCollaborationLeadOriginalQuestionAndReply(t *testing.T) {
 	}
 	publish := req
 	publish.ServiceInfo, publish.Caller = svc.info, agentCallerIdentity(lead)
+	publish.ObjectRef, publish.UnitRef, publish.QuestionOwner = "", "", nil
+	read, err := m.coordinateCollaboration(t.Context(), publish, "question_read")
+	if err != nil || read.(followupQuestion).Ref != req.QuestionRef {
+		t.Fatal("unpublished Lead question compact read", read, err)
+	}
 	pub, err := m.coordinateCollaboration(t.Context(), publish, "publish_question")
 	if err != nil {
 		t.Fatal(err)
@@ -252,6 +257,7 @@ func TestCollaborationLeadOriginalQuestionAndReply(t *testing.T) {
 	bad = req
 	bad.Caller = agentCallerIdentity(run.Assignment.Worker)
 	bad.ServiceInfo = svc.info
+	bad.ObjectRef, bad.UnitRef, bad.QuestionOwner = "", "", nil
 	if _, err = m.coordinateCollaboration(t.Context(), bad, "question_read"); !errors.Is(err, ErrIdentity) {
 		t.Fatal("worker read lead matter", err)
 	}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
+	"github.com/go-aie/teamx/internal/app/platformtools"
 	"github.com/go-aie/teamx/internal/platform/scion"
 	scionsettings "github.com/go-aie/teamx/internal/platform/scion/settings"
 	"github.com/go-aie/teamx/internal/workspace"
@@ -211,6 +212,9 @@ func taskSource() *platforms.TaskSource {
 			return workspacescion.InitialVersion(context.Background(), workspace.Source{URL: root.Instance + "/" + root.Scope}, dir)
 		},
 		ManagedArguments: func(args []string) error {
+			if _, help := scion.CodeHelpPath(args); help {
+				return nil
+			}
 			for i, arg := range args {
 				if arg == "issue" {
 					if i+1 < len(args) {
@@ -219,7 +223,7 @@ func taskSource() *platforms.TaskSource {
 							return nil
 						}
 					}
-					return taskapi.ErrPermissionDenied
+					return &platformtools.Diagnostic{Cause: taskapi.ErrPermissionDenied, Field: "args", Reason: "managed_task_write_required", Outcome: "not_applied", Message: "Native task responsibility and completion are service owned.", Hint: "Use collaboration status --assignment ID; technical handoff/completion uses collaboration finish --help. Never claim, close or release directly."}
 				}
 			}
 			return nil

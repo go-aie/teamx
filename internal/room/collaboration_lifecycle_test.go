@@ -128,6 +128,17 @@ func TestCollaborationLifecycleReportingPreservesExecutionAndTargetGates(t *test
 	if run.Admitted() || !run.CanReport() {
 		t.Fatal("reporting enabled task execution")
 	}
+	compact := msg
+	compact.TargetMembershipID = ""
+	compact.MessageTarget = &collaborationMessageTarget{Kind: "lead"}
+	if replay, err := m.coordinateCollaboration(t.Context(), compact, "message"); err != nil || replay != first {
+		t.Fatal("compact delivery-ready report", replay, err)
+	}
+	compact.OperationID = "compact-report-to-self"
+	compact.MessageTarget = &collaborationMessageTarget{Kind: "assignment", ID: req.AssignmentID}
+	if _, err := m.coordinateCollaboration(t.Context(), compact, "message"); !errors.Is(err, ErrBusy) {
+		t.Fatal("compact target bypassed execution gate", err)
+	}
 	msg.OperationID = "report-to-self"
 	msg.TargetAssignmentID, msg.TargetMembershipID = req.AssignmentID, run.Worker().MembershipID
 	if _, err = m.coordinateCollaboration(t.Context(), msg, "message"); !errors.Is(err, ErrBusy) {
@@ -139,6 +150,11 @@ func TestCollaborationLifecycleReportingPreservesExecutionAndTargetGates(t *test
 		t.Fatal("forged target accepted")
 	}
 	run.Freeze(true)
+	compact.OperationID = "compact-report-after-pause"
+	compact.MessageTarget = &collaborationMessageTarget{Kind: "lead"}
+	if _, err := m.coordinateCollaboration(t.Context(), compact, "message"); !errors.Is(err, ErrBusy) {
+		t.Fatal("compact target bypassed global pause", err)
+	}
 	msg.OperationID = "report-after-global-pause"
 	msg.TargetMembershipID = run.Lead().MembershipID
 	if _, err = m.coordinateCollaboration(t.Context(), msg, "message"); !errors.Is(err, ErrBusy) {

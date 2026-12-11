@@ -18,9 +18,9 @@ If no saved source is enabled, ask which to enable rather than replace it with
 first-use defaults. Closing an absent setting creates no subscription/start;
 unchanged settings are preserved. A pure total switch restores all saved sources.
 
-Missing connections also use the complete guide;
+Missing connections also use the provider configuration guide;
 never guess an account ID or collect a PAT in chat. Adding/removing sources,
-changing scopes/filters or enabling only one branch uses the complete guide with
+changing scopes/filters or enabling only one branch uses the provider configuration guide with
 observed versions. This total-switch topic and CLI flag help do not supply the
 source-edit workflow; read it before choosing source/range fields. A requested card uses `platforms skill --topic selection`;
 member tool settings use `platforms skill --topic tools`. Reuse either when already

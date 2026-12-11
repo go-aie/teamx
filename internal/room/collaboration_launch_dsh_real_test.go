@@ -273,11 +273,16 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 					}
 					if command == "" {
 						// Native file creation is equivalent to a heredoc for the
-						// bounded launch input. It grants no unrelated file access.
+						// bounded launch input or a temporary send body. Relative
+						// paths resolve in the same isolated Workspace as shell.
+						file := input.FilePath
+						if file != "" && !filepath.IsAbs(file) {
+							file = filepath.Join(runDir, file)
+						}
 						var launchInput struct {
 							SourceSeq uint64 `json:"source_seq"`
 						}
-						if strings.HasPrefix(filepath.Clean(input.FilePath), runDir+string(filepath.Separator)) && json.Unmarshal([]byte(input.Content), &launchInput) == nil && launchInput.SourceSeq == in.SourceSeq {
+						if strings.HasPrefix(filepath.Clean(file), runDir+string(filepath.Separator)) && len(input.Content) <= 8<<10 && (json.Unmarshal([]byte(input.Content), &launchInput) == nil && launchInput.SourceSeq == in.SourceSeq || filepath.Ext(file) == ".txt" && input.Content != "") {
 							continue
 						}
 						t.Fatalf("unexpected non-shell tool: %s", tool.Title)
@@ -288,7 +293,9 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 					if regexp.MustCompile(`(?m)(^|[;&|])\s*(strings|objdump|nm|curl|wget|printenv|python3?|node)(\s|$)`).MatchString(command) {
 						t.Fatal("unrelated binary/network inspection")
 					}
-					if !strings.Contains(command, "TEAMX_CLI") && !launchAcceptanceInputPreparation(command, runDir, in.SourceSeq) {
+					// Listing the isolated current directory reads no private file
+					// contents. Keep explicit paths and other shell reads forbidden.
+					if !strings.Contains(command, "TEAMX_CLI") && !launchAcceptanceInputPreparation(command, runDir, in.SourceSeq) && strings.TrimSpace(command) != "ls -la" {
 						t.Fatal("unrelated shell operation")
 					}
 				}

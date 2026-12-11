@@ -465,7 +465,7 @@ func (m *roomManager) prepareToolLocked(ctx context.Context, req toolsRequest) (
 	if entry, readErr := m.workspaceRoom(req.RoomIdentity); readErr == nil && entry.Selection.Collaboration {
 		if source, ok := m.platformCatalog.TaskSource(definition.Provider); ok && source.ManagedArguments != nil {
 			if err := source.ManagedArguments(req.Args); err != nil {
-				return p, nil, nil, err
+				return p, nil, nil, toolRuntimeError(err)
 			}
 		}
 	}
@@ -473,6 +473,7 @@ func (m *roomManager) prepareToolLocked(ctx context.Context, req toolsRequest) (
 		return p, nil, nil, ErrRequest
 	}
 	help := tool.Help(req.Args)
+	managedCode := false
 	adapter, hasAdapter := m.platformCatalog.ProcessAdapter(definition.Provider)
 	if definition.Provider != "" && !hasAdapter {
 		return p, nil, nil, ErrRequest
@@ -485,6 +486,7 @@ func (m *roomManager) prepareToolLocked(ctx context.Context, req toolsRequest) (
 		if config.Collaboration != nil && config.Collaboration.Definition.CodePolicy != nil {
 			policy := config.Collaboration.Definition.CodePolicy
 			if definition.Provider == policy.Bindings.Repository.Repository.Provider {
+				managedCode = true
 				if !hasAdapter || adapter.CodeArguments == nil {
 					return p, nil, nil, ErrRequest
 				}
@@ -557,7 +559,7 @@ func (m *roomManager) prepareToolLocked(ctx context.Context, req toolsRequest) (
 			}
 			p.Directory, environment.CommandExecution = memberCommand.directory, memberCommand.run
 		}
-		p, err = adapter.Prepare(platforms.ProcessRequest{Environment: environment, Process: p, Account: admission.account, HelpProfile: profile, Args: req.Args, Help: help, Restricted: m.config.hostTools.restricted})
+		p, err = adapter.Prepare(platforms.ProcessRequest{Entry: req.Tool, Environment: environment, Process: p, Account: admission.account, HelpProfile: profile, Args: req.Args, Help: help, Restricted: m.config.hostTools.restricted, ManagedCode: managedCode})
 		if err != nil {
 			return p, nil, nil, toolRuntimeError(err)
 		}

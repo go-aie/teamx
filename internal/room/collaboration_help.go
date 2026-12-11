@@ -12,40 +12,24 @@ const collaborationLaunchExample = `{
 // Existing sessions obtain this current guidance through offline CLI help; their
 // frozen role text is never silently rewritten.
 const collaborationAcceptanceWorkflow = `
-Technical acceptance workflow (lead/operator):
-1. teamx collaboration status --assignment ASSIGNMENT_ID
-   Read delivery_id, delivery_digest, revision (Execution.Revision), current_acceptance_id, acceptances and finish_receipts. Inspect the actual commit and evidence. Reuse an existing current valid decision when appropriate; do not create duplicate conclusions routinely.
-2. When a new conclusion is needed, verify the exact commit and resolve every original unverified item, then re-read status immediately before saving with one stable ID and its current execution revision. Fetch status and submit the prepared conclusion in the SAME shell/tool call, checking the delivery ID/digest still match the verified evidence. Do not hardcode a revision copied from an earlier model turn: ordinary maintenance can advance it while the model is thinking. A rejected unchanged attempt is not progress; follow the bounded correction rules below:
-   teamx collaboration acceptance --assignment ASSIGNMENT_ID --id REVIEW_ID --revision EXECUTION_REVISION --input - <<'JSON'
-{"acceptance":{"delivery_id":"CURRENT_DELIVERY_ID","delivery_digest":"CURRENT_DIGEST","decision":"accepted","checks":[{"commit":"EXACT_COMMIT","description":"Actual check","result":"passed","source":"manual","executor":"ACTUAL_VERIFIER","evidence":["ACTUAL_RECORD"],"required":true}],"resolutions":[],"summary":"Evidence-based conclusion"}}
-JSON
-   Inspect the saved receipt and returned acceptance ID. Chat approval, a filename or an invented acceptance_id is not a saved conclusion. Only status.delivery.unverified supplies resolution items: absent/empty unverified means resolutions=[]; never convert verification_refs or notes into requirements. Never fabricate checks or automatically change a decision to accepted. Native review requires ready_for_review/submit, not close_completed.
-3. teamx collaboration finish --assignment ASSIGNMENT_ID --id FINISH_ID --input - <<'JSON'
-{"action":"close_completed","delivery_id":"CURRENT_DELIVERY_ID","acceptance_id":"SAVED_REVIEW_ID"}
-JSON
-   Read actual completion/receipt; a saved conclusion or finish attempt alone is not completion.
-Diagnostics survive HTTP/CLI as reason, outcome, original_operation_id, field, versions and hint:
-- acceptance_missing / acceptance_not_found: this precondition rejection saved no finish attempt and issued no native write. Read status, verify evidence, save acceptance and cite its returned ID. Lead/operator already have technical authority; no unnecessary human reconcile or generic permission question.
-- acceptance_stale / acceptance_decision_mismatch / delivery_mismatch / execution_revision_conflict: re-read current status and reassess the exact evidence and action; never automatically promote a conclusion.
-- acceptance_checks_incomplete: inspect the named check/resolution field and supply real verification or request_changes. Do not erase original unverified text.
-- execution_paused / execution_stopped / execution_control_pending / tool unavailable: operator uses the original controls or exact member platform configuration; technical writes cannot lift restrictions or restore grants.
-- finish_prewrite_failed, outcome=attempt_saved: the local attempt is already saved. Inspect finish_receipts failure_stage/native_started; preserve the original ID/body for retry, or explicitly supersede with request_changes only after physical settlement.
-- execution_operation_in_progress: wait for the original operation/settlement and inspect status; a saved finish returns outcome=attempt_saved and its original ID, never bypass it with new technical writes.
-- execution_settlement_pending, outcome=attempt_saved: physical settlement is not confirmed, native writing has not started; inspect the original attempt and settlement/control owner, do not replace it.
-- native_write_unknown, outcome=unknown: only the operator reconciles the original operation; never replay close or change IDs to probe.
-A lost response or continuation uses exactly the original ID/body/revision. Only a definite outcome=not_applied rejection permits correcting a changed body/version as a new stable intent after reading current status; it is not a replay. If the reason and basis have not changed, stop repeating calls and report the exact blocker. Unknown reasons never imply automatic retry. Pause/continue/reconcile/stop and new tool authorization remain operator-only. Existing sessions read this current help and actual errors; common guide upgrades follow the original settled Session recovery/fingerprint gates, preserving frozen role text, history and unknown-action restrictions.
+Technical acceptance workflow (lead/operator): verify the exact delivery and actual code, save a real acceptance, then finish with its returned ID. Reuse an already valid conclusion. Use resolutions=[] only when delivery.unverified is absent/empty; otherwise resolve every original index/text with real evidence. verification_refs and notes are not requirements.
+Use status.revision (Execution.Revision), never control_revision. Successful timestamp/lease refreshes preserve it; business, control or authority changes can advance it. Check delivery_id/digest against the version actually verified. A definite execution_revision_conflict/not_applied permits reading current status and reassessing the same evidence; do not repeat an unchanged rejection. Timestamp refresh alone needs no extra status read.
+Lost response: retain the original ID/body/revision. outcome=attempt_saved means an intent already exists; inspect its finish_receipts and preserve its recovery owner. outcome=unknown requires the operator's original read-only reconcile, never another write or replacement ID. acceptance_missing/acceptance_not_found with not_applied needs a real saved conclusion, not human reconciliation. Paused/stopped/control-pending or unavailable tools retain their operator path. Technical acceptance grants no merge, deployment, controls or new tools.
 `
 
 func collaborationHelpText(action string) (string, bool) {
 	text, ok := collaborationOperationHelpText(action)
-	if ok && (action == "" || action == "plan") {
-		text += "\nCode policy preflight: first plan with only source_seq to obtain space_id and current account IDs/versions for each binding.access; never guess access identities. Scion code development defaults to a complete code_policy even when omitted. The backend resolves the provider-owned task/code/review bindings, verified target branch and unique Epic/task branches. An explicit code_policy freezes version=1, bindings (task_binding/repository_binding/review_binding), target, epic, task_branch_prefix, strategy=merge_commit and authorization tied to the original human source. This is a fixed mandatory-review workflow, including independent result verification and no deployment. plan returns summary, all missing capabilities, independently resolved sources (including observed repository head), and fixed workflow steps. Source resolution is not authority to write; unavailable steps remain closed.  When a required capability is missing, launch returns code_policy_unsupported with outcome=not_applied and code_preflight before any startup write. An admitted launch uses the original create/Workspace/control owners to prepare the unique Epic at the observed target head before dispatch. Startup uncertainty retains the original launch ID and input; use launch-status for read-only evidence. Native target protection and safe task completion are separate blockers. The admitted Scion combination uses a same-subject exact-target land token and retains the original claim through review under continuous service maintenance; coding remains disabled during review. Expired or taken-over claims stop writes. Missing native Review readiness or queue evidence blocks merge/recovery. A persisted successful close can be rechecked; close without saved success stays unknown for operator inspection, never replayed or force-completed. Do not remove the policy to bypass rejection. Use delivery_mode=task_branch only for an explicit human request to publish branches without integration, or delivery_mode=non_code for explicit investigation/analysis. Never set either to evade a code capability blocker. Existing saved launches keep their original semantics. Missing integration or confirm_start=true creates a durable startup card in the source conversation and starts no workers; the original human confirms delivery scope there. Read launch-status with the same ID (or original source sequence) to recover awaiting_confirmation/startup_cancelled and the saved startup card without continuing it. Default plan returns root/tasks/integration, delivery_mode, code_policy and code_preflight; an explicit policy plan retains its direct preflight response. Fully specified authorized requests launch directly. The final target requires later human authorization by default.\n"
+	if ok && action == "plan" {
+		text += "\nCode policy preview: plan returns resolved sources, summary, missing capabilities and steps. Task/code/review bindings remain independent. Scion code development defaults to the backend-resolved mandatory-review policy; do not invent access IDs or downgrade delivery_mode to bypass a blocker. Preview grants no startup or write authority. Use launch --help for normal startup.\n"
 	}
-	if ok && (action == "" || action == "delivery" || action == "status") {
-		text += collaborationCodeReviewHelp
-	}
-	if ok && (action == "" || action == "status" || action == "acceptance" || action == "finish" || action == "request_changes" || action == "delivery") {
+	if ok && action == "acceptance" {
 		text += collaborationAcceptanceWorkflow + collaborationCodeAcceptanceHelp
+	}
+	if ok && action == "finish" {
+		text += collaborationAcceptanceWorkflow + collaborationCodeFinishHelp
+	}
+	if ok && action == "delivery" {
+		text += "\nFor explicit code_policy, select saved delivery.publication_id and delivery.review_request_id with the actual checked commit. Read status.publications and code_reviews for exact operation IDs. The host restores the original preparation baseline, branch, dependencies and complete Review snapshot, then rechecks remote branch and Review; stale/closed/retargeted Reviews are rejected. Use review --help for the preceding managed Review step.\n"
 	}
 	return text, ok
 }
@@ -115,8 +99,8 @@ For code-policy Assignments, progress.tasks[].code exposes public preparation/pu
 Source-conversation Agents and workers cannot use overview to inspect launch results. Sources use launch-status --id LAUNCH_ID or --source-seq SEQ to inspect their linked result; uncertain launches retain the same ID and input. status --assignment ID reads an exact Assignment. Stale observations never prove completion; private peer bodies and claim handles are not returned.
 `, true
 	case "status":
-		return `Usage: teamx collaboration status --assignment ID
-Read the exact Assignment under the current member/operator permissions.
+		return `Usage: teamx collaboration status --assignment ID [--detail]
+Read the exact Assignment under the current member/operator permissions. Agent CLI returns current evidence, the requested operation and all unresolved operations. Use --detail for complete saved history, including older successful or superseded records. HTTP and operator output remain complete.
 Example: teamx collaboration status --assignment RETURNED_ASSIGNMENT_ID
 --assignment is required; launch IDs and Room IDs are not Assignment IDs. Target leads use collaboration overview for scope and Assignment references. Source Agents use launch-status --id LAUNCH_ID or --source-seq SEQ for their linked result and retain the same launch ID/input on uncertainty; do not use status to diagnose a launch or infer snapshot corruption.
 `, true
@@ -137,12 +121,13 @@ Example:
 teamx collaboration request_changes --assignment ID --id REQUEST_ID --revision 8 --input - <<'JSON'
 {"request_changes":{"delivery_id":"DELIVERY_ID","acceptance_id":"CONCLUSION_ID","kind":"verification","summary":"Specific supplemental checks and evidence required"}}
 JSON
+For code_policy, after Review handoff the original owner first confirms resume_editing on the same responsibility and Review; a current editing grant alone is not original-operation evidence. Before handoff it uses the original TechnicalReady input. Read status.code_transitions and code_review_observation; an unknown transition permits only original-intent operator reconcile.
 This immediately invalidates old acceptance and saves one directed request for the same Assignment, Membership, claim and Session. A normal message cannot reopen a delivery_ready worker. It cannot lift pause/stop, rebind revoked tools, retry unknown actions or acquire another claim. Requires valid ownership, current scope/dependencies and original action/input recovery checks. Paused or uncertain executions require the operator's existing control path.
 The worker submits delivery with supersedes_delivery_id and current execution revision; verification can retain the commit, rework requires a new exact commit. Status retains the original request, publication seq and prior records. Retry the same ID/body/revision on uncertainty. A known pre-native-write finish failure can be superseded only after confirmed physical settlement; its old finish ID then returns collaboration_finish_superseded. An unknown native write can only be inspected through reconciliation.
 `, true
 	case "publish":
 		return `Usage: teamx collaboration publish --assignment ID --id STABLE_ID --revision EXECUTION_REVISION --input FILE|-
-Original worker, code policy only. Input {"publish":{"expected_head":{"repository":{"provider":"scion","instance":"https://scion.example","repository_id":"owner/repository"},"id":"EXACT_COMMIT"}}}. The host fixes the original prepared directory, repository and unique task branch. Commit and test before requesting publish; read status publications for the actual remote head. A changed head does not inherit old test conclusions.
+Original worker, code policy only. Input {"publish":{"expected_head":"FULL_AUTHORED_COMMIT"}}. Supply the complete immutable ObjectId (Scion: c1 plus 64 hexadecimal characters), never HEAD, a short ID, branch or tag. The historical complete expected_head VersionRef remains accepted and fully checked. The host fixes the original prepared directory, repository and unique task branch. Commit and test before requesting publish; read status publications for the actual remote head. A changed head does not inherit old test conclusions. --revision is Execution.Revision from status, never control_revision; success returns the actual published head and an advanced revision for the next new operation.
 Reuse the exact ID/body/revision after response loss; replay never publishes twice. An unknown write requires operator reconcile of the original intent; status is read-only. A definite code_publication_precondition with outcome=not_applied allows correcting prerequisites and saving a new intent at the current revision. This action creates no Review and does not finish the task. Full code-policy launch remains closed until all required steps and native gates pass. Ordinary collaboration retains its existing task-branch tools.
 `, true
 	case "merge":
@@ -151,10 +136,13 @@ Reuse the exact ID/body/revision after response loss; replay never publishes twi
 		return collaborationCodeReviewHelp, true
 	case "delivery":
 		return `Usage: teamx collaboration delivery --assignment ID --id STABLE_ID [--revision EXECUTION_REVISION] --input FILE|-
-Worker/operator: save the exact authored delivery. Lead cannot rewrite it. Initial input:
+Worker/operator: save the exact authored delivery. Lead cannot rewrite it. For an explicit code_policy Assignment, use saved operation references:
+{"delivery":{"publication_id":"SAVED_PUBLICATION_ID","review_request_id":"SAVED_REVIEW_OPERATION_ID","commit":"FULL_ACTUALLY_CHECKED_COMMIT","changes":["path"],"verification_refs":["ACTUAL_RECORD"],"unverified":[],"notes":[]}}
+review_request_id is status.code_reviews[].request_id, not the native Review ID. The host restores the original base, prepared branch, exact saved Review snapshot/native ID and execution dependency versions. Commit must match both selected records. No latest-Review selection; pending/unknown, stale or foreign references cannot authorize delivery. Remote branch and Review are re-read by the original owner.
+For ordinary task-branch/non-code delivery, retain the complete contract:
 {"delivery":{"base":"EXACT_BASE","branch":"task/name","commit":"EXACT_COMMIT","changes":["path"],"verification_refs":["ACTUAL_RECORD"],"dependencies":[],"unverified":[],"notes":[]}}
-After an admitted technical request, revision input adds supersedes_delivery_id and requires --revision from status revision:
-{"supersedes_delivery_id":"CURRENT_DELIVERY_ID","delivery":{"base":"EXACT_BASE","branch":"task/name","commit":"EXACT_COMMIT","changes":["path"],"verification_refs":["ACTUAL_RECORD"],"dependencies":[],"unverified":[],"notes":[]}}
+Historical complete code-policy delivery remains accepted with publication_id, review_snapshot and matching review_id. Never mix review_request_id with base, branch, dependencies, review_id or review_snapshot, even empty/null fields.
+After an admitted technical request, either shape adds top-level "supersedes_delivery_id":"CURRENT_DELIVERY_ID" and requires --revision from status revision (Execution.Revision, never control_revision). Initial delivery retains the original contract without a revision precondition.
 Keep original baseline, branch/operation scope and exact dependency versions. Use actual unresolved requirements in unverified; notes preserves historical or out-of-scope reminders. Old items are never automatically reclassified. Verification can retain a commit; code rework must publish a new exact commit. All old versions and receipts remain intact, and replaying an old ID cannot roll back the current delivery. Revisions invalidate prior acceptance. Paused, stopped, archived or uncertain execution cannot be revised. Reuse the exact ID/body/revision on retry; status exposes original records and current digest. A saved delivery does not complete the task.
 `, true
 	case "finish":
@@ -165,11 +153,11 @@ For native review handoff, use action=submit with a ready_for_review acceptance 
 The original Runner rechecks scope/dependencies, remote versions, ownership/fencing and physical settlement. Status distinguishes conclusion saved, finalizing, unknown native result and completed. Never infer completion from AcceptedBy or a saved finish ID. Same ID/body retries restore the original receipt. A known pre-write failure may retry that intent, or be explicitly superseded by request_changes after settlement; the old ID remains invalid. Unknown native writes are only inspected by the operator's original reconciliation path, never replayed with another ID. This grants no merge, deployment or wider-scope permission.
 `, true
 	case "prepare-lead", "constraints", "message", "question", "question_read", "publish_question", "reply", "checkpoint", "start", "stop", "pause", "continue", "reconcile", "control":
-		return collaborationCLIHelp, true
+		return collaborationExecutionHelpText(action)
 	}
 	return "", false
 }
 
 func missingCollaborationAssignment() error {
-	return &requestDiagnostic{cause: ErrRequest, Field: "assignment", Reason: "missing_assignment", Message: "collaboration status requires --assignment ID for an exact Assignment", Hint: "A launch ID or Room ID is not an Assignment ID. Read collaboration status --help; overview is only for the target collaboration lead."}
+	return &requestDiagnostic{cause: ErrRequest, Field: "assignment", Reason: "missing_assignment", Outcome: "not_applied", Message: "collaboration status requires --assignment ID for an exact Assignment", Hint: "A launch ID or Room ID is not an Assignment ID. Read collaboration status --help; overview is only for the target collaboration lead."}
 }

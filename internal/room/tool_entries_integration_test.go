@@ -236,6 +236,13 @@ path=a[2]`, 1)
 	if err := runToolsWithClient(t.Context(), args, bytes.NewReader(nil), &output, &stderr, cliToolEnv(endpoint, h.svc, h.members[0]), client); err != nil || !strings.Contains(output.String(), "脱敏测试消息") {
 		t.Fatal("built-in read", err, output.String(), stderr.String())
 	}
+	// A local argument rejection survives the actual bound CLI/HTTP pipeline
+	// with an exact correction, rather than becoming an uncertain platform error.
+	badScope := append(slices.Clone(args), "--scope", "PRIVATE_BAD_SCOPE")
+	err = runToolsWithClient(t.Context(), badScope, bytes.NewReader(nil), &output, &stderr, cliToolEnv(endpoint, h.svc, h.members[0]), client)
+	if err == nil || !strings.Contains(err.Error(), "invalid_tool_arguments") || !strings.Contains(err.Error(), "outcome=not_applied") || !strings.Contains(err.Error(), "scope") || strings.Contains(err.Error(), "PRIVATE_BAD_SCOPE") {
+		t.Fatal("local diagnostic lost or disclosed input", err)
+	}
 	args[1] = b.ToolEntryID
 	if err := runToolsWithClient(t.Context(), args, bytes.NewReader(nil), &output, &stderr, cliToolEnv(endpoint, h.svc, h.members[0]), client); err == nil {
 		t.Fatal("read switched away from source platform")

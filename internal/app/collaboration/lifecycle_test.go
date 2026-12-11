@@ -10,6 +10,36 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
+func TestCodeReportingDoesNotGrantExecution(t *testing.T) {
+	for _, phase := range []string{"running", "waiting", "delivery_ready", "blocked", "awaiting_review", "merged_awaiting_verification", "submitted", "completed", "released", "stopping", "finalizing"} {
+		t.Run(phase, func(t *testing.T) {
+			// No authority/preparation is present: a progress report must not
+			// manufacture coding, platform-write or dependency-release rights.
+			r := &Runner{definition: Definition{CodePolicy: &CodePolicy{}}, record: Execution{Phase: phase, HandoffSeq: 1}}
+			r.publishAdmission()
+			reportable := phase == "running" || phase == "waiting" || phase == "delivery_ready" || phase == "blocked" || phase == "awaiting_review" || phase == "merged_awaiting_verification"
+			if r.CanReport() != reportable || r.Admitted() {
+				t.Fatal("reporting confused with code execution admission", phase, r.CanReport(), r.Admitted())
+			}
+			r.Freeze(true)
+			if r.CanReport() {
+				t.Fatal("report bypassed external pause")
+			}
+			r.Freeze(false)
+			r.record.StopRequested = true
+			r.publishAdmission()
+			if r.CanReport() {
+				t.Fatal("report bypassed stopping")
+			}
+			r.record.StopRequested, r.record.HandoffSeq = false, 0
+			r.publishAdmission()
+			if r.CanReport() {
+				t.Fatal("report admitted without original handoff")
+			}
+		})
+	}
+}
+
 // Freeze the v1 lifecycle's distinct meanings before adding a code policy.
 // In particular, a settled pause/delivery must retain authority, a submission
 // must retain its slot, and releasing responsibility must not assert success.

@@ -132,3 +132,36 @@ func TestDocumentToolInvocationUsesURLAndSettles(t *testing.T) {
 		t.Fatal(string(data), h, err)
 	}
 }
+
+func TestToolArgumentDiagnosticsAreExactAndNotApplied(t *testing.T) {
+	ref := "ref_" + strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		args  []string
+		field string
+	}{
+		{[]string{"read", "--target", ref}, "object"},
+		{[]string{"read", "--object", ref}, "target"},
+		{[]string{"read", "--object", ref, "--target", ref, "--scope", "PRIVATE_INPUT"}, "scope"},
+		{[]string{"read", "--profile", "PRIVATE_INPUT"}, "arguments"},
+		{[]string{"docs", "fetch"}, "url"},
+		{[]string{"docs", "fetch", "--url", "PRIVATE_INPUT", "--profile", "PRIVATE_INPUT"}, "arguments"},
+		{[]string{"actions", "execute", "--request", "PRIVATE_INPUT"}, "request"},
+		{[]string{"actions", "execute", "--profile", "PRIVATE_INPUT"}, "arguments"},
+		{[]string{"PRIVATE_INPUT"}, "command"},
+	} {
+		h := &invocationHost{}
+		call, err := platformtools.Prepare(t.Context(), "exact-entry", tc.args, BindTool, h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = call.Run()
+		call.Close()
+		var d *platformtools.Diagnostic
+		if !errors.As(err, &d) || d.Field != tc.field || d.Outcome != "not_applied" || d.Reason == "" || d.Hint == "" {
+			t.Fatalf("field=%s: %v", tc.field, err)
+		}
+		if strings.Contains(d.Error()+d.Hint, "PRIVATE_INPUT") || len(h.reads)+len(h.documents)+len(h.resolves)+len(h.executes) != 0 || !h.closed {
+			t.Fatal("input disclosed, host invoked or call unsettled", tc.field)
+		}
+	}
+}
