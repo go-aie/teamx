@@ -6,6 +6,7 @@ import {createRequire} from 'node:module';
 import {resolve,extname,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {collaborationNavigationFixture} from './collaboration_navigation_fixture.mjs';
+import {checkCollaborationStates} from './collaboration_state_browser_checks.mjs';
 
 const {chromium}=createRequire(new URL('../../../packaging/verifier/package.json',import.meta.url))('playwright');
 const assets=fileURLToPath(new URL('../assets/',import.meta.url)),output=resolve(process.argv[2]||'.local/acceptance/collaboration-navigation');
@@ -41,7 +42,7 @@ const server=createServer(async(req,res)=>{
 await new Promise(done=>server.listen(0,'127.0.0.1',done));
 const browser=await chromium.launch({headless:true});
 try {
-  for(const [name,width,height] of [['desktop',1440,900],['phone',390,844],['small-phone',320,740]]){
+  for(const [name,width,height] of [['desktop',1440,900],['phone-400',400,844],['phone',390,844],['small-phone',320,740]]){
     api=collaborationNavigationFixture();
     api.members[1].agent_id='worker-db52f094be0fd5b47cad01a3e843cd1d';
     api.view.assignments[0].worker.agent_id=api.members[1].agent_id;
@@ -139,7 +140,7 @@ try {
       console.log(`${name}: manual switches clear the source`);
     }else await page.locator('#close-activity').click();
     await page.locator('#collaboration-tasks-tab').click();
-    await page.locator('#collaboration-task-2').click();
+    await page.locator('#collaboration-task-2').click({position:{x:20,y:20}});
     await page.locator('#collaboration-input').fill('返回后继续编辑');
     await page.locator('#collaboration-details-toggle').click();
     await page.locator('#collaboration-activity').click();
@@ -211,6 +212,7 @@ try {
     await page.locator('#collaboration-stop-task').click();
     await page.getByRole('button',{name:'重新安排此任务',exact:true}).waitFor();
     console.log(`${name}: recovery, details, overflow and original-assignment continuation passed`);
+    await checkCollaborationStates({page,api,refresh,name,output,width});
     await context.close();
   }
   assert.deepEqual(errors,[]);

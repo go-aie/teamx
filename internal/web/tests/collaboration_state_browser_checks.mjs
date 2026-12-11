@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import {resolve} from 'node:path';
+
+// Exercise the screenshot's dependency structure through the production UI.
+export async function checkCollaborationStates({page,api,refresh,name,output,width}) {
+  const ref=id=>({...api.view.scope.root,native_id:String(id)});
+  const titles=['T1 串行：定义任务数据模型与迁移','P1 并行：任务列表查询接口','P2 并行：任务关键字搜索接口','T2 串行：任务创建/更新 API','T3 并行：任务看板前端页面','T4 串行：前后端集成联调','T5 并行：API 文档与使用示例','T6 串行：验收测试与发布'];
+  const dependencies=[[],[12],[12],[12],[13],[13,14,15],[13,14,15],[17,18]];
+  api.view.tasks=titles.map((title,i)=>({ref:ref(i+12),title,state:i<3||i===4?'completed':'open',relations:dependencies[i].map(id=>({kind:'blocked_by',target:ref(id)}))}));
+  api.view.assignments=[{...api.view.assignments[0],task:ref(15),phase:'prepared'}];
+  api.view.executions=[];api.view.scope.root=ref(12);
+  api.view.progress.tasks=api.view.tasks.map((t,i)=>({task_ref:t.ref,stage:i<3||i===4?'completed':i===3?'executing':'waiting_dependencies',runtime_state:i===3?'running':'idle',assignment_id:i===3?api.view.assignments[0].id:undefined,reasons:i>=5?(i===7?[17,18]:[15]).map(id=>({code:'dependency_incomplete',task_ref:ref(id)})):[],next:{owner:'worker',action:'await_dependencies'}}));
+  api.view.progress.total=8;api.view.progress.counts={completed:4,executing:1,waiting_dependencies:3};
+  const states=api.view.progress.tasks;
+  const graphNode=id=>page.locator('#graph-collaboration-task-'+id);
+  const row=id=>page.locator('#collaboration-task-'+id+'-row');
+  const surface=locator=>locator.evaluate(el=>{const s=getComputedStyle(el);return {background:s.backgroundColor,border:s.borderTopColor,tone:el.dataset.tone};});
+  const checkMeta=async selector=>{
+    const result=await page.locator(selector).evaluateAll(nodes=>nodes.map(n=>{
+      const meta=n.querySelector('.collaboration-task-meta'),r=n.getBoundingClientRect();
+      return {first:meta.firstElementChild.classList.contains('collaboration-stage'),inside:[...meta.children].every(child=>{const c=child.getBoundingClientRect();return c.left>=r.left&&c.right<=r.right;})};
+    }));
+    assert.ok(result.length&&result.every(r=>r.first&&r.inside),JSON.stringify(result));
+  };
+  await page.locator('#collaboration-back').click();await refresh();
+  if(width>=640&&await page.locator('#collaboration-expand').getAttribute('aria-expanded')!=='true')await page.locator('#collaboration-expand').click();
+  await checkMeta('.collaboration-task-row');
+  const activeRow=await surface(row(15)),neutralRow=await surface(row(17));
+  assert.notEqual(activeRow.background,neutralRow.background);
+  assert.equal(await row(15).evaluate(el=>getComputedStyle(el,'::before').width),'3px');
+  assert.equal((await surface(row(12))).background,neutralRow.background,'completed rows keep a neutral surface');
+  assert.match(await row(15).locator('.collaboration-task-worker').textContent(),/worker-/);
+  await page.screenshot({path:resolve(output,`${name}-states-list.png`)});
+  await page.locator('#collaboration-topology-tab').click();
+  await page.getByRole('button',{name:'适应视图',exact:true}).click();
+  await checkMeta('.collaboration-graph-node');
+  const edgeInfo=()=>page.locator('.collaboration-graph-content > svg > path').evaluateAll(paths=>paths.map(p=>{
+    const marker=document.querySelector(p.getAttribute('marker-end').slice(4,-1));
+    const s=getComputedStyle(p);
+    return {from:JSON.parse(p.dataset.from).at(-1),to:JSON.parse(p.dataset.to).at(-1),state:p.dataset.state,color:s.stroke,arrow:getComputedStyle(marker.firstChild).fill,dash:s.strokeDasharray,animation:s.animationName};
+  }));
+  // Task keys contain the full identity, ending in the native task number.
+  const edges=await edgeInfo();
+  assert.equal(edges.find(e=>e.from==='12'&&e.to==='15').state,'active');
+  assert.equal(edges.find(e=>e.from==='12'&&e.to==='13').state,'satisfied');
+  assert.ok(edges.filter(e=>e.from==='15').every(e=>e.state==='pending'&&e.dash!=='none'));
+  assert.ok(edges.every(e=>e.color===e.arrow&&e.animation==='none'),'arrows match lines; dependency lines never animate');
+  assert.notEqual((await surface(graphNode(15))).border,(await surface(graphNode(17))).border);
+  assert.notEqual((await surface(graphNode(12))).background,(await surface(graphNode(17))).background);
+  assert.equal(await graphNode(15).locator('[data-moving=true]').count(),1);
+  await page.emulateMedia({reducedMotion:'reduce'});
+  assert.equal(await graphNode(15).locator('.collaboration-state-icon').evaluate(el=>getComputedStyle(el).animationName),'none');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  const positions=()=>page.locator('.collaboration-graph-node').evaluateAll(nodes=>nodes.map(n=>[n.id,n.style.left,n.style.top]));
+  const before=await positions();
+  await page.locator('#graph-collaboration-task-15-open').focus();
+  assert.equal(await page.locator('svg > path[data-emphasized=true]').count(),2,'keyboard focus reveals successors');
+  await page.locator('#collaboration-tasks-tab').focus();
+  assert.equal(await page.locator('svg > path[data-emphasized=true]').count(),0);
+  if(width>=640){
+    await graphNode(15).hover();assert.equal(await page.locator('svg > path[data-emphasized=true]').count(),2);
+    await page.locator('#collaboration-tasks-tab').hover();
+  }
+  await page.locator('#graph-collaboration-task-15-open').press('Enter');
+  await page.locator('#collaboration-detail').waitFor({state:'visible'});await page.locator('#collaboration-back').click();
+  await page.locator('#collaboration-tasks-tab').focus();
+  assert.equal(await page.locator('svg > path[data-emphasized=true]').count(),2,'selection retains successors after focus leaves');
+  await page.locator('.collaboration-graph-viewport').click({position:{x:8,y:8}});
+  assert.equal(await page.locator('svg > path[data-emphasized=true]').count(),0,'clearing selection restores ordinary dependency lines');
+  await page.screenshot({path:resolve(output,`${name}-states-topology.png`)});
+  states[3].runtime_state='queued';await refresh();
+  assert.equal(await graphNode(15).locator('[data-moving=true]').count(),0);
+  states[0].freshness={stale:true};await refresh();
+  assert.equal((await edgeInfo()).find(e=>e.from==='12'&&e.to==='15').state,'pending','stale completion cannot advertise a satisfied path');
+  assert.deepEqual(await positions(),before,'state refresh preserves task positions');
+  states[0].freshness={stale:false};states[3].stage='unknown';states[3].reasons=[{code:'execution_error'}];states[4].stage='awaiting_acceptance';await refresh();
+  const graphDanger=await surface(graphNode(15)),graphAttention=await surface(graphNode(16));
+  assert.equal(graphDanger.tone,'danger');assert.equal(graphAttention.tone,'attention');
+  assert.notEqual(graphDanger.background,graphAttention.background);
+  await page.screenshot({path:resolve(output,`${name}-states-attention-topology.png`)});
+  await page.locator('#collaboration-list-view').click();await checkMeta('.collaboration-task-row');
+  assert.equal((await surface(row(15))).tone,'danger');assert.equal((await surface(row(16))).tone,'attention');
+  assert.notEqual((await surface(row(15))).background,(await surface(row(16))).background);
+  await page.screenshot({path:resolve(output,`${name}-states-attention-list.png`)});
+  console.log(`${name}: shared state surfaces, metadata order, dependency arrows, focus/hover, motion and stable positions passed`);
+}
