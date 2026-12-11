@@ -27,18 +27,20 @@ type CodeReview struct {
 	Request    codeapi.ReviewWrite
 	State      string
 	Snapshot   *codeapi.ReviewSnapshot
+	Failure    *codeapi.Failure
 }
 type ReviewView struct {
 	RequestID     string                  `json:"request_id"`
 	PublicationID string                  `json:"publication_id"`
 	State         string                  `json:"state"`
 	Snapshot      *codeapi.ReviewSnapshot `json:"snapshot,omitempty"`
+	Failure       *codeapi.Failure        `json:"failure,omitempty"`
 }
 
 func (e Execution) reviewViews() []ReviewView {
 	var out []ReviewView
 	for _, v := range e.CodeReviews {
-		out = append(out, ReviewView{v.Request.RequestID, v.Input.PublicationID, v.State, v.Snapshot})
+		out = append(out, ReviewView{v.Request.RequestID, v.Input.PublicationID, v.State, v.Snapshot, v.Failure})
 	}
 	return out
 }
@@ -258,8 +260,11 @@ func (r *Runner) reviewIO(ctx context.Context, index int, inspect bool) error {
 	if err == nil && (!r.validReview(s, v.Request.Publication.Head.Version) || v.Request.Existing != nil && s.Review != v.Request.Existing.Review) {
 		err = codeapi.ErrConflict
 	}
+	confirmed := err == nil
+	stage := "review_inspect"
 	var grant taskapi.AuthorityObservation
-	if err == nil {
+	if confirmed && !inspect {
+		stage = "authority_observe"
 		grant, err = r.host.Code.Authority.Observe(use, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: r.Snapshot().Claim})
 	}
 	r.mu.Lock()
@@ -268,13 +273,35 @@ func (r *Runner) reviewIO(ctx context.Context, index int, inspect bool) error {
 	if !r.reviewMatches(*current) || !reflect.DeepEqual(current.Request, v.Request) {
 		return codeapi.ErrConflict
 	}
-	if err == nil {
+	if err == nil && !inspect {
 		err = r.acceptAuthority(grant)
 	}
-	if err == nil && (use.Err() != nil || (!inspect && r.record.StopRequested) || r.record.ControlRevision != control || r.record.PendingID != "" || !inspect && (r.record.Paused || r.externallyPaused.Load() || r.record.Phase == "blocked")) {
+	if err == nil && !inspect && (use.Err() != nil || r.record.StopRequested || r.record.ControlRevision != control || r.record.PendingID != "" || r.record.Paused || r.externallyPaused.Load() || r.record.Phase == "blocked") {
+		stage = "execution_control"
 		err = codeapi.ErrOutcomeUnknown
 	}
+	// Confirmed remote facts survive control/authority changes. Saving evidence
+	// does not admit execution, release responsibility or clear a retained pause.
+	if confirmed {
+		if old := r.record.currentCodeReview(); old == nil || !old.SameCandidate(s) {
+			r.record.AcceptanceEpoch++
+		}
+		current.Snapshot, current.State = &s, "saved"
+	}
+	current.Failure = codeFailure(stage, err)
 	if err != nil {
+		if confirmed {
+			if !r.record.StopRequested && !r.record.Paused {
+				r.record.Phase = "blocked"
+			}
+			r.record.Error = "code_execution_requires_reconciliation"
+			if saveErr := r.save(); saveErr != nil {
+				current.Snapshot, current.State = nil, "unknown"
+				current.Failure = codeFailure("receipt_save", saveErr)
+				return saveErr
+			}
+			return confirmedCodeWrite(v.Request.RequestID, err)
+		}
 		if errors.Is(err, codeapi.ErrNotApplied) {
 			current.State = "not_applied"
 			r.record.Error = ""
@@ -294,15 +321,12 @@ func (r *Runner) reviewIO(ctx context.Context, index int, inspect bool) error {
 		_ = r.save()
 		return reviewUnknown(v.Request.RequestID, err)
 	}
-	// Old author conclusions cannot authorize a new candidate. Historical
-	// snapshots/deliveries are retained; P3.4 owns formal rework admission.
-	if old := r.record.currentCodeReview(); old == nil || !old.SameCandidate(s) {
-		r.record.AcceptanceEpoch++
+	if r.record.Error == "code_review_requires_reconciliation" {
+		r.record.Error = ""
 	}
-	current.Snapshot, current.State = &s, "saved"
-	r.record.Error = ""
 	if err = r.save(); err != nil {
 		current.Snapshot, current.State = nil, "unknown"
+		current.Failure = codeFailure("receipt_save", err)
 		return err
 	}
 	return nil

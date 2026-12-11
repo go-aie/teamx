@@ -11,6 +11,8 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
+	"github.com/go-aie/teamx/internal/platform"
+	"github.com/go-aie/teamx/internal/platform/notification"
 	native "github.com/go-aie/teamx/internal/platform/scion"
 )
 
@@ -78,17 +80,78 @@ func (a *scionReviews) valid(q codeapi.ReviewWrite) bool {
 	return true
 }
 func (a *scionReviews) read(ctx context.Context, out any, args ...string) error {
-	b, err := a.execute(ctx, append([]string{"--json", "--repo", a.binding.Scope}, args...)...)
-	if err != nil {
-		return codeapi.ErrUnavailable
+	stage := "branch_read"
+	if args[0] == "review" {
+		stage = "review_read"
+		if args[1] == "op-status" {
+			stage = "op_status"
+		}
 	}
-	if ctx.Err() != nil {
-		return ctx.Err()
+	// Only reads are retried, within the enclosing Account Call's budget. A
+	// cancelled call, known rejection or invalid response is never retried.
+	for attempt := 0; ; attempt++ {
+		b, err := a.execute(ctx, append([]string{"--json", "--repo", a.binding.Scope}, args...)...)
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		if err == nil {
+			if len(b) > 1<<20 || json.Unmarshal(b, out) != nil {
+				return &codeapi.OperationError{Failure: codeapi.Failure{Stage: stage, Reason: "invalid_response"}, Cause: codeapi.ErrConflict}
+			}
+			return nil
+		}
+		failure := codeExecutionFailure(stage, err)
+		if failure.Reason != "unavailable" || attempt == 2 {
+			return failure
+		}
+		timer := time.NewTimer(time.Duration(attempt+1) * 100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return codeExecutionFailure(stage, ctx.Err())
+		case <-timer.C:
+		}
 	}
-	if len(b) > 1<<20 || json.Unmarshal(b, out) != nil {
-		return codeapi.ErrConflict
+}
+
+func codeExecutionFailure(stage string, err error) *codeapi.OperationError {
+	reason, cause := "unavailable", codeapi.ErrUnavailable
+	switch {
+	case errors.Is(err, context.Canceled):
+		reason, cause = "cancelled", context.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		reason, cause = "timeout", context.DeadlineExceeded
+	case errors.Is(err, native.ErrTaskPermission), errors.Is(err, taskapi.ErrPermissionDenied), errors.Is(err, platform.ErrCredential), errors.Is(err, notification.ErrIdentity):
+		reason, cause = "permission_denied", taskapi.ErrPermissionDenied
+	case errors.Is(err, native.ErrTaskOwnershipLost), errors.Is(err, taskapi.ErrOwnershipLost):
+		reason, cause = "ownership_lost", taskapi.ErrOwnershipLost
+	case errors.Is(err, taskapi.ErrInvalidResponse), errors.Is(err, native.ErrTaskResponse):
+		reason, cause = "invalid_response", taskapi.ErrInvalidResponse
+	case errors.Is(err, taskapi.ErrInvalid), errors.Is(err, native.ErrTaskRequest):
+		reason, cause = "invalid_request", taskapi.ErrInvalid
+	case errors.Is(err, taskapi.ErrUnsupported):
+		reason, cause = "unsupported", taskapi.ErrUnsupported
+	case errors.Is(err, taskapi.ErrUnavailable):
+		reason, cause = "unavailable", errors.Join(codeapi.ErrUnavailable, taskapi.ErrUnavailable)
+	case errors.Is(err, taskapi.ErrOutcomeUnknown), errors.Is(err, native.ErrTaskUnknown):
+		reason, cause = "outcome_unknown", taskapi.ErrOutcomeUnknown
+	case errors.Is(err, native.ErrTaskConflict), errors.Is(err, taskapi.ErrConflict), errors.Is(err, notification.ErrConflict):
+		reason, cause = "conflict", codeapi.ErrConflict
+	default:
+		var coded interface{ NotificationCode() string }
+		if errors.As(err, &coded) {
+			switch code := coded.NotificationCode(); code {
+			case "permission_denied", "identity_mismatch", "credential_unavailable", "credential_rejected":
+				reason, cause = code, taskapi.ErrPermissionDenied
+			case "cli_unavailable", "output_limit":
+				reason = code
+			}
+		}
 	}
-	return nil
+	if errors.Is(err, taskapi.ErrOutcomeUnknown) {
+		cause = errors.Join(cause, taskapi.ErrOutcomeUnknown)
+	}
+	return &codeapi.OperationError{Failure: codeapi.Failure{Stage: stage, Reason: reason}, Cause: cause}
 }
 func (a *scionReviews) Read(ctx context.Context, ref codeapi.ReviewRef) (codeapi.ReviewObservation, error) {
 	if ref != a.ref(ref.NativeID) || !reviewNumber(ref.NativeID) {
@@ -208,7 +271,8 @@ func (a *scionReviews) write(ctx context.Context, q codeapi.ReviewWrite) (codeap
 	}
 	args = append(args, "--request-id", q.RequestID, "--issue", strconv.FormatInt(l.Number, 10), "--run-id="+l.RunID, "--fencing-token="+strconv.FormatUint(l.FencingToken, 10))
 	if _, err = a.execute(ctx, append([]string{"--json", "--repo", a.binding.Scope}, args...)...); err != nil {
-		return codeapi.ReviewSnapshot{}, codeapi.ErrOutcomeUnknown
+		failure := codeExecutionFailure("review_write", err)
+		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrOutcomeUnknown, failure)
 	}
 	return a.InspectWrite(ctx, q)
 }

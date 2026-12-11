@@ -266,7 +266,7 @@ func TestCodePublicationCancellationMaintenanceAndUnknownSettlement(t *testing.T
 				t.Fatal("late success was admitted")
 			}
 			e := h.r.Snapshot()
-			if h.r.Admitted() || !e.LocalSettled || e.CodePublications[0].State == "published" || e.PendingID != "" || h.a.ended.Load() {
+			if h.r.Admitted() || !e.LocalSettled || action == "pause" && e.CodePublications[0].State != "published" || action == "stop" && e.CodePublications[0].State == "published" || e.PendingID != "" || h.a.ended.Load() {
 				t.Fatal("cancelled publication released or resumed", e.View())
 			}
 			if action == "pause" {

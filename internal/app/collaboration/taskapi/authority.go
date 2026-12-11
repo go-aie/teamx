@@ -14,6 +14,10 @@ import (
 type Authority interface {
 	Acquire(context.Context, AcquireRequest) (AuthorityObservation, error)
 	Observe(context.Context, InspectRequest) (AuthorityObservation, error)
+	// A lost maintenance response may be reconciled by Observe of this same
+	// private responsibility after the original Call settles. A live matching
+	// grant permits later maintenance, without replaying the old heartbeat or
+	// proving the outcome of any Review, handoff, release or completion write.
 	Maintain(context.Context, RenewRequest) (AuthorityObservation, error)
 	Transition(context.Context, AuthorityTransition) (AuthorityObservation, error)
 	// InspectTransition is read-only and proves the original request, action,

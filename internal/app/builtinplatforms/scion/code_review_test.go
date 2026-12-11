@@ -10,8 +10,73 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	native "github.com/go-aie/teamx/internal/platform/scion"
 )
+
+func TestCodeReviewConfirmationRetriesOnlyReads(t *testing.T) {
+	for _, stage := range []string{"op-status", "show", "branch"} {
+		t.Run(stage, func(t *testing.T) {
+			f := newNativeReviewFixture(t)
+			run := f.a.execute
+			attempts := 0
+			f.a.execute = func(ctx context.Context, args ...string) ([]byte, error) {
+				if f.writes == 1 && (stage == "branch" && args[3] == "branch" || stage != "branch" && args[3] == "review" && args[4] == stage) {
+					attempts++
+					if attempts < 3 {
+						return nil, errors.New("private transient error")
+					}
+				}
+				return run(ctx, args...)
+			}
+			s, err := f.a.Create(t.Context(), f.q)
+			if err != nil || attempts != 3 || f.writes != 1 || s.Head != f.q.Publication.Head.Version {
+				t.Fatal(s, err, attempts, f.writes)
+			}
+		})
+	}
+}
+
+func TestCodeReviewConfirmationPreservesSafeFailure(t *testing.T) {
+	for _, mode := range []string{"permission", "cancelled", "invalid-response", "unavailable"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newNativeReviewFixture(t)
+			run := f.a.execute
+			attempts := 0
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			f.a.execute = func(ctx context.Context, args ...string) ([]byte, error) {
+				if f.writes == 1 && args[3] == "review" && args[4] == "op-status" {
+					attempts++
+					switch mode {
+					case "permission":
+						return nil, &native.TaskFailure{Kind: native.ErrTaskPermission}
+					case "cancelled":
+						cancel()
+						return nil, errors.New("private error")
+					case "invalid-response":
+						return []byte("private invalid response"), nil
+					default:
+						return nil, errors.New("private native failure")
+					}
+				}
+				return run(ctx, args...)
+			}
+			_, err := f.a.Create(ctx, f.q)
+			var failure *codeapi.OperationError
+			if !errors.As(err, &failure) || failure.Stage != "op_status" || strings.Contains(err.Error(), "private") || f.writes != 1 {
+				t.Fatal(err, f.writes)
+			}
+			want := 1
+			if mode == "unavailable" {
+				want = 3
+			}
+			if attempts != want || mode == "permission" && !errors.Is(err, taskapi.ErrPermissionDenied) || mode == "cancelled" && !errors.Is(err, context.Canceled) {
+				t.Fatal(err, attempts)
+			}
+		})
+	}
+}
 
 type nativeReviewFixture struct {
 	t                        *testing.T

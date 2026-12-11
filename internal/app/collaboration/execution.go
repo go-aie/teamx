@@ -74,6 +74,7 @@ type Execution struct {
 	StopID                string
 	Error                 string
 	RenewalFailure        *RenewalFailure
+	RecoveryFailure       *codeapi.Failure
 	HandoffText           string
 	HandoffSeq            uint64
 	Turn                  uint64
@@ -94,12 +95,14 @@ type ProgressReceipt struct {
 // Only bounded classifications are saved; native diagnostics can contain
 // credentials and private claim handles and must never enter this projection.
 type RenewalFailure struct {
+	Stage          string    `json:"stage,omitempty"`
 	Reason         string    `json:"reason"`
 	ObservedAt     time.Time `json:"observed_at"`
 	OutcomeUnknown bool      `json:"outcome_unknown"`
 }
 
 type ExecutionView struct {
+	RecoveryFailure       *codeapi.Failure              `json:"recovery_failure,omitempty"`
 	CodeCompletion        *CompletionView               `json:"code_completion,omitempty"`
 	FinalAuthorization    *FinalMergeAuthorization      `json:"final_authorization,omitempty"`
 	CodeMerges            []MergeView                   `json:"code_merges,omitempty"`
@@ -179,6 +182,8 @@ type Runner struct {
 	refreshDone       chan struct{}
 	preparationCancel context.CancelFunc
 	preparationDone   chan struct{}
+
+	codeMaintenanceRetryAt time.Time // Original-owner inspection backoff; never a write retry.
 }
 
 func (r *Runner) Lead() identity.MemberIdentity { return r.definition.Lead }
@@ -316,7 +321,7 @@ func (e Execution) View() ExecutionView {
 	if len(e.Acceptances) == 0 && e.BusinessCompleted() && e.AcceptedBy != "" && e.Delivery != nil && len(e.Delivery.Unverified) == 0 {
 		accepted = true
 	}
-	return ExecutionView{CodeCompletion: e.completionView(), FinalAuthorization: e.FinalAuthorization, CodeMerges: e.mergeViews(), CodeReviewObservation: e.CodeReviewObservation, CodeTransitions: e.transitionViews(), CodeReviews: e.reviewViews(), Publications: e.publicationViews(), CodePreparation: e.preparationView(), DeliveryAccepted: accepted, CurrentAcceptanceID: acceptanceID, DeliveryID: e.DeliveryID, DeliveryDigest: DeliveryDigest(e.Assignment.Task, e.Delivery), DeliveryVersions: e.deliveryVersions(), Acceptances: e.Acceptances, TechnicalRequests: e.TechnicalRequests, TechnicalID: e.TechnicalID, FinishReceipts: e.FinishReceipts, RenewalFailure: e.RenewalFailure, LastProgressAt: e.LastProgressAt, ProgressEpoch: e.ProgressEpoch, ConstraintRevision: e.ConstraintRevision, ControlRevision: revision, Paused: e.Paused, LocalSettled: e.LocalSettled, Baseline: e.Baseline, Dependencies: e.Dependencies, Assignment: e.Assignment, Revision: e.Revision, Phase: e.Phase, ExpiresAt: e.ExpiresAt, ObservedAt: e.ObservedAt, Checkpoint: e.Checkpoint, Delivery: e.Delivery, Verification: e.Verification, AcceptedBy: e.AcceptedBy, Error: e.Error, HandoffSeq: e.HandoffSeq, Turn: e.Turn, WorkID: e.WorkID, Waiting: e.Waiting}
+	return ExecutionView{RecoveryFailure: e.RecoveryFailure, CodeCompletion: e.completionView(), FinalAuthorization: e.FinalAuthorization, CodeMerges: e.mergeViews(), CodeReviewObservation: e.CodeReviewObservation, CodeTransitions: e.transitionViews(), CodeReviews: e.reviewViews(), Publications: e.publicationViews(), CodePreparation: e.preparationView(), DeliveryAccepted: accepted, CurrentAcceptanceID: acceptanceID, DeliveryID: e.DeliveryID, DeliveryDigest: DeliveryDigest(e.Assignment.Task, e.Delivery), DeliveryVersions: e.deliveryVersions(), Acceptances: e.Acceptances, TechnicalRequests: e.TechnicalRequests, TechnicalID: e.TechnicalID, FinishReceipts: e.FinishReceipts, RenewalFailure: e.RenewalFailure, LastProgressAt: e.LastProgressAt, ProgressEpoch: e.ProgressEpoch, ConstraintRevision: e.ConstraintRevision, ControlRevision: revision, Paused: e.Paused, LocalSettled: e.LocalSettled, Baseline: e.Baseline, Dependencies: e.Dependencies, Assignment: e.Assignment, Revision: e.Revision, Phase: e.Phase, ExpiresAt: e.ExpiresAt, ObservedAt: e.ObservedAt, Checkpoint: e.Checkpoint, Delivery: e.Delivery, Verification: e.Verification, AcceptedBy: e.AcceptedBy, Error: e.Error, HandoffSeq: e.HandoffSeq, Turn: e.Turn, WorkID: e.WorkID, Waiting: e.Waiting}
 }
 func (r *Runner) LeadAdmitted() bool { return !r.externallyPaused.Load() }
 

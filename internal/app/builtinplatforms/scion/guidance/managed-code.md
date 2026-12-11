@@ -65,7 +65,15 @@ op-status/repo info does not diagnose connectivity: Review operations use
 review op-status ORIGINAL_ID. A read failure alone says nothing about a write's
 outcome. Only a definite not_applied request permits a corrected new intent.
 Saved intents/attempts retain their actual stage. A lost response preserves the
-original ID/body/revision; unknown native writes require the operator's original
+original ID/body/revision. The service retries unavailable Review confirmation
+reads at most three times within the original Call budget, without repeating
+the write. Status code_reviews[].failure identifies the safe stage/reason. A
+saved remote result grants no continuation after authority/control changes.
+For an uncertain heartbeat, the service first inspects the same original
+responsibility read-only; a live matching grant permits later maintenance.
+It never repeats that heartbeat or reacquires a claim. An already paused worker
+keeps its original continue control. status.renewal_failure reports stage/reason.
+Unknown native writes still require the operator's original
 read-only reconcile, without replay, replacement IDs or reacquisition.
 
 Use the current turn supplied by the runtime for original questions. A Session

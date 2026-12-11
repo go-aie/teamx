@@ -450,10 +450,21 @@ func (r *Runner) joinPreparation(ctx context.Context) error {
 func (r *Runner) maintainCode(ctx context.Context) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.maintenanceReady.Load() || r.record.Authority == nil || r.record.CodingEnded() || r.record.PendingID != "" || r.record.CodeCompletion != nil && (r.record.CodeCompletion.State == "pending" || r.record.CodeCompletion.State == "applied") {
+	if !r.maintenanceReady.Load() || r.record.Authority == nil || r.record.CodingEnded() || r.record.CodeCompletion != nil && (r.record.CodeCompletion.State == "pending" || r.record.CodeCompletion.State == "applied") {
 		return
 	}
-	if r.record.appliedMerge() != nil && r.record.Authority.Responsibility == taskapi.ResponsibilityEnded {
+	if r.record.PendingID != "" {
+		// A pending heartbeat is not a business mutation. Inspect its ORIGINAL
+		// private responsibility before allowing any later maintenance; never
+		// send that heartbeat again or inspect a different pending action here.
+		failure, recovery := r.record.RenewalFailure, r.record.RecoveryFailure
+		canInspect := (failure == nil || transientCodeFailure(failure.Reason)) && (recovery == nil || recovery.Stage != "authority_observe" || transientCodeFailure(recovery.Reason))
+		if r.record.PendingAction == "maintain" && ctx.Err() == nil && !time.Now().Before(r.codeMaintenanceRetryAt) && canInspect {
+			_ = r.inspectCodeMaintenance(ctx)
+		}
+		return
+	}
+	if r.record.Authority.Responsibility != taskapi.ResponsibilityHeld {
 		return
 	}
 	if time.Now().Before(r.record.Authority.Maintenance.DueAt) && r.record.Authority.Responsibility == taskapi.ResponsibilityHeld && time.Now().Before(r.record.Authority.ValidUntil) {
@@ -482,18 +493,80 @@ func (r *Runner) maintainCode(ctx context.Context) {
 		}
 	}
 	if err != nil {
-		r.record.Phase = "blocked"
+		failure := codeFailure("authority_maintain", err)
+		r.record.RenewalFailure = &RenewalFailure{Stage: failure.Stage, Reason: failure.Reason, ObservedAt: time.Now().UTC(), OutcomeUnknown: transientCodeFailure(failure.Reason) || failure.Reason == "invalid_response"}
+		if r.record.PendingAction == "maintain" && transientCodeFailure(failure.Reason) && ctx.Err() == nil {
+			_ = r.inspectCodeMaintenance(ctx)
+			return
+		}
+		if !r.record.StopRequested {
+			r.record.Phase = "blocked"
+		}
 		r.record.Error = "code_authority_requires_reconciliation"
 		_ = r.save()
 		return
 	}
 	r.record.PendingID = ""
 	r.record.PendingAction = ""
+	r.record.RenewalFailure = nil
 	if sameAuthorityGrant(previous, *r.record.Authority, time.Now()) {
 		_ = r.saveFreshness()
 	} else {
 		_ = r.save()
 	}
+}
+
+// Caller holds mu, as in maintainCode. Every Observe rejoins a fresh Account
+// Call after the original write/process has settled. A matching live grant
+// settles maintenance uncertainty; it never settles Review/close/merge writes.
+func (r *Runner) inspectCodeMaintenance(ctx context.Context) error {
+	r.codeMaintenanceRetryAt = time.Now().Add(30 * time.Second)
+	use, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	previous := *r.record.Authority
+	o, err := r.host.Code.Authority.Observe(use, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: r.record.Claim})
+	terminal := err == nil && o.Task == r.assignment.Task && o.ClaimRef == r.record.Claim && freshCode(o.ObservedAt) && (o.Responsibility == taskapi.ResponsibilityEnded || o.Responsibility == taskapi.ResponsibilityLost)
+	if terminal {
+		r.record.Authority = &o
+		r.record.PendingID, r.record.PendingAction = "", ""
+		err = taskapi.ErrOwnershipLost
+		if r.record.RenewalFailure == nil {
+			r.record.RenewalFailure = &RenewalFailure{Stage: "authority_observe", Reason: "ownership_lost", ObservedAt: o.ObservedAt}
+		}
+	} else if err == nil {
+		err = r.acceptAuthority(o)
+	}
+	if err != nil {
+		failure := codeFailure("authority_observe", err)
+		changed := !r.record.StopRequested && r.record.Phase != "blocked" || r.record.Error != "code_authority_requires_reconciliation" || !reflect.DeepEqual(r.record.RecoveryFailure, failure)
+		r.record.RecoveryFailure = failure
+		if !r.record.StopRequested {
+			r.record.Phase = "blocked"
+		}
+		r.record.Error = "code_authority_requires_reconciliation"
+		if changed || terminal {
+			return errors.Join(err, r.save())
+		}
+		return err
+	}
+	r.record.PendingID, r.record.PendingAction = "", ""
+	r.record.RenewalFailure = nil
+	if r.record.RecoveryFailure != nil && r.record.RecoveryFailure.Stage == "authority_observe" {
+		r.record.RecoveryFailure = nil
+	}
+	// A worker already physically paused is never restarted by this ticker.
+	// Preserve controls and let the original explicit continue own resumption.
+	if r.record.Phase == "blocked" && r.record.Error == "code_authority_requires_reconciliation" {
+		r.record.Error = ""
+		if r.record.LocalSettled {
+			r.record.Phase, r.record.Paused = "paused", true
+		}
+		return r.save()
+	}
+	if sameAuthorityGrant(previous, *r.record.Authority, time.Now()) {
+		return r.saveFreshness()
+	}
+	return r.save()
 }
 
 // Time refreshes do not change the business observation. Any change of owner,
@@ -512,7 +585,23 @@ func sameAuthorityGrant(previous, current taskapi.AuthorityObservation, now time
 	return reflect.DeepEqual(previous, current)
 }
 
-func (r *Runner) reconcileCode(ctx context.Context) error {
+func (r *Runner) reconcileCode(ctx context.Context) (err error) {
+	// Room opening can retain an unavailable Runner for operator repair. Keep
+	// the failure durable even when that caller cannot return it, and clear it
+	// when the original explicit reconciliation later succeeds.
+	defer func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		failure := codeFailure("recovery", err)
+		if reflect.DeepEqual(r.record.RecoveryFailure, failure) {
+			return
+		}
+		r.record.RecoveryFailure = failure
+		if err != nil && r.record.Error == "" {
+			r.record.Error = "code_recovery_requires_reconciliation"
+		}
+		err = errors.Join(err, r.save())
+	}()
 	if err := r.joinPreparation(ctx); err != nil {
 		return err
 	}
@@ -532,6 +621,17 @@ func (r *Runner) reconcileCode(ctx context.Context) error {
 			return r.runCodeCompletion(ctx, true)
 		}
 		return nil
+	}
+	// Resolve original remote results before requiring a live editing grant.
+	// A lost/expired responsibility must not make confirmed writes unknowable.
+	if err := r.reconcilePublications(ctx); err != nil {
+		return err
+	}
+	if err := r.reconcileReviews(ctx); err != nil {
+		return err
+	}
+	if r.Snapshot().StopRequested {
+		return r.inspectCodeStop(ctx)
 	}
 	r.mu.Lock()
 	ref, start, pending := r.record.Claim, r.record.StartID, r.record.PendingAction
@@ -565,6 +665,9 @@ func (r *Runner) reconcileCode(ctx context.Context) error {
 	if err == nil {
 		r.record.PendingID = ""
 		r.record.PendingAction = ""
+		if pending == "maintain" {
+			r.record.RenewalFailure = nil
+		}
 		err = r.save()
 	}
 	r.mu.Unlock()
@@ -592,12 +695,6 @@ func (r *Runner) reconcileCode(ctx context.Context) error {
 		if err = r.prepareCode(ctx, true); err != nil {
 			return err
 		}
-	}
-	if err = r.reconcilePublications(ctx); err != nil {
-		return err
-	}
-	if err = r.reconcileReviews(ctx); err != nil {
-		return err
 	}
 	// Recovery is read-only and keeps the retained operator pause. Handoff and
 	// the model are resumed only by the original explicit continue operation.
@@ -808,6 +905,22 @@ func (r *Runner) recoverCode(ctx context.Context) error {
 	}
 	return r.reconcileCode(ctx)
 }
+
+// Recovery of an existing stop remains read-only: no release, reacquire or
+// model turn. The original Stop owner performs any remaining transition.
+func (r *Runner) inspectCodeStop(ctx context.Context) error {
+	r.controlMu.Lock()
+	defer r.controlMu.Unlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.record.StopRequested || !r.record.LocalSettled || r.record.publicationPending() || r.record.reviewPending() || r.record.codeTransitionPending() || r.record.unresolvedMerge() != nil {
+		return taskapi.ErrOutcomeUnknown
+	}
+	if r.record.Claim == "" && r.record.PendingID == "" {
+		return nil
+	}
+	return r.settleCodeStopAuthority(ctx)
+}
 func (r *Runner) stopCode(ctx context.Context, ids ...string) error {
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()
@@ -968,9 +1081,14 @@ func (r *Runner) refreshCodeFacts(o taskapi.Observation, err error) {
 		}
 	}
 	if err != nil {
+		changed := r.record.Phase != "blocked" || r.record.Error == ""
 		r.record.Phase = "blocked"
-		r.record.Error = "task_facts_require_reconciliation"
-		_ = r.save()
+		if r.record.Error == "" {
+			r.record.Error = "task_facts_require_reconciliation"
+		}
+		if changed {
+			_ = r.save()
+		}
 	} else {
 		r.record.ObservedAt = o.ObservedAt
 		_ = r.saveFreshness()
@@ -981,7 +1099,7 @@ func (r *Runner) refreshCodeFacts(o taskapi.Observation, err error) {
 // grant. Admission alone does not join an already running model or native I/O.
 func (r *Runner) pauseBlockedCode(ctx context.Context) {
 	blocked := func() bool { // caller holds mu
-		if r.record.appliedMerge() != nil && r.record.LocalSettled {
+		if r.record.LocalSettled {
 			return false
 		}
 		return r.maintenanceReady.Load() && !r.record.CodingEnded() && !r.record.StopRequested && (r.record.Phase == "blocked" || r.record.Authority == nil || r.record.Authority.Responsibility != taskapi.ResponsibilityHeld || !time.Now().Before(r.record.Authority.ValidUntil))

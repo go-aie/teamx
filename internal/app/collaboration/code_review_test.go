@@ -301,7 +301,7 @@ func TestCodeReviewPauseAndMaintenanceDuringIO(t *testing.T) {
 		t.Fatal("late success accepted after pause")
 	}
 	e := h.r.Snapshot()
-	if !e.Paused || !e.LocalSettled || e.currentCodeReview() != nil || h.r.Admitted() || v.creates.Load() != 1 {
+	if !e.Paused || !e.LocalSettled || e.currentCodeReview() == nil || h.r.Admitted() || v.creates.Load() != 1 {
 		t.Fatal(e.View())
 	}
 	if err := h.r.reconcileReviews(t.Context()); err != nil {
@@ -309,6 +309,76 @@ func TestCodeReviewPauseAndMaintenanceDuringIO(t *testing.T) {
 	}
 	if h.r.Admitted() || h.started.Load() != 1 || !h.r.Snapshot().Paused {
 		t.Fatal("inspection resumed model")
+	}
+}
+
+func TestCodeReviewConfirmedResultSurvivesLostAuthority(t *testing.T) {
+	h, v, _ := reviewFixture(t)
+	in := reviewPublish(t, h, "one")
+	v.bad = func(*codeapi.ReviewSnapshot) { h.a.lost.Store(true) }
+	err := h.r.Review(t.Context(), "original-review", h.r.Worker(), h.r.Snapshot().Revision, in)
+	var diagnostic *Diagnostic
+	if !errors.Is(err, taskapi.ErrOwnershipLost) || !errors.As(err, &diagnostic) || diagnostic.Outcome != "applied" {
+		t.Fatal(err)
+	}
+	e := h.r.Snapshot()
+	if e.currentCodeReview() == nil || e.CodeReviews[0].Failure.Stage != "authority_observe" || e.CodeReviews[0].Failure.Reason != "ownership_lost" || h.r.Admitted() {
+		t.Fatal(e.View())
+	}
+	if err := h.r.Recover(t.Context()); !errors.Is(err, taskapi.ErrOwnershipLost) {
+		t.Fatal(err)
+	}
+	e = h.r.Snapshot()
+	if e.currentCodeReview() == nil || e.CodePublications[0].State != "published" || e.RecoveryFailure == nil || e.RecoveryFailure.Reason != "ownership_lost" || !e.Paused || h.r.Admitted() || v.creates.Load() != 1 || h.a.acquired.Load() != 1 {
+		t.Fatal(e.View())
+	}
+	h.a.lost.Store(false)
+	if err := h.r.Control(t.Context(), "repair-original", "reconcile", 0); err != nil || h.r.Snapshot().RecoveryFailure != nil || h.r.Admitted() {
+		t.Fatal("successful reconciliation retained an old failure or resumed execution", err)
+	}
+}
+
+func TestCodeReviewRecoveryOfStoppedExpiredResponsibilityIsReadOnly(t *testing.T) {
+	h, v, _ := reviewFixture(t)
+	in := reviewPublish(t, h, "one")
+	v.lost = true
+	if err := h.r.Review(t.Context(), "original-review", h.r.Worker(), h.r.Snapshot().Revision, in); err == nil {
+		t.Fatal("lost response absent")
+	}
+	if err := h.r.Control(t.Context(), "retained-pause", "pause", 0); err != nil {
+		t.Fatal(err)
+	}
+	h.r.mu.Lock()
+	h.r.record.Phase, h.r.record.StopRequested = "stopping", true
+	h.r.record.PendingID, h.r.record.PendingAction = "original-maintain", "maintain"
+	if err := h.r.save(); err != nil {
+		t.Fatal(err)
+	}
+	h.r.mu.Unlock()
+	h.a.ended.Store(true)
+	// Rebuild from the original durable journal, including its pending maintain
+	// and stop. Recovery must not require an editing grant or issue a release.
+	raw, err := os.ReadFile(h.journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved Execution
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	old := h.r
+	crashMergeRunner(old)
+	h.r, err = newRunner(old.definition, saved, h.f, nil, nil, old.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, published := h.started.Load(), h.r.Snapshot().CodePublications[0].Receipt.Head
+	if err := h.r.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e := h.r.Snapshot()
+	if !e.CanArchive() || !e.StopRequested || !e.Paused || e.currentCodeReview() == nil || e.CodePublications[0].Receipt.Head != published || h.r.Admitted() || h.started.Load() != started || v.creates.Load() != 1 || h.a.acquired.Load() != 1 {
+		t.Fatal(e.View())
 	}
 }
 func TestCodeReviewRejectsExternalChangesAndIdentity(t *testing.T) {

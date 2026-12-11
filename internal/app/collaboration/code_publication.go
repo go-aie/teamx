@@ -25,18 +25,20 @@ type CodePublication struct {
 	Request    codeapi.PublishRequest
 	State      string
 	Receipt    *codeapi.Publication
+	Failure    *codeapi.Failure
 }
 type PublicationView struct {
 	RequestID    string               `json:"request_id"`
 	ExpectedHead codeapi.VersionRef   `json:"expected_head"`
 	State        string               `json:"state"`
 	Receipt      *codeapi.Publication `json:"receipt,omitempty"`
+	Failure      *codeapi.Failure     `json:"failure,omitempty"`
 }
 
 func (e Execution) publicationViews() []PublicationView {
 	var out []PublicationView
 	for _, p := range e.CodePublications {
-		out = append(out, PublicationView{p.Request.RequestID, p.Request.ExpectedHead, p.State, p.Receipt})
+		out = append(out, PublicationView{p.Request.RequestID, p.Request.ExpectedHead, p.State, p.Receipt, p.Failure})
 	}
 	return out
 }
@@ -170,8 +172,11 @@ func (r *Runner) publicationIO(ctx context.Context, index int, inspect bool) err
 		// publication. New author versions require a separate durable intent.
 		err = codeapi.ErrConflict
 	}
+	confirmed := err == nil
+	stage := "publication_inspect"
 	var grant taskapi.AuthorityObservation
-	if err == nil {
+	if confirmed && !inspect {
+		stage = "authority_observe"
 		grant, err = r.host.Code.Authority.Observe(use, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: r.Snapshot().Claim})
 	}
 	r.mu.Lock()
@@ -180,13 +185,30 @@ func (r *Runner) publicationIO(ctx context.Context, index int, inspect bool) err
 	if !r.publicationMatches(*current) || !reflect.DeepEqual(current.Request, p.Request) {
 		return codeapi.ErrConflict
 	}
-	if err == nil {
+	if err == nil && !inspect {
 		err = r.acceptAuthority(grant)
 	}
-	if err == nil && (use.Err() != nil || (!inspect && r.record.StopRequested) || r.record.ControlRevision != control || r.record.PendingID != "" || (!inspect && (r.record.Paused || r.externallyPaused.Load() || r.record.Phase == "blocked"))) {
+	if err == nil && !inspect && (use.Err() != nil || r.record.StopRequested || r.record.ControlRevision != control || r.record.PendingID != "" || r.record.Paused || r.externallyPaused.Load() || r.record.Phase == "blocked") {
+		stage = "execution_control"
 		err = codeapi.ErrOutcomeUnknown
 	}
+	if confirmed {
+		current.Receipt, current.State = &receipt, "published"
+	}
+	current.Failure = codeFailure(stage, err)
 	if err != nil {
+		if confirmed {
+			if !r.record.StopRequested && !r.record.Paused {
+				r.record.Phase = "blocked"
+			}
+			r.record.Error = "code_execution_requires_reconciliation"
+			if saveErr := r.save(); saveErr != nil {
+				current.Receipt, current.State = nil, "unknown"
+				current.Failure = codeFailure("receipt_save", saveErr)
+				return saveErr
+			}
+			return confirmedCodeWrite(p.Request.RequestID, err)
+		}
 		if errors.Is(err, codeapi.ErrNotApplied) {
 			current.State = "not_applied"
 			if saveErr := r.save(); saveErr != nil {
@@ -208,10 +230,12 @@ func (r *Runner) publicationIO(ctx context.Context, index int, inspect bool) err
 		_ = r.save()
 		return publicationUnknown(p.Request.RequestID, err)
 	}
-	current.Receipt, current.State = &receipt, "published"
-	r.record.Error = ""
+	if r.record.Error == "code_publication_requires_reconciliation" {
+		r.record.Error = ""
+	}
 	if err = r.save(); err != nil {
 		current.Receipt, current.State = nil, "unknown"
+		current.Failure = codeFailure("receipt_save", err)
 		return publicationUnknown(p.Request.RequestID, err)
 	}
 	return nil

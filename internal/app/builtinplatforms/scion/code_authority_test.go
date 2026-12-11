@@ -35,16 +35,17 @@ func (s *codeClaimDisk) Save(_ context.Context, ref taskapi.ClaimRef, data []byt
 }
 
 type codeAuthorityFixture struct {
-	t              *testing.T
-	a              *retainedClaimAuthority
-	store          *codeClaimDisk
-	q              taskapi.CompletionRequest
-	issue          native.TaskIssue
-	timeline       []map[string]any
-	lease          native.TaskClaim
-	writes, renews int
-	renewArgs      []string
-	landed, lose   bool
+	t                        *testing.T
+	a                        *retainedClaimAuthority
+	store                    *codeClaimDisk
+	q                        taskapi.CompletionRequest
+	issue                    native.TaskIssue
+	timeline                 []map[string]any
+	lease                    native.TaskClaim
+	writes, renews           int
+	renewArgs                []string
+	landed, lose             bool
+	renewError, inspectError error
 }
 
 func codeAuthorityTest(t *testing.T) *codeAuthorityFixture {
@@ -100,6 +101,9 @@ func (f *codeAuthorityFixture) run(_ context.Context, args ...string) ([]byte, e
 		}
 		f.renews++
 		f.renewArgs = append([]string(nil), args...)
+		if f.renewError != nil {
+			return nil, f.renewError
+		}
 		c := f.lease
 		c.Schema = "scion.cli.issue-claim/v1"
 		i := f.issue
@@ -112,6 +116,9 @@ func (f *codeAuthorityFixture) run(_ context.Context, args ...string) ([]byte, e
 }
 func (f *codeAuthorityFixture) rest(_ context.Context, method, path string, _ url.Values, body []byte) (native.TaskHTTPResponse, error) {
 	f.t.Helper()
+	if method == "GET" && f.inspectError != nil {
+		return native.TaskHTTPResponse{}, f.inspectError
+	}
 	if !strings.HasSuffix(path, "/7") {
 		f.t.Fatal(path)
 	}
@@ -191,6 +198,36 @@ func TestRetainedClaimMaintenanceKeepsCodeReferencesLocal(t *testing.T) {
 	}
 	if strings.Contains(args, q.Checkpoint.Branch) || strings.Contains(args, q.Checkpoint.Commit) || q.Checkpoint.Branch != "local/task" || q.Checkpoint.Commit != "unpublished-or-other-repository-version" {
 		t.Fatal("code reference leaked or caller report changed")
+	}
+}
+
+func TestRetainedClaimMaintenanceFailureStages(t *testing.T) {
+	for _, stage := range []string{"authority_load", "heartbeat", "authority_observe"} {
+		t.Run(stage, func(t *testing.T) {
+			f := codeAuthorityTest(t)
+			switch stage {
+			case "authority_load":
+				f.a.subject = "other"
+			case "heartbeat":
+				f.renewError = errors.New("PRIVATE_NATIVE_ERROR")
+			case "authority_observe":
+				f.inspectError = errors.New("PRIVATE_NATIVE_ERROR")
+			}
+			_, err := f.a.Maintain(t.Context(), taskapi.RenewRequest{Task: f.q.Task, ClaimRef: f.q.ClaimRef})
+			var failure *codeapi.OperationError
+			if !errors.As(err, &failure) || failure.Stage != stage || strings.Contains(err.Error(), "PRIVATE") {
+				t.Fatal("maintenance failure stage lost or native text exposed", err)
+			}
+			if stage == "heartbeat" && (!errors.Is(err, taskapi.ErrOutcomeUnknown) || failure.Reason != "outcome_unknown") {
+				t.Fatal("lost heartbeat response was not kept unknown", err)
+			}
+			if stage == "authority_observe" && !errors.Is(err, taskapi.ErrUnavailable) {
+				t.Fatal("read availability classification lost", err)
+			}
+			if stage == "authority_load" && f.renews != 0 || stage != "authority_load" && f.renews != 1 {
+				t.Fatal("maintenance was replayed", f.renews)
+			}
+		})
 	}
 }
 func TestRetainedClaimCompletionReceiptSurvivesReconstruction(t *testing.T) {

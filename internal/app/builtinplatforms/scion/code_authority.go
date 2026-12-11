@@ -146,10 +146,10 @@ func (a *retainedClaimAuthority) Observe(ctx context.Context, q taskapi.InspectR
 func (a *retainedClaimAuthority) Maintain(ctx context.Context, q taskapi.RenewRequest) (taskapi.AuthorityObservation, error) {
 	v, err := a.load(ctx, q.Task, q.ClaimRef)
 	if err != nil {
-		return taskapi.AuthorityObservation{}, err
+		return taskapi.AuthorityObservation{}, codeExecutionFailure("authority_load", err)
 	}
 	if v.Code.Completion != nil || (v.Code.Stage != "editing" && v.Code.Stage != "review") {
-		return taskapi.AuthorityObservation{}, taskapi.ErrOutcomeUnknown
+		return taskapi.AuthorityObservation{}, codeExecutionFailure("authority_load", taskapi.ErrOutcomeUnknown)
 	}
 	// Code-policy checkpoints describe local work. Their repository/versions
 	// belong to managed publication and may not be published (or even use the
@@ -159,9 +159,13 @@ func (a *retainedClaimAuthority) Maintain(ctx context.Context, q taskapi.RenewRe
 	// progress only and never manufactures a publication or review handoff.
 	q.Checkpoint.Branch, q.Checkpoint.Commit = "", ""
 	if _, err := a.claims.Renew(ctx, q); err != nil {
-		return taskapi.AuthorityObservation{}, err
+		return taskapi.AuthorityObservation{}, codeExecutionFailure("heartbeat", err)
 	}
-	return a.Observe(ctx, taskapi.InspectRequest{Task: q.Task, ClaimRef: q.ClaimRef})
+	observation, err := a.Observe(ctx, taskapi.InspectRequest{Task: q.Task, ClaimRef: q.ClaimRef})
+	if err != nil {
+		return observation, codeExecutionFailure("authority_observe", err)
+	}
+	return observation, nil
 }
 func (a *retainedClaimAuthority) read(ctx context.Context, repo string, out any, args ...string) error {
 	b, err := a.execute(ctx, append([]string{"--json", "--repo", repo}, args...)...)

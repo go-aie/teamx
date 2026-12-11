@@ -124,6 +124,7 @@ func codeAcceptanceFixture(t *testing.T) (*preparationHarness, *codeReviewAuthor
 	t.Helper()
 	h, v, _ := reviewFixture(t)
 	a := &codeReviewAuthority{preparationAuthority: h.a}
+	h.r.mu.Lock()
 	h.r.host.Code.Authority = a
 	reviews := &independentReviews{reviewService: v}
 	reviews.allowed.Store(true)
@@ -134,6 +135,7 @@ func codeAcceptanceFixture(t *testing.T) (*preparationHarness, *codeReviewAuthor
 		}
 		return 23, nil
 	}
+	h.r.mu.Unlock()
 	in := reviewPublish(t, h, "one")
 	if err := h.r.Review(t.Context(), "review-one", h.r.Worker(), h.r.Snapshot().Revision, in); err != nil {
 		t.Fatal(err)

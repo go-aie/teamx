@@ -186,7 +186,7 @@ func TestRetainedClaimManagedAdapterRealHub(t *testing.T) {
 	r := codeapi.RepositoryRef{Provider: "scion", Instance: origin, RepositoryID: repo}
 	ar := codeapi.AccessRef{PlatformID: account.PlatformID, PlatformVersion: 1, SpaceID: "fixture"}
 	bindings := codeapi.Bindings{Task: codeapi.TaskBinding{Provider: "scion", Instance: origin, Scope: repo, Access: ar}, Repository: codeapi.RepositoryBinding{Repository: r, Access: ar, Kind: "scion"}, Review: codeapi.ReviewBinding{Provider: "scion", Instance: origin, Scope: repo, Access: ar, Repository: r}}
-	for _, mode := range []string{"normal", "review-response-lost", "land-response-lost", "queued-response-lost", "close-response-lost", "close-save-lost"} {
+	for _, mode := range []string{"normal", "heartbeat-response-lost", "review-response-lost", "review-confirmation-read-lost", "land-response-lost", "queued-response-lost", "close-response-lost", "close-save-lost"} {
 		t.Run(mode, func(t *testing.T) {
 			run := func(args ...string) []byte {
 				t.Helper()
@@ -222,9 +222,24 @@ func TestRetainedClaimManagedAdapterRealHub(t *testing.T) {
 			}
 			task := taskapi.TaskRef{Provider: "scion", Instance: origin, Scope: repo, NativeID: strconv.FormatInt(issue.Number, 10)}
 			store := &codeClaimDisk{dir: t.TempDir()}
+			authorityAccess := access
+			heartbeats := 0
+			loseHeartbeat := mode == "heartbeat-response-lost"
+			authorityAccess.Execute = func(ctx context.Context, args ...string) ([]byte, error) {
+				heartbeat := len(args) > 5 && args[3] == "issue" && args[4] == "claim" && args[5] == "heartbeat"
+				if heartbeat {
+					heartbeats++
+				}
+				data, err := access.Execute(ctx, args...)
+				if heartbeat && err == nil && loseHeartbeat {
+					loseHeartbeat = false
+					return nil, taskapi.ErrOutcomeUnknown
+				}
+				return data, err
+			}
 			newAuthority := func() taskapi.Authority {
 				t.Helper()
-				a, e := taskSource().Authority(access, task, store)
+				a, e := taskSource().Authority(authorityAccess, task, store)
 				if e != nil {
 					t.Fatal(e)
 				}
@@ -236,8 +251,21 @@ func TestRetainedClaimManagedAdapterRealHub(t *testing.T) {
 				t.Fatal("original authority", e)
 			}
 			claim := grant.ClaimRef
+			if mode == "heartbeat-response-lost" {
+				_, err := authority.Maintain(t.Context(), taskapi.RenewRequest{Task: task, ClaimRef: claim, RequestID: "original-heartbeat", Checkpoint: taskapi.Checkpoint{Stage: "impl", Progress: "Actual native heartbeat response is discarded"}})
+				var failure *codeapi.OperationError
+				if !errors.Is(err, taskapi.ErrOutcomeUnknown) || !errors.As(err, &failure) || failure.Stage != "heartbeat" || heartbeats != 1 {
+					t.Fatal("heartbeat injection did not retain original uncertain write", err, heartbeats)
+				}
+				observed, err := newAuthority().Observe(t.Context(), taskapi.InspectRequest{Task: task, ClaimRef: claim})
+				if err != nil || observed.ClaimRef != claim || !observed.Allows(taskapi.EditCode, time.Now()) || heartbeats != 1 {
+					t.Fatal("read-only original claim reconciliation failed", err, heartbeats)
+				}
+				record(mode+"-maintenance-recovered", map[string]any{"heartbeat_calls": heartbeats, "responsibility": observed.Responsibility, "same_private_claim": observed.ClaimRef == claim})
+			}
 			reviewAccess := access
 			reviewCreates := 0
+			confirmationReads := 0
 			loseReview := mode == "review-response-lost"
 			reviewAccess.Execute = func(ctx context.Context, args ...string) ([]byte, error) {
 				create := false
@@ -248,6 +276,12 @@ func TestRetainedClaimManagedAdapterRealHub(t *testing.T) {
 					reviewCreates++
 				}
 				data, err := access.Execute(ctx, args...)
+				if mode == "review-confirmation-read-lost" && len(args) > 4 && args[3] == "review" && args[4] == "op-status" {
+					confirmationReads++
+					if err == nil && confirmationReads < 3 {
+						return nil, codeapi.ErrUnavailable
+					}
+				}
 				if create && err == nil && loseReview {
 					loseReview = false
 					return nil, codeapi.ErrOutcomeUnknown
@@ -261,6 +295,9 @@ func TestRetainedClaimManagedAdapterRealHub(t *testing.T) {
 			publication := codeapi.Publication{RequestID: "publish-" + mode, Head: codeapi.BranchHead{Branch: codeapi.BranchRef{Repository: r, Name: "tasks/" + mode}, Version: codeapi.VersionRef{Repository: r, ID: head}}, ObservedAt: time.Now().UTC()}
 			write := codeapi.ReviewWrite{RequestID: "review-" + mode, Publication: publication, Target: codeapi.BranchRef{Repository: r, Name: target}, Title: mode, Body: "Isolated synthetic review"}
 			snapshot, e := reviews.Create(t.Context(), write)
+			if mode == "review-confirmation-read-lost" && (e != nil || reviewCreates != 1 || confirmationReads != 3) {
+				t.Fatal("confirmation must recover through reads of the original request", e, reviewCreates, confirmationReads)
+			}
 			if mode == "review-response-lost" {
 				if !errors.Is(e, codeapi.ErrOutcomeUnknown) || loseReview || reviewCreates != 1 {
 					t.Fatal("Review loss injection did not preserve unknown", e)
