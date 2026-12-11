@@ -531,7 +531,7 @@ export async function createApp(overrides = {}) {
     if (!refreshTask) {
       const round = {};
       refreshTask = sync(round, reuse).then(() => round).finally(() => {
-        refreshTask = null; updateConnection?.ensure(); roomsUI.recoverSelection();
+        refreshTask = null; updateConnection?.ensure(); roomsUI.restoreRoomLink(); roomsUI.recoverSelection();
       });
       refreshResult = refreshTask.then(() => round.configuration);
     }

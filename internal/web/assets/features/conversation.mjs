@@ -149,7 +149,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     : { memberNames: state.members.map(m => m.agent_id), ...(roomsUI.isDirect() ? {openCalendar:taskID=>calendarUI?.openTask(taskID)} : {}) }),
     ...(message.author.kind === "agent" && !message.type && !message.event && !message.source ? {
       workspaceFiles:true, openWorkspaceFile:(path, opener)=>filesUI?.openMessage(message,path,opener),
-    } : {}), operatorNames: operatorNames() });
+    } : {}), openRoom:target=>roomsUI.openRoomLink(target), operatorNames: operatorNames() });
 
   function renderRestart() {
     const restart = state.restart;

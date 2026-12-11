@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"net/url"
 )
 
 // Status has its own strict read DTO: it accepts no launch payload or target
@@ -59,6 +60,7 @@ type collaborationLaunchView struct {
 	LaunchID    string                         `json:"launch_id"`
 	SourceSeq   uint64                         `json:"source_seq"`
 	Room        *roomSummary                   `json:"room,omitempty"`
+	RoomLink    string                         `json:"room_link,omitempty"`
 	Workspace   *collaborationLaunchWorkspace  `json:"workspace,omitempty"`
 	Control     *collaborationLaunchControl    `json:"control,omitempty"`
 	Status      string                         `json:"status"`
@@ -105,8 +107,9 @@ func (m *roomManager) collaborationLaunchViewLocked(e roomIndexEntry, c managedR
 	summary := e.roomSummary
 	summary.Error = ""
 	v := collaborationLaunchView{LaunchID: e.CreateID, SourceSeq: c.Collaboration.Request.SourceSeq,
-		Room:   &summary,
-		Status: "room_created", Effects: collaborationLaunchEffects{Lead: "not_started", Room: "created", Workspace: "not_started", Dispatch: "not_started"},
+		RoomLink: "#room/" + url.PathEscape(e.RoomID) + "/" + e.RoomInstance,
+		Room:     &summary,
+		Status:   "room_created", Effects: collaborationLaunchEffects{Lead: "not_started", Room: "created", Workspace: "not_started", Dispatch: "not_started"},
 		Query:      collaborationLaunchStatusQuery{OperationID: e.CreateID},
 		NextAction: "Inspect launch-status with the original ID. Continue only the same authorized launch and exact input after its blocker is resolved; never probe with a new ID."}
 	if e.Status != "ready" {

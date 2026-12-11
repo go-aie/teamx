@@ -3,6 +3,7 @@ import {platformGuidance} from "./platform_guidance_fixture.mjs";
 const notificationOptions = createSelectedPlatformMessages(() => platformGuidance).markdownOptions;
 
 import { test } from "node:test";
+import { parseRoomLink } from "../assets/room-links.mjs";
 import assert from "node:assert/strict";
 import { markdownHTML, markdownPreview, openImagePreview, renderMessageBody } from "../assets/markdown.mjs";
 
@@ -456,4 +457,24 @@ test("calendar receipt links require an explicit local handler and an exact task
   const container={ownerDocument:{createTreeWalker:()=>({nextNode:()=>false})},querySelectorAll:selector=>selector==="a.calendar-receipt-link"?[link]:[]};
   renderMessageBody(container,source,"owner",{openCalendar:taskID=>opened=taskID});
   click({preventDefault(){prevented=true;}});assert.equal(opened,id);assert.equal(prevented,true);
+});
+
+
+test("Room receipt links stay in the current Space and require an exact instance", () => {
+  const instance="a".repeat(32),href=`#room/room%20one/${instance}`,target={room_id:"room one",room_instance:instance};
+  assert.deepEqual(parseRoomLink(href),target);
+  const source=`[打开 Room](${href})`;
+  assert.match(markdownHTML(source,{openRoom:()=>{}}),/class="room-receipt-link"/);
+  assert.doesNotMatch(markdownHTML(source),/<a/);
+  for(const bad of [`#room/one/${instance}/extra`,`#room/one/${instance}?space=other`,"#room/one/old",`#room/%ZZ/${instance}`,`#room/%00/${instance}`,`https://other.invalid/${href}`]) {
+    assert.equal(parseRoomLink(bad),null);
+    assert.doesNotMatch(markdownHTML(`[Room](${bad})`,{openRoom:()=>{}}),/room-receipt-link/);
+  }
+  let click,opened,prevented=false;
+  const link={getAttribute:()=>href,addEventListener:(_,handler)=>{click=handler;}};
+  const container={ownerDocument:{createTreeWalker:()=>({nextNode:()=>false})},querySelectorAll:selector=>selector==="a.room-receipt-link"?[link]:[]};
+  renderMessageBody(container,source,"owner",{openRoom:target=>opened=target});
+  click({preventDefault(){prevented=true;}});assert.deepEqual(opened,target);assert.equal(prevented,true);
+  opened=null;prevented=false;
+  click({ctrlKey:true,preventDefault(){prevented=true;}});assert.equal(opened,null);assert.equal(prevented,false);
 });

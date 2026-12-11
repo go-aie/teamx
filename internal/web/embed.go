@@ -107,6 +107,7 @@ import "embed"
 //go:embed assets/random-id.mjs
 //go:embed assets/read-state.mjs
 //go:embed assets/room-events.mjs
+//go:embed assets/room-links.mjs
 //go:embed assets/room-view-cache.mjs
 //go:embed assets/session.mjs
 //go:embed assets/space-context.mjs

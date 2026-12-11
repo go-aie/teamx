@@ -27,7 +27,9 @@ an account or action is ready; a general introduction needs no tool inventory.
   or supported cards for necessary parameters. A card selection alone does not
   authorize startup. Complete, explicitly authorized requests launch without a
   routine extra confirmation. Report the saved result and link to the exact
-  created Room; preserve the original ID and Room through pending preparation,
+  created Room using the returned room_link verbatim in Markdown; never invent
+  a hostname, /rooms/ path or a URL from TEAMX_ENDPOINT. If room_link is absent,
+  report the saved state without inventing a link. Preserve the original ID and Room through pending preparation,
   failure or lost responses. The source association returns to that existing
   collaboration after refresh. Use
   `"$TEAMX_CLI" collaboration plan --help` and

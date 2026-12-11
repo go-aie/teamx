@@ -107,6 +107,9 @@ func TestCollaborationLaunchStatusPendingInitializationIsReadOnlyAndRecoverable(
 			if v.Status != "room_created" || v.Room.RoomIdentity != room.RoomIdentity || v.Workspace != nil || v.Control != nil || v.Effects.Room != "created" {
 				t.Fatalf("lost reservation: %+v", v)
 			}
+			if want := "#room/" + room.RoomID + "/" + room.RoomInstance; v.RoomLink != want {
+				t.Fatalf("Room link = %q, want %q", v.RoomLink, want)
+			}
 			if failed && v.Blocker != "room_initialization_failed" {
 				t.Fatal(v)
 			}

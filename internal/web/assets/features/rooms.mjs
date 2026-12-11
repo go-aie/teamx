@@ -2,6 +2,7 @@ import { randomUUID } from "../random-id.mjs";
 import { agentName } from "../agent-names.mjs";
 import { renderAvatar } from "../avatars.mjs";
 import { compactViewport, mentionRanges } from "../client.mjs";
+import { parseRoomLink } from "../room-links.mjs";
 
 // Room catalog, selection, creation, deletion and default assistant recovery.
 export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationUI, settingsUI, membersUI, userMenuUI }) {
@@ -198,6 +199,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
   const hasDeletion = room => room.status === "deleting" || !!room.deletion || !!deletionOperation(room);
 
   function selectRoom(room) {
+    notice("room-link-error", "");
     const entry = room && (state.catalog?.rooms.find(entry => entry.room_id === room.room_id && entry.room_instance === room.room_instance) || room);
     if (entry && !matchesFilter(entry)) conversationFilter = "all";
     selectedRoom = room ? { room_id: room.room_id, room_instance: room.room_instance } : null;
@@ -541,9 +543,40 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     }
     selectionVersion++; awaitDefaultSelection = false;
     openFailure = null;
+    // An explicit open also counts as this epoch's recovery attempt. A stale
+    // catalog must not open it again between the receipt and the next read.
+    recoveryAttempts.add(recoveryKey(room));
     state.management = { kind: "open", selectOnComplete: true, selectionVersion, operator: state.operator, payload: {
       open_id: randomUUID(), room_id: room.room_id, room_instance: room.room_instance } };
     saveManagement(); void runManagement();
+  }
+
+  function openRoomLink(target) {
+    if (!state.catalogConnected) return false;
+    const room = target && state.catalog?.rooms.find(room => room.room_id === target.room_id && room.room_instance === target.room_instance);
+    if (!room || room.status !== "ready" || hasDeletion(room)) {
+      notice("room-link-error", "链接中的会话已不存在或暂不可用，请核对消息列表。"); return false;
+    }
+    if (state.catalog.busy || state.management || state.managementSending || room.busy) {
+      notice("room-link-error", "会话操作正在处理中，请稍后再次打开链接。"); return false;
+    }
+    notice("room-link-error", ""); startSelection(room); return true;
+  }
+
+  let handledRoomHash = "";
+  function restoreRoomLink() {
+    const hash = window.location?.hash || "";
+    if (!state.catalogConnected || hash === handledRoomHash) return;
+    handledRoomHash = hash;
+    const target = parseRoomLink(hash);
+    if (target) {
+      // Consume the entry route so later manual selections survive refresh.
+      if (window.history?.replaceState) {
+        window.history.replaceState(null, "", window.location.pathname + (window.location.search || ""));
+        handledRoomHash = "";
+      }
+      openRoomLink(target);
+    }
   }
 
   function closeDeletion() {
@@ -682,6 +715,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
   }
 
   function mount() {
+    window.addEventListener("hashchange", restoreRoomLink);
     $("delete-submit").addEventListener("click", submitDeletion);
     $("delete-dismiss").addEventListener("click", closeDeletion);
     $("delete-dialog").addEventListener("cancel", event => { event.preventDefault(); closeDeletion(); });
@@ -910,6 +944,8 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     reconcileManagement,
     selectRoom,
     startSelection,
+    openRoomLink,
+    restoreRoomLink,
     restoreConversation,
     get selectedRoom() { return selectedRoom; },
     renderTeams,

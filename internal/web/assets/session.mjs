@@ -1,5 +1,7 @@
 // One controller per document. It only retries authentication reads/renewals;
 // business writes are never replayed after an authentication failure.
+import { parseRoomLink } from "./room-links.mjs";
+const returnHash = hash => hash === "#platform-settings" || parseRoomLink(hash) ? hash : "";
 export const temporaryAuthentication = code => ["authentication_temporarily_unavailable", "session_storage_unavailable"].includes(code);
 export const authenticationMessage = "暂时无法验证登录，正在重试";
 export function createSessionController({ read, renew, document = globalThis.document, location = globalThis.location,
@@ -28,7 +30,7 @@ export function createSessionController({ read, renew, document = globalThis.doc
     const path = location?.pathname || "/";
     if (metadata && /^\/(?:s\/[a-f0-9]{32}\/)?$/.test(path)) try {
       storage?.setItem(recoveryKey, JSON.stringify({ installation: metadata.installation_id, operator: metadata.operator, path,
-        hash: location.hash === "#platform-settings" ? location.hash : "" }));
+        hash: returnHash(location.hash) }));
     } catch {}
     location?.assign?.("/access");
   }
@@ -37,7 +39,7 @@ export function createSessionController({ read, renew, document = globalThis.doc
     try { saved = JSON.parse(storage?.getItem(recoveryKey)); storage?.removeItem(recoveryKey); } catch { return false; }
     if (saved?.installation !== value?.installation_id || saved?.operator !== value?.operator ||
       typeof saved?.path !== "string" || !/^\/s\/[a-f0-9]{32}\/$/.test(saved.path)) return false;
-    location?.replace?.(saved.path + (saved.hash === "#platform-settings" ? saved.hash : "")); return true;
+    location?.replace?.(saved.path + returnHash(saved.hash)); return true;
   }
   const sessionPath = path => /\/v1\/access\/session(?:\/renew)?$/.test(path);
   function failed(error, sessionCheck) {

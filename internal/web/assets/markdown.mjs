@@ -3,6 +3,7 @@ import { Marked, Renderer, Tokenizer } from "./vendor/marked.mjs";
 import { createImageToolIcon, createNavigationIcon } from "./icons.mjs";
 import { mentionRanges, memberMentionRanges } from "./client.mjs";
 import { workspaceFilePath, workspaceFileTarget } from "./workspace-file-path.mjs";
+import { parseRoomLink } from "./room-links.mjs";
 
 function escapeHTML(text, preserveEntities = false) {
   return text.replace(preserveEntities ? /&(?!(?:#\d+|#x[\da-f]+|\w+);)/gi : /&/g, "&amp;")
@@ -226,6 +227,7 @@ function makeMarkdown(options = {}) {
       link({ href, tokens, title }) {
         const literal = list => list.map(token=>token.type==="roomMention" ? {type:"text",raw:token.raw,text:options.roomMentionTokens[token.index].raw} : token.tokens ? {...token,tokens:literal(token.tokens)} : token);
         const label = this.parser.parseInline(options.roomMentionTokens ? literal(tokens) : tokens);
+        if (options.openRoom && parseRoomLink(href)) return `<a href="${escapeHTML(href)}" class="room-receipt-link">${label}</a>`;
         if (options.openCalendar && /^#calendar\/task\/task_[a-f0-9]{32}$/.test(href)) return `<a href="${href}" class="calendar-receipt-link">${label}</a>`;
         if (options.workspaceDocument) {
           const current = options.workspaceDocument.path;
@@ -344,6 +346,10 @@ export function renderMessageBody(container, text, operator, options) {
   options={...options,operatorID:operator};
   container.innerHTML = markdownHTML(text, options);
   const doc = container.ownerDocument;
+  if (options.openRoom) for (const link of container.querySelectorAll("a.room-receipt-link")) link.addEventListener("click", event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button > 0) return;
+    event.preventDefault(); options.openRoom(parseRoomLink(link.getAttribute("href")));
+  });
   if (options.openWorkspaceFile) for (const link of container.querySelectorAll("button.workspace-file-link")) link.addEventListener("click", event => {
     event.preventDefault(); options.openWorkspaceFile(link.dataset.filePath, link);
   });

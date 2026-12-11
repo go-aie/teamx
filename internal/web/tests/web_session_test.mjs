@@ -86,3 +86,10 @@ test("a retry scheduled after grace still checks at the fixed authorization dead
  const f=fixture();f.controller.accept({...f.metadata,renew_after:new Date(420000).toISOString(),usable_until:new Date(300000).toISOString()});
  f.controller.start(false);assert.equal([...f.timers.values()][0].delay,300000);f.controller.stop();
 });
+
+
+test("login recovery retains exact Room links only for the original operator and Space",()=>{
+  const f=fixture();f.location.hash="#room/saved/"+"b".repeat(32);
+  f.controller.accept(f.metadata);f.controller.login();assert.equal(f.controller.restore(f.metadata),true);
+  assert.equal(f.navigation[1],f.location.pathname+f.location.hash);
+});

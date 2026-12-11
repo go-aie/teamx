@@ -2,11 +2,12 @@ import { installSessionController, observeAuthentication, beforeAuthenticatedReq
 import { spaceURL, spaceStorage, mountSpacePicker } from "./space-context.mjs";
 import { mountSpaceReset } from "./space-reset.mjs";
 import { randomUUID } from "./random-id.mjs";
+import { parseRoomLink } from "./room-links.mjs";
 import { fillModelParameters, readModelParameters, syncModelProtocol, modelDraftFields, snapshotModelFields, restoreModelFields, setModelKeyVisible } from "./model-form.mjs";
 const $ = id => document.getElementById(id);
 function returnToApp() {
   const hash=location.hash || "";
-  location.replace(spaceURL("/") + (hash.startsWith("#platform-connection=") || hash==="#platform-settings" ? hash : ""));
+  location.replace(spaceURL("/") + (hash.startsWith("#platform-connection=") || hash==="#platform-settings" || parseRoomLink(hash) ? hash : ""));
 }
 let runtimeEpoch = "";
 let version = 0, requestID, polling = false, configuredKey = false, active = true;

@@ -5143,3 +5143,34 @@ test("ended collaboration keeps deletion retry reachable after catalog capacity 
   assert.equal(api.calls.filter(call=>call.path==="/v1/rooms/delete").length,1);
   assert.deepEqual(api.catalog.rooms.map(room=>room.name),["B"]);
 });
+
+
+test("Room receipt click selects the exact existing Room and preserves the source draft",async()=>{
+  const source=makeRoom("Source"),target={...makeRoom("Collaboration"),room_instance:"b".repeat(32)},api=server([source,target]);
+  const ui=await launch(api);await ui.draft("尚未发送");
+  const messageNode=ui.el("messages").children.find(el=>el.id==="message-1");
+  const options=messageNode.querySelector(".message-text").markdownOptions;
+  options.openRoom({room_id:target.room_id,room_instance:target.room_instance});await settle();
+  assert.equal(ui.el("room-name").textContent,"Collaboration");
+  await ui.select("Source");assert.equal(ui.el("message-input").value,"尚未发送");
+  const before=api.calls.filter(c=>c.data && c.path!=="/v1/human/read").length;
+  options.openRoom({room_id:target.room_id,room_instance:"c".repeat(32)});await settle();
+  assert.equal(ui.el("room-name").textContent,"Source");assert.equal(ui.el("room-link-error").hidden,false);
+  assert.equal(api.calls.filter(c=>c.data && c.path!=="/v1/human/read").length,before);
+});
+
+test("Room entry link overrides saved selection, consumes the fragment and uses normal lazy open",async()=>{
+  const source=makeRoom("Source"),target={...makeRoom("Collaboration"),room_instance:"b".repeat(32)},api=server([source,target]);
+  delete target.service;target.runtime_status="closed";
+  const path="/s/"+"a".repeat(32)+"/",route=`#room/${target.room_id}/${target.room_instance}`;
+  const ui=await launch(api,new Map([["teamx.selected-room",JSON.stringify(source)]]),{beforeStart({window}){
+    window.location={pathname:path,search:"",hash:route};window.history={replaceState(_s,_t,url){assert.equal(url,path);window.location.hash="";}};
+  }});
+  assert.equal(ui.el("room-name").textContent,"Collaboration");assert.equal(ui.window.location.hash,"");
+  assert.equal(api.opens.size,1,JSON.stringify([...api.opens.values()]));
+  const writes=api.calls.filter(c=>c.path==="/v1/rooms/open" && c.data);
+  assert.equal(writes.length,1);assert.equal(writes[0].data.room_instance,target.room_instance);
+  await ui.select("Source");await ui.refresh();assert.equal(ui.el("room-name").textContent,"Source");
+  ui.window.location.hash=route;await ui.window.emit("hashchange");await settle();
+  assert.equal(ui.el("room-name").textContent,"Collaboration");assert.equal(api.opens.size,1);
+});
