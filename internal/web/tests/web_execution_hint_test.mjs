@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {launch, settle} from "./web_app_harness.mjs";
 import {fixture} from "./web_member_platform_fixture.mjs";
-import {compactAgentName} from "../assets/agent-names.mjs";
+import {agentName,compactAgentName} from "../assets/agent-names.mjs";
 
 const worker = n => `worker-${n.toString(16).padStart(32,"0")}`;
 const text = el => [el.textContent,...el.children.map(text)].join(" ");
@@ -28,6 +28,8 @@ function activityFixture() {
 test("lead is a display alias only, respects custom names and checks idle Room members", () => {
   const lead = {agent_id:"collaboration-lead"};
   assert.equal(compactAgentName(lead,[lead]),"lead");
+  assert.equal(agentName(lead),"lead");
+  assert.equal(compactAgentName({agent_id:"lead"}),"lead");
   assert.equal(compactAgentName({...lead,agent_name:"项目负责人"},[lead]),"项目负责人");
   assert.equal(compactAgentName({agent_id:"another",agent_name:"collaboration-lead"}),"collaboration-lead");
   assert.equal(compactAgentName(lead,[lead,{agent_id:"other",agent_name:"Lead",status:"idle"}]),"collaboration-lead");

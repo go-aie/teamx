@@ -117,3 +117,17 @@ export function createCollaborationIcon(document) {
   path.setAttribute("d", "M9 6h4v12h2M13 6h2M3 3h6v6H3ZM15 3h6v6h-6ZM15 15h6v6h-6Z");
   svg.append(path); return svg;
 }
+
+// Shared runtime marks for task badges and conversation activity.
+export function updateStateIcon(icon, {mark = "wait", moving = false} = {}) {
+  const shapes = {check:'m3 8 3 3 7-7',alert:'M8 2 1.5 14h13ZM8 6v3m0 2v.1',wait:'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2Zm0 3v3l2 1',pause:'M5 4v8m6-8v8',stop:'M4 4h8v8H4Z',review:'M3 3h10v8H8l-4 3v-3H3Zm3 3h4m-4 2h3',run:'M14 8a6 6 0 1 1-6-6'};
+  icon.firstChild.setAttribute('d', shapes[mark] || shapes.wait);
+  icon.dataset.moving = String(moving);
+  return icon;
+}
+export function createStateIcon(document, visual) {
+  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  for (const [name, value] of Object.entries({viewBox:'0 0 16 16', 'aria-hidden':'true', focusable:'false', class:'activity-state-icon'})) icon.setAttribute(name, value);
+  icon.append(document.createElementNS('http://www.w3.org/2000/svg', 'path'));
+  return updateStateIcon(icon, visual);
+}

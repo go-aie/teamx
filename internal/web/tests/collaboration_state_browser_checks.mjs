@@ -69,7 +69,7 @@ export async function checkCollaborationStates({page,api,refresh,name,output,wid
   await page.emulateMedia({reducedMotion:'reduce'});
   assert.equal(await graphNode(15).locator('.collaboration-state-icon').evaluate(el=>getComputedStyle(el).animationName),'none');
   await page.emulateMedia({reducedMotion:'no-preference'});
-  const positions=()=>page.locator('.collaboration-graph-node').evaluateAll(nodes=>nodes.map(n=>[n.id,n.style.left,n.style.top]));
+  const positions=()=>page.locator('.collaboration-graph-node').evaluateAll(nodes=>nodes.map(n=>[n.id,n.style.left,n.style.top,n.offsetWidth,n.offsetHeight]));
   const before=await positions();
   await page.locator('#graph-collaboration-task-15-open').focus();
   assert.equal(await page.locator('svg > path[data-emphasized=true]').count(),2,'keyboard focus reveals successors');
@@ -98,6 +98,21 @@ export async function checkCollaborationStates({page,api,refresh,name,output,wid
     await page.locator('#collaboration-tasks-tab').focus();
     await page.getByRole('button',{name:'适应视图',exact:true}).click();
   }
+  // Status, long text and current member names must leave geometry and focus intact.
+  await graphNode(15).evaluate(n=>{window.stableTaskNode=n;window.stableTaskIcon=n.querySelector('.collaboration-state-icon');window.stableTaskViewport=n.closest('.collaboration-graph-viewport');});
+  await page.locator('#graph-collaboration-task-15-open').evaluate(n=>n.focus({preventScroll:true}));
+  const currentWorker=api.members.find(m=>m.membership_id===api.view.assignments[0].worker.membership_id),originalWorkerName=currentWorker.agent_name;
+  currentWorker.agent_name='负责接口实现的很长执行者名称'.repeat(5);
+  states[3].code={merge_mode:'lead_review'};states[3].next={owner:'worker',action:'continue_execution',member:api.view.assignments[0].worker};
+  api.view.tasks[3].title+='：这是更新后需要保留完整内容供详情查看的很长任务标题'.repeat(4);
+  states[3].reasons=[{code:'human_answer_pending'},{code:'dependency_outside_scope'}];
+  await refresh();
+  assert.deepEqual(await positions(),before,'long content and questions cannot resize or move cards');
+  assert.equal(await page.locator('.collaboration-graph-node .collaboration-code-handler').count(),0);
+  assert.ok(await graphNode(15).evaluate(n=>n===window.stableTaskNode&&n.querySelector('.collaboration-state-icon')===window.stableTaskIcon&&n.closest('.collaboration-graph-viewport')===window.stableTaskViewport));
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'graph-collaboration-task-15-open');
+  assert.equal(await graphNode(15).locator('[data-moving=true]').count(),0,'waiting for a human never animates');
+  states[3].reasons=[];currentWorker.agent_name=originalWorkerName;
   states[3].runtime_state='queued';await refresh();
   assert.equal(await graphNode(15).locator('[data-moving=true]').count(),0);
   states[0].freshness={stale:true};await refresh();

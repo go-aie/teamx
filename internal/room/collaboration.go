@@ -288,10 +288,15 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 
 	req.Name = strings.TrimSpace(req.Name)
 	if req.TeamID == "" {
-		if req.LeadRole != "" && req.LeadRole != collaborationLeadID || len(req.WorkerRoles) > 0 && !slices.Equal(req.WorkerRoles, []string{collaborationWorkerID}) {
+		if req.LeadRole != "" && req.LeadRole != collaborationLeadID && req.LeadRole != legacyCollaborationLeadID || len(req.WorkerRoles) > 0 && !slices.Equal(req.WorkerRoles, []string{collaborationWorkerID}) {
 			return roomSummary{}, ErrRequest
 		}
-		req.LeadRole, req.WorkerRoles = collaborationLeadID, []string{collaborationWorkerID}
+		leadID := collaborationLeadID
+		// Replaying an accepted launch must keep its frozen member identity.
+		if found && saved.Collaboration.Request.LeadRole == legacyCollaborationLeadID {
+			leadID = legacyCollaborationLeadID
+		}
+		req.LeadRole, req.WorkerRoles = leadID, []string{collaborationWorkerID}
 	}
 	if len(req.BranchScope) == 0 {
 		req.BranchScope = []string{"task/*"}

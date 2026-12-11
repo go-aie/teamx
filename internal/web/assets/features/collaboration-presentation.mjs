@@ -1,6 +1,7 @@
 // Presentation of the server's progress facts. No dispatch or completion rules live here.
 import { agentName, compactAgentName } from '../agent-names.mjs';
 import { renderAvatar } from '../avatars.mjs';
+import {createStateIcon,updateStateIcon} from '../icons.mjs';
 
 export const taskKey = ref => JSON.stringify([ref?.provider, ref?.instance, ref?.scope, ref?.native_id]);
 export const sameTask = (a,b) => !!a && !!b && taskKey(a) === taskKey(b);
@@ -37,7 +38,7 @@ export const stageLabel = p => {
    if(action==='request_changes'&&codes.has('automatic_basis_invalid'))return '作者自测或交付依据待补齐';
    if(action==='prepare_review')return 'Review 草稿待处理';
    if(action==='refresh_source')return codes.has('native_gate_unknown')?'平台门禁待核对':'评审事实待更新';
-   const label={await_native_checks:'等待平台检查',await_native_approval:'等待平台批准',authorize_final_merge:'等待原用户授权最终合入',automatic_submit:'正在自动交接',automatic_merge:'正在自动合入',automatic_finish:'正在核对合入结果与收尾',verify_delivery:'等待 Lead 评审'}[action];
+   const label={await_native_checks:'等待平台检查',await_native_approval:'等待平台批准',authorize_final_merge:'等待原用户授权最终合入',automatic_submit:'正在自动交接',automatic_merge:'正在自动合入',automatic_finish:'正在核对合入结果与收尾',verify_delivery:'等待 lead 评审'}[action];
    if(label)return label;
   }
   if(p.stage==='accepted')return '作者版本已通过，待受管合入';
@@ -69,14 +70,13 @@ export function taskVisual(p) {
  return {tone,mark,moving,hint:stageLabel(p)+(working?' · '+runtimeLabel(p):'')};
 }
 
-export function createStageBadge(document,p,{label=stageLabel(p),visual=taskVisual(p)}={}) {
- const badge=document.createElement('span');badge.className='collaboration-stage';badge.title=visual.hint;
- const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
- for(const [name,value] of Object.entries({viewBox:'0 0 16 16','aria-hidden':'true',focusable:'false',class:'collaboration-state-icon'}))svg.setAttribute(name,value);
- const path=document.createElementNS('http://www.w3.org/2000/svg','path');
- const shapes={check:'m3 8 3 3 7-7',alert:'M8 2 1.5 14h13ZM8 6v3m0 2v.1',wait:'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2Zm0 3v3l2 1',pause:'M5 4v8m6-8v8',stop:'M4 4h8v8H4Z',review:'M3 3h10v8H8l-4 3v-3H3Zm3 3h4m-4 2h3',run:'M14 8a6 6 0 1 1-6-6'};
- path.setAttribute('d',shapes[visual.mark]);svg.append(path);
- svg.dataset.moving=String(visual.moving);const text=document.createElement('span');text.textContent=label;badge.append(svg,text);return badge;
+export function updateStageBadge(badge,p,{label=stageLabel(p),visual=taskVisual(p)}={}) {
+ badge.title=visual.hint;updateStateIcon(badge.firstChild,visual);badge.children[1].textContent=label;return badge;
+}
+export function createStageBadge(document,p,options={}) {
+ const badge=document.createElement('span');badge.className='collaboration-stage';
+ const icon=createStateIcon(document);icon.classList.add('collaboration-state-icon');
+ badge.append(icon,document.createElement('span'));return updateStageBadge(badge,p,options);
 }
 export const ownerLabel = value => ({lead:'负责人',worker:'执行者',operator:'操作员',service:'系统自动推进',external:'任务来源／外部',none:'无需操作'})[value] || '待核对';
 const reasons = {
@@ -100,7 +100,7 @@ export function handlerLabel(p) {
  if(n?.action==='await_native_checks')return '平台检查';
  if(n?.action==='authorize_final_merge')return '原用户';
  const member=n?.member?.agent_id;
- return ownerLabel(n?.owner)+(member?' · '+agentName(n.member):'');
+ return ownerLabel(n?.owner)+(member?' · '+compactAgentName(n.member):'');
 }
 export const mergeModeLabel = mode => ({auto:'自动合入',lead_review:'评审后合入'})[mode] || '合入方式待核对';
 export const codeHandlerLabel = p => p?.code?mergeModeLabel(p.code.merge_mode)+' · 处理者：'+handlerLabel(p):'';
@@ -126,6 +126,7 @@ export function taskListSummary(p) {
   const label=r.code==='human_answer_pending'?'等待你答复':reasonLabel(r);if(!parts.includes(label))parts.push(label);
  }
  // Rows and graph nodes explain the current state; steps and evidence live in detail.
+ if(!parts.length&&p?.next?.owner==='lead'&&!['completed','native_completed','stopped'].includes(p?.stage)&&stageLabel(p)!=='等待 lead 评审')parts.push('等待 lead 处理');
  const summary=parts.slice(0,2).join('；')||(p?.next?.owner==='operator'?'需要你处理':'');
  return summary;
 }

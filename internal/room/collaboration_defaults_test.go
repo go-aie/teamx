@@ -21,7 +21,7 @@ func TestCollaborationGenericWithoutTeamsFreezesAndRetires(t *testing.T) {
 		t.Fatalf("generic creation depends on a team: %+v", c)
 	}
 	lead, worker := c.Members[0], c.Collaboration.WorkerPresets[0]
-	if lead.AgentID != collaborationLeadID || !strings.Contains(lead.Instructions, "start-scoped-work") || worker.AgentID != collaborationWorkerID || worker.Instructions != collaborationWorkerInstructions || len(worker.ToolEnv) != 0 {
+	if lead.AgentID != "lead" || lead.Name != "lead" || !strings.Contains(lead.Instructions, "start-scoped-work") || worker.AgentID != collaborationWorkerID || worker.Instructions != collaborationWorkerInstructions || len(worker.ToolEnv) != 0 {
 		t.Fatalf("generic configuration or source context missing: %+v %+v", lead, worker)
 	}
 	if r.Name == "协作开发" || r.Name == "" || c.Runtime == nil || lead.Runner.Profile != "collaboration/"+collaborationLeadID {
@@ -105,5 +105,48 @@ func TestCollaborationGenericFromDirectConversation(t *testing.T) {
 	after, err := readPublishedRoom(m.roomDir(source.RoomID), source.RoomIdentity)
 	if err != nil || !reflect.DeepEqual(before, after) || !after.IsDirect || len(after.Members) != 1 || c.Collaboration.Definition.Lead.MembershipID == after.Members[0].MembershipID || c.IsDirect {
 		t.Fatal("linked collaboration changed the original private conversation", err)
+	}
+}
+
+func TestCollaborationGenericLegacyLeadInputUsesCurrentIdentity(t *testing.T) {
+	m, req, _ := collaborationMembersFixture(t)
+	m.defaultRuntime = m.teams["software-development"].Runtime
+	req.TeamID, req.LeadRole, req.WorkerRoles = "", legacyCollaborationLeadID, nil
+	room := createCollaborationRoom(t, m, req)
+	saved, _ := readManagedRoom(t, m, room)
+	if saved.Members[0].AgentID != "lead" || saved.Collaboration.Request.LeadRole != "lead" || saved.Collaboration.Definition.Lead.AgentID != "lead" {
+		t.Fatal("new collaboration retained the obsolete default identity", saved)
+	}
+	if again := createCollaborationRoom(t, m, req); again.RoomIdentity != room.RoomIdentity {
+		t.Fatal("legacy input retry created another collaboration")
+	}
+}
+
+func TestCollaborationGenericLegacyReceiptKeepsFrozenLead(t *testing.T) {
+	m, req, _ := collaborationMembersFixture(t)
+	m.defaultRuntime = m.teams["software-development"].Runtime
+	req.TeamID, req.LeadRole, req.WorkerRoles = "", "", nil
+	room := createCollaborationRoom(t, m, req)
+	saved, _ := readManagedRoom(t, m, room)
+	// Model the accepted pre-upgrade configuration, including its original profile.
+	saved.Members[0].AgentID = legacyCollaborationLeadID
+	saved.Members[0].Runner.Profile = "collaboration/" + legacyCollaborationLeadID
+	saved.Collaboration.Request.LeadRole = legacyCollaborationLeadID
+	saved.Collaboration.Definition.Lead.AgentID = legacyCollaborationLeadID
+	path := filepath.Join(m.roomDir(room.RoomID), "room-config.json")
+	if err := m.store.save(path, saved, maxPrivateFileBytes); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.defaultRuntime = nil
+	if again := createCollaborationRoom(t, m, req); again.RoomIdentity != room.RoomIdentity {
+		t.Fatal("upgrade replaced an accepted collaboration")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(before) != string(after) {
+		t.Fatal("replay rewrote the frozen legacy identity", err)
 	}
 }

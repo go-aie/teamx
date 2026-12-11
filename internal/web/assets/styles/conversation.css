@@ -880,3 +880,5 @@ textarea::placeholder {
 @media(prefers-reduced-motion:reduce) { .compose-menu.compose-sheet { animation:none; } }
 .room-message-attachments { display:flex; flex-wrap:wrap; gap:8px; }
 .room-message-attachments > .attachment-preview { max-width:260px; }
+
+.execution-phase { display:inline-flex; align-items:center; gap:5px; }

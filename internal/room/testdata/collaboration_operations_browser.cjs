@@ -28,7 +28,7 @@ const fs=require('node:fs');
   for(let step=0;step<3&&!await page.locator('#collaboration-filter').isVisible();step++)await page.locator('#collaboration-back').click();
   await page.locator('#collaboration-filter').selectOption('mine').catch(async e=>{console.log('LIST DEBUG',JSON.stringify(await page.evaluate(()=>({hash:location.hash,panels:['collaboration-page','collaboration-task-tools','collaboration-detail','collaboration-list','collaboration-overview'].map(id=>{const e=document.getElementById(id);return {id,hidden:e.hidden,display:getComputedStyle(e).display,rect:e.getBoundingClientRect().toJSON()}}),body:document.body.innerText}))));throw e;});
   const row=page.locator('#collaboration-task-2');await row.waitFor();
-  assert.match(await row.getAttribute('aria-label'),/等待平台批准.*处理者：平台有权账号/);
+  assert.match(await row.getAttribute('aria-label'),/等待平台批准/);
   await page.locator('#collaboration-topology-tab').click();
   const graph=page.locator('#graph-collaboration-task-2');await graph.waitFor();
   assert.equal(await graph.getAttribute('data-dimmed'),'false');assert.match(await graph.innerText(),/等待平台批准/);

@@ -68,6 +68,12 @@ try {
     const toggle=page.locator('#execution-toggle'),panel=page.locator('#execution-popover');
     await toggle.waitFor({state:'visible'});
     assert.match(await page.locator('#execution-phase').textContent(),/3.*处理中/);
+    const runningIcon=page.locator('#execution-phase .activity-state-icon');
+    assert.equal(await runningIcon.getAttribute('data-moving'),'true');
+    assert.equal(await runningIcon.evaluate(n=>getComputedStyle(n).animationName),'activity-spin');
+    await page.emulateMedia({reducedMotion:'reduce'});
+    assert.equal(await runningIcon.evaluate(n=>getComputedStyle(n).animationName),'none');
+    await page.emulateMedia({reducedMotion:'no-preference'});
     const stack=page.locator('#execution-avatars');
     const initialVisible=width>=640?6:3;
     assert.equal(await stack.locator('.avatar').count(),initialVisible);

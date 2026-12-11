@@ -144,9 +144,8 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
     const fullTitle=`#${t.ref.native_id}\u00a0${title(t)}`,heading=node('span',undefined,'collaboration-task-heading'),name=node('span',fullTitle,'collaboration-task-title');name.title=fullTitle;
     const worker=taskWorker(p,view.assignments,state.members),meta=node('span',undefined,'collaboration-task-meta'),workerName=createTaskWorkerLabel(document,worker,{id:taskDOM(t.ref)+'-worker',disabled:!state.connected,onOpen:(member,opener)=>openActivity(member,'activity',opener)});
     meta.append(createStageBadge(document,p));if(workerName)meta.append(workerName);heading.append(name,meta);row.append(heading);
-    const handler=codeHandlerLabel(p);if(handler)row.append(node('span',handler,'collaboration-code-handler'));
     const summary=taskListSummary(p);if(summary){const reason=node('span',summary,'collaboration-task-reason');reason.title=summary;row.append(reason);}
-    b.setAttribute('aria-label',[fullTitle,worker?'执行者：'+worker.name:'',stageLabel(p),handler,summary].filter(Boolean).join(' · '));
+    b.setAttribute('aria-label',[fullTitle,worker?'执行者：'+worker.name:'',stageLabel(p),summary].filter(Boolean).join(' · '));
     list.append(row);visible++;
    }
    if(!visible)list.append(node('p',tasks().length?'没有符合筛选的任务。':'正在核对任务来源，暂不推断就绪或完成状态。'));

@@ -2,7 +2,8 @@ package room
 
 // These are execution responsibilities, not user-managed team templates.
 // Their text is frozen with each new collaboration just like other members.
-const collaborationLeadID = "collaboration-lead"
+const collaborationLeadID = "lead"
+const legacyCollaborationLeadID = "collaboration-lead"
 const collaborationWorkerID = "collaboration-worker"
 
 const collaborationLeadInstructions = `You coordinate this collaboration for the user. Respond in the user's language.
@@ -18,7 +19,7 @@ Save actual changes, tests, exact dependencies and every unresolved unverified i
 
 func collaborationMembers() []teamMember {
 	return []teamMember{
-		{ID: collaborationLeadID, Name: "负责人", Instructions: collaborationLeadInstructions},
+		{ID: collaborationLeadID, Name: "lead", Instructions: collaborationLeadInstructions},
 		{ID: collaborationWorkerID, Name: "执行者", Instructions: collaborationWorkerInstructions},
 	}
 }

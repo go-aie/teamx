@@ -1,6 +1,6 @@
 import { agentName, compactAgentName } from "./agent-names.mjs";
 import { renderAvatar } from "./avatars.mjs";
-import { createNavigationIcon } from "./icons.mjs";
+import { createNavigationIcon,createStateIcon,updateStateIcon } from "./icons.mjs";
 import { captureReturnView } from "./view-return.mjs";
 
 // A compact overview of runtime activity. Execution control stays with members.
@@ -9,6 +9,7 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
   const {state, $, currentView} = runtime;
   const hint = $("execution-hint"), inline = $("execution-text"), phase = $("execution-phase");
   const stack = $("execution-avatars"), toggle = $("execution-toggle"), panel = $("execution-popover"), list = $("execution-list");
+  const phaseIcon = createStateIcon(document);
   const groups = new Map(), inlineRows = new Map();
   const empty = document.createElement("p"); empty.className = "execution-empty"; empty.textContent = "当前没有活动"; list.append(empty);
   let model = [], version, opened = false, stackSignature = "";
@@ -63,6 +64,8 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
     row.status = document.createElement("span"); row.status.className = "execution-person-state";
     row.avatar = document.createElement("span"); row.avatar.setAttribute("aria-hidden", "true");
     row.button.append(row.avatar);
+    row.icon = createStateIcon(document);
+    if (fromList) row.button.append(row.icon);
     row.button.append(row.name, row.status, createNavigationIcon(document));
     row.button.dataset.activityMember = member.membership_id;
     row.button.addEventListener("click", () => inspect(row, fromList));
@@ -81,6 +84,8 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
     const name = compactAgentName(member, state.members), full = agentName(member);
     renderAvatar(document, row.avatar, {kind:"agent", id:member.agent_id, name:full, roomID:state.info?.room_id, ...avatarOptions()});
     const stopping = member.execution?.stopping || ["requesting", "settling"].includes(request?.phase);
+    const moving = group === "running" && !member.execution?.paused && request?.phase !== "error";
+    updateStateIcon(row.icon, {mark:moving ? "run" : group === "attention" ? "alert" : "wait", moving});
     row.name.textContent = name;
     row.status.textContent = stopping ? "正在停止…" : "";
     row.status.hidden = !stopping;
@@ -134,6 +139,7 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
     const primary = model.filter(item => item.group === model[0]?.group);
     const baseline = primary.length ? titles[primary[0].group] : "当前没有活动";
     phase.textContent = baseline;
+    phase.insertBefore(phaseIcon, phase.firstChild);
     hint.insertBefore(phase, inline);
     inline.hidden = false;
     toggle.hidden = false;
@@ -159,6 +165,9 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
         single.button.insertBefore(phase, single.status);
       }
     }
+    const moving = primary.some(({member,group}) => group === "running" && !member.execution?.paused && stopRequests.get(member.membership_id)?.phase !== "error");
+    updateStateIcon(phaseIcon, {mark:moving ? "run" : hasError ? "alert" : "wait", moving});
+    phase.insertBefore(phaseIcon, phase.firstChild);
     // Grow gradually with the actual chat width, leaving space around the entry.
     const limit = Math.min(6,Math.max(3,3 + Math.floor((width - 360) / 60)));
     let visible = Math.min(model.length,limit);

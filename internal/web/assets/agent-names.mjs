@@ -1,10 +1,12 @@
 import { imageSummary } from "./attachment-drafts.mjs";
 
 // Display labels never become routing keys.
-export const agentName = member => member?.agent_name || member?.agent_id || member?.id || "";
+const rawAgentName = member => member?.agent_name || member?.agent_id || member?.id || "";
+// Old collaborations retain routing identities but share the current default label.
+export const agentName = member => member?.agent_id === "collaboration-lead" && rawAgentName(member) === "collaboration-lead" ? "lead" : rawAgentName(member);
 // Built-in labels are abbreviated for display; identities and custom names stay intact.
 export function compactAgentName(member, members = []) {
-  const name = agentName(member);
+  const name = rawAgentName(member);
   if (member?.agent_id === "collaboration-lead" && name === "collaboration-lead" &&
     !members.some(other => other.agent_id !== member.agent_id &&
       [agentName(other), other.agent_id].some(label => label?.toLocaleLowerCase() === "lead"))) return "lead";
