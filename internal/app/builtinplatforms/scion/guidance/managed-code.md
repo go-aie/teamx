@@ -44,8 +44,9 @@ requirement in automatic mode. Publication, Review and delivery are separate fac
 Native push/land, branch-pointer writes and Review create/push/edit/close/approve/
 land do not replace these managed operations.
 
-Lead: use collaboration overview and status --assignment ID for actual stage,
-reasons and next owner. Independently verify the exact author version in your own
+Lead: use collaboration overview for scope, stage, reasons and next owner.
+Reuse current next references or write guidance and revision. Read status
+--assignment ID only for missing or changed facts on one task. Independently verify the exact author version in your own
 clean copy for lead_review subtasks and final integration in either mode.
 Automatic ordinary subtasks use backend action/result fact checks after formal
 delivery and settlement; do not manufacture technical acceptance or manually

@@ -61,7 +61,12 @@ source_seq must identify the explicit human reply_to the saved notice. Alternati
 	case "checkpoint":
 		return `Usage: teamx collaboration checkpoint --assignment ID --id STABLE_ID --input FILE|-
 Original worker/operator: record actual progress or an explicit waiting reason.
-{"checkpoint":{"stage":"impl","progress":"Actual progress","branch":"task/name","commit":"EXACT_VERSION"},"waiting":"Concrete waiting reason, or empty"}
+Without an exact version, omit both branch and commit:
+{"checkpoint":{"stage":"plan","progress":"已完成任务分析"}}
+Optional stage: plan, impl, test, review or blocked. With an exact version, supply both branch and commit (never HEAD):
+{"checkpoint":{"stage":"impl","progress":"Implemented parser","branch":"task/name","commit":"EXACT_VERSION"}}
+When blocked, give a concrete waiting reason at the top level:
+{"checkpoint":{"stage":"blocked","progress":"Completed local tests"},"waiting":"Waiting for the API owner to confirm the response format"}
 Example: teamx collaboration checkpoint --assignment ID --id checkpoint-1 --input checkpoint.json
 Returns the saved execution checkpoint. Reuse the same ID/body after response loss. Checkpoint, idle and normal turn end never mean delivery or task completion. Read status for current execution facts; never infer Hub outage or turn exhaustion from a parameter rejection.
 `, true

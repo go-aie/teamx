@@ -105,8 +105,11 @@ func (e Execution) requireCodeBasis(d Definition, b CodeActionBasis, acceptance 
 	}
 	if action == taskapi.Action(taskapi.MergeReview) {
 		a := e.currentAcceptance()
-		if a == nil || a.ID != acceptance || a.Decision != "accepted" || a.Subject == nil || a.Subject.Stage != codeapi.VerifyAuthor {
+		if a == nil || a.Decision != "accepted" || a.Subject == nil || a.Subject.Stage != codeapi.VerifyAuthor {
 			return rejected(codeapi.ErrConflict, ReasonAcceptanceStale, "acceptance_id", "After handoff, independently verify the exact author candidate and save an accepted author conclusion through the existing acceptance path. ready_for_review only authorizes handoff. Then follow next; the final authorization card appears only after this conclusion and author settlement. Do not wait for authorization before saving the required conclusion.", id)
+		}
+		if a.ID != acceptance {
+			return rejected(codeapi.ErrConflict, ReasonAcceptanceStale, "acceptance_id", "An accepted conclusion for this author candidate is already saved. ready_for_review only authorizes handoff. Follow current guidance without repeating acceptance. Only for Lead-owned merge use its delivery_id and acceptance_id together.", id)
 		}
 		return nil
 	}

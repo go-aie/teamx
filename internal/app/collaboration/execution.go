@@ -766,8 +766,21 @@ func (r *Runner) Progress(ctx context.Context, id string, p taskapi.Checkpoint, 
 		}
 		return taskapi.ErrConflict
 	}
-	if !r.active() || id == "" || len(p.Progress) > 8192 || len(waiting) > 4096 || len(p.Branch) > 1024 || len(p.Commit) > 256 || strings.ContainsRune(p.Branch+p.Commit+waiting, 0) {
+	if !r.active() || id == "" {
 		return taskapi.ErrInvalid
+	}
+	invalid := func(field, hint string) error {
+		return rejected(taskapi.ErrInvalid, "checkpoint_invalid", field, hint, id)
+	}
+	switch {
+	case len(p.Progress) > 8192:
+		return invalid("checkpoint.progress", "Limit progress to 8192 bytes and remove any NUL characters.")
+	case len(waiting) > 4096 || strings.ContainsRune(waiting, 0):
+		return invalid("waiting", "Limit the waiting reason to 4096 bytes and remove any NUL characters.")
+	case len(p.Branch) > 1024 || strings.ContainsRune(p.Branch, 0):
+		return invalid("checkpoint.branch", "Use a branch of at most 1024 bytes without NUL characters, or omit both branch and commit.")
+	case len(p.Commit) > 256 || strings.ContainsRune(p.Commit, 0):
+		return invalid("checkpoint.commit", "Use an exact commit of at most 256 bytes without NUL characters, or omit both branch and commit.")
 	}
 	if r.record.idUsed(id) {
 		return taskapi.ErrConflict
@@ -775,11 +788,17 @@ func (r *Runner) Progress(ctx context.Context, id string, p taskapi.Checkpoint, 
 	if len(r.record.ProgressReceipts) >= 256 {
 		return taskapi.ErrUnavailable
 	}
-	if p.Stage != "" && !slices.Contains([]string{"plan", "impl", "test", "review", "blocked"}, p.Stage) {
-		return taskapi.ErrInvalid
-	}
-	if (p.Branch == "") != (p.Commit == "") || p.Commit == "HEAD" || strings.ContainsRune(p.Progress, 0) {
-		return taskapi.ErrInvalid
+	switch {
+	case p.Stage != "" && !slices.Contains([]string{"plan", "impl", "test", "review", "blocked"}, p.Stage):
+		return invalid("checkpoint.stage", "Use plan, impl, test, review or blocked, or omit stage.")
+	case p.Commit == "HEAD":
+		return invalid("checkpoint.commit", "Replace HEAD with an exact commit and include its branch, or omit both branch and commit.")
+	case p.Branch != "" && p.Commit == "":
+		return invalid("checkpoint.commit", "Supply the exact commit for this branch (never HEAD), or omit both branch and commit.")
+	case p.Branch == "" && p.Commit != "":
+		return invalid("checkpoint.branch", "Supply the branch for this exact commit, or omit both branch and commit.")
+	case strings.ContainsRune(p.Progress, 0):
+		return invalid("checkpoint.progress", "Remove NUL characters from progress.")
 	}
 	// Checkpoints are local facts; the next heartbeat carries only their latest
 	// content. An unchanged heartbeat never manufactures business progress.

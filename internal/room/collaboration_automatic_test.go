@@ -107,6 +107,11 @@ func (b *automaticRoomBackend) Complete(_ context.Context, q taskapi.CompletionR
 
 func automaticRoomFixture(t *testing.T) (*roomManager, *service, collaborationExecutionRequest, *collaboration.Runner, collaboration.Definition, *automaticRoomBackend) {
 	t.Helper()
+	return codeRoomWorkflowFixture(t, collaboration.SubtaskMergeAuto)
+}
+
+func codeRoomWorkflowFixture(t *testing.T, mode collaboration.SubtaskMergeMode) (*roomManager, *service, collaborationExecutionRequest, *collaboration.Runner, collaboration.Definition, *automaticRoomBackend) {
+	t.Helper()
 	m, svc, req, base := collaborationCodeInputFixture(t)
 	m.mu.Lock()
 	loop := m.collaborationDispatchers[req.RoomIdentity]
@@ -134,9 +139,13 @@ func automaticRoomFixture(t *testing.T) (*roomManager, *service, collaborationEx
 	}
 	d := c.Collaboration.Definition
 	p := roomCodePolicy(collaborationCreateRequest{Caller: humanCaller, collaborationSelection: collaborationSelection{Source: d.Source, SourceSeq: d.SourceSeq, Root: d.Root, PlatformID: d.PlatformID, PlatformVersion: d.PlatformVersion}})
-	p.SubtaskMergeMode = collaboration.SubtaskMergeAuto
+	p.SubtaskMergeMode = mode
 	d.Version, d.CodePolicy, d.PlatformID, d.PlatformVersion = collaboration.LeadFinishDefinitionVersion, p, "", 0
 	d.BranchScope, d.OperationScope = []string{p.TaskBranchPrefix + "*"}, []string{"code-workflow"}
+	version := 2
+	if mode == collaboration.SubtaskMergeLeadReview {
+		version, d.Version = 5, collaboration.CodeDefinitionVersion
+	}
 	d.Integration = d.Root
 	d.Integration.NativeID = "final"
 	if !slices.Contains(d.Tasks, d.Integration) {
@@ -155,7 +164,7 @@ func automaticRoomFixture(t *testing.T) (*roomManager, *service, collaborationEx
 	}
 	b := &automaticRoomBackend{codeInputBackend: base, facts: f}
 	code := &collaboration.CodeServices{Bindings: p.Bindings, Facts: f, Authority: b, Repository: b, Reviews: b, Directory: t.TempDir(), BindingID: "auto-room-binding", MergeCommit: true, Closure: codeapi.ClosureGates{TargetProtection: true, SafeTaskCompletion: true}, ManagedWrites: true, Merges: &m.codeMerges}
-	r, err := collaboration.NewRunner(d, collaboration.Execution{Version: 2, Assignment: assignment, StartID: strings.Repeat("e", 32), Initiator: humanCaller.ID, Phase: "reserved"}, f, nil, nil, collaboration.ExecutionHost{Code: code, SharedFacts: true,
+	r, err := collaboration.NewRunner(d, collaboration.Execution{Version: version, Assignment: assignment, StartID: strings.Repeat("e", 32), Initiator: humanCaller.ID, Phase: "reserved"}, f, nil, nil, collaboration.ExecutionHost{Code: code, SharedFacts: true,
 		Save:    func(e collaboration.Execution) error { return m.saveCollaborationExecution(req.RoomIdentity, e) },
 		Handoff: func(context.Context, collaboration.Execution) (uint64, error) { return 17, nil }, Start: func(context.Context) error { return nil }, Settle: func(context.Context) error { return nil },
 		CheckTechnical: func() error {
@@ -184,9 +193,12 @@ func automaticRoomFixture(t *testing.T) (*roomManager, *service, collaborationEx
 	t.Cleanup(func() { _ = r.Close(context.Background()) })
 	// Install the same frozen Definition and Assignment the dispatcher reads.
 	c.Version = leadFinishConfigVersion
+	if mode == collaboration.SubtaskMergeLeadReview {
+		c.Version = codeCollaborationConfigVersion
+	}
 	c.Collaboration.Definition = d
 	c.Collaboration.Request.CodePolicy = p
-	c.Collaboration.Request.SubtaskMergeMode = collaboration.SubtaskMergeAuto
+	c.Collaboration.Request.SubtaskMergeMode = mode
 	c.Collaboration.Request.DeliveryMode = "code"
 	c.Collaboration.Request.Integration = d.Integration
 	c.Collaboration.Request.BranchScope, c.Collaboration.Request.OperationScope = d.BranchScope, d.OperationScope

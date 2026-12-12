@@ -1,0 +1,88 @@
+package room
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+)
+
+// Only a new durable input can start another turn. Never synthesize a prompt
+// from Runner state when an event is missing.
+func reviewedJourney(t *testing.T, open func(*roomManager, *service, Caller) func(string)) {
+	t.Helper()
+	m, svc, req, r, d, b := codeRoomWorkflowFixture(t, collaboration.SubtaskMergeLeadReview)
+	deliverAutomaticRoom(t, r, b, false)
+	var run func(string)
+	if open != nil {
+		run = open(m, svc, agentCallerIdentity(d.Lead))
+	}
+	m.mu.Lock()
+	m.startCollaborationDispatchLocked(req.RoomIdentity)
+	m.mu.Unlock()
+	seen := map[string]bool{}
+	deadline := time.Now().Add(35 * time.Second)
+	for !r.Snapshot().BusinessCompleted() && time.Now().Before(deadline) {
+		state, err := svc.store.LoadRoom()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, msg := range state.Messages {
+			if msg.Event == nil || msg.Event.ResultRef != "assignment:"+req.AssignmentID || seen[msg.Event.ID] {
+				continue
+			}
+			seen[msg.Event.ID] = true
+			e := r.Snapshot()
+			n := e.CodeReviewNext(d, time.Now())
+			if n == nil || n.Owner != "lead" || !strings.Contains(msg.Text, "lead/"+n.Action) {
+				t.Fatal("unexpected input", msg.Text, n)
+			}
+			if run != nil {
+				run(msg.Text)
+			} else {
+				by := "agent:" + d.Lead.AgentID + "/" + d.Lead.MembershipID
+				s := *e.Delivery.ReviewSnapshot
+				subject := &codeapi.VerificationSubject{Stage: codeapi.VerifyAuthor, Snapshot: s, Version: s.Head}
+				decision, id := "ready_for_review", "ready"
+				switch n.Action {
+				case "merge":
+					err = r.Merge(t.Context(), "land", by, e.Revision, collaboration.MergeInput{DeliveryID: e.DeliveryID, AcceptanceID: n.AcceptanceID})
+				case "verify_delivery", "verify_merge_result":
+					if n.Action == "verify_merge_result" {
+						result := e.CodeMerges[0].Receipt
+						subject = &codeapi.VerificationSubject{Stage: codeapi.VerifyResult, Snapshot: result.Snapshot, Version: *result.Result, MergeRequestID: result.RequestID}
+						decision, id = "accepted", "result"
+					} else if len(e.Acceptances) > 0 {
+						decision, id = "accepted", "author"
+					}
+					a := collaboration.AcceptanceInput{DeliveryID: e.DeliveryID, DeliveryDigest: e.View().DeliveryDigest, Decision: decision, Subject: subject, Summary: "Controlled independent check", Checks: []collaboration.AcceptanceCheck{{Commit: subject.Version.ID, Description: "Controlled independent check", Executor: by, Source: "independent_execution", Result: "passed", Required: true, Evidence: []string{"fixture://" + subject.Version.ID}}}}
+					err = r.AcceptReport(t.Context(), id, by, e.Revision, a, nil)
+				default:
+					t.Fatal(n.Action)
+				}
+				if err != nil {
+					t.Fatal(n.Action, err)
+				}
+			}
+			if run == nil {
+				m.mu.Lock()
+				m.wakeCollaborationDispatchLocked(req.RoomIdentity)
+				m.mu.Unlock()
+			}
+			deadline = time.Now().Add(35 * time.Second)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	e := r.Snapshot()
+	if !e.BusinessCompleted() || !e.LocalSettled || len(e.Acceptances) != 3 || len(e.CodeMerges) != 1 || b.transitions.Load() != 1 || b.merges.Load() != 1 || b.completions.Load() != 1 {
+		t.Fatal("incomplete journey", len(seen), e.Phase, e.CodeReviewNext(d, time.Now()), len(e.Acceptances), b.transitions.Load(), b.merges.Load(), b.completions.Load())
+	}
+	a := e.Acceptances[2].Subject
+	if a.Stage != codeapi.VerifyResult || a.MergeRequestID != e.CodeMerges[0].Request.RequestID || a.Version != *e.CodeMerges[0].Receipt.Result || a.Version.ID == e.Delivery.Commit {
+		t.Fatal("missing exact result")
+	}
+}
+
+func TestCollaborationReviewedJourney(t *testing.T) { reviewedJourney(t, nil) }

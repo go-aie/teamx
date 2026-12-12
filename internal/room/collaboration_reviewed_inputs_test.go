@@ -1,6 +1,8 @@
 package room
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -73,14 +75,25 @@ func checkReviewedInputs(t *testing.T, final bool) {
 	// No delivery callback was received. Recover through the dispatcher and
 	// consume the original receipt before the service takes over.
 	check("verify_delivery", 1)
-	read := func(id string) {
+	read := func(id string, want ...string) {
 		t.Helper()
 		page := deliverRoom(t, session, inputstream.ReadRequest{Turn: session.execution.Turn, Stream: roomStreamRef(d.Lead), ID: id})
 		if len(page.RoomEntries) != 1 || page.RoomEntries[0].Event == nil || page.RoomEntries[0].Event.Result != "assignment:"+e.Assignment.ID {
 			t.Fatal(page)
 		}
+		text := page.RoomEntries[0].Text
+		for _, part := range append(want, "Assignment "+e.Assignment.ID, "lead/", "delivery_id="+fmt.Sprintf("%q", e.DeliveryID), "Snapshot only") {
+			if !strings.Contains(text, part) {
+				t.Fatalf("%s missing %q: %s", id, part, text)
+			}
+		}
+		for _, private := range []string{"Check current guidance", "fixture://", "Controlled independent", "author test output"} {
+			if strings.Contains(text, private) {
+				t.Fatal(text)
+			}
+		}
 	}
-	read("initial")
+	read("initial", "verify_delivery", `review_request_id="auto-room-review"`, `commit="`+e.Delivery.Commit+`"`, "unverified_count=0")
 	if err := finishContinuationTest(h, session, "completed"); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +118,7 @@ func checkReviewedInputs(t *testing.T, final bool) {
 	e.CodeReviewObservation.MergeAllowed = true
 	check("verify_delivery", 2)
 	session = nextHistoryTurn(t, h, session)
-	read("after-handoff")
+	read("after-handoff", `ready="ready"`, "reusable=[0]", "independent_execution", a.Reviewer)
 	check("verify_delivery", 2)
 	if h.list(t).Members[1].UnreadCount != 0 {
 		t.Fatal("wrong audience")
@@ -122,9 +135,17 @@ func checkReviewedInputs(t *testing.T, final bool) {
 		}
 	}
 	check("merge", 3)
+	read("merge", "lead/merge ", `acceptance_id="accepted"`, fmt.Sprintf("revision=%d ", e.Revision-1), "rechecked on write")
+	if final {
+		grant := e.FinalAuthorization
+		e.FinalAuthorization = nil
+		check("authorize_final_merge", 3)
+		e.FinalAuthorization = grant
+	}
 	e.CodeReviewObservation.MergeAllowed = false
 	e.CodeReviewObservation.BlockReason = codeapi.NativeChecksFailed
 	check("request_changes", 4)
+	read("changes", "request_changes", codeapi.NativeChecksFailed)
 	e.CodeReviewObservation.MergeAllowed = true
 	e.CodeReviewObservation.BlockReason = ""
 	check("merge", 4)
@@ -138,6 +159,7 @@ func checkReviewedInputs(t *testing.T, final bool) {
 		Request:    codeapi.MergeRequest{RequestID: "merge", Expected: s}, State: codeapi.MergeApplied,
 		Receipt: &codeapi.MergeResult{RequestID: "merge", Snapshot: s, State: codeapi.MergeApplied, Result: &result, AuthorHead: s.Head}}}
 	check("verify_merge_result", 5)
+	read("result", "verify_merge_result", `merge_request_id="merge"`, `stage=merge_result`, `commit="`+result.ID+`"`)
 	a.ID = "result"
 	a.Subject = &codeapi.VerificationSubject{Stage: codeapi.VerifyResult, Snapshot: s, Version: result, MergeRequestID: "merge"}
 	a.Checks = append([]collaboration.AcceptanceCheck(nil), a.Checks...)
@@ -153,6 +175,7 @@ func checkReviewedInputs(t *testing.T, final bool) {
 	accepted.Checks[0].TargetInput = true
 	e.CodeReviewObservation.Snapshot.Target.Version.ID = "advanced"
 	check("verify_delivery", 6)
+	read("reverify", "prior verdict", `ready="ready"`, "reusable=[0]")
 	changes := *accepted
 	changes.ID, changes.Decision = "rework", "changes_requested"
 	changes.Checks = nil
@@ -184,4 +207,76 @@ func TestCollaborationReviewedSummaryInput(t *testing.T) {
 	in.Definition = d
 	check("completed", 1)
 	check("completed", 1)
+}
+
+func TestCollaborationReviewedDeliveryReplay(t *testing.T) {
+	_, d, e := reviewedRoomSnapshot(t)
+	h, session := unifiedReaderFixture(t, 0)
+	svc := session.service
+	d.Lead = session.storage.id
+	e.Assignment.Worker.RoomIdentity = h.id
+	e.CodeReviews[0].Assignment = e.Assignment
+	e.Acceptances = nil
+	send := func() {
+		t.Helper()
+		if err := svc.collaborationDeliveryReady(h.ctx, d, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.Paused = true
+	send()
+	e.Paused = false
+	if h.list(t).LatestSeq != 0 {
+		t.Fatal("paused delivery woke Lead")
+	}
+	// A pre-upgrade receipt must remain readable with its original digest.
+	event := RoomEvent{ID: collaborationDerivedID("delivery", e.DeliveryID, e.Assignment.ID), Kind: "delivery_ready", OperationID: e.DeliveryID, ResultVersion: 1, ResultRef: "assignment:" + e.Assignment.ID, Targets: []string{d.Lead.MembershipID}, Actor: Author{Kind: "system", ID: "collaboration"}}
+	old := fmt.Sprintf("Assignment %s · verify_delivery. Inspect delivery %s and independently verify the exact author candidate.", e.Assignment.ID, e.DeliveryID)
+	roomCall[PostReceipt](t, h, AppendRoomEvent{RoomIdentity: h.id, Event: event, Summary: old, CreatedAt: e.DeliveryAt})
+	e.Revision++
+	send()
+	wrong := d
+	wrong.Lead.MembershipID = "replacement"
+	if err := svc.collaborationDeliveryReady(h.ctx, wrong, e); !errors.Is(err, ErrConflict) {
+		t.Fatal(err)
+	}
+	// A replacement delivery must not retarget an unread notification.
+	e.DeliveryID = "replacement"
+	e.Delivery.Commit = strings.Repeat("a", 40)
+	e.Delivery.ReviewSnapshot.Head.ID = e.Delivery.Commit
+	e.CodeReviews[0].Snapshot = e.Delivery.ReviewSnapshot
+	e.CodeReviews[0].Request.RequestID = "replacement-review"
+	e.Delivery.Unverified = []string{"private material"}
+	send()
+	e.Revision++
+	send()
+	page := deliverRoom(t, session, inputstream.ReadRequest{Turn: session.execution.Turn, Stream: roomStreamRef(d.Lead), ID: "late"})
+	if len(page.RoomEntries) != 2 || page.RoomEntries[0].Text != old {
+		t.Fatal(page)
+	}
+	text := page.RoomEntries[1].Text
+	for _, part := range []string{"replacement-review", e.Delivery.Commit, "unverified_count=1", "status --assignment " + e.Assignment.ID} {
+		if !strings.Contains(text, part) || strings.Contains(text, "private material") {
+			t.Fatal(text)
+		}
+	}
+}
+
+func TestCollaborationReviewedInputEvidenceBoundaries(t *testing.T) {
+	e := collaboration.Execution{Revision: 7, DeliveryID: "d", Delivery: &taskapi.Delivery{Commit: "author"}, Acceptances: []collaboration.Acceptance{
+		{ID: "ready", AcceptanceInput: collaboration.AcceptanceInput{DeliveryID: "d", Checks: []collaboration.AcceptanceCheck{{Source: "manual", Executor: "private identity", Description: "private details"}}}},
+	}}
+	n := collaboration.ProgressNext{Owner: "lead", Action: "verify_delivery", AssignmentID: "task", CodeReferences: collaboration.CodeReferences{DeliveryID: "d", ReviewRequestID: "review"}}
+	h := &collaboration.HandoffEvidence{AcceptanceID: "ready", Reason: "target_input_changed", Recheck: []int{0}, Pending: []int{1}}
+	text := reviewedInputSummary(e, n, h, nil)
+	if strings.Contains(text, "private") || !strings.Contains(text, "recheck=[0] pending_unverified=[1] reason=target_input_changed") || !strings.Contains(text, "manual/executor-in-status") {
+		t.Fatal(text)
+	}
+	n.Action = "verify_merge_result"
+	n.CodeReferences = collaboration.CodeReferences{DeliveryID: "d", MergeRequestID: "original"}
+	e.CodeMerges = []collaboration.CodeMerge{{Input: collaboration.MergeInput{DeliveryID: "d"}, Request: codeapi.MergeRequest{RequestID: "original"}, State: codeapi.MergeApplied, Receipt: &codeapi.MergeResult{RequestID: "other", State: codeapi.MergeApplied, Result: &codeapi.VersionRef{ID: "unrelated"}}}}
+	text = reviewedInputSummary(e, n, nil, nil)
+	if strings.Contains(text, "unrelated") || !strings.Contains(text, "Read missing evidence in collaboration status --assignment task") {
+		t.Fatal(text)
+	}
 }

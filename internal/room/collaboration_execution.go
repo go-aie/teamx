@@ -954,14 +954,15 @@ func (s *service) collaborationDeliveryReady(ctx context.Context, d collaboratio
 		return nil // The dispatcher owns normal automatic delivery, never Lead input.
 	}
 	summary := "Assignment delivery saved; remote versions and technical acceptance are still pending."
-	if v.ServiceReviewed(d) {
+	reviewed := v.ServiceReviewed(d)
+	if reviewed {
 		n := v.CodeReviewNext(d, time.Now())
 		if n == nil || n.Owner != "lead" || n.Action != "verify_delivery" || v.Phase != "delivery_ready" || n.OperationID != "" {
 			return nil
 		}
-		summary = fmt.Sprintf("Assignment %s · verify_delivery. Inspect delivery %s and independently verify the exact author candidate.", v.Assignment.ID, v.DeliveryID)
+		summary = reviewedInputSummary(v, collaboration.ProgressNext{Owner: n.Owner, Action: n.Action, AssignmentID: v.Assignment.ID, CodeReferences: n.References()}, nil, nil)
 	}
-	_, err := callRoomWrite[PostReceipt](ctx, s.room, AppendRoomEvent{RoomIdentity: v.Assignment.Worker.RoomIdentity, Event: RoomEvent{ID: collaborationDerivedID("delivery", v.DeliveryID, v.Assignment.ID), Kind: "delivery_ready", OperationID: v.DeliveryID, ResultVersion: 1, ResultRef: "assignment:" + v.Assignment.ID, Targets: []string{d.Lead.MembershipID}, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: summary, CreatedAt: v.DeliveryAt})
+	_, err := callRoomWrite[PostReceipt](ctx, s.room, AppendRoomEvent{reuseReviewedSummary: reviewed, RoomIdentity: v.Assignment.Worker.RoomIdentity, Event: RoomEvent{ID: collaborationDerivedID("delivery", v.DeliveryID, v.Assignment.ID), Kind: "delivery_ready", OperationID: v.DeliveryID, ResultVersion: 1, ResultRef: "assignment:" + v.Assignment.ID, Targets: []string{d.Lead.MembershipID}, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: summary, CreatedAt: v.DeliveryAt})
 	return err
 }
 

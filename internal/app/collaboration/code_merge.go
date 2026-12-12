@@ -142,7 +142,7 @@ func mergeTargetBusy(id string) error {
 func (r *Runner) mergeMatches(m CodeMerge) bool {
 	return r.host.Code != nil && m.Assignment == r.assignment && m.Bindings == r.host.Code.Bindings && m.BindingID == r.host.Code.BindingID && m.Request.Expected.Target.Branch == r.reviewTarget() && m.Request.Expected.Head.Repository == m.Bindings.Repository.Repository && m.Request.Strategy == codeapi.MergeCommit
 }
-func (r *Runner) mergeAuthorization() error {
+func (r *Runner) mergeAuthorization(id string) error {
 	p, s := r.definition.CodePolicy, r.host.Code
 	if p == nil || s == nil || s.Reviews == nil || s.Repository == nil || s.Merges == nil || !s.MergeCommit {
 		return codeapi.ErrUnsupported
@@ -158,7 +158,11 @@ func (r *Runner) mergeAuthorization() error {
 		}
 	}
 	if !allowed {
-		return rejected(taskapi.ErrPermissionDenied, "code_merge_not_authorized", "merge", "The frozen human authorization does not permit this target. Preserve the policy and obtain the original operator's explicit target authorization; technical approval grants no merge permission.", "")
+		hint := "The frozen policy does not permit this subtask target. Report the missing permission. Do not retarget or bypass managed merge."
+		if r.assignment.Task == r.definition.Integration {
+			hint = "No matching final grant was found. Only the original human can authorize this target via the Room card or authorize_final. A saved grant wakes the Lead. Reuse matching status.final_authorization and follow current guidance. Native gates still apply."
+		}
+		return rejected(taskapi.ErrPermissionDenied, "code_merge_not_authorized", "merge", hint, id)
 	}
 	return nil
 }
@@ -183,7 +187,8 @@ func (r *Runner) mergeCode(ctx context.Context, id, by string, revision uint64, 
 			continue
 		}
 		if (old.Basis.Kind == "automatic") != automatic || old.By != by || old.Revision != revision || old.Input != input || !r.mergeMatches(old) {
-			return codeapi.ErrConflict
+			return &Diagnostic{Cause: codeapi.ErrConflict, Reason: ReasonOperationConflict, Field: "operation_id", OperationID: id, Outcome: "attempt_saved",
+				Hint: "This merge ID already has a saved intent. Find the ID in status.code_merges. If omitted, use status --assignment ID --detail. Preserve the original caller, ID, body and revision. Do not start a replacement merge."}
 		}
 		if old.State == codeapi.MergeApplied && old.Receipt != nil {
 			return nil
@@ -199,7 +204,9 @@ func (r *Runner) mergeCode(ctx context.Context, id, by string, revision uint64, 
 		return err
 	}
 	if revision == 0 || revision != r.record.Revision {
-		return revisionRejected(revision, r.record.Revision, id)
+		d := revisionRejected(revision, r.record.Revision, id).(*Diagnostic)
+		d.Hint = "No merge intent was saved by this invocation. Check status.code_merges for original receipts and reassess the current delivery, Review head and accepted evidence. Do not just refresh --revision and resend. Follow the current owner and action."
+		return d
 	}
 	if !codeText(id) || r.record.idUsed(id) || !codeText(input.DeliveryID) || len(r.record.CodeMerges) >= 32 || r.record.DeliveryID != input.DeliveryID {
 		return codeapi.ErrConflict
@@ -219,7 +226,7 @@ func (r *Runner) mergeCode(ctx context.Context, id, by string, revision uint64, 
 	}
 	// Explain the missing author conclusion before requesting final authority.
 	// Authorization is still mandatory before reservation, I/O or saving intent.
-	if err := r.mergeAuthorization(); err != nil {
+	if err := r.mergeAuthorization(id); err != nil {
 		return err
 	}
 	before := cloneExecution(r.record)
@@ -248,7 +255,7 @@ func (r *Runner) mergeCode(ctx context.Context, id, by string, revision uint64, 
 		err = r.codeTechnicalSafety(id)
 	}
 	if err == nil {
-		err = r.mergeAuthorization()
+		err = r.mergeAuthorization(id)
 	}
 	if err == nil {
 		err = r.acceptAuthority(grant)

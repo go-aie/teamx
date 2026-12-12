@@ -95,9 +95,15 @@ func TestCollaborationMissingIndicesHTTPAndProductionCLI(t *testing.T) {
 		req.Acceptance.Resolutions = append(req.Acceptance.Resolutions, collaboration.AcceptanceResolution{Index: index, Original: before.Delivery.Unverified[index], Outcome: "verified", Reason: "Actual supplemental fixture check", Evidence: []string{"fixture://supplemental"}})
 	}
 	stdout, stderr, err = run()
-	var saved collaboration.ExecutionView
+	var saved struct {
+		collaboration.ExecutionView
+		Receipt *collaborationWriteReceipt `json:"receipt"`
+	}
 	if err != nil || len(stderr) != 0 || json.Unmarshal(stdout, &saved) != nil || saved.CurrentAcceptanceID != req.OperationID || len(svc.collaborationExecution(req.AssignmentID).Snapshot().Acceptances) != 1 {
 		t.Fatal("corrected request must retain successful JSON stdout", string(stdout), string(stderr), err)
+	}
+	if saved.Receipt == nil || saved.Receipt.Action != "acceptance" || saved.Receipt.ID != req.OperationID || saved.Receipt.State != "saved" || saved.Receipt.Decision != "accepted" || saved.Receipt.DeliveryID != before.DeliveryID || saved.Revision <= before.Revision || saved.Guidance == nil || saved.Guidance.AcceptanceID != req.OperationID {
+		t.Fatal("write response must identify the saved conclusion and current next step", string(stdout))
 	}
 }
 

@@ -129,7 +129,7 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 		}
 	}
 	if (action == "submit_delivery" || action == "merge" || action == "review" || action == "publish" || action == "acceptance" || action == "request_changes") && *rev == 0 {
-		return invalidField("revision", "--revision requires the exact Execution.Revision from collaboration status; control_revision is for human controls")
+		return invalidField("revision", "--revision requires the exact Execution.Revision from a current write response or collaboration status; control_revision is for human controls")
 	}
 	if action == "plan" || action == "launch" || action == "overview" {
 		return runCollaborationConversationCLI(ctx, action, endpoint, *room, *id, *input, stdin, out, env)
@@ -295,7 +295,7 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 		if action == "submit_delivery" {
 			return writeJSON(out, compactDeliverySubmission(view, *id))
 		}
-		return writeJSON(out, compactCollaborationExecution(view, *id))
+		return writeJSON(out, agentExecutionView(view, action, *id))
 	}
 	data, e := json.Marshal(result)
 	if e != nil {

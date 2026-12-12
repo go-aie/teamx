@@ -28,6 +28,9 @@ type roomEventReceipt struct {
 	Digest string `json:"digest"`
 }
 type AppendRoomEvent struct {
+	// Reviewed collaboration inputs describe the snapshot at first publication.
+	// Rebuilding them may change the summary (including the execution revision).
+	reuseReviewedSummary bool
 	RoomIdentity
 	Mentions  []MessageMention
 	Event     RoomEvent
@@ -120,6 +123,14 @@ func (r *Room) AppendEvent(ctx actorx.Context, msg AppendRoomEvent, reply actorx
 	}
 	if receipt, ok := r.state.EventReceipts[key]; ok {
 		m.Seq = receipt.Seq
+		if msg.reuseReviewedSummary && event.Actor == (Author{Kind: "system", ID: "collaboration"}) && (event.Kind == "delivery_ready" || event.Kind == "attention_required") {
+			if receipt.Seq <= r.state.ClearedThrough {
+				// Only the durable key survives reclamation. Never republish it.
+				reply.Complete(PostReceipt{RoomIdentity: r.state.RoomIdentity, Seq: receipt.Seq, ClientMessageID: key}, nil)
+				return nil
+			}
+			m.Text = r.state.Messages[receipt.Seq-r.state.ClearedThrough-1].Text
+		}
 		if roomEventDigest(m) != receipt.Digest {
 			return ErrConflict
 		}

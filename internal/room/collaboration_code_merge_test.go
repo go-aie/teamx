@@ -87,9 +87,42 @@ func TestCodeMergeHTTPCLIAndLegacyIsolation(t *testing.T) {
 	if !ok || !strings.Contains(help, "ACTUAL target input") || !strings.Contains(help, "same-subject land credential scoped only to this exact target") || !strings.Contains(help, "close without persisted success evidence stays unknown") {
 		t.Fatal(help)
 	}
+	for _, want := range []string{"guidance.owner=lead", "guidance.action=merge", "GUIDANCE_ACCEPTANCE_ID", "never the ready_for_review", "Never just refresh --revision", "--detail"} {
+		if !strings.Contains(help, want) {
+			t.Fatal("missing merge guidance", want)
+		}
+	}
 	for _, text := range []string{help, collaborationLeadInstructions} {
 		if !strings.Contains(text, "status.final_authorization") || !strings.Contains(text, "duplicate") {
 			t.Fatal("saved final authorization recovery guidance missing", text)
 		}
 	}
+}
+
+func TestCodeMergeExplicitHTTPCLI(t *testing.T) {
+	m, room, q, r := collaborationOperationActionFixture(t, true, false)
+	m.mu.Lock()
+	svc, _ := m.runtimeServiceLocked(room.RoomIdentity)
+	svc.collaborationRun = r
+	m.mu.Unlock()
+	_, env := collaborationDiagnosticEndpoint(t, m, svc, agentCallerIdentity(r.Lead()), nil)
+	e := r.Snapshot()
+	run := func(rev uint64, acceptance string, want ...string) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"merge": collaboration.MergeInput{DeliveryID: e.DeliveryID, AcceptanceID: acceptance}})
+		args := []string{"merge", "--assignment", q.AssignmentID, "--id", "explicit", "--revision", strconv.FormatUint(rev, 10), "--input", "-"}
+		err := runCollaborationCLI(t.Context(), args, bytes.NewReader(body), io.Discard, io.Discard, func(k string) string { return env[k] })
+		for _, s := range want {
+			if err == nil || !strings.Contains(err.Error(), s) {
+				t.Errorf("missing %q in %v", s, err)
+			}
+		}
+		if after := r.Snapshot(); after.Revision != e.Revision || len(after.CodeMerges) != 0 {
+			t.Fatal("preflight saved merge")
+		}
+	}
+	accepted := e.Acceptances[len(e.Acceptances)-1].ID
+	run(e.Revision+1, accepted, collaboration.ReasonRevisionConflict, "not_applied", "code_merges")
+	run(e.Revision, "ready", collaboration.ReasonAcceptanceStale, "already saved", "not_applied")
+	run(e.Revision, accepted, "code_merge_not_authorized", "not_applied", "original_operation_id=explicit", "authorize_final")
 }

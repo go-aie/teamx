@@ -10,17 +10,19 @@
 
 **已完成**　P0 → P1a → P2（首批验收）→ P1b（单独验收）→ P3a.0（内部合同）→ P3a.1（自动交接）→ P3a.2（自动收尾）→ P3r（原操作恢复）→ P3n（指引与按需唤醒）→ P3v（扩展联合验收）。
 
-**当前停止点**　P3v 已通过。P3b、P4、P5 按 §7 的实际证据另行决定。
+**[P6v 定向联合验收](implementation/collaboration-flow-simplification-p6v.zh.md)已完成，按 §10.4 停止。** checkpoint 可一次纠正，两次 Lead 合入后均直接验证回执中的结果。整体查询和成本收益尚未证明。Lead 的 DSH 工具隔离（讨论中的 P6a）已单独提交于 `5ed6464`，不重复实施。具体范围和验收见 [§10](#10-p6-agent-执行效率优化)。
 
 ```text
-P3a.0 冻结责任与下一步
-  ├─ P3a.1 自动交接（已完成）→ P3a.2 自动收尾（已完成）
-  ├─ P3r 原操作恢复与阻塞处理（已完成）
-  └─ P3n Agent 指引与按需唤醒（已完成）
-三线汇合 → P3v 扩展联合验收 → 通过后停止
+P3v 之后的 P6 实施顺序
+  ├─ P6b    checkpoint 字段纠错与最小示例（已完成）
+  ├─ P6c.1  Agent 默认返回与查询帮助（已通过定向验收）
+  ├─ P6c.2  正式输入携带当前动作和必要引用（已完成）
+  └─ P6d    三个显式合入案例与回归测试（已完成）
+P6c.1 与 P6c.2 汇合 → P6d 三例复测（已完成）
+P6b、P6c、P6d 汇合 → P6v 定向联合验收（已完成） → 停止
 ```
 
-**单人顺序**　P3a.0 → P3a.1 → P3a.2 → P3r → P3n → P3v。P3a 各步随实现验证原操作安全和证据有效性。P3r、P3n 分别补跨重启恢复和端到端交互，三条线共用一套业务判断。
+**单人顺序**　P6b → P6c.1 → P6c.2 → P6d → P6v。人手有限时优先让 P6b 和 P6c 并行。P6d 只要求验证三个案例，保留显式 merge 和准确引用。P3b、P4、P5 仍按 §7 的实际证据另行决定。
 
 | 阶段 | 产出 | 相对投入／收益 | 依赖与停止点 |
 | --- | --- | --- | --- |
@@ -32,14 +34,29 @@ P3a.0 冻结责任与下一步
 | P3r 原操作恢复 | 可恢复中断有明确责任方，无法确认的写入不重放 | 中／高 | P3a.0 后开始，逐步接入交接与收尾，见 §6.4 |
 | P3n 指引与按需唤醒 | Agent 直接获得当前对象和动作，减少空转与漏唤醒 | 中低／高 | P3a.0 后开始，真实操作接通后验收，见 §6.5 |
 | P3v 扩展联合验收 | 三线联调、真实代表旅程、恢复与收益评估 | 中／必要 | P3a.2、P3r、P3n 全部完成后进入，通过后停止，见 §9.3 |
-
+| P6b checkpoint 纠错 | 无版本时能正确报进度，错误能一次定位 | 小／高 | 独立实施和验收 |
+| P6c 当前动作与引用 | 精简 Agent 默认结果，减少为拼装一次请求反复读取 | 中／高 | 默认返回与正式输入可并行，按同一快照联调 |
+| P6d 显式合入 | 减少用错结论、冲突后盲重试和过早合入 | 小／按复现结果投入 | 案例先行，P6c 后决定是否调整指引和诊断 |
+| P6v 定向联合验收 | 对照真实工具轨迹，确认查询减少且证据、授权与恢复完整 | 中／必要 | 样例可提前准备，最终验收使用同一候选 |
 | P3b 评审通过后自动合入 | 严格模式也按冻结授权由服务合入 | 中高／中，扩大服务写入责任 | 可后置；主线保留 Lead 明确 merge 意图 |
 | P4 状态结构整理 | 减少 blocked／恢复阶段及重复维护判断 | 高／条件性收益 | 仅在主线仍有实际跨阶段故障时做 |
 | P5 合并双重作者结论 | 评估 ready_for_review 与 accepted 是否可只提交一次 | 高／收益未证 | 涉及独立验证时点和失效规则，不作为主线前置 |
 
 以上是相对排序，不承诺工时或节省比例。P1a 必须整理真实交付边界并复用原路径；P1b 必须有旧决策路径删除；P2／P3a 必须有正常 Agent 操作减少。只有增加门面函数而未减少实际编排，不算收敛完成。
 
-### 1.1 并行分工与汇合条件
+### 1.1 P6 并行分工与汇合条件
+
+| 工作 | 独立修改范围 | 汇合条件 |
+| --- | --- | --- |
+| P6b | Runner.Progress、checkpoint 独立帮助和诊断测试 | 可先交付，不等 P6c／P6d |
+| P6c.1 | Agent CLI 投影、status／overview 帮助和返回测试 | 负责共享字段及 CLI 帮助入口，接收其他线的必要文案 |
+| P6c.2 | 首次交付与后续 Room 正式输入、补发及去重测试 | 直接用现有 Progress.next 和交付事实，不等待 P6c.1 的输出格式 |
+| P6d | 独立合入测试、merge 专用帮助及必要的拒绝诊断 | 用 P6c 前后相同样例复测。投影问题交 P6c.1，输入问题交 P6c.2 |
+| P6v | 可从第一天整理脱敏样例和对照统计 | 确定性测试可分线跑，真实对照等汇合后再跑 |
+
+各线直接复用 P3n 的动作和引用，见 §10.2。共享角色、agent-guide 和 managed-code 由 P6c.1 在汇合时统一核对，保留另线的 Lead 工具隔离修改。无需先建公共框架或等待 P6a 的完整旅程。
+
+### 1.2 P3 已完成批次的并行分工
 
 | 时点 | 可以并行 | 必须等什么 |
 | --- | --- | --- |
@@ -379,3 +396,89 @@ Scion 原生协议替换、多平台流程引擎、worker 池、持久全阶段 
 按旅程记录有效业务写入、实际工具与展开命令、help／status、拒绝与原请求恢复、重复执行的检查及原因、无有效行动的唤醒、人工催办、总耗时和可得 usage。依据原 journal 和回执逐项核对，区分必要重验与无变化重跑、真实授权与人工催办。缺少配对样本时只报告本次实测和协议变化。
 
 **P3v 停止点**　未覆盖的真实环境或恢复场景单列，不用组件通过替代。通过后停止，P3b、P4、P5 按 §7 的实际证据另行决定。
+
+## 10. P6 Agent 执行效率优化
+
+目标是让 worker 能一次报对进度，让 Lead 从当前事实判断该检查、合入还是结束回合。优先消除已知错误和重复读取，保留独立检查、显式合入、授权、原回执和物理结清。
+
+依据 [P3v 同构建旅程 07](implementation/collaboration-flow-simplification-p3v.zh.md#同构建并行旅程-07)，按所有角色展开后的 CLI 命令计数。两个模式分别对照各自样本，strict 含一次真实返工。
+
+| 样本 | CLI 总数 | help／status／overview | 无效 checkpoint | Lead 合入调用／实际合入 |
+| --- | ---: | ---: | ---: | ---: |
+| auto-07 | 93 | 16／14／5 | 3 | 1／1 |
+| lead_review-07 | 189 | 18／36／9 | 4 | 6／3 |
+
+35 和 63 次帮助或查询中包含必要操作。保留首次学习、事实过期、冲突复核、未知结果核对以及最终全局确认。优先定位同一事实未变却反复读取、为寻找一个字段多次筛选，以及已有明确结果仍继续轮询的调用。
+
+**范围边界**　[Lead 工具隔离](implementation/collaboration-flow-simplification-p3v.zh.md#p3v-后续调整)已独立验证工具可见性，尚未重跑完整旅程。本批不改 DSH 工具、Session 或轮换策略。保留 `cf8d925` 对 Scion 交接明确未生效的恢复，不能将其泛化为未知写入重试。07 未重现早期发布核对和调度超时问题，本批不扩展后台核对权限、不调整 I/O 预算。已有 `handoff_evidence` 继续复用，不另建证据库。
+
+### 10.1 P6b 让 checkpoint 错误能够一次纠正
+
+07 多次出现计划阶段填了 branch、commit 为空，收到通用错误后改进度文本或改 ID 再试。[Runner.Progress](../internal/app/collaboration/execution.go) 要求二者成对出现，且 commit 不能是 `HEAD`。原[独立帮助](../internal/room/collaboration_execution_help.go) 只有带版本的例子。
+
+1. 先展示无准确版本时的最小输入 `{"checkpoint":{"stage":"plan","progress":"已完成任务分析"}}`。有准确版本时再同时填写 branch 与 commit。列出允许的 stage，保留明确等待原因的用法。
+2. 在原校验处用 [Diagnostic](../internal/app/collaboration/diagnostics.go) 指出缺失或非法字段，经 [Room 映射](../internal/room/collaboration_diagnostics.go) 到 HTTP 和 CLI。例如只填 branch 时，提示补准确 commit 或同时省略二者。仅在确认本次未保存时报告 `not_applied`。不回显私有内容，不改变原请求回执匹配和冲突优先级。
+3. 不自动填 HEAD、推断版本或为无效请求换 ID。保留现有进度、等待、续租和恢复语义，暂不改变 checkpoint 频率。
+
+**出口**　覆盖两项都省略、两项都合法、只填一项、HEAD、非法 stage。真实 CLI 经认证 HTTP 能看到具体纠错方式，错误输入不改变 revision、进度或回执，修正后一次成功。已保存的同 ID 同正文可取回原结果，改正文仍冲突。
+
+**P6b 定向验收已通过。** [Runner 测试](../internal/app/collaboration/checkpoint_test.go)覆盖字段诊断、拒绝前后快照一致和原回执优先级。[Room 测试](../internal/room/collaboration_checkpoint_test.go)用生产 CLI 和 worker 凭据访问隔离的认证 HTTP 服务。只填 branch 时收到 `checkpoint.commit` 和 `not_applied`，用原 ID 提交帮助中的最小示例一次成功。另验证同正文重放、改正文冲突、带版本和明确等待原因的示例。真实模型旅程见 §10.4。
+
+### 10.2 P6c 让一次读取足以完成当前判断
+
+两支并行使用现有 [CodeReviewNext 和 CodeReferences](../internal/app/collaboration/code_next.go)、`progress.tasks[].next` 与 `guidance`。下表是两支共同的验收样例。引用来自同一执行快照，按本步需要选取，不要求通知复制整个查询结果。
+
+| 当前事实 | Agent 需要知道什么 | 预期动作 |
+| --- | --- | --- |
+| 首次交付或正式返工后重新交付 | Assignment、当前 delivery、准确作者候选、Review 引用和未验项 | 只检查当前版本，旧通知不能指向替代版本 |
+| ready 已保存，服务交接中 | 已保存的结论、责任方、等待原因 | 结束回合，不补 finish、不轮询 |
+| 交接后需验收 | 原检查来源、执行者、有效范围及失效原因 | 复用仍有效的检查，补验变化输入，保存独立作者结论 |
+| 等待原生门禁或最终授权 | 分类原因、实际责任方、已有授权状态 | 依原机制等待或沟通，不用 merge 试探 |
+| Lead 可合入 | 当前 delivery、已通过的作者 acceptance、执行 revision | 明确请求 merge，写入时仍重新准入 |
+| 原合入未决或已确认 | 未决时保留原操作 ID，确认后提供准确 merge 请求及结果 | 分别走原核对或实际结果独立验收 |
+| 汇报完成 | 全部选中任务、依赖、最终集成、结清与未决项 | 仍通过 overview 核对完整范围 |
+
+**P6c.1 默认返回和帮助。** [CLI](../internal/room/collaboration_cli.go) 对 Agent 的 status 与多数写操作使用 [紧凑执行视图](../internal/room/collaboration_agent_view.go)，submit_delivery 已有专用返回，overview 则直接返回 Lead 可见的进度。先从 07 提取 Agent 反复筛选的字段，按收益依次处理。
+
+- 先改成功写入的回执和 status。优先给出本次操作结果、现有 guidance、执行 revision 与当前动作所需证据，减少重复携带的无关历史。区分“请求已保存”“外部已完成”“已结清”。保持现有字段路径，保留当前、指定、未决和缺少成功证据的记录，以及 `status --detail`、人类与 HTTP 的完整输出。
+- 区分 overview 查全局与 status 查单项，避免两者串行读取同一事实。先改帮助和消费指引。若仍需精简 overview，先核对 Lead 专属权限、冻结范围、任务与历史消费者。当前 `--detail` 仅适用于 status，不能靠删除全局证据换取短输出。
+- 帮助优先给最小合法示例与纠错方式，删除同一段落内重复规则。同步实际受影响的角色、公共指南和 Scion managed-code，不新增查询命令。旧执行、旧角色、非代码任务和已有 submit_delivery 路径保持可用。
+
+**P6c.1 定向验收已通过。** lead_review-07 的 6 次 Lead 合入工具调用参数均出现 `revision`、`delivery_id`、`guidance` 和 `code_merges`。Agent CLI 现在按命令和原 ID 提取 `receipt`，重放时与当前 `guidance`、`revision` 分开。例如合入已确认时，可直接用 `receipt.id` 和 `receipt.result` 定位实际结果，无需遍历合入历史。仍要独立验收，另核对原生任务完成和本地结清。只有请求或结论已保存时，不能据此宣称外部完成。
+
+[返回测试](../internal/room/collaboration_agent_view_test.go)覆盖服务接手、原操作重放、缺少合入结果和旧交付历史。[生产 CLI 测试](../internal/room/collaboration_acceptance_diagnostics_test.go)核对验收纠错后同一响应中的结论、当前责任和执行版本。Lead 用 overview 核对全局，单项事实缺失或变化时再查 status。保留 overview 全量返回和 submit_delivery 专用回执。
+
+用 07 保存的两份 `latest-view.json` 各取 3 个已完成的执行快照，对同一输入分别运行 `9bddd39` 和本次 Agent 默认投影。紧凑 JSON 合计字节数在 auto 为 61,465 → 55,566，在 lead_review 为 70,659 → 64,387。这里只比较完成后的返回长度，未测真实模型的查询次数或 token 收益。
+
+**P6c.2 正式输入。** [首次交付](../internal/room/collaboration_execution.go)和[后续输入](../internal/room/collaboration_reviewed_inputs.go)按动作附上可见且稳定的必要引用，已足够判断时不再固定要求补查。缺证据、版本变化或收到旧通知时，按 Assignment 读取当前事实。不能将投递时的 revision 或授权当成当前准入。
+
+沿用现有事件 ID、冻结成员、正式输入和补发机制。不要把轮询时间或刷新 revision 加进去重键，不向 Room 摘要写入私有材料、原生凭据或完整检查正文。同一事件补发必须与原回执兼容。
+
+**共同出口**　同一快照下进度、指引和输入的责任方及引用一致。验证原回合已结束、补发、重复刷新、返工后迟到输入、暂停和撤权。至少展示一条原来需额外查询或解析、现在可直接判断的真实路径。保留必要的准确版本读取，不能把查询成本转移成等量的通知或长提示词。
+
+### 10.3 P6d 显式合入只补实际缺口
+
+先用 [原合入入口](../internal/app/collaboration/code_merge.go) 和 [独立帮助](../internal/room/collaboration_code_merge_help.go) 固定下列用例，与 P6b、P6c 同时开始。P6c 汇合后复测，已有结果足够时以测试收尾。
+
+| 07 真实案例 | 应有行为 |
+| --- | --- |
+| beta 误传 ready 结论 | 交接完成后仍需准确作者 accepted。只在 Lead 的下一步确为 merge 时，才把相应 acceptance 引用作为合入参数展示 |
+| alpha revision 冲突 | 区分未保存的前置拒绝与已有原请求。先核对原回执和当前候选，证据仍有效才按原规则继续，不自动刷新 revision 重发 |
+| 最终目标未授权 | 保持原用户的授权入口，已有匹配授权不重复索取。授权后按现有唤醒机制继续，仍检查原生门禁 |
+
+仅在复测仍有误导时，修正对应提示、示例或错误字段。保持 delivery_id、acceptance_id、执行 revision 和稳定请求 ID。响应丢失按原 ID、正文及 revision 核对，未知或排队中不得另起操作。保留共享 MergeCoordinator，不选择 latest，不开放自动合入。是否省略参数另看实际证据。
+
+**P6d 的 core／Room 定向 race 已通过。** [Runner 案例](../internal/app/collaboration/code_merge_explicit_test.go)和[认证 HTTP／CLI 案例](../internal/room/collaboration_code_merge_test.go)复现了三处提示缺口。已有准确作者结论却误传 ready 时，原提示仍要求重新验收。现提示复用当前结论，只有 Lead 的动作是 merge 才从同一快照取两个 ID 和执行 revision。未保存的 revision 冲突返回 `not_applied`，提示先核对 `status.code_merges` 和当前候选。已有合入请求改正文或 revision 返回 `attempt_saved`，原参数可查回执。[未决与排队测试](../internal/app/collaboration/code_merge_test.go)核对原 ID 和写入次数。最终授权拒绝带回请求 ID 和原用户入口，授权后仍会因原生门禁变化拒绝合入。真实模型行为与调用次数见 §10.4。
+
+**P6c 汇合后复测。** 在同一工作树复跑上述三例及[正式输入恢复](../internal/room/collaboration_reviewed_inputs_test.go)。交接后的 ready 仅供核对，最终目标获授权后 Lead 收到一次带 accepted 引用和执行 revision 的 merge 输入。重复刷新不重复投递，原生检查失败时转为 request_changes。alpha 案例补测了[紧凑状态与原请求回执](../internal/room/collaboration_agent_view_test.go)的差异。旧请求已保存也可能不在默认列表中。仅当历史被精简且找不到原 ID 时，按 merge 帮助和 `attempt_saved` 提示用 `status --assignment ID --detail` 核对。保留原请求及显式合入准入规则。
+
+### 10.4 P6v 定向联合验收与停止点
+
+1. **准备对照，可提前并行。** 从 07 原 journal 提取脱敏样例，标注角色、动作、输入、拒绝原因和下一次修正。固定本批改动前的代码、工具策略和模型。若 Lead 工具隔离或交接恢复版本不同，单列差异，不把消除 wait_agent 等待算作 P6 收益。
+2. **分线验证。** P6b 走 Runner、认证 HTTP、CLI 和离线帮助。P6c 复用 `TestCollaborationAgentViewKeepsCurrentAndUnknownEvidence`、`TestCollaborationProgressViewAndLeadOverviewAgree`、`TestCollaborationReviewedInputRecovery` 补同快照与补发用例。P6d 复用 `TestCodeMergeHTTPCLIAndLegacyIsolation`，补原回执、未知结果和授权边界。跑受影响的 core／Room 定向 race。
+3. **汇合后验证真实使用。** 同一候选上并行跑真实 DSH 的 worker 进度／交付与 Lead 验收／显式合入定向场景，优先复用现有受控平台夹具。至少一条覆盖服务等待、下一回合唤醒、准确结果验证。若改动涉及实际平台写入、授权或恢复语义，追加隔离 Scion／Hub 对应旅程，按影响范围选择模式。真实模型、真实平台和组件证据分开记录，不切换日常服务。
+4. **判定收益。** 按相同任务与阶段对照无效 checkpoint、错误引用、未修正重试、重复查询与检查、help、实际工具和展开命令次数。连同通知、输入及返回长度、可得 usage、耗时和人工干预一并报告。保留失败样本，不用字节推算 token。无配对证据时只报告具体行为变化。
+
+**停止点**　已知输入能一次纠正，必要证据可见，重复读取有实际减少，服务负责的步骤无需人为催办。丢失原回执、未知写重放、越权、漏唤醒或省略必要验收均不通过。P6v 完成后停止，不顺带实施 §7 或新增恢复、调度重构。
+
+**验收结果**　[实施记录](implementation/collaboration-flow-simplification-p6v.zh.md)列出 07 原 journal 对照、定向 race、真实 DSH 与受控平台的分轮数据。三次 worker 均在一次拒绝后用原 ID 修正 checkpoint。一轮交付抄短提交 ID 被安全拒绝，改用夹具工作区版本文件后单独复测通过。两轮 Lead 均在服务交接后收到第二条正式输入，显式合入和准确结果检查各一次，服务自行收尾。合入后不再查询结果，仍有重复 overview、错误 ID 和重复检查。不据此宣称整体效率提升。未改变实际平台写入、授权和恢复语义，未重跑 Scion／Hub 或切换日常服务。

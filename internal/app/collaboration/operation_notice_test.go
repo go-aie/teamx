@@ -162,7 +162,7 @@ func TestOperationNoticeCollaborationRoomAndAuthorizationIdentity(t *testing.T) 
 	if a == nil || !a.Matches(d, h.r.assignment.ID) {
 		t.Fatal("room grant not recognized", a)
 	}
-	if err := h.r.mergeAuthorization(); err != nil {
+	if err := h.r.mergeAuthorization("merge"); err != nil {
 		t.Fatal("room grant not accepted by merge admission", err)
 	}
 	legacy := *a

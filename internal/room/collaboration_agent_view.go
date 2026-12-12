@@ -1,44 +1,168 @@
 package room
 
 import (
+	"encoding/json"
 	"slices"
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 )
 
+// A replay may return a newer execution. Only summarize the receipt matching
+// this command and ID. The top-level guidance always describes current work.
+type collaborationWriteReceipt struct {
+	Action         string                    `json:"action"`
+	ID             string                    `json:"id"`
+	State          string                    `json:"state"`
+	Decision       string                    `json:"decision,omitempty"`
+	DeliveryID     string                    `json:"delivery_id,omitempty"`
+	AcceptanceID   string                    `json:"acceptance_id,omitempty"`
+	Stage          codeapi.VerificationStage `json:"stage,omitempty"`
+	MergeRequestID string                    `json:"merge_request_id,omitempty"`
+	Result         *codeapi.VersionRef       `json:"result,omitempty"`
+}
+
+func executionWriteReceipt(v collaboration.ExecutionView, action, id string) *collaborationWriteReceipt {
+	if id == "" || v.Error == "execution_persistence_unavailable" {
+		return nil
+	}
+	r := &collaborationWriteReceipt{Action: action, ID: id}
+	switch action {
+	case "acceptance":
+		for _, a := range v.Acceptances {
+			if a.ID == id {
+				r.State, r.Decision, r.DeliveryID = "saved", a.Decision, a.DeliveryID
+				if a.Subject != nil {
+					r.Stage, r.MergeRequestID = a.Subject.Stage, a.Subject.MergeRequestID
+				}
+				return r
+			}
+		}
+	case "merge":
+		for _, m := range v.CodeMerges {
+			if m.RequestID == id {
+				r.State, r.DeliveryID, r.AcceptanceID = string(m.State), m.DeliveryID, m.AcceptanceID
+				if m.State == codeapi.MergeApplied {
+					if !hasMergeResult(m) {
+						r.State = "unknown"
+					} else {
+						r.Result = m.Receipt.Result
+					}
+				}
+				return r
+			}
+		}
+	case "request_changes":
+		for _, t := range v.TechnicalRequests {
+			if t.ID == id {
+				r.State, r.DeliveryID, r.AcceptanceID = "saved", t.DeliveryID, t.AcceptanceID
+				return r
+			}
+		}
+	case "finish":
+		if f, ok := v.FinishReceipts[id]; ok {
+			r.DeliveryID, r.AcceptanceID = f.DeliveryID, f.AcceptanceID
+			switch {
+			case f.Superseded:
+				r.State = "superseded"
+			case f.Done:
+				r.State = "done"
+			default:
+				r.State = "saved"
+			}
+			return r
+		}
+	case "delivery":
+		for _, d := range v.DeliveryVersions {
+			if d.ID == id {
+				r.State, r.DeliveryID = "saved", id
+				return r
+			}
+		}
+	case "publish":
+		for _, p := range v.Publications {
+			if p.RequestID == id {
+				r.State = p.State
+				if p.State == "published" && p.Receipt == nil {
+					r.State = "unknown"
+				}
+				return r
+			}
+		}
+	case "review":
+		for _, c := range v.CodeReviews {
+			if c.RequestID == id {
+				r.State = c.State
+				if c.State == "saved" && c.Snapshot == nil {
+					r.State = "unknown"
+				}
+				return r
+			}
+		}
+	}
+	return nil
+}
+
+func hasMergeResult(m collaboration.MergeView) bool {
+	return m.State == codeapi.MergeApplied && m.Receipt != nil && m.Receipt.Result != nil && m.Receipt.Result.ID != ""
+}
+
 // Presentation only: HTTP, operator views and all durable receipts stay complete.
 // Keep current evidence, the explicitly requested operation and EVERY unresolved
 // operation. Older successful/superseded history is available through --detail.
 func compactCollaborationExecution(v collaboration.ExecutionView, operation string) any {
+	return agentExecutionView(v, "", operation)
+}
+
+func agentExecutionView(v collaboration.ExecutionView, action, operation string) any {
 	count := func(v collaboration.ExecutionView) int {
-		return len(v.DeliverySubmissions) + len(v.DeliveryVersions) + len(v.Acceptances) + len(v.Publications) + len(v.CodeReviews) + len(v.CodeMerges) + len(v.TechnicalRequests) + len(v.FinishReceipts)
+		return len(v.OperationNotices) + len(v.CodeTransitions) + len(v.DeliverySubmissions) + len(v.DeliveryVersions) + len(v.Acceptances) + len(v.Publications) + len(v.CodeReviews) + len(v.CodeMerges) + len(v.TechnicalRequests) + len(v.FinishReceipts)
 	}
 	before := count(v)
 	var refs collaboration.CodeReferences
 	if v.Guidance != nil {
 		refs = v.Guidance.CodeReferences
 	}
+	keepOperation := func(id string) bool { return id != "" && (id == operation || id == refs.OperationID) }
+	// Published approval prompts are historical after replacement or settled
+	// completion. Keep deferred, unrecognized and operator notices intact.
+	completed := v.Phase == "completed" && v.LocalSettled
+	v.OperationNotices = slices.DeleteFunc(slices.Clone(v.OperationNotices), func(n collaboration.OperationNotice) bool {
+		if n.Seq == 0 || n.Deferred || keepOperation(n.Key) || v.DeliveryID == "" || (n.Kind != "native_approval" && n.Kind != "final_authorization") {
+			return false
+		}
+		var basis collaborationOperationBasis
+		if json.Unmarshal([]byte(n.Basis), &basis) != nil || basis.DeliveryID == "" || basis.OriginalOperationID != "" || keepOperation(basis.DeliveryID) {
+			return false
+		}
+		return completed || basis.DeliveryID != v.DeliveryID
+	})
+	v.CodeTransitions = slices.DeleteFunc(slices.Clone(v.CodeTransitions), func(t collaboration.CodeTransitionView) bool {
+		if keepOperation(t.RequestID) || keepOperation(t.Basis.DeliveryID) || t.Basis.DeliveryID == "" || v.DeliveryID == "" || t.Basis.DeliveryID == v.DeliveryID {
+			return false
+		}
+		return t.State == "not_applied" || t.State == "applied" && t.Snapshot != nil
+	})
 	v.DeliverySubmissions = slices.DeleteFunc(slices.Clone(v.DeliverySubmissions), func(s collaboration.DeliverySubmissionView) bool {
-		return s.ID != operation && s.ID != v.DeliveryID && (s.State == "delivered" || s.State == "not_applied")
+		return !keepOperation(s.ID) && s.ID != v.DeliveryID && !keepOperation(s.OperationID) && (s.State == "delivered" || s.State == "not_applied")
 	})
 	publication := ""
 	if v.Delivery != nil {
 		publication = v.Delivery.PublicationID
 	}
 	v.DeliveryVersions = slices.DeleteFunc(slices.Clone(v.DeliveryVersions), func(d collaboration.DeliveryVersion) bool {
-		return d.ID != v.DeliveryID && d.ID != operation
+		return d.ID != v.DeliveryID && !keepOperation(d.ID)
 	})
 	v.Acceptances = slices.DeleteFunc(slices.Clone(v.Acceptances), func(a collaboration.Acceptance) bool {
-		return a.ID != refs.AcceptanceID && a.ID != v.CurrentAcceptanceID && a.ID != operation && (v.HandoffEvidence == nil || a.ID != v.HandoffEvidence.AcceptanceID)
+		return a.ID != refs.AcceptanceID && a.ID != v.CurrentAcceptanceID && !keepOperation(a.ID) && (v.HandoffEvidence == nil || a.ID != v.HandoffEvidence.AcceptanceID)
 	})
 	v.Publications = slices.DeleteFunc(slices.Clone(v.Publications), func(p collaboration.PublicationView) bool {
 		last := v.Publications[len(v.Publications)-1].RequestID
-		return p.RequestID != operation && p.RequestID != publication && p.RequestID != last && (p.State == "not_applied" || p.State == "published" && p.Receipt != nil)
+		return !keepOperation(p.RequestID) && p.RequestID != publication && p.RequestID != last && (p.State == "not_applied" || p.State == "published" && p.Receipt != nil)
 	})
 	v.CodeReviews = slices.DeleteFunc(slices.Clone(v.CodeReviews), func(r collaboration.ReviewView) bool {
 		last := v.CodeReviews[len(v.CodeReviews)-1].RequestID
-		return r.RequestID != refs.ReviewRequestID && r.RequestID != operation && r.PublicationID != publication && r.RequestID != last && (r.State == "not_applied" || r.State == "saved" && r.Snapshot != nil)
+		return r.RequestID != refs.ReviewRequestID && !keepOperation(r.RequestID) && r.PublicationID != publication && r.RequestID != last && (r.State == "not_applied" || r.State == "saved" && r.Snapshot != nil)
 	})
 	resultMerge := ""
 	for _, a := range v.Acceptances {
@@ -48,15 +172,18 @@ func compactCollaborationExecution(v collaboration.ExecutionView, operation stri
 	}
 	v.CodeMerges = slices.DeleteFunc(slices.Clone(v.CodeMerges), func(m collaboration.MergeView) bool {
 		last := v.CodeMerges[len(v.CodeMerges)-1].RequestID
-		return m.RequestID != refs.MergeRequestID && m.RequestID != operation && m.RequestID != resultMerge && m.RequestID != last && (m.State == codeapi.MergeRejected || m.State == codeapi.MergeApplied && m.Receipt != nil && m.Receipt.Result != nil)
+		if m.RequestID == refs.MergeRequestID || keepOperation(m.RequestID) || m.RequestID == resultMerge || m.RequestID == last || v.CodeCompletion != nil && m.RequestID == v.CodeCompletion.MergeRequestID {
+			return false
+		}
+		return m.State == codeapi.MergeRejected || hasMergeResult(m)
 	})
 	v.TechnicalRequests = slices.DeleteFunc(slices.Clone(v.TechnicalRequests), func(r collaboration.TechnicalRequest) bool {
-		return r.ID != v.TechnicalID && r.ID != operation && r.Seq != 0
+		return r.ID != v.TechnicalID && !keepOperation(r.ID) && r.Seq != 0
 	})
 	if v.FinishReceipts != nil {
 		receipts := make(map[string]collaboration.FinishReceipt)
 		for id, r := range v.FinishReceipts {
-			if id == refs.OperationID || id == operation || r.DeliveryID == v.DeliveryID || !r.Done && !r.Superseded {
+			if keepOperation(id) || !r.Superseded && (r.DeliveryID == v.DeliveryID || !r.Done) {
 				receipts[id] = r
 			}
 		}
@@ -64,12 +191,27 @@ func compactCollaborationExecution(v collaboration.ExecutionView, operation stri
 	}
 	history := ""
 	if count(v) < before {
-		history = "Older successful/superseded history omitted. Use collaboration status --assignment " + v.Assignment.ID + " --detail only if an exact required prior operation is missing."
+		history = "Older history: collaboration status --assignment " + v.Assignment.ID + " --detail"
 	}
 	return struct {
+		Receipt             *collaborationWriteReceipt       `json:"receipt,omitempty"`
+		Guidance            *collaboration.ExecutionGuidance `json:"guidance,omitempty"`
+		Revision            uint64                           `json:"revision"`
+		Phase               string                           `json:"phase"`
+		Paused              bool                             `json:"paused"`
+		LocalSettled        bool                             `json:"local_settled"`
+		Error               string                           `json:"error,omitempty"`
+		DeliveryID          string                           `json:"delivery_id,omitempty"`
+		DeliveryDigest      string                           `json:"delivery_digest,omitempty"`
+		CurrentAcceptanceID string                           `json:"current_acceptance_id,omitempty"`
 		collaboration.ExecutionView
 		History string `json:"history,omitempty"`
-	}{v, history}
+	}{
+		Receipt: executionWriteReceipt(v, action, operation), Guidance: v.Guidance, Revision: v.Revision,
+		Phase: v.Phase, Paused: v.Paused, LocalSettled: v.LocalSettled, Error: v.Error,
+		DeliveryID: v.DeliveryID, DeliveryDigest: v.DeliveryDigest, CurrentAcceptanceID: v.CurrentAcceptanceID,
+		ExecutionView: v, History: history,
+	}
 }
 
 // The worker need not transport intermediate references or the accepted input.

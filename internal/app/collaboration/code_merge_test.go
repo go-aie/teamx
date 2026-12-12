@@ -388,8 +388,15 @@ func TestCodeMergeLostResponseSaveAndReadOnlyRecovery(t *testing.T) {
 			if err := h.r.Merge(t.Context(), "merge-one", codeReviewer(h), revision, input); err == nil {
 				t.Fatal("uncertain replay accepted")
 			}
-			if err := h.r.Merge(t.Context(), "replacement", codeReviewer(h), h.r.Snapshot().Revision, input); err == nil || v.writes.Load() != writes {
+			err := h.r.Merge(t.Context(), "replacement", codeReviewer(h), h.r.Snapshot().Revision, input)
+			if err == nil || v.writes.Load() != writes {
 				t.Fatal("unknown write replayed", err)
+			}
+			if kind == "unknown" || kind == "pending" {
+				var d *Diagnostic
+				if !errors.As(err, &d) || d.OperationID != "merge-one" || d.Outcome != kind || len(h.r.Snapshot().CodeMerges) != 1 {
+					t.Fatal("replacement lost the original unresolved intent", err)
+				}
 			}
 			h.r.mu.Lock()
 			h.fail = nil
@@ -415,7 +422,7 @@ func TestCodeMergeLostResponseSaveAndReadOnlyRecovery(t *testing.T) {
 				}
 				h.a.ended.Store(true)
 			}
-			err := h.r.Recover(t.Context())
+			err = h.r.Recover(t.Context())
 			wantRecovered := kind == "lost-response" || kind == "lost-save"
 			if wantRecovered && err != nil || !wantRecovered && err == nil {
 				t.Fatal(kind, err)
