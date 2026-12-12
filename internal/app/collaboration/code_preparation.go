@@ -68,7 +68,7 @@ func (r *Runner) publishCodeAdmission() {
 		a.observed = r.record.Authority.ObservedAt
 		a.grantUntil = r.record.Authority.ValidUntil
 	}
-	a.coding = r.record.codingPhaseAllowed() && r.record.unresolvedMerge() == nil && r.record.appliedMerge() == nil && !r.record.publicationPending() && !r.record.StopRequested && r.record.ControlPending == "" && r.record.PendingID == "" && p != nil && p.State == "prepared" && p.Receipt != nil && r.record.HandoffSeq != 0 && !r.record.reviewPending() && !r.record.codeTransitionPending() && (r.record.TechnicalID == "" || r.record.TechnicalRequests[len(r.record.TechnicalRequests)-1].Seq != 0) && r.codeAllowed()
+	a.coding = !r.record.submissionOwnsCoding() && r.record.codingPhaseAllowed() && r.record.unresolvedMerge() == nil && r.record.appliedMerge() == nil && !r.record.publicationPending() && !r.record.StopRequested && r.record.ControlPending == "" && r.record.PendingID == "" && p != nil && p.State == "prepared" && p.Receipt != nil && r.record.HandoffSeq != 0 && !r.record.reviewPending() && !r.record.codeTransitionPending() && (r.record.TechnicalID == "" || r.record.TechnicalRequests[len(r.record.TechnicalRequests)-1].Seq != 0) && r.codeAllowed()
 	r.admission.Store(a)
 }
 func (r *Runner) acceptAuthority(o taskapi.AuthorityObservation) error {
@@ -420,6 +420,9 @@ func (r *Runner) handoffCode(ctx context.Context, task taskapi.Task, resume bool
 	r.mu.Unlock()
 	if err != nil {
 		return err
+	}
+	if r.Snapshot().submissionOwnsCoding() {
+		return nil
 	}
 	if err = r.host.Start(ctx); err != nil {
 		r.blockCode("code_start_failed")

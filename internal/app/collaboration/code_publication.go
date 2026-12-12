@@ -56,8 +56,10 @@ func (r *Runner) publicationMatches(p CodePublication) bool {
 	return r.preparationMatches(prep) && prep.Receipt != nil && p.Assignment == r.assignment && p.Bindings == c.Bindings && p.BindingID == c.BindingID && p.Request.Directory == c.Directory && p.Request.Branch == prep.Request.Branch && p.Request.ExpectedHead.Repository == c.Bindings.Repository.Repository && codeText(p.Request.ExpectedHead.ID)
 }
 
-// Publish runs on the original Runner and shares its cancellable code I/O slot.
-// Maintenance retains PendingID; pause/stop cancel and physically join this I/O.
+// Publish is the reusable publication step. Call without mu or controlMu held.
+// It compares original receipts before current admission, saves the exact new
+// request under mu, then hands that lock to publicationIO. Maintenance retains
+// PendingID; pause/stop cancel and physically join the shared code I/O slot.
 func (r *Runner) Publish(ctx context.Context, id string, worker identity.MemberIdentity, revision uint64, input PublishInput) error {
 	r.mu.Lock()
 	if r.definition.CodePolicy == nil || r.host.Code == nil {
@@ -85,12 +87,16 @@ func (r *Runner) Publish(ctx context.Context, id string, worker identity.MemberI
 		}
 		return publicationUnknown(id, codeapi.ErrOutcomeUnknown)
 	}
+	if !r.deliveryStepAllowed(ctx, id, "publication") {
+		r.mu.Unlock()
+		return submissionBusy(id)
+	}
 	if revision == 0 || revision != r.record.Revision {
 		err := codeRevisionRejected(revision, r.record.Revision, id)
 		r.mu.Unlock()
 		return err
 	}
-	if !codeText(id) || r.record.idUsed(id) || !r.record.codingPhaseAllowed() || !r.active() || !r.codeAllowed() || r.record.publicationPending() || r.record.reviewPending() || r.record.codeTransitionPending() || r.preparationDone != nil || len(r.record.CodePublications) >= 32 || input.ExpectedHead.Repository != r.host.Code.Bindings.Repository.Repository || !codeText(input.ExpectedHead.ID) || !r.preparationMatches(r.record.CodePreparation) || r.record.CodePreparation.Receipt == nil {
+	if !codeText(id) || r.record.operationIDUsed(id) || !r.record.codingPhaseAllowed() || !r.active() || !r.codeAllowed() || r.record.publicationPending() || r.record.reviewPending() || r.record.codeTransitionPending() || r.preparationDone != nil || len(r.record.CodePublications) >= 32 || input.ExpectedHead.Repository != r.host.Code.Bindings.Repository.Repository || !codeText(input.ExpectedHead.ID) || !r.preparationMatches(r.record.CodePreparation) || r.record.CodePreparation.Receipt == nil {
 		r.mu.Unlock()
 		return codeapi.ErrConflict
 	}
@@ -133,27 +139,7 @@ func (r *Runner) publicationIO(ctx context.Context, index int, inspect bool) err
 		}
 	}
 	if !inspect && err == nil {
-		facts, check := r.facts.ReadScope(use, taskapi.Scope{Root: r.definition.Root, Limit: MaxTasks})
-		var task taskapi.Task
-		if check == nil {
-			task, check = r.codeScopeCheck(facts)
-		}
-		if check == nil {
-			check = r.checkCodeDependencies(task)
-		}
-		var grant taskapi.AuthorityObservation
-		if check == nil {
-			grant, check = r.host.Code.Authority.Observe(use, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: r.Snapshot().Claim})
-		}
-		r.mu.Lock()
-		if check == nil {
-			check = r.acceptAuthority(grant)
-		}
-		if check == nil && (use.Err() != nil || r.record.ControlRevision != control || r.record.StopRequested || r.record.Paused || r.externallyPaused.Load() || r.record.ControlPending != "" || r.record.PendingID != "" || r.record.Phase == "blocked") {
-			check = codeapi.ErrConflict
-		}
-		r.mu.Unlock()
-		if check != nil {
+		if check := r.checkCodeWriteAdmission(use, control); check != nil {
 			err = errors.Join(codeapi.ErrNotApplied, check)
 		}
 	}
@@ -239,6 +225,41 @@ func (r *Runner) publicationIO(ctx context.Context, index int, inspect bool) err
 		return publicationUnknown(p.Request.RequestID, err)
 	}
 	return nil
+}
+
+// Shared by publication and Review immediately before native writing. Caller
+// owns the code I/O slot but holds neither mu nor controlMu. Source/dependency
+// reads and original authority observation run unlocked; mu then protects the
+// final control-generation check. This never acquires replacement authority.
+func (r *Runner) checkCodeWriteAdmission(ctx context.Context, control uint64) error {
+	// Submitted work is sealed after original tools settle. Check the exact
+	// local version inside the original cancellable I/O slot before any write.
+	if _, ok := ctx.Value(deliveryStepKey{}).(deliveryStep); ok {
+		if err := r.checkSubmissionWorkspace(ctx); err != nil {
+			return err
+		}
+	}
+	facts, err := r.facts.ReadScope(ctx, taskapi.Scope{Root: r.definition.Root, Limit: MaxTasks})
+	var task taskapi.Task
+	if err == nil {
+		task, err = r.codeScopeCheck(facts)
+	}
+	if err == nil {
+		err = r.checkCodeDependencies(task)
+	}
+	var grant taskapi.AuthorityObservation
+	if err == nil {
+		grant, err = r.host.Code.Authority.Observe(ctx, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: r.Snapshot().Claim})
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err == nil {
+		err = r.acceptAuthority(grant)
+	}
+	if err == nil && (ctx.Err() != nil || r.record.ControlRevision != control || r.record.StopRequested || r.record.Paused || r.externallyPaused.Load() || r.record.ControlPending != "" || r.record.PendingID != "" || r.record.Phase == "blocked") {
+		err = codeapi.ErrConflict
+	}
+	return err
 }
 
 func (r *Runner) reconcilePublications(ctx context.Context) error {

@@ -159,6 +159,9 @@ func (r *Runner) inspectCodeCandidate(ctx context.Context, e Execution, action t
 }
 
 func (r *Runner) codeTechnicalSafety(id string) error {
+	if r.record.HasActiveDeliverySubmission() {
+		return submissionBusy(id)
+	}
 	if err := r.technicalSafety(id); err != nil {
 		return err
 	}
@@ -217,6 +220,9 @@ func (r *Runner) acceptCode(ctx context.Context, id, by string, revision uint64,
 			d.OperationID = id
 		}
 		return err
+	}
+	if r.preparationDone != nil {
+		return rejected(codeapi.ErrConflict, ReasonOperationPending, "operation_id", "The original code I/O owner is inspecting this Assignment. No acceptance has been saved by this call. Wait for that read to finish, then reassess the same exact evidence and original request; do not create replacement IDs.", id)
 	}
 	before := cloneExecution(r.record)
 	use, finish, err := r.codeInspection(ctx)

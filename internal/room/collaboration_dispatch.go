@@ -468,7 +468,11 @@ func (m *roomManager) advanceCollaborationAutomatic(ctx context.Context, id Room
 			loop.automaticAfter = r.AssignmentID()
 		}
 		step, stop := context.WithTimeout(use, collaborationAutomaticStepBudget)
-		if r.AutomaticSubtask() {
+		if before.HasActiveDeliverySubmission() {
+			err = r.AdvanceDeliverySubmission(step)
+		} else if err = r.NotifyDeliverySubmission(step); err != nil {
+			// The original input owner retries its idempotent notification.
+		} else if r.AutomaticSubtask() {
 			err = r.AdvanceAutomatic(step)
 		} else {
 			// Strict tasks and final integration need fresh native facts too.
@@ -479,7 +483,7 @@ func (m *roomManager) advanceCollaborationAutomatic(ctx context.Context, id Room
 		stop()
 		result = errors.Join(result, err)
 		after := r.Snapshot()
-		if err == nil && (before.Phase != after.Phase || before.FinishID != after.FinishID || len(before.CodeMerges) != len(after.CodeMerges)) {
+		if err == nil && ((before.HasActiveDeliverySubmission() && before.Revision != after.Revision) || before.Phase != after.Phase || before.FinishID != after.FinishID || len(before.CodeMerges) != len(after.CodeMerges)) {
 			m.mu.Lock()
 			m.wakeCollaborationDispatchLocked(id)
 			m.mu.Unlock()

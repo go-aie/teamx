@@ -135,6 +135,11 @@ func (r *Runner) reviewMatches(v CodeReview) bool {
 	}
 	return false
 }
+
+// Review is the reusable Review step. Call without mu or controlMu held.
+// Original ID/revision/input comparison precedes new admission. A new request
+// binds the selected publication and original Review before saving pending;
+// reviewIO consumes mu and uses the same I/O slot as publication and delivery.
 func (r *Runner) Review(ctx context.Context, id string, worker identity.MemberIdentity, revision uint64, input ReviewInput) error {
 	r.mu.Lock()
 	if r.definition.CodePolicy == nil || r.host.Code == nil || r.host.Code.Reviews == nil {
@@ -170,12 +175,16 @@ func (r *Runner) Review(ctx context.Context, id string, worker identity.MemberId
 		r.mu.Unlock()
 		return err
 	}
+	if !r.deliveryStepAllowed(ctx, id, "review") {
+		r.mu.Unlock()
+		return submissionBusy(id)
+	}
 	if revision == 0 || revision != r.record.Revision {
 		err := codeRevisionRejected(revision, r.record.Revision, id)
 		r.mu.Unlock()
 		return err
 	}
-	if !codeText(id) || r.record.idUsed(id) || !r.active() || !r.record.codingPhaseAllowed() || !r.codeAllowed() || r.record.publicationPending() || r.record.reviewPending() || r.record.codeTransitionPending() || r.preparationDone != nil || len(r.record.CodeReviews) >= 32 || !codeText(input.PublicationID) || !boundedText(input.Title, 512) || !boundedText(input.Body, 16384) {
+	if !codeText(id) || r.record.operationIDUsed(id) || !r.active() || !r.record.codingPhaseAllowed() || !r.codeAllowed() || r.record.publicationPending() || r.record.reviewPending() || r.record.codeTransitionPending() || r.preparationDone != nil || len(r.record.CodeReviews) >= 32 || !codeText(input.PublicationID) || !boundedText(input.Title, 512) || !boundedText(input.Body, 16384) {
 		r.mu.Unlock()
 		return codeapi.ErrConflict
 	}
@@ -242,7 +251,7 @@ func (r *Runner) reviewIO(ctx context.Context, index int, inspect bool) error {
 		}
 	}
 	if err == nil && !inspect {
-		err = r.checkReviewWriteAdmission(use, control)
+		err = r.checkCodeWriteAdmission(use, control)
 	}
 	if err != nil && !inspect {
 		err = errors.Join(codeapi.ErrNotApplied, err)
@@ -354,31 +363,4 @@ func (r *Runner) reconcileReviews(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-// Recheck source facts and the original bounded grant immediately before a
-// Review mutation. Reads remain outside Runner/control locks; cancellation and
-// later controls win before admission, without a replacement acquire.
-func (r *Runner) checkReviewWriteAdmission(ctx context.Context, control uint64) error {
-	facts, err := r.facts.ReadScope(ctx, taskapi.Scope{Root: r.definition.Root, Limit: MaxTasks})
-	var task taskapi.Task
-	if err == nil {
-		task, err = r.codeScopeCheck(facts)
-	}
-	if err == nil {
-		err = r.checkCodeDependencies(task)
-	}
-	var grant taskapi.AuthorityObservation
-	if err == nil {
-		grant, err = r.host.Code.Authority.Observe(ctx, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: r.Snapshot().Claim})
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if err == nil {
-		err = r.acceptAuthority(grant)
-	}
-	if err == nil && (ctx.Err() != nil || r.record.ControlRevision != control || r.record.StopRequested || r.record.Paused || r.externallyPaused.Load() || r.record.ControlPending != "" || r.record.PendingID != "" || r.record.Phase == "blocked") {
-		err = codeapi.ErrConflict
-	}
-	return err
 }

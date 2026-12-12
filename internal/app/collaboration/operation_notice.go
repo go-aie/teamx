@@ -38,7 +38,7 @@ type NoticeAction struct {
 }
 
 func (e Execution) validateNotices() error {
-	if (len(e.OperationNotices) > 0 || len(e.NoticeActions) > 0) && e.Version != 3 || len(e.OperationNotices) > 64 || len(e.NoticeActions) > 128 {
+	if (len(e.OperationNotices) > 0 || len(e.NoticeActions) > 0) && e.Version < 3 || len(e.OperationNotices) > 64 || len(e.NoticeActions) > 128 {
 		return taskapi.ErrInvalid
 	}
 	keys := map[string]bool{}
@@ -100,7 +100,9 @@ func (r *Runner) SaveOperationNotice(n OperationNotice) error {
 			return nil
 		}
 	}
-	r.record.Version = 3
+	if r.record.Version < 3 {
+		r.record.Version = 3
+	}
 	r.record.OperationNotices = append(r.record.OperationNotices, n)
 	if err := r.saveFreshness(); err != nil {
 		r.record = before

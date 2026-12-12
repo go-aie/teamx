@@ -568,7 +568,7 @@ func (m *roomManager) serveCollaboration(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		result, err = m.controlCollaboration(req)
-	case "/v1/collaboration/merge", "/v1/collaboration/review", "/v1/collaboration/acceptance", "/v1/collaboration/request_changes", "/v1/collaboration/pause", "/v1/collaboration/continue", "/v1/collaboration/reconcile", "/v1/collaboration/start", "/v1/collaboration/status", "/v1/collaboration/checkpoint", "/v1/collaboration/delivery", "/v1/collaboration/publish", "/v1/collaboration/finish", "/v1/collaboration/stop":
+	case "/v1/collaboration/merge", "/v1/collaboration/review", "/v1/collaboration/acceptance", "/v1/collaboration/request_changes", "/v1/collaboration/pause", "/v1/collaboration/continue", "/v1/collaboration/reconcile", "/v1/collaboration/start", "/v1/collaboration/status", "/v1/collaboration/checkpoint", "/v1/collaboration/submit_delivery", "/v1/collaboration/delivery", "/v1/collaboration/publish", "/v1/collaboration/finish", "/v1/collaboration/stop":
 		var req collaborationExecutionRequest
 		if !decodeToolRequest(w, r, &req) {
 			return

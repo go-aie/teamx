@@ -1,0 +1,119 @@
+package room
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration"
+)
+
+func TestCollaborationSubmissionAuthenticatedCLIAndBackground(t *testing.T) {
+	m, svc, req, backend := collaborationCodeInputFixtureVersion(t, 4)
+	_, env := collaborationDiagnosticEndpoint(t, m, svc, req.Caller, nil)
+	r := svc.collaborationExecution(req.AssignmentID)
+	input := collaboration.DeliverySubmissionInput{Commit: backend.commit, Changes: []string{"one.txt"}, VerificationRefs: []string{"actual fixture author report"}, Unverified: []string{"actual unresolved item"}}
+	input.Review.Title, input.Review.Body = "Actual change", "Actual evidence"
+	body, _ := json.Marshal(input)
+	revision := r.Snapshot().Revision
+	args := []string{"submit_delivery", "--assignment", req.AssignmentID, "--id", "submission", "--revision", strconv.FormatUint(revision, 10), "--input", "-"}
+	var out bytes.Buffer
+	if err := runCollaborationCLI(t.Context(), args, bytes.NewReader(body), &out, io.Discard, func(k string) string { return env[k] }); err != nil {
+		t.Fatal(err, out.String())
+	}
+	var result map[string]any
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil || result["state"] != "processing" || result["submission_id"] != "submission" || result["assignment"] != req.AssignmentID || result["owner"] != "service" {
+		t.Fatal(err, out.String())
+	}
+	for _, key := range []string{"publications", "code_reviews", "input", "delivery"} {
+		if _, present := result[key]; present {
+			t.Fatal("copied intermediate records", out.String())
+		}
+	}
+	backend.mu.Lock()
+	writes := backend.published
+	backend.mu.Unlock()
+	if writes != 0 || r.Admitted() {
+		t.Fatal("HTTP wrote or reopened worker")
+	}
+	// An old command cannot bypass the accepted business intent, even with the
+	// exact reserved child ID. Status itself never advances it.
+	q := req
+	q.OperationID = "legacy"
+	q.ExpectedRevision = r.Snapshot().Revision
+	q.PublishCommit = &backend.commit
+	w := managerHTTP(m, "/v1/collaboration/publish", q)
+	if w.Code != http.StatusConflict {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	for range 2 {
+		q := req
+		w = managerHTTP(m, "/v1/collaboration/status", q)
+		if w.Code != http.StatusOK {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	if len(r.Snapshot().CodePublications) != 0 {
+		t.Fatal("read advanced submission")
+	}
+	backend.mu.Lock()
+	backend.submissionReady = true
+	backend.mu.Unlock()
+	for i := 0; i < 100 && r.Snapshot().DeliveryID == ""; i++ {
+		if err := m.advanceCollaborationAutomatic(t.Context(), req.RoomIdentity, &collaborationDispatcher{}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	e := r.Snapshot()
+	if e.DeliveryID != "submission" || e.Delivery.Commit != backend.commit || e.Delivery.Base != backend.base || len(e.Delivery.Unverified) != 1 {
+		t.Fatal(e.View())
+	}
+	out.Reset()
+	if err := runCollaborationCLI(t.Context(), args, bytes.NewReader(body), &out, io.Discard, func(k string) string { return env[k] }); err != nil {
+		t.Fatal(err)
+	}
+	if json.Unmarshal(out.Bytes(), &result) != nil || result["state"] != "delivered" || result["delivery_id"] != "submission" {
+		t.Fatal(out.String())
+	}
+	backend.mu.Lock()
+	defer backend.mu.Unlock()
+	if backend.published != 1 || backend.created != 1 {
+		t.Fatal("retry wrote", backend.published, backend.created)
+	}
+}
+func TestCollaborationSubmissionWireAndOfflineHelp(t *testing.T) {
+	raw := `{"submission":{"commit":"exact","changes":["one"],"verification_refs":["actual"],"review":{"title":"One","body":"Actual"}}}`
+	var req, back collaborationExecutionRequest
+	if err := json.Unmarshal([]byte(raw), &req); err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(req)
+	if err != nil || json.Unmarshal(wire, &back) != nil || back.Submission == nil || back.Submission.Commit != "exact" {
+		t.Fatal(err, string(wire))
+	}
+	help, ok := collaborationHelpText("submit_delivery")
+	for _, text := range []string{"--revision", "End this worker turn", "supersedes_delivery_id", "Legacy executions", "unknown", "publication_id"} {
+		if !ok || !strings.Contains(strings.ToLower(help), strings.ToLower(text)) {
+			t.Fatal("missing guidance", text)
+		}
+	}
+	if !strings.Contains(collaborationWorkerInstructions, "submit_delivery --help") || !strings.Contains(unifiedAgentGuide(), "submit_delivery --help") {
+		t.Fatal("new normal entry missing")
+	}
+	for _, bad := range []string{
+		`{"commit":"exact","publication_id":"forbidden","review":{"title":"One","body":"Actual"}}`,
+		`{"commit":"exact","review":{"title":"One","body":"Actual","publication_id":"forbidden"}}`,
+	} {
+		// Invalid CLI shape is rejected before identity/network discovery.
+		err := runCollaborationCLI(t.Context(), []string{"submit_delivery", "--assignment", "assignment", "--id", "submission", "--revision", "1", "--input", "-"}, strings.NewReader(bad), io.Discard, io.Discard, func(string) string { return "" })
+		if err == nil || !strings.Contains(err.Error(), "unknown field") {
+			t.Fatal("accepted mechanical refs", err)
+		}
+	}
+}

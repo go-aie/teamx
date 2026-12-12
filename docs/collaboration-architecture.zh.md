@@ -1,0 +1,169 @@
+# Collaboration 架构与流程
+
+Collaboration 将一组有依赖的原生任务组织为一个协作 Room：Lead 面向用户协调，worker 在独立 Workspace 执行，后端负责派发、执行权维护、交付回执与结清。模型回合仍走 `Room → MemberAgent → Backend / Session → DSH`。
+
+本文是当前源码的核心阅读入口，覆盖后端、Agent 上下文和工具协议。部署是否支持某种任务／代码来源，以实际能力预检为准；阶段验收与已部署版本另行核对。日常入口见[会话使用](conversations.zh.md)和 [Scion 使用指南](scion.zh.md)。
+
+## 1. 分层与事实归属
+
+```mermaid
+flowchart TD
+    UI[用户界面 / 来源会话 Agent] --> API[Room HTTP / collaboration CLI]
+    API --> Host[Room manager：身份、配置、持久化、生命周期]
+    Host --> Core[Collaboration：派发决策、Runner、交付与恢复协议]
+    Core -->|ExecutionHost| Runtime[MemberAgent / 输入 owner / Session / DSH]
+    Core -->|taskapi / codeapi| Adapter[选定平台适配器]
+    Adapter --> Call[账号 Call / Workspace / 原生 CLI]
+    Host --> View[Progress / overview / status / UI 投影]
+```
+
+| 层与入口 | 负责什么 |
+| --- | --- |
+| [`internal/app/collaboration`](../internal/app/collaboration/state.go) | 冻结范围、Assignment、候选筛选、每项执行的 Runner、交付／验收／合入／完成协议；通过注入的能力访问宿主 |
+| [`taskapi`](../internal/app/collaboration/taskapi/tasks.go) / [`codeapi`](../internal/app/collaboration/codeapi/repository.go) | 任务事实、执行责任、版本、仓库与 Review 合同；本身不管理账号或持久化 |
+| [`internal/room/collaboration*.go`](../internal/room/collaboration.go) | 校验来源和调用者，创建 Room／成员，保存记录，装配 Runner、账号和 Workspace，发布定向输入及用户操作卡片 |
+| [`platforms.Catalog`](../internal/app/platforms/collaboration.go) | 按构建选入任务、仓库和 Review 能力；构造目录本身不连接账号或启动维护 |
+| [Scion 适配](../internal/app/builtinplatforms/scion/collaboration_code.go) | 将通用合同映射到 Scion 原生任务、认领、仓库与 Review；调用复用既有账号 Call 和固定 CLI |
+| [Room / Agent 运行时](room-architecture.zh.md) | 公共消息、定向可见性、正式输入消费、回合名额、Session／工具取消与物理结清；Collaboration 不另建模型执行器 |
+
+原生平台拥有任务正文、依赖、业务状态与执行责任；TeamX 拥有本次协作范围、控制意愿、任务到成员的关联及本地回执。Progress 是这些事实的只读聚合，不是另一份持久任务状态，也不授予执行权。浏览器查看与 `overview/status` 不负责推进任务；来源刷新、维护和自动步骤由保留的后台 owner 执行。
+
+代码流程分别绑定任务源、仓库源和 Review 源，不把任务 scope 当仓库 ID。每次外部调用重新进入账号 Call，不把已经结束的账号访问对象保存在 Runner 中。具备某个平台工具，不代表已具备完整协作流程；完整启动还要验证选定组合的执行责任、目标保护、安全完成、Workspace 和权限合同。
+
+## 2. 身份、持久化与生命周期
+
+| 对象 | 含义与边界 |
+| --- | --- |
+| `Definition` | 创建时冻结的原始来源消息引用、任务根、任务集合、最终集成任务、Lead、并发数、分支／操作范围和可选 `CodePolicy` |
+| `TaskRef` | `provider + instance + scope + native_id`；不是查询条件，也不是 Assignment ID |
+| `Assignment` | 一次任务承接及其准确 worker 身份；新任务使用新的 AgentID／MembershipID 和独立工作副本 |
+| `Execution` / `Runner` | Assignment 的持久执行责任／运行协调器：执行权、依赖版本、交接、交付、验收、原操作回执与恢复 |
+| `WorkID` / Session generation / turn | 既有输入续办、Session 代际和模型回合；都不能替代任务或 Assignment 身份 |
+| operation ID / `revision` | 一次稳定操作及所属记录版本；技术操作的 execution revision 与人工控制的 control revision 分开使用 |
+
+一个协作 Room 恰有一个 `lead`，执行成员为 `worker`；普通成员为 `conversation`，类别来自保存的配置。默认工作并发为 3，可配置 1—31；Lead 不占工作名额，但占 Room 成员总额度。并发上限之外仍受成员容量、平台 WIP 和执行资源限制。
+
+未归档的 Assignment 占用名额，包括准备、等待答复、交付后评审、停止结清和结果未知。`submitted` 仅表示作者本轮编码结束，责任及名额仍保留。只有责任已结束并确认 `LocalSettled`，才能归档、移出活动成员并释放名额；历史身份、交付和消息仍保留。[生命周期判断](../internal/app/collaboration/lifecycle.go)分别表达 `CodingEnded`、`BusinessCompleted`、`CanArchive`，不能统一当作“任务完成”。
+
+主要记录由 Room Store 保存：
+
+| 位置 | 保存内容 |
+| --- | --- |
+| `collaboration-startups/<id>.json`（Store 根下） | 原启动卡片、选择、确认与启动状态 |
+| `rooms/<room>/room-config.json` | 冻结的协作定义、角色、模型、身份与 Workspace 配置 |
+| `rooms/<room>/collaboration/members.json` | 准备／退役事务及 Assignment 与成员的关联 |
+| `rooms/<room>/collaboration/control.json` | 原发起人、派发／暂停／结束意愿、控制回执与 Epic 准备记录 |
+| `rooms/<room>/collaboration/executions/<assignment>.json` | Execution、交付版本、技术结论、原生操作与结清回执 |
+| `rooms/<room>/collaboration/claims/<assignment>/…` | 服务私有的原生责任记录；不提供给模型或公共投影 |
+
+正式输入、问题、Room 消息、Session 和 Workspace 继续保存在各自 owner 的记录中，不复制到新的协作账本。实际目录以当前 Store 根为准，见[存储架构](storage-architecture.zh.md)。
+
+## 3. 从发起到完成
+
+### 发起与派发
+
+1. **确认启动意图。** 用户在私信或普通 Room 明确要求协作。来源 Agent 用 `collaboration launch`，`plan` 仅为可选只读预览。默认返回启动卡片，用户调整后开始；仅显式要求按默认设置直接开始时才使用 `start_immediately`。缺少账号或任务信息时沿原卡片／选择流程补齐。
+2. **预检并冻结。** 后端从保存的原人类消息绑定发起人，核对任务集合、依赖、最终集成任务、账号、仓库、模型与工具。完整代码流程额外预检三类绑定和闭环能力，不能因某一步可用而放行全部流程。
+3. **创建关联 Room。** 保存来源引用、通用或显式选择的角色及执行配置，准备 Workspace 和 Lead；代码模式按原启动意图准备专属 Epic 分支。`dispatch_enabled` 表示已允许派发；来源收到链接后结束本轮，后续进展与决策留在协作 Room。
+4. **后台选择候选。** [Room dispatcher](../internal/room/collaboration_dispatch.go)按定时／唤醒循环统一刷新选定范围和 native ready 事实。[候选决策](../internal/app/collaboration/dispatch.go)检查观察完整性、新鲜度、已占用／停止任务、平台认领和容量；父子层级不替代 `blocked_by` 依赖。
+5. **建立执行。** 依赖必须有已确认的准确版本，代码依赖还要求相应合入与结清依据。宿主先持久准备 Assignment／成员，再装配 Runner、取得原生执行责任、准备准确基线，发布 `assignment_ready` 定向输入。worker 沿正式输入和既有 MemberAgent 回合执行；后端持续维护责任，不依赖页面在线。
+
+### 工作与交付
+
+worker 读取任务正文、验收要求、仓库指令、初始基线、依赖版本和操作范围，在自己的 Workspace 工作。`checkpoint` 记录实际进展或等待原因；模型 idle、回合结束和心跳都不证明业务完成。
+
+无 `CodePolicy` 的任务沿 `TaskFacts / TaskClaims / TaskDeliveries` 合同认领、检查点、交付核对和完成；仅发布任务分支不等于合入目标分支。显式 `CodePolicy` 使用受管代码流程：
+
+```text
+专属 Epic 分支与准确任务基线
+  → worker 实现／测试／commit
+  → submit_delivery：保存准确 commit、真实作者报告和 Review 正文，worker 结束回合
+  → 后端分轮 publish → review → delivery，复用原步骤与准确回执
+      （原工具／Session 结清后才推进；processing 不表示已交付）
+      ├─ auto 普通子任务：后端交接、合入、核对实际结果、完成与结清
+      └─ lead_review 子任务 / 两档最终集成：Lead 独立验收流程（见下表）
+  → 原生任务完成 + 本地结清 → 归档 → 下游任务准入
+```
+
+| 环节 | `auto` 普通子任务 | `lead_review` 子任务及所有最终集成任务 |
+| --- | --- | --- |
+| 交付依据 | 绑定准确 commit 的作者检查：有必需通过项、全部必需项通过、无失败项及未验项 | 保存真实交付、测试证据和全部未验项，交由 Lead 处理 |
+| Review 交接 | 后端 `automatic_submit`，停止作者编码、结清本地执行并保留原责任 | Lead 保存 `ready_for_review` 作者版本结论，再用 `finish action=submit` 交接；这一步不要求最终目标授权 |
+| 合入前 | 后端按作者报告和平台事实推进，不生成独立技术 acceptance | 交接后 Lead 独立核验准确作者版本及原未验项，保存 `accepted`；复用仍有效的结论 |
+| 合入 | 后端 `automatic_merge`，重查原授权、原生门禁及执行责任 | Lead 用受管 `merge`；最终目标缺权限时，由原人类在协作 Room 授权 |
+| 合入后 | 后端核对原合入回执、准确结果与目标包含关系，`automatic_finish`；不声称独立测试 | Lead 独立验证实际 merge result，保存对应结论，再 `finish` 完成原生任务并结清 |
+
+普通子任务从专属任务分支合入本次 Epic，最终集成任务合入冻结的目标分支。新代码策略默认 `auto`；保存的旧策略保留原语义。最终集成始终使用独立验证。正常自动路径中，Lead 等最终 worker 正式交付后再验证最终候选及其合入结果，不逐项测试普通子任务，也不提前把 Epic 基线测试当最终验证。
+
+新代码执行使用 Execution v4，将有界 `DeliverySubmission` 存在原 Execution 中，完成进度由原 publication／Review／DeliveryVersion 回执推导。每轮最多执行一个有副作用的子步骤；未知写入仍由原 operator 只读核对，不能换 ID 重发。旧执行、冻结角色和已恢复 Session 保留原路径，不自动迁移。详见 [P2 实施记录](implementation/collaboration-flow-simplification-p2.zh.md)。
+
+两档都保留真实 Review、原生 required checks／approval、执行责任和用户授权检查。技术结论、原生平台批准、最终目标授权是不同事实：普通同意消息不替代批准；原始 `approved=false` 或 optional check 未通过，也不能自行解释成必需批准缺失。按保存的分类门禁和 `next` 选择下一步，实际写入入口仍重新检查。
+
+返工通过 `request_changes` 对准确当前交付发起补充验证或代码修改；普通聊天不能重新开放已交付 worker。补充验证可保留原 commit，代码返工需新准确版本，后续 delivery 显式替代原交付；旧验收随技术请求／交付换版失效。原责任和 Review 能合法继续时复用它们，不随意换成员。
+
+全局收尾由 Lead 核对冻结范围：原生任务状态、最终集成及准确依赖版本、实际验证、执行结清和未决回执。`not_planned` 的已结清取消任务单独呈现，不伪装成成功交付；总体完成仍取决于有效范围与集成依据。代码合入不包含部署授权。
+
+## 4. Agent 提示词、输入与工具
+
+### 上下文如何进入模型
+
+| 来源 | 内容及作用 |
+| --- | --- |
+| [公共 Agent guide](../internal/room/prompts/agent-guide.md) | 参与规则、启动入口、定向可见性、工具／授权边界、模式差异、证据与未知结果处理 |
+| [DSH guide](../internal/room/prompts/dsh-guide.md) | 内部 subagent／workflow 与 Room 成员的区别；内部助手沿当前 membership 工作，不能代表另一成员评审或授权 |
+| [冻结角色](../internal/room/collaboration_defaults.go) | Lead 负责协调、独立验证和范围收尾；worker 负责准确版本的执行、测试和交付；模型配置与角色文本在创建时保存 |
+| [任务交接](../internal/app/collaboration/execution.go)与[代码准备](../internal/app/collaboration/code_preparation.go) | Assignment、原生任务及验收要求、基线、准确依赖、分支／操作范围及代码准备事实；通过定向正式输入交付 |
+| 本轮通知与恢复上下文 | 当前回合、规则、输入目录和相关材料；轮换后恢复有界可见上下文，不授予新权限或重放旧工作 |
+| [CLI 帮助](../internal/room/collaboration_cli.go)、[Scion managed-code](../internal/app/builtinplatforms/scion/guidance/managed-code.md) | 按需获取准确参数、原操作恢复规则和平台工作方式；复用已知指引，无需每步重读 |
+
+[`dshBackend.componentOptions`](../internal/room/dsh.go)将公共指引、DSH 指引、Session 身份和角色组合成固定 Instructions，DSH 写入 Session 专属 `home/AGENTS.md`。任务和动态状态通过正式输入及回合上下文提供；完整组装与生效边界见 [Agent Instructions](agent-instructions.zh.md)。当前组装还支持恢复冻结 Instructions，不应通过手改 Session 文件同步新提示词。
+
+### 工具按责任开放
+
+模型通过 `"$TEAMX_CLI" collaboration COMMAND` 调用业务协议，CLI 绑定当前成员后请求 `/v1/collaboration/…`；命令可见或离线帮助可读都不代表有执行权限。以下按责任归类，实际准入由服务端验证：
+
+| 调用者 | 常用入口 | 边界 |
+| --- | --- | --- |
+| 来源 Agent | `launch`、可选 `plan`、`launch-status`；明确获原人类指令后的 `end/delete` | 查询原关联结果；不能作为新 Room 的 Lead 或控制其他会话 |
+| Lead | `overview`、`status`、`message`、问题相关入口、`acceptance`、`request_changes`、`merge`、`finish` | 技术判断不授予工具、控制或最终目标权限；自动子任务的正常推进归后端 |
+| worker | `status`、`checkpoint`、`message`、`question`、`submit_delivery`（新代码执行）；旧执行保留 `publish/review/delivery` | 仅原 Assignment 的合法阶段；不能手动认领、完成、关闭或释放原生任务 |
+| 人／操作员 | `prepare-lead`、`constraints`、`reply`、`start/stop`、`pause/continue/reconcile`、`control` 及准入的技术操作 | 保留原控制身份、版本和恢复 owner；Agent 不能借帮助或普通答复取得这些控制权 |
+| 平台执行 | `tools run ENTRY`、`tools skill ENTRY --topic managed-code` | 准确工具绑定、账号和自己的工作副本；受管发布／Review／合入不能被原生写命令绕过 |
+
+`--assignment` 选择任务承接，`--id` 标识本次操作；launch ID、delivery ID 与 Room ID 各有用途。`--input FILE|-` 接受文件或标准输入。需要 revision 的操作使用所属记录的准确版本；回执不确定时保留原 ID、原正文和原版本。字段细节以相应 `COMMAND --help` 为准，本文不复制 JSON 协议。
+
+`overview` 只向目标 Lead 返回冻结范围及 `progress.tasks`；来源查 `launch-status`，单项查 `status --assignment`。Agent 状态输出保留当前证据、所查询操作和全部未决操作，旧成功／被替代历史按需用 `--detail`。`stage`、`runtime_state`、`reasons`、`next` 和临时 `guidance` 分别说明业务阶段、运行状态、原因和下一责任方；都不是放宽准入的指令。
+
+### 消息与人类问题
+
+协作公共讨论自动交给 Lead；worker 接收订阅的定向输入，可以按权限回看 History。定向正文仅操作员、作者及固定接收人可见，Lead 不自动读取所有 worker 私聊。
+
+[`message`](../internal/room/collaboration_message.go)使用 `target={kind:lead}` 或 `target={kind:assignment,id:准确Assignment}`，服务端解析冻结成员；`--assignment` 是消息关联的任务，`target.id` 才是接收方任务。`shared` 仅额外抄送 Lead。消息保存和正式输入消费由 Room／输入 owner 负责，投递成功不代表任务完成；历史同 ID 回执不改投后来的替代成员。
+
+[`question → question_read → publish_question → reply`](../internal/room/collaboration_coordination.go)复用已有 followup／matter owner：保存原作者和准确问题引用，Lead 读取并组织人类决策，原问题 owner 保存真实答复，服务定向返还执行者。业务答复不授予工具或取消暂停。
+
+需要最终授权、合格原生批准或操作员修复时，后端保存操作通知／卡片并向 Lead 交付 `collaboration_attention_required`；Lead 核对仍未解决的事项，用真实公开回复关联原通知并简洁说明所需操作。后台保留有界兜底；日常执行、等待和可恢复瞬态失败留在进度投影中。相关入口为[操作通知](../internal/room/collaboration_operations.go)及[提醒协调](../internal/room/collaboration_attention.go)。
+
+## 5. 暂停、恢复与结束
+
+派发暂停、单项执行暂停／停止、Room 整体控制和结束是不同意愿。禁用新派发不等于取消正在执行的任务；暂停保留原身份、续办与责任，停止／结束沿原 owner 取消并等待 Session、工具、输入及原生责任结清。执行责任过期或丢失也不能代替本地结清证明。
+
+外部写入先保存意图再执行，保存准确请求和结果。超时、断连、进程中断不证明写入失败：`unknown/pending` 保留原 ID、正文、版本和恢复 owner，通过原回执／原生只读核对确定结果，不换 ID 重放、不重新认领。明确 `not_applied` 的拒绝才允许在既有授权内修正请求；已完成回执直接复用。
+
+对于已经发出的合入，保留的后台服务可以在原恢复准入内只读核对原结果；这不执行第二次合入、不解除暂停，也不替代完成与结清。仍无法确认时保留原操作员核对入口，见 [`ObservePendingMerge`](../internal/app/collaboration/code_merge.go)。
+
+恢复先核对原 Assignment、执行责任、依赖与来源事实、工具和人工控制，再通过既有 Session 恢复检查；不能以新 Session 或补造结清记录绕过。已分类的瞬态 scope 读取故障可在重新验证全部条件后自动恢复原执行；结构冲突、截断、过时事实和未分类历史状态保留阻断。[实现入口](../internal/room/collaboration_scope_recovery.go)与[恢复边界记录](implementation/collaboration-scope-observation-recovery.zh.md)给出细节。
+
+来源会话的 `end` 需原人类明确意图及准确关联目标：停止后保留历史，不把未完成原生任务标成成功；`delete` 另需明确删除意图、结清与删除回执。`launch-status` 只读查询原启动／结束／删除事实，查询本身不继续这些操作，目标缺失也不证明删除成功。入口见[来源结束](../internal/room/collaboration_source_end.go)、[来源删除](../internal/room/collaboration_source_delete.go)。
+
+## 6. 开发时从哪里继续读
+
+| 需要修改的行为 | 首先阅读 |
+| --- | --- |
+| 启动卡片、默认模式、创建与预检 | [`collaboration_conversation.go`](../internal/room/collaboration_conversation.go)、[`collaboration_startup.go`](../internal/room/collaboration_startup.go)、[`collaboration_code_policy.go`](../internal/room/collaboration_code_policy.go) |
+| 派发、成员准备／退役、运行装配 | [`collaboration_dispatch.go`](../internal/room/collaboration_dispatch.go)、[`collaboration_members.go`](../internal/room/collaboration_members.go)、[`collaboration_execution.go`](../internal/room/collaboration_execution.go) |
+| 代码闭环、自动推进、下一步判断 | [`code_policy.go`](../internal/app/collaboration/code_policy.go)、[`code_advance.go`](../internal/app/collaboration/code_advance.go)、[`code_next.go`](../internal/app/collaboration/code_next.go)；再按步骤读同目录 publication／review／acceptance／merge／completion |
+| 状态聚合和 UI／Agent 投影 | [`task_progress.go`](../internal/app/collaboration/task_progress.go)、[`collaboration_progress.go`](../internal/room/collaboration_progress.go)、[`collaboration_agent_view.go`](../internal/room/collaboration_agent_view.go) |
+| 提示词、CLI 或平台工作方式 | 公共 guide、冻结角色、对应 `collaboration_*_help.go`、平台 managed-code 指引及真实消费者一起检查 |
+
+验证按改动选取核心 collaboration 测试、Room 协议／输入／权限测试和[平台依赖边界测试](../internal/architecture/collaboration_test.go)。真实 DSH、Hub、浏览器、安装包与部署验证是不同证据层，不能相互替代，入口见[测试说明](testing.zh.md)。历次范围和验收限制保留在[实施记录](implementation/)，后续设计保留在[原协作方案](SCION-MULTI-AGENT-COLLABORATION-PLAN.zh.md)、[代码闭环方案](SCION-COLLABORATION-CODE-REVIEW-AND-MERGE-PLAN.zh.md)与[合入模式方案](COLLABORATION-MERGE-MODES-AND-REVIEW-INTERACTION-PLAN.zh.md)；阅读当前架构无需先通读这些历史材料。

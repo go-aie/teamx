@@ -5,8 +5,11 @@ import "github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 // ValidateFormat rejects semantic extensions under the old outer format. It
 // validates immutable historical references, without granting current admission.
 func (e Execution) ValidateFormat() error {
-	if e.Version < 1 || e.Version > 3 || len(e.DeliveryVersions) > 32 || len(e.CodeMerges) > 32 || len(e.CodeTransitions) > 128 || len(e.FinishReceipts) > 64 {
+	if e.Version < 1 || e.Version > 4 || len(e.DeliveryVersions) > 32 || len(e.CodeMerges) > 32 || len(e.CodeTransitions) > 128 || len(e.FinishReceipts) > 64 {
 		return taskapi.ErrInvalid
+	}
+	if err := e.validateSubmissions(); err != nil {
+		return err
 	}
 	checkDelivery := func(d taskapi.Delivery) error {
 		if len(d.AuthorChecks) != 0 && e.Version < 2 {

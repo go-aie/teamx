@@ -42,6 +42,7 @@ import (
 // Core/Hub. Deterministic author/verifier actions replace the model, reserved
 // for P4. Only an explicitly supplied disposable loopback fixture may be used.
 func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
+	newSubmission := os.Getenv("TEAMX_SCION_TEST_DELIVERY_SUBMISSION") == "1"
 	path := os.Getenv("TEAMX_SCION_TEST_ISOLATED_CONFIG")
 	if path == "" {
 		t.Skip("explicit isolated official Core/Hub fixture required")
@@ -224,6 +225,9 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 					return err
 				}
 			}
+			if newSubmission && svc.collaborationWorker(member) != nil {
+				return nil
+			}
 			<-ctx.Done()
 			return ctx.Err()
 		}, nil)
@@ -340,7 +344,11 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 		// snapshot and HTTP admission. Only an explicit pre-write revision
 		// refusal permits refreshing that observation; never retry an unknown
 		// mutation or change the original business payload.
-		for attempt := 0; attempt < 3; attempt++ {
+		budget := 3
+		if newSubmission {
+			budget = 20
+		}
+		for attempt := 0; attempt < budget; attempt++ {
 			response := managerHTTP(m, "/v1/collaboration/"+action, q)
 			if response.Code == http.StatusOK {
 				var view collaboration.ExecutionView
@@ -350,7 +358,16 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 				return view
 			}
 			var failure apiError
+			if json.Unmarshal(response.Body.Bytes(), &failure) == nil && newSubmission && action == "acceptance" && failure.Reason == collaboration.ReasonOperationPending && failure.Outcome == "not_applied" {
+				time.Sleep(75 * time.Millisecond)
+				continue // no acceptance saved; preserve this exact ID/body/revision
+			}
 			if json.Unmarshal(response.Body.Bytes(), &failure) != nil || failure.Reason != "execution_revision_conflict" || failure.Outcome != "not_applied" {
+				if newSubmission {
+					diagnostic, _ := json.MarshalIndent(map[string]any{"action": action, "id": id, "view": r.Snapshot().View(), "failure": failure}, "", "  ")
+					_ = os.WriteFile(filepath.Join(config.Root, "p2-failure-"+stamp+".json"), diagnostic, 0600)
+				}
+
 				t.Fatal(action, response.Code, response.Body.String())
 			}
 			q.ExpectedRevision = r.Snapshot().Revision
@@ -399,6 +416,21 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 				t.Fatal("author head")
 			}
 			suffix := strconv.Itoa(index) + "-" + strconv.Itoa(round)
+			if newSubmission {
+				input := collaboration.DeliverySubmissionInput{Commit: rev.ID, Changes: []string{file}, VerificationRefs: []string{"fixture author wrote and read exact file"}, SupersedesDeliveryID: supersedes}
+				input.Review.Title, input.Review.Body = "Isolated author "+suffix, "Deterministic entry integration"
+				input.AuthorChecks = []taskapi.AuthorCheck{{Commit: rev.ID, Description: "author read exact file", Result: "passed", Required: true, Evidence: input.VerificationRefs}}
+				operate(r, "submit_delivery", "delivery-"+suffix, worker, func(q *collaborationExecutionRequest) { q.Submission = &input })
+				deadline := time.Now().Add(60 * time.Second)
+				for r.Snapshot().DeliveryID != "delivery-"+suffix && time.Now().Before(deadline) {
+					time.Sleep(20 * time.Millisecond)
+				}
+				e := r.Snapshot()
+				if e.DeliveryID != "delivery-"+suffix || len(e.DeliverySubmissions) != round {
+					t.Fatal("submitted delivery did not finish", e.View())
+				}
+				return e
+			}
 			operate(r, "publish", "publish-"+suffix, worker, func(q *collaborationExecutionRequest) {
 				q.Publish = &collaboration.PublishInput{ExpectedHead: codeapi.VersionRef{Repository: repository, ID: rev.ID}}
 			})
@@ -550,7 +582,7 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 	if err := os.Mkdir(output, 0700); err != nil {
 		t.Fatal(err)
 	}
-	b, _ = json.MarshalIndent(map[string]any{"launch": launch, "first": completed[0].View(), "final": completed[1].View(), "real_model": false, "archive": false, "projection": projection, "close_writes": closeWrites.Load(), "merge_writes": mergeWrites.Load(), "service_reconstructed": true}, "", "  ")
+	b, _ = json.MarshalIndent(map[string]any{"launch": launch, "first": completed[0].View(), "final": completed[1].View(), "real_model": false, "archive": false, "projection": projection, "close_writes": closeWrites.Load(), "merge_writes": mergeWrites.Load(), "service_reconstructed": true, "delivery_submission": newSubmission}, "", "  ")
 	if err := os.WriteFile(filepath.Join(output, "result.json"), b, 0600); err != nil {
 		t.Fatal(err)
 	}

@@ -102,7 +102,7 @@ func codeArgumentsDiagnostic(err error) error {
 	if !errors.As(err, &d) {
 		return err
 	}
-	message, hint := "This native write is owned by the managed collaboration.", "Use collaboration publish --help, review --help or merge --help for the corresponding saved operation; native branch-pointer and Review writes are unavailable."
+	message, hint := "This native write is owned by the managed collaboration.", "Use collaboration submit_delivery --help for a new worker delivery, or merge --help for the Lead; legacy saved operations retain publish/review help; native branch-pointer and Review writes are unavailable."
 	switch d.Reason {
 	case "managed_repository_override":
 		message, hint = "This collaboration is already bound to its repository and Workspace.", "Remove --repo, --endpoint, --hub and -C; query with tools run ENTRY review ls. Do not switch targets."

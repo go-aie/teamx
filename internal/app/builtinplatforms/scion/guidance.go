@@ -56,7 +56,7 @@ func managedNativeHelp(path []string, entry string) string {
 	next := "Read the prepared Assignment and its stage before changing the work copy; use collaboration status --assignment ID."
 	switch path[0] {
 	case "review":
-		next = "Use collaboration review --help to create/update the saved Review from an exact publication."
+		next = "Use collaboration submit_delivery --help for one worker report; the service creates/updates the original Review. Legacy requests retain collaboration review --help."
 		if len(path) > 1 {
 			switch path[1] {
 			case "land":
@@ -66,9 +66,9 @@ func managedNativeHelp(path []string, entry string) string {
 			}
 		}
 	case "land", "push":
-		next = "Worker: use collaboration publish --help for durable publication of the exact authored version."
+		next = "Worker: use collaboration submit_delivery --help with the exact authored version and evidence, then end the turn."
 	case "branch":
-		next = "The original preparation owns the fixed task branch; do not create/move its pointer. Worker publication uses collaboration publish --help."
+		next = "The original preparation owns the fixed task branch; do not create/move its pointer. Worker delivery uses collaboration submit_delivery --help; legacy requests retain publish --help."
 	case "issue":
 		next = "The service owns native claims and responsibility. Technical handoff/completion uses collaboration finish --help; operator settlement/release uses collaboration stop --help."
 	}

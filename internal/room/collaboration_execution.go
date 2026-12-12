@@ -22,12 +22,13 @@ import (
 
 type collaborationAccountKey struct{}
 type collaborationExecutionRequest struct {
-	Merge              *collaboration.MergeInput  `json:"merge,omitempty"`
-	Review             *collaboration.ReviewInput `json:"review,omitempty"`
-	SourceSeq          uint64                     `json:"source_seq,omitempty"`
-	Task               taskapi.TaskRef            `json:"task,omitempty"`
-	Preset             string                     `json:"preset,omitempty"`
-	MaxParallelWorkers int                        `json:"max_parallel_workers,omitempty"`
+	Submission         *collaboration.DeliverySubmissionInput `json:"submission,omitempty"`
+	Merge              *collaboration.MergeInput              `json:"merge,omitempty"`
+	Review             *collaboration.ReviewInput             `json:"review,omitempty"`
+	SourceSeq          uint64                                 `json:"source_seq,omitempty"`
+	Task               taskapi.TaskRef                        `json:"task,omitempty"`
+	Preset             string                                 `json:"preset,omitempty"`
+	MaxParallelWorkers int                                    `json:"max_parallel_workers,omitempty"`
 	ServiceInfo
 	Caller               Caller                             `json:"caller"`
 	AssignmentID         string                             `json:"assignment_id"`
@@ -375,7 +376,7 @@ func (m *roomManager) startCollaborationExecution(req collaborationExecutionRequ
 	rt := m.reserveRuntimeLocked(req.RoomIdentity)
 	record := collaboration.Execution{Version: 1, ControlRevision: 1, Initiator: req.Caller.ID, Assignment: selected.Assignment, StartID: req.OperationID, JournalRevision: req.ExpectedRevision, Revision: 1, Phase: "reserved", Baseline: baseline, Dependencies: req.Dependencies}
 	if d.CodePolicy != nil && d.Version == collaboration.CodeDefinitionVersion {
-		record.Version = 2
+		record.Version = 4
 	}
 	if len(constraints.Revisions) > 0 {
 		latest := constraints.Revisions[len(constraints.Revisions)-1]
@@ -573,6 +574,12 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 			e = m.notifyCollaborationFinalAuthorization(use, svc, config.Collaboration.Definition, runner.Snapshot())
 		}
 
+	case "submit_delivery":
+		if req.Caller.Kind != "agent" || req.Submission == nil {
+			e = ErrIdentity
+		} else {
+			e = runner.SubmitDelivery(use, req.OperationID, MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, req.ExpectedRevision, *req.Submission)
+		}
 	case "publish":
 		if req.Caller.Kind != "agent" || req.Publish == nil && req.PublishCommit == nil {
 			e = ErrIdentity
@@ -693,7 +700,7 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 	default:
 		e = ErrRequest
 	}
-	if action == "delivery" || action == "finish" || action == "stop" || action == "reconcile" || action == "continue" || action == "pause" || action == "authorize_final" {
+	if action == "submit_delivery" || action == "delivery" || action == "finish" || action == "stop" || action == "reconcile" || action == "continue" || action == "pause" || action == "authorize_final" {
 		m.mu.Lock()
 		m.startCollaborationDispatchLocked(req.RoomIdentity)
 		m.mu.Unlock()
@@ -803,6 +810,40 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 				return pauseOwner.pause(ctx)
 			},
 			Resume: pauseOwner.resume,
+			CheckDeliverySubmission: func(ctx context.Context, v collaboration.Execution) error {
+				if svc == nil {
+					return ErrBusy
+				}
+				target := svc.target(selected.Worker.MembershipID)
+				if target.IsZero() {
+					return ErrIdentity
+				}
+				status, err := target.Call[MemberStatus](ctx, InspectMember{selected.Worker})
+				if err != nil {
+					exit, waitErr := target.Wait(ctx)
+					if waitErr != nil {
+						return waitErr
+					}
+					if !backendCleanupSettled(exit.Reason) {
+						return exit.Reason
+					}
+				}
+				if status.Active || status.Stopping {
+					return ErrBusy
+				}
+				if err = svc.checkSessionRecovery(selected.Worker); err != nil {
+					return err
+				}
+				m.mu.Lock()
+				pending := m.platformCalls.Pending(func(call *platformCall) bool {
+					return call.owner == selected.Worker.RoomIdentity && call.agentID == selected.Worker.AgentID && call.membershipID == selected.Worker.MembershipID
+				})
+				m.mu.Unlock()
+				if len(pending) != 0 {
+					return ErrBusy
+				}
+				return nil
+			},
 			CheckRecovery: func(ctx context.Context) error {
 				if svc == nil {
 					return ErrBusy
@@ -935,6 +976,12 @@ func (s *service) collaborationExecutionAttention(ctx context.Context, d collabo
 		}
 	}
 	alert, created := fmt.Sprint(v.ProgressEpoch), v.LastProgressAt
+	if submissions := v.View().DeliverySubmissions; len(submissions) > 0 {
+		s := submissions[len(submissions)-1]
+		if s.State == "not_applied" {
+			alert = "submission:" + s.ID + ":" + s.State
+		}
+	}
 	mode, _ := d.EffectiveCodeMergeMode(v.Assignment.Task)
 	if mode == collaboration.SubtaskMergeAuto && v.Delivery != nil {
 		// Stable original business facts, not observation time or poll revision.

@@ -27,12 +27,14 @@ results against the delivered commit. There is no staging area. Use the bound Sc
 and commit; never run git status/add/commit in this copy. Do not change the
 prepared task branch.
 
-Worker: use collaboration publish --help with your exact authored version,
-then collaboration review --help to create/update the original Review from the
-saved publication, then collaboration delivery --help. Publish takes expected_head as the full authored ObjectId. Delivery selects
-publication_id and review_request_id (the saved TeamX operation ID), plus the
-actual checked commit; the host restores the original baseline, branch,
-dependencies and saved Review snapshot. Never select a latest or uncertain Review. Report actual checks, unresolved
+Worker: use collaboration submit_delivery --help once with the exact authored
+ObjectId, actual report and Review title/body, then end the turn after acceptance.
+The service restores the fixed repository/branch/baseline/dependencies and owns
+publication, the original Review and formal delivery/Lead notification. Do not
+poll, carry intermediate refs or invoke publish/review/delivery separately.
+Legacy executions retain their original publish/review/delivery commands and
+receipts; use their scoped help only if submit_delivery is unsupported.
+Report actual checks, unresolved
 unverified items and evidence. New-format deliveries support author_checks bound
 to the exact commit (description, result, required, evidence); source and executor
 are fixed to the worker's author report, never independent execution. Automatic

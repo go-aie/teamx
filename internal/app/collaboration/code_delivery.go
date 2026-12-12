@@ -41,6 +41,10 @@ func (r *Runner) checkCodeDelivery(d taskapi.Delivery, proof *codeDeliveryProof)
 	return nil
 }
 
+// Caller holds neither mu nor controlMu and does not reserve the I/O slot.
+// This read-only inspection reserves/releases that slot itself. Its proof is
+// bound to the observed candidate and control generation, not write permission;
+// saveDeliveryRevision rechecks it after acquiring the local commit locks.
 func (r *Runner) inspectCodeDelivery(ctx context.Context, d taskapi.Delivery) (*codeDeliveryProof, error) {
 	r.mu.Lock()
 	if err := r.technicalSafety(""); err != nil {
@@ -73,6 +77,11 @@ func (r *Runner) inspectCodeDelivery(ctx context.Context, d taskapi.Delivery) (*
 	}()
 	if r.host.CheckTechnical != nil {
 		if err := r.host.CheckTechnical(); err != nil {
+			return nil, err
+		}
+	}
+	if _, ok := ctx.Value(deliveryStepKey{}).(deliveryStep); ok {
+		if err := r.checkSubmissionWorkspace(use); err != nil {
 			return nil, err
 		}
 	}

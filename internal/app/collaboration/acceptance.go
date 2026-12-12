@@ -117,6 +117,9 @@ func (e Execution) deliveryVersions() []DeliveryVersion {
 	return e.DeliveryVersions
 }
 func (e Execution) idUsed(id string) bool {
+	return e.submissionIDUsed(id) || e.operationIDUsed(id)
+}
+func (e Execution) operationIDUsed(id string) bool {
 	if e.FinalAuthorization != nil && e.FinalAuthorization.ID == id {
 		return true
 	}
@@ -334,6 +337,10 @@ func (r *Runner) Accept(ctx context.Context, id, by string, revision uint64, a A
 	}
 	a = canonicalAcceptance(a)
 	r.mu.Lock()
+	if r.record.HasActiveDeliverySubmission() {
+		r.mu.Unlock()
+		return submissionBusy(id)
+	}
 	for _, old := range r.record.Acceptances {
 		if old.ID == id {
 			r.mu.Unlock()
@@ -387,21 +394,41 @@ func (r *Runner) Accept(ctx context.Context, id, by string, revision uint64, a A
 	return r.commitTechnical(next)
 }
 
+// checkDeliveryReceipt compares only the saved intent, never current admission.
+// Caller holds mu; d is canonical. A matching receipt can re-notify the host,
+// but cannot repeat remote inspection or replace the current delivery.
+func (e Execution) checkDeliveryReceipt(id, by string, revision uint64, supersedes string, d taskapi.Delivery) (bool, error) {
+	for _, old := range e.deliveryVersions() {
+		if old.ID == id {
+			if old.Supersedes != supersedes || old.RecordedBy != by && old.RecordedBy != "" || old.Revision != revision || !reflect.DeepEqual(canonicalDelivery(old.Delivery), d) {
+				return true, taskapi.ErrConflict
+			}
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// DeliverRevision is the reusable delivery step. Call without mu or controlMu
+// held. Receipt comparison precedes code I/O; after inspection releases the I/O
+// slot, controlMu and mu protect revalidation and local delivery persistence.
 func (r *Runner) DeliverRevision(ctx context.Context, id, by string, revision uint64, supersedes string, d taskapi.Delivery) error {
 	d = canonicalDelivery(d)
 	r.mu.Lock()
-	for _, old := range r.record.deliveryVersions() {
-		if old.ID == id {
-			snapshot := cloneExecution(r.record)
-			r.mu.Unlock()
-			if old.Supersedes != supersedes || old.RecordedBy != by && old.RecordedBy != "" || old.Revision != revision || !reflect.DeepEqual(canonicalDelivery(old.Delivery), d) {
-				return taskapi.ErrConflict
-			}
-			if old.ID == snapshot.DeliveryID && r.host.DeliveryReady != nil {
-				return r.host.DeliveryReady(ctx, snapshot)
-			}
-			return nil
+	if saved, err := r.record.checkDeliveryReceipt(id, by, revision, supersedes, d); saved {
+		snapshot := cloneExecution(r.record)
+		r.mu.Unlock()
+		if err != nil {
+			return err
 		}
+		if id == snapshot.DeliveryID && r.host.DeliveryReady != nil {
+			return r.host.DeliveryReady(ctx, snapshot)
+		}
+		return nil
+	}
+	if !r.deliveryStepAllowed(ctx, id, "delivery") {
+		r.mu.Unlock()
+		return submissionBusy(id)
 	}
 	r.mu.Unlock()
 	var proof *codeDeliveryProof
@@ -418,17 +445,22 @@ func (r *Runner) DeliverRevision(ctx context.Context, id, by string, revision ui
 	defer r.controlMu.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	d = canonicalDelivery(d)
-	for _, old := range r.record.deliveryVersions() {
-		if old.ID == id {
-			if old.Supersedes != supersedes || old.RecordedBy != by && old.RecordedBy != "" || old.Revision != revision || !reflect.DeepEqual(canonicalDelivery(old.Delivery), d) {
-				return taskapi.ErrConflict
-			}
-			if old.ID == r.record.DeliveryID && r.host.DeliveryReady != nil {
-				return r.host.DeliveryReady(ctx, r.record)
-			}
-			return nil
+	return r.saveDeliveryRevision(ctx, id, by, revision, supersedes, d, proof)
+}
+
+// Caller holds controlMu and mu, and d is canonical. The inspection proof is
+// evidence only: all local admission and exact bindings are checked again.
+// No platform I/O occurs here. DeliveryReady follows only a successful save
+// (or an exact saved retry); its error does not undo that delivery receipt.
+func (r *Runner) saveDeliveryRevision(ctx context.Context, id, by string, revision uint64, supersedes string, d taskapi.Delivery, proof *codeDeliveryProof) error {
+	if saved, err := r.record.checkDeliveryReceipt(id, by, revision, supersedes, d); saved {
+		if err != nil {
+			return err
 		}
+		if id == r.record.DeliveryID && r.host.DeliveryReady != nil {
+			return r.host.DeliveryReady(ctx, r.record)
+		}
+		return nil
 	}
 	if err := r.technicalSafety(id); err != nil {
 		return err
@@ -443,7 +475,10 @@ func (r *Runner) DeliverRevision(ctx context.Context, id, by string, revision ui
 	if r.record.Delivery != nil && (revision == 0 || revision != r.record.Revision) {
 		return revisionRejected(revision, r.record.Revision, id)
 	}
-	if id == "" || r.record.idUsed(id) || !r.active() || r.record.FinishID != "" {
+	if !r.deliveryStepAllowed(ctx, id, "delivery") {
+		return submissionBusy(id)
+	}
+	if id == "" || r.record.operationIDUsed(id) || !r.active() || r.record.FinishID != "" {
 		return taskapi.ErrConflict
 	}
 	if r.record.Delivery != nil {

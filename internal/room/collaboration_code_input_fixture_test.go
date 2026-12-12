@@ -25,6 +25,7 @@ type codeInputBackend struct {
 	branch             codeapi.BranchRef
 	review             codeapi.ReviewSnapshot
 	published, created int
+	submissionReady    bool
 }
 
 func (b *codeInputBackend) grant() taskapi.AuthorityObservation {
@@ -83,6 +84,9 @@ func (b *codeInputBackend) Read(context.Context, codeapi.ReviewRef) (codeapi.Rev
 }
 
 func collaborationCodeInputFixture(t *testing.T) (*roomManager, *service, collaborationExecutionRequest, *codeInputBackend) {
+	return collaborationCodeInputFixtureVersion(t, 1)
+}
+func collaborationCodeInputFixtureVersion(t *testing.T, version int) (*roomManager, *service, collaborationExecutionRequest, *codeInputBackend) {
 	t.Helper()
 	m, _, req, _ := collaborationExecutionFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
 		return collaborationConsumeInput(ctx, s, id)
@@ -106,6 +110,12 @@ func collaborationCodeInputFixture(t *testing.T) (*roomManager, *service, collab
 	// Keep the service's first Runner immutable. Install a separate isolated
 	// execution through its existing synchronized map, as dispatch does.
 	e.Assignment.ID = strings.Repeat("c", 32)
+	if version == 4 {
+		e.Assignment.ID, err = newOpaqueID()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	d := c.Collaboration.Definition
 	p := roomCodePolicy(collaborationCreateRequest{Caller: humanCaller, collaborationSelection: collaborationSelection{Source: d.Source, SourceSeq: d.SourceSeq, Root: d.Root, PlatformID: d.PlatformID, PlatformVersion: d.PlatformVersion}})
 	d.Version, d.CodePolicy, d.PlatformID, d.PlatformVersion = collaboration.CodeDefinitionVersion, p, "", 0
@@ -121,10 +131,18 @@ func collaborationCodeInputFixture(t *testing.T) (*roomManager, *service, collab
 	b := &codeInputBackend{task: e.Assignment.Task, base: "c1" + strings.Repeat("a", 64), commit: "c1" + strings.Repeat("b", 64)}
 	services := &collaboration.CodeServices{Bindings: p.Bindings, Facts: facts, Authority: b, Repository: b, Reviews: b, Directory: t.TempDir(), BindingID: "fixture-original-binding", MergeCommit: true, Closure: codeapi.ClosureGates{TargetProtection: true, SafeTaskCompletion: true}, ManagedWrites: true, Merges: &collaboration.MergeCoordinator{}}
 	host := collaboration.ExecutionHost{SharedFacts: true, Code: services,
+		CheckDeliverySubmission: func(context.Context, collaboration.Execution) error {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if !b.submissionReady {
+				return ErrBusy
+			}
+			return nil
+		},
 		Save:    func(e collaboration.Execution) error { return m.saveCollaborationExecution(req.RoomIdentity, e) },
 		Handoff: func(context.Context, collaboration.Execution) (uint64, error) { return 17, nil },
 		Start:   func(context.Context) error { return nil }, Settle: func(context.Context) error { return nil }}
-	runner, err := collaboration.NewRunner(d, collaboration.Execution{Version: 1, Assignment: e.Assignment, StartID: "compact-fixture-start", Phase: "reserved"}, facts, nil, nil, host)
+	runner, err := collaboration.NewRunner(d, collaboration.Execution{Version: version, Assignment: e.Assignment, StartID: "compact-fixture-start", Phase: "reserved"}, facts, nil, nil, host)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,4 +155,13 @@ func collaborationCodeInputFixture(t *testing.T) (*roomManager, *service, collab
 	}
 	req.ServiceInfo, req.Caller, req.AssignmentID = svc.info, agentCallerIdentity(e.Assignment.Worker), e.Assignment.ID
 	return m, svc, req, b
+}
+
+func (b *codeInputBackend) InspectWorkspace(_ context.Context, q codeapi.PrepareRequest) (codeapi.VersionObservation, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if q.Branch != b.branch {
+		return codeapi.VersionObservation{}, codeapi.ErrConflict
+	}
+	return codeapi.VersionObservation{Version: codeapi.VersionRef{Repository: q.Branch.Repository, ID: b.commit}, ObservedAt: time.Now().UTC()}, nil
 }

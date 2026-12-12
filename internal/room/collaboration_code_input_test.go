@@ -163,7 +163,7 @@ func TestCollaborationCodeInputsAuthenticatedCLIAndLegacyIsolation(t *testing.T)
 	}
 	// The resident role routes to the implemented short inputs in local help.
 	help, ok := collaborationHelpText("delivery")
-	if !ok || !strings.Contains(collaborationWorkerInstructions, "publish --help, review --help and delivery --help") || !strings.Contains(help, "review_request_id") || strings.Contains(help, "expects a complete repository/version") {
+	if !ok || !strings.Contains(collaborationWorkerInstructions, "submit_delivery --help") || !strings.Contains(help, "review_request_id") || strings.Contains(help, "expects a complete repository/version") {
 		t.Fatal(help)
 	}
 }

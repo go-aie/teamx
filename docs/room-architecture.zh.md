@@ -2,6 +2,8 @@
 
 Room 保存共享事实，成员保存私有执行状态。生产执行链为 `Room → MemberAgent → Backend / Session → DSH`，Actorx 提供 Actor、请求及生命周期基础；`cmd/teamx` 是 CLI 入口。
 
+任务协作复用这条执行链；Lead／worker、依赖派发、代码交付及执行责任的完整流程见 [Collaboration 架构与流程](collaboration-architecture.zh.md)。
+
 ## 模块与身份
 
 | 层 | 主要职责 | 代码入口 |

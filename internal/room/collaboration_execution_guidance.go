@@ -92,6 +92,14 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 	if e.Phase != "finalizing" && (e.RecoveryFailure != nil || e.RenewalFailure != nil || e.Phase == "blocked" || e.Phase == "claim_unknown" || e.Phase == "outcome_unknown") {
 		return guide("operator", "", "The original execution needs inspection. Preserve confirmed results and all unresolved receipts; the operator must inspect original responsibility and controls before continuation. Do not infer a write outcome or replay a write from this blocked state.")
 	}
+	for _, s := range v.DeliverySubmissions {
+		if s.State == "processing" {
+			return guide("service", s.ID, "Delivery submission is saved, not yet delivered. End the worker turn; the original service waits for Session/tools and advances its saved publication, Review and delivery. Do not poll, send a delivery message or call those steps separately.")
+		}
+		if s.State == "not_applied" && e.HasActiveDeliverySubmission() == false && e.DeliveryID != s.ID && s.TechnicalID == e.TechnicalID {
+			return guide("worker", s.ID, "The original sub-operation was definitively not applied. Preserve confirmed partial results and the rejected receipt. After correcting the prerequisite, a new explicit submit_delivery ID with actual evidence is required; do not replay the rejected child operation.")
+		}
+	}
 	if v.CodeCompletion != nil && v.CodeCompletion.SourceCompleted {
 		owner := "lead"
 		if v.CodeCompletion.Basis.Kind == "automatic" {

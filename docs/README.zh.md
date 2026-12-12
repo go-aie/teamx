@@ -32,6 +32,7 @@ Agent 由 DSH 执行模型回合和工具；TeamX 管理会话、消息、调度
 | --- | --- |
 | 浏览器与服务职责、存储及生命周期 | [Server 架构](server.zh.md) |
 | 成员身份、消息读取、调度与恢复 | [Room 架构](room-architecture.zh.md) |
+| 任务派发、执行与代码交付、Agent 指引和工具边界 | [Collaboration 架构与流程](collaboration-architecture.zh.md) |
 | 正文、消费、输入 owner、发布根和故障恢复 | [存储架构](storage-architecture.zh.md) |
 | DSH 配置、Session、取消与轮换 | [Agent 运行时](agent-runtime.zh.md) |
 | 公共指引、角色指令及每轮上下文 | [Agent Instructions 组装](agent-instructions.zh.md) |

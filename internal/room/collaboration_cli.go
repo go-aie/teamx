@@ -17,7 +17,7 @@ import (
 const collaborationCLIHelp = `Usage: teamx collaboration COMMAND [flags]
 Read COMMAND --help for its offline syntax, exact input example and recovery rules.
 Source Agent: launch (normal startup), plan (optional preview), launch-status (saved lifecycle), end, delete.
-Worker: status, checkpoint, message, question, publish, review, delivery.
+Worker: status, checkpoint, message, question, submit_delivery (new code execution); legacy publish/review/delivery remain available.
 Lead: overview, status, message, question, question_read, publish_question, acceptance, request_changes, merge, finish.
 Operator: prepare-lead, constraints, reply, start, stop, pause, continue, reconcile, control; admitted technical operations retain their existing operator access.
 
@@ -123,12 +123,12 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 		return ErrRequest
 	}
 	switch action {
-	case "prepare-lead", "launch", "checkpoint", "publish", "review", "merge", "delivery", "acceptance", "request_changes", "start", "finish", "stop", "pause", "continue", "reconcile", "constraints":
+	case "prepare-lead", "launch", "checkpoint", "submit_delivery", "publish", "review", "merge", "delivery", "acceptance", "request_changes", "start", "finish", "stop", "pause", "continue", "reconcile", "constraints":
 		if *id == "" {
 			return fmt.Errorf("collaboration %s requires --id STABLE_ID; reuse the same ID and payload on retry: %w", action, ErrRequest)
 		}
 	}
-	if (action == "merge" || action == "review" || action == "publish" || action == "acceptance" || action == "request_changes") && *rev == 0 {
+	if (action == "submit_delivery" || action == "merge" || action == "review" || action == "publish" || action == "acceptance" || action == "request_changes") && *rev == 0 {
 		return invalidField("revision", "--revision requires the exact Execution.Revision from collaboration status; control_revision is for human controls")
 	}
 	if action == "plan" || action == "launch" || action == "overview" {
@@ -163,6 +163,26 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 		}
 	}
 	req := collaborationExecutionRequest{AssignmentID: *assignment, OperationID: *id, ExpectedRevision: *rev}
+	if action == "submit_delivery" {
+		reader := stdin
+		if *input != "-" {
+			f, err := os.Open(*input)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			reader = f
+		}
+		decoder := json.NewDecoder(io.LimitReader(reader, 64<<10))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&req.Submission); err != nil {
+			return err
+		}
+		var extra any
+		if req.Submission == nil || decoder.Decode(&extra) != io.EOF {
+			return ErrRequest
+		}
+	}
 	if action == "merge" || action == "review" || action == "constraints" || action == "control" || action == "checkpoint" || action == "publish" || action == "delivery" || action == "acceptance" || action == "request_changes" || action == "finish" || action == "start" && inputProvided {
 		var reader io.Reader = stdin
 		if *input != "-" {
@@ -271,6 +291,9 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 		var view collaboration.ExecutionView
 		if err := json.Unmarshal(result, &view); err != nil {
 			return err
+		}
+		if action == "submit_delivery" {
+			return writeJSON(out, compactDeliverySubmission(view, *id))
 		}
 		return writeJSON(out, compactCollaborationExecution(view, *id))
 	}

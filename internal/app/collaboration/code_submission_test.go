@@ -1,0 +1,572 @@
+package collaboration
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+)
+
+func submissionFixture(t *testing.T) (*preparationHarness, *reviewService, *reviewGit, DeliverySubmissionInput) {
+	t.Helper()
+	h, v, g := reviewFixture(t)
+	h.r.mu.Lock()
+	h.r.record.Version = 4
+	h.r.mu.Unlock()
+	if err := os.WriteFile(filepath.Join(g.dir, "one.txt"), []byte("one"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	g.git("add", "one.txt")
+	g.git("commit", "-m", "one")
+	in := DeliverySubmissionInput{Commit: g.git("rev-parse", "HEAD"), Changes: []string{"one.txt"}, VerificationRefs: []string{"actual author evidence"}}
+	in.AuthorChecks = []taskapi.AuthorCheck{{Commit: in.Commit, Description: "check one.txt", Result: "passed", Required: true, Evidence: in.VerificationRefs}}
+	in.Review.Title, in.Review.Body = "One", "Actual author evidence"
+	return h, v, g, in
+}
+func submitFixture(t *testing.T, h *preparationHarness, id string, in DeliverySubmissionInput) uint64 {
+	t.Helper()
+	rev := h.r.Snapshot().Revision
+	if err := h.r.SubmitDelivery(t.Context(), id, h.r.Worker(), rev, in); err != nil {
+		t.Fatal(err)
+	}
+	return rev
+}
+func advanceSubmission(t *testing.T, h *preparationHarness) {
+	t.Helper()
+	if err := h.r.AdvanceDeliverySubmission(t.Context()); err != nil {
+		t.Fatal(err, h.r.Snapshot().View())
+	}
+}
+func restartSubmission(t *testing.T, h *preparationHarness) {
+	t.Helper()
+	raw, err := os.ReadFile(h.journal)
+	var e Execution
+	if err != nil || json.Unmarshal(raw, &e) != nil {
+		t.Fatal(err)
+	}
+	old := h.r
+	crashMergeRunner(old)
+	h.r, err = newRunner(old.definition, e, old.facts, nil, nil, old.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+func TestCodeSubmissionOneIntentOriginalStepsAndRestart(t *testing.T) {
+	for _, boundary := range []int{0, 1, 2, 3} {
+		t.Run(string(rune('0'+boundary)), func(t *testing.T) {
+			h, v, g, in := submissionFixture(t)
+			rev := submitFixture(t, h, "delivery", in)
+			if g.published.Load() != 0 || v.creates.Load() != 0 || h.r.Admitted() {
+				t.Fatal("admission wrote or reopened coding")
+			}
+			h.r.TurnFinished(7, "original-work")
+			if h.r.Snapshot().Phase != "running" {
+				t.Fatal("turn end treated submission as no progress")
+			}
+			for i := 0; i < 3; i++ {
+				if i == boundary {
+					restartSubmission(t, h)
+					if err := h.r.Control(t.Context(), "restart-continue", "continue", 0); err != nil {
+						t.Fatal(err)
+					}
+				}
+				advanceSubmission(t, h)
+				e := h.r.Snapshot()
+				if i == 0 && (len(e.CodePublications) != 1 || len(e.CodeReviews) != 0 || e.Delivery != nil) || i == 1 && (len(e.CodeReviews) != 1 || e.Delivery != nil) {
+					t.Fatal("more than one step per dispatch")
+				}
+			}
+			if boundary == 3 {
+				restartSubmission(t, h)
+			}
+			before := h.r.Snapshot()
+			if before.DeliveryID != "delivery" || before.Delivery.Commit != in.Commit || before.Delivery.Base != g.base || before.Delivery.ReviewSnapshot == nil || before.Delivery.PublicationID != before.DeliverySubmissions[0].PublicationID || before.DeliveryVersions[0].Author != h.r.Worker() || before.DeliveryVersions[0].RecordedBy != "agent:"+h.r.Worker().AgentID+"/"+h.r.Worker().MembershipID || before.View().DeliverySubmissions[0].State != "delivered" {
+				t.Fatal(before.View())
+			}
+			for range 2 {
+				if err := h.r.SubmitDelivery(t.Context(), "delivery", h.r.Worker(), rev, in); err != nil {
+					t.Fatal(err)
+				}
+				advanceSubmission(t, h)
+			}
+			if !reflect.DeepEqual(before.DeliveryVersions, h.r.Snapshot().DeliveryVersions) || g.published.Load() != 1 || v.creates.Load() != 1 {
+				t.Fatal("replay changed delivery or wrote again")
+			}
+			for _, change := range []string{"body", "commit", "revision", "supersedes", "identity"} {
+				t.Run(change, func(t *testing.T) {
+					q := canonicalSubmission(in)
+					newRev := rev
+					worker := h.r.Worker()
+					switch change {
+					case "body":
+						q.Review.Body = "other"
+					case "commit":
+						q.Commit = g.base
+					case "revision":
+						newRev++
+					case "supersedes":
+						q.SupersedesDeliveryID = "other"
+					case "identity":
+						worker.MembershipID = "replacement"
+					}
+					if err := h.r.SubmitDelivery(t.Context(), "delivery", worker, newRev, q); err == nil {
+						t.Fatal("changed original accepted")
+					}
+				})
+			}
+		})
+	}
+}
+func TestCodeSubmissionStaticRejectionBeforeWrites(t *testing.T) {
+	for _, kind := range []string{"checks", "head", "report", "review", "supersedes", "legacy", "capacity", "child-conflict"} {
+		t.Run(kind, func(t *testing.T) {
+			h, v, g, in := submissionFixture(t)
+			switch kind {
+			case "checks":
+				in.AuthorChecks[0].Commit = "other"
+			case "head":
+				in.Commit = "HEAD"
+			case "report":
+				in.VerificationRefs = nil
+			case "review":
+				in.Review.Body = ""
+			case "supersedes":
+				in.SupersedesDeliveryID = "other"
+			case "legacy":
+				h.r.record.Version = 3
+			case "capacity":
+				h.r.record.CodePublications = make([]CodePublication, 32)
+			case "child-conflict":
+				h.r.record.ProgressReceipts = map[string]ProgressReceipt{submissionChildID(h.r.AssignmentID(), "delivery", "publication"): {}}
+			}
+			if err := h.r.SubmitDelivery(t.Context(), "delivery", h.r.Worker(), h.r.Snapshot().Revision, in); err == nil {
+				t.Fatal("bad intent accepted")
+			}
+			if len(h.r.Snapshot().DeliverySubmissions) != 0 || g.published.Load() != 0 || v.creates.Load() != 0 {
+				t.Fatal("bad static input wrote")
+			}
+			if kind == "capacity" {
+				h.r.record.CodePublications = nil
+			}
+		})
+	}
+}
+func TestCodeSubmissionConcurrentAndLegacyInterleaving(t *testing.T) {
+	h, v, g, in := submissionFixture(t)
+	revision := h.r.Snapshot().Revision
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if err := h.r.SubmitDelivery(t.Context(), "delivery", h.r.Worker(), revision, in); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	e := h.r.Snapshot()
+	s := e.DeliverySubmissions[0]
+	if len(e.DeliverySubmissions) != 1 {
+		t.Fatal("duplicate submission")
+	}
+	if err := h.r.SubmitDelivery(t.Context(), "other", h.r.Worker(), e.Revision, in); err == nil {
+		t.Fatal("overlapping submission")
+	}
+	for _, id := range []string{"legacy", s.PublicationID} {
+		if err := h.r.PublishCommit(t.Context(), id, h.r.Worker(), e.Revision, in.Commit); err == nil {
+			t.Fatal("legacy publish bypass")
+		}
+		if err := h.r.Review(t.Context(), id, h.r.Worker(), e.Revision, ReviewInput{PublicationID: s.PublicationID, Title: in.Review.Title, Body: in.Review.Body}); err == nil {
+			t.Fatal("legacy Review bypass")
+		}
+	}
+	for range 8 {
+		wg.Go(func() { _ = h.r.AdvanceDeliverySubmission(t.Context()) })
+	}
+	wg.Wait()
+	for range 3 {
+		advanceSubmission(t, h)
+	}
+	if g.published.Load() != 1 || v.creates.Load() != 1 || len(h.r.Snapshot().deliveryVersions()) != 1 {
+		t.Fatal("concurrent advance duplicated writes")
+	}
+}
+func TestCodeSubmissionWaitsOriginalToolsAndRejectsWorkspaceDrift(t *testing.T) {
+	h, v, g, in := submissionFixture(t)
+	h.r.host.CheckDeliverySubmission = func(context.Context, Execution) error { return errors.New("original turn/tools still running") }
+	submitFixture(t, h, "delivery", in)
+	if err := h.r.AdvanceDeliverySubmission(t.Context()); err == nil || g.published.Load() != 0 || len(h.r.Snapshot().CodePublications) != 0 {
+		t.Fatal("advanced before tools settled")
+	}
+	h.r.host.CheckDeliverySubmission = nil
+	if err := os.WriteFile(filepath.Join(g.dir, "one.txt"), []byte("unreported drift"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.r.AdvanceDeliverySubmission(t.Context()); err == nil || g.published.Load() != 0 || v.creates.Load() != 0 || h.r.Snapshot().submissionViews()[0].State != "not_applied" || !h.r.Admitted() {
+		t.Fatal("dirty/unreported work published", err, h.r.Snapshot().View())
+	}
+	g.git("restore", "one.txt")
+	// A known refusal is never overwritten or replayed. A new explicit intent
+	// can use the original exact commit after correcting the prerequisite.
+	advanceSubmission(t, h)
+	submitFixture(t, h, "corrected", in)
+	for range 3 {
+		advanceSubmission(t, h)
+	}
+	if g.published.Load() != 1 || v.creates.Load() != 1 {
+		t.Fatal("replayed refusal or lost corrected intent")
+	}
+}
+func TestCodeSubmissionSaveBoundariesNeverReplayWrites(t *testing.T) {
+	for _, boundary := range []string{"submission", "publication-intent", "publication-receipt", "review-intent", "review-receipt", "delivery"} {
+		t.Run(boundary, func(t *testing.T) {
+			h, v, g, in := submissionFixture(t)
+			h.fail = func(e Execution) bool {
+				switch boundary {
+				case "submission":
+					return len(e.DeliverySubmissions) > 0
+				case "publication-intent":
+					return len(e.CodePublications) > 0
+				case "publication-receipt":
+					return len(e.CodePublications) > 0 && e.CodePublications[0].State == "published"
+				case "review-intent":
+					return len(e.CodeReviews) > 0
+				case "review-receipt":
+					return len(e.CodeReviews) > 0 && e.CodeReviews[0].State == "saved"
+				case "delivery":
+					return e.Delivery != nil
+				}
+				return false
+			}
+			err := h.r.SubmitDelivery(t.Context(), "delivery", h.r.Worker(), h.r.Snapshot().Revision, in)
+			if boundary != "submission" && err != nil {
+				t.Fatal(err)
+			}
+			for range 3 {
+				_ = h.r.AdvanceDeliverySubmission(t.Context())
+			}
+			if boundary == "submission" || boundary == "publication-intent" {
+				if g.published.Load() != 0 {
+					t.Fatal("unpersisted intent wrote")
+				}
+			}
+			writes, creates := g.published.Load(), v.creates.Load()
+			for range 2 {
+				_ = h.r.AdvanceDeliverySubmission(t.Context())
+			}
+			if g.published.Load() != writes || v.creates.Load() != creates || boundary != "submission" && h.r.Snapshot().Error != "execution_persistence_unavailable" && h.r.Snapshot().Phase != "blocked" {
+				t.Fatal("write repeated after failed persistence")
+			}
+			h.fail = nil
+			restartSubmission(t, h)
+			// Restart recovers only what is durable; the original operator inspection
+			// resolves pending receipts. No recovery is allowed to issue another write.
+			_ = h.r.Control(t.Context(), "reconcile", "reconcile", 0)
+			if g.published.Load() != writes || v.creates.Load() != creates {
+				t.Fatal("inspection rewrote")
+			}
+		})
+	}
+}
+func TestCodeSubmissionUnknownReviewPauseRecoveryContinuesOriginal(t *testing.T) {
+	h, v, g, in := submissionFixture(t)
+	rev := submitFixture(t, h, "delivery", in)
+	advanceSubmission(t, h)
+	v.lost = true
+	if err := h.r.AdvanceDeliverySubmission(t.Context()); !errors.Is(err, codeapi.ErrOutcomeUnknown) {
+		t.Fatal(err)
+	}
+	for range 2 {
+		_ = h.r.AdvanceDeliverySubmission(t.Context())
+	}
+	if g.published.Load() != 1 || v.creates.Load() != 1 || h.r.Snapshot().Delivery != nil {
+		t.Fatal("unknown replayed or reported delivery")
+	}
+	restartSubmission(t, h)
+	if err := h.r.Control(t.Context(), "continue", "continue", 0); err != nil {
+		t.Fatal(err)
+	}
+	advanceSubmission(t, h)
+	if h.r.Snapshot().DeliveryID != "delivery" || h.started.Load() != 1 || h.r.Admitted() || g.published.Load() != 1 || v.creates.Load() != 1 {
+		t.Fatal(h.r.Snapshot().View())
+	}
+	if err := h.r.SubmitDelivery(t.Context(), "delivery", h.r.Worker(), rev, in); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestCodeSubmissionControlsNeverWriteOrRestartWorker(t *testing.T) {
+	for _, kind := range []string{"pause", "stop", "frozen", "revoked", "authority"} {
+		t.Run(kind, func(t *testing.T) {
+			h, v, g, in := submissionFixture(t)
+			submitFixture(t, h, "delivery", in)
+			switch kind {
+			case "pause":
+				if err := h.r.Control(t.Context(), "pause", "pause", 0); err != nil {
+					t.Fatal(err)
+				}
+			case "stop":
+				if err := h.r.Stop(t.Context(), "stop"); err != nil {
+					t.Fatal(err)
+				}
+			case "frozen":
+				h.r.Freeze(true)
+			case "revoked":
+				h.r.host.CheckTechnical = func() error { return taskapi.ErrPermissionDenied }
+			case "authority":
+				h.r.mu.Lock()
+				h.r.record.Authority = nil
+				h.r.mu.Unlock()
+			}
+			_ = h.r.AdvanceDeliverySubmission(t.Context())
+			if g.published.Load() != 0 || v.creates.Load() != 0 || h.r.Snapshot().Delivery != nil || h.started.Load() != 1 {
+				t.Fatal("control bypass")
+			}
+			if kind == "pause" {
+				if err := h.r.Control(t.Context(), "continue", "continue", 0); err != nil {
+					t.Fatal(err)
+				}
+				for range 3 {
+					advanceSubmission(t, h)
+				}
+				if h.started.Load() != 1 {
+					t.Fatal("restarted submitted worker")
+				}
+			}
+		})
+	}
+}
+func TestCodeSubmissionFormatAndReservedIDs(t *testing.T) {
+	h, _, _, in := submissionFixture(t)
+	submitFixture(t, h, "delivery", in)
+	e := h.r.Snapshot()
+	if e.ValidateFormat() != nil {
+		t.Fatal(e.ValidateFormat())
+	}
+	s := e.DeliverySubmissions[0]
+	for _, id := range []string{s.ID, s.PublicationID, s.ReviewRequestID} {
+		if !e.idUsed(id) {
+			t.Fatal("unreserved ID")
+		}
+	}
+	for _, kind := range []string{"old-format", "child", "member", "duplicate", "report"} {
+		t.Run(kind, func(t *testing.T) {
+			bad := cloneExecution(e)
+			switch kind {
+			case "old-format":
+				bad.Version = 3
+			case "child":
+				bad.DeliverySubmissions[0].PublicationID = "other"
+			case "member":
+				bad.DeliverySubmissions[0].Author.MembershipID = "other"
+			case "duplicate":
+				bad.DeliverySubmissions = append(bad.DeliverySubmissions, s)
+			case "report":
+				bad.DeliverySubmissions[0].Input.Commit = "HEAD"
+			}
+			if bad.ValidateFormat() == nil {
+				t.Fatal("invalid saved submission accepted")
+			}
+		})
+	}
+}
+
+func TestCodeSubmissionReworkAndSupplementKeepOriginalReview(t *testing.T) {
+	for _, kind := range []string{"verification", "rework"} {
+		t.Run(kind, func(t *testing.T) {
+			h, v, _, first := submissionFixture(t)
+			h.r.host.Code.Authority = &codeReviewAuthority{preparationAuthority: h.a}
+			independent := &independentReviews{reviewService: v}
+			independent.allowed.Store(true)
+			h.r.host.Code.Reviews = independent
+			h.r.host.Code.Closure.SafeTaskCompletion = true
+			h.r.host.TechnicalReady = func(context.Context, Execution, TechnicalRequest) (uint64, error) { return 23, nil }
+			submitFixture(t, h, "first", first)
+			for range 3 {
+				advanceSubmission(t, h)
+			}
+			acceptCodeFixture(t, h, "ready", "ready_for_review")
+			submitCodeFixture(t, h, "handoff", "ready")
+			acceptCodeFixture(t, h, "accepted", "accepted")
+			initial := h.r.Snapshot()
+			if err := h.r.RequestChanges(t.Context(), "technical", codeReviewer(h), initial.Revision, TechnicalInput{DeliveryID: initial.DeliveryID, AcceptanceID: "accepted", Kind: kind, Summary: "Actual additional check/change"}); err != nil {
+				t.Fatal(err)
+			}
+			commit := initial.Delivery.Commit
+			if kind == "rework" {
+				if err := os.WriteFile(filepath.Join(h.g.dir, "two.txt"), []byte("two"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				h.g.git("add", "two.txt")
+				h.g.git("commit", "-m", "rework")
+				commit = h.g.git("rev-parse", "HEAD")
+			}
+			in := DeliverySubmissionInput{Commit: commit, Changes: []string{"one.txt"}, VerificationRefs: []string{"actual supplemental evidence"}, SupersedesDeliveryID: initial.DeliveryID}
+			in.Review.Title, in.Review.Body = "Updated", "Actual supplemental evidence"
+			if kind == "rework" {
+				bad := in
+				bad.Commit = initial.Delivery.Commit
+				if err := h.r.SubmitDelivery(t.Context(), "bad-rework", h.r.Worker(), h.r.Snapshot().Revision, bad); err == nil {
+					t.Fatal("rework kept commit")
+				}
+			}
+			revision := submitFixture(t, h, "revised-delivery", in)
+			technical := h.r.Snapshot().TechnicalRequests[len(h.r.Snapshot().TechnicalRequests)-1]
+			// A retry of the already saved request remains legal while delivery owns the
+			// next step; it cannot reopen the worker or replace the saved submission.
+			if err := h.r.RequestChanges(t.Context(), technical.ID, technical.Reviewer, technical.Revision, technical.TechnicalInput); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.r.RequestChanges(t.Context(), "interleaved", codeReviewer(h), h.r.Snapshot().Revision, technical.TechnicalInput); err == nil {
+				t.Fatal("technical request interleaved")
+			}
+			for range 3 {
+				advanceSubmission(t, h)
+			}
+			e := h.r.Snapshot()
+			if e.Assignment != initial.Assignment || e.Baseline != initial.Baseline || e.Claim != initial.Claim || e.DeliveryID != "revised-delivery" || e.TechnicalID != "" || e.CodeReviews[0].Snapshot.Review != e.CodeReviews[1].Snapshot.Review || len(e.deliveryVersions()) != 2 {
+				t.Fatal(e.View())
+			}
+			restartSubmission(t, h)
+			if err := h.r.SubmitDelivery(t.Context(), "revised-delivery", h.r.Worker(), revision, in); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestCodeSubmissionUnknownPublicationUsesOriginalInspection(t *testing.T) {
+	h, g, pub := publicationFixture(t)
+	h.r.mu.Lock()
+	h.r.record.Version = 4
+	v := &reviewService{binding: h.r.host.Code.Bindings.Review}
+	h.r.host.Code.Reviews = v
+	h.r.mu.Unlock()
+	in := DeliverySubmissionInput{Commit: pub.ExpectedHead.ID, Changes: []string{"work.txt"}, VerificationRefs: []string{"actual author evidence"}}
+	in.Review.Title, in.Review.Body = "Work", "Actual author evidence"
+	submitFixture(t, h, "delivery", in)
+	g.lost.Store(true)
+	if err := h.r.AdvanceDeliverySubmission(t.Context()); !errors.Is(err, codeapi.ErrOutcomeUnknown) {
+		t.Fatal(err)
+	}
+	for range 2 {
+		_ = h.r.AdvanceDeliverySubmission(t.Context())
+	}
+	if g.publications.Load() != 1 || v.creates.Load() != 0 {
+		t.Fatal("unknown publication replayed")
+	}
+	restartSubmission(t, h)
+	if err := h.r.Control(t.Context(), "continue", "continue", 0); err != nil {
+		t.Fatal(err)
+	}
+	advanceSubmission(t, h)
+	advanceSubmission(t, h)
+	if e := h.r.Snapshot(); e.DeliveryID != "delivery" || g.publications.Load() != 1 || v.creates.Load() != 1 || h.started.Load() != 1 {
+		t.Fatal(e.View())
+	}
+}
+
+func TestCodeSubmissionAutomaticDownstreamClosure(t *testing.T) {
+	h, _, v, c, d := automaticFixture(t)
+	h.r.mu.Lock()
+	h.r.record.Version = 4
+	h.r.host.Code.Repository = struct {
+		codeapi.Repository
+		codeapi.WorkspaceInspector
+	}{h.r.host.Code.Repository, &reviewGit{preparationGit: h.g}}
+	h.r.mu.Unlock()
+	in := DeliverySubmissionInput{Commit: d.Commit, Changes: d.Changes, AuthorChecks: d.AuthorChecks, VerificationRefs: d.VerificationRefs}
+	in.Review.Title, in.Review.Body = "Actual author delivery", "Actual author evidence"
+	submitFixture(t, h, "combined-delivery", in)
+	for range 3 {
+		advanceSubmission(t, h)
+	}
+	if e := h.r.Snapshot(); e.DeliveryID != "combined-delivery" || len(e.DeliverySubmissions) != 1 {
+		t.Fatal(e.View())
+	}
+	for i := 0; i < 5 && !h.r.Snapshot().BusinessCompleted(); i++ {
+		if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if e := h.r.Snapshot(); !e.CanArchive() || len(e.Acceptances) != 0 || !e.completedCodeBasis(h.r.definition) || v.writes.Load() != 1 || c.writes.Load() != 1 {
+		t.Fatal(e.View())
+	}
+}
+
+func TestCodeSubmissionControlJoinsOriginalPublication(t *testing.T) {
+	for _, action := range []string{"pause", "stop"} {
+		t.Run(action, func(t *testing.T) {
+			h, g, pub := publicationFixture(t)
+			h.r.record.Version = 4
+			h.r.host.Code.Reviews = &reviewService{binding: h.r.host.Code.Bindings.Review}
+			in := DeliverySubmissionInput{Commit: pub.ExpectedHead.ID, Changes: []string{"work.txt"}, VerificationRefs: []string{"actual evidence"}}
+			in.Review.Title, in.Review.Body = "Work", "Actual evidence"
+			submitFixture(t, h, "delivery", in)
+			g.entered = make(chan struct{})
+			done := make(chan error, 1)
+			go func() { done <- h.r.AdvanceDeliverySubmission(t.Context()) }()
+			awaitPreparation(t, g.entered)
+			var err error
+			if action == "pause" {
+				err = h.r.Control(t.Context(), "pause", "pause", 0)
+			} else {
+				err = h.r.Stop(t.Context(), "stop")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err == nil {
+				t.Fatal("canceled write claimed success")
+			}
+			h.r.mu.Lock()
+			joined := h.r.preparationDone == nil
+			h.r.mu.Unlock()
+			if !joined || g.publications.Load() != 1 || h.r.Admitted() || h.r.Snapshot().Delivery != nil {
+				t.Fatal("control did not join original I/O")
+			}
+			if action == "pause" {
+				if err := h.r.Control(t.Context(), "continue", "continue", 0); err != nil {
+					t.Fatal(err)
+				}
+				advanceSubmission(t, h)
+				advanceSubmission(t, h)
+			}
+			if g.publications.Load() != 1 || h.started.Load() != 1 {
+				t.Fatal("control replayed publication/worker")
+			}
+		})
+	}
+}
+
+func TestCodeSubmissionNotificationRecoveryAndNoticeFormat(t *testing.T) {
+	h, v, g, in := submissionFixture(t)
+	calls := 0
+	h.r.host.DeliveryReady = func(context.Context, Execution) error {
+		calls++
+		if calls == 1 {
+			return errors.New("lost notification response")
+		}
+		return nil
+	}
+	submitFixture(t, h, "delivery", in)
+	notice := OperationNotice{Key: "original", Kind: "operator_reconcile", Source: h.r.definition.Source, HumanID: h.r.definition.CodePolicy.Authorization.HumanID, Text: "Original operator fact", Basis: "actual original operation", CreatedAt: time.Now().UTC()}
+	if err := h.r.SaveOperationNotice(notice); err != nil || h.r.Snapshot().Version != 4 {
+		t.Fatal("notice downgraded v4", err)
+	}
+	advanceSubmission(t, h)
+	advanceSubmission(t, h)
+	if err := h.r.AdvanceDeliverySubmission(t.Context()); err == nil || h.r.Snapshot().DeliveryID != "delivery" {
+		t.Fatal("lost notification erased delivery", err)
+	}
+	restartSubmission(t, h)
+	if err := h.r.NotifyDeliverySubmission(t.Context()); err != nil || calls != 2 || g.published.Load() != 1 || v.creates.Load() != 1 || h.r.Snapshot().ValidateFormat() != nil {
+		t.Fatal("notification recovery replayed writes", err)
+	}
+}

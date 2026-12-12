@@ -19,6 +19,7 @@ import (
 // Execution is one Assignment's durable responsibility, separate from its
 // member transaction and from the original member/input execution records.
 type Execution struct {
+	DeliverySubmissions   []DeliverySubmission
 	OperationNotices      []OperationNotice
 	NoticeActions         []NoticeAction
 	ScopeFailure          *ScopeFailure
@@ -105,6 +106,7 @@ type RenewalFailure struct {
 }
 
 type ExecutionView struct {
+	DeliverySubmissions   []DeliverySubmissionView      `json:"delivery_submissions,omitempty"`
 	OperationNotices      []OperationNotice             `json:"operation_notices,omitempty"`
 	ScopeFailure          *codeapi.Failure              `json:"scope_failure,omitempty"`
 	Guidance              *ExecutionGuidance            `json:"guidance,omitempty"`
@@ -159,27 +161,29 @@ type ExecutionGuidance struct {
 	Hint        string `json:"hint"`
 }
 type ExecutionHost struct {
-	Code           *CodeServices
-	CheckTechnical func() error
-	CheckStart     func() error
-	SharedFacts    bool // Room owner refreshes the fixed scope once for all assignments.
-	Coordinate     func(context.Context) error
-	Save           func(Execution) error
-	Handoff        func(context.Context, Execution) (uint64, error)
-	Start          func(context.Context) error
-	Pause          func(context.Context) error
-	Resume         func(context.Context) error // only the host-owned, physically settled system pause
-	CheckRecovery  func(context.Context) error
-	CloseWork      func(context.Context) error
-	Settle         func(context.Context) error // joins original Session/tools; cancellation alone is insufficient
-	Attention      func(context.Context, Execution) error
-	DeliveryReady  func(context.Context, Execution) error
-	TechnicalReady func(context.Context, Execution, TechnicalRequest) (uint64, error)
+	CheckDeliverySubmission func(context.Context, Execution) error
+	Code                    *CodeServices
+	CheckTechnical          func() error
+	CheckStart              func() error
+	SharedFacts             bool // Room owner refreshes the fixed scope once for all assignments.
+	Coordinate              func(context.Context) error
+	Save                    func(Execution) error
+	Handoff                 func(context.Context, Execution) (uint64, error)
+	Start                   func(context.Context) error
+	Pause                   func(context.Context) error
+	Resume                  func(context.Context) error // only the host-owned, physically settled system pause
+	CheckRecovery           func(context.Context) error
+	CloseWork               func(context.Context) error
+	Settle                  func(context.Context) error // joins original Session/tools; cancellation alone is insufficient
+	Attention               func(context.Context, Execution) error
+	DeliveryReady           func(context.Context, Execution) error
+	TechnicalReady          func(context.Context, Execution, TechnicalRequest) (uint64, error)
 }
 type Runner struct {
 	assignment        Assignment // immutable; host identity lookups never acquire mu
 	closed            atomic.Bool
 	controlMu         sync.Mutex
+	submissionMu      sync.Mutex
 	maintenanceReady  atomic.Bool
 	externallyPaused  atomic.Bool
 	admission         atomic.Pointer[executionAdmission]
@@ -230,7 +234,7 @@ func NewRunner(d Definition, e Execution, f taskapi.TaskFacts, c taskapi.TaskCla
 // exercise the same Runner without registering a partial production workflow.
 func newRunner(d Definition, e Execution, f taskapi.TaskFacts, c taskapi.TaskClaims, v taskapi.TaskDeliveries, h ExecutionHost) (*Runner, error) {
 	code := d.CodePolicy != nil
-	if d.Validate() != nil || e.ValidateFormat() != nil || e.validateCodePolicyFormat(d) != nil || e.StartID == "" || e.Assignment.Phase != "prepared" || e.Assignment.Worker.RoomIdentity != d.Lead.RoomIdentity || !slices.Contains(d.Tasks, e.Assignment.Task) || f == nil || (!code && (c == nil || v == nil || e.CodePreparation != nil || len(e.CodePublications) != 0 || len(e.CodeReviews) != 0 || len(e.CodeMerges) != 0 || len(e.CodeTransitions) != 0 || e.CodeReviewObservation != nil || e.Authority != nil || e.CodeCompletion != nil || e.FinalAuthorization != nil)) || (code && (h.Code == nil || h.Code.Bindings != d.CodePolicy.Bindings || h.Code.Authority == nil || h.Code.Repository == nil)) || h.Save == nil || h.Handoff == nil || h.Start == nil || h.Settle == nil {
+	if d.Validate() != nil || e.ValidateFormat() != nil || e.validateCodePolicyFormat(d) != nil || e.StartID == "" || e.Assignment.Phase != "prepared" || e.Assignment.Worker.RoomIdentity != d.Lead.RoomIdentity || !slices.Contains(d.Tasks, e.Assignment.Task) || f == nil || (!code && (c == nil || v == nil || len(e.DeliverySubmissions) != 0 || e.CodePreparation != nil || len(e.CodePublications) != 0 || len(e.CodeReviews) != 0 || len(e.CodeMerges) != 0 || len(e.CodeTransitions) != 0 || e.CodeReviewObservation != nil || e.Authority != nil || e.CodeCompletion != nil || e.FinalAuthorization != nil)) || (code && (h.Code == nil || h.Code.Bindings != d.CodePolicy.Bindings || h.Code.Authority == nil || h.Code.Repository == nil)) || h.Save == nil || h.Handoff == nil || h.Start == nil || h.Settle == nil {
 		return nil, taskapi.ErrInvalid
 	}
 	if e.ControlRevision == 0 {
@@ -336,7 +340,7 @@ func (e Execution) View() ExecutionView {
 	if e.CodePreparation == nil && len(e.Acceptances) == 0 && e.BusinessCompleted() && e.AcceptedBy != "" && e.Delivery != nil && len(e.Delivery.Unverified) == 0 {
 		accepted = true
 	}
-	return ExecutionView{OperationNotices: e.OperationNotices, ScopeFailure: e.scopeFailureView(), RecoveryFailure: e.RecoveryFailure, CodeCompletion: e.completionView(), FinalAuthorization: e.FinalAuthorization, CodeMerges: e.mergeViews(), CodeReviewObservation: e.CodeReviewObservation, CodeTransitions: e.transitionViews(), CodeReviews: e.reviewViews(), Publications: e.publicationViews(), CodePreparation: e.preparationView(), DeliveryAccepted: accepted, CurrentAcceptanceID: acceptanceID, DeliveryID: e.DeliveryID, DeliveryDigest: DeliveryDigest(e.Assignment.Task, e.Delivery), DeliveryVersions: e.deliveryVersions(), Acceptances: e.Acceptances, TechnicalRequests: e.TechnicalRequests, TechnicalID: e.TechnicalID, FinishReceipts: e.FinishReceipts, RenewalFailure: e.RenewalFailure, LastProgressAt: e.LastProgressAt, ProgressEpoch: e.ProgressEpoch, ConstraintRevision: e.ConstraintRevision, ControlRevision: revision, Paused: e.Paused, LocalSettled: e.LocalSettled, Baseline: e.Baseline, Dependencies: e.Dependencies, Assignment: e.Assignment, Revision: e.Revision, Phase: e.Phase, ExpiresAt: e.ExpiresAt, ObservedAt: e.ObservedAt, Checkpoint: e.Checkpoint, Delivery: e.Delivery, Verification: e.Verification, AcceptedBy: e.AcceptedBy, Error: e.Error, HandoffSeq: e.HandoffSeq, Turn: e.Turn, WorkID: e.WorkID, Waiting: e.Waiting}
+	return ExecutionView{DeliverySubmissions: e.submissionViews(), OperationNotices: e.OperationNotices, ScopeFailure: e.scopeFailureView(), RecoveryFailure: e.RecoveryFailure, CodeCompletion: e.completionView(), FinalAuthorization: e.FinalAuthorization, CodeMerges: e.mergeViews(), CodeReviewObservation: e.CodeReviewObservation, CodeTransitions: e.transitionViews(), CodeReviews: e.reviewViews(), Publications: e.publicationViews(), CodePreparation: e.preparationView(), DeliveryAccepted: accepted, CurrentAcceptanceID: acceptanceID, DeliveryID: e.DeliveryID, DeliveryDigest: DeliveryDigest(e.Assignment.Task, e.Delivery), DeliveryVersions: e.deliveryVersions(), Acceptances: e.Acceptances, TechnicalRequests: e.TechnicalRequests, TechnicalID: e.TechnicalID, FinishReceipts: e.FinishReceipts, RenewalFailure: e.RenewalFailure, LastProgressAt: e.LastProgressAt, ProgressEpoch: e.ProgressEpoch, ConstraintRevision: e.ConstraintRevision, ControlRevision: revision, Paused: e.Paused, LocalSettled: e.LocalSettled, Baseline: e.Baseline, Dependencies: e.Dependencies, Assignment: e.Assignment, Revision: e.Revision, Phase: e.Phase, ExpiresAt: e.ExpiresAt, ObservedAt: e.ObservedAt, Checkpoint: e.Checkpoint, Delivery: e.Delivery, Verification: e.Verification, AcceptedBy: e.AcceptedBy, Error: e.Error, HandoffSeq: e.HandoffSeq, Turn: e.Turn, WorkID: e.WorkID, Waiting: e.Waiting}
 }
 func (r *Runner) LeadAdmitted() bool { return !r.externallyPaused.Load() }
 
@@ -735,7 +739,7 @@ func (r *Runner) TurnFinished(turn uint64, workID string) {
 		return
 	}
 	r.record.Turn, r.record.WorkID = turn, workID
-	if r.record.Phase != "running" && r.record.Phase != "waiting" {
+	if r.record.submissionOwnsCoding() || r.record.Phase != "running" && r.record.Phase != "waiting" {
 		_ = r.save()
 		return
 	}

@@ -181,8 +181,9 @@ func (r *Runner) recoverCodeScope(ctx context.Context, scope taskapi.Observation
 	r.record.LocalSettled = false
 	r.record.Error = ""
 	err = r.save()
+	submitted := r.record.submissionOwnsCoding()
 	r.mu.Unlock()
-	if err == nil {
+	if err == nil && !submitted {
 		if err = r.host.Resume(use); err != nil {
 			r.mu.Lock()
 			r.record.Phase = "blocked"

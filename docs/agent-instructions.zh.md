@@ -16,6 +16,10 @@ TeamX 将稳定指引组成一份 Session Instructions，由 DSH 写入 Session 
 
 协作 Room 默认使用程序内置的通用负责人／执行者指引，创建时与模型／身份一起冻结；无需团队文件。任务交接提供具体职责、依赖和验收条件；用户显式选择自定义团队时才使用其角色文本。来源原始人类请求只作为负责人的限定上下文保存，不复制旧 Session 或其全部权限。
 
+新代码执行的 worker 默认使用 `collaboration submit_delivery` 一次保存作者报告并结束回合，后端分步完成发布、Review 和正式交付／通知。旧执行和冻结角色继续原入口；完整参数及恢复合同见 `submit_delivery --help`。
+
+协作角色、任务交接、按需 CLI 帮助与平台 Skill 如何共同参与派发和交付，见 [Collaboration 架构与流程](collaboration-architecture.zh.md#4-agent-提示词输入与工具)。
+
 内置 `assistant` 使用嵌入的[个人助理指令](../internal/room/prompts/assistant.md)，创建私信时冻结，更新程序不会覆盖已有会话的角色文本。平台接入统一按需读取 `"$TEAMX_CLI" platforms skill`，该入口随二进制嵌入且独立于工具绑定；已有会话可通过公共指南读取当前 Skill。角色职责不改变服务端身份或授权边界，接入流程不复制进固定指令。
 
 按需指引统一使用英文，由 Agent 按用户语言解释。入口按任务区分：

@@ -1,0 +1,454 @@
+package collaboration
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"reflect"
+	"strings"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/identity"
+)
+
+// DeliverySubmissionInput is one author report. Platform identities and exact
+// intermediate receipts are recovered by the original delivery steps.
+type DeliverySubmissionInput struct {
+	Commit           string                `json:"commit"`
+	Changes          []string              `json:"changes"`
+	AuthorChecks     []taskapi.AuthorCheck `json:"author_checks,omitempty"`
+	Unverified       []string              `json:"unverified,omitempty"`
+	VerificationRefs []string              `json:"verification_refs"`
+	Notes            []string              `json:"notes,omitempty"`
+	Review           struct {
+		Title string `json:"title"`
+		Body  string `json:"body"`
+	} `json:"review"`
+	SupersedesDeliveryID string `json:"supersedes_delivery_id,omitempty"`
+}
+
+type DeliverySubmission struct {
+	ID              string                  `json:"id"`
+	Author          identity.MemberIdentity `json:"author"`
+	Revision        uint64                  `json:"revision"`
+	Input           DeliverySubmissionInput `json:"input"`
+	TechnicalID     string                  `json:"technical_id,omitempty"`
+	PublicationID   string                  `json:"publication_id"`
+	ReviewRequestID string                  `json:"review_request_id"`
+}
+
+// State is a projection of original receipts, never a second progress journal.
+type DeliverySubmissionView struct {
+	DeliverySubmission
+	State       string           `json:"state"`
+	OperationID string           `json:"operation_id,omitempty"`
+	Owner       string           `json:"owner"`
+	Failure     *codeapi.Failure `json:"failure,omitempty"`
+}
+
+func submissionChildID(assignment, id, action string) string {
+	sum := sha256.Sum256([]byte(assignment + "\x00" + id + "\x00" + action))
+	return fmt.Sprintf("%x", sum[:16])
+}
+
+func canonicalSubmission(in DeliverySubmissionInput) DeliverySubmissionInput {
+	d := canonicalDelivery(taskapi.Delivery{Commit: in.Commit, Changes: in.Changes, AuthorChecks: in.AuthorChecks, Unverified: in.Unverified, VerificationRefs: in.VerificationRefs, Notes: in.Notes})
+	in.Changes, in.AuthorChecks, in.Unverified, in.VerificationRefs, in.Notes = d.Changes, d.AuthorChecks, d.Unverified, d.VerificationRefs, d.Notes
+	return in
+}
+func validateSubmission(in DeliverySubmissionInput) error {
+	if !boundedText(in.Commit, 256) || strings.TrimSpace(in.Commit) != in.Commit || in.Commit == "HEAD" || !boundedList(in.Changes, 256, true) || !boundedList(in.VerificationRefs, 64, true) || !boundedList(in.Unverified, 64, false) || !boundedList(in.Notes, 64, false) || !boundedText(in.Review.Title, 512) || !boundedText(in.Review.Body, 16384) || in.SupersedesDeliveryID != "" && !codeText(in.SupersedesDeliveryID) {
+		return taskapi.ErrInvalid
+	}
+	return validateAuthorChecks(taskapi.Delivery{Commit: in.Commit, AuthorChecks: in.AuthorChecks}, false)
+}
+func (e Execution) submissionView(s DeliverySubmission) DeliverySubmissionView {
+	v := DeliverySubmissionView{DeliverySubmission: s, State: "processing", Owner: "service", OperationID: s.PublicationID}
+	for _, d := range e.deliveryVersions() {
+		if d.ID == s.ID {
+			v.State, v.Owner, v.OperationID = "delivered", "lead", s.ID
+			return v
+		}
+	}
+	for _, p := range e.CodePublications {
+		if p.Request.RequestID == s.PublicationID {
+			v.Failure = p.Failure
+			if p.State == "not_applied" {
+				v.State, v.Owner = "not_applied", "worker"
+				return v
+			}
+			if p.State != "published" || p.Receipt == nil {
+				v.State, v.Owner = "unknown", "operator"
+				return v
+			}
+			v.OperationID = s.ReviewRequestID
+		}
+	}
+	for _, r := range e.CodeReviews {
+		if r.Request.RequestID == s.ReviewRequestID {
+			v.Failure = r.Failure
+			if r.State == "not_applied" {
+				v.State, v.Owner = "not_applied", "worker"
+				return v
+			}
+			if r.State != "saved" || r.Snapshot == nil {
+				v.State, v.Owner = "unknown", "operator"
+				return v
+			}
+			v.OperationID = s.ID
+		}
+	}
+	return v
+}
+func (e Execution) submissionViews() []DeliverySubmissionView {
+	var out []DeliverySubmissionView
+	for _, s := range e.DeliverySubmissions {
+		out = append(out, e.submissionView(s))
+	}
+	return out
+}
+func (e Execution) activeDeliverySubmission() *DeliverySubmission {
+	for i := len(e.DeliverySubmissions) - 1; i >= 0; i-- {
+		s := &e.DeliverySubmissions[i]
+		state := e.submissionView(*s).State
+		if state != "delivered" && state != "not_applied" {
+			return s
+		}
+	}
+	return nil
+}
+func (e Execution) HasActiveDeliverySubmission() bool { return e.activeDeliverySubmission() != nil }
+
+// A saved active intent closes coding. A definite not_applied receipt ends
+// that intent; the original grants/controls still govern correcting its cause.
+// Formal request_changes identifies a later attempt after successful delivery.
+func (e Execution) submissionOwnsCoding() bool {
+	if len(e.DeliverySubmissions) == 0 {
+		return false
+	}
+	s := e.DeliverySubmissions[len(e.DeliverySubmissions)-1]
+	return s.TechnicalID == e.TechnicalID && e.submissionView(s).State != "not_applied"
+}
+func submissionBusy(id string) error {
+	return rejected(codeapi.ErrConflict, "delivery_submission_active", "submit_delivery", "The saved delivery submission owns managed publication, Review and delivery. End the worker turn; the service continues it. Preserve its original ID/body/revision; unresolved writes retain operator read-only recovery.", id)
+}
+
+// SubmitDelivery accepts only a durable business intent. It never calls the
+// platform or waits for the caller's current Session/tools to exit.
+func (r *Runner) SubmitDelivery(ctx context.Context, id string, worker identity.MemberIdentity, revision uint64, input DeliverySubmissionInput) error {
+	if worker != r.assignment.Worker {
+		return taskapi.ErrPermissionDenied
+	}
+	r.mu.Lock()
+	saved := false
+	for _, s := range r.record.DeliverySubmissions {
+		if s.ID == id {
+			saved = true
+		}
+	}
+	supported := r.record.Version == 4 && r.definition.CodePolicy != nil && r.host.Code != nil
+	r.mu.Unlock()
+	if !supported {
+		return codeapi.ErrUnsupported
+	}
+	// Host admission may read manager-owned controls/tools. Never acquire its
+	// lock beneath Runner.mu; the original step rechecks before remote writing.
+	if !saved && r.host.CheckTechnical != nil {
+		if err := r.host.CheckTechnical(); err != nil {
+			return err
+		}
+	}
+	return r.submitDelivery(id, worker, revision, input)
+}
+func (r *Runner) submitDelivery(id string, worker identity.MemberIdentity, revision uint64, input DeliverySubmissionInput) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if worker != r.assignment.Worker {
+		return taskapi.ErrPermissionDenied
+	}
+	if r.record.Version != 4 || r.definition.CodePolicy == nil || r.host.Code == nil || r.host.Code.Reviews == nil {
+		return codeapi.ErrUnsupported
+	}
+	if _, ok := r.host.Code.Repository.(codeapi.WorkspaceInspector); !ok {
+		return codeapi.ErrUnsupported
+	}
+	input = canonicalSubmission(input)
+	for _, s := range r.record.DeliverySubmissions {
+		if s.ID == id {
+			if s.Author != worker || s.Revision != revision || !reflect.DeepEqual(s.Input, input) {
+				return codeapi.ErrConflict
+			}
+			if r.record.Error == "execution_persistence_unavailable" {
+				return codeapi.ErrConflict
+			}
+			return nil
+		}
+	}
+	if err := validateSubmission(input); err != nil {
+		return err
+	}
+	if revision == 0 || revision != r.record.Revision {
+		return codeRevisionRejected(revision, r.record.Revision, id)
+	}
+	if r.record.HasActiveDeliverySubmission() {
+		return submissionBusy(id)
+	}
+	if err := r.technicalSafety(id); err != nil {
+		return err
+	}
+	if !codeText(id) || r.record.idUsed(id) || !r.active() || !r.record.codingPhaseAllowed() || !r.codeAllowed() || r.record.LocalSettled || r.record.FinishID != "" || r.record.publicationPending() || r.record.reviewPending() || r.record.codeTransitionPending() || r.preparationDone != nil || !r.preparationMatches(r.record.CodePreparation) || r.record.CodePreparation.Receipt == nil {
+		return codeapi.ErrConflict
+	}
+	if input.SupersedesDeliveryID != r.record.DeliveryID {
+		return codeapi.ErrConflict
+	}
+	if r.record.Delivery != nil {
+		if r.record.TechnicalID == "" || len(r.record.TechnicalRequests) == 0 {
+			return codeapi.ErrConflict
+		}
+		q := r.record.TechnicalRequests[len(r.record.TechnicalRequests)-1]
+		if q.ID != r.record.TechnicalID || q.DeliveryID != input.SupersedesDeliveryID || q.Seq == 0 || q.Kind == "rework" && r.record.Delivery.Commit == input.Commit {
+			return codeapi.ErrConflict
+		}
+	}
+	if len(r.record.DeliverySubmissions) >= 32 || len(r.record.CodePublications) >= 32 || len(r.record.CodeReviews) >= 32 || len(r.record.deliveryVersions()) >= 32 {
+		return ErrCapacity
+	}
+	s := DeliverySubmission{ID: id, Author: worker, Revision: revision, Input: input, TechnicalID: r.record.TechnicalID, PublicationID: submissionChildID(r.assignment.ID, id, "publication"), ReviewRequestID: submissionChildID(r.assignment.ID, id, "review")}
+	if s.PublicationID == id || s.ReviewRequestID == id || r.record.idUsed(s.PublicationID) || r.record.idUsed(s.ReviewRequestID) {
+		return codeapi.ErrConflict
+	}
+	next := cloneExecution(r.record)
+	next.DeliverySubmissions = append(next.DeliverySubmissions, s)
+	return r.commitTechnical(next)
+}
+
+// This private capability is only constructed by the Runner's step owner. It
+// does not reopen coding/tool admission and is rechecked by each original step.
+type deliveryStepKey struct{}
+type deliveryStep struct {
+	runner *Runner
+	id     string
+}
+
+func (r *Runner) deliveryStepAllowed(ctx context.Context, id, action string) bool {
+	s := r.record.activeDeliverySubmission()
+	if s == nil {
+		return !r.record.submissionIDUsed(id)
+	}
+	c, _ := ctx.Value(deliveryStepKey{}).(deliveryStep)
+	if c.runner != r || c.id != s.ID || s.TechnicalID != r.record.TechnicalID || s.Input.SupersedesDeliveryID != r.record.DeliveryID {
+		return false
+	}
+	switch action {
+	case "publication":
+		return id == s.PublicationID
+	case "review":
+		return id == s.ReviewRequestID
+	case "delivery":
+		return id == s.ID
+	}
+	return false
+}
+func (e Execution) submissionIDUsed(id string) bool {
+	for _, s := range e.DeliverySubmissions {
+		if s.ID == id || s.PublicationID == id || s.ReviewRequestID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// AdvanceDeliverySubmission owns at most ONE original side-effecting step per
+// dispatch. Existing pending requests are never invoked here again: only the
+// operator's original inspection owner can resolve an uncertain write.
+func (r *Runner) AdvanceDeliverySubmission(ctx context.Context) error {
+	if !r.submissionMu.TryLock() {
+		return nil
+	}
+	defer r.submissionMu.Unlock()
+	defer func() {
+		e := r.Snapshot()
+		if len(e.DeliverySubmissions) == 0 || r.host.Attention == nil {
+			return
+		}
+		s := e.DeliverySubmissions[len(e.DeliverySubmissions)-1]
+		if e.submissionView(s).State == "not_applied" {
+			_ = r.host.Attention(ctx, e)
+		}
+	}()
+	r.mu.Lock()
+	current := r.record.activeDeliverySubmission()
+	if current == nil {
+		r.mu.Unlock()
+		return nil
+	}
+	s := *current
+	if !r.active() || !r.record.codingPhaseAllowed() || !r.codeAllowed() || r.record.LocalSettled || r.record.TechnicalID != s.TechnicalID || r.record.DeliveryID != s.Input.SupersedesDeliveryID || r.preparationDone != nil {
+		r.mu.Unlock()
+		return codeapi.ErrConflict
+	}
+	if err := r.technicalSafety(s.ID); err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	snapshot := cloneExecution(r.record)
+	r.mu.Unlock()
+	if r.host.CheckDeliverySubmission != nil {
+		if err := r.host.CheckDeliverySubmission(ctx, snapshot); err != nil {
+			return err
+		}
+	}
+	use := context.WithValue(ctx, deliveryStepKey{}, deliveryStep{r, s.ID})
+	for _, p := range snapshot.CodePublications {
+		if p.Request.RequestID == s.PublicationID {
+			if p.State == "not_applied" {
+				return publicationRejection(s.PublicationID)
+			}
+			if p.State != "published" || p.Receipt == nil {
+				return publicationUnknown(s.PublicationID, codeapi.ErrOutcomeUnknown)
+			}
+			for _, v := range snapshot.CodeReviews {
+				if v.Request.RequestID == s.ReviewRequestID {
+					if v.State == "not_applied" {
+						return reviewRejection(s.ReviewRequestID)
+					}
+					if v.State != "saved" || v.Snapshot == nil {
+						return reviewUnknown(s.ReviewRequestID, codeapi.ErrOutcomeUnknown)
+					}
+					return r.DeliverReferences(use, s.ID, "agent:"+s.Author.AgentID+"/"+s.Author.MembershipID, snapshot.Revision, s.Input.SupersedesDeliveryID, DeliveryReferences{PublicationID: s.PublicationID, ReviewRequestID: s.ReviewRequestID, Commit: s.Input.Commit, Changes: s.Input.Changes, AuthorChecks: s.Input.AuthorChecks, Unverified: s.Input.Unverified, VerificationRefs: s.Input.VerificationRefs, Notes: s.Input.Notes})
+				}
+			}
+			return r.Review(use, s.ReviewRequestID, s.Author, snapshot.Revision, ReviewInput{PublicationID: s.PublicationID, Title: s.Input.Review.Title, Body: s.Input.Review.Body})
+		}
+	}
+	return r.PublishCommit(use, s.PublicationID, s.Author, snapshot.Revision, s.Input.Commit)
+}
+
+func (e Execution) validateSubmissions() error {
+	if len(e.DeliverySubmissions) > 32 || len(e.DeliverySubmissions) > 0 && e.Version != 4 {
+		return taskapi.ErrInvalid
+	}
+	ids := map[string]bool{}
+	active := 0
+	for _, s := range e.DeliverySubmissions {
+		if !codeText(s.ID) || s.Author != e.Assignment.Worker || s.Revision == 0 || s.Revision > e.Revision || validateSubmission(s.Input) != nil || s.PublicationID != submissionChildID(e.Assignment.ID, s.ID, "publication") || s.ReviewRequestID != submissionChildID(e.Assignment.ID, s.ID, "review") {
+			return taskapi.ErrInvalid
+		}
+		for _, id := range []string{s.ID, s.PublicationID, s.ReviewRequestID} {
+			if ids[id] {
+				return taskapi.ErrInvalid
+			}
+			ids[id] = true
+		}
+		if state := e.submissionView(s).State; state != "delivered" && state != "not_applied" {
+			active++
+		}
+		other := e
+		other.CodePublications = nil
+		other.CodeReviews = nil
+		other.DeliveryVersions = nil
+		if other.DeliveryID == s.ID {
+			other.DeliveryID = ""
+			other.Delivery = nil
+		}
+		publications, reviews, deliveries := 0, 0, 0
+		for _, p := range e.CodePublications {
+			if p.Request.RequestID != s.PublicationID {
+				other.CodePublications = append(other.CodePublications, p)
+				continue
+			}
+			publications++
+			if p.Assignment != e.Assignment || p.Request.ExpectedHead.ID != s.Input.Commit || p.Revision < s.Revision {
+				return taskapi.ErrInvalid
+			}
+		}
+		for _, r := range e.CodeReviews {
+			if r.Request.RequestID != s.ReviewRequestID {
+				other.CodeReviews = append(other.CodeReviews, r)
+				continue
+			}
+			reviews++
+			if publications != 1 || r.Assignment != e.Assignment || r.Input != (ReviewInput{PublicationID: s.PublicationID, Title: s.Input.Review.Title, Body: s.Input.Review.Body}) || r.Request.Publication.RequestID != s.PublicationID || r.Request.Publication.Head.Version.ID != s.Input.Commit || r.Request.Title != s.Input.Review.Title || r.Request.Body != s.Input.Review.Body || r.Revision < s.Revision {
+				return taskapi.ErrInvalid
+			}
+		}
+		for _, d := range e.deliveryVersions() {
+			if d.ID != s.ID {
+				other.DeliveryVersions = append(other.DeliveryVersions, d)
+				continue
+			}
+			deliveries++
+			report := DeliverySubmissionInput{Commit: d.Delivery.Commit, Changes: d.Delivery.Changes, AuthorChecks: d.Delivery.AuthorChecks, Unverified: d.Delivery.Unverified, VerificationRefs: d.Delivery.VerificationRefs, Notes: d.Delivery.Notes, Review: s.Input.Review, SupersedesDeliveryID: d.Supersedes}
+			if publications != 1 || reviews != 1 || d.Author != s.Author || d.Revision < s.Revision || d.RecordedBy != "agent:"+s.Author.AgentID+"/"+s.Author.MembershipID || d.Delivery.PublicationID != s.PublicationID || !reflect.DeepEqual(canonicalSubmission(report), canonicalSubmission(s.Input)) {
+				return taskapi.ErrInvalid
+			}
+		}
+		if publications > 1 || reviews > 1 || deliveries > 1 {
+			return taskapi.ErrInvalid
+		}
+		for _, id := range []string{s.ID, s.PublicationID, s.ReviewRequestID} {
+			if other.operationIDUsed(id) {
+				return taskapi.ErrInvalid
+			}
+		}
+		if s.TechnicalID != "" {
+			found := false
+			for _, q := range e.TechnicalRequests {
+				if q.ID == s.TechnicalID && q.DeliveryID == s.Input.SupersedesDeliveryID {
+					found = true
+				}
+			}
+			if !found {
+				return taskapi.ErrInvalid
+			}
+		} else if s.Input.SupersedesDeliveryID != "" {
+			return taskapi.ErrInvalid
+		}
+	}
+	if active > 1 {
+		return taskapi.ErrInvalid
+	}
+	return nil
+}
+
+// Called only inside an original code I/O reservation, without Runner locks.
+func (r *Runner) checkSubmissionWorkspace(ctx context.Context) error {
+	r.mu.Lock()
+	s := r.record.activeDeliverySubmission()
+	if s == nil || r.record.CodePreparation == nil {
+		r.mu.Unlock()
+		return codeapi.ErrConflict
+	}
+	commit := s.Input.Commit
+	request := r.record.CodePreparation.Request
+	r.mu.Unlock()
+	workspace, ok := r.host.Code.Repository.(codeapi.WorkspaceInspector)
+	if !ok {
+		return codeapi.ErrUnsupported
+	}
+	observed, err := workspace.InspectWorkspace(ctx, request)
+	if err != nil {
+		return err
+	}
+	if observed.Version.Repository != request.Branch.Repository || observed.Version.ID != commit || !freshCode(observed.ObservedAt) {
+		return codeapi.ErrConflict
+	}
+	return nil
+}
+
+// Reuse the original idempotent formal-input owner after delivery persistence,
+// including after a lost notification response or restart. No platform writes.
+func (r *Runner) NotifyDeliverySubmission(ctx context.Context) error {
+	e := r.Snapshot()
+	if e.Error == "execution_persistence_unavailable" || r.host.DeliveryReady == nil {
+		return nil
+	}
+	for _, s := range e.DeliverySubmissions {
+		if s.ID == e.DeliveryID {
+			return r.host.DeliveryReady(ctx, e)
+		}
+	}
+	return nil
+}

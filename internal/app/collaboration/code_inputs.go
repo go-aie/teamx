@@ -17,6 +17,7 @@ func codeRevisionRejected(expected, actual uint64, id string) error {
 
 // PublishCommit only supplies the repository identity omitted at the Agent
 // boundary. Publish remains the owner of admission, original intents and I/O.
+// Call without Runner locks held; resolution releases mu before the step.
 func (r *Runner) PublishCommit(ctx context.Context, id string, worker identity.MemberIdentity, revision uint64, commit string) error {
 	r.mu.Lock()
 	if worker != r.assignment.Worker {
@@ -60,6 +61,8 @@ type DeliveryReferences struct {
 	Notes            []string              `json:"notes,omitempty"`
 }
 
+// DeliverReferences resolves exact saved references under mu, then enters the
+// original delivery step unlocked. Call without mu or controlMu held.
 func (r *Runner) DeliverReferences(ctx context.Context, id, by string, revision uint64, supersedes string, input DeliveryReferences) error {
 	r.mu.Lock()
 	d, err := r.deliveryFromReferences(id, input)

@@ -12,9 +12,12 @@ import (
 // operation. Older successful/superseded history is available through --detail.
 func compactCollaborationExecution(v collaboration.ExecutionView, operation string) any {
 	count := func(v collaboration.ExecutionView) int {
-		return len(v.DeliveryVersions) + len(v.Acceptances) + len(v.Publications) + len(v.CodeReviews) + len(v.CodeMerges) + len(v.TechnicalRequests) + len(v.FinishReceipts)
+		return len(v.DeliverySubmissions) + len(v.DeliveryVersions) + len(v.Acceptances) + len(v.Publications) + len(v.CodeReviews) + len(v.CodeMerges) + len(v.TechnicalRequests) + len(v.FinishReceipts)
 	}
 	before := count(v)
+	v.DeliverySubmissions = slices.DeleteFunc(slices.Clone(v.DeliverySubmissions), func(s collaboration.DeliverySubmissionView) bool {
+		return s.ID != operation && s.ID != v.DeliveryID && (s.State == "delivered" || s.State == "not_applied")
+	})
 	publication := ""
 	if v.Delivery != nil {
 		publication = v.Delivery.PublicationID
@@ -63,4 +66,36 @@ func compactCollaborationExecution(v collaboration.ExecutionView, operation stri
 		collaboration.ExecutionView
 		History string `json:"history,omitempty"`
 	}{v, history}
+}
+
+// The worker need not transport intermediate references or the accepted input.
+// Full history remains on status --detail and the human HTTP projection.
+func compactDeliverySubmission(v collaboration.ExecutionView, id string) any {
+	for _, s := range v.DeliverySubmissions {
+		if s.ID == id {
+			state, owner := s.State, s.Owner
+			if v.Error != "" || v.Paused {
+				owner = "operator"
+			}
+			if v.Error == "execution_persistence_unavailable" {
+				state = "unknown"
+			}
+			return struct {
+				Assignment   string                           `json:"assignment"`
+				SubmissionID string                           `json:"submission_id"`
+				State        string                           `json:"state"`
+				DeliveryID   string                           `json:"delivery_id,omitempty"`
+				Owner        string                           `json:"owner"`
+				OperationID  string                           `json:"operation_id,omitempty"`
+				Failure      *codeapi.Failure                 `json:"failure,omitempty"`
+				Guidance     *collaboration.ExecutionGuidance `json:"guidance,omitempty"`
+			}{v.Assignment.ID, id, state, func() string {
+				if state == "delivered" {
+					return id
+				}
+				return ""
+			}(), owner, s.OperationID, s.Failure, v.Guidance}
+		}
+	}
+	return compactCollaborationExecution(v, id)
 }
