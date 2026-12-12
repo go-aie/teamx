@@ -536,7 +536,7 @@
 .execution-phase { flex-shrink:0; }
 .execution-text { display:flex; align-items:center; gap:6px; flex-shrink:0; overflow:visible; }
 .execution-text .execution-row { display:flex; align-items:center; gap:2px; }
-.execution-text .avatar { width:24px; height:24px; font-size:9px; flex-shrink:0; }
+.execution-text .avatar { width:22px; height:22px; font-size:9px; flex-shrink:0; }
 .execution-avatar-stack { display:inline-flex; align-items:center; isolation:isolate; }
 .execution-avatar-stack > * {
   position:relative; box-sizing:border-box; flex-shrink:0;
@@ -553,11 +553,11 @@
 .execution-person-state { flex-shrink:0; }
 .execution-toggle {
   display:inline-flex; align-items:center; gap:6px; flex-shrink:0;
-  min-height:28px; padding:4px 6px; margin-left:-6px;
+  min-height:32px; padding:4px 6px; margin-left:-6px;
   border:0; border-radius:var(--radius-control); background:transparent;
   color:var(--muted); font:inherit; white-space:nowrap; cursor:pointer; pointer-events:auto;
 }
-.execution-toggle:hover,.execution-toggle[aria-expanded="true"] { background:var(--surface-hover); color:var(--accent); }
+.execution-toggle:hover,.execution-toggle:focus-visible,.execution-toggle[aria-expanded="true"] { background:var(--surface-hover); color:var(--accent); }
 .execution-toggle .navigation-icon { width:14px; height:14px; transition:transform var(--motion-fast); }
 .execution-toggle[aria-expanded="true"] .navigation-icon { transform:rotate(180deg); }
 .execution-popover {
@@ -588,37 +588,32 @@
   min-height:40px; padding:6px; border:0; border-radius:var(--radius-control);
   background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer;
 }
-.execution-person:hover { background:var(--surface-hover); }
-.execution-person .avatar { width:26px; height:26px; font-size:10px; flex-shrink:0; }
+.execution-person:hover,.execution-person:focus-visible { background:var(--surface-hover); }
+.execution-person .avatar { width:24px; height:24px; font-size:9px; flex-shrink:0; }
 .execution-person .execution-person-state { font-size:var(--font-small); color:var(--muted); }
-.execution-person .navigation-icon { margin-left:auto; flex-shrink:0; }
+.execution-person .navigation-icon { margin-left:auto; flex-shrink:0; color:var(--muted); }
 .execution-list .execution-stop { width:32px; height:32px; margin:0 4px 0 0; }
 .execution-list .execution-feedback { flex-basis:100%; margin:0 8px 4px 40px; font-size:var(--font-small); color:var(--muted); }
-@media (max-width:639px) {
-  .execution-person { min-height:44px; }
-  .execution-list .execution-stop { width:40px; height:40px; }
-}
 .execution-member {
   display:inline-flex;
   align-items:center;
   gap:7px;
   vertical-align:middle;
-  padding:4px 9px;
-  border:1px solid var(--surface-hover);
+  min-height:32px;
+  padding:4px 6px;
+  border:0;
   border-radius:var(--radius-control);
-  background:var(--surface-muted);
+  background:transparent;
   color:var(--muted);
   font:inherit;
   pointer-events:auto;
 }
-.execution-member:hover {
+.execution-member:hover,.execution-member:focus-visible {
   background:var(--surface-hover);
-  border-color:var(--line);
   color:var(--accent);
 }
 .execution-member:active {
   background:var(--surface-hover);
-  border-color:var(--field-border);
   color:var(--accent);
 }
 .execution-stop {
@@ -626,13 +621,14 @@
   align-items:center;
   justify-content:center;
   vertical-align:middle;
-  width:28px;
-  height:28px;
+  width:32px;
+  height:32px;
+  flex-shrink:0;
   margin-left:4px;
   padding:0;
-  border:1px solid var(--surface-hover);
+  border:0;
   border-radius:var(--radius-control);
-  background:var(--surface-muted);
+  background:transparent;
   color:var(--muted);
   pointer-events:auto;
 }
@@ -642,16 +638,23 @@
   border-radius:2px;
   background:currentColor;
 }
-.execution-stop:hover:enabled {
+.execution-stop:hover:enabled,.execution-stop:focus-visible:enabled {
   background:var(--surface-hover);
   color:var(--accent);
 }
 .execution-stop:disabled { opacity:.45; }
 .execution-feedback { margin-right:6px; }
+.execution-row-attention .execution-feedback { color:var(--warning); }
 /* Keep the activity buttons clear of messages and the jump-to-latest control. */
 .timeline-wrap.has-activity .timeline { bottom:40px; }
 .timeline-wrap.has-activity .timeline-jumps { bottom:52px; }
 .timeline-wrap.has-activity + .compose { margin-top:6px; }
+@media (max-width:639px), (pointer:coarse) {
+  .execution-member,.execution-toggle,.execution-person { min-height:44px; }
+  .execution-stop,.execution-list .execution-stop { width:44px; height:44px; }
+  .timeline-wrap.has-activity .timeline { bottom:48px; }
+  .timeline-wrap.has-activity .timeline-jumps { bottom:60px; }
+}
 .compose {
   position:relative;
   display:grid;
