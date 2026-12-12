@@ -17,6 +17,7 @@ const assert=require('node:assert/strict');
   });
   await page.goto(endpoint);await page.locator(`[data-room-key*='${room.room_instance}'] .room-choice`).click();await page.locator('#collaboration-open').click();
   const filter=page.locator('#collaboration-filter'),rows=page.locator('#collaboration-list button.collaboration-task'),nodes=page.locator('.collaboration-graph-node');
+  await page.waitForFunction(()=>document.querySelectorAll('#collaboration-list button.collaboration-task').length===9);
   assert.equal(await filter.inputValue(),'active');assert.equal(await rows.count(),9);
   assert.match(await page.locator('#collaboration-summary').textContent(),/已完成 0\/9.*状态待核实 1.*等待依赖 8.*已取消 10/);
   await page.locator('#collaboration-topology-tab').click();assert.equal(await nodes.count(),9);
