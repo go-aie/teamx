@@ -77,6 +77,10 @@
         <div class="room-title">
           <h1 id="room-heading"><span id="room-name"></span><span id="room-title-count" hidden></span></h1>
         </div>
+        <div id="collaboration-related" class="collaboration-related" hidden>
+          <button id="collaboration-related-toggle" class="secondary-button button-compact" type="button" aria-expanded="false" aria-controls="collaboration-links"><span id="collaboration-related-label">关联协作</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
+          <div id="collaboration-links" class="collaboration-links" role="group" aria-label="关联协作" hidden></div>
+        </div>
         <div id="conversation-actions" class="room-actions">
           <button id="collaboration-open" class="icon-button conversation-shortcut" type="button" aria-label="协作" title="协作" aria-controls="collaboration-page" hidden></button>
           <button id="conversation-files" class="icon-button conversation-shortcut" type="button" aria-label="文件" title="文件" aria-controls="files-page" aria-expanded="false" data-conversation-shortcut="files"></button>
@@ -118,7 +122,7 @@
       <div id="restart-notice" class="notice" role="status" hidden></div>
       <div id="timeline-wrap" class="timeline-wrap">
         <div id="timeline" class="timeline" tabindex="0" aria-label="消息记录">
-          <div class="history-control"><button id="load-history" class="text-button" hidden>加载更早消息</button></div>
+          <div class="history-control"><button id="load-history" class="secondary-button button-compact history-load" type="button" hidden>加载更早消息</button></div>
           <div id="conversation-loading" class="conversation-loading" role="status" hidden><span class="sr-only">正在读取会话…</span><div class="conversation-loading-row" aria-hidden="true"></div><div class="conversation-loading-row" aria-hidden="true"></div><div class="conversation-loading-row" aria-hidden="true"></div></div>
           <div id="empty" class="empty">
             <span id="empty-conversation-icon" class="empty-mark" aria-hidden="true">#</span>
@@ -135,7 +139,6 @@
             </div>
           </div>
 
-          <div id="collaboration-links" class="collaboration-links" hidden></div>
         <div id="messages" role="log" aria-label="公共消息" aria-live="polite" aria-relevant="additions"></div>
         </div>
         <div class="mention-notice timeline-review" role="status" hidden id="mention-notice"><button id="view-mention" class="timeline-jump" type="button"></button></div>

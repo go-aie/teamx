@@ -13,17 +13,18 @@ const fs=require('node:fs');
   async function choose(id){await page.locator('#app-loading').waitFor({state:'hidden'});if(page.viewportSize().width<=640&&await page.locator('#room-rail').evaluate(n=>n.inert)&&await page.locator('#mobile-back-to-rooms').isVisible())await page.locator('#mobile-back-to-rooms').click();await page.locator(`[data-room-key*='${id.room_instance}'] .room-choice`).click().catch(async e=>{await shot('failure');console.log('PAGE',await page.locator('body').innerText());throw e;});}
   const sourceLink=()=>page.locator('#collaboration-links button').filter({hasText:fixture.collaboration_name});
   async function privateEntry(){
+   if(await page.locator('#collaboration-links').isHidden())await page.locator('#collaboration-related-toggle').click();
    await sourceLink().waitFor();
    assert.equal(await page.locator('#collaboration-open').isVisible(),false);
    await page.locator('#room-menu-label').click();assert.equal(await page.locator('#conversation-tool-collaboration').isVisible(),false);
    await page.keyboard.press('Escape');
   }
-  async function open(){await page.waitForFunction(()=>{const b=document.querySelector('#collaboration-open');return b?.getAttribute('aria-label')==='协作'&&!b.disabled;}).catch(async e=>{await shot('open-failure');console.log('OPEN_PAGE',await page.locator('body').innerText(),'BUTTON',await page.locator('#collaboration-open').evaluate(n=>n.outerHTML));throw e;});if(page.viewportSize().width<=640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}else await page.locator('#collaboration-open').click();}
+  async function open(){await page.waitForFunction(instance=>{const b=document.querySelector('#collaboration-open'),selected=document.querySelector('.room-choice[aria-current="true"]')?.parentElement.dataset.roomKey;return selected?.includes(instance)&&!document.querySelector('#conversation-tool-collaboration').hidden&&b?.getAttribute('aria-label')==='协作'&&!b.disabled;},fixture.collaboration.room_instance).catch(async e=>{await shot('open-failure');console.log('OPEN_PAGE',await page.locator('body').innerText(),'BUTTON',await page.locator('#collaboration-open').evaluate(n=>n.outerHTML));throw e;});if(page.viewportSize().width<=640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}else await page.locator('#collaboration-open').click();}
   await page.goto(endpoint);await choose(fixture.source);await privateEntry();await shot('private-desktop');
   await page.reload();await choose(fixture.source);await privateEntry();
   await page.setViewportSize({width:390,height:844});await privateEntry();await shot('private-phone');
   await page.context().setOffline(true);await page.waitForTimeout(200);await page.context().setOffline(false);await page.reload();await choose(fixture.source);await privateEntry();
-  await sourceLink().click();await page.locator('#conversation').waitFor({state:'visible'});await open();
+  await page.locator('#collaboration-related-toggle').click();await sourceLink().click();await page.locator('#conversation').waitFor({state:'visible'});await open();
   await page.locator('#collaboration-list button.collaboration-task').first().waitFor();
   assert.equal(await page.locator('#collaboration-close').isVisible(),true);
   await page.setViewportSize({width:1440,height:1000});
@@ -56,9 +57,9 @@ const fs=require('node:fs');
    await page.locator('#collaboration-'+(parent==='members'?'members':'tasks')+'-tab').click();
    if(parent==='members')await page.locator('#collaboration-member-history-summary').click();
    else await page.locator(parent==='topology'?'#collaboration-topology-tab':'#collaboration-list-view').click();
-   const item=page.locator(parent==='topology'?'.collaboration-graph-node':'#collaboration-list button.collaboration-task').first();
+   const item=page.locator(parent==='topology'?'button.collaboration-graph-open':'#collaboration-list button.collaboration-task').first();
    const itemID=await item.getAttribute('id');
-   await item.click();await page.locator('#collaboration-detail').waitFor({state:'visible'});
+   await item.focus();await page.keyboard.press('Enter');await page.locator('#collaboration-detail').waitFor({state:'visible'});
    const backLabel=parent==='members'?'返回成员列表':parent==='topology'?'返回任务依赖图':'返回任务列表';
    assert.equal(await page.locator('#collaboration-back').getAttribute('aria-label'),backLabel);
    await page.locator('#collaboration-back').click();
@@ -106,7 +107,7 @@ const fs=require('node:fs');
   await page.locator('#collaboration-list button.collaboration-task').first().focus();await page.keyboard.press('Enter');
   assert.equal(await page.locator('#collaboration-input').inputValue(),'保留原目标与草稿');
   await page.locator('#collaboration-back').click();await page.locator('#collaboration-close').click();
-  await choose(fixture.source);await privateEntry();await sourceLink().click();await open();
+  await choose(fixture.source);await privateEntry();await page.locator('#collaboration-related-toggle').click();await sourceLink().click();await open();
   assert.equal(await page.locator('#collaboration-page').isVisible(),true);
   // Both entry surfaces toggle, and a stored topology preference must draw a
   // graph on reentry and a full page reload.

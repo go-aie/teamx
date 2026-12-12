@@ -531,16 +531,16 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
   }
 
   function startSelection(room) {
-    if (!state.catalogConnected || state.catalog.busy) return;
+    if (!state.catalogConnected || state.catalog.busy) return false;
     if (room.service && room.runtime_status === "ready") {
       if (state.management && state.management.kind !== "delete") {
         state.management.selectOnComplete = false; saveManagement();
       }
-      selectRoom(room); runtime.enterRoom(); return;
+      selectRoom(room); runtime.enterRoom(); return true;
     }
-    if (state.management || state.managementSending || room.busy) return;
+    if (state.management || state.managementSending || room.busy) return false;
     if (!room.service && /^directory_/.test(room.runtime_error || "")) {
-      selectRoom(room); runtime.enterRoom(); void refresh(); return;
+      selectRoom(room); runtime.enterRoom(); void refresh(); return true;
     }
     selectionVersion++; awaitDefaultSelection = false;
     openFailure = null;
@@ -550,6 +550,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     state.management = { kind: "open", selectOnComplete: true, selectionVersion, operator: state.operator, payload: {
       open_id: randomUUID(), room_id: room.room_id, room_instance: room.room_instance } };
     saveManagement(); void runManagement();
+    return true;
   }
 
   function openRoomLink(target) {
@@ -558,10 +559,12 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     if (!room || room.status !== "ready" || hasDeletion(room)) {
       notice("room-link-error", "链接中的会话已不存在或暂不可用，请核对消息列表。"); return false;
     }
-    if (state.catalog.busy || state.management || state.managementSending || room.busy) {
+    // Use the sidebar's selection path: an existing ready service can be selected
+    // while another operation is pending, without issuing a Room-open write.
+    if (!startSelection(room)) {
       notice("room-link-error", "会话操作正在处理中，请稍后再次打开链接。"); return false;
     }
-    notice("room-link-error", ""); startSelection(room); return true;
+    notice("room-link-error", ""); return true;
   }
 
   let handledRoomHash = "";

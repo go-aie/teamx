@@ -13,6 +13,7 @@ async function sourceEntry(page,endpoint,fixture){
  await page.setViewportSize(viewport);
 }
 async function enter(page,launched){
+ await page.locator('#collaboration-related-toggle').click();
  await page.locator('#collaboration-links button').filter({hasText:launched.room.name}).click();
  await page.waitForFunction(()=>{const n=document.querySelector('#collaboration-open');return n&&!n.hidden&&!n.disabled&&n.getAttribute('aria-label')==='协作';}).catch(async error=>{
   console.log('SOURCE_ENTRY',await page.locator('#collaboration-open').evaluate(n=>n.outerHTML),await page.locator('body').innerText());

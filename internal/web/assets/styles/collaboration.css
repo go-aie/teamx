@@ -11,8 +11,20 @@ button.collaboration-task:hover { background:var(--surface-hover); }
 .collaboration-text { white-space:pre-wrap; overflow-wrap:anywhere; }
 .collaboration-body select,.collaboration-body textarea { width:100%; margin:8px 0; }
 .collaboration-body pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; }
-.collaboration-links { padding:8px 16px; display:flex; gap:8px; flex-wrap:wrap; border-bottom:1px solid var(--divider); }
-.collaboration-links[hidden] { display:none; }
+.collaboration-related { flex:none; }
+.collaboration-related[hidden],.collaboration-links[hidden] { display:none; }
+#collaboration-related-toggle { white-space:nowrap; }
+#collaboration-related-toggle svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; transition:transform var(--motion-fast); }
+#collaboration-related-toggle[aria-expanded="true"] { background:var(--surface-hover); border-color:var(--line-strong); }
+#collaboration-related-toggle[aria-expanded="true"] svg { transform:rotate(180deg); }
+.collaboration-links { position:absolute; z-index:30; top:calc(100% - 4px); right:12px; width:360px; max-width:calc(100% - 24px); max-height:min(360px,60dvh); overflow:auto; display:grid; gap:2px; padding:6px; border:1px solid var(--line); border-radius:var(--radius-control); background:var(--surface); box-shadow:var(--shadow-menu); }
+.collaboration-links > button { justify-content:flex-start; width:100%; min-height:44px; margin:0; padding:10px 12px; border:0; background:transparent; white-space:normal; overflow-wrap:anywhere; text-align:left; font-weight:400; }
+@media(max-width:640px), (max-height:500px) and (pointer:coarse) {
+ .workspace .room-header:has(.collaboration-related:not([hidden])) { height:auto; grid-template-rows:var(--workspace-header-height) 44px; row-gap:0; }
+ .collaboration-related { grid-column:1 / -1; grid-row:2; justify-self:center; }
+ .collaboration-links { right:8px; max-width:calc(100% - 16px); }
+ .room-header:has(.collaboration-related:not([hidden])) .conversation-menu { top:calc(100% - 4px); }
+}
 .collaboration-create { width:min(560px,calc(100vw - 24px)); max-height:90dvh; overflow:auto; }
 .collaboration-create header { display:flex; align-items:center; justify-content:space-between; gap:16px; }
 .collaboration-create-options { border-top:1px solid var(--divider); padding:12px 0 0; }

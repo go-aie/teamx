@@ -15,8 +15,12 @@
 }
 .history-control {
   text-align:center;
-  padding:13px 0 1px;
+  padding:12px 0 8px;
 }
+.history-control:has(> button[hidden]) { display:none; }
+.history-load { min-width:152px; border-radius:999px; background:var(--surface-muted); color:var(--text-secondary); }
+.history-load::before { content:""; flex:none; width:7px; height:7px; margin:4px 4px 0 0; border-top:1.5px solid currentColor; border-left:1.5px solid currentColor; transform:rotate(45deg); }
+.history-load:disabled { opacity:1; color:var(--muted); }
 .history-progress {
   position:absolute;
   inset:64px 12px auto;

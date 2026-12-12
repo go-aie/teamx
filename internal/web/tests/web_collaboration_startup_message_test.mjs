@@ -9,13 +9,14 @@ const target={room_id:'C',room_instance:'instance-C',name:'协作目标',status:
 const startup=()=>({schema:2,operation_id:'startup',room_id:'R',room_instance:'instance-R',agent_id:'a',membership_id:'member-a',source_seq:1,source_author:{kind:'human',id:'tester'},created_at:'2026-11-11T01:00:01Z',version:3,status:'completed',message:'请确认本次协作设置。',initial:{source_seq:1,root:ref('1')},selection:{delivery_mode:'code',subtask_merge_mode:'auto',root:ref('1'),integration:ref('2'),target_branch:'main',max_parallel_workers:3},tasks:[],launch:{status:'dispatch_enabled',room:{room_id:target.room_id,room_instance:target.room_instance,status:'ready'},room_link:'#room/C/instance-C'}});
 
 function apiWithStartup({missing=false}={}){
- const api=fixture(),original=api.request.bind(api);api.op=startup();
+ const api=fixture(),original=api.request.bind(api);api.op=startup();api.navigation={target:{},busy:false,extraRooms:[]};
  api.request=async(path,body,...args)=>{
   if(path==='/v1/rooms'){
    const catalog=await original(path,body,...args);
    const rooms=catalog.rooms.map(room=>({...room,runtime_status:"ready"}));
-   return {...catalog,rooms:missing?rooms:[...rooms,structuredClone(target)]};
+   return {...catalog,busy:api.navigation.busy,rooms:missing?rooms:[...rooms,{...structuredClone(target),...api.navigation.target},...structuredClone(api.navigation.extraRooms)]};
   }
+  if(path.startsWith('/v1/rooms/open?'))return {status:'running'};
   if(path==='/v1/read')return {messages:[{seq:1,author:{kind:'human',id:'tester'},text:'发起协作',created_at:'2026-11-11T01:00:00Z'}],snapshot_seq:1,cleared_through:0,has_more:false};
   if(path==='/v1/platforms/interactions/list'){
    api.calls.push({path,body:structuredClone(body)});
@@ -48,10 +49,93 @@ test('completed startup opens the current catalog room without another rooms/ope
  assert.equal(api.calls.some(c=>c.path==='/v1/rooms/open'),false);
 });
 
+test('completed startup enters a ready busy Room just like its sidebar entry and preserves the source draft',async()=>{
+ const api=apiWithStartup(),ui=await launch(api);await ui.select('Review');await settle();
+ await ui.draft('尚未发送的补充');api.navigation.target.busy=true;await ui.refresh();await settle();
+ await open(ui).emit('click');await settle();
+ assert.deepEqual(JSON.parse(ui.saved.get('teamx.selected-room')),{room_id:target.room_id,room_instance:target.room_instance});
+ assert.equal(ui.el('room-link-error').hidden,true);
+ api.navigation.target.busy=false;await ui.refresh();await settle();
+ assert.equal(ui.el('room-name').textContent,target.name);
+ await ui.select('Review');assert.equal(ui.el('message-input').value,'尚未发送的补充');
+ assert.equal(api.calls.some(c=>c.path==='/v1/rooms/open'||c.path==='/v1/rooms/create'),false);
+});
+
+test('ready startup target remains reachable while another Room open awaits its receipt',async()=>{
+ const api=apiWithStartup(),pending={kind:'open',operator:'tester',selectOnComplete:true,payload:{open_id:'pending-open',room_id:'R',room_instance:'instance-R'}};
+ const saved=new Map([['teamx.room-management',JSON.stringify(pending)]]),ui=await launch(api,saved);
+ await open(ui).emit('click');await settle();
+ assert.equal(ui.el('room-name').textContent,target.name);
+ assert.equal(ui.el('room-link-error').hidden,true);
+ const retained=JSON.parse(saved.get('teamx.room-management'));
+ assert.equal(retained.payload.open_id,pending.payload.open_id);
+ assert.equal(retained.selectOnComplete,false);
+ assert.equal(api.calls.some(c=>c.path==='/v1/rooms/open'||c.path==='/v1/rooms/create'),false);
+});
+
+for(const [label,navigation,error] of [
+ ['busy lazy Room',{target:{service:null,runtime_status:'closed',busy:true}},/正在处理中/],
+ ['busy catalog',{busy:true},/正在处理中/],
+ ['deleting Room',{target:{status:'deleting'}},/不存在或暂不可用/],
+ ['pending collaboration deletion',{target:{deletion:{operation_id:'delete-target',end_pending:true}}},/不存在或暂不可用/],
+])test(`startup navigation still blocks a ${label}`,async()=>{
+ const api=apiWithStartup(),ui=await launch(api);await ui.select('Review');await settle();
+ Object.assign(api.navigation,navigation);await ui.refresh();await settle();
+ await open(ui).emit('click');await settle();
+ assert.equal(ui.el('room-name').textContent,'Review');
+ assert.match(ui.el('room-link-error').textContent,error);
+ assert.equal(api.calls.some(c=>c.path==='/v1/rooms/open'||c.path==='/v1/rooms/create'),false);
+});
+
 test('a removed startup target gives navigation feedback without opening or recreating a Room',async()=>{
  const api=apiWithStartup({missing:true}),ui=await launch(api);await ui.select('Review');await settle();
  await open(ui).emit('click');await settle();
  assert.match(ui.el('room-link-error').textContent,/不存在或暂不可用/);
  assert.equal(ui.el('room-name').textContent,'Review');
+ assert.equal(api.calls.some(c=>c.path==='/v1/rooms/open'||c.path==='/v1/rooms/create'),false);
+});
+
+test('related collaborations disclose only exact source matches, preserve expansion on refresh and close on Escape or outside click',async()=>{
+ const api=apiWithStartup(),source={room_id:'R',room_instance:'instance-R'};
+ api.navigation.target.collaboration={source};
+ api.navigation.extraRooms=[
+  {...target,room_id:'C2',room_instance:'instance-C2',name:'第二次协作',collaboration:{source}},
+  {...target,room_id:'C3',room_instance:'instance-C3',name:'旧会话的协作',collaboration:{source:{...source,room_instance:'previous-R'}}},
+ ];
+ const ui=await launch(api);await ui.select('Review');await settle();
+ assert.equal(ui.el('collaboration-related').hidden,false);
+ assert.equal(ui.el('collaboration-related-label').textContent,'关联协作 · 2');
+ assert.equal(ui.el('collaboration-links').hidden,true);
+ await ui.el('collaboration-related-toggle').emit('keydown',{key:'ArrowDown'});
+ assert.equal(ui.el('collaboration-related-toggle').getAttribute('aria-expanded'),'true');
+ assert.equal(ui.document.activeElement,ui.el('collaboration-links').children[0]);
+ await ui.el('collaboration-links').emit('keydown',{key:'End'});
+ assert.equal(ui.document.activeElement,ui.el('collaboration-links').children[1]);
+ await ui.refresh();await settle();
+ assert.equal(ui.el('collaboration-links').hidden,false);
+ await ui.document.emit('keydown',{key:'Escape'});
+ assert.equal(ui.el('collaboration-links').hidden,true);
+ assert.equal(ui.document.activeElement,ui.el('collaboration-related-toggle'));
+ await ui.el('collaboration-related-toggle').emit('click');
+ await ui.document.emit('pointerdown',{target:ui.el('messages')});
+ assert.equal(ui.el('collaboration-links').hidden,true);
+ delete api.navigation.target.collaboration;api.navigation.extraRooms=[];await ui.refresh();await settle();
+ assert.equal(ui.el('collaboration-related').hidden,true);
+ assert.equal(ui.el('collaboration-links').hidden,true);
+});
+
+test('related collaboration uses the same ready-busy navigation and retains the source draft',async()=>{
+ const api=apiWithStartup();api.navigation.target.collaboration={source:{room_id:'R',room_instance:'instance-R'}};
+ const ui=await launch(api);await ui.select('Review');await settle();await ui.draft('来源草稿');
+ api.navigation.target.busy=true;await ui.refresh();await settle();
+ await ui.el('collaboration-related-toggle').emit('click');
+ const entry=ui.el('collaboration-links').children[0];assert.equal(entry.disabled,false);
+ await entry.emit('click');await settle();
+ assert.deepEqual(JSON.parse(ui.saved.get('teamx.selected-room')),{room_id:target.room_id,room_instance:target.room_instance});
+ assert.equal(ui.el('collaboration-links').hidden,true);
+ assert.equal(ui.el('collaboration-related').hidden,true);
+ assert.equal(ui.el('room-link-error').hidden,true);
+ api.navigation.target.busy=false;await ui.select('Review');
+ assert.equal(ui.el('message-input').value,'来源草稿');
  assert.equal(api.calls.some(c=>c.path==='/v1/rooms/open'||c.path==='/v1/rooms/create'),false);
 });
