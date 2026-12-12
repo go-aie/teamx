@@ -10,13 +10,24 @@ const {chromium}=createRequire(new URL("../../../packaging/verifier/package.json
 const assets=fileURLToPath(new URL("../assets/",import.meta.url));
 const output=resolve(process.argv[2] || ".local/computer-settings-browser");await mkdir(output,{recursive:true});
 const html=(await readFile(resolve(assets,"index.html"),"utf8")).replace('<script type="module" src="/ui/app.js"></script>',"");
-let data={service_epoch:"browser-test",installation_id:"isolated",enabled:false,provider:"aio",endpoint:"",max_screens:2,version:1,has_credential:false,status:"disabled",operations:[],enabled_members:0,running_screens:0};
+let data={local:{name:"测试 Mac",enabled:false,version:0,reason:"disabled"},service_epoch:"browser-test",installation_id:"isolated",enabled:false,provider:"aio",endpoint:"",max_screens:2,version:1,has_credential:false,status:"disabled",operations:[],enabled_members:0,running_screens:0};
 const writes=[],errors=[];
 const server=createServer(async(req,res)=>{
  try {
   if(req.url.startsWith("/v1/computer")){
    res.setHeader("Content-Type","application/json");
    if(req.url==="/v1/computer"){res.end(JSON.stringify(data));return;}
+   if(req.url==="/v1/computer/local"){
+     let raw=""; for await(const chunk of req) raw+=chunk;
+     const body=JSON.parse(raw);
+     assert.equal(body.expected_version,data.local.version);
+     assert.equal(body.installation_id,"isolated");
+     assert.equal(body.caller.id,"owner");
+     assert.equal(body.service_epoch,"browser-test");
+     const enabled=body.action!=="disable";
+     data.local={...data.local,enabled,version:data.local.version+1,available:enabled,reason:!enabled?"disabled":body.action==="stop"?"stopped":""};
+     res.end(JSON.stringify(data.local));return;
+   }
    if(req.url==="/v1/computer/validate"){res.end(JSON.stringify({running_screens:0}));return;}
    if(req.url==="/v1/computer/check"){
     let raw="";for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);
@@ -74,6 +85,15 @@ try{
  assert.equal(writes.length,1);assert.equal(await page.locator("#computer-credential").inputValue(),"");
  await page.locator("#settings-panels").evaluate(el=>el.scrollTop=0);await page.screenshot({path:resolve(output,"managed-mobile.png"),animations:"disabled"});
  await page.setViewportSize({width:1100,height:900});await page.screenshot({path:resolve(output,"managed-desktop.png"),animations:"disabled"});
+ await page.locator("#mac-toggle").click();
+ await page.locator("#mac-stop").waitFor({state:"visible"});
+ await page.locator("#mac-stop").click();
+ await page.locator("#mac-recover").click();
+ await page.locator("#mac-status").getByText(/可申请使用/).waitFor();
+ await page.locator("#mac-toggle").click();
+ await page.locator("#mac-status").getByText(/访问已关闭/).waitFor();
+ assert.equal(data.local.version,4);
+ assert.equal(writes.length,1);
  assert.deepEqual(errors,[]);
- await writeFile(resolve(output,"report.json"),JSON.stringify({passed:true,backend:"HTTP fixture; no Docker",checks:["production settings component and styles","default disabled","explicit test does not save","lost save receipt recovered without replay","management key cleared","managed mode hides connection fields","read-only environment check sends no address or key","emulation condition displayed","desktop and 390px viewport fit"],writes:writes.length},null,2));
+ await writeFile(resolve(output,"report.json"),JSON.stringify({passed:true,backend:"HTTP fixture; no Docker",checks:["local enable, stop, recover, revoke","production settings component and styles","default disabled","explicit test does not save","lost save receipt recovered without replay","management key cleared","managed mode hides connection fields","read-only environment check sends no address or key","emulation condition displayed","desktop and 390px viewport fit"],writes:writes.length},null,2));
 }finally{await browser.close();await new Promise(done=>server.close(done));}

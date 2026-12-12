@@ -14,6 +14,10 @@ func serveComputer(w http.ResponseWriter, r *http.Request, c *computerController
 		writeAPIError(w, ErrRequest)
 		return
 	}
+	if r.URL.Path == "/v1/computer/local" {
+		c.serveLocal(w, r)
+		return
+	}
 	if r.URL.Path == "/v1/computer" && r.Method == http.MethodGet {
 		_ = json.NewEncoder(w).Encode(c.view())
 		return

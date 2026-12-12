@@ -285,7 +285,6 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     if (!v || !currentMemberView(v) || !data) return;
     const member = data.members.find(m => m.room_id === v.room_id && m.room_instance === v.room_instance && m.agent_id === v.agent_id && m.membership_id === v.membership_id);
     if (!member) {memberPicker.close();$("member-model").hidden = true; onMemberStatus({}); return;}
-    void memberComputer.refresh();
     v.member = member;
     v.expectedVersion = member.version; v.catalogVersion = data.catalog.version;
     $("member-model").hidden = false;
@@ -295,6 +294,8 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     const pending = memberSaving || !!member.operation_id || operation && ["validating","prepared","applying"].includes(operation.status);
     if (!pending) v.pendingSelection = undefined;
     const targetEntry = entries.find(e => e.id === member.target_entry_id);
+    v.computerModel = targetEntry?.model_id;
+    void memberComputer.refresh();
     const deepseek = targetEntry?.protocol === "deepseek-messages" || targetEntry?.model_id?.toLowerCase().startsWith("deepseek-");
     const efforts = deepseek ? ["off", "low", "high", "max"] : ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
     $("member-reasoning-feedback").hidden = !$("member-reasoning-feedback").textContent;
@@ -399,5 +400,5 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
       if (currentMemberView(v)) renderMember();
     }
   }
-  return {mount,load,readModels,needsRead,openMember,showMemberDetails,returnFromEditor,clearKey:() => {field("api-key").value="";setModelKeyVisible(field,false);clearReview();}};
+  return {mount,load,readModels,needsRead,refreshComputer:()=>memberComputer.refresh(true),openMember,showMemberDetails,returnFromEditor,clearKey:() => {field("api-key").value="";setModelKeyVisible(field,false);clearReview();}};
 }

@@ -321,3 +321,9 @@
 .computer-advanced input { max-width: 140px; margin-bottom: 8px; }
 
 .platform-settings-slot { display:contents; }
+
+#mac-access { border-bottom: 1px solid var(--border, #8884); margin-bottom: 16px; overflow-wrap: anywhere; }
+#mac-access summary { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+#mac-access .form-actions, #member-target-row:not([hidden]) { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-block: 10px; }
+#member-target { flex: 1 1 9rem; width: auto; min-width: 0; max-width: 100%; }
+#member-computer-status { overflow-wrap: anywhere; }

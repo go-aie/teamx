@@ -1,8 +1,9 @@
+import {macStatus, changeMac} from "./local-computer.mjs";
 import { randomUUID } from "../random-id.mjs";
 
 // Connection settings read local state. Only explicit validate/save actions
 // contact the Computer; credentials are never written to browser storage.
-export function createComputerSettings({env, runtime}) {
+export function createComputerSettings({env, runtime, onLocalChange}) {
   const {request, setTimeout, clearTimeout} = env;
   const {$, state} = runtime;
   let current, saving = false, generation = 0, timer = null, operation = null, unconfirmed = false;
@@ -19,7 +20,41 @@ export function createComputerSettings({env, runtime}) {
     generation++; clearTimeout(timer); timer = null;
     $("computer-credential").value = "";
   }
+  let macSaving = false;
+  function renderMac() {
+    const local = current?.local;
+    $("mac-access").hidden = !local;
+    if (!local) return;
+    $("mac-status").textContent = macStatus(local);
+    $("mac-toggle").textContent = local.enabled ? "撤销访问并关闭成员设置" : "启用本机访问";
+    $("mac-stop").hidden = !local.enabled || local.reason === "stopped";
+    $("mac-recover").hidden = !["stopped","recovery_required"].includes(local.reason);
+    for (const id of ["mac-toggle","mac-recover","mac-reveal"]) $(id).disabled = macSaving;
+  }
+  async function macAction(action) {
+    if (!current?.local || macSaving && action !== "stop") return;
+    const snapshot = current;
+    if (action !== "stop") macSaving = true;
+    renderMac();
+    const note = $("mac-feedback");
+    note.textContent = action === "recover" ? "请在 Mac 上确认恢复。" : "正在处理…";
+    try {
+      const local = await changeMac(request, state.operator, snapshot, action);
+      if (current !== snapshot) return;
+      current.local = local;
+      if (action !== "reveal") void onLocalChange?.();
+      note.textContent = action === "enable" ? "请在私聊成员档案中选择「我的 Mac」。" : "";
+    } catch (err) {
+      if (current !== snapshot) return;
+      note.textContent = err.code === "conflict" ? "设置已变化，请核对最新状态。" : "操作未确认。请检查目标 Mac、系统验证和随包应用，核对状态后再操作。";
+      await load({fillForm:false});
+    } finally {
+      if (action !== "stop") macSaving = false;
+      renderMac();
+    }
+  }
   function render() {
+    renderMac();
     const busy = saving || pending(operation) || unconfirmed;
     for (const id of ["computer-enabled", "computer-provider", "computer-runtime-mode", "computer-endpoint", "computer-credential", "computer-max-screens", "computer-test", "computer-save", "computer-docker-cpus", "computer-docker-memory"]) $(id).disabled = busy || !current;
     if (current?.can_disable && !saving && !unconfirmed) { $("computer-enabled").disabled=false; $("computer-save").disabled=!disabling(); }
@@ -114,6 +149,8 @@ export function createComputerSettings({env, runtime}) {
     }
   }
   function mount() {
+    $("mac-toggle")?.addEventListener("click", () => macAction(current.local.enabled ? "disable" : "enable"));
+    for (const action of ["stop","recover","reveal"]) $("mac-"+action)?.addEventListener("click", () => macAction(action));
     $("computer-form").addEventListener("submit", event => { event.preventDefault(); return submit(); });
     $("computer-test").addEventListener("click", () => submit(true));
     $("computer-refresh").addEventListener("click", () => load());

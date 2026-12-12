@@ -16,7 +16,7 @@ import (
 // Native macOS CLI profiles and Keychain are deliberately outside this list.
 var spaceResetHomeEntries = []string{
 	"model-credentials", "model-validations", "model-operations", "model-setup.json",
-	"model-migration.json", "model-migration-backup", "platform-tmp",
+	"model-migration.json", "model-migration-backup", "platform-tmp", "mac-access.json", "local-computer.json",
 }
 
 type resetFileIdentity struct {

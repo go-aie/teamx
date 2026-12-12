@@ -39,7 +39,7 @@ func (m *roomManager) computerEnvironments(id RoomIdentity) ([]computerEnvironme
 	}
 	for _, member := range members {
 		target := MemberIdentity{RoomIdentity: id, AgentID: member.AgentID, MembershipID: member.MembershipID}
-		if !member.ComputerEnabled || !m.environmentMemberCurrent(target) {
+		if member.ComputerTarget == "local" || !member.ComputerEnabled || !m.environmentMemberCurrent(target) {
 			continue
 		}
 		key := environmentID(m.epoch, target)
@@ -79,7 +79,7 @@ func (x *computerMembers) display(ctx context.Context, id MemberIdentity) (compu
 	if err != nil {
 		return nil, err
 	}
-	if !pref.ComputerEnabled {
+	if pref.ComputerTarget == "local" || !pref.ComputerEnabled {
 		return nil, computer.Fail(computer.Disabled, "Member Computer disabled")
 	}
 	e, err := x.screen(ctx, id, filepath.Join(x.memberDirectory(id), "agents", id.MembershipID))
@@ -239,7 +239,7 @@ func (m *roomManager) syncComputerControl(ctx context.Context, svc *service, id 
 		return status, nil
 	}
 	pref, err := x.preference(id, x.memberDirectory(id))
-	if err != nil || !pref.ComputerEnabled {
+	if err != nil || pref.ComputerTarget == "local" || !pref.ComputerEnabled {
 		return status, err
 	}
 	h := status.EnvironmentControl

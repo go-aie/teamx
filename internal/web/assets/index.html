@@ -512,7 +512,15 @@
         </section>
 
         <section id="member-computer" class="member-model-details" aria-label="成员电脑" hidden>
-          <label class="checkbox-label"><input id="member-computer-enabled" type="checkbox"> 启用电脑</label>
+          <div id="member-target-row" hidden>
+            <label for="member-target">使用电脑</label>
+            <select class="field-control" id="member-target">
+              <option value="off">关闭</option><option value="aio">Agent 的电脑</option><option value="local" id="member-local-option">我的 Mac</option>
+            </select>
+            <button type="button" id="member-target-save" class="primary button-compact">保存并应用</button>
+            <button type="button" id="member-local-stop" class="secondary-button danger-button" hidden>立即停止本机访问</button>
+          </div>
+          <label id="member-computer-legacy" class="checkbox-label"><input id="member-computer-enabled" type="checkbox"> 启用电脑</label>
           <p id="member-computer-status" class="quiet" role="status" aria-live="polite"></p>
         </section>
 
@@ -763,7 +771,24 @@
       </section>
     </section>
     <section id="computer-settings" class="platforms-content computer-settings" role="tabpanel" aria-labelledby="settings-tab-computer" hidden>
-      <h3>电脑</h3>
+      <section id="mac-access" hidden aria-labelledby="mac-title">
+        <h3 id="mac-title">我的电脑</h3>
+        <p id="mac-status" role="status"></p>
+        <p class="quiet">仅供本人在场时使用。私聊助理可申请以你的身份运行程序，读取文件、联网和操作真实桌面。截图和结果可能保存在会话中并发送给模型。</p>
+        <details>
+          <summary>系统权限与数据保留</summary>
+          <p>在目标 Mac 的「系统设置 → 隐私与安全性」中，为随包的 DSH Computer Use.app 打开「辅助功能」和「屏幕与系统音频录制」中的屏幕录制。升级后请重新核对。系统权限覆盖整个桌面，可在原处撤销。</p>
+          <button id="mac-reveal" class="secondary-button" type="button">在 Mac 的访达中显示应用</button>
+          <p>回合结束后清理执行端临时目录，保留操作回执。清理历史前请先停止服务并备份，按工作空间的数据管理方式删除会话记录。清理本地记录不会删除模型服务的副本。停用电脑不影响原有命令行和文件权限。</p>
+        </details>
+        <div class="form-actions">
+          <button type="button" id="mac-toggle" class="primary">启用本机访问</button>
+          <button type="button" id="mac-stop" class="secondary-button danger-button" hidden>立即停止</button>
+          <button type="button" id="mac-recover" class="secondary-button" hidden>在 Mac 上核对并恢复</button>
+        </div>
+        <p class="quiet" id="mac-feedback" role="status"></p>
+      </section>
+      <h3>Agent 的电脑</h3>
       <p class="quiet">接入共享电脑后，每个启用的 Agent 将拥有独立屏幕和浏览器登录状态。</p>
       <p id="computer-status" role="status" aria-live="polite"></p>
       <p id="computer-counts" class="quiet"></p>

@@ -17,12 +17,15 @@ import (
 // A capability is a Session fact, separate from both the model and the mutable
 // member preference. Transport credentials and screen epochs are not capabilities.
 type computerCapability struct {
-	Enabled        bool   `json:"enabled"`
-	ComputerID     string `json:"computer_id,omitempty"`
-	Provider       string `json:"provider,omitempty"`
-	InstanceID     string `json:"instance_id,omitempty"`
-	ContractDigest string `json:"tool_contract_digest,omitempty"`
-	Images         bool   `json:"images,omitempty"`
+	Target               string `json:"target,omitempty"`
+	DeviceID             string `json:"device_id,omitempty"`
+	AuthorizationVersion uint64 `json:"authorization_version,omitempty"`
+	Enabled              bool   `json:"enabled"`
+	ComputerID           string `json:"computer_id,omitempty"`
+	Provider             string `json:"provider,omitempty"`
+	InstanceID           string `json:"instance_id,omitempty"`
+	ContractDigest       string `json:"tool_contract_digest,omitempty"`
+	Images               bool   `json:"images,omitempty"`
 }
 
 func (c computerCapability) digest() string {
@@ -101,6 +104,7 @@ type computerMemberExecution struct {
 	humanUntil time.Time
 }
 type computerMembers struct {
+	local      localComputer // nil until an explicitly enabled local executor is installed
 	mu         sync.Mutex
 	connection *computerController
 	manager    *roomManager
@@ -143,6 +147,7 @@ func newComputerMembers(c *computerController, m *roomManager, svc *service) (*c
 		return nil, err
 	}
 	x.host = host
+	installLocalComputer(x)
 	return x, nil
 }
 func (x *computerMembers) persistResource(e *computerMemberExecution) error {
@@ -202,6 +207,8 @@ func (b dshBackend) computerMembers() *computerMembers {
 // rooms and subsequently added memberships use the same fields in a private
 // member record, without editing model or role configuration.
 type computerMemberPreferences struct {
+	Target   string `json:"computer_target,omitempty"`
+	DeviceID string `json:"computer_device_id,omitempty"`
 	MemberIdentity
 	Enabled         bool   `json:"computer_enabled"`
 	SettingsVersion uint64 `json:"computer_settings_version"`
@@ -254,7 +261,7 @@ func (x *computerMembers) preference(id MemberIdentity, dir string) (managedMemb
 	if pref.MemberIdentity != id {
 		return managedMember{}, ErrIdentity
 	}
-	return managedMember{MemberState: *live, ComputerEnabled: pref.Enabled, ComputerSettingsVersion: pref.SettingsVersion}, nil
+	return managedMember{MemberState: *live, ComputerEnabled: pref.Enabled, ComputerTarget: pref.Target, ComputerDeviceID: pref.DeviceID, ComputerSettingsVersion: pref.SettingsVersion}, nil
 }
 func (x *computerMembers) roomPreferences(dir string, id RoomIdentity) ([]managedMember, error) {
 	state, err := readPublishedRoom(dir, id)
@@ -277,19 +284,31 @@ func (x *computerMembers) desired(id MemberIdentity, dir string, images bool) (c
 		return computerCapability{}, nil
 	}
 	c := x.connection.current.Load()
-	if !c.Enabled {
-		return computerCapability{}, nil
-	}
 	m, err := x.preference(id, dir)
 	if err != nil {
 		return computerCapability{}, err
 	}
-	if !m.ComputerEnabled {
+	target, err := memberComputerTarget(m.ComputerTarget, m.ComputerDeviceID, m.ComputerEnabled)
+	if err != nil {
+		return computerCapability{}, err
+	}
+	if target == "local" {
+		cap, err := x.localCapability(id, dir, m.ComputerDeviceID, images)
+		if s := x.connection.localSettings(); s != nil && (computer.Is(err, computer.Disabled) || err == nil && cap.Enabled && !s.selected(id, m.ComputerSettingsVersion, cap.AuthorizationVersion)) {
+			return computerCapability{}, nil
+		}
+		return cap, err
+	}
+	if target == "off" || !c.Enabled {
 		return computerCapability{}, nil
 	}
-	return computerCapability{true, x.connection.owner.ComputerID, c.Provider, c.InstanceID, c.ContractDigest, images}, nil
+	// Keep the original AIO serialization and digest, including for explicit aio.
+	return computerCapability{Enabled: true, ComputerID: x.connection.owner.ComputerID, Provider: c.Provider, InstanceID: c.InstanceID, ContractDigest: c.ContractDigest, Images: images}, nil
 }
 func (x *computerMembers) prepare(ctx context.Context, opts SessionOptions, generation string, images, recover bool) (computerCapability, error) {
+	return x.prepareModel(ctx, opts, generation, images, recover, "")
+}
+func (x *computerMembers) prepareModel(ctx context.Context, opts SessionOptions, generation string, images, recover bool, model string) (computerCapability, error) {
 	if x == nil {
 		return loadComputerCapability(opts, generation)
 	}
@@ -300,6 +319,10 @@ func (x *computerMembers) prepare(ctx context.Context, opts SessionOptions, gene
 	if err != nil {
 		return desired, err
 	}
+	// C6 verified only this model with screenshots. Leave AIO untouched.
+	if desired.Target == "local" && model != "deepseek-v4.1-flash-1017" {
+		desired = computerCapability{}
+	}
 	if recover {
 		frozen, err := loadComputerCapability(opts, generation)
 		if err != nil {
@@ -309,6 +332,18 @@ func (x *computerMembers) prepare(ctx context.Context, opts SessionOptions, gene
 			return frozen, computer.Fail(computer.ContractMismatch, "Computer capability requires settled Session rotation")
 		}
 		return frozen, nil
+	}
+	if desired.Target == "local" {
+		grant, err := x.local.Grant(x.connection.owner, opts.MemberIdentity)
+		if err != nil {
+			return desired, err
+		}
+		if grant.Contract.Digest != desired.ContractDigest || grant.Version != desired.AuthorizationVersion {
+			return desired, ErrConflict
+		}
+		if err := x.connection.writer.Save(filepath.Join(filepath.Dir(x.connection.path), "contract-"+desired.ContractDigest+".json"), grant.Contract, 4<<20); err != nil {
+			return desired, err
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(opts.StatePath), 0700); err != nil {
 		return desired, err
@@ -351,7 +386,7 @@ func (x *computerMembers) screen(ctx context.Context, id MemberIdentity, dir str
 	if err != nil {
 		return nil, err
 	}
-	if !preference.ComputerEnabled {
+	if preference.ComputerTarget == "local" || !preference.ComputerEnabled {
 		return nil, computer.Refuse(computer.Disabled, "Member Computer is disabled")
 	}
 	cfg := *c.current.Load()
@@ -402,6 +437,9 @@ func (x *computerMembers) beginTurn(ctx context.Context, opts SessionOptions, ge
 	if desired != cap {
 		return computer.Fail(computer.ContractMismatch, "Computer capability changed; rotate Session")
 	}
+	if cap.Target == "local" {
+		return x.local.Begin(ctx, x.connection.owner, opts.MemberIdentity, computer.Scope{Session: generation, Turn: strconv.FormatUint(turn, 10)}, cap)
+	}
 	e, err := x.screen(ctx, opts.MemberIdentity, filepath.Dir(opts.StatePath))
 	if err != nil {
 		return err
@@ -430,6 +468,9 @@ func (x *computerMembers) call(ctx context.Context, id MemberIdentity, scope com
 	}
 	if x.memberPending(id) {
 		return nil, computer.Fail(computer.Disabled, "Computer capability is applying")
+	}
+	if cap.Target == "local" {
+		return x.callLocal(ctx, id, scope, cap, callID, tool, args)
 	}
 	e := x.entry(id)
 	if e == nil {
@@ -503,6 +544,11 @@ func (x *computerMembers) call(ctx context.Context, id MemberIdentity, scope com
 func (x *computerMembers) settleScope(ctx context.Context, id MemberIdentity, scope computer.Scope, stop bool) error {
 	if x == nil {
 		return nil
+	}
+	if x.local != nil {
+		if err := x.local.Settle(ctx, x.connection.owner, id, scope, stop); err != nil {
+			return err
+		}
 	}
 	e := x.entry(id)
 	if e == nil {
@@ -735,13 +781,19 @@ func (x *computerMembers) turnNotice(id MemberIdentity) string {
 	if e == nil {
 		return ""
 	}
+	local := false
+	if pref, err := x.preference(id, x.memberDirectory(id)); err == nil {
+		local = pref.ComputerTarget == "local"
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	notice := ""
-	if e.resource.Rebuilt {
+	if e.resource.Rebuilt && !local {
 		notice += "\nComputer screen was rebuilt. Discard old element handles and observe the current page or desktop before acting."
 	}
-	if e.resource.Unknown {
+	if e.resource.Unknown && local {
+		notice += "\nAn earlier AIO Computer action has an unknown website outcome. Switching to this Mac does not resolve that outcome or authorize repeating the action."
+	} else if e.resource.Unknown {
 		notice += "\nAn earlier Computer action has an unknown website outcome. Execution has stopped; that is not proof of business success. Inspect current state and do not repeat that action without resolving its outcome."
 	}
 	return notice
@@ -792,7 +844,7 @@ func (x *computerMembers) enabledCount() int {
 			continue
 		}
 		for _, m := range members {
-			if m.ComputerEnabled {
+			if m.ComputerEnabled && m.ComputerTarget != "local" {
 				count++
 			}
 		}
@@ -806,6 +858,23 @@ func (x *computerMembers) enabledCount() int {
 // after an empty inventory and create an untracked desktop.
 func (x *computerMembers) closeAdmission(ctx context.Context, id MemberIdentity, source computerConfig, connectionVersion, memberVersion uint64, retired bool) error {
 	e := x.entry(id)
+	if e == nil {
+		// A Local-only member has no AIO admission to close. However, an AIO
+		// start may have lost its response before the switch to Local; retain
+		// inventory recovery whenever its durable history permits that case.
+		x.mu.Lock()
+		local, aio := false, false
+		for _, op := range x.changes {
+			if op.MemberIdentity == id {
+				local = local || op.Target == "local" || op.BeforeTarget == "local"
+				aio = aio || op.Enabled || op.BeforeTarget == "aio"
+			}
+		}
+		x.mu.Unlock()
+		if local && !aio {
+			return nil
+		}
+	}
 	current := *x.connection.current.Load()
 	if source.Version == 0 {
 		source = current
@@ -832,7 +901,7 @@ func (x *computerMembers) closeAdmission(ctx context.Context, id MemberIdentity,
 		used := false
 		x.mu.Lock()
 		for _, op := range x.changes {
-			if op.MemberIdentity == id && op.Enabled {
+			if op.MemberIdentity == id && (op.Enabled && op.Target != "local" || op.BeforeTarget == "aio") {
 				used = true
 				break
 			}
@@ -840,7 +909,7 @@ func (x *computerMembers) closeAdmission(ctx context.Context, id MemberIdentity,
 		x.mu.Unlock()
 		if !used {
 			if pref, err := x.preference(id, x.memberDirectory(id)); err == nil {
-				used = pref.ComputerEnabled
+				used = pref.ComputerEnabled && pref.ComputerTarget != "local"
 			}
 		}
 		if !used {

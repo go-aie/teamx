@@ -310,7 +310,11 @@ func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) 
 	}
 	component.CapabilityDigest = capability.digest()
 	if capability.Enabled {
-		component.Instructions += computerAgentGuide
+		if capability.Target == "local" {
+			component.Instructions += localComputerAgentGuide
+		} else {
+			component.Instructions += computerAgentGuide
+		}
 	}
 	return component, nil
 }

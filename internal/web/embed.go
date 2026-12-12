@@ -72,6 +72,7 @@ import "embed"
 //go:embed assets/features/lark-settings-dom.mjs
 //go:embed assets/features/lark-settings.mjs
 //go:embed assets/features/layout.mjs
+//go:embed assets/features/local-computer.mjs
 //go:embed assets/features/member-computer.mjs
 //go:embed assets/features/member-directories.mjs
 //go:embed assets/features/members.mjs

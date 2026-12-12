@@ -477,3 +477,23 @@ test("member Computer switch binds identity/version, reconciles a lost receipt a
  assert.equal(ui.el("member-computer-enabled").disabled,false);assert.equal(ui.el("member-computer-enabled").checked,true);assert.match(ui.el("member-computer-status").textContent,/等待全局/);
  assert.equal(api.calls.filter(c=>c.path==="/v1/members/computer").length,1);assert.equal(api.calls.some(c=>c.path==="/v1/models/change"),false);
 });
+
+test("enabling this Mac refreshes the open member profile without a target write",async()=>{
+ const api=fixture();
+ let local={name:"Test Mac",enabled:false,version:0,reason:"disabled"};
+ api.hook=(path,body)=>{
+  if(path.startsWith("/v1/members/computer?"))return {target:"off",status:"completed",computer_settings_version:0,local};
+  if(path==="/v1/computer")return {service_epoch:"manager",installation_id:"install",enabled:false,provider:"aio",endpoint:"",max_screens:2,version:1,status:"disabled",operations:[],local};
+  if(path==="/v1/computer/local"){
+   assert.equal(body.action,"enable");assert.equal(body.expected_version,0);
+   local={name:"Test Mac",enabled:true,available:true,version:1};return local;
+  }
+ };
+ const ui=await launch(api);await openMember(ui);
+ assert.equal(ui.el("member-local-option").disabled,true);
+ await ui.el("open-settings").emit("click");await ui.el("settings-tab-computer").emit("click");await settle();
+ await ui.el("mac-toggle").emit("click");await settle();
+ assert.equal(ui.el("member-local-option").disabled,false);
+ assert.equal(ui.el("member-target").value,"off");
+ assert.equal(api.calls.some(c=>c.path==="/v1/members/computer"),false);
+});

@@ -1,10 +1,16 @@
 # Agent 的电脑与统一 MCP
 
-TeamX 通过同一个 `/mcp` 向 Agent 提供输入、历史和已启用的 Computer 工具。Computer 连接在全局「设置 → 电脑」管理；成员详情「档案 → 启用电脑」决定该成员是否使用。全局和成员开关默认关闭，普通聊天不需要 Docker、AIO 或 `teamx-computer`。
+TeamX 通过同一个 `/mcp` 向 Agent 提供输入、历史和已启用的 Computer 工具。Computer 连接在全局「设置 → 电脑」管理；成员在「档案」选择使用哪台电脑。全局和成员开关默认关闭，普通聊天不需要 Docker、AIO 或 `teamx-computer`。
+
+## 我的 Mac
+
+[启用、确认、紧急停止和恢复](conversations.zh.md#我的电脑)适用于个人版 Mac 私聊。Local 与 AIO 分别启用，同一成员一次只能选择一个目标。只有本机授权、完整成员身份和图片模型同时满足要求，才会发现 `computer_status`、`cua_get_api_reference`、`cua_run_code` 和 `cua_reset`。不要自行连接原生 MCP 或从宿主命令行绕过确认。状态中的 `pending` 表示申请或执行尚未结束，`outcome_unknown` 要求先人工核对。桌面不可用时不自动换目标、排队或重发。
+
+以下容器与接管说明只适用于 Agent 的电脑。
 
 ## 接入与使用
 
-在「设置 → 电脑」选择运行方式并保存应用，再为需要的成员打开「启用电脑」。保存、更新或停用无需重启 TeamX。
+在「设置 → 电脑」选择运行方式并保存应用，再为需要的成员选择「Agent 的电脑」或打开「启用电脑」。保存、更新或停用无需重启 TeamX。
 
 - **本机 Docker 托管**：在 TeamX 服务所在的 macOS／Linux 宿主安装并启动 Docker，开启全局电脑后，TeamX 自动准备固定镜像、创建并启动容器，无需填写地址或密钥。首次准备可能需要下载镜像；可显式「检查环境」，此检查不会创建资源。关闭时先等待操作结清，再停止容器；再次开启复用登录状态和数据。
 - **手动连接**：部署方按 [AIO 打包与部署说明](../packaging/computer/aio/README.zh.md) 启动受管 Runtime，填写管理地址、密钥和容量，测试连接并保存应用。TeamX 只管理自有 screen，不启停部署方容器；已有连接升级后继续使用此方式。

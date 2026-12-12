@@ -38,6 +38,8 @@ export function signBundle(bundle, root, target, mode, env = process.env) {
   const paths = machOFiles(bundle);
   must(paths.includes('runtime/node/bin/node') && paths.includes('bin/teamx'), 'Missing code to sign');
   for (const name of paths) {
+    // Preserve the vendor identity that owns macOS accessibility and capture grants.
+    if (name.includes('/@deepseek-ai/dsh-cua-macos/native/') && name.includes('/DSH Computer Use.app/')) continue;
     const file = p.join(bundle, name);
     run('/usr/bin/codesign', ['--force', '--sign', env.TEAMX_SIGN_IDENTITY,
       '--keychain', env.TEAMX_SIGN_KEYCHAIN, '--timestamp', '--options', 'runtime',

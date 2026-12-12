@@ -77,7 +77,7 @@ func computerPublicDefinition(t computer.Tool) json.RawMessage {
 	return b
 }
 
-var computerStatusDefinition = json.RawMessage(`{"name":"computer_status","description":"Query availability of this member's Computer and unresolved execution. Do not repeat an action with an unknown website outcome.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":true}}`)
+var computerStatusDefinition = json.RawMessage(`{"name":"computer_status","description":"Check the selected Computer and any unresolved operation. For a Mac, wait for local confirmation. Stop on denial, lock or recovery_required and never replay an unknown outcome.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":true}}`)
 
 // The SDK owns the base protocol and all Input/History tools. Native payloads
 // use its HTTP envelope but stay raw: SDK Tool/Content decoding discards unknown
@@ -111,9 +111,11 @@ func (h *mcpHTTP) serveComputerMCP(w http.ResponseWriter, r *http.Request) bool 
 	if enabled {
 		desired, e := x.desired(c.id, c.service.store.dir, cap.Images)
 		enabled = e == nil && desired == cap
-		x.connection.mu.Lock()
-		enabled = enabled && x.connection.pendingLocked() == nil
-		x.connection.mu.Unlock()
+		if cap.Target != "local" {
+			x.connection.mu.Lock()
+			enabled = enabled && x.connection.pendingLocked() == nil
+			x.connection.mu.Unlock()
+		}
 	}
 	catalog, catalogErr := x.catalog(cap)
 	if q.Method == "tools/list" {
@@ -177,7 +179,22 @@ func (h *mcpHTTP) serveComputerMCP(w http.ResponseWriter, r *http.Request) bool 
 	}
 	if q.Params.Name == "computer_status" {
 		status := map[string]any{"enabled": true, "available": !x.blocked(c.id), "message": "Your Computer uses an independent persistent screen. Reobserve after rebuild; never replay an unknown action."}
-		if e := x.entry(c.id); e != nil {
+		if cap.Target == "local" {
+			status["target"] = "local"
+			grant, err := x.local.Grant(x.connection.owner, c.id)
+			status["available"] = err == nil && grant.Available && !x.blocked(c.id)
+			status["reason"] = ""
+			if err != nil || !grant.Available {
+				status["reason"] = "device_unavailable"
+			}
+			if grant.Reason != "" {
+				status["reason"] = grant.Reason
+			}
+			status["pending"] = x.memberPending(c.id) || grant.Pending
+			status["outcome_unknown"] = grant.Unknown
+			status["message"] = "This target is the user's Mac. Local confirmation is required before program execution; no persistent screen or remote takeover is provided."
+		}
+		if e := x.entry(c.id); e != nil && cap.Target != "local" {
 			e.mu.Lock()
 			status["unknown_website_outcome"] = e.resource.Unknown
 			if time.Now().Before(e.humanUntil) {
@@ -194,6 +211,13 @@ func (h *mcpHTTP) serveComputerMCP(w http.ResponseWriter, r *http.Request) bool 
 	}
 	if len(q.Params.Arguments) == 0 {
 		q.Params.Arguments = json.RawMessage(`{}`)
+	}
+	// The normal server write budget is 15s. A Mac call may spend up to
+	// 90s waiting for device-owner authentication and native execution.
+	if cap.Target == "local" {
+		controller := http.NewResponseController(w)
+		_ = controller.SetWriteDeadline(time.Now().Add(105 * time.Second))
+		defer func() { _ = controller.SetWriteDeadline(time.Now().Add(15 * time.Second)) }()
 	}
 	result, err := x.call(r.Context(), c.id, scope, cap, c.call, q.Params.Name, q.Params.Arguments)
 	reply(result, err)

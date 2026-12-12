@@ -72,7 +72,7 @@ func (h *sessionHost) PrepareOpen(ctx context.Context) (agent.Launch, error) {
 	if !filepath.IsAbs(opts.CLIPath) {
 		return agent.Launch{}, errors.Join(errBackendPaused, errors.New("absolute TeamX CLI path required"))
 	}
-	capability, capErr := b.computerMembers().prepare(ctx, opts, ref.Directory, slices.Contains(b.profile.Model.InputModalities, "image"), b.recover)
+	capability, capErr := b.computerMembers().prepareModel(ctx, opts, ref.Directory, slices.Contains(b.profile.Model.InputModalities, "image"), b.recover, b.profile.Model.ModelID)
 	if capErr != nil {
 		return agent.Launch{}, capErr
 	}

@@ -59,6 +59,7 @@ type computerJournal struct {
 	Docker     *computerdocker.State `json:"docker,omitempty"`
 }
 type computerController struct {
+	localBinary     string
 	claimInstance   func(string) error
 	closeMu         sync.Mutex
 	closed          bool
@@ -112,6 +113,9 @@ func newComputerController(parent context.Context, startup startupConfig, settin
 	if startup.spaceID != "" {
 		c.owner.ComputerID = computer.Hash(struct{ Installation, Owner, Space string }{installation, owner, startup.spaceID})
 	}
+	if startup.Runtime != nil {
+		c.localBinary = startup.Runtime.DSH.BinaryPath
+	}
 	c.docker = computerdocker.New()
 	initial := defaultComputerConfig(startup.Computer)
 	c.current.Store(&initial)
@@ -164,6 +168,11 @@ func (c *computerController) closeContext(ctx context.Context) error {
 		return ctx.Err()
 	}
 	if c.members != nil {
+		if local, ok := c.members.local.(interface{ Close(context.Context) error }); ok {
+			if err := local.Close(ctx); err != nil {
+				return err
+			}
+		}
 		if err := c.members.host.Close(ctx); err != nil {
 			return err
 		}
@@ -811,6 +820,10 @@ func (c *computerController) ensureScreen(ctx context.Context, b computer.Bindin
 
 // Only these fields are sent over the human settings API.
 func (c *computerController) view() any {
+	var localView *localSettingsView
+	if s := c.localSettings(); s != nil {
+		localView = s.view(MemberIdentity{})
+	}
 	enabledMembers := 0
 	if c.members != nil {
 		enabledMembers = c.members.enabledCount()
@@ -855,8 +868,9 @@ func (c *computerController) view() any {
 		DockerMemoryGiB int                     `json:"docker_memory_gib"`
 		DockerCreated   bool                    `json:"docker_created"`
 		Message         string                  `json:"message"`
+		Local           *localSettingsView      `json:"local,omitempty"`
 		CanDisable      bool                    `json:"can_disable"`
-	}{c.service, c.owner.InstallationID, v.Enabled, v.Provider, v.Endpoint, v.MaxScreens, v.Version, v.CredentialRef != "", status, ops, c.running.Load(), enabledMembers, v.RuntimeMode, c.suggestedComputerMode(v), v.DockerCPUs, v.DockerMemoryGiB, c.journal.Docker != nil && (c.journal.Docker.Container != "" || c.journal.Docker.FilesVolume), c.recoveryMessage, c.pendingLocked() != nil && c.pendingLocked().DisableID == "" && computerPreparing(c.pendingLocked())}
+	}{c.service, c.owner.InstallationID, v.Enabled, v.Provider, v.Endpoint, v.MaxScreens, v.Version, v.CredentialRef != "", status, ops, c.running.Load(), enabledMembers, v.RuntimeMode, c.suggestedComputerMode(v), v.DockerCPUs, v.DockerMemoryGiB, c.journal.Docker != nil && (c.journal.Docker.Container != "" || c.journal.Docker.FilesVolume), c.recoveryMessage, localView, c.pendingLocked() != nil && c.pendingLocked().DisableID == "" && computerPreparing(c.pendingLocked())}
 }
 
 func (c *computerController) suggestedComputerMode(v computerConfig) string {

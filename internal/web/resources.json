@@ -69,6 +69,7 @@
     "assets/features/lark-settings-dom.mjs",
     "assets/features/lark-settings.mjs",
     "assets/features/layout.mjs",
+    "assets/features/local-computer.mjs",
     "assets/features/member-computer.mjs",
     "assets/features/member-directories.mjs",
     "assets/features/members.mjs",

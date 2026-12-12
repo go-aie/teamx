@@ -74,7 +74,7 @@ try {
       'generate-delivery-policy.mjs', 'package-dependencies.mjs', 'package-archive.mjs', 'package-smoke.mjs', 'package-quick.mjs', 'package-cache.mjs', 'package-progress.mjs', 'check-packaging.mjs', 'check-dsh-native.mjs',
       'package-release-source.mjs', 'package-signing.mjs', 'package-srt.mjs',
       'fixtures/acp.mjs', 'fixtures/models.mjs'].map(f => `scripts/${f}`),
-    'packaging/node-entitlements.plist', 'build/go.mod', 'build/go.sum',
+    'packaging/computer/local/Control.swift', 'packaging/node-entitlements.plist', 'build/go.mod', 'build/go.sum',
     'build/cmd/teamx-build/main.go',
     ...fs.readdirSync(p.join(root, 'build/recipe')).filter(name => name.endsWith('.go') && !name.endsWith('_test.go')).map(name => `build/recipe/${name}`)
   ])].sort().map(path => ({ path, sha256: hash(fs.readFileSync(p.join(root, path))) }));
@@ -218,6 +218,18 @@ try {
       must(hash(fs.readFileSync(p.join(bundle, 'bin/teamx'))) === accepted.link.binary_sha256, 'Build binary changed during copy');
     });
     const { programs, inputs: sourceInputs } = timing.step('compile selected helpers', () => compilePrograms({ accepted, root, bundle, env: buildEnv }));
+    if (opts.target === 'darwin-arm64') {
+      timing.step('build Mac desktop control', () => {
+        const native = p.join(bundle, 'runtime/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-arm64');
+        const { bundle: revision } = json(p.join(native, 'current.json'));
+        must(/^[a-f0-9]{64}$/.test(revision), 'Invalid Mac helper revision');
+        run('/usr/bin/codesign', ['--verify', '--strict', '-R',
+          '=anchor apple generic and identifier "com.deepseek.harness.computer-use" and certificate leaf[subject.OU] = "NAN929V4UM"',
+          p.join(native, revision, 'DSH Computer Use.app')]);
+        run('/usr/bin/swiftc', ['-O', '-target', 'arm64-apple-macosx13.0',
+          p.join(root, 'packaging/computer/local/Control.swift'), '-o', p.join(bundle, 'bin/teamx-mac-control')]);
+      });
+    }
     const recordDirectory = preserveBuild(built.RecordPath, bundle);
     verifyCandidate();
     checkSourceInputs(accepted, root, [...sourceInputs, ...packagingInputs]);

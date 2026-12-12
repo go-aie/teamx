@@ -12,7 +12,7 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
 
   const models = createModels({env, runtime, openSettings:() => openSettings("models"), onMemberStatus:status => membersUI.renderMemberModelStatus(status)});
   const access = createAccessSettings({env, runtime});
-  const computer = createComputerSettings({env, runtime});
+  const computer = createComputerSettings({env, runtime, onLocalChange:models.refreshComputer});
   const settingsTabs = ["general", "models", "platforms", "computer", "security"];
   const availableSettingsTabs = () => (state.managed ? settingsTabs : ["general", "computer", "security"]).filter(tab=>!state.deploymentManaged || tab!=="security" && tab!=="computer");
   const systemTime = createSystemTime();
