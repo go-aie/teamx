@@ -398,3 +398,41 @@ func TestRetainedClaimObservesInactiveResponsibilityForStop(t *testing.T) {
 		}
 	}
 }
+
+func TestRetainedClaimAbsentEnterReview(t *testing.T) {
+	f := codeAuthorityTest(t)
+	q := taskapi.AuthorityTransition{Task: f.q.Task, ClaimRef: f.q.ClaimRef, RequestID: "enter-one", Action: taskapi.EnterReview, Review: &f.q.Merge.Snapshot}
+	check := func(want error) {
+		t.Helper()
+		if _, err := f.a.InspectTransition(t.Context(), q); !errors.Is(err, want) {
+			t.Fatalf("inspect %s: got %v, want %v", q.Action, err, want)
+		}
+	}
+	check(codeapi.ErrNotApplied)
+	q.Action = taskapi.ReleaseResponsibility
+	check(taskapi.ErrOutcomeUnknown)
+	q.Action = taskapi.ResumeEditing
+	check(taskapi.ErrOutcomeUnknown)
+	q.Action = taskapi.EnterReview
+	execute := f.a.execute
+	f.a.execute = func(context.Context, ...string) ([]byte, error) { return nil, context.DeadlineExceeded }
+	if _, err := f.a.Transition(t.Context(), q); !errors.Is(err, codeapi.ErrNotApplied) || !errors.Is(err, taskapi.ErrUnavailable) {
+		t.Fatal(err)
+	}
+	check(codeapi.ErrNotApplied)
+	f.a.execute = execute
+	f.enter()
+	q.RequestID = "different"
+	check(taskapi.ErrOutcomeUnknown)
+	q.Action = taskapi.ResumeEditing
+	if _, err := f.a.Transition(t.Context(), q); err != nil {
+		t.Fatal(err)
+	}
+	q.Action = taskapi.EnterReview
+	check(taskapi.ErrOutcomeUnknown)
+	q.RequestID = "new-delivery"
+	check(codeapi.ErrNotApplied)
+	if f.writes != 0 || f.renews != 0 {
+		t.Fatal("unexpected native mutation")
+	}
+}

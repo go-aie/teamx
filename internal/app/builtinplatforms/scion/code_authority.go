@@ -175,11 +175,19 @@ func (a *retainedClaimAuthority) read(ctx context.Context, repo string, out any,
 	}
 	return nil
 }
-func (a *retainedClaimAuthority) review(ctx context.Context, task taskapi.TaskRef, expected codeapi.ReviewSnapshot, state, result string) error {
+func validateAuthorityReview(task taskapi.TaskRef, expected codeapi.ReviewSnapshot) error {
 	r := expected.Review
 	if r.Provider != task.Provider || r.Instance != task.Instance || r.Scope != task.Scope || r.Repository.Provider != task.Provider || r.Repository.Instance != task.Instance || r.Repository.RepositoryID != task.Scope || !reviewNumber(r.NativeID) || !reviewNumber(expected.Token) || expected.Head.Repository != r.Repository || expected.Target.Branch.Repository != r.Repository || !scionCodeID(expected.Head.ID) {
 		return taskapi.ErrInvalid
 	}
+	return nil
+}
+
+func (a *retainedClaimAuthority) review(ctx context.Context, task taskapi.TaskRef, expected codeapi.ReviewSnapshot, state, result string) error {
+	if err := validateAuthorityReview(task, expected); err != nil {
+		return err
+	}
+	r := expected.Review
 	var got struct {
 		Schema, Repo, Head, Target, State, Landed string
 		Number, Revision                          int64
@@ -206,6 +214,9 @@ func (a *retainedClaimAuthority) Transition(ctx context.Context, q taskapi.Autho
 		return taskapi.AuthorityObservation{}, taskapi.ErrConflict
 	}
 	o, err := a.Observe(ctx, taskapi.InspectRequest{Task: q.Task, ClaimRef: q.ClaimRef})
+	if err != nil && q.Action == taskapi.EnterReview {
+		return o, enterReviewReadFailure(ctx, err)
+	}
 	if err != nil || !o.Allows(q.Action, time.Now()) {
 		return o, errors.Join(taskapi.ErrOwnershipLost, err)
 	}
@@ -222,6 +233,9 @@ func (a *retainedClaimAuthority) Transition(ctx context.Context, q taskapi.Autho
 			return o, taskapi.ErrInvalid
 		}
 		if err := a.review(ctx, q.Task, *q.Review, "open", ""); err != nil {
+			if q.Action == taskapi.EnterReview {
+				return o, enterReviewReadFailure(ctx, err)
+			}
 			return o, err
 		}
 		switch q.Action {
@@ -244,6 +258,18 @@ func (a *retainedClaimAuthority) Transition(ctx context.Context, q taskapi.Autho
 	}
 	return a.Observe(ctx, taskapi.InspectRequest{Task: q.Task, ClaimRef: q.ClaimRef})
 }
+
+// Before the private claim save, enter_review has performed only reads.
+// A failed read cannot make this local write ambiguous.
+func enterReviewReadFailure(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	} else if errors.Is(err, taskapi.ErrOutcomeUnknown) {
+		err = taskapi.ErrUnavailable
+	}
+	return errors.Join(codeapi.ErrNotApplied, err)
+}
+
 func sameAuthorityTransition(a, b taskapi.AuthorityTransition) bool {
 	a.ClaimRef, b.ClaimRef = "", ""
 	return reflect.DeepEqual(a, b)
@@ -254,12 +280,35 @@ func (a *retainedClaimAuthority) InspectTransition(ctx context.Context, q taskap
 		return taskapi.AuthorityObservation{}, err
 	}
 	for _, old := range v.Code.Transitions {
-		if old.RequestID == q.RequestID && sameAuthorityTransition(old, q) {
+		if old.RequestID == q.RequestID {
+			if !sameAuthorityTransition(old, q) {
+				return taskapi.AuthorityObservation{}, taskapi.ErrOutcomeUnknown
+			}
 			return a.Observe(ctx, taskapi.InspectRequest{Task: q.Task, ClaimRef: q.ClaimRef})
 		}
 	}
+	// This protocol saves the stage and the append-only receipt together on
+	// the original claim. No remote mutation is involved in entering review.
+	// Release and completion, in contrast, can have external side effects.
+	if q.Action == taskapi.EnterReview && q.RequestID != "" && q.Review != nil && q.Review.State == codeapi.ReviewOpen &&
+		validateAuthorityReview(q.Task, *q.Review) == nil && v.Code.editingBeforeHandoff() {
+		return taskapi.AuthorityObservation{}, codeapi.ErrNotApplied
+	}
 	return taskapi.AuthorityObservation{}, taskapi.ErrOutcomeUnknown
 }
+
+func (c *privateCodeClaim) editingBeforeHandoff() bool {
+	if c.Stage != "editing" || c.Completion != nil || len(c.Transitions) >= 32 {
+		return false
+	}
+	if len(c.Transitions) == 0 {
+		return c.Review == nil
+	}
+	// Rework keeps the previous Review and its matching resume receipt.
+	last := c.Transitions[len(c.Transitions)-1]
+	return last.Action == taskapi.ResumeEditing && last.Review != nil && c.Review != nil && c.Review.SameCandidate(*last.Review)
+}
+
 func sameCodeCompletion(a, b taskapi.CompletionRequest) bool {
 	a.ClaimRef, b.ClaimRef = "", ""
 	return reflect.DeepEqual(a, b)

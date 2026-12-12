@@ -348,7 +348,6 @@ func (r *Runner) runCodeTransition(ctx context.Context, id string, inspect bool)
 				readFailed = r.retryCodeObservation("transition_preflight", err)
 			}
 			if err == nil {
-				r.codeReadFailures = 0
 				r.record.CodeReviewObservation = &observed
 			}
 			if err == nil {
@@ -427,19 +426,39 @@ func (r *Runner) runCodeTransition(ctx context.Context, id string, inspect bool)
 				r.record.FinishReceipts[id] = f
 			}
 		}
-		if called && errors.Is(err, codeapi.ErrNotApplied) {
+		// A negative receipt resolves the pending write, never the delivery.
+		// Keep the exact request for a later turn with fresh admission checks.
+		notApplied := called && errors.Is(err, codeapi.ErrNotApplied)
+		resolved := notApplied && v.Request.Action == taskapi.EnterReview
+		if notApplied {
 			r.record.CodeTransitions[index].State = "not_applied"
 		} else if called {
 			r.record.CodeTransitions[index].State = "pending"
 		}
+		if resolved {
+			f := r.record.FinishReceipts[id]
+			f.NativeStarted = false
+			r.record.FinishReceipts[id] = f
+			t := &r.record.CodeTransitions[index]
+			if inspect {
+				t.Failure = nil
+			}
+			if !r.record.StopRequested && (inspect || r.retryCodeObservation(stage, err)) {
+				t.State = "planned"
+			}
+		}
 		if saveErr := r.save(); saveErr != nil {
 			return saveErr
 		}
-		if called && !errors.Is(err, codeapi.ErrNotApplied) {
+		if resolved && inspect {
+			return nil
+		}
+		if called && !notApplied {
 			return transitionUnknown(id, err)
 		}
 		return err
 	}
+	r.codeReadFailures = 0
 	previous := cloneExecution(r.record)
 	r.record.CodeTransitions[index].State = "applied"
 	r.record.CodeTransitions[index].Failure = codeFailure("execution_authority", authorityErr)

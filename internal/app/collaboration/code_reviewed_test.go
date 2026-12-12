@@ -283,7 +283,7 @@ func TestReviewedSubmissionFormat(t *testing.T) {
 }
 
 func TestReviewedServiceHandoff(t *testing.T) {
-	for _, gate := range []string{"open", codeapi.NativeChecksPending, "unknown", "planned", "revoked", "changed", "paused"} {
+	for _, gate := range []string{"open", codeapi.NativeChecksPending, "unknown", "transient", "planned", "revoked", "changed", "paused"} {
 		t.Run(gate, func(t *testing.T) {
 			h, a, v, c, input := automaticFixture(t)
 			r := h.r
@@ -310,6 +310,13 @@ func TestReviewedServiceHandoff(t *testing.T) {
 			switch gate {
 			case "unknown":
 				a.lose = taskapi.EnterReview
+			case "transient":
+				gate := &unappliedHandoff{Authority: r.host.Code.Authority, failure: errors.Join(codeapi.ErrNotApplied, taskapi.ErrUnavailable)}
+				r.host.Code.Authority = gate
+				if err := r.AdvanceCode(t.Context()); !errors.Is(err, codeapi.ErrNotApplied) || a.writes.Load() != 0 {
+					t.Fatal(err)
+				}
+				gate.failure = nil
 			case "planned":
 				f, err := r.prepareReviewedFinish()
 				if err != nil {

@@ -333,3 +333,101 @@ func TestCodeAdvanceAutomaticOriginalRecovery(t *testing.T) {
 		})
 	}
 }
+
+type unappliedHandoff struct {
+	taskapi.Authority
+	unknown  bool
+	failure  error
+	attempts []taskapi.RequestID
+}
+
+func (a *unappliedHandoff) Transition(ctx context.Context, q taskapi.AuthorityTransition) (taskapi.AuthorityObservation, error) {
+	if q.Action == taskapi.EnterReview {
+		a.attempts = append(a.attempts, q.RequestID)
+		if a.failure != nil {
+			return taskapi.AuthorityObservation{}, a.failure
+		}
+	}
+	return a.Authority.Transition(ctx, q)
+}
+func (a *unappliedHandoff) InspectTransition(_ context.Context, q taskapi.AuthorityTransition) (taskapi.AuthorityObservation, error) {
+	if !a.unknown && len(a.attempts) == 1 && q.RequestID == a.attempts[0] && q.Action == taskapi.EnterReview {
+		return taskapi.AuthorityObservation{}, codeapi.ErrNotApplied
+	}
+	return taskapi.AuthorityObservation{}, codeapi.ErrOutcomeUnknown
+}
+
+func TestCodeHandoffProvenAbsent(t *testing.T) {
+	for _, mode := range []string{"restart", "stop", "stopping-restart", "transient", "exhausted"} {
+		t.Run(mode, func(t *testing.T) {
+			h, a, v, _, d := automaticFixture(t)
+			deliverAutomatic(t, h, d)
+			gate := &unappliedHandoff{Authority: h.r.host.Code.Authority, failure: codeapi.ErrOutcomeUnknown}
+			h.r.host.Code.Authority = gate
+			if mode == "transient" || mode == "exhausted" {
+				gate.failure = errors.Join(codeapi.ErrNotApplied, context.DeadlineExceeded)
+			}
+			if err := h.r.AdvanceCode(t.Context()); err == nil || len(gate.attempts) != 1 {
+				t.Fatal(err, gate.attempts)
+			}
+			id := string(gate.attempts[0])
+			switch mode {
+			case "stopping-restart":
+				gate.unknown = true
+				if err := h.r.Stop(t.Context(), "stop-original"); !errors.Is(err, codeapi.ErrOutcomeUnknown) || a.ended.Load() {
+					t.Fatal(err)
+				}
+				automaticRestart(t, h)
+				gate.unknown = false
+				a.ended.Store(true)
+				if err := h.r.Recover(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				e := h.r.Snapshot()
+				if e.Phase != "released" || e.RecoveryFailure != nil || e.codeTransitionPending() || len(gate.attempts) != 1 || v.writes.Load() != 0 {
+					t.Fatal(e.Phase, gate.attempts)
+				}
+				return
+			case "stop":
+				if err := h.r.Stop(t.Context(), "stop-original"); err != nil {
+					t.Fatal(err)
+				}
+				e := h.r.Snapshot()
+				if e.Phase != "released" || e.CodeTransitions[0].State != "not_applied" || len(gate.attempts) != 1 || a.writes.Load() != 0 || v.writes.Load() != 0 {
+					t.Fatal(e.Phase, gate.attempts)
+				}
+				return
+			case "restart":
+				automaticRestart(t, h)
+				if err := h.r.Recover(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if err := h.r.AdvanceCode(t.Context()); err != nil || !h.r.Snapshot().Paused || len(gate.attempts) != 1 {
+					t.Fatal(err, gate.attempts)
+				}
+				if err := h.r.Control(t.Context(), "continue-original", "continue", 0); err != nil {
+					t.Fatal(err)
+				}
+			case "exhausted":
+				for range 4 {
+					_ = h.r.AdvanceCode(t.Context())
+				}
+				if len(gate.attempts) != 3 || h.r.Snapshot().RecoveryFailure == nil {
+					t.Fatal(gate.attempts)
+				}
+				return
+			}
+			e := h.r.Snapshot()
+			if e.FinishID != id || e.FinishReceipts[id].NativeStarted || e.CodeTransitions[0].State != "planned" {
+				t.Fatal(e.FinishID, e.CodeTransitions)
+			}
+			gate.failure = nil
+			if err := h.r.AdvanceCode(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if len(gate.attempts) != 2 || gate.attempts[1] != gate.attempts[0] || !h.r.Snapshot().FinishReceipts[id].Done || a.writes.Load() != 1 || v.writes.Load() != 0 {
+				t.Fatal(gate.attempts)
+			}
+		})
+	}
+}
