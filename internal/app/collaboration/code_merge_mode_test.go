@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
@@ -19,8 +20,9 @@ func TestCodeMergeModeInputAndFrozenFormat(t *testing.T) {
 		input  SubtaskMergeMode
 		want   SubtaskMergeMode
 	}{
-		{"default", nil, "", SubtaskMergeLeadReview},
+		{"default", nil, "", SubtaskMergeAuto},
 		{"explicit_auto", nil, SubtaskMergeAuto, SubtaskMergeAuto},
+		{"explicit_review", nil, SubtaskMergeLeadReview, SubtaskMergeLeadReview},
 		{"unknown_input", nil, "fast", ""},
 		{"policy", d.CodePolicy, "", SubtaskMergeLeadReview},
 		{"matching", d.CodePolicy, SubtaskMergeLeadReview, SubtaskMergeLeadReview},
@@ -68,7 +70,7 @@ func TestCodeMergeModeInputAndFrozenFormat(t *testing.T) {
 	}
 }
 
-func TestCodeMergeModeFinalVerificationAndUnwiredAdmission(t *testing.T) {
+func TestCodeMergeModeFinalVerificationAndAdmission(t *testing.T) {
 	d, caps := codePolicyFixture()
 	subtask := d.Root
 	subtask.NativeID = "subtask"
@@ -93,17 +95,34 @@ func TestCodeMergeModeFinalVerificationAndUnwiredAdmission(t *testing.T) {
 			if report.Summary.SubtaskMergeMode != mode || !report.Summary.MandatoryReview || !report.Summary.FinalIndependentVerification || report.Summary.IndependentVerification != (mode == SubtaskMergeLeadReview) || report.Summary.FinalAuthorizationRequired == finalGrant || report.Summary.DeploymentIncluded {
 				t.Fatal(report)
 			}
-			if mode == SubtaskMergeAuto {
-				if !slices.Equal(report.Missing, []string{"automatic_subtask_merge_unavailable"}) || report.Check() == nil {
-					t.Fatal("unwired auto mode launched", report)
+			if err := report.Check(); err != nil {
+				t.Fatal("connected workflow refused", mode, err)
+			}
+			for _, step := range report.Steps {
+				if !step.Available {
+					t.Fatal("connected step unavailable", mode, step)
 				}
-				for _, step := range report.Steps {
+			}
+			// Auto must retain the same platform and host admission gates.
+			for _, gate := range []struct {
+				mutate func(*CodeCapabilities)
+				reason string
+			}{
+				{func(c *CodeCapabilities) { c.ManagedWrites = false }, "managed_code_workflow_unavailable"},
+				{func(c *CodeCapabilities) { c.Closure.TargetProtection = false }, string(codeapi.MissingTargetProtection)},
+				{func(c *CodeCapabilities) { c.Closure.SafeTaskCompletion = false }, string(codeapi.MissingSafeTaskCompletion)},
+			} {
+				missing := caps
+				gate.mutate(&missing)
+				blocked := d.CodePolicy.Preflight(missing)
+				if blocked.Check() == nil || !slices.Equal(blocked.Missing, []string{gate.reason}) {
+					t.Fatal("merge mode bypassed admission", mode, blocked)
+				}
+				for _, step := range blocked.Steps {
 					if step.Available {
-						t.Fatal("unwired step exposed", step)
+						t.Fatal("blocked workflow exposed a step", mode, step)
 					}
 				}
-			} else if report.Check() != nil {
-				t.Fatal("strict workflow regressed", report)
 			}
 		}
 	}

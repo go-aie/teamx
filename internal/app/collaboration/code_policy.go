@@ -37,7 +37,7 @@ func ResolveSubtaskMergeMode(p *CodePolicy, requested SubtaskMergeMode) (Subtask
 		return mode, nil
 	}
 	if requested == "" {
-		return SubtaskMergeLeadReview, nil
+		return SubtaskMergeAuto, nil
 	}
 	return requested, nil
 }
@@ -174,12 +174,8 @@ type CodeLaunchSummary struct {
 }
 
 func (p CodePolicy) Preflight(c CodeCapabilities) CodePreflight {
-	return p.preflight(c, false)
-}
-
-// Runtime assembly uses the connected dispatcher chain. Public launch remains
-// gated separately until the combined M4 acceptance has passed.
-func (p CodePolicy) preflight(c CodeCapabilities, automaticRuntime bool) CodePreflight {
+	// Public startup and runtime assembly share the complete-workflow checks.
+	// Merge mode changes subtask verification, never platform or authorization gates.
 	mode, _ := p.MergeMode()
 	r := CodePreflight{Summary: CodeLaunchSummary{Bindings: p.Bindings, Target: p.Target, Epic: p.Epic, TaskBranchPrefix: p.TaskBranchPrefix, Strategy: p.Strategy,
 		SubtaskMergeMode: mode, MandatoryReview: true, IndependentVerification: mode == SubtaskMergeLeadReview, FinalIndependentVerification: true, Authorization: p.Authorization, FinalAuthorizationRequired: !p.Authorization.MergeFinal}, Missing: []string{}}
@@ -201,9 +197,6 @@ func (p CodePolicy) preflight(c CodeCapabilities, automaticRuntime bool) CodePre
 		}
 	}
 	r.Missing = append(r.Missing, c.CompletionBlockers()...)
-	if mode == SubtaskMergeAuto && !automaticRuntime {
-		r.Missing = append(r.Missing, "automatic_subtask_merge_unavailable")
-	}
 	if !p.Authorization.CreateEpic {
 		r.Missing = append(r.Missing, "epic_creation_not_authorized")
 	}

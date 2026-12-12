@@ -19,6 +19,7 @@ type collaborationStartup struct {
 	Schema int `json:"schema"`
 	MemberIdentity
 	ID           string                       `json:"operation_id"`
+	Message      string                       `json:"message,omitempty"`
 	SourceAuthor Author                       `json:"source_author"`
 	SourceSeq    uint64                       `json:"source_seq"`
 	CreatedAt    time.Time                    `json:"created_at"`
@@ -37,6 +38,7 @@ type collaborationStartupRequest struct {
 	ServiceInfo
 	Caller             Caller                  `json:"caller"`
 	OperationID        string                  `json:"operation_id"`
+	Message            string                  `json:"message,omitempty"`
 	Version            uint64                  `json:"version,omitempty"`
 	Input              *collaborationSelection `json:"input,omitempty"`
 	DeliveryMode       string                  `json:"delivery_mode,omitempty"`
@@ -104,7 +106,7 @@ func (m *roomManager) readCollaborationStartupLocked(id string) (collaborationSt
 	if err := readSnapshot(m.collaborationStartupPath(id), &s, 512<<10); err != nil {
 		return s, err
 	}
-	if s.validateMergeFormat() != nil || s.ID != id || s.Version == 0 || s.SourceSeq == 0 || s.CreatedAt.IsZero() || s.SourceAuthor.Kind != "human" || !validText(s.SourceAuthor.ID) || !safeMembershipID(s.MembershipID) || s.Initial.Source != s.RoomIdentity || s.Initial.SourceSeq != s.SourceSeq || s.Selection.Source != s.RoomIdentity || s.Selection.SourceSeq != s.SourceSeq {
+	if !validInteractionMessage(s.Message) || s.validateMergeFormat() != nil || s.ID != id || s.Version == 0 || s.SourceSeq == 0 || s.CreatedAt.IsZero() || s.SourceAuthor.Kind != "human" || !validText(s.SourceAuthor.ID) || !safeMembershipID(s.MembershipID) || s.Initial.Source != s.RoomIdentity || s.Initial.SourceSeq != s.SourceSeq || s.Selection.Source != s.RoomIdentity || s.Selection.SourceSeq != s.SourceSeq {
 		return s, ErrInvalid
 	}
 	if s.Selection.Root != s.Initial.Root || s.Selection.PlatformID != s.Initial.PlatformID || s.Selection.PlatformVersion != s.Initial.PlatformVersion {
@@ -137,6 +139,9 @@ func (s collaborationStartup) validateMergeFormat() error {
 }
 
 func (m *roomManager) saveCollaborationStartupLocked(s collaborationStartup) error {
+	if !validInteractionMessage(s.Message) {
+		return ErrRequest
+	}
 	if err := s.validateMergeFormat(); err != nil {
 		return err
 	}
@@ -177,6 +182,9 @@ func (m *roomManager) collaborationStartupsLocked(room RoomIdentity, humanID str
 }
 
 func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req collaborationConversationRequest, human Caller) (any, error) {
+	if !validInteractionMessage(req.Message) {
+		return nil, ErrRequest
+	}
 	in := req.Input
 	in.Source = req.RoomIdentity
 	if _, err := collaborationMergeModeInput(in); err != nil {
@@ -193,7 +201,7 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 	}
 	if s, err := m.readCollaborationStartupLocked(req.OperationID); err == nil {
 		m.mu.Unlock()
-		if s.SourceAuthor != human.Author || s.RoomIdentity != req.RoomIdentity || !reflect.DeepEqual(s.Initial, in) {
+		if s.SourceAuthor != human.Author || s.RoomIdentity != req.RoomIdentity || !reflect.DeepEqual(s.Initial, in) || s.Message != req.Message {
 			return nil, ErrConflict
 		}
 		return s, nil
@@ -267,7 +275,7 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 		}
 		selection.SubtaskMergeMode = mode
 	}
-	s := collaborationStartup{Schema: 2, MemberIdentity: owner, ID: req.OperationID, SourceAuthor: human.Author, SourceSeq: in.SourceSeq, CreatedAt: time.Now().UTC(), Version: 1, Status: "waiting", Initial: in, Selection: selection, Tasks: preview.Tasks}
+	s := collaborationStartup{Schema: 2, MemberIdentity: owner, ID: req.OperationID, Message: req.Message, SourceAuthor: human.Author, SourceSeq: in.SourceSeq, CreatedAt: time.Now().UTC(), Version: 1, Status: "waiting", Initial: in, Selection: selection, Tasks: preview.Tasks}
 	if resolved, e := m.resolveCollaborationDefaults(ctx, selection, human, epoch); e == nil && resolved.CodePolicy != nil {
 		report, e := m.inspectCollaborationCode(ctx, resolved, human, epoch)
 		if e == nil {
@@ -280,7 +288,7 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 		return nil, err
 	}
 	if old, err := m.readCollaborationStartupLocked(s.ID); err == nil {
-		if !reflect.DeepEqual(old.Initial, in) || old.SourceAuthor != s.SourceAuthor {
+		if !reflect.DeepEqual(old.Initial, in) || old.SourceAuthor != s.SourceAuthor || old.Message != s.Message {
 			return nil, ErrConflict
 		}
 		return old, nil
@@ -300,6 +308,9 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 }
 
 func (m *roomManager) controlCollaborationStartup(ctx context.Context, req collaborationStartupRequest, action string) (any, error) {
+	if !validInteractionMessage(req.Message) || action != "startup" && req.Message != "" {
+		return nil, ErrRequest
+	}
 	m.mu.Lock()
 	err := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller)
 	if err != nil {
@@ -313,7 +324,7 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 		}
 		in := *req.Input
 		in.Source = req.RoomIdentity
-		return m.prepareCollaborationStartup(ctx, collaborationConversationRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller, OperationID: req.OperationID, Input: in}, req.Caller)
+		return m.prepareCollaborationStartup(ctx, collaborationConversationRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller, OperationID: req.OperationID, Message: req.Message, Input: in}, req.Caller)
 	}
 	s, err := m.readCollaborationStartupLocked(req.OperationID)
 	if err != nil {

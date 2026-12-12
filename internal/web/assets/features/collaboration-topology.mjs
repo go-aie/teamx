@@ -87,7 +87,7 @@ export function createTopology({document,window,onSelect,onOpenWorker,nodeID}) {
   assignments=data.assignments||[];members=data.members||[];connected=!!data.connected;
   const next=JSON.stringify([tasks,progress,root,filter,filterContext,assignments,members.map(m=>[m.agent_id,m.membership_id,m.agent_name]),connected]);if(signature===next&&viewport?.isConnected){for(const b of viewport.querySelectorAll('div.collaboration-graph-node'))b.dataset.selected=String(b.dataset.taskKey===selected);for(const b of viewport.querySelectorAll('button.collaboration-graph-open'))b.setAttribute('aria-pressed',String(b.dataset.taskKey===selected));emphasizeEdges();return;}
   remember();signature=next;
-  const nextGraph=dependencyGraph(tasks,progress,root),nextStructure=JSON.stringify([nextGraph.nodes.map(n=>[n.key,n.incoming,n.outgoing,n.external]),nextGraph.diagnostics,root]);
+  const nextGraph=dependencyGraph(tasks,progress,root,256,filter==='all'||filter==='cancelled'),nextStructure=JSON.stringify([nextGraph.nodes.map(n=>[n.key,n.incoming,n.outgoing,n.external]),nextGraph.diagnostics,root]);
   if(structureSignature===nextStructure&&viewport?.isConnected){
    graph=nextGraph;const facts=new Map(graph.nodes.map(n=>[n.key,n]));layout.nodes=layout.nodes.map(n=>({...n,...facts.get(n.key)}));
    headingTitle.textContent=graph.root?.title||'任务依赖';

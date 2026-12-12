@@ -20,7 +20,10 @@ Scion is not Git. Full immutable ObjectIds are c1 plus 64 hexadecimal characters
 Do not shorten them or substitute HEAD, a branch or a Git SHA. List branches
 with branch or branch ls; branch list creates a branch in the pinned native CLI.
 Commit in your own copy with explicit paths and --author 'Name <email>' after
-actual tests. There is no staging area. Use the bound Scion entry for status
+actual tests. Reuse development checks while delivered content, dependencies and
+test conditions remain unchanged; committing that content does not require another
+run. Execute only missing or invalidated task-relevant checks and record their
+results against the delivered commit. There is no staging area. Use the bound Scion entry for status
 and commit; never run git status/add/commit in this copy. Do not change the
 prepared task branch.
 

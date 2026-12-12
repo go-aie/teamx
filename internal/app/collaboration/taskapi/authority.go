@@ -19,11 +19,15 @@ type Authority interface {
 	// grant permits later maintenance, without replaying the old heartbeat or
 	// proving the outcome of any Review, handoff, release or completion write.
 	Maintain(context.Context, RenewRequest) (AuthorityObservation, error)
+	// Successful transitions prove their original outcome; the returned current
+	// authority may no longer allow continuation and is admitted separately.
 	Transition(context.Context, AuthorityTransition) (AuthorityObservation, error)
 	// InspectTransition is read-only and proves the original request, action,
 	// responsibility generation and exact Review candidate. A current editing
 	// grant alone cannot prove that a lost resume/submit succeeded. Unknown
 	// results never authorize replay; ErrNotApplied requires positive evidence.
+	// A nil error proves that exact transition even if the returned current
+	// responsibility has since ended/lost. It never grants continuation itself.
 	InspectTransition(context.Context, AuthorityTransition) (AuthorityObservation, error)
 	// Complete uses the original responsibility and exact landed review receipt.
 	// It may confirm formally linked early completion, or perform a separately

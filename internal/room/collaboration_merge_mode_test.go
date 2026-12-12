@@ -10,8 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
-	"strings"
 	"testing"
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
@@ -49,7 +47,7 @@ func TestCollaborationMergeModeDefaultAndInputConflicts(t *testing.T) {
 		resolved, err := m.resolveCollaborationDefaults(t.Context(), in, req.Caller, req.ServiceEpoch)
 		want := mode
 		if want == "" {
-			want = collaboration.SubtaskMergeLeadReview
+			want = collaboration.SubtaskMergeAuto
 		}
 		if err != nil || resolved.CodePolicy == nil || resolved.CodePolicy.Version != 2 || resolved.CodePolicy.SubtaskMergeMode != want || resolved.CodePolicy.Authorization.MergeFinal {
 			t.Fatal(resolved, err)
@@ -91,7 +89,7 @@ func TestCollaborationMergeModeDefaultAndInputConflicts(t *testing.T) {
 	}
 }
 
-func TestCollaborationMergeModeAuthenticatedCLIHTTPAndLaunchGate(t *testing.T) {
+func TestCollaborationMergeModeAuthenticatedCLIHTTPAndStartup(t *testing.T) {
 	m, in, dir, env := collaborationSourceCLIFixture(t)
 	enableMergeModeClosureFixture(t, m)
 	in.TeamID, in.LeadRole, in.WorkerRoles = "", "", nil
@@ -122,31 +120,27 @@ func TestCollaborationMergeModeAuthenticatedCLIHTTPAndLaunchGate(t *testing.T) {
 		}
 		want := mode
 		if want == "" {
-			want = collaboration.SubtaskMergeLeadReview
+			want = collaboration.SubtaskMergeAuto
 		}
 		if cliPlan.CodePolicy.SubtaskMergeMode != want {
 			t.Fatal(cliPlan)
 		}
-		if mode == collaboration.SubtaskMergeAuto {
-			if !slices.Equal(cliPlan.CodePreflight.Missing, []string{"automatic_subtask_merge_unavailable"}) {
-				t.Fatal(cliPlan.CodePreflight)
-			}
-			for range 2 {
-				out.Reset()
-				err := runCollaborationCLI(t.Context(), []string{"launch", "--id", "merge-mode-auto"}, bytes.NewReader(launchImmediateSelection(t, input)), &out, io.Discard, env)
-				if err == nil || !strings.Contains(err.Error(), "automatic_subtask_merge_unavailable") || !strings.Contains(err.Error(), "not_applied") {
-					t.Fatal(err)
-				}
-			}
-			in.SubtaskMergeMode = mode
-			w := managerHTTP(m, "/v1/collaboration/create", in)
-			if w.Code != 409 || !strings.Contains(w.Body.String(), "automatic_subtask_merge_unavailable") {
-				t.Fatal(w.Code, w.Body.String())
-			}
+		if err := cliPlan.CodePreflight.Check(); err != nil {
+			t.Fatal("connected merge mode refused", want, err)
 		}
 	}
+	// Public auto launch creates the original confirmation card without workers.
+	input := in.collaborationSelection
+	input.Source, input.SubtaskMergeMode = RoomIdentity{}, collaboration.SubtaskMergeAuto
+	view := launchLinkCLI(t, env, "merge-mode-auto", input)
+	m.mu.Lock()
+	card, err := m.readCollaborationStartupLocked("merge-mode-auto")
+	m.mu.Unlock()
+	if err != nil || view.Status != "awaiting_confirmation" || card.Preflight == nil || card.Preflight.Check() != nil || card.Selection.SubtaskMergeMode != collaboration.SubtaskMergeAuto {
+		t.Fatal("auto startup unavailable", view, card, err)
+	}
 	if len(m.index.Rooms) != rooms || len(m.index.WorkspaceOperations) != operations {
-		t.Fatal("preview/refusal created execution resources")
+		t.Fatal("preview/startup card created execution resources")
 	}
 	if calls, _ := os.ReadFile(filepath.Join(dir, "calls")); bytes.Contains(calls, []byte("clone")) || bytes.Contains(calls, []byte("land")) {
 		t.Fatal(string(calls))

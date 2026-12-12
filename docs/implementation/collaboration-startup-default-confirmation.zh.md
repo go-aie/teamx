@@ -6,7 +6,7 @@
 
 已经保存的启动卡片优先于即时启动参数；取消、换 ID 或直接 create 均不能绕过原卡片。准备卡片前及保存前也检查同源已受理启动，防止给已有结果创建第二张卡片。已创建的历史协作沿用原初始化、Workspace、Lead 和 dispatch owner，不因新的默认规则增加确认或重置人工暂停。确认动作继续使用原卡片和版本，执行流程及前端卡片复用现有实现。
 
-CLI help、Agent guide、usage/platforms/Scion 指引及用户说明同步上述规则。Agent 收到 `awaiting_confirmation` 后简短提示用户查看原卡片并结束源回合，不另发文字确认、不等待或轮询。收到 `dispatch_enabled` 后仍立即发送原房间链接。
+CLI help、Agent guide、usage/platforms/Scion 指引及用户说明同步上述规则。Agent 在启动输入 JSON 的 `message` 中提供简短引导，与原卡片组成同一条回复；收到 `awaiting_confirmation` 后直接结束源回合，不再发送提示、文字确认或轮询。引导持久化与导航修正见[启动卡片引导与跳转](collaboration-startup-guidance.zh.md)。收到 `dispatch_enabled` 后仍立即发送原房间链接。
 
 ## 验证
 

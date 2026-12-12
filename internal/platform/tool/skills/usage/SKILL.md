@@ -43,8 +43,11 @@ an account or action is ready; a general introduction needs no tool inventory.
   string. Go resolves account/task/defaults and checks scope, repository and
   capabilities. needs_input asks only for missing choices through existing cards;
   account selection alone does not start work. awaiting_confirmation keeps the
-  original startup card; briefly point to it and finish the source turn without
-  polling. Preserve the same launch ID/input after card completion
+  original startup card. Put short actionable Markdown guidance (normally one
+  sentence, without repeating card settings or internal IDs) in the launch input
+  JSON message field; guidance and card form one Agent reply. End this source turn
+  without send, another reply, polling or waiting for clicks. Preserve message
+  on retries; confirmation and results stay in the original card. Preserve the same launch ID/input after card completion
   or uncertainty. Missing readiness is a blocker; an empty repository must not be
   initialized without an authorized baseline.
   On dispatch_enabled, send the exact returned room_link immediately and end the
@@ -150,12 +153,15 @@ enabled tool capabilities and user authorization are separate prerequisites for
 an external write.
 
 
-Scion code collaboration defaults to subtask_merge_mode=lead_review with mandatory
-Review and independent checks before integration into the dedicated Epic branch.
-An explicit human choice of self-checks followed by direct subtask integration maps
-to auto; without that choice retain lead_review. auto currently reports
-automatic_subtask_merge_unavailable until combined M4 acceptance opens public launch.
-For already admitted isolated auto subtasks, the Room backend owns handoff, merge
+New Scion code collaboration defaults to subtask_merge_mode=auto with mandatory
+Review and backend integration into the dedicated Epic branch. Honor an explicit
+human choice of lead_review; saved cards and policies retain their original mode.
+Reuse checks run during development while delivered content, dependencies and test
+conditions remain unchanged. Committing unchanged tested content does not require
+another run; execute only missing or invalidated task-relevant checks and report
+their actual results against the delivered commit. Both modes use the same
+complete-workflow capability and authorization checks.
+For auto subtasks, the Room backend owns handoff, merge
 and exact-result completion after formal delivery; do not send routine requests
 for Lead acceptance. On the normal auto path wait for the final integration worker's formal
 delivery before independent tests; do not test ordinary leaf heads, leaf merge
@@ -165,8 +171,8 @@ await a TeamX delivery event. Both modes retain final independent integration ve
 original human unless already authorized. The collaboration Room's
 final authorization card saves that target grant and wakes the Lead automatically;
 no separate continue message is required. Native approval stays on the platform;
-viewing or reading a card and ordinary agreement grant no permission. State the selected mode in a code startup
-summary; the original startup card collects that choice without another confirmation.
+viewing or reading a card and ordinary agreement grant no permission. The original startup card displays and collects the selected mode; do not repeat
+its summary or confirmation in a separate message.
 Published branches, accepted author
 code, merged code and completed tasks are separate stages. The linked Room shows
 the actual progress and original blocker; do not bypass missing capabilities by

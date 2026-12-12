@@ -10,6 +10,15 @@ import (
 )
 
 func TestCollaborationUITopologyBrowser(t *testing.T) {
+	testCollaborationGraphBrowser(t, "testdata/collaboration_ui_topology_browser.cjs")
+}
+
+func TestCollaborationUICancelledTasksBrowser(t *testing.T) {
+	testCollaborationGraphBrowser(t, "testdata/collaboration_cancelled_browser.cjs")
+}
+
+func testCollaborationGraphBrowser(t *testing.T, script string) {
+	t.Helper()
 	if os.Getenv("TEAMX_COLLABORATION_UI_BROWSER") != "1" {
 		t.Skip("optional Chromium topology acceptance")
 	}
@@ -26,7 +35,7 @@ func TestCollaborationUITopologyBrowser(t *testing.T) {
 	raw, _ := json.Marshal(req.RoomIdentity)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "testdata/collaboration_ui_topology_browser.cjs", server.URL, string(raw))
+	cmd := exec.CommandContext(ctx, "node", script, server.URL, string(raw))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("P4 Chromium: %v\n%s", err, out)
 	} else {

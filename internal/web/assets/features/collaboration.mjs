@@ -20,7 +20,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
  let opened=false,view=null,selected='',busy=false,generation=0,error='',listScroll=0;
  let historyOpen=false;
  let objectTarget=null,pendingLink=null,handledLink='',restoringLink=false,objectOpener='';
- let draftKey='',operation=null,creation=null,options=null,tab='tasks',taskView='tasks',filter='all',moreOpen=false,parallelOpen=false,parallelDraft='';
+ let draftKey='',operation=null,creation=null,options=null,tab='tasks',taskView='tasks',filter='active',moreOpen=false,parallelOpen=false,parallelDraft='';
  const detailScroll=new Map(), roomViews=new Map();
  const topology=createTopology({document,window,onSelect:ref=>select(currentAssignment({ref})?.id||taskSelection(ref)),onOpenWorker:(member,opener)=>openActivity(member,'activity',opener),nodeID:ref=>'graph-'+taskDOM(ref)});
  let questionSignature='', composing=false;
@@ -76,7 +76,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   }
   for(const [index,b] of [...links.children].entries())b.disabled=!state.catalogConnected||!!state.catalog?.busy||!!state.management||state.managementSending||!!associated[index]?.busy;
   links.hidden=!associated.length;
-  if(view&&view.room_instance!==r?.room_instance){saveRoomView();if(window.location?.hash===handledLink&&!pendingLink)clearViewLink();saveDraft();close(false);objectTarget=null;view=null;selected='';draftKey='';questionSignature='';listScroll=0;tab='tasks';filter='all';moreOpen=false;parallelOpen=false;parallelDraft='';operation=null;topology.resetRoom();}
+  if(view&&view.room_instance!==r?.room_instance){saveRoomView();if(window.location?.hash===handledLink&&!pendingLink)clearViewLink();saveDraft();close(false);objectTarget=null;view=null;selected='';draftKey='';questionSignature='';listScroll=0;tab='tasks';filter='active';moreOpen=false;parallelOpen=false;parallelDraft='';operation=null;topology.resetRoom();}
   if(!collab)$('collaboration-attention').hidden=true;
   conversationToolsUI.render?.();
  }
@@ -95,7 +95,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   const integration=tasks().find(t=>sameTask(t.ref,view.scope.integration)),a=integration&&currentAssignment(integration),e=execution(a);
   const policy=$('collaboration-code-policy');policy.hidden=!view.scope.code_policy;policy.textContent=codePolicySummary(view.scope.code_policy,progress(integration)?.code?.final_authorization).join('\n');
   const sourceStale=view.stale||!p?.freshness.complete||!state.catalogConnected||!state.connected;
-  const success=!sourceStale&&!view.control.pending&&view.status==='prepared'&&p.total>0&&p.counts.completed===p.total&&e?.delivery;
+  const success=!sourceStale&&!view.control.pending&&view.status==='prepared'&&p.total>0&&p.counts.completed===p.total&&progress(integration)?.stage==='completed'&&e?.delivery;
   const result=progress(integration)?.code?.merges?.find(m=>m.state==='merged'&&m.receipt?.result)?.receipt.result.id;
   $('collaboration-final').textContent=success&&view.scope.code_policy?`任务及最终目标交付已完成 · ${view.scope.code_policy.target.name} · ${result||'准确结果见原回执'}\n结果核验：见具名负责人报告。任务来源完成与本地结清已由服务确认；不含部署。`:success?`任务与集成交付已完成 · ${e.delivery.branch} · ${e.delivery.commit}\n验证记录：${e.delivery.verification_refs?.join('；')||'见原记录'}\n原交付未验项：${e.delivery.unverified?.join('；')||'执行者未列出'}；处理结论见验收记录。\n操作范围：${view.scope.operation_scope.join('、')}。目标分支合入／部署未执行。`:`整体尚未完成${sourceStale?' · 来源待同步':' · 以任务阶段与集成交付为准'}`;
   $('collaboration-delivery-open').hidden=!success;

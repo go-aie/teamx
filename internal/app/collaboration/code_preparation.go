@@ -630,6 +630,9 @@ func (r *Runner) reconcileCode(ctx context.Context) (err error) {
 	if err := r.reconcileReviews(ctx); err != nil {
 		return err
 	}
+	if err := r.reconcileCodeTransitions(ctx); err != nil {
+		return err
+	}
 	if r.Snapshot().StopRequested {
 		return r.inspectCodeStop(ctx)
 	}
@@ -661,6 +664,17 @@ func (r *Runner) reconcileCode(ctx context.Context) (err error) {
 		r.mu.Unlock()
 		return taskapi.ErrConflict
 	}
+	// Definite loss ends uncertainty about a maintenance intent, without
+	// restoring authority or proving any other native operation successful.
+	if pending == "maintain" && o.Task == r.assignment.Task && o.ClaimRef == ref && freshCode(o.ObservedAt) && (o.Responsibility == taskapi.ResponsibilityEnded || o.Responsibility == taskapi.ResponsibilityLost) {
+		r.record.Authority = &o
+		r.record.PendingID, r.record.PendingAction = "", ""
+		r.record.Phase = "blocked"
+		r.record.Error = "code_authority_requires_reconciliation"
+		err = errors.Join(taskapi.ErrOwnershipLost, r.save())
+		r.mu.Unlock()
+		return err
+	}
 	err = r.acceptAuthority(o)
 	if err == nil {
 		r.record.PendingID = ""
@@ -688,9 +702,6 @@ func (r *Runner) reconcileCode(ctx context.Context) (err error) {
 	r.mu.Lock()
 	hasIntent := r.record.CodePreparation != nil
 	r.mu.Unlock()
-	if err = r.reconcileCodeTransitions(ctx); err != nil {
-		return err
-	}
 	if hasIntent && !r.Snapshot().reviewHandedOff() {
 		if err = r.prepareCode(ctx, true); err != nil {
 			return err

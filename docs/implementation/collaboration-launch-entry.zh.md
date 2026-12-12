@@ -8,10 +8,11 @@
 
 ```sh
 teamx collaboration launch --id ORIGINAL_LAUNCH_ID --input - <<'JSON'
-{"source_seq":1,"task_url":"https://scion.example/owner/repository/issues/1","integration_id":"2","max_parallel_workers":3}
+{"source_seq":1,"task_url":"https://scion.example/owner/repository/issues/1","integration_id":"2","max_parallel_workers":3,"message":"请确认下方协作设置，然后开始协作。"}
 JSON
 ```
 
+- `message` 是与启动卡片一起展示的简短 Markdown 引导，不另发聊天消息；同 ID 重试保持原文，人工确认不能改写。
 - `source_seq` 来自原始人类启动请求，来源 Room、作者和当前成员由宿主绑定。
 - `task_url` 由平台贡献的解析器解析；保留已有完整 `root` TaskRef 输入。两者同时提供必须一致。
 - `integration_id` 是用户指定的原任务范围内的原生编号字符串，Go 构造并核验完整引用。缺省时只采用任务依赖图中唯一的最终任务，有歧义则使用原启动卡片。
@@ -24,7 +25,7 @@ JSON
 | 结果 | 源会话行为 |
 | --- | --- |
 | `needs_input` | 仅补充 `missing_fields` 对应的信息；已有账号卡片直接在源会话完成 |
-| `awaiting_confirmation` | 默认的新启动结果；提示原用户在原启动卡片补齐或确认范围，结束源回合，不另发文字确认或轮询 |
+| `awaiting_confirmation` | 默认的新启动结果；引导和卡片已展示，直接结束源回合，不再 send、另发回复或轮询 |
 | `dispatch_enabled` | 立即发送简短启动确认及原样的 `room_link`，结束本轮 |
 | `not_applied` 且全部效果为 `not_started` | 报告具体阻塞，停止重复检查；条件修复后才继续原操作 |
 | 准备未完成、部分失败或结果未知 | 如实报告原房间与阶段，保留原 ID、输入和恢复引用 |

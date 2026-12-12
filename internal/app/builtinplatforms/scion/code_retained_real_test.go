@@ -186,7 +186,7 @@ func TestRetainedClaimManagedAdapterRealHub(t *testing.T) {
 	r := codeapi.RepositoryRef{Provider: "scion", Instance: origin, RepositoryID: repo}
 	ar := codeapi.AccessRef{PlatformID: account.PlatformID, PlatformVersion: 1, SpaceID: "fixture"}
 	bindings := codeapi.Bindings{Task: codeapi.TaskBinding{Provider: "scion", Instance: origin, Scope: repo, Access: ar}, Repository: codeapi.RepositoryBinding{Repository: r, Access: ar, Kind: "scion"}, Review: codeapi.ReviewBinding{Provider: "scion", Instance: origin, Scope: repo, Access: ar, Repository: r}}
-	for _, mode := range []string{"normal", "heartbeat-response-lost", "review-response-lost", "review-confirmation-read-lost", "land-response-lost", "queued-response-lost", "close-response-lost", "close-save-lost"} {
+	for _, mode := range []string{"normal", "handoff-responsibility-ended", "heartbeat-response-lost", "review-response-lost", "review-confirmation-read-lost", "land-response-lost", "queued-response-lost", "close-response-lost", "close-save-lost"} {
 		t.Run(mode, func(t *testing.T) {
 			run := func(args ...string) []byte {
 				t.Helper()
@@ -318,6 +318,19 @@ func TestRetainedClaimManagedAdapterRealHub(t *testing.T) {
 			grant, e = authority.Transition(t.Context(), transition)
 			if e != nil || grant.Allows(taskapi.EditCode, time.Now()) || !grant.Allows(taskapi.MergeReview, time.Now()) {
 				t.Fatal("handoff admission", e)
+			}
+			if mode == "handoff-responsibility-ended" {
+				if _, e := authority.Transition(t.Context(), taskapi.AuthorityTransition{Task: task, ClaimRef: claim, RequestID: "release-after-handoff", Action: taskapi.ReleaseResponsibility}); e != nil {
+					t.Fatal(e)
+				}
+				authority = newAuthority()
+				before := sequence
+				g, e := authority.InspectTransition(t.Context(), transition)
+				if e != nil || g.Responsibility != taskapi.ResponsibilityEnded || g.Allows(taskapi.MergeReview, time.Now()) || sequence != before {
+					t.Fatal("exact handoff receipt lost with authority, or inspection wrote", g, e)
+				}
+				record("result-"+mode, map[string]any{"transition_confirmed": true, "responsibility": g.Responsibility, "native_write_calls_during_inspection": sequence - before})
+				return
 			}
 			// Formal rework keeps the original run, fence and Review.
 			if mode == "normal" {

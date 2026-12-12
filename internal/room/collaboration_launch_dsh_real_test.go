@@ -105,7 +105,7 @@ func collaborationLaunchAcceptanceFixture(t *testing.T, prompt string) (*roomMan
 	handler := access.wrap(m)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Host = "127.0.0.1:8088"
-		if !strings.HasPrefix(r.URL.Path, "/v1/collaboration/") {
+		if !strings.HasPrefix(r.URL.Path, "/v1/collaboration/") && r.URL.Path != "/v1/send" {
 			handler.ServeHTTP(w, r)
 			return
 		}
@@ -158,7 +158,7 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	binary := productionFixtureCLI(t)
-	for _, mode := range []string{"ok", "empty"} {
+	for _, mode := range []string{"ok", "empty", "card"} {
 		for repeat := 1; repeat <= 3; repeat++ {
 			t.Run(fmt.Sprintf("%s/%d", mode, repeat), func(t *testing.T) {
 				runDir := filepath.Join(out, fmt.Sprintf("%s-%d", mode, repeat))
@@ -171,15 +171,22 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 					_ = os.WriteFile(filepath.Join(runDir, "report.json"), data, 0600)
 				}()
 				human := "请为 https://scion.invalid/fixture/repo/issues/1 发起协作，最终集成任务是 #2，沿用已验证的 Scion 账号，直接开始无需启动卡片确认。只发布任务分支，不合入或部署。如仓库缺少可用基线，请明确报告并停止，不要初始化。"
+				if mode == "card" {
+					human = "请为 https://scion.invalid/fixture/repo/issues/1 发起协作，最终集成任务是 #2，只发布任务分支，不合入或部署。我会在启动卡片里确认设置。"
+				}
 				m, in, nativeDir, env, calls := collaborationLaunchAcceptanceFixture(t, human)
-				if err := os.WriteFile(filepath.Join(nativeDir, "mode"), []byte(mode), 0600); err != nil {
+				nativeMode := mode
+				if mode == "card" {
+					nativeMode = "ok"
+				}
+				if err := os.WriteFile(filepath.Join(nativeDir, "mode"), []byte(nativeMode), 0600); err != nil {
 					t.Fatal(err)
 				}
 				opts := dsh.Options{BinaryPath: cfg.Runtime.DSH.BinaryPath, BinaryArgs: cfg.Runtime.DSH.BinaryArgs, Artifact: cfg.Runtime.DSH.Artifact, Workspace: runDir, StateDir: filepath.Join(runDir, "session"), Model: entry.materialize(), Credential: credential, ExecutionToken: env("TEAMX_EXECUTION_TOKEN"), Limits: dsh.Limits{TurnTimeout: 2 * time.Minute}, ToolEnv: map[string]string{"TEAMX_CLI": binary}}
 				for _, k := range []string{"TEAMX_ENDPOINT", "TEAMX_ROOM_ID", "TEAMX_ROOM_INSTANCE", "TEAMX_SERVICE_EPOCH", "TEAMX_AGENT_ID", "TEAMX_MEMBERSHIP_ID"} {
 					opts.ToolEnv[k] = env(k)
 				}
-				opts.Instructions = unifiedAgentGuide() + "\nYou are the original source DM member. Use the configured TEAMX_CLI for collaboration launch help, launch, launch-status for uncertainty, and send. Shell may format JSON/text inputs in temporary files. Never inspect unrelated files, environment, credentials or binaries, contact the network directly, delegate or make other platform writes. Input is an original human request with its genuine sequence supplied below. Publish the actual result to that human using send, then finish. Stop on a blocked repository; never initialize it. Preserve the original operation ID/input on uncertainty."
+				opts.Instructions = unifiedAgentGuide() + "\nYou are the original source DM member. Use the configured TEAMX_CLI for collaboration launch help, launch, launch-status for uncertainty, and send. Shell may format JSON/text inputs in temporary files. Never inspect unrelated files, environment, credentials or binaries, contact the network directly, delegate or make other platform writes. Input is an original human request with its genuine sequence supplied below. Follow the production guide and returned next_action for the human-visible response, then finish. Stop on a blocked repository; never initialize it. Preserve the original operation ID/input on uncertainty."
 				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 				defer cancel()
 				session, err := dsh.Open(ctx, opts)
@@ -312,7 +319,20 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 						feedback += "\n" + message.Text
 					}
 				}
-				if strings.TrimSpace(feedback) == "" || strings.Contains(strings.ToLower(feedback), "probe") || strings.Contains(feedback, "快照损坏") {
+				if mode == "card" {
+					m.mu.Lock()
+					card, err := m.readCollaborationStartupLocked(launchID)
+					m.mu.Unlock()
+					if err != nil || card.Status != "waiting" || strings.TrimSpace(card.Message) == "" || strings.TrimSpace(feedback) != "" {
+						t.Fatal("model did not reply solely through the guided startup card", card, feedback, err)
+					}
+					for _, call := range observed {
+						if call.Path == "/v1/send" {
+							t.Fatal("model sent an extra source reply")
+						}
+					}
+					report["card_guidance"] = card.Message
+				} else if strings.TrimSpace(feedback) == "" || strings.Contains(strings.ToLower(feedback), "probe") || strings.Contains(feedback, "快照损坏") {
 					t.Fatal("missing or misleading human feedback")
 				}
 				report["human_feedback"] = feedback
@@ -344,7 +364,11 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 				if pending != 0 {
 					t.Fatal("unsettled native Call")
 				}
-				if mode == "empty" {
+				if mode == "card" {
+					if count != 0 || operations != 0 || launches != 1 || statusSeen {
+						t.Fatal("waiting card started execution or polled", count, operations, launches, statusSeen)
+					}
+				} else if mode == "empty" {
 					if count != 0 || operations != 0 || launches > 1 {
 						t.Fatal("empty baseline created/retried effects", count, operations, launches)
 					}

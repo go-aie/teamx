@@ -18,6 +18,7 @@ type collaborationConversationRequest struct {
 	ServiceInfo
 	Caller           Caller                 `json:"caller"`
 	OperationID      string                 `json:"operation_id,omitempty"`
+	Message          string                 `json:"message,omitempty"`
 	Input            collaborationSelection `json:"input"`
 	TaskURL          string                 `json:"task_url,omitempty"`
 	IntegrationID    string                 `json:"integration_id,omitempty"`
@@ -25,6 +26,9 @@ type collaborationConversationRequest struct {
 }
 
 func (m *roomManager) collaborationConversation(ctx context.Context, req collaborationConversationRequest, action string) (result any, resultErr error) {
+	if !validInteractionMessage(req.Message) || action != "launch" && req.Message != "" {
+		return nil, ErrRequest
+	}
 	m.mu.Lock()
 	if err := m.checkToolMemberLocked(ctx, toolsRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller}); err != nil {
 		m.mu.Unlock()

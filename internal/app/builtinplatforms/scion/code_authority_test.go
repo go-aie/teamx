@@ -183,6 +183,23 @@ func TestRetainedClaimReviewAndOriginalRework(t *testing.T) {
 	}
 }
 
+func TestRetainedClaimTransitionReceiptSurvivesEndedResponsibility(t *testing.T) {
+	f := codeAuthorityTest(t)
+	f.enter()
+	f.issue.Claim = nil
+	q := taskapi.AuthorityTransition{Task: f.q.Task, ClaimRef: f.q.ClaimRef, RequestID: "enter-one", Action: taskapi.EnterReview, Review: &f.q.Merge.Snapshot}
+	o, err := f.a.InspectTransition(t.Context(), q)
+	if err != nil || o.Responsibility != taskapi.ResponsibilityEnded || o.Allows(taskapi.MergeReview, time.Now()) || f.writes != 0 || f.renews != 0 {
+		t.Fatal("confirmed receipt confused with current authority", o, err)
+	}
+	changed := *q.Review
+	changed.Head.ID = strings.Repeat("e", 64)
+	q.Review = &changed
+	if _, err := f.a.InspectTransition(t.Context(), q); !errors.Is(err, taskapi.ErrOutcomeUnknown) {
+		t.Fatal("different candidate borrowed original receipt", err)
+	}
+}
+
 func TestRetainedClaimMaintenanceKeepsCodeReferencesLocal(t *testing.T) {
 	f := codeAuthorityTest(t)
 	q := taskapi.RenewRequest{Task: f.q.Task, ClaimRef: f.q.ClaimRef, Checkpoint: taskapi.Checkpoint{Stage: "impl", Progress: "Local work before publication", Branch: "local/task", Commit: "unpublished-or-other-repository-version"}}

@@ -399,7 +399,7 @@ func (m *roomManager) collaborationLaunchStatus(ctx context.Context, req collabo
 			continue
 		}
 		status := "awaiting_confirmation"
-		next := "The original human confirms delivery scope in the saved source startup card. Reading starts no Room or workers; do not change IDs or remove confirmation."
+		next := collaborationStartupWaitingNext
 		if s.Status == "cancelled" {
 			status = "startup_cancelled"
 			next = "This startup was cancelled; a new launch requires a new explicit human request."

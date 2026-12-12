@@ -14,6 +14,12 @@ test('scope failures explain task state without claiming authority was lost',()=
  assert.equal(reasonLabel({code:'execution_authority_unavailable'}),'执行权不可用');
 });
 
+test('confirmed handoff with unavailable authority does not advertise normal review or an uncertain write',()=>{
+ const p={code:{merge_mode:'auto'},stage:'needs_check',next:{owner:'operator',action:'reconcile'},reasons:[{code:'execution_authority_unavailable'}]};
+ assert.equal(stageLabel(p),'执行权待恢复');
+ assert.equal(stageLabel({...p,stage:'unknown',reasons:[...p.reasons,{code:'write_outcome_unknown'}]}),'状态待核实');
+});
+
 test('worker labels require the current assignment, full task identity and exact membership',()=>{
  const task={provider:'scion',instance:'https://example.invalid',scope:'repo',native_id:'3'},worker={agent_id:'worker-db52f094'+'0'.repeat(24),membership_id:'original'};
  const a={id:'current',task,worker,phase:'prepared'},p={task_ref:task,stage:'executing',assignment_id:a.id};
@@ -70,6 +76,18 @@ test('leaf summary preserves server categories and incomplete scope without inve
  assert.match(summaryLabel({...progress,unclassified:1}),/范围待同步/);
  assert.match(summaryLabel({...progress,counts:{native_completed:8}}),/^已完成 0\/8 · 原生已完成 8/);
  assert.equal(stageLabel(null),'状态待核实');assert.equal(summaryLabel(null),'任务状态待同步');
+});
+
+test('cancelled tasks have their own summary and filter without claiming completion',()=>{
+ const p={stage:'cancelled',native:{state:'not_planned'},next:{owner:'none',action:'none'},reasons:[]};
+ assert.equal(stageLabel(p),'已取消');assert.equal(taskVisual(p).tone,'neutral');assert.equal(taskVisual(p).mark,'stop');
+ assert.equal(matchesFilter(p,'active'),false);assert.equal(matchesFilter(p,'cancelled'),true);assert.equal(matchesFilter(p,'all'),true);
+ assert.equal(matchesFilter(p,'attention'),false);assert.equal(matchesFilter({...p,stage:'unknown'},'active'),true);
+ const progress={total:9,cancelled:10,counts:{unknown:1,waiting_dependencies:8},freshness:{complete:true}};
+ assert.equal(summaryLabel(progress),'已完成 0/9 · 状态待核实 1 · 等待依赖 8 · 已取消 10');
+ assert.equal(summaryLabel({...progress,tasks:[{...p,code:{merge_mode:'auto'}}]}),'已完成 0/9 · 已取消 10');
+ const rows=codeReceiptRows({transitions:[{request_id:'original',action:'enter_review',state:'applied',failure:{stage:'execution_authority',reason:'ownership_lost'}}]});
+ assert.match(rows.find(r=>r[0]==='交接回执')[1],/original.*已确认.*ownership_lost/);
 });
 
 test('shared state visuals animate actual work and processing, while waiting, stale facts and pauses stay static',()=>{

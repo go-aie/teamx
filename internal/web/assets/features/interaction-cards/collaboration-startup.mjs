@@ -9,7 +9,7 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
  const title=node('h3','开始协作开发'),summary=node('p'),flow=node('p'),permission=node('p'),blocker=node('p');blocker.setAttribute('role','status');
  const mergeOptions=node('fieldset');mergeOptions.className='collaboration-startup-merge';mergeOptions.append(node('legend','子任务合入方式'));
  const mergeInputs=[];
- for(const [value,label,hint] of [['lead_review','评审后合入（默认）','Lead 检查通过后合入'],['auto','自动合入','worker 自测后合入，无需 Lead 评审']]){
+ for(const [value,label,hint] of [['auto','自动合入（默认）','子任务完成后直接合入 Epic'],['lead_review','评审后合入','Lead 评审通过后合入 Epic']]){
   const row=node('label'),input=node('input'),copy=node('span');input.type='radio';input.name=`${(initial.data||initial).operation_id}-subtask-merge-mode`;input.value=value;
   copy.append(node('span',label),node('small',hint));row.append(input,copy);mergeOptions.append(row);mergeInputs.push(input);
  }
@@ -30,12 +30,13 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
  const selectedMergeMode=()=>mergeInputs.find(input=>input.checked)?.value;
  function describe(){
   const code=mode.value==='code',mergeMode=selectedMergeMode();target.parentElement.hidden=!code;mergeOptions.hidden=!code;
-  flow.textContent=code?`开发与测试 → 提交代码 → Review → ${mergeMode==='auto'?'自测后自动合入':'Lead 检查后合入'}专属 Epic 分支 → 核验后完成`:mode.value==='task_branch'?'发布任务分支并核验交付；不合入目标分支。':'按任务要求调查、分析并交付结果；不强制创建 Review 或合入。';
+  flow.textContent=code?`开发与测试 → 提交代码 → Review → ${mergeMode==='auto'?'自动合入':'Lead 评审后合入'}专属 Epic 分支 → 核验后完成`:mode.value==='task_branch'?'发布任务分支并核验交付；不合入目标分支。':'按任务要求调查、分析并交付结果；不强制创建 Review 或合入。';
   mergeHint.textContent=op.schema===1?'此旧启动卡片保留评审后合入；最终集成仍由 Lead 集中验证。':'子任务合入 Epic 分支；最终集成仍由 Lead 集中验证。';
   const policy=op.selection.code_policy,authorization=policy?.authorization||op.preflight?.summary?.authorization;
   const authorized=authorization?.merge_final && target.value===(policy?.target?.name||op.preflight?.summary?.target?.name);
   permission.textContent=code?`最终目标：${target.value||'请填写目标分支'}；${authorized?'合入已授权':'合入前由你确认'}。最多同时执行 ${parallel.value||3} 项任务。不含部署。`:'交付范围由本次任务和保存的授权限定。';
-  const missing=(op.preflight?.missing||[]).filter(reason=>reason!=='automatic_subtask_merge_unavailable'||mergeMode==='auto');
+  // Saved previews may predate automatic launch admission; confirmation checks current capabilities.
+  const missing=(op.preflight?.missing||[]).filter(reason=>reason!=='automatic_subtask_merge_unavailable');
   blocker.textContent=op.blocker||(op.status==='waiting'&&code&&missing.length?'完整代码流程暂不可启动：'+missing.map(codeBlockerLabel).join('；'):'');
  }
  for(const control of [mode,target,parallel,...mergeInputs])control.addEventListener('input',()=>{scope.clearError?.(op.operation_id);feedback.textContent='';describe();});

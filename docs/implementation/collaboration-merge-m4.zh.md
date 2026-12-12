@@ -2,7 +2,7 @@
 
 日期：2026-12-11。范围依据：[主方案 M4 与第 12 节](../COLLABORATION-MERGE-MODES-AND-REVIEW-INTERACTION-PLAN.zh.md)。
 
-状态：**验收驱动及必要集成修正已落地；M4 综合门禁尚未通过，公开自动启动保持关闭。** 当前固定 DSH 组合的真实崩溃恢复缺少原会话正常关闭／结清证据；正常旅程还发现严格平台批准后未观察唤醒及最终作者结论／授权提示脱节。不能用组件恢复测试或人工诊断继续替代这些出口。本记录区分正常业务、故障安全阻塞和恢复成功；不把前两者相加成为 M4 通过。
+状态：**核心衔接收尾已完成；按用户要求停止继续扩验，M4 综合门禁仍未通过，公开自动启动保持关闭。** 平台批准刷新／Lead 唤醒及交接—作者结论—最终授权衔接已修复，并有核心／Room race 及固定候选两档无额外诊断的真实业务闭环证据。调用审计仍发现一次提前 Epic 基线测试；随后补齐最终正式交付才唤醒 Lead 的边界，最新候选通过相关 race 和完整归档冒烟，最终零调用补验按用户要求停止。DSH 跨服务崩溃恢复保留独立生命周期阻塞。历史失败与最新边界分别见下文，不能将其相加成为 M4 通过。
 
 Mac、Linux 日常服务均未采用本轮构建，未部署、替换或重启。所有平台业务写入仅针对本轮新建的回环 Core／Hub、临时账号及合成仓库。
 
@@ -141,7 +141,7 @@ python3 scripts/collaboration-merge-evidence.py /ABS/completed-private-output
 `M4_MODE` 另一个合法值为 `lead_review`；`M4_RECOVERY=crash` 执行真实服务崩溃及原合入响应丢失，`normal` 只在业务完成后正常关闭并核对原授权／完成恢复。自动模式的归档须明确是上述隔离候选；工作区公开门禁仍会拒绝，不能把原普通发布构建当成已放行候选。模型／账号初始化、真实人类按钮和原请求写入仍由原入口负责，不接受驱动代写技术结论或合入回执。
 
 
-## 有界收尾复验（2026-12-11）
+## 有界收尾复验（2026-12-11 至 12）
 
 本节承接上文失败出口，保持原失败报告和原始候选，不将诊断继续后的完成改写为正常通过。公开自动启动仍关闭，Mac／Linux 日常服务均未采用本轮构建。
 
@@ -158,13 +158,13 @@ python3 scripts/collaboration-merge-evidence.py /ABS/completed-private-output
 
 | 项目 | 固定值 |
 | --- | --- |
-| 源码 | `source04/`；沿 `source01 → source02 → source03 → source04` 的限定修正，见 `candidate06-overlay.json`；不是共享工作区全部改动的快照 |
-| 归档 | `packages06/teamx-dev-e273167c1001-dirty-darwin-arm64-standard.tar.gz` |
-| SHA-256 | `c14f52845eaa286a80f1020b912d265f00527fcdece80d17652a57b69e2a1191` |
-| 解包 | `release06/teamx-dev-e273167c1001-dirty-darwin-arm64-standard/` |
-| 构建核对 | 主程序 1,036 项、含 helper 的源码输入 1,045 项；`candidate06-compiler-input-audit.json` 无漂移 |
+| 源码 | `source06/`；沿既有固定候选的限定修正，见 `candidate08-overlay.json`；不含并行的协作 Room 通知去向调整，也不是共享工作区全部改动的快照 |
+| 归档 | `packages08/teamx-dev-e273167c1001-dirty-darwin-arm64-standard.tar.gz` |
+| SHA-256 | `af091798769f301a4dfc70b3871bca1a69e049137a7e9ef4f2146fb0b912138f` |
+| 解包 | `release08/teamx-dev-e273167c1001-dirty-darwin-arm64-standard/` |
+| 构建核对 | 主程序 1,036 项、含 helper 的源码输入 1,045 项；`candidate08-compiler-input-audit.json` 无漂移 |
 | 运行组合 | macOS arm64／个人版／standard；DSH `0.2.3-alpha.4`，Scion CLI `0.1.33`、Core `0.1.35`、同一固定官方 Hub 源码 |
-| 最终夹具 | `hub04/` 新回环后端、全新模型数据目录和合成仓库；不同原生作者／批准账号，Epic 与 main 均 required |
+| 最终夹具 | `hub05/` 新回环后端、全新模型数据目录和合成仓库；不同原生作者／批准账号，Epic 与 main 均 required |
 | 驱动 | 固定编译的 `m4-followup.test` 只做原 bootstrap／HTTPS 传输；实际业务使用解包程序。哈希见 `followup-driver.json`，Python／浏览器版本见 `journey-final-driver-manifest.json` |
 
 自动启动例外仍只在上述隔离候选的阶段门禁内；没有复制回公开源码。真实旅程串行执行，避免重复编译和回归负载干扰正常路径。
@@ -182,7 +182,7 @@ python3 scripts/collaboration-merge-evidence.py /ABS/completed-private-output
 | Scion 原生 required／optional 门禁分类 race | 1.322s 通过，`followup-native-gates-race.log` |
 | DSH 恢复拒绝／正常关闭／结清边界 race | 5.879s 通过，`followup-dsh-boundary-race.log`；证明安全拒绝，不是崩溃恢复成功 |
 | 资源清单／embed | 52.157s 通过，`followup-resources.log`；最后指导内容另由最终归档的输入核对与完整冒烟覆盖 |
-| 最终归档完整冒烟 | 76.18s 通过，打包总计 231.52s，`package06.log` |
+| 最终归档完整冒烟 | 84.39s 通过，打包总计 175.54s，`package08.log` |
 
 以上完整回归、后续补充后的受影响回归和真实归档出口分别记账，不把较早完整回归冒充最后每一行改动后的整组重跑。本轮未改 Web 业务模块，没有再次把前轮 1,253 项 Web 历史结果计作新增真实证据。
 
@@ -201,6 +201,16 @@ python3 scripts/collaboration-merge-evidence.py /ABS/completed-private-output
 
 解决该项需要原生命周期模块独立完成跨启动归属与结清证据、受支持的会话恢复合同及原业务回执恢复，再按真实崩溃出口复验；不是放宽 `CheckResume`／`CheckReset`、补写 `settled.json` 或重放旧调用。原 `auto05` 失败仍有效，正常完成后的关闭／重启不替代它。该依赖保持 M4 综合门禁关闭，不覆盖公共 Hub、Linux／多用户／SRT 或其他组合。
 
-### 最终真实旅程
+### 真实业务闭环与停止点
 
-正在以最终固定候选串行执行 `auto-normal06` 与 `lead_review-normal04`。结果、正常路径 Lead 调用审计及最终清理以本节完成后的记录为准；当前不据组件通过放行 M4。
+`candidate06`（SHA-256 `c14f52845eaa286a80f1020b912d265f00527fcdece80d17652a57b69e2a1191`）上的 `lead_review-normal04` 与 `auto-normal07` 均通过原业务、真实模型／平台和桌面／390px 浏览器旅程，分别耗时 644.93s 和 237.16s。两档均无额外诊断消息；三个 Review 由不同原生账号真实批准，原用户完成最终授权。授权响应成功后丢失，Lead 自动继续，最终三个任务完成并结清；完成后正常重启保留原授权、交付及合入回执。严格 Alpha 保留原责任／同 Review 返工，最终 clone 独立复验通过。此处正常关闭／重启仍不证明服务崩溃恢复。
+
+`auto-normal07` 的业务 PASS 没有通过零调用出口：全量 Lead 工具审计发现 `call_00_vtv61c6819noigstl7bygk05` 在最终 worker 正式交付之前，对 Epic 合并头运行了组合 unittest。不能把它归入已交付最终候选的集中验证，也不能用普通子任务 acceptance 数量为 0 替代调用审计。`leaf-lead-test-audit.json` 明确判 blocked。
+
+据此补齐最后的原宿主接点：最终任务刚派发时，只向 worker 发送原 `assignment_ready`；移除派发时对 Lead 的提前“集成就绪”提醒。最终 worker 正式交付后的原 `delivery_ready` 仍去重唤醒 Lead。正常自动路径指导明确等待正式最终交付后，只验证最终作者候选及实际合入结果；已记录的异常继续沿原处理入口。
+
+最新 `candidate08` 的上述通知时机、最终等待／异常分界和原自动控制相关 race 通过（68.018s，`followup-final-delivery-boundary-race02.log`），完整归档冒烟通过，编译输入无漂移。前一轮测试断言混入其他 Assignment 的 attention 已修正；最新定向通知测试另通过（10.443s），失败日志仍保留。
+
+2026-12-12 用户明确“核心功能差不多验收完了，就可以停了”后，立即停止后续调度，并沿原驱动 finally 正常关闭正在运行的 `auto-normal08`；该服务退出 0、原责任结清，临时对象清理成功，记录为**用户取消，未计验收通过**。`lead_review-normal05` 未启动。没有补发诊断继续、强行写完成或放宽门禁。
+
+因此本轮停在：核心衔接和有关回归通过、较早固定候选两档真实业务闭环通过；最新最终交付唤醒修复的完整真实矩阵及严格零调用证据未补完，DSH 跨服务崩溃恢复亦未完成。公开自动启动保持关闭，Mac／Linux 日常服务未更新。并行的协作 Room 通知收敛按其独立记录验收，不将本轮旧路由固定候选算作该变更的汇合验收。

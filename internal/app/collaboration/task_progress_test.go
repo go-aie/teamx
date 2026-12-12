@@ -108,6 +108,40 @@ func hasProgressReason(p TaskProgress, code string) bool {
 	return false
 }
 
+func TestTaskProgressCancelledTasksRetainScopeAndBlockDependencies(t *testing.T) {
+	in := taskProgressFixture()
+	in.Assignments, in.Executions = nil, nil
+	in.Scope.Tasks[1].State = taskapi.NotPlanned
+	in.Scope.Tasks[1].NativeState = "closed"
+	in.Scope.Tasks[1].CloseReason = "not_planned"
+	before, _ := json.Marshal(in)
+	p := ProjectProgress(in)
+	if p.Total != 7 || p.Cancelled != 1 || p.Counts["unknown"] != 0 || p.Counts["completed"] != 0 || p.Tasks[1].Stage != "cancelled" || p.Tasks[1].Next.Owner != "none" {
+		t.Fatal("cancelled task counted as unknown or completed", p)
+	}
+	if p.Tasks[2].Stage != "waiting_dependencies" || !hasProgressReason(p.Tasks[2], "dependency_incomplete") || !p.Freshness.Complete {
+		t.Fatal("cancellation unlocked dependency or changed frozen scope", p)
+	}
+	after, _ := json.Marshal(in)
+	if string(before) != string(after) {
+		t.Fatal("projection changed scope")
+	}
+	for _, change := range []func(*ProgressInput){
+		func(in *ProgressInput) { in.Scope.Tasks[1].Claimed = true },
+		func(in *ProgressInput) { in.Scope.Tasks[1].Handoff = &taskapi.Handoff{ReviewID: "pending"} },
+		func(in *ProgressInput) { in.Scope.ObservedAt = in.Now.Add(-2 * time.Minute) },
+		func(in *ProgressInput) { in.Assignments = taskProgressFixture().Assignments },
+	} {
+		candidate := in
+		candidate.Scope.Tasks = append([]taskapi.Task(nil), in.Scope.Tasks...)
+		change(&candidate)
+		p := ProjectProgress(candidate)
+		if p.Cancelled != 0 || p.Total != 8 || p.Tasks[1].Stage == "cancelled" {
+			t.Fatal("cancellation hid unresolved ownership or stale facts", p)
+		}
+	}
+}
+
 func TestTaskProgressEightTasksHistoricalDelivery(t *testing.T) {
 	in := taskProgressFixture()
 	before, _ := json.Marshal(in)

@@ -14,7 +14,7 @@ func TestCollaborationMergeModeStartupSchemaAndConfirmation(t *testing.T) {
 		t.Run(map[bool]string{false: "new", true: "legacy"}[legacy], func(t *testing.T) {
 			m, in, card := startupPolicyFixture(t)
 			enableMergeModeClosureFixture(t, m)
-			if card.Schema != 2 || card.Selection.SubtaskMergeMode != collaboration.SubtaskMergeLeadReview {
+			if card.Schema != 2 || card.Selection.SubtaskMergeMode != collaboration.SubtaskMergeAuto {
 				t.Fatal(card)
 			}
 			if legacy {
@@ -30,29 +30,28 @@ func TestCollaborationMergeModeStartupSchemaAndConfirmation(t *testing.T) {
 			before, _ := os.ReadFile(path)
 			rooms := len(m.index.Rooms)
 			req := collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: in.Caller, OperationID: card.ID, Version: card.Version, DeliveryMode: "code", TargetBranch: "main", Integration: card.Selection.Integration, SubtaskMergeMode: collaboration.SubtaskMergeAuto}
-			_, err := m.controlCollaborationStartup(t.Context(), req, "startup-confirm")
 			if legacy {
+				_, err := m.controlCollaborationStartup(t.Context(), req, "startup-confirm")
 				if !errors.Is(err, ErrRequest) {
 					t.Fatal("old card changed mode", err)
 				}
-			} else {
-				var unsupported *collaboration.CodePolicyUnsupported
-				if !errors.As(err, &unsupported) || len(unsupported.Preflight.Missing) != 1 || unsupported.Preflight.Missing[0] != "automatic_subtask_merge_unavailable" {
-					t.Fatal(err)
+				after, _ := os.ReadFile(path)
+				if !bytes.Equal(before, after) || len(m.index.Rooms) != rooms {
+					t.Fatal("blocked legacy confirmation changed saved intent or started execution")
 				}
 			}
-			after, _ := os.ReadFile(path)
-			if !bytes.Equal(before, after) || len(m.index.Rooms) != rooms {
-				t.Fatal("blocked confirmation changed saved intent or started execution")
-			}
-			// Re-open from disk and confirm strict mode on the original ID.
+			// Re-open from disk and retain the original ID and selected mode.
 			m.mu.Lock()
 			reopened, err := m.readCollaborationStartupLocked(card.ID)
 			m.mu.Unlock()
 			if err != nil || reopened.Schema != card.Schema {
 				t.Fatal(err)
 			}
-			req.SubtaskMergeMode = collaboration.SubtaskMergeLeadReview
+			want := collaboration.SubtaskMergeAuto
+			if legacy {
+				want = collaboration.SubtaskMergeLeadReview
+			}
+			req.SubtaskMergeMode = want
 			// Code launch is allowed by the fixture; preparation need not succeed
 			// to prove the original choice was durably accepted first.
 			_, _ = m.controlCollaborationStartup(t.Context(), req, "startup-confirm")
@@ -63,14 +62,17 @@ func TestCollaborationMergeModeStartupSchemaAndConfirmation(t *testing.T) {
 				t.Fatal(saved, err)
 			}
 			mode, modeErr := saved.Selection.CodePolicy.MergeMode()
-			if modeErr != nil || mode != collaboration.SubtaskMergeLeadReview {
-				t.Fatal("strict confirmation changed policy", mode, modeErr)
+			if modeErr != nil || mode != want {
+				t.Fatal("confirmation changed selected policy", mode, modeErr)
 			}
 			if legacy && (saved.Schema != 1 || saved.Selection.CodePolicy.Version != 1 || saved.Selection.SubtaskMergeMode != "") {
 				t.Fatal("legacy startup migrated", saved)
 			}
 			req.Version = saved.Version
-			req.SubtaskMergeMode = collaboration.SubtaskMergeAuto
+			req.SubtaskMergeMode = collaboration.SubtaskMergeLeadReview
+			if legacy {
+				req.SubtaskMergeMode = collaboration.SubtaskMergeAuto
+			}
 			if saved.Status == "accepted" {
 				if _, err := m.controlCollaborationStartup(t.Context(), req, "startup-confirm"); err == nil {
 					t.Fatal("accepted selection changed on retry")
@@ -95,22 +97,23 @@ func TestCollaborationMergeModeExplicitAutoStartupRetainsIntent(t *testing.T) {
 	if card.Schema != 2 || card.Initial.SubtaskMergeMode != collaboration.SubtaskMergeAuto || card.Selection.SubtaskMergeMode != collaboration.SubtaskMergeAuto || card.Preflight == nil || card.Preflight.Summary.IndependentVerification || !card.Preflight.Summary.FinalIndependentVerification {
 		t.Fatal(card)
 	}
-	rooms := len(m.index.Rooms)
+	// A second ID cannot sidestep the original pending human card.
+	bypass := in
+	bypass.SubtaskMergeMode, bypass.ConfirmStart, bypass.CreateID = collaboration.SubtaskMergeLeadReview, false, "mode-bypass"
+	if _, err := m.createCollaboration(t.Context(), bypass); err == nil {
+		t.Fatal("pending card bypassed")
+	}
 	// The older UI omits the new confirmation field. Preserve the explicit
 	// original choice rather than silently falling back to Lead review.
 	confirm := collaborationStartupRequest{ServiceInfo: request.ServiceInfo, Caller: request.Caller, OperationID: card.ID, Version: card.Version, DeliveryMode: "code", TargetBranch: card.Selection.TargetBranch, Integration: card.Selection.Integration}
-	_, err = m.controlCollaborationStartup(t.Context(), confirm, "startup-confirm")
-	var unsupported *collaboration.CodePolicyUnsupported
-	if !errors.As(err, &unsupported) || unsupported.Preflight.Summary.SubtaskMergeMode != collaboration.SubtaskMergeAuto {
-		t.Fatal("explicit choice lost", err)
-	}
-	if len(m.index.Rooms) != rooms {
-		t.Fatal("auto started")
-	}
-	// A second ID cannot sidestep the original human card, even with a different mode.
-	in.SubtaskMergeMode, in.ConfirmStart, in.CreateID = collaboration.SubtaskMergeLeadReview, false, "mode-bypass"
-	if _, err := m.createCollaboration(t.Context(), in); err == nil {
-		t.Fatal("pending card bypassed")
+	// Preparation may fail in this synthetic fixture; the original choice must
+	// nevertheless be admitted and frozen before execution preparation begins.
+	_, _ = m.controlCollaborationStartup(t.Context(), confirm, "startup-confirm")
+	m.mu.Lock()
+	saved, err := m.readCollaborationStartupLocked(card.ID)
+	m.mu.Unlock()
+	if err != nil || saved.Status != "accepted" && saved.Status != "completed" || saved.Selection.CodePolicy == nil || saved.Selection.CodePolicy.SubtaskMergeMode != collaboration.SubtaskMergeAuto {
+		t.Fatal("explicit auto choice was not accepted", saved, err)
 	}
 	// Saved schema 2 cannot lose its discriminator, and schema 1 cannot embed auto.
 	bad := card

@@ -76,7 +76,7 @@ func (m *roomManager) resolveCollaborationLaunchInput(ctx context.Context, req c
 		if in.PlatformVersion == 0 {
 			in.PlatformVersion = startup.Initial.PlatformVersion
 		}
-		if !reflect.DeepEqual(startup.Initial, *in) {
+		if !reflect.DeepEqual(startup.Initial, *in) || startup.Message != req.Message {
 			return req, nil, ErrConflict
 		}
 		if found {
@@ -234,7 +234,7 @@ func collaborationLaunchNeedsInput(req collaborationConversationRequest, field, 
 }
 
 func collaborationLaunchAccountChoice(req collaborationConversationRequest, s platformSelection) collaborationLaunchView {
-	v := collaborationLaunchNeedsInput(req, "account", "请在源会话的账号卡片中选择；收到选择结果后，用原启动 ID 和输入继续 launch，无需 plan 或等待 worker。")
+	v := collaborationLaunchNeedsInput(req, "account", "账号选择引导和卡片已显示；结束本轮，不要另发消息或轮询。收到选择结果后，用原启动 ID 和输入继续 launch。")
 	v.Selection = &collaborationLaunchSelection{OperationID: s.ID, Status: s.Status}
 	v.Query = collaborationLaunchStatusQuery{OperationID: req.OperationID}
 	if s.Status == "completed" {

@@ -29,6 +29,14 @@ test('eight tasks show serial and parallel dependency structure with shared prog
  const progress=tasks.map((t,i)=>({task_ref:t.ref,stage:i?'waiting_dependencies':'awaiting_acceptance',assignment_id:i?'':'attempt-2',attempt:i?0:2}));
  const g=dependencyGraph(tasks,progress);assert.equal(g.nodes[0].progress,progress[0]);assert.deepEqual(g.nodes.map(n=>n.layer),[0,1,1,1,2,2,3,4]);
 });
+
+test('cancelled nodes are hidden by default while their unsatisfied dependency remains explicit',()=>{
+ const tasks=[task(1),task(2,[dep(1)])],progress=[{task_ref:ref(1),stage:'cancelled'},{task_ref:ref(2),stage:'waiting_dependencies'}];
+ const g=dependencyGraph(tasks,progress);
+ assert.equal(g.nodes.length,1);assert.equal(g.edges.length,0);assert.match(g.nodes[0].external.join(),/前置.*#1.*已取消.*依赖仍需核对/);
+ assert.equal(dependencyGraph(tasks,progress,undefined,256,true).nodes.length,2);
+ assert.equal(dependencyGraph(tasks,[{...progress[0],stage:'unknown'},progress[1]]).nodes.length,2);
+});
 test('256 tasks: chain, wide fan-out and disconnected components have finite nonoverlapping positions',()=>{
  for(const shape of ['chain','wide','disconnected']){
   const tasks=Array.from({length:256},(_,i)=>task(i,i&&shape!=='disconnected'?[dep(shape==='chain'?i-1:0)]:[]));

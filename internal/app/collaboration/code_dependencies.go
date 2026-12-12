@@ -69,6 +69,12 @@ func (r *Runner) checkFinalCodeDependencies(scope taskapi.Observation) error {
 		if fact.Ref == r.assignment.Task || fact.Kind == "epic" {
 			continue
 		}
+		// Cancelled historical leaves contribute no required delivery. Explicit
+		// blocked_by edges still require Completed in ScopeCheck and dependency
+		// verification; cancellation never satisfies a predecessor requirement.
+		if fact.State == taskapi.NotPlanned && !fact.Claimed && fact.Handoff == nil {
+			continue
+		}
 		container := false
 		for _, child := range scope.Tasks {
 			container = container || child.Parent != nil && *child.Parent == fact.Ref

@@ -26,10 +26,12 @@ export function createTaskWorkerLabel(document, worker, {onOpen,id,disabled=fals
 }
 export const stageLabels = {
  awaiting_automatic_handoff:'等待自动交接',merged_awaiting_task_completion:'已合入，待任务收尾',source_completed_awaiting_settlement:'来源已完成，待本地结清',awaiting_review:'待评审',merge_pending:'合并排队，待确认',merged_awaiting_verification:'已合入，待结果核验',
- unknown:'状态待核实',container:'任务范围',waiting_dependencies:'等待依赖',waiting_dependency_verification:'等待依赖版本核验',waiting_dispatch:'等待派发',preparing:'准备中／执行已安排',executing:'执行中',needs_check:'需要核对',awaiting_acceptance:'已交付，待验收',accepted:'技术已接受，等待完成',ready_for_review:'技术已通过，等待提交评审',needs_verification:'待补充核验',changes_requested:'等待发起返工',supplemental_verification:'补充核验中',reworking:'返工中',native_review:'待原生评审',finalizing:'正在完成',stopping:'正在停止',completed:'已完成',native_completed:'原生已完成',stopped:'已停止',not_started:'未启动',
+ unknown:'状态待核实',cancelled:'已取消',container:'任务范围',waiting_dependencies:'等待依赖',waiting_dependency_verification:'等待依赖版本核验',waiting_dispatch:'等待派发',preparing:'准备中／执行已安排',executing:'执行中',needs_check:'需要核对',awaiting_acceptance:'已交付，待验收',accepted:'技术已接受，等待完成',ready_for_review:'技术已通过，等待提交评审',needs_verification:'待补充核验',changes_requested:'等待发起返工',supplemental_verification:'补充核验中',reworking:'返工中',native_review:'待原生评审',finalizing:'正在完成',stopping:'正在停止',completed:'已完成',native_completed:'原生已完成',stopped:'已停止',not_started:'未启动',
 };
 export const stageLabel = p => {
  if(p?.code) {
+  const reasons=new Set((p.reasons||[]).map(r=>r.code));
+  if(p.next?.action==='reconcile'&&reasons.has('execution_authority_unavailable')&&!reasons.has('write_outcome_unknown'))return '执行权待恢复';
   if(p.stage==='completed'&&p.delivery?.acceptance==='automatic_completed')return '按策略完成';
   if(!['completed','stopped','stopping','unknown'].includes(p.stage)) {
    const action=p.next?.action,codes=new Set((p.reasons||[]).map(r=>r.code));
@@ -57,7 +59,7 @@ export function taskVisual(p) {
  else if(p?.code&&p.next?.action==='await_native_checks'){mark='wait';}
  else if(['completed','native_completed'].includes(stage)){tone='success';mark='check';}
  else if(stage==='unknown'||['needs_check'].includes(stage)||codes.has('execution_error')){tone='danger';mark='alert';}
- else if(['stopping','stopped','not_started'].includes(stage)){mark=stage==='stopped'?'stop':'wait';}
+ else if(['stopping','stopped','cancelled','not_started'].includes(stage)){mark=['stopped','cancelled'].includes(stage)?'stop':'wait';}
  else if(pending){tone='attention';mark='review';}
  else if(codes.has('execution_paused')||codes.has('dispatch_paused')){mark='pause';}
  else if(['preparing','executing','reworking','supplemental_verification','finalizing'].includes(stage)){tone='active';mark='run';}
@@ -149,6 +151,8 @@ export function deliveryOverview(e,p) {
 }
 export function matchesFilter(p,filter,{operator,operations=[]}={}) {
  if(filter==='all')return true;
+ if(filter==='active')return p?.stage!=='cancelled';
+ if(filter==='cancelled')return p?.stage==='cancelled';
  if(filter==='mine')return operations.some(o=>o.assignment_id===p?.assignment_id&&o.needs_human&&o.human_id===operator) || !!p?.questions?.some(q=>!q.answered);
  if(filter==='executing')return ['executing','preparing','reworking','supplemental_verification'].includes(p?.stage);
  if(filter==='acceptance')return ['awaiting_automatic_handoff','awaiting_acceptance','accepted','needs_verification','changes_requested','ready_for_review','awaiting_review','merge_pending','merged_awaiting_verification','merged_awaiting_task_completion','source_completed_awaiting_settlement'].includes(p?.stage);
@@ -160,13 +164,13 @@ export function matchesFilter(p,filter,{operator,operations=[]}={}) {
 }
 export function summaryLabel(progress) {
  if(!progress)return '任务状态待同步';
- const counts=progress.counts||{};
+ const counts=progress.counts||{},cancelled=progress.cancelled?[`已取消 ${progress.cancelled}`]:[];
  if(progress.tasks?.some(p=>p.code)) {
   const labels=new Map();
-  for(const p of progress.tasks)if(!p.container&&p.native&&p.stage!=='completed') {const label=stageLabel(p);labels.set(label,(labels.get(label)||0)+1);}
-  return [`已完成 ${counts.completed||0}/${progress.total}`,...[...labels].map(([label,n])=>`${label} ${n}`),...(!progress.freshness.complete||progress.unclassified?['范围待同步']:[])].join(' · ');
+  for(const p of progress.tasks)if(!p.container&&p.native&&!['completed','cancelled'].includes(p.stage)) {const label=stageLabel(p);labels.set(label,(labels.get(label)||0)+1);}
+  return [`已完成 ${counts.completed||0}/${progress.total}`,...[...labels].map(([label,n])=>`${label} ${n}`),...cancelled,...(!progress.freshness.complete||progress.unclassified?['范围待同步']:[])].join(' · ');
  }
- return [`已完成 ${counts.completed||0}/${progress.total}`,...Object.entries(counts).filter(([stage,n])=>n&&stage!=='completed').map(([stage,n])=>`${stageLabels[stage]||'状态待核实'} ${n}`),...(!progress.freshness.complete||progress.unclassified?['范围待同步']:[])].join(' · ');
+ return [`已完成 ${counts.completed||0}/${progress.total}`,...Object.entries(counts).filter(([stage,n])=>n&&stage!=='completed').map(([stage,n])=>`${stageLabels[stage]||'状态待核实'} ${n}`),...cancelled,...(!progress.freshness.complete||progress.unclassified?['范围待同步']:[])].join(' · ');
 }
 
 // Translate bounded server classifications, preserving unfamiliar blockers.
@@ -174,7 +178,7 @@ export const codeBlockerLabel = code => ({
  target_protection_unsupported:'尚缺合入目标的原子保护',
  safe_task_completion_unsupported:'尚缺合入后的安全任务收尾',
  managed_code_workflow_unavailable:'完整代码评审与合入流程尚未接通',
- automatic_subtask_merge_unavailable:'自动合入暂不可用，尚未接通自动执行流程',
+ automatic_subtask_merge_unavailable:'自动合入暂不可用，当前服务尚未开放，请核对运行版本',
 })[code] || code;
 const sourceLabel = b => [b?.provider,b?.instance,b?.repository_id||b?.scope].filter(Boolean).join(' · ');
 export function codePolicySummary(policy,finalAuthorization) {
@@ -194,6 +198,7 @@ export function codeReceiptRows(code) {
  if(prep)rows.push(['代码准备',`${prep.state==='prepared'?'已准备':prep.state} · ${prep.branch?.name} · 基线 ${prep.base?.id}`]);
  for(const v of code.publications||[])rows.push(['发布回执',`${v.request_id} · ${{published:'已发布',pending:'待确认',unknown:'结果未知',not_applied:'未写入'}[v.state]||v.state} · ${v.receipt?.head?.version?.id||v.expected_head?.id}`]);
  for(const v of code.reviews||[]){const s=v.snapshot;rows.push(['Review 回执',`${v.request_id} · ${{saved:'已保存',pending:'待确认',unknown:'结果未知',not_applied:'未写入'}[v.state]||v.state}${s?` · ${sourceLabel(s.review)} · #${s.review.native_id}\n作者 ${s.head.id}\n目标 ${s.target.branch.name} · 输入 ${s.target.version.id}\n评审版本 ${s.token}`:''}`]);}
+ for(const v of code.transitions||[])rows.push(['交接回执',`${v.request_id} · ${{enter_review:'进入评审',resume_editing:'恢复编辑'}[v.action]||v.action} · ${{planned:'尚未发出',pending:'结果待核对',applied:'已确认',not_applied:'未生效'}[v.state]||v.state}${v.failure?` · ${v.failure.stage} / ${v.failure.reason}`:''}`]);
  for(const g of code.observation?.gates||[])rows.push(['平台门禁',`${reasonLabel({code:g.code})} · ${g.state}`]);
  if(code.observation)rows.push(['最近评审观察',`${code.observation.merge_allowed?'来源允许合入':'来源尚未放行合入'}${code.observation.block_reason?' · '+code.observation.block_reason:''} · 不替代授权与受管门禁`]);
  for(const v of code.merges||[]){const r=v.receipt;rows.push(['合入回执',`${v.request_id} · ${{merged:'已合入',pending:'排队或等待门禁',unknown:'结果未知',not_applied:'未写入',rejected:'已拒绝'}[v.state]||v.state}${r?`\n作者 ${r.author_head?.id||'尚未取得'}\n实际目标输入 ${r.target_before?.id||'尚未取得'}\n结果 ${r.result?.id||'尚未取得'}`:''}`]);}

@@ -1,9 +1,9 @@
 import {taskKey} from './collaboration-presentation.mjs';
 
 // Bounded, deterministic dependency projection. Parentage is deliberately not an edge.
-export function dependencyGraph(tasks, progress=[], root, limit=256) {
+export function dependencyGraph(tasks, progress=[], root, limit=256, includeCancelled=false) {
  const facts=new Map(progress.map(p=>[taskKey(p.task_ref),p])), nodes=[], byKey=new Map(), diagnostics=[];
- for(const task of tasks){const key=taskKey(task.ref);if(byKey.has(key)){diagnostics.push('同一完整任务身份重复，已合并显示');continue;}const n={key,task,progress:facts.get(key),incoming:[],outgoing:[],external:[]};byKey.set(key,n);if(!n.progress?.container&&task.kind!=='epic')nodes.push(n);}
+ for(const task of tasks){const key=taskKey(task.ref);if(byKey.has(key)){diagnostics.push('同一完整任务身份重复，已合并显示');continue;}const n={key,task,progress:facts.get(key),incoming:[],outgoing:[],external:[]};byKey.set(key,n);if(!n.progress?.container&&task.kind!=='epic'&&(includeCancelled||n.progress?.stage!=='cancelled'))nodes.push(n);}
  if(nodes.length>limit)return {nodes:[],edges:[],diagnostics:['任务超过展示上限，请使用列表核对完整范围'],overflow:true};
  const visible=new Map(nodes.map(n=>[n.key,n])), edges=[], seen=new Set();
  for(const t of byKey.values())for(const r of t.task.relations||[]){
@@ -17,7 +17,7 @@ export function dependencyGraph(tasks, progress=[], root, limit=256) {
    const local=from&&visible.get(from.key)||to&&visible.get(to.key);if(!local)continue;
    const other=local===from?to:from, otherRef=other?.task.ref||r.target;
    const label=otherRef?`${otherRef.scope} · #${otherRef.native_id}`:r.unresolved||'未知编号';
-   const message=`${local===from?'范围外后继':'外部／未知前置'}：${label}${other?'（范围容器不是执行任务）':'（不在当前可见任务范围）'}`;
+   const message=`${local===from?'范围外后继':'外部／未知前置'}：${label}${other?.progress?.stage==='cancelled'?'（已取消，依赖仍需核对）':other?'（范围容器不是执行任务）':'（不在当前可见任务范围）'}`;
    if(!local.external.includes(message))local.external.push(message);
   }
  }

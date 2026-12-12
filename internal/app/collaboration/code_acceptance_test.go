@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -525,6 +526,91 @@ func TestCodeTransitionUnknownCannotInferFromCurrentGrant(t *testing.T) {
 	a.mu.Unlock()
 	if err := h.r.Stop(t.Context(), "stop"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCodeTransitionReceiptSurvivesLostAuthorityAndRestart(t *testing.T) {
+	for _, action := range []taskapi.AuthorityAction{taskapi.EnterReview, taskapi.ResumeEditing} {
+		for _, ended := range []bool{false, true} {
+			t.Run(string(action)+"/ended="+strconv.FormatBool(ended), func(t *testing.T) {
+				h, a, _ := codeAcceptanceFixture(t)
+				t.Cleanup(func() { a.lost.Store(false) })
+				acceptCodeFixture(t, h, "ready", "ready_for_review")
+				if action == taskapi.ResumeEditing {
+					submitCodeFixture(t, h, "handoff", "ready")
+				}
+				a.lose = action
+				id := "original-transition"
+				var err error
+				if action == taskapi.EnterReview {
+					err = h.r.Finish(t.Context(), id, codeReviewer(h), taskapi.Submit, "delivery-one", "ready")
+				} else {
+					err = h.r.RequestChanges(t.Context(), id, codeReviewer(h), h.r.Snapshot().Revision, TechnicalInput{DeliveryID: "delivery-one", AcceptanceID: "ready", Kind: "rework", Summary: "original rework"})
+				}
+				if !errors.Is(err, codeapi.ErrOutcomeUnknown) {
+					t.Fatal("missing original lost response", err)
+				}
+				if ended {
+					a.ended.Store(true)
+				} else {
+					a.lost.Store(true)
+				}
+				h.r.mu.Lock()
+				h.r.record.PendingID, h.r.record.PendingAction = "original-heartbeat", "maintain"
+				h.r.record.RenewalFailure = &RenewalFailure{Stage: "heartbeat", Reason: "ownership_lost", ObservedAt: time.Now().UTC()}
+				h.r.mu.Unlock()
+				writes := a.writes.Load()
+				old := h.r
+				crashMergeRunner(old)
+				h.r, err = newRunner(old.definition, old.Snapshot(), h.f, nil, nil, old.host)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = h.r.Recover(t.Context()); !errors.Is(err, taskapi.ErrOwnershipLost) {
+					t.Fatal(err)
+				}
+				e := h.r.Snapshot()
+				transition := e.CodeTransitions[len(e.CodeTransitions)-1]
+				if transition.State != "applied" || e.codeTransitionPending() || e.PendingID != "" || e.PendingAction != "" || e.RenewalFailure == nil || transition.Failure == nil || transition.Failure.Reason != "ownership_lost" || e.RecoveryFailure == nil || !e.Paused || h.r.Admitted() || a.writes.Load() != writes || a.reads.Load() != 1 || a.acquired.Load() != 1 || h.started.Load() != 1 {
+					t.Fatal("historical receipt lost or execution resumed", e.View())
+				}
+				if action == taskapi.EnterReview && (!e.FinishReceipts[id].Done || e.FinishID != "") {
+					t.Fatal("confirmed submit retained uncertain finish", e.View())
+				}
+				if action == taskapi.ResumeEditing && e.TechnicalRequests[len(e.TechnicalRequests)-1].Seq != 0 {
+					t.Fatal("lost owner resumed rework")
+				}
+			})
+		}
+	}
+}
+
+type transitionLosesAuthority struct{ *codeReviewAuthority }
+
+func (a transitionLosesAuthority) Transition(ctx context.Context, q taskapi.AuthorityTransition) (taskapi.AuthorityObservation, error) {
+	o, err := a.codeReviewAuthority.Transition(ctx, q)
+	if err != nil {
+		return o, err
+	}
+	a.lost.Store(true)
+	return a.Observe(ctx, taskapi.InspectRequest{Task: q.Task, ClaimRef: q.ClaimRef})
+}
+
+func TestCodeTransitionConfirmedResultSurvivesLostAuthority(t *testing.T) {
+	h, a, _ := codeAcceptanceFixture(t)
+	t.Cleanup(func() { a.lost.Store(false) })
+	acceptCodeFixture(t, h, "ready", "ready_for_review")
+	h.r.mu.Lock()
+	h.r.host.Code.Authority = transitionLosesAuthority{a}
+	h.r.mu.Unlock()
+	err := h.r.Finish(t.Context(), "original", codeReviewer(h), taskapi.Submit, "delivery-one", "ready")
+	var diagnostic *Diagnostic
+	if !errors.Is(err, taskapi.ErrOwnershipLost) || !errors.As(err, &diagnostic) || diagnostic.Outcome != "applied" {
+		t.Fatal("proven transition reported as uncertain", err)
+	}
+	e := h.r.Snapshot()
+	if e.CodeTransitions[0].State != "applied" || !e.FinishReceipts["original"].Done || e.FinishID != "" || e.Phase != "blocked" || h.r.Admitted() || a.writes.Load() != 1 {
+		t.Fatal("confirmed result lost or execution admitted", e.View())
 	}
 }
 func TestCodeTransitionPrewriteFailureCanBeSuperseded(t *testing.T) {

@@ -20,6 +20,7 @@ type Progress struct {
 	Tasks             []TaskProgress    `json:"tasks"`
 	Counts            map[string]int    `json:"counts"`
 	Total             int               `json:"total"`
+	Cancelled         int               `json:"cancelled"` // settled not_planned tasks, excluded from Total
 	Occupied          int               `json:"occupied"`
 	Running           int               `json:"running"`
 	Freshness         ProgressFreshness `json:"freshness"`
@@ -120,6 +121,7 @@ type ProgressCode struct {
 	Preparation        *PreparationView           `json:"preparation,omitempty"`
 	Publications       []PublicationView          `json:"publications,omitempty"`
 	Reviews            []ReviewView               `json:"reviews,omitempty"`
+	Transitions        []CodeTransitionView       `json:"transitions,omitempty"`
 	Observation        *codeapi.ReviewObservation `json:"observation,omitempty"`
 	Merges             []MergeView                `json:"merges,omitempty"`
 	LocalSettled       bool                       `json:"local_settled"`
@@ -276,7 +278,7 @@ func ProjectProgress(in ProgressInput) Progress {
 		if hasRun && in.Definition.CodePolicy != nil {
 			mode, _ := in.Definition.EffectiveCodeMergeMode(e.Assignment.Task)
 			p.Code = &ProgressCode{MergeMode: mode, Completion: e.completionView(), FinalAuthorization: e.FinalAuthorization, Bindings: in.Definition.CodePolicy.Bindings,
-				Preparation: e.preparationView(), Publications: e.publicationViews(), Reviews: e.reviewViews(),
+				Preparation: e.preparationView(), Publications: e.publicationViews(), Reviews: e.reviewViews(), Transitions: e.transitionViews(),
 				Observation: e.CodeReviewObservation, Merges: e.mergeViews(), LocalSettled: e.LocalSettled}
 		}
 		if hasRun && e.Delivery != nil {
@@ -398,6 +400,15 @@ func ProjectProgress(in ProgressInput) Progress {
 				}
 			} else {
 				add("native_local_mismatch", "blocks_conclusion", "operator")
+				next("operator", "reconcile")
+			}
+		case fact.State == taskapi.NotPlanned:
+			// Cancellation is a source fact, not successful delivery or permission
+			// to retire an unsettled execution. Keep the frozen scope for audit.
+			if active == 0 && (!hasRun || e.CanArchive()) && !fact.Claimed && fact.Handoff == nil && !p.Freshness.Stale {
+				p.Stage = "cancelled"
+			} else {
+				add("native_state_conflict", "blocks_conclusion", "operator")
 				next("operator", "reconcile")
 			}
 		case hasRun && (e.Phase == "released" || e.Phase == "rejected"):
@@ -577,6 +588,9 @@ func ProjectProgress(in ProgressInput) Progress {
 			p.Next.PlatformID = in.Definition.PlatformID
 		}
 		if hasRun && e.Phase == "blocked" {
+			if p.Code != nil && p.Stage != "unknown" {
+				p.Stage = "needs_check"
+			}
 			reason := "execution_authority_unavailable"
 			if e.Error == "task_facts_require_reconciliation" {
 				reason = "task_facts_require_reconciliation"
@@ -650,6 +664,8 @@ func ProjectProgress(in ProgressInput) Progress {
 			p.Stage = "container"
 		} else if !exists {
 			out.Unclassified++
+		} else if p.Stage == "cancelled" {
+			out.Cancelled++
 		} else {
 			out.Total++
 			out.Counts[p.Stage]++

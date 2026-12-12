@@ -35,13 +35,16 @@ func writeCollaborationLaunchOutput(out io.Writer, data json.RawMessage) error {
 	return writeOutput(out, data)
 }
 
+// The operation already owns the human-facing reply, just like platform cards.
+const collaborationStartupWaitingNext = "The original startup card already displays the guidance and current settings. End this source turn without send, another reply, polling or waiting for clicks. The original human confirms in that card; do not change the launch ID/input."
+
 func collaborationStartupLaunchReceipt(card collaborationStartup) collaborationLaunchView {
 	if card.Launch != nil {
 		view := *card.Launch
 		view.Startup = nil
 		return view
 	}
-	view := collaborationLaunchNeedsInput(collaborationConversationRequest{OperationID: card.ID, Input: card.Initial}, "integration", "请在源会话的协作启动卡片中补充或确认交付范围。无需 plan、轮询或等待 worker。")
+	view := collaborationLaunchNeedsInput(collaborationConversationRequest{OperationID: card.ID, Input: card.Initial}, "integration", collaborationStartupWaitingNext)
 	view.Status = "awaiting_confirmation"
 	view.Query = collaborationLaunchStatusQuery{OperationID: card.ID}
 	view.Selection = &collaborationLaunchSelection{OperationID: card.ID, Status: card.Status}

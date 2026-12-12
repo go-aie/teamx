@@ -15,7 +15,7 @@ const path=require('node:path');
   await card.waitFor({state:'visible'});
   assert.equal(await card.locator('details').getAttribute('open'),null);
   assert.equal(await choices.isVisible(),true);assert.match(await card.innerText(),/main.*由你确认/);
-  const legacy=fixture.variant==='legacy',originalMode=fixture.variant==='explicit_auto'?'auto':'lead_review';
+  const legacy=fixture.variant==='legacy',originalMode=legacy?'lead_review':'auto';
   assert.equal(await automatic.isChecked(),originalMode==='auto');
   if(legacy){assert.equal(await automatic.isDisabled(),true);assert.equal(await reviewed.isDisabled(),true);assert.match(await choices.innerText(),/旧启动卡片.*评审后合入/);}
   for(const width of [1440,390]){
@@ -34,8 +34,8 @@ const path=require('node:path');
    await card.getByRole('button',{name:'开始协作',exact:true}).click();
    const response=await result;assert.equal(response.status(),409);
    const report=await response.json();assert.equal(report.code,'code_policy_unsupported');assert.equal(report.outcome,'not_applied');
-   if(!legacy)assert.ok(report.code_preflight.missing.includes('automatic_subtask_merge_unavailable'));
-   await page.waitForFunction(expected=>[...document.querySelectorAll('.collaboration-startup-card [role="status"]')].some(n=>n.textContent.includes(expected)),legacy?'尚未开始协作':'自动合入暂不可用');
+   assert.ok(report.code_preflight.missing.length>0);assert.ok(!report.code_preflight.missing.includes('automatic_subtask_merge_unavailable'));
+   await page.waitForFunction(expected=>[...document.querySelectorAll('.collaboration-startup-card [role="status"]')].some(n=>n.textContent.includes(expected)),'尚未开始协作');
    await card.getByRole('button',{name:'开始协作',exact:true}).waitFor({state:'visible'});
    assert.equal(await card.getByRole('button',{name:'进入协作',exact:true}).isVisible(),false);
   };

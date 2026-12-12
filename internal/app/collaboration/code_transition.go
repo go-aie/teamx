@@ -20,6 +20,7 @@ type CodeTransition struct {
 	BindingID  string
 	Request    taskapi.AuthorityTransition
 	State      string // planned (no write), pending (inspect only), applied, not_applied
+	Failure    *codeapi.Failure
 }
 type CodeTransitionView struct {
 	RequestID string                  `json:"request_id"`
@@ -27,12 +28,13 @@ type CodeTransitionView struct {
 	State     string                  `json:"state"`
 	Snapshot  *codeapi.ReviewSnapshot `json:"snapshot,omitempty"`
 	Basis     CodeActionBasis         `json:"basis,omitzero"`
+	Failure   *codeapi.Failure        `json:"failure,omitempty"`
 }
 
 func (e Execution) transitionViews() []CodeTransitionView {
 	var out []CodeTransitionView
 	for _, v := range e.CodeTransitions {
-		out = append(out, CodeTransitionView{string(v.Request.RequestID), v.Request.Action, v.State, v.Request.Review, v.Basis})
+		out = append(out, CodeTransitionView{string(v.Request.RequestID), v.Request.Action, v.State, v.Request.Review, v.Basis, v.Failure})
 	}
 	return out
 }
@@ -371,18 +373,31 @@ func (r *Runner) runCodeTransition(ctx context.Context, id string, inspect bool)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	defer finish()
+	// A successful exact-request transition inspection proves the operation.
+	// Current authority controls subsequent work, not that historical outcome.
+	if err == nil && (grant.Task != v.Request.Task || grant.ClaimRef != v.Claim || !freshCode(grant.ObservedAt)) {
+		err = taskapi.ErrInvalidResponse
+	}
+	var authorityErr error
 	if err == nil {
 		required := taskapi.EditCode
 		if v.Request.Action == taskapi.EnterReview {
 			required = taskapi.ResumeEditing
 		}
 		if !grant.Allows(required, time.Now()) || v.Request.Action == taskapi.EnterReview && grant.Allows(taskapi.EditCode, time.Now()) {
-			err = taskapi.ErrOwnershipLost
+			authorityErr = taskapi.ErrOwnershipLost
 		} else {
-			err = r.acceptAuthority(grant)
+			authorityErr = r.acceptAuthority(grant)
 		}
 	}
 	if err != nil {
+		stage := "authority_transition"
+		if !called {
+			stage = "transition_preflight"
+		} else if inspect {
+			stage = "transition_inspection"
+		}
+		r.record.CodeTransitions[index].Failure = codeFailure(stage, err)
 		if !called {
 			r.record.CodeTransitions[index].State = "not_applied"
 			if v.Request.Action == taskapi.EnterReview {
@@ -407,6 +422,7 @@ func (r *Runner) runCodeTransition(ctx context.Context, id string, inspect bool)
 	}
 	previous := cloneExecution(r.record)
 	r.record.CodeTransitions[index].State = "applied"
+	r.record.CodeTransitions[index].Failure = codeFailure("execution_authority", authorityErr)
 	if v.Request.Action == taskapi.EnterReview {
 		f := r.record.FinishReceipts[id]
 		f.Done = true
@@ -416,7 +432,15 @@ func (r *Runner) runCodeTransition(ctx context.Context, id string, inspect bool)
 	}
 	// Native facts are retained even if control won. Late results never start a
 	// model or lift a retained pause; explicit continue owns further advancement.
-	if !r.record.StopRequested && !r.record.Paused && !r.externallyPaused.Load() && r.record.ControlRevision == before.ControlRevision && !inspect {
+	if authorityErr != nil {
+		if grant.Responsibility == taskapi.ResponsibilityEnded || grant.Responsibility == taskapi.ResponsibilityLost {
+			r.record.Authority = &grant
+		}
+		if !r.record.StopRequested {
+			r.record.Phase = "blocked"
+		}
+		r.record.Error = "code_authority_requires_reconciliation"
+	} else if !r.record.StopRequested && !r.record.Paused && !r.externallyPaused.Load() && r.record.ControlRevision == before.ControlRevision && !inspect {
 		if v.Request.Action == taskapi.EnterReview {
 			r.record.Phase = "awaiting_review"
 		} else {
@@ -430,6 +454,9 @@ func (r *Runner) runCodeTransition(ctx context.Context, id string, inspect bool)
 	}
 	if !inspect && (use.Err() != nil || r.record.Paused || r.record.StopRequested || r.record.ControlRevision != before.ControlRevision) {
 		return codeapi.ErrConflict
+	}
+	if !inspect && authorityErr != nil {
+		return confirmedCodeWrite(id, authorityErr)
 	}
 	return nil
 }

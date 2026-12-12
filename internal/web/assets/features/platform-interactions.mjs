@@ -16,7 +16,7 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
     begin(id){platformInteractionState.busy.add(id);platformInteractionState.errors.delete(id);renderPlatformInteractions();},
     end(id){platformInteractionState.busy.delete(id);renderPlatformInteractions();}};
   const actions={identity:op=>({...state.info,caller:{kind:"human",id:state.operator},operation_id:op.operation_id}),
-    openCollaboration:room=>{if(room)roomsUI.startSelection(room);},
+    openCollaboration:room=>{if(room)roomsUI.openRoomLink(room);},
     accept(receipt){platformInteractionState.operations=platformInteractionState.operations.map(op=>op.operation_id===receipt.operation_id && op.version<=receipt.version ? receipt : op);},
     reconcile:reconcileInteractions,rememberAuthorization,cancelConnection:cancelPlatformInteraction,openSettings:()=>settingsUI.openSettings("platforms"),
     async readOperation(id){await reconcileInteractions();if(platformInteractionState.observationFailed)return null;return platformInteractionState.operations.find(op=>op.operation_id===id);}};

@@ -1,7 +1,10 @@
 package room
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"testing"
@@ -64,5 +67,91 @@ func TestCollaborationStartupCardBrowser(t *testing.T) {
 			}
 			m.mu.Unlock()
 		})
+	}
+}
+
+func TestCollaborationStartupGuidanceAndNavigationBrowser(t *testing.T) {
+	if os.Getenv("TEAMX_COLLABORATION_UI_BROWSER") != "1" {
+		t.Skip("optional Chromium startup guidance/navigation acceptance")
+	}
+	t.Setenv("USER", humanCaller.ID)
+	m, existing, _, _ := collaborationExecutionFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error { <-ctx.Done(); return ctx.Err() }, nil)
+	var sourceID RoomIdentity
+	for _, room := range m.index.Rooms {
+		if !room.Selection.Collaboration {
+			sourceID = room.RoomIdentity
+		}
+	}
+	m.defaultRuntime = m.teams["software-development"].Runtime
+	m.teams = map[string]teamDefinition{}
+	message := "请确认本次 **协作设置**，然后开始协作。"
+	request := collaborationBrowserLaunchRequest(t, m, sourceID, existing.RoomIdentity, "引导导航验收", "startup-guidance-browser")
+	request.Message, request.StartImmediately = message, false
+	if _, err := m.collaborationConversation(t.Context(), request, "launch"); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	source, _ := m.runtimeServiceLocked(sourceID)
+	m.mu.Unlock()
+	before, _ := source.store.LoadRoom()
+	// The model component is controlled: after the human confirms, prepare and
+	// start its real fixture Assignment through the original backend APIs.
+	server := browserTestServer(t, m, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/collaboration/startup-confirm" {
+			m.ServeHTTP(w, r)
+			return
+		}
+		recorder := httptest.NewRecorder()
+		m.ServeHTTP(recorder, r)
+		var card collaborationStartup
+		if recorder.Code == 200 && json.Unmarshal(recorder.Body.Bytes(), &card) == nil && card.Status == "completed" {
+			target := card.Launch.Room.RoomIdentity
+			m.mu.Lock()
+			loop := m.collaborationDispatchers[target]
+			if loop != nil {
+				loop.cancel()
+			}
+			m.mu.Unlock()
+			if loop != nil {
+				<-loop.done
+			}
+			m.mu.Lock()
+			journal, err := m.loadCollaborationJournal(target)
+			m.mu.Unlock()
+			if err == nil && len(journal.Assignments) == 0 {
+				_, err = m.changeCollaborationMember(collaborationMemberRequest{RoomIdentity: target, ServiceEpoch: m.epoch, Caller: humanCaller, OperationID: "browser-worker-prepare", ExpectedRevision: journal.Revision, Task: card.Selection.Integration, Preset: collaborationWorkerID}, "prepare")
+			}
+			m.mu.Lock()
+			journal, readErr := m.loadCollaborationJournal(target)
+			m.mu.Unlock()
+			if err == nil && readErr == nil && len(journal.Assignments) == 1 {
+				_, err = m.startCollaborationExecution(collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: target, ServiceEpoch: m.epoch}, Caller: humanCaller, AssignmentID: journal.Assignments[0].ID, OperationID: "browser-worker-start", ExpectedRevision: journal.Revision})
+			}
+			if err != nil || readErr != nil {
+				t.Errorf("controlled worker activation: %v %v", err, readErr)
+			}
+		}
+		for k, values := range recorder.Header() {
+			w.Header()[k] = values
+		}
+		w.WriteHeader(recorder.Code)
+		_, _ = w.Write(recorder.Body.Bytes())
+	}))
+	fixture, _ := json.Marshal(map[string]any{"room": sourceID, "operation_id": request.OperationID, "message": message})
+	cmd := exec.CommandContext(t.Context(), "node", "testdata/collaboration_startup_guidance_browser.cjs", server.URL, string(fixture))
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("Chromium: %v\n%s", err, output)
+	} else {
+		t.Log(string(output))
+	}
+	m.mu.Lock()
+	saved, err := m.readCollaborationStartupLocked(request.OperationID)
+	m.mu.Unlock()
+	if err != nil || saved.Status != "completed" || saved.Message != message || saved.Launch == nil || saved.Launch.Room == nil {
+		t.Fatal("completed card lost guidance/Room reference", saved, err)
+	}
+	after, _ := source.store.LoadRoom()
+	if before.LatestSeq != after.LatestSeq {
+		t.Fatal("startup posted a separate message to the source conversation")
 	}
 }

@@ -218,7 +218,7 @@ func NewRunner(d Definition, e Execution, f taskapi.TaskFacts, c taskapi.TaskCla
 		if h.Code == nil {
 			return nil, codeapi.ErrUnsupported
 		}
-		if err := d.CodePolicy.preflight(h.Code.Capabilities(), true).Check(); err != nil {
+		if err := d.CodePolicy.Preflight(h.Code.Capabilities()).Check(); err != nil {
 			return nil, err
 		}
 	}
