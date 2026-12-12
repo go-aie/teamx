@@ -2,6 +2,7 @@ package room
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -14,7 +15,12 @@ import (
 )
 
 func TestCollaborationSubmissionAuthenticatedCLIAndBackground(t *testing.T) {
-	m, svc, req, backend := collaborationCodeInputFixtureVersion(t, 4)
+	t.Run("lead-finish", func(t *testing.T) { testSubmissionBackground(t, 4) })
+	t.Run("service-finish", func(t *testing.T) { testSubmissionBackground(t, 5) })
+}
+func testSubmissionBackground(t *testing.T, version int) {
+	t.Helper()
+	m, svc, req, backend := collaborationCodeInputFixtureVersion(t, version)
 	_, env := collaborationDiagnosticEndpoint(t, m, svc, req.Caller, nil)
 	r := svc.collaborationExecution(req.AssignmentID)
 	input := collaboration.DeliverySubmissionInput{Commit: backend.commit, Changes: []string{"one.txt"}, VerificationRefs: []string{"actual fixture author report"}, Unverified: []string{"actual unresolved item"}}
@@ -38,8 +44,8 @@ func TestCollaborationSubmissionAuthenticatedCLIAndBackground(t *testing.T) {
 	backend.mu.Lock()
 	writes := backend.published
 	backend.mu.Unlock()
-	if writes != 0 || r.Admitted() {
-		t.Fatal("HTTP wrote or reopened worker")
+	if writes != 0 || r.Admitted() || collaborationCodeStepBudget(r.Snapshot()) != 15*time.Second {
+		t.Fatal("expected a queued submission with its full platform I/O budget")
 	}
 	// An old command cannot bypass the accepted business intent, even with the
 	// exact reserved child ID. Status itself never advances it.
@@ -61,17 +67,26 @@ func TestCollaborationSubmissionAuthenticatedCLIAndBackground(t *testing.T) {
 	if len(r.Snapshot().CodePublications) != 0 {
 		t.Fatal("read advanced submission")
 	}
+	short, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	// The fixture also retains the original Runner. Start just after it
+	// regardless of how the two random Assignment IDs sort.
+	previous := svc.collaborationRun.AssignmentID()
+	loop := &collaborationDispatcher{codeAfter: previous}
+	if err := m.advanceCollaborationCode(short, req.RoomIdentity, loop); err != nil || loop.codeAfter != previous || len(r.Snapshot().CodePublications) != 0 {
+		t.Fatal("short iteration attempted submission or skipped its turn", err)
+	}
 	backend.mu.Lock()
 	backend.submissionReady = true
 	backend.mu.Unlock()
 	for i := 0; i < 100 && r.Snapshot().DeliveryID == ""; i++ {
-		if err := m.advanceCollaborationAutomatic(t.Context(), req.RoomIdentity, &collaborationDispatcher{}); err != nil {
+		if err := m.advanceCollaborationCode(t.Context(), req.RoomIdentity, &collaborationDispatcher{}); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	e := r.Snapshot()
-	if e.DeliveryID != "submission" || e.Delivery.Commit != backend.commit || e.Delivery.Base != backend.base || len(e.Delivery.Unverified) != 1 {
+	if collaborationCodeStepBudget(e) != 5*time.Second || e.DeliveryID != "submission" || e.Delivery.Commit != backend.commit || e.Delivery.Base != backend.base || len(e.Delivery.Unverified) != 1 {
 		t.Fatal(e.View())
 	}
 	out.Reset()

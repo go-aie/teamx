@@ -30,6 +30,7 @@ func TestCollaborationExecutionGuidanceLocalFacts(t *testing.T) {
 		{name: "unknown review keeps original operation after stop", e: collaboration.Execution{StopRequested: true, StopID: "original-stop", CodeReviews: []collaboration.CodeReview{{State: "unknown", Request: codeapi.ReviewWrite{RequestID: "original-review"}}}}, owner: "operator", id: "original-review"},
 		{name: "unknown merge survives end", e: collaboration.Execution{CodeMerges: []collaboration.CodeMerge{{State: codeapi.MergeUnknown, Request: codeapi.MergeRequest{RequestID: "original-merge"}}}}, c: collaborationControl{Ended: true}, owner: "operator", id: "original-merge"},
 		{name: "pending native completion", e: collaboration.Execution{CodeCompletion: &collaboration.CodeCompletion{State: "pending", Request: taskapi.CompletionRequest{RequestID: "original-completion"}}}, owner: "operator", id: "original-completion"},
+		{name: "rejected completion cannot be replayed", e: collaboration.Execution{CodeCompletion: &collaboration.CodeCompletion{State: "not_applied", Request: taskapi.CompletionRequest{RequestID: "rejected"}}}, owner: "operator", id: "rejected"},
 		{name: "planned completion retains original finish", e: collaboration.Execution{CodeCompletion: &collaboration.CodeCompletion{State: "planned", Request: taskapi.CompletionRequest{RequestID: "original-completion"}}}, owner: "lead", id: "original-completion"},
 		{name: "planned transition awaits original owner", e: collaboration.Execution{CodeTransitions: []collaboration.CodeTransition{{State: "planned", Request: taskapi.AuthorityTransition{RequestID: "original-transition"}}}}, owner: "none", id: "original-transition"},
 		{name: "confirmed completion awaiting settlement", e: collaboration.Execution{Phase: "finalizing", CodeCompletion: &collaboration.CodeCompletion{State: "applied", Receipt: &taskapi.CompletionObservation{}, Request: taskapi.CompletionRequest{RequestID: "original-completion"}}}, owner: "lead", id: "original-completion"},
@@ -95,7 +96,7 @@ func TestCollaborationExecutionGuidanceAuthenticatedCLI(t *testing.T) {
 	req.OperationID, req.ExpectedRevision = "guidance-acceptance", before.Revision
 	req.Acceptance = &collaboration.AcceptanceInput{DeliveryID: before.DeliveryID, DeliveryDigest: collaboration.DeliveryDigest(before.Assignment.Task, before.Delivery), Decision: "accepted", Summary: "Actual fixture conclusion", Checks: []collaboration.AcceptanceCheck{{Commit: before.Delivery.Commit, Description: "Actual controlled check", Result: "passed", Source: "manual", Executor: "operator", Required: true, Evidence: []string{"fixture://actual-check"}}}}
 	saved := collaborationExecutionOperation(t, m, "acceptance", req)
-	if saved.Guidance == nil || saved.Guidance.Owner != "lead" || saved.Guidance.OperationID != req.OperationID || saved.CurrentAcceptanceID != req.OperationID || saved.Phase != "delivery_ready" {
+	if saved.Guidance == nil || saved.Guidance.Owner != "lead" || saved.Guidance.OperationID != "" || saved.Guidance.AcceptanceID != req.OperationID || saved.CurrentAcceptanceID != req.OperationID || saved.Phase != "delivery_ready" {
 		t.Fatal("acceptance must explain remaining finish without completing it", saved)
 	}
 	_, env := collaborationDiagnosticEndpoint(t, m, svc, req.Caller, nil)
@@ -242,9 +243,115 @@ func TestCollaborationExecutionGuidanceStrictCodeNext(t *testing.T) {
 			if g == nil || g.Owner != tc.owner || !strings.Contains(g.Hint, tc.hint) || strings.Contains(g.Hint, "existing finish path") {
 				t.Fatal(g)
 			}
-			if tc.gate == "" && !tc.control.Paused && !tc.control.Ended && g.OperationID != "independent-author" {
+			if tc.gate == "" && !tc.control.Paused && !tc.control.Ended && (g.OperationID != "" || g.AcceptanceID != "independent-author") {
 				t.Fatal("author acceptance ID lost", g)
 			}
 		})
+	}
+}
+
+// Build the future workflow only on a detached snapshot. The Room and the
+// running dispatcher keep their original definition and execution formats.
+func reviewedRoomSnapshot(t *testing.T) (*service, collaboration.Definition, collaboration.Execution) {
+	t.Helper()
+	_, svc, _, r, d, b := automaticRoomFixture(t)
+	deliverAutomaticRoom(t, r, b, false)
+	e := r.Snapshot()
+	policy := *d.CodePolicy
+	policy.SubtaskMergeMode = collaboration.SubtaskMergeLeadReview
+	d.CodePolicy = &policy
+	d.Version, e.Version = 4, 5
+	reviewer := "agent:" + d.Lead.AgentID + "/" + d.Lead.MembershipID
+	s := *e.Delivery.ReviewSnapshot
+	a := collaboration.AcceptanceInput{DeliveryID: e.DeliveryID, DeliveryDigest: e.View().DeliveryDigest,
+		Subject:  &codeapi.VerificationSubject{Stage: codeapi.VerifyAuthor, Snapshot: s, Version: s.Head},
+		Decision: "ready_for_review", Summary: "Controlled independent author check",
+		Checks: []collaboration.AcceptanceCheck{{Commit: s.Head.ID, Description: "Controlled independent check", Executor: reviewer, Source: "independent_execution", Result: "passed", Required: true, Evidence: []string{"fixture://reviewed-author"}}}}
+	e.Acceptances = []collaboration.Acceptance{{ID: "ready", AcceptanceInput: a, Epoch: e.AcceptanceEpoch, Reviewer: reviewer, Verifier: &d.Lead}}
+	return svc, d, e
+}
+
+func TestCollaborationReviewedSnapshot(t *testing.T) {
+	svc, d, e := reviewedRoomSnapshot(t)
+	n := e.CodeReviewNext(d, time.Now())
+	g := localCollaborationExecutionGuidance(e, e.View(), collaborationControl{}, d)
+	if n == nil || n.Action != "reviewed_submit" || g == nil || g.Owner != n.Owner || (g.OperationID != "" || g.AcceptanceID != "ready") || !strings.Contains(g.Hint, "Do not call finish") {
+		t.Fatal(n, g)
+	}
+	if err := svc.collaborationExecutionAttention(t.Context(), d, e); err != nil {
+		t.Fatal(err)
+	}
+	state, err := svc.store.LoadRoom()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range state.Messages {
+		if msg.Event != nil && msg.Event.ResultRef == "assignment:"+e.Assignment.ID && msg.Event.Kind == "attention_required" {
+			t.Fatal("service step woke Lead")
+		}
+	}
+	d.Version, e.Version = 3, 4
+	g = localCollaborationExecutionGuidance(e, e.View(), collaborationControl{}, d)
+	if g == nil || g.Owner != "lead" || (g.OperationID != "" || g.AcceptanceID != "ready") || !strings.Contains(g.Hint, "action=submit") {
+		t.Fatal(g)
+	}
+}
+
+func TestCollaborationReviewedHandoffEvidence(t *testing.T) {
+	_, d, e := reviewedRoomSnapshot(t)
+	a := &e.Acceptances[0]
+	a.Checks[0].TargetInput = true
+	e.Delivery.Unverified = []string{"native verification"}
+	a.DeliveryDigest = collaboration.DeliveryDigest(e.Assignment.Task, e.Delivery)
+	a.Resolutions = []collaboration.AcceptanceResolution{{Index: 0, Original: e.Delivery.Unverified[0], Outcome: "review_pending"}}
+	e.CodeTransitions = []collaboration.CodeTransition{{State: "applied", Request: taskapi.AuthorityTransition{Action: taskapi.EnterReview}, Basis: collaboration.CodeActionBasis{Actor: "service", Kind: "reviewed", DeliveryID: e.DeliveryID, DeliveryDigest: a.DeliveryDigest, AcceptanceID: a.ID}}}
+	e.Phase, e.LocalSettled = "awaiting_review", true
+	e.CodeReviewObservation = &codeapi.ReviewObservation{Snapshot: a.Subject.Snapshot, MergeAllowed: true}
+	e.CodeReviewObservation.Snapshot.ObservedAt = time.Now()
+	e.CodeReviewObservation.Snapshot.Target.Version.ID = "advanced"
+	v := e.View()
+	g := localCollaborationExecutionGuidance(e, v, collaborationControl{}, d)
+	if g == nil || g.Owner != "lead" || !strings.Contains(g.Hint, "handoff_evidence.acceptance_id") || v.CurrentAcceptanceID != "" {
+		t.Fatal(g, v.CurrentAcceptanceID)
+	}
+	for _, text := range []string{g.Hint, collaborationCodeAcceptanceHelp} {
+		if !strings.Contains(text, "acceptance.checks") || !strings.Contains(text, "indices are output only") {
+			t.Fatal(text)
+		}
+	}
+	raw, err := json.Marshal(compactCollaborationExecution(v, ""))
+	var got collaboration.ExecutionView
+	if err != nil || json.Unmarshal(raw, &got) != nil || len(got.Acceptances) != 1 || got.Acceptances[0].ID != a.ID || got.HandoffEvidence == nil || got.HandoffEvidence.Reason != "target_input_changed" || !reflect.DeepEqual(got.HandoffEvidence.Pending, []int{0}) {
+		t.Fatal(err, string(raw))
+	}
+}
+
+func TestCollaborationReviewedResultGuidance(t *testing.T) {
+	_, d, e := reviewedRoomSnapshot(t)
+	a := e.Acceptances[0]
+	s := a.Subject.Snapshot
+	result := s.Head
+	result.ID = strings.Repeat("d", 40)
+	e.Phase = "awaiting_review"
+	e.CodeMerges = []collaboration.CodeMerge{{
+		Assignment: e.Assignment,
+		Basis:      collaboration.CodeActionBasis{Kind: "reviewed", Actor: "verifier", AcceptanceID: "author", DeliveryID: e.DeliveryID, DeliveryDigest: a.DeliveryDigest, Epoch: a.Epoch},
+		Input:      collaboration.MergeInput{DeliveryID: e.DeliveryID, AcceptanceID: "author"},
+		Request:    codeapi.MergeRequest{RequestID: "merge", Expected: s},
+		State:      codeapi.MergeApplied,
+		Receipt:    &codeapi.MergeResult{RequestID: "merge", Snapshot: s, State: codeapi.MergeApplied, Result: &result, AuthorHead: s.Head},
+	}}
+	a.ID, a.Decision = "result", "accepted"
+	a.Subject = &codeapi.VerificationSubject{Stage: codeapi.VerifyResult, Snapshot: s, Version: result, MergeRequestID: "merge"}
+	a.Checks[0].Commit = result.ID
+	e.Acceptances = []collaboration.Acceptance{a}
+	g := localCollaborationExecutionGuidance(e, e.View(), collaborationControl{}, d)
+	if g == nil || g.Owner != "service" || (g.OperationID != "" || g.AcceptanceID != "result") || !strings.Contains(g.Hint, "Do not call finish") {
+		t.Fatal(g)
+	}
+	d.Version, e.Version = 3, 4
+	g = localCollaborationExecutionGuidance(e, e.View(), collaborationControl{}, d)
+	if g == nil || g.Owner != "lead" || !strings.Contains(g.Hint, "existing finish path") {
+		t.Fatal(g)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
@@ -17,17 +18,17 @@ type collaborationDispatcher struct {
 	scopeError string
 	// Ordinary browser reads use this observation. Explicit refresh joins the
 	// maintenance owner's in-flight source read rather than starting another poll.
-	observation    taskapi.Observation
-	scopeRead      *collaborationScopeRead
-	readyAt        time.Time
-	decisions      []collaboration.DispatchDecision
-	iteration      sync.Mutex
-	cancel         context.CancelFunc
-	done           chan struct{}
-	wake           chan struct{}
-	Error          string    `json:"error,omitempty"`
-	ObservedAt     time.Time `json:"observed_at,omitempty"`
-	automaticAfter string    // round-robin cursor; never durable business state
+	observation taskapi.Observation
+	scopeRead   *collaborationScopeRead
+	readyAt     time.Time
+	decisions   []collaboration.DispatchDecision
+	iteration   sync.Mutex
+	cancel      context.CancelFunc
+	done        chan struct{}
+	wake        chan struct{}
+	Error       string    `json:"error,omitempty"`
+	ObservedAt  time.Time `json:"observed_at,omitempty"`
+	codeAfter   string    // round-robin cursor; never durable business state
 }
 
 type collaborationScopeRead struct {
@@ -216,7 +217,7 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 	// Existing work closes before the new-dispatch gate, including when the
 	// user has disabled new reservations. The owner rechecks durable controls
 	// between steps and Runner repeats them before every actual write.
-	automaticErr := m.advanceCollaborationAutomatic(ctx, id, loop)
+	advanceErr := m.advanceCollaborationCode(ctx, id, loop)
 	// Retire only confirmed terminal responsibilities. Submitted, unknown,
 	// waiting and cancelling work continues to occupy its original slot.
 	runs := []collaboration.Execution{}
@@ -261,7 +262,7 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 		return err
 	}
 	if !control.DispatchEnabled || control.DispatchPaused || control.Paused || control.Pending != "" {
-		return automaticErr
+		return advanceErr
 	}
 	ready, err := binding.Ready(ctx, taskapi.Scope{Root: definition.Root, Limit: collaboration.MaxTasks})
 	if err != nil {
@@ -419,14 +420,24 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 			return err
 		}
 	}
-	return errors.Join(automaticErr, blocked)
+	return errors.Join(advanceErr, blocked)
 }
 
-const collaborationAutomaticStepBudget = 5 * time.Second
+func collaborationCodeStepBudget(e collaboration.Execution) time.Duration {
+	// Publication and post-merge verification each need several sequential
+	// platform reads around one write. Keep the Room's 20s cap and rotation.
+	if e.HasActiveDeliverySubmission() {
+		return 15 * time.Second
+	}
+	if len(e.CodeMerges) > 0 && e.CodeMerges[len(e.CodeMerges)-1].State == codeapi.MergeApplied {
+		return 10 * time.Second
+	}
+	return 5 * time.Second
+}
 
 // Keep time for source observation and independent new work in the 45s Room
 // iteration. A slow Runner cannot consume every tick ahead of the same peers.
-func (m *roomManager) advanceCollaborationAutomatic(ctx context.Context, id RoomIdentity, loop *collaborationDispatcher) error {
+func (m *roomManager) advanceCollaborationCode(ctx context.Context, id RoomIdentity, loop *collaborationDispatcher) error {
 	m.mu.Lock()
 	svc, _ := m.runtimeServiceLocked(id)
 	m.mu.Unlock()
@@ -440,7 +451,7 @@ func (m *roomManager) advanceCollaborationAutomatic(ctx context.Context, id Room
 	start := 0
 	if loop != nil {
 		for i, r := range runners {
-			if r.AssignmentID() <= loop.automaticAfter {
+			if r.AssignmentID() <= loop.codeAfter {
 				start = i + 1
 			}
 		}
@@ -464,26 +475,20 @@ func (m *roomManager) advanceCollaborationAutomatic(ctx context.Context, id Room
 		if !allowed {
 			continue
 		}
+		// Don't start a publication or Review with only the tail of this
+		// iteration left. Keep the cursor on the last attempted Runner.
+		if deadline, ok := use.Deadline(); ok && loop != nil && before.HasActiveDeliverySubmission() && time.Until(deadline) < 10*time.Second {
+			break
+		}
 		if loop != nil {
-			loop.automaticAfter = r.AssignmentID()
+			loop.codeAfter = r.AssignmentID()
 		}
-		step, stop := context.WithTimeout(use, collaborationAutomaticStepBudget)
-		if before.HasActiveDeliverySubmission() {
-			err = r.AdvanceDeliverySubmission(step)
-		} else if err = r.NotifyDeliverySubmission(step); err != nil {
-			// The original input owner retries its idempotent notification.
-		} else if r.AutomaticSubtask() {
-			err = r.AdvanceAutomatic(step)
-		} else {
-			// Strict tasks and final integration need fresh native facts too.
-			// Their existing notices wake Lead after approval; business writes
-			// and independent conclusions remain with the original Lead.
-			err = r.RefreshCodeReview(step)
-		}
+		step, stop := context.WithTimeout(use, collaborationCodeStepBudget(before))
+		err = r.AdvanceCode(step)
 		stop()
 		result = errors.Join(result, err)
 		after := r.Snapshot()
-		if err == nil && ((before.HasActiveDeliverySubmission() && before.Revision != after.Revision) || before.Phase != after.Phase || before.FinishID != after.FinishID || len(before.CodeMerges) != len(after.CodeMerges)) {
+		if err == nil && after.CodeAdvancedSince(before) {
 			m.mu.Lock()
 			m.wakeCollaborationDispatchLocked(id)
 			m.mu.Unlock()

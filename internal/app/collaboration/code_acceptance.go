@@ -41,12 +41,16 @@ func (e Execution) acceptanceCandidateMatches(a Acceptance) bool {
 // The Room has already authenticated the caller. Core binds an agent report to
 // the frozen Lead membership, never to an executor name supplied in the body.
 func (r *Runner) codeVerifier(by string) (*identity.MemberIdentity, error) {
-	worker := r.assignment.Worker
+	return codeVerifier(r.definition, r.assignment, by)
+}
+
+func codeVerifier(d Definition, assignment Assignment, by string) (*identity.MemberIdentity, error) {
+	worker := assignment.Worker
 	if by == "" || by == worker.AgentID || by == "agent:"+worker.AgentID+"/"+worker.MembershipID {
 		return nil, taskapi.ErrPermissionDenied
 	}
 	if strings.HasPrefix(by, "agent:") {
-		lead := r.definition.Lead
+		lead := d.Lead
 		if by != "agent:"+lead.AgentID+"/"+lead.MembershipID || lead.MembershipID == worker.MembershipID {
 			return nil, taskapi.ErrPermissionDenied
 		}
@@ -127,14 +131,26 @@ func (r *Runner) inspectCodeCandidate(ctx context.Context, e Execution, action t
 	if err != nil {
 		return observed, grant, err
 	}
-	if remote.Head.Branch != e.CodePreparation.Request.Branch || remote.Head.Version != s.Head || !freshCode(remote.ObservedAt) {
+	if !freshCode(remote.ObservedAt) {
+		return observed, grant, codeapi.ErrUnavailable
+	}
+	if remote.Head.Branch == e.CodePreparation.Request.Branch && remote.Head.Version != s.Head {
+		return observed, grant, candidateChanged()
+	}
+	if remote.Head.Branch != e.CodePreparation.Request.Branch {
 		return observed, grant, codeapi.ErrConflict
 	}
 	observed, err = r.host.Code.Reviews.Read(ctx, s.Review)
 	if err != nil {
 		return observed, grant, err
 	}
-	if !s.SameCandidate(observed.Snapshot) || !r.validReview(observed.Snapshot, s.Head) {
+	if !freshCode(observed.Snapshot.ObservedAt) {
+		return observed, grant, codeapi.ErrUnavailable
+	}
+	if !s.SameCandidate(observed.Snapshot) {
+		return observed, grant, candidateChanged()
+	}
+	if !r.validReview(observed.Snapshot, s.Head) {
 		return observed, grant, codeapi.ErrConflict
 	}
 	facts, err := r.facts.ReadScope(ctx, taskapi.Scope{Root: r.definition.Root, Limit: MaxTasks})
@@ -276,6 +292,15 @@ func (r *Runner) acceptCode(ctx context.Context, id, by string, revision uint64,
 		return rejected(codeapi.ErrConflict, ReasonAcceptanceChecks, "acceptance.checks", "The selected review source has not satisfied its required checks/approval gates. Inspect those facts; a report cannot bypass them.", id)
 	}
 	next := cloneExecution(r.record)
+	// A replacement ready report may supersede only a proven pre-write
+	// failure on target-dependent evidence. Never replace an issued request.
+	if f := next.FinishReceipts[next.FinishID]; f.Basis.Actor == "service" && !f.NativeStarted && a.Decision == "ready_for_review" {
+		if n := next.SavedCodeNext(); n != nil && n.Action == "verify_delivery" && n.OperationID == next.FinishID {
+			f.Superseded = true
+			next.FinishReceipts[next.FinishID] = f
+			next.FinishID, next.FinishAction = "", ""
+		}
+	}
 	next.Acceptances = append(next.Acceptances, Acceptance{AcceptanceInput: a, Verifier: verifier, ID: id, Reviewer: by, Revision: revision, CreatedAt: time.Now().UTC(), Epoch: next.AcceptanceEpoch})
 	previousCount := len(r.record.Acceptances)
 	if err = r.commitTechnical(next); err != nil {

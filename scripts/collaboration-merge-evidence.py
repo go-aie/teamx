@@ -14,7 +14,7 @@ import re
 import subprocess
 
 
-def extract(output):
+def extract(output, all_calls=None):
     report = json.loads((output / 'report.json').read_text())
     room = report.get('room')
     view_path = output / 'restart-view.json'
@@ -68,6 +68,8 @@ def extract(output):
         c['model_steps_started'] += len(steps)
         c['model_responses'] += len(replies)
         journals.append({'path': str(journal.relative_to(output)), 'role': role, 'sha256': hashlib.sha256(journal.read_bytes()).hexdigest(), 'model_steps_started': len(steps), 'model_responses': len(replies)})
+        if all_calls is not None:
+            all_calls.extend(calls.values())
         if role == 'lead':
             for call in calls.values():
                 lead_calls.append(call)
@@ -85,10 +87,15 @@ def extract(output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('journey', type=Path)
+    parser.add_argument('--all-tools', action='store_true', help='Also export private tool arguments and results for every role')
     args = parser.parse_args()
     output = args.journey.resolve()
-    summary, technical, lead_calls = extract(output)
-    for name, value in [('model-evidence.json', summary), ('lead-technical-calls-private.json', technical), ('lead-tool-calls-private.json', lead_calls)]:
+    all_calls = [] if args.all_tools else None
+    summary, technical, lead_calls = extract(output, all_calls)
+    files = [('model-evidence.json', summary), ('lead-technical-calls-private.json', technical), ('lead-tool-calls-private.json', lead_calls)]
+    if all_calls is not None:
+        files.append(('all-tool-calls-private.json', all_calls))
+    for name, value in files:
         path = output / name
         with path.open('x') as stream:
             json.dump(value, stream, ensure_ascii=False, indent=2)

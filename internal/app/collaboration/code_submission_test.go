@@ -41,7 +41,7 @@ func submitFixture(t *testing.T, h *preparationHarness, id string, in DeliverySu
 }
 func advanceSubmission(t *testing.T, h *preparationHarness) {
 	t.Helper()
-	if err := h.r.AdvanceDeliverySubmission(t.Context()); err != nil {
+	if err := h.r.AdvanceCode(t.Context()); err != nil {
 		t.Fatal(err, h.r.Snapshot().View())
 	}
 }
@@ -188,7 +188,7 @@ func TestCodeSubmissionConcurrentAndLegacyInterleaving(t *testing.T) {
 		}
 	}
 	for range 8 {
-		wg.Go(func() { _ = h.r.AdvanceDeliverySubmission(t.Context()) })
+		wg.Go(func() { _ = h.r.AdvanceCode(t.Context()) })
 	}
 	wg.Wait()
 	for range 3 {
@@ -202,14 +202,14 @@ func TestCodeSubmissionWaitsOriginalToolsAndRejectsWorkspaceDrift(t *testing.T) 
 	h, v, g, in := submissionFixture(t)
 	h.r.host.CheckDeliverySubmission = func(context.Context, Execution) error { return errors.New("original turn/tools still running") }
 	submitFixture(t, h, "delivery", in)
-	if err := h.r.AdvanceDeliverySubmission(t.Context()); err == nil || g.published.Load() != 0 || len(h.r.Snapshot().CodePublications) != 0 {
+	if err := h.r.AdvanceCode(t.Context()); err == nil || g.published.Load() != 0 || len(h.r.Snapshot().CodePublications) != 0 {
 		t.Fatal("advanced before tools settled")
 	}
 	h.r.host.CheckDeliverySubmission = nil
 	if err := os.WriteFile(filepath.Join(g.dir, "one.txt"), []byte("unreported drift"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.r.AdvanceDeliverySubmission(t.Context()); err == nil || g.published.Load() != 0 || v.creates.Load() != 0 || h.r.Snapshot().submissionViews()[0].State != "not_applied" || !h.r.Admitted() {
+	if err := h.r.AdvanceCode(t.Context()); err == nil || g.published.Load() != 0 || v.creates.Load() != 0 || h.r.Snapshot().submissionViews()[0].State != "not_applied" || !h.r.Admitted() {
 		t.Fatal("dirty/unreported work published", err, h.r.Snapshot().View())
 	}
 	g.git("restore", "one.txt")
@@ -250,7 +250,7 @@ func TestCodeSubmissionSaveBoundariesNeverReplayWrites(t *testing.T) {
 				t.Fatal(err)
 			}
 			for range 3 {
-				_ = h.r.AdvanceDeliverySubmission(t.Context())
+				_ = h.r.AdvanceCode(t.Context())
 			}
 			if boundary == "submission" || boundary == "publication-intent" {
 				if g.published.Load() != 0 {
@@ -259,7 +259,7 @@ func TestCodeSubmissionSaveBoundariesNeverReplayWrites(t *testing.T) {
 			}
 			writes, creates := g.published.Load(), v.creates.Load()
 			for range 2 {
-				_ = h.r.AdvanceDeliverySubmission(t.Context())
+				_ = h.r.AdvanceCode(t.Context())
 			}
 			if g.published.Load() != writes || v.creates.Load() != creates || boundary != "submission" && h.r.Snapshot().Error != "execution_persistence_unavailable" && h.r.Snapshot().Phase != "blocked" {
 				t.Fatal("write repeated after failed persistence")
@@ -280,11 +280,11 @@ func TestCodeSubmissionUnknownReviewPauseRecoveryContinuesOriginal(t *testing.T)
 	rev := submitFixture(t, h, "delivery", in)
 	advanceSubmission(t, h)
 	v.lost = true
-	if err := h.r.AdvanceDeliverySubmission(t.Context()); !errors.Is(err, codeapi.ErrOutcomeUnknown) {
+	if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, codeapi.ErrOutcomeUnknown) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		_ = h.r.AdvanceDeliverySubmission(t.Context())
+		_ = h.r.AdvanceCode(t.Context())
 	}
 	if g.published.Load() != 1 || v.creates.Load() != 1 || h.r.Snapshot().Delivery != nil {
 		t.Fatal("unknown replayed or reported delivery")
@@ -324,7 +324,7 @@ func TestCodeSubmissionControlsNeverWriteOrRestartWorker(t *testing.T) {
 				h.r.record.Authority = nil
 				h.r.mu.Unlock()
 			}
-			_ = h.r.AdvanceDeliverySubmission(t.Context())
+			_ = h.r.AdvanceCode(t.Context())
 			if g.published.Load() != 0 || v.creates.Load() != 0 || h.r.Snapshot().Delivery != nil || h.started.Load() != 1 {
 				t.Fatal("control bypass")
 			}
@@ -452,11 +452,11 @@ func TestCodeSubmissionUnknownPublicationUsesOriginalInspection(t *testing.T) {
 	in.Review.Title, in.Review.Body = "Work", "Actual author evidence"
 	submitFixture(t, h, "delivery", in)
 	g.lost.Store(true)
-	if err := h.r.AdvanceDeliverySubmission(t.Context()); !errors.Is(err, codeapi.ErrOutcomeUnknown) {
+	if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, codeapi.ErrOutcomeUnknown) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		_ = h.r.AdvanceDeliverySubmission(t.Context())
+		_ = h.r.AdvanceCode(t.Context())
 	}
 	if g.publications.Load() != 1 || v.creates.Load() != 0 {
 		t.Fatal("unknown publication replayed")
@@ -473,7 +473,7 @@ func TestCodeSubmissionUnknownPublicationUsesOriginalInspection(t *testing.T) {
 }
 
 func TestCodeSubmissionAutomaticDownstreamClosure(t *testing.T) {
-	h, _, v, c, d := automaticFixture(t)
+	h, a, v, c, d := automaticFixture(t)
 	h.r.mu.Lock()
 	h.r.record.Version = 4
 	h.r.host.Code.Repository = struct {
@@ -484,15 +484,15 @@ func TestCodeSubmissionAutomaticDownstreamClosure(t *testing.T) {
 	in := DeliverySubmissionInput{Commit: d.Commit, Changes: d.Changes, AuthorChecks: d.AuthorChecks, VerificationRefs: d.VerificationRefs}
 	in.Review.Title, in.Review.Body = "Actual author delivery", "Actual author evidence"
 	submitFixture(t, h, "combined-delivery", in)
-	for range 3 {
+	for step, action := range []string{"submit_delivery", "submit_delivery", "submit_delivery", "automatic_submit", "automatic_merge", "automatic_finish"} {
+		before := h.r.Snapshot()
+		if p := automaticProgress(t, h); p.Next.Owner != "service" || p.Next.Action != action {
+			t.Fatalf("step %d projected %+v", step, p.Next)
+		}
 		advanceSubmission(t, h)
-	}
-	if e := h.r.Snapshot(); e.DeliveryID != "combined-delivery" || len(e.DeliverySubmissions) != 1 {
-		t.Fatal(e.View())
-	}
-	for i := 0; i < 5 && !h.r.Snapshot().BusinessCompleted(); i++ {
-		if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
-			t.Fatal(err)
+		e := h.r.Snapshot()
+		if !e.CodeAdvancedSince(before) || len(e.DeliverySubmissions) != 1 || (e.DeliveryID == "combined-delivery") != (step >= 2) || (a.writes.Load() == 1) != (step >= 3) || (v.writes.Load() == 1) != (step >= 4) || (c.writes.Load() == 1) != (step >= 5) {
+			t.Fatal("unexpected dispatch boundary", step, e.View())
 		}
 	}
 	if e := h.r.Snapshot(); !e.CanArchive() || len(e.Acceptances) != 0 || !e.completedCodeBasis(h.r.definition) || v.writes.Load() != 1 || c.writes.Load() != 1 {
@@ -511,7 +511,7 @@ func TestCodeSubmissionControlJoinsOriginalPublication(t *testing.T) {
 			submitFixture(t, h, "delivery", in)
 			g.entered = make(chan struct{})
 			done := make(chan error, 1)
-			go func() { done <- h.r.AdvanceDeliverySubmission(t.Context()) }()
+			go func() { done <- h.r.AdvanceCode(t.Context()) }()
 			awaitPreparation(t, g.entered)
 			var err error
 			if action == "pause" {
@@ -562,11 +562,11 @@ func TestCodeSubmissionNotificationRecoveryAndNoticeFormat(t *testing.T) {
 	}
 	advanceSubmission(t, h)
 	advanceSubmission(t, h)
-	if err := h.r.AdvanceDeliverySubmission(t.Context()); err == nil || h.r.Snapshot().DeliveryID != "delivery" {
+	if err := h.r.AdvanceCode(t.Context()); err == nil || h.r.Snapshot().DeliveryID != "delivery" {
 		t.Fatal("lost notification erased delivery", err)
 	}
 	restartSubmission(t, h)
-	if err := h.r.NotifyDeliverySubmission(t.Context()); err != nil || calls != 2 || g.published.Load() != 1 || v.creates.Load() != 1 || h.r.Snapshot().ValidateFormat() != nil {
+	if err := h.r.AdvanceCode(t.Context()); err != nil || calls != 2 || g.published.Load() != 1 || v.creates.Load() != 1 || h.r.Snapshot().ValidateFormat() != nil {
 		t.Fatal("notification recovery replayed writes", err)
 	}
 }

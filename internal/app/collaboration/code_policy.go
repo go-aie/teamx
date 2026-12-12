@@ -10,7 +10,11 @@ import (
 )
 
 const CodePolicyVersion = 2
-const CodeDefinitionVersion = 3
+const LeadFinishDefinitionVersion = 3 // Existing Rooms keep explicit Lead finish.
+
+// New code Rooms freeze service handoff and completion together.
+const CodeDefinitionVersion = 4
+const reviewedExecutionVersion = 5
 
 type SubtaskMergeMode string
 
@@ -158,7 +162,22 @@ type CodeStepStatus struct {
 	Step      string `json:"step"`
 	Available bool   `json:"available"`
 }
+
+// CodePreflight binds the summary to the outer workflow, independently of the
+// subtask merge policy. New launches use the current definition.
+func (d Definition) CodePreflight(c CodeCapabilities) CodePreflight {
+	if d.CodePolicy == nil {
+		return CodePreflight{Missing: []string{"code_policy"}}
+	}
+	p := d.CodePolicy.preflight(c)
+	if d.Version == CodeDefinitionVersion {
+		p.Summary.ReviewedExecution = "独立验收流程中，服务在已授权范围内按技术结论交接与收尾，合入仍由 Lead 明确请求。"
+	}
+	return p
+}
+
 type CodeLaunchSummary struct {
+	ReviewedExecution            string                `json:"reviewed_execution,omitempty"`
 	SubtaskMergeMode             SubtaskMergeMode      `json:"subtask_merge_mode"`
 	FinalIndependentVerification bool                  `json:"final_independent_verification"`
 	Bindings                     codeapi.Bindings      `json:"bindings"`
@@ -174,6 +193,10 @@ type CodeLaunchSummary struct {
 }
 
 func (p CodePolicy) Preflight(c CodeCapabilities) CodePreflight {
+	return (Definition{Version: CodeDefinitionVersion, CodePolicy: &p}).CodePreflight(c)
+}
+
+func (p CodePolicy) preflight(c CodeCapabilities) CodePreflight {
 	// Public startup and runtime assembly share the complete-workflow checks.
 	// Merge mode changes subtask verification, never platform or authorization gates.
 	mode, _ := p.MergeMode()
@@ -236,3 +259,16 @@ func (e *CodePolicyUnsupported) Error() string {
 	return codeapi.ErrUnsupported.Error() + ": " + strings.Join(e.Preflight.Missing, ", ")
 }
 func (e *CodePolicyUnsupported) Unwrap() error { return codeapi.ErrUnsupported }
+
+// InitialExecutionVersion applies only to new assignments. Never upgrade a saved execution.
+func (d Definition) InitialExecutionVersion() int {
+	if d.CodePolicy != nil {
+		switch d.Version {
+		case CodeDefinitionVersion:
+			return reviewedExecutionVersion
+		case LeadFinishDefinitionVersion:
+			return 4
+		}
+	}
+	return 1
+}

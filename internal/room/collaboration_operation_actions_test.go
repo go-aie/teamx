@@ -477,7 +477,7 @@ func TestCollaborationOperationApprovalRefreshWakesStrictLead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = m.advanceCollaborationAutomatic(t.Context(), room.RoomIdentity, nil); err != nil || reviews.reads.Load() != 0 {
+	if err = m.advanceCollaborationCode(t.Context(), room.RoomIdentity, nil); err != nil || reviews.reads.Load() != 0 {
 		t.Fatal("paused dispatcher inspected platform", err)
 	}
 	m.mu.Lock()
@@ -488,7 +488,7 @@ func TestCollaborationOperationApprovalRefreshWakesStrictLead(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err = m.advanceCollaborationAutomatic(t.Context(), room.RoomIdentity, nil); err != nil {
+		if err = m.advanceCollaborationCode(t.Context(), room.RoomIdentity, nil); err != nil {
 			t.Fatal(err)
 		}
 		if err = m.syncCollaborationOperations(t.Context(), room.RoomIdentity); err != nil {

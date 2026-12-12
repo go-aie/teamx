@@ -147,7 +147,7 @@ func (r *Runner) SubmitDelivery(ctx context.Context, id string, worker identity.
 			saved = true
 		}
 	}
-	supported := r.record.Version == 4 && r.definition.CodePolicy != nil && r.host.Code != nil
+	supported := r.record.supportsSubmission() && r.definition.CodePolicy != nil && r.host.Code != nil
 	r.mu.Unlock()
 	if !supported {
 		return codeapi.ErrUnsupported
@@ -167,7 +167,7 @@ func (r *Runner) submitDelivery(id string, worker identity.MemberIdentity, revis
 	if worker != r.assignment.Worker {
 		return taskapi.ErrPermissionDenied
 	}
-	if r.record.Version != 4 || r.definition.CodePolicy == nil || r.host.Code == nil || r.host.Code.Reviews == nil {
+	if !r.record.supportsSubmission() || r.definition.CodePolicy == nil || r.host.Code == nil || r.host.Code.Reviews == nil {
 		return codeapi.ErrUnsupported
 	}
 	if _, ok := r.host.Code.Repository.(codeapi.WorkspaceInspector); !ok {
@@ -260,10 +260,10 @@ func (e Execution) submissionIDUsed(id string) bool {
 	return false
 }
 
-// AdvanceDeliverySubmission owns at most ONE original side-effecting step per
+// advanceDeliverySubmission owns at most ONE original side-effecting step per
 // dispatch. Existing pending requests are never invoked here again: only the
 // operator's original inspection owner can resolve an uncertain write.
-func (r *Runner) AdvanceDeliverySubmission(ctx context.Context) error {
+func (r *Runner) advanceDeliverySubmission(ctx context.Context) error {
 	if !r.submissionMu.TryLock() {
 		return nil
 	}
@@ -327,7 +327,7 @@ func (r *Runner) AdvanceDeliverySubmission(ctx context.Context) error {
 }
 
 func (e Execution) validateSubmissions() error {
-	if len(e.DeliverySubmissions) > 32 || len(e.DeliverySubmissions) > 0 && e.Version != 4 {
+	if len(e.DeliverySubmissions) > 32 || len(e.DeliverySubmissions) > 0 && !e.supportsSubmission() {
 		return taskapi.ErrInvalid
 	}
 	ids := map[string]bool{}
@@ -440,8 +440,7 @@ func (r *Runner) checkSubmissionWorkspace(ctx context.Context) error {
 
 // Reuse the original idempotent formal-input owner after delivery persistence,
 // including after a lost notification response or restart. No platform writes.
-func (r *Runner) NotifyDeliverySubmission(ctx context.Context) error {
-	e := r.Snapshot()
+func (r *Runner) notifyDeliverySubmission(ctx context.Context, e Execution) error {
 	if e.Error == "execution_persistence_unavailable" || r.host.DeliveryReady == nil {
 		return nil
 	}

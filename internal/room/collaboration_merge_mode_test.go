@@ -122,7 +122,7 @@ func TestCollaborationMergeModeAuthenticatedCLIHTTPAndStartup(t *testing.T) {
 		if want == "" {
 			want = collaboration.SubtaskMergeAuto
 		}
-		if cliPlan.CodePolicy.SubtaskMergeMode != want {
+		if cliPlan.CodePolicy.SubtaskMergeMode != want || cliPlan.CodePreflight.Summary.ReviewedExecution == "" {
 			t.Fatal(cliPlan)
 		}
 		if err := cliPlan.CodePreflight.Check(); err != nil {
@@ -159,7 +159,7 @@ func TestCollaborationMergeModeLegacyConfigRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Version != 5 || c.Collaboration.Definition.Version != 3 || c.Collaboration.Definition.CodePolicy.Version != 2 {
+	if c.Version != 6 || c.Collaboration.Definition.Version != 4 || c.Collaboration.Definition.CodePolicy.Version != 2 {
 		t.Fatal("new format not fenced")
 	}
 	newConfig, _ := json.Marshal(c)
@@ -167,11 +167,13 @@ func TestCollaborationMergeModeLegacyConfigRecovery(t *testing.T) {
 	var oldHeader struct {
 		Version int `json:"version"`
 	}
-	if json.Unmarshal(newConfig, &oldHeader) != nil || oldHeader.Version <= 4 {
+	if json.Unmarshal(newConfig, &oldHeader) != nil || oldHeader.Version <= 5 {
 		t.Fatal("old build can run new format")
 	}
 	for _, mutate := range []func(*managedRoomConfig){
 		func(c *managedRoomConfig) { c.Version = 4 },
+		func(c *managedRoomConfig) { c.Version = 5 },
+		func(c *managedRoomConfig) { c.Collaboration.Definition.Version = 3 },
 		func(c *managedRoomConfig) { c.Version = 99 },
 		func(c *managedRoomConfig) { c.Collaboration.Definition.Version = 2 },
 		func(c *managedRoomConfig) {
@@ -187,6 +189,11 @@ func TestCollaborationMergeModeLegacyConfigRecovery(t *testing.T) {
 		if validateCollaborationConfig(entry, bad) == nil {
 			t.Fatal("new policy accepted with a downgraded or corrupt saved format")
 		}
+	}
+	c.Version = 5
+	c.Collaboration.Definition.Version = 3
+	if err := validateCollaborationConfig(entry, c); err != nil || c.Collaboration.Definition.InitialExecutionVersion() != 4 {
+		t.Fatal("legacy Lead finish config", err)
 	}
 	c.Version = 4
 	c.Collaboration.Definition.Version = 2

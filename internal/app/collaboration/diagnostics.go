@@ -35,7 +35,7 @@ const (
 	ReasonOperationPending     = "execution_operation_in_progress"
 )
 
-const acceptanceNext = "Read collaboration status --assignment ID for the exact delivery_id/digest, revision and saved acceptance. Verify the actual commit and resolve every original delivery.unverified item; if absent/empty, resolutions=[] (not verification_refs or notes). Save a real conclusion, then finish with its returned acceptance_id and delivery_id. Successful time/lease refreshes preserve revision; on a definite business version conflict, read current status and reassess that evidence. Saved/unknown intents keep their original ID/body/revision. Lead/operator may correct this not_applied precondition within existing authority without human reconcile. Chat approval is not a saved acceptance."
+const acceptanceNext = "Read collaboration status --assignment ID for the exact delivery_id/digest, revision and saved acceptance. Verify the actual commit and resolve every original delivery.unverified item; if absent/empty, resolutions=[] (not verification_refs or notes). Save a real conclusion, then follow the saved next owner. Only a caller-owned finish uses the returned acceptance_id and delivery_id. Successful time/lease refreshes preserve revision; on a definite business version conflict, read current status and reassess that evidence. Saved/unknown intents keep their original ID/body/revision. Lead/operator may correct this not_applied precondition within existing authority without human reconcile. Chat approval is not a saved acceptance."
 
 // Used only before this invocation has saved any business change or issued a
 // native operation. A prior saved attempt is a separate, explicitly named intent.

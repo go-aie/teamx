@@ -66,20 +66,38 @@ const fs=require('node:fs');
    }
    if(!fs.existsSync(operationFile)&&['authorize-loss','authorized'].includes(phase))operationFile=q.output+'/authorization-before.json';
    const expected=fs.existsSync(operationFile)?JSON.parse(fs.readFileSync(operationFile)):null;
-   const host=expected?.notice_seq?page.locator(`#message-${expected.notice_seq}`):page;
-   const card=host.locator(`.collaboration-operation-card[data-kind='${kind}'][data-status='${phase==='authorized'?'resolved':'pending'}']`).first();await card.waitFor();
-   const message=card.locator('xpath=ancestor::*[starts-with(@id,"message-")][1]');assert.match(await message.innerText(),/@/);
-   const review=card.getByRole('link',{name:phase==='reconcile'?'查看任务':'查看 Review 详情',exact:true});await review.waitFor();
-   for(const width of [1440,390]){
-    await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:q.output+`/${phase}-${width}.png`});
+   assert.ok(expected?.operation_id && expected.notice_seq);
+   // A Room reply can carry the same operation on a later message. Follow
+   // its exact operation ID into the task before inspecting the full card.
+   const timeline=page.locator(`[id^="message-"] [data-kind="${kind}"]:has([id="${expected.operation_id}-assignment"])`).last();
+   const openTask=async()=>{
+    await openCollaboration();
+    await page.locator('#collaboration-list').getByRole('button',{name:new RegExp('^#'+expected.task_ref.native_id+'\\s')}).click();
+   };
+   if(q.service_reviewed)await openTask();
+   else{
+    await timeline.waitFor();
+    if(kind!=='final_authorization')await timeline.getByRole('link',{name:`#${expected.task_ref.native_id} 查看并处理`,exact:true}).click();
    }
-   // Actual internal historical object locator from the mentioned source card.
-   const href=await review.getAttribute('href');assert.ok(href.includes(phase==='reconcile'?'assignment':'review'));
-   const detail=await context.newPage();await detail.goto(new URL(href,endpoint).href);await detail.locator('#app-loading').waitFor({state:'hidden'});
-   await detail.locator(phase==='reconcile'?'#collaboration-detail':'#collaboration-viewer-heading').waitFor();await detail.screenshot({path:q.output+`/${phase}-review.png`});await detail.close();
+   const card=!q.service_reviewed&&kind==='final_authorization'?timeline:page.locator(`.collaboration-operation-card[data-kind="${kind}"]:has([id="${expected.operation_id}-heading"])`).first();
+   await card.waitFor();
+   assert.equal(await card.getAttribute('data-status'),phase==='authorized'?'resolved':'pending');
+   if(!q.service_reviewed){
+    if(phase!=='reconcile')await card.locator('details:not([open]) > summary').click();
+    const review=card.getByRole('link',{name:phase==='reconcile'?'查看任务':'查看 Review 详情',exact:true});await review.waitFor();
+    for(const width of [1440,390]){
+     await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:q.output+`/${phase}-${width}.png`});
+    }
+    // Actual internal historical object locator from the mentioned source card.
+    const href=await review.getAttribute('href');assert.ok(href.includes(phase==='reconcile'?'assignment':'review'));
+    const detail=await context.newPage();await detail.goto(new URL(href,endpoint).href);await detail.locator('#app-loading').waitFor({state:'hidden'});
+    await detail.locator(phase==='reconcile'?'#collaboration-detail':'#collaboration-viewer-heading').waitFor();await detail.screenshot({path:q.output+`/${phase}-review.png`});await detail.close();
+   }
    if(phase==='authorize-loss'){
     await card.getByRole('button',{name:'暂不授权',exact:true}).click();await card.getByText(/已选择暂不授权/).waitFor();
-    await page.reload();await workflow();await card.getByText(/已选择暂不授权/).waitFor();
+    await page.reload();await workflow();
+    if(q.service_reviewed)await openTask();
+    await card.getByText(/已选择暂不授权/).waitFor();
     let lost=false,finishLoss,failLoss;const lostResponse=new Promise((resolve,reject)=>{finishLoss=resolve;failLoss=reject;});
     await page.route('**/v1/collaboration/operation',async route=>{
      if(route.request().postDataJSON()?.action==='authorize_final'&&!lost){
@@ -90,7 +108,7 @@ const fs=require('node:fs');
     await lostResponse;
     await page.waitForFunction(()=>[...document.querySelectorAll(".collaboration-operation-card[data-kind='final_authorization']")].some(n=>n.textContent.includes('重试原操作')||n.dataset.status==='resolved'));
     assert.equal(lost,true);assert.equal(writes.filter(w=>w.action==='authorize_final').length,1);
-    if(q.recovery_mode==='normal'){
+    if(!q.service_reviewed&&q.recovery_mode==='normal'){
      // Prove normal final authorization wakes the real Lead without another
      // human prompt/control. Restart after completion still loses the original
      // HTTP response, while the auto journey separately crashes live owners.

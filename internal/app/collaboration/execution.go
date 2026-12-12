@@ -106,6 +106,7 @@ type RenewalFailure struct {
 }
 
 type ExecutionView struct {
+	HandoffEvidence       *HandoffEvidence              `json:"handoff_evidence,omitempty"`
 	DeliverySubmissions   []DeliverySubmissionView      `json:"delivery_submissions,omitempty"`
 	OperationNotices      []OperationNotice             `json:"operation_notices,omitempty"`
 	ScopeFailure          *codeapi.Failure              `json:"scope_failure,omitempty"`
@@ -156,9 +157,12 @@ type ExecutionView struct {
 // ExecutionGuidance is an optional host-authored explanation of local facts.
 // It is never persisted and grants no execution or mutation permission.
 type ExecutionGuidance struct {
-	Owner       string `json:"owner"`
-	OperationID string `json:"operation_id,omitempty"`
-	Hint        string `json:"hint"`
+	CodeReferences
+	AssignmentID string   `json:"assignment_id,omitempty"`
+	Owner        string   `json:"owner"`
+	Action       string   `json:"action,omitempty"`
+	Reasons      []string `json:"reasons,omitempty"`
+	Hint         string   `json:"hint"`
 }
 type ExecutionHost struct {
 	CheckDeliverySubmission func(context.Context, Execution) error
@@ -202,6 +206,7 @@ type Runner struct {
 	preparationCancel context.CancelFunc
 	preparationDone   chan struct{}
 
+	codeReadFailures       int       // Consecutive failed observations in the retained dispatcher.
 	codeMaintenanceRetryAt time.Time // Original-owner inspection backoff; never a write retry.
 }
 
@@ -222,7 +227,7 @@ func NewRunner(d Definition, e Execution, f taskapi.TaskFacts, c taskapi.TaskCla
 		if h.Code == nil {
 			return nil, codeapi.ErrUnsupported
 		}
-		if err := d.CodePolicy.Preflight(h.Code.Capabilities()).Check(); err != nil {
+		if err := d.CodePreflight(h.Code.Capabilities()).Check(); err != nil {
 			return nil, err
 		}
 	}
@@ -340,7 +345,7 @@ func (e Execution) View() ExecutionView {
 	if e.CodePreparation == nil && len(e.Acceptances) == 0 && e.BusinessCompleted() && e.AcceptedBy != "" && e.Delivery != nil && len(e.Delivery.Unverified) == 0 {
 		accepted = true
 	}
-	return ExecutionView{DeliverySubmissions: e.submissionViews(), OperationNotices: e.OperationNotices, ScopeFailure: e.scopeFailureView(), RecoveryFailure: e.RecoveryFailure, CodeCompletion: e.completionView(), FinalAuthorization: e.FinalAuthorization, CodeMerges: e.mergeViews(), CodeReviewObservation: e.CodeReviewObservation, CodeTransitions: e.transitionViews(), CodeReviews: e.reviewViews(), Publications: e.publicationViews(), CodePreparation: e.preparationView(), DeliveryAccepted: accepted, CurrentAcceptanceID: acceptanceID, DeliveryID: e.DeliveryID, DeliveryDigest: DeliveryDigest(e.Assignment.Task, e.Delivery), DeliveryVersions: e.deliveryVersions(), Acceptances: e.Acceptances, TechnicalRequests: e.TechnicalRequests, TechnicalID: e.TechnicalID, FinishReceipts: e.FinishReceipts, RenewalFailure: e.RenewalFailure, LastProgressAt: e.LastProgressAt, ProgressEpoch: e.ProgressEpoch, ConstraintRevision: e.ConstraintRevision, ControlRevision: revision, Paused: e.Paused, LocalSettled: e.LocalSettled, Baseline: e.Baseline, Dependencies: e.Dependencies, Assignment: e.Assignment, Revision: e.Revision, Phase: e.Phase, ExpiresAt: e.ExpiresAt, ObservedAt: e.ObservedAt, Checkpoint: e.Checkpoint, Delivery: e.Delivery, Verification: e.Verification, AcceptedBy: e.AcceptedBy, Error: e.Error, HandoffSeq: e.HandoffSeq, Turn: e.Turn, WorkID: e.WorkID, Waiting: e.Waiting}
+	return ExecutionView{HandoffEvidence: e.handoffEvidence(time.Now()), DeliverySubmissions: e.submissionViews(), OperationNotices: e.OperationNotices, ScopeFailure: e.scopeFailureView(), RecoveryFailure: e.RecoveryFailure, CodeCompletion: e.completionView(), FinalAuthorization: e.FinalAuthorization, CodeMerges: e.mergeViews(), CodeReviewObservation: e.CodeReviewObservation, CodeTransitions: e.transitionViews(), CodeReviews: e.reviewViews(), Publications: e.publicationViews(), CodePreparation: e.preparationView(), DeliveryAccepted: accepted, CurrentAcceptanceID: acceptanceID, DeliveryID: e.DeliveryID, DeliveryDigest: DeliveryDigest(e.Assignment.Task, e.Delivery), DeliveryVersions: e.deliveryVersions(), Acceptances: e.Acceptances, TechnicalRequests: e.TechnicalRequests, TechnicalID: e.TechnicalID, FinishReceipts: e.FinishReceipts, RenewalFailure: e.RenewalFailure, LastProgressAt: e.LastProgressAt, ProgressEpoch: e.ProgressEpoch, ConstraintRevision: e.ConstraintRevision, ControlRevision: revision, Paused: e.Paused, LocalSettled: e.LocalSettled, Baseline: e.Baseline, Dependencies: e.Dependencies, Assignment: e.Assignment, Revision: e.Revision, Phase: e.Phase, ExpiresAt: e.ExpiresAt, ObservedAt: e.ObservedAt, Checkpoint: e.Checkpoint, Delivery: e.Delivery, Verification: e.Verification, AcceptedBy: e.AcceptedBy, Error: e.Error, HandoffSeq: e.HandoffSeq, Turn: e.Turn, WorkID: e.WorkID, Waiting: e.Waiting}
 }
 func (r *Runner) LeadAdmitted() bool { return !r.externallyPaused.Load() }
 
@@ -837,6 +842,10 @@ func (r *Runner) Deliver(ctx context.Context, id string, d taskapi.Delivery) err
 // the reviewer; neither the conclusion nor completion grants tool permissions.
 func (r *Runner) Finish(ctx context.Context, id, by string, action taskapi.Action, refs ...string) (err error) {
 	if r.definition.CodePolicy != nil {
+		// A caller identity cannot stand in for the reviewed service executor.
+		if r.definition.serviceReviewedTask(r.assignment.Task) {
+			return rejected(taskapi.ErrConflict, ReasonOperationConflict, "action", "The service owns handoff and completion for this Assignment. Check the original finish_receipts and code_completion in status. Do not submit another finish.", id)
+		}
 		if action == taskapi.CloseCompleted {
 			return r.finishCode(ctx, id, by, refs...)
 		}

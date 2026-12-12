@@ -596,6 +596,12 @@ func (r *Runner) reconcileCode(ctx context.Context) (err error) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		failure := codeFailure("recovery", err)
+		if err == nil {
+			r.codeReadFailures = 0
+			if r.record.Error == "code_recovery_requires_reconciliation" {
+				r.record.Error = ""
+			}
+		}
 		if reflect.DeepEqual(r.record.RecoveryFailure, failure) {
 			return
 		}

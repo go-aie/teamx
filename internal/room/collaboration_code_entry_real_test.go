@@ -422,7 +422,25 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 				input.AuthorChecks = []taskapi.AuthorCheck{{Commit: rev.ID, Description: "author read exact file", Result: "passed", Required: true, Evidence: input.VerificationRefs}}
 				operate(r, "submit_delivery", "delivery-"+suffix, worker, func(q *collaborationExecutionRequest) { q.Submission = &input })
 				deadline := time.Now().Add(60 * time.Second)
+				inspected := false
 				for r.Snapshot().DeliveryID != "delivery-"+suffix && time.Now().Before(deadline) {
+					before := r.Snapshot()
+					if !inspected && before.Error == "code_publication_requires_reconciliation" {
+						inspected = true
+						publication := before.DeliverySubmissions[round-1].PublicationID
+						t.Log("inspect original publication", publication)
+						if err := r.Control(t.Context(), "inspect-"+suffix, "reconcile", before.ControlRevision); err != nil {
+							t.Fatal(err)
+						}
+						after := r.Snapshot()
+						pubs := after.View().Publications
+						if len(pubs) != round || pubs[round-1].RequestID != publication || pubs[round-1].State != "published" {
+							t.Fatal("original publication not confirmed", pubs)
+						}
+						if err := r.Control(t.Context(), "continue-"+suffix, "continue", after.ControlRevision); err != nil {
+							t.Fatal(err)
+						}
+					}
 					time.Sleep(20 * time.Millisecond)
 				}
 				e := r.Snapshot()
@@ -489,18 +507,26 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 				q.Acceptance = &collaboration.AcceptanceInput{DeliveryID: e.DeliveryID, DeliveryDigest: collaboration.DeliveryDigest(task, e.Delivery), Decision: decision, Subject: &codeapi.VerificationSubject{Stage: stage, Snapshot: snapshot, Version: version, MergeRequestID: mergeID}, Checks: []collaboration.AcceptanceCheck{{Commit: version.ID, Description: "Independent clone checked exact version and actual files", Result: "passed", Source: "independent_execution", Executor: by, Evidence: []string{"actual isolated independent clone and file read"}, Required: true}}, Summary: "Exact independent fixture verification"}
 			})
 		}
-		finish := func(id, acceptance string, action taskapi.Action) {
+		waitFinish := func(acceptance string, action taskapi.Action) {
 			t.Helper()
-			e := r.Snapshot()
-			operate(r, "finish", id, lead, func(q *collaborationExecutionRequest) {
-				q.Action = action
-				q.DeliveryID = e.DeliveryID
-				q.AcceptanceID = acceptance
-			})
+			deadline := time.Now().Add(time.Minute)
+			for time.Now().Before(deadline) {
+				e := r.Snapshot()
+				for _, f := range e.FinishReceipts {
+					if f.Action == action && f.AcceptanceID == acceptance && f.Done {
+						if f.By != "" || f.Basis.Actor != "service" || f.DeliveryID != e.DeliveryID {
+							t.Fatal("unexpected finish owner or delivery", f)
+						}
+						return
+					}
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			t.Fatal("service did not finish", action, r.Snapshot().View())
 		}
 		firstDelivery := publishDelivery(1, "")
 		accept(fmtID("ready", index), "ready_for_review", false)
-		finish(fmtID("submit", index), fmtID("ready", index), taskapi.Submit)
+		waitFinish(fmtID("ready", index), taskapi.Submit)
 		if r.Admitted() || r.Snapshot().Authority.Allows(taskapi.EditCode, time.Now()) {
 			t.Fatal("review kept editing admitted")
 		}
@@ -521,7 +547,7 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 				t.Fatal("old verdict admitted revised head")
 			}
 			accept("ready-reworked", "ready_for_review", false)
-			finish("submit-reworked", "ready-reworked", taskapi.Submit)
+			waitFinish("ready-reworked", taskapi.Submit)
 		}
 		accept(fmtID("accepted", index), "accepted", false)
 		e := r.Snapshot()
@@ -532,7 +558,7 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 			t.Fatal("merge completed task before result verification")
 		}
 		accept(fmtID("result", index), "accepted", true)
-		finish(fmtID("complete", index), fmtID("result", index), taskapi.CloseCompleted)
+		waitFinish(fmtID("result", index), taskapi.CloseCompleted)
 		e = r.Snapshot()
 		if !e.BusinessCompleted() || !e.CanArchive() || e.CodeCompletion == nil || e.CodeCompletion.State != "applied" {
 			t.Fatal("original finish/local settlement", e.View())

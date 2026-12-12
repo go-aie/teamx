@@ -166,6 +166,7 @@ func runCollaborationArchiveReal(t *testing.T, origin, repo, subject, ca string,
 			t.Fatal("M4 requires a code archive and an explicit supported merge mode")
 		}
 		input["merge_mode"] = mode
+		input["service_reviewed"] = os.Getenv("TEAMX_COLLABORATION_P3V") == "1"
 		input["reviewer_credentials"] = os.Getenv("TEAMX_COLLABORATION_M4_REVIEWER_CREDENTIALS")
 		input["reviewer_subject"] = os.Getenv("TEAMX_COLLABORATION_M4_REVIEWER")
 		input["transport_evidence"] = os.Getenv("TEAMX_COLLABORATION_M4_TRANSPORT_EVIDENCE")

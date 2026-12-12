@@ -120,7 +120,7 @@ func (g *mergeRepository) Contains(_ context.Context, q codeapi.ContainmentReque
 	}
 	return codeapi.Containment{ContainmentRequest: q, Contains: contains, ObservedAt: time.Now().UTC()}, nil
 }
-func mergeFixture(t *testing.T) (*preparationHarness, *mergeReviews, MergeInput) {
+func finalReviewFixture(t *testing.T) (*preparationHarness, *mergeReviews) {
 	t.Helper()
 	h, _, independent := codeAcceptanceFixture(t)
 	clone := filepath.Join(t.TempDir(), "merger")
@@ -140,6 +140,12 @@ func mergeFixture(t *testing.T) (*preparationHarness, *mergeReviews, MergeInput)
 	h.r.host.Code.MergeCommit = true
 	h.r.host.Code.Closure.TargetProtection = true
 	h.r.definition.CodePolicy.Authorization.MergeFinal = true
+	return h, v
+}
+
+func mergeFixture(t *testing.T) (*preparationHarness, *mergeReviews, MergeInput) {
+	t.Helper()
+	h, v := finalReviewFixture(t)
 	acceptCodeFixture(t, h, "ready", "ready_for_review")
 	submitCodeFixture(t, h, "handoff", "ready")
 	acceptCodeFixture(t, h, "accepted", "accepted")

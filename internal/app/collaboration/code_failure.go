@@ -48,3 +48,22 @@ func transientCodeFailure(reason string) bool {
 func confirmedCodeWrite(id string, err error) error {
 	return &Diagnostic{Cause: err, Reason: "code_execution_requires_reconciliation", Field: "execution", OperationID: id, Outcome: "applied", Hint: "The original code operation result is saved. Inspect the original responsibility and controls before continuing; do not repeat the write or replace its ID."}
 }
+
+func candidateChanged() error {
+	return &codeapi.OperationError{Failure: codeapi.Failure{Stage: "candidate_inspection", Reason: "candidate_changed"}, Cause: codeapi.ErrConflict}
+}
+
+// Count failed observations across existing dispatch turns. Never retry a
+// write here. Exhaustion retains the original intent for operator recovery.
+// Called under Runner.mu, with the caller responsible for saving the record.
+func (r *Runner) retryCodeObservation(stage string, err error) bool {
+	unavailable := errors.Is(err, codeapi.ErrUnavailable) || errors.Is(err, taskapi.ErrUnavailable) || errors.Is(err, context.DeadlineExceeded)
+	if !unavailable {
+		return false
+	}
+	r.codeReadFailures++
+	if r.codeReadFailures >= 3 && r.record.RecoveryFailure == nil {
+		r.record.RecoveryFailure = codeFailure(stage, err)
+	}
+	return true
+}

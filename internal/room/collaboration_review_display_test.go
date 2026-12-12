@@ -35,11 +35,11 @@ func collaborationReviewDisplayFixture(t *testing.T) (*roomManager, roomSummary,
 	p.Bindings.Repository = codeapi.RepositoryBinding{Repository: repo, Kind: "scion", Access: access}
 	p.Bindings.Review = codeapi.ReviewBinding{Provider: "scion", Instance: repo.Instance, Scope: repo.RepositoryID, Repository: repo, Access: access}
 	p.Target.Repository, p.Epic.Repository = repo, repo
-	c.Version = codeCollaborationConfigVersion
+	c.Version = leadFinishConfigVersion
 	c.Collaboration.Request.DeliveryMode = "code"
 	c.Collaboration.Request.CodePolicy = p
 	c.Collaboration.Definition.CodePolicy = p
-	c.Collaboration.Definition.Version = collaboration.CodeDefinitionVersion
+	c.Collaboration.Definition.Version = collaboration.LeadFinishDefinitionVersion
 	c.Collaboration.Definition.PlatformID, c.Collaboration.Definition.PlatformVersion = "", 0
 	if err = validateCollaborationConfig(entry, c); err != nil {
 		t.Fatal("fixture config", err, "definition", c.Collaboration.Definition.Validate(), "policy", p.Validate(c.Collaboration.Definition.Root, c.Collaboration.Definition.Source, c.Collaboration.Definition.SourceSeq))

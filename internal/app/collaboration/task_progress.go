@@ -40,6 +40,7 @@ type ProgressReason struct {
 	QuestionRef  string           `json:"question_ref,omitempty"`
 }
 type ProgressNext struct {
+	CodeReferences
 	Owner        string                   `json:"owner"`
 	Action       string                   `json:"action"`
 	Task         taskapi.TaskRef          `json:"task_ref"`
@@ -114,6 +115,7 @@ type TaskProgress struct {
 // Public receipts from the original execution owner, never native authority
 // handles or a second workflow state. Stage/Next retain their existing owner.
 type ProgressCode struct {
+	HandoffEvidence    *HandoffEvidence           `json:"handoff_evidence,omitempty"`
 	MergeMode          SubtaskMergeMode           `json:"merge_mode"`
 	Completion         *CompletionView            `json:"completion,omitempty"`
 	FinalAuthorization *FinalMergeAuthorization   `json:"final_authorization,omitempty"`
@@ -212,7 +214,7 @@ func ProjectProgress(in ProgressInput) Progress {
 			p.Reasons = append(p.Reasons, ProgressReason{Code: code, Impact: impact, Owner: owner, AssignmentID: p.AssignmentID})
 		}
 		next := func(owner, action string) {
-			p.Next.Owner, p.Next.Action, p.Next.AssignmentID = owner, action, p.AssignmentID
+			p.Next = ProgressNext{Owner: owner, Action: action, AssignmentID: p.AssignmentID, Task: ref}
 		}
 		var selected *Assignment
 		active, attempt := 0, 0
@@ -310,6 +312,15 @@ func ProjectProgress(in ProgressInput) Progress {
 				}
 			}
 		}
+		reviewNext := func(clock time.Time) {
+			if n := e.CodeReviewNext(in.Definition, clock); n != nil {
+				next(n.Owner, n.Action)
+				p.Next.CodeReferences = n.References()
+				for _, reason := range n.Reasons {
+					add(reason, "blocks_completion", n.Owner)
+				}
+			}
+		}
 		switch {
 		case active > 1:
 			add("identity_conflict", "blocks_execution", "operator")
@@ -317,7 +328,7 @@ func ProjectProgress(in ProgressInput) Progress {
 		case !exists:
 			add("task_observation_missing", "blocks_conclusion", "external")
 			next("external", "refresh_source")
-		case hasRun && (e.Phase == "claim_unknown" || e.Phase == "outcome_unknown" || e.codeTransitionUnknown() || e.PendingID != "" && e.Phase != "finalizing" && e.Phase != "stopping" && !e.CodingEnded()):
+		case hasRun && (e.Phase == "claim_unknown" || e.Phase == "outcome_unknown" || e.codeTransitionUnknown() || e.publicationPending() || e.reviewPending() || e.PendingID != "" && e.Phase != "finalizing" && e.Phase != "stopping" && !e.CodingEnded()):
 			add("write_outcome_unknown", "blocks_execution", "operator")
 			next("operator", "reconcile")
 		case hasRun && e.unresolvedMerge() != nil:
@@ -331,11 +342,11 @@ func ProjectProgress(in ProgressInput) Progress {
 			next("operator", "reconcile")
 		case hasRun && e.codeTransitionPending():
 			p.Stage = "finalizing"
-			next("none", "await_transition")
+			reviewNext(now)
 		case hasRun && (e.Phase == "stopping" || e.StopRequested && !e.CodingEnded() || (e.Phase == "released" || e.Phase == "rejected") && !e.LocalSettled):
 			p.Stage = "stopping"
 			next("none", "await_settlement")
-		case hasRun && e.Phase == "finalizing":
+		case hasRun && e.Phase == "finalizing" && e.CodeCompletion == nil:
 			p.Stage = "finalizing"
 			next("none", "await_completion")
 			if f, ok := e.FinishReceipts[e.FinishID]; ok && !f.NativeStarted && f.FailureStage != "" {
@@ -351,43 +362,17 @@ func ProjectProgress(in ProgressInput) Progress {
 			}
 		case hasRun && e.CodeCompletion != nil:
 			p.Stage = "merged_awaiting_task_completion"
-			add("task_completion_pending", "blocks_completion", "lead")
-			next("lead", "retry_original_finish")
-			if e.FinishReceipts[string(e.CodeCompletion.Request.RequestID)].Basis.Kind == "automatic" {
-				p.Reasons[len(p.Reasons)-1].Owner = "service"
-				next("service", "automatic_finish")
-			}
-			if e.CodeCompletion.State == "pending" {
-				add("write_outcome_unknown", "blocks_completion", "operator")
-				next("operator", "reconcile")
-			}
+			reviewNext(now)
+			add("task_completion_pending", "blocks_completion", p.Next.Owner)
 			if e.CodeCompletion.State == "applied" {
 				p.Stage = "source_completed_awaiting_settlement"
-				if e.FinishReceipts[string(e.CodeCompletion.Request.RequestID)].Basis.Kind == "automatic" {
-					next("service", "automatic_finish")
-				} else {
-					next("lead", "retry_original_finish")
-				}
 			}
-		case hasRun && e.appliedMerge() != nil && e.appliedMerge().Basis.Kind == "automatic":
-			p.Stage = "merged_awaiting_verification"
-			if n := e.CodeReviewNext(in.Definition, now); n != nil {
-				next(n.Owner, n.Action)
-				for _, reason := range n.Reasons {
-					add(reason, "blocks_completion", n.Owner)
-				}
-			}
-		case hasRun && e.appliedMerge() != nil && e.currentAcceptance() != nil && e.currentAcceptance().Subject != nil && e.currentAcceptance().Subject.Stage == codeapi.VerifyResult && e.currentAcceptance().Decision == "accepted":
-			p.Stage = "merged_awaiting_task_completion"
-			add("task_completion_pending", "blocks_completion", "lead")
-			next("lead", "finish")
 		case hasRun && e.appliedMerge() != nil:
 			p.Stage = "merged_awaiting_verification"
-			if a := e.currentAcceptance(); a != nil && a.Subject != nil && a.Subject.Stage == codeapi.VerifyResult && a.Decision != "accepted" {
-				add("merge_result_verification_failed_or_pending", "blocks_completion", "lead")
+			reviewNext(now)
+			if p.Next.Action == "finish" || p.Next.Action == "reviewed_finish" {
+				p.Stage = "merged_awaiting_task_completion"
 			}
-			add("merge_result_verification_pending", "blocks_completion", "lead")
-			next("lead", "verify_merge_result")
 		case fact.State == taskapi.Completed:
 			if selected == nil && (fact.Claimed || fact.Handoff != nil) {
 				add("native_state_conflict", "blocks_conclusion", "external")
@@ -436,12 +421,8 @@ func ProjectProgress(in ProgressInput) Progress {
 			if p.Freshness.Stale {
 				observationClock = time.Time{}
 			}
-			if n := e.CodeReviewNext(in.Definition, observationClock); n != nil {
-				next(n.Owner, n.Action)
-				for _, reason := range n.Reasons {
-					add(reason, "blocks_completion", n.Owner)
-				}
-			}
+			reviewNext(observationClock)
+			p.Code.HandoffEvidence = e.handoffEvidence(observationClock)
 		case fact.Handoff != nil || fact.AwaitingIndependentReview || hasRun && e.Phase == "submitted":
 			p.Stage = "native_review"
 			next("external", "review")
@@ -456,14 +437,14 @@ func ProjectProgress(in ProgressInput) Progress {
 				}
 			}
 			next("worker", "revise_delivery")
-		case p.Delivery != nil && automaticTask(in.Definition, e):
-			p.Stage = "awaiting_automatic_handoff"
-			if n := e.CodeReviewNext(in.Definition, now); n != nil {
-				next(n.Owner, n.Action)
-				for _, reason := range n.Reasons {
-					add(reason, "blocks_completion", n.Owner)
-				}
+		case p.Delivery != nil && in.Definition.CodePolicy != nil:
+			p.Stage = "awaiting_acceptance"
+			if automaticTask(in.Definition, e) {
+				p.Stage = "awaiting_automatic_handoff"
+			} else if a := e.currentAcceptance(); a != nil {
+				p.Stage = a.Decision
 			}
+			reviewNext(now)
 		case p.Delivery != nil:
 			p.Stage = "awaiting_acceptance"
 			next("lead", "verify_delivery")
@@ -638,6 +619,11 @@ func ProjectProgress(in ProgressInput) Progress {
 		}
 		if in.Ended && p.Stage != "unknown" && p.Stage != "stopping" && p.Stage != "finalizing" {
 			next("none", "none")
+		}
+		if hasRun && p.Next.Action == "reconcile" {
+			if n := e.CodeReviewNext(in.Definition, now); n != nil && n.Action == "reconcile" {
+				p.Next.CodeReferences = n.References()
+			}
 		}
 		if p.Next.Action != "configure_lead_tool" {
 			p.Next.Member = nil

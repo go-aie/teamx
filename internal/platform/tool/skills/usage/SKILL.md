@@ -185,8 +185,11 @@ the actual progress and original blocker; do not bypass missing capabilities by
 changing delivery scope or accounts. No deployment is included. Agent syntax and
 recovery belong to collaboration COMMAND --help and the selected Scion tool's
 managed-code topic. Follow saved next/guidance after author acceptance: managed
-merge precedes independent exact-result checks and finish. After ready_for_review,
-use finish action=submit with that conclusion to perform handoff; this step needs
+merge precedes independent exact-result checks and acceptance. After either
+ready_for_review or result acceptance leave service-owned steps to the backend.
+End the turn without polling or calling finish. On the Assignment event follow
+current guidance.action and reuse only valid handoff_evidence checks.
+Only for Lead-owned handoff use finish action=submit. Handoff needs
 no final-target permission. ready_for_review only
 authorizes handoff; strict subtasks and final integration still need an actual
 accepted author conclusion after handoff. Save that conclusion before waiting for

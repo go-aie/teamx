@@ -21,14 +21,16 @@ type CodeCompletion struct {
 	Request    taskapi.CompletionRequest
 	State      string // planned, pending, applied, not_applied
 	Receipt    *taskapi.CompletionObservation
+	Failure    *codeapi.Failure `json:",omitempty"`
 }
 type CompletionView struct {
-	Basis           CodeActionBasis `json:"basis,omitzero"`
-	ResultVerified  bool            `json:"result_verified"`
-	RequestID       string          `json:"request_id"`
-	MergeRequestID  string          `json:"merge_request_id"`
-	State           string          `json:"state"`
-	SourceCompleted bool            `json:"source_completed"`
+	Basis           CodeActionBasis  `json:"basis,omitzero"`
+	ResultVerified  bool             `json:"result_verified"`
+	RequestID       string           `json:"request_id"`
+	MergeRequestID  string           `json:"merge_request_id"`
+	State           string           `json:"state"`
+	Failure         *codeapi.Failure `json:"failure,omitempty"`
+	SourceCompleted bool             `json:"source_completed"`
 }
 
 func (e Execution) completionView() *CompletionView {
@@ -37,7 +39,7 @@ func (e Execution) completionView() *CompletionView {
 		return nil
 	}
 	f := e.FinishReceipts[string(c.Request.RequestID)]
-	return &CompletionView{f.Basis, f.ResultVerified, string(c.Request.RequestID), c.Request.Merge.RequestID, c.State, c.State == "applied" && c.Receipt != nil}
+	return &CompletionView{f.Basis, f.ResultVerified, string(c.Request.RequestID), c.Request.Merge.RequestID, c.State, c.Failure, c.State == "applied" && c.Receipt != nil}
 }
 
 // A later human grant is bounded to one Assignment, repository/target and
@@ -159,28 +161,33 @@ func (r *Runner) finishCodeWithBasis(ctx context.Context, id, by string, automat
 		}
 		return r.runCodeCompletion(ctx, false)
 	}
+	basis := r.record.actionBasis(refs[1], automatic, taskapi.CloseCompleted)
+	err := r.planCodeCompletionLocked(id, FinishReceipt{Basis: basis, By: by, Action: taskapi.CloseCompleted, DeliveryID: refs[0], AcceptanceID: refs[1]})
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return r.runCodeCompletion(ctx, false)
+}
+
+func (r *Runner) planCodeCompletionLocked(id string, f FinishReceipt) error {
 	if err := r.resultSafety(id); err != nil {
-		r.mu.Unlock()
 		return err
 	}
 	if !r.host.Code.Closure.SafeTaskCompletion {
-		r.mu.Unlock()
 		return &codeapi.ClosureUnsupported{Missing: []codeapi.ClosureBlocker{codeapi.MissingSafeTaskCompletion}}
 	}
-	if !codeText(id) || r.record.idUsed(id) || r.record.CodeCompletion != nil || r.record.FinishID != "" || r.record.DeliveryID != refs[0] || len(r.record.FinishReceipts) >= 64 {
-		r.mu.Unlock()
+	if !codeText(id) || r.record.idUsed(id) || r.record.CodeCompletion != nil || r.record.FinishID != "" || r.record.DeliveryID != f.DeliveryID || len(r.record.FinishReceipts) >= 64 {
 		return codeapi.ErrConflict
 	}
-	basis := r.record.actionBasis(refs[1], automatic, taskapi.CloseCompleted)
-	if err := r.record.requireCodeBasis(r.definition, basis, refs[1], taskapi.CloseCompleted, id); err != nil {
-		r.mu.Unlock()
+	if err := r.record.requireCodeBasis(r.definition, f.Basis, f.AcceptanceID, taskapi.CloseCompleted, id); err != nil {
 		return err
 	}
 	before := cloneExecution(r.record)
 	if r.record.FinishReceipts == nil {
 		r.record.FinishReceipts = map[string]FinishReceipt{}
 	}
-	r.record.FinishReceipts[id] = FinishReceipt{Basis: basis, By: by, Action: taskapi.CloseCompleted, DeliveryID: refs[0], AcceptanceID: refs[1]}
+	r.record.FinishReceipts[id] = f
 	r.record.FinishID = id
 	r.record.FinishAction = taskapi.CloseCompleted
 	r.record.CodeCompletion = &CodeCompletion{Assignment: r.assignment, Bindings: r.host.Code.Bindings, BindingID: r.host.Code.BindingID, Claim: r.record.Claim, State: "planned", Request: taskapi.CompletionRequest{Task: r.assignment.Task, RequestID: taskapi.RequestID(id), Merge: *r.record.appliedMerge().Receipt}}
@@ -188,11 +195,7 @@ func (r *Runner) finishCodeWithBasis(ctx context.Context, id, by string, automat
 	if err != nil {
 		r.record = before
 	}
-	r.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	return r.runCodeCompletion(ctx, false)
+	return err
 }
 
 func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
@@ -213,6 +216,18 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 		return codeapi.ErrNotApplied
 	}
 	if !inspect {
+		e := r.record
+		if f := e.FinishReceipts[id]; f.Basis.Actor == "service" {
+			if e.FinishID != id || e.FinishAction != taskapi.CloseCompleted || f.Done || f.Superseded ||
+				e.RecoveryFailure != nil || e.RenewalFailure != nil || e.Error != "" ||
+				(c.State != "planned" && c.State != "applied") || f.NativeStarted != (c.State == "applied") ||
+				!e.validServiceReceipt(id, f) {
+				return codeapi.ErrConflict
+			}
+			if err := e.requireCodeBasis(r.definition, f.Basis, f.AcceptanceID, taskapi.CloseCompleted, id); err != nil {
+				return err
+			}
+		}
 		if err := r.resultSafety(id); err != nil {
 			return err
 		}
@@ -226,6 +241,19 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 		return err
 	}
 	defer finish()
+	// Only the retained service retries failed verification or local
+	// settlement. A native attempt always keeps its own receipt owner.
+	recordFailure := func(stage string, err error) {
+		failure := codeFailure(stage, err)
+		r.record.CodeCompletion.Failure = failure
+		if stage == "task_completion" || inspect || before.ControlRevision != r.record.ControlRevision ||
+			r.record.FinishReceipts[id].Basis.Actor != "service" {
+			return
+		}
+		if !r.retryCodeObservation(stage, err) {
+			r.record.RecoveryFailure = failure
+		}
+	}
 	stage := "settlement"
 	if c.State == "planned" {
 		r.mu.Unlock()
@@ -249,6 +277,8 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 		}
 		if err == nil {
 			r.record.CodeCompletion.State = "pending"
+			r.codeReadFailures = 0
+			r.record.CodeCompletion.Failure = nil
 			f := r.record.FinishReceipts[id]
 			f.NativeStarted = true
 			f.ResultVerified = r.record.Version >= 2
@@ -292,6 +322,7 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 	if err != nil {
 		f := r.record.FinishReceipts[id]
 		f.FailureStage = stage
+		recordFailure(stage, err)
 		r.record.FinishReceipts[id] = f
 		if f.NativeStarted && errors.Is(err, codeapi.ErrNotApplied) {
 			r.record.CodeCompletion.State = "not_applied"
@@ -307,6 +338,7 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 	if r.record.CodeCompletion.State != "applied" {
 		return codeapi.ErrConflict
 	}
+	r.record.CodeCompletion.Failure = nil
 	// Persist proven remote completion before local cleanup; cleanup failure never
 	// repeats Complete. Recover re-inspects the exact remote generation before join.
 	if err = r.save(); err != nil {
@@ -324,8 +356,12 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 			err = r.checkCompletion(c, o)
 		}
 		if err != nil {
-			r.record.CodeCompletion.State = "pending"
-			r.record.Phase = "blocked"
+			// A failed recheck cannot erase a confirmed native receipt or
+			// authorize another Complete. Block archival until revalidated.
+			recordFailure("completion_inspection", err)
+			if inspect || r.record.FinishReceipts[id].Basis.Actor != "service" || r.record.RecoveryFailure != nil {
+				r.record.Phase = "blocked"
+			}
 			r.record.AcceptedBy = ""
 			f := r.record.FinishReceipts[id]
 			f.Done = false
@@ -351,6 +387,7 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 		f.Done = false
 		f.ResultVerified = false
 		f.FailureStage = "result_verification"
+		recordFailure(f.FailureStage, err)
 		r.record.FinishReceipts[id] = f
 		if r.record.BusinessCompleted() {
 			r.record.Phase = "blocked"
@@ -371,10 +408,11 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 	if err != nil {
 		r.record.LocalSettled = false
 		f.FailureStage = "local_cleanup"
+		recordFailure(f.FailureStage, err)
 		r.record.FinishReceipts[id] = f
-		_ = r.save()
-		return err
+		return errors.Join(err, r.save())
 	}
+	r.codeReadFailures = 0
 	r.record.LocalSettled = true
 	// Late facts survive pause/stop, but do not advance business under its control.
 	if use.Err() != nil || r.record.StopRequested || (!inspect && (r.record.ControlRevision != before.ControlRevision || r.record.Paused || r.externallyPaused.Load())) {

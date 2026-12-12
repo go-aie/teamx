@@ -31,8 +31,14 @@ func (m *roomManager) collaborationExecutionView(e collaboration.Execution) coll
 }
 
 func localCollaborationExecutionGuidance(e collaboration.Execution, v collaboration.ExecutionView, c collaborationControl, d collaboration.Definition) *collaboration.ExecutionGuidance {
+	next := e.CodeReviewNext(d, time.Now())
 	guide := func(owner, id, hint string) *collaboration.ExecutionGuidance {
-		return &collaboration.ExecutionGuidance{Owner: owner, OperationID: id, Hint: hint}
+		g := &collaboration.ExecutionGuidance{AssignmentID: e.Assignment.ID, Owner: owner, Hint: hint}
+		g.OperationID = id
+		if next != nil && next.Owner == owner && next.OperationID == id && !c.Ended && !c.Paused && c.Pending == "" && !slices.Contains(c.Stopped, e.Assignment.Task) {
+			g.Action, g.Reasons, g.CodeReferences = next.Action, next.Reasons, next.References()
+		}
+		return g
 	}
 	// An uncertain receipt survives controls and terminal phases. Do not infer
 	// a write outcome from Error, Failure.Reason, a timeout or a paused runner.
@@ -90,7 +96,7 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 		return guide("operator", e.ControlPending, "Original controls block continuation. Stop this attempt's work and preserve saved receipts. The operator must inspect the original pause/control and responsibility through existing controls; technical acceptance or messages cannot lift controls or restore revoked tools.")
 	}
 	if e.Phase != "finalizing" && (e.RecoveryFailure != nil || e.RenewalFailure != nil || e.Phase == "blocked" || e.Phase == "claim_unknown" || e.Phase == "outcome_unknown") {
-		return guide("operator", "", "The original execution needs inspection. Preserve confirmed results and all unresolved receipts; the operator must inspect original responsibility and controls before continuation. Do not infer a write outcome or replay a write from this blocked state.")
+		return guide("operator", e.FinishID, "The original execution needs inspection. Preserve confirmed results and all unresolved receipts; the operator must inspect original responsibility and controls before continuation. Do not infer a write outcome or replay a write from this blocked state.")
 	}
 	for _, s := range v.DeliverySubmissions {
 		if s.State == "processing" {
@@ -100,24 +106,35 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 			return guide("worker", s.ID, "The original sub-operation was definitively not applied. Preserve confirmed partial results and the rejected receipt. After correcting the prerequisite, a new explicit submit_delivery ID with actual evidence is required; do not replay the rejected child operation.")
 		}
 	}
-	if v.CodeCompletion != nil && v.CodeCompletion.SourceCompleted {
-		owner := "lead"
-		if v.CodeCompletion.Basis.Kind == "automatic" {
-			owner = "service"
+	if n := e.SavedCodeNext(); n != nil {
+		if n.Owner == "lead" && n.Action == "await_transition" {
+			return guide(n.Owner, n.OperationID, "Wait while the original handoff is in flight. After interruption and operator continuation, the original Lead may resume finish with action=submit using exactly this operation ID, delivery_id and acceptance_id from the saved receipt. Do not create a replacement.")
 		}
-		return guide(owner, v.CodeCompletion.RequestID, "Native task completion is confirmed; final finish/settlement remains separate. Use the original finish ID and body through the existing finish path, subject to original admission. Do not repeat the native write or resume the worker.")
-	}
-	if v.CodeCompletion != nil && (v.CodeCompletion.State == "planned" || v.CodeCompletion.State == "not_applied") {
-		owner := "lead"
-		if v.CodeCompletion.Basis.Kind == "automatic" {
-			owner = "service"
+		if n.Action == "request_changes" {
+			return guide(n.Owner, n.OperationID, "Fresh source facts show a changed candidate. Compare the current branch and Review with the saved delivery. Preserve the old evidence and use formal request_changes for rework when applicable. Do not reuse the old verdict.")
 		}
-		return guide(owner, v.CodeCompletion.RequestID, "The original finish intent is saved. Inspect its receipt and use that same finish ID/body through the existing finish path under original admission. Do not create a replacement intent or infer completion from the saved action basis.")
-	}
-	for _, t := range v.CodeTransitions {
-		if t.State == "planned" {
-			return guide("none", t.RequestID, "The original responsibility transition is saved and awaiting its original owner. Preserve its ID/body and receipt; do not start another transition or notify the worker to resume.")
+		if n.Action == "verify_delivery" {
+			return guide(n.Owner, n.OperationID, "The target input changed before handoff. Recheck affected checks against the current target and report a new ready_for_review conclusion on the same author candidate. Do not replay the original finish.")
 		}
+		if n.Owner == "service" && v.CodeCompletion != nil && v.CodeCompletion.SourceCompleted {
+			return guide(n.Owner, n.OperationID, "Native completion is confirmed. The service must recheck the result and settle the original Session before archival. Do not repeat the close.")
+		}
+		if n.Owner == "service" && (n.Action == "reviewed_submit" || n.Action == "reviewed_finish") {
+			return guide(n.Owner, n.OperationID, "The service owns this original reviewed operation. Preserve its receipt and wait for settlement. Do not call finish or repeat the native write.")
+		}
+		if v.CodeCompletion == nil && n.Action == "reconcile" {
+			return guide(n.Owner, n.OperationID, "The original transition was not applied. Inspect code_transitions[].failure and the original responsibility and Review through operator controls. Correct the prerequisite before using the original path. Do not replay the rejected write.")
+		}
+		if v.CodeCompletion == nil {
+			return guide(n.Owner, n.OperationID, "The original responsibility transition is saved and awaiting its original owner. Preserve its ID/body and receipt; do not start another transition or notify the worker to resume.")
+		}
+		if v.CodeCompletion.State == "not_applied" {
+			return guide(n.Owner, n.OperationID, "The original completion was definitively rejected. Inspect code_completion.failure and the original task ownership and merge receipt through operator controls. Do not replay the write or infer completion.")
+		}
+		if v.CodeCompletion.SourceCompleted {
+			return guide(n.Owner, n.OperationID, "Native task completion is confirmed; final finish/settlement remains separate. Use the original finish ID and body through the existing finish path, subject to original admission. Do not repeat the native write or resume the worker.")
+		}
+		return guide(n.Owner, n.OperationID, "The original finish intent is saved. Inspect its receipt and use that same finish ID/body through the existing finish path under original admission. Do not create a replacement intent or infer completion from the saved action basis.")
 	}
 	if e.Phase == "finalizing" {
 		if f, ok := e.FinishReceipts[e.FinishID]; ok && !f.NativeStarted && f.FailureStage != "" {
@@ -128,17 +145,21 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 	if d.CodePolicy != nil && d.CodePolicy.SubtaskMergeMode == collaboration.SubtaskMergeAuto && e.Assignment.Task == d.Integration && e.Delivery == nil && e.Phase == "running" {
 		return guide("worker", "", "Wait for the integration worker's formal final delivery. Ordinary automatic subtasks already have backend completion facts. Do not independently test, inspect for acceptance, merge or finish leaf heads, leaf merge results or the Epic baseline, even as a combined baseline check. After final delivery, independently verify only the exact final author candidate and its actual merge result.")
 	}
-	if n := e.CodeReviewNext(d, time.Now()); n != nil {
+	if n := next; n != nil {
 		hints := map[string]string{
+			"reviewed_submit":             "The service owns handoff and author settlement using the saved independent conclusion. Do not call finish or merge.",
+			"reviewed_finish":             "The service owns completion and settlement using the verified merge result. Do not call finish or repeat the merge.",
+			"verify_merge_result":         "The original merge is confirmed. Independently verify its exact result and save a merge_result acceptance bound to this original merge request. Follow the returned owner. Author-version acceptance does not verify the merged result; do not repeat merge or resume the worker.",
+			"finish":                      "The current technical acceptance is saved. Task completion and physical settlement still require the existing finish path under its original admission; reuse an already saved finish ID/body if present. Do not redo acceptance or ask the worker to resume merely to finish.",
 			"automatic_submit":            "The backend owns this automatic subtask handoff using the saved author report. It must settle the original worker and retain responsibility through the existing transition. No Lead technical acceptance is required; do not call worker finish or native submit.",
 			"automatic_merge":             "The backend owns this automatic subtask merge. The original managed merge must recheck authorization, native gates and responsibility. Author checks remain author reports; do not invent independent acceptance or issue a native merge.",
 			"automatic_finish":            "The backend must verify the exact original merge result and current target containment, then complete and settle the original responsibility. No independent technical verdict is claimed. Preserve original receipts; do not merge again or resume the worker.",
 			"submit_review":               "The ready_for_review author conclusion is saved, but handoff has not happened. Use the existing finish entry with action=submit, this acceptance_id and delivery_id to hand off and settle the author. This step does not require final-target authorization. After handoff save the actual accepted author conclusion, then follow next; do not wait for the final authorization card before handoff.",
 			"merge":                       "The current independent author-version acceptance is saved, the author is settled and classified native gates permit managed merge. Continue through the existing managed merge entry with this delivery and acceptance ID; it rechecks current authorization, native requirements and responsibility. Raw approved=false or a pending/failed optional check is not a required approval deficit. Follow the classified code_review_observation.gates and next instead of inventing another approval requirement. Do not finish before independently verifying the exact merged result.",
 			"verify_delivery":             "After handoff, independently verify the current exact author version and save an accepted author conclusion through the existing acceptance path. ready_for_review authorizes handoff only. Author self-tests do not replace Lead verification. The final authorization card requires this accepted conclusion and author settlement; do not wait for that card before saving the conclusion, or merge/finish without it.",
-			"refresh_source":              "Current native Review gate facts are missing, stale or insufficient. Obtain fresh read-only source facts through the existing inspection path. Unknown readiness is not a request for human approval and grants no write permission.",
-			"await_native_checks":         "Native checks are queued or running. Wait for fresh platform facts through bounded read-only observation; do not issue another merge, ask for human approval or resume the worker to probe.",
-			"await_native_approval":       "The native Review requires approval by an eligible platform account. The approver is unknown unless the platform explicitly supplies it; the initiator or Lead is not automatically eligible. Observe the actual native gate after approval; a message or technical conclusion cannot replace it.",
+			"refresh_source":              "Current native Review gate facts are missing, stale or insufficient. End the turn while the service refreshes source facts. Do not poll. Unknown readiness is not a request for human approval and grants no write permission.",
+			"await_native_checks":         "Native checks are queued or running. End the turn while the service observes the gates. Do not poll; do not issue another merge, ask for human approval or resume the worker to probe.",
+			"await_native_approval":       "The native Review requires approval by an eligible platform account. The approver is unknown unless the platform explicitly supplies it; the initiator or Lead is not automatically eligible. End the turn while the service observes the gate; a message or technical conclusion cannot replace it.",
 			"prepare_review":              "The native Review is a draft. Preserve the current Assignment and Review and inspect the existing managed path; do not bypass refusal with a native land command or treat this as human approval.",
 			"request_changes":             "The current delivery has an incomplete author report or a technical/platform check blocker. Inspect its evidence and use the existing formal request_changes path on the original Assignment. Do not bypass checks, create a replacement worker or finish the task.",
 			"await_settlement":            "The author version is accepted but physical author settlement is pending with the original owner. Wait for that settlement before managed merge; do not resume or replace the worker.",
@@ -146,15 +167,23 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 			"inspect_merge_authorization": "The frozen authorization does not permit this subtask target. Preserve the frozen policy and report the missing permission; do not change delivery mode or bypass the existing merge entry.",
 			"await_managed_merge":         "The selected source explicitly lacks native target protection required by managed merge. Preserve the strict workflow and report this capability blocker; technical acceptance grants no bypass.",
 		}
-		return guide(n.Owner, n.OperationID, hints[n.Action])
-	}
-	if v.DeliveryAccepted && v.CurrentAcceptanceID != "" {
-		return guide("lead", v.CurrentAcceptanceID, "The current technical acceptance is saved. Task completion and physical settlement still require the existing finish path under its original admission; reuse an already saved finish ID/body if present. Do not redo acceptance or ask the worker to resume merely to finish.")
-	}
-	for _, merge := range v.CodeMerges {
-		if merge.State == codeapi.MergeApplied && merge.Receipt != nil {
-			return guide("lead", merge.RequestID, "The original merge is confirmed. Independently verify its exact result through the existing merge-result acceptance path before finish. Author-version acceptance does not verify the merged result; do not repeat merge or resume the worker.")
+		if n.Action == "request_changes" && slices.Contains(n.Reasons, "candidate_changed") {
+			hints[n.Action] = "Fresh source facts show a changed author candidate. Inspect the difference from the saved delivery and use formal request_changes when applicable. Do not merge or reuse the old verdict."
 		}
+		if n.Action == "verify_delivery" && e.Phase == "delivery_ready" {
+			hints[n.Action] = "Independently verify the exact author candidate and resolve every original unverified item before saving a ready_for_review conclusion. Request changes when needed."
+		}
+		if n.Action == "verify_delivery" && v.HandoffEvidence != nil {
+			hints[n.Action] = "Find the ready_for_review report by handoff_evidence.acceptance_id. Copy reusable checks into acceptance.checks with original sources and executors. Zero-based indices are output only. Recheck affected inputs, resolve pending unverified items and supply missing independent evidence. Save a separate accepted author report only when justified. Do not wait for final merge authorization."
+		}
+		if hint := hints[n.Action]; hint != "" {
+			return guide(n.Owner, n.OperationID, hint)
+		}
+	}
+	if d.CodePolicy == nil && v.DeliveryAccepted && v.CurrentAcceptanceID != "" {
+		g := guide("lead", "", "The current technical acceptance is saved. Task completion and physical settlement still require the existing finish path under its original admission; reuse an already saved finish ID/body if present. Do not redo acceptance or ask the worker to resume merely to finish.")
+		g.Action, g.DeliveryID, g.AcceptanceID = "finish", v.DeliveryID, v.CurrentAcceptanceID
+		return g
 	}
 	return nil
 }

@@ -50,7 +50,7 @@ func TestCollaborationCodeInputsRealDSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	binary := productionFixtureCLI(t)
-	m, svc, req, backend := collaborationCodeInputFixtureVersion(t, 4)
+	m, svc, req, backend := collaborationCodeInputFixtureVersion(t, 5)
 	token, revoke, err := svc.access.issueExecution(executionBinding{ServiceInfo: svc.info, Caller: req.Caller})
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +134,7 @@ func TestCollaborationCodeInputsRealDSH(t *testing.T) {
 	backend.submissionReady = true
 	backend.mu.Unlock()
 	for i := 0; i < 100 && r.Snapshot().DeliveryID == ""; i++ {
-		if err := m.advanceCollaborationAutomatic(t.Context(), req.RoomIdentity, &collaborationDispatcher{}); err != nil {
+		if err := m.advanceCollaborationCode(t.Context(), req.RoomIdentity, &collaborationDispatcher{}); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(10 * time.Millisecond)

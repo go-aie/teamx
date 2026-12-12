@@ -42,7 +42,10 @@ func (d Definition) Validate() error {
 			return taskapi.ErrInvalid
 		}
 	} else {
-		if (d.Version != CodeDefinitionVersion && !(d.Version == 2 && d.CodePolicy.Version == 1)) || d.CodePolicy.Validate(d.Root, d.Source, d.SourceSeq) != nil {
+		knownVersion := d.Version == LeadFinishDefinitionVersion ||
+			d.Version == 2 && d.CodePolicy.Version == 1 ||
+			d.Version == CodeDefinitionVersion && d.CodePolicy.Version == CodePolicyVersion
+		if !knownVersion || d.CodePolicy.Validate(d.Root, d.Source, d.SourceSeq) != nil {
 			return taskapi.ErrInvalid
 		}
 	}

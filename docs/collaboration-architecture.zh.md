@@ -88,14 +88,20 @@ worker 读取任务正文、验收要求、仓库指令、初始基线、依赖�
 | 环节 | `auto` 普通子任务 | `lead_review` 子任务及所有最终集成任务 |
 | --- | --- | --- |
 | 交付依据 | 绑定准确 commit 的作者检查：有必需通过项、全部必需项通过、无失败项及未验项 | 保存真实交付、测试证据和全部未验项，交由 Lead 处理 |
-| Review 交接 | 后端 `automatic_submit`，停止作者编码、结清本地执行并保留原责任 | Lead 保存 `ready_for_review` 作者版本结论，再用 `finish action=submit` 交接；这一步不要求最终目标授权 |
+| Review 交接 | 后端 `automatic_submit`，停止作者编码、结清本地执行并保留原责任 | Lead 保存 `ready_for_review` 作者版本结论，服务据此结清作者并交接；这一步不要求最终目标授权 |
 | 合入前 | 后端按作者报告和平台事实推进，不生成独立技术 acceptance | 交接后 Lead 独立核验准确作者版本及原未验项，保存 `accepted`；复用仍有效的结论 |
 | 合入 | 后端 `automatic_merge`，重查原授权、原生门禁及执行责任 | Lead 用受管 `merge`；最终目标缺权限时，由原人类在协作 Room 授权 |
-| 合入后 | 后端核对原合入回执、准确结果与目标包含关系，`automatic_finish`；不声称独立测试 | Lead 独立验证实际 merge result，保存对应结论，再 `finish` 完成原生任务并结清 |
+| 合入后 | 后端核对原合入回执、准确结果与目标包含关系，`automatic_finish`；不声称独立测试 | Lead 独立验证实际 merge result，保存对应结论，服务复核后完成原生任务并结清 |
 
 普通子任务从专属任务分支合入本次 Epic，最终集成任务合入冻结的目标分支。新代码策略默认 `auto`；保存的旧策略保留原语义。最终集成始终使用独立验证。正常自动路径中，Lead 等最终 worker 正式交付后再验证最终候选及其合入结果，不逐项测试普通子任务，也不提前把 Epic 基线测试当最终验证。
 
-新代码执行使用 Execution v4，将有界 `DeliverySubmission` 存在原 Execution 中，完成进度由原 publication／Review／DeliveryVersion 回执推导。每轮最多执行一个有副作用的子步骤；未知写入仍由原 operator 只读核对，不能换 ID 重发。旧执行、冻结角色和已恢复 Session 保留原路径，不自动迁移。详见 [P2 实施记录](implementation/collaboration-flow-simplification-p2.zh.md)。
+Execution v4 和 v5 使用相同的交付机制，将有界 `DeliverySubmission` 存在原 Execution 中，完成进度由原 publication／Review／DeliveryVersion 回执推导。每轮最多执行一个有副作用的子步骤；未知写入仍由原 operator 只读核对，不能换 ID 重发。旧执行、冻结角色和已恢复 Session 保留原路径，不自动迁移。详见 [P2 实施记录](implementation/collaboration-flow-simplification-p2.zh.md)。
+
+Room dispatcher 轮转唤醒各 Assignment 的 [Runner.AdvanceCode](../internal/app/collaboration/code_advance.go)。Runner 先核对控制与未决回执，再推进已保存的交付或恢复原操作。两档都可以只读刷新已交接的 Review，只有普通自动子任务由服务发起合入。原合入结果沿独立只读预算观察，进度查询不触发平台操作。详见 [P1b 实施记录](implementation/collaboration-flow-simplification-p1b.zh.md)。
+
+新建代码协作（Room 配置 v6、Definition v4、CodePolicy v2、Execution v5） 在严格子任务和最终集成上由服务按已保存的 `ready_for_review` 结清作者并交接。Lead 仍需单独保存作者版本的 `accepted` 并明确请求合入。Lead 独立验证原合入回执中的准确结果并保存通过结论后，服务复核目标包含关系，完成原生任务并结清本地执行。原生完成后若本地结清失败，依赖和归档仍需等待。旧 Room 配置 v5 的 Definition v3 继续以 Execution v4 创建后续任务，独立验收路径保留 Lead 的两次 `finish`。见 [P3a.1 交接](implementation/collaboration-flow-simplification-p3a1.zh.md)、[P3a.2 收尾](implementation/collaboration-flow-simplification-p3a2.zh.md)和 [P3n 指引与按需唤醒](implementation/collaboration-flow-simplification-p3n.zh.md)。
+
+新流程的 Room 调度器根据同一份进度投影恢复 Lead 所需的正式输入。交接后在可验收时唤醒，原生门禁仍在等待时不重复投递。Agent 从 `guidance` 取得当前动作和原引用，从 `handoff_evidence` 查看可复用检查和需重验项。最终授权仍沿原卡片及沟通兜底处理。
 
 两档都保留真实 Review、原生 required checks／approval、执行责任和用户授权检查。技术结论、原生平台批准、最终目标授权是不同事实：普通同意消息不替代批准；原始 `approved=false` 或 optional check 未通过，也不能自行解释成必需批准缺失。按保存的分类门禁和 `next` 选择下一步，实际写入入口仍重新检查。
 

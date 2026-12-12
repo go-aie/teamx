@@ -41,7 +41,7 @@ func TestCodeMergeModeInputAndFrozenFormat(t *testing.T) {
 			}
 		})
 	}
-	for _, version := range []int{2, CodeDefinitionVersion} {
+	for _, version := range []int{2, LeadFinishDefinitionVersion} {
 		d.Version, d.CodePolicy = version, &legacy
 		before, _ := json.Marshal(d)
 		var restored Definition

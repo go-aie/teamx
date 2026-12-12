@@ -56,6 +56,11 @@ func (m *roomManager) saveCollaborationRunnerExecution(id RoomIdentity, e collab
 }
 
 func (m *roomManager) notifyCollaborationFinalAuthorization(ctx context.Context, svc *service, d collaboration.Definition, e collaboration.Execution) error {
+	// Reviewed grants wake the Lead through the same actionable step as gate
+	// release. A grant alone cannot make stale or blocked work actionable.
+	if e.ServiceReviewed(d) {
+		return nil
+	}
 	a := e.FinalAuthorization
 	if a == nil || a.CreatedAt.IsZero() {
 		return nil
@@ -109,8 +114,14 @@ func (m *roomManager) syncCollaborationOperations(ctx context.Context, id RoomId
 		return nil
 	}
 	in.Now = time.Now().UTC()
-	views := m.collaborationOperationViews(facts.collaborationView, collaboration.ProjectProgress(in), control)
+	progress := collaboration.ProjectProgress(in)
+	views := m.collaborationOperationViews(facts.collaborationView, progress, control)
 	var failures []error
+	if !control.Paused && !control.Ended && control.Pending == "" {
+		if er := svc.syncReviewedInputs(ctx, in, progress); er != nil {
+			failures = append(failures, er)
+		}
+	}
 	for _, r := range svc.collaborationExecutions() {
 		if er := m.syncCollaborationExecutionOperations(ctx, id, svc, *facts.Scope, views, r, in.Now); er != nil {
 			failures = append(failures, er)
@@ -201,7 +212,7 @@ func (m *roomManager) syncCollaborationExecutionOperations(ctx context.Context, 
 		}
 	}
 	for _, v := range views {
-		if v.AssignmentID != e.Assignment.ID || v.Status != "resolved" || v.Kind == "final_authorization" || v.Progress.Next.Owner != "lead" {
+		if e.ServiceReviewed(d) || v.AssignmentID != e.Assignment.ID || v.Status != "resolved" || v.Kind == "final_authorization" || v.Progress.Next.Owner != "lead" {
 			continue
 		}
 		mode, er := d.EffectiveCodeMergeMode(e.Assignment.Task)

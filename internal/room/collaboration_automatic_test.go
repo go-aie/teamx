@@ -135,7 +135,7 @@ func automaticRoomFixture(t *testing.T) (*roomManager, *service, collaborationEx
 	d := c.Collaboration.Definition
 	p := roomCodePolicy(collaborationCreateRequest{Caller: humanCaller, collaborationSelection: collaborationSelection{Source: d.Source, SourceSeq: d.SourceSeq, Root: d.Root, PlatformID: d.PlatformID, PlatformVersion: d.PlatformVersion}})
 	p.SubtaskMergeMode = collaboration.SubtaskMergeAuto
-	d.Version, d.CodePolicy, d.PlatformID, d.PlatformVersion = collaboration.CodeDefinitionVersion, p, "", 0
+	d.Version, d.CodePolicy, d.PlatformID, d.PlatformVersion = collaboration.LeadFinishDefinitionVersion, p, "", 0
 	d.BranchScope, d.OperationScope = []string{p.TaskBranchPrefix + "*"}, []string{"code-workflow"}
 	d.Integration = d.Root
 	d.Integration.NativeID = "final"
@@ -183,7 +183,7 @@ func automaticRoomFixture(t *testing.T) (*roomManager, *service, collaborationEx
 	}
 	t.Cleanup(func() { _ = r.Close(context.Background()) })
 	// Install the same frozen Definition and Assignment the dispatcher reads.
-	c.Version = codeCollaborationConfigVersion
+	c.Version = leadFinishConfigVersion
 	c.Collaboration.Definition = d
 	c.Collaboration.Request.CodePolicy = p
 	c.Collaboration.Request.SubtaskMergeMode = collaboration.SubtaskMergeAuto
@@ -240,7 +240,10 @@ func deliverAutomaticRoom(t *testing.T, r *collaboration.Runner, b *automaticRoo
 func TestCollaborationAutomaticDispatchWithoutNewReservations(t *testing.T) {
 	m, svc, req, r, d, b := automaticRoomFixture(t)
 	deliverAutomaticRoom(t, r, b, false)
-	for step := 0; step < 3; step++ {
+	for step, want := range []time.Duration{5 * time.Second, 5 * time.Second, 10 * time.Second} {
+		if got := collaborationCodeStepBudget(r.Snapshot()); got != want {
+			t.Fatalf("step %d budget %s, want %s", step, got, want)
+		}
 		if err := m.dispatchCollaboration(t.Context(), req.RoomIdentity); err != nil {
 			t.Fatal(step, err)
 		}
@@ -362,7 +365,7 @@ func TestCollaborationAutomaticNotificationAndControl(t *testing.T) {
 func TestCollaborationAutomaticSlowPeerBudget(t *testing.T) {
 	m, svc, req, first, d, slow := automaticRoomFixture(t)
 	deliverAutomaticRoom(t, first, slow, false)
-	if err := first.AdvanceAutomatic(t.Context()); err != nil {
+	if err := first.AdvanceCode(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	slow.readWait.Store(true)
@@ -392,7 +395,7 @@ func TestCollaborationAutomaticSlowPeerBudget(t *testing.T) {
 	}
 	deliverAutomaticRoom(t, second, b, false)
 	start := time.Now()
-	err = m.advanceCollaborationAutomatic(t.Context(), req.RoomIdentity, &collaborationDispatcher{})
+	err = m.advanceCollaborationCode(t.Context(), req.RoomIdentity, &collaborationDispatcher{})
 	if err == nil || time.Since(start) > 8*time.Second {
 		t.Fatal("slow task escaped bounded step", err, time.Since(start))
 	}

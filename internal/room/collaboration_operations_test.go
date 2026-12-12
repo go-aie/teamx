@@ -269,7 +269,21 @@ func TestCollaborationOperationsFinalAuthorizationAndOriginalReconcile(t *testin
 		t.Fatal("foreign receipt hid missing authorization", v.Operations)
 	}
 	m.mu.Lock()
-	e.FinalAuthorization = nil
+	e.FinalAuthorization.AssignmentID = e.Assignment.ID
+	e.CodeReviewObservation.MergeAllowed = false
+	e.CodeReviewObservation.BlockReason = codeapi.NativeApprovalRequired
+	err = m.saveCollaborationExecution(room.RoomIdentity, e)
+	m.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err = m.collaborationProjection(q)
+	if err != nil || len(v.Operations) != 1 || v.Operations[0].Kind != "native_approval" || !v.Operations[0].NeedsHuman {
+		t.Fatal("saved grant hid native approval", err, v.Operations)
+	}
+	m.mu.Lock()
+	e.CodeReviewObservation.MergeAllowed = true
+	e.CodeReviewObservation.BlockReason = ""
 	e.Phase = "outcome_unknown"
 	e.CodeMerges = []collaboration.CodeMerge{{Request: codeapi.MergeRequest{RequestID: "original-merge"}, State: codeapi.MergeUnknown}}
 	err = m.saveCollaborationExecution(room.RoomIdentity, e)

@@ -8,81 +8,106 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
-	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
-// AutomaticSubtask reads the sole frozen policy. Integration is always reviewed.
-func (r *Runner) AutomaticSubtask() bool {
-	return automaticTask(r.definition, Execution{Assignment: r.assignment})
+func (e Execution) automaticActionID(action string) string {
+	return e.codeActionID(action)
 }
 
-func (e Execution) automaticActionID(action string) string {
+func (e Execution) codeActionID(parts ...string) string {
 	// Formal rework requires a new delivery ID; observation/control revisions
 	// must never manufacture a different write on each tick or after restart.
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%q", []string{e.Assignment.ID, e.StartID, e.DeliveryID, DeliveryDigest(e.Assignment.Task, e.Delivery), action})))
+	key := []string{e.Assignment.ID, e.StartID, e.DeliveryID, DeliveryDigest(e.Assignment.Task, e.Delivery)}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%q", append(key, parts...))))
 	return fmt.Sprintf("%x", sum[:16])
 }
 
-// AdvanceAutomatic executes at most one original business step. Only the
-// retained Room dispatcher calls it; no caller-supplied identity or parameters
-// can grant policy authority. Pending/unknown writes keep operator recovery.
-func (r *Runner) AdvanceAutomatic(ctx context.Context) error {
-	if !r.AutomaticSubtask() || ctx.Err() != nil {
-		return ctx.Err()
+// CodeAdvancedSince excludes freshness-only saves so polling a waiting Review
+// cannot continuously wake the Room dispatcher.
+func (e Execution) CodeAdvancedSince(before Execution) bool {
+	return before.Phase != e.Phase || before.FinishID != e.FinishID ||
+		len(before.CodeMerges) != len(e.CodeMerges) ||
+		before.HasActiveDeliverySubmission() && before.Revision != e.Revision
+}
+
+// AdvanceCode owns one dispatch turn. Each write re-enters its original
+// admission and receipt path. No caller supplies a step, mode or write ID.
+func (r *Runner) AdvanceCode(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	e := r.Snapshot()
-	if r.externallyPaused.Load() || e.Paused || e.StopRequested || e.ControlPending != "" || e.CodingEnded() || e.Delivery == nil || e.TechnicalID != "" {
+	r.mu.Lock()
+	if r.preparationDone != nil {
+		r.mu.Unlock()
 		return nil
 	}
+	e := cloneExecution(r.record)
+	r.mu.Unlock()
+	if r.definition.CodePolicy == nil || r.externallyPaused.Load() || e.Paused || e.StopRequested || e.ControlPending != "" || e.CodingEnded() {
+		return nil
+	}
+
+	automatic := automaticTask(r.definition, e)
 	attention := func() error {
-		if r.host.Attention != nil {
+		if e.Delivery != nil && e.TechnicalID == "" && r.host.Attention != nil && (automatic || e.RecoveryFailure != nil || e.SavedCodeNext() != nil || e.reviewHandedOff()) {
 			return r.host.Attention(ctx, e)
 		}
 		return nil
 	}
-	if e.PendingID != "" || e.unresolvedMerge() != nil || e.codeTransitionUnknown() || e.publicationPending() || e.reviewPending() || e.RenewalFailure != nil || e.Error != "" {
+	// Unresolved merges have a separately budgeted, read-only observer.
+	if e.PendingID != "" || e.unresolvedMerge() != nil || e.codeTransitionUnknown() || e.publicationPending() || e.reviewPending() {
 		return attention()
 	}
-	// Saved actions always retain their original ID/body. Never turn a definite
-	// remote rejection into an unchanged retry, or replay an uncertain write.
-	if c := e.CodeCompletion; c != nil {
-		if c.State == "pending" || c.State == "not_applied" {
+
+	// A submission can itself belong to a technical rework request. Unknown
+	// publication/Review receipts stay with the original inspection owner.
+	if e.HasActiveDeliverySubmission() {
+		return r.advanceDeliverySubmission(ctx)
+	}
+	if err := r.notifyDeliverySubmission(ctx, e); err != nil {
+		return err
+	}
+	if e.Delivery == nil || e.TechnicalID != "" {
+		return nil
+	}
+	if e.RecoveryFailure != nil || automatic && (e.RenewalFailure != nil || e.Error != "") {
+		return attention()
+	}
+
+	if n := r.ReviewedServiceNext(e); n != nil {
+		return r.advanceReviewed(ctx, n)
+	}
+	if saved := e.SavedCodeNext(); saved != nil {
+		if !automatic || saved.Owner != "service" {
 			return attention()
 		}
-		if f := e.FinishReceipts[string(c.Request.RequestID)]; f.FailureStage != "" {
-			// A failed exact-result check needs visibility even while safe local
-			// preflight/settlement retries retain this same unwritten intent.
-			noticeErr := attention()
-			return errors.Join(noticeErr, r.FinishAutomatic(ctx, string(c.Request.RequestID)))
+		var noticeErr error
+		if saved.Action == "automatic_finish" && e.FinishReceipts[saved.OperationID].FailureStage != "" {
+			noticeErr = attention()
 		}
-		return r.FinishAutomatic(ctx, string(c.Request.RequestID))
+		return errors.Join(noticeErr, r.advanceAutomaticAction(ctx, saved.Action, saved.OperationID))
 	}
 	if e.FinishID != "" {
-		f := e.FinishReceipts[e.FinishID]
-		if f.Basis.Kind != "automatic" || f.Action != taskapi.Submit {
-			return nil
-		}
-		for _, v := range e.CodeTransitions {
-			if string(v.Request.RequestID) == e.FinishID && v.State == "planned" {
-				return r.SubmitAutomatic(ctx, e.FinishID)
-			}
-		}
 		return attention()
 	}
-	for _, m := range e.CodeMerges {
-		if m.State == codeapi.MergeRejected && m.Input.DeliveryID == e.DeliveryID {
-			return attention()
-		}
+	if automatic && e.rejectedDeliveryMerge() != nil {
+		return attention()
 	}
-	// Poll the original Review so waiting checks/approval can become ready.
-	// GET projections never own this I/O. The actual merge repeats all checks.
+
+	// Both policies observe the original Review. Reviewed merges stay explicit.
 	if e.reviewHandedOff() && e.appliedMerge() == nil {
-		if err := r.RefreshCodeReview(ctx); err != nil {
+		if err := r.refreshCodeReview(ctx); err != nil {
 			return err
 		}
 		e = r.Snapshot()
 	}
 	n := e.CodeReviewNext(r.definition, time.Now())
+	if !automatic {
+		if n != nil && len(n.Reasons) > 0 && n.Reasons[0] == "candidate_changed" {
+			return attention()
+		}
+		return nil
+	}
 	if n == nil {
 		return nil
 	}
@@ -92,8 +117,11 @@ func (r *Runner) AdvanceAutomatic(ctx context.Context) error {
 	if n.Owner != "service" {
 		return nil
 	}
-	id := e.automaticActionID(n.Action)
-	switch n.Action {
+	return r.advanceAutomaticAction(ctx, n.Action, e.automaticActionID(n.Action))
+}
+
+func (r *Runner) advanceAutomaticAction(ctx context.Context, action, id string) error {
+	switch action {
 	case "automatic_submit":
 		return r.SubmitAutomatic(ctx, id)
 	case "automatic_merge":
@@ -104,10 +132,10 @@ func (r *Runner) AdvanceAutomatic(ctx context.Context) error {
 	return nil
 }
 
-// RefreshCodeReview observes the original handed-off Review for either mode.
+// refreshCodeReview observes the original handed-off Review for either mode.
 // The retained dispatcher owns this read; projections never poll the platform.
 // It does not accept, merge, or settle work on the Lead's behalf.
-func (r *Runner) RefreshCodeReview(ctx context.Context) error {
+func (r *Runner) refreshCodeReview(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e := r.record
@@ -126,12 +154,22 @@ func (r *Runner) RefreshCodeReview(ctx context.Context) error {
 	r.mu.Unlock()
 	o, err := r.host.Code.Reviews.Read(use, before.currentCodeReview().Review)
 	r.mu.Lock()
-	if err != nil {
-		return err
-	}
-	if use.Err() != nil || r.record.ControlRevision != before.ControlRevision || r.record.DeliveryID != before.DeliveryID || !freshCode(o.Snapshot.ObservedAt) {
+	if r.record.ControlRevision != before.ControlRevision || r.record.DeliveryID != before.DeliveryID {
 		return codeapi.ErrConflict
 	}
+	if err == nil {
+		err = use.Err()
+	}
+	if err == nil && !freshCode(o.Snapshot.ObservedAt) {
+		err = codeapi.ErrUnavailable
+	}
+	if err != nil {
+		if r.retryCodeObservation("review_observation", err) && r.record.RecoveryFailure != nil {
+			return errors.Join(err, r.save())
+		}
+		return err
+	}
+	r.codeReadFailures = 0
 	r.record.CodeReviewObservation = &o
 	return r.saveFreshness()
 }

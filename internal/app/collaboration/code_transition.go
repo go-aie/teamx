@@ -113,35 +113,37 @@ func (r *Runner) submitCodeWithBasis(ctx context.Context, id, by string, action 
 			return err
 		}
 	}
-	if err := r.codeTechnicalSafety(id); err != nil {
-		r.mu.Unlock()
+	f := FinishReceipt{Basis: r.record.actionBasis(refs[1], automatic, action), By: by, Action: action, DeliveryID: refs[0], AcceptanceID: refs[1]}
+	err := r.planCodeSubmitLocked(id, f)
+	r.mu.Unlock()
+	if err != nil {
 		return err
 	}
-	if !codeText(id) || r.record.idUsed(id) || r.record.FinishID != "" || r.record.Phase != "delivery_ready" || r.record.reviewHandedOff() || r.record.TechnicalID != "" || r.record.DeliveryID != refs[0] || r.preparationDone != nil || len(r.record.FinishReceipts) >= 64 || len(r.record.CodeTransitions) >= 128 {
-		r.mu.Unlock()
+	return r.runCodeTransition(ctx, id, false)
+}
+
+// Persist the exact finish and transition together before joining the author.
+func (r *Runner) planCodeSubmitLocked(id string, f FinishReceipt) error {
+	if err := r.codeTechnicalSafety(id); err != nil {
+		return err
+	}
+	if !codeText(id) || r.record.idUsed(id) || r.record.FinishID != "" || r.record.Phase != "delivery_ready" || r.record.reviewHandedOff() || r.record.TechnicalID != "" || r.record.DeliveryID != f.DeliveryID || r.preparationDone != nil || len(r.record.FinishReceipts) >= 64 || len(r.record.CodeTransitions) >= 128 {
 		return codeapi.ErrConflict
 	}
-	basis := r.record.actionBasis(refs[1], automatic, taskapi.Submit)
-	if err := r.record.requireCodeBasis(r.definition, basis, refs[1], taskapi.Submit, id); err != nil {
-		r.mu.Unlock()
+	if err := r.record.requireCodeBasis(r.definition, f.Basis, f.AcceptanceID, taskapi.Submit, id); err != nil {
 		return err
 	}
 	next := cloneExecution(r.record)
 	if next.FinishReceipts == nil {
 		next.FinishReceipts = map[string]FinishReceipt{}
 	}
-	next.FinishReceipts[id] = FinishReceipt{Basis: basis, By: by, Action: action, DeliveryID: refs[0], AcceptanceID: refs[1]}
+	next.FinishReceipts[id] = f
 	next.FinishID = id
-	next.FinishAction = action
+	next.FinishAction = f.Action
 	r.record = next
 	r.addCodeTransition(id, taskapi.EnterReview)
-	r.record.CodeTransitions[len(r.record.CodeTransitions)-1].Basis = basis
-	err := r.save()
-	r.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	return r.runCodeTransition(ctx, id, false)
+	r.record.CodeTransitions[len(r.record.CodeTransitions)-1].Basis = f.Basis
+	return r.save()
 }
 
 func (r *Runner) requestCodeChanges(ctx context.Context, id, by string, revision uint64, input TechnicalInput) error {
@@ -310,6 +312,16 @@ func (r *Runner) runCodeTransition(ctx context.Context, id string, inspect bool)
 		return nil
 	} // no write was issued
 	if !inspect {
+		if v.Basis.Actor == "service" {
+			e := r.record
+			f := e.FinishReceipts[id]
+			if e.FinishID != id || e.FinishAction != taskapi.Submit || e.Phase != "delivery_ready" || e.Error != "" || e.RecoveryFailure != nil || e.RenewalFailure != nil ||
+				f.NativeStarted || f.Done || f.Superseded || f.By != "" || f.Basis != v.Basis || f.Action != taskapi.Submit || f.DeliveryID != e.DeliveryID ||
+				!e.validServiceReceipt(id, f) || e.requireCodeBasis(r.definition, v.Basis, f.AcceptanceID, taskapi.Submit, id) != nil {
+				r.mu.Unlock()
+				return codeapi.ErrConflict
+			}
+		}
 		if err := r.technicalSafety(id); err != nil {
 			r.mu.Unlock()
 			return err
@@ -321,6 +333,7 @@ func (r *Runner) runCodeTransition(ctx context.Context, id string, inspect bool)
 		r.mu.Unlock()
 		return err
 	}
+	readFailed := false
 	r.mu.Unlock()
 	if !inspect {
 		// Physically join the author, retaining its WorkContinuation and Session.
@@ -331,7 +344,11 @@ func (r *Runner) runCodeTransition(ctx context.Context, id string, inspect bool)
 			observed, grant, err = r.inspectCodeCandidate(use, before, v.Request.Action)
 			r.mu.Lock()
 			r.record.LocalSettled = true
+			if err != nil && v.Basis.Actor == "service" && before.ControlRevision == r.record.ControlRevision {
+				readFailed = r.retryCodeObservation("transition_preflight", err)
+			}
 			if err == nil {
+				r.codeReadFailures = 0
 				r.record.CodeReviewObservation = &observed
 			}
 			if err == nil {
@@ -346,6 +363,9 @@ func (r *Runner) runCodeTransition(ctx context.Context, id string, inspect bool)
 			if err == nil && v.Request.Action == taskapi.EnterReview {
 				f := before.FinishReceipts[id]
 				err = r.record.requireCodeBasis(r.definition, v.Basis, f.AcceptanceID, taskapi.Submit, id)
+				if err != nil && v.Basis.Actor == "service" && before.AcceptanceEpoch == r.record.AcceptanceEpoch && r.record.currentAcceptance() == nil && v.Request.Review.Target.Version != observed.Snapshot.Target.Version {
+					err = &codeapi.OperationError{Failure: codeapi.Failure{Stage: "transition_preflight", Reason: "target_input_changed"}, Cause: err}
+				}
 			}
 			if err == nil {
 				r.record.LocalSettled = true
@@ -398,7 +418,7 @@ func (r *Runner) runCodeTransition(ctx context.Context, id string, inspect bool)
 			stage = "transition_inspection"
 		}
 		r.record.CodeTransitions[index].Failure = codeFailure(stage, err)
-		if !called {
+		if !called && !readFailed && !(v.Basis.Actor == "service" && before.ControlRevision != r.record.ControlRevision) {
 			r.record.CodeTransitions[index].State = "not_applied"
 			if v.Request.Action == taskapi.EnterReview {
 				f := r.record.FinishReceipts[id]

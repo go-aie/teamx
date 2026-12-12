@@ -13,7 +13,7 @@ import (
 // Only core entry points construct it; it is not an HTTP/CLI input contract.
 type CodeActionBasis struct {
 	Kind           string             `json:"kind,omitempty"`  // reviewed, automatic
-	Actor          string             `json:"actor,omitempty"` // verifier, policy
+	Actor          string             `json:"actor,omitempty"` // verifier, policy, service
 	DeliveryID     string             `json:"delivery_id,omitempty"`
 	DeliveryDigest string             `json:"delivery_digest,omitempty"`
 	Epoch          uint64             `json:"epoch,omitempty"`
@@ -67,6 +67,13 @@ func (e Execution) actionBasis(acceptance string, automatic bool, action taskapi
 // MergeReview is an author accepted conclusion; Submit and CloseCompleted keep
 // their existing independent handoff/result acceptance contracts.
 func (e Execution) requireCodeBasis(d Definition, b CodeActionBasis, acceptance string, action taskapi.Action, id string) error {
+	if b.Actor == "service" {
+		expected, err := e.reviewedServiceBasis(d, action)
+		if err != nil || expected != b || acceptance != b.AcceptanceID {
+			return codeapi.ErrConflict
+		}
+		return nil
+	}
 	if b.Kind == "automatic" {
 		if !automaticTask(d, e) || e.Version < 2 || b.Actor != "policy" || acceptance != "" || b.AcceptanceID != "" || b.DeliveryID != e.DeliveryID || b.DeliveryDigest != DeliveryDigest(e.Assignment.Task, e.Delivery) || b.Epoch != e.AcceptanceEpoch || e.TechnicalID != "" || e.Delivery == nil || e.Delivery.ReviewSnapshot == nil {
 			return codeapi.ErrConflict
@@ -113,12 +120,15 @@ func (e Execution) completedCodeBasis(d Definition) bool {
 		return false
 	}
 	f, ok := e.FinishReceipts[string(c.Request.RequestID)]
+	if e.ServiceReviewed(d) && (f.Basis.Actor != "service" || f.By != "" || !f.NativeStarted || !f.ResultVerified || f.Action != taskapi.CloseCompleted || !e.validServiceReceipt(string(c.Request.RequestID), f)) {
+		return false
+	}
 	return ok && f.Done && !f.Superseded && (f.Basis.Kind != "automatic" || f.By == "" && f.ResultVerified) && e.requireCodeBasis(d, f.Basis, f.AcceptanceID, taskapi.CloseCompleted, string(c.Request.RequestID)) == nil
 }
 
 // These Go-only host entry points construct policy identity and basis inside
 // the Runner. Public worker/Lead actions never accept an automatic flag/basis.
-// AdvanceAutomatic owns scheduling and stable IDs; public preflight stays closed.
+// AdvanceCode owns scheduling and stable IDs; public preflight stays closed.
 func (r *Runner) SubmitAutomatic(ctx context.Context, id string) error {
 	r.mu.Lock()
 	e := cloneExecution(r.record)

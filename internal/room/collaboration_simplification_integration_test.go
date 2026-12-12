@@ -49,11 +49,11 @@ func TestManagedScionLocalRejectionAndHelpThroughAuthenticatedCLI(t *testing.T) 
 	repository := codeapi.RepositoryRef{Provider: "scion", Instance: in.Root.Instance, RepositoryID: in.Root.Scope}
 	p.Bindings = codeapi.Bindings{Task: codeapi.TaskBinding{Provider: "scion", Instance: in.Root.Instance, Scope: in.Root.Scope, Access: access}, Repository: codeapi.RepositoryBinding{Repository: repository, Kind: "scion", Access: access}, Review: codeapi.ReviewBinding{Provider: "scion", Instance: in.Root.Instance, Scope: in.Root.Scope, Repository: repository, Access: access}}
 	p.Target.Repository, p.Epic.Repository = repository, repository
-	c.Version = codeCollaborationConfigVersion
+	c.Version = leadFinishConfigVersion
 	c.Collaboration.Request.DeliveryMode = "code"
 	c.Collaboration.Request.CodePolicy = p
 	c.Collaboration.Definition.CodePolicy = p
-	c.Collaboration.Definition.Version = collaboration.CodeDefinitionVersion
+	c.Collaboration.Definition.Version = collaboration.LeadFinishDefinitionVersion
 	c.Collaboration.Definition.PlatformID = ""
 	c.Collaboration.Definition.PlatformVersion = 0
 	if err := validateCollaborationConfig(entry, c); err != nil {

@@ -190,6 +190,11 @@ func (r *Runner) mergeCode(ctx context.Context, id, by string, revision uint64, 
 		}
 		return mergeStatus(id, old.State, nil)
 	}
+	// Legacy assignments have no code candidate to validate. Keep the
+	// capability check separate from target authorization below.
+	if r.definition.CodePolicy == nil {
+		return codeapi.ErrUnsupported
+	}
 	if err := r.codeTechnicalSafety(id); err != nil {
 		return err
 	}
@@ -200,6 +205,9 @@ func (r *Runner) mergeCode(ctx context.Context, id, by string, revision uint64, 
 		return codeapi.ErrConflict
 	}
 	if !r.record.reviewHandedOff() {
+		if r.record.ServiceReviewed(r.definition) {
+			return rejected(codeapi.ErrConflict, "code_merge_handoff_required", "acceptance_id", "Save ready_for_review for the exact author candidate and allow the service to settle the author. After handoff save an independent accepted author conclusion before requesting merge.", id)
+		}
 		return rejected(codeapi.ErrConflict, "code_merge_handoff_required", "finish", "ready_for_review is a technical conclusion, not a completed handoff. Use the existing finish entry with action=submit and the saved ready_for_review acceptance_id/delivery_id to hand off and settle the author. This does not require final-target authorization. Then save the actual post-handoff accepted author conclusion and follow next; do not wait for an authorization card before handoff.", id)
 	}
 	if r.record.Phase != "awaiting_review" || !r.record.LocalSettled {

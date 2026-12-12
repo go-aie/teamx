@@ -110,7 +110,7 @@ func collaborationCodeInputFixtureVersion(t *testing.T, version int) (*roomManag
 	// Keep the service's first Runner immutable. Install a separate isolated
 	// execution through its existing synchronized map, as dispatch does.
 	e.Assignment.ID = strings.Repeat("c", 32)
-	if version == 4 {
+	if version == 4 || version == 5 {
 		e.Assignment.ID, err = newOpaqueID()
 		if err != nil {
 			t.Fatal(err)
@@ -118,7 +118,10 @@ func collaborationCodeInputFixtureVersion(t *testing.T, version int) (*roomManag
 	}
 	d := c.Collaboration.Definition
 	p := roomCodePolicy(collaborationCreateRequest{Caller: humanCaller, collaborationSelection: collaborationSelection{Source: d.Source, SourceSeq: d.SourceSeq, Root: d.Root, PlatformID: d.PlatformID, PlatformVersion: d.PlatformVersion}})
-	d.Version, d.CodePolicy, d.PlatformID, d.PlatformVersion = collaboration.CodeDefinitionVersion, p, "", 0
+	d.Version, d.CodePolicy, d.PlatformID, d.PlatformVersion = collaboration.LeadFinishDefinitionVersion, p, "", 0
+	if version == 5 {
+		d.Version = collaboration.CodeDefinitionVersion
+	}
 	d.BranchScope, d.OperationScope = []string{p.TaskBranchPrefix + "*"}, []string{"code-workflow"}
 	facts := &dispatchTestSource{root: d.Root}
 	for _, ref := range d.Tasks {

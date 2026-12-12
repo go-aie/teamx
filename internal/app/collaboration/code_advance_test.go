@@ -34,7 +34,7 @@ func TestCodeAdvanceAutomaticStepsAndDependency(t *testing.T) {
 	h.r.host.Attention = func(context.Context, Execution) error { attention++; return nil }
 	deliverAutomatic(t, h, d)
 	for step := 1; step <= 3; step++ {
-		if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+		if err := h.r.AdvanceCode(t.Context()); err != nil {
 			t.Fatal(step, err)
 		}
 		if a.writes.Load() != 1 || (v.writes.Load() == 1) != (step >= 2) || (c.writes.Load() == 1) != (step >= 3) {
@@ -42,7 +42,7 @@ func TestCodeAdvanceAutomaticStepsAndDependency(t *testing.T) {
 		}
 	}
 	for range 3 {
-		if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+		if err := h.r.AdvanceCode(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -87,7 +87,7 @@ func TestCodeAdvanceAutomaticControlsAndWaiting(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "native-wait", "native-approval", "native-failure":
-				if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+				if err := h.r.AdvanceCode(t.Context()); err != nil {
 					t.Fatal(err)
 				}
 				gates.gate = codeapi.NativeChecksPending
@@ -98,7 +98,7 @@ func TestCodeAdvanceAutomaticControlsAndWaiting(t *testing.T) {
 					gates.gate = codeapi.NativeChecksFailed
 				}
 			}
-			if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+			if err := h.r.AdvanceCode(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if v.writes.Load() != 0 || c.writes.Load() != 0 || a.writes.Load() > 1 {
@@ -111,8 +111,12 @@ func TestCodeAdvanceAutomaticControlsAndWaiting(t *testing.T) {
 				if attention != 0 {
 					t.Fatal("normal platform waiting woke Lead")
 				}
+				before := h.r.Snapshot()
+				if err := h.r.AdvanceCode(t.Context()); err != nil || h.r.Snapshot().CodeAdvancedSince(before) {
+					t.Fatal("waiting Review caused redispatch", err)
+				}
 				gates.gate = ""
-				if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+				if err := h.r.AdvanceCode(t.Context()); err != nil {
 					t.Fatal(err)
 				}
 				if v.writes.Load() != 1 {
@@ -136,7 +140,7 @@ func TestCodeAdvanceAutomaticPrewriteRestart(t *testing.T) {
 	}
 	settle := h.r.host.Settle
 	h.r.host.Settle = func(context.Context) error { return context.DeadlineExceeded }
-	if err := h.r.AdvanceAutomatic(t.Context()); err == nil || planned.FinishID == "" {
+	if err := h.r.AdvanceCode(t.Context()); err == nil || planned.FinishID == "" {
 		t.Fatal("no original prewrite intent", err)
 	}
 	h.r.host.Settle = settle
@@ -151,7 +155,7 @@ func TestCodeAdvanceAutomaticPrewriteRestart(t *testing.T) {
 	if err = h.r.Recover(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err = h.r.AdvanceAutomatic(t.Context()); err != nil {
+	if err = h.r.AdvanceCode(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if a.writes.Load() != 0 {
@@ -160,8 +164,11 @@ func TestCodeAdvanceAutomaticPrewriteRestart(t *testing.T) {
 	if err = h.r.Control(t.Context(), "continue-original-plan", "continue", 0); err != nil {
 		t.Fatal(err)
 	}
+	if p := automaticProgress(t, h); p.Next.Owner != "service" || p.Next.Action != "automatic_submit" {
+		t.Fatal("saved handoff owner", p.Next)
+	}
 	for range 3 {
-		if err = h.r.AdvanceAutomatic(t.Context()); err != nil {
+		if err = h.r.AdvanceCode(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -184,14 +191,14 @@ func TestCodeAdvanceAutomaticRejectedIntentAndFormalSupplement(t *testing.T) {
 	attention := 0
 	h.r.host.Attention = func(context.Context, Execution) error { attention++; return nil }
 	deliverAutomatic(t, h, d)
-	if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+	if err := h.r.AdvanceCode(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	v.before = func() { v.allowed.Store(false) }
-	if err := h.r.AdvanceAutomatic(t.Context()); !errors.Is(err, codeapi.ErrNotApplied) {
+	if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, codeapi.ErrNotApplied) {
 		t.Fatal("rejection lost", err)
 	}
-	if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+	if err := h.r.AdvanceCode(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if attention != 1 || v.writes.Load() != 1 {
@@ -211,7 +218,7 @@ func TestCodeAdvanceAutomaticRejectedIntentAndFormalSupplement(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 3 {
-		if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+		if err := h.r.AdvanceCode(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -226,14 +233,14 @@ func TestCodeAdvanceAutomaticResultFailureNotifiesWithoutCompleting(t *testing.T
 	h.r.host.Attention = func(context.Context, Execution) error { attention++; return nil }
 	deliverAutomatic(t, h, d)
 	for range 2 {
-		if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+		if err := h.r.AdvanceCode(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
 	repository := h.r.host.Code.Repository.(*mergeRepository)
 	repository.badProof = true
 	for range 2 {
-		if err := h.r.AdvanceAutomatic(t.Context()); err == nil {
+		if err := h.r.AdvanceCode(t.Context()); err == nil {
 			t.Fatal("invalid result accepted")
 		}
 	}
@@ -242,7 +249,7 @@ func TestCodeAdvanceAutomaticResultFailureNotifiesWithoutCompleting(t *testing.T
 		t.Fatal("result failure hidden or completed", before.View())
 	}
 	repository.badProof = false
-	if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+	if err := h.r.AdvanceCode(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	after := h.r.Snapshot()
@@ -273,7 +280,7 @@ func TestCodeAdvanceAutomaticOriginalRecovery(t *testing.T) {
 				v.queued = true
 			}
 			for i := 1; i <= step; i++ {
-				err := h.r.AdvanceAutomatic(t.Context())
+				err := h.r.AdvanceCode(t.Context())
 				if i < step && err != nil {
 					t.Fatal(err)
 				}
@@ -283,7 +290,7 @@ func TestCodeAdvanceAutomaticOriginalRecovery(t *testing.T) {
 			}
 			before := h.r.Snapshot()
 			for range 2 {
-				_ = h.r.AdvanceAutomatic(t.Context())
+				_ = h.r.AdvanceCode(t.Context())
 			}
 			if stage == "queued" {
 				if v.writes.Load() != 1 || c.writes.Load() != 0 || h.r.Snapshot().BusinessCompleted() {
@@ -295,7 +302,7 @@ func TestCodeAdvanceAutomaticOriginalRecovery(t *testing.T) {
 			if err := h.r.Recover(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+			if err := h.r.AdvanceCode(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if !h.r.Snapshot().BusinessCompleted() {
@@ -306,7 +313,7 @@ func TestCodeAdvanceAutomaticOriginalRecovery(t *testing.T) {
 					t.Fatal(err)
 				}
 				for range 3 {
-					if err := h.r.AdvanceAutomatic(t.Context()); err != nil {
+					if err := h.r.AdvanceCode(t.Context()); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -320,7 +327,7 @@ func TestCodeAdvanceAutomaticOriginalRecovery(t *testing.T) {
 					t.Fatal("changed original ID")
 				}
 			}
-			if err := h.r.AdvanceAutomatic(t.Context()); err != nil && !errors.Is(err, codeapi.ErrConflict) {
+			if err := h.r.AdvanceCode(t.Context()); err != nil && !errors.Is(err, codeapi.ErrConflict) {
 				t.Fatal(err)
 			}
 		})

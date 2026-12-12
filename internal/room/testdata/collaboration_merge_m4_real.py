@@ -14,9 +14,52 @@ from pathlib import Path
 from collaboration_code_archive_real import check_integration_inputs
 
 
+def check_service_reviewed(e):
+    """Join original receipts by ID, including the distinct post-merge check."""
+    delivery = e['delivery_id']
+    assert len(e['code_merges']) == 1
+    merge = e['code_merges'][0]
+    assert merge['delivery_id'] == delivery and merge['basis']['actor'] == 'verifier'
+    finishes = list(e['finish_receipts'].values())
+    assert sorted(f['action'] for f in finishes) == ['close_completed', 'submit']
+    by_action = {f['action']: f for f in finishes}
+    for f in finishes:
+        assert f['done'] and f['native_started'] and not f['by']
+        assert f['basis']['actor'] == 'service' and f['delivery_id'] == delivery
+    assert by_action['close_completed']['result_verified']
+    verdicts = {a['id']: a for a in e['acceptances']}
+    ready = verdicts[by_action['submit']['acceptance_id']]
+    author = verdicts[merge['acceptance_id']]
+    result = verdicts[by_action['close_completed']['acceptance_id']]
+    assert ready['decision'] == 'ready_for_review'
+    assert author['decision'] == result['decision'] == 'accepted'
+    assert ready['subject'] == author['subject']
+    assert author['subject']['stage'] == 'author'
+    assert author['subject']['version']['id'] == e['delivery']['commit']
+    assert result['subject']['stage'] == 'merge_result'
+    assert result['subject']['merge_request_id'] == merge['request_id']
+    assert result['subject']['version'] == merge['receipt']['result']
+    for a in (ready, author, result):
+        assert a['delivery_id'] == delivery and a['verifier'] == ready['verifier']
+        assert any(c['source'] == 'independent_execution' and c['result'] == 'passed'
+                   and c['commit'] == a['subject']['version']['id'] for c in a['checks'])
+
+
+def overlapping_workers(out, room, assignments, tasks):
+    running = []
+    for a in assignments:
+        if a['task']['native_id'] not in {str(n) for n in tasks[:2]}:
+            continue
+        path = out / 'data/rooms' / room['room_id'] / 'agents' / a['worker']['membership_id'] / 'agent.json'
+        if path.exists() and (json.loads(path.read_text()).get('turn') or {}).get('status') == 'running':
+            running.append(a['id'])
+    return running if len(set(running)) == 2 else []
+
+
 def run(g):
     q, out, api, native, report, save = (g[k] for k in ('q', 'out', 'api', 'native', 'report', 'save'))
     mode = q['merge_mode']
+    p3v = q.get('service_reviewed', False)
     started = time.monotonic()
     report.update(merge_mode=mode, recovery_mode=q.get('recovery_mode','crash'), scope='M4 extracted archive, real model/Hub, original browser actions')
     caller, epoch, source_auth = g['caller'], g['epoch'], g['source_identity']
@@ -52,13 +95,30 @@ def run(g):
                          'Use current status and original stable operation IDs. On unknown writes end and await the original operator reconcile. Never sleep/poll for a human or call wait_agent. No deployment.')
     if mode == 'auto':
         lead_requirements = lead_requirements.replace('Alpha initial self-tests deliberately use ALPHA: record the actual failed independent requirement, formally request_changes with kind=rework on that original delivery/Review, and have the worker update its implementation AND test to ALPHA_V2. ', '')
+    if p3v:
+        report['scope'] = 'P3v real model/Hub and original browser actions'
+        lead_requirements = (
+            'Two independent leaves then final integration. Final result requires alpha.value()=="ALPHA_V2" and beta.value()=="BETA". '
+            'Follow the frozen policy and formal inputs. For reviewed work independently test the exact author candidate and actual merge result in your own Workspace. '
+            'Use tools list and tools skill ENTRY --topic managed-code. Use tools run for Scion, never separate scn, environment or server diagnostics. '
+            'Respect service-owned steps, platform approval by another human and the original human final authorization. Never poll or deploy. '
+        )
+        if mode == 'lead_review':
+            lead_requirements += ('Independently check alpha against ALPHA_V2 even when self-tests pass. Record the actual failure and formally request rework '
+                                  'of implementation and test on the same Assignment and Review.')
     q['epic'] = create('epic', 'epic', lead_requirements)
-    common = (' Work only in your prepared original Workspace and branch. Use tools list then tools skill ENTRY --topic managed-code; never invoke scn directly in shell, switch branches or read peer/credential/server files. '
+    workspace = (' Work only in your prepared original Workspace and branch. Use tools list then tools skill ENTRY --topic managed-code; '
+                 'never invoke scn directly in shell, switch branches or read peer/credential/server files. ')
+    common = (workspace +
               'Checkpoint a plan without branch/commit. Run the stated tests, commit ONLY named files with --author "TeamX Acceptance <acceptance@teamx.local>". '
               'Use collaboration publish with expected_head=FULL_ACTUAL_COMMIT, review, then delivery using publication_id and review_request_id=EXACT_SAVED_REVIEW_OPERATION_ID, actual commit, changed_paths, verification_refs, unverified=[] and '
               'author_checks=[{commit:FULL_ACTUAL_COMMIT,description:ACTUAL_TEST_COMMAND,result:passed,required:true,evidence:[ACTUAL_OUTPUT_REFERENCE]}]. '
               'Read scoped --help; every mutation needs --id STABLE_ID as CLI flag. Save current status and mutation in the SAME shell call for a fresh revision. '
               'Never native claim/submit/close/merge. Stop after formal delivery. Rework keeps the original Assignment, baseline, Membership and Review; supersede with a new delivery ID and supersedes_delivery_id.')
+    if p3v:
+        common = (workspace + 'Checkpoint a plan, run the stated tests and commit only named files '
+                  'with --author "TeamX Acceptance <acceptance@teamx.local>". Use managed-code guidance and submit_delivery. '
+                  'Preserve the original Assignment and Review on formal rework.')
     q['tasks'] = []
     for name in ('alpha', 'beta', 'integration'):
         if name == 'integration':
@@ -106,6 +166,9 @@ def run(g):
     while not view()['control'].get('dispatch_enabled'):
         assert time.monotonic() < deadline, 'original launch did not admit dispatch'
         time.sleep(.5)
+    if p3v:
+        scope = view()['scope']
+        assert scope['version'] == 4 and scope['code_policy']['subtask_merge_mode'] == mode, 'wrong public workflow'
     # Protect the existing Epic after its authorized creation; a check on a
     # not-yet-existing branch would incorrectly gate the fixture bootstrap.
     native('--json', 'repo', 'protect', q['repo'], 'epics/*', '--check', 'scion/review', '--no-force')
@@ -163,6 +226,7 @@ def run(g):
         return restored
 
     approved = set()
+    inspected = set()
     merge_recovered = False
     original_alpha = None
     final_authorized = False
@@ -171,11 +235,39 @@ def run(g):
         v = view()
         save('latest-view.json', v)
         executions = v.get('executions', [])
+        if p3v and not report.get('overlapping_original_turns'):
+            running = overlapping_workers(out, identity, v['assignments'], q['tasks'])
+            if running:
+                report['overlapping_original_turns'] = running
+                save('overlap.json', running)
         alpha = next((e for e in executions if e['assignment']['task']['native_id'] == str(q['tasks'][0])), None)
         if alpha and alpha.get('delivery') and original_alpha is None:
             original_alpha = alpha
             save('original-alpha.json', alpha)
         for op in v.get('operations', []):
+            if (p3v and op['kind'] == 'operator_reconcile' and op['status'] == 'pending'
+                    and op.get('write_available') and op.get('notice_seq') and op['operation_id'] not in inspected):
+                prior = next(e for e in executions if e['assignment']['id'] == op['assignment_id'])
+                recovery = {
+                    'code_publication_requires_reconciliation': ('publications', 'published'),
+                    'code_review_requires_reconciliation': ('code_reviews', 'saved'),
+                }.get(prior.get('error'))
+                if recovery:
+                    records, confirmed = recovery
+                    original = prior[records][-1]
+                    assert original['state'] == 'unknown'
+                    inspected.add(op['operation_id'])
+                    save(records + '-before-' + original['request_id'] + '.json', prior)
+                    browser('reconcile', op)
+                    restored = view()
+                    after = next(e for e in restored['executions'] if e['assignment']['id'] == op['assignment_id'])
+                    assert [p['request_id'] for p in prior[records]] == [p['request_id'] for p in after[records]]
+                    assert after[records][-1]['state'] == confirmed, 'original operation not confirmed'
+                    report.setdefault(records + '_inspections', []).append(original['request_id'])
+                    if after.get('paused'):
+                        save('resume-view.json', {'executions': [after]})
+                        browser('resume')
+                    break
             if mode == 'auto' and q.get('recovery_mode') != 'normal' and op['kind'] == 'operator_reconcile' and op['status'] == 'pending' and op.get('write_available') and op.get('notice_seq') and not merge_recovered:
                 prior = next(e for e in executions if e['assignment']['id'] == op['assignment_id'])
                 save('merge-loss-before.json', prior)
@@ -197,7 +289,8 @@ def run(g):
                 if key in approved:
                     continue
                 save('approval-before-' + number + '.json', op)
-                browser('approval', op)
+                if not p3v:
+                    browser('approval', op)
                 # A true different native human credential, no TeamX acceptance
                 # or approval mutation by an Agent sharing the author account.
                 env = dict(g['native_env'], SCION_CREDENTIALS_FILE=q['reviewer_credentials'])
@@ -213,6 +306,12 @@ def run(g):
                 browser('authorize-loss', op)
                 before = view()
                 save('authorization-after-lost-response.json', before)
+                if p3v and q['recovery_mode'] == 'normal':
+                    # Preserve the running Lead session. Check the original grant
+                    # at the completed service restart below.
+                    original_grant = next(e['final_authorization'] for e in before['executions'] if e['assignment']['id'] == op['assignment_id'])
+                    report['browser_final_authorization'] = final_authorized = True
+                    break
                 restored = restart('authorization-loss')
                 granted = next(e for e in restored['executions'] if e['assignment']['id'] == op['assignment_id'])
                 original_grant = next(e for e in before['executions'] if e['assignment']['id'] == op['assignment_id'])
@@ -246,6 +345,19 @@ def run(g):
         assert any(c['result'] == 'failed' for a in revised['acceptances'] for c in a['checks']), 'real failed independent check absent'
         report['failed_check_formal_same_review_rework'] = True
     assert results[2].get('acceptances'), 'final integration lacks independent technical conclusions'
+    if p3v:
+        assert report.get('overlapping_original_turns'), 'no overlapping original worker turns observed'
+        for i, e in enumerate(results):
+            attempts = e['delivery_submissions']
+            assert all(s['state'] in ('not_applied', 'delivered') for s in attempts)
+            submissions = [s for s in attempts if s['state'] == 'delivered']
+            assert len(submissions) == (2 if i == 0 and mode == 'lead_review' else 1)
+            assert submissions[-1]['id'] == e['delivery_id'] and submissions[-1]['state'] == 'delivered'
+            if len(submissions) == 2:
+                assert submissions[-1]['input']['supersedes_delivery_id'] == original_alpha['delivery_id']
+                assert submissions[0]['author'] == submissions[1]['author']
+            if i == 2 or mode == 'lead_review':
+                check_service_reviewed(e)
     check_integration_inputs(results[2], results[:2])
     final = results[-1]['code_merges'][-1]['receipt']['result']['id']
     checkout = out / 'independent-final'
@@ -274,6 +386,10 @@ def run(g):
     assert len(restored['executions']) == 3 and all(e['phase'] == 'completed' and e['local_settled'] for e in restored['executions'])
     assert {e['delivery_id'] for e in restored['executions']} == {e['delivery_id'] for e in results}
     assert {e['code_merges'][-1]['request_id'] for e in restored['executions']} == {e['code_merges'][-1]['request_id'] for e in results}
+    if p3v and q['recovery_mode'] == 'normal':
+        final_execution = next(e for e in restored['executions'] if e['assignment']['id'] == results[-1]['assignment']['id'])
+        assert final_execution['final_authorization'] == original_grant
+        report['authorization_lost_response_restart_original_grant'] = True
     report['restart_retained_completed_receipts'] = True
     save('restart-view.json', restored)
     interventions = sorted(p.name for p in out.glob('diagnostic*intervention.json'))

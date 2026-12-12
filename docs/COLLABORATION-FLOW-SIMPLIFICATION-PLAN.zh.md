@@ -1,16 +1,26 @@
 # Collaboration 后端流程与 Agent 协议收敛方案
 
-日期：2026-12-12。状态：**P0、P1a、P2 已完成，首批验收到此停止；P1b、P3a 及其余阶段尚未实施**。最新固定基线为 HEAD `1cb30c54a5c930ed6ba877e58af9430f545b39fd` 加实际工作区文件；人工提醒、原合入只读观察及相关指引已进入该提交。3,322 个文件、实际 diff、消费者、Instructions 与历史真实轨迹见 [P0 短基线记录](implementation/collaboration-flow-simplification-p0.zh.md)；交付边界、锁／回执合同与定向验收见 [P1a 实施记录](implementation/collaboration-flow-simplification-p1a.zh.md)；一次提交交付、真实模型与隔离 Hub 验收见 [P2 实施记录](implementation/collaboration-flow-simplification-p2.zh.md)。后续实施前重新核对差异，不覆盖并行修改。
+日期：2026-12-12。状态：**P0、P1a、P2、P1b、P3a.0、P3a.1、P3a.2、P3r 和 P3n 已完成，P3v 扩展联合验收已通过**。P0 固定基线为 HEAD `1cb30c54a5c930ed6ba877e58af9430f545b39fd` 加实际工作区文件；人工提醒、原合入只读观察及相关指引已进入该提交。3,322 个文件、实际 diff、消费者、Instructions 与历史真实轨迹见 [P0 短基线记录](implementation/collaboration-flow-simplification-p0.zh.md)；交付边界、锁／回执合同与定向验收见 [P1a 实施记录](implementation/collaboration-flow-simplification-p1a.zh.md)；一次提交交付、真实模型与隔离 Hub 验收见 [P2 实施记录](implementation/collaboration-flow-simplification-p2.zh.md)。后续实施前重新核对差异，不覆盖并行修改。
 
-本文保留实施合同供后续开发参考；本轮按用户指令完成 P2 并停在首批出口，不授权 P1b／P3a 及其余阶段、迁移或切换日常服务。现有架构入口见 [Collaboration 架构与流程](collaboration-architecture.zh.md)。
+首批结束后按用户指令单独实施 P1b，见 [P1b 实施记录](implementation/collaboration-flow-simplification-p1b.zh.md)。[P3a.0 实施记录](implementation/collaboration-flow-simplification-p3a0.zh.md)列出责任、回执与快照样例。[P3a.1 实施记录](implementation/collaboration-flow-simplification-p3a1.zh.md)说明服务交接和检查复用。[P3a.2 实施记录](implementation/collaboration-flow-simplification-p3a2.zh.md)说明结果验收、原生完成与本地结清。[P3r 实施记录](implementation/collaboration-flow-simplification-p3r.zh.md)说明重启恢复、写入结果核对和阻塞提醒。[P3n 实施记录](implementation/collaboration-flow-simplification-p3n.zh.md)说明下一步指引、证据引用与按需唤醒。[P3v 实施记录](implementation/collaboration-flow-simplification-p3v.zh.md)列出新建代码协作的版本切换与隔离验收结果。旧协作未迁移，日常服务未切换。现有架构入口见 [Collaboration 架构与流程](collaboration-architecture.zh.md)。
 
 ## 1. 推荐结论与实施主线
 
 目标是让后端大流程本身清晰、步骤可控，小机制在步骤内部组合；Agent 使用对应的业务操作。保留准确版本、独立验证、人类授权、未知结果核对与物理结清，减少跨层编排、重复参数及提示词中的流程补丁。
 
-**首批高收益主线：`P0 短基线 → P1a 交付步骤边界 → P2 一次提交交付 → 首批验收后停止`。** 此前所称“最小 P1”明确对应 P1a，不包含 P1b。
+**已完成**　P0 → P1a → P2（首批验收）→ P1b（单独验收）→ P3a.0（内部合同）→ P3a.1（自动交接）→ P3a.2（自动收尾）→ P3r（原操作恢复）→ P3n（指引与按需唤醒）→ P3v（扩展联合验收）。
 
-**后续扩展：`P1b 其余推进归位 → P3a 自动交接与收尾 → 扩展验收`。** 首批完成后再决定是否投入，不以 P1b／P3a 或其他可选项作为 P2 的交付前置。
+**当前停止点**　P3v 已通过。P3b、P4、P5 按 §7 的实际证据另行决定。
+
+```text
+P3a.0 冻结责任与下一步
+  ├─ P3a.1 自动交接（已完成）→ P3a.2 自动收尾（已完成）
+  ├─ P3r 原操作恢复与阻塞处理（已完成）
+  └─ P3n Agent 指引与按需唤醒（已完成）
+三线汇合 → P3v 扩展联合验收 → 通过后停止
+```
+
+**单人顺序**　P3a.0 → P3a.1 → P3a.2 → P3r → P3n → P3v。P3a 各步随实现验证原操作安全和证据有效性。P3r、P3n 分别补跨重启恢复和端到端交互，三条线共用一套业务判断。
 
 | 阶段 | 产出 | 相对投入／收益 | 依赖与停止点 |
 | --- | --- | --- | --- |
@@ -18,30 +28,39 @@
 | P1a 交付步骤边界 | 整理原 publish／review／delivery 的调用、准入、回执和 I/O 边界 | 小到中／直接支撑 P2 | 依赖 P0；不整理全流程、不改格式和对外行为，独立出口见 §4.1 |
 | P2 提交交付 | worker 一次业务意图，后端组合 publish／review／delivery，简化工具与指引 | 中／高，后端与 Agent 同时收益 | 仅依赖 P0＋P1a；首批完整出口，不依赖 P1b／P3a |
 | P1b 其余推进归位 | Runner 内显式主线，宿主只调度；收敛自动／评审／收尾分派 | 中／高，主要改善后端可维护性 | P1a 后可独立进行；推荐 P2 取得收益后再做，独立出口见 §4.2 |
-| P3a 交接与收尾 | Lead 保存真实结论，后端执行原 submit／close_completed | 中／高，减少 Lead 机械编排 | 依赖 P1b 对应步骤；P2 非技术硬依赖，推荐在首批之后实施 |
+| P3a 服务交接与收尾 | 分离技术结论与执行者，复用有效证据，减少两次 Lead finish | 中／高 | P1b 后先定 P3a.0，再依次做交接与收尾 |
+| P3r 原操作恢复 | 可恢复中断有明确责任方，无法确认的写入不重放 | 中／高 | P3a.0 后开始，逐步接入交接与收尾，见 §6.4 |
+| P3n 指引与按需唤醒 | Agent 直接获得当前对象和动作，减少空转与漏唤醒 | 中低／高 | P3a.0 后开始，真实操作接通后验收，见 §6.5 |
+| P3v 扩展联合验收 | 三线联调、真实代表旅程、恢复与收益评估 | 中／必要 | P3a.2、P3r、P3n 全部完成后进入，通过后停止，见 §9.3 |
+
 | P3b 评审通过后自动合入 | 严格模式也按冻结授权由服务合入 | 中高／中，扩大服务写入责任 | 可后置；主线保留 Lead 明确 merge 意图 |
 | P4 状态结构整理 | 减少 blocked／恢复阶段及重复维护判断 | 高／条件性收益 | 仅在主线仍有实际跨阶段故障时做 |
 | P5 合并双重作者结论 | 评估 ready_for_review 与 accepted 是否可只提交一次 | 高／收益未证 | 涉及独立验证时点和失效规则，不作为主线前置 |
 
 以上是相对排序，不承诺工时或节省比例。P1a 必须整理真实交付边界并复用原路径；P1b 必须有旧决策路径删除；P2／P3a 必须有正常 Agent 操作减少。只有增加门面函数而未减少实际编排，不算收敛完成。
 
-### 1.1 如何指定首批实施
+### 1.1 并行分工与汇合条件
 
-可以直接指定：**“按本方案实施 P0＋P1a＋P2，完成首批验收后停止；P1b、P3a 及以后阶段暂不实施。”** 这是后续使用的范围描述；当前 P0、P1a、P2 已按用户指令完成，本文本身不授权后续阶段。
+| 时点 | 可以并行 | 必须等什么 |
+| --- | --- | --- |
+| P3a.0 期间 | 复用 P0 轨迹准备对照，复现旧 strict 的 planned 中断、候选变化，准备通知测试 | 新行为以 P3a.0 确认的版本、责任、动作及回执样例为准 |
+| P3a.0 完成 | 核心线做 P3a.1，P3r 用旧回执和故障夹具验证恢复，P3n 用固定快照验证进度、指引和通知 | 交接与收尾共用执行身份和原 finish 路径，推荐串行修改 |
+| P3a.1 完成 | 核心线做 P3a.2，另两线接通交接中断恢复和 Lead 下一次唤醒 | 收尾真实回执与完成通知等 P3a.2 |
+| P3v 三线汇合后 | 在隔离资源上并行跑 auto 与 lead_review 旅程 | 先验证新旧格式、控制、恢复与消费者一致性，两条旅程使用同一冻结构建 |
 
-该批次包含后端交付组合、Agent 工具入参与默认返回、worker 角色、公共指南中交付相关段落、命令帮助和 Scion managed-code 指引同步。Lead 的验收、显式 merge、原 finish 与后续原生完成仍走现有链路，不要求先改造其余阶段。
+核心线统一维护 `code_basis`、`code_next`、`code_advance`、transition／completion 写入及格式。P3r 先做恢复入口与故障测试，P3n 负责投影、Room 通知和 Agent 消费者。共享决策的变更汇回核心线，避免分别实现同一规则。P3a.0—.2 是内部实施步骤，三线联调通过前不对新协作启用半套流程。
 
-实施时按三个独立出口推进：P0 固定相关基线；P1a 证明原三项操作边界整理后行为等价；P2 再增加持久 submission、后台组合与新工具，按 §9.3 的首批出口验收。无法在 P1a 范围内解决的其他阶段问题单独列出，只处理确实阻断 P2 正确性的依赖，不默认为授权扩大到 P1b。
+P3a.1、P3r、P3n 的起点见 [P3a.0 可复用样例](implementation/collaboration-flow-simplification-p3a0.zh.md#可复用样例)。
 
-## 2. 最新实现判断
+## 2. 实现基础与调整范围
 
 ### 2.1 已有能力与实际缺口
 
 | 当前入口 | 已有能力 | 本方案调整 |
 | --- | --- | --- |
 | [`code_advance.go`](../internal/app/collaboration/code_advance.go)、[`code_next.go`](../internal/app/collaboration/code_next.go) | 普通 auto 子任务由后台推进；分类 native gates；准确下一责任方 | 收敛单项业务推进结构，复用这些判断，不再建设独立全阶段 guidance 引擎 |
-| [`collaboration_dispatch.go`](../internal/room/collaboration_dispatch.go) | 统一观察、候选派发、自动推进与退役 | 保留 Room 级任务图和公平预算；移出单项步骤选择细节 |
-| [`code_publication.go`](../internal/app/collaboration/code_publication.go)、[`code_review.go`](../internal/app/collaboration/code_review.go)、[`code_inputs.go`](../internal/app/collaboration/code_inputs.go) | 保存原发布／Review 意图，准确版本及引用恢复 | 将三项操作组成一个有恢复边界的交付步骤；原生操作回执继续唯一 |
+| [`collaboration_dispatch.go`](../internal/room/collaboration_dispatch.go) | 已统一通过 AdvanceCode 调度单项推进 | 保留 Room 级任务图和公平预算 |
+| [`code_publication.go`](../internal/app/collaboration/code_publication.go)、[`code_review.go`](../internal/app/collaboration/code_review.go)、[`code_inputs.go`](../internal/app/collaboration/code_inputs.go) | 保存原发布／Review 意图，准确版本及引用恢复 | P2 已组合为 submit_delivery，继续复用原生操作回执 |
 | [`code_transition.go`](../internal/app/collaboration/code_transition.go)、[`code_completion.go`](../internal/app/collaboration/code_completion.go) | 作者交接、原责任保留、安全完成及物理结清 | 从默认 Lead 工具编排中移走机械 submit／完成，保留底层协议 |
 | [`acceptance_inputs.go`](../internal/app/collaboration/acceptance_inputs.go)、[`collaboration_agent_view.go`](../internal/room/collaboration_agent_view.go) | subject 短引用、当前独立执行者恢复、当前／未决记录保留 | 直接复用；首批不再省略更多验收字段、不改证据合同 |
 | [`task_progress.go`](../internal/app/collaboration/task_progress.go)、[`collaboration_execution_guidance.go`](../internal/room/collaboration_execution_guidance.go) | Progress 与局部说明均为投影 | 投影解释原业务事实；不把 Progress、UI 文案或 guidance 当执行准入 |
@@ -200,7 +219,7 @@ P1b 承接 P1a 的边界，整理自动子任务、评审观察、交接、合�
 
 **P2 出口：** 正常 worker 从三个业务写命令降为一次交付提交；故障恢复不重发原生写入；有界历史、返工、暂停和重启可继续原意图；worker／公共指南相关段落／帮助／managed-code 已采用新业务入口，默认返回不再要求搬运中间引用。只增加一个 CLI 门面不算完成。该出口不依赖 P1b 或 P3a，首批到此验收并停止。
 
-## 6. P3a：服务承担 Lead 的机械交接与完成
+## 6. P3a 服务交接与收尾、P3r 恢复、P3n 指引与唤醒
 
 首批保留现有两类作者结论及独立结果结论。Lead 负责真实检查、处理原未验项、明确返工或通过；减少的是自己调用 finish 串接流程。
 
@@ -212,7 +231,11 @@ P1b 承接 P1a 的边界，整理自动子任务、评审观察、交接、合�
 
 后台在当前 auto 路径已拥有这些机械步骤的实现；strict 复用相应能力，但必须保留独立证据。不能把 strict 伪装成 auto、填 `automatic_delivery_id` 或虚构 acceptance。
 
-### 6.1 执行责任与授权
+### 6.1 P3a.0 冻结执行责任与下一步判断
+
+先固定四种组合。旧 strict 的技术结论与操作都由原 Lead 负责。普通 auto 继续使用冻结策略和作者报告。新 strict 与最终集成的交接、收尾由服务执行，依据来自真实独立验收。新旧 reviewed 合入都由 Lead 明确请求。不能用单个 `automatic` 布尔值同时表示是否独立验收和是否服务执行。
+
+沿用 [SavedCodeNext／CodeReviewNext](../internal/app/collaboration/code_next.go)，补齐交接前、合入结果验证和收尾的责任判断。优先处理控制、原未决操作和已保存意图。让 [Progress](../internal/app/collaboration/task_progress.go)、[guidance](../internal/room/collaboration_execution_guidance.go) 和通知消费同一业务判断，各自保留展示、可见性与投递职责。删除各处重复推导 ready 后谁 submit、结果 accepted 后谁 finish 的分支，保留非代码任务原路径。
 
 新行为采用新的冻结流程语义，通过外层 Definition 版本区分；新启动摘要说明“服务在已授权范围内按技术结论交接与收尾”。不靠运行时开关改变旧协作，也不解析角色文字决定是否自动推进。
 
@@ -220,7 +243,9 @@ P1b 承接 P1a 的边界，整理自动子任务、评审观察、交接、合�
 
 每次执行仍检查：结论属于当前 delivery／digest／epoch、作者或 merge_result subject 正确、独立验证角色有效、原未验项完整处理、控制／工具／执行责任允许。技术结论不授予合入权；最终目标授权与 native approval 保持原 owner。通知和卡片继续当前 Lead 沟通及有界兜底，不要求人另发“继续”。
 
-### 6.2 原结论、故障和提示词
+**出口**　同一快照可断言责任方、动作、原引用和等待原因。覆盖旧 strict、普通 auto、新 strict、最终集成，以及 auto 子任务已有 reviewed 原操作的情况。测试样例可供 P3r／P3n 使用。原执行行为保持，新版本仅用于内部测试。
+
+### 6.2 P3a.1 由 ready 推进作者交接
 
 保存结论后由服务唤醒原流程；客户端响应丢失时原 acceptance ID 返回原结果，不再新增结论。服务动作 ID 从确切 Assignment、delivery、acceptance 和动作派生；存在原 transition／finish 时复用其完整回执，不重新产生另一个动作。
 
@@ -228,9 +253,45 @@ P1b 承接 P1a 的边界，整理自动子任务、评审观察、交接、合�
 
 ready 仍仅授权交接，不能据此生成 accepted。交接后的准确版本或目标相关输入变化时，按原规则要求真实新证据；无变化时复用仍有效的检查，不要求重复跑测试。完成结论仍必须绑定原实际合入结果；后台不能将“已合入”升级成独立测试通过。
 
+**证据复用**　沿用 [acceptanceCandidateMatches](../internal/app/collaboration/code_acceptance.go) 和原检查记录。交接后向 Lead 展示仍适用于同一准确对象的检查、未验项及失效原因。目标相关输入改变时重验受影响的检查，作者候选改变时不得沿用原候选结论。证据不足时明确补验。保留独立 accepted 报告，不自动复制结论，不新增证据库。
+
+**出口**　Lead 保存 ready 后，服务按原责任结清作者并完成交接。即使 Lead 随即结束回合，交接也能继续。用已就绪和仍待原生门禁两个样例验证下一步。交接不得等待最终合入授权，也不得直接发起合入。
+
+### 6.3 P3a.2 由实际结果验收推进收尾
+
+只有与原 merge 回执和准确结果绑定的独立结果验收通过后，服务才能沿 [code_completion](../internal/app/collaboration/code_completion.go) 重新核验实际结果与目标包含关系，办理原生完成及本地结清。原生已完成而本地结清失败时，保留两项事实，禁止提前报告整体完成或释放归档名额。分别验证子任务依赖放行和最终集成的 CanArchive。
+
 新 Lead 指引只描述查任务、检查准确对象、报告结论／返工、明确 merge 和沟通；自动交接／收尾等待由返回事实表达。旧角色或人工重复提交旧 finish 时，若已有确切原完成回执，返回可核对的原结果或明确旧操作冲突，不发起第二次原生写入；不能把不同请求静默当成同一个请求成功。
 
-**P3a 出口：** strict／最终集成正常链不再要求 Lead 调用两次机械 finish；真实结论、合入请求、最终授权和结果验证保持。这是后续扩展批次的出口，不是 P0＋P1a＋P2 首批的前置条件。
+**P3a 核心出口**　每项新 strict／最终集成正常链省去两次 Lead finish。保留作者两次真实结论、显式 merge、最终授权及独立结果验证。P3r／P3n 接入后再验收完整旅程。
+
+### 6.4 P3r 原操作恢复与阻塞处理
+
+优先验证 [交接](../internal/app/collaboration/code_transition.go) 和 [收尾](../internal/app/collaboration/code_completion.go) 两处中断。先复现再修正，已有实现满足时保留测试即可。复用原 dispatcher、只读观察预算和通知兜底，不新增恢复调度器。
+
+| 已保存事实 | 恢复责任与动作 |
+| --- | --- |
+| planned，确认尚未发起写入 | 无在途执行者且恢复检查通过后，新服务动作按原 ID、原依据重新准入。旧 strict 指明原 Lead 如何恢复原请求，不能转交服务。正常在途期间只等待 |
+| pending／unknown | 只沿已授权的原核对路径检查。仍无法确认时保留阻塞并指明核对责任方，超时不代表未执行 |
+| 明确拒绝或 not_applied | 保留原拒绝原因，指出可修正的前提及原入口，不定时重发 |
+| 原生已完成，本地未结清 | 仅恢复原验证与结清，禁止再次关闭。缺少原 Session 结清证据时继续阻塞 |
+| 读取暂时失败或事实过期 | 沿现有轮询预算有界重试，保留业务步骤，预算耗尽转原提醒路径 |
+| 新鲜观察确认候选改变 | 区别于读取过期，停止沿旧依据推进，交 Lead 检查差异或正式返工。仅目标输入变化按 §6.2 处理 |
+
+**出口**　至少覆盖保存 planned 后重启、写入后响应丢失、原生完成后结清失败。断言每项原生操作至多一次、恢复后责任可见、暂停／停止／撤权不越过、旧 strict 不擅自接管。持久状态重构仍归 P4。
+
+### 6.5 P3n Agent 下一步与按需唤醒
+
+复用已有 Agent view、Progress.next、原正式输入和通知去重机制。默认结果给出当前 Assignment、责任方、动作及本步必需的准确引用或等待原因。区分 Assignment、delivery、acceptance 与原 operation ID。服务处理中明确无需 Agent 再写，保留查询完整回执的入口。同步新角色、公共指南、CLI 独立帮助和 managed-code；旧角色及旧执行仍可恢复原命令。
+
+| 变化 | 预期行为 |
+| --- | --- |
+| strict／最终交付就绪，或交接后首次可验收 | Lead 能取得当前对象及有效证据，上一回合已结束也能继续 |
+| 服务交接、结清中，门禁仍等待，或仅观察时间变化 | 不重复唤醒 Lead，不要求轮询或再次 finish |
+| 原生门禁解除、发现需返工或需人工授权 | 按当前责任方投递，同一业务事实去重，保留原授权卡片及有界兜底 |
+| 已完整结清 | 根据原沟通策略报告结果，普通 auto 子任务不新增 Lead 验收 |
+
+**出口**　验证重复刷新、通知丢失后补发、重启和 Agent 当前回合结束。需要行动时能收到一次有效输入，无变化时不启动额外回合。正常链无需人发送“继续”，真实授权与必要决策单独计数。
 
 ## 7. 可后置事项与投入触发条件
 
@@ -244,7 +305,7 @@ ready 仍仅授权交接，不能据此生成 accepted。交接后的准确版�
 
 目标是业务步骤不因临时来源读取失败被覆盖，控制意愿、维护健康与原操作结果分别表达。先核对 `Phase` 全部消费者：admission、CanArchive、dispatch、recover、scope recovery、ProjectProgress、UI、Session 恢复和旧快照。
 
-首选复用已有 ScopeFailure／RenewalFailure／ControlRevision 等事实调整判断；只有旧字段无法清晰表达时才修改持久结构，并同时移除被替代的 resume-phase／重复状态来源。保留旧业务快照的显式读取映射；不并存新旧两套长期业务状态。没有反复故障证据时不实施，不阻塞首批或 P1b＋P3a 扩展批次。
+首选复用已有 ScopeFailure／RenewalFailure／ControlRevision 等事实调整判断；只有旧字段无法清晰表达时才修改持久结构，并同时移除被替代的 resume-phase／重复状态来源。保留旧业务快照的显式读取映射；不并存新旧两套长期业务状态。没有反复故障证据时不实施，不阻塞首批或 P3v。
 
 ### P5：是否合并 ready 与 accepted
 
@@ -261,8 +322,10 @@ Scion 原生协议替换、多平台流程引擎、worker 池、持久全阶段 
 | P2 submission 与步骤 | execution、execution_format、code_inputs、code_publication、code_review、code_delivery、publishCodeAdmission | idUsed、clone、TurnFinished、历史／容量、恢复、停止／取消结清 |
 | P2 工具与返回 | collaboration_cli、collaboration_execution、code input、agent view、HTTP 路由 | 独立 help、角色、公共 guide、managed-code、UI 人类完整投影 |
 | P3a reviewed 交接／收尾 | code_basis、acceptance、code_transition、code_completion、code policy／Definition 格式 | 冻结启动摘要、旧快照路由、exact subject、final authorization、CanArchive |
+| P3r 原操作恢复 | code_preparation、code_transition、code_completion、原只读核对入口 | SavedCodeNext、恢复指引、阻塞提醒 |
+| P3n 指引与按需唤醒 | task_progress、collaboration_agent_view、collaboration_execution_guidance、collaboration_execution | Room 正式输入、通知兜底、角色、CLI 帮助、managed-code |
 
-兼容原则：P1a 不变更格式和行为；P2 只对新执行使用新 submission 格式，旧执行保留原路径；后续 P1b 不新增格式或改变已实现步骤语义；P3a 再为新协作冻结新的交接／收尾语义。P0 已固定当前 Definition v3／CodePolicy v2／Execution v1—v3：P2 分配 Execution v4，P3a 分配 Definition v4／Execution v5，具体兼容消费者见 [P0 格式边界](implementation/collaboration-flow-simplification-p0.zh.md#4-当前格式与后续版本分配)。P2 已启用 Execution v4；P3a 的版本仍为后续分配，实施前须重新核对是否被占用。不能以“缺字段默认新行为”解释历史记录，也不能在 P3a 尚未完成时用新语义提前放行启动。
+兼容原则：P1a 不变更格式和行为；P2 只对新执行使用新 submission 格式，旧执行保留原路径；后续 P1b 不新增格式或改变已实现步骤语义；P3a 再为新协作冻结新的交接／收尾语义。P0 已固定当前 Definition v3／CodePolicy v2／Execution v1—v3：P2 分配 Execution v4，P3a 分配 Definition v4／Execution v5，具体兼容消费者见 [P0 格式边界](implementation/collaboration-flow-simplification-p0.zh.md#4-当前格式与后续版本分配)。P2 已启用 Execution v4；P3a.0 已核对并在核心内部保留 Definition v4／Execution v5，P3v 联调时已为新建代码 Room 启用 Definition v4／Execution v5，配置外层版本为 6。旧配置 v5 仍按 Definition v3／Execution v4 创建后续任务。不能以“缺字段默认新行为”解释历史记录，也不能在 P3a 尚未完成时用新语义提前放行启动。
 
 冻结角色和已恢复 Session 不重写、不强制轮换。新角色使用新入口，旧角色可继续已承诺的原命令与回执恢复；这是一层有边界的协议适配，不保留两套底层编排。阶段记录列明哪些旧入口仍有消费者，只有确认无旧请求／活跃消费者需要时才移除，不为了缩小命令数字破坏恢复。
 
@@ -286,6 +349,8 @@ Scion 原生协议替换、多平台流程引擎、worker 池、持久全阶段 
 | P2 分步故障 | 每个保存／调用边界中断：发布前、发布响应丢失、发布成功后、Review 响应丢失、delivery 保存前后；不会第二次写入、不会选 latest、不误报成功 |
 | 并发与容量 | 相同 submission 并发、不同 submission 冲突、旧命令／原生编码写入交错、暂停／停止／end、工具撤权、责任丢失、输入／Session 未结清；当前提交工具不自等待、TurnFinished 不重启 worker；bounded history 和旧格式拒绝 |
 | P3a 正常与拒绝 | valid ready 自动交接，accepted 作者版本不当结果结论，真实结果结论自动收尾；陈旧／不完整／错误成员结论均不推进；暂停／撤权／未知不越过 |
+| P3r 恢复 | §6.4 各切点、旧 strict 原请求恢复、候选变化与临时过期分别处理 |
+| P3n 消费者 | 同一快照的推进、进度、指引与通知一致，验证必要唤醒、重复抑制、有效检查复用及失效重验 |
 | 既有边界 | 依赖 exact version／实际结果包含、共享目标合入协调、not_planned、归档名额；问题可见性、原授权、提醒兜底和来源 end/delete |
 | 历史消费者 | 旧 Definition／Execution、旧角色与自定义角色、原 ID／原 revision 恢复；新格式旧程序拒绝，不隐式迁移 |
 
@@ -297,12 +362,20 @@ Scion 原生协议替换、多平台流程引擎、worker 池、持久全阶段 
 
 首批验收必须包含工具入参／默认返回及 worker、公共指南相关段落、独立帮助和 managed-code 的实际采用。Lead 仍沿原验收／merge／finish 链工作；不以 Lead 自动交接／收尾、全流程重排或后续扩展旅程作为首批通过条件。首批达到上述出口即可以停止，报告实得收益和未覆盖项。
 
-**后续 P1b＋P3a：** 完成对应推进等价性与服务 reviewed 交接／收尾测试，至少一条真实 Lead 作者验收、显式 merge、实际结果验收和服务收尾轨迹。定向受控平台先验证协议使用，真实 Scion／Hub 再验证平台组合，证据分别声明。
+#### P3v 扩展联合验收
 
-扩展批次最后在同一冻结候选上各跑一条 auto 和 lead_review 代表旅程，每条包含两个有重叠执行的子任务、一项最终集成；strict 返工保留原身份／Review，最终授权与实际合入结果验证完整。选取一个分步响应丢失或重启恢复场景，其余故障由确定性测试覆盖，不要求每个异常都重跑完整模型旅程。该要求用于 P3a 扩展批次，不倒挂为首批 P2 的前置。
+**已通过**　同一冻结构建的真实 DSH 与隔离 Scion／Hub 两条旅程均完成。strict 发生 DSH 内部等待误用及自动 Session 轮换。运行中崩溃的原 Session 结清、配对成本收益仍未证明。详见 [P3v 实施记录](implementation/collaboration-flow-simplification-p3v.zh.md)。
+
+**进入条件**　P3a.2、P3r、P3n 均达到 §6 对应出口。先联调新旧执行兼容性、控制与恢复路径，核对推进、进度、指引和通知一致后，再用同一冻结构建并行验证两条隔离旅程。
+
+**验收范围**　完成对应推进等价性与服务 reviewed 交接／收尾测试，至少一条真实 Lead 作者验收、显式 merge、实际结果验收和服务收尾轨迹。定向受控平台先验证协议使用，真实 Scion／Hub 再验证平台组合，证据分别声明。
+
+使用真实 DSH 与 Scion／Hub 分别跑一条 auto 和一条 lead_review 代表旅程，每条包含两个有重叠执行的子任务、一项最终集成；strict 返工保留原身份／Review，最终授权与实际合入结果验证完整。选取一个分步响应丢失或重启恢复场景，其余故障由确定性测试覆盖，不要求每个异常都重跑完整模型旅程。该要求用于 P3v，不倒挂为首批 P2 的前置。
 
 正常关闭后的重启与运行中崩溃恢复分别记录。既有 DSH 原 Session 结清出口未证明时保持该限制，不能通过新流程补造 settled 证据或静默换 Session。真实平台、浏览器、安装包、Linux／多用户和日常部署各自声明覆盖范围；默认使用隔离实例并保留现有 Mac／Linux 服务。
 
 验收同时检查：正常路径业务写调用是否实际减少、错误 ID／重复 finish／未修正拒绝是否减少，以及帮助、查询、完整参数／结果和实际 provider usage。未知写入重放、授权越界和伪造技术结论任一出现即不通过。成本收益无配对证据时如实保留“未证明”，不以继续采样凑成功。
 
-**停止点：** 第一批 P0＋P1a＋P2 达到本节首批出口即结束；用户决定继续后，才进入 P1b＋P3a 并按扩展出口验收。P3b、P4、P5 只有具名失败或维护成本证明其收益时再立项；不以“完整统一架构”要求继续扩建。
+按旅程记录有效业务写入、实际工具与展开命令、help／status、拒绝与原请求恢复、重复执行的检查及原因、无有效行动的唤醒、人工催办、总耗时和可得 usage。依据原 journal 和回执逐项核对，区分必要重验与无变化重跑、真实授权与人工催办。缺少配对样本时只报告本次实测和协议变化。
+
+**P3v 停止点**　未覆盖的真实环境或恢复场景单列，不用组件通过替代。通过后停止，P3b、P4、P5 按 §7 的实际证据另行决定。

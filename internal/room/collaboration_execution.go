@@ -374,10 +374,7 @@ func (m *roomManager) startCollaborationExecution(req collaborationExecutionRequ
 		return collaboration.ExecutionView{}, e
 	}
 	rt := m.reserveRuntimeLocked(req.RoomIdentity)
-	record := collaboration.Execution{Version: 1, ControlRevision: 1, Initiator: req.Caller.ID, Assignment: selected.Assignment, StartID: req.OperationID, JournalRevision: req.ExpectedRevision, Revision: 1, Phase: "reserved", Baseline: baseline, Dependencies: req.Dependencies}
-	if d.CodePolicy != nil && d.Version == collaboration.CodeDefinitionVersion {
-		record.Version = 4
-	}
+	record := collaboration.Execution{Version: d.InitialExecutionVersion(), ControlRevision: 1, Initiator: req.Caller.ID, Assignment: selected.Assignment, StartID: req.OperationID, JournalRevision: req.ExpectedRevision, Revision: 1, Phase: "reserved", Baseline: baseline, Dependencies: req.Dependencies}
 	if len(constraints.Revisions) > 0 {
 		latest := constraints.Revisions[len(constraints.Revisions)-1]
 		record.Constraints = latest.Source.Text
@@ -700,12 +697,13 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 	default:
 		e = ErrRequest
 	}
-	if action == "submit_delivery" || action == "delivery" || action == "finish" || action == "stop" || action == "reconcile" || action == "continue" || action == "pause" || action == "authorize_final" {
+	record := runner.Snapshot()
+	wakeReviewed := action == "acceptance" && e == nil && runner.ReviewedServiceNext(record) != nil
+	if wakeReviewed || action == "submit_delivery" || action == "delivery" || action == "finish" || action == "stop" || action == "reconcile" || action == "continue" || action == "pause" || action == "authorize_final" {
 		m.mu.Lock()
 		m.startCollaborationDispatchLocked(req.RoomIdentity)
 		m.mu.Unlock()
 	}
-	record := runner.Snapshot()
 	if e != nil {
 		return record.View(), collaborationDiagnostic(e)
 	}
@@ -955,7 +953,15 @@ func (s *service) collaborationDeliveryReady(ctx context.Context, d collaboratio
 	if mode == collaboration.SubtaskMergeAuto {
 		return nil // The dispatcher owns normal automatic delivery, never Lead input.
 	}
-	_, err := callRoomWrite[PostReceipt](ctx, s.room, AppendRoomEvent{RoomIdentity: v.Assignment.Worker.RoomIdentity, Event: RoomEvent{ID: collaborationDerivedID("delivery", v.DeliveryID, v.Assignment.ID), Kind: "delivery_ready", OperationID: v.DeliveryID, ResultVersion: 1, ResultRef: "assignment:" + v.Assignment.ID, Targets: []string{d.Lead.MembershipID}, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: "Assignment delivery saved; remote versions and technical acceptance are still pending.", CreatedAt: v.DeliveryAt})
+	summary := "Assignment delivery saved; remote versions and technical acceptance are still pending."
+	if v.ServiceReviewed(d) {
+		n := v.CodeReviewNext(d, time.Now())
+		if n == nil || n.Owner != "lead" || n.Action != "verify_delivery" || v.Phase != "delivery_ready" || n.OperationID != "" {
+			return nil
+		}
+		summary = fmt.Sprintf("Assignment %s · verify_delivery. Inspect delivery %s and independently verify the exact author candidate.", v.Assignment.ID, v.DeliveryID)
+	}
+	_, err := callRoomWrite[PostReceipt](ctx, s.room, AppendRoomEvent{RoomIdentity: v.Assignment.Worker.RoomIdentity, Event: RoomEvent{ID: collaborationDerivedID("delivery", v.DeliveryID, v.Assignment.ID), Kind: "delivery_ready", OperationID: v.DeliveryID, ResultVersion: 1, ResultRef: "assignment:" + v.Assignment.ID, Targets: []string{d.Lead.MembershipID}, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: summary, CreatedAt: v.DeliveryAt})
 	return err
 }
 
@@ -969,8 +975,13 @@ func (s *service) collaborationExecutionAttention(ctx context.Context, d collabo
 			}
 		}
 		if n := v.CodeReviewNext(d, time.Now()); n != nil {
+			// The dispatcher publishes reviewed Lead actions from Progress.next.
+			// Human notices retain their original authorization and fallback path.
+			if v.ServiceReviewed(d) && (n.Owner != "operator" || n.Action == "authorize_final_merge" || n.Action == "reconcile") {
+				return nil
+			}
 			switch n.Action {
-			case "await_native_checks", "await_native_approval", "await_settlement", "authorize_final_merge":
+			case "reviewed_submit", "reviewed_finish", "await_native_checks", "await_native_approval", "await_settlement", "authorize_final_merge":
 				return nil
 			}
 		}
@@ -983,9 +994,13 @@ func (s *service) collaborationExecutionAttention(ctx context.Context, d collabo
 		}
 	}
 	mode, _ := d.EffectiveCodeMergeMode(v.Assignment.Task)
-	if mode == collaboration.SubtaskMergeAuto && v.Delivery != nil {
+	if v.Delivery != nil && (mode == collaboration.SubtaskMergeAuto || v.RecoveryFailure != nil || v.SavedCodeNext() != nil || len(v.CodeTransitions) > 0) {
 		// Stable original business facts, not observation time or poll revision.
-		alert = fmt.Sprintf("automatic:%s:%s:%s:%s:%d", v.DeliveryID, v.FinishID, v.PendingID, v.Error, len(v.CodeMerges))
+		kind := "automatic"
+		if mode != collaboration.SubtaskMergeAuto {
+			kind = "recovery"
+		}
+		alert = fmt.Sprintf("%s:%s:%s:%s:%s:%d", kind, v.DeliveryID, v.FinishID, v.PendingID, v.Error, len(v.CodeMerges))
 		if n := v.CodeReviewNext(d, time.Now()); n != nil {
 			alert += fmt.Sprintf(":%s:%q", n.Action, n.Reasons)
 		}

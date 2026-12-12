@@ -66,12 +66,16 @@ review_request_id and the actual checked commit; merge_result uses its exact
 merge_request_id and checked result commit. Author checks with target_input=true
 retain the complete actual subject.snapshot/version. Own independent_execution
 omits executor; external reports retain their source/executor. Read
-finish --help for Review handoff/completion, request_changes --help for rework,
+finish --help only for caller-owned handoff/completion, request_changes --help for rework,
 and merge --help for an authorized merge. Accepted author code is not accepted
 merge-result code; independently check the actual merge result before completion.
 After accepted author verification and settlement, follow the saved next step
-through managed merge. After saving ready_for_review, use finish with action=submit
-and that conclusion to perform handoff; this does not need final-target permission.
+through managed merge. After ready_for_review or result acceptance, leave
+service-owned steps to the backend. End the turn without polling or calling
+finish. Resume on the Assignment event using current guidance.action. Reuse
+only applicable handoff_evidence checks with their original sources and
+executors. Recheck affected inputs and resolve pending items. Only for Lead-owned handoff use finish
+with action=submit. Handoff needs no final-target permission.
 ready_for_review only authorizes handoff: after handoff,
 save an actual accepted author conclusion before waiting for final authorization.
 The final authorization card requires that conclusion and author settlement;

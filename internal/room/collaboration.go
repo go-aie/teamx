@@ -75,6 +75,10 @@ func validateCollaborationConfig(e roomIndexEntry, c managedRoomConfig) error {
 		expectedFormat = codeCollaborationConfigVersion
 		if x.Definition.Version == 2 && x.Definition.CodePolicy.Version == 1 {
 			expectedFormat = legacyCodeCollaborationConfigVersion
+		} else if x.Definition.Version == collaboration.LeadFinishDefinitionVersion {
+			expectedFormat = leadFinishConfigVersion
+		} else if x.Definition.Version != collaboration.CodeDefinitionVersion {
+			return ErrVersion
 		}
 		access := x.Definition.CodePolicy.Bindings.Task.Access
 		accountMatches = x.Request.PlatformID == access.PlatformID && x.Request.PlatformVersion == access.PlatformVersion

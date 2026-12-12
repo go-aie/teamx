@@ -83,6 +83,9 @@ func (r *Runner) inspectCodeResult(ctx context.Context, e Execution) error {
 	if err != nil {
 		return err
 	}
+	if !freshCode(observed.ObservedAt) {
+		return codeapi.ErrUnavailable
+	}
 	if err = r.checkMergeResult(ctx, *m, observed); err != nil {
 		return err
 	}
@@ -124,7 +127,10 @@ func (r *Runner) inspectCodeResult(ctx context.Context, e Execution) error {
 	if err != nil {
 		return err
 	}
-	if branch.Head.Branch != m.Request.Expected.Target.Branch || branch.Head.Version.Repository != m.Bindings.Repository.Repository || !codeText(branch.Head.Version.ID) || !freshCode(branch.ObservedAt) {
+	if !freshCode(branch.ObservedAt) {
+		return codeapi.ErrUnavailable
+	}
+	if branch.Head.Branch != m.Request.Expected.Target.Branch || branch.Head.Version.Repository != m.Bindings.Repository.Repository || !codeText(branch.Head.Version.ID) {
 		return codeapi.ErrConflict
 	}
 	// Both the immutable result and the current authorized target must retain all
@@ -134,7 +140,10 @@ func (r *Runner) inspectCodeResult(ctx context.Context, e Execution) error {
 		if err != nil {
 			return err
 		}
-		if proof.Version != version || !reflect.DeepEqual(proof.Required, required) || !proof.Contains || !freshCode(proof.ObservedAt) {
+		if !freshCode(proof.ObservedAt) {
+			return codeapi.ErrUnavailable
+		}
+		if proof.Version != version || !reflect.DeepEqual(proof.Required, required) || !proof.Contains {
 			return codeapi.ErrConflict
 		}
 	}

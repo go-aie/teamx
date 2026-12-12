@@ -1,0 +1,153 @@
+package collaboration
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+)
+
+func TestReviewedServiceCompletion(t *testing.T) {
+	for _, scenario := range []string{"strict", "final", "target-changed", "strict-cleanup", "final-cleanup"} {
+		t.Run(scenario, func(t *testing.T) {
+			final := scenario == "final" || scenario == "final-cleanup"
+			cleanup := scenario == "strict-cleanup" || scenario == "final-cleanup"
+			var h *preparationHarness
+			var v *mergeReviews
+			var c *completionAuthority
+			if final {
+				h, v = finalReviewFixture(t)
+				c = &completionAuthority{Authority: h.r.host.Code.Authority, h: h}
+				h.r.host.Code.Authority = c
+				h.r.host.Code.Closure.SafeTaskCompletion = true
+				h.r.facts = &completionFacts{h.f, c}
+				h.r.definition.CodePolicy.Authorization.MergeFinal = false
+			} else {
+				var input DeliveryReferences
+				h, _, v, c, input = automaticFixture(t)
+				h.r.definition.CodePolicy.SubtaskMergeMode = SubtaskMergeLeadReview
+				deliverAutomatic(t, h, input)
+			}
+			r := h.r
+			r.mu.Lock()
+			r.definition.Version, r.record.Version = CodeDefinitionVersion, reviewedExecutionVersion
+			r.host.CheckTechnical = func() error { return nil }
+			r.mu.Unlock()
+			acceptCodeFixture(t, h, "ready", "ready_for_review")
+			if err := r.AdvanceCode(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			acceptCodeFixture(t, h, "author", "accepted")
+			if err := r.AdvanceCode(t.Context()); err != nil || v.writes.Load() != 0 {
+				t.Fatal("implicit merge", err)
+			}
+			in := MergeInput{DeliveryID: r.Snapshot().DeliveryID, AcceptanceID: "author"}
+			if final {
+				if err := runMerge(t, h, in); err == nil || v.writes.Load() != 0 {
+					t.Fatal("missing final authorization")
+				}
+				if err := r.AuthorizeFinalMerge(t.Context(), "grant", r.definition.CodePolicy.Authorization.HumanID, r.Snapshot().Revision, r.definition.Source, 42); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := runMerge(t, h, in); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.AdvanceCode(t.Context()); err != nil || c.writes.Load() != 0 || r.Snapshot().CodeCompletion != nil {
+				t.Fatal("author verdict used for result", err)
+			}
+			report := resultAcceptance(t, h)
+			revision := r.Snapshot().Revision
+			save := func() error { return r.Accept(t.Context(), "result", codeReviewer(h), revision, report) }
+			if err := save(); err != nil {
+				t.Fatal(err)
+			}
+			e := r.Snapshot()
+			if n := r.ReviewedServiceNext(e); n == nil || n.Action != "reviewed_finish" || e.CodeCompletion != nil || e.CanArchive() || c.writes.Load() != 0 {
+				t.Fatal(n)
+			}
+			for name, change := range map[string]func(*Acceptance){
+				"result":   func(a *Acceptance) { a.Subject.Version.ID = "other" },
+				"merge":    func(a *Acceptance) { a.Subject.MergeRequestID = "other" },
+				"checks":   func(a *Acceptance) { a.Checks = nil },
+				"reviewer": func(a *Acceptance) { a.Verifier.MembershipID = "other" },
+				"epoch":    func(a *Acceptance) { a.Epoch++ },
+			} {
+				bad := cloneExecution(e)
+				change(&bad.Acceptances[len(bad.Acceptances)-1])
+				if r.ReviewedServiceNext(bad) != nil {
+					t.Fatal("invalid result evidence", name)
+				}
+			}
+			wrongMerge := cloneExecution(e)
+			wrongMerge.CodeMerges[0].Request.Expected.Token = "replaced"
+			if r.ReviewedServiceNext(wrongMerge) != nil {
+				t.Fatal("receipt does not match original merge request")
+			}
+			id := e.codeActionID("result", string(taskapi.CloseCompleted))
+			if scenario == "target-changed" {
+				repo := r.host.Code.Repository.(*mergeRepository)
+				repo.badProof = true
+				if err := r.AdvanceCode(t.Context()); err == nil || c.writes.Load() != 0 || r.Snapshot().FinishID != id {
+					t.Fatal("missing target containment", err)
+				}
+				return
+			}
+			child := taskapi.Task{Relations: []taskapi.Relation{{Kind: "blocked_by", Target: &e.Assignment.Task, State: taskapi.Completed}}}
+			deps := func(e Execution) error {
+				scope, err := r.facts.ReadScope(t.Context(), taskapi.Scope{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = CompletedCodeDependencies(r.definition, child, scope, []Execution{e})
+				return err
+			}
+			if cleanup {
+				r.host.CloseWork = func(context.Context) error { return taskapi.ErrUnavailable }
+				if err := r.AdvanceCode(t.Context()); !errors.Is(err, taskapi.ErrUnavailable) {
+					t.Fatal(err)
+				}
+				e = r.Snapshot()
+				if !e.completionView().SourceCompleted || e.LocalSettled || e.BusinessCompleted() || e.CanArchive() || e.FinishReceipts[id].Done || !final && deps(e) == nil {
+					t.Fatal(e.completionView())
+				}
+				if n := e.CodeReviewNext(r.definition, time.Now()); n == nil || n.Owner != "service" || n.OperationID != id {
+					t.Fatal(n)
+				}
+				r.host.CloseWork = nil
+			}
+			if err := r.AdvanceCode(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := save(); err != nil {
+				t.Fatal(err)
+			}
+			for _, op := range []string{id, "old-client"} {
+				if err := r.Finish(t.Context(), op, codeReviewer(h), taskapi.CloseCompleted, e.DeliveryID, "result"); !errors.Is(err, taskapi.ErrConflict) {
+					t.Fatal(err)
+				}
+			}
+			if err := r.AdvanceCode(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			e = r.Snapshot()
+			f := e.FinishReceipts[id]
+			if len(e.Acceptances) != 3 || len(e.FinishReceipts) != 2 || v.writes.Load() != 1 || c.writes.Load() != 1 || cleanup && c.reads.Load() == 0 {
+				t.Fatal("unexpected report, receipt or native call count", len(e.Acceptances), len(e.FinishReceipts), v.writes.Load(), c.writes.Load(), c.reads.Load())
+			}
+			if !e.CanArchive() || !e.completedCodeBasis(r.definition) || e.ValidateFormat() != nil || e.validateCodePolicyFormat(r.definition) != nil {
+				t.Fatal(e.Phase, e.ValidateFormat(), f)
+			}
+			if !final {
+				if err := deps(e); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !f.Done || !f.ResultVerified || f.By != "" || f.Basis.Actor != "service" || f.AcceptanceID != "result" || f.Basis.MergeRequestID != "merge-one" || f.Basis.Result != report.Subject.Version {
+				t.Fatal(f)
+			}
+		})
+	}
+}

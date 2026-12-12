@@ -47,7 +47,7 @@ func TestCodeNextStrictProgress(t *testing.T) {
 		{"observation old", func(_ *ProgressInput, e *Execution) {
 			e.CodeReviewObservation.Snapshot.ObservedAt = e.CodeReviewObservation.Snapshot.ObservedAt.Add(-time.Minute)
 		}, "external", "refresh_source", "source_stale"},
-		{"different candidate", func(_ *ProgressInput, e *Execution) { e.CodeReviewObservation.Snapshot.Token = "other" }, "external", "refresh_source", "source_stale"},
+		{"different candidate", func(_ *ProgressInput, e *Execution) { e.CodeReviewObservation.Snapshot.Token = "other" }, "lead", "request_changes", "candidate_changed"},
 		{"target-dependent acceptance expired", func(_ *ProgressInput, e *Execution) {
 			e.Acceptances[0].Checks[0].TargetInput = true
 			e.CodeReviewObservation.Snapshot.Target.Version.ID = "new-target-input"

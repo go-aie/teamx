@@ -15,6 +15,10 @@ func compactCollaborationExecution(v collaboration.ExecutionView, operation stri
 		return len(v.DeliverySubmissions) + len(v.DeliveryVersions) + len(v.Acceptances) + len(v.Publications) + len(v.CodeReviews) + len(v.CodeMerges) + len(v.TechnicalRequests) + len(v.FinishReceipts)
 	}
 	before := count(v)
+	var refs collaboration.CodeReferences
+	if v.Guidance != nil {
+		refs = v.Guidance.CodeReferences
+	}
 	v.DeliverySubmissions = slices.DeleteFunc(slices.Clone(v.DeliverySubmissions), func(s collaboration.DeliverySubmissionView) bool {
 		return s.ID != operation && s.ID != v.DeliveryID && (s.State == "delivered" || s.State == "not_applied")
 	})
@@ -26,7 +30,7 @@ func compactCollaborationExecution(v collaboration.ExecutionView, operation stri
 		return d.ID != v.DeliveryID && d.ID != operation
 	})
 	v.Acceptances = slices.DeleteFunc(slices.Clone(v.Acceptances), func(a collaboration.Acceptance) bool {
-		return a.ID != v.CurrentAcceptanceID && a.ID != operation
+		return a.ID != refs.AcceptanceID && a.ID != v.CurrentAcceptanceID && a.ID != operation && (v.HandoffEvidence == nil || a.ID != v.HandoffEvidence.AcceptanceID)
 	})
 	v.Publications = slices.DeleteFunc(slices.Clone(v.Publications), func(p collaboration.PublicationView) bool {
 		last := v.Publications[len(v.Publications)-1].RequestID
@@ -34,7 +38,7 @@ func compactCollaborationExecution(v collaboration.ExecutionView, operation stri
 	})
 	v.CodeReviews = slices.DeleteFunc(slices.Clone(v.CodeReviews), func(r collaboration.ReviewView) bool {
 		last := v.CodeReviews[len(v.CodeReviews)-1].RequestID
-		return r.RequestID != operation && r.PublicationID != publication && r.RequestID != last && (r.State == "not_applied" || r.State == "saved" && r.Snapshot != nil)
+		return r.RequestID != refs.ReviewRequestID && r.RequestID != operation && r.PublicationID != publication && r.RequestID != last && (r.State == "not_applied" || r.State == "saved" && r.Snapshot != nil)
 	})
 	resultMerge := ""
 	for _, a := range v.Acceptances {
@@ -44,7 +48,7 @@ func compactCollaborationExecution(v collaboration.ExecutionView, operation stri
 	}
 	v.CodeMerges = slices.DeleteFunc(slices.Clone(v.CodeMerges), func(m collaboration.MergeView) bool {
 		last := v.CodeMerges[len(v.CodeMerges)-1].RequestID
-		return m.RequestID != operation && m.RequestID != resultMerge && m.RequestID != last && (m.State == codeapi.MergeRejected || m.State == codeapi.MergeApplied && m.Receipt != nil && m.Receipt.Result != nil)
+		return m.RequestID != refs.MergeRequestID && m.RequestID != operation && m.RequestID != resultMerge && m.RequestID != last && (m.State == codeapi.MergeRejected || m.State == codeapi.MergeApplied && m.Receipt != nil && m.Receipt.Result != nil)
 	})
 	v.TechnicalRequests = slices.DeleteFunc(slices.Clone(v.TechnicalRequests), func(r collaboration.TechnicalRequest) bool {
 		return r.ID != v.TechnicalID && r.ID != operation && r.Seq != 0
@@ -52,7 +56,7 @@ func compactCollaborationExecution(v collaboration.ExecutionView, operation stri
 	if v.FinishReceipts != nil {
 		receipts := make(map[string]collaboration.FinishReceipt)
 		for id, r := range v.FinishReceipts {
-			if id == operation || r.DeliveryID == v.DeliveryID || !r.Done && !r.Superseded {
+			if id == refs.OperationID || id == operation || r.DeliveryID == v.DeliveryID || !r.Done && !r.Superseded {
 				receipts[id] = r
 			}
 		}

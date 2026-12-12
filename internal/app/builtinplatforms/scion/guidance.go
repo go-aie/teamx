@@ -66,7 +66,7 @@ func managedNativeHelp(path []string, entry string) string {
 			}
 		}
 	case "land", "push":
-		next = "Worker: use collaboration submit_delivery --help with the exact authored version and evidence, then end the turn."
+		next = "Worker: use collaboration submit_delivery --help with the exact authored version and evidence, then end the turn. For a saved legacy publication, see collaboration publish --help and preserve the original request."
 	case "branch":
 		next = "The original preparation owns the fixed task branch; do not create/move its pointer. Worker delivery uses collaboration submit_delivery --help; legacy requests retain publish --help."
 	case "issue":

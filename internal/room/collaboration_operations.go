@@ -76,7 +76,8 @@ func (m *roomManager) collaborationOperationViews(base collaborationView, progre
 		}
 		kind, handler, status := "", "operator", "pending"
 		switch {
-		case p.Next.Action == "authorize_final_merge" || p.Task == d.Integration && e.FinalAuthorization != nil:
+		// A prior human grant cannot hide a new platform or operator action.
+		case p.Next.Action == "authorize_final_merge" || p.Task == d.Integration && e.FinalAuthorization != nil && p.Next.Action != "reconcile" && p.Next.Action != "await_native_approval":
 			kind, handler = "final_authorization", "original_user"
 			if p.Next.Action != "authorize_final_merge" && e.FinalAuthorization != nil {
 				// Match the saved receipt's identity for display only. This is
@@ -229,6 +230,9 @@ func (m *roomManager) collaborationOperationViews(base collaborationView, progre
 				}
 			}
 			status := "stale"
+			if n.Kind == "final_authorization" && e.FinalAuthorization != nil && e.FinalAuthorization.Matches(*d, e.Assignment.ID) {
+				status = "resolved"
+			}
 			if n.Kind == "native_approval" && p.Code != nil && p.Code.Observation != nil && b.Review != nil && p.Code.Observation.Snapshot.SameCandidate(*b.Review) && !p.Freshness.Stale {
 				approval := p.Code.Observation.BlockReason == codeapi.NativeApprovalRequired
 				for _, g := range p.Code.Observation.Gates {

@@ -8,28 +8,211 @@ import (
 )
 
 // CodeNext is a read-only explanation of the frozen code workflow.
-// It grants no admission. Controls and unresolved original writes take priority
-// in its callers; the actual write entry points still recheck every prerequisite.
+// It grants no admission. Room-wide controls and visibility remain with the
+// host. OperationID denotes a saved operation, never an acceptance to act on.
 type CodeNext struct {
-	Owner, Action, OperationID string
-	Reasons                    []string
+	Owner, Action, OperationID                                string
+	DeliveryID, AcceptanceID, ReviewRequestID, MergeRequestID string
+	Reasons                                                   []string
+}
+
+// CodeReferences keeps evidence separate from an original operation to recover.
+type CodeReferences struct {
+	DeliveryID      string `json:"delivery_id,omitempty"`
+	AcceptanceID    string `json:"acceptance_id,omitempty"`
+	ReviewRequestID string `json:"review_request_id,omitempty"`
+	MergeRequestID  string `json:"merge_request_id,omitempty"`
+	OperationID     string `json:"operation_id,omitempty"`
+}
+
+func (n CodeNext) References() CodeReferences {
+	return CodeReferences{DeliveryID: n.DeliveryID, AcceptanceID: n.AcceptanceID, ReviewRequestID: n.ReviewRequestID, MergeRequestID: n.MergeRequestID, OperationID: n.OperationID}
+}
+
+// SavedCodeNext identifies the original handoff or completion owner before
+// considering any new action. A planned request retains its original ID.
+func (e Execution) SavedCodeNext() *CodeNext {
+	n := e.savedCodeOperation()
+	if n == nil {
+		return nil
+	}
+	if f, ok := e.FinishReceipts[n.OperationID]; ok {
+		n.DeliveryID, n.AcceptanceID = f.DeliveryID, f.AcceptanceID
+	}
+	if c := e.CodeCompletion; c != nil && string(c.Request.RequestID) == n.OperationID {
+		n.MergeRequestID = c.Request.Merge.RequestID
+	}
+	return n
+}
+
+func (e Execution) savedCodeOperation() *CodeNext {
+	for _, v := range e.CodeTransitions {
+		id := string(v.Request.RequestID)
+		if v.State == "pending" {
+			return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: id, Reasons: []string{"write_outcome_unknown"}}
+		}
+		if v.State == "not_applied" && id != "" && id == e.FinishID {
+			if v.Failure != nil && !e.FinishReceipts[id].NativeStarted {
+				switch v.Failure.Reason {
+				case "candidate_changed":
+					return &CodeNext{Owner: "lead", Action: "request_changes", OperationID: id, Reasons: []string{v.Failure.Reason}}
+				case "target_input_changed":
+					return &CodeNext{Owner: "lead", Action: "verify_delivery", OperationID: id, Reasons: []string{v.Failure.Reason}}
+				}
+			}
+			return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: id, Reasons: []string{"transition_not_applied"}}
+		}
+		if v.State == "planned" {
+			f := e.FinishReceipts[id]
+			if id != "" && id == e.FinishID && f.Action == taskapi.Submit && (f.Basis.Kind == "reviewed" || e.Version == 1) {
+				if f.Basis.Actor == "service" && e.Version == reviewedExecutionVersion {
+					return &CodeNext{Owner: "service", Action: "reviewed_submit", OperationID: id, Reasons: []string{"transition_planned"}}
+				}
+				return &CodeNext{Owner: "lead", Action: "await_transition", OperationID: id, Reasons: []string{"transition_planned"}}
+			}
+			if id != "" && id == e.FinishID && f.Basis.Kind == "automatic" && f.Action == taskapi.Submit {
+				return &CodeNext{Owner: "service", Action: "automatic_submit", OperationID: id}
+			}
+			return &CodeNext{Owner: "none", Action: "await_transition", OperationID: id}
+		}
+	}
+	c := e.CodeCompletion
+	if c == nil || e.BusinessCompleted() {
+		return nil
+	}
+	id := string(c.Request.RequestID)
+	if c.State == "pending" || c.State == "not_applied" {
+		reason := "write_outcome_unknown"
+		if c.State == "not_applied" {
+			reason = "completion_not_applied"
+		}
+		return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: id, Reasons: []string{reason}}
+	}
+	if e.Version == reviewedExecutionVersion && e.FinishReceipts[id].Basis.Actor == "service" {
+		reason := "completion_planned"
+		if c.State == "applied" {
+			reason = "settlement_pending"
+		}
+		return &CodeNext{Owner: "service", Action: "reviewed_finish", OperationID: id, Reasons: []string{reason}}
+	}
+	if e.FinishReceipts[id].Basis.Kind == "automatic" {
+		return &CodeNext{Owner: "service", Action: "automatic_finish", OperationID: id}
+	}
+	return &CodeNext{Owner: "lead", Action: "retry_original_finish", OperationID: id}
+}
+
+func (e Execution) rejectedDeliveryMerge() *CodeNext {
+	for _, m := range e.CodeMerges {
+		if m.State == codeapi.MergeRejected && m.Input.DeliveryID == e.DeliveryID {
+			return &CodeNext{Owner: "lead", Action: "request_changes", OperationID: m.Request.RequestID, Reasons: []string{"code_merge_rejected"}}
+		}
+	}
+	return nil
+}
+
+func (e Execution) unresolvedCodeWriteID() string {
+	for _, p := range e.CodePublications {
+		if p.State != "not_applied" && (p.State != "published" || p.Receipt == nil) {
+			return p.Request.RequestID
+		}
+	}
+	if id := e.pendingReviewID(); id != "" {
+		return id
+	}
+	return e.PendingID
 }
 
 func (e Execution) CodeReviewNext(d Definition, now time.Time) *CodeNext {
-	if d.CodePolicy == nil || e.TechnicalID != "" || e.unresolvedMerge() != nil {
+	n := e.codeReviewNext(d, now)
+	if n != nil && n.Action == "verify_delivery" && e.Delivery != nil && n.DeliveryID == e.DeliveryID && e.Delivery.ReviewSnapshot != nil {
+		if r := e.currentCodeReviewRecord(); r != nil && r.Assignment == e.Assignment && r.Input.PublicationID == e.Delivery.PublicationID && r.Snapshot.SameCandidate(*e.Delivery.ReviewSnapshot) {
+			n.ReviewRequestID = r.Request.RequestID
+		}
+	}
+	return n
+}
+
+func (e Execution) codeReviewNext(d Definition, now time.Time) *CodeNext {
+	if d.CodePolicy == nil {
 		return nil
 	}
+	if m := e.unresolvedMerge(); m != nil {
+		reason := "write_outcome_unknown"
+		if m.State == codeapi.MergePending {
+			reason = "merge_pending"
+		}
+		return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: m.Request.RequestID,
+			MergeRequestID: m.Request.RequestID, DeliveryID: m.Input.DeliveryID, AcceptanceID: m.Input.AcceptanceID, Reasons: []string{reason}}
+	}
+	saved := e.SavedCodeNext()
+	if saved != nil && (e.codeTransitionUnknown() || e.CodeCompletion != nil && e.CodeCompletion.State == "pending") {
+		return saved
+	}
+	if id := e.unresolvedCodeWriteID(); id != "" {
+		return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: id, Reasons: []string{"write_outcome_unknown"}}
+	}
+	if e.CodingEnded() {
+		return nil
+	}
+	if e.StopRequested || e.Phase == "stopping" {
+		return &CodeNext{Owner: "none", Action: "await_settlement", OperationID: e.StopID, Reasons: []string{"execution_stopping"}}
+	}
+	if e.ControlPending != "" {
+		return &CodeNext{Owner: "operator", Action: "inspect_execution", OperationID: e.ControlPending, Reasons: []string{"control_pending"}}
+	}
+	if e.Paused {
+		return &CodeNext{Owner: "operator", Action: "continue_execution", Reasons: []string{"execution_paused"}}
+	}
+	if saved != nil && saved.Action == "reconcile" {
+		return saved
+	}
+	if e.Phase == "blocked" || e.Phase == "outcome_unknown" || e.Phase == "claim_unknown" || e.RecoveryFailure != nil || e.RenewalFailure != nil {
+		return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: e.FinishID, Reasons: []string{"execution_authority_unavailable"}}
+	}
+	if saved != nil {
+		return saved
+	}
+	if s := e.activeDeliverySubmission(); s != nil {
+		return &CodeNext{Owner: "service", Action: "submit_delivery", OperationID: s.ID}
+	}
+	if e.TechnicalID != "" || e.FinishID != "" || e.Delivery == nil {
+		return nil
+	}
+	n := e.reviewStep(d, now)
+	n.DeliveryID = e.DeliveryID
+	if m := e.appliedMerge(); m != nil {
+		n.MergeRequestID = m.Request.RequestID
+	}
+	return n
+}
+
+func (e Execution) reviewStep(d Definition, now time.Time) *CodeNext {
 	automatic := automaticTask(d, e)
 	if m := e.appliedMerge(); m != nil && m.Basis.Kind != "automatic" {
-		// An explicitly reviewed original merge retains its independent result
-		// workflow, even if ordinary subtasks otherwise use automatic policy.
-		return nil
-	}
-	if automatic && e.Delivery != nil && !e.BusinessCompleted() {
-		for _, m := range e.CodeMerges {
-			if m.State == codeapi.MergeRejected && m.Input.DeliveryID == e.DeliveryID {
-				return &CodeNext{Owner: "lead", Action: "request_changes", OperationID: m.Request.RequestID, Reasons: []string{"code_merge_rejected"}}
+		n := &CodeNext{Owner: "lead", Action: "verify_merge_result", Reasons: []string{"merge_result_verification_pending"}}
+		a := e.currentAcceptance()
+		if a != nil && a.Subject != nil && a.Subject.Stage == codeapi.VerifyResult {
+			n.AcceptanceID = a.ID
+			if a.Decision == "accepted" {
+				if e.ServiceReviewed(d) {
+					if _, err := e.reviewedServiceBasis(d, taskapi.CloseCompleted); err != nil {
+						n.Reasons = append(n.Reasons, "reviewed_basis_invalid")
+						return n
+					}
+					n.Owner, n.Action = "service", "reviewed_finish"
+				} else {
+					n.Action = "finish"
+				}
+				n.Reasons = []string{"task_completion_pending"}
+			} else {
+				n.Reasons = append(n.Reasons, "merge_result_verification_failed_or_pending")
 			}
+		}
+		return n
+	}
+	if automatic {
+		if rejected := e.rejectedDeliveryMerge(); rejected != nil {
+			return rejected
 		}
 		action, basisAction := "automatic_submit", taskapi.Submit
 		if e.appliedMerge() != nil {
@@ -45,21 +228,46 @@ func (e Execution) CodeReviewNext(d Definition, now time.Time) *CodeNext {
 			return &CodeNext{Owner: "service", Action: action}
 		}
 	} else if !e.reviewHandedOff() {
-		if a := e.currentAcceptance(); a != nil && a.Decision == "ready_for_review" && a.Subject != nil && a.Subject.Stage == codeapi.VerifyAuthor {
-			return &CodeNext{Owner: "lead", Action: "submit_review", OperationID: a.ID}
+		n := &CodeNext{Owner: "lead", Action: "verify_delivery"}
+		if a := e.currentAcceptance(); a != nil {
+			n.AcceptanceID = a.ID
+			switch a.Decision {
+			case "ready_for_review":
+				if a.Subject == nil || a.Subject.Stage != codeapi.VerifyAuthor {
+					return n
+				}
+				if e.ServiceReviewed(d) {
+					if _, err := e.reviewedServiceBasis(d, taskapi.Submit); err != nil {
+						n.Reasons = []string{"reviewed_basis_invalid"}
+						return n
+					}
+					n.Owner, n.Action = "service", "reviewed_submit"
+				} else {
+					n.Action = "submit_review"
+				}
+			case "changes_requested":
+				n.Action = "request_changes"
+			}
 		}
-		return nil
-	} else if e.appliedMerge() != nil {
-		return nil
+		return n
 	}
 	n := &CodeNext{Owner: "lead", Action: "verify_delivery"}
 	s, o := e.currentCodeReview(), e.CodeReviewObservation
-	if automatic && s != nil && o != nil && freshProgressTime(now, o.Snapshot.ObservedAt) && !s.SameCandidate(o.Snapshot) {
+	if s != nil && o != nil && freshProgressTime(now, o.Snapshot.ObservedAt) && !s.SameCandidate(o.Snapshot) {
+		if !automatic {
+			return &CodeNext{Owner: "lead", Action: "request_changes", Reasons: []string{"candidate_changed"}}
+		}
 		return &CodeNext{Owner: "lead", Action: "request_changes", Reasons: []string{"automatic_basis_invalid"}}
 	}
 	if s == nil || o == nil || !s.SameCandidate(o.Snapshot) || !freshProgressTime(now, o.Snapshot.ObservedAt) {
 		n.Owner, n.Action, n.Reasons = "external", "refresh_source", []string{"source_stale"}
 		return n
+	}
+	if e.ServiceReviewed(d) {
+		if a := e.currentAcceptance(); a != nil && a.Decision == "changes_requested" {
+			n.Action, n.AcceptanceID = "request_changes", a.ID
+			return n
+		}
 	}
 	if !o.MergeAllowed || len(o.Gates) != 0 {
 		for _, g := range o.Gates {
@@ -114,7 +322,7 @@ func (e Execution) CodeReviewNext(d Definition, now time.Time) *CodeNext {
 		if a == nil || a.Decision != "accepted" || a.Subject == nil || a.Subject.Stage != codeapi.VerifyAuthor {
 			return n
 		}
-		n.OperationID = a.ID
+		n.AcceptanceID = a.ID
 	}
 	if !e.LocalSettled {
 		n.Owner, n.Action, n.Reasons = "none", "await_settlement", []string{"author_settlement_pending"}
