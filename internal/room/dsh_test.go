@@ -557,3 +557,35 @@ func TestMissingCredentialsDoNotConsumeTurnOrSessionOnRun(t *testing.T) {
 		t.Fatal("unstarted member became recovery-blocked", list, err)
 	}
 }
+
+func TestCollaborationLeadDisablesSubagents(t *testing.T) {
+	for _, role := range []string{"ordinary", "worker", "lead"} {
+		t.Run(role, func(t *testing.T) {
+			dir, id := recoveryFixture(t)
+			config := recoveryConfig()
+			if role != "ordinary" {
+				config.collaborationLead = id
+				if role == "worker" {
+					config.collaborationLead.MembershipID = "other-membership"
+				}
+			}
+			svc, err := newService(dir, id.RoomID, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer closeService(t, svc)
+			member := svc.newMember(id, RunnerConfig{Kind: "dsh", Profile: "fixture-fail,ignore"}, nil).(*MemberAgent)
+			opts, err := member.Backend.(dshBackend).componentOptions(member.Options, sessionReference{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, effective := range []dsh.Options{opts, componentOptions(launchOptions(opts))} {
+				if strings.Contains(effective.Instructions, "subagent_fork") != (role != "lead") ||
+					strings.Contains(effective.Instructions, "Coordinate Room members through TeamX collaboration message") != (role == "lead") ||
+					effective.DisableSubagents != (role == "lead") {
+					t.Fatal("role restriction lost", role)
+				}
+			}
+		})
+	}
+}

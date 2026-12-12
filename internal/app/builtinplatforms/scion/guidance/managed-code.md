@@ -53,8 +53,8 @@ merge/finish them. On the normal auto path, wait for the final worker's formal d
 checks; do not test or inspect ordinary leaf heads, leaf merge results or the
 Epic baseline for acceptance, including combined baseline checks. Use backend
 dependency facts until final delivery, then verify only the exact final candidate
-and its actual merge result. End the turn while waiting for a TeamX delivery;
-internal wait_agent does not await Room members.
+and its actual merge result. End the turn while waiting for a TeamX delivery.
+TeamX wakes you when action is needed.
 Failed author reports can use formal request_changes with
 mutually exclusive automatic_delivery_id equal to delivery_id. Only the frozen
 Lead may use switch --detach FULL_OBJECT_ID.

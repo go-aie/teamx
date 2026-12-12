@@ -44,6 +44,7 @@ type Launch struct {
 	ExecutionToken                                string          `json:"-"`
 	MCPServers                                    []MCPHTTPServer `json:"-"`
 	CapabilityDigest                              string
+	DisableSubagents                              bool
 	InputBridge                                   bool
 	// ResumeFrozenInstructions selects the saved generation's Instructions only
 	// for original-session recovery; all other compatibility checks still apply.

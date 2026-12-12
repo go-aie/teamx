@@ -120,13 +120,14 @@ func configDigest(opts Options) string {
 		ref = opts.Credential.Ref
 	}
 	data, _ := json.Marshal(struct {
+		DisableSubagents bool   `json:",omitempty"`
 		CapabilityDigest string `json:",omitempty"`
 		InputBridge      string `json:",omitempty"`
 		Instructions     string
 		Model            ModelConfig
 		CredentialRef    string          `json:",omitempty"`
 		MCPServers       []MCPHTTPServer `json:",omitempty"`
-	}{opts.CapabilityDigest, bridge, opts.Instructions, opts.Model, ref, mcpIdentity(opts.MCPServers)})
+	}{opts.DisableSubagents, opts.CapabilityDigest, bridge, opts.Instructions, opts.Model, ref, mcpIdentity(opts.MCPServers)})
 	hash := sha256.Sum256(data)
 	return hex.EncodeToString(hash[:])
 }
@@ -349,6 +350,12 @@ func profile(opts Options) []map[string]any {
 		{"id": "acp", "config": map[string]any{"provider": provider(opts.Model), "model": opts.Model.ModelID}},
 		{"id": "approval", "config": map[string]any{"policy": "ask"}},
 		{"id": "sandbox-policy", "config": map[string]any{"mode": "workspace-write"}},
+	}
+	if opts.DisableSubagents {
+		// Disable the tools at registration, including their native prompt sections.
+		for _, id := range []string{"tool-subagent", "tool-subagent-fork", "tool-subagent-control", "tool-workflow", "tool-agent-team"} {
+			patches = append(patches, map[string]any{"id": id, "disabled": true})
+		}
 	}
 	if opts.InputBridge {
 		patches = append(patches,

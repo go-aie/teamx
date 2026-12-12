@@ -67,7 +67,7 @@ func TestResumeFrozenInstructionsPreservesSessionAndNewGeneration(t *testing.T) 
 }
 
 func TestResumeFrozenInstructionsRejectsChangedContractsAndInvalidEvidence(t *testing.T) {
-	for _, kind := range []string{"missing", "modified", "oversized", "input-limit", "symlink", "model", "credential", "input-bridge", "capability", "mcp", "workspace", "binary", "unsettled"} {
+	for _, kind := range []string{"missing", "modified", "oversized", "input-limit", "symlink", "model", "credential", "input-bridge", "subagents", "capability", "mcp", "workspace", "binary", "unsettled"} {
 		t.Run(kind, func(t *testing.T) {
 			opts := fixtureOptions(t)
 			opts.Instructions = "Trusted original guidance."
@@ -102,6 +102,8 @@ func TestResumeFrozenInstructionsRejectsChangedContractsAndInvalidEvidence(t *te
 				opts.Credential = &Credential{Ref: "different-credential", Value: "synthetic-value"}
 			case "input-bridge":
 				opts.InputBridge = true
+			case "subagents":
+				opts.DisableSubagents = true
 			case "capability":
 				opts.CapabilityDigest = strings.Repeat("a", 64)
 			case "mcp":

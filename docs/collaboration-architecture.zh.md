@@ -116,7 +116,7 @@ Room dispatcher 轮转唤醒各 Assignment 的 [Runner.AdvanceCode](../internal/
 | 来源 | 内容及作用 |
 | --- | --- |
 | [公共 Agent guide](../internal/room/prompts/agent-guide.md) | 参与规则、启动入口、定向可见性、工具／授权边界、模式差异、证据与未知结果处理 |
-| [DSH guide](../internal/room/prompts/dsh-guide.md) | 内部 subagent／workflow 与 Room 成员的区别；内部助手沿当前 membership 工作，不能代表另一成员评审或授权 |
+| [DSH guide](../internal/room/prompts/dsh-guide.md) | worker 和普通会话可用内部助手，助手沿当前 membership 工作。协作 Lead [关闭 DSH 内部多 Agent 工具](../internal/agent/dsh/state.go)，通过 TeamX 定向通信，等待期间结束回合，由正式输入唤醒 |
 | [冻结角色](../internal/room/collaboration_defaults.go) | Lead 负责协调、独立验证和范围收尾；worker 负责准确版本的执行、测试和交付；模型配置与角色文本在创建时保存 |
 | [任务交接](../internal/app/collaboration/execution.go)与[代码准备](../internal/app/collaboration/code_preparation.go) | Assignment、原生任务及验收要求、基线、准确依赖、分支／操作范围及代码准备事实；通过定向正式输入交付 |
 | 本轮通知与恢复上下文 | 当前回合、规则、输入目录和相关材料；轮换后恢复有界可见上下文，不授予新权限或重放旧工作 |

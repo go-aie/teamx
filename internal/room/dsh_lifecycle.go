@@ -235,6 +235,7 @@ func (s *service) memberBackend(runner RunnerConfig) dshBackend {
 		}
 		return nil
 	}
+	backend.collaborationLead = s.collaborationLead
 	backend.isDirect, backend.access, backend.settings = s.isDirect, s.access, s.settings
 	backend.profile, backend.turnTimeout = s.dshProfiles[runner.Profile], s.dshTurnTimeout
 	if extra {

@@ -40,10 +40,20 @@ TeamX SHA-256 为 `46fa7a9819e37170cee9350826e13b5011efd9013ca4f464d390b0b2cea57
 - 有效业务写为 4 次交付、10 次验收（含一次要求修改）、1 次正式返工、3 次 Lead 合入。Agent 未调用 finish。验收调用 11 次，alpha 结果发生 revision 冲突后查新版本沿用原 ID。合入调用 6 次。beta 误用 ready 结论被明确拒绝，补齐作者 accepted 后沿用原 ID。alpha 冲突后查到原合入列表为空，复核版本后使用相同请求。最终目标未授权时明确未生效，取得原用户授权后用了新 ID。三项均只有一条实际合入。还有 4 次无效 checkpoint（含改 ID 重试）、交付后两次 worker 查询冲突和一次无效 attention 帮助。
 - worker 运行 5 次测试，含返工后重验和 beta 在临时副本对未变内容的重复验证。Lead 对 4 个作者版本和 3 个实际结果分别执行测试，另在最终候选全套通过后重复单跑集成用例。独立克隆另计。
 - 13 个回合，177 次工具调用（147 bash、13 Inbox、17 其他），展开 189 次 CLI，含循环和 Python 子进程，其中 help 18、status 36、overview 9。181 个有回报步骤，input 390,859、output 45,697、cacheRead 9,094,144、total 9,530,700。人工催办 0。按无有效业务推进计，Lead 有首轮空等和一次集成交付前只读观察。
-- 首轮 Lead 将 DSH 的 `wait_agent` 用于等待 Room 成员，180 秒超时后再等 300 秒，约 289 秒后原 journal 记录 aborted。TeamX 的 `rotation.json` 记录自动 `backend_recovery` 完成，同一成员与工作项在新 Session 续办。没有人工换会话，也没有把此次自动轮换计作运行中崩溃原 Session 恢复。当前构建未屏蔽该工具。
+- 首轮 Lead 将 DSH 的 `wait_agent` 用于等待 Room 成员，180 秒超时后再等 300 秒，约 289 秒后原 journal 记录 aborted。TeamX 的 `rotation.json` 记录自动 `backend_recovery` 完成，同一成员与工作项在新 Session 续办。没有人工换会话，也没有把此次自动轮换计作运行中崩溃原 Session 恢复。旅程 07 的冻结构建未屏蔽该工具。
 
 ### 结论
 
 两条旅程均保留正式审批、授权和独立检查，未发现未知写重放、授权越界或伪造技术结论。worker 每次有效交付只提交一次意图，4 个 reviewed 任务的 8 次交接与收尾均由服务办理，底层平台步骤保留。仍有错误引用、拒绝后未修正重试、重复检查与空等。没有同任务、同模型配对样本，错误率、总调用、耗时和成本收益未证明。
 
 最终 Room 定向 race 集合 19 项通过（`room-07.log`）。两个隔离后端均由 fixture 确认子进程退出、PostgreSQL 停止、临时凭据删除。P3v 到此停止。
+
+## P3v 后续调整
+
+2026-12-12。协作 Lead 通过 TeamX 的 `collaboration message` 向指定 Assignment 发送消息。等待交付或人工决定时结束当前回合，由正式输入唤醒。worker 和普通会话仍可在自己的成员身份内委派辅助工作。
+
+按冻结的 Lead 完整成员身份选择 DSH 配置。Lead 不加载内部委派指引，关闭 `tool-subagent`、`tool-subagent-fork`、`tool-subagent-control`、`tool-workflow` 和 `tool-agent-team`。移除临时的等待检查插件。工具策略纳入 Session 配置指纹，旧 Lead Session 在配置不匹配时须按既有结清和轮换规则处理。保留 backend recovery。
+
+隔离的 DSH 0.2.3-alpha.4 配受控本机模型上游，加载 TeamX 输入桥后核对新建和恢复 Session 的实际模型请求。与普通配置相比，Lead 少了 `subagent`、`subagent_fork`、`workflow`、`list_agents`、`send_message` 和 `wait_agent`，其余工具一致。DSH 0.2.2-rc.1 也通过新建和恢复检查，该版本普通配置原本就没有 `wait_agent`，其缺席不能单独证明限制生效。
+
+Room、DSH 和架构定向 race 测试覆盖角色隔离、定向消息、交付及审批唤醒、恢复兼容检查。此次未重跑真实模型与 Hub 完整旅程，未切换 Mac 或 Linux 日常服务。

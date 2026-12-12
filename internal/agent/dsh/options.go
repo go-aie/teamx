@@ -67,6 +67,7 @@ type Options struct {
 	ExecutionBinding agent.ExecutionBinding `json:"-"`
 	// InputBridge binds each framework tool invocation to an immutable Room turn.
 	InputBridge      bool
+	DisableSubagents bool
 	CapabilityDigest string
 	// ObserveActivity is an optional bounded signal; it must not query the Session.
 	ObserveActivity func() `json:"-"`

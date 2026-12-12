@@ -364,7 +364,7 @@ Scion 原生协议替换、多平台流程引擎、worker 池、持久全阶段 
 
 #### P3v 扩展联合验收
 
-**已通过**　同一冻结构建的真实 DSH 与隔离 Scion／Hub 两条旅程均完成。strict 发生 DSH 内部等待误用及自动 Session 轮换。运行中崩溃的原 Session 结清、配对成本收益仍未证明。详见 [P3v 实施记录](implementation/collaboration-flow-simplification-p3v.zh.md)。
+**已通过**　同一冻结构建的真实 DSH 与隔离 Scion／Hub 两条旅程均完成。strict 发生 DSH 内部等待误用及自动 Session 轮换。后续仅对协作 Lead 关闭 DSH 内部多 Agent 工具，worker 和普通会话保留。Lead 结束回合后由 TeamX 正式输入唤醒。运行中崩溃的原 Session 结清、配对成本收益仍未证明。详见 [P3v 实施记录](implementation/collaboration-flow-simplification-p3v.zh.md)。
 
 **进入条件**　P3a.2、P3r、P3n 均达到 §6 对应出口。先联调新旧执行兼容性、控制与恢复路径，核对推进、进度、指引和通知一致后，再用同一冻结构建并行验证两条隔离旅程。
 

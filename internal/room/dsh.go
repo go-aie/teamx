@@ -98,6 +98,7 @@ type dshBackend struct {
 	ownerUserID        string
 	factory            agent.Factory
 	checkWorkspace     func() error
+	collaborationLead  MemberIdentity
 	isDirect           bool // Immutable type of the owning TeamX conversation.
 	inputService       *service
 	models             *modelExecution
@@ -250,9 +251,14 @@ func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) 
 	if b.isDirect {
 		conversation = "direct (one-to-one with the human operator)"
 	}
+	lead := b.collaborationLead != (MemberIdentity{}) && b.collaborationLead == opts.MemberIdentity
+	backendGuide := strings.TrimSpace(dshBackendGuide)
+	if lead {
+		backendGuide = "Coordinate Room members through TeamX collaboration message. End the turn while waiting for delivery or human input. TeamX will wake you when action is needed."
+	}
 	instructions := strings.Join([]string{
 		strings.TrimSpace(guide),
-		strings.TrimSpace(dshBackendGuide),
+		backendGuide,
 		fmt.Sprintf("## Session identity\n\nYou are member %q in Room %q (instance %q, membership %q).\nCurrent conversation: %s.\nThe human operator is %q; their mention syntax is %q.",
 			opts.AgentID, opts.RoomID, opts.RoomInstance, opts.MembershipID, conversation, operator, "@"+operator),
 		"## Member role\n\n" + strings.TrimSpace(p.Instructions),
@@ -279,6 +285,7 @@ func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) 
 	}
 	component := dsh.Options{Execution: b.execution, ExecutionBinding: agent.ExecutionBinding{UserID: operator, SpaceID: space, MemberIdentity: opts.MemberIdentity, Generation: ref.Directory}, BinaryPath: p.BinaryPath, BinaryArgs: p.BinaryArgs, Artifact: p.Artifact, Workspace: p.Workspace,
 		StateDir: filepath.Join(filepath.Dir(opts.StatePath), ref.Directory), Instructions: instructions, Model: p.Model.Clone(), Environment: b.environment, ToolEnv: toolEnv, Limits: dsh.Limits{TextBytes: 64 << 10, TurnTimeout: b.turnTimeout}}
+	component.DisableSubagents = lead
 	component.InputBridge = b.inputService != nil
 	component.ResumeFrozenInstructions = b.recover
 	if b.store.observe != nil {
