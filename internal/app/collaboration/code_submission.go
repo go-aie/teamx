@@ -58,8 +58,11 @@ func canonicalSubmission(in DeliverySubmissionInput) DeliverySubmissionInput {
 	return in
 }
 func validateSubmission(in DeliverySubmissionInput) error {
-	if !boundedText(in.Commit, 256) || strings.TrimSpace(in.Commit) != in.Commit || in.Commit == "HEAD" || !boundedList(in.Changes, 256, true) || !boundedList(in.VerificationRefs, 64, true) || !boundedList(in.Unverified, 64, false) || !boundedList(in.Notes, 64, false) || !boundedText(in.Review.Title, 512) || !boundedText(in.Review.Body, 16384) || in.SupersedesDeliveryID != "" && !codeText(in.SupersedesDeliveryID) {
+	if !boundedText(in.Commit, 256) || strings.TrimSpace(in.Commit) != in.Commit || in.Commit == "HEAD" || !boundedList(in.Changes, 256, true) || !boundedList(in.Unverified, 64, false) || !boundedList(in.Notes, 64, false) || !boundedText(in.Review.Title, 512) || !boundedText(in.Review.Body, 16384) || in.SupersedesDeliveryID != "" && !codeText(in.SupersedesDeliveryID) {
 		return taskapi.ErrInvalid
+	}
+	if !boundedList(in.VerificationRefs, 64, true) {
+		return rejected(taskapi.ErrInvalid, "verification_refs_invalid", "delivery.verification_refs", "Include 1 to 64 nonblank verification_refs of at most 4096 bytes each, even when author_checks includes evidence.", "")
 	}
 	return validateAuthorChecks(taskapi.Delivery{Commit: in.Commit, AuthorChecks: in.AuthorChecks}, false)
 }
@@ -101,10 +104,30 @@ func (e Execution) submissionView(s DeliverySubmission) DeliverySubmissionView {
 	}
 	return v
 }
+
+// A saved, in-flight intent has no failed receipt to inspect. A pause
+// or restoration changes the control generation and ends this projection.
+func (e Execution) publishingSubmission() string {
+	if !e.codingPhaseAllowed() || !e.acceptsBusinessUpdates() || len(e.DeliverySubmissions) == 0 || len(e.CodePublications) == 0 {
+		return ""
+	}
+	s := e.DeliverySubmissions[len(e.DeliverySubmissions)-1]
+	p := e.CodePublications[len(e.CodePublications)-1]
+	if p.State == "pending" && p.ResumePhase != "" && p.Control == e.ControlRevision && p.Request.RequestID == s.PublicationID && p.Failure == nil {
+		return s.PublicationID
+	}
+	return ""
+}
+
 func (e Execution) submissionViews() []DeliverySubmissionView {
 	var out []DeliverySubmissionView
+	check := e.publicationCheckIndex()
 	for _, s := range e.DeliverySubmissions {
-		out = append(out, e.submissionView(s))
+		v := e.submissionView(s)
+		if check >= 0 && e.CodePublications[check].Request.RequestID == s.PublicationID || e.publishingSubmission() == s.PublicationID {
+			v.State, v.Owner, v.OperationID = "processing", "service", s.PublicationID
+		}
+		out = append(out, v)
 	}
 	return out
 }

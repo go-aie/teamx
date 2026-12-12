@@ -138,6 +138,7 @@ The worker submits delivery with supersedes_delivery_id and current execution re
 		return `Usage: teamx collaboration submit_delivery --assignment ID --id STABLE_DELIVERY_ID --revision EXECUTION_REVISION --input FILE|-
 Worker: submit the exact tested commit, author evidence and PR description in one report:
 {"commit":"FULL_ACTUALLY_CHECKED_COMMIT","changes":["path"],"author_checks":[{"commit":"FULL_ACTUALLY_CHECKED_COMMIT","description":"Actual check","result":"passed","required":true,"evidence":["ACTUAL_RECORD"]}],"verification_refs":["ACTUAL_RECORD"],"unverified":[],"notes":[],"pr":{"title":"Actual change","body":"Actual author evidence"}}
+Keep verification_refs (1 to 64 entries) and evidence for each author check (1 to 16 entries). Skip blank output lines. Each entry must be nonblank and at most 4096 bytes.
 Use revision from the execution, never control_revision. TeamX supplies the repository, branch, baseline, dependencies and PR identity. Reuse valid tests. Report failed or pending checks and all unverified requirements. Author reports are not independent acceptance.
 state=processing confirms a saved submission. End the worker turn. TeamX publishes, updates the PR and records delivery. Do not poll or notify the Lead. Ordinary auto subtasks need no Lead approval.
 After admitted request_changes include supersedes_delivery_id. Supplemental verification may retain the commit. Rework needs a new commit on the same PR.

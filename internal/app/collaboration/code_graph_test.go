@@ -1,0 +1,307 @@
+package collaboration
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+)
+
+func diamondScope(d Definition) taskapi.Observation {
+	tasks := make([]taskapi.Task, 6)
+	for i := range tasks {
+		v := d.Root
+		v.NativeID = fmt.Sprint(i)
+		tasks[i] = taskapi.Task{Ref: v, State: taskapi.Completed}
+	}
+	tasks[0].Kind = "epic"
+	tasks[4].Ref = d.Integration
+	tasks[4].State = taskapi.Open
+	tasks[1].Parent = &tasks[5].Ref
+	tasks[5].Parent = &tasks[0].Ref
+	for _, edge := range [][2]int{{2, 1}, {3, 1}, {4, 3}, {4, 2}} {
+		c := &tasks[edge[0]]
+		c.Relations = append(c.Relations, taskapi.Relation{Kind: "blocked_by", Target: &tasks[edge[1]].Ref, State: taskapi.Completed})
+	}
+	return taskapi.Observation{Root: tasks[0].Ref, Tasks: tasks, ObservedAt: time.Now().UTC()}
+}
+
+func TestFinalScopeLaunchGraph(t *testing.T) {
+	d, _ := codePolicyFixture()
+	for _, tc := range []struct {
+		name, want string
+		change     func([]taskapi.Task)
+	}{
+		{"diamond", "", func([]taskapi.Task) {}},
+		{"redundant", "", func(ts []taskapi.Task) { ts[4].Relations = append(ts[4].Relations, ts[2].Relations[0]) }},
+		{"isolated", "#2", func(ts []taskapi.Task) { ts[4].Relations = ts[4].Relations[:1] }},
+		{"cycle", "#1 → #2 → #1", func(ts []taskapi.Task) { ts[1].Relations = ts[4].Relations[1:] }},
+		{"self", "#2 → #2", func(ts []taskapi.Task) { ts[2].Relations = ts[4].Relations[1:] }},
+		{"unresolved", "解析", func(ts []taskapi.Task) { ts[2].Relations[0].Target = nil }},
+		{"outside", "范围", func(ts []taskapi.Task) { v := ts[1].Ref; v.Scope = "other"; ts[3].Relations[0].Target = &v }},
+		{"duplicate", "重复", func(ts []taskapi.Task) { ts[3].Ref = ts[2].Ref }},
+		{"duplicate edge", "重复", func(ts []taskapi.Task) { ts[4].Relations[1] = ts[4].Relations[0] }},
+		{"cancelled", "取消", func(ts []taskapi.Task) { ts[1].State = taskapi.NotPlanned }},
+		{"container", "叶子", func(ts []taskapi.Task) { ts[5].Parent = &ts[4].Ref }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := diamondScope(d)
+			for i := range o.Tasks {
+				o.Tasks[i].State = taskapi.Open
+			}
+			tc.change(o.Tasks)
+			err := CheckCodeIntegration(o.Root, d.Integration, o)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatal(err)
+			}
+		})
+	}
+	o := diamondScope(d)
+	o.Truncated = true
+	if !errors.Is(CheckCodeIntegration(o.Root, d.Integration, o), taskapi.ErrUnavailable) {
+		t.Fatal("truncated")
+	}
+	o.Truncated = false
+	o.ObservedAt = time.Now().Add(-time.Hour)
+	if !errors.Is(CheckCodeIntegration(o.Root, d.Integration, o), taskapi.ErrUnavailable) {
+		t.Fatal("stale")
+	}
+	if err := CheckCodeIntegration(o.Root, taskapi.TaskRef{}, o); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFinalScopeDirectLimit(t *testing.T) {
+	d, _ := codePolicyFixture()
+	o := diamondScope(d)
+	for i := 0; i < 31; i++ {
+		v := d.Root
+		v.NativeID = fmt.Sprintf("extra-%d", i)
+		o.Tasks = append(o.Tasks, taskapi.Task{Ref: v, State: taskapi.Open})
+		o.Tasks[4].Relations = append(o.Tasks[4].Relations, taskapi.Relation{Kind: "blocked_by", Target: &v})
+		err := CheckCodeIntegration(o.Root, d.Integration, o)
+		if (err != nil) != (i == 30) {
+			t.Fatal(i+3, err)
+		}
+	}
+}
+
+type finalProofRepository struct {
+	codeapi.Repository
+	calls []codeapi.ContainmentRequest
+	alter func(*codeapi.Containment)
+}
+
+func (f *finalProofRepository) Contains(_ context.Context, q codeapi.ContainmentRequest) (codeapi.Containment, error) {
+	f.calls = append(f.calls, q)
+	p := codeapi.Containment{ContainmentRequest: q, Contains: true, ObservedAt: time.Now().UTC()}
+	if f.alter != nil {
+		f.alter(&p)
+	}
+	return p, nil
+}
+
+func TestFinalScopeContainmentBatches(t *testing.T) {
+	repo := &finalProofRepository{}
+	r := &Runner{host: ExecutionHost{Code: &CodeServices{Repository: repo}}}
+	var deps []CodeDependency
+	for i := range 32 {
+		deps = append(deps, CodeDependency{Result: codeapi.VersionRef{ID: fmt.Sprint(i)}})
+	}
+	deps = append(deps, deps[0])
+	result, head := codeapi.VersionRef{ID: "actual"}, codeapi.VersionRef{ID: "fixed"}
+	check := func() error { repo.calls = nil; return r.checkContainment(t.Context(), "target", head, deps, &result) }
+	if err := check(); err != nil || len(repo.calls) != 2 || len(repo.calls[0].Required) != 32 || len(repo.calls[1].Required) != 1 || repo.calls[0].Version != head || repo.calls[1].Version != head || repo.calls[1].Required[0] != deps[31].Result {
+		t.Fatal(err, repo.calls)
+	}
+	for _, change := range []func(*codeapi.Containment){
+		func(p *codeapi.Containment) { p.Contains = false },
+		func(p *codeapi.Containment) { p.ObservedAt = time.Time{} },
+		func(p *codeapi.Containment) { p.Version.ID = "moving" },
+		func(p *codeapi.Containment) { p.Required[0].ID = "different" },
+	} {
+		repo.alter = func(p *codeapi.Containment) {
+			if len(repo.calls) == 2 {
+				change(p)
+			}
+		}
+		if check() == nil {
+			t.Fatal("accepted invalid second batch")
+		}
+	}
+}
+
+func setFinalScopeInputs(e *Execution, deps ...CodeDependency) {
+	p := e.CodePreparation
+	p.Dependencies = deps
+	for _, dep := range deps {
+		p.Request.Required = append(p.Request.Required, dep.Result)
+		e.Dependencies = append(e.Dependencies, dep.Delivery)
+	}
+	p.Receipt.Required = slices.Clone(p.Request.Required)
+	e.Delivery.Dependencies = slices.Clone(e.Dependencies)
+}
+
+// Model separate archived automatic assignments using a completed Git fixture
+// as the receipt template. The final runner uses the older reviewed format.
+func TestFinalScopeDiamondRecovery(t *testing.T) {
+	upstream, _, _, _, delivery := automaticFixture(t)
+	deliverAutomatic(t, upstream, delivery)
+	if err := upstream.r.SubmitAutomatic(t.Context(), "submit"); err != nil {
+		t.Fatal(err)
+	}
+	if err := upstream.r.MergeAutomatic(t.Context(), "merge"); err != nil {
+		t.Fatal(err)
+	}
+	if err := upstream.r.FinishAutomatic(t.Context(), "finish"); err != nil {
+		t.Fatal(err)
+	}
+	template := upstream.r.Snapshot()
+	h, reviews := finalReviewFixture(t)
+	r := h.r
+	o := diamondScope(r.definition)
+	d := r.definition
+	d.CodePolicy.SubtaskMergeMode = SubtaskMergeAuto
+	d.Root = o.Root
+	d.Tasks = nil
+	for _, task := range o.Tasks {
+		d.Tasks = append(d.Tasks, task.Ref)
+	}
+	var runs []Execution
+	var deps []CodeDependency
+	for i := 1; i <= 3; i++ {
+		e := cloneExecution(template)
+		e.Assignment.Task = o.Tasks[i].Ref
+		e.Assignment.ID = fmt.Sprint("assignment-", i)
+		p, m, c := e.CodePreparation, e.appliedMerge(), e.CodeCompletion
+		p.Assignment, m.Assignment, c.Assignment = e.Assignment, e.Assignment, e.Assignment
+		e.currentCodeReviewRecord().Assignment = e.Assignment
+		e.currentCodePublication().Assignment = e.Assignment
+		c.Request.Task, c.Receipt.Task, c.Receipt.Fact.Ref = e.Assignment.Task, e.Assignment.Task, e.Assignment.Task
+		if i > 1 {
+			setFinalScopeInputs(&e, deps[0])
+		}
+		m.Receipt.Result.ID = fmt.Sprint("result-", i)
+		c.Request.Merge = *m.Receipt
+		m.Basis.DeliveryDigest = DeliveryDigest(e.Assignment.Task, e.Delivery)
+		f := e.FinishReceipts["finish"]
+		f.Basis.DeliveryDigest = m.Basis.DeliveryDigest
+		f.Basis.Result = *m.Receipt.Result
+		e.FinishReceipts["finish"] = f
+		runs = append(runs, cloneExecution(e))
+		dep, err := completedDependency(d, e.Assignment.Task, &e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deps = append(deps, dep)
+	}
+	direct := []CodeDependency{deps[2], deps[1]}
+	versions, err := DependencyVersions(d, o.Tasks[4], o, runs)
+	if err != nil || !slices.Equal(versions, []taskapi.DependencyVersion{direct[0].Delivery, direct[1].Delivery}) {
+		t.Fatal(versions, err)
+	}
+	repo := &finalProofRepository{Repository: r.host.Code.Repository}
+	r.mu.Lock()
+	r.definition = d
+	r.host.Code.Dependencies = direct
+	r.host.Code.Repository = repo
+	r.host.Code.ReadExecutions = func(context.Context) ([]Execution, error) { return runs, nil }
+	authority := &completionAuthority{Authority: r.host.Code.Authority, h: h}
+	r.host.Code.Closure.SafeTaskCompletion = true
+	r.host.Code.Authority = authority
+	r.facts = diamondFacts{codeDependencyFacts{scope: o}, authority}
+	setFinalScopeInputs(&r.record, direct...)
+	r.mu.Unlock()
+	acceptCodeFixture(t, h, "ready", "ready_for_review")
+	submitCodeFixture(t, h, "handoff", "ready")
+	acceptCodeFixture(t, h, "accepted", "accepted")
+	want := []codeapi.VersionRef{deps[0].Result, deps[2].Result, deps[1].Result}
+	if len(repo.calls) == 0 || !slices.Equal(repo.calls[len(repo.calls)-1].Required, want) || !slices.Equal(r.Snapshot().Dependencies, versions) {
+		t.Fatal(repo.calls)
+	}
+	input := MergeInput{DeliveryID: r.Snapshot().DeliveryID, AcceptanceID: "accepted"}
+	runs = append(runs, Execution{Assignment: runs[0].Assignment})
+	if err := runMerge(t, h, input); err == nil || reviews.writes.Load() != 0 {
+		t.Fatal("fell back to superseded execution", err)
+	}
+	runs = runs[:3]
+	e := r.Snapshot()
+	for _, mutate := range []func(*Execution){
+		func(b *Execution) { b.CodePreparation.Dependencies[0].Result.ID = "wrong" },
+		func(b *Execution) { b.CodePreparation.Receipt = nil },
+		func(b *Execution) { b.CodePreparation.BindingID = "other" },
+		func(b *Execution) { b.CodeCompletion.Receipt = nil },
+		func(b *Execution) { b.currentCodeReviewRecord().Snapshot.Review.NativeID = "another-pr" },
+		func(b *Execution) { b.appliedMerge().Request.Expected.Target.Branch.Name = "other-epic" },
+		func(b *Execution) { b.currentCodePublication().Receipt.Head.Version.ID = "another-head" },
+	} {
+		old := runs[1]
+		runs[1] = cloneExecution(old)
+		mutate(&runs[1])
+		if _, err := r.codeInputs(t.Context(), o, e); err == nil {
+			t.Fatal("missing proof")
+		}
+		runs[1] = old
+	}
+	rel := o.Tasks[2].Relations
+	o.Tasks[2].Relations = nil
+	if _, err := r.codeInputs(t.Context(), o, e); err == nil {
+		t.Fatal("changed edges")
+	}
+
+	o.Tasks[2].Relations = rel
+	acceptCodeFixture(t, h, "rechecked", "accepted")
+	input.AcceptanceID = "rechecked"
+	if err := runMerge(t, h, input); err != nil {
+		t.Fatal(err)
+	}
+	completionRestart(t, h)
+	r = h.r
+	merged := r.Snapshot().resultSubject().Version
+	required := append([]codeapi.VersionRef{merged}, want...)
+	repo.calls = nil
+	repo.alter = func(p *codeapi.Containment) {
+		if len(repo.calls) == 3 {
+			p.Contains = false
+		}
+	}
+	err = r.Accept(t.Context(), "reverted", codeReviewer(h), r.Snapshot().Revision, resultAcceptance(t, h))
+	var diagnostic *Diagnostic
+	if !errors.As(err, &diagnostic) || diagnostic.Outcome != "not_applied" || !strings.Contains(diagnostic.Hint, "当前目标") || authority.writes.Load() != 0 {
+		t.Fatal(err)
+	}
+	repo.alter = nil
+	repo.calls = nil
+	acceptResult(t, h)
+	if err := finishResult(h); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.calls) != 9 || reviews.writes.Load() != 1 || authority.writes.Load() != 1 || !r.Snapshot().BusinessCompleted() {
+		t.Fatal(len(repo.calls), r.Snapshot().Phase)
+	}
+	for i, q := range repo.calls {
+		if i%3 != 0 && !slices.Equal(q.Required, required) {
+			t.Fatal(q)
+		}
+	}
+}
+
+type diamondFacts struct {
+	codeDependencyFacts
+	a *completionAuthority
+}
+
+func (f diamondFacts) ReadScope(ctx context.Context, s taskapi.Scope) (taskapi.Observation, error) {
+	o, err := f.codeDependencyFacts.ReadScope(ctx, s)
+	if f.a.completed.Load() {
+		o.Tasks = slices.Clone(o.Tasks)
+		o.Tasks[4].State = taskapi.Completed
+	}
+	return o, err
+}

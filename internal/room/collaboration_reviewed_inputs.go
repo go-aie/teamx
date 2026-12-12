@@ -55,6 +55,20 @@ func (s *service) syncReviewedInputs(ctx context.Context, in collaboration.Progr
 			continue
 		}
 		key := fmt.Sprintf("%q", []string{n.Action, n.DeliveryID, n.AcceptanceID, n.MergeRequestID, n.OperationID, input, previous})
+		if retry := e.AcceptanceRetryID(); retry != "" && n.Action == "verify_delivery" {
+			target := s.target(in.Definition.Lead.MembershipID)
+			if target.IsZero() {
+				continue
+			}
+			status, err := target.Call[MemberStatus](ctx, InspectMember{in.Definition.Lead})
+			if err != nil || status.Active || status.Stopping || status.Paused {
+				continue
+			}
+			if r := s.collaborationExecution(p.AssignmentID); r != nil && r.Snapshot().AcceptanceRetryID() != retry {
+				continue
+			}
+			key += fmt.Sprintf(" retry=%q", retry)
+		}
 		id := collaborationDerivedID("review", key, p.AssignmentID)
 		event := RoomEvent{ID: id, Kind: "attention_required", OperationID: id, ResultVersion: 1, ResultRef: "assignment:" + p.AssignmentID, Targets: []string{in.Definition.Lead.MembershipID}, Actor: Author{Kind: "system", ID: "collaboration"}}
 		_, err := callRoomWrite[PostReceipt](ctx, s.room, AppendRoomEvent{reuseReviewedSummary: true, RoomIdentity: in.Definition.Lead.RoomIdentity, Event: event, Summary: reviewedInputSummary(e, n, handoff, p.Reasons), CreatedAt: e.DeliveryAt})

@@ -15,6 +15,9 @@ func (e Execution) ValidateFormat() error {
 	if e.Version < 1 || e.Version > reviewedExecutionVersion || len(e.DeliveryVersions) > 32 || len(e.CodeMerges) > 32 || len(e.CodeTransitions) > 128 || len(e.FinishReceipts) > 64 {
 		return taskapi.ErrInvalid
 	}
+	if c := e.MergePreflight; c != nil && (e.Version < 2 || !c.valid() || c.Failure.Stage != "merge_preflight") {
+		return taskapi.ErrInvalid
+	}
 	if err := e.validateSubmissions(); err != nil {
 		return err
 	}
@@ -93,6 +96,9 @@ func (e Execution) ValidateFormat() error {
 		}
 	}
 	for _, m := range e.CodeMerges {
+		if !m.validCheck(e) {
+			return taskapi.ErrInvalid
+		}
 		if m.Basis.Actor == "service" {
 			return taskapi.ErrInvalid
 		}

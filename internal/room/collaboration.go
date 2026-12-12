@@ -365,6 +365,11 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 	if observation.Root != req.Root || observation.Truncated || observation.ObservedAt.IsZero() || len(observation.Tasks) == 0 || len(observation.Tasks) > collaboration.MaxTasks {
 		return roomSummary{}, ErrCapacity
 	}
+	if req.CodePolicy != nil {
+		if err := collaboration.CheckCodeIntegration(req.Root, req.Integration, observation); err != nil {
+			return roomSummary{}, &collaboration.CodePolicyUnsupported{Preflight: collaboration.CodePreflight{Missing: []string{err.Error()}}}
+		}
+	}
 	workspace, version, err := m.collaborationPolicyWorkspace(req.collaborationSelection)
 	if err != nil {
 		return roomSummary{}, err

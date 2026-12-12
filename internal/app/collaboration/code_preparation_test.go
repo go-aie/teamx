@@ -456,15 +456,23 @@ func TestCodePreparationFailuresDoNotStartModel(t *testing.T) {
 	}
 }
 
+// These fixtures exercise the direct dependency contract of an ordinary
+// worker. Final dispatch additionally requires the full execution journal.
+func (h *preparationHarness) ordinaryDependency(id string) taskapi.TaskRef {
+	dep := h.r.definition.Root
+	dep.NativeID = id
+	h.r.definition.Integration.NativeID = "final"
+	h.r.definition.Tasks = append(h.r.definition.Tasks, dep, h.r.definition.Integration)
+	h.f.d = h.r.definition
+	h.f.relations = []taskapi.Relation{{Kind: "blocked_by", Target: &dep, State: taskapi.Completed}}
+	return dep
+}
+
 func TestCodePreparationRequiresActualMergedDependency(t *testing.T) {
 	for _, integrated := range []bool{false, true} {
 		t.Run(map[bool]string{false: "object-exists-only", true: "merged-result-integrated"}[integrated], func(t *testing.T) {
 			h := preparationFixture(t)
-			dep := h.r.definition.Root
-			dep.NativeID = "dependency"
-			h.r.definition.Tasks = append(h.r.definition.Tasks, dep)
-			h.f.d = h.r.definition
-			h.f.relations = []taskapi.Relation{{Kind: "blocked_by", Target: &dep, State: taskapi.Completed}}
+			dep := h.ordinaryDependency("dependency")
 			delivery := taskapi.DependencyVersion{Task: dep, Commit: h.g.base}
 			h.r.record.Dependencies = []taskapi.DependencyVersion{delivery}
 			review := h.r.definition.CodePolicy.Bindings.Review

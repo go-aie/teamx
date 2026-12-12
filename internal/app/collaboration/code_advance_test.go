@@ -198,7 +198,7 @@ func TestCodeAdvanceAutomaticRejectedIntentAndFormalSupplement(t *testing.T) {
 	if err := h.r.AdvanceCode(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	v.before = func() { v.allowed.Store(false) }
+	v.refusal = codeapi.MergeConflict
 	if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, codeapi.ErrNotApplied) {
 		t.Fatal("rejection lost", err)
 	}
@@ -213,8 +213,7 @@ func TestCodeAdvanceAutomaticRejectedIntentAndFormalSupplement(t *testing.T) {
 	if n == nil || n.Owner != "lead" || n.Action != "request_changes" {
 		t.Fatal("projection disagrees with dispatcher", n)
 	}
-	v.before = nil
-	v.allowed.Store(true)
+	v.refusal = ""
 	if err := h.r.RequestChanges(t.Context(), "supplement-rejected", codeReviewer(h), e.Revision, TechnicalInput{DeliveryID: e.DeliveryID, AutomaticDeliveryID: e.DeliveryID, Kind: "verification", Summary: "Supplement checks on original candidate"}); err != nil {
 		t.Fatal(err)
 	}

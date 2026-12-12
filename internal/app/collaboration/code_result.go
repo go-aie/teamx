@@ -92,10 +92,6 @@ func (r *Runner) inspectCodeResult(ctx context.Context, e Execution) error {
 	if observed.State != codeapi.MergeApplied || observed.Result == nil || *observed.Result != *m.Receipt.Result || observed.TargetBefore != m.Receipt.TargetBefore {
 		return codeapi.ErrConflict
 	}
-	required := []codeapi.VersionRef{*observed.Result}
-	for _, dep := range r.host.Code.Dependencies {
-		required = append(required, dep.Result)
-	}
 	// The final task must account for every required leaf from the original
 	// task source. Parentage identifies containers, never creates a task graph.
 	scope, err := r.facts.ReadScope(ctx, taskapi.Scope{Root: r.definition.Root, Limit: MaxTasks})
@@ -120,7 +116,8 @@ func (r *Runner) inspectCodeResult(ctx context.Context, e Execution) error {
 	if err = r.checkCodeDependencies(task); err != nil {
 		return err
 	}
-	if err = r.checkFinalCodeDependencies(scope); err != nil {
+	deps, err := r.codeInputs(ctx, scope, e)
+	if err != nil {
 		return err
 	}
 	branch, err := r.host.Code.Repository.ReadBranch(ctx, m.Request.Expected.Target.Branch)
@@ -135,19 +132,10 @@ func (r *Runner) inspectCodeResult(ctx context.Context, e Execution) error {
 	}
 	// Both the immutable result and the current authorized target must retain all
 	// required results. Mere availability of a predecessor object is insufficient.
-	for _, version := range []codeapi.VersionRef{*observed.Result, branch.Head.Version} {
-		proof, err := r.host.Code.Repository.Contains(ctx, codeapi.ContainmentRequest{Version: version, Required: required})
-		if err != nil {
-			return err
-		}
-		if !freshCode(proof.ObservedAt) {
-			return codeapi.ErrUnavailable
-		}
-		if proof.Version != version || !reflect.DeepEqual(proof.Required, required) || !proof.Contains {
-			return codeapi.ErrConflict
-		}
+	if err := r.checkContainment(ctx, "不可变合入结果", *observed.Result, deps, observed.Result); err != nil {
+		return err
 	}
-	return ctx.Err()
+	return r.checkContainment(ctx, "当前目标", branch.Head.Version, deps, observed.Result)
 }
 
 func (r *Runner) acceptCodeResult(ctx context.Context, id, by string, revision uint64, a AcceptanceInput) error {
@@ -192,7 +180,7 @@ func (r *Runner) acceptCodeResult(ctx context.Context, id, by string, revision u
 	err = r.inspectCodeResult(use, before)
 	r.mu.Lock()
 	if err != nil {
-		return err
+		return r.acceptanceInspectionError(id, err)
 	}
 	if use.Err() != nil || r.record.ControlRevision != before.ControlRevision || r.record.AcceptanceEpoch != before.AcceptanceEpoch || r.record.DeliveryID != before.DeliveryID {
 		return codeapi.ErrConflict

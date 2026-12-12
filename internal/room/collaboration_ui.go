@@ -22,6 +22,7 @@ type collaborationUIRequest struct {
 	PlatformID      string          `json:"platform_id,omitempty"`
 	PlatformVersion uint64          `json:"platform_version,omitempty"`
 	Root            taskapi.TaskRef `json:"root,omitempty"`
+	Integration     taskapi.TaskRef `json:"integration,omitempty"`
 	TaskURL         string          `json:"task_url,omitempty"`
 	Text            string          `json:"text,omitempty"`
 	Target          string          `json:"target_membership,omitempty"`
@@ -181,7 +182,7 @@ func (m *roomManager) collaborationPreview(ctx context.Context, req collaboratio
 
 	if req.CodePolicy != nil {
 		m.mu.Unlock()
-		return m.inspectCollaborationCode(ctx, collaborationSelection{Source: req.RoomIdentity, SourceSeq: req.CodePolicy.Authorization.SourceSeq, Root: req.Root, PlatformID: req.PlatformID, PlatformVersion: req.PlatformVersion, CodePolicy: req.CodePolicy, SubtaskMergeMode: req.SubtaskMergeMode}, req.Caller, req.ServiceEpoch)
+		return m.inspectCollaborationCode(ctx, collaborationSelection{Source: req.RoomIdentity, SourceSeq: req.CodePolicy.Authorization.SourceSeq, Root: req.Root, Integration: req.Integration, PlatformID: req.PlatformID, PlatformVersion: req.PlatformVersion, CodePolicy: req.CodePolicy, SubtaskMergeMode: req.SubtaskMergeMode}, req.Caller, req.ServiceEpoch)
 	}
 	if req.TaskURL != "" {
 		file, err := m.readPlatforms()

@@ -46,7 +46,7 @@ func testSubmissionBackground(t *testing.T, version int) {
 	backend.mu.Lock()
 	writes := backend.published
 	backend.mu.Unlock()
-	if writes != 0 || r.Admitted() || collaborationCodeStepBudget(r.Snapshot()) != 15*time.Second {
+	if writes != 0 || r.Admitted() || r.CodeStepBudget(r.Snapshot()).Limit != 20*time.Second {
 		t.Fatal("expected a queued submission with its full platform I/O budget")
 	}
 	// An old command cannot bypass the accepted business intent, even with the
@@ -88,7 +88,7 @@ func testSubmissionBackground(t *testing.T, version int) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	e := r.Snapshot()
-	if collaborationCodeStepBudget(e) != 15*time.Second || e.DeliveryID != "submission" || e.Delivery.Commit != backend.commit || e.Delivery.Base != backend.base || len(e.Delivery.Unverified) != 1 {
+	if r.CodeStepBudget(e).Limit != 5*time.Second || e.DeliveryID != "submission" || e.Delivery.Commit != backend.commit || e.Delivery.Base != backend.base || len(e.Delivery.Unverified) != 1 {
 		t.Fatal(e.View())
 	}
 	out.Reset()

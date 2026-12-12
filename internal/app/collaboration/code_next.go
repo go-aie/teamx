@@ -102,10 +102,46 @@ func (e Execution) savedCodeOperation() *CodeNext {
 }
 
 func (e Execution) rejectedDeliveryMerge() *CodeNext {
-	for _, m := range e.CodeMerges {
-		if m.State == codeapi.MergeRejected && m.Input.DeliveryID == e.DeliveryID {
-			return &CodeNext{Owner: "lead", Action: "request_changes", OperationID: m.Request.RequestID, Reasons: []string{"code_merge_rejected"}}
+	for i := len(e.CodeMerges) - 1; i >= 0; i-- {
+		m := e.CodeMerges[i]
+		if m.Input.DeliveryID != e.DeliveryID {
+			continue
 		}
+		n := &CodeNext{Owner: "operator", Action: "reconcile", OperationID: m.Request.RequestID, MergeRequestID: m.Request.RequestID, DeliveryID: m.Input.DeliveryID}
+		switch m.State {
+		case codeapi.MergeRejected:
+			n.Reasons = []string{"code_merge_rejected"}
+			if m.Receipt != nil {
+				switch m.Receipt.Rejection {
+				case codeapi.MergeConflict:
+					n.Owner, n.Action, n.Reasons = "lead", "request_changes", []string{codeapi.MergeConflict}
+				case "permission_denied", "ownership_lost", "candidate_changed":
+					n.Reasons = []string{"merge_" + m.Receipt.Rejection}
+				}
+			}
+		case codeapi.MergeNotApplied:
+			if e.checkMergeGates(m) {
+				if gate := reviewGateNext(e.CodeReviewObservation); gate != nil {
+					gate.OperationID, gate.MergeRequestID, gate.DeliveryID = m.Request.RequestID, m.Request.RequestID, m.Input.DeliveryID
+					return gate
+				}
+			}
+			if m.Check != nil {
+				return m.Check.next(m.Request.RequestID)
+			}
+			n.Reasons = []string{"merge_check_failed"}
+			if m.Failure != nil {
+				switch m.Failure.Reason {
+				case "permission_denied", "ownership_lost", "candidate_changed":
+					n.Reasons = []string{"merge_" + m.Failure.Reason}
+				case codeapi.NativeApprovalRequired, codeapi.NativeChecksPending, codeapi.NativeGateUnknown:
+					n.Reasons = []string{m.Failure.Reason}
+				}
+			}
+		default:
+			return nil
+		}
+		return n
 	}
 	return nil
 }
@@ -137,12 +173,29 @@ func (e Execution) codeReviewNext(d Definition, now time.Time) *CodeNext {
 		return nil
 	}
 	if m := e.unresolvedMerge(); m != nil {
-		reason := "write_outcome_unknown"
+		owner, reason := "operator", "write_outcome_unknown"
 		if m.State == codeapi.MergePending {
-			reason = "merge_pending"
+			owner, reason = "service", "merge_pending"
+		} else if !m.UnknownSince.IsZero() && now.Before(m.UnknownSince.Add(MergeObservationGrace)) {
+			owner, reason = "service", "merge_observing"
 		}
-		return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: m.Request.RequestID,
+		if e.StopRequested || e.ControlPending != "" {
+			owner = "operator"
+		}
+		return &CodeNext{Owner: owner, Action: "reconcile", OperationID: m.Request.RequestID,
 			MergeRequestID: m.Request.RequestID, DeliveryID: m.Input.DeliveryID, AcceptanceID: m.Input.AcceptanceID, Reasons: []string{reason}}
+	}
+	if id := e.publishingSubmission(); id != "" {
+		return &CodeNext{Owner: "service", Action: "submit_delivery", OperationID: id}
+	}
+	if i := e.publicationCheckIndex(); i >= 0 {
+		return &CodeNext{Owner: "service", Action: "inspect_publication", OperationID: e.CodePublications[i].Request.RequestID}
+	}
+	if e.technicalRecovery() {
+		return &CodeNext{Owner: "service", Action: "deliver_rework", OperationID: e.TechnicalPending, DeliveryID: e.DeliveryID}
+	}
+	if e.TechnicalPending != "" && e.TechnicalAttempts >= 3 {
+		return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: e.TechnicalPending}
 	}
 	saved := e.SavedCodeNext()
 	if saved != nil && (e.codeTransitionUnknown() || e.CodeCompletion != nil && e.CodeCompletion.State == "pending") {
@@ -217,9 +270,12 @@ func (e Execution) reviewStep(d Definition, now time.Time) *CodeNext {
 		}
 		return n
 	}
+	if rejected := e.rejectedDeliveryMerge(); rejected != nil {
+		return rejected
+	}
 	if automatic {
-		if rejected := e.rejectedDeliveryMerge(); rejected != nil {
-			return rejected
+		if c := e.currentMergeCheck(); c != nil {
+			return c.next("")
 		}
 		action, basisAction := "automatic_submit", taskapi.Submit
 		if e.appliedMerge() != nil {
@@ -276,53 +332,8 @@ func (e Execution) reviewStep(d Definition, now time.Time) *CodeNext {
 			return n
 		}
 	}
-	if !o.MergeAllowed || len(o.Gates) != 0 {
-		for _, g := range o.Gates {
-			switch {
-			case g.Code == codeapi.NativeChecksFailed && g.State == "failed",
-				(g.Code == codeapi.ReviewDraft || g.Code == codeapi.NativeChecksPending || g.Code == codeapi.NativeApprovalRequired) && g.State == "waiting":
-				n.Reasons = append(n.Reasons, g.Code)
-			default:
-				n.Reasons = append(n.Reasons, codeapi.NativeGateUnknown)
-			}
-		}
-		if len(n.Reasons) == 0 {
-			switch o.BlockReason {
-			case string(codeapi.MissingTargetProtection):
-				n.Owner, n.Action, n.Reasons = "external", "await_managed_merge", []string{"managed_merge_unavailable"}
-				return n
-			case codeapi.ReviewDraft, codeapi.NativeChecksPending, codeapi.NativeChecksFailed, codeapi.NativeApprovalRequired:
-				n.Reasons = []string{o.BlockReason}
-			default:
-				n.Reasons = []string{codeapi.NativeGateUnknown}
-			}
-		}
-		// Keep all causes, with deterministic priority for the actionable hint.
-		n.Owner, n.Action = "external", "refresh_source"
-		for _, reason := range n.Reasons {
-			switch reason {
-			case codeapi.NativeChecksFailed:
-				n.Owner, n.Action = "lead", "request_changes"
-				return n
-			case codeapi.ReviewDraft:
-				n.Owner, n.Action = "lead", "prepare_review"
-			}
-		}
-		if n.Action == "prepare_review" {
-			return n
-		}
-		for _, reason := range n.Reasons {
-			if reason == codeapi.NativeApprovalRequired {
-				n.Action = "await_native_approval"
-				return n
-			}
-		}
-		for _, reason := range n.Reasons {
-			if reason == codeapi.NativeChecksPending {
-				n.Action = "await_native_checks"
-			}
-		}
-		return n
+	if gate := reviewGateNext(o); gate != nil {
+		return gate
 	}
 	if !automatic {
 		a := e.currentAcceptance()
@@ -354,6 +365,59 @@ func (e Execution) reviewStep(d Definition, now time.Time) *CodeNext {
 	n.Action = "merge"
 	if automatic {
 		n.Owner, n.Action = "service", "automatic_merge"
+	}
+	return n
+}
+
+func reviewGateNext(o *codeapi.ReviewObservation) *CodeNext {
+	if o == nil || o.MergeAllowed && len(o.Gates) == 0 {
+		return nil
+	}
+	n := &CodeNext{}
+	for _, g := range o.Gates {
+		switch {
+		case g.Code == codeapi.NativeChecksFailed && g.State == "failed",
+			(g.Code == codeapi.ReviewDraft || g.Code == codeapi.NativeChecksPending || g.Code == codeapi.NativeApprovalRequired) && g.State == "waiting":
+			n.Reasons = append(n.Reasons, g.Code)
+		default:
+			n.Reasons = append(n.Reasons, codeapi.NativeGateUnknown)
+		}
+	}
+	if len(n.Reasons) == 0 {
+		switch o.BlockReason {
+		case string(codeapi.MissingTargetProtection):
+			n.Owner, n.Action, n.Reasons = "external", "await_managed_merge", []string{"managed_merge_unavailable"}
+			return n
+		case codeapi.ReviewDraft, codeapi.NativeChecksPending, codeapi.NativeChecksFailed, codeapi.NativeApprovalRequired:
+			n.Reasons = []string{o.BlockReason}
+		default:
+			n.Reasons = []string{codeapi.NativeGateUnknown}
+		}
+	}
+	// Keep all causes, with deterministic priority for the actionable hint.
+	n.Owner, n.Action = "external", "refresh_source"
+	for _, reason := range n.Reasons {
+		switch reason {
+		case codeapi.NativeChecksFailed:
+			n.Owner, n.Action = "lead", "request_changes"
+			return n
+		case codeapi.ReviewDraft:
+			n.Owner, n.Action = "lead", "prepare_review"
+		}
+	}
+	if n.Action == "prepare_review" {
+		return n
+	}
+	for _, reason := range n.Reasons {
+		if reason == codeapi.NativeApprovalRequired {
+			n.Action = "await_native_approval"
+			return n
+		}
+	}
+	for _, reason := range n.Reasons {
+		if reason == codeapi.NativeChecksPending {
+			n.Action = "await_native_checks"
+		}
 	}
 	return n
 }

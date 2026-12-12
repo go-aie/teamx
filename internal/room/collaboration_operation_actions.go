@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -14,7 +15,7 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 )
 
-const collaborationMergeObservationGrace = time.Minute
+const collaborationMergeObservationGrace = collaboration.MergeObservationGrace
 const collaborationAttentionGrace = 2 * time.Minute
 
 type collaborationOperationRequest struct {
@@ -85,19 +86,71 @@ func sameCollaborationOperationBasis(a, b collaborationOperationBasis) bool {
 	return a.Review.SameVersion(*b.Review) && a.Review.State == b.Review.State
 }
 
+// Start with the existing two-second probe. An actual timeout can use
+// the full shared five-second observation window on the next rotation.
+func (d *collaborationDispatcher) observeCollaborationMerges(ctx context.Context, runners []*collaboration.Runner) {
+	if d == nil {
+		d = &collaborationDispatcher{}
+	}
+	slices.SortFunc(runners, func(a, b *collaboration.Runner) int { return strings.Compare(a.AssignmentID(), b.AssignmentID()) })
+	start := 0
+	for i, r := range runners {
+		if r.AssignmentID() <= d.mergeAfter {
+			start = i + 1
+		}
+	}
+	use, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for i := range runners {
+		if use.Err() != nil {
+			return
+		}
+		r := runners[(start+i)%len(runners)]
+		id := r.AssignmentID()
+		limit := 2 * time.Second
+		if d.slowMerges[id] {
+			limit = 5 * time.Second
+		}
+		step, stop := context.WithTimeout(use, limit)
+		started := time.Now()
+		err := r.ObservePendingMerge(step)
+		timedOut := errors.Is(step.Err(), context.DeadlineExceeded)
+		stop()
+		d.mergeAfter = id
+		if timedOut && err != nil {
+			if d.slowMerges == nil {
+				d.slowMerges = make(map[string]bool)
+			}
+			d.slowMerges[id] = true
+		} else {
+			delete(d.slowMerges, id)
+		}
+		if err != nil {
+			outcome := "unresolved"
+			if timedOut {
+				outcome = "step_timeout"
+			}
+			if use.Err() != nil {
+				outcome = "parent_timeout"
+			}
+			if errors.Is(use.Err(), context.Canceled) {
+				outcome = "cancelled"
+			}
+			slog.DebugContext(ctx, "collaboration merge observation", "assignment", id, "elapsed", time.Since(started), "budget", limit, "outcome", outcome)
+		}
+	}
+}
+
 // Called by the original bounded dispatch owner. Queries never enter here.
 func (m *roomManager) syncCollaborationOperations(ctx context.Context, id RoomIdentity) error {
 	// Observe original merge results before projecting human work. This is a
 	// service-owned read, never an Agent control or a replay of the native write.
 	m.mu.Lock()
 	svc, _ := m.runtimeServiceLocked(id)
+	loop := m.collaborationDispatchers[id]
 	m.mu.Unlock()
 	if svc != nil {
-		for _, r := range svc.collaborationExecutions() {
-			use, cancel := context.WithTimeout(ctx, 2*time.Second)
-			_ = r.ObservePendingMerge(use)
-			cancel()
-		}
+		loop.observeCollaborationMerges(ctx, svc.collaborationExecutions())
 	}
 	m.mu.Lock()
 	svc, _ = m.runtimeServiceLocked(id)
@@ -153,6 +206,18 @@ func (m *roomManager) syncCollaborationExecutionOperations(ctx context.Context, 
 		}
 		reason := map[string]string{"final_authorization": "等待原用户授权合入 " + v.Target.Name, "native_approval": "等待平台有权账号批准", "operator_reconcile": "原操作结果待核对，未重新执行写入"}[v.Kind]
 		for _, block := range v.Progress.Reasons {
+			if v.Kind == "operator_reconcile" {
+				switch block.Code {
+				case "merge_check_failed":
+					reason = "合入前检查失败，尚未发出合入请求。请核对原操作的检查记录。"
+				case "code_merge_rejected":
+					reason = "合入被平台拒绝，请核对原操作回执。"
+				case "merge_permission_denied", "merge_ownership_lost":
+					reason = "合入权限或执行权异常，请核对原操作使用的账号与授权。"
+				case "merge_candidate_changed":
+					reason = "合入版本已变化，请核对原操作的交付版本与目标版本。"
+				}
+			}
 			if v.Kind == "operator_reconcile" && block.Code == "handoff_check_failed" {
 				reason = "自动交接检查多次失败，交付已保存，尚未执行交接写入。请打开任务并点击「核对执行权」。"
 			}
@@ -268,7 +333,7 @@ func collaborationNoticeObservingMerge(e collaboration.Execution, n collaboratio
 		return false
 	}
 	for _, merge := range e.CodeMerges {
-		if merge.Request.RequestID == basis.OriginalOperationID && merge.State == codeapi.MergeUnknown {
+		if merge.Request.RequestID == basis.OriginalOperationID && merge.State == codeapi.MergeUnknown && merge.UnknownSince.IsZero() {
 			return true
 		}
 	}

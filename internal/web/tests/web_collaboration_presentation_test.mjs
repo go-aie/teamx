@@ -5,7 +5,24 @@ import {sameTask,taskKey,stageLabel,matchesFilter,summaryLabel,nextLabel,reasonL
 test('a rejected automatic merge asks for handling instead of claiming another automatic merge',()=>{
  const p={code:{merge_mode:'auto'},stage:'awaiting_review',next:{owner:'lead',action:'request_changes'},reasons:[{code:'code_merge_rejected'}]};
  assert.equal(stageLabel(p),'合入被拒绝，待处理');
- assert.equal(reasonLabel(p.reasons[0]),'原合入请求已被拒绝，需核对并正式返工');
+ assert.equal(reasonLabel(p.reasons[0]),'原合入请求已被拒绝，请核对平台回执');
+});
+
+test('merge diagnostics distinguish authority, confirmed conflict and a failed prewrite check',()=>{
+ const p={code:{merge_mode:'auto'},stage:'awaiting_review',next:{owner:'operator',action:'reconcile'}};
+ for(const [code,label] of [['merge_permission_denied','合入权限待核对'],['merge_check_failed','合入检查待核对'],['code_merge_rejected','合入被拒绝，待核对']]){
+  assert.equal(stageLabel({...p,reasons:[{code}]}),label);
+  assert.doesNotMatch(reasonLabel({code}),/返工/);
+ }
+ assert.equal(stageLabel({...p,next:{owner:'lead',action:'request_changes'},reasons:[{code:'merge_conflict'}]}),'合入冲突待处理');
+});
+
+test('merge retry and read-only observation remain service owned',()=>{
+ const p={code:{merge_mode:'auto',merge_check:{attempts:2,failure:{stage:'merge_authority_read',reason:'timeout'},retry_at:'2026-12-12T12:00:00Z'}},stage:'awaiting_review',next:{owner:'service',action:'automatic_merge'},reasons:[{code:'merge_check_timeout'}]};
+ assert.equal(stageLabel(p),'合入检查超时，将自动重试');
+ assert.equal(matchesFilter(p,'mine',{}),false);
+ assert.match(codeReceiptRows(p.code).flat().join(' '),/第2 次.*merge_authority_read.*下次检查/);
+ assert.equal(stageLabel({...p,stage:'merge_pending',next:{owner:'service',action:'reconcile'}}),'正在核对原合入结果');
 });
 
 test('scope failures explain task state without claiming authority was lost',()=>{
@@ -166,7 +183,7 @@ test('code receipt presentation keeps independent sources, full versions and res
  const text=codeReceiptRows(code).map(row=>row.join(': ')).join('\n');
  for(const value of ['initial','author-full-version','opaque-token','observed-tip','actual-input','actual-result','尚未确认物理结清','不等于后端自动测试','finish-original','已确认来源完成','原人类消息 #31'])assert.ok(text.includes(value),value);
  assert.match(text,/作者版本结论、合入结果核验、任务来源完成分别确认/);
- assert.match(codeReceiptRows({merges:[{request_id:'original',state:'pending'}]}).flat().join(' '),/排队或等待门禁/);
+ assert.match(codeReceiptRows({merges:[{request_id:'original',state:'pending'}]}).flat().join(' '),/等待核对原请求/);
 });
 
 test('retained Scion review and uncertain close explain maintenance and operator ownership',()=>{
@@ -181,4 +198,14 @@ test('automatic handoff read failures do not imply a lost grant',()=>{
  const p={code:{merge_mode:'auto'},stage:'finalizing',next:{action:'reconcile'},reasons:[{code:'handoff_check_failed'}]};
  assert.equal(stageLabel(p),'自动交接待核对');
  assert.equal(reasonLabel(p.reasons[0]),'自动交接检查多次失败，尚未执行交接写入');
+});
+
+test('publication and rework recovery await service confirmation',()=>{
+ for(const [stage,action,title] of [['checking_publication','inspect_publication','正在核对原发布结果'],['rework_pending','deliver_rework','返工请求待送达']]){
+  const p={stage,code:{},next:{owner:'service',action},runtime_state:'running'};
+  assert.equal(stageLabel(p),title);
+  assert.equal(matchesFilter(p,'mine',{}),false);
+  assert.equal(taskVisual(p).moving,false);
+  assert.match(nextLabel(p),/服务/);
+ }
 });

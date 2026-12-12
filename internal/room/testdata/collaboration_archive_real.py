@@ -106,7 +106,9 @@ try:
         report['status']='passed'
         raise SystemExit(0)
     if q.get('code_workflow'):
-        if q.get('merge_mode'):
+        if q.get('public_diamond'):
+            from collaboration_auto_merge_public import run
+        elif q.get('merge_mode'):
             from collaboration_merge_m4_real import run
         else:
             from collaboration_code_archive_real import run
@@ -204,7 +206,7 @@ finally:
     completed_restart=q.get('code_workflow') and report.get('restart_retained_completed_receipts') and len(report.get('results',[]))==3 and all(e.get('phase')=='completed' and e.get('local_settled') for e in report['results'])
     if completed_restart:
         report['local_cleanup']='business completed and archived; process shutdown after read-only restart'
-    elif base and report.get('room'):
+    elif base and report.get('room') and not q.get('public_diamond'):
         try:
             auth={'service_epoch':ready['service_epoch'],'caller':{'kind':'human','id':q['operator']},**report['room']}
             v=api('/v1/collaboration/view',auth)
@@ -220,15 +222,27 @@ finally:
             if code!=0:report['status']='failed'
         except subprocess.TimeoutExpired:report['status']='failed';report['process_cleanup']='requires inspection'
     clean=True
-    for task in reversed(created):
+    # Public diamond preserves the exact business outcome, including open Epic and
+    # Room control. Never turn a failed journey into success by closing tasks.
+    for task in ([] if q.get('public_diamond') else reversed(created)):
         try:
             item=native('--json','--repo',q['repo'],'issue','show',task)
             if item.get('claim') or item.get('submission'):clean=False;continue
             if item['state']=='open':native('--json','--repo',q['repo'],'issue','close',task,'--not-planned')
         except Exception:clean=False
-    report['issues_cleaned']=clean
+    if q.get('public_diamond'):
+        report['issues_preserved']=created
+    else:
+        report['issues_cleaned']=clean
     if not clean:report['status']='failed'
     save('report.json',report)
+    if q.get('public_diamond') and report.get('process_cleanup') == 'settled':
+        evidence = subprocess.run([sys.executable, str(Path(__file__).resolve().parents[3]/'scripts/collaboration-merge-evidence.py'), str(out), '--all-tools'], capture_output=True, timeout=60)
+        (out/'model-evidence.log').write_bytes(evidence.stdout+evidence.stderr)
+        report['model_evidence_exported'] = evidence.returncode == 0
+        if evidence.returncode:
+            report['status'] = 'failed'
+        save('report.json', report)
     # Also override a pending SystemExit(0) from the bounded scenario branches.
     # A successful business body must never hide failed teardown in Go's exit.
     if report['status']!='passed':raise RuntimeError('archive acceptance or cleanup incomplete')

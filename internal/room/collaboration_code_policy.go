@@ -83,6 +83,7 @@ func (m *roomManager) inspectCollaborationCode(ctx context.Context, input collab
 		sources = append(sources, v)
 	}
 	var taskObserved time.Time
+	var graphErr error
 	task := p.Bindings.Task
 	taskSource, ok := m.platformCatalog.TaskSource(task.Provider)
 	err = codeapi.ErrUnsupported
@@ -103,6 +104,10 @@ func (m *roomManager) inspectCollaborationCode(ctx context.Context, input collab
 				return taskapi.ErrInvalidResponse
 			}
 			taskObserved = o.ObservedAt
+			graphErr = collaboration.CheckCodeIntegration(input.Root, input.Integration, o)
+			if errors.Is(graphErr, taskapi.ErrUnavailable) {
+				return graphErr
+			}
 			return nil
 		})
 		if err == nil {
@@ -111,6 +116,7 @@ func (m *roomManager) inspectCollaborationCode(ctx context.Context, input collab
 		}
 	}
 	record("task", err)
+	taskUnavailable := err != nil && input.Integration != (taskapi.TaskRef{})
 	if err == nil {
 		sources[len(sources)-1].ObservedAt = taskObserved
 	}
@@ -166,6 +172,11 @@ func (m *roomManager) inspectCollaborationCode(ctx context.Context, input collab
 	// No static factory or connection preview substitutes for this exact combination.
 	result := p.Preflight(caps)
 	result.Sources = sources
+	if taskUnavailable && sources[0].Reason == "source_unavailable" {
+		result.Missing = append(result.Missing, "任务来源暂不可读或范围不完整，请刷新后重试")
+	} else if graphErr != nil && !errors.Is(graphErr, taskapi.ErrUnavailable) {
+		result.Missing = append(result.Missing, graphErr.Error())
+	}
 	return result, nil
 }
 

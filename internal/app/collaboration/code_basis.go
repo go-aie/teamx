@@ -2,6 +2,7 @@ package collaboration
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"slices"
 
@@ -32,9 +33,12 @@ func validateAuthorChecks(d taskapi.Delivery, requirePassed bool) error {
 		return taskapi.ErrInvalid
 	}
 	passed := false
-	for _, c := range d.AuthorChecks {
-		if c.Commit != d.Commit || !boundedText(c.Description, 4096) || !slices.Contains([]string{"passed", "failed", "pending"}, c.Result) || !boundedList(c.Evidence, 16, true) {
+	for i, c := range d.AuthorChecks {
+		if c.Commit != d.Commit || !boundedText(c.Description, 4096) || !slices.Contains([]string{"passed", "failed", "pending"}, c.Result) {
 			return rejected(taskapi.ErrInvalid, "author_checks_invalid", "delivery.author_checks", "Report actual checks and evidence on the exact delivered commit; author identity comes from the worker.", "")
+		}
+		if !boundedList(c.Evidence, 16, true) {
+			return rejected(taskapi.ErrInvalid, "author_checks_invalid", fmt.Sprintf("delivery.author_checks[%d].evidence", i), "Provide 1 to 16 nonblank evidence strings of at most 4096 bytes each. Skip blank output lines and keep verification_refs.", "")
 		}
 		passed = passed || c.Required && c.Result == "passed"
 		if requirePassed && (c.Result == "failed" || c.Required && c.Result != "passed") {
@@ -149,7 +153,7 @@ func (r *Runner) MergeAutomatic(ctx context.Context, id string) error {
 		}
 	}
 	r.mu.Unlock()
-	return r.mergeCode(ctx, id, "", revision, MergeInput{DeliveryID: e.DeliveryID}, true)
+	return r.mergeCode(ctx, id, "", revision, MergeInput{DeliveryID: e.DeliveryID}, automaticMerge)
 }
 
 func (r *Runner) FinishAutomatic(ctx context.Context, id string) error {

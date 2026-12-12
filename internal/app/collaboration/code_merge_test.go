@@ -28,6 +28,7 @@ type mergeReviews struct {
 	saved                 map[string]codeapi.MergeResult
 	writes, reads         atomic.Int32
 	lost, queued, unknown bool
+	refusal               string
 	before                func()
 	onRead                func()
 	bad                   func(*codeapi.MergeResult)
@@ -51,9 +52,16 @@ func (v *mergeReviews) Merge(ctx context.Context, q codeapi.MergeRequest) (codea
 	v.reviewService.mu.Lock()
 	s := v.current
 	v.reviewService.mu.Unlock()
-	if !q.Expected.SameCandidate(s) || !v.allowed.Load() {
+	if !q.Expected.SameCandidate(s) || !v.allowed.Load() || v.refusal != "" {
+		reason := v.refusal
+		if reason == "" {
+			reason = "candidate_changed"
+			if q.Expected.SameCandidate(s) {
+				reason = codeapi.NativeGateUnknown
+			}
+		}
 		v.mu.Unlock()
-		return codeapi.MergeResult{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
+		return codeapi.MergeResult{RequestID: q.RequestID, Snapshot: q.Expected, AuthorHead: q.Expected.Head, State: codeapi.MergeRejected, Rejection: reason, ObservedAt: time.Now().UTC()}, nil
 	}
 	if _, ok := v.saved[q.RequestID]; ok {
 		v.git.t.Error("merge replayed")
@@ -615,5 +623,56 @@ func TestCodeMergeCoordinatorKeysAndUnknownRetention(t *testing.T) {
 	other.Request.Expected.Target.Branch = m.Request.Expected.Target.Branch
 	if !c.reserve(other) {
 		t.Fatal("settled reservation retained")
+	}
+}
+
+type failingMergeReviews struct {
+	codeapi.Reviews
+	failure error
+	calls   []codeapi.MergeRequest
+}
+
+func (v *failingMergeReviews) Merge(ctx context.Context, q codeapi.MergeRequest) (codeapi.MergeResult, error) {
+	v.calls = append(v.calls, q)
+	if v.failure != nil {
+		return codeapi.MergeResult{}, v.failure
+	}
+	return v.Reviews.Merge(ctx, q)
+}
+
+func TestCodeMergeAmbiguousFailureNeverProvesRejection(t *testing.T) {
+	h, _, v, _, d := automaticFixture(t)
+	deliverAutomatic(t, h, d)
+	if err := h.r.AdvanceCode(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	adapter := &failingMergeReviews{Reviews: v, failure: errors.Join(codeapi.ErrNotApplied, context.DeadlineExceeded)}
+	h.r.host.Code.Reviews = adapter
+	if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, codeapi.ErrOutcomeUnknown) {
+		t.Fatal(err)
+	}
+	automaticRestart(t, h)
+	if err := h.r.ObservePendingMerge(t.Context()); err == nil {
+		t.Fatal("no native receipt")
+	}
+	e := h.r.Snapshot()
+	if m := e.unresolvedMerge(); m == nil || m.State != codeapi.MergeUnknown || m.Receipt != nil {
+		t.Fatal("lost unknown intent")
+	}
+	for range 2 {
+		_ = h.r.AdvanceCode(t.Context())
+	}
+	if n := e.CodeReviewNext(h.r.definition, time.Now()); n.Owner != "service" || n.Action != "reconcile" {
+		t.Fatal("lost grace", n)
+	}
+	if n := e.CodeReviewNext(h.r.definition, time.Now().Add(MergeObservationGrace)); n.Owner != "operator" || n.Action != "reconcile" || len(adapter.calls) != 1 || v.writes.Load() != 0 {
+		t.Fatal(n)
+	}
+	for _, reason := range []string{"", "permission_denied", "ownership_lost", "candidate_changed"} {
+		e.CodeMerges[0].State = codeapi.MergeRejected
+		e.CodeMerges[0].Receipt = &codeapi.MergeResult{Rejection: reason}
+		if n := e.CodeReviewNext(h.r.definition, time.Now()); n.Owner != "operator" || n.Action != "reconcile" {
+			t.Fatal(reason, n)
+		}
 	}
 }

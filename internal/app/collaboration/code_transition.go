@@ -246,6 +246,7 @@ func (r *Runner) requestCodeChanges(ctx context.Context, id, by string, revision
 	next.AcceptedBy = ""
 	next.TechnicalID = id
 	next.TechnicalPending = id
+	next.TechnicalBaseline, next.TechnicalAttempts = nil, 0
 	next.TechnicalRequests = append(next.TechnicalRequests, TechnicalRequest{TechnicalInput: input, ID: id, Reviewer: by, Revision: revision, CreatedAt: time.Now().UTC()})
 	if next.FinishID != "" {
 		f := next.FinishReceipts[next.FinishID]
@@ -521,7 +522,37 @@ func (r *Runner) reconcileCodeTransitions(ctx context.Context) error {
 	return nil
 }
 
+var ErrTechnicalBusy = errors.New("technical delivery busy")
+
+func (e Execution) technicalRecovery() bool {
+	if !e.acceptsBusinessUpdates() || e.TechnicalPending == "" || e.TechnicalPending != e.TechnicalID || len(e.TechnicalRequests) == 0 || e.TechnicalAttempts >= 3 || e.Error != "" || e.RecoveryFailure != nil || e.RenewalFailure != nil || e.PendingID != "" || e.HasActiveDeliverySubmission() || e.reviewPending() || e.publicationPending() {
+		return false
+	}
+	q := e.TechnicalRequests[len(e.TechnicalRequests)-1]
+	return q.ID == e.TechnicalPending && q.DeliveryID == e.DeliveryID && q.Kind == "rework" && e.Delivery != nil
+}
+
 func (r *Runner) resumeCodeTechnical(ctx context.Context) error {
+	r.technicalMu.Lock()
+	defer r.technicalMu.Unlock()
+	return r.continueTechnical(ctx, false)
+}
+
+func (r *Runner) advanceTechnical(ctx context.Context, id string) error {
+	if !r.technicalMu.TryLock() {
+		return nil
+	}
+	defer r.technicalMu.Unlock()
+	r.mu.Lock()
+	if !r.record.technicalRecovery() || r.record.TechnicalPending != id || r.externallyPaused.Load() || r.preparationDone != nil {
+		r.mu.Unlock()
+		return nil
+	}
+	r.mu.Unlock()
+	return r.continueTechnical(ctx, true)
+}
+
+func (r *Runner) continueTechnical(ctx context.Context, automatic bool) (result error) {
 	r.mu.Lock()
 	if r.record.TechnicalPending == "" {
 		r.mu.Unlock()
@@ -531,21 +562,47 @@ func (r *Runner) resumeCodeTechnical(ctx context.Context) error {
 		r.mu.Unlock()
 		return err
 	}
+	if len(r.record.TechnicalRequests) == 0 {
+		r.mu.Unlock()
+		return codeapi.ErrConflict
+	}
 	q := r.record.TechnicalRequests[len(r.record.TechnicalRequests)-1]
+	if q.ID != r.record.TechnicalPending || r.host.TechnicalReady == nil {
+		r.mu.Unlock()
+		return codeapi.ErrConflict
+	}
+	defer func() {
+		if result == nil || q.Kind != "rework" {
+			return
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.record.TechnicalPending != q.ID || r.record.Paused || r.record.StopRequested || r.record.ControlPending != "" || r.record.Phase == "blocked" {
+			return
+		}
+		if errors.Is(result, ErrTechnicalBusy) || retryableRead(result) || r.record.codeTransitionUnknown() || r.record.TechnicalBaseline != nil && errors.Is(result, codeapi.ErrOutcomeUnknown) {
+			r.record.TechnicalAttempts++
+		} else {
+			r.record.TechnicalAttempts = 3
+		}
+		result = errors.Join(result, r.saveFreshness())
+	}()
+	inspect := false
 	needTransition := false
 	for _, v := range r.record.CodeTransitions {
 		if string(v.Request.RequestID) == q.ID && v.State != "applied" {
 			needTransition = true
+			inspect = automatic && v.State == "pending"
 		}
 	}
 	r.mu.Unlock()
 	if needTransition {
-		if err := r.runCodeTransition(ctx, q.ID, false); err != nil {
+		if err := r.runCodeTransition(ctx, q.ID, inspect); err != nil {
 			return err
 		}
 	}
 	r.mu.Lock()
-	if r.record.codeTransitionPending() || !r.codeAllowed() || r.preparationDone != nil {
+	if r.record.codeTransitionPending() || r.record.reviewHandedOff() || !r.codeAllowed() || r.preparationDone != nil {
 		r.mu.Unlock()
 		return codeapi.ErrConflict
 	}
@@ -577,10 +634,22 @@ func (r *Runner) resumeCodeTechnical(ctx context.Context) error {
 			err = taskapi.ErrInvalidResponse
 		}
 		if err == nil {
+			// The Room has its own durable, idempotent receipt. If this save
+			// fails, leave the same request eligible for receipt lookup only.
+			prior := cloneExecution(r.record)
 			r.record.TechnicalRequests[len(r.record.TechnicalRequests)-1].Seq = seq
-			err = r.save()
+			r.record.TechnicalAttempts = 0
+			if err = r.save(); err != nil {
+				r.record = prior
+				r.publishAdmission()
+				err = errors.Join(err, ErrTechnicalBusy)
+			}
 		}
 		r.mu.Unlock()
+	}
+	var baseline uint64
+	if err == nil && before.TechnicalBaseline == nil && r.host.WorkerExecution != nil {
+		baseline, err = r.host.WorkerExecution(use)
 	}
 	r.mu.Lock()
 	if err == nil {
@@ -590,6 +659,9 @@ func (r *Runner) resumeCodeTechnical(ctx context.Context) error {
 		err = codeapi.ErrConflict
 	}
 	if err == nil {
+		if r.record.TechnicalBaseline == nil && r.host.WorkerExecution != nil {
+			r.record.TechnicalBaseline = &baseline
+		}
 		r.record.Phase = "running"
 		r.record.Waiting = ""
 		r.record.LocalSettled = false
@@ -605,16 +677,39 @@ func (r *Runner) resumeCodeTechnical(ctx context.Context) error {
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()
 	r.mu.Lock()
-	if r.record.ControlRevision != before.ControlRevision || !r.active() || !r.codeAllowed() {
+	if r.record.TechnicalPending != q.ID || r.record.ControlRevision != before.ControlRevision || !r.active() || !r.codeAllowed() {
 		r.mu.Unlock()
 		return codeapi.ErrConflict
 	}
+	saved := r.record.TechnicalBaseline
 	r.mu.Unlock()
-	if err = r.host.Start(ctx); err != nil {
-		return err
+	started := false
+	if saved != nil {
+		if r.host.WorkerExecution == nil {
+			return codeapi.ErrConflict
+		}
+		current, check := r.host.WorkerExecution(ctx)
+		if check != nil {
+			return check
+		}
+		if current < *saved {
+			return codeapi.ErrConflict
+		}
+		started = current > *saved
+	}
+	if !started {
+		if err = r.host.Start(ctx); err != nil {
+			return err
+		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.record.TechnicalPending = ""
-	return r.save()
+	r.record.TechnicalBaseline = nil
+	r.record.TechnicalAttempts = 0
+	if err = r.save(); err != nil {
+		r.record.TechnicalPending = q.ID
+		r.record.TechnicalBaseline = saved
+	}
+	return err
 }

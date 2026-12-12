@@ -87,6 +87,8 @@ next permits managed merge and target authorization is saved, call that entry
 to recheck current native requirements instead of waiting for an invented gate.
 A normal directed message cannot reopen a delivery_ready worker.
 
+After execution_operation_in_progress / not_applied, reread collaboration status --assignment and continue the original acceptance only if revision, candidate and evidence still match. Wait for an in-progress original operation. For unknown outcomes inspect the original receipt before any write. Ordinary automatic subtasks need no additional Lead verdict. Keep independent author and merge-result verification, platform approval and original user authorization for final integration.
+
 Native task claim/complete/close/release and PR submission remain service
 owned. The service maintains the original claim during review while coding is
 disabled. Missing readiness, expired authority, takeover or tool revocation blocks

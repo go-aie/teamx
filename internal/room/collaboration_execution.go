@@ -799,6 +799,9 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 				// unread input; initial handoff has no prior work to retry.
 				retry := d.CodePolicy != nil && runner.Snapshot().WorkID != ""
 				_, e := svc.control(ctx, apiRequest{AgentID: selected.Worker.AgentID, MembershipID: selected.Worker.MembershipID, Retry: retry}, action)
+				if errors.Is(e, ErrBusy) && runner.Snapshot().TechnicalPending != "" {
+					return fmt.Errorf("start worker: %w", errors.Join(e, collaboration.ErrTechnicalBusy))
+				}
 				return e
 			},
 			Pause: func(ctx context.Context) error {
@@ -863,6 +866,25 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 				}
 				return svc.settleCollaborationWorker(ctx, selected.Worker)
 			},
+			WorkerExecution: func(ctx context.Context) (uint64, error) {
+				target := svc.target(selected.Worker.MembershipID)
+				if target.IsZero() {
+					return 0, ErrIdentity
+				}
+				status, err := target.Call[MemberStatus](ctx, InspectMember{selected.Worker})
+				if err == nil && status.Stopping {
+					return 0, collaboration.ErrTechnicalBusy
+				}
+				if err != nil {
+					return 0, err
+				}
+				// ExecutionID disappears when a fast turn finishes. The scheduling
+				// counter survives completion, Session rotation and member restoration.
+				if status.TurnBudget == nil {
+					return 0, ErrIdentity
+				}
+				return status.TurnBudget.Used, nil
+			},
 			TechnicalReady: func(ctx context.Context, v collaboration.Execution, q collaboration.TechnicalRequest) (uint64, error) {
 				var previous actorx.Addr
 				if v.LocalSettled {
@@ -881,6 +903,9 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 					}
 				}
 				if err := m.attachCollaborationMember(req.RoomIdentity, selected.ID, svc, previous); err != nil {
+					if errors.Is(err, ErrBusy) {
+						return 0, fmt.Errorf("attach worker: %w", errors.Join(collaboration.ErrTechnicalBusy, err))
+					}
 					return 0, err
 				}
 				caller := Caller{Author: Author{Kind: "human", ID: q.Reviewer}}
@@ -888,6 +913,9 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 					caller = Caller{Author: Author{Kind: "agent", ID: d.Lead.AgentID}, MembershipID: d.Lead.MembershipID}
 				}
 				receipt, err := callRoomWrite[PostReceipt](ctx, svc.room, AppendDirectedMessage{RoomIdentity: req.RoomIdentity, Caller: caller, ClientMessageID: collaborationDerivedID("technical", q.ID, selected.ID), Text: fmt.Sprintf("Technical request %s (%s) for Assignment %s, delivery %s. Retain the original scope, input proofs and Session. Submit an explicit delivery revision after this work.\n%s", q.ID, q.Kind, selected.ID, q.DeliveryID, q.Summary), Directed: RoomDirected{Targets: []string{selected.Worker.MembershipID}, Category: "message", SourceRef: "assignment:" + selected.ID}})
+				if errors.Is(err, ErrBusy) {
+					return 0, fmt.Errorf("append technical message: %w", errors.Join(collaboration.ErrTechnicalBusy, err))
+				}
 				return receipt.Seq, err
 			},
 			DeliveryReady: func(ctx context.Context, v collaboration.Execution) error {
@@ -982,7 +1010,7 @@ func (s *service) collaborationExecutionAttention(ctx context.Context, d collabo
 				return nil
 			}
 			switch n.Action {
-			case "reviewed_submit", "reviewed_finish", "await_native_checks", "await_native_approval", "await_settlement", "authorize_final_merge":
+			case "deliver_rework", "inspect_publication", "reconcile", "reviewed_submit", "reviewed_finish", "await_native_checks", "await_native_approval", "await_settlement", "authorize_final_merge":
 				return nil
 			}
 		}

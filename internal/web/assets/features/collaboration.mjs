@@ -101,7 +101,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   const summary=summaryLabel(p).split(' · ');
   $('collaboration-summary').replaceChildren(...summary.map((part,index)=>node('span',part+(index<summary.length-1?' · ':''),'collaboration-summary-item')));
   $('collaboration-occupancy').textContent=p?`占用执行名额 ${p.occupied}/${view.max_parallel_workers} · 模型回合运行 ${p.running}${p.runtime_complete?'':'（部分状态未知）'}`:'执行名额与回合状态待同步';
-  const count=p?.pending_answers||0,queued=(p?.tasks||[]).filter(t=>t.stage==='merge_pending'&&t.next?.action==='reconcile').length;
+  const count=p?.pending_answers||0,queued=(p?.tasks||[]).filter(t=>t.stage==='merge_pending'&&t.next?.owner==='operator'&&t.next?.action==='reconcile').length;
   const additional=new Set((view.operations||[]).filter(o=>o.needs_human&&o.human_id===state.operator&&o.kind!=='operator_reconcile').map(o=>o.assignment_id)).size;
   const items=Math.max(0,(p?.operator_items||0)-queued)+additional;
   const attention=$('collaboration-attention');attention.hidden=!count&&!items;

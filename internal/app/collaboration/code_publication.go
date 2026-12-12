@@ -18,14 +18,17 @@ type PublishInput struct {
 // Publications retain each original author request, including uncertain writes.
 // Their private host evidence never enters ExecutionView.
 type CodePublication struct {
-	Assignment Assignment
-	Bindings   codeapi.Bindings
-	BindingID  string
-	Revision   uint64
-	Request    codeapi.PublishRequest
-	State      string
-	Receipt    *codeapi.Publication
-	Failure    *codeapi.Failure
+	ResumePhase string `json:",omitempty"`
+	Control     uint64 `json:",omitempty"`
+	Inspections int    `json:",omitempty"`
+	Assignment  Assignment
+	Bindings    codeapi.Bindings
+	BindingID   string
+	Revision    uint64
+	Request     codeapi.PublishRequest
+	State       string
+	Receipt     *codeapi.Publication
+	Failure     *codeapi.Failure
 }
 type PublicationView struct {
 	RequestID    string               `json:"request_id"`
@@ -101,17 +104,20 @@ func (r *Runner) Publish(ctx context.Context, id string, worker identity.MemberI
 		return codeapi.ErrConflict
 	}
 	p := CodePublication{Assignment: r.assignment, Bindings: r.host.Code.Bindings, BindingID: r.host.Code.BindingID, Revision: revision, State: "pending", Request: codeapi.PublishRequest{RequestID: id, Directory: r.host.Code.Directory, Branch: r.record.CodePreparation.Request.Branch, ExpectedHead: input.ExpectedHead}}
+	if s := r.record.activeDeliverySubmission(); s != nil && s.PublicationID == id {
+		p.ResumePhase, p.Control = r.record.Phase, r.record.ControlRevision
+	}
 	r.record.CodePublications = append(r.record.CodePublications, p)
 	if err := r.save(); err != nil {
 		r.mu.Unlock()
 		return err
 	}
-	return r.publicationIO(ctx, len(r.record.CodePublications)-1, false) // consumes mu
+	return r.publicationIO(ctx, len(r.record.CodePublications)-1, false, false) // consumes mu
 }
 
 // Caller owns mu. Intent persistence precedes native invocation. Once an intent
 // exists, every recovery is InspectPublication, including after a failed save.
-func (r *Runner) publicationIO(ctx context.Context, index int, inspect bool) error {
+func (r *Runner) publicationIO(ctx context.Context, index int, inspect, automatic bool) error {
 	if r.preparationDone != nil || !r.publicationMatches(r.record.CodePublications[index]) {
 		r.mu.Unlock()
 		return codeapi.ErrConflict
@@ -144,13 +150,15 @@ func (r *Runner) publicationIO(ctx context.Context, index int, inspect bool) err
 		}
 	}
 	if err == nil {
-		if inspect {
+		if automatic && p.State == "published" {
+			receipt = *p.Receipt
+		} else if inspect {
 			receipt, err = r.host.Code.Repository.InspectPublication(use, p.Request)
 		} else {
 			receipt, err = r.host.Code.Repository.Publish(use, p.Request)
 		}
 	}
-	if err == nil && (receipt.RequestID != p.Request.RequestID || receipt.Head.Branch != p.Request.Branch || receipt.Head.Version.Repository != p.Request.Branch.Repository || !codeText(receipt.Head.Version.ID) || !freshCode(receipt.ObservedAt)) {
+	if err == nil && (receipt.RequestID != p.Request.RequestID || receipt.Head.Branch != p.Request.Branch || receipt.Head.Version != p.Request.ExpectedHead || !codeText(receipt.Head.Version.ID) || !(automatic && p.State == "published") && !freshCode(receipt.ObservedAt)) {
 		err = codeapi.ErrConflict
 	}
 	if err == nil && p.Receipt != nil && p.Receipt.Head != receipt.Head {
@@ -171,6 +179,12 @@ func (r *Runner) publicationIO(ctx context.Context, index int, inspect bool) err
 	if !r.publicationMatches(*current) || !reflect.DeepEqual(current.Request, p.Request) {
 		return codeapi.ErrConflict
 	}
+	if automatic {
+		return r.finishPublicationCheck(use, index, receipt, err)
+	}
+	if inspect {
+		current.ResumePhase = ""
+	}
 	if err == nil && !inspect {
 		err = r.acceptAuthority(grant)
 	}
@@ -184,6 +198,9 @@ func (r *Runner) publicationIO(ctx context.Context, index int, inspect bool) err
 	current.Failure = codeFailure(stage, err)
 	if err != nil {
 		if confirmed {
+			if !retryablePublication(err) || r.record.Phase == "blocked" || r.record.Error != "" {
+				current.ResumePhase = ""
+			}
 			if !r.record.StopRequested && !r.record.Paused {
 				r.record.Phase = "blocked"
 			}
@@ -208,6 +225,9 @@ func (r *Runner) publicationIO(ctx context.Context, index int, inspect bool) err
 		current.State = "unknown"
 		if errors.Is(err, codeapi.ErrConflict) {
 			current.State = "blocked"
+		}
+		if !retryablePublication(err) || r.record.Phase == "blocked" || r.record.Error != "" {
+			current.ResumePhase = ""
 		}
 		r.record.Error = "code_publication_requires_reconciliation"
 		if !r.record.StopRequested {
@@ -282,7 +302,7 @@ func (r *Runner) reconcilePublications(ctx context.Context) error {
 			}
 			continue
 		}
-		if err := r.publicationIO(ctx, i, true); err != nil {
+		if err := r.publicationIO(ctx, i, true, false); err != nil {
 			return err
 		}
 	}
@@ -294,5 +314,103 @@ func publicationRejection(id string) error {
 }
 
 func publicationUnknown(id string, cause error) error {
-	return &Diagnostic{Cause: cause, Reason: "code_publication_unknown", Field: "publish", OperationID: id, Outcome: "unknown", Hint: "Preserve the original publication ID/body/revision and working copy. Only the operator reconciles this saved intent through read-only inspection; do not republish, replace the intent or resume coding on an uncertain result."}
+	return &Diagnostic{Cause: cause, Reason: "code_publication_unknown", Field: "publish", OperationID: id, Outcome: "unknown", Hint: "Preserve the original publication ID/body/revision and working copy. Follow collaboration status for service or operator read-only inspection; do not republish, replace the intent or resume coding on an uncertain result."}
+}
+
+func retryablePublication(err error) bool {
+	var op *codeapi.OperationError
+	return retryableRead(err) || errors.As(err, &op) && (op.Reason == "timeout" || op.Reason == "unavailable")
+}
+
+// Only the service's original submission may undo its own publication block.
+func (e Execution) publicationCheckIndex() int {
+	if e.Phase != "blocked" || e.Paused || e.StopRequested || e.ControlPending != "" || e.PendingID != "" || e.LocalSettled || e.RecoveryFailure != nil || e.RenewalFailure != nil || e.reviewPending() || e.codeTransitionPending() {
+		return -1
+	}
+	s := e.activeDeliverySubmission()
+	if s == nil || s.TechnicalID != e.TechnicalID || s.Input.SupersedesDeliveryID != e.DeliveryID || s.Author != e.Assignment.Worker {
+		return -1
+	}
+	for i, p := range e.CodePublications {
+		if p.Request.RequestID != s.PublicationID || p.Request.ExpectedHead.ID != s.Input.Commit || p.Control != e.ControlRevision || p.Inspections >= 3 || p.Failure == nil || (p.Failure.Reason != "timeout" && p.Failure.Reason != "unavailable") {
+			continue
+		}
+		if p.ResumePhase != "running" && p.ResumePhase != "waiting" && p.ResumePhase != "needs_attention" {
+			continue
+		}
+		if p.State == "unknown" && p.Receipt == nil && e.Error == "code_publication_requires_reconciliation" || p.State == "published" && p.Receipt != nil && e.Error == "code_execution_requires_reconciliation" && p.Failure.Stage == "authority_observe" {
+			return i
+		}
+	}
+	return -1
+}
+
+// Keep the shared inspection slot until both the receipt and authority settle.
+// Caller holds mu. Never replay land, even if the second read fails.
+func (r *Runner) finishPublicationCheck(ctx context.Context, i int, receipt codeapi.Publication, err error) error {
+	p := &r.record.CodePublications[i]
+	p.Inspections++
+	if err != nil && !errors.Is(err, codeapi.ErrNotApplied) {
+		p.Failure = codeFailure("publication_inspect", err)
+		if !retryablePublication(err) {
+			p.ResumePhase = ""
+		}
+		return errors.Join(err, r.save())
+	}
+	if err == nil {
+		p.State, p.Receipt = "published", &receipt
+	} else {
+		p.State = "not_applied"
+	}
+	if r.record.ControlRevision != p.Control || r.record.Paused || r.record.StopRequested || r.externallyPaused.Load() || r.record.ControlPending != "" ||
+		r.record.Phase != "blocked" || r.record.LocalSettled || r.record.RecoveryFailure != nil || r.record.RenewalFailure != nil ||
+		(r.record.Error != "code_publication_requires_reconciliation" && r.record.Error != "code_execution_requires_reconciliation") {
+		p.ResumePhase = ""
+		return r.save()
+	}
+	r.record.Error = "code_execution_requires_reconciliation"
+	p.Failure = &codeapi.Failure{Stage: "authority_observe", Reason: "unavailable"}
+	if err = r.save(); err != nil {
+		return err
+	}
+	before := cloneExecution(r.record)
+	r.mu.Unlock()
+	if r.host.CheckTechnical != nil {
+		err = r.host.CheckTechnical()
+	}
+	if err == nil && r.host.CheckDeliverySubmission != nil {
+		err = r.host.CheckDeliverySubmission(ctx, before)
+	}
+	if err == nil && before.CodePublications[i].State == "published" {
+		err = r.checkSubmissionWorkspace(ctx)
+	}
+	var grant taskapi.AuthorityObservation
+	if err == nil {
+		grant, err = r.host.Code.Authority.Observe(ctx, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: before.Claim})
+	}
+	r.mu.Lock()
+	p = &r.record.CodePublications[i]
+	e := r.record
+	if e.ControlRevision != before.ControlRevision || e.ControlPending != "" || e.Paused || e.StopRequested || r.externallyPaused.Load() || e.Error != before.Error || e.Phase != "blocked" || e.PendingID != "" || e.RecoveryFailure != nil || e.RenewalFailure != nil || e.LocalSettled || e.DeliveryID != before.DeliveryID || e.TechnicalID != before.TechnicalID || !r.publicationMatches(*p) {
+		return codeapi.ErrConflict
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err == nil {
+		err = r.acceptAuthority(grant)
+	}
+	if err == nil && !r.codeAllowed() {
+		err = taskapi.ErrOwnershipLost
+	}
+	if err != nil {
+		p.Failure = codeFailure("authority_observe", err)
+		if !retryablePublication(err) {
+			p.ResumePhase = ""
+		}
+		return errors.Join(err, r.save())
+	}
+	r.record.Phase, r.record.Error = p.ResumePhase, ""
+	p.ResumePhase, p.Failure = "", nil
+	return r.save()
 }

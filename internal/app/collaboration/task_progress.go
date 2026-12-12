@@ -115,6 +115,7 @@ type TaskProgress struct {
 // Public receipts from the original execution owner, never native authority
 // handles or a second workflow state. Stage/Next retain their existing owner.
 type ProgressCode struct {
+	MergeCheck         *MergeCheck                `json:"merge_check,omitempty"`
 	HandoffEvidence    *HandoffEvidence           `json:"handoff_evidence,omitempty"`
 	MergeMode          SubtaskMergeMode           `json:"merge_mode"`
 	Completion         *CompletionView            `json:"completion,omitempty"`
@@ -228,7 +229,7 @@ func ProjectProgress(in ProgressInput) Progress {
 			h := ProgressAttempt{AssignmentID: a.ID, Attempt: attempt, Worker: a.Worker, Archived: a.Phase == "archived", Phase: a.Phase}
 			if has && e.Assignment.Task == a.Task && e.Assignment.Worker == a.Worker {
 				h.Phase = e.Phase
-				if e.Error != "" {
+				if e.Error != "" && e.publicationCheckIndex() < 0 {
 					h.Error = "execution_error"
 				}
 				if e.RenewalFailure != nil {
@@ -281,7 +282,7 @@ func ProjectProgress(in ProgressInput) Progress {
 			mode, _ := in.Definition.EffectiveCodeMergeMode(e.Assignment.Task)
 			p.Code = &ProgressCode{MergeMode: mode, Completion: e.completionView(), FinalAuthorization: e.FinalAuthorization, Bindings: in.Definition.CodePolicy.Bindings,
 				Preparation: e.preparationView(), Publications: e.publicationViews(), Reviews: e.reviewViews(), Transitions: e.transitionViews(),
-				Observation: e.CodeReviewObservation, Merges: e.mergeViews(), LocalSettled: e.LocalSettled}
+				Observation: e.CodeReviewObservation, MergeCheck: e.currentMergeCheck(), Merges: e.mergeViews(), LocalSettled: e.LocalSettled}
 		}
 		if hasRun && e.Delivery != nil {
 			p.Delivery = &ProgressDelivery{ID: e.DeliveryID, Commit: e.Delivery.Commit, Acceptance: "pending", VersionVerified: e.Verification != nil && e.Verification.Commit == e.Delivery.Commit && e.Verification.Base == e.Delivery.Base, TestEvidence: "author_reported"}
@@ -328,18 +329,26 @@ func ProjectProgress(in ProgressInput) Progress {
 		case !exists:
 			add("task_observation_missing", "blocks_conclusion", "external")
 			next("external", "refresh_source")
+		case hasRun && e.publishingSubmission() != "":
+			p.Stage = "submitting_delivery"
+			reviewNext(now)
+		case hasRun && e.publicationCheckIndex() >= 0:
+			p.Stage = "checking_publication"
+			reviewNext(now)
+		case hasRun && in.Definition.CodePolicy != nil && e.technicalRecovery():
+			p.Stage = "rework_pending"
+			reviewNext(now)
+		case hasRun && e.TechnicalPending != "" && e.TechnicalAttempts >= 3:
+			p.Stage = "needs_check"
+			reviewNext(now)
 		case hasRun && (e.Phase == "claim_unknown" || e.Phase == "outcome_unknown" || e.codeTransitionUnknown() || e.publicationPending() || e.reviewPending() || e.PendingID != "" && e.Phase != "finalizing" && e.Phase != "stopping" && !e.CodingEnded()):
 			add("write_outcome_unknown", "blocks_execution", "operator")
 			next("operator", "reconcile")
 		case hasRun && e.unresolvedMerge() != nil:
-			m := e.unresolvedMerge()
-			if m.State == codeapi.MergePending {
+			reviewNext(now)
+			if e.unresolvedMerge().State == codeapi.MergePending || p.Next.Owner == "service" {
 				p.Stage = "merge_pending"
-				add("merge_pending", "blocks_completion", "operator")
-			} else {
-				add("write_outcome_unknown", "blocks_execution", "operator")
 			}
-			next("operator", "reconcile")
 		case hasRun && e.codeTransitionPending():
 			p.Stage = "finalizing"
 			reviewNext(now)
@@ -547,7 +556,7 @@ func ProjectProgress(in ProgressInput) Progress {
 				}
 			}
 		}
-		if hasRun && e.Error != "" && e.Error != "task_facts_require_reconciliation" && selected.Phase != "archived" {
+		if hasRun && e.publicationCheckIndex() < 0 && e.Error != "" && e.Error != "task_facts_require_reconciliation" && selected.Phase != "archived" {
 			add("execution_error", "needs_attention", "operator")
 		}
 		if hasRun && e.Paused || in.Paused {
@@ -571,7 +580,7 @@ func ProjectProgress(in ProgressInput) Progress {
 			p.Next.Member = &in.Definition.Lead
 			p.Next.PlatformID = in.Definition.PlatformID
 		}
-		if hasRun && e.Phase == "blocked" {
+		if hasRun && e.Phase == "blocked" && e.publicationCheckIndex() < 0 {
 			if p.Code != nil && p.Stage != "unknown" {
 				p.Stage = "needs_check"
 			}

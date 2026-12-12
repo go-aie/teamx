@@ -79,7 +79,7 @@ func (n *nativePublication) run(ctx context.Context, dir string, args ...string)
 		n.state()
 		n.status["state"], n.status["tip"], n.status["version"], n.status["rebased"] = "landed", n.local, 2, false
 		if n.lost {
-			return nil, errors.New("lost native response")
+			return nil, context.DeadlineExceeded
 		}
 		return json.Marshal(map[string]any{"schema": "scion.cli.land/v1", "ref": n.ref, "tip": n.local, "request_id": n.q.RequestID})
 	}
@@ -92,7 +92,8 @@ func TestScionCodePublicationCommittedHeadAndReadonlyRecovery(t *testing.T) {
 			n.lost = lost
 			p, err := n.a.Publish(t.Context(), n.q)
 			if lost {
-				if !errors.Is(err, codeapi.ErrOutcomeUnknown) {
+				var op *codeapi.OperationError
+				if !errors.As(err, &op) || op.Reason != "timeout" || op.Stage != "publication_land" || !errors.Is(err, codeapi.ErrOutcomeUnknown) {
 					t.Fatal(err)
 				}
 				p, err = n.a.InspectPublication(t.Context(), n.q)
@@ -153,7 +154,7 @@ func TestScionCodePublicationPrewritePreservesCopy(t *testing.T) {
 	}
 }
 func TestScionCodePublicationUnknownAndIdentityNeverRepublish(t *testing.T) {
-	for _, mode := range []string{"unknown", "queued", "verifying", "rejected", "wrong-request", "wrong-repo", "missing-rebased", "rewritten", "remote-drift", "new-request", "new-preparation"} {
+	for _, mode := range []string{"unknown", "queued", "verifying", "rejected", "wrong-request", "wrong-repo", "missing-marker", "wrong-tip", "missing-rebased", "rewritten", "remote-drift", "new-request", "new-preparation"} {
 		t.Run(mode, func(t *testing.T) {
 			n := nativePublicationFixture(t)
 			if _, err := n.a.Publish(t.Context(), n.q); err != nil {
@@ -166,6 +167,12 @@ func TestScionCodePublicationUnknownAndIdentityNeverRepublish(t *testing.T) {
 				n.status["request_id"] = "other"
 			case "wrong-repo":
 				n.status["repo"] = "other"
+			case "missing-marker":
+				if err := os.Remove(publicationPath(n.q)); err != nil {
+					t.Fatal(err)
+				}
+			case "wrong-tip":
+				n.status["tip"] = n.scionPreparationFixture.q.Base.ID
 			case "missing-rebased":
 				delete(n.status, "rebased")
 			case "rewritten":

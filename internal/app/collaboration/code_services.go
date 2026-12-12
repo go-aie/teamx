@@ -1,6 +1,8 @@
 package collaboration
 
 import (
+	"context"
+
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
@@ -23,6 +25,8 @@ type CodeServices struct {
 	MergeCommit   bool
 	Merges        *MergeCoordinator // Shared application owner; never allocated per Runner.
 	ManagedWrites bool              // Trusted host assembly; formal launch has its own gate.
+
+	ReadExecutions func(context.Context) ([]Execution, error) // Journal order, including archived responsibilities.
 }
 
 func (s CodeServices) Capabilities() CodeCapabilities {

@@ -25,6 +25,7 @@ type Execution struct {
 	ScopeFailure          *ScopeFailure
 	CodeCompletion        *CodeCompletion
 	FinalAuthorization    *FinalMergeAuthorization
+	MergePreflight        *MergeCheck `json:",omitempty"`
 	CodeMerges            []CodeMerge
 	CodeReviewObservation *codeapi.ReviewObservation
 	CodeTransitions       []CodeTransition
@@ -37,6 +38,9 @@ type Execution struct {
 	TechnicalRequests     []TechnicalRequest
 	TechnicalID           string
 	TechnicalPending      string
+	TechnicalAttempts     int              `json:",omitempty"`
+	TechnicalBaseline     *uint64          `json:",omitempty"`
+	AcceptanceRetry       *AcceptanceRetry `json:",omitempty"`
 	AcceptanceEpoch       uint64
 	FinishReceipts        map[string]FinishReceipt
 	StopRequested         bool // durable stop intent, including host shutdown without a public operation ID
@@ -114,6 +118,7 @@ type ExecutionView struct {
 	RecoveryFailure       *codeapi.Failure              `json:"recovery_failure,omitempty"`
 	CodeCompletion        *CompletionView               `json:"code_completion,omitempty"`
 	FinalAuthorization    *FinalMergeAuthorization      `json:"final_authorization,omitempty"`
+	MergeCheck            *MergeCheck                   `json:"merge_check,omitempty"`
 	CodeMerges            []MergeView                   `json:"code_merges,omitempty"`
 	CodeReviewObservation *codeapi.ReviewObservation    `json:"code_review_observation,omitempty"`
 	CodeTransitions       []CodeTransitionView          `json:"code_transitions,omitempty"`
@@ -181,6 +186,7 @@ type ExecutionHost struct {
 	Settle                  func(context.Context) error // joins original Session/tools; cancellation alone is insufficient
 	Attention               func(context.Context, Execution) error
 	DeliveryReady           func(context.Context, Execution) error
+	WorkerExecution         func(context.Context) (uint64, error)
 	TechnicalReady          func(context.Context, Execution, TechnicalRequest) (uint64, error)
 }
 type Runner struct {
@@ -204,8 +210,12 @@ type Runner struct {
 	refresh           chan struct{}
 	refreshDone       chan struct{}
 	preparationCancel context.CancelFunc
+	refreshingReview  bool
+	acceptanceWaiters int
+	technicalMu       sync.Mutex
 	preparationDone   chan struct{}
 
+	deferredMergeID        string // A completed background refresh yielded to the next merge window.
 	handoffRetryID         string
 	handoffRetryAt         time.Time
 	codeReadFailures       int       // Consecutive failed observations in the retained dispatcher.
@@ -261,7 +271,7 @@ func newRunner(d Definition, e Execution, f taskapi.TaskFacts, c taskapi.TaskCla
 		if !code || h.Code.Reviews == nil || h.Code.Merges == nil || m.Assignment != e.Assignment || m.Bindings != h.Code.Bindings || m.BindingID != h.Code.BindingID || !codeText(m.Request.RequestID) || m.Request.Strategy != codeapi.MergeCommit {
 			return nil, codeapi.ErrConflict
 		}
-		if m.State != codeapi.MergeRejected && (m.State != codeapi.MergeApplied || m.Receipt == nil) {
+		if m.unresolved() {
 			if retainedMerge != nil {
 				return nil, codeapi.ErrConflict
 			}
@@ -347,7 +357,7 @@ func (e Execution) View() ExecutionView {
 	if e.CodePreparation == nil && len(e.Acceptances) == 0 && e.BusinessCompleted() && e.AcceptedBy != "" && e.Delivery != nil && len(e.Delivery.Unverified) == 0 {
 		accepted = true
 	}
-	return ExecutionView{HandoffEvidence: e.handoffEvidence(time.Now()), DeliverySubmissions: e.submissionViews(), OperationNotices: e.OperationNotices, ScopeFailure: e.scopeFailureView(), RecoveryFailure: e.RecoveryFailure, CodeCompletion: e.completionView(), FinalAuthorization: e.FinalAuthorization, CodeMerges: e.mergeViews(), CodeReviewObservation: e.CodeReviewObservation, CodeTransitions: e.transitionViews(), CodeReviews: e.reviewViews(), Publications: e.publicationViews(), CodePreparation: e.preparationView(), DeliveryAccepted: accepted, CurrentAcceptanceID: acceptanceID, DeliveryID: e.DeliveryID, DeliveryDigest: DeliveryDigest(e.Assignment.Task, e.Delivery), DeliveryVersions: e.deliveryVersions(), Acceptances: e.Acceptances, TechnicalRequests: e.TechnicalRequests, TechnicalID: e.TechnicalID, FinishReceipts: e.FinishReceipts, RenewalFailure: e.RenewalFailure, LastProgressAt: e.LastProgressAt, ProgressEpoch: e.ProgressEpoch, ConstraintRevision: e.ConstraintRevision, ControlRevision: revision, Paused: e.Paused, LocalSettled: e.LocalSettled, Baseline: e.Baseline, Dependencies: e.Dependencies, Assignment: e.Assignment, Revision: e.Revision, Phase: e.Phase, ExpiresAt: e.ExpiresAt, ObservedAt: e.ObservedAt, Checkpoint: e.Checkpoint, Delivery: e.Delivery, Verification: e.Verification, AcceptedBy: e.AcceptedBy, Error: e.Error, HandoffSeq: e.HandoffSeq, Turn: e.Turn, WorkID: e.WorkID, Waiting: e.Waiting}
+	return ExecutionView{HandoffEvidence: e.handoffEvidence(time.Now()), DeliverySubmissions: e.submissionViews(), OperationNotices: e.OperationNotices, ScopeFailure: e.scopeFailureView(), RecoveryFailure: e.RecoveryFailure, CodeCompletion: e.completionView(), FinalAuthorization: e.FinalAuthorization, MergeCheck: e.currentMergeCheck(), CodeMerges: e.mergeViews(), CodeReviewObservation: e.CodeReviewObservation, CodeTransitions: e.transitionViews(), CodeReviews: e.reviewViews(), Publications: e.publicationViews(), CodePreparation: e.preparationView(), DeliveryAccepted: accepted, CurrentAcceptanceID: acceptanceID, DeliveryID: e.DeliveryID, DeliveryDigest: DeliveryDigest(e.Assignment.Task, e.Delivery), DeliveryVersions: e.deliveryVersions(), Acceptances: e.Acceptances, TechnicalRequests: e.TechnicalRequests, TechnicalID: e.TechnicalID, FinishReceipts: e.FinishReceipts, RenewalFailure: e.RenewalFailure, LastProgressAt: e.LastProgressAt, ProgressEpoch: e.ProgressEpoch, ConstraintRevision: e.ConstraintRevision, ControlRevision: revision, Paused: e.Paused, LocalSettled: e.LocalSettled, Baseline: e.Baseline, Dependencies: e.Dependencies, Assignment: e.Assignment, Revision: e.Revision, Phase: e.Phase, ExpiresAt: e.ExpiresAt, ObservedAt: e.ObservedAt, Checkpoint: e.Checkpoint, Delivery: e.Delivery, Verification: e.Verification, AcceptedBy: e.AcceptedBy, Error: e.Error, HandoffSeq: e.HandoffSeq, Turn: e.Turn, WorkID: e.WorkID, Waiting: e.Waiting}
 }
 func (r *Runner) LeadAdmitted() bool { return !r.externallyPaused.Load() }
 

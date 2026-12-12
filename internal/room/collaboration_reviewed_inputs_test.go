@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-aie/actorx"
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
@@ -279,4 +280,53 @@ func TestCollaborationReviewedInputEvidenceBoundaries(t *testing.T) {
 	if strings.Contains(text, "unrelated") || !strings.Contains(text, "Read missing evidence in collaboration status --assignment task") {
 		t.Fatal(text)
 	}
+}
+
+func TestCollaborationReviewedRetryAfterConsumedInput(t *testing.T) {
+	h, session := unifiedReaderFixtureWithTimeout(t, 0, 30*time.Second)
+	svc := session.service
+	task := taskapi.TaskRef{NativeID: "final"}
+	d := collaboration.Definition{Version: 4, Lead: session.storage.id, Integration: task, Tasks: []taskapi.TaskRef{task}, CodePolicy: &collaboration.CodePolicy{Version: collaboration.CodePolicyVersion, SubtaskMergeMode: collaboration.SubtaskMergeAuto}}
+	e := collaboration.Execution{Version: 5, Assignment: collaboration.Assignment{ID: "original", Task: task}, DeliveryID: "delivery", Delivery: &taskapi.Delivery{}, DeliveryAt: time.Now(), Phase: "awaiting_review", LocalSettled: true}
+	n := collaboration.ProgressNext{Owner: "lead", Action: "verify_delivery", AssignmentID: e.Assignment.ID, CodeReferences: collaboration.CodeReferences{DeliveryID: e.DeliveryID}}
+	progress := collaboration.Progress{Tasks: []collaboration.TaskProgress{{AssignmentID: e.Assignment.ID, Task: e.Assignment.Task, Next: n}}}
+	in := collaboration.ProgressInput{Definition: d}
+	check := func(want uint64) {
+		t.Helper()
+		in.Executions = []collaboration.Execution{e}
+		for range 2 {
+			if err := svc.syncReviewedInputs(h.ctx, in, progress); err != nil {
+				t.Fatal(err)
+			}
+			if got := h.list(t).LatestSeq; got != want {
+				t.Fatalf("got %d inputs want %d", got, want)
+			}
+		}
+	}
+	check(1)
+	deliverRoom(t, session, inputstream.ReadRequest{Turn: session.execution.Turn, Stream: roomStreamRef(d.Lead), ID: "first"})
+	if err := finishContinuationTest(h, session, "completed"); err != nil {
+		t.Fatal(err)
+	}
+	e.AcceptanceRetry = &collaboration.AcceptanceRetry{ID: "original", Phase: e.Phase, DeliveryID: e.DeliveryID, Control: e.ControlRevision, Epoch: e.AcceptanceEpoch, Count: len(e.Acceptances)}
+	check(1)
+	attach := func() {
+		target, err := h.rt.Spawn(&notificationObserver{Identity: d.Lead})
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc.targets = map[string]actorx.Addr{d.Lead.MembershipID: target}
+	}
+	attach()
+	e.Paused = true
+	check(1)
+	e.Paused = false
+	check(2)
+	h.reload(t, true)
+	svc.room, svc.store = h.addr, h.store
+	attach()
+	check(2)
+	e.Acceptances = append(e.Acceptances, collaboration.Acceptance{ID: "original"})
+	e.AcceptanceRetry.ID = "stale"
+	check(2)
 }

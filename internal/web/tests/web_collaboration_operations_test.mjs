@@ -12,7 +12,7 @@ const operation=(kind='native_approval')=>({operation_id:'op',kind,status:'pendi
 const text=el=>[el.textContent,...el.children.map(text)].join('\n');
 
 test('code stages and handlers use next facts, without claiming a running Lead from worker runtime',()=>{
- for(const [action,owner,label] of [['await_native_checks','external','等待平台检查'],['await_native_approval','external','等待平台批准'],['authorize_final_merge','operator','等待原用户授权最终合入'],['verify_delivery','lead','等待 lead 评审'],['automatic_merge','service','正在自动合入']]) {
+ for(const [action,owner,label] of [['await_native_checks','external','等待平台检查'],['await_native_approval','external','等待平台批准'],['authorize_final_merge','operator','等待原用户授权最终合入'],['verify_delivery','lead','等待 lead 评审'],['automatic_merge','service','等待自动合入']]) {
   const p=progress(action,owner);p.runtime_state='running';assert.equal(stageLabel(p),label);assert.match(codeHandlerLabel(p),/自动合入.*处理者/);assert.match(nextLabel(p),/下一步/);
  }
  assert.match(codeHandlerLabel(progress('await_native_approval')),/批准者尚未确定/);
@@ -47,6 +47,13 @@ test('operation factory renders actual kind, exact links, expired facts and disa
   for(const button of card.element.querySelectorAll('button'))assert.equal(button.disabled,true);
   const review=card.element.querySelectorAll('a').find(a=>a.textContent==='查看 Review 详情');assert.match(review.href,/collaboration-instance\/assignment\/review\/original-review$/);
   if(kind==='native_approval')assert.match(text(card.element),/批准者尚未确定/);
+  if(kind==='operator_reconcile'){
+   for(const [code,label] of [['merge_check_failed','尚未发出合入请求'],['code_merge_rejected','已被拒绝']]){
+    card.update({...op,progress:{...progress('reconcile','operator'),reasons:[{code}]}});
+    assert.ok(text(card.element).includes(label));
+    assert.doesNotMatch(text(card.element),/原操作结果尚未确认/);
+   }
+  }
   card.update({data:{...op,status:'stale',needs_human:false}});assert.match(text(card.element),/版本或观察已变化/);card.dispose();
  }
  assert.deepEqual(writes,[]);

@@ -39,7 +39,7 @@ func TestCodeEntrySelectedScionRefusalAndLegacyPlan(t *testing.T) {
 	m.mu.Unlock()
 	preview := managerHTTP(m, "/v1/collaboration/preview", collaborationUIRequest{
 		collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: in.Source, ServiceEpoch: in.ServiceEpoch, Caller: in.Caller},
-		Root:                       in.Root, PlatformID: in.PlatformID, PlatformVersion: in.PlatformVersion, CodePolicy: p,
+		Root:                       in.Root, Integration: in.Integration, PlatformID: in.PlatformID, PlatformVersion: in.PlatformVersion, CodePolicy: p,
 	})
 	var expected collaboration.CodePreflight
 	if err := json.Unmarshal(preview.Body.Bytes(), &expected); err != nil || preview.Code != http.StatusOK {

@@ -190,20 +190,12 @@ func (m *roomManager) assembleCollaborationCode(ctx context.Context, c managedRo
 	if task == nil {
 		return nil, taskapi.ErrInvalidResponse
 	}
-	journal, err := m.loadCollaborationJournal(c.RoomIdentity)
+	readExecutions := func(ctx context.Context) ([]collaboration.Execution, error) {
+		return m.readCodeExecutions(ctx, c.RoomIdentity)
+	}
+	executions, err := readExecutions(ctx)
 	if err != nil {
 		return nil, err
-	}
-	var executions []collaboration.Execution
-	for _, assignment := range journal.Assignments {
-		v, err := m.loadCollaborationExecution(c.RoomIdentity, assignment.ID)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		executions = append(executions, v)
 	}
 	dependencies, err := collaboration.CompletedCodeDependencies(tasks.definition, *task, scope, executions)
 	if err != nil {
@@ -219,7 +211,7 @@ func (m *roomManager) assembleCollaborationCode(ctx context.Context, c managedRo
 		return nil, ErrConflict
 	}
 	return &collaboration.CodeServices{Directory: resolveMemberWorkspace(m.roomDir(c.RoomID), *c.Workspace, selected.Member).Directory, BindingID: bindingID,
-		Dependencies: dependencies, Bindings: b, Facts: tasks, Authority: &collaborationCodeAuthority{tasks},
+		ReadExecutions: readExecutions, Dependencies: dependencies, Bindings: b, Facts: tasks, Authority: &collaborationCodeAuthority{tasks},
 		Repository: &collaborationCodeRepository{tasks: tasks, resolved: resolved, binding: b.Repository, source: repository}, Reviews: &collaborationCodeReviews{tasks: tasks, account: reviewAccount, bindings: b, assignment: selected.ID, source: reviews},
 		Closure: closure, MergeCommit: reviews.MergeCommit, Merges: &m.codeMerges, ManagedWrites: true}, nil
 }
@@ -345,3 +337,30 @@ func (b *collaborationCodeRepository) InspectWorkspace(ctx context.Context, q co
 var _ taskapi.Authority = (*collaborationCodeAuthority)(nil)
 var _ codeapi.Repository = (*collaborationCodeRepository)(nil)
 var _ codeapi.Reviews = (*collaborationCodeReviews)(nil)
+
+func (m *roomManager) readCodeExecutions(ctx context.Context, id RoomIdentity) ([]collaboration.Execution, error) {
+	journal, err := m.loadCollaborationJournal(id)
+	if err != nil {
+		return nil, err
+	}
+	var executions []collaboration.Execution
+	for _, assignment := range journal.Assignments {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		v, err := m.loadCollaborationExecution(id, assignment.ID)
+		if errors.Is(err, os.ErrNotExist) {
+			// A later reservation must shadow earlier successful executions.
+			executions = append(executions, collaboration.Execution{Assignment: assignment.Assignment})
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if v.Assignment.Task != assignment.Task || v.Assignment.Worker != assignment.Worker {
+			return nil, ErrIdentity
+		}
+		executions = append(executions, v)
+	}
+	return executions, nil
+}

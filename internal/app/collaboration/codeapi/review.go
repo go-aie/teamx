@@ -53,13 +53,32 @@ type MergeRequest struct {
 	Strategy  MergeStrategy  // First workflow supports MergeCommit only.
 }
 
+// Only a direct Merge failure at these read-only stages certifies that
+// the adapter has not persisted private state, minted authority or sent a write.
+const (
+	MergeReviewRead    = "merge_review_read"
+	MergeAuthorityRead = "merge_authority_read"
+	MergeIssuerRead    = "merge_issuer_read"
+	MergeWindow        = "merge_window"
+	MergeConflict      = "merge_conflict"
+)
+
+func (f Failure) MergePrewrite() bool {
+	switch f.Stage {
+	case MergeReviewRead, MergeAuthorityRead, MergeIssuerRead, MergeWindow:
+		return true
+	}
+	return false
+}
+
 type MergeState string
 
 const (
-	MergePending  MergeState = "pending" // Includes native queued/gate-pending.
-	MergeApplied  MergeState = "merged"
-	MergeRejected MergeState = "rejected"
-	MergeUnknown  MergeState = "unknown"
+	MergePending    MergeState = "pending" // Includes native queued/gate-pending.
+	MergeApplied    MergeState = "merged"
+	MergeRejected   MergeState = "rejected"
+	MergeUnknown    MergeState = "unknown"
+	MergeNotApplied MergeState = "not_applied" // Local intent only, with explicit prewrite evidence.
 )
 
 // MergeResult separates author version, actual target input and landed result.
@@ -70,6 +89,7 @@ const (
 // completion. Result acceptance must bind RequestID and the exact Result, even
 // when an author-version conclusion already passed.
 type MergeResult struct {
+	Rejection    string         `json:"rejection,omitempty"` // Public reason from a confirmed native refusal only.
 	RequestID    string         `json:"request_id"`
 	State        MergeState     `json:"state"`
 	Snapshot     ReviewSnapshot `json:"snapshot"` // Original input snapshot; merged state is read separately.

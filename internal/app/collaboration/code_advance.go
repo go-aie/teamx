@@ -30,6 +30,88 @@ func (e Execution) CodeAdvancedSince(before Execution) bool {
 		before.HasActiveDeliverySubmission() && before.Revision != e.Revision
 }
 
+const (
+	codeRefreshLimit   = 5 * time.Second
+	codeLongLimit      = 20 * time.Second
+	codeLongMinimum    = 18 * time.Second
+	codeHandoffLimit   = 15 * time.Second
+	codeHandoffMinimum = 10 * time.Second
+	codeMergeMinimum   = 15 * time.Second
+)
+
+// CodeBudget is a scheduling hint. Only the original operation may admit I/O.
+type CodeBudget struct {
+	Limit, Minimum time.Duration
+}
+
+func (b CodeBudget) Fits(ctx context.Context) bool {
+	deadline, ok := ctx.Deadline()
+	return ctx.Err() == nil && (!ok || time.Until(deadline) >= b.Minimum)
+}
+
+// A long rotation can outlive the observation freshness window. Preserve
+// the scheduling decision of a deferred refresh for this delivery only.
+// The merge itself always reads the candidate and gates again.
+func (r *Runner) dispatchCodeNext(e Execution) (*CodeNext, bool) {
+	r.mu.Lock()
+	deferred := r.deferredMergeID != "" && r.deferredMergeID == e.DeliveryID
+	r.mu.Unlock()
+	now := time.Now()
+	if deferred && e.CodeReviewObservation != nil {
+		now = e.CodeReviewObservation.Snapshot.ObservedAt
+	}
+	return e.CodeReviewNext(r.definition, now), deferred
+}
+
+// CodeStepBudget uses only saved facts. When a short refresh makes a gate
+// ready, the next turn can reserve a full merge window.
+func (r *Runner) CodeStepBudget(e Execution) CodeBudget {
+	short := CodeBudget{Limit: codeRefreshLimit}
+	long := CodeBudget{Limit: codeLongLimit, Minimum: codeLongMinimum}
+	handoff := CodeBudget{Limit: codeHandoffLimit, Minimum: codeHandoffMinimum}
+	if r.definition.CodePolicy == nil || r.externallyPaused.Load() || e.Paused || e.ControlPending != "" || e.StopRequested || e.CodingEnded() || e.Delivery == nil && !e.HasActiveDeliverySubmission() {
+		return CodeBudget{}
+	}
+	if e.unresolvedMerge() != nil {
+		return CodeBudget{}
+	}
+	if e.technicalRecovery() {
+		return handoff
+	}
+	if e.publicationCheckIndex() >= 0 {
+		return long
+	}
+	if e.pendingCodeIO() {
+		return short
+	}
+	if c := e.currentMergeCheck(); c != nil && time.Now().Before(c.RetryAt) {
+		return CodeBudget{}
+	}
+	if e.activeDeliverySubmission() != nil {
+		// Final delivery assembly still checks the workspace, remote branch,
+		// Review, task scope and authority. It needs the same complete window
+		// as publication; saved references do not make these checks local.
+		return long
+	}
+	if e.TechnicalID != "" || e.RecoveryFailure != nil || e.RenewalFailure != nil || e.Error != "" {
+		return short
+	}
+	n, _ := r.dispatchCodeNext(e)
+	if n != nil && n.Owner == "service" {
+		switch n.Action {
+		case "automatic_submit", "reviewed_submit":
+			return handoff
+		case "automatic_merge", "automatic_finish", "reviewed_finish":
+			return long
+		}
+	}
+	return short
+}
+
+func (e Execution) pendingCodeIO() bool {
+	return e.PendingID != "" || e.unresolvedMerge() != nil || e.codeTransitionUnknown() || e.publicationPending() || e.reviewPending()
+}
+
 // AdvanceCode owns one dispatch turn. Each write re-enters its original
 // admission and receipt path. No caller supplies a step, mode or write ID.
 func (r *Runner) AdvanceCode(ctx context.Context) error {
@@ -43,9 +125,18 @@ func (r *Runner) AdvanceCode(ctx context.Context) error {
 	}
 	e := cloneExecution(r.record)
 	r.mu.Unlock()
-	if r.definition.CodePolicy == nil || r.externallyPaused.Load() || e.Paused || e.StopRequested || e.ControlPending != "" || e.CodingEnded() {
+	budget := r.CodeStepBudget(e)
+	if budget.Limit == 0 || !budget.Fits(ctx) {
 		return nil
 	}
+	limit := budget.Limit
+	// A standalone turn (without a Room deadline) may refresh a gate
+	// and continue in the same turn. The read itself always stays short.
+	if e.reviewHandedOff() && automaticTask(r.definition, e) && e.appliedMerge() == nil {
+		limit = codeLongLimit
+	}
+	ctx, cancelStep := context.WithTimeout(ctx, limit)
+	defer cancelStep()
 
 	automatic := automaticTask(r.definition, e)
 	attention := func() error {
@@ -54,8 +145,30 @@ func (r *Runner) AdvanceCode(ctx context.Context) error {
 		}
 		return nil
 	}
+	if e.technicalRecovery() {
+		return r.advanceTechnical(ctx, e.TechnicalPending)
+	}
+	if i := e.publicationCheckIndex(); i >= 0 {
+		if !r.submissionMu.TryLock() {
+			return nil
+		}
+		defer r.submissionMu.Unlock()
+		r.mu.Lock()
+		if r.externallyPaused.Load() || r.record.publicationCheckIndex() != i || r.preparationDone != nil {
+			r.mu.Unlock()
+			return nil
+		}
+		if err := r.publicationIO(ctx, i, true, true); err != nil {
+			return err
+		}
+		after := r.Snapshot()
+		if after.CodePublications[i].State == "not_applied" && r.host.Attention != nil && !after.Paused && !after.StopRequested {
+			return r.host.Attention(ctx, after)
+		}
+		return nil
+	}
 	// Unresolved merges have a separately budgeted, read-only observer.
-	if e.PendingID != "" || e.unresolvedMerge() != nil || e.codeTransitionUnknown() || e.publicationPending() || e.reviewPending() {
+	if e.pendingCodeIO() {
 		return attention()
 	}
 
@@ -90,18 +203,30 @@ func (r *Runner) AdvanceCode(ctx context.Context) error {
 	if e.FinishID != "" {
 		return attention()
 	}
-	if automatic && e.rejectedDeliveryMerge() != nil {
+	n, deferred := r.dispatchCodeNext(e)
+	if n != nil && n.Action == "reconcile" {
+		return nil
+	}
+	if n != nil && n.Action == "request_changes" && len(n.Reasons) > 0 && n.Reasons[0] == codeapi.MergeConflict {
 		return attention()
 	}
 
 	// Both policies observe the original Review. Reviewed merges stay explicit.
-	if e.reviewHandedOff() && e.appliedMerge() == nil {
-		if err := r.refreshCodeReview(ctx); err != nil {
+	// A deferred merge still goes through inspectCodeCandidate, including
+	// a fresh PR read. Avoid spending its next window on two refreshes.
+	skipRefresh := automatic && n != nil && n.Action == "automatic_merge" && (e.currentMergeCheck() != nil || deferred)
+	if e.reviewHandedOff() && e.appliedMerge() == nil && !skipRefresh {
+		use, cancel := context.WithTimeout(ctx, codeRefreshLimit)
+		started := time.Now()
+		err := r.refreshCodeReview(use)
+		logCodeStep(ctx, use, e, "refresh_review", started, err)
+		cancel()
+		if err != nil {
 			return err
 		}
 		e = r.Snapshot()
+		n = e.CodeReviewNext(r.definition, time.Now())
 	}
-	n := e.CodeReviewNext(r.definition, time.Now())
 	if !automatic {
 		if n != nil && len(n.Reasons) > 0 && n.Reasons[0] == "candidate_changed" {
 			return attention()
@@ -116,6 +241,21 @@ func (r *Runner) AdvanceCode(ctx context.Context) error {
 	}
 	if n.Owner != "service" {
 		return nil
+	}
+	if n.Action == "automatic_merge" {
+		ready := (CodeBudget{Minimum: codeMergeMinimum}).Fits(ctx)
+		r.mu.Lock()
+		r.deferredMergeID = ""
+		if !ready {
+			r.deferredMergeID = e.DeliveryID
+		}
+		r.mu.Unlock()
+		if !ready {
+			return ctx.Err()
+		}
+		if n.MergeRequestID != "" {
+			return r.mergeCode(ctx, n.MergeRequestID, "", e.Revision, MergeInput{DeliveryID: e.DeliveryID}, resumeAutomaticMerge)
+		}
 	}
 	return r.advanceAutomaticAction(ctx, n.Action, e.automaticActionID(n.Action))
 }
@@ -139,7 +279,7 @@ func (r *Runner) refreshCodeReview(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e := r.record
-	if r.host.Code == nil || r.host.Code.Reviews == nil || r.externallyPaused.Load() || e.Paused || e.StopRequested || e.ControlPending != "" || e.CodingEnded() || e.TechnicalID != "" || e.Delivery == nil || !e.reviewHandedOff() || e.appliedMerge() != nil || e.unresolvedMerge() != nil || e.PendingID != "" {
+	if r.acceptanceWaiters > 0 || r.host.Code == nil || r.host.Code.Reviews == nil || r.externallyPaused.Load() || e.Paused || e.StopRequested || e.ControlPending != "" || e.CodingEnded() || e.TechnicalID != "" || e.Delivery == nil || !e.reviewHandedOff() || e.appliedMerge() != nil || e.unresolvedMerge() != nil || e.PendingID != "" {
 		return nil
 	}
 	if err := r.codeTechnicalSafety(""); err != nil {
@@ -150,7 +290,8 @@ func (r *Runner) refreshCodeReview(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer finish()
+	r.refreshingReview = true
+	defer func() { r.refreshingReview = false; finish() }()
 	r.mu.Unlock()
 	o, err := r.host.Code.Reviews.Read(use, before.currentCodeReview().Review)
 	r.mu.Lock()

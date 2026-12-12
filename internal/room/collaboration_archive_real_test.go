@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -26,6 +27,14 @@ func TestCollaborationArchiveRealEpic(t *testing.T) {
 	}
 	origin, repo, subject := collaborationRealInputs(t)
 	runCollaborationArchiveReal(t, origin, repo, subject, "", false)
+}
+
+func TestCollaborationAutoMergePublicDiamond(t *testing.T) {
+	if os.Getenv("TEAMX_COLLABORATION_PUBLIC_DIAMOND") != "1" {
+		t.Skip("explicit per-run public Scion writes and real model authorization required")
+	}
+	origin, repo, subject := collaborationRealInputs(t)
+	runCollaborationArchiveReal(t, origin, repo, subject, "", true)
 }
 
 func runCollaborationArchiveReal(t *testing.T, origin, repo, subject, ca string, code bool) {
@@ -160,6 +169,23 @@ func runCollaborationArchiveReal(t *testing.T, origin, repo, subject, ca string,
 	input := map[string]any{"output": output, "release": release, "config": configPath, "token_file": tokenPath, "credentials_file": credentialPath, "origin": origin, "repo": repo, "subject": subject, "account_id": account.ID, "account_version": account.Version, "operator": cfg.Access.OperatorID}
 	input["ca_file"] = ca
 	input["code_workflow"] = code
+	if os.Getenv("TEAMX_COLLABORATION_PUBLIC_DIAMOND") == "1" {
+		if !code || ca != "" || os.Getenv("TEAMX_COLLABORATION_M4_MODE") != "" {
+			t.Fatal("Public diamond requires public HTTPS code workflow without M4 or isolated Hub")
+		}
+		var approval struct {
+			Origin, Repository, Subject, RunID, Target string
+			Approved                                   bool
+		}
+		raw, err := os.ReadFile(os.Getenv("TEAMX_COLLABORATION_PUBLIC_DIAMOND_APPROVAL"))
+		if err != nil || json.Unmarshal(raw, &approval) != nil || !approval.Approved ||
+			approval.Origin != origin || approval.Repository != repo || approval.Subject != subject ||
+			approval.RunID != filepath.Base(output) || approval.Target != "acceptance/"+approval.RunID ||
+			!regexp.MustCompile(`^diamond-[0-9]{8}-[0-9]{2}$`).MatchString(approval.RunID) {
+			t.Fatal("Public diamond requires this run's approved exact origin/repository/subject/run ID/acceptance target")
+		}
+		input["public_diamond"] = map[string]string{"run_id": approval.RunID, "target": approval.Target}
+	}
 	input["agent_simplification"] = code && os.Getenv("TEAMX_SCION_TEST_AGENT_SIMPLIFICATION") == "1"
 	if mode := os.Getenv("TEAMX_COLLABORATION_M4_MODE"); mode != "" {
 		if !code || mode != "auto" && mode != "lead_review" {

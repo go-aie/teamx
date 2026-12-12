@@ -196,7 +196,16 @@ func (a *scionPreparation) Publish(ctx context.Context, q codeapi.PublishRequest
 	// No native branch/repo argument can be supplied by the worker. Fast-forward
 	// only prevents native rebasing from silently changing the tested candidate.
 	if _, err = a.run(ctx, q.Directory, "--json", "--repo", a.binding.Repository.RepositoryID, "land", "--fast-forward-only", "--request-id", q.RequestID); err != nil {
-		return codeapi.Publication{}, codeapi.ErrOutcomeUnknown
+		reason := "unavailable"
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return codeapi.Publication{}, codeapi.ErrOutcomeUnknown
+		}
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+			reason = "timeout"
+		} else if !errors.Is(err, codeapi.ErrUnavailable) {
+			return codeapi.Publication{}, codeapi.ErrOutcomeUnknown
+		}
+		return codeapi.Publication{}, &codeapi.OperationError{Failure: codeapi.Failure{Stage: "publication_land", Reason: reason}, Cause: codeapi.ErrOutcomeUnknown}
 	}
 	return a.InspectPublication(ctx, q)
 }

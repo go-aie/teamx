@@ -3,27 +3,31 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 (async()=>{
  const [endpoint,raw]=process.argv.slice(2),f=JSON.parse(raw),browser=await chromium.launch({headless:true});
- const errors=[],writes=[],reads=[];
+ const errors=[],writes=[];
  try{
  for(const width of [1440,390]){
   const page=await browser.newPage({viewport:{width,height:1000}});page.setDefaultTimeout(12000);
   page.on('pageerror',e=>errors.push(e.message));
-  page.on('response',async r=>{if(new URL(r.url()).pathname.endsWith('/v1/platforms/interactions/list'))try{reads.push({status:r.status(),data:await r.json()});}catch{}});
   page.on('request',r=>{const path=new URL(r.url()).pathname;if(path.includes('/v1/collaboration/')&&!path.endsWith('/view'))writes.push(path);});
   await page.goto(endpoint);
   await page.locator(`[data-room-key*='${f.room_instance}'] .room-choice`).click();
-  // Query aggregation attaches to the durable notice in the collaboration Room.
-  const source=page.locator(`#message-${f.notice_seq} .collaboration-operation-card`);
-  await source.waitFor().catch(async e=>{console.log('SOURCE DEBUG',JSON.stringify({reads,errors,body:await page.locator('body').innerText()}));throw e;});assert.match(await source.innerText(),/平台有权账号.*批准者尚未确定/);
-  const review=source.getByRole('link',{name:'查看 Review 详情',exact:true});
+  const source=page.locator(`#message-${f.host_seq} .collaboration-operation-links`);
+  await source.waitFor();
+  assert.equal(await page.locator(`#message-${f.notice_seq}`).count(),0);
+  const link=source.getByRole('link',{name:'#2 查看并处理',exact:true});
+  await link.focus();await page.keyboard.press('Enter');
+  const detail=page.locator('#collaboration-detail');
+  const card=detail.locator('.collaboration-operation-card');
+  await card.locator('summary').click();
+  assert.match(await card.innerText(),/批准者尚未确定/);
+  assert.match(await card.innerText(),/评审后合入/);
+  assert.equal(await card.locator('button:not([disabled])').count(),0);
+  const review=card.getByRole('link',{name:'查看 Review 详情',exact:true});
   await review.focus();await page.keyboard.press('Enter');
   await page.locator('#collaboration-viewer-heading').waitFor();
   assert.match(await page.locator('#collaboration-object-view').innerText(),/new-author-version/);
   await page.getByRole('link',{name:'返回任务详情',exact:true}).click();
-  const detail=page.locator('#collaboration-detail');
   assert.match(await detail.locator('#collaboration-status').innerText(),/等待平台批准/);
-  const card=detail.locator('.collaboration-operation-card');assert.match(await card.innerText(),/评审后合入/);
-  assert.equal(await card.locator('button:not([disabled])').count(),0);
   for(let step=0;step<3&&!await page.locator('#collaboration-filter').isVisible();step++)await page.locator('#collaboration-back').click();
   await page.locator('#collaboration-filter').selectOption('mine').catch(async e=>{console.log('LIST DEBUG',JSON.stringify(await page.evaluate(()=>({hash:location.hash,panels:['collaboration-page','collaboration-task-tools','collaboration-detail','collaboration-list','collaboration-overview'].map(id=>{const e=document.getElementById(id);return {id,hidden:e.hidden,display:getComputedStyle(e).display,rect:e.getBoundingClientRect().toJSON()}}),body:document.body.innerText}))));throw e;});
   const row=page.locator('#collaboration-task-2');await row.waitFor();

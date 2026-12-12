@@ -1,7 +1,7 @@
 import {spaceURL} from '../../space-context.mjs';
 import {collaborationViewURL} from '../../collaboration-links.mjs';
 import {safeReviewURL} from '../collaboration-viewer.mjs';
-import {stageLabel,taskListSummary,nextLabel,mergeModeLabel,completionBasisLabel,acceptanceLabel,nativeApproverLabel} from '../collaboration-presentation.mjs';
+import {stageLabel,reasonLabel,taskListSummary,nextLabel,mergeModeLabel,completionBasisLabel,acceptanceLabel,nativeApproverLabel} from '../collaboration-presentation.mjs';
 
 // Cards project original facts; writes recheck identity, object basis and controls.
 // Actions preserve original intent and refresh facts through the existing owners.
@@ -61,7 +61,10 @@ export function createCollaborationOperationCard({env,runtime,scope,actions,time
   details.append(node('p','处理人：'+handler),node('p','目标：'+op.target.name),node('p',taskListSummary(p)),node('p',nextLabel(p)));
   if(op.kind==='final_authorization')element.append(node('p',op.status==='resolved'?`授权范围：本次协作合入 ${op.target.name}。`:`授权范围：本次协作合入 ${op.target.name}。最终交付等待授权；其他已授权任务可继续。`));
   if(op.kind==='native_approval' && op.status==='pending')element.append(node('p','需要平台有权账号批准；请在原平台处理，或协调有权限的人。'));
-  if(op.kind==='operator_reconcile' && op.status==='pending')element.append(node('p','原操作结果尚未确认，当前任务无法安全继续。请核对原请求；不会重新执行写入。'));
+  if(op.kind==='operator_reconcile' && op.status==='pending'){
+   const cause=p?.reasons?.find(r=>['merge_check_failed','merge_permission_denied','merge_ownership_lost','merge_candidate_changed','code_merge_rejected'].includes(r.code));
+   element.append(node('p',cause?reasonLabel(cause)+'。请核对原操作记录。':'原操作结果尚未确认，当前任务无法安全继续。请核对原请求，不会重新执行写入。'));
+  }
   details.append(node('p',op.acceptance_id?'独立技术结论：'+acceptanceLabel(p?.delivery?.acceptance):'暂无当前版本的独立技术结论'));
   const basis=completionBasisLabel(p?.code);if(basis)details.append(node('p',basis));
   for(const c of op.author_checks||[])details.append(node('p',`作者自测：${c.description} · ${{passed:'通过',failed:'失败',pending:'待检查'}[c.result]||c.result}\n${(c.evidence||[]).join('；')}`));

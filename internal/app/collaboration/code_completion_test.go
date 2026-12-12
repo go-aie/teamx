@@ -489,17 +489,16 @@ func (f codeDependencyFacts) Ready(ctx context.Context, q taskapi.Scope) (taskap
 }
 
 func TestCodeCompletedDependencyPreparesRealMergedBaseline(t *testing.T) {
-	h, _, _ := completionFixture(t)
-	acceptResult(t, h)
-	if err := finishResult(h); err != nil {
-		t.Fatal(err)
+	h, _, _, _, delivery := automaticFixture(t)
+	deliverAutomatic(t, h, delivery)
+	for i, step := range []func(context.Context, string) error{h.r.SubmitAutomatic, h.r.MergeAutomatic, h.r.FinishAutomatic} {
+		if err := step(t.Context(), []string{"submit", "merge", "finish"}[i]); err != nil {
+			t.Fatal(err)
+		}
 	}
 	parent := h.r.Snapshot()
 	d := h.r.definition
-	child := d.Root
-	child.NativeID = "dependent"
-	d.Integration = child
-	d.Tasks = append(d.Tasks, child)
+	child := d.Integration
 	f := codeDependencyFacts{scope: taskapi.Observation{Root: d.Root, Tasks: []taskapi.Task{{Ref: d.Root, Kind: "code", State: taskapi.Completed}, {Ref: child, Kind: "code", State: taskapi.Open, Relations: []taskapi.Relation{{Kind: "blocked_by", Target: &d.Root, State: taskapi.Completed}}}}}, ready: child}
 	scope, _ := f.ReadScope(t.Context(), taskapi.Scope{})
 	ready, _ := f.Ready(t.Context(), taskapi.Scope{})
@@ -525,7 +524,7 @@ func TestCodeCompletedDependencyPreparesRealMergedBaseline(t *testing.T) {
 	assignment.Task = child
 	assignment.Worker.MembershipID = "dependent-membership"
 	var started atomic.Bool
-	host := ExecutionHost{SharedFacts: true, Code: &CodeServices{Bindings: d.CodePolicy.Bindings, BindingID: "dependent-binding", Directory: directory, Repository: &reviewGit{preparationGit: g}, Authority: authority, Dependencies: deps}, Save: func(Execution) error { return nil }, Settle: func(context.Context) error { return nil }, Handoff: func(_ context.Context, e Execution) (uint64, error) {
+	host := ExecutionHost{SharedFacts: true, Code: &CodeServices{Bindings: d.CodePolicy.Bindings, BindingID: parent.CodePreparation.BindingID, ReadExecutions: func(context.Context) ([]Execution, error) { return []Execution{parent}, nil }, Directory: directory, Repository: &reviewGit{preparationGit: g}, Authority: authority, Dependencies: deps}, Save: func(Execution) error { return nil }, Settle: func(context.Context) error { return nil }, Handoff: func(_ context.Context, e Execution) (uint64, error) {
 		if e.Baseline != deps[0].Result.ID || e.Dependencies[0].Commit != parent.Delivery.Commit || !reflect.DeepEqual(e.CodePreparation.Receipt.Required, []codeapi.VersionRef{deps[0].Result}) {
 			t.Error("lost author/result distinction at handoff")
 		}

@@ -200,8 +200,23 @@ func TestCollaborationOperationsBrowser(t *testing.T) {
 	}
 	t.Setenv("USER", humanCaller.ID)
 	m, room, q, r := collaborationOperationActionFixture(t, false)
+	// The original notice is a private Lead input. Only its actual reply
+	// carries the human-facing approval link.
+	m.mu.Lock()
+	base, err := m.readCollaborationLocked(room.RoomIdentity)
+	m.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lead := base.Scope.Lead
+	notice := r.Snapshot().OperationNotices[0]
+	svc := mustSourceService(t, m, room.RoomIdentity)
+	reply, err := callRoomWrite[PostReceipt](t.Context(), svc.room, PostMessage{RoomIdentity: room.RoomIdentity, Caller: agentCaller(lead.AgentID, lead.MembershipID), ClientMessageID: "lead-approval-request", ReplyTo: notice.Seq, Text: "请协调有权账号批准任务 #2。"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	server := browserTestServer(t, m)
-	input, _ := json.Marshal(map[string]any{"room_instance": room.RoomInstance, "assignment_id": q.AssignmentID, "notice_seq": r.Snapshot().OperationNotices[0].Seq})
+	input, _ := json.Marshal(map[string]any{"room_instance": room.RoomInstance, "assignment_id": q.AssignmentID, "notice_seq": notice.Seq, "host_seq": reply.Seq})
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/collaboration_operations_browser.cjs", server.URL, string(input))

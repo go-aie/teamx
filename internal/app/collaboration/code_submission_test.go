@@ -513,6 +513,10 @@ func TestCodeSubmissionControlJoinsOriginalPublication(t *testing.T) {
 			done := make(chan error, 1)
 			go func() { done <- h.r.AdvanceCode(t.Context()) }()
 			awaitPreparation(t, g.entered)
+			pending := h.r.Snapshot()
+			if n := pending.CodeReviewNext(h.r.definition, time.Now()); n == nil || n.Owner != "service" || n.Action != "submit_delivery" || pending.publicationCheckIndex() >= 0 || pending.View().DeliverySubmissions[0].Owner != "service" {
+				t.Fatal("in-flight publication offered for reconciliation", n)
+			}
 			var err error
 			if action == "pause" {
 				err = h.r.Control(t.Context(), "pause", "pause", 0)
@@ -569,4 +573,27 @@ func TestCodeSubmissionNotificationRecoveryAndNoticeFormat(t *testing.T) {
 	if err := h.r.AdvanceCode(t.Context()); err != nil || calls != 2 || g.published.Load() != 1 || v.creates.Load() != 1 || h.r.Snapshot().ValidateFormat() != nil {
 		t.Fatal("notification recovery replayed writes", err)
 	}
+}
+
+func TestCodeSubmissionEvidenceCorrections(t *testing.T) {
+	h, _, _, in := submissionFixture(t)
+	rev := h.r.Snapshot().Revision
+	check := func(id, field string) {
+		t.Helper()
+		err := h.r.SubmitDelivery(t.Context(), id, h.r.Worker(), rev, in)
+		var d *Diagnostic
+		if !errors.Is(err, taskapi.ErrInvalid) || !errors.As(err, &d) || d.Field != field || d.Outcome != "not_applied" {
+			t.Fatalf("expected correctable rejection for %s, got %v", field, err)
+		}
+		if s := h.r.Snapshot(); s.Revision != rev || len(s.DeliverySubmissions) != 0 {
+			t.Fatal("invalid evidence changed the execution")
+		}
+	}
+	in.AuthorChecks[0].Evidence = []string{"test passed", " ", "OK"}
+	check("blank-line", "delivery.author_checks[0].evidence")
+	in.AuthorChecks[0].Evidence = []string{"test passed", "OK"}
+	in.VerificationRefs = nil
+	check("missing-refs", "delivery.verification_refs")
+	in.VerificationRefs = []string{"test passed"}
+	submitFixture(t, h, "corrected", in)
 }

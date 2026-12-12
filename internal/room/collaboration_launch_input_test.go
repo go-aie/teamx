@@ -371,3 +371,31 @@ func TestCollaborationLaunchAmbiguousIntegrationNeedsHumanChoice(t *testing.T) {
 		t.Fatal("ambiguous integration was guessed", v)
 	}
 }
+
+func TestCollaborationFinalScopeStartupRechecksGraph(t *testing.T) {
+	m, in, dir, env := collaborationSourceCLIFixture(t)
+	input := launchLinkInput(in)
+	input["delivery_mode"] = "code"
+	input["integration_id"] = in.Integration.NativeID
+	before := len(m.index.Rooms)
+	launchLinkCLI(t, env, "graph-confirmation", input)
+	m.mu.Lock()
+	card, err := m.readCollaborationStartupLocked("graph-confirmation")
+	m.mu.Unlock()
+	if err != nil || card.Preflight == nil || !strings.Contains(strings.Join(card.Preflight.Missing, " "), "#3") {
+		t.Fatal("missing cross-scope task", err, card.Preflight)
+	}
+	path := filepath.Join(dir, "ls.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = bytes.ReplaceAll(data, []byte(`"number": "3"`), []byte(`"number": "9"`))
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.controlCollaborationStartup(t.Context(), collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: humanCaller, OperationID: card.ID, Version: card.Version, DeliveryMode: "code", SubtaskMergeMode: card.Selection.SubtaskMergeMode, TargetBranch: card.Selection.TargetBranch, Integration: in.Integration}, "startup-confirm")
+	if err == nil || !strings.Contains(err.Error(), "#9") || len(m.index.Rooms) != before {
+		t.Fatal("confirmation did not recheck current scope", err)
+	}
+}

@@ -118,6 +118,7 @@ func (m *roomManager) collaborationOperationViews(base collaborationView, progre
 			}
 		}
 		if kind == "operator_reconcile" {
+			v.Basis.OriginalOperationID = p.Next.MergeRequestID
 			if r := e.CodePreparation; r != nil && (r.State == "pending" || r.State == "unknown") {
 				v.Basis.OriginalOperationID = r.RequestID
 			}
@@ -192,7 +193,7 @@ func (m *roomManager) collaborationOperationViews(base collaborationView, progre
 				}
 				if n.Seq == 0 && kind == "operator_reconcile" && time.Now().Before(n.CreatedAt.Add(collaborationMergeObservationGrace)) {
 					for _, merge := range e.CodeMerges {
-						if merge.RequestID == v.Basis.OriginalOperationID && merge.State == codeapi.MergeUnknown {
+						if merge.RequestID == v.Basis.OriginalOperationID && merge.State == codeapi.MergeUnknown && merge.UnknownSince.IsZero() {
 							v.NeedsHuman = false
 						}
 					}
@@ -340,7 +341,7 @@ func collaborationOriginalOperationResolved(e collaboration.ExecutionView, id st
 	}
 	for _, r := range e.CodeMerges {
 		if r.RequestID == id {
-			return r.State == codeapi.MergeApplied && r.Receipt != nil || r.State == codeapi.MergeRejected
+			return r.State == codeapi.MergeApplied && r.Receipt != nil || r.State == codeapi.MergeRejected || r.State == codeapi.MergeNotApplied
 		}
 	}
 	for _, r := range e.CodeTransitions {

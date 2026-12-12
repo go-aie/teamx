@@ -3,11 +3,17 @@ package scion
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/app/platforms"
+	native "github.com/go-aie/teamx/internal/platform/scion"
 )
 
 func TestManagedMergeInspectionKeepsOriginalQueuedLifecycle(t *testing.T) {
@@ -100,7 +106,7 @@ func TestManagedMergeInspectionKeepsOriginalQueuedLifecycle(t *testing.T) {
 			a := &scionManagedReviews{r: r, a: f.a, task: f.q.Task, claim: f.q.ClaimRef}
 			result, err := a.inspect(t.Context(), q)
 			if mode == "conflict" {
-				if err != nil || result.State != codeapi.MergeRejected || reads != 1 {
+				if err != nil || result.State != codeapi.MergeRejected || result.Rejection != codeapi.MergeConflict || reads != 1 {
 					t.Fatal(result, err, reads)
 				}
 			} else if mode == "landed" {
@@ -126,3 +132,127 @@ func TestManagedMergeInspectionKeepsOriginalQueuedLifecycle(t *testing.T) {
 		})
 	}
 }
+
+func TestCodeMergePrivateBoundary(t *testing.T) {
+	for _, mode := range []string{"review", "authority", "issuer", "window", "lost-mint", "lost-land", "conflict", "permission"} {
+		t.Run(mode, func(t *testing.T) {
+			f := codeAuthorityTest(t)
+			q := codeapi.MergeRequest{RequestID: f.q.Merge.RequestID, Expected: f.q.Merge.Snapshot, Strategy: codeapi.MergeCommit}
+			v, err := f.a.load(t.Context(), f.q.Task, f.q.ClaimRef)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v.Code.Stage, v.Code.Review = "review", &q.Expected
+			if err := f.a.save(t.Context(), f.q.ClaimRef, v); err != nil {
+				t.Fatal(err)
+			}
+			r := &scionReviews{binding: codeapi.ReviewBinding{Provider: "scion", Instance: f.q.Task.Instance, Scope: f.q.Task.Scope, Repository: q.Expected.Head.Repository}}
+			a := &scionManagedReviews{r: r, a: f.a, task: f.q.Task, claim: f.q.ClaimRef}
+			r.managed = a
+			r.execute = func(_ context.Context, args ...string) ([]byte, error) {
+				switch args[4] {
+				case "show":
+					if mode == "review" {
+						return nil, context.DeadlineExceeded
+					}
+					return json.Marshal(map[string]any{"schema": "scion.cli.review/v1", "repo": a.task.Scope, "number": 23, "head": q.Expected.Head.ID, "revision": 1, "target": "epic", "state": "open", "readiness": map[string]bool{"ready": true}})
+				case "ls":
+					return json.Marshal(map[string]any{"schema": "scion.cli.branches/v1", "repo": a.task.Scope, "branches": []any{map[string]string{"name": "epic", "changeset": q.Expected.Target.Version.ID}}})
+				case "op-status":
+					return nil, context.DeadlineExceeded
+				default:
+					t.Fatal("unexpected read", args)
+				}
+				return nil, nil
+			}
+			r.fence = func(context.Context) (native.TaskLease, error) {
+				if mode == "authority" {
+					return native.TaskLease{}, taskapi.ErrUnavailable
+				}
+				return f.lease.Lease(), nil
+			}
+			mints, lands, prepared := 0, 0, 0
+			a.access.WithPrepared = func(ctx context.Context, fn func(context.Context, platforms.PreparedAccount) error) error {
+				prepared++
+				if mode == "issuer" {
+					return native.ErrTaskUnavailable
+				}
+				if prepared == 1 {
+					return nil
+				}
+				return fn(ctx, platforms.PreparedAccount{Values: map[string]string{"instance": a.task.Instance}, Transport: mergeTestTransport(func(req *http.Request) (*http.Response, error) {
+					lands++
+					if mode == "lost-land" {
+						return nil, context.DeadlineExceeded
+					}
+					reason := "MERGE_CONFLICT"
+					if mode == "permission" {
+						reason = "PERMISSION_DENIED"
+					}
+					return &http.Response{StatusCode: 409, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"ABORTED","reason":"` + reason + `"}}`))}, nil
+				})})
+			}
+			a.access.Execute = func(context.Context, ...string) ([]byte, error) {
+				mints++
+				if mode == "lost-mint" {
+					return nil, context.DeadlineExceeded
+				}
+				return json.Marshal(map[string]any{"schema": "scion.cli.token/v1", "id": "id", "subject": "author", "token": "private", "kind": "pat", "scope": []string{"land " + a.task.Scope + " refs=epic"}, "expires_at_ms": time.Now().Add(time.Minute).UnixMilli()})
+			}
+			ctx := t.Context()
+			if mode == "window" {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, time.Second)
+				defer cancel()
+			}
+			result, err := a.merge(ctx, q)
+			v, loadErr := f.a.load(t.Context(), a.task, a.claim)
+			if loadErr != nil {
+				t.Fatal(loadErr)
+			}
+			stage := map[string]string{"review": codeapi.MergeReviewRead, "authority": codeapi.MergeAuthorityRead, "issuer": codeapi.MergeIssuerRead, "window": codeapi.MergeWindow}[mode]
+			if stage != "" {
+				var op *codeapi.OperationError
+				if !errors.As(err, &op) || op.Stage != stage || !op.MergePrewrite() || !errors.Is(err, codeapi.ErrNotApplied) || len(v.Code.Merges) != 0 || mints != 0 || lands != 0 {
+					t.Fatal(err, mints, lands)
+				}
+				return
+			}
+			if len(v.Code.Merges) != 1 || v.Code.Merges[0].Sent != (mode != "lost-mint") {
+				t.Fatal("wrong private boundary")
+			}
+			// Reopen the private claim and repeat both entry points. Neither can mint again.
+			restored := *a
+			for i := 0; i < 3; i++ {
+				if i == 1 {
+					result, err = restored.inspect(ctx, q)
+				}
+				if i == 2 {
+					result, err = restored.merge(ctx, q)
+				}
+				if mode == "permission" || mode == "conflict" {
+					want := codeapi.MergeConflict
+					if mode == "permission" {
+						want = "permission_denied"
+					}
+					if err != nil || result.State != codeapi.MergeRejected || result.Rejection != want {
+						t.Fatal(result, err)
+					}
+				} else if err == nil || errors.Is(err, codeapi.ErrNotApplied) || result.State == codeapi.MergeRejected {
+					t.Fatal("lost response treated as refusal", err)
+				}
+			}
+			wantLands := 1
+			if mode == "lost-mint" {
+				wantLands = 0
+			}
+			if mints != 1 || lands != wantLands {
+				t.Fatal(mints, lands)
+			}
+		})
+	}
+}
+
+type mergeTestTransport func(*http.Request) (*http.Response, error)
+
+func (fn mergeTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }

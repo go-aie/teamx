@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
-	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
@@ -29,6 +28,8 @@ type collaborationDispatcher struct {
 	Error       string    `json:"error,omitempty"`
 	ObservedAt  time.Time `json:"observed_at,omitempty"`
 	codeAfter   string    // round-robin cursor; never durable business state
+	mergeAfter  string    // read-only observations rotate separately, including while paused
+	slowMerges  map[string]bool
 }
 
 type collaborationScopeRead struct {
@@ -350,7 +351,17 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		deps, err := collaboration.DependencyVersions(definition, candidate, scope, runs)
+		// The retirement pass predates this scope read and skips reservations
+		// without an execution. Recheck the latest responsibility before
+		// reserving the final worker, including archived assignments.
+		evidence := runs
+		if definition.CodePolicy != nil && candidate.Ref == definition.Integration {
+			evidence, err = m.readCodeExecutions(ctx, id)
+			if err != nil {
+				return err
+			}
+		}
+		deps, err := collaboration.DependencyVersions(definition, candidate, scope, evidence)
 		if err != nil {
 			blocked = errors.Join(blocked, err)
 			recordDecision(candidate.Ref, "dependency_version_missing")
@@ -423,18 +434,6 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 	return errors.Join(advanceErr, blocked)
 }
 
-func collaborationCodeStepBudget(e collaboration.Execution) time.Duration {
-	// Publication, handoff and result verification need several sequential
-	// platform reads around one write. Keep the Room's 20s cap and rotation.
-	if e.HasActiveDeliverySubmission() || e.Phase == "delivery_ready" && e.Delivery != nil {
-		return 15 * time.Second
-	}
-	if len(e.CodeMerges) > 0 && e.CodeMerges[len(e.CodeMerges)-1].State == codeapi.MergeApplied {
-		return 10 * time.Second
-	}
-	return 5 * time.Second
-}
-
 // Keep time for source observation and independent new work in the 45s Room
 // iteration. A slow Runner cannot consume every tick ahead of the same peers.
 func (m *roomManager) advanceCollaborationCode(ctx context.Context, id RoomIdentity, loop *collaborationDispatcher) error {
@@ -475,15 +474,19 @@ func (m *roomManager) advanceCollaborationCode(ctx context.Context, id RoomIdent
 		if !allowed {
 			continue
 		}
-		// Don't start a publication or Review with only the tail of this
-		// iteration left. Keep the cursor on the last attempted Runner.
-		if deadline, ok := use.Deadline(); ok && loop != nil && collaborationCodeStepBudget(before) == 15*time.Second && time.Until(deadline) < 10*time.Second {
+		// A deferred long step goes first next turn. A short observation
+		// can still leave enough time for another assignment's handoff.
+		budget := r.CodeStepBudget(before)
+		if budget.Limit == 0 {
+			continue
+		}
+		if !budget.Fits(use) {
 			break
 		}
 		if loop != nil {
 			loop.codeAfter = r.AssignmentID()
 		}
-		step, stop := context.WithTimeout(use, collaborationCodeStepBudget(before))
+		step, stop := context.WithTimeout(use, budget.Limit)
 		err = r.AdvanceCode(step)
 		stop()
 		result = errors.Join(result, err)

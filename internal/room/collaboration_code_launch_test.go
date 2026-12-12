@@ -2,7 +2,10 @@ package room
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -35,7 +38,23 @@ func (r *codeLaunchRepository) InspectPreparation(_ context.Context, q codeapi.P
 	return codeapi.Preparation{RequestID: q.RequestID, Branch: q.Branch, Base: q.Base, ObservedAt: time.Now().UTC()}, nil
 }
 func TestCodeEntryEpicUnknownRecoveryAndHumanControls(t *testing.T) {
-	m, in, _ := scionCodeInput(t)
+	m, in, dir := scionCodeInput(t)
+	// The generic Scion fixture contains a cross-repository prerequisite.
+	// This launch needs a self-contained, single-leaf scope.
+	path := filepath.Join(dir, "ls.json")
+	var scope struct {
+		Issues     []map[string]any `json:"issues"`
+		TotalCount string           `json:"totalCount"`
+	}
+	data, readErr := os.ReadFile(path)
+	if readErr != nil || json.Unmarshal(data, &scope) != nil || len(scope.Issues) != 1 {
+		t.Fatal("invalid scope fixture", readErr)
+	}
+	scope.Issues[0]["relations"] = []any{}
+	data, _ = json.Marshal(scope)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
 	in.OperationScope = []string{"code-workflow"}
 	repo := &codeLaunchRepository{unknown: true}
 	var factories []platforms.Factory

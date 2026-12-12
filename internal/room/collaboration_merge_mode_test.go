@@ -21,6 +21,31 @@ func enableMergeModeClosureFixture(t *testing.T, m *roomManager) {
 	t.Helper()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// These merge-mode scenarios use one final leaf. The shared task fixture
+	// includes an external prerequisite used by other scope tests; keep that
+	// negative case there and give this valid launch a self-contained graph.
+	file, err := m.platforms.Load()
+	if err != nil || len(file.Platforms) != 1 || file.Platforms[0].CLIProfile == nil {
+		t.Fatal("invalid merge-mode account fixture", err)
+	}
+	path := filepath.Join(filepath.Dir(file.Platforms[0].CLIProfile.Executable), "ls.json")
+	data, err := os.ReadFile(path)
+	var scope map[string]any
+	if err != nil || json.Unmarshal(data, &scope) != nil {
+		t.Fatal("invalid merge-mode scope fixture", err)
+	}
+	issues, ok := scope["issues"].([]any)
+	if !ok || len(issues) != 1 {
+		t.Fatal("expected one final leaf")
+	}
+	issues[0].(map[string]any)["relations"] = []any{}
+	data, err = json.Marshal(scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
 	var factories []platforms.Factory
 	for _, d := range m.platformCatalog.Definitions() {
 		if d.CodeReviews != nil {
@@ -32,7 +57,6 @@ func enableMergeModeClosureFixture(t *testing.T, m *roomManager) {
 		}
 		factories = append(factories, func() platforms.Definition { return d })
 	}
-	var err error
 	m.platformCatalog, err = platforms.NewCatalog(factories...)
 	if err != nil {
 		t.Fatal(err)

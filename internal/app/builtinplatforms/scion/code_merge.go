@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"reflect"
 	"slices"
@@ -16,6 +17,8 @@ import (
 	native "github.com/go-aie/teamx/internal/platform/scion"
 )
 
+const minimumMergeWriteWindow = 5 * time.Second
+
 // Bounded credential/operation evidence belongs to the original private claim.
 // It is never included in CodeServices, public merge receipts or model input.
 type privateManagedMerge struct {
@@ -24,6 +27,7 @@ type privateManagedMerge struct {
 	Expires        int64
 	Sent           bool
 	Rejected       bool
+	Rejection      string `json:",omitempty"`
 }
 type scionManagedReviews struct {
 	r      *scionReviews
@@ -73,6 +77,40 @@ func (a *scionManagedReviews) valid(q codeapi.MergeRequest) bool {
 	s := q.Expected
 	return q.RequestID != "" && len(q.RequestID) <= 128 && q.Strategy == codeapi.MergeCommit && s.Review == a.r.ref(s.Review.NativeID) && reviewNumber(s.Review.NativeID) && reviewNumber(s.Token) && s.State == codeapi.ReviewOpen && s.Head.Repository == a.r.binding.Repository && scionCodeID(s.Head.ID) && s.Target.Branch.Repository == a.r.binding.Repository && validBindingProject(s.Target.Branch.Name)
 }
+
+// Call only after excluding an existing private intent, and strictly
+// before the first private save. Do not pass through native diagnostics.
+func mergeReadFailure(ctx context.Context, stage string, err error) error {
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	f := codeExecutionFailure(stage, err)
+	switch {
+	case errors.Is(err, codeapi.ErrConflict):
+		f.Reason, f.Cause = "conflict", codeapi.ErrConflict
+	case f.Reason == "unavailable" && !errors.Is(err, codeapi.ErrUnavailable) && !errors.Is(err, taskapi.ErrUnavailable) && !errors.Is(err, native.ErrTaskUnavailable):
+		f.Reason, f.Cause = "unclassified", codeapi.ErrConflict
+	}
+	f.Cause = errors.Join(codeapi.ErrNotApplied, f.Cause)
+	return f
+}
+
+func mergeRefusal(code, reason string) string {
+	switch reason {
+	case "MERGE_CONFLICT":
+		if code == "ABORTED" {
+			return codeapi.MergeConflict
+		}
+	case "PERMISSION_DENIED":
+		return "permission_denied"
+	case "CLAIM_LOST":
+		return "ownership_lost"
+	case "REVIEW_REVISION_MISMATCH", "REVIEW_HEAD_MISMATCH":
+		return "candidate_changed"
+	}
+	return ""
+}
+
 func (a *scionManagedReviews) merge(ctx context.Context, q codeapi.MergeRequest) (codeapi.MergeResult, error) {
 	if !a.valid(q) {
 		return codeapi.MergeResult{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrInvalid)
@@ -91,30 +129,48 @@ func (a *scionManagedReviews) merge(ctx context.Context, q codeapi.MergeRequest)
 	}
 	o, err := a.r.Read(ctx, q.Expected.Review)
 	if err != nil {
-		return codeapi.MergeResult{}, errors.Join(codeapi.ErrNotApplied, err)
+		return codeapi.MergeResult{}, mergeReadFailure(ctx, codeapi.MergeReviewRead, err)
 	}
-	if !o.Snapshot.SameCandidate(q.Expected) || !o.MergeAllowed {
-		return codeapi.MergeResult{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
+	if !o.Snapshot.SameVersion(q.Expected) || !o.MergeAllowed || len(o.Gates) != 0 {
+		reason := "candidate_changed"
+		if o.Snapshot.SameVersion(q.Expected) {
+			reason = o.BlockReason
+			if reason == "" {
+				reason = codeapi.NativeGateUnknown
+			}
+		}
+		return codeapi.MergeResult{}, &codeapi.OperationError{Failure: codeapi.Failure{Stage: codeapi.MergeReviewRead, Reason: reason}, Cause: errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)}
 	}
 	lease, err := a.r.fence(ctx)
 	if err != nil {
-		return codeapi.MergeResult{}, errors.Join(codeapi.ErrNotApplied, err)
+		return codeapi.MergeResult{}, mergeReadFailure(ctx, codeapi.MergeAuthorityRead, err)
 	}
 	if err := a.access.WithPrepared(ctx, func(use context.Context, p platforms.PreparedAccount) error {
 		return native.InspectTokenIssuer(use, a.task.Instance, a.a.subject, p.Values, p.Transport)
 	}); err != nil {
-		return codeapi.MergeResult{}, errors.Join(codeapi.ErrNotApplied, err)
+		return codeapi.MergeResult{}, mergeReadFailure(ctx, codeapi.MergeIssuerRead, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return codeapi.MergeResult{}, mergeReadFailure(ctx, codeapi.MergeWindow, err)
+	}
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < minimumMergeWriteWindow {
+		return codeapi.MergeResult{}, mergeReadFailure(ctx, codeapi.MergeWindow, context.DeadlineExceeded)
 	}
 	// Save before even minting a token; a lost mint never authorizes reminting
 	// or a land. The remote token has a fixed ten-minute lifetime.
+	slog.DebugContext(ctx, "managed merge", "task", a.task.NativeID, "stage", "private_intent")
 	v.Code.Merges = append(v.Code.Merges, privateManagedMerge{Request: q})
 	index := len(v.Code.Merges) - 1
 	if err := a.a.save(ctx, a.claim, v); err != nil {
 		return codeapi.MergeResult{}, err
 	}
+	if ctx.Err() != nil {
+		return codeapi.MergeResult{}, mergeMintUnknown()
+	}
+	slog.DebugContext(ctx, "managed merge", "task", a.task.NativeID, "stage", "issue_authority")
 	b, err := a.access.Execute(ctx, "--json", "token", "create", "--description", "TeamX managed merge "+q.RequestID, "--scope", a.task.Scope, "--action", "land", "--ref", q.Expected.Target.Branch.Name, "--ttl", "10m")
 	if err != nil {
-		return codeapi.MergeResult{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrOutcomeUnknown)
+		return codeapi.MergeResult{}, mergeMintUnknown()
 	}
 	var token struct {
 		Schema, ID, Subject, Token, Kind string
@@ -122,7 +178,7 @@ func (a *scionManagedReviews) merge(ctx context.Context, q codeapi.MergeRequest)
 		Expires                          int64 `json:"expires_at_ms"`
 	}
 	if len(b) > 65536 || json.Unmarshal(b, &token) != nil || token.Schema != "scion.cli.token/v1" || token.ID == "" || token.Subject != a.a.subject || token.Kind != "pat" || token.Token == "" || !slices.Equal(token.Scope, []string{"land " + a.task.Scope + " refs=" + q.Expected.Target.Branch.Name}) || token.Expires <= time.Now().UnixMilli() || token.Expires > time.Now().Add(11*time.Minute).UnixMilli() {
-		return codeapi.MergeResult{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
+		return codeapi.MergeResult{}, mergeMintUnknown()
 	}
 	m := &v.Code.Merges[index]
 	m.TokenID, m.Token, m.Expires = token.ID, token.Token, token.Expires
@@ -136,10 +192,11 @@ func (a *scionManagedReviews) merge(ctx context.Context, q codeapi.MergeRequest)
 	revision, _ := strconv.ParseUint(q.Expected.Token, 10, 32)
 	var response native.TaskHTTPResponse
 	err = a.access.WithPrepared(ctx, func(use context.Context, p platforms.PreparedAccount) error {
-		if p.Values["instance"] != a.task.Instance || time.Now().UnixMilli() >= m.Expires {
+		if use.Err() != nil || p.Values["instance"] != a.task.Instance || time.Now().UnixMilli() >= m.Expires {
 			return codeapi.ErrOutcomeUnknown
 		}
 		var err error
+		slog.DebugContext(use, "managed merge", "task", a.task.NativeID, "stage", "land")
 		response, err = native.RestrictedReviewLandHTTP(use, a.task.Instance, a.task.Scope, m.Token, native.RestrictedReviewLand{Number: n, RequestID: q.RequestID, Head: q.Expected.Head.ID, Revision: uint32(revision), Lease: lease}, p.Transport)
 		return err
 	})
@@ -148,16 +205,25 @@ func (a *scionManagedReviews) merge(ctx context.Context, q codeapi.MergeRequest)
 	}
 	if response.Status != http.StatusOK {
 		var failure struct{ Error struct{ Code, Reason string } }
-		if json.Unmarshal(response.Data, &failure) == nil && (failure.Error.Code == "ABORTED" && failure.Error.Reason == "MERGE_CONFLICT" || failure.Error.Reason == "PERMISSION_DENIED" || failure.Error.Reason == "REVIEW_REVISION_MISMATCH" || failure.Error.Reason == "REVIEW_HEAD_MISMATCH" || failure.Error.Reason == "CLAIM_LOST") {
+		if json.Unmarshal(response.Data, &failure) == nil && mergeRefusal(failure.Error.Code, failure.Error.Reason) != "" {
 			m.Rejected = true
+			m.Rejection = mergeRefusal(failure.Error.Code, failure.Error.Reason)
 			if err := a.a.save(ctx, a.claim, v); err != nil {
 				return codeapi.MergeResult{}, err
 			}
-			return a.result(q, codeapi.MergeRejected), nil
+			return a.refused(q, m.Rejection), nil
 		}
 		return codeapi.MergeResult{}, codeapi.ErrOutcomeUnknown
 	}
 	return a.inspect(ctx, q)
+}
+func mergeMintUnknown() error {
+	return &codeapi.OperationError{Failure: codeapi.Failure{Stage: "merge_token_create", Reason: "outcome_unknown"}, Cause: codeapi.ErrOutcomeUnknown}
+}
+func (a *scionManagedReviews) refused(q codeapi.MergeRequest, reason string) codeapi.MergeResult {
+	result := a.result(q, codeapi.MergeRejected)
+	result.Rejection = reason
+	return result
 }
 func (*scionManagedReviews) result(q codeapi.MergeRequest, state codeapi.MergeState) codeapi.MergeResult {
 	return codeapi.MergeResult{RequestID: q.RequestID, State: state, Snapshot: q.Expected, AuthorHead: q.Expected.Head, ObservedAt: time.Now().UTC()}
@@ -180,8 +246,11 @@ func (a *scionManagedReviews) inspect(ctx context.Context, q codeapi.MergeReques
 	if original == nil || !reflect.DeepEqual(original.Request, q) {
 		return codeapi.MergeResult{}, codeapi.ErrOutcomeUnknown
 	}
-	if !original.Sent || original.Rejected {
-		return a.result(q, codeapi.MergeRejected), nil
+	if !original.Sent {
+		return codeapi.MergeResult{}, mergeMintUnknown()
+	}
+	if original.Rejected {
+		return a.refused(q, original.Rejection), nil
 	}
 	var status struct {
 		Schema, Repo, Operation, State, Head string
@@ -201,10 +270,10 @@ func (a *scionManagedReviews) inspect(ctx context.Context, q codeapi.MergeReques
 	}
 	// Failed land receipts omit the candidate. The saved sent request and
 	// exact repo, operation, request ID and Review above bind the refusal.
-	if status.State == "failed" && status.ErrorCode == "ABORTED" && status.ErrorReason == "MERGE_CONFLICT" &&
+	if status.State == "failed" && mergeRefusal(status.ErrorCode, status.ErrorReason) != "" &&
 		!status.Queued && status.Tip == "" && (status.Head == "" || status.Head == q.Expected.Head.ID) &&
 		(status.Revision == 0 || strconv.FormatInt(status.Revision, 10) == q.Expected.Token) {
-		return a.result(q, codeapi.MergeRejected), nil
+		return a.refused(q, mergeRefusal(status.ErrorCode, status.ErrorReason)), nil
 	}
 	if status.Head != q.Expected.Head.ID || strconv.FormatInt(status.Revision, 10) != q.Expected.Token || status.State != "succeeded" {
 		return codeapi.MergeResult{}, codeapi.ErrOutcomeUnknown

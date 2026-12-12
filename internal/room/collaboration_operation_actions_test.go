@@ -579,7 +579,8 @@ func (v *noticeUnknownReview) Merge(context.Context, codeapi.MergeRequest) (code
 	v.writes.Add(1)
 	return codeapi.MergeResult{}, codeapi.ErrNotApplied
 }
-func TestCollaborationOperationReconcileUsesOriginalReadOnlyRequest(t *testing.T) {
+func unknownMergeFixture(t *testing.T, backend codeapi.Reviews, paused bool) (*roomManager, roomSummary, collaborationUIRequest, *collaboration.Runner, collaboration.Definition) {
+	t.Helper()
 	m, room, q, r := collaborationOperationActionFixture(t, true)
 	e := r.Snapshot()
 	m.mu.Lock()
@@ -591,8 +592,45 @@ func TestCollaborationOperationReconcileUsesOriginalReadOnlyRequest(t *testing.T
 	if err := r.Close(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	backend := &noticeUnknownReview{}
+	e.Paused = paused
 	r = installOperationActionRunner(t, m, room.RoomIdentity, *base.Scope, e, backend)
+	return m, room, q, r, *base.Scope
+}
+
+type slowMergeObserver struct {
+	noticeUnknownReview
+	windows []time.Duration
+}
+
+func (v *slowMergeObserver) InspectMerge(ctx context.Context, q codeapi.MergeRequest) (codeapi.MergeResult, error) {
+	deadline, _ := ctx.Deadline()
+	v.windows = append(v.windows, time.Until(deadline))
+	result, err := v.noticeUnknownReview.InspectMerge(ctx, q)
+	if len(v.windows) == 1 {
+		<-ctx.Done()
+		return result, ctx.Err()
+	}
+	return result, err
+}
+
+func TestCollaborationAutomaticMergeObservationWhilePaused(t *testing.T) {
+	backend := &slowMergeObserver{}
+	_, _, _, r, _ := unknownMergeFixture(t, backend, true)
+	d := &collaborationDispatcher{}
+	for range 2 {
+		d.observeCollaborationMerges(t.Context(), []*collaboration.Runner{r})
+		if !r.Snapshot().Paused || backend.id != "original-unknown-merge" || backend.writes.Load() != 0 {
+			t.Fatal("observation changed pause or replayed a merge", backend.id, backend.writes.Load())
+		}
+	}
+	if w := backend.windows; len(w) != 2 || w[0] <= 0 || w[0] > 2*time.Second || w[1] <= 2*time.Second || w[1] > 5*time.Second {
+		t.Fatal("unexpected observation windows", w)
+	}
+}
+
+func TestCollaborationOperationReconcileUsesOriginalReadOnlyRequest(t *testing.T) {
+	backend := &noticeUnknownReview{}
+	m, room, q, r, scope := unknownMergeFixture(t, backend, false)
 	if err := m.syncCollaborationOperations(t.Context(), room.RoomIdentity); err != nil {
 		t.Fatal(err)
 	}
@@ -607,7 +645,7 @@ func TestCollaborationOperationReconcileUsesOriginalReadOnlyRequest(t *testing.T
 	}
 	// Advance only the notification clock: the exact native request is still
 	// unknown after the bounded service observation and needs operator repair.
-	if err := m.syncCollaborationExecutionOperations(t.Context(), room.RoomIdentity, mustSourceService(t, m, room.RoomIdentity), *base.Scope, v.Operations, r, time.Now().Add(2*time.Minute)); err != nil {
+	if err := m.syncCollaborationExecutionOperations(t.Context(), room.RoomIdentity, mustSourceService(t, m, room.RoomIdentity), scope, v.Operations, r, time.Now().Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	req := operationRequest(t, m, q, "reconcile")
@@ -624,7 +662,7 @@ func TestCollaborationOperationReconcileUsesOriginalReadOnlyRequest(t *testing.T
 	if backend.reads.Load() < 2 || backend.writes.Load() != 0 || backend.id != "original-unknown-merge" {
 		t.Fatal("original request was replaced or replayed", backend.reads.Load(), backend.writes.Load(), backend.id)
 	}
-	if e = r.Snapshot(); len(e.NoticeActions) != 1 || e.NoticeActions[0].Done || e.BusinessCompleted() {
+	if e := r.Snapshot(); len(e.NoticeActions) != 1 || e.NoticeActions[0].Done || e.BusinessCompleted() {
 		t.Fatal(e)
 	}
 	v, err = m.collaborationProjection(q)

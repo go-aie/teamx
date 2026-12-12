@@ -175,7 +175,7 @@ func agentExecutionView(v collaboration.ExecutionView, action, operation string)
 		if m.RequestID == refs.MergeRequestID || keepOperation(m.RequestID) || m.RequestID == resultMerge || m.RequestID == last || v.CodeCompletion != nil && m.RequestID == v.CodeCompletion.MergeRequestID {
 			return false
 		}
-		return m.State == codeapi.MergeRejected || hasMergeResult(m)
+		return m.State == codeapi.MergeNotApplied || m.State == codeapi.MergeRejected || hasMergeResult(m)
 	})
 	v.TechnicalRequests = slices.DeleteFunc(slices.Clone(v.TechnicalRequests), func(r collaboration.TechnicalRequest) bool {
 		return r.ID != v.TechnicalID && !keepOperation(r.ID) && r.Seq != 0

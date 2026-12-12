@@ -56,6 +56,16 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 		}
 		return guide("operator", id, hint)
 	}
+	if next != nil && next.Owner == "service" && !c.Ended && !c.Paused && c.Pending == "" && !slices.Contains(c.Stopped, e.Assignment.Task) {
+		switch next.Action {
+		case "submit_delivery":
+			return guide("service", next.OperationID, "Publication is pending. End the turn and leave the original submission with the service.")
+		case "inspect_publication":
+			return guide("service", next.OperationID, "The service is checking the original publication read-only. Do not republish or restart work.")
+		case "deliver_rework":
+			return guide("service", next.OperationID, "Rework delivery is pending. Preserve the original request and worker. Wait for confirmed delivery and startup.")
+		}
+	}
 	for _, t := range v.CodeTransitions {
 		if t.State == "pending" {
 			return uncertain(t.RequestID)
@@ -75,7 +85,10 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 		}
 	}
 	for _, merge := range v.CodeMerges {
-		if merge.State != codeapi.MergeRejected && (merge.State != codeapi.MergeApplied || merge.Receipt == nil) {
+		if merge.State != codeapi.MergeNotApplied && merge.State != codeapi.MergeRejected && (merge.State != codeapi.MergeApplied || merge.Receipt == nil) {
+			if next != nil && next.Owner == "service" && next.OperationID == merge.RequestID && !c.Ended && !slices.Contains(c.Stopped, e.Assignment.Task) {
+				return guide("service", merge.RequestID, "The service is checking this original merge read-only. Do not repeat it, resume the worker or request rework.")
+			}
 			return uncertain(merge.RequestID)
 		}
 	}
@@ -169,7 +182,7 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 			"automatic_finish":            "The backend must verify the exact original merge result and current target containment, then complete and settle the original responsibility. No independent technical verdict is claimed. Preserve original receipts; do not merge again or resume the worker.",
 			"submit_review":               "The ready_for_review author conclusion is saved, but handoff has not happened. Use the existing finish entry with action=submit, this acceptance_id and delivery_id to hand off and settle the author. This step does not require final-target authorization. After handoff save the actual accepted author conclusion, then follow next; do not wait for the final authorization card before handoff.",
 			"merge":                       "The current independent author-version acceptance is saved, the author is settled and classified native gates permit managed merge. Continue through the existing managed merge entry with this delivery and acceptance ID; it rechecks current authorization, native requirements and responsibility. Raw approved=false or a pending/failed optional check is not a required approval deficit. Follow the classified code_pr_observation.gates and next instead of inventing another approval requirement. Do not finish before independently verifying the exact merged result.",
-			"verify_delivery":             "After handoff, independently verify the current exact author version and save an accepted author conclusion through the existing acceptance path. ready_for_review authorizes handoff only. Author self-tests do not replace Lead verification. The final authorization card requires this accepted conclusion and author settlement; do not wait for that card before saving the conclusion, or merge/finish without it.",
+			"verify_delivery":             "After execution_operation_in_progress / not_applied, reread collaboration status --assignment and continue the original acceptance only if revision, candidate and evidence still match. Wait for an in-progress original operation. For unknown outcomes inspect the original receipt before any write. After handoff, independently verify the current exact author version and save an accepted author conclusion through the existing acceptance path. ready_for_review authorizes handoff only. Author self-tests do not replace Lead verification. The final authorization card requires this accepted conclusion and author settlement; do not wait for that card before saving the conclusion, or merge/finish without it.",
 			"refresh_source":              "Current native PR gate facts are missing, stale or insufficient. End the turn while the service refreshes source facts. Do not poll. Unknown readiness is not a request for human approval and grants no write permission.",
 			"await_native_checks":         "Native checks are queued or running. End the turn while the service observes the gates. Do not poll; do not issue another merge, ask for human approval or resume the worker to probe.",
 			"await_native_approval":       "The PR requires an eligible platform account. The approver is unknown unless identified by the platform. The initiator or Lead is not automatically eligible. The service observes approval. " + collaborationApprovalReminder,
@@ -179,6 +192,12 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 			"authorize_final_merge":       "Only the original human can grant permission via the collaboration Room final authorization card or authorize_final with evidence from this Room. Reuse a matching grant. The service wakes the Lead without a separate continue message. " + collaborationApprovalReminder,
 			"inspect_merge_authorization": "The frozen authorization does not permit this subtask target. Preserve the frozen policy and report the missing permission; do not change delivery mode or bypass the existing merge entry.",
 			"await_managed_merge":         "The selected source explicitly lacks native target protection required by managed merge. Preserve the strict workflow and report this capability blocker; technical acceptance grants no bypass.",
+		}
+		if n.Action == "reconcile" && n.MergeRequestID != "" {
+			return guide(n.Owner, n.OperationID, "Inspect the original merge receipt and failure stage through operator controls. Do not retry the write, change IDs or infer a code defect.")
+		}
+		if n.Action == "request_changes" && slices.Contains(n.Reasons, codeapi.MergeConflict) {
+			hints[n.Action] = "The platform confirmed a merge conflict. Use the native conflict evidence for formal rework on this delivery. Do not invent failed tests."
 		}
 		if n.Action == "request_changes" && slices.Contains(n.Reasons, "candidate_changed") {
 			hints[n.Action] = "Fresh source facts show a changed author candidate. Inspect the difference from the saved delivery and use formal request_changes when applicable. Do not merge or reuse the old verdict."

@@ -164,7 +164,7 @@ func (r *Runner) inspectCodeCandidate(ctx context.Context, e Execution, action t
 	if err = r.checkCodeDependencies(task); err != nil {
 		return observed, grant, err
 	}
-	if err = r.inspectFinalCodeInputs(ctx, facts, s.Head); err != nil {
+	if err = r.inspectFinalCodeInputs(ctx, facts, e, s.Head); err != nil {
 		return observed, grant, err
 	}
 	grant, err = r.host.Code.Authority.Observe(ctx, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: e.Claim})
@@ -199,6 +199,22 @@ func (r *Runner) codeTechnicalSafety(id string) error {
 	}
 	return nil
 }
+
+// A reminder contains no verdict or evidence and grants no authority.
+type AcceptanceRetry struct {
+	ID, DeliveryID, Phase string
+	Control, Epoch        uint64
+	Count                 int
+}
+
+func (e Execution) AcceptanceRetryID() string {
+	a := e.AcceptanceRetry
+	if a == nil || a.DeliveryID != e.DeliveryID || a.Phase != e.Phase || a.Control != e.ControlRevision || a.Epoch != e.AcceptanceEpoch || a.Count != len(e.Acceptances) || e.TechnicalID != "" || e.Paused || e.StopRequested || e.ControlPending != "" {
+		return ""
+	}
+	return a.ID
+}
+
 func (r *Runner) acceptCode(ctx context.Context, id, by string, revision uint64, a AcceptanceInput) error {
 	if a.Subject != nil && a.Subject.Stage == codeapi.VerifyResult {
 		return r.acceptCodeResult(ctx, id, by, revision, a)
@@ -206,6 +222,8 @@ func (r *Runner) acceptCode(ctx context.Context, id, by string, revision uint64,
 	a = canonicalAcceptance(a)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	waited, expired := false, false
+recheck:
 	for _, old := range r.record.Acceptances {
 		if old.ID == id {
 			if old.Reviewer == by && old.Revision == revision && reflect.DeepEqual(canonicalAcceptance(old.AcceptanceInput), a) {
@@ -237,6 +255,34 @@ func (r *Runner) acceptCode(ctx context.Context, id, by string, revision uint64,
 		}
 		return err
 	}
+	if !waited && verifier != nil && r.refreshingReview && r.preparationDone != nil {
+		waited = true
+		done := r.preparationDone
+		r.acceptanceWaiters++
+		r.mu.Unlock()
+		timer := time.NewTimer(5 * time.Second)
+		select {
+		case <-ctx.Done():
+		case <-done:
+		case <-timer.C:
+			expired = true
+		}
+		timer.Stop()
+		r.mu.Lock()
+		r.acceptanceWaiters--
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		goto recheck
+	}
+	if expired {
+		e := &r.record
+		e.AcceptanceRetry = &AcceptanceRetry{ID: id, DeliveryID: e.DeliveryID, Phase: e.Phase, Control: e.ControlRevision, Epoch: e.AcceptanceEpoch, Count: len(e.Acceptances)}
+		if err := r.saveFreshness(); err != nil {
+			return err
+		}
+		return rejected(codeapi.ErrConflict, ReasonOperationPending, "operation_id", "Acceptance was not saved. Read collaboration status --assignment again. Continue the original request only if the revision, candidate and evidence still match.", id)
+	}
 	if r.preparationDone != nil {
 		return rejected(codeapi.ErrConflict, ReasonOperationPending, "operation_id", "The original code I/O owner is inspecting this Assignment. No acceptance has been saved by this call. Wait for that read to finish, then reassess the same exact evidence and original request; do not create replacement IDs.", id)
 	}
@@ -262,7 +308,7 @@ func (r *Runner) acceptCode(ctx context.Context, id, by string, revision uint64,
 				return saveErr
 			}
 		}
-		return err
+		return r.acceptanceInspectionError(id, err)
 	}
 	if use.Err() != nil || r.record.ControlRevision != before.ControlRevision || r.record.DeliveryID != before.DeliveryID || r.record.AcceptanceEpoch != before.AcceptanceEpoch {
 		return codeapi.ErrConflict
@@ -301,6 +347,7 @@ func (r *Runner) acceptCode(ctx context.Context, id, by string, revision uint64,
 			next.FinishID, next.FinishAction = "", ""
 		}
 	}
+	next.AcceptanceRetry = nil
 	next.Acceptances = append(next.Acceptances, Acceptance{AcceptanceInput: a, Verifier: verifier, ID: id, Reviewer: by, Revision: revision, CreatedAt: time.Now().UTC(), Epoch: next.AcceptanceEpoch})
 	previousCount := len(r.record.Acceptances)
 	if err = r.commitTechnical(next); err != nil {

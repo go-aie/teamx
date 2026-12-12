@@ -9,6 +9,8 @@ import (
 
 func TestCodeFinalScopeCancelledHistoryDoesNotRequireDelivery(t *testing.T) {
 	d, _ := codePolicyFixture()
+	d.Integration.NativeID = "final"
+	d.Tasks = append(d.Tasks, d.Integration)
 	final, cancelled := d.Integration, d.Root
 	cancelled.NativeID = "cancelled-history"
 	d.Tasks = append(d.Tasks, cancelled)
@@ -18,7 +20,7 @@ func TestCodeFinalScopeCancelledHistoryDoesNotRequireDelivery(t *testing.T) {
 		{Ref: final, State: taskapi.Open},
 		{Ref: cancelled, State: taskapi.NotPlanned},
 	}}
-	if err := r.checkFinalCodeDependencies(scope); err != nil {
+	if _, err := r.codeInputs(t.Context(), scope, Execution{}); err != nil {
 		t.Fatal("cancelled historical leaf required a successful delivery", err)
 	}
 	for _, change := range []func(*taskapi.Task){
@@ -30,7 +32,7 @@ func TestCodeFinalScopeCancelledHistoryDoesNotRequireDelivery(t *testing.T) {
 		candidate := scope
 		candidate.Tasks = append([]taskapi.Task(nil), scope.Tasks...)
 		change(&candidate.Tasks[2])
-		if err := r.checkFinalCodeDependencies(candidate); err == nil {
+		if _, err := r.codeInputs(t.Context(), candidate, Execution{}); err == nil {
 			t.Fatal("unfinished work or active responsibility omitted from final gate")
 		}
 	}

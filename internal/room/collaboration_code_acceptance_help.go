@@ -2,6 +2,7 @@ package room
 
 const collaborationCodeAcceptanceHelp = `
 Managed code-policy verification:
+After execution_operation_in_progress / not_applied, reread collaboration status --assignment and continue the original acceptance only if revision, candidate and evidence still match. Wait for an in-progress original operation. For unknown outcomes inspect the original receipt before any write.
 Select an exact saved operation from status.code_prs/code_merges, never a native PR number, latest guess or uncertain write.
 Author-only subject: {"stage":"author","pr_request_id":"SAVED_PR_OPERATION_ID","commit":"ACTUAL_FULL_CHECKED_COMMIT"}.
 Merge result subject: {"stage":"merge_result","merge_request_id":"ORIGINAL_APPLIED_MERGE_ID","commit":"ACTUAL_FULL_CHECKED_RESULT_COMMIT"}.

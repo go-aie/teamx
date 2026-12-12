@@ -3,6 +3,7 @@ package collaboration
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
@@ -95,4 +96,30 @@ func (r *Runner) retryHandoffRead(v CodeTransition, stage string, err error) boo
 		r.handoffRetryAt = time.Now().Add((10 * time.Second) << (r.codeReadFailures - 3))
 	}
 	return true
+}
+
+// Never include error text, credentials, request bodies or local paths.
+func logCodeStep(parent, ctx context.Context, e Execution, stage string, start time.Time, err error) {
+	if !slog.Default().Enabled(parent, slog.LevelDebug) {
+		return
+	}
+	outcome := "ok"
+	if err != nil {
+		outcome = codeFailure(stage, err).Reason
+	}
+	source := ""
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled):
+		source = "cancelled"
+	case errors.Is(parent.Err(), context.DeadlineExceeded):
+		source = "parent"
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		source = "step"
+	}
+	deadline, _ := ctx.Deadline()
+	attempts := 0
+	if c := e.currentMergeCheck(); c != nil {
+		attempts = c.Attempts
+	}
+	slog.DebugContext(parent, "collaboration code step", "prior_failures", attempts, "task", e.Assignment.Task.NativeID, "assignment", e.Assignment.ID, "stage", stage, "elapsed", time.Since(start), "remaining", time.Until(deadline), "outcome", outcome, "timeout_source", source)
 }

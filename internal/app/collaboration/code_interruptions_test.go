@@ -1,0 +1,270 @@
+package collaboration
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+)
+
+type timedPublication struct {
+	*reviewGit
+	inspections int
+}
+
+func (g *timedPublication) InspectPublication(ctx context.Context, q codeapi.PublishRequest) (codeapi.Publication, error) {
+	g.inspections++
+	return g.reviewGit.InspectPublication(ctx, q)
+}
+
+type unavailablePublicationAuthority struct{ taskapi.Authority }
+
+func (unavailablePublicationAuthority) Observe(context.Context, taskapi.InspectRequest) (taskapi.AuthorityObservation, error) {
+	return taskapi.AuthorityObservation{}, taskapi.ErrUnavailable
+}
+
+func (g timedPublication) Publish(ctx context.Context, q codeapi.PublishRequest) (codeapi.Publication, error) {
+	_, err := g.reviewGit.Publish(ctx, q)
+	return codeapi.Publication{}, errors.Join(err, context.DeadlineExceeded)
+}
+
+func TestCodeAdvancePublicationInspection(t *testing.T) {
+	h, v, g, in := submissionFixture(t)
+	repo := &timedPublication{reviewGit: g}
+	h.r.host.Code.Repository = repo
+	submitFixture(t, h, "original", in)
+	if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	e := h.r.Snapshot()
+	if e.publicationCheckIndex() != 0 {
+		t.Fatal(e.Error, e.CodePublications)
+	}
+	for _, change := range []func(*Execution){
+		func(e *Execution) { e.Paused = true },
+		func(e *Execution) { e.ControlRevision++ },
+		func(e *Execution) { e.CodePublications[0].Inspections = 3 },
+		func(e *Execution) { e.CodePublications[0].Request.ExpectedHead.ID = "different" },
+		func(e *Execution) { e.CodePublications[0].State = "pending" },
+	} {
+		other := cloneExecution(e)
+		change(&other)
+		if other.publicationCheckIndex() >= 0 {
+			t.Fatal("unsafe inspection")
+		}
+	}
+	h.r.mu.Lock()
+	authority := h.r.host.Code.Authority
+	h.r.host.Code.Authority = unavailablePublicationAuthority{authority}
+	h.r.mu.Unlock()
+	if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, taskapi.ErrUnavailable) {
+		t.Fatal(err)
+	}
+	if e = h.r.Snapshot(); e.CodePublications[0].Receipt == nil || e.Phase != "blocked" || v.creates.Load() != 0 {
+		t.Fatal("receipt lost or authority bypassed")
+	}
+	h.r.mu.Lock()
+	h.r.host.Code.Authority = authority
+	h.r.mu.Unlock()
+	advanceSubmission(t, h)
+	if repo.inspections != 1 {
+		t.Fatal("repeated inspection of confirmed publication")
+	}
+	if e = h.r.Snapshot(); e.Phase != "running" || v.creates.Load() != 0 || e.CodePublications[0].State != "published" {
+		t.Fatal(e.Phase, e.Error)
+	}
+	advanceSubmission(t, h)
+	advanceSubmission(t, h)
+	if g.published.Load() != 1 || v.creates.Load() != 1 || h.r.Snapshot().DeliveryID != "original" || h.started.Load() != 1 {
+		t.Fatal("original publication not retained")
+	}
+}
+
+func TestReviewedAcceptanceWaitsForRefresh(t *testing.T) {
+	for _, mode := range []string{"save", "revision", "pause", "cancel", "timeout"} {
+		t.Run(mode, func(t *testing.T) {
+			h, _, v := codeAcceptanceFixture(t)
+			acceptCodeFixture(t, h, "ready", "ready_for_review")
+			submitCodeFixture(t, h, "submit", "ready")
+			r := h.r
+			a := codeAcceptance(h, "accepted")
+			rev := r.Snapshot().Revision
+			v.mu.Lock()
+			done := make(chan error, 1)
+			go func() { done <- r.refreshCodeReview(t.Context()) }()
+			wait := func(check func() bool) {
+				deadline := time.Now().Add(3 * time.Second)
+				for time.Now().Before(deadline) {
+					r.mu.Lock()
+					ok := check()
+					r.mu.Unlock()
+					if ok {
+						return
+					}
+					time.Sleep(time.Millisecond)
+				}
+				v.mu.Unlock()
+				t.Fatal("wait did not start")
+			}
+			wait(func() bool { return r.refreshingReview })
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			accept := func() error { return r.Accept(ctx, "verdict", codeReviewer(h), rev, a) }
+			result := make(chan error, 1)
+			go func() { result <- accept() }()
+			wait(func() bool { return r.acceptanceWaiters == 1 })
+			r.mu.Lock()
+			switch mode {
+			case "revision":
+				r.record.Revision++
+			case "pause":
+				r.record.Paused = true
+				r.record.ControlRevision++
+			case "cancel":
+				cancel()
+			}
+			r.mu.Unlock()
+			if mode == "timeout" {
+				err := <-result
+				var d *Diagnostic
+				if !errors.As(err, &d) || d.Outcome != "not_applied" || d.Reason != ReasonOperationPending || r.Snapshot().AcceptanceRetryID() != "verdict" {
+					v.mu.Unlock()
+					t.Fatal(err)
+				}
+				result <- err
+			}
+			v.mu.Unlock()
+			<-done
+			err := <-result
+			if mode == "save" {
+				if err != nil || accept() != nil || len(r.Snapshot().Acceptances) != 2 {
+					t.Fatal(err)
+				}
+			} else if err == nil || len(r.Snapshot().Acceptances) != 1 {
+				t.Fatal("stale verdict saved")
+			}
+			if r.acceptanceWaiters != 0 {
+				t.Fatal("waiter leaked")
+			}
+		})
+	}
+}
+
+func TestCodeAdvanceTechnicalRequestRecovery(t *testing.T) {
+	h, a, _ := codeAcceptanceFixture(t)
+	acceptCodeFixture(t, h, "ready", "ready_for_review")
+	submitCodeFixture(t, h, "submit", "ready")
+	a.lose = taskapi.ResumeEditing
+	attempts, starts := 0, 0
+	r := h.r
+	r.host.TechnicalReady = func(_ context.Context, e Execution, q TechnicalRequest) (uint64, error) {
+		attempts++
+		if q.ID != "repair" || e.reviewHandedOff() {
+			t.Fatal("wrong request")
+		}
+		if attempts == 1 {
+			return 0, ErrTechnicalBusy
+		}
+		return 42, nil
+	}
+	r.host.WorkerExecution = func(context.Context) (uint64, error) { return uint64(starts), nil }
+	r.host.Start = func(context.Context) error { starts++; return context.DeadlineExceeded }
+	q := TechnicalInput{DeliveryID: "delivery-one", AcceptanceID: "ready", Kind: "rework", Summary: "resolve conflict"}
+	rev := r.Snapshot().Revision
+	if err := r.RequestChanges(t.Context(), "repair", codeReviewer(h), rev, q); !errors.Is(err, codeapi.ErrOutcomeUnknown) {
+		t.Fatal(err)
+	}
+	if err := r.AdvanceCode(t.Context()); !errors.Is(err, ErrTechnicalBusy) {
+		t.Fatal(err)
+	}
+	if err := r.AdvanceCode(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	restartSubmission(t, h)
+	r = h.r
+	if err := r.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	advanceSubmission(t, h)
+	if !r.Snapshot().Paused || starts != 1 {
+		t.Fatal("recovery lifted pause")
+	}
+	if err := r.Control(t.Context(), "resume", "continue", 0); err != nil {
+		t.Fatal(err)
+	}
+	e := r.Snapshot()
+	if e.TechnicalPending != "" || e.TechnicalRequests[0].Seq != 42 || attempts != 2 || starts != 1 || a.writes.Load() != 2 {
+		t.Fatal(e.TechnicalPending, e.TechnicalAttempts, attempts, starts, a.writes.Load())
+	}
+}
+
+func TestCodeAdvanceTechnicalRequestLostSequenceAndSameID(t *testing.T) {
+	h, _, _ := codeAcceptanceFixture(t)
+	acceptCodeFixture(t, h, "ready", "ready_for_review")
+	r := h.r
+	rev := r.Snapshot().Revision
+	q := TechnicalInput{DeliveryID: "delivery-one", AcceptanceID: "ready", Kind: "rework", Summary: "Resolve confirmed conflict"}
+	receipts := map[string]uint64{}
+	calls := 0
+	r.host.TechnicalReady = func(_ context.Context, e Execution, q TechnicalRequest) (uint64, error) {
+		calls++
+		key := e.Assignment.ID + "/" + q.ID
+		if receipts[key] == 0 {
+			receipts[key] = uint64(len(receipts) + 1)
+		}
+		return receipts[key], nil
+	}
+	r.mu.Lock()
+	failed := false
+	h.fail = func(e Execution) bool {
+		if !failed && len(e.TechnicalRequests) > 0 && e.TechnicalRequests[0].Seq != 0 {
+			failed = true
+			return true
+		}
+		return false
+	}
+	r.mu.Unlock()
+	request := func() error { return r.RequestChanges(t.Context(), "repair", codeReviewer(h), rev, q) }
+	if err := request(); !errors.Is(err, ErrTechnicalBusy) {
+		t.Fatal(err)
+	}
+	if r.Snapshot().TechnicalRequests[0].Seq != 0 || h.started.Load() != 1 {
+		t.Fatal("unconfirmed delivery admitted")
+	}
+	done := make(chan error, 2)
+	go func() { done <- r.AdvanceCode(t.Context()) }()
+	go func() { done <- request() }()
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := r.Snapshot()
+	if len(receipts) != 1 || calls != 2 || e.TechnicalPending != "" || e.TechnicalRequests[0].Seq != 1 || h.started.Load() != 2 {
+		t.Fatal(calls, receipts, e.TechnicalPending, h.started.Load())
+	}
+}
+
+func TestCodeAdvanceTechnicalRequestBusyLimit(t *testing.T) {
+	h, _, _ := codeAcceptanceFixture(t)
+	acceptCodeFixture(t, h, "ready", "ready_for_review")
+	r := h.r
+	calls := 0
+	r.host.TechnicalReady = func(context.Context, Execution, TechnicalRequest) (uint64, error) {
+		calls++
+		return 0, ErrTechnicalBusy
+	}
+	if err := r.RequestChanges(t.Context(), "repair", codeReviewer(h), r.Snapshot().Revision, TechnicalInput{DeliveryID: "delivery-one", AcceptanceID: "ready", Kind: "rework", Summary: "Resolve confirmed conflict"}); !errors.Is(err, ErrTechnicalBusy) {
+		t.Fatal(err)
+	}
+	for range 5 {
+		_ = r.AdvanceCode(t.Context())
+	}
+	e := r.Snapshot()
+	if calls != 3 || h.started.Load() != 1 || e.technicalRecovery() || e.CodeReviewNext(r.definition, time.Now()).Owner != "operator" {
+		t.Fatal(calls, e.TechnicalAttempts)
+	}
+}

@@ -66,11 +66,7 @@ func TestCodePublishCommitOriginalIntentAndUnknown(t *testing.T) {
 
 func TestCodeDeliveryReferencesLegacyReceiptAndDependencies(t *testing.T) {
 	h := preparationFixture(t)
-	dep := h.r.definition.Root
-	dep.NativeID = "completed-dependency"
-	h.r.definition.Tasks = append(h.r.definition.Tasks, dep)
-	h.f.d = h.r.definition
-	h.f.relations = []taskapi.Relation{{Kind: "blocked_by", Target: &dep, State: taskapi.Completed}}
+	dep := h.ordinaryDependency("completed-dependency")
 	version := taskapi.DependencyVersion{Task: dep, Commit: "actual-author-version"}
 	h.r.record.Dependencies = []taskapi.DependencyVersion{version}
 	reviews := &reviewService{binding: h.r.host.Code.Bindings.Review}
