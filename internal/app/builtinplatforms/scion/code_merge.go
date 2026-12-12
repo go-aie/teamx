@@ -148,7 +148,7 @@ func (a *scionManagedReviews) merge(ctx context.Context, q codeapi.MergeRequest)
 	}
 	if response.Status != http.StatusOK {
 		var failure struct{ Error struct{ Code, Reason string } }
-		if json.Unmarshal(response.Data, &failure) == nil && (failure.Error.Reason == "PERMISSION_DENIED" || failure.Error.Reason == "REVIEW_REVISION_MISMATCH" || failure.Error.Reason == "REVIEW_HEAD_MISMATCH" || failure.Error.Reason == "CLAIM_LOST") {
+		if json.Unmarshal(response.Data, &failure) == nil && (failure.Error.Code == "ABORTED" && failure.Error.Reason == "MERGE_CONFLICT" || failure.Error.Reason == "PERMISSION_DENIED" || failure.Error.Reason == "REVIEW_REVISION_MISMATCH" || failure.Error.Reason == "REVIEW_HEAD_MISMATCH" || failure.Error.Reason == "CLAIM_LOST") {
 			m.Rejected = true
 			if err := a.a.save(ctx, a.claim, v); err != nil {
 				return codeapi.MergeResult{}, err
@@ -185,6 +185,8 @@ func (a *scionManagedReviews) inspect(ctx context.Context, q codeapi.MergeReques
 	}
 	var status struct {
 		Schema, Repo, Operation, State, Head string
+		ErrorCode                            string `json:"error_code"`
+		ErrorReason                          string `json:"error_reason"`
 		RequestID                            string `json:"request_id"`
 		Number                               int64  `json:"review_number"`
 		Revision                             int64
@@ -194,7 +196,17 @@ func (a *scionManagedReviews) inspect(ctx context.Context, q codeapi.MergeReques
 	if err := a.r.read(ctx, &status, "review", "op-status", q.RequestID); err != nil {
 		return codeapi.MergeResult{}, err
 	}
-	if status.Schema != "scion.cli.review-write-status/v1" || status.Repo != a.task.Scope || status.RequestID != q.RequestID || status.Operation != "land_review" || strconv.FormatInt(status.Number, 10) != q.Expected.Review.NativeID || status.Head != q.Expected.Head.ID || strconv.FormatInt(status.Revision, 10) != q.Expected.Token || status.State != "succeeded" {
+	if status.Schema != "scion.cli.review-write-status/v1" || status.Repo != a.task.Scope || status.RequestID != q.RequestID || status.Operation != "land_review" || strconv.FormatInt(status.Number, 10) != q.Expected.Review.NativeID {
+		return codeapi.MergeResult{}, codeapi.ErrOutcomeUnknown
+	}
+	// Failed land receipts omit the candidate. The saved sent request and
+	// exact repo, operation, request ID and Review above bind the refusal.
+	if status.State == "failed" && status.ErrorCode == "ABORTED" && status.ErrorReason == "MERGE_CONFLICT" &&
+		!status.Queued && status.Tip == "" && (status.Head == "" || status.Head == q.Expected.Head.ID) &&
+		(status.Revision == 0 || strconv.FormatInt(status.Revision, 10) == q.Expected.Token) {
+		return a.result(q, codeapi.MergeRejected), nil
+	}
+	if status.Head != q.Expected.Head.ID || strconv.FormatInt(status.Revision, 10) != q.Expected.Token || status.State != "succeeded" {
 		return codeapi.MergeResult{}, codeapi.ErrOutcomeUnknown
 	}
 	var review struct {

@@ -942,7 +942,7 @@ func (r *Runner) inspectCodeStop(ctx context.Context) error {
 	}
 	return r.settleCodeStopAuthority(ctx)
 }
-func (r *Runner) stopCode(ctx context.Context, ids ...string) error {
+func (r *Runner) stopCode(ctx context.Context, closing bool, ids ...string) error {
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()
 	r.mu.Lock()
@@ -995,8 +995,20 @@ func (r *Runner) stopCode(ctx context.Context, ids ...string) error {
 		if err != nil {
 			r.mu.Lock()
 			r.record.LocalSettled = true
-			_ = r.save()
+			saveErr := r.save()
 			r.mu.Unlock()
+			if saveErr != nil {
+				return errors.Join(err, saveErr)
+			}
+			// The worker and work owner have joined. A durable unresolved
+			// write belongs to Recover, not the Room shutdown receipt.
+			// Explicit Stop still reports it and cannot authorize archival.
+			if d, ok := err.(*Diagnostic); closing && ok && d.Outcome == "unknown" && ctx.Err() == nil {
+				switch d.Reason {
+				case "code_merge_unknown", "code_publication_unknown", "code_review_unknown", "code_transition_unknown":
+					return nil
+				}
+			}
 			return err
 		}
 	}

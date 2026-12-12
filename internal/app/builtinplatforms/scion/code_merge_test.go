@@ -11,7 +11,7 @@ import (
 )
 
 func TestManagedMergeInspectionKeepsOriginalQueuedLifecycle(t *testing.T) {
-	for _, mode := range []string{"landed", "pending", "requeued", "reopened", "bounced", "wrong-target", "wrong-core-request", "wrong-parent"} {
+	for _, mode := range []string{"conflict", "conflict-other", "conflict-head", "failed", "landed", "pending", "requeued", "reopened", "bounced", "wrong-target", "wrong-core-request", "wrong-parent"} {
 		t.Run(mode, func(t *testing.T) {
 			f := codeAuthorityTest(t)
 			q := codeapi.MergeRequest{RequestID: f.q.Merge.RequestID, Expected: f.q.Merge.Snapshot, Strategy: codeapi.MergeCommit}
@@ -39,6 +39,18 @@ func TestManagedMergeInspectionKeepsOriginalQueuedLifecycle(t *testing.T) {
 						t.Fatal("changed original external request")
 					}
 					out = map[string]any{"schema": "scion.cli.review-write-status/v1", "repo": f.q.Task.Scope, "request_id": q.RequestID, "review_number": 23, "revision": 1, "head": q.Expected.Head.ID, "operation": "land_review", "state": "succeeded", "queued": true}
+					if strings.HasPrefix(mode, "conflict") || mode == "failed" {
+						failure := map[string]any{"schema": "scion.cli.review-write-status/v1", "repo": f.q.Task.Scope, "request_id": q.RequestID, "review_number": 23, "operation": "land_review", "state": "failed", "error_code": "ABORTED", "error_reason": "MERGE_CONFLICT"}
+						switch mode {
+						case "conflict-other":
+							failure["request_id"] = "other"
+						case "conflict-head":
+							failure["head"] = "other"
+						case "failed":
+							failure["error_reason"] = "UNKNOWN"
+						}
+						out = failure
+					}
 				case "review show":
 					timeline := []map[string]string{{"Kind": "created"}, {"Kind": "queued"}, {"Kind": "landed"}}
 					if mode == "requeued" {
@@ -87,7 +99,11 @@ func TestManagedMergeInspectionKeepsOriginalQueuedLifecycle(t *testing.T) {
 			}
 			a := &scionManagedReviews{r: r, a: f.a, task: f.q.Task, claim: f.q.ClaimRef}
 			result, err := a.inspect(t.Context(), q)
-			if mode == "landed" {
+			if mode == "conflict" {
+				if err != nil || result.State != codeapi.MergeRejected || reads != 1 {
+					t.Fatal(result, err, reads)
+				}
+			} else if mode == "landed" {
 				if err != nil || result.State != codeapi.MergeApplied || result.Result == nil || result.TargetBefore != q.Expected.Target.Version {
 					t.Fatal(result, err)
 				}

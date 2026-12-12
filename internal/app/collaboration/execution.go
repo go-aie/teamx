@@ -1060,7 +1060,7 @@ func (r *Runner) Finish(ctx context.Context, id, by string, action taskapi.Actio
 }
 func (r *Runner) Stop(ctx context.Context, ids ...string) error {
 	if r.definition.CodePolicy != nil {
-		return r.stopCode(ctx, ids...)
+		return r.stopCode(ctx, false, ids...)
 	}
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()
@@ -1191,6 +1191,8 @@ func (r *Runner) Close(ctx context.Context) error {
 			r.mu.Unlock()
 		}
 		r.controlMu.Unlock()
+	} else if r.definition.CodePolicy != nil {
+		e = r.stopCode(ctx, true)
 	} else {
 		e = r.Stop(ctx)
 	}

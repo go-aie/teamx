@@ -312,3 +312,35 @@ func TestCodePublicationIdentityAndVersionGates(t *testing.T) {
 		})
 	}
 }
+
+func TestCodeUnknownPublicationSurvivesHostClose(t *testing.T) {
+	h, g, input := publicationFixture(t)
+	g.lost.Store(true)
+	g.unavailable.Store(true)
+	t.Cleanup(func() { g.unavailable.Store(false) })
+	if _, err := publishFixture(t, h, "saved-publish", input); err == nil {
+		t.Fatal("expected lost response")
+	}
+	if err := h.r.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var saved Execution
+	data, err := os.ReadFile(h.journal)
+	if err != nil || json.Unmarshal(data, &saved) != nil || !saved.StopRequested || !saved.LocalSettled || saved.CanArchive() || !saved.publicationPending() || saved.CodePublications[0].Request.RequestID != "saved-publish" || g.publications.Load() != 1 || h.a.ended.Load() {
+		t.Fatal("lost or replayed pending operation", err)
+	}
+
+	old := h.r
+	h.r, err = newRunner(old.definition, saved, h.f, nil, nil, old.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.r.Recover(t.Context()); err == nil || h.r.Admitted() || g.publications.Load() != 1 || h.a.ended.Load() || h.r.Snapshot().CanArchive() {
+		t.Fatal("recovery lost pending operation or resumed work", err)
+	}
+	g.unavailable.Store(false)
+	_ = h.r.Recover(t.Context())
+	if h.r.Snapshot().publicationPending() || h.r.Admitted() || g.publications.Load() != 1 || h.a.acquired.Load() != 1 {
+		t.Fatal("failed to inspect original publication")
+	}
+}
