@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
@@ -85,22 +86,40 @@ func TestManagedScionLocalRejectionAndHelpThroughAuthenticatedCLI(t *testing.T) 
 		}
 	}
 	for _, args := range [][]string{{"review", "create", "--help"}, {"help", "review", "create"}} {
-		if err := run(append([]string{"run", account.ToolEntryID}, args...)...); err != nil || !strings.Contains(out.String(), "collaboration review --help") || !strings.Contains(out.String(), account.ToolEntryID+" review ls") {
+		if err := run(append([]string{"run", account.ToolEntryID}, args...)...); err != nil || !strings.Contains(out.String(), "collaboration submit_delivery --help") || !strings.Contains(out.String(), account.ToolEntryID+" pr list") {
 			t.Fatal(err, out.String(), stderr.String())
 		}
 	}
 	if after, _ := os.ReadFile(filepath.Join(dir, "executed")); !bytes.Equal(before, after) {
 		t.Fatal("rejection/help executed native business process")
 	}
-	if err := run("skill", account.ToolEntryID, "--topic", "managed-code"); err != nil || !strings.Contains(out.String(), account.ToolEntryID+" review ls") {
+	if err := run("skill", account.ToolEntryID, "--topic", "managed-code"); err != nil || !strings.Contains(out.String(), account.ToolEntryID+" pr list") {
 		t.Fatal(err, out.String())
 	}
-	if m.platformCalls.Len() != 0 {
-		t.Fatal("unsettled Call")
+	managed := out.String()
+	if err := run("skill", account.ToolEntryID); err != nil || out.String() != managed || strings.Contains(managed, "review ls") {
+		t.Fatal(err, out.String())
+	}
+	if err := run("run", account.ToolEntryID, "pr", "--help"); err != nil || !strings.Contains(out.String(), "pr diff NUMBER") {
+		t.Fatal(err, out.String())
+	}
+	// The exit frame is flushed just before the HTTP handler releases its Call.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		m.mu.Lock()
+		pending := m.platformCalls.Len()
+		m.mu.Unlock()
+		if pending == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("unsettled Call")
+		}
+		time.Sleep(time.Millisecond)
 	}
 	// An actual read is admitted with the original selected account, preserving
 	// its native exit/result. A read failure is not rewritten to not_applied.
-	err = run("run", account.ToolEntryID, "review", "ls")
+	err = run("run", account.ToolEntryID, "pr", "list")
 	if err == nil || !strings.Contains(out.String(), "native-result") || strings.Contains(err.Error(), "not_applied") {
 		t.Fatal("read correction failed", err, out.String(), stderr.String())
 	}

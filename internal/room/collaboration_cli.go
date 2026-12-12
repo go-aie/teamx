@@ -17,12 +17,12 @@ import (
 const collaborationCLIHelp = `Usage: teamx collaboration COMMAND [flags]
 Read COMMAND --help for its offline syntax, exact input example and recovery rules.
 Source Agent: launch (normal startup), plan (optional preview), launch-status (saved lifecycle), end, delete.
-Worker: status, checkpoint, message, question, submit_delivery (new code execution); legacy publish/review/delivery remain available.
+Worker: status, checkpoint, message, question, submit_delivery (code delivery including PR title and body).
 Lead: overview, status, message, question, question_read, publish_question, acceptance, request_changes, merge, finish.
 Operator: prepare-lead, constraints, reply, start, stop, pause, continue, reconcile, control; admitted technical operations retain their existing operator access.
 
 --input FILE|- reads a JSON file or stdin, never inline JSON. Use exact Assignment IDs for task operations; launch IDs and Room IDs are different identities. Reuse the original stable operation ID/body/owner revision after uncertainty. Only known not_applied rejections allow a corrected new intent; saved attempts and unknown writes keep their original recovery owner. Offline help grants no current account, tool, phase or write authority.
-Launch requires explicit human startup intent. On dispatch_enabled send the returned room_link immediately and end the source turn; task progress belongs to the linked Room. Do not sleep or poll for workers. Published code, saved Review, delivery, independent acceptance, merge result, native completion and local settlement are separate facts. Controls and grants remain with their original human/operator owner.
+Launch requires explicit human startup intent. On dispatch_enabled send the returned room_link immediately and end the source turn; task progress belongs to the linked Room. Do not sleep or poll for workers. Published code, saved PR, delivery, independent acceptance, merge result, native completion and local settlement are separate facts. Controls and grants remain with their original human/operator owner.
 `
 
 func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, out, stderr io.Writer, env func(string) string) error {
@@ -175,7 +175,15 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 		}
 		decoder := json.NewDecoder(io.LimitReader(reader, 64<<10))
 		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&req.Submission); err != nil {
+		var raw json.RawMessage
+		if err := decoder.Decode(&raw); err != nil {
+			return err
+		}
+		raw, err := normalizePRField(raw, "pr", "review")
+		if err != nil {
+			return err
+		}
+		if err := decodeCodeInput(raw, &req.Submission); err != nil {
 			return err
 		}
 		var extra any
@@ -287,15 +295,25 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 	if e := client.request(ctx, "/v1/collaboration/"+action, payload, &result); e != nil {
 		return e
 	}
-	if !coordination && action != "control" && action != "constraints" && action != "prepare-lead" && !*detail && (env("TEAMX_AGENT_ID") != "" || env("TEAMX_MEMBERSHIP_ID") != "") {
+	if !coordination && action != "control" && action != "constraints" && action != "prepare-lead" && (env("TEAMX_AGENT_ID") != "" || env("TEAMX_MEMBERSHIP_ID") != "") {
 		var view collaboration.ExecutionView
 		if err := json.Unmarshal(result, &view); err != nil {
 			return err
 		}
-		if action == "submit_delivery" {
-			return writeJSON(out, compactDeliverySubmission(view, *id))
+		if *detail {
+			if len(view.DeliverySubmissions) > 0 {
+				return writeManagedCodeJSON(out, result)
+			}
+			return writeJSON(out, result)
 		}
-		return writeJSON(out, agentExecutionView(view, action, *id))
+		if action == "submit_delivery" {
+			return writeManagedCodeJSON(out, compactDeliverySubmission(view, *id))
+		}
+		compact := agentExecutionView(view, action, *id)
+		if len(view.DeliverySubmissions) > 0 {
+			return writeManagedCodeJSON(out, compact)
+		}
+		return writeJSON(out, compact)
 	}
 	data, e := json.Marshal(result)
 	if e != nil {
@@ -316,7 +334,7 @@ func runCollaborationConversationCLI(ctx context.Context, action, endpoint, room
 		if err != nil {
 			return err
 		}
-		return writeOutput(out, result)
+		return writeManagedCodeJSON(out, result)
 	}
 	reader := stdin
 	if input != "-" {

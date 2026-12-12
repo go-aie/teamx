@@ -176,3 +176,9 @@ test('retained Scion review and uncertain close explain maintenance and operator
  assert.match(pending,/人工核对/);assert.match(pending,/不重放或解锁依赖/);
  assert.doesNotMatch(pending,/已确认来源完成/);
 });
+
+test('automatic handoff read failures do not imply a lost grant',()=>{
+ const p={code:{merge_mode:'auto'},stage:'finalizing',next:{action:'reconcile'},reasons:[{code:'handoff_check_failed'}]};
+ assert.equal(stageLabel(p),'自动交接待核对');
+ assert.equal(reasonLabel(p.reasons[0]),'自动交接检查多次失败，尚未执行交接写入');
+});

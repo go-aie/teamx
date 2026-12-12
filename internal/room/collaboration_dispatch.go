@@ -424,9 +424,9 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 }
 
 func collaborationCodeStepBudget(e collaboration.Execution) time.Duration {
-	// Publication and post-merge verification each need several sequential
+	// Publication, handoff and result verification need several sequential
 	// platform reads around one write. Keep the Room's 20s cap and rotation.
-	if e.HasActiveDeliverySubmission() {
+	if e.HasActiveDeliverySubmission() || e.Phase == "delivery_ready" && e.Delivery != nil {
 		return 15 * time.Second
 	}
 	if len(e.CodeMerges) > 0 && e.CodeMerges[len(e.CodeMerges)-1].State == codeapi.MergeApplied {
@@ -477,7 +477,7 @@ func (m *roomManager) advanceCollaborationCode(ctx context.Context, id RoomIdent
 		}
 		// Don't start a publication or Review with only the tail of this
 		// iteration left. Keep the cursor on the last attempted Runner.
-		if deadline, ok := use.Deadline(); ok && loop != nil && before.HasActiveDeliverySubmission() && time.Until(deadline) < 10*time.Second {
+		if deadline, ok := use.Deadline(); ok && loop != nil && collaborationCodeStepBudget(before) == 15*time.Second && time.Until(deadline) < 10*time.Second {
 			break
 		}
 		if loop != nil {

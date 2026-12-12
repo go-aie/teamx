@@ -93,7 +93,7 @@ func checkReviewedInputs(t *testing.T, final bool) {
 			}
 		}
 	}
-	read("initial", "verify_delivery", `review_request_id="auto-room-review"`, `commit="`+e.Delivery.Commit+`"`, "unverified_count=0")
+	read("initial", "verify_delivery", `pr_request_id="auto-room-review"`, `commit="`+e.Delivery.Commit+`"`, "unverified_count=0")
 	if err := finishContinuationTest(h, session, "completed"); err != nil {
 		t.Fatal(err)
 	}

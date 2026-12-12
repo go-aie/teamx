@@ -64,6 +64,11 @@ func collaborationNoticeAnchor(state RoomSnapshot, d collaboration.Definition, s
 			if collaborationLeadReplied(state, d, anchor) {
 				return anchor
 			}
+			// A Lead may reply to the grouped Inbox event itself. Only the
+			// display anchor changes; authorization still uses the notice.
+			if collaborationLeadReplied(state, d, msg.Seq) {
+				return msg.Seq
+			}
 		}
 	}
 	return anchor
@@ -158,6 +163,13 @@ func publishCollaborationAttention(ctx context.Context, svc *service, d collabor
 	var mentions []MessageMention
 	if audience == "lead" {
 		event.Targets = []string{d.Lead.MembershipID}
+		// A group shares one operation kind and one reply anchor.
+		switch notices[0].Kind {
+		case "native_approval":
+			text += "\n请按任务编号提醒，省略 PR 编号和链接。系统会附带审批入口，无需文字答复。"
+		case "final_authorization":
+			text += "\n关联提醒会附带最终授权卡，无需文字答复或手写链接。"
+		}
 	} else {
 		event.Kind = "collaboration_attention_fallback"
 		prefix := "@" + notices[0].HumanID

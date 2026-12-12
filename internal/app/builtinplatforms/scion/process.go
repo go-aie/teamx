@@ -15,6 +15,7 @@ import (
 
 func processAdapter() *platforms.ProcessAdapter {
 	return &platforms.ProcessAdapter{
+		CodeReadArgs:              managedReadArgs,
 		CodeArguments:             func(args []string) error { return codeArgumentsDiagnostic(scion.CodeArguments(args)) },
 		CodeVerificationArguments: func(args []string) error { return codeArgumentsDiagnostic(scion.CodeVerificationArguments(args)) },
 		WorkspaceArguments: func(args []string) (bool, error) {
@@ -44,7 +45,9 @@ func processAdapter() *platforms.ProcessAdapter {
 				e.RequireIsolation, e.TempRoot = true, p.TempRoot
 			}
 			if help {
-				if path, pure := scion.CodeHelpPath(args); q.ManagedCode && pure && len(path) > 0 && scion.CodeArguments(path) != nil {
+				path, pure := scion.CodeHelpPath(args)
+				root := len(path) == 0 && len(args) > 0 && (args[len(args)-1] == "--help" || args[len(args)-1] == "-h" || args[len(args)-1] == "help")
+				if q.ManagedCode && pure && (root || len(path) > 0 && (path[0] == "review" || path[0] == "pr" || scion.CodeArguments(path) != nil)) {
 					// A managed write's help explains its actual TeamX entry.
 					// No native process, account or credentials are needed.
 					p.Definition.Dependencies = nil
@@ -102,16 +105,41 @@ func codeArgumentsDiagnostic(err error) error {
 	if !errors.As(err, &d) {
 		return err
 	}
-	message, hint := "This native write is owned by the managed collaboration.", "Use collaboration submit_delivery --help for a new worker delivery, or merge --help for the Lead; legacy saved operations retain publish/review help; native branch-pointer and Review writes are unavailable."
+	message, hint := "This native write is owned by the managed collaboration.", "Use collaboration submit_delivery --help for a new worker delivery, or merge --help for the Lead; PR and branch writes are service owned."
 	switch d.Reason {
 	case "managed_repository_override":
-		message, hint = "This collaboration is already bound to its repository and Workspace.", "Remove --repo, --endpoint, --hub and -C; query with tools run ENTRY review ls. Do not switch targets."
+		message, hint = "This collaboration is already bound to its repository and Workspace.", "Remove --repo, --endpoint, --hub and -C; query with tools run ENTRY pr list. Do not switch targets."
 	case "managed_help_arguments":
-		message, hint = "Help must contain only a command path and its help marker.", "Use tools run ENTRY review create --help or tools run ENTRY help review create, without execution options, paths or repository overrides."
+		message, hint = "Help must contain only a command path and its help marker.", "Use tools run ENTRY pr --help, without execution options, paths or repository overrides."
 	case "managed_command_unavailable":
-		message, hint = "This command is unavailable in the managed code entry.", "Use tools run ENTRY review ls; Review operation queries use review op-status ORIGINAL_ID. Read tools skill ENTRY --topic managed-code."
+		message, hint = "This command is unavailable in the managed code entry.", "Use tools run ENTRY pr list, pr show NUMBER or pr diff NUMBER. Read tools skill ENTRY --topic managed-code."
 	case "managed_verification_arguments":
 		message, hint = "The frozen Lead's verification switch requires an exact immutable version and no extra switch arguments.", "Use tools run ENTRY --json switch --detach FULL_OBJECT_ID, with --json before switch. Use the exact version from the original delivery or merge receipt; omit force, branch creation and destination options. This local rejection saved no write intent."
 	}
 	return &platformtools.Diagnostic{Cause: err, Reason: d.Reason, Field: d.Field, Outcome: "not_applied", Message: message, Hint: hint}
+}
+
+// Expose only fixed read shapes. In particular never forward arbitrary options
+// such as attachment destinations. Ordinary Rooms keep the native vocabulary.
+func managedReadArgs(args []string) ([]string, error) {
+	i := 0
+	if len(args) > 0 && args[0] == "--json" {
+		i++
+	}
+	// Use a native help shape for isolated workspaces as well. Prepare
+	// renders the managed PR help locally without starting a process.
+	if path, help := scion.CodeHelpPath(args); help && len(path) > 0 && path[0] == "pr" {
+		return []string{"review", "--help"}, nil
+	}
+	if len(args) <= i || args[i] != "pr" {
+		return args, nil
+	}
+	a := args[i+1:]
+	switch {
+	case len(a) == 1 && a[0] == "list":
+		return append(args[:i:i], "review", "ls"), nil
+	case len(a) == 2 && (a[0] == "show" || a[0] == "diff") && reviewNumber(a[1]):
+		return append(args[:i:i], "review", a[0], a[1]), nil
+	}
+	return nil, &platformtools.Diagnostic{Reason: "managed_pr_arguments", Field: "args", Outcome: "not_applied", Message: "Use pr list, pr show NUMBER or pr diff NUMBER on the bound entry.", Hint: "Worker: use collaboration submit_delivery --help. Follow the saved owner for merge."}
 }

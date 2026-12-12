@@ -442,6 +442,23 @@ func (m *roomManager) changeToolBindingLocked(ctx context.Context, req toolBindi
 	return f, pending, err
 }
 
+// Skill discovery and execution must use the same frozen repository binding.
+func (m *roomManager) managedToolLead(id RoomIdentity, provider string) (*MemberIdentity, error) {
+	entry, err := m.workspaceRoom(id)
+	if err != nil || !entry.Selection.Collaboration {
+		return nil, err
+	}
+	config, err := m.readWorkspaceRoomConfig(entry)
+	if err != nil || config.Collaboration == nil {
+		return nil, err
+	}
+	d := config.Collaboration.Definition
+	if d.CodePolicy == nil || provider != d.CodePolicy.Bindings.Repository.Repository.Provider {
+		return nil, nil
+	}
+	return &d.Lead, nil
+}
+
 // Agent tools add process-only preparation after the shared platform admission.
 func (m *roomManager) prepareToolLocked(ctx context.Context, req toolsRequest) (tool.Process, *platformCall, context.Context, error) {
 	if svc, _ := m.runtimeServiceLocked(req.RoomIdentity); svc != nil && req.Caller.Kind == "agent" && !svc.collaborationAdmitted(MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}) {
@@ -478,27 +495,28 @@ func (m *roomManager) prepareToolLocked(ctx context.Context, req toolsRequest) (
 	if definition.Provider != "" && !hasAdapter {
 		return p, nil, nil, ErrRequest
 	}
-	if entry, readErr := m.workspaceRoom(req.RoomIdentity); readErr == nil && entry.Selection.Collaboration {
-		config, readErr := m.readWorkspaceRoomConfig(entry)
-		if readErr != nil {
-			return p, nil, nil, readErr
+	lead, err := m.managedToolLead(req.RoomIdentity, definition.Provider)
+	if err != nil {
+		return p, nil, nil, err
+	}
+	if lead != nil {
+		managedCode = true
+		if !hasAdapter || adapter.CodeArguments == nil {
+			return p, nil, nil, ErrRequest
 		}
-		if config.Collaboration != nil && config.Collaboration.Definition.CodePolicy != nil {
-			policy := config.Collaboration.Definition.CodePolicy
-			if definition.Provider == policy.Bindings.Repository.Repository.Provider {
-				managedCode = true
-				if !hasAdapter || adapter.CodeArguments == nil {
-					return p, nil, nil, ErrRequest
-				}
-				arguments := adapter.CodeArguments
-				lead := config.Collaboration.Definition.Lead
-				if req.Caller.ID == lead.AgentID && req.Caller.MembershipID == lead.MembershipID && adapter.CodeVerificationArguments != nil {
-					arguments = adapter.CodeVerificationArguments
-				}
-				if err := arguments(req.Args); err != nil {
-					return p, nil, nil, toolRuntimeError(err)
-				}
+		if adapter.CodeReadArgs != nil {
+			req.Args, err = adapter.CodeReadArgs(req.Args)
+			if err != nil {
+				return p, nil, nil, toolRuntimeError(err)
 			}
+			p.Args = req.Args
+		}
+		arguments := adapter.CodeArguments
+		if req.Caller.ID == lead.AgentID && req.Caller.MembershipID == lead.MembershipID && adapter.CodeVerificationArguments != nil {
+			arguments = adapter.CodeVerificationArguments
+		}
+		if err := arguments(req.Args); err != nil {
+			return p, nil, nil, toolRuntimeError(err)
 		}
 	}
 	var memberCommand isolatedMemberCommand

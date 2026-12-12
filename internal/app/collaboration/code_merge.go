@@ -205,7 +205,7 @@ func (r *Runner) mergeCode(ctx context.Context, id, by string, revision uint64, 
 	}
 	if revision == 0 || revision != r.record.Revision {
 		d := revisionRejected(revision, r.record.Revision, id).(*Diagnostic)
-		d.Hint = "No merge intent was saved by this invocation. Check status.code_merges for original receipts and reassess the current delivery, Review head and accepted evidence. Do not just refresh --revision and resend. Follow the current owner and action."
+		d.Hint = "No merge intent was saved by this invocation. Check status.code_merges for original receipts and reassess the current delivery, PR head and accepted evidence. Do not just refresh --revision and resend. Follow the current owner and action."
 		return d
 	}
 	if !codeText(id) || r.record.idUsed(id) || !codeText(input.DeliveryID) || len(r.record.CodeMerges) >= 32 || r.record.DeliveryID != input.DeliveryID {

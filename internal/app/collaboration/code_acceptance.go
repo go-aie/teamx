@@ -64,7 +64,7 @@ func validateCodeAcceptance(a AcceptanceInput, e Execution, by string) error {
 		return validateResultAcceptance(a, e, by)
 	}
 	if a.Subject == nil || a.Subject.Stage != codeapi.VerifyAuthor || a.Subject.MergeRequestID != "" || e.Delivery == nil || e.Delivery.ReviewSnapshot == nil || !a.Subject.SameSubject(codeapi.VerificationSubject{Stage: codeapi.VerifyAuthor, Snapshot: *e.Delivery.ReviewSnapshot, Version: e.Delivery.ReviewSnapshot.Head}) {
-		return rejected(codeapi.ErrConflict, ReasonAcceptanceStale, "acceptance.subject", "Bind author acceptance to the saved delivery's exact Review snapshot and immutable head; merge-result acceptance is a separate later step.", "")
+		return rejected(codeapi.ErrConflict, ReasonAcceptanceStale, "acceptance.subject", "Bind author acceptance to the saved delivery's exact PR snapshot and immutable head; merge-result acceptance is a separate later step.", "")
 	}
 	if a.Decision == "accepted" && !e.reviewHandedOff() || a.Decision == "ready_for_review" && e.reviewHandedOff() {
 		return rejected(codeapi.ErrConflict, ReasonAcceptanceDecision, "acceptance.decision", "Before handoff use ready_for_review; after handoff independently verify the current author candidate before accepted. Neither conclusion completes or merges the task.", "")

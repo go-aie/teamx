@@ -392,6 +392,11 @@ def run(g):
         report['authorization_lost_response_restart_original_grant'] = True
     report['restart_retained_completed_receipts'] = True
     save('restart-view.json', restored)
+    if p3v and mode == 'auto' and q['recovery_mode'] == 'normal':
+        # The only human decisions in this scenario have dedicated actions.
+        for stage, snapshot in [('completed', v), ('restarted', restored)]:
+            assert snapshot['progress']['pending_answers'] == 0 and not snapshot.get('questions'), (
+                f'{stage}: PR approval or final authorization created a separate business question')
     interventions = sorted(p.name for p in out.glob('diagnostic*intervention.json'))
     report['manual_interventions'] = interventions
     report['autonomous_journey_passed'] = not interventions

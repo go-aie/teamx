@@ -12,10 +12,14 @@ import (
 
 type automaticGateReviews struct {
 	codeapi.Reviews
-	gate string
+	gate    string
+	readErr error
 }
 
 func (v *automaticGateReviews) Read(ctx context.Context, q codeapi.ReviewRef) (codeapi.ReviewObservation, error) {
+	if v.readErr != nil {
+		return codeapi.ReviewObservation{}, v.readErr
+	}
 	o, err := v.Reviews.Read(ctx, q)
 	if v.gate != "" {
 		state := "waiting"
@@ -358,13 +362,13 @@ func (a *unappliedHandoff) InspectTransition(_ context.Context, q taskapi.Author
 }
 
 func TestCodeHandoffProvenAbsent(t *testing.T) {
-	for _, mode := range []string{"restart", "stop", "stopping-restart", "transient", "exhausted"} {
+	for _, mode := range []string{"restart", "stop", "stopping-restart", "transient", "backoff", "exhausted"} {
 		t.Run(mode, func(t *testing.T) {
 			h, a, v, _, d := automaticFixture(t)
 			deliverAutomatic(t, h, d)
 			gate := &unappliedHandoff{Authority: h.r.host.Code.Authority, failure: codeapi.ErrOutcomeUnknown}
 			h.r.host.Code.Authority = gate
-			if mode == "transient" || mode == "exhausted" {
+			if mode == "transient" || mode == "backoff" || mode == "exhausted" {
 				gate.failure = errors.Join(codeapi.ErrNotApplied, context.DeadlineExceeded)
 			}
 			if err := h.r.AdvanceCode(t.Context()); err == nil || len(gate.attempts) != 1 {
@@ -408,11 +412,40 @@ func TestCodeHandoffProvenAbsent(t *testing.T) {
 				if err := h.r.Control(t.Context(), "continue-original", "continue", 0); err != nil {
 					t.Fatal(err)
 				}
+			case "backoff":
+				for range 3 {
+					_ = h.r.AdvanceCode(t.Context())
+				}
+				if len(gate.attempts) != 3 || h.r.Snapshot().RecoveryFailure != nil {
+					t.Fatal(gate.attempts)
+				}
+				h.r.handoffRetryAt = time.Time{}
+				gate.failure = nil
+				for range 3 {
+					if err := h.r.AdvanceCode(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if len(gate.attempts) != 4 || gate.attempts[3] != gate.attempts[0] || !h.r.Snapshot().BusinessCompleted() || a.writes.Load() != 1 || v.writes.Load() != 1 {
+					t.Fatal(gate.attempts)
+				}
+				return
 			case "exhausted":
 				for range 4 {
 					_ = h.r.AdvanceCode(t.Context())
 				}
-				if len(gate.attempts) != 3 || h.r.Snapshot().RecoveryFailure == nil {
+				if len(gate.attempts) != 3 || h.r.Snapshot().RecoveryFailure != nil {
+					t.Fatal("early wake ignored backoff or escalated", gate.attempts)
+				}
+				for range 4 {
+					h.r.handoffRetryAt = time.Time{}
+					_ = h.r.AdvanceCode(t.Context())
+				}
+				next := h.r.Snapshot().CodeReviewNext(h.r.definition, time.Now())
+				if next == nil || next.Action != "reconcile" || len(next.Reasons) != 1 || next.Reasons[0] != "handoff_check_failed" {
+					t.Fatal(next)
+				}
+				if len(gate.attempts) != 6 || h.r.Snapshot().RecoveryFailure == nil {
 					t.Fatal(gate.attempts)
 				}
 				return
@@ -429,5 +462,26 @@ func TestCodeHandoffProvenAbsent(t *testing.T) {
 				t.Fatal(gate.attempts)
 			}
 		})
+	}
+}
+
+func TestAutomaticHandoffPreflightRecoversBeforeWriting(t *testing.T) {
+	h, a, v, _, d := automaticFixture(t)
+	deliverAutomatic(t, h, d)
+	gate := &automaticGateReviews{Reviews: v, readErr: context.DeadlineExceeded}
+	h.r.host.Code.Reviews = gate
+	if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	e := h.r.Snapshot()
+	if e.FinishID == "" || e.FinishReceipts[e.FinishID].NativeStarted || e.CodeTransitions[0].State != "planned" || a.writes.Load() != 0 {
+		t.Fatal(e.CodeTransitions)
+	}
+	gate.readErr = nil
+	if err := h.r.AdvanceCode(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !h.r.Snapshot().FinishReceipts[e.FinishID].Done || a.writes.Load() != 1 || v.writes.Load() != 0 {
+		t.Fatal("did not recover original handoff")
 	}
 }

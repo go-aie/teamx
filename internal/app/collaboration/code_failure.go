@@ -3,6 +3,7 @@ package collaboration
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
@@ -57,13 +58,41 @@ func candidateChanged() error {
 // write here. Exhaustion retains the original intent for operator recovery.
 // Called under Runner.mu, with the caller responsible for saving the record.
 func (r *Runner) retryCodeObservation(stage string, err error) bool {
-	unavailable := errors.Is(err, codeapi.ErrUnavailable) || errors.Is(err, taskapi.ErrUnavailable) || errors.Is(err, context.DeadlineExceeded)
-	if !unavailable {
+	if !retryableRead(err) {
 		return false
 	}
 	r.codeReadFailures++
 	if r.codeReadFailures >= 3 && r.record.RecoveryFailure == nil {
 		r.record.RecoveryFailure = codeFailure(stage, err)
+	}
+	return true
+}
+
+func retryableRead(err error) bool {
+	return errors.Is(err, codeapi.ErrUnavailable) || errors.Is(err, taskapi.ErrUnavailable) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// Only before a write or after a definitive negative receipt. Give automatic
+// handoff three further dispatch turns without blocking other assignments.
+func (r *Runner) retryHandoffRead(v CodeTransition, stage string, err error) bool {
+	if v.Basis.Kind != "automatic" {
+		return r.retryCodeObservation(stage, err)
+	}
+	if !retryableRead(err) {
+		return false
+	}
+	id := string(v.Request.RequestID)
+	if r.handoffRetryID != id {
+		r.handoffRetryID, r.codeReadFailures = id, 0
+	}
+	r.codeReadFailures++
+	switch {
+	case r.codeReadFailures >= 6:
+		if r.record.RecoveryFailure == nil {
+			r.record.RecoveryFailure = codeFailure(stage, err)
+		}
+	case r.codeReadFailures >= 3:
+		r.handoffRetryAt = time.Now().Add((10 * time.Second) << (r.codeReadFailures - 3))
 	}
 	return true
 }

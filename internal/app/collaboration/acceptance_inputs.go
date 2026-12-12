@@ -71,12 +71,12 @@ func (r *Runner) acceptanceSubject(id string, a AcceptanceInput, ref AcceptanceR
 	if ref.Stage == codeapi.VerifyAuthor {
 		for _, c := range a.Checks {
 			if c.TargetInput {
-				return fail("acceptance.checks.target_input", "target_input=true requires the complete subject.snapshot/version actually checked. Read acceptance --help; a Review request ID cannot identify the observed target input.")
+				return fail("acceptance.checks.target_input", "target_input=true requires the complete subject.snapshot/version actually checked. Read acceptance --help; a PR request ID cannot identify the observed target input.")
 			}
 		}
 	}
 	if !codeText(ref.Commit) || (ref.Stage != codeapi.VerifyAuthor && ref.Stage != codeapi.VerifyResult) || ref.Stage == codeapi.VerifyAuthor && (!codeText(ref.ReviewRequestID) || ref.MergeRequestID != "") || ref.Stage == codeapi.VerifyResult && (!codeText(ref.MergeRequestID) || ref.ReviewRequestID != "") {
-		return fail("acceptance.subject", "Specify stage=author with review_request_id, or stage=merge_result with merge_request_id, and the actual complete checked commit.")
+		return fail("acceptance.subject", "Specify stage=author with pr_request_id, or stage=merge_result with merge_request_id, and the actual complete checked commit.")
 	}
 	if subject == nil && (r.definition.CodePolicy == nil || r.host.Code == nil) {
 		return nil, codeapi.ErrUnsupported
@@ -118,5 +118,5 @@ func (r *Runner) acceptanceSubject(id string, a AcceptanceInput, ref AcceptanceR
 			break
 		}
 	}
-	return fail("acceptance.subject", "Use the exact successful Review or applied merge operation from this Assignment and its actual checked commit. Never select latest or an unknown write; read acceptance --help.")
+	return fail("acceptance.subject", "Use the exact successful PR or applied merge operation from this Assignment and its actual checked commit. Never select latest or an unknown write; read acceptance --help.")
 }

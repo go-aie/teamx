@@ -131,7 +131,7 @@ func (e Execution) submissionOwnsCoding() bool {
 	return s.TechnicalID == e.TechnicalID && e.submissionView(s).State != "not_applied"
 }
 func submissionBusy(id string) error {
-	return rejected(codeapi.ErrConflict, "delivery_submission_active", "submit_delivery", "The saved delivery submission owns managed publication, Review and delivery. End the worker turn; the service continues it. Preserve its original ID/body/revision; unresolved writes retain operator read-only recovery.", id)
+	return rejected(codeapi.ErrConflict, "delivery_submission_active", "submit_delivery", "The saved delivery submission owns managed publication, PR and delivery. End the worker turn; the service continues it. Preserve its original ID/body/revision; unresolved writes retain operator read-only recovery.", id)
 }
 
 // SubmitDelivery accepts only a durable business intent. It never calls the

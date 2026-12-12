@@ -26,6 +26,8 @@ func testSubmissionBackground(t *testing.T, version int) {
 	input := collaboration.DeliverySubmissionInput{Commit: backend.commit, Changes: []string{"one.txt"}, VerificationRefs: []string{"actual fixture author report"}, Unverified: []string{"actual unresolved item"}}
 	input.Review.Title, input.Review.Body = "Actual change", "Actual evidence"
 	body, _ := json.Marshal(input)
+	priorBody := body
+	body = bytes.Replace(body, []byte(`"review":`), []byte(`"pr":`), 1)
 	revision := r.Snapshot().Revision
 	args := []string{"submit_delivery", "--assignment", req.AssignmentID, "--id", "submission", "--revision", strconv.FormatUint(revision, 10), "--input", "-"}
 	var out bytes.Buffer
@@ -86,11 +88,11 @@ func testSubmissionBackground(t *testing.T, version int) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	e := r.Snapshot()
-	if collaborationCodeStepBudget(e) != 5*time.Second || e.DeliveryID != "submission" || e.Delivery.Commit != backend.commit || e.Delivery.Base != backend.base || len(e.Delivery.Unverified) != 1 {
+	if collaborationCodeStepBudget(e) != 15*time.Second || e.DeliveryID != "submission" || e.Delivery.Commit != backend.commit || e.Delivery.Base != backend.base || len(e.Delivery.Unverified) != 1 {
 		t.Fatal(e.View())
 	}
 	out.Reset()
-	if err := runCollaborationCLI(t.Context(), args, bytes.NewReader(body), &out, io.Discard, func(k string) string { return env[k] }); err != nil {
+	if err := runCollaborationCLI(t.Context(), args, bytes.NewReader(priorBody), &out, io.Discard, func(k string) string { return env[k] }); err != nil {
 		t.Fatal(err)
 	}
 	if json.Unmarshal(out.Bytes(), &result) != nil || result["state"] != "delivered" || result["delivery_id"] != "submission" {
@@ -113,7 +115,7 @@ func TestCollaborationSubmissionWireAndOfflineHelp(t *testing.T) {
 		t.Fatal(err, string(wire))
 	}
 	help, ok := collaborationHelpText("submit_delivery")
-	for _, text := range []string{"--revision", "End this worker turn", "supersedes_delivery_id", "Legacy executions", "unknown", "publication_id"} {
+	for _, text := range []string{"--revision", "End the worker turn", "supersedes_delivery_id", "unknown", `"pr":{"title"`, "state=processing"} {
 		if !ok || !strings.Contains(strings.ToLower(help), strings.ToLower(text)) {
 			t.Fatal("missing guidance", text)
 		}
@@ -130,5 +132,17 @@ func TestCollaborationSubmissionWireAndOfflineHelp(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "unknown field") {
 			t.Fatal("accepted mechanical refs", err)
 		}
+	}
+}
+
+func TestManagedPRPresentation(t *testing.T) {
+	var out bytes.Buffer
+	raw := json.RawMessage(`{"guidance":{"pr_text":"review","review_request_id":"review"},"revision":9007199254740993,"phase":"awaiting_review","code_reviews":[{"snapshot":{"review":{"native_id":"13"}}}],"finish_receipts":{"review":{"done":true}},"code_transitions":[{"action":"enter_review"}]}`)
+	if err := writeManagedCodeJSON(&out, raw); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"guidance":{"pr_text":"review","pr_request_id":"review"},"revision":9007199254740993,"phase":"pr_handed_off","code_prs":[{"snapshot":{"pr":{"native_id":"13"}}}],"finish_receipts":{"review":{"done":true}},"code_transitions":[{"action":"handoff"}]}`
+	if strings.TrimSpace(out.String()) != want {
+		t.Fatal(out.String())
 	}
 }

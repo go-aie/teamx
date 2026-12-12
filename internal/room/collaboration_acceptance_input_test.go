@@ -16,6 +16,8 @@ import (
 
 func TestCollaborationAcceptanceInputsWire(t *testing.T) {
 	for _, subject := range []string{
+		`{"stage":"author","pr_request_id":"original-review","commit":"actual-commit"}`,
+		`{"stage":"author","snapshot":{"pr":{"native_id":"13"}},"version":{}}`,
 		`{"stage":"author","review_request_id":"original-review","commit":"actual-commit"}`,
 		`{"stage":"merge_result","merge_request_id":"original-merge","commit":"actual-result"}`,
 		`{"stage":"author","snapshot":{},"version":{}}`,
@@ -42,6 +44,7 @@ func TestCollaborationAcceptanceInputsWire(t *testing.T) {
 		}
 	}
 	for _, subject := range []string{
+		`{"stage":"author","pr_request_id":"pr","review_request_id":"review","commit":"actual"}`,
 		`{"review_request_id":"review","commit":"actual"}`,
 		`{"stage":"other","review_request_id":"review","commit":"actual"}`,
 		`{"stage":"author","review_request_id":"review","merge_request_id":null,"commit":"actual"}`,
@@ -88,6 +91,7 @@ func TestCollaborationAcceptanceInputsAuthenticatedCLI(t *testing.T) {
 		"delivery_id": e.DeliveryID, "delivery_digest": e.View().DeliveryDigest, "decision": "ready_for_review",
 		"checks": []collaboration.AcceptanceCheck{{Commit: backend.commit, Description: "controlled interface report", Result: "passed", Source: "independent_execution", Required: true, Evidence: []string{"fixture report only"}}}, "summary": "Controlled interface conclusion"}}
 	body, _ := json.Marshal(input)
+	body = bytes.Replace(body, []byte(`"review_request_id"`), []byte(`"pr_request_id"`), 1)
 	args := []string{"acceptance", "--assignment", req.AssignmentID, "--id", "compact-acceptance", "--revision", strconv.FormatUint(e.Revision, 10), "--input", "-"}
 	var out bytes.Buffer
 	if err := runCollaborationCLI(t.Context(), args, bytes.NewReader(body), &out, io.Discard, func(k string) string { return env[k] }); err != nil {
@@ -127,7 +131,7 @@ func TestCollaborationAcceptanceInputsAuthenticatedCLI(t *testing.T) {
 	// Parameter details are available directly from the routed offline help,
 	// including for old/custom roles, without expanding the resident role.
 	help, ok := collaborationHelpText("acceptance")
-	if !ok || !strings.Contains(collaborationLeadInstructions, "acceptance --help") || !strings.Contains(help, "review_request_id") || !strings.Contains(help, "merge_request_id") || !strings.Contains(help, "target_input=true") {
+	if !ok || !strings.Contains(collaborationLeadInstructions, "acceptance --help") || !strings.Contains(help, "pr_request_id") || !strings.Contains(help, "merge_request_id") || !strings.Contains(help, "target_input=true") {
 		t.Fatal("routed guidance missing bounded contract", help)
 	}
 }

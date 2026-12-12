@@ -14,7 +14,9 @@ type ProcessAdapter struct {
 	Arguments func([]string, bool) (bool, error)
 	// WorkspaceArguments is selected only for a host-admitted isolated member copy.
 	WorkspaceArguments func([]string) (bool, error)
-	CodeArguments      func([]string) error
+	// CodeReadArgs translates managed read aliases before native admission.
+	CodeReadArgs  func([]string) ([]string, error)
+	CodeArguments func([]string) error
 	// CodeVerificationArguments is selected only for the frozen Lead, to read
 	// an exact immutable version in its own Workspace without moving a branch.
 	CodeVerificationArguments func([]string) error

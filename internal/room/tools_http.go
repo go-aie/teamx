@@ -129,6 +129,18 @@ func (m *roomManager) serveTools(w http.ResponseWriter, r *http.Request) {
 			}
 			_, d, err := m.resolveToolBindingLocked(f, req)
 			if err == nil {
+				if req.Topic == "" {
+					if text, ok := m.platformCatalog.ToolText(d.Name, m.config.hostTools.restricted); ok && text.Topics["managed-code"] != "" {
+						lead, err := m.managedToolLead(req.RoomIdentity, d.Provider)
+						if err != nil {
+							writeAPIError(w, err)
+							return
+						}
+						if lead != nil {
+							req.Topic = "managed-code"
+						}
+					}
+				}
 				data, err := m.entrySkillTopic(d, req.Tool, req.Topic)
 				if err == nil {
 					w.Header().Set("Content-Type", "text/markdown; charset=utf-8")

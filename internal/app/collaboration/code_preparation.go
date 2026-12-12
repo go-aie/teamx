@@ -598,6 +598,7 @@ func (r *Runner) reconcileCode(ctx context.Context) (err error) {
 		failure := codeFailure("recovery", err)
 		if err == nil {
 			r.codeReadFailures = 0
+			r.handoffRetryID, r.handoffRetryAt = "", time.Time{}
 			if r.record.Error == "code_recovery_requires_reconciliation" {
 				r.record.Error = ""
 			}

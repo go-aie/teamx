@@ -35,17 +35,17 @@ func (s *codeClaimDisk) Save(_ context.Context, ref taskapi.ClaimRef, data []byt
 }
 
 type codeAuthorityFixture struct {
-	t                        *testing.T
-	a                        *retainedClaimAuthority
-	store                    *codeClaimDisk
-	q                        taskapi.CompletionRequest
-	issue                    native.TaskIssue
-	timeline                 []map[string]any
-	lease                    native.TaskClaim
-	writes, renews           int
-	renewArgs                []string
-	landed, lose             bool
-	renewError, inspectError error
+	t                          *testing.T
+	a                          *retainedClaimAuthority
+	store                      *codeClaimDisk
+	q                          taskapi.CompletionRequest
+	issue                      native.TaskIssue
+	timeline                   []map[string]any
+	lease                      native.TaskClaim
+	writes, renews, issueReads int
+	renewArgs                  []string
+	landed, lose               bool
+	renewError, inspectError   error
 }
 
 func codeAuthorityTest(t *testing.T) *codeAuthorityFixture {
@@ -116,6 +116,9 @@ func (f *codeAuthorityFixture) run(_ context.Context, args ...string) ([]byte, e
 }
 func (f *codeAuthorityFixture) rest(_ context.Context, method, path string, _ url.Values, body []byte) (native.TaskHTTPResponse, error) {
 	f.t.Helper()
+	if method == "GET" {
+		f.issueReads++
+	}
 	if method == "GET" && f.inspectError != nil {
 		return native.TaskHTTPResponse{}, f.inspectError
 	}
@@ -166,6 +169,14 @@ func (f *codeAuthorityFixture) enter() {
 		f.t.Fatal(o, err)
 	}
 }
+func TestHandoffUsesOneFreshLeaseRead(t *testing.T) {
+	f := codeAuthorityTest(t)
+	f.enter()
+	if f.issueReads != 1 {
+		t.Fatalf("handoff read issue %d times", f.issueReads)
+	}
+}
+
 func TestRetainedClaimReviewAndOriginalRework(t *testing.T) {
 	f := codeAuthorityTest(t)
 	f.enter()

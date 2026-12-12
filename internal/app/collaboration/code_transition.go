@@ -65,7 +65,7 @@ func (e Execution) reviewHandedOff() bool {
 	return false
 }
 func transitionUnknown(id string, cause error) error {
-	return &Diagnostic{Cause: errors.Join(codeapi.ErrOutcomeUnknown, cause), Reason: "code_transition_unknown", Field: "operation_id", OperationID: id, Outcome: "unknown", Hint: "Preserve the original finish/request_changes ID and body. The operator reconciles the saved responsibility transition read-only; do not reacquire, replay submit/resume, change Review or lift pause."}
+	return &Diagnostic{Cause: errors.Join(codeapi.ErrOutcomeUnknown, cause), Reason: "code_transition_unknown", Field: "operation_id", OperationID: id, Outcome: "unknown", Hint: "Preserve the original finish/request_changes ID and body. The operator reconciles the saved responsibility transition read-only; do not reacquire, replay submit/resume, change the PR or lift pause."}
 }
 func (r *Runner) transitionMatches(v CodeTransition) bool {
 	return r.host.Code != nil && v.Assignment == r.assignment && v.Bindings == r.host.Code.Bindings && v.BindingID == r.host.Code.BindingID && v.Claim == r.record.Claim && v.Request.Task == r.assignment.Task && v.Request.Review != nil && v.Request.Review.Target.Branch == r.reviewTarget()
@@ -344,8 +344,8 @@ func (r *Runner) runCodeTransition(ctx context.Context, id string, inspect bool)
 			observed, grant, err = r.inspectCodeCandidate(use, before, v.Request.Action)
 			r.mu.Lock()
 			r.record.LocalSettled = true
-			if err != nil && v.Basis.Actor == "service" && before.ControlRevision == r.record.ControlRevision {
-				readFailed = r.retryCodeObservation("transition_preflight", err)
+			if err != nil && (v.Basis.Actor == "service" || v.Basis.Kind == "automatic") && before.ControlRevision == r.record.ControlRevision {
+				readFailed = r.retryHandoffRead(v, "transition_preflight", err)
 			}
 			if err == nil {
 				r.record.CodeReviewObservation = &observed
@@ -443,7 +443,7 @@ func (r *Runner) runCodeTransition(ctx context.Context, id string, inspect bool)
 			if inspect {
 				t.Failure = nil
 			}
-			if !r.record.StopRequested && (inspect || r.retryCodeObservation(stage, err)) {
+			if !r.record.StopRequested && (inspect || r.retryHandoffRead(v, stage, err)) {
 				t.State = "planned"
 			}
 		}

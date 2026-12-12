@@ -252,7 +252,7 @@ func deliverAutomaticRoom(t *testing.T, r *collaboration.Runner, b *automaticRoo
 func TestCollaborationAutomaticDispatchWithoutNewReservations(t *testing.T) {
 	m, svc, req, r, d, b := automaticRoomFixture(t)
 	deliverAutomaticRoom(t, r, b, false)
-	for step, want := range []time.Duration{5 * time.Second, 5 * time.Second, 10 * time.Second} {
+	for step, want := range []time.Duration{15 * time.Second, 5 * time.Second, 10 * time.Second} {
 		if got := collaborationCodeStepBudget(r.Snapshot()); got != want {
 			t.Fatalf("step %d budget %s, want %s", step, got, want)
 		}

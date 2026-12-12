@@ -133,8 +133,12 @@ func (a *retainedClaimAuthority) Observe(ctx context.Context, q taskapi.InspectR
 	if o.Maintenance.DueAt.After(o.ValidUntil) {
 		o.Maintenance.DueAt = o.ValidUntil
 	}
+	return stageAuthority(o, v.Code.Stage), nil
+}
+
+func stageAuthority(o taskapi.AuthorityObservation, stage string) taskapi.AuthorityObservation {
 	o.Allowed = []taskapi.AuthorityAction{taskapi.ReleaseResponsibility}
-	switch v.Code.Stage {
+	switch stage {
 	case "editing":
 		o.Allowed = append(o.Allowed, taskapi.EditCode, taskapi.EnterReview)
 	case "review":
@@ -142,7 +146,7 @@ func (a *retainedClaimAuthority) Observe(ctx context.Context, q taskapi.InspectR
 	default:
 		o.Responsibility, o.Allowed = taskapi.ResponsibilityEnded, nil
 	}
-	return o, nil
+	return o
 }
 func (a *retainedClaimAuthority) Maintain(ctx context.Context, q taskapi.RenewRequest) (taskapi.AuthorityObservation, error) {
 	v, err := a.load(ctx, q.Task, q.ClaimRef)
@@ -213,6 +217,16 @@ func (a *retainedClaimAuthority) Transition(ctx context.Context, q taskapi.Autho
 	if v.Code.Completion != nil || len(v.Code.Transitions) >= 32 {
 		return taskapi.AuthorityObservation{}, taskapi.ErrConflict
 	}
+	// Entering review changes only the private claim. Check the candidate
+	// first so the lease observation immediately precedes that local save.
+	if q.Action == taskapi.EnterReview {
+		if q.Review == nil || q.Review.State != codeapi.ReviewOpen {
+			return taskapi.AuthorityObservation{}, taskapi.ErrInvalid
+		}
+		if err := a.review(ctx, q.Task, *q.Review, "open", ""); err != nil {
+			return taskapi.AuthorityObservation{}, enterReviewReadFailure(ctx, err)
+		}
+	}
 	o, err := a.Observe(ctx, taskapi.InspectRequest{Task: q.Task, ClaimRef: q.ClaimRef})
 	if err != nil && q.Action == taskapi.EnterReview {
 		return o, enterReviewReadFailure(ctx, err)
@@ -232,18 +246,15 @@ func (a *retainedClaimAuthority) Transition(ctx context.Context, q taskapi.Autho
 		if q.Review == nil || q.Review.State != codeapi.ReviewOpen {
 			return o, taskapi.ErrInvalid
 		}
-		if err := a.review(ctx, q.Task, *q.Review, "open", ""); err != nil {
-			if q.Action == taskapi.EnterReview {
-				return o, enterReviewReadFailure(ctx, err)
-			}
-			return o, err
-		}
 		switch q.Action {
 		case taskapi.EnterReview:
 			v.Code.Stage = "review"
 			s := *q.Review
 			v.Code.Review = &s
 		case taskapi.ResumeEditing:
+			if err := a.review(ctx, q.Task, *q.Review, "open", ""); err != nil {
+				return o, err
+			}
 			if v.Code.Review == nil || !v.Code.Review.SameCandidate(*q.Review) {
 				return o, taskapi.ErrConflict
 			}
@@ -255,6 +266,11 @@ func (a *retainedClaimAuthority) Transition(ctx context.Context, q taskapi.Autho
 	v.Code.Transitions = append(v.Code.Transitions, q)
 	if err := a.save(ctx, q.ClaimRef, v); err != nil {
 		return o, err
+	}
+	if q.Action == taskapi.EnterReview {
+		// Preserve the actual observation time and expiry. Merge admission
+		// independently rechecks the current claim and exact PR.
+		return stageAuthority(o, v.Code.Stage), nil
 	}
 	return a.Observe(ctx, taskapi.InspectRequest{Task: q.Task, ClaimRef: q.ClaimRef})
 }

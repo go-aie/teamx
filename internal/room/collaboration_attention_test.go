@@ -11,6 +11,62 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 )
 
+func TestCollaborationApprovalReminderKeepsOriginalAction(t *testing.T) {
+	for _, kind := range []string{"native_approval", "final_authorization"} {
+		t.Run(kind, func(t *testing.T) {
+			m, room, q, r := collaborationOperationActionFixture(t, kind == "final_authorization")
+			svc := mustSourceService(t, m, room.RoomIdentity)
+			e := r.Snapshot()
+			n := e.OperationNotices[0]
+			state, err := svc.store.LoadRoom()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var anchor, eventSeq uint64
+			for _, msg := range state.Messages {
+				if event := msg.Event; event != nil && event.Kind == "collaboration_attention_required" {
+					if !strings.Contains(msg.Text, "无需文字答复") || anchor != 0 {
+						t.Fatal("expected one reminder-only input", msg)
+					}
+					if kind == "native_approval" && !strings.Contains(msg.Text, "按任务编号提醒") {
+						t.Fatal("task numbers must not be presented as PR numbers", msg)
+					}
+					anchor, eventSeq = event.SourceSeq, msg.Seq
+				}
+			}
+			if n.Kind != kind || anchor == 0 || anchor != n.Seq {
+				t.Fatal("missing original action anchor", n.Kind, anchor)
+			}
+			v, err := m.collaborationProjection(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := localCollaborationExecutionGuidance(e, e.View(), collaborationControl{}, *v.Scope)
+			if g == nil || !strings.Contains(g.Hint, `"$TEAMX_CLI" send --reply-to SOURCE_SEQ`) || !strings.Contains(g.Hint, "never use question or publish_question") {
+				t.Fatal("missing reminder guidance", g)
+			}
+			reply, err := callRoomWrite[PostReceipt](t.Context(), svc.room, PostMessage{
+				RoomIdentity: room.RoomIdentity, Caller: agentCallerIdentity(v.Scope.Lead),
+				ClientMessageID: "lead-reminder", ReplyTo: eventSeq, Text: "请通过原入口处理。",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			state, err = svc.store.LoadRoom()
+			if err != nil || collaborationNoticeDisplaySeq(state, *v.Scope, anchor) != reply.Seq {
+				t.Fatal("reply to the attention event must display the original card", err)
+			}
+			v, err = m.collaborationProjection(q)
+			if err != nil || v.Progress == nil {
+				t.Fatal("missing progress", err)
+			}
+			if len(v.Questions) != 0 || v.Progress.PendingAnswers != 0 || len(v.Operations) != 1 || v.Operations[0].ID != n.Key || !v.Operations[0].NeedsHuman {
+				t.Fatal("reminder created a question or changed the pending action", v.Progress.PendingAnswers, v.Operations)
+			}
+		})
+	}
+}
+
 func TestCollaborationAttentionGroupsLeadAndFallbackWithoutRepeatedMentions(t *testing.T) {
 	for _, answered := range []bool{false, true} {
 		t.Run(map[bool]string{false: "unanswered", true: "lead_reply"}[answered], func(t *testing.T) {

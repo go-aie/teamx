@@ -206,6 +206,8 @@ type Runner struct {
 	preparationCancel context.CancelFunc
 	preparationDone   chan struct{}
 
+	handoffRetryID         string
+	handoffRetryAt         time.Time
 	codeReadFailures       int       // Consecutive failed observations in the retained dispatcher.
 	codeMaintenanceRetryAt time.Time // Original-owner inspection backoff; never a write retry.
 }

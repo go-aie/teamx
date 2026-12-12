@@ -52,8 +52,8 @@ func TestManagedWriteHelpUsesTeamXWithoutNativeProcess(t *testing.T) {
 		args    []string
 		command string
 	}{
-		{[]string{"review", "create", "--help"}, "review"},
-		{[]string{"help", "review", "create"}, "review"},
+		{[]string{"review", "create", "--help"}, "submit_delivery"},
+		{[]string{"help", "review", "create"}, "submit_delivery"},
 		{[]string{"land", "--help"}, "publish"},
 		{[]string{"issue", "claim", "--help"}, "finish"},
 	} {
@@ -71,7 +71,7 @@ func TestManagedWriteHelpUsesTeamXWithoutNativeProcess(t *testing.T) {
 		if err != nil || p.Prepare != nil {
 			t.Fatal(err)
 		}
-		if code := p.Run(t.Context(), args); code != 0 || !strings.Contains(out.String(), "collaboration "+tc.command+" --help") || !strings.Contains(out.String(), "scion-exact-account review ls") || strings.Contains(out.String(), "{{ENTRY}}") {
+		if code := p.Run(t.Context(), args); code != 0 || !strings.Contains(out.String(), "collaboration "+tc.command+" --help") || !strings.Contains(out.String(), "scion-exact-account pr list") || strings.Contains(out.String(), "{{ENTRY}}") {
 			t.Fatal(code, out.String())
 		}
 	}
@@ -81,5 +81,27 @@ func TestManagedWriteHelpUsesTeamXWithoutNativeProcess(t *testing.T) {
 	// The broader native Workspace remains available for ordinary Rooms.
 	if _, err := scion.WorkspaceArguments([]string{"land"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestManagedPRReads(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"pr --help", "review --help"}, {"help pr diff", "review --help"}, {"pr list", "review ls"}, {"pr show 13", "review show 13"}, {"--json pr diff 13", "--json review diff 13"},
+		{"pr show 0", ""}, {"pr merge 1", ""}, {"pr show 1 --download-attachments dir", ""}, {"pr diff 1 --repo fake", ""},
+	} {
+		args := strings.Fields(tc.in)
+		got, err := managedReadArgs(args)
+		if tc.want == "" {
+			if err == nil {
+				t.Fatal(tc.in)
+			}
+			continue
+		}
+		if _, workspaceErr := scion.WorkspaceArguments(got); workspaceErr != nil {
+			t.Fatal(got, workspaceErr)
+		}
+		if err != nil || strings.Join(got, " ") != tc.want || scion.CodeArguments(got) != nil || strings.Join(args, " ") != tc.in {
+			t.Fatal(tc.in, got, err)
+		}
 	}
 }

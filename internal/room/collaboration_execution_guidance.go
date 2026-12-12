@@ -26,6 +26,13 @@ func (m *roomManager) collaborationExecutionView(e collaboration.Execution) coll
 	m.mu.Unlock()
 	if err == nil {
 		v.Guidance = localCollaborationExecutionGuidance(e, v, c, d)
+		// A replay can observe a delivered auto subtask. Its next owner is
+		// determined by the frozen policy and gates, not always the Lead.
+		for i, submission := range v.DeliverySubmissions {
+			if submission.State == "delivered" && submission.ID == e.DeliveryID && v.Guidance != nil {
+				v.DeliverySubmissions[i].Owner = v.Guidance.Owner
+			}
+		}
 	}
 	return v
 }
@@ -95,23 +102,29 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 	if c.Paused || c.Pending != "" || e.Paused || e.ControlPending != "" {
 		return guide("operator", e.ControlPending, "Original controls block continuation. Stop this attempt's work and preserve saved receipts. The operator must inspect the original pause/control and responsibility through existing controls; technical acceptance or messages cannot lift controls or restore revoked tools.")
 	}
+	if next != nil && slices.Contains(next.Reasons, "handoff_check_failed") {
+		return guide("operator", e.FinishID, "Automatic PR handoff checks failed before the write. The delivery is saved. Ask the operator to check execution authority on this task. Do not request Lead review or resubmit.")
+	}
 	if e.Phase != "finalizing" && (e.RecoveryFailure != nil || e.RenewalFailure != nil || e.Phase == "blocked" || e.Phase == "claim_unknown" || e.Phase == "outcome_unknown") {
 		return guide("operator", e.FinishID, "The original execution needs inspection. Preserve confirmed results and all unresolved receipts; the operator must inspect original responsibility and controls before continuation. Do not infer a write outcome or replay a write from this blocked state.")
 	}
 	for _, s := range v.DeliverySubmissions {
 		if s.State == "processing" {
-			return guide("service", s.ID, "Delivery submission is saved, not yet delivered. End the worker turn; the original service waits for Session/tools and advances its saved publication, Review and delivery. Do not poll, send a delivery message or call those steps separately.")
+			return guide("service", s.ID, "Delivery submission is saved, not yet delivered. End the worker turn; the original service waits for Session/tools and advances its saved publication, PR and delivery. Do not poll, send a delivery message or call those steps separately.")
 		}
 		if s.State == "not_applied" && e.HasActiveDeliverySubmission() == false && e.DeliveryID != s.ID && s.TechnicalID == e.TechnicalID {
 			return guide("worker", s.ID, "The original sub-operation was definitively not applied. Preserve confirmed partial results and the rejected receipt. After correcting the prerequisite, a new explicit submit_delivery ID with actual evidence is required; do not replay the rejected child operation.")
 		}
 	}
 	if n := e.SavedCodeNext(); n != nil {
+		if n.Owner == "service" && n.Action == "automatic_submit" {
+			return guide(n.Owner, n.OperationID, "TeamX owns automatic PR handoff and retries safe checks. End the turn without polling, requesting Lead review or resubmitting.")
+		}
 		if n.Owner == "lead" && n.Action == "await_transition" {
 			return guide(n.Owner, n.OperationID, "Wait while the original handoff is in flight. After interruption and operator continuation, the original Lead may resume finish with action=submit using exactly this operation ID, delivery_id and acceptance_id from the saved receipt. Do not create a replacement.")
 		}
 		if n.Action == "request_changes" {
-			return guide(n.Owner, n.OperationID, "Fresh source facts show a changed candidate. Compare the current branch and Review with the saved delivery. Preserve the old evidence and use formal request_changes for rework when applicable. Do not reuse the old verdict.")
+			return guide(n.Owner, n.OperationID, "Fresh source facts show a changed candidate. Compare the current branch and PR with the saved delivery. Preserve the old evidence and use formal request_changes for rework when applicable. Do not reuse the old verdict.")
 		}
 		if n.Action == "verify_delivery" {
 			return guide(n.Owner, n.OperationID, "The target input changed before handoff. Recheck affected checks against the current target and report a new ready_for_review conclusion on the same author candidate. Do not replay the original finish.")
@@ -123,7 +136,7 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 			return guide(n.Owner, n.OperationID, "The service owns this original reviewed operation. Preserve its receipt and wait for settlement. Do not call finish or repeat the native write.")
 		}
 		if v.CodeCompletion == nil && n.Action == "reconcile" {
-			return guide(n.Owner, n.OperationID, "The original transition was not applied. Inspect code_transitions[].failure and the original responsibility and Review through operator controls. Correct the prerequisite before using the original path. Do not replay the rejected write.")
+			return guide(n.Owner, n.OperationID, "The original transition was not applied. Inspect code_transitions[].failure and the original responsibility and PR through operator controls. Correct the prerequisite before using the original path. Do not replay the rejected write.")
 		}
 		if v.CodeCompletion == nil {
 			return guide(n.Owner, n.OperationID, "The original responsibility transition is saved and awaiting its original owner. Preserve its ID/body and receipt; do not start another transition or notify the worker to resume.")
@@ -155,15 +168,15 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 			"automatic_merge":             "The backend owns this automatic subtask merge. The original managed merge must recheck authorization, native gates and responsibility. Author checks remain author reports; do not invent independent acceptance or issue a native merge.",
 			"automatic_finish":            "The backend must verify the exact original merge result and current target containment, then complete and settle the original responsibility. No independent technical verdict is claimed. Preserve original receipts; do not merge again or resume the worker.",
 			"submit_review":               "The ready_for_review author conclusion is saved, but handoff has not happened. Use the existing finish entry with action=submit, this acceptance_id and delivery_id to hand off and settle the author. This step does not require final-target authorization. After handoff save the actual accepted author conclusion, then follow next; do not wait for the final authorization card before handoff.",
-			"merge":                       "The current independent author-version acceptance is saved, the author is settled and classified native gates permit managed merge. Continue through the existing managed merge entry with this delivery and acceptance ID; it rechecks current authorization, native requirements and responsibility. Raw approved=false or a pending/failed optional check is not a required approval deficit. Follow the classified code_review_observation.gates and next instead of inventing another approval requirement. Do not finish before independently verifying the exact merged result.",
+			"merge":                       "The current independent author-version acceptance is saved, the author is settled and classified native gates permit managed merge. Continue through the existing managed merge entry with this delivery and acceptance ID; it rechecks current authorization, native requirements and responsibility. Raw approved=false or a pending/failed optional check is not a required approval deficit. Follow the classified code_pr_observation.gates and next instead of inventing another approval requirement. Do not finish before independently verifying the exact merged result.",
 			"verify_delivery":             "After handoff, independently verify the current exact author version and save an accepted author conclusion through the existing acceptance path. ready_for_review authorizes handoff only. Author self-tests do not replace Lead verification. The final authorization card requires this accepted conclusion and author settlement; do not wait for that card before saving the conclusion, or merge/finish without it.",
-			"refresh_source":              "Current native Review gate facts are missing, stale or insufficient. End the turn while the service refreshes source facts. Do not poll. Unknown readiness is not a request for human approval and grants no write permission.",
+			"refresh_source":              "Current native PR gate facts are missing, stale or insufficient. End the turn while the service refreshes source facts. Do not poll. Unknown readiness is not a request for human approval and grants no write permission.",
 			"await_native_checks":         "Native checks are queued or running. End the turn while the service observes the gates. Do not poll; do not issue another merge, ask for human approval or resume the worker to probe.",
-			"await_native_approval":       "The native Review requires approval by an eligible platform account. The approver is unknown unless the platform explicitly supplies it; the initiator or Lead is not automatically eligible. End the turn while the service observes the gate; a message or technical conclusion cannot replace it.",
-			"prepare_review":              "The native Review is a draft. Preserve the current Assignment and Review and inspect the existing managed path; do not bypass refusal with a native land command or treat this as human approval.",
+			"await_native_approval":       "The PR requires an eligible platform account. The approver is unknown unless identified by the platform. The initiator or Lead is not automatically eligible. The service observes approval. " + collaborationApprovalReminder,
+			"prepare_review":              "The native PR is a draft. Preserve the current Assignment and PR and inspect the existing managed path; do not bypass refusal with a native land command or treat this as human approval.",
 			"request_changes":             "The current delivery has an incomplete author report or a technical/platform check blocker. Inspect its evidence and use the existing formal request_changes path on the original Assignment. Do not bypass checks, create a replacement worker or finish the task.",
 			"await_settlement":            "The author version is accepted but physical author settlement is pending with the original owner. Wait for that settlement before managed merge; do not resume or replace the worker.",
-			"authorize_final_merge":       "The final target still lacks the original human's bounded authorization. The original human can use the collaboration Room's final authorization card, or the existing authorize_final path with human message evidence from this collaboration Room; Lead acceptance cannot grant permission. The service saves the grant and wakes the Lead; do not ask for a separate continue message. A matching saved target grant must be reused.",
+			"authorize_final_merge":       "Only the original human can grant permission via the collaboration Room final authorization card or authorize_final with evidence from this Room. Reuse a matching grant. The service wakes the Lead without a separate continue message. " + collaborationApprovalReminder,
 			"inspect_merge_authorization": "The frozen authorization does not permit this subtask target. Preserve the frozen policy and report the missing permission; do not change delivery mode or bypass the existing merge entry.",
 			"await_managed_merge":         "The selected source explicitly lacks native target protection required by managed merge. Preserve the strict workflow and report this capability blocker; technical acceptance grants no bypass.",
 		}

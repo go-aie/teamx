@@ -29,7 +29,8 @@ message_assignment_inactive/message_target_inactive identifies an associated or 
 `, true
 	case "question":
 		return `Usage: teamx collaboration question --assignment ID --id STABLE_ID --input FILE|-
-Original worker or frozen Lead: save a concrete business question under your own identity in a valid current turn.
+Original worker or frozen Lead: save a business decision that needs a written answer under your own identity in a valid current turn.
+` + collaborationApprovalReminder + `
 {"text":"Specific decision needed","turn_number":CURRENT_TURN}
 Example: teamx collaboration question --assignment ID --id question-1 --input question.json
 Returns the saved unit and original question refs. Worker questions alert the Lead without a public send; Lead questions require publish_question to reach the human. Retain the returned question_ref and its Assignment; complete original owner/object/unit refs remain available for historical callers. turn_number is the actual current business turn, not a Session limit. No new account/tool permission follows from an answer. Reuse the original ID and exact text/turn on recovery; a saved identical question is recovered before requiring a new running turn. Question identity and notice deduplication remain content-based in the original owner's saved unit; the operation ID does not create another ledger. Do not create a replacement question to probe.
@@ -45,7 +46,8 @@ Explicit human reply_to answers reach the original owner and Lead even while pau
 `, true
 	case "publish_question":
 		return `Usage: teamx collaboration publish_question --assignment ID --id STABLE_ID --input FILE|-
-Lead/operator: publish the saved ORIGINAL question and author, without rewriting it:
+Lead/operator: publish the saved ORIGINAL question and author for a written business answer, without rewriting it.
+` + collaborationApprovalReminder + `
 {"question_ref":"SAVED_QUESTION"}
 Example: teamx collaboration publish_question --assignment ID --id publish-question-1 --input question-ref.json
 The host resolves the original owner/object/unit in this exact Assignment, including a not-yet-public question. Returns the original notice receipt/seq; concurrent calls and retries reuse that notice, including when historical complete refs are used. A saved notice is recovered before new-publication phase checks; a new publication still requires original admission. Human replies stay with the original owner; Lead-owned replies never wake the worker. No tool or backend authority is granted by a business answer.

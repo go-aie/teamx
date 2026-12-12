@@ -91,7 +91,7 @@ func reviewedInputSummary(e collaboration.Execution, n collaboration.ProgressNex
 	}
 	switch n.Action {
 	case "verify_delivery":
-		fmt.Fprintf(&b, " stage=author commit=%q review_request_id=%q unverified_count=%d.", e.Delivery.Commit, n.ReviewRequestID, len(e.Delivery.Unverified))
+		fmt.Fprintf(&b, " stage=author commit=%q pr_request_id=%q unverified_count=%d.", e.Delivery.Commit, n.ReviewRequestID, len(e.Delivery.Unverified))
 		incomplete = incomplete || n.ReviewRequestID == "" || len(e.Delivery.Unverified) > 0 || e.Delivery.Commit == ""
 		if h != nil {
 			if previous := priorAuthorVerdict(e); previous != "" {
@@ -126,7 +126,7 @@ func reviewedInputSummary(e collaboration.Execution, n collaboration.ProgressNex
 				break
 			}
 		}
-		b.WriteString(". Use the original Assignment and Review.")
+		b.WriteString(". Use the original Assignment and PR.")
 	}
 	if incomplete {
 		b.WriteString(" Read missing evidence in collaboration status --assignment " + n.AssignmentID + " before acting.")

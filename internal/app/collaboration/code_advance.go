@@ -37,7 +37,7 @@ func (r *Runner) AdvanceCode(ctx context.Context) error {
 		return err
 	}
 	r.mu.Lock()
-	if r.preparationDone != nil {
+	if r.preparationDone != nil || r.record.FinishID == r.handoffRetryID && time.Now().Before(r.handoffRetryAt) {
 		r.mu.Unlock()
 		return nil
 	}

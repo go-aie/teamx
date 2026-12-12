@@ -166,6 +166,13 @@ func (e Execution) codeReviewNext(d Definition, now time.Time) *CodeNext {
 	if saved != nil && saved.Action == "reconcile" {
 		return saved
 	}
+	if saved != nil && saved.Action == "automatic_submit" && e.Phase == "delivery_ready" && e.Error == "" && e.RenewalFailure == nil && e.RecoveryFailure != nil && !e.FinishReceipts[e.FinishID].NativeStarted {
+		for _, t := range e.CodeTransitions {
+			if string(t.Request.RequestID) == e.FinishID && t.State == "planned" && t.Failure != nil && *t.Failure == *e.RecoveryFailure && (t.Failure.Reason == "timeout" || t.Failure.Reason == "unavailable") {
+				return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: e.FinishID, Reasons: []string{"handoff_check_failed"}}
+			}
+		}
+	}
 	if e.Phase == "blocked" || e.Phase == "outcome_unknown" || e.Phase == "claim_unknown" || e.RecoveryFailure != nil || e.RenewalFailure != nil {
 		return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: e.FinishID, Reasons: []string{"execution_authority_unavailable"}}
 	}

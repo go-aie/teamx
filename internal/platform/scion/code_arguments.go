@@ -84,6 +84,9 @@ func CodeArguments(args []string) error {
 			return nil
 		}
 	case "review":
+		if len(rest) == 2 && rest[0] == "diff" && len(rest[1]) > 0 && strings.Trim(rest[1], "0123456789") == "" {
+			return nil
+		}
 		if len(rest) == 2 && rest[0] == "op-status" && rest[1] != "" && !strings.HasPrefix(rest[1], "-") {
 			return nil
 		}
@@ -172,7 +175,7 @@ func CodeHelpPath(args []string) ([]string, bool) {
 	if len(args) == 1 {
 		// No arguments or paths can be interpreted as part of a command.
 		switch args[0] {
-		case "status", "diff", "log", "show", "commit", "branch", "switch", "checkout", "cherry-pick", "land", "push", "sync", "pull", "rebase", "reset", "merge", "resolve", "restore", "rev-parse", "merge-base", "show-ref", "for-each-ref", "blame", "grep", "shortlog", "describe", "whoami", "version", "review", "issue", "repo", "remote", "clone", "init", "import", "checkpoint", "undo", "op":
+		case "status", "diff", "log", "show", "commit", "branch", "switch", "checkout", "cherry-pick", "land", "push", "sync", "pull", "rebase", "reset", "merge", "resolve", "restore", "rev-parse", "merge-base", "show-ref", "for-each-ref", "blame", "grep", "shortlog", "describe", "whoami", "version", "pr", "review", "issue", "repo", "remote", "clone", "init", "import", "checkpoint", "undo", "op":
 			return args, true
 		}
 		return nil, false
@@ -191,8 +194,10 @@ func CodeHelpPath(args []string) ([]string, bool) {
 	}
 	var children string
 	switch args[0] {
+	case "pr":
+		children = " list show diff "
 	case "review":
-		children = " show ls list create push edit update close approve land op-status comments comment checks verdict "
+		children = " show diff ls list create push edit update close approve land op-status comments comment checks verdict "
 	case "issue":
 		children = " show ls list ready tree graph workbench create edit close reopen claim submit "
 	case "repo":

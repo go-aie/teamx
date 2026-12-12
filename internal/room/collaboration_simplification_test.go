@@ -26,6 +26,9 @@ func TestCollaborationEachCommandHelpIsOfflineAndFocused(t *testing.T) {
 			if !ok || help != out.String() || !strings.Contains(help, "teamx collaboration "+action) || help == collaborationCLIHelp {
 				t.Fatal("unfocused help", out.String())
 			}
+			if (action == "question" || action == "publish_question") && (!strings.Contains(help, "written") || !strings.Contains(help, `"$TEAMX_CLI" send --reply-to SOURCE_SEQ`)) {
+				t.Fatal("question help must distinguish written answers from approval reminders", help)
+			}
 			if action != "acceptance" && action != "finish" && strings.Contains(help, "Technical acceptance workflow") {
 				t.Fatal("unrelated acceptance workflow", action)
 			}

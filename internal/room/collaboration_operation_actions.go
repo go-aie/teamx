@@ -152,6 +152,11 @@ func (m *roomManager) syncCollaborationExecutionOperations(ctx context.Context, 
 			continue
 		}
 		reason := map[string]string{"final_authorization": "等待原用户授权合入 " + v.Target.Name, "native_approval": "等待平台有权账号批准", "operator_reconcile": "原操作结果待核对，未重新执行写入"}[v.Kind]
+		for _, block := range v.Progress.Reasons {
+			if v.Kind == "operator_reconcile" && block.Code == "handoff_check_failed" {
+				reason = "自动交接检查多次失败，交付已保存，尚未执行交接写入。请打开任务并点击「核对执行权」。"
+			}
+		}
 		n := collaboration.OperationNotice{Key: v.ID, Kind: v.Kind, Source: id, HumanID: v.HumanID, Text: fmt.Sprintf("任务 #%s：%s", v.Task.NativeID, reason), CreatedAt: now.UTC()}
 		b, _ := json.Marshal(v.Basis)
 		n.Basis = string(b)
