@@ -42,7 +42,13 @@ export function createComputerSettings({env, runtime, onLocalChange}) {
       ? local.name + " · 访问已关闭" : macStatus(local);
     $("mac-status").dataset.state = local.outcome_unknown ? "warning" : local.available ? "ready" : local.reason === "disabled" ? "" : "warning";
     $("mac-manage").textContent = local.enabled ? "管理访问" : "启用访问";
-    $("mac-permissions").hidden = !local.enabled;
+    $("mac-browser").hidden = !local.browser;
+    $("mac-install_browser").disabled = macSaving;
+    $("mac-enable_browser").hidden = local.enabled || !local.browser_installed;
+    $("mac-enable_browser").disabled = macSaving;
+    $("mac-access-warning").hidden = !!local.browser_only;
+    if (local.browser && !local.enabled) $("mac-manage").textContent = "启用桌面访问";
+    $("mac-permissions").hidden = !local.enabled || local.browser_only;
     $("mac-manage").setAttribute("aria-controls", local.enabled ? "mac-options" : "mac-authorization");
     if (!local.enabled) expand("mac", false);
     $("mac-stop").hidden = !local.enabled || local.reason === "stopped";
@@ -216,7 +222,7 @@ export function createComputerSettings({env, runtime, onLocalChange}) {
     $("computer-manage").addEventListener("click", toggleConfig);
     $("computer-cancel").addEventListener("click", toggleConfig);
     $("mac-toggle")?.addEventListener("click", () => macAction("disable"));
-    for (const action of ["stop","recover","reveal"]) $("mac-"+action)?.addEventListener("click", () => macAction(action));
+    for (const action of ["stop","recover","reveal","install_browser","enable_browser"]) $("mac-"+action)?.addEventListener("click", () => macAction(action));
     $("computer-form").addEventListener("submit", event => { event.preventDefault(); return submit(); });
     $("computer-test").addEventListener("click", () => submit(true));
     $("computer-refresh").addEventListener("click", () => {

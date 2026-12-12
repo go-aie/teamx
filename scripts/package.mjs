@@ -226,6 +226,7 @@ try {
         run('/usr/bin/codesign', ['--verify', '--strict', '-R',
           '=anchor apple generic and identifier "com.deepseek.harness.computer-use" and certificate leaf[subject.OU] = "NAN929V4UM"',
           p.join(native, revision, 'DSH Computer Use.app')]);
+        run('go', ['build', '-trimpath', '-o', p.join(bundle, 'bin/teamx-worktab'), './internal/computer/browser/native'], { cwd: root, env: buildEnv });
         run('/bin/sh', ['scripts/build-mac-control.sh', p.join(bundle, 'bin/teamx-mac-control')], { cwd: root });
       });
     }

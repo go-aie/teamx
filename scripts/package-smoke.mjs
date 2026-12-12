@@ -109,7 +109,7 @@ try {
   for (const name of [
     'start',
     'bin/teamx',
-    ...(manifest.target === 'darwin-arm64' ? ['bin/teamx-mac-control'] : []),
+    ...(manifest.target === 'darwin-arm64' ? ['bin/teamx-mac-control', 'bin/teamx-worktab'] : []),
     ...plan.programs.map(program => program.destination),
     'bin/dsh',
     'runtime/node/bin/node'

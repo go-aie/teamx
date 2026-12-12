@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/computer"
+	"github.com/go-aie/teamx/internal/computer/browser"
+	"github.com/go-aie/teamx/internal/persistence"
 )
 
 func control(ctx context.Context, path, mode, message string) *exec.Cmd {
@@ -47,8 +49,27 @@ func OpenMac(ctx context.Context, root, binary, path string) (*Device, error) {
 	if err != nil {
 		return nil, err
 	}
-	d.monitor = func(t *Turn) bool {
-		cmd := control(t.ctx, path, "monitor", fmt.Sprintf("%q · %q", t.binding.Member.AgentID, t.binding.Member.RoomID))
+	d.monitor = macMonitor(path)
+	return d, nil
+}
+
+func OpenBrowser(root, path string, installation browser.Installation) (*Device, error) {
+	if err := persistence.MakeDurableDir(root); err != nil {
+		return nil, err
+	}
+	return &Device{root: root, contract: browser.Contract(), worktab: &installation, monitor: macMonitor(path), writer: persistence.NewWriter(persistence.DefaultOperations())}, nil
+}
+
+func macMonitor(path string) func(*Turn) bool {
+	return func(t *Turn) bool {
+		label := fmt.Sprintf("%q · %q", t.binding.Member.AgentID, t.binding.Member.RoomID)
+		if t.device.desktop.Digest != "" {
+			label = "网页在 Chrome 扩展确认，桌面另行确认 · " + label
+		} else if t.tab != nil {
+			label = "请点击 Chrome 工作页扩展 · " + label
+		}
+		cmd := control(t.ctx, path, "monitor", label)
+		cmd.Env = append(cmd.Env, "TEAMX_LOCAL_STOP_ROOT="+t.device.root)
 		out, err := cmd.StdoutPipe()
 		if err != nil || cmd.Start() != nil {
 			return false
@@ -59,5 +80,4 @@ func OpenMac(ctx context.Context, root, binary, path string) (*Device, error) {
 		go func() { _ = cmd.Wait(); t.cancel() }()
 		return err == nil && line == "ready\n" && t.ctx.Err() == nil
 	}
-	return d, nil
 }

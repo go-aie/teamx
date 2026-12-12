@@ -533,6 +533,16 @@
                 <svg class="target-icon" aria-hidden="true"><use href="#computer-aio-icon"/></svg>
                 <span>Agent 的电脑<small>使用独立桌面和浏览器</small></span><span class="member-model-check" aria-hidden="true">✓</span>
               </button>
+              <button type="button" class="member-model-option" role="menuitemradio" id="member-browser-option" hidden>
+                <svg class="target-icon" aria-hidden="true"><use href="#computer-local-icon"/></svg>
+                <span>我的 Mac · 仅浏览器<small>Chrome 专属工作页，每回合确认站点</small></span>
+                <span class="member-model-check" aria-hidden="true">✓</span>
+              </button>
+              <button type="button" class="member-model-option" role="menuitemradio" id="member-full-option" hidden>
+                <svg class="target-icon" aria-hidden="true"><use href="#computer-local-icon"/></svg>
+                <span>我的 Mac · 完整电脑<small>网页使用工作页，桌面应用另行确认</small></span>
+                <span class="member-model-check" aria-hidden="true">✓</span>
+              </button>
               <button type="button" class="member-model-option" role="menuitemradio" id="member-local-option">
                 <svg class="target-icon" aria-hidden="true"><use href="#computer-local-icon"/></svg>
                 <span>我的 Mac<small id="member-local-description"></small></span>
@@ -545,6 +555,10 @@
             <button type="button" id="member-local-recover" class="text-button" hidden>核对并恢复</button>
           </div>
           <p class="member-computer-note" id="member-computer-status" role="status" aria-live="polite" hidden></p>
+          <div class="member-computer-note" id="member-browser-help" hidden>
+            <span>在目标 Mac 的 chrome://extensions 开启开发者模式，加载访达打开的扩展目录。页面内容可能发送给模型。仅限制电脑工具。</span>
+            <button id="member-browser-install" class="text-button" type="button">安装或更新 Chrome 扩展</button>
+          </div>
           <div class="member-computer-note" id="member-target-actions" hidden>
             <span>切换后将使用新会话，任务和登录状态不会迁移。</span>
             <div class="form-actions">
@@ -842,7 +856,7 @@
             </div>
           </div>
           <div id="mac-options" class="computer-options" hidden>
-            <p>每回合需在 Mac 上确认。助理可用你的身份运行程序、读取文件、联网和操作真实桌面。截图和结果可能保存在会话中并发送给模型。</p>
+            <p id="mac-access-warning">每回合需在 Mac 上确认。助理可用你的身份运行程序、读取文件、联网和操作真实桌面。截图和结果可能保存在会话中并发送给模型。</p>
             <p>撤销后会关闭成员的本机访问设置，原有命令行和文件权限不受影响。</p>
             <div class="form-actions">
               <button type="button" id="mac-cancel" class="text-button">取消</button>
@@ -850,6 +864,12 @@
             </div>
           </div>
           <div class="computer-help">
+            <details id="mac-browser" hidden>
+              <summary>仅浏览器 · 安装和授权</summary>
+              <p>安装后在这台 Mac 的 chrome://extensions 开启开发者模式，选择「加载已解压的扩展程序」，选取访达打开的目录。更新后重新加载扩展。在私聊成员档案里确认切换，每回合在 Chrome 扩展中核对成员和站点。</p>
+              <button id="mac-install_browser" class="secondary-button" type="button">安装或更新 Chrome 扩展</button>
+              <button id="mac-enable_browser" class="secondary-button" type="button">启用仅浏览器访问</button>
+            </details>
             <details id="mac-permissions" hidden>
               <summary>如何授予系统权限</summary>
               <p>在目标 Mac 的「系统设置 → 隐私与安全性」中，为 DSH Computer Use.app 开启「辅助功能」及「屏幕与系统音频录制」中的屏幕录制。权限覆盖整个桌面，可在原处撤销。升级后请重新核对。</p>

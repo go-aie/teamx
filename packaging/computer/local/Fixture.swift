@@ -8,27 +8,39 @@ final class Fixture: NSObject {
     let marker = String(UUID().uuidString.prefix(8))
     let receipt = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("receipt.json")
     var saves = 0
+    var opened = ""
+    let opensFile = CommandLine.arguments.contains("--open-file")
     var events: [String] = []
 
     func record() throws {
-        let row: [String: Any] = ["events": events, "title": window.title, "marker": marker, "saves": saves]
+        let row: [String: Any] = ["events": events, "title": window.title, "marker": marker, "saves": saves, "opened": opened]
         try JSONSerialization.data(withJSONObject: row).write(to: receipt, options: .atomic)
     }
 
     @objc func save() {
         saves += 1
-        window.title = title.stringValue
+        if opensFile {
+            do {
+                let url = URL(fileURLWithPath: title.stringValue)
+                guard !title.stringValue.isEmpty, url.isFileURL else { throw NSError(domain:"fixture",code:1) }
+                let content = try String(contentsOf: url, encoding: .utf8)
+                guard content.hasPrefix("TEAMX_MIXED_") && content.count < 80 else { throw NSError(domain:"fixture",code:2) }
+                opened = url.path
+                title.stringValue = content
+                window.title = content
+            } catch { NSApp.terminate(nil); return }
+        } else { window.title = title.stringValue }
         do { try record() } catch { NSApp.terminate(nil) }
     }
 
     func show() throws {
         window.title = "C6 Copy"
         window.isReleasedWhenClosed = false
-        let label = NSTextField(labelWithString: "Copy title → " + marker)
+        let label = NSTextField(labelWithString: opensFile ? "Open downloaded report.txt" : "Copy title → " + marker)
         label.font = .monospacedSystemFont(ofSize: 22, weight: .medium)
         label.sizeToFit()
         label.setFrameOrigin(NSPoint(x: 24, y: 146))
-        let button = NSButton(title: "Save", target: self, action: #selector(save))
+        let button = NSButton(title: opensFile ? "Open file" : "Save", target: self, action: #selector(save))
         button.keyEquivalent = "\r"
         button.frame = NSRect(x: 336, y: 24, width: 100, height: 32)
         for view in [label, title, button] { window.contentView?.addSubview(view) }

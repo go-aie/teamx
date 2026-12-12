@@ -1,0 +1,414 @@
+// Run from the repository root. Chrome automation installs/observes the
+// extension and simulates the user. Only the native host sends work commands.
+import assert from "node:assert/strict";
+import {execFileSync} from "node:child_process";
+import {mkdir, mkdtemp, rm, writeFile, readFile, cp} from "node:fs/promises";
+import http from "node:http";
+import net from "node:net";
+import {createRequire} from "node:module";
+import {join, resolve} from "node:path";
+import {createInterface} from "node:readline";
+import {setTimeout as delay} from "node:timers/promises";
+import {conversationFixture} from "./conversation-ui-fixture.mjs";
+
+const {chromium} = createRequire(resolve("packaging/verifier/package.json"))("playwright");
+let extension = resolve("internal/computer/browser/extension");
+const id = "lecldnppbjlpldknihppgdpeflojlpda";
+const base = "chrome-extension://" + id + "/";
+const downloads = process.argv.includes("--downloads");
+const createdDownloads = [];
+const headless = process.argv.includes("--headless");
+const https = process.argv.includes("--https");
+const manual = process.argv.includes("--manual-install");
+assert.ok(!(manual && headless));
+
+let slowRequested;
+const {server, errors} = conversationFixture({memberModelOnly: true});
+const site = http.createServer((req, res) => {
+  if (downloads && req.url === "/file.txt") {if(!req.headers.cookie?.includes("fixture=loggedin")){res.statusCode=401;return res.end();}res.setHeader("Content-Type","text/plain");return res.end("TEAMX_VERIFIED_DOWNLOAD");}
+  if (downloads && req.url === "/slow.txt") {slowRequested?.();return setTimeout(()=>res.end("LATE DOWNLOAD"),1500);}
+  if (downloads && req.url === "/huge.txt") return res.end("x".repeat(5*1024*1024+1));
+  if (downloads && req.url === "/download") return res.end(`<h1>Download fixture</h1><a download="fixture.txt" href="/file.txt">download file</a><a download="huge.txt" href="/huge.txt">oversized</a><a download="escape.txt" href="${app}">outside</a><a download="../escape.txt" href="/file.txt">path escape</a><a download="run.sh" href="/file.txt">executable</a><a download="redirect.txt" href="/redirect">redirect</a><a download="slow.txt" href="/slow.txt">slow download</a>`);
+
+  if (req.url === "/redirect") {
+    res.writeHead(302, {Location: app});
+    return res.end();
+  }
+  if (req.url === "/login") res.setHeader("Set-Cookie", "fixture=loggedin; HttpOnly; SameSite=Strict");
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.end(`<h1>${req.headers.cookie?.includes("fixture=loggedin") ? "session-ok" : "guest"}</h1>
+    <input aria-label="query"><button type="button">copy</button><output></output>
+    <input type="password" value="secret"><input hidden value="hidden"><button type="submit">submit</button>
+    <script>
+    window.log = [];
+    document.querySelector("button").onclick = () => {
+      const value = document.querySelector("input").value;
+      log.push(value);
+      document.querySelector("output").textContent = value;
+    };
+    </script>`);
+});
+
+const service = net.createServer();
+const root = await mkdtemp("/tmp/teamx-worktab-");
+let ctx, app, origin;
+const listen = (server, ...args) => new Promise((resolve, reject) =>
+  server.once("error", reject).listen(...args, resolve));
+
+async function install() {
+  if (downloads && headless) {
+    const copy = join(root,"extension");await cp(extension,copy,{recursive:true});extension=copy;
+    const manifest=JSON.parse(await readFile(join(copy,"manifest.json"),"utf8"));
+    manifest.permissions.push("downloads");delete manifest.optional_permissions;
+    await writeFile(join(copy,"manifest.json"),JSON.stringify(manifest));
+  }
+  const profile = join(root, "profile");
+  const hosts = join(profile, "NativeMessagingHosts");
+  await mkdir(hosts, {recursive: true});
+  const path = join(root, "native");
+  execFileSync("go", ["build", "-o", path, "./internal/computer/browser/native"]);
+  const name = "com.teamx.worktab";
+  await writeFile(join(hosts, name + ".json"), JSON.stringify({
+    name, description: "TeamX isolated work tab", path, type: "stdio", allowed_origins: [base],
+  }));
+  await listen(service, join(root, "service.sock"));
+  await listen(server, 0, "127.0.0.1");
+  await listen(site, 0, "127.0.0.1");
+  app = "http://127.0.0.1:" + server.address().port + "/";
+  origin = "http://127.0.0.1:" + site.address().port;
+  ctx = await chromium.launchPersistentContext(profile, {
+    channel: "chrome", headless, ignoreDefaultArgs: ["--disable-extensions"],
+    args: manual ? [] : ["--enable-unsafe-extension-debugging"],
+  });
+  ctx.setDefaultTimeout(5000);
+  const browser = ctx.browser();
+  console.log("Chrome", browser.version(), {headless, manual});
+  const cdp = await browser.newBrowserCDPSession();
+  if (manual) {
+    const manager = ctx.pages()[0];
+    console.log("在隔离窗口打开开发者模式，选择「加载已解压的扩展程序」并选取", extension);
+    await manager.goto("chrome://extensions/");
+    await manager.locator("extensions-item#" + id).waitFor({timeout: 120000});
+  } else {
+    assert.equal((await cdp.send("Extensions.loadUnpacked", {path: extension})).id, id);
+  }
+  const {processInfo} = await cdp.send("SystemInfo.getProcessInfo");
+  return processInfo.find(p => p.type === "browser").id;
+}
+
+async function receive(stream) {
+  const timeout = AbortSignal.timeout(5000);
+  return Promise.race([stream.next(), new Promise((_, reject) =>
+    timeout.addEventListener("abort", () => reject(Error("native message timeout"))))]);
+}
+
+async function connect(control, write, download = false) {
+  await control.bringToFront();
+  await control.reload();
+
+  const pending = new Promise(resolve => service.once("connection", resolve));
+  await control.locator("#connect").click();
+  const socket = await Promise.race([pending, delay(4000, null, {ref:false})]);
+  assert.ok(socket, "no native connection: " + await control.locator("#status").innerText());
+  const stream = createInterface({input: socket})[Symbol.asyncIterator]();
+  const next = async () => JSON.parse((await receive(stream)).value);
+  socket.write(JSON.stringify({request:"fixture A",site:origin})+"\n");
+  await control.locator("#write").setChecked(write);
+ await control.locator("#download").setChecked(download);
+  await control.locator("#grant button").first().click();
+  const ready = await next();
+  assert.deepEqual(ready, {event: "ready", grant: ready.grant, site: origin, write, download});
+  assert.ok(ready.grant);
+  let seq = 0;
+  return {
+    grant: ready.grant, socket, next,
+    async call(op, args = {}) {
+      socket.write(JSON.stringify({grant: ready.grant, seq: ++seq, op, ...args}) + "\n");
+      const reply = await next();
+      assert.equal(reply.seq, seq);
+      delete reply.seq;
+      return reply;
+    },
+    async ended() { assert.equal((await receive(stream)).done, true); },
+  };
+}
+
+async function runDownloads() {
+ const login=await ctx.newPage();await login.goto(origin+"/login");await login.close();
+ const control=ctx.pages()[0];await control.goto(base+"control.html");
+ let turn=await connect(control,false);
+ assert.equal((await turn.call("open",{url:origin+"/download"})).ok,true);
+ let read=await turn.call("read");assert.equal(read.controls.length,4);
+ assert.equal((await turn.call("download",{ref:read.controls.find(c=>c.label==="download file").ref})).error,"read_only");
+ await control.locator("#stop").click();await turn.ended();
+ turn=await connect(control,false,true);
+ assert.equal((await turn.call("open",{url:origin+"/download"})).ok,true);
+ read=await turn.call("read");
+ const ref=read.controls.find(c=>c.label==="download file").ref;
+ const result=await turn.call("download",{ref});assert.equal(result.ok,true);
+ createdDownloads.push(result.download.path);
+ assert.equal(result.download.bytes,23);
+ assert.equal(await readFile(result.download.path,"utf8"),"TEAMX_VERIFIED_DOWNLOAD");
+ assert.equal((await turn.call("download",{ref})).error,"observe_again");
+ await control.locator("#stop").click();await turn.ended();
+ for (const label of ["oversized","redirect"]) {
+  turn=await connect(control,false,true);await turn.call("open",{url:origin+"/download"});
+  read=await turn.call("read");
+  turn.socket.write(JSON.stringify({grant:turn.grant,seq:3,op:"download",ref:read.controls.find(c=>c.label===label).ref})+"\n");
+  await turn.ended();
+ }
+ turn=await connect(control,false,true);await turn.call("open",{url:origin+"/download"});read=await turn.call("read");
+ const requested=new Promise(resolve=>{slowRequested=resolve;});
+ const count=await control.evaluate(async()=> (await chrome.downloads.search({})).length);
+ turn.socket.write(JSON.stringify({grant:turn.grant,seq:3,op:"download",ref:read.controls.find(c=>c.label==="slow download").ref})+"\n");
+ await requested;await control.locator("#stop").click();await turn.ended();await delay(1800);
+ assert.equal(await control.evaluate(async()=> (await chrome.downloads.search({})).length),count);
+ console.log("PASS stop during download fetch prevented late file creation");
+ console.log("PASS completed download matches actual file, separate grant, single-use ref, rejected cross-site/path/executable/oversize/redirect");
+}
+
+async function runHTTPS() {
+  origin = "https://example.com";
+  const control = ctx.pages()[0];
+  await control.goto(base + "control.html");
+  const pending = new Promise(resolve => service.once("connection", resolve));
+  await control.locator("#connect").click();
+  const socket = await pending;
+  const stream = createInterface({input:socket})[Symbol.asyncIterator]();
+  socket.write(JSON.stringify({request:"C9a-2 HTTPS 只读验收",site:origin})+"\n");
+  await control.locator("#site").waitFor();
+  assert.equal(await control.evaluate(() => chrome.permissions.contains({origins:["https://example.com/*"]})),false);
+  await control.locator("#grant button").first().click();
+  console.log("请在隔离 Chrome 窗口确认 example.com 只读站点权限，限本次临时配置。");
+  const first = await Promise.race([stream.next(),delay(600000,undefined,{ref:false}).then(()=>{throw Error("permission approval timeout")})]);
+  const ready = JSON.parse(first.value);
+  assert.equal(ready.site,origin);
+  assert.equal(ready.write,false);
+  assert.equal(await control.evaluate(() => chrome.permissions.contains({origins:["https://example.com/*"]})),true);
+  let seq=0;
+  async function call(op,args={}){
+    socket.write(JSON.stringify({grant:ready.grant,seq:++seq,op,...args})+"\n");
+    const r=JSON.parse((await receive(stream)).value);
+    assert.equal(r.seq,seq);return r;
+  }
+  assert.equal((await call("open",{url:origin+"/"})).ok,true);
+  const read=await call("read");
+  assert.equal(read.ok,true);
+  const page = ctx.pages().find(p=>p.url() === origin+"/");
+  assert.ok(page);
+  const expected=await page.locator("p").allInnerTexts();
+  assert.ok(read.lines.length>0);
+  assert.ok(read.lines.some(line=>expected.some(text=>text.includes(line))));
+  console.log("PASS external HTTPS document content matches independent page observation");
+  assert.equal((await call("input",{ref:"unauthorized",text:"never"})).error,"read_only");
+  await control.locator("#stop").click();
+  assert.equal((await receive(stream)).done,true);
+  console.log("PASS external HTTPS permission transitioned false to true, native open/read, read-only refusal and revoke");
+}
+
+async function run(pid) {
+  let control = ctx.pages()[0];
+  await control.goto(base + "control.html");
+  const ui = await ctx.newPage();
+  await ui.goto(app);
+  await ui.locator("#messages .mention").first().waitFor();
+  const other = await ctx.newPage();
+  await other.goto(origin + "/login");
+  for (const page of [ui, other, control]) {
+    await (await ctx.newCDPSession(page)).send("Emulation.setFocusEmulationEnabled", {enabled: false});
+  }
+  const tabs = () => control.evaluate(async () => (await chrome.tabs.query({currentWindow:true}))
+    .map(({id, index, active, windowId}) => ({id, index, active, windowId})));
+  const input = ui.locator("#message-input");
+  const route = ui.url();
+  let draft = "未发送草稿";
+  await ui.bringToFront();
+  await input.fill(draft);
+  const home = (await tabs()).find(t => t.active);
+  async function focus() {
+    await ui.bringToFront();
+    await input.focus();
+    await verify();
+  }
+  async function verify() {
+    assert.equal(ui.url(), route);
+    assert.equal(await input.inputValue(), draft);
+    assert.equal((await tabs()).find(t => t.active).id, home.id);
+    assert.deepEqual(await ui.evaluate(() => [document.hasFocus(), document.activeElement.id]), [true, "message-input"]);
+    assert.equal(other.url(), origin + "/login");
+    assert.equal(await other.locator("input").first().inputValue(), "");
+    if (!headless && process.platform === "darwin") {
+      const front = execFileSync("/usr/bin/osascript", ["-l", "JavaScript", "-e",
+        'ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier']);
+      assert.equal(Number(front), pid, "test browser lost macOS foreground");
+    }
+  }
+  async function start(write, path) {
+    const peer = await connect(control, write);
+    await focus();
+    const before = await tabs();
+    assert.deepEqual(await peer.call("open", {url: app}), {error: "denied"});
+    const url = origin + path;
+    assert.deepEqual(await peer.call("open", {url}), {ok: true});
+    const after = await tabs();
+    assert.equal(after.length, before.length + 1);
+    const tab = after.at(-1);
+    assert.equal(tab.windowId, home.windowId);
+    assert.equal(tab.index, before.length);
+    assert.equal(tab.active, false);
+    const page = ctx.pages().find(page => page.url() === url);
+    assert.ok(page);
+    await (await ctx.newCDPSession(page)).send("Emulation.setFocusEmulationEnabled", {enabled: false});
+    await verify();
+    return {...peer, page, tab};
+  }
+  async function observe(peer, action) {
+    const read = await peer.call("read");
+    assert.ok(read.ok);
+    assert.ok(read.lines.includes("session-ok"));
+    assert.deepEqual(read.controls.map(c => [c.action, c.label]), [["input", "query"], ["click", "copy"]]);
+    assert.doesNotMatch(JSON.stringify(read), /secret|loggedin|hidden/);
+    return read.controls.find(c => c.action === action).ref;
+  }
+  const readOnly = await start(false, "/read");
+  const ref = await observe(readOnly, "input");
+  assert.deepEqual(await readOnly.call("input", {ref, text: "never"}), {error:"read_only"});
+  assert.deepEqual(await readOnly.call("click", {ref:await observe(readOnly, "click")}), {error:"read_only"});
+  assert.deepEqual(await readOnly.page.evaluate(() => window.log), []);
+  await control.locator("#stop").click();
+  await readOnly.ended();
+  assert.equal(await readOnly.page.locator("input").first().inputValue(), "");
+  console.log("PASS native connection, origin, read-only, login, revoke");
+  const second = await control.evaluate(async url => {
+    const win = await chrome.windows.create({url, focused:false});
+    return {windowId:win.id, tabId:win.tabs[0].id};
+  }, origin + "/unrelated");
+  const peer = await start(true, "/work");
+  const unrelated = ctx.pages().find(p => p.url() === origin + "/unrelated");
+  assert.ok(unrelated);
+  for (const target of [{tabId:home.id}, {tabId:second.tabId}, {windowId:second.windowId},
+                         {selector:"input"}, {script:"alert(1)"}]) {
+    assert.deepEqual(await peer.call("input", {ref:await observe(peer, "input"), text:"never", ...target}), {error:"denied"});
+  }
+  assert.equal(await peer.page.locator("input").first().inputValue(), "");
+  assert.deepEqual(await peer.call("open", {url:origin + "/other"}), {error:"denied"});
+  const stale = await observe(peer, "input");
+  await peer.page.evaluate(() => {
+    const node = document.querySelector("input");
+    node.replaceWith(node.cloneNode());
+  });
+  assert.deepEqual(await peer.call("input", {ref:stale, text:"never"}), {error:"observe_again"});
+  const held = await observe(peer, "input");
+  await control.locator("#pause").click();
+  assert.deepEqual(await peer.next(), {event:"pause"});
+  assert.deepEqual(await peer.call("input", {ref:held, text:"never"}), {error:"paused"});
+  await control.locator("#resume").click();
+  assert.deepEqual(await peer.next(), {event:"resume"});
+  assert.deepEqual(await peer.call("input", {ref:held, text:"never"}), {error:"observe_again"});
+  assert.equal(await peer.page.locator("input").first().inputValue(), "");
+  console.log("PASS two windows, denied targets, DOM replacement, takeover and handback");
+
+  await focus();
+  await ui.evaluate(() => {
+    window.focusLosses = 0;
+    window.addEventListener("blur", () => window.focusLosses++);
+  });
+  const expected = [];
+  for (let i=0; i<12; i++) {
+    if (i % 3 === 0) {
+      await peer.page.bringToFront();
+      assert.equal((await tabs()).find(t => t.active).id, peer.tab.id);
+      await focus();
+    }
+    if (i === 3 || i === 7) {
+      await control.evaluate(([id,index]) => chrome.tabs.move(id, {index}), [peer.tab.id, i === 3 ? 0 : -1]);
+      const order = await tabs();
+      assert.equal(order.at(i === 3 ? 0 : -1).id, peer.tab.id);
+    }
+    const text = "agent-" + i;
+    const ref = await observe(peer, "input");
+    draft += "xy";
+    await Promise.all([ui.keyboard.type("xy", {delay:25}), (async () => {
+      assert.deepEqual(await peer.call("input", {ref, text}), {ok:true});
+      assert.deepEqual(await peer.call("click", {ref:await observe(peer, "click")}), {ok:true});
+    })()]);
+    expected.push(text);
+    assert.deepEqual(await peer.page.evaluate(() => window.log), expected);
+    assert.equal(await peer.page.locator("output").textContent(), text);
+    await verify();
+  }
+  assert.equal(await ui.evaluate(() => window.focusLosses), 4);
+  assert.equal(await unrelated.locator("input").first().inputValue(), "");
+  assert.equal(await readOnly.page.locator("input").first().inputValue(), "");
+  console.log("PASS 12 concurrent edits and clicks, four returns, two moves, draft, route and focus");
+
+  await observe(peer, "input");
+  await peer.page.evaluate(() => history.pushState({}, "", "/spa"));
+  await peer.ended();
+  assert.equal(await peer.page.locator("input").first().inputValue(), "agent-11");
+  for (const [name, change] of [
+    ["reload", p => p.reload()],
+    ["close", p => p.close()],
+    ["detach", (_, id) => control.evaluate(([id, windowId]) => chrome.tabs.move(id, {windowId, index:-1}), [id, second.windowId])],
+    ["popup", async p => {
+      const popup = p.waitForEvent("popup");
+      await p.evaluate(() => { window.open("/popup"); });
+      const child = await popup;
+      await child.close();
+      await focus();
+    }],
+    ["redirect", p => p.goto(origin + "/redirect")],
+  ]) {
+    const turn = await start(true, "/" + name + "-before");
+    await observe(turn, "input");
+    await change(turn.page, turn.tab.id);
+    await turn.ended();
+    await verify();
+    console.log("PASS invalidated", name);
+  }
+  const redirect = await connect(control, false);
+  redirect.socket.write(JSON.stringify({grant:redirect.grant, seq:1, op:"open", url:origin + "/redirect"}) + "\n");
+  await redirect.ended();
+  const offline = await start(true, "/disconnect");
+  const oldRef = await observe(offline, "input");
+  offline.socket.destroy();
+  await control.locator("#connect").waitFor();
+  const manager = await ctx.newPage();
+  await manager.goto("chrome://extensions/");
+  const toggle = manager.locator("extensions-item#" + id + " #enableToggle");
+  await toggle.waitFor();
+  const beforeReload = await start(true, "/restart");
+  assert.deepEqual(await beforeReload.call("input", {ref:oldRef, text:"never"}), {error:"observe_again"});
+  await manager.bringToFront();
+  await toggle.click();
+  await beforeReload.ended();
+  await toggle.click();
+  control = manager;
+  await control.goto(base + "control.html");
+  await (await ctx.newCDPSession(control)).send("Emulation.setFocusEmulationEnabled", {enabled:false});
+  await control.locator("#connect").waitFor();
+  assert.equal(await control.locator("#status").innerText(), "未授权");
+  const fresh = await start(true, "/fresh");
+  assert.notEqual(fresh.grant, beforeReload.grant);
+  fresh.socket.write(JSON.stringify({grant:beforeReload.grant, seq:3, op:"read"}) + "\n");
+  await fresh.ended();
+  for (const turn of [offline, beforeReload, fresh]) {
+    assert.equal(await turn.page.locator("input").first().inputValue(), "");
+  }
+  await verify();
+  console.log("PASS SPA, cross-origin landing, disconnect, extension disable/enable and old grant rejection");
+}
+
+try {
+  const pid = await install();
+  if(downloads) await runDownloads(); else if(https) await runHTTPS(); else await run(pid);
+  assert.deepEqual(errors, []);
+} finally {
+  await ctx?.close();
+ for(const path of createdDownloads) await rm(path,{force:true});
+  for (const srv of [service, server, site]) {
+    srv.close();
+    srv.closeAllConnections?.();
+  }
+  await rm(root, {recursive:true, force:true});
+}

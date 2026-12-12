@@ -9,13 +9,17 @@ import (
 )
 
 type localSettingsView struct {
-	Name      string `json:"name"`
-	Enabled   bool   `json:"enabled"`
-	Version   uint64 `json:"version"`
-	Available bool   `json:"available"`
-	Reason    string `json:"reason"`
-	Pending   bool   `json:"pending"`
-	Unknown   bool   `json:"outcome_unknown"`
+	Combined    bool   `json:"combined,omitempty"`
+	Browser     bool   `json:"browser"`
+	BrowserOnly bool   `json:"browser_only,omitempty"`
+	Installed   bool   `json:"browser_installed,omitempty"`
+	Name        string `json:"name"`
+	Enabled     bool   `json:"enabled"`
+	Version     uint64 `json:"version"`
+	Available   bool   `json:"available"`
+	Reason      string `json:"reason"`
+	Pending     bool   `json:"pending"`
+	Unknown     bool   `json:"outcome_unknown"`
 }
 
 type macPermissions struct {
@@ -27,7 +31,8 @@ type localSettings interface {
 	permissions(context.Context, string, uint64) (macPermissions, error)
 	view(MemberIdentity) *localSettingsView
 	change(context.Context, string, uint64) error
-	selected(MemberIdentity, uint64, uint64) bool
+	selected(MemberIdentity, uint64, uint64, string) bool
+	grantVersion() (uint64, error)
 	reconcile()
 }
 

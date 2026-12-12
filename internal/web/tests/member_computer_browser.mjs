@@ -28,8 +28,13 @@ const server=createServer(async(req,res)=>{
       data.local={...data.local,available:true,reason:"",outcome_unknown:false};
       res.end(JSON.stringify(data.local));return;
     }
+    if(body.action==="install_browser"||body.action==="enable_browser"){
+      assert.equal(body.expected_version,2);
+      data.local={...data.local,browser_installed:true,...(body.action==="enable_browser"?{version:3,enabled:true,browser_only:true}:{})};
+      res.end(JSON.stringify(data.local));return;
+    }
     assert.equal(body.action,"enable");
-    data.local={...data.local,enabled:true,available:true,version:1};
+    data.local={...data.local,enabled:true,available:true,browser_only:false,version:data.local.version===3?4:1};
     res.end(JSON.stringify(data.local));return;
   }
   if(req.url.startsWith("/v1/members/computer")){
@@ -37,6 +42,20 @@ const server=createServer(async(req,res)=>{
    if(req.method==="GET"){res.end(JSON.stringify(data));return;}
    let raw="";for await(const c of req)raw+=c;const body=JSON.parse(raw);
    assert.equal(body.membership_id,"member-A");assert.equal(body.service_epoch,"member-browser");if(body.target==="local"){
+     if(body.access==="full") {
+       assert.equal(body.expected_version,4);assert.equal(body.expected_grant_version,4);
+       assert.equal(data.local.browser_only,false);writes.push(body);
+       data={...data,target:"local",access:"full",computer_settings_version:5,local:{...data.local,reason:"",pending:false}};
+       res.end("{}");return;
+     }
+     if(body.access==="browser"){
+       assert.equal(body.expected_version,3);
+       assert.equal(body.expected_grant_version,3);
+       assert.equal(body.device_id,"mac");
+       writes.push(body);
+       data={...data,target:"local",access:"browser",computer_settings_version:4,local:{...data.local,reason:"browser_confirming"}};
+       res.end("{}");return;
+     }
      assert.equal(body.expected_version,1);assert.equal(body.device_id,"mac");assert.equal(body.enabled,false);
      writes.push(body);
      data={...data,target:"local",computer_enabled:false,computer_settings_version:2,local:{...data.local,reason:"confirming",pending:true}};
@@ -130,5 +149,36 @@ try{
  await page.locator("#member-target-save").click();
  await page.locator("#member-computer-status").getByText(/设置已变化/).waitFor();
  assert.equal(await summary.textContent(),"我的 Mac");
+ data={...data,target:"off",computer_settings_version:3,local:{version:2,browser:true,combined:false,enabled:false,name:"测试 Mac"}};
+ await page.evaluate(()=>window.memberComputerUI.refresh(true));
+ await trigger.click();
+ assert.equal(await page.locator("#member-full-option").isVisible(),false);
+ assert.equal(await page.locator("#member-local-option").isVisible(),true);
+ await page.locator("#member-browser-option").click();
+ assert.equal(await page.locator("#member-target-save").isDisabled(),true);
+ await page.locator("#member-browser-install").click();
+ await page.getByText("启用仅浏览器并切换",{exact:true}).click();
+ await page.getByText(/请在目标窗口点击 TeamX 工作页扩展/).waitFor();
+ assert.equal(await summary.textContent(),"我的 Mac · 仅浏览器");
+ assert.equal(await page.locator("#member-local-stop").isVisible(),true);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ assert.equal(writes.length,3);
+ assert.deepEqual(errors,[]);
+ await page.screenshot({path:resolve(output,"browser.png"),animations:"disabled"});
+ data.local={...data.local,combined:true};await page.evaluate(()=>window.memberComputerUI.refresh(true));
+ await trigger.click();
+ assert.equal(await page.locator("#member-local-option").isVisible(),false);
+ await page.locator("#member-full-option").click();
+ await page.getByText("启用本机访问",{exact:true}).click();
+ await page.locator("#mac-authorization").waitFor({state:"hidden"});
+ assert.equal(await summary.textContent(),"我的 Mac · 完整电脑");
+ await page.locator("#member-target-save").click();
+ await page.locator("#member-target-actions").waitFor({state:"hidden"});
+ assert.equal(writes.length,4);
+ assert.equal(writes[3].access,"full");
+ assert.equal(await page.locator("#member-local-stop").isVisible(),true);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ assert.deepEqual(errors,[]);
+ await page.screenshot({path:resolve(output,"combined.png"),animations:"disabled"});
  await writeFile(resolve(output,"report.json"),JSON.stringify({passed:true,stop_and_recovery:true,keyboard_and_cancel:true,local_target_and_conflict:true,production_markup:true,real_chromium:true,backend:"controlled HTTP",viewport:["1100x900","390x844"],lost_receipt_reconciled:true,preference_preserved_when_global_disabled:true,writes:writes.length},null,2));
 }finally{await browser.close();await new Promise(done=>server.close(done));}

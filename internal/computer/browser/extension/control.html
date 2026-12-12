@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>TeamX 工作页</title>
+<style>
+  body { width: 300px; margin: 16px; font: 14px/1.5 system-ui; color-scheme: light dark; }
+  input[type=url] { width: 100%; box-sizing: border-box; padding: 6px; margin: 4px 0 10px; }
+  button { margin: 10px 4px 0 0; padding: 5px 10px; }
+</style>
+<strong>TeamX 工作页</strong>
+<p>仅限当前窗口新建的工作页。可见标题、段落、输出及控件名称将返回 TeamX，可能保存在历史并发送给模型。</p>
+<button id="connect">查看本窗口的请求</button>
+<p id="member"></p>
+<form id="grant" hidden>
+  <label>本次站点<input type="url" readonly id="site"></label>
+  <label><input type="checkbox" id="write"> 还允许输入文字和点击普通按钮</label><br>
+  <label><input type="checkbox" id="download"> 还允许用下载工具保存工作页的同站点文件（最多 5 MiB），保存路径会返回模型</label><br>
+  <button>授权本回合</button><button type="button" id="deny">拒绝</button>
+</form>
+<section id="actions" hidden>
+  <button id="pause">接手</button>
+  <button id="resume">归还</button>
+  <button id="stop">撤销授权</button>
+</section>
+<p role="status" id="status"></p>
+<script type="module" src="control.mjs"></script>
+</html>

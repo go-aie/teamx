@@ -17,13 +17,15 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/computer"
+	"github.com/go-aie/teamx/internal/computer/browser"
 	"github.com/go-aie/teamx/internal/computer/local"
 )
 
 type macAuthorization struct {
-	Owner   computer.Owner `json:"owner"`
-	Enabled bool           `json:"enabled"`
-	Version uint64         `json:"version"`
+	BrowserOnly bool           `json:"browser_only,omitempty"`
+	Owner       computer.Owner `json:"owner"`
+	Enabled     bool           `json:"enabled"`
+	Version     uint64         `json:"version"`
 }
 type macTurn struct {
 	scope      computer.Scope
@@ -36,6 +38,9 @@ type macComputer struct {
 	last                                      map[MemberIdentity]local.Status
 	mu                                        sync.Mutex
 	device                                    *local.Device
+	web                                       *local.Device
+	combined                                  *local.Device
+	installation                              browser.Installation
 	turns                                     map[MemberIdentity]macTurn
 }
 
@@ -57,18 +62,23 @@ func installLocalComputer(x *computerMembers) {
 	var pointer struct {
 		Bundle string `json:"bundle"`
 	}
-	if readSnapshot(filepath.Join(native, "current.json"), &pointer, 4096) != nil || len(pointer.Bundle) != 64 || !filepath.IsLocal(pointer.Bundle) {
-		return
+	helper := ""
+	if readSnapshot(filepath.Join(native, "current.json"), &pointer, 4096) == nil && len(pointer.Bundle) == 64 {
+		if _, err := hex.DecodeString(pointer.Bundle); err == nil {
+			helper = filepath.Join(native, pointer.Bundle, "DSH Computer Use.app")
+		}
 	}
-	if _, err := hex.DecodeString(pointer.Bundle); err != nil {
-		return
-	}
-	helper := filepath.Join(native, pointer.Bundle, "DSH Computer Use.app")
+	installation := browser.Installation{Dir: filepath.Join(u.HomeDir, ".teamx-worktab", computer.Hash(c.owner.InstallationID)[:16]), Hosts: filepath.Join(u.HomeDir, "Library/Application Support/Google/Chrome/NativeMessagingHosts"), Binary: filepath.Join(filepath.Dir(teamx), browser.Relay)}
 	name, _ := os.Hostname()
 	if name == "" {
 		name = "Mac"
 	}
-	x.local = &macComputer{members: x, path: filepath.Join(filepath.Dir(filepath.Dir(c.path)), "mac-access.json"), root: filepath.Join(u.HomeDir, "Library", "Application Support", "TeamX", "LocalComputer"), binary: c.localBinary, control: control, helper: helper, name: name, turns: make(map[MemberIdentity]macTurn), last: make(map[MemberIdentity]local.Status)}
+	x.local = &macComputer{installation: installation, members: x, path: filepath.Join(filepath.Dir(filepath.Dir(c.path)), "mac-access.json"), root: filepath.Join(u.HomeDir, "Library", "Application Support", "TeamX", "LocalComputer"), binary: c.localBinary, control: control, helper: helper, name: name, turns: make(map[MemberIdentity]macTurn), last: make(map[MemberIdentity]local.Status)}
+}
+
+func (m *macComputer) grantVersion() (uint64, error) {
+	a, err := m.access()
+	return a.Version, err
 }
 
 func (m *macComputer) access() (macAuthorization, error) {
@@ -106,9 +116,39 @@ func (m *macComputer) open() (*local.Device, error) {
 	return m.device, nil
 }
 
+func (m *macComputer) openWeb() (*local.Device, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.web == nil {
+		d, err := local.OpenBrowser(m.root, m.control, m.installation)
+		if err != nil {
+			return nil, err
+		}
+		m.web = d
+	}
+	return m.web, nil
+}
+
+func (m *macComputer) openCombined() (*local.Device, error) {
+	desktop, err := m.open()
+	if err != nil {
+		return nil, err
+	}
+	web, err := m.openWeb()
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.combined == nil {
+		m.combined, err = local.Combine(desktop, web)
+	}
+	return m.combined, err
+}
+
 func (m *macComputer) view(id MemberIdentity) *localSettingsView {
 	a, err := m.access()
-	v := &localSettingsView{Name: m.name, Enabled: a.Enabled, Version: a.Version}
+	v := &localSettingsView{Combined: true, Browser: true, BrowserOnly: a.BrowserOnly, Installed: m.installation.Installed(), Name: m.name, Enabled: a.Enabled, Version: a.Version}
 	if err != nil {
 		v.Reason = "invalid"
 		return v
@@ -128,7 +168,17 @@ func (m *macComputer) view(id MemberIdentity) *localSettingsView {
 		v.Reason = "disabled"
 		return v
 	}
-	d, err := m.open()
+	web := a.BrowserOnly || id.MembershipID == ""
+	if !web {
+		pref, e := m.members.preference(id, m.members.memberDirectory(id))
+		web = e != nil || pref.ComputerTarget != "local" || pref.ComputerAccess == "browser"
+	}
+	var d *local.Device
+	if web {
+		d, err = m.openWeb()
+	} else {
+		d, err = m.open()
+	}
 	if err != nil {
 		v.Reason = "device_unavailable"
 		return v
@@ -139,6 +189,19 @@ func (m *macComputer) view(id MemberIdentity) *localSettingsView {
 	s := d.Status(t)
 	if s.Reason == "" && t == nil && last.Reason != "" {
 		s = last
+	}
+	if web && (a.BrowserOnly || id.MembershipID != "") && s.Reason == "" {
+		if !v.Installed {
+			s.Reason = "browser_install"
+		} else if t == nil {
+			s.Reason = "browser_waiting"
+		}
+	}
+	if web && s.Reason == "confirming" {
+		s.Reason = "browser_confirming"
+	}
+	if web && s.Reason == "confirm_or_running" {
+		s.Reason = "browser_running"
 	}
 	v.Available = s.Reason == ""
 	v.Reason, v.Pending, v.Unknown = s.Reason, s.Pending, s.Unknown
@@ -158,8 +221,23 @@ func (m *macComputer) change(ctx context.Context, action string, version uint64)
 		return ErrConflict
 	}
 	switch action {
+	case "install_browser":
+		if !local.Desktop(m.control) {
+			return ErrBusy
+		}
+		if err := m.installation.Install(); err != nil {
+			return ErrInvalid
+		}
+		return exec.CommandContext(ctx, "/usr/bin/open", filepath.Join(m.installation.Dir, "extension")).Run()
+	case "enable_browser":
+		if !local.Desktop(m.control) || !m.installation.Installed() {
+			return ErrBusy
+		}
+		if _, err = m.openWeb(); err != nil {
+			return err
+		}
 	case "recover":
-		d, err := m.open()
+		d, err := m.openWeb()
 		if err != nil {
 			return err
 		}
@@ -189,10 +267,12 @@ func (m *macComputer) change(ctx context.Context, action string, version uint64)
 	c.changeMu.Lock()
 	defer c.changeMu.Unlock()
 	current, err := m.access()
-	if action == "enable" && ctx.Err() != nil || err != nil || current != a || a.Enabled == (action == "enable") {
+	enable := action == "enable" || action == "enable_browser"
+	if enable && ctx.Err() != nil || err != nil || current != a || a.Enabled == enable && !(action == "enable" && a.BrowserOnly) {
 		return ErrConflict
 	}
-	a.Enabled = !a.Enabled
+	a.Enabled = enable
+	a.BrowserOnly = action == "enable_browser"
 	a.Owner = c.owner
 	// Space reset retains the computer operation journal but removes this
 	// private file. Never reuse the first grant generation after a reset.
@@ -213,12 +293,12 @@ func (m *macComputer) change(ctx context.Context, action string, version uint64)
 
 // Match the durable human selection to this exact membership, preference
 // version and access generation. Re-enabling never restores an old grant.
-func (m *macComputer) selected(id MemberIdentity, pref, version uint64) bool {
+func (m *macComputer) selected(id MemberIdentity, pref, version uint64, access string) bool {
 	x := m.members
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	for _, op := range x.changes {
-		if op.MemberIdentity == id && op.Target == "local" && op.BeforeVersion+1 == pref && op.GrantVersion == version && op.Status == "completed" {
+		if op.MemberIdentity == id && op.Access == access && op.Target == "local" && op.BeforeVersion+1 == pref && op.GrantVersion == version && op.Status == "completed" {
 			return true
 		}
 	}
@@ -249,18 +329,27 @@ func (m *macComputer) reconcile() {
 		if err != nil || pref.ComputerTarget != "local" || pref.ComputerSettingsVersion != op.BeforeVersion+1 {
 			continue
 		}
-		_, _ = x.request(memberComputerInput{MemberIdentity: id, Caller: Caller{Author: Author{Kind: "human", ID: c.owner.OwnerID}}, ServiceEpoch: c.service.ServiceEpoch, ExpectedVersion: pref.ComputerSettingsVersion, OperationID: newComputerID(), Target: "off"}, c.owner.OwnerID)
+		_, _ = x.request(memberComputerInput{MemberIdentity: id, Caller: Caller{Author: Author{Kind: "human", ID: c.owner.OwnerID}}, ServiceEpoch: c.service.ServiceEpoch, ExpectedVersion: pref.ComputerSettingsVersion, OperationID: newComputerID(), ExpectedGrant: &a.Version, Target: "off"}, c.owner.OwnerID)
 	}
 }
 
-func (m *macComputer) Grant(o computer.Owner, id MemberIdentity) (localComputerGrant, error) {
+func (m *macComputer) Grant(o computer.Owner, id MemberIdentity, access string) (localComputerGrant, error) {
 	a, err := m.access()
 	if err != nil || !a.Enabled || a.Owner != o || m.members.connection.ctx.Err() != nil {
 		return localComputerGrant{}, computer.Fail(computer.Disabled, "Mac access disabled")
 	}
-	d, err := m.open()
+	var d *local.Device
+	if access == "browser" {
+		d, err = m.openWeb()
+	} else if a.BrowserOnly || access != "" && access != "full" {
+		return localComputerGrant{}, computer.Fail(computer.Disabled, "Desktop access disabled")
+	} else if access == "full" {
+		d, err = m.openCombined()
+	} else {
+		d, err = m.open()
+	}
 	if err != nil {
-		return localComputerGrant{}, computer.Fail(computer.Unavailable, "Mac CUA catalog unavailable")
+		return localComputerGrant{}, computer.Fail(computer.Unavailable, "Mac tool catalog unavailable")
 	}
 	m.mu.Lock()
 	t := m.turns[id].turn
@@ -269,32 +358,41 @@ func (m *macComputer) Grant(o computer.Owner, id MemberIdentity) (localComputerG
 	if status.Reason == "" && !local.Desktop(m.control) {
 		status.Reason = "locked"
 	}
-	return localComputerGrant{DeviceID: "mac", Version: a.Version, Contract: d.Contract(), Available: status.Reason == "", Reason: status.Reason, Pending: status.Pending, Unknown: status.Unknown}, nil
+	if access == "browser" && status.Reason == "" && !m.installation.Installed() {
+		status.Reason = "browser_install"
+	}
+	return localComputerGrant{BrowserAvailable: status.Reason == "" && m.installation.Installed(), DeviceID: "mac", Version: a.Version, Contract: d.Contract(), Available: status.Reason == "", Reason: status.Reason, Pending: status.Pending, Unknown: status.Unknown}, nil
 }
 
 func (m *macComputer) Begin(ctx context.Context, o computer.Owner, id MemberIdentity, s computer.Scope, cap computerCapability) error {
 	c := m.members.connection
 	valid := func() bool {
 		a, err := m.access()
-		if err != nil || !a.Enabled || a.Owner != o || m.members.memberPending(id) || a.Version != cap.AuthorizationVersion {
+		if err != nil || !a.Enabled || a.Owner != o || m.members.memberPending(id) || a.Version != cap.AuthorizationVersion || a.BrowserOnly && cap.Access != "browser" {
 			return false
 		}
 		pref, err := m.members.preference(id, m.members.memberDirectory(id))
-		return err == nil && pref.ComputerTarget == "local" && pref.ComputerDeviceID == cap.DeviceID && m.selected(id, pref.ComputerSettingsVersion, cap.AuthorizationVersion)
+		return err == nil && pref.ComputerTarget == "local" && pref.ComputerDeviceID == cap.DeviceID && pref.ComputerAccess == cap.Access && (cap.Access == "" || cap.BrowserSettingsVersion == pref.ComputerSettingsVersion) && m.selected(id, pref.ComputerSettingsVersion, cap.AuthorizationVersion, cap.Access)
 	}
-	if ctx.Err() != nil || !valid() || cap.AuthorizationVersion == 0 || cap.DeviceID != "mac" || !cap.Images {
+	if ctx.Err() != nil || !valid() || cap.AuthorizationVersion == 0 || cap.DeviceID != "mac" || cap.Access != "browser" && !cap.Images {
 		return ErrIdentity
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.device == nil || cap.ContractDigest != m.device.Contract().Digest {
+	d := m.device
+	if cap.Access == "browser" {
+		d = m.web
+	} else if cap.Access == "full" {
+		d = m.combined
+	}
+	if d == nil || cap.ContractDigest != d.Contract().Digest {
 		return ErrIdentity
 	}
 	if _, ok := m.turns[id]; ok {
 		return ErrBusy
 	}
 	binding := computer.Binding{Owner: o, Member: id, Service: c.service.ServiceEpoch, Lease: strconv.FormatUint(cap.AuthorizationVersion, 10)}
-	turn, err := m.device.Begin(c.ctx, binding, s, valid)
+	turn, err := d.Begin(c.ctx, binding, s, valid)
 	if err != nil {
 		return err
 	}
@@ -326,7 +424,13 @@ func (m *macComputer) Settle(ctx context.Context, o computer.Owner, id MemberIde
 	}
 	m.mu.Lock()
 	if m.turns[id].turn == t.turn {
-		status := m.device.Status(t.turn)
+		d := m.device
+		if t.capability.Access == "browser" {
+			d = m.web
+		} else if t.capability.Access == "full" {
+			d = m.combined
+		}
+		status := d.Status(t.turn)
 		switch status.Reason {
 		case "declined", "accessibility", "screen_recording", "locked", "device_unavailable":
 			m.last[id] = status

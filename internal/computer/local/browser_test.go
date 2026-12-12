@@ -1,0 +1,153 @@
+//go:build darwin || linux
+
+package local
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-aie/teamx/internal/computer"
+	"github.com/go-aie/teamx/internal/computer/browser"
+	"github.com/go-aie/teamx/internal/persistence"
+)
+
+func TestComputerBrowserReceipts(t *testing.T) {
+	if root := os.Getenv("TEAMX_TEST_BROWSER_BUSY_ROOT"); root != "" {
+		d := &Device{root: root}
+		if s := d.Status(nil); s.Reason != "busy" {
+			t.Fatal("desktop lock escaped across processes", s)
+		}
+		return
+	}
+	for _, mode := range []string{"deny", "stop", "disconnect", "unknown", "readonly", "locked"} {
+		t.Run(mode, func(t *testing.T) {
+			dir, err := os.MkdirTemp("/tmp", "worktab-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer os.RemoveAll(dir)
+			inst := browser.Installation{Dir: dir, Hosts: filepath.Join(dir, "profile"), Binary: "/usr/bin/true"}
+			if err = inst.Install(); err != nil || !inst.Installed() {
+				t.Fatal(err)
+			}
+			d := &Device{root: t.TempDir(), contract: browser.Contract(), worktab: &inst, writer: persistence.NewWriter(persistence.DefaultOperations()), monitor: func(*Turn) bool { return mode != "locked" }}
+			turn := begin(t, d, "space")
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			q := computer.Call{Scope: turn.scope, ID: "open", Tool: "browser_open", Arguments: json.RawMessage(`{"url":"https://example.org/search"}`), ContractDigest: d.contract.Digest}
+			if mode == "locked" {
+				if _, err = turn.Call(ctx, q); !computer.Is(err, computer.Unavailable) {
+					t.Fatal(err)
+				}
+				return
+			}
+			results := make(chan error, 1)
+			go func() { _, err := turn.Call(ctx, q); results <- err }()
+			var conn net.Conn
+			for ctx.Err() == nil {
+				conn, err = net.Dial("unix", filepath.Join(dir, "service.sock"))
+				if err == nil {
+					break
+				}
+				time.Sleep(time.Millisecond * 10)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
+			in, out := json.NewDecoder(conn), json.NewEncoder(conn)
+			var req map[string]any
+			if in.Decode(&req) != nil || req["site"] != "https://example.org" || !strings.Contains(req["request"].(string), "space") {
+				t.Fatal(req)
+			}
+			if mode == "deny" {
+				conn.Close()
+				if err = <-results; !computer.Is(err, computer.Disabled) {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err = out.Encode(map[string]any{"event": "ready", "grant": strings.Repeat("a", 36), "site": req["site"], "write": mode != "readonly"}); err != nil {
+				t.Fatal(err)
+			}
+			if in.Decode(&req) != nil || req["op"] != "open" {
+				t.Fatal(req)
+			}
+			if err = out.Encode(map[string]any{"seq": 1, "ok": true}); err != nil {
+				t.Fatal(err)
+			}
+			if err = <-results; err != nil {
+				t.Fatal(err)
+			}
+			if _, err = turn.Call(ctx, q); !computer.Is(err, computer.Stale) {
+				t.Fatal(err)
+			}
+			other := q
+			other.ID = "other-space"
+			if _, err = begin(t, d, "other").Call(ctx, other); !computer.Is(err, computer.Busy) {
+				t.Fatal(err)
+			}
+			if s := d.Status(nil); s.Reason != "busy" {
+				t.Fatal(s)
+			}
+			q.Tool, q.ID, q.Arguments = "browser_input", "write", json.RawMessage(`{"ref":"a","text":"private"}`)
+			switch mode {
+			case "readonly":
+				if _, err = turn.Call(ctx, q); !computer.Is(err, computer.Disabled) {
+					t.Fatal(err)
+				}
+			case "stop":
+				exe, err := os.Executable()
+				if err != nil {
+					t.Fatal(err)
+				}
+				cmd := exec.CommandContext(ctx, exe, "-test.run=^TestComputerBrowserReceipts$")
+				cmd.Env = append(os.Environ(), "TEAMX_TEST_BROWSER_BUSY_ROOT="+d.root)
+				if data, err := cmd.CombinedOutput(); err != nil {
+					t.Fatal(err, string(data))
+				}
+				if err = EmergencyStop(d.root); err != nil {
+					t.Fatal(err)
+				}
+			case "disconnect":
+				conn.Close()
+			case "unknown":
+				go func() { _, err := turn.Call(ctx, q); results <- err }()
+				if in.Decode(&req) != nil || req["op"] != "input" {
+					t.Fatal(req)
+				}
+				conn.Close()
+				if err = <-results; !computer.Is(err, computer.Unknown) {
+					t.Fatal(err)
+				}
+			}
+			if mode == "readonly" {
+				turn.cancel()
+			}
+			select {
+			case <-turn.done:
+			case <-ctx.Done():
+				t.Fatal("lease not released")
+			}
+			if _, err = turn.Call(ctx, q); !computer.Is(err, computer.Stale) {
+				t.Fatal(err)
+			}
+			if mode == "unknown" {
+				if !d.Status(nil).Unknown || d.Recover(func() bool { return true }) != nil {
+					t.Fatal("review barrier")
+				}
+				if _, err = begin(t, d, "space").Call(ctx, q); !computer.Is(err, computer.Unknown) {
+					t.Fatal("replay", err)
+				}
+			}
+		})
+	}
+}

@@ -1,0 +1,217 @@
+import {workPage} from "./page.mjs";
+
+const host = "com.teamx.worktab";
+const permission = site => {
+  const url = new URL(site);
+  if (url.hostname.includes("*") || site !== url.origin || (url.protocol !== "https:" && !(url.protocol === "http:" && url.hostname === "127.0.0.1" && url.port))) throw Error();
+  return {origins: [url.protocol + "//" + url.hostname + "/*"]};
+};
+let current;
+let reason;
+
+function stop(turn, message = "已停止，请重新授权。") {
+  if (!turn || current !== turn) return;
+  current = undefined;
+  reason = message;
+  turn.abort?.abort();
+ if (turn.downloadId !== undefined) chrome.downloads.cancel(turn.downloadId).catch(() => {});
+ turn.port.disconnect();
+  chrome.runtime.sendMessage({action: "refresh"}).catch(() => {});
+}
+
+function status() {
+  if (!current) return {reason};
+  const {site, write, download, paused, request, pending} = current;
+  return {site, write, download, paused, request, pending, grant:current.grant, waiting: !site, reason: pending ? "请核对成员和站点。" : "等待本机请求…"};
+}
+
+async function control({action, site, write, download, windowId, grant}) {
+  if (action === "connect" && !current) {
+    const port = chrome.runtime.connectNative(host);
+    const turn = current = {port, windowId, paused:false, grant:crypto.randomUUID(), seq:0, refs:new Set()};
+    port.onDisconnect.addListener(() => {
+      void chrome.runtime.lastError;
+      stop(turn, "未收到请求或连接已断开。请在助理申请时连接。");
+    });
+    port.onMessage.addListener(message => {
+      if (turn !== current) return;
+      if (turn.site) return dispatch(turn, message);
+      try {
+        if (turn.pending || !message.request) throw Error();
+        permission(message.site);
+        turn.pending = message.site;
+        turn.request = message.request;
+        chrome.runtime.sendMessage({action:"refresh"}).catch(() => {});
+      } catch { stop(turn); }
+    });
+  } else if (action !== "status" && grant !== current?.grant) {
+    return status();
+  } else if (action === "start" && current?.pending && current.pending === site) {
+    const turn = current;
+    const win = await chrome.windows.get(windowId);
+    if (win.incognito || win.type !== "normal" || !win.focused || turn.windowId !== windowId ||
+        !await chrome.permissions.contains(permission(site)) || turn !== current || turn.site) {
+      stop(turn);
+      return status();
+    }
+    Object.assign(turn, {site, pending:undefined, write:write === true, download:download === true});
+    turn.port.postMessage({event:"ready", grant:turn.grant, site, write:turn.write, download:turn.download});
+  } else if (action === "stop") {
+    stop(current);
+  } else if (current && (action === "pause" || action === "resume")) {
+    if (current.busy) {
+      stop(current, "已断开，操作结果需核对。");
+    } else if (current.paused !== (action === "pause")) {
+      current.paused = action === "pause";
+      current.refs.clear();
+      current.port.postMessage({event: action});
+    }
+  }
+  return status();
+}
+
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL("control.html")) return;
+  control(message).then(reply, () => reply({reason: "请重新连接并核对窗口和站点权限。"}));
+  return true;
+});
+
+chrome.permissions.onRemoved.addListener(() => stop(current));
+chrome.windows.onRemoved.addListener(id => {
+  if (current?.windowId === id) stop(current);
+});
+function lost(id) {
+  if (current?.tabId === id) stop(current);
+}
+chrome.tabs.onRemoved.addListener(lost);
+chrome.tabs.onDetached.addListener(lost);
+chrome.tabs.onReplaced.addListener((added, removed) => lost(removed));
+chrome.tabs.onCreated.addListener(tab => {
+  // A background window.open can report the active tab as its opener.
+  // With no browsing-history permission, any additional tab is ambiguous.
+  if (current?.tabId !== undefined && current.tabId !== tab.id) stop(current);
+});
+chrome.tabs.onUpdated.addListener((id, change) => {
+  if (current?.tabId !== id) return;
+  if ((change.url && change.url !== current.url) || change.discarded ||
+      (current.documentId && change.status === "loading")) stop(current);
+});
+
+function check(turn) {
+  if (turn !== current || turn.paused) throw Error();
+}
+
+async function verify(turn) {
+  const tab = await chrome.tabs.get(turn.tabId);
+  if (tab.windowId !== turn.windowId || tab.discarded || tab.pendingUrl ||
+      tab.status !== "complete" || tab.url !== turn.url) throw Error();
+  check(turn);
+}
+
+async function open(turn, url) {
+  check(turn);
+  const tab = await chrome.tabs.create({windowId: turn.windowId, index: 2147483647, active: false, url});
+  if (tab.active || tab.windowId !== turn.windowId || !Number.isInteger(tab.id)) throw Error();
+  turn.tabId = tab.id;
+  turn.url = url;
+  for (let i = 0; i < 150; i++) {
+    check(turn);
+    const page = await chrome.tabs.get(tab.id);
+    if (page.status === "complete" && !page.pendingUrl) return;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  throw Error();
+}
+
+async function execute(turn, {op, url, ref, text}) {
+  if (!await chrome.permissions.contains(permission(turn.site))) throw Error();
+  if (op === "open") {
+    const target = URL.parse(url);
+    if (turn.tabId !== undefined || !target || target.origin !== turn.site ||
+        target.username || target.password) return {error: "denied"};
+    await open(turn, target.href);
+  } else if (!turn.documentId) {
+    return {error: "not_open"};
+  } else if (op !== "read") {
+    if (op === "download" ? !turn.download : !turn.write) return {error: "read_only"};
+    if (!turn.refs.has(ref)) return {error: "observe_again"};
+  }
+  await verify(turn);
+  turn.refs.clear();
+  const target = {tabId: turn.tabId};
+  if (turn.documentId) target.documentIds = [turn.documentId];
+  check(turn);
+  const [frame] = await chrome.scripting.executeScript({
+    target, world: "ISOLATED", func: workPage, args: [turn.url, op, ref ?? null, text ?? null],
+  });
+  if (frame?.frameId !== 0 || !frame.documentId || !frame.result ||
+      (turn.documentId && turn.documentId !== frame.documentId)) throw Error();
+  turn.documentId = frame.documentId;
+  await verify(turn);
+  for (const element of frame.result.controls || []) turn.refs.add(element.ref);
+  if (op === "download" && frame.result.ok) return downloadFile(turn, frame.result.download);
+ return frame.result;
+}
+
+// Only this turn's newly issued download ID can be queried or cancelled.
+async function downloadFile(turn, link) {
+  if (!turn.download || !link || !/^[a-zA-Z0-9_.-]{1,80}\.(txt|csv|pdf|xlsx)$/i.test(link.name) || !await chrome.permissions.contains({permissions:["downloads"]})) throw Error();
+  const url = new URL(link.url);
+  if (url.origin !== turn.site || url.username || url.password) throw Error();
+  turn.abort = new AbortController();
+  const response = await fetch(url.href, {credentials:"include", redirect:"error", signal:turn.abort.signal});
+  if (!response.ok || !response.body) throw Error();
+  const reader = response.body.getReader(), chunks = [];
+  let bytes = 0;
+  for (;;) {
+    check(turn);
+    const {value, done} = await reader.read();
+    if (done) break;
+    bytes += value.length;
+    if (bytes > 5 * 1024 * 1024) { await reader.cancel(); throw Error(); }
+    for (let i=0; i<value.length; i+=8192) chunks.push(String.fromCharCode(...value.subarray(i,i+8192)));
+  }
+  if (!bytes) throw Error();
+  await verify(turn);
+  const id = await chrome.downloads.download({url:"data:application/octet-stream;base64,"+btoa(chunks.join("")), filename:"TeamX/"+crypto.randomUUID()+"-"+link.name, saveAs:false, conflictAction:"uniquify"});
+  turn.downloadId = id;
+  if (turn !== current) { await chrome.downloads.cancel(id).catch(() => {}); throw Error(); }
+  for (let i=0; i<160; i++) {
+    check(turn);
+    const [item] = await chrome.downloads.search({id});
+    if (!item || item.state === "interrupted") throw Error();
+    if (item.state === "complete") {
+      await verify(turn);
+      turn.downloadId = undefined;
+      return {ok:true, download:{path:item.filename, bytes}};
+    }
+    await new Promise(resolve => setTimeout(resolve,50));
+  }
+  throw Error();
+}
+
+// Commands name an operation, never a tab, window, selector or script.
+// One outstanding call per port. A lost reply is never replayed.
+const fields = new Map([["open", ["url"]], ["read", []], ["input", ["ref", "text"]], ["click", ["ref"]], ["download", ["ref"]]]);
+function valid(message) {
+  const args = fields.get(message.op);
+  return args && Object.keys(message).length === args.length + 3 &&
+    args.every(key => typeof message[key] === "string" && message[key].length <= 2048);
+}
+
+async function dispatch(turn, message) {
+  if (turn !== current) return;
+  if (turn.busy || message?.grant !== turn.grant || message.seq !== ++turn.seq) return stop(turn);
+  turn.busy = true;
+  const timer = setTimeout(() => stop(turn, "操作超时，请核对结果。"), 10000);
+  try {
+    const result = turn.paused ? {error: "paused"} :
+      valid(message) ? await execute(turn, message) : {error: "denied"};
+    if (turn === current) turn.port.postMessage({seq: turn.seq, ...result});
+  } catch {
+    stop(turn, "目标已失效，请核对操作结果。");
+  } finally {
+    clearTimeout(timer);
+    turn.busy = false;
+  }
+}

@@ -1,4 +1,9 @@
 const reasons = {
+  browser_install:"请安装 Chrome 扩展并在私聊中选择仅浏览器。",
+  browser_waiting:"等待网页任务。助理申请时，点击 Chrome 的 TeamX 工作页扩展确认。",
+  browser_confirming:"请在目标窗口点击 TeamX 工作页扩展，查看请求并核对站点。",
+  browser_paused:"你已接手。请在 Chrome 扩展中归还，归还后需重新读取页面。",
+  browser_running:"工作页正在操作，可在扩展中接手或停止。",
   disabled:"访问已关闭。启用后请在私聊成员档案中选择这台 Mac。",
   invalid:"授权记录异常，已暂停访问。请检查这台 Mac 的 TeamX 配置。",
   locked:"请在目标 Mac 登录并解锁桌面，确认 TeamX 控件可用后重新发起。",

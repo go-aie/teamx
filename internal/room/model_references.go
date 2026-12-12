@@ -384,6 +384,7 @@ func equalWorkspaceRoomConfig(a, b managedRoomConfig) bool {
 			v.Members[i].ComputerEnabled = false
 			v.Members[i].ComputerTarget = ""
 			v.Members[i].ComputerDeviceID = ""
+			v.Members[i].ComputerAccess = ""
 			v.Members[i].ComputerSettingsVersion = 0
 		}
 		for i := range v.Members {

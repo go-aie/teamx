@@ -17,15 +17,17 @@ import (
 // A capability is a Session fact, separate from both the model and the mutable
 // member preference. Transport credentials and screen epochs are not capabilities.
 type computerCapability struct {
-	Target               string `json:"target,omitempty"`
-	DeviceID             string `json:"device_id,omitempty"`
-	AuthorizationVersion uint64 `json:"authorization_version,omitempty"`
-	Enabled              bool   `json:"enabled"`
-	ComputerID           string `json:"computer_id,omitempty"`
-	Provider             string `json:"provider,omitempty"`
-	InstanceID           string `json:"instance_id,omitempty"`
-	ContractDigest       string `json:"tool_contract_digest,omitempty"`
-	Images               bool   `json:"images,omitempty"`
+	Target                 string `json:"target,omitempty"`
+	Access                 string `json:"access,omitempty"`
+	BrowserSettingsVersion uint64 `json:"browser_settings_version,omitempty"`
+	DeviceID               string `json:"device_id,omitempty"`
+	AuthorizationVersion   uint64 `json:"authorization_version,omitempty"`
+	Enabled                bool   `json:"enabled"`
+	ComputerID             string `json:"computer_id,omitempty"`
+	Provider               string `json:"provider,omitempty"`
+	InstanceID             string `json:"instance_id,omitempty"`
+	ContractDigest         string `json:"tool_contract_digest,omitempty"`
+	Images                 bool   `json:"images,omitempty"`
 }
 
 func (c computerCapability) digest() string {
@@ -208,6 +210,7 @@ func (b dshBackend) computerMembers() *computerMembers {
 // member record, without editing model or role configuration.
 type computerMemberPreferences struct {
 	Target   string `json:"computer_target,omitempty"`
+	Access   string `json:"computer_access,omitempty"`
 	DeviceID string `json:"computer_device_id,omitempty"`
 	MemberIdentity
 	Enabled         bool   `json:"computer_enabled"`
@@ -261,7 +264,7 @@ func (x *computerMembers) preference(id MemberIdentity, dir string) (managedMemb
 	if pref.MemberIdentity != id {
 		return managedMember{}, ErrIdentity
 	}
-	return managedMember{MemberState: *live, ComputerEnabled: pref.Enabled, ComputerTarget: pref.Target, ComputerDeviceID: pref.DeviceID, ComputerSettingsVersion: pref.SettingsVersion}, nil
+	return managedMember{MemberState: *live, ComputerEnabled: pref.Enabled, ComputerTarget: pref.Target, ComputerAccess: pref.Access, ComputerDeviceID: pref.DeviceID, ComputerSettingsVersion: pref.SettingsVersion}, nil
 }
 func (x *computerMembers) roomPreferences(dir string, id RoomIdentity) ([]managedMember, error) {
 	state, err := readPublishedRoom(dir, id)
@@ -288,13 +291,19 @@ func (x *computerMembers) desired(id MemberIdentity, dir string, images bool) (c
 	if err != nil {
 		return computerCapability{}, err
 	}
+	if !validComputerAccess(m.ComputerTarget, m.ComputerAccess) {
+		return computerCapability{}, ErrInvalid
+	}
 	target, err := memberComputerTarget(m.ComputerTarget, m.ComputerDeviceID, m.ComputerEnabled)
 	if err != nil {
 		return computerCapability{}, err
 	}
 	if target == "local" {
-		cap, err := x.localCapability(id, dir, m.ComputerDeviceID, images)
-		if s := x.connection.localSettings(); s != nil && (computer.Is(err, computer.Disabled) || err == nil && cap.Enabled && !s.selected(id, m.ComputerSettingsVersion, cap.AuthorizationVersion)) {
+		cap, err := x.localCapability(id, dir, m.ComputerDeviceID, images, m.ComputerAccess)
+		if cap.Access != "" {
+			cap.BrowserSettingsVersion = m.ComputerSettingsVersion
+		}
+		if s := x.connection.localSettings(); s != nil && (computer.Is(err, computer.Disabled) || err == nil && cap.Enabled && !s.selected(id, m.ComputerSettingsVersion, cap.AuthorizationVersion, cap.Access)) {
 			return computerCapability{}, nil
 		}
 		return cap, err
@@ -320,7 +329,7 @@ func (x *computerMembers) prepareModel(ctx context.Context, opts SessionOptions,
 		return desired, err
 	}
 	// C6 verified only this model with screenshots. Leave AIO untouched.
-	if desired.Target == "local" && model != "deepseek-v4.1-flash-1017" {
+	if desired.Target == "local" && desired.Access != "browser" && model != "deepseek-v4.1-flash-1017" {
 		desired = computerCapability{}
 	}
 	if recover {
@@ -334,7 +343,7 @@ func (x *computerMembers) prepareModel(ctx context.Context, opts SessionOptions,
 		return frozen, nil
 	}
 	if desired.Target == "local" {
-		grant, err := x.local.Grant(x.connection.owner, opts.MemberIdentity)
+		grant, err := x.local.Grant(x.connection.owner, opts.MemberIdentity, desired.Access)
 		if err != nil {
 			return desired, err
 		}

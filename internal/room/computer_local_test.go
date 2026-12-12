@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/computer"
+	"github.com/go-aie/teamx/internal/computer/browser"
 )
 
 // A fake device exercises TeamX's real preference, Session and HTTP MCP paths.
@@ -38,14 +39,14 @@ func newFakeLocalComputer(t *testing.T, x *computerMembers, id MemberIdentity) *
 	x.local = f
 	return f
 }
-func (f *fakeLocalComputer) Grant(owner computer.Owner, member MemberIdentity) (localComputerGrant, error) {
+func (f *fakeLocalComputer) Grant(owner computer.Owner, member MemberIdentity, access string) (localComputerGrant, error) {
 	if owner != f.owner || member != f.member {
 		return localComputerGrant{}, ErrIdentity
 	}
 	return f.grant, nil
 }
 func (f *fakeLocalComputer) Begin(_ context.Context, owner computer.Owner, member MemberIdentity, scope computer.Scope, cap computerCapability) error {
-	if _, err := f.Grant(owner, member); err != nil {
+	if _, err := f.Grant(owner, member, cap.Access); err != nil {
 		return err
 	}
 	if f.scopes[scope] {
@@ -55,7 +56,7 @@ func (f *fakeLocalComputer) Begin(_ context.Context, owner computer.Owner, membe
 	return nil
 }
 func (f *fakeLocalComputer) Call(_ context.Context, owner computer.Owner, member MemberIdentity, cap computerCapability, call computer.Call) (json.RawMessage, error) {
-	if _, err := f.Grant(owner, member); err != nil {
+	if _, err := f.Grant(owner, member, cap.Access); err != nil {
 		return nil, err
 	}
 	if !f.scopes[call.Scope] {
@@ -79,11 +80,19 @@ func (f *fakeLocalComputer) Settle(_ context.Context, owner computer.Owner, memb
 
 func requestComputerTarget(t *testing.T, x *computerMembers, id MemberIdentity, target, device string) memberComputerChange {
 	t.Helper()
+	return changeComputerTarget(t, x, id, target, device, "", nil)
+}
+func requestBrowserTarget(t *testing.T, x *computerMembers, id MemberIdentity, device string, version uint64) memberComputerChange {
+	t.Helper()
+	return changeComputerTarget(t, x, id, "local", device, "browser", &version)
+}
+func changeComputerTarget(t *testing.T, x *computerMembers, id MemberIdentity, target, device, access string, grant *uint64) memberComputerChange {
+	t.Helper()
 	m, err := x.preference(id, x.memberDirectory(id))
 	if err != nil {
 		t.Fatal(err)
 	}
-	op, err := x.request(memberComputerInput{MemberIdentity: id, Caller: Caller{Author: Author{Kind: "human", ID: x.connection.owner.OwnerID}}, ServiceEpoch: x.connection.service.ServiceEpoch, ExpectedVersion: m.ComputerSettingsVersion, OperationID: newComputerID(), Target: target, DeviceID: device}, x.connection.owner.OwnerID)
+	op, err := x.request(memberComputerInput{MemberIdentity: id, Caller: Caller{Author: Author{Kind: "human", ID: x.connection.owner.OwnerID}}, ServiceEpoch: x.connection.service.ServiceEpoch, ExpectedVersion: m.ComputerSettingsVersion, OperationID: newComputerID(), Target: target, DeviceID: device, Access: access, ExpectedGrant: grant}, x.connection.owner.OwnerID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +411,7 @@ func TestComputerLocalManagedRotationAndAIOPreservation(t *testing.T) {
 func TestComputerLocalRejectsSharedRoomAndMissingGrant(t *testing.T) {
 	f := newComputerAgentFixture(t, "aio", "native_action")
 	newFakeLocalComputer(t, f.x, f.opts.MemberIdentity)
-	_, err := f.x.localCapability(f.opts.MemberIdentity, f.h.store.dir, "test-mac", true)
+	_, err := f.x.localCapability(f.opts.MemberIdentity, f.h.store.dir, "test-mac", true, "")
 	if !errors.Is(err, ErrRequest) {
 		t.Fatal("shared Room allowed Local", err)
 	}
@@ -541,5 +550,151 @@ func TestComputerLocalPreferenceOperationRecovery(t *testing.T) {
 	input.Target = "aio"
 	if _, err := recovered.request(input, "owner"); !errors.Is(err, ErrConflict) {
 		t.Fatal("same operation accepted different target", err)
+	}
+}
+
+func TestComputerBrowserOnlySession(t *testing.T) {
+	f, fake := localComputerFixture(t)
+	id := f.opts.MemberIdentity
+	gen := f.input.execution.Generation
+	fake.grant.Contract = browser.Contract()
+	v := fake.grant.Version
+	input := memberComputerInput{MemberIdentity: id, Caller: Caller{Author: Author{Kind: "human", ID: f.c.owner.OwnerID}}, ServiceEpoch: f.c.service.ServiceEpoch, ExpectedVersion: 1, OperationID: newComputerID(), Target: "local", DeviceID: "test-mac", Access: "browser"}
+	if _, err := f.x.request(input, f.c.owner.OwnerID); !errors.Is(err, ErrConflict) {
+		t.Fatal("missing grant", err)
+	}
+	stale := v + 1
+	input.ExpectedGrant = &stale
+	if _, err := f.x.request(input, f.c.owner.OwnerID); !errors.Is(err, ErrConflict) {
+		t.Fatal("stale grant", err)
+	}
+	op := requestBrowserTarget(t, f.x, id, "test-mac", v)
+	if !op.Rotate || len(fake.scopes) != 0 {
+		t.Fatal("desktop not settled")
+	}
+	if _, err := f.x.prepareModel(t.Context(), f.opts, gen, true, true, "deepseek-v4.1-flash-1017"); !computer.Is(err, computer.ContractMismatch) {
+		t.Fatal("recovered old desktop", err)
+	}
+	cap, err := f.x.prepareModel(t.Context(), f.opts, gen, false, false, "text-only")
+	if err != nil || !cap.Enabled || cap.Images || cap.Access != "browser" {
+		t.Fatal(cap, err)
+	}
+	if err = f.x.beginTurn(t.Context(), f.opts, gen, 1, cap); err != nil {
+		t.Fatal(err)
+	}
+	names := computerToolNames(t, f.request(t, f.token, "list", "tools/list", "", nil))
+	for _, key := range []string{"computer_status", "browser_open", "browser_read", "browser_input", "browser_click"} {
+		if names[key] == nil {
+			t.Fatal(key)
+		}
+	}
+	for _, key := range []string{"cua_get_api_reference", "cua_run_code", "cua_reset"} {
+		if names[key] != nil {
+			t.Fatal(key)
+		}
+		out := f.request(t, f.token, key, "tools/call", key, map[string]any{})
+		if !strings.Contains(string(out["result"]), `"isError":true`) || len(fake.calls) != 0 {
+			t.Fatal(out)
+		}
+	}
+	input.Access = ""
+	input.ExpectedVersion = 2
+	input.ExpectedGrant = nil
+	if _, err = f.x.request(input, f.c.owner.OwnerID); !errors.Is(err, ErrConflict) {
+		t.Fatal("legacy overwrite", err)
+	}
+	fake.grant.Available = false
+	if c, e := f.x.desired(id, f.h.store.dir, false); e != nil || c != cap {
+		t.Fatal("offline changed capability", c, e)
+	}
+	f.request(t, f.token, "offline", "tools/call", "browser_read", map[string]any{})
+	if len(fake.calls) != 0 {
+		t.Fatal("offline dispatch")
+	}
+	fake.grant.Available = true
+	f.request(t, f.token, "open", "tools/call", "browser_open", map[string]any{"url": "https://example.org/"})
+	if len(fake.calls) != 1 {
+		t.Fatal("missing dispatch")
+	}
+	changeComputerTarget(t, f.x, id, "off", "", "", &v)
+	requestBrowserTarget(t, f.x, id, "test-mac", v)
+	if _, err = f.x.prepareModel(t.Context(), f.opts, gen, false, true, "text-only"); !computer.Is(err, computer.ContractMismatch) {
+		t.Fatal("restored old browser session", err)
+	}
+}
+
+func TestComputerCombinedSession(t *testing.T) {
+	f, fake := localComputerFixture(t)
+	native := fake.grant.Contract
+	combined, err := browser.WithDesktop(native)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.grant.Contract = combined
+	id, gen := f.opts.MemberIdentity, f.input.execution.Generation
+	v := fake.grant.Version
+	input := memberComputerInput{MemberIdentity: id, Caller: Caller{Author: Author{Kind: "human", ID: f.c.owner.OwnerID}}, ServiceEpoch: f.c.service.ServiceEpoch, ExpectedVersion: 1, OperationID: newComputerID(), Target: "local", DeviceID: "test-mac", Access: "full"}
+	if _, err = f.x.request(input, f.c.owner.OwnerID); !errors.Is(err, ErrConflict) {
+		t.Fatal("missing grant accepted", err)
+	}
+	changeComputerTarget(t, f.x, id, "local", "test-mac", "full", &v)
+	if _, err = f.x.prepareModel(t.Context(), f.opts, gen, true, true, "deepseek-v4.1-flash-1017"); !computer.Is(err, computer.ContractMismatch) {
+		t.Fatal("old desktop Session recovered", err)
+	}
+	cap, err := f.x.prepareModel(t.Context(), f.opts, gen, true, false, "deepseek-v4.1-flash-1017")
+	if err != nil || !cap.Enabled || cap.Access != "full" || cap.BrowserSettingsVersion != 2 {
+		t.Fatal(cap, err)
+	}
+	if err = f.x.beginTurn(t.Context(), f.opts, gen, 1, cap); err != nil {
+		t.Fatal(err)
+	}
+	names := computerToolNames(t, f.request(t, f.token, "full-list", "tools/list", "", nil))
+	for _, tool := range combined.Tools {
+		if names[tool.Name] == nil {
+			t.Fatal("missing combined tool", tool.Name)
+		}
+	}
+	for _, tool := range []string{"browser_open", "cua_run_code"} {
+		out := f.request(t, f.token, tool, "tools/call", tool, map[string]any{})
+		if strings.Contains(string(out["result"]), `"isError":true`) {
+			t.Fatal(out)
+		}
+	}
+	if len(fake.calls) != 2 {
+		t.Fatal("dispatch count", len(fake.calls))
+	}
+	fake.grant.Available = false
+	if actual, err := f.x.desired(id, f.h.store.dir, true); err != nil || actual != cap {
+		t.Fatal("offline changed tools", actual, err)
+	}
+	fake.grant.Available = true
+	fake.grant.Contract = browser.Contract()
+	requestBrowserTarget(t, f.x, id, "test-mac", v)
+	if len(fake.scopes) != 0 {
+		t.Fatal("combined turn not settled")
+	}
+	out := f.request(t, f.token, "late-desktop", "tools/call", "cua_run_code", map[string]any{})
+	if !strings.Contains(string(out["result"]), `"isError":true`) || len(fake.calls) != 2 {
+		t.Fatal("late desktop dispatch", out)
+	}
+	fake.grant.Contract = combined
+	changeComputerTarget(t, f.x, id, "local", "test-mac", "full", &v)
+	if _, err = f.x.prepareModel(t.Context(), f.opts, gen, true, true, "deepseek-v4.1-flash-1017"); !computer.Is(err, computer.ContractMismatch) {
+		t.Fatal("restored stale full session", err)
+	}
+	// A forged browser definition or extra tool cannot enter the combined catalog.
+	forged := combined.Clone()
+	for i := range forged.Tools {
+		if forged.Tools[i].Name == "browser_open" {
+			forged.Tools[i].Definition = json.RawMessage(`{"name":"browser_open","inputSchema":{"type":"object"}}`)
+		}
+	}
+	forged, err = computer.NewContract("local", forged.Versions, forged.Tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.grant.Contract = forged
+	if _, err = f.x.localCapability(id, f.h.store.dir, "test-mac", true, "full"); !errors.Is(err, ErrInvalid) {
+		t.Fatal("forged browser contract", err)
 	}
 }

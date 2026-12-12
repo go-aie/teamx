@@ -118,6 +118,7 @@ type roomCreateRequest struct {
 // Freeze member roles and runtime configuration. Inherited credentials stay outside room data.
 type managedMember struct {
 	ComputerTarget          string `json:"computer_target,omitempty"`
+	ComputerAccess          string `json:"computer_access,omitempty"`
 	ComputerDeviceID        string `json:"computer_device_id,omitempty"`
 	ComputerEnabled         bool   `json:"computer_enabled,omitempty"`
 	ComputerSettingsVersion uint64 `json:"computer_settings_version,omitempty"`
@@ -514,7 +515,7 @@ func validateInitialization(e roomIndexEntry, init roomInitialization, catalogs 
 		snapshot.InputLog = &roomLogRoot{Version: 1}
 	}
 	for _, member := range c.Members {
-		if _, err := memberComputerTarget(member.ComputerTarget, member.ComputerDeviceID, member.ComputerEnabled); err != nil || member.ComputerTarget == "local" && !c.IsDirect {
+		if _, err := memberComputerTarget(member.ComputerTarget, member.ComputerDeviceID, member.ComputerEnabled); err != nil || !validComputerAccess(member.ComputerTarget, member.ComputerAccess) || member.ComputerTarget == "local" && !c.IsDirect {
 			return ErrInvalid
 		}
 		if member.ModelSelection != nil {

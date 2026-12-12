@@ -181,7 +181,7 @@ func (h *mcpHTTP) serveComputerMCP(w http.ResponseWriter, r *http.Request) bool 
 		status := map[string]any{"enabled": true, "available": !x.blocked(c.id), "message": "Your Computer uses an independent persistent screen. Reobserve after rebuild; never replay an unknown action."}
 		if cap.Target == "local" {
 			status["target"] = "local"
-			grant, err := x.local.Grant(x.connection.owner, c.id)
+			grant, err := x.local.Grant(x.connection.owner, c.id, cap.Access)
 			status["available"] = err == nil && grant.Available && !x.blocked(c.id)
 			status["reason"] = ""
 			if err != nil || !grant.Available {
@@ -193,6 +193,37 @@ func (h *mcpHTTP) serveComputerMCP(w http.ResponseWriter, r *http.Request) bool 
 			status["pending"] = x.memberPending(c.id) || grant.Pending
 			status["outcome_unknown"] = grant.Unknown
 			status["message"] = "This target is the user's Mac. Local confirmation is required before program execution; no persistent screen or remote takeover is provided."
+			status["desktop_available"] = cap.Access != "browser" && grant.Available
+			status["access"] = cap.Access
+			if cap.Access == "full" {
+				status["browser_available"] = grant.BrowserAvailable
+				status["browser_reason"] = "extension_confirmation_required"
+				if !grant.BrowserAvailable {
+					status["browser_reason"] = "browser_unavailable"
+				}
+				status["desktop_reason"] = "confirmation_required"
+				if settings, ok := x.local.(localSettings); ok && grant.Available {
+					permissions, e := settings.permissions(r.Context(), "permissions", grant.Version)
+					if e != nil || !permissions.Accessibility || !permissions.ScreenRecording {
+						status["desktop_available"] = false
+						reason := "device_unavailable"
+						if e == nil {
+							if !permissions.Accessibility {
+								reason = "accessibility"
+							} else {
+								reason = "screen_recording"
+							}
+						}
+						status["desktop_reason"] = reason
+					}
+				}
+				status["message"] = "Web tasks use browser_* with separate Chrome consent. Desktop tasks require Mac confirmation on first desktop operation. Stop both paths on browser failure; never fall back to CUA."
+			}
+			if cap.Access == "browser" {
+				status["access"] = "browser"
+				status["browser_available"] = grant.Available
+				status["message"] = "Chrome work tab only. browser_open requires approval in the Chrome extension for this turn. Never switch tools on failure."
+			}
 		}
 		if e := x.entry(c.id); e != nil && cap.Target != "local" {
 			e.mu.Lock()

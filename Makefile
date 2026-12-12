@@ -40,7 +40,10 @@ build:
 
 ifneq ($(filter build,$(MAKECMDGOALS)),)
 ifeq ($(shell go env GOHOSTOS GOHOSTARCH GOOS GOARCH),darwin arm64 darwin arm64)
-build: bin/teamx-mac-control
+build: bin/teamx-mac-control bin/teamx-worktab
+
+bin/teamx-worktab: internal/computer/browser/native/main.go
+	go build -o "$@" ./internal/computer/browser/native
 
 bin/teamx-mac-control: packaging/computer/local/Control.swift scripts/build-mac-control.sh
 	mkdir -p bin

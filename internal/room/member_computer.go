@@ -18,13 +18,15 @@ import (
 
 type memberComputerInput struct {
 	MemberIdentity
-	Caller          Caller `json:"caller"`
-	ServiceEpoch    string `json:"service_epoch"`
-	ExpectedVersion uint64 `json:"expected_version"`
-	OperationID     string `json:"operation_id"`
-	Enabled         bool   `json:"enabled"`
-	Target          string `json:"target,omitempty"`
-	DeviceID        string `json:"device_id,omitempty"`
+	Caller          Caller  `json:"caller"`
+	ServiceEpoch    string  `json:"service_epoch"`
+	ExpectedVersion uint64  `json:"expected_version"`
+	OperationID     string  `json:"operation_id"`
+	Enabled         bool    `json:"enabled"`
+	Target          string  `json:"target,omitempty"`
+	DeviceID        string  `json:"device_id,omitempty"`
+	Access          string  `json:"access,omitempty"`
+	ExpectedGrant   *uint64 `json:"expected_grant_version,omitempty"`
 	enabledPresent  bool
 }
 type memberComputerChange struct {
@@ -35,6 +37,7 @@ type memberComputerChange struct {
 	BeforeVersion uint64 `json:"before_version"`
 	Enabled       bool   `json:"enabled"`
 	Target        string `json:"target,omitempty"`
+	Access        string `json:"access,omitempty"`
 	GrantVersion  uint64 `json:"grant_version,omitempty"`
 	BeforeTarget  string `json:"before_target,omitempty"`
 	DeviceID      string `json:"device_id,omitempty"`
@@ -71,6 +74,9 @@ func (x *computerMembers) loadChanges() error {
 			return err
 		}
 		if !validRestartID(op.ID) || file.Name() != op.ID+".json" || !validRestartID(op.RotationID) || validateMemberHeader(formatVersion, op.MemberIdentity) != nil || !filepath.IsAbs(op.Directory) {
+			return ErrInvalid
+		}
+		if !validComputerAccess(op.Target, op.Access) {
 			return ErrInvalid
 		}
 		if _, err := memberComputerTarget(op.Target, op.DeviceID, op.Enabled); err != nil {
@@ -147,6 +153,9 @@ func (x *computerMembers) request(input memberComputerInput, owner string) (memb
 	if err != nil {
 		return memberComputerChange{}, err
 	}
+	if !validComputerAccess(target, input.Access) {
+		return memberComputerChange{}, ErrRequest
+	}
 	semantic := input
 	semantic.ServiceEpoch = ""
 	digest := computer.Hash(semantic)
@@ -209,19 +218,34 @@ func (x *computerMembers) request(input memberComputerInput, owner string) (memb
 	if m.ComputerSettingsVersion != input.ExpectedVersion {
 		return memberComputerChange{}, ErrConflict
 	}
+	if m.ComputerAccess != "" || input.Access != "" {
+		if input.ExpectedGrant == nil {
+			return memberComputerChange{}, ErrConflict
+		}
+		if target != "local" {
+			if s := x.connection.localSettings(); s != nil {
+				if v, e := s.grantVersion(); e != nil || v != *input.ExpectedGrant {
+					return memberComputerChange{}, ErrConflict
+				}
+			}
+		}
+	}
 	var grantVersion uint64
 	if target == "local" {
-		cap, err := x.localCapability(input.MemberIdentity, dir, input.DeviceID, true)
+		cap, err := x.localCapability(input.MemberIdentity, dir, input.DeviceID, true, input.Access)
 		grantVersion = cap.AuthorizationVersion
 		if err != nil {
 			return memberComputerChange{}, err
 		}
 	}
+	if target == "local" && input.ExpectedGrant != nil && *input.ExpectedGrant != grantVersion {
+		return memberComputerChange{}, ErrConflict
+	}
 	beforeTarget, err := memberComputerTarget(m.ComputerTarget, m.ComputerDeviceID, m.ComputerEnabled)
 	if err != nil {
 		return memberComputerChange{}, err
 	}
-	op := memberComputerChange{GrantVersion: grantVersion, MemberIdentity: input.MemberIdentity, ID: input.OperationID, Digest: digest, Directory: dir, BeforeVersion: m.ComputerSettingsVersion, Enabled: input.Enabled, Target: input.Target, BeforeTarget: beforeTarget, DeviceID: input.DeviceID, Rotate: m.ComputerTarget == "local" || target == "local" || c.current.Load().Enabled && m.ComputerEnabled != input.Enabled, RotationID: newComputerID(), Stage: "intent", Status: "applying"}
+	op := memberComputerChange{Access: input.Access, GrantVersion: grantVersion, MemberIdentity: input.MemberIdentity, ID: input.OperationID, Digest: digest, Directory: dir, BeforeVersion: m.ComputerSettingsVersion, Enabled: input.Enabled, Target: input.Target, BeforeTarget: beforeTarget, DeviceID: input.DeviceID, Rotate: m.ComputerTarget == "local" || target == "local" || c.current.Load().Enabled && m.ComputerEnabled != input.Enabled, RotationID: newComputerID(), Stage: "intent", Status: "applying"}
 	if sameComputerPreference(m, op) && target != "local" {
 		op.Stage = "done"
 		op.Status = "completed"
@@ -265,6 +289,7 @@ func (x *computerMembers) savePreference(op memberComputerChange) error {
 			saved.Members[i].ComputerEnabled = op.Enabled
 			saved.Members[i].ComputerTarget = op.Target
 			saved.Members[i].ComputerDeviceID = op.DeviceID
+			saved.Members[i].ComputerAccess = op.Access
 			saved.Members[i].ComputerSettingsVersion++
 			return x.connection.writer.Save(path, saved, maxPrivateFileBytes)
 		}
@@ -512,13 +537,15 @@ func serveMemberComputer(w http.ResponseWriter, r *http.Request, x *computerMemb
 	if r.Method == http.MethodPost {
 		var wire struct {
 			MemberIdentity
-			Caller          Caller `json:"caller"`
-			ServiceEpoch    string `json:"service_epoch"`
-			ExpectedVersion uint64 `json:"expected_version"`
-			OperationID     string `json:"operation_id"`
-			Enabled         *bool  `json:"enabled"`
-			Target          string `json:"target,omitempty"`
-			DeviceID        string `json:"device_id,omitempty"`
+			Caller          Caller  `json:"caller"`
+			ServiceEpoch    string  `json:"service_epoch"`
+			ExpectedVersion uint64  `json:"expected_version"`
+			OperationID     string  `json:"operation_id"`
+			Access          string  `json:"access,omitempty"`
+			ExpectedGrant   *uint64 `json:"expected_grant_version,omitempty"`
+			Enabled         *bool   `json:"enabled"`
+			Target          string  `json:"target,omitempty"`
+			DeviceID        string  `json:"device_id,omitempty"`
 		}
 		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 		d.DisallowUnknownFields()
@@ -526,7 +553,7 @@ func serveMemberComputer(w http.ResponseWriter, r *http.Request, x *computerMemb
 			writeAPIError(w, ErrRequest)
 			return
 		}
-		input := memberComputerInput{MemberIdentity: wire.MemberIdentity, Caller: wire.Caller, ServiceEpoch: wire.ServiceEpoch, ExpectedVersion: wire.ExpectedVersion, OperationID: wire.OperationID, Target: wire.Target, DeviceID: wire.DeviceID, enabledPresent: wire.Enabled != nil}
+		input := memberComputerInput{MemberIdentity: wire.MemberIdentity, Caller: wire.Caller, ServiceEpoch: wire.ServiceEpoch, ExpectedVersion: wire.ExpectedVersion, OperationID: wire.OperationID, Target: wire.Target, DeviceID: wire.DeviceID, Access: wire.Access, ExpectedGrant: wire.ExpectedGrant, enabledPresent: wire.Enabled != nil}
 		if wire.Enabled != nil {
 			input.Enabled = *wire.Enabled
 		}
@@ -562,6 +589,7 @@ func serveMemberComputer(w http.ResponseWriter, r *http.Request, x *computerMemb
 	}
 	view["target"] = target
 	view["device_id"] = member.ComputerDeviceID
+	view["access"] = member.ComputerAccess
 	if s := x.connection.localSettings(); s != nil {
 		if room, err := readPublishedRoom(x.memberDirectory(id), id.RoomIdentity); err == nil && room.IsDirect {
 			view["local"] = s.view(id)
@@ -776,5 +804,5 @@ func (x *computerMembers) saveMemberPreference(op memberComputerChange) error {
 	if member.ComputerSettingsVersion != op.BeforeVersion {
 		return ErrConflict
 	}
-	return x.connection.writer.Save(computerPreferencesPath(op.Directory, op.MemberIdentity), computerMemberPreferences{MemberIdentity: op.MemberIdentity, Enabled: op.Enabled, Target: op.Target, DeviceID: op.DeviceID, SettingsVersion: op.BeforeVersion + 1}, maxPrivateFileBytes)
+	return x.connection.writer.Save(computerPreferencesPath(op.Directory, op.MemberIdentity), computerMemberPreferences{MemberIdentity: op.MemberIdentity, Enabled: op.Enabled, Target: op.Target, DeviceID: op.DeviceID, Access: op.Access, SettingsVersion: op.BeforeVersion + 1}, maxPrivateFileBytes)
 }

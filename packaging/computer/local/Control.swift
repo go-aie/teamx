@@ -26,8 +26,13 @@ if mode == "confirm" {
 
 final class Stop: NSObject {
     @objc func stop() {
-        let root = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/TeamX/LocalComputer/STOP")
+        let root: URL
+        if let path = ProcessInfo.processInfo.environment["TEAMX_LOCAL_STOP_ROOT"], path.hasPrefix("/") {
+            root = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("STOP")
+        } else {
+            root = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/TeamX/LocalComputer/STOP")
+        }
         do { try Data().write(to: root, options: .atomic) } catch { NSSound.beep() }
         exit(1)
     }
@@ -54,6 +59,9 @@ panel.contentView?.addSubview(button)
 guard let frame = NSScreen.main?.visibleFrame else { exit(2) }
 panel.setFrameTopLeftPoint(NSPoint(x: frame.maxX - 406, y: frame.maxY - 12))
 panel.orderFrontRegardless()
+for event in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.screensDidSleepNotification] {
+    NSWorkspace.shared.notificationCenter.addObserver(forName: event, object: nil, queue: .main) { _ in exit(1) }
+}
 let parent = getppid()
 Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
     if getppid() != parent || !desktop() || !panel.isVisible { exit(1) }

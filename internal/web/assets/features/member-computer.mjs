@@ -6,9 +6,9 @@ export function createMemberComputer({env, runtime, current}) {
   const {request, window} = env;
   const {$, state} = runtime;
   let view, value, saving, reading, error = "", draft, timer;
-  const target = data => data.target || (data.computer_enabled ? "aio" : "off");
+  const target = data => data.target === "local" && ["browser","full"].includes(data.access) ? data.access : data.target || (data.computer_enabled ? "aio" : "off");
   const trigger = $("member-target"), menu = $("member-target-menu");
-  const names = {off:"关闭", aio:"Agent 的电脑", local:"我的 Mac"};
+  const names = {off:"关闭", aio:"Agent 的电脑", browser:"我的 Mac · 仅浏览器", local:"我的 Mac", full:"我的 Mac · 完整电脑"};
   const option = key => $("member-"+key+"-option");
   let opened = false, recovering;
   function position() {
@@ -38,15 +38,22 @@ export function createMemberComputer({env, runtime, current}) {
     trigger.setAttribute("aria-label", "选择电脑，"+(switching ? "待切换为" : "当前为")+names[choice]);
     for (const key of Object.keys(names)) option(key).setAttribute("aria-checked", String(key === choice));
     trigger.dataset.target = choice;
-    if (choice !== "off") $("member-target-icon").setAttribute("href", "#computer-"+choice+"-icon");
-    option("local").hidden = !local && selected !== "local";
+    if (choice !== "off") $("member-target-icon").setAttribute("href", "#computer-"+(["browser","full"].includes(choice)?"local":choice)+"-icon");
+    option("browser").hidden = !local?.browser && selected !== "browser";
+    option("browser").disabled = !local?.browser;
+    option("local").hidden = (!local || local.browser && local.combined) && selected !== "local";
+ option("full").hidden = !local?.combined && selected !== "full";
+ option("full").disabled = !local?.combined;
+    $("member-browser-help").hidden = !["browser","full"].includes(choice) || !local || selected === choice && !!local.browser_installed;
+    $("member-browser-install").disabled = busy;
     option("local").disabled = !local;
-    $("member-local-description").textContent = local ? local.name+" · 每回合需确认" : "这台 Mac 暂不可用";
+    $("member-local-description").textContent = local ? local.name+(local.browser ? " · 仅桌面，未连接浏览器" : " · 每回合需确认") : "这台 Mac 暂不可用";
     $("member-local-enable").hidden = !local || local.enabled;
     $("member-local-check").hidden = !local?.enabled;
     $("member-target-actions").hidden = !switching;
-    $("member-target-save").disabled = busy || !switching || choice === "local" && !local?.enabled;
-    const onMac = selected === "local" && local?.enabled;
+    $("member-target-save").disabled = busy || !switching || ["browser","full"].includes(choice) && !local?.browser_installed || choice === "local" && !local?.enabled;
+    $("member-target-save").textContent = choice === "browser" && !local?.enabled ? "启用仅浏览器并切换" : "确认切换";
+    const onMac = ["local","browser","full"].includes(selected) && local?.enabled;
     const stopped = local?.reason === "stopped";
     const unknown = local?.outcome_unknown || local?.reason === "recovery_required";
     $("member-local-stop").hidden = !onMac || stopped;
@@ -56,8 +63,11 @@ export function createMemberComputer({env, runtime, current}) {
     $("member-local-recover").hidden = !recover;
     $("member-local-warning").textContent = unknown ? "上次操作结果未知，请勿重复操作。" : "本机访问已停止。";
     let label = "";
-    if (choice === "local") {
-      if (!recover && (!local?.available || local.reason)) label = macStatus(local);
+    if (choice === "browser") {
+      if (!recover) label = selected === "browser" ? macStatus(local) : "无需辅助功能或屏幕录制。仅在授权窗口中新建工作页。";
+    } else if (choice === "local" || choice === "full") {
+ if (choice === "full") label = !local?.combined ? "完整电脑组合尚未开放，请选择仅浏览器或仅桌面。" : "网页使用专属工作页；桌面应用另行在 Mac 确认，可操作浏览器窗口。";
+      if (!recover && (!local?.available || local.reason)) label += macStatus(local);
       if (view.computerModel && view.computerModel !== "deepseek-v4.1-flash-1017") label += " 仅支持已启用图片的 deepseek-v4.1-flash-1017，请核对成员模型。";
     } else if (choice === "aio" && !value.global_enabled) label = "等待全局电脑连接启用";
     if (saving === view || value.status !== "completed") label = value.message || "正在应用电脑设置…";
@@ -83,7 +93,7 @@ export function createMemberComputer({env, runtime, current}) {
       const q = new URLSearchParams({room_id:v.room_id,room_instance:v.room_instance,agent_id:v.agent_id,membership_id:v.membership_id});
       const data=await request(`/v1/members/computer?${q}`);
       if (view===v && current(v)) {
-        if (draft && value && saving !== v && (data.computer_settings_version !== value.computer_settings_version || draft === "local" && !data.local?.enabled)) {
+        if (draft && value && saving !== v && (data.computer_settings_version !== value.computer_settings_version || data.local?.version !== value.local?.version || draft === "local" && !data.local?.enabled)) {
           draft=undefined; error="设置已变化，已刷新当前状态。";
         }
         value=data;
@@ -96,7 +106,7 @@ export function createMemberComputer({env, runtime, current}) {
     finally {
       if (reading===v) reading=undefined;
       if (view===v && v.refreshComputer) {v.refreshComputer=false; void refresh();}
-      else if (view===v && current(v) && value && (value.status !== "completed" || target(value)==="local")) timer=window.setTimeout?.(refresh,2000);
+      else if (view===v && current(v) && value && (value.status !== "completed" || ["local","browser","full"].includes(target(value)))) timer=window.setTimeout?.(refresh,2000);
     }
   }
   async function save(choice) {
@@ -106,18 +116,28 @@ export function createMemberComputer({env, runtime, current}) {
     const input={room_id:v.room_id,room_instance:v.room_instance,agent_id:v.agent_id,membership_id:v.membership_id,
       service_epoch:v.epoch || state.info?.service_epoch,caller:{kind:"human",id:state.operator},
       expected_version:value.computer_settings_version,operation_id,enabled:choice==="aio"};
-    if (value.target || value.local) input.target=choice;
-    if (choice==="local") input.device_id="mac";
+    if (value.target || value.local) input.target=["browser","full"].includes(choice)?"local":choice;
+    if (input.target==="local") input.device_id="mac";
+    if (["browser","full"].includes(choice)) input.access=choice;
+    if (value.local?.browser) input.expected_grant_version=value.local.version;
+    const snapshot = {installation_id:value.installation_id,local:value.local,service_epoch:input.service_epoch};
     v.computerOperation=operation_id; v.computerExpected=input.expected_version; v.computerRequested=choice;
     saving=v; error=""; draft=undefined; render();
-    try {await request("/v1/members/computer",input);}
+    try {
+      if (choice==="browser" && !snapshot.local.enabled) {
+        const local=await changeMac(request,state.operator,snapshot,"enable_browser");
+        if (!local.enabled || !local.browser_only || view!==v || !current(v)) return;
+        input.expected_grant_version=local.version;
+      }
+      await request("/v1/members/computer",input);
+    }
     catch(e) {if (view===v && current(v)) error=e.code==="conflict" ? "设置已变化，已刷新当前状态。" : `保存未确认：${e.message}。正在核对原操作。`;}
     finally {if (saving===v) saving=undefined; await refresh(true); render();}
   }
   function choose(key) {
     close(true);
     if (trigger.disabled || !view || !current(view) || !value) return;
-    if (key === "local" && !value.local?.enabled) {
+    if (["local","full"].includes(key) && (!value.local?.enabled || value.local.browser_only)) {
       const v = view;
       if (!value.local) return;
       const data = {installation_id:value.installation_id, local:value.local, service_epoch:v.epoch};
@@ -127,7 +147,7 @@ export function createMemberComputer({env, runtime, current}) {
           error = local ? "" : "请核对最新的本机访问状态。";
           if (local && value.computer_settings_version === version) {
             value.local = local;
-            draft = "local";
+            draft = key;
           }
           render();
           void refresh(true);
@@ -141,7 +161,7 @@ export function createMemberComputer({env, runtime, current}) {
   }
   async function macAction(action) {
     const v = view;
-    if (!v || !current(v) || !value?.local?.enabled) return;
+    if (!v || !current(v) || !value?.local || !value.local.enabled && action!=="install_browser") return;
     const recover = action === "recover";
     if (recover) recovering = v;
     error = "";
@@ -150,7 +170,7 @@ export function createMemberComputer({env, runtime, current}) {
       const data = {installation_id:value.installation_id, local:value.local, service_epoch:v.epoch};
       await changeMac(request, state.operator, data, action);
     } catch {
-      if (v === view) error = recover ? "恢复未确认，请核对 Mac 上的程序、键鼠和操作结果。" : "停止未确认，请立即使用 Mac 常驻窗口停止。";
+      if (v === view) error = action==="install_browser" ? "安装未确认，请检查本机安装包和 Chrome 注册文件。" : recover ? "恢复未确认，请核对 Mac 上的程序、键鼠和操作结果。" : "停止未确认，请立即使用 Mac 常驻窗口停止。";
     } finally {
       if (recover && recovering === v) recovering = undefined;
       if (view === v && current(v)) { await refresh(true); render(); }
@@ -190,6 +210,7 @@ export function createMemberComputer({env, runtime, current}) {
     $("activity-dialog").addEventListener("close", () => close());
     $("member-target-cancel").addEventListener("click", () => { draft = undefined; render(); trigger.focus(); });
     $("member-target-save").addEventListener("click", () => { if (draft) return save(draft); });
+    $("member-browser-install").addEventListener("click", () => macAction("install_browser"));
     $("member-local-stop").addEventListener("click", () => macAction("stop"));
     $("member-local-recover").addEventListener("click", () => macAction("recover"));
   }

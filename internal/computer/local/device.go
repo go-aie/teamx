@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/computer"
+	"github.com/go-aie/teamx/internal/computer/browser"
 	"github.com/go-aie/teamx/internal/persistence"
 )
 
@@ -22,7 +23,9 @@ type Confirm func(context.Context, computer.Binding, computer.Scope, string) boo
 
 type Device struct {
 	root, binary string
+	worktab      *browser.Installation
 	contract     computer.Contract
+	desktop      computer.Contract
 	confirm      Confirm
 	monitor      func(*Turn) bool
 	writer       *persistence.Writer
@@ -48,6 +51,21 @@ func Open(ctx context.Context, root, binary string, confirm Confirm) (*Device, e
 	}
 	return &Device{root: root, binary: binary, contract: c.contract, confirm: confirm, writer: persistence.NewWriter(persistence.DefaultOperations())}, nil
 }
+
+// Combine retains one lease, receipt journal and cancellation for both paths.
+func Combine(desktop, web *Device) (*Device, error) {
+	if desktop == nil || web == nil || desktop.root != web.root || web.worktab == nil {
+		return nil, protocol
+	}
+	contract, err := browser.WithDesktop(desktop.contract)
+	if err != nil {
+		return nil, err
+	}
+	d := *desktop
+	d.desktop, d.contract, d.worktab = desktop.contract, contract, web.worktab
+	return &d, nil
+}
+
 func (d *Device) Contract() computer.Contract { return d.contract.Clone() }
 
 type Turn struct {
@@ -62,8 +80,11 @@ type Turn struct {
 	file                               *os.File
 	expiry                             *time.Timer
 	client                             *client
+	tab                                *browser.Session
+	browserConnected                   bool
 	lease                              receipt
 	pending, unknown, held, confirming atomic.Bool
+	browserCall                        atomic.Bool
 	failure                            atomic.Value
 }
 type receipt struct {
@@ -78,6 +99,9 @@ func (d *Device) Begin(parent context.Context, b computer.Binding, scope compute
 	}
 	ctx, cancel := context.WithCancel(parent)
 	t := &Turn{device: d, binding: b, scope: scope, valid: valid, ctx: ctx, cancel: cancel, done: make(chan struct{}), lease: receipt{Lease: rand.Text(), Subject: computer.Hash(b), Scope: computer.Hash(scope), State: "acquired"}}
+	if d.worktab != nil {
+		t.tab = &browser.Session{}
+	}
 	go t.watch()
 	return t, nil
 }
@@ -142,10 +166,20 @@ func (d *Device) Status(t *Turn) Status {
 			return s
 		}
 		if t.held.Load() {
+			if t.tab != nil && t.tab.Paused() {
+				s.Reason = "browser_paused"
+				return s
+			}
 			if s.Pending {
 				s.Reason = "confirm_or_running"
+				if t.browserCall.Load() {
+					s.Reason = "browser_running"
+				}
 				if t.confirming.Load() {
 					s.Reason = "confirming"
+					if t.browserCall.Load() {
+						s.Reason = "browser_confirming"
+					}
 				}
 			}
 			return s
@@ -202,6 +236,15 @@ func (t *Turn) acquire(ctx context.Context, q computer.Call) error {
 		t.failure.Store("locked")
 		return computer.Refuse(computer.Unavailable, "Mac desktop unavailable")
 	}
+	return nil
+}
+
+func (t *Turn) prepareDesktop(ctx context.Context, q computer.Call) error {
+	if t.client != nil {
+		return nil
+	}
+	d := t.device
+
 	var program struct{ Description string }
 	_ = json.Unmarshal(q.Arguments, &program)
 	summary := []rune(program.Description)
@@ -211,8 +254,9 @@ func (t *Turn) acquire(ctx context.Context, q computer.Call) error {
 	if !t.confirm(context.WithValue(ctx, taskSummaryKey{}, string(summary)), "") || ctx.Err() != nil || !t.allowed() {
 		return computer.Refuse(computer.Disabled, "Mac confirmation declined or expired; end this attempt")
 	}
+	var err error
 	t.client, err = start(ctx, d.binary, t.dir())
-	if err != nil || t.client.contract.Digest != d.contract.Digest {
+	if err != nil || t.client.contract.Digest != d.desktopContract().Digest {
 		return computer.Refuse(computer.Unavailable, "CUA unavailable or catalog changed")
 	}
 	t.lease.PID = t.client.cmd.Process.Pid
@@ -221,6 +265,28 @@ func (t *Turn) acquire(ctx context.Context, q computer.Call) error {
 	}
 	return nil
 }
+func (d *Device) desktopContract() computer.Contract {
+	if d.desktop.Digest != "" {
+		return d.desktop
+	}
+	return d.contract
+}
+
+func (t *Turn) prepareBrowser(ctx context.Context, q computer.Call) error {
+	if t.browserConnected {
+		return nil
+	}
+	t.confirming.Store(true)
+	defer t.confirming.Store(false)
+	d := t.device
+	if !d.worktab.Installed() || t.tab.Connect(ctx, d.worktab.Dir, t.binding, t.scope, q, t.cancel) != nil {
+		t.failure.Store("declined")
+		return computer.Refuse(computer.Disabled, "Chrome authorization missing, denied or expired. End this attempt.")
+	}
+	t.browserConnected = true
+	return nil
+}
+
 func (t *Turn) release() {
 	if t.file == nil {
 		return
@@ -229,6 +295,9 @@ func (t *Turn) release() {
 	t.expiry.Stop()
 	// A lost response, failed stop or failed cleanup retains the durable
 	// barrier even after the kernel releases the lock.
+	if t.tab != nil {
+		t.tab.Close()
+	}
 	stopped := t.client.close()
 	if !stopped || os.RemoveAll(t.dir()) != nil {
 		return
@@ -252,6 +321,10 @@ func (t *Turn) Call(parent context.Context, q computer.Call) (json.RawMessage, e
 	if parent.Err() != nil || !ok || q.Scope != t.scope || q.ID == "" || len(q.ID) > 128 || q.ContractDigest != d.contract.Digest || len(q.Arguments) > computer.RequestLimit || !json.Valid(q.Arguments) || !t.allowed() {
 		return nil, computer.Refuse(computer.Stale, "Invalid or closed Mac turn")
 	}
+	if t.tab != nil && t.tab.Paused() {
+		t.cancel()
+		return nil, computer.Refuse(computer.Disabled, "Browser is under human control; stop this attempt without switching tools")
+	}
 	ctx, cancel := context.WithTimeout(parent, 90*time.Second)
 	defer cancel()
 	stop := context.AfterFunc(t.ctx, cancel)
@@ -264,7 +337,7 @@ func (t *Turn) Call(parent context.Context, q computer.Call) (json.RawMessage, e
 		defer os.RemoveAll(dir)
 		c, err := start(ctx, d.binary, dir)
 		defer c.close()
-		if err != nil || c.contract.Digest != d.contract.Digest {
+		if err != nil || c.contract.Digest != d.desktopContract().Digest {
 			return nil, protocol
 		}
 		return c.call(ctx, q.Tool, q.Arguments, nil)
@@ -276,6 +349,8 @@ func (t *Turn) Call(parent context.Context, q computer.Call) (json.RawMessage, e
 			return nil, err
 		}
 	}
+	_, webCall := browser.FullContract().Tool(q.Tool)
+	t.browserCall.Store(webCall)
 	t.pending.Store(true)
 	defer t.pending.Store(false)
 	if err := t.acquire(ctx, q); err != nil {
@@ -285,21 +360,48 @@ func (t *Turn) Call(parent context.Context, q computer.Call) (json.RawMessage, e
 	if err := t.previous(q, path); err != nil {
 		return nil, err
 	}
-	if reason := t.client.readiness(ctx); reason != "" || !t.allowed() || ctx.Err() != nil {
-		if reason != "" {
-			t.failure.Store(reason)
-		}
+	var prepareErr error
+	if webCall {
+		prepareErr = t.prepareBrowser(ctx, q)
+	} else {
+		prepareErr = t.prepareDesktop(ctx, q)
+	}
+	if prepareErr != nil {
 		t.cancel()
-		return nil, computer.Refuse(computer.Unavailable, "Check Mac lock, accessibility, screen recording and authorization")
+		return nil, prepareErr
+	}
+	if !webCall {
+		if reason := t.client.readiness(ctx); reason != "" || !t.allowed() || ctx.Err() != nil {
+			if reason != "" {
+				t.failure.Store(reason)
+			}
+			t.cancel()
+			return nil, computer.Refuse(computer.Unavailable, "Check Mac lock, accessibility, screen recording and authorization")
+		}
 	}
 	t.lease.ID, t.lease.Digest, t.lease.Tool, t.lease.State = key, q.Digest(), q.Tool, "pending"
 	if t.save(d.active()) != nil || t.save(path) != nil || !t.allowed() || ctx.Err() != nil {
 		t.cancel()
 		return nil, computer.Refuse(computer.Unavailable, "Mac admission closed before dispatch")
 	}
-	raw, err := t.client.call(ctx, q.Tool, q.Arguments, func(message string) bool {
-		return t.allowed() && t.confirm(ctx, message) && t.allowed()
-	})
+	var raw json.RawMessage
+	var err error
+	if webCall {
+		short, finish := context.WithTimeout(ctx, 12*time.Second)
+		raw, err = t.tab.Call(short, q)
+		finish()
+		if computer.Is(err, computer.Disabled) {
+			t.lease.State = "refused"
+			if t.save(path) == nil {
+				t.cancel()
+				return nil, err
+			}
+		}
+	} else {
+		raw, err = t.client.call(ctx, q.Tool, q.Arguments, func(message string) bool {
+			return t.allowed() && t.confirm(ctx, message) && t.allowed()
+		})
+	}
 	var r struct{ IsError bool }
 	if err != nil || ctx.Err() != nil || !t.allowed() || json.Unmarshal(raw, &r) != nil || r.IsError {
 		t.lease.State = "unknown"
@@ -309,7 +411,7 @@ func (t *Turn) Call(parent context.Context, q computer.Call) (json.RawMessage, e
 	if t.save(path) != nil || t.lease.State != "completed" {
 		t.unknown.Store(true)
 		t.cancel()
-		return nil, computer.Fail(computer.Unknown, "Mac program may have acted; verify locally and never replay")
+		return nil, computer.Fail(computer.Unknown, "Mac operation may have taken effect; verify locally and never replay")
 	}
 	return raw, nil
 }
@@ -321,7 +423,7 @@ func (t *Turn) previous(q computer.Call, path string) error {
 		if old.Digest != q.Digest() || old.Subject != t.lease.Subject || old.ID != computer.Hash(q.ID) {
 			return computer.Fail(computer.Invalid, "Mac operation identity conflict")
 		}
-		if old.State == "completed" {
+		if old.State == "completed" || old.State == "refused" {
 			return computer.Fail(computer.Stale, "Mac operation already completed; body expired, do not repeat")
 		}
 		return computer.Fail(computer.Unknown, "Previous Mac operation unresolved; do not repeat")

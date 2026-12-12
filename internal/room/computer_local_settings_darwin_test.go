@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/go-aie/teamx/internal/computer"
 )
 
 func TestComputerMacControlFollowsTeamXExecutable(t *testing.T) {
@@ -54,7 +56,7 @@ func TestComputerMacSettingsOwnerVersionAndRestart(t *testing.T) {
 	if err := c.writer.Save(mac.path, old, 4096); err != nil {
 		t.Fatal(err)
 	}
-	if !mac.selected(id, 1, old.Version) || mac.selected(id, 2, old.Version) {
+	if !mac.selected(id, 1, old.Version, "") || mac.selected(id, 2, old.Version, "") {
 		t.Fatal("wrong member grant")
 	}
 	post := func(owner string, v uint64) int {
@@ -74,7 +76,7 @@ func TestComputerMacSettingsOwnerVersionAndRestart(t *testing.T) {
 	}
 	restart := &macComputer{members: f.x, path: mac.path}
 	a, err := restart.access()
-	if err != nil || a.Enabled || a.Version != old.Version+1 || restart.selected(id, 1, a.Version) {
+	if err != nil || a.Enabled || a.Version != old.Version+1 || restart.selected(id, 1, a.Version, "") {
 		t.Fatal("revoked grant restored", a, err)
 	}
 	restart.reconcile()
@@ -149,4 +151,28 @@ func TestComputerMacPermissionBundle(t *testing.T) {
 		t.Fatal(a, err)
 	}
 	post("disable", a.Version)
+}
+
+func TestComputerMacCombinedRequiresDesktopGrant(t *testing.T) {
+	f, _ := localComputerFixture(t)
+	mac := &macComputer{members: f.x, path: filepath.Join(t.TempDir(), "mac-access.json"), root: t.TempDir(), control: "/usr/bin/false"}
+	f.x.local = mac
+	if err := f.c.writer.Save(mac.path, macAuthorization{Owner: f.c.owner, Enabled: true, BrowserOnly: true, Version: 1}, 4096); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mac.Grant(f.c.owner, f.opts.MemberIdentity, "full"); !computer.Is(err, computer.Disabled) || !strings.Contains(err.Error(), "Desktop access disabled") {
+		t.Fatal("browser-only authorization expanded to desktop", err)
+	}
+	version := uint64(1)
+	_, err := f.x.request(memberComputerInput{MemberIdentity: f.opts.MemberIdentity, Caller: Caller{Author: Author{Kind: "human", ID: f.c.owner.OwnerID}}, ServiceEpoch: f.c.service.ServiceEpoch, ExpectedVersion: 1, ExpectedGrant: &version, OperationID: newComputerID(), Target: "local", DeviceID: "mac", Access: "full"}, f.c.owner.OwnerID)
+	if !computer.Is(err, computer.Disabled) {
+		t.Fatal("direct member setting expanded browser-only authorization", err)
+	}
+	pref, err := f.x.preference(f.opts.MemberIdentity, f.h.store.dir)
+	if err != nil || pref.ComputerAccess != "" || pref.ComputerSettingsVersion != 1 {
+		t.Fatal("blocked request changed C7 preference", pref, err)
+	}
+	if view := mac.view(f.opts.MemberIdentity); view == nil || !view.Combined {
+		t.Fatal("combined option unavailable", view)
+	}
 }
