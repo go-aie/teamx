@@ -175,7 +175,8 @@ func (m *macComputer) change(ctx context.Context, action string, version uint64)
 		}
 		return exec.CommandContext(ctx, "/usr/bin/open", "-R", m.helper).Run()
 	case "enable":
-		if !local.Desktop(m.control) {
+		permissions, err := m.permissions(ctx, "permissions", version)
+		if err != nil || !permissions.Accessibility || !permissions.ScreenRecording {
 			return ErrBusy
 		}
 		if _, err = m.open(); err != nil {
@@ -188,7 +189,7 @@ func (m *macComputer) change(ctx context.Context, action string, version uint64)
 	c.changeMu.Lock()
 	defer c.changeMu.Unlock()
 	current, err := m.access()
-	if err != nil || current != a || a.Enabled == (action == "enable") {
+	if action == "enable" && ctx.Err() != nil || err != nil || current != a || a.Enabled == (action == "enable") {
 		return ErrConflict
 	}
 	a.Enabled = !a.Enabled

@@ -82,3 +82,71 @@ func TestComputerMacSettingsOwnerVersionAndRestart(t *testing.T) {
 		t.Fatal("missing durable off operation")
 	}
 }
+
+func TestComputerMacPermissionGuide(t *testing.T) {
+	helper := filepath.Join(t.TempDir(), "helper")
+	if err := os.WriteFile(helper, []byte(`#!/bin/sh
+read -r first
+echo '{"id":"1","result":{"accessibility":false,"screenRecording":true}}'
+read -r second || exit
+case "$second" in
+ *requestPermission*accessibility*) ;;
+ *) exit 1;;
+esac
+echo '{"id":"2","result":{"accessibility":false,"screenRecording":true}}'
+read -r third
+echo '{"id":"3","result":{"accessibility":true,"screenRecording":true}}'
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"permissions", "request_screen_recording", "request_accessibility"} {
+		got, err := readMacPermissions(t.Context(), helper, action)
+		if err != nil || !got.ScreenRecording || got.Accessibility != (action == "request_accessibility") {
+			t.Fatal(action, got, err)
+		}
+	}
+	if _, err := readMacPermissions(t.Context(), helper, "other"); err == nil {
+		t.Fatal("accepted unknown method")
+	}
+}
+
+func TestComputerMacPermissionBundle(t *testing.T) {
+	bundle := os.Getenv("TEAMX_MAC_PERMISSION_BUNDLE")
+	if bundle == "" {
+		t.Skip("requires signed local bundle")
+	}
+	f, _ := localComputerFixture(t)
+	mac := &macComputer{members: f.x, path: filepath.Join(t.TempDir(), "mac-access.json"), root: t.TempDir(), binary: filepath.Join(bundle, "bin/dsh"), control: os.Getenv("TEAMX_MAC_PERMISSION_CONTROL")}
+	native := filepath.Join(bundle, "runtime/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-arm64")
+	var pointer struct{ Bundle string }
+	if err := readSnapshot(filepath.Join(native, "current.json"), &pointer, 4096); err != nil {
+		t.Fatal(err)
+	}
+	mac.helper = filepath.Join(native, pointer.Bundle, "DSH Computer Use.app")
+	f.x.local = mac
+	post := func(action string, version uint64) []byte {
+		raw, _ := json.Marshal(map[string]any{"action": action, "caller": map[string]string{"kind": "human", "id": f.c.owner.OwnerID}, "service_epoch": f.c.service.ServiceEpoch, "installation_id": f.c.owner.InstallationID, "expected_version": version})
+		w := httptest.NewRecorder()
+		serveComputer(w, httptest.NewRequest(http.MethodPost, "/v1/computer/local", bytes.NewReader(raw)), f.c)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: HTTP %d", action, w.Code)
+		}
+		return w.Body.Bytes()
+	}
+	var state macPermissions
+	d := json.NewDecoder(bytes.NewReader(post("permissions", 0)))
+	d.DisallowUnknownFields() // Never expose helper paths, icons or process metadata.
+	if err := d.Decode(&state); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("accessibility=%t screenRecording=%t", state.Accessibility, state.ScreenRecording)
+	if !state.Accessibility || !state.ScreenRecording {
+		t.Skip("missing system permission")
+	}
+	post("enable", 0)
+	a, err := mac.access()
+	if err != nil || !a.Enabled {
+		t.Fatal(a, err)
+	}
+	post("disable", a.Version)
+}

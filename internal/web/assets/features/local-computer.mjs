@@ -19,10 +19,113 @@ export function macStatus(local) {
   return local.name + " · " + (reasons[reason] || (local.available ? "可申请使用，每回合需在 Mac 上确认。" : "暂不可用"));
 }
 
-export function changeMac(request, operator, data, action) {
+export function changeMac(request, operator, data, action, signal) {
   return request("/v1/computer/local", {
     caller:{kind:"human", id:operator}, service_epoch:data.service_epoch,
     installation_id:data.installation_id, expected_version:data.local.version, action,
     ...(data.room_id ? {room_id:data.room_id,room_instance:data.room_instance} : {})
-  });
+  }, undefined, action.startsWith("request_") ? 135000 : action === "recover" ? 75000 : 45000, signal);
+}
+
+// Only the explicit confirmation starts native prompts. A successful check
+// alone never changes the installation grant or a member's selected target.
+export function authorizeMac({request, runtime, data, active, done}) {
+  const {$, state} = runtime;
+  const dialog = $("mac-authorization");
+  if (dialog.open || !active()) return;
+  const confirm = $("mac-auth-confirm"), cancel = $("mac-auth-cancel");
+  const status = $("mac-auth-status"), help = $("mac-auth-help"), reveal = $("mac-auth-reveal");
+  const controller = new AbortController();
+  const valid = () => dialog.open && !controller.signal.aborted && active();
+  const send = action => changeMac(request, state.operator, data, action, controller.signal);
+  const checks = [["accessibility", "辅助功能"], ["screen_recording", "屏幕录制"]];
+  let permissions;
+  function show(result) {
+    permissions = result;
+    for (const [key] of checks) {
+      const item = $("mac-"+key.replace("_","-"));
+      item.dataset.granted = String(!!result?.[key]);
+      item.textContent = !result ? "待检查" : result[key] ? "✓ 已授权" : "待授权";
+    }
+  }
+  function close(event) {
+    if (controller.signal.aborted || event?.type === "close" && dialog.open) return;
+    controller.abort();
+    confirm.removeEventListener("click", proceed);
+    cancel.removeEventListener("click", close);
+    reveal.removeEventListener("click", locate);
+    dialog.removeEventListener("cancel", escape);
+    dialog.removeEventListener("close", close);
+    if (dialog.open) dialog.close();
+  }
+  function escape(event) {
+    event.preventDefault();
+    if (!cancel.disabled) close();
+  }
+  async function locate() {
+    try { await send("reveal"); }
+    catch { if (valid()) status.textContent = "无法显示应用，请检查目标 Mac 的 TeamX 安装。"; }
+  }
+  async function proceed() {
+    if (!valid()) return close();
+    confirm.disabled = true;
+    help.hidden = true;
+    try {
+      if (!permissions) {
+        status.textContent = "正在检查这台 Mac 的系统权限…";
+        const result = await send("permissions");
+        if (!valid()) return close();
+        if (!checks.every(([key]) => typeof result[key] === "boolean")) throw new Error();
+        show(result);
+        const ready = checks.every(([key]) => result[key]);
+        status.textContent = ready ? "权限已就绪，启用后可在私聊中使用。" : "点击下方按钮，在目标 Mac 上按提示授权。完成后将自动启用访问。";
+        confirm.textContent = ready ? "启用本机访问" : "授权并启用";
+        confirm.disabled = false;
+        return;
+      }
+      for (const [key, label] of checks) {
+        if (permissions[key]) continue;
+        status.textContent = "请在目标 Mac 上开启「"+label+"」，完成后会自动继续。";
+        confirm.textContent = "等待授权…";
+        help.hidden = false;
+        const result = await send("request_"+key);
+        if (!valid()) return close();
+        show(result);
+        if (!result[key]) throw new Error();
+      }
+      help.hidden = true;
+      cancel.disabled = true;
+      confirm.textContent = "正在启用…";
+      status.textContent = "正在核对两项权限并启用访问…";
+      const local = await send("enable");
+      if (!local.enabled) throw new Error();
+      const apply = valid();
+      close();
+      if (apply) done(local);
+    } catch (error) {
+      if (!valid()) return close();
+      if (error.code === "conflict" || cancel.disabled) {
+        close();
+        done(null);
+        return;
+      }
+      show(null);
+      status.textContent = "未确认系统权限。请检查目标 Mac 是否已解锁，核对授权后重新检查。";
+      help.hidden = false;
+      confirm.textContent = "重新检查";
+      confirm.disabled = false;
+    }
+  }
+  $("mac-auth-device").textContent = data.local.name + " · 仅限本人在场时使用";
+  show(null);
+  help.open = false;
+  cancel.disabled = false;
+  confirm.textContent = "检查中…";
+  confirm.addEventListener("click", proceed);
+  cancel.addEventListener("click", close);
+  reveal.addEventListener("click", locate);
+  dialog.addEventListener("cancel", escape);
+  dialog.addEventListener("close", close);
+  dialog.showModal();
+  void proceed();
 }

@@ -11,6 +11,10 @@
   <link rel="stylesheet" href="/ui/styles/spaces.css">
 </head>
 <body>
+  <svg width="0" height="0" aria-hidden="true" class="computer-symbols">
+    <symbol id="computer-local-icon" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="13" rx="2"/><path d="M2 17h20v1a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="computer-aio-icon" viewBox="0 0 24 24"><path d="M10 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v6M10 17v4H7m3 0h2"/><path d="m13 10 9 5-4 1.4L16 21z"/></symbol>
+  </svg>
   <section id="app-loading" class="app-loading" aria-label="加载会话">
     <div class="brand"><img class="brand-mark" src="/ui/brand-mark.svg" width="28" height="29" alt="">TeamX</div>
     <p id="app-loading-status" role="status" aria-live="polite">正在加载会话…</p>
@@ -511,17 +515,43 @@
           <div class="form-actions"><button id="member-model-retry" class="text-button" type="button" hidden>重试未完成成员</button><button id="member-model-settings" class="text-button" type="button">模型设置</button></div>
         </section>
 
-        <section id="member-computer" class="member-model-details" aria-label="成员电脑" hidden>
-          <div id="member-target-row" hidden>
-            <label for="member-target">使用电脑</label>
-            <select class="field-control" id="member-target">
-              <option value="off">关闭</option><option value="aio">Agent 的电脑</option><option value="local" id="member-local-option">我的 Mac</option>
-            </select>
-            <button type="button" id="member-target-save" class="primary button-compact">保存并应用</button>
-            <button type="button" id="member-local-stop" class="secondary-button danger-button" hidden>立即停止本机访问</button>
+        <section id="member-computer" aria-label="成员电脑" hidden>
+          <div class="member-model">
+            <span class="member-model-label">电脑</span>
+            <button type="button" id="member-local-stop" class="text-button danger-button" title="停止这台 Mac 上所有 TeamX 新请求" aria-label="立即停止这台 Mac 上所有 TeamX 新请求" hidden>立即停止</button>
+            <button type="button" id="member-target" class="text-button member-model-trigger" aria-haspopup="menu" aria-controls="member-target-menu" aria-expanded="false">
+              <svg class="target-icon" aria-hidden="true"><use id="member-target-icon"/></svg>
+              <span id="member-target-summary"></span>
+              <svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div id="member-target-menu" class="member-model-menu" role="menu" popover="manual" aria-label="选择电脑" hidden>
+              <button type="button" class="member-model-option" role="menuitemradio" id="member-off-option">
+                <svg class="target-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/></svg>
+                <span>关闭<small>此成员不使用电脑</small></span><span class="member-model-check" aria-hidden="true">✓</span>
+              </button>
+              <button type="button" class="member-model-option" role="menuitemradio" id="member-aio-option">
+                <svg class="target-icon" aria-hidden="true"><use href="#computer-aio-icon"/></svg>
+                <span>Agent 的电脑<small>使用独立桌面和浏览器</small></span><span class="member-model-check" aria-hidden="true">✓</span>
+              </button>
+              <button type="button" class="member-model-option" role="menuitemradio" id="member-local-option">
+                <svg class="target-icon" aria-hidden="true"><use href="#computer-local-icon"/></svg>
+                <span>我的 Mac<small id="member-local-description"></small></span>
+                <span id="member-local-enable" hidden>启用访问</span><span id="member-local-check" class="member-model-check" aria-hidden="true">✓</span>
+              </button>
+            </div>
           </div>
-          <label id="member-computer-legacy" class="checkbox-label"><input id="member-computer-enabled" type="checkbox"> 启用电脑</label>
-          <p id="member-computer-status" class="quiet" role="status" aria-live="polite"></p>
+          <div class="member-computer-note" id="member-computer-alert" hidden>
+            <span id="member-local-warning" role="status"></span>
+            <button type="button" id="member-local-recover" class="text-button" hidden>核对并恢复</button>
+          </div>
+          <p class="member-computer-note" id="member-computer-status" role="status" aria-live="polite" hidden></p>
+          <div class="member-computer-note" id="member-target-actions" hidden>
+            <span>切换后将使用新会话，任务和登录状态不会迁移。</span>
+            <div class="form-actions">
+              <button type="button" id="member-target-cancel" class="text-button">取消</button>
+              <button type="button" id="member-target-save" class="primary button-compact">确认切换</button>
+            </div>
+          </div>
         </section>
 
         <section id="member-directory" class="member-directory" aria-labelledby="member-directory-title" hidden>
@@ -718,6 +748,30 @@
     </div>
     <footer class="form-actions"><div class="directory-selection"><span class="quiet">当前目录</span><strong id="directory-current"></strong></div><button id="directory-select" class="primary" type="button" disabled>使用此目录</button></footer>
   </dialog>
+  <dialog id="mac-authorization" class="dialog-surface confirmation-dialog" aria-labelledby="mac-auth-title">
+    <header class="dialog-header"><div>
+      <h2 id="mac-auth-title">启用我的电脑</h2>
+      <p id="mac-auth-device"></p>
+    </div></header>
+    <div class="confirmation-body">
+      <p>每回合需在 Mac 上确认。私聊助理可用你的身份运行程序、读取文件、联网和操作真实桌面。截图和结果可能保存在会话中并发送给模型。</p>
+      <dl class="mac-checks">
+        <dt>辅助功能<small>操作键盘和鼠标</small></dt><dd id="mac-accessibility"></dd>
+        <dt>屏幕录制<small>查看屏幕内容</small></dt><dd id="mac-screen-recording"></dd>
+      </dl>
+      <p id="mac-auth-status" role="status"></p>
+      <details id="mac-auth-help" hidden>
+        <summary>手动设置权限</summary>
+        <p>在这台 Mac 的「系统设置 → 隐私与安全性」中，为 DSH Computer Use.app 开启「辅助功能」和「屏幕录制」。如果系统要求重新打开应用，请按提示操作后重试。</p>
+        <button id="mac-auth-reveal" class="secondary-button" type="button">在访达中显示</button>
+      </details>
+      <div class="form-actions">
+        <button type="button" id="mac-auth-cancel" class="text-button">取消</button>
+        <button type="button" id="mac-auth-confirm" class="primary">授权并启用</button>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="settings-dialog" class="workspace-dialog settings-dialog dialog-surface" aria-labelledby="settings-title">
     <header class="dialog-header settings-header">
       <div><h2 id="settings-title">设置</h2><p class="quiet settings-description">这些设置适用于所有会话。</p></div>
@@ -771,51 +825,79 @@
       </section>
     </section>
     <section id="computer-settings" class="platforms-content computer-settings" role="tabpanel" aria-labelledby="settings-tab-computer" hidden>
-      <section id="mac-access" hidden aria-labelledby="mac-title">
-        <h3 id="mac-title">我的电脑</h3>
-        <p id="mac-status" role="status"></p>
-        <p class="quiet">仅供本人在场时使用。私聊助理可申请以你的身份运行程序，读取文件、联网和操作真实桌面。截图和结果可能保存在会话中并发送给模型。</p>
-        <details>
-          <summary>系统权限与数据保留</summary>
-          <p>在目标 Mac 的「系统设置 → 隐私与安全性」中，为随包的 DSH Computer Use.app 打开「辅助功能」和「屏幕与系统音频录制」中的屏幕录制。升级后请重新核对。系统权限覆盖整个桌面，可在原处撤销。</p>
-          <button id="mac-reveal" class="secondary-button" type="button">在 Mac 的访达中显示应用</button>
-          <p>回合结束后清理执行端临时目录，保留操作回执。清理历史前请先停止服务并备份，按工作空间的数据管理方式删除会话记录。清理本地记录不会删除模型服务的副本。停用电脑不影响原有命令行和文件权限。</p>
-        </details>
-        <div class="form-actions">
-          <button type="button" id="mac-toggle" class="primary">启用本机访问</button>
-          <button type="button" id="mac-stop" class="secondary-button danger-button" hidden>立即停止</button>
-          <button type="button" id="mac-recover" class="secondary-button" hidden>在 Mac 上核对并恢复</button>
-        </div>
-        <p class="quiet" id="mac-feedback" role="status"></p>
-      </section>
-      <h3>Agent 的电脑</h3>
-      <p class="quiet">接入共享电脑后，每个启用的 Agent 将拥有独立屏幕和浏览器登录状态。</p>
-      <p id="computer-status" role="status" aria-live="polite"></p>
-      <p id="computer-counts" class="quiet"></p>
-      <form id="computer-form" autocomplete="off">
-        <label class="computer-toggle"><input id="computer-enabled" type="checkbox">启用电脑</label>
-        <label for="computer-provider">服务提供方</label>
-        <select id="computer-provider" class="field-control"><option value="aio">AIO</option></select>
-        <label for="computer-runtime-mode">运行方式</label>
-        <select id="computer-runtime-mode" class="field-control"><option value="docker">本机 Docker 托管</option><option value="manual">手动连接</option></select>
-        <p id="computer-docker-hint" class="quiet" hidden>在 TeamX 服务所在电脑运行。开启后自动准备并启动，关闭后停止容器，保留登录状态和数据。需要已启动的 Docker。</p>
-        <div id="computer-manual-fields">
-        <label for="computer-endpoint">连接地址</label>
-        <input id="computer-endpoint" class="field-control" type="url" placeholder="http://127.0.0.1:18090" spellcheck="false" aria-describedby="computer-address-hint">
-        <p id="computer-address-hint" class="quiet">填写 Screen Runtime 管理地址。远程连接需使用 HTTPS。</p>
-        <label for="computer-credential">管理密钥</label>
-        <input id="computer-credential" class="field-control" type="password" autocomplete="new-password" maxlength="4096" aria-describedby="computer-key-hint">
-        <p id="computer-key-hint" class="quiet">留空保留已保存密钥。密钥仅用于 TeamX 服务连接电脑。</p>
-        </div>
-        <details class="computer-advanced"><summary>高级设置</summary><label for="computer-max-screens">最大运行屏幕数</label><input id="computer-max-screens" class="field-control" type="number" min="1" max="256" value="2" required><p class="quiet">降低上限只限制新屏幕，现有屏幕继续运行。</p>
-          <div id="computer-docker-limits" hidden><label for="computer-docker-cpus">CPU 核数</label><input id="computer-docker-cpus" class="field-control" type="number" min="1" max="64" value="4"><label for="computer-docker-memory">内存（GiB）</label><input id="computer-docker-memory" class="field-control" type="number" min="2" max="256" value="6"><p class="quiet">创建后保留此配置；暂不支持在线调整 CPU 和内存。</p></div>
-        </details>
-        <p id="computer-impact" class="quiet"></p>
-        <div class="form-actions"><button id="computer-test" type="button" class="text-button">测试连接</button><button id="computer-save" type="submit" class="primary">保存并应用</button></div>
-      </form>
-      <p id="computer-progress" class="quiet" role="status" aria-live="polite"></p>
-      <p id="computer-feedback" class="quiet" role="status" aria-live="polite"></p>
-      <button id="computer-refresh" type="button" class="text-button">刷新配置与进度</button>
+      <div class="computer-list">
+        <section id="mac-access" class="computer-row" hidden aria-labelledby="mac-title">
+          <div class="computer-overview">
+            <span class="computer-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#computer-local-icon"/></svg></span>
+            <h3 id="mac-title">我的电脑</h3>
+            <div class="computer-actions">
+              <button type="button" id="mac-manage" class="computer-manage" aria-expanded="false" aria-controls="mac-options">启用访问</button>
+              <button type="button" id="mac-stop" class="secondary-button danger-button" hidden>立即停止</button>
+            </div>
+            <div class="computer-description">
+              <p>让私聊助理在你在场时操作这台 Mac。</p>
+              <p id="mac-status" class="computer-state" role="status"></p>
+              <button type="button" id="mac-recover" class="secondary-button" hidden>在 Mac 上核对并恢复</button>
+              <p id="mac-feedback" class="quiet" role="status"></p>
+            </div>
+          </div>
+          <div id="mac-options" class="computer-options" hidden>
+            <p>每回合需在 Mac 上确认。助理可用你的身份运行程序、读取文件、联网和操作真实桌面。截图和结果可能保存在会话中并发送给模型。</p>
+            <p>撤销后会关闭成员的本机访问设置，原有命令行和文件权限不受影响。</p>
+            <div class="form-actions">
+              <button type="button" id="mac-cancel" class="text-button">取消</button>
+              <button type="button" id="mac-toggle" class="primary danger-button">撤销访问并关闭成员设置</button>
+            </div>
+          </div>
+          <div class="computer-help">
+            <details id="mac-permissions" hidden>
+              <summary>如何授予系统权限</summary>
+              <p>在目标 Mac 的「系统设置 → 隐私与安全性」中，为 DSH Computer Use.app 开启「辅助功能」及「屏幕与系统音频录制」中的屏幕录制。权限覆盖整个桌面，可在原处撤销。升级后请重新核对。</p>
+              <button id="mac-reveal" class="secondary-button" type="button">在访达中显示</button>
+            </details>
+            <details id="mac-retention">
+              <summary>数据如何保存与清理</summary>
+              <p>回合结束后会清理执行端临时目录，保留操作回执。清理历史前请先停止服务并备份，再按工作空间的数据管理方式删除会话记录。清理本地记录不会删除模型服务的副本。</p>
+            </details>
+          </div>
+        </section>
+        <section class="computer-row" aria-labelledby="computer-title">
+          <div class="computer-overview">
+            <span class="computer-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#computer-aio-icon"/></svg></span>
+            <h3 id="computer-title">Agent 的电脑</h3>
+            <div class="computer-actions">
+              <button type="button" id="computer-manage" class="computer-manage" aria-expanded="false" aria-controls="computer-form">配置电脑</button>
+            </div>
+            <div class="computer-description">
+              <p>各 Agent 的桌面和浏览器登录状态相互独立。</p>
+              <p id="computer-status" class="computer-state" role="status" aria-live="polite"></p>
+              <p id="computer-counts" class="quiet"></p>
+            </div>
+          </div>
+          <form id="computer-form" class="computer-options" autocomplete="off" hidden>
+            <label class="computer-toggle"><input id="computer-enabled" type="checkbox">启用电脑</label>
+            <label for="computer-runtime-mode">运行方式</label>
+            <select id="computer-runtime-mode" class="field-control"><option value="docker">本机 Docker 托管</option><option value="manual">手动连接</option></select>
+            <p id="computer-docker-hint" class="quiet" hidden>请先在运行 TeamX 服务的电脑上启动 Docker。首次启用可能需要下载镜像。</p>
+            <div id="computer-manual-fields">
+              <label for="computer-endpoint">连接地址</label>
+              <input id="computer-endpoint" class="field-control" type="url" placeholder="http://127.0.0.1:18090" spellcheck="false" aria-describedby="computer-address-hint">
+              <p id="computer-address-hint" class="quiet">填写 Screen Runtime 管理地址。远程连接需使用 HTTPS。</p>
+              <label for="computer-credential">管理密钥</label>
+              <input id="computer-credential" class="field-control" type="password" autocomplete="new-password" maxlength="4096" aria-describedby="computer-key-hint">
+              <p id="computer-key-hint" class="quiet">留空保留已保存密钥。密钥仅用于 TeamX 服务连接电脑。</p>
+            </div>
+            <details id="computer-advanced" class="computer-advanced"><summary>高级设置</summary><label for="computer-max-screens">最大运行屏幕数</label><input id="computer-max-screens" class="field-control" type="number" min="1" max="256" value="2" required><p class="quiet">降低上限只限制新屏幕，现有屏幕继续运行。</p>
+              <div id="computer-docker-limits" hidden><label for="computer-docker-cpus">CPU 核数</label><input id="computer-docker-cpus" class="field-control" type="number" min="1" max="64" value="4"><label for="computer-docker-memory">内存（GiB）</label><input id="computer-docker-memory" class="field-control" type="number" min="2" max="256" value="6"><p class="quiet">创建后保留此配置；暂不支持在线调整 CPU 和内存。</p></div>
+            </details>
+            <p id="computer-impact" class="quiet"></p>
+            <div class="form-actions"><button id="computer-cancel" type="button" class="text-button">取消</button><button id="computer-test" type="button" class="text-button">测试连接</button><button id="computer-save" type="submit" class="primary">保存并应用</button></div>
+          </form>
+          <p id="computer-progress" class="quiet" role="status" aria-live="polite"></p>
+          <p id="computer-feedback" class="quiet" role="status" aria-live="polite"></p>
+          <button hidden id="computer-refresh" type="button" class="text-button">刷新配置与进度</button>
+        </section>
+      </div>
     </section>
     <section id="access-settings" class="platforms-content access-settings" role="tabpanel" aria-labelledby="settings-tab-security" hidden>
       <h3 id="access-settings-title">访问与安全</h3>

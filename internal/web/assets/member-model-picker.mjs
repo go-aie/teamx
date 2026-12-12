@@ -1,3 +1,13 @@
+export function placeMemberPopover(window, surface, anchorNode, preferredWidth, centered = false) {
+  const anchor = anchorNode.getBoundingClientRect(), width = Math.min(preferredWidth, window.innerWidth - 24);
+  surface.style.setProperty("width", `${width}px`);
+  const height = surface.getBoundingClientRect().height;
+  const top = anchor.bottom + 6 + height <= window.innerHeight - 12 ? anchor.bottom + 6 : Math.max(12, anchor.top - height - 6);
+  const left = centered ? (anchor.left + anchor.right - width) / 2 : anchor.right - width;
+  surface.style.setProperty("left", `${Math.max(12, Math.min(left, window.innerWidth - width - 12))}px`);
+  surface.style.setProperty("top", `${top}px`);
+}
+
 const labels = {off:"关闭", minimal:"极低", low:"低", medium:"中", high:"高", xhigh:"极高", max:"最高"};
 const label = value => labels[value] || "提供方默认";
 
@@ -8,17 +18,8 @@ export function createMemberModelPicker({document, window, $, onChange, onModelC
 
   function position() {
     if (!opened) return;
-    place(panel, trigger, 248);
-    if (menuOpened) place(menu, modelTrigger, 248, true);
-  }
-  function place(surface, anchorNode, preferredWidth, centered = false) {
-    const anchor = anchorNode.getBoundingClientRect(), width = Math.min(preferredWidth, window.innerWidth - 24);
-    surface.style.setProperty("width", `${width}px`);
-    const height = surface.getBoundingClientRect().height;
-    const top = anchor.bottom + 6 + height <= window.innerHeight - 12 ? anchor.bottom + 6 : Math.max(12, anchor.top - height - 6);
-    const left = centered ? (anchor.left + anchor.right - width) / 2 : anchor.right - width;
-    surface.style.setProperty("left", `${Math.max(12, Math.min(left, window.innerWidth - width - 12))}px`);
-    surface.style.setProperty("top", `${top}px`);
+    placeMemberPopover(window, panel, trigger, 248);
+    if (menuOpened) placeMemberPopover(window, menu, modelTrigger, 248, true);
   }
   function paint() {
     if (!current) return;

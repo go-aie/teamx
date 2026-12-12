@@ -470,11 +470,14 @@ test("member Computer switch binds identity/version, reconciles a lost receipt a
   }
  };
  const ui=await launch(api);await openMember(ui);
- assert.equal(ui.el("member-computer").hidden,false);assert.equal(ui.el("member-computer-enabled").checked,false);
- ui.el("member-computer-enabled").checked=true;await ui.el("member-computer-enabled").emit("change");await settle();
- assert.equal(ui.el("member-computer-enabled").checked,true);assert.equal(ui.el("member-computer-enabled").disabled,true);assert.match(ui.el("member-computer-status").textContent,/正在应用/);
+ assert.equal(ui.el("member-computer").hidden,false);assert.equal(ui.el("member-target-summary").textContent,"关闭");
+ await ui.el("member-target").emit("click");await ui.el("member-aio-option").emit("click");
+ assert.equal(ui.el("member-target-actions").hidden,false);
+ assert.equal(api.calls.some(c=>c.path==="/v1/members/computer"),false);
+ await ui.el("member-target-save").emit("click");await settle();
+ assert.equal(ui.el("member-target-summary").textContent,"Agent 的电脑");assert.equal(ui.el("member-target").disabled,true);assert.match(ui.el("member-computer-status").textContent,/正在应用/);
  computer={...computer,status:"completed",operation_id:undefined};await ui.refresh();await settle();
- assert.equal(ui.el("member-computer-enabled").disabled,false);assert.equal(ui.el("member-computer-enabled").checked,true);assert.match(ui.el("member-computer-status").textContent,/等待全局/);
+ assert.equal(ui.el("member-target").disabled,false);assert.equal(ui.el("member-target-summary").textContent,"Agent 的电脑");assert.match(ui.el("member-computer-status").textContent,/等待全局/);
  assert.equal(api.calls.filter(c=>c.path==="/v1/members/computer").length,1);assert.equal(api.calls.some(c=>c.path==="/v1/models/change"),false);
 });
 
@@ -485,15 +488,17 @@ test("enabling this Mac refreshes the open member profile without a target write
   if(path.startsWith("/v1/members/computer?"))return {target:"off",status:"completed",computer_settings_version:0,local};
   if(path==="/v1/computer")return {service_epoch:"manager",installation_id:"install",enabled:false,provider:"aio",endpoint:"",max_screens:2,version:1,status:"disabled",operations:[],local};
   if(path==="/v1/computer/local"){
+   if(body.action==="permissions")return {accessibility:true,screen_recording:true};
    assert.equal(body.action,"enable");assert.equal(body.expected_version,0);
    local={name:"Test Mac",enabled:true,available:true,version:1};return local;
   }
  };
  const ui=await launch(api);await openMember(ui);
- assert.equal(ui.el("member-local-option").disabled,true);
+ assert.equal(ui.el("member-local-enable").hidden,false);
  await ui.el("open-settings").emit("click");await ui.el("settings-tab-computer").emit("click");await settle();
- await ui.el("mac-toggle").emit("click");await settle();
- assert.equal(ui.el("member-local-option").disabled,false);
- assert.equal(ui.el("member-target").value,"off");
+ await ui.el("mac-manage").emit("click");await settle();
+ await ui.el("mac-auth-confirm").emit("click");await settle();
+ assert.equal(ui.el("member-local-enable").hidden,true);
+ assert.equal(ui.el("member-target-summary").textContent,"关闭");
  assert.equal(api.calls.some(c=>c.path==="/v1/members/computer"),false);
 });

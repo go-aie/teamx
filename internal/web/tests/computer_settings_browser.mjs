@@ -11,7 +11,9 @@ const assets=fileURLToPath(new URL("../assets/",import.meta.url));
 const output=resolve(process.argv[2] || ".local/computer-settings-browser");await mkdir(output,{recursive:true});
 const html=(await readFile(resolve(assets,"index.html"),"utf8")).replace('<script type="module" src="/ui/app.js"></script>',"");
 let data={local:{name:"测试 Mac",enabled:false,version:0,reason:"disabled"},service_epoch:"browser-test",installation_id:"isolated",enabled:false,provider:"aio",endpoint:"",max_screens:2,version:1,has_credential:false,status:"disabled",operations:[],enabled_members:0,running_screens:0};
-const writes=[],errors=[];
+const writes=[],errors=[],requests=[];
+let holdPrompt;
+let permissions={accessibility:false,screen_recording:false};
 const server=createServer(async(req,res)=>{
  try {
   if(req.url.startsWith("/v1/computer")){
@@ -24,6 +26,13 @@ const server=createServer(async(req,res)=>{
      assert.equal(body.installation_id,"isolated");
      assert.equal(body.caller.id,"owner");
      assert.equal(body.service_epoch,"browser-test");
+     if(body.action==="permissions"){res.end(JSON.stringify(permissions));return;}
+     if(body.action.startsWith("request_")){
+       requests.push(body.action);
+       if(holdPrompt) await holdPrompt;
+       permissions[body.action.slice(8)]=true;
+       res.end(JSON.stringify(permissions));return;
+     }
      const enabled=body.action!=="disable";
      data.local={...data.local,enabled,version:data.local.version+1,available:enabled,reason:!enabled?"disabled":body.action==="stop"?"stopped":""};
      res.end(JSON.stringify(data.local));return;
@@ -36,7 +45,7 @@ const server=createServer(async(req,res)=>{
    }
    let raw="";for await(const chunk of req)raw+=chunk;
    const body=JSON.parse(raw);writes.push({id:body.request_id,enabled:body.enabled});
-   assert.equal(body.credential_action,"replace");assert.equal(body.expected_version,data.version);
+   assert.equal(body.provider,"aio");assert.equal(body.credential_action,"replace");assert.equal(body.expected_version,data.version);
    data={...data,enabled:body.enabled,endpoint:body.endpoint,version:data.version+1,has_credential:true,status:"ready",operations:[{id:body.request_id,status:"completed",stage:"done",message:"已保存并应用。"}]};
    // Simulate lost save receipt. The browser must query local operation state.
    res.end("{");return;
@@ -65,6 +74,27 @@ try{
   const ui=createComputerSettings({env:{request,setTimeout,clearTimeout,crypto},runtime:{$:id=>document.getElementById(id),state:{managed:true,catalog:{service_epoch:"browser-test"},operator:"owner"},storage:localStorage}});
   document.getElementById("settings-dialog").showModal();ui.mount();await ui.load();
  });
+ assert.equal(await page.locator("#computer-form").isVisible(),false);
+ assert.equal(await page.locator("#mac-options").isVisible(),false);
+ await page.screenshot({path:resolve(output,"overview.png")});
+ await page.setViewportSize({width:390,height:844});
+ await page.screenshot({path:resolve(output,"overview-mobile.png")});
+ await page.locator("#mac-manage").click();
+ await page.locator("#mac-authorization").getByText(/发送给模型/).waitFor();
+ assert.equal(data.local.version,0);
+ await page.getByText("授权并启用",{exact:true}).waitFor();
+ await page.locator("#mac-authorization").evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+ await page.screenshot({path:resolve(output,"authorize-mobile.png")});
+ await page.locator("#mac-auth-cancel").click();
+ assert.deepEqual(requests,[]);
+ assert.equal(await page.locator("#mac-permissions").isVisible(),false);
+ await page.setViewportSize({width:1100,height:900});
+ await page.locator("#computer-manage").click();
+ await page.locator("#computer-credential").fill("discard-me");
+ await page.locator("#computer-enabled").check();
+ await page.locator("#computer-cancel").click();
+ await page.locator("#computer-manage").click();
+ assert.equal(await page.locator("#computer-credential").inputValue(),"");
  assert.equal(await page.locator("#computer-enabled").isChecked(),false);
  await page.locator("#computer-enabled").check();await page.locator("#computer-endpoint").fill("http://127.0.0.1:18090");
  await page.locator("#computer-credential").fill("temporary-browser-acceptance-credential");
@@ -85,15 +115,47 @@ try{
  assert.equal(writes.length,1);assert.equal(await page.locator("#computer-credential").inputValue(),"");
  await page.locator("#settings-panels").evaluate(el=>el.scrollTop=0);await page.screenshot({path:resolve(output,"managed-mobile.png"),animations:"disabled"});
  await page.setViewportSize({width:1100,height:900});await page.screenshot({path:resolve(output,"managed-desktop.png"),animations:"disabled"});
- await page.locator("#mac-toggle").click();
+ await page.locator("#mac-manage").click();
+ await page.locator("#mac-auth-confirm").click();
  await page.locator("#mac-stop").waitFor({state:"visible"});
+ assert.equal(await page.locator("#mac-options").isVisible(),false);
+ assert.deepEqual(requests,["request_accessibility","request_screen_recording"]);
+ await page.locator("#mac-permissions summary").click();
+ assert.equal(await page.locator("#mac-reveal").isVisible(),true);
  await page.locator("#mac-stop").click();
  await page.locator("#mac-recover").click();
  await page.locator("#mac-status").getByText(/可申请使用/).waitFor();
+ await page.locator("#mac-manage").click();
  await page.locator("#mac-toggle").click();
  await page.locator("#mac-status").getByText(/访问已关闭/).waitFor();
  assert.equal(data.local.version,4);
+ // A late response after cancellation cannot continue or close a new dialog.
+ permissions={accessibility:true,screen_recording:false};
+ let release;
+ holdPrompt=new Promise(resolve=>{release=resolve;});
+ await page.locator("#mac-manage").click();
+ await page.locator("#mac-auth-confirm").click();
+
+ await page.locator("#mac-auth-status").getByText(/请在目标 Mac 上开启/).waitFor();
+ await page.locator("#mac-auth-cancel").click();
+ await page.locator("#mac-manage").click();
+ await page.getByText("授权并启用",{exact:true}).waitFor();
+ const late=page.waitForResponse(r=>r.request().postDataJSON()?.action==="request_screen_recording");
+ release();await late;
+ assert.deepEqual(requests,["request_accessibility","request_screen_recording","request_screen_recording"]);
+ assert.equal(data.local.version,4);
+ await page.locator("#mac-auth-cancel").click();
  assert.equal(writes.length,1);
+ await page.locator("#computer-cancel").click();
+ delete data.local;
+ data.message="无法连接本机 Docker，请启动 Docker 并检查 TeamX 服务账号权限。";
+ data.status="recovering";
+ await page.locator("#computer-manage").click();
+ await page.locator("#computer-refresh").click();
+ await page.locator("#computer-status").getByText(/无法连接/).waitFor();
+ await page.locator("#computer-cancel").click();
+ assert.equal(await page.locator("#mac-access").isVisible(),false);
+ assert.equal(await page.locator("#computer-status").isVisible(),true);
  assert.deepEqual(errors,[]);
  await writeFile(resolve(output,"report.json"),JSON.stringify({passed:true,backend:"HTTP fixture; no Docker",checks:["local enable, stop, recover, revoke","production settings component and styles","default disabled","explicit test does not save","lost save receipt recovered without replay","management key cleared","managed mode hides connection fields","read-only environment check sends no address or key","emulation condition displayed","desktop and 390px viewport fit"],writes:writes.length},null,2));
 }finally{await browser.close();await new Promise(done=>server.close(done));}

@@ -13,6 +13,25 @@ let data={computer_enabled:false,computer_settings_version:0,global_enabled:fals
 const writes=[],errors=[];
 const server=createServer(async(req,res)=>{
  try{
+  if(req.url==="/v1/computer/local"){
+    let raw="";for await(const c of req)raw+=c;
+    const body=JSON.parse(raw);
+    assert.equal(body.installation_id,"isolated");assert.equal(body.service_epoch,"member-browser");
+    if(body.action==="permissions"){res.end(JSON.stringify({accessibility:true,screen_recording:true}));return;}
+    if(body.action==="stop"){
+      assert.equal(body.expected_version,1);
+      data.local={...data.local,available:false,reason:"stopped"};
+      res.end(JSON.stringify(data.local));return;
+    }
+    if(body.action==="recover"){
+      assert.equal(body.expected_version,1);
+      data.local={...data.local,available:true,reason:"",outcome_unknown:false};
+      res.end(JSON.stringify(data.local));return;
+    }
+    assert.equal(body.action,"enable");
+    data.local={...data.local,enabled:true,available:true,version:1};
+    res.end(JSON.stringify(data.local));return;
+  }
   if(req.url.startsWith("/v1/members/computer")){
    res.setHeader("Content-Type","application/json");
    if(req.method==="GET"){res.end(JSON.stringify(data));return;}
@@ -38,39 +57,78 @@ const server=createServer(async(req,res)=>{
 await new Promise(done=>server.listen(0,"127.0.0.1",done));
 const browser=await chromium.launch({headless:true});
 try{
- const page=await browser.newPage({viewport:{width:1100,height:900}});page.on("pageerror",e=>errors.push(e.message));
+ const page=await browser.newPage({viewport:{width:1100,height:900}});page.setDefaultTimeout(6000);page.on("pageerror",e=>errors.push(e.message));
  await page.goto(`http://127.0.0.1:${server.address().port}/`);
  await page.evaluate(async()=>{
   const {createMemberComputer}=await import("/ui/features/member-computer.mjs");
   const request=async(path,body)=>{const res=await fetch(path,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{});if(!res.ok)throw Object.assign(Error("HTTP "+res.status),{code:"conflict"});return res.json();};
   const $=id=>document.getElementById(id);$("activity-dialog").showModal();$("agent-controls").hidden=false;
+  $("member-model").hidden=false;$("member-model-summary").textContent="deepseek-v4.1-flash-1017";
+  $("member-directory").hidden=false;$("member-directory-summary").textContent="默认 · test";
   const name=$("agent-name");if(name)name.textContent="测试助理";
   const identity={room_id:"room-A",room_instance:"instance-A",agent_id:"A",membership_id:"member-A",epoch:"member-browser"};
   window.memberComputerUI=createMemberComputer({env:{request,window},runtime:{$,state:{operator:"owner"}},current:()=>true});
   window.memberComputerUI.mount();window.memberComputerUI.open(identity);
  });
  await page.locator("#member-computer").waitFor({state:"visible"});
- assert.equal(await page.locator("#member-computer-enabled").isChecked(),false);
- await page.locator("#member-computer-enabled").check();
+ const trigger=page.locator("#member-target"),summary=page.locator("#member-target-summary");
+ assert.equal(await summary.textContent(),"关闭");
+ assert.equal(await page.locator("#member-target-save").isVisible(),false);
+ await trigger.click();
+ assert.equal(await page.locator("#member-local-option").isVisible(),false);
+ await page.keyboard.press("ArrowDown");await page.keyboard.press("Enter");
+ assert.equal(await summary.textContent(),"Agent 的电脑");
+ await page.locator("#member-target-cancel").click();
+ assert.equal(await summary.textContent(),"关闭");
+ assert.equal(writes.length,0);
+ await trigger.click();await page.locator("#member-aio-option").click();
+ await page.locator("#member-target-save").click();
  await page.getByText("正在应用电脑设置…").waitFor();assert.equal(writes.length,1);
- assert.equal(await page.locator("#member-computer-enabled").isDisabled(),true);
+ assert.equal(await trigger.isDisabled(),true);
  data={...data,status:"completed",operation_id:undefined};await page.evaluate(()=>window.memberComputerUI.refresh());
  await page.getByText("等待全局电脑连接启用").waitFor();
- assert.equal(await page.locator("#member-computer-enabled").isChecked(),true);assert.equal(await page.locator("#member-computer-enabled").isDisabled(),false);
- data={...data,target:"aio",local:{enabled:true,available:true,name:"测试 Mac"}};
+ assert.equal(await summary.textContent(),"Agent 的电脑");assert.equal(await trigger.isDisabled(),false);
+ data={...data,target:"aio",installation_id:"isolated",local:{enabled:false,version:0,name:"测试 Mac"}};
  await page.evaluate(()=>window.memberComputerUI.refresh());
- await page.locator("#member-target").selectOption("local");
+ await trigger.click();
+ await page.screenshot({path:resolve(output,"picker.png"),animations:"disabled"});
+ await page.locator("#member-local-enable").click();
+ await page.getByText("启用本机访问",{exact:true}).click();
+ await page.locator("#mac-authorization").waitFor({state:"hidden"});
+ assert.equal(await summary.textContent(),"我的 Mac");
+ assert.equal(writes.length,1);
  await page.locator("#member-target-save").click();
  await page.locator("#member-computer-status").getByText(/等待在 Mac 上确认/).waitFor();
  assert.equal(writes.length,2);
  assert.equal(await page.locator("#member-local-stop").isVisible(),true);
+ assert.equal(await page.locator("#member-target .target-icon").isVisible(),true);
+ data.local={...data.local,reason:"recovery_required",available:false,pending:false,outcome_unknown:true};
+ await page.evaluate(()=>window.memberComputerUI.refresh());
+ await page.getByText(/上次操作结果未知/).waitFor();
  await page.screenshot({path:resolve(output,"desktop.png"),animations:"disabled"});
  await page.setViewportSize({width:390,height:844});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  await page.screenshot({path:resolve(output,"mobile.png"),animations:"disabled"});assert.deepEqual(errors,[]);
- await page.locator("#member-target").selectOption("off");
+ await trigger.click();
+ const menu=await page.locator("#member-target-menu").boundingBox();
+ assert.ok(menu.x>=0 && menu.x+menu.width<=390 && menu.y>=0 && menu.y+menu.height<=844);
+ await page.keyboard.press("Escape");
+ await page.locator("#member-local-recover").click();
+ await page.locator("#member-computer-alert").waitFor({state:"hidden"});
+ assert.equal(writes.length,2);
+ assert.equal(await page.locator("#member-computer-status").isVisible(),false);
+ assert.equal(await page.locator("#member-target-save").isVisible(),false);
+ await page.screenshot({path:resolve(output,"ready.png"),animations:"disabled"});
+ await page.locator("#member-local-stop").click();
+ await page.getByText("本机访问已停止。").waitFor();
+ assert.equal(await page.locator("#member-local-stop").isVisible(),false);
+ await page.locator("#member-local-recover").click();
+ await page.locator("#member-computer-alert").waitFor({state:"hidden"});
+ await trigger.click();await page.locator("#member-off-option").click();
+ assert.equal(await page.locator("#member-local-stop").isVisible(),true);
+ await page.screenshot({path:resolve(output,"switch.png"),animations:"disabled"});
  await page.locator("#member-target-save").click();
  await page.locator("#member-computer-status").getByText(/设置已变化/).waitFor();
- assert.equal(await page.locator("#member-target").inputValue(),"local");
- await writeFile(resolve(output,"report.json"),JSON.stringify({passed:true,local_target_and_conflict:true,production_markup:true,real_chromium:true,backend:"controlled HTTP",viewport:["1100x900","390x844"],lost_receipt_reconciled:true,preference_preserved_when_global_disabled:true,writes:writes.length},null,2));
+ assert.equal(await summary.textContent(),"我的 Mac");
+ await writeFile(resolve(output,"report.json"),JSON.stringify({passed:true,stop_and_recovery:true,keyboard_and_cancel:true,local_target_and_conflict:true,production_markup:true,real_chromium:true,backend:"controlled HTTP",viewport:["1100x900","390x844"],lost_receipt_reconciled:true,preference_preserved_when_global_disabled:true,writes:writes.length},null,2));
 }finally{await browser.close();await new Promise(done=>server.close(done));}

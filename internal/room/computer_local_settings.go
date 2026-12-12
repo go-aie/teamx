@@ -18,7 +18,13 @@ type localSettingsView struct {
 	Unknown   bool   `json:"outcome_unknown"`
 }
 
+type macPermissions struct {
+	Accessibility   bool `json:"accessibility"`
+	ScreenRecording bool `json:"screen_recording"`
+}
+
 type localSettings interface {
+	permissions(context.Context, string, uint64) (macPermissions, error)
 	view(MemberIdentity) *localSettingsView
 	change(context.Context, string, uint64) error
 	selected(MemberIdentity, uint64, uint64) bool
@@ -56,7 +62,17 @@ func (c *computerController) serveLocal(w http.ResponseWriter, r *http.Request) 
 		writeAPIError(w, ErrIdentity)
 		return
 	}
-	if in.Action == "recover" {
+	switch in.Action {
+	case "permissions", "request_accessibility", "request_screen_recording":
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(135 * time.Second))
+		state, err := s.permissions(r.Context(), in.Action, in.Version)
+		if err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(state)
+		return
+	case "enable", "recover":
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(75 * time.Second))
 	}
 	if err := s.change(r.Context(), in.Action, in.Version); err != nil {
