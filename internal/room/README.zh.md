@@ -9,12 +9,18 @@
 需要 Go **1.27+** 和完整 DSH 安装，DSH 的 Node 与依赖须保留，准备方法见[Agent 运行时](../../docs/agent-runtime.zh.md#准备-dsh-与配置)。在仓库根目录执行：
 
 ```sh
-go build -o bin/teamx ./cmd/teamx
-cp .teamx/config.example.toml .teamx/config.toml
+make build
+test -e .teamx/config.toml || cp .teamx/config.example.toml .teamx/config.toml
 make prepare-defaults CONFIG=.teamx/config.toml
 ```
 
-已有配置时跳过复制，避免覆盖。将 `.teamx/config.toml` 的 `runtime.dsh.binary_path` 填为本机 DSH 的绝对路径（可用 `command -v dsh` 查找），然后运行：
+已有配置会保留。日常更新只需重新执行 `make build`，再重启服务。
+
+`make build` 生成 `bin/teamx`。在 Apple Silicon Mac 上原生构建时还会用 Xcode 命令行工具中的 Swift 编译器生成 `bin/teamx-mac-control`。只需要 Go 主程序时可单独执行 `go build -o bin/teamx ./cmd/teamx`，该命令不会更新控件。
+
+将 `.teamx/config.toml` 的 `runtime.dsh.binary_path` 填为本机 DSH 的绝对路径（可用 `command -v dsh` 查找）。要体验[我的电脑](../../docs/conversations.zh.md#我的电脑)，请使用完整 Apple Silicon 开发包的 `bin/dsh`。服务从自身可执行文件所在目录加载控件，从 DSH 包的 runtime 目录定位 `DSH Computer Use.app`。无需改动已有 DSH 安装目录。
+
+在仓库根目录启动服务。
 
 ```sh
 ./bin/teamx serve --home .teamx

@@ -62,6 +62,8 @@ Pull request 也会自动构建快照，默认使用 standard。快照流程不�
 
 ## 在本机打包
 
+在 Apple Silicon Mac 上，开发包和正式包都需要安装含 Swift 编译器的 Xcode 命令行工具。打包和仓库根目录的 `make build` 共用 [Mac 控件构建脚本](../scripts/build-mac-control.sh)，将 `teamx-mac-control` 放在 `teamx` 旁边。打包时还会校验随包 DSH 的原生应用签名。
+
 在目标系统与架构上准备 Go **1.27.1**、Node、Git、curl 和 tar，以下命令在仓库根目录执行。Node 用于运行编排脚本；包内 Node 与 npm 由 lock 固定并校验。tar 需要支持目标依赖的压缩格式，Linux 解包 Node 还需 xz。
 
 ```sh

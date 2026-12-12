@@ -72,7 +72,7 @@ try {
     ...assets.files.map(a => a.source),
     ...['package.mjs', 'package-delivery.mjs', 'package-build.mjs', 'package-lib.mjs', 'package-platform.mjs', 'package-profiles.mjs',
       'generate-delivery-policy.mjs', 'package-dependencies.mjs', 'package-archive.mjs', 'package-smoke.mjs', 'package-quick.mjs', 'package-cache.mjs', 'package-progress.mjs', 'check-packaging.mjs', 'check-dsh-native.mjs',
-      'package-release-source.mjs', 'package-signing.mjs', 'package-srt.mjs',
+      'package-release-source.mjs', 'package-signing.mjs', 'package-srt.mjs', 'build-mac-control.sh',
       'fixtures/acp.mjs', 'fixtures/models.mjs'].map(f => `scripts/${f}`),
     'packaging/computer/local/Control.swift', 'packaging/node-entitlements.plist', 'build/go.mod', 'build/go.sum',
     'build/cmd/teamx-build/main.go',
@@ -226,8 +226,7 @@ try {
         run('/usr/bin/codesign', ['--verify', '--strict', '-R',
           '=anchor apple generic and identifier "com.deepseek.harness.computer-use" and certificate leaf[subject.OU] = "NAN929V4UM"',
           p.join(native, revision, 'DSH Computer Use.app')]);
-        run('/usr/bin/swiftc', ['-O', '-target', 'arm64-apple-macosx13.0',
-          p.join(root, 'packaging/computer/local/Control.swift'), '-o', p.join(bundle, 'bin/teamx-mac-control')]);
+        run('/bin/sh', ['scripts/build-mac-control.sh', p.join(bundle, 'bin/teamx-mac-control')], { cwd: root });
       });
     }
     const recordDirectory = preserveBuild(built.RecordPath, bundle);

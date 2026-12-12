@@ -48,9 +48,12 @@ func installLocalComputer(x *computerMembers) {
 	if err != nil || !filepath.IsAbs(u.HomeDir) {
 		return
 	}
-	bin := filepath.Dir(c.localBinary)
-	control := filepath.Join(bin, "teamx-mac-control")
-	native := filepath.Join(filepath.Dir(bin), "runtime/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-arm64")
+	teamx, err := spaceCLIPath("")
+	if err != nil {
+		return
+	}
+	control := filepath.Join(filepath.Dir(teamx), "teamx-mac-control")
+	native := filepath.Join(filepath.Dir(filepath.Dir(c.localBinary)), "runtime/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-arm64")
 	var pointer struct {
 		Bundle string `json:"bundle"`
 	}

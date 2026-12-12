@@ -270,6 +270,12 @@ Return the verified title privately.`
 	if !ok {
 		t.Fatal("packaged CUA required")
 	}
+	// The test process runs from the Go build cache, outside the CLI directory.
+	teamx, err := spaceCLIPath(cli)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mac.control = filepath.Join(filepath.Dir(teamx), "teamx-mac-control")
 	if path := os.Getenv("TEAMX_C7_CONTROL"); filepath.IsAbs(path) {
 		mac.control = path
 	}

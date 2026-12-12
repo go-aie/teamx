@@ -22,7 +22,7 @@ TEAMX_C7_MAC_REAL=tools TEAMX_INPUT_COMPARISON_CONFIG=/absolute/path/config.toml
   go test -tags=e2e ./internal/room -run '^TestComputerLocalRealPrivateChat$' -count=1 -v
 ```
 
-配置应指向当前开发包的 bin/dsh。若验证旧包中的同版 DSH，可用测试专用 TEAMX_C7_CONTROL 指定刚构建的 bin/teamx-mac-control。生产服务只使用同目录随包控件。
+配置应指向完整开发包的 `bin/dsh`。真机用例默认使用 `TEAMX_COMPUTER_CLI` 同目录的 `teamx-mac-control`，可用测试专用 `TEAMX_C7_CONTROL` 指定其他控件路径。服务只使用实际运行的 `teamx` 同目录的控件。
 
 ## 本轮实测
 

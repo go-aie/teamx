@@ -5,9 +5,44 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
+
+func TestComputerMacControlFollowsTeamXExecutable(t *testing.T) {
+	if runtime.GOARCH != "arm64" {
+		t.Skip("Apple Silicon only")
+	}
+	root := t.TempDir()
+	native := filepath.Join(root, "runtime/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-arm64")
+	if err := os.MkdirAll(native, 0700); err != nil {
+		t.Fatal(err)
+	}
+	revision := strings.Repeat("a", 64)
+	if err := os.WriteFile(filepath.Join(native, "current.json"), []byte(`{"bundle":"`+revision+`"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	x := &computerMembers{connection: &computerController{localBinary: filepath.Join(root, "bin/dsh")}}
+	installLocalComputer(x)
+	mac, ok := x.local.(*macComputer)
+	if !ok {
+		t.Fatal("missing Mac computer")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe, err = filepath.EvalSymlinks(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mac.control != filepath.Join(filepath.Dir(exe), "teamx-mac-control") || mac.helper != filepath.Join(native, revision, "DSH Computer Use.app") {
+		t.Fatalf("control=%q helper=%q", mac.control, mac.helper)
+	}
+}
 
 func TestComputerMacSettingsOwnerVersionAndRestart(t *testing.T) {
 	f, _ := localComputerFixture(t)

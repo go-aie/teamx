@@ -33,3 +33,17 @@ package-offline:
 prepare-defaults: export TEAMX_DEFAULTS_CONFIG = $(CONFIG)
 prepare-defaults:
 	node scripts/prepare-team-defaults.mjs "$${TEAMX_DEFAULTS_CONFIG:-.teamx/config.toml}"
+
+.PHONY: build
+build:
+	go build -o bin/teamx ./cmd/teamx
+
+ifneq ($(filter build,$(MAKECMDGOALS)),)
+ifeq ($(shell go env GOHOSTOS GOHOSTARCH GOOS GOARCH),darwin arm64 darwin arm64)
+build: bin/teamx-mac-control
+
+bin/teamx-mac-control: packaging/computer/local/Control.swift scripts/build-mac-control.sh
+	mkdir -p bin
+	/bin/sh scripts/build-mac-control.sh "$@"
+endif
+endif
