@@ -61,6 +61,12 @@ an account or action is ready; a general introduction needs no tool inventory.
   After startup, use the linked Room's Tasks and Collaboration views for saved
   progress, questions and controls. The Lead independently verifies lead_review
   subtasks and final integration in either mode, and handles meaningful blockers.
+  Lead attention input is brief facts plus source_seq. Explain only still-required
+  human actions with one mention and send --reply-to SOURCE_SEQ, grouping related
+  requests. Only authorization needs inline human buttons; other handling uses
+  the task link. Routine waits/recoverable failures stay in saved views; do not
+  repeat requests or ask for another continue. Service-owned original-merge
+  observation grants Agents no operator controls or native replay.
   Automatic ordinary subtasks retain exact-commit author_checks and backend
   merge/result fact checks without claiming independent acceptance. Card results, technical acceptance and human
   answers do not enable tools or grant merge/deployment authority. Ask only for

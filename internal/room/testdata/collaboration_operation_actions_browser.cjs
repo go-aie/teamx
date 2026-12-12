@@ -6,12 +6,35 @@ const fs=require('node:fs');
  const errors=[],writes=[];
  try {
  const page=await browser.newPage({viewport:{width:f.width,height:1000}});page.setDefaultTimeout(15000);
+ const capture=async()=>{if(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR){fs.mkdirSync(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR,{recursive:true});await page.screenshot({path:process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR+`/authorization-${f.presentation}-${f.width}.png`});}};
  page.on('pageerror',e=>errors.push(e.message));
  page.on('request',r=>{if(new URL(r.url()).pathname.endsWith('/v1/collaboration/operation'))writes.push(r.postDataJSON());});
- await page.goto(endpoint);await page.locator(`[data-room-key*='${f.room_instance}'] .room-choice`).click();
- const card=page.locator(`#message-${f.notice_seq} .collaboration-operation-card`);
+ await page.goto(endpoint);
+ const loaded=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/v1/platforms/interactions/list') && r.request().postDataJSON()?.room_instance===f.room_instance);
+ await page.locator(`[data-room-key*='${f.room_instance}'] .room-choice`).click();await loaded;
+ if(f.presentation==='pending') {
+  assert.equal(await page.locator('.collaboration-operation-card,.collaboration-operation-links').count(),0);
+  assert.equal(await page.locator(`#message-${f.notice_seq}`).count(),0);
+  assert.deepEqual(errors,[]);await capture();console.log(`${f.width}px: internal pending input creates no human message/card.`);return;
+ }
+ if(f.presentation==='approval') {
+  const links=page.locator(`#message-${f.host_seq} .collaboration-operation-links`);
+  await links.waitFor();assert.equal(await links.locator('h3,details,button').count(),0);
+  assert.equal(await links.getByRole('link',{name:'#2 查看并处理',exact:true}).count(),1);
+  assert.equal(await page.locator(`#message-${f.host_seq} .collaboration-operation-card`).count(),0);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  assert.deepEqual(errors,[]);await capture();console.log(`${f.width}px: approval remains a concise Lead message plus task link.`);return;
+ }
+ const card=page.locator(`#message-${f.host_seq} .collaboration-operation-card`);
  await card.waitFor().catch(async e=>{console.log(await page.locator('body').innerText());throw e;});
- assert.match(await page.locator(`#message-${f.notice_seq}`).innerText(),/@.*需要你授权/);
+ const notice=page.locator(`#message-${f.host_seq}`);
+ if(f.presentation==='lead') {
+  assert.equal(await notice.locator('.avatar').count(),1);
+  assert.doesNotMatch(await notice.locator('.author').innerText(),/协作通知/);
+ } else assert.equal(await notice.locator('.avatar,.author,.reply-button').count(),0);
+ if(f.host_seq!==f.notice_seq)await page.locator(`#message-${f.notice_seq}`).waitFor({state:'hidden'});
+ assert.equal(await card.locator('details').getAttribute('open'),null);
+ assert.match(await card.innerText(),/授权范围：本次协作合入 main/);
  await card.getByRole('button',{name:'暂不授权',exact:true}).click();
  await card.getByText('已选择暂不授权；本次协作继续等待授权。',{exact:true}).waitFor();
  assert.match(await card.innerText(),/待处理/);
@@ -20,11 +43,12 @@ const fs=require('node:fs');
  const authorize=card.getByRole('button',{name:/授权本次协作合入/});
  await authorize.focus();await page.keyboard.press('Enter');
  await card.getByText(/#2 · 已授权/).waitFor().catch(async e=>{console.log('AUTHORIZE DEBUG',await card.innerText(),JSON.stringify(writes));throw e;});
+ assert.doesNotMatch(await card.innerText(),/通知尚未发布|当前事项正在同步/);
  assert.equal(await card.getByRole('button',{name:/授权本次协作合入/}).isDisabled(),true);
  assert.equal(writes.length,2);assert.equal(writes[0].action,'defer');assert.equal(writes[1].action,'authorize_final');assert.equal(writes[1].notice_seq,f.notice_seq);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
- if(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR){fs.mkdirSync(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR,{recursive:true});await page.screenshot({path:process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR+`/authorization-${f.width}.png`});}
+ await capture();
  await page.reload();await page.locator(`[data-room-key*='${f.room_instance}'] .room-choice`).click();await card.getByText(/#2 · 已授权/).waitFor();
- assert.deepEqual(errors,[]);console.log(`M3b ${f.width}px: durable mentioned collaboration Room notification, defer, reload, keyboard authorization and resolved read-only card passed.`);
+ assert.deepEqual(errors,[]);console.log(`${f.width}px ${f.presentation}: role-free/Lead-hosted card, original notice fence, defer, reload, keyboard authorization, no overflow or page errors passed.`);
  } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exit(1)});

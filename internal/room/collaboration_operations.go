@@ -39,6 +39,8 @@ type collaborationOperationView struct {
 	NeedsHuman      bool                        `json:"needs_human"`
 	NoticeKey       string                      `json:"notice_key,omitempty"`
 	NoticeSeq       uint64                      `json:"notice_seq,omitempty"`
+	ReplyToSeq      uint64                      `json:"reply_to_seq,omitempty"` // presentation only; actions retain NoticeSeq
+	DisplaySeq      uint64                      `json:"display_seq,omitempty"`
 	Deferred        bool                        `json:"deferred,omitempty"`
 	WriteAvailable  bool                        `json:"write_available"` // M3b owns the action binding
 	Unavailable     string                      `json:"unavailable"`
@@ -103,7 +105,7 @@ func (m *roomManager) collaborationOperationViews(base collaborationView, progre
 		if kind == "" {
 			continue
 		}
-		v := collaborationOperationView{SourceRoom: d.Lead.RoomIdentity, RoomIdentity: base.RoomIdentity, Kind: kind, Status: status, AssignmentID: p.AssignmentID, Task: p.Task, SourceAuthor: Author{Kind: "human", ID: policy.Authorization.HumanID}, HumanID: policy.Authorization.HumanID, Handler: handler, Target: policy.Target, Progress: p, Unavailable: "协作 Room 中的通知尚未发布；请稍后刷新或使用原业务入口处理。", Basis: collaborationOperationBasis{Progress: p.Basis, DeliveryID: e.DeliveryID, DeliveryDigest: e.DeliveryDigest}, AcceptanceID: e.CurrentAcceptanceID}
+		v := collaborationOperationView{SourceRoom: d.Lead.RoomIdentity, RoomIdentity: base.RoomIdentity, Kind: kind, Status: status, AssignmentID: p.AssignmentID, Task: p.Task, SourceAuthor: Author{Kind: "human", ID: policy.Authorization.HumanID}, HumanID: policy.Authorization.HumanID, Handler: handler, Target: policy.Target, Progress: p, Unavailable: "当前事项正在同步，请稍后查看任务进度。", Basis: collaborationOperationBasis{Progress: p.Basis, DeliveryID: e.DeliveryID, DeliveryDigest: e.DeliveryDigest}, AcceptanceID: e.CurrentAcceptanceID}
 		if kind == "native_approval" {
 			v.Unavailable = "请由平台有权账号在原平台批准；点击查看不会改变批准状态。"
 			snapshot := p.Code.Observation.Snapshot
@@ -174,6 +176,7 @@ func (m *roomManager) collaborationOperationViews(base collaborationView, progre
 			}
 		}
 		v.NeedsHuman = v.Status == "pending"
+		v.SourceMember = &d.Lead
 		identity := v.Basis.OriginalOperationID
 		if kind == "native_approval" && v.Basis.Review != nil {
 			identity = v.Basis.Review.Token
@@ -183,6 +186,16 @@ func (m *roomManager) collaborationOperationViews(base collaborationView, progre
 			if n.Key == v.ID && n.Source == d.Lead.RoomIdentity {
 				v.NoticeKey, v.NoticeSeq, v.Deferred = n.Key, n.Seq, n.Deferred
 				v.SourceSeq, v.CreatedAt = n.Seq, n.CreatedAt
+				if n.Seq > 0 && kind != "native_approval" {
+					v.Unavailable = ""
+				}
+				if n.Seq == 0 && kind == "operator_reconcile" && time.Now().Before(n.CreatedAt.Add(collaborationMergeObservationGrace)) {
+					for _, merge := range e.CodeMerges {
+						if merge.RequestID == v.Basis.OriginalOperationID && merge.State == codeapi.MergeUnknown {
+							v.NeedsHuman = false
+						}
+					}
+				}
 				if v.Status == "pending" && n.Seq > 0 && (kind == "final_authorization" || kind == "operator_reconcile" && v.Basis.OriginalOperationID != "") {
 					v.WriteAvailable = true
 					v.Unavailable = ""
@@ -231,7 +244,7 @@ func (m *roomManager) collaborationOperationViews(base collaborationView, progre
 			if control.Ended || slices.Contains(control.Stopped, e.Assignment.Task) {
 				status = "stopped"
 			}
-			v := collaborationOperationView{RoomIdentity: base.RoomIdentity, SourceRoom: d.Lead.RoomIdentity, ID: n.Key, Kind: n.Kind, Status: status, SourceAuthor: Author{Kind: "human", ID: n.HumanID}, SourceSeq: n.Seq, CreatedAt: n.CreatedAt, AssignmentID: e.Assignment.ID, Task: e.Assignment.Task, HumanID: n.HumanID, Handler: "operator", Target: policy.Target, Progress: p, Basis: b, NoticeKey: n.Key, NoticeSeq: n.Seq, Deferred: n.Deferred, Unavailable: "请核对当前任务事实。"}
+			v := collaborationOperationView{RoomIdentity: base.RoomIdentity, SourceRoom: d.Lead.RoomIdentity, ID: n.Key, Kind: n.Kind, Status: status, SourceMember: &d.Lead, SourceAuthor: Author{Kind: "human", ID: n.HumanID}, SourceSeq: n.Seq, CreatedAt: n.CreatedAt, AssignmentID: e.Assignment.ID, Task: e.Assignment.Task, HumanID: n.HumanID, Handler: "operator", Target: policy.Target, Progress: p, Basis: b, NoticeKey: n.Key, NoticeSeq: n.Seq, Deferred: n.Deferred, Unavailable: "请核对当前任务事实。"}
 			if n.Kind == "native_approval" {
 				v.Handler = "platform_account"
 			}
@@ -286,6 +299,21 @@ func (m *roomManager) collaborationRoomOperationsLocked(id RoomIdentity, human s
 		if v.SourceRoom == id && v.NoticeSeq > 0 {
 			out = append(out, v)
 		}
+	}
+	if len(out) > 0 {
+		state, err := readPublishedRoom(m.roomDir(id.RoomID), id)
+		if err != nil {
+			return nil, err
+		}
+		visible := out[:0]
+		for _, v := range out {
+			v.ReplyToSeq = collaborationNoticeAnchor(state, c.Collaboration.Definition, v.NoticeSeq)
+			v.DisplaySeq = collaborationNoticeDisplaySeq(state, c.Collaboration.Definition, v.NoticeSeq)
+			if v.DisplaySeq > 0 {
+				visible = append(visible, v)
+			}
+		}
+		out = visible
 	}
 	return out, nil
 }

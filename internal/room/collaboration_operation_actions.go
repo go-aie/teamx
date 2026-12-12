@@ -6,11 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf16"
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 )
+
+const collaborationMergeObservationGrace = time.Minute
+const collaborationAttentionGrace = 2 * time.Minute
 
 type collaborationOperationRequest struct {
 	ServiceInfo
@@ -77,8 +82,20 @@ func sameCollaborationOperationBasis(a, b collaborationOperationBasis) bool {
 
 // Called by the original bounded dispatch owner. Queries never enter here.
 func (m *roomManager) syncCollaborationOperations(ctx context.Context, id RoomIdentity) error {
+	// Observe original merge results before projecting human work. This is a
+	// service-owned read, never an Agent control or a replay of the native write.
 	m.mu.Lock()
 	svc, _ := m.runtimeServiceLocked(id)
+	m.mu.Unlock()
+	if svc != nil {
+		for _, r := range svc.collaborationExecutions() {
+			use, cancel := context.WithTimeout(ctx, 2*time.Second)
+			_ = r.ObservePendingMerge(use)
+			cancel()
+		}
+	}
+	m.mu.Lock()
+	svc, _ = m.runtimeServiceLocked(id)
 	facts, in, _, err := m.collaborationProgressInputLocked(id)
 	control, ce := m.loadCollaborationControl(id)
 	m.mu.Unlock()
@@ -95,14 +112,17 @@ func (m *roomManager) syncCollaborationOperations(ctx context.Context, id RoomId
 	views := m.collaborationOperationViews(facts.collaborationView, collaboration.ProjectProgress(in), control)
 	var failures []error
 	for _, r := range svc.collaborationExecutions() {
-		if er := m.syncCollaborationExecutionOperations(ctx, id, svc, *facts.Scope, views, r); er != nil {
+		if er := m.syncCollaborationExecutionOperations(ctx, id, svc, *facts.Scope, views, r, in.Now); er != nil {
 			failures = append(failures, er)
 		}
+	}
+	if er := m.syncCollaborationAttention(ctx, id); er != nil {
+		failures = append(failures, er)
 	}
 	return errors.Join(failures...)
 }
 
-func (m *roomManager) syncCollaborationExecutionOperations(ctx context.Context, id RoomIdentity, svc *service, d collaboration.Definition, views []collaborationOperationView, r *collaboration.Runner) error {
+func (m *roomManager) syncCollaborationExecutionOperations(ctx context.Context, id RoomIdentity, svc *service, d collaboration.Definition, views []collaborationOperationView, r *collaboration.Runner, now time.Time) error {
 	var err error
 
 	e := r.Snapshot()
@@ -120,9 +140,8 @@ func (m *roomManager) syncCollaborationExecutionOperations(ctx context.Context, 
 		if found {
 			continue
 		}
-		prefix := "@" + v.HumanID
-		reason := map[string]string{"final_authorization": "需要你授权本次协作合入 " + v.Target.Name, "native_approval": "需要平台有权账号批准；请协调处理（你不一定拥有平台批准权限）", "operator_reconcile": "需要操作员核对原操作；不会重新合入"}[v.Kind]
-		n := collaboration.OperationNotice{Key: v.ID, Kind: v.Kind, Source: id, HumanID: v.HumanID, Text: fmt.Sprintf("%s %s\n任务 #%s", prefix, reason, v.Task.NativeID), CreatedAt: time.Now().UTC()}
+		reason := map[string]string{"final_authorization": "等待原用户授权合入 " + v.Target.Name, "native_approval": "等待平台有权账号批准", "operator_reconcile": "原操作结果待核对，未重新执行写入"}[v.Kind]
+		n := collaboration.OperationNotice{Key: v.ID, Kind: v.Kind, Source: id, HumanID: v.HumanID, Text: fmt.Sprintf("任务 #%s：%s", v.Task.NativeID, reason), CreatedAt: now.UTC()}
 		b, _ := json.Marshal(v.Basis)
 		n.Basis = string(b)
 		if err = r.SaveOperationNotice(n); err != nil {
@@ -135,21 +154,50 @@ func (m *roomManager) syncCollaborationExecutionOperations(ctx context.Context, 
 	}
 
 	for _, n := range e.OperationNotices {
-		if n.Seq != 0 || n.Source != id {
+		if n.Source != id {
+			continue
+		}
+		if n.Seq == 0 {
+			// Recover a committed publication even if its business fact resolved
+			// before the cross-file receipt was saved. Never republish stale work.
+			state, er := svc.store.LoadRoom()
+			if er != nil {
+				return er
+			}
+			if _, ok := state.EventReceipts[roomEventKey(RoomEvent{ID: n.Key, ResultVersion: 1})]; ok {
+				receipt, er := appendCollaborationOperationNotice(ctx, svc, e.Assignment.ID, n)
+				if er != nil {
+					return er
+				}
+				n.Seq = receipt.Seq
+				if er = r.SaveOperationNotice(n); er != nil {
+					return er
+				}
+			}
+		}
+		pending := false
+		for _, v := range views {
+			pending = pending || v.ID == n.Key && v.Status == "pending"
+		}
+		if !pending {
+			continue // A recovered or superseded unpublished item must stay silent.
+		}
+		if n.Seq == 0 && collaborationNoticeObservingMerge(e, n, now) {
 			continue
 		}
 		source, er := m.collaborationOperationService(id, n.HumanID)
 		if er != nil {
 			continue
 		} // unavailable Room remains visible in collaboration details
-		prefix := "@" + n.HumanID
-		receipt, er := callRoomWrite[PostReceipt](ctx, source.room, AppendRoomEvent{RoomIdentity: n.Source, Event: RoomEvent{ID: n.Key, Kind: "collaboration_action_required", OperationID: n.Key, ResultVersion: 1, ResultRef: "assignment:" + e.Assignment.ID, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: n.Text, CreatedAt: n.CreatedAt, Mentions: []MessageMention{{Start: 0, End: len(utf16.Encode([]rune(prefix))), Kind: "human", ID: n.HumanID}}})
-		if er != nil {
-			return er
-		}
-		n.Seq = receipt.Seq
-		if er = r.SaveOperationNotice(n); er != nil {
-			return er
+		if n.Seq == 0 {
+			receipt, er := appendCollaborationOperationNotice(ctx, source, e.Assignment.ID, n)
+			if er != nil {
+				return er
+			}
+			n.Seq = receipt.Seq
+			if er = r.SaveOperationNotice(n); er != nil {
+				return er
+			}
 		}
 	}
 	for _, v := range views {
@@ -181,6 +229,34 @@ func (m *roomManager) syncCollaborationExecutionOperations(ctx context.Context, 
 		}
 	}
 	return nil
+}
+
+func appendCollaborationOperationNotice(ctx context.Context, svc *service, assignment string, n collaboration.OperationNotice) (PostReceipt, error) {
+	// Saved old notifications retain their exact body, audience and digest.
+	var mentions []MessageMention
+	kind := "collaboration_operation_pending"
+	prefix := "@" + n.HumanID
+	if strings.HasPrefix(n.Text, prefix+" ") {
+		kind = "collaboration_action_required"
+		mentions = []MessageMention{{Start: 0, End: len(utf16.Encode([]rune(prefix))), Kind: "human", ID: n.HumanID}}
+	}
+	return callRoomWrite[PostReceipt](ctx, svc.room, AppendRoomEvent{RoomIdentity: n.Source, Event: RoomEvent{ID: n.Key, Kind: kind, OperationID: n.Key, ResultVersion: 1, ResultRef: "assignment:" + assignment, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: n.Text, CreatedAt: n.CreatedAt, Mentions: mentions})
+}
+
+func collaborationNoticeObservingMerge(e collaboration.Execution, n collaboration.OperationNotice, now time.Time) bool {
+	if n.Kind != "operator_reconcile" || !now.Before(n.CreatedAt.Add(collaborationMergeObservationGrace)) {
+		return false
+	}
+	var basis collaborationOperationBasis
+	if json.Unmarshal([]byte(n.Basis), &basis) != nil {
+		return false
+	}
+	for _, merge := range e.CodeMerges {
+		if merge.Request.RequestID == basis.OriginalOperationID && merge.State == codeapi.MergeUnknown {
+			return true
+		}
+	}
+	return false
 }
 
 // The exact collaboration instance and frozen original human own all notices

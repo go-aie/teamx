@@ -16,6 +16,7 @@ type RoomEvent struct {
 	ID            string   `json:"event_id"`
 	Kind          string   `json:"event_type"`
 	SourceSeq     uint64   `json:"source_seq"`
+	RelatedSeqs   []uint64 `json:"related_seqs,omitempty"`
 	OperationID   string   `json:"operation_id"`
 	ResultVersion uint64   `json:"result_version"`
 	ResultRef     string   `json:"result_ref"`
@@ -45,6 +46,19 @@ func validateRoomEvent(m RoomMessage) error {
 	}
 	e := m.Event
 	if m.Directed != nil || m.Type != "event" || !validText(e.ID) || !validText(e.Kind) || e.SourceSeq >= m.Seq || !validText(e.OperationID) || e.ResultVersion == 0 || !validText(e.ResultRef) || e.Actor != m.Author || len(e.Targets) > maxMembers || e.Actor.Kind != "human" && e.Actor.Kind != "system" {
+		return ErrInvalid
+	}
+	if len(e.RelatedSeqs) > 64 {
+		return ErrInvalid
+	}
+	seenSeqs := map[uint64]bool{}
+	for _, seq := range e.RelatedSeqs {
+		if seq == 0 || seq >= m.Seq || seenSeqs[seq] {
+			return ErrInvalid
+		}
+		seenSeqs[seq] = true
+	}
+	if len(e.RelatedSeqs) > 0 && !seenSeqs[e.SourceSeq] {
 		return ErrInvalid
 	}
 	seen := map[string]bool{}
@@ -93,6 +107,7 @@ func (r *Room) AppendEvent(ctx actorx.Context, msg AppendRoomEvent, reply actorx
 	key := roomEventKey(msg.Event)
 	event := msg.Event
 	event.Targets = slices.Clone(msg.Event.Targets)
+	event.RelatedSeqs = slices.Clone(msg.Event.RelatedSeqs)
 	// Match ordinary messages: JSON cannot preserve monotonic clock data or
 	// location identity. Keep the installed event equal to its persisted form
 	// so subsequent Room commits can verify immutable history.

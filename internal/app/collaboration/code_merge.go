@@ -132,9 +132,9 @@ func mergeStatus(id string, state codeapi.MergeState, cause error) error {
 		return rejected(errors.Join(codeapi.ErrNotApplied, cause), "code_merge_rejected", "merge", "The original merge was definitely not applied. Inspect current facts and perform explicit rework/reverification before saving a new intent.", id)
 	}
 	if state == codeapi.MergePending {
-		return &Diagnostic{Cause: codeapi.ErrConflict, Reason: "code_merge_pending", Field: "merge", OperationID: id, Outcome: "pending", Hint: "The original merge is queued or gate-pending. Only operator reconcile inspects it read-only; do not issue another merge or complete the task."}
+		return &Diagnostic{Cause: codeapi.ErrConflict, Reason: "code_merge_pending", Field: "merge", OperationID: id, Outcome: "pending", Hint: "The original merge is queued or gate-pending. The retained service observes its result read-only; manual reconcile remains operator-only. Do not issue another merge or complete the task."}
 	}
-	return &Diagnostic{Cause: errors.Join(codeapi.ErrOutcomeUnknown, cause), Reason: "code_merge_unknown", Field: "merge", OperationID: id, Outcome: "unknown", Hint: "Preserve the exact original merge intent. Only operator reconcile inspects that request read-only; do not replay merge, change IDs, rework, release responsibility or complete the task."}
+	return &Diagnostic{Cause: errors.Join(codeapi.ErrOutcomeUnknown, cause), Reason: "code_merge_unknown", Field: "merge", OperationID: id, Outcome: "unknown", Hint: "Preserve the exact original merge intent. The retained service first observes that request read-only; unresolved manual reconcile remains operator-only. Do not replay merge, change IDs, rework, release responsibility or complete the task."}
 }
 func mergeTargetBusy(id string) error {
 	return rejected(codeapi.ErrConflict, "code_merge_target_busy", "merge", "Another original merge owns this repository/target. Wait for its verified result or operator reconciliation, then reassess current status before retrying. No merge intent was saved by this invocation.", id)
@@ -379,4 +379,17 @@ func (r *Runner) reconcileMerges(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// ObservePendingMerge lets the retained service inspect already-issued merges.
+// It shares the original recovery checks and cancellable I/O slot, and cannot
+// issue a merge, change controls, resume a worker or complete a task.
+func (r *Runner) ObservePendingMerge(ctx context.Context) error {
+	r.mu.Lock()
+	eligible := r.host.Code != nil && r.host.Code.Reviews != nil && r.record.unresolvedMerge() != nil && !r.record.StopRequested && r.record.ControlPending == "" && r.record.TechnicalID == "" && r.preparationDone == nil
+	r.mu.Unlock()
+	if !eligible {
+		return nil
+	}
+	return r.reconcileMerges(ctx)
 }

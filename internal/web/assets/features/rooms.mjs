@@ -341,7 +341,8 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     const preview = room.last_message_preview;
     if (!preview) return room.last_message_at ? "已有消息" : room.is_direct ? "私信已创建" : "房间已创建";
     const author = preview.author;
-    const sender = author?.kind === "human" && author.id === state.catalog.operator ? "你"
+    const sender = author?.kind === "system" && author.id === "collaboration" ? ""
+      : author?.kind === "human" && author.id === state.catalog.operator ? "你"
       : author?.kind === "agent" ? room.is_direct ? "" : preview.agent_name || agentName(room.members?.find(member => member.id === author.id)) || author.id
       : author?.id || "";
     let text = preview.text || "";

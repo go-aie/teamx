@@ -129,7 +129,7 @@ func TestCollaborationOperationNoticePublicationRecovery(t *testing.T) {
 	for _, msg := range state.Messages {
 		if msg.Event != nil && msg.Event.ID == n.Key {
 			found++
-			if len(msg.Mentions) != 1 || msg.Mentions[0].Kind != "human" || msg.Mentions[0].ID != humanCaller.ID || !validMentions(msg.Text, msg.Mentions) {
+			if len(msg.Mentions) != 0 || strings.HasPrefix(msg.Text, "@") {
 				t.Fatal(msg)
 			}
 		}
@@ -152,7 +152,7 @@ func TestCollaborationOperationNoticePublicationRecovery(t *testing.T) {
 	}
 	r = installOperationActionRunner(t, m, room.RoomIdentity, *base.Scope, saved)
 	// Same immutable Room event can always be retried, independent of live text.
-	receipt, err := callRoomWrite[PostReceipt](t.Context(), mustSourceService(t, m, n.Source).room, AppendRoomEvent{RoomIdentity: n.Source, Event: RoomEvent{ID: n.Key, Kind: "collaboration_action_required", OperationID: n.Key, ResultVersion: 1, ResultRef: "assignment:" + e.Assignment.ID, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: n.Text, CreatedAt: n.CreatedAt, Mentions: []MessageMention{{Start: 0, End: 1 + len([]rune(n.HumanID)), Kind: "human", ID: n.HumanID}}})
+	receipt, err := callRoomWrite[PostReceipt](t.Context(), mustSourceService(t, m, n.Source).room, AppendRoomEvent{RoomIdentity: n.Source, Event: RoomEvent{ID: n.Key, Kind: "collaboration_operation_pending", OperationID: n.Key, ResultVersion: 1, ResultRef: "assignment:" + e.Assignment.ID, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: n.Text, CreatedAt: n.CreatedAt})
 	if err != nil || receipt.Seq != n.Seq {
 		t.Fatal(receipt, err)
 	}
@@ -168,6 +168,22 @@ func TestCollaborationOperationNoticePublicationRecovery(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatal("duplicate notification", count)
+	}
+	// A later native approval must not strand a committed notice's local seq,
+	// or cause the obsolete approval request to be published again.
+	saved = r.Snapshot()
+	saved.OperationNotices[0].Seq = 0
+	saved.CodeReviewObservation.Gates = nil
+	saved.CodeReviewObservation.BlockReason = ""
+	if err = r.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	r = installOperationActionRunner(t, m, room.RoomIdentity, *base.Scope, saved)
+	if err = m.syncCollaborationOperations(t.Context(), room.RoomIdentity); err != nil {
+		t.Fatal(err)
+	}
+	if r.Snapshot().OperationNotices[0].Seq != n.Seq {
+		t.Fatal("resolved notice lost its original committed receipt")
 	}
 }
 func mustSourceService(t *testing.T, m *roomManager, id RoomIdentity) *service {
@@ -227,7 +243,7 @@ func TestCollaborationOperationFinalAuthorizationAndIdempotency(t *testing.T) {
 		t.Fatal("Lead wake count", events)
 	}
 	v, err := m.collaborationProjection(q)
-	if err != nil || v.Operations[0].Status != "resolved" || v.Operations[0].NeedsHuman {
+	if err != nil || v.Operations[0].Status != "resolved" || v.Operations[0].NeedsHuman || v.Operations[0].Unavailable != "" {
 		t.Fatal(v.Operations, err)
 	}
 	// Frozen target authorization survives a later candidate; no second grant.
@@ -282,17 +298,53 @@ func TestCollaborationOperationActionBrowser(t *testing.T) {
 	t.Setenv("USER", humanCaller.ID)
 	for _, width := range []int{1440, 390} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
-			m, room, q, _ := collaborationOperationActionFixture(t, true)
-			req := operationRequest(t, m, q, "authorize_final")
-			server := browserTestServer(t, m)
-			input, _ := json.Marshal(map[string]any{"notice_seq": req.NoticeSeq, "room_instance": room.RoomInstance, "width": width})
-			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, "node", "testdata/collaboration_operation_actions_browser.cjs", server.URL, string(input))
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("browser: %v\n%s", err, out)
-			} else {
-				t.Log(string(out))
+			for _, presentation := range []string{"pending", "lead", "fallback", "approval"} {
+				t.Run(presentation, func(t *testing.T) {
+					m, room, q, r := collaborationOperationActionFixture(t, presentation != "approval")
+					req := operationRequest(t, m, q, "authorize_final")
+					hostSeq := req.NoticeSeq
+					svc := mustSourceService(t, m, room.RoomIdentity)
+					m.mu.Lock()
+					base, _ := m.readCollaborationLocked(room.RoomIdentity)
+					m.mu.Unlock()
+					if presentation == "lead" || presentation == "approval" {
+						d := *base.Scope
+						text := "@" + humanCaller.ID + " 最终变更已核验，请确认是否合入 main。"
+						if presentation == "approval" {
+							text = "@" + humanCaller.ID + " 任务 #2 等待平台批准，请协调有权限的账号处理。"
+						}
+						receipt, err := callRoomWrite[PostReceipt](t.Context(), svc.room, PostMessage{RoomIdentity: room.RoomIdentity, Caller: agentCaller(d.Lead.AgentID, d.Lead.MembershipID), ClientMessageID: "lead-final-request", ReplyTo: req.NoticeSeq, Text: text})
+						if err != nil {
+							t.Fatal(err)
+						}
+						hostSeq = receipt.Seq
+					}
+					if presentation == "fallback" {
+						n := r.Snapshot().OperationNotices[0]
+						if err := notifyCollaborationAttention(t.Context(), svc, *base.Scope, []collaboration.OperationNotice{n}, n.CreatedAt.Add(3*time.Minute)); err != nil {
+							t.Fatal(err)
+						}
+						state, err := svc.store.LoadRoom()
+						if err != nil {
+							t.Fatal(err)
+						}
+						for _, msg := range state.Messages {
+							if msg.Event != nil && msg.Event.Kind == "collaboration_attention_fallback" {
+								hostSeq = msg.Seq
+							}
+						}
+					}
+					server := browserTestServer(t, m)
+					input, _ := json.Marshal(map[string]any{"notice_seq": req.NoticeSeq, "host_seq": hostSeq, "presentation": presentation, "room_instance": room.RoomInstance, "width": width})
+					ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+					defer cancel()
+					cmd := exec.CommandContext(ctx, "node", "testdata/collaboration_operation_actions_browser.cjs", server.URL, string(input))
+					if out, err := cmd.CombinedOutput(); err != nil {
+						t.Fatalf("browser: %v\n%s", err, out)
+					} else {
+						t.Log(string(out))
+					}
+				})
 			}
 		})
 	}
@@ -544,6 +596,20 @@ func TestCollaborationOperationReconcileUsesOriginalReadOnlyRequest(t *testing.T
 	if err := m.syncCollaborationOperations(t.Context(), room.RoomIdentity); err != nil {
 		t.Fatal(err)
 	}
+	v, err := m.collaborationProjection(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range v.Operations {
+		if op.Kind == "operator_reconcile" && (op.NoticeSeq != 0 || op.NeedsHuman) {
+			t.Fatal("recoverable merge immediately interrupted the human", op)
+		}
+	}
+	// Advance only the notification clock: the exact native request is still
+	// unknown after the bounded service observation and needs operator repair.
+	if err := m.syncCollaborationExecutionOperations(t.Context(), room.RoomIdentity, mustSourceService(t, m, room.RoomIdentity), *base.Scope, v.Operations, r, time.Now().Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
 	req := operationRequest(t, m, q, "reconcile")
 	if req.Basis.OriginalOperationID != "original-unknown-merge" {
 		t.Fatal(req)
@@ -561,7 +627,7 @@ func TestCollaborationOperationReconcileUsesOriginalReadOnlyRequest(t *testing.T
 	if e = r.Snapshot(); len(e.NoticeActions) != 1 || e.NoticeActions[0].Done || e.BusinessCompleted() {
 		t.Fatal(e)
 	}
-	v, err := m.collaborationProjection(q)
+	v, err = m.collaborationProjection(q)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -60,6 +60,7 @@ func cloneRoomLogMessages(messages []RoomMessage) []RoomMessage {
 		if m.Event != nil {
 			event := *m.Event
 			event.Targets = slices.Clone(event.Targets)
+			event.RelatedSeqs = slices.Clone(event.RelatedSeqs)
 			m.Event = &event
 		}
 	}

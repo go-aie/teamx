@@ -134,6 +134,18 @@ func TestCollaborationOperationsRoomAggregation(t *testing.T) {
 	info := svc.info
 	m.mu.Unlock()
 	req := platformConnectInteractionRequest{ServiceInfo: info, Caller: humanCaller}
+	w := managerHTTP(m, "/v1/platforms/interactions/list", req)
+	var initial struct {
+		Operations []collaborationOperationView `json:"collaboration_operations"`
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &initial) != nil || len(initial.Operations) != 0 {
+		t.Fatal("internal Lead input created a human chat card", w.Code, w.Body.String())
+	}
+	noticeSeq := r.Snapshot().OperationNotices[0].Seq
+	reply, err := callRoomWrite[PostReceipt](t.Context(), svc.room, PostMessage{RoomIdentity: room.RoomIdentity, Caller: agentCaller(d.Lead.AgentID, d.Lead.MembershipID), ClientMessageID: "lead-approval-request", ReplyTo: noticeSeq, Text: "请协调有权账号批准任务 #2。"})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	var first string
 	for i := 0; i < 2; i++ {
@@ -145,7 +157,7 @@ func TestCollaborationOperationsRoomAggregation(t *testing.T) {
 			t.Fatal(w.Code, w.Body.String())
 		}
 		op := result.Operations[0]
-		if op.RoomIdentity != room.RoomIdentity || op.SourceMember != nil || op.SourceRoom != room.RoomIdentity || op.SourceSeq != r.Snapshot().OperationNotices[0].Seq || op.Kind != "native_approval" || op.WriteAvailable {
+		if op.RoomIdentity != room.RoomIdentity || op.SourceMember == nil || *op.SourceMember != d.Lead || op.SourceRoom != room.RoomIdentity || op.SourceSeq != noticeSeq || op.DisplaySeq != reply.Seq || op.Kind != "native_approval" || op.WriteAvailable {
 			t.Fatal(op)
 		}
 		if i == 0 {
@@ -156,7 +168,7 @@ func TestCollaborationOperationsRoomAggregation(t *testing.T) {
 	}
 	sourceReq := req
 	sourceReq.ServiceInfo = mustSourceService(t, m, d.Source).info
-	w := managerHTTP(m, "/v1/platforms/interactions/list", sourceReq)
+	w = managerHTTP(m, "/v1/platforms/interactions/list", sourceReq)
 	var sourceResult struct {
 		Operations []collaborationOperationView `json:"collaboration_operations"`
 	}

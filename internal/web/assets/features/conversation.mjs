@@ -135,12 +135,12 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
   }
 
   function renderDivider() {
-    const target = visit?.dividerSeq && messageNodes.get(visit.dividerSeq)?.element;
+    const target = visit?.dividerSeq && (collaborationNoticeTargets.get(visit.dividerSeq) || messageNodes.get(visit.dividerSeq)?.element);
     if (target?.parentElement) target.parentElement.insertBefore(newDivider, target);
     else newDivider.remove();
   }
   const operatorNames = () => [state.operator, state.operatorDisplayName].filter(Boolean);
-  const authorName = (author, message) => message?.event?.event_type === "collaboration_action_required" ? "协作通知" : author.kind === "human" && author.id === state.operator ? userMenuUI.displayName()
+  const authorName = (author, message) => author.kind === "human" && author.id === state.operator ? userMenuUI.displayName()
     : author.kind === "agent" ? resolveAgentName(state.members,author.id,message?.author_membership_id,message?.agent_name || author.id) : author.id;
   const mentionLabel = at=>at.kind==="agent" ? resolveAgentName(state.members,at.id,at.membership_id,at.agent_name || at.id) : at.id===state.operator ? userMenuUI.displayName() : at.id;
   const displayText = message => message.type === "event" ? roomEventDisplayText(message) : messageDisplayText(message, mentionLabel);
@@ -228,7 +228,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
   function renderMentionNotice() {
     const mentions = unreadMentions(), remaining = visit?.remainingSeqs.size || 0;
     const count = mentions?.length || 0, target = reviewTarget();
-    const node = target && messageNodes.get(target)?.element;
+    const node = target && (collaborationNoticeTargets.get(target) || messageNodes.get(target)?.element);
     const root = $("timeline").getBoundingClientRect(), rect = node?.getBoundingClientRect();
     const direction = !rect || rect.top < root.top ? "↑" : rect.bottom > root.bottom ? "↓" : "";
     $("mention-notice").hidden = !visit || !mentions || !target;
@@ -272,10 +272,11 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     let changed = false;
     // Messages form one continuous ordered timeline. Search its visible slice
     // rather than measuring thousands of off-screen nodes on every scroll.
-    const candidates = messageOrder.length > 200
+    const candidates = messageOrder.length > 200 && !collaborationNoticeTargets.size
       ? visibleMessages(top, bottom).map(seq => [seq, unreadCandidates.get(seq)]).filter(([,el]) => el)
       : unreadCandidates;
-    for (const [seq, el] of candidates) {
+    for (const [seq, original] of candidates) {
+      const el = collaborationNoticeTargets.get(seq) || original;
       const rect = el.getBoundingClientRect();
       if (!rect || rect.height <= 0 || rect.width <= 0) continue;
       // Half a message must be visible; tall messages need half the viewport.
@@ -305,7 +306,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     return collectPages((page) => rpc("/v1/read", page, info, signal), params, signal);
   }
 
-  const messageNodes = new Map(), dayNodes = new Map(), references = new Map(), interactionNodes = new Map();
+  const messageNodes = new Map(), dayNodes = new Map(), references = new Map(), interactionNodes = new Map(), collaborationNoticeTargets = new Map();
   let renderedKey = null, messageOrder = [];
   const renderingKey = () => JSON.stringify([state.members.map(m => [m.agent_id,m.membership_id,agentName(m)]),
     state.platformGuidance, operatorNames(), userMenuUI.displayName(), roomsUI.isDefaultAssistant(), settingsUI.systemTime.zone, settingsUI.systemTime.error]);
@@ -328,8 +329,8 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
 
   function renderReference(message, element) {
     const target = state.messages.get(message.reply_to);
-    element.querySelector(".message-reference").textContent = target
-      ? `↳ #${target.seq} ${authorName(target.author,target)}：${displayText(target)}`
+    element.querySelector(".message-reference").textContent = collaborationNoticeTargets.has(message.reply_to) ? "↳ 协作事项" : target
+      ? target.event?.event_type === "collaboration_action_required" ? `↳ 协作事项：${displayText(target)}` : `↳ #${target.seq} ${authorName(target.author,target)}：${displayText(target)}`
       : message.reply_to <= state.clearedThrough ? `↳ 引用消息 #${message.reply_to} · 已清空`
         : `↳ 引用消息 #${message.reply_to} · 加载更早消息可查看`;
   }
@@ -372,7 +373,20 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
   }
 
   function messageElement(message, animate = true, interactionID = "") {
-    if (message.type === "event" && message.event?.event_type !== "collaboration_action_required") {
+    if (message.type === "event" && ["collaboration_action_required", "collaboration_attention_fallback"].includes(message.event?.event_type)) {
+      const event = document.createElement("div");
+      event.id = `message-${message.seq}`;
+      event.className = "collaboration-notice";
+      event.title = settingsUI.formatDate(message.created_at);
+      const text = document.createElement("div");
+      text.className = "message-text";
+      renderMessageContent(text, message);
+      const host = document.createElement("div");
+      host.className = "message-interactions";
+      event.append(text, host);
+      return event;
+    }
+    if (message.type === "event") {
       const event = document.createElement("div");
       event.id = `message-${message.seq}`;
       event.className = "room-event";
@@ -417,7 +431,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     time.textContent = settingsUI.formatDate(message.created_at, {hour:"2-digit",minute:"2-digit"});
     time.dateTime = message.created_at;
     time.title = settingsUI.formatDate(message.created_at);
-    if (interactionID || message.event?.event_type === "collaboration_action_required") el.querySelector(".reply-button").remove();
+    if (interactionID) el.querySelector(".reply-button").remove();
     else el.querySelector(".reply-button").addEventListener("click", () => beginReply(message));
     if (message.reply_to) {
       const ref = el.querySelector(".message-reference");
@@ -519,19 +533,21 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
   }
 
   function firstVisible(top) {
-    let lo = 0, hi = messageOrder.length;
+    const order=collaborationNoticeTargets.size ? messageOrder.filter(seq=>!messageNodes.get(seq).element.hidden) : messageOrder;
+    let lo = 0, hi = order.length;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
-      if (messageNodes.get(messageOrder[mid]).element.getBoundingClientRect().bottom <= top) lo = mid + 1;
+      if (messageNodes.get(order[mid]).element.getBoundingClientRect().bottom <= top) lo = mid + 1;
       else hi = mid;
     }
-    return lo;
+    return order===messageOrder ? lo : lo===order.length ? messageOrder.length : messageOrder.indexOf(order[lo]);
   }
 
   function visibleMessages(top, bottom) {
     const result = [];
     for (let i = firstVisible(top); i < messageOrder.length; i++) {
       const seq = messageOrder[i];
+      if(messageNodes.get(seq).element.hidden)continue;
       if (messageNodes.get(seq).element.getBoundingClientRect().top >= bottom) break;
       result.push(seq);
     }
@@ -738,7 +754,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
   }
 
   function revealMessage(seq) {
-    const target=messageNodes.get(seq)?.element;
+    const target=collaborationNoticeTargets.get(seq) || messageNodes.get(seq)?.element;
     if (!target) { $("load-history").focus(); return; }
     target.scrollIntoView({block:"center"});
     target.tabIndex=-1; target.focus({preventScroll:true});
@@ -885,6 +901,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     cancelHistory(); renderedKey = null; messageOrder = []; messageNodes.clear(); dayNodes.clear(); references.clear(); unreadCandidates.clear(); mentionMessages = [];
     for (const row of interactionNodes.values()) row.element.remove();
     interactionNodes.clear();
+    collaborationNoticeTargets.clear();
   }
 
   // UTC strings retain nanoseconds so steps created in one millisecond sort exactly.
@@ -914,7 +931,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
       if(index<0)merged.push(item);else merged.splice(index,0,item);
     }
     const nodes=[];let day="";
-    const dividerTarget=visit?.dividerSeq && messageNodes.get(visit.dividerSeq)?.element;
+    const dividerTarget=visit?.dividerSeq && (collaborationNoticeTargets.get(visit.dividerSeq) || messageNodes.get(visit.dividerSeq)?.element);
     for(const item of merged) {
       if(messageDay(item)!==day){day=messageDay(item);nodes.push(dayElement(item,day));}
       if(item.element===dividerTarget)nodes.push(newDivider);
@@ -931,14 +948,31 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
 
   // Row metadata and saved guidance cross this boundary. Cards stay with the coordinator.
   function renderInteractionMessages(entries) {
-    if(!entries.length && !interactionNodes.size)return new Map();
+    collaborationNoticeTargets.clear();
     const hosts=new Map(),visible=new Set(),messages=[...state.messages.values()].sort((a,b)=>a.seq-b.seq);
+    for (const message of messages) if (["collaboration_action_required", "collaboration_attention_fallback"].includes(message.event?.event_type)) {
+      const element=messageNodes.get(message.seq)?.element;
+      if(element){element.hidden=false;element.querySelector(".message-text").hidden=false;}
+    }
+    if(!entries.length && !interactionNodes.size)return hosts;
     const key=renderingKey();
     for(const entry of entries) {
       if(!interactionVisible(entry,messages))continue;
       if(entry.sourceAttached) {
+        // The backend selects the real Lead reply or necessary fallback. The
+        // original notice remains an internal receipt, never a synthetic member.
         const original=messageNodes.get(entry.sourceSeq)?.element;
         const host=original?.querySelector(".message-interactions");
+        if(host && entry.noticeSeq) {
+          collaborationNoticeTargets.set(entry.noticeSeq,original);
+          collaborationNoticeTargets.set(entry.replyToSeq || entry.noticeSeq,original);
+          for(const message of messages) if(message.seq!==entry.sourceSeq && (message.seq===entry.noticeSeq || message.event?.event_type==="collaboration_attention_fallback" && (message.event.source_seq===entry.noticeSeq || message.event.related_seqs?.includes(entry.noticeSeq)))) {
+            messageNodes.get(message.seq).element.hidden=true;
+            collaborationNoticeTargets.set(message.seq,original);
+          }
+          refreshReferences(entry.replyToSeq || entry.noticeSeq);
+        }
+        if(host && state.messages.get(entry.sourceSeq)?.event?.event_type==="collaboration_action_required" && entry.kind==='final_authorization')original.querySelector(".message-text").hidden=true;
         if(host)hosts.set(entry.id,host);
         continue;
       }
@@ -960,6 +994,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     for(const [id,row] of interactionNodes)if(!visible.has(id)){row.element.remove();interactionNodes.delete(id);}
     reconcileTimeline(timelineNodes(messages));
     renderDivider();
+    scheduleMessageViewing();
     return hosts;
   }
 

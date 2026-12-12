@@ -95,6 +95,13 @@ paths, destination overrides or executable flags. Managed native-write help
 returns this boundary and the corresponding TeamX entry, without issuing that
 write. Help availability never means current write admission.
 
+Lead attention input is brief facts plus source_seq. Explain only still-required
+human actions with one mention and send --reply-to SOURCE_SEQ, grouping related
+requests. Only authorization needs inline human buttons; other handling uses the
+task link. Routine waits/recoverable failures stay in saved views; do not repeat
+requests or ask for another continue. Service-owned original-merge observation
+does not replay a merge or lift controls; other recovery retains its operator.
+
 Local request diagnostics name reason, field, outcome and hint. For
 managed_repository_override + not_applied, remove the override and query review ls;
 this is a local rejection, not evidence of Hub failure. Likewise unsupported

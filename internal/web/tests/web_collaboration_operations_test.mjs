@@ -59,8 +59,8 @@ test('interaction aggregation routes operation kinds independently of startup, p
  const env={document:ui.document,window:ui.window,request:async()=>({interactions:[],collaboration_operations:structuredClone(operations)})};
  const conversationUI={capturePosition(){},restorePosition(){},renderInteractionMessages(entries){for(const e of entries)if(!hosts.has(e.id))hosts.set(e.id,ui.document.createElement('div'));for(const [id]of hosts)if(!entries.some(e=>e.id===id))hosts.delete(id);return hosts;}};
  const cards=createPlatformInteractions({env,runtime,conversationUI,settingsUI:{},roomsUI:{},cardFactories:()=>[]});
- await cards.refreshPlatformInteractions();const first=hosts.get('op').children[0];assert.match(text(first),/平台批准/);assert.doesNotMatch(text(first),/开始协作/);
- operations[0].status='stale';await cards.refreshPlatformInteractions();assert.equal(hosts.get('op').children[0],first);assert.match(text(first),/版本或观察已变化/);
+ await cards.refreshPlatformInteractions();const first=hosts.get('op').children[0];assert.match(text(first),/#2 查看并处理/);assert.equal(first.className,'collaboration-operation-links');assert.doesNotMatch(text(first),/开始协作|平台批准|批准者|独立技术结论/);
+ operations[0].status='stale';await cards.refreshPlatformInteractions();assert.equal(hosts.get('op').children[0],first);assert.equal(first.dataset.status,'stale');
  state.operator='another';await cards.refreshPlatformInteractions();assert.equal(hosts.size,0);
  cards.resetPlatformInteractions();await settle();
 });

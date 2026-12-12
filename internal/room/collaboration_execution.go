@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-aie/actorx"
 	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform/registry"
@@ -918,6 +919,21 @@ func (s *service) collaborationDeliveryReady(ctx context.Context, d collaboratio
 }
 
 func (s *service) collaborationExecutionAttention(ctx context.Context, d collaboration.Definition, v collaboration.Execution) error {
+	if d.CodePolicy != nil {
+		// These have a more precise retained notification owner. Do not wake the
+		// Lead for a normal wait or before original-result observation finishes.
+		for _, merge := range v.CodeMerges {
+			if merge.State == codeapi.MergeUnknown || merge.State == codeapi.MergePending {
+				return nil
+			}
+		}
+		if n := v.CodeReviewNext(d, time.Now()); n != nil {
+			switch n.Action {
+			case "await_native_checks", "await_native_approval", "await_settlement", "authorize_final_merge":
+				return nil
+			}
+		}
+	}
 	alert, created := fmt.Sprint(v.ProgressEpoch), v.LastProgressAt
 	mode, _ := d.EffectiveCodeMergeMode(v.Assignment.Task)
 	if mode == collaboration.SubtaskMergeAuto && v.Delivery != nil {

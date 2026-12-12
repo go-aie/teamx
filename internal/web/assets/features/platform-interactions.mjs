@@ -128,7 +128,7 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
       if(!valid)invalid=true;
       return valid && view.sourceAuthor.id===state.operator;
     });
-    const hosts=conversationUI.renderInteractionMessages(views.map(({id,agentID,membershipID,sourceSeq,createdAt,message,sourceAttached})=>({id,agentID,membershipID,sourceSeq,createdAt,message,sourceAttached})));
+    const hosts=conversationUI.renderInteractionMessages(views.map(({id,agentID,membershipID,sourceSeq,noticeSeq,replyToSeq,createdAt,message,sourceAttached})=>({id,agentID,membershipID,sourceSeq,noticeSeq,replyToSeq,createdAt,message,sourceAttached})));
     const mounted=connectionHost && views.filter(v=>v.provider===connectionHost.provider && v.data.target_available && (!connectionHost.platformID || v.data.platform_id===connectionHost.platformID)).sort((a,b)=>Date.parse(a.createdAt)-Date.parse(b.createdAt)).at(-1);
     for(const view of views) {
       const op=view.data,host=mounted?.id===view.id ? connectionHost.element : hosts.get(view.id);
@@ -137,7 +137,7 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
       let card=s.views.get(view.id);
       if(card && card.factoryKey!==factoryKey){card.dispose();s.views.delete(view.id);card=null;}
       if(!card) {
-        const create=view.operationType==='collaboration'?(view.kind==='startup'?op=>createCollaborationStartupCard({env,runtime,actions,scope},op):['final_authorization','native_approval','operator_reconcile'].includes(view.kind)?op=>createCollaborationOperationCard({env,runtime,scope,actions},op):null):factories.get(key(view.provider,view.operationType,view.kind));
+        const create=view.operationType==='collaboration'?(view.kind==='startup'?op=>createCollaborationStartupCard({env,runtime,actions,scope},op):['final_authorization','native_approval','operator_reconcile'].includes(view.kind)?op=>createCollaborationOperationCard({env,runtime,scope,actions,timeline:true},op):null):factories.get(key(view.provider,view.operationType,view.kind));
         if(create)card=create(op);
         else card=readOnlyCard(view);
         card.factoryKey=factoryKey;s.views.set(view.id,card);

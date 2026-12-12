@@ -10,6 +10,7 @@
 | --- | --- |
 | [协作启动卡片引导与跳转](collaboration-startup-guidance.zh.md) | 引导与卡片组成同一条回复、同 ID 重试和旧卡片兼容；复用现有 Room 导航，真实模型无额外 send 验证 |
 | [协作 Room 通知收敛](collaboration-room-notifications.zh.md) | 创建成功后消息、通知和授权卡片留在协作 Room；原发起身份、旧通知和处理意图恢复保留 |
+| [协作人工提醒与 Lead 沟通收敛](collaboration-human-attention.zh.md) | Lead 接收简短事实并统一说明；后台记录不自动变聊天卡片，仅授权保留内联按钮，必要兜底合并提醒；原合入结果只读观察 |
 | [协作默认启动确认](collaboration-startup-default-confirmation.zh.md) | 默认原卡片选择后启动、显式即时启动参数、取消及已有启动恢复边界；复用现有执行流程 |
 | [协作合入方式综合验收 M4](collaboration-merge-m4.zh.md) | 核心衔接收尾、固定候选两档业务闭环及最后正式交付唤醒修复；按用户要求停止扩验，零调用／DSH 崩溃恢复未完成，综合门禁关闭 |
 | [协作通知、最终授权与处理恢复 M3b](collaboration-merge-m3b.zh.md) | 原会话 human mention、持久通知去重、原用户目标授权／暂不授权、原核对及正确 owner 恢复；真实平台／模型汇合仍留 M4 |
