@@ -64,6 +64,9 @@ Pull request 也会自动构建快照，默认使用 standard。快照流程不�
 
 在 Apple Silicon Mac 上，开发包和正式包都需要安装含 Swift 编译器的 Xcode 命令行工具。打包和仓库根目录的 `make build` 共用 [Mac 控件构建脚本](../scripts/build-mac-control.sh)，将 `teamx-mac-control` 和 Chrome 转接程序 `teamx-worktab` 放在 `teamx` 旁边。工作页扩展内嵌在 TeamX 程序中，用户主动安装后才写入个人目录并注册 Chrome Native Messaging。安装和复验见[仅浏览器](../docs/implementation/computer/local-c9a-2.zh.md)。完整电脑组合复用这两个程序，无需增加运行时；验收进度见 [C9a-3](../docs/implementation/computer/local-c9a-3.zh.md)。打包时还会校验随包 DSH 的原生应用签名。
 
+Chrome 扩展默认使用本地加载。商店发布后，将 [StoreID](../internal/computer/browser/registration/registration.go) 设为已核验的商店条目 ID，重新构建 TeamX 和转接程序。商店包应使用商店分配的身份，勿沿用不匹配的开发版 manifest 公钥。用户点击安装后，TeamX 注册两个本机通信入口，并按 [Chrome 的 macOS 外部安装流程](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions) 写入用户级 External Extensions 配置。Chrome 启动时检查安装，用户确认启用后由 Chrome 管理更新。发布前需在隔离的 Mac 用户环境验证首次启用、旧版迁移、停用和商店更新。
+
+
 在目标系统与架构上准备 Go **1.27.1**、Node、Git、curl 和 tar，以下命令在仓库根目录执行。Node 用于运行编排脚本；包内 Node 与 npm 由 lock 固定并校验。tar 需要支持目标依赖的压缩格式，Linux 解包 Node 还需 xz。
 
 ```sh

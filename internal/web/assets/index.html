@@ -535,7 +535,7 @@
               </button>
               <button type="button" class="member-model-option" role="menuitemradio" id="member-browser-option" hidden>
                 <svg class="target-icon" aria-hidden="true"><use href="#computer-local-icon"/></svg>
-                <span>我的 Mac · 仅浏览器<small>Chrome 专属工作页，每回合确认站点</small></span>
+                <span>我的 Mac · 仅浏览器<small>Chrome 专属工作页，可限时授权</small></span>
                 <span class="member-model-check" aria-hidden="true">✓</span>
               </button>
               <button type="button" class="member-model-option" role="menuitemradio" id="member-full-option" hidden>
@@ -556,8 +556,9 @@
           </div>
           <p class="member-computer-note" id="member-computer-status" role="status" aria-live="polite" hidden></p>
           <div class="member-computer-note" id="member-browser-help" hidden>
-            <span>在目标 Mac 的 chrome://extensions 开启开发者模式，加载访达打开的扩展目录。页面内容可能发送给模型。仅限制电脑工具。</span>
-            <button id="member-browser-install" class="text-button" type="button">安装或更新 Chrome 扩展</button>
+            <span>页面内容可能发送给模型。仅限制电脑工具。</span>
+            <div id="member-browser-state" role="status"></div>
+            <button id="member-browser-install" class="text-button" type="button">安装 Chrome 扩展</button>
           </div>
           <div class="member-computer-note" id="member-target-actions" hidden>
             <span>切换后将使用新会话，任务和登录状态不会迁移。</span>
@@ -768,7 +769,7 @@
       <p id="mac-auth-device"></p>
     </div></header>
     <div class="confirmation-body">
-      <p>每回合需在 Mac 上确认。私聊助理可用你的身份运行程序、读取文件、联网和操作真实桌面。截图和结果可能保存在会话中并发送给模型。</p>
+      <p>每回合首次操作桌面时需在 Mac 上确认。私聊助理可用你的身份运行程序、读取文件、联网和操作真实桌面。截图和结果可能保存在会话中并发送给模型。</p>
       <dl class="mac-checks">
         <dt>辅助功能<small>操作键盘和鼠标</small></dt><dd id="mac-accessibility"></dd>
         <dt>屏幕录制<small>查看屏幕内容</small></dt><dd id="mac-screen-recording"></dd>
@@ -852,12 +853,11 @@
           <div class="connection-form-heading detail-header"><button id="mac-back" class="back-button" type="button" aria-label="返回" title="返回"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button><h3>我的电脑</h3></div>
           <div>
             <p id="mac-status" class="computer-state" role="status"></p>
-            <p id="mac-confirm-hint" class="quiet" hidden>每回合需在 Mac 上确认。</p>
           </div>
         </div>
         <div class="mac-actions">
-          <button type="button" id="mac-stop" class="secondary-button danger-button" hidden>立即停止</button>
-          <button type="button" id="mac-recover" class="secondary-button" hidden>在 Mac 上核对并恢复</button>
+          <button type="button" id="mac-stop" class="secondary-button button-compact danger-button" hidden>立即停止</button>
+          <button type="button" id="mac-recover" class="secondary-button button-compact" hidden>在 Mac 上核对并恢复</button>
         </div>
         <p id="mac-feedback" class="quiet" role="status"></p>
         <div id="mac-options" hidden>
@@ -874,26 +874,27 @@
                 <dt>屏幕录制</dt><dd id="mac-check-screen_recording"></dd>
               </dl>
             </div>
-            <p id="mac-access-warning" class="quiet">助理可用你的身份运行程序、读取文件、联网和操作真实桌面。</p>
+            <p id="mac-access-warning" class="quiet">每回合首次操作桌面时需在 Mac 上确认。助理可用你的身份运行程序、读取文件、联网和操作真实桌面。</p>
           </section>
           <div class="computer-help">
             <section id="mac-browser" hidden>
               <div class="computer-section-heading">
                 <h4>仅浏览器访问</h4>
+                <span id="mac-browser-connection" class="computer-state" role="status" hidden>已连接</span>
                 <div class="mac-browser-actions">
                   <button id="mac-install_browser" class="secondary-button button-compact" type="button">安装 Chrome 扩展</button>
                   <button id="mac-enable_browser" class="secondary-button button-compact" type="button" hidden>启用仅浏览器访问</button>
                 </div>
               </div>
               <p>只操作 Chrome 工作页，无需桌面权限。</p>
-              <details id="mac-browser-steps" hidden>
-                <summary>如何加载扩展</summary>
-                <ol>
-                  <li>在这台 Mac 打开 chrome://extensions，开启开发者模式。</li>
-                  <li>首次使用时，点「加载已解压的扩展程序」，选择访达打开的目录。更新后，重新加载「TeamX 工作页」。</li>
-                  <li>在私聊成员档案中选择「我的 Mac · 仅浏览器」并确认切换。每回合在扩展中核对成员和站点。</li>
-                </ol>
-              </details>
+              <label id="mac-browser-duration-row" hidden>默认授权有效期
+                <select id="mac-browser-duration" class="field-control">
+                  <option value="turn">仅本回合</option>
+                  <option value="30">30 分钟</option>
+                  <option value="120">2 小时</option>
+                </select>
+              </label>
+              <div id="mac-browser-state" role="status" hidden></div>
             </section>
             <details id="mac-retention">
               <summary>数据与隐私</summary>
@@ -944,7 +945,10 @@
               <div id="computer-docker-limits" hidden><label for="computer-docker-cpus">CPU 核数</label><input id="computer-docker-cpus" class="field-control" type="number" min="1" max="64" value="4"><label for="computer-docker-memory">内存（GiB）</label><input id="computer-docker-memory" class="field-control" type="number" min="2" max="256" value="6"><p class="quiet">创建后保留此配置；暂不支持在线调整 CPU 和内存。</p></div>
             </details>
             <p id="computer-impact" class="quiet"></p>
-            <div class="form-actions"><button id="computer-cancel" type="button" class="text-button button-compact">取消</button><button id="computer-save" type="submit" class="primary">保存并应用</button></div>
+            <div class="connection-account-actions">
+              <button id="computer-save" type="submit" class="primary">保存并应用</button>
+              <button id="computer-cancel" type="button" class="text-button">取消</button>
+            </div>
           </form>
         </div>
         <p id="computer-progress" class="quiet" role="status" aria-live="polite"></p>

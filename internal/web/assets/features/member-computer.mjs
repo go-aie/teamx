@@ -1,6 +1,6 @@
 import { placeMemberPopover } from "../member-model-picker.mjs";
 import { randomUUID } from "../random-id.mjs";
-import { macStatus, changeMac, authorizeMac } from "./local-computer.mjs";
+import { renderBrowserSetup, macStatus, changeMac, authorizeMac } from "./local-computer.mjs";
 
 export function createMemberComputer({env, runtime, current}) {
   const {request, window} = env;
@@ -44,14 +44,15 @@ export function createMemberComputer({env, runtime, current}) {
     option("local").hidden = (!local || local.browser && local.combined) && selected !== "local";
  option("full").hidden = !local?.combined && selected !== "full";
  option("full").disabled = !local?.combined;
-    $("member-browser-help").hidden = !["browser","full"].includes(choice) || !local || selected === choice && !!local.browser_installed;
+    $("member-browser-help").hidden = !["browser","full"].includes(choice) || !local || selected === choice && !!local.browser_connected && !local.browser_update;
+    if (local) renderBrowserSetup(local, $("member-browser-install"), $("member-browser-state"));
     $("member-browser-install").disabled = busy;
     option("local").disabled = !local;
     $("member-local-description").textContent = local ? local.name+(local.browser ? " · 仅桌面，未连接浏览器" : " · 每回合需确认") : "这台 Mac 暂不可用";
     $("member-local-enable").hidden = !local || local.enabled;
     $("member-local-check").hidden = !local?.enabled;
     $("member-target-actions").hidden = !switching;
-    $("member-target-save").disabled = busy || !switching || ["browser","full"].includes(choice) && !local?.browser_installed || choice === "local" && !local?.enabled;
+    $("member-target-save").disabled = busy || !switching || ["browser","full"].includes(choice) && (!local?.browser_connected || local.browser_update) || choice === "local" && !local?.enabled;
     $("member-target-save").textContent = choice === "browser" && !local?.enabled ? "启用仅浏览器并切换" : "确认切换";
     const onMac = ["local","browser","full"].includes(selected) && local?.enabled;
     const stopped = local?.reason === "stopped";
@@ -106,7 +107,7 @@ export function createMemberComputer({env, runtime, current}) {
     finally {
       if (reading===v) reading=undefined;
       if (view===v && v.refreshComputer) {v.refreshComputer=false; void refresh();}
-      else if (view===v && current(v) && value && (value.status !== "completed" || ["local","browser","full"].includes(target(value)))) timer=window.setTimeout?.(refresh,2000);
+      else if (view===v && current(v) && value && (value.status !== "completed" || ["local","browser","full"].includes(draft || target(value)))) timer=window.setTimeout?.(refresh,2000);
     }
   }
   async function save(choice) {
@@ -156,6 +157,7 @@ export function createMemberComputer({env, runtime, current}) {
       return;
     }
     draft = key === target(value) ? undefined : key;
+    if (["browser","full"].includes(draft)) void refresh(true);
     error = "";
     render();
   }

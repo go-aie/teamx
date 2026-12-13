@@ -64,9 +64,9 @@ func macMonitor(path string) func(*Turn) bool {
 	return func(t *Turn) bool {
 		label := fmt.Sprintf("%q · %q", t.binding.Member.AgentID, t.binding.Member.RoomID)
 		if t.device.desktop.Digest != "" {
-			label = "网页在 Chrome 扩展确认，桌面另行确认 · " + label
+			label = "网页使用 Chrome 工作页，桌面另行确认 · " + label
 		} else if t.tab != nil {
-			label = "请点击 Chrome 工作页扩展 · " + label
+			label = "Chrome 工作页 · 如需授权请打开扩展 · " + label
 		}
 		cmd := control(t.ctx, path, "monitor", label)
 		cmd.Env = append(cmd.Env, "TEAMX_LOCAL_STOP_ROOT="+t.device.root)

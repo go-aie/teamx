@@ -1,6 +1,21 @@
 import {workPage} from "./page.mjs";
 
 const host = "com.teamx.worktab";
+// This port only reports presence. It never receives tasks or authorizes a site.
+let presence;
+function reportPresence() {
+  if (presence) return;
+  presence = chrome.runtime.connectNative(host + ".status");
+  presence.onDisconnect.addListener(() => {
+    void chrome.runtime.lastError;
+    presence = undefined;
+    if (current?.until) stop(current);
+  });
+}
+chrome.runtime.onInstalled.addListener(reportPresence);
+chrome.runtime.onStartup.addListener(reportPresence);
+reportPresence();
+
 const permission = site => {
   const url = new URL(site);
   if (url.hostname.includes("*") || site !== url.origin || (url.protocol !== "https:" && !(url.protocol === "http:" && url.hostname === "127.0.0.1" && url.port))) throw Error();
@@ -11,6 +26,7 @@ let reason;
 
 function stop(turn, message = "已停止，请重新授权。") {
   if (!turn || current !== turn) return;
+  clearTimeout(turn.timer);
   current = undefined;
   reason = message;
   turn.abort?.abort();
@@ -21,29 +37,69 @@ function stop(turn, message = "已停止，请重新授权。") {
 
 function status() {
   if (!current) return {reason};
-  const {site, write, download, paused, request, pending} = current;
-  return {site, write, download, paused, request, pending, grant:current.grant, waiting: !site, reason: pending ? "请核对成员和站点。" : "等待本机请求…"};
+  const {site, write, download, paused, request, pending, grant, minutes, until, idle, access, allowDownloads} = current;
+  return {site, write, download, paused, request, pending, grant, minutes, until, idle, access, allowDownloads,
+    waiting: !site, reason: pending ? "请核对成员和站点。" : "等待本机请求…"};
 }
 
-async function control({action, site, write, download, windowId, grant}) {
+function refresh() {
+  chrome.runtime.sendMessage({action:"refresh"}).catch(() => {});
+}
+
+function newTurn(port, windowId) {
+  return {port, windowId, paused:false, grant:crypto.randomUUID(), seq:0, refs:new Set()};
+}
+
+function ready(turn) {
+  turn.port.postMessage({event:"ready", grant:turn.grant, site:turn.site, write:turn.write, download:turn.download,
+    ...(turn.until ? {minutes:turn.minutes} : {})});
+  refresh();
+}
+
+async function receive(port, message) {
+  const turn = current;
+  if (!turn || turn.port !== port) return;
+  try {
+    if (turn.idle) {
+      if (!message.reuse || !message.request || turn.identity !== message.identity || turn.site !== message.site ||
+          !["", "read", "write"].includes(message.access) || (message.access === "write" && !turn.write)) throw Error();
+      const win = await chrome.windows.get(turn.windowId);
+      if (win.incognito || win.type !== "normal" || !await chrome.permissions.contains(permission(turn.site)) ||
+          current !== turn || Date.now() >= turn.until) throw Error();
+      current = {...newTurn(port,turn.windowId), request:message.request, site:turn.site, identity:turn.identity,
+        write:turn.write, download:false, minutes:turn.minutes, until:turn.until, timer:turn.timer};
+      ready(current);
+      return;
+    }
+    if (turn.site) {
+      if (message.event !== "finish") return dispatch(turn, message);
+      if (!turn.until || turn.grant !== message.grant || turn.busy || turn.paused || !turn.documentId ||
+          turn.download || Date.now() >= turn.until) throw Error();
+      // Drop the complete tab/action state before acknowledging settlement.
+      current = {idle:true, port, windowId:turn.windowId, identity:turn.identity, site:turn.site,
+        write:turn.write, minutes:turn.minutes, until:turn.until, timer:turn.timer, request:turn.request,
+        grant:crypto.randomUUID()};
+      port.postMessage({event:"idle",grant:turn.grant});
+      refresh();
+      return;
+    }
+    if (turn.pending || !message.request || message.reuse) throw Error();
+    permission(message.site);
+    Object.assign(turn,{pending:message.site, request:message.request, identity:message.identity,
+      minutes:message.identity && [30,120].includes(message.minutes) ? message.minutes : 0, access:message.access, allowDownloads:message.allowDownloads !== false});
+    refresh();
+  } catch { if (current?.port === port) stop(current); }
+}
+
+async function control({action, site, write, download, windowId, grant, minutes}) {
   if (action === "connect" && !current) {
     const port = chrome.runtime.connectNative(host);
-    const turn = current = {port, windowId, paused:false, grant:crypto.randomUUID(), seq:0, refs:new Set()};
+    current = newTurn(port,windowId);
     port.onDisconnect.addListener(() => {
       void chrome.runtime.lastError;
-      stop(turn, "未收到请求或连接已断开。请在助理申请时连接。");
+      if (current?.port === port) stop(current, "未收到请求或连接已断开。请在助理申请时连接。");
     });
-    port.onMessage.addListener(message => {
-      if (turn !== current) return;
-      if (turn.site) return dispatch(turn, message);
-      try {
-        if (turn.pending || !message.request) throw Error();
-        permission(message.site);
-        turn.pending = message.site;
-        turn.request = message.request;
-        chrome.runtime.sendMessage({action:"refresh"}).catch(() => {});
-      } catch { stop(turn); }
-    });
+    port.onMessage.addListener(message => receive(port, message));
   } else if (action !== "status" && grant !== current?.grant) {
     return status();
   } else if (action === "start" && current?.pending && current.pending === site) {
@@ -54,11 +110,19 @@ async function control({action, site, write, download, windowId, grant}) {
       stop(turn);
       return status();
     }
-    Object.assign(turn, {site, pending:undefined, write:write === true, download:download === true});
-    turn.port.postMessage({event:"ready", grant:turn.grant, site, write:turn.write, download:turn.download});
+    Object.assign(turn, {site, pending:undefined, write:write === true, download:turn.allowDownloads && download === true});
+    if (turn.identity && presence && !turn.download && [30,120].includes(minutes)) {
+      turn.minutes = minutes;
+      turn.until = Date.now() + minutes * 60000;
+      const port = turn.port;
+      turn.timer = setTimeout(() => {
+        if (current?.port === port) stop(current, "授权已到期。");
+      }, minutes * 60000);
+    }
+    ready(turn);
   } else if (action === "stop") {
     stop(current);
-  } else if (current && (action === "pause" || action === "resume")) {
+  } else if (current?.site && !current.idle && (action === "pause" || action === "resume")) {
     if (current.busy) {
       stop(current, "已断开，操作结果需核对。");
     } else if (current.paused !== (action === "pause")) {
@@ -72,6 +136,7 @@ async function control({action, site, write, download, windowId, grant}) {
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL("control.html")) return;
+  reportPresence();
   control(message).then(reply, () => reply({reason: "请重新连接并核对窗口和站点权限。"}));
   return true;
 });
@@ -98,7 +163,7 @@ chrome.tabs.onUpdated.addListener((id, change) => {
 });
 
 function check(turn) {
-  if (turn !== current || turn.paused) throw Error();
+  if (turn !== current || turn.paused || turn.until && Date.now() >= turn.until) throw Error();
 }
 
 async function verify(turn) {
@@ -201,6 +266,7 @@ function valid(message) {
 
 async function dispatch(turn, message) {
   if (turn !== current) return;
+  if (turn.until && Date.now() >= turn.until) return stop(turn, "授权已到期。");
   if (turn.busy || message?.grant !== turn.grant || message.seq !== ++turn.seq) return stop(turn);
   turn.busy = true;
   const timer = setTimeout(() => stop(turn, "操作超时，请核对结果。"), 10000);

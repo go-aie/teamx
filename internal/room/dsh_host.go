@@ -207,7 +207,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 	s.computerTurn = policy.CurrentTurn
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, s.backend.computerMembers().finish(s.opts.MemberIdentity, s.computerGeneration, policy.CurrentTurn))
+			err = errors.Join(err, s.backend.computerMembers().finishResult(s.opts.MemberIdentity, s.computerGeneration, policy.CurrentTurn, err))
 		}
 	}()
 	var supplied any = policy.policyContext
@@ -395,7 +395,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		releases = append(releases, func() { _ = os.Remove(path) })
 	}
 	return &agent.PreparedTurn{Prompt: prompt, Close: release, Finish: func(result agent.TurnResult, runErr error) error {
-		runErr = errors.Join(runErr, s.backend.computerMembers().finish(s.opts.MemberIdentity, s.computerGeneration, policy.CurrentTurn))
+		runErr = errors.Join(runErr, s.backend.computerMembers().finishResult(s.opts.MemberIdentity, s.computerGeneration, policy.CurrentTurn, runErr))
 		if s.input != nil {
 			runErr = errors.Join(runErr, s.input.finishDelivery())
 		} else if s.inbox != nil {

@@ -13,9 +13,18 @@
 <p id="member"></p>
 <form id="grant" hidden>
   <label>本次站点<input type="url" readonly id="site"></label>
+  <div id="requested"></div>
   <label><input type="checkbox" id="write"> 还允许输入文字和点击普通按钮</label><br>
-  <label><input type="checkbox" id="download"> 还允许用下载工具保存工作页的同站点文件（最多 5 MiB），保存路径会返回模型</label><br>
-  <button>授权本回合</button><button type="button" id="deny">拒绝</button>
+  <label><input type="checkbox" id="download"> 还允许用下载工具保存工作页的同站点文件（最多 5 MiB），保存路径会返回模型</label>
+  <label style="display:block;margin-top:10px">授权有效期
+    <select id="duration">
+      <option value="0">仅本回合</option>
+      <option value="30">30 分钟</option>
+      <option value="120">2 小时</option>
+    </select>
+  </label>
+  <p id="duration-hint"></p>
+  <button id="approve">确认授权</button><button type="button" id="deny">拒绝</button>
 </form>
 <section id="actions" hidden>
   <button id="pause">接手</button>

@@ -9,17 +9,21 @@ import (
 )
 
 type localSettingsView struct {
-	Combined    bool   `json:"combined,omitempty"`
-	Browser     bool   `json:"browser"`
-	BrowserOnly bool   `json:"browser_only,omitempty"`
-	Installed   bool   `json:"browser_installed,omitempty"`
-	Name        string `json:"name"`
-	Enabled     bool   `json:"enabled"`
-	Version     uint64 `json:"version"`
-	Available   bool   `json:"available"`
-	Reason      string `json:"reason"`
-	Pending     bool   `json:"pending"`
-	Unknown     bool   `json:"outcome_unknown"`
+	Combined         bool   `json:"combined,omitempty"`
+	Browser          bool   `json:"browser"`
+	BrowserOnly      bool   `json:"browser_only,omitempty"`
+	BrowserDuration  string `json:"browser_duration,omitempty"`
+	BrowserConnected bool   `json:"browser_connected,omitempty"`
+	BrowserStore     bool   `json:"browser_store,omitempty"`
+	BrowserUpdate    bool   `json:"browser_update,omitempty"`
+	Installed        bool   `json:"browser_installed,omitempty"`
+	Name             string `json:"name"`
+	Enabled          bool   `json:"enabled"`
+	Version          uint64 `json:"version"`
+	Available        bool   `json:"available"`
+	Reason           string `json:"reason"`
+	Pending          bool   `json:"pending"`
+	Unknown          bool   `json:"outcome_unknown"`
 }
 
 type macPermissions struct {

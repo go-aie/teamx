@@ -13,17 +13,18 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/go-aie/teamx/internal/computer/browser/registration"
 )
 
 const (
-	extension = "chrome-extension://lecldnppbjlpldknihppgdpeflojlpda/"
-	maxFrame  = 64 << 10
+	maxFrame = 64 << 10
 )
 
 var invalidFrame = errors.New("invalid browser frame")
 
 func main() {
-	if len(os.Args) < 2 || os.Args[1] != extension {
+	if len(os.Args) < 2 || os.Args[1] != registration.Origin(registration.StoreID) {
 		os.Exit(1)
 	}
 	exe, err := os.Executable()
@@ -34,6 +35,12 @@ func main() {
 	info, err := os.Stat(dir)
 	if err != nil || info.Mode().Perm()&0077 != 0 {
 		os.Exit(1)
+	}
+	if filepath.Base(exe) == registration.Probe {
+		if registration.Hold(dir, os.Stdin) != nil {
+			os.Exit(1)
+		}
+		return
 	}
 	conn, err := net.DialTimeout("unix", filepath.Join(dir, "service.sock"), 2*time.Second)
 	if err != nil {

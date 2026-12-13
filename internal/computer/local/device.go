@@ -82,6 +82,9 @@ type Turn struct {
 	client                             *client
 	tab                                *browser.Session
 	browserConnected                   bool
+	consent                            *browser.Consent
+	minutes                            int
+	settled                            bool
 	lease                              receipt
 	pending, unknown, held, confirming atomic.Bool
 	browserCall                        atomic.Bool
@@ -122,6 +125,22 @@ func (t *Turn) watch() {
 			return
 		}
 	}
+}
+
+// ConfigureBrowser is called before the turn is exposed to the agent.
+func (t *Turn) ConfigureBrowser(consent *browser.Consent, minutes int) {
+	t.consent, t.minutes = consent, minutes
+}
+
+// Finish only preserves consent after explicit normal settlement, never on
+// cancellation, a pending operation, an unresolved outcome or a stopped Mac.
+func (t *Turn) Finish(ctx context.Context) error {
+	if t.mu.TryLock() {
+		t.settled = t.browserConnected && t.lease.State == "completed" && !t.unknown.Load() && ctx.Err() == nil && t.allowed()
+		t.cancel()
+		t.mu.Unlock()
+	}
+	return t.Stop(ctx)
 }
 func (t *Turn) Stop(ctx context.Context) error {
 	t.cancel()
@@ -279,7 +298,7 @@ func (t *Turn) prepareBrowser(ctx context.Context, q computer.Call) error {
 	t.confirming.Store(true)
 	defer t.confirming.Store(false)
 	d := t.device
-	if !d.worktab.Installed() || t.tab.Connect(ctx, d.worktab.Dir, t.binding, t.scope, q, t.cancel) != nil {
+	if !d.worktab.Installed() || t.tab.Connect(ctx, d.worktab.Dir, t.binding, t.scope, q, t.cancel, t.consent, t.minutes, d.desktop.Digest != "") != nil {
 		t.failure.Store("declined")
 		return computer.Refuse(computer.Disabled, "Chrome authorization missing, denied or expired. End this attempt.")
 	}
@@ -296,7 +315,7 @@ func (t *Turn) release() {
 	// A lost response, failed stop or failed cleanup retains the durable
 	// barrier even after the kernel releases the lock.
 	if t.tab != nil {
-		t.tab.Close()
+		defer t.tab.Close()
 	}
 	stopped := t.client.close()
 	if !stopped || os.RemoveAll(t.dir()) != nil {
@@ -307,8 +326,9 @@ func (t *Turn) release() {
 		_ = t.save(t.device.active())
 		return
 	}
-	_ = os.Remove(t.device.active())
-	_ = persistence.SyncDirectory(t.device.root)
+	if os.Remove(t.device.active()) == nil && persistence.SyncDirectory(t.device.root) == nil && t.settled && !t.device.stopped() {
+		t.tab.Finish()
+	}
 }
 
 func (t *Turn) Call(parent context.Context, q computer.Call) (json.RawMessage, error) {

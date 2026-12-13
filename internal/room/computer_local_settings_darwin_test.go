@@ -176,3 +176,30 @@ func TestComputerMacCombinedRequiresDesktopGrant(t *testing.T) {
 		t.Fatal("combined option unavailable", view)
 	}
 }
+
+func TestComputerMacBrowserDuration(t *testing.T) {
+	f, _ := localComputerFixture(t)
+	mac := &macComputer{members: f.x, path: filepath.Join(t.TempDir(), "mac-access.json")}
+	old := macAuthorization{Owner: f.c.owner, Enabled: true, Version: f.capability.AuthorizationVersion}
+	if err := f.c.writer.Save(mac.path, old, 4096); err != nil {
+		t.Fatal(err)
+	}
+	if old.minutes() != 30 {
+		t.Fatal("wrong initial selection")
+	}
+	for _, option := range []struct {
+		value   string
+		minutes int
+	}{{"120", 120}, {"turn", 0}, {"30", 30}} {
+		if err := mac.change(t.Context(), "browser_duration_"+option.value, old.Version); err != nil {
+			t.Fatal(err)
+		}
+		got, err := mac.access()
+		if err != nil || got.minutes() != option.minutes || got.Version != old.Version || !got.Enabled {
+			t.Fatal(got, err)
+		}
+	}
+	if err := mac.change(t.Context(), "browser_duration_forever", old.Version); err == nil {
+		t.Fatal("unbounded grant")
+	}
+}

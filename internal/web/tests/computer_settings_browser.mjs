@@ -33,6 +33,10 @@ const server=createServer(async(req,res)=>{
        permissions[body.action.slice(8)]=true;
        res.end(JSON.stringify(permissions));return;
      }
+     if(body.action.startsWith("browser_duration_")){
+       data.local.browser_duration=body.action.slice("browser_duration_".length);
+       res.end(JSON.stringify(data.local));return;
+     }
      if(body.action==="install_browser"){
        data.local.browser_installed=true;
        res.end(JSON.stringify(data.local));return;
@@ -135,8 +139,37 @@ try{
  assert.equal(await page.locator("#mac-access").getByText("在访达中显示").count(),0);
 
  await page.getByRole("button",{name:"安装 Chrome 扩展"}).click();
- await page.getByRole("button",{name:"更新 Chrome 扩展"}).waitFor();
- await page.locator("#mac-browser-steps ol").waitFor();
+ await page.getByRole("button",{name:"打开扩展页"}).waitFor();
+ await page.locator("#mac-browser-state").getByText(/访达选中的 extension 文件夹拖入扩展页/).waitFor();
+ await page.setViewportSize({width:390,height:844});
+ await page.locator("#mac-browser").scrollIntoViewIfNeeded();
+ await page.locator("#mac-browser").screenshot({path:resolve(output,"browser-setup.png")});
+ await page.setViewportSize({width:1100,height:900});
+ const fallback = page.locator("#mac-browser-state details");
+ assert.equal(await fallback.evaluate(el=>el.open),false);
+ await fallback.locator("summary").click();
+ await fallback.getByText(/启用或重新加载/).waitFor();
+ data.local.browser_connected=true;
+ await page.locator("#mac-browser-connection").getByText(/已连接/).waitFor();
+ assert.equal(await page.locator("#mac-browser-state").isVisible(),false);
+ const duration=page.locator("#mac-browser-duration");
+ assert.equal(await duration.inputValue(),"30");
+ assert.equal(await duration.evaluate(el=>el.matches("select.field-control")),true);
+ if(await page.evaluate(()=>CSS.supports("appearance","base-select"))){
+   await page.setViewportSize({width:390,height:844});
+   await duration.click();
+   await page.locator("#mac-browser-duration:open").waitFor();
+   assert.equal(await duration.evaluate(el=>getComputedStyle(el).appearance),"base-select");
+   await page.screenshot({path:resolve(output,"browser-duration-mobile.png"),animations:"disabled"});
+   await page.keyboard.press("Escape");
+   await page.setViewportSize({width:1100,height:900});
+ }
+ for(const option of ["turn","120","30"]){
+   await duration.selectOption(option);
+   await page.waitForFunction(()=>!document.querySelector("#mac-browser-duration").disabled);
+   assert.equal(data.local.browser_duration,option);
+ }
+ assert.equal(await page.locator("#mac-install_browser").isVisible(),false);
  await page.locator("#mac-back").click();
  permissions.screen_recording=false;
  await page.locator("#mac-manage").click();
@@ -148,7 +181,7 @@ try{
  assert.equal(await page.locator("#mac-reauthorize").isVisible(),false);
  assert.deepEqual(requests,["request_accessibility","request_screen_recording","request_screen_recording"]);
  requests.length=0;
- assert.equal(await page.locator("#mac-browser-steps ol").isVisible(),false);
+ assert.equal(await page.locator("#mac-install_browser").isVisible(),false);
  await page.screenshot({path:resolve(output,"mac-detail.png"),animations:"disabled"});
  await page.locator("#mac-back").click();
  assert.equal(await page.locator("#mac-stop").isVisible(),false);
@@ -172,6 +205,11 @@ try{
  assert.equal(await rowHeight(),idleHeight);
  assert.equal(await page.locator("#mac-detail").isVisible(),false);
  await page.screenshot({path:resolve(output,"mac-stopped-mobile.png"),animations:"disabled"});
+ await page.locator("#mac-manage .navigation-icon").click();
+ await page.getByRole("button",{name:"在 Mac 上核对并恢复"}).waitFor();
+ assert.equal(await page.locator("#mac-access").evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+ await page.screenshot({path:resolve(output,"mac-recovery-detail-mobile.png"),animations:"disabled"});
+ await page.locator("#mac-back").click();
  await page.locator("#mac-recover").click();
  await page.locator("#mac-state").getByText("恢复中").waitFor();
  await page.evaluate(()=>window.settingsUI.load({fillForm:false}));

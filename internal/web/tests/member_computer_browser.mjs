@@ -149,7 +149,7 @@ try{
  await page.locator("#member-target-save").click();
  await page.locator("#member-computer-status").getByText(/设置已变化/).waitFor();
  assert.equal(await summary.textContent(),"我的 Mac");
- data={...data,target:"off",computer_settings_version:3,local:{version:2,browser:true,combined:false,enabled:false,name:"测试 Mac"}};
+ data={...data,target:"off",computer_settings_version:3,local:{version:2,browser:true,browser_store:true,combined:false,enabled:false,name:"测试 Mac"}};
  await page.evaluate(()=>window.memberComputerUI.refresh(true));
  await trigger.click();
  assert.equal(await page.locator("#member-full-option").isVisible(),false);
@@ -157,6 +157,9 @@ try{
  await page.locator("#member-browser-option").click();
  assert.equal(await page.locator("#member-target-save").isDisabled(),true);
  await page.locator("#member-browser-install").click();
+ await page.locator("#member-browser-state").getByText(/退出并重新打开 Chrome/).waitFor();
+ assert.equal(await page.locator("#member-target-save").isDisabled(),true);
+ data.local.browser_connected=true;
  await page.getByText("启用仅浏览器并切换",{exact:true}).click();
  await page.getByText(/请在目标窗口点击 TeamX 工作页扩展/).waitFor();
  assert.equal(await summary.textContent(),"我的 Mac · 仅浏览器");

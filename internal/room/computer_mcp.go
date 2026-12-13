@@ -222,7 +222,7 @@ func (h *mcpHTTP) serveComputerMCP(w http.ResponseWriter, r *http.Request) bool 
 			if cap.Access == "browser" {
 				status["access"] = "browser"
 				status["browser_available"] = grant.Available
-				status["message"] = "Chrome work tab only. browser_open requires approval in the Chrome extension for this turn. Never switch tools on failure."
+				status["message"] = "Chrome work tab only. browser_open can reuse matching timed Chrome consent. Request access=write for input or clicks. Never switch tools on failure."
 			}
 		}
 		if e := x.entry(c.id); e != nil && cap.Target != "local" {

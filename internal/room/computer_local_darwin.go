@@ -18,21 +18,36 @@ import (
 
 	"github.com/go-aie/teamx/internal/computer"
 	"github.com/go-aie/teamx/internal/computer/browser"
+	"github.com/go-aie/teamx/internal/computer/browser/registration"
 	"github.com/go-aie/teamx/internal/computer/local"
 )
 
 type macAuthorization struct {
-	BrowserOnly bool           `json:"browser_only,omitempty"`
-	Owner       computer.Owner `json:"owner"`
-	Enabled     bool           `json:"enabled"`
-	Version     uint64         `json:"version"`
+	BrowserDuration string         `json:"browser_duration,omitempty"`
+	BrowserOnly     bool           `json:"browser_only,omitempty"`
+	Owner           computer.Owner `json:"owner"`
+	Enabled         bool           `json:"enabled"`
+	Version         uint64         `json:"version"`
 }
+
+func (a macAuthorization) minutes() int {
+	switch a.BrowserDuration {
+	case "turn":
+		return 0
+	case "120":
+		return 120
+	default:
+		return 30
+	}
+}
+
 type macTurn struct {
 	scope      computer.Scope
 	capability computerCapability
 	turn       *local.Turn
 }
 type macComputer struct {
+	consent                                   browser.Consent
 	members                                   *computerMembers
 	path, root, binary, control, helper, name string
 	last                                      map[MemberIdentity]local.Status
@@ -149,6 +164,15 @@ func (m *macComputer) openCombined() (*local.Device, error) {
 func (m *macComputer) view(id MemberIdentity) *localSettingsView {
 	a, err := m.access()
 	v := &localSettingsView{Combined: true, Browser: true, BrowserOnly: a.BrowserOnly, Installed: m.installation.Installed(), Name: m.name, Enabled: a.Enabled, Version: a.Version}
+	v.BrowserStore = registration.StoreID != ""
+	v.BrowserDuration = a.BrowserDuration
+	if v.BrowserDuration == "" {
+		v.BrowserDuration = "30"
+	}
+	if v.Installed {
+		v.BrowserUpdate = m.installation.NeedsUpdate()
+		v.BrowserConnected = registration.Connected(m.installation.Dir)
+	}
 	if err != nil {
 		v.Reason = "invalid"
 		return v
@@ -208,9 +232,18 @@ func (m *macComputer) view(id MemberIdentity) *localSettingsView {
 	return v
 }
 
+// Send the URL through Launch Services, then select the folder for dragging.
+func prepareBrowser(ctx context.Context, dir string, command func(context.Context, string, ...string) *exec.Cmd) error {
+	if err := command(ctx, "/usr/bin/open", "-a", "Google Chrome", "chrome://extensions/").Run(); err != nil {
+		return err
+	}
+	return command(ctx, "/usr/bin/open", "-R", dir).Run()
+}
+
 func (m *macComputer) change(ctx context.Context, action string, version uint64) error {
 	c := m.members.connection
 	if action == "stop" {
+		m.consent.Revoke()
 		return local.EmergencyStop(m.root)
 	}
 	a, err := m.access()
@@ -225,10 +258,16 @@ func (m *macComputer) change(ctx context.Context, action string, version uint64)
 		if !local.Desktop(m.control) {
 			return ErrBusy
 		}
-		if err := m.installation.Install(); err != nil {
-			return ErrInvalid
+		if registration.StoreID != "" || !m.installation.Installed() || m.installation.NeedsUpdate() {
+			if err := m.installation.Install(); err != nil {
+				return ErrInvalid
+			}
 		}
-		return exec.CommandContext(ctx, "/usr/bin/open", filepath.Join(m.installation.Dir, "extension")).Run()
+		if registration.StoreID != "" {
+			return exec.CommandContext(ctx, "/usr/bin/open", "-a", "Google Chrome").Run()
+		}
+		dir := filepath.Join(m.installation.Dir, "extension")
+		return prepareBrowser(ctx, dir, exec.CommandContext)
 	case "enable_browser":
 		if !local.Desktop(m.control) || !m.installation.Installed() {
 			return ErrBusy
@@ -237,6 +276,7 @@ func (m *macComputer) change(ctx context.Context, action string, version uint64)
 			return err
 		}
 	case "recover":
+		m.consent.Revoke()
 		d, err := m.openWeb()
 		if err != nil {
 			return err
@@ -260,19 +300,27 @@ func (m *macComputer) change(ctx context.Context, action string, version uint64)
 		if _, err = m.open(); err != nil {
 			return err
 		}
-	case "disable":
+	case "disable", "browser_duration_turn", "browser_duration_30", "browser_duration_120":
 	default:
 		return ErrRequest
 	}
 	c.changeMu.Lock()
 	defer c.changeMu.Unlock()
 	current, err := m.access()
-	enable := action == "enable" || action == "enable_browser"
-	if enable && ctx.Err() != nil || err != nil || current != a || a.Enabled == enable && !(action == "enable" && a.BrowserOnly) {
+	if ctx.Err() != nil || err != nil || current != a {
 		return ErrConflict
 	}
-	a.Enabled = enable
-	a.BrowserOnly = action == "enable_browser"
+	duration := action == "browser_duration_turn" || action == "browser_duration_30" || action == "browser_duration_120"
+	if duration {
+		a.BrowserDuration = action[len("browser_duration_"):]
+	} else {
+		enable := action == "enable" || action == "enable_browser"
+		if a.Enabled == enable && !(action == "enable" && a.BrowserOnly) {
+			return ErrConflict
+		}
+		a.Enabled = enable
+		a.BrowserOnly = action == "enable_browser"
+	}
 	a.Owner = c.owner
 	// Space reset retains the computer operation journal but removes this
 	// private file. Never reuse the first grant generation after a reset.
@@ -283,10 +331,13 @@ func (m *macComputer) change(ctx context.Context, action string, version uint64)
 		}
 		a.Version = binary.BigEndian.Uint64(seed[:]) >> 12
 	}
-	a.Version++
+	if !duration || current.Version == 0 {
+		a.Version++
+	}
 	if err = c.writer.Save(m.path, a, 4096); err != nil {
 		return err
 	}
+	m.consent.Revoke()
 	c.signal()
 	return nil
 }
@@ -391,11 +442,16 @@ func (m *macComputer) Begin(ctx context.Context, o computer.Owner, id MemberIden
 	if _, ok := m.turns[id]; ok {
 		return ErrBusy
 	}
-	binding := computer.Binding{Owner: o, Member: id, Service: c.service.ServiceEpoch, Lease: strconv.FormatUint(cap.AuthorizationVersion, 10)}
+	a, err := m.access()
+	if err != nil || a.Version != cap.AuthorizationVersion {
+		return ErrIdentity
+	}
+	binding := computer.Binding{Admission: computer.AdmissionVersion{Member: cap.BrowserSettingsVersion}, Owner: o, Member: id, Service: c.service.ServiceEpoch, Lease: strconv.FormatUint(cap.AuthorizationVersion, 10)}
 	turn, err := d.Begin(c.ctx, binding, s, valid)
 	if err != nil {
 		return err
 	}
+	turn.ConfigureBrowser(&m.consent, a.minutes())
 	delete(m.last, id)
 	m.turns[id] = macTurn{s, cap, turn}
 	return nil
@@ -409,17 +465,25 @@ func (m *macComputer) Call(ctx context.Context, o computer.Owner, id MemberIdent
 	}
 	return t.turn.Call(ctx, q)
 }
-func (m *macComputer) Settle(ctx context.Context, o computer.Owner, id MemberIdentity, s computer.Scope, _ bool) error {
+func (m *macComputer) Settle(ctx context.Context, o computer.Owner, id MemberIdentity, s computer.Scope, stop bool) error {
 	if o != m.members.connection.owner {
 		return ErrIdentity
 	}
 	m.mu.Lock()
 	t, ok := m.turns[id]
 	m.mu.Unlock()
+	normal := !stop && s.Turn != "" && s.Session != ""
+	if !normal {
+		m.consent.RevokeMember(id)
+	}
 	if !ok || !s.Matches(t.scope) {
 		return nil
 	}
-	if err := t.turn.Stop(ctx); err != nil {
+	end := t.turn.Stop
+	if normal {
+		end = t.turn.Finish
+	}
+	if err := end(ctx); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -441,6 +505,7 @@ func (m *macComputer) Settle(ctx context.Context, o computer.Owner, id MemberIde
 	return nil
 }
 func (m *macComputer) Close(ctx context.Context) error {
+	m.consent.Revoke()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, t := range m.turns {

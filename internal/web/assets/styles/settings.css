@@ -325,7 +325,6 @@
 #mac-access:has(> #mac-manage:not([hidden])) { display:grid; grid-template-columns:minmax(0,1fr); border-bottom:1px solid var(--line); }
 #mac-manage, #mac-manage:not([hidden]) ~ .mac-actions { grid-area:1 / 1; }
 #mac-manage:not([hidden]) ~ .mac-actions { place-self:center end; margin-right:40px; }
-#mac-manage:not([hidden]) ~ .mac-actions button { padding-inline:9px; white-space:nowrap; }
 #mac-manage:has(#mac-state[hidden]) .connection-state { padding-left:88px; }
 #mac-summary { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 /* Keep the same stop and refresh controls reachable from both views. */
@@ -336,11 +335,6 @@
 .computer-settings .detail-header, #mac-options, #mac-feedback, #computer-form, #computer-progress, #computer-feedback { grid-column:1 / -1; }
 #mac-detail:not([hidden]) + .mac-actions, #computer-detail:not([hidden]) ~ #computer-refresh { grid-area:2 / 2; justify-self:end; }
 #mac-detail:not([hidden]) + .mac-actions { flex-direction:column; align-items:flex-end; }
-#mac-detail:not([hidden]) + .mac-actions button {
-  background:transparent; border-color:transparent; font-size:var(--font-small); font-weight:400; padding-inline:10px;
-}
-#mac-detail:not([hidden]) + .mac-actions button:hover { background:var(--surface-hover); }
-#mac-detail:not([hidden]) + .mac-actions #mac-stop:hover { background:var(--danger-soft); }
 .mac-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .computer-state { font-size:var(--font-body); }
 .computer-state::before { content:""; display:inline-block; width:7px; height:7px; margin-right:6px; border-radius:50%; background:var(--faint); vertical-align:2px; }
@@ -357,17 +351,23 @@
 .computer-settings summary:hover { text-decoration:underline; }
 .computer-help p, #mac-revoke p { margin-top:4px; }
 #mac-browser, #mac-retention, #mac-revoke { margin-top:16px; padding-top:16px; border-top:1px solid var(--line); }
+#mac-browser-connection { color:var(--accent); font-size:var(--font-small); margin-left:auto; }
+#mac-browser-duration-row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:10px 0 0; font-weight:400; }
+#mac-browser-duration { width:8em; }
 .mac-browser-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; margin-left:auto; gap:4px 8px; }
-#mac-browser-steps { margin-top:6px; font-size:var(--font-small); }
-#mac-browser-steps ol { margin:8px 0; padding-left:1.5em; color:var(--text-secondary); line-height:1.65; }
+.mac-browser-actions:not(:has(> button:not([hidden]))) { display:none; }
+#member-browser-state[data-connected="true"] { color:var(--accent); }
+#member-browser-state summary, #mac-browser-state summary { cursor:pointer; color:var(--accent); margin-top:4px; }
+#mac-browser-state { font-size:var(--font-small); margin-top:6px; overflow-wrap:anywhere; color:var(--text-secondary); line-height:1.6; }
 .computer-options { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; margin-top:16px; padding-top:16px; border-top:1px solid var(--line); }
-.computer-options .form-actions { margin-top:4px; }
+.computer-options .connection-account-actions { margin-top:4px; }
 .computer-toggle { display:flex; align-items:center; gap:8px; }
 #computer-manual-fields, #computer-docker-limits { display:grid; gap:8px; }
 .computer-advanced label { display:block; margin-block:8px; }
 .computer-advanced input { max-width:140px; margin-bottom:8px; }
 @media(max-width:760px) {
-  #mac-detail:not([hidden]) + .mac-actions #mac-recover { white-space:normal; max-width:112px; }
+  #mac-detail:not([hidden]):has(+ .mac-actions #mac-recover:not([hidden])) > div { grid-column:1 / -1; }
+  #mac-detail:not([hidden]) + .mac-actions:has(#mac-recover:not([hidden])) { grid-area:auto / 1 / auto / -1; flex-direction:row; margin-top:8px; }
   .computer-icon { width:36px; height:36px; }
   .computer-label { gap:8px; }
   #mac-manage:not([hidden]) ~ .mac-actions { margin-right:32px; }

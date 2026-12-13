@@ -1,4 +1,4 @@
-import {macChecks, macStatus, changeMac, authorizeMac} from "./local-computer.mjs";
+import {renderBrowserSetup, macChecks, macStatus, changeMac, authorizeMac} from "./local-computer.mjs";
 import { randomUUID } from "../random-id.mjs";
 
 // Connection settings read local state. Only explicit validate/save actions
@@ -40,7 +40,7 @@ export function createComputerSettings({env, runtime, onLocalChange}) {
       if (current) fill();
       if (!unconfirmed) feedback("");
     } else {
-      $("mac-browser-steps").open = $("mac-retention").open = false;
+      $("mac-retention").open = false;
       $("mac-feedback").textContent = "";
     }
     showDetail("");
@@ -53,7 +53,7 @@ export function createComputerSettings({env, runtime, onLocalChange}) {
     showDetail("");
     $("computer-advanced").open = false;
     missingPermissions = false;
-    $("mac-browser-steps").open = $("mac-retention").open = false;
+    $("mac-retention").open = false;
     $("mac-feedback").textContent = "";
     feedback("");
     generation++; clearTimeout(timer); timer = null;
@@ -107,7 +107,6 @@ export function createComputerSettings({env, runtime, onLocalChange}) {
     if (!local) return;
     const status = $("mac-status");
     const ready = local.available && !local.reason && !local.outcome_unknown && !missingPermissions && !recovering;
-    $("mac-confirm-hint").hidden = !ready;
     if (ready) {
       status.textContent = local.name + " · 已启用";
       status.dataset.state = "ready";
@@ -135,17 +134,22 @@ export function createComputerSettings({env, runtime, onLocalChange}) {
     $("mac-state").textContent = recovering ? "恢复中" : state || (local.available ? (missingPermissions ? "需要授权" : "已启用") : "需检查");
     $("mac-summary").textContent = shortcut ? local.name + " · " + (reason === "busy" ? "使用中" : state) :
       reason === "disabled" ? "让私聊助理在你在场时操作这台 Mac" :
-      reason === "browser_waiting" ? local.name + " · 在 Chrome 扩展中确认" :
-      !reason && local.available && !missingPermissions && !recovering ? local.name + " · 每回合需确认" : status.textContent;
+      reason === "browser_waiting" ? local.name + (local.browser_connected ? " · Chrome 已连接" : " · 等待 Chrome 连接") :
+      !reason && local.available && !missingPermissions && !recovering ? local.name + " · 桌面操作每回合确认" : status.textContent;
     $("mac-enable").hidden = local.enabled && !local.browser_only;
     if (!$("mac-enable").hidden) $("mac-reauthorize").hidden = true;
     $("mac-enable").disabled = macSaving;
     $("mac-revoke").hidden = !local.enabled;
     $("mac-browser").hidden = !local.browser;
-    $("mac-install_browser").textContent = local.browser_installed ? "更新 Chrome 扩展" : "安装 Chrome 扩展";
-    $("mac-browser-steps").hidden = !local.browser_installed;
+    renderBrowserSetup(local, $("mac-install_browser"), $("mac-browser-state"));
+    const connected = !!local.browser_connected && !local.browser_update;
+    $("mac-browser-connection").hidden = !connected;
+    $("mac-browser-connection").dataset.state = "ready";
+    $("mac-browser-duration-row").hidden = !connected;
+    $("mac-browser-duration").disabled = macSaving;
+    if (!macSaving) $("mac-browser-duration").value = local.browser_duration || "30";
     $("mac-install_browser").disabled = macSaving;
-    $("mac-enable_browser").hidden = local.enabled || !local.browser_installed;
+    $("mac-enable_browser").hidden = local.enabled || !local.browser_connected || !!local.browser_update;
     $("mac-enable_browser").disabled = macSaving;
     $("mac-permissions").hidden = !local.enabled || !!local.browser_only;
     $("mac-stop").hidden = !local.enabled || (detail === "mac" ? local.reason === "stopped" : !shortcut || stopped);
@@ -169,7 +173,6 @@ export function createComputerSettings({env, runtime, onLocalChange}) {
         return;
       }
       current.local = local;
-      if (action === "install_browser" && detail === "mac") $("mac-browser-steps").open = true;
       if (action === "disable" && detail === "mac") {
         renderMac();
         $("mac-enable").focus();
@@ -183,6 +186,7 @@ export function createComputerSettings({env, runtime, onLocalChange}) {
     } finally {
       if (action === "recover") recovering = false;
       if (action !== "stop") macSaving = false;
+      scheduleRefresh();
       renderMac();
     }
   }
@@ -230,7 +234,8 @@ export function createComputerSettings({env, runtime, onLocalChange}) {
     clearTimeout(timer);
     if (!active()) return;
     const updating = () => pending(operation) || current?.status === "recovering";
-    const watchingMac = () => !detail && current?.local?.enabled;
+    const watchingMac = () => !detail && current?.local?.enabled ||
+      detail === "mac" && !macSaving && current?.local?.browser_installed;
     if (updating() || watchingMac()) timer = setTimeout(() => {
       if (active() && (updating() || watchingMac())) void load({fillForm:false});
     }, updating() ? 1500 : 3000);
@@ -313,7 +318,7 @@ export function createComputerSettings({env, runtime, onLocalChange}) {
   }
   function mount() {
     $("mac-manage").addEventListener("click", () => {
-      if (current?.local) showDetail("mac");
+      if (current?.local) { showDetail("mac"); scheduleRefresh(); }
     });
     $("mac-enable").addEventListener("click", () => {
       if (!current?.local) return;
@@ -332,6 +337,7 @@ export function createComputerSettings({env, runtime, onLocalChange}) {
         }
       });
     });
+    $("mac-browser-duration").addEventListener("change", event => macAction("browser_duration_" + event.target.value));
     $("mac-reauthorize").addEventListener("click", repairPermissions);
     $("mac-back").addEventListener("click", back);
     $("computer-back").addEventListener("click", back);

@@ -2,7 +2,7 @@
 // extension and simulates the user. Only the native host sends work commands.
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
-import {mkdir, mkdtemp, rm, writeFile, readFile, cp} from "node:fs/promises";
+import {link, mkdir, mkdtemp, rm, writeFile, readFile, cp} from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import {createRequire} from "node:module";
@@ -55,6 +55,18 @@ let ctx, app, origin;
 const listen = (server, ...args) => new Promise((resolve, reject) =>
   server.once("error", reject).listen(...args, resolve));
 
+async function checkPresence(expected) {
+  for (let attempt=0;attempt<40;attempt++) {
+    const result = execFileSync("python3", ["-c", `import fcntl,sys
+f=open(sys.argv[1],"a")
+try: fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+except BlockingIOError: print("connected")`, join(root,"status-v2.lock")]);
+    if ((result.toString().trim()==="connected") === expected) return;
+    await delay(100);
+  }
+  throw Error("Unexpected Chrome presence, expected "+expected);
+}
+
 async function install() {
   if (downloads && headless) {
     const copy = join(root,"extension");await cp(extension,copy,{recursive:true});extension=copy;
@@ -70,6 +82,11 @@ async function install() {
   const name = "com.teamx.worktab";
   await writeFile(join(hosts, name + ".json"), JSON.stringify({
     name, description: "TeamX isolated work tab", path, type: "stdio", allowed_origins: [base],
+  }));
+  const probe = join(root, "teamx-worktab-status");
+  await link(path, probe);
+  await writeFile(join(hosts, name + ".status.json"), JSON.stringify({
+    name: name + ".status", description: "TeamX status", path: probe, type: "stdio", allowed_origins: [base],
   }));
   await listen(service, join(root, "service.sock"));
   await listen(server, 0, "127.0.0.1");
@@ -92,6 +109,7 @@ async function install() {
   } else {
     assert.equal((await cdp.send("Extensions.loadUnpacked", {path: extension})).id, id);
   }
+  await checkPresence(true);
   const {processInfo} = await cdp.send("SystemInfo.getProcessInfo");
   return processInfo.find(p => p.type === "browser").id;
 }
@@ -102,7 +120,7 @@ async function receive(stream) {
     timeout.addEventListener("abort", () => reject(Error("native message timeout"))))]);
 }
 
-async function connect(control, write, download = false) {
+async function connect(control, write, download = false, minutes = 0) {
   await control.bringToFront();
   await control.reload();
 
@@ -112,12 +130,14 @@ async function connect(control, write, download = false) {
   assert.ok(socket, "no native connection: " + await control.locator("#status").innerText());
   const stream = createInterface({input: socket})[Symbol.asyncIterator]();
   const next = async () => JSON.parse((await receive(stream)).value);
-  socket.write(JSON.stringify({request:"fixture A",site:origin})+"\n");
+  socket.write(JSON.stringify({request:"fixture A",site:origin, identity:"membership-A",minutes})+"\n");
+  await control.locator("#duration").waitFor();
+  assert.equal(await control.locator("#duration").inputValue(),String(minutes));
   await control.locator("#write").setChecked(write);
  await control.locator("#download").setChecked(download);
   await control.locator("#grant button").first().click();
   const ready = await next();
-  assert.deepEqual(ready, {event: "ready", grant: ready.grant, site: origin, write, download});
+  assert.deepEqual(ready, {event: "ready", grant: ready.grant, site: origin, write, download,...(minutes && !download ? {minutes} : {})});
   assert.ok(ready.grant);
   let seq = 0;
   return {
@@ -131,6 +151,42 @@ async function connect(control, write, download = false) {
     },
     async ended() { assert.equal((await receive(stream)).done, true); },
   };
+}
+
+async function runTimed() {
+  const control=ctx.pages()[0];
+  await control.goto(base+"control.html");
+  for (const mode of ["reuse","member","site","write","download","revoke","expire"]) {
+    const t=await connect(control,false,false,mode==="member"?120:30);
+    const send=msg=>t.socket.write(JSON.stringify(msg)+"\n");
+    assert.ok((await t.call("open",{url:origin+"/first"})).ok);
+    send({event:"finish",grant:t.grant});
+    assert.deepEqual(await t.next(),{event:"idle",grant:t.grant});
+    await control.locator("#status").getByText(/等待下回合/).waitFor();
+    if (mode==="revoke") {
+      await control.locator("#stop").click();
+    } else {
+      if (mode==="expire") {
+        const worker=ctx.serviceWorkers().find(w=>w.url().endsWith("/worker.mjs"));
+        await worker.evaluate(()=>{globalThis.realNow=Date.now;Date.now=()=>realNow()+31*60000});
+      }
+      send({request:"fixture B",reuse:true,identity:mode==="member"?"membership-B":"membership-A",
+        site:mode==="site"?"https://example.org":origin,access:["write","download"].includes(mode)?mode:"read"});
+      if(mode==="reuse"){
+        const ready=await t.next();
+        assert.equal(ready.event,"ready");
+        assert.notEqual(ready.grant,t.grant);
+        const count=ctx.pages().length;
+        send({op:"open",grant:ready.grant,seq:1,url:origin+"/second"});
+        assert.ok((await t.next()).ok);
+        assert.equal(ctx.pages().length,count+1);
+        send({op:"read",grant:t.grant,seq:2});
+      }
+    }
+    await t.ended();
+    if(mode==="expire")await ctx.serviceWorkers().find(w=>w.url().endsWith("/worker.mjs")).evaluate(()=>{Date.now=realNow});
+  }
+  console.log("PASS timed approval, new tab and grant, member/site/access isolation, idle revoke, expiry");
 }
 
 async function runDownloads() {
@@ -382,7 +438,9 @@ async function run(pid) {
   await manager.bringToFront();
   await toggle.click();
   await beforeReload.ended();
+  await checkPresence(false);
   await toggle.click();
+  await checkPresence(true);
   control = manager;
   await control.goto(base + "control.html");
   await (await ctx.newCDPSession(control)).send("Emulation.setFocusEmulationEnabled", {enabled:false});
@@ -401,7 +459,7 @@ async function run(pid) {
 
 try {
   const pid = await install();
-  if(downloads) await runDownloads(); else if(https) await runHTTPS(); else await run(pid);
+  if(process.argv.includes("--timed")) await runTimed(); else if(downloads) await runDownloads(); else if(https) await runHTTPS(); else await run(pid);
   assert.deepEqual(errors, []);
 } finally {
   await ctx?.close();

@@ -551,11 +551,15 @@ func (x *computerMembers) call(ctx context.Context, id MemberIdentity, scope com
 // process exit. A failed Drain requires a verified screen stop; unknown website
 // effects remain unknown, even when execution has been proven stopped.
 func (x *computerMembers) settleScope(ctx context.Context, id MemberIdentity, scope computer.Scope, stop bool) error {
+	return x.settleResult(ctx, id, scope, stop, nil)
+}
+
+func (x *computerMembers) settleResult(ctx context.Context, id MemberIdentity, scope computer.Scope, stop bool, runErr error) error {
 	if x == nil {
 		return nil
 	}
 	if x.local != nil {
-		if err := x.local.Settle(ctx, x.connection.owner, id, scope, stop); err != nil {
+		if err := x.local.Settle(ctx, x.connection.owner, id, scope, stop || runErr != nil); err != nil {
 			return err
 		}
 	}
@@ -710,12 +714,16 @@ func (x *computerMembers) settleScope(ctx context.Context, id MemberIdentity, sc
 	return nil
 }
 func (x *computerMembers) finish(id MemberIdentity, generation string, turn uint64) error {
+	return x.finishResult(id, generation, turn, nil)
+}
+
+func (x *computerMembers) finishResult(id MemberIdentity, generation string, turn uint64, runErr error) error {
 	if x == nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	return x.settleScope(ctx, id, computer.Scope{Session: generation, Turn: strconv.FormatUint(turn, 10)}, false)
+	return x.settleResult(ctx, id, computer.Scope{Session: generation, Turn: strconv.FormatUint(turn, 10)}, false, runErr)
 }
 func (x *computerMembers) recover(ctx context.Context) {
 	x.mu.Lock()
