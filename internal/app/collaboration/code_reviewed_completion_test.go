@@ -31,6 +31,7 @@ func TestReviewedServiceCompletion(t *testing.T) {
 				deliverAutomatic(t, h, input)
 			}
 			r := h.r
+			observeServiceFinish(t, r)
 			r.mu.Lock()
 			r.definition.Version, r.record.Version = CodeDefinitionVersion, reviewedExecutionVersion
 			r.host.CheckTechnical = func() error { return nil }
@@ -140,6 +141,9 @@ func TestReviewedServiceCompletion(t *testing.T) {
 			if !e.CanArchive() || !e.completedCodeBasis(r.definition) || e.ValidateFormat() != nil || e.validateCodePolicyFormat(r.definition) != nil {
 				t.Fatal(e.Phase, e.ValidateFormat(), f)
 			}
+			if scenario == "final" {
+				checkCompletionRefresh(t, r)
+			}
 			if !final {
 				if err := deps(e); err != nil {
 					t.Fatal(err)
@@ -150,4 +154,51 @@ func TestReviewedServiceCompletion(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Observe the persisted pending interval inside each native call, without sleeps.
+type observingFinishAuthority struct {
+	taskapi.Authority
+	check func(string)
+}
+
+func (a observingFinishAuthority) Transition(ctx context.Context, q taskapi.AuthorityTransition) (taskapi.AuthorityObservation, error) {
+	a.check("await_transition")
+	return a.Authority.Transition(ctx, q)
+}
+
+func (a observingFinishAuthority) Complete(ctx context.Context, q taskapi.CompletionRequest) (taskapi.CompletionObservation, error) {
+	a.check("await_completion")
+	return a.Authority.Complete(ctx, q)
+}
+
+func observeServiceFinish(t *testing.T, r *Runner) {
+	r.host.Code.Authority = observingFinishAuthority{r.host.Code.Authority, func(action string) {
+		e := r.Snapshot()
+		live := r.ForDisplay(e)
+		if n := live.CodeReviewNext(r.definition, time.Now()); n == nil || n.Owner != "service" || n.Action != action || n.OperationID != e.FinishID {
+			t.Errorf("%s during native call: %+v", action, n)
+		}
+		stale := e
+		stale.Revision++
+		for _, offline := range []Execution{r.ForDisplay(stale), cloneExecution(live), e} {
+			if n := offline.SavedCodeNext(); n == nil || n.Owner != "operator" || n.Action != "reconcile" {
+				t.Errorf("offline pending operation lost recovery: %+v", n)
+			}
+		}
+		scope, err := r.facts.ReadScope(t.Context(), taskapi.Scope{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := ProgressInput{Now: time.Now(), Definition: r.definition, Scope: scope, ReadyAt: scope.ObservedAt, Assignments: []Assignment{e.Assignment}, Executions: []Execution{live}}
+		for _, p := range ProjectProgress(in).Tasks {
+			if p.Task == e.Assignment.Task {
+				if p.Next.Owner != "service" || p.Next.Action != action || p.Next.OperationID != e.FinishID {
+					t.Errorf("progress during %s: %+v", action, p.Next)
+				}
+				return
+			}
+		}
+		t.Error("missing active task")
+	}}
 }

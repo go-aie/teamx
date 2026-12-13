@@ -371,6 +371,9 @@ func TestReviewedServiceHandoff(t *testing.T) {
 			want := "verify_delivery"
 			switch gate {
 			case "unknown":
+				if r.activeFinish.Load() != nil {
+					t.Fatal("lost native response still marked in flight")
+				}
 				want = "reconcile"
 			case codeapi.NativeChecksPending:
 				want = "await_native_checks"

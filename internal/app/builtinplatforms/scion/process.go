@@ -13,8 +13,32 @@ import (
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
+// CodeHelpPath also accepts version queries and empty invocations. Only
+// explicit help may use the peer-start exception or render managed help.
+func managedHelpPath(args []string) ([]string, bool) {
+	path, ok := scion.CodeHelpPath(args)
+	if !ok || len(path) > 0 {
+		return path, ok
+	}
+	if len(args) == 0 {
+		return nil, false
+	}
+	last := args[len(args)-1]
+	return nil, last == "--help" || last == "-h" || last == "help"
+}
+
 func processAdapter() *platforms.ProcessAdapter {
 	return &platforms.ProcessAdapter{
+		WorkspaceRead: func(args []string) bool {
+			if _, pure := managedHelpPath(args); pure {
+				return true
+			}
+			if len(args) > 0 && args[0] == "--json" {
+				args = args[1:]
+			}
+			return len(args) == 1 && args[0] == "status" ||
+				len(args) == 2 && args[0] == "rev-parse" && args[1] == "HEAD"
+		},
 		CodeReadArgs:              managedReadArgs,
 		CodeArguments:             func(args []string) error { return codeArgumentsDiagnostic(scion.CodeArguments(args)) },
 		CodeVerificationArguments: func(args []string) error { return codeArgumentsDiagnostic(scion.CodeVerificationArguments(args)) },
@@ -45,9 +69,8 @@ func processAdapter() *platforms.ProcessAdapter {
 				e.RequireIsolation, e.TempRoot = true, p.TempRoot
 			}
 			if help {
-				path, pure := scion.CodeHelpPath(args)
-				root := len(path) == 0 && len(args) > 0 && (args[len(args)-1] == "--help" || args[len(args)-1] == "-h" || args[len(args)-1] == "help")
-				if q.ManagedCode && pure && (root || len(path) > 0 && (path[0] == "review" || path[0] == "pr" || scion.CodeArguments(path) != nil)) {
+				path, pure := managedHelpPath(args)
+				if q.ManagedCode && pure && (len(path) == 0 || path[0] == "review" || path[0] == "pr" || scion.CodeArguments(path) != nil) {
 					// A managed write's help explains its actual TeamX entry.
 					// No native process, account or credentials are needed.
 					p.Definition.Dependencies = nil
@@ -106,6 +129,10 @@ func codeArgumentsDiagnostic(err error) error {
 		return err
 	}
 	message, hint := "This native write is owned by the managed collaboration.", "Use collaboration submit_delivery --help for a new worker delivery, or merge --help for the Lead; PR and branch writes are service owned."
+	if d.Reason == "managed_code_write_required" && d.Field == "args.update" {
+		message = "The managed Workspace does not allow update."
+		hint = "To commit tested files locally, use the same entry with commit -m TEXT --author 'Name <email>' -- PATH... with your author identity and explicit paths. Read the full commit ID before submit_delivery."
+	}
 	switch d.Reason {
 	case "managed_repository_override":
 		message, hint = "This collaboration is already bound to its repository and Workspace.", "Remove --repo, --endpoint, --hub and -C; query with tools run ENTRY pr list. Do not switch targets."

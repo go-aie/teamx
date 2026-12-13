@@ -292,9 +292,11 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 			c.State = "pending"
 			stage = "task_completion"
 			c.Request.ClaimRef = c.Claim
+			r.activeFinish.Store(&nativeWriteCall{id, r.record.Revision, use})
 			r.mu.Unlock()
 			var o taskapi.CompletionObservation
 			o, err = r.host.Code.Authority.Complete(use, c.Request)
+			r.activeFinish.Store(nil)
 			r.mu.Lock()
 			if err == nil {
 				err = r.checkCompletion(c, o)

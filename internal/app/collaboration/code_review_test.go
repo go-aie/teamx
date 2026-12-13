@@ -278,6 +278,44 @@ func TestCodeReviewLostResponseAndSaveFailureInspectOnly(t *testing.T) {
 		})
 	}
 }
+func TestCodeReviewLiveCreateProjection(t *testing.T) {
+	h, v, _ := reviewFixture(t)
+	in := reviewPublish(t, h, "one")
+	r := h.r
+	v.entered, v.release, v.lost = make(chan struct{}), make(chan struct{}), true
+	result := make(chan error, 1)
+	go func() { result <- r.Review(t.Context(), "review-one", r.Worker(), r.Snapshot().Revision, in) }()
+	awaitPreparation(t, v.entered)
+	e := r.Snapshot()
+	check := func(snapshot Execution, owner, action string) {
+		t.Helper()
+		n := snapshot.CodeReviewNext(r.definition, time.Now())
+		if n == nil || n.Owner != owner || n.Action != action || n.OperationID != "review-one" {
+			t.Errorf("want %s/%s, got %+v", owner, action, n)
+		}
+	}
+	live := r.ForDisplay(e)
+	check(live, "service", "await_review_create")
+	check(e, "operator", "reconcile")
+	check(cloneExecution(live), "operator", "reconcile")
+	for _, change := range []func(*Execution){
+		func(s *Execution) { s.Revision++ },
+		func(s *Execution) { s.Paused = true },
+		func(s *Execution) { s.StopRequested = true },
+		func(s *Execution) { s.CodeReviews[0].State = "unknown" },
+	} {
+		stale := cloneExecution(e)
+		change(&stale)
+		check(r.ForDisplay(stale), "operator", "reconcile")
+	}
+	close(v.release)
+	if err := <-result; err == nil || v.creates.Load() != 1 {
+		t.Fatal("expected one create with lost response", err)
+	}
+	check(r.ForDisplay(e), "operator", "reconcile")
+	check(r.ForDisplay(r.Snapshot()), "operator", "reconcile")
+}
+
 func TestCodeReviewPauseAndMaintenanceDuringIO(t *testing.T) {
 	h, v, _ := reviewFixture(t)
 	in := reviewPublish(t, h, "one")

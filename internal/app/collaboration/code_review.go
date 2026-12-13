@@ -220,11 +220,16 @@ func (r *Runner) reviewIO(ctx context.Context, index int, inspect bool) error {
 	stop := context.AfterFunc(r.ctx, cancel)
 	done := make(chan struct{})
 	r.preparationCancel, r.preparationDone = cancel, done
+	// Include preflight and receipt verification, never recovery of a saved intent.
+	if !inspect && v.Request.Existing == nil {
+		r.activeReview.Store(&nativeWriteCall{v.Request.RequestID, r.record.Revision, use})
+	}
 	r.mu.Unlock()
 	defer func() {
 		cancel()
 		stop()
 		r.mu.Lock()
+		r.activeReview.Store(nil)
 		r.preparationCancel, r.preparationDone = nil, nil
 		close(done)
 		r.mu.Unlock()

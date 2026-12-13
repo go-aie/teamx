@@ -374,6 +374,7 @@ func (m *roomManager) startCollaborationExecution(req collaborationExecutionRequ
 		return collaboration.ExecutionView{}, e
 	}
 	rt := m.reserveRuntimeLocked(req.RoomIdentity)
+	rt.startingWorker = selected.Worker
 	record := collaboration.Execution{Version: d.InitialExecutionVersion(), ControlRevision: 1, Initiator: req.Caller.ID, Assignment: selected.Assignment, StartID: req.OperationID, JournalRevision: req.ExpectedRevision, Revision: 1, Phase: "reserved", Baseline: baseline, Dependencies: req.Dependencies}
 	if len(constraints.Revisions) > 0 {
 		latest := constraints.Revisions[len(constraints.Revisions)-1]
@@ -493,12 +494,16 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 	if req.Caller.Kind == "human" {
 		e = m.checkCollaborationHuman(req.ServiceEpoch, req.Caller)
 	} else {
-		e = m.checkToolMemberLocked(ctx, toolsRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller})
+		access := toolNormalAccess
+		if action == "status" {
+			access = toolDiscoveryRead
+		}
+		e = m.checkToolMemberAdmissionLocked(ctx, toolsRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller}, access)
 	}
 	if e == nil && action == "status" && req.AssignmentID == "" {
 		e = missingCollaborationAssignment()
 	}
-	if e == nil && (!safeMembershipID(req.AssignmentID) || svc == nil || svc.collaborationRun == nil || rt.busy && !rt.resuming && (req.Caller.Kind != "agent" || !m.unchangedCollaborationMemberLocked(rt, MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}))) {
+	if e == nil && (!safeMembershipID(req.AssignmentID) || svc == nil || svc.collaborationRun == nil || rt.busy && !rt.resuming && req.Caller.Kind != "agent") {
 		e = ErrBusy
 	}
 	if e != nil {
@@ -707,7 +712,7 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 	if e != nil {
 		return record.View(), collaborationDiagnostic(e)
 	}
-	return m.collaborationExecutionView(record), nil
+	return m.collaborationExecutionView(runner.ForDisplay(record)), nil
 }
 
 func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionRequest, record collaboration.Execution, c managedRoomConfig, selected collaborationMemberRecord, rt *roomRuntime) (*service, *collaboration.Runner, error) {
@@ -1010,7 +1015,7 @@ func (s *service) collaborationExecutionAttention(ctx context.Context, d collabo
 				return nil
 			}
 			switch n.Action {
-			case "deliver_rework", "inspect_publication", "reconcile", "reviewed_submit", "reviewed_finish", "await_native_checks", "await_native_approval", "await_settlement", "authorize_final_merge":
+			case "deliver_rework", "inspect_authority", "inspect_publication", "reconcile", "reviewed_submit", "reviewed_finish", "await_native_checks", "await_native_approval", "await_settlement", "authorize_final_merge":
 				return nil
 			}
 		}

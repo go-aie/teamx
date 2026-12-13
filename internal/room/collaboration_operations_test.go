@@ -447,3 +447,50 @@ func TestCollaborationOperationsRoomInvalidation(t *testing.T) {
 		t.Fatal("operation query invalidated itself")
 	}
 }
+
+func TestCollaborationOperationsDeliveryRecoveryWindow(t *testing.T) {
+	m, room, q, _ := collaborationOperationsFixture(t)
+	m.mu.Lock()
+	e, err := m.loadCollaborationExecution(room.RoomIdentity, q.AssignmentID)
+	m.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.CodeReviewObservation, e.CodeTransitions, e.FinishReceipts = nil, nil, nil
+	e.Phase, e.Error = "blocked", "code_authority_requires_reconciliation"
+	e.PendingID, e.PendingAction = "original-heartbeat", "maintain"
+	e.RenewalFailure = &collaboration.RenewalFailure{Stage: "heartbeat", Reason: "outcome_unknown", OutcomeUnknown: true, ObservedAt: time.Now().UTC()}
+	e.RecoveryFailure = &codeapi.Failure{Stage: "authority_observe", Reason: "unavailable"}
+	for _, stage := range []string{"delivered", "worker", "expired"} {
+		if stage == "worker" {
+			e.CodeReviews, e.Delivery, e.DeliveryID = nil, nil, ""
+			e.DeliveryVersions, e.Acceptances = nil, nil
+			e.Claim, e.HandoffSeq = "original", 1
+			e.CodePreparation = &collaboration.CodePreparation{State: "prepared", Receipt: &codeapi.Preparation{}}
+		}
+		expired := stage == "expired"
+		started := e.RenewalFailure.ObservedAt
+		if expired {
+			started = started.Add(-2 * time.Minute)
+		}
+		e.DeliveryRecovery = &collaboration.DeliveryRecovery{ControlRevision: e.ControlRevision, DeliveryID: e.DeliveryID, StartedAt: started}
+		m.mu.Lock()
+		err = m.saveCollaborationExecution(room.RoomIdentity, e)
+		m.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := m.collaborationProjection(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := m.collaborationExecutionView(e).Guidance
+		if expired {
+			if len(v.Operations) != 1 || v.Operations[0].Kind != "operator_reconcile" || g == nil || g.Owner != "operator" {
+				t.Fatal("missing escalation", v.Operations, g)
+			}
+		} else if len(v.Operations) != 0 || g == nil || g.Owner != "service" || g.Action != "inspect_authority" || g.OperationID != e.PendingID {
+			t.Fatal("premature escalation", v.Operations, g)
+		}
+	}
+}

@@ -322,6 +322,7 @@ func ProjectProgress(in ProgressInput) Progress {
 				}
 			}
 		}
+		checkingAuthority := hasRun && in.Definition.CodePolicy != nil && e.checkingDeliveryAuthority(now)
 		switch {
 		case active > 1:
 			add("identity_conflict", "blocks_execution", "operator")
@@ -329,6 +330,9 @@ func ProjectProgress(in ProgressInput) Progress {
 		case !exists:
 			add("task_observation_missing", "blocks_conclusion", "external")
 			next("external", "refresh_source")
+		case checkingAuthority:
+			p.Stage = "checking_authority"
+			reviewNext(now)
 		case hasRun && e.publishingSubmission() != "":
 			p.Stage = "submitting_delivery"
 			reviewNext(now)
@@ -341,7 +345,10 @@ func ProjectProgress(in ProgressInput) Progress {
 		case hasRun && e.TechnicalPending != "" && e.TechnicalAttempts >= 3:
 			p.Stage = "needs_check"
 			reviewNext(now)
-		case hasRun && (e.Phase == "claim_unknown" || e.Phase == "outcome_unknown" || e.codeTransitionUnknown() || e.publicationPending() || e.reviewPending() || e.PendingID != "" && e.Phase != "finalizing" && e.Phase != "stopping" && !e.CodingEnded()):
+		case hasRun && e.liveReviewID != "":
+			p.Stage = "submitting_delivery"
+			reviewNext(now)
+		case hasRun && (e.Phase == "claim_unknown" || e.Phase == "outcome_unknown" || (e.codeTransitionUnknown() && e.liveFinishID == "") || e.publicationPending() || e.reviewPending() || e.PendingActionUnresolved() && e.Phase != "finalizing" && e.Phase != "stopping" && !e.CodingEnded()):
 			add("write_outcome_unknown", "blocks_execution", "operator")
 			next("operator", "reconcile")
 		case hasRun && e.unresolvedMerge() != nil:
@@ -363,9 +370,22 @@ func ProjectProgress(in ProgressInput) Progress {
 				next("lead", "retry_finish_or_request_changes")
 			}
 		case hasRun && e.BusinessCompleted():
-			if fact.State == taskapi.Completed && !fact.Claimed && fact.Handoff == nil && e.LocalSettled && p.Delivery != nil && p.Delivery.VersionVerified && (in.Definition.CodePolicy != nil && e.completedCodeBasis(in.Definition) || in.Definition.CodePolicy == nil && e.AcceptedBy != "" && (len(e.Acceptances) == 0 || e.currentAcceptance() != nil && e.currentAcceptance().Decision == "accepted")) && !p.Freshness.Stale {
-				p.Stage = "completed"
+			verified := e.LocalSettled && p.Delivery != nil && p.Delivery.VersionVerified && !p.Freshness.Stale
+			if in.Definition.CodePolicy != nil {
+				verified = verified && e.completedCodeBasis(in.Definition)
 			} else {
+				verified = verified && e.AcceptedBy != "" && (len(e.Acceptances) == 0 || e.currentAcceptance() != nil && e.currentAcceptance().Decision == "accepted")
+			}
+			switch {
+			case verified && fact.State == taskapi.Completed && !fact.Claimed && fact.Handoff == nil:
+				p.Stage = "completed"
+			case verified && in.Definition.CodePolicy != nil && fact.State == taskapi.Open && fact.Handoff == nil &&
+				in.Scope.ObservedAt.Before(e.CodeCompletion.Receipt.ObservedAt) && !e.CodeCompletion.Receipt.ObservedAt.After(now):
+				// The cached scope predates the confirmed close. Wait for a new
+				// observation without counting completion or hiding a later reopen.
+				p.Stage = "finalizing"
+				next("external", "refresh_source")
+			default:
 				add("completion_needs_reconciliation", "blocks_conclusion", "operator")
 				next("operator", "reconcile")
 			}
@@ -556,7 +576,7 @@ func ProjectProgress(in ProgressInput) Progress {
 				}
 			}
 		}
-		if hasRun && e.publicationCheckIndex() < 0 && e.Error != "" && e.Error != "task_facts_require_reconciliation" && selected.Phase != "archived" {
+		if hasRun && !checkingAuthority && e.publicationCheckIndex() < 0 && e.Error != "" && e.Error != "task_facts_require_reconciliation" && selected.Phase != "archived" {
 			add("execution_error", "needs_attention", "operator")
 		}
 		if hasRun && e.Paused || in.Paused {
@@ -580,7 +600,7 @@ func ProjectProgress(in ProgressInput) Progress {
 			p.Next.Member = &in.Definition.Lead
 			p.Next.PlatformID = in.Definition.PlatformID
 		}
-		if hasRun && e.Phase == "blocked" && e.publicationCheckIndex() < 0 {
+		if hasRun && !checkingAuthority && e.Phase == "blocked" && e.publicationCheckIndex() < 0 {
 			if p.Code != nil && p.Stage != "unknown" {
 				p.Stage = "needs_check"
 			}

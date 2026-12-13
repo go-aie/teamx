@@ -52,6 +52,21 @@ func submissionChildID(assignment, id, action string) string {
 	return fmt.Sprintf("%x", sum[:16])
 }
 
+// MatchesDeliveryVersion compares the recorded author report. PR title and
+// body belong to the separate review receipt, not the delivery.
+func (s DeliverySubmission) MatchesDeliveryVersion(d DeliveryVersion) bool {
+	if d.ID != s.ID || d.Author != s.Author || d.Revision < s.Revision ||
+		d.RecordedBy != "agent:"+s.Author.AgentID+"/"+s.Author.MembershipID || d.Delivery.PublicationID != s.PublicationID {
+		return false
+	}
+	report := DeliverySubmissionInput{
+		Commit: d.Delivery.Commit, Changes: d.Delivery.Changes, AuthorChecks: d.Delivery.AuthorChecks,
+		Unverified: d.Delivery.Unverified, VerificationRefs: d.Delivery.VerificationRefs, Notes: d.Delivery.Notes,
+		Review: s.Input.Review, SupersedesDeliveryID: d.Supersedes,
+	}
+	return reflect.DeepEqual(canonicalSubmission(report), canonicalSubmission(s.Input))
+}
+
 func canonicalSubmission(in DeliverySubmissionInput) DeliverySubmissionInput {
 	d := canonicalDelivery(taskapi.Delivery{Commit: in.Commit, Changes: in.Changes, AuthorChecks: in.AuthorChecks, Unverified: in.Unverified, VerificationRefs: in.VerificationRefs, Notes: in.Notes})
 	in.Changes, in.AuthorChecks, in.Unverified, in.VerificationRefs, in.Notes = d.Changes, d.AuthorChecks, d.Unverified, d.VerificationRefs, d.Notes
@@ -403,8 +418,7 @@ func (e Execution) validateSubmissions() error {
 				continue
 			}
 			deliveries++
-			report := DeliverySubmissionInput{Commit: d.Delivery.Commit, Changes: d.Delivery.Changes, AuthorChecks: d.Delivery.AuthorChecks, Unverified: d.Delivery.Unverified, VerificationRefs: d.Delivery.VerificationRefs, Notes: d.Delivery.Notes, Review: s.Input.Review, SupersedesDeliveryID: d.Supersedes}
-			if publications != 1 || reviews != 1 || d.Author != s.Author || d.Revision < s.Revision || d.RecordedBy != "agent:"+s.Author.AgentID+"/"+s.Author.MembershipID || d.Delivery.PublicationID != s.PublicationID || !reflect.DeepEqual(canonicalSubmission(report), canonicalSubmission(s.Input)) {
+			if publications != 1 || reviews != 1 || !s.MatchesDeliveryVersion(d) {
 				return taskapi.ErrInvalid
 			}
 		}

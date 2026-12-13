@@ -214,3 +214,25 @@ test('publication and rework recovery await service confirmation',()=>{
   assert.match(nextLabel(p),/服务/);
  }
 });
+
+test('live review creation stays with the service',()=>{
+ const p={stage:'submitting_delivery',next:{owner:'service',action:'await_review_create'}};
+ assert.equal(stageLabel(p),'正在提交交付');
+ assert.match(nextLabel(p),/等待创建 Review 的结果/);
+ assert.equal(matchesFilter(p,'mine',{}),false);
+});
+
+test('settled code task waits for a fresh task observation',()=>{
+ const p={code:{},stage:'finalizing',next:{owner:'external',action:'refresh_source'}};
+ assert.equal(stageLabel(p),'已结清，等待任务状态刷新');
+ assert.equal(matchesFilter(p,'mine',{}),false);
+ assert.equal(stageLabel({...p,stage:'awaiting_review'}),'评审事实待更新');
+});
+
+test('delivery authority inspection stays with the service',()=>{
+ const p={stage:'checking_authority',next:{owner:'service',action:'inspect_authority'}};
+ assert.equal(stageLabel(p),'正在核对原执行权');
+ assert.match(nextLabel(p),/核对原执行权和任务范围/);
+ assert.equal(matchesFilter(p,'mine',{}),false);
+ assert.equal(matchesFilter(p,'executing',{}),true);
+});

@@ -23,6 +23,7 @@ type maintenanceRecoveryAuthority struct {
 	writeErr, readErr error
 	writes, reads     int
 	request           taskapi.InspectRequest
+	onRead            func()
 }
 
 func (a *maintenanceRecoveryAuthority) Maintain(context.Context, taskapi.RenewRequest) (taskapi.AuthorityObservation, error) {
@@ -32,6 +33,9 @@ func (a *maintenanceRecoveryAuthority) Maintain(context.Context, taskapi.RenewRe
 func (a *maintenanceRecoveryAuthority) Observe(_ context.Context, q taskapi.InspectRequest) (taskapi.AuthorityObservation, error) {
 	a.reads++
 	a.request = q
+	if a.onRead != nil {
+		a.onRead()
+	}
 	return a.observation, a.readErr
 }
 
@@ -246,4 +250,149 @@ func TestCodeBlockedSettlementAndRepeatedFactsAreIdempotent(t *testing.T) {
 	if pauses != 1 || saves != 1 || r.record.Revision != 8 || !r.record.LocalSettled || r.record.Error != "code_review_requires_reconciliation" {
 		t.Fatal(pauses, saves, r.record.Revision, r.record.Error)
 	}
+}
+
+func TestDeliveryMaintenanceRecovery(t *testing.T) {
+	for _, mode := range []string{"scope-first", "claim-first", "pause", "control", "stop", "lost", "foreign", "write", "invalid-scope", "expired", "frozen"} {
+		t.Run(mode, func(t *testing.T) {
+			r, scope, _, starts := scopeRecoveryFixture()
+			e := &r.record
+			e.Phase, e.DeliveryID, e.Delivery = "delivery_ready", "original", &taskapi.Delivery{Commit: "tested"}
+			e.Authority.Maintenance = taskapi.AuthorityMaintenance{Kind: taskapi.MaintainAuthority, DueAt: time.Now()}
+			a := &maintenanceRecoveryAuthority{observation: *e.Authority, writeErr: taskapi.ErrOutcomeUnknown, readErr: taskapi.ErrUnavailable}
+			r.host.Code.Authority = a
+			var saved Execution
+			r.host.Save = func(v Execution) error { saved = cloneExecution(v); return nil }
+			a.onRead = func() {
+				if a.reads == 1 && (saved.PendingID == "" || r.ForDisplay(saved).PendingActionUnresolved()) {
+					t.Fatal("first inspection advertised an abandoned write")
+				}
+			}
+			r.maintainCode(t.Context())
+			r.pauseBlockedCode(t.Context())
+			for range 4 {
+				r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrUnavailable)
+			}
+			if !e.LocalSettled || e.Phase != "blocked" || e.PendingID == "" || e.RecoveryFailure == nil || e.RenewalFailure == nil {
+				t.Fatal("missing original uncertainty", e.View())
+			}
+			r.codeMaintenanceRetryAt = time.Time{}
+			r.maintainCode(t.Context())
+			if a.reads != 2 || a.writes != 1 {
+				t.Fatal("inspection replayed write or did not retry")
+			}
+			switch mode {
+			case "pause":
+				e.Paused = true
+			case "control":
+				e.ControlRevision++
+			case "stop":
+				e.StopRequested = true
+			case "frozen":
+				r.Freeze(true)
+			case "lost":
+				a.observation.Responsibility = taskapi.ResponsibilityLost
+			case "foreign":
+				a.observation.ClaimRef = "foreign"
+			case "write":
+				e.CodePublications = []CodePublication{{State: "unknown", Request: codeapi.PublishRequest{RequestID: "write"}}}
+			case "invalid-scope":
+				scope.Truncated = true
+			case "expired":
+				e.DeliveryRecovery.StartedAt = time.Now().Add(-2 * time.Minute)
+			}
+			scope.ObservedAt = time.Now().UTC()
+			if mode != "claim-first" {
+				r.RefreshObservation(t.Context(), scope, nil)
+			}
+			a.readErr = nil
+			a.observation.ObservedAt = time.Now().UTC()
+			a.observation.Maintenance.DueAt = time.Now().Add(30 * time.Second)
+			r.codeMaintenanceRetryAt = time.Time{}
+			r.maintainCode(t.Context())
+			if mode == "claim-first" {
+				scope.ObservedAt = e.DeliveryRecovery.StartedAt.Add(-time.Second)
+				r.RefreshObservation(t.Context(), scope, nil)
+				if e.Phase != "blocked" {
+					t.Fatal("cached pre-failure scope resumed review")
+				}
+			}
+			scope.Truncated = false
+			scope.ObservedAt = time.Now().UTC()
+			r.RefreshObservation(t.Context(), scope, nil)
+			if a.writes != 1 || *starts != 0 || r.Admitted() || e.DeliveryID != "original" || e.Delivery.Commit != "tested" || !e.LocalSettled {
+				t.Fatal("replayed work or lost delivery", e.View())
+			}
+			if mode == "scope-first" || mode == "claim-first" {
+				if e.Phase != "delivery_ready" || e.Paused || e.PendingID != "" || e.Error != "" || e.RecoveryFailure != nil || e.RenewalFailure != nil {
+					t.Fatal("delivery stuck after recovery", e.Phase, e.Paused, e.Error)
+				}
+			} else if e.Phase == "delivery_ready" {
+				t.Fatal("unsafe recovery")
+			}
+		})
+	}
+}
+
+func TestDeliveryRecoveryProgress(t *testing.T) {
+	in := taskProgressFixture()
+	in.Definition.CodePolicy = &CodePolicy{}
+	e := &in.Executions[1]
+	e.Phase, e.Error = "blocked", "code_authority_requires_reconciliation"
+	e.PendingID, e.PendingAction = "heartbeat", "maintain"
+	e.RenewalFailure = &RenewalFailure{Stage: "heartbeat", Reason: "outcome_unknown", OutcomeUnknown: true, ObservedAt: in.Now}
+	e.RecoveryFailure = &codeapi.Failure{Stage: "authority_observe", Reason: "unavailable"}
+	e.DeliveryRecovery = &DeliveryRecovery{DeliveryID: e.DeliveryID, ControlRevision: e.ControlRevision, StartedAt: in.Now}
+	for _, mode := range []string{"waiting", "expired", "unknown-write", "paused"} {
+		q := in
+		q.Executions = append([]Execution(nil), in.Executions...)
+		v := &q.Executions[1]
+		switch mode {
+		case "expired":
+			q.Now = e.DeliveryRecovery.StartedAt.Add(90 * time.Second)
+		case "unknown-write":
+			v.CodePublications = []CodePublication{{State: "unknown", Request: codeapi.PublishRequest{RequestID: "publish"}}}
+		case "paused":
+			v.Paused = true
+		}
+		p := ProjectProgress(q).Tasks[1]
+		if mode == "waiting" {
+			if p.Stage != "checking_authority" || p.Next.Owner != "service" || p.Next.Action != "inspect_authority" || p.Next.OperationID != "heartbeat" || hasProgressReason(p, "write_outcome_unknown") {
+				t.Fatal("premature operator notice", p)
+			}
+		} else if p.Next.Owner != "operator" || p.Next.Action != "reconcile" {
+			t.Fatal(mode, p)
+		}
+	}
+}
+
+func TestCodeAcceptanceAfterDeliveryMaintenanceRecovery(t *testing.T) {
+	h, original, _ := codeAcceptanceFixture(t)
+	r := h.r
+	before := r.Snapshot()
+	a := &maintenanceRecoveryAuthority{observation: *before.Authority, writeErr: taskapi.ErrOutcomeUnknown, readErr: taskapi.ErrUnavailable}
+	r.mu.Lock()
+	r.host.Code.Authority = a
+	r.record.Authority.Maintenance.DueAt = time.Now()
+	r.mu.Unlock()
+	r.maintainCode(t.Context())
+	r.pauseBlockedCode(t.Context())
+	r.mu.Lock()
+	a.readErr = nil
+	a.observation.ObservedAt = time.Now().UTC()
+	r.codeMaintenanceRetryAt = time.Time{}
+	r.mu.Unlock()
+	r.maintainCode(t.Context())
+	r.mu.Lock()
+	r.host.Code.Authority = original
+	r.mu.Unlock()
+	scope, err := h.f.ReadScope(t.Context(), taskapi.Scope{})
+	r.RefreshObservation(t.Context(), scope, err)
+	after := r.Snapshot()
+	if after.Phase != "delivery_ready" || after.DeliveryID != before.DeliveryID || DeliveryDigest(after.Assignment.Task, after.Delivery) != DeliveryDigest(before.Assignment.Task, before.Delivery) || len(after.Acceptances) != 0 || h.started.Load() != 1 || a.writes != 1 {
+		t.Fatal("review did not retain original unaccepted delivery", after.View())
+	}
+	acceptCodeFixture(t, h, "ready", "ready_for_review")
+	submitCodeFixture(t, h, "handoff", "ready")
+	acceptCodeFixture(t, h, "independent-acceptance", "accepted")
 }

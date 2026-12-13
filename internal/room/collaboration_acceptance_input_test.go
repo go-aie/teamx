@@ -86,14 +86,21 @@ func TestCollaborationAcceptanceInputsAuthenticatedCLI(t *testing.T) {
 	m, svc, req, backend := collaborationAcceptanceInputFixture(t)
 	_, env := collaborationDiagnosticEndpoint(t, m, svc, req.Caller, nil)
 	e := svc.collaborationExecution(req.AssignmentID).Snapshot()
-	input := map[string]any{"acceptance": map[string]any{
-		"subject":     collaboration.AcceptanceReference{Stage: "author", ReviewRequestID: "acceptance-review", Commit: backend.commit},
-		"delivery_id": e.DeliveryID, "delivery_digest": e.View().DeliveryDigest, "decision": "ready_for_review",
-		"checks": []collaboration.AcceptanceCheck{{Commit: backend.commit, Description: "controlled interface report", Result: "passed", Source: "independent_execution", Required: true, Evidence: []string{"fixture report only"}}}, "summary": "Controlled interface conclusion"}}
-	body, _ := json.Marshal(input)
-	body = bytes.Replace(body, []byte(`"review_request_id"`), []byte(`"pr_request_id"`), 1)
+	body := []byte(strings.NewReplacer("EXACT_DELIVERY_ID", e.DeliveryID, "CHECKED_DIGEST", e.View().DeliveryDigest,
+		"SAVED_PR_OPERATION_ID", "acceptance-review", "ACTUAL_FULL_CHECKED_COMMIT", backend.commit).Replace(acceptanceHelpExample(t)))
 	args := []string{"acceptance", "--assignment", req.AssignmentID, "--id", "compact-acceptance", "--revision", strconv.FormatUint(e.Revision, 10), "--input", "-"}
 	var out bytes.Buffer
+	// Round 13: all four rejected variants must leave the original revision reusable.
+	for want, invalid := range map[string]string{
+		"acceptance_stale":             strings.Replace(string(body), `"subject":{"stage":"author","pr_request_id":"acceptance-review","commit":"`+backend.commit+`"},`, "", 1),
+		"unknown field":                strings.Replace(string(body), `"stage"`, `"kind"`, 1),
+		"invalid_acceptance_reference": strings.Replace(string(body), `"stage":"author",`, "", 1),
+		"acceptance_checks_incomplete": strings.Replace(string(body), `"required":true`, `"required":true,"executor":"other"`, 1),
+	} {
+		if err := runCollaborationCLI(t.Context(), args, strings.NewReader(invalid), io.Discard, io.Discard, func(k string) string { return env[k] }); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("want %s, got %v", want, err)
+		}
+	}
 	if err := runCollaborationCLI(t.Context(), args, bytes.NewReader(body), &out, io.Discard, func(k string) string { return env[k] }); err != nil {
 		t.Fatal(err, out.String())
 	}
@@ -136,14 +143,25 @@ func TestCollaborationAcceptanceInputsAuthenticatedCLI(t *testing.T) {
 	}
 }
 
-func TestCollaborationAcceptanceHelpCompleteInput(t *testing.T) {
+func acceptanceHelpExample(t *testing.T) string {
+	t.Helper()
 	help, _ := collaborationHelpText("acceptance")
-	_, rest, found := strings.Cut(help, "--input - <<'JSON'\n")
+	_, rest, found := strings.Cut(help[:min(len(help), 5000)], "--input - <<'JSON'\n")
 	body, _, closed := strings.Cut(rest, "\nJSON\n")
 	if !found || !closed || !json.Valid([]byte(body)) {
 		t.Fatal("acceptance example must provide a complete JSON body directly after the command")
 	}
-	for _, hint := range []string{"Keep stderr separate", "exit status before parsing stdout", "status --assignment ID --detail"} {
+	return body
+}
+
+func TestCollaborationAcceptanceHelpCompleteInput(t *testing.T) {
+	acceptanceHelpExample(t)
+	help, _ := collaborationHelpText("acceptance")
+	if len(help) > 8525 {
+		t.Errorf("acceptance help exceeds round 13 budget: %d bytes", len(help))
+	}
+	help = help[:min(len(help), 5000)]
+	for _, hint := range []string{"subject.stage", "merge_result", "target_input=true", "Omit executor", "Keep stderr separate", "exit status before parsing stdout", "status --assignment ID --detail"} {
 		if !strings.Contains(help, hint) {
 			t.Errorf("missing acceptance guidance %q", hint)
 		}

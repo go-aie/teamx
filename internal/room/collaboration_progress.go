@@ -219,6 +219,17 @@ func (m *roomManager) collaborationProgressInputLocked(id RoomIdentity) (collabo
 		in.Questions = append(in.Questions, collaboration.ProgressQuestion{AssignmentID: q.AssignmentID, Owner: q.QuestionOwner, ObjectRef: q.ObjectRef, UnitRef: q.UnitRef, ID: q.Question.Ref, Seq: q.Question.Seq, Answered: len(q.Question.Answers) > 0})
 	}
 	svc, _ := m.runtimeServiceLocked(id)
+	if svc != nil && !control.Paused && !control.Ended {
+		for i, e := range in.Executions {
+			f := e.FinishReceipts[e.FinishID]
+			pendingReview := len(e.CodeReviews) > 0 && e.CodeReviews[len(e.CodeReviews)-1].State == "pending"
+			if e.PendingID != "" || pendingReview || (f.NativeStarted && !f.Done && !f.Superseded) {
+				if r := svc.collaborationExecution(e.Assignment.ID); r != nil && !slices.Contains(control.Stopped, e.Assignment.Task) {
+					in.Executions[i] = r.ForDisplay(e)
+				}
+			}
+		}
+	}
 	return v, in, svc, nil
 }
 

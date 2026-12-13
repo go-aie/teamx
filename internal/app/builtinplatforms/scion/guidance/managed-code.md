@@ -22,8 +22,11 @@ For missing facts only, use the bound entry:
 Scion is not Git. Full immutable ObjectIds are c1 plus 64 hexadecimal characters.
 Do not shorten them or substitute HEAD, a branch or a Git SHA. List branches
 with branch or branch ls; branch list creates a branch in the pinned native CLI.
-Commit in your own copy with explicit paths and --author 'Name <email>' after
-actual tests. Reuse development checks while delivered content, dependencies and
+After testing, use your author identity and explicit paths in your own copy.
+
+`"$TEAMX_CLI" tools run {{ENTRY}} commit -m TEXT --author 'Name <email>' -- PATH...`
+
+Reuse development checks while delivered content, dependencies and
 test conditions remain unchanged; committing that content does not require another
 run. Execute only missing or invalidated task-relevant checks and record their
 results against the delivered commit. There is no staging area. Use the bound Scion entry for status

@@ -162,13 +162,60 @@ func (f *nativeReviewFixture) run(_ context.Context, args ...string) ([]byte, er
 	}
 	return json.Marshal(out)
 }
+func TestCodeReviewLostCreateResponse(t *testing.T) {
+	for _, mode := range []string{"confirmed", "wrong_request", "wrong_target", "unknown", "cancelled", "denied"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newNativeReviewFixture(t)
+			f.lost = true
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			reads := 0
+			f.a.execute = func(ctx context.Context, args ...string) ([]byte, error) {
+				if f.writes > 0 {
+					reads++
+					if reads == 1 && !reflect.DeepEqual(args[3:], []string{"review", "op-status", f.q.RequestID}) {
+						t.Fatal(args)
+					}
+				}
+				data, err := f.run(ctx, args...)
+				if args[4] == "create" {
+					switch mode {
+					case "wrong_request":
+						f.mutateStatus = func(v map[string]any) { v["request_id"] = "other" }
+					case "wrong_target":
+						f.target = "other"
+					case "unknown":
+						f.unknown = true
+					case "cancelled":
+						cancel()
+					case "denied":
+						return nil, taskapi.ErrPermissionDenied
+					}
+				}
+				return data, err
+			}
+			s, err := f.a.Create(ctx, f.q)
+			if f.writes != 1 || (reads == 0) != (mode == "cancelled" || mode == "denied") {
+				t.Fatalf("writes=%d reads=%d", f.writes, reads)
+			}
+			if mode == "confirmed" {
+				if err != nil || s.Token != "1" || s.Target.Branch != f.q.Target || s.Head != f.q.Publication.Head.Version {
+					t.Fatal(s, err)
+				}
+			} else if !errors.Is(err, codeapi.ErrOutcomeUnknown) || strings.Contains(err.Error(), "private") {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestCodeReviewNativeCreateUpdateAndReadonlyRecovery(t *testing.T) {
 	f := newNativeReviewFixture(t)
-	f.lost = true
+	f.lost, f.unknown = true, true
 	if _, err := f.a.Create(t.Context(), f.q); !errors.Is(err, codeapi.ErrOutcomeUnknown) || strings.Contains(err.Error(), "private") {
 		t.Fatal(err)
 	}
-	f.lost = false
+	f.lost, f.unknown = false, false
 	s, err := f.a.InspectWrite(t.Context(), f.q)
 	if err != nil {
 		t.Fatal(err)

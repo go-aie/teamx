@@ -111,7 +111,9 @@ func (r *Runner) CodeStepBudget(e Execution) CodeBudget {
 	if r.definition.CodePolicy == nil || r.externallyPaused.Load() || e.Paused || e.ControlPending != "" || e.StopRequested || e.CodingEnded() || e.Delivery == nil && !e.HasActiveDeliverySubmission() {
 		return CodeBudget{}
 	}
-	if e.unresolvedMerge() != nil {
+	// The maintenance and scope readers own recovery. A saved submission
+	// must not consume a publication turn until both checks have settled.
+	if e.unresolvedMerge() != nil || e.checkingDeliveryAuthority(time.Now()) {
 		return CodeBudget{}
 	}
 	if e.technicalRecovery() {

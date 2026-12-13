@@ -298,18 +298,8 @@ func TestRetainedClaimManagedAdapterRealHub(t *testing.T) {
 			if mode == "review-confirmation-read-lost" && (e != nil || reviewCreates != 1 || confirmationReads != 3) {
 				t.Fatal("confirmation must recover through reads of the original request", e, reviewCreates, confirmationReads)
 			}
-			if mode == "review-response-lost" {
-				if !errors.Is(e, codeapi.ErrOutcomeUnknown) || loseReview || reviewCreates != 1 {
-					t.Fatal("Review loss injection did not preserve unknown", e)
-				}
-				reviews, e = codeReviewSource().Bind(reviewAccess, bindings, task, claim, store)
-				if e != nil {
-					t.Fatal(e)
-				}
-				snapshot, e = reviews.InspectWrite(t.Context(), write)
-				if e != nil || reviewCreates != 1 {
-					t.Fatal("original Review was not recovered read-only", e)
-				}
+			if mode == "review-response-lost" && (e != nil || loseReview || reviewCreates != 1) {
+				t.Fatal("lost create response must recover from the original receipt without replay", e, reviewCreates)
 			}
 			if e != nil {
 				t.Fatal("review creation", e)

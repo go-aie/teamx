@@ -601,3 +601,70 @@ func TestCodePreparationRecoveryRejectsChangedHostEvidence(t *testing.T) {
 		})
 	}
 }
+
+type observingAuthority struct {
+	taskapi.Authority
+	check func(string)
+}
+
+func (a observingAuthority) Acquire(ctx context.Context, q taskapi.AcquireRequest) (taskapi.AuthorityObservation, error) {
+	a.check("acquire")
+	return a.Authority.Acquire(ctx, q)
+}
+
+func (a observingAuthority) Maintain(ctx context.Context, q taskapi.RenewRequest) (taskapi.AuthorityObservation, error) {
+	a.check("maintain")
+	return a.Authority.Maintain(ctx, q)
+}
+
+func TestLiveCodeAuthorityProgress(t *testing.T) {
+	h := preparationFixture(t)
+	r := h.r
+	r.host.Code.Authority = observingAuthority{h.a, func(action string) {
+		// Maintenance holds Runner.mu. Read the same durable record as Room progress.
+		raw, err := os.ReadFile(h.journal)
+		var e Execution
+		if err != nil || json.Unmarshal(raw, &e) != nil || e.PendingAction != action || e.PendingID == "" {
+			t.Errorf("missing %s intent: %v", action, err)
+			return
+		}
+		scope, _ := h.f.ReadScope(t.Context(), taskapi.Scope{})
+		check := func(s Execution, unknown bool) {
+			t.Helper()
+			n := s.CodeReviewNext(r.definition, time.Now())
+			if (n != nil && n.Action == "reconcile") != unknown {
+				t.Errorf("%s unknown=%v next=%+v", action, unknown, n)
+			}
+			in := ProgressInput{Now: time.Now(), Definition: r.definition, Scope: scope, ReadyAt: scope.ObservedAt, Assignments: []Assignment{e.Assignment}, Executions: []Execution{s}}
+			for _, p := range ProjectProgress(in).Tasks {
+				if p.Task == e.Assignment.Task {
+					if hasProgressReason(p, "write_outcome_unknown") != unknown {
+						t.Errorf("%s unknown=%v progress=%+v", action, unknown, p.Next)
+					}
+					return
+				}
+			}
+			t.Error("missing task")
+		}
+		live := r.ForDisplay(e)
+		check(live, false)
+		check(cloneExecution(live), true)
+		for _, change := range []func(*Execution){
+			func(s *Execution) { s.Revision++ },
+			func(s *Execution) { s.PendingID += "-other" },
+			func(s *Execution) { s.PendingAction = "release" },
+			func(s *Execution) { s.Paused = true },
+		} {
+			stale := e
+			change(&stale)
+			check(r.ForDisplay(stale), true)
+		}
+	}}
+	if err := r.Begin(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	r.maintainCode(t.Context())
+	if h.a.acquired.Load() != 1 || h.a.maintained.Load() != 1 || r.Snapshot().PendingID != "" {
+		t.Fatal("expected one acquisition and one settled maintenance")
+	}
+}

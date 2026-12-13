@@ -549,3 +549,71 @@ func TestCodeCompletedDependencyPreparesRealMergedBaseline(t *testing.T) {
 		t.Fatal("dependency tree missing", string(b), err)
 	}
 }
+
+func checkCompletionRefresh(t *testing.T, r *Runner) {
+	t.Helper()
+	e := r.Snapshot()
+	closed := e.CodeCompletion.Receipt.ObservedAt
+	for _, mode := range []string{"before", "confirmed", "equal", "reopened", "cancelled", "stale", "read-failed", "not-settled", "wrong-receipt", "wrong-version"} {
+		t.Run("refresh-"+mode, func(t *testing.T) {
+			scope, err := r.facts.ReadScope(t.Context(), taskapi.Scope{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := cloneExecution(e)
+			in := ProgressInput{Now: closed.Add(time.Second), Definition: r.definition, Assignments: []Assignment{s.Assignment}}
+			scope.ObservedAt = closed.Add(-time.Second)
+			for i := range scope.Tasks {
+				f := &scope.Tasks[i]
+				if f.Ref != e.Assignment.Task {
+					continue
+				}
+				f.State, f.Claimed = taskapi.Open, true
+				switch mode {
+				case "confirmed":
+					f.State, f.Claimed = taskapi.Completed, false
+					scope.ObservedAt = in.Now
+				case "equal":
+					scope.ObservedAt = closed
+				case "reopened":
+					scope.ObservedAt = in.Now
+				case "cancelled":
+					f.State = taskapi.NotPlanned
+				case "stale":
+					in.Now = closed.Add(time.Minute)
+				case "read-failed":
+					in.SourceError = "unavailable"
+				case "not-settled":
+					s.LocalSettled = false
+				case "wrong-receipt":
+					s.CodeCompletion.Receipt.RequestID = "other"
+				case "wrong-version":
+					s.Verification.Commit = "other"
+				}
+			}
+			in.Scope, in.ReadyAt, in.Executions = scope, scope.ObservedAt, []Execution{s}
+			out := ProjectProgress(in)
+			for _, p := range out.Tasks {
+				if p.Task != e.Assignment.Task {
+					continue
+				}
+				switch mode {
+				case "before":
+					if p.Stage != "finalizing" || p.Next.Action != "refresh_source" || p.Next.Owner != "external" || hasProgressReason(p, "completion_needs_reconciliation") || out.OperatorItems != 0 {
+						t.Errorf("expected refresh, got %s %+v %v", p.Stage, p.Next, p.Reasons)
+					}
+				case "confirmed":
+					if p.Stage != "completed" {
+						t.Error(p.Stage, p.Reasons)
+					}
+				default:
+					if p.Next.Action != "reconcile" || !hasProgressReason(p, "completion_needs_reconciliation") {
+						t.Error(p.Stage, p.Next, p.Reasons)
+					}
+				}
+				return
+			}
+			t.Fatal("missing task")
+		})
+	}
+}

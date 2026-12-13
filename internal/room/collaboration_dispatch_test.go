@@ -13,13 +13,14 @@ import (
 )
 
 type dispatchTestSource struct {
-	readyCalls atomic.Int32
-	mu         sync.Mutex
-	root       taskapi.TaskRef
-	tasks      []taskapi.Task
-	claims     map[taskapi.TaskRef]bool
-	conflict   map[taskapi.TaskRef]bool
-	acquired   []taskapi.TaskRef
+	beforeAcquire func(context.Context, taskapi.TaskRef)
+	readyCalls    atomic.Int32
+	mu            sync.Mutex
+	root          taskapi.TaskRef
+	tasks         []taskapi.Task
+	claims        map[taskapi.TaskRef]bool
+	conflict      map[taskapi.TaskRef]bool
+	acquired      []taskapi.TaskRef
 }
 
 func (f *dispatchTestSource) ReadScope(_ context.Context, q taskapi.Scope) (taskapi.Observation, error) {
@@ -71,7 +72,10 @@ func (f *dispatchTestSource) result(t taskapi.TaskRef, ownership taskapi.Ownersh
 	}
 	return out
 }
-func (f *dispatchTestSource) Acquire(_ context.Context, q taskapi.AcquireRequest) (taskapi.ClaimResult, error) {
+func (f *dispatchTestSource) Acquire(ctx context.Context, q taskapi.AcquireRequest) (taskapi.ClaimResult, error) {
+	if f.beforeAcquire != nil {
+		f.beforeAcquire(ctx, q.Task)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.acquired = append(f.acquired, q.Task)

@@ -134,12 +134,16 @@ func (r *Runner) beginCode(ctx context.Context) error {
 	r.record.PendingID = r.record.StartID
 	r.record.PendingAction = "acquire"
 	err = r.save()
+	if err == nil {
+		r.activeAuthority.Store(&authorityCall{nativeWriteCall{r.record.PendingID, r.record.Revision, ctx}, r.record.PendingAction})
+	}
 	r.mu.Unlock()
 	if err != nil {
 		r.controlMu.Unlock()
 		return err
 	}
 	grant, err := r.host.Code.Authority.Acquire(ctx, taskapi.AcquireRequest{Task: r.assignment.Task, RequestID: taskapi.RequestID(r.record.StartID), AgentLabel: r.assignment.Worker.AgentID})
+	r.activeAuthority.Store(nil)
 	r.mu.Lock()
 	if err == nil {
 		err = r.acceptAuthority(grant)
@@ -490,7 +494,9 @@ func (r *Runner) maintainCode(ctx context.Context) {
 		if r.saveFreshness() != nil {
 			return
 		}
+		r.activeAuthority.Store(&authorityCall{nativeWriteCall{r.record.PendingID, r.record.Revision, use}, r.record.PendingAction})
 		o, err = r.host.Code.Authority.Maintain(use, taskapi.RenewRequest{Task: r.assignment.Task, ClaimRef: r.record.Claim, RequestID: taskapi.RequestID(r.record.PendingID), Checkpoint: r.record.Checkpoint})
+		r.activeAuthority.Store(nil)
 	} else {
 		o, err = r.host.Code.Authority.Observe(use, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: r.record.Claim})
 	}
@@ -533,6 +539,13 @@ func (r *Runner) inspectCodeMaintenance(ctx context.Context) error {
 	use, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	previous := *r.record.Authority
+	// During the immediate inspection Room progress still sees the persisted
+	// heartbeat intent. Keep that exact call live until its first result is saved.
+	recovery := r.record.beginDeliveryRecovery()
+	if recovery != nil {
+		r.activeAuthority.Store(&authorityCall{nativeWriteCall{r.record.PendingID, r.record.Revision, use}, r.record.PendingAction})
+		defer r.activeAuthority.Store(nil)
+	}
 	o, err := r.host.Code.Authority.Observe(use, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: r.record.Claim})
 	terminal := err == nil && o.Task == r.assignment.Task && o.ClaimRef == r.record.Claim && freshCode(o.ObservedAt) && (o.Responsibility == taskapi.ResponsibilityEnded || o.Responsibility == taskapi.ResponsibilityLost)
 	if terminal {
@@ -547,6 +560,11 @@ func (r *Runner) inspectCodeMaintenance(ctx context.Context) error {
 	}
 	if err != nil {
 		failure := codeFailure("authority_observe", err)
+		if !transientCodeFailure(failure.Reason) {
+			r.record.DeliveryRecovery = nil
+		} else if recovery != nil && !r.externallyPaused.Load() {
+			r.record.DeliveryRecovery = recovery
+		}
 		changed := !r.record.StopRequested && r.record.Phase != "blocked" || r.record.Error != "code_authority_requires_reconciliation" || !reflect.DeepEqual(r.record.RecoveryFailure, failure)
 		r.record.RecoveryFailure = failure
 		if !r.record.StopRequested {
@@ -558,11 +576,19 @@ func (r *Runner) inspectCodeMaintenance(ctx context.Context) error {
 		}
 		return err
 	}
+	recoverDelivery := r.record.checkingDeliveryAuthority(time.Now()) && !r.externallyPaused.Load() &&
+		r.codeAllowed() && o.ObservedAt.After(r.record.DeliveryRecovery.StartedAt)
 	r.record.PendingID, r.record.PendingAction = "", ""
 	r.record.RenewalFailure = nil
 	if r.record.RecoveryFailure != nil && r.record.RecoveryFailure.Stage == "authority_observe" {
 		r.record.RecoveryFailure = nil
 	}
+	if recoverDelivery {
+		// Leave the worker settled. Only a validated scope refresh can return
+		// the original work to its owner, even if the grant recovered first.
+		return r.save()
+	}
+	r.record.DeliveryRecovery = nil
 	// A worker already physically paused is never restarted by this ticker.
 	// Preserve controls and let the original explicit continue own resumption.
 	if r.record.Phase == "blocked" && r.record.Error == "code_authority_requires_reconciliation" {
@@ -731,6 +757,7 @@ func (r *Runner) reconcileCode(ctx context.Context) (err error) {
 		return taskapi.ErrConflict
 	}
 	r.record.ScopeFailure = nil
+	r.record.DeliveryRecovery = nil
 	r.record.ObservedAt = facts.ObservedAt
 	r.record.Phase = "paused"
 	r.record.Error = ""

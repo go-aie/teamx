@@ -103,6 +103,8 @@ func CodeArguments(args []string) error {
 				return nil
 			}
 		}
+	case "update":
+		return codeArgumentFailure("managed_code_write_required", "args.update")
 	case "commit":
 		for j := 0; j < len(rest); j++ {
 			arg := rest[j]

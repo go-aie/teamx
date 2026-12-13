@@ -2,6 +2,7 @@ package room
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
@@ -189,11 +190,8 @@ func agentExecutionView(v collaboration.ExecutionView, action, operation string)
 		}
 		v.FinishReceipts = receipts
 	}
-	history := ""
-	if count(v) < before {
-		history = "Older history: collaboration status --assignment " + v.Assignment.ID + " --detail"
-	}
-	return struct {
+	detail := "Full records: collaboration status --assignment " + v.Assignment.ID + " --detail"
+	type executionResponse struct {
 		Receipt             *collaborationWriteReceipt       `json:"receipt,omitempty"`
 		Guidance            *collaboration.ExecutionGuidance `json:"guidance,omitempty"`
 		Revision            uint64                           `json:"revision"`
@@ -206,12 +204,62 @@ func agentExecutionView(v collaboration.ExecutionView, action, operation string)
 		CurrentAcceptanceID string                           `json:"current_acceptance_id,omitempty"`
 		collaboration.ExecutionView
 		History string `json:"history,omitempty"`
-	}{
+	}
+	response := executionResponse{
 		Receipt: executionWriteReceipt(v, action, operation), Guidance: v.Guidance, Revision: v.Revision,
 		Phase: v.Phase, Paused: v.Paused, LocalSettled: v.LocalSettled, Error: v.Error,
 		DeliveryID: v.DeliveryID, DeliveryDigest: v.DeliveryDigest, CurrentAcceptanceID: v.CurrentAcceptanceID,
-		ExecutionView: v, History: history,
+		ExecutionView: v,
 	}
+	if count(v) < before {
+		response.History = detail
+	}
+	// Only shorten a single confirmed pair. Mixed history, original-operation
+	// lookups and unresolved submissions retain their complete evidence.
+	if publication == "" || v.DeliveryID == "" || keepOperation(v.DeliveryID) ||
+		len(v.DeliveryVersions) != 1 || len(v.DeliverySubmissions) != 1 {
+		return response
+	}
+	d, s := v.DeliveryVersions[0], v.DeliverySubmissions[0]
+	if d.ID != v.DeliveryID || s.State != "delivered" || s.Failure != nil || keepOperation(s.OperationID) ||
+		!s.MatchesDeliveryVersion(d) || !reflect.DeepEqual(d.Delivery, *v.Delivery) {
+		return response
+	}
+	// Shadow only the repeated bodies. Keep the version and submission
+	// envelopes, including authorship, supersession and technical request IDs.
+	type deliveryRef struct {
+		Commit     string   `json:"commit"`
+		Unverified []string `json:"unverified,omitempty"`
+	}
+	type version struct {
+		collaboration.DeliveryVersion
+		Delivery struct {
+			deliveryRef
+			PublicationID string `json:"publication_id"`
+			ReviewID      string `json:"review_id,omitempty"`
+		} `json:"delivery"`
+	}
+	type submission struct {
+		collaboration.DeliverySubmissionView
+		Input struct {
+			deliveryRef
+			Review     any    `json:"review"`
+			Supersedes string `json:"supersedes_delivery_id,omitempty"`
+		} `json:"input"`
+	}
+	ref := deliveryRef{Commit: v.Delivery.Commit, Unverified: v.Delivery.Unverified}
+	ver := version{DeliveryVersion: d}
+	ver.Delivery.deliveryRef = ref
+	ver.Delivery.PublicationID = d.Delivery.PublicationID
+	ver.Delivery.ReviewID = d.Delivery.ReviewID
+	sub := submission{DeliverySubmissionView: s}
+	sub.Input.deliveryRef, sub.Input.Review, sub.Input.Supersedes = ref, s.Input.Review, s.Input.SupersedesDeliveryID
+	response.History = detail
+	return struct {
+		executionResponse
+		Versions    []version    `json:"delivery_versions"`
+		Submissions []submission `json:"delivery_submissions"`
+	}{response, []version{ver}, []submission{sub}}
 }
 
 // The worker need not transport intermediate references or the accepted input.

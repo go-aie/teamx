@@ -10,7 +10,7 @@ const collaborationLaunchExample = `{
   "message": "请确认下方协作设置，然后开始协作。"
 }`
 
-const collaborationOverviewFields = `Read top-level status and revision for the collaboration. scope.tasks[] contains only task references (native_id). For kind, state and relations use top-level tasks[] (ref.native_id). For next steps use progress.tasks[] (task_ref.native_id, stage, runtime_state, reasons, next). assignment_id, code and basis.execution_revision may be absent. Match full task references across lists.`
+const collaborationOverviewFields = `Use top-level status and revision for the collaboration. scope.tasks[] holds refs only. tasks[] has ref.native_id, kind and state. progress.tasks[] has task_ref.native_id, stage, runtime_state, reasons and next. assignment_id, code and basis.execution_revision are optional.`
 
 const collaborationApprovalReminder = `For platform PR approval or final merge authorization, never use question or publish_question. Only for a still-pending collaboration_attention_required group, the Lead mentions the original human once via "$TEAMX_CLI" send --reply-to SOURCE_SEQ --text TEXT using event.source_seq. The Room attaches the action. Omit URLs. After acceptance, do not send a separate summary or authorization request. Without the attention event in your input, leave the reminder to that event. For final authorization use one short sentence with the verdict and decision only. End the turn without polling.`
 
@@ -101,7 +101,7 @@ A partial launch retains its original ID/input. Resolve the reported prerequisit
 		return `Usage: teamx collaboration overview
 Target collaboration lead only. Run without --input or --assignment for frozen scope, exact Assignment IDs, deliveries and historical attempts. Source Agents use launch-status --id LAUNCH_ID or --source-seq SEQ. Workers use status --assignment ID.
 ` + collaborationOverviewFields + `
-Read progress.tasks[].next (owner, action and exact references), reasons and basis.execution_revision together. Execution writes use the matching execution revision, never the top-level revision. Use status --assignment ID only for missing or changed facts. --detail belongs to status only.
+Match full task references across lists. For execution writes use next.owner/action, exact references and basis.execution_revision, never the top-level revision. Use status --assignment ID only for missing or changed facts. --detail belongs to status only.
 Check stage separately from runtime_state. progress.counts covers leaf tasks only. Check freshness and dispatch_freshness before relying on observations. This read never queries the provider, enables tools or resumes work.
 For code tasks, pr_handed_off means editing has ended. Follow next.owner and next.action. An open PR alone does not require Lead approval. Use code.observation.gates and code.final_authorization. ready=false alone cannot identify an approval deficit. An accepted author version still needs managed merge when authorized. A merged result needs independent verification. For unresolved operations keep the original ID and follow the saved owner.
 Before a final traceable summary, recheck frozen scope and delivery evidence: all selected native tasks completed, integration contains exact dependency versions and actual verification, local executions settled and no review/unknown result pending. State actual merge/deployment and remaining unverified items; acceptance grants no deployment authority.
@@ -112,19 +112,17 @@ Example: teamx collaboration status --assignment RETURNED_ASSIGNMENT_ID
 Read one Assignment under current permissions. Missing --assignment? Target leads find IDs in collaboration overview. Source Agents use launch-status --id LAUNCH_ID or --source-seq SEQ. Launch IDs and Room IDs are not Assignment IDs.
 Reuse a current write response. receipt describes the matching write when available, even on replay. saved records a request or decision. Check code_merges[].receipt.result for actual merge evidence and local_settled separately. Use revision for execution writes, never control_revision.
 Follow current guidance.owner/action/reasons and hint. pr_handed_off means editing has ended. TeamX manages auto subtask merges. Use delivery_id, acceptance_id, pr_request_id or merge_request_id for the indicated step. Keep operation_id for original recovery. For service-owned steps, end the turn without polling or calling finish. Guidance grants no admission or completion proof.
-Read again for changed or missing facts. Agent output keeps current and unresolved records. Use --detail for complete saved history when an older receipt is missing. HTTP and operator output remain complete.
+Read the full current report in delivery. Matching delivery_versions and delivery_submissions retain metadata and links but may abbreviate duplicate evidence. Use --detail for exact inputs and history. HTTP and operator output remain complete.
 `, true
 	case "acceptance":
 		return `Usage: teamx collaboration acceptance --assignment ID --id STABLE_ID --revision EXECUTION_REVISION --input FILE|-
-Lead/operator: record a technical conclusion for status delivery_id/delivery_digest. --revision is status revision, never control_revision. The host supplies reviewer/time; checks describe real evidence at the exact commit. Sources are author_report, independent_execution or manual. External references remain reviewer supplied, not managed tool receipts.
-Prepare the full JSON before calling acceptance. Use --input FILE or place the body and closing JSON directly below the command. Keep stderr separate and check the CLI exit status before parsing stdout. If the outcome is unclear, inspect the original ID in status --assignment ID --detail before any retry.
-Example:
-teamx collaboration acceptance --assignment ID --id REVIEW_ID --revision 7 --input - <<'JSON'
+Lead/operator: use status delivery_id/delivery_digest and revision, never control_revision. Host sets reviewer/time. Report exact-commit evidence (author_report, independent_execution or manual). External references are reviewer claims, not tool receipts.
+Prepare complete JSON in FILE or the heredoc below. Keep stderr separate and check the CLI exit status before parsing stdout. Unclear outcome? Check the original ID in status --assignment ID --detail before retrying.
+` + collaborationCodeAcceptanceExample + `Non-code example (--input FILE):
 {"acceptance":{"delivery_id":"DELIVERY_ID","delivery_digest":"STATUS_DIGEST","decision":"accepted","checks":[{"commit":"EXACT_COMMIT","description":"Actual check","result":"passed","source":"manual","executor":"ACTUAL_VERIFIER","evidence":["ACTUAL_RECORD"],"required":true}],"resolutions":[],"summary":"Technical conclusion"}}
-JSON
 Decisions: accepted, ready_for_review, needs_verification, changes_requested. Results: passed, failed, pending. accepted/ready_for_review require a passed check, no failed checks, all required checks passed and every original unverified item resolved once. A resolution uses zero-based index, original (exact text), outcome (verified, out_of_scope, review_pending), reason and evidence array. review_pending is only for ready_for_review. A mandatory failure cannot be relabeled out_of_scope to bypass task requirements. Actual review sufficiency remains the reviewer's responsibility.
 On acceptance_checks_incomplete, correct the exact field. missing_indices identifies uncovered zero-based delivery.unverified positions for the submitted delivery_id/digest; it supplies no verification evidence. Resolve those original items with actual evidence before resubmitting; do not repeat the unchanged request. If the hint marks the list incomplete, inspect the bound delivery for all remaining items. With no unverified items, resolutions must be empty; notes/verification_refs are not requirements. A not_applied validation rejection saved no new acceptance intent; saved/unknown operations retain their original ID/body/revision and recovery owner.
-Saving does not complete a task. If guidance assigns finish to you, cite delivery_id and this acceptance_id. For service-owned handoff or completion, end the turn without calling finish. Native independent review is still enforced. New technical requests and delivery revisions invalidate old conclusions immediately. Same ID/body/revision retries return the original receipt before current revision checks. Bounds: 64 conclusions, 64 checks/resolutions each, and the original snapshot size budget.
+Saving does not complete a task. Caller-owned finish needs delivery_id and acceptance_id. For service-owned steps end the turn without calling finish. Native independent review is still enforced. New technical requests and delivery revisions invalidate old conclusions immediately. Same ID/body/revision retries return the original receipt before current revision checks. Bounds: 64 conclusions, 64 checks/resolutions each, and the original snapshot size budget.
 `, true
 	case "request_changes":
 		return `Usage: teamx collaboration request_changes --assignment ID --id STABLE_ID --revision EXECUTION_REVISION --input FILE|-
@@ -139,8 +137,10 @@ The worker submits delivery with supersedes_delivery_id and current execution re
 `, true
 	case "submit_delivery":
 		return `Usage: teamx collaboration submit_delivery --assignment ID --id STABLE_DELIVERY_ID --revision EXECUTION_REVISION --input FILE|-
-Worker: submit the exact tested commit, author evidence and PR description in one report:
+Worker: submit the exact tested commit, author evidence and PR description via stdin. If using a file, keep it outside the working copy. Publication requires a clean working copy.
+"$TEAMX_CLI" collaboration submit_delivery --assignment ID --id STABLE_DELIVERY_ID --revision EXECUTION_REVISION --input - <<'JSON'
 {"commit":"FULL_ACTUALLY_CHECKED_COMMIT","changes":["path"],"author_checks":[{"commit":"FULL_ACTUALLY_CHECKED_COMMIT","description":"Actual check","result":"passed","required":true,"evidence":["ACTUAL_RECORD"]}],"verification_refs":["ACTUAL_RECORD"],"unverified":[],"notes":[],"pr":{"title":"Actual change","body":"Actual author evidence"}}
+JSON
 Keep verification_refs (1 to 64 entries) and evidence for each author check (1 to 16 entries). Skip blank output lines. Each entry must be nonblank and at most 4096 bytes.
 Use revision from the execution, never control_revision. TeamX supplies the repository, branch, baseline, dependencies and PR identity. Reuse valid tests. Report failed or pending checks and all unverified requirements. Author reports are not independent acceptance.
 state=processing confirms a saved submission. End the worker turn. TeamX publishes, updates the PR and records delivery. Do not poll or notify the Lead. Ordinary auto subtasks need no Lead approval.

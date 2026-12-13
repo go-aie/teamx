@@ -59,7 +59,7 @@ func TestScionCodePreparationPublicationReviewHandoff(t *testing.T) {
 				} else {
 					s, err = reviews.Create(t.Context(), f.q)
 				}
-				if lost {
+				if lost && update {
 					if !errors.Is(err, codeapi.ErrOutcomeUnknown) {
 						t.Fatal(err)
 					}

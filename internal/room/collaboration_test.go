@@ -39,6 +39,9 @@ mode=open(root+'/mode').read()`, 1)
 	fixture = strings.Replace(fixture, "mode=open(root+'/mode').read()", `if args[:3]==['--json','repo','ls']:
  print(json.dumps(dict(schema='scion.cli.repos/v1',repos=[dict(schema='scion.cli.repo/v1',name='fixture/repo',created_at_ms=100,description='test repository')],truncated=False)));sys.exit()
 mode=open(root+'/mode').read()`, 1)
+	fixture = strings.Replace(fixture, "if args==['--version']:", `if args in (['--help'], ['status','--help'], ['status'], ['--json','status'], ['rev-parse','HEAD'], ['--json','rev-parse','HEAD']):
+ print("worker-read");sys.exit()
+if args==['--version']:`, 1)
 	fixture = strings.ReplaceAll(fixture, "demo/teamx-demo", "fixture/repo")
 	if err := os.WriteFile(filepath.Join(dir, "scn"), []byte(fixture), 0700); err != nil {
 		t.Fatal(err)

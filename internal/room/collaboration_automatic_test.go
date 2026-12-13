@@ -28,6 +28,31 @@ type automaticRoomBackend struct {
 	publicationDelay                 time.Duration
 	onRead                           func(context.Context)
 	onMerge                          func(context.Context)
+	onWrite                          func(string, taskapi.RequestID)
+}
+
+func (b *automaticRoomBackend) Create(ctx context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
+	if b.onWrite != nil {
+		b.onWrite("await_review_create", taskapi.RequestID(q.RequestID))
+	}
+	return b.codeInputBackend.Create(ctx, q)
+}
+
+func TestCollaborationLiveReviewCreate(t *testing.T) {
+	m, _, req, r, d, b := codeRoomWorkflowStart(t, collaboration.SubtaskMergeAuto, true)
+	observeRoomWrite(t, m, req, r, d, b)
+	called := false
+	check := b.onWrite
+	b.onWrite = func(action string, id taskapi.RequestID) {
+		called = true
+		check(action, id)
+	}
+	if err := r.Publish(t.Context(), "publish", r.Worker(), r.Snapshot().Revision, collaboration.PublishInput{ExpectedHead: codeapi.VersionRef{Repository: d.CodePolicy.Epic.Repository, ID: b.commit}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Review(t.Context(), "review", r.Worker(), r.Snapshot().Revision, collaboration.ReviewInput{PublicationID: "publish", Title: "Actual change", Body: "Author evidence"}); err != nil || !called {
+		t.Fatal("review create", err)
+	}
 }
 
 func (b *automaticRoomBackend) Observe(context.Context, taskapi.InspectRequest) (taskapi.AuthorityObservation, error) {
@@ -44,6 +69,9 @@ func (b *automaticRoomBackend) Observe(context.Context, taskapi.InspectRequest) 
 	return g, nil
 }
 func (b *automaticRoomBackend) Transition(ctx context.Context, q taskapi.AuthorityTransition) (taskapi.AuthorityObservation, error) {
+	if q.Action == taskapi.EnterReview && b.onWrite != nil {
+		b.onWrite("await_transition", q.RequestID)
+	}
 	b.mu.Lock()
 	if q.Action == taskapi.ReleaseResponsibility {
 		b.released = true
@@ -101,6 +129,9 @@ func (b *automaticRoomBackend) Contains(_ context.Context, q codeapi.Containment
 	return codeapi.Containment{ContainmentRequest: q, Contains: true, ObservedAt: time.Now().UTC()}, nil
 }
 func (b *automaticRoomBackend) Complete(_ context.Context, q taskapi.CompletionRequest) (taskapi.CompletionObservation, error) {
+	if b.onWrite != nil {
+		b.onWrite("await_completion", q.RequestID)
+	}
 	b.completions.Add(1)
 	b.mu.Lock()
 	b.completed = true
@@ -302,7 +333,8 @@ func TestCollaborationAutomaticDispatchWithoutNewReservations(t *testing.T) {
 }
 
 func TestCollaborationAutomaticDeliveryWakesRetainedLoop(t *testing.T) {
-	m, _, req, r, _, b := automaticRoomFixture(t)
+	m, _, req, r, d, b := automaticRoomFixture(t)
+	observeRoomWrite(t, m, req, r, d, b)
 	input := collaboration.DeliveryReferences{PublicationID: "auto-room-publish", ReviewRequestID: "auto-room-review", Commit: b.commit, Changes: []string{"one.txt"}, VerificationRefs: []string{"author output"}, AuthorChecks: []taskapi.AuthorCheck{{Commit: b.commit, Description: "Actual author check", Result: "passed", Required: true, Evidence: []string{"author output"}}}}
 	req.OperationID, req.DeliveryReferences = strings.Repeat("d", 32), &input
 	if _, err := m.collaborationExecutionOperation(t.Context(), req, "delivery"); err != nil {

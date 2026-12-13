@@ -79,6 +79,9 @@ func TestManagedScionLocalRejectionAndHelpThroughAuthenticatedCLI(t *testing.T) 
 		return runToolsWithClient(t.Context(), args, strings.NewReader(""), &out, &stderr, env, client)
 	}
 	before, _ := os.ReadFile(filepath.Join(dir, "executed"))
+	if err := run("run", account.ToolEntryID, "update", "-m", "PRIVATE", "file"); err == nil || !strings.Contains(err.Error(), "outcome=not_applied") || !strings.Contains(err.Error(), "commit -m TEXT --author") || strings.Contains(err.Error(), "PRIVATE") {
+		t.Fatal("missing safe local commit correction", err)
+	}
 	for _, args := range [][]string{{"review", "ls", "--repo=PRIVATE"}, {"review", "create"}, {"op-status", "PRIVATE"}, {"repo", "info"}, {"review", "create", "--help", "--head=PRIVATE"}} {
 		err := run(append([]string{"run", account.ToolEntryID}, args...)...)
 		if err == nil || !strings.Contains(err.Error(), "outcome=not_applied") || strings.Contains(err.Error(), "Outcome may be uncertain") || strings.Contains(err.Error(), "PRIVATE") {
@@ -97,6 +100,9 @@ func TestManagedScionLocalRejectionAndHelpThroughAuthenticatedCLI(t *testing.T) 
 		t.Fatal(err, out.String())
 	}
 	managed := out.String()
+	if !strings.Contains(managed, account.ToolEntryID+" commit -m TEXT --author 'Name <email>' -- PATH...") {
+		t.Fatal("missing bound local commit example")
+	}
 	if err := run("skill", account.ToolEntryID); err != nil || out.String() != managed || strings.Contains(managed, "review ls") {
 		t.Fatal(err, out.String())
 	}

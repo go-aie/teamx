@@ -273,6 +273,13 @@ func (a *scionReviews) write(ctx context.Context, q codeapi.ReviewWrite) (codeap
 	codetiming.Record(ctx, "write", "review_write", startedCall, err)
 	if err != nil {
 		failure := codeExecutionFailure("review_write", err)
+		// A lost create response may hide a committed PR. Stay within the
+		// original call budget and never repeat the write.
+		if q.Existing == nil && ctx.Err() == nil && (failure.Reason == "unavailable" || failure.Reason == "outcome_unknown" || failure.Reason == "timeout") {
+			if snapshot, inspectErr := a.InspectWrite(ctx, q); inspectErr == nil {
+				return snapshot, nil
+			}
+		}
 		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrOutcomeUnknown, failure)
 	}
 	return a.InspectWrite(ctx, q)

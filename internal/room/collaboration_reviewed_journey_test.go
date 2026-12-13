@@ -7,13 +7,55 @@ import (
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
+
+func observeRoomWrite(t *testing.T, m *roomManager, req collaborationExecutionRequest, r *collaboration.Runner, d collaboration.Definition, b *automaticRoomBackend) {
+	t.Helper()
+	b.onWrite = func(action string, id taskapi.RequestID) {
+		status := req
+		status.Caller = agentCallerIdentity(d.Lead)
+		v, err := m.collaborationExecutionOperation(t.Context(), status, "status")
+		if g := v.Guidance; err != nil || g == nil || g.Owner != "service" || g.Action != action || g.OperationID != string(id) {
+			t.Errorf("Lead status during %s: %+v, %v", action, g, err)
+		}
+		m.mu.Lock()
+		_, in, _, err := m.collaborationProgressInputLocked(req.RoomIdentity)
+		m.mu.Unlock()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		// The first dispatch can enter review before its first scope refresh.
+		// Supply the fixture observation for the projection in that case.
+		if in.Scope.ObservedAt.IsZero() {
+			in.Scope, err = b.facts.ReadScope(t.Context(), taskapi.Scope{Root: d.Root})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			in.ReadyAt = in.Scope.ObservedAt
+		}
+		for _, p := range collaboration.ProjectProgress(in).Tasks {
+			if p.Task == r.Snapshot().Assignment.Task {
+				if p.Next.Owner != "service" || p.Next.Action != action || p.Next.OperationID != string(id) {
+					t.Errorf("Room progress during %s: %+v", action, p.Next)
+				}
+				return
+			}
+		}
+		t.Errorf("missing task during %s: %v", action, err)
+	}
+}
 
 // Only a new durable input can start another turn. Never synthesize a prompt
 // from Runner state when an event is missing.
 func reviewedJourney(t *testing.T, open func(*roomManager, *service, Caller) func(string)) {
 	t.Helper()
 	m, svc, req, r, d, b := codeRoomWorkflowFixture(t, collaboration.SubtaskMergeLeadReview)
+	if open == nil {
+		observeRoomWrite(t, m, req, r, d, b)
+	}
 	deliverAutomaticRoom(t, r, b, false)
 	var run func(string)
 	if open != nil {

@@ -14,6 +14,9 @@ type ProcessAdapter struct {
 	Arguments func([]string, bool) (bool, error)
 	// WorkspaceArguments is selected only for a host-admitted isolated member copy.
 	WorkspaceArguments func([]string) (bool, error)
+	// WorkspaceRead recognizes exact read-only commands on a member's own copy.
+	// It does not replace argument validation or platform call admission.
+	WorkspaceRead func([]string) bool
 	// CodeReadArgs translates managed read aliases before native admission.
 	CodeReadArgs  func([]string) ([]string, error)
 	CodeArguments func([]string) error

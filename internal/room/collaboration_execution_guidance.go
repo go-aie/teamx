@@ -16,7 +16,7 @@ func (m *roomManager) collaborationExecutionView(e collaboration.Execution) coll
 	m.mu.Lock()
 	c, err := m.loadCollaborationControl(e.Assignment.Worker.RoomIdentity)
 	var d collaboration.Definition
-	if err == nil && len(e.CodeReviews) != 0 {
+	if err == nil && (len(e.CodeReviews) != 0 || e.DeliveryRecovery != nil) {
 		var config managedRoomConfig
 		err = readSnapshot(filepath.Join(m.roomDir(e.Assignment.Worker.RoomID), "room-config.json"), &config, maxPrivateFileBytes)
 		if err == nil && config.Collaboration != nil {
@@ -58,8 +58,12 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 	}
 	if next != nil && next.Owner == "service" && !c.Ended && !c.Paused && c.Pending == "" && !slices.Contains(c.Stopped, e.Assignment.Task) {
 		switch next.Action {
+		case "await_transition", "await_completion", "await_review_create":
+			return guide("service", next.OperationID, "The service is executing the original request. End the turn without polling, calling finish or starting another write.")
 		case "submit_delivery":
 			return guide("service", next.OperationID, "Publication is pending. End the turn and leave the original submission with the service.")
+		case "inspect_authority":
+			return guide("service", next.OperationID, "The service is checking the original responsibility and task scope. Wait for the result. Do not retry writes or restart the worker.")
 		case "inspect_publication":
 			return guide("service", next.OperationID, "The service is checking the original publication read-only. Do not republish or restart work.")
 		case "deliver_rework":
@@ -92,7 +96,7 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 			return uncertain(merge.RequestID)
 		}
 	}
-	if e.PendingID != "" && e.Phase != "finalizing" && e.Phase != "stopping" && !e.CodingEnded() {
+	if e.PendingActionUnresolved() && e.Phase != "finalizing" && e.Phase != "stopping" && !e.CodingEnded() {
 		return uncertain(e.PendingID)
 	}
 	if c.Ended || slices.Contains(c.Stopped, e.Assignment.Task) || e.StopRequested || e.Phase == "stopping" {

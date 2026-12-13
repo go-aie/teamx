@@ -113,7 +113,7 @@ func (m *roomManager) serveTools(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, invalidField("topic", "only tools skill accepts a topic"))
 			return
 		}
-		if err := m.checkToolMemberLocked(r.Context(), req); err != nil {
+		if err := m.checkToolMemberAdmissionLocked(r.Context(), req, toolDiscoveryRead); err != nil {
 			writeAPIError(w, err)
 			return
 		}
@@ -352,6 +352,7 @@ func (m *roomManager) serveToolRun(w http.ResponseWriter, r *http.Request) {
 	controller := http.NewResponseController(w)
 	_ = controller.EnableFullDuplex()
 	w.Header().Set("Connection", "close")
+	req.toolRun = true
 	entryCtx, err := m.withToolEntry(r.Context(), req)
 	if err != nil {
 		writeAPIError(w, err)

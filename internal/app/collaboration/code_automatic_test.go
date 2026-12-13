@@ -90,6 +90,7 @@ func automaticProgress(t *testing.T, h *preparationHarness) TaskProgress {
 func TestCodeAutomaticFullClosureAndDependencyBasis(t *testing.T) {
 	h, a, v, c, d := automaticFixture(t)
 	deliverAutomatic(t, h, d)
+	observeServiceFinish(t, h.r)
 	if err := h.r.MergeAutomatic(t.Context(), "too-early"); err == nil || v.writes.Load() != 0 {
 		t.Fatal("merge before handoff", err)
 	}
@@ -122,6 +123,7 @@ func TestCodeAutomaticFullClosureAndDependencyBasis(t *testing.T) {
 	if p := automaticProgress(t, h); p.Stage != "completed" || p.Delivery.Acceptance != "automatic_completed" || p.Delivery.TestEvidence != "author_reported" || p.Code.MergeMode != SubtaskMergeAuto {
 		t.Fatal(p)
 	}
+	checkCompletionRefresh(t, h.r)
 	for range 2 {
 		if err := h.r.SubmitAutomatic(t.Context(), "policy-submit"); err != nil {
 			t.Fatal(err)

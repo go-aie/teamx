@@ -49,6 +49,9 @@ func (e Execution) savedCodeOperation() *CodeNext {
 	for _, v := range e.CodeTransitions {
 		id := string(v.Request.RequestID)
 		if v.State == "pending" {
+			if id != "" && id == e.liveFinishID && v.Request.Action == taskapi.EnterReview {
+				return &CodeNext{Owner: "service", Action: "await_transition", OperationID: id}
+			}
 			return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: id, Reasons: []string{"write_outcome_unknown"}}
 		}
 		if v.State == "not_applied" && id != "" && id == e.FinishID {
@@ -81,6 +84,9 @@ func (e Execution) savedCodeOperation() *CodeNext {
 		return nil
 	}
 	id := string(c.Request.RequestID)
+	if c.State == "pending" && id != "" && id == e.liveFinishID {
+		return &CodeNext{Owner: "service", Action: "await_completion", OperationID: id}
+	}
 	if c.State == "pending" || c.State == "not_applied" {
 		reason := "write_outcome_unknown"
 		if c.State == "not_applied" {
@@ -155,7 +161,10 @@ func (e Execution) unresolvedCodeWriteID() string {
 	if id := e.pendingReviewID(); id != "" {
 		return id
 	}
-	return e.PendingID
+	if e.PendingActionUnresolved() {
+		return e.PendingID
+	}
+	return ""
 }
 
 func (e Execution) CodeReviewNext(d Definition, now time.Time) *CodeNext {
@@ -201,7 +210,13 @@ func (e Execution) codeReviewNext(d Definition, now time.Time) *CodeNext {
 	if saved != nil && (e.codeTransitionUnknown() || e.CodeCompletion != nil && e.CodeCompletion.State == "pending") {
 		return saved
 	}
+	if e.checkingDeliveryAuthority(now) {
+		return &CodeNext{Owner: "service", Action: "inspect_authority", OperationID: e.PendingID, DeliveryID: e.DeliveryID}
+	}
 	if id := e.unresolvedCodeWriteID(); id != "" {
+		if id == e.liveReviewID {
+			return &CodeNext{Owner: "service", Action: "await_review_create", OperationID: id}
+		}
 		return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: id, Reasons: []string{"write_outcome_unknown"}}
 	}
 	if e.CodingEnded() {

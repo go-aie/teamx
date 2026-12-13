@@ -13,6 +13,27 @@ import (
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
+func TestWorkspaceReadHelp(t *testing.T) {
+	read := processAdapter().WorkspaceRead
+	for _, args := range [][]string{
+		{"--help"}, {"-h"}, {"help"}, {"status", "--help"}, {"help", "commit"},
+		{"--json", "review", "create", "-h"}, {"pr", "show", "--help"},
+	} {
+		if !read(args) {
+			t.Errorf("pure help blocked: %q", args)
+		}
+	}
+	for _, args := range [][]string{
+		nil, {"--json"}, {"version"}, {"--version"}, {"-V"},
+		{"--repo=other", "status", "--help"}, {"-C", "other", "status", "-h"},
+		{"help", "commit", "file"}, {"commit", "-m", "message", "--help"}, {"review", "create"},
+	} {
+		if read(args) {
+			t.Errorf("unexpected workspace read: %q", args)
+		}
+	}
+}
+
 func TestManagedArgumentsExposeOnlyLocalDiagnostics(t *testing.T) {
 	for _, tc := range []struct {
 		args          []string
@@ -103,5 +124,17 @@ func TestManagedPRReads(t *testing.T) {
 		if err != nil || strings.Join(got, " ") != tc.want || scion.CodeArguments(got) != nil || strings.Join(args, " ") != tc.in {
 			t.Fatal(tc.in, got, err)
 		}
+	}
+}
+
+func TestManagedUpdateSuggestsLocalCommit(t *testing.T) {
+	a := processAdapter()
+	var d *platformtools.Diagnostic
+	err := a.CodeArguments([]string{"--json", "update", "-m", "PRIVATE", "file"})
+	if !errors.As(err, &d) || d.Outcome != "not_applied" || !strings.Contains(d.Hint, "commit -m") || !strings.Contains(d.Hint, "--author") || strings.Contains(d.Hint, "PRIVATE") {
+		t.Fatal(err)
+	}
+	if err := a.CodeArguments([]string{"commit", "-m", "change", "--author", "Name <email>", "--", "file"}); err != nil {
+		t.Fatal(err)
 	}
 }

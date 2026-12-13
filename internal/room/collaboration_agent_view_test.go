@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -161,4 +162,86 @@ func TestCollaborationAgentSupersededHistory(t *testing.T) {
 	if err != nil || json.Unmarshal(raw, &got) != nil || len(got.CodeTransitions) != 3 || got.CodeTransitions[0].RequestID != "old-pending" || len(got.OperationNotices) != 2 || got.OperationNotices[0].Key != "not-sent" || !bytes.Contains(raw, []byte("--detail")) {
 		t.Fatal(string(raw), err)
 	}
+}
+
+func TestCollaborationAgentCurrentDeliveryOnce(t *testing.T) {
+	d := taskapi.Delivery{Commit: "head", PublicationID: "pub", ReviewID: "42", VerificationRefs: []string{"independent evidence reference"}, Unverified: []string{"pending check"}}
+	version := collaboration.DeliveryVersion{ID: "delivery", Delivery: d, RecordedBy: "agent:worker/member"}
+	version.Author.AgentID, version.Author.MembershipID = "worker", "member"
+	version.Supersedes, version.CreatedAt, version.Revision = "prior", time.Unix(100, 0).UTC(), 5
+	sub := collaboration.DeliverySubmissionView{
+		DeliverySubmission: collaboration.DeliverySubmission{
+			ID: version.ID, PublicationID: d.PublicationID, Author: version.Author, TechnicalID: "rework", Revision: 4, ReviewRequestID: "review-id",
+			Input: collaboration.DeliverySubmissionInput{Commit: d.Commit, Unverified: d.Unverified, VerificationRefs: d.VerificationRefs, SupersedesDeliveryID: version.Supersedes},
+		},
+		State: "delivered", OperationID: version.ID,
+	}
+	sub.Input.Review.Title, sub.Input.Review.Body = "original title", "original body"
+	v := collaboration.ExecutionView{
+		Assignment: collaboration.Assignment{ID: "task"}, DeliveryID: version.ID, Delivery: &d,
+		Baseline: "base", WorkID: "work", Turn: 1, Dependencies: []taskapi.DependencyVersion{{}},
+		DeliveryVersions:    []collaboration.DeliveryVersion{version},
+		DeliverySubmissions: []collaboration.DeliverySubmissionView{sub},
+		Acceptances:         []collaboration.Acceptance{{ID: "decision", AcceptanceInput: collaboration.AcceptanceInput{DeliveryID: version.ID, Decision: "needs_verification"}}},
+	}
+	before, _ := json.Marshal(v)
+	for _, action := range []string{"status", "acceptance", "merge"} {
+		body, err := json.Marshal(agentExecutionView(v, action, "decision"))
+		if err != nil || bytes.Count(body, []byte("independent evidence reference")) != 1 || !bytes.Contains(body, []byte("status --assignment task --detail")) ||
+			action == "acceptance" && !bytes.Contains(body, []byte(`"receipt":{"action":"acceptance"`)) {
+			t.Fatal(action, string(body), err)
+		}
+		var got collaboration.ExecutionView
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatal(err)
+		}
+		wantVersion, wantSub := version, sub
+		wantVersion.Delivery.VerificationRefs = nil
+		wantSub.Input.VerificationRefs = nil
+		if !reflect.DeepEqual(got.Delivery, &d) || !reflect.DeepEqual(got.DeliveryVersions, []collaboration.DeliveryVersion{wantVersion}) ||
+			!reflect.DeepEqual(got.DeliverySubmissions, []collaboration.DeliverySubmissionView{wantSub}) {
+			t.Fatal("lost delivery metadata or rework references", string(body))
+		}
+		// The Lead reads these keys directly in the public diamond journey.
+		var cli bytes.Buffer
+		if err := writeManagedCodeJSON(&cli, agentExecutionView(v, action, "decision")); err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(cli.Bytes(), &fields); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"dependencies", "delivery", "baseline", "work_id", "turn", "delivery_versions", "delivery_submissions"} {
+			if len(fields[key]) == 0 {
+				t.Fatalf("%s missing %s", action, key)
+			}
+		}
+		if !bytes.Contains(fields["delivery_submissions"], []byte(`"pr":{"title":"original title","body":"original body"}`)) ||
+			!bytes.Contains(fields["delivery_versions"], []byte(`"pr_id":"42"`)) {
+			t.Fatal(cli.String())
+		}
+	}
+	after, _ := json.Marshal(v)
+	if !bytes.Equal(before, after) {
+		t.Fatal("presentation modified the source execution")
+	}
+	check := func(operation string) {
+		t.Helper()
+		body, err := json.Marshal(agentExecutionView(v, "status", operation))
+		var got collaboration.ExecutionView
+		if err != nil || json.Unmarshal(body, &got) != nil || !reflect.DeepEqual(got.DeliverySubmissions, v.DeliverySubmissions) || !reflect.DeepEqual(got.DeliveryVersions, v.DeliveryVersions) {
+			t.Fatal("missing original evidence", string(body), err)
+		}
+	}
+	check(version.ID)
+	v.DeliverySubmissions[0].State = "unknown"
+	check("")
+	v.DeliverySubmissions[0] = sub
+	v.DeliverySubmissions[0].Input.Unverified = []string{"different check"}
+	check("")
+	v.DeliverySubmissions[0] = sub
+	v.DeliveryVersions[0].Delivery.Commit = "different"
+	check("")
+	v.Delivery = nil
+	check("")
 }

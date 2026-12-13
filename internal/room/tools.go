@@ -49,6 +49,7 @@ type toolsRequest struct {
 	Tool       string   `json:"tool,omitempty"`
 	Topic      string   `json:"topic,omitempty"`
 	Args       []string `json:"args,omitempty"`
+	toolRun    bool     // set only by serveToolRun
 	platformID string   // server-owned routing evidence; never accepted over HTTP
 }
 type toolBindingChange struct {
@@ -148,24 +149,42 @@ func (m *roomManager) readToolBindingsLocked(owner RoomIdentity) (toolBindingsFi
 	}
 	return f, nil
 }
+
+type toolMemberAccess uint8
+
+const (
+	toolNormalAccess toolMemberAccess = iota
+	toolLedgerRead
+	toolDiscoveryRead
+)
+
 func (m *roomManager) checkToolMemberLocked(ctx context.Context, req toolsRequest) error {
-	return m.checkToolMemberAdmissionLocked(ctx, req, false)
+	return m.checkToolMemberAdmissionLocked(ctx, req, toolNormalAccess)
 }
 
 // An owner may inspect its persisted receipts while Session replacement waits
 // for an unknown platform outcome. This admits no execution or target lookup.
 func (m *roomManager) checkActionLedgerReaderLocked(ctx context.Context, req toolsRequest) error {
-	return m.checkToolMemberAdmissionLocked(ctx, req, true)
+	return m.checkToolMemberAdmissionLocked(ctx, req, toolLedgerRead)
 }
 
-func (m *roomManager) checkToolMemberAdmissionLocked(ctx context.Context, req toolsRequest, ledgerRead bool) error {
+func (m *roomManager) checkToolMemberAdmissionLocked(ctx context.Context, req toolsRequest, access toolMemberAccess) error {
 	if m.closing {
 		return ErrClosing
 	}
 	svc, rt := m.runtimeServiceLocked(req.RoomIdentity)
 	id := MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}
-	if m.busy || rt != nil && rt.busy && !rt.resuming && !m.unchangedCollaborationMemberLocked(rt, id) {
+	if m.busy {
 		return ErrBusy
+	}
+	if rt != nil && rt.busy && !rt.resuming && !m.unchangedCollaborationMemberLocked(rt, id) {
+		// Starting a peer holds the room slot through remote preparation.
+		// Only an existing worker may read its own unchanged context.
+		if rt.startingWorker.RoomIdentity != id.RoomIdentity ||
+			rt.startingWorker == id || svc == nil || svc.collaborationWorker(id) == nil ||
+			(access != toolDiscoveryRead && !m.workerWorkspaceReadLocked(req)) {
+			return ErrBusy
+		}
 	}
 	if svc == nil || svc.closing.Load() || svc.restarting.Load() || req.ServiceInfo != svc.info || req.Caller.Kind != "agent" {
 		return ErrIdentity
@@ -184,7 +203,7 @@ func (m *roomManager) checkToolMemberAdmissionLocked(ctx context.Context, req to
 			// That turn still needs its original CLI/platform calls. Once it
 			// stops, the ordinary rotation and platform lifecycle gates apply.
 			currentModelTurn := status.Active && rotation.Status == "waiting" && rotation.Reason == "model_change" && !rotation.Cancel && m.config.models != nil && m.config.models.gate(id) != ""
-			if !currentModelTurn && !ledgerRead {
+			if !currentModelTurn && access != toolLedgerRead {
 				return ErrBusy
 			}
 		}
@@ -198,6 +217,25 @@ func (m *roomManager) checkToolMemberAdmissionLocked(ctx context.Context, req to
 	}
 	return nil
 }
+
+// Check the bound process at both entry lookup and call registration. The
+// binding or the peer startup slot may change between those two lock holds.
+func (m *roomManager) workerWorkspaceReadLocked(req toolsRequest) bool {
+	if !req.toolRun || req.Tool == "workspace-git" {
+		return false
+	}
+	f, err := m.readToolBindingsLocked(req.RoomIdentity)
+	if err != nil {
+		return false
+	}
+	_, d, err := m.resolveToolBindingLocked(f, req)
+	if err != nil || d.InternalOnly || m.platformCatalog.ToolRuntime(d.Provider) != nil {
+		return false
+	}
+	adapter, ok := m.platformCatalog.ProcessAdapter(d.Provider)
+	return ok && adapter.WorkspaceRead != nil && adapter.WorkspaceRead(req.Args)
+}
+
 func (m *roomManager) selectionsLocked(f toolBindingsFile, caller Caller) ([]toolSelection, error) {
 	selections := []toolSelection{}
 	var connections *registry.Snapshot

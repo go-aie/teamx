@@ -376,6 +376,9 @@ func (r *Runner) runCodeTransition(ctx context.Context, id string, inspect bool)
 					r.record.FinishReceipts[id] = f
 				}
 				err = r.save()
+				if err == nil && v.Request.Action == taskapi.EnterReview {
+					r.activeFinish.Store(&nativeWriteCall{id, r.record.Revision, use})
+				}
 			}
 			r.mu.Unlock()
 		}
@@ -388,6 +391,7 @@ func (r *Runner) runCodeTransition(ctx context.Context, id string, inspect bool)
 			grant, err = r.host.Code.Authority.InspectTransition(use, v.Request)
 		} else {
 			grant, err = r.host.Code.Authority.Transition(use, v.Request)
+			r.activeFinish.Store(nil)
 		}
 	}
 	r.mu.Lock()

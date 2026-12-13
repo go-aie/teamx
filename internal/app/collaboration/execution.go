@@ -19,10 +19,14 @@ import (
 // Execution is one Assignment's durable responsibility, separate from its
 // member transaction and from the original member/input execution records.
 type Execution struct {
+	liveAuthority         bool
+	liveReviewID          string
+	liveFinishID          string // display only, never present on durable snapshots
 	DeliverySubmissions   []DeliverySubmission
 	OperationNotices      []OperationNotice
 	NoticeActions         []NoticeAction
 	ScopeFailure          *ScopeFailure
+	DeliveryRecovery      *DeliveryRecovery `json:",omitempty"`
 	CodeCompletion        *CodeCompletion
 	FinalAuthorization    *FinalMergeAuthorization
 	MergePreflight        *MergeCheck `json:",omitempty"`
@@ -197,6 +201,9 @@ type Runner struct {
 	maintenanceReady  atomic.Bool
 	externallyPaused  atomic.Bool
 	admission         atomic.Pointer[executionAdmission]
+	activeFinish      atomic.Pointer[nativeWriteCall]
+	activeReview      atomic.Pointer[nativeWriteCall]
+	activeAuthority   atomic.Pointer[authorityCall]
 	mu                sync.Mutex
 	record            Execution
 	definition        Definition
@@ -334,6 +341,55 @@ func (r *Runner) Snapshot() Execution {
 	defer r.mu.Unlock()
 	return cloneExecution(r.record)
 }
+
+// codeInspection serializes native calls. Room progress may read a persisted
+// snapshot under the manager lock, so it must not take Runner.mu here.
+type nativeWriteCall struct {
+	id       string
+	revision uint64
+	ctx      context.Context
+}
+
+type authorityCall struct {
+	nativeWriteCall
+	action string
+}
+
+// PendingActionUnresolved is for status and progress only. A live heartbeat
+// does not replace the underlying business step or change write admission.
+func (e Execution) PendingActionUnresolved() bool {
+	return e.PendingID != "" && !e.liveAuthority
+}
+
+// ForDisplay annotates only matching live writes. Snapshots used
+// for admission, restart and reconciliation retain conservative pending semantics.
+func (r *Runner) ForDisplay(e Execution) Execution {
+	e.liveFinishID, e.liveReviewID, e.liveAuthority = "", "", false
+	if e.Assignment != r.assignment || r.closed.Load() || r.externallyPaused.Load() || e.Paused || e.StopRequested || e.ControlPending != "" {
+		return e
+	}
+	if call := r.activeAuthority.Load(); call != nil && call.id == e.PendingID && call.action == e.PendingAction &&
+		call.revision == e.Revision && call.ctx.Err() == nil && e.RenewalFailure == nil && e.Error == "" {
+		e.liveAuthority = true
+	}
+	if call := r.activeReview.Load(); call != nil && call.revision == e.Revision && call.ctx.Err() == nil && len(e.CodeReviews) > 0 {
+		v := e.CodeReviews[len(e.CodeReviews)-1]
+		if v.State == "pending" && v.Request.Existing == nil && v.Request.RequestID == call.id && v.Assignment == e.Assignment && v.Failure == nil {
+			e.liveReviewID = call.id
+		}
+	}
+	call := r.activeFinish.Load()
+	if call == nil || call.id != e.FinishID || call.revision != e.Revision || call.ctx.Err() != nil {
+		return e
+	}
+	f := e.FinishReceipts[call.id]
+	hostWrite := f.Basis.Actor == "service" || (f.Basis.Kind == "automatic" && f.Basis.Actor == "policy")
+	if hostWrite && f.NativeStarted && !f.Done && !f.Superseded {
+		e.liveFinishID = call.id
+	}
+	return e
+}
+
 func cloneExecution(e Execution) Execution {
 	b, _ := json.Marshal(e)
 	var c Execution

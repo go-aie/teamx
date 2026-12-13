@@ -21,7 +21,8 @@ const maxRoomOpens = 10000
 type roomRuntime struct {
 	ending                       bool // original end owner; never occupies its restore/member operation slot
 	endDone                      chan struct{}
-	collaborationMemberOperation string // owner of the current membership transaction only
+	startingWorker               MemberIdentity // Only while starting an assignment in the existing roster.
+	collaborationMemberOperation string         // owner of the current membership transaction only
 	service                      *service
 	status                       string
 	err                          string
@@ -82,6 +83,7 @@ func (m *roomManager) finishRuntimeLocked(rt *roomRuntime, err error) {
 		rt.operationCancel()
 	}
 	rt.busy, rt.resuming = false, false
+	rt.startingWorker = MemberIdentity{}
 	rt.collaborationMemberOperation = ""
 	rt.err = ""
 	if err != nil {

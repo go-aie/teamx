@@ -115,7 +115,12 @@ func TestCollaborationSubmissionWireAndOfflineHelp(t *testing.T) {
 		t.Fatal(err, string(wire))
 	}
 	help, ok := collaborationHelpText("submit_delivery")
-	for _, text := range []string{"--revision", "End the worker turn", "supersedes_delivery_id", "unknown", `"pr":{"title"`, "state=processing"} {
+	_, example, _ := strings.Cut(help, "--input - <<'JSON'\n")
+	body, _, closed := strings.Cut(example, "\nJSON\n")
+	if !closed || !json.Valid([]byte(body)) {
+		t.Fatal("missing executable stdin example")
+	}
+	for _, text := range []string{"outside the working copy", "--revision", "End the worker turn", "supersedes_delivery_id", "unknown", `"pr":{"title"`, "state=processing"} {
 		if !ok || !strings.Contains(strings.ToLower(help), strings.ToLower(text)) {
 			t.Fatal("missing guidance", text)
 		}

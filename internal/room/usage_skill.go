@@ -80,7 +80,7 @@ func (m *roomManager) serveUsageSkill(w http.ResponseWriter, r *http.Request) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := m.checkToolMemberLocked(r.Context(), toolsRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller}); err != nil {
+	if err := m.checkToolMemberAdmissionLocked(r.Context(), toolsRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller}, toolDiscoveryRead); err != nil {
 		writeAPIError(w, err)
 		return
 	}
