@@ -228,6 +228,62 @@ async function runDownloads() {
  console.log("PASS completed download matches actual file, separate grant, single-use ref, rejected cross-site/path/executable/oversize/redirect");
 }
 
+// Use the actual toolbar popup. A tab displaying control.html cannot
+// reproduce the separate popup and parent window focus states on macOS.
+async function runPopup() {
+  assert.ok(!headless, "Run --popup with a visible Chrome window");
+  const worker = ctx.serviceWorkers().find(w => w.url() === base + "worker.mjs");
+  await worker.evaluate(() => chrome.action.openPopup());
+  const cdp = await ctx.browser().newBrowserCDPSession();
+  const target = (await cdp.send("Target.getTargets")).targetInfos.find(t => t.url === base + "control.html");
+  assert.ok(target, "toolbar popup missing");
+  const {sessionId} = await cdp.send("Target.attachToTarget", {targetId:target.targetId});
+  let id = 0;
+  async function popup(expression) {
+    const command = {id:++id, method:"Runtime.evaluate", params:{expression, returnByValue:true, awaitPromise:true, userGesture:true}};
+    const response = Promise.withResolvers();
+    const listener = e => {
+      if (e.sessionId !== sessionId) return;
+      const message = JSON.parse(e.message);
+      if (message.id === command.id) response.resolve(message);
+    };
+    cdp.on("Target.receivedMessageFromTarget", listener);
+    try {
+      await cdp.send("Target.sendMessageToTarget", {sessionId, message:JSON.stringify(command)});
+      const reply = await Promise.race([response.promise, delay(5000,null,{ref:false})]);
+      assert.ok(reply?.result && !reply.result.exceptionDetails, JSON.stringify(reply));
+      return reply.result.result.value;
+    } finally {
+      cdp.off("Target.receivedMessageFromTarget", listener);
+    }
+  }
+  const pending = new Promise(resolve => service.once("connection", resolve));
+  await popup('document.querySelector("#connect").click()');
+  const socket = await Promise.race([pending, delay(4000,null,{ref:false})]);
+  assert.ok(socket, "no native popup connection");
+  try {
+    const stream = createInterface({input:socket})[Symbol.asyncIterator]();
+    socket.write(JSON.stringify({request:"fixture", site:origin, access:"write"})+"\n");
+    for (let i=0; i<50 && !await popup('document.querySelector("#site").value'); i++) await delay(50);
+    assert.equal(await popup('document.querySelector("#site").value'), origin);
+    const win = await popup("chrome.windows.getCurrent()");
+    assert.equal(await popup("document.hasFocus()"), true);
+    await popup('document.querySelector("#write").click(); document.querySelector("#approve").click()');
+    const ready = JSON.parse((await receive(stream)).value);
+    assert.equal(ready.event, "ready");
+    assert.equal(ready.site, origin);
+    assert.equal(ready.write, true);
+    socket.write(JSON.stringify({grant:ready.grant,seq:1,op:"open",url:origin+"/"})+"\n");
+    assert.equal(JSON.parse((await receive(stream)).value).ok, true);
+    const work = await worker.evaluate(async () => (await chrome.tabs.query({})).find(t => t.url?.startsWith("http://127.0.0.1:")));
+    assert.equal(work.windowId, win.id);
+    assert.equal(work.active, false);
+    console.log("PASS toolbar approval and background tab in original window", {parentFocused:win.focused});
+  } finally {
+    socket.destroy();
+  }
+}
+
 async function runHTTPS() {
   origin = "https://example.com";
   const control = ctx.pages()[0];
@@ -475,7 +531,8 @@ async function run(pid) {
 
 try {
   const pid = await install();
-  if(process.argv.includes("--timed")) await runTimed(); else if(downloads) await runDownloads(); else if(https) await runHTTPS(); else await run(pid);
+  if (process.argv.includes("--popup")) await runPopup();
+  else if(process.argv.includes("--timed")) await runTimed(); else if(downloads) await runDownloads(); else if(https) await runHTTPS(); else await run(pid);
   assert.deepEqual(errors, []);
 } finally {
   await ctx?.close();

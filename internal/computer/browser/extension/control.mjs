@@ -4,6 +4,11 @@ let grant;
 async function control(action, options = {}) {
   const expected = grant;
   const {id: windowId} = await chrome.windows.getCurrent();
+  // On macOS the toolbar popup can have focus while its owning window
+  // reports focused=false. Only attest focus for this window's own popup.
+  if (action === "start") {
+    options.focusedPopup = document.hasFocus() && chrome.extension.getViews({type:"popup", windowId}).includes(window);
+  }
   const state = await chrome.runtime.sendMessage({action, windowId, grant:expected, ...options});
   if (state.pending && (grant !== state.grant || byID("site").value !== state.pending)) {
     byID("write").checked = byID("download").checked = false;
@@ -69,7 +74,11 @@ byID("grant").onsubmit = async event => {
   const permissions = {};
   if (download) permissions.permissions = ["downloads"];
   if (site.startsWith("https:")) permissions.origins = ["https://" + new URL(site).hostname + "/*"];
-  if (Object.keys(permissions).length && !await chrome.permissions.request(permissions)) return control("stop", {grant:expected});
+  if (Object.keys(permissions).length && !await chrome.permissions.request(permissions)) return control("permissionDenied", {grant:expected});
+  // Chrome's site permission dialog may briefly retain focus after approval.
+  for (let i = 0; i < 10 && !document.hasFocus() && grant === expected; i++) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
   control("start", {site, write, download, minutes, grant:expected});
 };
 for (const action of ["pause", "resume", "stop"]) {

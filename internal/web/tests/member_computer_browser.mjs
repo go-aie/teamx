@@ -86,18 +86,16 @@ try{
   document.querySelector("#browser-confirmation").hidden=false;
  });
  await page.evaluate(async()=>{
-  const {browserAuthorizationCard}=await import("/ui/features/local-computer.mjs");
-  const card=browserAuthorizationCard(document,{seq:2},()=>({latest:true,member:{},available:true,submitted:false}),async()=>{});
-  document.querySelector("#messages").append(card.element);
-  card.refresh();
+  const {createBrowserRetry}=await import("/ui/features/local-computer.mjs");
+  createBrowserRetry(id=>document.getElementById(id),()=>({id:"test",seq:2,available:true}),async()=>{})();
  });
- const retryCard=page.locator(".browser-authorization-card");
+ const retry=page.locator("#compose #browser-retry");
  const notice=page.locator("#browser-confirmation");
  await notice.locator("img").evaluate(img=>img.decode());
  for(const width of [1100,390]){
   await page.setViewportSize({width,height:844});
-  await retryCard.screenshot({path:resolve(output,"retry-"+width+".png")});
-  assert.ok(await retryCard.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
+  await retry.screenshot({path:resolve(output,"retry-"+width+".png")});
+  assert.ok(await retry.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
   const help=notice.locator("summary");
   await notice.screenshot({path:resolve(output,"notice-"+width+".png")});
   await help.click();
@@ -106,9 +104,9 @@ try{
   await help.press("Enter");
   assert.doesNotMatch(await notice.innerText(),/拼图图标/);
  }
- await retryCard.getByRole("button",{name:"重新申请授权"}).click();
- await retryCard.getByText("已请求重试").waitFor();
- assert.equal(await retryCard.getByRole("button").count(),0);
+ await retry.getByRole("button",{name:"重新申请浏览器授权"}).click();
+ await retry.getByText("已请求重试").waitFor();
+ assert.equal(await retry.getByRole("button").count(),0);
  await page.setViewportSize({width:1100,height:900});
  await page.reload();
  await page.evaluate(async()=>{

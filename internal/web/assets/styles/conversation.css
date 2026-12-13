@@ -760,6 +760,9 @@ textarea::placeholder {
 .compose-hint { display:none; }
 .compose-notices { grid-column:1 / -1; grid-row:1; }
 .compose .reply-context { margin:0 0 4px; }
+#browser-retry { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin-bottom:4px; color:var(--muted); font-size:var(--font-small); }
+#browser-retry-button { color:var(--accent); }
+@media (max-width:480px) { #browser-retry-button { min-height:40px; } }
 #browser-confirmation { padding:8px 12px; margin-bottom:4px; border-radius:12px; background:var(--soft); color:var(--accent); font-size:var(--font-small); line-height:1.5; }
 #browser-confirmation strong { white-space:nowrap; font-weight:600; }
 .extension-mark { display:inline-block; position:relative; vertical-align:middle; margin-right:8px; }

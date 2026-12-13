@@ -175,53 +175,45 @@ export function renderBrowserSetup(local, button, status) {
 
 // The Room owns the source and retry receipt. A successful send only asks
 // the Agent to retry. The live browser_confirming signal owns Chrome consent.
-export function browserAuthorizationCard(document, message, readState, retry) {
-  const element = document.createElement("section");
-  element.id = "message-" + message.seq;
-  element.className = "browser-authorization-card";
-  const copy = document.createElement("div");
-  const title = document.createElement("strong");
-  title.textContent = "浏览器授权未完成";
-  const detail = document.createElement("p");
-  detail.textContent = "本次请求已结束，网页未打开。";
-  copy.append(title, detail);
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "secondary-button button-compact";
-  button.textContent = "重新申请授权";
-  button.hidden = true;
-  const feedback = document.createElement("span");
-  feedback.setAttribute("role", "status");
-  element.append(copy, button, feedback);
-  let pending = false, sent = false, expired = false, error = "";
+export function createBrowserRetry($, readState, retry) {
+  const button = $("browser-retry-button"), feedback = $("browser-retry-status");
+  let attempt;
 
   function refresh() {
-    const {latest, member, available, submitted} = readState();
-    sent ||= submitted;
-    button.hidden = !latest || !member || sent || expired;
-    button.disabled = button.hidden || pending || !available || !!member?.execution?.active ||
-      !!member?.browser_confirming || member?.status === "running";
-    button.textContent = pending ? "正在申请…" : "重新申请授权";
-    feedback.textContent = sent ? "已请求重试" : latest ? error : "";
-    feedback.hidden = !feedback.textContent;
+    const state = readState();
+    if (!state) {
+      attempt = undefined;
+      $("browser-retry").hidden = button.hidden = true;
+      feedback.textContent = "";
+      return;
+    }
+    if (attempt?.id !== state.id) attempt = {id:state.id};
+    $("browser-retry").hidden = false;
+    button.hidden = !!attempt.sent || !!attempt.expired;
+    button.disabled = button.hidden || !!attempt.pending || !state.available;
+    button.textContent = attempt.pending ? "正在申请…" : "重新申请浏览器授权";
+    feedback.textContent = attempt.sent ? "已请求重试" : attempt.error || "";
+    return state;
   }
 
   button.addEventListener("click", async () => {
-    refresh();
-    if (pending || button.hidden || button.disabled) return;
-    pending = true;
-    error = "";
+    const state = refresh();
+    if (!state || button.disabled) return;
+    // A reply may arrive after switching conversations or receiving a new request.
+    const active = attempt;
+    active.pending = true;
+    active.error = "";
     refresh();
     try {
-      await retry();
-      sent = true;
+      await retry(state.seq);
+      active.sent = true;
     } catch (e) {
-      expired = ["conflict", "identity", "request"].includes(e.code);
-      error = expired ? "此请求已失效，请查看最新消息。" : "未确认是否送达，可再次点击重试。";
+      active.expired = ["conflict", "identity", "request"].includes(e.code);
+      active.error = active.expired ? "此请求已失效，请查看最新消息。" : "未确认是否送达，可再次点击重试。";
     } finally {
-      pending = false;
-      refresh();
+      active.pending = false;
+      if (attempt === active) refresh();
     }
   });
-  return {element, refresh};
+  return refresh;
 }

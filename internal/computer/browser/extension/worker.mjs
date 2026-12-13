@@ -108,7 +108,7 @@ async function receive(port, message) {
   } catch { if (current?.port === port) stop(current); }
 }
 
-async function control({action, site, write, download, windowId, grant, minutes}) {
+async function control({action, site, write, download, windowId, grant, minutes, focusedPopup}, sender) {
   if (action === "connect" && !current) {
     const port = chrome.runtime.connectNative(host);
     current = newTurn(port,windowId);
@@ -119,12 +119,22 @@ async function control({action, site, write, download, windowId, grant, minutes}
     port.onMessage.addListener(message => receive(port, message));
   } else if (action !== "status" && grant !== current?.grant) {
     return status();
+  } else if (action === "permissionDenied" && current?.pending) {
+    stop(current, "Chrome 未授予所需权限，网页未打开。");
   } else if (action === "start" && current?.pending && current.pending === site) {
     const turn = current;
     const win = await chrome.windows.get(windowId);
-    if (win.incognito || win.type !== "normal" || !win.focused || turn.windowId !== windowId ||
-        !await chrome.permissions.contains(permission(site)) || turn !== current || turn.site) {
-      stop(turn);
+    let failure;
+    if (win.incognito || win.type !== "normal" || turn.windowId !== windowId) {
+      failure = "授权窗口不匹配，请在原来的普通窗口重新申请。";
+    } else if (!win.focused && (sender.tab || focusedPopup !== true)) {
+      failure = "授权窗口已失去焦点，请回到原窗口重新申请。";
+    } else if (!await chrome.permissions.contains(permission(site))) {
+      failure = "Chrome 未授予该站点的访问权限，网页未打开。";
+    }
+    if (turn !== current || turn.site) return status();
+    if (failure) {
+      stop(turn, failure);
       return status();
     }
     Object.assign(turn, {site, pending:undefined, write:write === true, download:turn.allowDownloads && download === true});
@@ -154,7 +164,7 @@ async function control({action, site, write, download, windowId, grant, minutes}
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL("control.html")) return;
   reportPresence();
-  control(message).then(reply, () => reply({reason: "请重新连接并核对窗口和站点权限。"}));
+  control(message, sender).then(reply, () => reply({reason: "请重新连接并核对窗口和站点权限。"}));
   return true;
 });
 
