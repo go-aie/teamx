@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TeamX",
-  "version": "0.6.3",
+  "version": "0.6.5",
   "minimum_chrome_version": "126",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5ecNIIi1A2YDLjlY+ke49zGLKZEwk8d9YTLbgM4gkd5fXvErJ/d8iPuVTbUng2JcX9J9dAFovLuV3kHQxnoHHpMnFHABGB0bGZmDCNYjVxHeFKRMUwVFAch/vXmRyTE3r9Vr4YZ8DDyjcIaRNpiMWu9SVoBUsHfR/I3EWPRg9K/kMx/VaDfzhYrlLUxxQXTHabq6Chdrq5Oo60c7GGaIF6uxE3oQS0J90MyALB1WblE47eGTDKJwrPlpzL9kTczHQhEaFgVB04tdL2e3gLDwvQBUY6pVB1T85wWHcoVyJ+VpOJgPUorA0mrIy+4+suBdRtk/Z0biwLiADMRHaNoctQIDAQAB",
   "permissions": [

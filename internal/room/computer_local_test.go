@@ -616,6 +616,19 @@ func TestComputerBrowserOnlySession(t *testing.T) {
 	if len(fake.calls) != 0 {
 		t.Fatal("offline dispatch")
 	}
+	for reason, message := range map[string]string{
+		"browser_paused": "handed to the user",
+		"turn_closed":    "No tab can be resumed",
+	} {
+		fake.grant.Reason = reason
+		for _, tool := range []string{"browser_open", "computer_status"} {
+			out := f.request(t, f.token, reason+"-"+tool, "tools/call", tool, map[string]any{})
+			if !strings.Contains(string(out["result"]), message) || len(fake.calls) != 0 {
+				t.Fatal(out)
+			}
+		}
+	}
+	fake.grant.Reason = ""
 	fake.grant.Available = true
 	f.request(t, f.token, "open", "tools/call", "browser_open", map[string]any{"url": "https://example.org/"})
 	if len(fake.calls) != 1 {

@@ -353,7 +353,7 @@ func (t *Turn) Call(parent context.Context, q computer.Call) (json.RawMessage, e
 	}
 	if t.tab != nil && t.tab.Paused() {
 		t.cancel()
-		return nil, computer.Refuse(computer.Disabled, "Browser is under human control; stop this attempt without switching tools")
+		return nil, computer.Refuse(computer.Disabled, browser.PausedMessage)
 	}
 	budget := 90 * time.Second
 	if q.Tool == "browser_open" {

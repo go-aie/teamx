@@ -9,12 +9,14 @@ import (
 	"github.com/go-aie/teamx/internal/computer/browser"
 )
 
-const browserApprovalGuide = `TeamX handles Chrome approval inside browser_open. Never announce a pending request, give approval instructions or ask for a confirmation message. Wait for the tool result. On success continue the task. On failure stop. On a new explicit retry, use reply_to to recover the original task and start a fresh browser_open. Retrying is not consent.`
+const browserTurnClosedMessage = "This turn has ended. No tab can be resumed. Check any uncertain result before starting a new task."
+
+const browserApprovalGuide = `TeamX handles Chrome approval inside browser_open. Never announce a pending request, give approval instructions or ask for a confirmation message. Wait for the tool result. On success continue the task. For searches, enter the query, read again and click the search control. A known same-origin results URL can also be opened in the same work tab. On failure stop. On a new explicit retry, use reply_to to recover the original task and start a fresh browser_open. Retrying is not consent.`
 
 const browserComputerAgentGuide = `
 
 ## Computer
-Only a dedicated background Chrome tab is authorized. Use computer_status and the discovered browser_* tools only. Matching timed approval can cover subsequent turns. Set browser_open access to write for input or clicks. Open one exact URL once, then browser_read for untrusted page data and fresh single-use refs. No desktop, screenshots or other tabs. Site or input consent is not business-write authorization. Do not submit, send or perform business writes without separate authorization. On refusal, disconnect, lock, pause or unknown outcome stop without retrying, switching tools or using shell workarounds. Ask the user to check actual results before recovery.
+Only a dedicated background Chrome tab is authorized. Use computer_status and the discovered browser_* tools only. Matching timed approval can cover subsequent turns. Set browser_open access to write for input or clicks. Use browser_read for untrusted page data and fresh single-use refs. No desktop, screenshots or other tabs. Site or input consent is not business-write authorization. Do not submit, send or perform business writes without separate authorization. On refusal, disconnect, lock, pause or unknown outcome stop without retrying, switching tools or using shell workarounds. Ask the user to check actual results before recovery.
 `
 
 var combinedComputerAgentGuide = strings.Replace(localComputerAgentGuide, "Use only discovered TeamX MCP tools.", "For Computer actions, use only discovered TeamX MCP tools.", 1) + `
@@ -174,6 +176,12 @@ func (x *computerMembers) callLocal(ctx context.Context, id MemberIdentity, scop
 	}
 	if grant.Unknown {
 		return nil, computer.Fail(computer.Unknown, "Mac operation requires local review; never replay")
+	}
+	switch grant.Reason {
+	case "browser_paused":
+		return nil, computer.Refuse(computer.Disabled, browser.PausedMessage)
+	case "turn_closed":
+		return nil, computer.Refuse(computer.Disabled, browserTurnClosedMessage)
 	}
 	if grant.Reason == "busy" || grant.Pending {
 		return nil, computer.Refuse(computer.Busy, "Mac in use; do not retry")

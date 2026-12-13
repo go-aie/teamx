@@ -26,7 +26,7 @@ func TestComputerBrowserReceipts(t *testing.T) {
 		}
 		return
 	}
-	for _, mode := range []string{"invalid", "timeout", "deny", "stop", "disconnect", "unknown", "readonly", "locked"} {
+	for _, mode := range []string{"invalid", "timeout", "deny", "stop", "disconnect", "unknown", "readonly", "locked", "navigate", "escalate"} {
 		t.Run(mode, func(t *testing.T) {
 			dir, err := os.MkdirTemp("/tmp", "worktab-")
 			if err != nil {
@@ -96,7 +96,7 @@ func TestComputerBrowserReceipts(t *testing.T) {
 				}
 				return
 			}
-			if err = out.Encode(map[string]any{"event": "ready", "grant": strings.Repeat("a", 36), "site": req["site"], "write": mode != "readonly"}); err != nil {
+			if err = out.Encode(map[string]any{"event": "ready", "grant": strings.Repeat("a", 36), "site": req["site"], "write": mode != "readonly" && mode != "escalate"}); err != nil {
 				t.Fatal(err)
 			}
 			if in.Decode(&req) != nil || req["op"] != "open" {
@@ -124,6 +124,39 @@ func TestComputerBrowserReceipts(t *testing.T) {
 			}
 			q.Tool, q.ID, q.Arguments = "browser_input", "write", json.RawMessage(`{"ref":"a","text":"private"}`)
 			switch mode {
+			case "navigate", "escalate":
+				if mode == "navigate" {
+					for i, tool := range []string{"browser_read", "browser_open"} {
+						q.ID, q.Tool, q.Arguments = tool, tool, json.RawMessage(`{}`)
+						if tool == "browser_open" {
+							q.Arguments = json.RawMessage(`{"url":"https://example.org/results?q=Go"}`)
+						}
+						go func() {
+							raw, err := turn.Call(ctx, q)
+							if tool == "browser_read" && !strings.Contains(string(raw), "No supported controls") {
+								t.Errorf("missing guidance: %s", raw)
+							}
+							results <- err
+						}()
+						if in.Decode(&req) != nil || req["op"] != strings.TrimPrefix(tool, "browser_") {
+							t.Fatal(req)
+						}
+						if err = out.Encode(map[string]any{"seq": i + 2, "ok": true, "controls": []any{}}); err != nil {
+							t.Fatal(err)
+						}
+						if err = <-results; err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				q.Tool, q.ID = "browser_open", "refuse"
+				q.Arguments = json.RawMessage(`{"url":"https://example.org:8443/"}`)
+				if mode == "escalate" {
+					q.Arguments = json.RawMessage(`{"url":"https://example.org/results","access":"write"}`)
+				}
+				if _, err = turn.Call(ctx, q); !computer.Is(err, computer.Disabled) || len(prompts) != 2 {
+					t.Fatal(err, prompts)
+				}
 			case "readonly":
 				if _, err = turn.Call(ctx, q); !computer.Is(err, computer.Disabled) {
 					t.Fatal(err)

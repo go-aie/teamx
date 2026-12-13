@@ -5208,9 +5208,9 @@ test("browser retry is a single task-bound request, preserves the draft and expi
   const ui = await launch(api);
   const event = ui.el("messages").children.find(c => c.id === "message-2");
   assert.equal(event.className,"room-event");
-  assert.equal(event.textContent,"浏览器授权未完成，网页未打开。");
-  assert.equal(event.querySelectorAll("button").length,0);
-  const button = () => ui.el("browser-retry-button");
+  assert.equal(event.textContent,"浏览器授权未完成");
+  const button = () => event.querySelectorAll("button")[0];
+  assert.equal(button().textContent,"重新申请授权");
   await ui.draft("保留草稿");
   assert.equal(button().hidden,false);
   assert.equal(button().disabled,false);
@@ -5223,12 +5223,13 @@ test("browser retry is a single task-bound request, preserves the draft and expi
   assert.equal(sends[0].data.text,undefined);
   release(); await pending; await settle();
   assert.equal(ui.el("message-input").value,"保留草稿");
-  assert.equal(button().hidden,true);
-  assert.equal(ui.el("browser-retry").hidden,true);
+  assert.equal(button(),undefined);
   history.push(closed(4)); await ui.refresh();
-  assert.equal(button().hidden,false);
+  const latest = ui.el("messages").children.find(c => c.id === "message-4");
+  assert.equal(latest.querySelectorAll("button")[0].hidden,false);
+  assert.equal(button(),undefined);
   history.push({...message(5,"其他任务"),author:human}); await ui.refresh();
-  assert.equal(button().hidden,true);
+  assert.equal(latest.querySelectorAll("button").length,0);
 });
 
 test("browser retry reconciles lost receipts and stays in its original conversation", async () => {
@@ -5252,13 +5253,13 @@ test("browser retry reconciles lost receipts and stays in its original conversat
   };
   const ui = await launch(api);
   await ui.select("A");
-  const button = ui.el("browser-retry-button");
+  const retry = () => ui.el("messages").children.find(c => c.id === "message-2")?.querySelectorAll("button")[0];
+  const button = retry();
   const pending = button.emit("click");
   await ui.select("B");
   release(); await pending; await settle();
-  assert.equal(ui.el("browser-retry").hidden,true);
+  assert.equal(retry(),undefined);
   await ui.select("A"); await ui.refresh();
-  assert.equal(ui.el("browser-retry").hidden,true);
-  assert.equal(button.hidden,true);
+  assert.equal(retry(),undefined);
   assert.deepEqual(api.calls.filter(c=>c.path==="/v1/send").map(c=>c.data.room_id),["A"]);
 });

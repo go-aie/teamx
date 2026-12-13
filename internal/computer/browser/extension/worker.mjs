@@ -185,7 +185,8 @@ chrome.tabs.onCreated.addListener(tab => {
 });
 chrome.tabs.onUpdated.addListener((id, change) => {
   if (current?.tabId !== id) return;
-  if ((change.url && change.url !== current.url) || change.discarded ||
+  if (change.url && change.url !== current.url) return stop(current, "工作页跳转到了预期之外的地址，已停止。请核对页面。");
+  if (change.discarded ||
       (current.documentId && change.status === "loading")) stop(current);
 });
 
@@ -202,14 +203,24 @@ async function verify(turn) {
 
 async function open(turn, url) {
   check(turn);
-  const tab = await chrome.tabs.create({windowId: turn.windowId, index: 2147483647, active: false, url});
-  if (tab.active || tab.windowId !== turn.windowId || !Number.isInteger(tab.id)) throw Error();
-  turn.tabId = tab.id;
-  turn.url = url;
+  if (turn.tabId === undefined) {
+    const tab = await chrome.tabs.create({windowId: turn.windowId, index: 2147483647, active: false, url});
+    if (tab.active || tab.windowId !== turn.windowId || !Number.isInteger(tab.id)) throw Error();
+    turn.tabId = tab.id;
+    turn.url = url;
+  } else {
+    await verify(turn);
+    // Only a requested exact navigation may replace the pinned document.
+    // The update listener continues to reject redirects and unsolicited loads.
+    turn.refs.clear();
+    turn.documentId = undefined;
+    turn.url = url;
+    await chrome.tabs.update(turn.tabId, {url});
+  }
   for (let i = 0; i < 150; i++) {
     check(turn);
-    const page = await chrome.tabs.get(tab.id);
-    if (page.status === "complete" && !page.pendingUrl) return;
+    const page = await chrome.tabs.get(turn.tabId);
+    if (page.status === "complete" && !page.pendingUrl && page.url === url) return;
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   throw Error();
@@ -219,8 +230,9 @@ async function execute(turn, {op, url, ref, text}) {
   if (!await chrome.permissions.contains(permission(turn.site))) throw Error();
   if (op === "open") {
     const target = URL.parse(url);
-    if (turn.tabId !== undefined || !target || target.origin !== turn.site ||
+    if (!target || target.origin !== turn.site || target.protocol !== new URL(turn.site).protocol ||
         target.username || target.password) return {error: "denied"};
+    if (turn.tabId !== undefined && (!turn.documentId || target.href === turn.url)) return {error:"denied"};
     await open(turn, target.href);
   } else if (!turn.documentId) {
     return {error: "not_open"};
@@ -240,6 +252,9 @@ async function execute(turn, {op, url, ref, text}) {
       (turn.documentId && turn.documentId !== frame.documentId)) throw Error();
   turn.documentId = frame.documentId;
   await verify(turn);
+  if (op === "click" && frame.result.navigate) {
+    return execute(turn, {op:"open", url:frame.result.navigate});
+  }
   for (const element of frame.result.controls || []) turn.refs.add(element.ref);
   if (op === "download" && frame.result.ok) return downloadFile(turn, frame.result.download);
  return frame.result;

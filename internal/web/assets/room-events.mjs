@@ -4,7 +4,7 @@ export function roomEventDisplayText(message) {
   const text = message.text;
   const event = message.event;
   if (message.type === "event" && event?.event_type === "browser_authorization_closed") {
-    return "浏览器授权未完成，网页未打开。";
+    return "浏览器授权未完成";
   }
   if (message.type !== "event" || event?.event_type !== "calendar_due" || !event.operation_id) return text;
 

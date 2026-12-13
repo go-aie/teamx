@@ -239,6 +239,12 @@ func (h *mcpHTTP) serveComputerMCP(w http.ResponseWriter, r *http.Request) bool 
 			}
 			e.mu.Unlock()
 		}
+		switch status["reason"] {
+		case "browser_paused":
+			status["message"] = browser.PausedMessage
+		case "turn_closed":
+			status["message"] = browserTurnClosedMessage
+		}
 		text, _ := json.Marshal(status)
 		result, _ := json.Marshal(map[string]any{"content": []any{map[string]string{"type": "text", "text": string(text)}}})
 		reply(result, nil)

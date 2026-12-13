@@ -1,9 +1,9 @@
 const reasons = {
   browser_install:"请安装 Chrome 扩展并在私聊中选择仅浏览器。",
-  browser_waiting:"等待网页任务。需要授权时，请在 Chrome 的「TeamX」扩展中确认。",
+  browser_waiting:"等待网页任务。当前没有可恢复的工作页。",
   browser_confirming:"等待浏览器授权",
   browser_closed:"上次浏览器授权未完成，请求已结束。",
-  browser_paused:"你已接手。请在 Chrome 扩展中归还，归还后需重新读取页面。",
+  browser_paused:"你已接手 Chrome。仅在本回合内可归还，回合结束后需重新发起任务。",
   browser_running:"工作页正在操作，可在扩展中接手或停止。",
   disabled:"访问已关闭。启用后请在私聊成员档案中选择这台 Mac。",
   invalid:"授权记录异常，已暂停访问。请检查这台 Mac 的 TeamX 配置。",
@@ -175,45 +175,47 @@ export function renderBrowserSetup(local, button, status) {
 
 // The Room owns the source and retry receipt. A successful send only asks
 // the Agent to retry. The live browser_confirming signal owns Chrome consent.
-export function createBrowserRetry($, readState, retry) {
-  const button = $("browser-retry-button"), feedback = $("browser-retry-status");
-  let attempt;
+export function createBrowserRetry(document, readState, retry) {
+  let active;
 
   function refresh() {
     const state = readState();
-    if (!state) {
-      attempt = undefined;
-      $("browser-retry").hidden = button.hidden = true;
-      feedback.textContent = "";
-      return;
+    if (active && active.element !== state?.element) {
+      active.button.remove();
+      active.feedback.remove();
+      active = undefined;
     }
-    if (attempt?.id !== state.id) attempt = {id:state.id};
-    $("browser-retry").hidden = false;
-    button.hidden = !!attempt.sent || !!attempt.expired;
-    button.disabled = button.hidden || !!attempt.pending || !state.available;
-    button.textContent = attempt.pending ? "正在申请…" : "重新申请浏览器授权";
-    feedback.textContent = attempt.sent ? "已请求重试" : attempt.error || "";
-    return state;
+    if (!state) return;
+    if (!active) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "browser-retry";
+      const feedback = document.createElement("span");
+      feedback.setAttribute("role", "status");
+      state.element.append(button, feedback);
+      const attempt = {element:state.element, button, feedback};
+      active = attempt;
+      button.addEventListener("click", async () => {
+        refresh();
+        if (active !== attempt || button.disabled) return;
+        attempt.pending = true;
+        feedback.textContent = "";
+        refresh();
+        try {
+          await retry(state.seq);
+          attempt.sent = true;
+        } catch (e) {
+          attempt.expired = ["conflict", "identity", "request"].includes(e.code);
+          feedback.textContent = attempt.expired ? "此请求已失效，请查看最新消息。" : "未确认是否送达，可再次点击重试。";
+        } finally {
+          attempt.pending = false;
+          if (active === attempt) refresh();
+        }
+      });
+    }
+    active.button.hidden = !!active.sent || !!active.expired;
+    active.button.disabled = active.button.hidden || !!active.pending || !state.available;
+    active.button.textContent = active.pending ? "正在申请…" : "重新申请授权";
   }
-
-  button.addEventListener("click", async () => {
-    const state = refresh();
-    if (!state || button.disabled) return;
-    // A reply may arrive after switching conversations or receiving a new request.
-    const active = attempt;
-    active.pending = true;
-    active.error = "";
-    refresh();
-    try {
-      await retry(state.seq);
-      active.sent = true;
-    } catch (e) {
-      active.expired = ["conflict", "identity", "request"].includes(e.code);
-      active.error = active.expired ? "此请求已失效，请查看最新消息。" : "未确认是否送达，可再次点击重试。";
-    } finally {
-      active.pending = false;
-      if (attempt === active) refresh();
-    }
-  });
   return refresh;
 }

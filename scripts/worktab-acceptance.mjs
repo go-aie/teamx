@@ -18,6 +18,8 @@ const base = "chrome-extension://" + id + "/";
 const downloads = process.argv.includes("--downloads");
 const createdDownloads = [];
 const headless = process.argv.includes("--headless");
+const baiduFixture = process.argv.includes("--baidu-fixture");
+const baidu = baiduFixture || process.argv.includes("--baidu");
 const https = process.argv.includes("--https");
 const manual = process.argv.includes("--manual-install");
 assert.ok(!(manual && headless));
@@ -30,6 +32,13 @@ const site = http.createServer((req, res) => {
   if (downloads && req.url === "/huge.txt") return res.end("x".repeat(5*1024*1024+1));
   if (downloads && req.url === "/download") return res.end(`<h1>Download fixture</h1><a download="fixture.txt" href="/file.txt">download file</a><a download="huge.txt" href="/huge.txt">oversized</a><a download="escape.txt" href="${app}">outside</a><a download="../escape.txt" href="/file.txt">path escape</a><a download="run.sh" href="/file.txt">executable</a><a download="redirect.txt" href="/redirect">redirect</a><a download="slow.txt" href="/slow.txt">slow download</a>`);
 
+  if (req.url === "/search-form") {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    return res.end(`<form action="/results"><input name="wd" autocomplete="on"><input name="q" autocomplete="username">
+      <input type="hidden" name="token" value="secret"><input type="submit" value="搜索">
+      <button formaction="${app}">outside</button><button formmethod="post">post</button></form>`);
+  }
+  if (req.url.startsWith("/results?")) return res.writeHead(200, {"Content-Type":"text/html"}).end("<h3>Search result</h3>");
   if (req.url === "/redirect") {
     res.writeHead(302, {Location: app});
     return res.end();
@@ -68,10 +77,12 @@ except BlockingIOError: print("connected")`, join(root,"status-v3.lock")]);
 }
 
 async function install() {
-  if (downloads && headless) {
+  if ((downloads && headless) || baidu) {
     const copy = join(root,"extension");await cp(extension,copy,{recursive:true});extension=copy;
     const manifest=JSON.parse(await readFile(join(copy,"manifest.json"),"utf8"));
-    manifest.permissions.push("downloads");delete manifest.optional_permissions;
+    if (baidu) manifest.host_permissions.push("https://www.baidu.com/*");
+    else manifest.permissions.push("downloads");
+    if (downloads) delete manifest.optional_permissions;
     await writeFile(join(copy,"manifest.json"),JSON.stringify(manifest));
   }
   const profile = join(root, "profile");
@@ -115,7 +126,7 @@ async function install() {
 }
 
 async function receive(stream) {
-  const timeout = AbortSignal.timeout(5000);
+  const timeout = AbortSignal.timeout(11000);
   return Promise.race([stream.next(), new Promise((_, reject) =>
     timeout.addEventListener("abort", () => reject(Error("native message timeout"))))]);
 }
@@ -129,7 +140,11 @@ async function connect(control, write, download = false, minutes = 0) {
   const socket = await Promise.race([pending, delay(4000, null, {ref:false})]);
   assert.ok(socket, "no native connection: " + await control.locator("#status").innerText());
   const stream = createInterface({input: socket})[Symbol.asyncIterator]();
-  const next = async () => JSON.parse((await receive(stream)).value);
+  const next = async () => {
+    const reply = await receive(stream);
+    assert.ok(!reply.done, "Chrome work tab disconnected before receipt");
+    return JSON.parse(reply.value);
+  };
   socket.write(JSON.stringify({request:"fixture A\nspace A",site:origin, identity:"membership-A",minutes})+"\n");
   await control.locator("#duration").waitFor();
   await control.waitForFunction(async () => await chrome.action.getBadgeText({}) === "!", null, {timeout:5000});
@@ -284,6 +299,59 @@ async function runPopup() {
   }
 }
 
+async function runBaidu() {
+  origin = "https://www.baidu.com";
+  if (baiduFixture) {
+    console.log("Offline Baidu fixture, no live search");
+    await ctx.route(origin + "/**", route => {
+      const path = new URL(route.request().url()).pathname;
+      return route.fulfill({contentType:"text/html; charset=utf-8", body:path === "/"
+        ? `<textarea id="chat-textarea" autocomplete="off"></textarea>
+           <button id="chat-submit-button">百度一下</button>
+           <form hidden action="/s"><input name="wd"><input type="submit"></form>`
+        : '<div id="content_left"><h3>Go fixture result</h3></div>'});
+    });
+  }
+  const control = ctx.pages()[0];
+  await control.goto(base + "control.html");
+  const turn = await connect(control, true);
+  const query = "Go 语言";
+  assert.ok((await turn.call("open", {url:origin+"/"})).ok);
+  const page = ctx.pages().find(p => p.url() === origin + "/");
+  assert.ok(page);
+  page.on("framenavigated", frame => {
+    if (frame === page.mainFrame()) console.log("Navigation", new URL(frame.url()).origin);
+  });
+  const first = await turn.call("read");
+  const input = first.controls.find(c => c.action === "input" && /百度搜索|wd/.test(c.label));
+  assert.ok(input, JSON.stringify(first.controls));
+  console.log("PASS Baidu search input", input.label);
+  await delay(1200);
+  assert.deepEqual(await turn.call("input", {ref:input.ref, text:query}), {ok:true});
+  const search = await turn.call("read");
+  const submit = search.controls.find(c => c.action === "click" && c.label.trim() === "百度一下");
+  assert.ok(submit, JSON.stringify(search.controls));
+  console.log("PASS Baidu query entered and submit available");
+  await delay(1200);
+  const requested = page.waitForRequest(req => {
+    const url = new URL(req.url());
+    return req.isNavigationRequest() && url.origin === origin && url.pathname === "/s"
+      && url.searchParams.get("wd") === query;
+  }, {timeout:5000});
+  const [, receipt] = await Promise.all([
+    requested.then(() => console.log("PASS Baidu search navigation requested")),
+    turn.call("click", {ref:submit.ref}),
+  ]);
+  assert.deepEqual(receipt, {ok:true});
+  const result = await turn.call("read");
+  assert.equal(new URL(page.url()).searchParams.get("wd"), query);
+  const headings = await page.locator("#content_left h3").allInnerTexts();
+  assert.ok(result.lines.some(line => /Go/i.test(line) && headings.includes(line)));
+  console.log("PASS Baidu search result matches independent Chrome observation");
+  await control.locator("#stop").click();
+  await turn.ended();
+}
+
 async function runHTTPS() {
   origin = "https://example.com";
   const control = ctx.pages()[0];
@@ -419,7 +487,26 @@ async function run(pid) {
     assert.deepEqual(await peer.call("input", {ref:await observe(peer, "input"), text:"never", ...target}), {error:"denied"});
   }
   assert.equal(await peer.page.locator("input").first().inputValue(), "");
-  assert.deepEqual(await peer.call("open", {url:origin + "/other"}), {error:"denied"});
+  assert.deepEqual(await peer.call("open", {url:app}), {error:"denied"});
+  assert.deepEqual(await peer.call("open", {url:origin + "/search-form"}), {ok:true});
+  const first = await peer.call("read");
+  assert.deepEqual(first.controls.map(c=>c.action), ["input"]);
+  await peer.page.evaluate(() => document.body.append("updated suggestions"));
+  const query = "成都天气 & test";
+  assert.ok((await peer.call("input", {ref:first.controls[0].ref,text:query})).ok);
+  const changed = await peer.call("read");
+  await peer.page.evaluate(() => document.forms[0].action = "/changed");
+  assert.deepEqual(await peer.call("click", {ref:changed.controls[1].ref}), {error:"observe_again"});
+  await peer.page.evaluate(() => document.forms[0].action = "/results");
+  const search = await peer.call("read");
+  assert.deepEqual(search.controls.map(c=>c.label), ["wd","搜索"]);
+  await peer.page.evaluate(() => document.body.append("more suggestions"));
+  assert.ok((await peer.call("click", {ref:search.controls[1].ref})).ok);
+  assert.equal(peer.page.url(), origin+"/results?"+new URLSearchParams({wd:query}));
+  assert.deepEqual((await peer.call("read")).lines, ["Search result"]);
+  assert.deepEqual(await peer.call("click",{ref:search.controls[1].ref}),{error:"observe_again"});
+  assert.ok((await peer.call("open",{url:origin+"/work"})).ok);
+  console.log("PASS same-origin search, query only, stale refs and cross-origin refusal");
   const stale = await observe(peer, "input");
   await peer.page.evaluate(() => {
     const node = document.querySelector("input");
@@ -531,7 +618,8 @@ async function run(pid) {
 
 try {
   const pid = await install();
-  if (process.argv.includes("--popup")) await runPopup();
+  if (baidu) await runBaidu();
+  else if (process.argv.includes("--popup")) await runPopup();
   else if(process.argv.includes("--timed")) await runTimed(); else if(downloads) await runDownloads(); else if(https) await runHTTPS(); else await run(pid);
   assert.deepEqual(errors, []);
 } finally {

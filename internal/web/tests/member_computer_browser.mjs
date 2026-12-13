@@ -87,9 +87,14 @@ try{
  });
  await page.evaluate(async()=>{
   const {createBrowserRetry}=await import("/ui/features/local-computer.mjs");
-  createBrowserRetry(id=>document.getElementById(id),()=>({id:"test",seq:2,available:true}),async()=>{})();
+  const {roomEventDisplayText}=await import("/ui/room-events.mjs");
+  const element=document.createElement("div");
+  element.className="room-event";
+  element.textContent=roomEventDisplayText({type:"event",event:{event_type:"browser_authorization_closed"}});
+  document.querySelector("#messages").append(element);
+  createBrowserRetry(document,()=>({element,seq:2,available:true}),async()=>{})();
  });
- const retry=page.locator("#compose #browser-retry");
+ const retry=page.locator("#messages .room-event");
  const notice=page.locator("#browser-confirmation");
  await notice.locator("img").evaluate(img=>img.decode());
  for(const width of [1100,390]){
@@ -104,8 +109,8 @@ try{
   await help.press("Enter");
   assert.doesNotMatch(await notice.innerText(),/拼图图标/);
  }
- await retry.getByRole("button",{name:"重新申请浏览器授权"}).click();
- await retry.getByText("已请求重试").waitFor();
+ await retry.getByRole("button",{name:"重新申请授权"}).click();
+ await retry.locator("button").waitFor({state:"hidden"});
  assert.equal(await retry.getByRole("button").count(),0);
  await page.setViewportSize({width:1100,height:900});
  await page.reload();

@@ -351,15 +351,16 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     }
   }
 
-  const refreshBrowserRetry = createBrowserRetry($, () => {
+  const refreshBrowserRetry = createBrowserRetry(document, () => {
     const message = state.messages.get(messageOrder.at(-1));
     const event = message?.event;
     if (message?.type !== "event" || event?.event_type !== "browser_authorization_closed" ||
         !roomsUI.isDirect() || !state.info || state.messagePreview || !(event.source_seq > state.clearedThrough)) return;
     const member = state.members.find(m => m.membership_id === event.browser_membership_id);
-    if (!member || member.browser_confirming) return;
+    const element = messageNodes.get(message.seq)?.element;
+    if (!element || !member || member.browser_confirming) return;
     return {
-      id:event.event_id, seq:message.seq,
+      element, seq:message.seq,
       available:state.connected && !state.authenticationUnavailable && !discussionBusy() &&
         !state.draft.pending && !state.draft.sending && !member.execution?.active && member.status !== "running"
     };
