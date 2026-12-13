@@ -11,10 +11,10 @@ import (
 	"syscall"
 )
 
-// The status port has no access to the task socket. Chrome closes stdin
+// The status port never connects to the task socket. Chrome closes stdin
 // when the extension is disabled, reloaded or the browser exits.
 func Hold(dir string, in io.Reader) error {
-	f, err := os.OpenFile(filepath.Join(dir, "status-v2.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	f, err := os.OpenFile(filepath.Join(dir, "status-v3.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return err
 	}
@@ -32,7 +32,7 @@ var checking sync.Mutex
 func Connected(dir string) bool {
 	checking.Lock()
 	defer checking.Unlock()
-	f, err := os.OpenFile(filepath.Join(dir, "status-v2.lock"), os.O_RDWR, 0)
+	f, err := os.OpenFile(filepath.Join(dir, "status-v3.lock"), os.O_RDWR, 0)
 	if err != nil {
 		return false
 	}

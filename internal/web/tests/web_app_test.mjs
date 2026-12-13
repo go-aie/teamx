@@ -1459,6 +1459,13 @@ test("execution hints open the matching member activity without sending or chang
   const close = async () => { await ui.el("close-activity").emit("click"); await settle(); };
   assert.equal(buttons()[0].children[1].textContent, "reviewer");
   assert.match(ui.el("execution-phase").textContent, /处理中/);
+  assert.equal(ui.el("browser-confirmation").hidden,true);
+  members[0].browser_confirming = true;
+  await ui.refresh(); await settle();
+  assert.equal(ui.el("browser-confirmation").hidden,false);
+  delete members[0].browser_confirming;
+  await ui.refresh(); await settle();
+  assert.equal(ui.el("browser-confirmation").hidden,true);
   await open(buttons()[0]);
   assert.equal(ui.el("activity-title").textContent, "reviewer · 设置");
   assert.equal(ui.selectedAgent()?.membership_id, "generation-reviewer");

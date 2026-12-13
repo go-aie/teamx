@@ -60,7 +60,7 @@ async function checkPresence(expected) {
     const result = execFileSync("python3", ["-c", `import fcntl,sys
 f=open(sys.argv[1],"a")
 try: fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
-except BlockingIOError: print("connected")`, join(root,"status-v2.lock")]);
+except BlockingIOError: print("connected")`, join(root,"status-v3.lock")]);
     if ((result.toString().trim()==="connected") === expected) return;
     await delay(100);
   }
@@ -130,13 +130,18 @@ async function connect(control, write, download = false, minutes = 0) {
   assert.ok(socket, "no native connection: " + await control.locator("#status").innerText());
   const stream = createInterface({input: socket})[Symbol.asyncIterator]();
   const next = async () => JSON.parse((await receive(stream)).value);
-  socket.write(JSON.stringify({request:"fixture A",site:origin, identity:"membership-A",minutes})+"\n");
+  socket.write(JSON.stringify({request:"fixture A\nspace A",site:origin, identity:"membership-A",minutes})+"\n");
   await control.locator("#duration").waitFor();
+  await control.waitForFunction(async () => await chrome.action.getBadgeText({}) === "!", null, {timeout:5000});
+  assert.equal(await control.locator("#member").innerText(), "fixture A");
+  await control.locator("#request-details summary").click();
+  assert.equal(await control.locator("#identity").innerText(), "space A");
   assert.equal(await control.locator("#duration").inputValue(),String(minutes));
   await control.locator("#write").setChecked(write);
  await control.locator("#download").setChecked(download);
   await control.locator("#grant button").first().click();
   const ready = await next();
+  await control.waitForFunction(async () => await chrome.action.getBadgeText({}) === "", null, {timeout:5000});
   assert.deepEqual(ready, {event: "ready", grant: ready.grant, site: origin, write, download,...(minutes && !download ? {minutes} : {})});
   assert.ok(ready.grant);
   let seq = 0;
@@ -265,6 +270,17 @@ async function runHTTPS() {
 async function run(pid) {
   let control = ctx.pages()[0];
   await control.goto(base + "control.html");
+  assert.equal(await control.evaluate(() => chrome.runtime.getManifest().name), "TeamX");
+  assert.equal(await control.title(), "TeamX");
+  assert.equal(await control.locator("header strong").innerText(), "TeamX");
+  await control.waitForFunction(async () => await chrome.action.getBadgeText({}) === "!", null, {timeout:5000});
+  await control.locator("#status").getByText("有新请求").waitFor();
+  assert.equal(await control.locator("#grant").isVisible(), false);
+  await new Promise(resolve => service.close(resolve));
+  await control.waitForFunction(async () => await chrome.action.getBadgeText({}) === "", null, {timeout:5000});
+  await control.locator("#status").getByText("未授权").waitFor();
+  await listen(service, join(root, "service.sock"));
+  console.log("PASS badge appears before connect and clears on listener expiry");
   const ui = await ctx.newPage();
   await ui.goto(app);
   await ui.locator("#messages .mention").first().waitFor();
@@ -445,7 +461,7 @@ async function run(pid) {
   await control.goto(base + "control.html");
   await (await ctx.newCDPSession(control)).send("Emulation.setFocusEmulationEnabled", {enabled:false});
   await control.locator("#connect").waitFor();
-  assert.equal(await control.locator("#status").innerText(), "未授权");
+  await control.locator("#status").getByText("有新请求").waitFor();
   const fresh = await start(true, "/fresh");
   assert.notEqual(fresh.grant, beforeReload.grant);
   fresh.socket.write(JSON.stringify({grant:beforeReload.grant, seq:3, op:"read"}) + "\n");

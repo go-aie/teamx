@@ -161,7 +161,7 @@ try{
  assert.equal(await page.locator("#member-target-save").isDisabled(),true);
  data.local.browser_connected=true;
  await page.getByText("启用仅浏览器并切换",{exact:true}).click();
- await page.getByText(/请在目标窗口点击 TeamX 工作页扩展/).waitFor();
+ await page.getByText(/请在目标窗口点击「TeamX」扩展/).waitFor();
  assert.equal(await summary.textContent(),"我的 Mac · 仅浏览器");
  assert.equal(await page.locator("#member-local-stop").isVisible(),true);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);

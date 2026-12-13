@@ -124,6 +124,13 @@ func (s *Session) Close() {
 	}
 }
 
+type promptKey struct{}
+
+// WithPrompt reports only interactive authorization, never timed consent reuse.
+func WithPrompt(ctx context.Context, notify func(bool)) context.Context {
+	return context.WithValue(ctx, promptKey{}, notify)
+}
+
 func listen(ctx context.Context, dir string) (net.Conn, error) {
 	path := filepath.Join(dir, "service.sock")
 	// No surviving owner can be listening while we hold the machine lock.
@@ -162,6 +169,10 @@ func (s *Session) Connect(ctx context.Context, dir string, b computer.Binding, s
 	p, generation := consent.take(b, scope.Session, site, q.ContractDigest, options.Access)
 	reuse := p != nil
 	if !reuse {
+		if notify, ok := ctx.Value(promptKey{}).(func(bool)); ok {
+			notify(true)
+			defer notify(false)
+		}
 		c, err := listen(ctx, dir)
 		if err != nil {
 			return err
@@ -172,7 +183,7 @@ func (s *Session) Connect(ctx context.Context, dir string, b computer.Binding, s
 	s.consent, s.generation = consent, generation
 	done := context.AfterFunc(ctx, func() { p.Close() })
 	defer done()
-	prompt := fmt.Sprintf("空间 %.8s · 私聊 %q · 成员 %q · 回合 %s", b.Owner.ComputerID, b.Member.RoomID, b.Member.AgentID, scope.Turn)
+	prompt := fmt.Sprintf("成员 %q · 回合 %s\n空间 %.8s · 私聊 %q", b.Member.AgentID, scope.Turn, b.Owner.ComputerID, b.Member.RoomID)
 	request := map[string]any{"request": prompt, "site": site, "identity": computer.Hash([]any{b, scope.Session, q.ContractDigest}), "minutes": minutes, "access": options.Access, "reuse": reuse, "allowDownloads": allowDownloads}
 	if json.NewEncoder(p).Encode(request) != nil {
 		return denied

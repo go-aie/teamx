@@ -1,7 +1,7 @@
 const reasons = {
   browser_install:"请安装 Chrome 扩展并在私聊中选择仅浏览器。",
-  browser_waiting:"等待网页任务。需要授权时，请在 Chrome 的 TeamX 工作页扩展确认。",
-  browser_confirming:"请在目标窗口点击 TeamX 工作页扩展，查看请求并核对站点。",
+  browser_waiting:"等待网页任务。需要授权时，请在 Chrome 的「TeamX」扩展中确认。",
+  browser_confirming:"请在目标窗口点击「TeamX」扩展，查看请求并核对站点。",
   browser_paused:"你已接手。请在 Chrome 扩展中归还，归还后需重新读取页面。",
   browser_running:"工作页正在操作，可在扩展中接手或停止。",
   disabled:"访问已关闭。启用后请在私聊成员档案中选择这台 Mac。",
@@ -155,8 +155,8 @@ export function renderBrowserSetup(local, button, status) {
     store ? "重新注册扩展" : "打开扩展页";
   status.dataset.connected = String(!!connected && !update);
   const message = connected && !update ? (status.id === "member-browser-state" ? "Chrome 已连接" : "") :
-    store ? (installed ? "等待连接。请在目标 Mac 的 Chrome 中启用「TeamX 工作页」。没有提示时，请退出并重新打开 Chrome。" : "") :
-    update ? "更新后，在扩展页重新加载「TeamX 工作页」。" :
+    store ? (installed ? "等待连接。请在目标 Mac 的 Chrome 中启用「TeamX」。没有提示时，请退出并重新打开 Chrome。" : "") :
+    update ? "更新后，在扩展页重新加载「TeamX」。" :
     !installed ? "点击后会在目标 Mac 上打开 Chrome 扩展页，并在访达中选中扩展文件夹。" :
     "开启「开发者模式」，把访达选中的 extension 文件夹拖入扩展页。";
   status.hidden = !message;
@@ -167,7 +167,7 @@ export function renderBrowserSetup(local, button, status) {
     const help = status.ownerDocument.createElement("details");
     const summary = status.ownerDocument.createElement("summary");
     summary.textContent = "仍未连接？";
-    help.append(summary, "若扩展页未打开，请在 Chrome 中访问 chrome://extensions。已安装时，启用或重新加载「TeamX 工作页」。拖入无效时，点「加载未打包的扩展程序」，选择访达中选中的文件夹。");
+    help.append(summary, "若扩展页未打开，请在 Chrome 中访问 chrome://extensions。已安装时，启用或重新加载「TeamX」。拖入无效时，点「加载未打包的扩展程序」，选择访达中选中的文件夹。");
     status.append(help);
   }
 }

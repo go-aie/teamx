@@ -37,6 +37,7 @@ func main() {
 		os.Exit(1)
 	}
 	if filepath.Base(exe) == registration.Probe {
+		go reportPending(dir, os.Stdout)
 		if registration.Hold(dir, os.Stdin) != nil {
 			os.Exit(1)
 		}
@@ -54,6 +55,26 @@ func main() {
 	go func() { done <- toChrome(conn, os.Stdout) }()
 	if <-done != nil {
 		os.Exit(1)
+	}
+}
+
+// A listener exists only until the user connects the task port. Never
+// connect to it or send request details on the extension presence channel.
+func reportPending(dir string, out io.Writer) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	previous := false
+	for {
+		info, err := os.Lstat(filepath.Join(dir, "service.sock"))
+		pending := err == nil && info.Mode()&os.ModeSocket != 0 && time.Since(info.ModTime()) < time.Minute
+		if pending != previous {
+			msg, _ := json.Marshal(map[string]bool{"pending": pending})
+			if toChrome(bytes.NewReader(msg), out) != nil {
+				return
+			}
+			previous = pending
+		}
+		<-ticker.C
 	}
 }
 

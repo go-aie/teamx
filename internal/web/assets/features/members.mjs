@@ -661,11 +661,13 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
       const member = state.members.find(m => m.membership_id === id);
       if (member && request.phase === "error" && !seen.has(id)) items.push({group:"attention",member});
     }
-    const signature = JSON.stringify([runtime.viewVersion, state.members.map(m => [m.agent_id,agentName(m)]),
+    const confirming = available && state.membersReady && state.members.some(m => m.browser_confirming);
+    const signature = JSON.stringify([runtime.viewVersion, confirming, state.members.map(m => [m.agent_id,agentName(m)]),
       items.map(({group,member:m}) => [group,m.membership_id,m.execution?.execution_id,m.execution?.stopping]), [...stopRequests]]);
     if ($("execution-hint").dataset.signature === signature) return;
     $("execution-hint").dataset.signature = signature;
     const follow = conversationUI.nearBottom();
+    $("browser-confirmation").hidden = !confirming;
     executionHint.render(items);
     $("timeline-wrap").classList.toggle("has-activity", !!items.length);
     if (follow) $("timeline").scrollTop = $("timeline").scrollHeight;
@@ -933,6 +935,7 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
   function resetActivity() {
     stopRequests.clear();
     executionHint.reset();
+    $("browser-confirmation").hidden = true;
     $("execution-hint").dataset.signature = "";
     activity.close(); $("activity-dialog").close();
     activitySignature = ""; activityMember = null;

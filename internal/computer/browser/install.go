@@ -15,6 +15,12 @@ import (
 //go:embed extension/*
 var assets embed.FS
 
+// BrandIcon returns the same high-resolution mark used by the Chrome popup.
+func BrandIcon() []byte {
+	data, _ := assets.ReadFile("extension/icon-48.png")
+	return data
+}
+
 const host = "com.teamx.worktab"
 const Relay = "teamx-worktab"
 

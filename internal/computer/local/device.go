@@ -298,9 +298,13 @@ func (t *Turn) prepareBrowser(ctx context.Context, q computer.Call) error {
 	t.confirming.Store(true)
 	defer t.confirming.Store(false)
 	d := t.device
-	if !d.worktab.Installed() || t.tab.Connect(ctx, d.worktab.Dir, t.binding, t.scope, q, t.cancel, t.consent, t.minutes, d.desktop.Digest != "") != nil {
+	// The MCP client stops waiting after 60s. Reserve 12s for the page
+	// command and a margin for settlement and returning the result.
+	approval, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	if !d.worktab.Installed() || t.tab.Connect(approval, d.worktab.Dir, t.binding, t.scope, q, t.cancel, t.consent, t.minutes, d.desktop.Digest != "") != nil {
 		t.failure.Store("declined")
-		return computer.Refuse(computer.Disabled, "Chrome authorization missing, denied or expired. End this attempt.")
+		return computer.Refuse(computer.Disabled, "Chrome authorization failed or expired before navigation. No page opened. End this attempt. A new user request is needed. During that request open the TeamX extension in Chrome and click 查看本窗口的请求.")
 	}
 	t.browserConnected = true
 	return nil
@@ -345,7 +349,11 @@ func (t *Turn) Call(parent context.Context, q computer.Call) (json.RawMessage, e
 		t.cancel()
 		return nil, computer.Refuse(computer.Disabled, "Browser is under human control; stop this attempt without switching tools")
 	}
-	ctx, cancel := context.WithTimeout(parent, 90*time.Second)
+	budget := 90 * time.Second
+	if q.Tool == "browser_open" {
+		budget = 57 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(parent, budget)
 	defer cancel()
 	stop := context.AfterFunc(t.ctx, cancel)
 	defer stop()

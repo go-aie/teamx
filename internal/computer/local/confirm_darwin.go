@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 	"time"
@@ -62,22 +63,58 @@ func OpenBrowser(root, path string, installation browser.Installation) (*Device,
 
 func macMonitor(path string) func(*Turn) bool {
 	return func(t *Turn) bool {
-		label := fmt.Sprintf("%q · %q", t.binding.Member.AgentID, t.binding.Member.RoomID)
-		if t.device.desktop.Digest != "" {
-			label = "网页使用 Chrome 工作页，桌面另行确认 · " + label
-		} else if t.tab != nil {
-			label = "Chrome 工作页 · 如需授权请打开扩展 · " + label
+		label := fmt.Sprintf("成员 %q · 回合 %s\n私聊 %q", t.binding.Member.AgentID, t.scope.Turn, t.binding.Member.RoomID)
+		cmd := exec.CommandContext(t.ctx, path, "monitor")
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "TEAMX_LOCAL_STOP_ROOT=" + t.device.root,
+			"TEAMX_MONITOR_ICON=" + base64.StdEncoding.EncodeToString(browser.BrandIcon())}
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			return false
 		}
-		cmd := control(t.ctx, path, "monitor", label)
-		cmd.Env = append(cmd.Env, "TEAMX_LOCAL_STOP_ROOT="+t.device.root)
+		// EOF lets the panel fade out. Bound shutdown even with an older helper.
+		cmd.Cancel = in.Close
+		cmd.WaitDelay = 500 * time.Millisecond
 		out, err := cmd.StdoutPipe()
 		if err != nil || cmd.Start() != nil {
+			in.Close()
 			return false
 		}
 		timeout := time.AfterFunc(5*time.Second, t.cancel)
+		go t.writeMonitor(in, label)
 		line, err := bufio.NewReader(out).ReadString('\n')
 		timeout.Stop()
 		go func() { _ = cmd.Wait(); t.cancel() }()
 		return err == nil && line == "ready\n" && t.ctx.Err() == nil
+	}
+}
+
+// The monitor observes only atomic turn state. It never waits for the call
+// mutex, which is held throughout interactive approval.
+func (t *Turn) writeMonitor(in io.Writer, label string) {
+	if _, err := fmt.Fprintln(in, base64.StdEncoding.EncodeToString([]byte(label))); err != nil {
+		t.cancel()
+		return
+	}
+	tick := time.NewTicker(150 * time.Millisecond)
+	defer tick.Stop()
+	previous := ""
+	// The first call is still acquiring its lease until the helper says ready.
+	for {
+		select {
+		case <-t.ctx.Done():
+			return
+		case <-tick.C:
+		}
+		state := t.device.Status(t).Reason
+		if state == "" {
+			state = "waiting"
+		}
+		if state != previous {
+			if _, err := fmt.Fprintln(in, state); err != nil {
+				t.cancel()
+				return
+			}
+			previous = state
+		}
 	}
 }

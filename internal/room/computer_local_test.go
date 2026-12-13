@@ -698,3 +698,28 @@ func TestComputerCombinedSession(t *testing.T) {
 		t.Fatal("forged browser contract", err)
 	}
 }
+
+func TestComputerBrowserPromptUpdates(t *testing.T) {
+	s := &service{updates: newUIUpdateHub()}
+	s.info.RoomID, s.info.RoomInstance, s.info.ServiceEpoch = "direct", "instance", "epoch"
+	sub, err := s.updates.subscribe(uiUpdateSession{}, "owner", s.info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.close()
+	c := computerMCPContext{service: s, call: "open", id: MemberIdentity{RoomIdentity: s.info.RoomIdentity, AgentID: "agent", MembershipID: "membership"}}
+	for _, waiting := range []bool{true, false} {
+		c.browserPrompt(waiting)
+		if waiting {
+			old := c
+			old.call = "old"
+			old.browserPrompt(false)
+		}
+		if _, ok := s.browserPrompts.Load(c.id); ok != waiting {
+			t.Fatalf("waiting = %v", ok)
+		}
+		if u, _, ok := sub.next(); !ok || u.Topic != "members" || u.MembershipID != c.id.MembershipID {
+			t.Fatalf("unexpected update %+v", u)
+		}
+	}
+}

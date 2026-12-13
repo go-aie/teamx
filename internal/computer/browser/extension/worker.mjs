@@ -1,14 +1,26 @@
 import {workPage} from "./page.mjs";
 
 const host = "com.teamx.worktab";
-// This port only reports presence. It never receives tasks or authorizes a site.
+// Presence carries a boolean hint only. The user still selects the window.
+let incoming = false;
+function badge() {
+  const pending = current ? !!current.pending : incoming;
+  chrome.action.setBadgeText({text: pending ? "!" : ""});
+  chrome.action.setTitle({title: pending ? "TeamX · 等待授权，请点击查看请求" : "TeamX"});
+}
 let presence;
 function reportPresence() {
   if (presence) return;
   presence = chrome.runtime.connectNative(host + ".status");
+  presence.onMessage.addListener(message => {
+    incoming = message.pending === true;
+    refresh();
+  });
   presence.onDisconnect.addListener(() => {
     void chrome.runtime.lastError;
     presence = undefined;
+    incoming = false;
+    refresh();
     if (current?.until) stop(current);
   });
 }
@@ -23,11 +35,15 @@ const permission = site => {
 };
 let current;
 let reason;
+chrome.action.setBadgeBackgroundColor({color:"#B44918"});
+badge();
 
 function stop(turn, message = "已停止，请重新授权。") {
   if (!turn || current !== turn) return;
   clearTimeout(turn.timer);
   current = undefined;
+  incoming = false;
+  badge();
   reason = message;
   turn.abort?.abort();
  if (turn.downloadId !== undefined) chrome.downloads.cancel(turn.downloadId).catch(() => {});
@@ -36,13 +52,14 @@ function stop(turn, message = "已停止，请重新授权。") {
 }
 
 function status() {
-  if (!current) return {reason};
+  if (!current) return {reason, incoming};
   const {site, write, download, paused, request, pending, grant, minutes, until, idle, access, allowDownloads} = current;
   return {site, write, download, paused, request, pending, grant, minutes, until, idle, access, allowDownloads,
     waiting: !site, reason: pending ? "请核对成员和站点。" : "等待本机请求…"};
 }
 
 function refresh() {
+  badge();
   chrome.runtime.sendMessage({action:"refresh"}).catch(() => {});
 }
 

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/computer"
+	"github.com/go-aie/teamx/internal/computer/browser"
 )
 
 const computerAgentGuide = `
@@ -250,9 +251,22 @@ func (h *mcpHTTP) serveComputerMCP(w http.ResponseWriter, r *http.Request) bool 
 		_ = controller.SetWriteDeadline(time.Now().Add(105 * time.Second))
 		defer func() { _ = controller.SetWriteDeadline(time.Now().Add(15 * time.Second)) }()
 	}
-	result, err := x.call(r.Context(), c.id, scope, cap, c.call, q.Params.Name, q.Params.Arguments)
+	ctx := r.Context()
+	if cap.Target == "local" && q.Params.Name == "browser_open" {
+		ctx = browser.WithPrompt(ctx, c.browserPrompt)
+	}
+	result, err := x.call(ctx, c.id, scope, cap, c.call, q.Params.Name, q.Params.Arguments)
 	reply(result, err)
 	return true
+}
+
+func (c computerMCPContext) browserPrompt(waiting bool) {
+	if waiting {
+		c.service.browserPrompts.Store(c.id, c.call)
+	} else if !c.service.browserPrompts.CompareAndDelete(c.id, c.call) {
+		return
+	}
+	c.service.invalidate("members", c.id)
 }
 
 type computerMCPBuffer struct {

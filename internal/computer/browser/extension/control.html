@@ -1,22 +1,61 @@
 <!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
-<title>TeamX 工作页</title>
+<title>TeamX</title>
 <style>
-  body { width: 300px; margin: 16px; font: 14px/1.5 system-ui; color-scheme: light dark; }
-  input[type=url] { width: 100%; box-sizing: border-box; padding: 6px; margin: 4px 0 10px; }
-  button { margin: 10px 4px 0 0; padding: 5px 10px; }
+  :root { color-scheme:light dark; --accent:#315f4b; --muted:#58645e; --line:#dce2de; --soft:#f2f6f3; --alert:#97450f; }
+  @media (prefers-color-scheme:dark) {
+    :root { --accent:#96d2b3; --muted:#bbc5bf; --line:#454b48; --soft:#29332e; --alert:#ffb581; }
+  }
+  * { box-sizing:border-box; }
+  [hidden] { display:none!important; }
+  body { width:348px; padding:16px 18px; margin:0; font:14px/1.5 system-ui,sans-serif; color:CanvasText; background:Canvas; }
+  header,.row,header strong,#status,.buttons { display:flex; align-items:center; gap:8px; }
+  header,.row { justify-content:space-between; }
+  header { padding-bottom:13px; border-bottom:1px solid var(--line); font-size:16px; }
+  #status { font-size:13px; color:var(--muted); gap:6px; }
+  #status::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor; }
+  #status[data-state=pending] { color:var(--alert); }
+  #status[data-state=active] { color:var(--accent); }
+  p { margin:12px 0; }
+  #member, #scope, #duration-hint, #privacy, small { font-size:12px; color:var(--muted); overflow-wrap:anywhere; }
+  #member { margin:12px 0 8px; }
+  summary { cursor:pointer; font-size:13px; color:CanvasText; }
+  #identity { margin:5px 0; }
+  #site, #active-site { width:100%; font:600 15px/1.5 system-ui; color:inherit; background:var(--soft); border:0; padding:8px; border-radius:6px; overflow-wrap:anywhere; }
+  #requested { margin:12px 0 6px; font-weight:600; }
+  label { display:block; margin:6px 0; }
+  input[type=checkbox] { accent-color:var(--accent); width:15px; height:15px; margin:0 7px 0 0; vertical-align:-2px; }
+  small { display:block; padding-left:22px; }
+  select, button { font:inherit; color:inherit; border:1px solid var(--line); border-radius:8px; background:Canvas; padding:5px 10px; cursor:pointer; }
+  .row { margin:12px 0 4px; }
+  #duration-hint, #scope { margin:4px 0 10px; }
+  #privacy { margin:12px 0; }
+  .buttons { margin-top:12px; }
+  button { min-height:38px; font-weight:500; transition:background-color .12s; }
+  button:hover { background:var(--soft); }
+  .primary { flex:1; color:white; border:0; background:#315f4b; }
+  .primary:hover { background:#244c3a; }
+  #connect { width:100%; }
+  #stop { flex:1; color:light-dark(#a53228,#ffa69d); }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 </style>
-<strong>TeamX 工作页</strong>
-<p>仅限当前窗口新建的工作页。可见标题、段落、输出及控件名称将返回 TeamX，可能保存在历史并发送给模型。</p>
-<button id="connect">查看本窗口的请求</button>
-<p id="member"></p>
+<header>
+  <strong><img src="icon-48.png" width="24" height="24" alt="">TeamX</strong>
+  <span role="status" id="status"></span>
+</header>
+<p id="intro"></p>
+<button id="connect" class="primary">查看本窗口的请求</button>
+<div id="member" hidden>
+  <span id="request-label"></span>
+  <details id="request-details"><summary></summary><div id="identity"></div></details>
+</div>
 <form id="grant" hidden>
-  <label>本次站点<input type="url" readonly id="site"></label>
+  <input type="url" readonly id="site" aria-label="本次站点">
   <div id="requested"></div>
-  <label><input type="checkbox" id="write"> 还允许输入文字和点击普通按钮</label><br>
-  <label><input type="checkbox" id="download"> 还允许用下载工具保存工作页的同站点文件（最多 5 MiB），保存路径会返回模型</label>
-  <label style="display:block;margin-top:10px">授权有效期
+  <label><input type="checkbox" id="write">允许输入文字和点击普通按钮</label>
+  <label><input type="checkbox" id="download">允许下载同站点文件<small>最大 5 MiB，保存路径会返回模型。</small></label>
+  <label class="row">授权有效期
     <select id="duration">
       <option value="0">仅本回合</option>
       <option value="30">30 分钟</option>
@@ -24,13 +63,17 @@
     </select>
   </label>
   <p id="duration-hint"></p>
-  <button id="approve">确认授权</button><button type="button" id="deny">拒绝</button>
+  <p id="privacy">仅在本窗口新建后台工作页。可见标题、段落、输出和控件名称会返回 TeamX，可能保存到历史并发送给模型。</p>
+  <div class="buttons"><button id="approve" class="primary">确认授权</button><button type="button" id="deny">拒绝</button></div>
 </form>
 <section id="actions" hidden>
-  <button id="pause">接手</button>
-  <button id="resume">归还</button>
-  <button id="stop">撤销授权</button>
+  <div id="active-site"></div>
+  <p id="scope"></p>
+  <div class="buttons">
+    <button class="primary" id="pause">接手</button>
+    <button class="primary" id="resume">归还</button>
+    <button id="stop">撤销授权</button>
+  </div>
 </section>
-<p role="status" id="status"></p>
 <script type="module" src="control.mjs"></script>
 </html>

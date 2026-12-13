@@ -91,7 +91,8 @@ type apiRequest struct {
 }
 
 type serviceMember struct {
-	AgentName string `json:"agent_name"`
+	BrowserConfirming bool   `json:"browser_confirming,omitempty"`
+	AgentName         string `json:"agent_name"`
 	MemberInfo
 	Status       string         `json:"status"`
 	Notification *UnreadChanged `json:"notification"`
@@ -129,6 +130,7 @@ type apiError struct {
 }
 
 type service struct {
+	browserPrompts           sync.Map // MemberIdentity -> active browser_open call ID
 	settleCollaborationTools func(context.Context, MemberIdentity) error
 	collaborationLead        MemberIdentity
 	collaborationRun         *collaboration.Runner
@@ -636,6 +638,9 @@ func (s *service) members(ctx context.Context) (serviceMembers, error) {
 		target := s.target(m.MembershipID)
 		if !target.IsZero() {
 			id := MemberIdentity{RoomIdentity: s.info.RoomIdentity, AgentID: m.AgentID, MembershipID: m.MembershipID}
+			if list.IsDirect {
+				_, item.BrowserConfirming = s.browserPrompts.Load(id)
+			}
 			inspectCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 			status, inspectErr := target.Call[MemberStatus](inspectCtx, InspectMember{id})
 			cancel()
