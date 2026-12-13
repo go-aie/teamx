@@ -496,7 +496,7 @@ func (m *macComputer) Settle(ctx context.Context, o computer.Owner, id MemberIde
 		}
 		status := d.Status(t.turn)
 		switch status.Reason {
-		case "declined", "accessibility", "screen_recording", "locked", "device_unavailable":
+		case "browser_closed", "declined", "accessibility", "screen_recording", "locked", "device_unavailable":
 			m.last[id] = status
 		}
 		delete(m.turns, id)

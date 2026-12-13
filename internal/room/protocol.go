@@ -62,7 +62,9 @@ type MemberList struct {
 }
 
 type PostMessage struct {
-	controlledQuestion bool // trusted saved-question publication; never decoded from HTTP
+	browserRetrySeq    uint64
+	browserReplySeq    uint64 // trusted system reply for this Agent turn
+	controlledQuestion bool   // trusted saved-question publication; never decoded from HTTP
 	Attachments        []RoomAttachmentInput
 	Mentions           []MessageMention
 	inferMentions      bool

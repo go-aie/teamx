@@ -35,7 +35,7 @@ const permission = site => {
 };
 let current;
 let reason;
-chrome.action.setBadgeBackgroundColor({color:"#B44918"});
+chrome.action.setBadgeBackgroundColor({color:"#A86400"});
 badge();
 
 function stop(turn, message = "已停止，请重新授权。") {
@@ -114,7 +114,7 @@ async function control({action, site, write, download, windowId, grant, minutes}
     current = newTurn(port,windowId);
     port.onDisconnect.addListener(() => {
       void chrome.runtime.lastError;
-      if (current?.port === port) stop(current, "未收到请求或连接已断开。请在助理申请时连接。");
+      if (current?.port === port) stop(current, "当前没有可确认的请求。请在 TeamX 对话中重新发起任务，看到授权提示后再查看。");
     });
     port.onMessage.addListener(message => receive(port, message));
   } else if (action !== "status" && grant !== current?.grant) {

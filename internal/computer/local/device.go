@@ -302,9 +302,15 @@ func (t *Turn) prepareBrowser(ctx context.Context, q computer.Call) error {
 	// command and a margin for settlement and returning the result.
 	approval, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	if !d.worktab.Installed() || t.tab.Connect(approval, d.worktab.Dir, t.binding, t.scope, q, t.cancel, t.consent, t.minutes, d.desktop.Digest != "") != nil {
-		t.failure.Store("declined")
-		return computer.Refuse(computer.Disabled, "Chrome authorization failed or expired before navigation. No page opened. End this attempt. A new user request is needed. During that request open the TeamX extension in Chrome and click 查看本窗口的请求.")
+	if !d.worktab.Installed() {
+		return computer.Refuse(computer.Disabled, "TeamX Chrome integration is not installed. No page opened. End this attempt.")
+	}
+	if err := t.tab.Connect(approval, d.worktab.Dir, t.binding, t.scope, q, t.cancel, t.consent, t.minutes, d.desktop.Digest != ""); err != nil {
+		if errors.Is(err, browser.ErrAuthorizationClosed) {
+			t.failure.Store("browser_closed")
+			return err
+		}
+		return computer.Refuse(computer.Disabled, "Chrome connection failed before navigation. No page opened. No approval is pending. End this attempt.")
 	}
 	t.browserConnected = true
 	return nil

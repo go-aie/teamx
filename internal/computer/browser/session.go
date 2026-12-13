@@ -17,6 +17,10 @@ import (
 	"github.com/go-aie/teamx/internal/computer"
 )
 
+// ErrAuthorizationClosed is returned only before navigation, never for an
+// unknown result after a browser command was sent.
+var ErrAuthorizationClosed = computer.Refuse(computer.Disabled, "Chrome authorization closed. No page opened. Nothing is pending. End this attempt. Only retry on a new user request.")
+
 var operations = []struct {
 	name, description string
 	fields            []string
@@ -131,24 +135,13 @@ func WithPrompt(ctx context.Context, notify func(bool)) context.Context {
 	return context.WithValue(ctx, promptKey{}, notify)
 }
 
-func listen(ctx context.Context, dir string) (net.Conn, error) {
+func listen(dir string) (net.Listener, error) {
 	path := filepath.Join(dir, "service.sock")
 	// No surviving owner can be listening while we hold the machine lock.
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	l, err := net.Listen("unix", path)
-	if err != nil {
-		return nil, err
-	}
-	defer l.Close()
-	stop := context.AfterFunc(ctx, func() { l.Close() })
-	defer stop()
-	c, err := l.Accept()
-	if err != nil {
-		return nil, err
-	}
-	return c, nil
+	return net.Listen("unix", path)
 }
 
 func (s *Session) Connect(ctx context.Context, dir string, b computer.Binding, scope computer.Scope, q computer.Call, disconnect func(), consent *Consent, minutes int, allowDownloads bool) error {
@@ -168,15 +161,25 @@ func (s *Session) Connect(ctx context.Context, dir string, b computer.Binding, s
 	}
 	p, generation := consent.take(b, scope.Session, site, q.ContractDigest, options.Access)
 	reuse := p != nil
+	handshakeErr := denied
 	if !reuse {
+		l, err := listen(dir)
+		if err != nil {
+			return err
+		}
+		// Show the request only once the extension can actually connect.
 		if notify, ok := ctx.Value(promptKey{}).(func(bool)); ok {
 			notify(true)
 			defer notify(false)
 		}
-		c, err := listen(ctx, dir)
+		stop := context.AfterFunc(ctx, func() { l.Close() })
+		c, err := l.Accept()
+		stop()
+		l.Close()
 		if err != nil {
-			return err
+			return ErrAuthorizationClosed
 		}
+		handshakeErr = ErrAuthorizationClosed
 		p = newPort(c, b, scope.Session, site, q.ContractDigest)
 	}
 	s.conn = p
@@ -186,7 +189,7 @@ func (s *Session) Connect(ctx context.Context, dir string, b computer.Binding, s
 	prompt := fmt.Sprintf("成员 %q · 回合 %s\n空间 %.8s · 私聊 %q", b.Member.AgentID, scope.Turn, b.Owner.ComputerID, b.Member.RoomID)
 	request := map[string]any{"request": prompt, "site": site, "identity": computer.Hash([]any{b, scope.Session, q.ContractDigest}), "minutes": minutes, "access": options.Access, "reuse": reuse, "allowDownloads": allowDownloads}
 	if json.NewEncoder(p).Encode(request) != nil {
-		return denied
+		return handshakeErr
 	}
 	var ready struct {
 		Event, Grant, Site string
@@ -194,7 +197,7 @@ func (s *Session) Connect(ctx context.Context, dir string, b computer.Binding, s
 		Minutes            int
 	}
 	if json.Unmarshal(<-p.frames, &ready) != nil || ready.Event != "ready" || len(ready.Grant) != 36 || ready.Site != site || ready.Download && !allowDownloads {
-		return denied
+		return handshakeErr
 	}
 	if reuse {
 		if ready.Grant == p.previous || ready.Download || ready.Write != p.write || !time.Now().Before(p.deadline) {

@@ -316,6 +316,18 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		notification += "\n" + text
 	}
 	notification += s.backend.computerMembers().turnNotice(s.opts.MemberIdentity)
+	if cap := s.computerCapability; cap.Enabled && cap.Target == "local" && (cap.Access == "browser" || cap.Access == "full") {
+		// Supply this to resumed sessions too, independently of frozen instructions.
+		notification += "\n" + browserApprovalGuide
+		if svc := s.backend.inputService; svc != nil {
+			// Multiple unread tasks cannot be attributed to a single browser call.
+			var source uint64
+			if input.UnreadCount == 1 {
+				source = input.NewestUnreadSeq
+			}
+			releases = append(releases, svc.beginBrowserTurn(s.opts.MemberIdentity, s.computerGeneration, policy.CurrentTurn, source))
+		}
+	}
 	prompt := []dsh.ContentBlock{{Type: "text", Text: "Member policy context (JSON):\n" + string(body) + "\n\n" + dshTimeContext(settings, started, s.timeZone) + "\n" + notification}}
 	var materials *dshMaterials
 	if s.backend.prepare != nil {

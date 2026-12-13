@@ -70,7 +70,7 @@ const server=createServer(async(req,res)=>{
   }
   if(req.url==="/"){res.setHeader("Content-Type","text/html; charset=utf-8");res.end(html);return;}
   const path=resolve(assets,decodeURIComponent(req.url.split("?")[0]).replace(/^\/ui\//,""));if(!path.startsWith(assets))throw Error("outside assets");
-  res.setHeader("Content-Type",extname(path)===".css"?"text/css":"text/javascript");res.end(await readFile(path));
+  res.setHeader("Content-Type",extname(path)===".css"?"text/css":extname(path)===".svg"?"image/svg+xml":"text/javascript");res.end(await readFile(path));
  }catch{res.statusCode=404;res.end();}
 });
 await new Promise(done=>server.listen(0,"127.0.0.1",done));
@@ -78,6 +78,39 @@ const browser=await chromium.launch({headless:true});
 try{
  const page=await browser.newPage({viewport:{width:1100,height:900}});page.setDefaultTimeout(6000);page.on("pageerror",e=>errors.push(e.message));
  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+ await page.evaluate(()=>{
+  document.querySelector("#app-loading").hidden=true;
+  document.querySelector("#member-rail").hidden=true;
+  document.querySelector("#workspace").inert=false;
+  document.querySelector("#workspace").removeAttribute("aria-busy");
+  document.querySelector("#browser-confirmation").hidden=false;
+ });
+ await page.evaluate(async()=>{
+  const {browserAuthorizationCard}=await import("/ui/features/local-computer.mjs");
+  const card=browserAuthorizationCard(document,{seq:2},()=>({latest:true,member:{},available:true,submitted:false}),async()=>{});
+  document.querySelector("#messages").append(card.element);
+  card.refresh();
+ });
+ const retryCard=page.locator(".browser-authorization-card");
+ const notice=page.locator("#browser-confirmation");
+ await notice.locator("img").evaluate(img=>img.decode());
+ for(const width of [1100,390]){
+  await page.setViewportSize({width,height:844});
+  await retryCard.screenshot({path:resolve(output,"retry-"+width+".png")});
+  assert.ok(await retryCard.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
+  const help=notice.locator("summary");
+  await notice.screenshot({path:resolve(output,"notice-"+width+".png")});
+  await help.click();
+  assert.match(await notice.innerText(),/拼图图标/);
+  assert.ok(await notice.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
+  await help.press("Enter");
+  assert.doesNotMatch(await notice.innerText(),/拼图图标/);
+ }
+ await retryCard.getByRole("button",{name:"重新申请授权"}).click();
+ await retryCard.getByText("已请求重试").waitFor();
+ assert.equal(await retryCard.getByRole("button").count(),0);
+ await page.setViewportSize({width:1100,height:900});
+ await page.reload();
  await page.evaluate(async()=>{
   const {createMemberComputer}=await import("/ui/features/member-computer.mjs");
   const request=async(path,body)=>{const res=await fetch(path,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{});if(!res.ok)throw Object.assign(Error("HTTP "+res.status),{code:"conflict"});return res.json();};
@@ -161,7 +194,7 @@ try{
  assert.equal(await page.locator("#member-target-save").isDisabled(),true);
  data.local.browser_connected=true;
  await page.getByText("启用仅浏览器并切换",{exact:true}).click();
- await page.getByText(/请在目标窗口点击「TeamX」扩展/).waitFor();
+ await page.getByText(/等待浏览器授权/).waitFor();
  assert.equal(await summary.textContent(),"我的 Mac · 仅浏览器");
  assert.equal(await page.locator("#member-local-stop").isVisible(),true);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);

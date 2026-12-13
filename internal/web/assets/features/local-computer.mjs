@@ -1,7 +1,8 @@
 const reasons = {
   browser_install:"请安装 Chrome 扩展并在私聊中选择仅浏览器。",
   browser_waiting:"等待网页任务。需要授权时，请在 Chrome 的「TeamX」扩展中确认。",
-  browser_confirming:"请在目标窗口点击「TeamX」扩展，查看请求并核对站点。",
+  browser_confirming:"等待浏览器授权",
+  browser_closed:"上次浏览器授权未完成，请求已结束。",
   browser_paused:"你已接手。请在 Chrome 扩展中归还，归还后需重新读取页面。",
   browser_running:"工作页正在操作，可在扩展中接手或停止。",
   disabled:"访问已关闭。启用后请在私聊成员档案中选择这台 Mac。",
@@ -170,4 +171,57 @@ export function renderBrowserSetup(local, button, status) {
     help.append(summary, "若扩展页未打开，请在 Chrome 中访问 chrome://extensions。已安装时，启用或重新加载「TeamX」。拖入无效时，点「加载未打包的扩展程序」，选择访达中选中的文件夹。");
     status.append(help);
   }
+}
+
+// The Room owns the source and retry receipt. A successful send only asks
+// the Agent to retry. The live browser_confirming signal owns Chrome consent.
+export function browserAuthorizationCard(document, message, readState, retry) {
+  const element = document.createElement("section");
+  element.id = "message-" + message.seq;
+  element.className = "browser-authorization-card";
+  const copy = document.createElement("div");
+  const title = document.createElement("strong");
+  title.textContent = "浏览器授权未完成";
+  const detail = document.createElement("p");
+  detail.textContent = "本次请求已结束，网页未打开。";
+  copy.append(title, detail);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "secondary-button button-compact";
+  button.textContent = "重新申请授权";
+  button.hidden = true;
+  const feedback = document.createElement("span");
+  feedback.setAttribute("role", "status");
+  element.append(copy, button, feedback);
+  let pending = false, sent = false, expired = false, error = "";
+
+  function refresh() {
+    const {latest, member, available, submitted} = readState();
+    sent ||= submitted;
+    button.hidden = !latest || !member || sent || expired;
+    button.disabled = button.hidden || pending || !available || !!member?.execution?.active ||
+      !!member?.browser_confirming || member?.status === "running";
+    button.textContent = pending ? "正在申请…" : "重新申请授权";
+    feedback.textContent = sent ? "已请求重试" : latest ? error : "";
+    feedback.hidden = !feedback.textContent;
+  }
+
+  button.addEventListener("click", async () => {
+    refresh();
+    if (pending || button.hidden || button.disabled) return;
+    pending = true;
+    error = "";
+    refresh();
+    try {
+      await retry();
+      sent = true;
+    } catch (e) {
+      expired = ["conflict", "identity", "request"].includes(e.code);
+      error = expired ? "此请求已失效，请查看最新消息。" : "未确认是否送达，可再次点击重试。";
+    } finally {
+      pending = false;
+      refresh();
+    }
+  });
+  return {element, refresh};
 }

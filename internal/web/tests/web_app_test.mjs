@@ -1463,9 +1463,11 @@ test("execution hints open the matching member activity without sending or chang
   members[0].browser_confirming = true;
   await ui.refresh(); await settle();
   assert.equal(ui.el("browser-confirmation").hidden,false);
+  ui.el("browser-extension-help").open = true;
   delete members[0].browser_confirming;
   await ui.refresh(); await settle();
   assert.equal(ui.el("browser-confirmation").hidden,true);
+  assert.equal(ui.el("browser-extension-help").open,false);
   await open(buttons()[0]);
   assert.equal(ui.el("activity-title").textContent, "reviewer · 设置");
   assert.equal(ui.selectedAgent()?.membership_id, "generation-reviewer");
@@ -5183,4 +5185,78 @@ test("Room entry link overrides saved selection, consumes the fragment and uses 
   await ui.select("Source");await ui.refresh();assert.equal(ui.el("room-name").textContent,"Source");
   ui.window.location.hash=route;await ui.window.emit("hashchange");await settle();
   assert.equal(ui.el("room-name").textContent,"Collaboration");assert.equal(api.opens.size,1);
+});
+
+test("browser retry is a single task-bound request, preserves the draft and expires on newer messages", async () => {
+  const api = server([{...makeRoom("A"),is_direct:true}]);
+  const member = {agent_id:"reviewer",membership_id:"generation-reviewer",status:"idle",runner:{profile:"runtime"}};
+  const closed = seq => ({...message(seq,"浏览器授权未完成"),type:"event",author:{kind:"system",id:"computer"},
+    event:{event_type:"browser_authorization_closed",event_id:"card-"+seq,source_seq:1,browser_membership_id:member.membership_id}});
+  const human = {kind:"human",id:"tester"};
+  const history = [{...message(1,"查天气"),author:human},closed(2)];
+  api.history.set("A",history);
+  let release;
+  api.hook = (path,data) => {
+    if (path === "/v1/member/list") return {members:[member],latest_seq:history.length};
+    if (path === "/v1/send") return new Promise(resolve => {
+      release = () => {
+        history.push({...message(3,"请重新申请浏览器授权。"),author:human,reply_to:1,client_message_id:"retry-card-2"});
+        resolve({seq:3});
+      };
+    });
+  };
+  const ui = await launch(api);
+  const cards = () => ui.el("messages").children.filter(c => c.className === "browser-authorization-card");
+  const button = () => cards().at(-1).querySelectorAll("button")[0];
+  await ui.draft("保留草稿");
+  assert.equal(button().hidden,false);
+  assert.equal(button().disabled,false);
+  const pending = button().emit("click");
+  await button().emit("click");
+  assert.equal(button().textContent,"正在申请…");
+  const sends = api.calls.filter(c=>c.path==="/v1/send");
+  assert.equal(sends.length,1);
+  assert.equal(sends[0].data.browser_retry_seq,2);
+  assert.equal(sends[0].data.text,undefined);
+  release(); await pending; await settle();
+  assert.equal(ui.el("message-input").value,"保留草稿");
+  assert.equal(button().hidden,true);
+  assert.match(elementText(cards()[0]),/已请求重试/);
+  history.push(closed(4)); await ui.refresh();
+  assert.equal(button().hidden,false);
+  history.push({...message(5,"其他任务"),author:human}); await ui.refresh();
+  assert.equal(button().hidden,true);
+});
+
+test("browser retry reconciles lost receipts and stays in its original conversation", async () => {
+  const api = server([{...makeRoom("A"),is_direct:true},makeRoom("B")]);
+  const human = {kind:"human",id:"tester"};
+  const member = {agent_id:"reviewer",membership_id:"generation-reviewer",status:"idle",runner:{profile:"runtime"}};
+  const card = {...message(2,"浏览器授权未完成"),type:"event",author:{kind:"system",id:"computer"},
+    event:{event_type:"browser_authorization_closed",event_id:"first",source_seq:1,browser_membership_id:member.membership_id}};
+  const history = [{...message(1,"查天气"),author:human},card];
+  api.history.set("A",history);
+  let release;
+  api.hook = (path,data) => {
+    if (data?.room_id !== "A") return;
+    if (path === "/v1/member/list") return {members:[member],latest_seq:history.length};
+    if (path === "/v1/send") return new Promise((_,reject) => {
+      release = () => {
+        history.push({...message(3,"请重新申请浏览器授权。"),author:human,reply_to:1,client_message_id:"retry-first"});
+        reject(new Error("lost receipt"));
+      };
+    });
+  };
+  const ui = await launch(api);
+  await ui.select("A");
+  const current = () => ui.el("messages").children.find(c => c.className === "browser-authorization-card");
+  const button = current().querySelectorAll("button")[0];
+  const pending = button.emit("click");
+  await ui.select("B");
+  release(); await pending; await settle();
+  assert.equal(current(),undefined);
+  await ui.select("A"); await ui.refresh();
+  assert.match(elementText(current()),/已请求重试/);
+  assert.equal(current().querySelectorAll("button")[0].hidden,true);
+  assert.deepEqual(api.calls.filter(c=>c.path==="/v1/send").map(c=>c.data.room_id),["A"]);
 });

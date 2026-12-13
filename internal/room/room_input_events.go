@@ -23,6 +23,8 @@ type RoomEvent struct {
 	Targets       []string `json:"target_memberships"`
 	Actor         Author   `json:"actor"`
 
+	BrowserMembershipID string `json:"browser_membership_id,omitempty"`
+
 	// Optional routing facts for Lead reminders, never an authorization basis.
 	FinalAuthorizationFor string `json:"final_authorization_for,omitempty"`
 	FinalCandidate        string `json:"final_candidate,omitempty"`
@@ -113,6 +115,14 @@ func (r *Room) AppendEvent(ctx actorx.Context, msg AppendRoomEvent, reply actorx
 	}
 	key := roomEventKey(msg.Event)
 	event := msg.Event
+	if event.Kind == browserClosedEvent {
+		// Replays must see the original publication boundary.
+		through := r.state.LatestSeq
+		if receipt, ok := r.state.EventReceipts[key]; ok {
+			through = receipt.Seq - 1
+		}
+		event.SourceSeq = r.browserRetrySource(event.SourceSeq, through)
+	}
 	event.Targets = slices.Clone(msg.Event.Targets)
 	event.RelatedSeqs = slices.Clone(msg.Event.RelatedSeqs)
 	// Match ordinary messages: JSON cannot preserve monotonic clock data or

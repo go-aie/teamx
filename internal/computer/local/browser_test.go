@@ -26,7 +26,7 @@ func TestComputerBrowserReceipts(t *testing.T) {
 		}
 		return
 	}
-	for _, mode := range []string{"timeout", "deny", "stop", "disconnect", "unknown", "readonly", "locked"} {
+	for _, mode := range []string{"invalid", "timeout", "deny", "stop", "disconnect", "unknown", "readonly", "locked"} {
 		t.Run(mode, func(t *testing.T) {
 			dir, err := os.MkdirTemp("/tmp", "worktab-")
 			if err != nil {
@@ -50,11 +50,18 @@ func TestComputerBrowserReceipts(t *testing.T) {
 			}
 			var prompts []bool
 			ctx = browser.WithPrompt(ctx, func(pending bool) { prompts = append(prompts, pending) })
+			if mode == "invalid" {
+				q.Arguments = json.RawMessage(`{"url":"invalid"}`)
+				if _, err = turn.Call(ctx, q); err == nil || err == browser.ErrAuthorizationClosed || len(prompts) > 0 {
+					t.Fatal(err, prompts)
+				}
+				return
+			}
 			if mode == "timeout" {
 				short, end := context.WithTimeout(ctx, 300*time.Millisecond)
 				defer end()
 				_, err = turn.Call(short, q)
-				if !computer.Is(err, computer.Disabled) || !strings.Contains(err.Error(), "No page opened") || len(prompts) != 2 || !prompts[0] || prompts[1] {
+				if err != browser.ErrAuthorizationClosed || !strings.Contains(err.Error(), "No page opened") || len(prompts) != 2 || !prompts[0] || prompts[1] {
 					t.Fatalf("timeout: %v, prompts %v", err, prompts)
 				}
 				if _, err := os.Lstat(filepath.Join(dir, "service.sock")); !os.IsNotExist(err) {
@@ -84,7 +91,7 @@ func TestComputerBrowserReceipts(t *testing.T) {
 			}
 			if mode == "deny" {
 				conn.Close()
-				if err = <-results; !computer.Is(err, computer.Disabled) || len(prompts) != 2 || !prompts[0] || prompts[1] {
+				if err = <-results; err != browser.ErrAuthorizationClosed || len(prompts) != 2 || !prompts[0] || prompts[1] {
 					t.Fatal(err)
 				}
 				return

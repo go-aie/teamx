@@ -18,11 +18,12 @@ import (
 // A fake device exercises TeamX's real preference, Session and HTTP MCP paths.
 // It has no native process or desktop side effects.
 type fakeLocalComputer struct {
-	owner  computer.Owner
-	member MemberIdentity
-	grant  localComputerGrant
-	scopes map[computer.Scope]bool
-	calls  []computer.Call
+	owner   computer.Owner
+	member  MemberIdentity
+	grant   localComputerGrant
+	scopes  map[computer.Scope]bool
+	calls   []computer.Call
+	callErr error
 }
 
 func newFakeLocalComputer(t *testing.T, x *computerMembers, id MemberIdentity) *fakeLocalComputer {
@@ -63,6 +64,9 @@ func (f *fakeLocalComputer) Call(_ context.Context, owner computer.Owner, member
 		return nil, ErrIdentity
 	}
 	f.calls = append(f.calls, call)
+	if f.callErr != nil {
+		return nil, f.callErr
+	}
 	return json.RawMessage(`{"content":[{"type":"text","text":"fake device result"}],"vendor_result":true}`), nil
 }
 func (f *fakeLocalComputer) Settle(_ context.Context, owner computer.Owner, member MemberIdentity, scope computer.Scope, _ bool) error {
@@ -115,6 +119,7 @@ func localComputerFixture(t *testing.T) (*computerAgentFixture, *fakeLocalComput
 	t.Helper()
 	state := historyRoom(1, "inspect fake computer")
 	state.IsDirect = true
+	state.InputLog = &roomLogRoot{Version: 1}
 	h := newRoomHarnessWithTimeout(t, state, nil, 10*time.Second)
 	id := h.memberID("A", "generation-A")
 	a := AgentSnapshot{Version: formatVersion, MemberIdentity: id, InputStateRef: "input-state.json", TurnNumber: 1, Turn: &TurnRecord{Number: 1, Status: "running", SnapshotSeq: state.LatestSeq}}
@@ -721,5 +726,106 @@ func TestComputerBrowserPromptUpdates(t *testing.T) {
 		if u, _, ok := sub.next(); !ok || u.Topic != "members" || u.MembershipID != c.id.MembershipID {
 			t.Fatalf("unexpected update %+v", u)
 		}
+	}
+}
+
+func TestComputerBrowserClosedReply(t *testing.T) {
+	f, fake := localComputerFixture(t)
+	id, gen := f.opts.MemberIdentity, f.input.execution.Generation
+	fake.grant.Contract = browser.Contract()
+	requestBrowserTarget(t, f.x, id, "test-mac", fake.grant.Version)
+	cap, err := f.x.prepareModel(t.Context(), f.opts, gen, false, false, "text-only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.x.beginTurn(t.Context(), f.opts, gen, 1, cap); err != nil {
+		t.Fatal(err)
+	}
+	svc := f.input.service
+	svc.requests = make(chan struct{}, 1)
+	release := svc.beginBrowserTurn(id, gen, 1, 1)
+	send := func(c Caller, key, text string, want int) {
+		t.Helper()
+		data, _ := json.Marshal(apiRequest{ServiceInfo: svc.info, Caller: c, ClientMessageID: key, Text: text})
+		w := httptest.NewRecorder()
+		svc.ServeHTTP(w, httptest.NewRequest("POST", "/v1/send", strings.NewReader(string(data))))
+		if w.Code != want || want == 409 && !strings.Contains(w.Body.String(), "browser_authorization") {
+			t.Fatalf("send %d %s", w.Code, w.Body.String())
+		}
+	}
+	agent := agentCallerIdentity(id)
+	send(agent, "earlier", "正在处理", 200)
+	open := func(key string) string {
+		return string(f.request(t, f.token, key, "tools/call", "browser_open", map[string]any{"url": "https://example.org/"})["result"])
+	}
+	fake.callErr = computer.Fail(computer.Unknown, "unknown")
+	if got := open("unknown"); strings.Contains(got, "already notified") || svc.browserReplySeq(agent) != 0 {
+		t.Fatal(got)
+	}
+	fake.callErr = browser.ErrAuthorizationClosed
+	if got := open("denied"); !strings.Contains(got, "already notified") {
+		t.Fatal(got)
+	}
+	page := publicRead(t, f.h, ReadLatest, 1, nil, nil)
+	m := page.Messages[0]
+	if m.Event == nil || m.Event.Kind != "browser_authorization_closed" || len(m.Event.Targets) != 0 || m.Author.Kind != "system" || !strings.Contains(m.Text, "网页未打开") || strings.Contains(m.Text, "example.org") {
+		t.Fatal(m)
+	}
+	send(agent, "earlier", "正在处理", 200)
+	send(agent, "stale", "这次请求已发出，现在正等着你在 Chrome 里确认", 409)
+	if m.Event.SourceSeq != 1 || m.Event.BrowserMembershipID != id.MembershipID {
+		t.Fatal(m.Event)
+	}
+	retry := func(c Caller, seq uint64, want int) PostReceipt {
+		t.Helper()
+		data, _ := json.Marshal(apiRequest{ServiceInfo: svc.info, Caller: c, BrowserRetrySeq: seq})
+		w := httptest.NewRecorder()
+		svc.ServeHTTP(w, httptest.NewRequest("POST", "/v1/send", strings.NewReader(string(data))))
+		if w.Code != want {
+			t.Fatalf("retry %d %s", w.Code, w.Body.String())
+		}
+		var result PostReceipt
+		if want == 200 {
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return result
+	}
+	retry(agent, m.Seq, 400)
+	retry(humanCaller, 1, 409)
+	retry(Caller{Author: Author{Kind: "human", ID: "other"}}, m.Seq, 403)
+	first := retry(humanCaller, m.Seq, 200)
+	if again := retry(humanCaller, m.Seq, 200); first != again || first.Seq != m.Seq+1 {
+		t.Fatal(first, again)
+	}
+	msg := publicRead(t, f.h, ReadLatest, 1, nil, nil).Messages[0]
+	if msg.ReplyTo != 1 || msg.Author != humanCaller.Author || !strings.Contains(msg.Text, "重新申请浏览器授权") {
+		t.Fatal(msg)
+	}
+	release()
+	release = svc.beginBrowserTurn(id, gen, 1, msg.Seq)
+	if got := open("second-denied"); !strings.Contains(got, "already notified") {
+		t.Fatal(got)
+	}
+	second := publicRead(t, f.h, ReadLatest, 1, nil, nil).Messages[0]
+	if second.Event == nil || second.Event.SourceSeq != 1 {
+		t.Fatal(second)
+	}
+	send(humanCaller, "other-task", "改做其他任务", 200)
+	retry(humanCaller, second.Seq, 409)
+	if got := open("late-denied"); !strings.Contains(got, "already notified") {
+		t.Fatal(got)
+	}
+	late := publicRead(t, f.h, ReadLatest, 1, nil, nil).Messages[0]
+	if late.Event == nil || late.Event.SourceSeq != 0 {
+		t.Fatal(late)
+	}
+	retry(humanCaller, late.Seq, 409)
+	send(humanCaller, "later", "继续新任务", 200)
+	send(agent, "next", "收到新消息", 200)
+	release()
+	if svc.browserReplySeq(agent) != 0 {
+		t.Fatal("closed state survived turn")
 	}
 }

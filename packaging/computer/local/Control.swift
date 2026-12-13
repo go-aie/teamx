@@ -67,7 +67,12 @@ surface.state = .active
 surface.blendingMode = .behindWindow
 surface.wantsLayer = true
 surface.layer?.cornerRadius = 14
-surface.layer?.cornerCurve = .continuous
+// Clip the behind-window blur as well as the foreground layer.
+surface.maskImage = NSImage(size: surface.bounds.size, flipped: false) { rect in
+    NSColor.black.setFill()
+    NSBezierPath(roundedRect: rect, xRadius: 14, yRadius: 14).fill()
+    return true
+}
 surface.layer?.masksToBounds = true
 surface.layer?.borderWidth = 1
 surface.layer?.borderColor = NSColor.gray.withAlphaComponent(0.18).cgColor

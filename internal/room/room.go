@@ -217,6 +217,11 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 	if _, err := r.caller(msg.Caller); err != nil {
 		return err
 	}
+	if msg.browserRetrySeq != 0 {
+		if err := r.prepareBrowserRetry(&msg); err != nil {
+			return err
+		}
+	}
 	if msg.controlledQuestion && (!msg.FollowupNotice || msg.DurablePublication || msg.ReplyTo != 0 || msg.Caller.Kind != "agent") {
 		return ErrIdentity
 	}
@@ -261,6 +266,15 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 			reply.Complete(PostReceipt{RoomIdentity: r.state.RoomIdentity, Seq: m.Seq, ClientMessageID: m.ClientMessageID}, nil)
 			return nil
 		}
+	}
+	// Check freshness after receipt lookup so lost responses are safe to retry.
+	if msg.browserRetrySeq != 0 && msg.browserRetrySeq != r.state.LatestSeq {
+		return ErrConflict
+	}
+	// Preserve idempotent receipts above. New input reopens conversation even
+	// if it arrives while the same Agent execution is winding down.
+	if msg.browserReplySeq != 0 && msg.browserReplySeq == r.state.LatestSeq {
+		return conflictReason("browser_authorization", "TeamX already reported that the browser request ended.", "Nothing is pending. End this turn without sending another message.")
 	}
 	for _, mention := range msg.Mentions {
 		if mention.Kind == "agent" {

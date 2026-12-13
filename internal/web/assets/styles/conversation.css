@@ -761,6 +761,13 @@ textarea::placeholder {
 .compose-notices { grid-column:1 / -1; grid-row:1; }
 .compose .reply-context { margin:0 0 4px; }
 #browser-confirmation { padding:8px 12px; margin-bottom:4px; border-radius:12px; background:var(--soft); color:var(--accent); font-size:var(--font-small); line-height:1.5; }
+#browser-confirmation strong { white-space:nowrap; font-weight:600; }
+.extension-mark { display:inline-block; position:relative; vertical-align:middle; margin-right:8px; }
+.extension-mark img { display:block; }
+.extension-mark span { position:absolute; right:-5px; bottom:-3px; width:12px; border-radius:4px; background:#a86400; color:white; font:bold 10px/12px system-ui; text-align:center; box-shadow:0 0 0 1px var(--soft); }
+#browser-extension-help:not([open]) { display:inline-block; }
+#browser-extension-help summary { width:fit-content; cursor:pointer; list-style:none; text-decoration:underline; text-underline-offset:3px; }
+#browser-extension-help summary::-webkit-details-marker { display:none; }
 .compose > :is(.workspace-summary,.form-error,.text-button,.sr-only) { grid-column:1 / -1; }
 .compose .workspace-summary { padding:6px 10px; }
 /* Sync status overlays the timeline, so retries never resize or scroll it. */

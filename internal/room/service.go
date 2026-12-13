@@ -72,6 +72,7 @@ type apiRequest struct {
 	AgentID            string                        `json:"agent_id,omitempty"`
 	MembershipID       string                        `json:"membership_id,omitempty"`
 	Runner             RunnerConfig                  `json:"runner,omitempty"`
+	BrowserRetrySeq    uint64                        `json:"browser_retry_seq,omitempty"`
 	ClientMessageID    string                        `json:"client_message_id,omitempty"`
 	Text               string                        `json:"text,omitempty"`
 	ReplyTo            uint64                        `json:"reply_to,omitempty"`
@@ -130,6 +131,7 @@ type apiError struct {
 }
 
 type service struct {
+	browserTurns             sync.Map // MemberIdentity -> *browserTurn, only during local browser execution
 	browserPrompts           sync.Map // MemberIdentity -> active browser_open call ID
 	settleCollaborationTools func(context.Context, MemberIdentity) error
 	collaborationLead        MemberIdentity
@@ -1112,6 +1114,14 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			result, err = s.rotateSession(r.Context(), req)
 		}
 	case "/v1/send":
+		if req.BrowserRetrySeq != 0 {
+			if req.Caller.Kind != "human" || req.ClientMessageID != "" || req.Text != "" || req.ReplyTo != 0 || len(req.Attachments)+len(req.Mentions) != 0 {
+				err = ErrRequest
+				break
+			}
+			result, err = callRoomWrite[PostReceipt](r.Context(), s.room, PostMessage{RoomIdentity: req.RoomIdentity, Caller: req.Caller, browserRetrySeq: req.BrowserRetrySeq})
+			break
+		}
 		if len(req.Attachments) > 0 && !s.attachmentHTTPIdentity(r, req.ServiceInfo, req.Caller) {
 			err = ErrIdentity
 			break
@@ -1125,7 +1135,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		result, err = callRoomWrite[PostReceipt](r.Context(), s.room, PostMessage{RoomIdentity: req.RoomIdentity, Caller: req.Caller,
 			ClientMessageID: req.ClientMessageID, Text: req.Text, ReplyTo: req.ReplyTo, Mentions: req.Mentions, Attachments: req.Attachments, inferMentions: inferred,
-			WorkspaceRootID: requestWorkspaceRoot(r, req.ServiceInfo, req.Caller)})
+			WorkspaceRootID: requestWorkspaceRoot(r, req.ServiceInfo, req.Caller), browserReplySeq: s.browserReplySeq(req.Caller)})
 		if err == nil && req.Caller.Kind == "human" && req.ReplyTo != 0 && s.collaborationLead != (MemberIdentity{}) {
 			// Public receipt is already committed. Delivery retries from maintenance.
 			_ = s.syncAllCollaborationAnswers(r.Context())

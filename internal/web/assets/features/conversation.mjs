@@ -6,6 +6,7 @@ import { readPages as collectPages, createRoomDrafts, mentionRanges, compactView
 import { createHumanRead } from "./human-read.mjs";
 import { renderAvatar } from "../avatars.mjs";
 import { createMentionPicker } from "../mention-picker.mjs";
+import { browserAuthorizationCard } from "./local-computer.mjs";
 import { roomEventDisplayText } from "../room-events.mjs";
 
 // Messages, drafts, mentions and the send/restart lifecycle.
@@ -350,7 +351,43 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     }
   }
 
+  const browserCards = new Map();
+  function refreshBrowserCards() {
+    for (const [seq, card] of browserCards) {
+      if (!state.messages.has(seq)) browserCards.delete(seq);
+      else card.refresh();
+    }
+  }
+
+  function browserCard(message) {
+    const {seq, event} = message;
+    const info = state.info, operator = state.operator;
+    const card = browserAuthorizationCard(document, message, () => {
+      const next = state.messages.get(seq + 1);
+      return {
+        latest: messageOrder.at(-1) === seq && roomsUI.isDirect() && event.source_seq > state.clearedThrough,
+        member: state.members.find(m => m.membership_id === event.browser_membership_id),
+        available: state.connected && !state.messagePreview && !state.authenticationUnavailable &&
+          state.info?.room_instance === info?.room_instance && state.operator === operator &&
+          !discussionBusy() && !state.draft.pending && !state.draft.sending,
+        submitted: next?.author.kind === "human" && next.client_message_id === "retry-" + event.event_id &&
+          next.reply_to === event.source_seq
+      };
+    }, async () => {
+      const version = runtime.viewVersion;
+      try {
+        await rpc("/v1/send", {browser_retry_seq:seq}, info);
+      } finally {
+        if (currentView(version)) void refresh();
+      }
+    });
+    card.element.title = settingsUI.formatDate(message.created_at);
+    browserCards.set(seq, card);
+    return card.element;
+  }
+
   function finishMessages() {
+    refreshBrowserCards();
     filesUI?.observeMessages();
     calendarUI?.renderLinks?.();
     const loading = state.messagesLoading && !state.messagePreview && state.messages.size === 0;
@@ -373,6 +410,9 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
   }
 
   function messageElement(message, animate = true, interactionID = "") {
+    if (message.type === "event" && message.event?.event_type === "browser_authorization_closed") {
+      return browserCard(message);
+    }
     if (message.type === "event" && ["collaboration_action_required", "collaboration_attention_fallback"].includes(message.event?.event_type)) {
       const event = document.createElement("div");
       event.id = `message-${message.seq}`;
@@ -847,6 +887,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
   }
 
   function composerState() {
+    refreshBrowserCards();
     renderConversation();
     settingsUI.renderSettingsNavigation();
     const namedRoom = state.catalog?.rooms.find(room => room.room_instance === state.info?.room_instance);
@@ -901,7 +942,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
   function resetRestartNotice() { restartNoticeID = ""; restartNoticeExpires = 0; }
 
   function resetMessageNodes() {
-    cancelHistory(); renderedKey = null; messageOrder = []; messageNodes.clear(); dayNodes.clear(); references.clear(); unreadCandidates.clear(); mentionMessages = [];
+    cancelHistory(); browserCards.clear(); renderedKey = null; messageOrder = []; messageNodes.clear(); dayNodes.clear(); references.clear(); unreadCandidates.clear(); mentionMessages = [];
     for (const row of interactionNodes.values()) row.element.remove();
     interactionNodes.clear();
     collaborationNoticeTargets.clear();

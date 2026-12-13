@@ -2,11 +2,14 @@ package room
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-aie/teamx/internal/computer"
@@ -256,8 +259,63 @@ func (h *mcpHTTP) serveComputerMCP(w http.ResponseWriter, r *http.Request) bool 
 		ctx = browser.WithPrompt(ctx, c.browserPrompt)
 	}
 	result, err := x.call(ctx, c.id, scope, cap, c.call, q.Params.Name, q.Params.Arguments)
+	if cap.Target == "local" && q.Params.Name == "browser_open" && errors.Is(err, browser.ErrAuthorizationClosed) {
+		if c.publishBrowserClosed(ctx, scope) == nil {
+			err = computer.Refuse(computer.Disabled, "Chrome authorization closed. No page opened. Nothing is pending. TeamX already notified the user. End this turn without sending a message.")
+		}
+	}
 	reply(result, err)
 	return true
+}
+
+// A closed request already has a system reply. Keep its sequence only for
+// this execution so it cannot affect a later retry or a different member.
+type browserTurn struct {
+	generation string
+	turn       uint64
+	source     uint64
+	closed     atomic.Uint64
+}
+
+func (s *service) beginBrowserTurn(id MemberIdentity, generation string, turn, source uint64) func() {
+	b := &browserTurn{generation: generation, turn: turn, source: source}
+	s.browserTurns.Store(id, b)
+	return func() { s.browserTurns.CompareAndDelete(id, b) }
+}
+
+func (c computerMCPContext) publishBrowserClosed(ctx context.Context, scope computer.Scope) error {
+	op := "browser_" + computer.Hash([]any{c.id, scope, c.call})
+	var current *browserTurn
+	var source uint64
+	if value, ok := c.service.browserTurns.Load(c.id); ok {
+		b := value.(*browserTurn)
+		if b.generation == scope.Session && strconv.FormatUint(b.turn, 10) == scope.Turn {
+			current, source = b, b.source
+		}
+	}
+	receipt, err := callRoomWrite[PostReceipt](ctx, c.service.room, AppendRoomEvent{
+		RoomIdentity: c.id.RoomIdentity,
+		Event: RoomEvent{ID: op, Kind: browserClosedEvent, SourceSeq: source, BrowserMembershipID: c.id.MembershipID, OperationID: op, ResultVersion: 1,
+			ResultRef: "computer/" + op, Actor: Author{Kind: "system", ID: "computer"}},
+		Summary: "浏览器授权未完成。本次请求已结束，网页未打开。", CreatedAt: time.Now(),
+	})
+	if err != nil {
+		return err
+	}
+	if current != nil {
+		current.closed.Store(receipt.Seq)
+	}
+	return nil
+}
+
+func (s *service) browserReplySeq(caller Caller) uint64 {
+	if caller.Kind == "agent" {
+		id := MemberIdentity{RoomIdentity: s.info.RoomIdentity, AgentID: caller.ID, MembershipID: caller.MembershipID}
+		if value, ok := s.browserTurns.Load(id); ok {
+			return value.(*browserTurn).closed.Load()
+		}
+	}
+	return 0
 }
 
 func (c computerMCPContext) browserPrompt(waiting bool) {

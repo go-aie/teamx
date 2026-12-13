@@ -161,7 +161,13 @@
       </div>
       <form id="compose" class="compose">
         <div class="compose-notices">
-          <div id="browser-confirmation" role="status" hidden>等待浏览器授权。请点击 Chrome 工具栏中的「TeamX」扩展，查看并确认授权。</div>
+          <div id="browser-confirmation" hidden>
+            <span role="status">请在要使用的 Chrome 窗口中，点击工具栏的 <strong><span class="extension-mark" aria-hidden="true"><img src="/ui/brand-mark.svg" width="16" height="16" alt=""><span>!</span></span>TeamX 扩展</strong>，核对站点和权限后授权。</span>
+            <details id="browser-extension-help">
+              <summary>找不到扩展？</summary>
+              点击 Chrome 工具栏的拼图图标，在扩展程序中选择 TeamX。
+            </details>
+          </div>
           <div id="reply-context" class="reply-context" role="group" aria-label="当前引用" hidden>
             <button id="reply-preview" class="reply-preview" type="button" aria-describedby="reply-label"><span class="reply-heading"><span id="reply-author"></span><span id="reply-sequence" class="reply-sequence"></span></span><span id="reply-label" class="reply-excerpt"></span></button>
             <button type="button" id="cancel-reply" class="reply-cancel" aria-label="取消引用" title="取消引用"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>

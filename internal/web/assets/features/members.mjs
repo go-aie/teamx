@@ -668,6 +668,7 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
     $("execution-hint").dataset.signature = signature;
     const follow = conversationUI.nearBottom();
     $("browser-confirmation").hidden = !confirming;
+    if (!confirming) $("browser-extension-help").open = false;
     executionHint.render(items);
     $("timeline-wrap").classList.toggle("has-activity", !!items.length);
     if (follow) $("timeline").scrollTop = $("timeline").scrollHeight;
@@ -936,6 +937,7 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
     stopRequests.clear();
     executionHint.reset();
     $("browser-confirmation").hidden = true;
+    $("browser-extension-help").open = false;
     $("execution-hint").dataset.signature = "";
     activity.close(); $("activity-dialog").close();
     activitySignature = ""; activityMember = null;
