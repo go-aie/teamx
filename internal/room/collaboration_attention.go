@@ -2,6 +2,8 @@ package room
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -169,7 +171,12 @@ func publishCollaborationAttention(ctx context.Context, svc *service, d collabor
 		case "native_approval":
 			text += "\n请按任务编号提醒，省略 PR 编号和链接。系统会附带审批入口，无需文字答复。"
 		case "final_authorization":
-			text += "\n请用 --reply-to " + strconv.FormatUint(event.SourceSeq, 10) + " 提醒原用户，勿回复技术评审事件。系统会附带最终授权卡，无需文字答复或手写链接。"
+			event.FinalAuthorizationFor = notices[0].HumanID
+			var basis collaborationOperationBasis
+			if len(notices) == 1 && json.Unmarshal([]byte(notices[0].Basis), &basis) == nil && basis.Review != nil {
+				event.FinalCandidate = basis.Review.Head.ID
+			}
+			text += "\n请用 --reply-to " + strconv.FormatUint(event.SourceSeq, 10) + " 仅 @原用户一次，用一句话说明核验结论并请其决定是否合入。勿回复技术评审事件，勿另发总结。系统会附带最终授权卡，无需文字答复。省略版本、链接、测试明细、操作说明和其他待办。"
 		}
 	} else {
 		event.Kind = "collaboration_attention_fallback"
@@ -223,4 +230,89 @@ func finalAuthorizationCompanion(state RoomSnapshot, d collaboration.Definition,
 		reply = msg.Seq
 	}
 	return 0
+}
+
+// Run inside the serialized Room write after client message replay checks.
+// A reply to either the group or its source consumes the same reminder.
+func checkCollaborationReminder(state RoomSnapshot, msg PostMessage, now time.Time) error {
+	if state.Version != collaborationRoomVersion || msg.Caller.Kind != "agent" || msg.FollowupNotice || msg.DurablePublication || msg.ReplyTo == 0 && !strings.Contains(msg.Text, "@") {
+		return nil
+	}
+	for i, m := range slices.Backward(state.Messages) {
+		if msg.ReplyTo == 0 && m.Author.Kind == "human" {
+			// A new human request may legitimately ask for a version summary.
+			return nil
+		}
+		e := m.Event
+		if e == nil || e.Kind != "collaboration_attention_required" || e.FinalAuthorizationFor == "" || !slices.Contains(e.Targets, msg.Caller.MembershipID) {
+			continue
+		}
+		if msg.ReplyTo == 0 {
+			// Only match a standalone mention about this exact candidate during
+			// the Lead grace period. Leave unrelated messages and human replies alone.
+			if !now.Before(m.CreatedAt.Add(collaborationAttentionGrace)) || len(e.FinalCandidate) < 8 || !strings.Contains(msg.Text, e.FinalCandidate[:8]) || !newHumanMentionMatcher(e.FinalAuthorizationFor).matches(msg.Text) {
+				continue
+			}
+			return fmt.Errorf("%w: omit the standalone candidate summary. End this turn unless processing collaboration_attention_required for --reply-to %d", ErrRequest, e.SourceSeq)
+		}
+		if msg.ReplyTo != m.Seq && !slices.Contains(e.RelatedSeqs, msg.ReplyTo) {
+			continue
+		}
+		for _, prior := range state.Messages[i+1:] {
+			replied := prior.ordinary() && prior.Author == msg.Caller.Author && prior.AuthorMembershipID == msg.Caller.MembershipID && (prior.ReplyTo == m.Seq || slices.Contains(e.RelatedSeqs, prior.ReplyTo))
+			fallback := prior.Event != nil && prior.Event.Kind == "collaboration_attention_fallback" && slices.ContainsFunc(e.RelatedSeqs, func(seq uint64) bool {
+				return slices.Contains(prior.Event.RelatedSeqs, seq)
+			})
+			if replied || fallback {
+				return fmt.Errorf("%w: reminder already delivered. End the turn without sending another message", ErrRequest)
+			}
+		}
+		break
+	}
+	return nil
+}
+
+type collaborationPickerSummary struct {
+	Attention string `json:"attention,omitempty"`
+	Total     int    `json:"total,omitempty"`
+	Completed int    `json:"completed,omitempty"`
+}
+
+// Read saved progress only for a visible collaboration picker row. Keep full
+// evidence, runtime probes and external refreshes out of the Room catalog.
+func (m *roomManager) collaborationAttentionSummary(req collaborationUIRequest) (collaborationPickerSummary, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller); err != nil {
+		return collaborationPickerSummary{}, err
+	}
+	facts, in, _, err := m.collaborationProgressInputLocked(req.RoomIdentity)
+	if err != nil {
+		return collaborationPickerSummary{}, err
+	}
+	control, err := m.loadCollaborationControl(req.RoomIdentity)
+	if err != nil {
+		return collaborationPickerSummary{}, err
+	}
+	var result collaborationPickerSummary
+	if control.Ended || control.Paused || control.Pending != "" {
+		return result, nil
+	}
+	in.Now = time.Now().UTC()
+	progress := collaboration.ProjectProgress(in)
+	if progress.Freshness.Complete && !progress.Freshness.Stale && progress.Unclassified == 0 {
+		result.Total, result.Completed = progress.Total, progress.Counts["completed"]
+	}
+	if progress.PendingAnswers > 0 {
+		result.Attention = "answer"
+	}
+	for _, op := range m.collaborationOperationViews(facts.collaborationView, progress, control) {
+		if op.NeedsHuman && op.HumanID == req.Caller.ID {
+			result.Attention = op.Kind
+			if op.Kind == "final_authorization" {
+				break
+			}
+		}
+	}
+	return result, nil
 }

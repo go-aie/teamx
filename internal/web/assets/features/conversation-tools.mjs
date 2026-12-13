@@ -40,20 +40,26 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
       if (tool.key === "collaboration") {
         const count = collaborationUI.relatedCount;
         const pending = count ? 0 : collaborationUI.attentionCount;
-        tool.label = count ? `关联协作（${count}）` : pending ? `协作 · ${pending} 项待处理` : "协作";
+        tool.label = count>1 ? `协作（${count}）` : pending ? `协作 · ${pending} 项待处理` : "协作";
         $(tool.shortcut).dataset.pending = pending ? String(pending) : "";
-        for (const id of [tool.shortcut, tool.action]) $(id).setAttribute("aria-controls", count ? "collaboration-links" : "collaboration-page");
+        for (const id of [tool.shortcut, tool.action]) {
+          if(count===1) $(id).removeAttribute("aria-controls");
+          else $(id).setAttribute("aria-controls", count ? "collaboration-links" : "collaboration-page");
+        }
       }
       const enabled = available(tool), shortcut = $(tool.shortcut), action = $(tool.action), pin = $(`conversation-pin-${tool.key}`);
       shortcut.hidden = mobile || !enabled || !pinned[tool.key]; shortcut.disabled = !state.info || tool.key === "collaboration" && !state.catalogConnected;
       shortcut.setAttribute("aria-expanded", String(tool.active()));
-      shortcut.setAttribute("aria-label", tool.label); shortcut.title = tool.label;
+      shortcut.setAttribute("aria-label", tool.label); shortcut.title = tool.key==="collaboration" && collaborationUI.relatedCount ? "协作" : tool.label;
       $(`conversation-tool-${tool.key}`).hidden = !enabled;
       action.disabled = shortcut.disabled; action.setAttribute("aria-expanded", String(tool.active()));
       action.setAttribute("aria-label", tool.label); action.title = tool.label;
       if(tool.key === "collaboration") action.querySelector("span").textContent = tool.label;
       pin.hidden = mobile; pin.setAttribute("aria-checked", String(pinned[tool.key]));
-      const pinName = tool.key === "collaboration" ? (collaborationUI.relatedCount ? "关联协作" : "协作") : tool.label;
+      const pinName = tool.key === "collaboration" ? "协作" : tool.label;
+      if(tool.key==="collaboration" && collaborationUI.relatedCount===1){
+        shortcut.removeAttribute("aria-expanded");action.removeAttribute("aria-expanded");
+      }
       const label = `${pinned[tool.key] ? "取消固定" : "固定"}${pinName}`;
       pin.setAttribute("aria-label", label); pin.title = label;
     }

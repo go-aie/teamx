@@ -272,6 +272,9 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 	if msg.ReplyTo > r.state.ClearedThrough && !roomVisible(r.state.Messages[msg.ReplyTo-r.state.ClearedThrough-1], msg.Caller, true) {
 		return ErrIdentity
 	}
+	if err := checkCollaborationReminder(r.state, msg, r.now()); err != nil {
+		return err
+	}
 	if msg.ReplyTo != 0 && msg.ReplyTo <= r.state.ClearedThrough {
 		return ErrRequest
 	}

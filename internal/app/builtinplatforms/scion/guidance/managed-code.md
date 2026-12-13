@@ -103,6 +103,8 @@ disabled. Missing readiness, expired authority, takeover or tool revocation bloc
 writes. Follow the original control/configuration owner; technical evidence does
 not grant permissions or authorize deployment.
 
+After acceptance, leave final authorization to the attention event. Do not send
+a separate summary. Give only the verdict and decision in one short sentence.
 For collaboration_attention_required, the Lead checks current facts and sends
 one reminder per still-pending group with one mention via
 `"$TEAMX_CLI" send --reply-to SOURCE_SEQ --text TEXT` using event.source_seq.

@@ -20,6 +20,11 @@ const fs=require('node:fs');
     room.busy=true;busyCatalogs++;
    }
    if(target&&longNames)catalog.rooms.find(r=>r.room_id===target.room_id&&r.room_instance===target.room_instance).name='【新协作测试 7】Epic：团队协作看板（串并行混合交付） · 很长的协作名称与任务范围';
+   if(target){
+    // A more recent ended room still belongs below the active target.
+    const previous=catalog.rooms.find(r=>r.collaboration?.source?.room_instance===fixture.room.room_instance&&r.room_instance!==target.room_instance);
+    if(previous){previous.collaboration.control_status='ended';previous.created_at='2030-01-01T00:00:00Z';}
+   }
    await route.fulfill({response,json:catalog});
   });
   for(const width of [1440,390,320]){
@@ -41,7 +46,7 @@ const fs=require('node:fs');
    await card.getByRole('heading',{name:'协作已启动',exact:true}).waitFor();
    assert.equal(await card.evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
    const related=page.locator(width<640?'#conversation-open-collaboration':'#collaboration-open'),links=page.locator('#collaboration-links');
-   assert.match(await related.getAttribute('aria-label'),/关联协作（[1-9]/);
+   assert.match(await related.getAttribute('aria-label'),/^协作（2）$/);
    assert.equal(await links.isVisible(),false);
    assert.equal(await page.locator('#timeline #collaboration-links').count(),0);
    // The fixture has short history. Reveal only the control for a visual size
@@ -55,7 +60,13 @@ const fs=require('node:fs');
    await history.evaluate(n=>{n.disabled=false;n.textContent='加载更早消息';});
    await shot('history-'+width);await history.evaluate(n=>{n.hidden=true;});
    if(width<640)await page.locator('#room-menu-label').click();
+   const summary=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/v1/collaboration/attention')&&r.request().postDataJSON()?.room_instance===target.room_instance);
    await related.click();assert.equal(await links.isVisible(),true);
+   assert.equal((await summary).status(),200);
+   assert.equal(await links.locator('button').last().getAttribute('data-status'),'ended');
+   assert.equal(await links.locator('button').first().getAttribute('data-linked-room'),target.room_instance);
+   const arrow=await links.locator('button').first().evaluate(n=>{const s=getComputedStyle(n,'::before');return [s.width,s.height,s.right];});
+   assert.deepEqual(arrow,['6px','6px','15px']);
    const bounds=await links.boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=width);
    assert.equal(await links.evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
    if(width<640){const title=await page.locator('#room-heading').boundingBox();assert.ok(Math.abs(title.x+title.width/2-width/2)<2);}

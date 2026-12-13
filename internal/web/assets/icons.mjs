@@ -109,8 +109,24 @@ export function createFolderIcon(document) {
   svg.append(path); return svg;
 }
 
-// Task nodes and a dependency branch, shared by toolbar and conversation menu.
+// One coordinator and three workers. The topology tab keeps its task tree.
 export function createCollaborationIcon(document) {
+  const ns="http://www.w3.org/2000/svg", svg=document.createElementNS(ns,"svg");
+  svg.setAttribute("viewBox","0 0 24 24");
+  svg.setAttribute("aria-hidden","true");
+  svg.setAttribute("focusable","false");
+  const lines=document.createElementNS(ns,"path");
+  lines.setAttribute("d","M6 7.3 9 9M18 7.3 15 9M12 14.5v3");
+  svg.append(lines);
+  for(const [x,y,r] of [[12,11,3.5],[4,6,2.45],[20,6,2.45],[12,20,2.45]]) {
+    const circle=document.createElementNS(ns,"circle");
+    circle.setAttribute("cx",x);circle.setAttribute("cy",y);circle.setAttribute("r",r);
+    svg.append(circle);
+  }
+  return svg;
+}
+
+export function createTopologyIcon(document) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   for (const [key,value] of Object.entries({viewBox:"0 0 24 24", "aria-hidden":"true", focusable:"false"})) svg.setAttribute(key,value);
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");

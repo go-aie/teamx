@@ -61,28 +61,42 @@ export function createCollaborationOperationCard({env,runtime,scope,actions,time
   const details=node('details');details.open=detailsOpen;
   details.append(node('summary','查看详情'));
   details.addEventListener('toggle',()=>{detailsOpen=details.open;});
-  details.append(node('p',`${stageLabel(p)} · ${mergeModeLabel(p?.code?.merge_mode)}`));
-  const handler=op.handler==='platform_account'?`${nativeApproverLabel(p)}；${op.human_id} 协调处理`:op.handler==='original_user'?`原用户 ${op.human_id}`:`操作员核对原请求${op.basis?.original_operation_id?' '+op.basis.original_operation_id:''}`;
-  details.append(node('p','处理人：'+handler),node('p','目标：'+op.target.name),node('p',taskListSummary(p)),node('p',nextLabel(p)));
-  if(op.kind==='final_authorization')element.append(node('p',op.status==='resolved'?`授权范围：本次协作合入 ${op.target.name}。`:`授权范围：本次协作合入 ${op.target.name}。最终交付等待授权；其他已授权任务可继续。`));
-  if(op.kind==='native_approval' && op.status==='pending')element.append(node('p','需要平台有权账号批准；请在原平台处理，或协调有权限的人。'));
-  if(op.kind==='operator_reconcile' && op.status==='pending'){
-   const cause=p?.reasons?.find(r=>['merge_check_failed','merge_permission_denied','merge_ownership_lost','merge_candidate_changed','code_merge_rejected'].includes(r.code));
-   element.append(node('p',cause?reasonLabel(cause)+'。请核对原操作记录。':'原操作结果尚未确认，当前任务无法安全继续。请核对原请求，不会重新执行写入。'));
+  if(authorization) {
+   details.append(node('p','合入方式：'+mergeModeLabel(p?.code?.merge_mode)));
+   const decision=p?.delivery?.acceptance;
+   details.append(node('p','独立核验：'+(op.acceptance_id?(decision==='accepted'?'通过':acceptanceLabel(decision)):'暂无当前版本结论')));
+   const checks=op.author_checks||[];
+   if(checks.length) {
+    const failed=checks.filter(c=>c.result==='failed').length;
+    const pending=checks.filter(c=>c.result!=='passed'&&c.result!=='failed').length;
+    const issues=[failed&&failed+' 项失败',pending&&pending+' 项待核对'].filter(Boolean);
+    (issues.length?element:details).append(node('p','作者自测：'+(issues.join('，')||'通过')));
+   }
+   for(const text of op.unverified||[])element.append(node('p','作者提交时未验：'+text));
+  } else {
+   details.append(node('p',`${stageLabel(p)} · ${mergeModeLabel(p?.code?.merge_mode)}`));
+   const handler=op.handler==='platform_account'?`${nativeApproverLabel(p)}；${op.human_id} 协调处理`:op.handler==='original_user'?`原用户 ${op.human_id}`:`操作员核对原请求${op.basis?.original_operation_id?' '+op.basis.original_operation_id:''}`;
+   details.append(node('p','处理人：'+handler),node('p','目标：'+op.target.name),node('p',taskListSummary(p)),node('p',nextLabel(p)));
+   if(op.kind==='native_approval' && op.status==='pending')element.append(node('p','需要平台有权账号批准；请在原平台处理，或协调有权限的人。'));
+   if(op.kind==='operator_reconcile' && op.status==='pending'){
+    const cause=p?.reasons?.find(r=>['merge_check_failed','merge_permission_denied','merge_ownership_lost','merge_candidate_changed','code_merge_rejected'].includes(r.code));
+    element.append(node('p',cause?reasonLabel(cause)+'。请核对原操作记录。':'原操作结果尚未确认，当前任务无法安全继续。请核对原请求，不会重新执行写入。'));
+   }
+   details.append(node('p',op.acceptance_id?'独立技术结论：'+acceptanceLabel(p?.delivery?.acceptance):'暂无当前版本的独立技术结论'));
+   const basis=completionBasisLabel(p?.code);if(basis)details.append(node('p',basis));
+   for(const c of op.author_checks||[])details.append(node('p',`作者自测：${c.description} · ${{passed:'通过',failed:'失败',pending:'待检查'}[c.result]||c.result}\n${(c.evidence||[]).join('；')}`));
+   for(const text of op.unverified||[])details.append(node('p','未验项：'+text));
   }
-  details.append(node('p',op.acceptance_id?'独立技术结论：'+acceptanceLabel(p?.delivery?.acceptance):'暂无当前版本的独立技术结论'));
-  const basis=completionBasisLabel(p?.code);if(basis)details.append(node('p',basis));
-  for(const c of op.author_checks||[])details.append(node('p',`作者自测：${c.description} · ${{passed:'通过',failed:'失败',pending:'待检查'}[c.result]||c.result}\n${(c.evidence||[]).join('；')}`));
-  for(const text of op.unverified||[])details.append(node('p','未验项：'+text));
   const links=node('div',undefined,'collaboration-actions');element.append(links);
   const detailLinks=node('div',undefined,'collaboration-actions');details.append(detailLinks);
+  const platformURL=reviewURL(op);
   for(const [kind,id,label] of [['assignment','','查看任务'],['delivery',op.basis?.delivery_id,'查看变更'],['review',op.review_request_id,'查看 Review 详情'],['acceptance',op.acceptance_id,'查看核验结果']]) {
    if(kind!=='assignment'&&!id)continue;
+   if(authorization&&kind==='review'&&platformURL)continue;
    const href=objectURL(op,kind,id);if(!href)continue;
    const a=node('a',label,'text-button');a.href=href;a.id=op.operation_id+'-'+kind;(kind==='assignment'?links:detailLinks).append(a);
   }
-  const href=reviewURL(op);
-  if(href){const a=node('a','打开平台 Review','text-button');a.href=href;a.target='_blank';a.rel='noopener noreferrer';links.append(a);}
+  if(platformURL){const a=node('a','打开平台 Review','text-button');a.href=platformURL;a.target='_blank';a.rel='noopener noreferrer';links.append(a);}
   else if(op.kind==='native_approval')details.append(node('p','此评审来源没有可用网页；请查看 Review 详情并沿原平台入口处理。','muted'));
   if(op.kind!=='native_approval') {
    const buttons=authorization?node('div',undefined,'platform-connect-actions'):links;

@@ -52,7 +52,14 @@ const fs=require('node:fs');
  }
  await page.locator('#collaboration-close').click();
  assert.equal(await card.locator('details').getAttribute('open'),null);
- assert.match(await card.innerText(),/授权范围：本次协作合入 main/);
+ assert.match(await card.innerText(),/授权本次协作合入 main/);
+ assert.doesNotMatch(await card.innerText(),/授权范围|其他已授权任务/);
+ await card.locator('summary').click();
+ assert.match(await card.innerText(),/独立核验：通过/);
+ assert.doesNotMatch(await card.innerText(),/下一步：|处理人：|等待原用户/);
+ assert.equal(await card.evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
+ await capture('details');
+ await card.locator('summary').click();
  await card.getByRole('button',{name:'暂不授权',exact:true}).click();
  await card.getByText('已选择暂不授权；本次协作继续等待授权。',{exact:true}).waitFor();
  assert.match(await card.innerText(),/待处理/);

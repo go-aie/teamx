@@ -22,6 +22,10 @@ type RoomEvent struct {
 	ResultRef     string   `json:"result_ref"`
 	Targets       []string `json:"target_memberships"`
 	Actor         Author   `json:"actor"`
+
+	// Optional routing facts for Lead reminders, never an authorization basis.
+	FinalAuthorizationFor string `json:"final_authorization_for,omitempty"`
+	FinalCandidate        string `json:"final_candidate,omitempty"`
 }
 type roomEventReceipt struct {
 	Seq    uint64 `json:"seq"`

@@ -537,7 +537,7 @@ func (m *roomManager) serveCollaboration(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		result, err = m.collaborationConversation(r.Context(), req, strings.TrimPrefix(r.URL.Path, "/v1/collaboration/"))
-	case "/v1/collaboration/options", "/v1/collaboration/preview", "/v1/collaboration/view", "/v1/collaboration/refresh":
+	case "/v1/collaboration/options", "/v1/collaboration/preview", "/v1/collaboration/view", "/v1/collaboration/attention", "/v1/collaboration/refresh":
 		var req collaborationUIRequest
 		if !decodeToolRequest(w, r, &req) {
 			return
@@ -547,6 +547,8 @@ func (m *roomManager) serveCollaboration(w http.ResponseWriter, r *http.Request)
 			result, err = m.collaborationOptions(req)
 		case "/v1/collaboration/preview":
 			result, err = m.collaborationPreview(r.Context(), req)
+		case "/v1/collaboration/attention":
+			result, err = m.collaborationAttentionSummary(req)
 		case "/v1/collaboration/view":
 			result, err = m.collaborationProjection(req)
 		case "/v1/collaboration/refresh":

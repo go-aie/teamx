@@ -104,13 +104,15 @@ test('related collaborations disclose only exact source matches, preserve expans
  ];
  const ui=await launch(api);await ui.select('Review');await settle();
  assert.equal(ui.el('collaboration-open').hidden,false);
- assert.equal(ui.el('collaboration-open').title,'关联协作（2）');
+ assert.equal(ui.el('collaboration-open').title,'协作');
  assert.equal(ui.el('collaboration-links').hidden,true);
  await ui.el('collaboration-open').emit('keydown',{key:'ArrowDown'});
  assert.equal(ui.el('collaboration-open').getAttribute('aria-expanded'),'true');
  assert.equal(ui.document.activeElement,ui.el('collaboration-links-list').children[0]);
  const rows=ui.el('collaboration-links-list').children;
- assert.equal(rows[0].children[0].textContent,'#139 · 第二次协作');
+ assert.deepEqual(rows[0].children[0].children.map(n=>n.textContent),['#139 ','第二次协作']);
+ assert.equal(ui.el('collaboration-links-title').textContent,'协作房间（2）');
+ assert.equal(ui.el('conversation-open-collaboration').getAttribute('aria-label'),'协作（2）');
  assert.equal(rows[0].children[1].textContent,'已暂停');
  assert.equal(rows[1].children[1].textContent,'已结束');
  await ui.el('collaboration-links').emit('keydown',{key:'End'});
@@ -133,8 +135,7 @@ test('related collaboration uses the same ready-busy navigation and retains the 
  const ui=await launch(api);await ui.select('Review');await settle();await ui.draft('来源草稿');
  api.navigation.target.busy=true;await ui.refresh();await settle();
  await ui.el('collaboration-open').emit('click');
- const entry=ui.el('collaboration-links-list').children[0];assert.equal(entry.disabled,false);
- await entry.emit('click');await settle();
+ await settle();
  assert.deepEqual(JSON.parse(ui.saved.get('teamx.selected-room')),{room_id:target.room_id,room_instance:target.room_instance});
  assert.equal(ui.el('collaboration-links').hidden,true);
  assert.equal(ui.el('collaboration-open').title,'协作');
@@ -144,7 +145,7 @@ test('related collaboration uses the same ready-busy navigation and retains the 
  assert.equal(api.calls.some(c=>c.path==='/v1/rooms/open'||c.path==='/v1/rooms/create'),false);
 });
 
-test('related menu works unpinned and waits for a busy closed target to become selectable',async()=>{
+test('unpinned direct entry respects the busy fence and opens once selectable',async()=>{
  const api=apiWithStartup();
  Object.assign(api.navigation.target,{busy:true,service:null,runtime_status:'closed',collaboration:{source:{room_id:'R',room_instance:'instance-R'}}});
  const ui=await launch(api);await ui.select('Review');await settle();
@@ -152,10 +153,40 @@ test('related menu works unpinned and waits for a busy closed target to become s
  await ui.el('conversation-pin-collaboration').emit('click');
  assert.equal(ui.el('collaboration-open').hidden,true);
  await ui.el('conversation-open-collaboration').emit('click');
- assert.equal(ui.el('collaboration-links').hidden,false);
- assert.equal(ui.el('collaboration-links-list').children[0].disabled,true);
+ assert.equal(ui.el('collaboration-links').hidden,true);
+ assert.match(ui.el('room-link-error').textContent,/正在处理中/);
+ assert.equal(api.calls.some(c=>c.path==='/v1/rooms/open'),false);
  api.navigation.target.busy=false;await ui.refresh();await settle();
- assert.equal(ui.el('collaboration-links-list').children[0].disabled,false);
+ await ui.el('room-menu-label').emit('click');
+ await ui.el('conversation-open-collaboration').emit('click');await settle();
+ assert.equal(api.calls.filter(c=>c.path==='/v1/rooms/open').length,1);
+});
+
+test('picker reads attention only while open and ignores late responses from a previous opening',async()=>{
+ const api=apiWithStartup(),source={room_id:'R',room_instance:'instance-R'};
+ api.navigation.target.collaboration={source,root:ref('88'),control_status:'dispatch_enabled'};
+ api.navigation.extraRooms=[{...target,room_id:'C2',room_instance:'instance-C2',name:'已结束的协作',created_at:'2030-01-01T00:00:00Z',collaboration:{source,root:ref('139'),control_status:'ended'}}];
+ const original=api.request,reads=[];
+ api.request=async(path,body,...rest)=>{
+  if(path==='/v1/collaboration/attention')return new Promise(resolve=>reads.push({body,resolve}));
+  return original(path,body,...rest);
+ };
+ const ui=await launch(api);await ui.select('Review');await settle();
+ const trigger=ui.el('collaboration-open'),list=ui.el('collaboration-links-list');
+ assert.equal(reads.length,0);
+ await trigger.emit('click');await settle();
+ assert.equal(reads.length,1);assert.equal(reads[0].body.room_instance,target.room_instance);
+ assert.equal(list.children[0].dataset.linkedRoom,target.room_instance);
  await ui.document.emit('keydown',{key:'Escape'});
- assert.equal(ui.document.activeElement,ui.el('room-menu-label'));
+ await trigger.emit('click');await settle();
+ reads[1].resolve({attention:'final_authorization',completed:3,total:4});await settle();
+ reads[0].resolve({attention:'answer'});await settle();
+ assert.equal(list.children[0].children[1].textContent,'等待你授权');
+ await ui.document.emit('keydown',{key:'Escape'});
+ await trigger.emit('click');await settle();
+ reads[2].resolve({completed:3,total:4});await settle();
+ assert.equal(list.children[0].children[1].textContent,'已完成 3/4 项任务');
+ api.navigation.extraRooms=[];await ui.refresh();await settle();
+ assert.equal(ui.el('collaboration-links').hidden,true);
+ assert.equal(trigger.getAttribute('aria-controls'),null);
 });

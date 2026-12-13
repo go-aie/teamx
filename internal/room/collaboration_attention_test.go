@@ -2,6 +2,7 @@ package room
 
 import (
 	"encoding/json"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -130,6 +131,14 @@ func TestCollaborationAttentionGroupsLeadAndFallbackWithoutRepeatedMentions(t *t
 						if len(msg.Mentions) != 1 || !validMentions(msg.Text, msg.Mentions) || !slices.Contains(e.RelatedSeqs, n.Seq) || !slices.Contains(e.RelatedSeqs, other.Seq) || !slices.Contains(e.RelatedSeqs, third.Seq) {
 							t.Fatal("fallback did not group the exact notices", msg)
 						}
+					}
+				}
+			}
+			if !answered {
+				for _, notice := range []collaboration.OperationNotice{n, other, third} {
+					late := PostMessage{RoomIdentity: room.RoomIdentity, Caller: agentCallerIdentity(d.Lead), ClientMessageID: notice.Key + "-late", ReplyTo: notice.Seq, Text: "请授权合入。"}
+					if err := checkCollaborationReminder(state, late, time.Now()); err == nil {
+						t.Fatal("late reminder after grouped fallback", notice.Seq)
 					}
 				}
 			}
@@ -265,5 +274,64 @@ func TestFinalAuthorizationCompanion(t *testing.T) {
 		if got := finalAuthorizationCompanion(other, d, v); got != 0 {
 			t.Fatal("unexpected pairing", got)
 		}
+	}
+}
+
+func TestFinalAuthorizationSingleLeadReminder(t *testing.T) {
+	m, room, _, r := collaborationOperationActionFixture(t, true)
+	svc := mustSourceService(t, m, room.RoomIdentity)
+	e := r.Snapshot()
+	n := e.OperationNotices[0]
+	lead := agentCallerIdentity(*e.Acceptances[len(e.Acceptances)-1].Verifier)
+	text := "@" + n.HumanID + " 最终候选已确定，请授权合入 main。commit " + e.Delivery.Commit[:8]
+	post := PostMessage{RoomIdentity: room.RoomIdentity, Caller: lead, ClientMessageID: "early-summary", Text: text}
+	state, err := svc.store.LoadRoom()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrelated := post
+	unrelated.Text = "@" + n.HumanID + " 其他事项"
+	if checkCollaborationReminder(state, unrelated, time.Now()) != nil {
+		t.Fatal("unrelated message blocked")
+	}
+	unrelated.Text, unrelated.ReplyTo = text, 1
+	if checkCollaborationReminder(state, unrelated, time.Now()) != nil {
+		t.Fatal("ordinary reply blocked")
+	}
+	if _, err := callRoomWrite[PostReceipt](t.Context(), svc.room, post); err == nil || !strings.Contains(err.Error(), "--reply-to") {
+		t.Fatal("standalone reminder not rejected", err)
+	}
+	post.ClientMessageID, post.ReplyTo, post.Text = "one", n.Seq, "@"+n.HumanID+" 已通过核验，请确认是否合入 main。"
+	first, err := callRoomWrite[PostReceipt](t.Context(), svc.room, post)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replay, err := callRoomWrite[PostReceipt](t.Context(), svc.room, post); err != nil || replay.Seq != first.Seq {
+		t.Fatal("lost receipt replay", err)
+	}
+	post.ClientMessageID = "two"
+	for _, msg := range state.Messages {
+		if msg.Event != nil && msg.Event.Kind == "collaboration_attention_required" && msg.Event.SourceSeq == n.Seq {
+			post.ReplyTo = msg.Seq
+			if _, err := callRoomWrite[PostReceipt](t.Context(), svc.room, post); err == nil || !strings.Contains(err.Error(), "already delivered") {
+				t.Fatal("duplicate through group", err)
+			}
+			return
+		}
+	}
+	t.Fatal("missing authorization group")
+}
+
+func TestCollaborationPickerAttention(t *testing.T) {
+	m, _, q, _ := collaborationOperationActionFixture(t, true)
+	read := func() *httptest.ResponseRecorder { return managerHTTP(m, "/v1/collaboration/attention", q) }
+	w := read()
+	var summary collaborationPickerSummary
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &summary) != nil || summary.Attention != "final_authorization" {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	q.ServiceEpoch = "stale"
+	if read().Code == 200 {
+		t.Fatal("stale catalog read")
 	}
 }

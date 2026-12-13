@@ -111,3 +111,19 @@ test('final authorization joins a verified Lead reminder, or keeps the fallback 
   if(loaded)assert.equal(row(19).querySelector('.message-reference').textContent,'↳ 协作事项');
  }
 });
+
+test('final authorization keeps evidence in linked views and flags incomplete checks above details',async()=>{
+ const ui=await launch(fixture());
+ const env={document:ui.document,window:ui.window},runtime={state:{operator:'tester',installationID:'install'}};
+ const op={...operation('final_authorization'),handler:'original_user',human_id:'owner_private',acceptance_id:'verified',progress:{...progress('authorize_final_merge','operator'),delivery:{acceptance:'accepted',commit:'c12f0a1d12345678'}},author_checks:[{description:'long command',result:'passed',evidence:['full test log']}]};
+ const card=createCollaborationOperationCard({env,runtime,timeline:true},op);
+ assert.match(text(card.element),/c12f0a1d/);
+ assert.doesNotMatch(text(card.element),/owner_private|下一步：|授权范围|long command|full test log/);
+ const details=text(card.element.querySelectorAll('details')[0]);
+ for(const label of ['独立核验：通过','作者自测：通过','查看变更','查看核验结果'])assert.ok(details.includes(label),label);
+ card.update({...op,author_checks:[{result:'failed'},{result:'pending'}],unverified:['设备兼容性']});
+ const visible=card.element.children.filter(el=>el.tag!=='details').map(text).join(' ');
+ assert.match(visible,/1 项失败，1 项待核对/);
+ assert.match(visible,/设备兼容性/);
+ card.dispose();
+});

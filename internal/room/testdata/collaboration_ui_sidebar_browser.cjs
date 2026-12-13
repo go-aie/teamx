@@ -11,14 +11,16 @@ const fs=require('node:fs');
   async function shot(name){if(output){fs.mkdirSync(output,{recursive:true});await page.screenshot({animations:'disabled',path:output+'/p3-'+name+'.png'});}}
 
   async function choose(id){await page.locator('#app-loading').waitFor({state:'hidden'});if(page.viewportSize().width<=640&&await page.locator('#room-rail').evaluate(n=>n.inert)&&await page.locator('#mobile-back-to-rooms').isVisible())await page.locator('#mobile-back-to-rooms').click();await page.locator(`[data-room-key*='${id.room_instance}'] .room-choice`).click().catch(async e=>{await shot('failure');console.log('PAGE',await page.locator('body').innerText());throw e;});}
-  const sourceLink=()=>page.locator('#collaboration-links button').filter({hasText:fixture.collaboration_name});
   async function related(){
    const mobile=page.viewportSize().width<=640;
    if(mobile)await page.locator('#room-menu-label').click();
    await page.locator(mobile?'#conversation-open-collaboration':'#collaboration-open').click();
   }
   async function privateEntry(){
-   await related();await sourceLink().waitFor();
+   await page.waitForFunction(instance=>document.querySelector('.room-choice[aria-current="true"]')?.parentElement.dataset.roomKey.includes(instance)&&!document.querySelector('#conversation-tool-collaboration').hidden&&!document.querySelector('#collaboration-open').disabled,fixture.source.room_instance);
+   if(page.viewportSize().width>640)await page.locator('#collaboration-open').waitFor();
+   assert.equal(await page.locator('#collaboration-open').getAttribute('aria-controls'),null);
+   assert.equal(await page.locator('#collaboration-open circle').count(),4);
    assert.equal(await page.locator('#collaboration-open').isVisible(),page.viewportSize().width>640);
    await page.keyboard.press('Escape');
    await page.locator('#room-menu-label').click();assert.equal(await page.locator('#conversation-tool-collaboration').isVisible(),true);
@@ -29,7 +31,7 @@ const fs=require('node:fs');
   await page.reload();await choose(fixture.source);await privateEntry();
   await page.setViewportSize({width:390,height:844});await privateEntry();await shot('private-phone');
   await page.context().setOffline(true);await page.waitForTimeout(200);await page.context().setOffline(false);await page.reload();await choose(fixture.source);await privateEntry();
-  await related();await sourceLink().click();await page.locator('#conversation').waitFor({state:'visible'});await open();
+  await related();await page.locator('#conversation').waitFor({state:'visible'});await open();
   await page.locator('#collaboration-list button.collaboration-task').first().waitFor();
   assert.equal(await page.locator('#collaboration-close').isVisible(),true);
   await page.setViewportSize({width:1440,height:1000});
@@ -112,7 +114,7 @@ const fs=require('node:fs');
   await page.locator('#collaboration-list button.collaboration-task').first().focus();await page.keyboard.press('Enter');
   assert.equal(await page.locator('#collaboration-input').inputValue(),'保留原目标与草稿');
   await page.locator('#collaboration-back').click();await page.locator('#collaboration-close').click();
-  await choose(fixture.source);await privateEntry();await related();await sourceLink().click();await open();
+  await choose(fixture.source);await privateEntry();await related();await open();
   assert.equal(await page.locator('#collaboration-page').isVisible(),true);
   // Both entry surfaces toggle, and a stored topology preference must draw a
   // graph on reentry and a full page reload.
