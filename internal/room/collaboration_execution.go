@@ -389,10 +389,15 @@ func (m *roomManager) startCollaborationExecution(req collaborationExecutionRequ
 		svc, runner, e = m.assembleCollaborationExecution(req, record, c, selected, rt)
 	}
 
+	// Once assembly succeeds, Begin belongs to this assignment. The Room
+	// remains available to inspect and control even a failed start.
+	runtimeErr := e
+	retain := false
 	if e == nil {
 		e = runner.Begin(rt.operationContext)
+		retain = e != nil && runner.Snapshot().PreparationBlocked()
 	}
-	if e != nil && runner != nil {
+	if e != nil && runner != nil && !retain {
 		cleanup, cancel := context.WithTimeout(context.Background(), serviceShutdownTimeout)
 		if svc != nil {
 			e = errors.Join(e, runner.Close(cleanup))
@@ -402,7 +407,7 @@ func (m *roomManager) startCollaborationExecution(req collaborationExecutionRequ
 		cancel()
 	}
 	m.mu.Lock()
-	m.finishRuntimeLocked(rt, e)
+	m.finishRuntimeLocked(rt, runtimeErr)
 	m.mu.Unlock()
 	if runner != nil {
 		return runner.Snapshot().View(), e

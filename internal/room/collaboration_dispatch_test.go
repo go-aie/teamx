@@ -602,3 +602,42 @@ func consumeDispatchHandoff(s *service, id MemberIdentity, ctx context.Context) 
 	release()
 	return input.receiveCall(ctx, "dispatch-formal-read")
 }
+
+func TestCollaborationDispatchLiveWorkerBeforeFirstTurn(t *testing.T) {
+	started := make(chan MemberIdentity, 4)
+	m, req, f, tasks := dispatchFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
+		started <- id
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	f.mu.Lock()
+	f.conflict[tasks[1]] = true
+	f.mu.Unlock()
+	dispatchControl(t, m, req, "dispatch", "live-worker-conflict", 0)
+	select {
+	case <-started:
+	case <-time.After(12 * time.Second):
+		t.Fatal("first worker did not start")
+	}
+	j := waitDispatch(t, m, req, func(j collaborationJournal) bool { return len(j.Assignments) == 2 })
+	m.mu.Lock()
+	loop := m.collaborationDispatchers[req.RoomIdentity]
+	m.mu.Unlock()
+	loop.iteration.Lock()
+	defer loop.iteration.Unlock()
+	m.mu.Lock()
+	svc, rt := m.runtimeServiceLocked(req.RoomIdentity)
+	ready := rt != nil && rt.status == "ready"
+	m.mu.Unlock()
+	if !ready || svc == nil || j.Assignments[1].Task != tasks[1] {
+		t.Fatal("second assignment blocked the live room")
+	}
+	id := j.Assignments[1].Worker
+	agent, err := svc.store.LoadAgent(id)
+	if err != nil || agent.Turn != nil || agent.TurnNumber != 0 {
+		t.Fatalf("expected initial checkpoint before first turn: %v", err)
+	}
+	if err := svc.closeCollaborationWork(t.Context(), id, humanCaller); err != nil {
+		t.Fatal(err)
+	}
+}

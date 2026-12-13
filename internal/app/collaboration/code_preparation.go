@@ -206,6 +206,13 @@ func (r *Runner) checkCodeDependencies(t taskapi.Task) error {
 	}
 	return nil
 }
+
+// Retain the original claim and intent for inspection. Close would convert
+// a failed preparation into a durable Stop, which cannot be continued.
+func (e Execution) PreparationBlocked() bool {
+	return e.Phase == "blocked" && e.Claim != "" && e.Error == "code_preparation_requires_reconciliation" && !e.StopRequested
+}
+
 func (r *Runner) blockCode(reason string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -320,6 +327,16 @@ func (r *Runner) prepareCode(ctx context.Context, inspect bool) error {
 		receipt, err = c.Repository.InspectPreparation(use, p.Request)
 	} else {
 		receipt, err = c.Repository.Prepare(use, p.Request)
+		// A lost read may follow a successful branch switch. Within the same
+		// deadline, inspect the exact intent once. Never replay Prepare.
+		if use.Err() == nil && (retryableRead(err) || errors.Is(err, codeapi.ErrOutcomeUnknown)) {
+			original := err
+			receipt, err = c.Repository.InspectPreparation(use, p.Request)
+			if errors.Is(err, codeapi.ErrOutcomeUnknown) && retryableRead(original) {
+				// Missing marker after a failed preflight adds no diagnosis.
+				err = original
+			}
+		}
 	}
 	if err == nil && (receipt.RequestID != p.Request.RequestID || receipt.Branch != p.Request.Branch || receipt.Base != p.Request.Base || !slices.Equal(receipt.Required, p.Request.Required) || !freshCode(receipt.ObservedAt)) {
 		err = codeapi.ErrConflict
@@ -343,6 +360,9 @@ func (r *Runner) prepareCode(ctx context.Context, inspect bool) error {
 	}
 	if err != nil {
 		current.State = "unknown"
+		if !inspect {
+			r.record.RecoveryFailure = codeFailure("preparation", err)
+		}
 		if errors.Is(err, codeapi.ErrConflict) {
 			current.State = "blocked"
 		}

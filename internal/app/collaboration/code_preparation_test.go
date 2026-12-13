@@ -668,3 +668,49 @@ func TestLiveCodeAuthorityProgress(t *testing.T) {
 		t.Fatal("expected one acquisition and one settled maintenance")
 	}
 }
+
+type unavailablePreparation struct {
+	codeapi.Repository
+	always bool
+}
+
+func (p unavailablePreparation) Prepare(ctx context.Context, q codeapi.PrepareRequest) (codeapi.Preparation, error) {
+	if _, err := p.Repository.Prepare(ctx, q); err != nil {
+		return codeapi.Preparation{}, err
+	}
+	return codeapi.Preparation{}, codeapi.ErrUnavailable
+}
+
+func (p unavailablePreparation) InspectPreparation(ctx context.Context, q codeapi.PrepareRequest) (codeapi.Preparation, error) {
+	v, err := p.Repository.InspectPreparation(ctx, q)
+	if p.always {
+		return codeapi.Preparation{}, codeapi.ErrUnavailable
+	}
+	return v, err
+}
+
+func TestCodePreparationLostReadAfterWrite(t *testing.T) {
+	for _, always := range []bool{false, true} {
+		h := preparationFixture(t)
+		h.r.host.Code.Repository = unavailablePreparation{h.g, always}
+		err := h.r.Begin(context.Background())
+		e := h.r.Snapshot()
+		if h.g.writes.Load() != 1 || h.g.inspections.Load() != 1 {
+			t.Fatalf("writes=%d inspections=%d err=%v", h.g.writes.Load(), h.g.inspections.Load(), err)
+		}
+		if always {
+			if !errors.Is(err, codeapi.ErrUnavailable) || e.RecoveryFailure == nil || e.RecoveryFailure.Stage != "preparation" || e.CodePreparation.State != "unknown" || !e.PreparationBlocked() || h.started.Load() != 0 {
+				t.Fatalf("unresolved: %v %+v", err, e.View())
+			}
+			h.r.host.Code.Repository = h.g
+			if err := h.r.Control(t.Context(), "verify-original", "continue", 0); err != nil {
+				t.Fatal(err)
+			}
+			if h.a.acquired.Load() != 1 || h.started.Load() != 1 || h.g.writes.Load() != 1 || h.r.Snapshot().RecoveryFailure != nil {
+				t.Fatal("continue did not reuse original preparation and responsibility")
+			}
+		} else if err != nil || h.started.Load() != 1 || e.HandoffSeq != 17 || e.RecoveryFailure != nil {
+			t.Fatalf("recovered: %v %+v", err, e.View())
+		}
+	}
+}

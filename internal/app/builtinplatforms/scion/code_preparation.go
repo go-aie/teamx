@@ -66,9 +66,16 @@ func scionCodeID(id string) bool {
 func (a *scionPreparation) read(ctx context.Context, dir string, v any, args ...string) error {
 	startedCall := time.Now()
 	b, e := a.run(ctx, dir, append([]string{"--json", "--repo", a.binding.Repository.RepositoryID}, args...)...)
-	recordScionRead(ctx, args, startedCall, e)
+	op := recordScionRead(ctx, args, startedCall, e)
 	if e != nil {
-		return codeapi.ErrUnavailable
+		reason := "unavailable"
+		switch {
+		case errors.Is(e, context.DeadlineExceeded), errors.Is(ctx.Err(), context.DeadlineExceeded):
+			reason = "timeout"
+		case errors.Is(e, context.Canceled), errors.Is(ctx.Err(), context.Canceled):
+			reason = "cancelled"
+		}
+		return &codeapi.OperationError{Failure: codeapi.Failure{Stage: "scion_" + op, Reason: reason}, Cause: codeapi.ErrUnavailable}
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -345,7 +352,7 @@ func (a *scionPreparation) containsVersion(ctx context.Context, head, required s
 var _ codeapi.Repository = (*scionPreparation)(nil)
 
 // Classify only known verbs. Arguments may contain credentials or user text.
-func recordScionRead(ctx context.Context, args []string, start time.Time, err error) {
+func recordScionRead(ctx context.Context, args []string, start time.Time, err error) string {
 	kind, op := "read", "other"
 	switch args[0] {
 	case "remote", "status", "rev-parse", "branch", "log", "merge-base", "issue":
@@ -359,4 +366,5 @@ func recordScionRead(ctx context.Context, args []string, start time.Time, err er
 		}
 	}
 	codetiming.Record(ctx, kind, op, start, err)
+	return op
 }

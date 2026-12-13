@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -133,7 +134,17 @@ func (m *roomManager) attachCollaborationMember(id RoomIdentity, assignment stri
 	worker := MemberIdentity{RoomIdentity: id, AgentID: member.AgentID, MembershipID: member.MembershipID}
 	var target actorx.Addr
 	if previous.IsZero() {
-		target, err = s.spawnMember(worker, member.Runner, nil)
+		// As on Room restore, persist a checkpoint before exposing the actor.
+		// Preparation can stop before the first turn ever saves one.
+		agent, loadErr := s.store.LoadAgent(worker)
+		if errors.Is(loadErr, os.ErrNotExist) {
+			agent = AgentSnapshot{Version: formatVersion, MemberIdentity: worker}
+			loadErr = s.store.SaveAgent(agent)
+		}
+		if loadErr != nil {
+			return loadErr
+		}
+		target, err = s.spawnMember(worker, member.Runner, &agent)
 	} else {
 		target, err = s.spawnSettledCollaborationMember(worker, member.Runner)
 	}

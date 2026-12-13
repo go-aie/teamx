@@ -585,6 +585,16 @@ func TestCollaborationExecutionNativeClaimConflictDoesNotRunOrRetry(t *testing.T
 	if e != nil || run.Phase != "rejected" || started.Load() {
 		t.Fatal(run.View(), e)
 	}
+	m.mu.Lock()
+	opened, err := m.startOpen(strings.Repeat("b", 32), req.RoomIdentity)
+	svc, _ := m.runtimeServiceLocked(req.RoomIdentity)
+	m.mu.Unlock()
+	if err != nil || svc == nil || opened.Service == nil || opened.Status != "completed" {
+		t.Fatalf("task rejection blocked room: %+v %v", opened, err)
+	}
+	if err := svc.checkSessionRecovery(run.Assignment.Worker); err != nil {
+		t.Fatal(err)
+	}
 	collaborationExecutionOperation(t, m, "start", req)
 	data, _ := os.ReadFile(filepath.Join(dir, "task-calls"))
 	if strings.Count(string(data), `"claim"`) != 1 {
