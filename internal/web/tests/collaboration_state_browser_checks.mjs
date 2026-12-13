@@ -54,12 +54,13 @@ export async function checkCollaborationStates({page,api,refresh,name,output,wid
       const width=marker.markerWidth.baseVal.value*weight,height=marker.markerHeight.baseVal.value*weight;
       const arrow=marker.firstChild.getBBox(),offset=(arrow.x+arrow.width-marker.refX.baseVal.value)/marker.viewBox.baseVal.width*width;
       const tip=new DOMPoint(end.x+offset,end.y).matrixTransform(matrix),box=target.getBoundingClientRect();
-      return {width,height,offset,dy:end.y-behind.y,dx:end.x-behind.x,gap:(box.left-tip.x)/scale,ratio:height/parseFloat(getComputedStyle(p).strokeWidth),cap:getComputedStyle(p).strokeLinecap};
+      return {centerError:Math.abs(tip.y-box.top-box.height/2)/scale,width,height,offset,dy:end.y-behind.y,dx:end.x-behind.x,gap:(box.left-tip.x)/scale,ratio:height/parseFloat(getComputedStyle(p).strokeWidth),cap:getComputedStyle(p).strokeLinecap};
     }));
     assert.equal(new Set(geometry.map(g=>`${g.width},${g.height}`)).size,1,'arrows keep equal sizes across line weights and states');
     assert.ok(geometry.every(g=>Math.abs(g.dy)<.01&&g.dx>4.9),'curves approach every arrow horizontally');
     assert.ok(geometry.every(g=>g.offset>=g.width&&g.cap==='butt'),'shafts stop at arrow bases and cannot protrude through tips');
     assert.ok(geometry.every(g=>g.ratio>4),'arrowheads stay distinct from emphasized line weights');
+    assert.ok(geometry.every(g=>g.centerError<1),'arrows stay centered as notes appear and disappear');
     assert.ok(geometry.every(g=>g.gap>2&&g.gap<4),'arrow tips leave a small gap before the card border');
   };
   await checkArrows();
@@ -70,7 +71,8 @@ export async function checkCollaborationStates({page,api,refresh,name,output,wid
   assert.equal(await graphNode(15).locator('.collaboration-state-icon').evaluate(el=>getComputedStyle(el).animationName),'none');
   await page.emulateMedia({reducedMotion:'no-preference'});
   const positions=()=>page.locator('.collaboration-graph-node').evaluateAll(nodes=>nodes.map(n=>[n.id,n.style.left,n.style.top,n.offsetWidth,n.offsetHeight]));
-  const before=await positions();
+  const paths=()=>page.locator('.collaboration-graph-content > svg > path').evaluateAll(edges=>edges.map(e=>e.getAttribute('d')));
+  const before=await positions(),initialPaths=await paths();
   await page.locator('#graph-collaboration-task-15-open').focus();
   assert.equal(await page.locator('svg > path[data-emphasized=true]').count(),2,'keyboard focus reveals successors');
   await checkArrows();
@@ -98,7 +100,7 @@ export async function checkCollaborationStates({page,api,refresh,name,output,wid
     await page.locator('#collaboration-tasks-tab').focus();
     await page.getByRole('button',{name:'适应视图',exact:true}).click();
   }
-  // Status, long text and current member names must leave geometry and focus intact.
+  // Status, long text and current member names preserve focus while notes expand the affected card.
   await graphNode(15).evaluate(n=>{window.stableTaskNode=n;window.stableTaskIcon=n.querySelector('.collaboration-state-icon');window.stableTaskViewport=n.closest('.collaboration-graph-viewport');});
   await page.locator('#graph-collaboration-task-15-open').evaluate(n=>n.focus({preventScroll:true}));
   const currentWorker=api.members.find(m=>m.membership_id===api.view.assignments[0].worker.membership_id),originalWorkerName=currentWorker.agent_name;
@@ -107,7 +109,12 @@ export async function checkCollaborationStates({page,api,refresh,name,output,wid
   api.view.tasks[3].title+='：这是更新后需要保留完整内容供详情查看的很长任务标题'.repeat(4);
   states[3].reasons=[{code:'human_answer_pending'},{code:'dependency_outside_scope'}];
   await refresh();
-  assert.deepEqual(await positions(),before,'long content and questions cannot resize or move cards');
+  const expanded=await positions();
+  assert.deepEqual(expanded.map(n=>n.slice(0,4)),before.map(n=>n.slice(0,4)));
+  assert.deepEqual(await paths(),initialPaths);
+  assert.ok(expanded[3][4]>before[3][4]);
+  assert.ok(await graphNode(15).evaluate(n=>n.scrollHeight<=n.clientHeight));
+  await checkArrows();
   assert.equal(await page.locator('.collaboration-graph-node .collaboration-code-handler').count(),0);
   assert.ok(await graphNode(15).evaluate(n=>n===window.stableTaskNode&&n.querySelector('.collaboration-state-icon')===window.stableTaskIcon&&n.closest('.collaboration-graph-viewport')===window.stableTaskViewport));
   assert.equal(await page.evaluate(()=>document.activeElement.id),'graph-collaboration-task-15-open');
@@ -118,6 +125,7 @@ export async function checkCollaborationStates({page,api,refresh,name,output,wid
   states[0].freshness={stale:true};await refresh();
   assert.equal((await edgeInfo()).find(e=>e.from==='12'&&e.to==='15').state,'pending','stale completion cannot advertise a satisfied path');
   assert.deepEqual(await positions(),before,'state refresh preserves task positions');
+  assert.deepEqual(await paths(),initialPaths);
   states[0].freshness={stale:false};states[3].stage='unknown';states[3].reasons=[{code:'execution_error'}];states[4].stage='awaiting_acceptance';await refresh();
   const graphDanger=await surface(graphNode(15)),graphAttention=await surface(graphNode(16));
   assert.equal(graphDanger.tone,'danger');assert.equal(graphAttention.tone,'attention');

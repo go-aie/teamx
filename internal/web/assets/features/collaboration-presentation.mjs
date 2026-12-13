@@ -129,18 +129,21 @@ export const nextLabel = p => {
  const subject=other?`下一步（前置任务 ${taskRefLabel(target,p.task_ref)}）`:'下一步';
  return `${subject}：${handlerLabel(p)} · ${actions[p?.next?.action] || '核对当前状态'}`;
 };
-export function taskListSummary(p) {
+export function taskListSummary(p,visiblePredecessors) {
  const reasons=(p?.reasons||[]).filter(r=>r.code!=='source_stale'),dependencies=new Map();
- for(const r of reasons)if(r.code==='dependency_incomplete'&&r.task_ref)dependencies.set(taskKey(r.task_ref),r.task_ref);
+ // Only the graph supplies incoming edges. Keep blockers without a matching edge.
+ const shown=visiblePredecessors?reasons.filter(r=>r.code!=='dependency_incomplete' ||
+  (r.task_ref?!visiblePredecessors.includes(taskKey(r.task_ref)):p.stage!=='waiting_dependencies')):reasons;
+ for(const r of shown)if(r.code==='dependency_incomplete'&&r.task_ref)dependencies.set(taskKey(r.task_ref),r.task_ref);
  const parts=[];
  if(p?.stage==='waiting_dependencies'&&dependencies.size)parts.push(`等待 ${[...dependencies.values()].map(ref=>taskRefLabel(ref,p.task_ref)).join('、')} 完成`);
- for(const r of reasons){
+ for(const r of shown){
   if(r.code==='dependency_incomplete'&&r.task_ref&&p?.stage==='waiting_dependencies'&&dependencies.size)continue;
   if(r.code==='execution_blocked'&&reasons.some(other=>['execution_error','task_facts_require_reconciliation'].includes(other.code)&&taskKey(other.task_ref)===taskKey(r.task_ref)))continue;
   const label=r.code==='human_answer_pending'?'等待你答复':reasonLabel(r);if(!parts.includes(label))parts.push(label);
  }
  // Rows and graph nodes explain the current state; steps and evidence live in detail.
- if(!parts.length&&p?.next?.owner==='lead'&&!['completed','native_completed','stopped'].includes(p?.stage)&&stageLabel(p)!=='等待 lead 评审')parts.push('等待 lead 处理');
+ if(!parts.length&&!reasons.length&&p?.next?.owner==='lead'&&!['completed','native_completed','stopped'].includes(p?.stage)&&stageLabel(p)!=='等待 lead 评审')parts.push('等待 lead 处理');
  const summary=parts.slice(0,2).join('；')||(p?.next?.owner==='operator'?'需要你处理':'');
  return summary;
 }

@@ -57,6 +57,11 @@ test('refinement: dependency summaries group blockers without attributing a work
  const ref=id=>({provider:'scion',instance:'https://example.invalid',scope:'a/repo',native_id:id});
  const p={task_ref:ref('10'),stage:'waiting_dependencies',reasons:[{code:'dependency_incomplete',task_ref:ref('8')},{code:'dependency_incomplete',task_ref:ref('9')},{code:'dependency_incomplete',task_ref:ref('8')}],next:{owner:'worker',action:'continue_execution',task_ref:ref('8')}};
  assert.equal(taskListSummary(p),'等待 #8、#9 完成');
+ const incoming=[taskKey(ref('8')),taskKey(ref('9'))];
+ assert.equal(taskListSummary(p,incoming),'');
+ assert.equal(taskListSummary(p,incoming.slice(0,1)),'等待 #9 完成');
+ assert.equal(taskListSummary({...p,reasons:[{code:'dependency_incomplete'}]},incoming),'');
+ assert.equal(taskListSummary({...p,reasons:[...p.reasons,{code:'dependency_version_unverified'}]},incoming),'依赖版本尚未核验');
  assert.equal(nextLabel(p),'下一步（前置任务 #8）：执行者 · 继续执行');
  assert.equal(taskListSummary({...p,stage:'executing',reasons:[],next:{owner:'worker',action:'continue_execution',task_ref:p.task_ref}}),'');
  assert.match(nextLabel({...p,next:{...p.next,task_ref:{...ref('8'),scope:'b/repo'}}}),/前置任务 b\/repo · #8/);

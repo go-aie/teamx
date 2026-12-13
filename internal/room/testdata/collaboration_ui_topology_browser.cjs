@@ -108,32 +108,33 @@ const fs=require('node:fs');
  assert.equal(await active.locator('[data-moving=true]').count(),1);assert.equal(await queued.locator('[data-moving=true]').count(),0);
  await page.waitForFunction(()=>{
   const a=document.querySelector('.collaboration-graph-node[data-stage=executing]'),b=document.querySelector('.collaboration-graph-node[data-stage=completed]'),icon=a?.querySelector('.collaboration-state-icon');
-  return a?.isConnected&&b?.isConnected&&icon&&getComputedStyle(a.querySelector('.collaboration-stage')).color!==getComputedStyle(b.querySelector('.collaboration-stage')).color&&getComputedStyle(a,'::before').content==='none'&&getComputedStyle(icon).position==='static'&&getComputedStyle(icon).animationName==='collaboration-spin';
+  return a?.isConnected&&b?.isConnected&&icon&&getComputedStyle(a.querySelector('.collaboration-stage')).color!==getComputedStyle(b.querySelector('.collaboration-stage')).color&&getComputedStyle(a,'::before').content==='none'&&getComputedStyle(icon).position==='static'&&getComputedStyle(icon).animationName==='activity-spin';
  });
  await page.emulateMedia({reducedMotion:'reduce'});await page.waitForFunction(()=>{const n=document.querySelector('.collaboration-graph-node[data-stage=executing] .collaboration-state-icon');return n?.isConnected&&getComputedStyle(n).animationName==='none';});await page.emulateMedia({reducedMotion:'no-preference'});
  await page.locator('#collaboration-expand').click();await page.getByRole('button',{name:'适应视图',exact:true}).click();await shot('states-expanded');
  await page.waitForFunction(()=>{
   const nodes=[...document.querySelectorAll('.collaboration-graph-node')];
-  return nodes.length===8&&nodes.every(n=>n.offsetHeight>=120&&n.offsetHeight<=124&&n.scrollHeight<=n.clientHeight);
+  return nodes.length===8&&nodes.every(n=>n.offsetHeight>=80&&n.offsetHeight<=124&&n.scrollHeight<=n.clientHeight);
  });
  const cardGeometry=await page.locator('.collaboration-graph-node').evaluateAll(nodes=>nodes.map(n=>{
   const title=n.querySelector('.collaboration-graph-title'),badge=n.querySelector('.collaboration-stage'),notes=n.querySelector('.collaboration-graph-notes'),top=n.getBoundingClientRect().top;
-  return {height:n.offsetHeight,titleHeight:title.offsetHeight,lineHeight:parseFloat(getComputedStyle(title).lineHeight),badgeTop:badge.getBoundingClientRect().top-top,notesTop:notes.getBoundingClientRect().top-top,fullTitle:title.title,text:title.textContent,accessible:n.querySelector('.collaboration-graph-open').getAttribute('aria-label'),titleEnd:title.getBoundingClientRect().bottom-top,badgeEnd:badge.getBoundingClientRect().bottom-top};
+  return {height:n.offsetHeight,titleHeight:title.offsetHeight,lineHeight:parseFloat(getComputedStyle(title).lineHeight),badgeTop:badge.getBoundingClientRect().top-top,notesTop:notes.offsetHeight?notes.getBoundingClientRect().top-top:null,fullTitle:title.title,text:title.textContent,accessible:n.querySelector('.collaboration-graph-open').getAttribute('aria-label'),titleEnd:title.getBoundingClientRect().bottom-top,badgeEnd:badge.getBoundingClientRect().bottom-top};
  }));
- assert.equal(new Set(cardGeometry.map(n=>n.height)).size,1);
+ assert.ok(cardGeometry.some(n=>n.notesTop===null&&n.height<=96));
+ assert.ok(cardGeometry.some(n=>n.notesTop!==null&&n.height>96));
  assert.equal(new Set(cardGeometry.map(n=>Math.round(n.badgeTop))).size,1,'all node statuses align below the reserved two-line title');
- for(const n of cardGeometry){assert.ok(n.titleHeight<=n.lineHeight*2+1);assert.equal(n.fullTitle,n.text);assert.ok(n.accessible.includes(n.text));assert.ok(n.badgeTop>=n.titleEnd);assert.ok(n.notesTop>=n.badgeEnd);}
+ for(const n of cardGeometry){assert.ok(n.titleHeight<=n.lineHeight*2+1);assert.equal(n.fullTitle,n.text);assert.ok(n.accessible.includes(n.text));assert.ok(n.badgeTop>=n.titleEnd);assert.ok(n.notesTop===null||n.notesTop>=n.badgeEnd);}
  const prefixLines=n=>{const range=document.createRange();range.setStart(n.firstChild,0);range.setEnd(n.firstChild,8);return range.getClientRects().length;};
  assert.equal(await page.locator('.collaboration-graph-title').first().evaluate(prefixLines),1,'the task number stays with the beginning of a long unbroken title');
- // Larger text grows every node together; returning to normal restores the
+ // Larger text grows each node; returning to normal restores the
  // compact size instead of retaining the previous measured minimum height.
  const fontURL=endpoint+'/ui/styles/collaboration-text-size-test.css';
  await page.route('**/ui/styles/collaboration-text-size-test.css',route=>route.fulfill({contentType:'text/css',body:'.collaboration-graph-node{font-size:18px}.collaboration-graph-node .collaboration-stage{font-size:18px}.collaboration-graph-notes{font-size:16px}'}));
  const fontStyle=await page.addStyleTag({url:fontURL});
  await page.setViewportSize({width:1438,height:1000});
- await page.waitForFunction(()=>[...document.querySelectorAll('.collaboration-graph-node')].every(n=>n.offsetHeight>140&&n.scrollHeight<=n.clientHeight));await shot('larger-text');
+ await page.waitForFunction(()=>[...document.querySelectorAll('.collaboration-graph-node')].every(n=>n.offsetHeight>100&&n.scrollHeight<=n.clientHeight));await shot('larger-text');
  await fontStyle.evaluate(n=>n.remove());await page.unroute('**/ui/styles/collaboration-text-size-test.css');await page.setViewportSize({width:1440,height:1000});
- await page.waitForFunction(()=>[...document.querySelectorAll('.collaboration-graph-node')].every(n=>n.offsetHeight<=124));
+ await page.waitForFunction(heights=>[...document.querySelectorAll('.collaboration-graph-node')].every((n,i)=>n.offsetHeight===heights[i]),cardGeometry.map(n=>n.height));
  await page.locator('#collaboration-list-view').click();assert.equal(await page.locator('.collaboration-task[data-stage=completed][data-tone=success]').count(),1);assert.equal(await page.locator('.collaboration-task-row .collaboration-state-icon[data-moving=true]').count(),2);await shot('states-list');
  assert.equal(await page.locator('.collaboration-task-title').first().getAttribute('title'),await page.locator('.collaboration-task-title').first().textContent());
  assert.equal(await page.locator('.collaboration-task-title').first().evaluate(prefixLines),1);

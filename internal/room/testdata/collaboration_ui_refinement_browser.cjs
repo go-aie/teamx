@@ -34,12 +34,12 @@ const path=require('node:path');
   await page.locator('#conversation-pin-files').click();assert.deepEqual(await shortcuts(),['协作','电脑','设置']);assert.deepEqual(await menuOrder(),['协作','文件','电脑','设置']);
   await page.locator('#conversation-pin-files').click();await shot('entry-order');await page.keyboard.press('Escape');
   await page.locator('#collaboration-open').click();await page.locator('#collaboration-task-4').waitFor();
-  await page.waitForFunction(()=>document.querySelector('#collaboration-task-2 .collaboration-stage')?.textContent==='执行中');
-  const waiting=page.locator('#collaboration-task-4');
+  await page.waitForFunction(()=>document.querySelector('#collaboration-task-2-row .collaboration-stage')?.textContent==='执行中');
+  const waiting=page.locator('#collaboration-task-4-row');
   assert.equal(await waiting.locator('.collaboration-stage').textContent(),'等待依赖');
   assert.equal(await waiting.locator('.collaboration-task-reason').textContent(),'等待 #2、#3 完成');
-  assert.equal(await waiting.locator('.collaboration-task-meta').count(),0);assert.doesNotMatch(await waiting.textContent(),/继续执行|尚未安排执行者/);
-  assert.equal(await page.locator('#collaboration-list .collaboration-task-meta').count(),0);
+  assert.equal(await waiting.locator('.collaboration-task-worker').count(),0);assert.doesNotMatch(await waiting.textContent(),/继续执行|尚未安排执行者/);
+  assert.equal(await page.locator('#collaboration-list .collaboration-task-worker').count(),2);
   for(const width of [null,400,390,320]){
    if(width===400){await page.locator('#member-resizer').focus();await page.keyboard.press('Home');await page.waitForFunction(()=>Math.round(document.querySelector('#collaboration-page').getBoundingClientRect().width)===400);}
    if(width&&width<400)await page.setViewportSize({width,height:844});
@@ -49,7 +49,10 @@ const path=require('node:path');
    assert.ok(actions.y>=row.y&&actions.y+actions.height<=row.y+row.height+1);
    const summary=await page.locator('.collaboration-summary-item').evaluateAll(nodes=>nodes.map(n=>({whiteSpace:getComputedStyle(n).whiteSpace,height:n.getBoundingClientRect().height,lineHeight:parseFloat(getComputedStyle(n).lineHeight)||parseFloat(getComputedStyle(n).fontSize)*1.5})));
    assert.ok(summary.length>=3);for(const item of summary){assert.equal(item.whiteSpace,'nowrap');assert.ok(item.height<=item.lineHeight+1);}
-   const heading=await waiting.locator('.collaboration-task-heading').boundingBox(),badge=await waiting.locator('.collaboration-stage').boundingBox(),taskTitle=await waiting.locator('.collaboration-task-title').boundingBox(),reason=await waiting.locator('.collaboration-task-reason').boundingBox();
+   const [heading,badge,taskTitle,reason]=await waiting.evaluate(row=>['heading','stage','title','reason'].map(part=>{
+    const selector=part==='stage'?'.collaboration-stage':'.collaboration-task-'+part;
+    return row.querySelector(selector).getBoundingClientRect().toJSON();
+   }));
    assert.ok(badge.x>=heading.x&&badge.x+badge.width<=heading.x+heading.width+1);
    const panelWidth=await page.locator('#collaboration-page').evaluate(n=>n.clientWidth);
    if(panelWidth<=460)assert.ok(badge.y>=taskTitle.y+taskTitle.height-1,'narrow rows show the title before the status');
@@ -70,13 +73,13 @@ const path=require('node:path');
    await shot(label+'-filter');await page.keyboard.press('Escape');assert.equal(await page.locator('#collaboration-page').isVisible(),true);
   }
   await waiting.click();await page.locator('#collaboration-detail').waitFor({state:'visible'});
-  assert.match(await page.locator('#collaboration-next').textContent(),/下一步（前置任务 #2）：执行者 · 继续执行/);
+  assert.match(await page.locator('#collaboration-next').textContent(),/下一步（前置任务 #2）：执行者 · worker-[a-z0-9]+ · 继续执行/);
   await shot('dependency-next');await page.locator('#collaboration-back').click();
   await page.locator('#collaboration-topology-tab').focus();await page.keyboard.press(' ');await page.locator('.collaboration-graph-node').first().waitFor();
   assert.equal(await page.locator('#collaboration-topology-tab').getAttribute('aria-checked'),'true');await shot('phone-graph');
-  assert.equal(await page.locator('#graph-collaboration-task-4 .collaboration-graph-reason').textContent(),'等待 #2、#3 完成');
+  assert.equal(await page.locator('#graph-collaboration-task-4 .collaboration-graph-reason').count(),0);
   assert.equal(await page.locator('.collaboration-graph-node .collaboration-graph-dependencies').count(),0);
-  assert.match(await page.locator('#graph-collaboration-task-4').getAttribute('aria-label'),/前置：#2、#3/);
+  assert.match(await page.locator('#graph-collaboration-task-4-open').getAttribute('aria-label'),/前置：#2、#3/);
   // Read-only projection samples cover completed and uncertain executions.
   // These UI samples do not complete tasks or change the controlled backend.
   let detailSample=false;
@@ -105,20 +108,20 @@ const path=require('node:path');
   await page.locator('#collaboration-close').click();await page.locator('#collaboration-open').click();
   await page.locator('#collaboration-list-view').click();
   await page.waitForFunction(()=>document.querySelector('#collaboration-task-2')?.dataset.stage==='completed');
-  assert.equal(await page.locator('#collaboration-task-2 .collaboration-task-meta').count(),0);
-  assert.equal(await page.locator('#collaboration-task-2 .collaboration-stage').textContent(),'已完成');
-  assert.equal(await page.locator('#collaboration-task-3 .collaboration-stage').textContent(),'状态待核实');
-  assert.equal(await page.locator('#collaboration-task-3 .collaboration-task-reason').textContent(),'当前执行出现错误');
+  assert.equal(await page.locator('#collaboration-task-2-row .collaboration-task-meta').count(),1);
+  assert.equal(await page.locator('#collaboration-task-2-row .collaboration-stage').textContent(),'已完成');
+  assert.equal(await page.locator('#collaboration-task-3-row .collaboration-stage').textContent(),'状态待核实');
+  assert.equal(await page.locator('#collaboration-task-3-row .collaboration-task-reason').textContent(),'当前执行出现错误');
   assert.equal(await waiting.locator('.collaboration-task-reason').textContent(),'等待 #3 完成');
   assert.doesNotMatch(await page.locator('#collaboration-list').textContent(),/下一步|执行者：执行者/);
   await shot('shared-summary-list');
   await page.locator('#collaboration-task-3').click();
-  assert.match(await page.locator('#collaboration-next').textContent(),/操作员 · 核对原执行权与写入结果/);
-  assert.equal(await page.locator('#collaboration-reasons').textContent(),'当前执行出现错误');
+  assert.equal(await page.getByRole('button',{name:'核对执行权',exact:true}).isVisible(),true);
+  assert.match(await page.locator('#collaboration-reasons').textContent(),/原执行权或写入结果尚未确认/);
   assert.match(await page.locator('#collaboration-full-reasons').textContent(),/执行受阻\n当前执行出现错误/);
   await page.locator('#collaboration-back').click();await page.locator('#collaboration-topology-tab').click();
   assert.equal(await page.locator('#graph-collaboration-task-3 .collaboration-graph-reason').textContent(),'当前执行出现错误');
-  assert.equal(await page.locator('#graph-collaboration-task-4 .collaboration-graph-reason').textContent(),'等待 #3 完成');
+  assert.equal(await page.locator('#graph-collaboration-task-4 .collaboration-graph-reason').count(),0);
   assert.equal(await page.locator('#graph-collaboration-task-2 .collaboration-graph-reason').count(),0);
   assert.equal(await page.locator('.collaboration-graph-node .collaboration-graph-dependencies').count(),0);
   await page.locator('#collaboration-expand').click();await page.getByRole('button',{name:'适应视图',exact:true}).click();await shot('shared-summary-graph');

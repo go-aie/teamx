@@ -46,7 +46,8 @@ export function createTopology({document,window,onSelect,onOpenWorker,nodeID}) {
     b.addEventListener('keydown',()=>{moved=false;});open.addEventListener('click',e=>{if(moved){e.preventDefault();return;}selected=b.dataset.taskKey;remember();onSelect(b.taskRef);});content.append(b);
    }
    b.taskRef=n.task.ref;b.dataset.stage=n.progress?.stage||'unknown';b.dataset.dimmed=String(!matchesFilter(n.progress,host.dataset.filter,filterContext));b.dataset.selected=String(selected===n.key);b.dataset.tone=taskVisual(n.progress).tone;
-   b.style.cssText=`left:${n.x}px;top:${n.y}px;width:${n.width}px;height:${n.height}px`;
+   // Keep the slot center and edges fixed as the card grows or shrinks.
+   b.style.cssText=`left:${n.x}px;top:${n.y+n.height/2}px;width:${n.width}px`;
    const {open,name,meta,notes}=b.card;
    open.setAttribute('aria-pressed',String(selected===n.key));
    const fullTitle=`#${n.task.ref.native_id}\u00a0${n.task.title||`任务 #${n.task.ref.native_id}`}`;name.textContent=fullTitle;name.title=fullTitle;
@@ -57,7 +58,7 @@ export function createTopology({document,window,onSelect,onOpenWorker,nodeID}) {
     const label=createTaskWorkerLabel(document,worker,{id:b.id+'-worker',disabled:!connected,onOpen:(member,opener)=>{if(!moved){remember();const current=members.find(m=>m.agent_id===member.agent_id&&m.membership_id===member.membership_id);if(current)onOpenWorker?.(current,opener);}}});
     if(label)meta.append(label);b.workerSignature=workerSignature;
    }
-   const summary=taskListSummary(n.progress),dependency=n.incoming.map(k=>taskRefLabel(byKey.get(k).task.ref,n.task.ref));
+   const summary=taskListSummary(n.progress,n.incoming),dependency=n.incoming.map(k=>taskRefLabel(byKey.get(k).task.ref,n.task.ref));
    open.setAttribute('aria-label',[fullTitle,stageLabel(n.progress),worker?'执行者：'+worker.name:'',summary,n.cyclic?'依赖环，需核对':'',dependency.length?'前置：'+dependency.join('、'):'',...n.external].filter(Boolean).join(' · '));
    notes.replaceChildren();
    if(n.cyclic)notes.append(el('span','依赖环，需核对','collaboration-graph-warning'));
