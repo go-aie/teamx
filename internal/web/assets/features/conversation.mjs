@@ -330,7 +330,11 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
 
   function renderReference(message, element) {
     const target = state.messages.get(message.reply_to);
-    element.querySelector(".message-reference").textContent = collaborationNoticeTargets.has(message.reply_to) ? "↳ 协作事项" : target
+    const ref = element.querySelector(".message-reference");
+    const noticeTarget = collaborationNoticeTargets.get(message.reply_to);
+    // A Lead reminder already hosts the notice it replies to.
+    ref.hidden = noticeTarget === element;
+    ref.textContent = ref.hidden ? "" : noticeTarget ? "↳ 协作事项" : target
       ? target.event?.event_type === "collaboration_action_required" ? `↳ 协作事项：${displayText(target)}` : `↳ #${target.seq} ${authorName(target.author,target)}：${displayText(target)}`
       : message.reply_to <= state.clearedThrough ? `↳ 引用消息 #${message.reply_to} · 已清空`
         : `↳ 引用消息 #${message.reply_to} · 加载更早消息可查看`;
@@ -462,7 +466,6 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     else el.querySelector(".reply-button").addEventListener("click", () => beginReply(message));
     if (message.reply_to) {
       const ref = el.querySelector(".message-reference");
-      ref.hidden = false;
       renderReference(message,el);
       ref.addEventListener("click", () => revealMessage(message.reply_to));
     }

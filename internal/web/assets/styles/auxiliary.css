@@ -41,8 +41,6 @@
  #environment-control { margin-inline-start:auto; }
  .calendar-header-actions { margin-left:auto; }
  .collaboration-header:has(> #collaboration-back:not([hidden])) { --auxiliary-title-inset:56px; }
- .collaboration-header:has(#collaboration-attention:not([hidden])) { --auxiliary-title-inset:96px; }
- .collaboration-header #collaboration-attention { margin-inline-start:auto; max-width:92px; line-height:1.4; white-space:normal; }
  #collaboration-expand { margin-inline-start:auto; }
  #calendar-expand, #environment-expand, #collaboration-expand { display:none; }
 }

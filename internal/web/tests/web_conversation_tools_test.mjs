@@ -198,9 +198,11 @@ test('collaboration badge follows pending work, stays in the menu when unpinned 
  await pin(ui,'collaboration');await menu(ui);
  assert.equal(ui.el('conversation-open-collaboration').getAttribute('aria-label'),icon.title);
  await ui.el('conversation-open-collaboration').emit('click');await settle();
- await ui.el('collaboration-attention').emit('click');
+ assert.equal(icon.dataset.pending,'1');
+ ui.el('collaboration-filter').value='mine';
+ await ui.el('collaboration-filter').emit('change');
  assert.equal(ui.el('collaboration-filter').value,'mine');
  pending=false;await ui.refresh();await settle();
  assert.equal(icon.dataset.pending,'');assert.equal(icon.title,'协作');
- assert.equal(ui.el('collaboration-attention').hidden,true);
+ assert.equal(ui.el('conversation-open-collaboration').getAttribute('aria-label'),'协作');
 });

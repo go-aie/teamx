@@ -13,6 +13,11 @@ const conversation=require('./collaboration_browser_launch.cjs');
   async function shot(name){if(screenshots){fs.mkdirSync(screenshots,{recursive:true});await page.screenshot({path:screenshots+'/'+name+'.png'});}}
   await page.addInitScript(()=>{window.observedUpdates=[];const Original=window.EventSource;window.EventSource=class extends Original{constructor(...args){super(...args);for(const kind of ['hello','invalidate','resync'])this.addEventListener(kind,e=>{window.observedUpdates.push(JSON.parse(e.data));if(window.observedUpdates.length>100)window.observedUpdates.shift();});}}});
   async function openCollaboration(expectedTask=false){await page.waitForFunction(task=>{const b=document.querySelector('#collaboration-open');return b&&!b.disabled&&(!task||b.getAttribute('aria-controls')==='collaboration-page');},expectedTask);if(page.viewportSize().width<=640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}else await page.locator('#collaboration-open').click();}
+  async function openActivity(){
+    const activity=page.locator('#collaboration-activity');
+    if(!await activity.isVisible())await page.locator('#collaboration-details-toggle').click();
+    await activity.click();
+  }
   await conversation.sourceEntry(page,endpoint,fixture);
   const launched=fixture.launched;
   await conversation.enter(page,launched);
@@ -27,16 +32,15 @@ const conversation=require('./collaboration_browser_launch.cjs');
   async function control(action,extra={}){const v=await view();return call('control',{action,operation_id:'browser-control-'+(++n),expected_revision:v.control.revision,...extra});}
   let v=await until(v=>v.assignments.length===2&&v.executions?.length===2&&v.executions.every(e=>e.phase==='running')&&v.questions?.length===1);
   const original2=current(v,'2');assert.notEqual(original2.worker.membership_id,current(v,'3').worker.membership_id);
-  await page.locator('#collaboration-task-2').getByText('后端实现',{exact:false}).waitFor();
-  await page.waitForFunction(()=>document.querySelector('#collaboration-task-4')?.textContent.includes('#2')&&document.querySelector('#collaboration-task-4')?.textContent.includes('等待依赖'));
+  await page.locator('#collaboration-task-2-row').getByText('后端实现',{exact:false}).waitFor();
+  await page.waitForFunction(()=>document.querySelector('#collaboration-task-4-row')?.textContent.includes('#2')&&document.querySelector('#collaboration-task-4-row')?.textContent.includes('等待依赖'));
   assert.match(await page.locator('#collaboration-summary').textContent(),/已完成 0\/3/);
   assert.equal(requests.some(r=>r.path.endsWith('/create')),false);
-  await page.waitForFunction(()=>document.querySelector('#collaboration-occupancy')?.textContent.includes('占用执行名额 2/2')&&document.querySelector('#collaboration-attention')?.textContent.includes('1'));
+  await page.waitForFunction(()=>document.querySelector('#collaboration-occupancy')?.textContent.includes('占用执行名额 2/2')&&document.querySelector('#collaboration-open')?.dataset.pending==='1');
   await shot('multi-desktop');console.log('conversation launch/replay completed, two parallel workers, native dependencies visible');
 
-  // Both the main header and task list use actual published questions. With
-  // the lead paused, one click opens the original source and a second answers.
-  await page.locator('#collaboration-attention').click();
+  // Open the task with the published question while the lead is paused.
+  await page.locator('#collaboration-task-3').click();
   await page.locator('#collaboration-questions').getByText('权限不足时，隐藏按钮还是保留并提示？',{exact:true}).waitFor().catch(async e=>{await shot('question-failure');console.log('QUESTION_UI',await page.locator('#collaboration-page').innerText(),'QUESTION_VIEW',JSON.stringify((await view()).questions));throw e;});
   const answer=page.locator('#collaboration-questions textarea');await answer.fill('保留按钮并提示');
   await page.waitForFunction(()=>{const b=document.querySelector('#collaboration-questions button');return b&&!b.disabled});await answer.focus();await page.keyboard.press('Tab');assert.match(await page.evaluate(()=>document.activeElement.textContent),/保存并返回/);
@@ -64,7 +68,7 @@ const conversation=require('./collaboration_browser_launch.cjs');
   await page.locator('#collaboration-back').click();await page.locator('#collaboration-task-2').click();
   assert.equal(await page.locator('#collaboration-messages').getByText('仅前端执行者的补充',{exact:false}).count(),0);
   assert.equal(await page.locator('#collaboration-input').inputValue(),'后端专属草稿');
-  await page.locator('#collaboration-activity').click();await page.locator('#activity-dialog').waitFor({state:'visible'});await page.locator('#close-activity').click();
+  await openActivity();await page.locator('#activity-dialog').waitFor({state:'visible'});await page.locator('#close-activity').click();
   assert.equal(await page.locator('#collaboration-input').inputValue(),'后端专属草稿');
 
   // 100 actual private checkpoint commits share the existing UI update path.
@@ -121,7 +125,7 @@ const conversation=require('./collaboration_browser_launch.cjs');
   // Phone navigation retains task draft and exact target; reconnect restores
   // the original question and answer without asking again.
   await page.setViewportSize({width:390,height:844});await page.locator('#collaboration-task-3').click();
-  await page.locator('#collaboration-input').fill('手机前端草稿');await page.locator('#collaboration-activity').click();await page.locator('#close-activity').click();
+  await page.locator('#collaboration-input').fill('手机前端草稿');await openActivity();await page.locator('#close-activity').click();
   assert.equal(await page.locator('#collaboration-input').inputValue(),'手机前端草稿');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await shot('multi-phone-answer');
   await page.context().setOffline(true);await page.waitForTimeout(500);assert.match(await page.locator('#collaboration-freshness').textContent(),/中断|同步/);
@@ -167,7 +171,7 @@ const conversation=require('./collaboration_browser_launch.cjs');
     await sample.locator(`[data-room-key*='${base.room_instance}'] .room-choice`).click();
     await sample.waitForFunction(()=>document.querySelector('#collaboration-open')?.getAttribute('aria-controls')==='collaboration-page');
     await sample.locator('#collaboration-open').click();
-    await sample.locator('#collaboration-task-4').getByText(contrast,{exact:false}).waitFor();
+    await sample.locator('#collaboration-task-4-row').getByText(contrast,{exact:false}).waitFor();
     assert.match(await sample.locator('#collaboration-final').textContent(),/尚未完成/);assert.equal(await sample.locator('#collaboration-delivery-open').isVisible(),false);if(contrast==='stale')assert.equal(await sample.locator('#collaboration-source-warning').isVisible(),true);
    }finally{await sample.unrouteAll({behavior:'wait'});await sample.close();}
   }

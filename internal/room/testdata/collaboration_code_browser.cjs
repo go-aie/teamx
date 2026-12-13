@@ -55,7 +55,7 @@ const fs=require('node:fs');
    await page.locator('#collaboration-close').click();await page.locator('#collaboration-open').click();
    await row().getByText(label,{exact:true}).waitFor();
    assert.ok((await task().getAttribute('aria-label')).includes(label));
-   if(owner==='service')assert.equal(await page.locator('#collaboration-attention').isVisible(),false);
+   if(owner==='service')assert.equal(await page.locator('#collaboration-open').getAttribute('data-pending'),'');
   }
   automatic=undefined;
   for(const [next,label] of [['awaiting_review','待评审'],['merge_pending','合并排队，待确认'],['merged_awaiting_task_completion','已合入，待任务收尾'],['source_completed_awaiting_settlement','来源已完成，待本地结清'],['merged_awaiting_verification','已合入，待结果核验']]){

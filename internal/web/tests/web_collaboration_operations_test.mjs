@@ -108,7 +108,7 @@ test('final authorization joins a verified Lead reminder, or keeps the fallback 
   assert.equal(row(20).hidden,loaded);
   const host=row(loaded?19:20).querySelector('.message-interactions');
   assert.equal(host.children.length,1);assert.match(text(host),/PR #45 · c14836fc/);
-  if(loaded)assert.equal(row(19).querySelector('.message-reference').textContent,'↳ 协作事项');
+  if(loaded)assert.equal(row(19).querySelector('.message-reference').hidden,true);
  }
 });
 

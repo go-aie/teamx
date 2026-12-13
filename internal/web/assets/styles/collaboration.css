@@ -89,8 +89,6 @@ button.collaboration-task:hover { background:var(--surface-hover); }
  padding:0 4px; border-radius:10px; background:var(--warning); color:var(--surface);
  box-shadow:0 0 0 2px var(--surface); font-size:11px; line-height:16px; font-weight:600;
 }
-#collaboration-attention { flex:none; color:var(--warning); font-size:12px; margin:0; padding:4px 8px; border-radius:var(--radius-control); background:color-mix(in srgb,var(--warning) 9%,transparent); }
-#collaboration-attention:hover { background:color-mix(in srgb,var(--warning) 16%,transparent); }
 
 .collaboration-task-heading { display:grid; grid-template-columns:minmax(0,1fr) fit-content(50%); align-items:start; gap:6px 16px; width:100%; }
 .collaboration-task-meta { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; min-width:0; max-width:100%; }

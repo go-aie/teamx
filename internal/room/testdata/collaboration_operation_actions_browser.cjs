@@ -30,6 +30,7 @@ const fs=require('node:fs');
  const notice=page.locator(`#message-${f.host_seq}`);
  if(f.presentation==='lead') {
   assert.equal(await notice.locator('.avatar').count(),1);
+  assert.equal(await notice.locator('.message-reference').isVisible(),false);
   assert.doesNotMatch(await notice.locator('.author').innerText(),/协作通知/);
  } else assert.equal(await notice.locator('.avatar,.author,.reply-button').count(),0);
  if(f.host_seq!==f.notice_seq)await page.locator(`#message-${f.notice_seq}`).waitFor({state:'hidden'});
@@ -44,9 +45,10 @@ const fs=require('node:fs');
   await page.locator('#room-menu-label').click();
   await page.locator('#conversation-open-collaboration').click();
  }else await page.locator('#collaboration-open').click();
- await page.locator('#collaboration-attention').waitFor();
- await page.locator('#collaboration-attention').click();
+ await page.locator('#collaboration-filter').selectOption('mine');
+ assert.equal(await page.locator('#collaboration-attention').count(),0);
  if(count===1){
+  await page.locator('#collaboration-list button.collaboration-task').click();
   await page.locator('#collaboration-detail').waitFor();
   await page.locator('#collaboration-back').click();
  }
