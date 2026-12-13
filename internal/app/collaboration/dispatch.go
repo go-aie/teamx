@@ -16,20 +16,63 @@ func Candidates(d Definition, scope, ready taskapi.Observation, active []Assignm
 	return tasks, err
 }
 
+func dispatchScope(d Definition, scope taskapi.Observation) (map[taskapi.TaskRef]taskapi.State, error) {
+	if scope.Root != d.Root || scope.Truncated || scope.ObservedAt.IsZero() || time.Since(scope.ObservedAt) > time.Minute || len(scope.Tasks) != len(d.Tasks) {
+		return nil, taskapi.ErrUnavailable
+	}
+	states := make(map[taskapi.TaskRef]taskapi.State, len(scope.Tasks))
+	for _, t := range scope.Tasks {
+		if _, seen := states[t.Ref]; seen || !slices.Contains(d.Tasks, t.Ref) {
+			return nil, taskapi.ErrConflict
+		}
+		states[t.Ref] = t.State
+	}
+	return states, nil
+}
+
+// NeedsReady only rules out dispatch. A positive answer still requires the
+// provider's order and all admission checks, even when capacity is exhausted.
+func NeedsReady(d Definition, scope taskapi.Observation, assignments []Assignment, runs []Execution) (bool, error) {
+	states, err := dispatchScope(d, scope)
+	if err != nil {
+		return false, err
+	}
+	executed := make(map[string]bool, len(runs))
+	for i := range runs {
+		executed[runs[i].Assignment.ID] = true
+	}
+	occupied := make(map[taskapi.TaskRef]bool)
+	for _, a := range assignments {
+		if a.Phase == "prepared" && !executed[a.ID] {
+			// Resume this reservation in native ready order.
+			return true, nil
+		}
+		if a.Phase != "archived" {
+			occupied[a.Task] = true
+		}
+	}
+	for _, t := range scope.Tasks {
+		if t.Kind == "epic" || t.State == taskapi.Completed || occupied[t.Ref] {
+			continue
+		}
+		blocked := slices.ContainsFunc(t.Relations, func(r taskapi.Relation) bool {
+			return r.Kind == "blocked_by" && r.Target != nil && r.UnresolvedTargetID == "" &&
+				r.State == taskapi.Open && states[*r.Target] == taskapi.Open
+		})
+		if !blocked {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // CandidatesExplained returns bounded explanations from the same admission pass.
 func CandidatesExplained(d Definition, scope, ready taskapi.Observation, active []Assignment, stopped []taskapi.TaskRef, limit int) ([]taskapi.Task, []DispatchDecision, error) {
 	if limit < 1 || limit > MaxParallelWorkers || ready.Root != d.Root || ready.Truncated || ready.ObservedAt.IsZero() || time.Since(ready.ObservedAt) > time.Minute {
 		return nil, nil, taskapi.ErrUnavailable
 	}
-	if scope.Root != d.Root || scope.Truncated || scope.ObservedAt.IsZero() || time.Since(scope.ObservedAt) > time.Minute || len(scope.Tasks) != len(d.Tasks) {
-		return nil, nil, taskapi.ErrUnavailable
-	}
-	scopeSeen := map[taskapi.TaskRef]bool{}
-	for _, t := range scope.Tasks {
-		if scopeSeen[t.Ref] || !slices.Contains(d.Tasks, t.Ref) {
-			return nil, nil, taskapi.ErrConflict
-		}
-		scopeSeen[t.Ref] = true
+	if _, err := dispatchScope(d, scope); err != nil {
+		return nil, nil, err
 	}
 	used := 0
 	occupied := map[taskapi.TaskRef]bool{}

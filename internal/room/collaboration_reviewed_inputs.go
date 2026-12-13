@@ -96,7 +96,7 @@ func reviewedInputSummary(e collaboration.Execution, n collaboration.ProgressNex
 		fmt.Fprintf(&b, " operation_id=%q", n.OperationID)
 	}
 	if n.Action == "report_result" {
-		return b.String() + ". Check all selected tasks, dependencies, integration, settlement and unresolved work in overview before reporting."
+		return b.String() + ". Check all selected tasks, dependencies, integration, settlement and unresolved work in overview before reporting. Reuse your accepted independent merge_result checks for the same commit and unchanged verification conditions. Reporting alone requires no rerun."
 	}
 	fmt.Fprintf(&b, " revision=%d", e.Revision)
 	incomplete := e.Revision == 0 || n.DeliveryID == ""
@@ -112,13 +112,16 @@ func reviewedInputSummary(e collaboration.Execution, n collaboration.ProgressNex
 				fmt.Fprintf(&b, " Reverify after prior verdict %q.", previous)
 			}
 			writeHandoffChecks(&b, e, h)
-			b.WriteString(" Save an independent author verdict.")
+			if len(h.ReusableChecks) > 0 {
+				b.WriteString(" Copy your reusable checks into acceptance.checks without rerunning unchanged tests.")
+			}
+			b.WriteString(" Complete missing checks, recheck affected inputs and resolve pending items before saving a separate accepted author verdict.")
 		} else {
 			b.WriteString(" Independently verify this exact author candidate.")
 		}
 	case "merge":
 		incomplete = incomplete || n.AcceptanceID == ""
-		b.WriteString(". Explicitly request managed merge with this accepted author verdict. Authorization and gates are rechecked on write.")
+		b.WriteString(". Explicitly request managed merge with this accepted author verdict. Authorization and gates are rechecked on write. " + mergeOutputHint)
 	case "verify_merge_result":
 		fmt.Fprintf(&b, " stage=merge_result merge_request_id=%q", n.MergeRequestID)
 		result := ""

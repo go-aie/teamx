@@ -3,6 +3,7 @@ package room
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/collaboration/codetiming"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
@@ -246,10 +248,14 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 	}
 	binding := &collaborationTaskBinding{m: m, definition: definition, account: account, source: source}
 	var scope taskapi.Observation
+	startedRead := time.Now()
 	if loop != nil {
 		scope, err = m.observeCollaborationScope(ctx, id, binding, loop)
 	} else {
 		scope, err = binding.ReadScope(ctx, taskapi.Scope{Root: definition.Root, Limit: collaboration.MaxTasks})
+	}
+	if codetiming.Enabled() {
+		slog.InfoContext(ctx, "collaboration scope", "elapsed", time.Since(startedRead), "failed", err != nil)
 	}
 	m.mu.Lock()
 	svc, _ := m.runtimeServiceLocked(id)
@@ -265,10 +271,6 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 	if !control.DispatchEnabled || control.DispatchPaused || control.Paused || control.Pending != "" {
 		return advanceErr
 	}
-	ready, err := binding.Ready(ctx, taskapi.Scope{Root: definition.Root, Limit: collaboration.MaxTasks})
-	if err != nil {
-		return err
-	}
 	limit := definition.MaxParallelWorkers
 	if control.MaxParallelWorkers != 0 {
 		limit = control.MaxParallelWorkers
@@ -276,6 +278,29 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 	assignments := []collaboration.Assignment{}
 	for _, a := range j.Assignments {
 		assignments = append(assignments, a.Assignment)
+	}
+	if limit < 1 || limit > collaboration.MaxParallelWorkers {
+		return taskapi.ErrUnavailable
+	}
+	needed, err := collaboration.NeedsReady(definition, scope, assignments, runs)
+	if err != nil {
+		return err
+	}
+	if !needed {
+		// The new scope cleared the previous ready timestamp and decisions.
+		// Never report a native observation that did not take place.
+		if codetiming.Enabled() {
+			slog.InfoContext(ctx, "collaboration ready_skipped")
+		}
+		return advanceErr
+	}
+	startedRead = time.Now()
+	ready, err := binding.Ready(ctx, taskapi.Scope{Root: definition.Root, Limit: collaboration.MaxTasks})
+	if codetiming.Enabled() {
+		slog.InfoContext(ctx, "collaboration ready", "elapsed", time.Since(startedRead), "failed", err != nil)
+	}
+	if err != nil {
+		return err
 	}
 	candidates, decisions, err := collaboration.CandidatesExplained(definition, scope, ready, assignments, control.Stopped, limit)
 	if err != nil {
@@ -457,8 +482,24 @@ func (m *roomManager) advanceCollaborationCode(ctx context.Context, id RoomIdent
 	}
 	use, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	advance := func(r *collaboration.Runner, before collaboration.Execution, budget collaboration.CodeBudget) error {
+		step, stop := context.WithTimeout(use, budget.Limit)
+		if codetiming.Enabled() {
+			step = codetiming.Start(step, before.Assignment.ID, before.Revision, before.CodeStage())
+		}
+		err := r.AdvanceCode(step)
+		codetiming.End(step, err)
+		stop()
+		after := r.Snapshot()
+		if err == nil && (after.CodeAdvancedSince(before) || budget.NeedsLongerTurn(r, after)) {
+			m.mu.Lock()
+			m.wakeCollaborationDispatchLocked(id)
+			m.mu.Unlock()
+		}
+		return err
+	}
 	var result error
-	for i := range runners {
+	for i := 0; i < len(runners); i++ {
 		if use.Err() != nil {
 			break
 		}
@@ -481,23 +522,46 @@ func (m *roomManager) advanceCollaborationCode(ctx context.Context, id RoomIdent
 			continue
 		}
 		if !budget.Fits(use) {
+			if codetiming.Enabled() {
+				deadline, _ := use.Deadline()
+				slog.InfoContext(ctx, "collaboration deferred", "deferred_ms", time.Now().UnixMilli(), "assignment", before.Assignment.ID, "revision", before.Revision, "remaining", time.Until(deadline), "minimum", budget.Minimum)
+			}
 			break
 		}
 		if loop != nil {
 			loop.codeAfter = r.AssignmentID()
 		}
-		step, stop := context.WithTimeout(use, budget.Limit)
-		err = r.AdvanceCode(step)
-		stop()
-		result = errors.Join(result, err)
-		after := r.Snapshot()
-		if err == nil && after.CodeAdvancedSince(before) {
-			m.mu.Lock()
-			m.wakeCollaborationDispatchLocked(id)
-			m.mu.Unlock()
+		// The Room owner joins both steps before moving the cursor again.
+		// No target merge, retry or existing PR update participates in a pair.
+		if i+1 < len(runners) && control.MaxParallelWorkers != 1 && before.InitialCodeSubmission() {
+			peer := runners[(start+i+1)%len(runners)]
+			other := peer.Snapshot()
+			next := peer.CodeStepBudget(other)
+			if independentSubmissions(before, other) && !slices.Contains(control.Stopped, other.Assignment.Task) &&
+				next.Limit > 0 && next.Fits(use) && budget.Fits(use) {
+				if loop != nil {
+					loop.codeAfter = peer.AssignmentID()
+				}
+				done := make(chan error, 1)
+				go func() { done <- advance(r, before, budget) }()
+				peerErr := advance(peer, other, next)
+				result = errors.Join(result, <-done, peerErr)
+				i++
+				continue
+			}
 		}
+		result = errors.Join(result, advance(r, before, budget))
 	}
 	return result
+}
+
+func independentSubmissions(a, b collaboration.Execution) bool {
+	if !a.InitialCodeSubmission() || !b.InitialCodeSubmission() {
+		return false
+	}
+	x, y := a.CodePreparation.Request, b.CodePreparation.Request
+	return a.Assignment.Task != b.Assignment.Task && a.Assignment.Worker.MembershipID != b.Assignment.Worker.MembershipID &&
+		x.Directory != y.Directory && x.Branch.Repository == y.Branch.Repository && x.Branch.Name != y.Branch.Name
 }
 
 // Wake only an already retained owner. Save callbacks can run beneath Runner.mu

@@ -87,7 +87,7 @@ func TestCodeMergeHTTPCLIAndLegacyIsolation(t *testing.T) {
 	if !ok || !strings.Contains(help, "ACTUAL target input") || !strings.Contains(help, "same-subject land credential scoped only to this exact target") || !strings.Contains(help, "close without persisted success evidence stays unknown") {
 		t.Fatal(help)
 	}
-	for _, want := range []string{"guidance.owner=lead", "guidance.action=merge", "GUIDANCE_ACCEPTANCE_ID", "never the ready_for_review", "Never just refresh --revision", "--detail"} {
+	for _, want := range []string{"guidance.owner=lead", "guidance.action=merge", "GUIDANCE_ACCEPTANCE_ID", "never the ready_for_review", "Never just refresh --revision", "--detail", "Keep stderr separate", "exit status before parsing stdout", "Never replay an unknown write"} {
 		if !strings.Contains(help, want) {
 			t.Fatal("missing merge guidance", want)
 		}

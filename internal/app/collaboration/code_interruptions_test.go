@@ -3,6 +3,7 @@ package collaboration
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -115,7 +116,7 @@ func TestReviewedAcceptanceWaitsForRefresh(t *testing.T) {
 			accept := func() error { return r.Accept(ctx, "verdict", codeReviewer(h), rev, a) }
 			result := make(chan error, 1)
 			go func() { result <- accept() }()
-			wait(func() bool { return r.acceptanceWaiters == 1 })
+			wait(func() bool { return r.reviewWaiters == 1 })
 			r.mu.Lock()
 			switch mode {
 			case "revision":
@@ -146,7 +147,7 @@ func TestReviewedAcceptanceWaitsForRefresh(t *testing.T) {
 			} else if err == nil || len(r.Snapshot().Acceptances) != 1 {
 				t.Fatal("stale verdict saved")
 			}
-			if r.acceptanceWaiters != 0 {
+			if r.reviewWaiters != 0 {
 				t.Fatal("waiter leaked")
 			}
 		})
@@ -266,5 +267,90 @@ func TestCodeAdvanceTechnicalRequestBusyLimit(t *testing.T) {
 	e := r.Snapshot()
 	if calls != 3 || h.started.Load() != 1 || e.technicalRecovery() || e.CodeReviewNext(r.definition, time.Now()).Owner != "operator" {
 		t.Fatal(calls, e.TechnicalAttempts)
+	}
+}
+
+func TestReviewedMergeWaitsForRefresh(t *testing.T) {
+	for _, mode := range []string{"merge", "revision", "pause", "cancel", "gate", "timeout"} {
+		t.Run(mode, func(t *testing.T) {
+			h, v, input := mergeFixture(t)
+			r := h.r
+			by, rev := codeReviewer(h), r.Snapshot().Revision
+			entered, release := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+			v.onRead = sync.OnceFunc(func() { close(entered); <-release })
+			done := make(chan error, 1)
+			go func() { done <- r.refreshCodeReview(t.Context()) }()
+			select {
+			case <-entered:
+			case err := <-done:
+				t.Fatal("refresh did not start", err)
+			case <-time.After(3 * time.Second):
+				t.Fatal("refresh timeout")
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			merge := func() error { return r.Merge(ctx, "original", by, rev, input) }
+			result := make(chan error, 1)
+			go func() { result <- merge() }()
+			for deadline := time.Now().Add(3 * time.Second); ; {
+				r.mu.Lock()
+				waiting := r.reviewWaiters == 1
+				r.mu.Unlock()
+				if waiting {
+					break
+				}
+				select {
+				case err := <-result:
+					t.Fatal("merge returned during refresh", err)
+				default:
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("merge did not wait")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			r.mu.Lock()
+			switch mode {
+			case "revision":
+				r.record.Revision++
+			case "pause":
+				r.record.Paused = true
+				r.record.ControlRevision++
+			case "gate":
+				v.allowed.Store(false)
+			case "cancel":
+				cancel()
+			}
+			r.mu.Unlock()
+			if mode != "timeout" && mode != "cancel" {
+				unblock()
+			}
+			err := <-result
+			unblock()
+			<-done
+			if r.reviewWaiters != 0 {
+				t.Fatal("waiter leaked")
+			}
+			if mode == "merge" {
+				if err != nil || merge() != nil || v.writes.Load() != 1 || r.Snapshot().appliedMerge() == nil {
+					t.Fatal("expected exactly one applied merge", err, v.writes.Load())
+				}
+				return
+			}
+			if err == nil || v.writes.Load() != 0 || len(r.Snapshot().CodeMerges) != 0 {
+				t.Fatal("unexpected merge admission", err)
+			}
+			if mode == "cancel" && !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+			if mode == "timeout" {
+				var d *Diagnostic
+				if !errors.As(err, &d) || d.Reason != ReasonOperationPending || d.Outcome != "not_applied" || d.OperationID != "original" {
+					t.Fatal(err)
+				}
+			}
+		})
 	}
 }

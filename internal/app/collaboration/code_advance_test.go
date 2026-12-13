@@ -484,3 +484,36 @@ func TestAutomaticHandoffPreflightRecoversBeforeWriting(t *testing.T) {
 		t.Fatal("did not recover original handoff")
 	}
 }
+
+func TestShortReviewRefreshWakesOnlyOnReadiness(t *testing.T) {
+	h, _, v, _, d := automaticFixture(t)
+	gates := &automaticGateReviews{Reviews: v}
+	h.r.host.Code.Reviews = gates
+	deliverAutomatic(t, h, d)
+	if err := h.r.AdvanceCode(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	gates.gate = codeapi.NativeChecksPending
+	if err := h.r.AdvanceCode(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, ready := range []bool{false, true} {
+		if ready {
+			gates.gate = ""
+		}
+		before := h.r.Snapshot()
+		b := h.r.CodeStepBudget(before)
+		ctx, cancel := context.WithTimeout(t.Context(), b.Limit)
+		err := h.r.AdvanceCode(ctx)
+		cancel()
+		after := h.r.Snapshot()
+		if err != nil || after.CodeAdvancedSince(before) || b.NeedsLongerTurn(h.r, after) != ready || v.writes.Load() != 0 {
+			t.Fatalf("ready=%v budget=%v next=%v err=%v", ready, b, h.r.CodeStepBudget(after), err)
+		}
+	}
+	gates.gate = codeapi.NativeChecksPending
+	_ = h.r.AdvanceCode(t.Context())
+	if v.writes.Load() != 0 {
+		t.Fatal("deferred merge bypassed a new gate")
+	}
+}

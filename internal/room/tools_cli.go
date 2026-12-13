@@ -35,7 +35,7 @@ func runToolsCLI(ctx context.Context, args []string, stdin io.Reader, stdout, st
 
 func runToolsWithClient(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, env func(string) string, httpClient *http.Client) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
-		_, err := fmt.Fprintln(stdout, "Usage: teamx tools list | teamx tools run <tool> [args...] | teamx tools skill <tool> [--topic TOPIC]\nReuse a known exact entry; list discovers bound tools, declared skill_topics and workflows, and their availability/capabilities. Read a known topic directly when guidance is missing; reuse guidance already present. Omit --topic for the complete declared Skill when available. Local tools may have no platform account, Skill or Workspace requirement. Use tools run ENTRY --help when usage is missing. Never switch accounts after a failure or bypass the member binding.")
+		_, err := fmt.Fprintln(stdout, "Usage: teamx tools list | teamx tools run <tool> [args...] | teamx tools skill <tool> [--topic TOPIC]\nReuse a known exact entry. tools list returns a JSON array of bound tools with availability, capabilities, declared skill_topics and workflows. Use the matching name as ENTRY. Read a known topic directly when guidance is missing; reuse guidance already present. Omit --topic for the complete declared Skill when available. Local tools may have no platform account, Skill or Workspace requirement. Use tools run ENTRY --help when usage is missing. Never switch accounts after a failure or bypass the member binding.")
 		return err
 	}
 	var skillTopic string

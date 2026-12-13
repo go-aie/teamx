@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/codetiming"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	native "github.com/go-aie/teamx/internal/platform/scion"
@@ -47,7 +48,10 @@ func (a *retainedClaimAuthority) clearMergeCredentials(ctx context.Context, ref 
 			continue
 		}
 		if m.Expires > time.Now().UnixMilli() {
-			if _, err := a.execute(ctx, "--json", "token", "revoke", m.TokenID); err != nil {
+			started := time.Now()
+			_, err := a.execute(ctx, "--json", "token", "revoke", m.TokenID)
+			codetiming.Record(ctx, "write", "token_revoke", started, err)
+			if err != nil {
 				return taskapi.ErrOutcomeUnknown
 			}
 		}
@@ -127,7 +131,7 @@ func (a *scionManagedReviews) merge(ctx context.Context, q codeapi.MergeRequest)
 	if len(v.Code.Merges) >= 32 || v.Code.Stage != "review" || v.Code.Review == nil || !v.Code.Review.SameCandidate(q.Expected) || v.Code.Completion != nil {
 		return codeapi.MergeResult{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
 	}
-	o, err := a.r.Read(ctx, q.Expected.Review)
+	o, err := a.r.Read(codetiming.Purpose(ctx, "merge_guard"), q.Expected.Review)
 	if err != nil {
 		return codeapi.MergeResult{}, mergeReadFailure(ctx, codeapi.MergeReviewRead, err)
 	}
@@ -168,7 +172,9 @@ func (a *scionManagedReviews) merge(ctx context.Context, q codeapi.MergeRequest)
 		return codeapi.MergeResult{}, mergeMintUnknown()
 	}
 	slog.DebugContext(ctx, "managed merge", "task", a.task.NativeID, "stage", "issue_authority")
+	startedCall := time.Now()
 	b, err := a.access.Execute(ctx, "--json", "token", "create", "--description", "TeamX managed merge "+q.RequestID, "--scope", a.task.Scope, "--action", "land", "--ref", q.Expected.Target.Branch.Name, "--ttl", "10m")
+	codetiming.Record(ctx, "write", "token_create", startedCall, err)
 	if err != nil {
 		return codeapi.MergeResult{}, mergeMintUnknown()
 	}
@@ -197,7 +203,9 @@ func (a *scionManagedReviews) merge(ctx context.Context, q codeapi.MergeRequest)
 		}
 		var err error
 		slog.DebugContext(use, "managed merge", "task", a.task.NativeID, "stage", "land")
+		startedCall := time.Now()
 		response, err = native.RestrictedReviewLandHTTP(use, a.task.Instance, a.task.Scope, m.Token, native.RestrictedReviewLand{Number: n, RequestID: q.RequestID, Head: q.Expected.Head.ID, Revision: uint32(revision), Lease: lease}, p.Transport)
+		codetiming.Record(use, "write", "review_land", startedCall, err)
 		return err
 	})
 	if err != nil {
@@ -229,6 +237,7 @@ func (*scionManagedReviews) result(q codeapi.MergeRequest, state codeapi.MergeSt
 	return codeapi.MergeResult{RequestID: q.RequestID, State: state, Snapshot: q.Expected, AuthorHead: q.Expected.Head, ObservedAt: time.Now().UTC()}
 }
 func (a *scionManagedReviews) inspect(ctx context.Context, q codeapi.MergeRequest) (codeapi.MergeResult, error) {
+	ctx = codetiming.Verification(ctx)
 	if !a.valid(q) {
 		return codeapi.MergeResult{}, codeapi.ErrInvalid
 	}
@@ -287,7 +296,7 @@ func (a *scionManagedReviews) inspect(ctx context.Context, q codeapi.MergeReques
 		} `json:"candidate_verification"`
 		Timeline []struct{ Kind string }
 	}
-	if err := a.r.read(ctx, &review, "review", "show", q.Expected.Review.NativeID); err != nil {
+	if err := a.r.read(codetiming.Purpose(ctx, "merge_receipt"), &review, "review", "show", q.Expected.Review.NativeID); err != nil {
 		return codeapi.MergeResult{}, err
 	}
 	if review.Schema != "scion.cli.review/v1" || review.Repo != a.task.Scope || review.Number != status.Number || review.Revision != status.Revision || review.Head != status.Head || review.Target != q.Expected.Target.Branch.Name {

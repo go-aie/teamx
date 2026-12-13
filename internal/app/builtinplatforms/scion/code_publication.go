@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/codetiming"
 	"github.com/go-aie/teamx/internal/workspace"
 	workspacescion "github.com/go-aie/teamx/internal/workspace/scion"
 )
@@ -141,7 +142,9 @@ func (a *scionPreparation) publicationWorkspace(ctx context.Context, q codeapi.P
 	if exact && o.Version != q.ExpectedHead {
 		return p.Request, codeapi.ErrConflict
 	}
-	if !exact {
+	// InspectWorkspace already resolved this exact immutable version. Only a
+	// later workspace head needs a separate proof against the submitted head.
+	if !exact && o.Version != q.ExpectedHead {
 		contains, e := a.Contains(ctx, codeapi.ContainmentRequest{Version: o.Version, Required: []codeapi.VersionRef{q.ExpectedHead}})
 		if e != nil {
 			return p.Request, e
@@ -164,12 +167,16 @@ func (a *scionPreparation) Publish(ctx context.Context, q codeapi.PublishRequest
 	if remote.Head.Version == q.ExpectedHead {
 		return codeapi.Publication{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
 	}
-	contains, err := a.Contains(ctx, codeapi.ContainmentRequest{Version: q.ExpectedHead, Required: []codeapi.VersionRef{remote.Head.Version}})
-	if err != nil {
-		return codeapi.Publication{}, errors.Join(codeapi.ErrNotApplied, err)
-	}
-	if !contains.Contains {
-		return codeapi.Publication{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
+	// The exact workspace inspection just proved ExpectedHead contains
+	// prep.Base. Keep the fresh branch read and check any different tip.
+	if remote.Head.Version != prep.Base {
+		contains, err := a.Contains(ctx, codeapi.ContainmentRequest{Version: q.ExpectedHead, Required: []codeapi.VersionRef{remote.Head.Version}})
+		if err != nil {
+			return codeapi.Publication{}, errors.Join(codeapi.ErrNotApplied, err)
+		}
+		if !contains.Contains {
+			return codeapi.Publication{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
+		}
 	}
 	marker := publicationMarker{1, a.binding, prep, q}
 	b, _ := json.Marshal(marker)
@@ -195,7 +202,10 @@ func (a *scionPreparation) Publish(ctx context.Context, q codeapi.PublishRequest
 	}
 	// No native branch/repo argument can be supplied by the worker. Fast-forward
 	// only prevents native rebasing from silently changing the tested candidate.
-	if _, err = a.run(ctx, q.Directory, "--json", "--repo", a.binding.Repository.RepositoryID, "land", "--fast-forward-only", "--request-id", q.RequestID); err != nil {
+	startedCall := time.Now()
+	_, err = a.run(ctx, q.Directory, "--json", "--repo", a.binding.Repository.RepositoryID, "land", "--fast-forward-only", "--request-id", q.RequestID)
+	codetiming.Record(ctx, "write", "publish", startedCall, err)
+	if err != nil {
 		reason := "unavailable"
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return codeapi.Publication{}, codeapi.ErrOutcomeUnknown
@@ -210,6 +220,7 @@ func (a *scionPreparation) Publish(ctx context.Context, q codeapi.PublishRequest
 	return a.InspectPublication(ctx, q)
 }
 func (a *scionPreparation) InspectPublication(ctx context.Context, q codeapi.PublishRequest) (codeapi.Publication, error) {
+	ctx = codetiming.Verification(ctx)
 	prep, err := a.publicationWorkspace(ctx, q, false)
 	if err != nil {
 		return codeapi.Publication{}, err

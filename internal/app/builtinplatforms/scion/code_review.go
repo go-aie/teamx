@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/codetiming"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
@@ -90,7 +91,9 @@ func (a *scionReviews) read(ctx context.Context, out any, args ...string) error 
 	// Only reads are retried, within the enclosing Account Call's budget. A
 	// cancelled call, known rejection or invalid response is never retried.
 	for attempt := 0; ; attempt++ {
+		startedCall := time.Now()
 		b, err := a.execute(ctx, append([]string{"--json", "--repo", a.binding.Scope}, args...)...)
+		recordScionRead(ctx, args, startedCall, err)
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		}
@@ -235,7 +238,7 @@ func (a *scionReviews) write(ctx context.Context, q codeapi.ReviewWrite) (codeap
 		Branches     *[]struct{ Name, Changeset string }
 		Truncated    bool
 	}
-	if err := a.read(ctx, &branches, "branch", "ls"); err != nil {
+	if err := a.read(codetiming.Purpose(ctx, "write_source"), &branches, "branch", "ls"); err != nil {
 		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, err)
 	}
 	if branches.Schema != "scion.cli.branches/v1" || branches.Repo != a.binding.Scope || branches.Truncated || branches.Branches == nil {
@@ -265,13 +268,17 @@ func (a *scionReviews) write(ctx context.Context, q codeapi.ReviewWrite) (codeap
 		args = []string{"review", "push", q.Existing.Review.NativeID, q.Publication.Head.Version.ID, "--expected-revision", q.Existing.Token, "--expected-head", q.Existing.Head.ID}
 	}
 	args = append(args, "--request-id", q.RequestID, "--issue", strconv.FormatInt(l.Number, 10), "--run-id="+l.RunID, "--fencing-token="+strconv.FormatUint(l.FencingToken, 10))
-	if _, err = a.execute(ctx, append([]string{"--json", "--repo", a.binding.Scope}, args...)...); err != nil {
+	startedCall := time.Now()
+	_, err = a.execute(ctx, append([]string{"--json", "--repo", a.binding.Scope}, args...)...)
+	codetiming.Record(ctx, "write", "review_write", startedCall, err)
+	if err != nil {
 		failure := codeExecutionFailure("review_write", err)
 		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrOutcomeUnknown, failure)
 	}
 	return a.InspectWrite(ctx, q)
 }
 func (a *scionReviews) InspectWrite(ctx context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
+	ctx = codetiming.Verification(ctx)
 	if !a.valid(q) {
 		return codeapi.ReviewSnapshot{}, codeapi.ErrInvalid
 	}
@@ -294,7 +301,7 @@ func (a *scionReviews) InspectWrite(ctx context.Context, q codeapi.ReviewWrite) 
 	if q.Existing != nil && ref != q.Existing.Review {
 		return codeapi.ReviewSnapshot{}, codeapi.ErrConflict
 	}
-	current, err := a.Read(ctx, ref)
+	current, err := a.Read(codetiming.Purpose(ctx, "write_receipt"), ref)
 	if err != nil {
 		return codeapi.ReviewSnapshot{}, err
 	}

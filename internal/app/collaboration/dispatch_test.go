@@ -142,3 +142,50 @@ func TestDispatchFailedCloseRetainsRenewal(t *testing.T) {
 		t.Fatal("retry did not settle original claim")
 	}
 }
+
+func TestNeedsReady(t *testing.T) {
+	root := taskapi.TaskRef{NativeID: "root"}
+	a, b := taskapi.TaskRef{NativeID: "a"}, taskapi.TaskRef{NativeID: "b"}
+	d := Definition{Root: root, Tasks: []taskapi.TaskRef{root, a, b}}
+	scope := taskapi.Observation{Root: root, ObservedAt: time.Now(), Tasks: []taskapi.Task{
+		{Ref: root, Kind: "epic", State: taskapi.Open},
+		{Ref: a, State: taskapi.Open},
+		{Ref: b, State: taskapi.Open, Relations: []taskapi.Relation{{Kind: "blocked_by", Target: &a, State: taskapi.Open}}},
+	}}
+	assignments := []Assignment{{ID: "reserved", Task: a, Phase: "prepared"}}
+	runs := []Execution{{Assignment: assignments[0]}}
+	check := func(want bool, wantErr error) {
+		t.Helper()
+		got, err := NeedsReady(d, scope, assignments, runs)
+		if got != want || !errors.Is(err, wantErr) {
+			t.Fatalf("need ready=%t err=%v, want %t %v", got, err, want, wantErr)
+		}
+	}
+	check(false, nil)
+	runs[0].Assignment.ID = "previous"
+	check(true, nil)
+	runs[0].Assignment.ID = "reserved"
+	rel := &scope.Tasks[2].Relations[0]
+	rel.Target = nil
+	check(true, nil)
+	rel.Target = &a
+	rel.State = taskapi.Completed
+	check(true, nil)
+	rel.State = taskapi.Open
+	assignments[0].Phase = "archived"
+	check(true, nil)
+	scope.Tasks[1].State = taskapi.Completed
+	check(true, nil)
+	rel.State = taskapi.Completed
+	check(true, nil)
+	scope.Tasks[2].State = taskapi.Completed
+	check(false, nil)
+	scope.Truncated = true
+	check(false, taskapi.ErrUnavailable)
+	scope.Truncated = false
+	scope.ObservedAt = time.Now().Add(-2 * time.Minute)
+	check(false, taskapi.ErrUnavailable)
+	scope.ObservedAt = time.Now()
+	scope.Tasks[2].Ref = a
+	check(false, taskapi.ErrConflict)
+}

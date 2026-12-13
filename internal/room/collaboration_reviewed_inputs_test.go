@@ -119,7 +119,7 @@ func checkReviewedInputs(t *testing.T, final bool) {
 	e.CodeReviewObservation.MergeAllowed = true
 	check("verify_delivery", 2)
 	session = nextHistoryTurn(t, h, session)
-	read("after-handoff", `ready="ready"`, "reusable=[0]", "independent_execution", a.Reviewer)
+	read("after-handoff", `ready="ready"`, "reusable=[0]", "independent_execution", a.Reviewer, "without rerunning unchanged tests", "separate accepted author verdict")
 	check("verify_delivery", 2)
 	if h.list(t).Members[1].UnreadCount != 0 {
 		t.Fatal("wrong audience")
@@ -136,7 +136,7 @@ func checkReviewedInputs(t *testing.T, final bool) {
 		}
 	}
 	check("merge", 3)
-	read("merge", "lead/merge ", `acceptance_id="accepted"`, fmt.Sprintf("revision=%d ", e.Revision-1), "rechecked on write")
+	read("merge", "lead/merge ", `acceptance_id="accepted"`, fmt.Sprintf("revision=%d ", e.Revision-1), "rechecked on write", "Keep stderr separate")
 	if final {
 		grant := e.FinalAuthorization
 		e.FinalAuthorization = nil
@@ -270,7 +270,7 @@ func TestCollaborationReviewedInputEvidenceBoundaries(t *testing.T) {
 	n := collaboration.ProgressNext{Owner: "lead", Action: "verify_delivery", AssignmentID: "task", CodeReferences: collaboration.CodeReferences{DeliveryID: "d", ReviewRequestID: "review"}}
 	h := &collaboration.HandoffEvidence{AcceptanceID: "ready", Reason: "target_input_changed", Recheck: []int{0}, Pending: []int{1}}
 	text := reviewedInputSummary(e, n, h, nil)
-	if strings.Contains(text, "private") || !strings.Contains(text, "recheck=[0] pending_unverified=[1] reason=target_input_changed") || !strings.Contains(text, "manual/executor-in-status") {
+	if strings.Contains(text, "private") || !strings.Contains(text, "recheck=[0] pending_unverified=[1] reason=target_input_changed") || !strings.Contains(text, "manual/executor-in-status") || strings.Contains(text, "without rerunning") {
 		t.Fatal(text)
 	}
 	n.Action = "verify_merge_result"
@@ -278,6 +278,11 @@ func TestCollaborationReviewedInputEvidenceBoundaries(t *testing.T) {
 	e.CodeMerges = []collaboration.CodeMerge{{Input: collaboration.MergeInput{DeliveryID: "d"}, Request: codeapi.MergeRequest{RequestID: "original"}, State: codeapi.MergeApplied, Receipt: &codeapi.MergeResult{RequestID: "other", State: codeapi.MergeApplied, Result: &codeapi.VersionRef{ID: "unrelated"}}}}
 	text = reviewedInputSummary(e, n, nil, nil)
 	if strings.Contains(text, "unrelated") || !strings.Contains(text, "Read missing evidence in collaboration status --assignment task") {
+		t.Fatal(text)
+	}
+	n.Action = "report_result"
+	text = reviewedInputSummary(e, n, nil, nil)
+	if !strings.Contains(text, "in overview before reporting") || !strings.Contains(text, "accepted independent merge_result checks for the same commit and unchanged verification conditions") || strings.Contains(text, "unrelated") {
 		t.Fatal(text)
 	}
 }

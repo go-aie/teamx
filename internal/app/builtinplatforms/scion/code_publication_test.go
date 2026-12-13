@@ -191,3 +191,43 @@ func TestScionCodePublicationUnknownAndIdentityNeverRepublish(t *testing.T) {
 		})
 	}
 }
+
+func TestScionPublicationChecksOnlyDistinctAncestryWithinEachInspection(t *testing.T) {
+	for _, mode := range []string{"same", "remote-moved", "workspace-moved"} {
+		t.Run(mode, func(t *testing.T) {
+			n := nativePublicationFixture(t)
+			base := n.base
+			other := "c1" + strings.Repeat("e", 64)
+			var calls int
+			n.a.run = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+				if args[3] == "merge-base" {
+					calls++
+					if args[5] != base {
+						return []byte(`{"schema":"scion.cli.merge-base/v1","bases":[]}`), nil
+					}
+				}
+				return n.run(ctx, dir, args...)
+			}
+			if mode == "remote-moved" {
+				n.branches[n.ref] = other
+			}
+			_, err := n.a.Publish(t.Context(), n.q)
+			if mode == "remote-moved" {
+				if !errors.Is(err, codeapi.ErrNotApplied) || n.publicationWrites != 0 || calls != 2 {
+					t.Fatal(err, n.publicationWrites, calls)
+				}
+				return
+			}
+			if err != nil || calls != 2 || n.publicationWrites != 1 {
+				t.Fatal(err, calls, n.publicationWrites)
+			}
+			if mode == "workspace-moved" {
+				n.local, n.pending = other, true
+				n.state()
+				if _, err := n.a.InspectPublication(t.Context(), n.q); !errors.Is(err, codeapi.ErrConflict) || calls != 4 || n.publicationWrites != 1 {
+					t.Fatal(err, calls, n.publicationWrites)
+				}
+			}
+		})
+	}
+}

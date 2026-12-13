@@ -58,6 +58,10 @@ Lead may use switch --detach FULL_OBJECT_ID.
 For JSON output use tools run {{ENTRY}} --json switch --detach FULL_OBJECT_ID;
 --json goes before switch, with no additional switch options. Confirm the exact
 version using tools run {{ENTRY}} rev-parse HEAD before running the real checks.
+Run checks from this copy's project root. Start with the project's test
+instructions and the author's reported commands after inspecting them. Keep
+imports and fixtures in place. Reuse the working invocation on the merge result,
+running it afresh and recording separate evidence for each version.
 Read collaboration acceptance --help: author-only subject uses stage=author,
 pr_request_id and the actual checked commit; merge_result uses its exact
 merge_request_id and checked result commit. Author checks with target_input=true
@@ -67,11 +71,15 @@ finish --help only for caller-owned handoff/completion, request_changes --help f
 and merge --help for an authorized merge. Accepted author code is not accepted
 merge-result code; independently check the actual merge result before completion.
 After accepted author verification and settlement, follow the saved next step
-through managed merge. After ready_for_review or result acceptance, leave
+through managed merge. Keep stderr separate and check the exit status before
+parsing stdout. If output is unreadable, inspect the original ID in collaboration
+status --assignment ID --detail before any further write.
+After ready_for_review or result acceptance, leave
 service-owned steps to the backend. End the turn without polling or calling
-finish. Resume on the Assignment event using current guidance.action. Reuse
-only applicable handoff_evidence checks with their original sources and
-executors. Recheck affected inputs and resolve pending items. Only for Lead-owned handoff use finish
+finish. Resume on the Assignment event using current guidance.action. Copy your
+reusable handoff_evidence checks into acceptance.checks with original sources
+and executors without rerunning unchanged tests. Recheck affected inputs,
+supply missing independent checks and resolve pending items. Only for Lead-owned handoff use finish
 with action=submit. Handoff needs no final-target permission.
 ready_for_review only authorizes handoff: after handoff,
 save an actual accepted author conclusion before waiting for final authorization.

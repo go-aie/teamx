@@ -94,8 +94,17 @@ func TestFinalScopeDirectLimit(t *testing.T) {
 
 type finalProofRepository struct {
 	codeapi.Repository
-	calls []codeapi.ContainmentRequest
-	alter func(*codeapi.Containment)
+	targetOverride string
+	calls          []codeapi.ContainmentRequest
+	alter          func(*codeapi.Containment)
+}
+
+func (f *finalProofRepository) ReadBranch(ctx context.Context, q codeapi.BranchRef) (codeapi.BranchObservation, error) {
+	o, err := f.Repository.ReadBranch(ctx, q)
+	if f.targetOverride != "" {
+		o.Head.Version.ID = f.targetOverride
+	}
+	return o, err
 }
 
 func (f *finalProofRepository) Contains(_ context.Context, q codeapi.ContainmentRequest) (codeapi.Containment, error) {
@@ -148,6 +157,16 @@ func setFinalScopeInputs(e *Execution, deps ...CodeDependency) {
 	e.Delivery.Dependencies = slices.Clone(e.Dependencies)
 }
 
+type recordingProofRepository struct {
+	codeapi.Repository
+	calls []codeapi.ContainmentRequest
+}
+
+func (r *recordingProofRepository) Contains(ctx context.Context, q codeapi.ContainmentRequest) (codeapi.Containment, error) {
+	r.calls = append(r.calls, q)
+	return r.Repository.Contains(ctx, q)
+}
+
 // Model separate archived automatic assignments using a completed Git fixture
 // as the receipt template. The final runner uses the older reviewed format.
 func TestFinalScopeDiamondRecovery(t *testing.T) {
@@ -159,10 +178,23 @@ func TestFinalScopeDiamondRecovery(t *testing.T) {
 	if err := upstream.r.MergeAutomatic(t.Context(), "merge"); err != nil {
 		t.Fatal(err)
 	}
+	ordinary := &recordingProofRepository{Repository: upstream.r.host.Code.Repository}
+	upstream.r.host.Code.Repository = ordinary
 	if err := upstream.r.FinishAutomatic(t.Context(), "finish"); err != nil {
 		t.Fatal(err)
 	}
 	template := upstream.r.Snapshot()
+	// With no dependencies and an unchanged target, only the two parent
+	// proofs remain, once before closing the task and once afterwards.
+	receipt := template.appliedMerge().Receipt
+	if len(ordinary.calls) != 2 {
+		t.Fatalf("unexpected ordinary task proofs: %+v", ordinary.calls)
+	}
+	for _, q := range ordinary.calls {
+		if q.Version != *receipt.Result || !slices.Equal(q.Required, []codeapi.VersionRef{receipt.AuthorHead, receipt.TargetBefore}) {
+			t.Fatal(q)
+		}
+	}
 	h, reviews := finalReviewFixture(t)
 	r := h.r
 	o := diamondScope(r.definition)
@@ -267,6 +299,16 @@ func TestFinalScopeDiamondRecovery(t *testing.T) {
 	required := append([]codeapi.VersionRef{merged}, want...)
 	repo.calls = nil
 	repo.alter = func(p *codeapi.Containment) {
+		if len(repo.calls) == 2 {
+			p.Contains = false
+		}
+	}
+	if err := r.inspectCodeResult(t.Context(), r.Snapshot()); err == nil || len(repo.calls) != 2 || !slices.Equal(repo.calls[1].Required, want) {
+		t.Fatal("missing dependency must block the immutable result", err, repo.calls)
+	}
+	repo.targetOverride = "different-target-tip"
+	repo.calls = nil
+	repo.alter = func(p *codeapi.Containment) {
 		if len(repo.calls) == 3 {
 			p.Contains = false
 		}
@@ -276,17 +318,21 @@ func TestFinalScopeDiamondRecovery(t *testing.T) {
 	if !errors.As(err, &diagnostic) || diagnostic.Outcome != "not_applied" || !strings.Contains(diagnostic.Hint, "当前目标") || authority.writes.Load() != 0 {
 		t.Fatal(err)
 	}
+	if len(repo.calls) != 3 || repo.calls[2].Version.ID != repo.targetOverride || !slices.Equal(repo.calls[2].Required, required) {
+		t.Fatal(repo.calls)
+	}
+	repo.targetOverride = ""
 	repo.alter = nil
 	repo.calls = nil
 	acceptResult(t, h)
 	if err := finishResult(h); err != nil {
 		t.Fatal(err)
 	}
-	if len(repo.calls) != 9 || reviews.writes.Load() != 1 || authority.writes.Load() != 1 || !r.Snapshot().BusinessCompleted() {
+	if len(repo.calls) != 6 || reviews.writes.Load() != 1 || authority.writes.Load() != 1 || !r.Snapshot().BusinessCompleted() {
 		t.Fatal(len(repo.calls), r.Snapshot().Phase)
 	}
 	for i, q := range repo.calls {
-		if i%3 != 0 && !slices.Equal(q.Required, required) {
+		if i%2 != 0 && (q.Version != merged || !slices.Equal(q.Required, want)) {
 			t.Fatal(q)
 		}
 	}

@@ -10,6 +10,8 @@ const collaborationLaunchExample = `{
   "message": "请确认下方协作设置，然后开始协作。"
 }`
 
+const collaborationOverviewFields = `Read top-level status and revision for the collaboration. scope.tasks[] contains only task references (native_id). For kind, state and relations use top-level tasks[] (ref.native_id). For next steps use progress.tasks[] (task_ref.native_id, stage, runtime_state, reasons, next). assignment_id, code and basis.execution_revision may be absent. Match full task references across lists.`
+
 const collaborationApprovalReminder = `For platform PR approval or final merge authorization, never use question or publish_question. Only for a still-pending collaboration_attention_required group, the Lead mentions the original human once via "$TEAMX_CLI" send --reply-to SOURCE_SEQ --text TEXT using event.source_seq. The Room attaches the action. Omit URLs. End the turn without polling.`
 
 // Existing sessions obtain this current guidance through offline CLI help; their
@@ -98,7 +100,8 @@ A partial launch retains its original ID/input. Resolve the reported prerequisit
 	case "overview":
 		return `Usage: teamx collaboration overview
 Target collaboration lead only. Run without --input or --assignment for frozen scope, exact Assignment IDs, deliveries and historical attempts. Source Agents use launch-status --id LAUNCH_ID or --source-seq SEQ. Workers use status --assignment ID.
-Read progress.tasks[].next (owner, action and exact references), reasons and basis.execution_revision together. Use status --assignment ID only for missing or changed facts. --detail belongs to status only.
+` + collaborationOverviewFields + `
+Read progress.tasks[].next (owner, action and exact references), reasons and basis.execution_revision together. Execution writes use the matching execution revision, never the top-level revision. Use status --assignment ID only for missing or changed facts. --detail belongs to status only.
 Check stage separately from runtime_state. progress.counts covers leaf tasks only. Check freshness and dispatch_freshness before relying on observations. This read never queries the provider, enables tools or resumes work.
 For code tasks, pr_handed_off means editing has ended. Follow next.owner and next.action. An open PR alone does not require Lead approval. Use code.observation.gates and code.final_authorization. ready=false alone cannot identify an approval deficit. An accepted author version still needs managed merge when authorized. A merged result needs independent verification. For unresolved operations keep the original ID and follow the saved owner.
 Before a final traceable summary, recheck frozen scope and delivery evidence: all selected native tasks completed, integration contains exact dependency versions and actual verification, local executions settled and no review/unknown result pending. State actual merge/deployment and remaining unverified items; acceptance grants no deployment authority.
@@ -114,6 +117,7 @@ Read again for changed or missing facts. Agent output keeps current and unresolv
 	case "acceptance":
 		return `Usage: teamx collaboration acceptance --assignment ID --id STABLE_ID --revision EXECUTION_REVISION --input FILE|-
 Lead/operator: record a technical conclusion for status delivery_id/delivery_digest. --revision is status revision, never control_revision. The host supplies reviewer/time; checks describe real evidence at the exact commit. Sources are author_report, independent_execution or manual. External references remain reviewer supplied, not managed tool receipts.
+Prepare the full JSON before calling acceptance. Use --input FILE or place the body and closing JSON directly below the command. Keep stderr separate and check the CLI exit status before parsing stdout. If the outcome is unclear, inspect the original ID in status --assignment ID --detail before any retry.
 Example:
 teamx collaboration acceptance --assignment ID --id REVIEW_ID --revision 7 --input - <<'JSON'
 {"acceptance":{"delivery_id":"DELIVERY_ID","delivery_digest":"STATUS_DIGEST","decision":"accepted","checks":[{"commit":"EXACT_COMMIT","description":"Actual check","result":"passed","source":"manual","executor":"ACTUAL_VERIFIER","evidence":["ACTUAL_RECORD"],"required":true}],"resolutions":[],"summary":"Technical conclusion"}}

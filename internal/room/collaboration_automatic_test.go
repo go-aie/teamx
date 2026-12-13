@@ -25,6 +25,7 @@ type automaticRoomBackend struct {
 	merge                            *codeapi.MergeResult
 	transitions, merges, completions atomic.Int32
 	readWait                         atomic.Bool
+	publicationDelay                 time.Duration
 	onRead                           func(context.Context)
 	onMerge                          func(context.Context)
 }
@@ -121,6 +122,11 @@ func automaticRoomFixture(t *testing.T) (*roomManager, *service, collaborationEx
 
 func codeRoomWorkflowFixture(t *testing.T, mode collaboration.SubtaskMergeMode) (*roomManager, *service, collaborationExecutionRequest, *collaboration.Runner, collaboration.Definition, *automaticRoomBackend) {
 	t.Helper()
+	return codeRoomWorkflowStart(t, mode, false)
+}
+
+func codeRoomWorkflowStart(t *testing.T, mode collaboration.SubtaskMergeMode, submission bool) (*roomManager, *service, collaborationExecutionRequest, *collaboration.Runner, collaboration.Definition, *automaticRoomBackend) {
+	t.Helper()
 	m, svc, req, base := collaborationCodeInputFixture(t)
 	m.mu.Lock()
 	loop := m.collaborationDispatchers[req.RoomIdentity]
@@ -152,6 +158,9 @@ func codeRoomWorkflowFixture(t *testing.T, mode collaboration.SubtaskMergeMode) 
 	d.Version, d.CodePolicy, d.PlatformID, d.PlatformVersion = collaboration.LeadFinishDefinitionVersion, p, "", 0
 	d.BranchScope, d.OperationScope = []string{p.TaskBranchPrefix + "*"}, []string{"code-workflow"}
 	version := 2
+	if submission {
+		version = 4
+	}
 	if mode == collaboration.SubtaskMergeLeadReview {
 		version, d.Version = 5, collaboration.CodeDefinitionVersion
 	}
@@ -236,6 +245,9 @@ func codeRoomWorkflowFixture(t *testing.T, mode collaboration.SubtaskMergeMode) 
 	m.platformCatalog, err = platforms.NewCatalog(factories...)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if submission {
+		return m, svc, req, r, d, b
 	}
 	if err = r.Publish(t.Context(), "auto-room-publish", r.Worker(), r.Snapshot().Revision, collaboration.PublishInput{ExpectedHead: codeapi.VersionRef{Repository: p.Epic.Repository, ID: base.commit}}); err != nil {
 		t.Fatal(err)
@@ -444,7 +456,7 @@ func automaticParallelRunner(t *testing.T, m *roomManager, svc *service, req col
 	assignment.Task.NativeID = "parallel"
 	b := &automaticRoomBackend{codeInputBackend: &codeInputBackend{task: assignment.Task, base: slow.base, commit: slow.commit}, facts: slow.facts}
 	code := &collaboration.CodeServices{Bindings: d.CodePolicy.Bindings, Facts: b.facts, Authority: b, Repository: b, Reviews: b, Directory: t.TempDir(), BindingID: "parallel-auto-binding", MergeCommit: true, Closure: codeapi.ClosureGates{TargetProtection: true, SafeTaskCompletion: true}, ManagedWrites: true, Merges: &m.codeMerges}
-	second, err := collaboration.NewRunner(d, collaboration.Execution{Version: 2, Assignment: assignment, StartID: strings.Repeat("b", 32), Phase: "reserved"}, b.facts, nil, nil, collaboration.ExecutionHost{Code: code, SharedFacts: true,
+	second, err := collaboration.NewRunner(d, collaboration.Execution{Version: first.Snapshot().Version, Assignment: assignment, StartID: strings.Repeat("b", 32), Phase: "reserved"}, b.facts, nil, nil, collaboration.ExecutionHost{Code: code, SharedFacts: true,
 		Save:    func(e collaboration.Execution) error { return m.saveCollaborationExecution(req.RoomIdentity, e) },
 		Handoff: func(context.Context, collaboration.Execution) (uint64, error) { return 18, nil }, Start: func(context.Context) error { return nil }, Settle: func(context.Context) error { return nil },
 	})
@@ -455,6 +467,9 @@ func automaticParallelRunner(t *testing.T, m *roomManager, svc *service, req col
 	svc.addCollaborationExecution(second)
 	if err = second.Begin(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+	if first.Snapshot().Version == 4 {
+		return second, b
 	}
 	if err = second.Publish(t.Context(), "auto-room-publish", second.Worker(), second.Snapshot().Revision, collaboration.PublishInput{ExpectedHead: codeapi.VersionRef{Repository: d.CodePolicy.Epic.Repository, ID: b.commit}}); err != nil {
 		t.Fatal(err)
@@ -532,4 +547,63 @@ func testAutomaticMergeWindowsRotate(t *testing.T) {
 	if a.completions.Load() != 1 || b.completions.Load() != 1 || !first.Snapshot().BusinessCompleted() || !second.Snapshot().BusinessCompleted() {
 		t.Fatal("did not settle both original merges")
 	}
+}
+
+func (b *automaticRoomBackend) Publish(ctx context.Context, q codeapi.PublishRequest) (codeapi.Publication, error) {
+	if b.publicationDelay > 0 {
+		select {
+		case <-ctx.Done():
+			return codeapi.Publication{}, ctx.Err()
+		case <-time.After(b.publicationDelay):
+		}
+	}
+	return b.codeInputBackend.Publish(ctx, q)
+}
+
+func TestCollaborationParallelInitialSubmissions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, svc, req, first, d, a := codeRoomWorkflowStart(t, collaboration.SubtaskMergeAuto, true)
+		second, b := automaticParallelRunner(t, m, svc, req, first, d, a)
+		a.publicationDelay, b.publicationDelay = 12*time.Second, 10*time.Second
+		for _, r := range []*collaboration.Runner{first, second} {
+			input := collaboration.DeliverySubmissionInput{Commit: a.commit, Changes: []string{"one.txt"}, VerificationRefs: []string{"author check"}, AuthorChecks: []taskapi.AuthorCheck{{Commit: a.commit, Description: "Check actual change", Result: "passed", Required: true, Evidence: []string{"author test output"}}}}
+			input.Review.Title, input.Review.Body = "Actual change", "Author evidence"
+			if err := r.SubmitDelivery(t.Context(), "submission", r.Worker(), r.Snapshot().Revision, input); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, change := range []func(*collaboration.Execution, collaboration.Execution){
+			func(b *collaboration.Execution, a collaboration.Execution) {
+				b.CodePreparation.Request.Branch = a.CodePreparation.Request.Branch
+			},
+			func(b *collaboration.Execution, a collaboration.Execution) {
+				b.CodePreparation.Request.Directory = a.CodePreparation.Request.Directory
+			},
+			func(b *collaboration.Execution, a collaboration.Execution) { b.Assignment.Worker = a.Assignment.Worker },
+			func(b *collaboration.Execution, a collaboration.Execution) { b.TechnicalID = "rework" },
+			func(b *collaboration.Execution, a collaboration.Execution) { b.Phase = "blocked" },
+		} {
+			x, y := first.Snapshot(), second.Snapshot()
+			change(&y, x)
+			if independentSubmissions(x, y) {
+				t.Fatal("unsafe pair")
+			}
+		}
+		loop := &collaborationDispatcher{}
+		start := time.Now()
+		for i := range 3 {
+			if err := m.advanceCollaborationCode(t.Context(), req.RoomIdentity, loop); err != nil {
+				t.Fatal(i, err)
+			}
+			for _, r := range []*collaboration.Runner{first, second} {
+				e := r.Snapshot()
+				if len(e.CodePublications) != 1 || (len(e.CodeReviews) == 1) != (i >= 1) || (e.Delivery != nil) != (i == 2) {
+					t.Fatal(i, e.Phase, e.Assignment.ID)
+				}
+			}
+		}
+		if time.Since(start) != 12*time.Second || a.published != 1 || b.published != 1 || a.created != 1 || b.created != 1 || a.transitions.Load()+b.transitions.Load() != 0 {
+			t.Fatal(time.Since(start), a.published, b.published, a.created, b.created)
+		}
+	})
 }

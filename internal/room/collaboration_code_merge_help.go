@@ -1,9 +1,13 @@
 package room
 
+const mergeOutputHint = "Run merge directly. Keep stderr separate and check the exit status before parsing stdout. Read receipt and guidance first."
+
 const collaborationCodeMergeHelp = `
 Usage: teamx collaboration merge --assignment ID --id STABLE_ID --revision EXECUTION_REVISION --input FILE|-
 Lead/operator, explicit admitted code policy only. For a new Lead request, use only a current lead/merge input or guidance.owner=lead with guidance.action=merge. Copy both IDs and the execution revision from that same snapshot:
 {"merge":{"delivery_id":"GUIDANCE_DELIVERY_ID","acceptance_id":"GUIDANCE_ACCEPTANCE_ID"}}
+` + mergeOutputHint + `
+If output is missing or unreadable, inspect status --assignment ID --detail for the original operation ID before any further write. A parser error cannot establish whether the merge ran. Never replay an unknown write.
 Use the accepted author conclusion, never the ready_for_review handoff ID. If that conclusion is already saved, follow the current owner and action without repeating acceptance.
 On revision conflict, check status.code_merges for the original ID first. If history is abbreviated and that ID is missing, use status --assignment ID --detail. Absence from compact status does not prove the request was unsaved. Never just refresh --revision and resend. Only after a confirmed unsaved rejection reassess the current delivery, PR head and accepted evidence before explicitly requesting merge.
 Handoff and independent author-version verification must precede merge. The Runner fixes the current published head, original PR, authorized Epic/final target and merge_commit strategy; no target, head, native fencing or strategy override is accepted. Frozen human merge authorization, proven native atomic target protection, current PR/check gates, original execution authority and settled author execution must all pass. Human approval cannot replace target protection. The admitted Scion combination uses a same-subject land credential scoped only to this exact target while the original claim is maintained through review. Missing readiness, expired credentials or lost responsibility block writes. Do not use native land to bypass refusal.

@@ -64,6 +64,8 @@ try:
     report['composition']=manifest['composition']
     log=(out/'server.log').open('wb')
     server_env={k:v for k,v in os.environ.items() if not k.startswith(('TEAMX_','DSH_','SCION_'))}
+    if q.get('public_diamond') and os.environ.get('TEAMX_COLLABORATION_TIMING') == '1':
+        server_env['TEAMX_COLLABORATION_TIMING'] = '1'
     process=subprocess.Popen([str(release/'bin/teamx'),'serve','--config',q['config'],'--merge-window','0s'],cwd=out,env=server_env,stdout=subprocess.PIPE,stderr=log)
     with selectors.DefaultSelector() as selector:
         selector.register(process.stdout,selectors.EVENT_READ)

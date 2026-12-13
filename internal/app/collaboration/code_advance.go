@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/codetiming"
 )
 
 func (e Execution) automaticActionID(action string) string {
@@ -42,6 +43,44 @@ const (
 // CodeBudget is a scheduling hint. Only the original operation may admit I/O.
 type CodeBudget struct {
 	Limit, Minimum time.Duration
+}
+
+// NeedsLongerTurn wakes the dispatcher once when a short observation
+// unlocked a long step without changing the business revision.
+func (b CodeBudget) NeedsLongerTurn(r *Runner, after Execution) bool {
+	return b.Limit == codeRefreshLimit && r.CodeStepBudget(after).Minimum > b.Limit
+}
+
+// InitialCodeSubmission limits parallel work to the first ordinary submission.
+// Rework, uncertain writes, handoff and merge keep their existing serial owner.
+func (e Execution) InitialCodeSubmission() bool {
+	return e.CodePreparation != nil && e.CodePreparation.Receipt != nil && e.codingPhaseAllowed() &&
+		e.Delivery == nil && e.TechnicalID == "" && e.Error == "" && e.RecoveryFailure == nil && e.RenewalFailure == nil &&
+		len(e.DeliverySubmissions) == 1 && e.HasActiveDeliverySubmission() &&
+		!e.pendingCodeIO() && !e.technicalRecovery()
+}
+
+// CodeStage labels service timings only. It never admits an action.
+func (e Execution) CodeStage() string {
+	if e.publicationCheckIndex() >= 0 {
+		return "inspect_publication"
+	}
+	if s := e.activeDeliverySubmission(); s != nil {
+		switch e.submissionView(*s).OperationID {
+		case s.ID:
+			return "deliver"
+		case s.ReviewRequestID:
+			return "review"
+		}
+		return "publish"
+	}
+	if e.appliedMerge() != nil {
+		return "finish"
+	}
+	if e.reviewHandedOff() {
+		return "review_or_merge"
+	}
+	return "handoff"
 }
 
 func (b CodeBudget) Fits(ctx context.Context) bool {
@@ -272,6 +311,26 @@ func (r *Runner) advanceAutomaticAction(ctx context.Context, action, id string) 
 	return nil
 }
 
+// waitReviewRefreshLocked yields to the current read only. Keep new refreshes
+// out until the caller has reacquired mu and can repeat admission. A true
+// result means the wait expired. The caller checks cancellation separately.
+func (r *Runner) waitReviewRefreshLocked(ctx context.Context) (expired bool) {
+	done := r.preparationDone
+	r.reviewWaiters++
+	r.mu.Unlock()
+	timer := time.NewTimer(codeRefreshLimit)
+	select {
+	case <-ctx.Done():
+	case <-done:
+	case <-timer.C:
+		expired = true
+	}
+	timer.Stop()
+	r.mu.Lock()
+	r.reviewWaiters--
+	return expired
+}
+
 // refreshCodeReview observes the original handed-off Review for either mode.
 // The retained dispatcher owns this read; projections never poll the platform.
 // It does not accept, merge, or settle work on the Lead's behalf.
@@ -279,7 +338,7 @@ func (r *Runner) refreshCodeReview(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e := r.record
-	if r.acceptanceWaiters > 0 || r.host.Code == nil || r.host.Code.Reviews == nil || r.externallyPaused.Load() || e.Paused || e.StopRequested || e.ControlPending != "" || e.CodingEnded() || e.TechnicalID != "" || e.Delivery == nil || !e.reviewHandedOff() || e.appliedMerge() != nil || e.unresolvedMerge() != nil || e.PendingID != "" {
+	if r.reviewWaiters > 0 || r.host.Code == nil || r.host.Code.Reviews == nil || r.externallyPaused.Load() || e.Paused || e.StopRequested || e.ControlPending != "" || e.CodingEnded() || e.TechnicalID != "" || e.Delivery == nil || !e.reviewHandedOff() || e.appliedMerge() != nil || e.unresolvedMerge() != nil || e.PendingID != "" {
 		return nil
 	}
 	if err := r.codeTechnicalSafety(""); err != nil {
@@ -293,7 +352,7 @@ func (r *Runner) refreshCodeReview(ctx context.Context) error {
 	r.refreshingReview = true
 	defer func() { r.refreshingReview = false; finish() }()
 	r.mu.Unlock()
-	o, err := r.host.Code.Reviews.Read(use, before.currentCodeReview().Review)
+	o, err := r.host.Code.Reviews.Read(codetiming.Purpose(use, "refresh"), before.currentCodeReview().Review)
 	r.mu.Lock()
 	if r.record.ControlRevision != before.ControlRevision || r.record.DeliveryID != before.DeliveryID {
 		return codeapi.ErrConflict

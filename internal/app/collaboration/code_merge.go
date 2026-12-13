@@ -207,10 +207,15 @@ func (r *Runner) mergeCode(ctx context.Context, id, by string, revision uint64, 
 	automatic, resume := mode != reviewedMerge, mode == resumeAutomaticMerge
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	waited, expired := false, false
+recheck:
+	lead := false
 	if !automatic {
-		if _, err := r.codeVerifier(by); err != nil {
+		verifier, err := r.codeVerifier(by)
+		if err != nil {
 			return err
 		}
+		lead = verifier != nil
 	}
 	index := -1
 	for i, old := range r.record.CodeMerges {
@@ -283,6 +288,19 @@ func (r *Runner) mergeCode(ctx context.Context, id, by string, revision uint64, 
 			return r.mergePreflightFailed(r.record.CodeMerges[index], index, err)
 		}
 		return err
+	}
+	// No target reservation or intent exists yet. Only the Lead can yield
+	// to a background PR refresh. Never wait for or replay another write.
+	if lead && !waited && r.refreshingReview && r.preparationDone != nil {
+		waited = true
+		expired = r.waitReviewRefreshLocked(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		goto recheck
+	}
+	if expired {
+		return rejected(codeapi.ErrConflict, ReasonOperationPending, "operation_id", "No merge intent was saved by this call. Check status for the original ID and current guidance before continuing the same request.", id)
 	}
 	before := cloneExecution(r.record)
 	m := CodeMerge{Basis: basis, Assignment: r.assignment, Bindings: r.host.Code.Bindings, BindingID: r.host.Code.BindingID, By: by, Revision: revision, Input: input, State: codeapi.MergePending, Request: codeapi.MergeRequest{RequestID: id, Expected: *before.currentCodeReview(), Strategy: codeapi.MergeCommit}}

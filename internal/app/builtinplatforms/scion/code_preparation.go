@@ -9,9 +9,11 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/codetiming"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/workspace"
 	workspacescion "github.com/go-aie/teamx/internal/workspace/scion"
@@ -62,7 +64,9 @@ func scionCodeID(id string) bool {
 	return true
 }
 func (a *scionPreparation) read(ctx context.Context, dir string, v any, args ...string) error {
+	startedCall := time.Now()
 	b, e := a.run(ctx, dir, append([]string{"--json", "--repo", a.binding.Repository.RepositoryID}, args...)...)
+	recordScionRead(ctx, args, startedCall, e)
 	if e != nil {
 		return codeapi.ErrUnavailable
 	}
@@ -144,7 +148,7 @@ func (a *scionPreparation) branches(ctx context.Context) ([]struct{ Name, Change
 		Branches     *[]struct{ Name, Changeset string }
 		Truncated    bool
 	}
-	if e := a.read(ctx, "", &list, "branch", "ls"); e != nil {
+	if e := a.read(codetiming.Purpose(ctx, "repository"), "", &list, "branch", "ls"); e != nil {
 		return nil, e
 	}
 	if list.Schema != "scion.cli.branches/v1" || list.Repo != a.binding.Repository.RepositoryID || list.Branches == nil || list.Truncated {
@@ -285,21 +289,74 @@ func (a *scionPreparation) Contains(ctx context.Context, q codeapi.ContainmentRe
 		if v.Repository != a.binding.Repository || !scionCodeID(v.ID) {
 			return codeapi.Containment{}, codeapi.ErrInvalid
 		}
-		var result struct {
-			Schema string
-			Bases  *[]string
+	}
+	// Each read has a private Scion invocation. Join every pair inside the
+	// account call and evaluate in request order, even on failure.
+	const parallelism = 2
+	for batch := range slices.Chunk(q.Required, parallelism) {
+		if err := ctx.Err(); err != nil {
+			return codeapi.Containment{}, err
 		}
-		if e := a.read(ctx, "", &result, "merge-base", q.Version.ID, v.ID); e != nil {
-			return codeapi.Containment{}, e
+		var results [parallelism]struct {
+			contains bool
+			err      error
 		}
-		if result.Schema != "scion.cli.merge-base/v1" || result.Bases == nil {
-			return codeapi.Containment{}, codeapi.ErrConflict
+		var wg sync.WaitGroup
+		for i, v := range batch {
+			read := func() {
+				results[i].contains, results[i].err = a.containsVersion(ctx, q.Version.ID, v.ID)
+			}
+			if i == len(batch)-1 {
+				read()
+			} else {
+				wg.Go(read)
+			}
 		}
-		if !slices.Contains(*result.Bases, v.ID) {
-			return codeapi.Containment{ContainmentRequest: q, ObservedAt: time.Now().UTC()}, nil
+		wg.Wait()
+		if err := ctx.Err(); err != nil {
+			return codeapi.Containment{}, err
+		}
+		for i := range batch {
+			if results[i].err != nil {
+				return codeapi.Containment{}, results[i].err
+			}
+			if !results[i].contains {
+				return codeapi.Containment{ContainmentRequest: q, ObservedAt: time.Now().UTC()}, nil
+			}
 		}
 	}
 	return codeapi.Containment{ContainmentRequest: q, Contains: true, ObservedAt: time.Now().UTC()}, nil
 }
 
+func (a *scionPreparation) containsVersion(ctx context.Context, head, required string) (bool, error) {
+	var result struct {
+		Schema string
+		Bases  *[]string
+	}
+	if err := a.read(ctx, "", &result, "merge-base", head, required); err != nil {
+		return false, err
+	}
+	if result.Schema != "scion.cli.merge-base/v1" || result.Bases == nil {
+		return false, codeapi.ErrConflict
+	}
+	return slices.Contains(*result.Bases, required), nil
+}
+
 var _ codeapi.Repository = (*scionPreparation)(nil)
+
+// Classify only known verbs. Arguments may contain credentials or user text.
+func recordScionRead(ctx context.Context, args []string, start time.Time, err error) {
+	kind, op := "read", "other"
+	switch args[0] {
+	case "remote", "status", "rev-parse", "branch", "log", "merge-base", "issue":
+		op = args[0]
+	case "land":
+		kind, op = "verify", "land_status"
+	case "review":
+		op = "review_show"
+		if len(args) > 1 && args[1] == "op-status" {
+			kind, op = "verify", "review_status"
+		}
+	}
+	codetiming.Record(ctx, kind, op, start, err)
+}

@@ -130,10 +130,16 @@ func (r *Runner) inspectCodeResult(ctx context.Context, e Execution) error {
 	if branch.Head.Branch != m.Request.Expected.Target.Branch || branch.Head.Version.Repository != m.Bindings.Repository.Repository || !codeText(branch.Head.Version.ID) {
 		return codeapi.ErrConflict
 	}
-	// Both the immutable result and the current authorized target must retain all
-	// required results. Mere availability of a predecessor object is insufficient.
-	if err := r.checkContainment(ctx, "不可变合入结果", *observed.Result, deps, observed.Result); err != nil {
+	// checkMergeResult already proved both parents against this exact result.
+	// Only dependencies remain to prove here. A different target below must
+	// also contain the result itself.
+	if err := r.checkContainment(ctx, "不可变合入结果", *observed.Result, deps, nil); err != nil {
 		return err
+	}
+	// The fresh target observation may name the very same immutable object.
+	// Its proof above then covers the identical required set for this check.
+	if branch.Head.Version == *observed.Result {
+		return nil
 	}
 	return r.checkContainment(ctx, "当前目标", branch.Head.Version, deps, observed.Result)
 }

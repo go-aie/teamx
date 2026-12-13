@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,12 +13,13 @@ import (
 )
 
 type dispatchTestSource struct {
-	mu       sync.Mutex
-	root     taskapi.TaskRef
-	tasks    []taskapi.Task
-	claims   map[taskapi.TaskRef]bool
-	conflict map[taskapi.TaskRef]bool
-	acquired []taskapi.TaskRef
+	readyCalls atomic.Int32
+	mu         sync.Mutex
+	root       taskapi.TaskRef
+	tasks      []taskapi.Task
+	claims     map[taskapi.TaskRef]bool
+	conflict   map[taskapi.TaskRef]bool
+	acquired   []taskapi.TaskRef
 }
 
 func (f *dispatchTestSource) ReadScope(_ context.Context, q taskapi.Scope) (taskapi.Observation, error) {
@@ -39,6 +41,7 @@ func (f *dispatchTestSource) ReadScope(_ context.Context, q taskapi.Scope) (task
 	return out, nil
 }
 func (f *dispatchTestSource) Ready(ctx context.Context, q taskapi.Scope) (taskapi.Observation, error) {
+	f.readyCalls.Add(1)
 	out, err := f.ReadScope(ctx, q)
 	tasks := out.Tasks
 	out.Tasks = nil
@@ -247,6 +250,29 @@ func TestCollaborationDispatchOverlapAndSuccessor(t *testing.T) {
 		}
 	}
 	j := waitDispatch(t, m, req, func(j collaborationJournal) bool { return len(j.Assignments) == 2 })
+	// Both workers are occupied and the only successor is blocked.
+	m.mu.Lock()
+	dispatcher := m.collaborationDispatchers[req.RoomIdentity]
+	m.mu.Unlock()
+	var before int32
+	for deadline := time.Now().Add(12 * time.Second); ; {
+		dispatcher.iteration.Lock()
+		before = f.readyCalls.Load()
+		dispatcher.iteration.Unlock()
+		err := m.dispatchCollaboration(t.Context(), req.RoomIdentity)
+		if err == nil {
+			break
+		}
+		if !errorsIsBusy(err) || time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+	}
+	m.mu.Lock()
+	readyAt, decisions := dispatcher.readyAt, len(dispatcher.decisions)
+	m.mu.Unlock()
+	if f.readyCalls.Load() != before || !readyAt.IsZero() || decisions != 0 {
+		t.Fatal("unnecessary ready read or stale decision", before, f.readyCalls.Load(), readyAt, decisions)
+	}
 	var b collaborationMemberRecord
 	for _, a := range j.Assignments {
 		if a.Task == tasks[0] {

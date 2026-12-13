@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/codetiming"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform/registry"
@@ -106,7 +107,9 @@ func (a *retainedClaimAuthority) Observe(ctx context.Context, q taskapi.InspectR
 	if v.Code.Completion != nil {
 		return taskapi.AuthorityObservation{}, taskapi.ErrOutcomeUnknown
 	}
+	startedCall := time.Now()
 	got, err := a.claims.Inspect(ctx, q)
+	codetiming.Record(ctx, "read", "inspect_claim", startedCall, err)
 	if err != nil {
 		return taskapi.AuthorityObservation{}, err
 	}
@@ -173,7 +176,9 @@ func (a *retainedClaimAuthority) Maintain(ctx context.Context, q taskapi.RenewRe
 	return observation, nil
 }
 func (a *retainedClaimAuthority) read(ctx context.Context, repo string, out any, args ...string) error {
+	startedCall := time.Now()
 	b, err := a.execute(ctx, append([]string{"--json", "--repo", repo}, args...)...)
+	recordScionRead(ctx, args, startedCall, err)
 	if err != nil || ctx.Err() != nil || len(b) > 1<<20 || json.Unmarshal(b, out) != nil {
 		return taskapi.ErrOutcomeUnknown
 	}
@@ -196,7 +201,7 @@ func (a *retainedClaimAuthority) review(ctx context.Context, task taskapi.TaskRe
 		Schema, Repo, Head, Target, State, Landed string
 		Number, Revision                          int64
 	}
-	if err := a.read(ctx, task.Scope, &got, "review", "show", r.NativeID); err != nil {
+	if err := a.read(codetiming.Purpose(ctx, "authority"), task.Scope, &got, "review", "show", r.NativeID); err != nil {
 		return err
 	}
 	if got.Schema != "scion.cli.review/v1" || got.Repo != task.Scope || strconv.FormatInt(got.Number, 10) != r.NativeID || strconv.FormatInt(got.Revision, 10) != expected.Token || got.Head != expected.Head.ID || got.Target != expected.Target.Branch.Name || got.State != state || got.Landed != result {
@@ -355,7 +360,9 @@ func (a *retainedClaimAuthority) Complete(ctx context.Context, q taskapi.Complet
 	if err := a.save(ctx, q.ClaimRef, v); err != nil {
 		return taskapi.CompletionObservation{}, err
 	}
+	startedCall := time.Now()
 	closed, err := a.claims.facts.native.Transition(ctx, v.Lease, native.TaskCloseCompleted, 0, "")
+	codetiming.Record(ctx, "write", "close_task", startedCall, err)
 	if err != nil {
 		return taskapi.CompletionObservation{}, taskError(err)
 	}
@@ -370,6 +377,7 @@ func (a *retainedClaimAuthority) Complete(ctx context.Context, q taskapi.Complet
 	return a.InspectCompletion(ctx, q)
 }
 func (a *retainedClaimAuthority) InspectCompletion(ctx context.Context, q taskapi.CompletionRequest) (taskapi.CompletionObservation, error) {
+	ctx = codetiming.Verification(ctx)
 	v, err := a.load(ctx, q.Task, q.ClaimRef)
 	if err != nil {
 		return taskapi.CompletionObservation{}, err

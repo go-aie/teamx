@@ -136,6 +136,20 @@ func TestCollaborationAcceptanceInputsAuthenticatedCLI(t *testing.T) {
 	}
 }
 
+func TestCollaborationAcceptanceHelpCompleteInput(t *testing.T) {
+	help, _ := collaborationHelpText("acceptance")
+	_, rest, found := strings.Cut(help, "--input - <<'JSON'\n")
+	body, _, closed := strings.Cut(rest, "\nJSON\n")
+	if !found || !closed || !json.Valid([]byte(body)) {
+		t.Fatal("acceptance example must provide a complete JSON body directly after the command")
+	}
+	for _, hint := range []string{"Keep stderr separate", "exit status before parsing stdout", "status --assignment ID --detail"} {
+		if !strings.Contains(help, hint) {
+			t.Errorf("missing acceptance guidance %q", hint)
+		}
+	}
+}
+
 func TestCollaborationAcceptanceInputsNonCodeIsolation(t *testing.T) {
 	m, req, _, svc := collaborationDiagnosticFixture(t)
 	e := svc.collaborationExecution(req.AssignmentID).Snapshot()

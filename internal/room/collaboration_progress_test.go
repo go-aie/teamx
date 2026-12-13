@@ -223,6 +223,44 @@ func TestCollaborationProgressViewAndLeadOverviewAgree(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &overview) != nil {
 		t.Fatal(w.Code, w.Body.String())
 	}
+	// Exercise the paths a Lead reads from the wire, including a non-code task.
+	var wire struct {
+		Status   string
+		Revision uint64
+		Scope    struct{ Tasks []taskapi.TaskRef }
+		Tasks    []struct {
+			Ref  taskapi.TaskRef
+			Kind string
+		}
+		Progress struct {
+			Tasks []struct {
+				Ref        taskapi.TaskRef `json:"task_ref"`
+				Assignment string          `json:"assignment_id"`
+				Basis      struct {
+					Revision uint64 `json:"execution_revision"`
+				}
+				Code json.RawMessage
+			}
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &wire); err != nil || wire.Status == "" || wire.Revision == 0 ||
+		len(wire.Scope.Tasks) == 0 || len(wire.Tasks) == 0 || len(wire.Progress.Tasks) < 2 {
+		t.Fatal("incomplete overview", err, w.Body.String())
+	}
+	row := wire.Progress.Tasks[1]
+	if wire.Scope.Tasks[0].NativeID == "" || wire.Tasks[0].Ref.NativeID == "" || wire.Tasks[0].Kind == "" ||
+		row.Ref != p.Task || row.Assignment != start.AssignmentID || row.Basis.Revision == 0 || row.Code != nil {
+		t.Fatal("unexpected overview fields", w.Body.String())
+	}
+	help, _ := collaborationHelpText("overview")
+	for _, text := range []string{help, collaborationLeadInstructions} {
+		for _, field := range []string{"scope.tasks[]", "ref.native_id", "progress.tasks[]", "task_ref.native_id", "basis.execution_revision", "top-level status and revision"} {
+			if !strings.Contains(text, field) {
+				t.Errorf("missing Lead field guidance for %s", field)
+			}
+		}
+	}
+
 	for i := range ui.Progress.Tasks {
 		ui.Progress.Tasks[i].Basis.RuntimeObservedAt = time.Time{}
 		overview.Progress.Tasks[i].Basis.RuntimeObservedAt = time.Time{}

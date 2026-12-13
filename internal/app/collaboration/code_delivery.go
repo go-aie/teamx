@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/codetiming"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
@@ -92,7 +93,7 @@ func (r *Runner) inspectCodeDelivery(ctx context.Context, d taskapi.Delivery) (*
 	if remote.Head.Branch != branch || remote.Head.Version != current.Head || !freshCode(remote.ObservedAt) {
 		return nil, codeapi.ErrConflict
 	}
-	observed, err := r.host.Code.Reviews.Read(use, current.Review)
+	observed, err := r.host.Code.Reviews.Read(codetiming.Purpose(use, "candidate"), current.Review)
 	if err != nil {
 		return nil, err
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/codetiming"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/identity"
 )
@@ -140,7 +141,7 @@ func (r *Runner) inspectCodeCandidate(ctx context.Context, e Execution, action t
 	if remote.Head.Branch != e.CodePreparation.Request.Branch {
 		return observed, grant, codeapi.ErrConflict
 	}
-	observed, err = r.host.Code.Reviews.Read(ctx, s.Review)
+	observed, err = r.host.Code.Reviews.Read(codetiming.Purpose(ctx, "candidate"), s.Review)
 	if err != nil {
 		return observed, grant, err
 	}
@@ -257,19 +258,7 @@ recheck:
 	}
 	if !waited && verifier != nil && r.refreshingReview && r.preparationDone != nil {
 		waited = true
-		done := r.preparationDone
-		r.acceptanceWaiters++
-		r.mu.Unlock()
-		timer := time.NewTimer(5 * time.Second)
-		select {
-		case <-ctx.Done():
-		case <-done:
-		case <-timer.C:
-			expired = true
-		}
-		timer.Stop()
-		r.mu.Lock()
-		r.acceptanceWaiters--
+		expired = r.waitReviewRefreshLocked(ctx)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

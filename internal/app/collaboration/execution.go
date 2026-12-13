@@ -211,7 +211,7 @@ type Runner struct {
 	refreshDone       chan struct{}
 	preparationCancel context.CancelFunc
 	refreshingReview  bool
-	acceptanceWaiters int
+	reviewWaiters     int
 	technicalMu       sync.Mutex
 	preparationDone   chan struct{}
 
