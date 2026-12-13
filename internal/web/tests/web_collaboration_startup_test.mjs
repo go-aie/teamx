@@ -58,6 +58,7 @@ test('the resolved default is visible outside settings; polling preserves an exp
  assert.equal(h.settings.open,false);assert.equal(h.mergeOptions.hidden,false);
  assert.equal(h.radios.find(input=>input.value==='auto').checked,true);assert.equal(h.radios.find(input=>input.value==='lead_review').checked,false);
  assert.equal(h.mergeOptions.children[0].textContent,'子任务合入方式');
+ assert.equal(h.mergeOptions.children[1].children[1].children[0].textContent,'自动合入');
  await h.choose('lead_review');h.card.update(operation());assert.equal(h.radios.find(input=>input.value==='lead_review').checked,true);
  await h.start.emit('click');await settle();await h.start.emit('click');await settle();
  assert.equal(calls.length,2);assert.deepEqual(calls[0],calls[1]);assert.equal(calls[0].subtask_merge_mode,'lead_review');
@@ -124,4 +125,11 @@ test('missing saved schema-2 mode cannot silently become the default on confirma
  const op=operation();delete op.selection.subtask_merge_mode;let writes=0;
  const h=await harness(async()=>{writes++;},op);await h.start.emit('click');await settle();
  assert.equal(writes,0);assert.match(h.element.children.at(-1).textContent,/合入方式不可用/);
+});
+
+test('switching a new task branch launch to code defaults to auto',async()=>{
+ const op=operation();op.selection.delivery_mode='task_branch';delete op.selection.subtask_merge_mode;
+ const h=await harness(async()=>{},op);
+ h.fields[0].value='code';await h.fields[0].emit('input');
+ assert.equal(h.radios.find(input=>input.value==='auto').checked,true);
 });

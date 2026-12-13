@@ -247,3 +247,21 @@ func TestRoomImageMessagePreview(t *testing.T) {
 		}
 	}
 }
+
+func TestRoomsCatalogCollaborationControlStatus(t *testing.T) {
+	for _, tc := range []struct {
+		control collaborationControl
+		want    string
+	}{
+		{collaborationControl{}, "dispatch_disabled"},
+		{collaborationControl{DispatchEnabled: true}, "dispatch_enabled"},
+		{collaborationControl{DispatchEnabled: true, DispatchPaused: true}, "dispatch_paused"},
+		{collaborationControl{Paused: true, DispatchPaused: true}, "paused"},
+		{collaborationControl{Ended: true, Paused: true}, "ended"},
+		{collaborationControl{Pending: "pause", DispatchEnabled: true}, "pending"},
+	} {
+		if got := tc.control.catalogStatus(); got != tc.want {
+			t.Errorf("got %q, want %q", got, tc.want)
+		}
+	}
+}

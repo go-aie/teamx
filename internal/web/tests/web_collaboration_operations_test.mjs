@@ -96,3 +96,18 @@ test('defer saves display intent and stale authorization requires a refreshed us
  card.update({...op,status:'stale',write_available:false});assert.equal(card.element.querySelectorAll('button').every(b=>b.disabled),true);
  card.update({...op,deferred:true});assert.match(text(card.element),/继续等待授权/);card.dispose();generation++;
 });
+
+test('final authorization joins a verified Lead reminder, or keeps the fallback if that message is absent',async()=>{
+ for(const loaded of [true,false]){
+  const api=fixture(),op={...operation('final_authorization'),source_seq:17,notice_seq:17,companion_seq:19,display_seq:20,basis:{review:{review:{native_id:'45'},head:{id:'c14836fc01234567'}}}};
+  const lead={seq:19,author:{kind:'agent',id:'a'},author_membership_id:'member-a',reply_to:16,text:'@tester 请确认最终合入',created_at:op.created_at};
+  const fallback={seq:20,type:'event',author:{kind:'system',id:'collaboration'},event:{event_type:'collaboration_attention_fallback',source_seq:17},text:'@tester 需要你授权',created_at:op.created_at};
+  api.hook=path=>path==='/v1/read'?{messages:loaded?[lead,fallback]:[fallback],snapshot_seq:20,cleared_through:0,has_more:false}:path==='/v1/platforms/interactions/list'?{interactions:[],collaboration_operations:[op]}:undefined;
+  const ui=await launch(api);await settle();
+  const row=id=>ui.el('messages').children.find(n=>n.id==='message-'+id);
+  assert.equal(row(20).hidden,loaded);
+  const host=row(loaded?19:20).querySelector('.message-interactions');
+  assert.equal(host.children.length,1);assert.match(text(host),/PR #45 · c14836fc/);
+  if(loaded)assert.equal(row(19).querySelector('.message-reference').textContent,'↳ 协作事项');
+ }
+});

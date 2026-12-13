@@ -61,39 +61,56 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
  function saveDraft(){if(draftKey)remember(draftKey,$('collaboration-input').value);if(selected)detailScroll.set(JSON.stringify([view?.room_instance,selected]),$('collaboration-detail').scrollTop);}
  function targetChanged(){saveDraft();const a=assignment(),t=task();draftKey=JSON.stringify(['teamx.collaboration.draft',state.installationID,state.operator,room()?.room_instance,a?.id||taskKey(t?.ref),$('collaboration-target').value]);$('collaboration-input').value=recall(draftKey)||'';}
  function connectionChanged(){if(view)render();}
+ let relatedCount=0,attentionCount=0;
  function closeRelated(focus=false){
+  if($('collaboration-links').hidden)return;
   $('collaboration-links').hidden=true;
-  $('collaboration-related-toggle').setAttribute('aria-expanded','false');
-  if(focus)$('collaboration-related-toggle').focus({preventScroll:true});
+  conversationToolsUI.render?.();
+  runtime.navigationChanged();
+  if(focus)($('collaboration-open').hidden?$('room-menu-label'):$('collaboration-open')).focus({preventScroll:true});
  }
- function openRelated(last=false,focus=false){
-  if($('collaboration-related-toggle').disabled||$('collaboration-related').hidden)return;
+ function openRelated(last=false){
+  if(!relatedCount||!state.catalogConnected)return;
   conversationToolsUI.close?.();
   $('collaboration-links').hidden=false;
-  $('collaboration-related-toggle').setAttribute('aria-expanded','true');
-  if(focus){const items=[...$('collaboration-links').children].filter(b=>!b.disabled);items[last?items.length-1:0]?.focus({preventScroll:true});}
+  conversationToolsUI.render?.();
+  runtime.navigationChanged();
+  const items=[...$('collaboration-links-list').children].filter(b=>!b.disabled);
+  items[last?items.length-1:0]?.focus({preventScroll:true});
  }
  function syncEntry(){
-  const r=room(),collab=!!r?.collaboration;
-  const entryLabel='协作';
-  $('collaboration-open').setAttribute('aria-label',entryLabel);$('collaboration-open').title=entryLabel;
-  $('collaboration-open').disabled=!state.catalogConnected||(!collab&&!state.info);
-  const links=$('collaboration-links'),associated=(state.catalog?.rooms||[]).filter(linked=>r&&linked.collaboration?.source.room_instance===r.room_instance&&linked.collaboration?.source.room_id===r.room_id);
+  const r=room(),links=$('collaboration-links'),list=$('collaboration-links-list');
+  const associated=!r||r.collaboration?[]:(state.catalog?.rooms||[]).filter(linked=>{
+   const source=linked.collaboration?.source;
+   return source&&source.room_instance===r.room_instance&&source.room_id===r.room_id;
+  })
+   .sort((a,b)=>(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0));
+  relatedCount=associated.length;
   const sourceKey=JSON.stringify([r?.room_id,r?.room_instance]);
   if(links.dataset.source!==sourceKey){closeRelated();links.dataset.source=sourceKey;}
-  const linkSignature=JSON.stringify([r?.room_id,r?.room_instance,associated.map(linked=>[linked.room_id,linked.room_instance,linked.name])]);
+  $('collaboration-links-title').textContent='关联协作（'+relatedCount+'）';
+  const linkSignature=JSON.stringify([sourceKey,associated.map(l=>[l.room_id,l.room_instance,l.name,l.collaboration.root?.native_id,l.collaboration.control_status])]);
   if(links.dataset.signature!==linkSignature){
-   links.replaceChildren(...associated.map(linked=>button(linked.name,()=>{
-    closeRelated();roomsUI.openRoomLink(linked);
-   })));links.dataset.signature=linkSignature;
+   const focused=document.activeElement?.dataset?.linkedRoom;
+   const statuses={pending:'控制结果待确认',ended:'已结束',paused:'已暂停',dispatch_paused:'派发已暂停',dispatch_enabled:'派发已开启',dispatch_disabled:'尚未启用派发'};
+   list.replaceChildren(...associated.map(linked=>{
+    const {root,control_status}=linked.collaboration;
+    const row=button(undefined,()=>{closeRelated();roomsUI.openRoomLink(linked);});
+    row.dataset.linkedRoom=linked.room_instance;
+    row.append(node('span',(root?.native_id?'#'+root.native_id+' · ':'')+linked.name),node('small',statuses[control_status]||'状态待同步'));
+    return row;
+   }));
+   links.dataset.signature=linkSignature;
+   if(focused&&!links.hidden)([...list.children].find(b=>b.dataset.linkedRoom===focused)||list.firstChild)?.focus({preventScroll:true});
   }
-  for(const b of links.children)b.disabled=!state.catalogConnected||!!state.catalog?.busy;
-  $('collaboration-related').hidden=!associated.length;
-  $('collaboration-related-label').textContent=`关联协作 · ${associated.length}`;
-  $('collaboration-related-toggle').disabled=!state.catalogConnected;
-  if(!associated.length||!state.catalogConnected)closeRelated();
+  associated.forEach((linked,i)=>{
+   const row=list.children[i];
+   row.disabled=!roomsUI.canStartSelection(linked);
+   row.title=row.disabled?'会话操作正在处理中，请稍后再试。':linked.name;
+  });
+  if(!relatedCount||!state.catalogConnected)closeRelated();
   if(view&&view.room_instance!==r?.room_instance){saveRoomView();if(window.location?.hash===handledLink&&!pendingLink)clearViewLink();saveDraft();close(false);objectTarget=null;view=null;selected='';draftKey='';questionSignature='';listScroll=0;tab='tasks';filter='active';moreOpen=false;parallelOpen=false;parallelDraft='';operation=null;topology.resetRoom();}
-  if(!collab)$('collaboration-attention').hidden=true;
+  if(!view||!r?.collaboration){attentionCount=0;$('collaboration-attention').hidden=true;}
   conversationToolsUI.render?.();
  }
  function renderSummary(){
@@ -107,6 +124,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   const attention=$('collaboration-attention');attention.hidden=!count&&!items;
   attention.textContent=[count?`待你答复 ${count}`:'',items?`需你处理 ${items}`:''].filter(Boolean).join(' · ');
   attention.setAttribute('aria-label',attention.textContent);
+  if(attentionCount!==count+items){attentionCount=count+items;conversationToolsUI.render?.();}
   const capability=$('collaboration-code-availability');capability.textContent=view.code_workflow?.missing?.length?'完整代码评审与合入暂不可启动：'+view.code_workflow.missing.map(codeBlockerLabel).join('；')+'。当前所选来源的能力说明不替代启动核对。':'';capability.hidden=!capability.textContent;
   const integration=tasks().find(t=>sameTask(t.ref,view.scope.integration)),a=integration&&currentAssignment(integration),e=execution(a);
   const policy=$('collaboration-code-policy');policy.hidden=!view.scope.code_policy;policy.textContent=codePolicySummary(view.scope.code_policy,progress(integration)?.code?.final_authorization).join('\n');
@@ -631,25 +649,33 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
  }
  function mount(){
   closeRelated();
-  $('collaboration-related-toggle').addEventListener('click',()=>{$('collaboration-links').hidden?openRelated():closeRelated();});
-  $('collaboration-related-toggle').addEventListener('keydown',event=>{
-   if(!['ArrowDown','ArrowUp'].includes(event.key))return;
-   event.preventDefault();openRelated(event.key==='ArrowUp',true);
+  $('collaboration-open').addEventListener('keydown',event=>{
+   if(!relatedCount||!['ArrowDown','ArrowUp'].includes(event.key))return;
+   event.preventDefault();openRelated(event.key==='ArrowUp');
   });
   $('collaboration-links').addEventListener('keydown',event=>{
-   const items=[...$('collaboration-links').children].filter(b=>!b.disabled),index=items.indexOf(document.activeElement);
+   const items=[...$('collaboration-links-list').children].filter(b=>!b.disabled),index=items.indexOf(document.activeElement);
    const next={ArrowDown:(index+1)%items.length,ArrowUp:(index+items.length-1)%items.length,Home:0,End:items.length-1}[event.key];
    if(next!==undefined){event.preventDefault();items[next]?.focus({preventScroll:true});}
   });
-  $('collaboration-related').addEventListener('focusout',event=>{if(!$('collaboration-related').contains(event.relatedTarget))closeRelated();});
-  document.addEventListener('pointerdown',event=>{if(!$('collaboration-related').contains(event.target))closeRelated();});
+  const inRelated=target=>$('collaboration-links').contains(target)||$('collaboration-open').contains(target);
+  document.addEventListener('focusin',event=>{if(!$('collaboration-links').hidden&&!inRelated(event.target))closeRelated();});
+  document.addEventListener('pointerdown',event=>{if(!inRelated(event.target))closeRelated();});
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.defaultPrevented&&!$('collaboration-links').hidden){event.preventDefault();closeRelated(true);}});
   window.addEventListener('resize',()=>closeRelated());
   window.addEventListener('hashchange',()=>void restoreLink());
   $('collaboration-list-view').append(createListIcon(document));$('collaboration-topology-tab').append(createCollaborationIcon(document));
   $('collaboration-refresh').addEventListener('click',refreshSource);
   $('collaboration-limitations-open').addEventListener('click',()=>{const report=$('collaboration-delivery-report');report.open=true;report.querySelector('summary').focus({preventScroll:true});report.scrollIntoView({block:'nearest'});});
-  $('collaboration-attention').addEventListener('click',async()=>{const id=unanswered()[0]?.assignment_id;await open();if(id)select(id);else{selected='';filter='attention';tab='tasks';render();}});
+  $('collaboration-attention').addEventListener('click',()=>{
+   const pending=(view?.operations||[]).filter(o=>o.needs_human&&o.human_id===state.operator);
+   const id=attentionCount===1&&(unanswered()[0]?.assignment_id||pending[0]?.assignment_id);
+   if(id&&view.assignments.some(a=>a.id===id)){select(id);return;}
+   while(closeMenus()){}
+   saveDraft();clearViewLink();objectTarget=null;selected='';draftKey='';tab='tasks';taskView='tasks';
+   filter=pending.length+unanswered().length===attentionCount?'mine':'attention';listScroll=0;
+   render();$('collaboration-list').scrollTop=0;$('collaboration-filter').focus({preventScroll:true});runtime.navigationChanged();
+  });
   for(const name of ['tasks','members']){
    const b=$('collaboration-'+name+'-tab');b.addEventListener('click',()=>{tab=name;listScroll=0;render();});
    b.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const next=event.key==='Home'?'tasks':event.key==='End'?'members':name==='tasks'?'members':'tasks';tab=next;listScroll=0;render();$('collaboration-'+next+'-tab').focus();});
@@ -676,5 +702,5 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
    e.preventDefault();back();
   });
  }
- return {restoreLink,mount,syncEntry,connectionChanged,refresh,open,hide,close,back,get isOpen(){return opened;},get navigationID(){return 'collaboration:'+selected+':'+(objectTarget?JSON.stringify(objectTarget):'');}};
+ return {openRelated,closeRelated,get attentionCount(){return attentionCount;},get relatedCount(){return relatedCount;},get relatedOpen(){return !$('collaboration-links').hidden;},restoreLink,mount,syncEntry,connectionChanged,refresh,open,hide,close,back,get isOpen(){return opened;},get navigationID(){return 'collaboration:'+selected+':'+(objectTarget?JSON.stringify(objectTarget):'');}};
 }

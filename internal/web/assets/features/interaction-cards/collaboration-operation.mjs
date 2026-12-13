@@ -40,7 +40,8 @@ export function createCollaborationOperationCard({env,runtime,scope,actions,time
   const op=view.data||view,p=op.progress;
   element.replaceChildren();element.dataset.kind=op.kind;element.dataset.status=op.status;
   const inline=timeline && op.kind!=='final_authorization';
-  element.className=inline?'collaboration-operation-links':'collaboration-operation-card';
+  const authorization=op.kind==='final_authorization';
+  element.className=inline?'collaboration-operation-links':timeline?'platform-connect-interaction collaboration-operation-card':'collaboration-operation-card';
   if(inline) {
    element.setAttribute('aria-label','协作事项入口');
    const links=node('div',undefined,'collaboration-actions'),href=objectURL(op,'assignment');
@@ -49,10 +50,14 @@ export function createCollaborationOperationCard({env,runtime,scope,actions,time
    if(review){const a=node('a','打开平台 Review','text-button');a.href=review;a.target='_blank';a.rel='noopener noreferrer';links.append(a);}
    element.append(links);return;
   }
-  const title={final_authorization:'最终目标合入授权',native_approval:'平台批准',operator_reconcile:'核对原操作'}[op.kind]||'协作处理事项';
+  const title={final_authorization:'最终合入授权',native_approval:'平台批准',operator_reconcile:'核对原操作'}[op.kind]||'协作处理事项';
   const status={pending:'待处理',resolved:op.kind==='final_authorization'?'已授权':'已解决',stale:'版本或观察已变化，请核对当前事实',stopped:'已停止',paused:'已暂停'}[op.status]||'状态待核对';
   const heading=node('h3',title);heading.id=op.operation_id+'-heading';heading.tabIndex=-1;
-  element.append(heading,node('p',`#${op.task_ref.native_id} · ${status}`));
+  const review=op.basis?.review,commit=review?.head?.id||p?.delivery?.commit;
+  const facts=[`#${op.task_ref.native_id}`,status];
+  if(authorization&&review?.review?.native_id)facts.push('PR #'+review.review.native_id);
+  if(authorization&&commit)facts.push(/^[a-f0-9]{12,}$/i.test(commit)?commit.slice(0,8):commit);
+  element.append(heading,node('p',facts.join(' · '),'muted'));
   const details=node('details');details.open=detailsOpen;
   details.append(node('summary','查看详情'));
   details.addEventListener('toggle',()=>{detailsOpen=details.open;});
@@ -80,8 +85,10 @@ export function createCollaborationOperationCard({env,runtime,scope,actions,time
   if(href){const a=node('a','打开平台 Review','text-button');a.href=href;a.target='_blank';a.rel='noopener noreferrer';links.append(a);}
   else if(op.kind==='native_approval')details.append(node('p','此评审来源没有可用网页；请查看 Review 详情并沿原平台入口处理。','muted'));
   if(op.kind!=='native_approval') {
+   const buttons=authorization?node('div',undefined,'platform-connect-actions'):links;
+   if(authorization)element.append(buttons);
    const controls=op.kind==='final_authorization'?[[`授权本次协作合入 ${op.target.name}`,'authorize_final'],['暂不授权','defer']]:[['核对原操作','reconcile']];
-   for(const [label,action] of controls){const button=node('button',busy?'正在处理…':pending?.action===action?'重试原操作':label,'secondary-button');button.type='button';button.id=op.operation_id+'-'+action;button.disabled=busy||!op.write_available||op.status!=='pending'||!!scope?.observationFailed?.()||!!pending&&pending.action!==action;button.title=op.unavailable;button.addEventListener('click',()=>void submit(action));links.append(button);}
+   for(const [label,action] of controls){const button=node('button',busy?'正在处理…':pending?.action===action?'重试原操作':label,action==='authorize_final'?'primary':action==='defer'?'text-button':'secondary-button');button.type='button';button.id=op.operation_id+'-'+action;button.disabled=busy||!op.write_available||op.status!=='pending'||!!scope?.observationFailed?.()||!!pending&&pending.action!==action;button.title=op.unavailable;button.addEventListener('click',()=>void submit(action));buttons.append(button);}
    if(op.deferred&&op.status==='pending')element.append(node('p','已选择暂不授权；本次协作继续等待授权。'));
 
   }

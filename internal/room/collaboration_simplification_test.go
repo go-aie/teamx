@@ -26,6 +26,9 @@ func TestCollaborationEachCommandHelpIsOfflineAndFocused(t *testing.T) {
 			if !ok || help != out.String() || !strings.Contains(help, "teamx collaboration "+action) || help == collaborationCLIHelp {
 				t.Fatal("unfocused help", out.String())
 			}
+			if (action == "launch" || action == "plan") && (!strings.Contains(help, "omit subtask_merge_mode") || strings.Contains(collaborationLaunchExample, "subtask_merge_mode")) {
+				t.Fatal("leave the default merge mode to the backend", action)
+			}
 			if (action == "question" || action == "publish_question") && (!strings.Contains(help, "written") || !strings.Contains(help, `"$TEAMX_CLI" send --reply-to SOURCE_SEQ`)) {
 				t.Fatal("question help must distinguish written answers from approval reminders", help)
 			}

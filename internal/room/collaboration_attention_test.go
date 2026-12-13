@@ -230,3 +230,40 @@ func TestCollaborationAttentionGraceStartsAtActualLeadNotification(t *testing.T)
 		}
 	}
 }
+
+func TestFinalAuthorizationCompanion(t *testing.T) {
+	d := collaboration.Definition{Lead: MemberIdentity{AgentID: "lead", MembershipID: "current"}}
+	v := collaborationOperationView{AssignmentID: "t4", NoticeSeq: 17, NoticeKey: "auth", DisplaySeq: 20, HumanID: "owner"}
+	s := RoomSnapshot{Version: collaborationRoomVersion, ClearedThrough: 15, Messages: []RoomMessage{
+		{Seq: 16, Event: &RoomEvent{Kind: "attention_required", ID: "review-abc", Targets: []string{"current"}, ResultRef: "assignment:t4"}},
+		{Seq: 17, Event: &RoomEvent{Kind: "collaboration_operation_pending", OperationID: "auth", ResultRef: "assignment:t4"}},
+		{Seq: 18, Event: &RoomEvent{Kind: "collaboration_attention_required", SourceSeq: 17, RelatedSeqs: []uint64{17}}},
+		{Seq: 19, Author: Author{Kind: "agent", ID: "lead"}, AuthorMembershipID: "current", ReplyTo: 16, Text: "@owner 请确认最终合入"},
+		{Seq: 20, Event: &RoomEvent{Kind: "collaboration_attention_fallback", SourceSeq: 17, RelatedSeqs: []uint64{17}}},
+	}}
+	if got := finalAuthorizationCompanion(s, d, v); got != 19 {
+		t.Fatal(got)
+	}
+	if got := collaborationNoticeDisplaySeq(s, d, v.NoticeSeq); got != 20 {
+		t.Fatal("original fallback lost", got)
+	}
+	for _, edit := range []func(*RoomSnapshot){
+		func(s *RoomSnapshot) { s.Messages[0].Event.ResultRef = "assignment:old" },
+		func(s *RoomSnapshot) { s.Messages[1].Event.OperationID = "other" },
+		func(s *RoomSnapshot) { s.Messages[2].Event.RelatedSeqs = []uint64{17, 12} },
+		func(s *RoomSnapshot) { s.Messages[3].AuthorMembershipID = "former" },
+		func(s *RoomSnapshot) { s.Messages[3].Text = "@owner2 请处理" },
+		func(s *RoomSnapshot) { s.Messages[3].ReplyTo = 15 },
+		func(s *RoomSnapshot) { s.Messages[4].Event.SourceSeq = 12 },
+	} {
+		raw, _ := json.Marshal(s)
+		var other RoomSnapshot
+		if err := json.Unmarshal(raw, &other); err != nil {
+			t.Fatal(err)
+		}
+		edit(&other)
+		if got := finalAuthorizationCompanion(other, d, v); got != 0 {
+			t.Fatal("unexpected pairing", got)
+		}
+	}
+}

@@ -5,7 +5,7 @@ import { createFolderIcon, createSettingsIcon, createCollaborationIcon } from ".
 export function createConversationTools({ env, runtime, roomsUI, layoutUI, filesUI, calendarUI, environmentUI, collaborationUI, membersUI }) {
   const { document, window } = env, { $, state } = runtime;
   const tools = [
-    {key:"collaboration", label:"协作", shortcut:"collaboration-open", action:"conversation-open-collaboration", open:()=>collaborationUI.open(), active:()=>collaborationUI.isOpen},
+    {key:"collaboration", label:"协作", shortcut:"collaboration-open", action:"conversation-open-collaboration", open:()=>collaborationUI.open(), active:()=>collaborationUI.relatedCount?collaborationUI.relatedOpen:collaborationUI.isOpen},
     {key:"files", label:"文件", shortcut:"conversation-files", action:"conversation-open-files", open:opener=>filesUI.open(opener), active:()=>filesUI.isOpen},
     {key:"calendar", label:"日历", shortcut:"conversation-calendar", action:"conversation-open-calendar", open:()=>calendarUI.open(), active:()=>calendarUI.visible()},
     {key:"environment", label:"电脑", shortcut:"conversation-environment", action:"conversation-open-environment", open:opener=>environmentUI.open(opener), active:()=>environmentUI.isOpen},
@@ -17,7 +17,7 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
 
   const available = tool => (tool.key !== "calendar" || roomsUI.isDirect()) &&
     (tool.key !== "environment" || !state.deploymentManaged) &&
-    (tool.key !== "collaboration" || state.managed && !!roomsUI.selectedEntry()?.collaboration && !roomsUI.isDirect());
+    (tool.key !== "collaboration" || state.managed && (collaborationUI.relatedCount || !!roomsUI.selectedEntry()?.collaboration && !roomsUI.isDirect()));
   const visibleTools = () => tools.filter(available);
   function load() {
     const next = JSON.stringify(["teamx.conversation-tools", state.installationID || "", state.operator]);
@@ -37,6 +37,13 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
     load();
     const mobile = compactViewport(window);
     for (const tool of tools) {
+      if (tool.key === "collaboration") {
+        const count = collaborationUI.relatedCount;
+        const pending = count ? 0 : collaborationUI.attentionCount;
+        tool.label = count ? `关联协作（${count}）` : pending ? `协作 · ${pending} 项待处理` : "协作";
+        $(tool.shortcut).dataset.pending = pending ? String(pending) : "";
+        for (const id of [tool.shortcut, tool.action]) $(id).setAttribute("aria-controls", count ? "collaboration-links" : "collaboration-page");
+      }
       const enabled = available(tool), shortcut = $(tool.shortcut), action = $(tool.action), pin = $(`conversation-pin-${tool.key}`);
       shortcut.hidden = mobile || !enabled || !pinned[tool.key]; shortcut.disabled = !state.info || tool.key === "collaboration" && !state.catalogConnected;
       shortcut.setAttribute("aria-expanded", String(tool.active()));
@@ -46,11 +53,13 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
       action.setAttribute("aria-label", tool.label); action.title = tool.label;
       if(tool.key === "collaboration") action.querySelector("span").textContent = tool.label;
       pin.hidden = mobile; pin.setAttribute("aria-checked", String(pinned[tool.key]));
-      const label = `${pinned[tool.key] ? "取消固定" : "固定"}${tool.label}`;
+      const pinName = tool.key === "collaboration" ? (collaborationUI.relatedCount ? "关联协作" : "协作") : tool.label;
+      const label = `${pinned[tool.key] ? "取消固定" : "固定"}${pinName}`;
       pin.setAttribute("aria-label", label); pin.title = label;
     }
   }
   function openMenu(last = false) {
+    collaborationUI.closeRelated();
     render(); $("conversation-menu").hidden = false; $("room-menu-label").setAttribute("aria-expanded", "true");
     const items = visibleTools(); $(items[last ? items.length - 1 : 0].action).focus({preventScroll:true});
     runtime.navigationChanged();
@@ -59,7 +68,11 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
     if (!available(tool)) return;
     membersUI.clearActivitySourceReturn();
     close();
-    if (tool.key === "collaboration" && tool.active()) { collaborationUI.close(false); (opener === $(tool.action) ? $("room-menu-label") : opener).focus({preventScroll:true}); }
+    if (tool.key === "collaboration" && collaborationUI.relatedCount) {
+      if (tool.active()) collaborationUI.closeRelated(true);
+      else collaborationUI.openRelated();
+    }
+    else if (tool.key === "collaboration" && tool.active()) { collaborationUI.close(false); (opener === $(tool.action) ? $("room-menu-label") : opener).focus({preventScroll:true}); }
     else if (toggle && tool.key === "files" && tool.active()) { filesUI.close({focus:false}); opener.focus({preventScroll:true}); }
     else if (toggle && tool.key === "calendar" && tool.active()) calendarUI.backToChat();
     else if (toggle && tool.key === "environment" && tool.active()) environmentUI.close();

@@ -15,6 +15,7 @@ func TestCollaborationUISidebarBrowser(t *testing.T) {
 	if os.Getenv("TEAMX_COLLABORATION_UI_BROWSER") != "1" {
 		t.Skip("optional actual Chromium P3 acceptance")
 	}
+	t.Setenv("USER", humanCaller.ID)
 	m, old, _, _ := collaborationExecutionFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error { <-ctx.Done(); return ctx.Err() }, nil)
 	m.mu.Lock()
 	entry, _ := m.workspaceRoom(old.RoomIdentity)
@@ -63,6 +64,11 @@ func TestCollaborationUISidebarBrowser(t *testing.T) {
 	_ = json.Unmarshal(replay, &replayed)
 	if replayed.Room == nil || replayed.Room.RoomIdentity != launched.Room.RoomIdentity {
 		t.Fatal("launch replaced source association")
+	}
+	activateBrowserWorker(t, m, launched.Room.RoomIdentity, input)
+	// Populate the task snapshot after controlled activation stopped automatic reads.
+	if _, err := m.refreshCollaborationProjection(t.Context(), collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: launched.Room.RoomIdentity, ServiceEpoch: m.epoch, Caller: humanCaller}}); err != nil {
+		t.Fatal(err)
 	}
 	fixture, _ := json.Marshal(map[string]any{"source": direct.RoomIdentity, "collaboration": launched.Room.RoomIdentity, "collaboration_name": launched.Room.Name})
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)

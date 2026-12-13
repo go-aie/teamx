@@ -97,30 +97,34 @@ test('a removed startup target gives navigation feedback without opening or recr
 
 test('related collaborations disclose only exact source matches, preserve expansion on refresh and close on Escape or outside click',async()=>{
  const api=apiWithStartup(),source={room_id:'R',room_instance:'instance-R'};
- api.navigation.target.collaboration={source};
+ api.navigation.target.collaboration={source,root:ref('88'),control_status:'ended'};
  api.navigation.extraRooms=[
-  {...target,room_id:'C2',room_instance:'instance-C2',name:'第二次协作',collaboration:{source}},
+  {...target,room_id:'C2',room_instance:'instance-C2',name:'第二次协作',created_at:'2026-12-13T08:00:00Z',collaboration:{source,root:ref('139'),control_status:'paused'}},
   {...target,room_id:'C3',room_instance:'instance-C3',name:'旧会话的协作',collaboration:{source:{...source,room_instance:'previous-R'}}},
  ];
  const ui=await launch(api);await ui.select('Review');await settle();
- assert.equal(ui.el('collaboration-related').hidden,false);
- assert.equal(ui.el('collaboration-related-label').textContent,'关联协作 · 2');
+ assert.equal(ui.el('collaboration-open').hidden,false);
+ assert.equal(ui.el('collaboration-open').title,'关联协作（2）');
  assert.equal(ui.el('collaboration-links').hidden,true);
- await ui.el('collaboration-related-toggle').emit('keydown',{key:'ArrowDown'});
- assert.equal(ui.el('collaboration-related-toggle').getAttribute('aria-expanded'),'true');
- assert.equal(ui.document.activeElement,ui.el('collaboration-links').children[0]);
+ await ui.el('collaboration-open').emit('keydown',{key:'ArrowDown'});
+ assert.equal(ui.el('collaboration-open').getAttribute('aria-expanded'),'true');
+ assert.equal(ui.document.activeElement,ui.el('collaboration-links-list').children[0]);
+ const rows=ui.el('collaboration-links-list').children;
+ assert.equal(rows[0].children[0].textContent,'#139 · 第二次协作');
+ assert.equal(rows[0].children[1].textContent,'已暂停');
+ assert.equal(rows[1].children[1].textContent,'已结束');
  await ui.el('collaboration-links').emit('keydown',{key:'End'});
- assert.equal(ui.document.activeElement,ui.el('collaboration-links').children[1]);
+ assert.equal(ui.document.activeElement,ui.el('collaboration-links-list').children[1]);
  await ui.refresh();await settle();
  assert.equal(ui.el('collaboration-links').hidden,false);
  await ui.document.emit('keydown',{key:'Escape'});
  assert.equal(ui.el('collaboration-links').hidden,true);
- assert.equal(ui.document.activeElement,ui.el('collaboration-related-toggle'));
- await ui.el('collaboration-related-toggle').emit('click');
+ assert.equal(ui.document.activeElement,ui.el('collaboration-open'));
+ await ui.el('collaboration-open').emit('click');
  await ui.document.emit('pointerdown',{target:ui.el('messages')});
  assert.equal(ui.el('collaboration-links').hidden,true);
  delete api.navigation.target.collaboration;api.navigation.extraRooms=[];await ui.refresh();await settle();
- assert.equal(ui.el('collaboration-related').hidden,true);
+ assert.equal(ui.el('collaboration-open').hidden,true);
  assert.equal(ui.el('collaboration-links').hidden,true);
 });
 
@@ -128,14 +132,30 @@ test('related collaboration uses the same ready-busy navigation and retains the 
  const api=apiWithStartup();api.navigation.target.collaboration={source:{room_id:'R',room_instance:'instance-R'}};
  const ui=await launch(api);await ui.select('Review');await settle();await ui.draft('来源草稿');
  api.navigation.target.busy=true;await ui.refresh();await settle();
- await ui.el('collaboration-related-toggle').emit('click');
- const entry=ui.el('collaboration-links').children[0];assert.equal(entry.disabled,false);
+ await ui.el('collaboration-open').emit('click');
+ const entry=ui.el('collaboration-links-list').children[0];assert.equal(entry.disabled,false);
  await entry.emit('click');await settle();
  assert.deepEqual(JSON.parse(ui.saved.get('teamx.selected-room')),{room_id:target.room_id,room_instance:target.room_instance});
  assert.equal(ui.el('collaboration-links').hidden,true);
- assert.equal(ui.el('collaboration-related').hidden,true);
+ assert.equal(ui.el('collaboration-open').title,'协作');
  assert.equal(ui.el('room-link-error').hidden,true);
  api.navigation.target.busy=false;await ui.select('Review');
  assert.equal(ui.el('message-input').value,'来源草稿');
  assert.equal(api.calls.some(c=>c.path==='/v1/rooms/open'||c.path==='/v1/rooms/create'),false);
+});
+
+test('related menu works unpinned and waits for a busy closed target to become selectable',async()=>{
+ const api=apiWithStartup();
+ Object.assign(api.navigation.target,{busy:true,service:null,runtime_status:'closed',collaboration:{source:{room_id:'R',room_instance:'instance-R'}}});
+ const ui=await launch(api);await ui.select('Review');await settle();
+ await ui.el('room-menu-label').emit('click');
+ await ui.el('conversation-pin-collaboration').emit('click');
+ assert.equal(ui.el('collaboration-open').hidden,true);
+ await ui.el('conversation-open-collaboration').emit('click');
+ assert.equal(ui.el('collaboration-links').hidden,false);
+ assert.equal(ui.el('collaboration-links-list').children[0].disabled,true);
+ api.navigation.target.busy=false;await ui.refresh();await settle();
+ assert.equal(ui.el('collaboration-links-list').children[0].disabled,false);
+ await ui.document.emit('keydown',{key:'Escape'});
+ assert.equal(ui.document.activeElement,ui.el('room-menu-label'));
 });

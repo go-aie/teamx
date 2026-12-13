@@ -81,9 +81,9 @@
         <div class="room-title">
           <h1 id="room-heading"><span id="room-name"></span><span id="room-title-count" hidden></span></h1>
         </div>
-        <div id="collaboration-related" class="collaboration-related" hidden>
-          <button id="collaboration-related-toggle" class="secondary-button button-compact" type="button" aria-expanded="false" aria-controls="collaboration-links"><span id="collaboration-related-label">关联协作</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
-          <div id="collaboration-links" class="collaboration-links" role="group" aria-label="关联协作" hidden></div>
+        <div id="collaboration-links" class="collaboration-links" role="group" aria-labelledby="collaboration-links-title" hidden>
+          <div id="collaboration-links-title"></div>
+          <div id="collaboration-links-list"></div>
         </div>
         <div id="conversation-actions" class="room-actions">
           <button id="collaboration-open" class="icon-button conversation-shortcut" type="button" aria-label="协作" title="协作" aria-controls="collaboration-page" hidden></button>
@@ -116,7 +116,6 @@
           </div>
         </div>
       </header>
-      <button id="collaboration-attention" class="secondary-button" type="button" hidden></button>
       <div id="timezone-error" class="notice" role="alert" hidden></div>
       <div id="platform-interaction-error" class="notice" role="status" hidden></div>
       <div id="sync-error" class="notice" role="status" hidden></div>
@@ -210,6 +209,7 @@
         <header class="auxiliary-header collaboration-header">
           <button type="button" id="collaboration-back" class="icon-button back-button" aria-label="返回任务列表" title="返回任务列表" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg></button>
           <h2 id="collaboration-title">协作</h2>
+          <button id="collaboration-attention" class="text-button" type="button" hidden></button>
           <button id="collaboration-expand" type="button" class="icon-button" aria-label="展开" title="展开" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="collaboration-expand-icon" d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></svg></button>
           <button type="button" id="collaboration-close" class="icon-button back-button auxiliary-close" aria-label="关闭协作" title="关闭协作"><svg class="navigation-icon auxiliary-back-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg><svg class="auxiliary-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
         </header>

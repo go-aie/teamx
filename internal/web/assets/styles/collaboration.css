@@ -11,20 +11,13 @@ button.collaboration-task:hover { background:var(--surface-hover); }
 .collaboration-text { white-space:pre-wrap; overflow-wrap:anywhere; }
 .collaboration-body select,.collaboration-body textarea { width:100%; margin:8px 0; }
 .collaboration-body pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; }
-.collaboration-related { flex:none; }
-.collaboration-related[hidden],.collaboration-links[hidden] { display:none; }
-#collaboration-related-toggle { white-space:nowrap; }
-#collaboration-related-toggle svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; transition:transform var(--motion-fast); }
-#collaboration-related-toggle[aria-expanded="true"] { background:var(--surface-hover); border-color:var(--line-strong); }
-#collaboration-related-toggle[aria-expanded="true"] svg { transform:rotate(180deg); }
+.collaboration-links[hidden] { display:none; }
 .collaboration-links { position:absolute; z-index:30; top:calc(100% - 4px); right:12px; width:360px; max-width:calc(100% - 24px); max-height:min(360px,60dvh); overflow:auto; display:grid; gap:2px; padding:6px; border:1px solid var(--line); border-radius:var(--radius-control); background:var(--surface); box-shadow:var(--shadow-menu); }
-.collaboration-links > button { justify-content:flex-start; width:100%; min-height:44px; margin:0; padding:10px 12px; border:0; background:transparent; white-space:normal; overflow-wrap:anywhere; text-align:left; font-weight:400; }
-@media(max-width:640px), (max-height:500px) and (pointer:coarse) {
- .workspace .room-header:has(.collaboration-related:not([hidden])) { height:auto; grid-template-rows:var(--workspace-header-height) 44px; row-gap:0; }
- .collaboration-related { grid-column:1 / -1; grid-row:2; justify-self:center; }
- .collaboration-links { right:8px; max-width:calc(100% - 16px); }
- .room-header:has(.collaboration-related:not([hidden])) .conversation-menu { top:calc(100% - 4px); }
-}
+#collaboration-links-title { padding:6px 12px; font-size:12px; color:var(--muted); }
+#collaboration-links-list { min-width:0; }
+#collaboration-links-list > button { display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%; min-height:44px; margin:0; padding:10px 12px; border:0; background:transparent; white-space:normal; overflow-wrap:anywhere; text-align:left; font-weight:400; }
+#collaboration-links-list > button:hover { background:var(--surface-hover); }
+#collaboration-links-list small { color:var(--muted); font-size:12px; }
 .collaboration-create { width:min(560px,calc(100vw - 24px)); max-height:90dvh; overflow:auto; }
 .collaboration-create header { display:flex; align-items:center; justify-content:space-between; gap:16px; }
 .collaboration-create-options { border-top:1px solid var(--divider); padding:12px 0 0; }
@@ -66,7 +59,14 @@ button.collaboration-task:hover { background:var(--surface-hover); }
 .collaboration-task-row .collaboration-task-worker,.collaboration-graph-node .collaboration-task-worker { pointer-events:auto; }
 .collaboration-body details > summary { cursor:pointer; padding:16px 0; }
 .collaboration-body button:focus-visible,.collaboration-overview button:focus-visible { outline:2px solid var(--text); outline-offset:2px; }
-#collaboration-attention { white-space:nowrap; font-size:12px; align-self:flex-start; margin:8px 16px; }
+#collaboration-open { position:relative; }
+#collaboration-open[data-pending]:not([data-pending=""])::after {
+ content:attr(data-pending); box-sizing:border-box; position:absolute; top:-5px; right:-5px; min-width:16px; pointer-events:none;
+ padding:0 4px; border-radius:10px; background:var(--warning); color:var(--surface);
+ box-shadow:0 0 0 2px var(--surface); font-size:11px; line-height:16px; font-weight:600;
+}
+#collaboration-attention { flex:none; color:var(--warning); font-size:12px; margin:0; padding:4px 8px; border-radius:var(--radius-control); background:color-mix(in srgb,var(--warning) 9%,transparent); }
+#collaboration-attention:hover { background:color-mix(in srgb,var(--warning) 16%,transparent); }
 
 .collaboration-task-heading { display:grid; grid-template-columns:minmax(0,1fr) fit-content(50%); align-items:start; gap:6px 16px; width:100%; }
 .collaboration-task-meta { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; min-width:0; max-width:100%; }

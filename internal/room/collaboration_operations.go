@@ -39,7 +39,8 @@ type collaborationOperationView struct {
 	NeedsHuman      bool                        `json:"needs_human"`
 	NoticeKey       string                      `json:"notice_key,omitempty"`
 	NoticeSeq       uint64                      `json:"notice_seq,omitempty"`
-	ReplyToSeq      uint64                      `json:"reply_to_seq,omitempty"` // presentation only; actions retain NoticeSeq
+	ReplyToSeq      uint64                      `json:"reply_to_seq,omitempty"`  // presentation only; actions retain NoticeSeq
+	CompanionSeq    uint64                      `json:"companion_seq,omitempty"` // optional public Lead message for a fallback
 	DisplaySeq      uint64                      `json:"display_seq,omitempty"`
 	Deferred        bool                        `json:"deferred,omitempty"`
 	WriteAvailable  bool                        `json:"write_available"` // M3b owns the action binding
@@ -314,6 +315,9 @@ func (m *roomManager) collaborationRoomOperationsLocked(id RoomIdentity, human s
 		for _, v := range out {
 			v.ReplyToSeq = collaborationNoticeAnchor(state, c.Collaboration.Definition, v.NoticeSeq)
 			v.DisplaySeq = collaborationNoticeDisplaySeq(state, c.Collaboration.Definition, v.NoticeSeq)
+			if v.Kind == "final_authorization" && v.DisplaySeq > v.NoticeSeq {
+				v.CompanionSeq = finalAuthorizationCompanion(state, c.Collaboration.Definition, v)
+			}
 			if v.DisplaySeq > 0 {
 				visible = append(visible, v)
 			}

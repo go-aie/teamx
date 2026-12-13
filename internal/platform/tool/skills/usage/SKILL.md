@@ -159,6 +159,7 @@ enabled tool capabilities and user authorization are separate prerequisites for
 an external write.
 
 
+For a new launch, omit subtask_merge_mode unless the human explicitly chooses a mode. Never infer lead_review from earlier launches or the mandatory final Lead verification.
 New Scion code collaboration defaults to subtask_merge_mode=auto with mandatory
 Review and backend integration into the dedicated Epic branch. Honor an explicit
 human choice of lead_review; saved cards and policies retain their original mode.

@@ -376,14 +376,17 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     if (message.type === "event" && ["collaboration_action_required", "collaboration_attention_fallback"].includes(message.event?.event_type)) {
       const event = document.createElement("div");
       event.id = `message-${message.seq}`;
-      event.className = "collaboration-notice";
+      event.className = "message message-history collaboration-notice";
       event.title = settingsUI.formatDate(message.created_at);
       const text = document.createElement("div");
       text.className = "message-text";
       renderMessageContent(text, message);
       const host = document.createElement("div");
       host.className = "message-interactions";
-      event.append(text, host);
+      const content = document.createElement("div");
+      content.className = "message-content";
+      content.append(text, host);
+      event.append(content);
       return event;
     }
     if (message.type === "event") {
@@ -961,18 +964,21 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
       if(entry.sourceAttached) {
         // The backend selects the real Lead reply or necessary fallback. The
         // original notice remains an internal receipt, never a synthetic member.
-        const original=messageNodes.get(entry.sourceSeq)?.element;
+        const companion=entry.companionSeq && state.messages.get(entry.companionSeq);
+        const paired=companion?.author.kind==='agent' && companion.author.id===entry.agentID && companion.author_membership_id===entry.membershipID;
+        const displaySeq=paired?entry.companionSeq:entry.sourceSeq;
+        const original=messageNodes.get(displaySeq)?.element;
         const host=original?.querySelector(".message-interactions");
         if(host && entry.noticeSeq) {
+          const anchor=paired?companion.reply_to:entry.replyToSeq || entry.noticeSeq;
           collaborationNoticeTargets.set(entry.noticeSeq,original);
-          collaborationNoticeTargets.set(entry.replyToSeq || entry.noticeSeq,original);
-          for(const message of messages) if(message.seq!==entry.sourceSeq && (message.seq===entry.noticeSeq || message.event?.event_type==="collaboration_attention_fallback" && (message.event.source_seq===entry.noticeSeq || message.event.related_seqs?.includes(entry.noticeSeq)))) {
+          collaborationNoticeTargets.set(anchor,original);
+          for(const message of messages) if(message.seq!==displaySeq && (message.seq===entry.noticeSeq || message.event?.event_type==="collaboration_attention_fallback" && (message.seq===entry.sourceSeq || message.event.source_seq===entry.noticeSeq || message.event.related_seqs?.includes(entry.noticeSeq)))) {
             messageNodes.get(message.seq).element.hidden=true;
             collaborationNoticeTargets.set(message.seq,original);
           }
-          refreshReferences(entry.replyToSeq || entry.noticeSeq);
+          refreshReferences(anchor);
         }
-        if(host && state.messages.get(entry.sourceSeq)?.event?.event_type==="collaboration_action_required" && entry.kind==='final_authorization')original.querySelector(".message-text").hidden=true;
         if(host)hosts.set(entry.id,host);
         continue;
       }

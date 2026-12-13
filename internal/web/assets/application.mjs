@@ -131,6 +131,7 @@ export async function createApp(overrides = {}) {
     if (filesUI.isOpen) layers.push({id:filesUI.navigationID, close:filesUI.back});
     if (calendarUI.visible?.()) layers.push({id:calendarUI.navigationID, close:calendarUI.back});
     if (environmentUI.isOpen) layers.push({id:"environment", close:environmentUI.back});
+    if (collaborationUI.relatedOpen) layers.push({id:"collaboration-links",close:collaborationUI.closeRelated});
     if (!$("conversation-menu").hidden) layers.push({id:"conversation-menu", close:conversationToolsUI.close});
     if ($("compose-menu").open) layers.push({id:"compose-menu", close:conversationUI.closeComposerMenu});
     if (!$("conversation-filter-menu").hidden) layers.push({ id:"conversation-filter", close:roomsUI.closeFilterMenu });
@@ -706,7 +707,7 @@ export async function createApp(overrides = {}) {
   }
   const observeChat = () => {
     if (chatReadable()) {
-      for (const topic of ["members", "messages", "human_read", "interactions"]) resources[topic].invalidate();
+      for (const topic of ["members", "messages", "human_read", "interactions", "collaboration"]) resources[topic].invalidate();
     }
     conversationUI.composerState();
   };
@@ -788,7 +789,7 @@ export async function createApp(overrides = {}) {
   const repositoryCardTopic = platformSettings.repositoryAuthorizationKey || "repository-card";
   register(`authorization:${repositoryCardTopic}`,options=>repositoryCards?.read(options),()=>active() && chatReadable() && !!repositoryCards?.pending(),roomScope);
   function refreshDetails() {
-    for (const topic of ["activity", "inbox", "policy"])
+    for (const topic of ["activity", "inbox", "policy", "collaboration"])
       if (resources[topic]) void resources[topic].refresh().catch(() => {});
     void resources.interactions.refresh().catch(() => {});
   }

@@ -105,11 +105,16 @@
 .collaboration-operation-card { min-width: 0; overflow-wrap: anywhere; }
 .collaboration-operation-card h3 { margin: 0 0 8px; font-size: 14px; }
 .collaboration-operation-card p { white-space: pre-wrap; }
-.collaboration-operation-card .collaboration-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .collaboration-operation-links .collaboration-actions { display: flex; flex-wrap: wrap; gap: 8px 16px; }
-.collaboration-notice { margin: 10px 20px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; overflow-wrap: anywhere; }
-.collaboration-notice + .collaboration-notice { margin-top: 0; }
+.collaboration-notice { min-width:0; overflow-wrap:anywhere; }
+.collaboration-notice::before { content:""; flex:0 0 32px; }
+.collaboration-notice .message-content { min-width:0; }
+.message-interactions .collaboration-operation-card { margin:0; }
+.collaboration-operation-card .collaboration-actions { padding:0; border:0; gap:4px 12px; }
+.collaboration-operation-card .collaboration-actions a { margin:0; padding-inline:0; color:var(--accent); }
+.collaboration-operation-card .platform-connect-actions { gap:4px 8px; }
+.collaboration-operation-card .platform-connect-actions button { max-width:100%; overflow-wrap:anywhere; white-space:normal; margin:0; }
+.collaboration-operation-card > [role=status]:empty { display:none; }
 .collaboration-operation-card > p { margin: 6px 0 10px; }
 .collaboration-operation-card > details { margin-top: 10px; color: var(--text-secondary); }
 .collaboration-operation-card > details > summary { cursor: pointer; width: fit-content; color: var(--accent); font-size: 12px; }
-@media (max-width: 600px) { .collaboration-notice { margin: 8px; padding: 12px; } }

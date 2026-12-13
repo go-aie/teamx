@@ -109,6 +109,9 @@ func (m *roomManager) serveRoomsCatalog(w http.ResponseWriter, r *http.Request) 
 		}
 		if saved.Collaboration != nil && base.Status == "ready" {
 			if control, readErr := m.loadCollaborationControl(base.RoomIdentity); readErr == nil {
+				if summary.Collaboration != nil {
+					summary.Collaboration.ControlStatus = control.catalogStatus()
+				}
 				for _, receipt := range control.Receipts {
 					if receipt.Deletion != nil {
 						v := deletionView(*receipt.Deletion, control, roomIndexEntry{roomSummary: base.roomSummary})
@@ -126,4 +129,22 @@ func (m *roomManager) serveRoomsCatalog(w http.ResponseWriter, r *http.Request) 
 		response.WriteError = err.Error()
 	}
 	_ = json.NewEncoder(w).Encode(response)
+}
+
+// This describes dispatch controls only. Delivery requires the full progress view.
+func (c collaborationControl) catalogStatus() string {
+	switch {
+	case c.Pending != "":
+		return "pending"
+	case c.Ended:
+		return "ended"
+	case c.Paused:
+		return "paused"
+	case c.DispatchPaused:
+		return "dispatch_paused"
+	case c.DispatchEnabled:
+		return "dispatch_enabled"
+	default:
+		return "dispatch_disabled"
+	}
 }

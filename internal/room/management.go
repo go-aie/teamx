@@ -61,8 +61,9 @@ type roomSummary struct {
 
 // Runtime observations belong only to the HTTP catalog, never rooms.json.
 type collaborationSummary struct {
-	Source RoomIdentity    `json:"source"`
-	Root   taskapi.TaskRef `json:"root"`
+	ControlStatus string          `json:"control_status,omitempty"`
+	Source        RoomIdentity    `json:"source"`
+	Root          taskapi.TaskRef `json:"root"`
 }
 type roomRuntimeSummary struct {
 	Deletion      *collaborationDeletionView `json:"deletion,omitempty"`

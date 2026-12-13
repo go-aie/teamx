@@ -172,7 +172,7 @@ export function matchesFilter(p,filter,{operator,operations=[]}={}) {
  const pending=p?.questions?.some(q=>!q.answered);
  if(filter==='questions')return !!pending;
  const attention=p?.next?.owner==='operator' || p?.reasons?.some(r=>r.impact==='needs_attention'||r.impact==='blocks_acceptance') || p?.stage==='unknown';
- return filter==='attention' ? !!(pending||attention) : !!attention;
+ return filter==='attention' ? !!(pending||attention||operations.some(o=>o.assignment_id===p?.assignment_id&&o.needs_human&&o.human_id===operator)) : !!attention;
 }
 export function summaryLabel(progress) {
  if(!progress)return '任务状态待同步';

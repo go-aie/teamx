@@ -48,7 +48,7 @@ test('collaboration notices are role-free cards with structured mentions and an 
  const api=fixture();const msg={seq:1,type:'event',author:{kind:'system',id:'collaboration'},text:'@tester 需要你授权本次协作合入 main',mentions:[{start:0,end:7,kind:'human',id:'tester'}],created_at:due.created_at,event:{event_type:'collaboration_action_required',operation_id:'original-notice',result_ref:'assignment:original'}};
  api.hook=path=>path==='/v1/read'?{messages:[msg],snapshot_seq:1,cleared_through:0,has_more:false}:undefined;
  const ui=await launch(api),el=ui.el('messages').children.find(n=>n.id==='message-1');
- assert.equal(el.className,'collaboration-notice');assert.equal(el.children.length,2);
- assert.equal(el.children[0].className,'message-text');assert.equal(el.children[1].className,'message-interactions');
+ assert.match(el.className,/collaboration-notice/);assert.equal(el.children[0].className,'message-content');
+ assert.equal(el.children[0].children[0].className,'message-text');assert.equal(el.children[0].children[1].className,'message-interactions');
  assert.equal(el.querySelectorAll('button').length,0);assert.deepEqual(msg.mentions,[{start:0,end:7,kind:'human',id:'tester'}]);
 });

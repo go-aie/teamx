@@ -106,30 +106,7 @@ func TestCollaborationStartupGuidanceAndNavigationBrowser(t *testing.T) {
 		var card collaborationStartup
 		if recorder.Code == 200 && json.Unmarshal(recorder.Body.Bytes(), &card) == nil && card.Status == "completed" {
 			target := card.Launch.Room.RoomIdentity
-			m.mu.Lock()
-			loop := m.collaborationDispatchers[target]
-			if loop != nil {
-				loop.cancel()
-			}
-			m.mu.Unlock()
-			if loop != nil {
-				<-loop.done
-			}
-			m.mu.Lock()
-			journal, err := m.loadCollaborationJournal(target)
-			m.mu.Unlock()
-			if err == nil && len(journal.Assignments) == 0 {
-				_, err = m.changeCollaborationMember(collaborationMemberRequest{RoomIdentity: target, ServiceEpoch: m.epoch, Caller: humanCaller, OperationID: "browser-worker-prepare", ExpectedRevision: journal.Revision, Task: card.Selection.Integration, Preset: collaborationWorkerID}, "prepare")
-			}
-			m.mu.Lock()
-			journal, readErr := m.loadCollaborationJournal(target)
-			m.mu.Unlock()
-			if err == nil && readErr == nil && len(journal.Assignments) == 1 {
-				_, err = m.startCollaborationExecution(collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: target, ServiceEpoch: m.epoch}, Caller: humanCaller, AssignmentID: journal.Assignments[0].ID, OperationID: "browser-worker-start", ExpectedRevision: journal.Revision})
-			}
-			if err != nil || readErr != nil {
-				t.Errorf("controlled worker activation: %v %v", err, readErr)
-			}
+			activateBrowserWorker(t, m, target, card.Selection)
 		}
 		for k, values := range recorder.Header() {
 			w.Header()[k] = values
@@ -153,5 +130,33 @@ func TestCollaborationStartupGuidanceAndNavigationBrowser(t *testing.T) {
 	after, _ := source.store.LoadRoom()
 	if before.LatestSeq != after.LatestSeq {
 		t.Fatal("startup posted a separate message to the source conversation")
+	}
+}
+
+func activateBrowserWorker(t *testing.T, m *roomManager, target RoomIdentity, selection collaborationSelection) {
+	t.Helper()
+	m.mu.Lock()
+	loop := m.collaborationDispatchers[target]
+	if loop != nil {
+		loop.cancel()
+	}
+	m.mu.Unlock()
+	if loop != nil {
+		<-loop.done
+	}
+	m.mu.Lock()
+	journal, err := m.loadCollaborationJournal(target)
+	m.mu.Unlock()
+	if err == nil && len(journal.Assignments) == 0 {
+		_, err = m.changeCollaborationMember(collaborationMemberRequest{RoomIdentity: target, ServiceEpoch: m.epoch, Caller: humanCaller, OperationID: "browser-worker-prepare", ExpectedRevision: journal.Revision, Task: selection.Integration, Preset: collaborationWorkerID}, "prepare")
+	}
+	m.mu.Lock()
+	journal, readErr := m.loadCollaborationJournal(target)
+	m.mu.Unlock()
+	if err == nil && readErr == nil && len(journal.Assignments) == 1 {
+		_, err = m.startCollaborationExecution(collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: target, ServiceEpoch: m.epoch}, Caller: humanCaller, AssignmentID: journal.Assignments[0].ID, OperationID: "browser-worker-start", ExpectedRevision: journal.Revision})
+	}
+	if err != nil || readErr != nil {
+		t.Errorf("controlled worker activation: %v %v", err, readErr)
 	}
 }

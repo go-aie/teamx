@@ -34,7 +34,6 @@ const fs=require('node:fs');
    await page.locator('#collaboration-list-view').click();
   }
   if(phase==='question'){
-   await page.locator('#collaboration-close').click();
    await page.locator('#collaboration-attention').click();
    await page.locator('#collaboration-questions').getByText(question,{exact:true}).waitFor();
    await page.locator('#collaboration-questions textarea').fill('Return BETA in uppercase.');

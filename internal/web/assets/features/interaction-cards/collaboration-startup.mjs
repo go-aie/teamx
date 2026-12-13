@@ -9,7 +9,7 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
  const title=node('h3','开始协作开发'),summary=node('p'),flow=node('p'),permission=node('p'),blocker=node('p');blocker.setAttribute('role','status');
  const mergeOptions=node('fieldset');mergeOptions.className='collaboration-startup-merge';mergeOptions.append(node('legend','子任务合入方式'));
  const mergeInputs=[];
- for(const [value,label,hint] of [['auto','自动合入（默认）','子任务完成后直接合入 Epic'],['lead_review','评审后合入','Lead 评审通过后合入 Epic']]){
+ for(const [value,label,hint] of [['auto','自动合入','子任务完成后直接合入 Epic'],['lead_review','评审后合入','Lead 评审通过后合入 Epic']]){
   const row=node('label'),input=node('input'),copy=node('span');input.type='radio';input.name=`${(initial.data||initial).operation_id}-subtask-merge-mode`;input.value=value;
   copy.append(node('span',label),node('small',hint));row.append(input,copy);mergeOptions.append(row);mergeInputs.push(input);
  }
@@ -44,7 +44,7 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   op=view.data||view;
   if(version!==op.version){
    version=op.version;mode.value=op.selection.delivery_mode||'code';target.value=op.selection.target_branch||op.selection.code_policy?.target?.name||'';parallel.value=String(op.selection.max_parallel_workers||3);
-   const mergeMode=op.schema===1?'lead_review':op.selection.subtask_merge_mode||op.selection.code_policy?.subtask_merge_mode||(mode.value!=='code'?'lead_review':'');
+   const mergeMode=op.schema===1?'lead_review':op.selection.subtask_merge_mode||op.selection.code_policy?.subtask_merge_mode||(mode.value!=='code'?'auto':'');
    for(const input of mergeInputs)input.checked=input.value===mergeMode;
    integration.replaceChildren();const empty=node('option','请选择最终集成和验证任务');empty.value='';integration.append(empty);
    for(const t of op.tasks||[]){if(t.kind==='epic')continue;const o=node('option',`#${t.ref.native_id} ${t.title}`);o.value=t.ref.native_id;integration.append(o);}

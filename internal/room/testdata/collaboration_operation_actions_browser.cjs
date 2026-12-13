@@ -6,7 +6,7 @@ const fs=require('node:fs');
  const errors=[],writes=[];
  try {
  const page=await browser.newPage({viewport:{width:f.width,height:1000}});page.setDefaultTimeout(15000);
- const capture=async()=>{if(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR){fs.mkdirSync(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR,{recursive:true});await page.screenshot({path:process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR+`/authorization-${f.presentation}-${f.width}.png`});}};
+ const capture=async(stage='result')=>{if(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR){fs.mkdirSync(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR,{recursive:true});await page.screenshot({path:process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR+`/authorization-${f.presentation}-${f.width}-${stage}.png`});}};
  page.on('pageerror',e=>errors.push(e.message));
  page.on('request',r=>{if(new URL(r.url()).pathname.endsWith('/v1/collaboration/operation'))writes.push(r.postDataJSON());});
  await page.goto(endpoint);
@@ -33,6 +33,24 @@ const fs=require('node:fs');
   assert.doesNotMatch(await notice.locator('.author').innerText(),/协作通知/);
  } else assert.equal(await notice.locator('.avatar,.author,.reply-button').count(),0);
  if(f.host_seq!==f.notice_seq)await page.locator(`#message-${f.notice_seq}`).waitFor({state:'hidden'});
+ assert.equal(await card.evaluate(n=>n.classList.contains('platform-connect-interaction')&&!!n.closest('.message-content')),true);
+ assert.equal(await card.locator('button.primary').count(),1);
+ assert.equal(await card.evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
+ await page.waitForFunction(()=>Number(document.querySelector('#collaboration-open').dataset.pending)>0);
+ const count=Number(await page.locator('#collaboration-open').getAttribute('data-pending'));
+ assert.match(await page.locator('#conversation-open-collaboration').getAttribute('aria-label'),new RegExp(count+" 项待处理"));
+ await capture('before');
+ if(f.width<=640){
+  await page.locator('#room-menu-label').click();
+  await page.locator('#conversation-open-collaboration').click();
+ }else await page.locator('#collaboration-open').click();
+ await page.locator('#collaboration-attention').waitFor();
+ await page.locator('#collaboration-attention').click();
+ if(count===1){
+  await page.locator('#collaboration-detail').waitFor();
+  await page.locator('#collaboration-back').click();
+ }
+ await page.locator('#collaboration-close').click();
  assert.equal(await card.locator('details').getAttribute('open'),null);
  assert.match(await card.innerText(),/授权范围：本次协作合入 main/);
  await card.getByRole('button',{name:'暂不授权',exact:true}).click();
@@ -45,6 +63,7 @@ const fs=require('node:fs');
  await card.getByText(/#2 · 已授权/).waitFor().catch(async e=>{console.log('AUTHORIZE DEBUG',await card.innerText(),JSON.stringify(writes));throw e;});
  assert.doesNotMatch(await card.innerText(),/通知尚未发布|当前事项正在同步/);
  assert.equal(await card.getByRole('button',{name:/授权本次协作合入/}).isDisabled(),true);
+ await page.waitForFunction(count=>Number(document.querySelector('#collaboration-open').dataset.pending)<count,count);
  assert.equal(writes.length,2);assert.equal(writes[0].action,'defer');assert.equal(writes[1].action,'authorize_final');assert.equal(writes[1].notice_seq,f.notice_seq);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  await capture();

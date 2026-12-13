@@ -40,8 +40,8 @@ const fs=require('node:fs');
    }
    await card.getByRole('heading',{name:'协作已启动',exact:true}).waitFor();
    assert.equal(await card.evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
-   const related=page.locator('#collaboration-related-toggle'),links=page.locator('#collaboration-links');
-   assert.match(await related.innerText(),/关联协作 · [1-9]/);
+   const related=page.locator(width<640?'#conversation-open-collaboration':'#collaboration-open'),links=page.locator('#collaboration-links');
+   assert.match(await related.getAttribute('aria-label'),/关联协作（[1-9]/);
    assert.equal(await links.isVisible(),false);
    assert.equal(await page.locator('#timeline #collaboration-links').count(),0);
    // The fixture has short history. Reveal only the control for a visual size
@@ -54,12 +54,13 @@ const fs=require('node:fs');
    const loadingBox=await history.boundingBox();assert.equal(loadingBox.width,historyBox.width);assert.equal(loadingBox.height,historyBox.height);
    await history.evaluate(n=>{n.disabled=false;n.textContent='加载更早消息';});
    await shot('history-'+width);await history.evaluate(n=>{n.hidden=true;});
+   if(width<640)await page.locator('#room-menu-label').click();
    await related.click();assert.equal(await links.isVisible(),true);
    const bounds=await links.boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=width);
    assert.equal(await links.evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
    if(width<640){const title=await page.locator('#room-heading').boundingBox();assert.ok(Math.abs(title.x+title.width/2-width/2)<2);}
    await shot('related-'+width);await page.keyboard.press('Escape');
-   assert.equal(await links.isVisible(),false);assert.equal(await related.evaluate(n=>document.activeElement===n),true);
+   assert.equal(await links.isVisible(),false);assert.equal(await (width<640?page.locator('#room-menu-label'):related).evaluate(n=>document.activeElement===n),true);
    const before=writes.length;
    await card.getByRole('button',{name:'进入协作',exact:true}).click();
    try{await page.waitForFunction(instance=>document.querySelector('.room-choice[aria-current="true"]')?.parentElement.dataset.roomKey.includes(instance),target.room_instance);}catch(error){
@@ -77,7 +78,7 @@ const fs=require('node:fs');
   // Long names remain readable in the disclosure and use the same exact target.
   longNames=true;await page.goto(endpoint);await page.locator('#app-loading').waitFor({state:'hidden'});
   await page.locator(`[data-room-key*='${fixture.room.room_instance}'] .room-choice`).click();
-  await page.locator('#collaboration-related-toggle').click();
+  await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();
   const linked=page.locator('#collaboration-links button').filter({hasText:'【新协作测试 7】'});await linked.waitFor();
   assert.equal(await page.locator('#collaboration-links').evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
   await shot('related-long-320');await linked.click();

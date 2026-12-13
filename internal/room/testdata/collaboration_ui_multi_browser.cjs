@@ -12,7 +12,7 @@ const conversation=require('./collaboration_browser_launch.cjs');
   const screenshots=process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR;
   async function shot(name){if(screenshots){fs.mkdirSync(screenshots,{recursive:true});await page.screenshot({path:screenshots+'/'+name+'.png'});}}
   await page.addInitScript(()=>{window.observedUpdates=[];const Original=window.EventSource;window.EventSource=class extends Original{constructor(...args){super(...args);for(const kind of ['hello','invalidate','resync'])this.addEventListener(kind,e=>{window.observedUpdates.push(JSON.parse(e.data));if(window.observedUpdates.length>100)window.observedUpdates.shift();});}}});
-  async function openCollaboration(expectedTask=false){await page.waitForFunction(task=>{const b=document.querySelector('#collaboration-open');return b&&!b.disabled&&(!task||b.getAttribute('aria-label')==='协作');},expectedTask);if(page.viewportSize().width<=640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}else await page.locator('#collaboration-open').click();}
+  async function openCollaboration(expectedTask=false){await page.waitForFunction(task=>{const b=document.querySelector('#collaboration-open');return b&&!b.disabled&&(!task||b.getAttribute('aria-controls')==='collaboration-page');},expectedTask);if(page.viewportSize().width<=640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}else await page.locator('#collaboration-open').click();}
   await conversation.sourceEntry(page,endpoint,fixture);
   const launched=fixture.launched;
   await conversation.enter(page,launched);
@@ -36,7 +36,7 @@ const conversation=require('./collaboration_browser_launch.cjs');
 
   // Both the main header and task list use actual published questions. With
   // the lead paused, one click opens the original source and a second answers.
-  await page.locator('#collaboration-close').click();await page.locator('#collaboration-attention').click();
+  await page.locator('#collaboration-attention').click();
   await page.locator('#collaboration-questions').getByText('权限不足时，隐藏按钮还是保留并提示？',{exact:true}).waitFor().catch(async e=>{await shot('question-failure');console.log('QUESTION_UI',await page.locator('#collaboration-page').innerText(),'QUESTION_VIEW',JSON.stringify((await view()).questions));throw e;});
   const answer=page.locator('#collaboration-questions textarea');await answer.fill('保留按钮并提示');
   await page.waitForFunction(()=>{const b=document.querySelector('#collaboration-questions button');return b&&!b.disabled});await answer.focus();await page.keyboard.press('Tab');assert.match(await page.evaluate(()=>document.activeElement.textContent),/保存并返回/);
@@ -165,7 +165,7 @@ const conversation=require('./collaboration_browser_launch.cjs');
     });
     await sample.goto(endpoint);await sample.locator('#app-loading').waitFor({state:'hidden'});
     await sample.locator(`[data-room-key*='${base.room_instance}'] .room-choice`).click();
-    await sample.waitForFunction(()=>document.querySelector('#collaboration-open')?.getAttribute('aria-label')==='协作');
+    await sample.waitForFunction(()=>document.querySelector('#collaboration-open')?.getAttribute('aria-controls')==='collaboration-page');
     await sample.locator('#collaboration-open').click();
     await sample.locator('#collaboration-task-4').getByText(contrast,{exact:false}).waitFor();
     assert.match(await sample.locator('#collaboration-final').textContent(),/尚未完成/);assert.equal(await sample.locator('#collaboration-delivery-open').isVisible(),false);if(contrast==='stale')assert.equal(await sample.locator('#collaboration-source-warning').isVisible(),true);

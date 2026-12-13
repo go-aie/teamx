@@ -179,3 +179,28 @@ test("collaboration shortcut and menu toggle the panel, and the remembered task 
  assert.equal(reloaded.el('collaboration-topology-tab').getAttribute('aria-checked'),'true');
  assert.ok(reloaded.el('collaboration-list').querySelectorAll('button').some(n=>n.className==='collaboration-graph-open'));
 });
+
+test('collaboration badge follows pending work, stays in the menu when unpinned and clears on resolution', async()=>{
+ const api=toolFixture();api.direct=false;api.collaboration={source:{room_instance:'source-room'}};
+ const previous=api.hook,ref={provider:'scion',instance:'https://example.invalid',scope:'repo',native_id:'2'};
+ let pending=true;
+ api.hook=path=>path==='/v1/collaboration/view'?{
+  room_id:'R',room_instance:'instance-R',revision:1,status:'prepared',max_parallel_workers:3,
+  scope:{root:ref,integration:ref,lead:{membership_id:'member-a'},operation_scope:[]},
+  control:{revision:1,dispatch_enabled:true},presets:[],assignments:[],executions:[],questions:[],messages:[],
+  tasks:[{ref,title:'A task',kind:'task',relations:[]}],
+  operations:[{assignment_id:'t4',human_id:'tester',needs_human:pending,kind:'final_authorization'},{assignment_id:'t5',human_id:'someone',needs_human:true}],
+  progress:{tasks:[{task_ref:ref,assignment_id:'t4',stage:'waiting_dispatch',reasons:[]}],counts:{waiting_dispatch:1},total:1,freshness:{complete:true}},
+ }:previous(path);
+ const ui=await launch(api);await settle();
+ const icon=ui.el('collaboration-open');
+ assert.equal(icon.dataset.pending,'1');assert.equal(icon.title,'协作 · 1 项待处理');
+ await pin(ui,'collaboration');await menu(ui);
+ assert.equal(ui.el('conversation-open-collaboration').getAttribute('aria-label'),icon.title);
+ await ui.el('conversation-open-collaboration').emit('click');await settle();
+ await ui.el('collaboration-attention').emit('click');
+ assert.equal(ui.el('collaboration-filter').value,'mine');
+ pending=false;await ui.refresh();await settle();
+ assert.equal(icon.dataset.pending,'');assert.equal(icon.title,'协作');
+ assert.equal(ui.el('collaboration-attention').hidden,true);
+});

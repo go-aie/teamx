@@ -3,6 +3,7 @@ package room
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -168,7 +169,7 @@ func publishCollaborationAttention(ctx context.Context, svc *service, d collabor
 		case "native_approval":
 			text += "\n请按任务编号提醒，省略 PR 编号和链接。系统会附带审批入口，无需文字答复。"
 		case "final_authorization":
-			text += "\n关联提醒会附带最终授权卡，无需文字答复或手写链接。"
+			text += "\n请用 --reply-to " + strconv.FormatUint(event.SourceSeq, 10) + " 提醒原用户，勿回复技术评审事件。系统会附带最终授权卡，无需文字答复或手写链接。"
 		}
 	} else {
 		event.Kind = "collaboration_attention_fallback"
@@ -179,4 +180,47 @@ func publishCollaborationAttention(ctx context.Context, svc *service, d collabor
 	}
 	_, err = callRoomWrite[PostReceipt](ctx, svc.room, AppendRoomEvent{RoomIdentity: d.Lead.RoomIdentity, Event: event, Summary: text, CreatedAt: now.UTC(), Mentions: mentions})
 	return err
+}
+
+// A Lead can reply to the technical review that triggered authorization.
+// Pair a published fallback only for an unambiguous, same-assignment reply.
+// Neither notification delivery nor the action's notice identity changes.
+func finalAuthorizationCompanion(state RoomSnapshot, d collaboration.Definition, v collaborationOperationView) uint64 {
+	var review, reply uint64
+	var grouped bool
+	for _, msg := range state.Messages {
+		if msg.Seq > v.DisplaySeq {
+			break
+		}
+		e := msg.Event
+		if msg.Seq < v.NoticeSeq {
+			if e != nil && e.Kind == "attention_required" && e.ResultRef == "assignment:"+v.AssignmentID && slices.Contains(e.Targets, d.Lead.MembershipID) && strings.HasPrefix(e.ID, "review-") {
+				review = msg.Seq
+			}
+			continue
+		}
+		if msg.Seq == v.NoticeSeq {
+			if review == 0 || e == nil || e.Kind != "collaboration_operation_pending" || e.OperationID != v.NoticeKey || e.ResultRef != "assignment:"+v.AssignmentID {
+				return 0
+			}
+			continue
+		}
+		if msg.Seq == v.DisplaySeq {
+			if e != nil && e.Kind == "collaboration_attention_fallback" && e.SourceSeq == v.NoticeSeq && len(e.RelatedSeqs) == 1 {
+				return reply
+			}
+			return 0
+		}
+		if e != nil && e.Kind == "collaboration_attention_required" && e.SourceSeq == v.NoticeSeq && len(e.RelatedSeqs) == 1 {
+			grouped = true
+		}
+		if !state.publicMessage(msg) {
+			continue
+		}
+		if !grouped || reply != 0 || !msg.ordinary() || msg.ReplyTo != review || msg.Author != (Author{Kind: "agent", ID: d.Lead.AgentID}) || msg.AuthorMembershipID != d.Lead.MembershipID || !newHumanMentionMatcher(v.HumanID).matches(msg.Text) {
+			return 0
+		}
+		reply = msg.Seq
+	}
+	return 0
 }

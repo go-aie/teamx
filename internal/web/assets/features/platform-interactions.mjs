@@ -128,7 +128,7 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
       if(!valid)invalid=true;
       return valid && view.sourceAuthor.id===state.operator;
     });
-    const hosts=conversationUI.renderInteractionMessages(views.map(({id,agentID,membershipID,sourceSeq,noticeSeq,replyToSeq,createdAt,message,sourceAttached})=>({id,agentID,membershipID,sourceSeq,noticeSeq,replyToSeq,createdAt,message,sourceAttached})));
+    const hosts=conversationUI.renderInteractionMessages(views.map(({id,agentID,membershipID,sourceSeq,noticeSeq,replyToSeq,createdAt,message,sourceAttached,companionSeq})=>({id,agentID,membershipID,sourceSeq,noticeSeq,replyToSeq,createdAt,message,sourceAttached,companionSeq})));
     const mounted=connectionHost && views.filter(v=>v.provider===connectionHost.provider && v.data.target_available && (!connectionHost.platformID || v.data.platform_id===connectionHost.platformID)).sort((a,b)=>Date.parse(a.createdAt)-Date.parse(b.createdAt)).at(-1);
     for(const view of views) {
       const op=view.data,host=mounted?.id===view.id ? connectionHost.element : hosts.get(view.id);

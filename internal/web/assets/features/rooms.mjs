@@ -530,15 +530,19 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     }
   }
 
-  function startSelection(room) {
+  function canStartSelection(room) {
     if (!state.catalogConnected || state.catalog.busy) return false;
+    return !!room.service && room.runtime_status === "ready" || !(state.management || state.managementSending || room.busy);
+  }
+
+  function startSelection(room) {
+    if (!canStartSelection(room)) return false;
     if (room.service && room.runtime_status === "ready") {
       if (state.management && state.management.kind !== "delete") {
         state.management.selectOnComplete = false; saveManagement();
       }
       selectRoom(room); runtime.enterRoom(); return true;
     }
-    if (state.management || state.managementSending || room.busy) return false;
     if (!room.service && /^directory_/.test(room.runtime_error || "")) {
       selectRoom(room); runtime.enterRoom(); void refresh(); return true;
     }
@@ -947,6 +951,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     get renameTarget() { return renameTarget; },
     reconcileManagement,
     selectRoom,
+    canStartSelection,
     startSelection,
     openRoomLink,
     restoreRoomLink,
