@@ -46,8 +46,7 @@ export function createTopology({document,window,onSelect,onOpenWorker,nodeID}) {
     b.addEventListener('keydown',()=>{moved=false;});open.addEventListener('click',e=>{if(moved){e.preventDefault();return;}selected=b.dataset.taskKey;remember();onSelect(b.taskRef);});content.append(b);
    }
    b.taskRef=n.task.ref;b.dataset.stage=n.progress?.stage||'unknown';b.dataset.dimmed=String(!matchesFilter(n.progress,host.dataset.filter,filterContext));b.dataset.selected=String(selected===n.key);b.dataset.tone=taskVisual(n.progress).tone;
-   // Keep the slot center and edges fixed as the card grows or shrinks.
-   b.style.cssText=`left:${n.x}px;top:${n.y+n.height/2}px;width:${n.width}px`;
+   b.style.cssText=`left:${n.x}px;top:${n.y}px;width:${n.width}px;height:${n.height}px`;
    const {open,name,meta,notes}=b.card;
    open.setAttribute('aria-pressed',String(selected===n.key));
    const fullTitle=`#${n.task.ref.native_id}\u00a0${n.task.title||`任务 #${n.task.ref.native_id}`}`;name.textContent=fullTitle;name.title=fullTitle;
@@ -94,7 +93,7 @@ export function createTopology({document,window,onSelect,onOpenWorker,nodeID}) {
    headingTitle.textContent=graph.root?.title||'任务依赖';
    draw();apply();return;
   }
-  structureSignature=nextStructure;pointers.clear();gesture={};graph=nextGraph;layout=layoutGraph(graph,{height:156});host.replaceChildren();canvas=null;
+  structureSignature=nextStructure;pointers.clear();gesture={};graph=nextGraph;layout=layoutGraph(graph,{height:108,gapY:32});host.replaceChildren();canvas=null;
 
   const heading=el('div',undefined,'collaboration-graph-heading'),title=el('h3',graph.root?.title||'任务依赖');
   headingTitle=title;

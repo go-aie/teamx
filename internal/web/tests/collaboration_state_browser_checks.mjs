@@ -100,7 +100,7 @@ export async function checkCollaborationStates({page,api,refresh,name,output,wid
     await page.locator('#collaboration-tasks-tab').focus();
     await page.getByRole('button',{name:'适应视图',exact:true}).click();
   }
-  // Status, long text and current member names preserve focus while notes expand the affected card.
+  // Status, long text and current member names preserve focus and card dimensions as notes appear.
   await graphNode(15).evaluate(n=>{window.stableTaskNode=n;window.stableTaskIcon=n.querySelector('.collaboration-state-icon');window.stableTaskViewport=n.closest('.collaboration-graph-viewport');});
   await page.locator('#graph-collaboration-task-15-open').evaluate(n=>n.focus({preventScroll:true}));
   const currentWorker=api.members.find(m=>m.membership_id===api.view.assignments[0].worker.membership_id),originalWorkerName=currentWorker.agent_name;
@@ -109,10 +109,14 @@ export async function checkCollaborationStates({page,api,refresh,name,output,wid
   api.view.tasks[3].title+='：这是更新后需要保留完整内容供详情查看的很长任务标题'.repeat(4);
   states[3].reasons=[{code:'human_answer_pending'},{code:'dependency_outside_scope'}];
   await refresh();
-  const expanded=await positions();
-  assert.deepEqual(expanded.map(n=>n.slice(0,4)),before.map(n=>n.slice(0,4)));
+  assert.deepEqual(await positions(),before);
   assert.deepEqual(await paths(),initialPaths);
-  assert.ok(expanded[3][4]>before[3][4]);
+  await checkMeta('.collaboration-graph-node');
+  assert.ok(await graphNode(15).evaluate(n=>{
+    const stage=n.querySelector('.collaboration-stage'),worker=n.querySelector('.collaboration-task-worker');
+    const a=stage.getBoundingClientRect(),b=worker.getBoundingClientRect();
+    return a.left<b.left&&a.right<=b.left&&a.top>=b.top&&a.bottom<=b.bottom&&n.querySelector('.collaboration-graph-notes').textContent.length>0;
+  }));
   assert.ok(await graphNode(15).evaluate(n=>n.scrollHeight<=n.clientHeight));
   await checkArrows();
   assert.equal(await page.locator('.collaboration-graph-node .collaboration-code-handler').count(),0);
@@ -127,6 +131,7 @@ export async function checkCollaborationStates({page,api,refresh,name,output,wid
   assert.deepEqual(await positions(),before,'state refresh preserves task positions');
   assert.deepEqual(await paths(),initialPaths);
   states[0].freshness={stale:false};states[3].stage='unknown';states[3].reasons=[{code:'execution_error'}];states[4].stage='awaiting_acceptance';await refresh();
+  assert.deepEqual(await positions(),before,'removing the worker preserves card bounds');
   const graphDanger=await surface(graphNode(15)),graphAttention=await surface(graphNode(16));
   assert.equal(graphDanger.tone,'danger');assert.equal(graphAttention.tone,'attention');
   assert.notEqual(graphDanger.background,graphAttention.background);
