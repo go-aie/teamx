@@ -314,6 +314,26 @@ func (x *computerMembers) desired(id MemberIdentity, dir string, images bool) (c
 	// Keep the original AIO serialization and digest, including for explicit aio.
 	return computerCapability{Enabled: true, ComputerID: x.connection.owner.ComputerID, Provider: c.Provider, InstanceID: c.InstanceID, ContractDigest: c.ContractDigest, Images: images}, nil
 }
+
+var (
+	errComputerRotation       = computer.Fail(computer.ContractMismatch, "Computer capability requires settled Session rotation")
+	errComputerCatalogChanged = computer.Fail(computer.ContractMismatch, "Computer tool catalog changed; settled Session rotation required")
+)
+
+// Only the tool catalog may change. Device, grant, settings, access and model
+// capabilities must still match the saved generation.
+func (x *computerMembers) catalogChanged(frozen, desired computerCapability) bool {
+	if !frozen.Enabled || frozen.Target != "local" || frozen.Access == "" || frozen.ContractDigest == desired.ContractDigest {
+		return false
+	}
+	desired.ContractDigest = frozen.ContractDigest
+	if frozen != desired || frozen.ContractDigest == "" || !validContentDigest(frozen.ContractDigest) {
+		return false
+	}
+	old, err := x.catalog(frozen)
+	return err == nil && old.Provider == frozen.Provider && old.Digest == frozen.ContractDigest
+}
+
 func (x *computerMembers) prepare(ctx context.Context, opts SessionOptions, generation string, images, recover bool) (computerCapability, error) {
 	return x.prepareModel(ctx, opts, generation, images, recover, "")
 }
@@ -338,7 +358,10 @@ func (x *computerMembers) prepareModel(ctx context.Context, opts SessionOptions,
 			return frozen, err
 		}
 		if frozen != desired {
-			return frozen, computer.Fail(computer.ContractMismatch, "Computer capability requires settled Session rotation")
+			if x.catalogChanged(frozen, desired) {
+				return frozen, errComputerCatalogChanged
+			}
+			return frozen, errComputerRotation
 		}
 		return frozen, nil
 	}

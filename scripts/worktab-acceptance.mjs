@@ -69,7 +69,7 @@ async function checkPresence(expected) {
     const result = execFileSync("python3", ["-c", `import fcntl,sys
 f=open(sys.argv[1],"a")
 try: fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
-except BlockingIOError: print("connected")`, join(root,"status-v3.lock")]);
+except BlockingIOError: print("connected")`, join(root,"status-worktab-2.lock")]);
     if ((result.toString().trim()==="connected") === expected) return;
     await delay(100);
   }
@@ -157,7 +157,7 @@ async function connect(control, write, download = false, minutes = 0) {
   await control.locator("#grant button").first().click();
   const ready = await next();
   await control.waitForFunction(async () => await chrome.action.getBadgeText({}) === "", null, {timeout:5000});
-  assert.deepEqual(ready, {event: "ready", grant: ready.grant, site: origin, write, download,...(minutes && !download ? {minutes} : {})});
+  assert.deepEqual(ready, {event: "ready", worktab:"2", grant: ready.grant, site: origin, write, download,...(minutes && !download ? {minutes} : {})});
   assert.ok(ready.grant);
   let seq = 0;
   return {

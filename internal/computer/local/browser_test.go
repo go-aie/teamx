@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-aie/teamx/internal/computer"
 	"github.com/go-aie/teamx/internal/computer/browser"
+	"github.com/go-aie/teamx/internal/computer/browser/registration"
 	"github.com/go-aie/teamx/internal/persistence"
 )
 
@@ -26,7 +27,7 @@ func TestComputerBrowserReceipts(t *testing.T) {
 		}
 		return
 	}
-	for _, mode := range []string{"invalid", "timeout", "deny", "stop", "disconnect", "unknown", "readonly", "locked", "navigate", "escalate"} {
+	for _, mode := range []string{"update", "reload", "old-worker", "invalid", "timeout", "deny", "stop", "disconnect", "unknown", "readonly", "locked", "navigate", "escalate"} {
 		t.Run(mode, func(t *testing.T) {
 			dir, err := os.MkdirTemp("/tmp", "worktab-")
 			if err != nil {
@@ -50,6 +51,30 @@ func TestComputerBrowserReceipts(t *testing.T) {
 			}
 			var prompts []bool
 			ctx = browser.WithPrompt(ctx, func(pending bool) { prompts = append(prompts, pending) })
+			if mode == "update" || mode == "reload" {
+				check := func() error {
+					_, err := turn.Call(ctx, q)
+					if !computer.Is(err, computer.ContractMismatch) || !strings.Contains(err.Error(), "chrome://extensions") || len(prompts) != 0 {
+						t.Fatal(err, prompts)
+					}
+					if _, err := os.Lstat(filepath.Join(dir, "service.sock")); !os.IsNotExist(err) {
+						t.Fatal("unexpected listener", err)
+					}
+					return nil
+				}
+				if mode == "update" {
+					if err := os.WriteFile(filepath.Join(dir, "extension", "manifest.json"), []byte(`{"version":"0.6.3"}`), 0600); err != nil {
+						t.Fatal(err)
+					}
+					if inst.BrowserIssue() != "browser_update" {
+						t.Fatal(inst.BrowserIssue())
+					}
+					_ = check()
+				} else if err := registration.Hold(dir, registration.Presence, check); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
 			if mode == "invalid" {
 				q.Arguments = json.RawMessage(`{"url":"invalid"}`)
 				if _, err = turn.Call(ctx, q); err == nil || err == browser.ErrAuthorizationClosed || len(prompts) > 0 {
@@ -96,7 +121,19 @@ func TestComputerBrowserReceipts(t *testing.T) {
 				}
 				return
 			}
-			if err = out.Encode(map[string]any{"event": "ready", "grant": strings.Repeat("a", 36), "site": req["site"], "write": mode != "readonly" && mode != "escalate"}); err != nil {
+			if mode == "old-worker" {
+				if err = out.Encode(map[string]any{"event": "ready", "grant": strings.Repeat("a", 36), "site": req["site"]}); err != nil {
+					t.Fatal(err)
+				}
+				if err = <-results; !computer.Is(err, computer.ContractMismatch) || !strings.Contains(err.Error(), "reload TeamX") {
+					t.Fatal(err)
+				}
+				if in.Decode(&req) == nil {
+					t.Fatal("command sent to outdated worker", req)
+				}
+				return
+			}
+			if err = out.Encode(map[string]any{"event": "ready", "worktab": "2", "grant": strings.Repeat("a", 36), "site": req["site"], "write": mode != "readonly" && mode != "escalate"}); err != nil {
 				t.Fatal(err)
 			}
 			if in.Decode(&req) != nil || req["op"] != "open" {

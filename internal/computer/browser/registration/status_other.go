@@ -2,10 +2,7 @@
 
 package registration
 
-import (
-	"errors"
-	"io"
-)
+import "errors"
 
-func Hold(string, io.Reader) error { return errors.New("unsupported platform") }
-func Connected(string) bool        { return false }
+func Hold(string, string, func() error) error { return errors.New("unsupported platform") }
+func Held(string, string) bool                { return false }

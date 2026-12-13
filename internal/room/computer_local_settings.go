@@ -15,6 +15,7 @@ type localSettingsView struct {
 	BrowserDuration  string `json:"browser_duration,omitempty"`
 	BrowserConnected bool   `json:"browser_connected,omitempty"`
 	BrowserStore     bool   `json:"browser_store,omitempty"`
+	BrowserReload    bool   `json:"browser_reload,omitempty"`
 	BrowserUpdate    bool   `json:"browser_update,omitempty"`
 	Installed        bool   `json:"browser_installed,omitempty"`
 	Name             string `json:"name"`

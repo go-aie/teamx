@@ -302,10 +302,13 @@ func (t *Turn) prepareBrowser(ctx context.Context, q computer.Call) error {
 	// command and a margin for settlement and returning the result.
 	approval, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	if !d.worktab.Installed() {
-		return computer.Refuse(computer.Disabled, "TeamX Chrome integration is not installed. No page opened. End this attempt.")
+	if issue := d.worktab.BrowserIssue(); issue != "" {
+		return browser.SetupRefusal(issue)
 	}
 	if err := t.tab.Connect(approval, d.worktab.Dir, t.binding, t.scope, q, t.cancel, t.consent, t.minutes, d.desktop.Digest != ""); err != nil {
+		if computer.Is(err, computer.ContractMismatch) {
+			return err
+		}
 		if errors.Is(err, browser.ErrAuthorizationClosed) {
 			t.failure.Store("browser_closed")
 			return err

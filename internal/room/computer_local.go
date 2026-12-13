@@ -43,7 +43,7 @@ type localComputer interface {
 }
 
 type localComputerGrant struct {
-	BrowserAvailable bool
+	BrowserIssue     string
 	DeviceID         string
 	Version          uint64
 	Contract         computer.Contract
@@ -178,6 +178,8 @@ func (x *computerMembers) callLocal(ctx context.Context, id MemberIdentity, scop
 		return nil, computer.Fail(computer.Unknown, "Mac operation requires local review; never replay")
 	}
 	switch grant.Reason {
+	case "browser_update", "browser_reload", "browser_install":
+		return nil, browser.SetupRefusal(grant.Reason)
 	case "browser_paused":
 		return nil, computer.Refuse(computer.Disabled, browser.PausedMessage)
 	case "turn_closed":

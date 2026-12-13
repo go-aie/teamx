@@ -38,7 +38,7 @@ func main() {
 	}
 	if filepath.Base(exe) == registration.Probe {
 		go reportPending(dir, os.Stdout)
-		if registration.Hold(dir, os.Stdin) != nil {
+		if holdPresence(dir, os.Stdin) != nil {
 			os.Exit(1)
 		}
 		return
@@ -78,20 +78,49 @@ func reportPending(dir string, out io.Writer) {
 	}
 }
 
-func fromChrome(in io.Reader, out io.Writer) error {
-	for {
-		var size uint32
-		if err := binary.Read(in, binary.NativeEndian, &size); err != nil {
-			if err == io.EOF {
-				return nil
-			}
+// Older workers keep the presence port open without sending a protocol.
+// The second lock lasts only as long as the reporting worker's connection.
+func holdPresence(dir string, in io.Reader) error {
+	return registration.Hold(dir, registration.Presence, func() error {
+		data, err := chromeFrame(in)
+		if err != nil {
 			return err
 		}
-		if size == 0 || size > maxFrame {
-			return invalidFrame
+		var hello struct{ Worktab string }
+		if json.Unmarshal(data, &hello) != nil || hello.Worktab != registration.Worktab {
+			_, err = io.Copy(io.Discard, in)
+			return err
 		}
-		data := make([]byte, size)
-		if _, err := io.ReadFull(in, data); err != nil {
+		return registration.Hold(dir, registration.Compatible, func() error {
+			_, err := io.Copy(io.Discard, in)
+			return err
+		})
+	})
+}
+
+func chromeFrame(in io.Reader) ([]byte, error) {
+	var size uint32
+	if err := binary.Read(in, binary.NativeEndian, &size); err != nil {
+		return nil, err
+	}
+	if size == 0 || size > maxFrame {
+		return nil, invalidFrame
+	}
+	data := make([]byte, size)
+	_, err := io.ReadFull(in, data)
+	if err == io.EOF {
+		err = io.ErrUnexpectedEOF
+	}
+	return data, err
+}
+
+func fromChrome(in io.Reader, out io.Writer) error {
+	for {
+		data, err := chromeFrame(in)
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 		var line bytes.Buffer

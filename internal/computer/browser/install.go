@@ -53,6 +53,25 @@ func (i Installation) NeedsUpdate() bool {
 	return err != nil || !bytes.Equal(installed, bundled)
 }
 
+// Updating files does not reload a running Chrome worker. A disconnected
+// browser can still start and connect during the normal approval window.
+func (i Installation) needsReload() bool {
+	return registration.Held(i.Dir, registration.Presence) && !registration.Held(i.Dir, registration.Compatible)
+}
+
+func (i Installation) BrowserIssue() string {
+	if !i.Installed() {
+		return "browser_install"
+	}
+	if i.NeedsUpdate() {
+		return "browser_update"
+	}
+	if i.needsReload() {
+		return "browser_reload"
+	}
+	return ""
+}
+
 func replace(path string, r io.Reader, mode os.FileMode) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".worktab-")
 	if err != nil {

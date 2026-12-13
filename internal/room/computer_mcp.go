@@ -200,9 +200,9 @@ func (h *mcpHTTP) serveComputerMCP(w http.ResponseWriter, r *http.Request) bool 
 			status["desktop_available"] = cap.Access != "browser" && grant.Available
 			status["access"] = cap.Access
 			if cap.Access == "full" {
-				status["browser_available"] = grant.BrowserAvailable
+				status["browser_available"] = grant.Available && grant.BrowserIssue == ""
 				status["browser_reason"] = "extension_confirmation_required"
-				if !grant.BrowserAvailable {
+				if !grant.Available {
 					status["browser_reason"] = "browser_unavailable"
 				}
 				status["desktop_reason"] = "confirmation_required"
@@ -222,6 +222,10 @@ func (h *mcpHTTP) serveComputerMCP(w http.ResponseWriter, r *http.Request) bool 
 					}
 				}
 				status["message"] = "Web tasks use browser_* with separate Chrome consent. Desktop tasks require Mac confirmation on first desktop operation. Stop both paths on browser failure; never fall back to CUA."
+				if grant.BrowserIssue != "" {
+					status["browser_reason"] = grant.BrowserIssue
+					status["message"] = browser.SetupMessage(grant.BrowserIssue) + " Desktop tasks still require separate Mac confirmation."
+				}
 			}
 			if cap.Access == "browser" {
 				status["access"] = "browser"
@@ -239,7 +243,10 @@ func (h *mcpHTTP) serveComputerMCP(w http.ResponseWriter, r *http.Request) bool 
 			}
 			e.mu.Unlock()
 		}
-		switch status["reason"] {
+		reason, _ := status["reason"].(string)
+		switch reason {
+		case "browser_update", "browser_reload", "browser_install":
+			status["message"] = browser.SetupMessage(reason)
 		case "browser_paused":
 			status["message"] = browser.PausedMessage
 		case "turn_closed":

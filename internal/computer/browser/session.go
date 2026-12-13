@@ -15,11 +15,32 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/computer"
+	"github.com/go-aie/teamx/internal/computer/browser/registration"
 )
 
 // ErrAuthorizationClosed is returned only before navigation, never for an
 // unknown result after a browser command was sent.
 var ErrAuthorizationClosed = computer.Refuse(computer.Disabled, "Chrome authorization closed. No page opened. Nothing is pending. End this attempt. Only retry on a new user request.")
+
+func SetupRefusal(issue string) error {
+	code := computer.ContractMismatch
+	if issue == "browser_install" {
+		code = computer.Disabled
+	}
+	return computer.Refuse(code, SetupMessage(issue))
+}
+
+func SetupMessage(issue string) string {
+	switch issue {
+	case "browser_install":
+		return "Install the TeamX Chrome extension. No browser command sent. Stop without switching tools."
+	case "browser_update":
+		return "Ask the user to select 更新 Chrome 扩展 in TeamX, then reload TeamX at chrome://extensions. No browser command sent. Stop without switching tools."
+	case "browser_reload":
+		return "Chrome is running an incompatible TeamX extension. Ask the user to reload TeamX at chrome://extensions. No browser command sent. Stop without switching tools."
+	}
+	return ""
+}
 
 const PausedMessage = "Chrome control was handed to the user. End this attempt. Do not ask the user to resume an ended turn or promise to reuse its tab."
 
@@ -64,7 +85,7 @@ func contract(downloads bool) computer.Contract {
 		def, _ := json.Marshal(map[string]any{"name": name, "description": description, "inputSchema": map[string]any{"type": "object", "properties": props, "required": op.fields, "additionalProperties": false}})
 		tools = append(tools, computer.Tool{Name: name, NativeName: name, Definition: def, ReadOnly: op.name == "read"})
 	}
-	versions := map[string]string{"worktab": "2"}
+	versions := map[string]string{"worktab": registration.Worktab}
 	if downloads {
 		versions["download"] = "1"
 	}
@@ -194,12 +215,15 @@ func (s *Session) Connect(ctx context.Context, dir string, b computer.Binding, s
 		return handshakeErr
 	}
 	var ready struct {
-		Event, Grant, Site string
-		Write, Download    bool
-		Minutes            int
+		Event, Grant, Site, Worktab string
+		Write, Download             bool
+		Minutes                     int
 	}
 	if json.Unmarshal(<-p.frames, &ready) != nil || ready.Event != "ready" || len(ready.Grant) != 36 || ready.Site != site || ready.Download && !allowDownloads {
 		return handshakeErr
+	}
+	if ready.Worktab != registration.Worktab {
+		return SetupRefusal("browser_reload")
 	}
 	if reuse {
 		if ready.Grant == p.previous || ready.Download || ready.Write != p.write || !time.Now().Before(p.deadline) {

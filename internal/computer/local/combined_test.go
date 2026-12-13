@@ -74,7 +74,7 @@ func TestComputerCombinedLeaseAndFailure(t *testing.T) {
 			if mode == "deny" {
 				conn.Close()
 			} else {
-				if err = out.Encode(map[string]any{"event": "ready", "grant": strings.Repeat("a", 36), "site": req["site"], "write": true}); err != nil {
+				if err = out.Encode(map[string]any{"event": "ready", "worktab": "2", "grant": strings.Repeat("a", 36), "site": req["site"], "write": true}); err != nil {
 					t.Fatal(err)
 				}
 				if err = in.Decode(&req); err != nil {

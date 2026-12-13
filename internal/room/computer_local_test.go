@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -618,6 +619,8 @@ func TestComputerBrowserOnlySession(t *testing.T) {
 	}
 	for reason, message := range map[string]string{
 		"browser_paused": "handed to the user",
+		"browser_update": "更新 Chrome 扩展",
+		"browser_reload": "reload TeamX",
 		"turn_closed":    "No tab can be resumed",
 	} {
 		fake.grant.Reason = reason
@@ -672,6 +675,12 @@ func TestComputerCombinedSession(t *testing.T) {
 			t.Fatal("missing combined tool", tool.Name)
 		}
 	}
+	fake.grant.BrowserIssue = "browser_update"
+	status := string(f.request(t, f.token, "full-update", "tools/call", "computer_status", map[string]any{})["result"])
+	if !strings.Contains(status, "browser_update") || !strings.Contains(status, `desktop_available\":true`) || !strings.Contains(status, `browser_available\":false`) {
+		t.Fatal(status)
+	}
+	fake.grant.BrowserIssue = ""
 	for _, tool := range []string{"browser_open", "cua_run_code"} {
 		out := f.request(t, f.token, tool, "tools/call", tool, map[string]any{})
 		if strings.Contains(string(out["result"]), `"isError":true`) {
@@ -841,4 +850,88 @@ func TestComputerBrowserClosedReply(t *testing.T) {
 	if svc.browserReplySeq(agent) != 0 {
 		t.Fatal("closed state survived turn")
 	}
+}
+
+func TestComputerBrowserCatalogRecovery(t *testing.T) {
+	f, fake := localComputerFixture(t)
+	id := f.opts.MemberIdentity
+	fake.grant.Contract = browser.Contract()
+	requestBrowserTarget(t, f.x, id, "test-mac", fake.grant.Version)
+	const gen = "session.json.dsh"
+	current, err := f.x.prepareModel(t.Context(), f.opts, gen, false, false, "text-only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := computer.NewContract("local", map[string]string{"worktab": "1"}, fake.grant.Contract.Tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := dshStateDir(f.opts.StatePath)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path string, data any) {
+		t.Helper()
+		if err := f.c.writer.Save(path, data, 4<<20); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(f.opts.StatePath, sessionReference{Version: formatVersion, MemberIdentity: id, Directory: gen})
+	write(filepath.Join(dir, "backend.json"), map[string]any{"version": 1, "sessionId": "old", "configSHA256": "test", "stopped": true})
+	write(filepath.Join(dir, "settled.json"), map[string]int{"version": 1})
+	write(filepath.Join(filepath.Dir(f.c.path), "contract-"+old.Digest+".json"), old)
+	frozen := current
+	frozen.ContractDigest = old.Digest
+	path := computerSnapshotPath(f.opts, gen)
+	write(path, frozen)
+	svc := f.x.service
+	svc.endpoint = "http://127.0.0.1:1"
+	svc.cliPath = os.Args[0]
+	f.opts.CLIPath = svc.cliPath
+	svc.dshProfiles = map[string]dshProfile{"test": {}}
+	runner := RunnerConfig{Profile: "test"}
+	turn := &TurnRecord{Number: 22, Status: "completed"}
+	check := func(want bool) {
+		t.Helper()
+		r, err := svc.inspectBackendRecovery(f.opts, runner, AgentSnapshot{MemberIdentity: id, Turn: turn}, true)
+		if err != nil || r.recovery != want || want && r.resume {
+			t.Fatal(r, err)
+		}
+	}
+	check(true)
+	turn.Status, turn.Error = "failed", "contract_mismatch: Computer capability requires settled Session rotation"
+	check(true)
+	turn.StopIntent = stopIntentUser
+	check(false)
+	turn.StopIntent = stopIntentNone
+	turn.Error += "\nother failure"
+	check(false)
+	turn.Error = errComputerRotation.Error()
+	b := svc.memberBackend(runner)
+	b.recover = true
+	_, err = b.OpenSession(t.Context(), f.opts)
+	if !errors.Is(err, errBackendPaused) || !b.settledOpenFailure(f.opts, err) {
+		t.Fatal(err)
+	}
+	if saved, err := loadComputerCapability(f.opts, gen); err != nil || saved != frozen {
+		t.Fatal(saved, err)
+	}
+	for _, change := range []func(*computerCapability){
+		func(c *computerCapability) { c.AuthorizationVersion++ },
+		func(c *computerCapability) { c.DeviceID = "other" },
+		func(c *computerCapability) { c.BrowserSettingsVersion++ },
+		func(c *computerCapability) { c.Access = "full" },
+		func(c *computerCapability) { c.ContractDigest = current.ContractDigest },
+		func(c *computerCapability) { c.ContractDigest = strings.Repeat("a", 64) },
+	} {
+		other := frozen
+		change(&other)
+		write(path, other)
+		check(false)
+	}
+	write(path, frozen)
+	write(filepath.Join(filepath.Dir(f.opts.StatePath), "computer-execution.json"), computerFence{
+		MemberIdentity: id, Scopes: []computer.Scope{{Session: gen, Turn: "22"}},
+	})
+	check(false)
 }

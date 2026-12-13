@@ -1,5 +1,7 @@
 const reasons = {
   browser_install:"请安装 Chrome 扩展并在私聊中选择仅浏览器。",
+  browser_update:"请更新 Chrome 扩展后再发起网页任务。",
+  browser_reload:"请在 Chrome 扩展页重新加载「TeamX」后再发起网页任务。",
   browser_waiting:"等待网页任务。当前没有可恢复的工作页。",
   browser_confirming:"等待浏览器授权",
   browser_closed:"上次浏览器授权未完成，请求已结束。",
@@ -150,13 +152,14 @@ export function authorizeMac({request, runtime, data, active, done, repair = fal
 }
 
 export function renderBrowserSetup(local, button, status) {
-  const {browser_installed:installed, browser_store:store, browser_connected:connected, browser_update:update} = local;
+  const {browser_installed:installed, browser_store:store, browser_connected:connected, browser_update:update, browser_reload:reload} = local;
   button.hidden = !!connected && !update;
   button.textContent = update ? "更新 Chrome 扩展" : !installed ? "安装 Chrome 扩展" :
     store ? "重新注册扩展" : "打开扩展页";
   status.dataset.connected = String(!!connected && !update);
   const message = connected && !update ? (status.id === "member-browser-state" ? "Chrome 已连接" : "") :
     store ? (installed ? "等待连接。请在目标 Mac 的 Chrome 中启用「TeamX」。没有提示时，请退出并重新打开 Chrome。" : "") :
+    reload ? "请在扩展页重新加载「TeamX」。" :
     update ? "更新后，在扩展页重新加载「TeamX」。" :
     !installed ? "点击后会在目标 Mac 上打开 Chrome 扩展页，并在访达中选中扩展文件夹。" :
     "开启「开发者模式」，把访达选中的 extension 文件夹拖入扩展页。";
@@ -164,7 +167,7 @@ export function renderBrowserSetup(local, button, status) {
   if (status.dataset.message === message) return;
   status.dataset.message = message;
   status.textContent = message;
-  if (installed && !connected && !update && !store) {
+  if (installed && !connected && !update && !reload && !store) {
     const help = status.ownerDocument.createElement("details");
     const summary = status.ownerDocument.createElement("summary");
     summary.textContent = "仍未连接？";

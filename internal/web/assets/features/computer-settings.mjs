@@ -123,7 +123,7 @@ export function createComputerSettings({env, runtime, onLocalChange}) {
     }
     const reason = local.outcome_unknown ? "recovery_required" : local.reason;
     const state = {disabled:"未启用",stopped:"已停止",recovery_required:"待核对",locked:"已锁定",
-      browser_waiting:"仅浏览器",browser_install:"待安装",browser_paused:"已接手",busy:"使用中",
+      browser_waiting:"仅浏览器",browser_install:"待安装",browser_update:"待更新",browser_reload:"待重新加载",browser_paused:"已接手",busy:"使用中",
       confirming:"待确认",browser_confirming:"待确认",confirm_or_running:"操作中",browser_running:"操作中",
       accessibility:"需要授权",screen_recording:"需要授权"}[reason];
     // Global settings have no member turn. A held desktop lock appears as busy.

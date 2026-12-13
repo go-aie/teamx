@@ -163,7 +163,7 @@ func (b dshBackend) recoverableFailure(err error) bool {
 	// Incompatibility authorizes a recovery candidate, never replacement by
 	// itself. The adapter reference, settlement and business receipts must all
 	// pass the existing rotation gates, including after a failed lazy resume.
-	return errors.Is(err, dsh.ErrTransportClosed) || errors.Is(err, context.Canceled) || errors.Is(err, dsh.ErrCancelled) || errors.Is(err, dsh.ErrRecoveryUnsupported) || errors.Is(err, dsh.ErrUnavailable) || errors.Is(err, dsh.ErrUncertain) || errors.Is(err, dsh.ErrModelUnavailable) ||
+	return errors.Is(err, errComputerCatalogChanged) || errors.Is(err, dsh.ErrTransportClosed) || errors.Is(err, context.Canceled) || errors.Is(err, dsh.ErrCancelled) || errors.Is(err, dsh.ErrRecoveryUnsupported) || errors.Is(err, dsh.ErrUnavailable) || errors.Is(err, dsh.ErrUncertain) || errors.Is(err, dsh.ErrModelUnavailable) ||
 		errors.Is(err, dsh.ErrRateLimited) || errors.Is(err, dsh.ErrDNS) || errors.Is(err, dsh.ErrConnection) || errors.Is(err, dsh.ErrUpstreamTimeout) || errors.Is(err, context.DeadlineExceeded)
 }
 
@@ -306,6 +306,25 @@ func (s *service) executionBackend(runner RunnerConfig, resume bool) Backend {
 	return backend
 }
 
+// Check only generations that used local browser tools. Preparing a resume
+// reads the frozen capability without publishing a replacement snapshot.
+func (b dshBackend) computerCatalogChanged(ctx context.Context, opts SessionOptions, ref sessionReference) bool {
+	x := b.computerMembers()
+	if x == nil {
+		return false
+	}
+	cap, err := loadComputerCapability(opts, ref.Directory)
+	if err != nil || !cap.Enabled || cap.Target != "local" || cap.Access == "" {
+		return false
+	}
+	b, _, err = b.sessionModel(opts, ref)
+	if err != nil {
+		return false
+	}
+	_, err = b.prepareComputer(ctx, opts, ref, true)
+	return errors.Is(err, errComputerCatalogChanged)
+}
+
 func (s *service) inspectBackendRecovery(opts SessionOptions, runner RunnerConfig, agent AgentSnapshot, rotationReady bool) (backendRecovery, error) {
 	b := s.memberBackend(runner)
 	ref, exists, err := b.reference(opts)
@@ -346,6 +365,16 @@ func (s *service) inspectBackendRecovery(opts SessionOptions, runner RunnerConfi
 					result.recovery = rotationReady && (recoverableDSHHistory(agent) || errors.Is(configErr, dsh.ErrRecoveryUnsupported) && s.limitedInputWork(agent)) && localReset()
 				}
 			}
+		}
+		// Older failed opens recorded only the capability mismatch. Require
+		// independent evidence of catalog drift before accepting that history.
+		if result.resume && b.computerCatalogChanged(s.ctx, opts, ref) {
+			t := agent.Turn
+			failedOpen := t != nil && t.Status == "failed" && t.StopIntent != stopIntentUser &&
+				(t.Error == errComputerRotation.Error() || t.Error == dshFailure(errComputerCatalogChanged).Error())
+			result.resume = false
+			result.blocked = errComputerCatalogChanged.Error()
+			result.recovery = rotationReady && (failedOpen || recoverableDSHHistory(agent) || s.limitedInputWork(agent)) && b.checkReset(opts, ref.Directory) == nil
 		}
 	} else if !ref.Pending && agent.Turn != nil {
 		result.blocked = "DSH recovery blocked: backend reference missing for recorded turn"

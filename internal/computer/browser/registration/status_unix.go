@@ -4,7 +4,6 @@ package registration
 
 import (
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -13,8 +12,8 @@ import (
 
 // The status port never connects to the task socket. Chrome closes stdin
 // when the extension is disabled, reloaded or the browser exits.
-func Hold(dir string, in io.Reader) error {
-	f, err := os.OpenFile(filepath.Join(dir, "status-v3.lock"), os.O_CREATE|os.O_RDWR, 0600)
+func Hold(dir, name string, serve func() error) error {
+	f, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return err
 	}
@@ -22,17 +21,16 @@ func Hold(dir string, in io.Reader) error {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH); err != nil {
 		return err
 	}
-	_, err = io.Copy(io.Discard, in)
-	return err
+	return serve()
 }
 
 // Serialize exclusive checks so two settings readers cannot detect each other.
 var checking sync.Mutex
 
-func Connected(dir string) bool {
+func Held(dir, name string) bool {
 	checking.Lock()
 	defer checking.Unlock()
-	f, err := os.OpenFile(filepath.Join(dir, "status-v3.lock"), os.O_RDWR, 0)
+	f, err := os.OpenFile(filepath.Join(dir, name), os.O_RDWR, 0)
 	if err != nil {
 		return false
 	}

@@ -163,15 +163,17 @@ func (m *macComputer) openCombined() (*local.Device, error) {
 
 func (m *macComputer) view(id MemberIdentity) *localSettingsView {
 	a, err := m.access()
-	v := &localSettingsView{Combined: true, Browser: true, BrowserOnly: a.BrowserOnly, Installed: m.installation.Installed(), Name: m.name, Enabled: a.Enabled, Version: a.Version}
+	issue := m.installation.BrowserIssue()
+	v := &localSettingsView{Combined: true, Browser: true, BrowserOnly: a.BrowserOnly, Installed: issue != "browser_install", Name: m.name, Enabled: a.Enabled, Version: a.Version}
 	v.BrowserStore = registration.StoreID != ""
 	v.BrowserDuration = a.BrowserDuration
 	if v.BrowserDuration == "" {
 		v.BrowserDuration = "30"
 	}
 	if v.Installed {
-		v.BrowserUpdate = m.installation.NeedsUpdate()
-		v.BrowserConnected = registration.Connected(m.installation.Dir)
+		v.BrowserUpdate = issue == "browser_update"
+		v.BrowserReload = issue == "browser_reload"
+		v.BrowserConnected = issue == "" && registration.Held(m.installation.Dir, registration.Compatible)
 	}
 	if err != nil {
 		v.Reason = "invalid"
@@ -215,9 +217,8 @@ func (m *macComputer) view(id MemberIdentity) *localSettingsView {
 		s = last
 	}
 	if web && (a.BrowserOnly || id.MembershipID != "") && s.Reason == "" {
-		if !v.Installed {
-			s.Reason = "browser_install"
-		} else if t == nil {
+		s.Reason = issue
+		if issue == "" && t == nil {
 			s.Reason = "browser_waiting"
 		}
 	}
@@ -409,10 +410,14 @@ func (m *macComputer) Grant(o computer.Owner, id MemberIdentity, access string) 
 	if status.Reason == "" && !local.Desktop(m.control) {
 		status.Reason = "locked"
 	}
-	if access == "browser" && status.Reason == "" && !m.installation.Installed() {
-		status.Reason = "browser_install"
+	var issue string
+	if access != "" && status.Reason == "" {
+		issue = m.installation.BrowserIssue()
+		if access == "browser" {
+			status.Reason = issue
+		}
 	}
-	return localComputerGrant{BrowserAvailable: status.Reason == "" && m.installation.Installed(), DeviceID: "mac", Version: a.Version, Contract: d.Contract(), Available: status.Reason == "", Reason: status.Reason, Pending: status.Pending, Unknown: status.Unknown}, nil
+	return localComputerGrant{BrowserIssue: issue, DeviceID: "mac", Version: a.Version, Contract: d.Contract(), Available: status.Reason == "", Reason: status.Reason, Pending: status.Pending, Unknown: status.Unknown}, nil
 }
 
 func (m *macComputer) Begin(ctx context.Context, o computer.Owner, id MemberIdentity, s computer.Scope, cap computerCapability) error {

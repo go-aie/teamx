@@ -18,6 +18,22 @@ import (
 	"github.com/go-aie/teamx/internal/inputstream"
 )
 
+func (b dshBackend) sessionModel(opts SessionOptions, ref sessionReference) (dshBackend, bool, error) {
+	frozen, err := b.restoreModelSnapshot(opts, ref)
+	if err == nil {
+		return frozen, true, nil
+	}
+	if b.model == nil && !ref.ManagedModel && errors.Is(err, os.ErrNotExist) {
+		return b, false, nil
+	}
+	return b, false, err
+}
+
+func (b dshBackend) prepareComputer(ctx context.Context, opts SessionOptions, ref sessionReference, resume bool) (computerCapability, error) {
+	model := b.profile.Model
+	return b.computerMembers().prepareModel(ctx, opts, ref.Directory, slices.Contains(model.InputModalities, "image"), resume, model.ModelID)
+}
+
 // Session resources and input proofs stay with their original application
 // owners. The selected factory sees only effective values and these operations.
 func (h *sessionHost) PrepareOpen(ctx context.Context) (agent.Launch, error) {
@@ -48,13 +64,12 @@ func (h *sessionHost) PrepareOpen(ctx context.Context) (agent.Launch, error) {
 	}
 	trustedWorkspace := !b.recover
 	if ref.Directory != "" {
-		frozen, loadErr := b.restoreModelSnapshot(opts, ref)
-		if loadErr == nil {
-			b = frozen
-			trustedWorkspace = true
-		} else if b.model != nil || ref.ManagedModel || !errors.Is(loadErr, os.ErrNotExist) {
-			return agent.Launch{}, dshFailure(loadErr)
+		var restored bool
+		b, restored, err = b.sessionModel(opts, ref)
+		if err != nil {
+			return agent.Launch{}, dshFailure(err)
 		}
+		trustedWorkspace = trustedWorkspace || restored
 	} else {
 		// A room can be active before this member creates its first Session.
 		// Read its latest choice only here; existing generations use their snapshot.
@@ -72,7 +87,10 @@ func (h *sessionHost) PrepareOpen(ctx context.Context) (agent.Launch, error) {
 	if !filepath.IsAbs(opts.CLIPath) {
 		return agent.Launch{}, errors.Join(errBackendPaused, errors.New("absolute TeamX CLI path required"))
 	}
-	capability, capErr := b.computerMembers().prepareModel(ctx, opts, ref.Directory, slices.Contains(b.profile.Model.InputModalities, "image"), b.recover, b.profile.Model.ModelID)
+	capability, capErr := b.prepareComputer(ctx, opts, ref, b.recover)
+	if errors.Is(capErr, errComputerCatalogChanged) {
+		return agent.Launch{}, dshFailure(capErr)
+	}
 	if capErr != nil {
 		return agent.Launch{}, capErr
 	}

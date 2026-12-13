@@ -149,6 +149,13 @@ try{
  assert.equal(await fallback.evaluate(el=>el.open),false);
  await fallback.locator("summary").click();
  await fallback.getByText(/启用或重新加载/).waitFor();
+ data.local.browser_update=true;
+ await page.getByRole("button",{name:"更新 Chrome 扩展"}).waitFor();
+ data.local.browser_update=false;
+ data.local.browser_reload=true;
+ await page.getByRole("button",{name:"打开扩展页"}).waitFor();
+ await page.locator("#mac-browser-state").getByText(/请在扩展页重新加载/).waitFor();
+ data.local.browser_reload=false;
  data.local.browser_connected=true;
  await page.locator("#mac-browser-connection").getByText(/已连接/).waitFor();
  assert.equal(await page.locator("#mac-browser-state").isVisible(),false);

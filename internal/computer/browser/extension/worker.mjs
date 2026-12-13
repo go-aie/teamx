@@ -1,5 +1,6 @@
 import {workPage} from "./page.mjs";
 
+const worktab = "2";
 const host = "com.teamx.worktab";
 // Presence carries a boolean hint only. The user still selects the window.
 let incoming = false;
@@ -12,6 +13,7 @@ let presence;
 function reportPresence() {
   if (presence) return;
   presence = chrome.runtime.connectNative(host + ".status");
+  presence.postMessage({worktab});
   presence.onMessage.addListener(message => {
     incoming = message.pending === true;
     refresh();
@@ -68,7 +70,7 @@ function newTurn(port, windowId) {
 }
 
 function ready(turn) {
-  turn.port.postMessage({event:"ready", grant:turn.grant, site:turn.site, write:turn.write, download:turn.download,
+  turn.port.postMessage({event:"ready", worktab, grant:turn.grant, site:turn.site, write:turn.write, download:turn.download,
     ...(turn.until ? {minutes:turn.minutes} : {})});
   refresh();
 }

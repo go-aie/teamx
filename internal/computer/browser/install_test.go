@@ -18,7 +18,7 @@ func TestBrowserRegistration(t *testing.T) {
 	if err := i.install(""); err != nil {
 		t.Fatal(err)
 	}
-	if registration.StoreID == "" && (!i.Installed() || i.NeedsUpdate() || registration.Connected(i.Dir)) {
+	if registration.StoreID == "" && (!i.Installed() || i.NeedsUpdate() || registration.Held(i.Dir, registration.Presence)) {
 		t.Fatal("expected prepared, disconnected installation")
 	}
 	probe := filepath.Join(i.Hosts, host+".status.json")
