@@ -313,31 +313,53 @@
 }
 
 .computer-symbols { position:absolute; }
-.computer-settings { padding-top:20px; }
-.computer-list { border:1px solid var(--line); border-radius:var(--radius-dialog); }
-.computer-row { padding:18px; overflow-wrap:anywhere; }
-.computer-row:not([hidden]) + .computer-row { border-top:1px solid var(--line); }
-.computer-overview { display:grid; grid-template-columns:40px minmax(0,1fr) auto; column-gap:12px; align-items:center; }
-.computer-icon { grid-row:1 / 3; align-self:start; display:grid; place-items:center; width:40px; height:40px; border-radius:12px; background:var(--surface-muted); }
+.computer-settings { overflow-wrap:anywhere; }
+.computer-settings p { margin:0; line-height:1.65; }
+.computer-settings p:empty { display:none; }
+.computer-label { display:flex; align-items:center; gap:12px; }
+.computer-label > span:last-child { min-width:0; }
+.computer-icon { display:grid; place-items:center; width:40px; height:40px; flex:none; border-radius:12px; background:var(--surface-muted); }
 .computer-icon svg { width:22px; height:22px; stroke-width:1.7; }
-.computer-row h3 { margin:0; font-size:var(--font-heading); font-weight:var(--weight-strong); }
-.computer-row p { margin:0; line-height:1.65; }
-.computer-row p:empty { display:none; }
-.computer-description { grid-column:2; color:var(--muted); }
-.computer-state { font-size:var(--font-small); }
-.computer-row .computer-state, .computer-row > .quiet { margin-top:6px; }
+.computer-entry small { line-height:1.55; }
+#mac-manage { border-bottom:0; }
+#mac-access:has(> #mac-manage:not([hidden])) { display:grid; grid-template-columns:minmax(0,1fr); border-bottom:1px solid var(--line); }
+#mac-manage, #mac-manage:not([hidden]) ~ .mac-actions { grid-area:1 / 1; }
+#mac-manage:not([hidden]) ~ .mac-actions { place-self:center end; margin-right:40px; }
+#mac-manage:not([hidden]) ~ .mac-actions button { padding-inline:9px; white-space:nowrap; }
+#mac-manage:has(#mac-state[hidden]) .connection-state { padding-left:88px; }
+#mac-summary { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+/* Keep the same stop and refresh controls reachable from both views. */
+#mac-access:has(> #mac-detail:not([hidden])), #computer-agent:has(> #computer-detail:not([hidden])) {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:8px;
+}
+#mac-detail, #computer-detail { display:contents; }
+.computer-settings .detail-header, #mac-options, #mac-feedback, #computer-form, #computer-progress, #computer-feedback { grid-column:1 / -1; }
+#mac-detail:not([hidden]) + .mac-actions, #computer-detail:not([hidden]) ~ #computer-refresh { grid-area:2 / 2; justify-self:end; }
+#mac-detail:not([hidden]) + .mac-actions { flex-direction:column; align-items:flex-end; }
+#mac-detail:not([hidden]) + .mac-actions button {
+  background:transparent; border-color:transparent; font-size:var(--font-small); font-weight:400; padding-inline:10px;
+}
+#mac-detail:not([hidden]) + .mac-actions button:hover { background:var(--surface-hover); }
+#mac-detail:not([hidden]) + .mac-actions #mac-stop:hover { background:var(--danger-soft); }
+.mac-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.computer-state { font-size:var(--font-body); }
 .computer-state::before { content:""; display:inline-block; width:7px; height:7px; margin-right:6px; border-radius:50%; background:var(--faint); vertical-align:2px; }
 .computer-state[data-state="ready"]::before { background:var(--accent); }
 .computer-state[data-state="warning"]::before { background:var(--warning); }
-.computer-actions { grid-column:3; grid-row:1 / 3; display:grid; gap:8px; align-self:start; }
-.computer-manage { padding:7px 14px; min-height:34px; border-radius:18px; background:var(--surface-muted); color:var(--text); font-weight:var(--weight-medium); }
-.computer-manage:hover:not(:disabled) { background:var(--surface-hover); }
-.computer-manage[aria-expanded="true"] { background:var(--soft); color:var(--accent); }
-.computer-help { display:flex; flex-wrap:wrap; gap:6px 18px; margin:10px 0 0 52px; }
-.computer-help details[open] { flex-basis:100%; }
-.computer-row summary { width:fit-content; cursor:pointer; color:var(--accent); font-size:var(--font-small); line-height:2; }
-.computer-row summary:hover { text-decoration:underline; }
-.computer-help p { color:var(--text-secondary); margin:4px 0 8px; }
+.computer-section-heading { display:flex; align-items:center; justify-content:space-between; gap:4px 12px; flex-wrap:wrap; }
+.computer-section-heading :is(h4,label), .computer-settings .computer-toggle { margin:0; font-size:var(--font-body); font-weight:var(--weight-strong); }
+.computer-settings .quiet, .computer-help p { font-size:var(--font-small); color:var(--muted); line-height:1.65; }
+#mac-permission-list { display:grid; grid-template-columns:1fr auto; gap:8px; margin:0; }
+#mac-permission-list dd { margin:0; color:var(--muted); font-size:var(--font-small); align-self:center; }
+#mac-permission-list dd[data-granted="true"] { color:var(--accent); }
+#computer-progress:not(:empty), #computer-feedback:not(:empty), #mac-feedback:not(:empty) { margin-top:8px; }
+.computer-settings summary { width:fit-content; cursor:pointer; color:var(--accent); line-height:2; }
+.computer-settings summary:hover { text-decoration:underline; }
+.computer-help p, #mac-revoke p { margin-top:4px; }
+#mac-browser, #mac-retention, #mac-revoke { margin-top:16px; padding-top:16px; border-top:1px solid var(--line); }
+.mac-browser-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; margin-left:auto; gap:4px 8px; }
+#mac-browser-steps { margin-top:6px; font-size:var(--font-small); }
+#mac-browser-steps ol { margin:8px 0; padding-left:1.5em; color:var(--text-secondary); line-height:1.65; }
 .computer-options { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; margin-top:16px; padding-top:16px; border-top:1px solid var(--line); }
 .computer-options .form-actions { margin-top:4px; }
 .computer-toggle { display:flex; align-items:center; gap:8px; }
@@ -345,16 +367,10 @@
 .computer-advanced label { display:block; margin-block:8px; }
 .computer-advanced input { max-width:140px; margin-bottom:8px; }
 @media(max-width:760px) {
-  .computer-row { padding:14px; }
-  .computer-overview { grid-template-columns:36px minmax(0,1fr) auto; gap:8px; }
-  .computer-icon { grid-row:1; width:36px; height:36px; }
-  .computer-actions { grid-row:1; }
-  .computer-description { grid-column:1 / -1; }
-  .computer-help { margin-left:0; column-gap:12px; }
-  .computer-manage { padding-inline:10px; }
-}
-@media(max-width:360px) {
-  .computer-actions { grid-column:1 / -1; grid-row:3; display:flex; flex-wrap:wrap; }
+  #mac-detail:not([hidden]) + .mac-actions #mac-recover { white-space:normal; max-width:112px; }
+  .computer-icon { width:36px; height:36px; }
+  .computer-label { gap:8px; }
+  #mac-manage:not([hidden]) ~ .mac-actions { margin-right:32px; }
 }
 
 .platform-settings-slot { display:contents; }

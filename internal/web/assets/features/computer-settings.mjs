@@ -1,4 +1,4 @@
-import {macStatus, changeMac, authorizeMac} from "./local-computer.mjs";
+import {macChecks, macStatus, changeMac, authorizeMac} from "./local-computer.mjs";
 import { randomUUID } from "../random-id.mjs";
 
 // Connection settings read local state. Only explicit validate/save actions
@@ -16,67 +16,172 @@ export function createComputerSettings({env, runtime, onLocalChange}) {
   const storageKey = () => `teamx.computer.operation.${current?.installation_id}`;
   const remember = id => { try { runtime.storage?.setItem(storageKey(), id); } catch { /* Optional storage. */ } };
   const forget = () => { try { runtime.storage?.removeItem(storageKey()); } catch { /* Optional storage. */ } };
-  function expand(kind, open) {
-    const button = $(kind+"-manage");
-    const panel = $(kind === "mac" ? "mac-options" : "computer-form");
-    panel.hidden = !open;
-    button.setAttribute("aria-expanded", String(open));
-    if (open) panel.scrollIntoView?.({block:"nearest"});
-    else if (kind === "computer") $("computer-advanced").open = false;
+  let detail = "";
+  function showDetail(kind) {
+    detail = kind;
+    $("computer-heading").hidden = !!kind;
+    $("mac-access").hidden = !current?.local || kind === "computer";
+    $("mac-manage").hidden = kind === "mac";
+    $("mac-detail").hidden = $("mac-options").hidden = kind !== "mac";
+    $("computer-agent").hidden = kind === "mac";
+    $("computer-manage").hidden = kind === "computer";
+    $("computer-detail").hidden = kind !== "computer";
+    if (kind === "mac" && current.local.enabled && !current.local.browser_only) void checkPermissions();
+    if (kind === "mac") renderMac();
+    if (kind) $(kind+"-back").focus();
+  }
+  function back() {
+    if (!detail) return false;
+    if (saving) return true;
+    const previous = detail;
+    if (previous === "computer") {
+      $("computer-credential").value = "";
+      $("computer-advanced").open = false;
+      if (current) fill();
+      if (!unconfirmed) feedback("");
+    } else {
+      $("mac-browser-steps").open = $("mac-retention").open = false;
+      $("mac-feedback").textContent = "";
+    }
+    showDetail("");
+    render();
+    scheduleRefresh();
+    $(previous+"-manage").focus();
+    return true;
   }
   function clear() {
-    expand("mac", false);
-    expand("computer", false);
-    $("mac-permissions").open = $("mac-retention").open = false;
+    showDetail("");
+    $("computer-advanced").open = false;
+    missingPermissions = false;
+    $("mac-browser-steps").open = $("mac-retention").open = false;
     $("mac-feedback").textContent = "";
     feedback("");
     generation++; clearTimeout(timer); timer = null;
     $("computer-credential").value = "";
   }
-  let macSaving = false;
+  let macSaving = false, recovering = false, checkID = 0, missingPermissions = false;
+  async function checkPermissions() {
+    const data = current, id = ++checkID;
+    const status = $("mac-check-status"), button = $("mac-reauthorize");
+    const valid = () => id === checkID && active() && !$("mac-options").hidden &&
+      current?.installation_id === data.installation_id && current.local?.version === data.local.version;
+    $("mac-permission-list").hidden = true;
+    status.textContent = "正在检查系统权限…";
+    button.hidden = true;
+    try {
+      const result = await changeMac(request, state.operator, data, "permissions");
+      if (!valid()) return;
+      if (!macChecks.every(([key]) => typeof result[key] === "boolean")) throw new Error();
+      status.textContent = "";
+      for (const [key] of macChecks) {
+        const item = $("mac-check-" + key);
+        item.textContent = result[key] ? "已授权" : "未授权";
+        item.dataset.granted = String(result[key]);
+      }
+      $("mac-permission-list").hidden = false;
+      missingPermissions = macChecks.some(([key]) => !result[key]);
+      button.textContent = "重新授权";
+      button.hidden = !missingPermissions;
+      renderMac();
+    } catch {
+      if (!valid()) return;
+      status.textContent = "无法检查系统权限，请确认 Mac 已解锁。";
+      button.textContent = "重新检查";
+      button.hidden = false;
+    }
+  }
+  function repairPermissions() {
+    const data = current;
+    authorizeMac({request, runtime, data, repair:true,
+      active: () => active() && !$("mac-options").hidden && current?.installation_id === data.installation_id &&
+        epoch() === data.service_epoch && current.local?.version === data.local.version,
+      done(local) {
+        if (!local) return void load({fillForm:false});
+        void checkPermissions();
+      }
+    });
+  }
   function renderMac() {
     const local = current?.local;
-    $("mac-access").hidden = !local;
+    $("mac-access").hidden = !local || detail === "computer";
     if (!local) return;
-    $("mac-status").textContent = local.reason === "disabled" && !local.outcome_unknown
-      ? local.name + " · 访问已关闭" : macStatus(local);
-    $("mac-status").dataset.state = local.outcome_unknown ? "warning" : local.available ? "ready" : local.reason === "disabled" ? "" : "warning";
-    $("mac-manage").textContent = local.enabled ? "管理访问" : "启用访问";
+    const status = $("mac-status");
+    const ready = local.available && !local.reason && !local.outcome_unknown && !missingPermissions && !recovering;
+    $("mac-confirm-hint").hidden = !ready;
+    if (ready) {
+      status.textContent = local.name + " · 已启用";
+      status.dataset.state = "ready";
+    } else if (recovering) {
+      status.textContent = local.name + " · 等待在 Mac 上确认恢复";
+      status.dataset.state = "warning";
+    } else if (missingPermissions && local.available && !local.outcome_unknown) {
+      status.textContent = local.name + " · 桌面权限不足，请重新授权。";
+      status.dataset.state = "warning";
+    } else {
+      status.textContent = local.reason === "disabled" && !local.outcome_unknown
+        ? local.name + " · 访问已关闭" : macStatus(local);
+      status.dataset.state = local.outcome_unknown ? "warning" : local.available ? "ready" : local.reason === "disabled" ? "" : "warning";
+    }
+    const reason = local.outcome_unknown ? "recovery_required" : local.reason;
+    const state = {disabled:"未启用",stopped:"已停止",recovery_required:"待核对",locked:"已锁定",
+      browser_waiting:"仅浏览器",browser_install:"待安装",browser_paused:"已接手",busy:"使用中",
+      confirming:"待确认",browser_confirming:"待确认",confirm_or_running:"操作中",browser_running:"操作中",
+      accessibility:"需要授权",screen_recording:"需要授权"}[reason];
+    // Global settings have no member turn. A held desktop lock appears as busy.
+    const running = ["busy","confirm_or_running","browser_running"].includes(reason);
+    const stopped = ["stopped","recovery_required"].includes(reason);
+    const shortcut = !detail && !recovering && (stopped || local.enabled && running);
+    $("mac-state").hidden = shortcut;
+    $("mac-state").textContent = recovering ? "恢复中" : state || (local.available ? (missingPermissions ? "需要授权" : "已启用") : "需检查");
+    $("mac-summary").textContent = shortcut ? local.name + " · " + (reason === "busy" ? "使用中" : state) :
+      reason === "disabled" ? "让私聊助理在你在场时操作这台 Mac" :
+      reason === "browser_waiting" ? local.name + " · 在 Chrome 扩展中确认" :
+      !reason && local.available && !missingPermissions && !recovering ? local.name + " · 每回合需确认" : status.textContent;
+    $("mac-enable").hidden = local.enabled && !local.browser_only;
+    if (!$("mac-enable").hidden) $("mac-reauthorize").hidden = true;
+    $("mac-enable").disabled = macSaving;
+    $("mac-revoke").hidden = !local.enabled;
     $("mac-browser").hidden = !local.browser;
+    $("mac-install_browser").textContent = local.browser_installed ? "更新 Chrome 扩展" : "安装 Chrome 扩展";
+    $("mac-browser-steps").hidden = !local.browser_installed;
     $("mac-install_browser").disabled = macSaving;
     $("mac-enable_browser").hidden = local.enabled || !local.browser_installed;
     $("mac-enable_browser").disabled = macSaving;
-    $("mac-access-warning").hidden = !!local.browser_only;
-    if (local.browser && !local.enabled) $("mac-manage").textContent = "启用桌面访问";
-    $("mac-permissions").hidden = !local.enabled || local.browser_only;
-    $("mac-manage").setAttribute("aria-controls", local.enabled ? "mac-options" : "mac-authorization");
-    if (!local.enabled) expand("mac", false);
-    $("mac-stop").hidden = !local.enabled || local.reason === "stopped";
-    $("mac-recover").hidden = !["stopped","recovery_required"].includes(local.reason);
-    for (const id of ["mac-toggle","mac-recover","mac-reveal"]) $(id).disabled = macSaving;
+    $("mac-permissions").hidden = !local.enabled || !!local.browser_only;
+    $("mac-stop").hidden = !local.enabled || (detail === "mac" ? local.reason === "stopped" : !shortcut || stopped);
+    $("mac-recover").hidden = detail === "mac" ? !["stopped","recovery_required"].includes(local.reason) : !shortcut || !stopped;
+    $("mac-recover").textContent = detail === "mac" ? "在 Mac 上核对并恢复" : "恢复访问";
+    for (const id of ["mac-toggle","mac-recover","mac-reauthorize"]) $(id).disabled = macSaving;
   }
   async function macAction(action) {
     if (!current?.local || macSaving && action !== "stop") return;
     const snapshot = current;
     if (action !== "stop") macSaving = true;
+    if (action === "recover") recovering = true;
     renderMac();
     const note = $("mac-feedback");
-    note.textContent = action === "recover" ? "请在 Mac 上确认恢复。" : "正在处理…";
+    note.textContent = !detail || action === "recover" ? "" : "正在处理…";
     try {
       const local = await changeMac(request, state.operator, snapshot, action);
-      if (current !== snapshot) return;
-      current.local = local;
-      if (action === "disable") {
-        expand("mac", false);
-        $("mac-manage").focus();
+      if (current !== snapshot) {
+        note.textContent = "";
+        if (active()) await load({fillForm:false});
+        return;
       }
-      if (action !== "reveal") void onLocalChange?.();
+      current.local = local;
+      if (action === "install_browser" && detail === "mac") $("mac-browser-steps").open = true;
+      if (action === "disable" && detail === "mac") {
+        renderMac();
+        $("mac-enable").focus();
+      }
+      void onLocalChange?.();
       note.textContent = "";
     } catch (err) {
-      if (current !== snapshot) return;
+      if (current !== snapshot && !active()) return;
       note.textContent = err.code === "conflict" ? "设置已变化，请核对最新状态。" : "操作未确认。请检查目标 Mac、系统验证和随包应用，核对状态后再操作。";
       await load({fillForm:false});
     } finally {
+      if (action === "recover") recovering = false;
       if (action !== "stop") macSaving = false;
       renderMac();
     }
@@ -92,12 +197,17 @@ export function createComputerSettings({env, runtime, onLocalChange}) {
     for(const id of ["computer-docker-cpus","computer-docker-memory"]) $(id).disabled ||= !docker() || !!current?.docker_created;
     for(const id of ["computer-endpoint","computer-credential"]) $(id).disabled ||= docker();
     $("computer-test").textContent=docker() ? "检查环境" : "测试连接";
-    $("computer-manage").textContent = current?.enabled ? "管理配置" : "配置电脑";
+    $("computer-state").textContent = !current ? "读取中" : unconfirmed ? "待核对" : pending(operation) ? "应用中" :
+      current.message ? "需检查" : {disabled:"未启用",ready:"已连接",recovering:"恢复中",applying:"应用中"}[current.status] || "待确认";
+    $("computer-summary").textContent = current?.message || (current?.enabled ?
+      (current.runtime_mode === "docker" ? "本机 Docker" : "手动连接") + " · " + (current.enabled_members || 0) + " 个 Agent 使用" :
+      "各 Agent 的桌面和浏览器登录状态相互独立");
+    $("computer-back").disabled = saving;
     $("computer-manage").disabled = !current || saving;
     $("computer-cancel").disabled = saving;
     $("computer-refresh").disabled = saving;
-    $("computer-refresh").hidden = $("computer-form").hidden && !busy && !!current && operation?.status !== "failed";
-    $("computer-progress").hidden = $("computer-form").hidden && operation?.status === "completed";
+    $("computer-refresh").hidden = detail !== "computer" && !busy && !!current && operation?.status !== "failed";
+    $("computer-progress").hidden = detail !== "computer" && operation?.status === "completed";
     const warning = current?.message || current?.status === "recovering";
     $("computer-status").dataset.state = warning ? "warning" : current?.status === "ready" ? "ready" : "";
     $("computer-credential").placeholder = current?.runtime_mode === "docker" && !docker() ? "输入手动连接的 Runtime 管理密钥" : current?.has_credential ? "已保存，留空保留原密钥" : "输入 Runtime 管理密钥";
@@ -116,6 +226,15 @@ export function createComputerSettings({env, runtime, onLocalChange}) {
     $("computer-docker-memory").value=String(current.docker_memory_gib || 6);
     if(current.can_disable) $("computer-enabled").checked=true;
   }
+  function scheduleRefresh() {
+    clearTimeout(timer);
+    if (!active()) return;
+    const updating = () => pending(operation) || current?.status === "recovering";
+    const watchingMac = () => !detail && current?.local?.enabled;
+    if (updating() || watchingMac()) timer = setTimeout(() => {
+      if (active() && (updating() || watchingMac())) void load({fillForm:false});
+    }, updating() ? 1500 : 3000);
+  }
   async function load({fillForm = true} = {}) {
     const version = ++generation, serviceEpoch = epoch();
     clearTimeout(timer); timer = null;
@@ -123,6 +242,10 @@ export function createComputerSettings({env, runtime, onLocalChange}) {
       const data = await request("/v1/computer");
       if (version !== generation || serviceEpoch !== epoch() || data.service_epoch !== serviceEpoch) return;
       const priorVersion = current?.version;
+      if (current?.installation_id !== data.installation_id || current?.local?.version !== data.local?.version) {
+        missingPermissions = false;
+        if (detail === "mac") showDetail("");
+      }
       current = data;
       operation = data.operations.find(pending) || data.operations.at(-1) || null;
       unconfirmed = false;
@@ -139,9 +262,10 @@ export function createComputerSettings({env, runtime, onLocalChange}) {
       if (operation && !pending(operation)) forget();
       if (fillForm || priorVersion && priorVersion !== data.version) fill();
       render();
-      if (active() && (pending(operation) || current.status === "recovering")) timer = setTimeout(() => load({fillForm:false}), 1500);
+      scheduleRefresh();
     } catch (error) {
       if (version === generation) {
+        if (!current) $("computer-state").textContent = "读取失败";
         feedback(error.message);
         $("computer-refresh").hidden = false;
       }
@@ -187,42 +311,34 @@ export function createComputerSettings({env, runtime, onLocalChange}) {
       if (!validate && version === generation && serviceEpoch === epoch()) await load({fillForm:false});
     }
   }
-  function toggleConfig() {
-    const opening = $("computer-form").hidden;
-    if (!opening) {
-      $("computer-credential").value = "";
-      if (current) fill();
-      if (!unconfirmed) feedback("");
-      $("computer-manage").focus();
-    }
-    expand("computer", opening);
-    render();
-  }
   function mount() {
     $("mac-manage").addEventListener("click", () => {
+      if (current?.local) showDetail("mac");
+    });
+    $("mac-enable").addEventListener("click", () => {
       if (!current?.local) return;
-      if (current.local.enabled) return expand("mac", $("mac-options").hidden);
       const data = current;
       authorizeMac({request, runtime, data,
         active: () => active() && current?.installation_id === data.installation_id && epoch() === data.service_epoch,
         done(local) {
           $("mac-feedback").textContent = local ? "请在私聊成员档案中选择「我的 Mac」。" : "请核对最新的本机访问状态。";
           if (local && current === data) {
+            missingPermissions = false;
             current.local = local;
             renderMac();
+            if (!local.browser_only && detail === "mac") void checkPermissions();
           } else void load({fillForm:false});
           void onLocalChange?.();
         }
       });
     });
-    $("mac-cancel").addEventListener("click", () => {
-      expand("mac", false);
-      $("mac-manage").focus();
-    });
-    $("computer-manage").addEventListener("click", toggleConfig);
-    $("computer-cancel").addEventListener("click", toggleConfig);
+    $("mac-reauthorize").addEventListener("click", repairPermissions);
+    $("mac-back").addEventListener("click", back);
+    $("computer-back").addEventListener("click", back);
+    $("computer-manage").addEventListener("click", () => { showDetail("computer"); render(); });
+    $("computer-cancel").addEventListener("click", back);
     $("mac-toggle")?.addEventListener("click", () => macAction("disable"));
-    for (const action of ["stop","recover","reveal","install_browser","enable_browser"]) $("mac-"+action)?.addEventListener("click", () => macAction(action));
+    for (const action of ["stop","recover","install_browser","enable_browser"]) $("mac-"+action)?.addEventListener("click", () => macAction(action));
     $("computer-form").addEventListener("submit", event => { event.preventDefault(); return submit(); });
     $("computer-test").addEventListener("click", () => submit(true));
     $("computer-refresh").addEventListener("click", () => {
@@ -232,5 +348,5 @@ export function createComputerSettings({env, runtime, onLocalChange}) {
     $("computer-runtime-mode").addEventListener("change",()=>{ $("computer-credential").value="";if(!docker() && current?.runtime_mode==="docker" && $("computer-endpoint").value===current.endpoint) $("computer-endpoint").value="";render(); });
     $("computer-enabled").addEventListener("change",render);
   }
-  return {mount,load,clear,get saving(){return saving;}};
+  return {mount,load,clear,back,get saving(){return saving;}};
 }

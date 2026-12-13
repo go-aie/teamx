@@ -839,64 +839,97 @@
       </section>
     </section>
     <section id="computer-settings" class="platforms-content computer-settings" role="tabpanel" aria-labelledby="settings-tab-computer" hidden>
-      <div class="computer-list">
-        <section id="mac-access" class="computer-row" hidden aria-labelledby="mac-title">
-          <div class="computer-overview">
-            <span class="computer-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#computer-local-icon"/></svg></span>
-            <h3 id="mac-title">我的电脑</h3>
-            <div class="computer-actions">
-              <button type="button" id="mac-manage" class="computer-manage" aria-expanded="false" aria-controls="mac-options">启用访问</button>
-              <button type="button" id="mac-stop" class="secondary-button danger-button" hidden>立即停止</button>
-            </div>
-            <div class="computer-description">
-              <p>让私聊助理在你在场时操作这台 Mac。</p>
-              <p id="mac-status" class="computer-state" role="status"></p>
-              <button type="button" id="mac-recover" class="secondary-button" hidden>在 Mac 上核对并恢复</button>
-              <p id="mac-feedback" class="quiet" role="status"></p>
-            </div>
+      <div class="platforms-heading" id="computer-heading"><h3>电脑</h3></div>
+      <section id="mac-access" hidden aria-label="我的电脑">
+          <button id="mac-manage" type="button" class="connection-row computer-entry">
+            <span class="computer-label">
+              <span class="computer-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#computer-local-icon"/></svg></span>
+              <span><strong>我的电脑</strong><small id="mac-summary"></small></span>
+            </span>
+            <span class="connection-state"><span id="mac-state"></span><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 4 8 8-8 8"/></svg></span>
+          </button>
+        <div id="mac-detail" hidden>
+          <div class="connection-form-heading detail-header"><button id="mac-back" class="back-button" type="button" aria-label="返回" title="返回"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button><h3>我的电脑</h3></div>
+          <div>
+            <p id="mac-status" class="computer-state" role="status"></p>
+            <p id="mac-confirm-hint" class="quiet" hidden>每回合需在 Mac 上确认。</p>
           </div>
-          <div id="mac-options" class="computer-options" hidden>
-            <p id="mac-access-warning">每回合需在 Mac 上确认。助理可用你的身份运行程序、读取文件、联网和操作真实桌面。截图和结果可能保存在会话中并发送给模型。</p>
-            <p>撤销后会关闭成员的本机访问设置，原有命令行和文件权限不受影响。</p>
-            <div class="form-actions">
-              <button type="button" id="mac-cancel" class="text-button">取消</button>
-              <button type="button" id="mac-toggle" class="primary danger-button">撤销访问并关闭成员设置</button>
+        </div>
+        <div class="mac-actions">
+          <button type="button" id="mac-stop" class="secondary-button danger-button" hidden>立即停止</button>
+          <button type="button" id="mac-recover" class="secondary-button" hidden>在 Mac 上核对并恢复</button>
+        </div>
+        <p id="mac-feedback" class="quiet" role="status"></p>
+        <div id="mac-options" hidden>
+          <section class="computer-options">
+            <div class="computer-section-heading">
+              <h4>桌面访问</h4>
+              <button type="button" class="secondary-button button-compact" id="mac-enable">启用桌面访问</button>
+              <button id="mac-reauthorize" class="secondary-button button-compact" type="button" hidden>重新授权</button>
             </div>
-          </div>
+            <div id="mac-permissions" role="status">
+              <p id="mac-check-status" class="quiet"></p>
+              <dl id="mac-permission-list" hidden>
+                <dt>辅助功能</dt><dd id="mac-check-accessibility"></dd>
+                <dt>屏幕录制</dt><dd id="mac-check-screen_recording"></dd>
+              </dl>
+            </div>
+            <p id="mac-access-warning" class="quiet">助理可用你的身份运行程序、读取文件、联网和操作真实桌面。</p>
+          </section>
           <div class="computer-help">
-            <details id="mac-browser" hidden>
-              <summary>仅浏览器 · 安装和授权</summary>
-              <p>安装后在这台 Mac 的 chrome://extensions 开启开发者模式，选择「加载已解压的扩展程序」，选取访达打开的目录。更新后重新加载扩展。在私聊成员档案里确认切换，每回合在 Chrome 扩展中核对成员和站点。</p>
-              <button id="mac-install_browser" class="secondary-button" type="button">安装或更新 Chrome 扩展</button>
-              <button id="mac-enable_browser" class="secondary-button" type="button">启用仅浏览器访问</button>
-            </details>
-            <details id="mac-permissions" hidden>
-              <summary>如何授予系统权限</summary>
-              <p>在目标 Mac 的「系统设置 → 隐私与安全性」中，为 DSH Computer Use.app 开启「辅助功能」及「屏幕与系统音频录制」中的屏幕录制。权限覆盖整个桌面，可在原处撤销。升级后请重新核对。</p>
-              <button id="mac-reveal" class="secondary-button" type="button">在访达中显示</button>
-            </details>
+            <section id="mac-browser" hidden>
+              <div class="computer-section-heading">
+                <h4>仅浏览器访问</h4>
+                <div class="mac-browser-actions">
+                  <button id="mac-install_browser" class="secondary-button button-compact" type="button">安装 Chrome 扩展</button>
+                  <button id="mac-enable_browser" class="secondary-button button-compact" type="button" hidden>启用仅浏览器访问</button>
+                </div>
+              </div>
+              <p>只操作 Chrome 工作页，无需桌面权限。</p>
+              <details id="mac-browser-steps" hidden>
+                <summary>如何加载扩展</summary>
+                <ol>
+                  <li>在这台 Mac 打开 chrome://extensions，开启开发者模式。</li>
+                  <li>首次使用时，点「加载已解压的扩展程序」，选择访达打开的目录。更新后，重新加载「TeamX 工作页」。</li>
+                  <li>在私聊成员档案中选择「我的 Mac · 仅浏览器」并确认切换。每回合在扩展中核对成员和站点。</li>
+                </ol>
+              </details>
+            </section>
             <details id="mac-retention">
-              <summary>数据如何保存与清理</summary>
-              <p>回合结束后会清理执行端临时目录，保留操作回执。清理历史前请先停止服务并备份，再按工作空间的数据管理方式删除会话记录。清理本地记录不会删除模型服务的副本。</p>
+              <summary>数据与隐私</summary>
+              <p>每回合结束后会清理临时文件，保留操作回执。截图和结果可能存入会话并发送给模型。</p>
+              <p>清理会话记录前，请先停止服务并备份。删除本地记录不会删除模型服务中的副本。</p>
             </details>
           </div>
-        </section>
-        <section class="computer-row" aria-labelledby="computer-title">
-          <div class="computer-overview">
-            <span class="computer-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#computer-aio-icon"/></svg></span>
-            <h3 id="computer-title">Agent 的电脑</h3>
-            <div class="computer-actions">
-              <button type="button" id="computer-manage" class="computer-manage" aria-expanded="false" aria-controls="computer-form">配置电脑</button>
+          <div id="mac-revoke">
+            <div class="computer-section-heading">
+              <h4>本机访问</h4>
+              <button type="button" id="mac-toggle" class="text-button button-compact danger-button" aria-describedby="mac-revoke-hint">撤销访问</button>
             </div>
-            <div class="computer-description">
-              <p>各 Agent 的桌面和浏览器登录状态相互独立。</p>
-              <p id="computer-status" class="computer-state" role="status" aria-live="polite"></p>
-              <p id="computer-counts" class="quiet"></p>
-            </div>
+            <p id="mac-revoke-hint" class="quiet">撤销后会关闭成员的本机访问设置，原有命令行和文件权限不受影响。</p>
           </div>
-          <form id="computer-form" class="computer-options" autocomplete="off" hidden>
+        </div>
+      </section>
+      <section id="computer-agent" aria-label="Agent 的电脑">
+          <button id="computer-manage" type="button" class="connection-row computer-entry" disabled>
+            <span class="computer-label">
+              <span class="computer-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#computer-aio-icon"/></svg></span>
+              <span><strong>Agent 的电脑</strong><small id="computer-summary"></small></span>
+            </span>
+            <span class="connection-state"><span id="computer-state">读取中</span><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 4 8 8-8 8"/></svg></span>
+          </button>
+        <div id="computer-detail" hidden>
+          <div class="connection-form-heading detail-header"><button id="computer-back" class="back-button" type="button" aria-label="返回" title="返回"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button><h3>Agent 的电脑</h3></div>
+          <div>
+            <p id="computer-status" class="computer-state" role="status"></p>
+            <p id="computer-counts" class="quiet"></p>
+          </div>
+          <form id="computer-form" class="computer-options" autocomplete="off">
             <label class="computer-toggle"><input id="computer-enabled" type="checkbox">启用电脑</label>
-            <label for="computer-runtime-mode">运行方式</label>
+            <div class="computer-section-heading">
+              <label for="computer-runtime-mode">运行方式</label>
+              <button id="computer-test" type="button" class="secondary-button button-compact">测试连接</button>
+            </div>
             <select id="computer-runtime-mode" class="field-control"><option value="docker">本机 Docker 托管</option><option value="manual">手动连接</option></select>
             <p id="computer-docker-hint" class="quiet" hidden>请先在运行 TeamX 服务的电脑上启动 Docker。首次启用可能需要下载镜像。</p>
             <div id="computer-manual-fields">
@@ -911,13 +944,13 @@
               <div id="computer-docker-limits" hidden><label for="computer-docker-cpus">CPU 核数</label><input id="computer-docker-cpus" class="field-control" type="number" min="1" max="64" value="4"><label for="computer-docker-memory">内存（GiB）</label><input id="computer-docker-memory" class="field-control" type="number" min="2" max="256" value="6"><p class="quiet">创建后保留此配置；暂不支持在线调整 CPU 和内存。</p></div>
             </details>
             <p id="computer-impact" class="quiet"></p>
-            <div class="form-actions"><button id="computer-cancel" type="button" class="text-button">取消</button><button id="computer-test" type="button" class="text-button">测试连接</button><button id="computer-save" type="submit" class="primary">保存并应用</button></div>
+            <div class="form-actions"><button id="computer-cancel" type="button" class="text-button button-compact">取消</button><button id="computer-save" type="submit" class="primary">保存并应用</button></div>
           </form>
-          <p id="computer-progress" class="quiet" role="status" aria-live="polite"></p>
-          <p id="computer-feedback" class="quiet" role="status" aria-live="polite"></p>
-          <button hidden id="computer-refresh" type="button" class="text-button">刷新配置与进度</button>
-        </section>
-      </div>
+        </div>
+        <p id="computer-progress" class="quiet" role="status" aria-live="polite"></p>
+        <p id="computer-feedback" class="quiet" role="status" aria-live="polite"></p>
+        <button hidden id="computer-refresh" type="button" class="text-button button-compact">刷新配置与进度</button>
+      </section>
     </section>
     <section id="access-settings" class="platforms-content access-settings" role="tabpanel" aria-labelledby="settings-tab-security" hidden>
       <h3 id="access-settings-title">访问与安全</h3>

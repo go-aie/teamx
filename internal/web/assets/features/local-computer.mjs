@@ -32,9 +32,11 @@ export function changeMac(request, operator, data, action, signal) {
   }, undefined, action.startsWith("request_") ? 135000 : action === "recover" ? 75000 : 45000, signal);
 }
 
+export const macChecks = [["accessibility", "辅助功能"], ["screen_recording", "屏幕录制"]];
+
 // Only the explicit confirmation starts native prompts. A successful check
 // alone never changes the installation grant or a member's selected target.
-export function authorizeMac({request, runtime, data, active, done}) {
+export function authorizeMac({request, runtime, data, active, done, repair = false}) {
   const {$, state} = runtime;
   const dialog = $("mac-authorization");
   if (dialog.open || !active()) return;
@@ -43,7 +45,7 @@ export function authorizeMac({request, runtime, data, active, done}) {
   const controller = new AbortController();
   const valid = () => dialog.open && !controller.signal.aborted && active();
   const send = action => changeMac(request, state.operator, data, action, controller.signal);
-  const checks = [["accessibility", "辅助功能"], ["screen_recording", "屏幕录制"]];
+  const checks = macChecks;
   let permissions;
   function show(result) {
     permissions = result;
@@ -83,8 +85,13 @@ export function authorizeMac({request, runtime, data, active, done}) {
         if (!checks.every(([key]) => typeof result[key] === "boolean")) throw new Error();
         show(result);
         const ready = checks.every(([key]) => result[key]);
-        status.textContent = ready ? "权限已就绪，启用后可在私聊中使用。" : "点击下方按钮，在目标 Mac 上按提示授权。完成后将自动启用访问。";
-        confirm.textContent = ready ? "启用本机访问" : "授权并启用";
+        if (repair) {
+          status.textContent = ready ? "系统权限已就绪。" : "请在目标 Mac 上按提示补充缺少的权限。";
+          confirm.textContent = ready ? "完成" : "重新授权";
+        } else {
+          status.textContent = ready ? "权限已就绪，启用后可在私聊中使用。" : "点击下方按钮，在目标 Mac 上按提示授权。完成后将自动启用访问。";
+          confirm.textContent = ready ? "启用本机访问" : "授权并启用";
+        }
         confirm.disabled = false;
         return;
       }
@@ -92,11 +99,16 @@ export function authorizeMac({request, runtime, data, active, done}) {
         if (permissions[key]) continue;
         status.textContent = "请在目标 Mac 上开启「"+label+"」，完成后会自动继续。";
         confirm.textContent = "等待授权…";
-        help.hidden = false;
         const result = await send("request_"+key);
         if (!valid()) return close();
         show(result);
         if (!result[key]) throw new Error();
+      }
+      if (!checks.every(([key]) => permissions[key])) throw new Error();
+      if (repair) {
+        close();
+        done(data.local);
+        return;
       }
       help.hidden = true;
       cancel.disabled = true;
@@ -121,6 +133,7 @@ export function authorizeMac({request, runtime, data, active, done}) {
       confirm.disabled = false;
     }
   }
+  $("mac-auth-title").textContent = repair ? "重新授权桌面访问" : "启用我的电脑";
   $("mac-auth-device").textContent = data.local.name + " · 仅限本人在场时使用";
   show(null);
   help.open = false;

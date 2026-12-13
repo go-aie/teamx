@@ -197,7 +197,7 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
       timezonePicker.open = false; renderTimeZoneOptions(); $("timezone-picker-toggle").focus();
     } else if (settingsTab === "platforms" && !$("connection-form").hidden) await connectionsUI.returnFromPlatform();
     else if (settingsTab === "models" && !$("model-edit-form").hidden) models.returnFromEditor();
-    else await closeSettings();
+    else if (settingsTab !== "computer" || !computer.back()) await closeSettings();
   }
 
   function showPlatforms() { settingsTab = "platforms"; renderSettingsNavigation(); }

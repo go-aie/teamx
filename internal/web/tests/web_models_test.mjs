@@ -497,6 +497,7 @@ test("enabling this Mac refreshes the open member profile without a target write
  assert.equal(ui.el("member-local-enable").hidden,false);
  await ui.el("open-settings").emit("click");await ui.el("settings-tab-computer").emit("click");await settle();
  await ui.el("mac-manage").emit("click");await settle();
+ await ui.el("mac-enable").emit("click");await settle();
  await ui.el("mac-auth-confirm").emit("click");await settle();
  assert.equal(ui.el("member-local-enable").hidden,true);
  assert.equal(ui.el("member-target-summary").textContent,"关闭");
