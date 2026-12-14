@@ -219,6 +219,12 @@ func TestPlatformContributionsOldIntentReopenAndIndependentRetry(t *testing.T) {
 		t.Fatal(in)
 	}
 	path := m.notificationWorkspaceIntentPath(secondRepositorySource, op)
+	// Freeze the original owner before constructing an on-disk legacy record.
+	// Its background workspace loop may otherwise still save its final receipt.
+	root, catalog, config := m.store.dir, m.platformCatalog, m.config
+	if err := m.close(); err != nil {
+		t.Fatal(err)
+	}
 	raw, e := os.ReadFile(path)
 	if e != nil {
 		t.Fatal(e)
@@ -228,10 +234,6 @@ func TestPlatformContributionsOldIntentReopenAndIndependentRetry(t *testing.T) {
 	delete(object, "source")
 	legacy, _ := json.Marshal(object)
 	if e = os.WriteFile(path, legacy, 0600); e != nil {
-		t.Fatal(e)
-	}
-	root, catalog, config := m.store.dir, m.platformCatalog, m.config
-	if e = m.close(); e != nil {
 		t.Fatal(e)
 	}
 	m = testManagerWithCatalog(t, root, managerTestProfiles(t), catalog)

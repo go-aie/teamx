@@ -483,7 +483,9 @@ func TestCollaborationAutomaticDurableHostControls(t *testing.T) {
 func automaticParallelRunner(t *testing.T, m *roomManager, svc *service, req collaborationExecutionRequest, first *collaboration.Runner, d collaboration.Definition, slow *automaticRoomBackend) (*collaboration.Runner, *automaticRoomBackend) {
 	t.Helper()
 	assignment := first.Snapshot().Assignment
-	assignment.ID = strings.Repeat("f", 32)
+	// Keep the measured pair adjacent in dispatch order. The service retains
+	// a closed original mode marker with a random ID; it must not split this pair.
+	assignment.ID = first.AssignmentID() + "-parallel"
 	assignment.Worker.MembershipID = strings.Repeat("a", 32)
 	assignment.Task.NativeID = "parallel"
 	b := &automaticRoomBackend{codeInputBackend: &codeInputBackend{task: assignment.Task, base: slow.base, commit: slow.commit}, facts: slow.facts}

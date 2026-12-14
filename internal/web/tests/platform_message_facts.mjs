@@ -66,7 +66,9 @@ for(const sample of samples){
       assert.ok(details.includes(context.name),"saved historical context remains in source details");
     }else{
       assert.ok(contextNode,`${name}: source context must remain visible`);
-      assert.equal(text(contextNode).trim(),context.name);
+      const fullContext=part(contextNode,"inbox-context-full");
+      assert.equal(text(fullContext || contextNode).trim(),context.name);
+      if(fullContext)assert.equal(contextNode.title,context.name,"full source context remains inspectable");
     }
     if(v.provider==="lark")assert.ok(agentContext.includes(context.name),"formal directory keeps the conversation context");
     else {assert.ok(agentContext.includes(v.project));assert.match(agentContext,/42/);}

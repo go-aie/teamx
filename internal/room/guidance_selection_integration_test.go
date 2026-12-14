@@ -171,7 +171,7 @@ func TestPlatformCapabilitiesSharedByUIAgentListAndUsage(t *testing.T) {
 		catalog  *platforms.Catalog
 		disabled bool
 		count    int
-	}{{"full", full, false, 3}, {"without-lark", selected, false, 2}, {"disabled", selected, true, 2}, {"empty", empty, false, 0}} {
+	}{{"full", full, false, 4}, {"without-lark", selected, false, 2}, {"disabled", selected, true, 2}, {"empty", empty, false, 0}} {
 		t.Run(tc.name, func(t *testing.T) {
 			m.mu.Lock()
 			m.platformCatalog = tc.catalog
@@ -180,7 +180,16 @@ func TestPlatformCapabilitiesSharedByUIAgentListAndUsage(t *testing.T) {
 				m.config.setApplicationSource("gitlab", gitlaboauth.Disabled{})
 			}
 			m.mu.Unlock()
-			expected := m.platformGuidanceSnapshot()
+			// Compare the public JSON projection: notification configuration
+			// carries provider-owned values that decode into generic maps.
+			data, err := json.Marshal(m.platformGuidanceSnapshot())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var expected []platforms.GuidanceView
+			if err := json.Unmarshal(data, &expected); err != nil {
+				t.Fatal(err)
+			}
 			if len(expected) != tc.count {
 				t.Fatal(expected)
 			}
@@ -214,7 +223,7 @@ func TestPlatformCapabilitiesSharedByUIAgentListAndUsage(t *testing.T) {
 					t.Fatal("usage missing summary", out.String())
 				}
 			}
-			if tc.name != "full" && strings.Contains(out.String(), "飞书") {
+			if tc.name != "full" && (strings.Contains(out.String(), "飞书") || strings.Contains(out.String(), "Gmail")) {
 				t.Fatal("unselected platform leaked into usage", out.String())
 			}
 			if tc.disabled && (expected[0].Allowed || expected[0].Onboarding != nil || expected[0].Reason == "") {
