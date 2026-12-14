@@ -119,9 +119,9 @@ Chrome 扩展默认使用本地加载。商店发布后，将 [StoreID](../inter
 
 standard／full 使用 [scn.lock.json](../tools/scion/scn.lock.json) 中固定的官方 Scion 发布文件；四个平台分别锁定归档与二进制 SHA-256。组包保留上游 README、Apache-2.0 许可证，并将原生程序装到 `bin/scn`，封装无需依赖宿主 PATH。
 
-上游仓库当前需要登录。冷缓存构建可向构建进程安全注入 `TEAMX_SCN_DOWNLOAD_TOKEN`（有该 Scion 仓库读取权限的原生 core token，可通过隔离的 `scn login` 换取；不是 GitHub token）；不要把 token 写入命令行、Git、部署配置或日志。下载器只对固定仓库的 asset API 使用该凭据，通过 curl 标准输入传入认证头，不随跨主机重定向转发；最终归档、摘要、缓存身份和服务配置均不保存 token。GitHub Actions 的 package／release 构建步骤读取同名仓库 Secret；外部 PR 无法访问 Secret 时须已有匹配缓存，否则构建明确失败。
+固定版本通过 Scion [官方公开下载源](https://scion.opencsg.com/docs/guide/install-client/)匿名获取，公开发布清单和 `SHA256SUMS` 同样按版本固定。冷缓存构建和 GitHub Actions 无需 Scion 账号或下载 token；不查询 latest，也不在下载失败时切换来源。归档及二进制校验值继续由 lock 核对。
 
-也可使用已登录的原生 `scn release asset get` 下载该发布的官方文件、对照发布的 `SHA256SUMS` 及 lock 校验后，预填缓存。缓存文件名为 `<sha256>-<archive>`，默认目录 `.packaging/cache/`，与 `--cache-dir` 一致；已有缓存或 `--offline` 不需要下载凭据。Linux 远端构建使用远端缓存，可由管理员预填对应文件，无需复制本机平台账号或运行数据。
+也可下载同一版本的官方文件、对照发布的 `SHA256SUMS` 及 lock 校验后，预填缓存。缓存文件名为 `<sha256>-<archive>`，默认目录 `.packaging/cache/`，与 `--cache-dir` 一致；已有缓存或 `--offline` 不需要下载凭据。Linux 远端构建使用远端缓存，可由管理员预填对应文件，无需复制本机平台账号或运行数据。
 
 ## 正式发行与维护
 

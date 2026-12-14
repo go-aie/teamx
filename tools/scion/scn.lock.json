@@ -1,40 +1,36 @@
 {
   "version": "0.1.33",
   "tag": "v0.1.33",
-  "release": "https://scion.opencsg.com/OpenCSG/scion-team/scion/releases/v0.1.33",
+  "release": "https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/scion/versions/v0.1.33/release-v2.json",
   "platforms": {
     "darwin_arm64": {
       "target": "aarch64-apple-darwin",
       "archive": "scn-v0.1.33-aarch64-apple-darwin.tar.gz",
-      "url": "https://scion.opencsg.com/api/v1/repos/OpenCSG/scion-team/scion/-/releases/v0.1.33/assets/scn-v0.1.33-aarch64-apple-darwin.tar.gz",
-      "scion_asset_api": "https://scion.opencsg.com/api/v1/repos/OpenCSG/scion-team/scion/-/releases/v0.1.33/assets/scn-v0.1.33-aarch64-apple-darwin.tar.gz",
+      "url": "https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/scion/versions/v0.1.33/scn-v0.1.33-aarch64-apple-darwin.tar.gz",
       "sha256": "252da23b382f5809daf05fdfaaa0c9ca26a01d93f637143ae54675e2b7618ad2",
       "binary_sha256": "ae7ada57320b4322f105c6cd69508962f6a582e2b1e58b0f59144d147bd60008"
     },
     "darwin_amd64": {
       "target": "x86_64-apple-darwin",
       "archive": "scn-v0.1.33-x86_64-apple-darwin.tar.gz",
-      "url": "https://scion.opencsg.com/api/v1/repos/OpenCSG/scion-team/scion/-/releases/v0.1.33/assets/scn-v0.1.33-x86_64-apple-darwin.tar.gz",
-      "scion_asset_api": "https://scion.opencsg.com/api/v1/repos/OpenCSG/scion-team/scion/-/releases/v0.1.33/assets/scn-v0.1.33-x86_64-apple-darwin.tar.gz",
+      "url": "https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/scion/versions/v0.1.33/scn-v0.1.33-x86_64-apple-darwin.tar.gz",
       "sha256": "077a4d77d953b81b54c3817d7920020ad293fa58f7f3c783045878f0b1bcd5f2",
       "binary_sha256": "c057593eb5fc2fd5df110a41a9f1316bc362310d14fb0491f681735eba03348a"
     },
     "linux_amd64": {
       "target": "x86_64-unknown-linux-gnu",
       "archive": "scn-v0.1.33-x86_64-unknown-linux-gnu.tar.gz",
-      "url": "https://scion.opencsg.com/api/v1/repos/OpenCSG/scion-team/scion/-/releases/v0.1.33/assets/scn-v0.1.33-x86_64-unknown-linux-gnu.tar.gz",
-      "scion_asset_api": "https://scion.opencsg.com/api/v1/repos/OpenCSG/scion-team/scion/-/releases/v0.1.33/assets/scn-v0.1.33-x86_64-unknown-linux-gnu.tar.gz",
+      "url": "https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/scion/versions/v0.1.33/scn-v0.1.33-x86_64-unknown-linux-gnu.tar.gz",
       "sha256": "d756d3f6820efcf0ab18b02d83cb8537e86cadcc67c06c0d0553264893bbee04",
       "binary_sha256": "15a40c89446546861792f67d2cfd7b97e32656da800f3ee2ce656e8b443b460f"
     },
     "linux_arm64": {
       "target": "aarch64-unknown-linux-gnu",
       "archive": "scn-v0.1.33-aarch64-unknown-linux-gnu.tar.gz",
-      "url": "https://scion.opencsg.com/api/v1/repos/OpenCSG/scion-team/scion/-/releases/v0.1.33/assets/scn-v0.1.33-aarch64-unknown-linux-gnu.tar.gz",
-      "scion_asset_api": "https://scion.opencsg.com/api/v1/repos/OpenCSG/scion-team/scion/-/releases/v0.1.33/assets/scn-v0.1.33-aarch64-unknown-linux-gnu.tar.gz",
+      "url": "https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/scion/versions/v0.1.33/scn-v0.1.33-aarch64-unknown-linux-gnu.tar.gz",
       "sha256": "b29a069df8317282bb836dbedc892448bf624ccad8f69acb39cb5086ff04f00c",
       "binary_sha256": "19962aa33fae90634985d43244821ab5798592fe6720f8c7daf42ae3d8e33454"
     }
   },
-  "checksum_url": "https://scion.opencsg.com/api/v1/repos/OpenCSG/scion-team/scion/-/releases/v0.1.33/assets/SHA256SUMS"
+  "checksum_url": "https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/scion/versions/v0.1.33/SHA256SUMS"
 }

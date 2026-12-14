@@ -106,8 +106,8 @@ try {
       check(entry.archive.includes(dependency.version), `Archive version mismatch: ${name}/${t}`);
       if (name === 'scn') {
         sha(entry.binary_sha256);
-        same(entry.scion_asset_api, entry.url, `scn release API URL mismatch: ${t}`);
-        same(entry.url, `https://scion.opencsg.com/api/v1/repos/OpenCSG/scion-team/scion/-/releases/${scn.tag}/assets/${entry.archive}`, `Invalid scn release API URL: ${t}`);
+        check(!Object.hasOwn(entry, 'scion_asset_api'), `Public scn release must not request private authentication: ${t}`);
+        same(entry.url, `https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/scion/versions/${scn.tag}/${entry.archive}`, `Invalid public scn release URL: ${t}`);
       }
     }
   }
