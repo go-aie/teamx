@@ -1,0 +1,5 @@
+name: Prepare artifact DNS
+description: Give transient artifact endpoint lookup failures a bounded recovery window.
+runs:
+  using: node24
+  main: index.cjs

@@ -73,7 +73,12 @@ test('release accepts only tags, preserves checks and grants write permission on
   assert.deepEqual(Object.keys(jobs), ['checks', 'build', 'verify', 'assemble', 'publish']);
   for (const [name, job] of Object.entries(jobs)) {
     assert.doesNotMatch(job, /^    (?:if|environment|continue-on-error):/m);
-    assert.doesNotMatch(job, /^        continue-on-error:/m);
+    for (const step of steps(job)) {
+      if (step.includes('uses: ./.github/actions/artifact-dns')) {
+        assert.ok(['build', 'verify'].includes(name));
+        assert.equal(field(step, 8, 'continue-on-error').value, 'true');
+      } else assert.doesNotMatch(step, /^        continue-on-error:/m);
+    }
     if (name === 'publish') assert.equal(field(field(job, 4, 'permissions').body, 6, 'contents').value, 'write');
     else assert.doesNotMatch(job, /^    permissions:/m);
     for (const step of steps(job).filter(step => /^        run:/m.test(step)))
@@ -84,6 +89,19 @@ test('release accepts only tags, preserves checks and grants write permission on
     'make test', 'go vet ./...', 'node --test internal/web/tests/web*_test.mjs']) assert.ok(checks.includes(command), command);
   assert.doesNotMatch(workflow, /TEAMX_RELEASE_MODEL|qualification|package-acceptance|playwright|chromium|--candidate|inputs\./i);
   assert.equal(fs.existsSync(p.join(root, '.github/workflows/release-publish.yml')), false);
+});
+
+test('advisory artifact DNS preparation immediately precedes required macOS uploads', () => {
+  for (const job of [jobs.build, jobs.verify]) {
+    const list = steps(job), index = list.findIndex(step => step.includes('uses: ./.github/actions/artifact-dns'));
+    assert.ok(index > 0);
+    assert.equal(list.filter(step => step.includes('uses: ./.github/actions/artifact-dns')).length, 1);
+    assert.equal(field(list[index], 8, 'if').value, "${{ startsWith(matrix.target, 'darwin-') }}");
+    assert.equal(field(list[index], 8, 'timeout-minutes').value, '3');
+    assert.ok(list[index + 1].includes('uses: actions/upload-artifact@'));
+    assert.doesNotMatch(list[index + 1], /continue-on-error:/);
+    assert.equal(withValue(list[index + 1], 'if-no-files-found'), 'error');
+  }
 });
 
 test('every required check, build and verification gates assembly and publication', () => {

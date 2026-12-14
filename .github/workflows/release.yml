@@ -121,6 +121,12 @@ jobs:
       - name: Delete temporary keychain and credential material
         if: ${{ always() && startsWith(matrix.target, 'darwin-') && vars.TEAMX_MACOS_SIGNING == 'developer-id' }}
         run: node scripts/package-signing.mjs cleanup "$RUNNER_TEMP/apple-signing"
+      # The DNS probe is advisory; upload, verification and attempt seals remain required.
+      - name: Prepare artifact DNS
+        if: ${{ startsWith(matrix.target, 'darwin-') }}
+        uses: ./.github/actions/artifact-dns
+        timeout-minutes: 3
+        continue-on-error: true
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: candidate-${{ needs.checks.outputs.version }}-${{ matrix.target }}-${{ matrix.profile }}-${{ github.run_attempt }}
@@ -175,6 +181,12 @@ jobs:
           node scripts/package-release.mjs verify "$RUNNER_TEMP/downloaded"
           "$CANDIDATE_TARGET" "$CANDIDATE_PROFILE" "$CANDIDATE_COMMIT" "$CANDIDATE_VERSION"
           "$RUNNER_TEMP/verification.json"
+      # The DNS probe is advisory; upload, verification and attempt seals remain required.
+      - name: Prepare artifact DNS
+        if: ${{ startsWith(matrix.target, 'darwin-') }}
+        uses: ./.github/actions/artifact-dns
+        timeout-minutes: 3
+        continue-on-error: true
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: candidate-verification-${{ needs.checks.outputs.version }}-${{ matrix.target }}-${{ matrix.profile }}-${{ github.run_attempt }}
