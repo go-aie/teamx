@@ -355,3 +355,23 @@ func TestCollaborationReviewedResultGuidance(t *testing.T) {
 		t.Fatal(g)
 	}
 }
+
+func TestCollaborationExecutionGuidanceAfterLeaseLoss(t *testing.T) {
+	d := collaboration.Definition{CodePolicy: &collaboration.CodePolicy{}}
+	e := collaboration.Execution{Phase: "blocked", Error: "code_authority_requires_reconciliation", Paused: true, LocalSettled: true}
+	e.Assignment.Task.NativeID = "220"
+	e.Authority = &taskapi.AuthorityObservation{Task: e.Assignment.Task, Responsibility: taskapi.ResponsibilityEnded, ObservedAt: time.Now()}
+	for _, tc := range []struct {
+		state taskapi.Responsibility
+		hint  string
+	}{
+		{taskapi.ResponsibilityEnded, "archive"},
+		{taskapi.ResponsibilityLost, "native owner"},
+	} {
+		e.Authority.Responsibility = tc.state
+		g := localCollaborationExecutionGuidance(e, e.View(), collaborationControl{}, d)
+		if g == nil || g.Owner != "operator" || g.Action != "reconcile" || !strings.Contains(g.Hint, tc.hint) {
+			t.Fatal(g)
+		}
+	}
+}

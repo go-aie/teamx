@@ -50,7 +50,8 @@ export function createCollaborationOperationCard({env,runtime,scope,actions,time
    if(review){const a=node('a','打开平台 Review','text-button');a.href=review;a.target='_blank';a.rel='noopener noreferrer';links.append(a);}
    element.append(links);return;
   }
-  const title={final_authorization:'最终合入授权',native_approval:'平台批准',operator_reconcile:'核对原操作'}[op.kind]||'协作处理事项';
+  const loss=op.kind==='operator_reconcile'&&p?.reasons?.find(r=>['execution_authority_ended','execution_authority_lost'].includes(r.code));
+  const title=loss?'任务执行权':{final_authorization:'最终合入授权',native_approval:'平台批准',operator_reconcile:'核对原操作'}[op.kind]||'协作处理事项';
   const status={pending:'待处理',resolved:op.kind==='final_authorization'?'已授权':'已解决',stale:'版本或观察已变化，请核对当前事实',stopped:'已停止',paused:'已暂停'}[op.status]||'状态待核对';
   const heading=node('h3',title);heading.id=op.operation_id+'-heading';heading.tabIndex=-1;
   const review=op.basis?.review,commit=review?.head?.id||p?.delivery?.commit;
@@ -78,7 +79,8 @@ export function createCollaborationOperationCard({env,runtime,scope,actions,time
    const handler=op.handler==='platform_account'?`${nativeApproverLabel(p)}；${op.human_id} 协调处理`:op.handler==='original_user'?`原用户 ${op.human_id}`:`操作员核对原请求${op.basis?.original_operation_id?' '+op.basis.original_operation_id:''}`;
    details.append(node('p','处理人：'+handler),node('p','目标：'+op.target.name),node('p',taskListSummary(p)),node('p',nextLabel(p)));
    if(op.kind==='native_approval' && op.status==='pending')element.append(node('p','需要平台有权账号批准；请在原平台处理，或协调有权限的人。'));
-   if(op.kind==='operator_reconcile' && op.status==='pending'){
+   if(loss)element.append(node('p',reasonLabel(loss)+'。已有工作已保留。'));
+   else if(op.kind==='operator_reconcile' && op.status==='pending'){
     const cause=p?.reasons?.find(r=>['merge_check_failed','merge_permission_denied','merge_ownership_lost','merge_candidate_changed','code_merge_rejected'].includes(r.code));
     element.append(node('p',cause?reasonLabel(cause)+'。请核对原操作记录。':'原操作结果尚未确认，当前任务无法安全继续。请核对原请求，不会重新执行写入。'));
    }
@@ -101,7 +103,7 @@ export function createCollaborationOperationCard({env,runtime,scope,actions,time
   if(op.kind!=='native_approval') {
    const buttons=authorization?node('div',undefined,'platform-connect-actions'):links;
    if(authorization)element.append(buttons);
-   const controls=op.kind==='final_authorization'?[[`授权本次协作合入 ${op.target.name}`,'authorize_final'],['暂不授权','defer']]:[['核对原操作','reconcile']];
+   const controls=op.kind==='final_authorization'?[[`授权本次协作合入 ${op.target.name}`,'authorize_final'],['暂不授权','defer']]:[[loss?'核对执行权':'核对原操作','reconcile']];
    for(const [label,action] of controls){const button=node('button',busy?'正在处理…':pending?.action===action?'重试原操作':label,action==='authorize_final'?'primary':action==='defer'?'text-button':'secondary-button');button.type='button';button.id=op.operation_id+'-'+action;button.disabled=busy||!op.write_available||op.status!=='pending'||!!scope?.observationFailed?.()||!!pending&&pending.action!==action;button.title=op.unavailable;button.addEventListener('click',()=>void submit(action));buttons.append(button);}
    if(op.deferred&&op.status==='pending')element.append(node('p','已选择暂不授权；本次协作继续等待授权。'));
 

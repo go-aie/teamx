@@ -346,25 +346,7 @@ func (r *Runner) refreshCodeReview(ctx context.Context) error {
 	if err := r.codeTechnicalSafety(""); err != nil {
 		return err
 	}
-	before := cloneExecution(r.record)
-	use, finish, err := r.codeInspection(ctx)
-	if err != nil {
-		return err
-	}
-	r.refreshingReview = true
-	defer func() { r.refreshingReview = false; finish() }()
-	r.mu.Unlock()
-	o, err := r.host.Code.Reviews.Read(codetiming.Purpose(use, "refresh"), before.currentCodeReview().Review)
-	r.mu.Lock()
-	if r.record.ControlRevision != before.ControlRevision || r.record.DeliveryID != before.DeliveryID {
-		return codeapi.ErrConflict
-	}
-	if err == nil {
-		err = use.Err()
-	}
-	if err == nil && !freshCode(o.Snapshot.ObservedAt) {
-		err = codeapi.ErrUnavailable
-	}
+	o, err := r.readDeliveryReview(ctx)
 	if err != nil {
 		if r.retryCodeObservation("review_observation", err) && r.record.RecoveryFailure != nil {
 			return errors.Join(err, r.save())
@@ -374,4 +356,56 @@ func (r *Runner) refreshCodeReview(ctx context.Context) error {
 	r.codeReadFailures = 0
 	r.record.CodeReviewObservation = &o
 	return r.saveFreshness()
+}
+
+// Called with mu held, after saving the original grant loss. This read is
+// evidence for the operator only. It cannot resume work or settle a write.
+func (r *Runner) observeLostReview(ctx context.Context) error {
+	e := r.record
+	if r.host.Code.Reviews == nil || !e.LocalSettled || e.StopRequested || (e.ControlPending != "" && e.ControlReceipts[e.ControlPending].Action != "reconcile") || e.TechnicalID != "" ||
+		e.unresolvedCodeWriteID() != "" || e.unresolvedMerge() != nil || e.appliedMerge() != nil || e.codeTransitionPending() || e.CodeCompletion != nil {
+		return nil
+	}
+	review := e.currentCodeReviewRecord()
+	if review == nil || e.Delivery == nil || e.Delivery.ReviewSnapshot == nil || review.Input.PublicationID != e.Delivery.PublicationID ||
+		!review.Snapshot.SameCandidate(*e.Delivery.ReviewSnapshot) || !r.reviewMatches(*review) {
+		return nil
+	}
+	use, cancel := context.WithTimeout(ctx, codeRefreshLimit)
+	defer cancel()
+	o, err := r.readDeliveryReview(use)
+	if err != nil || r.record.Authority != e.Authority || r.record.StopRequested || o.Snapshot.Review != e.Delivery.ReviewSnapshot.Review {
+		return nil
+	}
+	r.record.CodeReviewObservation = &o
+	return r.saveFreshness()
+}
+
+// Caller holds mu. Share the cancellable business I/O slot with regular refresh.
+func (r *Runner) readDeliveryReview(ctx context.Context) (codeapi.ReviewObservation, error) {
+	before := r.record
+	review := before.currentCodeReview()
+	if review == nil {
+		return codeapi.ReviewObservation{}, codeapi.ErrConflict
+	}
+	ref := review.Review
+	use, finish, err := r.codeInspection(ctx)
+	if err != nil {
+		return codeapi.ReviewObservation{}, err
+	}
+	r.refreshingReview = true
+	defer func() { r.refreshingReview = false; finish() }()
+	r.mu.Unlock()
+	o, err := r.host.Code.Reviews.Read(codetiming.Purpose(use, "refresh"), ref)
+	r.mu.Lock()
+	if r.record.ControlRevision != before.ControlRevision || r.record.DeliveryID != before.DeliveryID {
+		return codeapi.ReviewObservation{}, codeapi.ErrConflict
+	}
+	if err == nil {
+		err = use.Err()
+	}
+	if err == nil && !freshCode(o.Snapshot.ObservedAt) {
+		err = codeapi.ErrUnavailable
+	}
+	return o, err
 }

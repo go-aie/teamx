@@ -271,10 +271,17 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   const paused=e?.paused||member?.execution?.paused||e?.phase==='paused'||e?.phase==='blocked'&&!member?.active;
   const continuing=!historical&&e?.paused&&!needsReconcile&&!terminal(e)&&a?.phase!=='archived';
   const released=!historical&&e?.phase==='released';
+  const loss=needsReconcile&&!pendingReconcile&&p?.assignment_id===a?.id&&p?.next?.action==='reconcile'&&p?.reasons?.find(r=>['execution_authority_ended','execution_authority_lost'].includes(r.code));
+  const archiveEnded=loss?.code==='execution_authority_ended'&&e.local_settled&&t?.state==='open'&&!p.native?.claimed&&!p.native?.handoff&&
+    !view.control.ended&&!view.stale&&!p.freshness?.stale;
   let recoveryTitle='',recoveryDescription='';
-  if(needsReconcile){
+  if(loss){
+   recoveryTitle=stageLabel(p);
+   const review=p.reasons.find(r=>r.code?.startsWith('saved_review_'));
+   recoveryDescription=[reasonLabel(loss),review&&reasonLabel(review),archiveEnded?'归档会保留本次记录。归档后可另行安排任务。':'已暂停自动执行，不会重新认领任务。'].filter(Boolean).join('。');
+  }else if(needsReconcile){
    recoveryTitle=pendingReconcile&&!busy?'核对结果待确认':e.error==='task_facts_require_reconciliation'?'任务状态待核对':paused?'任务已暂停，需核对执行权':'执行结果待核对';
-   recoveryDescription=pendingReconcile&&!busy?'核对请求尚未确认，请重试原核对。已有工作已保留。':e.error==='task_facts_require_reconciliation'?'任务状态检查未通过，执行已暂停。已有代码和评审记录已保留。':e.renewal_failure?.reason==='ownership_lost'?'原执行权已失效，请核对后重新安排。已有工作已保留。':e.renewal_failure?.outcome_unknown?'续约结果未确认，已暂停执行。已有工作已保留。':e.renewal_failure?'续约失败，请先核对执行权。已有工作已保留。':'原执行权或写入结果尚未确认，请先核对。已有工作已保留。';
+   recoveryDescription=pendingReconcile&&!busy?'核对请求尚未确认，请重试原核对。已有工作已保留。':e.error==='task_facts_require_reconciliation'?'任务状态检查未通过，执行已暂停。已有代码和评审记录已保留。':e.renewal_failure?.reason==='ownership_lost'?'续约未获确认，请核对原执行权。已有工作已保留。':e.renewal_failure?.outcome_unknown?'续约结果未确认，已暂停执行。已有工作已保留。':e.renewal_failure?'续约失败，请先核对执行权。已有工作已保留。':'原执行权或写入结果尚未确认，请先核对。已有工作已保留。';
   }else if(continuing){
    recoveryTitle=confirmedPause?'执行权已确认，任务待继续':'任务已暂停';
    recoveryDescription='已有工作已保留，可以继续任务。';
@@ -317,14 +324,17 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   const actions=$('collaboration-task-controls'),taskMenuOpen=!!taskMenu()?.open,secondary=[];actions.replaceChildren();
   const primary=b=>{b.className='primary';actions.append(b);return b;};
   if(e&&!terminal(e)&&a?.phase!=='archived'){
-   if(needsReconcile){
+   if(archiveEnded){
+    primary(button('归档原执行',()=>write('control',{action:'stop_task',assignment_id:a.id,expected_revision:view.control.revision}),'collaboration-stop-task'));
+    secondary.push(button('核对执行权',()=>write('reconcile',{assignment_id:a.id,expected_revision:e.control_revision}),'collaboration-reconcile'));
+   }else if(needsReconcile){
     const checking=busy&&pendingReconcile;
     const b=primary(button(checking?'正在核对…':pendingReconcile?'重试核对':'核对执行权',()=>pendingReconcile?retryOperation():write('reconcile',{assignment_id:a.id,expected_revision:e.control_revision}),'collaboration-reconcile'));b.setAttribute('aria-busy',String(checking));
    }else if(continuing){
     const b=primary(button('继续任务',()=>write('continue',{assignment_id:a.id,expected_revision:e.control_revision}),'collaboration-toggle-task'));b.disabled=view.control.paused||view.control.ended;
    }
    if(!paused)secondary.push(button('暂停任务',()=>write('pause',{assignment_id:a.id,expected_revision:e.control_revision}),'collaboration-toggle-task'));
-   secondary.push(button('停止此任务',()=>write('control',{action:'stop_task',assignment_id:a.id,expected_revision:view.control.revision}),'collaboration-stop-task'));
+   if(!archiveEnded)secondary.push(button('停止此任务',()=>write('control',{action:'stop_task',assignment_id:a.id,expected_revision:view.control.revision}),'collaboration-stop-task'));
   }else if(a?.phase==='archived'&&e?.phase==='released'&&!view.control.ended){
    primary(button('重新安排此任务',async()=>{if(await write('control',{action:'continue_task',task:a.task,expected_revision:view.control.revision}))if(!view.control.dispatch_enabled)await startTask(a.task);},'collaboration-restart-task'));
   }else if(released&&!view.control.ended&&t?.state==='open'){

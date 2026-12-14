@@ -137,7 +137,7 @@ func (r *Runner) Recover(ctx context.Context) error {
 
 func (r *Runner) reconcile(ctx context.Context) error {
 	if r.definition.CodePolicy != nil {
-		return r.reconcileCode(ctx)
+		return r.reconcileCode(ctx, "")
 	}
 	if r.host.CheckRecovery != nil {
 		if e := r.host.CheckRecovery(ctx); e != nil {

@@ -284,7 +284,7 @@ func open(ctx context.Context, opts Options, resume bool) (openedSession *Sessio
 		artifact = identity
 		artifact.Version = version
 	}
-	ref = reference{Version: 1, Artifact: artifact, BinaryPath: opts.BinaryPath, BinaryArgs: opts.BinaryArgs, BinarySHA256: hash, AgentInfo: init.AgentInfo, Workspace: opts.Workspace, SessionID: s.id, ConfigSHA256: configDigest(opts), Execution: execution, ScriptSHA256: scripts}
+	ref = reference{Boot: launchBoot(opts), Version: 1, Artifact: artifact, BinaryPath: opts.BinaryPath, BinaryArgs: opts.BinaryArgs, BinarySHA256: hash, AgentInfo: init.AgentInfo, Workspace: opts.Workspace, SessionID: s.id, ConfigSHA256: configDigest(opts), Execution: execution, ScriptSHA256: scripts}
 	if err := atomicJSON(opts.StateDir, "backend.json", ref); err != nil {
 		return nil, err
 	}
@@ -586,6 +586,7 @@ func (s *Session) startCleanup() {
 				} else {
 					ref := s.reference
 					ref.Stopped = true
+					ref.Boot = nil
 					s.cleanupErr = atomicJSON(s.opts.StateDir, "backend.json", ref)
 				}
 			}

@@ -396,3 +396,90 @@ func TestCodeAcceptanceAfterDeliveryMaintenanceRecovery(t *testing.T) {
 	submitCodeFixture(t, h, "handoff", "ready")
 	acceptCodeFixture(t, h, "independent-acceptance", "accepted")
 }
+
+func TestCodeMaintenanceAfterSleep(t *testing.T) {
+	for _, mode := range []string{"held", "paused", "ended", "changed", "takeover", "offline"} {
+		t.Run(mode, func(t *testing.T) {
+			h, v, _ := mergeFixture(t)
+			r := h.r
+			r.mu.Lock()
+			before := cloneExecution(r.record)
+			now := time.Now().UTC()
+			grant := *r.record.Authority
+			grant.ClaimRef = r.record.Claim
+			grant.Maintenance = taskapi.AuthorityMaintenance{Kind: taskapi.MaintainAuthority, DueAt: now.Add(-15 * time.Minute)}
+			grant.ValidUntil = now.Add(-11 * time.Minute)
+			r.record.Authority = &grant
+			a := &maintenanceRecoveryAuthority{observation: grant, writeErr: taskapi.ErrOwnershipLost}
+			a.observation.ObservedAt = now
+			a.observation.ValidUntil = now.Add(time.Minute)
+			a.observation.Maintenance.DueAt = now.Add(30 * time.Second)
+			a.observation.Responsibility = taskapi.ResponsibilityEnded
+			if mode == "held" || mode == "paused" {
+				r.record.Paused = mode == "paused"
+				a.observation.Responsibility = taskapi.ResponsibilityHeld
+			}
+			if mode == "takeover" {
+				a.observation.Responsibility = taskapi.ResponsibilityLost
+			}
+			if mode == "offline" {
+				a.readErr = taskapi.ErrUnavailable
+			}
+			if mode == "changed" {
+				v.current.Token = "new-token"
+			}
+			r.host.Code.Authority = a
+			r.maintenanceReady.Store(true)
+			r.mu.Unlock()
+			r.maintainCode(t.Context())
+			e := r.Snapshot()
+			if a.reads != 1 || a.writes != 1 || a.request.ClaimRef != before.Claim || e.DeliveryID != before.DeliveryID || len(e.Acceptances) != len(before.Acceptances) || v.writes.Load() != 0 {
+				t.Fatal("original work not preserved", a.reads, a.writes, e.Phase)
+			}
+			if mode == "held" || mode == "paused" {
+				if e.Paused != (mode == "paused") || e.Phase != before.Phase || e.PendingID != "" || e.RenewalFailure != nil {
+					t.Fatal("matching owner did not recover", e.Phase)
+				}
+				return
+			}
+			if mode == "offline" {
+				if e.PendingID == "" || e.RecoveryFailure == nil {
+					t.Fatal("lost inspection intent")
+				}
+				r.mu.Lock()
+				r.codeMaintenanceRetryAt = time.Time{}
+				r.mu.Unlock()
+				a.readErr = nil
+				a.observation.ObservedAt = time.Now().UTC()
+				r.maintainCode(t.Context())
+				e = r.Snapshot()
+			}
+			if mode == "ended" {
+				a.observation.ObservedAt = time.Now().UTC()
+				if err := r.Control(t.Context(), "inspect-after-wake", "reconcile", e.ControlRevision); err != nil {
+					t.Fatal(err)
+				}
+				e = r.Snapshot()
+				if !e.Paused || e.ControlPending != "" || !e.ControlReceipts["inspect-after-wake"].Done {
+					t.Fatal("inspection did not settle independently of the lease")
+				}
+			}
+			n := e.CodeReviewNext(r.definition, time.Now())
+			want := "execution_authority_ended"
+			if mode == "takeover" {
+				want = "execution_authority_lost"
+			}
+			review := "saved_review_unchanged"
+			if mode == "changed" {
+				review = "saved_review_changed"
+			}
+			if e.PendingID != "" || e.Phase != "blocked" || n == nil || n.Action != "reconcile" || len(n.Reasons) != 2 || n.Reasons[0] != want || n.Reasons[1] != review {
+				t.Fatal(n, e.Phase, e.LocalSettled, e.PendingID)
+			}
+			r.maintainCode(t.Context())
+			if a.writes != 1 || v.writes.Load() != 0 {
+				t.Fatal("replayed writes")
+			}
+		})
+	}
+}

@@ -31,6 +31,8 @@ export const stageLabels = {
 export const stageLabel = p => {
  if(p?.code) {
   const reasons=new Set((p.reasons||[]).map(r=>r.code));
+  if(reasons.has('execution_authority_ended'))return '原执行权已结束';
+  if(reasons.has('execution_authority_lost'))return '已失去执行权';
   if(p.next?.action==='automatic_merge'&&reasons.has('merge_check_timeout'))return '合入检查超时，将自动重试';
   if(p.next?.action==='automatic_merge'&&reasons.has('merge_check_retry'))return '合入检查暂不可用，将自动重试';
   if(p.next?.owner==='service'&&p.next?.action==='reconcile')return '正在核对原合入结果';
@@ -95,6 +97,8 @@ export const ownerLabel = value => ({lead:'负责人',worker:'执行者',operato
 const reasons = {
  code_merge_rejected:'原合入请求已被拒绝，请核对平台回执',
  merge_check_retry:'平台读取暂不可用，服务将重新检查原交付',merge_check_timeout:'合入前读取超时，服务将重新检查原交付',merge_observing:'原合入结果尚未确认，服务正在只读核对',
+ execution_authority_ended:'平台已确认原任务租约结束',execution_authority_lost:'平台未确认原执行者仍持有任务，请核对当前归属和交接状态',
+ saved_review_unchanged:'核对时，原 Review 和交付版本一致',saved_review_changed:'原 Review 的版本或状态已变化，请重新核对',saved_review_unverified:'保留了原 Review，尚未确认最新版本',
  merge_conflict:'平台已确认合入冲突，请根据冲突记录处理',merge_check_failed:'合入前检查失败，尚未发出合入请求',merge_permission_denied:'平台拒绝合入权限，请核对原账号',merge_ownership_lost:'原任务执行权已失效',merge_candidate_changed:'原合入版本已变化，请核对交付与目标',
  automatic_basis_invalid:'作者交付或策略依据不满足，需要正式返工补齐',
  task_completion_pending:'代码已合入，任务收尾与本地结清尚待确认',merge_result_verification_failed_or_pending:'结果核验存在失败或待验项，不能完成任务',merge_pending:'原合入请求排队或等待门禁，尚未确认合入',merge_result_verification_pending:'准确合入结果尚待独立核验',managed_merge_unavailable:'来源缺少受管合入所需的目标保护能力',

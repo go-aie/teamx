@@ -10,13 +10,41 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/go-aie/teamx/agent"
 )
 
+type localBoot struct {
+	Host string `json:"host"`
+	ID   string `json:"id"`
+}
+
+var uuidPattern = regexp.MustCompile(`^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$`)
+
+func validBootID(id string) bool {
+	return uuidPattern.MatchString(id) && id != "00000000-0000-0000-0000-000000000000" && !strings.EqualFold(id, "ffffffff-ffff-ffff-ffff-ffffffffffff")
+}
+
+func (ref reference) stoppedByReboot() bool {
+	if ref.Execution != nil || ref.Boot == nil || !validBootID(ref.Boot.ID) {
+		return false
+	}
+	now := currentBoot()
+	return now != nil && ref.Boot.Host == now.Host && !strings.EqualFold(ref.Boot.ID, now.ID)
+}
+
+func launchBoot(opts Options) *localBoot {
+	if opts.Execution != nil {
+		return nil
+	}
+	return currentBoot()
+}
+
 type reference struct {
+	Boot         *localBoot               `json:"localBoot,omitempty"`
 	Execution    *agent.ExecutionIdentity `json:"execution,omitempty"`
 	ScriptSHA256 []string                 `json:"scriptSHA256,omitempty"`
 	Version      int                      `json:"version"`
@@ -64,11 +92,17 @@ func CheckReset(dir string) error {
 		return err
 	}
 	defer lock.Close()
-	if _, err := recoveryReference(dir); err == nil {
+	ref, err := readReference(dir)
+	if err == nil && ref.Stopped {
 		return nil // Normal shutdown evidence from older versions is sufficient.
 	}
-	f, err := os.Open(filepath.Join(dir, "settled.json"))
-	if err != nil {
+	f, openErr := os.Open(filepath.Join(dir, "settled.json"))
+	// A reboot only settles native processes. It cannot authorize ACP resume
+	// or settle a remote execution, tool outcome or collaboration claim.
+	if errors.Is(openErr, os.ErrNotExist) && err == nil && ref.stoppedByReboot() {
+		return nil
+	}
+	if openErr != nil {
 		return fmt.Errorf("%w: old execution has no verified settlement", ErrRecoveryUnsupported)
 	}
 	defer f.Close()
@@ -88,6 +122,14 @@ func CheckReset(dir string) error {
 }
 
 func recoveryReference(dir string) (reference, error) {
+	ref, err := readReference(dir)
+	if err == nil && !ref.Stopped {
+		return ref, fmt.Errorf("%w: no verified normal shutdown", ErrRecoveryUnsupported)
+	}
+	return ref, err
+}
+
+func readReference(dir string) (reference, error) {
 	var ref reference
 	f, err := os.Open(filepath.Join(dir, "backend.json"))
 	if err != nil {
@@ -103,7 +145,7 @@ func recoveryReference(dir string) (reference, error) {
 	if err := dec.Decode(&ref); err != nil {
 		return ref, fmt.Errorf("%w: invalid backend reference", ErrRecoveryUnsupported)
 	}
-	if dec.Decode(new(any)) != io.EOF || ref.Version != 1 || ref.SessionID == "" || len(ref.SessionID) > 1024 || !ref.Stopped || ref.ConfigSHA256 == "" {
+	if dec.Decode(new(any)) != io.EOF || ref.Version != 1 || ref.SessionID == "" || len(ref.SessionID) > 1024 || ref.ConfigSHA256 == "" {
 		return ref, fmt.Errorf("%w: no verified normal shutdown", ErrRecoveryUnsupported)
 	}
 	return ref, nil
@@ -293,6 +335,7 @@ func prepare(opts *Options, resume bool) (*os.File, reference, error) {
 		// Consume shutdown evidence before any launch. A crash or failed resume
 		// cannot be retried by simply observing that the directory lock is free.
 		ref.Stopped = false
+		ref.Boot = launchBoot(*opts)
 		if err := atomicJSON(dir, "backend.json", ref); err != nil {
 			return nil, ref, err
 		}

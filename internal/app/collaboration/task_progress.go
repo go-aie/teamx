@@ -429,6 +429,9 @@ func ProjectProgress(in ProgressInput) Progress {
 			p.Stage = "stopped"
 			add("execution_"+e.Phase, "stopped", "operator")
 			next("operator", "inspect_execution")
+		case hasRun && in.Definition.CodePolicy != nil && e.authorityLoss() != "" && e.ControlPending == "":
+			p.Stage = "needs_check"
+			reviewNext(now)
 		case hasRun && e.HasActiveDeliverySubmission():
 			p.Stage = "submitting_delivery"
 			next("service", "submit_delivery")

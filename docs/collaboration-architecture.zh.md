@@ -170,6 +170,8 @@ Room dispatcher 轮转唤醒各 Assignment 的 [Runner.AdvanceCode](../internal/
 
 外部写入先保存意图再执行，保存准确请求和结果。超时、断连、进程中断不证明写入失败：`unknown/pending` 保留原 ID、正文、版本和恢复 owner，通过原回执／原生只读核对确定结果，不换 ID 重放、不重新认领。明确 `not_applied` 的拒绝才允许在既有授权内修正请求；已完成回执直接复用。
 
+合盖休眠后，代码任务沿原执行身份续期。若心跳报告执行权丢失，服务只读核对原责任。确认仍有效时沿用原进度和人工控制。平台确认原责任已结束后，服务保留交付和验收记录，对已结清且有交付的执行核对原 Review、提交版本及目标分支。任务详情中可先「归档原执行」，再单独决定是否「重新安排此任务」。归档会再次核对原责任。若归属不明或已被接管，先「核对执行权」。新执行仍须独立验收。
+
 对于已经发出的合入，保留的后台服务可以在原恢复准入内只读核对原结果；这不执行第二次合入、不解除暂停，也不替代完成与结清。仍无法确认时保留原操作员核对入口，见 [`ObservePendingMerge`](../internal/app/collaboration/code_merge.go)。
 
 恢复先核对原 Assignment、执行责任、依赖与来源事实、工具和人工控制，再通过既有 Session 恢复检查；不能以新 Session 或补造结清记录绕过。已分类的瞬态 scope 读取故障可在重新验证全部条件后自动恢复原执行；结构冲突、截断、过时事实和未分类历史状态保留阻断。[实现入口](../internal/room/collaboration_scope_recovery.go)与[恢复边界记录](implementation/collaboration-scope-observation-recovery.zh.md)给出细节。

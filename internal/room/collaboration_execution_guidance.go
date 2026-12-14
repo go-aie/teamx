@@ -116,6 +116,12 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 		}
 		return guide(owner, e.FinishID, hint)
 	}
+	if next != nil && slices.Contains(next.Reasons, "execution_authority_ended") {
+		return guide("operator", "", "The original responsibility ended. Preserve the delivery, Review and acceptance evidence. Only the operator can stop and archive this attempt before separately arranging new work. Do not reacquire, republish or merge.")
+	}
+	if next != nil && slices.Contains(next.Reasons, "execution_authority_lost") {
+		return guide("operator", "", "The original responsibility is no longer held. Inspect the native owner and handoff before any further action. Do not resume, reacquire or repeat writes.")
+	}
 	if c.Paused || c.Pending != "" || e.Paused || e.ControlPending != "" {
 		return guide("operator", e.ControlPending, "Original controls block continuation. Stop this attempt's work and preserve saved receipts. The operator must inspect the original pause/control and responsibility through existing controls; technical acceptance or messages cannot lift controls or restore revoked tools.")
 	}

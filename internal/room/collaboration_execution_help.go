@@ -99,7 +99,8 @@ Use status.control_revision, not Execution.Revision. Returns the saved control r
 `, true
 	case "reconcile":
 		return `Usage: teamx collaboration reconcile --assignment ID --id STABLE_ID --revision CONTROL_REVISION
-Operator: inspect the ORIGINAL uncertain native intent read-only through its existing owner.
+Operator: inspect the ORIGINAL uncertain native intent or task responsibility read-only through its existing owner.
+If execution_authority_ended is confirmed, the task stays blocked. Only an operator can archive it with control stop_task before a separate continue_task decision.
 Example: teamx collaboration reconcile --assignment ID --id inspect-original-1 --revision 3
 Use status.control_revision and inspect original receipts/operation IDs first. Returns observed original-operation evidence; inspection is not permission to replay a write, replace its ID, reacquire responsibility or lift controls. Keep the original uncertain intent and its exact body; pending is not completion.
 `, true

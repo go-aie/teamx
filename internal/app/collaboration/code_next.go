@@ -177,6 +177,38 @@ func (e Execution) CodeReviewNext(d Definition, now time.Time) *CodeNext {
 	return n
 }
 
+// Only a source observation can distinguish an ended claim from a takeover.
+// Neither a local deadline nor a rejected heartbeat proves that distinction.
+func (e Execution) authorityLoss() string {
+	if e.Phase != "blocked" || e.Error != "code_authority_requires_reconciliation" || e.Authority == nil || e.Authority.Task != e.Assignment.Task || e.Authority.ObservedAt.IsZero() || e.appliedMerge() != nil || e.CodeCompletion != nil {
+		return ""
+	}
+	switch e.Authority.Responsibility {
+	case taskapi.ResponsibilityEnded:
+		return "execution_authority_ended"
+	case taskapi.ResponsibilityLost:
+		return "execution_authority_lost"
+	}
+	return ""
+}
+
+func (e Execution) lostAuthorityNext(reason string) *CodeNext {
+	n := &CodeNext{Owner: "operator", Action: "reconcile", Reasons: []string{reason}, DeliveryID: e.DeliveryID}
+	if e.Delivery == nil || e.Delivery.ReviewSnapshot == nil {
+		return n
+	}
+	saved := e.Delivery.ReviewSnapshot
+	result := "saved_review_unverified"
+	if o := e.CodeReviewObservation; o != nil && o.Snapshot.Review == saved.Review && o.Snapshot.ObservedAt.After(e.Authority.ObservedAt) {
+		result = "saved_review_changed"
+		if saved.SameCandidate(o.Snapshot) {
+			result = "saved_review_unchanged"
+		}
+	}
+	n.Reasons = append(n.Reasons, result)
+	return n
+}
+
 func (e Execution) codeReviewNext(d Definition, now time.Time) *CodeNext {
 	if d.CodePolicy == nil {
 		return nil
@@ -227,6 +259,9 @@ func (e Execution) codeReviewNext(d Definition, now time.Time) *CodeNext {
 	}
 	if e.ControlPending != "" {
 		return &CodeNext{Owner: "operator", Action: "inspect_execution", OperationID: e.ControlPending, Reasons: []string{"control_pending"}}
+	}
+	if reason := e.authorityLoss(); reason != "" {
+		return e.lostAuthorityNext(reason)
 	}
 	if e.Paused {
 		return &CodeNext{Owner: "operator", Action: "continue_execution", Reasons: []string{"execution_paused"}}

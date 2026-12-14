@@ -220,3 +220,18 @@ for(const change of ['operator','epoch','runtime','collaboration'])test(`a ${cha
   await ui.refresh();await settle();await ui.click('close-activity');
   assert.equal(ui.el('collaboration-page').hidden,true);
 });
+
+test('ended code lease offers explicit archive without reclaim, takeover stays read-only',async()=>{
+ for(const ended of [true,false]){
+  const ui=await setup(),{e,p}=renewalFailure(ui.api);
+  Object.assign(e,{error:'code_authority_requires_reconciliation',local_settled:true,paused:true,renewal_failure:{reason:'ownership_lost'}});
+  Object.assign(p,{code:{},stage:'needs_check',reasons:[{code:ended?'execution_authority_ended':'execution_authority_lost'},{code:ended?'saved_review_unchanged':'saved_review_changed'}]});
+  await ui.open();await ui.click('collaboration-task-2');
+  assert.match(ui.el('collaboration-reasons').textContent,ended?/原 Review 和交付版本一致/:/版本或状态已变化/);
+  const actions=ui.el('collaboration-task-controls');
+  assert.equal(ui.el(ended?'collaboration-stop-task':'collaboration-reconcile').parentElement,actions);
+  assert.equal(ui.el('collaboration-stop-task').textContent,ended?'归档原执行':'停止此任务');
+  assert.ok(!actions.querySelectorAll('button').some(b=>b.textContent==='继续任务'));
+  assert.equal(ui.api.calls.filter(c=>c.path==='/v1/collaboration/control').length,0);
+ }
+});

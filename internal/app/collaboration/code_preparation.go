@@ -478,6 +478,19 @@ func (r *Runner) joinPreparation(ctx context.Context) error {
 	}
 }
 
+// After a long sleep the first fenced heartbeat may be rejected. The
+// rejection cannot distinguish expiry from a takeover. Inspect only the
+// original responsibility, with the same backoff as a lost response.
+func inspectHeartbeat(reason string) bool {
+	return reason == "ownership_lost" || transientCodeFailure(reason)
+}
+
+func (r *Runner) observedAuthorityLoss(o taskapi.AuthorityObservation) bool {
+	return o.Task == r.assignment.Task && o.ClaimRef != "" && o.ClaimRef == r.record.Claim && freshCode(o.ObservedAt) &&
+		(r.record.Authority == nil || !o.ObservedAt.Before(r.record.Authority.ObservedAt)) &&
+		(o.Responsibility == taskapi.ResponsibilityEnded || o.Responsibility == taskapi.ResponsibilityLost)
+}
+
 // Uses the existing maintenance loop and PendingID. Preparation has its own
 // bounded intent and never prevents the source's maintenance or observation.
 func (r *Runner) maintainCode(ctx context.Context) {
@@ -491,7 +504,7 @@ func (r *Runner) maintainCode(ctx context.Context) {
 		// private responsibility before allowing any later maintenance; never
 		// send that heartbeat again or inspect a different pending action here.
 		failure, recovery := r.record.RenewalFailure, r.record.RecoveryFailure
-		canInspect := (failure == nil || transientCodeFailure(failure.Reason)) && (recovery == nil || recovery.Stage != "authority_observe" || transientCodeFailure(recovery.Reason))
+		canInspect := (failure == nil || inspectHeartbeat(failure.Reason)) && (recovery == nil || recovery.Stage != "authority_observe" || transientCodeFailure(recovery.Reason))
 		if r.record.PendingAction == "maintain" && ctx.Err() == nil && !time.Now().Before(r.codeMaintenanceRetryAt) && canInspect {
 			_ = r.inspectCodeMaintenance(ctx)
 		}
@@ -530,7 +543,7 @@ func (r *Runner) maintainCode(ctx context.Context) {
 	if err != nil {
 		failure := codeFailure("authority_maintain", err)
 		r.record.RenewalFailure = &RenewalFailure{Stage: failure.Stage, Reason: failure.Reason, ObservedAt: time.Now().UTC(), OutcomeUnknown: transientCodeFailure(failure.Reason) || failure.Reason == "invalid_response"}
-		if r.record.PendingAction == "maintain" && transientCodeFailure(failure.Reason) && ctx.Err() == nil {
+		if r.record.PendingAction == "maintain" && inspectHeartbeat(failure.Reason) && ctx.Err() == nil {
 			_ = r.inspectCodeMaintenance(ctx)
 			return
 		}
@@ -567,7 +580,7 @@ func (r *Runner) inspectCodeMaintenance(ctx context.Context) error {
 		defer r.activeAuthority.Store(nil)
 	}
 	o, err := r.host.Code.Authority.Observe(use, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: r.record.Claim})
-	terminal := err == nil && o.Task == r.assignment.Task && o.ClaimRef == r.record.Claim && freshCode(o.ObservedAt) && (o.Responsibility == taskapi.ResponsibilityEnded || o.Responsibility == taskapi.ResponsibilityLost)
+	terminal := err == nil && r.observedAuthorityLoss(o)
 	if terminal {
 		r.record.Authority = &o
 		r.record.PendingID, r.record.PendingAction = "", ""
@@ -592,7 +605,12 @@ func (r *Runner) inspectCodeMaintenance(ctx context.Context) error {
 		}
 		r.record.Error = "code_authority_requires_reconciliation"
 		if changed || terminal {
-			return errors.Join(err, r.save())
+			if saveErr := r.save(); saveErr != nil {
+				return errors.Join(err, saveErr)
+			}
+			if terminal {
+				return errors.Join(err, r.observeLostReview(ctx))
+			}
 		}
 		return err
 	}
@@ -640,7 +658,7 @@ func sameAuthorityGrant(previous, current taskapi.AuthorityObservation, now time
 	return reflect.DeepEqual(previous, current)
 }
 
-func (r *Runner) reconcileCode(ctx context.Context) (err error) {
+func (r *Runner) reconcileCode(ctx context.Context, controlID string) (err error) {
 	// Room opening can retain an unavailable Runner for operator repair. Keep
 	// the failure durable even when that caller cannot return it, and clear it
 	// when the original explicit reconciliation later succeeds.
@@ -728,12 +746,21 @@ func (r *Runner) reconcileCode(ctx context.Context) (err error) {
 	}
 	// Definite loss ends uncertainty about a maintenance intent, without
 	// restoring authority or proving any other native operation successful.
-	if pending == "maintain" && o.Task == r.assignment.Task && o.ClaimRef == ref && freshCode(o.ObservedAt) && (o.Responsibility == taskapi.ResponsibilityEnded || o.Responsibility == taskapi.ResponsibilityLost) {
+	maintenance := pending == "maintain" || pending == "" && r.record.Error == "code_authority_requires_reconciliation"
+	if maintenance && r.observedAuthorityLoss(o) {
 		r.record.Authority = &o
 		r.record.PendingID, r.record.PendingAction = "", ""
 		r.record.Phase = "blocked"
 		r.record.Error = "code_authority_requires_reconciliation"
-		err = errors.Join(taskapi.ErrOwnershipLost, r.save())
+		err = r.save()
+		if err == nil {
+			err = r.observeLostReview(ctx)
+		}
+		// A confirmed negative result completes an explicit inspection only.
+		// Neither startup nor continue may treat the lost grant as usable.
+		if controlID == "" || r.record.ControlPending != controlID || r.record.ControlReceipts[controlID].Action != "reconcile" {
+			err = errors.Join(taskapi.ErrOwnershipLost, err)
+		}
 		r.mu.Unlock()
 		return err
 	}
@@ -741,7 +768,7 @@ func (r *Runner) reconcileCode(ctx context.Context) (err error) {
 	if err == nil {
 		r.record.PendingID = ""
 		r.record.PendingAction = ""
-		if pending == "maintain" {
+		if maintenance {
 			r.record.RenewalFailure = nil
 		}
 		err = r.save()
@@ -856,7 +883,7 @@ func (r *Runner) controlCode(ctx context.Context, id, action string, revision ui
 		// Inspection can be as slow as preparation. Keep the intent, release the
 		// control lock, and permit a subsequent pause/stop to cancel and join it.
 		r.controlMu.Unlock()
-		err = r.reconcileCode(ctx)
+		err = r.reconcileCode(ctx, id)
 		r.controlMu.Lock()
 		if err != nil {
 			return err
@@ -978,7 +1005,7 @@ func (r *Runner) recoverCode(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return r.reconcileCode(ctx)
+	return r.reconcileCode(ctx, "")
 }
 
 // Recovery of an existing stop remains read-only: no release, reacquire or

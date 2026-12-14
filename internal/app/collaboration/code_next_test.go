@@ -165,3 +165,20 @@ func TestCodeReviewGatePublicViewsAreDetached(t *testing.T) {
 		t.Fatal("snapshot lost native facts")
 	}
 }
+
+func TestEndedAuthorityOverridesPauseButNeverUnknownWrites(t *testing.T) {
+	in := codeNextFixture()
+	e := &in.Executions[1]
+	e.Phase, e.Paused, e.Error = "blocked", true, "code_authority_requires_reconciliation"
+	e.Delivery.ReviewSnapshot = e.currentCodeReview()
+	e.Authority = &taskapi.AuthorityObservation{Task: e.Assignment.Task, Responsibility: taskapi.ResponsibilityEnded, ObservedAt: in.Now}
+	p := ProjectProgress(in).Tasks[1]
+	if p.Next.Action != "reconcile" || !hasProgressReason(p, "execution_authority_ended") || !hasProgressReason(p, "saved_review_unverified") {
+		t.Fatal(p)
+	}
+	e.PendingID, e.PendingAction = "original-release", "release_responsibility"
+	p = ProjectProgress(in).Tasks[1]
+	if !hasProgressReason(p, "write_outcome_unknown") || hasProgressReason(p, "execution_authority_ended") {
+		t.Fatal(p)
+	}
+}
