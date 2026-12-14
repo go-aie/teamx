@@ -264,6 +264,10 @@ func TestWorkContinuationSchedulerPauseAndStops(t *testing.T) {
 			controlMember(t, f.h, f.addr, f.id, "pause", *s.Notification, false, false)
 			f.advance(time.Hour)
 			f.quiet(t)
+			// Only the scheduler clock is advanced above; persisted work
+			// backoff uses wall time. Align the resume phase so a fast host
+			// cannot admit another retry before the idle-stop assertion.
+			f.clock.Store(time.Now().UnixNano())
 			controlMember(t, f.h, f.addr, f.id, "run", *s.Notification, false, false)
 			a = f.attempt(t)
 			if active {
