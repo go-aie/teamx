@@ -154,6 +154,27 @@ func TestCollaborationWorkerReadsDuringPeerStart(t *testing.T) {
 		t.Fatal("missing overlapping assignments", err)
 	}
 	worker := j.Assignments[0].Worker
+	// Acquisition order is independent of reservation order.
+	select {
+	case id := <-started:
+		if id != worker {
+			t.Fatal("unexpected worker", id)
+		}
+	case <-time.After(12 * time.Second):
+		t.Fatal("first worker did not start")
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		m.mu.Lock()
+		pending := rt.startingWorkers[worker]
+		m.mu.Unlock()
+		if !pending {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("first start did not finish")
+		}
+		time.Sleep(time.Millisecond)
+	}
 	req.AssignmentID = j.Assignments[0].ID
 	caller := agentCaller(worker.AgentID, worker.MembershipID)
 	tools := toolsRequest{ServiceInfo: svc.info, Caller: caller}
@@ -231,7 +252,7 @@ func TestCollaborationWorkerReadsDuringPeerStart(t *testing.T) {
 		t.Fatal("peer start admitted tool execution", err)
 	}
 	peer = j.Assignments[1].Worker
-	if rt.startingWorker != peer {
+	if !rt.startingWorkers[peer] {
 		t.Fatal("wrong reservation owner")
 	}
 	tools.Caller = agentCaller(peer.AgentID, peer.MembershipID)

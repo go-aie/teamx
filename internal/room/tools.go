@@ -180,8 +180,8 @@ func (m *roomManager) checkToolMemberAdmissionLocked(ctx context.Context, req to
 	if rt != nil && rt.busy && !rt.resuming && !m.unchangedCollaborationMemberLocked(rt, id) {
 		// Starting a peer holds the room slot through remote preparation.
 		// Only an existing worker may read its own unchanged context.
-		if rt.startingWorker.RoomIdentity != id.RoomIdentity ||
-			rt.startingWorker == id || svc == nil || svc.collaborationWorker(id) == nil ||
+		if len(rt.startingWorkers) == 0 ||
+			rt.startingWorkers[id] || svc == nil || svc.collaborationWorker(id) == nil ||
 			(access != toolDiscoveryRead && !m.workerWorkspaceReadLocked(req)) {
 			return ErrBusy
 		}

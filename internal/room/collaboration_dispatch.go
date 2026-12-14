@@ -372,6 +372,7 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 	candidates = ordered
 
 	var blocked error
+	var starts []collaborationExecutionRequest
 	for _, candidate := range candidates {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -409,7 +410,8 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 		// ready response cannot clear a stop, a pause, or a newly lowered limit.
 		m.mu.Lock()
 		err = m.collaborationStartAllowed(id, candidate.Ref)
-		j, loadErr := m.loadCollaborationJournal(id)
+		var loadErr error
+		j, loadErr = m.loadCollaborationJournal(id)
 		m.mu.Unlock()
 		if err != nil {
 			return err
@@ -445,15 +447,19 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 				}
 			}
 		}
-		start := collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: id, ServiceEpoch: m.epoch}, Caller: caller, AssignmentID: selected.ID, OperationID: collaborationDerivedID("auto-start", selected.PrepareID, selected.ID), ExpectedRevision: j.Revision, Dependencies: deps}
-		_, err = m.startCollaborationExecution(start)
-		if err != nil {
-			// An explicit native conflict is terminal and may be retired next tick;
-			// an unknown claim retains its exact assignment and must be reconciled.
-			if errors.Is(err, taskapi.ErrConflict) {
-				continue
-			}
-			return err
+		start := collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: id, ServiceEpoch: m.epoch}, Caller: caller, AssignmentID: selected.ID, OperationID: collaborationDerivedID("auto-start", selected.PrepareID, selected.ID), Dependencies: deps}
+		starts = append(starts, start)
+	}
+	// Each member transaction advances the journal. Start against the final
+	// roster, rechecking the revision and human intent under the Room lock.
+	for i := range starts {
+		starts[i].ExpectedRevision = j.Revision
+	}
+	for _, result := range m.startCollaborationExecutions(starts) {
+		// Native rejections are retired next tick. Unknown claims retain
+		// their original assignment for reconciliation.
+		if result.err != nil && !errors.Is(result.err, taskapi.ErrConflict) {
+			blocked = errors.Join(blocked, result.err)
 		}
 	}
 	return errors.Join(advanceErr, blocked)

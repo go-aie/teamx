@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/go-aie/actorx"
@@ -273,32 +274,95 @@ func (s *service) settleCollaborationWorker(ctx context.Context, id MemberIdenti
 }
 
 func (m *roomManager) startCollaborationExecution(req collaborationExecutionRequest) (collaboration.ExecutionView, error) {
+	result := m.startCollaborationExecutions([]collaborationExecutionRequest{req})[0]
+	return result.view, result.err
+}
+
+type collaborationStart struct {
+	config managedRoomConfig
+	member collaborationMemberRecord
+	record collaboration.Execution
+	view   collaboration.ExecutionView
+	err    error
+}
+
+// Reserve and bind the whole roster before taking the Room operation slot.
+// Service creation and member attachment remain serial. Once attached, each
+// runner can acquire, prepare and hand off while peers are still starting.
+func (m *roomManager) startCollaborationExecutions(requests []collaborationExecutionRequest) []collaborationStart {
+	if len(requests) == 0 {
+		return nil
+	}
+	starts := make([]collaborationStart, len(requests))
+	workers := make(map[MemberIdentity]bool)
 	m.mu.Lock()
-	if e := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller); e != nil {
+	for i, req := range requests {
+		if req.RoomIdentity != requests[0].RoomIdentity {
+			starts[i].err = ErrIdentity
+			continue
+		}
+		s := &starts[i]
+		s.view, s.err = m.reserveCollaborationStartLocked(req, s)
+		if s.member.ID != "" {
+			workers[s.member.Worker] = true
+		}
+	}
+	if len(workers) == 0 {
 		m.mu.Unlock()
+		return starts
+	}
+	rt := m.reserveRuntimeLocked(requests[0].RoomIdentity)
+	rt.startingWorkers = workers
+	m.mu.Unlock()
+
+	var wg sync.WaitGroup
+	var runtimeErr error
+	for i, req := range requests {
+		s := &starts[i]
+		if s.member.ID == "" {
+			continue
+		}
+		svc, runner, err := m.assembleCollaborationExecution(req, s.record, s.config, s.member, rt)
+		// Initial service activation may admit tools while resuming members.
+		// Once attached, only unchanged peers may read during startup.
+		m.mu.Lock()
+		rt.resuming = false
+		m.mu.Unlock()
+		runtimeErr = errors.Join(runtimeErr, err)
+		wg.Go(func() {
+			s.view, s.err = beginCollaborationExecution(rt.operationContext, s.record, svc, runner, err)
+			m.mu.Lock()
+			delete(rt.startingWorkers, s.member.Worker)
+			m.mu.Unlock()
+		})
+	}
+	wg.Wait()
+	m.mu.Lock()
+	m.finishRuntimeLocked(rt, runtimeErr)
+	m.mu.Unlock()
+	return starts
+}
+
+func (m *roomManager) reserveCollaborationStartLocked(req collaborationExecutionRequest, start *collaborationStart) (collaboration.ExecutionView, error) {
+	if e := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller); e != nil {
 		return collaboration.ExecutionView{}, e
 	}
 	entry, e := m.workspaceRoom(req.RoomIdentity)
 	if e != nil || !entry.Selection.Collaboration {
-		m.mu.Unlock()
 		return collaboration.ExecutionView{}, ErrIdentity
 	}
 	if !safeMembershipID(req.AssignmentID) || !safeMembershipID(req.OperationID) {
-		m.mu.Unlock()
 		return collaboration.ExecutionView{}, ErrRequest
 	}
 	if old, e := m.loadCollaborationExecution(req.RoomIdentity, req.AssignmentID); e == nil {
-		m.mu.Unlock()
 		if old.StartID != req.OperationID || old.JournalRevision != req.ExpectedRevision || !slices.Equal(old.Dependencies, req.Dependencies) {
 			return old.View(), ErrConflict
 		}
 		return old.View(), nil
 	} else if !errors.Is(e, os.ErrNotExist) {
-		m.mu.Unlock()
 		return collaboration.ExecutionView{}, e
 	}
 	if m.roomBusyLocked(req.RoomIdentity) {
-		m.mu.Unlock()
 		return collaboration.ExecutionView{}, ErrBusy
 	}
 	j, e := m.loadCollaborationJournal(req.RoomIdentity)
@@ -306,11 +370,9 @@ func (m *roomManager) startCollaborationExecution(req collaborationExecutionRequ
 		e = m.checkCollaborationJournal(entry, j)
 	}
 	if e != nil {
-		m.mu.Unlock()
 		return collaboration.ExecutionView{}, e
 	}
 	if j.Pending != nil || j.Revision != req.ExpectedRevision {
-		m.mu.Unlock()
 		return collaboration.ExecutionView{}, ErrConflict
 	}
 	var selected collaborationMemberRecord
@@ -320,40 +382,32 @@ func (m *roomManager) startCollaborationExecution(req collaborationExecutionRequ
 		}
 		_, err := m.loadCollaborationExecution(req.RoomIdentity, a.ID)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			m.mu.Unlock()
 			return collaboration.ExecutionView{}, err
 		}
 	}
 	if e := m.collaborationStartAllowed(req.RoomIdentity, selected.Task); e != nil {
-		m.mu.Unlock()
 		return collaboration.ExecutionView{}, e
 	}
 	if selected.Phase != "prepared" {
-		m.mu.Unlock()
 		return collaboration.ExecutionView{}, ErrIdentity
 	}
 	c, e := m.readWorkspaceRoomConfig(entry)
 	if e != nil {
-		m.mu.Unlock()
 		return collaboration.ExecutionView{}, e
 	}
 	d := c.Collaboration.Definition
 	source, ok := m.platformCatalog.TaskSource(d.Root.Provider)
 	if !ok || d.CodePolicy == nil && (source.Claims == nil || source.Deliveries == nil || source.WorkspaceVersion == nil) {
-		m.mu.Unlock()
 		return collaboration.ExecutionView{}, taskapi.ErrUnsupported
 	}
 	if !m.collaborationProviderAvailable(d.Root.Provider) {
-		m.mu.Unlock()
 		return collaboration.ExecutionView{}, hostToolUnavailable("managed_repository")
 	}
 	if c.Workspace == nil || c.Workspace.Repository == nil || c.Workspace.Binding == nil || c.Workspace.Binding.PlatformID != collaborationToolDefinition(d).PlatformID {
-		m.mu.Unlock()
 		return collaboration.ExecutionView{}, ErrConflict
 	}
 	account, _, e := m.resolvePlatformAccountLocked(req.RoomIdentity, collaborationTaskAccess(d).PlatformID, d.Root.Provider)
 	if e != nil || account.PlatformVersion != collaborationTaskAccess(d).PlatformVersion || account.Identity.Instance != d.Root.Instance {
-		m.mu.Unlock()
 		return collaboration.ExecutionView{}, ErrConflict
 	}
 	baseline := ""
@@ -361,40 +415,34 @@ func (m *roomManager) startCollaborationExecution(req collaborationExecutionRequ
 		baseline, e = source.WorkspaceVersion(selected.Task, resolveMemberWorkspace(m.roomDir(req.RoomID), *c.Workspace, selected.Member).Directory)
 	}
 	if e != nil {
-		m.mu.Unlock()
 		return collaboration.ExecutionView{}, ErrConflict
 	}
 	constraints, constraintErr := m.loadCollaborationConstraints(req.RoomIdentity)
 	if constraintErr != nil || constraints.Pending {
-		m.mu.Unlock()
 		return collaboration.ExecutionView{}, ErrBusy
 	}
 	if e = m.bindCollaborationMemberToolLocked(req, d, selected.Worker); e != nil {
-		m.mu.Unlock()
 		return collaboration.ExecutionView{}, e
 	}
-	rt := m.reserveRuntimeLocked(req.RoomIdentity)
-	rt.startingWorker = selected.Worker
 	record := collaboration.Execution{Version: d.InitialExecutionVersion(), ControlRevision: 1, Initiator: req.Caller.ID, Assignment: selected.Assignment, StartID: req.OperationID, JournalRevision: req.ExpectedRevision, Revision: 1, Phase: "reserved", Baseline: baseline, Dependencies: req.Dependencies}
 	if len(constraints.Revisions) > 0 {
 		latest := constraints.Revisions[len(constraints.Revisions)-1]
 		record.Constraints = latest.Source.Text
 		record.ConstraintRevision = latest.Revision
 	}
-	e = m.saveCollaborationExecution(req.RoomIdentity, record)
-	m.mu.Unlock()
-	var svc *service
-	var runner *collaboration.Runner
-	if e == nil {
-		svc, runner, e = m.assembleCollaborationExecution(req, record, c, selected, rt)
+	if err := m.saveCollaborationExecution(req.RoomIdentity, record); err != nil {
+		return record.View(), err
 	}
+	start.member, start.config, start.record = selected, c, record
+	return record.View(), nil
+}
 
-	// Once assembly succeeds, Begin belongs to this assignment. The Room
-	// remains available to inspect and control even a failed start.
-	runtimeErr := e
+// Once assembly succeeds, Begin belongs to this assignment. A failed start
+// must not close the Room or discard an uncertain preparation.
+func beginCollaborationExecution(ctx context.Context, record collaboration.Execution, svc *service, runner *collaboration.Runner, e error) (collaboration.ExecutionView, error) {
 	retain := false
 	if e == nil {
-		e = runner.Begin(rt.operationContext)
+		e = runner.Begin(ctx)
 		retain = e != nil && runner.Snapshot().PreparationBlocked()
 	}
 	if e != nil && runner != nil && !retain {
@@ -406,9 +454,6 @@ func (m *roomManager) startCollaborationExecution(req collaborationExecutionRequ
 		}
 		cancel()
 	}
-	m.mu.Lock()
-	m.finishRuntimeLocked(rt, runtimeErr)
-	m.mu.Unlock()
 	if runner != nil {
 		return runner.Snapshot().View(), e
 	}

@@ -611,7 +611,9 @@ func TestCollaborationDispatchLiveWorkerBeforeFirstTurn(t *testing.T) {
 		return ctx.Err()
 	})
 	f.mu.Lock()
-	f.conflict[tasks[1]] = true
+	// Keep the second task unavailable until the Room is live. Tasks
+	// ready in the same batch now share the initial service activation.
+	f.claims[tasks[1]] = true
 	f.mu.Unlock()
 	dispatchControl(t, m, req, "dispatch", "live-worker-conflict", 0)
 	select {
@@ -619,12 +621,21 @@ func TestCollaborationDispatchLiveWorkerBeforeFirstTurn(t *testing.T) {
 	case <-time.After(12 * time.Second):
 		t.Fatal("first worker did not start")
 	}
-	j := waitDispatch(t, m, req, func(j collaborationJournal) bool { return len(j.Assignments) == 2 })
+	// Drive exactly one further iteration so retirement cannot race the
+	// inspection of the rejected worker's initial checkpoint.
 	m.mu.Lock()
 	loop := m.collaborationDispatchers[req.RoomIdentity]
 	m.mu.Unlock()
-	loop.iteration.Lock()
-	defer loop.iteration.Unlock()
+	loop.cancel()
+	<-loop.done
+	f.mu.Lock()
+	delete(f.claims, tasks[1])
+	f.conflict[tasks[1]] = true
+	f.mu.Unlock()
+	if err := m.dispatchCollaboration(t.Context(), req.RoomIdentity); err != nil {
+		t.Fatal(err)
+	}
+	j := waitDispatch(t, m, req, func(j collaborationJournal) bool { return len(j.Assignments) == 2 })
 	m.mu.Lock()
 	svc, rt := m.runtimeServiceLocked(req.RoomIdentity)
 	ready := rt != nil && rt.status == "ready"
@@ -639,5 +650,43 @@ func TestCollaborationDispatchLiveWorkerBeforeFirstTurn(t *testing.T) {
 	}
 	if err := svc.closeCollaborationWork(t.Context(), id, humanCaller); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCollaborationDispatchParallelAcquisition(t *testing.T) {
+	started := make(chan MemberIdentity, 2)
+	m, req, source, tasks := dispatchFixture(t, func(_ *service, id MemberIdentity, ctx context.Context) error {
+		started <- id
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	first := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	source.beforeAcquire = func(ctx context.Context, task taskapi.TaskRef) {
+		if task == tasks[0] {
+			close(first)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		}
+	}
+	dispatchControl(t, m, req, "dispatch", "enable-ready", 0)
+	select {
+	case <-first:
+	case <-time.After(10 * time.Second):
+		t.Fatal("first acquisition never started")
+	}
+	select {
+	case worker := <-started:
+		m.mu.Lock()
+		j, err := m.loadCollaborationJournal(req.RoomIdentity)
+		m.mu.Unlock()
+		if err != nil || len(j.Assignments) != 2 || j.Assignments[1].Task != tasks[1] || j.Assignments[1].Worker != worker {
+			t.Fatal("expected independent second worker", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("second worker blocked on first acquisition")
 	}
 }
