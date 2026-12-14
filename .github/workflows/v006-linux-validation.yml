@@ -7,7 +7,7 @@ permissions:
 jobs:
   regressions:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       GOWORK: 'off'
       GOTOOLCHAIN: local
@@ -19,7 +19,20 @@ jobs:
         with:
           go-version: '1.27.1'
           cache-dependency-path: go.sum
-      - name: Reproduce Linux failures with worker diagnostics
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '26.7.0'
+          package-manager-cache: false
+      - name: Complete release checks without publication
+        shell: bash
+        run: |
+          node scripts/check-packaging.mjs
+          node --test scripts/*.test.mjs
+          python3 -m unittest discover -s scripts -p 'test_release_privacy.py'
+          make test
+          go vet ./...
+          node --test internal/web/tests/web*_test.mjs
+      - name: Repeat Linux regressions with worker diagnostics
         shell: bash
         run: |
           go version
