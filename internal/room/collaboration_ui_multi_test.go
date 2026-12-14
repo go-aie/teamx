@@ -17,8 +17,23 @@ import (
 )
 
 func TestCollaborationUIMultiProjection(t *testing.T) {
-	m, req, f, refs := dispatchFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
+	started := make(chan struct{}, 2)
+	m, req, f, refs := dispatchFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error {
+		started <- struct{}{}
+		<-ctx.Done()
+		return ctx.Err()
+	})
 	dispatchControl(t, m, req, "dispatch", "ui-dispatch", 0)
+	// The fake component confirms its input handoff before entering run.
+	// A running turn alone does not prove that receipt has settled; wait for
+	// both workers so fast projection checks cannot cancel a pending page.
+	for range 2 {
+		select {
+		case <-started:
+		case <-time.After(12 * time.Second):
+			t.Fatal("worker handoffs did not settle before projection checks")
+		}
+	}
 	waitDispatch(t, m, req, func(j collaborationJournal) bool {
 		if len(j.Assignments) != 2 {
 			return false
