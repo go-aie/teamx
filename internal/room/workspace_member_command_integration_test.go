@@ -11,7 +11,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/execution/command"
 )
 
@@ -61,6 +63,14 @@ func TestScionRestrictedMemberWorkspaceTool(t *testing.T) {
 		var out, diagnostic bytes.Buffer
 		env := cliToolEnv(endpoint, svc, MemberState{AgentID: member.AgentID, MembershipID: member.MembershipID})
 		err := runToolsWithClient(t.Context(), append([]string{"run", c.ToolEntryID}, args...), bytes.NewReader(nil), &out, &diagnostic, env, client)
+		// The streamed exit packet can reach the client before the HTTP
+		// handler finishes its deferred cleanup. Join the original receipts
+		// without canceling them before asserting the in-flight table is empty.
+		settled, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if waitErr := platforms.WaitCalls(settled, m.platformCalls.Pending(func(call *platformCall) bool { return call.owner == room.RoomIdentity })); waitErr != nil {
+			t.Fatal("tool handler did not settle", waitErr)
+		}
 		return out.String() + diagnostic.String(), err
 	}
 	if _, err := run(saved.Members[0], "--json", "status"); err == nil {
