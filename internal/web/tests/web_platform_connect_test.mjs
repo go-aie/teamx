@@ -152,8 +152,12 @@ test('duplicate clicks share one request; an unknown cancel is read back without
 
 test('failed status observations disable old authorization material and retry read-only',async()=>{
  const api=fixture(),ui=await launch(api);await settle();api.interactionHook=path=>{if(path.endsWith('/list'))throw Error('offline');};
- await ui.refresh();await settle();assert.equal(link(card(ui)).hidden,true);assert.equal(content(card(ui))[4].hidden,true);assert.match(ui.el('platform-interaction-error').textContent,/无法读取/);
+ await ui.refresh();await settle();assert.equal(link(card(ui)).hidden,true);assert.equal(content(card(ui))[4].hidden,true);assert.equal(ui.el('platform-interaction-error').hidden,true);
+ const hint=ui.el('platform-interaction-error');
+ await ui.clock.advance(59999);assert.equal(hint.hidden,true);
+ await ui.clock.advance(1);assert.match(hint.textContent,/操作进度暂未同步/);assert.ok(hint.classList.contains('notice-retrying'));
  api.interactionHook=null;await ui.refresh();await settle();assert.equal(link(card(ui)).hidden,false);assert.equal(writes(api).length,0);
+ assert.equal(hint.hidden,true);assert.equal(hint.classList.contains('notice-retrying'),false);
  api.op.interaction.authorization_url='javascript:alert(1)';api.op.interaction.qrcode_url='https://foreign.invalid/pixel';await ui.refresh();await settle();assert.equal(link(card(ui)).hidden,true);assert.equal(content(card(ui))[4].hidden,true);
 });
 
@@ -372,7 +376,7 @@ test('a failed GitLab observation withdraws authorization while retaining the co
  const api=fixture();api.op.provider='gitlab';api.op.origin='https://gitlab.example';api.op.interaction.kind='gitlab_authorization';
  const ui=await launch(api);await settle();const original=card(ui);assert.equal(link(original).hidden,false);
  api.interactionHook=path=>{if(path.endsWith('/list'))throw Error('offline');};
- await ui.refresh();await settle();assert.equal(card(ui),original);assert.equal(link(original).hidden,true);assert.match(ui.el('platform-interaction-error').textContent,/无法读取/);
+ await ui.refresh();await settle();assert.equal(card(ui),original);assert.equal(link(original).hidden,true);assert.equal(ui.el('platform-interaction-error').hidden,true);
  api.interactionHook=null;await ui.refresh();await settle();assert.equal(card(ui),original);assert.equal(link(original).hidden,false);assert.equal(writes(api).length,0);
 });
 

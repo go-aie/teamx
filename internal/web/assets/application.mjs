@@ -49,7 +49,7 @@ function install(target, feature) {
 
 export async function createApp(overrides = {}) {
   const env = browserEnvironment(overrides);
-  const { document, window } = env;
+  const { document, window, setTimeout, clearTimeout } = env;
   const request = env.request;
   const settingsUI = {};
   const roomsUI = {};
@@ -227,9 +227,27 @@ export async function createApp(overrides = {}) {
     return request(path, { ...info, caller: { kind: "human", id: state.operator }, ...data }, undefined, 10000, signal);
   }
 
-  function notice(id, text) {
-    $(id).textContent = text;
-    $(id).hidden = !text;
+  // Keep the first failure's deadline across retries. Recovery, room reset
+  // and actionable warnings all cancel the pending hint immediately.
+  const retryNotices = new Map();
+  function notice(id, text, { retrying = false } = {}) {
+    const element = $(id);
+    if (retrying) {
+      if (retryNotices.has(id) || element.textContent) return;
+      retryNotices.set(id, setTimeout(() => {
+        element.classList.add("notice-retrying");
+        element.textContent = text;
+        element.hidden = false;
+      }, 60_000));
+      return;
+    }
+    if (retryNotices.has(id)) {
+      clearTimeout(retryNotices.get(id));
+      retryNotices.delete(id);
+      element.classList.remove("notice-retrying");
+    }
+    element.textContent = text;
+    element.hidden = !text;
   }
 
   function discussionBusy() {

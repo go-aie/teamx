@@ -175,7 +175,7 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
       s.observationFailed=true;
       // Invalidate live links on a failed observation; retain the last receipt.
       for(const op of s.operations)op.interaction={id:op.interaction?.id || op.operation_id,kind:op.interaction?.kind};
-      renderPlatformInteractions();notice("platform-interaction-error","连接进度暂时无法读取，正在重试。可发消息请 Agent 查询原操作。");
+      renderPlatformInteractions();notice("platform-interaction-error","操作进度暂未同步，正在重试。", { retrying: true });
       onFailure(error);
     }
   }

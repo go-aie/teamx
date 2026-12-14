@@ -11,8 +11,14 @@ export function createHumanRead({ env, runtime, changed, canConfirm = () => true
   const active = () => !state.suspended && !env.document.hidden && env.window.navigator?.onLine !== false;
 
   function status(ctx) {
-    if (current(ctx)) notice("human-read-notice", ctx.paused ? "阅读状态暂未同步，阅读确认已暂停。服务恢复后重新打开会话可重试。"
-      : ctx.readError || ctx.writeError ? "阅读状态暂未同步，正在重试；聊天可继续。" : "");
+    if (!current(ctx)) return;
+    if (ctx.paused) {
+      notice("human-read-notice", "阅读状态暂未同步，阅读确认已暂停。服务恢复后重新打开会话可重试。");
+    } else if (ctx.readError || ctx.writeError) {
+      notice("human-read-notice", "阅读状态暂未同步，正在重试。", { retrying: true });
+    } else {
+      notice("human-read-notice", "");
+    }
   }
 
   function reset({ force = false } = {}) {

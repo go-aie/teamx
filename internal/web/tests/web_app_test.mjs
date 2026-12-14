@@ -375,6 +375,7 @@ function server(rooms = []) {
         return { ...room, status: "deleting", deletion_phase: "closing" };
       }
       if (!catalog.rooms.some(room => client.sameService(data, room.service)) && !(path === "/v1/read" && client.sameService(data, api.workspaces?.get(data.room_id)?.observation))) throw Object.assign(new Error("stale identity"), { code: "identity" });
+      if (path === "/v1/platforms/interactions/list") return {interactions:[]};
       if (path === "/v1/human-read/state" || path === "/v1/human-read/confirm") {
         const key = JSON.stringify([data.room_instance, data.caller.id]);
         const saved = humanReads.get(key) || {revision:0, opened:0, seen:new Set()};
@@ -1134,13 +1135,39 @@ test("failed confirmations preserve optimistic review through old polls and retr
   const ui=await launch(api);let attempts=0;
   api.hook=path=>{if(path==="/v1/human-read/confirm" && ++attempts===1)throw Object.assign(Error("busy"),{code:"busy"});};
   await visibleMessages(ui,[1]);await ui.clock.advance(300);
-  assert.equal(ui.el("mention-notice").hidden,true);assert.match(ui.el("human-read-notice").textContent,/暂未同步/);
+  assert.equal(ui.el("mention-notice").hidden,true);assert.equal(ui.el("human-read-notice").hidden,true);
   await ui.refresh();assert.equal(ui.el("mention-notice").hidden,true);
   await ui.draft("still sendable");assert.equal(ui.el("send").disabled,false);
   await ui.clock.advance(1000);
   const batches=api.calls.filter(c=>c.path==="/v1/human-read/confirm");
   assert.equal(batches.length,2);assert.deepEqual(batches[1].data,batches[0].data);
   assert.equal(ui.el("human-read-notice").hidden,true);
+});
+
+test("switching rooms cancels pending sync hints from the previous room", async () => {
+  const api=server([makeRoom("A"),makeRoom("B")]);
+  const ui=await launch(api);
+  const paths=["/v1/human-read/state","/v1/platforms/interactions/list"];
+  const start=api.calls.length;
+  api.hook=path=>{if(paths.includes(path))throw Error("offline");};
+  await ui.refresh();await settle();
+  for(const path of paths)assert.ok(api.calls.slice(start).some(call=>call.path===path));
+  api.hook=null;await ui.select("B");await ui.clock.advance(60000);
+  for(const id of ["human-read-notice","platform-interaction-error"])assert.equal(ui.el(id).hidden,true);
+});
+
+test("reading retries stay quiet for a minute and a pause replaces the muted hint", async () => {
+  const api=server([makeRoom("A")]);api.history.set("A",[message(1,"@tester question")]);
+  const ui=await launch(api),hint=ui.el("human-read-notice");
+  let code="busy";
+  api.hook=path=>{if(path==="/v1/human-read/confirm")throw Object.assign(Error(code),{code});};
+  await visibleMessages(ui,[1]);await ui.clock.advance(300);
+  await ui.clock.advance(59999);assert.equal(hint.hidden,true);
+  await ui.clock.advance(1);assert.match(hint.textContent,/阅读状态暂未同步/);
+  assert.ok(hint.classList.contains("notice-retrying"));
+  code="human_read_unavailable";await ui.clock.advance(30000);
+  assert.match(hint.textContent,/确认已暂停/);
+  assert.equal(hint.classList.contains("notice-retrying"),false);
 });
 
 test("unavailable reading storage pauses writes while messages, members and sending continue", async () => {
@@ -1166,7 +1193,7 @@ test("entry metadata timeout is independent of chat, retries once available, and
   api.history.get("A").push(message(2,"ordinary"));await ui.refresh();
   assert.ok(mentionElement(ui,2));await ui.draft("ready");assert.equal(ui.el("send").disabled,false);
   assert.equal(api.calls.some(c=>c.data?.opened_through),false);
-  await ui.clock.advance(5000);assert.match(ui.el("human-read-notice").textContent,/暂未同步/);
+  await ui.clock.advance(5000);assert.equal(ui.el("human-read-notice").hidden,true);
   blocked=false;await ui.clock.advance(1000);await ui.refresh();await settle();
   release({});await settle();assert.equal(mentionHighlighted(ui,1),true);
   assert.match(ui.el("view-mention").textContent,/有人 @我/);

@@ -842,6 +842,12 @@ textarea::placeholder {
   line-height:1.7;
   padding:10px 38px;
 }
+.notice.notice-retrying {
+  background:transparent;
+  color:var(--muted);
+  padding-block:3px;
+  line-height:1.5;
+}
 .notice a {
   text-decoration:underline;
 }
