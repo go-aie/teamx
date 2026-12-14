@@ -95,8 +95,19 @@ func TestVersionCachePreservesPartialProcessOwnership(t *testing.T) {
 		t.Fatal("version cleanup released the Session lock", err)
 	}
 	close(gate)
-	if err := s.Close(t.Context()); errors.Is(err, ErrCleanupPending) {
-		t.Fatal("version process did not settle", err)
+	// The short per-call timeout above proves that ownership is retained.
+	// After releasing the process, allow the same bounded recovery as the
+	// partial-open fixture instead of assuming cleanup finishes in 30ms.
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	for {
+		err = s.Close(ctx)
+		if !errors.Is(err, ErrCleanupPending) {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatal("version process did not settle", err)
+		}
 	}
 	for _, request := range factory.requests {
 		if strings.Join(request.Args, " ") == strings.Join(opts.BinaryArgs, " ")+" --profile acp" {

@@ -47,7 +47,7 @@ func workitemsFixture(t *testing.T) (*workitemsHost, *Source, *[]string) {
 	c.Repository = "Owner/repo"
 	c.Target = notification.Target{Mode: "inbox", AgentID: "A", MembershipID: "member"}
 	c.BackfillStart = time.Unix(1000, 0).UTC()
-	s, e := Configure(platform.RoomIdentity{RoomID: "room", RoomInstance: "instance"}, nil, b, c, RepositoryEvidence{"Owner/repo", 100}, time.Unix(1010, 0))
+	s, e := Configure(platform.RoomIdentity{RoomID: "room", RoomInstance: "instance"}, nil, b, c, RepositoryEvidence{Name: "Owner/repo", Created: 100}, time.Unix(1010, 0))
 	if e != nil {
 		t.Fatal(e)
 	}

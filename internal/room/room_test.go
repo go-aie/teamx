@@ -729,7 +729,7 @@ func (h *roomHarness) spawn(member actorx.Actor) (actorx.Addr, error) {
 
 func TestRoomHistoryByteCapacityPreservesReadableHistory(t *testing.T) {
 	state := historyRoom(maxHistoryBytes/maxTextBytes, strings.Repeat("x", maxTextBytes))
-	r := &Room{state: state}
+	r := &Room{state: state, now: time.Now}
 	post := PostMessage{RoomIdentity: state.RoomIdentity, Caller: humanCaller, ClientMessageID: "exceeds-by-one", Text: "x"}
 	if err := r.Post(nil, post, actorx.Reply[PostReceipt]{}); !errors.Is(err, ErrCapacity) || r.committing {
 		t.Fatal("byte capacity did not reject before committing", err)

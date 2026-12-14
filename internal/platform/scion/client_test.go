@@ -16,8 +16,8 @@ func TestReadRepositoryUsesLiveDirectoryAndExactIdentity(t *testing.T) {
 		truncated bool
 		want      RepositoryEvidence
 	}{
-		{"readable", []map[string]any{{"name": name}}, false, RepositoryEvidence{name, 100}},
-		{"truncated with exact match", []map[string]any{{"name": name}, {"name": name + "-other"}}, true, RepositoryEvidence{name, 100}},
+		{"readable", []map[string]any{{"name": name}}, false, RepositoryEvidence{Name: name, Created: 100}},
+		{"truncated with exact match", []map[string]any{{"name": name}, {"name": name + "-other"}}, true, RepositoryEvidence{Name: name, Created: 100}},
 		{"prefix only", []map[string]any{{"name": name + "-other"}}, false, RepositoryEvidence{}},
 		{"missing", nil, false, RepositoryEvidence{}},
 		{"archived", []map[string]any{{"name": name, "archived": true}}, false, RepositoryEvidence{}},

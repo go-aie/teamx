@@ -81,9 +81,9 @@ func TestRepositoryDirectoryFilteringBoundsAndEvidence(t *testing.T) {
 func TestRepositoryDirectoryWithNestedNamespaces(t *testing.T) {
 	// Native Scion directories include both organization subgroups and users.
 	repositories := []Repository{
-		{RepositoryEvidence: RepositoryEvidence{"OpenCSG/Orbit", 100}},
-		{RepositoryEvidence: RepositoryEvidence{"OpenCSG/csghub/csghub-portal", 101}},
-		{RepositoryEvidence: RepositoryEvidence{"user/demo-user/teamx-demo", 102}},
+		{RepositoryEvidence: RepositoryEvidence{Name: "OpenCSG/Orbit", Created: 100}},
+		{RepositoryEvidence: RepositoryEvidence{Name: "OpenCSG/csghub/csghub-portal", Created: 101}},
+		{RepositoryEvidence: RepositoryEvidence{Name: "user/demo-user/teamx-demo", Created: 102}},
 	}
 	for _, tc := range []struct {
 		query  string

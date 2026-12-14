@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-aie/teamx/internal/app/collaboration/codetiming"
+	"github.com/go-aie/teamx/internal/codetiming"
 )
 
 func TestCodeTimingNativeReview(t *testing.T) {

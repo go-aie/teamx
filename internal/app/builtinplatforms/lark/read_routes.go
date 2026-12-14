@@ -20,7 +20,7 @@ type toolReadWire struct {
 }
 
 func toolReadRoutes() *platforms.ToolReads {
-	return &platforms.ToolReads{Routes: []platforms.ToolReadRoute{{"POST", "/v1/platform/lark/target"}, {"POST", "/v1/platform/lark/messages"}, {"POST", "/v1/platform/lark/message"}}, Decode: func(path string, raw json.RawMessage) (platforms.ToolReadRequest, error) {
+	return &platforms.ToolReads{Routes: []platforms.ToolReadRoute{{Method: "POST", Path: "/v1/platform/lark/target"}, {Method: "POST", Path: "/v1/platform/lark/messages"}, {Method: "POST", Path: "/v1/platform/lark/message"}}, Decode: func(path string, raw json.RawMessage) (platforms.ToolReadRequest, error) {
 		var req toolReadWire
 		if !platforms.DecodeSelectionValue(raw, &req) || req.Caller.Kind != "agent" || (path == "/v1/platform/lark/target" && (req.Target == nil || req.Messages != nil || req.MessageID != "")) || (path != "/v1/platform/lark/target" && req.Target != nil) || (path == "/v1/platform/lark/messages" && (req.Messages == nil || req.MessageID != "")) || (path == "/v1/platform/lark/message" && (req.Messages != nil || req.MessageID == "")) {
 			return platforms.ToolReadRequest{}, registry.ErrRequest

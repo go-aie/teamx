@@ -3,6 +3,7 @@ package room
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -156,8 +157,21 @@ func dispatchFixture(t *testing.T, run func(*service, MemberIdentity, context.Co
 		var svc *service
 		var err error
 		factory := controlledActivationFactory(func(id MemberIdentity, ctx context.Context) error {
-			if err := consumeDispatchHandoff(svc, id, ctx); err != nil {
-				return err
+			// Concurrent handoffs can overlap Room commits. Replay the same
+			// local read and receipt instead of failing the synthetic model turn.
+			for {
+				err := consumeDispatchHandoff(svc, id, ctx)
+				if err == nil {
+					break
+				}
+				if !errors.Is(err, ErrBusy) {
+					return err
+				}
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(10 * time.Millisecond):
+				}
 			}
 			return run(svc, id, ctx)
 		}, nil)

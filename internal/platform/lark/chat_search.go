@@ -33,7 +33,7 @@ func (c *Client) SearchChats(ctx context.Context, a platform.AccountIdentity, q 
 		warn := func(source string, err error) bool {
 			code := ErrorCode(err)
 			if code == "permission_denied" || code == "query_failed" {
-				page.SearchWarnings = append(page.SearchWarnings, ChatSearchWarning{source, code})
+				page.SearchWarnings = append(page.SearchWarnings, ChatSearchWarning{Source: source, Code: code})
 				return true
 			}
 			return false
@@ -103,7 +103,7 @@ func (c *Client) SearchChats(ctx context.Context, a platform.AccountIdentity, q 
 				}
 			}
 			if *users.More {
-				page.SearchWarnings = append(page.SearchWarnings, ChatSearchWarning{"user", "refine_query"})
+				page.SearchWarnings = append(page.SearchWarnings, ChatSearchWarning{Source: "user", Code: "refine_query"})
 			}
 		}
 		if q.PersonnelOnly {
@@ -136,7 +136,7 @@ func (c *Client) SearchChats(ctx context.Context, a platform.AccountIdentity, q 
 				}
 			}
 			if *bots.More {
-				page.SearchWarnings = append(page.SearchWarnings, ChatSearchWarning{"bot", "refine_query"})
+				page.SearchWarnings = append(page.SearchWarnings, ChatSearchWarning{Source: "bot", Code: "refine_query"})
 			}
 		}
 		return nil
