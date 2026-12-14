@@ -128,7 +128,12 @@ func TestSessionRecoveryAdmissionContentionBackoff(t *testing.T) {
 			// allowance or a new target generation.
 			m := &MemberAgent{Options: adapterOptions(f.h.store, f.id), Store: f.h.store,
 				Backend: dshBackend{store: f.h.store}, SessionMaxTurns: 16, now: func() time.Time { return time.Unix(0, f.clock.Load()) }}
-			if err := m.initializeScheduling(); err != nil || m.sessionRecovery == nil || *m.sessionRecovery != *second.SessionRecovery {
+			if err := m.initializeScheduling(); err != nil || m.sessionRecovery == nil ||
+				m.sessionRecovery.Stage != second.SessionRecovery.Stage ||
+				m.sessionRecovery.Attempts != second.SessionRecovery.Attempts ||
+				!m.sessionRecovery.NextAt.Equal(second.SessionRecovery.NextAt) ||
+				m.sessionRecovery.Error != second.SessionRecovery.Error ||
+				m.sessionRecovery.Blocked != second.SessionRecovery.Blocked {
 				t.Fatal("retry changed on reload", m.sessionRecovery, err)
 			}
 			f.quiet(t)

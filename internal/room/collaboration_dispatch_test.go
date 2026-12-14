@@ -222,6 +222,29 @@ func waitDispatch(t *testing.T, m *roomManager, req collaborationExecutionReques
 	t.Fatalf("dispatch timeout: %+v; loop=%+v", j, d)
 	return j
 }
+
+// Drive the ready-state transition directly. These assertions concern slot
+// ownership, not the timing of the background dispatcher's ten-second tick.
+func dispatchReadyNow(t *testing.T, m *roomManager, req collaborationExecutionRequest) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	for {
+		err := m.dispatchCollaboration(ctx, req.RoomIdentity)
+		if !errors.Is(err, ErrBusy) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
 func TestCollaborationDispatchOverlapAndSuccessor(t *testing.T) {
 	started := make(chan MemberIdentity, 8)
 	m, req, f, tasks := dispatchFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
@@ -331,6 +354,7 @@ func TestCollaborationDispatchOverlapAndSuccessor(t *testing.T) {
 	dispatchControl(t, m, req, "pause_dispatch", "hold-again", 0)
 	dispatchControl(t, m, req, "set_parallel", "raise-two", 2)
 	dispatchControl(t, m, req, "continue_dispatch", "resume-two", 0)
+	dispatchReadyNow(t, m, req)
 	select {
 	case id := <-started:
 		if id == workers[0] || id == workers[1] {
@@ -342,6 +366,10 @@ func TestCollaborationDispatchOverlapAndSuccessor(t *testing.T) {
 		reason := loop.Error
 		j, _ := m.loadCollaborationJournal(req.RoomIdentity)
 		m.mu.Unlock()
+		for _, a := range j.Assignments {
+			e, err := m.loadCollaborationExecution(req.RoomIdentity, a.ID)
+			t.Logf("task %s execution=%+v error=%v", a.Task.NativeID, e, err)
+		}
 		t.Fatalf("successor waited for unrelated worker: %s; %+v", reason, j)
 	}
 	j = waitDispatch(t, m, req, func(j collaborationJournal) bool { return len(j.Assignments) == 3 })
@@ -468,6 +496,7 @@ func TestCollaborationDispatchStopWaitsAndKeepsTaskIntent(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+	dispatchReadyNow(t, m, req)
 	select {
 	case id := <-started:
 		if id == target.Worker {

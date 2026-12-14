@@ -101,7 +101,7 @@ func TestMessageWorkspaceSourceAtomicFailureAndValidation(t *testing.T) {
 	}
 	full := historyRoom(maxHistoryBytes/maxTextBytes, strings.Repeat("x", maxTextBytes))
 	full.Messages[0].Text = full.Messages[0].Text[:maxTextBytes-68]
-	r := &Room{state: full}
+	r := &Room{state: full, now: time.Now}
 	post.RoomIdentity = full.RoomIdentity
 	post.WorkspaceRootID = root
 	post.Text = "x"
