@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -166,7 +165,6 @@ func dispatchFixture(t *testing.T, run func(*service, MemberIdentity, context.Co
 					break
 				}
 				if !errors.Is(err, ErrBusy) {
-					t.Logf("formal handoff failed for %s: %v", id.MembershipID, err)
 					return err
 				}
 				select {
@@ -372,7 +370,6 @@ func TestCollaborationDispatchOverlapAndSuccessor(t *testing.T) {
 			e, err := m.loadCollaborationExecution(req.RoomIdentity, a.ID)
 			t.Logf("task %s execution=%+v error=%v", a.Task.NativeID, e, err)
 		}
-		logLinuxDispatchWorkers(t, m, req)
 		t.Fatalf("successor waited for unrelated worker: %s; %+v", reason, j)
 	}
 	j = waitDispatch(t, m, req, func(j collaborationJournal) bool { return len(j.Assignments) == 3 })
@@ -506,7 +503,6 @@ func TestCollaborationDispatchStopWaitsAndKeepsTaskIntent(t *testing.T) {
 			t.Fatal("stopped identity resumed")
 		}
 	case <-time.After(12 * time.Second):
-		logLinuxDispatchWorkers(t, m, req)
 		t.Fatal("independent ready successor did not run")
 	}
 	dispatchControl(t, m, req, "pause_dispatch", "stop-hold", 0)
@@ -610,11 +606,11 @@ func TestCollaborationDispatchRestartKeepsBothAssignmentsFenced(t *testing.T) {
 func consumeDispatchHandoff(s *service, id MemberIdentity, ctx context.Context) error {
 	a, err := s.store.LoadAgent(id)
 	if err != nil {
-		return fmt.Errorf("handoff preparation: %w", err)
+		return err
 	}
 	state, err := s.store.LoadRoom()
 	if err != nil {
-		return fmt.Errorf("handoff preparation: %w", err)
+		return err
 	}
 	run := s.collaborationWorker(id)
 	if run == nil {
@@ -628,12 +624,12 @@ func consumeDispatchHandoff(s *service, id MemberIdentity, ctx context.Context) 
 	}
 	p, err := s.inputStorage(id)
 	if err != nil {
-		return fmt.Errorf("handoff preparation: %w", err)
+		return err
 	}
 	execution := workExecution(a.Turn)
 	input, err := newInputSession(ctx, s, p, execution.Generation, execution.Turn, false, func(ctx context.Context) error { return ctx.Err() })
 	if err != nil {
-		return fmt.Errorf("handoff preparation: %w", err)
+		return err
 	}
 	data, _ := json.Marshal(map[string]any{"stream_ref": roomStreamRef(id)})
 	_, flush, release, err := input.readStream(ctx, "dispatch-formal-read", data)
@@ -641,16 +637,13 @@ func consumeDispatchHandoff(s *service, id MemberIdentity, ctx context.Context) 
 		defer release()
 	}
 	if err != nil {
-		return fmt.Errorf("handoff preparation: %w", err)
+		return err
 	}
 	if err = flush(ctx); err != nil {
-		return fmt.Errorf("handoff preparation: %w", err)
+		return err
 	}
 	release()
-	if err := input.receiveCall(ctx, "dispatch-formal-read"); err != nil {
-		return fmt.Errorf("handoff confirmation: %w", err)
-	}
-	return nil
+	return input.receiveCall(ctx, "dispatch-formal-read")
 }
 
 func TestCollaborationDispatchLiveWorkerBeforeFirstTurn(t *testing.T) {
@@ -738,24 +731,5 @@ func TestCollaborationDispatchParallelAcquisition(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("second worker blocked on first acquisition")
-	}
-}
-
-func logLinuxDispatchWorkers(t *testing.T, m *roomManager, req collaborationExecutionRequest) {
-	t.Helper()
-	m.mu.Lock()
-	j, _ := m.loadCollaborationJournal(req.RoomIdentity)
-	svc, _ := m.runtimeServiceLocked(req.RoomIdentity)
-	m.mu.Unlock()
-	if svc == nil {
-		t.Log("runtime unavailable")
-		return
-	}
-	for _, a := range j.Assignments {
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		status, err := svc.target(a.Worker.MembershipID).Call[MemberStatus](ctx, InspectMember{a.Worker})
-		cancel()
-		data, _ := json.Marshal(status)
-		t.Logf("task=%s member_status=%s error=%v", a.Task.NativeID, data, err)
 	}
 }

@@ -21,7 +21,7 @@ jobs:
           cache-dependency-path: go.sum
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
-          node-version: '26.7.0'
+          node-version: '26.13.1'
           package-manager-cache: false
       - name: Complete release checks without publication
         shell: bash
