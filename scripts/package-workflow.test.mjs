@@ -115,6 +115,24 @@ test('every required check, build and verification gates assembly and publicatio
   }
 });
 
+test('native target profiles queue without cancellation and remain separate across phases and attempts', () => {
+  const matrix = ['core', 'standard'].flatMap(profile => snapshotPlan(root, profile).matrix.include);
+  const all = [];
+  for (const name of ['build', 'verify']) {
+    const gate = field(jobs[name], 4, 'concurrency').body;
+    assert.equal(field(gate, 6, 'cancel-in-progress').value, 'false');
+    const expression = field(gate, 6, 'group').value;
+    assert.equal(expression, `release-${name}-` + '${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}');
+    const groups = matrix.map(row => evaluate(expression, { ...context, matrix: row }));
+    assert.equal(new Set(groups).size, 4);
+    for (const group of new Set(groups)) assert.equal(groups.filter(value => value === group).length, 2);
+    all.push(new Set(groups));
+    const next = evaluate(expression, { ...context, github: { ...context.github, run_attempt: '3' }, matrix: matrix[0] });
+    assert.ok(!groups.includes(next));
+  }
+  assert.ok([...all[0]].every(group => !all[1].has(group)));
+});
+
 test('all eight built archives and verification reports map to their same-run artifact names', () => {
   const matrix = ['core', 'standard'].flatMap(profile => snapshotPlan(root, profile).matrix.include);
   assert.equal(matrix.length, 8);

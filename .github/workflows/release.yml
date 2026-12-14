@@ -64,6 +64,10 @@ jobs:
       matrix: ${{ fromJSON(needs.checks.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    # Request core/standard one at a time from each native runner pool.
+    concurrency:
+      group: release-build-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
+      cancel-in-progress: false
     steps:
       - name: Require a complete build attempt
         env:
@@ -148,6 +152,10 @@ jobs:
       matrix: ${{ fromJSON(needs.checks.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
+    # Request core/standard one at a time from each native runner pool.
+    concurrency:
+      group: release-verify-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
+      cancel-in-progress: false
     steps:
       - name: Require a complete build attempt
         env:
