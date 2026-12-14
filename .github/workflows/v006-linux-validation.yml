@@ -37,4 +37,4 @@ jobs:
         run: |
           go version
           uname -m
-          go test -json ./internal/room -run '^(TestCollaborationLiveWorkerStartsBeforeFirstInputInspection|TestCollaborationDispatchOverlapAndSuccessor|TestCollaborationDispatchStopWaitsAndKeepsTaskIntent|TestWorkContinuationSchedulerPauseAndStops)$' -count=5 -timeout=3m
+          go test -json ./internal/room -run '^(TestCollaborationLiveWorkerStartsBeforeFirstInputInspection|TestCollaborationDispatchOverlapAndSuccessor|TestCollaborationDispatchStopWaitsAndKeepsTaskIntent|TestWorkContinuationSchedulerPauseAndStops|TestCollaborationUIMultiProjection)$' -count=5 -timeout=3m
