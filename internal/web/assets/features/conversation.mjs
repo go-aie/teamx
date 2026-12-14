@@ -998,7 +998,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
         const original=messageNodes.get(displaySeq)?.element;
         const host=original?.querySelector(".message-interactions");
         if(host && entry.noticeSeq) {
-          const anchor=paired?companion.reply_to:entry.replyToSeq || entry.noticeSeq;
+          const anchor=(paired && companion.reply_to) || entry.replyToSeq || entry.noticeSeq;
           collaborationNoticeTargets.set(entry.noticeSeq,original);
           collaborationNoticeTargets.set(anchor,original);
           for(const message of messages) if(message.seq!==displaySeq && (message.seq===entry.noticeSeq || message.event?.event_type==="collaboration_attention_fallback" && (message.seq===entry.sourceSeq || message.event.source_seq===entry.noticeSeq || message.event.related_seqs?.includes(entry.noticeSeq)))) {

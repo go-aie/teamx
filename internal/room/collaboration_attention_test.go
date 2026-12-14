@@ -46,6 +46,16 @@ func TestCollaborationApprovalReminderKeepsOriginalAction(t *testing.T) {
 			if g == nil || !strings.Contains(g.Hint, `"$TEAMX_CLI" send --reply-to SOURCE_SEQ`) || !strings.Contains(g.Hint, "never use question or publish_question") {
 				t.Fatal("missing reminder guidance", g)
 			}
+			if kind == "final_authorization" {
+				view := e.View()
+				view.Guidance = g
+				body, err := json.Marshal(agentExecutionView(view, "acceptance", e.Acceptances[len(e.Acceptances)-1].ID))
+				var got collaboration.ExecutionView
+				if err != nil || json.Unmarshal(body, &got) != nil || got.Guidance == nil || got.Guidance.CodeReferences != g.CodeReferences ||
+					!strings.Contains(got.Guidance.Hint, "End this turn") || strings.Contains(got.Guidance.Hint, "--reply-to") || !strings.Contains(g.Hint, "--reply-to") {
+					t.Fatal("acceptance must leave messaging to the reminder turn", got.Guidance, err)
+				}
+			}
 			reply, err := callRoomWrite[PostReceipt](t.Context(), svc.room, PostMessage{
 				RoomIdentity: room.RoomIdentity, Caller: agentCallerIdentity(v.Scope.Lead),
 				ClientMessageID: "lead-reminder", ReplyTo: eventSeq, Text: "请通过原入口处理。",
@@ -333,5 +343,45 @@ func TestCollaborationPickerAttention(t *testing.T) {
 	q.ServiceEpoch = "stale"
 	if read().Code == 200 {
 		t.Fatal("stale catalog read")
+	}
+}
+
+func TestCollaborationReviewEventBeforeAuthorizationNotice(t *testing.T) {
+	h, _ := collaborationFixture(t, 0)
+	lead := agentCaller("lead", "generation-lead")
+	user := roomCall[PostReceipt](t, h, h.post(humanCaller, "request", "Please review"))
+	event := RoomEvent{ID: "review-t4", Kind: "attention_required", OperationID: "review-t4", ResultVersion: 1, ResultRef: "assignment:t4", Targets: []string{lead.MembershipID}, Actor: Author{Kind: "system", ID: "collaboration"}}
+	review := roomCall[PostReceipt](t, h, AppendRoomEvent{RoomIdentity: h.id, Event: event, Summary: "Verify delivery", CreatedAt: time.Now()})
+	post := h.post(lead, "early", "请授权最终合入")
+	post.ReplyTo = review.Seq
+	_, err := h.addr.Call[PostReceipt](h.ctx, post)
+	if err == nil {
+		t.Fatal("public reply to technical review accepted")
+	}
+	w := httptest.NewRecorder()
+	writeAPIError(w, err)
+	var failure apiError
+	if w.Code != 400 || json.Unmarshal(w.Body.Bytes(), &failure) != nil || failure.Field != "reply_to" ||
+		!strings.Contains(failure.Message, "not sent") || !strings.Contains(failure.Hint, "Do not resend") {
+		t.Fatal(w.Body.String())
+	}
+
+	event.ID, event.OperationID, event.Kind, event.Targets = "notice", "notice", "collaboration_operation_pending", nil
+	notice := roomCall[PostReceipt](t, h, AppendRoomEvent{RoomIdentity: h.id, Event: event, Summary: "Awaiting authorization", CreatedAt: time.Now()})
+	if notice.Seq != review.Seq+1 {
+		t.Fatal("rejected reply was published")
+	}
+	post.ClientMessageID, post.ReplyTo = "reminder", notice.Seq
+	roomCall[PostReceipt](t, h, post)
+	post.ClientMessageID, post.ReplyTo, post.Text = "answer", user.Seq, "Review complete"
+	roomCall[PostReceipt](t, h, post)
+	h.reload(t, true)
+	page := publicRead(t, h, ReadLatest, 2, nil, nil)
+	if len(page.Messages) != 2 || page.Messages[0].ReplyTo != 0 || page.Messages[1].ReplyTo != user.Seq {
+		t.Fatal(page)
+	}
+	raw := roomCall[ReadPage](t, h, ReadMessages{RoomIdentity: h.id, Caller: humanCaller, Mode: ReadLatest, Latest: 2})
+	if raw.Messages[0].ReplyTo != notice.Seq {
+		t.Fatal("original action anchor lost")
 	}
 }

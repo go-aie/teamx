@@ -283,8 +283,20 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 			}
 		}
 	}
-	if msg.ReplyTo > r.state.ClearedThrough && !roomVisible(r.state.Messages[msg.ReplyTo-r.state.ClearedThrough-1], msg.Caller, true) {
-		return ErrIdentity
+	if msg.ReplyTo > r.state.ClearedThrough {
+		target := r.state.Messages[msg.ReplyTo-r.state.ClearedThrough-1]
+		if !roomVisible(target, msg.Caller, true) {
+			return ErrIdentity
+		}
+		// Technical work can precede the human notice. Check the reply target
+		// itself even when there is no reminder to deduplicate yet.
+		if r.state.Version == collaborationRoomVersion && isCollaborationReviewEvent(target.Event) {
+			return &requestDiagnostic{
+				cause: ErrRequest, Field: "reply_to",
+				Message: "Message not sent. Technical review events are internal.",
+				Hint:    "Do not resend this reply. Follow current task guidance and leave authorization reminders to collaboration_attention_required.",
+			}
+		}
 	}
 	if err := checkCollaborationReminder(r.state, msg, r.now()); err != nil {
 		return err
@@ -500,6 +512,11 @@ func (r *Room) Read(_ actorx.Context, msg ReadMessages) (ReadPage, error) {
 		if !self {
 			if len(page.Messages) == maxPageMessages || bytes+roomMessageBytes(m) > maxPageBytes {
 				break
+			}
+			// Only the public projection omits internal references. Keep links
+			// to public messages outside this page and to cleared history.
+			if public && m.ReplyTo > r.state.ClearedThrough && !r.state.publicMessage(r.state.Messages[m.ReplyTo-r.state.ClearedThrough-1]) {
+				m.ReplyTo = 0
 			}
 			m.Attachments = slices.Clone(m.Attachments)
 			page.Messages = append(page.Messages, m)

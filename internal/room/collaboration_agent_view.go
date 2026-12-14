@@ -211,6 +211,14 @@ func agentExecutionView(v collaboration.ExecutionView, action, operation string)
 		DeliveryID: v.DeliveryID, DeliveryDigest: v.DeliveryDigest, CurrentAcceptanceID: v.CurrentAcceptanceID,
 		ExecutionView: v,
 	}
+	// A later status read may be handling the actual reminder. Only end
+	// the acceptance turn for the verdict that currently needs authorization.
+	if r, g := response.Receipt, response.Guidance; r != nil && r.Action == "acceptance" && r.Decision == "accepted" &&
+		g != nil && g.Action == "authorize_final_merge" && g.AcceptanceID == r.ID {
+		current := *g
+		current.Hint = "Independent acceptance saved. Final merge requires the original human’s authorization. The Room handles the reminder separately. End this turn without sending a message or polling."
+		response.Guidance = &current
+	}
 	if count(v) < before {
 		response.History = detail
 	}

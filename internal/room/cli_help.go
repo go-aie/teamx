@@ -239,6 +239,7 @@ func builtinActionHelpText(entry, op string) string {
 const sendCLIHelp = `Usage: teamx send [ROOM] [--room ROOM] --text TEXT [--id ID] [--reply-to SEQ] [--json] [--endpoint URL]
 Publish a Room message; ordinary Agent output stays private.
 --id: stable retry ID (generated if omitted); --reply-to: exact Room message sequence.
+Internal technical review events cannot receive public replies. For collaboration_attention_required use event.source_seq.
 Returns: committed sequence and client_message_id; --json writes the complete receipt.
 Example: teamx send --id result-1 --text 'Verified result' --json
 Constraints: retain the receipt ID. After failure/uncertain output, retry the same ID and content; changed content conflicts.

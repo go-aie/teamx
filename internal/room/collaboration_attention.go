@@ -189,7 +189,11 @@ func publishCollaborationAttention(ctx context.Context, svc *service, d collabor
 	return err
 }
 
-// A Lead can reply to the technical review that triggered authorization.
+func isCollaborationReviewEvent(e *RoomEvent) bool {
+	return e != nil && e.Kind == "attention_required" && strings.HasPrefix(e.ID, "review-") && strings.HasPrefix(e.ResultRef, "assignment:")
+}
+
+// Older Lead replies may reference the technical review that triggered authorization.
 // Pair a published fallback only for an unambiguous, same-assignment reply.
 // Neither notification delivery nor the action's notice identity changes.
 func finalAuthorizationCompanion(state RoomSnapshot, d collaboration.Definition, v collaborationOperationView) uint64 {
@@ -201,7 +205,7 @@ func finalAuthorizationCompanion(state RoomSnapshot, d collaboration.Definition,
 		}
 		e := msg.Event
 		if msg.Seq < v.NoticeSeq {
-			if e != nil && e.Kind == "attention_required" && e.ResultRef == "assignment:"+v.AssignmentID && slices.Contains(e.Targets, d.Lead.MembershipID) && strings.HasPrefix(e.ID, "review-") {
+			if isCollaborationReviewEvent(e) && e.ResultRef == "assignment:"+v.AssignmentID && slices.Contains(e.Targets, d.Lead.MembershipID) {
 				review = msg.Seq
 			}
 			continue
