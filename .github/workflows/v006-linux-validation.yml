@@ -1,0 +1,27 @@
+name: Validate v0.0.6 Linux regressions
+on:
+  push:
+    branches: ['codex/v006-linux-validation']
+permissions:
+  contents: read
+jobs:
+  regressions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.1'
+          cache-dependency-path: go.sum
+      - name: Reproduce Linux failures with worker diagnostics
+        shell: bash
+        run: |
+          go version
+          uname -m
+          go test -json ./internal/room -run '^(TestCollaborationDispatchOverlapAndSuccessor|TestCollaborationDispatchStopWaitsAndKeepsTaskIntent|TestWorkContinuationSchedulerPauseAndStops)$' -count=1 -timeout=3m
