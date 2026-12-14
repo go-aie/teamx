@@ -43,7 +43,7 @@ func TestSelectedGuidanceThroughMemberResourcesAndOfflineHelp(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		providers []string
-	}{{"full", []string{"GitLab", "Feishu", "Scion"}}, {"without-lark", []string{"GitLab", "Scion"}}, {"empty", nil}} {
+	}{{"full", []string{"gitlab", "gmail", "lark", "scion"}}, {"without-lark", []string{"gitlab", "scion"}}, {"empty", nil}} {
 		switch tc.name {
 		case "full":
 			m.platformCatalog = full
@@ -61,13 +61,20 @@ func TestSelectedGuidanceThroughMemberResourcesAndOfflineHelp(t *testing.T) {
 			if err := runPlatformConnectWithClient(t.Context(), args, &out, &stderr, env, client); err != nil {
 				t.Fatal(tc.name, topic, err)
 			}
-			for _, provider := range []string{"GitLab", "Feishu", "Scion"} {
-				want := false
-				for _, p := range tc.providers {
-					want = want || p == provider
-				}
-				if strings.Contains(out.String(), provider) != want {
-					t.Fatalf("%s/%s: selection lost %s or exposed an unselected procedure", tc.name, topic, provider)
+			expected, err := m.platformCatalog.ReadPlatformSkill(topic, nil)
+			if err != nil || !bytes.Equal(out.Bytes(), expected) {
+				t.Fatal("member resource differs from selected catalog", tc.name, topic, err)
+			}
+			if topic == "" {
+				for _, provider := range []string{"gitlab", "gmail", "lark", "scion"} {
+					want := false
+					for _, selected := range tc.providers {
+						want = want || selected == provider
+					}
+					route := "platforms skill --provider " + provider + " --topic configuration"
+					if strings.Contains(out.String(), route) != want {
+						t.Fatal("provider route differs from composition", tc.name, provider)
+					}
 				}
 			}
 			if strings.Count(out.String(), "# TeamX platform settings") != 1 || !strings.Contains(out.String(), "latest human corrections and revocations") {

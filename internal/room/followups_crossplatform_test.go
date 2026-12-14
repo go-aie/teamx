@@ -89,6 +89,24 @@ func (a *referenceContractAdapter) install(m *roomManager, svc *service) {
 		return referenceActionSession{Access: contractAccess(id, old.Account.IdentityScope), Capabilities: caps, Check: func(ctx context.Context) error { return ctx.Err() }, Close: func() {}}, err
 	}
 	m.bindPlatformReferences(svc)
+	// This adapter supplies a synthetic account rather than a native account
+	// store. Recheck that exact binding while retaining managed member admission
+	// and the original commit lock. Native binding replacement has separate tests.
+	svc.referenceCommit = func(ctx context.Context, id MemberIdentity, access platform.AccessContext, commit func() (followupEvent, error)) (followupEvent, error) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		current, _ := m.runtimeServiceLocked(id.RoomIdentity)
+		if current != svc || access != contractAccess(id, access.Account.IdentityScope) {
+			return followupEvent{}, ErrIdentity
+		}
+		if err := ctx.Err(); err != nil {
+			return followupEvent{}, err
+		}
+		if err := m.checkToolMemberLocked(ctx, toolsRequest{ServiceInfo: svc.info, Caller: agentCallerIdentity(id)}); err != nil {
+			return followupEvent{}, err
+		}
+		return commit()
+	}
 }
 
 func contractDeliver(t *testing.T, m *roomManager, svc *service, id MemberIdentity, source platform.SourceRef, text string) {
