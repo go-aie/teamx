@@ -242,7 +242,7 @@ func (e Execution) codeReviewNext(d Definition, now time.Time) *CodeNext {
 	if saved != nil && (e.codeTransitionUnknown() || e.CodeCompletion != nil && e.CodeCompletion.State == "pending") {
 		return saved
 	}
-	if e.checkingDeliveryAuthority(now) {
+	if e.checkingAuthority(now) {
 		return &CodeNext{Owner: "service", Action: "inspect_authority", OperationID: e.PendingID, DeliveryID: e.DeliveryID}
 	}
 	if id := e.unresolvedCodeWriteID(); id != "" {

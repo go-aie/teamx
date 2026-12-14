@@ -113,7 +113,7 @@ func (r *Runner) CodeStepBudget(e Execution) CodeBudget {
 	}
 	// The maintenance and scope readers own recovery. A saved submission
 	// must not consume a publication turn until both checks have settled.
-	if e.unresolvedMerge() != nil || e.checkingDeliveryAuthority(time.Now()) {
+	if e.unresolvedMerge() != nil || e.checkingAuthority(time.Now()) {
 		return CodeBudget{}
 	}
 	if e.technicalRecovery() {

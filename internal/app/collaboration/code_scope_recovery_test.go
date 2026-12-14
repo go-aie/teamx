@@ -211,3 +211,67 @@ func TestCodeScopeFailureRepeatedReadsPreserveRevision(t *testing.T) {
 		t.Fatal("repeated read failure rewrote business state")
 	}
 }
+
+func TestFinalScopeRecovery(t *testing.T) {
+	for _, scenario := range []string{"recovered", "timeout", "review_changed", "authority_changed", "paused", "denied"} {
+		t.Run(scenario, func(t *testing.T) {
+			h, reviews, _ := mergeFixture(t)
+			r := h.r
+			p := r.definition.CodePolicy
+			p.Authorization.MergeFinal = false
+			// The previous Review observation can already be stale when the
+			// next scheduled scope read fails. Recovery needs a fresh read.
+			r.mu.Lock()
+			r.record.CodeReviewObservation.Snapshot.ObservedAt = time.Now().Add(-3 * time.Minute)
+			r.mu.Unlock()
+			r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrUnavailable)
+			e := r.Snapshot()
+			if n := e.CodeReviewNext(r.definition, time.Now()); n == nil || n.Action != "inspect_authority" || n.Owner != "service" || e.codingRecoveryPhase(time.Now()) != "" {
+				t.Fatal(n)
+			}
+			if err := r.AuthorizeFinalMerge(t.Context(), "grant", p.Authorization.HumanID, e.Revision, p.Authorization.Source, 9); err == nil {
+				t.Fatal("authorized while checking")
+			}
+			r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrUnavailable)
+			if again := r.Snapshot(); again.Revision != e.Revision || !again.ScopeFailure.ObservedAt.Equal(e.ScopeFailure.ObservedAt) {
+				t.Fatal("read failure reset window")
+			}
+			switch scenario {
+			case "timeout":
+				r.mu.Lock()
+				r.record.ScopeFailure.ObservedAt = time.Now().Add(-deliveryRecoveryWindow)
+				r.mu.Unlock()
+			case "review_changed":
+				reviews.reviewService.mu.Lock()
+				reviews.current.Token = "new-revision"
+				reviews.reviewService.mu.Unlock()
+			case "authority_changed":
+				authority := r.host.Code.Authority.(*codeReviewAuthority)
+				authority.mu.Lock()
+				authority.review = false
+				authority.mu.Unlock()
+			case "paused":
+				reviews.onRead = func() { r.externallyPaused.Store(true) }
+			case "denied":
+				r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrPermissionDenied)
+			}
+			o, err := r.facts.ReadScope(t.Context(), taskapi.Scope{Root: r.definition.Root, Limit: MaxTasks})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.RefreshObservation(t.Context(), o, nil)
+			after := r.Snapshot()
+			if !after.LocalSettled || r.Admitted() || after.FinalAuthorization != nil || reviews.writes.Load() != 0 || after.DeliveryID != e.DeliveryID || !reflect.DeepEqual(after.Acceptances, e.Acceptances) {
+				t.Fatal("changed settled delivery or authorized a write")
+			}
+			n := after.CodeReviewNext(r.definition, time.Now())
+			if scenario == "recovered" {
+				if n == nil || n.Action != "authorize_final_merge" || after.ScopeFailure != nil || after.Phase != "awaiting_review" {
+					t.Fatalf("next=%+v failure=%+v phase=%v", n, after.ScopeFailure, after.Phase)
+				}
+			} else if after.Phase != "blocked" || after.ScopeFailure == nil || scenario != "paused" && (n == nil || n.Action != "reconcile") {
+				t.Fatalf("next=%+v failure=%+v phase=%v", n, after.ScopeFailure, after.Phase)
+			}
+		})
+	}
+}

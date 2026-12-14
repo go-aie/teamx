@@ -47,9 +47,17 @@ test('operation factory renders actual kind, exact links, expired facts and disa
   for(const button of card.element.querySelectorAll('button'))assert.equal(button.disabled,true);
   const review=card.element.querySelectorAll('a').find(a=>a.textContent==='查看 Review 详情');assert.match(review.href,/collaboration-instance\/assignment\/review\/original-review$/);
   if(kind==='final_authorization')assert.match(text(card.element),/最终合入方式：手动确认/);
+  if(kind==='final_authorization'){
+   card.update({...op,status:'stale',needs_human:false,progress:{...op.progress,stage:'checking_authority'}});
+   assert.match(text(card.element),/正在自动核对任务状态/);
+   assert.doesNotMatch(text(card.element),/版本或观察已变化|原业务入口/);
+   for(const button of card.element.querySelectorAll('button'))assert.equal(button.disabled,true);
+   card.update({...op,write_available:true,unavailable:''});
+   assert.equal(card.element.querySelectorAll('button')[0].disabled,false);
+  }
   if(kind==='native_approval')assert.match(text(card.element),/批准者尚未确定/);
   if(kind==='operator_reconcile'){
-   for(const [code,label] of [['merge_check_failed','尚未发出合入请求'],['code_merge_rejected','已被拒绝']]){
+   for(const [code,label] of [['task_facts_require_reconciliation','核对执行权'],['merge_check_failed','尚未发出合入请求'],['code_merge_rejected','已被拒绝']]){
     card.update({...op,progress:{...progress('reconcile','operator'),reasons:[{code}]}});
     assert.ok(text(card.element).includes(label));
     assert.doesNotMatch(text(card.element),/原操作结果尚未确认/);

@@ -208,6 +208,10 @@ func (m *roomManager) syncCollaborationExecutionOperations(ctx context.Context, 
 		for _, block := range v.Progress.Reasons {
 			if v.Kind == "operator_reconcile" {
 				switch block.Code {
+				case "task_facts_require_reconciliation":
+					if v.Basis.OriginalOperationID == "" {
+						reason = "任务状态未能确认，请打开任务并点击「核对执行权」。"
+					}
 				case "execution_authority_ended":
 					reason = "原任务租约已结束，已有工作已保留。请查看任务，确认是否归档原执行。"
 				case "execution_authority_lost":

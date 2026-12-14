@@ -322,7 +322,7 @@ func ProjectProgress(in ProgressInput) Progress {
 				}
 			}
 		}
-		checkingAuthority := hasRun && in.Definition.CodePolicy != nil && e.checkingDeliveryAuthority(now)
+		checkingAuthority := hasRun && in.Definition.CodePolicy != nil && e.checkingAuthority(now)
 		switch {
 		case active > 1:
 			add("identity_conflict", "blocks_execution", "operator")

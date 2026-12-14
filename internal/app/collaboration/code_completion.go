@@ -89,6 +89,9 @@ func (r *Runner) AuthorizeFinalMerge(ctx context.Context, id, by string, revisio
 	if err := r.codeTechnicalSafety(id); err != nil {
 		return err
 	}
+	if r.record.ScopeFailure != nil {
+		return rejected(taskapi.ErrConflict, "task_facts_require_reconciliation", "execution", "Task facts require reconciliation before final authorization. Refresh the task and wait for the authorization step.", id)
+	}
 	if revision == 0 || revision != r.record.Revision {
 		return revisionRejected(revision, r.record.Revision, id)
 	}

@@ -115,6 +115,66 @@ func (e Execution) checkingDeliveryAuthority(now time.Time) bool {
 		e.RecoveryFailure != nil && e.RecoveryFailure.Stage == "authority_observe" && transientCodeFailure(e.RecoveryFailure.Reason)
 }
 
+// A settled author cannot resume coding. Keep only the intent to return to
+// the existing review, and recheck the candidate before offering a decision.
+func (e Execution) waitingForFinalGrant(d Definition) bool {
+	if e.Phase != "awaiting_review" || !e.LocalSettled || e.Paused || e.Error != "" ||
+		e.Assignment.Task != d.Integration || e.FinalAuthorization != nil || e.CodeReviewObservation == nil {
+		return false
+	}
+	// The last observation identifies the prior step, never grants freshness.
+	n := e.CodeReviewNext(d, e.CodeReviewObservation.Snapshot.ObservedAt)
+	return n != nil && n.Action == "authorize_final_merge"
+}
+
+func (e Execution) checkingFinalScope(now time.Time) bool {
+	f := e.ScopeFailure
+	return f != nil && f.ResumePhase == "awaiting_review" && e.scopeRecoveryAllowed() &&
+		e.LocalSettled && e.reviewHandedOff() && e.Delivery != nil && e.FinalAuthorization == nil &&
+		e.TechnicalID == "" && e.RecoveryFailure == nil && !e.HasActiveDeliverySubmission() &&
+		!now.Before(f.ObservedAt) && now.Sub(f.ObservedAt) < deliveryRecoveryWindow
+}
+
+func (e Execution) checkingAuthority(now time.Time) bool {
+	return e.checkingDeliveryAuthority(now) || e.checkingFinalScope(now)
+}
+
+// Called with mu held. Join the normal cancellable inspection so an explicit
+// pause or stop can interrupt the reads without waiting on the control lock.
+func (r *Runner) recoverFinalScope(ctx context.Context) {
+	use, finish, err := r.codeInspection(ctx)
+	if err != nil {
+		return
+	}
+	defer finish()
+	before := cloneExecution(r.record)
+	r.mu.Unlock()
+	review, grant, err := r.inspectCodeCandidate(use, before, taskapi.MergeReview)
+	r.mu.Lock()
+	e := &r.record
+	if use.Err() != nil || r.externallyPaused.Load() || e.Revision != before.Revision || !e.checkingFinalScope(time.Now()) {
+		return
+	}
+	if err == nil {
+		err = r.acceptAuthority(grant)
+		if err == nil && !e.Authority.Allows(taskapi.MergeReview, time.Now()) {
+			err = taskapi.ErrOwnershipLost
+		}
+	}
+	if err != nil {
+		failure := codeFailure("scope_recovery", err)
+		if transientCodeFailure(failure.Reason) {
+			return
+		}
+		e.ScopeFailure.Failure = *failure
+		e.ScopeFailure.ResumePhase = ""
+	} else {
+		e.CodeReviewObservation = &review
+		e.Phase, e.Error, e.ScopeFailure = "awaiting_review", "", nil
+	}
+	_ = r.save()
+}
+
 func (r *Runner) refreshCodeFacts(ctx context.Context, o taskapi.Observation, err error) {
 	r.mu.Lock()
 	if !r.maintenanceReady.Load() || r.record.CodingEnded() || r.record.StopRequested {
@@ -153,6 +213,8 @@ func (r *Runner) refreshCodeFacts(ctx context.Context, o taskapi.Observation, er
 		if stage == "scope_read" && failure.Stage == stage && transientCodeFailure(failure.Reason) && ctx.Err() == nil {
 			if r.record.ScopeFailure != nil && r.record.scopeRecoveryAllowed() {
 				resume = r.record.ScopeFailure.ResumePhase
+			} else if !r.externallyPaused.Load() && r.record.waitingForFinalGrant(r.definition) {
+				resume = "awaiting_review"
 			} else if r.record.Error == "" && !r.record.Paused && !r.record.LocalSettled && r.record.codingPhaseAllowed() {
 				resume = r.record.Phase
 			}
@@ -177,6 +239,11 @@ func (r *Runner) refreshCodeFacts(ctx context.Context, o taskapi.Observation, er
 		return
 	}
 	r.record.ObservedAt = o.ObservedAt
+	if r.record.checkingFinalScope(time.Now()) && o.ObservedAt.After(r.record.ScopeFailure.ObservedAt) && !r.externallyPaused.Load() && ctx.Err() == nil {
+		r.recoverFinalScope(ctx)
+		r.mu.Unlock()
+		return
+	}
 	if r.record.Delivery != nil && r.record.checkingDeliveryAuthority(time.Now()) && r.record.PendingID == "" && r.record.LocalSettled &&
 		o.ObservedAt.After(r.record.DeliveryRecovery.StartedAt) && !r.externallyPaused.Load() && ctx.Err() == nil && r.codeAllowed() {
 		r.record.Phase, r.record.Error = "delivery_ready", ""
@@ -197,7 +264,7 @@ func (e Execution) codingRecoveryPhase(observedAt time.Time) string {
 	if !e.LocalSettled || e.PendingID != "" {
 		return ""
 	}
-	if e.scopeRecoveryAllowed() {
+	if e.scopeRecoveryAllowed() && e.ScopeFailure.ResumePhase != "awaiting_review" {
 		return e.ScopeFailure.ResumePhase
 	}
 	if e.Delivery == nil && e.checkingDeliveryAuthority(time.Now()) && observedAt.After(e.DeliveryRecovery.StartedAt) {

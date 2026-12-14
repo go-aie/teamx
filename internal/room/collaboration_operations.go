@@ -168,7 +168,10 @@ func (m *roomManager) collaborationOperationViews(base collaborationView, progre
 			v.ReviewLinks = []platforms.ReviewLink{m.platformCatalog.ReviewLink(policy.Bindings.Review, v.Basis.Review.Review)}
 		}
 		if status != "resolved" {
-			if p.Freshness.Stale || p.Next.Action == "refresh_source" {
+			// A failed scope read is itself the reason for this read-only
+			// reminder. Stale facts must still fence every actionable notice.
+			scopeReminder := kind == "operator_reconcile" && e.Error == "task_facts_require_reconciliation" && v.Basis.OriginalOperationID == ""
+			if p.Freshness.Stale && !scopeReminder || p.Next.Action == "refresh_source" {
 				v.Status = "stale"
 			}
 			if control.Paused || e.Paused {

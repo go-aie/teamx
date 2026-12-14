@@ -267,7 +267,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   // Legacy reconciliation saves a confirmed pause; its generic progress
   // projection still calls that phase blocked. Other blockers retain priority.
   const confirmedPause=e?.phase==='paused'&&e.paused&&!e.error&&!e.renewal_failure&&(p?.reasons||[]).every(r=>['execution_blocked','execution_paused','source_stale','dispatch_paused','dispatch_disabled','collaboration_ended','human_answer_pending'].includes(r.code));
-  const needsReconcile=!historical&&e&&!terminal(e)&&a?.phase!=='archived'&&(pendingReconcile||e.error||!confirmedPause&&currentNext&&p?.next?.action==='reconcile');
+  const needsReconcile=!historical&&e&&!terminal(e)&&a?.phase!=='archived'&&(pendingReconcile||e.error&&p?.stage!=='checking_authority'||!confirmedPause&&currentNext&&p?.next?.action==='reconcile');
   const paused=e?.paused||member?.execution?.paused||e?.phase==='paused'||e?.phase==='blocked'&&!member?.active;
   const continuing=!historical&&e?.paused&&!needsReconcile&&!terminal(e)&&a?.phase!=='archived';
   const released=!historical&&e?.phase==='released';

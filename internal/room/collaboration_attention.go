@@ -181,7 +181,13 @@ func publishCollaborationAttention(ctx context.Context, svc *service, d collabor
 	} else {
 		event.Kind = "collaboration_attention_fallback"
 		prefix := "@" + notices[0].HumanID
-		reason := map[string]string{"final_authorization": "需要你授权本次协作的最终合入。", "native_approval": "任务等待平台批准，请协调有权账号处理。", "operator_reconcile": "原操作结果仍待核对，相关任务无法安全继续。"}[notices[0].Kind]
+		reason := map[string]string{"final_authorization": "需要你授权本次协作的最终合入。", "native_approval": "任务等待平台批准，请协调有权账号处理。"}[notices[0].Kind]
+		if notices[0].Kind == "operator_reconcile" {
+			reason = "相关任务需要核对，请查看任务详情。"
+			if len(notices) == 1 && notices[0].Text != "" {
+				reason = notices[0].Text
+			}
+		}
 		text = prefix + " " + reason
 		mentions = []MessageMention{{Start: 0, End: len(utf16.Encode([]rune(prefix))), Kind: "human", ID: notices[0].HumanID}}
 	}

@@ -675,3 +675,62 @@ func TestCollaborationOperationReconcileUsesOriginalReadOnlyRequest(t *testing.T
 		}
 	}
 }
+
+func TestCollaborationFinalScopeReminder(t *testing.T) {
+	m, room, _, r := collaborationOperationActionFixture(t, true)
+	id := room.RoomIdentity
+	m.mu.Lock()
+	facts, in, svc, err := m.collaborationProgressInputLocked(id)
+	control, ce := m.loadCollaborationControl(id)
+	m.mu.Unlock()
+	if err != nil || ce != nil {
+		t.Fatal(err, ce)
+	}
+	original := r.Snapshot()
+	notice := original.OperationNotices[0]
+	now := time.Now().UTC()
+	e := r.Snapshot()
+	e.Phase, e.Error = "blocked", "task_facts_require_reconciliation"
+	e.ScopeFailure = &collaboration.ScopeFailure{Failure: codeapi.Failure{Stage: "scope_read", Reason: "unavailable"}, ObservedAt: now, ResumePhase: "awaiting_review", ControlRevision: e.ControlRevision}
+	e.HandoffSeq = 1
+	e.CodePreparation = &collaboration.CodePreparation{State: "prepared", Receipt: &codeapi.Preparation{}}
+	project := func(e collaboration.Execution, at time.Time, sourceError string) []collaborationOperationView {
+		in.Now, in.SourceError = at, sourceError
+		in.Executions = []collaboration.Execution{e}
+		facts.Executions = []collaboration.ExecutionView{e.View()}
+		return m.collaborationOperationViews(facts.collaborationView, collaboration.ProjectProgress(in), control)
+	}
+	checking := project(e, now, "scope_observation_failed")
+	if len(checking) != 1 || checking[0].NoticeSeq != notice.Seq || checking[0].WriteAvailable || checking[0].NeedsHuman || checking[0].Progress.Stage != "checking_authority" {
+		t.Fatalf("checking: %+v", checking)
+	}
+	restored := project(original, now, "")
+	if len(restored) != 1 || restored[0].NoticeSeq != notice.Seq || !restored[0].WriteAvailable {
+		t.Fatalf("restored: %+v", restored)
+	}
+	later := now.Add(2 * time.Minute)
+	expired := project(e, later, "scope_observation_failed")
+	if len(expired) != 2 || expired[0].Kind != "operator_reconcile" || !expired[0].NeedsHuman || expired[0].WriteAvailable {
+		t.Fatalf("expired: %+v", expired)
+	}
+	for range 2 {
+		if err := m.syncCollaborationExecutionOperations(t.Context(), id, svc, in.Definition, expired, r, later); err != nil {
+			t.Fatal(err)
+		}
+	}
+	notices := r.Snapshot().OperationNotices
+	if len(notices) != 2 || !strings.Contains(notices[1].Text, "任务状态未能确认") {
+		t.Fatal(notices)
+	}
+	if err := publishCollaborationAttention(t.Context(), svc, in.Definition, notices[1:], "fallback", later); err != nil {
+		t.Fatal(err)
+	}
+	state, err := svc.store.LoadRoom()
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := state.Messages[len(state.Messages)-1]
+	if !strings.Contains(msg.Text, "核对执行权") || strings.Contains(msg.Text, "原操作结果") {
+		t.Fatal(msg.Text)
+	}
+}

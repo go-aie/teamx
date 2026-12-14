@@ -51,8 +51,10 @@ export function createCollaborationOperationCard({env,runtime,scope,actions,time
    element.append(links);return;
   }
   const loss=op.kind==='operator_reconcile'&&p?.reasons?.find(r=>['execution_authority_ended','execution_authority_lost'].includes(r.code));
-  const title=loss?'任务执行权':{final_authorization:'最终合入授权',native_approval:'平台批准',operator_reconcile:'核对原操作'}[op.kind]||'协作处理事项';
-  const status={pending:'待处理',resolved:op.kind==='final_authorization'?'已授权':'已解决',stale:'版本或观察已变化，请核对当前事实',stopped:'已停止',paused:'已暂停'}[op.status]||'状态待核对';
+  const checking=authorization&&op.status==='stale'&&p?.stage==='checking_authority';
+  const scopeFailure=op.kind==='operator_reconcile'&&!op.basis?.original_operation_id&&p?.reasons?.some(r=>r.code==='task_facts_require_reconciliation');
+  const title=scopeFailure?'核对任务状态':loss?'任务执行权':{final_authorization:'最终合入授权',native_approval:'平台批准',operator_reconcile:'核对原操作'}[op.kind]||'协作处理事项';
+  const status=checking?'正在自动核对任务状态，暂不可授权':({pending:'待处理',resolved:op.kind==='final_authorization'?'已授权':'已解决',stale:'版本或观察已变化，请核对当前事实',stopped:'已停止',paused:'已暂停'}[op.status]||'状态待核对');
   const heading=node('h3',title);heading.id=op.operation_id+'-heading';heading.tabIndex=-1;
   const review=op.basis?.review,commit=review?.head?.id||p?.delivery?.commit;
   const facts=[`#${op.task_ref.native_id}`,status];
@@ -80,6 +82,7 @@ export function createCollaborationOperationCard({env,runtime,scope,actions,time
    details.append(node('p','处理人：'+handler),node('p','目标：'+op.target.name),node('p',taskListSummary(p)),node('p',nextLabel(p)));
    if(op.kind==='native_approval' && op.status==='pending')element.append(node('p','需要平台有权账号批准；请在原平台处理，或协调有权限的人。'));
    if(loss)element.append(node('p',reasonLabel(loss)+'。已有工作已保留。'));
+   else if(scopeFailure&&op.status==='pending')element.append(node('p','任务状态未能确认，请打开任务并点击「核对执行权」。'));
    else if(op.kind==='operator_reconcile' && op.status==='pending'){
     const cause=p?.reasons?.find(r=>['merge_check_failed','merge_permission_denied','merge_ownership_lost','merge_candidate_changed','code_merge_rejected'].includes(r.code));
     element.append(node('p',cause?reasonLabel(cause)+'。请核对原操作记录。':'原操作结果尚未确认，当前任务无法安全继续。请核对原请求，不会重新执行写入。'));
@@ -109,7 +112,7 @@ export function createCollaborationOperationCard({env,runtime,scope,actions,time
 
   }
   element.append(details);
-  const feedback=node('p',scope?.observationFailed?.()?'当前状态读取失败，保留上次只读记录。':error||op.unavailable,'muted');feedback.setAttribute('role','status');element.append(feedback);
+  const feedback=node('p',scope?.observationFailed?.()?'当前状态读取失败，保留上次只读记录。':error||(checking?'':op.unavailable),'muted');feedback.setAttribute('role','status');element.append(feedback);
  }
  function update(view) {
   current=view;const next=JSON.stringify([view,runtime.state.installationID,scope?.observationFailed?.(),busy,error]);if(next===signature)return;signature=next;
