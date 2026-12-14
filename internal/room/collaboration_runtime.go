@@ -144,6 +144,14 @@ func (m *roomManager) attachCollaborationMember(id RoomIdentity, assignment stri
 		if loadErr != nil {
 			return loadErr
 		}
+		// Collaboration has already committed this member identity. Prepare
+		// its input owner before a directed handoff can schedule the actor;
+		// its first asynchronous input inspection may not have run yet.
+		if s.unifiedInputs {
+			if _, err := s.inputStorage(worker); err != nil {
+				return fmt.Errorf("initialize member inputs: %w", err)
+			}
+		}
 		target, err = s.spawnMember(worker, member.Runner, &agent)
 	} else {
 		target, err = s.spawnSettledCollaborationMember(worker, member.Runner)

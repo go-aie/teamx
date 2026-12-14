@@ -196,14 +196,6 @@ func (s *service) newMember(id MemberIdentity, runner RunnerConfig, restored *Ag
 }
 
 func (s *service) spawnMember(id MemberIdentity, runner RunnerConfig, restored *AgentSnapshot) (actorx.Addr, error) {
-	// A directed handoff can schedule a newly attached member before its first
-	// asynchronous input inspection. Prepare its local owner before exposing
-	// the actor, just as service startup does for the initial roster.
-	if s.unifiedInputs {
-		if _, err := s.inputStorage(id); err != nil {
-			return actorx.Addr{}, fmt.Errorf("initialize member inputs: %w", err)
-		}
-	}
 	return spawnScheduledMember(s.rt, s.memberFactory(id, runner, restored), s.scheduler)
 }
 
