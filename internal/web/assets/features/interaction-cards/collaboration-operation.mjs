@@ -63,7 +63,7 @@ export function createCollaborationOperationCard({env,runtime,scope,actions,time
   details.append(node('summary','查看详情'));
   details.addEventListener('toggle',()=>{detailsOpen=details.open;});
   if(authorization) {
-   details.append(node('p','合入方式：'+mergeModeLabel(p?.code?.merge_mode)));
+   details.append(node('p','最终合入方式：手动确认'));
    const decision=p?.delivery?.acceptance;
    details.append(node('p','独立核验：'+(op.acceptance_id?(decision==='accepted'?'通过':acceptanceLabel(decision)):'暂无当前版本结论')));
    const checks=op.author_checks||[];

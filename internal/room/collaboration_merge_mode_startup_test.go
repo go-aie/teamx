@@ -131,3 +131,57 @@ func TestCollaborationMergeModeExplicitAutoStartupRetainsIntent(t *testing.T) {
 		t.Fatal("new fields accepted as legacy startup")
 	}
 }
+
+func TestCollaborationStartupFinalAuthorization(t *testing.T) {
+	for _, mode := range []collaboration.SubtaskMergeMode{collaboration.SubtaskMergeAuto, collaboration.SubtaskMergeLeadReview} {
+		for _, grant := range []bool{false, true} {
+			t.Run(string(mode)+map[bool]string{false: "/manual", true: "/auto"}[grant], func(t *testing.T) {
+				m, in, card := startupPolicyFixture(t)
+				enableMergeModeClosureFixture(t, m)
+				req := collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: in.Caller, OperationID: card.ID, Version: card.Version, DeliveryMode: "code", TargetBranch: "main", Integration: card.Selection.Integration, SubtaskMergeMode: mode, MergeFinal: &grant}
+				_, launchErr := m.controlCollaborationStartup(t.Context(), req, "startup-confirm")
+				m.mu.Lock()
+				saved, err := m.readCollaborationStartupLocked(card.ID)
+				m.mu.Unlock()
+				if err != nil || saved.Selection.CodePolicy == nil || saved.Preflight == nil {
+					t.Fatal(err, launchErr)
+				}
+				p, summary := saved.Selection.CodePolicy, saved.Preflight.Summary
+				if p.SubtaskMergeMode != mode || p.Authorization.MergeFinal != grant || summary.FinalAuthorizationRequired == grant || !summary.FinalIndependentVerification {
+					t.Fatal(p, summary)
+				}
+				if saved.Status == "accepted" {
+					req.Version = saved.Version
+					opposite := !grant
+					req.MergeFinal = &opposite
+					if _, err := m.controlCollaborationStartup(t.Context(), req, "startup-confirm"); !errors.Is(err, ErrConflict) {
+						t.Fatal("changed frozen authorization", err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestCollaborationStartupRejectsUnscopedFinalGrant(t *testing.T) {
+	m, in, card := startupPolicyFixture(t)
+	grant := true
+	req := collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: in.Caller, OperationID: card.ID, Version: card.Version, DeliveryMode: "code", Integration: card.Selection.Integration, MergeFinal: &grant}
+	for _, delivery := range []string{"code", "task_branch", "non_code"} {
+		req.DeliveryMode = delivery
+		if _, err := m.controlCollaborationStartup(t.Context(), req, "startup-confirm"); !errors.Is(err, ErrRequest) {
+			t.Fatal(delivery, err)
+		}
+	}
+	req.DeliveryMode, req.TargetBranch = "code", "main"
+	card.Schema, card.Selection.SubtaskMergeMode, card.Preflight = 1, "", nil
+	m.mu.Lock()
+	err := m.saveCollaborationStartupLocked(card)
+	m.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.controlCollaborationStartup(t.Context(), req, "startup-confirm"); !errors.Is(err, ErrRequest) {
+		t.Fatal("legacy grant", err)
+	}
+}

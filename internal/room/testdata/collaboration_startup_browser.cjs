@@ -16,6 +16,9 @@ const path=require('node:path');
   assert.equal(await card.locator('details').getAttribute('open'),null);
   assert.equal(await choices.isVisible(),true);assert.match(await card.innerText(),/main.*由你确认/);
   const legacy=fixture.variant==='legacy',originalMode=legacy?'lead_review':'auto';
+  const final=card.getByRole('group',{name:'最终合入方式'}),manual=final.getByRole('radio',{name:/手动确认/}),autoFinal=final.getByRole('radio',{name:/自动合入/});
+  assert.equal(await manual.isChecked(),true);
+  assert.equal(await autoFinal.isDisabled(),legacy);
   assert.equal(await automatic.isChecked(),originalMode==='auto');
   if(legacy){assert.equal(await automatic.isDisabled(),true);assert.equal(await reviewed.isDisabled(),true);assert.match(await choices.innerText(),/旧启动卡片.*评审后合入/);}
   for(const width of [1440,390]){
@@ -23,7 +26,8 @@ const path=require('node:path');
    if(!legacy){
     await reviewed.focus();await page.keyboard.press('ArrowRight');assert.equal(await automatic.isChecked(),true);
     await page.keyboard.press('ArrowLeft');assert.equal(await reviewed.isChecked(),true);
-    await automatic.check();
+    await autoFinal.check();assert.equal(await reviewed.isChecked(),true);
+    await automatic.check();assert.equal(await autoFinal.isChecked(),true);
    }
    assert.equal(await card.evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
    const box=await card.boundingBox();assert.ok(box.x>=0 && box.x+box.width<=width+1,JSON.stringify(box));
@@ -41,14 +45,20 @@ const path=require('node:path');
   };
   await confirm();await confirm();
   assert.equal(writes.length,2);assert.deepEqual(writes[0],writes[1]);assert.equal(writes[0].body.operation_id,fixture.operation_id);
+  assert.equal(writes[0].body.merge_final,legacy?undefined:true);
   if(legacy)assert.equal('subtask_merge_mode' in writes[0].body,false);else assert.equal(writes[0].body.subtask_merge_mode,'auto');
   await page.reload();await page.locator(`[data-room-key*='${fixture.room.room_instance}'] .room-choice`).click();await card.waitFor({state:'visible'});
   assert.equal(await automatic.isChecked(),originalMode==='auto','reload must restore the saved intent, not an unaccepted edit');
   assert.equal(await card.locator('details').getAttribute('open'),null);
+  assert.equal(await manual.isChecked(),true);
   if(!legacy){
+   await autoFinal.check();
    await card.locator('summary').click();
+   await card.getByLabel('最终目标分支').fill('release');
+   assert.equal(await manual.isChecked(),true);
+   assert.match(await final.innerText(),/合入 release/);
    for(const mode of ['non_code','task_branch']){
-    await card.getByLabel('交付方式').selectOption(mode);assert.equal(await choices.isVisible(),false);
+    await card.getByLabel('交付方式').selectOption(mode);assert.equal(await choices.isVisible(),false);assert.equal(await final.isVisible(),false);
    }
    await card.getByLabel('交付方式').selectOption('code');assert.equal(await choices.isVisible(),true);
   }

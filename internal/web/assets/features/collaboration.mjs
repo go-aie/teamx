@@ -294,7 +294,8 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   const badge=historical?node('span','历史执行 · '+status(a,e),'collaboration-stage'):createStageBadge(document,p,{label:stopping?'停止处理中（等待结清）':recoveryTitle||stageLabel(p),visual:detailVisual});
   if(recoveryTitle)badge.title=recoveryTitle;
   $('collaboration-status').replaceChildren(badge);$('collaboration-status').dataset.tone=historical?'neutral':detailVisual.tone;
-  $('collaboration-execution-meta').textContent=[historical?'历史回合状态不适用于当前执行':runtimeLabel(p),!historical?codeHandlerLabel(p):'',a?.phase==='archived'?'已归档':'',a?workerLabel(a):'尚未安排执行者',a?'执行者：'+(member?agentName(member):a.worker.agent_id):''].filter(Boolean).join(' · ');
+  const finalPolicy=sameTask(t?.ref,view.scope.integration)?view.scope.code_policy:null;
+  $('collaboration-execution-meta').textContent=[historical?'历史回合状态不适用于当前执行':runtimeLabel(p),!historical?codeHandlerLabel(p,finalPolicy):'',a?.phase==='archived'?'已归档':'',a?workerLabel(a):'尚未安排执行者',a?'执行者：'+(member?agentName(member):a.worker.agent_id):''].filter(Boolean).join(' · ');
   $('collaboration-reasons').textContent=historical?'本页为原执行记录，当前任务状态见总览。':recoveryDescription||[taskListSummary(p),p?.delivery?.repeats_assignment_id?'本次复核原交付，未产生新版本。':''].filter(Boolean).join('\n');
   $('collaboration-full-reasons').textContent=historical?'':(p?.reasons||[]).map(reasonLabel).join('\n');
   $('collaboration-next').textContent=historical||recoveryTitle||!p?.next||p.next.owner==='none'||p.next.action==='none'?'':nextLabel(p);
@@ -372,7 +373,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   const deliveryState=deliveryOverview(e,p);renderDelivery(e,p,deliveryState);
   const code=p?.assignment_id===a?.id?p?.code:historical&&view.scope.code_policy&&e?{completion:e.code_completion,final_authorization:e.final_authorization,preparation:e.code_preparation,publications:e.publications,reviews:e.code_reviews,observation:e.code_review_observation,merges:e.code_merges,local_settled:e.local_settled}:null;
   $('collaboration-code-records').hidden=!code;
-  $('collaboration-code-facts').replaceChildren(...codeReceiptRows(code).map(([label,value])=>node('p',label+'：'+value)));
+  $('collaboration-code-facts').replaceChildren(...codeReceiptRows(code,finalPolicy).map(([label,value])=>node('p',label+'：'+value)));
   const acceptance=$('collaboration-acceptances');acceptance.replaceChildren();
   for(const record of e?.acceptances||[]){
    const box=node('details');box.id='collaboration-acceptance-'+record.id;const heading=node('summary',`${record.id===deliveryState?.record?.id?'当前有效结论':'历史结论'} · ${acceptanceLabel(record.decision)}`);heading.id=box.id+'-summary';box.append(heading,node('p',record.summary),node('p',`${record.subject?.stage==='author'?'作者版本核验':record.subject?.stage==='merge_result'?'合入结果核验':'技术验收'} · 负责人报告\n评审者：${record.reviewer} · 交付 ${record.delivery_id} · ${new Date(record.created_at).toLocaleString()}`,'muted'));

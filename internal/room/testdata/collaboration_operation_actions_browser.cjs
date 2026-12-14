@@ -57,6 +57,8 @@ const fs=require('node:fs');
  assert.match(await card.innerText(),/授权本次协作合入 main/);
  assert.doesNotMatch(await card.innerText(),/授权范围|其他已授权任务/);
  await card.locator('summary').click();
+ assert.match(await card.innerText(),/最终合入方式：手动确认/);
+ assert.doesNotMatch(await card.innerText(),/评审后合入/);
  assert.match(await card.innerText(),/独立核验：通过/);
  assert.doesNotMatch(await card.innerText(),/下一步：|处理人：|等待原用户/);
  assert.equal(await card.evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);

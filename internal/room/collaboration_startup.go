@@ -34,6 +34,7 @@ type collaborationStartup struct {
 }
 
 type collaborationStartupRequest struct {
+	MergeFinal       *bool                          `json:"merge_final,omitempty"`
 	SubtaskMergeMode collaboration.SubtaskMergeMode `json:"subtask_merge_mode,omitempty"`
 	ServiceInfo
 	Caller             Caller                  `json:"caller"`
@@ -308,6 +309,9 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 }
 
 func (m *roomManager) controlCollaborationStartup(ctx context.Context, req collaborationStartupRequest, action string) (any, error) {
+	if req.MergeFinal != nil && action != "startup-confirm" {
+		return nil, ErrRequest
+	}
 	if !validInteractionMessage(req.Message) || action != "startup" && req.Message != "" {
 		return nil, ErrRequest
 	}
@@ -430,10 +434,28 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 		m.mu.Unlock()
 		return nil, ErrConflict
 	}
+	if req.MergeFinal != nil {
+		if s.Schema != 2 || selection.DeliveryMode != "code" || *req.MergeFinal && selection.TargetBranch == "" {
+			m.mu.Unlock()
+			return nil, ErrRequest
+		}
+		if selection.CodePolicy != nil && selection.CodePolicy.Authorization.MergeFinal != *req.MergeFinal {
+			m.mu.Unlock()
+			return nil, ErrConflict
+		}
+	}
 	m.mu.Unlock()
 	resolved, err := m.resolveCollaborationDefaults(ctx, selection, req.Caller, req.ServiceEpoch)
 	if err != nil {
 		return nil, err
+	}
+	// Only a human confirmation can grant the newly resolved target. Existing
+	// policies (including accepted retries) already own their authorization.
+	if req.MergeFinal != nil && selection.CodePolicy == nil {
+		if resolved.CodePolicy == nil || resolved.CodePolicy.Target.Name != selection.TargetBranch && *req.MergeFinal {
+			return nil, ErrConflict
+		}
+		resolved.CodePolicy.Authorization.MergeFinal = *req.MergeFinal
 	}
 	if s.Schema == 1 && selection.CodePolicy == nil && resolved.CodePolicy != nil {
 		// This is the original strict intent, not a new-mode launch. Keep its

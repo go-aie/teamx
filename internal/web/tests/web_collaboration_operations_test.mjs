@@ -46,6 +46,7 @@ test('operation factory renders actual kind, exact links, expired facts and disa
   assert.match(text(card.element),/原业务入口/);
   for(const button of card.element.querySelectorAll('button'))assert.equal(button.disabled,true);
   const review=card.element.querySelectorAll('a').find(a=>a.textContent==='查看 Review 详情');assert.match(review.href,/collaboration-instance\/assignment\/review\/original-review$/);
+  if(kind==='final_authorization')assert.match(text(card.element),/最终合入方式：手动确认/);
   if(kind==='native_approval')assert.match(text(card.element),/批准者尚未确定/);
   if(kind==='operator_reconcile'){
    for(const [code,label] of [['merge_check_failed','尚未发出合入请求'],['code_merge_rejected','已被拒绝']]){
@@ -130,4 +131,13 @@ test('final authorization keeps evidence in linked views and flags incomplete ch
  assert.match(visible,/1 项失败，1 项待核对/);
  assert.match(visible,/设备兼容性/);
  card.dispose();
+});
+
+test('final task displays target authorization independently of Lead verification',()=>{
+ const p=progress('verify_delivery','lead');p.code.merge_mode='lead_review';
+ for(const [merge_final,label] of [[true,'自动合入'],[false,'手动确认']]){
+  const policy={authorization:{merge_final}};
+  assert.ok(codeHandlerLabel(p,policy).includes('最终合入：'+label));
+  assert.deepEqual(codeReceiptRows(p.code,policy)[0],['最终合入方式',label]);
+ }
 });

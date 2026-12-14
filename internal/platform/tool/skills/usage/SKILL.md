@@ -175,7 +175,9 @@ delivery before independent tests; do not test ordinary leaf heads, leaf merge
 results or the Epic baseline, including combined baseline checks. Final checks
 bind only that delivered candidate and its actual merge result. End the turn to
 await a TeamX delivery event. Both modes retain final independent integration verification; final-target merge waits for the
-original human unless already authorized. The collaboration Room's
+original human by default. The human can separately authorize automatic final
+merge for this target on the startup card. Never infer that grant from automatic
+subtask merge. Follow the saved authorization and next action. The collaboration Room's
 final authorization card saves that target grant and wakes the Lead automatically;
 no separate continue message is required. Native approval stays on the platform;
 viewing or reading a card and ordinary agreement grant no permission. The original startup card displays and collects the selected mode; do not repeat

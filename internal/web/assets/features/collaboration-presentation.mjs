@@ -122,7 +122,8 @@ export function handlerLabel(p) {
  return ownerLabel(n?.owner)+(member?' · '+compactAgentName(n.member):'');
 }
 export const mergeModeLabel = mode => ({auto:'自动合入',lead_review:'评审后合入'})[mode] || '合入方式待核对';
-export const codeHandlerLabel = p => p?.code?mergeModeLabel(p.code.merge_mode)+' · 处理者：'+handlerLabel(p):'';
+const finalMergeLabel = policy => policy.authorization?.merge_final?'自动合入':'手动确认';
+export const codeHandlerLabel = (p,finalPolicy) => p?.code?(finalPolicy?'最终合入：'+finalMergeLabel(finalPolicy):mergeModeLabel(p.code.merge_mode))+' · 处理者：'+handlerLabel(p):'';
 export function completionBasisLabel(code) {
  const c=code?.completion;
  if(!c)return '';
@@ -208,12 +209,13 @@ export function codePolicySummary(policy,finalAuthorization) {
   `任务合入：${policy.epic?.name} · 最终目标：${policy.target?.name}`,
   `子任务合入：${mergeModeLabel(policy.version===1?'lead_review':policy.subtask_merge_mode)} · 最终集成固定由 Lead 集中独立核验 · 保留版本化 Review 与来源历史`,
  ...(b?.review_binding?.provider==='scion'?['评审期间保留原责任，服务须持续续租；编码关闭。关闭缺少成功证据时等待人工核对，不重放或解锁依赖。']:[]),
-  `Epic 合入：${policy.authorization?.merge_epic?'已授权':'等待用户授权'} · 最终目标：${finalAuthorization?'已保存后续人类授权':policy.authorization?.merge_final?'已授权':'等待用户授权'} · 不含部署`];
+  `Epic 合入：${policy.authorization?.merge_epic?'已授权':'等待用户授权'} · 最终合入：${finalMergeLabel(policy)}${finalAuthorization?'（已保存后续人类授权）':policy.authorization?.merge_final?'（启动时已授权）':'（等待用户授权）'} · 不含部署`];
 }
-export function codeReceiptRows(code) {
+export function codeReceiptRows(code,finalPolicy) {
  if(!code)return [];
  const rows=[],prep=code.preparation;
- if(code.merge_mode)rows.push(['合入方式',mergeModeLabel(code.merge_mode)]);
+ if(finalPolicy)rows.push(['最终合入方式',finalMergeLabel(finalPolicy)]);
+ else if(code.merge_mode)rows.push(['合入方式',mergeModeLabel(code.merge_mode)]);
  const basis=completionBasisLabel(code);if(basis)rows.push(['完成依据',basis]);
  if(prep)rows.push(['代码准备',`${prep.state==='prepared'?'已准备':prep.state} · ${prep.branch?.name} · 基线 ${prep.base?.id}`]);
  for(const v of code.publications||[])rows.push(['发布回执',`${v.request_id} · ${{published:'已发布',pending:'待确认',unknown:'结果未知',not_applied:'未写入'}[v.state]||v.state} · ${v.receipt?.head?.version?.id||v.expected_head?.id}`]);
