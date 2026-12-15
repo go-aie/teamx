@@ -97,6 +97,13 @@ export function assembleRelease(candidates, verifications, context, output, sour
   const temporary = fs.mkdtempSync(p.join(os.tmpdir(), 'teamx-release-stage-'));
   const stage = p.join(temporary, 'assets'), notices = p.join(temporary, 'licenses');
   const records = [];
+  // Each staged asset is written once. Do not share these digests across
+  // transport, publication or recovery boundaries.
+  const sums = new Map();
+  function stagedDigest(name) {
+    if (!sums.has(name)) sums.set(name, digest(p.join(stage, name)));
+    return sums.get(name);
+  }
   try {
     fs.mkdirSync(stage); fs.mkdirSync(notices);
     for (const row of matrix) {
@@ -111,7 +118,7 @@ export function assembleRelease(candidates, verifications, context, output, sour
         writeJSON(p.join(stage, verificationFile), verification);
         fs.copyFileSync(p.join(dir, receipt.archive), p.join(stage, receipt.archive));
         fs.copyFileSync(p.join(dir, receipt.archive + '.sha256'), p.join(stage, receipt.archive + '.sha256'));
-        must(digest(p.join(stage, receipt.archive)) === receipt.archive_sha256, 'Staged archive digest mismatch');
+        must(stagedDigest(receipt.archive) === receipt.archive_sha256, 'Staged archive digest mismatch');
         must(fs.readFileSync(p.join(stage, receipt.archive + '.sha256'), 'utf8') ===
           `${receipt.archive_sha256}  ${receipt.archive}\n`, 'Staged checksum mismatch');
         for (const file of ['LICENSE', 'README.zh.md']) must(fs.statSync(p.join(bundle, file)).isFile(), `Missing release material: ${file}`);
@@ -127,7 +134,7 @@ export function assembleRelease(candidates, verifications, context, output, sour
         });
         records.push({ target: row.target, profile: row.profile, archive: receipt.archive,
           archive_sha256: receipt.archive_sha256, manifest_sha256: verification.manifest_sha256,
-          verification: verificationFile, verification_sha256: digest(p.join(stage, verificationFile)),
+          verification: verificationFile, verification_sha256: stagedDigest(verificationFile),
           signing: row.target.startsWith('darwin-') ? receipt.security.signing.mode : 'not_applicable',
           licenses: `${row.target}-${row.profile}/` });
       });
@@ -138,11 +145,11 @@ export function assembleRelease(candidates, verifications, context, output, sour
     fs.writeFileSync(p.join(stage, 'install.sh'), releaseInstaller(sourceRoot, context), { mode: 0o755 });
     fs.writeFileSync(p.join(stage, 'release-notes.md'), notes);
     writeJSON(p.join(stage, 'release.json'), { schema_version: 2, kind: 'github_release', context,
-      installer: { file: 'install.sh', sha256: digest(p.join(stage, 'install.sh')) },
+      installer: { file: 'install.sh', sha256: stagedDigest('install.sh') },
       dependency_lock_sha256: digest(p.join(sourceRoot, 'packaging/dependencies.lock.json')), bundles: records,
-      assets: fs.readdirSync(stage).sort().map(file => ({ file, sha256: digest(p.join(stage, file)) })) });
+      assets: fs.readdirSync(stage).sort().map(file => ({ file, sha256: stagedDigest(file) })) });
     const files = fs.readdirSync(stage).sort();
-    fs.writeFileSync(p.join(stage, 'SHA256SUMS'), files.map(name => `${digest(p.join(stage, name))}  ${name}\n`).join(''));
+    fs.writeFileSync(p.join(stage, 'SHA256SUMS'), files.map(name => `${stagedDigest(name)}  ${name}\n`).join(''));
     fs.mkdirSync(p.dirname(output), { recursive: true });
     fs.cpSync(stage, output, { recursive: true, errorOnExist: true, force: false });
     return { checksums_sha256: digest(p.join(output, 'SHA256SUMS')), bundles: records.length };
@@ -162,9 +169,10 @@ export function checkReleaseDirectory(directory, context, expectedSeal, sourceRo
     same(fs.readdirSync(directory).sort(), [...names, 'SHA256SUMS'].sort()), 'Release contains missing or unexpected assets');
   for (const name of [...names, 'SHA256SUMS']) must(fs.lstatSync(p.join(directory, name)).isFile(), 'Release asset is not a regular file');
   for (const entry of entries) must(digest(p.join(directory, entry.name)) === entry.sha256, `Release asset changed: ${entry.name}`);
+  const verified = new Map(entries.map(e => [e.name, e.sha256]));
   const report = json(p.join(directory, 'release.json'));
   must(fs.readFileSync(p.join(directory, 'install.sh'), 'utf8') === releaseInstaller(sourceRoot, context) &&
-    report.installer?.file === 'install.sh' && report.installer.sha256 === digest(p.join(directory, 'install.sh')),
+    report.installer?.file === 'install.sh' && report.installer.sha256 === verified.get('install.sh'),
     'Release installer differs from accepted source/version/repository');
   must(fs.readFileSync(p.join(directory, 'release-notes.md'), 'utf8') === releaseNotes(sourceRoot, context.version),
     `Release notes differ from tagged source: docs/releases/${context.version}.md`);
@@ -180,8 +188,8 @@ export function checkReleaseDirectory(directory, context, expectedSeal, sourceRo
   for (const record of report.bundles) {
     const stem = `teamx-${context.version}-${record.target}-${record.profile}`;
     must(record.archive === stem + '.tar.gz' && record.verification === stem + '-verification.json' &&
-      record.archive_sha256 === digest(p.join(directory, record.archive)) &&
-      record.verification_sha256 === digest(p.join(directory, record.verification)), 'Release bundle index differs');
+      record.archive_sha256 === verified.get(record.archive) &&
+      record.verification_sha256 === verified.get(record.verification), 'Release bundle index differs');
   }
   return [...entries, { name: 'SHA256SUMS', sha256: expectedSeal }];
 }
@@ -229,11 +237,17 @@ export async function publishRelease(directory, context, seal, { sourceRoot = ro
     const assets = await list(context.repository, `releases/${release.id}/assets`, undefined, api);
     must(new Set(assets.map(a => a.name)).size === assets.length && assets.every(a => entries.some(e => e.name === a.name)),
       'Remote draft contains duplicate or unexpected assets');
-    for (const asset of assets) {
-      const expected = entries.find(e => e.name === asset.name);
-      must(asset.state === 'uploaded' && asset.size === fs.statSync(p.join(directory, asset.name)).size &&
-        (!asset.digest || asset.digest === `sha256:${expected.sha256}`) &&
-        await downloadHash(context.repository, asset) === expected.sha256, `Remote asset bytes differ: ${asset.name}`);
+    // Drain outstanding reads on failure before returning control to a retry.
+    const limit = 3;
+    for (let i = 0; i < assets.length; i += limit) {
+      const results = await Promise.allSettled(assets.slice(i, i + limit).map(async asset => {
+        const expected = entries.find(e => e.name === asset.name);
+        must(asset.state === 'uploaded' && asset.size === fs.statSync(p.join(directory, asset.name)).size &&
+          (!asset.digest || asset.digest === `sha256:${expected.sha256}`) &&
+          await downloadHash(context.repository, asset) === expected.sha256, `Remote asset bytes differ: ${asset.name}`);
+      }));
+      const failure = results.find(result => result.status === 'rejected');
+      if (failure) throw failure.reason;
     }
     return assets;
   };

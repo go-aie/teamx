@@ -2,16 +2,18 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as p from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { extract, hash, inventory, json, must, run, writeJSON } from './package-lib.mjs';
-import { assertNative, snapshotPlan } from './package-ci.mjs';
+import { extract, hash, inventorySubset, json, must, writeJSON } from './package-lib.mjs';
+import { assertNative, downloadSmoke, smokeInputs, snapshotPlan } from './package-ci.mjs';
 import { assertReleaseSource, releaseBatch } from './package-release-source.mjs';
 import { machOFiles } from './package-signing.mjs';
 import { checkManifestProfile, profileNames, releaseProfiles, packageName } from './package-profiles.mjs';
 import { checkPackagedBuild } from './package-build.mjs';
 
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
-const smokeInputs = { smoke_sha256: 'scripts/package-smoke.mjs', srt_check_sha256: 'scripts/package-srt.mjs',
-  native_check_sha256: 'scripts/check-dsh-native.mjs', fixture_sha256: 'scripts/fixtures/acp.mjs' };
+const verifierPaths = ['scripts/package-release.mjs', 'scripts/package-ci.mjs', 'scripts/package-lib.mjs',
+  'scripts/package-release-source.mjs', 'scripts/package-profiles.mjs', 'scripts/package-signing.mjs',
+  'scripts/package-platform.mjs', 'scripts/fixtures/models.mjs',
+  ...Object.values(smokeInputs)];
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const digest = file => hash(fs.readFileSync(file));
 
@@ -60,10 +62,10 @@ export function withInspectedCandidate(directory, target, profile, commit, versi
   must(fs.readFileSync(p.join(directory, archive + '.sha256'), 'utf8') === `${archiveHash}  ${archive}\n`, 'Candidate checksum mismatch');
   const temp = fs.mkdtempSync(p.join(os.tmpdir(), 'teamx-candidate-'));
   try {
-    extract(p.join(directory, archive), temp);
+    const extracted = extract(p.join(directory, archive), temp);
     must(same(fs.readdirSync(temp), [name]), 'Candidate root/name mismatch');
     const bundle = p.join(temp, name), manifest = json(p.join(bundle, 'manifest.json'));
-    must(same(inventory(bundle).filter(f => f.path !== 'checksums.txt'), json(p.join(bundle, 'checksums.txt'))),
+    must(same(inventorySubset(temp, extracted, name).filter(f => f.path !== 'checksums.txt'), json(p.join(bundle, 'checksums.txt'))),
       'Candidate immutable contents differ');
     must(manifest.channel === 'release' && manifest.version === version && manifest.target === target &&
       manifest.profile === profile && manifest.source.commit === commit && manifest.source.dirty === false,
@@ -86,7 +88,8 @@ export function withInspectedCandidate(directory, target, profile, commit, versi
         must(digest(p.join(sourceRoot, input.path)) === input.sha256, `Candidate source input differs: ${input.path}`);
       }
     }
-    const security = json(p.join(directory, name + '-security.json'));
+    const securityBytes = fs.readFileSync(p.join(directory, name + '-security.json'));
+    const security = JSON.parse(securityBytes);
     must(security.archive_sha256 === archiveHash && security.target === target && security.profile === profile &&
       same(security.signing, manifest.distribution.signing), 'Candidate security report mismatch');
     if (target.startsWith('darwin-')) {
@@ -98,10 +101,11 @@ export function withInspectedCandidate(directory, target, profile, commit, versi
         for (const item of security.signing.files) must(digest(p.join(bundle, item.path)) === item.sha256, 'Signed code changed');
       } else must(security.signing.status === 'not_run' && security.notarization.status === 'not_run', 'Unsigned candidate claims signing');
     } else must(security.signing.mode === 'not_applicable' && security.signing.status === 'not_applicable' && security.notarization.status === 'not_applicable', 'Linux signing report mismatch');
+    const reportBytes = fs.readFileSync(p.join(directory, name + '-report.json'));
     const receipt = { schema_version: 2, kind: 'release_archive', archive,
-      archive_sha256: archiveHash, build_report_sha256: digest(p.join(directory, name + '-report.json')),
-      security_report_sha256: digest(p.join(directory, name + '-security.json')), security, manifest };
-    checkSmoke(json(p.join(directory, name + '-report.json')), receipt, sourceRoot);
+      archive_sha256: archiveHash, build_report_sha256: hash(reportBytes),
+      security_report_sha256: hash(securityBytes), security, manifest };
+    checkSmoke(JSON.parse(reportBytes), receipt, sourceRoot);
     return read(receipt, bundle);
   } finally { fs.rmSync(temp, { recursive: true, force: true }); }
 }
@@ -113,20 +117,11 @@ export function verifyCandidate(directory, target, profile, commit, version, out
   assertReleaseSource(root, version, commit);
   must(!fs.existsSync(output), 'Candidate verification report already exists');
   const receipt = inspectCandidate(directory, target, profile, commit, version);
-  must(same(json(p.join(directory, 'candidate.json')), receipt), 'Candidate receipt differs');
   must(same(receipt.manifest.distribution.build, batch), 'Archive build batch differs');
-  const temp = fs.mkdtempSync(p.join(os.tmpdir(), 'teamx-candidate-smoke-'));
-  try {
-    const report = p.join(temp, 'smoke.json');
-    run(process.execPath, [p.join(root, 'scripts/package-smoke.mjs'), p.join(directory, receipt.archive), '--report', report], { stdio: 'inherit' });
-    const smoke = json(report);
-    checkSmoke(smoke, receipt, root);
-    must(same(inspectCandidate(directory, target, profile, commit, version), receipt), 'Candidate changed during download verification');
-    must(same(json(p.join(directory, 'candidate.json')), receipt), 'Candidate receipt changed during download verification');
-    assertReleaseSource(root, version, commit);
-    fs.mkdirSync(p.dirname(output), { recursive: true });
-    writeJSON(output, verificationReport(receipt, smoke, batch));
-  } finally { fs.rmSync(temp, { recursive: true, force: true }); }
+  const smoke = downloadSmoke(directory, receipt, root, verifierPaths);
+  assertReleaseSource(root, version, commit);
+  fs.mkdirSync(p.dirname(output), { recursive: true });
+  writeJSON(output, verificationReport(receipt, smoke, batch));
 }
 
 // Reports describe only checks actually completed by the native CI jobs.
@@ -142,10 +137,7 @@ export function verificationReport(receipt, smoke, batch, sourceRoot = root) {
     manifest_sha256: hash(JSON.stringify(receipt.manifest, null, 2) + '\n'),
     dependency_lock_sha256: receipt.manifest.dependency_lock_sha256,
     build_report_sha256: receipt.build_report_sha256, security_report_sha256: receipt.security_report_sha256,
-    verifier_inputs: ['scripts/package-release.mjs', 'scripts/package-ci.mjs', 'scripts/package-lib.mjs',
-      'scripts/package-release-source.mjs', 'scripts/package-profiles.mjs', 'scripts/package-signing.mjs',
-      'scripts/package-platform.mjs', 'scripts/fixtures/models.mjs',
-      ...Object.values(smokeInputs)].map(path => ({ path, sha256: digest(p.join(sourceRoot, path)) })),
+    verifier_inputs: verifierPaths.map(path => ({ path, sha256: digest(p.join(sourceRoot, path)) })),
     checks: { archive_identity: 'passed', build_smoke: 'passed', download_smoke: 'passed' },
     download_smoke: Object.fromEntries(['schema_version', 'status', 'archive_sha256', 'target', 'profile', 'environment', 'checks', ...Object.keys(smokeInputs)]
       .map(key => [key, smoke[key]])) };

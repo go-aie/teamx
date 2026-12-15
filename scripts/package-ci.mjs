@@ -9,7 +9,7 @@ import { dependencyCacheIdentity } from './package-dependencies.mjs';
 
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
 const lockPath = 'packaging/dependencies.lock.json';
-const smokeInputs = {
+export const smokeInputs = {
   smoke_sha256: 'scripts/package-smoke.mjs', srt_check_sha256: 'scripts/package-srt.mjs',
   native_check_sha256: 'scripts/check-dsh-native.mjs',
   fixture_sha256: 'scripts/fixtures/acp.mjs'
@@ -71,7 +71,8 @@ export function inspectSnapshot(directory, target, profile, commit, sourceRoot =
   const archive = p.join(directory, archiveName);
   const digest = hash(fs.readFileSync(archive));
   must(fs.readFileSync(archive + '.sha256', 'utf8') === `${digest}  ${archiveName}\n`, 'Archive checksum mismatch');
-  const report = json(p.join(directory, reportName));
+  const reportBytes = fs.readFileSync(p.join(directory, reportName));
+  const report = JSON.parse(reportBytes);
   must(report.status === 'passed' && (report.smoke_level ?? 'full') === 'full' && report.archive_sha256 === digest && report.target === target && report.profile === profile,
     'Build smoke report does not match the snapshot');
   for (const [key, file] of Object.entries(smokeInputs))
@@ -101,9 +102,49 @@ export function inspectSnapshot(directory, target, profile, commit, sourceRoot =
       kind: 'development_snapshot',
       archive: archiveName,
       archive_sha256: digest,
-      build_report_sha256: hash(fs.readFileSync(p.join(directory, reportName))),
+      build_report_sha256: hash(reportBytes),
       manifest
     };
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+// Only archive-internal checks can be reused. Pin the inspected bytes, run
+// smoke in its own process and re-read every external input before accepting.
+export function downloadSmoke(directory, receipt, sourceRoot, verifierPaths = Object.values(smokeInputs)) {
+  const release = receipt.kind === 'release_archive';
+  const receiptName = release ? 'candidate.json' : 'snapshot.json';
+  const stem = receipt.archive.slice(0, -7);
+  const read = name => fs.readFileSync(p.join(directory, name));
+  const recorded = read(receiptName);
+  must(JSON.stringify(JSON.parse(recorded)) === JSON.stringify(receipt),
+    release ? 'Candidate receipt differs' : 'Snapshot receipt differs');
+  const expected = new Map([
+    [receiptName, hash(recorded)],
+    [receipt.archive, receipt.archive_sha256],
+    [receipt.archive + '.sha256', hash(`${receipt.archive_sha256}  ${receipt.archive}\n`)],
+    [stem + '-report.json', receipt.build_report_sha256]
+  ]);
+  if (release) expected.set(stem + '-security.json', receipt.security_report_sha256);
+  const timing = stem + '-timing.json';
+  if (fs.existsSync(p.join(directory, timing))) expected.set(timing, hash(read(timing)));
+  const digest = path => hash(fs.readFileSync(p.join(sourceRoot, path)));
+  const verifiers = verifierPaths.map(path => ({ path, sha256: digest(path) }));
+  const temp = fs.mkdtempSync(p.join(os.tmpdir(), 'teamx-download-smoke-'));
+  try {
+    const report = p.join(temp, 'smoke.json');
+    run(process.execPath, [p.join(sourceRoot, smokeInputs.smoke_sha256), p.join(directory, receipt.archive), '--report', report],
+      { stdio: 'inherit' });
+    const names = fs.readdirSync(directory);
+    must(names.length === expected.size && names.every(name => expected.has(name)), 'Download file set changed during smoke');
+    for (const [name, sum] of expected)
+      must(fs.lstatSync(p.join(directory, name)).isFile() && hash(read(name)) === sum, `Download changed during smoke: ${name}`);
+    const { source, dependency_lock_sha256 } = receipt.manifest;
+    must(digest(lockPath) === dependency_lock_sha256, 'Dependency lock changed during smoke');
+    for (const input of [...source.build_inputs, ...source.packaging_inputs, ...verifiers])
+      must(digest(input.path) === input.sha256, `Source or verifier changed during smoke: ${input.path}`);
+    return json(report);
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
@@ -113,24 +154,17 @@ export function verifySnapshot(directory, target, profile, commit, reportPath) {
   assertNative(target);
   must(!fs.existsSync(reportPath), 'Download report already exists');
   const receipt = inspectSnapshot(directory, target, profile, commit);
-  must(JSON.stringify(json(p.join(directory, 'snapshot.json'))) === JSON.stringify(receipt), 'Snapshot receipt differs');
+  const smoke = downloadSmoke(directory, receipt, root);
+  must(smoke.status === 'passed' && (smoke.smoke_level ?? 'full') === 'full' &&
+    smoke.archive_sha256 === receipt.archive_sha256 && smoke.target === target && smoke.profile === profile,
+    'Download smoke report mismatch');
+  for (const [key, file] of Object.entries(smokeInputs))
+    must(smoke[key] === hash(fs.readFileSync(p.join(root, file))), `Download smoke verifier differs: ${file}`);
   fs.mkdirSync(p.dirname(reportPath), { recursive: true });
-  const temp = fs.mkdtempSync(p.join(os.tmpdir(), 'teamx-download-smoke-'));
-  try {
-    const smokeReport = p.join(temp, 'smoke.json');
-    run(process.execPath, [p.join(root, 'scripts/package-smoke.mjs'), p.join(directory, receipt.archive), '--report', smokeReport],
-      { stdio: 'inherit' });
-    must(JSON.stringify(inspectSnapshot(directory, target, profile, commit)) === JSON.stringify(receipt), 'Snapshot changed during download smoke');
-    const smoke = json(smokeReport);
-    must(smoke.status === 'passed' && smoke.archive_sha256 === receipt.archive_sha256 && smoke.target === target && smoke.profile === profile,
-      'Download smoke report mismatch');
-    writeJSON(reportPath, { ...receipt, status: 'passed', download_smoke: smoke });
-  } finally {
-    fs.rmSync(temp, { recursive: true, force: true });
-  }
+  writeJSON(reportPath, { ...receipt, status: 'passed', download_smoke: smoke });
 }
 
-if (process.argv[1] && p.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const [command, ...args] = process.argv.slice(2);
     if (command === 'plan' && args.length <= 1) {

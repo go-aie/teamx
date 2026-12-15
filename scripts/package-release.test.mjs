@@ -6,6 +6,7 @@ import * as p from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { hash, inventory, json, run, writeJSON } from './package-lib.mjs';
+import { downloadSmoke } from './package-ci.mjs';
 import { assertReleaseSource, releaseBatch } from './package-release-source.mjs';
 import { checkVerification, inspectCandidate, releasePlan, verificationReport, withInspectedCandidate } from './package-release.mjs';
 import { machOFiles, signBundle, signingPolicy } from './package-signing.mjs';
@@ -116,6 +117,45 @@ test('release archive identity binds immutable bytes, signing and verifier', t =
   assert.deepEqual(report.checks, { archive_identity: 'passed', build_smoke: 'passed', download_smoke: 'passed' });
   f.manifest.source.dirty = true; f.archive();
   assert.throws(f.inspect, /source\/tag\/target\/profile\/channel mismatch/);
+});
+
+test('candidate inventory confines links to the bundle even inside the extraction directory', t => {
+  const f = fixture(t);
+  fs.symlinkSync('.', p.join(f.bundle, 'internal'));
+  f.archive();
+  f.inspect();
+  fs.symlinkSync('..', p.join(f.bundle, 'outside'));
+  run('tar', ['-czf', p.join(f.directory, f.name + '.tar.gz'), '-C', f.temp, f.name]);
+  const archive = f.name + '.tar.gz';
+  fs.writeFileSync(p.join(f.directory, archive + '.sha256'), `${hash(fs.readFileSync(p.join(f.directory, archive)))}  ${archive}\n`);
+  assert.throws(f.inspect, /Escaping symlink/);
+});
+
+test('download smoke cannot replace inspected bytes, reports, source or verifier', t => {
+  const f = fixture(t);
+  // A separate child returns a matching report even when it changes an input.
+  fs.writeFileSync(p.join(f.source, smokeFiles.smoke_sha256), `
+    import fs from 'node:fs';
+    const [, , archive, , output] = process.argv;
+    fs.copyFileSync(archive.slice(0, -7) + '-report.json', output);
+    const change = fs.readFileSync(new URL('../../change', import.meta.url), 'utf8');
+    if (change) fs.appendFileSync(change, ' ');
+  `);
+  f.archive();
+  const receipt = f.inspect(), change = p.join(f.temp, 'change');
+  writeJSON(p.join(f.directory, 'candidate.json'), receipt);
+  const verify = () => downloadSmoke(f.directory, receipt, f.source);
+  fs.writeFileSync(change, '');
+  assert.equal(verify().status, 'passed');
+  for (const file of [
+    ...fs.readdirSync(f.directory).map(name => p.join(f.directory, name)),
+    ...['packaging/dependencies.lock.json', 'packaging/dsh/package.json', smokeFiles.fixture_sha256].map(name => p.join(f.source, name))
+  ]) {
+    const original = fs.readFileSync(file);
+    fs.writeFileSync(change, file);
+    assert.throws(verify, /changed during smoke/);
+    fs.writeFileSync(file, original);
+  }
 });
 
 test('only a fully inspected bundle is available during the callback and cleanup survives errors', t => {

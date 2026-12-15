@@ -184,3 +184,30 @@ test('download verification rejects an altered receipt and never reuses a succes
   writeJSON(output, { status: 'passed' });
   assert.throws(() => verifySnapshot(f.directory, target, 'core', commit, output), /report already exists/);
 });
+
+test('snapshot CLI rechecks the receipt after isolated smoke before writing success', t => {
+  const f = fixture(t);
+  for (const file of ['package-ci.mjs', 'package-build.mjs'])
+    fs.copyFileSync(p.join(root, 'scripts', file), p.join(f.source, 'scripts', file));
+  fs.writeFileSync(p.join(f.source, verifierFiles.smoke_sha256), `
+    import fs from 'node:fs';
+    import p from 'node:path';
+    const [, , archive, , output] = process.argv;
+    fs.copyFileSync(archive.slice(0, -7) + '-report.json', output);
+    if (process.env.CHANGE_RECEIPT === '1')
+      fs.appendFileSync(p.join(p.dirname(archive), 'snapshot.json'), ' ');
+  `);
+  f.archive();
+  const receipt = f.inspect(), output = p.join(f.source, 'download.json');
+  writeJSON(p.join(f.directory, 'snapshot.json'), receipt);
+  const verify = change => spawnSync(process.execPath, [p.join(f.source, 'scripts/package-ci.mjs'),
+    'verify', f.directory, target, 'core', commit, output],
+    { encoding: 'utf8', env: { ...process.env, CHANGE_RECEIPT: change } });
+  const changed = verify('1');
+  assert.notEqual(changed.status, 0);
+  assert.match(changed.stderr, /changed during smoke: snapshot.json/);
+  assert.equal(fs.existsSync(output), false);
+  const clean = verify('0');
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.deepEqual(json(output), { ...receipt, status: 'passed', download_smoke: json(f.reportPath) });
+});

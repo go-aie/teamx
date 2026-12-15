@@ -285,8 +285,18 @@ test('sealed release rejects changed assets, changed seal and extra private file
 
 test('publication creates a draft, uploads unchanged accepted bytes, verifies downloads then publishes', async t => {
   const f = fixture(t), seal = f.assemble(), r = remote(f);
+  const download = r.options.downloadHash;
+  let active = 0, peak = 0;
+  r.options.downloadHash = async (...args) => {
+    peak = Math.max(peak, ++active);
+    await new Promise(resolve => setImmediate(resolve));
+    active--;
+    return download(...args);
+  };
   const result = await publishRelease(f.output, f.context, seal.checksums_sha256, r.options);
   assert.equal(result.status, 'published');
+  assert.ok(peak > 1 && peak <= 3);
+  assert.equal(active, 0);
   assert.equal(r.state.calls.find(c => c.method === 'POST').body.draft, true);
   assert.equal(r.state.release.name, version);
   assert.equal(r.state.release.body, f.notes + `\n<!-- teamx-release:${f.context.commit} -->\n<!-- teamx-assets:${seal.checksums_sha256} -->\n`);
@@ -366,7 +376,12 @@ test('remote corruption, moved tag and read errors leave drafts unpublished', as
   const f = fixture(t), seal = f.assemble();
   for (const failure of ['corrupt', 'tag', 'permission']) {
     const r = remote(f), baseAPI = r.options.api;
-    if (failure === 'corrupt') r.options.downloadHash = async () => '0'.repeat(64);
+    let started = 0, finished = 0;
+    if (failure === 'corrupt') r.options.downloadHash = async () => {
+      if (++started > 1) await new Promise(resolve => setImmediate(resolve));
+      finished++;
+      return '0'.repeat(64);
+    };
     r.options.api = async (repo, endpoint, opts) => {
       if (failure === 'permission' && endpoint.startsWith('releases?')) throw Error('HTTP 403');
       if (failure === 'tag' && endpoint.startsWith('git/ref/') && r.state.assets.length)
@@ -374,6 +389,10 @@ test('remote corruption, moved tag and read errors leave drafts unpublished', as
       return baseAPI(repo, endpoint, opts);
     };
     await assert.rejects(() => publishRelease(f.output, f.context, seal.checksums_sha256, r.options));
+    if (failure === 'corrupt') {
+      assert.ok(started > 1 && started <= 3);
+      assert.equal(finished, started);
+    }
     assert.ok(!r.state.calls.some(c => c.method === 'PATCH'));
     assert.ok(!r.state.release || r.state.release.draft);
   }
