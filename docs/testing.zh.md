@@ -133,6 +133,10 @@ TEAMX_SELECTION_BROWSER=1 go test -tags=e2e ./internal/room \
 
 ## 本机验证记录
 
+2026-12-14 协作测试首批收缩：选定业务组的 Git 前置装配从 57 次减至 15 次，Room 的五组旧工作流接线共用一次装配。删除短引用矩阵中已由完整输入规则测试承接的 6 个分支，完整 Git 合同链从两条收为一条，保留完整输入重试与独立结果验证。相同范围的单轮、`-count=1` 包耗时分别为业务组 39.205 → 7.383 秒、Room 接线 21.267 → 4.534 秒、短引用矩阵 12.218 → 7.799 秒；这些不是全仓或 release 提速结论。协作包及契约子包共 243 项顶层通过，11 项定向 integration race、e2e 编译和所属包 vet 通过。Room 协作范围首轮 12 分钟超时，已通过 177 项、跳过 4 项；剩余 58 项补跑通过 50 项、跳过 8 项，合计 227 项通过、12 项原有跳过，属于分批覆盖，不能称为单次完整 Room 通过。默认标签、Makefile 和发布门槛未调整，整包预算问题仍在。
+
+2026-12-15 协作测试优化：作者检查规则由快速校验测试覆盖，静态拒绝复用候选并恢复状态；Room 代码夹具直接装配最终 Runner，统一任务事实，保留 Store、身份、授权和调度接线。协作包回归及受影响切片的三轮测试、定向 race、e2e 编译和核心 vet 通过；带 integration 标签的 vet 仍有 6 处既有告警。本轮仅做局部验证，未重跑全仓或部署。
+
 2026-11-20 最近一次独立全仓核心通过，墙钟 **453.328 秒（7 分 33 秒）**，较 T1 修复后的 557.748 秒缩短约 **18.7%**，仍超过 Makefile 的三分钟默认上限。§9.2 第四批后的完整核心＋本地集成 1,933 项顶层通过、9 项跳过，22 包通过；墙钟 948.975 秒（15 分 49 秒），八分钟预算未达。第四批同范围切片三样本墙钟中位数 12.439 → 9.427 秒（约缩短 24.2%）；单并发、定向 race、默认／e2e 编译及 vet 通过，全仓 race 尚未运行，核心预算未重新独立测量。覆盖与计时口径见[定时等待与装配实施记录](implementation/timer-assembly.zh.md)；前三批历史证据保留在各自记录中。不要沿用 11 月 8 日约 70 秒核心／4 分 45 秒集成的数据估算当前运行。
 
 实际测量、覆盖承接和剩余门槛统一见[测试实施与耗时记录](implementation/test-suite-health.zh.md)。Makefile 的三分钟／八分钟上限未因诊断放宽；局部反馈使用 `TEST_PACKAGES`／`TEST_RUN`，长跑前说明范围和预计成本。结果缓存继续保留，计时才加 `-count=1`。
@@ -277,6 +281,12 @@ go test -tags=e2e ./internal/room -run '^TestScionRealDSHCollaboration$' -count=
 
 协作测试按能力命名：`TestCollaborationMembers*` 验证成员事务，`TestCollaborationExecution*` 验证单任务执行，`TestCollaborationRecovery*` 与 `TestExecutionRecovery*` 验证控制和恢复。阶段编号只用于方案和实施证据，不作为测试或环境变量名称。
 
+协作规则与失败矩阵主要由 `internal/app/collaboration` 覆盖。Room 的 `TestCodeWorkflowCLIHTTPAndLegacyIsolation` 用同一真实装配检查 publication／review／acceptance／merge 和短输入的认证传递、角色拒绝及旧工作流隔离；各子项保留原断言，不再分别启动 Workspace、平台子进程和成员 Session。成功提交与后台推进仍由 `TestCollaborationCodeInputsAuthenticatedSuccess`、`TestCollaborationSubmissionAuthenticatedCLIAndBackground` 覆盖。
+
+拒绝类测试按组复用一个真实 Git 候选，每个串行子项恢复独立的执行快照和变更事实；不用于并发、原生写入或重启恢复矩阵。`TestCodeWorkflowIndependentGitContract` 保留一条完整短输入链及完整输入重试，继续验证独立合入、准确结果验证、丢失响应恢复与最终结清。
+
+短引用验收不重复穷举已由 `TestCodeAcceptanceRejectsWrongEvidenceAndIdentity` 覆盖的作者自验、外部报告、失败检查、未决项和错误决策，以及 `TestCodeAcceptanceRejectsSourceDriftAndNativeGates` 覆盖的目标身份变更；短引用解析、显式 executor、版本、暂停／撤权、责任接管、远端分支变化和未知操作仍独立验证。新增入口只补它独有的解析、绑定与接线。
+
 协作状态事实使用 `TestTaskProgress*`、`TestDispatchExplanations*` 与 `TestCollaborationProgress*`：覆盖八任务双执行历史、原生／本地／模型运行状态分离、同源 view／overview、陈旧 ready、工具绑定只读及双责任诊断。命令与证据边界见 [P1 实施记录](implementation/collaboration-progress-p1.zh.md)。
 
 验收闭环使用 `TestExecutionAcceptance*`、`TestExecutionTechnical*`、`TestExecutionFinish*` 和 `TestCollaborationAcceptanceTechnical*`／`TestCollaborationAcceptancePrewrite*`，覆盖准确交付结论、未验项、原成员技术准入、修订失效、完成前失败、未知写入及稳定回执；命令和真实验收边界见 [P2b 实施记录](implementation/collaboration-acceptance-p2b.zh.md)。
@@ -292,7 +302,7 @@ P5 在原 `TestCollaborationEpicRealCoding` 总写入开关下增加 `TEAMX_SCIO
 确定性回归不连接真实 Hub 或模型：
 
 ```sh
-go test -race ./internal/app/collaboration ./internal/room -run '^(TestExecution|TestCollaboration|TestPrepared)' -count=1 -timeout=12m
+go test -race ./internal/app/collaboration ./internal/room -run '^(TestExecution|TestCollaboration|TestPrepared|TestCode|TestReviewed)' -count=1 -timeout=12m
 ```
 
 原生任务生命周期和所选适配器的真实探针使用独立开关，详见[输入条件与复跑命令](implementation/scion-collaboration-c0b.zh.md#运行与检查)：

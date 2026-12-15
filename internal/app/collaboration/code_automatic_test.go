@@ -191,58 +191,48 @@ func TestCodeAutomaticFullClosureAndDependencyBasis(t *testing.T) {
 }
 
 func TestCodeAutomaticAuthorReportAdmission(t *testing.T) {
-	for _, kind := range []string{"missing", "failed", "optional-failed", "pending", "optional-only", "unverified", "wrong-commit", "no-evidence"} {
-		t.Run(kind, func(t *testing.T) {
-			h, a, _, _, d := automaticFixture(t)
-			switch kind {
-			case "missing":
-				d.AuthorChecks = nil
-			case "failed":
-				d.AuthorChecks[0].Result = "failed"
-			case "optional-failed":
-				c := d.AuthorChecks[0]
-				c.Required = false
-				c.Result = "failed"
-				d.AuthorChecks = append(d.AuthorChecks, c)
-			case "pending":
-				d.AuthorChecks[0].Result = "pending"
-			case "optional-only":
-				d.AuthorChecks[0].Required = false
-			case "unverified":
-				d.Unverified = []string{"actual missing requirement"}
-			case "wrong-commit":
-				d.AuthorChecks[0].Commit = h.g.base
-			case "no-evidence":
-				d.AuthorChecks[0].Evidence = nil
-			}
-			err := h.r.DeliverReferences(t.Context(), "delivery-one", h.r.Worker().AgentID, 0, "", d)
-			if kind == "wrong-commit" || kind == "no-evidence" {
-				if err == nil {
-					t.Fatal("malformed author report saved")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = h.r.SubmitAutomatic(t.Context(), "policy-submit"); err == nil || a.writes.Load() != 0 || len(h.r.Snapshot().Acceptances) != 0 {
-				t.Fatal("invalid report admitted", err)
-			}
-			if err = h.r.RequestChanges(t.Context(), "supplement", codeReviewer(h), h.r.Snapshot().Revision, TechnicalInput{DeliveryID: "delivery-one", AutomaticDeliveryID: "delivery-one", Kind: "verification", Summary: "Run required author checks and deliver their results"}); err != nil {
-				t.Fatal(err)
-			}
-			if h.started.Load() != 2 || !h.r.Admitted() {
-				t.Fatal("formal supplemental verification did not resume original worker")
-			}
-		})
+	// Report permutations belong to validateAuthorChecks. Keep one real
+	// delivery proving rejection has no write and formal supplementation
+	// resumes the original worker without inventing an Acceptance.
+	h, a, _, _, d := automaticFixture(t)
+	d.AuthorChecks[0].Result = "failed"
+	deliverAutomatic(t, h, d)
+	if err := h.r.SubmitAutomatic(t.Context(), "policy-submit"); err == nil || a.writes.Load() != 0 || len(h.r.Snapshot().Acceptances) != 0 {
+		t.Fatal("invalid report admitted", err)
+	}
+	if err := h.r.RequestChanges(t.Context(), "supplement", codeReviewer(h), h.r.Snapshot().Revision, TechnicalInput{DeliveryID: "delivery-one", AutomaticDeliveryID: "delivery-one", Kind: "verification", Summary: "Run required author checks and deliver their results"}); err != nil {
+		t.Fatal(err)
+	}
+	if h.started.Load() != 2 || !h.r.Admitted() {
+		t.Fatal("formal supplemental verification did not resume original worker")
 	}
 }
 
 func TestCodeAutomaticCannotReplaceStrictOrFinalChecks(t *testing.T) {
+	// These refusals must not write. Restore the same candidate between cases;
+	// Stop owns resource settlement and therefore keeps its own fixture.
+	h, a, v, _, d := automaticFixture(t)
+	deliverAutomatic(t, h, d)
+	before, definition := h.r.Snapshot(), h.r.definition
+	policy := *definition.CodePolicy
 	for _, kind := range []string{"strict", "v1-policy", "final", "strict-rework-reference", "final-rework-reference", "worker-finish", "empty-acceptance", "worker-merge", "paused", "stopped"} {
 		t.Run(kind, func(t *testing.T) {
-			h, a, v, _, d := automaticFixture(t)
-			deliverAutomatic(t, h, d)
+			h, a, v := h, a, v
+			if kind == "stopped" {
+				var d DeliveryReferences
+				h, a, v, _, d = automaticFixture(t)
+				deliverAutomatic(t, h, d)
+			} else {
+				t.Cleanup(func() {
+					h.r.mu.Lock()
+					p := policy
+					h.r.definition = definition
+					h.r.definition.CodePolicy = &p
+					h.r.record = cloneExecution(before)
+					h.r.publishAdmission()
+					h.r.mu.Unlock()
+				})
+			}
 			var err error
 			switch kind {
 			case "strict":
@@ -498,7 +488,69 @@ func TestCodeAutomaticSharedStrictV2Receipts(t *testing.T) {
 }
 
 func TestCodeAutomaticMergeAndResultGates(t *testing.T) {
-	for _, kind := range []string{"checks", "token", "target", "head", "settlement", "authorization", "authority", "pause", "target-advance", "containment", "queued", "unknown-completion"} {
+	// Static refusals share a handed-off candidate. Native writes and result
+	// verification below retain independent Git targets and durable journals.
+	t.Run("preflight", func(t *testing.T) {
+		h, _, v, c, d := automaticFixture(t)
+		deliverAutomatic(t, h, d)
+		if err := h.r.SubmitAutomatic(t.Context(), "policy-submit"); err != nil {
+			t.Fatal(err)
+		}
+		before := h.r.Snapshot()
+		policy := *h.r.definition.CodePolicy
+		v.reviewService.mu.Lock()
+		candidate := v.current
+		v.reviewService.mu.Unlock()
+		for _, kind := range []string{"checks", "token", "target", "head", "settlement", "authorization", "authority", "pause"} {
+			t.Run(kind, func(t *testing.T) {
+				t.Cleanup(func() {
+					h.r.mu.Lock()
+					p := policy
+					h.r.definition.CodePolicy = &p
+					h.r.record = cloneExecution(before)
+					h.r.publishAdmission()
+					h.r.mu.Unlock()
+					h.a.lost.Store(false)
+					v.allowed.Store(true)
+					v.reviewService.mu.Lock()
+					v.current = candidate
+					v.reviewService.mu.Unlock()
+				})
+				switch kind {
+				case "checks":
+					v.allowed.Store(false)
+				case "token":
+					v.reviewService.mu.Lock()
+					v.current.Token = "changed"
+					v.reviewService.mu.Unlock()
+				case "target":
+					v.reviewService.mu.Lock()
+					v.current.Target.Branch.Name = "unauthorized"
+					v.reviewService.mu.Unlock()
+				case "head":
+					v.reviewService.mu.Lock()
+					v.current.Head.ID = h.g.base
+					v.reviewService.mu.Unlock()
+				case "settlement":
+					h.r.mu.Lock()
+					h.r.record.LocalSettled = false
+					h.r.mu.Unlock()
+				case "authorization":
+					h.r.definition.CodePolicy.Authorization.MergeEpic = false
+				case "authority":
+					h.a.lost.Store(true)
+				case "pause":
+					if err := h.r.Control(t.Context(), "pause", "pause", 0); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := h.r.MergeAutomatic(t.Context(), "policy-merge"); err == nil || v.writes.Load() != 0 || c.writes.Load() != 0 || len(h.r.Snapshot().CodeMerges) != 0 {
+					t.Fatal("merge gate bypassed or intent saved", err)
+				}
+			})
+		}
+	})
+	for _, kind := range []string{"target-advance", "containment", "queued", "unknown-completion"} {
 		t.Run(kind, func(t *testing.T) {
 			h, _, v, c, d := automaticFixture(t)
 			deliverAutomatic(t, h, d)
@@ -506,32 +558,6 @@ func TestCodeAutomaticMergeAndResultGates(t *testing.T) {
 				t.Fatal(err)
 			}
 			switch kind {
-			case "checks":
-				v.allowed.Store(false)
-			case "token":
-				v.reviewService.mu.Lock()
-				v.current.Token = "changed"
-				v.reviewService.mu.Unlock()
-			case "target":
-				v.reviewService.mu.Lock()
-				v.current.Target.Branch.Name = "unauthorized"
-				v.reviewService.mu.Unlock()
-			case "head":
-				v.reviewService.mu.Lock()
-				v.current.Head.ID = h.g.base
-				v.reviewService.mu.Unlock()
-			case "settlement":
-				h.r.mu.Lock()
-				h.r.record.LocalSettled = false
-				h.r.mu.Unlock()
-			case "authorization":
-				h.r.definition.CodePolicy.Authorization.MergeEpic = false
-			case "authority":
-				h.a.lost.Store(true)
-			case "pause":
-				if err := h.r.Control(t.Context(), "pause", "pause", 0); err != nil {
-					t.Fatal(err)
-				}
 			case "target-advance":
 				v.before = func() {
 					v.git.git("switch", "--detach", "origin/epics/unique")
@@ -555,12 +581,6 @@ func TestCodeAutomaticMergeAndResultGates(t *testing.T) {
 				}
 				if err = h.r.MergeAutomatic(t.Context(), "policy-merge"); err == nil || v.writes.Load() != 1 {
 					t.Fatal("queued merge replay", err)
-				}
-				return
-			}
-			if kind != "target-advance" && kind != "containment" && kind != "unknown-completion" {
-				if err == nil || v.writes.Load() != 0 {
-					t.Fatal("merge gate bypassed", err)
 				}
 				return
 			}

@@ -32,7 +32,7 @@ func testSubmissionBackground(t *testing.T, version int) {
 	args := []string{"submit_delivery", "--assignment", req.AssignmentID, "--id", "submission", "--revision", strconv.FormatUint(revision, 10), "--input", "-"}
 	var out bytes.Buffer
 	if err := runCollaborationCLI(t.Context(), args, bytes.NewReader(body), &out, io.Discard, func(k string) string { return env[k] }); err != nil {
-		t.Fatal(err, out.String())
+		t.Fatal("submit initial delivery", err, out.String())
 	}
 	var result map[string]any
 	if err := json.Unmarshal(out.Bytes(), &result); err != nil || result["state"] != "processing" || result["submission_id"] != "submission" || result["assignment"] != req.AssignmentID || result["owner"] != "service" {
@@ -71,9 +71,9 @@ func testSubmissionBackground(t *testing.T, version int) {
 	}
 	short, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	// The fixture also retains the original Runner. Start just after it
-	// regardless of how the two random Assignment IDs sort.
-	previous := svc.collaborationRun.AssignmentID()
+	// Start at the candidate explicitly; a short turn must retain its cursor
+	// without starting publication. No discarded fixture Runner participates.
+	previous := r.AssignmentID()
 	loop := &collaborationDispatcher{codeAfter: previous}
 	if err := m.advanceCollaborationCode(short, req.RoomIdentity, loop); err != nil || loop.codeAfter != previous || len(r.Snapshot().CodePublications) != 0 {
 		t.Fatal("short iteration attempted submission or skipped its turn", err)
@@ -83,7 +83,7 @@ func testSubmissionBackground(t *testing.T, version int) {
 	backend.mu.Unlock()
 	for i := 0; i < 100 && r.Snapshot().DeliveryID == ""; i++ {
 		if err := m.advanceCollaborationCode(t.Context(), req.RoomIdentity, &collaborationDispatcher{}); err != nil {
-			t.Fatal(err)
+			t.Fatal("advance delivery", err, r.Snapshot().View())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -93,7 +93,7 @@ func testSubmissionBackground(t *testing.T, version int) {
 	}
 	out.Reset()
 	if err := runCollaborationCLI(t.Context(), args, bytes.NewReader(priorBody), &out, io.Discard, func(k string) string { return env[k] }); err != nil {
-		t.Fatal(err)
+		t.Fatal("retry original delivery", err, r.Snapshot().View())
 	}
 	if json.Unmarshal(out.Bytes(), &result) != nil || result["state"] != "delivered" || result["delivery_id"] != "submission" {
 		t.Fatal(out.String())

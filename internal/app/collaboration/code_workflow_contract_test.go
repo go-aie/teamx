@@ -15,14 +15,8 @@ import (
 // repository and review identities are independent; the task source has no
 // native submission. Neither this fixture nor its services enter the catalog.
 func TestCodeWorkflowIndependentGitContract(t *testing.T) {
-	for _, compact := range []bool{false, true} {
-		t.Run(map[bool]string{false: "complete", true: "compact"}[compact], func(t *testing.T) {
-			testCodeWorkflowIndependentGitContract(t, compact)
-		})
-	}
-}
-
-func testCodeWorkflowIndependentGitContract(t *testing.T, compact bool) {
+	// Compact inputs are the normal path; the full-input retry assertions below
+	// cover historical receipts without repeating the complete Git workflow.
 	t.Setenv("TEAMX_SCN_BIN", "/nonexistent/p41/scn")
 	t.Setenv("SCION_CREDENTIALS_FILE", "/nonexistent/p41/credentials")
 	h, reviews, _ := mergeFixture(t)
@@ -40,20 +34,15 @@ func testCodeWorkflowIndependentGitContract(t *testing.T, compact bool) {
 	if err := h.r.RequestChanges(t.Context(), "contract-rework", codeReviewer(h), initial.Revision, TechnicalInput{DeliveryID: initial.DeliveryID, AcceptanceID: "accepted", Kind: "rework", Summary: "Add two.txt and independently verify the revised tree"}); err != nil {
 		t.Fatal(err)
 	}
-	var in ReviewInput
-	if compact {
-		if err := os.WriteFile(filepath.Join(h.g.dir, "two.txt"), []byte("two"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		h.g.git("add", "two.txt")
-		h.g.git("commit", "-m", "two")
-		if err := h.r.PublishCommit(t.Context(), "publish-two", h.r.Worker(), h.r.Snapshot().Revision, h.g.git("rev-parse", "HEAD")); err != nil {
-			t.Fatal(err)
-		}
-		in = ReviewInput{PublicationID: "publish-two", Title: "Review two", Body: "Actual code and verification"}
-	} else {
-		in = reviewPublish(t, h, "two")
+	if err := os.WriteFile(filepath.Join(h.g.dir, "two.txt"), []byte("two"), 0600); err != nil {
+		t.Fatal(err)
 	}
+	h.g.git("add", "two.txt")
+	h.g.git("commit", "-m", "two")
+	if err := h.r.PublishCommit(t.Context(), "publish-two", h.r.Worker(), h.r.Snapshot().Revision, h.g.git("rev-parse", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	in := ReviewInput{PublicationID: "publish-two", Title: "Review two", Body: "Actual code and verification"}
 	reviews.reviewService.lost = true
 	if err := h.r.Review(t.Context(), "contract-review-update", h.r.Worker(), h.r.Snapshot().Revision, in); err == nil {
 		t.Fatal("lost update response reported success")
@@ -71,13 +60,7 @@ func testCodeWorkflowIndependentGitContract(t *testing.T, compact bool) {
 	}
 	delivery := reviewDelivery(h)
 	revision := h.r.Snapshot().Revision
-	var err error
-	if compact {
-		err = h.r.DeliverReferences(t.Context(), "contract-delivery", "agent:worker/original-membership", revision, initial.DeliveryID, DeliveryReferences{PublicationID: delivery.PublicationID, ReviewRequestID: "contract-review-update", Commit: delivery.Commit, Changes: delivery.Changes, VerificationRefs: delivery.VerificationRefs, Unverified: delivery.Unverified, Notes: delivery.Notes})
-	} else {
-		err = h.r.DeliverRevision(t.Context(), "contract-delivery", "agent:worker/original-membership", revision, initial.DeliveryID, delivery)
-	}
-	if err != nil {
+	if err := h.r.DeliverReferences(t.Context(), "contract-delivery", "agent:worker/original-membership", revision, initial.DeliveryID, DeliveryReferences{PublicationID: delivery.PublicationID, ReviewRequestID: "contract-review-update", Commit: delivery.Commit, Changes: delivery.Changes, VerificationRefs: delivery.VerificationRefs, Unverified: delivery.Unverified, Notes: delivery.Notes}); err != nil {
 		t.Fatal(err)
 	}
 	// Full historical input must recover the same compact operation after the
@@ -91,26 +74,22 @@ func testCodeWorkflowIndependentGitContract(t *testing.T, compact bool) {
 	accept := func(id string, input AcceptanceInput) {
 		t.Helper()
 		revision := h.r.Snapshot().Revision
-		if compact {
-			full := input
-			s := *input.Subject
-			ref := AcceptanceReference{Stage: s.Stage, Commit: s.Version.ID, MergeRequestID: s.MergeRequestID}
-			if s.Stage == codeapi.VerifyAuthor {
-				ref.ReviewRequestID = "contract-review-update"
-			}
-			input.Subject = nil
-			input.Checks = append([]AcceptanceCheck(nil), input.Checks...)
-			for i := range input.Checks {
-				input.Checks[i].Executor = ""
-			}
-			if err := h.r.AcceptReport(t.Context(), id, codeReviewer(h), revision, input, &ref); err != nil {
-				t.Fatal(err)
-			}
-			if err := h.r.Accept(t.Context(), id, codeReviewer(h), revision, full); err != nil {
-				t.Fatal("complete recovery of compact acceptance", err)
-			}
-		} else if err := h.r.Accept(t.Context(), id, codeReviewer(h), revision, input); err != nil {
+		full := input
+		s := *input.Subject
+		ref := AcceptanceReference{Stage: s.Stage, Commit: s.Version.ID, MergeRequestID: s.MergeRequestID}
+		if s.Stage == codeapi.VerifyAuthor {
+			ref.ReviewRequestID = "contract-review-update"
+		}
+		input.Subject = nil
+		input.Checks = append([]AcceptanceCheck(nil), input.Checks...)
+		for i := range input.Checks {
+			input.Checks[i].Executor = ""
+		}
+		if err := h.r.AcceptReport(t.Context(), id, codeReviewer(h), revision, input, &ref); err != nil {
 			t.Fatal(err)
+		}
+		if err := h.r.Accept(t.Context(), id, codeReviewer(h), revision, full); err != nil {
+			t.Fatal("complete recovery of compact acceptance", err)
 		}
 	}
 	accept("contract-ready", codeAcceptance(h, "ready_for_review"))

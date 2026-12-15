@@ -193,8 +193,10 @@ func TestCollaborationExecutionGuidanceAuthorConclusionIsNotFinish(t *testing.T)
 	req.AcceptanceReference = &collaboration.AcceptanceReference{Stage: "author", ReviewRequestID: "acceptance-review", Commit: backend.commit}
 	req.Acceptance = &collaboration.AcceptanceInput{DeliveryID: e.DeliveryID, DeliveryDigest: e.View().DeliveryDigest, Decision: "ready_for_review", Summary: "Controlled author conclusion", Checks: []collaboration.AcceptanceCheck{{Commit: backend.commit, Description: "Controlled independent check", Result: "passed", Source: "independent_execution", Required: true, Evidence: []string{"fixture://independent-interface-only"}}}}
 	v := collaborationExecutionOperation(t, m, "acceptance", req)
-	if v.Guidance != nil || v.DeliveryAccepted || v.CurrentAcceptanceID != req.OperationID || v.Acceptances[0].Subject.Stage != codeapi.VerifyAuthor {
-		t.Fatal("author conclusion must not prompt result finish", v)
+	// The stored code policy must guide handoff after ready_for_review.
+	// An author conclusion never authorizes merge-result completion.
+	if v.Guidance == nil || v.Guidance.Owner != "lead" || v.Guidance.Action != "submit_review" || v.Guidance.AcceptanceID != req.OperationID || v.Guidance.DeliveryID != e.DeliveryID || v.DeliveryAccepted || v.CurrentAcceptanceID != req.OperationID || v.Acceptances[0].Subject.Stage != codeapi.VerifyAuthor || len(v.FinishReceipts) != 0 {
+		t.Fatal("author conclusion must guide review handoff without result finish", v.Guidance, v.DeliveryAccepted, v.CurrentAcceptanceID)
 	}
 }
 

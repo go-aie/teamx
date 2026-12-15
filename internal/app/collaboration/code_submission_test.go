@@ -126,9 +126,21 @@ func TestCodeSubmissionOneIntentOriginalStepsAndRestart(t *testing.T) {
 	}
 }
 func TestCodeSubmissionStaticRejectionBeforeWrites(t *testing.T) {
+	// These refusals never change Git or create an intent. Prepare once and
+	// restore the execution for each case instead of repeating the workflow.
+	h, v, g, original := submissionFixture(t)
+	before := h.r.Snapshot()
 	for _, kind := range []string{"checks", "head", "report", "review", "supersedes", "legacy", "capacity", "child-conflict"} {
 		t.Run(kind, func(t *testing.T) {
-			h, v, g, in := submissionFixture(t)
+			in := original
+			in.AuthorChecks = append([]taskapi.AuthorCheck(nil), original.AuthorChecks...)
+			t.Cleanup(func() {
+				h.r.mu.Lock()
+				h.r.record = cloneExecution(before)
+				h.r.publishAdmission()
+				h.r.mu.Unlock()
+			})
+			h.r.mu.Lock()
 			switch kind {
 			case "checks":
 				in.AuthorChecks[0].Commit = "other"
@@ -147,14 +159,12 @@ func TestCodeSubmissionStaticRejectionBeforeWrites(t *testing.T) {
 			case "child-conflict":
 				h.r.record.ProgressReceipts = map[string]ProgressReceipt{submissionChildID(h.r.AssignmentID(), "delivery", "publication"): {}}
 			}
+			h.r.mu.Unlock()
 			if err := h.r.SubmitDelivery(t.Context(), "delivery", h.r.Worker(), h.r.Snapshot().Revision, in); err == nil {
 				t.Fatal("bad intent accepted")
 			}
 			if len(h.r.Snapshot().DeliverySubmissions) != 0 || g.published.Load() != 0 || v.creates.Load() != 0 {
 				t.Fatal("bad static input wrote")
-			}
-			if kind == "capacity" {
-				h.r.record.CodePublications = nil
 			}
 		})
 	}

@@ -267,9 +267,32 @@ func TestCodeMergeActualGitInputsAndNoEarlyCompletion(t *testing.T) {
 }
 
 func TestCodeMergePreflightRefusals(t *testing.T) {
+	// Refusals inspect the same accepted candidate and must never merge it.
+	// Share the expensive author/reviewer Git setup, isolating changed facts.
+	h, v, original := mergeFixture(t)
+	before := h.r.Snapshot()
+	policy, services := *h.r.definition.CodePolicy, *h.r.host.Code
+	v.reviewService.mu.Lock()
+	candidate := v.current
+	v.reviewService.mu.Unlock()
 	for _, kind := range []string{"target-protection", "authorization", "final-authorization", "worker", "revision", "settlement", "stale-acceptance", "source-head", "token", "target-identity", "native-check", "authority", "binding", "revoked", "revoked-during-read", "paused", "target-input-check"} {
 		t.Run(kind, func(t *testing.T) {
-			h, v, input := mergeFixture(t)
+			input := original
+			t.Cleanup(func() {
+				h.r.mu.Lock()
+				p, c := policy, services
+				h.r.definition.CodePolicy, h.r.host.Code = &p, &c
+				h.r.host.CheckTechnical = nil
+				h.r.record = cloneExecution(before)
+				h.r.publishAdmission()
+				h.r.mu.Unlock()
+				h.a.lost.Store(false)
+				v.allowed.Store(true)
+				v.onRead = nil
+				v.reviewService.mu.Lock()
+				v.current = candidate
+				v.reviewService.mu.Unlock()
+			})
 			by, revision := codeReviewer(h), h.r.Snapshot().Revision
 			switch kind {
 			case "target-protection":

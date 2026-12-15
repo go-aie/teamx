@@ -242,9 +242,18 @@ func TestCodeAcceptanceAndOriginalResponsibilityRework(t *testing.T) {
 	}
 }
 func TestCodeAcceptanceRejectsWrongEvidenceAndIdentity(t *testing.T) {
+	// Evidence and identity refusals share one delivered candidate. The real
+	// publication/delivery and restart boundaries have their own tests.
+	h, _, _ := codeAcceptanceFixture(t)
+	before := h.r.Snapshot()
 	for _, mode := range []string{"author", "other-membership", "report-only", "manual-only", "executor", "failed", "pending", "commit", "subject", "token", "result", "accepted-before-handoff", "unverified"} {
 		t.Run(mode, func(t *testing.T) {
-			h, _, _ := codeAcceptanceFixture(t)
+			t.Cleanup(func() {
+				h.r.mu.Lock()
+				h.r.record = cloneExecution(before)
+				h.r.publishAdmission()
+				h.r.mu.Unlock()
+			})
 			input := codeAcceptance(h, "ready_for_review")
 			by := codeReviewer(h)
 			switch mode {

@@ -2,7 +2,6 @@ package room
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
-	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 )
 
 func TestCollaborationCodeInputsWireAndMixedShapes(t *testing.T) {
@@ -106,64 +104,5 @@ func TestCollaborationCodeInputsAuthenticatedSuccess(t *testing.T) {
 	backend.mu.Unlock()
 	if published != 1 || created != 1 {
 		t.Fatal("retried native writes", published, created)
-	}
-}
-
-func TestCollaborationCodeInputsAuthenticatedCLIAndLegacyIsolation(t *testing.T) {
-	m, _, req, _ := collaborationExecutionFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
-		return collaborationConsumeInput(ctx, s, id)
-	}, nil)
-	collaborationExecutionOperation(t, m, "start", req)
-	v := waitCollaborationExecution(t, m, req, "needs_attention")
-	m.mu.Lock()
-	svc, _ := m.runtimeServiceLocked(req.RoomIdentity)
-	m.mu.Unlock()
-	caller := agentCallerIdentity(v.Assignment.Worker)
-	var captured collaborationExecutionRequest
-	_, env := collaborationDiagnosticEndpoint(t, m, svc, caller, func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			body, _ := io.ReadAll(r.Body)
-			if err := json.Unmarshal(body, &captured); err != nil {
-				t.Error(err)
-			}
-			r.Body = io.NopCloser(bytes.NewReader(body))
-			next.ServeHTTP(w, r)
-		})
-	})
-	for _, tc := range []struct{ action, body string }{
-		{"publish", `{"publish":{"expected_head":"c1` + strings.Repeat("b", 64) + `"}}`},
-		{"delivery", `{"delivery":{"publication_id":"publication","review_request_id":"review","commit":"c1` + strings.Repeat("b", 64) + `","changes":["actual"],"verification_refs":["actual check"]}}`},
-	} {
-		args := []string{tc.action, "--assignment", req.AssignmentID, "--id", "compact-" + tc.action, "--input", "-"}
-		if tc.action == "publish" {
-			args = append(args, "--revision", "1")
-		}
-		err := runCollaborationCLI(t.Context(), args, strings.NewReader(tc.body), io.Discard, io.Discard, func(k string) string { return env[k] })
-		if err == nil || !strings.Contains(err.Error(), codeapi.ErrUnsupported.Error()) {
-			t.Fatal("compact input entered non-code workflow", err)
-		}
-		if captured.Caller != caller || captured.OperationID != "compact-"+tc.action || captured.AssignmentID != req.AssignmentID {
-			t.Fatal("lost authenticated identity", captured)
-		}
-		if tc.action == "publish" && (captured.PublishCommit == nil || captured.Publish != nil) || tc.action == "delivery" && (captured.DeliveryReferences == nil || captured.Delivery != nil) {
-			t.Fatal("lost compact shape", captured)
-		}
-	}
-	// HTTP decoding also catches mixed shapes before an explicit null disappears.
-	body, _ := json.Marshal(collaborationExecutionRequest{ServiceInfo: svc.info, Caller: caller, AssignmentID: req.AssignmentID, OperationID: "mixed"})
-	var fields map[string]json.RawMessage
-	_ = json.Unmarshal(body, &fields)
-	fields["delivery"] = json.RawMessage(`{"publication_id":"publication","review_request_id":"review","commit":"exact","dependencies":null}`)
-	w := managerHTTP(m, "/v1/collaboration/delivery", fields)
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"reason":"mixed_delivery_input"`) || !strings.Contains(w.Body.String(), `"field":"delivery.dependencies"`) {
-		t.Fatal(w.Code, w.Body.String())
-	}
-	if len(svc.collaborationExecution(req.AssignmentID).Snapshot().CodePublications) != 0 || svc.collaborationExecution(req.AssignmentID).Snapshot().Delivery != nil {
-		t.Fatal("rejection changed execution")
-	}
-	// The resident role routes to the implemented short inputs in local help.
-	help, ok := collaborationHelpText("delivery")
-	if !ok || !strings.Contains(collaborationWorkerInstructions, "submit_delivery --help") || !strings.Contains(help, "review_request_id") || strings.Contains(help, "expects a complete repository/version") {
-		t.Fatal(help)
 	}
 }

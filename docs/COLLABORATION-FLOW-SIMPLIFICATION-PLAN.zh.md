@@ -475,7 +475,7 @@ Scion 原生协议替换、多平台流程引擎、worker 池、持久全阶段 
 ### 10.4 P6v 定向联合验收与停止点
 
 1. **准备对照，可提前并行。** 从 07 原 journal 提取脱敏样例，标注角色、动作、输入、拒绝原因和下一次修正。固定本批改动前的代码、工具策略和模型。若 Lead 工具隔离或交接恢复版本不同，单列差异，不把消除 wait_agent 等待算作 P6 收益。
-2. **分线验证。** P6b 走 Runner、认证 HTTP、CLI 和离线帮助。P6c 复用 `TestCollaborationAgentViewKeepsCurrentAndUnknownEvidence`、`TestCollaborationProgressViewAndLeadOverviewAgree`、`TestCollaborationReviewedInputRecovery` 补同快照与补发用例。P6d 复用 `TestCodeMergeHTTPCLIAndLegacyIsolation`，补原回执、未知结果和授权边界。跑受影响的 core／Room 定向 race。
+2. **分线验证。** P6b 走 Runner、认证 HTTP、CLI 和离线帮助。P6c 复用 `TestCollaborationAgentViewKeepsCurrentAndUnknownEvidence`、`TestCollaborationProgressViewAndLeadOverviewAgree`、`TestCollaborationReviewedInputRecovery` 补同快照与补发用例。P6d 复用 `TestCodeWorkflowCLIHTTPAndLegacyIsolation/merge`，补原回执、未知结果和授权边界。跑受影响的 core／Room 定向 race。
 3. **汇合后验证真实使用。** 同一候选上并行跑真实 DSH 的 worker 进度／交付与 Lead 验收／显式合入定向场景，优先复用现有受控平台夹具。至少一条覆盖服务等待、下一回合唤醒、准确结果验证。若改动涉及实际平台写入、授权或恢复语义，追加隔离 Scion／Hub 对应旅程，按影响范围选择模式。真实模型、真实平台和组件证据分开记录，不切换日常服务。
 4. **判定收益。** 按相同任务与阶段对照无效 checkpoint、错误引用、未修正重试、重复查询与检查、help、实际工具和展开命令次数。连同通知、输入及返回长度、可得 usage、耗时和人工干预一并报告。保留失败样本，不用字节推算 token。无配对证据时只报告具体行为变化。
 

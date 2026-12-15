@@ -2,7 +2,6 @@ package room
 
 import (
 	"context"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -13,7 +12,6 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
-	"github.com/go-aie/teamx/internal/app/platforms"
 )
 
 // Only source/Review/repository responses are controlled. These tests exercise
@@ -158,31 +156,7 @@ func codeRoomWorkflowFixture(t *testing.T, mode collaboration.SubtaskMergeMode) 
 
 func codeRoomWorkflowStart(t *testing.T, mode collaboration.SubtaskMergeMode, submission bool) (*roomManager, *service, collaborationExecutionRequest, *collaboration.Runner, collaboration.Definition, *automaticRoomBackend) {
 	t.Helper()
-	m, svc, req, base := collaborationCodeInputFixture(t)
-	m.mu.Lock()
-	loop := m.collaborationDispatchers[req.RoomIdentity]
-	if loop != nil {
-		loop.cancel()
-	}
-	m.mu.Unlock()
-	if loop != nil {
-		<-loop.done
-	}
-	m.mu.Lock()
-	delete(m.collaborationDispatchers, req.RoomIdentity)
-	m.mu.Unlock()
-	old := svc.collaborationExecution(req.AssignmentID)
-	assignment := old.Snapshot().Assignment
-	if err := old.Close(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	m.mu.Lock()
-	entry, _ := m.workspaceRoom(req.RoomIdentity)
-	c, err := m.readWorkspaceRoomConfig(entry)
-	m.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
+	m, c, assignment := prepareCodeRoomFixture(t)
 	d := c.Collaboration.Definition
 	p := roomCodePolicy(collaborationCreateRequest{Caller: humanCaller, collaborationSelection: collaborationSelection{Source: d.Source, SourceSeq: d.SourceSeq, Root: d.Root, PlatformID: d.PlatformID, PlatformVersion: d.PlatformVersion}})
 	p.SubtaskMergeMode = mode
@@ -211,15 +185,17 @@ func codeRoomWorkflowStart(t *testing.T, mode collaboration.SubtaskMergeMode, su
 		}
 		f.tasks = append(f.tasks, taskapi.Task{Ref: ref, Kind: kind, State: taskapi.Open})
 	}
+	base := &codeInputBackend{task: assignment.Task, base: "c1" + strings.Repeat("a", 64), commit: "c1" + strings.Repeat("b", 64)}
 	b := &automaticRoomBackend{codeInputBackend: base, facts: f}
 	code := &collaboration.CodeServices{Bindings: p.Bindings, Facts: f, Authority: b, Repository: b, Reviews: b, Directory: t.TempDir(), BindingID: "auto-room-binding", MergeCommit: true, Closure: codeapi.ClosureGates{TargetProtection: true, SafeTaskCompletion: true}, ManagedWrites: true, Merges: &m.codeMerges}
+	var svc *service
 	r, err := collaboration.NewRunner(d, collaboration.Execution{Version: version, Assignment: assignment, StartID: strings.Repeat("e", 32), Initiator: humanCaller.ID, Phase: "reserved"}, f, nil, nil, collaboration.ExecutionHost{Code: code, SharedFacts: true,
-		Save:    func(e collaboration.Execution) error { return m.saveCollaborationExecution(req.RoomIdentity, e) },
+		Save:    func(e collaboration.Execution) error { return m.saveCollaborationExecution(c.RoomIdentity, e) },
 		Handoff: func(context.Context, collaboration.Execution) (uint64, error) { return 17, nil }, Start: func(context.Context) error { return nil }, Settle: func(context.Context) error { return nil },
 		CheckTechnical: func() error {
 			m.mu.Lock()
 			defer m.mu.Unlock()
-			control, err := m.loadCollaborationControl(req.RoomIdentity)
+			control, err := m.loadCollaborationControl(c.RoomIdentity)
 			if err == nil && (control.Paused || control.Ended || control.Pending != "" || slices.Contains(control.Stopped, assignment.Task)) {
 				return ErrBusy
 			}
@@ -235,11 +211,6 @@ func codeRoomWorkflowStart(t *testing.T, mode collaboration.SubtaskMergeMode, su
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.addCollaborationExecution(r)
-	if err = r.Begin(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = r.Close(context.Background()) })
 	// Install the same frozen Definition and Assignment the dispatcher reads.
 	c.Version = leadFinishConfigVersion
 	if mode == collaboration.SubtaskMergeLeadReview {
@@ -251,32 +222,8 @@ func codeRoomWorkflowStart(t *testing.T, mode collaboration.SubtaskMergeMode, su
 	c.Collaboration.Request.DeliveryMode = "code"
 	c.Collaboration.Request.Integration = d.Integration
 	c.Collaboration.Request.BranchScope, c.Collaboration.Request.OperationScope = d.BranchScope, d.OperationScope
-	if err = m.store.save(filepath.Join(m.roomDir(req.RoomID), "room-config.json"), c, maxPrivateFileBytes); err != nil {
-		t.Fatal(err)
-	}
-	m.mu.Lock()
-	j, err := m.loadCollaborationJournal(req.RoomIdentity)
-	if err == nil {
-		j.Assignments[0].Assignment = assignment
-		err = m.saveCollaborationJournal(j)
-	}
-	m.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var factories []platforms.Factory
-	for _, def := range m.platformCatalog.Definitions() {
-		if def.Type.Provider == d.Root.Provider {
-			source := *def.Collaboration
-			source.Facts = func(platforms.SelectionAccess, taskapi.TaskRef) (taskapi.TaskFacts, error) { return f, nil }
-			def.Collaboration = &source
-		}
-		factories = append(factories, func() platforms.Definition { return def })
-	}
-	m.platformCatalog, err = platforms.NewCatalog(factories...)
-	if err != nil {
-		t.Fatal(err)
-	}
+	svc = startCodeRoomFixture(t, m, c, r, f)
+	req := collaborationExecutionRequest{ServiceInfo: svc.info, Caller: agentCallerIdentity(assignment.Worker), AssignmentID: assignment.ID}
 	if submission {
 		return m, svc, req, r, d, b
 	}

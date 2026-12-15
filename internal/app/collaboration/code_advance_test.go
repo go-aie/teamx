@@ -62,9 +62,32 @@ func TestCodeAdvanceAutomaticStepsAndDependency(t *testing.T) {
 }
 
 func TestCodeAdvanceAutomaticControlsAndWaiting(t *testing.T) {
+	// Control-only turns share preparation, but platform handoff/merge and
+	// Stop still exercise their own native writes and resource lifecycle.
+	h, a, v, c, original := automaticFixture(t)
+	before, definition := h.r.Snapshot(), h.r.definition
+	policy := *definition.CodePolicy
 	for _, kind := range []string{"no-delivery", "strict", "final", "paused", "frozen", "stopped", "failed-report", "native-wait", "native-approval", "native-failure"} {
 		t.Run(kind, func(t *testing.T) {
-			h, a, v, c, d := automaticFixture(t)
+			h, a, v, c := h, a, v, c
+			d := original
+			if kind == "stopped" || kind == "native-wait" || kind == "native-approval" || kind == "native-failure" {
+				h, a, v, c, d = automaticFixture(t)
+			} else {
+				d.AuthorChecks = append([]taskapi.AuthorCheck(nil), original.AuthorChecks...)
+				t.Cleanup(func() {
+					h.r.Freeze(false)
+					h.r.mu.Lock()
+					p := policy
+					h.r.definition = definition
+					h.r.definition.CodePolicy = &p
+					h.r.record = cloneExecution(before)
+					h.r.host.Code.Reviews = v
+					h.r.host.Attention = nil
+					h.r.publishAdmission()
+					h.r.mu.Unlock()
+				})
+			}
 			attention := 0
 			gates := &automaticGateReviews{Reviews: v}
 			h.r.host.Code.Reviews = gates
@@ -105,7 +128,11 @@ func TestCodeAdvanceAutomaticControlsAndWaiting(t *testing.T) {
 			if err := h.r.AdvanceCode(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			if v.writes.Load() != 0 || c.writes.Load() != 0 || a.writes.Load() > 1 {
+			wantHandoffs := int32(0)
+			if kind == "native-wait" || kind == "native-approval" || kind == "native-failure" {
+				wantHandoffs = 1
+			}
+			if v.writes.Load() != 0 || c.writes.Load() != 0 || a.writes.Load() != wantHandoffs {
 				t.Fatal("control or gate bypassed")
 			}
 			if (kind == "failed-report" || kind == "native-failure") && attention != 1 {

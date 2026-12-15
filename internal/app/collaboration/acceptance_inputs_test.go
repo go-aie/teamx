@@ -92,9 +92,13 @@ func TestCodeAcceptanceReferencesOriginalReceiptAndRestart(t *testing.T) {
 }
 
 func TestCodeAcceptanceReferencesKeepVerificationGates(t *testing.T) {
-	for _, mode := range []string{"target-input", "foreign-review", "unknown-review", "wrong-commit", "worker", "executor", "external", "failed", "resolution", "decision", "revision", "pause", "revoked", "takeover", "head", "target-identity", "unknown-transition"} {
+	// Identity/evidence/decision and target-identity refusals are covered by
+	// TestCodeAcceptanceRejectsWrongEvidenceAndIdentity and
+	// TestCodeAcceptanceRejectsSourceDriftAndNativeGates. Keep reference-specific
+	// resolution, admission and remote-branch checks here.
+	for _, mode := range []string{"target-input", "foreign-review", "unknown-review", "wrong-commit", "executor", "revision", "pause", "revoked", "takeover", "head", "unknown-transition"} {
 		t.Run(mode, func(t *testing.T) {
-			h, authority, reviews := codeAcceptanceFixture(t)
+			h, authority, _ := codeAcceptanceFixture(t)
 			a, ref := authorReference(codeAcceptance(h, "ready_for_review"))
 			by, revision := codeReviewer(h), h.r.Snapshot().Revision
 			switch mode {
@@ -108,21 +112,8 @@ func TestCodeAcceptanceReferencesKeepVerificationGates(t *testing.T) {
 				h.r.mu.Unlock()
 			case "wrong-commit":
 				ref.Commit = h.g.base
-			case "worker":
-				by = "agent:" + h.r.Worker().AgentID + "/" + h.r.Worker().MembershipID
 			case "executor":
 				a.Checks[0].Executor = "another-member"
-			case "external":
-				a.Checks[0].Source, a.Checks[0].Executor = "manual", "actual-human"
-			case "failed":
-				a.Checks[0].Result = "failed"
-			case "resolution":
-				h.r.mu.Lock()
-				h.r.record.Delivery.Unverified = []string{"missing check"}
-				a.DeliveryDigest = DeliveryDigest(h.r.assignment.Task, h.r.record.Delivery)
-				h.r.mu.Unlock()
-			case "decision":
-				a.Decision = "accepted"
 			case "revision":
 				revision++
 			case "pause":
@@ -136,10 +127,6 @@ func TestCodeAcceptanceReferencesKeepVerificationGates(t *testing.T) {
 				authority.ended.Store(true)
 			case "head":
 				h.g.git("push", "--force", "origin", h.g.base+":refs/heads/"+h.r.Snapshot().CodePreparation.Request.Branch.Name)
-			case "target-identity":
-				reviews.mu.Lock()
-				reviews.current.Target.Branch.Name = "foreign-target"
-				reviews.mu.Unlock()
 			case "unknown-transition":
 				h.r.mu.Lock()
 				h.r.record.CodeTransitions = append(h.r.record.CodeTransitions, CodeTransition{State: "pending", Request: taskapi.AuthorityTransition{RequestID: "original-unknown"}})
