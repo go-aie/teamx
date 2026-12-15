@@ -42,6 +42,10 @@ func TestCollaborationLeadPreparationAndExplicitRepair(t *testing.T) {
 		t.Fatal("preparation replay", again, err)
 	}
 	execution := collaborationExecutionOperation(t, m, "start", start)
+	calls, err := os.ReadFile(filepath.Join(dir, "task-calls"))
+	if err != nil || !bytes.Contains(calls, []byte(`"claim"`)) {
+		t.Fatal("worker start did not record a claim", err)
+	}
 	if execution.Assignment.Worker == d.Lead {
 		t.Fatal("lead became worker")
 	}
@@ -110,63 +114,99 @@ func TestCollaborationLeadPreparationAndExplicitRepair(t *testing.T) {
 func TestCollaborationLeadPreparationBlockersNoClaim(t *testing.T) {
 	for _, kind := range []string{"disabled", "generation", "account", "version", "membership", "paused"} {
 		t.Run(kind, func(t *testing.T) {
-			m, room, start, dir := collaborationExecutionFixture(t, nil, nil)
+			m, room, create, dir := collaborationExecutionRoom(t)
 			c, _ := readManagedRoom(t, m, room)
 			d := c.Collaboration.Definition
-			entry, _ := m.workspaceRoom(room.RoomIdentity)
-			req := start
-			req.OperationID = entry.CreateID
-			if kind == "paused" {
-				dispatchControl(t, m, start, "pause_dispatch", "hold-before-lead", 0)
-			} else {
+			// Lead preparation validates the saved repository and account, but
+			// does not use a worker checkout or a prepared assignment.
+			w := collaborationWorkspace(create.Root, create.PlatformID)
+			w.Repository.Branch = "main"
+			setTestEffectiveWorkspace(t, m, room, w, c.WorkspaceVersion+1)
+			req := collaborationExecutionRequest{
+				ServiceInfo: ServiceInfo{RoomIdentity: room.RoomIdentity, ServiceEpoch: m.epoch},
+				Caller:      humanCaller, OperationID: create.CreateID,
+			}
+			b := tool.Binding{AgentID: d.Lead.AgentID, MembershipID: d.Lead.MembershipID, Tool: "scion", PlatformID: d.PlatformID}
+			var wantReason string
+			switch kind {
+			case "paused":
+				dispatchControl(t, m, req, "pause_dispatch", "hold-before-lead", 0)
+			case "membership":
+				req.Caller = agentCallerIdentity(d.Lead)
+			case "disabled":
 				m.mu.Lock()
-				b := tool.Binding{AgentID: d.Lead.AgentID, MembershipID: d.Lead.MembershipID, Tool: "scion", PlatformID: d.PlatformID}
-				if kind == "membership" {
-					req.Caller = agentCallerIdentity(d.Lead)
-				} else if kind == "disabled" {
-					_, _, err := m.changeToolBindingLocked(t.Context(), toolBindingChange{ServiceEpoch: m.epoch, RoomIdentity: room.RoomIdentity, Caller: humanCaller, ExpectedBindingRevision: new(uint64), Binding: b, Enabled: false})
-					if err != nil {
-						t.Fatal(err)
-					}
-				} else if kind == "version" {
-					platforms, err := m.readPlatforms()
-					if err != nil {
-						t.Fatal(err)
-					}
+				_, _, err := m.changeToolBindingLocked(t.Context(), toolBindingChange{ServiceEpoch: m.epoch, RoomIdentity: room.RoomIdentity, Caller: humanCaller, ExpectedBindingRevision: new(uint64), Binding: b, Enabled: false})
+				m.mu.Unlock()
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantReason = "lead_tool_disabled"
+			case "version":
+				m.mu.Lock()
+				platforms, err := m.readPlatforms()
+				if err == nil {
 					platforms.Platforms[0].Version++
-					if err = m.store.save(m.platformsPathForTest(), platforms, maxPrivateFileBytes); err != nil {
-						t.Fatal(err)
-					}
-				} else {
-					// Save a stale preexisting binding; new launch must not silently replace it.
-					f, _ := m.readToolBindingsLocked(room.RoomIdentity)
-					b.PlatformGeneration = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-					if kind == "account" {
-						b.PlatformID = "ffffffffffffffffffffffffffffffff"
-					}
-					f.Bindings = append(f.Bindings, b)
-					f.Version = 2
-					f.Revision++
-					if err := m.store.save(m.toolBindingsPath(room.RoomIdentity), f, 1<<20); err != nil {
-						t.Fatal(err)
-					}
+					err = m.store.save(m.platformsPathForTest(), platforms, maxPrivateFileBytes)
 				}
 				m.mu.Unlock()
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantReason = "lead_tool_missing"
+			case "generation", "account":
+				// Keep the binding structurally valid and stale in just one field.
+				if kind == "generation" {
+					b.PlatformGeneration = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+				} else {
+					b.PlatformID = "ffffffffffffffffffffffffffffffff"
+					b.PlatformGeneration = w.Binding.PlatformGeneration
+				}
+				m.mu.Lock()
+				f, err := m.readToolBindingsLocked(room.RoomIdentity)
+				if err == nil {
+					f.Bindings = append(f.Bindings, b)
+					f.Revision++
+					f.TargetRevisions[toolBindingKey(b)] = f.Revision
+					err = m.store.save(m.toolBindingsPath(room.RoomIdentity), f, 1<<20)
+				}
+				m.mu.Unlock()
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantReason = "lead_tool_account_mismatch"
 			}
-			before, _ := os.ReadFile(m.toolBindingsPath(room.RoomIdentity))
+			bindings := func() []byte {
+				t.Helper()
+				data, err := os.ReadFile(m.toolBindingsPath(room.RoomIdentity))
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					t.Fatal(err)
+				}
+				return data
+			}
+			before := bindings()
 			v, err := m.prepareCollaborationLead(req)
 			if kind == "paused" {
 				if err != nil || !v.DispatchPaused {
 					t.Fatal(v, err)
 				}
-			} else if err == nil {
-				t.Fatal("blocker admitted", kind)
+			} else if kind == "membership" {
+				if !errors.Is(err, ErrIdentity) {
+					t.Fatal("expected caller rejection", err)
+				}
+			} else {
+				var diag *requestDiagnostic
+				if !errors.As(err, &diag) || diag.Reason != wantReason || !errors.Is(err, ErrConflict) {
+					t.Fatal("expected", wantReason, "got", err)
+				}
 			}
-			after, _ := os.ReadFile(m.toolBindingsPath(room.RoomIdentity))
-			if !bytes.Equal(before, after) {
+			if !reflect.DeepEqual(before, bindings()) {
 				t.Fatal("blocked preparation changed tools")
 			}
-			if data, _ := os.ReadFile(filepath.Join(dir, "task-calls")); bytes.Contains(data, []byte(`"claim"`)) {
+			data, err := os.ReadFile(filepath.Join(dir, "task-calls"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(data, []byte(`"claim"`)) {
 				t.Fatal("blocked preparation acquired claim", string(data))
 			}
 		})

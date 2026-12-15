@@ -91,49 +91,100 @@ func TestCodeAcceptanceReferencesOriginalReceiptAndRestart(t *testing.T) {
 	}
 }
 
-func TestCodeAcceptanceReferencesKeepVerificationGates(t *testing.T) {
-	// Identity/evidence/decision and target-identity refusals are covered by
-	// TestCodeAcceptanceRejectsWrongEvidenceAndIdentity and
-	// TestCodeAcceptanceRejectsSourceDriftAndNativeGates. Keep reference-specific
-	// resolution, admission and remote-branch checks here.
-	for _, mode := range []string{"target-input", "foreign-review", "unknown-review", "wrong-commit", "executor", "revision", "pause", "revoked", "takeover", "head", "unknown-transition"} {
-		t.Run(mode, func(t *testing.T) {
-			h, authority, _ := codeAcceptanceFixture(t)
+func TestCodeAcceptanceReferencesLocalGates(t *testing.T) {
+	// Resolve against a real publication and delivery. Each rejection owns its
+	// record and must precede candidate inspection, even for a pending write.
+	h, _, _ := codeAcceptanceFixture(t)
+	for _, tc := range []struct {
+		mode, reason, field string
+	}{
+		{"target-input", "acceptance_reference_invalid", "acceptance.checks.target_input"},
+		{"foreign-review", "acceptance_reference_invalid", "acceptance.subject"},
+		{"unknown-review", "acceptance_reference_invalid", "acceptance.subject"},
+		{"wrong-commit", "acceptance_reference_invalid", "acceptance.subject"},
+		{"executor", ReasonAcceptanceChecks, "acceptance.checks.executor"},
+		{"revision", ReasonRevisionConflict, "expected_revision"},
+		{"unknown-transition", "code_transition_unknown", "operation_id"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			r := Runner{
+				ctx:        t.Context(),
+				definition: h.r.definition,
+				assignment: h.r.assignment,
+				record:     h.r.Snapshot(),
+				host: ExecutionHost{Code: h.r.host.Code, CheckTechnical: func() error {
+					return errors.New("invalid input reached candidate inspection")
+				}},
+			}
 			a, ref := authorReference(codeAcceptance(h, "ready_for_review"))
-			by, revision := codeReviewer(h), h.r.Snapshot().Revision
-			switch mode {
+			revision := r.record.Revision
+			id, outcome := "reject", "not_applied"
+			switch tc.mode {
 			case "target-input":
 				a.Checks[0].TargetInput = true
 			case "foreign-review":
 				ref.ReviewRequestID = "native-review"
 			case "unknown-review":
-				h.r.mu.Lock()
-				h.r.record.CodeReviews[0].State = "pending"
-				h.r.mu.Unlock()
+				r.record.CodeReviews[0].State = "pending"
 			case "wrong-commit":
 				ref.Commit = h.g.base
 			case "executor":
 				a.Checks[0].Executor = "another-member"
 			case "revision":
 				revision++
+			case "unknown-transition":
+				id, outcome = "original-unknown", "unknown"
+				r.record.CodeTransitions = append(r.record.CodeTransitions, CodeTransition{State: "pending", Request: taskapi.AuthorityTransition{RequestID: "original-unknown"}})
+			}
+			err := r.AcceptReport(t.Context(), "reject", codeReviewer(h), revision, a, &ref)
+			var d *Diagnostic
+			if !errors.As(err, &d) || d.Reason != tc.reason || d.Field != tc.field || d.OperationID != id || d.Outcome != outcome {
+				t.Fatalf("unexpected rejection: %#v", err)
+			}
+			if len(r.Snapshot().Acceptances) != 0 {
+				t.Fatal("rejected conclusion persisted")
+			}
+		})
+	}
+}
+
+func TestCodeAcceptanceReferencesKeepVerificationGates(t *testing.T) {
+	for _, mode := range []string{"pause", "revoked", "takeover", "head"} {
+		t.Run(mode, func(t *testing.T) {
+			h, authority, _ := codeAcceptanceFixture(t)
+			a, ref := authorReference(codeAcceptance(h, "ready_for_review"))
+			switch mode {
 			case "pause":
 				if err := h.r.Control(t.Context(), "pause", "pause", 0); err != nil {
 					t.Fatal(err)
 				}
-				revision = h.r.Snapshot().Revision
 			case "revoked":
 				h.r.host.CheckTechnical = func() error { return taskapi.ErrPermissionDenied }
 			case "takeover":
 				authority.ended.Store(true)
 			case "head":
 				h.g.git("push", "--force", "origin", h.g.base+":refs/heads/"+h.r.Snapshot().CodePreparation.Request.Branch.Name)
-			case "unknown-transition":
-				h.r.mu.Lock()
-				h.r.record.CodeTransitions = append(h.r.record.CodeTransitions, CodeTransition{State: "pending", Request: taskapi.AuthorityTransition{RequestID: "original-unknown"}})
-				h.r.mu.Unlock()
 			}
-			if err := h.r.AcceptReport(t.Context(), "reject", by, revision, a, &ref); err == nil {
-				t.Fatal("invalid verification admitted")
+			err := h.r.AcceptReport(t.Context(), "reject", codeReviewer(h), h.r.Snapshot().Revision, a, &ref)
+			switch mode {
+			case "pause":
+				var d *Diagnostic
+				if !errors.As(err, &d) || d.Reason != ReasonExecutionPaused {
+					t.Fatal("expected paused execution", err)
+				}
+			case "revoked":
+				if !errors.Is(err, taskapi.ErrPermissionDenied) {
+					t.Fatal("expected permission denied", err)
+				}
+			case "takeover":
+				if !errors.Is(err, taskapi.ErrOwnershipLost) {
+					t.Fatal("expected ownership lost", err)
+				}
+			case "head":
+				var op *codeapi.OperationError
+				if !errors.As(err, &op) || op.Failure.Reason != "candidate_changed" {
+					t.Fatal("expected changed candidate", err)
+				}
 			}
 			if len(h.r.Snapshot().Acceptances) != 0 {
 				t.Fatal("rejected conclusion persisted")

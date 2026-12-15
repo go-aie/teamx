@@ -480,17 +480,69 @@ func TestCodeReviewUnknownStatusDoesNotCreate(t *testing.T) {
 		t.Fatal("unknown intent replaced")
 	}
 }
+
+func TestValidReviewSnapshot(t *testing.T) {
+	d, c := codePolicyFixture()
+	r := Runner{
+		definition: d,
+		assignment: Assignment{Task: d.Integration},
+		host:       ExecutionHost{Code: &CodeServices{Bindings: c.Bindings}},
+	}
+	b := c.Bindings.Review
+	head := codeapi.VersionRef{Repository: b.Repository, ID: "candidate"}
+	valid := codeapi.ReviewSnapshot{
+		Review: codeapi.ReviewRef{Provider: b.Provider, Instance: b.Instance, Scope: b.Scope, Repository: b.Repository, NativeID: "review"},
+		Head:   head,
+		Target: codeapi.BranchHead{Branch: d.CodePolicy.Target, Version: codeapi.VersionRef{Repository: b.Repository, ID: "base"}},
+		Token:  "candidate/token:a", State: codeapi.ReviewOpen, ObservedAt: time.Now(),
+	}
+	if !r.validReview(valid, head) {
+		t.Fatal("valid review snapshot rejected")
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*codeapi.ReviewSnapshot)
+	}{
+		{"target", func(s *codeapi.ReviewSnapshot) { s.Target.Branch.Name = "other" }},
+		{"repository", func(s *codeapi.ReviewSnapshot) { s.Review.Repository.RepositoryID = "other" }},
+		{"empty-token", func(s *codeapi.ReviewSnapshot) { s.Token = "" }},
+		{"expired", func(s *codeapi.ReviewSnapshot) { s.ObservedAt = s.ObservedAt.Add(-time.Hour) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := valid
+			tc.change(&s)
+			if r.validReview(s, head) {
+				t.Fatal("invalid review snapshot accepted")
+			}
+		})
+	}
+}
+
 func TestCodeReviewWrongAdapterSnapshotBlocked(t *testing.T) {
-	for _, bad := range []func(*codeapi.ReviewSnapshot){func(s *codeapi.ReviewSnapshot) { s.Target.Branch.Name = "other" }, func(s *codeapi.ReviewSnapshot) { s.Review.Repository.RepositoryID = "other" }, func(s *codeapi.ReviewSnapshot) { s.Token = "" }, func(s *codeapi.ReviewSnapshot) { s.ObservedAt = time.Now().Add(-time.Hour) }} {
-		h, v, _ := reviewFixture(t)
-		v.bad = bad
-		in := reviewPublish(t, h, "one")
-		if err := h.r.Review(t.Context(), "review", h.r.Worker(), h.r.Snapshot().Revision, in); err == nil {
-			t.Fatal("invalid snapshot saved")
-		}
-		if !reflect.DeepEqual(h.r.Snapshot().CodeReviews[0].Snapshot, (*codeapi.ReviewSnapshot)(nil)) {
-			t.Fatal("invalid snapshot exposed")
-		}
+	h, v, _ := reviewFixture(t)
+	v.bad = func(s *codeapi.ReviewSnapshot) { s.Target.Branch.Name = "other" }
+	in := reviewPublish(t, h, "one")
+	err := h.r.Review(t.Context(), "review", h.r.Worker(), h.r.Snapshot().Revision, in)
+	if v.creates.Load() != 1 || !errors.Is(err, codeapi.ErrConflict) || !errors.Is(err, codeapi.ErrOutcomeUnknown) {
+		t.Fatalf("creates = %d, review error = %v", v.creates.Load(), err)
+	}
+	e := h.r.Snapshot()
+	if len(e.CodeReviews) != 1 || e.CodeReviews[0].State != "blocked" || e.CodeReviews[0].Snapshot != nil {
+		t.Fatalf("invalid review record: %+v", e.CodeReviews)
+	}
+	raw, err := os.ReadFile(h.journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved Execution
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.CodeReviews) != 1 || saved.CodeReviews[0].State != "blocked" || saved.CodeReviews[0].Snapshot != nil {
+		t.Fatalf("invalid persisted review: %+v", saved.CodeReviews)
+	}
+	if reviews := e.View().CodeReviews; len(reviews) != 1 || reviews[0].Snapshot != nil {
+		t.Fatalf("invalid review view: %+v", reviews)
 	}
 }
 

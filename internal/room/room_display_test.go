@@ -28,40 +28,40 @@ func messageSeqs(page ReadPage) []uint64 {
 
 func TestCollaborationPublicTimelineGapsSnapshotsAndRestart(t *testing.T) {
 	h, _ := collaborationFixture(t, 0, time.Minute)
-	for i := range 3 {
-		for j := range 100 {
+	for i, gap := range []int{1, 3, 2} {
+		for j := range gap {
 			roomCall[PostReceipt](t, h, directedRequest(h, humanCaller, fmt.Sprintf("internal-%d-%d", i, j), "@user internal", "generation-A"))
 		}
 		roomCall[PostReceipt](t, h, h.post(agentCaller("lead", "generation-lead"), fmt.Sprintf("public-%d", i), "@user public conclusion"))
 	}
-	for j := range 100 {
+	for j := range 4 {
 		roomCall[PostReceipt](t, h, directedRequest(h, humanCaller, fmt.Sprintf("suffix-%d", j), "@user hidden suffix", "generation-B"))
 	}
 	latest := publicRead(t, h, ReadLatest, 2, nil, nil)
-	if !reflect.DeepEqual(messageSeqs(latest), []uint64{202, 303}) || latest.SnapshotSeq != 403 || latest.ScannedThrough != 403 || latest.HasMore || latest.ReadReceipt != "" || latest.TimelineStart == nil || *latest.TimelineStart != 101 {
+	if !reflect.DeepEqual(messageSeqs(latest), []uint64{6, 9}) || latest.SnapshotSeq != 13 || latest.ScannedThrough != 13 || latest.NextAfter != 13 || latest.HasMore || latest.ReadReceipt != "" || latest.TimelineStart == nil || *latest.TimelineStart != 2 {
 		t.Fatal(latest)
 	}
 	// A fixed older snapshot crosses a whole hidden interval and keeps Seq.
 	snapshot := latest.Messages[0].Seq - 1
 	older := publicRead(t, h, ReadLatest, 2, nil, &snapshot)
-	if !reflect.DeepEqual(messageSeqs(older), []uint64{101}) || older.SnapshotSeq != 201 || older.NextAfter != 201 {
+	if !reflect.DeepEqual(messageSeqs(older), []uint64{2}) || older.SnapshotSeq != 5 || older.NextAfter != 5 || older.HasMore {
 		t.Fatal(older)
 	}
 	// Newer range and its snapshot are independent of later publication.
-	after, fixed := uint64(101), latest.SnapshotSeq
+	after, fixed := uint64(2), latest.SnapshotSeq
 	roomCall[PostReceipt](t, h, h.post(agentCaller("lead", "generation-lead"), "late-summary", "later public"))
 	h.reload(t, true)
 	newer := publicRead(t, h, ReadRange, 0, &after, &fixed)
-	if !reflect.DeepEqual(messageSeqs(newer), []uint64{202, 303}) || newer.SnapshotSeq != fixed {
+	if !reflect.DeepEqual(messageSeqs(newer), []uint64{6, 9}) || newer.SnapshotSeq != fixed || newer.NextAfter != fixed || newer.HasMore {
 		t.Fatal(newer)
 	}
-	if got := publicRead(t, h, ReadLatest, 2, nil, nil); !reflect.DeepEqual(messageSeqs(got), []uint64{303, 404}) {
+	if got := publicRead(t, h, ReadLatest, 2, nil, nil); !reflect.DeepEqual(messageSeqs(got), []uint64{9, 14}) {
 		t.Fatal(got)
 	}
 	// The details view still has the original bodies; human reading consumes
 	// no Agent input and display must not become a delivery filter.
 	raw := roomCall[ReadPage](t, h, ReadMessages{RoomIdentity: h.id, Caller: humanCaller, Mode: ReadLatest, Latest: 2})
-	if !reflect.DeepEqual(messageSeqs(raw), []uint64{403, 404}) {
+	if !reflect.DeepEqual(messageSeqs(raw), []uint64{13, 14}) || raw.Messages[0].Text != "@user hidden suffix" || raw.Messages[1].Text != "later public" {
 		t.Fatal(raw)
 	}
 	for _, m := range h.list(t).Members {
@@ -78,6 +78,24 @@ func TestCollaborationPublicTimelineGapsSnapshotsAndRestart(t *testing.T) {
 		t.Fatal("internal traffic changed public counts", reading, err)
 	}
 	roomError[ReadPage](t, h, ReadMessages{RoomIdentity: h.id, Caller: agentCaller("A", "generation-A"), PublicTimeline: true, Mode: ReadUnread}, ErrRequest)
+}
+
+func TestCollaborationPublicTimelineLongHiddenGap(t *testing.T) {
+	// Latest must skip the gap in both directions. An extra public message
+	// before the requested pair makes a fallback to the full history visible.
+	state := historyRoom(maxPageMessages+4, "message")
+	state.Version = collaborationRoomVersion
+	for i := 2; i < len(state.Messages)-1; i++ {
+		state.Messages[i].Type = "directed"
+		state.Messages[i].Directed = &RoomDirected{Category: "message", Targets: []string{"generation-A"}}
+	}
+	page, err := (&Room{state: state}).Read(nil, ReadMessages{
+		RoomIdentity: state.RoomIdentity, Caller: humanCaller, PublicTimeline: true, Mode: ReadLatest, Latest: 2,
+	})
+	if err != nil || !reflect.DeepEqual(messageSeqs(page), []uint64{2, state.LatestSeq}) ||
+		page.FromExclusive != 1 || page.ScannedThrough != state.LatestSeq || page.NextAfter != state.LatestSeq || page.HasMore {
+		t.Fatal(page, err)
+	}
 }
 
 func TestCollaborationPublicTimelinePageContinuation(t *testing.T) {

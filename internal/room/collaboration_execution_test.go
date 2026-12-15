@@ -22,10 +22,9 @@ import (
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
 
-// Real selected contribution, account Calls, native child process, HTTP facts,
-// Store, Room, MemberAgent, Backend factory, Session and input owner. Only Hub
-// responses and the model component are deterministic; no production writes.
-func collaborationExecutionFixture(t *testing.T, run func(*service, MemberIdentity, context.Context) error, closed func(MemberIdentity), runLead ...bool) (*roomManager, roomSummary, collaborationExecutionRequest, string) {
+// Both lead preparation and worker execution use the same account and
+// native claim recorder, but only workers need a checkout and assignment.
+func collaborationExecutionRoom(t *testing.T) (*roomManager, roomSummary, collaborationCreateRequest, string) {
 	t.Helper()
 	m, create, dir := collaborationMembersFixture(t)
 	childData, e := os.ReadFile(filepath.Join(dir, "ls.json"))
@@ -133,8 +132,20 @@ if args[:5]==['--json','--repo','fixture/repo','review','show']:
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(data))), Header: http.Header{}}, nil
 	})
+	if err := os.WriteFile(filepath.Join(dir, "task-calls"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	room := createCollaborationRoom(t, m, create)
-	applyWorkspace(t, m, workspaceApplyRequest{ServiceEpoch: m.epoch, Caller: humanCaller, RoomIdentity: room.RoomIdentity, OperationID: strings.Repeat("a", 32), ExpectedVersion: 1, PlatformVersion: create.PlatformVersion, Target: workspaceConfig{Root: "workspaces", Repository: &workspaceRepository{Kind: "scion", URL: create.Root.Instance + "/" + create.Root.Scope}, Binding: &workspaceBinding{Provider: create.Root.Provider, URL: create.Root.Instance, Project: create.Root.Scope, PlatformID: create.PlatformID}}})
+	return m, room, create, dir
+}
+
+// Real selected contribution, account Calls, native child process, HTTP facts,
+// Store, Room, MemberAgent, Backend factory, Session and input owner. Only Hub
+// responses and the model component are deterministic; no production writes.
+func collaborationExecutionFixture(t *testing.T, run func(*service, MemberIdentity, context.Context) error, closed func(MemberIdentity), runLead ...bool) (*roomManager, roomSummary, collaborationExecutionRequest, string) {
+	t.Helper()
+	m, room, create, dir := collaborationExecutionRoom(t)
+	applyWorkspace(t, m, workspaceApplyRequest{ServiceEpoch: m.epoch, Caller: humanCaller, RoomIdentity: room.RoomIdentity, OperationID: strings.Repeat("a", 32), ExpectedVersion: 1, PlatformVersion: create.PlatformVersion, Target: collaborationWorkspace(create.Root, create.PlatformID)})
 	if op := awaitWorkspace(t, m); op.Status != "completed" {
 		t.Fatal(op)
 	}
