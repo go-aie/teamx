@@ -336,28 +336,25 @@ func TestSpaceArchiveTimeoutKeepsOriginalOwnerAndRetry(t *testing.T) {
 		t.Fatal("turn not started")
 	}
 	record := spaceRecordForTest(t, s, a.SpaceID)
-	if _, err := s.changeSpaceStatus(a.SpaceID, "archive", record.Version); err != nil {
+	// The turn cannot settle until release. Expire only this archive attempt.
+	if _, err := s.changeSpaceStatusWithTimeout(a.SpaceID, "archive", record.Version, 0); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(35 * time.Second)
-	for {
-		s.mu.Lock()
-		entry := s.entries[a.SpaceID]
-		busy, failure := entry.lifecycleBusy, entry.lifecycleError
-		s.mu.Unlock()
-		if !busy {
-			if failure == "" {
-				t.Fatal("timeout reported success")
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("archive timeout not reported")
-		}
-		time.Sleep(10 * time.Millisecond)
+	settled := make(chan struct{})
+	go func() { s.lifecycle.Wait(); close(settled) }()
+	awaitEventSignal(t, settled, "archive ignored settlement deadline")
+	s.mu.Lock()
+	entry := s.entries[a.SpaceID]
+	busy, failure := entry.lifecycleBusy, entry.lifecycleError
+	s.mu.Unlock()
+	entry.mu.RLock()
+	owner := entry.runtime
+	entry.mu.RUnlock()
+	if busy || failure == "" {
+		t.Fatal("archive timeout not reported", busy, failure)
 	}
 	record = spaceRecordForTest(t, s, a.SpaceID)
-	if record.Status != "archiving" || a.State() == "stopped" {
+	if record.Status != "archiving" || owner != a || a.State() == "stopped" {
 		t.Fatal("timeout discarded old owner")
 	}
 	if _, err := s.changeSpaceStatus(a.SpaceID, "restore", record.Version); !errors.Is(err, ErrBusy) {

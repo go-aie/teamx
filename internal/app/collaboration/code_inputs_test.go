@@ -102,12 +102,18 @@ func TestCodeDeliveryReferencesLegacyReceiptAndDependencies(t *testing.T) {
 	}
 }
 
-func TestCodeDeliveryReferencesEquivalenceAndOriginalReceipt(t *testing.T) {
-	h, _, _ := reviewFixture(t)
+func reviewedPublicationFixture(t *testing.T) (*preparationHarness, *reviewService, *reviewGit) {
+	t.Helper()
+	h, reviews, g := reviewFixture(t)
 	in := reviewPublish(t, h, "one")
 	if err := h.r.Review(t.Context(), "review-one", h.r.Worker(), h.r.Snapshot().Revision, in); err != nil {
 		t.Fatal(err)
 	}
+	return h, reviews, g
+}
+
+func TestCodeDeliveryReferencesEquivalenceAndOriginalReceipt(t *testing.T) {
+	h, _, _ := reviewedPublicationFixture(t)
 	input := deliveryReferences(h, "review-one")
 	// Dependencies are recovered from execution, never from the caller. Their
 	// scope/merge legality remains checked by the original delivery inspection.
@@ -164,37 +170,70 @@ func TestCodeDeliveryReferencesEquivalenceAndOriginalReceipt(t *testing.T) {
 	}
 }
 
-func TestCodeDeliveryReferencesRejectWrongRecordsAndRemoteDrift(t *testing.T) {
-	for _, mode := range []string{"missing-review", "foreign-publication", "commit", "old-review", "unknown-review", "retarget", "remote-head", "closed", "pause"} {
-		t.Run(mode, func(t *testing.T) {
-			h, reviews, g := reviewFixture(t)
-			in := reviewPublish(t, h, "one")
-			if err := h.r.Review(t.Context(), "review-one", h.r.Worker(), h.r.Snapshot().Revision, in); err != nil {
-				t.Fatal(err)
+func TestCodeDeliveryReferencesReadOnlyGates(t *testing.T) {
+	// Reuse the publication for read-only checks. Each caller has its own
+	// execution snapshot and Review response, including both drift cases.
+	h, _, g := reviewedPublicationFixture(t)
+	for _, tc := range []struct{ mode, field string }{
+		{"missing-review", "delivery.review_request_id"},
+		{"foreign-publication", "delivery.review_request_id"},
+		{"commit", "delivery.commit"},
+		{"retarget", ""},
+		{"closed", ""},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			code := *h.r.host.Code
+			r := Runner{
+				ctx: t.Context(), definition: h.r.definition, assignment: h.r.assignment,
+				record: h.r.Snapshot(), facts: h.r.facts,
+				host: ExecutionHost{Code: &code, Save: func(Execution) error {
+					t.Error("invalid delivery reached persistence")
+					return nil
+				}},
 			}
+			read := false
+			reviews := &reviewService{current: *r.record.currentCodeReview()}
+			code.Reviews = &independentReviews{reviewService: reviews, onRead: func() { read = true }}
 			q := deliveryReferences(h, "review-one")
-			switch mode {
+			switch tc.mode {
 			case "missing-review":
 				q.ReviewRequestID = "native-review-id"
 			case "foreign-publication":
 				q.PublicationID = "foreign-publication"
 			case "commit":
 				q.Commit = g.base
+			case "retarget":
+				reviews.current.Target.Branch.Name = "unapproved-target"
+			case "closed":
+				reviews.current.State = codeapi.ReviewClosed
+			}
+			err := r.DeliverReferences(t.Context(), "rejected-delivery", "author", 0, "", q)
+			if !errors.Is(err, codeapi.ErrConflict) || r.Snapshot().Delivery != nil || read != (tc.field == "") {
+				t.Fatal("unexpected delivery result", err, read)
+			}
+			if tc.field != "" {
+				var d *Diagnostic
+				if !errors.As(err, &d) || d.Reason != "delivery_reference_invalid" || d.Field != tc.field || d.OperationID != "rejected-delivery" || d.Outcome != "not_applied" {
+					t.Fatalf("unexpected rejection: %#v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestCodeDeliveryReferencesRejectWrongRecordsAndRemoteDrift(t *testing.T) {
+	for _, mode := range []string{"old-review", "unknown-review", "remote-head", "pause"} {
+		t.Run(mode, func(t *testing.T) {
+			h, reviews, g := reviewedPublicationFixture(t)
+			q := deliveryReferences(h, "review-one")
+			switch mode {
 			case "old-review", "unknown-review":
-				in = reviewPublish(t, h, "two")
+				in := reviewPublish(t, h, "two")
 				reviews.lost = mode == "unknown-review"
 				err := h.r.Review(t.Context(), "review-two", h.r.Worker(), h.r.Snapshot().Revision, in)
 				if mode == "old-review" && err != nil || mode == "unknown-review" && !errors.Is(err, codeapi.ErrOutcomeUnknown) {
 					t.Fatal(err)
 				}
-			case "retarget":
-				reviews.mu.Lock()
-				reviews.current.Target.Branch.Name = "unapproved-target"
-				reviews.mu.Unlock()
-			case "closed":
-				reviews.mu.Lock()
-				reviews.current.State = codeapi.ReviewClosed
-				reviews.mu.Unlock()
 			case "remote-head":
 				g.git("push", "--force", "origin", g.base+":refs/heads/"+h.r.Snapshot().CodePreparation.Request.Branch.Name)
 			case "pause":

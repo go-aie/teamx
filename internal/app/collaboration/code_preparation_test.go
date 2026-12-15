@@ -216,17 +216,7 @@ func preparationFixture(t *testing.T) *preparationHarness {
 	g := newPreparationGit(t, d.CodePolicy.Bindings.Repository.Repository)
 	h := &preparationHarness{g: g, a: &preparationAuthority{task: d.Root}, f: &preparationFacts{d: d}, journal: filepath.Join(t.TempDir(), "execution.json")}
 	assignment := Assignment{ID: "assignment", Task: d.Root, Worker: identity.MemberIdentity{RoomIdentity: d.Lead.RoomIdentity, AgentID: "worker", MembershipID: "original-membership"}, PrepareID: "prepare-member", Phase: "prepared"}
-	host := ExecutionHost{SharedFacts: true, Code: &CodeServices{Bindings: d.CodePolicy.Bindings, Authority: h.a, Repository: g, Directory: g.dir, BindingID: "account-generation-and-program-fingerprint"}, Save: func(e Execution) error {
-		h.saves.Add(1)
-		if h.fail != nil && h.fail(e) {
-			return errors.New("injected save failure")
-		}
-		b, err := json.Marshal(e)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(h.journal, b, 0600)
-	}, Handoff: func(_ context.Context, e Execution) (uint64, error) {
+	host := ExecutionHost{SharedFacts: true, Code: &CodeServices{Bindings: d.CodePolicy.Bindings, Authority: h.a, Repository: g, Directory: g.dir, BindingID: "account-generation-and-program-fingerprint"}, Save: h.save, Handoff: func(_ context.Context, e Execution) (uint64, error) {
 		if e.CodePreparation == nil || e.CodePreparation.Receipt == nil || e.Baseline != g.base {
 			t.Error("inaccurate handoff")
 		}
@@ -243,6 +233,24 @@ func preparationFixture(t *testing.T) *preparationHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.cleanup(t)
+	return h
+}
+
+func (h *preparationHarness) save(e Execution) error {
+	h.saves.Add(1)
+	if h.fail != nil && h.fail(e) {
+		return errors.New("injected save failure")
+	}
+	b, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(h.journal, b, 0600)
+}
+
+func (h *preparationHarness) cleanup(t *testing.T) {
+	t.Helper()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -251,7 +259,6 @@ func preparationFixture(t *testing.T) *preparationHarness {
 			t.Error(err)
 		}
 	})
-	return h
 }
 func awaitPreparation(t *testing.T, ch <-chan struct{}) {
 	t.Helper()

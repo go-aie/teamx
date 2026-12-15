@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 func validSpaceStatus(status string) bool {
@@ -38,6 +39,10 @@ func (s *spaceServer) saveSpaceLocked(index int, record SpaceRecord) error {
 }
 
 func (s *spaceServer) changeSpaceStatus(id, action string, version uint64, subjects ...userSubject) (SpaceRecord, error) {
+	return s.changeSpaceStatusWithTimeout(id, action, version, serviceShutdownTimeout, subjects...)
+}
+
+func (s *spaceServer) changeSpaceStatusWithTimeout(id, action string, version uint64, settleTimeout time.Duration, subjects ...userSubject) (SpaceRecord, error) {
 	owner := s.access.subject().UserID
 	if len(subjects) > 0 {
 		if s.access.authorizeSubject(subjects[0]) != nil {
@@ -140,7 +145,7 @@ func (s *spaceServer) changeSpaceStatus(id, action string, version uint64, subje
 		s.lifecycle.Add(1)
 		go func() {
 			defer s.lifecycle.Done()
-			ctx, cancel := context.WithTimeout(context.Background(), serviceShutdownTimeout)
+			ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
 			defer cancel()
 			err := s.settleSpace(ctx, entry)
 			s.mu.Lock()

@@ -30,17 +30,8 @@ type mergeReviews struct {
 	lost, queued, unknown bool
 	refusal               string
 	before                func()
-	onRead                func()
 	bad                   func(*codeapi.MergeResult)
 	entered, release      chan struct{}
-}
-
-func (v *mergeReviews) Read(ctx context.Context, q codeapi.ReviewRef) (codeapi.ReviewObservation, error) {
-	o, err := v.independentReviews.Read(ctx, q)
-	if v.onRead != nil {
-		v.onRead()
-	}
-	return o, err
 }
 
 func (v *mergeReviews) Merge(ctx context.Context, q codeapi.MergeRequest) (codeapi.MergeResult, error) {

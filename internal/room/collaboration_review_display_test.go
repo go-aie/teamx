@@ -21,7 +21,8 @@ import (
 // view and embedded application, without a model or live platform mutation.
 func collaborationReviewDisplayFixture(t *testing.T) (*roomManager, roomSummary, collaborationUIRequest, string) {
 	t.Helper()
-	m, room, req, dir := collaborationExecutionFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error { <-ctx.Done(); return ctx.Err() }, nil)
+	m, room, assignment, dir := prepareCodeRoomMembers(t)
+	m.config.access, _, _ = accessFixture(t)
 	eventLiveService(t, &eventHarness{m: m, room: room})
 	entry, _ := m.workspaceRoom(room.RoomIdentity)
 	c, err := m.readWorkspaceRoomConfig(entry)
@@ -47,11 +48,6 @@ func collaborationReviewDisplayFixture(t *testing.T) (*roomManager, roomSummary,
 	if err = m.store.save(filepath.Join(m.roomDir(room.RoomID), "room-config.json"), c, maxPrivateFileBytes); err != nil {
 		t.Fatal(err)
 	}
-	base, err := m.readCollaboration(collaborationMemberTestRequest(m, room, ""))
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := base.Assignments[0]
 	snap := func(head, token string) codeapi.ReviewSnapshot {
 		return codeapi.ReviewSnapshot{Review: codeapi.ReviewRef{Provider: "scion", Instance: repo.Instance, Scope: repo.RepositoryID, Repository: repo, NativeID: "23"}, Head: codeapi.VersionRef{Repository: repo, ID: head}, Target: codeapi.BranchHead{Branch: p.Epic, Version: codeapi.VersionRef{Repository: repo, ID: "target-input"}}, Token: token, State: codeapi.ReviewOpen}
 	}
@@ -63,7 +59,7 @@ func collaborationReviewDisplayFixture(t *testing.T) (*roomManager, roomSummary,
 	acceptance := func(id, delivery string, s codeapi.ReviewSnapshot) collaboration.Acceptance {
 		return collaboration.Acceptance{ID: id, Reviewer: "original-lead", CreatedAt: time.Now().UTC(), AcceptanceInput: collaboration.AcceptanceInput{DeliveryID: delivery, Decision: "changes_requested", Summary: "original independent report", Subject: &codeapi.VerificationSubject{Stage: codeapi.VerifyAuthor, Snapshot: s, Version: s.Head}, Checks: []collaboration.AcceptanceCheck{{Commit: s.Head.ID, Description: "Independent regression", Result: "failed", Source: "independent_execution", Executor: "original-lead", Evidence: []string{"original-check.log"}, Required: true}}}}
 	}
-	e := collaboration.Execution{Version: 1, StartID: "viewer-original-start", Revision: 1, Assignment: a, Phase: "delivery_ready", DeliveryID: "delivery-current", Delivery: &d, DeliveryVersions: []collaboration.DeliveryVersion{}}
+	e := collaboration.Execution{Version: 1, StartID: "viewer-original-start", Revision: 1, Assignment: assignment, Phase: "delivery_ready", DeliveryID: "delivery-current", Delivery: &d, DeliveryVersions: []collaboration.DeliveryVersion{}}
 	// DeliveryVersions is derived from the original delivery history owner.
 	e.DeliveryVersions = []collaboration.DeliveryVersion{{ID: "delivery-old", Delivery: delivery(old)}, {ID: "delivery-current", Delivery: d}}
 	e.Acceptances = []collaboration.Acceptance{acceptance("acceptance-old", "delivery-old", old), acceptance("acceptance-current", "delivery-current", current)}
@@ -71,7 +67,7 @@ func collaborationReviewDisplayFixture(t *testing.T) (*roomManager, roomSummary,
 	if err = m.saveCollaborationExecution(room.RoomIdentity, e); err != nil {
 		t.Fatal(err)
 	}
-	q := collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: room.RoomIdentity, ServiceEpoch: m.epoch, Caller: humanCaller, AssignmentID: req.AssignmentID}}
+	q := collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: room.RoomIdentity, ServiceEpoch: m.epoch, Caller: humanCaller, AssignmentID: assignment.ID}}
 	return m, room, q, dir
 }
 

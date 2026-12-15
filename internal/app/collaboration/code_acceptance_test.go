@@ -114,11 +114,15 @@ func (a *codeReviewAuthority) InspectTransition(_ context.Context, q taskapi.Aut
 type independentReviews struct {
 	*reviewService
 	allowed atomic.Bool
+	onRead  func()
 }
 
 func (v *independentReviews) Read(ctx context.Context, q codeapi.ReviewRef) (codeapi.ReviewObservation, error) {
 	o, e := v.reviewService.Read(ctx, q)
 	o.MergeAllowed = v.allowed.Load()
+	if v.onRead != nil {
+		v.onRead()
+	}
 	return o, e
 }
 func codeAcceptanceFixture(t *testing.T) (*preparationHarness, *codeReviewAuthority, *independentReviews) {

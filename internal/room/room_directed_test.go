@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +12,11 @@ import (
 
 func collaborationFixture(t *testing.T, public int, timeout ...time.Duration) (*roomHarness, *inputSession) {
 	t.Helper()
-	state := historyRoom(public, "public discussion")
+	return collaborationHistoryFixture(t, historyRoom(public, "public discussion"), timeout...)
+}
+
+func collaborationHistoryFixture(t *testing.T, state RoomSnapshot, timeout ...time.Duration) (*roomHarness, *inputSession) {
+	t.Helper()
 	state.Version = collaborationRoomVersion
 	state.InputLog = &roomLogRoot{Version: 1}
 	state.Members[0].Participation = ParticipationWorker
@@ -406,11 +409,18 @@ func TestCollaborationDirectedCommitFailureRecovery(t *testing.T) {
 }
 
 func TestCollaborationUnrelatedTrafficDoesNotBecomeReadableInput(t *testing.T) {
-	h, s := collaborationFixture(t, 2)
-	for i := range 100 {
-		q := directedRequest(h, humanCaller, fmt.Sprintf("B-update-%d", i), "unrelated task coordination", "generation-B")
-		roomCall[PostReceipt](t, h, q)
+	// Seed the long hidden prefix in one commit, then append live traffic
+	// for both members through the same Room and input session.
+	state := historyRoom(2+99, "public discussion")
+	state.DirectedReceipts = make(map[string]roomEventReceipt)
+	for i := 2; i < len(state.Messages); i++ {
+		m := &state.Messages[i]
+		m.Type, m.Text = "directed", "unrelated task coordination"
+		m.Directed = &RoomDirected{Category: "message", Targets: []string{"generation-B"}, SourceRef: "assignment/original"}
+		state.DirectedReceipts[directedMessageKey(*m)] = roomEventReceipt{Seq: m.Seq, Digest: directedMessageDigest(*m)}
 	}
+	h, s := collaborationHistoryFixture(t, state)
+	roomCall[PostReceipt](t, h, directedRequest(h, humanCaller, "B-update", "unrelated task coordination", "generation-B"))
 	directory, err := s.catalog(h.ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -426,7 +436,7 @@ func TestCollaborationUnrelatedTrafficDoesNotBecomeReadableInput(t *testing.T) {
 	req := directedRequest(h, humanCaller, "A-update", "relevant task update", "generation-A")
 	receipt := roomCall[PostReceipt](t, h, req)
 	body := readInputStream(t, s, "actual-read", roomStreamRef(s.storage.id), 20, true)
-	if len(body.Entries) != 1 || h.list(t).Members[0].ReadThrough != receipt.Seq {
+	if receipt.Seq != 103 || len(body.Entries) != 1 || h.list(t).Members[0].ReadThrough != receipt.Seq {
 		t.Fatal(body)
 	}
 }

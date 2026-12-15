@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -270,10 +271,51 @@ func TestCodeResultAcceptanceRejectsWrongOrFailedEvidence(t *testing.T) {
 	}
 	acceptResult(t, h)
 }
+
+// Restore the applied merge before result acceptance. Each case still checks
+// the merged tree independently and owns its Git fetches and durable journal.
+func restoredCompletionFixture(t *testing.T, seed *preparationHarness, merged *mergeReviews) (*preparationHarness, *mergeReviews, *completionAuthority) {
+	t.Helper()
+	dir := t.TempDir()
+	if b, err := exec.Command("git", "clone", seed.g.git("remote", "get-url", "origin"), dir).CombinedOutput(); err != nil {
+		t.Fatal(string(b), err)
+	}
+	g := &preparationGit{t: t, ref: seed.g.ref, dir: dir}
+	d, e := seed.r.definition, seed.r.Snapshot()
+	h := &preparationHarness{g: g, a: &preparationAuthority{task: e.Assignment.Task}, f: &preparationFacts{d: d}, journal: filepath.Join(t.TempDir(), "execution.json")}
+	a := &completionAuthority{Authority: &codeReviewAuthority{preparationAuthority: h.a, review: true}, h: h}
+	facts := &completionFacts{h.f, a}
+	v := &mergeReviews{git: g, saved: maps.Clone(merged.saved), independentReviews: &independentReviews{reviewService: &reviewService{current: merged.current}}}
+	code := *seed.r.host.Code
+	code.Directory, code.Authority, code.Facts, code.Reviews = dir, a, facts, v
+	code.Repository = &mergeRepository{Repository: &reviewGit{preparationGit: g}, git: g}
+	code.Merges, code.ManagedWrites = &MergeCoordinator{}, true
+	host := ExecutionHost{
+		SharedFacts: true, Code: &code, Save: h.save,
+		Settle:  func(context.Context) error { return nil },
+		Start:   func(context.Context) error { t.Error("restarted worker"); return nil },
+		Handoff: func(context.Context, Execution) (uint64, error) { t.Error("replayed handoff"); return 0, nil },
+	}
+	if err := h.save(e); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	h.r, err = NewRunner(d, e, facts, nil, nil, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.cleanup(t)
+	return h, v, a
+}
+
 func TestCodeCompletionUnknownReadOnlyRestartAndCleanup(t *testing.T) {
+	seed, merged, _ := completionFixture(t)
+	if merged.writes.Load() != 1 || seed.a.acquired.Load() != 1 {
+		t.Fatal("expected one merge and one acquisition")
+	}
 	for _, kind := range []string{"lost-response", "lost-save", "intent-save", "cleanup", "wrong-receipt", "reopen", "takeover", "unsupported"} {
 		t.Run(kind, func(t *testing.T) {
-			h, v, a := completionFixture(t)
+			h, v, a := restoredCompletionFixture(t, seed, merged)
 			acceptResult(t, h)
 			switch kind {
 			case "lost-response":
@@ -300,24 +342,28 @@ func TestCodeCompletionUnknownReadOnlyRestartAndCleanup(t *testing.T) {
 				t.Fatal("premature completion")
 			}
 			writes := a.writes.Load()
+			wantWrites := int32(1)
+			if kind == "intent-save" || kind == "unsupported" {
+				wantWrites = 0
+			}
+			if writes != wantWrites {
+				t.Fatalf("completion writes = %d, want %d", writes, wantWrites)
+			}
 			_ = finishResult(h)
-			if a.writes.Load() != writes || v.writes.Load() != 1 || h.a.acquired.Load() != 1 {
+			if a.writes.Load() != writes || v.writes.Load() != 0 || h.a.acquired.Load() != 0 {
 				t.Fatal("replayed a remote write")
 			}
 			h.r.mu.Lock()
 			h.fail = nil
 			h.r.mu.Unlock()
 			if kind == "lost-response" || kind == "lost-save" || kind == "cleanup" || kind == "wrong-receipt" {
-				h.r.mu.Lock()
-				h.fail = nil
-				h.r.mu.Unlock()
 				h.r.host.CloseWork = nil
 				completionRestart(t, h)
 				if err := h.r.Recover(t.Context()); err != nil {
 					t.Fatal(err)
 				}
 				e := h.r.Snapshot()
-				if !e.BusinessCompleted() || !e.CanArchive() || !e.Paused || a.writes.Load() != writes {
+				if !e.BusinessCompleted() || !e.CanArchive() || !e.Paused || a.writes.Load() != writes || v.writes.Load() != 0 || h.a.acquired.Load() != 0 {
 					t.Fatal(e.View())
 				}
 			}

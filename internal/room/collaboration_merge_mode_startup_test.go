@@ -133,33 +133,41 @@ func TestCollaborationMergeModeExplicitAutoStartupRetainsIntent(t *testing.T) {
 }
 
 func TestCollaborationStartupFinalAuthorization(t *testing.T) {
-	for _, mode := range []collaboration.SubtaskMergeMode{collaboration.SubtaskMergeAuto, collaboration.SubtaskMergeLeadReview} {
-		for _, grant := range []bool{false, true} {
-			t.Run(string(mode)+map[bool]string{false: "/manual", true: "/auto"}[grant], func(t *testing.T) {
-				m, in, card := startupPolicyFixture(t)
-				enableMergeModeClosureFixture(t, m)
-				req := collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: in.Caller, OperationID: card.ID, Version: card.Version, DeliveryMode: "code", TargetBranch: "main", Integration: card.Selection.Integration, SubtaskMergeMode: mode, MergeFinal: &grant}
-				_, launchErr := m.controlCollaborationStartup(t.Context(), req, "startup-confirm")
-				m.mu.Lock()
-				saved, err := m.readCollaborationStartupLocked(card.ID)
-				m.mu.Unlock()
-				if err != nil || saved.Selection.CodePolicy == nil || saved.Preflight == nil {
-					t.Fatal(err, launchErr)
+	// TestCodeMergeModeFinalVerificationAndAdmission covers the full policy
+	// matrix. Exercise both confirmation values against the opposite subtask
+	// default so deriving the final grant from the mode cannot pass.
+	for _, tc := range []struct {
+		mode  collaboration.SubtaskMergeMode
+		grant bool
+	}{
+		{collaboration.SubtaskMergeAuto, false},
+		{collaboration.SubtaskMergeLeadReview, true},
+	} {
+		mode, grant := tc.mode, tc.grant
+		t.Run(string(mode)+map[bool]string{false: "/manual", true: "/auto"}[grant], func(t *testing.T) {
+			m, in, card := startupPolicyFixture(t)
+			enableMergeModeClosureFixture(t, m)
+			req := collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: in.Caller, OperationID: card.ID, Version: card.Version, DeliveryMode: "code", TargetBranch: "main", Integration: card.Selection.Integration, SubtaskMergeMode: mode, MergeFinal: &grant}
+			_, launchErr := m.controlCollaborationStartup(t.Context(), req, "startup-confirm")
+			m.mu.Lock()
+			saved, err := m.readCollaborationStartupLocked(card.ID)
+			m.mu.Unlock()
+			if err != nil || saved.Status != "accepted" && saved.Status != "completed" || saved.Selection.CodePolicy == nil || saved.Preflight == nil {
+				t.Fatal(err, launchErr)
+			}
+			p, summary := saved.Selection.CodePolicy, saved.Preflight.Summary
+			if p.SubtaskMergeMode != mode || p.Authorization.MergeFinal != grant || summary.SubtaskMergeMode != mode || summary.FinalAuthorizationRequired == grant || !summary.FinalIndependentVerification {
+				t.Fatal(p, summary)
+			}
+			if saved.Status == "accepted" {
+				req.Version = saved.Version
+				opposite := !grant
+				req.MergeFinal = &opposite
+				if _, err := m.controlCollaborationStartup(t.Context(), req, "startup-confirm"); !errors.Is(err, ErrConflict) {
+					t.Fatal("changed frozen authorization", err)
 				}
-				p, summary := saved.Selection.CodePolicy, saved.Preflight.Summary
-				if p.SubtaskMergeMode != mode || p.Authorization.MergeFinal != grant || summary.FinalAuthorizationRequired == grant || !summary.FinalIndependentVerification {
-					t.Fatal(p, summary)
-				}
-				if saved.Status == "accepted" {
-					req.Version = saved.Version
-					opposite := !grant
-					req.MergeFinal = &opposite
-					if _, err := m.controlCollaborationStartup(t.Context(), req, "startup-confirm"); !errors.Is(err, ErrConflict) {
-						t.Fatal("changed frozen authorization", err)
-					}
-				}
-			})
-		}
+			}
+		})
 	}
 }
 

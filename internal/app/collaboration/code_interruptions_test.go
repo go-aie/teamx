@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
@@ -84,72 +85,93 @@ func TestCodeAdvancePublicationInspection(t *testing.T) {
 	}
 }
 
+// Block the actual review read on a channel so the clock can advance while
+// both the refresh and the caller are waiting. Run inside synctest.Test.
+func duringReviewRefresh(t *testing.T, r *Runner, v *independentReviews, mode string, apply func(context.Context) error) error {
+	t.Helper()
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	v.onRead = sync.OnceFunc(func() { <-release })
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = r.refreshCodeReview(t.Context())
+	}()
+	synctest.Wait()
+	if !r.refreshingReview {
+		t.Fatal("refresh did not start")
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	start := time.Now()
+	go func() { result <- apply(ctx) }()
+	synctest.Wait()
+	if r.reviewWaiters != 1 {
+		t.Fatal("caller did not wait for refresh")
+	}
+	r.mu.Lock()
+	switch mode {
+	case "revision":
+		r.record.Revision++
+	case "pause":
+		r.record.Paused = true
+		r.record.ControlRevision++
+	case "gate":
+		v.allowed.Store(false)
+	case "cancel":
+		cancel()
+	}
+	r.mu.Unlock()
+	if mode != "timeout" && mode != "cancel" {
+		unblock()
+	}
+	err := <-result
+	if mode == "timeout" && time.Since(start) != codeRefreshLimit {
+		t.Fatal("unexpected refresh wait", time.Since(start))
+	}
+	unblock()
+	<-done
+	if r.reviewWaiters != 0 {
+		t.Fatal("waiter leaked")
+	}
+	return err
+}
+
 func TestReviewedAcceptanceWaitsForRefresh(t *testing.T) {
 	for _, mode := range []string{"save", "revision", "pause", "cancel", "timeout"} {
 		t.Run(mode, func(t *testing.T) {
-			h, _, v := codeAcceptanceFixture(t)
-			acceptCodeFixture(t, h, "ready", "ready_for_review")
-			submitCodeFixture(t, h, "submit", "ready")
-			r := h.r
-			a := codeAcceptance(h, "accepted")
-			rev := r.Snapshot().Revision
-			v.mu.Lock()
-			done := make(chan error, 1)
-			go func() { done <- r.refreshCodeReview(t.Context()) }()
-			wait := func(check func() bool) {
-				deadline := time.Now().Add(3 * time.Second)
-				for time.Now().Before(deadline) {
-					r.mu.Lock()
-					ok := check()
-					r.mu.Unlock()
-					if ok {
-						return
+			synctest.Test(t, func(t *testing.T) {
+				h, _, v := codeAcceptanceFixture(t)
+				acceptCodeFixture(t, h, "ready", "ready_for_review")
+				submitCodeFixture(t, h, "submit", "ready")
+				r := h.r
+				a := codeAcceptance(h, "accepted")
+				rev := r.Snapshot().Revision
+				accept := func(ctx context.Context) error {
+					err := r.Accept(ctx, "verdict", codeReviewer(h), rev, a)
+					if mode == "timeout" && r.Snapshot().AcceptanceRetryID() != "verdict" {
+						t.Error("missing retry ID before the refresh finished")
 					}
-					time.Sleep(time.Millisecond)
+					return err
 				}
-				v.mu.Unlock()
-				t.Fatal("wait did not start")
-			}
-			wait(func() bool { return r.refreshingReview })
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			accept := func() error { return r.Accept(ctx, "verdict", codeReviewer(h), rev, a) }
-			result := make(chan error, 1)
-			go func() { result <- accept() }()
-			wait(func() bool { return r.reviewWaiters == 1 })
-			r.mu.Lock()
-			switch mode {
-			case "revision":
-				r.record.Revision++
-			case "pause":
-				r.record.Paused = true
-				r.record.ControlRevision++
-			case "cancel":
-				cancel()
-			}
-			r.mu.Unlock()
-			if mode == "timeout" {
-				err := <-result
-				var d *Diagnostic
-				if !errors.As(err, &d) || d.Outcome != "not_applied" || d.Reason != ReasonOperationPending || r.Snapshot().AcceptanceRetryID() != "verdict" {
-					v.mu.Unlock()
-					t.Fatal(err)
+				err := duringReviewRefresh(t, r, v, mode, accept)
+				if mode == "save" {
+					if err != nil || accept(t.Context()) != nil || len(r.Snapshot().Acceptances) != 2 {
+						t.Fatal(err)
+					}
+				} else if err == nil || len(r.Snapshot().Acceptances) != 1 {
+					t.Fatal("stale verdict saved")
 				}
-				result <- err
-			}
-			v.mu.Unlock()
-			<-done
-			err := <-result
-			if mode == "save" {
-				if err != nil || accept() != nil || len(r.Snapshot().Acceptances) != 2 {
-					t.Fatal(err)
+				if mode == "timeout" {
+					var d *Diagnostic
+					if !errors.As(err, &d) || d.Outcome != "not_applied" || d.Reason != ReasonOperationPending || d.OperationID != "verdict" {
+						t.Fatal(err)
+					}
 				}
-			} else if err == nil || len(r.Snapshot().Acceptances) != 1 {
-				t.Fatal("stale verdict saved")
-			}
-			if r.reviewWaiters != 0 {
-				t.Fatal("waiter leaked")
-			}
+			})
 		})
 	}
 }
@@ -273,84 +295,31 @@ func TestCodeAdvanceTechnicalRequestBusyLimit(t *testing.T) {
 func TestReviewedMergeWaitsForRefresh(t *testing.T) {
 	for _, mode := range []string{"merge", "revision", "pause", "cancel", "gate", "timeout"} {
 		t.Run(mode, func(t *testing.T) {
-			h, v, input := mergeFixture(t)
-			r := h.r
-			by, rev := codeReviewer(h), r.Snapshot().Revision
-			entered, release := make(chan struct{}), make(chan struct{})
-			unblock := sync.OnceFunc(func() { close(release) })
-			defer unblock()
-			v.onRead = sync.OnceFunc(func() { close(entered); <-release })
-			done := make(chan error, 1)
-			go func() { done <- r.refreshCodeReview(t.Context()) }()
-			select {
-			case <-entered:
-			case err := <-done:
-				t.Fatal("refresh did not start", err)
-			case <-time.After(3 * time.Second):
-				t.Fatal("refresh timeout")
-			}
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			merge := func() error { return r.Merge(ctx, "original", by, rev, input) }
-			result := make(chan error, 1)
-			go func() { result <- merge() }()
-			for deadline := time.Now().Add(3 * time.Second); ; {
-				r.mu.Lock()
-				waiting := r.reviewWaiters == 1
-				r.mu.Unlock()
-				if waiting {
-					break
+			synctest.Test(t, func(t *testing.T) {
+				h, v, input := mergeFixture(t)
+				r := h.r
+				by, rev := codeReviewer(h), r.Snapshot().Revision
+				merge := func(ctx context.Context) error { return r.Merge(ctx, "original", by, rev, input) }
+				err := duringReviewRefresh(t, r, v.independentReviews, mode, merge)
+				if mode == "merge" {
+					if err != nil || merge(t.Context()) != nil || v.writes.Load() != 1 || r.Snapshot().appliedMerge() == nil {
+						t.Fatal("expected exactly one applied merge", err, v.writes.Load())
+					}
+					return
 				}
-				select {
-				case err := <-result:
-					t.Fatal("merge returned during refresh", err)
-				default:
+				if err == nil || v.writes.Load() != 0 || len(r.Snapshot().CodeMerges) != 0 {
+					t.Fatal("unexpected merge admission", err)
 				}
-				if time.Now().After(deadline) {
-					t.Fatal("merge did not wait")
-				}
-				time.Sleep(time.Millisecond)
-			}
-			r.mu.Lock()
-			switch mode {
-			case "revision":
-				r.record.Revision++
-			case "pause":
-				r.record.Paused = true
-				r.record.ControlRevision++
-			case "gate":
-				v.allowed.Store(false)
-			case "cancel":
-				cancel()
-			}
-			r.mu.Unlock()
-			if mode != "timeout" && mode != "cancel" {
-				unblock()
-			}
-			err := <-result
-			unblock()
-			<-done
-			if r.reviewWaiters != 0 {
-				t.Fatal("waiter leaked")
-			}
-			if mode == "merge" {
-				if err != nil || merge() != nil || v.writes.Load() != 1 || r.Snapshot().appliedMerge() == nil {
-					t.Fatal("expected exactly one applied merge", err, v.writes.Load())
-				}
-				return
-			}
-			if err == nil || v.writes.Load() != 0 || len(r.Snapshot().CodeMerges) != 0 {
-				t.Fatal("unexpected merge admission", err)
-			}
-			if mode == "cancel" && !errors.Is(err, context.Canceled) {
-				t.Fatal(err)
-			}
-			if mode == "timeout" {
-				var d *Diagnostic
-				if !errors.As(err, &d) || d.Reason != ReasonOperationPending || d.Outcome != "not_applied" || d.OperationID != "original" {
+				if mode == "cancel" && !errors.Is(err, context.Canceled) {
 					t.Fatal(err)
 				}
-			}
+				if mode == "timeout" {
+					var d *Diagnostic
+					if !errors.As(err, &d) || d.Reason != ReasonOperationPending || d.Outcome != "not_applied" || d.OperationID != "original" {
+						t.Fatal(err)
+					}
+				}
+			})
 		})
 	}
 }

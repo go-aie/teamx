@@ -141,13 +141,19 @@ func collaborationCodeInputFixtureVersion(t *testing.T, version int) (*roomManag
 // Prepare real Room/member identities and the journal without starting an
 // execution. Code tests use the default local workspace; native Scion clone
 // and legacy task execution remain covered by their own fixtures.
-func prepareCodeRoomFixture(t *testing.T) (*roomManager, managedRoomConfig, collaboration.Assignment) {
+func prepareCodeRoomMembers(t *testing.T) (*roomManager, roomSummary, collaboration.Assignment, string) {
 	t.Helper()
-	m, create, _ := collaborationMembersFixture(t)
+	m, create, dir := collaborationMembersFixture(t)
 	room := createCollaborationRoom(t, m, create)
 	prepare := collaborationMemberTestRequest(m, room, "prepare-execution")
 	prepare.Task, prepare.Preset, prepare.ExpectedRevision = create.Integration, "developer", 1
 	view := collaborationMemberOperation(t, m, "prepare", prepare)
+	return m, room, view.Assignments[0], dir
+}
+
+func prepareCodeRoomFixture(t *testing.T) (*roomManager, managedRoomConfig, collaboration.Assignment) {
+	t.Helper()
+	m, room, assignment, _ := prepareCodeRoomMembers(t)
 	m.mu.Lock()
 	entry, err := m.workspaceRoom(room.RoomIdentity)
 	var c managedRoomConfig
@@ -158,7 +164,7 @@ func prepareCodeRoomFixture(t *testing.T) (*roomManager, managedRoomConfig, coll
 	if err != nil {
 		t.Fatal(err)
 	}
-	return m, c, view.Assignments[0]
+	return m, c, assignment
 }
 
 // The final config and Runner are fixed before the service and its actors
