@@ -42,6 +42,11 @@ function checkSmoke(report, receipt, sourceRoot) {
 
 // No code from the archive is executed until its identity has been checked.
 export function inspectCandidate(directory, target, profile, commit, version, sourceRoot = root) {
+  return withInspectedCandidate(directory, target, profile, commit, version, sourceRoot, receipt => receipt);
+}
+
+// The bundle is valid only during the synchronous callback. Keep paths out of the receipt.
+export function withInspectedCandidate(directory, target, profile, commit, version, sourceRoot, read) {
   must(/^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(version), 'Invalid candidate version');
   must(/^[a-f0-9]{40}$/.test(commit), 'Expected a full candidate source commit');
   must(/^(darwin|linux)-(arm64|amd64)$/.test(target) && profileNames.includes(profile), 'Invalid candidate target/profile');
@@ -97,7 +102,7 @@ export function inspectCandidate(directory, target, profile, commit, version, so
       archive_sha256: archiveHash, build_report_sha256: digest(p.join(directory, name + '-report.json')),
       security_report_sha256: digest(p.join(directory, name + '-security.json')), security, manifest };
     checkSmoke(json(p.join(directory, name + '-report.json')), receipt, sourceRoot);
-    return receipt;
+    return read(receipt, bundle);
   } finally { fs.rmSync(temp, { recursive: true, force: true }); }
 }
 

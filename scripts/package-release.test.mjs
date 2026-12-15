@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { hash, inventory, json, run, writeJSON } from './package-lib.mjs';
 import { assertReleaseSource, releaseBatch } from './package-release-source.mjs';
-import { checkVerification, inspectCandidate, releasePlan, verificationReport } from './package-release.mjs';
+import { checkVerification, inspectCandidate, releasePlan, verificationReport, withInspectedCandidate } from './package-release.mjs';
 import { machOFiles, signBundle, signingPolicy } from './package-signing.mjs';
 
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
@@ -116,6 +116,27 @@ test('release archive identity binds immutable bytes, signing and verifier', t =
   assert.deepEqual(report.checks, { archive_identity: 'passed', build_smoke: 'passed', download_smoke: 'passed' });
   f.manifest.source.dirty = true; f.archive();
   assert.throws(f.inspect, /source\/tag\/target\/profile\/channel mismatch/);
+});
+
+test('only a fully inspected bundle is available during the callback and cleanup survives errors', t => {
+  const f = fixture(t), expected = f.inspect();
+  const read = fn => withInspectedCandidate(f.directory, target, 'core', commit, version, f.source, fn);
+  let temp;
+  function check(receipt, bundle) {
+    temp = p.dirname(bundle);
+    assert.deepEqual(receipt, expected);
+    assert.deepEqual(json(p.join(bundle, 'manifest.json')), receipt.manifest);
+  }
+  read(check);
+  assert.equal(fs.existsSync(temp), false);
+  assert.throws(() => read((receipt, bundle) => {
+    check(receipt, bundle);
+    throw Error('material read failed');
+  }), /material read failed/);
+  assert.equal(fs.existsSync(temp), false);
+  const report = p.join(f.directory, f.name + '-report.json');
+  writeJSON(report, { ...json(report), status: 'failed' });
+  assert.throws(() => read(() => assert.fail('invalid bundle exposed')), /smoke/i);
 });
 
 test('build timing sidecar is optional and cannot admit unrelated candidate files', t => {

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import * as fs from 'node:fs';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import * as os from 'node:os';
 import * as p from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +17,7 @@ const version = 'v0.0.0';
 const digest = file => hash(fs.readFileSync(file));
 // Tiny synthetic archives exercise the release protocol. They contain no
 // runtime and do not establish real platform, model, browser or Git acceptance.
-function fixture(t, { notes = "## What's Changed\n\nA synthetic release.\n\n---\n\n## 更新内容\n\n测试发行说明。\n" } = {}) {
+function fixture(t, { omit, notes = "## What's Changed\n\nA synthetic release.\n\n---\n\n## 更新内容\n\n测试发行说明。\n" } = {}) {
   const temp = fs.mkdtempSync(p.join(os.tmpdir(), 'teamx-publish-test-'));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const source = p.join(temp, 'source'), candidates = p.join(temp, 'candidates'), verifications = p.join(temp, 'verifications');
@@ -49,6 +50,12 @@ function fixture(t, { notes = "## What's Changed\n\nA synthetic release.\n\n---\
     fs.copyFileSync(p.join(source, 'LICENSE'), p.join(bundle, 'LICENSE'));
     fs.copyFileSync(p.join(source, 'docs/installation.zh.md'), p.join(bundle, 'README.zh.md'));
     fs.writeFileSync(p.join(bundle, 'THIRD_PARTY_NOTICES/NOTICE'), 'Synthetic dependency notice');
+    if (!rows.length) {
+      const gitSource = p.join(bundle, 'THIRD_PARTY_NOTICES/git-source');
+      fs.mkdirSync(gitSource);
+      fs.writeFileSync(p.join(gitSource, 'source.txt'), 'Bundle only');
+      if (omit) fs.rmSync(p.join(bundle, omit), { recursive: true });
+    }
     const signing = signingPolicy(row.target), input = { path: 'packaging/dsh/package.json', sha256: digest(p.join(source, 'packaging/dsh/package.json')) };
     const manifest = { version, channel: 'release', target: row.target, profile: row.profile,
       source: { commit, dirty: false, build_inputs: [input], packaging_inputs: [input] },
@@ -155,6 +162,33 @@ test('full matrix assembles original bytes, installer, notices and CI reports wi
   assert.ok(!notices.includes('git-source'));
 });
 
+test('valid candidates missing release materials cannot produce assets', t => {
+  for (const omit of ['LICENSE', 'README.zh.md', 'THIRD_PARTY_NOTICES']) {
+    const f = fixture(t, { omit });
+    assert.throws(f.assemble, error => error.code === 'ENOENT' && p.basename(error.path) === omit);
+    assert.equal(fs.existsSync(f.output), false);
+  }
+});
+
+test('assembly rejects archive or checksum replacement during copy and cleans staging', t => {
+  const f = fixture(t), { archive } = f.rows[0].receipt;
+  const copy = fs.copyFileSync;
+  let replace, temporary;
+  const mock = t.mock.method(fs, 'copyFileSync', (source, destination, ...args) => {
+    if (p.basename(source) !== replace) return copy(source, destination, ...args);
+    temporary = p.dirname(p.dirname(destination));
+    fs.writeFileSync(destination, 'replacement');
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  for (const [file, error] of [[archive, /Staged archive digest mismatch/], [archive + '.sha256', /Staged checksum mismatch/]]) {
+    replace = file;
+    assert.throws(f.assemble, error);
+    assert.equal(fs.existsSync(temporary), false);
+    assert.equal(fs.existsSync(f.output), false);
+  }
+});
+
 test('bundle and Release export one installation guide with navigation valid outside the repository', t => {
   const f = fixture(t);
   f.assemble();
@@ -217,7 +251,12 @@ test('missing package, report, wrong attempt or failed smoke prevents aggregatio
   fs.renameSync(row.directory, row.directory + '-other-attempt');
   assert.throws(f.assemble, /Candidate matrix/); assert.equal(fs.existsSync(f.output), false);
   fs.renameSync(row.directory + '-other-attempt', row.directory);
-  for (const change of [{ status: 'incomplete' }, { batch: { run_id: 101, run_attempt: 1 } },
+  const candidate = p.join(row.directory, 'candidate.json');
+  writeJSON(candidate, { ...row.receipt, archive_sha256: '0'.repeat(64) });
+  assert.throws(f.assemble, /Candidate receipt differs/);
+  assert.equal(fs.existsSync(f.output), false);
+  writeJSON(candidate, row.receipt);
+  for (const change of [{ batch: { run_id: 102, run_attempt: 2 } }, { status: 'incomplete' }, { batch: { run_id: 101, run_attempt: 1 } },
     { archive_sha256: '0'.repeat(64) }, { checks: { archive_identity: 'passed' } },
     { version: 'v0.0.1' }, { commit: 'b'.repeat(40) }, { target: 'darwin-arm64' }, { profile: 'core' },
     { build_report_sha256: '0'.repeat(64) }, { security_report_sha256: '0'.repeat(64) }, { verifier_inputs: [] }]) {

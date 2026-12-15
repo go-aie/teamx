@@ -3,8 +3,8 @@ import * as os from 'node:os';
 import * as p from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { extract, hash, json, must, run, writeJSON } from './package-lib.mjs';
-import { checkVerification, inspectCandidate, releasePlan } from './package-release.mjs';
+import { hash, json, must, run, writeJSON } from './package-lib.mjs';
+import { checkVerification, releasePlan, withInspectedCandidate } from './package-release.mjs';
 import { hasDependency } from './package-profiles.mjs';
 import { releaseBatch } from './package-release-source.mjs';
 
@@ -96,41 +96,41 @@ export function assembleRelease(candidates, verifications, context, output, sour
   must(!fs.existsSync(output), 'Release output already exists');
   const temporary = fs.mkdtempSync(p.join(os.tmpdir(), 'teamx-release-stage-'));
   const stage = p.join(temporary, 'assets'), notices = p.join(temporary, 'licenses');
-  fs.mkdirSync(stage); fs.mkdirSync(notices);
   const records = [];
   try {
+    fs.mkdirSync(stage); fs.mkdirSync(notices);
     for (const row of matrix) {
       const dir = p.join(candidates, candidateName(context.version, row, context.run_attempt));
-      const receipt = inspectCandidate(dir, row.target, row.profile, context.commit, context.version, sourceRoot);
-      must(same(json(p.join(dir, 'candidate.json')), receipt), 'Candidate receipt differs at aggregation');
-      const reportDir = p.join(verifications, verificationName(context.version, row, context.run_attempt));
-      must(same(fs.readdirSync(reportDir), ['verification.json']), 'Unexpected CI verification files');
-      const verification = checkVerification(receipt, json(p.join(reportDir, 'verification.json')),
-        { run_id: context.run_id, run_attempt: context.run_attempt }, sourceRoot);
-      const verificationFile = receipt.archive.replace('.tar.gz', '-verification.json');
-      writeJSON(p.join(stage, verificationFile), verification);
-      fs.copyFileSync(p.join(dir, receipt.archive), p.join(stage, receipt.archive));
-      fs.copyFileSync(p.join(dir, receipt.archive + '.sha256'), p.join(stage, receipt.archive + '.sha256'));
-      const extracted = p.join(temporary, 'extracted');
-      extract(p.join(stage, receipt.archive), extracted);
-      const bundle = p.join(extracted, receipt.archive.slice(0, -7));
-      for (const file of ['LICENSE', 'README.zh.md']) must(fs.statSync(p.join(bundle, file)).isFile(), `Missing release material: ${file}`);
-      const thirdParty = p.join(bundle, 'THIRD_PARTY_NOTICES');
-      must(fs.statSync(thirdParty).isDirectory(), 'Missing third-party notices');
-      const licenseDirectory = p.join(notices, `${row.target}-${row.profile}`);
-      fs.mkdirSync(licenseDirectory);
-      fs.copyFileSync(p.join(bundle, 'LICENSE'), p.join(licenseDirectory, 'LICENSE'));
-      // Full Git corresponding sources remain in each original bundle; don't
-      // duplicate their large trees in the combined notice archive.
-      fs.cpSync(thirdParty, p.join(licenseDirectory, 'THIRD_PARTY_NOTICES'), {
-        recursive: true, filter: path => path !== p.join(thirdParty, 'git-source')
+      withInspectedCandidate(dir, row.target, row.profile, context.commit, context.version, sourceRoot, (receipt, bundle) => {
+        must(same(json(p.join(dir, 'candidate.json')), receipt), 'Candidate receipt differs at aggregation');
+        const reportDir = p.join(verifications, verificationName(context.version, row, context.run_attempt));
+        must(same(fs.readdirSync(reportDir), ['verification.json']), 'Unexpected CI verification files');
+        const verification = checkVerification(receipt, json(p.join(reportDir, 'verification.json')),
+          { run_id: context.run_id, run_attempt: context.run_attempt }, sourceRoot);
+        const verificationFile = receipt.archive.replace('.tar.gz', '-verification.json');
+        writeJSON(p.join(stage, verificationFile), verification);
+        fs.copyFileSync(p.join(dir, receipt.archive), p.join(stage, receipt.archive));
+        fs.copyFileSync(p.join(dir, receipt.archive + '.sha256'), p.join(stage, receipt.archive + '.sha256'));
+        must(digest(p.join(stage, receipt.archive)) === receipt.archive_sha256, 'Staged archive digest mismatch');
+        must(fs.readFileSync(p.join(stage, receipt.archive + '.sha256'), 'utf8') ===
+          `${receipt.archive_sha256}  ${receipt.archive}\n`, 'Staged checksum mismatch');
+        for (const file of ['LICENSE', 'README.zh.md']) must(fs.statSync(p.join(bundle, file)).isFile(), `Missing release material: ${file}`);
+        const thirdParty = p.join(bundle, 'THIRD_PARTY_NOTICES');
+        must(fs.statSync(thirdParty).isDirectory(), 'Missing third-party notices');
+        const licenseDirectory = p.join(notices, `${row.target}-${row.profile}`);
+        fs.mkdirSync(licenseDirectory);
+        fs.copyFileSync(p.join(bundle, 'LICENSE'), p.join(licenseDirectory, 'LICENSE'));
+        // Full Git corresponding sources remain in each original bundle; don't
+        // duplicate their large trees in the combined notice archive.
+        fs.cpSync(thirdParty, p.join(licenseDirectory, 'THIRD_PARTY_NOTICES'), {
+          recursive: true, filter: path => path !== p.join(thirdParty, 'git-source')
+        });
+        records.push({ target: row.target, profile: row.profile, archive: receipt.archive,
+          archive_sha256: receipt.archive_sha256, manifest_sha256: verification.manifest_sha256,
+          verification: verificationFile, verification_sha256: digest(p.join(stage, verificationFile)),
+          signing: row.target.startsWith('darwin-') ? receipt.security.signing.mode : 'not_applicable',
+          licenses: `${row.target}-${row.profile}/` });
       });
-      records.push({ target: row.target, profile: row.profile, archive: receipt.archive,
-        archive_sha256: receipt.archive_sha256, manifest_sha256: verification.manifest_sha256,
-        verification: verificationFile, verification_sha256: digest(p.join(stage, verificationFile)),
-        signing: row.target.startsWith('darwin-') ? receipt.security.signing.mode : 'not_applicable',
-        licenses: `${row.target}-${row.profile}/` });
-      fs.rmSync(extracted, { recursive: true, force: true });
     }
     fs.writeFileSync(p.join(notices, 'README.zh.md'), '各目标的许可文本与部署材料见对应目录。full 的完整 Git 对应源码与构建材料保留在原发行归档的 THIRD_PARTY_NOTICES/git-source/ 中；其他依赖的许可也保留在各归档运行时目录。\n');
     run('tar', ['-czf', p.join(stage, 'LICENSES.tar.gz'), '-C', temporary, 'licenses'], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
