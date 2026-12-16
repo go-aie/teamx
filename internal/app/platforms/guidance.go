@@ -331,7 +331,6 @@ func (c *Catalog) ActionGuidance(name, entry, op string, restricted bool) string
 	return out.String()
 }
 
-// GuidanceView is a local deployment projection, never account or action readiness.
 type NotificationSettingsView struct {
 	Label       string `json:"label"`
 	Channel     string `json:"channel"`
@@ -340,7 +339,14 @@ type NotificationSettingsView struct {
 	Config      any    `json:"config"`
 }
 
+// AccountSetup identifies the entry point for a new account. Existing accounts
+// and authorization repairs follow the provider workflow.
+type AccountSetup string
+
+const AccountSetupConnect AccountSetup = "connect"
+
 type GuidanceView struct {
+	AccountSetup         AccountSetup               `json:"account_setup,omitempty"`
 	Authorization        bool                       `json:"authorization,omitempty"`
 	NotificationSettings []NotificationSettingsView `json:"notification_settings,omitempty"`
 	ProfileSettings      *ProfileSettings           `json:"profile_settings,omitempty"`
@@ -369,6 +375,9 @@ func (c *Catalog) GuidanceViews(disabled map[string]string) []GuidanceView {
 			v.ProfileSettings = &s
 		}
 		if v.Allowed {
+			if d.supportsConnect() {
+				v.AccountSetup = AccountSetupConnect
+			}
 			for _, source := range d.Sources {
 				if a := source.Application; a != nil && a.Settings != nil && a.Settings.Polling != nil {
 					p := a.Settings.Polling

@@ -13,6 +13,7 @@ import (
 // Static composition points are independent: a provider can offer platforms,
 // notification sources or tools without implementing the other capabilities.
 type connectionProvider struct {
+	LoginConnect         *platforms.LoginConnect
 	BrowserAuthorization *platforms.BrowserAuthorization
 	OAuthSetup           *platforms.OAuthSetup
 	Profile              platforms.ProfileRuntime
@@ -92,7 +93,7 @@ func (m *roomManager) initPlatform() {
 }
 
 func staticConnectionProvider(c *platforms.Connection) connectionProvider {
-	return connectionProvider{BrowserAuthorization: c.BrowserAuthorization, OAuthSetup: c.OAuthSetup, Authorization: c.Authorization, ValidMemberAccount: c.ValidMemberAccount, Normalize: c.Normalize, LegacyIdentity: c.LegacyIdentity, ValidProfile: c.ValidProfile}
+	return connectionProvider{LoginConnect: c.LoginConnect, BrowserAuthorization: c.BrowserAuthorization, OAuthSetup: c.OAuthSetup, Authorization: c.Authorization, ValidMemberAccount: c.ValidMemberAccount, Normalize: c.Normalize, LegacyIdentity: c.LegacyIdentity, ValidProfile: c.ValidProfile}
 }
 
 func (m *roomManager) bindPlatformConnections() {

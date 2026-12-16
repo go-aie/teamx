@@ -54,8 +54,9 @@ type authSession struct {
 	expires time.Time
 }
 type authentication struct {
-	mu       sync.Mutex
-	sessions map[string]*authSession
+	mu         sync.Mutex
+	sessions   map[string]*authSession
+	connecting int
 }
 
 func newAuthentication() platforms.AuthenticationRuntime {
@@ -169,24 +170,16 @@ func (a *authentication) Authenticate(requestCtx context.Context, h platforms.Au
 	if action == "discover" {
 		parent = requestCtx
 	}
-	ctx, cancel := context.WithTimeout(parent, 65*time.Second)
+	ctx, cancel := context.WithTimeout(parent, loginTimeout)
 	session := &authSession{view: AuthenticationView{SessionID: id, Status: "starting"}, owner: h.Caller.ID, cancel: cancel, done: make(chan struct{}), expires: time.Now().Add(10 * time.Minute)}
 	a.mu.Lock()
-	for key, s := range a.sessions {
-		select {
-		case <-s.done:
-			if time.Now().After(s.expires) {
-				delete(a.sessions, key)
-			}
-		default:
-		}
-	}
+	a.pruneLocked()
 	if a.sessions[id] != nil {
 		a.mu.Unlock()
 		cancel()
 		return nil, registry.ErrConflict
 	}
-	if len(a.sessions) >= 32 {
+	if !a.hasCapacityLocked() {
 		a.mu.Unlock()
 		cancel()
 		return nil, registry.ErrCapacity
@@ -296,3 +289,19 @@ func (a *authentication) Cleanup(e platforms.ConnectionEnvironment, native any, 
 	}
 	return nil
 }
+
+func (a *authentication) pruneLocked() {
+	for key, s := range a.sessions {
+		select {
+		case <-s.done:
+			if time.Now().After(s.expires) {
+				delete(a.sessions, key)
+			}
+		default:
+		}
+	}
+}
+
+const loginTimeout = 65 * time.Second
+
+func (a *authentication) hasCapacityLocked() bool { return len(a.sessions)+a.connecting < 32 }

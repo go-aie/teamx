@@ -8,6 +8,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	builtin "github.com/go-aie/teamx/internal/app/builtinplatforms/scion"
+	"github.com/go-aie/teamx/internal/app/platforms"
 )
 
 func TestPlatformSelectionGuidanceCreationReplayAndRecovery(t *testing.T) {
@@ -87,7 +90,16 @@ func TestPlatformSelectionGuidanceCreationReplayAndRecovery(t *testing.T) {
 }
 
 func TestPlatformConnectUnsupportedProvider(t *testing.T) {
-	m, svc, member, req := connectFixtureWithSource(t, true, "帮我接入 Scion")
+	catalog, err := platforms.NewCatalog(func() platforms.Definition {
+		d := builtin.Definition()
+		d.Connection.LoginConnect = nil
+		return d
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := testManagerWithCatalog(t, t.TempDir(), managerTestProfiles(t), catalog)
+	m, svc, member, req := connectFixtureOnManager(t, m, true, "帮我接入 Scion", 1)
 	client, endpoint := toolPipeServer(t, m)
 	env := cliToolEnv(endpoint, svc, member)
 	for _, provider := range []string{"scion", "unselected"} {

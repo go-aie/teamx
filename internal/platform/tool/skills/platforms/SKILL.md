@@ -25,7 +25,10 @@ is not a setup request. A requested selection card alone changes no settings.
 For combined onboarding:
 
 1. Reuse an unambiguous verified account; use the platform's connection/account
-   flow only for missing access or a real choice.
+   flow only for missing access or a real choice. For new accounts,
+   `platforms list` reports `providers[].account_setup`. Follow the provider
+   configuration guide for `connect` (`platforms connect start`). Only
+   `connected=true` indicates a usable account. A failed list is inconclusive.
 2. Enable notifications through the total switch, preserving saved ranges,
    filters and start. First reception follows the selected provider's defaults
    and prerequisites in its provider configuration guide. Explicit source requests use source/tool customization

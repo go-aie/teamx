@@ -2,34 +2,50 @@
 
 Plain onboarding enables tools and notifications under the original human seq,
 with independent receipts and partial outcomes. First reception requires a
-human-confirmed repository. If missing, finish authorized tool setup, show a
-repository card and end the turn. Never infer a repository from Workspace or
-submit notification enable (short or complete mode) while the card is waiting.
+human-confirmed repository. If missing, finish authorized tool setup and show a
+repository card. Once that card and its Inbox subscription are confirmed,
+acknowledge the reconciled account result before ending this turn. The repository
+choice continues independently. Never infer a repository from Workspace or
+enable notifications while the card is waiting.
 
-Read `platforms list` first. Use a matching verified connection's opaque `id`
-and observed `version`; `scion` is a help/selection filter, not a platform ID.
-False `scion_enabled` means the build lacks the module; login cannot add it.
-Missing CLI dependencies require service repair. Personal and multi-user builds
-share this module; keep each Space's connections private.
+On resumption recover the original connect, selection and member receipts first.
+Match `platforms list` by instance and native account. A failed read is inconclusive.
+Stop if Scion is unavailable or disabled. Missing CLI dependencies need service repair.
+Keep each Space's connections private. Explicit limits override onboarding defaults.
 
-Missing or ambiguous account: use its card:
+- Reuse one matching `connected=true` account by exact opaque ID and observed
+  version. If a connection receipt is explicitly required, add the observed
+  `--platform-id ID --platform-version V` and name to the start example.
+- For several valid matches or an explicit choice, use the account picker below.
+  Selection alone authorizes no login or settings changes. For an invalid target,
+  confirm the intended account and use the same picker's re-login and impact
+  confirmation. Never replace it with a new ID or guess among candidates.
+- With no matching record or an explicit request for a separate connection,
+  use `connect start`. Only add `--origin URL` for a known canonical HTTPS
+  instance. The human fills any missing instance and PAT in the card.
 
 ```sh
-teamx platforms selection start --provider scion --kind account --operation-id PICK_ID --source-seq SEQ --message "请先在下方卡片登录或选择 Scion 账号，完成后我会继续配置。" --notify inbox
+teamx platforms connect start --provider scion --name Scion --operation-id OP_ID --source-seq SEQ --message "请在下方卡片登录 Scion，完成后我会继续配置。" --notify inbox
+teamx platforms selection start --provider scion --kind account --operation-id PICK_ID --source-seq SEQ --message "请在下方卡片确认 Scion 账号。" --notify inbox
 ```
 
-Add `--origin URL` only when known. The card provides protected PAT login/relogin
-and the instance PAT-management link. Direct the human there and end the turn;
-never use placeholder IDs, probe member writes or `platforms connect start`.
-After “登录并继续”, reuse the original card's exact saved account/version and
-Inbox result, including after reload. PATs never enter chat, model args or JSON.
+Use at most one account card per original request. Keep PATs out of chat, model arguments and drafts. Confirm
+the card and subscription, then end the turn without polling. Recover via
+`platforms connect status --source-seq SEQ` or the original operation ID.
+For an earlier account card use `platforms selection status --source-seq SEQ`;
+check the exact saved ID/version and original intent before continuing.
+Never switch flows or IDs to retry. Completed connect proves only the account.
+After checking current intent and actual receipts, acknowledge
+`platforms/connect/OP_ID` with `platforms connect acknowledge --operation-id OP_ID
+--result-version V` using its own `result_version`. Confirm `handled_version`.
+For account-only requests report the connection and stop. A later
+`selection acknowledge` covers only that selection.
 
 Read `member get --platform-id ID` for `scion_notifications`, subscription/version,
 baseline and tool binding. `binding_revision=0` with `tool_enabled=false` requires
 the complete tool example below and its own TOOL_STEP_ID, not short restore.
 A completed save needs no restore. On continuation, recover `member status
---source-seq SEQ` and skip completed steps. The card ID identifies a selection,
-not a member receipt. Existing bindings use the short switch; other providers'
+--source-seq SEQ` and skip completed steps. Each member step has its own receipt. Existing bindings use the short switch; other providers'
 action flags do not apply. Saved grants do not prove a native call succeeded.
 
 Repository cards filter names/descriptions and organization/repository prefixes;

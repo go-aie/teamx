@@ -120,23 +120,7 @@ os.execv(%s,[%s]+args)
 	})
 	server := browserTestServer(t, m, requests.serve(audit.serve(capture)))
 	defer server.Close()
-	m.config.endpoint = server.URL
-	svc, e := startService(m.roomDir(room.RoomID), room.RoomID, serviceConfig{endpoint: server.URL, cliPath: productionFixtureCLI(t), maxTurns: 16, persistentScheduling: true, unifiedInputs: true, updates: m.updates, access: m.config.access, dshTurnTimeout: 3 * time.Minute, dshProfiles: map[string]dshProfile{member.Runner.Profile: profile}}, func(s *service, state RoomSnapshot) error {
-		if e := s.loadMembers(state); e != nil {
-			return e
-		}
-		return s.attachMembers(state)
-	})
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer closeService(t, svc)
-	m.bindPlatformReferences(svc)
-	m.mu.Lock()
-	m.runtimes[room.RoomIdentity] = &roomRuntime{service: svc, status: "ready"}
-	m.catalogChangedLocked()
-	m.mu.Unlock()
-	id := MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID}
+	svc, id, post, wait := startScionRealAssistant(t, m, room, member, profile, server.URL)
 	report["member"] = id
 	defer func() {
 		report["requests"] = requests.snapshot()
@@ -145,30 +129,6 @@ os.execv(%s,[%s]+args)
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
-	turn := uint64(0)
-	wait := func() {
-		t.Helper()
-		s := waitMember(t, ctx, svc.target(id.MembershipID), id, func(s MemberStatus) bool { return !s.Active && s.Agent.TurnNumber > turn })
-		if s.Error != "" || s.Agent.Turn == nil || s.Agent.Turn.Status != "completed" {
-			t.Fatal("real model turn", s.Error, s.Agent.Turn)
-		}
-		turn = s.Agent.TurnNumber
-	}
-	post := func(text string) PostReceipt {
-		t.Helper()
-		key, _ := newOpaqueID()
-		p, e := svc.room.Call[PostReceipt](ctx, PostMessage{RoomIdentity: room.RoomIdentity, Caller: humanCaller, ClientMessageID: key, Text: text})
-		if e != nil {
-			t.Fatal(e)
-		}
-		if turn == 0 {
-			if _, e = svc.control(ctx, apiRequest{AgentID: id.AgentID, MembershipID: id.MembershipID}, "run"); e != nil {
-				t.Fatal(e)
-			}
-		}
-		wait()
-		return p
-	}
 	browser := func(mode, operation, platformID string) {
 		t.Helper()
 		input, _ := json.Marshal(map[string]any{"room_id": room.RoomID, "room_instance": room.RoomInstance, "mode": mode, "operation_id": operation, "platform_id": platformID})
@@ -292,4 +252,52 @@ os.execv(%s,[%s]+args)
 		t.Fatal("no settled Scion input page", inputState)
 	}
 	report["status"] = "passed"
+}
+
+func startScionRealAssistant(t *testing.T, m *roomManager, room roomSummary, member MemberState, profile dshProfile, endpoint string) (*service, MemberIdentity, func(string) PostReceipt, func()) {
+	t.Helper()
+	m.config.endpoint = endpoint
+	svc, e := startService(m.roomDir(room.RoomID), room.RoomID, serviceConfig{endpoint: endpoint, cliPath: productionFixtureCLI(t), maxTurns: 16, persistentScheduling: true, unifiedInputs: true, updates: m.updates, access: m.config.access, dshTurnTimeout: 3 * time.Minute, dshProfiles: map[string]dshProfile{member.Runner.Profile: profile}}, func(s *service, state RoomSnapshot) error {
+		if e := s.loadMembers(state); e != nil {
+			return e
+		}
+		return s.attachMembers(state)
+	})
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { closeService(t, svc) })
+	m.bindPlatformReferences(svc)
+	m.mu.Lock()
+	m.runtimes[room.RoomIdentity] = &roomRuntime{service: svc, status: "ready"}
+	m.catalogChangedLocked()
+	m.mu.Unlock()
+	id := MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID}
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
+	t.Cleanup(cancel)
+	turn := uint64(0)
+	wait := func() {
+		t.Helper()
+		s := waitMember(t, ctx, svc.target(id.MembershipID), id, func(s MemberStatus) bool { return !s.Active && s.Agent.TurnNumber > turn })
+		if s.Error != "" || s.Agent.Turn == nil || s.Agent.Turn.Status != "completed" {
+			t.Fatal("real model turn", s.Error, s.Agent.Turn)
+		}
+		turn = s.Agent.TurnNumber
+	}
+	post := func(text string) PostReceipt {
+		t.Helper()
+		key, _ := newOpaqueID()
+		p, e := svc.room.Call[PostReceipt](ctx, PostMessage{RoomIdentity: room.RoomIdentity, Caller: humanCaller, ClientMessageID: key, Text: text})
+		if e != nil {
+			t.Fatal(e)
+		}
+		if turn == 0 {
+			if _, e := svc.control(ctx, apiRequest{AgentID: id.AgentID, MembershipID: id.MembershipID}, "run"); e != nil {
+				t.Fatal(e)
+			}
+		}
+		wait()
+		return p
+	}
+	return svc, id, post, wait
 }

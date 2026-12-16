@@ -13,6 +13,7 @@ import (
 	gitlabextension "github.com/go-aie/teamx/builtin/platforms/gitlab"
 	scionextension "github.com/go-aie/teamx/builtin/platforms/scion"
 	"github.com/go-aie/teamx/extension"
+	scionbuiltin "github.com/go-aie/teamx/internal/app/builtinplatforms/scion"
 	"github.com/go-aie/teamx/internal/app/extensions"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform/gitlaboauth"
@@ -172,13 +173,17 @@ func TestPlatformCapabilitiesSharedByUIAgentListAndUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	onlyScion, err := platforms.NewCatalog(scionbuiltin.Definition)
+	if err != nil {
+		t.Fatal(err)
+	}
 	full := m.platformCatalog
 	for _, tc := range []struct {
 		name     string
 		catalog  *platforms.Catalog
 		disabled bool
 		count    int
-	}{{"full", full, false, 4}, {"without-lark", selected, false, 2}, {"disabled", selected, true, 2}, {"empty", empty, false, 0}} {
+	}{{"full", full, false, 4}, {"scion", onlyScion, false, 1}, {"without-lark", selected, false, 2}, {"disabled", selected, true, 2}, {"empty", empty, false, 0}} {
 		t.Run(tc.name, func(t *testing.T) {
 			m.mu.Lock()
 			m.platformCatalog = tc.catalog
@@ -225,9 +230,13 @@ func TestPlatformCapabilitiesSharedByUIAgentListAndUsage(t *testing.T) {
 			if err := runUsageSkillCLI(t.Context(), []string{"usage"}, &out, env); err != nil {
 				t.Fatal(err)
 			}
-			for _, v := range expected {
-				if !strings.Contains(out.String(), v.Summary) {
-					t.Fatal("usage missing summary", out.String())
+			for _, v := range list.Providers {
+				want, status := platforms.AccountSetup("connect"), "new account: platforms connect start"
+				if tc.disabled && v.Provider == "gitlab" {
+					want, status = "", "unavailable"
+				}
+				if v.AccountSetup != want || !strings.Contains(out.String(), v.Summary+" ["+status) {
+					t.Fatal("account setup mismatch", v, out.String())
 				}
 			}
 			if tc.name != "full" && (strings.Contains(out.String(), "飞书") || strings.Contains(out.String(), "Gmail")) {

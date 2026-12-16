@@ -19,7 +19,7 @@ export function createConnectionCard({env,actions,scope,conversationUI,spec},op)
   cancel.addEventListener("click",()=>actions.cancelConnection(card.op));
   link.addEventListener("click",event=>{
     event.preventDefault();
-    if(!scope.busy(card.op.operation_id))void spec.authorize(card);
+    if(!scope.busy(card.op.operation_id))void spec.authorize?.(card);
   });
   card.element=el;card.focus=()=>status.focus();
   card.update=view=>{card.op=view.data;spec.update(card,card.op);renderResult({document,conversationUI},card,card.op,spec.result);};
@@ -40,7 +40,7 @@ export function updateConnectionCard({scope,spec},card,op) {
   const stepName=step=>({pending:"待完成",applied:"已完成",reused:"已复用",connected:"已保存",failed:"失败",unknown:"未确认"}[step.status] || "未确认");
   card.steps.textContent=`应用${stepName(op.application)} · 账号授权${stepName(op.authorization)} · 连接${stepName(op.connection)}`;
   card.account.hidden=!op.account_id;card.account.textContent=op.account_id ? `已核验账号：${op.account_id}` : "";
-  card.hint.textContent=!op.target_available ? "原 Agent 已移除或替换。可取消剩余操作，或通过完整设置查看连接。" : success ? "连接已保存。可发消息请 Agent 继续。" : terminal ? (op.error_code==="service_restarted" ? "服务已重启，请在完整设置中核对已发生的配置和授权。" : "已完成的应用配置和授权会保留，可请 Agent 核对进度，或进入完整设置处理。") : "请完成应用配置和账号授权；可能需要分两次操作。完成后可发消息请 Agent 继续。";
+  card.hint.textContent=!op.target_available ? "原 Agent 已移除或替换。可取消剩余操作，或通过完整设置查看连接。" : success ? "连接已保存。可发消息请 Agent 继续。" : terminal ? spec.failureHint || (op.error_code==="service_restarted" ? "服务已重启，请在完整设置中核对已发生的配置和授权。" : "已完成的应用配置和授权会保留，可请 Agent 核对进度，或进入完整设置处理。") : "请完成应用配置和账号授权；可能需要分两次操作。完成后可发消息请 Agent 继续。";
   const continuation=op.continuation;
   if(op.target_available && continuation && (continuation.mode==="inbox" || continuation.state==="handled" || continuation.state==="page_only")) {
     const reasons={member_paused:"Agent 已暂停",member_failed:"上次回合失败，需恢复处理",inbox_admission_blocked:"前方通知的来源核验受阻",budget_exhausted:"Agent 执行预算已用完",backend_blocked:"Agent Session 需要恢复",checkpoint_failed:"Agent 检查点需要恢复",session_rotating:"助理正在切换会话",session_recovering:"助理正在恢复",target_unavailable:"Agent 暂不可用",target_changed:"原 Agent 已移除或替换",inbox_capacity:"Inbox 容量不足",inbox_busy:"Inbox 正忙",inbox_delivery_unconfirmed:"交付结果待核实"};

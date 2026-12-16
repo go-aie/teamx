@@ -32,6 +32,10 @@ func connectFixtureWithSource(t *testing.T, unified bool, text string) (*roomMan
 func connectFixtureWithMembers(t *testing.T, unified bool, text string, count int) (*roomManager, *service, MemberState, platformConnectRequest) {
 	t.Helper()
 	m := testManager(t, t.TempDir(), managerTestProfiles(t))
+	return connectFixtureOnManager(t, m, unified, text, count)
+}
+func connectFixtureOnManager(t *testing.T, m *roomManager, unified bool, text string, count int) (*roomManager, *service, MemberState, platformConnectRequest) {
+	t.Helper()
 	m.config.unifiedInputs = unified
 	r := managerCreateWithMembers(t, m, "connect", count)
 	_, snap := readManagedRoom(t, m, r)

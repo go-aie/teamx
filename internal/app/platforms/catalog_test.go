@@ -37,6 +37,11 @@ func TestOptionalCapabilitiesRemainIndependent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, v := range catalog.GuidanceViews(nil) {
+		if v.Provider == "gitlab" && v.AccountSetup != "" {
+			t.Fatal("notification source advertised account setup", v)
+		}
+	}
 	d, ok := catalog.Types().LookupType("gitlab")
 	if !ok || d.ToolType != "" || len(d.NotificationChannels) != 1 {
 		t.Fatal(d)
@@ -50,6 +55,33 @@ func TestOptionalCapabilitiesRemainIndependent(t *testing.T) {
 	tools := catalog.Tools(func(name, _ string) string { return name })
 	if len(tools) != 1 || tools[0].Provider != "scion" {
 		t.Fatal(tools)
+	}
+}
+
+func TestScionConnectOptIn(t *testing.T) {
+	d := scionplatform.Definition()
+	d.Connection.LoginConnect = nil
+	factory := func() platforms.Definition { return d }
+	c, err := platforms.NewCatalog(factory)
+	if err != nil || c.SupportsConnect("scion") || c.GuidanceViews(nil)[0].AccountSetup != "" {
+		t.Fatal("settings login implied conversation support", err)
+	}
+	d = scionplatform.Definition()
+	c, err = platforms.NewCatalog(factory, larkplatform.Definition)
+	if err != nil || !c.SupportsConnect("scion") {
+		t.Fatal("missing conversation support", err)
+	}
+	if v := c.GuidanceViews(map[string]string{"scion": "disabled"})[0]; v.AccountSetup != "" || v.Onboarding != nil || v.Allowed {
+		t.Fatal("disabled provider advertised login", v)
+	}
+	d.Connection.LoginConnect.Settle = nil
+	if _, err := platforms.NewCatalog(factory); err == nil || c.Definitions()[0].Connection.LoginConnect.Settle == nil {
+		t.Fatal("incomplete declaration or mutable catalog")
+	}
+	d = scionplatform.Definition()
+	d.Connection.BrowserAuthorization = gitlabplatform.Definition().Connection.BrowserAuthorization
+	if _, err := platforms.NewCatalog(factory); err == nil {
+		t.Fatal("conflicting connect declarations")
 	}
 }
 

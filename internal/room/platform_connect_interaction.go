@@ -94,11 +94,26 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 		return
 	}
 	var req platformConnectInteractionRequest
+	var login struct {
+		ServiceInfo
+		Caller      Caller `json:"caller"`
+		OperationID string `json:"operation_id"`
+		Version     uint64 `json:"version"`
+		Origin      string `json:"origin,omitempty"`
+		PAT         string `json:"pat"`
+	}
+	var body any = &req
+	if r.URL.Path == "/v1/platforms/interactions/login" {
+		body = &login
+	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 48<<10))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF {
+	if dec.Decode(body) != nil || dec.Decode(new(any)) != io.EOF {
 		writeAPIError(w, ErrRequest)
 		return
+	}
+	if body == &login {
+		req.ServiceInfo, req.Caller, req.OperationID, req.Version = login.ServiceInfo, login.Caller, login.OperationID, login.Version
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -220,7 +235,7 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 		}{operations, views, selectionViews, startups})
 		return
 	}
-	if (action != "cancel" && action != "authorize" && action != "configure" && action != "native-application" && action != "native-authorize" && action != "native-stop") || req.Version == 0 {
+	if (action != "login" && action != "cancel" && action != "authorize" && action != "configure" && action != "native-application" && action != "native-authorize" && action != "native-stop") || req.Version == 0 {
 		writeAPIError(w, ErrRequest)
 		return
 	}
@@ -243,6 +258,25 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 	}
 	if action != "configure" && req.Origin != "" || action != "authorize" && (req.ApplicationID != "" || req.ClientImportID != "") {
 		writeAPIError(w, ErrRequest)
+		return
+	}
+	if action == "login" {
+		if !available(op) || m.platformMemberChanges[op.MemberIdentity] {
+			writeAPIError(w, ErrIdentity)
+			return
+		}
+		op, err = m.submitLoginLocked(op, login.Origin, login.PAT)
+		login.PAT = ""
+		if err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		view, err := m.platformConnectInteractionLocked(op, true)
+		if err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(view)
 		return
 	}
 	if action == "native-application" || action == "native-authorize" || action == "native-stop" {

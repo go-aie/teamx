@@ -73,7 +73,7 @@ func Discover(ctx context.Context, root, origin string, execution tool.Definitio
 		return result, failure("capacity")
 	}
 	for _, entry := range entries {
-		if _, e := os.Lstat(filepath.Join(parent, entry.Name(), ".login-pending")); e == nil {
+		if _, e := os.Lstat(filepath.Join(parent, entry.Name(), ".login-pending")); !os.IsNotExist(e) {
 			continue
 		}
 		if !tool.OpaqueID(entry.Name()) {
@@ -83,6 +83,10 @@ func Discover(ctx context.Context, root, origin string, execution tool.Definitio
 		validation := VerifyProfile(ctx, root, origin, p, execution)
 		if ctx.Err() != nil {
 			return result, failure("timeout")
+		}
+		// A concurrent login may have created its marker after ReadDir.
+		if _, e := os.Lstat(filepath.Join(parent, entry.Name(), ".login-pending")); !os.IsNotExist(e) {
+			continue
 		}
 		if validation.Status == "valid" {
 			result.Profiles = append(result.Profiles, ProfileOption{Profile: p.Profile, Username: validation.Username})
@@ -103,6 +107,18 @@ func Discover(ctx context.Context, root, origin string, execution tool.Definitio
 // to the pinned CLI. A failed or cancelled login removes only its own new dir.
 // The PAT exists only in memory/stdin and the CLI-owned private credential file.
 func Login(ctx context.Context, root, origin, id string, pat platform.Secret, execution tool.Definition) (profile platform.CLIProfile, validation platform.Validation, err error) {
+	return login(ctx, root, origin, id, "", pat, execution)
+}
+
+// LoginPending keeps the profile private until its registry record is durable.
+func LoginPending(ctx context.Context, root, origin, id, owner string, pat platform.Secret, execution tool.Definition) (platform.CLIProfile, platform.Validation, error) {
+	if !tool.OpaqueID(owner) {
+		return platform.CLIProfile{}, platform.Validation{}, failure("invalid_profile")
+	}
+	return login(ctx, root, origin, id, owner, pat, execution)
+}
+
+func login(ctx context.Context, root, origin, id, owner string, pat platform.Secret, execution tool.Definition) (profile platform.CLIProfile, validation platform.Validation, err error) {
 	if !tool.OpaqueID(id) || !platform.ValidCredential(pat.Reveal()) {
 		return profile, validation, failure("invalid_profile")
 	}
@@ -123,13 +139,15 @@ func Login(ctx context.Context, root, origin, id string, pat platform.Secret, ex
 	if os.Mkdir(dir, 0700) != nil {
 		return profile, validation, failure("credential_unavailable")
 	}
-	if os.WriteFile(filepath.Join(dir, ".login-pending"), nil, 0600) != nil {
+	if os.WriteFile(filepath.Join(dir, ".login-pending"), []byte(owner), 0600) != nil {
 		_ = os.RemoveAll(dir)
 		return profile, validation, failure("credential_unavailable")
 	}
 	completed := false
 	defer func() {
-		if !completed {
+		// Conversation attempts are settled under the registry gate, including
+		// failed logins whose credential file may already exist.
+		if !completed && owner == "" {
 			_ = os.RemoveAll(dir)
 		}
 	}()
@@ -149,6 +167,9 @@ func Login(ctx context.Context, root, origin, id string, pat platform.Secret, ex
 		}
 		return profile, validation, failure("cancelled")
 	}
+	if owner != "" && code == 5 {
+		return profile, validation, failure("credential_rejected")
+	}
 	if code != 0 {
 		return profile, validation, failure("login_failed")
 	}
@@ -160,7 +181,7 @@ func Login(ctx context.Context, root, origin, id string, pat platform.Secret, ex
 	if validation.Status != "valid" {
 		return profile, validation, failure(validation.ErrorCode)
 	}
-	if validation.Username != login.Subject {
+	if validation.Username != login.Subject || owner != "" && strings.Contains(login.Subject, pat.Reveal()) {
 		return profile, validation, failure("identity_mismatch")
 	}
 	if ctx.Err() != nil {
@@ -169,7 +190,7 @@ func Login(ctx context.Context, root, origin, id string, pat platform.Secret, ex
 		}
 		return profile, validation, failure("cancelled")
 	}
-	if os.Remove(filepath.Join(dir, ".login-pending")) != nil {
+	if owner == "" && os.Remove(filepath.Join(dir, ".login-pending")) != nil {
 		return profile, validation, failure("credential_unavailable")
 	}
 	completed = true
@@ -223,4 +244,45 @@ func Logout(root, origin string, profile platform.CLIProfile) error {
 		return failure("credential_unavailable")
 	}
 	return nil
+}
+
+// SettlePending only touches the exact attempt. A missing marker can mean
+// publication already succeeded, never permission to delete a directory.
+func SettlePending(root, id, owner string, publish bool) error {
+	if !tool.OpaqueID(id) || !tool.OpaqueID(owner) {
+		return failure("invalid_profile")
+	}
+	parent := filepath.Join(root, "scion-profiles")
+	dir := filepath.Join(parent, id)
+	for _, path := range []string{parent, dir} {
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) && !publish {
+			return nil
+		}
+		if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+			return failure("credential_unavailable")
+		}
+	}
+	if publish {
+		info, err := os.Lstat(filepath.Join(dir, "credentials.json"))
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() == 0 || info.Size() > 1<<20 {
+			return failure("credential_unavailable")
+		}
+	}
+	marker := filepath.Join(dir, ".login-pending")
+	info, err := os.Lstat(marker)
+	if os.IsNotExist(err) && publish {
+		return nil
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() != int64(len(owner)) {
+		return failure("credential_unavailable")
+	}
+	data, err := os.ReadFile(marker)
+	if err != nil || string(data) != owner {
+		return failure("credential_unavailable")
+	}
+	if publish {
+		return os.Remove(marker)
+	}
+	return os.RemoveAll(dir)
 }

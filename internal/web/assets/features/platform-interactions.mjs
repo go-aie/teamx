@@ -194,7 +194,8 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
   }
 
   async function refreshEditableCards() {await Promise.all([...platformInteractionState.views.values()].map(card=>card.refresh?.()));}
-  function mount(){runtime.$("settings-dialog").addEventListener("close",()=>void refreshEditableCards());window.addEventListener("pagehide",()=>{for(const card of platformInteractionState.views.values())card.clearSensitive?.();});}
+  function clearSensitive(){for(const card of platformInteractionState.views.values())card.clearSensitive?.();}
+  function mount(){runtime.$("settings-dialog").addEventListener("close",()=>void refreshEditableCards());window.addEventListener("pagehide",clearSensitive);}
   async function revealProvider(provider) {
     await reconcileInteractions();if(platformInteractionState.observationFailed)return false;
     const op=platformInteractionState.operations.filter(op=>op.provider===provider && op.target_available).sort((a,b)=>Date.parse(a.created_at)-Date.parse(b.created_at)).at(-1);
@@ -210,5 +211,5 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
     if(op.room_id!==state.info?.room_id || op.room_instance!==state.info?.room_instance)return;
     const s=platformInteractionState;s.operations=[...s.operations.filter(old=>old.operation_id!==op.operation_id),op];renderPlatformInteractions();
   }
-  return {mountConnection,acceptConnection,revealProvider,mount,refreshEditableCards,restoreAuthorizationSelection,renderPlatformInteractions,resetPlatformInteractions,refreshPlatformInteractions};
+  return {clearSensitive,mountConnection,acceptConnection,revealProvider,mount,refreshEditableCards,restoreAuthorizationSelection,renderPlatformInteractions,resetPlatformInteractions,refreshPlatformInteractions};
 }

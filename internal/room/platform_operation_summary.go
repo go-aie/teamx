@@ -30,6 +30,9 @@ func connectionOutcomeSummary(op platformConnectOperation, platform string) stri
 		}
 		return platform + step + "结果待确认"
 	case "cancelled":
+		if op.Schema == loginConnectSchema && op.Connection.Version > 0 {
+			return platform + "连接操作已取消，已保存的连接仍保留"
+		}
 		return platform + step + "已取消"
 	case "expired":
 		return platform + step + "已过期"
@@ -44,6 +47,9 @@ func connectionOutcomeSummary(op platformConnectOperation, platform string) stri
 		}
 		return platform + "账号" + step + "失败"
 	default:
+		if op.Schema == loginConnectSchema && op.Connection.Version > 0 {
+			return platform + "连接已保存，请在设置中核对账号状态"
+		}
 		return platform + step + "结果待确认"
 	}
 }

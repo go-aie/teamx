@@ -388,3 +388,60 @@ test('post-command observation fences a list started before cancellation',async(
  resolveOld({interactions:[old]});await settle();await ui.clock.advance(1000);await settle();
  assert.ok(reads>=2);assert.equal(card(ui).dataset.status,'cancelled');assert.equal(link(card(ui)).hidden,true);assert.equal(writes(api).length,1);
 });
+
+function scionFixture(){
+ const api=fixture();
+ Object.assign(api.op,{provider:"scion",name:"Scion",stage:"authorization",application:{status:"not_applicable"},interaction:{id:api.op.operation_id,kind:"scion_login"},continuation:{mode:"inbox"}});
+ return api;
+}
+const loginPath="/v1/platforms/interactions/login";
+test("Scion connect retains live edits, clears credentials on navigation and reconciles a lost submission",async()=>{
+ const api=scionFixture(),ui=await launch(api);await settle();
+ const panel=card(ui).children.find(c=>c.className==="scion-card-login"),origin=panel.children[0].children[1],pat=panel.children[2],link=panel.children[1].children[1];
+ origin.value="https://user:secret@example.org";await origin.emit("input");assert.equal(link.hidden,true);
+ origin.value="https://scion.example";await origin.emit("input");assert.equal(link.href,"https://scion.example/profile?tab=tokens");
+ pat.value="draft";await ui.refresh();await settle();
+ ui.sources.at(-1).emit("invalidate",{topic:"interactions",room_id:"R",room_instance:"instance-R",room_service_epoch:"runtime"});
+ await ui.clock.advance(1000);
+ assert.equal(card(ui).children.find(c=>c.className==="scion-card-login"),panel);assert.equal(pat.value,"draft");
+ await openMemberInbox(ui,"member-b");assert.equal(ui.selectedAgent().agent_id,"b");assert.equal(pat.value,"");
+ const login=card(ui).children.find(c=>c.className==="platform-connect-actions").children.find(b=>b.textContent==="登录并继续");
+ let lose;
+ api.interactionHook=path=>path===loginPath ? new Promise((_,reject)=>{lose=reject;}) : undefined;
+ pat.value="test-pat";await pat.emit("keydown",{key:"Enter"});assert.equal(pat.value,"");assert.equal(login.disabled,true);
+ await login.emit("click");
+ Object.assign(api.op,{status:"running",version:2,origin:"https://scion.example"});lose(Error("lost"));await settle();
+ assert.equal(panel.hidden,true);
+ Object.assign(api.op,{status:"waiting",version:3,error_code:"credential_rejected"});await ui.refresh();await settle();
+ assert.equal(panel.hidden,false);assert.equal(pat.value,"");assert.equal(panel.children[0].hidden,true);
+ assert.ok(card(ui).children.some(c=>c.textContent.includes("登录失败")));
+ Object.assign(api.op,{status:"completed",version:5,result_version:1,connection:{status:"connected"},error_code:""});await ui.refresh();await settle();
+ assert.equal(card(ui).children.at(-1).hidden,false);
+ const calls=api.calls.filter(c=>c.path===loginPath);
+ assert.equal(calls.length,1);assert.equal(calls[0].body.pat,"test-pat");assert.equal(calls[0].body.version,1);
+ assert.equal(calls[0].body.operation_id,api.op.operation_id);assert.equal(calls[0].body.origin,api.op.origin);
+ assert.equal(api.calls.some(c=>/\/(save|verify|submit|scion\/login)$/.test(c.path)),false);
+ assert.ok(!JSON.stringify([...ui.saved]).includes("test-pat"));
+});
+test("Scion connect sends one login and shows unresolved effects without application setup",async()=>{
+ const api=scionFixture(),ui=await launch(api);await settle();
+ const panel=card(ui).children.find(c=>c.className==="scion-card-login"),pat=panel.children[2];
+ api.interactionHook=path=>path===loginPath ? structuredClone(Object.assign(api.op,{status:"running",version:2})) : undefined;
+ pat.value="secret";await card(ui).children.find(c=>c.className==="platform-connect-actions").children.find(b=>b.textContent==="登录并继续").emit("click");
+ assert.equal(pat.value,"");assert.equal(panel.hidden,true);
+ Object.assign(api.op,{status:"unknown",result_version:1,version:3,connection:{status:"applied"}});await ui.refresh();await settle();
+ const copy=card(ui).children.map(c=>c.textContent).join("");
+ assert.match(copy,/连接已保存，账号核验未确认/);assert.match(copy,/核对账号/);assert.doesNotMatch(copy,/应用配置/);
+ assert.equal(api.calls.filter(c=>c.path===loginPath).length,1);
+});
+
+test("Scion connect clears a draft on disposal and pagehide without a login",async()=>{
+ const api=scionFixture(),ui=await launch(api);await settle();
+ const password=()=>card(ui).children.find(c=>c.className==="scion-card-login").children[2];
+ const original=password();original.value="draft";
+ api.interactionHook=path=>path.endsWith("/list") ? {interactions:[]} : undefined;
+ await ui.refresh();await settle();assert.equal(original.value,"");
+ api.interactionHook=null;await ui.refresh();await settle();
+ const restored=password();restored.value="draft";await ui.window.emit("pagehide");
+ assert.equal(restored.value,"");assert.equal(api.calls.some(c=>c.path===loginPath),false);
+});

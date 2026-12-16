@@ -40,6 +40,8 @@ type platformConnectInteraction struct {
 	QRCodeURL string `json:"qrcode_url,omitempty"`
 }
 type platformConnectOperation struct {
+	Hint              string                 `json:"hint,omitempty"` // live projection only
+	Login             *loginEvidence         `json:"login,omitempty"`
 	ParentOperationID string                 `json:"parent_operation_id,omitempty"`
 	Native            *nativeConnectEvidence `json:"native,omitempty"`
 	NativeView        *nativeConnectView     `json:"native_view,omitempty"`
@@ -94,10 +96,10 @@ func (m *roomManager) connectPath(id string) string {
 	return filepath.Join(m.store.dir, "platform-connect", id+".json")
 }
 func (m *roomManager) validPlatformConnect(op platformConnectOperation) bool {
-	if op.Continuation != nil || op.Setup != nil || op.NativeView != nil || !validInteractionMessage(op.Message) {
+	if op.Hint != "" || op.Continuation != nil || op.Setup != nil || op.NativeView != nil || !validInteractionMessage(op.Message) {
 		return false
 	}
-	if (op.Schema != 1 && op.Schema != 2 && op.Schema != 3) || !tool.OpaqueID(op.ID) || !tool.OpaqueID(op.PlatformID) || !tool.OpaqueID(op.RoomInstance) || !safeMembershipID(op.MembershipID) || !validText(op.RoomID) || !validText(op.AgentID) || op.Caller != agentCallerIdentity(op.MemberIdentity) || !validHumanEvidence(op.Source) || !validText(op.Input.Name) || len(op.Input.Name) > 128 || op.Version == 0 || op.CreatedAt.IsZero() || op.UpdatedAt.Before(op.CreatedAt) || op.Interaction.ID != op.ID || op.Interaction.URL != "" || op.Interaction.QRCodeURL != "" {
+	if (op.Schema != 1 && op.Schema != 2 && op.Schema != 3 && op.Schema != loginConnectSchema) || !tool.OpaqueID(op.ID) || !tool.OpaqueID(op.PlatformID) || !tool.OpaqueID(op.RoomInstance) || !safeMembershipID(op.MembershipID) || !validText(op.RoomID) || !validText(op.AgentID) || op.Caller != agentCallerIdentity(op.MemberIdentity) || !validHumanEvidence(op.Source) || !validText(op.Input.Name) || len(op.Input.Name) > 128 || op.Version == 0 || op.CreatedAt.IsZero() || op.UpdatedAt.Before(op.CreatedAt) || op.Interaction.ID != op.ID || op.Interaction.URL != "" || op.Interaction.QRCodeURL != "" {
 		return false
 	}
 	if op.Schema == 1 && (op.Input.Intent != "" || len(op.AuthorizationTargets) != 0 || len(op.AuthorizationImpact) != 0 || op.Permissions != nil) {
@@ -109,7 +111,7 @@ func (m *roomManager) validPlatformConnect(op platformConnectOperation) bool {
 	if !m.validConnectProvider(op) {
 		return false
 	}
-	if m.sourceConnectionApplication(op.Input.Provider) == nil && op.Native == nil && op.ConfiguredOrigin != "" {
+	if op.Schema != loginConnectSchema && m.sourceConnectionApplication(op.Input.Provider) == nil && op.Native == nil && op.ConfiguredOrigin != "" {
 		return false
 	}
 	if op.Account != (platform.AccountIdentity{}) && (!op.Account.Valid() || op.Account.Provider != op.Input.Provider || op.Account.Instance != m.connectOperationOrigin(op)) {
@@ -134,7 +136,10 @@ func (m *roomManager) validPlatformConnect(op platformConnectOperation) bool {
 	default:
 		return false
 	}
-	for _, step := range []onboardingStep{op.Application, op.Authorization, op.Connection} {
+	for i, step := range []onboardingStep{op.Application, op.Authorization, op.Connection} {
+		if i == 0 && op.Schema == loginConnectSchema && step.Status == "not_applicable" {
+			continue
+		}
 		switch step.Status {
 		case "pending", "applied", "connected", "failed", "unknown", "reused":
 		default:
@@ -290,6 +295,18 @@ func (m *roomManager) recoverPlatformConnectLocked() error {
 		}
 	}
 	for _, op := range ops {
+		if op.Schema == loginConnectSchema {
+			if op.Status == "waiting" {
+				if err := m.expireLoginLocked(op); err != nil {
+					return err
+				}
+			} else if !connectTerminal(op.Status) || op.Login != nil && op.Login.Pending {
+				if _, err := m.reconcileLoginLocked(op, "service_restarted"); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if op.Native != nil || connectTerminal(op.Status) || m.sourceConnectionApplication(op.Input.Provider) != nil && op.ApplicationFingerprint == "" && op.Status == "waiting" {
 			continue
 		}

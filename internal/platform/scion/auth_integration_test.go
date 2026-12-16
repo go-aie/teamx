@@ -144,3 +144,27 @@ func TestScionCLIUsesOnlyInjectedProgram(t *testing.T) {
 		t.Fatal("adapter selected an unbound program")
 	}
 }
+
+func TestScionConnectPendingOwnership(t *testing.T) {
+	root := t.TempDir()
+	exe := Definition(authCLI(t, "scn"))
+	id, owner := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	if _, _, err := LoginPending(t.Context(), root, origin, id, owner, platform.NewSecret("private-pat-alice"), exe); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := Discover(t.Context(), root, origin, exe); err != nil || len(d.Profiles) != 0 {
+		t.Fatal("pending credential discovered", err)
+	}
+	if SettlePending(root, id, id, false) == nil || SettlePending(root, id, id, true) == nil {
+		t.Fatal("foreign marker accepted")
+	}
+	if err := SettlePending(root, id, owner, true); err != nil {
+		t.Fatal(err)
+	}
+	if SettlePending(root, id, owner, false) == nil {
+		t.Fatal("deleted a published profile")
+	}
+	if d, err := Discover(t.Context(), root, origin, exe); err != nil || len(d.Profiles) != 1 || d.Profiles[0].Profile != id {
+		t.Fatal("published credential missing", err)
+	}
+}

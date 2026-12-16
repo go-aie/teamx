@@ -62,6 +62,9 @@ func (m *roomManager) profileAuthBusyLocked(provider string, p *platform.CLIProf
 	if p == nil {
 		return false
 	}
+	if m.loginReservedLocked(provider, p.Profile) {
+		return true
+	}
 	for _, s := range m.profileAuthSessions {
 		if s.provider == provider && (s.setup || s.profile.Profile == p.Profile) {
 			select {

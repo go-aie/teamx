@@ -22,6 +22,8 @@ if a==['--json','login',origin,'--with-token']:
  with open(root/'calls','a') as log:log.write(json.dumps(a)+'\n')
  if token=='rejected-pat':print(token,file=sys.stderr);sys.exit(5)
  f.write_text(json.dumps({origin:token}));f.chmod(0o600)
+ if (root/'mode').read_text()=='wait-for-close':
+  while not (root/'page-closed').exists():time.sleep(.01)
  if (root/'mode').read_text()=='block':
   (root/'started').write_text(str(f));time.sleep(60)
  print(json.dumps({'schema':'scion.cli.login/v1','endpoint':origin,'subject':token.split('-')[0]}));sys.exit()

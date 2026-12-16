@@ -126,6 +126,8 @@ func TestScopedHelpDoesNotAccessServiceOrCredentials(t *testing.T) {
 		{"inbox list", "--cursor", "--stream"},
 		{"inbox read", "--stream", "--cursor"},
 		{"platforms", "connect", "--todos-enabled"},
+		{"platforms list", "account_setup", "--todos-enabled"},
+		{"platforms connect start", "account_setup=connect", "--result-version"},
 		{"platforms connect", "acknowledge", "--todos-enabled"},
 		{"platforms connect start", "--source-seq", "--result-version"},
 		{"platforms connect authorize", "same account", "--todos-enabled"},

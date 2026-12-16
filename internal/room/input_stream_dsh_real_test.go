@@ -213,32 +213,9 @@ func TestInputStreamsRealDSH(t *testing.T) {
 					}
 					mcpServer := httptest.NewServer(h)
 					defer mcpServer.Close()
-					upstream, err := url.Parse(entry.BaseURL)
-					if err != nil {
-						t.Fatal(err)
-					}
-					usage := &inputModelUsage{}
-					proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: upstream.Scheme, Host: upstream.Host})
-					originalDirector := proxy.Director
-					proxy.Director = func(r *http.Request) {
-						originalDirector(r)
-						r.Host = upstream.Host
-						if r.Body != nil {
-							b, err := io.ReadAll(r.Body)
-							if err == nil {
-								usage.mu.Lock()
-								usage.Requests++
-								usage.InputBytes += len(b)
-								usage.mu.Unlock()
-								r.Body = io.NopCloser(bytes.NewReader(b))
-							}
-						}
-					}
-					proxy.ModifyResponse = func(r *http.Response) error { r.Body = &inputUsageBody{ReadCloser: r.Body, owner: usage}; return nil }
-					gateway := httptest.NewServer(proxy)
-					defer gateway.Close()
 					model := entry.materialize()
-					model.BaseURL = gateway.URL + strings.TrimRight(upstream.Path, "/")
+					usage, baseURL := observeInputModel(t, model.BaseURL)
+					model.BaseURL = baseURL
 					instructions := inputstream.Instructions + "\nThis is isolated read-only acceptance. Use ONLY the supplied inbox MCP tools. Do not inspect files/environment, use shell/web/network/delegation tools or perform external actions. Final ordinary output is the requested report. Prefer the shortest sufficient tool sequence; do not blindly enumerate noise. Use at most 16 calls. If a fixed turn cannot reach the target, state that limit honestly and stop."
 					prompt := "current_turn=131\n核查人类请求，报告已保存的发布失败证据与未读范围，保留全部限制。"
 					if mode == "streams" {
@@ -356,4 +333,34 @@ func TestInputStreamsRealDSH(t *testing.T) {
 			}
 		}
 	}
+}
+
+func observeInputModel(t *testing.T, baseURL string) (*inputModelUsage, string) {
+	t.Helper()
+	upstream, err := url.Parse(baseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage := &inputModelUsage{}
+	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: upstream.Scheme, Host: upstream.Host})
+	originalDirector := proxy.Director
+	proxy.Director = func(r *http.Request) {
+		originalDirector(r)
+		r.Host = upstream.Host
+		if r.Body != nil {
+			b, err := io.ReadAll(r.Body)
+			if err == nil {
+				usage.mu.Lock()
+				usage.Requests++
+				usage.InputBytes += len(b)
+				usage.mu.Unlock()
+				r.Body = io.NopCloser(bytes.NewReader(b))
+			}
+		}
+	}
+	proxy.ModifyResponse = func(r *http.Response) error { r.Body = &inputUsageBody{ReadCloser: r.Body, owner: usage}; return nil }
+	gateway := httptest.NewServer(proxy)
+	t.Cleanup(gateway.Close)
+
+	return usage, gateway.URL + strings.TrimRight(upstream.Path, "/")
 }

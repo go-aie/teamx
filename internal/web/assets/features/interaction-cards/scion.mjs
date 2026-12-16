@@ -1,12 +1,85 @@
 import {createSelectionCard} from "./selection.mjs";
-import {selectionResult,accountChoice} from "./results.mjs";
+import {createConnectionCard,updateConnectionCard} from "./connection.mjs";
+import {scionPATURL} from "../scion-authorization.mjs";
+import {connectionResult,selectionResult,accountChoice} from "./results.mjs";
 import {accountLabel,chooseAccount,accountRows} from "./controls.mjs";
-import {createScionAccountLogin} from "../scion-account-login.mjs";
+import {createScionAccountLogin,createScionLoginFields} from "../scion-account-login.mjs";
 import {scionWorkspaceHelp,scionWorkspaceStatus,canRetryScionWorkspace} from "../scion-workspace.mjs";
 export function createScionCards(context) {
   const {env,runtime,actions,scope,connectionsUI}=context,{document,request}=env,{state}=runtime;
   const scionLogin=createScionAccountLogin({env,runtime,connectionsUI,current:generation=>generation===undefined ? scope.generation() : scope.current(generation),
     onSaved:continueAccount,renderCard:card=>card.update({data:card.op})});
+  const spec={label:"Scion 连接",platform:"Scion",authorizationStage:"登录 Scion",failureHint:"可在完整设置中核对账号。",settings:()=>actions.openSettings(),
+    update:(card,op)=>updateConnectionCard({scope,spec},card,op),
+    result(op){
+      const result=connectionResult(op,"Scion ");
+      if(op.status!=="completed"){
+        result.details=op.error_code==="connection_conflict" ? "账号可能已连接，请先在完整设置中核对已有连接。" :
+          op.connection.status==="connected" ? "已保存的连接会保留。" :
+          op.connection.status==="applied" ? "连接已保存，账号核验未确认。" : "本次登录已结束。";
+      }
+      return result;
+    },
+    presentation(card,op,{terminal,continuation}){
+      const e=card.fields,waiting=op.status==="waiting" && op.target_available;
+      card.heading.textContent=op.name==="Scion" ? "连接 Scion" : op.name+" · Scion";
+      card.qr.hidden=card.link.hidden=card.steps.hidden=true;
+      card.steps.textContent="";
+      e.panel.hidden=card.login.hidden=!waiting;
+      card.login.disabled=e.pat.disabled=e.origin.disabled=scope.busy(op.operation_id) || scope.observationFailed();
+      if(!waiting || card.observedVersion!==op.version)card.clearSensitive();
+      card.observedVersion=op.version;
+      if(op.origin)e.origin.value=op.origin;
+      e.originLabel.hidden=!!op.origin;
+      e.impact.hidden=!op.origin;e.impact.textContent=op.origin || "";
+      e.updateLink();
+      if(terminal){
+        if(op.status==="unknown"){
+          const effect=op.connection.status==="applied" ? "连接已保存，账号核验未确认。" : "登录结果未确认。";
+          card.hint.textContent=effect+"请先在完整设置中核对账号，避免重复登录。"+(continuation?.mode==="inbox" ? card.hint.textContent : "");
+        }
+      }else if(op.target_available){
+        const next=continuation?.mode==="inbox" ? "完成后助理会继续处理。" : "完成后可发消息请助理继续。";
+        card.hint.textContent=op.status==="cancelling" ? "正在取消登录，已保存的连接会保留。" :
+          (waiting ? (op.error_code==="credential_rejected" ? "登录失败，请核对 PAT 后重新填写。" : "请在卡片中填写 PAT，勿发到聊天中。") : "可关闭页面，登录进度会保留。")+next;
+      }
+    }
+  };
+  function connection(op){
+    const card=createConnectionCard({...context,spec},op),id=op.operation_id,generation=scope.generation();
+    const e=card.fields=createScionLoginFields(document,id,submit);
+    card.el.insertBefore(e.panel,card.link.parentElement);
+    const login=card.login=document.createElement("button");
+    login.type="button";login.className="primary";login.textContent="登录并继续";
+    card.link.parentElement.insertBefore(login,card.cancel);
+    login.addEventListener("click",submit);
+    card.clearSensitive=()=>{e.pat.value="";};
+    const dispose=card.dispose;
+    card.dispose=()=>{card.disposed=true;card.clearSensitive();dispose();};
+    async function submit(){
+      if(card.disposed || !scope.current(generation) || login.hidden || login.disabled || scope.busy(id))return;
+      const url=scionPATURL(e.origin.value.trim()),version=card.op.version;
+      if(!url || !e.pat.value.trim()){
+        card.clearSensitive();card.feedback.textContent="请填写有效的 HTTPS 实例地址和 PAT。";return;
+      }
+      scope.begin(id);
+      try{
+        const pending=request("/v1/platforms/interactions/login",{...actions.identity(card.op),version,origin:new URL(url).origin,pat:e.pat.value.trim()},undefined,15000);
+        card.clearSensitive();
+        const receipt=await pending;
+        if(scope.current(generation)){actions.accept(receipt);void actions.reconcile();}
+      }catch(error){
+        card.clearSensitive();
+        if(!scope.current(generation))return;
+        const current=await actions.readOperation(id);
+        if(scope.current(generation) && (!current || current.version===version))scope.setError(id,
+          connectionsUI.connectionValidationErrors[error.code] || "登录未确认，请核对原卡片进度。不会自动重发 PAT。");
+      }finally{
+        if(scope.current(generation))scope.end(id);
+      }
+    }
+    return card;
+  }
   async function continueAccount(card,saved,flow) {
     const generation=scope.generation(),id=card.op.operation_id,version=flow.selectionVersion,draft=flow.selectionDraft;
     try {
@@ -115,5 +188,5 @@ export function createScionCards(context) {
     };
     return createSelectionCard({...context,spec},op);
   }
-  return {factories:["account","repositories"].map(kind=>["scion","selection",kind,selection]),pending:scionLogin.pending,read:scionLogin.read};
+  return {factories:[["scion","connect","scion_login",connection],...["account","repositories"].map(kind=>["scion","selection",kind,selection])],pending:scionLogin.pending,read:scionLogin.read};
 }

@@ -4,7 +4,8 @@ Verified accounts: `--provider scion --kind account [--origin URL]`.
 Repositories: `--provider scion --kind repositories --platform-id ID --platform-version V [--query NAME]`.
 The card filters names/descriptions and supports organization/repository prefixes;
 truncation means incomplete candidates. Use returned `draft.repository.name/created_at_ms`.
-Missing/invalid accounts expose the protected PAT login/relogin control and instance
+For first login follow `platforms skill --provider scion --topic configuration`.
+Existing cards and account repairs retain the protected PAT control and instance
 PAT-management link. The human confirms “登录并继续”; never put PATs in chat, model
 arguments or selection drafts. Recover the same card/result after reload before
 further login. If platforms list reports deployment unavailability, stop; do not

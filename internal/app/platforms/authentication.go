@@ -59,3 +59,18 @@ func (c *Catalog) AuthenticationRoute(path string) (string, string, bool) {
 	}
 	return "", "", false
 }
+
+// LoginConnect is an explicit opt-in for fresh, human-submitted credentials.
+// Prepare reserves native capacity without starting a process. The host must
+// release it even when persisting the attempt fails.
+type LoginConnect struct {
+	InteractionKind string
+	InvalidField    func(ConnectionInput) string
+	ValidAccount    func(platform.AccountIdentity) bool
+	Prepare         func(ConnectionRuntime, ConnectionEnvironment, string, string, string, platform.Secret) (LoginAttempt, error)
+	Settle          func(ConnectionEnvironment, string, string, bool) error
+}
+type LoginAttempt struct {
+	Run     func(context.Context) (platform.CLIProfile, platform.Validation, error)
+	Release func()
+}

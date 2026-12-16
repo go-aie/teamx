@@ -261,6 +261,23 @@ Lark 账号另设 `TEAMX_LARK_TEST_BRAND=lark`。wiki 返回不同的原生文�
 
 复跑入口为 `TestRealLarkImageMaterials`（`internal/room`，`-tags=e2e`）：`TEAMX_LARK_IMAGE_INPUT` 指向包含 `profile`（`platform.CLIProfile`）、已保存通知 `item` 和可选 `model` 的私有 JSON，不含 OAuth 凭据；`TEAMX_DSH_OUTPUT` 使用全新绝对路径。模型验证另设 `TEAMX_LARK_IMAGE_MODEL=1` 及 `TEAMX_LARK_IMAGE_EXPECT`（像素中独有文字的 JSON 数组，不放入提示），安装与凭据沿用 DSH 配置。`TEAMX_LARK_IMAGE_BROWSER=1` 启动隔离页面，实际目视确认后才写输出目录的 `browser-done`。下载、模型结果与页面显示分别判定，不互相替代。
 
+## Scion 对话接入验收
+
+两组都用临时数据和模拟 Scion CLI，无需真实 PAT。第一组用 Chromium 验证关页接续、Space 隔离、旧账号卡、重登录与仓库卡。第二组还需真实 DSH 和模型，会产生模型用量。请使用包含可用运行时和默认模型的配置、全新的私有输出目录以及当前版本的 TeamX CLI。
+
+```sh
+TEAMX_SELECTION_BROWSER=1 go test -tags=e2e ./internal/room -count=1 -v \
+  -run '^TestScion(ConnectLogin|NewSpaceAccountLogin|AccountSelectionLogin|RepositorySelection)Browser$'
+
+TEAMX_SETTINGS_CONFIG=/absolute/path/to/config.toml \
+TEAMX_SCION_CONNECT_OUTPUT=/absolute/path/to/new-run \
+go test -tags=e2e ./internal/room -count=1 -v -timeout=15m -run '^TestScionConnectRealDSH$'
+```
+
+真实模型默认接收「帮我接入 Scion」。另设 `TEAMX_SCION_CONNECT_CASE=account`、`multiple` 或 `cancel` 分别抽查只连账号、两个已有账号或随后撤销。每次换新目录。`report.json` 记录平台请求路径、HTTP 拒绝、模型用量、消息、回执确认及最终配置，按私有材料处理。真实平台轮询与通知投递另验。
+
+复测旧版时在独立的 `7b1f073` 源码副本中仅同步 `internal/room/` 的 `platform_connect_scion_real_test.go`、`platform_member_scion_real_test.go`、`input_stream_dsh_real_test.go` 和 `testdata/scion_onboarding_browser.cjs`。额外设置 `TEAMX_SCION_CONNECT_BASELINE=1` 只改变期望入口，仍需使用旧版程序与指引。两版使用相同模型，按基线、候选的顺序交替三轮。Playwright 需可由两个副本解析。
+
 ## Scion 真实验收
 
 固定 CLI 的只读成员调用、三份原生 clone、失败后的显式重试和正常重启已有通过记录。真实 DSH 已完成开发、创建 Review、独立评审、修正、更新同一 Review revision 与复审，并在一次评论响应丢失后只读核查作者、正文、版本与唯一性。续验经过模型限流后的结清与正常恢复，不证明连续无干预协作可用。

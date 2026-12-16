@@ -71,7 +71,10 @@ type Change struct {
 }
 
 func (Change) Format(s fmt.State, _ rune) { fmt.Fprint(s, "[REDACTED platform change]") }
-func (c Change) Rotating() bool           { return c.rotating }
+
+// Generation identifies this exact planned record across an interrupted commit.
+func (c Change) Generation() string { return c.record.Generation }
+func (c Change) Rotating() bool     { return c.rotating }
 func (m *Manager) Commit(c Change) (platform.Platform, error) {
 	if err := m.save(c.file); err != nil {
 		return platform.Platform{}, err

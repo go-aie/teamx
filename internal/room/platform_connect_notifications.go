@@ -249,6 +249,13 @@ func (m *roomManager) deliverConnectNotifications(ctx context.Context) {
 		return
 	}
 	ops, err := m.platformConnectOperationsLocked()
+	if err == nil {
+		for _, op := range ops {
+			if op.Schema == loginConnectSchema && op.Status == "waiting" {
+				_ = m.expireLoginLocked(op)
+			}
+		}
+	}
 	selections, selectionErr := m.platformSelectionsLocked()
 	m.mu.Unlock()
 	if err != nil {

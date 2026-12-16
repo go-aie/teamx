@@ -224,6 +224,14 @@ func TestScionMemberAccountSelectionAndNoImplicitSetup(t *testing.T) {
 	if result.Account.Provider != "scion" || result.Draft.PlatformID != c.ID || result.Draft.PlatformVersion != c.Version || result.Draft.Name != c.Name {
 		t.Fatal(result)
 	}
+	otherID, _ := newOpaqueID()
+	connect := platformConnectRequest{ServiceInfo: svc.info, Caller: req.Caller, SourceSeq: req.SourceSeq, OperationID: otherID, Input: &platformConnectInput{Provider: "scion", Name: "Scion"}}
+	if w := managerHTTP(m, "/v1/platforms/connect/start", connect); w.Code != 409 || !strings.Contains(w.Body.String(), "platforms/selection/"+s.OperationID) {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if replay := selectionCall(t, m, "start", s, false); replay.ResultVersion != result.ResultVersion || replay.Draft.PlatformID != c.ID {
+		t.Fatal(replay)
+	}
 	if v := gitlabMemberGet(t, m, req); v.ToolEnabled || v.NotificationVersion != 0 {
 		t.Fatal("selection enabled settings", v)
 	}

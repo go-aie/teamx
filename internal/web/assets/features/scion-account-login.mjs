@@ -2,6 +2,27 @@ import {startScionLogin,readScionLogin,scionLoginSucceeded,scionPATURL} from "./
 import { randomUUID } from "../random-id.mjs";
 import { DEFAULT_SCION_ORIGIN, createScionInstanceOptions } from "./scion-instance.mjs";
 
+export function createScionLoginFields(document,id,submit) {
+  const panel=document.createElement("div");panel.className="scion-card-login";panel.hidden=true;
+  const originLabel=document.createElement("label"),originText=document.createElement("span"),origin=document.createElement("input");
+  const origins=createScionInstanceOptions(document,`scion-origins-${id}`);
+  originText.textContent="Scion 实例地址";origin.type="url";origin.className="field-control";origin.placeholder=DEFAULT_SCION_ORIGIN;origin.setAttribute("aria-label","Scion 实例地址");origin.setAttribute("list",origins.id);originLabel.append(originText,origin,origins);
+  const heading=document.createElement("div"),label=document.createElement("label"),pat=document.createElement("input"),link=document.createElement("a"),impact=document.createElement("p");
+  heading.className="connection-pat-heading";label.textContent="访问令牌（PAT）";pat.id=`scion-pat-${id}`;label.htmlFor=pat.id;
+  pat.type="password";pat.autocomplete="new-password";pat.spellcheck=false;pat.className="field-control";pat.placeholder="填写 Scion PAT";pat.setAttribute("aria-label","Scion 访问令牌（PAT）");
+  link.textContent="查看／创建 PAT ↗";link.target="_blank";link.rel="noopener noreferrer";link.referrerPolicy="no-referrer";
+  impact.className="quiet";heading.append(label,link);panel.append(originLabel,heading,pat,impact);
+  function updateLink(){
+    const url=scionPATURL(origin.value.trim());
+    link.hidden=!url;
+    if(url)link.href=url;else link.removeAttribute("href");
+  }
+  origin.value=DEFAULT_SCION_ORIGIN;
+  origin.addEventListener("input",updateLink);
+  pat.addEventListener("keydown",event=>{if(event.key==="Enter" && !event.isComposing){event.preventDefault();if(!event.repeat)void submit();}});
+  return {panel,originLabel,origin,pat,link,impact,updateLink};
+}
+
 // The password belongs only to the live control and the one login request.
 // Auth/session/profile references never enter the conversation selection draft.
 export function createScionAccountLogin({env,runtime,connectionsUI,current,onSaved,renderCard}) {
@@ -9,18 +30,9 @@ export function createScionAccountLogin({env,runtime,connectionsUI,current,onSav
   const managerIdentity=()=>({service_epoch:state.catalog.service_epoch,caller:{kind:"human",id:state.operator}});
   const observing=flow=>["login","login_unknown","save_unknown","verify_unknown"].includes(flow?.stage);
   function attach(card) {
-    const panel=document.createElement("div");panel.className="scion-card-login";panel.hidden=true;
-    const originLabel=document.createElement("label"),originText=document.createElement("span"),origin=document.createElement("input");
-    const origins=createScionInstanceOptions(document,`scion-origins-${card.op.operation_id}`);
-    originText.textContent="Scion 实例地址";origin.type="url";origin.className="field-control";origin.placeholder=DEFAULT_SCION_ORIGIN;origin.setAttribute("aria-label","Scion 实例地址");origin.setAttribute("list",origins.id);originLabel.append(originText,origin,origins);
-    const heading=document.createElement("div"),label=document.createElement("label"),pat=document.createElement("input"),link=document.createElement("a"),impact=document.createElement("p");
-    heading.className="connection-pat-heading";label.textContent="访问令牌（PAT）";pat.id=`scion-pat-${card.op.operation_id}`;label.htmlFor=pat.id;
-    pat.type="password";pat.autocomplete="new-password";pat.spellcheck=false;pat.className="field-control";pat.placeholder="填写 Scion PAT";pat.setAttribute("aria-label","Scion 访问令牌（PAT）");
-    link.textContent="查看／创建 PAT ↗";link.target="_blank";link.rel="noopener noreferrer";link.referrerPolicy="no-referrer";
-    impact.className="quiet";heading.append(label,link);panel.append(originLabel,heading,pat,impact);card.fields.append(panel);
-    card.scionLogin={panel,originLabel,origin,pat,link,impact,open:false,connection:null,flow:null};editors.add(card);
-    origin.addEventListener("input",()=>render(card));
-    pat.addEventListener("keydown",event=>{if(event.key==="Enter" && !event.isComposing){event.preventDefault();if(!event.repeat)void start(card);}});
+    const fields=createScionLoginFields(document,card.op.operation_id,()=>start(card));
+    card.fields.append(fields.panel);
+    card.scionLogin={...fields,open:false,connection:null,flow:null};editors.add(card);
   }
   function open(card,connection=null,{focus=true}={}) {
     const e=card.scionLogin;if(!e || e.flow)return;
@@ -36,7 +48,7 @@ export function createScionAccountLogin({env,runtime,connectionsUI,current,onSav
     e.panel.hidden=!active || !e.open;card.fields.hidden=e.panel.hidden;
     e.originLabel.hidden=!!e.connection || !!card.op.input.origin;e.origin.disabled=!!flow;
     e.pat.disabled=!!flow;e.pat.hidden=!!flow;
-    e.link.href=scionPATURL(e.origin.value.trim());e.link.hidden=!e.link.href;
+    e.updateLink();
     const count=new Set((e.connection?.references || []).map(r=>`${r.room_id}:${r.room_instance}`)).size;
     e.impact.hidden=!e.originLabel.hidden;
     e.impact.textContent=`${e.connection ? `${e.connection.name} · ` : ""}${e.origin.value}${count ? `。重新登录将更新此连接，影响正在使用它的 ${count} 个会话。` : ""}`;

@@ -647,7 +647,7 @@ export async function createApp(overrides = {}) {
   install(notificationsUI, createNotifications({
     env, membersUI, workspaceUI, runtime, roomsUI, settingsUI, connectionsUI, onboardingUI, layoutUI, repositoryUI, sourceUI, profileUI
   }));
-  install(membersUI, createMembers({repositoryUI,sourceUI,
+  install(membersUI, createMembers({onMemberChange:()=>interactionsUI.clearSensitive(),repositoryUI,sourceUI,
     env, runtime, notificationsUI, workspaceUI, onboardingUI, inboxUI, roomsUI, layoutUI, policyUI, conversationUI, connectionsUI, settingsUI, userMenuUI, profileUI
   }));
   install(policyUI, createPolicy({

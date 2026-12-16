@@ -38,6 +38,9 @@ func (m *roomManager) validConnectInput(in platformConnectInput) bool {
 	if connectIntent(in) != "connect" && connectIntent(in) != "authorize" {
 		return false
 	}
+	if login := m.connectionProviders[in.Provider].LoginConnect; login != nil {
+		return login.InvalidField(in) == ""
+	}
 	if app := m.platformCatalog.ProfileAuthorization(in.Provider); app != nil {
 		return app.ValidInput(in)
 	}
@@ -51,6 +54,12 @@ func (m *roomManager) validConnectInput(in platformConnectInput) bool {
 }
 func (m *roomManager) validConnectProvider(op platformConnectOperation) bool {
 	if !m.validConnectInput(op.Input) {
+		return false
+	}
+	if login := m.connectionProviders[op.Input.Provider].LoginConnect; login != nil {
+		return m.validLoginConnect(op, login)
+	}
+	if op.Schema == loginConnectSchema || op.Login != nil {
 		return false
 	}
 	if app := m.platformCatalog.ProfileAuthorization(op.Input.Provider); app != nil {
@@ -81,6 +90,17 @@ func (m *roomManager) publicPlatformConnectLocked(op platformConnectOperation) (
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return op, err
 	}
+	if op.Schema == loginConnectSchema {
+		op.Login = nil
+		op.Profile = nil
+		switch {
+		case op.Status == "unknown":
+			op.Hint = "Check this platform ID in Settings before starting another operation. Do not repeat the login."
+		case op.ErrorCode == "connection_conflict":
+			op.Hint = "Check platforms list for an existing connection and confirm the intended account."
+		}
+		return op, nil
+	}
 	if m.platformCatalog.ProfileAuthorization(op.Input.Provider) != nil {
 		return m.publicProfileConnectLocked(op)
 	}
@@ -101,7 +121,7 @@ func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platfo
 		return op, ErrRequest
 	}
 	provider := req.Input.Provider
-	if m.connectionProviders[provider].Authorization == nil && m.platformCatalog.ProfileAuthorization(provider) == nil && m.sourceConnectionApplication(provider) == nil {
+	if !m.platformCatalog.SupportsConnect(provider) {
 		if provider == "" {
 			return op, invalidField("provider", "specify a provider from teamx platforms list")
 		}
@@ -114,6 +134,11 @@ func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platfo
 		}
 		return op, &requestDiagnostic{cause: ErrRequest, Field: "provider", Reason: "unsupported_operation", Outcome: "not_applied",
 			Message: provider + " does not support this platforms connect command. This request created no operation.", Hint: hint}
+	}
+	if login := m.connectionProviders[provider].LoginConnect; login != nil {
+		if field := login.InvalidField(*req.Input); field != "" {
+			return op, &requestDiagnostic{cause: ErrRequest, Field: field, Outcome: "not_applied", Message: "Invalid field for account login. No operation was created.", Hint: "Use a name and optional canonical HTTPS origin. For reuse supply both platform ID and observed version."}
+		}
 	}
 	if (req.Input.Notifications != nil || req.Input.OnlyPlatform) && m.connectionProviders[provider].Authorization == nil {
 		return op, ErrRequest
@@ -165,6 +190,18 @@ func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platfo
 		}
 	}
 
+	if m.connectionProviders[provider].LoginConnect != nil {
+		prior, err := m.platformSelectionsLocked()
+		if err != nil {
+			return op, err
+		}
+		member := MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}
+		for _, p := range prior {
+			if p.MemberIdentity == member && p.Source.Seq == req.SourceSeq && p.Input.Kind == "account" && m.platformCatalog.SelectionProvider(p.Input) == provider {
+				return op, existingAccountOperation("selection", p.ID)
+			}
+		}
+	}
 	if _, e := m.readPlatformSelectionLocked(req.OperationID); !errors.Is(e, os.ErrNotExist) {
 		if e == nil {
 			return op, ErrConflict
@@ -202,6 +239,9 @@ func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platfo
 		return op, err
 	}
 	op = platformConnectOperation{Schema: 1, ID: req.OperationID, Message: req.Message, MemberIdentity: MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, Caller: req.Caller, Source: source, Input: *req.Input, Status: "running", Stage: "application", PlatformID: id, Application: onboardingStep{Status: "pending"}, Authorization: onboardingStep{Status: "pending"}, Connection: onboardingStep{Status: "pending"}, Interaction: platformConnectInteraction{ID: req.OperationID}, CreatedAt: time.Now().UTC()}
+	if login := m.connectionProviders[provider].LoginConnect; login != nil {
+		return m.startLoginConnectLocked(op, login)
+	}
 	if m.connectionProviders[req.Input.Provider].Authorization != nil {
 		return m.startNativeConnectLocked(op)
 	}
@@ -448,6 +488,17 @@ func (m *roomManager) cancelPlatformConnectLocked(ctx context.Context, op platfo
 		if err := m.savePlatformConnectLocked(&op); err != nil {
 			return op, err
 		}
+	}
+	if op.Schema == loginConnectSchema {
+		pending := m.cancelPlatformCallsLocked(func(c *platformCall) bool { return c.operationID == op.ID })
+		if err := m.settlePlatformCallsLocked(pending); err != nil {
+			return op, err
+		}
+		current, err := m.readPlatformConnectLocked(op.ID)
+		if err != nil || connectTerminal(current.Status) {
+			return current, err
+		}
+		return m.reconcileLoginLocked(current, "cancelled")
 	}
 	if m.sourceConnectionApplication(op.Input.Provider) != nil {
 		return m.cancelSourceConnectLocked(op)

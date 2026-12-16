@@ -1,6 +1,7 @@
 package room
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -422,5 +423,54 @@ func TestPlatformSelectionMultipleVerifiedAccountsKeepExactTarget(t *testing.T) 
 	receipt := selectionCall(t, m, "submit", q, true)
 	if receipt.Account.ID.Value != "ou_other_account" || receipt.Draft.PlatformID != selected.ID || receipt.Draft.Name != "另一个账号" || receipt.Draft.PlatformVersion != selected.Version {
 		t.Fatal(receipt)
+	}
+}
+
+func TestScionConnectAccountCardUpgrade(t *testing.T) {
+	for _, first := range []string{"selection", "connect"} {
+		t.Run(first, func(t *testing.T) {
+			m, svc, member, c := connectFixture(t)
+			c.Input = &platformConnectInput{Provider: "scion", Name: "Scion"}
+			id, _ := newOpaqueID()
+			s := platformSelectionRequest{ServiceInfo: c.ServiceInfo, Caller: c.Caller, SourceSeq: c.SourceSeq, OperationID: id, Input: &platformSelectionInput{Provider: "scion", Kind: "account"}}
+			other, req := "connect", any(c)
+			if first == "selection" {
+				selectionCall(t, m, "start", s, false)
+			} else {
+				client, endpoint := toolPipeServer(t, m)
+				var out bytes.Buffer
+				args := []string{"connect", "start", "--provider", "scion", "--name", "Scion", "--operation-id", c.OperationID, "--source-seq", fmt.Sprint(c.SourceSeq)}
+				if err := runPlatformConnectWithClient(t.Context(), args, &out, &out, cliToolEnv(endpoint, svc, member), client); err != nil {
+					t.Fatal(err, out.String())
+				}
+				other, req, id = "selection", s, c.OperationID
+			}
+			for _, status := range []string{"waiting", "cancelled"} {
+				if first == "selection" {
+					if status == "cancelled" {
+						q := selectionQuery(s, true)
+						q.Version = selectionCall(t, m, "status", selectionQuery(s, false), false).Version
+						selectionCall(t, m, "cancel", q, true)
+					}
+					if got := selectionCall(t, m, "start", s, false); got.Status != status {
+						t.Fatal(got)
+					}
+				} else {
+					if status == "cancelled" {
+						connectHTTP(t, m, "cancel", connectObservation(c))
+					}
+					if got := connectHTTP(t, m, "start", c); got.Status != status {
+						t.Fatal(got)
+					}
+				}
+				w := managerHTTP(m, "/v1/platforms/"+other+"/start", req)
+				if w.Code != 409 || !bytes.Contains(w.Body.Bytes(), []byte("platforms/"+first+"/"+id)) || !bytes.Contains(w.Body.Bytes(), []byte(first+" status --operation-id "+id)) {
+					t.Fatal(w.Code, w.Body.String())
+				}
+			}
+			s.OperationID, _ = newOpaqueID()
+			s.Input = &platformSelectionInput{Kind: "account", Provider: "lark"}
+			selectionCall(t, m, "start", s, false)
+		})
 	}
 }

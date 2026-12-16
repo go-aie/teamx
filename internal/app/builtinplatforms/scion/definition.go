@@ -23,7 +23,7 @@ func Definition() platforms.Definition {
 		Type:           platform.TypeDefinition{Provider: "scion", ToolType: "scion", NotificationChannels: []string{"workitems"}},
 		Sources:        []platforms.Source{{ID: scion.WorkitemsSourceID, Application: notificationApplication(), BindExecution: BindExecution, New: func() notification.Source { return &scion.Source{} }, Bind: BindRuntime}},
 		Notifications:  scion.NotificationCapabilities(),
-		Connection:     &platforms.Connection{Authentication: &platforms.Authentication{New: newAuthentication, Actions: []string{"discover", "login", "logout", "status", "cancel"}}, ValidMemberAccount: validMemberAccount, Bind: BindConnection, Normalize: registry.Normalize, ValidProfile: func(_ string, p platform.CLIProfile) bool { return scion.ValidProfile(p) }},
+		Connection:     &platforms.Connection{LoginConnect: loginConnect(), Authentication: &platforms.Authentication{New: newAuthentication, Actions: []string{"discover", "login", "logout", "status", "cancel"}}, ValidMemberAccount: validMemberAccount, Bind: BindConnection, Normalize: registry.Normalize, ValidProfile: func(_ string, p platform.CLIProfile) bool { return scion.ValidProfile(p) }},
 		Tool: &platforms.Tool{Process: processAdapter(), Guidance: toolGuidance(), Executable: "teamx-scion", OverrideEnvironment: "TEAMX_SCION_BIN", Definition: tool.Definition{
 			Name: "scion", Description: "Scion native repository and Review CLI; uses account permissions", Version: "scn " + scion.CLIVersion, Provider: "scion",
 			Environment: scion.Definition("").Environment,

@@ -9,7 +9,7 @@ import { beginRead, readState } from "../read-state.mjs";
 import { isSessionRecovering as recovering, isExecutionPending, isWorkBlocked, memberExecutionFailed as runtimeFailed, memberExecutionMessage, memberExecutionDiagnostic } from "../member-execution.mjs";
 
 // Member inspection, private activity, CLI tools and platform summaries.
-export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, notificationsUI, workspaceUI, onboardingUI, inboxUI, roomsUI, layoutUI, policyUI, conversationUI, connectionsUI, settingsUI, userMenuUI, profileUI }) {
+export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, env, runtime, notificationsUI, workspaceUI, onboardingUI, inboxUI, roomsUI, layoutUI, policyUI, conversationUI, connectionsUI, settingsUI, userMenuUI, profileUI }) {
   const { document, window, Option, ResizeObserver, request } = env;
   const { state, $, notice, rpc, currentView, refresh, discussionBusy, storage } = runtime;
 
@@ -462,6 +462,8 @@ export function createMembers({repositoryUI = {},sourceUI = {}, env, runtime, no
     activityFocus = { element: opener, membership: current.membership_id };
     $("notification-detail").close();
     $("activity-dialog").hidden=false;
+    // Auto-opening the sole direct-chat member after a layout refresh keeps the same target.
+    if ((!automatic || activityMember) && activityMember?.membership_id !== current.membership_id) onMemberChange?.();
     activityMember = { agent_id: current.agent_id, membership_id: current.membership_id };
     memberModelStatus = {}; renderMemberProfile();
     layoutUI.expandMembers();

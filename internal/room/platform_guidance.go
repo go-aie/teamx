@@ -57,6 +57,8 @@ func platformCapabilitySummary(views []platforms.GuidanceView) string {
 			if v.Reason != "" {
 				status += ": " + v.Reason
 			}
+		case v.AccountSetup == platforms.AccountSetupConnect:
+			status = "new account: platforms connect start"
 		case v.Onboarding != nil:
 			status = "onboarding available"
 		}

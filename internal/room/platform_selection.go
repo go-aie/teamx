@@ -247,6 +247,19 @@ func (m *roomManager) startPlatformSelectionLocked(ctx context.Context, req plat
 	if !errors.Is(err, os.ErrNotExist) {
 		return s, err
 	}
+	provider := m.platformCatalog.SelectionProvider(*req.Input)
+	if req.Input.Kind == "account" && m.connectionProviders[provider].LoginConnect != nil {
+		prior, err := m.platformConnectOperationsLocked()
+		if err != nil {
+			return s, err
+		}
+		member := MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}
+		for _, p := range prior {
+			if p.MemberIdentity == member && p.Source.Seq == req.SourceSeq && p.ParentOperationID == "" && p.Input.Provider == provider {
+				return s, existingAccountOperation("connect", p.ID)
+			}
+		}
+	}
 	if _, e := m.readPlatformConnectLocked(req.OperationID); !errors.Is(e, os.ErrNotExist) {
 		if e == nil {
 			return s, ErrConflict

@@ -112,6 +112,9 @@ func (m *roomManager) serveAuthentication(w http.ResponseWriter, r *http.Request
 				return nil, managedPlatformError(err)
 			}
 			profile := *id.Profile
+			if m.loginReservedLocked(provider, profile.Profile) {
+				return nil, ErrBusy
+			}
 			result, err := m.invalidateAuthenticationLocked(provider, origin, profile, id.Affected)
 			if err != nil {
 				return nil, err

@@ -23,6 +23,7 @@ type Connection struct {
 	BrowserAuthorization *BrowserAuthorization
 	OAuthSetup           *OAuthSetup
 	Authentication       *Authentication
+	LoginConnect         *LoginConnect
 	Authorization        *Authorization
 	ProfileSettings      *ProfileSettings
 	Bind                 func() ConnectionRuntime
@@ -170,6 +171,12 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 		providers[p] = true
 		if d.Connection != nil && d.Connection.Normalize == nil {
 			return nil, fmt.Errorf("%s: connection normalizer missing", p)
+		}
+		if c := d.Connection; c != nil && c.LoginConnect != nil {
+			a := c.LoginConnect
+			if c.Authentication == nil || c.ValidProfile == nil || c.BrowserAuthorization != nil || c.Authorization != nil || d.ProfileAuthorization != nil || c.ProfileSettings != nil || strings.TrimSpace(a.InteractionKind) == "" || a.InvalidField == nil || a.ValidAccount == nil || a.Prepare == nil || a.Settle == nil {
+				return nil, fmt.Errorf("%s: incomplete or conflicting login connection", p)
+			}
 		}
 		if c := d.Connection; c != nil && c.Authentication != nil {
 			if c.Bind == nil || c.Authentication.New == nil || len(c.Authentication.Actions) == 0 {
@@ -564,6 +571,10 @@ func cloneDefinition(d Definition) Definition {
 			s := *v.OAuthSetup
 			v.OAuthSetup = &s
 		}
+		if v.LoginConnect != nil {
+			a := *v.LoginConnect
+			v.LoginConnect = &a
+		}
 		if v.Authentication != nil {
 			a := *v.Authentication
 			a.Actions = slices.Clone(a.Actions)
@@ -596,6 +607,24 @@ func cloneDefinition(d Definition) Definition {
 		d.References = &v
 	}
 	return d
+}
+
+func (d Definition) supportsConnect() bool {
+	conn := d.Connection
+	return conn != nil && (conn.LoginConnect != nil || conn.Authorization != nil || d.ProfileAuthorization != nil ||
+		conn.BrowserAuthorization != nil && conn.BrowserAuthorization.Connection != nil)
+}
+
+// SupportsConnect reports command support, independent of deployment readiness.
+func (c *Catalog) SupportsConnect(provider string) bool {
+	if c != nil {
+		for _, d := range c.definitions {
+			if d.Type.Provider == provider {
+				return d.supportsConnect()
+			}
+		}
+	}
+	return false
 }
 
 func (c *Catalog) Types() platform.Catalog { return c.types }

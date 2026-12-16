@@ -128,7 +128,7 @@ func platformSpaceAgentHTTP(t *testing.T, endpoint string, r *SpaceRuntime, info
 	return response.StatusCode
 }
 
-func scionSpaceAccountCard(t *testing.T, endpoint string, r *SpaceRuntime, expectedAccounts int) platformSelectionView {
+func scionSpaceAccountRequest(t *testing.T, endpoint string, r *SpaceRuntime, expectedAccounts int, text string) platformConnectRequest {
 	t.Helper()
 	svc := waitSpaceAssistant(t, r)
 	snapshot, err := svc.store.LoadRoom()
@@ -156,14 +156,20 @@ func scionSpaceAccountCard(t *testing.T, endpoint string, r *SpaceRuntime, expec
 		}
 	}
 	id, _ := newOpaqueID()
-	source, err := svc.room.Call[PostReceipt](t.Context(), PostMessage{RoomIdentity: svc.info.RoomIdentity, Caller: Caller{Author: Author{Kind: "human", ID: r.OwnerUserID}}, ClientMessageID: id, Text: "接入 Scion，并开启工具和 Owner/repo 的新 Issue 通知"})
+	source, err := svc.room.Call[PostReceipt](t.Context(), PostMessage{RoomIdentity: svc.info.RoomIdentity, Caller: Caller{Author: Author{Kind: "human", ID: r.OwnerUserID}}, ClientMessageID: id, Text: text})
 	if err != nil {
 		t.Fatal(err)
 	}
 	mode := "inbox"
-	req := platformSelectionRequest{ServiceInfo: svc.info, Caller: agentCaller(member.AgentID, member.MembershipID), SourceSeq: source.Seq, OperationID: id, Input: &platformSelectionInput{Provider: "scion", Kind: "account", Origin: "https://scion.invalid"}, Notify: &mode}
+	return platformConnectRequest{ServiceInfo: svc.info, Caller: caller, OperationID: id, SourceSeq: source.Seq, Notify: &mode}
+}
+
+func scionSpaceAccountCard(t *testing.T, endpoint string, r *SpaceRuntime, expectedAccounts int) platformSelectionView {
+	t.Helper()
+	start := scionSpaceAccountRequest(t, endpoint, r, expectedAccounts, "接入 Scion，并开启工具和 Owner/repo 的新 Issue 通知")
+	req := platformSelectionRequest{ServiceInfo: start.ServiceInfo, Caller: start.Caller, SourceSeq: start.SourceSeq, OperationID: start.OperationID, Notify: start.Notify, Input: &platformSelectionInput{Provider: "scion", Kind: "account", Origin: "https://scion.invalid"}}
 	var card platformSelectionView
-	if code := platformSpaceAgentHTTP(t, endpoint, r, svc.info, req.Caller, "/v1/platforms/selection/start", req, &card); code != 200 || card.Status != "waiting" {
+	if code := platformSpaceAgentHTTP(t, endpoint, r, req.ServiceInfo, req.Caller, "/v1/platforms/selection/start", req, &card); code != 200 || card.Status != "waiting" {
 		t.Fatal("new Space account card denied", code, card.Status)
 	}
 	return card
