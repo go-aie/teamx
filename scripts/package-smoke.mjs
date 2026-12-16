@@ -3,7 +3,8 @@ import { checkSRTArchive } from './package-srt.mjs';
 import * as fs from 'node:fs';
 import * as p from 'node:path';
 import * as os from 'node:os';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { createHmac } from 'node:crypto';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import {
@@ -21,6 +22,47 @@ import { checkBinaries } from './package-platform.mjs';
 import { checkPackagedBuild } from './package-build.mjs';
 import {seedOfflineModels} from './fixtures/models.mjs';
 import { checkManifestProfile, deliveryPlan, packageName } from './package-profiles.mjs';
+// Exercise the extracted executable, not cmd/teamx or a test-process helper.
+// No platform credentials, network or sandbox configuration are required.
+function checkCommandEntrypoints(bundle, temp) {
+  if (process.platform !== 'linux') return;
+  const directory = fs.mkdtempSync(p.join(temp, 'command-entry-'));
+  try {
+    const binary = p.join(bundle, 'bin/teamx');
+    const invoke = (mode, launch) => {
+      const config = p.join(directory, 'config.json');
+      const receipt = p.join(directory, 'receipt.json');
+      fs.writeFileSync(config, JSON.stringify(launch), { mode: 0o600 });
+      const input = fs.openSync(config, 'r'), output = fs.openSync(receipt, 'w', 0o600);
+      try {
+        const child = mode === 'child';
+        const result = spawnSync(binary, ['__teamx_command_' + mode], {
+          cwd: directory, env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
+          stdio: ['ignore', 'pipe', 'pipe', child ? output : input, child ? input : output, 'pipe'],
+          encoding: 'utf8', timeout: 10000, killSignal: 'SIGKILL'
+        });
+        must(!result.error && result.status === 0, `Command ${mode} entry failed: ${result.error || result.stderr}`);
+        if (!child) must(result.output[5] === '\u0001', 'Command host did not signal readiness');
+        return { result, receipt: JSON.parse(fs.readFileSync(receipt, 'utf8')) };
+      } finally { fs.closeSync(input); fs.closeSync(output); }
+    };
+    const key = 'offline-entry-smoke';
+    const child = invoke('child', { Executable: '/bin/sh', Args: ['-c', 'printf TEAMX_COMMAND_CHILD; exit 7'], ReceiptKey: key });
+    must(child.result.stdout === 'TEAMX_COMMAND_CHILD', 'Command child did not execute workload');
+    const status = JSON.parse(child.receipt.data);
+    must(status.exit_code === 7 && !status.failure &&
+      child.receipt.mac === createHmac('sha256', key).update(child.receipt.data).digest('hex'),
+      'Command child exit receipt is invalid');
+    const host = invoke('host', {
+      Node: p.join(bundle, 'runtime/node/bin/node'), Temp: directory,
+      Supervisor: "import fs from 'node:fs'; fs.writeFileSync(4, JSON.stringify({exit_code:23}));"
+    });
+    must(host.receipt.settled && host.receipt.exit_code === 23 && !host.receipt.failure &&
+      host.receipt.pid > 0 && host.receipt.boot_id && host.receipt.start_time,
+      'Command host did not return an identified settlement receipt');
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+}
+
 const scriptRoot = p.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2),
   archive = p.resolve(args.shift() || '');
@@ -119,6 +161,10 @@ try {
       `Not executable: ${name}`
     );
   pass('archive contents, hashes, modes and internal symlinks');
+  if (process.platform === 'linux') {
+    checkCommandEntrypoints(bundle, temp);
+    pass('packaged command host settlement and child exit receipts');
+  }
   const system = p.join(temp, 'system-tools'),
     home = p.join(temp, 'isolated-home'),
     cwd = p.join(temp, 'unrelated cwd');

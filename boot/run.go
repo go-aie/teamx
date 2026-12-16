@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-aie/teamx/extension"
 	"github.com/go-aie/teamx/internal/app/extensions"
+	"github.com/go-aie/teamx/internal/execution/command"
 	"github.com/go-aie/teamx/internal/room"
 )
 
@@ -19,6 +20,9 @@ type ExitError = room.ExitError
 // Run accepts the result of extension.Compose, including an explicit empty
 // selection. It never substitutes the built-in complete selection.
 func Run(selected *extension.Composition, args []string, stdout, stderr io.Writer) error {
+	// Every executable, including generated external-module entries, must handle
+	// the executor's private re-exec modes before assembling the ordinary CLI.
+	command.Main(args)
 	catalog, err := extensions.Catalog(selected)
 	if err != nil {
 		return err
