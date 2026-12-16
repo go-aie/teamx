@@ -96,6 +96,33 @@ func TestSharedProfileVerificationCommitsOnceAndSurvivesReload(t *testing.T) {
 	}
 }
 
+func TestProfileIsolationFailureIsSavedAndCanBeRetried(t *testing.T) {
+	m, req, identity := profileManager(t)
+	c := commitRequest(t, m, req, false)
+	for _, result := range []platform.Validation{
+		{Status: "failed", CheckedAt: time.Now().UTC(), ErrorCode: "isolation_failed"},
+		{Status: "valid", CheckedAt: time.Now().UTC(), Username: "recovered", Account: identity},
+	} {
+		ticket, err := m.BeginVerification(c.ID, c.Version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved, err := m.CompleteVerification(ticket, result)
+		if err != nil {
+			t.Fatal("verification outcome was not saved", err)
+		}
+		file, err := m.Load()
+		if err != nil || len(file.Platforms) != 1 || !reflect.DeepEqual(file.Platforms[0].Platform, saved) || saved.Version != c.Version+1 || !reflect.DeepEqual(saved.Validation, result) {
+			t.Fatal("verification outcome did not survive reload", saved, err)
+		}
+		_, _, accessErr := ResolveAccount(file, file.Platforms[0])
+		if (accessErr == nil) != (result.Status == "valid") {
+			t.Fatal("verification granted the wrong access", accessErr)
+		}
+		c = saved
+	}
+}
+
 func TestSharedProfileVerificationFailureNeverPartiallyAdoptsTargets(t *testing.T) {
 	for _, mode := range []string{"stale_second", "capacity_second", "save_failed"} {
 		t.Run(mode, func(t *testing.T) {

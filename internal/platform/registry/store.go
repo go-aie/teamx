@@ -122,7 +122,7 @@ func (m *Manager) validateSnapshot(file Snapshot) (Snapshot, error) {
 }
 func validPlatformValidationError(s string) bool {
 	switch s {
-	case "credential_unavailable", "credential_rejected", "query_failed", "invalid_response", "invalid_profile", "identity_mismatch", "cli_unavailable", "cli_version_mismatch", "permission_denied", "cursor_expired", "rate_limited", "network_error", "timeout", "cancelled", "output_limit":
+	case "credential_unavailable", "credential_rejected", "query_failed", "invalid_response", "invalid_profile", "identity_mismatch", "cli_unavailable", "cli_version_mismatch", "isolation_failed", "permission_denied", "cursor_expired", "rate_limited", "network_error", "timeout", "cancelled", "output_limit":
 		return true
 	}
 	return false
