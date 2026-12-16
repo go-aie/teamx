@@ -302,6 +302,9 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 			return nil, dshFailure(e)
 		}
 		notification = "Input directory (JSON):\n" + string(b)
+		if s.backend.nativePage {
+			notification = ""
+		}
 	}
 	workContext, err := s.input.continuationContext(ctx, !s.recoverySupplied)
 	if err != nil {
@@ -319,7 +322,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 	}
 	capabilityDigest := ""
 	labels := map[string]string{}
-	if s.backend.platformGuidance != nil {
+	if s.backend.managedAssignment == "" && s.backend.platformGuidance != nil {
 		views := s.backend.platformGuidance()
 		for _, v := range views {
 			labels[v.Provider] = v.Label
@@ -331,7 +334,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		}
 	}
 	identityDigest := ""
-	if s.backend.platformIdentities != nil {
+	if s.backend.managedAssignment == "" && s.backend.platformIdentities != nil {
 		identities, e := s.backend.platformIdentities(ctx, s.opts.MemberIdentity)
 		if e != nil {
 			return nil, dshFailure(e)
@@ -402,7 +405,28 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 	if err := ctx.Err(); err != nil {
 		return nil, dshFailure(err)
 	}
-	if s.input != nil && s.backend.access != nil {
+	var page *agent.RoomPage
+	if s.backend.nativePage {
+		if s.input == nil || input.Inbox != nil {
+			return nil, ErrIdentity
+		}
+		run := s.backend.inputService.collaborationWorker(input.MemberIdentity)
+		if run == nil || !run.Admitted() || run.AssignmentID() != s.backend.managedAssignment {
+			return nil, ErrIdentity
+		}
+		handoff := run.Snapshot().HandoffSeq
+		if handoff == 0 || input.LatestSeq < handoff {
+			return nil, errors.New("waiting for formal Assignment handoff")
+		}
+		if input.UnreadCount > 0 {
+			page, err = s.input.prepareWorkerPage(ctx)
+			if err != nil {
+				return nil, err
+			}
+		} else if workContext == nil {
+			return nil, errors.New("Codex requires formal Room input or a saved continuation")
+		}
+	} else if s.input != nil && s.backend.access != nil {
 		s.input.executionContext = ctx
 		token, revoke, e := s.backend.access.issueInputBinding(s.input)
 		if e != nil {
@@ -440,7 +464,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		}
 		releases = append(releases, func() { _ = os.Remove(path) })
 	}
-	return &agent.PreparedTurn{Prompt: prompt, Close: release, Finish: func(result agent.TurnResult, runErr error) error {
+	return &agent.PreparedTurn{RoomPage: page, Prompt: prompt, Close: release, Finish: func(result agent.TurnResult, runErr error) error {
 		runErr = errors.Join(runErr, s.backend.computerMembers().finishResult(s.opts.MemberIdentity, s.computerGeneration, policy.CurrentTurn, runErr))
 		if s.input != nil {
 			runErr = errors.Join(runErr, s.input.finishDelivery())

@@ -26,13 +26,18 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
  ]);
  const selectFinal=auto=>{finalInputs[0].checked=!auto;finalInputs[1].checked=!!auto;};
  const mergeHint=node('p');mergeOptions.append(mergeHint);
- const settings=node('details');settings.append(node('summary','调整设置'));
+ const settings=node('details'),settingsTitle=node('summary','调整设置');settings.append(settingsTitle);
  function field(label,control){const row=node('label',label);control.className='field-control';row.append(control);settings.append(row);return control;}
  const mode=field('交付方式',node('select'));
  for(const [value,label] of [['code','代码开发：Review 与合入'],['task_branch','仅发布任务分支'],['non_code','非代码任务']]){const o=node('option',label);o.value=value;mode.append(o);}
  const target=field('最终目标分支',node('input'));target.type='text';target.maxLength=256;
  const integration=field('最终集成和验证任务',node('select'));
  const parallel=field('最多同时执行几项任务',node('input'));parallel.type='number';parallel.min='1';parallel.max='31';
+ const backend=field('任务执行者',node('select'));
+ for(const [value,label] of [['dsh','DSH（默认）'],['codex','本机 Codex']]){const o=node('option',label);o.value=value;backend.append(o);}
+ const environment=node('p');settings.append(environment);
+ let previousParallel;
+ const usingCodex=()=>mode.value==='code'&&backend.value==='codex';
  const controls=node('div');controls.className='platform-connect-actions';
  const start=node('button','开始协作'),cancel=node('button','取消'),open=node('button','进入协作');
  for(const b of [start,cancel,open])b.type='button';start.className='primary';cancel.className=open.className='text-button';
@@ -42,6 +47,15 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
  const selectedMergeMode=()=>mergeInputs.find(input=>input.checked)?.value;
  function describe(){
   const code=mode.value==='code',mergeMode=selectedMergeMode();target.parentElement.hidden=!code;mergeOptions.hidden=finalOptions.hidden=!code;
+  backend.parentElement.hidden=!op.codex_model||!code;
+  if(!code)backend.value='dsh';
+  if(usingCodex()){
+   previousParallel??=parallel.value;parallel.value='1';
+  }else if(previousParallel!==undefined){parallel.value=previousParallel;previousParallel=undefined;}
+  parallel.disabled=usingCodex()||op.status!=='waiting'||scope.busy(op.operation_id);
+  settingsTitle.textContent=op.codex_model&&code?'调整设置 · '+(usingCodex()?'本机 Codex':'DSH（可选本机 Codex）'):'调整设置';
+  environment.hidden=!usingCodex();
+  environment.textContent=usingCodex()?`TeamX 服务机 ${op.codex_host||"账号或主机待核对"} · 受管模型 ${op.codex_model} · 并发 1 · 仅文本。工作阶段可只读访问系统 Command Line Tools 的 Python 框架。沙箱禁网，无第三方 MCP、插件或额外可写目录。启动前会用一次只读模型请求检查登录和线程恢复。Lead 使用 DSH。`:'';
   flow.textContent=code?`开发与测试 → 提交代码 → Review → ${mergeMode==='auto'?'自动合入':'Lead 评审后合入'}专属 Epic 分支 → 核验后完成`:mode.value==='task_branch'?'发布任务分支并核验交付；不合入目标分支。':'按任务要求调查、分析并交付结果；不强制创建 Review 或合入。';
   mergeHint.hidden=op.schema!==1;
   mergeHint.textContent=op.schema===1?'此旧启动卡片保留评审后合入。':'';
@@ -51,16 +65,19 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   const granted=op.selection.code_policy?.authorization?.merge_final;
   const decision=finalInputs[1].checked?(granted?'合入已授权':'启动即授权自动合入'):'合入前由你确认';
   permission.textContent=code?`最终目标：${branch||'请填写目标分支'}；${decision}。最多同时执行 ${parallel.value||3} 项任务。不含部署。`:'交付范围由本次任务和保存的授权限定。';
+  if(usingCodex())permission.textContent+=` 执行者使用本机 Codex（${op.codex_model} · ${op.codex_host||"待核对"}），Lead 使用 DSH。`;
   // Saved previews may predate automatic launch admission; confirmation checks current capabilities.
   const missing=(op.preflight?.missing||[]).filter(reason=>reason!=='automatic_subtask_merge_unavailable');
-  blocker.textContent=op.blocker||(op.status==='waiting'&&code&&missing.length?'完整代码流程暂不可启动：'+missing.map(codeBlockerLabel).join('；'):'');
+  const stage=({room_creation:'创建协作 Room',workspace_verification:'核对仓库',workspace_reservation:'预留工作区',workspace_preparation:'准备工作区',epic_preparation:'准备 Epic 分支',lead_preparation:'准备 Lead',dispatch:'启用派发'})[op.launch?.failed_stage];
+  const progress=op.status==='accepted'&&stage?`${stage}时遇到问题。${op.launch.effects?.dispatch==='not_started'?'尚未派发任务。':'请核对原派发记录。'}`:'';
+  blocker.textContent=progress+(op.blocker||(op.status==='waiting'&&code&&missing.length?'完整代码流程暂不可启动：'+missing.map(codeBlockerLabel).join('；'):''));
  }
  for(const control of [mode,target])control.addEventListener('input',()=>selectFinal(false));
- for(const control of [mode,target,parallel,...mergeInputs,...finalInputs])control.addEventListener('input',()=>{scope.clearError?.(op.operation_id);feedback.textContent='';describe();});
+ for(const control of [mode,target,parallel,backend,...mergeInputs,...finalInputs])control.addEventListener('input',()=>{scope.clearError?.(op.operation_id);feedback.textContent='';describe();});
  function update(view){
   op=view.data||view;
   if(version!==op.version){
-   version=op.version;mode.value=op.selection.delivery_mode||'code';target.value=op.selection.target_branch||op.selection.code_policy?.target?.name||'';parallel.value=String(op.selection.max_parallel_workers||3);
+   previousParallel=undefined;backend.value=op.worker_backend||'dsh';version=op.version;mode.value=op.selection.delivery_mode||'code';target.value=op.selection.target_branch||op.selection.code_policy?.target?.name||'';parallel.value=String(op.selection.max_parallel_workers||3);
    const mergeMode=op.schema===1?'lead_review':op.selection.subtask_merge_mode||op.selection.code_policy?.subtask_merge_mode||(mode.value!=='code'?'auto':'');
    for(const input of mergeInputs)input.checked=input.value===mergeMode;
    selectFinal(op.selection.code_policy?.authorization?.merge_final);
@@ -72,12 +89,12 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   title.textContent=op.status==='completed'?'协作已启动':op.status==='cancelled'?'已取消协作启动':waiting?'开始协作开发':'协作启动待核对';
   const root=(op.tasks||[]).find(t=>t.ref.native_id===op.selection.root.native_id);
   summary.textContent=`${op.selection.root.scope} · #${op.selection.root.native_id}${root?' · '+root.title:''}`;
-  for(const control of [mode,target,integration,parallel,...mergeInputs])control.disabled=!waiting||busy;
+  for(const control of [mode,target,integration,parallel,backend,...mergeInputs])control.disabled=!waiting||busy;
   for(const input of finalInputs)input.disabled=!waiting||busy||op.schema!==2||!!op.initial.code_policy;
   if(op.initial.code_policy){mode.disabled=true;target.disabled=true;for(const input of mergeInputs)input.disabled=true;}
   if(op.schema===1)for(const input of mergeInputs)input.disabled=true;
   settings.hidden=terminal;start.hidden=terminal;cancel.hidden=!waiting;open.hidden=!op.launch?.room;
-  start.disabled=busy||scope.observationFailed();cancel.disabled=busy;start.textContent=busy?'正在核对并启动…':waiting?'开始协作':'核对并继续原启动';
+  start.disabled=busy||scope.observationFailed();cancel.disabled=busy;start.textContent=busy?(usingCodex()?'正在核对本机 Codex 与协作环境…':'正在核对并启动…'):waiting?'开始协作':'核对并继续原启动';
   feedback.textContent=scope.error(op.operation_id)||'';describe();
  }
  async function submit(cancelling){
@@ -87,10 +104,10 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   if(!cancelling && (!integration.value||!parallel.reportValidity())){feedback.textContent='请选择最终集成和验证任务，并核对并行数量。';settings.open=true;return;}
   const generation=scope.generation(),id=op.operation_id;
   const selected=(op.tasks||[]).find(t=>t.ref.native_id===integration.value);
-  const payload={...actions.identity(op),service_epoch:state.catalog.service_epoch,version:op.version,...(!cancelling?{delivery_mode:mode.value,target_branch:mode.value==='code'?target.value.trim():'',...(mode.value==='code'&&op.schema===2?{subtask_merge_mode:selectedMergeMode(),merge_final:finalInputs[1].checked}:{}),integration:selected?.ref,max_parallel_workers:Number(parallel.value)}:{})};
+  const payload={...actions.identity(op),service_epoch:state.catalog.service_epoch,version:op.version,...(!cancelling?{...(op.codex_model?{worker_backend:backend.value}:{}),delivery_mode:mode.value,target_branch:mode.value==='code'?target.value.trim():'',...(mode.value==='code'&&op.schema===2?{subtask_merge_mode:selectedMergeMode(),merge_final:finalInputs[1].checked}:{}),integration:selected?.ref,max_parallel_workers:Number(parallel.value)}:{})};
   scope.begin(id);
   try {
-   const receipt=await request('/v1/collaboration/startup-'+(cancelling?'cancel':'confirm'),payload,undefined,55000);
+   const receipt=await request('/v1/collaboration/startup-'+(cancelling?'cancel':'confirm'),payload,undefined,usingCodex()?95000:55000);
    if(!scope.current(generation)||disposed)return;actions.accept(receipt);
    if(receipt.status==='completed')await runtime.refresh();
   }catch(error){if(scope.current(generation)&&!disposed)scope.setError(id,error.code==='code_policy_unsupported'?`完整代码流程暂不可启动：${error.codePreflight?.missing?.length?error.codePreflight.missing.map(codeBlockerLabel).join('；'):'请核对上方缺少的能力'}。尚未开始协作。`:error.message||'启动结果待核对，请继续原操作。');}

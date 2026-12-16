@@ -15,9 +15,14 @@ import (
 )
 
 func TestCollaborationAcceptanceTechnicalRequestRunsOriginalMember(t *testing.T) {
+	technicalRequestJourney(t, collaborationConsumeInput)
+}
+
+func technicalRequestJourney(t *testing.T, consume func(context.Context, *service, MemberIdentity) error) {
+	t.Helper()
 	var turns atomic.Int32
 	m, room, req := collaborationWorkerFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
-		if err := collaborationConsumeInput(ctx, s, id); err != nil {
+		if err := consume(ctx, s, id); err != nil {
 			return err
 		}
 		turns.Add(1)

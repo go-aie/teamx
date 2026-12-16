@@ -36,15 +36,38 @@ const fs=require('node:fs');
     await page.screenshot({path:q.output+`/startup-${width}.png`});
    }
    await page.reload();await source();assert.equal(await auto.isChecked(),q.merge_mode==='auto');
+   if(q.codex_worker)await require('./collaboration_codex_startup.cjs').selectCodex(card);
    await card.getByRole('button',{name:'开始协作',exact:true}).click();
    const until=Date.now()+150000;
-   while(Date.now()<until){
+   while(!q.codex_worker&&Date.now()<until){
     if(await card.getByRole('button',{name:'进入协作',exact:true}).isVisible())break;
     const start=card.getByRole('button',{name:/^(开始协作|核对并继续原启动)$/});if(await start.isVisible()&&await start.isEnabled())await start.click();
     await page.waitForTimeout(1000);
    }
    await card.getByRole('button',{name:'进入协作',exact:true}).waitFor();
    assert.ok(writes.length>=1);assert.ok(writes.every(w=>w.operation_id===writes[0].operation_id&&w.subtask_merge_mode===q.merge_mode));
+   if(q.codex_worker){
+    assert.equal(writes.length,1);
+    assert.equal(writes[0].worker_backend,'codex');
+    assert.equal(writes[0].max_parallel_workers,1);
+   }
+  }else if(phase==='pause'||phase==='continue'){
+   await openCollaboration();
+   await page.locator('#collaboration-control-summary').click();
+   const response=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/v1/collaboration/control')&&r.request().method()==='POST');
+   await page.locator('#collaboration-'+phase).click();
+   const saved=await response;
+   writes.push(saved.request().postDataJSON());
+   assert.equal(writes[0].action,phase);
+   assert.ok(saved.ok(),`control failed with HTTP ${saved.status()}`);
+   await page.locator(phase==='pause'?'#collaboration-continue':'#collaboration-pause').waitFor({state:'attached'});
+  }else if(phase==='answer'){
+   await openCollaboration();
+   await page.locator('#collaboration-list').getByRole('button',{name:new RegExp('^#'+q.tasks[1]+'\\s')}).click();
+   const question=page.locator('#collaboration-questions .collaboration-question').filter({hasText:'BETA'});
+   await question.locator('textarea').fill('BETA');
+   await question.getByRole('button',{name:'保存并返回提问者'}).click();
+   await question.getByText('已保存答复',{exact:true}).waitFor();
   }else if(phase==='resume'){
    const restored=JSON.parse(fs.readFileSync(q.output+'/resume-view.json')),room=JSON.parse(fs.readFileSync(q.output+'/created-room.json'));
    await selectRoom(room.room_instance);await openCollaboration();

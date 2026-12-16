@@ -131,9 +131,23 @@ type TurnCapabilities struct {
 // PreparedTurn retains its material/input leases until Finish has recorded the
 // actual prompt outcome and Close has joined any revocation work.
 type PreparedTurn struct {
-	Prompt []ContentBlock
-	Finish func(TurnResult, error) error
-	Close  func()
+	RoomPage *RoomPage
+	Prompt   []ContentBlock
+	Finish   func(TurnResult, error) error
+	Close    func()
+}
+
+// RoomPage carries a private, single-turn receipt. Only a backend which has
+// independently read the native record may call Confirm.
+type RoomPage struct {
+	Call, Body string
+	More       bool
+	Confirm    func(context.Context, string, string) error
+}
+
+type PageComponent interface {
+	Component
+	RunPage(context.Context, []ContentBlock, *RoomPage) (TurnResult, error)
 }
 
 type Session struct {
@@ -176,7 +190,16 @@ func (s *Session) Run(ctx context.Context, input Input) error {
 	if turn.Close != nil {
 		defer turn.Close()
 	}
-	result, err := s.component.RunPrompt(ctx, turn.Prompt)
+	var result TurnResult
+	if turn.RoomPage != nil {
+		if c, ok := s.component.(PageComponent); ok {
+			result, err = c.RunPage(ctx, turn.Prompt, turn.RoomPage)
+		} else {
+			err = errors.New("backend cannot confirm formal input")
+		}
+	} else {
+		result, err = s.component.RunPrompt(ctx, turn.Prompt)
+	}
 	return turn.Finish(result, err)
 }
 

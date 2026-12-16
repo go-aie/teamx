@@ -13,6 +13,7 @@ import (
 // account Call. They are not registrations of task scopes as repositories.
 // Constructors must be pure; access is valid only inside the host's Call.
 type CodeRepositorySource struct {
+	ManagedCommit bool
 	// Preparation supplies partial code steps (prepare, inspect, publish) in the
 	// original Workspace Call; it does not imply complete-workflow launch readiness.
 	Preparation func(WorkspaceHost, codeapi.RepositoryBinding) (codeapi.Repository, error)

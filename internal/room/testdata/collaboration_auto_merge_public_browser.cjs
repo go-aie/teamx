@@ -21,31 +21,32 @@ if(require.main===module)(async()=>{
   await page.locator(`[data-room-key*='${room.room_instance}'] .room-choice`).click();
   if(phase==='startup'){
    const card=page.locator('.collaboration-startup-card').last();await card.waitFor();
-   assert.ok((await card.innerText()).includes(q.public_diamond.target),'startup must name exact approved target');
-   assert.equal(await card.getByLabel('最终目标分支',{exact:true}).inputValue(),q.public_diamond.target);
-   assert.equal(await card.getByLabel('最多同时执行几项任务',{exact:true}).inputValue(),'2');
+   assert.ok((await card.innerText()).includes(q.diamond.target),'startup must name exact approved target');
+   assert.equal(await card.getByLabel('最终目标分支',{exact:true}).inputValue(),q.diamond.target);
+   const parallel=q.codex_worker?1:2;
+   assert.equal(await card.getByLabel('最多同时执行几项任务',{exact:true}).inputValue(),String(parallel));
+   if(q.codex_worker)await require('./collaboration_codex_startup.cjs').selectCodex(card);
    await card.getByRole('group',{name:'子任务合入方式'}).getByRole('radio',{name:/自动合入/}).check();
-   // Normal launch input supplies concurrency=2; this observer cannot alter
-   // task selection or repair a wrongly assembled startup card.
    await page.screenshot({path:q.output+'/startup-1440.png'});
    await card.getByRole('button',{name:'开始协作',exact:true}).click();
    await card.getByRole('button',{name:'进入协作',exact:true}).waitFor();
    assert.equal(writes.length,1,'no automatic startup recovery');
    assert.equal(writes[0].subtask_merge_mode,'auto');
-   assert.equal(writes[0].max_parallel_workers,2);
-   assert.equal(writes[0].target_branch,q.public_diamond.target);
+   assert.equal(writes[0].max_parallel_workers,parallel);
+   if(q.codex_worker)assert.equal(writes[0].worker_backend,'codex');
+   assert.equal(writes[0].target_branch,q.diamond.target);
   }else{
    assert.equal(phase,'authorize');
    const op=JSON.parse(fs.readFileSync(q.output+'/authorize-operation.json'));
    assert.equal(String(op.task_ref.native_id),String(q.tasks[3]));
-   assert.equal(op.target.name,q.public_diamond.target);
+   assert.equal(op.target.name,q.diamond.target);
    if(await page.locator('#collaboration-open').isVisible())await page.locator('#collaboration-open').click();
    else{await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}
    await page.locator('#collaboration-page').waitFor();
    await page.locator('#collaboration-list').getByRole('button',{name:new RegExp('^#'+op.task_ref.native_id+'\\s')}).click();
    const card=page.locator(`.collaboration-operation-card[data-kind="final_authorization"]:has([id="${op.operation_id}-heading"])`).last();
    await card.waitFor();assert.equal(await card.getAttribute('data-status'),'pending');
-   assert.ok((await card.innerText()).includes(q.public_diamond.target),'authorization must name approved target');
+   assert.ok((await card.innerText()).includes(q.diamond.target),'authorization must name approved target');
    for(const width of [1440,390]){
     await page.setViewportSize({width,height:1000});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);

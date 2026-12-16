@@ -345,10 +345,10 @@ func ProjectProgress(in ProgressInput) Progress {
 		case hasRun && e.TechnicalPending != "" && e.TechnicalAttempts >= 3:
 			p.Stage = "needs_check"
 			reviewNext(now)
-		case hasRun && e.liveReviewID != "":
+		case hasRun && (e.liveReviewID != "" || e.liveCommitID != ""):
 			p.Stage = "submitting_delivery"
 			reviewNext(now)
-		case hasRun && (e.Phase == "claim_unknown" || e.Phase == "outcome_unknown" || (e.codeTransitionUnknown() && e.liveFinishID == "") || e.publicationPending() || e.reviewPending() || e.PendingActionUnresolved() && e.Phase != "finalizing" && e.Phase != "stopping" && !e.CodingEnded()):
+		case hasRun && (e.Phase == "claim_unknown" || e.Phase == "outcome_unknown" || (e.codeTransitionUnknown() && e.liveFinishID == "") || e.pendingCommit() || e.publicationPending() || e.reviewPending() || e.PendingActionUnresolved() && e.Phase != "finalizing" && e.Phase != "stopping" && !e.CodingEnded()):
 			add("write_outcome_unknown", "blocks_execution", "operator")
 			next("operator", "reconcile")
 		case hasRun && e.unresolvedMerge() != nil:

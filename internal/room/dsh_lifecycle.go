@@ -9,12 +9,12 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/go-aie/teamx/builtin/agents/codex"
 	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/app/collaboration"
 )
 
-// This adapter selects the only persisted backend currently accepted by TeamX.
-// It interprets existing files without introducing a registry or changing schema.
+// The generation reference format is shared by both local backends.
 func storedSessionBackend(store *Store) storedBackend {
 	return newSessionBackend(store)
 }
@@ -56,7 +56,8 @@ func (b dshBackend) checkRotationClosed(opts SessionOptions, from string, ownedS
 		return ErrConflict
 	}
 	if exists && !ownedSettled {
-		if err := b.selectedFactory().CheckReset(filepath.Join(filepath.Dir(opts.StatePath), from)); err != nil {
+		dir := filepath.Join(filepath.Dir(opts.StatePath), from)
+		if err := savedFactory(dir).CheckReset(dir); err != nil {
 			return fmt.Errorf("old execution has no verified settlement: %w", err)
 		}
 	}
@@ -241,6 +242,14 @@ func (s *service) memberBackend(runner RunnerConfig) dshBackend {
 	if extra {
 		backend.profile = config.dshProfiles[runner.Profile]
 	}
+	if runner.Kind == "codex" {
+		backend.nativePage = true
+		backend.factory = localCodexFactory()
+		if s.unifiedInputs {
+			backend.inputService = s
+		}
+		return backend
+	}
 	backend.environment = s.environment
 	backend.prepare, backend.recoveryContext = s.prepareRoomMaterials, s.prepareDSHRecoveryContext
 	backend.platformIdentities = s.platformIdentities
@@ -276,16 +285,21 @@ func (b dshBackend) switchPreparedSession(opts SessionOptions, from, to string, 
 }
 
 func (b dshBackend) checkResume(opts SessionOptions, generation string) error {
-	return errors.Join(checkComputerSettled(opts, generation), b.selectedFactory().CheckResume(filepath.Join(filepath.Dir(opts.StatePath), generation)))
+	dir := filepath.Join(filepath.Dir(opts.StatePath), generation)
+	return errors.Join(checkComputerSettled(opts, generation), savedFactory(dir).CheckResume(dir))
 }
 func (b dshBackend) checkReset(opts SessionOptions, generation string) error {
-	return errors.Join(checkComputerSettled(opts, generation), b.selectedFactory().CheckReset(filepath.Join(filepath.Dir(opts.StatePath), generation)))
+	dir := filepath.Join(filepath.Dir(opts.StatePath), generation)
+	return errors.Join(checkComputerSettled(opts, generation), savedFactory(dir).CheckReset(dir))
 }
 
 // Preserve both errors.Is diagnostics and the component's independent cleanup fact.
 func dshCloseResult(err error) error {
 	if err == nil {
 		return nil
+	}
+	if errors.Is(err, codex.ErrPending) {
+		return &pendingBackendClose{errors.Join(err, dsh.ErrCleanupPending)}
 	}
 	if errors.Is(err, dsh.ErrCleanupPending) {
 		return &pendingBackendClose{err}
@@ -327,10 +341,19 @@ func (b dshBackend) computerCatalogChanged(ctx context.Context, opts SessionOpti
 
 func (s *service) inspectBackendRecovery(opts SessionOptions, runner RunnerConfig, agent AgentSnapshot, rotationReady bool) (backendRecovery, error) {
 	b := s.memberBackend(runner)
+	if b.nativePage {
+		if run := s.collaborationWorker(opts.MemberIdentity); run != nil {
+			b.managedAssignment = run.AssignmentID()
+		}
+	}
 	ref, exists, err := b.reference(opts)
 	result := backendRecovery{reference: ref}
 	if err != nil {
 		return result, err
+	}
+	if b.nativePage && (!personalCodex(b.access) || b.profile.BinaryPath == "" || os.Getenv("TEAMX_INTERNAL_WORKER") != "codex") {
+		result.blocked = "Codex worker unavailable on this installation"
+		return result, nil
 	}
 	if !s.hasProfile(runner.Profile) {
 		result.blocked = "DSH profile unavailable: " + runner.Profile
@@ -508,7 +531,7 @@ func (s *dshSession) currentActivity() *backendDiagnostic {
 }
 
 func checkSessionGenerationSettled(path string) error {
-	return errors.Join(checkComputerFence(filepath.Join(filepath.Dir(path), "computer-execution.json"), filepath.Base(path)), defaultBackendFactory.CheckReset(path))
+	return errors.Join(checkComputerFence(filepath.Join(filepath.Dir(path), "computer-execution.json"), filepath.Base(path)), savedFactory(path).CheckReset(path))
 }
 func isSessionGenerationEntry(name string) bool {
 	return name == "session.json.dsh" || strings.HasPrefix(name, "session.json.dsh-")

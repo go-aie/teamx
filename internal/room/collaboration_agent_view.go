@@ -229,7 +229,7 @@ func agentExecutionView(v collaboration.ExecutionView, action, operation string)
 		return response
 	}
 	d, s := v.DeliveryVersions[0], v.DeliverySubmissions[0]
-	if d.ID != v.DeliveryID || s.State != "delivered" || s.Failure != nil || keepOperation(s.OperationID) ||
+	if s.Managed != nil || d.ID != v.DeliveryID || s.State != "delivered" || s.Failure != nil || keepOperation(s.OperationID) ||
 		!s.MatchesDeliveryVersion(d) || !reflect.DeepEqual(d.Delivery, *v.Delivery) {
 		return response
 	}

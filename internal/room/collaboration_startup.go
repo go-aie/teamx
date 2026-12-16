@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-aie/teamx/builtin/agents/codex"
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
@@ -16,7 +17,10 @@ import (
 // A startup card stores only the choice awaiting the original human. Execution
 // receipts, recovery, Workspace and dispatch stay with the original launch.
 type collaborationStartup struct {
-	Schema int `json:"schema"`
+	CodexHost     string `json:"codex_host,omitempty"`
+	CodexModel    string `json:"codex_model,omitempty"`
+	WorkerBackend string `json:"worker_backend,omitempty"`
+	Schema        int    `json:"schema"`
 	MemberIdentity
 	ID           string                       `json:"operation_id"`
 	Message      string                       `json:"message,omitempty"`
@@ -34,6 +38,7 @@ type collaborationStartup struct {
 }
 
 type collaborationStartupRequest struct {
+	WorkerBackend    string                         `json:"worker_backend,omitempty"`
 	MergeFinal       *bool                          `json:"merge_final,omitempty"`
 	SubtaskMergeMode collaboration.SubtaskMergeMode `json:"subtask_merge_mode,omitempty"`
 	ServiceInfo
@@ -65,6 +70,12 @@ func (m *roomManager) checkCollaborationStartupIntentLocked(req collaborationCre
 		}
 		if s.ID != req.CreateID || s.Status == "waiting" || s.Status == "cancelled" {
 			return &requestDiagnostic{cause: ErrConflict, Reason: "startup_confirmation_required", Outcome: "not_applied", OperationID: s.ID, Message: "请在原协作启动卡片中确认交付范围；取消后需要新的明确启动请求。", Hint: "Use the original startup card. Do not change IDs, omit confirm_start or set start_immediately to bypass the human decision."}
+		}
+		if s.WorkerBackend == "codex" && (s.CodexHost != codexHost() || s.CodexModel != codex.Model) {
+			return invalidField("worker_backend", "本机 Codex 执行环境已变化，请恢复原服务机器、运行账号和受管模型。")
+		}
+		if s.WorkerBackend != req.workerBackend {
+			return ErrConflict
 		}
 		if err := m.checkCollaborationStartupOwnerLocked(s); err != nil {
 			return err
@@ -122,6 +133,12 @@ func (m *roomManager) readCollaborationStartupLocked(id string) (collaborationSt
 }
 
 func (s collaborationStartup) validateMergeFormat() error {
+	if s.WorkerBackend != "" && s.WorkerBackend != "dsh" && s.WorkerBackend != "codex" {
+		return ErrInvalid
+	}
+	if s.WorkerBackend == "codex" && (s.CodexModel == "" || s.Schema != 2 || s.Selection.TeamID != "" || s.Selection.CodePolicy == nil || s.Selection.MaxParallelWorkers != 1 || s.Status == "waiting" || s.Status == "cancelled") {
+		return ErrInvalid
+	}
 	if s.Schema != 1 && s.Schema != 2 {
 		return ErrVersion
 	}
@@ -277,6 +294,9 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 		selection.SubtaskMergeMode = mode
 	}
 	s := collaborationStartup{Schema: 2, MemberIdentity: owner, ID: req.OperationID, Message: req.Message, SourceAuthor: human.Author, SourceSeq: in.SourceSeq, CreatedAt: time.Now().UTC(), Version: 1, Status: "waiting", Initial: in, Selection: selection, Tasks: preview.Tasks}
+	if selection.TeamID == "" && m.offersCodex() {
+		s.CodexModel, s.CodexHost = codex.Model, codexHost()
+	}
 	if resolved, e := m.resolveCollaborationDefaults(ctx, selection, human, epoch); e == nil && resolved.CodePolicy != nil {
 		report, e := m.inspectCollaborationCode(ctx, resolved, human, epoch)
 		if e == nil {
@@ -309,7 +329,7 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 }
 
 func (m *roomManager) controlCollaborationStartup(ctx context.Context, req collaborationStartupRequest, action string) (any, error) {
-	if req.MergeFinal != nil && action != "startup-confirm" {
+	if (req.WorkerBackend != "" || req.MergeFinal != nil) && action != "startup-confirm" {
 		return nil, ErrRequest
 	}
 	if !validInteractionMessage(req.Message) || action != "startup" && req.Message != "" {
@@ -338,6 +358,10 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 	if s.RoomIdentity != req.RoomIdentity || s.SourceAuthor != req.Caller.Author {
 		m.mu.Unlock()
 		return nil, ErrIdentity
+	}
+	if req.WorkerBackend != "" && s.Status != "waiting" && req.WorkerBackend != s.WorkerBackend {
+		m.mu.Unlock()
+		return nil, ErrConflict
 	}
 	if s.Status == "cancelled" || s.Status == "completed" {
 		m.mu.Unlock()
@@ -416,6 +440,21 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 		if req.MaxParallelWorkers != 0 {
 			selection.MaxParallelWorkers = req.MaxParallelWorkers
 		}
+		switch req.WorkerBackend {
+		case "", "dsh":
+			if s.CodexModel != "" {
+				s.WorkerBackend = "dsh"
+			}
+		case "codex":
+			if s.Schema != 2 || s.CodexModel == "" || selection.TeamID != "" || selection.DeliveryMode != "code" || selection.MaxParallelWorkers != 1 {
+				m.mu.Unlock()
+				return nil, invalidField("worker_backend", "未派发任务。本机 Codex 仅适用于已启用的内置代码协作，请选择代码开发并将并发设为 1。")
+			}
+			s.WorkerBackend = "codex"
+		default:
+			m.mu.Unlock()
+			return nil, invalidField("worker_backend", "未知执行后端，请使用卡片提供的选项。")
+		}
 		if selection.Integration == (taskapi.TaskRef{}) || selection.MaxParallelWorkers < 1 || selection.MaxParallelWorkers > collaboration.MaxParallelWorkers || !validCollaborationTarget(selection.TargetBranch) {
 			m.mu.Unlock()
 			return nil, ErrRequest
@@ -472,6 +511,11 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 			return nil, e
 		}
 		s.Preflight = &report
+		if s.WorkerBackend == "codex" && s.Status == "waiting" {
+			if err := m.preflightCodex(ctx, s); err != nil {
+				return nil, err
+			}
+		}
 	} else {
 		s.Preflight = nil
 	}

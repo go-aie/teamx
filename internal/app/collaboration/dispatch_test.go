@@ -89,7 +89,7 @@ func TestDispatchRechecksControlBeforeClaimAndHandoff(t *testing.T) {
 			source := &executionSource{}
 			var checks, handoffs, starts atomic.Int32
 			runner := executionFixture(t, source, ExecutionHost{
-				CheckStart: func() error {
+				CheckStart: func(string) error {
 					if checks.Add(1) == gate {
 						return taskapi.ErrConflict
 					}

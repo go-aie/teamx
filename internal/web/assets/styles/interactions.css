@@ -21,6 +21,8 @@
 .platform-selection-fields .workspace-check { display: flex; align-items: center; gap: 8px; }
 .platform-selection-fields .workspace-check input { width: auto; flex: none; }
 .collaboration-startup-card h3 { margin: 0 0 10px; font-size: var(--font-body); }
+.collaboration-startup-card details > label[hidden] { display: none; }
+.collaboration-startup-card p { overflow-wrap: anywhere; }
 .collaboration-startup-card details > label { display: grid; gap: 5px; margin-top: 10px; }
 .collaboration-startup-card details input, .collaboration-startup-card details select { width: 100%; min-width: 0; box-sizing: border-box; }
 .collaboration-startup-card summary { cursor: pointer; color: var(--accent); }

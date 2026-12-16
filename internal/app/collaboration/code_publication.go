@@ -139,14 +139,25 @@ func (r *Runner) publicationIO(ctx context.Context, index int, inspect, automati
 	}()
 	var receipt codeapi.Publication
 	var err error
-	if !inspect && r.host.CheckTechnical != nil {
-		if check := r.host.CheckTechnical(); check != nil {
-			err = errors.Join(codeapi.ErrNotApplied, check)
-		}
-	}
-	if !inspect && err == nil {
-		if check := r.checkCodeWriteAdmission(use, control); check != nil {
-			err = errors.Join(codeapi.ErrNotApplied, check)
+	stage := "publication_inspect"
+	if !inspect {
+		// Retry only the read-only checks inside the original I/O slot.
+		// Once Publish is entered even a timeout must go through inspection.
+		for attempt := 0; ; attempt++ {
+			if r.host.CheckTechnical != nil {
+				if check := r.host.CheckTechnical(); check != nil {
+					stage, err = "publication_technical", errors.Join(codeapi.ErrNotApplied, check)
+					break
+				}
+			}
+			step, check := r.codeWriteAdmission(use, control)
+			if check == nil {
+				break
+			}
+			if attempt > 0 || use.Err() != nil || !retryableRead(check) || errors.Is(check, context.Canceled) {
+				stage, err = "publication_"+step, errors.Join(codeapi.ErrNotApplied, check)
+				break
+			}
 		}
 	}
 	if err == nil {
@@ -167,7 +178,6 @@ func (r *Runner) publicationIO(ctx context.Context, index int, inspect, automati
 		err = codeapi.ErrConflict
 	}
 	confirmed := err == nil
-	stage := "publication_inspect"
 	var grant taskapi.AuthorityObservation
 	if confirmed && !inspect {
 		stage = "authority_observe"
@@ -252,14 +262,20 @@ func (r *Runner) publicationIO(ctx context.Context, index int, inspect, automati
 // reads and original authority observation run unlocked; mu then protects the
 // final control-generation check. This never acquires replacement authority.
 func (r *Runner) checkCodeWriteAdmission(ctx context.Context, control uint64) error {
+	_, err := r.codeWriteAdmission(ctx, control)
+	return err
+}
+
+func (r *Runner) codeWriteAdmission(ctx context.Context, control uint64) (string, error) {
 	// Submitted work is sealed after original tools settle. Check the exact
 	// local version inside the original cancellable I/O slot before any write.
 	if _, ok := ctx.Value(deliveryStepKey{}).(deliveryStep); ok {
 		if err := r.checkSubmissionWorkspace(ctx); err != nil {
-			return err
+			return "workspace", err
 		}
 	}
 	facts, err := r.facts.ReadScope(ctx, taskapi.Scope{Root: r.definition.Root, Limit: MaxTasks})
+	step := "scope"
 	var task taskapi.Task
 	if err == nil {
 		task, err = r.codeScopeCheck(facts)
@@ -269,6 +285,7 @@ func (r *Runner) checkCodeWriteAdmission(ctx context.Context, control uint64) er
 	}
 	var grant taskapi.AuthorityObservation
 	if err == nil {
+		step = "authority"
 		grant, err = r.host.Code.Authority.Observe(ctx, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: r.Snapshot().Claim})
 	}
 	r.mu.Lock()
@@ -277,12 +294,16 @@ func (r *Runner) checkCodeWriteAdmission(ctx context.Context, control uint64) er
 		err = r.acceptAuthority(grant)
 	}
 	if err == nil && (ctx.Err() != nil || r.record.ControlRevision != control || r.record.StopRequested || r.record.Paused || r.externallyPaused.Load() || r.record.ControlPending != "" || r.record.PendingID != "" || r.record.Phase == "blocked") {
+		step = "control"
 		err = codeapi.ErrConflict
 	}
-	return err
+	return step, err
 }
 
 func (r *Runner) reconcilePublications(ctx context.Context) error {
+	if err := r.reconcileCommit(ctx); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	count := len(r.record.CodePublications)
 	latest := -1
@@ -328,11 +349,11 @@ func (e Execution) publicationCheckIndex() int {
 		return -1
 	}
 	s := e.activeDeliverySubmission()
-	if s == nil || s.TechnicalID != e.TechnicalID || s.Input.SupersedesDeliveryID != e.DeliveryID || s.Author != e.Assignment.Worker {
+	if s == nil || s.TechnicalID != e.TechnicalID || s.supersedes() != e.DeliveryID || s.Author != e.Assignment.Worker {
 		return -1
 	}
 	for i, p := range e.CodePublications {
-		if p.Request.RequestID != s.PublicationID || p.Request.ExpectedHead.ID != s.Input.Commit || p.Control != e.ControlRevision || p.Inspections >= 3 || p.Failure == nil || (p.Failure.Reason != "timeout" && p.Failure.Reason != "unavailable") {
+		if p.Request.RequestID != s.PublicationID || p.Request.ExpectedHead.ID != s.report().Commit || p.Control != e.ControlRevision || p.Inspections >= 3 || p.Failure == nil || (p.Failure.Reason != "timeout" && p.Failure.Reason != "unavailable") {
 			continue
 		}
 		if p.ResumePhase != "running" && p.ResumePhase != "waiting" && p.ResumePhase != "needs_attention" {

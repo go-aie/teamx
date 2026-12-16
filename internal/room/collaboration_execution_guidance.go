@@ -61,13 +61,18 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 		case "await_transition", "await_completion", "await_review_create":
 			return guide("service", next.OperationID, "The service is executing the original request. End the turn without polling, calling finish or starting another write.")
 		case "submit_delivery":
-			return guide("service", next.OperationID, "Publication is pending. End the turn and leave the original submission with the service.")
+			return guide("service", next.OperationID, "TeamX is processing delivery. End the turn and leave the original submission with the service.")
 		case "inspect_authority":
 			return guide("service", next.OperationID, "The service is checking the original responsibility and task scope. Wait for the result. Do not retry writes or restart the worker.")
 		case "inspect_publication":
 			return guide("service", next.OperationID, "The service is checking the original publication read-only. Do not republish or restart work.")
 		case "deliver_rework":
 			return guide("service", next.OperationID, "Rework delivery is pending. Preserve the original request and worker. Wait for confirmed delivery and startup.")
+		}
+	}
+	for _, s := range v.DeliverySubmissions {
+		if s.Managed != nil && (s.Managed.State == "pending" || s.Managed.State == "unknown") {
+			return uncertain(s.Managed.ID)
 		}
 	}
 	for _, t := range v.CodeTransitions {
@@ -131,11 +136,15 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 	if e.Phase != "finalizing" && (e.RecoveryFailure != nil || e.RenewalFailure != nil || e.Phase == "blocked" || e.Phase == "claim_unknown" || e.Phase == "outcome_unknown") {
 		return guide("operator", e.FinishID, "The original execution needs inspection. Preserve confirmed results and all unresolved receipts; the operator must inspect original responsibility and controls before continuation. Do not infer a write outcome or replay a write from this blocked state.")
 	}
-	for _, s := range v.DeliverySubmissions {
+	if n := len(v.DeliverySubmissions); n > 0 {
+		s := v.DeliverySubmissions[n-1]
 		if s.State == "processing" {
 			return guide("service", s.ID, "Delivery submission is saved, not yet delivered. End the worker turn; the original service waits for Session/tools and advances its saved publication, PR and delivery. Do not poll, send a delivery message or call those steps separately.")
 		}
 		if s.State == "not_applied" && e.HasActiveDeliverySubmission() == false && e.DeliveryID != s.ID && s.TechnicalID == e.TechnicalID {
+			if s.Managed != nil && s.Managed.State == "committed" && s.OperationID == s.PublicationID {
+				return guide("worker", s.ID, "The local commit is saved. Publication was not applied. After resolving the prerequisite, rerun status --check. If unchanged, use submit_delivery with a new ID, paths:[], no message, the original change summary and fresh evidence. Do not edit files just to retry.")
+			}
 			return guide("worker", s.ID, "The original sub-operation was definitively not applied. Preserve confirmed partial results and the rejected receipt. After correcting the prerequisite, a new explicit submit_delivery ID with actual evidence is required; do not replay the rejected child operation.")
 		}
 	}

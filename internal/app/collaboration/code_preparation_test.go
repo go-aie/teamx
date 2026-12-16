@@ -517,6 +517,12 @@ func TestCodePreparationCancelledBeforeIntentCanContinueSameOwner(t *testing.T) 
 		t.Fatal("cancelled read created a preparation")
 	}
 	h.g.readEntered = nil
+	h.r.host.CheckStart = func(id string) error {
+		if id != "continue-original-owner" {
+			t.Fatalf("resume lost control operation %q", id)
+		}
+		return nil
+	}
 	if err := h.r.Control(context.Background(), "continue-original-owner", "continue", 0); err != nil {
 		t.Fatal(err)
 	}

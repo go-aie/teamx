@@ -24,7 +24,7 @@ func defaultCodeBindings(t taskapi.TaskRef, a codeapi.AccessRef) (codeapi.Bindin
 }
 
 func codeRepositorySource() *platforms.CodeRepositorySource {
-	return &platforms.CodeRepositorySource{Preparation: preparationRepository, Bind: preparationRepository, Workspace: func(b codeapi.RepositoryBinding) (workspace.Source, *platform.ProjectBinding, error) {
+	return &platforms.CodeRepositorySource{ManagedCommit: true, Preparation: preparationRepository, Bind: preparationRepository, Workspace: func(b codeapi.RepositoryBinding) (workspace.Source, *platform.ProjectBinding, error) {
 		r := b.Repository
 		if r.Provider != "scion" || b.Kind != "scion" || b.Access.PlatformID == "" || b.Access.PlatformVersion == 0 {
 			return workspace.Source{}, nil, codeapi.ErrInvalid

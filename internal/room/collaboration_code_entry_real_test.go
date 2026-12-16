@@ -39,10 +39,11 @@ import (
 )
 
 // Real authenticated entry, Account Calls, Workspace, Runner and official
-// Core/Hub. Deterministic author/verifier actions replace the model, reserved
-// for P4. Only an explicitly supplied disposable loopback fixture may be used.
+// Core/Hub. The verifier is deterministic. The optional online path runs a
+// native Worker instead of the fixture author in the isolated repository.
 func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
-	newSubmission := os.Getenv("TEAMX_SCION_TEST_DELIVERY_SUBMISSION") == "1"
+	onlineWorker := os.Getenv("TEAMX_CODEX_ONLINE") == "1" && os.Getenv("TEAMX_INTERNAL_WORKER") == "codex"
+	newSubmission := os.Getenv("TEAMX_SCION_TEST_DELIVERY_SUBMISSION") == "1" || onlineWorker
 	path := os.Getenv("TEAMX_SCION_TEST_ISOLATED_CONFIG")
 	if path == "" {
 		t.Skip("explicit isolated official Core/Hub fixture required")
@@ -122,7 +123,15 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 	run("", "--json", "repo", "create", repo)
 	root := taskapi.TaskRef{Provider: "scion", Instance: origin, Scope: repo}
 	newTask := func(name, kind, parent string) taskapi.TaskRef {
-		args := []string{"issue", "create", name, "--kind", kind, "--body", "Isolated deterministic entry integration", "--idempotency-key", stamp + "-" + name}
+		description := "Isolated deterministic entry integration"
+		if onlineWorker && kind == "task" {
+			content := "initial"
+			if name == "final" {
+				content = "final"
+			}
+			description = "Create only proof-" + name + ".txt containing the word " + content + " and a newline. Test the exact file content with collaboration status --check -- cat proof-" + name + ".txt and submit_delivery. On rework change only that same file to the requested word with newline, repeat verification and submit."
+		}
+		args := []string{"issue", "create", name, "--kind", kind, "--body", description, "--idempotency-key", stamp + "-" + name}
 		if parent != "" {
 			args = append(args, "--parent", parent)
 		}
@@ -224,13 +233,16 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 				if err := consumeDispatchHandoff(svc, member, ctx); err != nil {
 					return err
 				}
-			}
-			if newSubmission && svc.collaborationWorker(member) != nil {
 				return nil
 			}
 			<-ctx.Done()
 			return ctx.Err()
-		}, nil)
+		}, nil, func(_ *MemberAgent, b *dshBackend) {
+			if onlineWorker && b.nativePage {
+				b.open = nil
+				b.turnTimeout = 3 * time.Minute
+			}
+		})
 		var e error
 		svc, e = f(dir, id, c)
 		return svc, e
@@ -267,6 +279,9 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 	in := collaborationSelection{SourceSeq: state.LatestSeq, Root: root, Integration: final, PlatformID: account.ID, PlatformVersion: account.Version, CodePolicy: policy, MaxParallelWorkers: 1}
 	caller := agentCallerIdentity(MemberIdentity{RoomIdentity: source.RoomIdentity, AgentID: state.Members[0].AgentID, MembershipID: state.Members[0].MembershipID})
 	_, env := collaborationDiagnosticEndpoint(t, m, sourceService, caller, func(h http.Handler) http.Handler { return h })
+	if onlineWorker {
+		m.config.endpoint = env["TEAMX_ENDPOINT"]
+	}
 	optionsBody, _ := json.Marshal(map[string]any{"source_seq": in.SourceSeq})
 	var optionsOut bytes.Buffer
 	if err := runCollaborationCLI(t.Context(), []string{"plan"}, bytes.NewReader(optionsBody), &optionsOut, &optionsOut, func(k string) string { return env[k] }); err != nil {
@@ -282,6 +297,12 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 	policy.Bindings.Repository.Access.SpaceID = options.SpaceID
 	policy.Bindings.Review.Access.SpaceID = options.SpaceID
 	body := launchImmediateSelection(t, in)
+	if onlineWorker {
+		body, err = json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	cli := func(action string) []byte {
 		t.Helper()
 		args := []string{action}
@@ -299,7 +320,28 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 		t.Fatal("actual combination preflight", report)
 	}
 	var launch collaborationLaunchView
-	if json.Unmarshal(cli("launch"), &launch) != nil || launch.Status != "dispatch_enabled" || launch.Room == nil || launch.Epic == nil || launch.Epic.State != "prepared" {
+	if onlineWorker {
+		var receipt collaborationLaunchView
+		if json.Unmarshal(cli("launch"), &receipt) != nil || receipt.Status != "awaiting_confirmation" {
+			t.Fatal("expected original startup card", receipt)
+		}
+		card, err := m.readCollaborationStartupLocked("code-entry-launch")
+		if err != nil {
+			t.Fatal(err)
+		}
+		value, err := m.controlCollaborationStartup(t.Context(), collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: source.RoomIdentity, ServiceEpoch: m.epoch}, Caller: humanCaller, OperationID: card.ID, Version: card.Version, WorkerBackend: "codex", DeliveryMode: "code", TargetBranch: "main", MaxParallelWorkers: 1}, "startup-confirm")
+		if err != nil {
+			t.Fatal(err)
+		}
+		confirmed := value.(collaborationStartup)
+		if confirmed.Launch == nil || confirmed.WorkerBackend != "codex" {
+			t.Fatal("Codex confirmation", confirmed.Blocker)
+		}
+		launch = *confirmed.Launch
+	} else if err := json.Unmarshal(cli("launch"), &launch); err != nil {
+		t.Fatal(err)
+	}
+	if launch.Status != "dispatch_enabled" || launch.Room == nil || launch.Epic == nil || launch.Epic.State != "prepared" {
 		t.Fatal("formal launch", launch)
 	}
 	room := *launch.Room
@@ -406,18 +448,56 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 			if index == 1 {
 				content = "final\n"
 			}
+			if onlineWorker {
+				deadline := time.Now().Add(150 * time.Second)
+				for time.Now().Before(deadline) {
+					e := r.Snapshot()
+					if e.Phase == "released" || e.Phase == "blocked" {
+						t.Fatal("worker execution stopped", e.Phase, e.Error)
+					}
+					if e.DeliveryID != "" && e.DeliveryID != supersedes && len(e.DeliverySubmissions) == round {
+						data, err := os.ReadFile(filepath.Join(directory, file))
+						if err != nil || string(data) != content || len(e.Delivery.AuthorChecks) == 0 || e.Delivery.AuthorChecks[0].Commit != e.Delivery.Commit {
+							t.Fatal("wrong worker delivery", err)
+						}
+						return e
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
+				e := r.Snapshot()
+				t.Fatal("worker delivery pending", e.Phase, e.Error, len(e.DeliverySubmissions))
+			}
 			if err := os.WriteFile(filepath.Join(directory, file), []byte(content), 0600); err != nil {
 				t.Fatal(err)
 			}
-			run(directory, "add", file)
-			run(directory, "commit", "-m", file+strconv.Itoa(round), "--author", "Probe <probe@example.invalid>")
-			var rev struct{ ID string }
-			if json.Unmarshal(run(directory, "--json", "rev-parse", "HEAD"), &rev) != nil || rev.ID == "" {
-				t.Fatal("author head")
-			}
 			suffix := strconv.Itoa(index) + "-" + strconv.Itoa(round)
-			if newSubmission {
-				input := collaboration.DeliverySubmissionInput{Commit: rev.ID, Changes: []string{file}, VerificationRefs: []string{"fixture author wrote and read exact file"}, SupersedesDeliveryID: supersedes}
+			var rev struct{ ID string }
+			if !initial.ManagedCommit {
+				run(directory, "add", file)
+				run(directory, "commit", "-m", file+strconv.Itoa(round), "--author", "Probe <probe@example.invalid>")
+
+				if json.Unmarshal(run(directory, "--json", "rev-parse", "HEAD"), &rev) != nil || rev.ID == "" {
+					t.Fatal("author head")
+				}
+			}
+			if newSubmission || initial.ManagedCommit {
+				input := collaboration.DeliverySubmissionInput{Changes: []string{file}, VerificationRefs: []string{"fixture author wrote and read exact file"}}
+				if initial.ManagedCommit {
+					delta, err := r.WorkspaceChanges(t.Context())
+					if err != nil {
+						t.Fatal(err)
+					}
+					got, err := os.ReadFile(filepath.Join(directory, file))
+					if err != nil || string(got) != content {
+						t.Fatal("author content", err)
+					}
+					input.Paths = []string{file}
+					input.Message = "Isolated author " + suffix
+					input.CheckedDigest = delta.Digest
+				} else {
+					input.Commit = rev.ID
+					input.SupersedesDeliveryID = supersedes
+				}
 				input.Review.Title, input.Review.Body = "Isolated author "+suffix, "Deterministic entry integration"
 				input.AuthorChecks = []taskapi.AuthorCheck{{Commit: rev.ID, Description: "author read exact file", Result: "passed", Required: true, Evidence: input.VerificationRefs}}
 				operate(r, "submit_delivery", "delivery-"+suffix, worker, func(q *collaborationExecutionRequest) { q.Submission = &input })
@@ -608,7 +688,7 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 	if err := os.Mkdir(output, 0700); err != nil {
 		t.Fatal(err)
 	}
-	b, _ = json.MarshalIndent(map[string]any{"launch": launch, "first": completed[0].View(), "final": completed[1].View(), "real_model": false, "archive": false, "projection": projection, "close_writes": closeWrites.Load(), "merge_writes": mergeWrites.Load(), "service_reconstructed": true, "delivery_submission": newSubmission}, "", "  ")
+	b, _ = json.MarshalIndent(map[string]any{"launch": launch, "first": completed[0].View(), "final": completed[1].View(), "real_model": onlineWorker, "archive": false, "projection": projection, "close_writes": closeWrites.Load(), "merge_writes": mergeWrites.Load(), "service_reconstructed": true, "delivery_submission": newSubmission}, "", "  ")
 	if err := os.WriteFile(filepath.Join(output, "result.json"), b, 0600); err != nil {
 		t.Fatal(err)
 	}

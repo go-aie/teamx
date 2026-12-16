@@ -153,6 +153,9 @@ func (e Execution) rejectedDeliveryMerge() *CodeNext {
 }
 
 func (e Execution) unresolvedCodeWriteID() string {
+	if e.pendingCommit() {
+		return e.activeDeliverySubmission().Managed.ID
+	}
 	for _, p := range e.CodePublications {
 		if p.State != "not_applied" && (p.State != "published" || p.Receipt == nil) {
 			return p.Request.RequestID
@@ -246,6 +249,9 @@ func (e Execution) codeReviewNext(d Definition, now time.Time) *CodeNext {
 		return &CodeNext{Owner: "service", Action: "inspect_authority", OperationID: e.PendingID, DeliveryID: e.DeliveryID}
 	}
 	if id := e.unresolvedCodeWriteID(); id != "" {
+		if id == e.liveCommitID {
+			return &CodeNext{Owner: "service", Action: "submit_delivery", OperationID: id}
+		}
 		if id == e.liveReviewID {
 			return &CodeNext{Owner: "service", Action: "await_review_create", OperationID: id}
 		}

@@ -3,6 +3,7 @@ import copy
 import unittest
 
 from collaboration_auto_merge_public import check_edges, check_final_receipts
+from collaboration_codex_evidence import archived, check_receipts
 
 
 def diamond():
@@ -19,6 +20,19 @@ def diamond():
 
 
 class PublicDiamondEvidenceTest(unittest.TestCase):
+    def test_single_worker_needs_distinct_threads_and_pages_even_without_overlap(self):
+        assignments = [dict(id=n, phase='archived') for n in ('left', 'right')]
+        receipts = {a['id']: dict(assignment=a['id'], thread='thread-'+a['id'],
+                                  native_turn='turn', page='page-'+a['id']) for a in assignments}
+        self.assertFalse(archived([assignments[0], dict(id='right', phase='prepared')], 2))
+        self.assertTrue(archived(assignments, 2))
+        check_receipts(assignments, receipts, 2)
+        for field in ('thread', 'page'):
+            with self.subTest(field=field), self.assertRaises(AssertionError):
+                reused = copy.deepcopy(receipts)
+                reused['right'][field] = reused['left'][field]
+                check_receipts(assignments, reused, 2)
+
     def test_transitive_ancestor_keeps_original_direct_edges(self):
         results = diamond()
         before = copy.deepcopy(results)

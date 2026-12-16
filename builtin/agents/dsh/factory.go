@@ -4,15 +4,8 @@ package dsh
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
-
 	"github.com/go-aie/teamx/agent"
 	component "github.com/go-aie/teamx/internal/agent/dsh"
-	"github.com/go-aie/teamx/internal/persistence"
 )
 
 type factory struct{}
@@ -46,33 +39,7 @@ func (factory) InspectRuntime(ctx context.Context, launch agent.Launch) (agent.R
 }
 
 func (factory) Reference(host agent.Checkpoints, id agent.MemberIdentity, statePath string) (agent.Reference, bool, error) {
-	ref, err := host.LoadReference()
-	base := filepath.Base(statePath) + ".dsh"
-	if err == nil {
-		generation := strings.TrimPrefix(ref.Directory, base+"-")
-		rotated := ref.Directory != generation && len(generation) == 32 && strings.Trim(generation, "0123456789abcdef") == ""
-		if ref.Version != 1 || ref.MemberIdentity != id || (ref.Directory != base && !rotated) || (ref.Pending && !rotated) {
-			return ref, false, fmt.Errorf("%w: DSH directory reference", persistence.ErrInvalid)
-		}
-		if ref.Pending {
-			exists, err := host.StateExists(ref.Directory)
-			if err != nil || exists {
-				return ref, false, fmt.Errorf("%w: pending DSH generation already exists", persistence.ErrInvalid)
-			}
-		}
-		return ref, !ref.Pending, nil
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return ref, false, err
-	}
-	exists, err := host.StateExists(base)
-	if err != nil {
-		return ref, false, err
-	}
-	if !exists {
-		return ref, false, nil
-	}
-	return ref, false, fmt.Errorf("%w: DSH state directory has no adapter reference", persistence.ErrInvalid)
+	return agent.SessionReference(host, id, statePath)
 }
 
 func options(l agent.Launch) component.Options {

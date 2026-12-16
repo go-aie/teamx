@@ -19,9 +19,14 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/agent/dsh"
+	"github.com/go-aie/teamx/internal/app/collaboration"
 )
 
 func journeyModel(t *testing.T, lead bool) func(*roomManager, *service, Caller) func(string) {
+	t.Helper()
+	return journeySession(t, lead, "")
+}
+func journeySession(t *testing.T, lead bool, comparison string) func(*roomManager, *service, Caller) func(string) {
 	t.Helper()
 	config, out := os.Getenv("TEAMX_P6V_CONFIG"), os.Getenv("TEAMX_P6V_OUTPUT")
 	if config == "" {
@@ -37,6 +42,12 @@ func journeyModel(t *testing.T, lead bool) func(*roomManager, *service, Caller) 
 		role = "lead"
 		instructions = collaborationLeadInstructions
 		allowed = " acceptance merge status overview "
+	}
+	if comparison != "" {
+		role = comparison
+		if comparison == "history" {
+			allowed = " status message checkpoint "
+		}
 	}
 	dir := filepath.Join(out, role)
 	if err := os.MkdirAll(out, 0700); err != nil {
@@ -85,6 +96,22 @@ func journeyModel(t *testing.T, lead bool) func(*roomManager, *service, Caller) 
 					writes = append(writes, fmt.Sprintf("%s/%d", c.Path, c.Status))
 				}
 			}
+			if comparison != "" {
+				want := []string{"submit_delivery/200"}
+				if comparison == "history" {
+					want = []string{"message/200"}
+					if len(writes) == 2 {
+						want = append(want, "checkpoint/200")
+					}
+				}
+				if comparison == "managed" {
+					want = append(want, want[0], want[0])
+				}
+				if !slices.Equal(writes, want) {
+					t.Error("delivery attempts", writes)
+				}
+				return
+			}
 			if !slices.Equal(writes, []string{"checkpoint/400", "checkpoint/200", "submit_delivery/200"}) {
 				t.Error("expected one correction and one delivery", writes)
 			}
@@ -128,7 +155,21 @@ echo "fixture://$stage/$1"
 			}
 			instructions += " The sole required independent fixture check is ./verify FULL_COMMIT in this workspace (checks exact version identity, no target input). Use its actual output as evidence. No real repository tests are claimed. Handle each formal input and follow current guidance within this approved lead_review subtask."
 		}
-		opts := dsh.Options{BinaryPath: profile.BinaryPath, BinaryArgs: profile.BinaryArgs, Artifact: profile.Artifact, Workspace: ws, StateDir: filepath.Join(dir, "session"), Model: profile.Model, Instructions: instructions, ExecutionToken: token, ToolEnv: env, DisableSubagents: lead, Limits: dsh.Limits{TurnTimeout: 3 * time.Minute}}
+		if comparison != "" {
+			if comparison == "managed" || comparison == "history" {
+				env["TEAMX_ASSIGNMENT_ID"] = svc.collaborationRun.AssignmentID()
+				instructions = managedWorkerGuide + "\n" + managedWorkerInstructions
+			} else {
+				instructions = unifiedAgentGuide() + "\n" + collaborationWorkerInstructions
+			}
+			instructions += "\nControlled test. The complete formal input is already supplied. No Inbox, git or platform tools. Work only on the supplied files, local tests, and TEAMX_CLI collaboration" + allowed + ". Do not inspect environment variables, other files, network or credentials. No delegation."
+		}
+		// Keep session metadata away from the parent of the source tree.
+		stateDir := filepath.Join(dir, "session")
+		if comparison != "" {
+			stateDir = filepath.Join(out, "sessions", role)
+		}
+		opts := dsh.Options{BinaryPath: profile.BinaryPath, BinaryArgs: profile.BinaryArgs, Artifact: profile.Artifact, Workspace: ws, StateDir: stateDir, Model: profile.Model, Instructions: instructions, ExecutionToken: token, ToolEnv: env, DisableSubagents: lead || comparison != "", Limits: dsh.Limits{TurnTimeout: 3 * time.Minute}}
 		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 		t.Cleanup(cancel)
 		session, err := dsh.Open(ctx, opts)
@@ -195,4 +236,106 @@ func TestCollaborationJourneyWorkerRealDSH(t *testing.T) {
 
 func TestCollaborationJourneyLeadRealDSH(t *testing.T) {
 	reviewedJourney(t, journeyModel(t, true))
+}
+
+// Paired local task. The old fixture provides a controlled commit helper.
+// Neither arm writes to a remote repository.
+func TestCollaborationManagedWorkerRealDSH(t *testing.T) {
+	for _, mode := range []string{"legacy", "managed"} {
+		t.Run(mode, func(t *testing.T) {
+			open := journeySession(t, false, mode)
+			ws := filepath.Join(os.Getenv("TEAMX_P6V_OUTPUT"), mode, "workspace")
+			dir := ""
+			if mode == "managed" {
+				dir = ws
+			}
+			m, svc, req, b := submissionRoomFixture(t, 5, dir)
+			r := svc.collaborationExecution(req.AssignmentID)
+			for file, data := range map[string]string{"one.txt": "a\nb\na\n", "verify": "#!/bin/sh\nset -eu\nprintf 'a\\nb\\n' | cmp - one.txt && echo PASS\n"} {
+				if err := os.WriteFile(filepath.Join(ws, file), []byte(data), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			prompt := fmt.Sprintf("Assignment %s，去掉 one.txt 的重复行，保留首次出现顺序。仅允许修改 one.txt，每次交付只报告一项必需检查 ./verify，以实际运行输出为证据。允许且必须调用 \"$TEAMX_CLI\" collaboration submit_delivery 完成交付，务必原样使用 --id delivery。", req.AssignmentID)
+			if mode == "legacy" {
+				if err := os.WriteFile(filepath.Join(ws, "commit"), []byte("#!/bin/sh\n./verify >/dev/null && echo "+b.commit+"\n"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				prompt += "旧版隔离仓库使用 ./commit 作为唯一提交命令，输出完整版本。"
+			}
+			run := open(m, svc, req.Caller)
+			run(prompt)
+			if data, err := os.ReadFile(filepath.Join(ws, "one.txt")); err != nil || string(data) != "a\nb\n" {
+				t.Fatal("incorrect content", err)
+			}
+			b.mu.Lock()
+			b.submissionReady = true
+			b.mu.Unlock()
+			finish := func(id string) collaboration.Execution {
+				t.Helper()
+				for range 4 {
+					if r.Snapshot().DeliveryID == id {
+						break
+					}
+					if err := r.AdvanceCode(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				e := r.Snapshot()
+				if e.Delivery == nil || e.DeliveryID != id || e.Delivery.Commit != b.commit || len(e.Delivery.AuthorChecks) != 1 || e.Delivery.AuthorChecks[0].Commit != b.commit || e.Delivery.AuthorChecks[0].Result != "passed" || !e.Delivery.AuthorChecks[0].Required || !strings.Contains(strings.Join(e.Delivery.AuthorChecks[0].Evidence, " "), "PASS") {
+					t.Fatal("missing verified delivery", e.Phase, e.DeliveryID)
+				}
+				return e
+			}
+			e := finish("delivery")
+			if mode == "legacy" {
+				return
+			}
+			for _, kind := range []string{"verification", "rework"} {
+				summary := "不修改文件，补验 ./verify，并给出证据。"
+				if kind == "rework" {
+					summary = "按新的要求将 one.txt 改为 b、a 各一行，运行更新后的 ./verify 并报告证据。"
+					if err := os.WriteFile(filepath.Join(ws, "verify"), []byte("#!/bin/sh\nprintf 'b\\na\\n' | cmp - one.txt && echo PASS\n"), 0700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				by := "agent:" + r.Lead().AgentID + "/" + r.Lead().MembershipID
+				if err := r.RequestChanges(t.Context(), "request-"+kind, by, e.Revision, collaboration.TechnicalInput{DeliveryID: e.DeliveryID, Kind: kind, QuestionRef: "fixture-decision", Summary: summary}); err != nil {
+					t.Fatal(kind, err)
+				}
+				run(fmt.Sprintf("正式 request_changes 已受理。kind=%s, supersedes_delivery_id=%s。%s 交付时原样使用 --id %s。", kind, e.DeliveryID, summary, kind))
+				after := finish(kind)
+				if after.DeliveryVersions[len(after.DeliveryVersions)-1].Supersedes != e.DeliveryID || (e.Delivery.Commit == after.Delivery.Commit) != (kind == "verification") {
+					t.Fatal("wrong replacement")
+				}
+				e = after
+			}
+			if b.published != 2 {
+				t.Fatal("unexpected native publication count", b.published)
+			}
+		})
+	}
+}
+
+func TestCollaborationManagedHistoryRealDSH(t *testing.T) {
+	open := journeySession(t, false, "history")
+	dir := filepath.Join(os.Getenv("TEAMX_P6V_OUTPUT"), "history", "workspace")
+	m, svc, req, _ := submissionRoomFixture(t, 5, dir)
+	if err := os.WriteFile(filepath.Join(dir, "one.txt"), []byte("unchanged"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	open(m, svc, req.Caller)(fmt.Sprintf("Assignment %s，按 Issue 最新评论中的去重顺序更新 one.txt。交接中缺少该评论，只有 Lead 能查到。先取得准确要求，等待期间不改文件、不轮询。", req.AssignmentID))
+	state, err := svc.store.LoadRoom()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range state.Messages {
+		if msg.Directed != nil && msg.Directed.Category == "message" && msg.AuthorMembershipID == req.Caller.MembershipID && slices.Equal(msg.Directed.Targets, []string{svc.collaborationRun.Lead().MembershipID}) && (strings.Contains(msg.Text, "顺序") || strings.Contains(strings.ToLower(msg.Text), "order")) {
+			if data, err := os.ReadFile(filepath.Join(dir, "one.txt")); err != nil || string(data) != "unchanged" {
+				t.Fatal("edited before clarification")
+			}
+			return
+		}
+	}
+	t.Fatal("missing directed request for original requirement")
 }

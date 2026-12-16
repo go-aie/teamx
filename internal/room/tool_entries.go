@@ -14,6 +14,9 @@ import (
 // Snapshot I/O stays inside the existing manager gate. The pure resolver asks
 // for connections only when lookup reaches a binding that needs them.
 func (m *roomManager) resolveToolBindingLocked(f toolBindingsFile, req toolsRequest) (tool.Binding, tool.Definition, error) {
+	if m.managedWorkerLocked(req) {
+		return tool.Binding{}, tool.Definition{}, ErrIdentity
+	}
 	query := platforms.ToolQuery{AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID, Tool: req.Tool, PlatformID: req.platformID}
 	definitions := m.toolDefinitions()
 	entry, err := platforms.ResolveToolEntry(f.Bindings, definitions, query, nil)
@@ -154,6 +157,9 @@ type toolEntryContext struct{ entry, platformID, provider, toolType string }
 func (m *roomManager) withToolEntry(ctx context.Context, req toolsRequest) (context.Context, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.managedWorkerLocked(req) {
+		return ctx, ErrIdentity
+	}
 	if err := m.checkToolMemberLocked(ctx, req); err != nil {
 		return ctx, err
 	}
@@ -223,4 +229,15 @@ func (m *roomManager) sourcePlatformLocked(owner RoomIdentity, source platform.S
 		return "", ErrIdentity
 	}
 	return id, nil
+}
+
+// Retain the original account binding as a revocable service grant. It never
+// grants a managed author direct access to platform processes or their Skills.
+func (m *roomManager) managedWorkerLocked(req toolsRequest) bool {
+	svc, _ := m.runtimeServiceLocked(req.RoomIdentity)
+	if svc == nil {
+		return false
+	}
+	run := svc.collaborationWorker(MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID})
+	return run != nil && run.ManagedCommit()
 }

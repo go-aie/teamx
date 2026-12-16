@@ -168,7 +168,7 @@ func TestCodeScopeRecoveryChecksOriginalAuthorityAndSession(t *testing.T) {
 			case "global-control-during-read":
 				a.onRead = func() { r.Freeze(true) }
 			case "start-gate":
-				r.host.CheckStart = func() error { return taskapi.ErrPermissionDenied }
+				r.host.CheckStart = func(string) error { return taskapi.ErrPermissionDenied }
 			case "worker-tool":
 				r.host.CheckTechnical = func() error { return taskapi.ErrPermissionDenied }
 			case "save-failed":

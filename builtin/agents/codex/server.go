@@ -1,0 +1,203 @@
+// Package codex implements the pinned local app-server worker.
+package codex
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+
+	"github.com/go-aie/teamx/agent"
+)
+
+type object = map[string]any
+type server struct {
+	in    io.Writer
+	lines *bufio.Scanner
+	seq   int
+}
+type packet struct {
+	ID                    json.RawMessage
+	Method                string
+	Params, Result, Error json.RawMessage
+}
+
+func (s *server) send(msg object) error { return json.NewEncoder(s.in).Encode(msg) }
+func (s *server) next() (packet, error) {
+	var m packet
+	if !s.lines.Scan() {
+		return m, errors.Join(io.ErrUnexpectedEOF, s.lines.Err())
+	}
+	return m, json.Unmarshal(s.lines.Bytes(), &m)
+}
+
+var errRoutingTimeout = errors.New("Codex account/read failed (RPC code -32603): workspace routing discovery timed out")
+
+func (s *server) call(method string, params object, dst any) error {
+	s.seq++
+	if err := s.send(object{"id": s.seq, "method": method, "params": params}); err != nil {
+		return err
+	}
+	for {
+		m, err := s.next()
+		if err != nil {
+			return err
+		}
+		if m.ID == nil {
+			continue
+		}
+		if m.Method != "" {
+			return fmt.Errorf("Codex sent an unexpected server request during %s", method)
+		}
+		if string(m.ID) != strconv.Itoa(s.seq) {
+			return fmt.Errorf("Codex response ID mismatch during %s", method)
+		}
+		if m.Error != nil {
+			// Server messages and data can contain private account or workspace details.
+			var rpc struct {
+				Code    *int
+				Message string
+			}
+			if json.Unmarshal(m.Error, &rpc) != nil || rpc.Code == nil {
+				return fmt.Errorf("Codex returned an invalid RPC error for %s", method)
+			}
+			if method == "account/read" && m.Result == nil && *rpc.Code == -32603 && rpc.Message == "workspace routing discovery timed out" {
+				return errRoutingTimeout
+			}
+			return fmt.Errorf("Codex rejected %s (RPC code %d)", method, *rpc.Code)
+		}
+		return json.Unmarshal(m.Result, dst)
+	}
+}
+
+type thread struct {
+	ID    string
+	Turns []struct {
+		ID    string
+		Items []struct {
+			Type, ClientID string
+			Content        []struct{ Type, Text string }
+		}
+	}
+}
+
+func (t thread) verify(id, turn, call, body string) error {
+	actual, err := t.receipt(id, turn, call)
+	if err != nil || actual != body {
+		return errProof
+	}
+	return nil
+}
+
+func (t thread) receipt(id, turn, call string) (string, error) {
+	if id == "" || turn == "" || call == "" || t.ID != id || len(t.Turns) == 0 {
+		return "", errProof
+	}
+	last := t.Turns[len(t.Turns)-1]
+	if last.ID != turn {
+		return "", errProof
+	}
+	var body string
+	count := 0
+	for _, v := range last.Items {
+		if v.Type != "userMessage" {
+			continue
+		}
+		count++
+		if v.ClientID != call || len(v.Content) != 1 || v.Content[0].Type != "text" {
+			return "", errProof
+		}
+		body = v.Content[0].Text
+	}
+	if count != 1 {
+		return "", errProof
+	}
+	return body, nil
+}
+
+var errProof = errors.New("Codex durable input record missing or mismatched")
+
+type Check func([]string) (string, int, error)
+type CLI func(context.Context, []string, string, Check) (string, error)
+type toolRequest struct {
+	ThreadID, TurnID, Tool, CallID string
+	Arguments                      struct {
+		Args  []string
+		Stdin string
+	}
+}
+
+func (s *server) run(ctx context.Context, id, profile, call, body string, cli CLI) (string, agent.TurnResult, error) {
+	var start struct{ Turn struct{ ID string } }
+	var r agent.TurnResult
+	err := s.call("turn/start", object{"threadId": id, "clientUserMessageId": call, "permissions": profile, "input": []object{{"type": "text", "text": body}}}, &start)
+	turn := start.Turn.ID
+	if err != nil || turn == "" {
+		return "", r, errors.Join(err, errProof)
+	}
+	seen := map[string]bool{}
+	for {
+		m, err := s.next()
+		if err != nil {
+			return turn, r, err
+		}
+		if m.ID != nil {
+			var q toolRequest
+			if cli == nil || m.Method != "item/tool/call" || json.Unmarshal(m.Params, &q) != nil || q.Tool != "collaboration" || q.ThreadID != id || q.TurnID != turn || q.CallID == "" || seen[q.CallID] {
+				return turn, r, errors.New("unauthorized Codex tool request")
+			}
+			seen[q.CallID] = true
+			text, e := cli(ctx, q.Arguments.Args, q.Arguments.Stdin, func(args []string) (string, int, error) {
+				var out struct {
+					Stdout, Stderr string
+					ExitCode       *int
+				}
+				if err := s.call("command/exec", object{"command": args, "permissionProfile": "worker", "outputBytesCap": 32768, "timeoutMs": 120000}, &out); err != nil {
+					return "", -1, err
+				}
+				if out.ExitCode == nil {
+					return "", -1, errors.New("missing check result")
+				}
+				return out.Stdout + out.Stderr, *out.ExitCode, nil
+			})
+			if e != nil {
+				text += "\n" + e.Error()
+			}
+			if len(text) > 128<<10 {
+				text = "Result exceeds limit. Check status before retrying any write."
+				e = errProof
+			}
+			if err = s.send(object{"id": m.ID, "result": object{"success": e == nil, "contentItems": []object{{"type": "inputText", "text": text}}}}); err != nil {
+				return turn, r, err
+			}
+			continue
+		}
+		switch m.Method {
+		case "item/completed":
+			var v struct {
+				ThreadID, TurnID string
+				Item             struct{ Type, Text string }
+			}
+			if json.Unmarshal(m.Params, &v) == nil && v.ThreadID == id && v.TurnID == turn && v.Item.Type == "agentMessage" {
+				r.Text = v.Item.Text
+				if len(r.Text) > 65536 {
+					r.Text = r.Text[:65536]
+					r.TextTruncated = true
+				}
+			}
+		case "turn/completed":
+			var v struct {
+				ThreadID string
+				Turn     struct{ ID, Status string }
+			}
+			if json.Unmarshal(m.Params, &v) != nil || v.ThreadID != id || v.Turn.ID != turn || v.Turn.Status != "completed" {
+				return turn, r, errors.New("Codex turn failed or interrupted")
+			}
+			r.StopReason = "end_turn"
+			return turn, r, nil
+		}
+	}
+}

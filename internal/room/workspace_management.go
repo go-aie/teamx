@@ -892,6 +892,9 @@ func (m *roomManager) workspaceSessionModelTarget(store *Store, id MemberIdentit
 		if member.AgentID != id.AgentID || member.MembershipID != id.MembershipID {
 			continue
 		}
+		if member.Runner.Kind == "codex" {
+			return nil, nil
+		}
 		if member.ModelSelection == nil {
 			return nil, ErrInvalid
 		}

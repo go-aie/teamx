@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
@@ -26,15 +28,27 @@ Launch requires explicit human startup intent. On dispatch_enabled send the retu
 `
 
 func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, out, stderr io.Writer, env func(string) string) error {
+	return collaborationCLI(ctx, args, stdin, out, stderr, env, "", nil)
+}
+
+type workerCommand func([]string) (string, int, error)
+
+func collaborationCLI(ctx context.Context, args []string, stdin io.Reader, out, stderr io.Writer, env func(string) string, workspace string, sandbox workerCommand) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		return writeOutput(out, []byte(collaborationCLIHelp))
 	}
 	action, args := args[0], args[1:]
 	help, known := collaborationHelpText(action)
+	if action == "submit_delivery" && env("TEAMX_ASSIGNMENT_ID") != "" {
+		help = deliveryUsage + managedDeliveryExample + deliveryRules
+	}
 	if !known {
 		return ErrRequest
 	}
 	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
 		if arg == "--help" || arg == "-h" {
 			return writeOutput(out, []byte(help))
 		}
@@ -48,11 +62,12 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 	}
 	flags.StringVar(&endpoint, "endpoint", endpoint, "TeamX endpoint")
 	room := flags.String("room", env("TEAMX_ROOM_ID"), "Room ID")
-	assignment := flags.String("assignment", "", "exact Assignment ID")
+	assignment := flags.String("assignment", env("TEAMX_ASSIGNMENT_ID"), "exact Assignment ID")
 	id := flags.String("id", "", "stable operation ID")
 	sourceSeq := flags.Uint64("source-seq", 0, "original human source sequence for launch-status")
 	rev := flags.Uint64("revision", 0, "operation owner revision (execution revision for acceptance/request_changes/delivery revision; control_revision for pause/continue/reconcile)")
 	input := flags.String("input", "-", "JSON input file or stdin")
+	check := flags.Bool("check", false, "managed status: run a local test between workspace observations")
 	detail := flags.Bool("detail", false, "status: include complete saved history")
 	_ = flags.Bool("json", true, "write JSON")
 	if e := flags.Parse(args); e != nil {
@@ -60,6 +75,12 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 	}
 	provided := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { provided[f.Name] = true })
+	if sandbox != nil && (provided["endpoint"] || provided["room"] || provided["assignment"] || *input != "-") {
+		return ErrRequest
+	}
+	if *check && (action != "status" || flags.NArg() == 0 || *detail || env("TEAMX_ASSIGNMENT_ID") == "" || *assignment != env("TEAMX_ASSIGNMENT_ID")) {
+		return invalidField("check", "Use collaboration status --check -- COMMAND [ARGS...] from your managed working directory.")
+	}
 	if provided["detail"] && action != "status" {
 		return invalidField("detail", "--detail is only available for collaboration status")
 	}
@@ -119,7 +140,7 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 	if action == "status" && *assignment == "" {
 		return missingCollaborationAssignment()
 	}
-	if flags.NArg() != 0 || *assignment == "" && action != "control" && action != "constraints" && action != "plan" && action != "launch" && action != "overview" && action != "prepare-lead" {
+	if !*check && flags.NArg() != 0 || *assignment == "" && action != "control" && action != "constraints" && action != "plan" && action != "launch" && action != "overview" && action != "prepare-lead" {
 		return ErrRequest
 	}
 	switch action {
@@ -163,6 +184,20 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 		}
 	}
 	req := collaborationExecutionRequest{AssignmentID: *assignment, OperationID: *id, ExpectedRevision: *rev}
+	if *check {
+		cwd := workspace
+		var err error
+		if sandbox == nil {
+			cwd, err = os.Getwd()
+		}
+		if err != nil {
+			return err
+		}
+		req.CheckRoot, err = filepath.EvalSymlinks(cwd)
+		if err != nil {
+			return err
+		}
+	}
 	if action == "submit_delivery" {
 		reader := stdin
 		if *input != "-" {
@@ -300,6 +335,13 @@ func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, ou
 		if err := json.Unmarshal(result, &view); err != nil {
 			return err
 		}
+		if *check {
+			return checkWorkspaceCommand(ctx, flags.Args(), view, out, stderr, sandbox, func() (collaboration.ExecutionView, error) {
+				var after collaboration.ExecutionView
+				err := client.request(ctx, "/v1/collaboration/status", req, &after)
+				return after, err
+			})
+		}
 		if *detail {
 			if len(view.DeliverySubmissions) > 0 {
 				return writeManagedCodeJSON(out, result)
@@ -380,4 +422,52 @@ func runCollaborationConversationCLI(ctx context.Context, action, endpoint, room
 		return writeCollaborationLaunchOutput(out, result)
 	}
 	return writeOutput(out, result)
+}
+
+// Only the local CLI sees argv. The service performs two ordinary authenticated
+// status reads and never executes a command from an HTTP request.
+func runWorkerCheck(ctx context.Context, args []string, before collaboration.ExecutionView, out, stderr io.Writer, read func() (collaboration.ExecutionView, error)) error {
+	return checkWorkspaceCommand(ctx, args, before, out, stderr, nil, read)
+}
+func checkWorkspaceCommand(ctx context.Context, args []string, before collaboration.ExecutionView, out, stderr io.Writer, sandbox workerCommand, read func() (collaboration.ExecutionView, error)) error {
+	if !before.ManagedCommit || before.WorkspaceChanges == nil || before.WorkspaceChanges.Digest == "" {
+		return invalidField("check", "No active managed workspace. No test ran.")
+	}
+	if before.WorkspaceChanges.Excluded > 0 {
+		return invalidField("check", "Ignored files could affect testing. No test ran. Isolate those inputs or record unverified requirements.")
+	}
+	var exit int
+	var runErr error
+	if sandbox != nil {
+		text, code, err := sandbox(args)
+		if err != nil {
+			return err
+		}
+		if _, err = io.WriteString(out, text); err != nil {
+			return err
+		}
+		exit = code
+		if code != 0 {
+			runErr = fmt.Errorf("test exit %d", code)
+		}
+	} else {
+		cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+		cmd.Stdout, cmd.Stderr = out, stderr
+		runErr = cmd.Run()
+		if cmd.ProcessState == nil {
+			return runErr
+		}
+		exit = cmd.ProcessState.ExitCode()
+	}
+	after, err := read()
+	if err != nil {
+		return fmt.Errorf("test finished without a final workspace observation, report as unverified: %w", err)
+	}
+	if after.Assignment != before.Assignment || after.Revision != before.Revision || after.WorkspaceChanges == nil || after.WorkspaceChanges.Excluded > 0 || after.WorkspaceChanges.Digest != before.WorkspaceChanges.Digest {
+		return invalidField("check", "Test finished but workspace or execution changed. Recheck status and rerun affected tests before reporting results.")
+	}
+	if _, err = fmt.Fprintf(out, "\nTest exit=%d revision=%d checked_digest=%s\n", exit, before.Revision, before.WorkspaceChanges.Digest); err != nil {
+		return err
+	}
+	return runErr
 }

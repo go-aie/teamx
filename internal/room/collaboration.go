@@ -44,9 +44,10 @@ type collaborationSelection struct {
 }
 
 type collaborationCreateRequest struct {
-	ServiceEpoch string `json:"service_epoch"`
-	Caller       Caller `json:"caller"`
-	CreateID     string `json:"create_id"`
+	workerBackend string // only from the original accepted startup card
+	ServiceEpoch  string `json:"service_epoch"`
+	Caller        Caller `json:"caller"`
+	CreateID      string `json:"create_id"`
 	collaborationSelection
 }
 
@@ -117,6 +118,15 @@ func validateCollaborationConfig(e roomIndexEntry, c managedRoomConfig) error {
 	}
 	seen := map[string]bool{}
 	for i, p := range x.WorkerPresets {
+		switch p.Runner.Kind {
+		case "", "dsh":
+		case "codex":
+			if !codexPreset(x) || x.Definition.MaxParallelWorkers != 1 || !x.Definition.ManagedCommit || c.TeamID != "" || p.ModelSelection != nil || p.ComputerEnabled || len(p.ToolEnv) > 0 {
+				return ErrInvalid
+			}
+		default:
+			return ErrInvalid
+		}
 		if seen[p.AgentID] || p.AgentID != x.Request.WorkerRoles[i] || !validText(p.Instructions) || p.Participation != ParticipationWorker || p.MembershipID != "" || p.Workspace != "" {
 			return ErrInvalid
 		}
@@ -433,6 +443,7 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 		d := collaboration.Definition{ID: req.CreateID, Source: req.Source, SourceSeq: req.SourceSeq, Root: req.Root, Integration: req.Integration, PlatformID: req.PlatformID, PlatformVersion: req.PlatformVersion, MaxParallelWorkers: req.MaxParallelWorkers, BranchScope: slices.Clone(req.BranchScope), OperationScope: slices.Clone(req.OperationScope)}
 		if req.CodePolicy != nil {
 			d.Version, d.CodePolicy = collaboration.CodeDefinitionVersion, req.CodePolicy
+			d.ManagedCommit = true
 			d.PlatformID, d.PlatformVersion = "", 0
 		}
 		for _, t := range observation.Tasks {
@@ -467,6 +478,28 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 			found := false
 			for _, member := range c.Members {
 				if member.AgentID == id {
+					if d.ManagedCommit {
+						if s.TeamID != "" {
+							if !compatibleManagedRole(member.Instructions) {
+								return e, invalidField("worker_roles", "Managed workers cannot require direct platform commands, publication or manual commits. Remove conflicting instructions.")
+							}
+							member.Instructions = managedWorkerInstructions + "\n\n" + member.Instructions
+						} else {
+							member.Instructions = managedWorkerInstructions
+							if req.workerBackend == "codex" {
+								if req.MaxParallelWorkers != 1 || len(req.WorkerRoles) != 1 {
+									return e, ErrRequest
+								}
+								if err := m.checkCodexRuntime(ctx); err != nil {
+									return e, err
+								}
+								member.Runner.Kind = "codex"
+								member.Instructions = codexWorkerInstructions
+								member.ModelSelection = nil
+								member.ModelSelectionVersion = 0
+							}
+						}
+					}
 					member.Participation = ParticipationWorker
 					member.MembershipID = ""
 					member.Workspace = ""

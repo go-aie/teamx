@@ -19,8 +19,10 @@ import (
 // Execution is one Assignment's durable responsibility, separate from its
 // member transaction and from the original member/input execution records.
 type Execution struct {
+	ManagedCommit         bool `json:",omitempty"`
 	liveAuthority         bool
 	liveReviewID          string
+	liveCommitID          string
 	liveFinishID          string // display only, never present on durable snapshots
 	DeliverySubmissions   []DeliverySubmission
 	OperationNotices      []OperationNotice
@@ -114,6 +116,8 @@ type RenewalFailure struct {
 }
 
 type ExecutionView struct {
+	ManagedCommit         bool                          `json:"managed_commit,omitempty"`
+	WorkspaceChanges      *codeapi.Changes              `json:"workspace_changes,omitempty"`
 	HandoffEvidence       *HandoffEvidence              `json:"handoff_evidence,omitempty"`
 	DeliverySubmissions   []DeliverySubmissionView      `json:"delivery_submissions,omitempty"`
 	OperationNotices      []OperationNotice             `json:"operation_notices,omitempty"`
@@ -177,7 +181,7 @@ type ExecutionHost struct {
 	CheckDeliverySubmission func(context.Context, Execution) error
 	Code                    *CodeServices
 	CheckTechnical          func() error
-	CheckStart              func() error
+	CheckStart              func(continueID string) error
 	SharedFacts             bool // Room owner refreshes the fixed scope once for all assignments.
 	Coordinate              func(context.Context) error
 	Save                    func(Execution) error
@@ -203,6 +207,7 @@ type Runner struct {
 	admission         atomic.Pointer[executionAdmission]
 	activeFinish      atomic.Pointer[nativeWriteCall]
 	activeReview      atomic.Pointer[nativeWriteCall]
+	activeCommit      atomic.Pointer[nativeWriteCall]
 	activeAuthority   atomic.Pointer[authorityCall]
 	mu                sync.Mutex
 	record            Execution
@@ -245,6 +250,11 @@ func NewRunner(d Definition, e Execution, f taskapi.TaskFacts, c taskapi.TaskCla
 	if d.CodePolicy != nil {
 		if h.Code == nil {
 			return nil, codeapi.ErrUnsupported
+		}
+		if d.ManagedCommit {
+			if _, ok := h.Code.Repository.(codeapi.Committer); !ok {
+				return nil, codeapi.ErrUnsupported
+			}
 		}
 		if err := d.CodePreflight(h.Code.Capabilities()).Check(); err != nil {
 			return nil, err
@@ -364,13 +374,16 @@ func (e Execution) PendingActionUnresolved() bool {
 // ForDisplay annotates only matching live writes. Snapshots used
 // for admission, restart and reconciliation retain conservative pending semantics.
 func (r *Runner) ForDisplay(e Execution) Execution {
-	e.liveFinishID, e.liveReviewID, e.liveAuthority = "", "", false
+	e.liveFinishID, e.liveReviewID, e.liveCommitID, e.liveAuthority = "", "", "", false
 	if e.Assignment != r.assignment || r.closed.Load() || r.externallyPaused.Load() || e.Paused || e.StopRequested || e.ControlPending != "" {
 		return e
 	}
 	if call := r.activeAuthority.Load(); call != nil && call.id == e.PendingID && call.action == e.PendingAction &&
 		call.revision == e.Revision && call.ctx.Err() == nil && e.RenewalFailure == nil && e.Error == "" {
 		e.liveAuthority = true
+	}
+	if call := r.activeCommit.Load(); call != nil && call.revision == e.Revision && call.ctx.Err() == nil && e.pendingCommit() && e.activeDeliverySubmission().Managed.ID == call.id {
+		e.liveCommitID = call.id
 	}
 	if call := r.activeReview.Load(); call != nil && call.revision == e.Revision && call.ctx.Err() == nil && len(e.CodeReviews) > 0 {
 		v := e.CodeReviews[len(e.CodeReviews)-1]
@@ -413,7 +426,7 @@ func (e Execution) View() ExecutionView {
 	if e.CodePreparation == nil && len(e.Acceptances) == 0 && e.BusinessCompleted() && e.AcceptedBy != "" && e.Delivery != nil && len(e.Delivery.Unverified) == 0 {
 		accepted = true
 	}
-	return ExecutionView{HandoffEvidence: e.handoffEvidence(time.Now()), DeliverySubmissions: e.submissionViews(), OperationNotices: e.OperationNotices, ScopeFailure: e.scopeFailureView(), RecoveryFailure: e.RecoveryFailure, CodeCompletion: e.completionView(), FinalAuthorization: e.FinalAuthorization, MergeCheck: e.currentMergeCheck(), CodeMerges: e.mergeViews(), CodeReviewObservation: e.CodeReviewObservation, CodeTransitions: e.transitionViews(), CodeReviews: e.reviewViews(), Publications: e.publicationViews(), CodePreparation: e.preparationView(), DeliveryAccepted: accepted, CurrentAcceptanceID: acceptanceID, DeliveryID: e.DeliveryID, DeliveryDigest: DeliveryDigest(e.Assignment.Task, e.Delivery), DeliveryVersions: e.deliveryVersions(), Acceptances: e.Acceptances, TechnicalRequests: e.TechnicalRequests, TechnicalID: e.TechnicalID, FinishReceipts: e.FinishReceipts, RenewalFailure: e.RenewalFailure, LastProgressAt: e.LastProgressAt, ProgressEpoch: e.ProgressEpoch, ConstraintRevision: e.ConstraintRevision, ControlRevision: revision, Paused: e.Paused, LocalSettled: e.LocalSettled, Baseline: e.Baseline, Dependencies: e.Dependencies, Assignment: e.Assignment, Revision: e.Revision, Phase: e.Phase, ExpiresAt: e.ExpiresAt, ObservedAt: e.ObservedAt, Checkpoint: e.Checkpoint, Delivery: e.Delivery, Verification: e.Verification, AcceptedBy: e.AcceptedBy, Error: e.Error, HandoffSeq: e.HandoffSeq, Turn: e.Turn, WorkID: e.WorkID, Waiting: e.Waiting}
+	return ExecutionView{ManagedCommit: e.ManagedCommit, HandoffEvidence: e.handoffEvidence(time.Now()), DeliverySubmissions: e.submissionViews(), OperationNotices: e.OperationNotices, ScopeFailure: e.scopeFailureView(), RecoveryFailure: e.RecoveryFailure, CodeCompletion: e.completionView(), FinalAuthorization: e.FinalAuthorization, MergeCheck: e.currentMergeCheck(), CodeMerges: e.mergeViews(), CodeReviewObservation: e.CodeReviewObservation, CodeTransitions: e.transitionViews(), CodeReviews: e.reviewViews(), Publications: e.publicationViews(), CodePreparation: e.preparationView(), DeliveryAccepted: accepted, CurrentAcceptanceID: acceptanceID, DeliveryID: e.DeliveryID, DeliveryDigest: DeliveryDigest(e.Assignment.Task, e.Delivery), DeliveryVersions: e.deliveryVersions(), Acceptances: e.Acceptances, TechnicalRequests: e.TechnicalRequests, TechnicalID: e.TechnicalID, FinishReceipts: e.FinishReceipts, RenewalFailure: e.RenewalFailure, LastProgressAt: e.LastProgressAt, ProgressEpoch: e.ProgressEpoch, ConstraintRevision: e.ConstraintRevision, ControlRevision: revision, Paused: e.Paused, LocalSettled: e.LocalSettled, Baseline: e.Baseline, Dependencies: e.Dependencies, Assignment: e.Assignment, Revision: e.Revision, Phase: e.Phase, ExpiresAt: e.ExpiresAt, ObservedAt: e.ObservedAt, Checkpoint: e.Checkpoint, Delivery: e.Delivery, Verification: e.Verification, AcceptedBy: e.AcceptedBy, Error: e.Error, HandoffSeq: e.HandoffSeq, Turn: e.Turn, WorkID: e.WorkID, Waiting: e.Waiting}
 }
 func (r *Runner) LeadAdmitted() bool { return !r.externallyPaused.Load() }
 
@@ -543,7 +556,7 @@ func (r *Runner) Begin(ctx context.Context) error {
 		return taskapi.ErrConflict
 	}
 	if r.host.CheckStart != nil {
-		if e = r.host.CheckStart(); e != nil {
+		if e = r.host.CheckStart(""); e != nil {
 			return e
 		}
 	}
@@ -598,7 +611,7 @@ func (r *Runner) Begin(ctx context.Context) error {
 		return taskapi.ErrOwnershipLost
 	}
 	if r.host.CheckStart != nil {
-		if e = r.host.CheckStart(); e != nil {
+		if e = r.host.CheckStart(""); e != nil {
 			return e
 		}
 	}

@@ -1,6 +1,6 @@
 # Collaboration 架构与流程
 
-Collaboration 将一组有依赖的原生任务组织为一个协作 Room：Lead 面向用户协调，worker 在独立 Workspace 执行，后端负责派发、执行权维护、交付回执与结清。模型回合仍走 `Room → MemberAgent → Backend / Session → DSH`。
+Collaboration 将一组有依赖的原生任务组织为一个协作 Room：Lead 面向用户协调，worker 在独立 Workspace 执行，后端负责派发、执行权维护、交付回执与结清。模型回合经 `Room → MemberAgent → Backend / Session` 运行。默认后端是 DSH，个人部署的受管代码 Worker 可通过[启动卡片](scion.zh.md#按任务协作开发)在同机使用 Codex。
 
 本文是当前源码的核心阅读入口，覆盖后端、Agent 上下文和工具协议。部署是否支持某种任务／代码来源，以实际能力预检为准；阶段验收与已部署版本另行核对。日常入口见[会话使用](conversations.zh.md)和 [Scion 使用指南](scion.zh.md)。
 
@@ -11,7 +11,7 @@ flowchart TD
     UI[用户界面 / 来源会话 Agent] --> API[Room HTTP / collaboration CLI]
     API --> Host[Room manager：身份、配置、持久化、生命周期]
     Host --> Core[Collaboration：派发决策、Runner、交付与恢复协议]
-    Core -->|ExecutionHost| Runtime[MemberAgent / 输入 owner / Session / DSH]
+    Core -->|ExecutionHost| Runtime[MemberAgent / 输入 owner / Session / DSH 或 Codex]
     Core -->|taskapi / codeapi| Adapter[选定平台适配器]
     Adapter --> Call[账号 Call / Workspace / 原生 CLI]
     Host --> View[Progress / overview / status / UI 投影]
@@ -76,14 +76,20 @@ worker 读取任务正文、验收要求、仓库指令、初始基线、依赖�
 
 ```text
 专属 Epic 分支与准确任务基线
-  → worker 实现／测试／commit
-  → submit_delivery：保存准确 commit、真实作者报告和 Review 正文，worker 结束回合
-  → 后端分轮 publish → review → delivery，复用原步骤与准确回执
+  → worker 实现并在本地测试
+  → submit_delivery 保存文件清单、内容摘要、提交说明、作者报告和 PR 正文，worker 结束回合
+  → 后端分轮 commit → publish → review → delivery，复用原步骤与准确回执
       （原工具／Session 结清后才推进；processing 不表示已交付）
       ├─ auto 普通子任务：后端交接、合入、核对实际结果、完成与结清
       └─ lead_review 子任务 / 两档最终集成：Lead 独立验收流程（见下表）
   → 原生任务完成 + 本地结清 → 归档 → 下游任务准入
 ```
+
+个人部署启用本机 Codex 后，新卡片展示服务机、运行账号和受管模型。原用户选择 Codex 时，先在临时目录检查真实只读回合、线程恢复、权限和检查命令，再保存启动选择。创建时只从已确认卡片读取后端，成员事务沿用冻结的 Worker 预设。已保存的执行不因安装配置改变而切换后端。
+
+新建代码协作冻结 `managed_commit=true`。Worker 的账号绑定用于服务端授权和撤权，不能直接调用平台工具。缺少评论或历史时通过 `message` 向 Lead 补问。旧协作保留原角色、准确 commit 输入和已有工具权限。
+
+在工作副本根目录运行 `"$TEAMX_CLI" collaboration status --check -- go test ./...`（按任务替换测试命令）。命令只在本机执行。CLI 比较执行前后的工作副本、依赖和执行版本。使用返回的 `checked_digest`、`revision` 和实际证据交付。测试条件改变后重新检查，无法关联的证据列入 `unverified`。服务端在原执行记录中保存请求，待 Worker 和工具退出后核对清单，再以原成员身份提交。丢失应答时按原操作只读核对父版本、消息、作者、路径、内容和模式，结果未知时保留现场。正式补验可复用已发布版本，代码返工必须换版。
 
 交付报告优先通过 `submit_delivery --input -` 传入。使用文件时放在工作副本外，发布前仍检查副本是否干净。
 
@@ -150,7 +156,7 @@ Room dispatcher 轮转唤醒各 Assignment 的 [Runner.AdvanceCode](../internal/
 | Lead | `overview`、`status`、`message`、问题相关入口、`acceptance`、`request_changes`、`merge`、`finish` | 技术判断不授予工具、控制或最终目标权限；自动子任务的正常推进归后端 |
 | worker | `status`、`checkpoint`、`message`、`question`、`submit_delivery`（新代码执行）；旧执行保留 `publish/review/delivery` | 仅原 Assignment 的合法阶段；不能手动认领、完成、关闭或释放原生任务 |
 | 人／操作员 | `prepare-lead`、`constraints`、`reply`、`start/stop`、`pause/continue/reconcile`、`control` 及准入的技术操作 | 保留原控制身份、版本和恢复 owner；Agent 不能借帮助或普通答复取得这些控制权 |
-| 平台执行 | `tools run ENTRY`、`tools skill ENTRY --topic managed-code` | 准确工具绑定、账号和自己的工作副本；受管发布／Review／合入不能被原生写命令绕过 |
+| Lead 和保留原生入口的旧执行 | `tools run ENTRY`、`tools skill ENTRY --topic managed-code` | 准确工具绑定、账号和自己的工作副本；受管发布／Review／合入不能被原生写命令绕过 |
 
 `--assignment` 选择任务承接，`--id` 标识本次操作；launch ID、delivery ID 与 Room ID 各有用途。`--input FILE|-` 接受文件或标准输入。需要 revision 的操作使用所属记录的准确版本；回执不确定时保留原 ID、原正文和原版本。字段细节以相应 `COMMAND --help` 为准，本文不复制 JSON 协议。
 
@@ -171,6 +177,8 @@ Room dispatcher 轮转唤醒各 Assignment 的 [Runner.AdvanceCode](../internal/
 派发暂停、单项执行暂停／停止、Room 整体控制和结束是不同意愿。禁用新派发不等于取消正在执行的任务；暂停保留原身份、续办与责任，停止／结束沿原 owner 取消并等待 Session、工具、输入及原生责任结清。执行责任过期或丢失也不能代替本地结清证明。
 
 外部写入先保存意图再执行，保存准确请求和结果。超时、断连、进程中断不证明写入失败：`unknown/pending` 保留原 ID、正文、版本和恢复 owner，通过原回执／原生只读核对确定结果，不换 ID 重放、不重新认领。明确 `not_applied` 的拒绝才允许在既有授权内修正请求；已完成回执直接复用。
+
+托管提交已落盘后，发布前的工作区、任务范围或责任读取遇到临时错误，服务在原超时内最多重查一次，重新检查权限和执行控制。调用发布接口后不走这条重试路径。最近一次发布明确为 `not_applied` 且本地版本未变时，同一 Worker 可在原任务和同一轮技术要求下重跑检查，用新交付 ID、空 `paths`、原变更说明和新证据重交，省略提交消息。服务保留原拒绝回执，复用本地提交，生成新的发布请求。补充验证沿用已交付版本的发布回执。
 
 合盖休眠后，代码任务沿原执行身份续期。若心跳报告执行权丢失，服务只读核对原责任。确认仍有效时沿用原进度和人工控制。平台确认原责任已结束后，服务保留交付和验收记录，对已结清且有交付的执行核对原 Review、提交版本及目标分支。任务详情中可先「归档原执行」，再单独决定是否「重新安排此任务」。归档会再次核对原责任。若归属不明或已被接管，先「核对执行权」。新执行仍须独立验收。
 

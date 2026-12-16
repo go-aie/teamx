@@ -123,7 +123,7 @@ func (r *Runner) beginCode(ctx context.Context) error {
 		}
 	}
 	if err == nil && r.host.CheckStart != nil {
-		err = r.host.CheckStart()
+		err = r.host.CheckStart("")
 	}
 	if err != nil {
 		r.controlMu.Unlock()
@@ -186,7 +186,7 @@ func (r *Runner) beginCode(ctx context.Context) error {
 	}
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()
-	return r.handoffCode(ctx, task, false)
+	return r.handoffCode(ctx, task, "")
 }
 func (r *Runner) checkCodeDependencies(t taskapi.Task) error {
 	r.mu.Lock()
@@ -313,7 +313,15 @@ func (r *Runner) prepareCode(ctx context.Context, inspect bool) error {
 	var receipt codeapi.Preparation
 	var err error
 	if (existing || inspect) && r.Snapshot().HandoffSeq != 0 {
-		if workspace, ok := c.Repository.(codeapi.WorkspaceInspector); ok {
+		submission := r.Snapshot().activeDeliverySubmission()
+		if repo, ok := c.Repository.(codeapi.Committer); ok && r.ManagedCommit() && submission != nil && submission.Managed.State == "ready" && p.Receipt != nil {
+			var delta codeapi.Changes
+			delta, err = repo.Changes(use, p.Request)
+			if err == nil && !reflect.DeepEqual(delta, submission.Managed.Changes) {
+				err = codeapi.ErrConflict
+			}
+			receipt = *p.Receipt
+		} else if workspace, ok := c.Repository.(codeapi.WorkspaceInspector); ok {
 			var observation codeapi.VersionObservation
 			observation, err = workspace.InspectWorkspace(use, p.Request)
 			if err == nil && (observation.Version.Repository != p.Request.Branch.Repository || !codeText(observation.Version.ID) || !freshCode(observation.ObservedAt)) {
@@ -396,15 +404,15 @@ func (r *Runner) recordStartID() string { r.mu.Lock(); defer r.mu.Unlock(); retu
 
 // Called with controlMu held. No model runs before both the accurate receipt
 // and the stable directed-message sequence have been durably saved.
-func (r *Runner) handoffCode(ctx context.Context, task taskapi.Task, resume bool) error {
+func (r *Runner) handoffCode(ctx context.Context, task taskapi.Task, continueID string) error {
 	r.mu.Lock()
 	p := r.record.CodePreparation
-	if r.record.StopRequested || r.externallyPaused.Load() || (!resume && (r.record.Paused || r.record.ControlPending != "")) || !r.codeAllowed() || r.record.PendingID != "" || p == nil || p.State != "prepared" || p.Receipt == nil {
+	if r.record.StopRequested || r.externallyPaused.Load() || (continueID == "" && (r.record.Paused || r.record.ControlPending != "")) || !r.codeAllowed() || r.record.PendingID != "" || p == nil || p.State != "prepared" || p.Receipt == nil {
 		r.mu.Unlock()
 		return taskapi.ErrConflict
 	}
 	if r.host.CheckStart != nil {
-		if err := r.host.CheckStart(); err != nil {
+		if err := r.host.CheckStart(continueID); err != nil {
 			r.mu.Unlock()
 			return err
 		}
@@ -980,7 +988,7 @@ func (r *Runner) controlCode(ctx context.Context, id, action string, revision ui
 				return err
 			}
 		} else if !awaiting {
-			if e = r.handoffCode(ctx, task, true); e != nil {
+			if e = r.handoffCode(ctx, task, id); e != nil {
 				return e
 			}
 		}
@@ -1058,7 +1066,7 @@ func (r *Runner) stopCode(ctx context.Context, closing bool, ids ...string) erro
 		return err
 	}
 	r.mu.Lock()
-	unresolved := r.record.publicationPending() || r.record.reviewPending() || r.record.codeTransitionPending() || r.record.unresolvedMerge() != nil
+	unresolved := r.record.pendingCommit() || r.record.publicationPending() || r.record.reviewPending() || r.record.codeTransitionPending() || r.record.unresolvedMerge() != nil
 	r.mu.Unlock()
 	if unresolved {
 		r.controlMu.Unlock()

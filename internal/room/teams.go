@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/go-aie/teamx/internal/app/platforms"
 	"io"
 	"io/fs"
 	"os"
@@ -13,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/go-aie/teamx/internal/app/platforms"
 
 	"github.com/go-aie/teamx/internal/agent/dsh"
 )
@@ -368,6 +369,9 @@ func validSelection(s roomSelection) bool {
 	return s.AgentRoleID == "" && teamIdentifier(s.TeamID)
 }
 func managedRunner(c managedRoomConfig, agent string) RunnerConfig {
+	if codexPreset(c.Collaboration) && agent != c.Collaboration.Definition.Lead.AgentID {
+		return RunnerConfig{Kind: "codex", Profile: "collaboration/" + agent}
+	}
 	if c.IsDirect {
 		return RunnerConfig{Kind: "dsh", Profile: "agent/" + c.AgentRoleID}
 	}

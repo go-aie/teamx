@@ -11,8 +11,15 @@ import (
 	"github.com/go-aie/teamx/internal/agent/dsh"
 )
 
-// DSH remains the only accepted backend. This selection creates no processes,
-// reads no configuration/credentials and does not add a second runtime registry.
+// Old generations use DSH. Offline maintenance must inspect each generation
+// independently, including retired members without a live Runner.
+func savedFactory(dir string) agent.Factory {
+	if _, err := os.Lstat(filepath.Join(dir, "codex.json")); !errors.Is(err, os.ErrNotExist) {
+		return localCodexFactory()
+	}
+	return defaultBackendFactory
+}
+
 var defaultBackendFactory = dshfactory.NewFactory()
 
 // Both execution and closed-session adapters start from this same selection.

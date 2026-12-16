@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/go-aie/teamx/builtin/agents/codex"
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
@@ -78,9 +79,12 @@ type collaborationMessageView struct {
 	Read    bool     `json:"read"`
 }
 type collaborationUIView struct {
-	Operations   []collaborationOperationView     `json:"operations,omitempty"`
-	ReviewLinks  []platforms.ReviewLink           `json:"review_links,omitempty"`
-	CodeWorkflow *collaborationCodeWorkflowOption `json:"code_workflow,omitempty"`
+	CodexHost     string                           `json:"codex_host,omitempty"`
+	CodexModel    string                           `json:"codex_model,omitempty"`
+	WorkerBlocker string                           `json:"worker_blocker,omitempty"`
+	Operations    []collaborationOperationView     `json:"operations,omitempty"`
+	ReviewLinks   []platforms.ReviewLink           `json:"review_links,omitempty"`
+	CodeWorkflow  *collaborationCodeWorkflowOption `json:"code_workflow,omitempty"`
 	collaborationView
 	Progress       *collaboration.Progress     `json:"progress,omitempty"`
 	Control        collaborationControl        `json:"control"`
@@ -273,6 +277,12 @@ func (m *roomManager) collaborationHumanProjection(req collaborationUIRequest, b
 	var c managedRoomConfig
 	if err = readSnapshot(filepath.Join(m.roomDir(req.RoomID), "room-config.json"), &c, maxPrivateFileBytes); err != nil {
 		return v, err
+	}
+	if codexPreset(c.Collaboration) {
+		v.CodexModel, v.CodexHost = codex.Model, codexHost()
+		if !m.offersCodex() {
+			v.WorkerBlocker = "本机 Codex 已停用。请在原个人部署恢复运行配置后继续，保留原任务和线程。"
+		}
 	}
 	for _, p := range c.Collaboration.WorkerPresets {
 		v.Presets = append(v.Presets, teamMemberSummary{ID: p.AgentID, Name: p.Name})

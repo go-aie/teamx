@@ -142,6 +142,7 @@ func startupPolicyFixture(t *testing.T) (*roomManager, collaborationCreateReques
 }
 
 func TestCollaborationStartupCardPersistsAndCannotBeBypassed(t *testing.T) {
+	t.Setenv("TEAMX_INTERNAL_WORKER", "")
 	m, in, card := startupPolicyFixture(t)
 	before := len(m.index.Rooms)
 	if card.Status != "waiting" || card.Selection.CodePolicy != nil || card.Selection.DeliveryMode != "code" || card.Selection.Integration.NativeID != "2" || card.Selection.TargetBranch != "main" || card.Preflight == nil || len(card.Preflight.Missing) == 0 {
@@ -172,6 +173,13 @@ func TestCollaborationStartupCardPersistsAndCannotBeBypassed(t *testing.T) {
 		}
 	}
 	req := collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: card.RoomIdentity, ServiceEpoch: m.epoch}, Caller: in.Caller, OperationID: card.ID, Version: card.Version, DeliveryMode: "code", TargetBranch: "main", Integration: card.Selection.Integration, MaxParallelWorkers: 3}
+	// Enabling the installation later cannot add a choice to this old card.
+	t.Setenv("TEAMX_INTERNAL_WORKER", "codex")
+	changed := req
+	changed.WorkerBackend, changed.MaxParallelWorkers = "codex", 1
+	if _, err := m.controlCollaborationStartup(t.Context(), changed, "startup-confirm"); !errors.Is(err, ErrRequest) {
+		t.Fatal("old card acquired Codex", err)
+	}
 	_, err = m.controlCollaborationStartup(t.Context(), req, "startup-confirm")
 	var unsupported *collaboration.CodePolicyUnsupported
 	if !errors.As(err, &unsupported) {

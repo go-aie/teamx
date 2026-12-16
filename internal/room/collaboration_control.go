@@ -95,6 +95,24 @@ func (m *roomManager) saveCollaborationControl(v collaborationControl) error {
 	return err
 }
 func (m *roomManager) collaborationStartAllowed(id RoomIdentity, task taskapi.TaskRef) error {
+	return m.checkCollaborationStart(id, task, "", "")
+}
+
+// During global continue the parent receipt remains pending until every
+// original worker has resumed. Dispatch and unrelated starts stay blocked.
+func (v collaborationControl) allowsStart(task taskapi.TaskRef, assignment, continueID string) bool {
+	if v.Ended || v.Paused || v.DispatchPaused || slices.Contains(v.Stopped, task) {
+		return false
+	}
+	if v.Pending == "" {
+		return true
+	}
+	r := v.Receipts[v.Pending]
+	return assignment != "" && r.Action == "continue" && r.ResumeWorkers && !r.Done &&
+		continueID == collaborationDerivedID("continue", v.Pending, assignment)
+}
+
+func (m *roomManager) checkCollaborationStart(id RoomIdentity, task taskapi.TaskRef, assignment, continueID string) error {
 	if !m.collaborationProviderAvailable(task.Provider) {
 		return hostToolUnavailable("managed_repository")
 	}
@@ -102,7 +120,7 @@ func (m *roomManager) collaborationStartAllowed(id RoomIdentity, task taskapi.Ta
 	if e != nil {
 		return e
 	}
-	if v.Ended || v.Paused || v.DispatchPaused || v.Pending != "" || slices.Contains(v.Stopped, task) {
+	if !v.allowsStart(task, assignment, continueID) {
 		return ErrBusy
 	}
 	{
@@ -309,8 +327,21 @@ func (m *roomManager) controlCollaborationWithDeletion(ctx context.Context, req 
 				m.mu.Unlock()
 				return v, ErrRequest
 			}
+			if codexPreset(c.Collaboration) {
+				if err := m.checkCodexRuntime(ctx); err != nil {
+					m.mu.Unlock()
+					return v, err
+				}
+			}
 			v.DispatchEnabled, v.Preset, v.Initiator = true, req.Preset, req.Caller.ID
 		case "set_parallel":
+			if req.MaxParallelWorkers > 1 {
+				c, err := m.readWorkspaceRoomConfig(entry)
+				if err != nil || codexPreset(c.Collaboration) {
+					m.mu.Unlock()
+					return v, ErrRequest
+				}
+			}
 			if !v.DispatchPaused || req.MaxParallelWorkers < 1 || req.MaxParallelWorkers > 31 {
 				m.mu.Unlock()
 				return v, ErrRequest

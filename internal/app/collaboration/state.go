@@ -20,6 +20,7 @@ var ErrPrepared = errors.New("collaboration_prepared_execution_unavailable")
 // Definition is immutable after creation. Binding references an existing account;
 // it never contains credentials or a provider's native claim handle.
 type Definition struct {
+	ManagedCommit      bool                    `json:"managed_commit,omitempty"`
 	Version            int                     `json:"version,omitempty"`
 	CodePolicy         *CodePolicy             `json:"code_policy,omitempty"`
 	ID                 string                  `json:"id"`
@@ -37,6 +38,9 @@ type Definition struct {
 }
 
 func (d Definition) Validate() error {
+	if d.ManagedCommit && (d.CodePolicy == nil || d.Version != CodeDefinitionVersion) {
+		return taskapi.ErrInvalid
+	}
 	if d.CodePolicy == nil {
 		if d.Version != 0 {
 			return taskapi.ErrInvalid

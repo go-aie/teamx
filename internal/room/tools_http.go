@@ -113,6 +113,10 @@ func (m *roomManager) serveTools(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, invalidField("topic", "only tools skill accepts a topic"))
 			return
 		}
+		if m.managedWorkerLocked(req) {
+			writeAPIError(w, ErrIdentity)
+			return
+		}
 		if err := m.checkToolMemberAdmissionLocked(r.Context(), req, toolDiscoveryRead); err != nil {
 			writeAPIError(w, err)
 			return

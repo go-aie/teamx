@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -229,5 +230,93 @@ func TestScionPublicationChecksOnlyDistinctAncestryWithinEachInspection(t *testi
 				}
 			}
 		})
+	}
+}
+
+func TestScionCleanCollapsedDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "src/sub"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	add := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("src/sub/main.py")
+	dirty := map[string]string{"src/sub/main.py": "A"}
+	if !onlyAdded(dir, "src/", dirty) {
+		t.Fatal("tracked addition treated as ignored")
+	}
+	add("src/sub/.ignored")
+	if onlyAdded(dir, "src/", dirty) {
+		t.Fatal("ignored input hidden by collapsed directory")
+	}
+}
+
+func TestScionManagedCommit(t *testing.T) {
+	n := nativePublicationFixture(t)
+	prep := n.scionPreparationFixture.q
+	n.local, n.pending, n.dirty = n.base, false, true
+	n.state()
+	blob := "b1" + strings.Repeat("a", 64)
+	parent := n.base
+	author := "worker"
+	writes := 0
+	n.a.run = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		files := []scionDeltaFile{{Path: "keep.txt", Status: "A", NewID: blob, NewMode: "file"}}
+		switch args[3] {
+		case "clean":
+			if strings.Join(args[4:], " ") != "--dry-run -x" {
+				t.Fatal("unsafe cleanup", args)
+			}
+			return []byte(`{"schema":"scion.cli.clean/v1","dry_run":true,"removed":["keep.txt"]}`), nil
+		case "diff":
+			return json.Marshal(scionDelta{Schema: "scion.cli.diff/v1", From: n.base[:12], To: "working copy", Files: files})
+		case "commit":
+			if dir != prep.Directory || strings.Join(args[4:], "|") != "-m|fix\n\nAgent: worker\nTeamX-Operation: original|--author|worker <member@teamx.invalid>|--|keep.txt" {
+				t.Fatal(args)
+			}
+			writes++
+			n.local, n.pending, n.dirty = n.q.ExpectedHead.ID, true, false
+			n.state()
+			return nil, context.DeadlineExceeded
+		case "show":
+			return json.Marshal(map[string]any{"schema": "scion.cli.show/v1", "commit": map[string]any{"id": n.local, "author": author, "email": "member@teamx.invalid", "message": "fix\n\nAgent: worker\nTeamX-Operation: original", "parents": []string{parent}}, "diff": scionDelta{Schema: "scion.cli.diff/v1", From: parent, To: n.local, Files: files}})
+		}
+		return n.run(ctx, dir, args...)
+	}
+	delta, err := n.a.Changes(t.Context(), prep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := codeapi.CommitRequest{Preparation: prep, Changes: delta, ID: "original", Message: "fix", AgentID: "worker", MembershipID: "member"}
+	blob = "b1" + strings.Repeat("b", 64)
+	if _, err = n.a.Commit(t.Context(), q); !errors.Is(err, codeapi.ErrNotApplied) || writes != 0 {
+		t.Fatal("changed blob committed", err)
+	}
+	blob = "b1" + strings.Repeat("a", 64)
+	if id, err := n.a.Commit(t.Context(), q); err != nil || id != n.local {
+		t.Fatal("lost response", id, err)
+	}
+	if id, err := n.a.InspectCommit(t.Context(), q); err != nil || id != n.local {
+		t.Fatal("inspection", id, err)
+	}
+	for _, change := range []string{"parent", "author", "blob", "operation"} {
+		parent, author, blob = n.base, "worker", "b1"+strings.Repeat("a", 64)
+		switch change {
+		case "parent":
+			parent = n.local
+		case "author":
+			author = "other"
+		case "blob":
+			blob = "b1" + strings.Repeat("c", 64)
+		case "operation":
+			q.ID = "another"
+		}
+		if _, err := n.a.InspectCommit(t.Context(), q); !errors.Is(err, codeapi.ErrOutcomeUnknown) || writes != 1 {
+			t.Fatal(change, err, writes)
+		}
 	}
 }

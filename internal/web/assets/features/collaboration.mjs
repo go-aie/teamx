@@ -172,7 +172,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   const result=progress(integration)?.code?.merges?.find(m=>m.state==='merged'&&m.receipt?.result)?.receipt.result.id;
   $('collaboration-final').textContent=success&&view.scope.code_policy?`任务及最终目标交付已完成 · ${view.scope.code_policy.target.name} · ${result||'准确结果见原回执'}\n结果核验：见具名负责人报告。任务来源完成与本地结清已由服务确认；不含部署。`:success?`任务与集成交付已完成 · ${e.delivery.branch} · ${e.delivery.commit}\n验证记录：${e.delivery.verification_refs?.join('；')||'见原记录'}\n原交付未验项：${e.delivery.unverified?.join('；')||'执行者未列出'}；处理结论见验收记录。\n操作范围：${view.scope.operation_scope.join('、')}。目标分支合入／部署未执行。`:`整体尚未完成${sourceStale?' · 来源待同步':' · 以任务阶段与集成交付为准'}`;
   $('collaboration-delivery-open').hidden=!success;
-  $('collaboration-scope').textContent=`范围：${view.scope.root.scope} · #${view.scope.root.native_id} · 并发上限 ${view.max_parallel_workers}`;
+  $('collaboration-scope').textContent=`范围：${view.scope.root.scope} · #${view.scope.root.native_id} · 并发上限 ${view.max_parallel_workers}`+(view.codex_model?` · 本机 Codex（${view.codex_host||"服务机"} · 受管模型 ${view.codex_model}） · Lead 使用 DSH`:'')+(view.worker_blocker?' · '+view.worker_blocker:'');
  }
  function renderControls(){
   const controls=$('collaboration-controls');if(controls.contains(document.activeElement)&&document.activeElement?.tagName==='INPUT')return;controls.replaceChildren();
@@ -184,7 +184,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   summary.append(createMoreIcon(document));
   const body=node('div',undefined,'collaboration-menu-body collaboration-control-menu');more.append(summary,body);body.append(main,...moreActions);
   for(const [action,label] of [[c.paused?'continue':'pause',c.paused?'继续协作':'暂停协作'],['end','结束协作']]){const b=button(label,()=>writeControl({action,expected_revision:c.revision}),`collaboration-${action}`);b.disabled=busy||detailLoading||c.ended;body.append(b);}
-  const parallelBox=node('details');parallelBox.open=parallelOpen;parallelBox.addEventListener('toggle',()=>{if(parallelBox.isConnected)parallelOpen=parallelBox.open;});parallelBox.append(Object.assign(node('summary','调整并发'),{id:'collaboration-parallel-summary'}));body.append(parallelBox);
+  const parallelBox=node('details');parallelBox.hidden=!!view.codex_model;parallelBox.open=parallelOpen;parallelBox.addEventListener('toggle',()=>{if(parallelBox.isConnected)parallelOpen=parallelBox.open;});parallelBox.append(Object.assign(node('summary','调整并发'),{id:'collaboration-parallel-summary'}));body.append(parallelBox);
   const parallel=field(`并发上限（当前 ${view.max_parallel_workers}，未结清 ${view.assignments.filter(a=>a.phase!=='archived').length}）`,'collaboration-limit','number',parallelDraft||String(view.max_parallel_workers));
   const input=parallel.querySelector('input');input.min='1';input.max='31';input.disabled=!c.dispatch_paused||c.ended;input.addEventListener('input',()=>{parallelDraft=input.value;});parallelBox.append(parallel);
   parallelBox.append(node('p','先暂停派发再调整。降低上限不会停止在途任务，后续任务等待空位。','muted'));

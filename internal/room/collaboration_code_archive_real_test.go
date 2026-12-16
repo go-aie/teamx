@@ -121,10 +121,19 @@ func TestCodeWorkflowArchiveRealHub(t *testing.T) {
 		if err := os.WriteFile(transportEvidence, raw, 0600); err != nil {
 			t.Error(err)
 		}
-		if os.Getenv("TEAMX_COLLABORATION_M4_MODE") != "" {
+		if os.Getenv("TEAMX_COLLABORATION_M4_MODE") != "" || os.Getenv("TEAMX_COLLABORATION_W2C") != "" {
+			if scenario := os.Getenv("TEAMX_COLLABORATION_W2C"); scenario != "" && !t.Failed() && os.Getenv("TEAMX_SCION_TEST_ARCHIVE_PREFLIGHT") != "1" {
+				want := 3
+				if scenario == "isolated-diamond" {
+					want = 4
+				}
+				if len(mergeWrites) != want {
+					t.Errorf("expected %d distinct native merges, observed %d", want, len(mergeWrites))
+				}
+			}
 			for requestID, count := range mergeWrites {
 				if count != 1 {
-					t.Errorf("M4 repeated original native merge %s: %d writes", requestID, count)
+					t.Errorf("repeated original native merge %s: %d writes", requestID, count)
 				}
 			}
 			if exerciseMergeLoss && !dropped {

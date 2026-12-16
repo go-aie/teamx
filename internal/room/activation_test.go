@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -71,6 +72,10 @@ func controlledActivationFactory(run func(MemberIdentity, context.Context) error
 			// to the real-ACP recovery fixtures instead of inventing a matching digest.
 			s.dshProfiles = maps.Clone(s.dshProfiles)
 			for key, profile := range s.dshProfiles {
+				// An explicitly selected native Worker keeps its real runtime.
+				if slices.ContainsFunc(state.Members, func(m MemberState) bool { return m.Runner.Profile == key && m.Runner.Kind == "codex" }) {
+					continue
+				}
 				profile.BinaryPath = ""
 				s.dshProfiles[key] = profile
 			}

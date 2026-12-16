@@ -3,15 +3,20 @@ package room
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 )
 
 func TestCollaborationSubmissionAuthenticatedCLIAndBackground(t *testing.T) {
@@ -149,5 +154,100 @@ func TestManagedPRPresentation(t *testing.T) {
 	want := `{"guidance":{"pr_text":"review","pr_request_id":"review"},"revision":9007199254740993,"phase":"pr_handed_off","code_prs":[{"snapshot":{"pr":{"native_id":"13"}}}],"finish_receipts":{"review":{"done":true}},"code_transitions":[{"action":"handoff"}]}`
 	if strings.TrimSpace(out.String()) != want {
 		t.Fatal(out.String())
+	}
+}
+
+// Single-file working copy for the authenticated CLI and opt-in DSH journey.
+// Native parent, mode and operation recovery are covered by the adapter tests.
+type submissionRepository struct {
+	*codeInputBackend
+	last string
+}
+
+func (b *submissionRepository) Changes(_ context.Context, q codeapi.PrepareRequest) (codeapi.Changes, error) {
+	data, err := os.ReadFile(filepath.Join(q.Directory, "one.txt"))
+	if err != nil {
+		return codeapi.Changes{}, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	d := codeapi.Changes{Parent: b.base, Digest: fmt.Sprintf("%x", sha256.Sum256(data))}
+	if b.last != "" {
+		d.Parent = b.commit
+	}
+	if b.last != d.Digest {
+		d.Files = []codeapi.FileChange{{Path: "one.txt", Kind: "M"}}
+	}
+	return d, nil
+}
+func (b *submissionRepository) Commit(ctx context.Context, q codeapi.CommitRequest) (string, error) {
+	actual, err := b.Changes(ctx, q.Preparation)
+	if err != nil || actual.Digest != q.Changes.Digest {
+		return "", codeapi.ErrNotApplied
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.last != "" {
+		b.commit = "c1" + strings.Repeat("c", 64)
+	}
+	b.last = actual.Digest
+	return b.commit, nil
+}
+func (b *submissionRepository) InspectCommit(context.Context, codeapi.CommitRequest) (string, error) {
+	return "", codeapi.ErrOutcomeUnknown
+}
+
+func (b *submissionRepository) InspectPublication(_ context.Context, q codeapi.PublishRequest) (codeapi.Publication, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if q.ExpectedHead.ID != b.commit || b.published == 0 {
+		return codeapi.Publication{}, codeapi.ErrConflict
+	}
+	return codeapi.Publication{RequestID: q.RequestID, Head: codeapi.BranchHead{Branch: q.Branch, Version: q.ExpectedHead}, ObservedAt: time.Now().UTC()}, nil
+}
+func (b *submissionRepository) Update(ctx context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
+	if q.Existing == nil {
+		return codeapi.ReviewSnapshot{}, codeapi.ErrConflict
+	}
+	return b.Create(ctx, q)
+}
+
+func TestCollaborationSubmissionManagedWorker(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "one.txt"), []byte("before"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m, svc, req, _ := submissionRoomFixture(t, 5, dir)
+	_, env := collaborationDiagnosticEndpoint(t, m, svc, req.Caller, nil)
+	env["TEAMX_ASSIGNMENT_ID"] = req.AssignmentID
+	worker := toolsRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller, Tool: "workspace-git"}
+	if _, err := m.withToolEntry(t.Context(), worker); err != ErrIdentity {
+		t.Fatal("platform execution admitted", err)
+	}
+	lead := worker
+	lead.Caller = agentCallerIdentity(svc.collaborationRun.Lead())
+	m.mu.Lock()
+	blocked := m.managedWorkerLocked(lead)
+	m.mu.Unlock()
+	if blocked {
+		t.Fatal("lead lost platform access")
+	}
+	var out bytes.Buffer
+	run := func(command string) error {
+		out.Reset()
+		return runCollaborationCLI(t.Context(), []string{"status", "--check", "--", "sh", "-c", command}, nil, &out, io.Discard, func(k string) string { return env[k] })
+	}
+	if err := run("echo outside"); err == nil || out.Len() != 0 {
+		t.Fatal("check ran outside workspace", err)
+	}
+	t.Chdir(dir)
+	if err := run("echo changed > one.txt"); err == nil || strings.Contains(out.String(), "checked_digest=") {
+		t.Fatal("test changed its own content", out.String())
+	}
+	if err := run("cat one.txt"); err != nil || !strings.Contains(out.String(), "changed") || !strings.Contains(out.String(), "checked_digest=") {
+		t.Fatal(err, out.String())
+	}
+	if svc.collaborationRun.Snapshot().HasActiveDeliverySubmission() {
+		t.Fatal("check submitted work")
 	}
 }

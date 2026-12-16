@@ -9,6 +9,8 @@ import re
 import subprocess
 import time
 
+import collaboration_codex_evidence as worker
+
 
 def settled(e):
     return e.get('phase') == 'completed' and e.get('local_settled') is True
@@ -55,7 +57,14 @@ def tree_hashes(root):
 
 def run(g):
     q, out, api, native, report, save = (g[k] for k in ('q', 'out', 'api', 'native', 'report', 'save'))
-    run_id, target = q['public_diamond']['run_id'], q['public_diamond']['target']
+    codex = q.get('codex_worker', False)
+    receipts = {}
+    if codex:
+        report['codex_receipts'] = receipts
+    parallel = 1 if codex else 2
+    q['diamond'] = q.get('isolated_diamond') or q['public_diamond']
+    report['platform'] = 'isolated' if q.get('isolated_diamond') else 'public'
+    run_id, target = q['diamond']['run_id'], q['diamond']['target']
     assert out.name == run_id and target == 'acceptance/' + run_id
     started = time.monotonic()
     report.update(scope='Original four-edge diamond; real model/Scion/browser', merge_mode='auto',
@@ -81,13 +90,15 @@ def run(g):
         return n
 
     q['epic'] = create('Epic', 'epic',
-        'Implement the four-task diamond T1 -> T2/T3 -> T4. Use automatic ordinary-task merging, two workers, '
+        f'Implement the four-task diamond T1 -> T2/T3 -> T4. Use automatic ordinary-task merging, worker limit {parallel}, '
         'and final integration with independent Lead checks of exact author and merge-result versions. '
         'The final target is ' + target + '. No deployment. Preserve the default branch. '
         'Do not close this parent Epic or end the Room automatically.')
     common = (' Use your prepared workspace and normal managed-code guidance. Run the specified tests and '
               'commit only the named files with author TeamX Acceptance <acceptance@teamx.local>. '
               'Deliver through the formal managed workflow. No deployment.')
+    if codex:
+        common = ' Use the prepared workspace, run the specified tests and submit only the named files via submit_delivery. No deployment.'
     bodies = [
         f'Create {folder}/base.py defining value() returning 7 and {folder}/test_base.py testing value()==7. '
         f'Run python3 -B -m unittest discover -s {folder} -p test_base.py -v.',
@@ -99,6 +110,8 @@ def run(g):
         f'and {folder}/test_combined.py checking the combined result equals 30 and both underlying values equal 9 and 21. '
         f'Run the full suite: python3 -B -m unittest discover -s {folder} -v.'
     ]
+    if codex:
+        bodies = [b.replace('python3 -B', worker.PYTHON + ' -B') for b in bodies]
     q['tasks'] = [create('T' + str(i+1), 'task', body + common, q['epic']) for i, body in enumerate(bodies)]
     for child, parent in ((1, 0), (2, 0), (3, 1), (3, 2)):
         native('--json', '--repo', q['repo'], 'issue', 'dep', 'add', q['tasks'][child], '--blocked-by', q['tasks'][parent])
@@ -108,7 +121,7 @@ def run(g):
     api('/v1/send', {**g['source_identity'], 'client_message_id': run_id + '-intent', 'text':
         f'请为任务链接 {q["origin"]}/{q["repo"]}/issues/{q["epic"]} 启动代码协作，'
         f'名称 {run_id}，最终集成任务 #{q["tasks"][3]}，'
-        f'最终目标分支 {target}。普通任务自动合入，并发 2；先显示启动确认卡，由我确认。'
+        f'最终目标分支 {target}。普通任务自动合入，并发 {parallel}；先显示启动确认卡，由我确认。'
         '按任务依赖和正常指导自主推进，最终作者版本与实际合入结果由 Lead 独立验收。最终合入等我在原卡授权。'
         '不部署，不修改默认分支，不关闭父 Epic，不结束 Room。'})
     source_agent = api('/v1/member/list', g['source_identity'])['members'][0]
@@ -157,6 +170,8 @@ def run(g):
     while True:
         v = api('/v1/collaboration/view', auth)
         save('latest-view.json', v)
+        if codex:
+            worker.observe(out, v, receipts)
         assert v['scope']['code_policy']['subtask_merge_mode'] == 'auto'
         assert v['scope']['code_policy']['target']['name'] == target
         assert str(v['scope']['integration']['native_id']) == str(q['tasks'][3])
@@ -178,7 +193,9 @@ def run(g):
         for child, parents in ((1, (0,)), (2, (0,)), (3, (1, 2))):
             if str(q['tasks'][child]) in running:
                 assert all(settled(by_task.get(str(q['tasks'][p]), {})) for p in parents), 'worker started before predecessor settlement'
-        if {str(n) for n in q['tasks'][1:3]} <= set(running):
+        if codex:
+            assert len(running) <= 1
+        elif {str(n) for n in q['tasks'][1:3]} <= set(running):
             report.setdefault('overlapping_worker_sample', {'elapsed': now, 'tasks': running})
         signature = json.dumps({'running': running, 'executions': executions, 'operations': v.get('operations', [])}, sort_keys=True)
         if signature != last_signature:
@@ -199,12 +216,19 @@ def run(g):
                 save('first-blocking-operation.json', op)
                 raise AssertionError('external approval or operator intervention required; preserve original operation')
         if len(by_task) == 4 and all(settled(e) for e in by_task.values()):
-            break
+            if not codex or worker.archived(v['assignments'], 4):
+                break
         assert time.monotonic() < deadline, 'original workflow did not settle; no extra prompts sent'
         time.sleep(1)
     results = [by_task[str(n)] for n in q['tasks']]
     report.update(results=results, first_running=first_running, first_settled=first_settled)
-    assert authorized and report.get('overlapping_worker_sample')
+    assert authorized
+    if codex:
+        worker.check_workers(v, receipts, 4)
+        assert set(first_running) == set(map(str, q['tasks']))
+        report['single_worker_dependency_order'] = True
+    else:
+        assert report.get('overlapping_worker_sample')
     check_edges(results)
     for e in results:
         assert len(e['code_merges']) == 1 and e['code_merges'][0]['receipt']['state'] == 'merged'

@@ -66,6 +66,9 @@ func (e Execution) CodeStage() string {
 		return "inspect_publication"
 	}
 	if s := e.activeDeliverySubmission(); s != nil {
+		if s.Managed != nil && s.Managed.Result == "" {
+			return "commit"
+		}
 		switch e.submissionView(*s).OperationID {
 		case s.ID:
 			return "deliver"
@@ -114,6 +117,9 @@ func (r *Runner) CodeStepBudget(e Execution) CodeBudget {
 	// The maintenance and scope readers own recovery. A saved submission
 	// must not consume a publication turn until both checks have settled.
 	if e.unresolvedMerge() != nil || e.checkingAuthority(time.Now()) {
+		return CodeBudget{}
+	}
+	if e.pendingCommit() {
 		return CodeBudget{}
 	}
 	if e.technicalRecovery() {

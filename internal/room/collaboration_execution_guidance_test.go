@@ -72,6 +72,26 @@ func TestCollaborationExecutionGuidanceLocalFacts(t *testing.T) {
 	}
 }
 
+func TestCollaborationExecutionGuidanceRejectedManagedPublication(t *testing.T) {
+	e := collaboration.Execution{
+		Phase: "running", ManagedCommit: true,
+		DeliverySubmissions: []collaboration.DeliverySubmission{
+			{ID: "first", PublicationID: "p1", Managed: &collaboration.CommitIntent{State: "committed", Result: "head"}},
+		},
+		CodePublications: []collaboration.CodePublication{{Request: codeapi.PublishRequest{RequestID: "p1"}, State: "not_applied"}},
+	}
+	guide := func() *collaboration.ExecutionGuidance {
+		return localCollaborationExecutionGuidance(e, e.View(), collaborationControl{}, collaboration.Definition{})
+	}
+	if g := guide(); g == nil || g.Owner != "worker" || g.OperationID != "first" || !strings.Contains(g.Hint, "paths:[]") {
+		t.Fatal(g)
+	}
+	e.DeliverySubmissions = append(e.DeliverySubmissions, collaboration.DeliverySubmission{ID: "retry", PublicationID: "p2", Managed: &collaboration.CommitIntent{State: "committed", Result: "head"}})
+	if g := guide(); g == nil || g.Owner != "service" || g.OperationID != "retry" {
+		t.Fatal(g)
+	}
+}
+
 func TestCollaborationExecutionGuidanceKeepsAllUnresolvedReceipts(t *testing.T) {
 	e := collaboration.Execution{
 		CodePublications: []collaboration.CodePublication{{State: "unknown", Request: codeapi.PublishRequest{RequestID: "publication"}}},

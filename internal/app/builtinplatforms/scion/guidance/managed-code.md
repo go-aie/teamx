@@ -1,5 +1,8 @@
 # Scion managed code collaboration
 
+This topic is for the Lead and earlier workers with direct tool access.
+For managed_commit=true the worker uses collaboration status --check and
+submit_delivery with paths. TeamX creates the commit after the turn exits.
 Use this topic only for an Assignment with explicit code_policy. The service
 binds the repository, account, task branch, initial baseline and your own
 Workspace. Reuse the known exact {{ENTRY}}; commands run on the TeamX server in
@@ -33,7 +36,7 @@ results against the delivered commit. There is no staging area. Use the bound Sc
 and commit; never run git status/add/commit in this copy. Do not change the
 prepared task branch.
 
-Worker: develop, test and commit. Use collaboration submit_delivery --help
+Legacy worker: develop, test and commit. Use collaboration submit_delivery --help
 with the exact commit, real evidence and pr.title/pr.body. After the service
 accepts the report, end this turn. TeamX publishes, creates or updates the PR,
 records delivery and handles Lead notification. Do not poll or send a second

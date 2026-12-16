@@ -23,6 +23,7 @@ import (
 
 type collaborationAccountKey struct{}
 type collaborationExecutionRequest struct {
+	CheckRoot          string                                 `json:"check_root,omitempty"`
 	Submission         *collaboration.DeliverySubmissionInput `json:"submission,omitempty"`
 	Merge              *collaboration.MergeInput              `json:"merge,omitempty"`
 	Review             *collaboration.ReviewInput             `json:"review,omitempty"`
@@ -421,10 +422,16 @@ func (m *roomManager) reserveCollaborationStartLocked(req collaborationExecution
 	if constraintErr != nil || constraints.Pending {
 		return collaboration.ExecutionView{}, ErrBusy
 	}
+	if d.ManagedCommit {
+		source, ok := m.platformCatalog.CodeRepository(d.CodePolicy.Bindings.Repository.Repository.Provider)
+		if !ok || !source.ManagedCommit {
+			return collaboration.ExecutionView{}, invalidField("repository", "Managed worker delivery requires repository commit and inspection support. No worker was started.")
+		}
+	}
 	if e = m.bindCollaborationMemberToolLocked(req, d, selected.Worker); e != nil {
 		return collaboration.ExecutionView{}, e
 	}
-	record := collaboration.Execution{Version: d.InitialExecutionVersion(), ControlRevision: 1, Initiator: req.Caller.ID, Assignment: selected.Assignment, StartID: req.OperationID, JournalRevision: req.ExpectedRevision, Revision: 1, Phase: "reserved", Baseline: baseline, Dependencies: req.Dependencies}
+	record := collaboration.Execution{ManagedCommit: d.ManagedCommit, Version: d.InitialExecutionVersion(), ControlRevision: 1, Initiator: req.Caller.ID, Assignment: selected.Assignment, StartID: req.OperationID, JournalRevision: req.ExpectedRevision, Revision: 1, Phase: "reserved", Baseline: baseline, Dependencies: req.Dependencies}
 	if len(constraints.Revisions) > 0 {
 		latest := constraints.Revisions[len(constraints.Revisions)-1]
 		record.Constraints = latest.Source.Text
@@ -762,7 +769,27 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 	if e != nil {
 		return record.View(), collaborationDiagnostic(e)
 	}
-	return m.collaborationExecutionView(runner.ForDisplay(record)), nil
+	view := m.collaborationExecutionView(runner.ForDisplay(record))
+	if action == "status" && req.Caller.Kind == "agent" && !lead && runner.ManagedCommit() && runner.Admitted() {
+		if req.CheckRoot != "" {
+			if record.CodePreparation == nil {
+				return view, ErrConflict
+			}
+			root, err := filepath.EvalSymlinks(record.CodePreparation.Request.Directory)
+			if err != nil || root != req.CheckRoot {
+				return view, invalidField("check", "Run from the prepared workspace root. No check result was recorded.")
+			}
+		}
+		changes, err := runner.WorkspaceChanges(ctx)
+		if err != nil {
+			return view, collaborationDiagnostic(err)
+		}
+		if req.CheckRoot == "" {
+			changes.Digest = ""
+		}
+		view.WorkspaceChanges = &changes
+	}
+	return view, nil
 }
 
 func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionRequest, record collaboration.Execution, c managedRoomConfig, selected collaborationMemberRecord, rt *roomRuntime) (*service, *collaboration.Runner, error) {
@@ -808,10 +835,10 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 		runner, e = collaboration.NewRunner(d, record, binding, binding, binding, collaboration.ExecutionHost{
 			Code:        code,
 			SharedFacts: true,
-			CheckStart: func() error {
+			CheckStart: func(continueID string) error {
 				m.mu.Lock()
 				defer m.mu.Unlock()
-				return m.collaborationStartAllowed(req.RoomIdentity, selected.Task)
+				return m.checkCollaborationStart(req.RoomIdentity, selected.Task, selected.ID, continueID)
 			},
 			CheckTechnical: func() error {
 				m.mu.Lock()
@@ -935,6 +962,11 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 				}
 				// ExecutionID disappears when a fast turn finishes. The scheduling
 				// counter survives completion, Session rotation and member restoration.
+				if status.SessionTurns != nil {
+					// Used resets on automatic rotation. Total is the same cumulative
+					// scheduling counter as the legacy budget.
+					return status.SessionTurns.Total, nil
+				}
 				if status.TurnBudget == nil {
 					return 0, ErrIdentity
 				}

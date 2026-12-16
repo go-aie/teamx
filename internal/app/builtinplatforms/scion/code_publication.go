@@ -21,6 +21,10 @@ import (
 // A committed pending head/stack is ordinary unpublished code in Scion. It is
 // not an unknown managed write. Preserve it, and reject dirty/conflicted copies.
 func (a *scionPreparation) InspectWorkspace(ctx context.Context, q codeapi.PrepareRequest) (codeapi.VersionObservation, error) {
+	return a.inspectWorkspace(ctx, q, nil)
+}
+
+func (a *scionPreparation) inspectWorkspace(ctx context.Context, q codeapi.PrepareRequest, dirty *map[string]string) (codeapi.VersionObservation, error) {
 	if !a.valid(q) {
 		return codeapi.VersionObservation{}, codeapi.ErrInvalid
 	}
@@ -83,8 +87,19 @@ func (a *scionPreparation) InspectWorkspace(ctx context.Context, q codeapi.Prepa
 	if count > 0 && state.Head == nil {
 		return fail, codeapi.ErrConflict
 	}
-	if status.Schema != "scion.cli.status/v1" || status.Base == nil || *status.Base != *state.Base || !reflect.DeepEqual(status.Pending, state.Head) || status.Ahead == nil || *status.Ahead != count || status.Added == nil || status.Modified == nil || status.Deleted == nil || status.Conflicted == nil || len(*status.Added)+len(*status.Modified)+len(*status.Deleted)+len(*status.Conflicted) != 0 {
+	if status.Schema != "scion.cli.status/v1" || status.Base == nil || *status.Base != *state.Base || !reflect.DeepEqual(status.Pending, state.Head) || status.Ahead == nil || *status.Ahead != count || status.Added == nil || status.Modified == nil || status.Deleted == nil || status.Conflicted == nil || len(*status.Conflicted) != 0 || dirty == nil && len(*status.Added)+len(*status.Modified)+len(*status.Deleted) != 0 {
 		return fail, codeapi.ErrConflict
+	}
+	if dirty != nil {
+		*dirty = map[string]string{}
+		for k, paths := range map[string][]string{"A": *status.Added, "M": *status.Modified, "D": *status.Deleted} {
+			for _, p := range paths {
+				if (*dirty)[p] != "" {
+					return fail, codeapi.ErrConflict
+				}
+				(*dirty)[p] = k
+			}
+		}
 	}
 	var rev struct{ Schema, ID string }
 	if err := a.read(ctx, q.Directory, &rev, "rev-parse", "HEAD"); err != nil {

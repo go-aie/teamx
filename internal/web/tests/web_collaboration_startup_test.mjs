@@ -150,3 +150,22 @@ test('final authorization survives polling and freezes on acceptance independent
  assert.ok(automatic.disabled&&automatic.checked&&manual.disabled);
  await h.start.emit('click');await settle();assert.equal(calls[1].merge_final,true);
 });
+
+test('local Codex is opt-in, keeps one slot and survives polling without leaking into branch delivery',async()=>{
+ const op={...operation(),codex_model:'test-model',codex_host:'worker@mac'},calls=[];
+ const h=await harness(async(_,body)=>{calls.push(body);throw Error('本机 Codex 预检失败，尚未派发任务。');},op);
+ const [mode,,,parallel,backend]=h.fields;
+ assert.equal(backend.value,'dsh');
+ backend.value='codex';await backend.emit('input');h.card.update(op);
+ assert.equal(parallel.value,'1');assert.equal(parallel.disabled,true);
+ assert.match(h.element.children[3].textContent,/本机 Codex.*test-model.*worker@mac.*DSH/);
+ await h.start.emit('click');await settle();
+ assert.equal(calls[0].worker_backend,'codex');assert.equal(calls[0].max_parallel_workers,1);
+ assert.match(h.errors.get(op.operation_id),/尚未派发/);
+ mode.value='task_branch';await mode.emit('input');
+ assert.equal(backend.parentElement.hidden,true);assert.equal(parallel.value,'3');assert.equal(parallel.disabled,false);
+ await h.start.emit('click');await settle();assert.equal(calls[1].worker_backend,'dsh');
+ h.card.update({...op,version:2,status:'accepted',worker_backend:'codex',launch:{failed_stage:'lead_preparation',effects:{dispatch:'not_started'}},selection:{...op.selection,max_parallel_workers:1}});
+ assert.equal(backend.value,'codex');assert.equal(backend.disabled,true);
+ assert.match(h.element.children[7].textContent,/准备 Lead.*尚未派发/);
+});

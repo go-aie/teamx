@@ -250,6 +250,11 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 			return collect(v, name)
 		}
 		scanSessionBackend := func(dir string) error {
+			if v, err := read(filepath.Join(dir, "codex.json"), true); err != nil {
+				return err
+			} else if v != nil {
+				return localCodexFactory().CheckReset(dir)
+			}
 			name := filepath.Join(dir, "backend.json")
 			v, err := read(name, false)
 			if err == nil {

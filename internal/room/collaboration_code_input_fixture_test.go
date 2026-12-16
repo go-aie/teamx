@@ -89,6 +89,10 @@ func collaborationCodeInputFixture(t *testing.T) (*roomManager, *service, collab
 }
 func collaborationCodeInputFixtureVersion(t *testing.T, version int) (*roomManager, *service, collaborationExecutionRequest, *codeInputBackend) {
 	t.Helper()
+	return submissionRoomFixture(t, version, "")
+}
+func submissionRoomFixture(t *testing.T, version int, managedDir string) (*roomManager, *service, collaborationExecutionRequest, *codeInputBackend) {
+	t.Helper()
 	m, c, assignment, facts := prepareAssignmentRoomFixture(t)
 	d := c.Collaboration.Definition
 	p := roomCodePolicy(collaborationCreateRequest{Caller: humanCaller, collaborationSelection: collaborationSelection{Source: d.Source, SourceSeq: d.SourceSeq, Root: d.Root, PlatformID: d.PlatformID, PlatformVersion: d.PlatformVersion}})
@@ -97,11 +101,22 @@ func collaborationCodeInputFixtureVersion(t *testing.T, version int) (*roomManag
 		d.Version = collaboration.CodeDefinitionVersion
 	}
 	d.BranchScope, d.OperationScope = []string{p.TaskBranchPrefix + "*"}, []string{"code-workflow"}
+	d.ManagedCommit = managedDir != ""
 	facts.setCodeTasks(d)
 	b := &codeInputBackend{task: assignment.Task, base: "c1" + strings.Repeat("a", 64), commit: "c1" + strings.Repeat("b", 64)}
 	services := &collaboration.CodeServices{Bindings: p.Bindings, Facts: facts, Authority: b, Repository: b, Reviews: b, Directory: t.TempDir(), BindingID: "fixture-original-binding", MergeCommit: true, Closure: codeapi.ClosureGates{TargetProtection: true, SafeTaskCompletion: true}, ManagedWrites: true, Merges: &collaboration.MergeCoordinator{}}
+	if d.ManagedCommit {
+		services.Directory = managedDir
+		repo := &submissionRepository{codeInputBackend: b}
+		services.Repository, services.Reviews = repo, repo
+	}
 	host := assignmentFixtureHost(m, c.RoomIdentity)
 	host.Code = services
+	if d.ManagedCommit {
+		host.TechnicalReady = func(_ context.Context, e collaboration.Execution, _ collaboration.TechnicalRequest) (uint64, error) {
+			return 17 + uint64(len(e.TechnicalRequests)), nil
+		}
+	}
 	host.CheckDeliverySubmission = func(context.Context, collaboration.Execution) error {
 		b.mu.Lock()
 		defer b.mu.Unlock()
@@ -110,7 +125,7 @@ func collaborationCodeInputFixtureVersion(t *testing.T, version int) (*roomManag
 		}
 		return nil
 	}
-	runner, err := collaboration.NewRunner(d, collaboration.Execution{Version: version, Assignment: assignment, StartID: "compact-fixture-start", Phase: "reserved"}, facts, nil, nil, host)
+	runner, err := collaboration.NewRunner(d, collaboration.Execution{ManagedCommit: d.ManagedCommit, Version: version, Assignment: assignment, StartID: "compact-fixture-start", Phase: "reserved"}, facts, nil, nil, host)
 	if err != nil {
 		t.Fatal(err)
 	}

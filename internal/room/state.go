@@ -70,7 +70,9 @@ type RunnerConfig struct {
 	Profile string `json:"profile"`
 }
 
-func (r RunnerConfig) valid() bool { return r.Kind == "dsh" && validText(r.Profile) }
+func (r RunnerConfig) valid() bool {
+	return (r.Kind == "dsh" || r.Kind == "codex") && validText(r.Profile)
+}
 
 // Decode only the current runner configuration.
 func (r *RunnerConfig) UnmarshalJSON(data []byte) error {
@@ -229,8 +231,8 @@ func (s RoomSnapshot) validate() error {
 		if agents[m.AgentID] || memberships[m.MembershipID] {
 			return fmt.Errorf("duplicate agent or membership")
 		}
-		if !m.Runner.valid() {
-			return fmt.Errorf("unsupported runner %q or missing DSH profile", m.Runner.Kind)
+		if !m.Runner.valid() || m.Runner.Kind == "codex" && m.Participation != ParticipationWorker {
+			return fmt.Errorf("unsupported runner %q or missing profile", m.Runner.Kind)
 		}
 		agents[m.AgentID], memberships[m.MembershipID] = true, true
 	}

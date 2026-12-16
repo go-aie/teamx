@@ -325,7 +325,7 @@ func (r *Runner) recoverCodeScope(ctx context.Context, scope taskapi.Observation
 		err = taskapi.ErrOwnershipLost
 	}
 	if err == nil && r.host.CheckStart != nil {
-		err = r.host.CheckStart()
+		err = r.host.CheckStart("")
 	}
 	if err == nil && r.host.CheckTechnical != nil {
 		err = r.host.CheckTechnical()

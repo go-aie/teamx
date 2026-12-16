@@ -133,7 +133,7 @@ func (m *roomManager) inspectCollaborationCode(ctx context.Context, input collab
 		}
 		if err == nil {
 			caps.Bindings.Repository = repo
-			caps.Repository = repository.Bind != nil
+			caps.Repository = repository.Bind != nil && repository.ManagedCommit
 		}
 	}
 	record("repository", err)

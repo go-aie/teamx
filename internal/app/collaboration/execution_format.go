@@ -167,7 +167,7 @@ func (e Execution) validServiceReceipt(id string, f FinishReceipt) bool {
 }
 
 func (e Execution) validateCodePolicyFormat(d Definition) error {
-	if (d.Version == CodeDefinitionVersion) != (e.Version == reviewedExecutionVersion) ||
+	if d.ManagedCommit != e.ManagedCommit || (d.Version == CodeDefinitionVersion) != (e.Version == reviewedExecutionVersion) ||
 		e.Version >= 2 && (d.CodePolicy == nil || d.Version != LeadFinishDefinitionVersion && d.Version != CodeDefinitionVersion) {
 		return taskapi.ErrInvalid
 	}

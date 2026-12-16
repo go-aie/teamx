@@ -29,6 +29,7 @@ func (*component) SupportsImages() bool          { return false }
 func (c *component) Close(context.Context) error { c.closes++; return nil }
 
 type host struct {
+	page                           *agent.RoomPage
 	releases, finishes, turnCloses int
 	proof                          error
 }
@@ -37,8 +38,8 @@ func (*host) PrepareOpen(context.Context) (agent.Launch, error) { return agent.L
 func (*host) Opened(*agent.Artifact) error                      { return nil }
 func (h *host) Release()                                        { h.releases++ }
 func (h *host) PrepareTurn(context.Context, agent.Input, agent.TurnCapabilities) (*agent.PreparedTurn, error) {
-	return &agent.PreparedTurn{Prompt: []agent.ContentBlock{{Type: "text", Text: "input"}},
-		Finish: func(agent.TurnResult, error) error { h.finishes++; return h.proof },
+	return &agent.PreparedTurn{RoomPage: h.page, Prompt: []agent.ContentBlock{{Type: "text", Text: "input"}},
+		Finish: func(_ agent.TurnResult, err error) error { h.finishes++; return errors.Join(err, h.proof) },
 		Close:  func() { h.turnCloses++ }}, nil
 }
 
@@ -83,5 +84,17 @@ func TestSessionRetainsPartialOwnershipAndHostProof(t *testing.T) {
 	}
 	if h.finishes != 1 || h.turnCloses != 1 {
 		t.Fatal("proof or turn release bypassed")
+	}
+}
+
+func TestFormalPageCannotFallBackToPrompt(t *testing.T) {
+	h := &host{page: &agent.RoomPage{}}
+	s, err := agent.OpenSession(t.Context(), factory{component: &component{}}, h, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(t.Context())
+	if s.Run(t.Context(), agent.Input{}) == nil || h.finishes != 1 || h.turnCloses != 1 {
+		t.Fatal("missing formal input barrier")
 	}
 }

@@ -11,6 +11,8 @@ import subprocess
 import time
 from pathlib import Path
 
+import collaboration_codex_evidence as worker
+
 from collaboration_code_archive_real import check_integration_inputs
 
 
@@ -33,7 +35,15 @@ def check_service_reviewed(e):
     result = verdicts[by_action['close_completed']['acceptance_id']]
     assert ready['decision'] == 'ready_for_review'
     assert author['decision'] == result['decision'] == 'accepted'
-    assert ready['subject'] == author['subject']
+    # A fresh read after handoff may observe the exact same Review later.
+    # Keep every candidate field, including target version and revision token.
+    def candidate(verdict):
+        subject = verdict['subject']
+        snapshot = dict(subject['snapshot'])
+        assert snapshot.pop('observed_at')
+        return {**subject, 'snapshot': snapshot}
+
+    assert candidate(ready) == candidate(author)
     assert author['subject']['stage'] == 'author'
     assert author['subject']['version']['id'] == e['delivery']['commit']
     assert result['subject']['stage'] == 'merge_result'
@@ -58,6 +68,10 @@ def overlapping_workers(out, room, assignments, tasks):
 
 def run(g):
     q, out, api, native, report, save = (g[k] for k in ('q', 'out', 'api', 'native', 'report', 'save'))
+    codex = q.get('codex_worker', False)
+    receipts = {}
+    if codex:
+        report['codex_receipts'] = receipts
     mode = q['merge_mode']
     p3v = q.get('service_reviewed', False)
     started = time.monotonic()
@@ -119,6 +133,8 @@ def run(g):
         common = (workspace + 'Checkpoint a plan, run the stated tests and commit only named files '
                   'with --author "TeamX Acceptance <acceptance@teamx.local>". Use managed-code guidance and submit_delivery. '
                   'Preserve the original Assignment and Review on formal rework.')
+    if codex:
+        common = ' Use the prepared workspace, run the specified check and submit only the named files via submit_delivery. Keep the original Review on formal rework.'
     q['tasks'] = []
     for name in ('alpha', 'beta', 'integration'):
         if name == 'integration':
@@ -126,6 +142,11 @@ def run(g):
         else:
             value = 'ALPHA_V2' if name == 'alpha' and mode == 'auto' else name.upper()
             body = f'Implement ONLY {folder}/{name}.py with value() returning "{value}" and {folder}/test_{name}.py using unittest to assert that exact value. Run python3 -B -m unittest discover -s {folder} -p test_{name}.py -v. If formally asked to rework alpha, change both implementation and test to ALPHA_V2, rerun and publish on the SAME Review.'
+        if codex and name == 'beta':
+            body = body.replace('"BETA"', 'the exact string chosen by the human')
+            body += ' Before implementation ask the human via collaboration question to select BETA or BETA_ALT. Wait for the answer. Do not infer a default from the Epic.'
+        if codex:
+            body = body.replace('python3 -B', worker.PYTHON + ' -B')
         q['tasks'].append(create(name, 'task', body + common, q['epic']))
     for dep in q['tasks'][:2]:
         native('--json', '--repo', q['repo'], 'issue', 'dep', 'add', q['tasks'][2], '--blocked-by', dep)
@@ -134,7 +155,7 @@ def run(g):
         f'Use {mode} ordinary subtask merge mode. Create a unique Epic branch, publish and Review and merge leaves there. '
         'Keep final main merge UNAUTHORIZED until I use the original browser card. No deployment. The Lead should autonomously follow the original Epic requirements and original events; do not wait for per-task stage prompts. '
         'First show the normal startup card for my selection. '})
-    selection = {'source_seq': original['seq'], 'name': q['marker'], 'task_url': q['origin'] + '/' + q['repo'] + '/issues/' + str(q['epic']), 'integration_id': str(q['tasks'][2]), 'subtask_merge_mode': mode, 'confirm_start': True, 'max_parallel_workers': 2}
+    selection = {'source_seq': original['seq'], 'name': q['marker'], 'task_url': q['origin'] + '/' + q['repo'] + '/issues/' + str(q['epic']), 'integration_id': str(q['tasks'][2]), 'subtask_merge_mode': mode, 'confirm_start': True, 'max_parallel_workers': 1 if codex else 2}
     api('/v1/send', {**source_auth, 'client_message_id': 'm4-source-launch', 'text':
         'Execute collaboration launch --id m4-archive-launch using exactly the following input. Do not implement code. End after the original awaiting_confirmation card or dispatch_enabled receipt, no polling or additional startup.\n' + json.dumps(selection)})
     source_agent = api('/v1/member/list', source_auth)['members'][0]
@@ -212,7 +233,7 @@ def run(g):
                     except ProcessLookupError: pass
             save(label + '-crash-processes.json', {'server_pid': parent, 'descendant_pids': descendants, 'terminated_remaining_pids': alive, 'server_exit_code': -signal.SIGKILL})
             report[label + '_shutdown_exit_code'] = -signal.SIGKILL
-        server_env = {k: v for k, v in os.environ.items() if not k.startswith(('TEAMX_', 'DSH_', 'SCION_'))}
+        server_env = g['server_env']
         process = subprocess.Popen([str(g['release'] / 'bin/teamx'), 'serve', '--config', q['config'], '--merge-window', '0s'], cwd=out, env=server_env, stdout=subprocess.PIPE, stderr=(out / (label + '-restart.log')).open('wb'))
         g['process'] = process
         with g['selectors'].DefaultSelector() as selector:
@@ -234,8 +255,36 @@ def run(g):
     while True:
         v = view()
         save('latest-view.json', v)
+        if codex:
+            worker.observe(out, v, receipts)
         executions = v.get('executions', [])
-        if p3v and not report.get('overlapping_original_turns'):
+        if codex:
+            if v['progress']['pending_answers'] and not report.get('human_decision'):
+                question, = v['questions']
+                beta = next(e for e in executions if e['assignment']['task']['native_id'] == str(q['tasks'][1]))
+                assert question['assignment_id'] == beta['assignment']['id']
+                assert question['question_owner'] == beta['assignment']['worker']
+                assert 'BETA' in question['question']['text']
+                save('question.json', question)
+                browser('pause')
+                assert view()['control']['paused']
+                browser('answer')
+                answered = view()
+                save('answered.json', answered)
+                assert answered['control']['paused']
+                item, = answered['questions']
+                assert item['question']['question_ref'] == question['question']['question_ref']
+                answer, = item['question']['answers']
+                assert answer['message']['text'] == 'BETA' and answer['message']['author'] == caller
+                browser('continue')
+                continued = view()
+                save('continued.json', continued)
+                assert not continued['control']['paused'] and not continued['control'].get('pending')
+                resumed = next(e for e in continued['executions'] if e['assignment']['id'] == question['assignment_id'])
+                assert not resumed['paused'] and resumed['handoff_seq'] == beta['handoff_seq']
+                report['human_decision'] = 'BETA'
+                continue
+        elif p3v and not report.get('overlapping_original_turns'):
             running = overlapping_workers(out, identity, v['assignments'], q['tasks'])
             if running:
                 report['overlapping_original_turns'] = running
@@ -323,7 +372,8 @@ def run(g):
                 final_authorized = True
                 report['browser_final_authorization'] = True
         if len(executions) == 3 and all(e['phase'] == 'completed' and e['local_settled'] for e in executions):
-            break
+            if not codex or worker.archived(v['assignments'], 3):
+                break
         assert time.monotonic() < deadline, 'M4 original workflow did not settle; inspect latest-view and original sessions'
         time.sleep(1)
     results = [next(e for e in executions if e['assignment']['task']['native_id'] == str(n)) for n in q['tasks']]
@@ -346,7 +396,10 @@ def run(g):
         report['failed_check_formal_same_review_rework'] = True
     assert results[2].get('acceptances'), 'final integration lacks independent technical conclusions'
     if p3v:
-        assert report.get('overlapping_original_turns'), 'no overlapping original worker turns observed'
+        if codex:
+            assert report.get('human_decision') == 'BETA'
+        else:
+            assert report.get('overlapping_original_turns'), 'no overlapping original worker turns observed'
         for i, e in enumerate(results):
             attempts = e['delivery_submissions']
             assert all(s['state'] in ('not_applied', 'delivered') for s in attempts)
@@ -354,7 +407,14 @@ def run(g):
             assert len(submissions) == (2 if i == 0 and mode == 'lead_review' else 1)
             assert submissions[-1]['id'] == e['delivery_id'] and submissions[-1]['state'] == 'delivered'
             if len(submissions) == 2:
-                assert submissions[-1]['input']['supersedes_delivery_id'] == original_alpha['delivery_id']
+                # Managed commits can derive the predecessor from the formal
+                # request. Verify the saved relationship even when omitted by the author.
+                first, revised = e['delivery_versions']
+                assert first['id'] == submissions[0]['id'] == original_alpha['delivery_id']
+                assert revised['id'] == submissions[1]['id'] and revised['supersedes_delivery_id'] == first['id']
+                assert first['delivery']['commit'] != revised['delivery']['commit']
+                if not e.get('managed_commit') or submissions[1]['input'].get('supersedes_delivery_id'):
+                    assert submissions[1]['input']['supersedes_delivery_id'] == first['id']
                 assert submissions[0]['author'] == submissions[1]['author']
             if i == 2 or mode == 'lead_review':
                 check_service_reviewed(e)
@@ -374,7 +434,7 @@ def run(g):
     # The same immutable archive and data survive an actual process restart.
     g['process'].send_signal(signal.SIGTERM)
     assert g['process'].wait(60) == 0
-    server_env = {k: v for k, v in os.environ.items() if not k.startswith(('TEAMX_', 'DSH_', 'SCION_'))}
+    server_env = g['server_env']
     process = subprocess.Popen([str(g['release'] / 'bin/teamx'), 'serve', '--config', q['config'], '--merge-window', '0s'], cwd=out, env=server_env, stdout=subprocess.PIPE, stderr=(out / 'restart.log').open('wb'))
     g['process'] = process
     with g['selectors'].DefaultSelector() as selector:
@@ -390,6 +450,10 @@ def run(g):
         final_execution = next(e for e in restored['executions'] if e['assignment']['id'] == results[-1]['assignment']['id'])
         assert final_execution['final_authorization'] == original_grant
         report['authorization_lost_response_restart_original_grant'] = True
+    if codex:
+        assert restored['codex_model'] == v['codex_model']
+        worker.check_workers(restored, receipts, 3)
+        assert restored['questions'] == v['questions'] and not restored['progress']['pending_answers']
     report['restart_retained_completed_receipts'] = True
     save('restart-view.json', restored)
     if p3v and mode == 'auto' and q['recovery_mode'] == 'normal':

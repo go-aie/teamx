@@ -195,7 +195,7 @@ func (c *modelController) referencesLocked() ([]memberModelReference, error) {
 					break
 				}
 			}
-			if !current {
+			if !current || member.Runner.Kind == "codex" {
 				continue
 			}
 			if member.ModelSelection == nil {

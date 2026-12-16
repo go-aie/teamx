@@ -423,6 +423,11 @@ func (m *roomManager) reserveCollaborationMember(req collaborationMemberRequest,
 				member = preset
 			}
 		}
+		if member.Runner.Kind == "codex" {
+			if err := m.checkCodexRuntime(context.Background()); err != nil {
+				return err
+			}
+		}
 		if member.AgentID == "" {
 			return ErrRequest
 		}
@@ -548,6 +553,12 @@ func (m *roomManager) runCollaborationMember(e roomIndexEntry, j *collaborationJ
 			}
 			for i, a := range j.Assignments {
 				if a.ID == p.AssignmentID {
+					// Codex has a bound collaboration tool only. Keep platform
+					// CLI access and instructions out of new member snapshots.
+					// Replay still uses the preparation frozen in the journal.
+					if a.Member.Runner.Kind == "codex" {
+						prepared = preparedWorkspaces{}
+					}
 					j.Assignments[i].WorkspacePreparation = &prepared
 					j.Assignments[i].Member = applyCollaborationWorkspace(a.Member, prepared)
 					for k, member := range p.After.Members {

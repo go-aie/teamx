@@ -1,0 +1,26 @@
+model = "gpt-6.1-sol"
+model_reasoning_effort = "low"
+web_search = "disabled"
+default_permissions = "receive"
+[features]
+apps = false
+plugins = false
+hooks = false
+remote_plugin = false
+shell_snapshot = false
+[shell_environment_policy]
+inherit = "none"
+set = { PATH = "/usr/bin:/bin" }
+[agents]
+enabled = false
+[permissions.receive.filesystem]
+":minimal" = "read"
+":project_roots" = "read"
+[permissions.receive.network]
+enabled = false
+[permissions.worker.filesystem]
+"/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework" = "read"
+":minimal" = "read"
+":project_roots" = "write"
+[permissions.worker.network]
+enabled = false

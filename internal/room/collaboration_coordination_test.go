@@ -496,6 +496,17 @@ func TestCollaborationCoordinationCLIDelegatedMessage(t *testing.T) {
 // remote Hub remain deterministic so failure windows do not write remotely.
 func collaborationUnpublishedQuestionFixture(t *testing.T) (*roomManager, roomSummary, collaborationExecutionRequest, collaborationCoordinationRequest) {
 	t.Helper()
+	return workerQuestionFixture(t, nil)
+}
+
+type workerPageReceipt struct {
+	worker MemberIdentity
+	body   string
+	err    error
+}
+
+func workerQuestionFixture(t *testing.T, resumed chan<- workerPageReceipt) (*roomManager, roomSummary, collaborationExecutionRequest, collaborationCoordinationRequest) {
+	t.Helper()
 	type result struct {
 		unit followupUnit
 		err  error
@@ -508,6 +519,20 @@ func collaborationUnpublishedQuestionFixture(t *testing.T) (*roomManager, roomSu
 		if err != nil {
 			ready <- result{err: err}
 			return err
+		}
+		if resumed != nil {
+			body, err := consumeWorkerPage(ctx, s, id)
+			if agent.TurnNumber > 1 {
+				select {
+				case resumed <- workerPageReceipt{id, body, err}:
+				case <-ctx.Done():
+				}
+				return err
+			}
+			if err != nil {
+				ready <- result{err: err}
+				return err
+			}
 		}
 		value, err := manager.coordinateCollaboration(ctx, collaborationCoordinationRequest{ServiceInfo: s.info, Caller: agentCallerIdentity(id), AssignmentID: assignment, Text: "Choose the compatibility behavior for this assignment.", TurnNumber: agent.TurnNumber}, "question")
 		if err != nil {
@@ -535,9 +560,9 @@ func collaborationUnpublishedQuestionFixture(t *testing.T) (*roomManager, roomSu
 	return m, room, start, req
 }
 
-func collaborationSavedQuestionFixture(t *testing.T) (*roomManager, roomSummary, collaborationExecutionRequest, collaborationCoordinationRequest, PostReceipt) {
+func publishedWorkerQuestion(t *testing.T, resumed chan<- workerPageReceipt) (*roomManager, roomSummary, collaborationExecutionRequest, collaborationCoordinationRequest, PostReceipt) {
 	t.Helper()
-	m, room, start, req := collaborationUnpublishedQuestionFixture(t)
+	m, room, start, req := workerQuestionFixture(t, resumed)
 	value, err := m.coordinateCollaboration(t.Context(), req, "publish_question")
 	if err != nil {
 		t.Fatal(err)
@@ -546,7 +571,8 @@ func collaborationSavedQuestionFixture(t *testing.T) (*roomManager, roomSummary,
 }
 
 func TestCollaborationCoordinationRestartRepairsHumanAnswerWithoutModel(t *testing.T) {
-	m, room, start, question, published := collaborationSavedQuestionFixture(t)
+	resumed := make(chan workerPageReceipt, 1)
+	m, room, start, question, published := publishedWorkerQuestion(t, resumed)
 	pause := start
 	pause.OperationID = "pause-before-question-restart"
 	pause.ExpectedRevision = collaborationExecutionOperation(t, m, "status", start).ControlRevision
@@ -627,10 +653,25 @@ func TestCollaborationCoordinationRestartRepairsHumanAnswerWithoutModel(t *testi
 	if again.LatestSeq != seq {
 		t.Fatal("recovery duplicated answer")
 	}
+	start.OperationID, start.ExpectedRevision = "resume-original-question", after.ControlRevision
+	collaborationExecutionOperation(t, restored, "continue", start)
+	select {
+	case got := <-resumed:
+		if got.err != nil || got.worker != before.Assignment.Worker || !strings.Contains(got.body, question.QuestionRef) || !strings.Contains(got.body, "Preserve the existing behavior.") {
+			t.Fatal("original answer missing from resumed page", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("original worker did not receive reply")
+	}
+	start.OperationID = "stop-after-answer"
+	stopped := collaborationExecutionOperation(t, restored, "stop", start)
+	if !stopped.LocalSettled || stopped.Assignment != before.Assignment || opened.collaborationRun.Admitted() {
+		t.Fatal("unsettled original worker", stopped)
+	}
 }
 
 func TestCollaborationCoordinationLateAnswerKeepsRetiredOwner(t *testing.T) {
-	m, room, start, question, published := collaborationSavedQuestionFixture(t)
+	m, room, start, question, published := publishedWorkerQuestion(t, nil)
 	first := collaborationExecutionOperation(t, m, "status", start)
 	stop := start
 	stop.OperationID = "stop-question-owner"

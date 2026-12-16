@@ -13,7 +13,7 @@ import (
 
 func TestAgentFactoryDependencyBoundary(t *testing.T) {
 	root := filepath.Join("..", "..")
-	for _, dir := range []string{"agent", "builtin/agents/dsh", "internal/room"} {
+	for _, dir := range []string{"agent", "builtin/agents/dsh", "builtin/agents/codex", "internal/room"} {
 		entries, err := os.ReadDir(filepath.Join(root, dir))
 		if err != nil {
 			t.Fatal(err)
@@ -36,7 +36,7 @@ func TestAgentFactoryDependencyBoundary(t *testing.T) {
 				if dir == "agent" && (strings.Contains(path, "/builtin/") || strings.Contains(path, "/internal/agent/") || strings.Contains(path, "/internal/room")) {
 					t.Errorf("%s: public contract depends on implementation %s", name, path)
 				}
-				if dir == "builtin/agents/dsh" && strings.Contains(path, "/internal/room") {
+				if strings.HasPrefix(dir, "builtin/agents/") && strings.Contains(path, "/internal/room") {
 					t.Errorf("%s: factory imports Room host", name)
 				}
 				if path == "github.com/go-aie/teamx/internal/agent/dsh" {

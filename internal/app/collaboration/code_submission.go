@@ -15,7 +15,10 @@ import (
 // DeliverySubmissionInput is one author report. Platform identities and exact
 // intermediate receipts are recovered by the original delivery steps.
 type DeliverySubmissionInput struct {
-	Commit           string                `json:"commit"`
+	Paths            []string              `json:"paths,omitempty"`
+	Message          string                `json:"message,omitempty"`
+	CheckedDigest    string                `json:"checked_digest,omitempty"`
+	Commit           string                `json:"commit,omitempty"`
 	Changes          []string              `json:"changes"`
 	AuthorChecks     []taskapi.AuthorCheck `json:"author_checks,omitempty"`
 	Unverified       []string              `json:"unverified,omitempty"`
@@ -29,6 +32,7 @@ type DeliverySubmissionInput struct {
 }
 
 type DeliverySubmission struct {
+	Managed         *CommitIntent           `json:"managed,omitempty"`
 	ID              string                  `json:"id"`
 	Author          identity.MemberIdentity `json:"author"`
 	Revision        uint64                  `json:"revision"`
@@ -64,16 +68,26 @@ func (s DeliverySubmission) MatchesDeliveryVersion(d DeliveryVersion) bool {
 		Unverified: d.Delivery.Unverified, VerificationRefs: d.Delivery.VerificationRefs, Notes: d.Delivery.Notes,
 		Review: s.Input.Review, SupersedesDeliveryID: d.Supersedes,
 	}
-	return reflect.DeepEqual(canonicalSubmission(report), canonicalSubmission(s.Input))
+	return reflect.DeepEqual(canonicalSubmission(report), canonicalSubmission(s.report()))
 }
 
 func canonicalSubmission(in DeliverySubmissionInput) DeliverySubmissionInput {
+	if len(in.Paths) == 0 {
+		in.Paths = nil
+	}
 	d := canonicalDelivery(taskapi.Delivery{Commit: in.Commit, Changes: in.Changes, AuthorChecks: in.AuthorChecks, Unverified: in.Unverified, VerificationRefs: in.VerificationRefs, Notes: in.Notes})
 	in.Changes, in.AuthorChecks, in.Unverified, in.VerificationRefs, in.Notes = d.Changes, d.AuthorChecks, d.Unverified, d.VerificationRefs, d.Notes
 	return in
 }
 func validateSubmission(in DeliverySubmissionInput) error {
-	if !boundedText(in.Commit, 256) || strings.TrimSpace(in.Commit) != in.Commit || in.Commit == "HEAD" || !boundedList(in.Changes, 256, true) || !boundedList(in.Unverified, 64, false) || !boundedList(in.Notes, 64, false) || !boundedText(in.Review.Title, 512) || !boundedText(in.Review.Body, 16384) || in.SupersedesDeliveryID != "" && !codeText(in.SupersedesDeliveryID) {
+	if in.Commit == "" {
+		if len(in.Paths) > 0 && !boundedText(in.Message, 4096) || len(in.Paths) == 0 && in.Message != "" || strings.TrimSpace(in.Message) != in.Message {
+			return taskapi.ErrInvalid
+		}
+	} else if !boundedText(in.Commit, 256) || strings.TrimSpace(in.Commit) != in.Commit || in.Commit == "HEAD" || in.Paths != nil || in.Message != "" || in.CheckedDigest != "" {
+		return taskapi.ErrInvalid
+	}
+	if !boundedList(in.Changes, 256, in.Commit != "" || len(in.Paths) > 0) || !boundedList(in.Unverified, 64, false) || !boundedList(in.Notes, 64, false) || !boundedText(in.Review.Title, 512) || !boundedText(in.Review.Body, 16384) || in.SupersedesDeliveryID != "" && !codeText(in.SupersedesDeliveryID) {
 		return taskapi.ErrInvalid
 	}
 	if !boundedList(in.VerificationRefs, 64, true) {
@@ -83,6 +97,16 @@ func validateSubmission(in DeliverySubmissionInput) error {
 }
 func (e Execution) submissionView(s DeliverySubmission) DeliverySubmissionView {
 	v := DeliverySubmissionView{DeliverySubmission: s, State: "processing", Owner: "service", OperationID: s.PublicationID}
+	if m := s.Managed; m != nil && m.Result == "" {
+		v.OperationID = m.ID
+		switch m.State {
+		case "not_applied":
+			v.State, v.Owner = "not_applied", "worker"
+		case "unknown":
+			v.State, v.Owner = "unknown", "operator"
+		}
+		return v
+	}
 	for _, d := range e.deliveryVersions() {
 		if d.ID == s.ID {
 			v.State, v.Owner, v.OperationID = "delivered", "lead", s.ID
@@ -192,14 +216,46 @@ func (r *Runner) SubmitDelivery(ctx context.Context, id string, worker identity.
 	}
 	// Host admission may read manager-owned controls/tools. Never acquire its
 	// lock beneath Runner.mu; the original step rechecks before remote writing.
-	if !saved && r.host.CheckTechnical != nil {
+	if !saved && !r.ManagedCommit() && r.host.CheckTechnical != nil {
 		if err := r.host.CheckTechnical(); err != nil {
 			return err
 		}
 	}
-	return r.submitDelivery(id, worker, revision, input)
+	var delta *codeapi.Changes
+	if !saved && r.ManagedCommit() {
+		if current := r.Snapshot().Revision; revision == 0 || revision != current {
+			return codeRevisionRejected(revision, current, id)
+		}
+		changes, err := r.WorkspaceChanges(ctx)
+		if err != nil {
+			return err
+		}
+		delta = &changes
+	}
+	return r.submitDelivery(id, worker, revision, input, delta)
 }
-func (r *Runner) submitDelivery(id string, worker identity.MemberIdentity, revision uint64, input DeliverySubmissionInput) error {
+
+// A committed but unpublished head has no dirty paths. Only the immediately
+// preceding definitive refusal permits a fresh publication of that exact head.
+// Admission and journal recovery must prove the same link.
+func (e Execution) rejectedPublicationHead(prior []DeliverySubmission, next DeliverySubmission) bool {
+	if len(prior) == 0 || next.Managed == nil || len(next.Managed.Changes.Files) != 0 || len(next.Input.Changes) == 0 {
+		return false
+	}
+	prev := prior[len(prior)-1]
+	if prev.Managed == nil || prev.Managed.State != "committed" || prev.Managed.Result != next.Managed.Changes.Parent ||
+		prev.Author != next.Author || prev.TechnicalID != next.TechnicalID || prev.supersedes() != next.supersedes() || prev.Revision >= next.Revision {
+		return false
+	}
+	for _, p := range e.CodePublications {
+		if p.Request.RequestID == prev.PublicationID {
+			return p.State == "not_applied" && p.Receipt == nil && p.Request.ExpectedHead.ID == prev.Managed.Result
+		}
+	}
+	return false
+}
+
+func (r *Runner) submitDelivery(id string, worker identity.MemberIdentity, revision uint64, input DeliverySubmissionInput, delta *codeapi.Changes) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if worker != r.assignment.Worker {
@@ -223,6 +279,9 @@ func (r *Runner) submitDelivery(id string, worker identity.MemberIdentity, revis
 			return nil
 		}
 	}
+	if r.ManagedCommit() != (input.Commit == "") {
+		return rejected(taskapi.ErrInvalid, "delivery_mode", "commit", "Read status.managed_commit and submit_delivery --help. Managed workers supply paths and message without commit IDs. Legacy executions require the exact commit.", "")
+	}
 	if err := validateSubmission(input); err != nil {
 		return err
 	}
@@ -238,7 +297,11 @@ func (r *Runner) submitDelivery(id string, worker identity.MemberIdentity, revis
 	if !codeText(id) || r.record.idUsed(id) || !r.active() || !r.record.codingPhaseAllowed() || !r.codeAllowed() || r.record.LocalSettled || r.record.FinishID != "" || r.record.publicationPending() || r.record.reviewPending() || r.record.codeTransitionPending() || r.preparationDone != nil || !r.preparationMatches(r.record.CodePreparation) || r.record.CodePreparation.Receipt == nil {
 		return codeapi.ErrConflict
 	}
-	if input.SupersedesDeliveryID != r.record.DeliveryID {
+	supersedes := input.SupersedesDeliveryID
+	if r.ManagedCommit() && supersedes == "" {
+		supersedes = r.record.DeliveryID
+	}
+	if supersedes != r.record.DeliveryID {
 		return codeapi.ErrConflict
 	}
 	if r.record.Delivery != nil {
@@ -246,7 +309,7 @@ func (r *Runner) submitDelivery(id string, worker identity.MemberIdentity, revis
 			return codeapi.ErrConflict
 		}
 		q := r.record.TechnicalRequests[len(r.record.TechnicalRequests)-1]
-		if q.ID != r.record.TechnicalID || q.DeliveryID != input.SupersedesDeliveryID || q.Seq == 0 || q.Kind == "rework" && r.record.Delivery.Commit == input.Commit {
+		if q.ID != r.record.TechnicalID || q.DeliveryID != supersedes || q.Seq == 0 || q.Kind == "rework" && r.record.Delivery.Commit == input.Commit {
 			return codeapi.ErrConflict
 		}
 	}
@@ -254,7 +317,31 @@ func (r *Runner) submitDelivery(id string, worker identity.MemberIdentity, revis
 		return ErrCapacity
 	}
 	s := DeliverySubmission{ID: id, Author: worker, Revision: revision, Input: input, TechnicalID: r.record.TechnicalID, PublicationID: submissionChildID(r.assignment.ID, id, "publication"), ReviewRequestID: submissionChildID(r.assignment.ID, id, "review")}
-	if s.PublicationID == id || s.ReviewRequestID == id || r.record.idUsed(s.PublicationID) || r.record.idUsed(s.ReviewRequestID) {
+	reusePublication := false
+	if r.ManagedCommit() {
+		if delta == nil || delta.Parent != r.record.commitParent() {
+			return codeapi.ErrConflict
+		}
+		if err := validateDelta(input, *delta); err != nil {
+			return err
+		}
+		s.Managed = &CommitIntent{Supersedes: supersedes, ID: submissionChildID(r.assignment.ID, id, "commit"), Changes: *delta, State: "ready"}
+		if r.record.idUsed(s.Managed.ID) || s.Managed.ID == id {
+			return codeapi.ErrConflict
+		}
+		if len(delta.Files) == 0 {
+			if !r.record.rejectedPublicationHead(r.record.DeliverySubmissions, s) {
+				if r.record.Delivery == nil || r.record.TechnicalRequests[len(r.record.TechnicalRequests)-1].Kind != "verification" || delta.Parent != r.record.Delivery.Commit {
+					return scopeMismatch()
+				}
+				// Only a supplemental report reuses an existing publication.
+				reusePublication = true
+				s.PublicationID = r.record.Delivery.PublicationID
+			}
+			s.Managed.State, s.Managed.Result = "committed", delta.Parent
+		}
+	}
+	if s.PublicationID == id || s.ReviewRequestID == id || !reusePublication && r.record.idUsed(s.PublicationID) || r.record.idUsed(s.ReviewRequestID) {
 		return codeapi.ErrConflict
 	}
 	next := cloneExecution(r.record)
@@ -273,10 +360,10 @@ type deliveryStep struct {
 func (r *Runner) deliveryStepAllowed(ctx context.Context, id, action string) bool {
 	s := r.record.activeDeliverySubmission()
 	if s == nil {
-		return !r.record.submissionIDUsed(id)
+		return !r.ManagedCommit() && !r.record.submissionIDUsed(id)
 	}
 	c, _ := ctx.Value(deliveryStepKey{}).(deliveryStep)
-	if c.runner != r || c.id != s.ID || s.TechnicalID != r.record.TechnicalID || s.Input.SupersedesDeliveryID != r.record.DeliveryID {
+	if c.runner != r || c.id != s.ID || s.TechnicalID != r.record.TechnicalID || s.supersedes() != r.record.DeliveryID {
 		return false
 	}
 	switch action {
@@ -291,7 +378,7 @@ func (r *Runner) deliveryStepAllowed(ctx context.Context, id, action string) boo
 }
 func (e Execution) submissionIDUsed(id string) bool {
 	for _, s := range e.DeliverySubmissions {
-		if s.ID == id || s.PublicationID == id || s.ReviewRequestID == id {
+		if s.Managed != nil && s.Managed.ID == id || s.ID == id || s.PublicationID == id || s.ReviewRequestID == id {
 			return true
 		}
 	}
@@ -322,22 +409,26 @@ func (r *Runner) advanceDeliverySubmission(ctx context.Context) error {
 		r.mu.Unlock()
 		return nil
 	}
-	s := *current
-	if !r.active() || !r.record.codingPhaseAllowed() || !r.codeAllowed() || r.record.LocalSettled || r.record.TechnicalID != s.TechnicalID || r.record.DeliveryID != s.Input.SupersedesDeliveryID || r.preparationDone != nil {
+	if !r.active() || !r.record.codingPhaseAllowed() || !r.codeAllowed() || r.record.LocalSettled || r.record.TechnicalID != current.TechnicalID || r.record.DeliveryID != current.supersedes() || r.preparationDone != nil {
 		r.mu.Unlock()
 		return codeapi.ErrConflict
 	}
-	if err := r.technicalSafety(s.ID); err != nil {
+	if err := r.technicalSafety(current.ID); err != nil {
 		r.mu.Unlock()
 		return err
 	}
 	snapshot := cloneExecution(r.record)
+	s := *snapshot.activeDeliverySubmission()
 	r.mu.Unlock()
 	if r.host.CheckDeliverySubmission != nil {
 		if err := r.host.CheckDeliverySubmission(ctx, snapshot); err != nil {
 			return err
 		}
 	}
+	if s.Managed != nil && s.Managed.Result == "" {
+		return r.advanceCommit(ctx, s)
+	}
+	report := s.report()
 	use := context.WithValue(ctx, deliveryStepKey{}, deliveryStep{r, s.ID})
 	for _, p := range snapshot.CodePublications {
 		if p.Request.RequestID == s.PublicationID {
@@ -355,26 +446,72 @@ func (r *Runner) advanceDeliverySubmission(ctx context.Context) error {
 					if v.State != "saved" || v.Snapshot == nil {
 						return reviewUnknown(s.ReviewRequestID, codeapi.ErrOutcomeUnknown)
 					}
-					return r.DeliverReferences(use, s.ID, "agent:"+s.Author.AgentID+"/"+s.Author.MembershipID, snapshot.Revision, s.Input.SupersedesDeliveryID, DeliveryReferences{PublicationID: s.PublicationID, ReviewRequestID: s.ReviewRequestID, Commit: s.Input.Commit, Changes: s.Input.Changes, AuthorChecks: s.Input.AuthorChecks, Unverified: s.Input.Unverified, VerificationRefs: s.Input.VerificationRefs, Notes: s.Input.Notes})
+					return r.DeliverReferences(use, s.ID, "agent:"+s.Author.AgentID+"/"+s.Author.MembershipID, snapshot.Revision, s.supersedes(), DeliveryReferences{PublicationID: s.PublicationID, ReviewRequestID: s.ReviewRequestID, Commit: report.Commit, Changes: report.Changes, AuthorChecks: report.AuthorChecks, Unverified: s.Input.Unverified, VerificationRefs: s.Input.VerificationRefs, Notes: s.Input.Notes})
 				}
 			}
 			return r.Review(use, s.ReviewRequestID, s.Author, snapshot.Revision, ReviewInput{PublicationID: s.PublicationID, Title: s.Input.Review.Title, Body: s.Input.Review.Body})
 		}
 	}
-	return r.PublishCommit(use, s.PublicationID, s.Author, snapshot.Revision, s.Input.Commit)
+	return r.PublishCommit(use, s.PublicationID, s.Author, snapshot.Revision, report.Commit)
 }
 
 func (e Execution) validateSubmissions() error {
 	if len(e.DeliverySubmissions) > 32 || len(e.DeliverySubmissions) > 0 && !e.supportsSubmission() {
 		return taskapi.ErrInvalid
 	}
+	if e.ManagedCommit && (e.Version != reviewedExecutionVersion) {
+		return taskapi.ErrInvalid
+	}
+	parent := ""
+	if e.CodePreparation != nil {
+		parent = e.CodePreparation.Request.Base.ID
+	}
 	ids := map[string]bool{}
 	active := 0
-	for _, s := range e.DeliverySubmissions {
-		if !codeText(s.ID) || s.Author != e.Assignment.Worker || s.Revision == 0 || s.Revision > e.Revision || validateSubmission(s.Input) != nil || s.PublicationID != submissionChildID(e.Assignment.ID, s.ID, "publication") || s.ReviewRequestID != submissionChildID(e.Assignment.ID, s.ID, "review") {
+	for i, s := range e.DeliverySubmissions {
+		if (s.Managed != nil) != e.ManagedCommit || e.ManagedCommit != (s.Input.Commit == "") {
 			return taskapi.ErrInvalid
 		}
-		for _, id := range []string{s.ID, s.PublicationID, s.ReviewRequestID} {
+		if m := s.Managed; m != nil {
+			if s.Input.SupersedesDeliveryID != "" && s.Input.SupersedesDeliveryID != m.Supersedes || m.ID != submissionChildID(e.Assignment.ID, s.ID, "commit") || ids[m.ID] || m.Changes.Parent != parent || validateDelta(s.Input, m.Changes) != nil {
+				return taskapi.ErrInvalid
+			}
+			ids[m.ID] = true
+			switch m.State {
+			case "ready", "pending", "unknown", "not_applied":
+				if m.Result != "" || len(m.Changes.Files) == 0 {
+					return taskapi.ErrInvalid
+				}
+			case "committed":
+				if !codeText(m.Result) || (m.Result == parent) != (len(m.Changes.Files) == 0) {
+					return taskapi.ErrInvalid
+				}
+				parent = m.Result
+			default:
+				return taskapi.ErrInvalid
+			}
+		}
+		reuse := s.Managed != nil && len(s.Managed.Changes.Files) == 0 && !e.rejectedPublicationHead(e.DeliverySubmissions[:i], s)
+		if reuse {
+			found := false
+			for _, d := range e.deliveryVersions() {
+				if d.ID == s.supersedes() && d.Delivery.Commit == s.Managed.Result && d.Delivery.PublicationID == s.PublicationID && d.Author == s.Author && d.Revision <= s.Revision {
+					found = true
+					break
+				}
+			}
+			if !found || !ids[s.PublicationID] {
+				return taskapi.ErrInvalid
+			}
+		}
+		if !codeText(s.ID) || s.Author != e.Assignment.Worker || s.Revision == 0 || s.Revision > e.Revision || validateSubmission(s.Input) != nil || !reuse && s.PublicationID != submissionChildID(e.Assignment.ID, s.ID, "publication") || s.ReviewRequestID != submissionChildID(e.Assignment.ID, s.ID, "review") {
+			return taskapi.ErrInvalid
+		}
+		reserved := []string{s.ID, s.ReviewRequestID}
+		if !reuse {
+			reserved = append(reserved, s.PublicationID)
+		}
+		for _, id := range reserved {
 			if ids[id] {
 				return taskapi.ErrInvalid
 			}
@@ -398,7 +535,7 @@ func (e Execution) validateSubmissions() error {
 				continue
 			}
 			publications++
-			if p.Assignment != e.Assignment || p.Request.ExpectedHead.ID != s.Input.Commit || p.Revision < s.Revision {
+			if p.Assignment != e.Assignment || s.report().Commit == "" || p.Request.ExpectedHead.ID != s.report().Commit || !reuse && p.Revision < s.Revision || reuse && (p.State != "published" || p.Receipt == nil) {
 				return taskapi.ErrInvalid
 			}
 		}
@@ -408,7 +545,7 @@ func (e Execution) validateSubmissions() error {
 				continue
 			}
 			reviews++
-			if publications != 1 || r.Assignment != e.Assignment || r.Input != (ReviewInput{PublicationID: s.PublicationID, Title: s.Input.Review.Title, Body: s.Input.Review.Body}) || r.Request.Publication.RequestID != s.PublicationID || r.Request.Publication.Head.Version.ID != s.Input.Commit || r.Request.Title != s.Input.Review.Title || r.Request.Body != s.Input.Review.Body || r.Revision < s.Revision {
+			if publications != 1 || r.Assignment != e.Assignment || r.Input != (ReviewInput{PublicationID: s.PublicationID, Title: s.Input.Review.Title, Body: s.Input.Review.Body}) || r.Request.Publication.RequestID != s.PublicationID || r.Request.Publication.Head.Version.ID != s.report().Commit || r.Request.Title != s.Input.Review.Title || r.Request.Body != s.Input.Review.Body || r.Revision < s.Revision {
 				return taskapi.ErrInvalid
 			}
 		}
@@ -422,7 +559,7 @@ func (e Execution) validateSubmissions() error {
 				return taskapi.ErrInvalid
 			}
 		}
-		if publications > 1 || reviews > 1 || deliveries > 1 {
+		if reuse && publications != 1 || publications > 1 || reviews > 1 || deliveries > 1 {
 			return taskapi.ErrInvalid
 		}
 		for _, id := range []string{s.ID, s.PublicationID, s.ReviewRequestID} {
@@ -433,14 +570,14 @@ func (e Execution) validateSubmissions() error {
 		if s.TechnicalID != "" {
 			found := false
 			for _, q := range e.TechnicalRequests {
-				if q.ID == s.TechnicalID && q.DeliveryID == s.Input.SupersedesDeliveryID {
+				if q.ID == s.TechnicalID && q.DeliveryID == s.supersedes() && (!reuse || q.Kind == "verification") {
 					found = true
 				}
 			}
 			if !found {
 				return taskapi.ErrInvalid
 			}
-		} else if s.Input.SupersedesDeliveryID != "" {
+		} else if s.supersedes() != "" || reuse {
 			return taskapi.ErrInvalid
 		}
 	}
@@ -458,7 +595,7 @@ func (r *Runner) checkSubmissionWorkspace(ctx context.Context) error {
 		r.mu.Unlock()
 		return codeapi.ErrConflict
 	}
-	commit := s.Input.Commit
+	commit := s.report().Commit
 	request := r.record.CodePreparation.Request
 	r.mu.Unlock()
 	workspace, ok := r.host.Code.Repository.(codeapi.WorkspaceInspector)

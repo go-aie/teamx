@@ -19,6 +19,11 @@ import (
 
 func enableMergeModeClosureFixture(t *testing.T, m *roomManager) {
 	t.Helper()
+	enableCodeStartupFixture(t, m, nil)
+}
+
+func enableCodeStartupFixture(t *testing.T, m *roomManager, repo codeapi.Repository) {
+	t.Helper()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	// These merge-mode scenarios use one final leaf. The shared task fixture
@@ -48,6 +53,11 @@ func enableMergeModeClosureFixture(t *testing.T, m *roomManager) {
 	}
 	var factories []platforms.Factory
 	for _, d := range m.platformCatalog.Definitions() {
+		if repo != nil && d.Type.Provider == "scion" {
+			repository := *d.CodeRepository
+			repository.Bind = func(platforms.WorkspaceHost, codeapi.RepositoryBinding) (codeapi.Repository, error) { return repo, nil }
+			d.CodeRepository = &repository
+		}
 		if d.CodeReviews != nil {
 			reviews := *d.CodeReviews
 			reviews.Combination = func(context.Context, platforms.SelectionAccess, codeapi.Bindings) (codeapi.ClosureGates, error) {

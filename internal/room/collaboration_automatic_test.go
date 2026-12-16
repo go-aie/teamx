@@ -24,6 +24,8 @@ type automaticRoomBackend struct {
 	transitions, merges, completions atomic.Int32
 	readWait                         atomic.Bool
 	publicationDelay                 time.Duration
+	workspace                        string
+	updates                          int
 	onRead                           func(context.Context)
 	onMerge                          func(context.Context)
 	onWrite                          func(string, taskapi.RequestID)
@@ -34,6 +36,18 @@ func (b *automaticRoomBackend) Create(ctx context.Context, q codeapi.ReviewWrite
 		b.onWrite("await_review_create", taskapi.RequestID(q.RequestID))
 	}
 	return b.codeInputBackend.Create(ctx, q)
+}
+
+func (b *automaticRoomBackend) Update(_ context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if q.Existing == nil || !b.review.SameCandidate(*q.Existing) || b.review.Target.Branch != q.Target {
+		return codeapi.ReviewSnapshot{}, codeapi.ErrConflict
+	}
+	b.updates++
+	b.review.Head = q.Publication.Head.Version
+	b.review.ObservedAt = time.Now().UTC()
+	return b.review, nil
 }
 
 func TestCollaborationLiveReviewCreate(t *testing.T) {
@@ -156,6 +170,11 @@ func codeRoomWorkflowFixture(t *testing.T, mode collaboration.SubtaskMergeMode) 
 
 func codeRoomWorkflowStart(t *testing.T, mode collaboration.SubtaskMergeMode, submission bool) (*roomManager, *service, collaborationExecutionRequest, *collaboration.Runner, collaboration.Definition, *automaticRoomBackend) {
 	t.Helper()
+	return codeRoomWorkflow(t, mode, submission, submission && mode == collaboration.SubtaskMergeLeadReview)
+}
+
+func codeRoomWorkflow(t *testing.T, mode collaboration.SubtaskMergeMode, submission, managed bool) (*roomManager, *service, collaborationExecutionRequest, *collaboration.Runner, collaboration.Definition, *automaticRoomBackend) {
+	t.Helper()
 	m, c, assignment, f := prepareAssignmentRoomFixture(t)
 	d := c.Collaboration.Definition
 	p := roomCodePolicy(collaborationCreateRequest{Caller: humanCaller, collaborationSelection: collaborationSelection{Source: d.Source, SourceSeq: d.SourceSeq, Root: d.Root, PlatformID: d.PlatformID, PlatformVersion: d.PlatformVersion}})
@@ -166,8 +185,9 @@ func codeRoomWorkflowStart(t *testing.T, mode collaboration.SubtaskMergeMode, su
 	if submission {
 		version = 4
 	}
-	if mode == collaboration.SubtaskMergeLeadReview {
+	if managed || mode == collaboration.SubtaskMergeLeadReview {
 		version, d.Version = 5, collaboration.CodeDefinitionVersion
+		d.ManagedCommit = managed
 	}
 	d.Integration = d.Root
 	d.Integration.NativeID = "final"
@@ -181,9 +201,19 @@ func codeRoomWorkflowStart(t *testing.T, mode collaboration.SubtaskMergeMode, su
 	base := &codeInputBackend{task: assignment.Task, base: "c1" + strings.Repeat("a", 64), commit: "c1" + strings.Repeat("b", 64)}
 	b := &automaticRoomBackend{codeInputBackend: base, facts: f}
 	code := &collaboration.CodeServices{Bindings: p.Bindings, Facts: f, Authority: b, Repository: b, Reviews: b, Directory: t.TempDir(), BindingID: "auto-room-binding", MergeCommit: true, Closure: codeapi.ClosureGates{TargetProtection: true, SafeTaskCompletion: true}, ManagedWrites: true, Merges: &m.codeMerges}
+	if d.ManagedCommit {
+		code.Repository = struct {
+			*automaticRoomBackend
+			codeapi.Committer
+		}{b, &submissionRepository{codeInputBackend: base}}
+		b.workspace = code.Directory
+	}
 	var svc *service
-	r, err := collaboration.NewRunner(d, collaboration.Execution{Version: version, Assignment: assignment, StartID: strings.Repeat("e", 32), Initiator: humanCaller.ID, Phase: "reserved"}, f, nil, nil, collaboration.ExecutionHost{Code: code, SharedFacts: true,
-		Save:    func(e collaboration.Execution) error { return m.saveCollaborationExecution(c.RoomIdentity, e) },
+	r, err := collaboration.NewRunner(d, collaboration.Execution{ManagedCommit: d.ManagedCommit, Version: version, Assignment: assignment, StartID: strings.Repeat("e", 32), Initiator: humanCaller.ID, Phase: "reserved"}, f, nil, nil, collaboration.ExecutionHost{Code: code, SharedFacts: true,
+		Save: func(e collaboration.Execution) error { return m.saveCollaborationExecution(c.RoomIdentity, e) },
+		TechnicalReady: func(_ context.Context, e collaboration.Execution, _ collaboration.TechnicalRequest) (uint64, error) {
+			return e.HandoffSeq + uint64(len(e.TechnicalRequests)), nil
+		},
 		Handoff: func(context.Context, collaboration.Execution) (uint64, error) { return 17, nil }, Start: func(context.Context) error { return nil }, Settle: func(context.Context) error { return nil },
 		CheckTechnical: func() error {
 			m.mu.Lock()
@@ -206,7 +236,7 @@ func codeRoomWorkflowStart(t *testing.T, mode collaboration.SubtaskMergeMode, su
 	}
 	// Install the same frozen Definition and Assignment the dispatcher reads.
 	c.Version = leadFinishConfigVersion
-	if mode == collaboration.SubtaskMergeLeadReview {
+	if managed || mode == collaboration.SubtaskMergeLeadReview {
 		c.Version = codeCollaborationConfigVersion
 	}
 	c.Collaboration.Definition = d

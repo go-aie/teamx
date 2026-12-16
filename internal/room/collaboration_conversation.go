@@ -266,7 +266,7 @@ func (m *roomManager) launchCollaborationFromSource(ctx context.Context, req col
 			return nil, err
 		}
 	}
-	room, err := m.createCollaboration(ctx, collaborationCreateRequest{ServiceEpoch: epoch, Caller: human, CreateID: req.OperationID, collaborationSelection: req.Input})
+	room, err := m.createCollaboration(ctx, collaborationCreateRequest{workerBackend: startup.WorkerBackend, ServiceEpoch: epoch, Caller: human, CreateID: req.OperationID, collaborationSelection: req.Input})
 	if err != nil {
 		return nil, fmt.Errorf("create linked collaboration: %w", err)
 	}

@@ -1,6 +1,8 @@
 package room
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -52,11 +54,38 @@ func observeRoomWrite(t *testing.T, m *roomManager, req collaborationExecutionRe
 // from Runner state when an event is missing.
 func reviewedJourney(t *testing.T, open func(*roomManager, *service, Caller) func(string)) {
 	t.Helper()
-	m, svc, req, r, d, b := codeRoomWorkflowFixture(t, collaboration.SubtaskMergeLeadReview)
+	reviewedWorkerJourney(t, open, nil)
+}
+func reviewedWorkerJourney(t *testing.T, open func(*roomManager, *service, Caller) func(string), worker func(*roomManager, *service, collaborationExecutionRequest, string)) {
+	t.Helper()
+	m, svc, req, r, d, b := codeRoomWorkflowStart(t, collaboration.SubtaskMergeLeadReview, true)
 	if open == nil {
 		observeRoomWrite(t, m, req, r, d, b)
 	}
-	deliverAutomaticRoom(t, r, b, false)
+	if worker != nil {
+		worker(m, svc, req, b.workspace)
+	} else {
+		if err := os.WriteFile(filepath.Join(b.workspace, "one.txt"), []byte("one"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		delta, err := r.WorkspaceChanges(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := collaboration.DeliverySubmissionInput{Message: "One", Paths: []string{"one.txt"}, Changes: []string{"Add one"}, CheckedDigest: delta.Digest, VerificationRefs: []string{"author check"}, AuthorChecks: []taskapi.AuthorCheck{{Description: "check one", Required: true, Result: "passed", Evidence: []string{"ok"}}}}
+		in.Review.Title, in.Review.Body = "One", "Checked one"
+		if err := r.SubmitDelivery(t.Context(), "auto-room-delivery", r.Worker(), r.Snapshot().Revision, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 4 {
+		if err := r.AdvanceCode(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r.Snapshot().DeliveryID != "auto-room-delivery" {
+		t.Fatal("missing managed delivery")
+	}
 	var run func(string)
 	if open != nil {
 		run = open(m, svc, agentCallerIdentity(d.Lead))
@@ -84,26 +113,7 @@ func reviewedJourney(t *testing.T, open func(*roomManager, *service, Caller) fun
 			if run != nil {
 				run(msg.Text)
 			} else {
-				by := "agent:" + d.Lead.AgentID + "/" + d.Lead.MembershipID
-				s := *e.Delivery.ReviewSnapshot
-				subject := &codeapi.VerificationSubject{Stage: codeapi.VerifyAuthor, Snapshot: s, Version: s.Head}
-				decision, id := "ready_for_review", "ready"
-				switch n.Action {
-				case "merge":
-					err = r.Merge(t.Context(), "land", by, e.Revision, collaboration.MergeInput{DeliveryID: e.DeliveryID, AcceptanceID: n.AcceptanceID})
-				case "verify_delivery", "verify_merge_result":
-					if n.Action == "verify_merge_result" {
-						result := e.CodeMerges[0].Receipt
-						subject = &codeapi.VerificationSubject{Stage: codeapi.VerifyResult, Snapshot: result.Snapshot, Version: *result.Result, MergeRequestID: result.RequestID}
-						decision, id = "accepted", "result"
-					} else if len(e.Acceptances) > 0 {
-						decision, id = "accepted", "author"
-					}
-					a := collaboration.AcceptanceInput{DeliveryID: e.DeliveryID, DeliveryDigest: e.View().DeliveryDigest, Decision: decision, Subject: subject, Summary: "Controlled independent check", Checks: []collaboration.AcceptanceCheck{{Commit: subject.Version.ID, Description: "Controlled independent check", Executor: by, Source: "independent_execution", Result: "passed", Required: true, Evidence: []string{"fixture://" + subject.Version.ID}}}}
-					err = r.AcceptReport(t.Context(), id, by, e.Revision, a, nil)
-				default:
-					t.Fatal(n.Action)
-				}
+				err = controlledLeadStep(t, r, d, e, n)
 				if err != nil {
 					t.Fatal(n.Action, err)
 				}
@@ -128,3 +138,32 @@ func reviewedJourney(t *testing.T, open func(*roomManager, *service, Caller) fun
 }
 
 func TestCollaborationReviewedJourney(t *testing.T) { reviewedJourney(t, nil) }
+
+func independentReport(t *testing.T, r *collaboration.Runner, e collaboration.Execution, by, id, decision string, subject *codeapi.VerificationSubject) error {
+	a := collaboration.AcceptanceInput{DeliveryID: e.DeliveryID, DeliveryDigest: e.View().DeliveryDigest, Decision: decision, Subject: subject, Summary: "Controlled independent check", Checks: []collaboration.AcceptanceCheck{{Commit: subject.Version.ID, Description: "Controlled independent check", Executor: by, Source: "independent_execution", Result: "passed", Required: true, Evidence: []string{"fixture://" + subject.Version.ID}}}}
+	return r.AcceptReport(t.Context(), id, by, e.Revision, a, nil)
+}
+
+func controlledLeadStep(t *testing.T, r *collaboration.Runner, d collaboration.Definition, e collaboration.Execution, n *collaboration.CodeNext) error {
+	t.Helper()
+	by := "agent:" + d.Lead.AgentID + "/" + d.Lead.MembershipID
+	s := *e.Delivery.ReviewSnapshot
+	subject := &codeapi.VerificationSubject{Stage: codeapi.VerifyAuthor, Snapshot: s, Version: s.Head}
+	decision, id := "ready_for_review", "ready"
+	switch n.Action {
+	case "merge":
+		return r.Merge(t.Context(), "land", by, e.Revision, collaboration.MergeInput{DeliveryID: e.DeliveryID, AcceptanceID: n.AcceptanceID})
+	case "verify_delivery", "verify_merge_result":
+		if n.Action == "verify_merge_result" {
+			result := e.CodeMerges[0].Receipt
+			subject = &codeapi.VerificationSubject{Stage: codeapi.VerifyResult, Snapshot: result.Snapshot, Version: *result.Result, MergeRequestID: result.RequestID}
+			decision, id = "accepted", "result"
+		} else if e.View().CurrentAcceptanceID != "" {
+			decision, id = "accepted", "author"
+		}
+		return independentReport(t, r, e, by, id, decision, subject)
+	default:
+		t.Fatal(n.Action)
+		return nil
+	}
+}

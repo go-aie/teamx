@@ -227,6 +227,10 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 		if info != nil && !info.IsDir() {
 			return serviceConfig{}, fmt.Errorf("%w: member workspace is not a directory", ErrRequest)
 		}
+		if member.Runner.Kind == "codex" {
+			profiles[member.Runner.Profile] = codexProfile(p.Workspace, member.Instructions)
+			continue
+		}
 		p.ToolEnv = make(map[string]string)
 		for k, v := range base.ToolEnv {
 			p.ToolEnv[k] = v

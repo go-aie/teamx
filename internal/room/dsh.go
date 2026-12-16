@@ -92,12 +92,14 @@ type dshComponent interface {
 }
 
 type dshBackend struct {
+	nativePage         bool
 	execution          agent.ExecutionFactory
 	executionResources *executionResources
 	environment        []string
 	ownerUserID        string
 	factory            agent.Factory
 	checkWorkspace     func() error
+	managedAssignment  string
 	collaborationLead  MemberIdentity
 	isDirect           bool // Immutable type of the owning TeamX conversation.
 	inputService       *service
@@ -121,6 +123,9 @@ type dshBackend struct {
 }
 
 func (b dshBackend) mcpService() *service {
+	if b.nativePage {
+		return nil
+	}
 	if b.inputService != nil {
 		return b.inputService
 	}
@@ -134,6 +139,10 @@ func (b dshBackend) CheckRun() error {
 		if err := b.checkWorkspace(); err != nil {
 			return err
 		}
+	}
+	if b.nativePage {
+		_, err := b.selectedFactory().InspectRuntime(context.Background(), agent.Launch{})
+		return err
 	}
 	if b.model != nil {
 		_, err := b.credentials.get(b.model.CredentialRef)
@@ -191,6 +200,15 @@ func (b dshBackend) OpenSession(ctx context.Context, opts SessionOptions) (Sessi
 	release, err := b.executionResources.acquireSession(b.ownerUserID, space)
 	if err != nil {
 		return nil, err
+	}
+	if b.inputService != nil {
+		if run := b.inputService.collaborationWorker(opts.MemberIdentity); run != nil && run.ManagedCommit() {
+			b.managedAssignment = run.AssignmentID()
+		}
+	}
+	if b.nativePage && (b.managedAssignment == "" || !personalCodex(b.access)) {
+		release()
+		return nil, ErrIdentity
 	}
 	s := &dshSession{backend: b, opts: opts, releaseResources: release}
 	host := &sessionHost{dshSession: s}
@@ -253,7 +271,15 @@ func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) 
 	}
 	lead := b.collaborationLead != (MemberIdentity{}) && b.collaborationLead == opts.MemberIdentity
 	backendGuide := strings.TrimSpace(dshBackendGuide)
-	if lead {
+	if b.nativePage {
+		toolEnv["TEAMX_ASSIGNMENT_ID"] = b.managedAssignment
+		guide = codexGuide
+		backendGuide = ""
+	} else if b.managedAssignment != "" {
+		toolEnv["TEAMX_ASSIGNMENT_ID"] = b.managedAssignment
+		guide = managedWorkerGuide
+		backendGuide = "Use the assigned working directory. Your collaboration CLI is bound to this assignment."
+	} else if lead {
 		backendGuide = "Coordinate Room members through TeamX collaboration message. End the turn while waiting for delivery or human input. TeamX will wake you when action is needed."
 	}
 	instructions := strings.Join([]string{
@@ -263,7 +289,7 @@ func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) 
 			opts.AgentID, opts.RoomID, opts.RoomInstance, opts.MembershipID, conversation, operator, "@"+operator),
 		"## Member role\n\n" + strings.TrimSpace(p.Instructions),
 	}, "\n\n")
-	if b.inputService != nil {
+	if b.inputService != nil && !b.nativePage {
 		if b.inboxMCP != nil {
 			instructions += "\nInput transport: HTTP MCP. Use discovered inbox_list/read; formal input CLI is disabled. Use discovered history_list/history_read MCP for retained context. Business CLI remains available."
 		} else {
@@ -285,7 +311,7 @@ func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) 
 	}
 	component := dsh.Options{Execution: b.execution, ExecutionBinding: agent.ExecutionBinding{UserID: operator, SpaceID: space, MemberIdentity: opts.MemberIdentity, Generation: ref.Directory}, BinaryPath: p.BinaryPath, BinaryArgs: p.BinaryArgs, Artifact: p.Artifact, Workspace: p.Workspace,
 		StateDir: filepath.Join(filepath.Dir(opts.StatePath), ref.Directory), Instructions: instructions, Model: p.Model.Clone(), Environment: b.environment, ToolEnv: toolEnv, Limits: dsh.Limits{TextBytes: 64 << 10, TurnTimeout: b.turnTimeout}}
-	component.DisableSubagents = lead
+	component.DisableSubagents = lead || b.managedAssignment != ""
 	component.InputBridge = b.inputService != nil
 	component.ResumeFrozenInstructions = b.recover
 	if b.store.observe != nil {

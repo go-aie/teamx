@@ -205,6 +205,26 @@ func runCollaborationArchiveReal(t *testing.T, origin, repo, subject, ca string,
 		}
 		input["recovery_mode"] = recovery
 	}
+	if scenario := os.Getenv("TEAMX_COLLABORATION_W2C"); scenario != "" {
+		if scenario == "isolated-diamond" {
+			if !code || ca == "" || input["merge_mode"] != nil || !regexp.MustCompile(`^diamond-[0-9]{8}-[0-9]{2}$`).MatchString(filepath.Base(output)) {
+				t.Fatal("isolated diamond requires disposable HTTPS Hub and a new diamond run directory")
+			}
+			input["isolated_diamond"] = map[string]string{"run_id": filepath.Base(output), "target": "acceptance/" + filepath.Base(output)}
+		} else if scenario != "1" {
+			t.Fatal("unknown W2c scenario")
+		}
+		strict := ca != "" && input["merge_mode"] == "lead_review" && input["service_reviewed"] == true && input["recovery_mode"] == "normal"
+		if !strict && input["isolated_diamond"] == nil && input["public_diamond"] == nil {
+			t.Fatal("W2c needs an approved public diamond or isolated reviewed P3v with normal restart")
+		}
+		for _, key := range []string{"TEAMX_CODEX_BINARY", "TEAMX_CODEX_AUTH"} {
+			if !filepath.IsAbs(os.Getenv(key)) {
+				t.Fatal("absolute path required", key)
+			}
+		}
+		input["codex_worker"] = true
+	}
 	input["preflight_only"] = os.Getenv("TEAMX_SCION_TEST_ARCHIVE_PREFLIGHT") == "1"
 	encoded, _ = json.MarshalIndent(input, "", "  ")
 	inputPath := filepath.Join(output, "input.json")

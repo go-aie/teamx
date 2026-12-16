@@ -364,3 +364,31 @@ func (m *roomManager) readCodeExecutions(ctx context.Context, id RoomIdentity) (
 	}
 	return executions, nil
 }
+
+func (b *collaborationCodeRepository) Changes(ctx context.Context, q codeapi.PrepareRequest) (codeapi.Changes, error) {
+	return collaborationRepositoryCall(ctx, b, func(ctx context.Context, a codeapi.Repository) (codeapi.Changes, error) {
+		repo, ok := a.(codeapi.Committer)
+		if !ok {
+			return codeapi.Changes{}, codeapi.ErrUnsupported
+		}
+		return repo.Changes(ctx, q)
+	})
+}
+func (b *collaborationCodeRepository) Commit(ctx context.Context, q codeapi.CommitRequest) (string, error) {
+	return collaborationRepositoryCall(ctx, b, func(ctx context.Context, a codeapi.Repository) (string, error) {
+		repo, ok := a.(codeapi.Committer)
+		if !ok {
+			return "", codeapi.ErrUnsupported
+		}
+		return repo.Commit(ctx, q)
+	})
+}
+func (b *collaborationCodeRepository) InspectCommit(ctx context.Context, q codeapi.CommitRequest) (string, error) {
+	return collaborationRepositoryCall(ctx, b, func(ctx context.Context, a codeapi.Repository) (string, error) {
+		repo, ok := a.(codeapi.Committer)
+		if !ok {
+			return "", codeapi.ErrUnsupported
+		}
+		return repo.InspectCommit(ctx, q)
+	})
+}
