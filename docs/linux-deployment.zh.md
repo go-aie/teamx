@@ -183,13 +183,15 @@ curl -fsS https://assistant.example.com/v1/access/method
 
 ## 6. 升级、备份与恢复
 
-飞书平台程序随接收调用的控制面绑定到物理 release，升级不再要求连接中记录的历史 executable 与新 release 相同。原连接和 Space 私有凭据保持原样；管理员覆盖使用服务启动环境的 `TEAMX_LARK_BIN` 绝对路径，修改后需重启。完整安装中的程序缺失不会选择 PATH 中的其他版本。旧 Space／Session 的 DSH、Agent CLI、执行描述及 release 留存规则继续独立生效。
+已安装的 Linux 多用户 SRT 服务升级后，Room 和私信中的 Agent 启动或恢复时，`TEAMX_CLI` 指向本次服务的实际可执行文件。保留历史 DSH 时，沙箱只额外授予当前已校验发行包的 `bin/teamx` 只读权限。当前 CLI 缺失或未通过校验时停止加载该空间。升级无需改写旧 Room、模型验证记录或 Session，也不会自动更换 DSH。恢复仍检查原成员、目录、端点和运行时兼容性。
+
+飞书平台程序随接收调用的控制面绑定到物理 release，升级不再要求连接中记录的历史 executable 与新 release 相同。原连接和 Space 私有凭据保持原样；管理员覆盖使用服务启动环境的 `TEAMX_LARK_BIN` 绝对路径，修改后需重启。完整安装中的程序缺失不会选择 PATH 中的其他版本。旧 Space／Session 的 DSH、执行描述及 release 留存规则继续独立生效。
 
 GitLab CLI 同样使用控制面绑定的 `teamx-gitlab` 与其同目录 `glab`；管理员覆盖分别为 `TEAMX_GITLAB_BIN`、`TEAMX_GLAB_BIN`，必须使用规范化绝对路径并重启服务。可用性检查与执行共享固定的原生路径，安装缺失或覆盖错误不回退到 PATH。CLI 故障只影响外部工具，HTTP 通知、账号核验与内置评论／回复继续使用原账号及权限。
 
 Scion 与飞书、GitLab 共用个人／多用户的平台目录，不再因部署模式拒绝连接。多用户 Scion 使用 Space 私有凭据，可接入账号、Issue 通知及远端 Issue／Review 工具；普通 Room 和 Scion 协作的受管副本按下段的部署能力开放，Git 继续限制。新 standard 包包含固定原生 `scn 0.1.33`，服务绑定当前物理 release 中的程序，无需管理员另装。旧包仍须提供固定版本及可信程序路径；缺少程序时返回依赖不可用。各平台的真实账号验收与模块开放分别确认，旧 Session 的程序引用仍按原生命周期保留。
 
-新构建在 Linux amd64 standard＋有效 SRT、选入 Scion 且部署授权实际 Scion origin 时，沿原普通 Room 提供 Scion Workspace、独立成员 cwd 和通知仓库关联。执行能力绑定真实 User／Space 和当前受信服务 CLI；旧 Agent 的 DSH／CLI／Session 仍可保留旧 release，Scion 命令独立使用当前服务程序。无新增 Space 开关，缺能力即拒绝，Git 仍受原限制。普通 Room 的组合及恢复范围见 [R3 记录](implementation/scion-execution-r3.zh.md)，这不解除正式多用户发行门槛，也不安装、升级或重启既有服务。
+新构建在 Linux amd64 standard＋有效 SRT、选入 Scion 且部署授权实际 Scion origin 时，沿原普通 Room 提供 Scion Workspace、独立成员 cwd 和通知仓库关联。执行能力绑定真实 User／Space 和当前受信服务 CLI；旧 Agent 的 DSH 和 Session 仍可保留旧 release，Scion 命令独立使用当前服务程序。无新增 Space 开关，缺能力即拒绝，Git 仍受原限制。普通 Room 的组合及恢复范围见 [R3 记录](implementation/scion-execution-r3.zh.md)，这不解除正式多用户发行门槛，也不安装、升级或重启既有服务。
 
 同一组合已通过 R4.1／R4.2 的 Scion 协作验收，新构建移除了内部 candidate 门禁。创建、动态准备、启动、派发、恢复及页面选项共用原能力判断，要求真实 owner、SRT、私有临时根、账号／成员目录命令，以及 Claims／Deliveries／WorkspaceVersion；缺能力仍拒绝。双 Space 并行、慢准备续租、claim 失效结清、准确依赖集成、交付及退役的范围见 [R4.2 记录](implementation/scion-execution-r42.zh.md)。正式发行、完整打包／安装升级及 Mac／Linux 日常服务采用仍独立，本轮未升级或重启既有服务。
 

@@ -81,9 +81,12 @@ func configKey(c Config) string {
 	return string(data)
 }
 
-// WithConfig selects an archived deployment descriptor. It verifies each exact
+// WithRetainedRuntime selects an archived deployment descriptor. It verifies each exact
 // configuration once, before Space activation, rather than once per Agent.
-func (f *Factory) WithConfig(ctx context.Context, c Config) (*Factory, error) {
+func (f *Factory) WithRetainedRuntime(ctx context.Context, c Config, cli string) (*Factory, error) {
+	if err := f.checkServiceCLI(cli); err != nil {
+		return nil, err
+	}
 	f.runtimes.Lock()
 	key := configKey(c)
 	next := f.runtimes.factories[key]
@@ -96,7 +99,30 @@ func (f *Factory) WithConfig(ctx context.Context, c Config) (*Factory, error) {
 	if err := next.Check(ctx); err != nil {
 		return nil, err
 	}
-	return next, nil
+	// Do not mutate the shared verification cache or the frozen descriptor.
+	bound := *next
+	bound.serviceCLI = cli
+	return &bound, nil
+}
+
+func (f *Factory) checkServiceCLI(cli string) error {
+	if _, err := f.runtimeIdentity(); err != nil {
+		return err
+	}
+	bin := filepath.Join(filepath.Dir(filepath.Dir(f.config.Runtime.Path)), "bin")
+	resolved, err := physical(cli)
+	if err != nil || resolved != cli || cli != filepath.Join(bin, "teamx") {
+		return errors.New("SRT requires the current service release CLI")
+	}
+	info, err := os.Stat(cli)
+	if err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
+		for _, tree := range f.config.ReadOnly {
+			if tree.Path == bin {
+				return nil
+			}
+		}
+	}
+	return errors.New("SRT service CLI missing from verified release")
 }
 
 // RuntimeVersion implements the DSH adapter's optional version cache. Only

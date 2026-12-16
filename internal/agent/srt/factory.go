@@ -54,6 +54,7 @@ type Config struct {
 }
 
 type Factory struct {
+	serviceCLI  string // exact verified host executable for a retained runtime
 	config      Config
 	native      agent.ExecutionFactory
 	user, space string
@@ -188,14 +189,32 @@ func (f *Factory) Identify(r agent.ExecutionRequest) (agent.ExecutionIdentity, e
 		return id, err
 	}
 	if r.StateDir != "" {
-		policy, err := f.policy(r)
+		effective, err := f.policy(r)
 		if err != nil {
 			return id, err
 		}
-		data, err := json.Marshal(struct {
-			Binding agent.ExecutionBinding
-			Policy  any
-		}{r.Binding, policy})
+		// Bind the grant to the verified service CLI role across upgrades.
+		// Reconstruct the previous policy only by removing that one grant.
+		material := struct {
+			Binding    agent.ExecutionBinding
+			Policy     policy
+			ServiceCLI bool `json:",omitempty"`
+		}{Binding: r.Binding, Policy: effective}
+		if f.serviceCLI != "" && !r.Binding.Probe {
+			reads := material.Policy.Filesystem.AllowRead
+			i, found := slices.BinarySearch(reads, f.serviceCLI)
+			if !found {
+				return id, errors.New("missing SRT service CLI grant")
+			}
+			material.Policy.Filesystem.AllowRead = slices.Delete(reads, i, i+1)
+			previous, err := json.Marshal(material)
+			if err != nil {
+				return id, err
+			}
+			id.EquivalentPolicySHA256 = digest(previous)
+			material.ServiceCLI = true
+		}
+		data, err := json.Marshal(material)
 		if err != nil {
 			return id, err
 		}

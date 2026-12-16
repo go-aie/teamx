@@ -117,7 +117,13 @@ func newSpaceRuntime(startup startupConfig, config serviceConfig, factories spac
 			if !ok {
 				return nil, errors.New("retained execution requires the deployment SRT factory")
 			}
-			retainedFactory, err := selected.WithConfig(context.Background(), *retained)
+			// The Agent runtime stays pinned, but its business CLI speaks to
+			// this service. Never derive it from the archived DSH launcher.
+			cli, err := spaceCLIPath(config.cliPath)
+			if err != nil {
+				return nil, err
+			}
+			retainedFactory, err := selected.WithRetainedRuntime(context.Background(), *retained, cli)
 			if err != nil {
 				return nil, err
 			}
@@ -126,7 +132,7 @@ func newSpaceRuntime(startup startupConfig, config serviceConfig, factories spac
 				return nil, err
 			}
 			r.config.execution = retainedFactory
-			r.config.cliPath = filepath.Join(filepath.Dir(startup.Runtime.DSH.BinaryPath), "teamx")
+			r.config.cliPath = cli
 		}
 	}
 	if scoped, ok := r.config.execution.(interface {

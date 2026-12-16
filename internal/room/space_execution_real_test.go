@@ -29,6 +29,16 @@ func TestInstalledSpaceExecutionRetainsModelRuntime(t *testing.T) {
 	if err := readSnapshot(filepath.Join(home, "spaces.json"), &directory, maxPrivateFileBytes); err != nil {
 		t.Fatal(err)
 	}
+	current, err := srt.ReadConfig(deployment.Deployment.Execution.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	protectSRTDeploymentRoots(&current, deployment)
+	host := srt.New(current)
+	if err := host.Check(t.Context()); err != nil {
+		t.Fatal("current execution prerequisites", err)
+	}
+	cli := filepath.Join(filepath.Dir(filepath.Dir(current.Runtime.Path)), "bin/teamx")
 	checked := 0
 	for _, record := range directory.Spaces {
 		space, err := readStartupConfig(filepath.Join(record.Roots.Home, "config.toml"), true, false)
@@ -39,17 +49,12 @@ func TestInstalledSpaceExecutionRetainsModelRuntime(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if retained == nil {
-			current, err := srt.ReadConfig(deployment.Deployment.Execution.Manifest)
+		factory := host
+		if retained != nil {
+			factory, err = host.WithRetainedRuntime(t.Context(), *retained, cli)
 			if err != nil {
-				t.Fatal(err)
+				t.Fatal("retained execution prerequisites", err)
 			}
-			protectSRTDeploymentRoots(&current, deployment)
-			retained = &current
-		}
-		factory := srt.New(*retained)
-		if err := factory.Check(t.Context()); err != nil {
-			t.Fatal("retained execution prerequisites", err)
 		}
 		paths, err := filepath.Glob(filepath.Join(record.Roots.Data, "rooms/*/agents/*/session.json"))
 		if err != nil {
@@ -84,15 +89,11 @@ func TestInstalledSpaceExecutionRetainsModelRuntime(t *testing.T) {
 			if actual.BinaryPath != expected.BinaryPath || actual.BinarySHA256 != expected.BinarySHA256 || actual.Execution != nil && actual.Execution.PolicySHA256 != "" {
 				t.Fatal("fixed program or model inspection policy differs")
 			}
-			cli, err := spaceCLIPath(filepath.Join(filepath.Dir(frozen.Profile.BinaryPath), "teamx"))
-			if err != nil || !pathWithin(filepath.Dir(frozen.Profile.BinaryPath), cli) {
-				t.Fatal("retained tool CLI unavailable", err)
-			}
 			checked++
 		}
 	}
 	if checked == 0 {
 		t.Fatal("no retained installed model runtime was checked")
 	}
-	t.Logf("verified %d existing model runtime identities and their pinned tool CLI after host upgrade", checked)
+	t.Logf("verified %d existing model runtime identities with the current service CLI after host upgrade", checked)
 }

@@ -172,3 +172,51 @@ func TestUnavailableSRTNeverFallsBackToNative(t *testing.T) {
 		t.Fatal("unavailable SRT started an execution", p, err)
 	}
 }
+
+func TestRetainedServiceCLIUpgrade(t *testing.T) {
+	f, r := policyFixture(t)
+	f.verified.identity = &agent.ExecutionIdentity{Kind: "srt", Version: Version, RuntimeSHA256: strings.Repeat("a", 64)}
+	original, err := f.Identify(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := original
+	for _, release := range []string{"upgrade", "next"} {
+		bin := filepath.Join(filepath.Dir(r.StateDir), release, "bin")
+		if err := os.MkdirAll(bin, 0700); err != nil {
+			t.Fatal(err)
+		}
+		cli := filepath.Join(bin, "teamx")
+		if err := os.WriteFile(cli, []byte("fixture"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		current := New(Config{Runtime: Artifact{Path: filepath.Join(filepath.Dir(bin), "runtime/srt")}, ReadOnly: []Artifact{{Path: bin}}})
+		if current.checkServiceCLI(cli) == nil {
+			t.Fatal("accepted unchecked release")
+		}
+		current.verified.identity = f.verified.identity
+		if current.checkServiceCLI(filepath.Join(bin, "dsh")) == nil {
+			t.Fatal("accepted different executable")
+		}
+		if err := current.checkServiceCLI(cli); err != nil {
+			t.Fatal(err)
+		}
+		bound := *f
+		bound.serviceCLI = cli
+		p, err := bound.policy(r)
+		if err != nil || !slices.Contains(p.Filesystem.AllowRead, cli) || slices.Contains(p.Filesystem.AllowRead, bin) {
+			t.Fatal("expected only the current CLI", err)
+		}
+		actual, err := bound.Identify(r)
+		if err != nil || actual.PolicySHA256 == original.PolicySHA256 || agent.CheckExecutionCompatibility(&actual, &previous) != nil {
+			t.Fatal("previous session cannot resume", err)
+		}
+		changed := r
+		changed.Binding.MembershipID = "different"
+		other, err := bound.Identify(changed)
+		if err != nil || agent.CheckExecutionCompatibility(&other, &original) == nil || agent.CheckExecutionCompatibility(&other, &actual) == nil {
+			t.Fatal("CLI upgrade must preserve membership checks", err)
+		}
+		previous = actual
+	}
+}

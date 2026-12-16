@@ -98,6 +98,9 @@ func physical(path string) (string, error) {
 
 func (f *Factory) policy(r agent.ExecutionRequest) (policy, error) {
 	p := f.basePolicy()
+	if f.serviceCLI != "" && !r.Binding.Probe {
+		p.Filesystem.AllowRead = append(p.Filesystem.AllowRead, f.serviceCLI)
+	}
 	if r.BinaryPath != "" {
 		binary, err := physical(r.BinaryPath)
 		if err != nil {

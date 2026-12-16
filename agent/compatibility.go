@@ -27,7 +27,9 @@ func CheckExecutionCompatibility(actual, expected *ExecutionIdentity) error {
 	if !valid(a) || !valid(e) {
 		return errors.New("invalid execution identity")
 	}
-	if a.Kind != e.Kind || a.Version != e.Version || a.PolicySHA256 != e.PolicySHA256 {
+	samePolicy := a.PolicySHA256 == e.PolicySHA256 ||
+		(a.Kind == "srt" && a.PolicySHA256 != "" && e.PolicySHA256 != "" && a.EquivalentPolicySHA256 == e.PolicySHA256)
+	if a.Kind != e.Kind || a.Version != e.Version || !samePolicy {
 		return errors.New("execution implementation or policy changed")
 	}
 	// Two supplied compatibility identities cannot fall back to the full digest.
