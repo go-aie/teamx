@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -123,5 +124,56 @@ func TestServiceRestoreRejectsUnmigratedContentBeforeStopping(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestServiceExecutionPreflightChecksCurrentReceipt(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("SRT host baseline requires Linux")
+	}
+	r := serviceTestRegistration(t)
+	r.Execution = "srt"
+	var c startupConfig
+	name := filepath.Join(r.Home, "config.toml")
+	data, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = toml.Unmarshal(data, &c); err != nil {
+		t.Fatal(err)
+	}
+	binary, err := filepath.EvalSymlinks(c.Runtime.DSH.BinaryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := modelTestCatalog()
+	c.Models = &catalog
+	data, err = toml.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(name, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	release := filepath.Base(filepath.Dir(filepath.Dir(binary)))
+	config := srt.Config{SchemaVersion: 2, HostLibraries: []srt.Artifact{{Path: "/lib/example", SHA256: strings.Repeat("a", 64)}}}
+	serviceTestFile(t, filepath.Join(r.Home, "execution", release+".json"), executionJSON(t, config), 0600)
+	id, err := srt.ProjectCompatibility(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := catalog.Entries[0]
+	result, _ := successfulModelProbe(t.Context(), dsh.Options{BinaryPath: binary})
+	result.Identity.Execution = &id
+	receipt := filepath.Join(r.Home, "model-validations", entry.executionDigest()+".json")
+	serviceTestFile(t, receipt, executionJSON(t, probedModelValidation(entry, result)), 0600)
+	if err := checkServiceExecutionReferences(r); err != nil {
+		t.Fatal(err)
+	}
+	id.CompatibilitySHA256 = strings.Repeat("f", 64)
+	serviceTestFile(t, receipt, executionJSON(t, probedModelValidation(entry, result)), 0600)
+	inventory, err := serviceExecutionDependencies(r)
+	if err != nil || inventory.Checked != 1 || len(inventory.Incompatible) != 1 || inventory.Incompatible[0].Object != receipt || checkExecutionInventory(inventory) == nil {
+		t.Fatal("changed compatibility was not reported and blocked", inventory, err)
 	}
 }

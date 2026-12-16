@@ -6,6 +6,9 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"strings"
+
+	"github.com/go-aie/teamx/agent"
 )
 
 // One startup observation validates protected paths while hashing the actual
@@ -60,12 +63,55 @@ func (f *Factory) verifyInstalledLibraries() ([]Artifact, string, error) {
 }
 
 func compatibilityDigest(c Config, baseline installedHost, paths []string) string {
+	return supervisorDigest(c, baseline, paths, supervisor)
+}
+
+// The Linux x64 Node 24.22.2 package was already pinned when d7b0ce7
+// extended the supervisor's allowlist to Node 26. Reconstruct only that
+// exact earlier script. Any other script change invalidates this equivalence.
+const node24LinuxSHA256 = "904a6d3484241d466989f9df9ba3aab822b1496191bdb28230eb491a55c32a52"
+
+func setCompatibility(id *agent.ExecutionIdentity, c Config, baseline installedHost, paths []string) {
+	id.CompatibilitySHA256 = compatibilityDigest(c, baseline, paths)
+	if c.Node.SHA256 != node24LinuxSHA256 {
+		return
+	}
+	old := strings.Replace(supervisor, "!['24.22.2', '26.13.1'].includes(process.versions.node)", "process.versions.node !== '24.22.2'", 1)
+	if digest([]byte(old)) == "77919e32bcbb0c38e185b3b2f712a50a8cb4d96a43280e377fd0b94a66298e78" {
+		id.EquivalentCompatibilitySHA256 = supervisorDigest(c, baseline, paths, old)
+	}
+}
+
+func supervisorDigest(c Config, baseline installedHost, paths []string, script string) string {
 	data, _ := json.Marshal(struct {
 		Domain, Version string
 		Programs        []Artifact
 		Supervisor      string
 		Baseline        any
 		Libraries       []string
-	}{"srt-session-compat-v1", Version, append([]Artifact{c.Node, c.Bwrap, c.Socat, c.Ripgrep, c.Runtime}, c.ReadOnly...), supervisor, baseline.System, paths})
+	}{"srt-session-compat-v1", Version, append([]Artifact{c.Node, c.Bwrap, c.Socat, c.Ripgrep, c.Runtime}, c.ReadOnly...), script, baseline.System, paths})
 	return digest(data)
+}
+
+// ProjectCompatibility predicts the Session fingerprint for a retained
+// descriptor under this binary. Never run programs named by Home metadata.
+// Startup still measures the physical release and every library.
+func ProjectCompatibility(c Config) (agent.ExecutionIdentity, error) {
+	var id agent.ExecutionIdentity
+	if c.SchemaVersion != 2 || len(c.HostLibraries) == 0 {
+		return id, errors.New("expected a managed SRT format 2 descriptor with host libraries")
+	}
+	host, err := currentHost()
+	if err != nil {
+		return id, err
+	}
+	paths := make([]string, len(c.HostLibraries))
+	for i, lib := range c.HostLibraries {
+		paths[i] = lib.Path
+	}
+	id.Kind, id.Version = "srt", Version
+	artifacts := append([]Artifact{c.Node, c.Bwrap, c.Socat, c.Ripgrep, c.Runtime}, c.ReadOnly...)
+	id.RuntimeSHA256 = runtimeDigest(append(artifacts, c.HostLibraries...))
+	setCompatibility(&id, c, host, paths)
+	return id, nil
 }

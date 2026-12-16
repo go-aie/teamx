@@ -39,6 +39,7 @@ func (s modelSessionSnapshot) clone() modelSessionSnapshot {
 	s.Runtime.ScriptSHA256 = append([]string(nil), s.Runtime.ScriptSHA256...)
 	if s.Runtime.Execution != nil {
 		execution := *s.Runtime.Execution
+		execution.EquivalentCompatibilitySHA256 = "" // Current measurement only, never part of a frozen target.
 		s.Runtime.Execution = &execution
 	}
 	return s

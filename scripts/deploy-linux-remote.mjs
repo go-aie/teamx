@@ -210,6 +210,8 @@ export async function deployRemote(request, runtime = { platform: process.platfo
     // Reapplying the already selected archive is a successful no-op: the
     // installer creates no backup, so do not enroll its reserved backup path.
     if (upgrade && fs.realpathSync(p.join(c.server_root, 'current')) === previousRelease) delete receipt.backup;
+    receipt.agent_acceptance = 'not_run';
+    console.log('Agent execution unverified. Check a new conversation, tool call and previous Session separately.');
     receipt.status = 'deployed';
     save();
     // A separate systemd service owns cleanup and its receipt. Deployment

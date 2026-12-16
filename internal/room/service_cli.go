@@ -37,6 +37,17 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 		return err
 	}
 	action := args[0]
+	if action == "__check-execution" && len(args) == 2 {
+		r, err := loadServiceRegistration(args[1])
+		if err != nil {
+			return err
+		}
+		if err := checkServiceExecutionReferences(r); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(stdout, "compatible")
+		return err
+	}
 	if action == "__run" {
 		return superviseService(args[1:], stdout, stderr)
 	}
@@ -54,7 +65,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 	execution := new(string)
 	executionCompatibility := new(bool)
 	if action == "inspect" {
-		flags.BoolVar(executionCompatibility, "execution-compatibility", false, "列出可执行旧身份依赖；只读且包含暂停／归档空间")
+		flags.BoolVar(executionCompatibility, "execution-compatibility", false, "按本程序检查 SRT 兼容性并列出不兼容引用；只读且包含暂停／归档空间")
 	}
 	initialConfigPath := new(string)
 	keepReleases, keepBackups := new(int), new(int)
@@ -491,7 +502,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 				return nil
 			}
 			if err := serviceOperationStep(stderr, "准备执行环境（服务继续运行）", func() error {
-				if err := checkServiceExecutionReferences(r); err != nil {
+				if err := checkUpgradeExecution(ctx, r, next); err != nil {
 					return err
 				}
 				applyNextExecution, err = prepareServiceExecution(r, next)
@@ -584,11 +595,12 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 			if err := checkServicePort(ctx, r, false); err != nil {
 				return err
 			}
-			selected = true // Configuration and release switching can partially succeed.
+
 			if err := serviceOperationStep(stderr, "配置执行环境并切换版本", func() error {
-				if err := checkServiceExecutionReferences(r); err != nil {
+				if err := checkUpgradeExecution(ctx, r, next); err != nil {
 					return err
 				}
+				selected = true // Configuration and release switching can partially succeed.
 				if err := applyNextExecution(); err != nil {
 					return err
 				}
@@ -622,8 +634,9 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 			}
 		}
 		status["backup"] = *backup
+		status["agent_acceptance"] = "not_run"
 		status["recovery_review"] = "Re-login and inspect model operations and member sessions; retry interrupted targets explicitly. No validation or platform action was replayed by the deployment command."
-		fmt.Fprintf(stderr, "TeamX 已完成%s并启动。备份：%s\n请重新登录网页，检查模型与原会话。\n", map[string]string{"upgrade": "升级", "restore": "恢复"}[action], *backup)
+		fmt.Fprintf(stderr, "TeamX %s后控制面已就绪。备份：%s\n尚未验收 Agent 执行。请用测试账号验证新私信回复及工具调用，并单独核对原会话续接与未决操作。\n", map[string]string{"upgrade": "升级", "restore": "恢复"}[action], *backup)
 		return writeJSON(stdout, status)
 	}
 	return ErrRequest

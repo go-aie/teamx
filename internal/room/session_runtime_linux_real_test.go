@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,10 +24,25 @@ import (
 // Explicit two-process acceptance in a disposable Linux filesystem. The outer
 // harness upgrades real system packages between before/after, never the host.
 func TestSessionRuntimeLinuxReal(t *testing.T) {
-	runSessionRuntimeLinuxReal(t, os.Getenv("TEAMX_SESSION_RUNTIME_S1_STAGE"), "/acceptance", "/opt/session-release")
+	runSessionRuntimeLinuxReal(t, os.Getenv("TEAMX_SESSION_RUNTIME_S1_STAGE"), "/acceptance", "/opt/session-release", false)
 }
 
-func runSessionRuntimeLinuxReal(t *testing.T, stage, root, release string) {
+// Use the same disposable Home and retained release across two test binaries.
+// The old program writes the receipt and Session. The candidate must open a
+// new conversation from that receipt and resume the old one independently.
+func TestSessionRuntimeLinuxUpgrade(t *testing.T) {
+	stage := os.Getenv("TEAMX_RUNTIME_UPGRADE_STAGE")
+	if stage == "" {
+		t.Skip("explicit cross-version acceptance required")
+	}
+	root, release := os.Getenv("TEAMX_RUNTIME_UPGRADE_ROOT"), os.Getenv("TEAMX_RUNTIME_UPGRADE_RELEASE")
+	if !filepath.IsAbs(root) || !filepath.IsAbs(release) || root == "/" {
+		t.Fatal("isolated absolute paths required")
+	}
+	runSessionRuntimeLinuxReal(t, stage, root, release, true)
+}
+
+func runSessionRuntimeLinuxReal(t *testing.T, stage, root, release string, packagedLauncher bool) {
 	if stage == "" {
 		t.Skip("explicit isolated Linux stage required")
 	}
@@ -77,7 +93,8 @@ func runSessionRuntimeLinuxReal(t *testing.T, stage, root, release string) {
 		}
 		return
 	}
-	if stage != "before" && stage != "after" {
+	upgrade := stage == "upgrade"
+	if stage != "before" && stage != "after" && !upgrade {
 		t.Fatal("unsupported stage")
 	}
 	report := map[string]any{"status": "failed", "stage": stage, "real_dsh": true, "real_model": true, "external_business_writes": 0, "uid": os.Geteuid()}
@@ -99,7 +116,7 @@ func runSessionRuntimeLinuxReal(t *testing.T, stage, root, release string) {
 	must(err)
 	var catalog modelCatalog
 	if stage == "before" {
-		if _, err := os.Stat(storePath); !os.IsNotExist(err) {
+		if _, err := os.Stat(storePath); !errors.Is(err, os.ErrNotExist) {
 			t.Fatal("fresh acceptance root required")
 		}
 		key, err := credentials.put(input.Key)
@@ -116,18 +133,22 @@ func runSessionRuntimeLinuxReal(t *testing.T, stage, root, release string) {
 	}
 	entry := catalog.Entries[0]
 	profile := dshProfile{BinaryPath: config.Node.Path, BinaryArgs: []string{release + "/runtime/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js"}, Workspace: root + "/workspace", Instructions: "This is an isolated private-memory acceptance. Do not use tools, read files, send messages or perform actions. Remember the private secret when supplied. Answer subsequent memory questions from private conversation history only."}
+	if packagedLauncher {
+		profile.BinaryPath, profile.BinaryArgs = release+"/bin/dsh", nil
+	}
 	must(os.MkdirAll(profile.Workspace, 0700))
 	key, err := credentials.get(entry.CredentialRef)
 	must(err)
-	if stage == "before" {
+	if stage == "before" || upgrade {
 		result, err := dsh.Probe(ctx, dsh.Options{Execution: execution, ExecutionBinding: binding, BinaryPath: profile.BinaryPath, BinaryArgs: profile.BinaryArgs, Model: entry.materialize(), Credential: key})
 		must(err)
 		if !result.Text || !result.ToolRoundTrip || !result.Cleanup {
 			t.Fatal("incomplete real probe")
 		}
-		receipt := probedModelValidation(entry, result)
-
-		must(saveModelValidation(credentials.dir, receipt))
+		// Never refresh the old receipt before exercising catalog resolution.
+		if stage == "before" {
+			must(saveModelValidation(credentials.dir, probedModelValidation(entry, result)))
+		}
 		report["probe_text_tool_cleanup"] = true
 	}
 	startup := startupConfig{path: root + "/home/config.toml", Models: &catalog}
@@ -178,7 +199,41 @@ func runSessionRuntimeLinuxReal(t *testing.T, stage, root, release string) {
 	}
 	var refBefore sessionReference
 	var frozenBefore []byte
-	if stage == "after" {
+	if upgrade {
+		if _, err := os.Stat(root + "/fresh"); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("fresh conversation directory required")
+		}
+		fresh := backend
+		fresh.recover = false
+		fresh.store = openTestStore(t, root+"/fresh")
+		freshState := historyRoom(0, "")
+		freshState.RoomInstance = "fresh-instance"
+		must(fresh.store.SaveRoom(freshState))
+		freshID := id
+		freshID.RoomIdentity = freshState.RoomIdentity
+		freshTarget, err := models.target(freshID, modelSelection{Mode: "default"}, 1, profile)
+		must(err)
+		fresh.model = &freshTarget
+		freshOpts := adapterOptions(fresh.store, freshID)
+		freshOpts.CLIPath = opts.CLIPath
+		previous := text
+		text = "Reply only FRESH_OK without tools."
+		s, err := fresh.OpenSession(ctx, freshOpts)
+		if s != nil {
+			defer s.Close(context.Background())
+		}
+		must(err)
+		must(s.Run(ctx, UnreadChanged{MemberIdentity: freshID}))
+		must(s.Close(ctx))
+		var diag backendDiagnostic
+		must(readSnapshot(filepath.Join(filepath.Dir(freshOpts.StatePath), "dsh-turn.json"), &diag, maxPrivateFileBytes))
+		if !strings.Contains(diag.Result.Text, "FRESH_OK") {
+			t.Fatal("new conversation did not answer")
+		}
+		report["fresh_conversation"] = true
+		text = previous
+	}
+	if stage == "after" || upgrade {
 		var exists bool
 		refBefore, exists, err = backend.reference(opts)
 		must(err)
@@ -187,7 +242,11 @@ func runSessionRuntimeLinuxReal(t *testing.T, stage, root, release string) {
 		}
 		frozenBefore, err = os.ReadFile(filepath.Join(filepath.Dir(opts.StatePath), fact.Generation+".model.json"))
 		must(err)
-		if target.Runtime.Execution.RuntimeSHA256 == fact.Runtime.Execution.RuntimeSHA256 || target.Runtime.Execution.CompatibilitySHA256 != fact.Runtime.Execution.CompatibilitySHA256 {
+		if upgrade {
+			if target.Runtime.Execution.RuntimeSHA256 == fact.Runtime.Execution.RuntimeSHA256 {
+				t.Fatal("upgrade did not exercise changed supervisor")
+			}
+		} else if target.Runtime.Execution.RuntimeSHA256 == fact.Runtime.Execution.RuntimeSHA256 || target.Runtime.Execution.CompatibilitySHA256 != fact.Runtime.Execution.CompatibilitySHA256 {
 			t.Fatal("real library update did not produce dual identity change")
 		}
 	}
@@ -235,7 +294,7 @@ func runSessionRuntimeLinuxReal(t *testing.T, stage, root, release string) {
 		return
 	}
 	if !strings.Contains(answer.Text, fact.Marker) || ref.Directory != fact.Generation || runtime.SessionID != fact.SessionID {
-		t.Fatal("original Session identity or private memory did not survive real host library update")
+		t.Fatal("original Session identity or private memory did not survive upgrade")
 	}
 	if runtime.Execution.RuntimeSHA256 != target.Runtime.Execution.RuntimeSHA256 || runtime.Execution.PolicySHA256 == "" {
 		t.Fatal("resumed backend did not record current actual execution")
@@ -258,7 +317,7 @@ func runSessionRuntimeLinuxReal(t *testing.T, stage, root, release string) {
 	if exists || !pending.Pending || pending.Directory != nextGeneration {
 		t.Fatal("rotation did not retain its authorized lazy target")
 	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(opts.StatePath), nextGeneration)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(filepath.Dir(opts.StatePath), nextGeneration)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("pending target started eagerly")
 	}
 	text = "Reply only NEW_GENERATION without tools."
@@ -297,7 +356,7 @@ func verifyPausedRuntimeGeneration(t *testing.T, ctx context.Context, store *Sto
 	if err == nil {
 		restored = &value
 		used = value.TurnNumber
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		must(err)
 	}
 	must(store.saveScheduling(memberScheduling{Version: schedulingVersion, MemberIdentity: id, Enabled: false, Used: used, SessionStartUsed: used, SessionGeneration: nextGeneration}))

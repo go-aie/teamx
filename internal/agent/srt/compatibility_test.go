@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+
+	"github.com/go-aie/teamx/agent"
 )
 
 func TestCompatibilityDigestAndPolicyPreserveLibraryBoundary(t *testing.T) {
@@ -40,5 +42,44 @@ func TestCompatibilityDigestAndPolicyPreserveLibraryBoundary(t *testing.T) {
 		if compatibilityDigest(next, h, p) == before {
 			t.Fatal("fixed identity change accepted")
 		}
+	}
+}
+
+func TestNode24SupervisorCompatibility(t *testing.T) {
+	c := Config{Node: Artifact{Path: "/release/node", SHA256: node24LinuxSHA256}}
+	measure := func() agent.ExecutionIdentity {
+		id := agent.ExecutionIdentity{Kind: "srt", Version: Version, RuntimeSHA256: digest([]byte("current"))}
+		setCompatibility(&id, c, installedHost{}, nil)
+		return id
+	}
+	actual := measure()
+	old := agent.ExecutionIdentity{Kind: "srt", Version: Version, RuntimeSHA256: digest([]byte("old")), CompatibilitySHA256: actual.EquivalentCompatibilitySHA256}
+	if old.CompatibilitySHA256 == actual.CompatibilitySHA256 || agent.CheckExecutionCompatibility(&actual, &old) != nil {
+		t.Fatal("retained Node 24 did not accept its previous supervisor")
+	}
+	b, err := json.Marshal(actual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved agent.ExecutionIdentity
+	if err := json.Unmarshal(b, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.EquivalentCompatibilitySHA256 != "" || agent.CheckExecutionCompatibility(&saved, &old) == nil || agent.CheckExecutionCompatibility(&old, &actual) == nil {
+		t.Fatal("a persisted or expected identity granted compatibility")
+	}
+	old.PolicySHA256 = digest([]byte("different policy"))
+	if agent.CheckExecutionCompatibility(&actual, &old) == nil {
+		t.Fatal("policy change accepted")
+	}
+	old.PolicySHA256 = ""
+	c.Node.Path = "/other/node"
+	changed := measure()
+	if agent.CheckExecutionCompatibility(&changed, &old) == nil {
+		t.Fatal("program path change accepted")
+	}
+	c.Node.SHA256 = digest([]byte("other node"))
+	if measure().EquivalentCompatibilitySHA256 != "" {
+		t.Fatal("unreviewed Node accepted")
 	}
 }

@@ -26,6 +26,8 @@ type serviceExecutionDependency struct {
 	RuntimeSHA256 string `json:"runtime_sha256"`
 }
 type serviceExecutionInventory struct {
+	Checked           int                          `json:"checked_identities"`
+	Incompatible      []serviceExecutionDependency `json:"incompatible_dependencies"`
 	Dependencies      []serviceExecutionDependency `json:"legacy_dependencies"`
 	Descriptors       []string                     `json:"descriptors"`
 	LegacyDescriptors []string                     `json:"legacy_descriptors"`
@@ -51,10 +53,15 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 		return filepath.Join(r.Home, rel), nil
 	}
 
-	inventory := serviceExecutionInventory{Dependencies: []serviceExecutionDependency{}, Descriptors: []string{}}
+	inventory := serviceExecutionInventory{Incompatible: []serviceExecutionDependency{}, Dependencies: []serviceExecutionDependency{}, Descriptors: []string{}}
 	if r.Execution != "srt" {
 		return inventory, nil
 	}
+	type reference struct {
+		dependency serviceExecutionDependency
+		identity   agent.ExecutionIdentity
+	}
+	references := make(map[string][]reference)
 	type home struct{ path, space, status string }
 	homes := []home{{r.Home, "deployment", "active"}}
 	var directory spaceDirectory
@@ -193,8 +200,12 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 						if err = descriptor(release); err != nil {
 							return err
 						}
+						dependency := serviceExecutionDependency{object, h.space, h.status, release, id.RuntimeSHA256}
 						if id.CompatibilitySHA256 == "" {
-							inventory.Dependencies = append(inventory.Dependencies, serviceExecutionDependency{object, h.space, h.status, release, id.RuntimeSHA256})
+							inventory.Dependencies = append(inventory.Dependencies, dependency)
+						} else if currentRelease == "" {
+							// A restore selects the backup's own executable, not this inspector.
+							references[release] = append(references[release], reference{dependency, id})
 						}
 					}
 				}
@@ -456,6 +467,7 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 	if len(inventory.Descriptors) > 128 {
 		return inventory, errors.New("too many required execution descriptors")
 	}
+	sort.Strings(inventory.Descriptors)
 	for _, name := range inventory.Descriptors {
 		info, err := os.Lstat(name)
 		if err != nil {
@@ -470,10 +482,27 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 		}
 		if c.SchemaVersion != 2 {
 			inventory.LegacyDescriptors = append(inventory.LegacyDescriptors, name)
+			continue
+		}
+		refs := references[strings.TrimSuffix(filepath.Base(name), ".json")]
+		if len(refs) == 0 {
+			continue
+		}
+		actual, err := srt.ProjectCompatibility(c)
+		if err != nil {
+			return inventory, err
+		}
+		for _, ref := range refs {
+			// Per-generation policy is checked on resume with the actual binding.
+			expected := ref.identity
+			expected.PolicySHA256 = ""
+			inventory.Checked++
+			if agent.CheckExecutionCompatibility(&actual, &expected) != nil {
+				inventory.Incompatible = append(inventory.Incompatible, ref.dependency)
+			}
 		}
 	}
 	sort.Strings(inventory.LegacyDescriptors)
-	sort.Strings(inventory.Descriptors)
 	sort.Slice(inventory.Dependencies, func(i, j int) bool {
 		a, b := inventory.Dependencies[i], inventory.Dependencies[j]
 		return a.Object+a.RuntimeSHA256 < b.Object+b.RuntimeSHA256

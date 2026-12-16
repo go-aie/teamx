@@ -27,7 +27,14 @@ const retries = patches.find(p => p.id === 'llm-pi-ai').config.providers.teamx.r
 const events = new Map(); let tool;
 apply({on:(name,fn)=>events.set(name,fn),provide:()=>{}}, config);
 const agent = {ctx:{tools:{restrict:({allow})=>assert.deepEqual(allow,[]),register:value=>{tool=value;},getAll:scope=>{assert.equal(scope,agent);return [{name:'teamx_probe'}];}}}};
-events.get('agent/created')({agent});
+const created = events.get('agent/created');
+created({agent});
+delete agent.ctx.tools.getAll;
+const visible = new Map([['teamx_probe', tool]]);
+agent.ctx.tools.view = scope => { assert.equal(scope, agent); return {visible}; };
+created({agent});
+visible.set('unexpected', {});
+assert.throws(() => created({agent}), /probe tool isolation failed/);
 let requests = 0;
 const request = () => events.get('agent/request')({agent},()=>{requests++;});
 // Each of the three required model requests may consume all provider retries.

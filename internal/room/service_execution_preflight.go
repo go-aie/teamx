@@ -5,7 +5,9 @@ package room
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 )
 
@@ -14,6 +16,10 @@ var errExecutionMaintenanceRequired = errors.New("unmigrated execution identitie
 func checkExecutionInventory(inventory serviceExecutionInventory) error {
 	if len(inventory.Dependencies) != 0 || len(inventory.LegacyDescriptors) != 0 {
 		return errExecutionMaintenanceRequired
+	}
+	if len(inventory.Incompatible) > 0 {
+		first := inventory.Incompatible[0]
+		return fmt.Errorf("SRT 执行环境不兼容，涉及 %d 条引用，首项 Space %s，版本 %s，文件 %q。请用目标版本 service inspect --execution-compatibility 查看完整清单，在隔离副本重新验证受影响的模型并单独核对旧 Session，保留原数据", len(inventory.Incompatible), first.Space, first.Release, first.Object)
 	}
 	return nil
 }
@@ -119,4 +125,21 @@ func selectServiceRestoreRelease(r serviceRegistration, release string) error {
 		return err
 	}
 	return writeServiceReleaseSelection(r.Root, release)
+}
+
+// The installed CLI can be older than the package. Ask the verified target
+// binary to compare its embedded supervisor while the caller owns maintenance.
+func checkUpgradeExecution(ctx context.Context, r serviceRegistration, next string) error {
+	if r.Execution != "srt" {
+		return nil
+	}
+	cmd := exec.CommandContext(ctx, filepath.Join(next, "bin/teamx"), "service", "__check-execution", r.Root)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("目标版本执行兼容性预检失败: %w: %s", err, out)
+	}
+	if string(out) != "compatible\n" {
+		return errors.New("目标版本未确认执行兼容性")
+	}
+	return nil
 }

@@ -294,7 +294,7 @@ func TestServiceUpgradeStopsBacksUpAndStartsSameInstallation(t *testing.T) {
 					t.Fatalf("managed upgrade failed: phases=%v err=%v\n%s", phases, err, stderr.String())
 				}
 				var status map[string]any
-				if err := json.Unmarshal(stdout.Bytes(), &status); err != nil || status["authenticated"] != true || status["ready"] != true {
+				if err := json.Unmarshal(stdout.Bytes(), &status); err != nil || status["authenticated"] != true || status["ready"] != true || status["agent_acceptance"] != "not_run" {
 					t.Fatalf("new service did not authenticate and recover: %s: %v", stdout.String(), err)
 				}
 			}

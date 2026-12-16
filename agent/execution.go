@@ -23,6 +23,9 @@ type ExecutionIdentity struct {
 	RuntimeSHA256       string `json:"runtime_sha256"`
 	CompatibilitySHA256 string `json:"compatibility_sha256,omitempty"`
 	PolicySHA256        string `json:"policy_sha256,omitempty"`
+	// Only a current measurement may attest an equivalent older fingerprint.
+	// Saved receipts and Session references never grant compatibility.
+	EquivalentCompatibilitySHA256 string `json:"-"`
 }
 
 // ExecutionRequest is an immutable process acquisition, independent of ACP.

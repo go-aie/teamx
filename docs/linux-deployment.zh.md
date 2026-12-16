@@ -215,7 +215,13 @@ sudo /usr/local/bin/teamx service upgrade --server-root /opt/teamx \
 
 受管执行描述仅接受格式 2，当前 Session 和 pending 目标使用已验证的兼容身份。升级准备不再拆分旧描述、加载旧摘要映射或补写模型收据；`--execution-baseline-backup` 参数已移除。新建会话、正常恢复和仅宿主库内容更新继续使用统一兼容判断，固定程序、库路径与权限检查保持。
 
-可先只读盘点：`teamx service inspect --server-root /opt/teamx --execution-compatibility`。`legacy_dependencies` 列出当前 Session／pending、仍可用旧收据和未决目标，`legacy_descriptors` 列出未迁移描述；暂停和可恢复归档 Space 同样计入，损坏或无法判定的数据阻断检查。升级在服务继续运行时检查，并在停服锁内再次确认，旧引用未清零时拒绝切换。
+使用受信任的**目标版本**运行 `teamx service inspect --server-root /opt/teamx --execution-compatibility`。首次采用这项检查时用新包安装器升级，旧 CLI 不含新的预检逻辑。检查涵盖模型目录正在使用的收据、当前 Session、pending 和未决目标，包括暂停及可恢复归档空间。
+
+- `checked_identities` 统计对照该程序内置 supervisor、当前宿主基线与保留描述检查的 SRT 引用数。同一成员可能有多条引用。
+- `incompatible_dependencies` 按空间、物理版本和文件定位冲突。升级前和停服锁内都由目标程序复核。目标程序无法确认兼容，或仍有冲突时，保留原版本选择。
+- `legacy_dependencies` 和 `legacy_descriptors` 列出缺少兼容身份的引用和未迁移的描述。损坏或无法判定的数据阻断检查。
+
+预检不启动模型。实际启动仍要核验程序和库、成员策略以及 ACP 身份。已核实的 Node 24.22.2 固定产物可识别仅扩展 Node 26 允许列表前的 supervisor 摘要，原收据和冻结快照不变。其他冲突先在隔离副本核对差异。有必要时通过模型管理重新验证对应模型，单独核对旧 Session 能否续接。无法续接时保留原版本和备份，结清未决操作，再由用户决定是否换代。不要手改摘要或批量清空会话。
 
 恢复会在停止现有服务和替换 Home 之前检查备份内容。版本 1、2、3 均按可执行引用判断，不能因备份格式较新就认为身份已经迁移。已退出执行路径的历史代和已准备收据的原 Result 仅作审计，不因此拒绝恢复；已迁移收据的执行投影及原验证事实关联继续核验。
 
@@ -225,7 +231,13 @@ sudo /usr/local/bin/teamx service upgrade --server-root /opt/teamx \
 
 旧的逐文件清单备份（版本 1）和包含完整程序的流式归档备份（版本 2）仍可校验和恢复，旧清单保留 512 MiB 有界读取上限。使用新包内安装器才能采用程序／数据分离备份；直接调用旧 CLI 仍使用旧版本逻辑。恢复继续要求相同实例、相同绝对路径，并保留恢复前数据及已有版本。
 
-升级后的检查包括：正确安装身份、原 User／Space／Room／成员身份、原模型收据与运行指纹、原 Session 能否恢复、有效浏览器会话、进行中操作状态，以及真实模型与所选平台。自然过期的登录会话应重新登录；控制面 ready 和归档 smoke 都不能替代这些业务检查。当前阶段尚未完成完整业务 Session 升级／故障恢复及备份还原验收。
+**升级或恢复后的验收**。服务命令及 Linux 部署回执用 `agent_acceptance: "not_run"` 标明尚未执行真实 Agent 验收。恢复选择备份携带的程序，恢复前只核验备份格式、关联和旧身份，不能用发起恢复的程序代替备份版本判断 supervisor。恢复后须用实际版本重新盘点，旧版缺少该能力时单独记录限制。
+
+1. 核对安装身份、原用户、空间、Room、成员与平台连接，确认控制面认证和浏览器登录。自然过期的登录会话重新登录。
+2. 在经授权的测试空间先用原模型记录发起新私信，验证真实回复。用独立无业务写入的探针验证文本、工具往返和清理。不要先更新旧收据掩盖问题。
+3. 续接升级前准备的测试会话，核对原 Session ID、私有记忆与冻结快照，检查暂停意图、未决操作及资源结清。单独记录各项结果，未验证项保持待验收。
+
+跨版本回归入口为 `internal/room` 的 `TestSessionRuntimeLinuxUpgrade`（Linux、`-tags=e2e`）。在隔离环境设置 `TEAMX_RUNTIME_UPGRADE_ROOT`、`TEAMX_RUNTIME_UPGRADE_RELEASE`，分别指向一次性验收目录和保留的物理 release。目录内私有 `input.json` 提供测试用 `Entry` 和 `Key`。使用同一测试夹具，按 `TEAMX_RUNTIME_UPGRADE_STAGE` 依次执行管理员 `descriptor`、旧程序普通账号 `before`、候选程序同账号 `upgrade`。普通账号须满足 SRT 运行条件并可读描述。该用例覆盖 supervisor 变更后的真实后端执行，不覆盖浏览器或整机备份还原。
 
 单独备份与原路径恢复：
 

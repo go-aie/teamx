@@ -162,10 +162,20 @@ func selectInstalledHost(c *installedContract, id, version, glibc string) error 
 	return fmt.Errorf("SRT host baseline is not in the release contract: %s %s, %s", id, version, glibc)
 }
 
-func checkInstalledHost(c *installedContract) ([]string, error) {
+func runHostTool(name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C"}
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func currentHost() (installedHost, error) {
+	var host installedHost
 	data, err := os.ReadFile("/etc/os-release")
 	if err != nil {
-		return nil, err
+		return host, err
 	}
 	values := map[string]string{}
 	for _, line := range strings.Split(string(data), "\n") {
@@ -173,19 +183,21 @@ func checkInstalledHost(c *installedContract) ([]string, error) {
 			values[key] = strings.Trim(value, `"`)
 		}
 	}
-	run := func(name string, args ...string) (string, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, name, args...)
-		cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C"}
-		out, err := cmd.CombinedOutput()
-		return string(out), err
-	}
-	glibc, err := run("/usr/bin/getconf", "GNU_LIBC_VERSION")
+	glibc, err := runHostTool("/usr/bin/getconf", "GNU_LIBC_VERSION")
 	if err != nil {
-		return nil, errors.New("SRT host glibc version unavailable")
+		return host, errors.New("SRT host glibc version unavailable")
 	}
-	if err := selectInstalledHost(c, values["ID"], values["VERSION_ID"], strings.TrimSpace(glibc)); err != nil {
+
+	host.System.ID, host.System.Version, host.System.Glibc = values["ID"], values["VERSION_ID"], strings.TrimSpace(glibc)
+	return host, nil
+}
+
+func checkInstalledHost(c *installedContract) ([]string, error) {
+	host, err := currentHost()
+	if err != nil {
+		return nil, err
+	}
+	if err := selectInstalledHost(c, host.System.ID, host.System.Version, host.System.Glibc); err != nil {
 		return nil, err
 	}
 	var libraries, binaries []string
@@ -210,7 +222,7 @@ func checkInstalledHost(c *installedContract) ([]string, error) {
 	}
 	binaries = append(binaries, c.node)
 	for _, binary := range binaries {
-		out, err := run("/usr/bin/ldd", binary)
+		out, err := runHostTool("/usr/bin/ldd", binary)
 		if err != nil || strings.Contains(out, "not found") {
 			return nil, errors.New("SRT host dynamic library closure missing: " + binary)
 		}
@@ -237,7 +249,7 @@ func checkInstalledHost(c *installedContract) ([]string, error) {
 		}
 	}
 	for i, tool := range c.Tools {
-		if out, err := run(binaries[i], tool.Args...); err != nil || !strings.Contains(out, tool.Version) {
+		if out, err := runHostTool(binaries[i], tool.Args...); err != nil || !strings.Contains(out, tool.Version) {
 			return nil, errors.New("SRT host helper version mismatch: " + tool.Path)
 		}
 	}

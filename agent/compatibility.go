@@ -32,7 +32,7 @@ func CheckExecutionCompatibility(actual, expected *ExecutionIdentity) error {
 	}
 	// Two supplied compatibility identities cannot fall back to the full digest.
 	if a.CompatibilitySHA256 != "" && e.CompatibilitySHA256 != "" {
-		if a.CompatibilitySHA256 != e.CompatibilitySHA256 {
+		if a.CompatibilitySHA256 != e.CompatibilitySHA256 && a.EquivalentCompatibilitySHA256 != e.CompatibilitySHA256 {
 			return errors.New("execution compatibility changed")
 		}
 		return nil

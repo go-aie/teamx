@@ -230,6 +230,7 @@ test('remote installer automatically selects install then upgrade and preserves 
   fs.mkdirSync(f.config.home);fs.writeFileSync(p.join(f.config.home,'identity'),'original identity');
   const upgrade=f.request('upgrade');
   const second=await deployRemote(upgrade,runtime);assert.equal(second.action,'upgrade');assert.equal(second.status,'deployed');
+  assert.equal(second.agent_acceptance,'not_run');
   const nextArgs=fs.readFileSync(p.join(upgrade.job,'installer-args'),'utf8').split('\0');
   for(const flag of ['--home','--user','--execution','--deployment-config','--srt-endpoint'])assert.ok(!nextArgs.includes(flag));
   assert.ok(nextArgs.includes('--upgrade'));assert.ok(nextArgs.includes('--backup-dir'));

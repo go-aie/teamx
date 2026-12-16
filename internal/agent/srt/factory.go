@@ -292,7 +292,7 @@ func (f *Factory) verifyRuntime() (agent.ExecutionIdentity, error) {
 			paths[i] = library.Path
 		}
 		id.RuntimeSHA256 = runtimeDigest(artifacts)
-		id.CompatibilitySHA256 = compatibilityDigest(c, baseline, paths)
+		setCompatibility(&id, c, baseline, paths)
 		return id, nil
 	}
 	return f.verifyPinnedRuntime()

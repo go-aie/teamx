@@ -20,7 +20,11 @@ export function apply(ctx, config) {
         return config.receipt;
       },
     });
-    const names = agent.ctx.tools.getAll(agent).map(tool => tool.name);
+    // Retained DSH 0.2.2 releases expose the scoped visible map.
+    const tools = agent.ctx.tools;
+    const names = typeof tools.getAll === 'function'
+      ? tools.getAll(agent).map(tool => tool.name)
+      : [...tools.view(agent).visible.keys()];
     if (names.length !== 1 || names[0] !== 'teamx_probe') throw new Error('probe tool isolation failed');
   });
   ctx.on('agent/request', (_event, next) => {
