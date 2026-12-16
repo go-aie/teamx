@@ -41,6 +41,9 @@ func selectionQuery(req platformSelectionRequest, human bool) platformSelectionR
 func TestPlatformSelectionDraftConflictAndImmutableReceipt(t *testing.T) {
 	m, _, req := selectionFixture(t)
 	first := selectionCall(t, m, "start", req, false)
+	if first.NextStep != "" {
+		t.Fatal("unsubscribed card promised Inbox delivery", first.NextStep)
+	}
 	replay := selectionCall(t, m, "start", req, false)
 	if !reflect.DeepEqual(replay, first) {
 		t.Fatal("start changed receipt")

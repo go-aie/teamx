@@ -207,7 +207,7 @@ func runPlatformConnectClient(ctx context.Context, args []string, stdout, stderr
 	if action != "wait" {
 		var op platformConnectOperation
 		if err := client.request(ctx, path, req, &op); err != nil {
-			return fmt.Errorf("operation_id=%s source_seq=%d; query status before retry: %w", req.OperationID, req.SourceSeq, err)
+			return fmt.Errorf("operation_id=%s source_seq=%d: %w; if the outcome is uncertain, query status before retry", req.OperationID, req.SourceSeq, err)
 		}
 		return writeJSON(stdout, op)
 	}

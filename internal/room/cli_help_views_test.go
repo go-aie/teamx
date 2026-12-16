@@ -140,6 +140,7 @@ func TestScopedHelpDoesNotAccessServiceOrCredentials(t *testing.T) {
 		{"platforms selection update", "--version", "--result-version"},
 		{"platforms selection wait", "--timeout", "--chat-id"},
 		{"platforms selection cancel", "--version", "--chat-id"},
+		{"platforms selection cancel", "human explicitly requests", "--chat-id"},
 		{"platforms selection notify", "--mode", "--chat-id"},
 		{"platforms selection acknowledge", "result_version", "--chat-id"},
 		{"calendar", "claim", "human_source"},

@@ -59,6 +59,7 @@ type platformSelectionRequest struct {
 	PageToken     string                  `json:"page_token,omitempty"`
 }
 type platformSelectionView struct {
+	NextStep       string                      `json:"next_step,omitempty"`
 	Application    *selectionApplicationView   `json:"application,omitempty"`
 	SourceAuthor   Author                      `json:"source_author"`
 	WorkspaceOffer *notificationWorkspaceOffer `json:"workspace_offer,omitempty"`
@@ -533,7 +534,12 @@ func (m *roomManager) servePlatformSelection(w http.ResponseWriter, r *http.Requ
 				if action != "status" {
 					m.wakeConnectNotificationsLocked()
 				}
-				result, err = m.selectionViewLocked(s)
+				var view platformSelectionView
+				view, err = m.selectionViewLocked(s)
+				if action == "start" && view.Continuation.State == "waiting_result" {
+					view.NextStep = "The card is waiting for the user. End this turn and leave it open. Resume when the result arrives in the Inbox."
+				}
+				result = view
 			}
 		}
 	}

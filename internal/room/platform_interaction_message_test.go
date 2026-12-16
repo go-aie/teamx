@@ -35,7 +35,7 @@ func TestPlatformSelectionGuidanceCreationReplayAndRecovery(t *testing.T) {
 			}
 			before, _ := svc.store.LoadRoom()
 			first := run(args)
-			if first.Message != message || first.Continuation.Mode != "inbox" {
+			if first.Message != message || first.Continuation.Mode != "inbox" || !strings.Contains(first.NextStep, "End this turn") {
 				t.Fatal(first)
 			}
 			if replay := run(args); !reflect.DeepEqual(first, replay) {
@@ -57,7 +57,7 @@ func TestPlatformSelectionGuidanceCreationReplayAndRecovery(t *testing.T) {
 			var list struct {
 				Selections []platformSelectionView `json:"selections"`
 			}
-			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Selections) != 1 || list.Selections[0].Message != message {
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Selections) != 1 || list.Selections[0].Message != message || list.Selections[0].NextStep != "" {
 				t.Fatal("browser projection lost guidance", w.Code, w.Body.String())
 			}
 			after, _ := svc.store.LoadRoom()
@@ -68,6 +68,9 @@ func TestPlatformSelectionGuidanceCreationReplayAndRecovery(t *testing.T) {
 			done := selectionCall(t, m, "cancel", human, true)
 			if done.Message != message {
 				t.Fatal("terminal receipt lost guidance")
+			}
+			if replay := run(args); replay.Status != "cancelled" || replay.NextStep != "" {
+				t.Fatal("terminal replay should not ask the Agent to wait", replay)
 			}
 			if err := m.close(); err != nil {
 				t.Fatal(err)
@@ -80,6 +83,32 @@ func TestPlatformSelectionGuidanceCreationReplayAndRecovery(t *testing.T) {
 				t.Fatal("restart lost original guidance", restored)
 			}
 		})
+	}
+}
+
+func TestPlatformConnectUnsupportedProvider(t *testing.T) {
+	m, svc, member, req := connectFixtureWithSource(t, true, "帮我接入 Scion")
+	client, endpoint := toolPipeServer(t, m)
+	env := cliToolEnv(endpoint, svc, member)
+	for _, provider := range []string{"scion", "unselected"} {
+		args := []string{"connect", "start", "--provider", provider, "--name", "Scion", "--operation-id", req.OperationID, "--source-seq", strconv.FormatUint(req.SourceSeq, 10), "--notify", "inbox"}
+		var out bytes.Buffer
+		err := runPlatformConnectWithClient(t.Context(), args, &out, &out, env, client)
+		if err == nil {
+			t.Fatal("unexpected connection", out.String())
+		}
+		if provider == "scion" {
+			for _, want := range []string{"unsupported_operation", "outcome=not_applied", "platforms skill --provider scion --topic configuration"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("missing %q in %v", want, err)
+				}
+			}
+		} else if !strings.Contains(err.Error(), "unavailable in this build") || strings.Contains(err.Error(), "platforms skill --provider") {
+			t.Fatal("unselected provider advertised a workflow", err)
+		}
+	}
+	if w := managerHTTP(m, "/v1/platforms/connect/status", connectObservation(req)); w.Code != 404 {
+		t.Fatal("rejected request left a connection operation", w.Code, w.Body.String())
 	}
 }
 

@@ -7,7 +7,7 @@ import (
 )
 
 const platformConnectHelp = `Usage: teamx platforms COMMAND [--help]
-  skill [--topic notifications|tools|selection]  Read the requested setup workflow (omit topic for complete guidance)
+  skill [--provider PROVIDER] [--topic configuration|notifications|tools|selection]  Read the requested setup workflow (omit topic for complete guidance)
   list                        Find existing connections and application compatibility
   connect                     Connect or repair an account (connect --help)
   selection                   Show a selected provider's account/group/project/repository/filter card (--help)
@@ -117,7 +117,7 @@ var platformSelectionCommandHelps = map[string]referenceCommandHelp{
 		"Replace an existing draft when the human explicitly asks for an Agent edit.",
 		"--version: observed draft version. --chat-id repeats the complete selected group list; --event-type repeats project activity filters (empty clears). Other fields replace the corresponding draft choice.",
 		"Updated draft/version; output is JSON.", "teamx platforms selection update --operation-id ID --version V --chat-id VERIFIED_CHAT_ID",
-		"Requires current bound member identity. Human and Agent edits share compare-and-swap versions; never silently refresh a stale draft. Initial start input is immutable and submitted results cannot change. Use verified IDs on the exact account; projects require native ID and exact path. Updating a draft grants no authority and does not submit/configure it. Normal card display needs no update call.",
+		"Requires current bound member identity. Edit only when the human explicitly requests it. Human and Agent edits share compare-and-swap versions; never silently refresh a stale draft. Initial start input is immutable and submitted results cannot change. Use verified IDs on the exact account; projects require native ID and exact path. Updating a draft grants no authority and does not submit/configure it. Normal card display needs no update call.",
 	},
 	"wait": {
 		"platforms selection wait --operation-id ID [--timeout 20s]", "Explicit bounded wait for an existing card result.", "--operation-id: original selection; --timeout: 0 to 2m (default 20s).", "pending and the last observed selection, if available; output is JSON.",
@@ -125,7 +125,7 @@ var platformSelectionCommandHelps = map[string]referenceCommandHelp{
 	},
 	"cancel": {
 		"platforms selection cancel --operation-id ID --version V", "Cancel an exact observed selection draft.", "--operation-id: original selection; --version: observed draft version.", "Selection status; output is JSON.",
-		"teamx platforms selection cancel --operation-id ID --version V", "Requires current bound member identity. Cancellation applies no settings. A submitted result is immutable; do not substitute a newer draft version after a conflict.",
+		"teamx platforms selection cancel --operation-id ID --version V", "Cancel only when the human explicitly requests it. Leave a waiting card open for the human. Requires current bound member identity. Cancellation applies no settings. A submitted result is immutable; do not substitute a newer draft version after a conflict.",
 	},
 	"notify": {
 		"platforms selection notify --operation-id ID --mode inbox|none", "Change delivery for the original selection result.", "--operation-id: original selection; --mode: inbox or none.", "Continuation delivery state; output is JSON.",

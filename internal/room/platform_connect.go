@@ -97,13 +97,25 @@ func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platfo
 	if !validInteractionMessage(req.Message) {
 		return op, ErrRequest
 	}
-	if req.Input == nil || !tool.OpaqueID(req.OperationID) || req.SourceSeq == 0 || (m.platformCatalog.ProfileAuthorization(req.Input.Provider) == nil && m.sourceConnectionApplication(req.Input.Provider) == nil && m.connectionProviders[req.Input.Provider].Authorization == nil) || (connectIntent(*req.Input) != "authorize" && !validText(req.Input.Name)) || len(req.Input.Name) > 128 {
+	if req.Input == nil || !tool.OpaqueID(req.OperationID) || req.SourceSeq == 0 || (connectIntent(*req.Input) != "authorize" && !validText(req.Input.Name)) || len(req.Input.Name) > 128 {
 		return op, ErrRequest
 	}
-	if req.Input.Notifications != nil && m.connectionProviders[req.Input.Provider].Authorization == nil {
-		return op, ErrRequest
+	provider := req.Input.Provider
+	if m.connectionProviders[provider].Authorization == nil && m.platformCatalog.ProfileAuthorization(provider) == nil && m.sourceConnectionApplication(provider) == nil {
+		if provider == "" {
+			return op, invalidField("provider", "specify a provider from teamx platforms list")
+		}
+		if !m.platformEnabled(provider) {
+			return op, invalidField("provider", "provider is unavailable in this build")
+		}
+		hint := "Use teamx platforms list to check available capabilities."
+		if _, ok := m.platformCatalog.PlatformGuidance(provider); ok {
+			hint = "Read teamx platforms skill --provider " + provider + " --topic configuration for this platform's setup workflow."
+		}
+		return op, &requestDiagnostic{cause: ErrRequest, Field: "provider", Reason: "unsupported_operation", Outcome: "not_applied",
+			Message: provider + " does not support this platforms connect command. This request created no operation.", Hint: hint}
 	}
-	if req.Input.OnlyPlatform && m.connectionProviders[req.Input.Provider].Authorization == nil {
+	if (req.Input.Notifications != nil || req.Input.OnlyPlatform) && m.connectionProviders[provider].Authorization == nil {
 		return op, ErrRequest
 	}
 	if connectIntent(*req.Input) == "authorize" && !m.validConnectInput(*req.Input) {
