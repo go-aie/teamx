@@ -252,3 +252,15 @@ func (c *modelController) checkTargetRuntime(ctx context.Context, target modelSe
 	}
 	return nil
 }
+
+// A previous build tried to restore an unfrozen target before its first
+// launch. Only retry that exact failed Open on the same pending generation.
+// The scheduler still checks user intent, work identity and delivery gates.
+func missingPendingModelFailure(opts SessionOptions, ref sessionReference, t *TurnRecord) bool {
+	if t == nil || t.WorkID == "" || t.Status != "failed" || t.StopIntent != stopIntentNone || t.WorkGeneration != ref.Directory || !ref.Pending || ref.ManagedModel {
+		return false
+	}
+	path := filepath.Join(filepath.Dir(opts.StatePath), ref.Directory+".model.json")
+	_, err := readModelSessionSnapshot(path, opts.MemberIdentity, ref.Directory)
+	return errors.Is(err, os.ErrNotExist) && t.Error == dshFailure(err).Error()
+}

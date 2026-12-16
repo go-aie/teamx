@@ -117,7 +117,10 @@ func (s *inputSession) receiveGroupBodies(ctx context.Context, group string, dig
 		}
 		calls = append(calls, call)
 	}
-	// Verify the whole group before any native confirmation can commit.
+	// Once the entire proof is verified, a disconnected HTTP waiter must
+	// not interrupt settlement. receiveCall still checks the original turn,
+	// access and shutdown gates and joins the admitted read.
+	ctx = context.WithoutCancel(ctx)
 	for _, call := range calls {
 		if err = s.receiveCall(ctx, call); err != nil {
 			return err

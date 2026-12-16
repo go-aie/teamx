@@ -23,9 +23,25 @@ func (b dshBackend) sessionModel(opts SessionOptions, ref sessionReference) (dsh
 	if err == nil {
 		return frozen, true, nil
 	}
-	if b.model == nil && !ref.ManagedModel && errors.Is(err, os.ErrNotExist) {
+	if ref.ManagedModel || !errors.Is(err, os.ErrNotExist) {
+		return b, false, err
+	}
+	if b.model == nil {
 		return b, false, nil
 	}
+	// Offline rotation reconciliation has no model catalog. Only a never-
+	// launched target without a frozen selection may use first-open rules.
+	if !ref.Pending || b.recover || b.model.Legacy || b.models == nil {
+		return b, false, err
+	}
+	rotation, loadErr := b.store.loadRotation(opts.MemberIdentity)
+	if loadErr != nil {
+		return b, false, loadErr
+	}
+	if rotation == nil || rotation.Phase != "completed" || rotation.To != ref.Directory || rotation.ModelTarget != nil {
+		return b, false, err
+	}
+	b, err = b.latestModelSelection(opts)
 	return b, false, err
 }
 

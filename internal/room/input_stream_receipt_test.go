@@ -36,10 +36,19 @@ func TestInputReceiptFailureDiagnosticClearsAfterVerifiedRetry(t *testing.T) {
 	if h.list(t).Members[0].ReadThrough != 0 {
 		t.Fatal("failed proof consumed input")
 	}
-	if err = s.receiveGroupBodies(h.ctx, "receipt-call", []string{digest}); err != nil {
+	// Disconnect the HTTP waiter at the first execution check following
+	// proof verification. The execution itself is still live.
+	waiter, cancel := context.WithCancel(h.ctx)
+	defer cancel()
+	validate := s.validate
+	s.validate = func(ctx context.Context) error {
+		cancel()
+		return validate(ctx)
+	}
+	if err = s.receiveGroupBodies(waiter, "receipt-call", []string{digest}); err != nil {
 		t.Fatal(err)
 	}
-	if err = inbox.confirmationError(); err != nil || h.list(t).Members[0].ReadThrough != 1 {
+	if err = inbox.confirmationError(); waiter.Err() == nil || err != nil || h.list(t).Members[0].ReadThrough != 1 {
 		t.Fatal("verified retry did not clear the diagnostic", err)
 	}
 }

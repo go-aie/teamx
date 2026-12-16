@@ -12,18 +12,19 @@ import (
 )
 
 type recoveredMember struct {
-	automatic     bool
-	id            MemberIdentity
-	state         *AgentSnapshot
-	resume        bool
-	recovery      bool
-	notice        string
-	blocked       string
-	backendResume bool
-	runtimeResume bool
-	contextReset  bool
-	used          uint64
-	limit         uint64
+	automatic      bool
+	id             MemberIdentity
+	state          *AgentSnapshot
+	resume         bool
+	recovery       bool
+	notice         string
+	blocked        string
+	backendResume  bool
+	runtimeResume  bool
+	contextReset   bool
+	retryFreshOpen bool
+	used           uint64
+	limit          uint64
 }
 
 // Validate all current members before spawning any of them. The Room table is
@@ -95,6 +96,9 @@ func (s *service) loadMembers(state RoomSnapshot) error {
 		}
 		if backend.reference.Pending && backend.blocked == "" {
 			recovered.contextReset = rotation != nil && rotation.Phase == "completed" || s.workspaceOperationID != "" && backend.reference.Directory == sessionGenerationForOperation(s.workspaceOperationID)
+			if recovered.contextReset && rotationReady && rotation != nil && rotation.ModelTarget == nil && !backend.reference.ManagedModel {
+				recovered.retryFreshOpen = missingPendingModelFailure(opts, backend.reference, agent.Turn)
+			}
 			recovered.notice = "explicit rotation committed; private context reset; fresh Session will open on explicit run"
 			if recovered.contextReset {
 				recovered.notice = "rotation completed; private context reset; fresh Session will open lazily for new work"
@@ -180,7 +184,7 @@ func (s *service) newMember(id MemberIdentity, runner RunnerConfig, restored *Ag
 		member.ClaimInputRecovery = func(ctx context.Context) error { return s.claimInputRecovery(ctx, id) }
 		for _, recovered := range s.recovered {
 			if recovered.id == id {
-				member.ResumeContinuation = recovered.resume && recovered.backendResume
+				member.ResumeContinuation = recovered.retryFreshOpen || recovered.resume && recovered.backendResume
 				// A saved collaboration pause disables automatic scheduling, but must
 				// not discard an independently verified continuation capability. The
 				// Assignment ownership and original input gates still precede enable.

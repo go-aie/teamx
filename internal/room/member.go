@@ -269,6 +269,8 @@ func (m *MemberAgent) status() MemberStatus {
 				v.State = "running"
 			} else if m.userStop != nil && m.userStop.WorkID == v.WorkID {
 				v.State, v.Reason = "blocked", "waiting_for_stop_settlement"
+			} else if m.awaitingReceiptRecovery(v) {
+				result.Status = "recovering"
 			} else if m.state.Turn != nil && m.state.Turn.EndKind == "" && !m.continuationReady(v) && !m.canRecoverSession() && (m.state.Turn.Status == "failed" || m.state.Turn.Status == "interrupted") {
 				v.State, v.Reason = "blocked", m.state.Turn.Error
 			} else if m.inputStatus != nil && m.inputStatus.Blocked != "" {
@@ -1128,6 +1130,9 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 		_ = m.persistScheduling(m.enabled, m.turnsUsed)
 		m.releaseTurn()
 		return
+	}
+	if continuation != nil && pendingInputDelivery(m.lastError) {
+		m.lastError = ""
 	}
 	m.session = nil
 	m.ResumeContinuation = false

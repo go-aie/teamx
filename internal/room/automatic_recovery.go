@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net"
 	"time"
+
+	"github.com/go-aie/teamx/internal/inputstream"
 )
 
 // Retry metadata belongs to scheduling, independently of a private Session.
@@ -122,7 +124,7 @@ func (s *service) requestMemberRecovery(ctx context.Context, id MemberIdentity, 
 func (s *service) checkSessionRecovery(id MemberIdentity) error {
 	if s.unifiedInputs {
 		if p := s.store.continuationInputHandle(id); p != nil && p.continuation.Load() != nil {
-			if err := p.run(context.Background(), "work_context", func(context.Context) error {
+			err := p.run(context.Background(), "work_context", func(context.Context) error {
 				p.store.mu.Lock()
 				defer p.store.mu.Unlock()
 				v, err := p.loadContinuationLocked()
@@ -130,7 +132,11 @@ func (s *service) checkSessionRecovery(id MemberIdentity) error {
 					return err
 				}
 				return p.continuationBarrierLocked(v)
-			}); err != nil {
+			})
+			if errors.Is(err, inputstream.ErrBusy) {
+				err = p.run(context.Background(), "recover_receipt", p.recoverInputReceipt)
+			}
+			if err != nil {
 				return fmt.Errorf("input work delivery requires settlement: %w", err)
 			}
 		}
@@ -147,6 +153,9 @@ func (s *service) checkSessionRecovery(id MemberIdentity) error {
 func (s *Store) checkRecoveryBusiness(id MemberIdentity) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.checkRecoveryBusinessLocked(id)
+}
+func (s *Store) checkRecoveryBusinessLocked(id MemberIdentity) error {
 	read, exists, err := s.recoveryReadLocked(id)
 	if err != nil || !exists {
 		return err

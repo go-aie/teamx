@@ -70,6 +70,9 @@ func executionNotice(s MemberStatus) *ExecutionNotice {
 		}
 		return &ExecutionNotice{Code: "session_recovering", Message: message}
 	}
+	if pendingInputDelivery(s.Error) {
+		return &ExecutionNotice{Code: "input_delivery_unconfirmed", Message: "上一回合的输入交付尚未核实，已保留输入并暂停续办。请查看诊断详情，单独启用无法补齐交付记录。"}
+	}
 	if r := s.SessionRecovery; r != nil && r.Blocked && !s.SessionResetRequired {
 		return &ExecutionNotice{Code: "recovery_check_failed", Message: "助理恢复检查未通过，已保留对话和任务记录。请查看诊断详情。"}
 	}
@@ -115,4 +118,19 @@ func executionNotice(s MemberStatus) *ExecutionNotice {
 		code, message = "session_unavailable", "助理暂时无法恢复。对话和任务记录已保留，可查看诊断详情。"
 	}
 	return &ExecutionNotice{Code: code, Message: message}
+}
+
+// A retained turn diagnostic alone does not describe current admission.
+func pendingInputDelivery(diagnostic string) bool {
+	return strings.Contains(diagnostic, "input work delivery requires settlement: input_page_pending")
+}
+
+// A completed recovery rotation can precede the original work's retry
+// deadline. Do not show its historical failure as a new admission error.
+func (m *MemberAgent) awaitingReceiptRecovery(v *workContinuationView) bool {
+	t := m.state.Turn
+	return t != nil && t.Status == "failed" && t.WorkID == v.WorkID && workExecution(t) == v.Execution &&
+		strings.Contains(t.Error, "input result receipt confirmation failed") && m.continuationRotated(v) &&
+		v.State != "blocked" && m.enabled && !m.paused && !m.fault && m.ModelGate == "" && m.BackendBlocked == "" &&
+		m.lastError == "" && (m.inputStatus == nil || m.inputStatus.Blocked == "") && (m.sessionRecovery == nil || !m.sessionRecovery.Blocked)
 }

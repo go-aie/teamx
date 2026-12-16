@@ -63,38 +63,7 @@ func TestRuntimeInspectionPendingOpenEnableUsesValidatedLauncher(t *testing.T) {
 	var oldPath string
 	f := continuationSchedulerWith(t, func(f *continuationSchedulerFixture, m *MemberAgent, b *dshBackend) {
 		continuationRecoveryConfig(f, m, b)
-		credentials, err := newModelCredentials(t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
-		old := testModelTarget(t, f.id, credentials)
-		old.Generation = sessionGenerationForOperation("12345678901234567890123456789012")
-		old.Profile.BinaryPath = "/old-development-runtime"
-		fresh := old.Profile
-		fresh.BinaryPath = os.Args[0]
-		entry := modelTestEntry("B")
-		entry.CredentialRef = old.CredentialRef
-		result, _ := successfulModelProbe(t.Context(), dsh.Options{BinaryPath: fresh.BinaryPath})
-		e := &modelExecution{Credentials: credentials, Catalog: modelCatalog{SchemaVersion: 1, Version: 1, Default: "B", Entries: []modelEntry{entry}},
-			Validations: map[string]modelValidation{"B": probedModelValidation(entry, result)}}
-		if err := e.prepareRuntimes(t.Context(), []dshProfile{fresh}, nil, agent.ExecutionBinding{}, func(ctx context.Context, o dsh.Options) (dsh.RuntimeIdentity, error) {
-			r, err := successfulModelProbe(ctx, o)
-			return r.Identity, err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		runtime := &teamRuntime{ManagedModels: true}
-		runtime.DSH.BinaryPath = fresh.BinaryPath
-		state, err := f.h.store.LoadRoom()
-		if err != nil {
-			t.Fatal(err)
-		}
-		saved := managedRoomConfig{Version: managedConfigVersion, RoomIdentity: f.id.RoomIdentity, Runtime: runtime,
-			Members: []managedMember{{MemberState: state.Members[0], ModelSelection: &modelSelection{Mode: "default"}, ModelSelectionVersion: 1}}}
-		if err := writeServiceJSON(filepath.Join(f.h.store.dir, "room-config.json"), saved); err != nil {
-			t.Fatal(err)
-		}
-		b.model, b.models, b.credentials, b.profile = &old, e, credentials, old.Profile
+		old := configureValidatedRotation(t, f.h.store, f.id, b)
 		b.factory = inspectionRecoveryFactory{defaultBackendFactory, b.open}
 		b.open = nil // Exercise the real PrepareOpen runtime probe, before ACP opens.
 		ref := sessionReference{Version: 1, MemberIdentity: f.id, Directory: old.Generation, Pending: true, ManagedModel: true}
@@ -265,5 +234,92 @@ func TestNewSessionSelectionUsesRoomLauncherAndPreservesFrozenSnapshot(t *testin
 	}
 	if _, err := b.latestModelSelection(opts); !errors.Is(err, errModelExecutionUnavailable) {
 		t.Fatal("unverified launcher accepted", err)
+	}
+}
+
+func configureValidatedRotation(t *testing.T, store *Store, id MemberIdentity, b *dshBackend) modelSessionSnapshot {
+	t.Helper()
+	credentials, err := newModelCredentials(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := testModelTarget(t, id, credentials)
+	old.Generation = sessionGenerationForOperation("12345678901234567890123456789012")
+	old.Profile.BinaryPath = "/old-development-runtime"
+	fresh := old.Profile
+	fresh.BinaryPath = os.Args[0]
+	entry := modelTestEntry("B")
+	entry.CredentialRef = old.CredentialRef
+	result, _ := successfulModelProbe(t.Context(), dsh.Options{BinaryPath: fresh.BinaryPath})
+	e := &modelExecution{Credentials: credentials, Catalog: modelCatalog{SchemaVersion: 1, Version: 1, Default: "B", Entries: []modelEntry{entry}},
+		Validations: map[string]modelValidation{"B": probedModelValidation(entry, result)}}
+	if err := e.prepareRuntimes(t.Context(), []dshProfile{fresh}, nil, agent.ExecutionBinding{}, func(ctx context.Context, o dsh.Options) (dsh.RuntimeIdentity, error) {
+		r, err := successfulModelProbe(ctx, o)
+		return r.Identity, err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &teamRuntime{ManagedModels: true}
+	runtime.DSH.BinaryPath = fresh.BinaryPath
+	state, err := store.LoadRoom()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := managedRoomConfig{Version: managedConfigVersion, RoomIdentity: id.RoomIdentity, Runtime: runtime,
+		Members: []managedMember{{MemberState: state.Members[0], ModelSelection: &modelSelection{Mode: "default"}, ModelSelectionVersion: 1}}}
+	if err := writeServiceJSON(filepath.Join(store.dir, "room-config.json"), saved); err != nil {
+		t.Fatal(err)
+	}
+	b.model, b.models, b.credentials, b.profile = &old, e, credentials, old.Profile
+
+	return old
+}
+
+func TestOfflineRotationFirstOpenFreezesValidatedModel(t *testing.T) {
+	store, opts, r, state := rotationFixture(t)
+	r.Reason, r.Automatic, r.Recovery = "backend_recovery", true, true
+	if err := reconcileRotation(store, opts, &r, &state); err != nil {
+		t.Fatal(err)
+	}
+	b := dshBackend{store: store, open: func(_ context.Context, o dsh.Options) (dshComponent, error) {
+		if o.BinaryPath != os.Args[0] || o.Credential == nil || o.Credential.Value != "new-bound-key" {
+			t.Fatal("wrong launch selection")
+		}
+		return &adapterComponent{}, nil
+	}}
+	configureValidatedRotation(t, store, opts.MemberIdentity, &b)
+	ref, exists, err := b.reference(opts)
+	if err != nil || exists || !ref.Pending || ref.ManagedModel {
+		t.Fatal(ref, err)
+	}
+	_, err = b.restoreModelSnapshot(opts, ref)
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	turn := TurnRecord{WorkID: "pending", WorkGeneration: r.To, Status: "failed", StopIntent: stopIntentNone, Error: dshFailure(err).Error()}
+	if !missingPendingModelFailure(opts, ref, &turn) {
+		t.Fatal("previous failed first open cannot retry")
+	}
+	turn.Error += "\nother failure"
+	if missingPendingModelFailure(opts, ref, &turn) {
+		t.Fatal("mixed failure allowed")
+	}
+	managed := ref
+	managed.ManagedModel = true
+	if _, _, err := b.sessionModel(opts, managed); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("lost frozen model accepted", err)
+	}
+	session, err := b.OpenSession(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close(context.Background())
+	frozen, err := b.restoreModelSnapshot(opts, ref)
+	if err != nil || frozen.model.Generation != r.To || frozen.profile.BinaryPath != os.Args[0] {
+		t.Fatal("new generation not frozen", err)
+	}
+	ref, exists, err = b.reference(opts)
+	if err != nil || !exists || ref.Pending || !ref.ManagedModel {
+		t.Fatal(ref, err)
 	}
 }
