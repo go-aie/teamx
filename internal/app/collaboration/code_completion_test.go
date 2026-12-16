@@ -290,12 +290,7 @@ func restoredCompletionFixture(t *testing.T, seed *preparationHarness, merged *m
 	code.Directory, code.Authority, code.Facts, code.Reviews = dir, a, facts, v
 	code.Repository = &mergeRepository{Repository: &reviewGit{preparationGit: g}, git: g}
 	code.Merges, code.ManagedWrites = &MergeCoordinator{}, true
-	host := ExecutionHost{
-		SharedFacts: true, Code: &code, Save: h.save,
-		Settle:  func(context.Context) error { return nil },
-		Start:   func(context.Context) error { t.Error("restarted worker"); return nil },
-		Handoff: func(context.Context, Execution) (uint64, error) { t.Error("replayed handoff"); return 0, nil },
-	}
+	host := h.recoveryHost(t, &code)
 	if err := h.save(e); err != nil {
 		t.Fatal(err)
 	}

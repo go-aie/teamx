@@ -52,15 +52,15 @@ func newRoomHarness(t *testing.T, state RoomSnapshot, configure func(*Room, *Sto
 	return newRoomHarnessWithTimeout(t, state, configure, 10*time.Second, options...)
 }
 
-func newRoomHarnessWithTimeout(t *testing.T, state RoomSnapshot, configure func(*Room, *Store), timeout time.Duration, options ...actorx.Option) *roomHarness {
+func openRoomHarness(t *testing.T, dir string, id RoomIdentity, timeout time.Duration) *roomHarness {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	store, err := OpenStore(t.TempDir(), state.RoomID)
+	store, err := OpenStore(dir, id.RoomID)
 	if err != nil {
 		cancel()
 		t.Fatal(err)
 	}
-	h := &roomHarness{store: store, id: state.RoomIdentity, ctx: ctx}
+	h := &roomHarness{store: store, id: id, ctx: ctx}
 	t.Cleanup(func() {
 		defer cancel()
 		closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -74,6 +74,13 @@ func newRoomHarnessWithTimeout(t *testing.T, state RoomSnapshot, configure func(
 			t.Error(err)
 		}
 	})
+	return h
+}
+
+func newRoomHarnessWithTimeout(t *testing.T, state RoomSnapshot, configure func(*Room, *Store), timeout time.Duration, options ...actorx.Option) *roomHarness {
+	t.Helper()
+	h := openRoomHarness(t, t.TempDir(), state.RoomIdentity, timeout)
+	store, ctx := h.store, h.ctx
 	if err := store.SaveRoom(state); err != nil {
 		t.Fatal(err)
 	}

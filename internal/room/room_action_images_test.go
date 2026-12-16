@@ -136,26 +136,58 @@ func TestRoomActionImagesOriginalsAndRetention(t *testing.T) {
 
 func TestRoomActionImagesRejectInvalidSourcesAndRelease(t *testing.T) {
 	parallelFixtureTest(t)
+	// These rejections precede any history read. A closed Store makes an
+	// unexpected lookup fail with ErrStoreClosed instead of the expected error.
+	t.Run("request", func(t *testing.T) {
+		svc := &service{store: &Store{}, info: ServiceInfo{RoomIdentity: emptyRoom().RoomIdentity, ServiceEpoch: "action-source"}}
+		id := MemberIdentity{RoomIdentity: svc.info.RoomIdentity, AgentID: "A", MembershipID: "generation-A"}
+		call := roomActionContext{ServiceInfo: svc.info, MemberIdentity: id, Turn: 1, ID: "send-originals"}
+		ctx := context.WithValue(t.Context(), roomActionContextKey{}, call)
+		call.ServiceEpoch = "old-service"
+		stale := context.WithValue(t.Context(), roomActionContextKey{}, call)
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		refs := make([]roomActionImageRef, roomAttachmentCount+1)
+		for i := range refs {
+			refs[i] = roomActionImageRef{MessageSeq: uint64(i + 1), AttachmentID: attachmentTestID(i + 1)}
+		}
+		denied := errors.New("guard denied")
+		for _, tc := range []struct {
+			name  string
+			ctx   context.Context
+			refs  []roomActionImageRef
+			guard func(context.Context) error
+			want  error
+		}{
+			{"empty", ctx, nil, contextGuard, ErrRequest},
+			{"too_many", ctx, refs, contextGuard, ErrRequest},
+			{"duplicate", ctx, []roomActionImageRef{refs[0], {MessageSeq: 2, AttachmentID: refs[0].AttachmentID}}, contextGuard, ErrRequest},
+			{"zero_seq", ctx, []roomActionImageRef{refs[0], {AttachmentID: refs[1].AttachmentID}}, contextGuard, ErrRequest},
+			{"invalid_id", ctx, []roomActionImageRef{refs[0], {MessageSeq: 2, AttachmentID: "../../data"}}, contextGuard, ErrRequest},
+			{"cancelled", cancelled, refs[:2], contextGuard, context.Canceled},
+			{"no_context", t.Context(), refs[:2], contextGuard, ErrIdentity},
+			{"wrong_service", stale, refs[:2], contextGuard, ErrIdentity},
+			{"failed_guard", ctx, refs[:2], func(context.Context) error { return denied }, denied},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				lease, err := svc.prepareRoomActionImageLease(tc.ctx, tc.refs, tc.guard)
+				if lease != nil || !errors.Is(err, tc.want) {
+					t.Fatalf("lease = %v, error = %v, want no lease and %v", lease, err, tc.want)
+				}
+				assertActionImagePinsReleased(t, svc.store)
+			})
+		}
+	})
+
 	for _, log := range []bool{false, true} {
-		for _, mode := range []string{"empty", "too_many", "duplicate", "wrong_seq", "zero_seq", "invalid_id", "draft", "missing", "corrupt", "owner", "descriptor", "cross_room", "active", "unconfirmed", "recovery", "cancelled", "no_context", "wrong_service", "wrong_member", "failed_guard"} {
+		for _, mode := range []string{"wrong_seq", "draft", "missing", "corrupt", "owner", "descriptor", "cross_room", "active", "unconfirmed", "recovery", "wrong_member"} {
 			t.Run(fmt.Sprintf("log=%v/%s", log, mode), func(t *testing.T) {
 				h, svc, ctx, refs := actionImagesFixture(t, log)
-				guard := contextGuard
 				// Break the second selected object after the first can be pinned/read.
 				id := refs[1].AttachmentID
 				switch mode {
-				case "empty":
-					refs = nil
-				case "too_many":
-					refs = append(refs, refs[0], refs[1], refs[0])
-				case "duplicate":
-					refs[1].AttachmentID = refs[0].AttachmentID
 				case "wrong_seq":
 					refs[1].MessageSeq = 99
-				case "zero_seq":
-					refs[1].MessageSeq = 0
-				case "invalid_id":
-					refs[1].AttachmentID = "../../data"
 				case "draft":
 					m := uploadTestAttachment(t, h.store, 3)
 					refs[1].AttachmentID = m.Attachment.ID
@@ -191,24 +223,12 @@ func TestRoomActionImagesRejectInvalidSourcesAndRelease(t *testing.T) {
 				case "recovery":
 					h.store.attachmentStorage().recoveryUncertain = true
 					delete(h.store.attachmentStorage().confirmed, id)
-				case "cancelled":
-					var cancel context.CancelFunc
-					ctx, cancel = context.WithCancel(ctx)
-					cancel()
-				case "no_context":
-					ctx = h.ctx
-				case "wrong_service", "wrong_member":
+				case "wrong_member":
 					call := ctx.Value(roomActionContextKey{}).(roomActionContext)
-					if mode == "wrong_service" {
-						call.ServiceEpoch = "old-service"
-					} else {
-						call.AgentID = "other-agent"
-					}
+					call.AgentID = "other-agent"
 					ctx = context.WithValue(ctx, roomActionContextKey{}, call)
-				case "failed_guard":
-					guard = func(context.Context) error { return ErrIdentity }
 				}
-				if lease, err := svc.prepareRoomActionImageLease(ctx, refs, guard); err == nil {
+				if lease, err := svc.prepareRoomActionImageLease(ctx, refs, contextGuard); err == nil {
 					lease.Close()
 					t.Fatal("accepted invalid source")
 				} else if lease != nil {

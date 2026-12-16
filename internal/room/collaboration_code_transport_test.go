@@ -2,7 +2,6 @@ package room
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -16,17 +15,12 @@ import (
 )
 
 // These transport checks all reject writes against the same legacy execution.
-// Keep one authenticated Room/Workspace/Session setup; code workflows and their
+// Keep one authenticated Room and Runner; code workflows and their
 // failure matrices are exercised by Runner tests and the successful Room path.
 func TestCodeWorkflowCLIHTTPAndLegacyIsolation(t *testing.T) {
-	m, _, req, _ := collaborationExecutionFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
-		return collaborationConsumeInput(ctx, s, id)
-	}, nil)
-	collaborationExecutionOperation(t, m, "start", req)
-	v := waitCollaborationExecution(t, m, req, "needs_attention")
-	m.mu.Lock()
-	svc, _ := m.runtimeServiceLocked(req.RoomIdentity)
-	m.mu.Unlock()
+	m, svc, runner := taskRunnerFixture(t)
+	v := runner.Snapshot().View()
+	req := collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: svc.info.RoomIdentity, ServiceEpoch: m.epoch}, Caller: humanCaller, AssignmentID: v.Assignment.ID}
 	for _, tc := range []struct {
 		name string
 		run  func(*testing.T, *roomManager, *service, collaborationExecutionRequest, collaboration.ExecutionView)

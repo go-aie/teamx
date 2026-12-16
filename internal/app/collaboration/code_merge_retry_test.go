@@ -30,13 +30,15 @@ func expireMergeCheck(t *testing.T, r *Runner) {
 }
 
 func TestAutomaticCodeMergePrewriteRecovery(t *testing.T) {
+	seed, _, reviews, _, d := automaticFixture(t)
+	deliverAutomatic(t, seed, d)
+	if err := seed.r.AdvanceCode(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	restore := mergeRecoveryCases(t, seed, reviews)
 	for _, mode := range []string{"restart", "exhaust", "changed", "lost-save", "lost-retry", "crash-before-call", "pause"} {
 		t.Run(mode, func(t *testing.T) {
-			h, _, v, c, d := automaticFixture(t)
-			deliverAutomatic(t, h, d)
-			if err := h.r.AdvanceCode(t.Context()); err != nil {
-				t.Fatal(err)
-			}
+			h, v, c := restore(t)
 			adapter := &failingMergeReviews{Reviews: v, failure: &codeapi.OperationError{Failure: codeapi.Failure{Stage: codeapi.MergeAuthorityRead, Reason: "timeout"}, Cause: errors.Join(codeapi.ErrNotApplied, context.DeadlineExceeded)}}
 			h.r.host.Code.Reviews = adapter
 			if mode == "lost-save" {

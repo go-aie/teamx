@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -382,10 +383,90 @@ func TestCodeMergeAtomicRetargetAndGateRefusal(t *testing.T) {
 	}
 }
 
+func (h *preparationHarness) recoveryHost(t *testing.T, code *CodeServices) ExecutionHost {
+	return ExecutionHost{
+		SharedFacts: true, Code: code, Save: h.save,
+		Settle:  func(context.Context) error { return nil },
+		Start:   func(context.Context) error { t.Error("restarted worker"); return nil },
+		Handoff: func(context.Context, Execution) (uint64, error) { t.Error("replayed handoff"); return 0, nil },
+	}
+}
+
+// Share only the published candidate and the settled handoff. A merge pushes
+// to origin, so even the bare remote must be private to each failure case.
+func mergeRecoveryCases(t *testing.T, seed *preparationHarness, reviews *mergeReviews) func(*testing.T) (*preparationHarness, *mergeReviews, *completionAuthority) {
+	t.Helper()
+	d, before := seed.r.definition, seed.r.Snapshot()
+	if seed.started.Load() != 1 || seed.a.acquired.Load() != 1 || !before.reviewHandedOff() || reviews.writes.Load() != 0 {
+		t.Fatal("expected one worker and one acquisition before merge")
+	}
+	authority := seed.r.host.Code.Authority
+	completer, automatic := authority.(*completionAuthority)
+	if automatic {
+		authority = completer.Authority
+	}
+	handoff := authority.(*codeReviewAuthority)
+	origin := seed.g.git("remote", "get-url", "origin")
+	return func(t *testing.T) (*preparationHarness, *mergeReviews, *completionAuthority) {
+		t.Helper()
+		root := t.TempDir()
+		remote := filepath.Join(root, "remote.git")
+		e := cloneExecution(before)
+		request := *seed.g.request
+		g := &preparationGit{t: t, ref: seed.g.ref, dir: root, base: seed.g.base, request: &request}
+		g.git("clone", "--bare", origin, remote)
+		g.git("clone", "--branch", g.request.Branch.Name, remote, "worker")
+		g.git("clone", "-c", "user.name=Merger", "-c", "user.email=merger@example.test", remote, "merger")
+		g.dir = filepath.Join(root, "worker")
+		// Rebind only the private checkout path. Recovery rechecks both
+		// preparation and publication against the original provider receipts.
+		request.Directory = g.dir
+		e.CodePreparation.Request.Directory = g.dir
+		for i := range e.CodePublications {
+			e.CodePublications[i].Request.Directory = g.dir
+		}
+		merger := &preparationGit{t: t, ref: g.ref, dir: filepath.Join(root, "merger")}
+		h := &preparationHarness{g: g, a: &preparationAuthority{task: e.Assignment.Task}, f: &preparationFacts{d: d}, journal: filepath.Join(root, "execution.json")}
+		source := &reviewService{current: reviews.current, binding: reviews.binding, saved: maps.Clone(reviews.reviewService.saved)}
+		v := &mergeReviews{git: merger, saved: make(map[string]codeapi.MergeResult), independentReviews: &independentReviews{reviewService: source}}
+		v.allowed.Store(reviews.allowed.Load())
+		code := *seed.r.host.Code
+		code.Directory, code.Reviews, code.Merges = g.dir, v, &MergeCoordinator{}
+		code.Repository = &mergeRepository{Repository: &reviewGit{preparationGit: g}, git: merger}
+		a := &codeReviewAuthority{preparationAuthority: h.a, review: handoff.review, saved: maps.Clone(handoff.saved)}
+		code.Authority = a
+		var facts taskapi.TaskFacts = h.f
+		var completion *completionAuthority
+		if automatic {
+			completion = &completionAuthority{Authority: code.Authority, h: h}
+			code.Authority = completion
+			facts = &completionFacts{h.f, completion}
+		}
+		host := h.recoveryHost(t, &code)
+		if err := h.save(e); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		h.r, err = newRunner(d, e, facts, nil, nil, host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.cleanup(t)
+		t.Cleanup(func() {
+			if h.a.acquired.Load() != 0 || a.writes.Load() != 0 || source.creates.Load() != 0 || source.updates.Load() != 0 {
+				t.Error("replayed acquisition, handoff or Review write")
+			}
+		})
+		return h, v, completion
+	}
+}
+
 func TestCodeMergeLostResponseSaveAndReadOnlyRecovery(t *testing.T) {
+	seed, reviews, input := mergeFixture(t)
+	restore := mergeRecoveryCases(t, seed, reviews)
 	for _, kind := range []string{"lost-response", "lost-save", "unknown", "pending", "bad-receipt", "bad-proof", "intent-save"} {
 		t.Run(kind, func(t *testing.T) {
-			h, v, input := mergeFixture(t)
+			h, v, _ := restore(t)
 			revision := h.r.Snapshot().Revision
 			switch kind {
 			case "lost-response":
@@ -407,6 +488,13 @@ func TestCodeMergeLostResponseSaveAndReadOnlyRecovery(t *testing.T) {
 				t.Fatal("uncertain/queued write reported done")
 			}
 			writes := v.writes.Load()
+			wantWrites := int32(1)
+			if kind == "intent-save" {
+				wantWrites = 0
+			}
+			if writes != wantWrites {
+				t.Fatalf("merge writes = %d, want %d", writes, wantWrites)
+			}
 			if err := h.r.Merge(t.Context(), "merge-one", codeReviewer(h), revision, input); err == nil {
 				t.Fatal("uncertain replay accepted")
 			}
@@ -451,7 +539,7 @@ func TestCodeMergeLostResponseSaveAndReadOnlyRecovery(t *testing.T) {
 			}
 			if wantRecovered {
 				e := h.r.Snapshot()
-				if e.appliedMerge() == nil || !e.Paused || e.BusinessCompleted() || e.CanArchive() || h.started.Load() != 1 || h.a.acquired.Load() != 1 {
+				if e.appliedMerge() == nil || !e.Paused || e.BusinessCompleted() || e.CanArchive() {
 					t.Fatal(e.View())
 				}
 			}

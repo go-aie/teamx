@@ -62,11 +62,14 @@ integration 文件使用 `//go:build integration || e2e`，使 e2e 同时具备�
 ## 保持执行速度
 
 - Room 中拥有独立 Store、账号队列且不修改共享环境的测试使用 `parallelFixtureTest`；Lark 协议夹具使用 `parallelClientTest`。各包内同时最多执行 4 个，限制 CLI 进程与磁盘同步压力。修改环境、当前目录或共享状态的测试保持串行。不要在并行父测试中调用 `t.Setenv` 或 `t.Chdir`。
+- 协作测试只验证消息、成员身份、暂停或回执时，优先用 `collaborationWorkerFixture`。验证 Scion 原生 Claim、续租、释放和重启对账时保留 `collaborationExecutionFixture`。选择依据和耗时见 [P11 测量与验证](implementation/room-worker-fixture-p11.zh.md)。
+- Room 续办恢复、调度与安全首批评估 39 个顶层测试，37 项复用上述四槽机制；容量上限与 fresh-open 恢复用例在并行验证中出现超时，保留串行和原超时。共享父夹具的子用例保持串行。[P10 测量与验证](implementation/room-parallel-fixture-p10.zh.md)记录隔离检查、三轮交替结果、单并发及 race 范围。
 - 本地飞书 CLI 夹具使用独立 `ClientFactory`，保留队列、取消、容量及身份校验，但不等待模拟远端请求的生产限流间隔。真实验收和正式服务使用进程级生产队列；FIFO、间隔、冷却与取消由 `internal/platform/lark/budget_test.go` 专门验证。
 - 快照目录初始化按目录和父目录身份复用，避免每次写入前重复同步；每次提交仍执行文件同步和重命名后的目录同步。目录或父目录被替换、初始化失败时不会复用旧证据。
 - Store 关闭时显式释放文件锁，避免并发 fork 尚未 exec 的子进程通过继承描述符短暂保留旧锁；核心测试通过复制描述符稳定验证这一边界。
 - CLI 夹具复用正在运行的测试二进制，保留构建标签和 race 检测，避免嵌套编译；需要正式 CLI 的本地测试共享一次生产构建，loopback 测试无需预先准备二进制。仅短 CLI 子进程取消 race 检测器默认的退出等待，其他 race 选项保留。
 - Python 协议夹具仅使用标准库，以 `python3 -S` 启动，避免加载用户 site 配置。
+- Collaboration 的 Git 初始仓库在测试进程内只构建一次；每个用例完整复制工作仓和裸仓并重新绑定 `origin`，保留真实 Git 操作与独立远端。[P9 测量与隔离验证](implementation/collaboration-git-fixture-p9.zh.md)记录三轮交替结果和回归范围。
 - 新增业务组合优先放在组件层；真实进程测试覆盖必要的协议、重启和资源清理边界。不要给每个业务分支重复完整进程启动流程。
 
 需要查看耗时明细时：

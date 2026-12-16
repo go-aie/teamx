@@ -16,13 +16,13 @@ import (
 
 func TestCollaborationAcceptanceTechnicalRequestRunsOriginalMember(t *testing.T) {
 	var turns atomic.Int32
-	m, room, req, _ := collaborationExecutionFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
+	m, room, req := collaborationWorkerFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
 		if err := collaborationConsumeInput(ctx, s, id); err != nil {
 			return err
 		}
 		turns.Add(1)
 		return nil
-	}, nil)
+	})
 	initial := collaborationExecutionOperation(t, m, "start", req)
 	waitCollaborationExecution(t, m, req, "needs_attention")
 	d := collaborationTestDelivery()

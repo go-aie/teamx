@@ -78,7 +78,7 @@ func TestCollaborationCoordinationLocalDiagnostics(t *testing.T) {
 	ready := make(chan error, 1)
 	var manager *roomManager
 	var assignment string
-	m, _, start, _ := collaborationExecutionFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
+	m, _, start := collaborationWorkerFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
 		request := collaborationCoordinationRequest{ServiceInfo: s.info, Caller: agentCallerIdentity(id), AssignmentID: assignment, OperationID: "diagnostic-message", Text: "Actual handoff"}
 		for _, tc := range []struct {
 			action, reason, field string
@@ -103,7 +103,7 @@ func TestCollaborationCoordinationLocalDiagnostics(t *testing.T) {
 		ready <- nil
 		<-ctx.Done()
 		return ctx.Err()
-	}, nil)
+	})
 	manager, assignment = m, start.AssignmentID
 	collaborationExecutionOperation(t, m, "start", start)
 	select {

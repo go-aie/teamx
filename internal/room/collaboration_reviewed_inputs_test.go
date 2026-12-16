@@ -20,23 +20,16 @@ func TestCollaborationReviewedInputRecovery(t *testing.T) {
 }
 
 func checkReviewedInputs(t *testing.T, final bool) {
-	_, d, e := reviewedRoomSnapshot(t)
+	h, session := unifiedReaderFixture(t, 0)
+	svc := session.service
+	d, e := reviewedDeliverySnapshot(t, session.storage.id)
 	if final {
 		d.Integration = e.Assignment.Task
 		d.CodePolicy.SubtaskMergeMode = collaboration.SubtaskMergeAuto
 		d.CodePolicy.Target, d.CodePolicy.Epic = d.CodePolicy.Epic, d.CodePolicy.Target
 		d.CodePolicy.Authorization.MergeFinal = false
 	}
-	h, session := unifiedReaderFixture(t, 0)
-	svc := session.service
-	d.Lead = session.storage.id
-	e.Assignment.Worker.RoomIdentity = h.id
-	e.CodeReviews[0].Assignment = e.Assignment
-	a := e.Acceptances[0]
-	a.Verifier = &d.Lead
-	a.Reviewer = "agent:" + d.Lead.AgentID + "/" + d.Lead.MembershipID
-	a.Checks[0].Executor = a.Reviewer
-	e.Acceptances = nil
+	a := readyForReview(d, e)
 	in := collaboration.ProgressInput{Definition: d, Assignments: []collaboration.Assignment{e.Assignment}, Scope: taskapi.Observation{Root: d.Root}}
 	for _, ref := range d.Tasks {
 		in.Scope.Tasks = append(in.Scope.Tasks, taskapi.Task{Ref: ref, State: taskapi.Open, Kind: "code"})
@@ -211,13 +204,9 @@ func TestCollaborationReviewedSummaryInput(t *testing.T) {
 }
 
 func TestCollaborationReviewedDeliveryReplay(t *testing.T) {
-	_, d, e := reviewedRoomSnapshot(t)
 	h, session := unifiedReaderFixture(t, 0)
 	svc := session.service
-	d.Lead = session.storage.id
-	e.Assignment.Worker.RoomIdentity = h.id
-	e.CodeReviews[0].Assignment = e.Assignment
-	e.Acceptances = nil
+	d, e := reviewedDeliverySnapshot(t, session.storage.id)
 	send := func() {
 		t.Helper()
 		if err := svc.collaborationDeliveryReady(h.ctx, d, e); err != nil {

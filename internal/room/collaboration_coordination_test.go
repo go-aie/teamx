@@ -23,7 +23,7 @@ func TestCollaborationCoordinationQuestionHumanReplyWhilePaused(t *testing.T) {
 	ready := make(chan prepared, 1)
 	var manager *roomManager
 	var assignment string
-	m, room, start, _ := collaborationExecutionFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
+	m, room, start := collaborationWorkerFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
 		// The original worker uses the authenticated host route in its real turn.
 		turn, err := s.store.LoadAgent(id)
 		if err != nil {
@@ -62,7 +62,7 @@ func TestCollaborationCoordinationQuestionHumanReplyWhilePaused(t *testing.T) {
 		ready <- prepared{Unit: value.(followupUnit), Worker: id}
 		<-ctx.Done()
 		return ctx.Err()
-	}, nil)
+	})
 	manager = m
 	assignment = start.AssignmentID
 	collaborationExecutionOperation(t, m, "start", start)
@@ -196,7 +196,7 @@ func TestCollaborationCoordinationQuestionHumanReplyWhilePaused(t *testing.T) {
 }
 
 func TestCollaborationCoordinationExactTargetsAndReplay(t *testing.T) {
-	m, room, start, _ := collaborationExecutionFixture(t, nil, nil)
+	m, room, start := collaborationWorkerFixture(t, nil)
 	execution := collaborationExecutionOperation(t, m, "start", start)
 	req := collaborationCoordinationRequest{ServiceInfo: start.ServiceInfo, Caller: humanCaller, AssignmentID: start.AssignmentID, OperationID: "local-supplement", Text: "Keep the existing interface.", TargetAssignmentID: start.AssignmentID, TargetMembershipID: execution.Assignment.Worker.MembershipID}
 	first, err := m.coordinateCollaboration(t.Context(), req, "message")
@@ -324,11 +324,11 @@ func TestCollaborationCoordinationExactTargetsAndReplay(t *testing.T) {
 
 func TestCollaborationConstraintsRequireSettledPauseAndHumanSource(t *testing.T) {
 	entered := make(chan struct{}, 1)
-	m, room, start, _ := collaborationExecutionFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error {
+	m, room, start := collaborationWorkerFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error {
 		entered <- struct{}{}
 		<-ctx.Done()
 		return ctx.Err()
-	}, nil)
+	})
 	first := collaborationExecutionOperation(t, m, "start", start)
 	<-entered
 	m.mu.Lock()
@@ -431,7 +431,7 @@ func TestCollaborationConstraintsRequireSettledPauseAndHumanSource(t *testing.T)
 }
 
 func TestCollaborationCoordinationCLIDelegatedMessage(t *testing.T) {
-	m, room, start, _ := collaborationExecutionFixture(t, nil, nil)
+	m, room, start := collaborationWorkerFixture(t, nil)
 	execution := collaborationExecutionOperation(t, m, "start", start)
 	waitCollaborationExecution(t, m, start, "needs_attention")
 	m.mu.Lock()
@@ -503,7 +503,7 @@ func collaborationUnpublishedQuestionFixture(t *testing.T) (*roomManager, roomSu
 	ready := make(chan result, 1)
 	var manager *roomManager
 	var assignment string
-	m, room, start, _ := collaborationExecutionFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
+	m, room, start := collaborationWorkerFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
 		agent, err := s.store.LoadAgent(id)
 		if err != nil {
 			ready <- result{err: err}
@@ -517,7 +517,7 @@ func collaborationUnpublishedQuestionFixture(t *testing.T) (*roomManager, roomSu
 		ready <- result{unit: value.(followupUnit)}
 		<-ctx.Done()
 		return ctx.Err()
-	}, nil)
+	})
 	manager = m
 	assignment = start.AssignmentID
 	collaborationExecutionOperation(t, m, "start", start)

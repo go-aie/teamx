@@ -10,7 +10,7 @@ func TestCollaborationScopePauseResumesOriginalInput(t *testing.T) {
 	for _, mode := range []string{"resume", "human-pause", "already-paused"} {
 		t.Run(mode, func(t *testing.T) {
 			entered := make(chan string, 4)
-			m, _, req, _ := collaborationExecutionFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
+			m, _, req := collaborationWorkerFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
 				if err := collaborationConsumeInput(ctx, s, id); err != nil {
 					return err
 				}
@@ -21,7 +21,7 @@ func TestCollaborationScopePauseResumesOriginalInput(t *testing.T) {
 				entered <- a.Turn.WorkID
 				<-ctx.Done()
 				return ctx.Err()
-			}, nil)
+			})
 			start := collaborationExecutionOperation(t, m, "start", req)
 			var work string
 			select {

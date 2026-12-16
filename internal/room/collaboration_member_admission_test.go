@@ -15,7 +15,7 @@ import (
 )
 
 func TestCollaborationExistingWorkerProgressDuringMemberPreparation(t *testing.T) {
-	m, room, req, _ := collaborationExecutionFixture(t, nil, nil)
+	m, room, req := collaborationWorkerFixture(t, nil)
 	collaborationExecutionOperation(t, m, "start", req)
 	v := waitCollaborationExecution(t, m, req, "needs_attention")
 	// Give this fixture a second task in its frozen scope for its later membership transaction.

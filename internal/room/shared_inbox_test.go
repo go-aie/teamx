@@ -18,9 +18,9 @@ func sharedReaders(t *testing.T) (*roomHarness, *inputSession, *inputSession, *s
 	t.Helper()
 	return sharedReadersWithin(t, 10*time.Second)
 }
-func sharedReadersWithin(t *testing.T, timeout time.Duration) (*roomHarness, *inputSession, *inputSession, *sharedInputStorage) {
+func sharedReadersWithin(t *testing.T, timeout time.Duration, configure ...func(*Room, *Store)) (*roomHarness, *inputSession, *inputSession, *sharedInputStorage) {
 	t.Helper()
-	h, a := unifiedReaderFixtureWithTimeout(t, 0, timeout)
+	h, a := unifiedReaderFixtureWithTimeout(t, 0, timeout, configure...)
 	svc := a.service
 	bID := h.memberID("B", "generation-B")
 	if err := h.store.SaveAgent(AgentSnapshot{Version: formatVersion, MemberIdentity: bID, InputStateRef: "input-state.json", TurnNumber: 1, Turn: &TurnRecord{Number: 1, Status: "running"}}); err != nil {

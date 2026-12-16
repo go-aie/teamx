@@ -110,34 +110,18 @@ func (g *preparationGit) git(args ...string) string {
 }
 func newPreparationGit(t *testing.T, ref codeapi.RepositoryRef) *preparationGit {
 	t.Helper()
+	seed, err := preparationGitSeed()
+	if err != nil {
+		t.Fatal(err)
+	}
 	root := t.TempDir()
-	bare := filepath.Join(root, "remote.git")
-	dir := filepath.Join(root, "worker")
-	for _, args := range [][]string{{"init", "--bare", bare}, {"clone", bare, dir}} {
-		b, e := exec.Command("git", args...).CombinedOutput()
-		if e != nil {
-			t.Fatal(string(b), e)
-		}
+	// Copy both repositories, including objects, rather than sharing a writable
+	// remote or hard-linked files. Only these copies are ever used by a test.
+	if err := os.CopyFS(root, os.DirFS(preparationGitSeedRoot)); err != nil {
+		t.Fatal(err)
 	}
-	g := &preparationGit{t: t, ref: ref, dir: dir}
-	g.git("config", "user.name", "Fixture")
-	g.git("config", "user.email", "fixture@example.test")
-	g.git("switch", "-c", "main")
-	if e := os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\n"), 0600); e != nil {
-		t.Fatal(e)
-	}
-	g.git("add", ".")
-	g.git("commit", "-m", "base")
-	g.base = g.git("rev-parse", "HEAD")
-	g.git("push", "origin", "main")
-	g.git("branch", "epics/unique")
-	g.git("push", "origin", "epics/unique")
-	if e := os.WriteFile(filepath.Join(dir, "tip-only.txt"), []byte("newer clone tip\n"), 0600); e != nil {
-		t.Fatal(e)
-	}
-	g.git("add", ".")
-	g.git("commit", "-m", "newer tip")
-	g.tip = g.git("rev-parse", "HEAD")
+	g := &preparationGit{t: t, ref: ref, dir: filepath.Join(root, "worker"), base: seed.base, tip: seed.tip}
+	g.git("remote", "set-url", "origin", filepath.Join(root, "remote.git"))
 	return g
 }
 func (g *preparationGit) ReadBranch(ctx context.Context, q codeapi.BranchRef) (codeapi.BranchObservation, error) {

@@ -20,15 +20,49 @@ import (
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
-func collaborationDiagnosticFixture(t *testing.T, unverified ...string) (*roomManager, collaborationExecutionRequest, string, *service) {
+// Start the authenticated Room with a real Runner but no Worker session.
+func taskRunnerFixture(t *testing.T) (*roomManager, *service, *collaboration.Runner) {
+	t.Helper()
+	m, c, a, f := prepareAssignmentRoomFixture(t)
+	d := c.Collaboration.Definition
+	e := collaboration.Execution{Version: d.InitialExecutionVersion(), Assignment: a, StartID: "diagnostic-start", Phase: "reserved", Baseline: collaborationTestDelivery().Base}
+	runner, err := collaboration.NewRunner(d, e, f, f, f, assignmentFixtureHost(m, c.RoomIdentity))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := startRunnerRoomFixture(t, m, c, runner)
+	runner.TurnFinished(1, "diagnostic-turn")
+	return m, svc, runner
+}
+
+// Let the Runner produce the saved delivery and receipts used by the API.
+func collaborationDiagnosticFixture(t *testing.T, unverified ...string) (*roomManager, collaborationExecutionRequest, *service) {
+	t.Helper()
+	m, svc, runner := taskRunnerFixture(t)
+	delivery := collaborationTestDelivery()
+	delivery.Unverified = unverified
+	if err := runner.Deliver(t.Context(), "diagnostic-delivery", delivery); err != nil {
+		t.Fatal(err)
+	}
+	e := runner.Snapshot()
+	req := collaborationExecutionRequest{ServiceInfo: svc.info, Caller: agentCallerIdentity(svc.collaborationRun.Lead()), AssignmentID: e.Assignment.ID, OperationID: "diagnostic-finish", Action: taskapi.CloseCompleted, DeliveryID: e.DeliveryID}
+	return m, req, svc
+}
+
+func nativeDiagnosticFixture(t *testing.T) (*roomManager, collaborationExecutionRequest, string, *service) {
 	t.Helper()
 	m, _, req, dir := collaborationExecutionFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
 		return collaborationConsumeInput(ctx, s, id)
 	}, nil)
+	req, svc := workerDiagnosticDelivery(t, m, req)
+	return m, req, dir, svc
+}
+
+func workerDiagnosticDelivery(t *testing.T, m *roomManager, req collaborationExecutionRequest) (collaborationExecutionRequest, *service) {
+	t.Helper()
 	collaborationExecutionOperation(t, m, "start", req)
 	waitCollaborationExecution(t, m, req, "needs_attention")
 	d := collaborationTestDelivery()
-	d.Unverified = unverified
 	delivery := req
 	delivery.OperationID, delivery.Delivery = "diagnostic-delivery", &d
 	v := collaborationExecutionOperation(t, m, "delivery", delivery)
@@ -37,11 +71,11 @@ func collaborationDiagnosticFixture(t *testing.T, unverified ...string) (*roomMa
 	m.mu.Unlock()
 	req.ServiceInfo, req.Caller = svc.info, agentCallerIdentity(svc.collaborationRun.Lead())
 	req.OperationID, req.Action, req.DeliveryID = "diagnostic-finish", taskapi.CloseCompleted, v.DeliveryID
-	return m, req, dir, svc
+	return req, svc
 }
 
 func TestCollaborationMissingIndicesHTTPAndProductionCLI(t *testing.T) {
-	m, req, _, svc := collaborationDiagnosticFixture(t, "first check", "second check", "third check")
+	m, req, svc := collaborationDiagnosticFixture(t, "first check", "second check", "third check")
 	_, env := collaborationDiagnosticEndpoint(t, m, svc, req.Caller, nil)
 	binary := productionFixtureCLI(t)
 	before := svc.collaborationExecution(req.AssignmentID).Snapshot()
@@ -149,7 +183,7 @@ func collaborationDiagnosticEndpoint(t *testing.T, m *roomManager, svc *service,
 }
 
 func TestCollaborationAcceptanceDiagnosticHTTPAndProductionCLI(t *testing.T) {
-	m, req, dir, svc := collaborationDiagnosticFixture(t)
+	m, req, dir, svc := nativeDiagnosticFixture(t)
 	_, env := collaborationDiagnosticEndpoint(t, m, svc, req.Caller, nil)
 	binary := productionFixtureCLI(t)
 	before := svc.collaborationExecution(req.AssignmentID).Snapshot()
@@ -190,7 +224,7 @@ func TestCollaborationAcceptanceDiagnosticHTTPAndProductionCLI(t *testing.T) {
 }
 
 func TestCollaborationAcceptanceDiagnosticNativeUnknownSurvivesHTTP(t *testing.T) {
-	m, req, _, _ := collaborationDiagnosticFixture(t)
+	m, req, _, _ := nativeDiagnosticFixture(t)
 	operator := req
 	operator.Caller = humanCaller
 	operator.ServiceEpoch = m.epoch
@@ -268,7 +302,10 @@ func TestCollaborationAcceptanceDiagnosticTransportPreservesSentinels(t *testing
 }
 
 func TestCollaborationAcceptanceDiagnosticRevokedWorkerNamesExactTarget(t *testing.T) {
-	m, req, _, svc := collaborationDiagnosticFixture(t)
+	m, _, start := collaborationWorkerFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
+		return collaborationConsumeInput(ctx, s, id)
+	})
+	req, svc := workerDiagnosticDelivery(t, m, start)
 	operator := req
 	operator.Caller = humanCaller
 	operator.ServiceEpoch = m.epoch

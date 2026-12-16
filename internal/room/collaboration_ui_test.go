@@ -11,7 +11,7 @@ import (
 )
 
 func TestCollaborationUIProjectionAndSupplement(t *testing.T) {
-	m, r, req, _ := collaborationExecutionFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error { <-ctx.Done(); return ctx.Err() }, nil)
+	m, r, req := collaborationWorkerFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
 	collaborationExecutionOperation(t, m, "start", req)
 	q := collaborationUIRequest{collaborationMemberRequest: collaborationMemberTestRequest(m, r, "supplement-ui"), Text: "Only this assignment", Target: "wrong"}
 	q.AssignmentID = req.AssignmentID

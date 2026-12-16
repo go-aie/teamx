@@ -90,7 +90,7 @@ func TestCollaborationExecutionGuidanceKeepsAllUnresolvedReceipts(t *testing.T) 
 }
 
 func TestCollaborationExecutionGuidanceAuthenticatedCLI(t *testing.T) {
-	m, req, _, svc := collaborationDiagnosticFixture(t)
+	m, req, svc := collaborationDiagnosticFixture(t)
 	runner := svc.collaborationExecution(req.AssignmentID)
 	before := runner.Snapshot()
 	req.OperationID, req.ExpectedRevision = "guidance-acceptance", before.Revision
@@ -165,7 +165,7 @@ func TestCollaborationExecutionGuidanceAuthenticatedCLI(t *testing.T) {
 }
 
 func TestCollaborationExecutionGuidanceControlReadFailure(t *testing.T) {
-	m, req, _, _ := collaborationDiagnosticFixture(t)
+	m, req, _ := collaborationDiagnosticFixture(t)
 	req = collaborationTestAccept(t, m, req)
 	path := m.collaborationControlPath(req.RoomIdentity)
 	original, readErr := os.ReadFile(path)
@@ -252,9 +252,59 @@ func TestCollaborationExecutionGuidanceStrictCodeNext(t *testing.T) {
 	}
 }
 
+// Seed the delivered candidate for projection and replay. Input tests supply
+// the actual Room member so the review and its verifier share that identity.
+func reviewedDeliverySnapshot(t *testing.T, lead MemberIdentity) (collaboration.Definition, collaboration.Execution) {
+	t.Helper()
+	root := taskapi.TaskRef{Provider: "fixture", Instance: "tasks", Scope: "project", NativeID: "epic"}
+	task, final := root, root
+	task.NativeID, final.NativeID = "change", "final"
+	source := RoomIdentity{RoomID: "source", RoomInstance: "original"}
+	p := roomCodePolicy(collaborationCreateRequest{Caller: humanCaller, collaborationSelection: collaborationSelection{Root: root, Source: source, SourceSeq: 1}})
+	d := collaboration.Definition{
+		Version: collaboration.CodeDefinitionVersion, ID: "reviewed", Source: source, SourceSeq: 1, Lead: lead,
+		Root: root, Integration: final, Tasks: []taskapi.TaskRef{root, task, final}, MaxParallelWorkers: 1,
+		CodePolicy: p, BranchScope: []string{p.TaskBranchPrefix + "*"}, OperationScope: []string{"code-workflow"},
+	}
+	if err := d.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	worker := MemberIdentity{RoomIdentity: lead.RoomIdentity, AgentID: "worker", MembershipID: "worker-member"}
+	assignment := collaboration.Assignment{ID: "assignment-1", Task: task, Worker: worker, Phase: "prepared", Preset: "developer", PrepareID: "prepare"}
+	binding := p.Bindings.Review
+	now := time.Now().UTC()
+	snapshot := codeapi.ReviewSnapshot{
+		Review: codeapi.ReviewRef{Provider: binding.Provider, Instance: binding.Instance, Scope: binding.Scope, Repository: binding.Repository, NativeID: "review-1"},
+		Head:   codeapi.VersionRef{Repository: binding.Repository, ID: strings.Repeat("b", 40)},
+		Target: codeapi.BranchHead{Branch: p.Epic, Version: codeapi.VersionRef{Repository: binding.Repository, ID: strings.Repeat("a", 40)}},
+		Token:  "candidate", State: codeapi.ReviewOpen, ObservedAt: now,
+	}
+	candidate := snapshot
+	delivery := &taskapi.Delivery{
+		PublicationID: "auto-room-publish", ReviewSnapshot: &candidate, Commit: snapshot.Head.ID, Base: snapshot.Target.Version.ID,
+		Branch: p.TaskBranchPrefix + task.NativeID, Changes: []string{"one.txt"}, VerificationRefs: []string{"author check"},
+		AuthorChecks: []taskapi.AuthorCheck{{Commit: snapshot.Head.ID, Description: "Check actual change", Result: "passed", Required: true, Evidence: []string{"author test output"}}},
+	}
+	e := collaboration.Execution{
+		Version: 5, Revision: 7, Assignment: assignment, StartID: "start", Phase: "delivery_ready",
+		DeliveryID: "auto-room-delivery", Delivery: delivery, DeliveryAt: now,
+		CodeReviews: []collaboration.CodeReview{{Assignment: assignment, State: "saved", Snapshot: &snapshot,
+			Input: collaboration.ReviewInput{PublicationID: delivery.PublicationID}, Request: codeapi.ReviewWrite{RequestID: "auto-room-review"}}},
+	}
+	return d, e
+}
+
+func reviewedRoomSnapshot(t *testing.T) (collaboration.Definition, collaboration.Execution) {
+	t.Helper()
+	lead := MemberIdentity{RoomIdentity: RoomIdentity{RoomID: "room", RoomInstance: "original"}, AgentID: "lead", MembershipID: "lead-member"}
+	d, e := reviewedDeliverySnapshot(t, lead)
+	e.Acceptances = []collaboration.Acceptance{readyForReview(d, e)}
+	return d, e
+}
+
 // Build the future workflow only on a detached snapshot. The Room and the
 // running dispatcher keep their original definition and execution formats.
-func reviewedRoomSnapshot(t *testing.T) (*service, collaboration.Definition, collaboration.Execution) {
+func liveReviewedRoomSnapshot(t *testing.T) (*service, collaboration.Definition, collaboration.Execution) {
 	t.Helper()
 	_, svc, _, r, d, b := automaticRoomFixture(t)
 	deliverAutomaticRoom(t, r, b, false)
@@ -263,18 +313,22 @@ func reviewedRoomSnapshot(t *testing.T) (*service, collaboration.Definition, col
 	policy.SubtaskMergeMode = collaboration.SubtaskMergeLeadReview
 	d.CodePolicy = &policy
 	d.Version, e.Version = 4, 5
-	reviewer := "agent:" + d.Lead.AgentID + "/" + d.Lead.MembershipID
-	s := *e.Delivery.ReviewSnapshot
-	a := collaboration.AcceptanceInput{DeliveryID: e.DeliveryID, DeliveryDigest: e.View().DeliveryDigest,
-		Subject:  &codeapi.VerificationSubject{Stage: codeapi.VerifyAuthor, Snapshot: s, Version: s.Head},
-		Decision: "ready_for_review", Summary: "Controlled independent author check",
-		Checks: []collaboration.AcceptanceCheck{{Commit: s.Head.ID, Description: "Controlled independent check", Executor: reviewer, Source: "independent_execution", Result: "passed", Required: true, Evidence: []string{"fixture://reviewed-author"}}}}
-	e.Acceptances = []collaboration.Acceptance{{ID: "ready", AcceptanceInput: a, Epoch: e.AcceptanceEpoch, Reviewer: reviewer, Verifier: &d.Lead}}
+	e.Acceptances = []collaboration.Acceptance{readyForReview(d, e)}
 	return svc, d, e
 }
 
+func readyForReview(d collaboration.Definition, e collaboration.Execution) collaboration.Acceptance {
+	reviewer := "agent:" + d.Lead.AgentID + "/" + d.Lead.MembershipID
+	s := *e.Delivery.ReviewSnapshot
+	a := collaboration.AcceptanceInput{DeliveryID: e.DeliveryID, DeliveryDigest: collaboration.DeliveryDigest(e.Assignment.Task, e.Delivery),
+		Subject:  &codeapi.VerificationSubject{Stage: codeapi.VerifyAuthor, Snapshot: s, Version: s.Head},
+		Decision: "ready_for_review", Summary: "Controlled independent author check",
+		Checks: []collaboration.AcceptanceCheck{{Commit: s.Head.ID, Description: "Controlled independent check", Executor: reviewer, Source: "independent_execution", Result: "passed", Required: true, Evidence: []string{"fixture://reviewed-author"}}}}
+	return collaboration.Acceptance{ID: "ready", AcceptanceInput: a, Epoch: e.AcceptanceEpoch, Reviewer: reviewer, Verifier: &d.Lead}
+}
+
 func TestCollaborationReviewedSnapshot(t *testing.T) {
-	svc, d, e := reviewedRoomSnapshot(t)
+	svc, d, e := liveReviewedRoomSnapshot(t)
 	n := e.CodeReviewNext(d, time.Now())
 	g := localCollaborationExecutionGuidance(e, e.View(), collaborationControl{}, d)
 	if n == nil || n.Action != "reviewed_submit" || g == nil || g.Owner != n.Owner || (g.OperationID != "" || g.AcceptanceID != "ready") || !strings.Contains(g.Hint, "Do not call finish") {
@@ -300,7 +354,7 @@ func TestCollaborationReviewedSnapshot(t *testing.T) {
 }
 
 func TestCollaborationReviewedHandoffEvidence(t *testing.T) {
-	_, d, e := reviewedRoomSnapshot(t)
+	d, e := reviewedRoomSnapshot(t)
 	a := &e.Acceptances[0]
 	a.Checks[0].TargetInput = true
 	e.Delivery.Unverified = []string{"native verification"}
@@ -329,7 +383,7 @@ func TestCollaborationReviewedHandoffEvidence(t *testing.T) {
 }
 
 func TestCollaborationReviewedResultGuidance(t *testing.T) {
-	_, d, e := reviewedRoomSnapshot(t)
+	d, e := reviewedRoomSnapshot(t)
 	a := e.Acceptances[0]
 	s := a.Subject.Snapshot
 	result := s.Head

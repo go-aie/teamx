@@ -145,6 +145,59 @@ if args[:5]==['--json','--repo','fixture/repo','review','show']:
 func collaborationExecutionFixture(t *testing.T, run func(*service, MemberIdentity, context.Context) error, closed func(MemberIdentity), runLead ...bool) (*roomManager, roomSummary, collaborationExecutionRequest, string) {
 	t.Helper()
 	m, room, create, dir := collaborationExecutionRoom(t)
+	req := prepareExecutionWorker(t, m, room, create, run, closed, runLead...)
+	return m, room, req, dir
+}
+
+// The source only supplies a persisted human message. No source agents
+// participate in these assignments.
+func assignmentRoomSource(t *testing.T) (*roomManager, collaborationCreateRequest, *dispatchTestSource) {
+	t.Helper()
+	m := activationTestManager(t)
+	m.config.environment = os.Environ()
+	source := managerCreateWithMembers(t, m, "assignment-source", 1)
+	c, _ := scionWorkspaceAccount(t, m)
+	svc := eventLiveService(t, &eventHarness{m: m, room: source})
+	managedPost(t, m, svc, "start-scoped-work")
+	state, err := svc.store.LoadRoom()
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := assignmentCreateRequest(m, source.RoomIdentity, state.LatestSeq, c)
+	f := assignmentTaskSource(create.Root, create.Integration)
+	useDispatchSource(t, m, f, true)
+	return m, create, f
+}
+
+// Keep real Worker activation, scheduling, input and settlement. Use local
+// repository and task responses for tests unrelated to native Scion behavior.
+func collaborationWorkerFixture(t *testing.T, run func(*service, MemberIdentity, context.Context) error, runLead ...bool) (*roomManager, roomSummary, collaborationExecutionRequest) {
+	t.Helper()
+	m, create, _ := assignmentRoomSource(t)
+	room := createCollaborationRoom(t, m, create)
+	req := prepareExecutionWorker(t, m, room, create, run, nil, runLead...)
+	return m, room, req
+}
+
+func disableFixtureLead(t *testing.T, m *roomManager, c managedRoomConfig) {
+	t.Helper()
+	store, err := openStoreWithCatalog(m.roomDir(c.RoomID), c.RoomID, nil, m.platformCatalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lead := c.Collaboration.Definition.Lead
+	generation, err := storedSessionBackend(store).sessionGeneration(SessionOptions{MemberIdentity: lead, StatePath: filepath.Join(store.dir, "agents", lead.MembershipID, "session.json")})
+	if err == nil {
+		err = store.saveScheduling(memberScheduling{Version: schedulingVersion, MemberIdentity: lead, SessionGeneration: generation, Enabled: false})
+	}
+	closeErr := store.Close()
+	if err != nil || closeErr != nil {
+		t.Fatal(err, closeErr)
+	}
+}
+
+func prepareExecutionWorker(t *testing.T, m *roomManager, room roomSummary, create collaborationCreateRequest, run func(*service, MemberIdentity, context.Context) error, closed func(MemberIdentity), runLead ...bool) collaborationExecutionRequest {
+	t.Helper()
 	applyWorkspace(t, m, workspaceApplyRequest{ServiceEpoch: m.epoch, Caller: humanCaller, RoomIdentity: room.RoomIdentity, OperationID: strings.Repeat("a", 32), ExpectedVersion: 1, PlatformVersion: create.PlatformVersion, Target: collaborationWorkspace(create.Root, create.PlatformID)})
 	if op := awaitWorkspace(t, m); op.Status != "completed" {
 		t.Fatal(op)
@@ -160,25 +213,9 @@ func collaborationExecutionFixture(t *testing.T, run func(*service, MemberIdenti
 		if err != nil {
 			t.Fatal(err)
 		}
-		store, err := openStoreWithCatalog(m.roomDir(room.RoomID), room.RoomID, nil, m.platformCatalog)
-		if err != nil {
-			t.Fatal(err)
-		}
-		lead := config.Collaboration.Definition.Lead
-		generation, err := storedSessionBackend(store).sessionGeneration(SessionOptions{MemberIdentity: lead, StatePath: filepath.Join(store.dir, "agents", lead.MembershipID, "session.json")})
-		if err == nil {
-			err = store.saveScheduling(memberScheduling{Version: schedulingVersion, MemberIdentity: lead, SessionGeneration: generation, Enabled: false})
-		}
-		closeErr := store.Close()
-		if err != nil || closeErr != nil {
-			t.Fatal(err, closeErr)
-		}
+		disableFixtureLead(t, m, config)
 	}
-	prepare := collaborationMemberTestRequest(m, room, "prepare-execution")
-	prepare.Task = create.Integration
-	prepare.Preset = "developer"
-	prepare.ExpectedRevision = 1
-	view := collaborationMemberOperation(t, m, "prepare", prepare)
+	view := prepareFixtureAssignment(t, m, room, create)
 	access, _, _ := accessFixture(t)
 	m.config.access = access
 	m.factory = func(dir, id string, c serviceConfig) (*service, error) {
@@ -199,7 +236,7 @@ func collaborationExecutionFixture(t *testing.T, run func(*service, MemberIdenti
 		return s, e
 	}
 	req := collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: room.RoomIdentity, ServiceEpoch: m.epoch}, Caller: humanCaller, AssignmentID: view.Assignments[0].ID, OperationID: "start-execution", ExpectedRevision: view.Revision}
-	return m, room, req, dir
+	return req
 }
 
 func collaborationExecutionOperation(t *testing.T, m *roomManager, action string, req collaborationExecutionRequest) collaboration.ExecutionView {

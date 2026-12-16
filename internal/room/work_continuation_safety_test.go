@@ -44,6 +44,7 @@ func reopenContinuation(t *testing.T, h *roomHarness, s *inputSession) *inputSes
 }
 
 func TestWorkContinuationDurableRoomPrivateProtectionAndStop(t *testing.T) {
+	parallelFixtureTest(t)
 	h, s := unifiedReaderFixture(t, 2)
 	ref := receiveHistoryItem(t, s, storedGitLab(s.storage.id, "one", "events", "7", "42", "private material"))
 	s = nextHistoryTurn(t, h, s)
@@ -135,6 +136,7 @@ func TestWorkContinuationDurableRoomPrivateProtectionAndStop(t *testing.T) {
 }
 
 func TestWorkContinuationAttachmentProtectionOfflineAndRelease(t *testing.T) {
+	parallelFixtureTest(t)
 	h, s := roomAttachmentReaderFixture(t)
 	one, orphan := uploadTestAttachment(t, h.store, 1), uploadTestAttachment(t, h.store, 2)
 	postAttachmentMessage(t, h, "retained image", one)
@@ -197,6 +199,7 @@ func (b continuationSettlementBackend) checkReset(SessionOptions, string) error 
 }
 
 func TestWorkContinuationHumanIdleStopControls(t *testing.T) {
+	parallelFixtureTest(t)
 	h, s := unifiedReaderFixture(t, 1)
 	s = admitContinuationTest(t, h, s, false)
 	readInputStream(t, s, "read", roomStreamRef(s.storage.id), 100, true)
@@ -270,6 +273,7 @@ func TestWorkContinuationHumanIdleStopControls(t *testing.T) {
 }
 
 func TestWorkContinuationCorruptionFencesStartupAndGC(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, kind := range []string{"checksum", "identity", "missing", "proof"} {
 		t.Run(kind, func(t *testing.T) {
 			h, s := unifiedReaderFixture(t, 1)
@@ -321,6 +325,7 @@ func TestWorkContinuationCorruptionFencesStartupAndGC(t *testing.T) {
 }
 
 func TestWorkContinuationMetadataCapacityIsAtomic(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, kind := range []string{"pages", "locations", "bytes"} {
 		t.Run(kind, func(t *testing.T) {
 			h, s := unifiedReaderFixture(t, 1)
@@ -391,6 +396,7 @@ func TestWorkContinuationMetadataCapacityIsAtomic(t *testing.T) {
 }
 
 func TestWorkContinuationPausedPrefixBackpressure(t *testing.T) {
+	parallelFixtureTest(t)
 	state := historyRoom(maxMessages, "retained")
 	h, s := newUnifiedReaderFixture(t, state, 40*time.Second)
 	s = admitContinuationTest(t, h, s, false)
@@ -427,6 +433,7 @@ func TestWorkContinuationPausedPrefixBackpressure(t *testing.T) {
 }
 
 func TestWorkContinuationCandidateStopRetainsNativeBarrier(t *testing.T) {
+	parallelFixtureTest(t)
 	h, s := unifiedReaderFixture(t, 1)
 	s = admitContinuationTest(t, h, s, false)
 	readInputStream(t, s, "unconfirmed", roomStreamRef(s.storage.id), 1, false)
@@ -446,22 +453,27 @@ func TestWorkContinuationCandidateStopRetainsNativeBarrier(t *testing.T) {
 }
 
 func TestWorkContinuationSharedAckLossKeepsExactProofAcrossReopen(t *testing.T) {
-	h, s, _, _ := sharedReaders(t)
+	parallelFixtureTest(t)
+	// Install before input owners start; arm atomically after the original page
+	// is prepared, and retain the hook until Store.Close joins all writers.
+	var loseAck atomic.Bool
+	h, s, _, _ := sharedReadersWithin(t, 10*time.Second, func(_ *Room, store *Store) {
+		rename := store.ops.rename
+		store.ops.rename = func(from, to string) error {
+			if loseAck.Load() && strings.Contains(to, "shared-inboxes") && strings.HasSuffix(to, "partition.json") {
+				return errors.New("lost shared release acknowledgement")
+			}
+			return rename(from, to)
+		}
+	})
 	receiveSharedFixture(t, s, "one", "42")
 	s = admitContinuationTest(t, h, s, false)
 	readInputStream(t, s, "original-call", sharedRef(t, s), 1, false)
 	original := inspectContinuation(t, s)
-	rename := h.store.ops.rename
-	h.store.ops.rename = func(from, to string) error {
-		if strings.Contains(to, "shared-inboxes") && strings.HasSuffix(to, "partition.json") {
-			return errors.New("lost shared release acknowledgement")
-		}
-		return rename(from, to)
-	}
+	loseAck.Store(true)
 	if err := s.receiveCall(h.ctx, "original-call"); !errors.Is(err, inputstream.ErrCommitUnknown) && !errors.Is(err, ErrCommitUnknown) {
 		t.Fatal(err)
 	}
-	h.store.ops.rename = rename
 	if err := h.store.SaveAgent(AgentSnapshot{Version: formatVersion, MemberIdentity: s.storage.id}); !errors.Is(err, ErrCommitUnknown) {
 		t.Fatal("unknown commit did not freeze writes", err)
 	}
@@ -505,6 +517,7 @@ func TestWorkContinuationSharedAckLossKeepsExactProofAcrossReopen(t *testing.T) 
 }
 
 func TestWorkContinuationPageCapacityPreventsDelivery(t *testing.T) {
+	parallelFixtureTest(t)
 	h, s := unifiedReaderFixture(t, 2)
 	s = admitContinuationTest(t, h, s, false)
 	readInputStream(t, s, "first", roomStreamRef(s.storage.id), 1, true)
@@ -547,6 +560,7 @@ func TestWorkContinuationPageCapacityPreventsDelivery(t *testing.T) {
 }
 
 func TestWorkContinuationStopIntentStartupCompletesWithoutModel(t *testing.T) {
+	parallelFixtureTest(t)
 	h, s := unifiedReaderFixture(t, 1)
 	s = admitContinuationTest(t, h, s, false)
 	readInputStream(t, s, "read", roomStreamRef(s.storage.id), 1, true)
@@ -579,6 +593,7 @@ func TestWorkContinuationStopIntentStartupCompletesWithoutModel(t *testing.T) {
 }
 
 func TestWorkContinuationStopUnknownCommitReopensSafely(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, window := range []string{"intent_after_replace", "closure_before_replace", "closure_after_replace"} {
 		t.Run(window, func(t *testing.T) {
 			h, s := unifiedReaderFixture(t, 1)
@@ -641,6 +656,8 @@ func TestWorkContinuationStopUnknownCommitReopensSafely(t *testing.T) {
 }
 
 func TestWorkContinuationMaximumNativePagesAndMultipleStreams(t *testing.T) {
+	// The original 10s fixture deadline can expire under four-slot race I/O.
+	// Keep this capacity case serial rather than extending its timeout.
 	h, s := unifiedReaderFixture(t, 100)
 	refs := []string{}
 	// Five private streams share the original maximum 25-entry per-turn budget.
@@ -682,6 +699,7 @@ func TestWorkContinuationMaximumNativePagesAndMultipleStreams(t *testing.T) {
 }
 
 func TestWorkContinuationReclamationRacesStop(t *testing.T) {
+	parallelFixtureTest(t)
 	h, s := unifiedReaderFixture(t, 1)
 	ref := receiveHistoryItem(t, s, storedGitLab(s.storage.id, "race", "events", "7", "42", "retained"))
 	s = nextHistoryTurn(t, h, s)
@@ -737,6 +755,7 @@ func TestWorkContinuationReclamationRacesStop(t *testing.T) {
 }
 
 func TestWorkContinuationUnhandedCandidatesStopWithoutConsumption(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, kind := range []string{"room", "private", "shared"} {
 		for _, stage := range []string{"reserved", "prepared"} {
 			t.Run(kind+"/"+stage, func(t *testing.T) {
@@ -824,6 +843,7 @@ func TestWorkContinuationUnhandedCandidatesStopWithoutConsumption(t *testing.T) 
 }
 
 func TestWorkContinuationSharedPreparationIntentCanStop(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, fixed := range []bool{false, true} {
 		t.Run(fmt.Sprint("fixed-", fixed), func(t *testing.T) {
 			h, s, _, shared := sharedReaders(t)

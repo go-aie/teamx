@@ -138,6 +138,7 @@ func (f *continuationSchedulerFixture) quiet(t *testing.T) {
 	}
 }
 func TestWorkContinuationSchedulerEmptyInboxAndSuccess(t *testing.T) {
+	parallelFixtureTest(t)
 	f := newContinuationSchedulerFixture(t)
 	a := f.attempt(t)
 	readInputStream(t, a.input, "request", roomStreamRef(f.id), 20, true)
@@ -170,6 +171,7 @@ func TestWorkContinuationSchedulerEmptyInboxAndSuccess(t *testing.T) {
 }
 
 func TestWorkContinuationSlowInputPollDoesNotWithdrawCheckedTurn(t *testing.T) {
+	parallelFixtureTest(t)
 	var slow atomic.Bool
 	f := continuationSchedulerWith(t, func(_ *continuationSchedulerFixture, m *MemberAgent, _ *dshBackend) {
 		m.now = time.Now
@@ -215,6 +217,7 @@ func TestWorkContinuationSlowInputPollDoesNotWithdrawCheckedTurn(t *testing.T) {
 }
 
 func TestWorkContinuationSchedulerBudgetNewInputAndExplicitRetry(t *testing.T) {
+	parallelFixtureTest(t)
 	f := newContinuationSchedulerFixture(t)
 	a := f.attempt(t)
 	readInputStream(t, a.input, "request", roomStreamRef(f.id), 20, true)
@@ -254,6 +257,7 @@ func TestWorkContinuationSchedulerBudgetNewInputAndExplicitRetry(t *testing.T) {
 	f.settled(t, 5)
 }
 func TestWorkContinuationSchedulerPauseAndStops(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, active := range []bool{false, true} {
 		t.Run(map[bool]string{false: "idle", true: "active"}[active], func(t *testing.T) {
 			f := newContinuationSchedulerFixture(t)
@@ -298,6 +302,7 @@ func TestWorkContinuationSchedulerPauseAndStops(t *testing.T) {
 	}
 }
 func TestWorkContinuationSchedulerRefusalAndHardFailure(t *testing.T) {
+	parallelFixtureTest(t)
 	for name, err := range map[string]error{"refusal": &dsh.StopError{Reason: "refusal"}, "joined": errors.Join(&dsh.StopError{Reason: "max_tokens"}, ErrInvalid), "plain": errors.New("max_tokens"), "disabled": errors.Join(&dsh.StopError{Reason: "max_tokens"}, errBackendDisabled)} {
 		t.Run(name, func(t *testing.T) {
 			f := newContinuationSchedulerFixture(t)
@@ -319,6 +324,7 @@ func TestWorkContinuationSchedulerRefusalAndHardFailure(t *testing.T) {
 	}
 }
 func TestWorkContinuationSchedulerPauseCancelsAndGate(t *testing.T) {
+	parallelFixtureTest(t)
 	f := newContinuationSchedulerFixture(t)
 	a := f.attempt(t)
 	readInputStream(t, a.input, "request", roomStreamRef(f.id), 20, true)
@@ -344,6 +350,7 @@ func TestWorkContinuationSchedulerPauseCancelsAndGate(t *testing.T) {
 }
 
 func TestWorkContinuationSchedulerReservationFailureNeverPrompts(t *testing.T) {
+	parallelFixtureTest(t)
 	f := newContinuationSchedulerFixture(t)
 	a := f.attempt(t)
 	readInputStream(t, a.input, "request", roomStreamRef(f.id), 20, true)
@@ -376,6 +383,7 @@ func TestWorkContinuationSchedulerReservationFailureNeverPrompts(t *testing.T) {
 }
 
 func TestWorkContinuationPreparedOpenFailureRetainsZeroPromptBudget(t *testing.T) {
+	parallelFixtureTest(t)
 	// Prepare the production record before Open, then fail Open without ever
 	// creating an input execution. A terminal checkpoint must still be durable.
 	state := historyRoom(1, "request")
@@ -419,6 +427,7 @@ func TestWorkContinuationPreparedOpenFailureRetainsZeroPromptBudget(t *testing.T
 }
 
 func TestWorkContinuationSchedulerCancelledHardErrorRemainsBlocked(t *testing.T) {
+	parallelFixtureTest(t)
 	f := newContinuationSchedulerFixture(t)
 	a := f.attempt(t)
 	readInputStream(t, a.input, "request", roomStreamRef(f.id), 20, true)
@@ -439,6 +448,7 @@ func TestWorkContinuationSchedulerCancelledHardErrorRemainsBlocked(t *testing.T)
 }
 
 func TestWorkContinuationSchedulerBeforeFirstRead(t *testing.T) {
+	parallelFixtureTest(t)
 	f := newContinuationSchedulerFixture(t)
 	a := f.attempt(t)
 	root := inspectContinuation(t, a.input).WorkID

@@ -20,6 +20,38 @@ import (
 )
 
 func TestCollaborationPlanRepositoryReadinessAndLaunchPreflight(t *testing.T) {
+	m, in, dir, env := collaborationSourceCLIFixture(t)
+	// Settle the fixture's source actors before checking file immutability;
+	// their background response to the original message is unrelated I/O.
+	m.mu.Lock()
+	source, _ := m.runtimeServiceLocked(in.Source)
+	m.mu.Unlock()
+	snapshot, err := source.store.LoadRoom()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settleCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for _, member := range snapshot.Members {
+		if _, err := source.control(settleCtx, apiRequest{AgentID: member.AgentID, MembershipID: member.MembershipID}, "pause"); err != nil {
+			t.Fatal(err)
+		}
+		id := MemberIdentity{RoomIdentity: in.Source, AgentID: member.AgentID, MembershipID: member.MembershipID}
+		waitMember(t, settleCtx, source.target(member.MembershipID), id, func(s MemberStatus) bool { return s.Paused && !s.Active })
+	}
+
+	// Serial cases share a settled source and compare against the same baseline.
+	roots := []string{filepath.Join(m.store.dir, "rooms.json"), m.roomDir(in.Source.RoomID)}
+	before := launchStatusFiles(t, roots...)
+	m.mu.Lock()
+	rooms, runtimes := len(m.index.Rooms), len(m.runtimes)
+	m.mu.Unlock()
+	input := in.collaborationSelection
+	input.Source = RoomIdentity{}
+	input.TeamID, input.LeadRole, input.WorkerRoles = "", "", nil
+	body := launchImmediateSelection(t, input)
+
+	calls := filepath.Join(dir, "calls")
 	for _, tc := range []struct {
 		mode, reason string
 		status       int
@@ -34,50 +66,12 @@ func TestCollaborationPlanRepositoryReadinessAndLaunchPreflight(t *testing.T) {
 		{"read-failed", "repository_read_failed", http.StatusInternalServerError},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
-			m, in, dir, env := collaborationSourceCLIFixture(t)
-			// Settle the fixture's source actors before checking file immutability;
-			// their background response to the original message is unrelated I/O.
-			m.mu.Lock()
-			source, _ := m.runtimeServiceLocked(in.Source)
-			m.mu.Unlock()
-			snapshot, err := source.store.LoadRoom()
-			if err != nil {
+			if err := os.WriteFile(calls, nil, 0600); err != nil {
 				t.Fatal(err)
 			}
-			settleCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			for _, member := range snapshot.Members {
-				if _, err := source.control(settleCtx, apiRequest{AgentID: member.AgentID, MembershipID: member.MembershipID}, "pause"); err != nil {
-					t.Fatal(err)
-				}
-				id := MemberIdentity{RoomIdentity: in.Source, AgentID: member.AgentID, MembershipID: member.MembershipID}
-				waitMember(t, settleCtx, source.target(member.MembershipID), id, func(s MemberStatus) bool { return s.Paused && !s.Active })
-			}
-			mode := tc.mode
-			if mode == "missing-branch" {
-				data, err := os.ReadFile(filepath.Join(dir, "scn"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				data = bytes.ReplaceAll(data, []byte("'name':'main'"), []byte("'name':'other'"))
-				if err := os.WriteFile(filepath.Join(dir, "scn"), data, 0700); err != nil {
-					t.Fatal(err)
-				}
-				mode = "ok"
-			}
-
-			if err := os.WriteFile(filepath.Join(dir, "mode"), []byte(mode), 0600); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "mode"), []byte(tc.mode), 0600); err != nil {
 				t.Fatal(err)
 			}
-			roots := []string{filepath.Join(m.store.dir, "rooms.json"), m.roomDir(in.Source.RoomID)}
-			before := launchStatusFiles(t, roots...)
-			m.mu.Lock()
-			rooms, runtimes := len(m.index.Rooms), len(m.runtimes)
-			m.mu.Unlock()
-			input := in.collaborationSelection
-			input.Source = RoomIdentity{}
-			input.TeamID, input.LeadRole, input.WorkerRoles = "", "", nil
-			body := launchImmediateSelection(t, input)
 			var out bytes.Buffer
 			if err := runCollaborationCLI(t.Context(), []string{"plan"}, bytes.NewReader(body), &out, io.Discard, env); err != nil {
 				t.Fatal(err, out.String())
@@ -98,7 +92,7 @@ func TestCollaborationPlanRepositoryReadinessAndLaunchPreflight(t *testing.T) {
 				if plan.Repository.Status != "blocked" || plan.Repository.Blocker == nil || plan.Repository.Blocker.Reason != tc.reason || strings.Contains(out.String(), "PRIVATE") {
 					t.Fatal(out.String())
 				}
-				q := collaborationConversationRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: env("TEAMX_SERVICE_EPOCH")}, Caller: Caller{Author: Author{Kind: "agent", ID: env("TEAMX_AGENT_ID")}, MembershipID: env("TEAMX_MEMBERSHIP_ID")}, OperationID: "blocked-launch", Input: input, StartImmediately: true}
+				q := collaborationConversationRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: env("TEAMX_SERVICE_EPOCH")}, Caller: Caller{Author: Author{Kind: "agent", ID: env("TEAMX_AGENT_ID")}, MembershipID: env("TEAMX_MEMBERSHIP_ID")}, OperationID: "blocked-launch-" + tc.mode, Input: input, StartImmediately: true}
 				raw, _ := json.Marshal(q)
 				w := accessRequest(m.config.access.wrap(m), http.MethodPost, "/v1/collaboration/launch", env("TEAMX_EXECUTION_TOKEN"), "", string(raw), nil)
 				var failure apiError
@@ -115,14 +109,18 @@ func TestCollaborationPlanRepositoryReadinessAndLaunchPreflight(t *testing.T) {
 				t.Fatal("preflight changed source or catalog files")
 			}
 			m.mu.Lock()
-			if len(m.index.Rooms) != rooms || len(m.runtimes) != runtimes || len(m.index.WorkspaceOperations) != 0 || m.platformCalls.Len() != 0 {
+			changed := len(m.index.Rooms) != rooms || len(m.runtimes) != runtimes || len(m.index.WorkspaceOperations) != 0 || m.platformCalls.Len() != 0
+			m.mu.Unlock()
+			if changed {
 				t.Fatal("preflight created state or leaked a Call")
 			}
-			m.mu.Unlock()
 			if _, err := os.Stat(filepath.Join(dir, "clones")); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("preflight cloned", err)
 			}
-			data, _ := os.ReadFile(filepath.Join(dir, "calls"))
+			data, err := os.ReadFile(calls)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if strings.Contains(string(data), "claim") {
 				t.Fatal("preflight acquired a claim")
 			}

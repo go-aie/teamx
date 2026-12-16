@@ -21,16 +21,20 @@ import (
 func unifiedReaderFixture(t *testing.T, n int) (*roomHarness, *inputSession) {
 	return unifiedReaderFixtureWithTimeout(t, n, 10*time.Second)
 }
-func unifiedReaderFixtureWithTimeout(t *testing.T, n int, timeout time.Duration) (*roomHarness, *inputSession) {
+func unifiedReaderFixtureWithTimeout(t *testing.T, n int, timeout time.Duration, configure ...func(*Room, *Store)) (*roomHarness, *inputSession) {
 	t.Helper()
 	state := historyRoom(n, "只读检查，不要评论或合并")
-	return newUnifiedReaderFixture(t, state, timeout)
+	return newUnifiedReaderFixture(t, state, timeout, configure...)
 }
-func newUnifiedReaderFixture(t *testing.T, state RoomSnapshot, timeout time.Duration) (*roomHarness, *inputSession) {
+func newUnifiedReaderFixture(t *testing.T, state RoomSnapshot, timeout time.Duration, configure ...func(*Room, *Store)) (*roomHarness, *inputSession) {
 	t.Helper()
 	state.InputLog = &roomLogRoot{Version: 1}
 	state.Members = append(state.Members, MemberState{AgentID: "B", MembershipID: "generation-B", Runner: state.Members[0].Runner})
-	h := newRoomHarnessWithTimeout(t, state, nil, timeout)
+	h := newRoomHarnessWithTimeout(t, state, func(r *Room, store *Store) {
+		for _, setup := range configure {
+			setup(r, store)
+		}
+	}, timeout)
 	id := h.memberID("A", "generation-A")
 	a := AgentSnapshot{Version: formatVersion, MemberIdentity: id, InputStateRef: "input-state.json", TurnNumber: 1, Turn: &TurnRecord{Number: 1, Status: "running", SnapshotSeq: state.LatestSeq}}
 	if err := h.store.SaveAgent(a); err != nil {

@@ -209,6 +209,8 @@
 | [Room 图片附件读取](room-image-attachments-reading.zh.md) | 阶段 2 正式读取／History、本地 resolver、来源去重与交付保护；前端见上条，完整真实验收留阶段 4 |
 | [Room 图片附件存储](room-image-attachments-storage.zh.md) | 阶段 1 对象持久化、HTTP、消息合同与回收；Agent 适配见上条 |
 | [测试健康度与核心回归提速](test-suite-health.zh.md) | T1–T4 修复、提速、规则下沉与浏览器分层证据；核心全仓 7 分 33 秒通过、预算未达；最新完整集成见第四批记录，全仓 race 待验 |
+| [Room Worker 轻量夹具 P11](room-worker-fixture-p11.zh.md) | 消息、身份、暂停与回执用例迁移，保留原生 Claim 和释放验证 |
+| [Room 独立夹具有界并行 P10](room-parallel-fixture-p10.zh.md) | 首批 39 项评估、37 项复用四槽；切片中位数减少 33.0%，单并发及两轮 race 通过；Room 核心整包仍在 12 分钟超时 |
 | [Room 授权与工具测试收缩](authorization-tool-matrix.zh.md) | §9.2 第二批：动作规则及工具矩阵承接、模型夹具收缩；切片约缩短 13.2%，完整集成 12 分 49 秒通过、八分钟预算未达 |
 | [Lark 原生协议测试矩阵下沉](lark-protocol-matrix.zh.md) | §9.2 第三批：候选校验及错误矩阵下沉、四槽诊断；Lark 切片约缩短 19.6%，完整集成通过，八分钟预算未达 |
 | [定时等待与日历发布夹具收缩](timer-assembly.zh.md) | §9.2 第四批：受控负向窗口、Inbox 最小规则状态及真实发布组件；切片中位数约缩短 24.2%，完整集成通过，八分钟预算未达 |

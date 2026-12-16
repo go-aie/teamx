@@ -169,7 +169,7 @@ func TestCollaborationAcceptanceHelpCompleteInput(t *testing.T) {
 }
 
 func TestCollaborationAcceptanceInputsNonCodeIsolation(t *testing.T) {
-	m, req, _, svc := collaborationDiagnosticFixture(t)
+	m, req, svc := collaborationDiagnosticFixture(t)
 	e := svc.collaborationExecution(req.AssignmentID).Snapshot()
 	_, env := collaborationDiagnosticEndpoint(t, m, svc, req.Caller, nil)
 	body := `{"acceptance":{"subject":{"stage":"author","review_request_id":"foreign-review","commit":"actual"},"delivery_id":"` + e.DeliveryID + `","delivery_digest":"` + e.View().DeliveryDigest + `","decision":"needs_verification","summary":"Actual report"}}`

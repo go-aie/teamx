@@ -27,6 +27,7 @@ func continuationRecoveryConfig(f *continuationSchedulerFixture, m *MemberAgent,
 }
 
 func TestWorkContinuationBlockedStatusPreservesSchedulingAndDiagnostics(t *testing.T) {
+	parallelFixtureTest(t)
 	f := continuationSchedulerWith(t, continuationRecoveryConfig)
 	a := f.attempt(t)
 	readInputStream(t, a.input, "request", roomStreamRef(f.id), 20, true)
@@ -51,6 +52,7 @@ func TestWorkContinuationBlockedStatusPreservesSchedulingAndDiagnostics(t *testi
 }
 
 func TestWorkContinuationRecoveryEmptyInboxAndThreshold(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, threshold := range []bool{false, true} {
 		t.Run(map[bool]string{false: "failure", true: "threshold"}[threshold], func(t *testing.T) {
 			f := continuationSchedulerWith(t, func(f *continuationSchedulerFixture, m *MemberAgent, b *dshBackend) {
@@ -93,6 +95,8 @@ func TestWorkContinuationRecoveryEmptyInboxAndThreshold(t *testing.T) {
 }
 
 func TestWorkContinuationRecoveryFreshOpenFailure(t *testing.T) {
+	// Four-slot execution exposed an intermittent recovery-settlement timeout.
+	// Keep the original timing contract serial until that path is isolated.
 	for _, mode := range []string{"settled", "unsettled", "authentication"} {
 		t.Run(mode, func(t *testing.T) {
 			var opens atomic.Int32
@@ -149,6 +153,7 @@ func TestWorkContinuationRecoveryFreshOpenFailure(t *testing.T) {
 }
 
 func TestWorkContinuationRecoveryContinuesOriginalRotation(t *testing.T) {
+	parallelFixtureTest(t)
 	var calls atomic.Int32
 	f := continuationSchedulerWith(t, func(f *continuationSchedulerFixture, m *MemberAgent, b *dshBackend) {
 		continuationRecoveryConfig(f, m, b)
@@ -177,6 +182,7 @@ func TestWorkContinuationRecoveryContinuesOriginalRotation(t *testing.T) {
 }
 
 func TestWorkContinuationRecoveryExhaustionDoesNotPrepareBackend(t *testing.T) {
+	parallelFixtureTest(t)
 	f := continuationSchedulerWith(t, continuationRecoveryConfig)
 	a := f.attempt(t)
 	readInputStream(t, a.input, "read", roomStreamRef(f.id), 20, true)
@@ -198,72 +204,110 @@ func TestWorkContinuationRecoveryExhaustionDoesNotPrepareBackend(t *testing.T) {
 	}
 }
 
+func settledStartupTurn(t *testing.T, mode string) (*continuationSchedulerFixture, MemberStatus) {
+	t.Helper()
+	f := newContinuationSchedulerFixture(t)
+	a := f.attempt(t)
+	readInputStream(t, a.input, "read", roomStreamRef(f.id), 20, true)
+	reason := "max_tokens"
+	if mode == "configuration-request-limit-upgrade" {
+		reason = "max_turn_requests"
+	}
+	f.finish <- &dsh.StopError{Reason: reason}
+	s := f.settled(t, 1)
+	if mode == "paused" {
+		controlMember(t, f.h, f.addr, f.id, "pause", *s.Notification, false, false)
+	}
+	if err := f.h.rt.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.h.rt = nil
+	if f.opens.Load() != 1 || s.WorkContinuation == nil {
+		t.Fatal("expected one backend and pending work", s)
+	}
+	return f, s
+}
+
 // Reopen the actual directory and original production startup reconciliation.
 // Only the component and its independently stored settlement evidence are controlled.
 func TestWorkContinuationRecoveryStartup(t *testing.T) {
+	parallelFixtureTest(t)
+	// Copy only after all writers have settled. Pause, request limits and
+	// preparing the next turn still exercise the original live input owner.
+	seed, settled := settledStartupTurn(t, "normal")
+	if err := seed.h.store.Close(); err != nil {
+		t.Fatal(err)
+	}
 	for _, mode := range []string{"normal", "interrupted", "interrupted-reset", "configuration-upgrade", "configuration-limit-upgrade", "configuration-request-limit-upgrade", "prepared", "paused", "stop-intent", "unsettled", "hard-cancel", "hard-cancel-window", "workspace"} {
 		t.Run(mode, func(t *testing.T) {
-			f := newContinuationSchedulerFixture(t)
-			a := f.attempt(t)
-			readInputStream(t, a.input, "read", roomStreamRef(f.id), 20, true)
-			reason := "max_tokens"
-			if mode == "configuration-request-limit-upgrade" {
-				reason = "max_turn_requests"
+			var f *continuationSchedulerFixture
+			s := settled
+			switch mode {
+			case "paused", "configuration-request-limit-upgrade", "prepared":
+				f, s = settledStartupTurn(t, mode)
+			default:
+				path := t.TempDir()
+				if err := os.CopyFS(path, os.DirFS(seed.h.store.dir)); err != nil {
+					t.Fatal(err)
+				}
+				h := openRoomHarness(t, path, seed.id.RoomIdentity, 10*time.Second)
+				if _, err := h.store.openPlatformInputStorage(seed.id, storageAdapters()); err != nil {
+					t.Fatal(err)
+				}
+				f = &continuationSchedulerFixture{h: h, id: seed.id, entered: make(chan continuationAttempt, 8), finish: make(chan error, 8)}
+				f.clock.Store(seed.clock.Load())
 			}
-			f.finish <- &dsh.StopError{Reason: reason}
-			s := f.settled(t, 1)
+			opens := f.opens.Load()
 			root := s.WorkContinuation.WorkID
-			if mode == "paused" {
-				controlMember(t, f.h, f.addr, f.id, "pause", *s.Notification, false, false)
-			}
-			if err := f.h.rt.Close(context.Background()); err != nil {
-				t.Fatal(err)
-			}
 			snapshot, err := f.h.store.LoadAgent(f.id)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if mode == "interrupted" || mode == "interrupted-reset" {
-				snapshot.Turn.Status = "running"
-				snapshot.Turn.EndKind = ""
-				snapshot.Turn.Error = ""
+			saveTurn := func(status, end, message string) {
+				t.Helper()
+				snapshot.Turn.Status, snapshot.Turn.EndKind, snapshot.Turn.Error = status, end, message
+				if err := f.h.store.SaveAgent(snapshot); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if mode == "configuration-upgrade" {
-				snapshot.Turn.Status, snapshot.Turn.EndKind, snapshot.Turn.Error = "interrupted", "cancelled", "context canceled"
-			}
-			if mode == "hard-cancel" || mode == "hard-cancel-window" {
-				snapshot.Turn.Status = "interrupted"
-				snapshot.Turn.EndKind = ""
-				snapshot.Turn.Error = "context canceled and snapshot invalid"
-			}
-			if err := f.h.store.SaveAgent(snapshot); err != nil {
-				t.Fatal(err)
+			switch mode {
+			case "interrupted", "interrupted-reset":
+				saveTurn("running", "", "")
+			case "configuration-upgrade":
+				saveTurn("interrupted", "cancelled", "context canceled")
+			case "hard-cancel", "hard-cancel-window":
+				saveTurn("interrupted", "", "context canceled and snapshot invalid")
 			}
 			scheduling, err := f.h.store.loadScheduling(f.id)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if mode == "stop-intent" {
-				scheduling.UserStop = &userStop{WorkID: root, ExpectedRevision: s.WorkContinuation.Revision, Turn: 1, Generation: s.WorkContinuation.Execution.Generation, ExecutionID: 1, Actor: humanCaller.Author, CreatedAt: time.Now().UTC()}
+			saveScheduling := func() {
+				t.Helper()
+				if err := f.h.store.saveScheduling(scheduling); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if mode == "prepared" {
+			switch mode {
+			case "stop-intent":
+				scheduling.UserStop = &userStop{WorkID: root, ExpectedRevision: s.WorkContinuation.Revision, Turn: 1, Generation: s.WorkContinuation.Execution.Generation, ExecutionID: 1, Actor: humanCaller.Author, CreatedAt: time.Now().UTC()}
+				saveScheduling()
+			case "prepared":
 				if _, err := f.h.store.prepareInputWork(f.h.ctx, f.id, inputstream.Execution{Generation: s.CurrentGeneration, Turn: 2}, s.WorkContinuation); err != nil {
 					t.Fatal(err)
 				}
 				scheduling.Used++
-			}
-			if mode == "workspace" {
+				saveScheduling()
+			case "workspace":
 				target := sessionGenerationForOperation(strings.Repeat("d", 32))
 				if err := f.h.store.save(adapterOptions(f.h.store, f.id).StatePath, sessionReference{Version: formatVersion, MemberIdentity: f.id, Directory: target, Pending: true}, maxPrivateFileBytes); err != nil {
 					t.Fatal(err)
 				}
 				scheduling.SessionGeneration, scheduling.SessionStartUsed = target, scheduling.Used
-			}
-			if mode == "hard-cancel" {
+				saveScheduling()
+			case "hard-cancel":
 				scheduling.SessionRecovery = &sessionRecovery{Stage: "backend", Blocked: true, Error: snapshot.Turn.Error}
-			}
-			if err := f.h.store.saveScheduling(scheduling); err != nil {
-				t.Fatal(err)
+				saveScheduling()
 			}
 			dir := filepath.Join(f.h.store.dir, "agents", f.id.MembershipID, s.CurrentGeneration)
 			if err := os.MkdirAll(dir, 0700); err != nil {
@@ -283,10 +327,11 @@ func TestWorkContinuationRecoveryStartup(t *testing.T) {
 			if err := f.h.store.Close(); err != nil {
 				t.Fatal(err)
 			}
-			f.h.store, err = OpenStore(path, f.id.RoomID)
+			reopened, err := OpenStore(path, f.id.RoomID)
 			if err != nil {
 				t.Fatal(err)
 			}
+			f.h.store = reopened
 			room, err := NewRoom(f.h.store)
 			if err != nil {
 				t.Fatal(err)
@@ -348,7 +393,7 @@ func TestWorkContinuationRecoveryStartup(t *testing.T) {
 			}
 			svc.setTarget(f.id.MembershipID, f.addr)
 			roomCall[MemberInfo](t, f.h, AttachMember{MemberIdentity: f.id, Target: f.addr})
-			if f.opens.Load() != 1 {
+			if f.opens.Load() != opens {
 				t.Fatal("startup ran before readiness")
 			}
 			f.advance(time.Hour)
@@ -358,7 +403,7 @@ func TestWorkContinuationRecoveryStartup(t *testing.T) {
 			if mode == "paused" || mode == "stop-intent" || mode == "unsettled" || mode == "hard-cancel" || mode == "hard-cancel-window" || mode == "workspace" {
 				f.quiet(t)
 				current := inspectMember(t, f.h.ctx, f.addr, f.id)
-				if f.opens.Load() != 1 {
+				if f.opens.Load() != opens {
 					t.Fatal("blocked startup opened a backend", current)
 				}
 				if mode == "workspace" && (current.WorkContinuation == nil || current.WorkContinuation.AutoResumeAttempts != 0 || current.WorkContinuation.RetryGrants != 0 || current.WorkContinuation.Reason != "work_generation_requires_reconciliation") {
@@ -395,6 +440,7 @@ func TestWorkContinuationRecoveryStartup(t *testing.T) {
 }
 
 func TestWorkContinuationRecoveryCalendarOnlyAndLateInput(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, mixed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "calendar-only", true: "mixed"}[mixed], func(t *testing.T) {
 			state := historyRoom(1, "previously consumed")
@@ -452,6 +498,7 @@ func TestWorkContinuationRecoveryCalendarOnlyAndLateInput(t *testing.T) {
 }
 
 func TestWorkContinuationRecoveryWaitsForOwnedCleanupAndPause(t *testing.T) {
+	parallelFixtureTest(t)
 	entered, release := make(chan struct{}, 1), make(chan struct{})
 	defer func() {
 		select {
@@ -494,6 +541,7 @@ func TestWorkContinuationRecoveryWaitsForOwnedCleanupAndPause(t *testing.T) {
 }
 
 func TestWorkContinuationRecoveryActionOutcomes(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, outcome := range []string{"succeeded", "unknown"} {
 		t.Run(outcome, func(t *testing.T) {
 			action := referenceExecuteTest(t, "discussion")
@@ -555,6 +603,7 @@ func TestWorkContinuationRecoveryActionOutcomes(t *testing.T) {
 }
 
 func TestWorkContinuationRecoverySharedDeliveryBarrier(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, confirmed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "unconfirmed", true: "confirmed"}[confirmed], func(t *testing.T) {
 			f := continuationSchedulerWith(t, continuationRecoveryConfig)
@@ -588,6 +637,7 @@ func TestWorkContinuationRecoverySharedDeliveryBarrier(t *testing.T) {
 }
 
 func TestWorkContinuationRecoveryExplicitRetryAfterFaultExhaustion(t *testing.T) {
+	parallelFixtureTest(t)
 	f := continuationSchedulerWith(t, continuationRecoveryConfig)
 	a := f.attempt(t)
 	readInputStream(t, a.input, "read", roomStreamRef(f.id), 20, true)
@@ -614,6 +664,7 @@ func TestWorkContinuationRecoveryExplicitRetryAfterFaultExhaustion(t *testing.T)
 }
 
 func TestWorkContinuationRecoveryDiscussionRestartPreservesPending(t *testing.T) {
+	parallelFixtureTest(t)
 	f := continuationSchedulerWith(t, continuationRecoveryConfig)
 	a := f.attempt(t)
 	readInputStream(t, a.input, "read", roomStreamRef(f.id), 20, true)
@@ -636,6 +687,7 @@ func TestWorkContinuationRecoveryDiscussionRestartPreservesPending(t *testing.T)
 }
 
 func TestWorkContinuationRecoveryRemovalDoesNotTransferRoot(t *testing.T) {
+	parallelFixtureTest(t)
 	f := continuationSchedulerWith(t, continuationRecoveryConfig)
 	a := f.attempt(t)
 	readInputStream(t, a.input, "read", roomStreamRef(f.id), 20, true)
@@ -661,6 +713,7 @@ func TestWorkContinuationRecoveryRemovalDoesNotTransferRoot(t *testing.T) {
 }
 
 func TestWorkContinuationRecoveryPrivateInputWithoutRoomUnread(t *testing.T) {
+	parallelFixtureTest(t)
 	f := continuationSchedulerState(t, historyRoom(0, ""), func(f *continuationSchedulerFixture, m *MemberAgent, b *dshBackend) {
 		continuationRecoveryConfig(f, m, b)
 		p := f.h.store.continuationInputHandle(f.id)

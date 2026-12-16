@@ -11,7 +11,7 @@ import (
 )
 
 func TestCollaborationOperationRecoveryGuidance(t *testing.T) {
-	svc, d, e := reviewedRoomSnapshot(t)
+	svc, d, e := liveReviewedRoomSnapshot(t)
 	d.Version, e.Version = 3, 4
 	e.FinishID = "original"
 	e.FinishReceipts = map[string]collaboration.FinishReceipt{"original": {Action: taskapi.Submit, DeliveryID: e.DeliveryID, AcceptanceID: "ready", Basis: collaboration.CodeActionBasis{Kind: "reviewed", Actor: "verifier"}}}

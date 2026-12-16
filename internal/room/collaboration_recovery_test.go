@@ -54,7 +54,7 @@ func TestCollaborationRecoveryPauseContinueKeepsIdentityAndHandoff(t *testing.T)
 }
 
 func TestCollaborationRecoveryRetiresExecutedMemberAndUsesNewIdentity(t *testing.T) {
-	m, room, req, _ := collaborationExecutionFixture(t, nil, nil)
+	m, room, req := collaborationWorkerFixture(t, nil)
 	first := collaborationExecutionOperation(t, m, "start", req)
 	waitCollaborationExecution(t, m, req, "needs_attention")
 	req.OperationID = "stop-before-retire"
@@ -152,7 +152,7 @@ func TestCollaborationRecoveryFormallyReadWorkContinuesWithoutNewInput(t *testin
 	var turns atomic.Int32
 	var rootWork atomic.Value
 	firstRead := make(chan struct{})
-	m, room, req, _ := collaborationExecutionFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
+	m, room, req := collaborationWorkerFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
 		a, e := s.store.LoadAgent(id)
 		if e != nil {
 			return e
@@ -191,7 +191,7 @@ func TestCollaborationRecoveryFormallyReadWorkContinuesWithoutNewInput(t *testin
 		close(firstRead)
 		<-ctx.Done()
 		return ctx.Err()
-	}, nil)
+	})
 	start := collaborationExecutionOperation(t, m, "start", req)
 	<-firstRead
 	before, e := readPublishedRoom(m.roomDir(room.RoomID), room.RoomIdentity)
@@ -233,7 +233,7 @@ func TestCollaborationRecoveryFormallyReadWorkContinuesWithoutNewInput(t *testin
 }
 
 func TestCollaborationRecoveryControlStopArchivesAndExplicitTaskContinue(t *testing.T) {
-	m, room, req, _ := collaborationExecutionFixture(t, nil, nil)
+	m, room, req := collaborationWorkerFixture(t, nil)
 	first := collaborationExecutionOperation(t, m, "start", req)
 	waitCollaborationExecution(t, m, req, "needs_attention")
 	control := req

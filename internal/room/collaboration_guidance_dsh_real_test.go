@@ -43,7 +43,7 @@ func TestCollaborationGuidanceRealDSH(t *testing.T) {
 				t.Fatal(err)
 			}
 			profile := settingsRealProfile(t, config, dir)
-			m, req, _, svc := collaborationDiagnosticFixture(t)
+			m, req, _, svc := nativeDiagnosticFixture(t)
 			runner := svc.collaborationExecution(req.AssignmentID)
 			req.OperationID = "original-fixture-finish"
 			req = collaborationTestAccept(t, m, req)

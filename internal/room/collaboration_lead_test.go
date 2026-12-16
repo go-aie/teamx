@@ -221,7 +221,7 @@ func TestCollaborationLeadOriginalQuestionAndReply(t *testing.T) {
 	ready := make(chan saved, 1)
 	var manager *roomManager
 	var assignment string
-	m, room, start, _ := collaborationExecutionFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
+	m, room, start := collaborationWorkerFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
 		if id != s.collaborationRun.Lead() {
 			<-ctx.Done()
 			return ctx.Err()
@@ -239,7 +239,7 @@ func TestCollaborationLeadOriginalQuestionAndReply(t *testing.T) {
 		ready <- saved{unit: value.(followupUnit)}
 		<-ctx.Done()
 		return ctx.Err()
-	}, nil, true)
+	}, true)
 	manager = m
 	assignment = start.AssignmentID
 	run := collaborationExecutionOperation(t, m, "start", start)
@@ -468,7 +468,7 @@ func TestCollaborationLeadLaunchBlockedStatusAndSameIDRecovery(t *testing.T) {
 
 func TestCollaborationLeadExplicitToolRepairWakesLead(t *testing.T) {
 	woke := make(chan MemberIdentity, 4)
-	m, room, start, _ := collaborationExecutionFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
+	m, room, start := collaborationWorkerFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
 		if id == s.collaborationRun.Lead() {
 			if err := collaborationConsumeInput(ctx, s, id); err != nil {
 				return err
@@ -478,7 +478,7 @@ func TestCollaborationLeadExplicitToolRepairWakesLead(t *testing.T) {
 		}
 		<-ctx.Done()
 		return ctx.Err()
-	}, nil, true)
+	}, true)
 	collaborationExecutionOperation(t, m, "start", start)
 	c, _ := readManagedRoom(t, m, room)
 	d := c.Collaboration.Definition

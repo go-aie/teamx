@@ -11,7 +11,6 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
-	"github.com/go-aie/teamx/internal/app/platforms"
 )
 
 // Only platform facts are controlled. The existing Room/member/access fixture,
@@ -90,7 +89,7 @@ func collaborationCodeInputFixture(t *testing.T) (*roomManager, *service, collab
 }
 func collaborationCodeInputFixtureVersion(t *testing.T, version int) (*roomManager, *service, collaborationExecutionRequest, *codeInputBackend) {
 	t.Helper()
-	m, c, assignment := prepareCodeRoomFixture(t)
+	m, c, assignment, facts := prepareAssignmentRoomFixture(t)
 	d := c.Collaboration.Definition
 	p := roomCodePolicy(collaborationCreateRequest{Caller: humanCaller, collaborationSelection: collaborationSelection{Source: d.Source, SourceSeq: d.SourceSeq, Root: d.Root, PlatformID: d.PlatformID, PlatformVersion: d.PlatformVersion}})
 	d.Version, d.CodePolicy, d.PlatformID, d.PlatformVersion = collaboration.LeadFinishDefinitionVersion, p, "", 0
@@ -98,28 +97,19 @@ func collaborationCodeInputFixtureVersion(t *testing.T, version int) (*roomManag
 		d.Version = collaboration.CodeDefinitionVersion
 	}
 	d.BranchScope, d.OperationScope = []string{p.TaskBranchPrefix + "*"}, []string{"code-workflow"}
-	facts := &dispatchTestSource{root: d.Root}
-	for _, ref := range d.Tasks {
-		kind := "code"
-		if ref == d.Root {
-			kind = "epic"
-		}
-		facts.tasks = append(facts.tasks, taskapi.Task{Ref: ref, Kind: kind, State: taskapi.Open})
-	}
+	facts.setCodeTasks(d)
 	b := &codeInputBackend{task: assignment.Task, base: "c1" + strings.Repeat("a", 64), commit: "c1" + strings.Repeat("b", 64)}
 	services := &collaboration.CodeServices{Bindings: p.Bindings, Facts: facts, Authority: b, Repository: b, Reviews: b, Directory: t.TempDir(), BindingID: "fixture-original-binding", MergeCommit: true, Closure: codeapi.ClosureGates{TargetProtection: true, SafeTaskCompletion: true}, ManagedWrites: true, Merges: &collaboration.MergeCoordinator{}}
-	host := collaboration.ExecutionHost{SharedFacts: true, Code: services,
-		CheckDeliverySubmission: func(context.Context, collaboration.Execution) error {
-			b.mu.Lock()
-			defer b.mu.Unlock()
-			if !b.submissionReady {
-				return ErrBusy
-			}
-			return nil
-		},
-		Save:    func(e collaboration.Execution) error { return m.saveCollaborationExecution(c.RoomIdentity, e) },
-		Handoff: func(context.Context, collaboration.Execution) (uint64, error) { return 17, nil },
-		Start:   func(context.Context) error { return nil }, Settle: func(context.Context) error { return nil }}
+	host := assignmentFixtureHost(m, c.RoomIdentity)
+	host.Code = services
+	host.CheckDeliverySubmission = func(context.Context, collaboration.Execution) error {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if !b.submissionReady {
+			return ErrBusy
+		}
+		return nil
+	}
 	runner, err := collaboration.NewRunner(d, collaboration.Execution{Version: version, Assignment: assignment, StartID: "compact-fixture-start", Phase: "reserved"}, facts, nil, nil, host)
 	if err != nil {
 		t.Fatal(err)
@@ -133,9 +123,22 @@ func collaborationCodeInputFixtureVersion(t *testing.T, version int) (*roomManag
 	c.Collaboration.Request.DeliveryMode = "code"
 	c.Collaboration.Request.SubtaskMergeMode = p.SubtaskMergeMode
 	c.Collaboration.Request.BranchScope, c.Collaboration.Request.OperationScope = d.BranchScope, d.OperationScope
-	svc := startCodeRoomFixture(t, m, c, runner, facts)
+	svc := startRunnerRoomFixture(t, m, c, runner)
 	req := collaborationExecutionRequest{ServiceInfo: svc.info, Caller: agentCallerIdentity(assignment.Worker), AssignmentID: assignment.ID}
 	return m, svc, req, b
+}
+
+// Configure the same task source for Room observations and the Runner before
+// starting either. Code tests may add parallel and integration tasks.
+func (facts *dispatchTestSource) setCodeTasks(d collaboration.Definition) {
+	facts.tasks = nil
+	for _, ref := range d.Tasks {
+		kind := "code"
+		if ref == d.Root {
+			kind = "epic"
+		}
+		facts.tasks = append(facts.tasks, taskapi.Task{Ref: ref, Kind: kind, State: taskapi.Open})
+	}
 }
 
 // Prepare real Room/member identities and the journal without starting an
@@ -145,15 +148,21 @@ func prepareCodeRoomMembers(t *testing.T) (*roomManager, roomSummary, collaborat
 	t.Helper()
 	m, create, dir := collaborationMembersFixture(t)
 	room := createCollaborationRoom(t, m, create)
-	prepare := collaborationMemberTestRequest(m, room, "prepare-execution")
-	prepare.Task, prepare.Preset, prepare.ExpectedRevision = create.Integration, "developer", 1
-	view := collaborationMemberOperation(t, m, "prepare", prepare)
-	return m, room, view.Assignments[0], dir
+	return m, room, prepareFixtureAssignment(t, m, room, create).Assignments[0], dir
 }
 
-func prepareCodeRoomFixture(t *testing.T) (*roomManager, managedRoomConfig, collaboration.Assignment) {
+func prepareFixtureAssignment(t *testing.T, m *roomManager, room roomSummary, create collaborationCreateRequest) collaborationView {
 	t.Helper()
-	m, room, assignment, _ := prepareCodeRoomMembers(t)
+	prepare := collaborationMemberTestRequest(m, room, "prepare-execution")
+	prepare.Task, prepare.Preset, prepare.ExpectedRevision = create.Integration, "developer", 1
+	return collaborationMemberOperation(t, m, "prepare", prepare)
+}
+
+func prepareAssignmentRoomFixture(t *testing.T) (*roomManager, managedRoomConfig, collaboration.Assignment, *dispatchTestSource) {
+	t.Helper()
+	m, create, facts := assignmentRoomSource(t)
+	room := createCollaborationRoom(t, m, create)
+	assignment := prepareFixtureAssignment(t, m, room, create).Assignments[0]
 	m.mu.Lock()
 	entry, err := m.workspaceRoom(room.RoomIdentity)
 	var c managedRoomConfig
@@ -164,48 +173,30 @@ func prepareCodeRoomFixture(t *testing.T) (*roomManager, managedRoomConfig, coll
 	if err != nil {
 		t.Fatal(err)
 	}
-	return m, c, assignment
+	return m, c, assignment, facts
+}
+
+// Exercise the Runner and its durable records without scheduling a model turn.
+func assignmentFixtureHost(m *roomManager, room RoomIdentity) collaboration.ExecutionHost {
+	return collaboration.ExecutionHost{
+		SharedFacts: true,
+		Save:        func(e collaboration.Execution) error { return m.saveCollaborationExecution(room, e) },
+		Handoff:     func(context.Context, collaboration.Execution) (uint64, error) { return 17, nil },
+		Start:       func(context.Context) error { return nil },
+		Settle:      func(context.Context) error { return nil },
+	}
 }
 
 // The final config and Runner are fixed before the service and its actors
 // start. Keep the production Store, access, profile and roster validation;
 // only the platform responses and model component are controlled.
-func startCodeRoomFixture(t *testing.T, m *roomManager, c managedRoomConfig, runner *collaboration.Runner, facts taskapi.TaskFacts) *service {
+func startRunnerRoomFixture(t *testing.T, m *roomManager, c managedRoomConfig, runner *collaboration.Runner) *service {
 	t.Helper()
 	t.Cleanup(func() { _ = runner.Close(context.Background()) })
-	// Room observations and the Runner must read the same controlled facts.
-	// Otherwise an asynchronous native scope read can block an unrelated
-	// code submission after the service exposes this Runner as its owner.
-	var factories []platforms.Factory
-	for _, def := range m.platformCatalog.Definitions() {
-		if def.Type.Provider == c.Collaboration.Definition.Root.Provider {
-			source := *def.Collaboration
-			source.Facts = func(platforms.SelectionAccess, taskapi.TaskRef) (taskapi.TaskFacts, error) { return facts, nil }
-			def.Collaboration = &source
-		}
-		factories = append(factories, func() platforms.Definition { return def })
-	}
-	catalog, err := platforms.NewCatalog(factories...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.platformCatalog = catalog
 	if err := m.store.save(filepath.Join(m.roomDir(c.RoomID), "room-config.json"), c, maxPrivateFileBytes); err != nil {
 		t.Fatal(err)
 	}
-	store, err := openStoreWithCatalog(m.roomDir(c.RoomID), c.RoomID, nil, m.platformCatalog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lead := c.Collaboration.Definition.Lead
-	generation, err := storedSessionBackend(store).sessionGeneration(SessionOptions{MemberIdentity: lead, StatePath: filepath.Join(store.dir, "agents", lead.MembershipID, "session.json")})
-	if err == nil {
-		err = store.saveScheduling(memberScheduling{Version: schedulingVersion, MemberIdentity: lead, SessionGeneration: generation, Enabled: false})
-	}
-	closeErr := store.Close()
-	if err != nil || closeErr != nil {
-		t.Fatal(err, closeErr)
-	}
+	disableFixtureLead(t, m, c)
 	access, _, _ := accessFixture(t)
 	m.config.access = access
 	m.factory = func(dir, id string, config serviceConfig) (*service, error) {

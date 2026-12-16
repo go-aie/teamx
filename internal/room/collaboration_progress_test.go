@@ -178,9 +178,9 @@ func TestCollaborationProgressTaskReferenceIsolation(t *testing.T) {
 }
 
 func TestCollaborationProgressViewAndLeadOverviewAgree(t *testing.T) {
-	m, room, start, _ := collaborationExecutionFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
+	m, room, start := collaborationWorkerFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
 		return collaborationConsumeInput(ctx, s, id)
-	}, nil)
+	})
 	collaborationExecutionOperation(t, m, "start", start)
 	waitCollaborationExecution(t, m, start, "needs_attention")
 	delivery := collaborationTestDelivery()

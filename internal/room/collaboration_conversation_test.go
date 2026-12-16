@@ -131,7 +131,7 @@ func TestCollaborationConversationLaunchBoundSourceAndReplay(t *testing.T) {
 }
 
 func TestCollaborationConversationOverviewOnlyLead(t *testing.T) {
-	m, room, start, _ := collaborationExecutionFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error { <-ctx.Done(); return ctx.Err() }, nil)
+	m, room, start := collaborationWorkerFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
 	collaborationExecutionOperation(t, m, "start", start)
 	m.mu.Lock()
 	svc, _ := m.runtimeServiceLocked(room.RoomIdentity)

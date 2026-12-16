@@ -58,7 +58,7 @@ func TestCollaborationAgentViewKeepsCurrentAndUnknownEvidence(t *testing.T) {
 }
 
 func TestCollaborationAgentStatusDetailRestoresFullHistory(t *testing.T) {
-	m, req, _, svc := collaborationDiagnosticFixture(t)
+	m, req, svc := collaborationDiagnosticFixture(t)
 	for _, id := range []string{"old-conclusion", "current-conclusion"} {
 		v := svc.collaborationExecution(req.AssignmentID).Snapshot().View()
 		req.OperationID, req.ExpectedRevision = id, v.Revision
@@ -95,7 +95,7 @@ func TestCollaborationAgentStatusDetailRestoresFullHistory(t *testing.T) {
 }
 
 func TestCollaborationAgentWriteAndStatusSameSnapshot(t *testing.T) {
-	_, d, e := reviewedRoomSnapshot(t)
+	d, e := reviewedRoomSnapshot(t)
 	v := e.View()
 	v.Guidance = localCollaborationExecutionGuidance(e, v, collaborationControl{}, d)
 	next := e.CodeReviewNext(d, time.Now())

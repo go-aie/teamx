@@ -28,17 +28,11 @@ func TestCollaborationCheckpointHTTPAndProductionCLI(t *testing.T) {
 		!strings.Contains(string(help), "plan, impl, test, review or blocked") || !strings.Contains(string(help), "never HEAD") {
 		t.Fatal(string(help))
 	}
-	m, _, req, _ := collaborationExecutionFixture(t, nil, nil)
-	collaborationExecutionOperation(t, m, "start", req)
-	v := waitCollaborationExecution(t, m, req, "needs_attention")
-	m.mu.Lock()
-	svc, _ := m.runtimeServiceLocked(req.RoomIdentity)
-	m.mu.Unlock()
-	_, env := collaborationDiagnosticEndpoint(t, m, svc, agentCallerIdentity(v.Assignment.Worker), nil)
-	runner := svc.collaborationExecution(req.AssignmentID)
+	m, svc, runner := taskRunnerFixture(t)
+	_, env := collaborationDiagnosticEndpoint(t, m, svc, agentCallerIdentity(runner.Worker()), nil)
 	run := func(id, body string, wantError ...string) {
 		t.Helper()
-		cmd := exec.CommandContext(t.Context(), binary, "collaboration", "checkpoint", "--assignment", req.AssignmentID, "--id", id, "--input", "-")
+		cmd := exec.CommandContext(t.Context(), binary, "collaboration", "checkpoint", "--assignment", runner.Snapshot().Assignment.ID, "--id", id, "--input", "-")
 		cmd.Env = os.Environ()
 		for k, value := range env {
 			cmd.Env = append(cmd.Env, k+"="+value)

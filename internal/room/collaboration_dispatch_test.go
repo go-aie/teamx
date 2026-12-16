@@ -11,6 +11,8 @@ import (
 
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
+	"github.com/go-aie/teamx/internal/platform"
+	"github.com/go-aie/teamx/internal/workspace"
 )
 
 type dispatchTestSource struct {
@@ -116,6 +118,50 @@ func (*dispatchTestSource) VerifyDelivery(_ context.Context, _ taskapi.TaskRef, 
 	return taskapi.DeliveryVerification{Base: d.Base, Commit: d.Commit, ObservedAt: time.Now()}, nil
 }
 
+func assignmentTaskSource(root, task taskapi.TaskRef) *dispatchTestSource {
+	return &dispatchTestSource{root: root, claims: map[taskapi.TaskRef]bool{}, tasks: []taskapi.Task{
+		{Ref: root, Kind: "epic", State: taskapi.Open},
+		{Ref: task, Parent: &root, State: taskapi.Open},
+	}}
+}
+
+func useDispatchSource(t *testing.T, m *roomManager, f *dispatchTestSource, localWorkspace bool) {
+	t.Helper()
+	factories := []platforms.Factory{}
+	for _, def := range m.platformCatalog.Definitions() {
+		if def.Type.Provider == f.root.Provider {
+			source := *def.Collaboration
+			source.Facts = func(platforms.SelectionAccess, taskapi.TaskRef) (taskapi.TaskFacts, error) { return f, nil }
+			source.Claims = func(platforms.SelectionAccess, taskapi.TaskRef, taskapi.PrivateClaims) (taskapi.TaskClaims, error) {
+				return f, nil
+			}
+			source.Deliveries = func(platforms.SelectionAccess, taskapi.TaskRef) (taskapi.TaskDeliveries, error) { return f, nil }
+			if localWorkspace {
+				base := collaborationTestDelivery().Base
+				source.WorkspaceVersion = func(taskapi.TaskRef, string) (string, error) { return base, nil }
+				w := *def.Workspace
+				w.Verify = func(context.Context, platforms.WorkspaceHost, platforms.WorkspaceRequest) (platforms.WorkspaceVerification, error) {
+					return platforms.WorkspaceVerification{Branch: "main", Changeset: base}, nil
+				}
+				w.Repository = func(platform.Execute, workspace.Source, *platform.ProjectBinding) workspace.Repository {
+					return &workspaceTestRepository{t: t}
+				}
+				w.Prepare = func(context.Context, platforms.WorkspaceHost, platforms.WorkspaceRequest) (workspace.Access, error) {
+					return workspace.Access{}, nil
+				}
+				def.Workspace = &w
+			}
+			def.Collaboration = &source
+		}
+		factories = append(factories, func() platforms.Definition { return def })
+	}
+	catalog, err := platforms.NewCatalog(factories...)
+	m.platformCatalog = catalog
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func dispatchFixture(t *testing.T, run func(*service, MemberIdentity, context.Context) error) (*roomManager, collaborationExecutionRequest, *dispatchTestSource, []taskapi.TaskRef) {
 	t.Helper()
 	m, create, _ := collaborationMembersFixture(t)
@@ -128,24 +174,7 @@ func dispatchFixture(t *testing.T, run func(*service, MemberIdentity, context.Co
 	d := root
 	d.NativeID = "4"
 	f := &dispatchTestSource{root: root, claims: map[taskapi.TaskRef]bool{}, conflict: map[taskapi.TaskRef]bool{}, tasks: []taskapi.Task{{Ref: root, Kind: "epic", State: taskapi.Open}, {Ref: b, Parent: &root, State: taskapi.Open}, {Ref: cc, Parent: &root, State: taskapi.Open}, {Ref: d, Parent: &root, State: taskapi.Open, Relations: []taskapi.Relation{{Kind: "blocked_by", Target: &b, State: taskapi.Open}}}}}
-	factories := []platforms.Factory{}
-	for _, def := range m.platformCatalog.Definitions() {
-		if def.Type.Provider == root.Provider {
-			source := *def.Collaboration
-			source.Facts = func(platforms.SelectionAccess, taskapi.TaskRef) (taskapi.TaskFacts, error) { return f, nil }
-			source.Claims = func(platforms.SelectionAccess, taskapi.TaskRef, taskapi.PrivateClaims) (taskapi.TaskClaims, error) {
-				return f, nil
-			}
-			source.Deliveries = func(platforms.SelectionAccess, taskapi.TaskRef) (taskapi.TaskDeliveries, error) { return f, nil }
-			def.Collaboration = &source
-		}
-		factories = append(factories, func() platforms.Definition { return def })
-	}
-	catalog, err := platforms.NewCatalog(factories...)
-	m.platformCatalog = catalog
-	if err != nil {
-		t.Fatal(err)
-	}
+	useDispatchSource(t, m, f, false)
 	room := createCollaborationRoom(t, m, create)
 	applyWorkspace(t, m, workspaceApplyRequest{ServiceEpoch: m.epoch, Caller: humanCaller, RoomIdentity: room.RoomIdentity, OperationID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ExpectedVersion: 1, PlatformVersion: create.PlatformVersion, Target: workspaceConfig{Root: "workspaces", Repository: &workspaceRepository{Kind: "scion", URL: root.Instance + "/" + root.Scope}, Binding: &workspaceBinding{Provider: root.Provider, URL: root.Instance, Project: root.Scope, PlatformID: create.PlatformID}}})
 	if op := awaitWorkspace(t, m); op.Status != "completed" {

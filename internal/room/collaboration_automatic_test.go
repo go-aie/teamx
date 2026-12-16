@@ -156,7 +156,7 @@ func codeRoomWorkflowFixture(t *testing.T, mode collaboration.SubtaskMergeMode) 
 
 func codeRoomWorkflowStart(t *testing.T, mode collaboration.SubtaskMergeMode, submission bool) (*roomManager, *service, collaborationExecutionRequest, *collaboration.Runner, collaboration.Definition, *automaticRoomBackend) {
 	t.Helper()
-	m, c, assignment := prepareCodeRoomFixture(t)
+	m, c, assignment, f := prepareAssignmentRoomFixture(t)
 	d := c.Collaboration.Definition
 	p := roomCodePolicy(collaborationCreateRequest{Caller: humanCaller, collaborationSelection: collaborationSelection{Source: d.Source, SourceSeq: d.SourceSeq, Root: d.Root, PlatformID: d.PlatformID, PlatformVersion: d.PlatformVersion}})
 	p.SubtaskMergeMode = mode
@@ -177,14 +177,7 @@ func codeRoomWorkflowStart(t *testing.T, mode collaboration.SubtaskMergeMode, su
 	parallel := d.Root
 	parallel.NativeID = "parallel"
 	d.Tasks = append(d.Tasks, parallel)
-	f := &dispatchTestSource{root: d.Root}
-	for _, ref := range d.Tasks {
-		kind := "code"
-		if ref == d.Root {
-			kind = "epic"
-		}
-		f.tasks = append(f.tasks, taskapi.Task{Ref: ref, Kind: kind, State: taskapi.Open})
-	}
+	f.setCodeTasks(d)
 	base := &codeInputBackend{task: assignment.Task, base: "c1" + strings.Repeat("a", 64), commit: "c1" + strings.Repeat("b", 64)}
 	b := &automaticRoomBackend{codeInputBackend: base, facts: f}
 	code := &collaboration.CodeServices{Bindings: p.Bindings, Facts: f, Authority: b, Repository: b, Reviews: b, Directory: t.TempDir(), BindingID: "auto-room-binding", MergeCommit: true, Closure: codeapi.ClosureGates{TargetProtection: true, SafeTaskCompletion: true}, ManagedWrites: true, Merges: &m.codeMerges}
@@ -222,7 +215,7 @@ func codeRoomWorkflowStart(t *testing.T, mode collaboration.SubtaskMergeMode, su
 	c.Collaboration.Request.DeliveryMode = "code"
 	c.Collaboration.Request.Integration = d.Integration
 	c.Collaboration.Request.BranchScope, c.Collaboration.Request.OperationScope = d.BranchScope, d.OperationScope
-	svc = startCodeRoomFixture(t, m, c, r, f)
+	svc = startRunnerRoomFixture(t, m, c, r)
 	req := collaborationExecutionRequest{ServiceInfo: svc.info, Caller: agentCallerIdentity(assignment.Worker), AssignmentID: assignment.ID}
 	if submission {
 		return m, svc, req, r, d, b

@@ -21,11 +21,13 @@ import (
 // its remote JSON is deterministic; this never contacts a Hub or runs a model.
 func collaborationMembersFixture(t *testing.T) (*roomManager, collaborationCreateRequest, string) {
 	t.Helper()
-	m, source, c, dir := scionWorkspaceManager(t)
-	var svc *service
-	m.mu.Lock()
-	svc, _ = m.runtimeServiceLocked(source.RoomIdentity)
-	m.mu.Unlock()
+	m := activationTestManager(t)
+	m.config.environment = os.Environ()
+	m.factory = controlledActivationFactory(nil, nil)
+	// The source hosts the human request. Lead and Workers join the collaboration Room.
+	source := managerCreateWithMembers(t, m, "scion-workspace", 1)
+	svc := openRoomOK(t, m, source, "open")
+	c, dir := scionWorkspaceAccount(t, m)
 	managedPost(t, m, svc, "start-scoped-work")
 	state, err := readPublishedRoom(m.roomDir(source.RoomID), source.RoomIdentity)
 	if err != nil {
@@ -81,10 +83,14 @@ if args==['--version']:`, 1)
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(data))), Header: http.Header{}}, nil
 	})
+	return m, assignmentCreateRequest(m, source.RoomIdentity, state.LatestSeq, c), dir
+}
+
+func assignmentCreateRequest(m *roomManager, source RoomIdentity, seq uint64, c managedPlatform) collaborationCreateRequest {
 	root := taskapi.TaskRef{Provider: "scion", Instance: c.URL, Scope: "fixture/repo", NativeID: "1"}
 	integration := root
 	integration.NativeID = "2"
-	return m, collaborationCreateRequest{ServiceEpoch: m.epoch, Caller: humanCaller, CreateID: "collaboration-create", collaborationSelection: collaborationSelection{DeliveryMode: "task_branch", Source: source.RoomIdentity, SourceSeq: state.LatestSeq, TeamID: "software-development", LeadRole: "reviewer", WorkerRoles: []string{"developer"}, Name: "Scoped work", Root: root, Integration: integration, PlatformID: c.ID, PlatformVersion: c.Version, BranchScope: []string{"task/*"}, OperationScope: []string{"publish-task-branch"}}}, dir
+	return collaborationCreateRequest{ServiceEpoch: m.epoch, Caller: humanCaller, CreateID: "collaboration-create", collaborationSelection: collaborationSelection{DeliveryMode: "task_branch", Source: source, SourceSeq: seq, TeamID: "software-development", LeadRole: "reviewer", WorkerRoles: []string{"developer"}, Name: "Scoped work", Root: root, Integration: integration, PlatformID: c.ID, PlatformVersion: c.Version, BranchScope: []string{"task/*"}, OperationScope: []string{"publish-task-branch"}}}
 }
 func createCollaborationRoom(t *testing.T, m *roomManager, req collaborationCreateRequest) roomSummary {
 	t.Helper()
