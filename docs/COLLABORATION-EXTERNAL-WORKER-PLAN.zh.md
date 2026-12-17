@@ -10,7 +10,7 @@ Linux Worker 的 [amd64 主机](implementation/collaboration-external-worker-w3c
 
 [W3d 已实施并通过同机独立 Worker 并发验证](implementation/collaboration-external-worker-w3d.zh.md)。真实 Codex 重叠与受控 Room 派发分别记录。W3b.2 的跨机严格交付证据仍限单实例。
 
-[W3e 已实施并通过同机多连接验证](implementation/collaboration-external-worker-w3e.zh.md)。两台实际设备的严格交付与独立验收仍待完成。
+[W3e 已通过双机严格验收](implementation/collaboration-external-worker-w3e.zh.md)。隔离 Linux amd64 个人服务连接 Intel Mac 和 Apple Silicon Mac，已验证并发、断线续派、原绑定恢复、独立验收和零占用。
 
 ## 1. 先统一本地交付，再让多台设备并行执行 Codex 任务
 

@@ -26,6 +26,18 @@ func TestCollaborationManagedWorkerGlobalContinue(t *testing.T) {
 	if !v.allowsStart(task, "original", id) || v.allowsStart(task, "", "") || v.allowsStart(task, "other", id) || v.allowsStart(task, "original", "stale") {
 		t.Fatal("only the original continuation may pass its pending parent")
 	}
+	run := collaboration.Execution{ControlReceipts: map[string]collaboration.ExecutionControlReceipt{id: {Action: "continue"}}}
+	if !v.resumesWorker(task, "original", run) || v.resumesWorker(task, "other", run) {
+		t.Fatal("workspace access must follow the original worker's continuation")
+	}
+	run.ControlReceipts[id] = collaboration.ExecutionControlReceipt{Action: "continue", Done: true}
+	if !v.resumesWorker(task, "original", run) {
+		t.Fatal("a resumed worker must not wait for sibling receipts")
+	}
+	run.ControlReceipts[id] = collaboration.ExecutionControlReceipt{Action: "continue", Cancelled: true}
+	if v.resumesWorker(task, "original", run) {
+		t.Fatal("cancelled worker resumed")
+	}
 	v.Stopped = []taskapi.TaskRef{task}
 	if v.allowsStart(task, "original", id) {
 		t.Fatal("global continue overrode task stop")

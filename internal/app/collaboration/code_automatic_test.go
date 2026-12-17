@@ -215,7 +215,7 @@ func TestCodeAutomaticCannotReplaceStrictOrFinalChecks(t *testing.T) {
 	deliverAutomatic(t, h, d)
 	before, definition := h.r.Snapshot(), h.r.definition
 	policy := *definition.CodePolicy
-	for _, kind := range []string{"strict", "v1-policy", "final", "strict-rework-reference", "final-rework-reference", "worker-finish", "empty-acceptance", "worker-merge", "paused", "stopped"} {
+	for _, kind := range []string{"strict", "v1-policy", "final", "missing-rework-basis", "strict-rework-reference", "final-rework-reference", "worker-finish", "empty-acceptance", "worker-merge", "paused", "stopped"} {
 		t.Run(kind, func(t *testing.T) {
 			h, a, v := h, a, v
 			if kind == "stopped" {
@@ -245,6 +245,13 @@ func TestCodeAutomaticCannotReplaceStrictOrFinalChecks(t *testing.T) {
 			case "final":
 				h.r.definition.Integration = h.r.assignment.Task
 				err = h.r.SubmitAutomatic(t.Context(), "blocked")
+			case "missing-rework-basis":
+				h.r.definition.CodePolicy.SubtaskMergeMode = SubtaskMergeLeadReview
+				err = h.r.RequestChanges(t.Context(), "blocked", codeReviewer(h), h.r.Snapshot().Revision, TechnicalInput{DeliveryID: "delivery-one", Kind: "rework", Summary: "Actual failed check"})
+				var diagnostic *Diagnostic
+				if !errors.As(err, &diagnostic) || diagnostic.Reason != "technical_basis_required" || diagnostic.Outcome != "not_applied" || len(h.r.Snapshot().TechnicalRequests) != 0 {
+					t.Fatal("missing review evidence must not create a rework intent", err)
+				}
 			case "strict-rework-reference", "final-rework-reference":
 				if kind == "strict-rework-reference" {
 					h.r.definition.CodePolicy.SubtaskMergeMode = SubtaskMergeLeadReview

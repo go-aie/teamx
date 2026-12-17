@@ -59,6 +59,15 @@ type collaborationExecutionFile struct {
 func (m *roomManager) collaborationExecutionPath(id RoomIdentity, assignment string) string {
 	return filepath.Join(m.roomDir(id.RoomID), "collaboration", "executions", assignment+".json")
 }
+
+// The worker can inspect its workspace before global continue has finished
+// resuming its siblings. Only its own durable child receipt admits this work.
+func (v collaborationControl) resumesWorker(task taskapi.TaskRef, assignment string, run collaboration.Execution) bool {
+	id := collaborationDerivedID("continue", v.Pending, assignment)
+	r := run.ControlReceipts[id]
+	return v.Pending != "" && v.allowsStart(task, assignment, id) && r.Action == "continue" && !r.Cancelled && !run.Paused && !run.StopRequested
+}
+
 func (m *roomManager) loadCollaborationExecution(id RoomIdentity, assignment string) (collaboration.Execution, error) {
 	var f collaborationExecutionFile
 	if !safeMembershipID(assignment) {
@@ -847,8 +856,17 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 				if err != nil {
 					return err
 				}
-				if control.Paused || control.Ended || control.Pending != "" || slices.Contains(control.Stopped, selected.Task) {
+				if control.Paused || control.Ended || slices.Contains(control.Stopped, selected.Task) {
 					return ErrBusy
+				}
+				if control.Pending != "" {
+					run, err := m.loadCollaborationExecution(req.RoomIdentity, selected.ID)
+					if err != nil {
+						return err
+					}
+					if !control.resumesWorker(selected.Task, selected.ID, run) {
+						return ErrBusy
+					}
 				}
 				journal, err := m.loadCollaborationJournal(req.RoomIdentity)
 				if err != nil {

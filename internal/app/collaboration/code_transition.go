@@ -180,9 +180,17 @@ func (r *Runner) requestCodeChanges(ctx context.Context, id, by string, revision
 		r.mu.Unlock()
 		return err
 	}
-	if !codeText(id) || r.record.idUsed(id) || r.record.TechnicalID != "" || r.preparationDone != nil || r.host.TechnicalReady == nil || r.record.Delivery == nil || r.record.DeliveryID != input.DeliveryID || (r.record.Phase != "delivery_ready" && r.record.Phase != "awaiting_review") || (input.Kind != "verification" && input.Kind != "rework") || !boundedText(input.Summary, 8192) || len(input.QuestionRef) > 512 || strings.ContainsRune(input.QuestionRef, 0) || (input.AcceptanceID == "" && input.QuestionRef == "" && input.AutomaticDeliveryID == "") || len(r.record.TechnicalRequests) >= 64 || len(r.record.CodeTransitions) >= 128 {
+	if !codeText(id) || r.record.idUsed(id) || r.record.TechnicalID != "" || r.preparationDone != nil || r.host.TechnicalReady == nil || r.record.Delivery == nil || r.record.DeliveryID != input.DeliveryID || (r.record.Phase != "delivery_ready" && r.record.Phase != "awaiting_review") || (input.Kind != "verification" && input.Kind != "rework") || !boundedText(input.Summary, 8192) || len(input.QuestionRef) > 512 || strings.ContainsRune(input.QuestionRef, 0) || len(r.record.TechnicalRequests) >= 64 || len(r.record.CodeTransitions) >= 128 {
 		r.mu.Unlock()
 		return codeapi.ErrConflict
+	}
+	if input.AcceptanceID == "" && input.QuestionRef == "" && input.AutomaticDeliveryID == "" {
+		r.mu.Unlock()
+		hint := "Save the actual independent checks with collaboration acceptance on this exact delivery (changes_requested or needs_verification), then reference its acceptance_id. An original published question_ref is also valid."
+		if automaticTask(r.definition, r.record) {
+			hint = "For an ordinary automatic subtask use the exact current automatic_delivery_id or an original published question_ref."
+		}
+		return rejected(codeapi.ErrConflict, "technical_basis_required", "request_changes", hint+" No request or native write was saved.", id)
 	}
 	if input.AutomaticDeliveryID != "" && !automaticTask(r.definition, r.record) {
 		r.mu.Unlock()

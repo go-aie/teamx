@@ -58,7 +58,7 @@ teamx-worker connect "$TEAMX_ORIGIN" -execute -state "$DEVICE_DIR" \
   -account "$ACCOUNT" -space "$SPACE" -repo "$TEAMX_WORKER_REPO" --max-workers 2
 ```
 
-服务端在同一仓库的 `TEAMX_WORKER_ALLOW` 中用英文逗号分隔各台设备的完整指纹，不加空格。每台设备使用自己的私有目录，重连沿用原目录。仅当个人服务已为该仓库启用远程执行、设备指纹获准且预检通过时才可启动。服务和设备都需要协议 v2。升级或回退前先核对并结清旧操作，保留未决回执。实测环境和限制见 [W3d 单设备并发](implementation/collaboration-external-worker-w3d.zh.md)和 [W3e 多设备分配](implementation/collaboration-external-worker-w3e.zh.md)。双机验收待完成。
+服务端在同一仓库的 `TEAMX_WORKER_ALLOW` 中用英文逗号分隔各台设备的完整指纹，不加空格。每台设备使用自己的私有目录，重连沿用原目录。仅当个人服务已为该仓库启用远程执行、设备指纹获准且预检通过时才可启动。服务和设备都需要协议 v2。升级或回退前先核对并结清旧操作，保留未决回执。实测环境和限制见 [W3d 单设备并发](implementation/collaboration-external-worker-w3d.zh.md)和 [W3e 多设备分配](implementation/collaboration-external-worker-w3e.zh.md)。Linux amd64 隔离个人服务与两台 Mac（amd64、arm64）的组合已通过双机验收。
 
 发起新协作时，原会话中的「开始协作开发」卡片直接显示「子任务合入方式」：默认「自动合入」，子任务完成后由后端直接合入 Epic；可选「评审后合入」，由 Lead 评审通过后合入 Epic，最终集成仍由 Lead 集中验证。在对话中明确选择合入方式时尊重该选择；已保存卡片和既有协作不随默认值改变。仅明确要求直接开始时跳过卡片；已确认启动的重试和恢复沿用原选择，无需重复确认。最终目标分支及其授权单独显示，不包含部署。
 

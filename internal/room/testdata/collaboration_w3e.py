@@ -89,6 +89,7 @@ class DualJourney:
                     self.record('new_turn_while_offline', assignment=third['id'][:10])
                     self.drop.unlink()
         elif label and '离线' not in label and d[:10] in label:
+            assert len(records) >= 3 and any(e['event'] == 'new_turn_while_offline' for e in self.events), 'device reconnected before Gamma started'
             self.record('reconnected', device=d[:12])
             self.resumed = True
         # Avoid interrupting a peer's live author turn with the global pause.
