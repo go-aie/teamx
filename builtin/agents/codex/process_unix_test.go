@@ -1,9 +1,12 @@
+//go:build darwin || (linux && (amd64 || arm64))
+
 package codex
 
 import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -59,7 +62,7 @@ func TestCancellationJoinsGroup(t *testing.T) {
 func TestClosedSessionChecks(t *testing.T) {
 	dir := t.TempDir()
 	w := worker{dir: dir, writer: persistence.NewWriter(persistence.DefaultOperations())}
-	w.v = state{Thread: "original", Runtime: digest, Model: Model, ConfigDigest: hashText(config), Workspace: "approved", Assignment: "assignment", Binding: agent.ExecutionBinding{Generation: filepath.Base(dir)}}
+	w.v = state{Thread: "original", Runtime: pinned.binary, Model: Model, ConfigDigest: hashText(config), Workspace: "approved", Assignment: "assignment", Binding: agent.ExecutionBinding{Generation: filepath.Base(dir)}}
 	if err := w.save(); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +115,7 @@ func TestPauseAfterPageConfirmation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			w := worker{dir: dir, writer: persistence.NewWriter(persistence.DefaultOperations())}
-			w.v = state{Thread: "original", Runtime: digest, Model: Model, ConfigDigest: hashText(config), Assignment: "assignment", Binding: agent.ExecutionBinding{Generation: filepath.Base(dir)}, Active: true}
+			w.v = state{Thread: "original", Runtime: pinned.binary, Model: Model, ConfigDigest: hashText(config), Assignment: "assignment", Binding: agent.ExecutionBinding{Generation: filepath.Base(dir)}, Active: true}
 			page := &agent.RoomPage{Call: "call", Body: "answer", More: tc.more, Confirm: func(context.Context, string, string) error { return tc.rejection }}
 			if err := w.confirmPage(t.Context(), native, "receive", page); err != tc.rejection {
 				t.Fatal(err)
@@ -140,5 +143,49 @@ func TestPauseAfterPageConfirmation(t *testing.T) {
 				t.Fatal("wrong continuation admission")
 			}
 		})
+	}
+}
+
+func TestExitedParentDoesNotSettleTools(t *testing.T) {
+	// A crashed app-server can leave a live tool in its process group.
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", "sleep 30 & kill -KILL $$")
+	group(cmd)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	parentFailed := cmd.Wait() != nil
+	premature := settled(cmd.Process.Pid)
+	if !parentFailed || premature {
+		t.Error("lost track of surviving tool")
+	}
+	if err := cmd.Cancel(); err != nil || !settled(cmd.Process.Pid) {
+		t.Fatal("tool cleanup failed", err)
+	}
+}
+
+func TestRuntimeNeedsMatchingToolHost(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "codex")
+	host := filepath.Join(dir, "codex-code-mode-host")
+	pins := runtimePins{binary: hashText("binary"), host: hashText("host")}
+	if err := os.WriteFile(binary, []byte("binary"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := pins.check(binary); err != ErrCodeModeHost {
+		t.Fatal("missing host", err)
+	}
+	for _, data := range []string{"wrong", "host"} {
+		if err := os.WriteFile(host, []byte(data), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := pins.check(binary); (err == nil) != (data == "host") {
+			t.Fatal(data, err)
+		}
+	}
+	if err := os.Chmod(host, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := pins.check(binary); err != ErrCodeModeHost {
+		t.Fatal("non-executable host", err)
 	}
 }

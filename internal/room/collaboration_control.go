@@ -95,7 +95,7 @@ func (m *roomManager) saveCollaborationControl(v collaborationControl) error {
 	return err
 }
 func (m *roomManager) collaborationStartAllowed(id RoomIdentity, task taskapi.TaskRef) error {
-	return m.checkCollaborationStart(id, task, "", "")
+	return m.checkCollaborationStart(id, task, nil, "")
 }
 
 // During global continue the parent receipt remains pending until every
@@ -112,7 +112,11 @@ func (v collaborationControl) allowsStart(task taskapi.TaskRef, assignment, cont
 		continueID == collaborationDerivedID("continue", v.Pending, assignment)
 }
 
-func (m *roomManager) checkCollaborationStart(id RoomIdentity, task taskapi.TaskRef, assignment, continueID string) error {
+func (m *roomManager) checkCollaborationStart(id RoomIdentity, task taskapi.TaskRef, selected *collaborationMemberRecord, continueID string) error {
+	var assignment string
+	if selected != nil {
+		assignment = selected.ID
+	}
 	if !m.collaborationProviderAvailable(task.Provider) {
 		return hostToolUnavailable("managed_repository")
 	}
@@ -134,6 +138,15 @@ func (m *roomManager) checkCollaborationStart(id RoomIdentity, task taskapi.Task
 		}
 		if c.Collaboration == nil || !m.collaborationEpicReady(c, v) || (v.LeadPreparation != nil && !v.LeadPreparation.matches(c.Collaboration.Definition)) {
 			return ErrIdentity
+		}
+		if x := c.Collaboration; x.remote() && selected != nil {
+			if !x.allowsDevice(selected.Device) {
+				return ErrIdentity
+			}
+			f := m.remoteFactoryFor(x, selected.Device)
+			if !personalCodex(m.config.access) || !f.ready() {
+				return errRemoteOffline
+			}
 		}
 		if c.Collaboration.Definition.CodePolicy != nil && v.LeadPreparation == nil {
 			return collaborationLeadPreparationError("lead_preparation_not_recorded")
@@ -328,7 +341,7 @@ func (m *roomManager) controlCollaborationWithDeletion(ctx context.Context, req 
 				return v, ErrRequest
 			}
 			if codexPreset(c.Collaboration) {
-				if err := m.checkCodexRuntime(ctx); err != nil {
+				if err := m.checkWorker(ctx, c.Collaboration); err != nil {
 					m.mu.Unlock()
 					return v, err
 				}
@@ -337,7 +350,7 @@ func (m *roomManager) controlCollaborationWithDeletion(ctx context.Context, req 
 		case "set_parallel":
 			if req.MaxParallelWorkers > 1 {
 				c, err := m.readWorkspaceRoomConfig(entry)
-				if err != nil || codexPreset(c.Collaboration) {
+				if err != nil || codexPreset(c.Collaboration) && !c.Collaboration.RemoteParallel {
 					m.mu.Unlock()
 					return v, ErrRequest
 				}

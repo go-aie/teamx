@@ -34,10 +34,16 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
  const integration=field('最终集成和验证任务',node('select'));
  const parallel=field('最多同时执行几项任务',node('input'));parallel.type='number';parallel.min='1';parallel.max='31';
  const backend=field('任务执行者',node('select'));
- for(const [value,label] of [['dsh','DSH（默认）'],['codex','本机 Codex']]){const o=node('option',label);o.value=value;backend.append(o);}
+ const options=initial.data||initial;
+ for(const [value,label] of [['dsh','DSH（默认）'],...(options.codex_model?[['codex','本机 Codex']]:[]),...(options.devices?.length?[['remote','远程 Codex']]:[])]){const o=node('option',label);o.value=value;backend.append(o);}
+ const devices=node('fieldset'),choices=new Map();
+ devices.className='collaboration-startup-merge';settings.append(devices);
+ const selectedDevices=()=> (op.devices||[]).filter(d=>choices.get(d.id)?.input.checked);
+ const deviceLabel=d=>d.host+' · '+d.id.slice(0,10);
  const environment=node('p');settings.append(environment);
  let previousParallel;
- const usingCodex=()=>mode.value==='code'&&backend.value==='codex';
+ const remote=()=>mode.value==='code'&&backend.value==='remote';
+ const usingCodex=()=>remote()||mode.value==='code'&&backend.value==='codex';
  const controls=node('div');controls.className='platform-connect-actions';
  const start=node('button','开始协作'),cancel=node('button','取消'),open=node('button','进入协作');
  for(const b of [start,cancel,open])b.type='button';start.className='primary';cancel.className=open.className='text-button';
@@ -46,16 +52,31 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
  let op=initial,version=0,disposed=false;
  const selectedMergeMode=()=>mergeInputs.find(input=>input.checked)?.value;
  function describe(){
-  const code=mode.value==='code',mergeMode=selectedMergeMode();target.parentElement.hidden=!code;mergeOptions.hidden=finalOptions.hidden=!code;
-  backend.parentElement.hidden=!op.codex_model||!code;
+  const code=mode.value==='code',mergeMode=remote()?'lead_review':selectedMergeMode();target.parentElement.hidden=!code;mergeOptions.hidden=finalOptions.hidden=!code;
+  backend.parentElement.hidden=!(op.codex_model||op.devices?.length)||!code;
   if(!code)backend.value='dsh';
+  devices.hidden=!remote();
+  for(const d of op.devices||[]){
+   const choice=choices.get(d.id);
+   choice.input.disabled=op.status!=='waiting'||scope.busy(op.operation_id)||(!d.online&&!choice.input.checked);
+   choice.hint.textContent=[d.online?'在线':'',d.reason,`可用 ${d.available}/${d.max_workers||1}`,'受管模型 '+d.model].filter(Boolean).join(' · ');
+  }
+  const selected=selectedDevices();
+  if(remote()&&!op.initial.code_policy)for(const input of mergeInputs)input.checked=input.value==='lead_review';
+  for(const input of mergeInputs)input.disabled=remote()||op.status!=='waiting'||scope.busy(op.operation_id)||!!op.initial.code_policy||op.schema===1;
   if(usingCodex()){
-   previousParallel??=parallel.value;parallel.value='1';
-  }else if(previousParallel!==undefined){parallel.value=previousParallel;previousParallel=undefined;}
-  parallel.disabled=usingCodex()||op.status!=='waiting'||scope.busy(op.operation_id);
-  settingsTitle.textContent=op.codex_model&&code?'调整设置 · '+(usingCodex()?'本机 Codex':'DSH（可选本机 Codex）'):'调整设置';
+   const limit=remote()?Math.min(31,selected.reduce((n,d)=>n+(d.max_workers||1),0)||1):1;
+   parallel.max=String(limit);
+   if(previousParallel===undefined){
+    previousParallel=parallel.value;
+    if(op.status==='waiting')parallel.value='1';
+   }
+   if(limit===1||Number(parallel.value)>limit)parallel.value=String(limit);
+  }else if(previousParallel!==undefined){parallel.value=previousParallel;previousParallel=undefined;parallel.max='31';}
+  parallel.disabled=parallel.max==='1'||op.status!=='waiting'||scope.busy(op.operation_id);
+  settingsTitle.textContent=(op.codex_model||op.devices?.length)&&code?'调整设置 · '+(remote()?'远程 Codex':usingCodex()?'本机 Codex':op.devices?.length?'DSH（可选远程 Codex）':'DSH（可选本机 Codex）'):'调整设置';
   environment.hidden=!usingCodex();
-  environment.textContent=usingCodex()?`TeamX 服务机 ${op.codex_host||"账号或主机待核对"} · 受管模型 ${op.codex_model} · 并发 1 · 仅文本。工作阶段可只读访问系统 Command Line Tools 的 Python 框架。沙箱禁网，无第三方 MCP、插件或额外可写目录。启动前会用一次只读模型请求检查登录和线程恢复。Lead 使用 DSH。`:'';
+  environment.textContent=remote()?'名额由所有 Room 共享。仅文本，沙箱禁网。未交付修改仅保存在原设备。':usingCodex()?`TeamX 服务机 ${op.codex_host||"账号或主机待核对"} · 受管模型 ${op.codex_model} · 并发 1 · 仅文本。工作阶段可只读访问系统 Command Line Tools 的 Python 框架。沙箱禁网，无第三方 MCP、插件或额外可写目录。启动前会用一次只读模型请求检查登录和线程恢复。Lead 使用 DSH。`:'';
   flow.textContent=code?`开发与测试 → 提交代码 → Review → ${mergeMode==='auto'?'自动合入':'Lead 评审后合入'}专属 Epic 分支 → 核验后完成`:mode.value==='task_branch'?'发布任务分支并核验交付；不合入目标分支。':'按任务要求调查、分析并交付结果；不强制创建 Review 或合入。';
   mergeHint.hidden=op.schema!==1;
   mergeHint.textContent=op.schema===1?'此旧启动卡片保留评审后合入。':'';
@@ -65,7 +86,8 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   const granted=op.selection.code_policy?.authorization?.merge_final;
   const decision=finalInputs[1].checked?(granted?'合入已授权':'启动即授权自动合入'):'合入前由你确认';
   permission.textContent=code?`最终目标：${branch||'请填写目标分支'}；${decision}。最多同时执行 ${parallel.value||3} 项任务。不含部署。`:'交付范围由本次任务和保存的授权限定。';
-  if(usingCodex())permission.textContent+=` 执行者使用本机 Codex（${op.codex_model} · ${op.codex_host||"待核对"}），Lead 使用 DSH。`;
+  if(remote())permission.textContent+=selected.length?` 仓库 ${op.selection.root.scope} 的源码和任务正文可发送至 ${selected.map(deviceLabel).join('、')}，由设备上登录的 Codex 使用受管模型 ${selected[0].model} 处理。Lead 使用 DSH。`:' 请勾选允许接收源码和任务正文的设备。';
+  else if(usingCodex())permission.textContent+=` 执行者使用本机 Codex（${op.codex_model} · ${op.codex_host||"待核对"}），Lead 使用 DSH。`;
   // Saved previews may predate automatic launch admission; confirmation checks current capabilities.
   const missing=(op.preflight?.missing||[]).filter(reason=>reason!=='automatic_subtask_merge_unavailable');
   const stage=({room_creation:'创建协作 Room',workspace_verification:'核对仓库',workspace_reservation:'预留工作区',workspace_preparation:'准备工作区',epic_preparation:'准备 Epic 分支',lead_preparation:'准备 Lead',dispatch:'启用派发'})[op.launch?.failed_stage];
@@ -77,6 +99,14 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
  function update(view){
   op=view.data||view;
   if(version!==op.version){
+   choices.clear();devices.replaceChildren(node('legend','执行设备（可多选）'));
+   for(const d of op.devices||[]){
+    const row=node('label'),input=node('input'),copy=node('span'),hint=node('small');
+    input.type='checkbox';input.value=d.id;input.checked=op.worker_backend==='remote';
+    input.addEventListener('input',()=>{feedback.textContent='';describe();});
+    copy.append(node('span',deviceLabel(d)),hint);row.append(input,copy);devices.append(row);
+    choices.set(d.id,{input,hint});
+   }
    previousParallel=undefined;backend.value=op.worker_backend||'dsh';version=op.version;mode.value=op.selection.delivery_mode||'code';target.value=op.selection.target_branch||op.selection.code_policy?.target?.name||'';parallel.value=String(op.selection.max_parallel_workers||3);
    const mergeMode=op.schema===1?'lead_review':op.selection.subtask_merge_mode||op.selection.code_policy?.subtask_merge_mode||(mode.value!=='code'?'auto':'');
    for(const input of mergeInputs)input.checked=input.value===mergeMode;
@@ -94,17 +124,18 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   if(op.initial.code_policy){mode.disabled=true;target.disabled=true;for(const input of mergeInputs)input.disabled=true;}
   if(op.schema===1)for(const input of mergeInputs)input.disabled=true;
   settings.hidden=terminal;start.hidden=terminal;cancel.hidden=!waiting;open.hidden=!op.launch?.room;
-  start.disabled=busy||scope.observationFailed();cancel.disabled=busy;start.textContent=busy?(usingCodex()?'正在核对本机 Codex 与协作环境…':'正在核对并启动…'):waiting?'开始协作':'核对并继续原启动';
+  start.disabled=busy||scope.observationFailed();cancel.disabled=busy;start.textContent=busy?(remote()?'正在核对远程设备与协作环境…':usingCodex()?'正在核对本机 Codex 与协作环境…':'正在核对并启动…'):waiting?'开始协作':'核对并继续原启动';
   feedback.textContent=scope.error(op.operation_id)||'';describe();
  }
  async function submit(cancelling){
   if(scope.busy(op.operation_id))return;
+  if(!cancelling&&remote()&&(!selectedDevices().length||selectedDevices().some(d=>!d.online)||selectedMergeMode()!=='lead_review')){feedback.textContent='请确认至少一台在线设备和 Lead 评审后合入。';settings.open=true;return;}
   if(!cancelling && mode.value==='code' && !selectedMergeMode()){feedback.textContent='子任务合入方式不可用，请刷新后核对原启动卡片。';return;}
   if(!cancelling && mode.value==='code' && finalInputs[1].checked && !target.value.trim()){feedback.textContent='自动合入需要明确最终目标分支。';settings.open=true;target.focus();return;}
   if(!cancelling && (!integration.value||!parallel.reportValidity())){feedback.textContent='请选择最终集成和验证任务，并核对并行数量。';settings.open=true;return;}
   const generation=scope.generation(),id=op.operation_id;
   const selected=(op.tasks||[]).find(t=>t.ref.native_id===integration.value);
-  const payload={...actions.identity(op),service_epoch:state.catalog.service_epoch,version:op.version,...(!cancelling?{...(op.codex_model?{worker_backend:backend.value}:{}),delivery_mode:mode.value,target_branch:mode.value==='code'?target.value.trim():'',...(mode.value==='code'&&op.schema===2?{subtask_merge_mode:selectedMergeMode(),merge_final:finalInputs[1].checked}:{}),integration:selected?.ref,max_parallel_workers:Number(parallel.value)}:{})};
+  const payload={...actions.identity(op),service_epoch:state.catalog.service_epoch,version:op.version,...(!cancelling?{...(op.codex_model||op.devices?.length?{worker_backend:backend.value}:{}),...(remote()?{devices:selectedDevices().map(d=>d.id)}:{}),delivery_mode:mode.value,target_branch:mode.value==='code'?target.value.trim():'',...(mode.value==='code'&&op.schema===2?{subtask_merge_mode:selectedMergeMode(),merge_final:finalInputs[1].checked}:{}),integration:selected?.ref,max_parallel_workers:Number(parallel.value)}:{})};
   scope.begin(id);
   try {
    const receipt=await request('/v1/collaboration/startup-'+(cancelling?'cancel':'confirm'),payload,undefined,usingCodex()?95000:55000);

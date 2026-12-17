@@ -17,10 +17,12 @@ import (
 // A startup card stores only the choice awaiting the original human. Execution
 // receipts, recovery, Workspace and dispatch stay with the original launch.
 type collaborationStartup struct {
-	CodexHost     string `json:"codex_host,omitempty"`
-	CodexModel    string `json:"codex_model,omitempty"`
-	WorkerBackend string `json:"worker_backend,omitempty"`
-	Schema        int    `json:"schema"`
+	Devices       []remoteDevice `json:"devices,omitempty"`
+	Remote        *remoteDevice  `json:"remote,omitempty"`
+	CodexHost     string         `json:"codex_host,omitempty"`
+	CodexModel    string         `json:"codex_model,omitempty"`
+	WorkerBackend string         `json:"worker_backend,omitempty"`
+	Schema        int            `json:"schema"`
 	MemberIdentity
 	ID           string                       `json:"operation_id"`
 	Message      string                       `json:"message,omitempty"`
@@ -38,6 +40,8 @@ type collaborationStartup struct {
 }
 
 type collaborationStartupRequest struct {
+	Devices          []string                       `json:"devices,omitempty"`
+	Device           string                         `json:"device,omitempty"`
 	WorkerBackend    string                         `json:"worker_backend,omitempty"`
 	MergeFinal       *bool                          `json:"merge_final,omitempty"`
 	SubtaskMergeMode collaboration.SubtaskMergeMode `json:"subtask_merge_mode,omitempty"`
@@ -73,6 +77,9 @@ func (m *roomManager) checkCollaborationStartupIntentLocked(req collaborationCre
 		}
 		if s.WorkerBackend == "codex" && (s.CodexHost != codexHost() || s.CodexModel != codex.Model) {
 			return invalidField("worker_backend", "本机 Codex 执行环境已变化，请恢复原服务机器、运行账号和受管模型。")
+		}
+		if s.WorkerBackend == "remote" && !reflect.DeepEqual(s.Devices, req.devices) {
+			return ErrIdentity
 		}
 		if s.WorkerBackend != req.workerBackend {
 			return ErrConflict
@@ -118,6 +125,13 @@ func (m *roomManager) readCollaborationStartupLocked(id string) (collaborationSt
 	if err := readSnapshot(m.collaborationStartupPath(id), &s, 512<<10); err != nil {
 		return s, err
 	}
+	if s.Remote != nil {
+		if len(s.Devices) != 0 {
+			return s, ErrInvalid
+		}
+		s.Devices = []remoteDevice{*s.Remote}
+		s.Remote = nil
+	}
 	if !validInteractionMessage(s.Message) || s.validateMergeFormat() != nil || s.ID != id || s.Version == 0 || s.SourceSeq == 0 || s.CreatedAt.IsZero() || s.SourceAuthor.Kind != "human" || !validText(s.SourceAuthor.ID) || !safeMembershipID(s.MembershipID) || s.Initial.Source != s.RoomIdentity || s.Initial.SourceSeq != s.SourceSeq || s.Selection.Source != s.RoomIdentity || s.Selection.SourceSeq != s.SourceSeq {
 		return s, ErrInvalid
 	}
@@ -133,10 +147,13 @@ func (m *roomManager) readCollaborationStartupLocked(id string) (collaborationSt
 }
 
 func (s collaborationStartup) validateMergeFormat() error {
-	if s.WorkerBackend != "" && s.WorkerBackend != "dsh" && s.WorkerBackend != "codex" {
+	if s.WorkerBackend != "" && s.WorkerBackend != "dsh" && s.WorkerBackend != "codex" && s.WorkerBackend != "remote" {
 		return ErrInvalid
 	}
 	if s.WorkerBackend == "codex" && (s.CodexModel == "" || s.Schema != 2 || s.Selection.TeamID != "" || s.Selection.CodePolicy == nil || s.Selection.MaxParallelWorkers != 1 || s.Status == "waiting" || s.Status == "cancelled") {
+		return ErrInvalid
+	}
+	if s.WorkerBackend == "remote" && (s.Schema != 2 || len(s.Devices) == 0 || len(deviceHosts(s.Devices)) != len(s.Devices) || s.Selection.TeamID != "" || s.Selection.CodePolicy == nil || s.Selection.MaxParallelWorkers < 1 || s.Selection.MaxParallelWorkers > remoteLimit(s.Devices) || s.Selection.SubtaskMergeMode != collaboration.SubtaskMergeLeadReview || s.Status == "waiting" || s.Status == "cancelled") {
 		return ErrInvalid
 	}
 	if s.Schema != 1 && s.Schema != 2 {
@@ -193,6 +210,9 @@ func (m *roomManager) collaborationStartupsLocked(room RoomIdentity, humanID str
 			return nil, err
 		}
 		if s.RoomIdentity == room && (humanID == "" || s.SourceAuthor.ID == humanID) {
+			if s.Status == "waiting" && len(s.Devices) > 0 {
+				s.Devices = m.remoteDevices(s.Selection.Root, deviceHosts(s.Devices))
+			}
 			result = append(result, s)
 		}
 	}
@@ -294,6 +314,11 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 		selection.SubtaskMergeMode = mode
 	}
 	s := collaborationStartup{Schema: 2, MemberIdentity: owner, ID: req.OperationID, Message: req.Message, SourceAuthor: human.Author, SourceSeq: in.SourceSeq, CreatedAt: time.Now().UTC(), Version: 1, Status: "waiting", Initial: in, Selection: selection, Tasks: preview.Tasks}
+	if selection.TeamID == "" {
+		m.mu.Lock()
+		s.Devices = m.offeredDevices(selection.Root)
+		m.mu.Unlock()
+	}
 	if selection.TeamID == "" && m.offersCodex() {
 		s.CodexModel, s.CodexHost = codex.Model, codexHost()
 	}
@@ -329,6 +354,15 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 }
 
 func (m *roomManager) controlCollaborationStartup(ctx context.Context, req collaborationStartupRequest, action string) (any, error) {
+	if req.Device != "" {
+		if req.Devices != nil {
+			return nil, ErrRequest
+		}
+		req.Devices = []string{req.Device}
+	}
+	if req.Devices != nil && req.WorkerBackend != "remote" {
+		return nil, ErrRequest
+	}
 	if (req.WorkerBackend != "" || req.MergeFinal != nil) && action != "startup-confirm" {
 		return nil, ErrRequest
 	}
@@ -358,6 +392,25 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 	if s.RoomIdentity != req.RoomIdentity || s.SourceAuthor != req.Caller.Author {
 		m.mu.Unlock()
 		return nil, ErrIdentity
+	}
+	var selected map[string]string
+	if req.WorkerBackend == "remote" {
+		offered := deviceHosts(s.Devices)
+		for _, d := range s.Devices {
+			if d.Model != codex.Model {
+				delete(offered, d.ID)
+			}
+		}
+		selected = map[string]string{}
+		for _, id := range req.Devices {
+			if offered[id] != "" {
+				selected[id] = offered[id]
+			}
+		}
+		if len(selected) == 0 || len(selected) != len(req.Devices) || s.Status != "waiting" && len(selected) != len(s.Devices) {
+			m.mu.Unlock()
+			return nil, ErrIdentity
+		}
 	}
 	if req.WorkerBackend != "" && s.Status != "waiting" && req.WorkerBackend != s.WorkerBackend {
 		m.mu.Unlock()
@@ -445,6 +498,18 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 			if s.CodexModel != "" {
 				s.WorkerBackend = "dsh"
 			}
+		case "remote":
+			devices := m.remoteDevices(selection.Root, selected)
+			valid := len(devices) == len(selected)
+			for _, d := range devices {
+				valid = valid && d.Online
+			}
+			if s.Schema != 2 || selection.TeamID != "" || selection.DeliveryMode != "code" || !valid || selection.MaxParallelWorkers > remoteLimit(devices) || selection.SubtaskMergeMode != collaboration.SubtaskMergeLeadReview {
+				m.mu.Unlock()
+				return nil, invalidField("worker_backend", "请确认所选设备均在线且预检通过，选择代码开发和 Lead 评审后合入，并发不能超过所选设备总上限。尚未派发。")
+			}
+			s.Devices = devices
+			s.WorkerBackend = "remote"
 		case "codex":
 			if s.Schema != 2 || s.CodexModel == "" || selection.TeamID != "" || selection.DeliveryMode != "code" || selection.MaxParallelWorkers != 1 {
 				m.mu.Unlock()

@@ -432,6 +432,11 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 				return err
 			}
 			_, err = m.changeCollaborationMember(collaborationMemberRequest{ServiceEpoch: m.epoch, Caller: caller, RoomIdentity: id, OperationID: op, Task: candidate.Ref, Preset: control.Preset, ExpectedRevision: j.Revision}, "prepare")
+			if errors.Is(err, errRemoteFull) {
+				// Start the reservations already won in this batch. Later candidates
+				// may also have existing bindings that require no new device slot.
+				continue
+			}
 			if err != nil {
 				return err
 			}

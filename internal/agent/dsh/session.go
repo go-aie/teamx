@@ -373,6 +373,16 @@ func (s *Session) RunPrompt(ctx context.Context, prompt []ContentBlock) (TurnRes
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+	// Tools may detach from the process group during a prompt. Consume
+	// the previous idle observation durably before allowing any protocol write.
+	if s.reference.IdleGroup != 0 {
+		ref := s.reference
+		ref.IdleGroup = 0
+		if err := atomicJSON(s.opts.StateDir, "backend.json", ref); err != nil {
+			return s.failTurn(t, err)
+		}
+		s.reference.IdleGroup = 0
+	}
 	pending, err := s.conn.begin(turnCtx, "session/prompt", map[string]any{"sessionId": s.id, "prompt": prompt})
 	if err != nil {
 		if s.conn.health() != nil {
@@ -446,12 +456,33 @@ func (s *Session) RunPrompt(ctx context.Context, prompt []ContentBlock) (TurnRes
 	result := s.turnResult(t)
 	switch terminal.StopReason {
 	case "end_turn":
+		if cancellation == nil && s.reference.Boot != nil {
+			if err := s.recordIdleGroup(); err != nil {
+				return s.failTurn(t, err)
+			}
+		}
 		return result, cancellation
 	case "cancelled":
 		return result, errors.Join(cancellation, ErrCancelled)
 	default:
 		return result, errors.Join(cancellation, &StopError{Reason: terminal.StopReason})
 	}
+}
+
+// An end_turn response alone says nothing about detached tools. Only
+// record the native group when its leader is the sole observed process.
+func (s *Session) recordIdleGroup() error {
+	p, ok := s.process.(*process)
+	if !ok {
+		return nil
+	}
+	root := p.cmd.Process.Pid
+	live, err := p.snapshot()
+	if err != nil || len(live) != 1 || live[root].group != root {
+		return nil
+	}
+	s.reference.IdleGroup = root
+	return atomicJSON(s.opts.StateDir, "backend.json", s.reference)
 }
 
 func (s *Session) turnResult(t *turn) TurnResult {
@@ -587,6 +618,7 @@ func (s *Session) startCleanup() {
 					ref := s.reference
 					ref.Stopped = true
 					ref.Boot = nil
+					ref.IdleGroup = 0
 					s.cleanupErr = atomicJSON(s.opts.StateDir, "backend.json", ref)
 				}
 			}

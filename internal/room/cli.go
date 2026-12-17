@@ -432,6 +432,8 @@ func RunWithCatalog(args []string, stdout, stderr io.Writer, catalog *platforms.
 	}
 	if len(args) > 0 {
 		switch args[0] {
+		case "worker-server":
+			return runWorkerServer(args[1:], os.Stdin, stdout, stderr)
 		case "service":
 			return runService(args[1:], stdout, stderr, catalog)
 		case "upgrade":

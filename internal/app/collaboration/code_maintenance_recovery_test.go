@@ -239,3 +239,51 @@ func TestCodeMaintenanceRecoveryClock(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerAdmissionDuringHeartbeat(t *testing.T) {
+	for _, mode := range []string{"renew", "revoke", "cancel", "pause"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r, _, a, _ := scopeRecoveryFixture()
+				a.grant.Maintenance = taskapi.AuthorityMaintenance{Kind: taskapi.MaintainAuthority, DueAt: time.Now()}
+				next := &revisionAuthority{next: a.grant}
+				next.next.Maintenance.DueAt = time.Now().Add(30 * time.Second)
+				if mode == "revoke" {
+					next.next.Allowed = []taskapi.AuthorityAction{taskapi.ReleaseResponsibility}
+				}
+				r.host.Code.Authority = next
+				release := make(chan struct{})
+				r.host.Save = func(e Execution) error {
+					if e.PendingID == "" {
+						<-release
+					}
+					return nil
+				}
+				go r.maintainCode(t.Context())
+				synctest.Wait()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				result := make(chan bool, 1)
+				go func() { result <- r.WorkerAdmitted(ctx) }()
+				synctest.Wait()
+				if r.Admitted() || len(result) != 0 {
+					t.Fatal("worker decided before heartbeat persisted")
+				}
+				switch mode {
+				case "cancel":
+					cancel()
+					synctest.Wait()
+					if len(result) == 0 {
+						t.Fatal("canceled request still waiting")
+					}
+				case "pause":
+					r.Freeze(true)
+				}
+				close(release)
+				if got := <-result; got != (mode == "renew") {
+					t.Fatal("worker admission", got)
+				}
+			})
+		})
+	}
+}

@@ -79,6 +79,19 @@ func canonicalSubmission(in DeliverySubmissionInput) DeliverySubmissionInput {
 	in.Changes, in.AuthorChecks, in.Unverified, in.VerificationRefs, in.Notes = d.Changes, d.AuthorChecks, d.Unverified, d.VerificationRefs, d.Notes
 	return in
 }
+
+// ValidateManaged checks the author report before synchronizing a remote
+// workspace. Runner admission still validates the complete native delta.
+func (in DeliverySubmissionInput) ValidateManaged() error {
+	if in.Commit != "" || len(in.Paths) > 256 {
+		return taskapi.ErrInvalid
+	}
+	if in.CheckedDigest == "" && (len(in.AuthorChecks) > 0 || len(in.Unverified) == 0) {
+		return rejected(taskapi.ErrInvalid, "checks_changed", "checked_digest", "Run status --check or report missing verification in unverified.", "")
+	}
+	return validateSubmission(canonicalSubmission(in))
+}
+
 func validateSubmission(in DeliverySubmissionInput) error {
 	if in.Commit == "" {
 		if len(in.Paths) > 0 && !boundedText(in.Message, 4096) || len(in.Paths) == 0 && in.Message != "" || strings.TrimSpace(in.Message) != in.Message {

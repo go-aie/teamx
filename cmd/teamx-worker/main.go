@@ -1,0 +1,200 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"flag"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"os/user"
+	"path/filepath"
+	"runtime"
+	"syscall"
+	"time"
+
+	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/builtin/agents/codex"
+	"github.com/go-aie/teamx/internal/persistence"
+	"github.com/go-aie/teamx/internal/workerlink"
+)
+
+var version = "dev"
+
+func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if err := run(ctx, os.Args[1:]); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+type identity struct {
+	Origin, Key string
+	Scope       workerlink.Scope
+}
+
+func run(ctx context.Context, args []string) error {
+	if len(args) == 1 && (args[0] == "version" || args[0] == "doctor") {
+		fmt.Printf("teamx-worker %s %s/%s protocol=%d\n", version, runtime.GOOS, runtime.GOARCH, workerlink.Protocol)
+		if args[0] == "version" {
+			return nil
+		}
+		if !(workerlink.Hello{OS: runtime.GOOS, Arch: runtime.GOARCH, MaxWorkers: 1}).SupportsCodex() {
+			return errors.New("Codex execution unavailable on this OS")
+		}
+		dir, err := os.MkdirTemp("", "teamx-worker-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		slot, err := lockDevice(dir)
+		if err != nil {
+			return err
+		}
+		defer slot.Close()
+		tree := workerlink.Tree{"检查 目录/tool": {Data: []byte("test\r\n"), Executable: true}}
+		if err := tree.Materialize(dir); err != nil {
+			return err
+		}
+		if err := codex.Preflight(ctx, os.Getenv("TEAMX_CODEX_BINARY"), os.Getenv("TEAMX_CODEX_AUTH")); err != nil {
+			return err
+		}
+		fmt.Printf("Codex 0.178.0 model=%s local preflight passed\n", codex.Model)
+		return nil
+	}
+	if len(args) < 2 || args[0] != "connect" {
+		return errors.New("usage: teamx-worker version | doctor | connect https://host [-h]")
+	}
+	origin := args[1]
+	u, e := url.Parse(origin)
+	if e != nil || u.Scheme != "https" || u.Hostname() == "" || origin != "https://"+u.Host {
+		return errors.New("expected HTTPS origin only")
+	}
+	var scope workerlink.Scope
+	flags := flag.NewFlagSet("connect", flag.ContinueOnError)
+	limit := flags.Int("max-workers", 1, "this device’s concurrent Codex assignments across all Rooms (1–31, requires -execute for multiple workers)")
+	dir := flags.String("state", "", "private device directory")
+	ca := flags.String("ca", "", "trusted server CA PEM")
+	flags.StringVar(&scope.Account, "account", "", "approved account")
+	flags.StringVar(&scope.Space, "space", "", "approved Space")
+	flags.StringVar(&scope.Repository, "repo", "", "approved repository (execution requires provider|instance|scope)")
+	flags.BoolVar(&scope.Execution, "execute", false, "allow remote Codex text turns, workspace transfer and collaboration calls when selected; list approved fingerprints in TEAMX_WORKER_ALLOW separated by commas")
+	if e = flags.Parse(args[2:]); e != nil {
+		return e
+	}
+	if flags.NArg() != 0 || *dir == "" || !scope.Valid() {
+		return errors.New("require -state -account -space -repo for pairing")
+	}
+	hello := workerlink.Hello{Protocol: workerlink.Protocol, Scope: scope, MaxWorkers: *limit, OS: runtime.GOOS, Arch: runtime.GOARCH, Adapter: "codex/v1", Capability: workerlink.Inspect}
+	if !hello.ValidLimit() {
+		return workerlink.ErrProtocol
+	}
+	if scope.Execution && !hello.SupportsCodex() {
+		return errors.New("Codex execution requires macOS or Linux (amd64 or arm64). Only macOS arm64 supports -max-workers above 1")
+	}
+	config := &tls.Config{MinVersion: tls.VersionTLS12}
+	if *ca != "" {
+		b, e := os.ReadFile(*ca)
+		if e != nil {
+			return e
+		}
+		config.RootCAs = x509.NewCertPool()
+		if !config.RootCAs.AppendCertsFromPEM(b) {
+			return errors.New("invalid CA")
+		}
+	}
+	if e = workerlink.PrivateDirectory(*dir); e != nil {
+		return e
+	}
+	path := filepath.Join(*dir, "device.json")
+	id := identity{origin, rand.Text(), scope}
+	if f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600); e == nil {
+		if e = f.Close(); e != nil {
+			return e
+		}
+		if e = persistence.NewWriter(persistence.DefaultOperations()).Save(path, id, 4096); e != nil {
+			return e
+		}
+	} else if errors.Is(e, os.ErrExist) {
+		id = identity{}
+		if e = persistence.ReadJSON(path, &id, 4096); e != nil {
+			return e
+		}
+		if id.Origin != origin || id.Scope != scope || len(id.Key) < 26 {
+			return errors.New("device bound to another origin or scope, use a fresh private directory")
+		}
+	} else {
+		return e
+	}
+	mode := "inspect only"
+	if scope.Execution {
+		mode = "execute Codex (source, text and model access)"
+	}
+	fmt.Printf("%s %s account=%q space=%q repo=%q\nallow %s\n", mode, origin, scope.Account, scope.Space, scope.Repository, workerlink.Fingerprint(id.Key))
+	factory := codex.NewFactory(os.Getenv("TEAMX_CODEX_BINARY"), os.Getenv("TEAMX_CODEX_AUTH"), nil)
+	c := workerlink.Connector{Origin: origin, Key: id.Key, Session: rand.Text(),
+		Client: &http.Client{
+			Timeout:       12 * time.Second,
+			Transport:     &http.Transport{TLSClientConfig: config},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		Hello: hello,
+		Probe: func(ctx context.Context) workerlink.Report {
+			r := workerlink.Report{Agent: "codex"}
+			info, err := factory.InspectRuntime(ctx, agent.Launch{})
+			switch {
+			case errors.Is(err, codex.ErrLogin):
+				r.Failure = "login"
+			case err != nil:
+				fmt.Fprintln(os.Stderr, err)
+				r.Failure = "runtime"
+			default:
+				r.Version = info.Version
+				r.Model = codex.Model
+			}
+			fmt.Printf("inspection version=%q model=%q failure=%q\n", r.Version, r.Model, r.Failure)
+			return r
+		}}
+	if scope.Execution {
+		account, e := user.Current()
+		if e != nil {
+			return e
+		}
+		host, e := os.Hostname()
+		if e != nil {
+			return e
+		}
+		root, e := filepath.Abs(*dir)
+		if e != nil {
+			return e
+		}
+		slot, e := lockDevice(root)
+		if e != nil {
+			return fmt.Errorf("device execution slot unavailable: %w", e)
+		}
+		defer slot.Close()
+		c.Hello.Host = account.Username + "@" + host
+		c.Hello.Capability = workerlink.Execute
+		c.Execute = executor(root)
+		c.Recover = func(id, assignment string) (agent.TurnResult, error) { return recoverTurn(root, id, assignment) }
+		probe := c.Probe
+		c.Probe = func(ctx context.Context) workerlink.Report {
+			r := probe(ctx)
+			if r.Failure == "" {
+				if err := codex.Preflight(ctx, os.Getenv("TEAMX_CODEX_BINARY"), os.Getenv("TEAMX_CODEX_AUTH")); err != nil {
+					r.Failure = "preflight"
+					fmt.Fprintln(os.Stderr, "Codex preflight failed", err)
+				}
+			}
+			return r
+		}
+	}
+	return c.Run(ctx)
+}

@@ -10,16 +10,16 @@ import subprocess
 from pathlib import Path
 
 
-def check_integration_inputs(execution, results):
+def check_integration_inputs(execution, results, count=2):
     # Task-source delivery identity and repository merge containment are two
     # distinct contracts. Neither can substitute for the other.
     key=lambda value:json.dumps(value,sort_keys=True)
     expected={key(result['assignment']['task']):result['delivery']['commit'] for result in results}
     dependencies=execution.get('dependencies',[])
-    assert len(results)==len(expected)==len(dependencies)==2 and {key(d['task']):d['commit'] for d in dependencies}==expected,'integration source delivery versions changed'
+    assert len(results)==len(expected)==len(dependencies)==count and {key(d['task']):d['commit'] for d in dependencies}==expected,'integration source delivery versions changed'
     required=execution.get('code_preparation',{}).get('required',[])
     merged={key(result['code_merges'][-1]['receipt']['result']) for result in results}
-    assert len(required)==2 and {key(version) for version in required}==merged,'integration preparation omitted exact merged results'
+    assert len(required)==count and {key(version) for version in required}==merged,'integration preparation omitted exact merged results'
 
 
 def run(g):

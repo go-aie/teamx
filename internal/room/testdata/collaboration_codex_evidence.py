@@ -5,12 +5,15 @@ import json
 PYTHON = '/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/Current/bin/python3'
 
 
-def observe(out, view, receipts):
-    assert view['codex_model'] == 'gpt-6.1-sol' and view['max_parallel_workers'] == 1
+def observe(out, view, receipts, parallel=1):
+    assert view['codex_model'] == 'gpt-6.1-sol' and view['max_parallel_workers'] == parallel
     for a in view.get('assignments', []):
         worker = a['worker']
         root = out/'data/rooms'/view['room_id']/'agents'/worker['membership_id']
-        for file in root.glob('session.json.dsh*/codex.json'):
+        sessions = root
+        if view.get('remote'):
+            sessions = out.parent/(out.name+'-worker')/hashlib.sha256(a['id'].encode()).hexdigest()/'sessions'
+        for file in sessions.glob('session.json.dsh*/codex.json'):
             state = json.loads(file.read_text())
             binding = state['Binding']
             assert state['Assignment'] == a['id'] and state['Model'] == view['codex_model']

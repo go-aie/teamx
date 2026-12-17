@@ -11,11 +11,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/scion"
+	"github.com/go-aie/teamx/internal/workerlink"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -200,10 +202,19 @@ func runCollaborationArchiveReal(t *testing.T, origin, repo, subject, ca string,
 		if recovery == "" {
 			recovery = "crash"
 		}
-		if recovery != "normal" && recovery != "crash" {
-			t.Fatal("M4 recovery must be normal or crash")
+		if recovery == "worker-crash" {
+			if ca == "" || mode != "lead_review" || input["service_reviewed"] != true || os.Getenv("TEAMX_COLLABORATION_W2C") != "1" || !filepath.IsAbs(os.Getenv("TEAMX_W3B_WORKER")) || os.Getenv("TEAMX_SCION_TEST_ARCHIVE_PREFLIGHT") == "1" {
+				t.Fatal("worker-crash requires the isolated reviewed W2c workflow and an external Worker")
+			}
+		} else if recovery != "normal" && recovery != "crash" {
+			t.Fatal("M4 recovery must be normal, crash or worker-crash")
 		}
 		input["recovery_mode"] = recovery
+	}
+	gateway := os.Getenv("TEAMX_W3B_GATEWAY")
+	if gateway != "" && (runtime.GOOS != "linux" || os.Getenv("TEAMX_COLLABORATION_W2C") != "1" ||
+		input["recovery_mode"] != "normal" || os.Getenv("TEAMX_W3B_WORKER") != "" || os.Getenv("TEAMX_SCION_TEST_ARCHIVE_PREFLIGHT") == "1") {
+		t.Fatal("gateway acceptance requires Linux, isolated reviewed W2c, normal restart and a separate Worker")
 	}
 	if scenario := os.Getenv("TEAMX_COLLABORATION_W2C"); scenario != "" {
 		if scenario == "isolated-diamond" {
@@ -214,13 +225,30 @@ func runCollaborationArchiveReal(t *testing.T, origin, repo, subject, ca string,
 		} else if scenario != "1" {
 			t.Fatal("unknown W2c scenario")
 		}
-		strict := ca != "" && input["merge_mode"] == "lead_review" && input["service_reviewed"] == true && input["recovery_mode"] == "normal"
+		strict := ca != "" && input["merge_mode"] == "lead_review" && input["service_reviewed"] == true && (input["recovery_mode"] == "normal" || input["recovery_mode"] == "worker-crash")
 		if !strict && input["isolated_diamond"] == nil && input["public_diamond"] == nil {
-			t.Fatal("W2c needs an approved public diamond or isolated reviewed P3v with normal restart")
+			t.Fatal("W2c needs an approved public diamond or isolated reviewed P3v with normal restart or external Worker crash verification")
 		}
-		for _, key := range []string{"TEAMX_CODEX_BINARY", "TEAMX_CODEX_AUTH"} {
-			if !filepath.IsAbs(os.Getenv(key)) {
-				t.Fatal("absolute path required", key)
+		if gateway != "" {
+			input["gateway"] = gateway
+			arch := os.Getenv("TEAMX_W3B_WORKER_ARCH")
+			if arch == "" {
+				arch = "arm64"
+			}
+			system := os.Getenv("TEAMX_W3B_WORKER_OS")
+			if system == "" {
+				system = "darwin"
+			}
+			if !(workerlink.Hello{OS: system, Arch: arch, MaxWorkers: 1}).SupportsCodex() {
+				t.Fatal("unsupported Codex Worker target", system, arch)
+			}
+			input["worker_os"] = system
+			input["worker_arch"] = arch
+		} else {
+			for _, key := range []string{"TEAMX_CODEX_BINARY", "TEAMX_CODEX_AUTH"} {
+				if !filepath.IsAbs(os.Getenv(key)) {
+					t.Fatal("absolute path required", key)
+				}
 			}
 		}
 		input["codex_worker"] = true

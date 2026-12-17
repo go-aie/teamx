@@ -23,6 +23,7 @@ import (
 // requests. Single-room membership persists a profile name; managed creation
 // freezes the team runtime and roles in its Room configuration.
 type dshProfile struct {
+	remote       *remoteFactory
 	environment  []string // ephemeral; never persisted in Room configuration
 	modelError   string
 	managedModel bool

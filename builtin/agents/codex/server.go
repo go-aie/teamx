@@ -44,7 +44,7 @@ func (s *server) call(method string, params object, dst any) error {
 	for {
 		m, err := s.next()
 		if err != nil {
-			return err
+			return fmt.Errorf("Codex %s response: %w", method, err)
 		}
 		if m.ID == nil {
 			continue

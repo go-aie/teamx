@@ -64,7 +64,14 @@ try:
     report['composition']=manifest['composition']
     log=(out/'server.log').open('wb')
     server_env={k:v for k,v in os.environ.items() if not k.startswith(('TEAMX_','DSH_','SCION_'))}
-    if q.get('codex_worker'):
+    if q.get('codex_worker') and (q.get('gateway') or os.environ.get('TEAMX_W3B_WORKER')):
+        import collaboration_remote_worker
+        q['remote_worker'] = True
+        if os.environ.get('TEAMX_W3E') == '1':
+            assert q.get('gateway') and q['recovery_mode'] == 'normal'
+            q['multi_device'] = True
+        close_worker, worker_process = collaboration_remote_worker.connect(out, q, release, server_env)
+    elif q.get('codex_worker'):
         server_env.update(TEAMX_INTERNAL_WORKER='codex', TEAMX_CODEX_BINARY=os.environ['TEAMX_CODEX_BINARY'],
                           TEAMX_CODEX_AUTH=os.environ['TEAMX_CODEX_AUTH'])
     if q.get('public_diamond') and os.environ.get('TEAMX_COLLABORATION_TIMING') == '1':
@@ -75,6 +82,28 @@ try:
         assert selector.select(45),'archive process readiness timed out'
         ready=json.loads(process.stdout.readline())
     base=ready['endpoint'];save('ready.json',ready)
+    if q.get('remote_worker'):
+        # Two bounded app-server phases (35s each), plus connection and reporting.
+        deadline=time.monotonic()+2*35+20
+        while True:
+            if q.get('multi_device'):
+                from collaboration_w3e import preflight
+                if preflight(out, server_env, report):
+                    break
+                assert time.monotonic()<deadline, 'multi-device preflight timed out'
+                time.sleep(.2)
+                continue
+            grant=json.loads((out/'data/worker-grant.json').read_text())
+            if grant.get('Report'):
+                assert not grant['Report']['Failure'], 'worker preflight rejected'
+                if q.get('gateway'):
+                    hello = grant['Hello']
+                    assert (hello['OS'], hello['Arch'], hello['MaxWorkers']) == (q['worker_os'], q['worker_arch'], 1)
+                    assert grant['Device'] == server_env['TEAMX_WORKER_ALLOW']
+                    report['gateway_worker'] = dict(os=hello['OS'], arch=hello['Arch'], runtime=grant['Report'])
+                break
+            assert time.monotonic()<deadline, 'worker preflight timed out'
+            time.sleep(.2)
     # A relocated launcher has a new runtime identity. Obtain a real model
     # receipt through the original management owner, never rewrite old proofs.
     catalog=api('/v1/rooms');epoch=catalog['service_epoch'];caller={'kind':'human','id':catalog['operator']}
@@ -211,7 +240,7 @@ finally:
     # The code journey ends with a deliberately read-only process restart.
     # Its tasks/claims are already completed and archived; do not append a new
     # control write while that restarted service is still restoring resources.
-    completed_restart=q.get('code_workflow') and report.get('restart_retained_completed_receipts') and len(report.get('results',[]))==3 and all(e.get('phase')=='completed' and e.get('local_settled') for e in report['results'])
+    completed_restart=q.get('code_workflow') and report.get('restart_retained_completed_receipts') and len(report.get('results',[]))==(4 if q.get('multi_device') else 3) and all(e.get('phase')=='completed' and e.get('local_settled') for e in report['results'])
     if completed_restart:
         report['local_cleanup']='business completed and archived; process shutdown after read-only restart'
     elif base and report.get('room') and not q.get('public_diamond'):
@@ -219,6 +248,8 @@ finally:
             auth={'service_epoch':ready['service_epoch'],'caller':{'kind':'human','id':q['operator']},**report['room']}
             v=api('/v1/collaboration/view',auth)
             api('/v1/collaboration/control',{**auth,'action':'end','operation_id':'archive-final-cleanup','expected_revision':v['control']['revision']})
+            if q.get('recovery_mode') == 'worker-crash':
+                collaboration_remote_worker.check_crash_cleanup(out, report)
             report['local_cleanup']='settled'
         except Exception as e:report['local_cleanup']='requires inspection';report['status']='failed'
     if process:
@@ -242,6 +273,8 @@ finally:
         report['issues_preserved']=created
     else:
         report['issues_cleaned']=clean
+    if 'close_worker' in globals():
+        close_worker()
     if not clean:report['status']='failed'
     save('report.json',report)
     if q.get('public_diamond') and report.get('process_cleanup') == 'settled':

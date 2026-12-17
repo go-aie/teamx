@@ -50,6 +50,12 @@ func (s DeliverySubmission) report() DeliverySubmissionInput {
 func (r *Runner) ManagedCommit() bool { return r.definition.ManagedCommit }
 
 func (r *Runner) WorkspaceChanges(ctx context.Context) (codeapi.Changes, error) {
+	return r.WithWorkspace(ctx, nil)
+}
+
+// WithWorkspace holds the same cancellable slot across baseline inspection,
+// workspace synchronization and independent native verification.
+func (r *Runner) WithWorkspace(ctx context.Context, syncFiles func(context.Context, codeapi.PrepareRequest, codeapi.Changes) error) (codeapi.Changes, error) {
 	if !r.ManagedCommit() || !r.Admitted() {
 		return codeapi.Changes{}, codeapi.ErrConflict
 	}
@@ -77,7 +83,15 @@ func (r *Runner) WorkspaceChanges(ctx context.Context) (codeapi.Changes, error) 
 		return codeapi.Changes{}, err
 	}
 	defer func() { r.mu.Lock(); finish(); r.mu.Unlock() }()
-	return repo.Changes(use, e.CodePreparation.Request)
+	q := e.CodePreparation.Request
+	changes, err := repo.Changes(use, q)
+	if err != nil || syncFiles == nil {
+		return changes, err
+	}
+	if err = syncFiles(use, q, changes); err != nil {
+		return codeapi.Changes{}, err
+	}
+	return repo.Changes(use, q)
 }
 
 func (e Execution) commitParent() string {

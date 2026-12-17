@@ -203,6 +203,7 @@ type Runner struct {
 	controlMu         sync.Mutex
 	submissionMu      sync.Mutex
 	maintenanceReady  atomic.Bool
+	maintenanceDone   chan struct{} // protected by mu
 	externallyPaused  atomic.Bool
 	admission         atomic.Pointer[executionAdmission]
 	activeFinish      atomic.Pointer[nativeWriteCall]
@@ -437,6 +438,22 @@ func (r *Runner) CanReport() bool {
 	return !r.externallyPaused.Load() && a != nil && a.reportable
 }
 func (r *Runner) Freeze(v bool) { r.externallyPaused.Store(v) }
+
+// WorkerAdmitted waits only for the in-flight heartbeat whose durable intent
+// temporarily closed admission. Never replay a request or trust the old grant.
+func (r *Runner) WorkerAdmitted(ctx context.Context) bool {
+	a := r.admission.Load()
+	if a != nil && a.maintenanceDone != nil && !r.externallyPaused.Load() {
+		select {
+		case <-a.maintenanceDone:
+			a = r.admission.Load()
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return ctx.Err() == nil && !r.externallyPaused.Load() && a.allowsCoding(time.Now())
+}
+
 func (r *Runner) Admitted() bool {
 	if r.externallyPaused.Load() {
 		return false

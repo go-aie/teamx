@@ -1,0 +1,267 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/go-aie/teamx/agent"
+	link "github.com/go-aie/teamx/internal/workerlink"
+)
+
+func capability(h link.Hello) bool {
+	if h.Scope.Execution {
+		return h.Host != "" && h.Capability == link.Execute && h.Adapter == "codex/v1" && h.SupportsCodex()
+	}
+	return h.Capability == link.Inspect
+}
+
+type Handler func(context.Context, link.Event) (link.Reply, error)
+type operation struct {
+	ctx      context.Context
+	cancel   context.CancelFunc
+	session  string
+	job      link.Job
+	handle   Handler
+	done     chan link.Event
+	mu       sync.Mutex
+	receipts map[string]receipt
+}
+type receipt struct {
+	digest string
+	reply  link.Reply
+}
+
+func (p *Proxy) Run(ctx context.Context, device string, job link.Job, handle Handler) (agent.TurnResult, error) {
+	var zero agent.TurnResult
+	p.mu.Lock()
+	s := p.current
+	if !s.active() || !s.Scope.Execution || s.Device != device || s.available() == 0 || s.Report == nil || s.Report.Failure != "" || time.Since(p.lastSync) >= 20*time.Second {
+		p.mu.Unlock()
+		return zero, link.ErrAuthorization
+	}
+	if _, known := s.Turns[job.ID]; known || len(job.ID) != 26 || len(job.Assignment) > 128 || (s.Hello.MaxWorkers > 1 && job.Assignment == "") || ctx.Err() != nil {
+		p.mu.Unlock()
+		return zero, link.ErrProtocol
+	}
+	for _, t := range s.Turns {
+		if !t.Done && (t.Assignment == job.Assignment || t.Assignment == "") {
+			p.mu.Unlock()
+			return zero, link.ErrUnsettled
+		}
+	}
+	use, cancel := context.WithCancel(ctx)
+	defer cancel()
+	op := &operation{ctx: use, cancel: cancel, session: s.Session, job: job, handle: handle, done: make(chan link.Event, 1), receipts: map[string]receipt{}}
+	s.setTurn(job.ID, turn{Assignment: job.Assignment})
+	// Keep the last durable receipt per assignment until its next turn.
+	for id, t := range s.Turns {
+		if t.Done && t.Assignment == job.Assignment {
+			delete(s.Turns, id)
+		}
+	}
+	if err := p.save(s); err != nil {
+		p.mu.Unlock()
+		return zero, err
+	}
+	p.work[job.ID] = op
+	p.mu.Unlock()
+	defer func() {
+		op.mu.Lock()
+		defer op.mu.Unlock()
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		delete(p.work, job.ID)
+		if p.current.pending(job.ID) {
+			next := p.current
+			if !next.Turns[job.ID].Claimed {
+				next.setTurn(job.ID, turn{Assignment: job.Assignment, Done: true})
+			} else {
+				next.Revision = rand.Text()
+			}
+			_ = p.save(next)
+		}
+	}()
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case e := <-op.done:
+			if e.Failure != "" {
+				return e.Result, errors.New(e.Failure)
+			}
+			return e.Result, nil
+		case <-use.Done():
+			if ctx.Err() != nil {
+				return zero, ctx.Err()
+			}
+			return zero, link.ErrAuthorization
+		case <-tick.C:
+			status := p.Status()
+			if status.Completed(job.ID, job.Assignment) {
+				continue
+			}
+			if !status.Online || status.Report == nil || status.Report.Failure != "" {
+				cancel()
+				return zero, errors.New("device disconnected; reconcile pending operation " + job.ID)
+			}
+		}
+	}
+}
+func finishDigest(e link.Event) string {
+	return link.Digest([]any{e.Operation, e.Result, e.Failure != ""})
+}
+
+func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string) {
+	session := r.Header.Get("X-Worker-Session")
+	p.mu.Lock()
+	valid := func() bool {
+		s := p.current
+		return s.active() && s.Scope.Execution && s.Device == id && s.Session == session && session != "" && p.writer.Check(true) == nil
+	}
+	ok := valid()
+	p.mu.Unlock()
+	if !ok {
+		w.WriteHeader(401)
+		return
+	}
+	var e link.Event
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, link.MaxTransfer))
+	d.DisallowUnknownFields()
+	if d.Decode(&e) != nil || d.Decode(new(any)) != io.EOF || len(e.Operation) != 26 || len(e.ID) != 26 {
+		w.WriteHeader(400)
+		return
+	}
+	p.mu.Lock()
+	if !valid() {
+		p.mu.Unlock()
+		w.WriteHeader(401)
+		return
+	}
+	s := p.current
+	op := p.work[e.Operation]
+	if e.Kind == "finish" && s.Turns[e.Operation].Done && s.Turns[e.Operation].Digest != finishDigest(e) {
+		p.mu.Unlock()
+		w.WriteHeader(409)
+		return
+	}
+	if e.Kind == "finish" && s.Turns[e.Operation].Done {
+		p.mu.Unlock()
+		json.NewEncoder(w).Encode(link.Reply{})
+		return
+	}
+	if !s.pending(e.Operation) {
+		p.mu.Unlock()
+		w.WriteHeader(409)
+		return
+	}
+	p.mu.Unlock()
+	if op != nil {
+		op.mu.Lock()
+		defer op.mu.Unlock()
+	}
+	p.mu.Lock()
+	if !valid() || !p.current.pending(e.Operation) || op != p.work[e.Operation] {
+		p.mu.Unlock()
+		w.WriteHeader(409)
+		return
+	}
+	if e.Kind != "claim" && !p.current.Turns[e.Operation].Claimed {
+		p.mu.Unlock()
+		w.WriteHeader(409)
+		return
+	}
+	if e.Kind == "finish" {
+		next := p.current
+		next.setTurn(e.Operation, turn{Assignment: next.Turns[e.Operation].Assignment, Done: true, Digest: finishDigest(e)})
+		if err := p.save(next); err != nil {
+			p.mu.Unlock()
+			w.WriteHeader(503)
+			return
+		}
+		if op != nil {
+			if op.session == session {
+				op.done <- e
+			} else {
+				op.cancel()
+			}
+		}
+		p.mu.Unlock()
+		json.NewEncoder(w).Encode(link.Reply{})
+		return
+	}
+	if op == nil || op.ctx.Err() != nil || op.handle == nil && e.Kind != "claim" || op.session != session || time.Since(p.lastSync) >= 20*time.Second {
+		p.mu.Unlock()
+		w.WriteHeader(409)
+		return
+	}
+	if e.Kind == "claim" && !p.current.Turns[e.Operation].Claimed {
+		next := p.current
+		t := next.Turns[e.Operation]
+		t.Claimed = true
+		next.setTurn(e.Operation, t)
+		if err := p.save(next); err != nil {
+			p.mu.Unlock()
+			w.WriteHeader(503)
+			return
+		}
+	}
+	p.mu.Unlock()
+	var reply link.Reply
+	switch e.Kind {
+	case "claim":
+		reply.Job = &op.job
+	case "observe", "source", "upload", "proof", "cli":
+		digest := link.Digest(e)
+		if old, ok := op.receipts[e.ID]; ok {
+			if old.digest != digest {
+				w.WriteHeader(409)
+				return
+			}
+			reply = old.reply
+		} else {
+			if len(op.receipts) >= 256 {
+				w.WriteHeader(429)
+				return
+			}
+			v, err := op.handle(op.ctx, e)
+			reply = v
+			if err != nil {
+				reply.Failure = err.Error()
+			}
+			if e.Kind != "source" {
+				op.receipts[e.ID] = receipt{digest, reply}
+			}
+		}
+	default:
+		w.WriteHeader(400)
+		return
+	}
+	json.NewEncoder(w).Encode(reply)
+}
+
+// WaitSettled joins a canceled turn without inferring process exit from
+// transport shutdown. An offline device keeps the original obligation.
+func (p *Proxy) WaitSettled(ctx context.Context, id string) error {
+	for {
+		p.mu.Lock()
+		s, ch := p.current, p.changed
+		p.mu.Unlock()
+		if s.Turns[id].Done {
+			return nil
+		}
+		if !s.pending(id) || !s.active() {
+			return link.ErrUnsettled
+		}
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}

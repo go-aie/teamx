@@ -14,6 +14,20 @@ func TestBootSettlementOnlyAllowsLocalReset(t *testing.T) {
 	if err != nil || ref.Boot == nil || *ref.Boot != *currentBoot() {
 		t.Fatalf("missing local launch evidence: %v", err)
 	}
+	if _, err := s.Run(t.Context(), "first"); err != nil {
+		t.Fatal(err)
+	}
+	idle, err := readReference(opts.StateDir)
+	if err != nil || idle.IdleGroup <= 1 || idle.localExecutionStopped() {
+		t.Fatal("live idle process accepted", err)
+	}
+	if _, err := s.Run(t.Context(), "max_tokens"); err == nil {
+		t.Fatal("expected truncated turn")
+	}
+	active, err := readReference(opts.StateDir)
+	if err != nil || active.IdleGroup != 0 {
+		t.Fatal("prior idle evidence retained", err)
+	}
 	if err := s.Close(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -29,6 +43,15 @@ func TestBootSettlementOnlyAllowsLocalReset(t *testing.T) {
 	ref, err = readReference(opts.StateDir)
 	if err != nil || ref.Stopped || ref.Boot == nil || *ref.Boot != *currentBoot() {
 		t.Fatal(err)
+	}
+	if err := atomicJSON(opts.StateDir, "backend.json", idle); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckReset(opts.StateDir); err != nil {
+		t.Fatal("idle group gone", err)
+	}
+	if err := CheckResume(opts.StateDir); !errors.Is(err, ErrRecoveryUnsupported) {
+		t.Fatal("idle proof authorized resume", err)
 	}
 	old := "0265A7C8-73AA-4AF3-8D43-C49034F24768"
 	for _, tc := range []struct {

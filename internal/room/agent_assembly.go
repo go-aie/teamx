@@ -14,6 +14,9 @@ import (
 // Old generations use DSH. Offline maintenance must inspect each generation
 // independently, including retired members without a live Runner.
 func savedFactory(dir string) agent.Factory {
+	if _, err := os.Lstat(filepath.Join(dir, "remote.json")); !errors.Is(err, os.ErrNotExist) {
+		return remoteFactory{}
+	}
 	if _, err := os.Lstat(filepath.Join(dir, "codex.json")); !errors.Is(err, os.ErrNotExist) {
 		return localCodexFactory()
 	}

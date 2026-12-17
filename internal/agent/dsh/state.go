@@ -28,12 +28,32 @@ func validBootID(id string) bool {
 	return uuidPattern.MatchString(id) && id != "00000000-0000-0000-0000-000000000000" && !strings.EqualFold(id, "ffffffff-ffff-ffff-ffff-ffffffffffff")
 }
 
-func (ref reference) stoppedByReboot() bool {
+func (ref reference) localExecutionStopped() bool {
 	if ref.Execution != nil || ref.Boot == nil || !validBootID(ref.Boot.ID) {
 		return false
 	}
 	now := currentBoot()
-	return now != nil && ref.Boot.Host == now.Host && !strings.EqualFold(ref.Boot.ID, now.ID)
+	if now == nil || ref.Boot.Host != now.Host {
+		return false
+	}
+	if !strings.EqualFold(ref.Boot.ID, now.ID) {
+		return true
+	}
+	// Only a quiescent native session can be checked on the original boot.
+	// A reused PID or process group blocks reset. Never signal a saved PID.
+	if ref.IdleGroup <= 1 {
+		return false
+	}
+	table, err := processTable()
+	if err != nil || len(table) == 0 {
+		return false
+	}
+	for _, row := range table {
+		if row.pid == ref.IdleGroup || row.group == ref.IdleGroup {
+			return false
+		}
+	}
+	return true
 }
 
 func launchBoot(opts Options) *localBoot {
@@ -44,6 +64,7 @@ func launchBoot(opts Options) *localBoot {
 }
 
 type reference struct {
+	IdleGroup    int                      `json:"idleGroup,omitempty"`
 	Boot         *localBoot               `json:"localBoot,omitempty"`
 	Execution    *agent.ExecutionIdentity `json:"execution,omitempty"`
 	ScriptSHA256 []string                 `json:"scriptSHA256,omitempty"`
@@ -99,7 +120,7 @@ func CheckReset(dir string) error {
 	f, openErr := os.Open(filepath.Join(dir, "settled.json"))
 	// A reboot only settles native processes. It cannot authorize ACP resume
 	// or settle a remote execution, tool outcome or collaboration claim.
-	if errors.Is(openErr, os.ErrNotExist) && err == nil && ref.stoppedByReboot() {
+	if errors.Is(openErr, os.ErrNotExist) && err == nil && ref.localExecutionStopped() {
 		return nil
 	}
 	if openErr != nil {
@@ -335,6 +356,7 @@ func prepare(opts *Options, resume bool) (*os.File, reference, error) {
 		// Consume shutdown evidence before any launch. A crash or failed resume
 		// cannot be retried by simply observing that the directory lock is free.
 		ref.Stopped = false
+		ref.IdleGroup = 0
 		ref.Boot = launchBoot(*opts)
 		if err := atomicJSON(dir, "backend.json", ref); err != nil {
 			return nil, ref, err

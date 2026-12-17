@@ -386,7 +386,7 @@ func (m *roomManager) reserveCollaborationStartLocked(req collaborationExecution
 			return collaboration.ExecutionView{}, err
 		}
 	}
-	if e := m.collaborationStartAllowed(req.RoomIdentity, selected.Task); e != nil {
+	if e := m.checkCollaborationStart(req.RoomIdentity, selected.Task, &selected, ""); e != nil {
 		return collaboration.ExecutionView{}, e
 	}
 	if selected.Phase != "prepared" {
@@ -838,7 +838,7 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 			CheckStart: func(continueID string) error {
 				m.mu.Lock()
 				defer m.mu.Unlock()
-				return m.checkCollaborationStart(req.RoomIdentity, selected.Task, selected.ID, continueID)
+				return m.checkCollaborationStart(req.RoomIdentity, selected.Task, &selected, continueID)
 			},
 			CheckTechnical: func() error {
 				m.mu.Lock()

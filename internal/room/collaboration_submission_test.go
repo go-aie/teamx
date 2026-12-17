@@ -166,6 +166,14 @@ type submissionRepository struct {
 
 func (b *submissionRepository) Changes(_ context.Context, q codeapi.PrepareRequest) (codeapi.Changes, error) {
 	data, err := os.ReadFile(filepath.Join(q.Directory, "one.txt"))
+	// The clean initial fixture predates the first added file.
+	if os.IsNotExist(err) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.last == "" {
+			return codeapi.Changes{Parent: b.base, Digest: fmt.Sprintf("%x", sha256.Sum256(nil))}, nil
+		}
+	}
 	if err != nil {
 		return codeapi.Changes{}, err
 	}

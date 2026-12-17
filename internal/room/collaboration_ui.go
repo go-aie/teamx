@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/go-aie/teamx/builtin/agents/codex"
@@ -79,12 +80,15 @@ type collaborationMessageView struct {
 	Read    bool     `json:"read"`
 }
 type collaborationUIView struct {
-	CodexHost     string                           `json:"codex_host,omitempty"`
-	CodexModel    string                           `json:"codex_model,omitempty"`
-	WorkerBlocker string                           `json:"worker_blocker,omitempty"`
-	Operations    []collaborationOperationView     `json:"operations,omitempty"`
-	ReviewLinks   []platforms.ReviewLink           `json:"review_links,omitempty"`
-	CodeWorkflow  *collaborationCodeWorkflowOption `json:"code_workflow,omitempty"`
+	AssignmentDevices map[string]string                `json:"assignment_devices,omitempty"`
+	RemoteParallel    bool                             `json:"remote_parallel,omitempty"`
+	Remote            bool                             `json:"remote,omitempty"`
+	CodexHost         string                           `json:"codex_host,omitempty"`
+	CodexModel        string                           `json:"codex_model,omitempty"`
+	WorkerBlocker     string                           `json:"worker_blocker,omitempty"`
+	Operations        []collaborationOperationView     `json:"operations,omitempty"`
+	ReviewLinks       []platforms.ReviewLink           `json:"review_links,omitempty"`
+	CodeWorkflow      *collaborationCodeWorkflowOption `json:"code_workflow,omitempty"`
 	collaborationView
 	Progress       *collaboration.Progress     `json:"progress,omitempty"`
 	Control        collaborationControl        `json:"control"`
@@ -278,9 +282,31 @@ func (m *roomManager) collaborationHumanProjection(req collaborationUIRequest, b
 	if err = readSnapshot(filepath.Join(m.roomDir(req.RoomID), "room-config.json"), &c, maxPrivateFileBytes); err != nil {
 		return v, err
 	}
+	labels := map[string]string{}
+	waiting := map[string]string{}
 	if codexPreset(c.Collaboration) {
 		v.CodexModel, v.CodexHost = codex.Model, codexHost()
-		if !m.offersCodex() {
+		if x := c.Collaboration; x.remote() {
+			v.Remote = true
+			v.RemoteParallel = x.RemoteParallel
+			var names, reasons []string
+			devices := m.remoteDevices(x.Definition.Root, x.deviceHosts())
+			for _, d := range devices {
+				label := d.Host + " · " + d.ID[:min(10, len(d.ID))]
+				names = append(names, label)
+				if d.Reason != "" {
+					reasons = append(reasons, label+" "+d.Reason)
+					if !d.Online {
+						waiting[d.ID] = "（" + d.Reason + "，等待原设备恢复）"
+					}
+				}
+				labels[d.ID] = label
+			}
+			v.CodexHost = strings.Join(names, "、")
+			if chooseRemote(devices) == "" {
+				v.WorkerBlocker = "新任务等待派发，" + strings.Join(reasons, "、")
+			}
+		} else if !m.offersCodex() {
 			v.WorkerBlocker = "本机 Codex 已停用。请在原个人部署恢复运行配置后继续，保留原任务和线程。"
 		}
 	}
@@ -290,6 +316,16 @@ func (m *roomManager) collaborationHumanProjection(req collaborationUIRequest, b
 	j, err := m.loadCollaborationJournal(req.RoomIdentity)
 	if err != nil {
 		return v, err
+	}
+	if v.Remote {
+		v.AssignmentDevices = map[string]string{}
+		for _, a := range j.Assignments {
+			label := labels[a.Device]
+			if a.Phase != "archived" && a.Phase != "retiring" {
+				label += waiting[a.Device]
+			}
+			v.AssignmentDevices[a.ID] = label
+		}
 	}
 	state, err := readPublishedRoom(m.roomDir(req.RoomID), req.RoomIdentity)
 	if err != nil {

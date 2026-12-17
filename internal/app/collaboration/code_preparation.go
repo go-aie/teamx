@@ -63,6 +63,9 @@ func (r *Runner) codeAllowed() bool {
 }
 func (r *Runner) publishCodeAdmission() {
 	a := &executionAdmission{code: true, reportable: r.record.canReport()}
+	if r.record.PendingAction == "maintain" {
+		a.maintenanceDone = r.maintenanceDone
+	}
 	p := r.record.CodePreparation
 	if r.record.Authority != nil {
 		a.observed = r.record.Authority.ObservedAt
@@ -532,6 +535,11 @@ func (r *Runner) maintainCode(ctx context.Context) {
 	if r.record.Authority.Maintenance.Kind == taskapi.MaintainAuthority {
 		r.record.PendingID = "maintain-" + r.record.UpdatedAt.Format("20060102T150405.000000000")
 		r.record.PendingAction = "maintain"
+		r.maintenanceDone = make(chan struct{})
+		defer func() {
+			close(r.maintenanceDone)
+			r.maintenanceDone = nil
+		}()
 		if r.saveFreshness() != nil {
 			return
 		}

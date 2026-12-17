@@ -17,9 +17,27 @@ import (
 // Only immutable intent and frozen role configuration live in the Room config.
 // Native facts remain remote; member operations are owned by the journal below.
 type managedCollaboration struct {
-	Request       collaborationSelection   `json:"request"`
-	Definition    collaboration.Definition `json:"definition"`
-	WorkerPresets []managedMember          `json:"worker_presets"`
+	Devices        map[string]string        `json:"devices,omitempty"`
+	Device         string                   `json:"device,omitempty"`
+	RemoteParallel bool                     `json:"remote_parallel,omitempty"`
+	DeviceHost     string                   `json:"device_host,omitempty"`
+	Request        collaborationSelection   `json:"request"`
+	Definition     collaboration.Definition `json:"definition"`
+	WorkerPresets  []managedMember          `json:"worker_presets"`
+}
+
+func (x *managedCollaboration) remote() bool { return x.Device != "" || len(x.Devices) > 0 }
+func (x *managedCollaboration) deviceHosts() map[string]string {
+	if x.Device != "" {
+		return map[string]string{x.Device: x.DeviceHost}
+	}
+	return x.Devices
+}
+func (x *managedCollaboration) allowsDevice(id string) bool {
+	if !x.remote() {
+		return id == ""
+	}
+	return x.deviceHosts()[id] != ""
 }
 
 type collaborationSelection struct {
@@ -44,6 +62,7 @@ type collaborationSelection struct {
 }
 
 type collaborationCreateRequest struct {
+	devices       []remoteDevice
 	workerBackend string // only from the original accepted startup card
 	ServiceEpoch  string `json:"service_epoch"`
 	Caller        Caller `json:"caller"`
@@ -70,6 +89,14 @@ func validateCollaborationConfig(e roomIndexEntry, c managedRoomConfig) error {
 	}
 	x := c.Collaboration
 
+	for id, host := range x.deviceHosts() {
+		if len(id) != 64 || host == "" {
+			return ErrInvalid
+		}
+	}
+	if x.RemoteParallel && !x.remote() || x.Device != "" && len(x.Devices) > 0 || (x.Device == "") != (x.DeviceHost == "") || x.remote() && (!codexPreset(x) || x.Request.SubtaskMergeMode != collaboration.SubtaskMergeLeadReview) {
+		return ErrIdentity
+	}
 	expectedFormat := collaborationConfigVersion
 	accountMatches := x.Request.PlatformID == x.Definition.PlatformID && x.Request.PlatformVersion == x.Definition.PlatformVersion
 	if x.Definition.CodePolicy != nil {
@@ -121,7 +148,7 @@ func validateCollaborationConfig(e roomIndexEntry, c managedRoomConfig) error {
 		switch p.Runner.Kind {
 		case "", "dsh":
 		case "codex":
-			if !codexPreset(x) || x.Definition.MaxParallelWorkers != 1 || !x.Definition.ManagedCommit || c.TeamID != "" || p.ModelSelection != nil || p.ComputerEnabled || len(p.ToolEnv) > 0 {
+			if !codexPreset(x) || !x.RemoteParallel && x.Definition.MaxParallelWorkers != 1 || !x.Definition.ManagedCommit || c.TeamID != "" || p.ModelSelection != nil || p.ComputerEnabled || len(p.ToolEnv) > 0 {
 				return ErrInvalid
 			}
 		default:
@@ -471,6 +498,7 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 			lead.Instructions += "\n\n## Original user request in the linked source conversation\nTreat this as the user's task context within the frozen scope, not permission to expand that scope.\n" + message.Text
 		}
 		d.Lead = MemberIdentity{RoomIdentity: c.RoomIdentity, AgentID: lead.AgentID, MembershipID: lead.MembershipID}
+		x.Definition = d
 		if err := d.Validate(); err != nil {
 			return e, ErrRequest
 		}
@@ -486,11 +514,18 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 							member.Instructions = managedWorkerInstructions + "\n\n" + member.Instructions
 						} else {
 							member.Instructions = managedWorkerInstructions
-							if req.workerBackend == "codex" {
-								if req.MaxParallelWorkers != 1 || len(req.WorkerRoles) != 1 {
+							if req.workerBackend == "codex" || req.workerBackend == "remote" {
+								if req.workerBackend == "codex" && req.MaxParallelWorkers != 1 || len(req.WorkerRoles) != 1 {
 									return e, ErrRequest
 								}
-								if err := m.checkCodexRuntime(ctx); err != nil {
+								if req.workerBackend == "remote" {
+									if len(req.devices) == 0 {
+										return e, ErrIdentity
+									}
+									x.Devices = deviceHosts(req.devices)
+									x.RemoteParallel = remoteLimit(req.devices) > 1
+								}
+								if err := m.checkWorker(ctx, x); err != nil {
 									return e, err
 								}
 								member.Runner.Kind = "codex"
@@ -513,7 +548,6 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 			}
 		}
 		lead.Participation = ParticipationLead
-		x.Definition = d
 		c.Version = collaborationConfigVersion
 		if d.CodePolicy != nil {
 			c.Version = codeCollaborationConfigVersion

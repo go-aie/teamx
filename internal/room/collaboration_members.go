@@ -29,6 +29,7 @@ type collaborationMemberRequest struct {
 }
 
 type collaborationMemberRecord struct {
+	Device               string              `json:"device,omitempty"`
 	RetiredMember        *MemberState        `json:"retired_member,omitempty"`
 	ReadProof            *roomReadProof      `json:"read_proof,omitempty"`
 	WorkspacePreparation *preparedWorkspaces `json:"workspace_preparation,omitempty"`
@@ -423,8 +424,15 @@ func (m *roomManager) reserveCollaborationMember(req collaborationMemberRequest,
 				member = preset
 			}
 		}
+		var device string
 		if member.Runner.Kind == "codex" {
-			if err := m.checkCodexRuntime(context.Background()); err != nil {
+			if x := c.Collaboration; x.remote() {
+				var err error
+				device, err = m.reserveDevice(x)
+				if err != nil {
+					return err
+				}
+			} else if err := m.checkCodexRuntime(context.Background()); err != nil {
 				return err
 			}
 		}
@@ -448,7 +456,7 @@ func (m *roomManager) reserveCollaborationMember(req collaborationMemberRequest,
 		member.Runner = managedRunner(c, member.AgentID)
 		member.Workspace = workspaceMemberPath(*c.Workspace, membershipID)
 		a := collaboration.Assignment{ID: assignmentID, Task: req.Task, Worker: MemberIdentity{RoomIdentity: c.RoomIdentity, AgentID: member.AgentID, MembershipID: membershipID}, Preset: req.Preset, PrepareID: req.OperationID, Phase: "preparing"}
-		j.Assignments = append(slices.Clone(j.Assignments), collaborationMemberRecord{Assignment: a, Member: member})
+		j.Assignments = append(slices.Clone(j.Assignments), collaborationMemberRecord{Device: device, Assignment: a, Member: member})
 		p.After.Members = append(p.After.Members, member)
 		p.AssignmentID, p.Phase = assignmentID, "preparing"
 	case "retire":
@@ -549,6 +557,11 @@ func (m *roomManager) runCollaborationMember(e roomIndexEntry, j *collaborationJ
 			preparation.Workspace = &workspace
 			prepared, err := m.ensureWorkspaces(tracked, preparation, true)
 			if err != nil {
+				if preparation.Collaboration.remote() {
+					m.mu.Lock()
+					defer m.mu.Unlock()
+					return errors.Join(err, m.releaseFailedRemotePreparation(j))
+				}
 				return err
 			}
 			for i, a := range j.Assignments {
@@ -739,6 +752,15 @@ func (m *roomManager) finishCollaborationMember(j *collaborationJournal) error {
 			if p.Action == "prepare" {
 				a.Phase = "prepared"
 			} else {
+				if a.Device != "" {
+					proxy := m.workers[a.Device]
+					if proxy == nil {
+						return errRemoteOffline
+					}
+					if err := proxy.Retire(a.Device, a.ID); err != nil {
+						return err
+					}
+				}
 				a.Phase = "archived"
 			}
 			j.Assignments[i] = a
@@ -746,7 +768,54 @@ func (m *roomManager) finishCollaborationMember(j *collaborationJournal) error {
 	}
 	j.Pending = nil
 	j.Revision++
-	return m.saveCollaborationJournal(*j)
+	if err := m.saveCollaborationJournal(*j); err != nil {
+		return err
+	}
+	if p.Action == "retire" && p.After.Collaboration.remote() {
+		m.wakeRemoteDispatchers(j.RoomIdentity)
+	}
+	return nil
+}
+
+// Only a failed prepare with no outstanding process, target or incomplete
+// clone may be rolled back. Otherwise replay must use the original identity.
+// The manager lock covers the journal write and release notification.
+func (m *roomManager) releaseFailedRemotePreparation(j *collaborationJournal) error {
+	p := j.Pending
+	if p == nil || p.Action != "prepare" || p.Phase != "preparing" || p.Preparation != nil {
+		return nil
+	}
+	i := slices.IndexFunc(j.Assignments, func(a collaborationMemberRecord) bool { return a.ID == p.AssignmentID })
+	if i < 0 || j.Assignments[i].Device == "" || j.Assignments[i].PrepareID != p.OperationID {
+		return ErrIdentity
+	}
+	target := filepath.Join(m.roomDir(j.RoomID), j.Assignments[i].Member.Workspace)
+	for _, path := range []string{target, target + ".clone-pending"} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+	}
+	next := *j
+	next.Assignments = slices.Delete(slices.Clone(j.Assignments), i, i+1)
+	next.Pending = nil
+	next.Revision++
+	if err := m.saveCollaborationJournal(next); err != nil {
+		return err
+	}
+	*j = next
+	m.wakeRemoteDispatchers(j.RoomIdentity)
+	return nil
+}
+
+func (m *roomManager) wakeRemoteDispatchers(except RoomIdentity) {
+	for id, d := range m.collaborationDispatchers {
+		if id != except {
+			select {
+			case d.wake <- struct{}{}:
+			default:
+			}
+		}
+	}
 }
 
 func applyCollaborationWorkspace(member managedMember, prepared preparedWorkspaces) managedMember {

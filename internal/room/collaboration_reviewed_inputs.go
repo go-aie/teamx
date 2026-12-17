@@ -117,7 +117,7 @@ func reviewedInputSummary(e collaboration.Execution, n collaboration.ProgressNex
 			}
 			b.WriteString(" Complete missing checks, recheck affected inputs and resolve pending items before saving a separate accepted author verdict.")
 		} else {
-			b.WriteString(" Independently verify this exact author candidate.")
+			b.WriteString(" Independently verify this exact author candidate against both the task and applicable Epic requirements in collaboration overview (tasks[].body and acceptance). Request changes for unmet requirements even if self-tests pass.")
 		}
 	case "merge":
 		incomplete = incomplete || n.AcceptanceID == ""

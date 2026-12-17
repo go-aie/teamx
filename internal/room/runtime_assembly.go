@@ -105,6 +105,13 @@ func (m *roomManager) checkClosedWorkspaceSettledLocked(entry roomIndexEntry) er
 		} // A rotation commits only after old cleanup.
 		if exists {
 			dir := ref.Directory
+			if len(m.workers) != 0 {
+				if _, remote := savedFactory(filepath.Join(filepath.Dir(opts.StatePath), dir)).(remoteFactory); remote {
+					if err := m.reconcileClosedWorker(opts, dir); err != nil {
+						return fmt.Errorf("previous Room %s member %s remote settlement: %w", id, member.AgentID, err)
+					}
+				}
+			}
 			if err := storedSessionBackend(store).checkReset(opts, dir); err != nil {
 				return fmt.Errorf("previous Room %s member %s has no verified settlement: %w", id, member.AgentID, err)
 			}
@@ -178,6 +185,7 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 	if err := m.validateRoomSnapshot(saved); err != nil {
 		return serviceConfig{}, err
 	}
+	var records []collaborationMemberRecord
 	if isCollaborationConfig(saved.Version) {
 		if saved.Collaboration == nil {
 			return serviceConfig{}, collaboration.ErrPrepared
@@ -192,6 +200,7 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 		if err := m.checkCollaborationJournal(entry, j); err != nil {
 			return serviceConfig{}, err
 		}
+		records = j.Assignments
 		if len(runs) != 1 || runs[0] == nil || j.Pending != nil {
 			return serviceConfig{}, collaboration.ErrPrepared
 		}
@@ -228,7 +237,20 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 			return serviceConfig{}, fmt.Errorf("%w: member workspace is not a directory", ErrRequest)
 		}
 		if member.Runner.Kind == "codex" {
-			profiles[member.Runner.Profile] = codexProfile(p.Workspace, member.Instructions)
+			profile := codexProfile(p.Workspace, member.Instructions)
+			if x := saved.Collaboration; x != nil && x.remote() {
+				profile.BinaryPath = ""
+				for _, a := range records {
+					if a.Worker.AgentID == member.AgentID && a.Worker.MembershipID == member.MembershipID && a.Phase == "prepared" && x.allowsDevice(a.Device) {
+						profile.remote = m.remoteFactoryFor(x, a.Device)
+						break
+					}
+				}
+				if profile.remote == nil {
+					return serviceConfig{}, ErrIdentity
+				}
+			}
+			profiles[member.Runner.Profile] = profile
 			continue
 		}
 		p.ToolEnv = make(map[string]string)

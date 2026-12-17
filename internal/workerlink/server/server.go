@@ -1,0 +1,354 @@
+// Package server owns a single device grant and its concurrent operations.
+// Reachability expires separately from the last durable observation.
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"maps"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-aie/teamx/internal/persistence"
+	"github.com/go-aie/teamx/internal/workerlink"
+)
+
+const grantBytes = 1 << 20
+
+type turn struct {
+	Assignment    string
+	Claimed, Done bool
+	Digest        string
+}
+
+type snapshot struct {
+	Turns map[string]turn
+	// Read single-operation grants written before concurrent execution.
+	Claimed           bool   `json:",omitempty"`
+	CompletedDigest   string `json:",omitempty"`
+	Pending           string `json:",omitempty"`
+	Completed         string `json:",omitempty"`
+	Scope             workerlink.Scope
+	Device            string
+	Expires           time.Time
+	Revoked           bool
+	Session, Revision string
+	Hello             workerlink.Hello
+	Report            *workerlink.Report
+}
+type Proxy struct {
+	work     map[string]*operation
+	mu       sync.Mutex
+	current  snapshot
+	path     string
+	writer   *persistence.Writer
+	changed  chan struct{}
+	lastSync time.Time
+	wait     time.Duration
+}
+
+func Open(path string, scope workerlink.Scope) (*Proxy, error) {
+	p := &Proxy{work: make(map[string]*operation), path: path, writer: persistence.NewWriter(persistence.DefaultOperations()), changed: make(chan struct{}), wait: 8 * time.Second}
+	err := persistence.ReadJSON(path, &p.current, grantBytes)
+	if errors.Is(err, os.ErrNotExist) {
+		p.current.Scope = scope
+		return p, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if p.current.Scope != scope {
+		return nil, errors.New("device grant belongs to another scope")
+	}
+	s := p.current
+	if s.Turns == nil {
+		s.Turns = make(map[string]turn)
+		if s.Pending != "" {
+			s.Turns[s.Pending] = turn{Claimed: s.Claimed}
+		}
+		if s.Completed != "" {
+			s.Turns[s.Completed] = turn{Done: true, Digest: s.CompletedDigest}
+		}
+		s.Pending, s.Completed, s.CompletedDigest, s.Claimed = "", "", "", false
+	}
+	// A claim is persisted before any job body leaves the server.
+	for id, t := range s.Turns {
+		if !t.Done && !t.Claimed {
+			s.setTurn(id, turn{Assignment: t.Assignment, Done: true})
+		}
+	}
+	if s.Revision != p.current.Revision {
+		if err := p.save(s); err != nil {
+			return nil, err
+		}
+	} else {
+		p.current = s
+	}
+	return p, nil
+}
+
+// Snapshots remain immutable across failed writes and concurrent readers.
+func (s *snapshot) setTurn(id string, t turn) {
+	s.Turns = maps.Clone(s.Turns)
+	if s.Turns == nil {
+		s.Turns = make(map[string]turn)
+	}
+	s.Turns[id] = t
+	s.Revision = rand.Text()
+}
+
+func (s snapshot) pending(id string) bool {
+	t, ok := s.Turns[id]
+	return ok && !t.Done
+}
+
+func (s snapshot) available() int {
+	n := s.Hello.MaxWorkers
+	for _, t := range s.Turns {
+		if !t.Done {
+			n--
+		}
+	}
+	return max(0, n)
+}
+
+func (p *Proxy) save(next snapshot) error {
+	if err := p.writer.Save(p.path, next, grantBytes); err != nil {
+		return err
+	}
+	for _, op := range p.work {
+		if next.Revoked || next.Session != op.session {
+			op.cancel()
+		}
+	}
+	p.current = next
+	close(p.changed)
+	p.changed = make(chan struct{})
+	return nil
+}
+
+func (p *Proxy) Allow(device string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	b, e := hex.DecodeString(device)
+	if e != nil || len(b) != 32 || p.current.Device != "" {
+		return errors.New("expected a fresh grant and a SHA-256 device fingerprint")
+	}
+	return p.save(snapshot{Scope: p.current.Scope, Device: device, Expires: time.Now().Add(24 * time.Hour), Revision: rand.Text()})
+}
+
+func (p *Proxy) Revoke() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	next := p.current
+	if next.Device == "" {
+		return errors.New("no paired device")
+	}
+	next.Revoked = true
+	return p.save(next)
+}
+
+// Inspect coalesces outstanding requests. The revision survives a lost wakeup.
+func (p *Proxy) Inspect() (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	next := p.current
+	if !next.active() {
+		return "", workerlink.ErrAuthorization
+	}
+	if next.Report != nil {
+		next.Revision = rand.Text()
+		next.Report = nil
+		if err := p.save(next); err != nil {
+			return "", err
+		}
+	}
+	return next.Revision, nil
+}
+func (s snapshot) active() bool { return !s.Revoked && time.Now().Before(s.Expires) }
+
+type Status struct {
+	turns              map[string]turn
+	Device             string
+	Expires            time.Time
+	Authorized, Online bool
+	Capacity           int
+	Revision           string
+	Hello              workerlink.Hello
+	Report             *workerlink.Report
+}
+
+func (v Status) Pending(id string) bool { t, ok := v.turns[id]; return ok && !t.Done }
+func (v Status) Completed(id, assignment string) bool {
+	t := v.turns[id]
+	// Legacy single-turn grants did not record the assignment.
+	return t.Done && (t.Assignment == assignment || t.Assignment == "")
+}
+
+// Retire removes the transport receipt only after the Room has joined
+// the execution. A pending device operation must still block archival.
+func (p *Proxy) Retire(device, assignment string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s := p.current
+	if s.Device != device || assignment == "" {
+		return workerlink.ErrAuthorization
+	}
+	for id, t := range s.Turns {
+		if t.Assignment != assignment {
+			continue
+		}
+		if !t.Done {
+			return workerlink.ErrUnsettled
+		}
+		s.Turns = maps.Clone(s.Turns)
+		delete(s.Turns, id)
+		return p.save(s)
+	}
+	return nil
+}
+
+func (p *Proxy) Status() Status {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s := p.current
+	v := Status{turns: s.Turns, Device: s.Device, Expires: s.Expires, Authorized: s.active() && p.writer.Check(true) == nil, Revision: s.Revision, Hello: s.Hello}
+	v.Online = v.Authorized && time.Since(p.lastSync) < 20*time.Second
+	if v.Online && s.Report != nil {
+		r := *s.Report
+		v.Report = &r
+		if r.Failure == "" {
+			v.Capacity = s.available()
+		}
+	}
+	return v
+}
+
+func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.TLS == nil || r.Method != "POST" || !strings.HasPrefix(r.URL.Path, workerlink.Prefix) {
+		w.WriteHeader(404)
+		return
+	}
+	key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || len(key) < 26 {
+		w.WriteHeader(401)
+		return
+	}
+	if r.URL.Path == workerlink.Prefix+"operation" {
+		p.operationHTTP(w, r, workerlink.Fingerprint(key))
+		return
+	}
+	var q workerlink.Request
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	d.DisallowUnknownFields()
+	if d.Decode(&q) != nil || d.Decode(new(any)) != io.EOF || len(q.Session) != 26 {
+		w.WriteHeader(400)
+		return
+	}
+	state, status := p.handle(r.Context(), workerlink.Fingerprint(key), strings.TrimPrefix(r.URL.Path, workerlink.Prefix), q)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if status == 200 {
+		json.NewEncoder(w).Encode(state)
+	}
+}
+
+func (p *Proxy) handle(ctx context.Context, id, action string, q workerlink.Request) (workerlink.State, int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var result workerlink.State
+	waited := false
+	for {
+		s := p.current
+		if p.writer.Check(true) != nil {
+			return result, 503
+		}
+		if s.Device == "" {
+			return result, 403
+		}
+		if s.Device != id || !s.active() {
+			return result, 401
+		}
+		if action != "connect" && s.Session != q.Session {
+			return result, 409
+		}
+		switch action {
+		case "connect", "sync":
+			h := q.Hello
+			if h == nil || h.Scope != s.Scope {
+				return result, 401
+			}
+			if len(h.Host)+len(h.Adapter)+len(h.OS)+len(h.Arch) > 128 || h.Protocol != workerlink.Protocol || !capability(*h) || !h.ValidLimit() || h.Adapter == "" || h.OS == "" || h.Arch == "" {
+				return result, 426
+			}
+			if s.Session != q.Session || s.Hello != *h {
+				if action != "connect" {
+					return result, 409
+				}
+				if s.Session != "" {
+					s.Revision = rand.Text()
+					s.Report = nil
+				}
+				s.Session = q.Session
+				s.Hello = *h
+				if err := p.save(s); err != nil {
+					return result, 503
+				}
+			}
+			p.lastSync = time.Now()
+		case "report":
+			p.lastSync = time.Now()
+			if q.Revision == s.Revision {
+				r := q.Report
+				if r == nil || len(r.Agent)+len(r.Model)+len(r.Version)+len(r.Failure) > 256 || r.Agent == "" || (r.Failure == "" && r.Version == "") {
+					return result, 400
+				}
+				if s.Report == nil {
+					s.Report = r
+					if err := p.save(s); err != nil {
+						return result, 503
+					}
+				} else if *s.Report != *r {
+					return result, 409
+				}
+			}
+		case "wait":
+			if !waited && q.Revision == s.Revision {
+				ch := p.changed
+				timeout := min(p.wait, time.Until(s.Expires))
+				p.mu.Unlock()
+				waitChange(ctx, ch, timeout)
+				p.mu.Lock()
+				// Recheck authority even when woken by timeout or replacement.
+				waited = true
+				continue
+			}
+		default:
+			return result, 404
+		}
+		result = workerlink.State{Revision: s.Revision, Recorded: s.Report != nil}
+		for id, t := range s.Turns {
+			if t.Done {
+				continue
+			}
+			op := p.work[id]
+			result.Turns = append(result.Turns, workerlink.Turn{ID: id, Assignment: t.Assignment, Reconcile: op == nil || op.session != s.Session || op.ctx.Err() != nil})
+		}
+		return result, 200
+	}
+}
+
+func waitChange(ctx context.Context, ch <-chan struct{}, timeout time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-ch:
+	case <-time.After(timeout):
+	}
+}

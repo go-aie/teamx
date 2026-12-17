@@ -124,8 +124,10 @@ func TestCodeWorkflowArchiveRealHub(t *testing.T) {
 		if os.Getenv("TEAMX_COLLABORATION_M4_MODE") != "" || os.Getenv("TEAMX_COLLABORATION_W2C") != "" {
 			if scenario := os.Getenv("TEAMX_COLLABORATION_W2C"); scenario != "" && !t.Failed() && os.Getenv("TEAMX_SCION_TEST_ARCHIVE_PREFLIGHT") != "1" {
 				want := 3
-				if scenario == "isolated-diamond" {
+				if scenario == "isolated-diamond" || os.Getenv("TEAMX_W3E") == "1" {
 					want = 4
+				} else if os.Getenv("TEAMX_COLLABORATION_M4_RECOVERY") == "worker-crash" {
+					want = 0 // Stop before delivery. Any native merge is a failure.
 				}
 				if len(mergeWrites) != want {
 					t.Errorf("expected %d distinct native merges, observed %d", want, len(mergeWrites))

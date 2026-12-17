@@ -64,6 +64,7 @@ func (e Execution) codingPhaseAllowed() bool {
 }
 
 type executionAdmission struct {
+	maintenanceDone   <-chan struct{}
 	coding            bool
 	expires, observed time.Time
 	reportable        bool

@@ -1,0 +1,198 @@
+// Package workerlink connects explicitly scoped devices. No launch,
+// environment, application credentials or paths belong on this wire.
+package workerlink
+
+import (
+	"bytes"
+	"context"
+
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/go-aie/teamx/agent"
+)
+
+const Prefix = "/v1/worker/"
+const Protocol = 2
+const MaxWorkers = 31
+const Inspect = "inspect-runtime/v1"
+
+type Scope struct {
+	Account, Space, Repository string
+	Execution                  bool
+}
+
+func (s Scope) Valid() bool {
+	return s.Account != "" && s.Space != "" && s.Repository != "" && len(s.Account)+len(s.Space)+len(s.Repository) <= 512
+}
+
+type Hello struct {
+	Protocol, MaxWorkers          int
+	Scope                         Scope
+	OS, Arch, Adapter, Capability string
+	Host                          string
+}
+
+func (h Hello) ValidLimit() bool {
+	return h.MaxWorkers == 1 || h.Scope.Execution && h.MaxWorkers > 1 && h.MaxWorkers <= MaxWorkers
+}
+
+type Report struct{ Agent, Version, Model, Failure string }
+type Request struct {
+	Session  string
+	Hello    *Hello `json:",omitempty"`
+	Revision string
+	Report   *Report `json:",omitempty"`
+}
+type Turn struct {
+	ID, Assignment string
+	Reconcile      bool
+}
+type State struct {
+	Turns    []Turn `json:",omitempty"`
+	Revision string
+	Recorded bool
+}
+
+func Fingerprint(key string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(key))) }
+
+type Connector struct {
+	Execute              Executor
+	Recover              func(string, string) (agent.TurnResult, error)
+	Client               *http.Client
+	Origin, Key, Session string
+	Hello                Hello
+	Probe                func(context.Context) Report
+}
+
+var (
+	ErrAuthorization = errors.New("worker authorization expired, revoked or outside approved scope")
+	ErrReplaced      = errors.New("another connection replaced this worker")
+	ErrProtocol      = errors.New("incompatible worker protocol or capabilities")
+	errRetry         = errors.New("worker server unavailable")
+	errPending       = errors.New("awaiting device approval")
+)
+
+func (c *Connector) call(ctx context.Context, action string, q Request) (State, error) {
+	var s State
+	q.Session = c.Session
+	b, err := json.Marshal(q)
+	if err != nil {
+		return s, err
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", c.Origin+Prefix+action, bytes.NewReader(b))
+	if err != nil {
+		return s, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Key)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.Client.Do(req)
+	if err != nil {
+		var cert *tls.CertificateVerificationError
+		if errors.As(err, &cert) {
+			return s, cert
+		}
+		if ctx.Err() != nil {
+			return s, ctx.Err()
+		}
+		return s, errRetry
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case 200:
+		data, e := io.ReadAll(io.LimitReader(resp.Body, 16385))
+		if e != nil || len(data) > 16384 || json.Unmarshal(data, &s) != nil || s.Revision == "" {
+			return s, errRetry
+		}
+		return s, nil
+	case 401:
+		return s, ErrAuthorization
+	case 403:
+		return s, errPending
+	case 409:
+		return s, ErrReplaced
+	case 426:
+		return s, ErrProtocol
+	default:
+		if resp.StatusCode >= 500 {
+			return s, errRetry
+		}
+		return s, fmt.Errorf("worker request rejected (%d)", resp.StatusCode)
+	}
+}
+
+// Wait returns on change or timeout. Both require a fresh reconciliation.
+func (c *Connector) Wait(ctx context.Context, revision string) (changed bool, err error) {
+	s, err := c.call(ctx, "wait", Request{Revision: revision})
+	return err == nil && s.Revision != revision, err
+}
+
+type changeWaiter interface {
+	Wait(context.Context, string) (bool, error)
+}
+
+func (c *Connector) Run(ctx context.Context) error {
+	return c.reconcile(ctx, c)
+}
+
+func (c *Connector) reconcile(ctx context.Context, notifications changeWaiter) error {
+	delay := time.Second
+	deadline := time.Now().Add(3 * time.Minute)
+	action := "connect"
+	active := make(activeJobs)
+	defer active.stop()
+	var receipt Request
+	for ctx.Err() == nil {
+		s, err := c.call(ctx, action, Request{Hello: &c.Hello})
+		if err == nil {
+			action = "sync"
+			if !s.Recorded {
+				if receipt.Revision != s.Revision {
+					report := c.Probe(ctx)
+					receipt = Request{Revision: s.Revision, Report: &report}
+				}
+				s, err = c.call(ctx, "report", receipt)
+				if err == nil && s.Revision != receipt.Revision {
+					continue
+				}
+			}
+			if err == nil {
+				if err = active.update(ctx, c, s.Turns); err != nil {
+					return err
+				}
+				delay = time.Second
+				_, err = notifications.Wait(ctx, s.Revision)
+				if err == nil {
+					continue
+				}
+			}
+		}
+		if err != errRetry && !(err == errPending && time.Now().Before(deadline)) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+		delay = min(delay*2, 8*time.Second)
+	}
+	return ctx.Err()
+}
+
+// SupportsCodex limits execution separately from read-only device inspection.
+func (h Hello) SupportsCodex() bool {
+	switch h.OS {
+	case "darwin":
+		return h.Arch == "arm64" || h.Arch == "amd64" && h.MaxWorkers == 1
+	case "linux":
+		return (h.Arch == "amd64" || h.Arch == "arm64") && h.MaxWorkers == 1
+	}
+	return false
+}

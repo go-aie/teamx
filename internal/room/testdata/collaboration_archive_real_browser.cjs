@@ -32,7 +32,7 @@ const fs=require('node:fs');
    const room=JSON.parse(fs.readFileSync(q.output+'/created-room.json'));
    await page.locator(`[data-room-key*='${room.room_instance}'] .room-choice`).click();await page.locator('#collaboration-open').click();
    await page.waitForFunction(code=>document.querySelector('#collaboration-final')?.textContent.startsWith(code?'任务及最终目标交付已完成':'任务与集成交付已完成'),phase==='code-delivery');
-   assert.match(await page.locator('#collaboration-summary').textContent(),/已完成 3\/3/);
+   assert.match(await page.locator('#collaboration-summary').textContent(),q.multi_device?/已完成 4\/4/:/已完成 3\/3/);
    if(phase==='code-delivery'){
     assert.match(await page.locator('#collaboration-final').textContent(),/main.*c1/s);
     assert.match(await page.locator('#collaboration-final').textContent(),/负责人报告.*不含部署/s);

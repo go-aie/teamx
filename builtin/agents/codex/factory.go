@@ -25,7 +25,29 @@ import (
 var config string
 
 const Model = "gpt-6.1-sol"
-const digest = "0c74a23811249746933bfb63fa345d14486cd88f199701b600ea503466e27532"
+
+// Codex launches the code mode host alongside its native executable when
+// the model calls a tool. A successful thread start alone cannot prove this.
+type runtimePins struct{ binary, host string }
+
+var pinned = map[string]runtimePins{
+	"linux/arm64": {
+		binary: "fc56ff3620a5b77ec2514f989311e9fcfd5ecef297d2bd8586fa88fa39ee3511",
+		host:   "0773310dbad6a13077377004ce94bef1d9861ea27b4bb4b94cd9bb9c0fed6fa8",
+	},
+	"linux/amd64": {
+		binary: "fd1a66f8a2b9da897fab5da8918ed8fa34c821e16ab15c1ecf3dc82dce89d3f4",
+		host:   "306aa18f40b8c03bf9198300eba0bc9f19c59db4303c68a469dfe4fcf4541f31",
+	},
+	"darwin/arm64": {
+		binary: "0c74a23811249746933bfb63fa345d14486cd88f199701b600ea503466e27532",
+		host:   "80f713bb5e37e794bc2bc9cb3cc33c0919925d76cd745f8911de59d99582d6ff",
+	},
+	"darwin/amd64": {
+		binary: "d5bad4527864a89b5052b9e688d3ef58c0e06ac0e5f67059446a3836cd5fba7b",
+		host:   "94172f0e01acb246e85108651dbfc929f975a39e973a8bce18bb8790dfd3a952",
+	},
+}[runtime.GOOS+"/"+runtime.GOARCH]
 
 type factory struct {
 	binary, auth string
@@ -61,7 +83,7 @@ func read(dir string) (state, error) {
 	if err != nil {
 		return v, err
 	}
-	if v.Active || v.Thread == "" || v.Runtime != digest || v.Model != Model || v.ConfigDigest != hashText(config) || v.Binding.Generation != filepath.Base(dir) {
+	if pinned.binary == "" || v.Active || v.Thread == "" || v.Runtime != pinned.binary || v.Model != Model || v.ConfigDigest != hashText(config) || v.Binding.Generation != filepath.Base(dir) {
 		return v, errors.New("Codex session incomplete or execution unsettled; inspect original thread")
 	}
 	return v, nil
@@ -87,29 +109,41 @@ func (f factory) CheckResumeConfig(l agent.Launch) error {
 	}
 	return nil
 }
-func (f factory) InspectRuntime(ctx context.Context, _ agent.Launch) (agent.RuntimeIdentity, error) {
-	var id agent.RuntimeIdentity
-	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" || !filepath.IsAbs(f.binary) {
-		return id, ErrRuntime
+func matchesExecutable(path, want string) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		return false
 	}
-	info, e := os.Stat(f.binary)
-	if e != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-		return id, ErrRuntime
-	}
-	file, e := os.Open(f.binary)
-	if e != nil {
-		return id, e
+	file, err := os.Open(path)
+	if err != nil {
+		return false
 	}
 	defer file.Close()
 	h := sha256.New()
-	if _, e = io.Copy(h, file); e != nil {
-		return id, e
+	_, err = io.Copy(h, file)
+	return err == nil && fmt.Sprintf("%x", h.Sum(nil)) == want
+}
+
+func (pins runtimePins) check(binary string) error {
+	if pins.binary == "" || !filepath.IsAbs(binary) {
+		return ErrRuntime
 	}
-	if fmt.Sprintf("%x", h.Sum(nil)) != digest {
-		return id, ErrRuntime
+	real, err := filepath.EvalSymlinks(binary)
+	if err != nil || !matchesExecutable(real, pins.binary) {
+		return ErrRuntime
 	}
-	_, _, e = f.login()
-	return agent.RuntimeIdentity{BinaryPath: f.binary, BinarySHA256: digest, Version: "0.178.0"}, errors.Join(e, ctx.Err())
+	if !matchesExecutable(filepath.Join(filepath.Dir(real), "codex-code-mode-host"), pins.host) {
+		return ErrCodeModeHost
+	}
+	return nil
+}
+
+func (f factory) InspectRuntime(ctx context.Context, _ agent.Launch) (agent.RuntimeIdentity, error) {
+	if e := pinned.check(f.binary); e != nil {
+		return agent.RuntimeIdentity{}, e
+	}
+	_, _, e := f.login()
+	return agent.RuntimeIdentity{BinaryPath: f.binary, BinarySHA256: pinned.binary, Version: "0.178.0"}, errors.Join(e, ctx.Err())
 }
 func (f factory) login() ([]byte, string, error) {
 	if !filepath.IsAbs(f.auth) {
@@ -203,7 +237,7 @@ func (f factory) Open(ctx context.Context, l agent.Launch, resume bool) (agent.C
 		retained = true
 		return w, nil
 	}
-	w.v = state{Workspace: l.Workspace, Assignment: l.ToolEnv["TEAMX_ASSIGNMENT_ID"], Binding: l.ExecutionBinding, Account: account, Instructions: l.Instructions, Runtime: digest, Model: Model, ConfigDigest: hashText(config), Active: true}
+	w.v = state{Workspace: l.Workspace, Assignment: l.ToolEnv["TEAMX_ASSIGNMENT_ID"], Binding: l.ExecutionBinding, Account: account, Instructions: l.Instructions, Runtime: pinned.binary, Model: Model, ConfigDigest: hashText(config), Active: true}
 	if e = w.save(); e != nil {
 		return nil, e
 	}
@@ -249,6 +283,33 @@ func appServerEnv(dir, home string) []string {
 	return env
 }
 
+func (w *worker) appServerSettings(home string) (string, []string, error) {
+	settings := config
+	env := appServerEnv(w.dir, home)
+	if runtime.GOOS == "linux" {
+		// bwrap re-execs the pinned executable via Codex's arg0 helper.
+		// Grant that file alone, never its parent or CODEX_HOME.
+		real, err := filepath.EvalSymlinks(w.binary)
+		if err != nil {
+			return "", nil, err
+		}
+		path, err := json.Marshal(real)
+		if err != nil {
+			return "", nil, err
+		}
+		settings = strings.Replace(settings, `"/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework" = "read"`+"\n", "", 1)
+		settings = strings.ReplaceAll(settings, `":minimal" = "read"`, string(path)+` = "read"
+":minimal" = "read"`)
+		// Codex refuses to create helpers when its home is under TMPDIR.
+		tmp := filepath.Join(home, "temp")
+		if err := os.MkdirAll(tmp, 0700); err != nil {
+			return "", nil, err
+		}
+		env = append(env, "TMPDIR="+tmp)
+	}
+	return settings, env, nil
+}
+
 func (w *worker) withServer(ctx context.Context, fn func(*server) error) (err error) {
 	data, account, e := w.login()
 	if e != nil || account != w.v.Account {
@@ -258,7 +319,11 @@ func (w *worker) withServer(ctx context.Context, fn func(*server) error) (err er
 	if e = os.MkdirAll(home, 0700); e != nil {
 		return e
 	}
-	if e = os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0600); e != nil {
+	settings, env, e := w.appServerSettings(home)
+	if e != nil {
+		return e
+	}
+	if e = os.WriteFile(filepath.Join(home, "config.toml"), []byte(settings), 0600); e != nil {
 		return e
 	}
 	auth := filepath.Join(home, "auth.json")
@@ -269,7 +334,7 @@ func (w *worker) withServer(ctx context.Context, fn func(*server) error) (err er
 	cmd := exec.CommandContext(ctx, w.binary, "app-server")
 	group(cmd)
 	cmd.Dir = w.v.Workspace
-	cmd.Env = appServerEnv(w.dir, home)
+	cmd.Env = env
 	in, e := cmd.StdinPipe()
 	if e != nil {
 		return e

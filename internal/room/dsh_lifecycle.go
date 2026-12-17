@@ -244,7 +244,13 @@ func (s *service) memberBackend(runner RunnerConfig) dshBackend {
 	}
 	if runner.Kind == "codex" {
 		backend.nativePage = true
-		backend.factory = localCodexFactory()
+		if remote := backend.profile.remote; remote != nil {
+			f := *remote
+			f.worker = s.collaborationWorker
+			backend.factory = f
+		} else {
+			backend.factory = localCodexFactory()
+		}
 		if s.unifiedInputs {
 			backend.inputService = s
 		}
@@ -351,7 +357,7 @@ func (s *service) inspectBackendRecovery(opts SessionOptions, runner RunnerConfi
 	if err != nil {
 		return result, err
 	}
-	if b.nativePage && (!personalCodex(b.access) || b.profile.BinaryPath == "" || os.Getenv("TEAMX_INTERNAL_WORKER") != "codex") {
+	if b.nativePage && b.profile.remote == nil && (!personalCodex(b.access) || b.profile.BinaryPath == "" || os.Getenv("TEAMX_INTERNAL_WORKER") != "codex") {
 		result.blocked = "Codex worker unavailable on this installation"
 		return result, nil
 	}
@@ -380,7 +386,7 @@ func (s *service) inspectBackendRecovery(opts SessionOptions, runner RunnerConfi
 			if configErr != nil {
 				result.resume, result.recovery = false, false
 				result.blocked = "DSH recovery configuration unavailable: " + configErr.Error()
-			} else if config.BinaryPath != "" {
+			} else if config.BinaryPath != "" || b.profile.remote != nil {
 				config.ResumeFrozenInstructions = true
 				if configErr = b.selectedFactory().CheckResumeConfig(launchOptions(config)); configErr != nil {
 					result.blocked = "DSH configuration requires settled Session rotation: " + configErr.Error()

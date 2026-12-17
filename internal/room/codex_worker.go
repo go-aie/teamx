@@ -10,7 +10,9 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"time"
 
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/builtin/agents/codex"
@@ -31,8 +33,11 @@ func codexProfile(workspace, role string) dshProfile {
 func personalCodex(a *serverAccess) bool {
 	return a != nil && a.users == nil && a.login == nil && (a.control == nil || a.control.users == nil && a.control.login == nil)
 }
+
+// Intel Mac support is scoped to the standalone Worker.
+func localCodexRuntime() bool { return runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" }
 func localCodexFactory() agent.Factory {
-	if os.Getenv("TEAMX_INTERNAL_WORKER") != "codex" {
+	if !localCodexRuntime() || os.Getenv("TEAMX_INTERNAL_WORKER") != "codex" {
 		return codex.NewFactory("", "", nil)
 	}
 	return codex.NewFactory(os.Getenv("TEAMX_CODEX_BINARY"), os.Getenv("TEAMX_CODEX_AUTH"), workerCLI)
@@ -40,7 +45,8 @@ func localCodexFactory() agent.Factory {
 
 // The sandbox cannot reach the Room endpoint. Only the host parses these
 // bounded CLI calls. File, endpoint and subprocess overrides stay disabled.
-func workerCLI(l agent.Launch) codex.CLI {
+func workerCLI(l agent.Launch) codex.CLI { return boundCLI(l, nil) }
+func boundCLI(l agent.Launch, syncDelivery func(*collaborationExecutionRequest) error) codex.CLI {
 	return func(ctx context.Context, args []string, stdin string, check codex.Check) (string, error) {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
@@ -62,7 +68,7 @@ func workerCLI(l agent.Launch) codex.CLI {
 			return l.ToolEnv[k]
 		}
 		var buf bytes.Buffer
-		err := collaborationCLI(ctx, args, strings.NewReader(stdin), &buf, &buf, env, l.Workspace, workerCommand(check))
+		err := collaborationCLI(ctx, args, strings.NewReader(stdin), &buf, &buf, env, l.Workspace, workerCommand(check), syncDelivery)
 		return buf.String(), err
 	}
 }
@@ -132,6 +138,8 @@ func (m *roomManager) checkCodexRuntime(ctx context.Context) error {
 
 func codexBlocker(err error) string {
 	switch {
+	case errors.Is(err, codex.ErrCodeModeHost):
+		return "请在服务机的 codex 同目录保留同一版本安装包中的 codex-code-mode-host 可执行文件。"
 	case errors.Is(err, codex.ErrRuntime):
 		return "请在 TeamX 服务机核对 TEAMX_CODEX_BINARY，需 macOS arm64 上批准的 Codex 0.178.0 可执行文件。"
 	case errors.Is(err, codex.ErrLogin):
@@ -170,6 +178,12 @@ func (m *roomManager) preflightCodex(ctx context.Context, card collaborationStar
 	if info, e := os.Stat(m.config.cliPath); m.config.endpoint == "" || !filepath.IsAbs(m.config.cliPath) || e != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
 		return fail("请检查 TeamX 服务端点与成员 CLI 的执行权限。")
 	}
+	if !localCodexRuntime() {
+		return fail(codexBlocker(codex.ErrRuntime))
+	}
+	// Keep the existing overall limit on synchronous local startup.
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
 	if err := codex.Preflight(ctx, os.Getenv("TEAMX_CODEX_BINARY"), os.Getenv("TEAMX_CODEX_AUTH")); err != nil {
 		return fail(codexBlocker(err))
 	}

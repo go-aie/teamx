@@ -222,7 +222,7 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 			hints[n.Action] = "Fresh source facts show a changed author candidate. Inspect the difference from the saved delivery and use formal request_changes when applicable. Do not merge or reuse the old verdict."
 		}
 		if n.Action == "verify_delivery" && e.Phase == "delivery_ready" {
-			hints[n.Action] = "Independently verify the exact author candidate and resolve every original unverified item before saving a ready_for_review conclusion. Request changes when needed."
+			hints[n.Action] = "Independently verify the exact author candidate against the task and applicable Epic requirements in collaboration overview and resolve every original unverified item before saving a ready_for_review conclusion. Request changes when needed."
 		}
 		if n.Action == "verify_delivery" && v.HandoffEvidence != nil {
 			hints[n.Action] = "Find the ready_for_review report by handoff_evidence.acceptance_id. Copy your reusable checks into acceptance.checks with original sources and executors without rerunning unchanged tests. Zero-based indices are output only. Recheck affected inputs, resolve pending unverified items and supply missing independent evidence. Save a separate accepted author report only when justified. Do not wait for final merge authorization."

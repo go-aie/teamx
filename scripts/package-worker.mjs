@@ -1,0 +1,71 @@
+import * as fs from 'node:fs';
+import * as p from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { hash, json, must, run, writeJSON } from './package-lib.mjs';
+import { compressArchive } from './package-archive.mjs';
+
+process.chdir(fileURLToPath(new URL('..', import.meta.url)));
+const targets = ['darwin-arm64', 'linux-amd64', 'linux-arm64', 'windows-amd64', 'darwin-amd64', 'windows-arm64'];
+const [selection = 'all', output = 'dist/worker'] = process.argv.slice(2);
+if (selection === 'matrix') {
+  const tools = json('packaging/dependencies.lock.json').build_tools;
+  console.log('targets=' + JSON.stringify(targets));
+  console.log('go_version=' + tools.go.version);
+  console.log('node_version=' + tools.node);
+  process.exit(0);
+}
+must(selection === 'all' || targets.includes(selection), 'Expected all, matrix or a Worker target');
+const commit = run('git', ['rev-parse', 'HEAD']).trim();
+const dirty = !!run('git', ['status', '--porcelain']).trim();
+const version = 'dev-' + commit.slice(0, 12) + (dirty ? '-dirty' : '');
+const protocol = Number(fs.readFileSync('internal/workerlink/link.go', 'utf8').match(/^const Protocol = (\d+)$/m)?.[1]);
+must(protocol > 0, 'Missing Worker protocol');
+const dest = p.resolve(output);
+fs.mkdirSync(dest, { recursive: true });
+for (const target of selection === 'all' ? targets : [selection]) {
+  const [GOOS, GOARCH] = target.split('-');
+  const env = { ...process.env, GOOS, GOARCH, CGO_ENABLED: '0', GOWORK: 'off' };
+  const pkg = './cmd/teamx-worker';
+  const deps = run('go', ['list', '-deps', pkg], { env });
+  must(!/^github\.com\/go-aie\/teamx\/(internal\/(room|web|app|platform|agent\/dsh|workerlink\/server)|builtin\/(platforms|agents\/dsh))(\/|$)/m.test(deps), 'Server dependency in ' + target);
+  const stem = 'teamx-worker-' + target;
+  const windows = GOOS === 'windows';
+  const name = stem + (windows ? '.zip' : '.tar.gz');
+  const tmp = fs.mkdtempSync(p.join(dest, '.build-'));
+  try {
+    const dir = p.join(tmp, stem), archive = p.join(tmp, name);
+    fs.mkdirSync(dir);
+    const binary = p.join(dir, windows ? 'teamx-worker.exe' : 'teamx-worker');
+    run('go', ['build', '-trimpath', '-ldflags', '-X main.version=' + version, '-o', binary, pkg], { env });
+    const codex = GOOS === 'darwin' || GOOS === 'linux';
+    const execution = codex ? 'Codex 0.178.0 / gpt-6.1-sol, single worker acceptance pending' : 'Inspection only. Codex execution disabled.';
+    writeJSON(p.join(dir, 'manifest.json'), { version, commit, dirty, target, protocol, binary_sha256: hash(fs.readFileSync(binary)),
+      channel: 'candidate', verified_combinations: [], execution });
+    fs.writeFileSync(p.join(dir, 'README.txt'), [
+      'TeamX Worker ' + version + ' / ' + target + ' / protocol ' + protocol + ' only',
+      'Acceptance candidate. No verified combinations for this archive.', execution,
+      'Run teamx-worker version or teamx-worker connect https://HOST -h for pairing options.',
+      ...(codex ? ['Set TEAMX_CODEX_BINARY (native executable) and TEAMX_CODEX_AUTH (local ChatGPT auth.json) to absolute paths.',
+        'Keep codex-code-mode-host beside codex from the same package. Run ./teamx-worker doctor before pairing. Use a fresh private -state directory. Never send credentials to the server.'] : []),
+      ...(GOOS === 'linux' ? ['Run as a non-root user with working bubblewrap and user namespaces. Keep the native package layout. Only -max-workers 1 is supported.'] : []),
+      'Use -execute only for an approved repository and server. Stop with Ctrl-C after settlement.', ''
+    ].join('\n'));
+    if (windows) run('zip', ['-qr', archive, stem], { cwd: tmp });
+    else await compressArchive(archive, tmp, stem);
+    const check = p.join(tmp, 'unpacked');
+    fs.mkdirSync(check);
+    if (windows) run('unzip', ['-q', archive, '-d', check]);
+    else run('tar', ['-xzf', archive, '-C', check]);
+    const unpacked = p.join(check, stem);
+    must(fs.readdirSync(unpacked).sort().join() === ['README.txt', 'manifest.json', p.basename(binary)].join(),
+      'Unexpected Worker contents');
+    const executable = p.join(unpacked, p.basename(binary));
+    must(hash(fs.readFileSync(executable)) === json(p.join(unpacked, 'manifest.json')).binary_sha256,
+      'Worker archive digest mismatch');
+    if (!windows) fs.accessSync(executable, fs.constants.X_OK);
+    const sha = hash(fs.readFileSync(archive));
+    fs.renameSync(archive, p.join(dest, name));
+    fs.writeFileSync(p.join(dest, name + '.sha256'), sha + '  ' + name + '\n');
+    console.log(sha, name);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}

@@ -10,7 +10,7 @@ const collaborationLaunchExample = `{
   "message": "请确认下方协作设置，然后开始协作。"
 }`
 
-const collaborationOverviewFields = `Use top-level status and revision for the collaboration. scope.tasks[] holds refs only. tasks[] has ref.native_id, kind and state. progress.tasks[] has task_ref.native_id, stage, runtime_state, reasons and next. assignment_id, code and basis.execution_revision are optional.`
+const collaborationOverviewFields = `Use top-level status and revision for the collaboration. scope.tasks[] holds refs only. tasks[] has ref.native_id, kind, body, acceptance and state. progress.tasks[] has task_ref.native_id, stage, runtime_state, reasons and next. assignment_id, code and basis.execution_revision are optional.`
 
 const collaborationApprovalReminder = `For platform PR approval or final merge authorization, never use question or publish_question. Only for a still-pending collaboration_attention_required group, the Lead mentions the original human once via "$TEAMX_CLI" send --reply-to SOURCE_SEQ --text TEXT using event.source_seq. The Room attaches the action. Omit URLs. After acceptance, do not send a separate summary or authorization request. Without the attention event in your input, leave the reminder to that event. For final authorization use one short sentence with the verdict and decision only. End the turn without polling.`
 

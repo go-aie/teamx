@@ -138,6 +138,11 @@ func (r *SpaceRuntime) serveManager(ctx context.Context, listener net.Listener, 
 		return err
 	}
 	manager.config, manager.factory = config, create
+	closeWorker, err := r.serveWorker(manager)
+	if err != nil {
+		return err
+	}
+	defer closeWorker()
 	for _, source := range config.applicationSources {
 		if source != nil && source.Managed() {
 			manager.platforms.SetOAuthOwner(r.OwnerUserID, r.SpaceID)

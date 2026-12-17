@@ -226,6 +226,12 @@ func TestCollaborationMergeModeLegacyConfigRecovery(t *testing.T) {
 	}
 	c.Version = 5
 	c.Collaboration.Definition.Version = 3
+	// The earlier schema predates host-managed commits. A version-only
+	// downgrade must fail before checking recovery of a genuine old preset.
+	if validateCollaborationConfig(entry, c) == nil {
+		t.Fatal("legacy format admitted managed commit")
+	}
+	c.Collaboration.Definition.ManagedCommit = false
 	if err := validateCollaborationConfig(entry, c); err != nil || c.Collaboration.Definition.InitialExecutionVersion() != 4 {
 		t.Fatal("legacy Lead finish config", err)
 	}

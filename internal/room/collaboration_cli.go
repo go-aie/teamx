@@ -28,12 +28,12 @@ Launch requires explicit human startup intent. On dispatch_enabled send the retu
 `
 
 func runCollaborationCLI(ctx context.Context, args []string, stdin io.Reader, out, stderr io.Writer, env func(string) string) error {
-	return collaborationCLI(ctx, args, stdin, out, stderr, env, "", nil)
+	return collaborationCLI(ctx, args, stdin, out, stderr, env, "", nil, nil)
 }
 
 type workerCommand func([]string) (string, int, error)
 
-func collaborationCLI(ctx context.Context, args []string, stdin io.Reader, out, stderr io.Writer, env func(string) string, workspace string, sandbox workerCommand) error {
+func collaborationCLI(ctx context.Context, args []string, stdin io.Reader, out, stderr io.Writer, env func(string) string, workspace string, sandbox workerCommand, syncDelivery func(*collaborationExecutionRequest) error) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		return writeOutput(out, []byte(collaborationCLIHelp))
 	}
@@ -316,6 +316,11 @@ func collaborationCLI(ctx context.Context, args []string, stdin io.Reader, out, 
 		}
 		if req.RoomID == "" {
 			return ErrIdentity
+		}
+	}
+	if action == "submit_delivery" && syncDelivery != nil {
+		if err := syncDelivery(&req); err != nil {
+			return err
 		}
 	}
 	var result json.RawMessage

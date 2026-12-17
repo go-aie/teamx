@@ -1,0 +1,396 @@
+package room
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/builtin/agents/codex"
+	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/persistence"
+	link "github.com/go-aie/teamx/internal/workerlink"
+)
+
+type remoteFactory struct {
+	proxy              *remoteWorker
+	device, host, repo string
+	worker             func(MemberIdentity) *collaboration.Runner
+}
+type remoteSession struct {
+	Started                                     bool
+	Device, Assignment, Instructions, Operation string
+	Binding                                     agent.ExecutionBinding
+}
+
+func (f remoteFactory) Reference(h agent.Checkpoints, id agent.MemberIdentity, path string) (agent.Reference, bool, error) {
+	return agent.SessionReference(h, id, path)
+}
+func (f remoteFactory) OpenSession(ctx context.Context, h agent.Host, resume bool) (*agent.Session, error) {
+	return agent.OpenSession(ctx, f, h, resume)
+}
+func (m *roomManager) remoteFactoryFor(x *managedCollaboration, id string) *remoteFactory {
+	return &remoteFactory{proxy: m.workers[id], device: id, host: x.deviceHosts()[id], repo: remoteRepo(x.Definition.Root)}
+}
+func (f remoteFactory) ready() bool {
+	if f.proxy == nil {
+		return false
+	}
+	s := f.proxy.Status()
+	return readyRemote(s) && s.Device == f.device && s.Hello.Host == f.host && s.Hello.Scope.Repository == f.repo
+}
+func (f remoteFactory) InspectRuntime(ctx context.Context, _ agent.Launch) (agent.RuntimeIdentity, error) {
+	if !f.ready() {
+		return agent.RuntimeIdentity{}, link.ErrAuthorization
+	}
+	return agent.RuntimeIdentity{Version: remoteCodexVersion}, ctx.Err()
+}
+func readRemote(dir string) (remoteSession, error) {
+	var v remoteSession
+	err := persistence.ReadJSON(filepath.Join(dir, "remote.json"), &v, 128<<10)
+	if err == nil && (v.Binding.Generation != filepath.Base(dir) || v.Device == "" || v.Assignment == "") {
+		err = ErrIdentity
+	}
+	return v, err
+}
+
+// The catalog owns this closed Room. Consume only the original assignment's
+// durable completion before another turn can replace it.
+// This settles the device only. It does not certify any business outcome.
+func (m *roomManager) reconcileClosedWorker(opts SessionOptions, generation string) error {
+	dir := filepath.Join(filepath.Dir(opts.StatePath), generation)
+	v, err := readRemote(dir)
+	if err != nil {
+		return err
+	}
+	if v.Binding.MemberIdentity != opts.MemberIdentity {
+		return ErrIdentity
+	}
+	if v.Operation == "" {
+		return nil
+	}
+	p := m.workers[v.Device]
+	if p == nil {
+		return codex.ErrPending
+	}
+	status := p.Status()
+	if status.Device != v.Device || !status.Completed(v.Operation, v.Assignment) {
+		return codex.ErrPending
+	}
+	j, err := m.loadCollaborationJournal(opts.RoomIdentity)
+	if err != nil {
+		return err
+	}
+	for _, a := range j.Assignments {
+		if a.Worker == opts.MemberIdentity && a.ID == v.Assignment && a.Device == v.Device {
+			v.Operation = ""
+			return m.store.save(filepath.Join(dir, "remote.json"), v, 128<<10)
+		}
+	}
+	return ErrIdentity
+}
+
+func (f remoteFactory) CheckResume(dir string) error {
+	v, err := readRemote(dir)
+	if err == nil && v.Operation != "" && (f.proxy == nil || f.device != v.Device || !f.proxy.Status().Completed(v.Operation, v.Assignment)) {
+		return codex.ErrPending
+	}
+	return err
+}
+func (f remoteFactory) CheckReset(dir string) error { return f.CheckResume(dir) }
+func (f remoteFactory) CheckResumeConfig(l agent.Launch) error {
+	v, err := readRemote(l.StateDir)
+	if err != nil {
+		return err
+	}
+	if v.Device != f.device || v.Assignment != l.ToolEnv["TEAMX_ASSIGNMENT_ID"] || v.Instructions != link.Fingerprint(l.Instructions) || v.Binding != l.ExecutionBinding {
+		return ErrIdentity
+	}
+	if v.Operation != "" && (f.proxy == nil || !f.proxy.Status().Completed(v.Operation, v.Assignment)) {
+		return codex.ErrPending
+	}
+	return nil
+}
+
+type remoteComponent struct {
+	remoteFactory
+	l      agent.Launch
+	run    *collaboration.Runner
+	state  remoteSession
+	writer *persistence.Writer
+}
+
+func (c *remoteComponent) save() error {
+	return c.writer.Save(filepath.Join(c.l.StateDir, "remote.json"), c.state, 128<<10)
+}
+func (f remoteFactory) Open(ctx context.Context, l agent.Launch, resume bool) (agent.Component, error) {
+	if _, err := f.InspectRuntime(ctx, l); err != nil {
+		return nil, err
+	}
+	run := f.worker(l.ExecutionBinding.MemberIdentity)
+	if run == nil || !run.ManagedCommit() || l.ExecutionToken == "" || run.AssignmentID() != l.ToolEnv["TEAMX_ASSIGNMENT_ID"] || l.ExecutionBinding.Generation != filepath.Base(l.StateDir) {
+		return nil, ErrIdentity
+	}
+	state := remoteSession{Device: f.device, Assignment: run.AssignmentID(), Instructions: link.Fingerprint(l.Instructions), Binding: l.ExecutionBinding}
+	if resume {
+		if err := f.CheckResumeConfig(l); err != nil {
+			return nil, err
+		}
+		saved, err := readRemote(l.StateDir)
+		if err != nil {
+			return nil, err
+		}
+		state.Started = saved.Started
+	} else if err := os.Mkdir(l.StateDir, 0700); err != nil {
+		return nil, err
+	}
+	c := &remoteComponent{remoteFactory: f, l: l, run: run, state: state, writer: persistence.NewWriter(persistence.DefaultOperations())}
+	return c, c.save()
+}
+func (*remoteComponent) SupportsImages() bool { return false }
+func (c *remoteComponent) Close(ctx context.Context) error {
+	if c.state.Operation != "" {
+		use, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if c.proxy.WaitSettled(use, c.state.Operation) != nil {
+			return codex.ErrPending
+		}
+		c.state.Operation = ""
+		return c.save()
+	}
+	return nil
+}
+func (c *remoteComponent) RunPrompt(ctx context.Context, p []agent.ContentBlock) (agent.TurnResult, error) {
+	return c.RunPage(ctx, p, nil)
+}
+func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, page *agent.RoomPage) (agent.TurnResult, error) {
+	var zero agent.TurnResult
+	if c.state.Operation != "" {
+		return zero, codex.ErrPending
+	}
+	var base link.Tree
+	var applied string
+	var before codeapi.Changes
+	job := link.Job{Resume: c.state.Started, ID: rand.Text(), Assignment: c.state.Assignment, Binding: c.state.Binding, Instructions: c.l.Instructions, Prompt: p}
+	if page != nil {
+		job.Call, job.Body, job.More = page.Call, page.Body, page.More
+	}
+	changes, err := c.run.WithWorkspace(ctx, func(_ context.Context, q codeapi.PrepareRequest, v codeapi.Changes) error {
+		before = v
+		if q.Directory != c.l.Workspace || v.Excluded != 0 {
+			return link.ErrSource
+		}
+		var e error
+		base, e = link.Scan(q.Directory, true)
+		if e != nil {
+			return e
+		}
+		if len(v.Files) > 0 {
+			var receipt uploadReceipt
+			if err := persistence.ReadJSON(c.uploadPath(), &receipt, link.MaxTransfer); err != nil {
+				return link.ErrSource
+			}
+			if receipt.Parent != v.Parent || receipt.Assignment != job.Assignment || receipt.Generation != job.Binding.Generation || receipt.Device != c.device {
+				return link.ErrSource
+			}
+			applied = link.Digest(base)
+			base, e = base.Target(receipt.Undo)
+			if e != nil {
+				return e
+			}
+		}
+		job.Parent = link.Digest([]any{c.repo, q.RequestID, q.Base, q.Required, v.Parent, job.Assignment, job.Binding, link.Digest(base)})
+		return e
+	})
+	if err != nil {
+		return zero, err
+	}
+	if changes.Digest != before.Digest || changes.Parent != before.Parent || changes.Excluded != 0 {
+		return zero, link.ErrSource
+	}
+	if !c.ready() {
+		return zero, link.ErrAuthorization
+	}
+	c.state.Operation = job.ID
+	if err = c.save(); err != nil {
+		return zero, err
+	}
+	timeout := c.l.TurnTimeout
+	if timeout <= 0 {
+		timeout = 5 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout+time.Minute)
+	defer cancel()
+	t := remoteTurn{remoteComponent: c, base: base, applied: applied, parent: changes.Parent, manifest: job.Parent, page: page, confirmed: page == nil}
+	result, err := c.proxy.Run(ctx, c.device, job, t.handle)
+	if t.confirmed && page != nil {
+		c.state.Started = true
+	}
+	if s := c.proxy.Status(); !s.Pending(job.ID) {
+		c.state.Operation = ""
+		err = errors.Join(err, c.save())
+	}
+	if !t.confirmed && err == nil {
+		err = ErrIdentity
+	}
+	return result, err
+}
+
+// Retain the original report and only the changed baseline files. If the
+// Server stops between apply and admission, compare the entire target before
+// reconstructing the original manifest. Never replay a submission here.
+type uploadReceipt struct {
+	Device, Assignment, Generation, Parent, Operation, Delivery string
+	Revision                                                    uint64
+	Input                                                       collaboration.DeliverySubmissionInput
+	Undo                                                        link.Delta
+}
+
+func (c *remoteComponent) uploadPath() string {
+	return filepath.Join(c.l.StateDir, "remote-upload.json")
+}
+
+type remoteTurn struct {
+	*remoteComponent
+	base             link.Tree
+	parent, manifest string
+	page             *agent.RoomPage
+	confirmed        bool
+	upload           *link.Delta
+	applied          string
+	checked          string
+	observed         string
+	revision         uint64
+}
+
+func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, err error) {
+	if !t.run.WorkerAdmitted(ctx) {
+		return v, errors.New("worker operation not applied: execution authorization unavailable")
+	}
+	if t.l.ObserveActivity != nil {
+		t.l.ObserveActivity()
+	}
+	switch e.Kind {
+	case "source":
+		v.Source = t.base
+		return v, nil
+	case "proof":
+		if t.page == nil || t.confirmed {
+			return v, ErrIdentity
+		}
+		err = t.page.Confirm(ctx, e.Call, e.Body)
+		t.confirmed = err == nil
+		return v, err
+	}
+	if !t.confirmed || t.page != nil && t.page.More {
+		return v, ErrIdentity
+	}
+	switch e.Kind {
+	case "upload":
+		if e.Delta == nil {
+			return v, ErrRequest
+		}
+		if _, err = t.base.Target(*e.Delta); err == nil {
+			t.upload = e.Delta
+		}
+		return v, err
+	case "observe":
+		if len(e.Checked) != 64 {
+			return v, ErrRequest
+		}
+		t.observed = e.Checked
+		t.revision = t.run.Snapshot().Revision
+		v.Revision = t.revision
+		return v, nil
+	case "cli":
+		if len(e.Args) == 0 {
+			return v, ErrRequest
+		}
+		check := func([]string) (string, int, error) { return "", -1, ErrRequest }
+		if e.Args[0] == "status" && e.Checked != "" {
+			if len(e.Args) < 4 || e.Args[1] != "--check" || e.Args[2] != "--" || e.Checked != t.observed || e.Revision != t.revision || len(e.Checked) != 64 || e.Revision != t.run.Snapshot().Revision || len(e.Output) > 32768 {
+				return v, ErrConflict
+			}
+			t.observed = ""
+			t.checked = link.Digest([]string{t.manifest, e.Checked})
+			v.Output = fmt.Sprintf("%s\nTest exit=%d revision=%d checked_digest=%s\n", e.Output, e.Exit, e.Revision, t.checked)
+			if e.Exit != 0 {
+				return v, fmt.Errorf("test exit %d", e.Exit)
+			}
+			return v, nil
+		}
+		v.Output, err = boundCLI(t.l, func(req *collaborationExecutionRequest) error { return t.apply(ctx, req) })(ctx, e.Args, e.Input, check)
+		return v, err
+	}
+	return v, ErrRequest
+}
+func (t *remoteTurn) apply(ctx context.Context, req *collaborationExecutionRequest) error {
+	d := t.upload
+	in := req.Submission
+	if d == nil || in == nil || req.OperationID == "" || req.ExpectedRevision != t.run.Snapshot().Revision {
+		return ErrConflict
+	}
+	if err := in.ValidateManaged(); err != nil {
+		return err
+	}
+	if in.CheckedDigest != "" && (in.CheckedDigest != t.checked || t.checked != link.Digest([]string{t.manifest, d.Target})) {
+		return errors.New("workspace changed; repeat status --check before submission")
+	}
+	paths := slices.Clone(d.Remove)
+	for n := range d.Put {
+		paths = append(paths, n)
+	}
+	slices.Sort(paths)
+	if !slices.Equal(paths, slices.Sorted(slices.Values(in.Paths))) {
+		return errors.New("include every changed path exactly once")
+	}
+	changes, err := t.run.WithWorkspace(ctx, func(use context.Context, q codeapi.PrepareRequest, v codeapi.Changes) error {
+		if q.Directory != t.l.Workspace || v.Parent != t.parent || v.Excluded != 0 {
+			return link.ErrSource
+		}
+		current, e := link.Scan(q.Directory, true)
+		if e != nil {
+			return e
+		}
+		if link.Digest(current) == d.Target && (d.Base == d.Target || t.applied == d.Target) {
+			return nil
+		}
+		if len(v.Files) > 0 || link.Digest(current) != d.Base {
+			return link.ErrSource
+		}
+		target, e := t.base.Target(*d)
+		if e != nil {
+			return e
+		}
+		record := uploadReceipt{Device: t.device, Assignment: t.state.Assignment, Generation: t.state.Binding.Generation, Parent: v.Parent, Operation: t.state.Operation, Delivery: req.OperationID, Revision: req.ExpectedRevision, Input: *in, Undo: target.Diff(t.base)}
+		if err := t.writer.Save(t.uploadPath(), record, link.MaxTransfer); err != nil {
+			return err
+		}
+		if err := link.Apply(use, q.Directory, filepath.Join(t.l.StateDir, "upload-"+t.state.Operation), t.base, *d); err != nil {
+			return err
+		}
+		t.applied = d.Target
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(changes.Files) != len(paths) || changes.Excluded != 0 || changes.Parent != t.parent {
+		return link.ErrSource
+	}
+	for i, f := range changes.Files {
+		if f.Path != paths[i] {
+			return link.ErrSource
+		}
+	}
+	if in.CheckedDigest != "" {
+		in.CheckedDigest = changes.Digest
+	}
+	return nil
+}

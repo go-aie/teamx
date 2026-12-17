@@ -1,4 +1,4 @@
-//go:build !darwin
+//go:build !darwin && (!linux || (!amd64 && !arm64))
 
 package codex
 
@@ -8,10 +8,9 @@ import (
 	"os/exec"
 )
 
-// Native execution remains gated to the verified macOS runtime.
 func group(*exec.Cmd) {}
 
 func lock(string) (*os.File, error) {
-	return nil, errors.New("Codex local execution requires macOS arm64")
+	return nil, errors.New("Codex local execution unavailable on this platform")
 }
 func settled(int) bool { return false }

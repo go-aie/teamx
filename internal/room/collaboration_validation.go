@@ -21,7 +21,7 @@ func validateCollaborationJournalReadRecords(e roomIndexEntry, c managedRoomConf
 	active := 0
 	var pending *collaborationMemberRecord
 	for _, a := range j.Assignments {
-		if !safeMembershipID(a.ID) || !safeMembershipID(a.PrepareID) || !safeMembershipID(a.Worker.MembershipID) || !safeMembershipID(a.Worker.AgentID) ||
+		if !c.Collaboration.allowsDevice(a.Device) || !safeMembershipID(a.ID) || !safeMembershipID(a.PrepareID) || !safeMembershipID(a.Worker.MembershipID) || !safeMembershipID(a.Worker.AgentID) ||
 			seenIDs[a.ID] || seenOps[a.PrepareID] || seenMembers[a.Worker.MembershipID] || seenAgents[a.Worker.AgentID] || a.Worker.RoomIdentity != j.RoomIdentity ||
 			a.Worker.AgentID == c.Collaboration.Definition.Lead.AgentID || a.Worker.MembershipID == c.Collaboration.Definition.Lead.MembershipID {
 			return ErrInvalid

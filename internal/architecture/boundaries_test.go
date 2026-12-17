@@ -63,6 +63,12 @@ func TestProductionImportBoundaries(t *testing.T) {
 		}
 		for _, dep := range pkg.Deps {
 			forbidden := within(dep, root+"inputstreamtest") || within(dep, root+"testutil")
+			if pkg.ImportPath == "github.com/go-aie/teamx/cmd/teamx-worker" {
+				forbidden = forbidden || within(dep, root+"room") || within(dep, root+"web") ||
+					within(dep, root+"app") || within(dep, root+"platform") || within(dep, root+"agent/dsh") ||
+					within(dep, root+"workerlink/server") || within(dep, "github.com/go-aie/teamx/builtin/platforms") ||
+					within(dep, "github.com/go-aie/teamx/builtin/agents/dsh")
+			}
 			if within(pkg.ImportPath, root+"execution/command") {
 				// The command contract/reaper owns OS resources only, never a
 				// provider, Room, DSH, account or business lifecycle.

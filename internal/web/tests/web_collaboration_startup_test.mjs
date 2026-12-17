@@ -169,3 +169,27 @@ test('local Codex is opt-in, keeps one slot and survives polling without leaking
  assert.equal(backend.value,'codex');assert.equal(backend.disabled,true);
  assert.match(h.element.children[7].textContent,/准备 Lead.*尚未派发/);
 });
+
+test('remote Codex freezes explicit destinations and Lead review, DSH sends no device list',async()=>{
+ const devices=['a','b','c'].map(id=>({id,host:'owner@mac-'+id,model:'test-model',online:true,available:1,max_workers:1}));
+ const op={...operation(),devices},calls=[];
+ const h=await harness(async(_,body)=>{calls.push(body);return op;},op);
+ const [,,,parallel,backend]=h.fields;
+ const [a,b,c]=h.settings.children.find(n=>n.tag==='fieldset').children.slice(1).map(n=>n.children[0]);
+ backend.value='remote';await backend.emit('input');
+ await h.start.emit('click');assert.equal(calls.length,0);
+ a.checked=true;await a.emit('input');
+ assert.equal(parallel.value,'1');assert.equal(parallel.disabled,true);
+ b.checked=true;await b.emit('input');
+ assert.equal(parallel.disabled,false);assert.equal(parallel.max,'2');
+ parallel.value='2';await parallel.emit('input');
+ devices[2].online=false;h.card.update(op);
+ assert.ok(c.disabled);assert.equal(parallel.value,'2');
+ assert.match(h.element.children[3].textContent,/org\/repo.*owner@mac-a.*owner@mac-b.*test-model/);
+ assert.doesNotMatch(h.element.children[3].textContent,/owner@mac-c/);
+ await h.start.emit('click');await settle();
+ assert.equal(calls[0].max_parallel_workers,2);assert.equal(calls[0].worker_backend,'remote');assert.deepEqual(calls[0].devices,['a','b']);
+ assert.equal(calls[0].subtask_merge_mode,'lead_review');
+ backend.value='dsh';await backend.emit('input');await h.start.emit('click');await settle();
+ assert.equal(calls[1].devices,undefined);assert.equal(calls[1].max_parallel_workers,3);
+});

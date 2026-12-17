@@ -36,7 +36,7 @@ const fs=require('node:fs');
     await page.screenshot({path:q.output+`/startup-${width}.png`});
    }
    await page.reload();await source();assert.equal(await auto.isChecked(),q.merge_mode==='auto');
-   if(q.codex_worker)await require('./collaboration_codex_startup.cjs').selectCodex(card);
+   if(q.codex_worker)await require('./collaboration_codex_startup.cjs').selectCodex(card,q.remote_worker,q.selected_devices);
    await card.getByRole('button',{name:'开始协作',exact:true}).click();
    const until=Date.now()+150000;
    while(!q.codex_worker&&Date.now()<until){
@@ -48,8 +48,9 @@ const fs=require('node:fs');
    assert.ok(writes.length>=1);assert.ok(writes.every(w=>w.operation_id===writes[0].operation_id&&w.subtask_merge_mode===q.merge_mode));
    if(q.codex_worker){
     assert.equal(writes.length,1);
-    assert.equal(writes[0].worker_backend,'codex');
-    assert.equal(writes[0].max_parallel_workers,1);
+    assert.equal(writes[0].worker_backend,q.remote_worker?'remote':'codex');
+    assert.equal(writes[0].max_parallel_workers,q.multi_device?2:1);
+    if(q.multi_device)assert.deepEqual(writes[0].devices.sort(),q.selected_devices.sort());
    }
   }else if(phase==='pause'||phase==='continue'){
    await openCollaboration();

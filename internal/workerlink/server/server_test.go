@@ -1,0 +1,160 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/go-aie/teamx/internal/workerlink"
+)
+
+func paired(t *testing.T) (*Proxy, workerlink.Connector) {
+	t.Helper()
+	scope := workerlink.Scope{Account: "owner", Space: "test", Repository: "repo"}
+	p, err := Open(filepath.Join(t.TempDir(), "grant.json"), scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := workerlink.Connector{Key: rand.Text(), Session: rand.Text(), Hello: workerlink.Hello{
+		Scope: scope, Protocol: workerlink.Protocol, MaxWorkers: 1, Capability: workerlink.Inspect, OS: "darwin", Arch: "arm64", Adapter: "test/v1",
+	}}
+	if err = p.Allow(workerlink.Fingerprint(c.Key)); err != nil {
+		t.Fatal(err)
+	}
+	return p, c
+}
+
+func TestNegotiation(t *testing.T) {
+	p, c := paired(t)
+	ts := httptest.NewTLSServer(p)
+	defer ts.Close()
+	c.Client = ts.Client()
+	c.Origin = ts.URL
+	for _, tc := range []struct {
+		change func(*workerlink.Connector)
+		want   error
+	}{
+		{func(c *workerlink.Connector) { c.Hello.Protocol++ }, workerlink.ErrProtocol},
+		{func(c *workerlink.Connector) { c.Hello.MaxWorkers++ }, workerlink.ErrProtocol},
+		{func(c *workerlink.Connector) { c.Hello.Capability = "execute" }, workerlink.ErrProtocol},
+		{func(c *workerlink.Connector) { c.Key = rand.Text() }, workerlink.ErrAuthorization},
+		{func(c *workerlink.Connector) { c.Hello.Scope.Space = "other" }, workerlink.ErrAuthorization},
+	} {
+		bad := c
+		tc.change(&bad)
+		if err := bad.Run(t.Context()); !errors.Is(err, tc.want) || p.Status().Online {
+			t.Fatalf("got %v, status %+v", err, p.Status())
+		}
+	}
+	p.mu.Lock()
+	p.current.Expires = time.Now().Add(-time.Second)
+	p.mu.Unlock()
+	if err := c.Run(t.Context()); !errors.Is(err, workerlink.ErrAuthorization) {
+		t.Fatal(err)
+	}
+}
+
+func TestLostWakeupAndReconciliation(t *testing.T) {
+	p, c := paired(t)
+	var waits, probes atomic.Int32
+	settled := make(chan struct{})
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == workerlink.Prefix+"wait" {
+			switch waits.Add(1) {
+			case 1:
+				// Return an unchanged timeout despite a durable change during the wait.
+				old := p.Status()
+				if old.Capacity != 1 {
+					t.Error(old)
+				}
+				if _, err := p.Inspect(); err != nil {
+					t.Error(err)
+				}
+				json.NewEncoder(w).Encode(workerlink.State{Revision: old.Revision})
+				return
+			case 2:
+				close(settled)
+			}
+		}
+		p.ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+	c.Client = ts.Client()
+	c.Origin = ts.URL
+	c.Probe = func(context.Context) workerlink.Report {
+		if probes.Add(1) == 1 {
+			return workerlink.Report{Agent: "test", Version: "1"}
+		}
+		return workerlink.Report{Agent: "test", Failure: "login"}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- c.Run(ctx) }()
+	select {
+	case <-settled:
+	case err := <-done:
+		t.Fatal(err)
+	}
+	s := p.Status()
+	if s.Report == nil || s.Report.Failure != "login" || s.Capacity != 0 || probes.Load() != 2 {
+		t.Fatal(s)
+	}
+	if err := p.Revoke(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, workerlink.ErrAuthorization) {
+		t.Fatal(err)
+	}
+	reopened, err := Open(p.path, c.Hello.Scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = reopened.Inspect(); !errors.Is(err, workerlink.ErrAuthorization) {
+		t.Fatal(err)
+	}
+}
+
+func TestWaitContract(t *testing.T) {
+	p, c := paired(t)
+	p.wait = time.Millisecond
+	ts := httptest.NewTLSServer(p)
+	defer ts.Close()
+	c.Client = ts.Client()
+	c.Origin = ts.URL
+	req := workerlink.Request{Session: c.Session, Hello: &c.Hello}
+	state, code := p.handle(t.Context(), workerlink.Fingerprint(c.Key), "connect", req)
+	if code != 200 {
+		t.Fatal(code)
+	}
+	if changed, err := c.Wait(t.Context(), state.Revision); changed || err != nil {
+		t.Fatal(changed, err)
+	}
+	if changed, err := c.Wait(t.Context(), "obsolete"); !changed || err != nil {
+		t.Fatal(changed, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := c.Wait(ctx, state.Revision); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	old := c.Session
+	req.Session = rand.Text()
+	id := workerlink.Fingerprint(c.Key)
+	if _, code := p.handle(t.Context(), id, "connect", req); code != 200 {
+		t.Fatal(code)
+	}
+	req.Session = old
+	req.Report = &workerlink.Report{Agent: "test", Version: "1"}
+	req.Revision = p.Status().Revision
+	if _, code := p.handle(t.Context(), id, "report", req); code != 409 || p.Status().Report != nil {
+		t.Fatal(code)
+	}
+}

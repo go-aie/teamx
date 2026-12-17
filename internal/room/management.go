@@ -186,6 +186,7 @@ type roomsIndex struct {
 // The root lock owns catalog mutations and live services. Catalog reads use
 // the published immutable view. Durable operations outlive their HTTP caller.
 type roomManager struct {
+	workers                  map[string]*remoteWorker
 	codeMerges               collaboration.MergeCoordinator
 	codeMergesRestored       bool
 	collaborationDispatchers map[RoomIdentity]*collaborationDispatcher

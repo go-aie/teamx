@@ -69,6 +69,10 @@ def overlapping_workers(out, room, assignments, tasks):
 def run(g):
     q, out, api, native, report, save = (g[k] for k in ('q', 'out', 'api', 'native', 'report', 'save'))
     codex = q.get('codex_worker', False)
+    multi = q.get('multi_device', False)
+    if multi:
+        from collaboration_w3e import DualJourney
+        journey = DualJourney(out, q, report)
     receipts = {}
     if codex:
         report['codex_receipts'] = receipts
@@ -120,6 +124,12 @@ def run(g):
         if mode == 'lead_review':
             lead_requirements += ('Independently check alpha against ALPHA_V2 even when self-tests pass. Record the actual failure and formally request rework '
                                   'of implementation and test on the same Assignment and Review.')
+    if q.get('gateway'):
+        lead_requirements += (' Stay within this Epic and its three tasks. Only the Beta worker needs to ask the human a question. '
+                              'As Lead, do not create unrelated questions or probe other issues.')
+    if multi:
+        lead_requirements = lead_requirements.replace('Two independent', 'Three independent').replace('three tasks', 'four tasks')
+        lead_requirements += ' Also require gamma.value()=="GAMMA". While Beta waits for a human answer, advance the other independent tasks.'
     q['epic'] = create('epic', 'epic', lead_requirements)
     workspace = (' Work only in your prepared original Workspace and branch. Use tools list then tools skill ENTRY --topic managed-code; '
                  'never invoke scn directly in shell, switch branches or read peer/credential/server files. ')
@@ -136,28 +146,32 @@ def run(g):
     if codex:
         common = ' Use the prepared workspace, run the specified check and submit only the named files via submit_delivery. Keep the original Review on formal rework.'
     q['tasks'] = []
-    for name in ('alpha', 'beta', 'integration'):
+    leaves = ['alpha', 'beta', 'gamma'] if multi else ['alpha', 'beta']
+    for name in leaves + ['integration']:
         if name == 'integration':
             body = f'Your prepared baseline already contains both exact dependency merge results. Do NOT cherry-pick. Preserve {folder}/alpha.py and beta.py; add ONLY {folder}/test_integration.py using unittest to assert ALPHA_V2 and BETA. Run python3 -B -m unittest discover -s {folder} -v.'
         else:
             value = 'ALPHA_V2' if name == 'alpha' and mode == 'auto' else name.upper()
             body = f'Implement ONLY {folder}/{name}.py with value() returning "{value}" and {folder}/test_{name}.py using unittest to assert that exact value. Run python3 -B -m unittest discover -s {folder} -p test_{name}.py -v. If formally asked to rework alpha, change both implementation and test to ALPHA_V2, rerun and publish on the SAME Review.'
+        if multi and name == 'integration':
+            body = body.replace('both exact', 'all three exact').replace('and beta.py', ', beta.py and gamma.py').replace('and BETA.', ', BETA and GAMMA.')
         if codex and name == 'beta':
             body = body.replace('"BETA"', 'the exact string chosen by the human')
             body += ' Before implementation ask the human via collaboration question to select BETA or BETA_ALT. Wait for the answer. Do not infer a default from the Epic.'
         if codex:
-            body = body.replace('python3 -B', worker.PYTHON + ' -B')
+            python = '/usr/bin/python3' if q.get('worker_os') == 'linux' else worker.PYTHON
+            body = body.replace('python3 -B', python + ' -B')
         q['tasks'].append(create(name, 'task', body + common, q['epic']))
-    for dep in q['tasks'][:2]:
-        native('--json', '--repo', q['repo'], 'issue', 'dep', 'add', q['tasks'][2], '--blocked-by', dep)
+    for dep in q['tasks'][:-1]:
+        native('--json', '--repo', q['repo'], 'issue', 'dep', 'add', q['tasks'][-1], '--blocked-by', dep)
     original = api('/v1/send', {**source_auth, 'client_message_id': 'm4-source-intent', 'text':
-        f'Start isolated collaboration for Epic #{q["epic"]} in {q["repo"]}; final integration is #{q["tasks"][2]}. '
+        f'Start isolated collaboration for Epic #{q["epic"]} in {q["repo"]}; final integration is #{q["tasks"][-1]}. '
         f'Use {mode} ordinary subtask merge mode. Create a unique Epic branch, publish and Review and merge leaves there. '
         'Keep final main merge UNAUTHORIZED until I use the original browser card. No deployment. The Lead should autonomously follow the original Epic requirements and original events; do not wait for per-task stage prompts. '
         'First show the normal startup card for my selection. '})
-    selection = {'source_seq': original['seq'], 'name': q['marker'], 'task_url': q['origin'] + '/' + q['repo'] + '/issues/' + str(q['epic']), 'integration_id': str(q['tasks'][2]), 'subtask_merge_mode': mode, 'confirm_start': True, 'max_parallel_workers': 1 if codex else 2}
+    selection = {'source_seq': original['seq'], 'name': q['marker'], 'task_url': q['origin'] + '/' + q['repo'] + '/issues/' + str(q['epic']), 'integration_id': str(q['tasks'][-1]), 'subtask_merge_mode': mode, 'confirm_start': True, 'max_parallel_workers': 1 if codex and not multi else 2}
     api('/v1/send', {**source_auth, 'client_message_id': 'm4-source-launch', 'text':
-        'Execute collaboration launch --id m4-archive-launch using exactly the following input. Do not implement code. End after the original awaiting_confirmation card or dispatch_enabled receipt, no polling or additional startup.\n' + json.dumps(selection)})
+        'Run only "$TEAMX_CLI" collaboration launch --id m4-archive-launch --input - with the following JSON on stdin. Do not query launch-status first, inspect files or environment, or implement code. On error report it and stop. End after the original awaiting_confirmation card or dispatch_enabled receipt, no polling or additional startup.\n' + json.dumps(selection)})
     source_agent = api('/v1/member/list', source_auth)['members'][0]
     api('/v1/member/run', {**source_auth, 'agent_id': source_agent['agent_id'], 'membership_id': source_agent['membership_id']})
     save('scenario.json', q)
@@ -246,6 +260,11 @@ def run(g):
         save(label + '-restart-view.json', restored)
         return restored
 
+    if q.get('recovery_mode') == 'worker-crash':
+        from collaboration_remote_worker import crash_during_turn
+        crash_during_turn(out, g['worker_process'], restart, report)
+        return
+
     approved = set()
     inspected = set()
     merge_recovered = False
@@ -256,12 +275,14 @@ def run(g):
         v = view()
         save('latest-view.json', v)
         if codex:
-            worker.observe(out, v, receipts)
+            worker.observe(out, v, receipts, 2 if multi else 1)
         executions = v.get('executions', [])
         if codex:
-            if v['progress']['pending_answers'] and not report.get('human_decision'):
+            can_answer = not multi or journey.observe(v)
+            if can_answer and v['progress']['pending_answers'] and not report.get('human_decision'):
                 question, = v['questions']
-                beta = next(e for e in executions if e['assignment']['task']['native_id'] == str(q['tasks'][1]))
+                beta = next((e for e in executions if e['assignment']['task']['native_id'] == str(q['tasks'][1])), None)
+                assert beta is not None, 'unexpected question before Beta was assigned'
                 assert question['assignment_id'] == beta['assignment']['id']
                 assert question['question_owner'] == beta['assignment']['worker']
                 assert 'BETA' in question['question']['text']
@@ -350,7 +371,7 @@ def run(g):
                 approved.add(key)
                 report['independent_platform_approvals'] = [list(k) for k in sorted(approved)]
             if op['kind'] == 'final_authorization' and op['status'] == 'pending' and op.get('write_available') and op.get('notice_seq') and not final_authorized:
-                assert len([e for e in executions if e['phase'] == 'completed' and e['local_settled']]) == 2
+                assert len([e for e in executions if e['phase'] == 'completed' and e['local_settled']]) == len(leaves)
                 save('authorization-before.json', op)
                 browser('authorize-loss', op)
                 before = view()
@@ -371,8 +392,8 @@ def run(g):
                 report['authorization_lost_response_restart_original_grant'] = True
                 final_authorized = True
                 report['browser_final_authorization'] = True
-        if len(executions) == 3 and all(e['phase'] == 'completed' and e['local_settled'] for e in executions):
-            if not codex or worker.archived(v['assignments'], 3):
+        if len(executions) == len(q['tasks']) and all(e['phase'] == 'completed' and e['local_settled'] for e in executions):
+            if not codex or worker.archived(v['assignments'], len(q['tasks'])):
                 break
         assert time.monotonic() < deadline, 'M4 original workflow did not settle; inspect latest-view and original sessions'
         time.sleep(1)
@@ -384,7 +405,7 @@ def run(g):
     for e in results:
         assert e['code_completion']['source_completed'] and e['code_merges'][-1]['receipt']['state'] == 'merged'
     if mode == 'auto':
-        for e in results[:2]:
+        for e in results[:-1]:
             assert not e.get('acceptances'), 'automatic ordinary subtask fabricated technical acceptance'
             assert e['code_merges'][-1]['basis']['kind'] == 'automatic'
     else:
@@ -394,7 +415,7 @@ def run(g):
         assert revised['delivery_id'] != original_alpha['delivery_id']
         assert any(c['result'] == 'failed' for a in revised['acceptances'] for c in a['checks']), 'real failed independent check absent'
         report['failed_check_formal_same_review_rework'] = True
-    assert results[2].get('acceptances'), 'final integration lacks independent technical conclusions'
+    assert results[-1].get('acceptances'), 'final integration lacks independent technical conclusions'
     if p3v:
         if codex:
             assert report.get('human_decision') == 'BETA'
@@ -416,9 +437,9 @@ def run(g):
                 if not e.get('managed_commit') or submissions[1]['input'].get('supersedes_delivery_id'):
                     assert submissions[1]['input']['supersedes_delivery_id'] == first['id']
                 assert submissions[0]['author'] == submissions[1]['author']
-            if i == 2 or mode == 'lead_review':
+            if i == len(leaves) or mode == 'lead_review':
                 check_service_reviewed(e)
-    check_integration_inputs(results[2], results[:2])
+    check_integration_inputs(results[-1], results[:-1], len(leaves))
     final = results[-1]['code_merges'][-1]['receipt']['result']['id']
     checkout = out / 'independent-final'
     native('clone', q['origin'] + '/' + q['repo'], checkout, '--ref', 'main')
@@ -426,7 +447,7 @@ def run(g):
     result = subprocess.run(['python3', '-B', '-m', 'unittest', 'discover', '-s', folder, '-v'], cwd=checkout, capture_output=True, timeout=30)
     (out / 'independent-final.log').write_bytes(result.stdout + result.stderr)
     count = re.search(rb'Ran (\d+) tests?', result.stderr)
-    assert result.returncode == 0 and count and int(count.group(1)) >= 3
+    assert result.returncode == 0 and count and int(count.group(1)) >= len(q['tasks'])
     report['independent_test_count'] = int(count.group(1))
     report['independent_final_version'] = final
     report['elapsed_seconds'] = round(time.monotonic() - started, 3)
@@ -443,7 +464,7 @@ def run(g):
         ready = json.loads(process.stdout.readline())
     g['base'], g['ready'] = ready['endpoint'], ready
     restored = api('/v1/collaboration/view', {'service_epoch': ready['service_epoch'], 'caller': caller, **identity})
-    assert len(restored['executions']) == 3 and all(e['phase'] == 'completed' and e['local_settled'] for e in restored['executions'])
+    assert len(restored['executions']) == len(q['tasks']) and all(e['phase'] == 'completed' and e['local_settled'] for e in restored['executions'])
     assert {e['delivery_id'] for e in restored['executions']} == {e['delivery_id'] for e in results}
     assert {e['code_merges'][-1]['request_id'] for e in restored['executions']} == {e['code_merges'][-1]['request_id'] for e in results}
     if p3v and q['recovery_mode'] == 'normal':
@@ -452,7 +473,17 @@ def run(g):
         report['authorization_lost_response_restart_original_grant'] = True
     if codex:
         assert restored['codex_model'] == v['codex_model']
-        worker.check_workers(restored, receipts, 3)
+        if q.get('remote_worker'):
+            assert v['remote'] and restored['remote'] and restored['codex_host'] == v['codex_host']
+            grant = json.loads((out/'data/worker-grant.json').read_text())
+            members = json.loads((out/'data/rooms'/restored['room_id']/'collaboration/members.json').read_text())
+            assert len(members['assignments']) == len(q['tasks'])
+            if multi:
+                journey.finish(members)
+            else:
+                assert all(a['device'] == grant['Device'] for a in members['assignments'])
+            report['restart_retained_remote_device'] = True
+        worker.check_workers(restored, receipts, len(q['tasks']))
         assert restored['questions'] == v['questions'] and not restored['progress']['pending_answers']
     report['restart_retained_completed_receipts'] = True
     save('restart-view.json', restored)
