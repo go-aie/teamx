@@ -36,6 +36,7 @@ func main() {
 type identity struct {
 	Origin, Key string
 	Scope       workerlink.Scope
+	Isolated    bool `json:",omitempty"`
 }
 
 func run(ctx context.Context, args []string) error {
@@ -71,7 +72,7 @@ func run(ctx context.Context, args []string) error {
 		args = []string{"connect", "https://host", "-h"}
 	}
 	if len(args) < 2 || args[0] != "connect" {
-		return errors.New("usage: teamx-worker version | doctor | connect ORIGIN [-h] (enter the code from 设置 → 协作 when prompted, reconnect with the same command)")
+		return errors.New("usage: teamx-worker version | doctor | connect ORIGIN [--pair ID] [-h]")
 	}
 	origin := args[1]
 	if !workerlink.ValidOrigin(origin) {
@@ -80,9 +81,10 @@ func run(ctx context.Context, args []string) error {
 	var scope workerlink.Scope
 	flags := flag.NewFlagSet("connect", flag.ContinueOnError)
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "teamx-worker version | doctor | connect ORIGIN [options]\n使用 TeamX 主服务地址，例如 https://teamx.example.com 或同机 http://127.0.0.1:8088。\n首次连接时，在「设置 → 协作」添加设备。按提示输入配对码，核对仓库和指纹后在网页确认。重连时使用原命令和私有目录。")
+		fmt.Fprintln(flags.Output(), "teamx-worker version | doctor | connect ORIGIN [options]\n使用 TeamX 主服务地址，例如 https://teamx.example.com 或同机 http://127.0.0.1:8088。\n首次连接或解除绑定后重新配对时，在「设置 → 协作」添加设备，复制带 --pair 的命令。将终端显示的配对码填回原网页并确认绑定。重连时沿用原服务地址和私有目录，无需 --pair。")
 		flags.PrintDefaults()
 	}
+	pairID := flags.String("pair", "", "网页生成的申请标识，用于首次绑定或解绑后重新配对")
 	limit := flags.Int("max-workers", 1, "this device’s concurrent Codex assignments across all Rooms (1–31, multiple workers on Apple Silicon only)")
 	dir := flags.String("state", "", "private device directory (default ~/.teamx-worker/<server fingerprint>)")
 	ca := flags.String("ca", "", "trusted server CA PEM")
@@ -94,7 +96,7 @@ func run(ctx context.Context, args []string) error {
 		return e
 	}
 	interactive := scope == (workerlink.Scope{})
-	if flags.NArg() != 0 || !interactive && (*dir == "" || !scope.Valid()) {
+	if flags.NArg() != 0 || !interactive && (*pairID != "" || *dir == "" || !scope.Valid()) {
 		return errors.New("legacy mode requires -state -account -space -repo")
 	}
 	if interactive {
@@ -152,6 +154,7 @@ func run(ctx context.Context, args []string) error {
 			fmt.Printf("inspection version=%q model=%q failure=%q\n", r.Version, r.Model, r.Failure)
 			return r
 		}}
+	var root string
 	if scope.Execution {
 		account, e := user.Current()
 		if e != nil {
@@ -161,7 +164,7 @@ func run(ctx context.Context, args []string) error {
 		if e != nil {
 			return e
 		}
-		root, e := filepath.Abs(*dir)
+		root, e = filepath.Abs(*dir)
 		if e != nil {
 			return e
 		}
@@ -172,8 +175,6 @@ func run(ctx context.Context, args []string) error {
 		defer slot.Close()
 		c.Hello.Host = account.Username + "@" + host
 		c.Hello.Capability = workerlink.Execute
-		c.Execute = executor(root)
-		c.Recover = func(id, assignment string) (agent.TurnResult, error) { return recoverTurn(root, id, assignment) }
 		probe := c.Probe
 		c.Probe = func(ctx context.Context) workerlink.Report {
 			r := probe(ctx)
@@ -186,11 +187,34 @@ func run(ctx context.Context, args []string) error {
 			return r
 		}
 	}
-	id, err := deviceIdentity(ctx, &c, *dir, interactive)
+	id, err := deviceIdentity(ctx, &c, *dir, interactive, *pairID)
 	if err != nil {
 		return err
 	}
 	c.Key, c.Hello.Scope = id.Key, id.Scope
+	if id.Scope.Execution {
+		root = id.executionRoot(root)
+		if err := workerlink.PrivateDirectory(root); err != nil {
+			return err
+		}
+		c.Execute = executor(root)
+		c.Recover = func(id, assignment string) (agent.TurnResult, error) { return recoverTurn(root, id, assignment) }
+	}
+	if interactive {
+		fmt.Println("正在连接服务，请保持终端运行。")
+		err := c.Run(ctx)
+		if errors.Is(err, workerlink.ErrAuthorization) {
+			state, _ := checkBinding(ctx, &c, id)
+			switch state {
+			case workerlink.BindingRevoked:
+				return errors.New("设备已解除绑定。请在「设置 → 协作」重新添加设备，运行带 --pair 的新命令")
+			case workerlink.BindingExpired:
+				return errExpired
+			}
+			return errors.New("服务端未接受当前设备授权。请核对服务地址、账号、空间和授权状态，原设备记录已保留")
+		}
+		return err
+	}
 	mode := "inspect only"
 	if id.Scope.Execution {
 		mode = "execute Codex (source, text and model access)"

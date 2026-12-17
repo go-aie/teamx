@@ -2,7 +2,9 @@ package room
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,33 +31,36 @@ func TestWorkerPairing(t *testing.T) {
 			t.Fatal(err)
 		}
 		p := w.pending
-		if p.Expires.Before(before.Add(time.Hour)) || p.Expires.After(time.Now().Add(time.Hour)) {
-			t.Fatal("pairing must expire one hour after creation")
+		if p.Expires.Before(before.Add(5*time.Minute)) || p.Expires.After(time.Now().Add(5*time.Minute)) {
+			t.Fatal("pairing must expire five minutes after creation")
 		}
 		q.ID = p.ID
-		return link.PairRequest{Action: "submit", Code: p.Code, ID: p.ID, Hello: link.Hello{Protocol: link.Protocol, Scope: p.Scope, Host: "owner@mac", OS: "darwin", Arch: "arm64", MaxWorkers: 1, Adapter: "codex/v1", Capability: link.Execute}}
+		return link.PairRequest{Action: "submit", ID: p.ID, Hello: link.Hello{Protocol: link.Protocol, Scope: p.Scope, Host: "owner@mac", OS: "darwin", Arch: "arm64", MaxWorkers: 1, Adapter: "codex/v1", Capability: link.Execute}}
 	}
 	key := rand.Text()
 	submit := issue()
 	bad := submit
-	bad.Code = rand.Text()[:12]
+	bad.ID = rand.Text()
 	if _, ok := r.exchange(bad, key); ok {
-		t.Fatal("accepted wrong code")
+		t.Fatal("wrong application")
 	}
-	preview := link.PairRequest{Action: "preview", Code: submit.Code}
-	if got, ok := r.exchange(preview, ""); !ok || got.Scope != submit.Hello.Scope || got.Approved {
+	preview := link.PairRequest{Action: "preview", ID: q.ID}
+	if got, ok := r.exchange(preview, key); !ok || got.Scope != submit.Hello.Scope || got.Approved || got.Code != "" {
 		t.Fatal("preview")
 	}
 	r.attempts = 60
-	if _, ok := r.exchange(preview, ""); ok {
+	if _, ok := r.exchange(preview, key); ok {
 		t.Fatal("rate limit")
 	}
 	r.window = time.Time{}
-	if _, ok := r.exchange(link.PairRequest{Action: "cancel", Code: submit.Code, ID: submit.ID}, ""); !ok {
-		t.Fatal("terminal cancellation")
+	q.Code = "00000000"
+	for i := 1; i <= 5; i++ {
+		if change("match") == nil || (w.pending == nil) != (i == 5) {
+			t.Fatal("wrong code limit", i)
+		}
 	}
 	if _, ok := r.exchange(submit, key); ok {
-		t.Fatal("replayed cancelled code")
+		t.Fatal("replayed locked application")
 	}
 	submit = issue()
 	w.pending.Expires = time.Now()
@@ -77,15 +82,45 @@ func TestWorkerPairing(t *testing.T) {
 		t.Fatal("replayed rejected request")
 	}
 	submit = issue()
-	if _, ok := r.exchange(submit, key); !ok {
-		t.Fatal("submit")
+	// Same command and reported hostname, but independent device credentials.
+	otherKey := rand.Text()
+	first, ok := r.exchange(submit, otherKey)
+	if !ok {
+		t.Fatal("first candidate")
+	}
+	got, ok := r.exchange(submit, key)
+	if !ok || len(got.Code) != 8 || strings.Trim(got.Code, link.PairAlphabet) != "" || first.Code == got.Code {
+		t.Fatal("distinct short codes")
+	}
+	view, err := json.Marshal(w.pending)
+	if err != nil || strings.Contains(string(view), got.Code) || strings.Contains(string(view), first.Code) || w.pending.Device != "" {
+		t.Fatal("candidate leaked before match")
+	}
+	poll := link.PairRequest{Action: "status", ID: q.ID}
+	if v, ok := r.exchange(poll, key); !ok || v.Code != got.Code {
+		t.Fatal("resume pending device")
 	}
 	q.Device = link.Fingerprint(key)
-	q.Action = "confirm"
+	q.Code = strings.ToLower(got.Code[:4] + " - " + got.Code[4:])
 	other := q
 	other.Caller.ID = "bob"
-	if m.changeWorker(userSubject{"bob", 1}, other) == nil {
-		t.Fatal("other user confirmed")
+	for _, action := range []string{"match", "confirm"} {
+		other.Action = action
+		if m.changeWorker(userSubject{"bob", 1}, other) == nil {
+			t.Fatal("other user", action)
+		}
+	}
+	if change("match") != nil || w.pending.Device != q.Device || w.get(q.Device) != nil {
+		t.Fatal("match must select correct candidate without granting")
+	}
+	if change("match") == nil {
+		t.Fatal("replayed code")
+	}
+	if _, ok := r.exchange(poll, otherKey); ok {
+		t.Fatal("unmatched candidate survived")
+	}
+	if v, ok := r.exchange(poll, key); !ok || v.Code != "" || v.Approved {
+		t.Fatal("consumed code or premature approval")
 	}
 	if err := change("confirm"); err != nil {
 		t.Fatal(err)
@@ -139,6 +174,13 @@ func TestWorkerPairing(t *testing.T) {
 		t.Fatal("wrong credential")
 	}
 
+	binding := link.PairRequest{Action: "binding", ID: q.Device}
+	if got, ok := r.exchange(binding, key); !ok || got.Binding != link.BindingActive || got.Scope != s.Scope {
+		t.Fatal("paused binding must remain active")
+	}
+	if _, ok := r.exchange(binding, rand.Text()); ok {
+		t.Fatal("binding status requires the device key")
+	}
 	m.workers = restored
 	// Reconnect through the same local HTTP origin as the web application.
 	main := &spaceServer{access: a, workerRouter: r}
@@ -155,6 +197,9 @@ func TestWorkerPairing(t *testing.T) {
 	q.Impact = workerImpact(map[string]int{}, nil)
 	if err := change("revoke"); err != nil {
 		t.Fatal(err)
+	}
+	if got, ok := r.exchange(binding, key); !ok || got.Binding != link.BindingRevoked || got.Approved {
+		t.Fatal("revocation must be distinguishable from a missing binding")
 	}
 	q.Previous, q.Expires = s.Expires, time.Now().Add(24*time.Hour)
 	if change("renew") == nil || restored.get(q.Device).Status().Authorized {

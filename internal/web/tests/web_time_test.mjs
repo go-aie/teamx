@@ -453,7 +453,7 @@ test("managed computer deployment limits stay fixed after creation and switching
 
 test("Worker settings reconcile a lost confirmation without resubmitting or retaining the code", async () => {
   const api=fixture();
-  const pair={ID:"request",Code:"ABCD2345EFGH",Expires:"2026-11-08T16:00:00Z",
+  const pair={ID:"request",Expires:"2026-11-08T16:00:00Z",
     Scope:{Account:"tester",Space:"private",Repository:"provider|instance|repo"},Hello:{}};
   let pending=pair, devices=[];
   api.hook=(path,body)=>{
@@ -461,7 +461,7 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
     if(path!=="/v1/collaboration/workers") return;
     if(body) {
       pending=null;
-      devices=[{ID:"fingerprint",Host:"owner@laptop",Scope:pair.Scope,Expires:pair.Expires,RenewUntil:"2026-11-09T16:00:00Z",LastSync:"2026-11-08T16:00:00Z",Online:true,Authorized:true,Ready:false}];
+      devices=[{ID:"fingerprint",Host:"owner@laptop",OS:"darwin",Arch:"arm64",Used:0,Limit:1,Scope:pair.Scope,Expires:pair.Expires,RenewUntil:"2026-11-09T16:00:00Z",LastSync:"2026-11-08T16:00:00Z",Online:true,Authorized:true,Ready:false}];
       throw Error("response lost");
     }
     return structuredClone({pending,devices,origin:"https://worker.example",now:"2026-11-08T15:55:00Z"});
@@ -470,28 +470,30 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
   await ui.el("open-settings").emit("click");
   await ui.el("settings-tab-workers").emit("click"); await settle();
   assert.equal(ui.el("worker-disabled").hidden,true);
-  assert.deepEqual(ui.el("worker-code").children.map(n=>n.textContent),["ABCD","2345","EFGH"]);
-  assert.equal(ui.el("worker-command").textContent,"teamx-worker connect https://worker.example");
+  const command="teamx-worker connect https://worker.example --pair request";
+  assert.equal(ui.el("worker-command").textContent,command);
   const copied=[];
   ui.window.navigator={clipboard:{writeText:async value=>copied.push(value)}};
   await ui.el("worker-copy-command").emit("click");
-  await ui.el("worker-copy-code").emit("click");
-  assert.deepEqual(copied,["teamx-worker connect https://worker.example","ABCD2345EFGH"]);
-  assert.equal(ui.el("worker-copy-code").dataset.copied,"true");
+  assert.deepEqual(copied,[command]);
   assert.equal(ui.el("worker-expiry").dataset.urgent,"false");
   await ui.clock.advance(1000);
   assert.equal(ui.el("worker-expiry").textContent,"04:59 后失效");
-  assert.equal(ui.el("worker-expiry").dataset.urgent,"true");
-  pending={...pair,Code:"",Device:"fingerprint",Hello:{Host:"owner@laptop"}};
+  ui.el("worker-code").value="k7pm-3xrd";
+  pending={...pair,Device:"fingerprint",Hello:{Host:"owner@laptop"}};
   await ui.clock.advance(1500);
-  assert.equal(ui.el("worker-code").children.length,0);
+  assert.equal(ui.el("worker-code").value,"");
   assert.equal(ui.el("worker-fingerprint").textContent,"fingerprint");
-  assert.equal(ui.el("worker-copy-code").dataset.copied,"false");
   assert.equal(ui.el("worker-warning").hidden,true);
   await ui.el("worker-confirm").emit("click"); await settle();
   await ui.clock.advance(2000);
-  assert.match(textOf(ui.el("worker-list")),/owner@laptop · 在线/);
-  assert.match(textOf(ui.el("worker-list")),/预检尚未通过/);
+  assert.match(textOf(ui.el("worker-list")),/macOS \(arm64\) · Codex · 已用名额 0\/1/);
+  assert.match(textOf(ui.el("worker-list")),/Codex 尚未就绪/);
+  assert.equal(ui.el("worker-feedback").textContent,"设备已绑定。");
+  await ui.clock.advance(3000);
+  assert.equal(ui.el("worker-feedback").textContent,"");
+  const renewButtons=()=>ui.el("worker-list").querySelectorAll("button").filter(b=>b.textContent==="续期");
+  assert.equal(renewButtons().length,2); // menu and expiring grant shortcut
   const action=name=>ui.el("worker-list").querySelectorAll("button").find(b=>b.textContent===name).emit("click");
   await action("续期");
   assert.match(textOf(ui.el("worker-list")),/provider\|instance\|repo/);
@@ -501,7 +503,9 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
   await action("确认续期"); await settle();
   const renewal=api.calls.filter(c=>c.body?.action==="renew");
   assert.equal(renewal[0].body.expires,reviewed);
+  devices[0].Expires=reviewed;
   await ui.clock.advance(6000);
+  assert.equal(renewButtons().length,1);
   await ui.el("settings-tab-general").emit("click");
   const requests=()=>api.calls.filter(c=>c.path==="/v1/collaboration/workers");
   const count=requests().length;
@@ -512,13 +516,13 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
 
 test("Expired pairing stays available for regeneration after the server drops the request", async () => {
   const api=fixture();
-  const first={ID:"request",Code:"ABCD2345EFGH",Expires:"2026-11-08T16:00:00Z",
+  const first={ID:"request",Expires:"2026-11-08T16:00:00Z",
     Scope:{Account:"tester",Space:"private",PerCollaboration:true},Hello:{}};
   let pending=first;
   api.hook=(path,body)=>{
     if(path==="/v1/ui") return {...api.settings,managed:true,worker_management:true};
     if(path!=="/v1/collaboration/workers") return;
-    if(body?.action==="create") pending={...first,ID:"new",Code:"NEW12345EFGH",Expires:"2026-11-08T16:59:59Z"};
+    if(body?.action==="create") pending={...first,ID:"new",Expires:"2026-11-08T16:04:59Z"};
     return {devices:[],origin:"http://127.0.0.1:8088",now:"2026-11-08T15:59:59Z",pending};
   };
   const ui=await launch(api);
@@ -526,13 +530,13 @@ test("Expired pairing stays available for regeneration after the server drops th
   await ui.el("settings-tab-workers").emit("click"); await settle();
   pending=null;
   await ui.clock.advance(1000);
-  assert.equal(ui.el("worker-code").children.length,0);
+  assert.equal(ui.el("worker-code").value,"");
   assert.equal(ui.el("worker-pair").hidden,true);
-  assert.equal(ui.el("worker-expired-message").textContent,"配对码已失效");
+  assert.equal(ui.el("worker-expired-message").textContent,"配对申请已过期");
   await ui.clock.advance(1000);
   assert.equal(ui.el("worker-expired").hidden,false);
   await ui.el("worker-regenerate").emit("click"); await settle();
   assert.equal(ui.el("worker-expired").hidden,true);
-  assert.equal(ui.el("worker-expiry").textContent,"60:00 后失效");
-  assert.equal(ui.el("worker-code").children[0].textContent,"NEW1");
+  assert.equal(ui.el("worker-expiry").textContent,"05:00 后失效");
+  assert.match(ui.el("worker-command").textContent,/ --pair new$/);
 });

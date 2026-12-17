@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -17,10 +16,11 @@ import (
 
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/persistence"
-	"golang.org/x/term"
 )
 
-var errDenied = errors.New("配对码无效、已使用、申请被拒绝或已超时。请在设置中重新添加设备")
+var errExpired = errors.New("设备授权已过期。请在「设置 → 协作」为原设备续期后重连，无需重新配对")
+
+var errDenied = errors.New("配对申请无效、已结束或已选择其他设备。请在「设置 → 协作」中重新添加设备")
 
 func pairCall(ctx context.Context, c *link.Connector, q link.PairRequest, key string) (link.PairResult, error) {
 	var result link.PairResult
@@ -33,21 +33,19 @@ func pairCall(ctx context.Context, c *link.Connector, q link.PairRequest, key st
 		return result, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if key != "" {
-		req.Header.Set("Authorization", "Bearer "+key)
-	}
+	req.Header.Set("Authorization", "Bearer "+key)
 	res, err := c.Client.Do(req)
 	if err != nil {
 		return result, err
 	}
 	defer res.Body.Close()
-	if res.StatusCode == 403 {
+	if q.Action != "binding" && (res.StatusCode == http.StatusGone || res.StatusCode == http.StatusForbidden && q.Action != "status") {
 		return result, errDenied
 	}
 	if res.StatusCode != 200 {
 		return result, fmt.Errorf("Worker pairing HTTP %d", res.StatusCode)
 	}
-	if json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&result) != nil || result.ID == "" || !result.Scope.Valid() || !result.Scope.Execution || q.ID != "" && q.ID != result.ID {
+	if json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&result) != nil || result.ID == "" || !result.Scope.Valid() || !result.Scope.Execution || q.ID != result.ID {
 		return result, link.ErrProtocol
 	}
 	return result, nil
@@ -58,81 +56,58 @@ type pendingPair struct {
 	ID       string
 }
 
-func promptPair(ctx context.Context, c *link.Connector, id identity) (pendingPair, string, error) {
-	var err error
-	in := bufio.NewReader(os.Stdin)
-	fmt.Printf("服务 %s\n请输入「设置 → 协作」中的配对码：", c.Origin)
-	var code string
-	if term.IsTerminal(int(os.Stdin.Fd())) {
-		b, e := term.ReadPassword(int(os.Stdin.Fd()))
-		fmt.Println()
-		if e != nil {
-			return pendingPair{}, "", e
-		}
-		code = string(b)
-	} else {
-		code, err = in.ReadString('\n')
-		if err != nil {
-			return pendingPair{}, "", err
-		}
-	}
-	code = strings.TrimSpace(code)
-	preview, e := pairCall(ctx, c, link.PairRequest{Action: "preview", Code: code}, "")
-	if e != nil {
-		return pendingPair{}, "", e
-	}
-	id.Scope = preview.Scope
-	h := c.Hello
-	fmt.Printf("账号 %q  Space %q\n", id.Scope.Account, id.Scope.Space)
-	if id.Scope.PerCollaboration {
-		fmt.Println("每次开始协作时，由用户选择此设备并授权本次仓库。")
-	} else {
-		fmt.Printf("仅限仓库 %q\n", id.Scope.Repository)
-	}
-	fmt.Printf("设备授权有效期 24 小时。派工后远程 Codex 可接收源码、任务文本并调用模型和协作工具。\n设备 %q %s/%s 并发 %d\n指纹 %s\n确认提交申请？[y/N] ", h.Host, h.OS, h.Arch, h.MaxWorkers, link.Fingerprint(id.Key))
-	answer, e := in.ReadString('\n')
-	if e != nil || !strings.EqualFold(strings.TrimSpace(answer), "y") {
-		if _, err := pairCall(ctx, c, link.PairRequest{Action: "cancel", Code: code, ID: preview.ID}, ""); err != nil {
-			return pendingPair{}, "", errors.New("未提交申请。请在网页核对并取消配对码。")
-		}
-		return pendingPair{}, "", errors.New("已取消，未提交申请")
-	}
-	return pendingPair{id, preview.ID}, code, nil
-}
-
-func pairDevice(ctx context.Context, c *link.Connector, id identity, pending string, writer *persistence.Writer) (identity, error) {
+func pairDevice(ctx context.Context, c *link.Connector, id identity, pending, pairID string, writer *persistence.Writer) (identity, error) {
 	var p pendingPair
 	err := persistence.ReadJSON(pending, &p, 4096)
-	if errors.Is(err, os.ErrNotExist) {
-		var code string
-		p, code, err = promptPair(ctx, c, id)
-		if err != nil {
+	if err == nil {
+		if p.Identity.Origin != c.Origin || p.ID == "" || len(p.Identity.Key) < 26 {
+			return id, link.ErrProtocol
+		}
+		// Recover a lost approval before replacing a stale application.
+		approved, err := waitForPair(ctx, c, p, pairID)
+		if !errors.Is(err, errDenied) {
+			return approved, err
+		}
+		if err := os.Remove(pending); err != nil {
 			return id, err
 		}
-		h := c.Hello
-		h.Scope = p.Identity.Scope
-		if err = writer.Save(pending, p, 4096); err != nil {
-			return id, err
+		if pairID == "" || p.ID == pairID {
+			return id, errDenied
 		}
-		_, err = pairCall(ctx, c, link.PairRequest{Action: "submit", Code: code, ID: p.ID, Hello: h}, id.Key)
-		// If the submit response was lost, query the original request below.
-		if errors.Is(err, errDenied) {
-			_ = os.Remove(pending)
-			return id, err
-		}
-	} else if err != nil {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return id, err
-	} else if p.Identity.Origin != c.Origin || p.ID == "" || len(p.Identity.Key) < 26 {
-		return id, link.ErrProtocol
 	}
-	id = p.Identity
-	fmt.Println("请在网页核对指纹并确认。")
+	if pairID == "" {
+		return id, errors.New("首次连接请在「设置 → 协作」添加设备，复制带 --pair 的完整命令")
+	}
+	preview, err := pairCall(ctx, c, link.PairRequest{Action: "preview", ID: pairID}, id.Key)
+	if err != nil {
+		return id, err
+	}
+	id.Scope = preview.Scope
+	p = pendingPair{id, pairID}
+	h := c.Hello
+	h.Scope = p.Identity.Scope
+	if err = writer.Save(pending, p, 4096); err != nil {
+		return id, err
+	}
+	_, err = pairCall(ctx, c, link.PairRequest{Action: "submit", ID: p.ID, Hello: h}, id.Key)
+	if !errors.Is(err, errDenied) {
+		// A lost submit response can still have created the candidate.
+		id, err = waitForPair(ctx, c, p, pairID)
+	}
+	if errors.Is(err, errDenied) {
+		_ = os.Remove(pending)
+	}
+	return id, err
+}
+
+func waitForPair(ctx context.Context, c *link.Connector, p pendingPair, pairID string) (identity, error) {
+	id := p.Identity
+	shownCode, waiting := false, false
 	for {
 		result, e := pairCall(ctx, c, link.PairRequest{Action: "status", ID: p.ID}, id.Key)
 		if e != nil {
-			if errors.Is(e, errDenied) {
-				_ = os.Remove(pending)
-			}
 			return id, e
 		}
 		if result.Scope != id.Scope {
@@ -140,6 +115,24 @@ func pairDevice(ctx context.Context, c *link.Connector, id identity, pending str
 		}
 		if result.Approved {
 			return id, nil
+		}
+		if pairID != "" && p.ID != pairID {
+			return id, errors.New("此设备仍有待确认的申请。请先在原网页取消或完成配对")
+		}
+		if result.Code != "" && !shownCode {
+			if len(result.Code) != 8 || strings.Trim(result.Code, link.PairAlphabet) != "" {
+				return id, link.ErrProtocol
+			}
+			fmt.Printf("服务  %s\n账号  %q\n空间  %q\n", c.Origin, id.Scope.Account, id.Scope.Space)
+			fmt.Println("设备授权有效期为 24 小时，每次协作需单独授权仓库。")
+			fmt.Println("执行任务时，Codex 可接收源码和任务内容，并调用模型和协作工具。")
+			fmt.Printf("\n请仅在你发起申请的 TeamX 网页输入配对码：\n\n    %s-%s\n\n", result.Code[:4], result.Code[4:])
+			fmt.Printf("配对申请于 %s 到期。请勿分享配对码。\n", result.Expires.Local().Format("15:04:05"))
+			shownCode = true
+		}
+		if result.Code == "" && !waiting {
+			fmt.Println("配对码已验证，请在网页确认绑定。")
+			waiting = true
 		}
 		select {
 		case <-ctx.Done():
@@ -149,29 +142,91 @@ func pairDevice(ctx context.Context, c *link.Connector, id identity, pending str
 	}
 }
 
-func deviceIdentity(ctx context.Context, c *link.Connector, dir string, interactive bool) (identity, error) {
+// Assignment receipts and Codex sessions belong to a single device key.
+// Existing devices keep their original directory for recovery.
+func (id identity) executionRoot(dir string) string {
+	if id.Isolated {
+		return filepath.Join(dir, "device-"+link.Fingerprint(id.Key))
+	}
+	return dir
+}
+
+func checkBinding(ctx context.Context, c *link.Connector, id identity) (link.BindingState, error) {
+	result, err := pairCall(ctx, c, link.PairRequest{Action: "binding", ID: link.Fingerprint(id.Key)}, id.Key)
+	if err != nil {
+		return "", err
+	}
+	if result.Scope != id.Scope {
+		return "", link.ErrProtocol
+	}
+	switch result.Binding {
+	case link.BindingActive, link.BindingExpired, link.BindingRevoked:
+		return result.Binding, nil
+	default:
+		return "", link.ErrProtocol
+	}
+}
+
+func deviceIdentity(ctx context.Context, c *link.Connector, dir string, interactive bool, pairID string) (identity, error) {
 	path := filepath.Join(dir, "device.json")
+	pending := filepath.Join(dir, "pairing.json")
+	writer := persistence.NewWriter(persistence.DefaultOperations())
 	var id identity
+	var previous *identity
 	if err := persistence.ReadJSON(path, &id, 4096); err == nil {
 		if id.Origin != c.Origin || len(id.Key) < 26 || !id.Scope.Valid() || interactive && !id.Scope.Execution || !interactive && id.Scope != c.Hello.Scope {
 			return id, errors.New("device bound to another origin or scope, use a fresh private directory")
 		}
-		return id, nil
+		if !interactive {
+			return id, nil
+		}
+		if pairID == "" {
+			// An interrupted replacement can have a pending approval alongside
+			// the old device.json. Ordinary reconnects need no extra handshake.
+			if _, err := os.Stat(pending); errors.Is(err, os.ErrNotExist) {
+				return id, nil
+			} else if err != nil {
+				return id, err
+			}
+		}
+		state, err := checkBinding(ctx, c, id)
+		if err != nil {
+			return id, fmt.Errorf("无法核实已有设备的授权状态，已保留原记录。请检查服务连接及版本：%w", err)
+		}
+		switch state {
+		case link.BindingActive:
+			fmt.Println("设备已绑定，无需重新配对。正在使用原绑定重连。")
+			return id, nil
+		case link.BindingExpired:
+			return id, errExpired
+		case link.BindingRevoked:
+			old := id
+			previous = &old
+			fmt.Println("原设备已解除绑定，正在重新配对。")
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return id, err
 	}
-	id = identity{c.Origin, rand.Text(), c.Hello.Scope}
-	writer := persistence.NewWriter(persistence.DefaultOperations())
+	id = identity{Origin: c.Origin, Key: rand.Text(), Scope: c.Hello.Scope, Isolated: previous != nil}
 	if interactive {
-		pending := filepath.Join(dir, "pairing.json")
-		approved, err := pairDevice(ctx, c, id, pending, writer)
+		approved, err := pairDevice(ctx, c, id, pending, pairID, writer)
 		if err != nil {
 			return id, err
+		}
+		if previous != nil {
+			if previous.Key == approved.Key || !approved.Isolated {
+				return id, link.ErrProtocol
+			}
+			archive := filepath.Join(dir, "revoked-"+link.Fingerprint(previous.Key)+".json")
+			if err := writer.Save(archive, previous, 4096); err != nil {
+				return id, err
+			}
 		}
 		// The execution slot is locked for the entire pairing. Keep the pending
 		// credential recoverable until the final identity is durably installed.
 		if err = writer.Save(path, approved, 4096); err == nil {
 			_ = os.Remove(pending)
+			fmt.Println("设备已绑定。")
 		}
 		return approved, err
 	}

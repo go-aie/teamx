@@ -3,6 +3,7 @@ package room
 import (
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -16,14 +17,40 @@ import (
 	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
 )
 
-// One short-lived application per Space. Only the final grant survives
-// detach/restart. Clearing Code consumes it even if approval later fails.
+// One application per Space. Only the matched device is exposed to the
+// browser. Discard all candidates together on match, cancellation or expiry.
 type workerPair struct {
 	link.PairResult
-	Code    string
-	Device  string
-	Hello   link.Hello
-	subject userSubject
+	Device     string
+	Hello      link.Hello
+	subject    userSubject
+	candidates map[string]pairCandidate
+	failures   int
+}
+
+type pairCandidate struct {
+	device string
+	hello  link.Hello
+}
+
+func (p *workerPair) newCode() string {
+	for {
+		var b [8]byte
+		rand.Read(b[:])
+		for i, v := range b {
+			b[i] = link.PairAlphabet[v&31]
+		}
+		if _, exists := p.candidates[string(b[:])]; !exists {
+			return string(b[:])
+		}
+	}
+}
+
+func (r *workerRouter) pairLimited() bool {
+	if time.Since(r.window) >= time.Minute {
+		r.window, r.attempts = time.Now(), 0
+	}
+	return r.attempts >= 60
 }
 
 func (w *spaceWorkers) currentPair() *workerPair {
@@ -47,13 +74,18 @@ func (r *workerRouter) servePair(out http.ResponseWriter, req *http.Request) {
 		return
 	}
 	key, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
-	if !ok && (q.Action == "submit" || q.Action == "status") {
+	if !ok || len(key) < 26 {
 		out.WriteHeader(403)
 		return
 	}
 	result, ok := r.exchange(q, key)
 	if !ok {
-		out.WriteHeader(403)
+		// Distinguish a finished application from a gateway/origin refusal.
+		if q.Action == "status" {
+			out.WriteHeader(http.StatusGone)
+			return
+		}
+		out.WriteHeader(http.StatusForbidden)
 		return
 	}
 	out.Header().Set("Content-Type", "application/json")
@@ -65,10 +97,42 @@ func (r *workerRouter) exchange(q link.PairRequest, key string) (link.PairResult
 	defer r.mu.Unlock()
 	deny := link.PairResult{}
 	id := link.Fingerprint(key)
-	if q.Action == "status" {
-		if len(key) < 26 || q.ID == "" {
+	if len(key) < 26 || q.ID == "" {
+		return deny, false
+	}
+	if q.Action == "binding" {
+		// Never infer revocation from an inaccessible Space or missing grant.
+		w := r.live[r.owners[id]]
+		if w == nil || q.ID != id {
 			return deny, false
 		}
+		subject := w.access.subject()
+		if _, err := w.access.authorizeSpace(subject, w.access.space.SpaceID); err != nil {
+			return deny, false
+		}
+		p := w.get(id)
+		if p == nil {
+			return deny, false
+		}
+		w.checkMarker(id, p)
+		s := p.Status()
+		if s.Device != id || s.Scope.Space != w.access.space.SpaceID || s.Scope.Account != subject.UserID {
+			return deny, false
+		}
+		result := link.PairResult{ID: id, Scope: s.Scope, Expires: s.Expires}
+		switch {
+		case s.Revoked:
+			result.Binding = link.BindingRevoked
+		case s.Authorized:
+			result.Binding = link.BindingActive
+		case !s.Expires.IsZero() && !time.Now().Before(s.Expires):
+			result.Binding = link.BindingExpired
+		default:
+			return deny, false
+		}
+		return result, true
+	}
+	if q.Action == "status" {
 		if w := r.live[r.owners[id]]; w != nil {
 			if p := w.get(id); p != nil {
 				s := p.Status()
@@ -78,51 +142,77 @@ func (r *workerRouter) exchange(q link.PairRequest, key string) (link.PairResult
 				}
 			}
 		}
-		for _, w := range r.live {
-			if p := w.pending; p != nil && p.ID == q.ID && p.Device == id && w.currentPair() != nil {
-				return p.PairResult, true
-			}
-		}
-		return deny, false
-	}
-
-	// Bound guesses across credentials, including behind a loopback gateway.
-	if time.Since(r.window) >= time.Minute {
-		r.window = time.Now()
-		r.attempts = 0
-	}
-	if r.attempts >= 60 || len(q.Code) != 12 {
+	} else if r.pairLimited() {
 		return deny, false
 	}
 	for _, w := range r.live {
 		p := w.pending
-		if p == nil || p.Code != q.Code || w.currentPair() == nil {
+		if p == nil || p.ID != q.ID || w.currentPair() == nil {
 			continue
 		}
-		if q.Action == "preview" {
-			return p.PairResult, true
-		}
-		if p.ID != q.ID {
-			break
-		}
-		if q.Action == "cancel" {
-			w.pending = nil
-			return p.PairResult, true
-		}
-		h := q.Hello
-		if q.Action != "submit" || len(key) < 26 || h.Scope != p.Scope || !server.ValidHello(h) || strings.IndexFunc(h.Host, unicode.IsControl) >= 0 || !strings.Contains(h.Host, "@") {
-			break
-		}
-		p.Code = ""
-		if r.owners[id] != "" {
-			w.pending = nil
+		result := p.PairResult
+		if q.Action == "status" {
+			if p.Device == id {
+				return result, true
+			}
+			for code, candidate := range p.candidates {
+				if candidate.device == id {
+					result.Code = code
+					return result, true
+				}
+			}
 			return deny, false
 		}
-		p.Hello, p.Device = h, id
-		return p.PairResult, true
+		if p.Device != "" || r.owners[id] != "" {
+			break
+		}
+		if q.Action == "preview" {
+			return result, true
+		}
+		h := q.Hello
+		if q.Action != "submit" || h.Scope != p.Scope || !server.ValidHello(h) || strings.IndexFunc(h.Host, unicode.IsControl) >= 0 || !strings.Contains(h.Host, "@") {
+			break
+		}
+		for _, candidate := range p.candidates {
+			if candidate.device == id {
+				return deny, false
+			}
+		}
+		if len(p.candidates) >= 8 {
+			break
+		}
+		result.Code = p.newCode()
+		p.candidates[result.Code] = pairCandidate{id, h}
+		return result, true
 	}
-	r.attempts++
+	if q.Action != "status" {
+		r.attempts++
+	}
 	return deny, false
+}
+
+func (w *spaceWorkers) matchPair(input string) error {
+	p, r := w.pending, w.router
+	if p.Device != "" {
+		return ErrConflict
+	}
+	if r.pairLimited() {
+		return &requestDiagnostic{cause: ErrRequest, Message: "尝试次数过多，请稍后再试。"}
+	}
+	code := strings.ToUpper(strings.Join(strings.Fields(strings.ReplaceAll(input, "-", "")), ""))
+	candidate, ok := p.candidates[code]
+	if !ok {
+		r.attempts++
+		p.failures++
+		if p.failures >= 5 {
+			w.pending = nil
+			return invalidField("code", "配对码已输错 5 次，申请已失效。请重新添加设备。")
+		}
+		return invalidField("code", fmt.Sprintf("配对码不正确，还可尝试 %d 次。", 5-p.failures))
+	}
+	p.Device, p.Hello = candidate.device, candidate.hello
+	p.candidates = nil
+	return nil
 }
 
 type workerRequest struct {
@@ -134,6 +224,7 @@ type workerRequest struct {
 	Impact   string    `json:"impact"`
 	Action   string    `json:"action"`
 	ID       string    `json:"id"`
+	Code     string    `json:"code"`
 	Device   string    `json:"device"`
 }
 
@@ -185,7 +276,7 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 	router := w.router
 	router.mu.Lock()
 	var pending *workerPair
-	if p := w.currentPair(); p != nil {
+	if p := w.currentPair(); p != nil && p.subject == subject {
 		snapshot := *p
 		pending = &snapshot
 	}
@@ -256,17 +347,20 @@ func (m *roomManager) changeWorker(subject userSubject, q workerRequest) error {
 		if p != nil {
 			return ErrConflict
 		}
-		p = &workerPair{subject: subject, Code: rand.Text()[:12]}
+		p = &workerPair{subject: subject, candidates: make(map[string]pairCandidate)}
 		p.Scope = link.Scope{Account: subject.UserID, Space: space, Execution: true, PerCollaboration: true}
 		if !p.Scope.Valid() {
 			return ErrRequest
 		}
-		p.ID, p.Expires = rand.Text(), time.Now().Add(time.Hour)
+		p.ID, p.Expires = rand.Text(), time.Now().Add(5*time.Minute)
 		w.pending = p
 		return nil
-	case "cancel", "confirm":
+	case "match", "cancel", "confirm":
 		if p == nil || p.ID != q.ID || p.subject != subject {
 			return ErrIdentity
+		}
+		if q.Action == "match" {
+			return w.matchPair(q.Code)
 		}
 		w.pending = nil
 		if q.Action == "cancel" {

@@ -852,15 +852,6 @@
     <section id="workers-settings" class="platforms-content" role="tabpanel" aria-labelledby="settings-tab-workers" hidden>
       <div class="platforms-heading"><h3>协作设备</h3><button id="worker-add" class="primary" type="button">添加设备</button></div>
       <p id="worker-disabled" hidden>请通过 HTTPS 管理设备。个人版也可在运行 TeamX 的电脑上通过 127.0.0.1 访问。</p>
-      <div id="worker-setup" hidden>
-        <p>设备授权 24 小时后到期，可续期。每次开始协作时，你可以选择哪些设备能接收仓库源码和任务文本。</p>
-        <details id="worker-local" hidden>
-          <summary>如何连接其他电脑？</summary>
-          <p>本机可直接配对。连接其他电脑需先为 TeamX 配置 HTTPS 代理，再通过 HTTPS 地址打开此页生成配对码。</p>
-        </details>
-        <button type="button" id="worker-create" class="primary">生成配对码</button>
-        <button type="button" id="worker-back" class="secondary-button">取消</button>
-      </div>
       <div id="worker-pair" hidden>
         <div id="worker-instructions">
           <p id="worker-run"></p>
@@ -868,31 +859,41 @@
             <code id="worker-command"></code>
             <button type="button" id="worker-copy-command" class="icon-button copy-icon-button" title="复制命令" aria-label="复制命令"></button>
           </div>
-          <p>2. 按提示输入配对码</p>
-          <div class="worker-value worker-code-row">
-            <strong id="worker-code"></strong>
-            <button type="button" id="worker-copy-code" class="icon-button copy-icon-button" title="复制配对码" aria-label="复制配对码"></button>
+          <details id="worker-local" hidden>
+            <summary>如何连接其他电脑？</summary>
+            <p>请先为 TeamX 配置 HTTPS 代理，再通过 HTTPS 地址打开此页，复制新的连接命令。</p>
+          </details>
+          <p><label for="worker-code">2. 输入这台设备终端显示的配对码</label></p>
+          <div class="worker-code-field" dir="ltr">
+            <input id="worker-code" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="next" aria-describedby="worker-feedback">
+            <div id="worker-code-slots" aria-hidden="true"></div>
           </div>
         </div>
         <div id="worker-review" hidden>
-          <p id="worker-host"></p>
-          <p>请对照终端，逐位核对设备指纹。</p>
-          <code id="worker-fingerprint"></code>
+          <p>允许这台设备参与协作吗？</p>
+          <strong id="worker-host"></strong>
+          <p>设备授权有效期为 24 小时。每次协作仍需单独授权仓库。</p>
+          <p>授权后，设备上的 Codex 可接收源码和任务内容，并调用模型和协作工具。</p>
         </div>
         <p class="worker-time quiet">
           <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
-          <span id="worker-expiry" role="timer"></span><span id="worker-warning">请勿分享配对码</span>
+          <span id="worker-expiry" role="timer"></span><span id="worker-warning">只输入自己设备上的配对码</span>
         </p>
+        <details id="worker-device-details" hidden>
+          <summary>查看设备指纹</summary>
+          <code id="worker-fingerprint"></code>
+        </details>
         <details id="worker-identity">
           <summary>核对账号和空间</summary>
           <p id="worker-scope"></p>
         </details>
-        <button type="button" id="worker-confirm" class="primary" hidden>指纹一致，确认绑定</button>
+        <button type="button" id="worker-match" class="primary">下一步</button>
+        <button type="button" id="worker-confirm" class="primary" hidden>确认绑定</button>
         <button type="button" id="worker-cancel" class="secondary-button">取消配对</button>
       </div>
       <div id="worker-expired" hidden>
         <p id="worker-expired-message" role="status"></p>
-        <button type="button" id="worker-regenerate" class="primary">重新生成</button>
+        <button type="button" id="worker-regenerate" class="primary">重新申请</button>
         <button type="button" id="worker-dismiss" class="secondary-button">返回</button>
       </div>
       <p id="worker-feedback" role="status"></p>
