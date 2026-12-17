@@ -147,7 +147,7 @@ type workerRequest struct {
 }
 
 func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
-	w := m.privateWorkers
+	w := m.workers
 	if w == nil {
 		http.NotFound(out, r)
 		return
@@ -222,7 +222,7 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 }
 
 func (m *roomManager) changeWorker(ctx context.Context, subject userSubject, q workerRequest) error {
-	w := m.privateWorkers
+	w := m.workers
 	r := w.router
 	space := w.access.space.SpaceID
 	m.mu.Lock()
@@ -332,7 +332,7 @@ func workerImpact(usage map[string]int, tasks []string) string {
 
 // Hold the same manager lock as reservation through confirmation and save.
 func (m *roomManager) manageWorkerLocked(subject userSubject, q workerRequest) error {
-	w := m.privateWorkers
+	w := m.workers
 	space := w.access.space.SpaceID
 	if q.Action == "revoke" {
 		if w.get(q.Device) == nil {

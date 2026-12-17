@@ -210,9 +210,6 @@ func (m *roomManager) collaborationStartupsLocked(room RoomIdentity, humanID str
 			return nil, err
 		}
 		if s.RoomIdentity == room && (humanID == "" || s.SourceAuthor.ID == humanID) {
-			if s.Status == "waiting" && len(s.Devices) > 0 {
-				s.Devices = m.remoteDevices(s.Selection.Root, deviceHosts(s.Devices))
-			}
 			result = append(result, s)
 		}
 	}
@@ -314,11 +311,6 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 		selection.SubtaskMergeMode = mode
 	}
 	s := collaborationStartup{Schema: 2, MemberIdentity: owner, ID: req.OperationID, Message: req.Message, SourceAuthor: human.Author, SourceSeq: in.SourceSeq, CreatedAt: time.Now().UTC(), Version: 1, Status: "waiting", Initial: in, Selection: selection, Tasks: preview.Tasks}
-	if selection.TeamID == "" {
-		m.mu.Lock()
-		s.Devices = m.offeredDevices(selection.Root)
-		m.mu.Unlock()
-	}
 	if selection.TeamID == "" && m.offersCodex() {
 		s.CodexModel, s.CodexHost = codex.Model, codexHost()
 	}
@@ -392,6 +384,15 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 	if s.RoomIdentity != req.RoomIdentity || s.SourceAuthor != req.Caller.Author {
 		m.mu.Unlock()
 		return nil, ErrIdentity
+	}
+	if req.WorkerBackend == "remote" || s.WorkerBackend == "remote" {
+		if !m.workerOwner(req.Caller.ID) {
+			m.mu.Unlock()
+			return nil, ErrIdentity
+		}
+		if s.Status == "waiting" {
+			s.Devices = m.offeredDevices(s.Selection.Root)
+		}
 	}
 	var selected map[string]string
 	if req.WorkerBackend == "remote" {
@@ -594,6 +595,9 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 	}
 	if err == nil {
 		err = m.checkCollaborationStartupOwnerLocked(s)
+	}
+	if err == nil && s.WorkerBackend == "remote" && !m.workerOwner(s.SourceAuthor.ID) {
+		err = ErrIdentity
 	}
 	if err == nil && s.Status == "waiting" {
 		s.Selection = resolved

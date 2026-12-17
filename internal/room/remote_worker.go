@@ -84,8 +84,24 @@ func readyRemote(s server.Status) bool {
 	return s.Online && s.Hello.Scope.Execution && s.Report != nil && s.Report.Failure == "" && s.Report.Agent == "codex" && s.Report.Version == remoteCodexVersion && s.Report.Model == codex.Model
 }
 
-// Only a new human card may discover all paired devices. Dispatch and
-// refresh always supply the original allow-list, including an empty one.
+func (m *roomManager) workerOwner(id string) bool {
+	a := m.config.access
+	if a == nil || m.workers == nil || m.workers.access != a || id == "" || id != a.space.OwnerUserID {
+		return false
+	}
+	_, err := a.authorizeSpace(a.subject(), a.space.SpaceID)
+	return err == nil
+}
+
+// The accepted code policy already freezes the source human and Space.
+// Never derive either from the caller that happens to reopen the Room.
+func (m *roomManager) ownsRemote(x *managedCollaboration) bool {
+	policy := x.Definition.CodePolicy
+	return policy != nil && m.workerOwner(policy.Authorization.HumanID) &&
+		policy.Bindings.Repository.Access.SpaceID == m.config.access.space.SpaceID
+}
+
+// Only waiting human cards discover devices. Dispatch uses the frozen set.
 func (m *roomManager) offeredDevices(ref taskapi.TaskRef) []remoteDevice {
 	return m.remoteDevices(ref, m.workers.hosts())
 }
@@ -98,9 +114,9 @@ func (m *roomManager) remoteDevices(ref taskapi.TaskRef, allowed map[string]stri
 	var devices []remoteDevice
 	for _, id := range slices.Sorted(maps.Keys(allowed)) {
 		d := remoteDevice{ID: id, Host: allowed[id], Model: codex.Model, Reason: "授权或仓库准入失效"}
-		if p := m.workers.get(id); p != nil && personalCodex(m.config.access) {
+		if p := m.workers.get(id); p != nil {
 			s := p.Status()
-			if s.Revoked && d.Host == "" {
+			if s.Scope.Account != m.config.access.space.OwnerUserID || s.Scope.Space != m.config.access.space.SpaceID || s.Revoked && d.Host == "" {
 				continue
 			}
 			d.refresh(s, remoteRepo(ref), used)
@@ -161,6 +177,9 @@ func chooseRemote(devices []remoteDevice) string {
 }
 
 func (m *roomManager) reserveDevice(x *managedCollaboration) (string, error) {
+	if !m.ownsRemote(x) {
+		return "", ErrIdentity
+	}
 	id := chooseRemote(m.remoteDevices(x.Definition.Root, x.deviceHosts()))
 	if id == "" {
 		return "", errRemoteFull
@@ -171,6 +190,9 @@ func (m *roomManager) reserveDevice(x *managedCollaboration) (string, error) {
 func (m *roomManager) checkWorker(ctx context.Context, c *managedCollaboration) error {
 	if !c.remote() {
 		return m.checkCodexRuntime(ctx)
+	}
+	if !m.ownsRemote(c) {
+		return ErrIdentity
 	}
 	for _, d := range m.remoteDevices(c.Definition.Root, c.deviceHosts()) {
 		if d.Online && !d.Paused {

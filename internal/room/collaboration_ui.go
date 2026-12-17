@@ -290,8 +290,18 @@ func (m *roomManager) collaborationHumanProjection(req collaborationUIRequest, b
 			v.Remote = true
 			v.RemoteParallel = x.RemoteParallel
 			var names, reasons []string
-			devices := m.remoteDevices(x.Definition.Root, x.deviceHosts())
+			var devices []remoteDevice
+			if m.ownsRemote(x) {
+				devices = m.remoteDevices(x.Definition.Root, x.deviceHosts())
+			}
+			private := len(devices) > 0 && req.Caller.ID == x.Definition.CodePolicy.Authorization.HumanID
 			for _, d := range devices {
+				if !private {
+					if d.Reason != "" && !slices.Contains(reasons, d.Reason) {
+						reasons = append(reasons, d.Reason)
+					}
+					continue
+				}
 				label := d.Host + " · " + d.ID[:min(10, len(d.ID))]
 				names = append(names, label)
 				if d.Reason != "" {
@@ -303,7 +313,12 @@ func (m *roomManager) collaborationHumanProjection(req collaborationUIRequest, b
 				labels[d.ID] = label
 			}
 			v.CodexHost = strings.Join(names, "、")
-			if chooseRemote(devices) == "" {
+			if !private {
+				v.CodexHost = "私有设备"
+			}
+			if len(devices) == 0 {
+				v.WorkerBlocker = "等待发起人核对设备授权"
+			} else if chooseRemote(devices) == "" {
 				v.WorkerBlocker = "新任务等待派发，" + strings.Join(reasons, "、")
 			}
 		} else if !m.offersCodex() {
@@ -317,7 +332,7 @@ func (m *roomManager) collaborationHumanProjection(req collaborationUIRequest, b
 	if err != nil {
 		return v, err
 	}
-	if v.Remote {
+	if len(labels) > 0 {
 		v.AssignmentDevices = map[string]string{}
 		for _, a := range j.Assignments {
 			label := labels[a.Device]

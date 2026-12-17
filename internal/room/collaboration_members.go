@@ -428,6 +428,9 @@ func (m *roomManager) reserveCollaborationMember(req collaborationMemberRequest,
 		if member.Runner.Kind == "codex" {
 			if x := c.Collaboration; x.remote() {
 				var err error
+				if !m.workerOwner(req.Caller.ID) {
+					return ErrIdentity
+				}
 				device, err = m.reserveDevice(x)
 				if err != nil {
 					return err

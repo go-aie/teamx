@@ -135,7 +135,7 @@ export function createWorkerSettings({env, runtime, roomsUI, formatDate}) {
     return row;
   }
 
-  async function load(change) {
+  async function load(change,project) {
     const g = ++generation;
     clearTimeout(timer);
     if (change) { busy(true); feedback("正在处理…"); }
@@ -145,6 +145,7 @@ export function createWorkerSettings({env, runtime, roomsUI, formatDate}) {
       if (change) feedback(({revoke:"已解除绑定。请在原设备确认进程已退出，并核对未结清任务。",
         pause:"已暂停新派工，已绑定的任务继续执行。",resume:"已恢复派工。",renew:"已按原范围续期。",rename:"设备已重命名。"})[change.action] || "");
       render(data);
+      if (project && !pending) await setup(project);
     } catch (err) {
       if (g===generation) feedback(err.message+" 将自动刷新设备状态。");
     } finally {
@@ -152,7 +153,7 @@ export function createWorkerSettings({env, runtime, roomsUI, formatDate}) {
     }
   }
 
-  async function setup() {
+  async function setup(project) {
     clearTimeout(timer);
     $("worker-list").inert = true;
     const g=++generation;
@@ -168,16 +169,17 @@ export function createWorkerSettings({env, runtime, roomsUI, formatDate}) {
         const item=document.createElement("option");
         item.value=a.id; item.textContent=a.name+" · "+a.url; select.append(item);
       }
-      if (options.workspace && accounts.some(a=>a.id===options.workspace.platform_id)) {
-        select.value=options.workspace.platform_id;
-        $("worker-project").value=options.workspace.project;
+      const workspace=project || options.workspace;
+      if (workspace && accounts.some(a=>a.id===workspace.platform_id)) {
+        select.value=workspace.platform_id;
+        $("worker-project").value=workspace.project;
       }
       $("worker-add").hidden=true; $("worker-setup").hidden=false;
       feedback("");
     } catch (err) { if (g===generation) { feedback(err.message); timer=setTimeout(()=>load(),5000); } }
   }
 
-  $("worker-add").addEventListener("click", setup);
+  $("worker-add").addEventListener("click", ()=>setup());
   $("worker-back").addEventListener("click",()=>{clear();void load();});
   $("worker-platform").addEventListener("change",()=>{ $("worker-project").value=""; $("worker-projects").replaceChildren(); });
   $("worker-search").addEventListener("click",async()=>{

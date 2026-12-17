@@ -20,7 +20,7 @@ func TestWorkerPairing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer w.detach(t.Context())
-	m.privateWorkers = w
+	m.workers = w
 	caller := Caller{Kind: "human", ID: "alice"}
 	q := workerRequest{ServiceInfo: ServiceInfo{RoomIdentity: room.RoomIdentity, ServiceEpoch: m.epoch}, Caller: caller, PlatformID: platform.ID, PlatformVersion: platform.Version, Project: "demo/teamx-demo"}
 	change := func(action string) error { q.Action = action; return m.changeWorker(t.Context(), a.subject(), q) }
@@ -154,7 +154,7 @@ func TestWorkerPairing(t *testing.T) {
 		t.Fatal("wrong credential")
 	}
 
-	m.privateWorkers = restored
+	m.workers = restored
 	ts := httptest.NewTLSServer(r)
 	defer ts.Close()
 	stop := connectControlled(t, ts, restored.get(q.Device), key, s.Scope, 1)

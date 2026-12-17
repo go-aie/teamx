@@ -186,7 +186,6 @@ type roomsIndex struct {
 // The root lock owns catalog mutations and live services. Catalog reads use
 // the published immutable view. Durable operations outlive their HTTP caller.
 type roomManager struct {
-	privateWorkers           *spaceWorkers
 	workers                  *spaceWorkers
 	codeMerges               collaboration.MergeCoordinator
 	codeMergesRestored       bool
@@ -829,7 +828,7 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			settingsView
 			PlatformGuidance []platforms.GuidanceView `json:"platform_guidance"`
 			Storage          *storagePaths            `json:"storage,omitempty"`
-		}{m.privateWorkers != nil, true, requestResetID(r), requestSpaceID(r), requestInstallationID(r), m.epoch, requestOperatorDisplayName(r), m.settings.snapshot().settingsView, m.platformGuidanceSnapshot(), m.settings.storagePaths(m.store.dir)})
+		}{m.workers != nil, true, requestResetID(r), requestSpaceID(r), requestInstallationID(r), m.epoch, requestOperatorDisplayName(r), m.settings.snapshot().settingsView, m.platformGuidanceSnapshot(), m.settings.storagePaths(m.store.dir)})
 		return
 	}
 	if r.URL.Path == "/v1/settings" || r.URL.Path == "/v1/settings/save" {

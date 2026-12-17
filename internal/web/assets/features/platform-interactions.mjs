@@ -16,6 +16,10 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
     begin(id){platformInteractionState.busy.add(id);platformInteractionState.errors.delete(id);renderPlatformInteractions();},
     end(id){platformInteractionState.busy.delete(id);renderPlatformInteractions();}};
   const actions={identity:op=>({...state.info,caller:{kind:"human",id:state.operator},operation_id:op.operation_id}),
+    addWorker(opener,selection){
+      runtime.$("settings-dialog").addEventListener("close",()=>void reconcileInteractions(),{once:true});
+      return settingsUI.openSettings("workers",opener,{platform_id:selection.platform_id,project:selection.root.scope});
+    },
     openCollaboration:room=>{if(room)roomsUI.openRoomLink(room);},
     accept(receipt){platformInteractionState.operations=platformInteractionState.operations.map(op=>op.operation_id===receipt.operation_id && op.version<=receipt.version ? receipt : op);},
     reconcile:reconcileInteractions,rememberAuthorization,cancelConnection:cancelPlatformInteraction,openSettings:()=>settingsUI.openSettings("platforms"),

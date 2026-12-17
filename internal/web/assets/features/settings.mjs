@@ -177,7 +177,7 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
     }
   }
 
-  async function openSettings(tab = settingsTab, opener = document.activeElement) {
+  async function openSettings(tab = settingsTab, opener = document.activeElement, workerProject) {
     notificationsUI.invalidateNavigation();
     if (state.managed ? !state.catalog : !state.info) return;
     if (!$("settings-dialog").open) {
@@ -188,7 +188,7 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
     connectionsUI.showPlatformList(); settingsTab = availableSettingsTabs().includes(tab) ? tab : "general";
     if (settingsTab === "security") void access.load();
     workers.clear();
-    if (settingsTab === "workers") void workers.load();
+    if (settingsTab === "workers") void workers.load(undefined,workerProject);
     if (settingsTab === "computer") void computer.load();
     timezonePicker.open = false; renderTimeZone(); $("settings-dialog").showModal(); if (settingsTab === "models") void models.load(); runtime.navigationChanged(); if(state.managed) {await connectionsUI.loadPlatforms();await onboardingUI.restoreOnboarding();}
   }

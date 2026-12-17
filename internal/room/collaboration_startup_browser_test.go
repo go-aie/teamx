@@ -9,7 +9,9 @@ import (
 	"os/exec"
 	"testing"
 
+	"github.com/go-aie/teamx/builtin/agents/codex"
 	"github.com/go-aie/teamx/internal/app/collaboration"
+	link "github.com/go-aie/teamx/internal/workerlink"
 )
 
 func TestCollaborationStartupCardBrowser(t *testing.T) {
@@ -53,7 +55,21 @@ func TestCollaborationStartupCardBrowser(t *testing.T) {
 			}
 			rooms, workspaces := len(m.index.Rooms), len(m.index.WorkspaceOperations)
 			server := browserTestServer(t, m)
-			fixture, _ := json.Marshal(map[string]any{"room": in.Source, "operation_id": card.ID, "variant": variant})
+			data := map[string]any{"room": in.Source, "operation_id": card.ID, "variant": variant}
+			if variant == "default" {
+				r, _ := newWorkerRouter(nil)
+				a := m.config.access
+				m.workers, err = r.attach(a, a.identity.Space.Roots.Data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ts := httptest.NewTLSServer(r)
+				defer ts.Close()
+				data["worker"] = ts.URL + link.Prefix
+				data["hello"] = link.Hello{Protocol: link.Protocol, MaxWorkers: 1, Adapter: "codex/v1", OS: "darwin", Arch: "arm64", Host: "user@mac", Capability: link.Execute}
+				data["report"] = link.Report{Agent: "codex", Version: remoteCodexVersion, Model: codex.Model}
+			}
+			fixture, _ := json.Marshal(data)
 			cmd := exec.CommandContext(t.Context(), "node", "testdata/collaboration_startup_browser.cjs", server.URL, string(fixture))
 			if output, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("Chromium: %v\n%s", err, output)

@@ -50,8 +50,8 @@ func TestPrivateWorkerRouting(t *testing.T) {
 				}
 			}
 			runtime := waitSpaceState(t, s, space, "ready")
-			if runtime.manager.workers != nil || personalCodex(runtime.config.access) || runtime.privateWorkers == nil {
-				t.Fatal("hosted execution admission changed")
+			if runtime.manager.workers != runtime.privateWorkers || personalCodex(runtime.config.access) || runtime.privateWorkers == nil {
+				t.Fatal("incorrect private Worker assembly")
 			}
 			return runtime.privateWorkers, subject, link.Scope{Account: subject.UserID, Space: space, Repository: "same", Execution: true}
 		}

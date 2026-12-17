@@ -222,6 +222,17 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 			writeAPIError(w, err)
 			return
 		}
+		// Candidates are a private live view, never part of the shared intent.
+		owner := m.workerOwner(req.Caller.ID)
+		for i := range startups {
+			s := &startups[i]
+			if !owner || s.WorkerBackend != "remote" {
+				s.Devices = nil
+			}
+			if owner && s.Status == "waiting" && s.Schema == 2 && s.Selection.TeamID == "" {
+				s.Devices = m.offeredDevices(s.Selection.Root)
+			}
+		}
 		operations, err := m.collaborationRoomOperationsLocked(req.RoomIdentity, req.Caller.ID)
 		if err != nil {
 			writeAPIError(w, err)

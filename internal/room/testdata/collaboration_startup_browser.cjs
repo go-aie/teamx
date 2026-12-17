@@ -62,6 +62,36 @@ const path=require('node:path');
    }
    await card.getByLabel('交付方式').selectOption('code');assert.equal(await choices.isVisible(),true);
   }
+  if(fixture.worker){
+   const backend=card.getByLabel('任务执行者');
+   await backend.selectOption('remote');
+   assert.match(await card.innerText(),/没有可选设备/);
+   await card.getByRole('button',{name:'添加设备'}).click();
+   await page.locator('#worker-setup').waitFor({state:'visible'});
+   assert.equal(await page.locator('#worker-project').inputValue(),'fixture/repo');
+   await page.locator('#worker-create').click();
+   await page.locator('#worker-code').waitFor({state:'visible'});
+   const Code=await page.locator('#worker-code').innerText();
+   const worker=await require('../../../packaging/verifier/node_modules/playwright').request.newContext({ignoreHTTPSErrors:true,extraHTTPHeaders:{Authorization:'Bearer '+require('crypto').randomUUID()}});
+   const post=async(path,data)=>{const r=await worker.post(fixture.worker+path,{data});assert.equal(r.status(),200);return r.json();};
+   const {ID,Scope}=await post('pair',{Action:'preview',Code}),Hello={...fixture.hello,Scope};
+   await post('pair',{Action:'submit',Code,ID,Hello});
+   await page.locator('#worker-confirm').click();
+   await page.locator('#worker-pair').waitFor({state:'hidden'});
+   const Session='s'.repeat(26),{Revision}=await post('connect',{Session,Hello});
+   await post('report',{Session,Revision,Report:fixture.report});
+   await worker.dispose();
+   await page.locator('#close-settings').click();
+   const device=card.getByRole('checkbox');
+   await device.waitFor({state:'visible'});
+   assert.equal(await device.isChecked(),false);
+   assert.equal(await backend.inputValue(),'remote');
+   assert.equal(await card.getByLabel('最终目标分支').inputValue(),'release');
+   await card.getByRole('button',{name:'开始协作',exact:true}).click();
+   assert.equal(writes.length,2);
+   await device.check();
+   assert.match(await card.innerText(),/user@mac/);
+  }
   await card.getByRole('button',{name:'取消',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.collaboration-startup-card h3')?.textContent==='已取消协作启动');
   assert.equal(writes.length,3);assert.ok(writes[2].path.endsWith('/startup-cancel'));assert.equal('subtask_merge_mode' in writes[2].body,false);
   await page.reload();await page.locator(`[data-room-key*='${fixture.room.room_instance}'] .room-choice`).click();await card.waitFor({state:'visible'});

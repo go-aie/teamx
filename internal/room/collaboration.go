@@ -519,7 +519,7 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 									return e, ErrRequest
 								}
 								if req.workerBackend == "remote" {
-									if len(req.devices) == 0 {
+									if len(req.devices) == 0 || !m.workerOwner(req.Caller.ID) {
 										return e, ErrIdentity
 									}
 									x.Devices = deviceHosts(req.devices)

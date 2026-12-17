@@ -207,9 +207,16 @@ func (b dshBackend) OpenSession(ctx context.Context, opts SessionOptions) (Sessi
 			b.managedAssignment = run.AssignmentID()
 		}
 	}
-	if b.nativePage && (b.managedAssignment == "" || !personalCodex(b.access)) {
-		release()
-		return nil, ErrIdentity
+	if b.nativePage {
+		allowed := personalCodex(b.access)
+		if remote := b.profile.remote; remote != nil {
+			// Runtime inspection rechecks the live grant before opening the component.
+			allowed = b.access != nil && remote.access == b.access
+		}
+		if b.managedAssignment == "" || !allowed {
+			release()
+			return nil, ErrIdentity
+		}
 	}
 	s := &dshSession{backend: b, opts: opts, releaseResources: release}
 	host := &sessionHost{dshSession: s}

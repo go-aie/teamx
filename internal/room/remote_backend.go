@@ -19,6 +19,7 @@ import (
 )
 
 type remoteFactory struct {
+	access             *serverAccess
 	proxy              *remoteWorker
 	device, host, repo string
 	worker             func(MemberIdentity) *collaboration.Runner
@@ -36,14 +37,18 @@ func (f remoteFactory) OpenSession(ctx context.Context, h agent.Host, resume boo
 	return agent.OpenSession(ctx, f, h, resume)
 }
 func (m *roomManager) remoteFactoryFor(x *managedCollaboration, id string) *remoteFactory {
-	return &remoteFactory{proxy: m.workers.get(id), device: id, host: x.deviceHosts()[id], repo: remoteRepo(x.Definition.Root)}
+	if !x.allowsDevice(id) || !m.ownsRemote(x) {
+		return nil
+	}
+	return &remoteFactory{access: m.config.access, proxy: m.workers.get(id), device: id, host: x.deviceHosts()[id], repo: remoteRepo(x.Definition.Root)}
 }
 func (f remoteFactory) ready() bool {
-	if f.proxy == nil {
+	if f.proxy == nil || f.access == nil {
 		return false
 	}
 	s := f.proxy.Status()
-	return readyRemote(s) && s.Device == f.device && s.Hello.Host == f.host && s.Hello.Scope.Repository == f.repo
+	_, err := f.access.authorizeSpace(f.access.subject(), s.Scope.Space)
+	return err == nil && s.Scope.Account == f.access.space.OwnerUserID && readyRemote(s) && s.Device == f.device && s.Hello.Host == f.host && s.Hello.Scope.Repository == f.repo
 }
 func (f remoteFactory) InspectRuntime(ctx context.Context, _ agent.Launch) (agent.RuntimeIdentity, error) {
 	if !f.ready() {
@@ -80,6 +85,9 @@ func (m *roomManager) reconcileClosedWorker(opts SessionOptions, generation stri
 		return codex.ErrPending
 	}
 	status := p.Status()
+	if v.Binding.UserID != status.Scope.Account || v.Binding.SpaceID != status.Scope.Space {
+		return ErrIdentity
+	}
 	if status.Device != v.Device || !status.Completed(v.Operation, v.Assignment) {
 		return codex.ErrPending
 	}
@@ -132,6 +140,9 @@ func (c *remoteComponent) save() error {
 func (f remoteFactory) Open(ctx context.Context, l agent.Launch, resume bool) (agent.Component, error) {
 	if _, err := f.InspectRuntime(ctx, l); err != nil {
 		return nil, err
+	}
+	if l.ExecutionBinding.UserID != f.access.space.OwnerUserID || l.ExecutionBinding.SpaceID != f.access.space.SpaceID {
+		return nil, ErrIdentity
 	}
 	run := f.worker(l.ExecutionBinding.MemberIdentity)
 	if run == nil || !run.ManagedCommit() || l.ExecutionToken == "" || run.AssignmentID() != l.ToolEnv["TEAMX_ASSIGNMENT_ID"] || l.ExecutionBinding.Generation != filepath.Base(l.StateDir) {

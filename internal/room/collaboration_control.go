@@ -140,11 +140,11 @@ func (m *roomManager) checkCollaborationStart(id RoomIdentity, task taskapi.Task
 			return ErrIdentity
 		}
 		if x := c.Collaboration; x.remote() && selected != nil {
-			if !x.allowsDevice(selected.Device) {
+			if !x.allowsDevice(selected.Device) || v.Initiator != "" && !m.workerOwner(v.Initiator) {
 				return ErrIdentity
 			}
 			f := m.remoteFactoryFor(x, selected.Device)
-			if !personalCodex(m.config.access) || !f.ready() {
+			if f == nil || !f.ready() {
 				return errRemoteOffline
 			}
 		}
@@ -339,6 +339,10 @@ func (m *roomManager) controlCollaborationWithDeletion(ctx context.Context, req 
 			if !found {
 				m.mu.Unlock()
 				return v, ErrRequest
+			}
+			if c.Collaboration.remote() && !m.workerOwner(req.Caller.ID) {
+				m.mu.Unlock()
+				return v, ErrIdentity
 			}
 			if codexPreset(c.Collaboration) {
 				if err := m.checkWorker(ctx, c.Collaboration); err != nil {

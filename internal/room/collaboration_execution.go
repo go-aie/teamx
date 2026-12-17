@@ -405,6 +405,9 @@ func (m *roomManager) reserveCollaborationStartLocked(req collaborationExecution
 	if e != nil {
 		return collaboration.ExecutionView{}, e
 	}
+	if c.Collaboration.remote() && !m.workerOwner(req.Caller.ID) {
+		return collaboration.ExecutionView{}, ErrIdentity
+	}
 	d := c.Collaboration.Definition
 	source, ok := m.platformCatalog.TaskSource(d.Root.Provider)
 	if !ok || d.CodePolicy == nil && (source.Claims == nil || source.Deliveries == nil || source.WorkspaceVersion == nil) {
@@ -803,6 +806,9 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 
 func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionRequest, record collaboration.Execution, c managedRoomConfig, selected collaborationMemberRecord, rt *roomRuntime) (*service, *collaboration.Runner, error) {
 	d := c.Collaboration.Definition
+	if x := c.Collaboration; x.remote() && (!m.ownsRemote(x) || record.Initiator != d.CodePolicy.Authorization.HumanID || req.Caller.ID != record.Initiator || !x.allowsDevice(selected.Device)) {
+		return nil, nil, ErrIdentity
+	}
 	if !m.collaborationProviderAvailable(d.Root.Provider) {
 		return nil, nil, hostToolUnavailable("managed_repository")
 	}

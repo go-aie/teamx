@@ -26,6 +26,12 @@ type collaborationConversationRequest struct {
 }
 
 func (m *roomManager) collaborationConversation(ctx context.Context, req collaborationConversationRequest, action string) (result any, resultErr error) {
+	defer func() {
+		if card, ok := result.(collaborationStartup); ok {
+			card.Devices = nil
+			result = card
+		}
+	}()
 	if !validInteractionMessage(req.Message) || action != "launch" && req.Message != "" {
 		return nil, ErrRequest
 	}

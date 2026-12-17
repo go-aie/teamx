@@ -1,12 +1,14 @@
 package room
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -43,7 +45,7 @@ func TestRemoteStartupAndReservation(t *testing.T) {
 	m.workers = &spaceWorkers{devices: map[string]*remoteWorker{p.Status().Device: p}}
 	access := workerTestAccess(t.TempDir(), p.Status().Scope)
 	r, _ := newWorkerRouter(nil)
-	m.privateWorkers = m.workers
+	m.config.access = access
 	m.workers.access, m.workers.router = access, r
 	r.live[access.space.SpaceID] = m.workers
 	card.Devices = m.offeredDevices(card.Selection.Root)
@@ -102,7 +104,7 @@ func TestRemoteStartupAndReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(j.Assignments) == 0 {
-		if err = m.reserveCollaborationMember(collaborationMemberRequest{OperationID: "reserve-probe", Task: q.Integration, Preset: collaborationWorkerID}, "prepare", config, &j); err != nil {
+		if err = m.reserveCollaborationMember(collaborationMemberRequest{Caller: in.Caller, OperationID: "reserve-probe", Task: q.Integration, Preset: collaborationWorkerID}, "prepare", config, &j); err != nil {
 			t.Fatal(err)
 		}
 		if err = m.saveCollaborationJournal(j); err != nil {
@@ -134,12 +136,14 @@ func TestRemoteStartupAndReservation(t *testing.T) {
 	if err = os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	original := remoteSession{Device: device, Assignment: a.ID, Operation: op, Binding: agent.ExecutionBinding{MemberIdentity: a.Worker, Generation: gen}}
+	original := remoteSession{Device: device, Assignment: a.ID, Operation: op, Binding: agent.ExecutionBinding{UserID: access.space.OwnerUserID, SpaceID: access.space.SpaceID, MemberIdentity: a.Worker, Generation: gen}}
 	for _, change := range []func(*remoteSession){
 		func(v *remoteSession) { v.Device = rand.Text() },
 		func(v *remoteSession) { v.Operation = rand.Text() },
 		func(v *remoteSession) { v.Assignment = rand.Text() },
 		func(v *remoteSession) { v.Binding.MembershipID = rand.Text() },
+		func(v *remoteSession) { v.Binding.SpaceID = rand.Text() },
+		func(v *remoteSession) { v.Binding.UserID = rand.Text() },
 		nil,
 	} {
 		v := original
@@ -227,7 +231,8 @@ func launchRemotePair(t *testing.T, m *roomManager, in collaborationCreateReques
 	t.Helper()
 	m.mu.Lock()
 	if m.workers == nil {
-		m.workers = &spaceWorkers{devices: map[string]*remoteWorker{}}
+		m.config.access = workerTestAccess(t.TempDir(), p.Status().Scope)
+		m.workers = &spaceWorkers{access: m.config.access, devices: map[string]*remoteWorker{}}
 	}
 	ids := []string{}
 	for _, w := range append([]*server.Proxy{p}, extra...) {
@@ -238,10 +243,9 @@ func launchRemotePair(t *testing.T, m *roomManager, in collaborationCreateReques
 		ids = append(ids, id)
 	}
 	card.Devices = m.offeredDevices(card.Selection.Root)
-	err := m.saveCollaborationStartupLocked(card)
 	m.mu.Unlock()
-	if err != nil || len(card.Devices) < len(ids) || !readyRemote(p.Status()) || len(ids) == 1 && card.Devices[0].Available != 2 {
-		t.Fatal("device", err)
+	if len(card.Devices) < len(ids) || !readyRemote(p.Status()) || len(ids) == 1 && card.Devices[0].Available != 2 {
+		t.Fatal("device", card.Devices)
 	}
 	file, err := m.platforms.Load()
 	if err != nil {
@@ -289,7 +293,7 @@ func launchRemotePair(t *testing.T, m *roomManager, in collaborationCreateReques
 
 func controlledRemote(t *testing.T, card collaborationStartup, limit int) *server.Proxy {
 	t.Helper()
-	scope := link.Scope{Execution: true, Account: "test", Space: "space", Repository: remoteRepo(card.Selection.Root)}
+	scope := link.Scope{Execution: true, Account: card.SourceAuthor.ID, Space: "space", Repository: remoteRepo(card.Selection.Root)}
 	p, err := server.Open(filepath.Join(t.TempDir(), "grant.json"), scope)
 	if err != nil {
 		t.Fatal(err)
@@ -306,12 +310,16 @@ func controlledRemote(t *testing.T, card collaborationStartup, limit int) *serve
 }
 func connectControlled(t *testing.T, ts *httptest.Server, p *server.Proxy, key string, scope link.Scope, limit int) func() {
 	t.Helper()
+	return connectControlledExecutor(t, ts, p, key, rand.Text(), scope, limit, func(context.Context, link.Job, link.Send) (agent.TurnResult, error) { return agent.TurnResult{}, nil })
+}
+func connectControlledExecutor(t *testing.T, ts *httptest.Server, p *server.Proxy, key, session string, scope link.Scope, limit int, execute link.Executor) func() {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	c := link.Connector{Client: ts.Client(), Origin: ts.URL, Key: key, Session: rand.Text(), Hello: link.Hello{Protocol: link.Protocol, MaxWorkers: limit, Scope: scope, OS: "darwin", Arch: "arm64", Capability: link.Execute, Adapter: "codex/v1", Host: "owner@mac"}, Probe: func(context.Context) link.Report {
+	c := link.Connector{Client: ts.Client(), Origin: ts.URL, Key: key, Session: session, Hello: link.Hello{Protocol: link.Protocol, MaxWorkers: limit, Scope: scope, OS: "darwin", Arch: "arm64", Capability: link.Execute, Adapter: "codex/v1", Host: "owner@mac"}, Probe: func(context.Context) link.Report {
 		return link.Report{Agent: "codex", Version: "0.178.0", Model: codex.Model}
 	}}
-	c.Execute = func(context.Context, link.Job, link.Send) (agent.TurnResult, error) { return agent.TurnResult{}, nil }
+	c.Execute = execute
 	done := make(chan struct{})
 	go func() { defer close(done); _ = c.Run(ctx) }()
 	deadline := time.Now().Add(4 * time.Second)
@@ -363,7 +371,7 @@ func TestRemoteLastSlotAcrossRooms(t *testing.T) {
 		}
 		task := c.Collaboration.Definition.Integration
 		task.NativeID = n
-		if e = m.reserveCollaborationMember(collaborationMemberRequest{Task: task, OperationID: rand.Text(), Preset: collaborationWorkerID}, "prepare", c, &j); e != nil {
+		if e = m.reserveCollaborationMember(collaborationMemberRequest{Caller: in.Caller, Task: task, OperationID: rand.Text(), Preset: collaborationWorkerID}, "prepare", c, &j); e != nil {
 			return e
 		}
 		return m.saveCollaborationJournal(j)
@@ -485,7 +493,7 @@ func TestRemoteAllocation(t *testing.T) {
 func TestRemoteMultiDeviceRecovery(t *testing.T) {
 	m, in, card := startupPolicyFixture(t)
 	enableCodeStartupFixture(t, m, &codeInputBackend{base: "original-target-head"})
-	scope := link.Scope{Execution: true, Account: "test", Space: "space", Repository: remoteRepo(card.Selection.Root)}
+	scope := link.Scope{Execution: true, Account: card.SourceAuthor.ID, Space: "space", Repository: remoteRepo(card.Selection.Root)}
 	dir := t.TempDir()
 	keys := map[string]string{}
 	var ids []string
@@ -511,6 +519,7 @@ func TestRemoteMultiDeviceRecovery(t *testing.T) {
 		ts := httptest.NewTLSServer(router)
 		t.Cleanup(ts.Close)
 		m.mu.Lock()
+		m.config.access = access
 		m.workers = workers
 		m.mu.Unlock()
 		return workers.devices, ts
@@ -621,5 +630,188 @@ func TestRemoteMultiDeviceRecovery(t *testing.T) {
 	}
 	if used := m.remoteUsage(); used == nil || len(used) != 0 {
 		t.Fatal("leaked reservation", used)
+	}
+}
+
+// Both Spaces use the same repository and HTTPS listener. Keep both sessions
+// live so a wrong-device request is tested with valid credentials.
+func TestPrivateRemoteCollaboration(t *testing.T) {
+	t.Setenv("TEAMX_INTERNAL_WORKER", "codex")
+	router, _ := newWorkerRouter(nil)
+	ts := httptest.NewTLSServer(router)
+	t.Cleanup(ts.Close)
+	type participant struct {
+		m                *roomManager
+		in               collaborationCreateRequest
+		card             collaborationStartup
+		key, session, id string
+		jobs             chan link.Job
+	}
+	var users [2]participant
+	for i, name := range []string{"alice", "bob"} {
+		m, in, _ := collaborationMembersFixture(t)
+		m.defaultRuntime = m.teams["software-development"].Runtime
+		m.teams = map[string]teamDefinition{}
+		in.Caller.ID = name
+		in.TeamID, in.LeadRole, in.WorkerRoles = "", "", nil
+		in.DeliveryMode, in.ConfirmStart = "code", true
+		m.mu.Lock()
+		svc, _ := m.runtimeServiceLocked(in.Source)
+		m.mu.Unlock()
+		res := managerHTTP(m, "/v1/send", apiRequest{ServiceInfo: svc.info, Caller: in.Caller, ClientMessageID: name, Text: "private " + name})
+		if res.Code != 200 {
+			t.Fatal(res.Body.String())
+		}
+		state, err := svc.store.LoadRoom()
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.SourceSeq = state.LatestSeq
+		enableCodeStartupFixture(t, m, &codeInputBackend{base: "original-target-head"})
+		scope := link.Scope{Account: name, Space: name + "-space", Repository: remoteRepo(in.Root), Execution: true}
+		access := workerTestAccess(t.TempDir(), scope)
+		access.login = &externalLogin{}
+		w, err := router.attach(access, access.identity.Space.Roots.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.mu.Lock()
+		m.config.access, m.workers = access, w
+		m.mu.Unlock()
+		v, err := m.controlCollaborationStartup(t.Context(), collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: in.Caller, OperationID: in.CreateID, Input: &in.collaborationSelection}, "startup")
+		if err != nil {
+			t.Fatal(err)
+		}
+		u := &users[i]
+		*u = participant{m: m, in: in, card: v.(collaborationStartup), key: rand.Text(), session: rand.Text(), jobs: make(chan link.Job, 1)}
+		u.id = link.Fingerprint(u.key)
+		if err = w.grant(access.subject(), u.id, scope); err != nil {
+			t.Fatal(err)
+		}
+		connectControlledExecutor(t, ts, w.get(u.id), u.key, u.session, scope, 2, func(ctx context.Context, j link.Job, send link.Send) (agent.TurnResult, error) {
+			u.jobs <- j
+			peer := users[1-i]
+			for _, kind := range []string{"claim", "source"} {
+				body, _ := json.Marshal(link.Event{Kind: kind, ID: rand.Text(), Operation: j.ID})
+				req, _ := http.NewRequestWithContext(ctx, "POST", ts.URL+link.Prefix+"operation", bytes.NewReader(body))
+				req.Header.Set("Authorization", "Bearer "+peer.key)
+				req.Header.Set("X-Worker-Session", peer.session)
+				res, err := ts.Client().Do(req)
+				if err != nil {
+					return agent.TurnResult{}, err
+				}
+				res.Body.Close()
+				if res.StatusCode != 409 {
+					t.Errorf("foreign %s: %d", kind, res.StatusCode)
+				}
+			}
+			reply, err := send(ctx, link.Event{Kind: "source"})
+			if err != nil || j.Instructions != "task "+name || string(reply.Source["private"].Data) != name {
+				t.Errorf("wrong task/source for %s: %v", name, err)
+			}
+			return agent.TurnResult{}, err
+		})
+	}
+	for i, u := range users {
+		m, in, card := u.m, u.in, u.card
+		peer := users[1-i]
+		q := collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: in.Caller, OperationID: card.ID, Version: card.Version, DeliveryMode: "code", WorkerBackend: "remote", Device: peer.id, SubtaskMergeMode: collaboration.SubtaskMergeLeadReview}
+		if _, err := m.controlCollaborationStartup(t.Context(), q, "startup-confirm"); !errors.Is(err, ErrIdentity) {
+			t.Fatal("foreign selection", err)
+		}
+		q.Caller = peer.in.Caller
+		q.Device = u.id
+		if _, err := m.controlCollaborationStartup(t.Context(), q, "startup-confirm"); !errors.Is(err, ErrIdentity) {
+			t.Fatal("foreign caller", err)
+		}
+		c := launchRemotePair(t, m, in, card, m.workers.get(u.id))
+		x := c.Collaboration
+		if x.Definition.CodePolicy.Authorization.HumanID != in.Caller.ID || x.Definition.CodePolicy.Bindings.Repository.Access.SpaceID != m.config.access.space.SpaceID || peer.m.remoteFactoryFor(x, u.id) != nil || m.offersCodex() {
+			t.Fatal("wrong execution authority")
+		}
+		wrong := *x
+		policy := *x.Definition.CodePolicy
+		wrong.Definition.CodePolicy = &policy
+		policy.Bindings.Repository.Access.SpaceID = peer.m.config.access.space.SpaceID
+		if m.remoteFactoryFor(&wrong, u.id) != nil {
+			t.Fatal("different Space restored")
+		}
+		policy.Bindings.Repository.Access.SpaceID = ""
+		if m.remoteFactoryFor(&wrong, u.id) != nil {
+			t.Fatal("unbound hosted recovery")
+		}
+		j, err := m.loadCollaborationJournal(c.RoomIdentity)
+		if err != nil {
+			t.Fatal(err)
+		}
+		member := collaborationMemberRequest{RoomIdentity: c.RoomIdentity, Caller: in.Caller, ServiceEpoch: m.epoch, OperationID: rand.Text(), ExpectedRevision: j.Revision, Task: x.Definition.Integration, Preset: collaborationWorkerID}
+		member.Task.NativeID = "3"
+		if _, err = m.changeCollaborationMember(member, "prepare"); err != nil {
+			t.Fatal(err)
+		}
+		j, err = m.loadCollaborationJournal(c.RoomIdentity)
+		if err != nil || len(j.Assignments) != 1 {
+			t.Fatal(err)
+		}
+		a := j.Assignments[0]
+		view, err := m.collaborationHumanProjection(collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: c.RoomIdentity, ServiceEpoch: m.epoch, Caller: peer.in.Caller}}, collaborationView{}, nil)
+		if err != nil || len(view.AssignmentDevices) > 0 || strings.Contains(view.CodexHost, "@") {
+			t.Fatal("shared device disclosure", err)
+		}
+		dir := t.TempDir()
+		if err = os.WriteFile(filepath.Join(dir, "private"), []byte(in.Caller.ID), 0600); err != nil {
+			t.Fatal(err)
+		}
+		facts := &dispatchTestSource{root: x.Definition.Root}
+		facts.setCodeTasks(x.Definition)
+		runner, _ := submissionRunner(t, m, x.Definition, a.Assignment, facts, x.Definition.InitialExecutionVersion(), dir)
+		t.Cleanup(func() { _ = runner.Close(context.Background()) })
+		if err = runner.Begin(t.Context()); err != nil {
+			t.Fatal("begin", err)
+		}
+		active, err := m.workspaceActivationConfig(c.RoomIdentity, "", runner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := active.dshProfiles[a.Member.Runner.Profile].remote
+		if a.Device != u.id || f == nil || !f.ready() {
+			t.Fatal("wrong restored assignment")
+		}
+		f.worker = func(id MemberIdentity) *collaboration.Runner {
+			if id != a.Worker {
+				return nil
+			}
+			return runner
+		}
+		binding := agent.ExecutionBinding{UserID: in.Caller.ID, SpaceID: x.Definition.CodePolicy.Bindings.Repository.Access.SpaceID, MemberIdentity: a.Worker, Generation: rand.Text()}
+		launch := agent.Launch{ExecutionBinding: binding, StateDir: filepath.Join(t.TempDir(), binding.Generation), Workspace: dir, Instructions: "task " + in.Caller.ID, ExecutionToken: rand.Text(), ToolEnv: map[string]string{"TEAMX_ASSIGNMENT_ID": a.ID}}
+		var job link.Job
+		for _, resume := range []bool{false, true} {
+			component, err := f.Open(t.Context(), launch, resume)
+			if err != nil {
+				t.Fatal("open", err)
+			}
+			if _, err = component.RunPrompt(t.Context(), nil); err != nil {
+				t.Fatal("turn", err)
+			}
+			job = <-u.jobs
+			if job.Binding != binding || job.Assignment != a.ID || !f.proxy.Status().Completed(job.ID, a.ID) {
+				t.Fatal("completion")
+			}
+			if err = component.Close(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		launch.ExecutionBinding.SpaceID = peer.m.config.access.space.SpaceID
+		if _, err = f.Open(t.Context(), launch, true); !errors.Is(err, ErrIdentity) {
+			t.Fatal("foreign resume", err)
+		}
+		if err = runner.Stop(t.Context(), rand.Text()); err != nil {
+			t.Fatal("stop", err)
+		}
+		retire := collaborationMemberRequest{RoomIdentity: c.RoomIdentity, Caller: in.Caller, ServiceEpoch: m.epoch, OperationID: rand.Text(), ExpectedRevision: j.Revision, AssignmentID: a.ID}
+		if _, err = m.changeCollaborationMember(retire, "retire"); err != nil || m.remoteAvailable(u.id, 2) != 2 || f.proxy.Status().Completed(job.ID, a.ID) {
+			t.Fatal("archive", err)
+		}
 	}
 }

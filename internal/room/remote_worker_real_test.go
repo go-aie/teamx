@@ -37,7 +37,7 @@ func runParallelCodex(t *testing.T, binary string, multi bool) {
 	}
 	m, in, card := startupPolicyFixture(t)
 	enableCodeStartupFixture(t, m, &codeInputBackend{base: "original-target-head"})
-	scope := link.Scope{Execution: true, Account: "test", Space: "space", Repository: remoteRepo(card.Selection.Root)}
+	scope := link.Scope{Execution: true, Account: in.Caller.ID, Space: "space", Repository: remoteRepo(card.Selection.Root)}
 	roots := map[string]string{}
 	start := func(limit string) *server.Proxy {
 		p, err := server.Open(filepath.Join(t.TempDir(), "grant.json"), scope)

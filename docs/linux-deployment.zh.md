@@ -181,6 +181,14 @@ curl -fsS https://assistant.example.com/v1/access/method
 
 `service status` 应认证到正确 installation ID；多用户控制面 `ready` 表示可以登录，不表示每个空间已配置模型。真实浏览器还需完成 OpenCSG 回调、本人空间的模型文本／工具验证，再检查消息、空间与业务权限。多用户部署 token 仅用于本机管理，不能填入网页当作业务用户登录。
 
+### 可选的私有远程 Worker
+
+多用户服务可为每个用户的私有 Space 启用远程 Codex。给 TeamX 服务进程配置 `TEAMX_WORKER_ADDR=127.0.0.1:9443`（示例端口）、`TEAMX_WORKER_CERT` 和 `TEAMX_WORKER_KEY`，后两项指向服务账号可读的证书和私钥文件。首次启用后重启服务。保留 Linux 服务端的 SRT 隔离，同机 Codex 和个人版设备白名单不适用于多用户部署。
+
+在上面的站点中，为 `/v1/worker/*` 单独配置 HTTPS 反向代理，转发到该监听端口，保留完整路径、`Authorization` 和 `X-Worker-Session`。代理须信任上游证书并校验匹配的主机名，允许长轮询，禁止记录凭据和请求体。若设备使用独立域名，设置 `TEAMX_WORKER_ORIGIN` 为设备可达的 HTTPS 源地址。
+
+用户在所属 Space [添加设备并选择远程执行](scion.zh.md#添加私有-worker)。用不同账号核对同仓库的设备清单各自独立。升级时保留各 Space 的授权、协作记录和 Worker 私有目录。原设备离线或授权失效时，先由发起人核对原绑定和未决操作。
+
 ## 6. 升级、备份与恢复
 
 已安装的 Linux 多用户 SRT 服务升级后，Room 和私信中的 Agent 启动或恢复时，`TEAMX_CLI` 指向本次服务的实际可执行文件。保留历史 DSH 时，沙箱只额外授予当前已校验发行包的 `bin/teamx` 只读权限。当前 CLI 缺失或未通过校验时停止加载该空间。升级无需改写旧 Room、模型验证记录或 Session，也不会自动更换 DSH。恢复仍检查原成员、目录、端点和运行时兼容性。

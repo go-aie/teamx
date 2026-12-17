@@ -143,11 +143,7 @@ func (r *SpaceRuntime) serveManager(ctx context.Context, listener net.Listener, 
 		if err != nil {
 			return err
 		}
-		manager.privateWorkers = r.privateWorkers
-		// Multi-user collaboration admission is still disabled.
-		if personalCodex(config.access) {
-			manager.workers = r.privateWorkers
-		}
+		manager.workers = r.privateWorkers
 	}
 	for _, source := range config.applicationSources {
 		if source != nil && source.Managed() {

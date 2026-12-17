@@ -408,6 +408,7 @@ func (m *roomManager) collaborationLaunchStatus(ctx context.Context, req collabo
 			next = "Continue only the original saved human card and its frozen launch input. Inspect original uncertainty; never allocate a replacement ID."
 		}
 		card := s
+		card.Devices = nil
 		v := collaborationLaunchView{LaunchID: s.ID, SourceSeq: s.SourceSeq, Status: status, Startup: &card, Effects: collaborationLaunchEffects{Room: "not_started", Workspace: "not_started", Lead: "not_started", Dispatch: "not_started"}, Query: collaborationLaunchStatusQuery{OperationID: s.ID}, NextAction: next}
 		if status == "startup_accepted" {
 			v.Effects = collaborationLaunchEffects{Room: "unknown", Workspace: "unknown", Lead: "unknown", Dispatch: "unknown"}
