@@ -16,18 +16,20 @@ async function harness(request,op=operation()){
  const context={env:{document:ui.document,request},runtime:{state:{catalog:{service_epoch:'manager'}},refresh:async()=>{}},scope,actions:{identity:op=>({room_id:op.room_id,room_instance:op.room_instance,service_epoch:'runtime',caller:{kind:'human',id:'tester'},operation_id:op.operation_id}),accept:receipt=>accepted.push(receipt),reconcile:async()=>{},openCollaboration:r=>opened.push(r)}};
  const card=createCollaborationStartupCard(context,op),element=card.element;
  const settings=element.children.find(n=>n.tag==='details'),controls=element.children.find(n=>n.className==='platform-connect-actions');
- const fields=settings.children.filter(n=>n.tag==='label').map(n=>n.children[0]);fields[3].reportValidity=()=>true;
+ const fields=settings.children.filter(n=>n.tag==='label').map(n=>n.children[0]);fields[4].reportValidity=()=>true;
  const mergeOptions=element.children.find(n=>n.tag==='fieldset'),radios=mergeOptions.children.filter(n=>n.tag==='label').map(n=>n.children[0]);
  const choose=async value=>{for(const input of radios)input.checked=input.value===value;await radios.find(input=>input.checked).emit('input');};
- return {card,element,settings,fields,mergeOptions,radios,choose,start:controls.children[0],cancel:controls.children[1],open:controls.children[2],accepted,opened,errors,leave:()=>generation++};
+ const finalHint=element.children.filter(n=>n.tag==='fieldset')[1].children.at(-1);
+ const [recipients,permission,availability,blocker]=element.children.slice(element.children.indexOf(settings)+1);
+ return {card,element,settings,fields,mergeOptions,finalHint,recipients,permission,availability,blocker,radios,choose,start:controls.children[0],cancel:controls.children[1],open:controls.children[2],accepted,opened,errors,leave:()=>generation++};
 }
 
 test('startup card shows delivery decisions and submits the original version under human manager identity',async()=>{
  const calls=[];let resolve;
  const h=await harness((path,body)=>{calls.push({path,body});return new Promise(r=>resolve=r);});
  assert.equal(interactionView(operation()).operationType,'collaboration');
- assert.match(h.element.children[2].textContent,/Review.*专属 Epic/);assert.match(h.element.children[3].textContent,/main.*由你确认/);
- assert.match(h.element.children[7].textContent,/暂不可启动/);
+ assert.match(h.mergeOptions.children.at(-1).textContent,/自动合入 Epic/);assert.match(h.finalHint.textContent,/由你确认合入 main/);
+ assert.match(h.blocker.textContent,/暂不可启动/);
  await h.start.emit('click');await h.start.emit('click');assert.equal(calls.length,1,'double-click must not start twice');
  assert.equal(calls[0].path,'/v1/collaboration/startup-confirm');
  assert.deepEqual(calls[0].body,{room_id:'source',room_instance:'instance',service_epoch:'manager',caller:{kind:'human',id:'tester'},operation_id:'launch-one',version:1,delivery_mode:'code',target_branch:'main',subtask_merge_mode:'auto',merge_final:false,integration:ref('2'),max_parallel_workers:3});
@@ -37,7 +39,7 @@ test('startup card shows delivery decisions and submits the original version und
 
 test('adjusting delivery scope is an explicit human choice and cannot retain a hidden target',async()=>{
  const calls=[];const h=await harness(async(path,body)=>{calls.push({path,body});throw Error('original operation unavailable');});
- h.fields[0].value='non_code';await h.fields[0].emit('input');assert.equal(h.fields[1].parentElement.hidden,true);assert.equal(h.element.children[7].textContent,'');
+ h.fields[0].value='non_code';await h.fields[0].emit('input');assert.equal(h.fields[1].parentElement.hidden,true);assert.equal(h.blocker.textContent,'');
  await h.start.emit('click');await settle();assert.equal(calls[0].body.delivery_mode,'non_code');assert.equal(calls[0].body.target_branch,'');
  assert.match(h.errors.get('launch-one'),/original operation unavailable/);
 });
@@ -57,8 +59,8 @@ test('the resolved default is visible outside settings; polling preserves an exp
  const calls=[],h=await harness(async(path,body)=>{calls.push(body);throw Error('reply lost');});
  assert.equal(h.settings.open,false);assert.equal(h.mergeOptions.hidden,false);
  assert.equal(h.radios.find(input=>input.value==='auto').checked,true);assert.equal(h.radios.find(input=>input.value==='lead_review').checked,false);
- assert.equal(h.mergeOptions.children[0].textContent,'子任务合入方式');
- assert.equal(h.mergeOptions.children[1].children[1].children[0].textContent,'自动合入');
+ assert.equal(h.mergeOptions.children[0].textContent,'子任务合入');
+ assert.equal(h.mergeOptions.children[1].children[1].textContent,'自动合入');
  await h.choose('lead_review');h.card.update(operation());assert.equal(h.radios.find(input=>input.value==='lead_review').checked,true);
  await h.start.emit('click');await settle();await h.start.emit('click');await settle();
  assert.equal(calls.length,2);assert.deepEqual(calls[0],calls[1]);assert.equal(calls[0].subtask_merge_mode,'lead_review');
@@ -69,10 +71,10 @@ test('saved auto selection ignores the retired preview gate and still reports an
  const op=operation();op.initial.subtask_merge_mode=op.selection.subtask_merge_mode='auto';
  op.preflight={summary:{subtask_merge_mode:'auto'},missing:['automatic_subtask_merge_unavailable']};
  const h=await harness(async()=>{throw Object.assign(Error('The selected code workflow cannot launch.'),{code:'code_policy_unsupported',codePreflight:op.preflight});},op);
- assert.equal(h.radios.find(input=>input.value==='auto').checked,true);assert.match(h.element.children[2].textContent,/自动合入/);
- assert.equal(h.element.children[7].textContent,'');
+ assert.equal(h.radios.find(input=>input.value==='auto').checked,true);assert.match(h.mergeOptions.children.at(-1).textContent,/自动合入/);
+ assert.equal(h.blocker.textContent,'');
  await h.start.emit('click');await settle();assert.match(h.errors.get(op.operation_id),/自动合入暂不可用.*尚未开始协作/);
- await h.choose('lead_review');assert.equal(h.element.children[7].textContent,'');assert.equal(h.errors.has(op.operation_id),false);
+ await h.choose('lead_review');assert.equal(h.blocker.textContent,'');assert.equal(h.errors.has(op.operation_id),false);
 });
 
 test('a changed choice uses the returned preflight reasons instead of the original strict-mode report',async()=>{
@@ -106,13 +108,13 @@ test('full policies keep their mode and show existing final authorization for th
  op.initial.code_policy=op.selection.code_policy={version:2,subtask_merge_mode:'lead_review',target:{name:'release'},authorization:{merge_final:true}};
  const h=await harness(async()=>{},op);
  assert.equal(h.radios.every(input=>input.disabled),true);assert.equal(h.fields[0].disabled,true);assert.equal(h.fields[1].disabled,true);
- assert.match(h.element.children[3].textContent,/release.*合入已授权/);assert.doesNotMatch(h.element.children[3].textContent,/由你确认/);
+ assert.match(h.finalHint.textContent,/合入已授权.*release/);assert.doesNotMatch(h.finalHint.textContent,/由你确认/);
 });
 
 test('a preview alone cannot preselect an automatic final grant',async()=>{
  const op=operation();op.preflight.summary={target:{name:'main'},authorization:{merge_final:true}};
- const h=await harness(async()=>{},op);assert.match(h.element.children[3].textContent,/main.*由你确认/);
- h.fields[1].value='release';await h.fields[1].emit('input');assert.match(h.element.children[3].textContent,/release.*由你确认/);
+ const h=await harness(async()=>{},op);assert.match(h.finalHint.textContent,/由你确认合入 main/);
+ h.fields[1].value='release';await h.fields[1].emit('input');assert.match(h.finalHint.textContent,/由你确认合入 release/);
 });
 
 for(const mode of ['non_code','task_branch'])test(`${mode} hides merge options and sends no code strategy`,async()=>{
@@ -141,7 +143,7 @@ test('final authorization survives polling and freezes on acceptance independent
  assert.equal(manual.checked,true);
  automatic.checked=true;manual.checked=false;await automatic.emit('input');
  await h.choose('lead_review');h.card.update(op);
- assert.equal(automatic.checked,true);
+ assert.equal(automatic.checked,true);assert.match(h.finalHint.textContent,/启动即授权自动合入.*main/);
  await h.start.emit('click');await settle();
  assert.equal(calls[0].merge_final,true);assert.equal(calls[0].subtask_merge_mode,'lead_review');
  op.version++;op.status='accepted';op.selection.subtask_merge_mode='lead_review';
@@ -154,11 +156,11 @@ test('final authorization survives polling and freezes on acceptance independent
 test('local Codex is opt-in, keeps one slot and survives polling without leaking into branch delivery',async()=>{
  const op={...operation(),codex_model:'test-model',codex_host:'worker@mac'},calls=[];
  const h=await harness(async(_,body)=>{calls.push(body);throw Error('本机 Codex 预检失败，尚未派发任务。');},op);
- const [mode,,,parallel,backend]=h.fields;
+ const [mode,,,backend,parallel]=h.fields;
  assert.equal(backend.value,'dsh');
  backend.value='codex';await backend.emit('input');h.card.update(op);
  assert.equal(parallel.value,'1');assert.equal(parallel.disabled,true);
- assert.match(h.element.children[3].textContent,/本机 Codex.*test-model.*worker@mac.*DSH/);
+ assert.match(h.permission.textContent,/TeamX 服务机.*worker@mac.*test-model.*不含部署/);
  await h.start.emit('click');await settle();
  assert.equal(calls[0].worker_backend,'codex');assert.equal(calls[0].max_parallel_workers,1);
  assert.match(h.errors.get(op.operation_id),/尚未派发/);
@@ -167,29 +169,35 @@ test('local Codex is opt-in, keeps one slot and survives polling without leaking
  await h.start.emit('click');await settle();assert.equal(calls[1].worker_backend,'dsh');
  h.card.update({...op,version:2,status:'accepted',worker_backend:'codex',launch:{failed_stage:'lead_preparation',effects:{dispatch:'not_started'}},selection:{...op.selection,max_parallel_workers:1}});
  assert.equal(backend.value,'codex');assert.equal(backend.disabled,true);
- assert.match(h.element.children[7].textContent,/准备 Lead.*尚未派发/);
+ assert.match(h.blocker.textContent,/准备 Lead.*尚未派发/);
 });
 
 test('remote Codex freezes explicit destinations and Lead review, DSH sends no device list',async()=>{
  const devices=['a','b','c'].map(id=>({id,host:'owner@mac-'+id,model:'test-model',online:true,available:1,max_workers:1}));
  const op={...operation(),devices},calls=[];
  const h=await harness(async(_,body)=>{calls.push(body);return op;},op);
- const [,,,parallel,backend]=h.fields;
+ const [,,,backend,parallel]=h.fields;
  const [a,b,c]=h.settings.children.find(n=>n.tag==='fieldset').children.slice(1).map(n=>n.children[0]);
  backend.value='remote';await backend.emit('input');
  await h.start.emit('click');assert.equal(calls.length,0);
  a.checked=true;await a.emit('input');
  assert.equal(parallel.value,'1');assert.equal(parallel.disabled,true);
- b.checked=true;await b.emit('input');
+ assert.ok(parallel.hidden&&h.radios.every(input=>input.parentElement.hidden));
+ devices[0].online=false;h.card.update(op);assert.equal(h.availability.hidden,false);
+ devices[0].online=true;h.card.update(op);assert.equal(h.availability.hidden,true);
+ b.checked=true;await b.emit('input');assert.equal(parallel.hidden,false);
  assert.equal(parallel.disabled,false);assert.equal(parallel.max,'2');
  parallel.value='2';await parallel.emit('input');
  devices[2].online=false;h.card.update(op);
  assert.ok(c.disabled);assert.equal(parallel.value,'2');
- assert.match(h.element.children[3].textContent,/org\/repo.*owner@mac-a.*owner@mac-b.*test-model/);
- assert.doesNotMatch(h.element.children[3].textContent,/owner@mac-c/);
+ assert.match(h.recipients.textContent,/owner@mac-a.*owner@mac-b/);
+ assert.match(h.permission.textContent,/源码和任务正文.*协作工具.*仅限本次协作.*不含部署/);
+ assert.doesNotMatch(h.permission.textContent,/owner@mac|scion.example|test-model/);
+ assert.doesNotMatch(h.recipients.textContent,/owner@mac-c/);
  await h.start.emit('click');await settle();
  assert.equal(calls[0].max_parallel_workers,2);assert.equal(calls[0].worker_backend,'remote');assert.deepEqual(calls[0].devices,['a','b']);
  assert.equal(calls[0].subtask_merge_mode,'lead_review');
  backend.value='dsh';await backend.emit('input');await h.start.emit('click');await settle();
+ assert.equal(h.recipients.textContent,'');assert.equal(h.permission.textContent,'本次授权不含部署。');
  assert.equal(calls[1].devices,undefined);assert.equal(calls[1].max_parallel_workers,3);
 });

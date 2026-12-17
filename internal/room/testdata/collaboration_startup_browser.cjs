@@ -28,17 +28,17 @@ const path=require('node:path');
    await page.locator('#close-settings').click();
   }
   await page.locator(`[data-room-key*='${fixture.room.room_instance}'] .room-choice`).click();
-  const card=page.locator('.collaboration-startup-card'),choices=card.getByRole('group',{name:'子任务合入方式'});
-  const reviewed=choices.getByRole('radio',{name:/评审后合入/}),automatic=choices.getByRole('radio',{name:/自动合入/});
+  const card=page.locator('.collaboration-startup-card'),choices=card.getByRole('group',{name:'子任务合入'});
+  const reviewed=choices.locator('input[value=lead_review]'),automatic=choices.locator('input[value=auto]');
   await card.waitFor({state:'visible'});
   assert.equal(await card.locator('details').getAttribute('open'),null);
-  assert.equal(await choices.isVisible(),true);assert.match(await card.innerText(),/main.*由你确认/);
+  assert.equal(await choices.isVisible(),true);assert.match(await card.innerText(),/由你确认合入 main/);
   const legacy=fixture.variant==='legacy',originalMode=legacy?'lead_review':'auto';
-  const final=card.getByRole('group',{name:'最终合入方式'}),manual=final.getByRole('radio',{name:/手动确认/}),autoFinal=final.getByRole('radio',{name:/自动合入/});
+  const final=card.getByRole('group',{name:'最终合入'}),manual=final.getByRole('radio',{name:/手动确认/}),autoFinal=final.getByRole('radio',{name:/自动合入/});
   assert.equal(await manual.isChecked(),true);
   assert.equal(await autoFinal.isDisabled(),legacy);
   assert.equal(await automatic.isChecked(),originalMode==='auto');
-  if(legacy){assert.equal(await automatic.isDisabled(),true);assert.equal(await reviewed.isDisabled(),true);assert.match(await choices.innerText(),/旧启动卡片.*评审后合入/);}
+  if(legacy){assert.equal(await choices.getByRole('radio').count(),0);assert.equal(await automatic.isDisabled(),true);assert.equal(await reviewed.isDisabled(),true);assert.match(await choices.innerText(),/旧启动卡片.*评审后合入/);}
   for(const width of [1440,390]){
    await page.setViewportSize({width,height:width<640?844:1000});
    if(!legacy){
@@ -164,7 +164,16 @@ const path=require('node:path');
    await card.getByRole('button',{name:'开始协作',exact:true}).click();
    assert.equal(writes.length,2);
    await device.check();
-   assert.match(await card.innerText(),/fixture\/repo 的源码和任务正文发送至 user@mac.*授权仅限本次协作/);
+   assert.equal(await choices.getByRole('radio').count(),0);
+   assert.match(await choices.innerText(),/Lead 评审通过后合入 Epic/);
+   assert.ok(await card.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+   const consent=/授权所选设备接收源码和任务正文，并调用协作工具。授权仅限本次协作，不含部署/;
+   assert.match(await card.innerText(),consent);
+   assert.equal((await card.innerText()).match(/user@mac/g)?.length,1);
+   await card.locator('summary').click();
+   assert.match(await card.locator('summary').innerText(),/远程 Codex · 1 台设备 · 并发 1/);
+   assert.match(await card.innerText(),/接收设备 · user@mac · [a-f0-9]{10}/);
+   assert.match(await card.innerText(),consent);
   }
   await card.getByRole('button',{name:'取消',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.collaboration-startup-card h3')?.textContent==='已取消协作启动');
   assert.equal(writes.length,3);assert.ok(writes[2].path.endsWith('/startup-cancel'));assert.equal('subtask_merge_mode' in writes[2].body,false);

@@ -24,9 +24,9 @@ if(require.main===module)(async()=>{
    assert.ok((await card.innerText()).includes(q.diamond.target),'startup must name exact approved target');
    assert.equal(await card.getByLabel('最终目标分支',{exact:true}).inputValue(),q.diamond.target);
    const parallel=q.codex_worker?1:2;
-   assert.equal(await card.getByLabel('最多同时执行几项任务',{exact:true}).inputValue(),String(parallel));
+   assert.equal(await card.getByLabel('并发上限',{exact:true}).inputValue(),String(parallel));
    if(q.codex_worker)await require('./collaboration_codex_startup.cjs').selectCodex(card);
-   await card.getByRole('group',{name:'子任务合入方式'}).getByRole('radio',{name:/自动合入/}).check();
+   await card.getByRole('group',{name:'子任务合入'}).getByRole('radio',{name:/自动合入/}).check();
    await page.screenshot({path:q.output+'/startup-1440.png'});
    await card.getByRole('button',{name:'开始协作',exact:true}).click();
    await card.getByRole('button',{name:'进入协作',exact:true}).waitFor();

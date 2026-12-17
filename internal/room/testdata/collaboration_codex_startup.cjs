@@ -19,12 +19,12 @@ async function selectCodex(card,remote=false,selected) {
   }
   assert.match(await card.innerText(),/在线/);
  }
- const parallel = card.getByLabel('最多同时执行几项任务', {exact:true});
+ const parallel = card.getByLabel('并发上限', {exact:true});
  assert.equal(await parallel.inputValue(), '1');
  if(selected){
   assert.equal(await parallel.getAttribute('max'),'3');
   await parallel.fill('2');
  }else assert.ok(await parallel.isDisabled());
- assert.match(await card.innerText(), /Lead 使用 DSH/);
+ assert.match(await card.innerText(), remote?/授权所选设备接收源码和任务正文.*不含部署/:/TeamX 服务机.*受管模型.*不含部署/);
 }
 module.exports = {selectCodex};

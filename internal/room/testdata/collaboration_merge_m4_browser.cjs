@@ -26,9 +26,9 @@ const fs=require('node:fs');
   if(phase==='startup')await source();else await workflow();
   if(phase==='startup'){
    const card=page.locator('.collaboration-startup-card').last();await card.waitFor();
-   const choices=card.getByRole('group',{name:'子任务合入方式'});
+   const choices=card.getByRole('group',{name:'子任务合入'});
    const auto=choices.getByRole('radio',{name:/自动合入/}),reviewed=choices.getByRole('radio',{name:/评审后合入/});
-   assert.equal(await auto.isChecked(),q.merge_mode==='auto');assert.match(await card.innerText(),/main.*由你确认/);
+   assert.equal(await auto.isChecked(),q.merge_mode==='auto');assert.match(await card.innerText(),/由你确认合入 main/);
    for(const width of [1440,390]){
     await page.setViewportSize({width,height:1000});await reviewed.focus();await page.keyboard.press('ArrowRight');assert.equal(await auto.isChecked(),true);await page.keyboard.press('ArrowLeft');assert.equal(await reviewed.isChecked(),true);
     await (q.merge_mode==='auto'?auto:reviewed).check();

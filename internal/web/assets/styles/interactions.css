@@ -20,20 +20,42 @@
 
 .platform-selection-fields .workspace-check { display: flex; align-items: center; gap: 8px; }
 .platform-selection-fields .workspace-check input { width: auto; flex: none; }
-.collaboration-startup-card h3 { margin: 0 0 10px; font-size: var(--font-body); }
-.collaboration-startup-card details > label[hidden] { display: none; }
-.collaboration-startup-card p { overflow-wrap: anywhere; }
-.collaboration-startup-card details > label { display: grid; gap: 5px; margin-top: 10px; }
-.collaboration-startup-card details > label input, .collaboration-startup-card details select { width: 100%; min-width: 0; box-sizing: border-box; }
-.collaboration-startup-card summary { cursor: pointer; color: var(--accent); }
-.collaboration-startup-merge { min-width: 0; margin: 12px 0; padding: 0; border: 0; }
-.collaboration-startup-merge[hidden] { display: none; }
-.collaboration-startup-merge legend { padding: 0; font-size: var(--font-body); font-weight: 500; }
-.collaboration-startup-merge label { display: flex; align-items: start; gap: 8px; min-height: 44px; padding-top: 8px; font-size: var(--font-body); line-height: 1.5; cursor: pointer; }
-.collaboration-startup-merge input { flex: none; width: auto; margin: 4px 0 0; }
-.collaboration-startup-merge label > span { min-width: 0; overflow-wrap: anywhere; }
-.collaboration-startup-merge small { display: block; color: var(--muted); font-size: var(--font-small); }
-.collaboration-startup-merge p { color: var(--muted); font-size: var(--font-small); }
+/* Give fit-content message bubbles a preferred width despite inline containment. */
+.collaboration-startup-card { width:520px; max-width:100%; container-type:inline-size; --startup-label:calc(6 * var(--font-body)); }
+.collaboration-startup-card h3 { margin:0; font-size:var(--font-body); }
+.collaboration-startup-card fieldset label[hidden], .collaboration-startup-card details [hidden], .collaboration-startup-card [hidden], .collaboration-startup-card p:empty,
+.collaboration-startup-card details[open] + .collaboration-startup-recipients,
+.collaboration-startup-card details[open] summary span { display:none; }
+.collaboration-startup-card summary { cursor:pointer; color:var(--accent); padding-block:6px; }
+.collaboration-startup-card details > label {
+  display:grid; grid-template-columns:var(--startup-label) minmax(0,1fr); align-items:center; row-gap:4px; margin-top:8px;
+}
+.collaboration-startup-card .field-control { width:100%; min-width:0; box-sizing:border-box; }
+/* These native selects have no selectedcontent wrapper for long task names. */
+.collaboration-startup-card select.field-control { appearance:none; }
+.collaboration-startup-card fieldset { min-width:0; margin:0; padding:0; border:0; }
+.collaboration-startup-card legend { padding:0; font-weight:500; }
+.collaboration-startup-card fieldset label { display:flex; gap:6px; min-height:36px; align-items:center; cursor:pointer; }
+.collaboration-startup-card fieldset input { flex:none; width:auto; margin:0; }
+.collaboration-startup-card fieldset label > span { min-width:0; overflow-wrap:anywhere; }
+.collaboration-startup-merge legend { float:left; width:var(--startup-label); line-height:36px; }
+.collaboration-startup-card .collaboration-startup-merge label { display:inline-flex; vertical-align:top; margin-right:16px; }
+.collaboration-startup-merge p { margin:0 0 4px var(--startup-label); color:var(--muted); font-size:var(--font-small); }
+.collaboration-startup-merge label[hidden] ~ p { line-height:36px; margin-bottom:0; color:inherit; font-size:inherit; }
+.collaboration-startup-devices legend { width:100%; }
+.collaboration-startup-devices legend > span { line-height:36px; }
+.collaboration-startup-devices button { float:right; color:var(--accent); }
+.collaboration-startup-card .collaboration-startup-devices label { align-items:start; padding-block:4px; }
+.collaboration-startup-devices input { margin-top:4px; }
+.collaboration-startup-devices small, .collaboration-startup-card details p { display:block; color:var(--muted); font-size:var(--font-small); line-height:1.5; }
+@container (max-width: 355px) {
+  .collaboration-startup-card details > label { grid-template-columns:minmax(0,1fr); }
+  .collaboration-startup-merge legend { float:none; width:auto; line-height:1.6; }
+  .collaboration-startup-merge p { margin-left:0; }
+}
+@media (pointer:coarse) {
+  .collaboration-startup-card fieldset label { min-height:44px; }
+}
 .platform-selection-candidates { display: grid; gap: 8px; max-height: 240px; overflow-y: auto; margin: 12px 0; }
 .platform-selection-candidates label { display: flex; align-items: start; gap: 8px; font-size:var(--font-body); line-height: 1.6; overflow-wrap: anywhere; cursor: pointer; }
 .platform-selection-candidates input { flex: none; margin-top: 4px; }
