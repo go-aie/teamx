@@ -14,7 +14,7 @@
 
 ```sh
 go test -race ./internal/room -run '^Test(Remote|CodexStartupAdmission|Collaboration(DispatchOverlapAndSuccessor|AcceptanceTechnical|MergeModeStartup|Startup))'
-go test -race ./internal/workerlink/... ./cmd/teamx-worker
+go test -race ./internal/collaboration/workerlink/... ./cmd/teamx-worker
 go test ./internal/architecture ./internal/app/collaboration
 node --test internal/web/tests/web_collaboration*test.mjs
 ```

@@ -1,4 +1,4 @@
-"""Isolated strict-mode acceptance. Terminate TLS on both proxy legs."""
+"""Isolated strict-mode acceptance. Forward to the isolated TeamX main listener."""
 import hashlib
 import http.client
 import http.server
@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import re
 import signal
-import socket
 import ssl
 import subprocess
 import threading
@@ -19,17 +18,17 @@ def connect(out, q, release, env):
     # Register the personal Space before asking for a scoped device grant.
     with subprocess.Popen([release/'bin/teamx', 'serve', '--config', q['config']], cwd=out, env=env,
                           stdout=subprocess.PIPE, stderr=(out/'register.log').open('wb')) as init:
-        json.loads(init.stdout.readline())
+        endpoint = json.loads(init.stdout.readline())['endpoint']
+        assert re.fullmatch(r'http://127[.]0[.]0[.]1:[0-9]+', endpoint)
         init.send_signal(signal.SIGTERM)
         assert init.wait(60) == 0
     space = json.loads((out/'personal-space-registration.json').read_text())['space']
     assert space['owner_user_id'] == q['operator']
     repo = 'scion|'+q['origin']+'|'+q['repo']
     if q.get('gateway'):
-        # The gateway forwards to this private TLS listener. Only the Worker
+        # The gateway forwards to the isolated main listener. Only the Worker
         # holds the device key and Codex login. Exchange test evidence via SSH.
-        assert re.fullmatch(r'https://[a-zA-Z0-9.-]+', q['gateway'])
-        pairing = dict(origin=q['gateway'], account=q['operator'], space=space['id'], repo=repo)
+        pairing = dict(upstream=endpoint, origin=q['gateway'], account=q['operator'], space=space['id'], repo=repo)
         (out/'pair.tmp').write_text(json.dumps(pairing))
         (out/'pair.tmp').rename(out/'pair.json')
         deadline = time.monotonic() + 180
@@ -41,8 +40,7 @@ def connect(out, q, release, env):
         assert len(set(fingerprints)) == len(slots) and all(re.fullmatch('[0-9a-f]{64}', f) for f in fingerprints)
         if q.get('multi_device'):
             q['selected_devices'] = fingerprints[:2]
-        env.update(TEAMX_WORKER_ALLOW=','.join(fingerprints), TEAMX_WORKER_REPO=repo,
-                   **{key: os.environ[key] for key in ('TEAMX_WORKER_ADDR','TEAMX_WORKER_CERT','TEAMX_WORKER_KEY')})
+        env.update(TEAMX_WORKER_ALLOW=','.join(fingerprints), TEAMX_WORKER_REPO=repo)
 
         def close_gateway():
             (out/'drop').unlink(missing_ok=True)
@@ -60,10 +58,7 @@ def connect(out, q, release, env):
     subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,
                     '-days','1','-subj','/CN=localhost','-addext','subjectAltName=IP:127.0.0.1'],
                    check=True, stderr=subprocess.DEVNULL)
-    with socket.socket() as s:
-        s.bind(('127.0.0.1',0))
-        port = s.getsockname()[1]
-    upstream = ssl.create_default_context(cafile=str(cert))
+    port = int(endpoint.rsplit(':', 1)[1])
     class Relay(http.server.BaseHTTPRequestHandler):
         def log_message(self,*args):
             pass
@@ -71,10 +66,10 @@ def connect(out, q, release, env):
         def do_POST(self):
             start = time.monotonic()
             size = int(self.headers['Content-Length'])
-            conn = http.client.HTTPSConnection('127.0.0.1', port, context=upstream, timeout=50)
+            conn = http.client.HTTPConnection('127.0.0.1', port, timeout=50)
             try:
                 body = self.rfile.read(size)
-                conn.request('POST', self.path, body, dict(self.headers))
+                conn.request('POST', self.path, body, {k:v for k,v in self.headers.items() if k.lower() != 'host'})
                 response = conn.getresponse()
                 data = response.read()
                 with (out/'relay.jsonl').open('a') as log:
@@ -107,8 +102,7 @@ def connect(out, q, release, env):
     assert b'execute Codex' in worker.stdout.readline()
     command, fingerprint = worker.stdout.readline().decode().split()
     assert command=='allow' and len(fingerprint)==64
-    env.update(TEAMX_WORKER_ADDR=f'127.0.0.1:{port}',TEAMX_WORKER_CERT=str(cert),
-               TEAMX_WORKER_KEY=str(key),TEAMX_WORKER_ALLOW=fingerprint,TEAMX_WORKER_REPO=repo)
+    env.update(TEAMX_WORKER_ALLOW=fingerprint,TEAMX_WORKER_REPO=repo)
     def close():
         worker.send_signal(signal.SIGINT)
         try:

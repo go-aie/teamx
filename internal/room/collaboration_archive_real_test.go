@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -15,9 +16,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/scion"
-	"github.com/go-aie/teamx/internal/workerlink"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -94,6 +95,25 @@ func runCollaborationArchiveReal(t *testing.T, origin, repo, subject, ca string,
 	cfg.Server.AccessMode = accessLocal
 	cfg.Server.PublicBaseURL = ""
 	cfg.Server.TrustedProxies = nil
+	gateway := os.Getenv("TEAMX_W3B_GATEWAY")
+	if gateway != "" || os.Getenv("TEAMX_W3B_WORKER") != "" {
+		// The relay keeps the same upstream through registration and restarts.
+		ln, err := net.Listen("tcp4", listen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listen = ln.Addr().String()
+		ln.Close()
+	}
+	if gateway != "" {
+		if !regexp.MustCompile(`^https://[a-zA-Z0-9.-]+$`).MatchString(gateway) {
+			t.Fatal("expected isolated HTTPS test site")
+		}
+		remote = true
+		cfg.Server.AccessMode = accessProxy
+		cfg.Server.PublicBaseURL = gateway
+		cfg.Server.TrustedProxies = []string{"127.0.0.1"}
+	}
 	cfg.Server.RemoteEnabled = &remote
 	cfg.Server.WorkspaceRoots = nil
 	cfg.Server.DSHTurnTimeout = &timeout
@@ -211,7 +231,6 @@ func runCollaborationArchiveReal(t *testing.T, origin, repo, subject, ca string,
 		}
 		input["recovery_mode"] = recovery
 	}
-	gateway := os.Getenv("TEAMX_W3B_GATEWAY")
 	if gateway != "" && (runtime.GOOS != "linux" || os.Getenv("TEAMX_COLLABORATION_W2C") != "1" ||
 		input["recovery_mode"] != "normal" || os.Getenv("TEAMX_W3B_WORKER") != "" || os.Getenv("TEAMX_SCION_TEST_ARCHIVE_PREFLIGHT") == "1") {
 		t.Fatal("gateway acceptance requires Linux, isolated reviewed W2c, normal restart and a separate Worker")

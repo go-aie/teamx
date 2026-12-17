@@ -14,8 +14,8 @@ import (
 	"github.com/go-aie/teamx/builtin/agents/codex"
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/persistence"
-	link "github.com/go-aie/teamx/internal/workerlink"
 )
 
 type remoteFactory struct {

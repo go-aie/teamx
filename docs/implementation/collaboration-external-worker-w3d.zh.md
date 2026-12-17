@@ -13,7 +13,7 @@
 
 ```sh
 go test ./internal/architecture
-go test -race ./internal/workerlink/... ./cmd/teamx-worker
+go test -race ./internal/collaboration/workerlink/... ./cmd/teamx-worker
 go test -race ./internal/room -run '^Test(Remote|CollaborationDispatchOverlapAndSuccessor)'
 node --test internal/web/tests/web_collaboration*test.mjs
 ```

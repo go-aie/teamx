@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-aie/teamx/internal/workerlink"
+	"github.com/go-aie/teamx/internal/collaboration/workerlink"
 )
 
 func paired(t *testing.T) (*Proxy, workerlink.Connector) {

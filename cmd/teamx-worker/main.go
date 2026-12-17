@@ -9,7 +9,6 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"os/user"
@@ -20,7 +19,7 @@ import (
 
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/builtin/agents/codex"
-	"github.com/go-aie/teamx/internal/workerlink"
+	"github.com/go-aie/teamx/internal/collaboration/workerlink"
 )
 
 var version = "dev"
@@ -72,17 +71,16 @@ func run(ctx context.Context, args []string) error {
 		args = []string{"connect", "https://host", "-h"}
 	}
 	if len(args) < 2 || args[0] != "connect" {
-		return errors.New("usage: teamx-worker version | doctor | connect https://host [-h] (enter the code from 设置 → 协作 when prompted, reconnect with the same command)")
+		return errors.New("usage: teamx-worker version | doctor | connect ORIGIN [-h] (enter the code from 设置 → 协作 when prompted, reconnect with the same command)")
 	}
 	origin := args[1]
-	u, e := url.Parse(origin)
-	if e != nil || u.Scheme != "https" || u.Hostname() == "" || origin != "https://"+u.Host {
-		return errors.New("expected HTTPS origin only")
+	if !workerlink.ValidOrigin(origin) {
+		return errors.New("expected a TeamX HTTPS origin or a numeric HTTP loopback origin, without a path")
 	}
 	var scope workerlink.Scope
 	flags := flag.NewFlagSet("connect", flag.ContinueOnError)
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "teamx-worker version | doctor | connect https://host [options]\n首次连接时，在「设置 → 协作」添加设备。按提示输入配对码，核对仓库和指纹后在网页确认。重连时使用原命令和私有目录。")
+		fmt.Fprintln(flags.Output(), "teamx-worker version | doctor | connect ORIGIN [options]\n使用 TeamX 主服务地址，例如 https://teamx.example.com 或同机 http://127.0.0.1:8088。\n首次连接时，在「设置 → 协作」添加设备。按提示输入配对码，核对仓库和指纹后在网页确认。重连时使用原命令和私有目录。")
 		flags.PrintDefaults()
 	}
 	limit := flags.Int("max-workers", 1, "this device’s concurrent Codex assignments across all Rooms (1–31, multiple workers on Apple Silicon only)")
@@ -92,7 +90,7 @@ func run(ctx context.Context, args []string) error {
 	flags.StringVar(&scope.Space, "space", "", "approved Space")
 	flags.StringVar(&scope.Repository, "repo", "", "approved repository (execution requires provider|instance|scope)")
 	flags.BoolVar(&scope.Execution, "execute", false, "legacy whitelist only: execute Codex with explicit -account -space -repo -state")
-	if e = flags.Parse(args[2:]); e != nil {
+	if e := flags.Parse(args[2:]); e != nil {
 		return e
 	}
 	interactive := scope == (workerlink.Scope{})
@@ -127,7 +125,7 @@ func run(ctx context.Context, args []string) error {
 			return errors.New("invalid CA")
 		}
 	}
-	if e = workerlink.PrivateDirectory(*dir); e != nil {
+	if e := workerlink.PrivateDirectory(*dir); e != nil {
 		return e
 	}
 	factory := codex.NewFactory(os.Getenv("TEAMX_CODEX_BINARY"), os.Getenv("TEAMX_CODEX_AUTH"), nil)

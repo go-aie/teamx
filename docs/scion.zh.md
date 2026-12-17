@@ -47,7 +47,7 @@ Linux amd64 standard＋SRT 的新构建可为普通 Room 显式初始化 Scion W
 
 #### 添加私有 Worker
 
-服务启用 Worker 接入后，电脑端打开「设置 → 协作」，手机端打开「我 → 协作」。在「协作设备」标题旁点击「添加设备」。个人版和 Linux 多用户版均支持配对，只有配对用户能在所属 Space 查看和管理设备。两版都可以把代码任务派给自己的远程设备。同机 Codex 仅限个人部署。
+电脑端打开「设置 → 协作」，手机端打开「我 → 协作」。在「协作设备」标题旁点击「添加设备」。个人版和 Linux 多用户版均支持配对，只有配对用户能在所属 Space 查看和管理设备。两版都可以把代码任务派给自己的远程设备。同机 Codex 仅限个人部署。
 
 1. 选择已连接的平台，点击「查找仓库」选择仓库，或填写完整的命名空间和仓库名。核对执行范围，点击「生成配对码」。仓库需要可读的默认分支和基线。每个 Space 同时保留一项申请，有效期 5 分钟。
 2. 在设备上使用配套版本的独立 Worker，按上述要求设置 Codex 程序和登录文件路径。运行网页显示的命令，例如 `teamx-worker connect https://teamx.example.com`。按终端提示输入配对码，避免把它写进命令、链接或聊天消息。
@@ -56,7 +56,9 @@ Linux amd64 standard＋SRT 的新构建可为普通 Room 显式初始化 Scion W
 
 设备默认在 `~/.teamx-worker/` 下按服务隔离保存密钥。也可用 `-state` 指定私有目录。重连沿用原目录和命令，授权从网页确认起算 24 小时，重连不会续期。不同用户须使用隔离的运行环境、目录和密钥。默认并发为 1，macOS arm64 可追加 `--max-workers 2` 等参数，上限为 31。
 
-服务维护者首次启用时设置 `TEAMX_WORKER_ADDR=127.0.0.1:端口`、`TEAMX_WORKER_CERT` 和 `TEAMX_WORKER_KEY`。通过网关提供服务时，将 `/v1/worker/` 转发至该 HTTPS 监听地址，保留认证头，禁止记录请求体及凭据。独立域名可用 `TEAMX_WORKER_ORIGIN` 指定设备可达的 HTTPS 地址。使用私有 CA 时，连接命令可追加 `-ca /path/to/ca.pem`。启用后添加设备无需改配置或重启。旧个人版白名单设备继续沿用原连接命令和目录。
+Worker 直接连接 TeamX 主服务。个人版同机可使用网页给出的回环地址，例如 `teamx-worker connect http://127.0.0.1:8088`。跨电脑或多用户部署请使用 [TeamX 的 HTTPS 站点](linux-deployment.zh.md)，局域网 HTTP 地址不能用于配对。证书和私钥只配置在站点网关。私有 CA 可在连接命令后加 `-ca /path/to/ca.pem`。
+
+从旧入口切换前，先核对并结清未决操作，保留原授权和回执。Server 和 Worker 从同一版源码重新构建。服务地址不变时沿用原设备目录。地址变更后按网页命令重新配对，若显式指定 `-state`，使用新的私有目录。
 
 #### 管理协作设备
 
@@ -75,7 +77,7 @@ Linux amd64 standard＋SRT 的新构建可为普通 Room 显式初始化 Scion W
 
 等待答复、验收、返工和暂停期间仍保留原设备，归档后释放名额。支持并发的协作可在「协作操作」暂停派发后调整并发，再继续派发。调低上限不会中断已有任务。本机 Codex 和原单实例协作仍限一项。
 
-服务和设备都需要协议 v2。升级或回退前先核对并结清旧操作，保留未决回执。实测环境和限制见 [W3d 单设备并发](implementation/collaboration-external-worker-w3d.zh.md)和 [W3e 多设备分配](implementation/collaboration-external-worker-w3e.zh.md)。Linux amd64 隔离个人服务与两台 Mac（amd64、arm64）的组合已通过双机验收。
+统一入口使用 Worker 协议 v1，旧入口不再提供。此前独立入口的实测环境和限制见 [W3d 单设备并发](implementation/collaboration-external-worker-w3d.zh.md)和 [W3e 多设备分配](implementation/collaboration-external-worker-w3e.zh.md)。Linux amd64 隔离个人服务与两台 Mac（amd64、arm64）的组合已通过双机验收。
 
 发起新协作时，原会话中的「开始协作开发」卡片直接显示「子任务合入方式」：默认「自动合入」，子任务完成后由后端直接合入 Epic；可选「评审后合入」，由 Lead 评审通过后合入 Epic，最终集成仍由 Lead 集中验证。在对话中明确选择合入方式时尊重该选择；已保存卡片和既有协作不随默认值改变。仅明确要求直接开始时跳过卡片；已确认启动的重试和恢复沿用原选择，无需重复确认。最终目标分支及其授权单独显示，不包含部署。
 

@@ -21,8 +21,8 @@ import (
 
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/builtin/agents/codex"
-	link "github.com/go-aie/teamx/internal/workerlink"
-	"github.com/go-aie/teamx/internal/workerlink/server"
+	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
+	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
 )
 
 // The native task source and Lead are controlled. The independent Worker,

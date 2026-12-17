@@ -9,7 +9,7 @@ import (
 
 	"github.com/go-aie/teamx/builtin/agents/codex"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
-	"github.com/go-aie/teamx/internal/workerlink/server"
+	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
 )
 
 type remoteDevice struct {

@@ -21,9 +21,9 @@ import (
 	"github.com/go-aie/teamx/builtin/agents/codex"
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
+	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
 	"github.com/go-aie/teamx/internal/persistence"
-	link "github.com/go-aie/teamx/internal/workerlink"
-	"github.com/go-aie/teamx/internal/workerlink/server"
 )
 
 func (m *roomManager) remoteAvailable(id string, limit int) int {
@@ -516,7 +516,7 @@ func TestRemoteMultiDeviceRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ts := httptest.NewTLSServer(router)
+		ts := httptest.NewTLSServer(http.HandlerFunc(router.serveDevice))
 		t.Cleanup(ts.Close)
 		m.mu.Lock()
 		m.config.access = access
@@ -638,7 +638,7 @@ func TestRemoteMultiDeviceRecovery(t *testing.T) {
 func TestPrivateRemoteCollaboration(t *testing.T) {
 	t.Setenv("TEAMX_INTERNAL_WORKER", "codex")
 	router, _ := newWorkerRouter(nil)
-	ts := httptest.NewTLSServer(router)
+	ts := httptest.NewTLSServer(http.HandlerFunc(router.serveDevice))
 	t.Cleanup(ts.Close)
 	type participant struct {
 		m                *roomManager

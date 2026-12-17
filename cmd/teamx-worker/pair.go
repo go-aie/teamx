@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
+	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/persistence"
-	link "github.com/go-aie/teamx/internal/workerlink"
 	"golang.org/x/term"
 )
 

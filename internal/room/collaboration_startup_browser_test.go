@@ -11,7 +11,7 @@ import (
 
 	"github.com/go-aie/teamx/builtin/agents/codex"
 	"github.com/go-aie/teamx/internal/app/collaboration"
-	link "github.com/go-aie/teamx/internal/workerlink"
+	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 )
 
 func TestCollaborationStartupCardBrowser(t *testing.T) {
@@ -63,9 +63,8 @@ func TestCollaborationStartupCardBrowser(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				ts := httptest.NewTLSServer(r)
-				defer ts.Close()
-				data["worker"] = ts.URL + link.Prefix
+				r.origin = server.URL
+				data["worker"] = server.URL + link.Prefix
 				data["hello"] = link.Hello{Protocol: link.Protocol, MaxWorkers: 1, Adapter: "codex/v1", OS: "darwin", Arch: "arm64", Host: "user@mac", Capability: link.Execute}
 				data["report"] = link.Report{Agent: "codex", Version: remoteCodexVersion, Model: codex.Model}
 			}

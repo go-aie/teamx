@@ -38,7 +38,9 @@ def api(path, body=None):
     report['phase']=path;save('report.json',report)
     deadline=time.monotonic()+20
     while True:
-        req=urllib.request.Request(base+path, data=None if body is None else json.dumps(body).encode(), headers={'Authorization':'Bearer '+Path(q['token_file']).read_text(), 'Content-Type':'application/json', 'Origin':base})
+        req=urllib.request.Request(base+path, data=None if body is None else json.dumps(body).encode(), headers={'Authorization':'Bearer '+Path(q['token_file']).read_text(), 'Content-Type':'application/json'})
+        if not q.get('gateway'):
+            req.add_header('Origin', base)
         try:
             with urllib.request.urlopen(req,timeout=60) as r: return json.load(r)
         except urllib.error.HTTPError as error:

@@ -94,14 +94,14 @@ Worker SHA256 为 `542d79256e8e6396efa2b52c9585f3c26b345093d38144e91fd0cbe8666dd
 
 **完整服务强杀。** Alpha 领取源码、输入证明返回 200 后，确认操作 `AW5K5XISJFOWMO7O53S4LURRUW` 已领取、设备回执尚未完成。向测试用 `teamx serve` 发送 SIGKILL（退出码 -9），按原 M4 夹具清理服务子进程，保留独立 Worker，以原归档和数据重启服务。
 
-- 重启后先提示等待原设备，随后提示消失。原 Worker 进程、设备绑定、远程后端和 Assignment `0600efeab268b70032e43cf3f9f8a50a` 保留。claim、source、proof 各一次。同号 finish 两次均为 200，符合[相同结果幂等确认](../../internal/workerlink/server/work.go)的规则。首次夹具要求 finish 只传输一次，断言失败。复验应分别统计请求次数和业务生效次数。
+- 重启后先提示等待原设备，随后提示消失。原 Worker 进程、设备绑定、远程后端和 Assignment `0600efeab268b70032e43cf3f9f8a50a` 保留。claim、source、proof 各一次。同号 finish 两次均为 200，符合[相同结果幂等确认](../../internal/collaboration/workerlink/server/work.go)的规则。首次夹具要求 finish 只传输一次，断言失败。复验应分别统计请求次数和业务生效次数。
 - 服务端 Pending 清空，Completed 为原操作，设备回执 Done 和 Failed 均为 true。约 9 秒后任务仍为 running。没有 CLI、上传、提交交付、发布或合入记录。此断点只证明中断回合能对账，未覆盖写入返回前强杀或自动续跑。
 - **业务结清失败。** 结束协作返回 HTTP 500。`control.json` 中 ended 为 true，`archive-final-cleanup` 仍 pending，回执未完成。执行记录 LocalSettled 为 false，测试 Issue 未全部清理。未重放写入或手工改写状态。测试进程退出，夹具确认 PostgreSQL 停止、临时凭据移除。
 
 用原数据另跑只读诊断，分别核对两处判断。HTTP 500 本身未返回内部错误。
 
 1. [关闭状态下的 Room 结清检查](../../internal/room/runtime_assembly.go)首先停在 DSH Lead。原会话缺少正常停止标记和 `settled.json`，同次系统启动内无法证明旧执行已结清。夹具观察到进程退出不能代替该凭据。
-2. 单独核对 Worker，`remote.json` 保留原操作号。绑定原设备和授权记录的 [remoteFactory.CheckReset](../../internal/room/remote_backend.go) 通过，[savedFactory](../../internal/room/agent_assembly.go) 创建的离线实例缺少代理，仍返回 `codex.ErrPending`。后续需要让结清路径核对可信的原操作回执，同时保留设备不符、回执缺失时的拒绝。
+2. 单独核对 Worker，`remote.json` 保留原操作号。绑定原设备和授权记录的 [remoteFactory.CheckReset](../../internal/room/collaboration_remote_backend.go) 通过，[savedFactory](../../internal/room/agent_assembly.go) 创建的离线实例缺少代理，仍返回 `codex.ErrPending`。后续需要让结清路径核对可信的原操作回执，同时保留设备不符、回执缺失时的拒绝。
 
 **宿主隔离。** 另用临时探针在开启 `-execute` 的 Worker 进程内及其子进程尝试读取模拟 Server 数据、平台凭据、受管副本与指向副本的软链接。外层 macOS 沙箱拒绝读取，设备 CA 可读，未继承测试 Server 变量。原生 Codex 0.178.0 预检仍失败，名额为零。独立诊断确认 `thread/start` 加载 AGENTS.md 时，文件系统助手再次调用 `sandbox-exec`，返回 `sandbox_apply: Operation not permitted`（退出码 71，RPC -32603）。尚未证明隔离下能完成真实回合。下一步可用独立系统账号保留 Codex 自身沙箱复验。
 

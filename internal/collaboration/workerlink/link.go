@@ -13,15 +13,32 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/go-aie/teamx/agent"
 )
 
-const Prefix = "/v1/worker/"
-const Protocol = 2
+const Prefix = "/v1/collaboration/workers/"
+const Protocol = 1
 const MaxWorkers = 31
 const Inspect = "inspect-runtime/v1"
+
+// ValidOrigin also guards the address embedded in the copyable connect
+// command. Plain HTTP must never depend on DNS resolution or a proxy.
+func ValidOrigin(origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Hostname() == "" || origin != u.Scheme+"://"+u.Host || strings.ContainsAny(u.Host, "$;&|`'()<>") {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	addr, err := netip.ParseAddr(u.Hostname())
+	return u.Scheme == "http" && err == nil && addr.IsLoopback()
+}
 
 type Scope struct {
 	Account, Space, Repository string

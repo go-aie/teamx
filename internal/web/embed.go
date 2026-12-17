@@ -32,6 +32,7 @@ import "embed"
 //go:embed assets/features/collaboration-presentation.mjs
 //go:embed assets/features/collaboration-topology.mjs
 //go:embed assets/features/collaboration-viewer.mjs
+//go:embed assets/features/collaboration-workers.mjs
 //go:embed assets/features/collaboration.mjs
 //go:embed assets/features/composer-actions.mjs
 //go:embed assets/features/computer-settings.mjs
@@ -98,7 +99,6 @@ import "embed"
 //go:embed assets/features/scion-workspace.mjs
 //go:embed assets/features/settings.mjs
 //go:embed assets/features/user-menu.mjs
-//go:embed assets/features/worker-settings.mjs
 //go:embed assets/features/workspace-selector.mjs
 //go:embed assets/features/workspace.mjs
 //go:embed assets/icons.mjs

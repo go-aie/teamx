@@ -20,7 +20,9 @@ export function createWorkerSettings({env, runtime, roomsUI, formatDate}) {
     expanded.clear(); busy(false);
     generation++; clearTimeout(timer); pending = null; accounts = [];
     $("worker-setup").hidden = $("worker-pair").hidden = true;
-    $("worker-add").hidden = false;
+    $("worker-add").hidden = !state.workerManagement;
+    $("worker-disabled").hidden = state.workerManagement;
+    $("worker-local").hidden = true;
     for (const key of ["list","code","scope","host","fingerprint","platform","projects","feedback"]) $("worker-"+key).textContent = "";
     $("worker-project").value = "";
   }
@@ -28,6 +30,7 @@ export function createWorkerSettings({env, runtime, roomsUI, formatDate}) {
   function render({devices, pending:pair, origin}) {
     if (pending && !pair) feedback(devices.some(d=>d.ID===pending.Device) ? "设备已绑定。" : "申请已结束。如需配对，请重新添加设备。");
     pending = pair;
+    $("worker-local").hidden = !origin?.startsWith("http://");
     $("worker-pair").hidden = !pair;
     if (pair) $("worker-setup").hidden = true;
     $("worker-add").hidden = !!pair || !$("worker-setup").hidden;
@@ -136,11 +139,12 @@ export function createWorkerSettings({env, runtime, roomsUI, formatDate}) {
   }
 
   async function load(change,project) {
+    if (!state.workerManagement) return;
     const g = ++generation;
     clearTimeout(timer);
     if (change) { busy(true); feedback("正在处理…"); }
     try {
-      const data = await request("/v1/workers", change && {...identity(),...change}, undefined, 55000);
+      const data = await request("/v1/collaboration/workers", change && {...identity(),...change}, undefined, 55000);
       if (g!==generation) return;
       if (change) feedback(({revoke:"已解除绑定。请在原设备确认进程已退出，并核对未结清任务。",
         pause:"已暂停新派工，已绑定的任务继续执行。",resume:"已恢复派工。",renew:"已按原范围续期。",rename:"设备已重命名。"})[change.action] || "");

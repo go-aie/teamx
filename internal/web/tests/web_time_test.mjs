@@ -252,6 +252,7 @@ test("task forms and pickers show only a differing zone and follow global change
 test("single-Room settings carry full identity and unavailable zones show an explicit error", async () => {
   const api=fixture(false),ui=await launch(api);await ui.el("open-general-settings").emit("click");
   assert.equal(ui.el("general-settings").hidden,false);assert.equal(ui.el("platforms-list-view").hidden,true);
+  assert.equal(ui.el("profile-workers").hidden,true);
   await saveZone(ui,"UTC");const save=api.calls.find(c=>c.path==="/v1/settings/save").body;
   assert.equal(save.room_id,"A");assert.equal(save.room_instance,"instance-A");assert.equal(save.service_epoch,"room-A");
   api.settings={...api.settings,time_zone:null,settings_version:3};await ui.refresh();
@@ -281,6 +282,12 @@ test("settings categories isolate panels and preserve both time-zone and connect
   assert.equal(ui.el("settings-tab-platforms").attributes["aria-selected"],"true");
   assert.equal(ui.el("general-settings").hidden,true);assert.equal(ui.el("platform-settings").hidden,false);
   await ui.el("settings-tab-platforms").emit("keydown",{key:"ArrowDown"});
+  assert.equal(ui.el("settings-tab-workers").attributes["aria-selected"],"true");
+  assert.equal(ui.el("worker-disabled").hidden,false);
+  assert.equal(ui.el("worker-add").hidden,true);
+  await ui.clock.advance(6000);
+  assert.equal(api.calls.some(c=>c.path==="/v1/collaboration/workers"),false);
+  await ui.el("settings-tab-workers").emit("keydown",{key:"ArrowDown"});
   assert.equal(ui.el("settings-tab-computer").attributes["aria-selected"],"true");
   assert.equal(ui.el("computer-settings").hidden,false);
   await ui.el("settings-tab-computer").emit("keydown",{key:"ArrowDown"});
@@ -329,6 +336,7 @@ test("settings navigation blocks changes during a save and adapts to narrow or s
   ui.window.innerWidth=390;await ui.window.emit("resize");assert.equal(ui.el("settings-navigation").attributes["aria-orientation"],"horizontal");
   assert.equal(ui.el("platform-settings").hidden,false);
   const single=await launch(fixture(false));await single.el("open-general-settings").emit("click");
+  assert.equal(single.el("settings-tab-workers").hidden,true);
   assert.equal(single.el("settings-tab-platforms").hidden,true);assert.equal(single.el("general-settings").hidden,false);
   await single.el("settings-tab-general").emit("keydown",{key:"End"});
   assert.equal(single.el("access-settings").hidden,false);assert.equal(single.el("settings-tab-security").attributes["aria-selected"],"true");
@@ -450,7 +458,7 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
   let pending=pair, devices=[];
   api.hook=(path,body)=>{
     if(path==="/v1/ui") return {...api.settings,managed:true,worker_management:true};
-    if(path!=="/v1/workers") return;
+    if(path!=="/v1/collaboration/workers") return;
     if(body) {
       pending=null;
       devices=[{ID:"fingerprint",Host:"owner@laptop",Scope:pair.Scope,Expires:pair.Expires,RenewUntil:"2026-11-09T16:00:00Z",LastSync:"2026-11-08T16:00:00Z",Online:true,Authorized:true,Ready:false}];
@@ -461,6 +469,7 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
   const ui=await launch(api);
   await ui.el("open-settings").emit("click");
   await ui.el("settings-tab-workers").emit("click"); await settle();
+  assert.equal(ui.el("worker-disabled").hidden,true);
   assert.equal(ui.el("worker-code").textContent,"temporary");
   assert.equal(ui.el("worker-command").textContent,"teamx-worker connect https://worker.example");
   pending={...pair,Code:"",Device:"fingerprint",Hello:{Host:"owner@laptop"}};
@@ -482,7 +491,7 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
   assert.equal(renewal[0].body.expires,reviewed);
   await ui.clock.advance(6000);
   await ui.el("settings-tab-general").emit("click");
-  const requests=()=>api.calls.filter(c=>c.path==="/v1/workers");
+  const requests=()=>api.calls.filter(c=>c.path==="/v1/collaboration/workers");
   const count=requests().length;
   await ui.clock.advance(6000);
   assert.equal(requests().length,count);

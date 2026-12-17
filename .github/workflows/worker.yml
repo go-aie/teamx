@@ -7,7 +7,7 @@ on:
       - 'scripts/package-worker.mjs'
       - 'scripts/worker-w3*'
       - 'cmd/teamx-worker/**'
-      - 'internal/workerlink/**'
+      - 'internal/collaboration/workerlink/**'
       - 'builtin/agents/codex/**'
       - 'go.mod'
       - 'go.sum'

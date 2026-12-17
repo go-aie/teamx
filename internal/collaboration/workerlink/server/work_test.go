@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/agent"
-	link "github.com/go-aie/teamx/internal/workerlink"
+	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 )
 
 func executing(t *testing.T, limit int, exec link.Executor) (*Proxy, *link.Connector) {

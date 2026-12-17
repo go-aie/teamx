@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/go-aie/teamx/internal/collaboration/workerlink"
 )
 
 func TestBrowserFixtureSpaceRouting(t *testing.T) {
@@ -104,6 +106,12 @@ func browserTestServer(t *testing.T, owner http.Handler, handlers ...http.Handle
 	// subsequent requests with /s/<id>/. These service/manager fixtures do not
 	// run a spaceServer, so route their single registered Space at this boundary.
 	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, workerlink.Prefix) {
+			if m, ok := owner.(*roomManager); ok && m.workers != nil {
+				(&spaceServer{access: access, workerRouter: m.workers.router}).serveWorker(w, r)
+				return
+			}
+		}
 		if strings.HasPrefix(r.URL.Path, "/s/") {
 			id, suffix, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/s/"), "/")
 			if !ok || id != access.space.SpaceID {

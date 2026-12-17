@@ -183,9 +183,9 @@ curl -fsS https://assistant.example.com/v1/access/method
 
 ### 可选的私有远程 Worker
 
-多用户服务可为每个用户的私有 Space 启用远程 Codex。给 TeamX 服务进程配置 `TEAMX_WORKER_ADDR=127.0.0.1:9443`（示例端口）、`TEAMX_WORKER_CERT` 和 `TEAMX_WORKER_KEY`，后两项指向服务账号可读的证书和私钥文件。首次启用后重启服务。保留 Linux 服务端的 SRT 隔离，同机 Codex 和个人版设备白名单不适用于多用户部署。
+私有 Worker 复用 TeamX 主站的 HTTPS 地址、证书和反向代理。无需为设备开放额外端口或分发站点私钥。保留 Linux 服务端的 SRT 隔离，同机 Codex 和个人版设备白名单不适用于多用户部署。
 
-在上面的站点中，为 `/v1/worker/*` 单独配置 HTTPS 反向代理，转发到该监听端口，保留完整路径、`Authorization` 和 `X-Worker-Session`。代理须信任上游证书并校验匹配的主机名，允许长轮询，禁止记录凭据和请求体。若设备使用独立域名，设置 `TEAMX_WORKER_ORIGIN` 为设备可达的 HTTPS 源地址。
+确保站点代理将 `/v1/collaboration/workers/` 下的请求转发到 TeamX 主服务，保留路径、原始 `Host`、`Authorization` 和 `X-Worker-Session`。由受信代理设置 `X-Forwarded-Proto: https`，允许长轮询，禁止记录凭据和请求体。切换时移除旧 Worker 专用转发规则，同步构建并更新 Server 和 Worker。
 
 用户在所属 Space [添加设备并选择远程执行](scion.zh.md#添加私有-worker)。用不同账号核对同仓库的设备清单各自独立。升级时保留各 Space 的授权、协作记录和 Worker 私有目录。原设备离线或授权失效时，先由发起人核对原绑定和未决操作。
 

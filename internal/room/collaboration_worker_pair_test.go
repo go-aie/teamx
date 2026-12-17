@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	link "github.com/go-aie/teamx/internal/workerlink"
+	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 )
 
 func TestWorkerPairing(t *testing.T) {
@@ -155,7 +155,12 @@ func TestWorkerPairing(t *testing.T) {
 	}
 
 	m.workers = restored
-	ts := httptest.NewTLSServer(r)
+	// Reconnect through the same local HTTP origin as the web application.
+	main := &spaceServer{access: a, workerRouter: r}
+	ts := httptest.NewUnstartedServer(main)
+	a.internal = "http://" + ts.Listener.Addr().String()
+	a.public, r.origin = a.internal, a.internal
+	ts.Start()
 	defer ts.Close()
 	stop := connectControlled(t, ts, restored.get(q.Device), key, s.Scope, 1)
 	defer stop()

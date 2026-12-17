@@ -20,3 +20,16 @@ func TestDeviceRejectsDuplicateAndExcessTurns(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkerOrigin(t *testing.T) {
+	for _, origin := range []string{"https://teamx.example", "https://teamx.example:8080", "http://127.0.0.1:8088", "http://[::1]:8088"} {
+		if !ValidOrigin(origin) {
+			t.Fatal("rejected", origin)
+		}
+	}
+	for _, origin := range []string{"http://localhost:8088", "http://192.168.1.5", "http://127.0.0.1.example", "http://0.0.0.0", "http://127.0.0.1@external", "https://teamx.example/", "https://teamx.example?q", "https://teamx.example#fragment", "https://teamx.example;id"} {
+		if ValidOrigin(origin) {
+			t.Fatal("accepted", origin)
+		}
+	}
+}

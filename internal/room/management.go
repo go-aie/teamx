@@ -811,10 +811,6 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.serveEnvironment(w, r)
 		return
 	}
-	if r.URL.Path == "/v1/workers" {
-		m.serveWorkers(w, r)
-		return
-	}
 	if r.URL.Path == "/v1/ui" && r.Method == http.MethodGet {
 		// Bootstrap remains available with an empty catalog and during switching.
 		_ = json.NewEncoder(w).Encode(struct {
@@ -828,7 +824,7 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			settingsView
 			PlatformGuidance []platforms.GuidanceView `json:"platform_guidance"`
 			Storage          *storagePaths            `json:"storage,omitempty"`
-		}{m.workers != nil, true, requestResetID(r), requestSpaceID(r), requestInstallationID(r), m.epoch, requestOperatorDisplayName(r), m.settings.snapshot().settingsView, m.platformGuidanceSnapshot(), m.settings.storagePaths(m.store.dir)})
+		}{m.workerManagement(r), true, requestResetID(r), requestSpaceID(r), requestInstallationID(r), m.epoch, requestOperatorDisplayName(r), m.settings.snapshot().settingsView, m.platformGuidanceSnapshot(), m.settings.storagePaths(m.store.dir)})
 		return
 	}
 	if r.URL.Path == "/v1/settings" || r.URL.Path == "/v1/settings/save" {

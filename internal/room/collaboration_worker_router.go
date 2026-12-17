@@ -2,11 +2,9 @@ package room
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	link "github.com/go-aie/teamx/internal/workerlink"
-	"github.com/go-aie/teamx/internal/workerlink/server"
+	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
+	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
 )
 
 // Reservations include offline Spaces and revoked grants. Only a live Space
@@ -43,51 +41,50 @@ type spaceWorkers struct {
 	drained  chan struct{}
 }
 
-func (s *spaceServer) serveWorkers(records []SpaceRecord) (func(), error) {
-	addr := os.Getenv("TEAMX_WORKER_ADDR")
-	if addr == "" {
-		return func() {}, nil
+func (s *spaceServer) initWorkers(records []SpaceRecord) error {
+	a := s.access.authority()
+	// Only a personal deployment may accept local cleartext connections.
+	if a.activeMode != accessProxy && !personalCodex(a) {
+		return nil
 	}
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil || host != "127.0.0.1" {
-		return nil, ErrRequest
-	}
-	cert, err := tls.LoadX509KeyPair(os.Getenv("TEAMX_WORKER_CERT"), os.Getenv("TEAMX_WORKER_KEY"))
-	if err != nil {
-		return nil, err
+	if !link.ValidOrigin(a.public) {
+		return errors.New("invalid TeamX Worker origin")
 	}
 	router, err := newWorkerRouter(records)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	router.origin = os.Getenv("TEAMX_WORKER_ORIGIN")
-	if router.origin != "" {
-		u, err := workspaceHTTPSURL(router.origin)
-		if err != nil || router.origin != "https://"+u.Host || strings.ContainsAny(u.Host, "$;&|`'()<>") {
-			return nil, errors.New("TEAMX_WORKER_ORIGIN must be an HTTPS origin")
-		}
-	} else if !strings.HasPrefix(s.access.authority().public, "https://") {
-		router.origin = "https://" + addr
-	}
-	if personalCodex(s.access) {
-		router.legacySpace = s.access.space.SpaceID
+	router.origin = a.public
+	if personalCodex(a) {
+		router.legacySpace = a.space.SpaceID
 		router.allow, router.repo = os.Getenv("TEAMX_WORKER_ALLOW"), os.Getenv("TEAMX_WORKER_REPO")
 		if router.allow != "" && router.repo == "" {
-			return nil, ErrRequest
+			return ErrRequest
 		}
 	}
-	l, err := net.Listen("tcp", addr)
-	if err != nil {
-		return nil, err
-	}
-	srv := &http.Server{
-		Handler: router, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 30 * time.Second,
-		WriteTimeout: 45 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192,
-		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}},
-	}
 	s.workerRouter = router
-	go func() { _ = srv.ServeTLS(l, "", "") }()
-	return func() { _ = srv.Close() }, nil
+	return nil
+}
+
+// Device requests use the canonical service origin and their own credentials.
+// Never use a browser's selected Space, cookies or an Agent endpoint alias.
+func (s *spaceServer) serveWorker(out http.ResponseWriter, req *http.Request) {
+	r := s.workerRouter
+	origin, ok := s.access.requestOrigin(req)
+	if r == nil || !ok || origin != r.origin || req.Header.Get("Origin") != "" || req.Header.Get("Cookie") != "" {
+		accessError(out, http.StatusForbidden, "invalid_origin")
+		return
+	}
+	if req.Method != http.MethodPost {
+		out.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	// Only Worker transfers need longer deadlines than the normal web API.
+	controller := http.NewResponseController(out)
+	now := time.Now()
+	_ = controller.SetReadDeadline(now.Add(30 * time.Second))
+	_ = controller.SetWriteDeadline(now.Add(45 * time.Second))
+	r.serveDevice(out, req)
 }
 
 func validWorkerID(id string) bool {
@@ -333,7 +330,7 @@ func (w *spaceWorkers) checkMarker(id string, p *remoteWorker) bool {
 	return true
 }
 
-func (r *workerRouter) ServeHTTP(out http.ResponseWriter, req *http.Request) {
+func (r *workerRouter) serveDevice(out http.ResponseWriter, req *http.Request) {
 	if req.URL.Path == link.Prefix+"pair" {
 		r.servePair(out, req)
 		return
@@ -360,7 +357,7 @@ func (r *workerRouter) ServeHTTP(out http.ResponseWriter, req *http.Request) {
 	defer cancel()
 	stop := context.AfterFunc(w.ctx, cancel)
 	defer stop()
-	p.ServeHTTP(out, req.WithContext(ctx))
+	p.ServeDevice(out, req.WithContext(ctx))
 }
 
 func (w *spaceWorkers) detach(ctx context.Context) error {

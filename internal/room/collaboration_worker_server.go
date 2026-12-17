@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-aie/teamx/internal/workerlink"
-	"github.com/go-aie/teamx/internal/workerlink/server"
+	"github.com/go-aie/teamx/internal/collaboration/workerlink"
+	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
 )
 
 // A separate loopback listener keeps device authentication out of browser

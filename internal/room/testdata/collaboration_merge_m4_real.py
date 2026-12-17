@@ -179,7 +179,7 @@ def run(g):
     def browser(phase, operation=None):
         if operation is not None:
             save(phase + '-operation.json', operation)
-        p = subprocess.run(['node', 'testdata/collaboration_merge_m4_browser.cjs', str(out / 'scenario.json'), g['base'], phase], capture_output=True, timeout=240)
+        p = subprocess.run(['node', 'testdata/collaboration_merge_m4_browser.cjs', str(out / 'scenario.json'), q.get('gateway') or g['base'], phase], capture_output=True, timeout=240)
         (out / (phase + '-browser.log')).write_bytes(p.stdout + p.stderr)
         assert p.returncode == 0, 'M4 browser failed: ' + phase
 

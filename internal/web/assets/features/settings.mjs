@@ -1,4 +1,4 @@
-import { createWorkerSettings } from "./worker-settings.mjs";
+import { createWorkerSettings } from "./collaboration-workers.mjs";
 import { createModels } from "./models.mjs";
 import { createAccessSettings } from "./access-settings.mjs";
 import { createComputerSettings } from "./computer-settings.mjs";
@@ -16,7 +16,7 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
   const computer = createComputerSettings({env, runtime, onLocalChange:models.refreshComputer});
   const workers = createWorkerSettings({env,runtime,roomsUI,formatDate});
   const settingsTabs = ["general", "models", "platforms", "workers", "computer", "security"];
-  const availableSettingsTabs = () => (state.managed ? settingsTabs : ["general", "computer", "security"]).filter(tab=>tab!=="workers" || state.workerManagement).filter(tab=>!state.deploymentManaged || tab!=="security" && tab!=="computer");
+  const availableSettingsTabs = () => (state.managed ? settingsTabs : ["general", "computer", "security"]).filter(tab=>!state.deploymentManaged || tab!=="security" && tab!=="computer");
   const systemTime = createSystemTime();
 
   const timeInputs = new Map(["onboarding-backfill-start", "policy-expires"].map(id => [id, createTimeInput(systemTime)]));
@@ -116,8 +116,7 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
     $("platform-settings").hidden = settingsTab !== "platforms";
     $("access-settings").hidden = settingsTab !== "security";
     $("workers-settings").hidden = settingsTab !== "workers";
-    $("profile-workers").hidden = !state.workerManagement;
-    $("settings-tab-workers").hidden = !state.workerManagement;
+    $("profile-workers").hidden = $("settings-tab-workers").hidden = !state.managed;
     $("computer-settings").hidden = settingsTab !== "computer";
     $("settings-tab-models").hidden = !state.managed;
     $("settings-tab-platforms").hidden = !state.managed;

@@ -65,4 +65,4 @@ python3 scripts/worker-w3b2.py "$SSH_HOST" "$LINUX_OUTPUT" "$GATEWAY" "$DEVICE_D
 
 **W3b.2 指定组合通过。** 仅覆盖 Linux amd64 个人 Server、Mac arm64 Worker、上述模型和版本、单设备单实例严格交付。前两轮异常仍保留，不能由一次通过推导成功率。多设备、分发包、其他平台及 W3b.1 同账号宿主隔离保持原验收边界。
 
-Mac 的远程启动及受管交付定向测试、`internal/workerlink/...`、`cmd/teamx-worker` 测试通过。三轮测试 Issue 已清理，服务与设备进程均退出，Scion 夹具子进程及 PostgreSQL 已停。目标域名临时路由已撤回，逐项核对 Caddy 生效配置与验收前一致，首页返回原有 303。桥接、临时监听、回滚定时器及隔离账号服务已停止，双端临时目录和凭据已清理。Mac、Linux 日常服务均未升级，Linux 日常服务保持原 PID。
+Mac 的远程启动及受管交付定向测试、`internal/collaboration/workerlink/...`、`cmd/teamx-worker` 测试通过。三轮测试 Issue 已清理，服务与设备进程均退出，Scion 夹具子进程及 PostgreSQL 已停。目标域名临时路由已撤回，逐项核对 Caddy 生效配置与验收前一致，首页返回原有 303。桥接、临时监听、回滚定时器及隔离账号服务已停止，双端临时目录和凭据已清理。Mac、Linux 日常服务均未升级，Linux 日常服务保持原 PID。

@@ -18,7 +18,7 @@ must(selection === 'all' || targets.includes(selection), 'Expected all, matrix o
 const commit = run('git', ['rev-parse', 'HEAD']).trim();
 const dirty = !!run('git', ['status', '--porcelain']).trim();
 const version = 'dev-' + commit.slice(0, 12) + (dirty ? '-dirty' : '');
-const protocol = Number(fs.readFileSync('internal/workerlink/link.go', 'utf8').match(/^const Protocol = (\d+)$/m)?.[1]);
+const protocol = Number(fs.readFileSync('internal/collaboration/workerlink/link.go', 'utf8').match(/^const Protocol = (\d+)$/m)?.[1]);
 must(protocol > 0, 'Missing Worker protocol');
 const dest = p.resolve(output);
 fs.mkdirSync(dest, { recursive: true });
@@ -27,7 +27,7 @@ for (const target of selection === 'all' ? targets : [selection]) {
   const env = { ...process.env, GOOS, GOARCH, CGO_ENABLED: '0', GOWORK: 'off' };
   const pkg = './cmd/teamx-worker';
   const deps = run('go', ['list', '-deps', pkg], { env });
-  must(!/^github\.com\/go-aie\/teamx\/(internal\/(room|web|app|platform|agent\/dsh|workerlink\/server)|builtin\/(platforms|agents\/dsh))(\/|$)/m.test(deps), 'Server dependency in ' + target);
+  must(!/^github\.com\/go-aie\/teamx\/(internal\/(room|web|app|platform|agent\/dsh|collaboration\/workerlink\/server)|builtin\/(platforms|agents\/dsh))(\/|$)/m.test(deps), 'Server dependency in ' + target);
   const stem = 'teamx-worker-' + target;
   const windows = GOOS === 'windows';
   const name = stem + (windows ? '.zip' : '.tar.gz');
@@ -44,7 +44,7 @@ for (const target of selection === 'all' ? targets : [selection]) {
     fs.writeFileSync(p.join(dir, 'README.txt'), [
       'TeamX Worker ' + version + ' / ' + target + ' / protocol ' + protocol + ' only',
       'Acceptance candidate. No verified combinations for this archive.', execution,
-      'Run teamx-worker version or teamx-worker connect https://HOST -h for pairing options.',
+      'Use the connect command from TeamX Settings > Collaboration. Use HTTPS across machines or HTTP on a personal server\'s numeric loopback address.',
       ...(codex ? ['Set TEAMX_CODEX_BINARY (native executable) and TEAMX_CODEX_AUTH (local ChatGPT auth.json) to absolute paths.',
         'Keep codex-code-mode-host beside codex from the same package. Run ./teamx-worker doctor before pairing. Use a fresh private -state directory. Never send credentials to the server.'] : []),
       ...(GOOS === 'linux' ? ['Run as a non-root user with working bubblewrap and user namespaces. Keep the native package layout. Only -max-workers 1 is supported.'] : []),

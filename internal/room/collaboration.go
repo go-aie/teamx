@@ -561,6 +561,10 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 }
 
 func (m *roomManager) serveCollaboration(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/v1/collaboration/workers" {
+		m.serveWorkers(w, r)
+		return
+	}
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return

@@ -14,8 +14,8 @@ import (
 
 	"github.com/go-aie/teamx/builtin/agents/codex"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
-	link "github.com/go-aie/teamx/internal/workerlink"
-	"github.com/go-aie/teamx/internal/workerlink/server"
+	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
+	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
 )
 
 // One short-lived application per Space. Only the final grant survives
@@ -48,7 +48,7 @@ func (r *workerRouter) servePair(out http.ResponseWriter, req *http.Request) {
 	var q link.PairRequest
 	dec := json.NewDecoder(http.MaxBytesReader(out, req.Body, 4096))
 	dec.DisallowUnknownFields()
-	if req.TLS == nil || req.Method != "POST" || dec.Decode(&q) != nil || dec.Decode(new(any)) != io.EOF {
+	if dec.Decode(&q) != nil || dec.Decode(new(any)) != io.EOF {
 		out.WriteHeader(400)
 		return
 	}
@@ -146,9 +146,23 @@ type workerRequest struct {
 	Project         string    `json:"project"`
 }
 
+// LAN browser sessions must not carry device fingerprints or pairing codes
+// over the network. The local user can still manage grants via loopback.
+func (m *roomManager) workerManagement(req *http.Request) bool {
+	if m.workers == nil {
+		return false
+	}
+	a := m.workers.access.authority()
+	if a.activeMode != accessLAN {
+		return true
+	}
+	origin, ok := a.requestOrigin(req)
+	return ok && a.localOrigin(origin)
+}
+
 func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 	w := m.workers
-	if w == nil {
+	if !m.workerManagement(r) {
 		http.NotFound(out, r)
 		return
 	}

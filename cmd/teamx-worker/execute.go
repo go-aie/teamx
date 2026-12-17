@@ -12,8 +12,8 @@ import (
 
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/builtin/agents/codex"
+	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/persistence"
-	link "github.com/go-aie/teamx/internal/workerlink"
 )
 
 type deviceTurn struct {

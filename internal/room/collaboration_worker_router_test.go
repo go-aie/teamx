@@ -7,13 +7,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	link "github.com/go-aie/teamx/internal/workerlink"
-	"github.com/go-aie/teamx/internal/workerlink/server"
+	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
+	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
 )
 
 func workerTestAccess(dir string, s link.Scope) *serverAccess {
@@ -28,15 +29,21 @@ func TestPrivateWorkerRouting(t *testing.T) {
 	var expires time.Time
 	for round := range 2 {
 		s := hostedFixture(t, home)
-		router, err := newWorkerRouter(s.directory.Spaces)
-		if err != nil {
+		s.access.proxies[netip.MustParseAddr("127.0.0.1")] = true
+		if err := s.initWorkers(s.directory.Spaces); err != nil {
 			t.Fatal(err)
 		}
-		s.workerRouter = router
 		for _, record := range append([]SpaceRecord(nil), s.directory.Spaces...) {
 			s.start(record, nil, spaceAddress("127.0.0.1:8088"))
 		}
-		ts := httptest.NewTLSServer(router)
+		// Terminate TLS at the trusted proxy and pass the canonical Host to
+		// the main handler. Device authentication must work without a cookie.
+		ts := httptest.NewTLSServer(http.HandlerFunc(func(out http.ResponseWriter, req *http.Request) {
+			req.TLS = nil
+			req.Host = "teamx.example"
+			req.Header.Set("X-Forwarded-Proto", "https")
+			s.ServeHTTP(out, req)
+		}))
 		t.Cleanup(ts.Close)
 		cookies := map[string]*http.Cookie{}
 		login := func(account string) (*spaceWorkers, userSubject, link.Scope) {
@@ -74,9 +81,9 @@ func TestPrivateWorkerRouting(t *testing.T) {
 		if a.get(idB) != nil || b.get(idA) != nil || a.get(idA) == nil || b.get(idB) == nil || !expires.Equal(a.get(idA).Status().Expires) {
 			t.Fatal("incorrect restored grant")
 		}
-		path := spaceRoute(sb.Space) + "/v1/workers"
+		path := spaceRoute(sb.Space) + "/v1/collaboration/workers"
 		list := hostedRequest(s, path, nil, cookies["bob"], "")
-		if list.Code != 200 || !bytes.Contains(list.Body.Bytes(), []byte(idB)) || bytes.Contains(list.Body.Bytes(), []byte(idA)) || hostedRequest(s, spaceRoute(sa.Space)+"/v1/workers", nil, cookies["bob"], "").Code == 200 {
+		if list.Code != 200 || !bytes.Contains(list.Body.Bytes(), []byte(idB)) || bytes.Contains(list.Body.Bytes(), []byte(idA)) || hostedRequest(s, spaceRoute(sa.Space)+"/v1/collaboration/workers", nil, cookies["bob"], "").Code == 200 {
 			t.Fatal("private list", list.Code)
 		}
 		q := workerRequest{ServiceInfo: ServiceInfo{ServiceEpoch: waitSpaceState(t, s, sb.Space, "ready").manager.epoch}, Caller: Caller{Kind: "human", ID: bob.UserID}, Device: idA, Action: "rename", Name: "Studio"}
@@ -197,4 +204,53 @@ func TestWorkerLegacyGrantRecovery(t *testing.T) {
 	if _, err := newWorkerRouter([]SpaceRecord{second}); !errors.Is(err, ErrIdentity) {
 		t.Fatal("mismatched owner accepted", err)
 	}
+}
+
+func TestWorkerMainOrigin(t *testing.T) {
+	const local = "http://127.0.0.1:8088"
+	a := &serverAccess{internal: local, public: local, activeMode: accessLAN, lanHosts: []string{"192.168.1.5"}, proxies: map[netip.Addr]bool{}}
+	s := &spaceServer{access: a}
+	if err := s.initWorkers(nil); err != nil {
+		t.Fatal(err)
+	}
+	m := &roomManager{workers: &spaceWorkers{access: a}}
+	check := func(host, peer, forwarded string, want int) {
+		t.Helper()
+		req := httptest.NewRequest("POST", "http://"+host+link.Prefix+"connect", nil)
+		req.RemoteAddr = peer + ":1234"
+		if forwarded != "" {
+			req.Header.Set("X-Forwarded-Proto", forwarded)
+		}
+		if a.activeMode == accessLAN && m.workerManagement(req) != (want == 401) {
+			t.Fatal("LAN device management", host, peer)
+		}
+		out := httptest.NewRecorder()
+		s.ServeHTTP(out, req)
+		// An admitted transport must still present a valid device credential.
+		if out.Code != want {
+			t.Fatalf("%s %s %s: %d, want %d", host, peer, forwarded, out.Code, want)
+		}
+	}
+	check("127.0.0.1:8088", "127.0.0.1", "", 401)
+	check("127.0.0.1:8088", "192.168.1.6", "", 403)
+	check("192.168.1.5:8088", "192.168.1.6", "", 403)
+	a.activeMode, a.public = accessProxy, "https://teamx.example"
+	a.proxies[netip.MustParseAddr("127.0.0.1")] = true
+	if err := s.initWorkers(nil); err != nil {
+		t.Fatal(err)
+	}
+	check("teamx.example", "127.0.0.1", "https", 401)
+	for name, value := range map[string]string{"Origin": a.public, "Cookie": "session=browser"} {
+		req := httptest.NewRequest("POST", a.public+link.Prefix+"pair", nil)
+		req.Header.Set(name, value)
+		out := httptest.NewRecorder()
+		s.ServeHTTP(out, req)
+		if out.Code != http.StatusForbidden {
+			t.Fatalf("device pairing accepted browser header %s: %d", name, out.Code)
+		}
+	}
+	check("teamx.example", "192.168.1.6", "https", 403)
+	check("wrong.example", "127.0.0.1", "https", 403)
+	check("teamx.example", "127.0.0.1", "", 403)
+	check("127.0.0.1:8088", "127.0.0.1", "", 403)
 }

@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/persistence"
-	"github.com/go-aie/teamx/internal/workerlink"
 )
 
 const GrantDuration = 24 * time.Hour
@@ -316,7 +316,17 @@ func (p *Proxy) Status() Status {
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.TLS == nil || r.Method != "POST" || !strings.HasPrefix(r.URL.Path, workerlink.Prefix) {
+	if r.TLS == nil {
+		http.NotFound(w, r)
+		return
+	}
+	p.ServeDevice(w, r)
+}
+
+// ServeDevice is called after the main server validates the transport and
+// origin. Standalone listeners use ServeHTTP, which requires direct TLS.
+func (p *Proxy) ServeDevice(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" || !strings.HasPrefix(r.URL.Path, workerlink.Prefix) {
 		w.WriteHeader(404)
 		return
 	}

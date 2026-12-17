@@ -19,7 +19,7 @@ node scripts/package-worker.mjs "$target" "$out"
 cp "$out/teamx-worker-$target.tar.gz" "$out/teamx-worker-$target.tar.gz.sha256" "$kit/"
 cp scripts/worker-w3b2.py "$kit/"
 export GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 GOWORK=off
-for pkg in builtin/agents/codex internal/workerlink cmd/teamx-worker; do
+for pkg in builtin/agents/codex internal/collaboration/workerlink cmd/teamx-worker; do
   go test -trimpath -c -o "$kit/${pkg##*/}.test" "./$pkg"
 done
 cp scripts/worker-w3c-check.sh "$kit/check.sh"

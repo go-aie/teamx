@@ -7,7 +7,7 @@
 使用 macOS arm64、支持 `-addext` 的 OpenSSL、Python 3、系统 sandbox-exec 和 [W1b](collaboration-external-worker-w1b.zh.md) 批准的本机 Codex 0.178.0 与 ChatGPT 登录文件。两条环境变量只供设备侧读取。正常输出中旧连接被替换、撤权和撤权后重试各有一次预期拒绝。
 
 ```sh
-go test -race -count=3 ./internal/workerlink/...
+go test -race -count=3 ./internal/collaboration/workerlink/...
 go test ./internal/architecture ./cmd/teamx-worker ./builtin/agents/codex
 sh scripts/worker-w3a.sh
 

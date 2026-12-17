@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/authn"
+	"github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/web"
 )
@@ -272,6 +273,10 @@ func openSpaceServer(ctx context.Context, initial *SpaceRuntime, assembly spaceR
 func spaceRoute(id string) string { return "/s/" + id }
 
 func (s *spaceServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, workerlink.Prefix) {
+		s.serveWorker(w, r)
+		return
+	}
 	id := s.access.space.SpaceID // immutable
 	if s.access.users != nil {
 		if subject, ok := s.access.browserSubject(r); ok {
@@ -577,11 +582,9 @@ func (s *spaceServer) Serve(ctx context.Context, listener net.Listener, ready fu
 	s.mu.Lock()
 	records := append([]SpaceRecord{}, s.directory.Spaces...)
 	s.mu.Unlock()
-	stopWorkers, workerErr := s.serveWorkers(records)
-	if workerErr != nil {
+	if workerErr := s.initWorkers(records); workerErr != nil {
 		return errors.Join(workerErr, s.closeWithTimeout())
 	}
-	defer stopWorkers()
 	for _, record := range records {
 		if record.resetting() {
 			if record.ID == s.access.space.SpaceID {
