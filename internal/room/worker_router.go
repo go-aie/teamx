@@ -324,7 +324,7 @@ func (w *spaceWorkers) hosts() map[string]string {
 func (w *spaceWorkers) checkMarker(id string, p *remoteWorker) bool {
 	for _, name := range []string{"worker-revoke", "worker-revoke-" + id} {
 		if _, err := os.Lstat(filepath.Join(w.dir, name)); !errors.Is(err, os.ErrNotExist) {
-			if p.Status().Authorized {
+			if !p.Status().Revoked {
 				_ = p.Revoke()
 			}
 			return false

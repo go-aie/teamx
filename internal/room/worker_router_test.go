@@ -38,8 +38,10 @@ func TestPrivateWorkerRouting(t *testing.T) {
 		}
 		ts := httptest.NewTLSServer(router)
 		t.Cleanup(ts.Close)
+		cookies := map[string]*http.Cookie{}
 		login := func(account string) (*spaceWorkers, userSubject, link.Scope) {
 			cookie, subject, space := hostedLogin(t, s, account)
+			cookies[account] = cookie
 			if round == 0 {
 				waitSpaceState(t, s, space, "setup_required")
 				body := setupModelInput{RequestID: "worker-model", ExpectedVersion: 1, ModelParameters: modelTestEntry("worker-model").ModelParameters, APIKey: "fixture-key"}
@@ -71,6 +73,19 @@ func TestPrivateWorkerRouting(t *testing.T) {
 		}
 		if a.get(idB) != nil || b.get(idA) != nil || a.get(idA) == nil || b.get(idB) == nil || !expires.Equal(a.get(idA).Status().Expires) {
 			t.Fatal("incorrect restored grant")
+		}
+		path := spaceRoute(sb.Space) + "/v1/workers"
+		list := hostedRequest(s, path, nil, cookies["bob"], "")
+		if list.Code != 200 || !bytes.Contains(list.Body.Bytes(), []byte(idB)) || bytes.Contains(list.Body.Bytes(), []byte(idA)) || hostedRequest(s, spaceRoute(sa.Space)+"/v1/workers", nil, cookies["bob"], "").Code == 200 {
+			t.Fatal("private list", list.Code)
+		}
+		q := workerRequest{ServiceInfo: ServiceInfo{ServiceEpoch: waitSpaceState(t, s, sb.Space, "ready").manager.epoch}, Caller: Caller{Kind: "human", ID: bob.UserID}, Device: idA, Action: "rename", Name: "Studio"}
+		if hostedRequest(s, path, q, cookies["bob"], "").Code == 200 {
+			t.Fatal("cross-space rename")
+		}
+		q.Device = idB
+		if res := hostedRequest(s, path, q, cookies["bob"], ""); res.Code != 200 || b.get(idB).Status().Name != "Studio" {
+			t.Fatal("own rename", res.Code, res.Body.String())
 		}
 		if b.grant(bob, idA, sb) == nil || a.revoke(bob, idA) == nil || b.revoke(bob, idA) == nil || b.grant(bob, link.Fingerprint(rand.Text()), sa) == nil {
 			t.Fatal("cross-owner access")

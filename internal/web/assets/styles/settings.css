@@ -398,3 +398,7 @@
   .settings-navigation:has(#settings-tab-workers:not([hidden])) { overflow-x:auto; }
   .settings-navigation:has(#settings-tab-workers:not([hidden])) button { flex:none; white-space:nowrap; }
 }
+#worker-list article > div { margin-top:10px; }
+#worker-list button { margin:0 6px 6px 0; }
+#worker-list input { display:block; width:100%; min-width:0; margin-bottom:10px; }
+#worker-list code { user-select:all; }

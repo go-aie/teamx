@@ -72,7 +72,7 @@ func run(ctx context.Context, args []string) error {
 		args = []string{"connect", "https://host", "-h"}
 	}
 	if len(args) < 2 || args[0] != "connect" {
-		return errors.New("usage: teamx-worker version | doctor | connect https://host [-h] (enter the code from Settings → Worker 管理 when prompted, reconnect with the same command)")
+		return errors.New("usage: teamx-worker version | doctor | connect https://host [-h] (enter the code from 设置 → 协作 when prompted, reconnect with the same command)")
 	}
 	origin := args[1]
 	u, e := url.Parse(origin)
@@ -82,7 +82,7 @@ func run(ctx context.Context, args []string) error {
 	var scope workerlink.Scope
 	flags := flag.NewFlagSet("connect", flag.ContinueOnError)
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "teamx-worker version | doctor | connect https://host [options]\n首次连接时，在「设置 → Worker 管理」添加设备。按提示输入配对码，核对仓库和指纹后在网页确认。重连时使用原命令和私有目录。")
+		fmt.Fprintln(flags.Output(), "teamx-worker version | doctor | connect https://host [options]\n首次连接时，在「设置 → 协作」添加设备。按提示输入配对码，核对仓库和指纹后在网页确认。重连时使用原命令和私有目录。")
 		flags.PrintDefaults()
 	}
 	limit := flags.Int("max-workers", 1, "this device’s concurrent Codex assignments across all Rooms (1–31, multiple workers on Apple Silicon only)")

@@ -41,6 +41,11 @@ func TestRemoteStartupAndReservation(t *testing.T) {
 	var err error
 	m.mu.Lock()
 	m.workers = &spaceWorkers{devices: map[string]*remoteWorker{p.Status().Device: p}}
+	access := workerTestAccess(t.TempDir(), p.Status().Scope)
+	r, _ := newWorkerRouter(nil)
+	m.privateWorkers = m.workers
+	m.workers.access, m.workers.router = access, r
+	r.live[access.space.SpaceID] = m.workers
 	card.Devices = m.offeredDevices(card.Selection.Root)
 	err = m.saveCollaborationStartupLocked(card)
 	m.mu.Unlock()
@@ -73,6 +78,15 @@ func TestRemoteStartupAndReservation(t *testing.T) {
 		t.Fatal("automatic merge admitted")
 	}
 	q.SubtaskMergeMode = collaboration.SubtaskMergeLeadReview
+	if p.Rename("Studio") != nil || p.SetPaused(true, "") != nil {
+		t.Fatal("pause")
+	}
+	if _, err = m.controlCollaborationStartup(ctx, q, "startup-confirm"); err == nil {
+		t.Fatal("paused device accepted via old card")
+	}
+	if err = p.SetPaused(false, p.Status().Revision); err != nil {
+		t.Fatal(err)
+	}
 	v, err := m.controlCollaborationStartup(ctx, q, "startup-confirm")
 	if err != nil || v.(collaborationStartup).Status != "completed" {
 		t.Fatal("launch", err, v)
@@ -98,9 +112,18 @@ func TestRemoteStartupAndReservation(t *testing.T) {
 	if j.Assignments[0].Device != device || m.remoteAvailable(device, 1) != 0 {
 		t.Fatal("reservation not visible across Rooms")
 	}
+	if err = p.SetPaused(true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if devices := m.offeredDevices(card.Selection.Root); len(devices) != 1 || devices[0].Name != "Studio" || devices[0].Host != config.Collaboration.deviceHosts()[device] || !devices[0].Paused {
+		t.Fatal("rename changed binding or pause missing", devices)
+	}
 	// Simulate a crash after dispatch, before the Session cleared its operation.
 	a := j.Assignments[0]
 	op := rand.Text()
+	if !m.remoteFactoryFor(config.Collaboration, device).ready() {
+		t.Fatal("pause blocked original assignment")
+	}
 	if _, err = p.Run(ctx, device, link.Job{ID: op, Assignment: a.ID}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +159,17 @@ func TestRemoteStartupAndReservation(t *testing.T) {
 			t.Fatal("incorrect persisted settlement", e)
 		}
 	}
-	if err = p.Revoke(); err != nil {
+	revoke := workerRequest{Action: "revoke", Device: device, Impact: workerImpact(map[string]int{}, nil)}
+	if m.manageWorkerLocked(access.subject(), revoke) == nil || !p.Status().Authorized {
+		t.Fatal("stale confirmation revoked new assignment")
+	}
+	tasks := map[string][]string{}
+	used := m.remoteOccupancy(tasks)
+	if len(tasks[device]) != 1 || !strings.Contains(tasks[device][0], a.ID) {
+		t.Fatal("missing affected assignment")
+	}
+	revoke.Impact = workerImpact(used, tasks[device])
+	if err = m.manageWorkerLocked(access.subject(), revoke); err != nil {
 		t.Fatal(err)
 	}
 	if m.checkWorker(ctx, config.Collaboration) == nil || m.remoteAvailable(device, 1) != 0 {
@@ -356,6 +389,15 @@ func TestRemoteLastSlotAcrossRooms(t *testing.T) {
 	_, config, _, err = m.readCollaborationCreate(card.ID)
 	m.mu.Unlock()
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err = p.SetPaused(true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err = reserve(other, "5"); !errors.Is(err, errRemoteFull) {
+		t.Fatal("pause admitted new work with a free slot", err)
+	}
+	if err = p.SetPaused(false, p.Status().Revision); err != nil {
 		t.Fatal(err)
 	}
 	gate := make(chan struct{})

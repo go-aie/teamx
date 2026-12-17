@@ -1,6 +1,7 @@
 export function createWorkerSettings({env, runtime, roomsUI, formatDate}) {
   const {request, document, window, setTimeout, clearTimeout} = env;
   const {$, state} = runtime;
+  const expanded = new Set();
   let generation = 0, timer, pending, accounts = [];
   const feedback = text => { $("worker-feedback").textContent = text; };
   const account = () => accounts.find(a => a.id === $("worker-platform").value);
@@ -11,11 +12,12 @@ export function createWorkerSettings({env, runtime, roomsUI, formatDate}) {
   }
 
   function busy(value) {
+    $("worker-list").inert = value;
     for (const name of ["add","create","back","confirm","cancel","search","project","platform"]) $("worker-"+name).disabled = value;
   }
 
   function clear() {
-    busy(false);
+    expanded.clear(); busy(false);
     generation++; clearTimeout(timer); pending = null; accounts = [];
     $("worker-setup").hidden = $("worker-pair").hidden = true;
     $("worker-add").hidden = false;
@@ -44,15 +46,93 @@ export function createWorkerSettings({env, runtime, roomsUI, formatDate}) {
     const list = $("worker-list");
     list.replaceChildren();
     if (!devices.length && !pair && $("worker-setup").hidden) list.textContent = "尚未绑定设备。";
-    for (const d of devices) {
-      const row = document.createElement("article"), title = document.createElement("strong"), info = document.createElement("small");
-      title.textContent = `${d.Host || d.ID.slice(0,12)} · ${d.Online ? "在线" : "离线"}`;
-      const last = d.LastSync.startsWith("0001") ? "" : "上次在线 "+formatDate(d.LastSync)+"。";
-      const hint = !d.Authorized ? "授权失效，请联系服务维护者。" : !d.Online ? last+"请在原设备重新运行连接命令。" :
-        !d.Ready ? "预检尚未通过，请在设备运行 teamx-worker doctor。" : "";
-      info.textContent = `${d.OS || "未知系统"}/${d.Arch || "—"} · Codex · 占用 ${d.Used<0?"—":d.Used}/${d.Limit || "—"}  ${hint}`;
-      row.append(title,info); list.append(row);
+    for (const d of devices) list.append(deviceRow(d, !pair && $("worker-setup").hidden));
+  }
+
+  function node(tag, text) {
+    const el = document.createElement(tag);
+    if (text) el.textContent = text;
+    return el;
+  }
+
+  function button(label, run) {
+    const el = node("button", label);
+    el.type = "button";
+    el.className = "secondary-button";
+    el.addEventListener("click", run);
+    return el;
+  }
+
+  function deviceRow(d, editable) {
+    const row = node("article"), actions = node("div"), details = node("div");
+    const name = d.Name || d.Host || d.ID.slice(0,12);
+    const hints = [];
+    if (!d.Online) hints.push(d.LastSync.startsWith("0001") ? "暂无在线记录。" : "上次在线 "+formatDate(d.LastSync)+"。");
+    if (d.Revoked) hints.push("已解除绑定。请在原设备核对进程和执行结果，结清前保留占用。");
+    else {
+      if (!d.Authorized) hints.push("授权失效，请核对范围后续期。");
+      else if (!d.Online) hints.push("请在原设备重新运行连接命令。");
+      else if (!d.Ready) hints.push("预检尚未通过，请在设备运行 teamx-worker doctor 并重新连接。");
+      if (d.Paused) hints.push("已暂停新派工。设备在线且通过预检后可恢复。");
     }
+    row.append(node("strong", name+" · "+(d.Online ? "在线" : "离线")),
+      node("small", `${d.OS || "未知系统"}/${d.Arch || "—"} · Codex · 占用 ${d.Used<0?"—":d.Used}/${d.Limit || "—"}`));
+    if (hints.length) row.append(node("small", hints.join(" ")));
+    const scope = d.Scope;
+    const range = `账号 ${scope.Account} · Space ${scope.Space} · 仓库 ${scope.Repository}。允许远程 Codex 接收源码和任务文本，调用模型和协作工具。`;
+    details.append(node("p","运行账号与主机 "+(d.Host || "等待首次连接")),node("small","设备指纹"),node("code",d.ID),
+      node("p","设备登录的 Codex · TeamX 指定模型 "+d.Model+" · 并发上限 "+(d.Limit || "待核对")),
+      node("p",range),node("p","授权到期时间 "+formatDate(d.Expires)));
+    if (d.Used<0) details.append(node("p","暂时无法核对占用，请检查协作记录。"));
+    for (const task of d.Tasks || []) details.append(node("small",task));
+    const toggle = button("详情",()=>{
+      if (details.hidden) expanded.add(d.ID);
+      else expanded.delete(d.ID);
+      showDetails();
+    });
+    function showDetails() {
+      details.hidden = !expanded.has(d.ID);
+      toggle.textContent = details.hidden ? "详情" : "收起";
+      toggle.setAttribute("aria-expanded",String(!details.hidden));
+    }
+    showDetails();
+    actions.append(toggle);
+    row.append(actions,details);
+    if (!editable || d.Revoked) return row;
+
+    const submit = (action, fields) => load({action,device:d.ID,...fields});
+    function review(action) {
+      // Keep the reviewed scope, expiry and affected assignments stable while editing.
+      clearTimeout(timer); generation++; feedback("");
+      $("worker-add").disabled = true;
+      for (const item of $("worker-list").children) item.inert = item !== row;
+      actions.hidden = true;
+      details.hidden = action==="rename";
+      const panel = node("div"), cancel = button("取消",()=>void load());
+      if (action==="rename") {
+        const input = node("input");
+        input.value = name;
+        input.maxLength = 48;
+        input.setAttribute("aria-label","设备名称");
+        panel.append(input,button("保存",()=>void submit(action,{name:input.value.trim()})),cancel);
+        row.append(panel); input.select();
+        return;
+      }
+      if (action==="renew") {
+        panel.append(node("p","沿用以上范围，续期至 "+formatDate(d.RenewUntil)+"。"),
+          button("确认续期",()=>void submit(action,{previous:d.Expires,expires:d.RenewUntil})));
+      } else {
+        const impact = d.Used<0 ? "无法核对全部任务。" : d.Used ? "以上 "+d.Used+" 项任务仍需核对，结清前保留占用。" : "当前没有已绑定任务。";
+        panel.append(node("p",impact+"解除后旧凭据立即失效，设备上的进程可能仍在运行。"),
+          button("确认解除绑定",()=>void submit(action,{impact:d.Impact})));
+      }
+      panel.append(cancel); row.append(panel);
+    }
+    const pause = button(d.Paused ? "恢复派工" : "暂停派工",()=>void submit(d.Paused ? "resume" : "pause"));
+    pause.disabled = d.Paused && !d.Ready;
+    actions.append(button("重命名",()=>review("rename")),button("续期",()=>review("renew")),pause,
+      button("解除绑定",()=>review("revoke")));
+    return row;
   }
 
   async function load(change) {
@@ -62,10 +142,11 @@ export function createWorkerSettings({env, runtime, roomsUI, formatDate}) {
     try {
       const data = await request("/v1/workers", change && {...identity(),...change}, undefined, 55000);
       if (g!==generation) return;
-      if (change) feedback("");
+      if (change) feedback(({revoke:"已解除绑定。请在原设备确认进程已退出，并核对未结清任务。",
+        pause:"已暂停新派工，已绑定的任务继续执行。",resume:"已恢复派工。",renew:"已按原范围续期。",rename:"设备已重命名。"})[change.action] || "");
       render(data);
     } catch (err) {
-      if (g===generation) feedback(err.message+" 将自动刷新申请状态。");
+      if (g===generation) feedback(err.message+" 将自动刷新设备状态。");
     } finally {
       if (g===generation) { busy(false); timer=setTimeout(()=>load(),pending ? 1500 : 5000); }
     }
@@ -73,6 +154,7 @@ export function createWorkerSettings({env, runtime, roomsUI, formatDate}) {
 
   async function setup() {
     clearTimeout(timer);
+    $("worker-list").inert = true;
     const g=++generation;
     feedback("正在读取平台连接…");
     try {

@@ -39,7 +39,7 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
  const devices=node('fieldset'),choices=new Map();
  devices.className='collaboration-startup-merge';settings.append(devices);
  const selectedDevices=()=> (op.devices||[]).filter(d=>choices.get(d.id)?.input.checked);
- const deviceLabel=d=>d.host+' · '+d.id.slice(0,10);
+ const deviceLabel=d=>(d.name?d.name+' · ':'')+d.host+' · '+d.id.slice(0,10);
  const environment=node('p');settings.append(environment);
  let previousParallel;
  const remote=()=>mode.value==='code'&&backend.value==='remote';
@@ -58,7 +58,8 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   devices.hidden=!remote();
   for(const d of op.devices||[]){
    const choice=choices.get(d.id);
-   choice.input.disabled=op.status!=='waiting'||scope.busy(op.operation_id)||(!d.online&&!choice.input.checked);
+   choice.label.textContent=deviceLabel(d);
+   choice.input.disabled=op.status!=='waiting'||scope.busy(op.operation_id)||((!d.online||d.paused)&&!choice.input.checked);
    choice.hint.textContent=[d.online?'在线':'',d.reason,`可用 ${d.available}/${d.max_workers||1}`,'受管模型 '+d.model].filter(Boolean).join(' · ');
   }
   const selected=selectedDevices();
@@ -104,8 +105,8 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
     const row=node('label'),input=node('input'),copy=node('span'),hint=node('small');
     input.type='checkbox';input.value=d.id;input.checked=op.worker_backend==='remote';
     input.addEventListener('input',()=>{feedback.textContent='';describe();});
-    copy.append(node('span',deviceLabel(d)),hint);row.append(input,copy);devices.append(row);
-    choices.set(d.id,{input,hint});
+    const label=node('span');copy.append(label,hint);row.append(input,copy);devices.append(row);
+    choices.set(d.id,{input,hint,label});
    }
    previousParallel=undefined;backend.value=op.worker_backend||'dsh';version=op.version;mode.value=op.selection.delivery_mode||'code';target.value=op.selection.target_branch||op.selection.code_policy?.target?.name||'';parallel.value=String(op.selection.max_parallel_workers||3);
    const mergeMode=op.schema===1?'lead_review':op.selection.subtask_merge_mode||op.selection.code_policy?.subtask_merge_mode||(mode.value!=='code'?'auto':'');
@@ -129,7 +130,7 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
  }
  async function submit(cancelling){
   if(scope.busy(op.operation_id))return;
-  if(!cancelling&&remote()&&(!selectedDevices().length||selectedDevices().some(d=>!d.online)||selectedMergeMode()!=='lead_review')){feedback.textContent='请确认至少一台在线设备和 Lead 评审后合入。';settings.open=true;return;}
+  if(!cancelling&&remote()&&(!selectedDevices().length||selectedDevices().some(d=>!d.online||d.paused)||selectedMergeMode()!=='lead_review')){feedback.textContent='请确认至少一台在线且未暂停的设备和 Lead 评审后合入。';settings.open=true;return;}
   if(!cancelling && mode.value==='code' && !selectedMergeMode()){feedback.textContent='子任务合入方式不可用，请刷新后核对原启动卡片。';return;}
   if(!cancelling && mode.value==='code' && finalInputs[1].checked && !target.value.trim()){feedback.textContent='自动合入需要明确最终目标分支。';settings.open=true;target.focus();return;}
   if(!cancelling && (!integration.value||!parallel.reportValidity())){feedback.textContent='请选择最终集成和验证任务，并核对并行数量。';settings.open=true;return;}

@@ -267,6 +267,14 @@ func TestRevokedWhileUploading(t *testing.T) {
 	if s := p.Status(); !s.Pending(id) || s.Authorized || s.Capacity != 0 {
 		t.Fatal("revocation settled unconfirmed work")
 	}
+	restored, err := Open(p.path, p.Status().Scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := restored.Status()
+	if !s.Revoked || !s.Pending(id) || s.LastSync.IsZero() || restored.Renew(s.Expires, time.Now().Add(GrantDuration)) == nil {
+		t.Fatal("reopened revoked work changed")
+	}
 }
 
 func TestParallelCancellationAndRecovery(t *testing.T) {

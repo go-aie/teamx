@@ -20,6 +20,8 @@ import (
 	"github.com/go-aie/teamx/internal/workerlink"
 )
 
+const GrantDuration = 24 * time.Hour
+
 const grantBytes = 1 << 20
 
 type turn struct {
@@ -29,7 +31,8 @@ type turn struct {
 }
 
 type snapshot struct {
-	Turns map[string]turn
+	Turns    map[string]turn
+	LastSeen time.Time `json:",omitzero"`
 	// Read single-operation grants written before concurrent execution.
 	Claimed           bool   `json:",omitempty"`
 	CompletedDigest   string `json:",omitempty"`
@@ -39,6 +42,8 @@ type snapshot struct {
 	Device            string
 	PairID            string `json:",omitempty"`
 	Expires           time.Time
+	Name              string `json:",omitempty"`
+	Paused            bool   `json:",omitempty"`
 	Revoked           bool
 	Session, Revision string
 	Hello             workerlink.Hello
@@ -134,6 +139,11 @@ func (s snapshot) available() int {
 }
 
 func (p *Proxy) save(next snapshot) error {
+	// Checkpoint presence with ordinary grant writes. Never infer current
+	// connectivity from a timestamp recovered after restart.
+	if !p.lastSync.IsZero() {
+		next.LastSeen = p.lastSync
+	}
 	if err := p.writer.Save(p.path, next, grantBytes); err != nil {
 		return err
 	}
@@ -166,7 +176,44 @@ func (p *Proxy) AllowPair(device, pairID string, hello workerlink.Hello) error {
 	if e != nil || len(b) != 32 || p.current.Device != "" {
 		return errors.New("expected a fresh grant and a SHA-256 device fingerprint")
 	}
-	return p.save(snapshot{Scope: p.current.Scope, Device: device, Hello: hello, PairID: pairID, Expires: time.Now().Add(24 * time.Hour), Revision: rand.Text()})
+	return p.save(snapshot{Scope: p.current.Scope, Device: device, Hello: hello, PairID: pairID, Expires: time.Now().Add(GrantDuration), Revision: rand.Text()})
+}
+
+func (p *Proxy) Rename(name string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s := p.current
+	if s.Revoked || s.Device == "" {
+		return workerlink.ErrAuthorization
+	}
+	s.Name = name
+	return p.save(s)
+}
+
+// Renew only the reviewed grant. Replaying a confirmation cannot extend it again.
+func (p *Proxy) Renew(previous, expires time.Time) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s := p.current
+	limit := time.Now().Add(GrantDuration)
+	if s.Revoked || s.Device == "" || !s.Expires.Equal(previous) || !expires.After(previous) || expires.After(limit) || expires.Before(limit.Add(-5*time.Minute)) {
+		return workerlink.ErrAuthorization
+	}
+	s.Expires = expires
+	return p.save(s)
+}
+
+// Pause affects new Room reservations only. Existing assignments may still
+// start turns, reconnect and settle with the original session and receipts.
+func (p *Proxy) SetPaused(paused bool, revision string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s := p.current
+	if s.Revoked || s.Device == "" || !paused && (!s.active() || s.Revision != revision || s.Report == nil || s.Report.Failure != "" || time.Since(p.lastSync) >= 20*time.Second) {
+		return workerlink.ErrAuthorization
+	}
+	s.Paused = paused
+	return p.save(s)
 }
 
 func (p *Proxy) Revoke() error {
@@ -200,6 +247,9 @@ func (p *Proxy) Inspect() (string, error) {
 func (s snapshot) active() bool { return !s.Revoked && time.Now().Before(s.Expires) }
 
 type Status struct {
+	Scope              workerlink.Scope
+	Name               string
+	Paused, Revoked    bool
 	PairID             string
 	LastSync           time.Time
 	turns              map[string]turn
@@ -246,7 +296,14 @@ func (p *Proxy) Status() Status {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := p.current
-	v := Status{PairID: s.PairID, LastSync: p.lastSync, turns: s.Turns, Device: s.Device, Expires: s.Expires, Authorized: s.active() && p.writer.Check(true) == nil, Revision: s.Revision, Hello: s.Hello}
+	v := Status{
+		Scope: s.Scope, Name: s.Name, Paused: s.Paused, Revoked: s.Revoked, PairID: s.PairID,
+		LastSync: p.lastSync, turns: s.Turns, Device: s.Device, Expires: s.Expires,
+		Authorized: s.active() && p.writer.Check(true) == nil, Revision: s.Revision, Hello: s.Hello,
+	}
+	if v.LastSync.IsZero() {
+		v.LastSync = s.LastSeen
+	}
 	v.Online = v.Authorized && time.Since(p.lastSync) < 20*time.Second
 	if v.Online && s.Report != nil {
 		r := *s.Report

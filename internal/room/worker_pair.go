@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/go-aie/teamx/builtin/agents/codex"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	link "github.com/go-aie/teamx/internal/workerlink"
 	"github.com/go-aie/teamx/internal/workerlink/server"
@@ -132,13 +133,17 @@ func (r *workerRouter) exchange(q link.PairRequest, key string) (link.PairResult
 
 type workerRequest struct {
 	ServiceInfo
-	Caller          Caller `json:"caller"`
-	Action          string `json:"action"`
-	ID              string `json:"id"`
-	Device          string `json:"device"`
-	PlatformID      string `json:"platform_id"`
-	PlatformVersion uint64 `json:"platform_version"`
-	Project         string `json:"project"`
+	Caller          Caller    `json:"caller"`
+	Name            string    `json:"name"`
+	Previous        time.Time `json:"previous"`
+	Expires         time.Time `json:"expires"`
+	Impact          string    `json:"impact"`
+	Action          string    `json:"action"`
+	ID              string    `json:"id"`
+	Device          string    `json:"device"`
+	PlatformID      string    `json:"platform_id"`
+	PlatformVersion uint64    `json:"platform_version"`
+	Project         string    `json:"project"`
 }
 
 func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
@@ -160,7 +165,7 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 			writeAPIError(out, ErrRequest)
 			return
 		}
-		if err := m.changePair(r.Context(), subject, q); err != nil {
+		if err := m.changeWorker(r.Context(), subject, q); err != nil {
 			writeAPIError(out, err)
 			return
 		}
@@ -169,7 +174,8 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.mu.Lock()
-	usage := m.remoteUsage()
+	tasks := map[string][]string{}
+	usage := m.remoteOccupancy(tasks)
 	m.mu.Unlock()
 	router := w.router
 	router.mu.Lock()
@@ -185,12 +191,17 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type device struct {
-		ID, Host, OS, Arch        string
-		Online, Authorized, Ready bool
-		Used, Limit               int
-		LastSync                  time.Time
+		ID, Name, Host, OS, Arch, Model, Impact string
+		Scope                                   link.Scope
+		Tasks                                   []string
+		Paused, Revoked                         bool
+		Expires, RenewUntil                     time.Time
+		Online, Authorized, Ready               bool
+		Used, Limit                             int
+		LastSync                                time.Time
 	}
 	devices := []device{}
+	until := time.Now().Add(server.GrantDuration)
 	for _, id := range slices.Sorted(maps.Keys(w.hosts())) {
 		p := w.get(id)
 		w.checkMarker(id, p)
@@ -199,12 +210,18 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 		if usage == nil {
 			used = -1
 		}
-		devices = append(devices, device{id, s.Hello.Host, s.Hello.OS, s.Hello.Arch, s.Online, s.Authorized, readyRemote(s), used, s.Hello.MaxWorkers, s.LastSync})
+		if s.Revoked && used == 0 {
+			continue
+		}
+		devices = append(devices, device{ID: id, Name: s.Name, Host: s.Hello.Host, OS: s.Hello.OS, Arch: s.Hello.Arch,
+			Model: codex.Model, Scope: s.Scope, Expires: s.Expires, RenewUntil: until, Paused: s.Paused, Revoked: s.Revoked,
+			Tasks: tasks[id], Impact: workerImpact(usage, tasks[id]), Online: s.Online, Authorized: s.Authorized, Ready: readyRemote(s),
+			Used: used, Limit: s.Hello.MaxWorkers, LastSync: s.LastSync})
 	}
 	_ = json.NewEncoder(out).Encode(map[string]any{"devices": devices, "pending": pending, "origin": router.origin})
 }
 
-func (m *roomManager) changePair(ctx context.Context, subject userSubject, q workerRequest) error {
+func (m *roomManager) changeWorker(ctx context.Context, subject userSubject, q workerRequest) error {
 	w := m.privateWorkers
 	r := w.router
 	space := w.access.space.SpaceID
@@ -216,6 +233,11 @@ func (m *roomManager) changePair(ctx context.Context, subject userSubject, q wor
 	if q.Caller.ID != subject.UserID {
 		m.mu.Unlock()
 		return ErrIdentity
+	}
+	switch q.Action {
+	case "rename", "renew", "pause", "resume", "revoke":
+		defer m.mu.Unlock()
+		return m.manageWorkerLocked(subject, q)
 	}
 	var p workerPair
 	if q.Action == "create" {
@@ -295,4 +317,68 @@ func (m *roomManager) changePair(ctx context.Context, subject userSubject, q wor
 	}
 	w.pending = nil
 	return w.grantLocked(subject, p.Device, p.Scope, p.ID, p.Hello)
+}
+
+// Bind confirmation to the assignments shown to the owner, including the
+// explicit unknown state if a Room journal cannot be read.
+func workerImpact(usage map[string]int, tasks []string) string {
+	if usage == nil {
+		return "unknown"
+	}
+	slices.Sort(tasks)
+	b, _ := json.Marshal(tasks)
+	return link.Fingerprint(string(b))
+}
+
+// Hold the same manager lock as reservation through confirmation and save.
+func (m *roomManager) manageWorkerLocked(subject userSubject, q workerRequest) error {
+	w := m.privateWorkers
+	space := w.access.space.SpaceID
+	if q.Action == "revoke" {
+		if w.get(q.Device) == nil {
+			return ErrIdentity
+		}
+		tasks := map[string][]string{}
+		usage := m.remoteOccupancy(tasks)
+		if q.Impact != workerImpact(usage, tasks[q.Device]) {
+			return invalidField("impact", "受影响的任务已变化，请刷新后重新核对。")
+		}
+		return w.revoke(subject, q.Device)
+	}
+	w.router.mu.Lock()
+	defer w.router.mu.Unlock()
+	if _, err := w.access.authorizeSpace(subject, space); err != nil || w.router.live[space] != w {
+		return ErrIdentity
+	}
+	p := w.get(q.Device)
+	if p == nil || !w.checkMarker(q.Device, p) {
+		return ErrIdentity
+	}
+	s := p.Status()
+	if s.Scope.Account != subject.UserID || s.Scope.Space != space || s.Revoked {
+		return ErrIdentity
+	}
+	switch q.Action {
+	case "rename":
+		name := strings.TrimSpace(q.Name)
+		if name == "" || len([]rune(name)) > 48 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+			return invalidField("name", "请输入 1 到 48 个字符的设备名称。")
+		}
+		return p.Rename(name)
+	case "renew":
+		if q.Project != "" || q.PlatformID != "" || q.PlatformVersion != 0 {
+			return ErrRequest
+		}
+		err := p.Renew(q.Previous, q.Expires)
+		if err == link.ErrAuthorization {
+			return invalidField("expires", "授权时间已变化或确认已超时，请刷新后重新核对。")
+		}
+		return err
+	case "pause", "resume":
+		if q.Action == "resume" && (!s.Authorized || !readyRemote(s)) {
+			return invalidField("device", "请确认设备授权有效、在线且通过 Codex 预检后再恢复派工。")
+		}
+		return p.SetPaused(q.Action == "pause", s.Revision)
+	}
+	return ErrRequest
 }

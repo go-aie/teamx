@@ -502,11 +502,11 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 			devices := m.remoteDevices(selection.Root, selected)
 			valid := len(devices) == len(selected)
 			for _, d := range devices {
-				valid = valid && d.Online
+				valid = valid && d.Online && !d.Paused
 			}
 			if s.Schema != 2 || selection.TeamID != "" || selection.DeliveryMode != "code" || !valid || selection.MaxParallelWorkers > remoteLimit(devices) || selection.SubtaskMergeMode != collaboration.SubtaskMergeLeadReview {
 				m.mu.Unlock()
-				return nil, invalidField("worker_backend", "请确认所选设备均在线且预检通过，选择代码开发和 Lead 评审后合入，并发不能超过所选设备总上限。尚未派发。")
+				return nil, invalidField("worker_backend", "请确认所选设备均在线、未暂停派工且预检通过，选择代码开发和 Lead 评审后合入，并发不能超过所选设备总上限。尚未派发。")
 			}
 			s.Devices = devices
 			s.WorkerBackend = "remote"

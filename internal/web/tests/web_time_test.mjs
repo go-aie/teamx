@@ -453,7 +453,7 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
     if(path!=="/v1/workers") return;
     if(body) {
       pending=null;
-      devices=[{ID:"fingerprint",Host:"owner@laptop",LastSync:"2026-11-08T16:00:00Z",Online:true,Authorized:true,Ready:false}];
+      devices=[{ID:"fingerprint",Host:"owner@laptop",Scope:pair.Scope,Expires:pair.Expires,RenewUntil:"2026-11-09T16:00:00Z",LastSync:"2026-11-08T16:00:00Z",Online:true,Authorized:true,Ready:false}];
       throw Error("response lost");
     }
     return structuredClone({pending,devices,origin:"https://worker.example"});
@@ -471,10 +471,20 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
   await ui.clock.advance(2000);
   assert.match(textOf(ui.el("worker-list")),/owner@laptop · 在线/);
   assert.match(textOf(ui.el("worker-list")),/预检尚未通过/);
+  const action=name=>ui.el("worker-list").querySelectorAll("button").find(b=>b.textContent===name).emit("click");
+  await action("续期");
+  assert.match(textOf(ui.el("worker-list")),/provider\|instance\|repo/);
+  const reviewed=devices[0].RenewUntil;
+  devices[0].RenewUntil="2026-11-09T16:05:00Z";
+  await ui.clock.advance(6000);
+  await action("确认续期"); await settle();
+  const renewal=api.calls.filter(c=>c.body?.action==="renew");
+  assert.equal(renewal[0].body.expires,reviewed);
+  await ui.clock.advance(6000);
   await ui.el("settings-tab-general").emit("click");
   const requests=()=>api.calls.filter(c=>c.path==="/v1/workers");
   const count=requests().length;
   await ui.clock.advance(6000);
   assert.equal(requests().length,count);
-  assert.deepEqual(requests().filter(c=>c.body).map(c=>[c.body.action,c.body.id,c.body.device]),[["confirm","request","fingerprint"]]);
+  assert.deepEqual(requests().filter(c=>c.body).map(c=>[c.body.action,c.body.id,c.body.device]),[["confirm","request","fingerprint"],["renew",undefined,"fingerprint"]]);
 });

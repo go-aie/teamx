@@ -13,6 +13,8 @@ import (
 )
 
 type remoteDevice struct {
+	Paused     bool   `json:"paused,omitempty"`
+	Name       string `json:"name,omitempty"`
 	ID         string `json:"id"`
 	Host       string `json:"host"`
 	Model      string `json:"model"`
@@ -31,6 +33,10 @@ func remoteRepo(ref taskapi.TaskRef) string {
 // Caller holds the manager lock through the existing journal reservation.
 // Include preparing and retiring records even when their Room is offline.
 func (m *roomManager) remoteUsage() map[string]int {
+	return m.remoteOccupancy(nil)
+}
+
+func (m *roomManager) remoteOccupancy(tasks map[string][]string) map[string]int {
 	used := map[string]int{}
 	for _, entry := range m.index.Rooms {
 		if !entry.Selection.Collaboration {
@@ -46,6 +52,9 @@ func (m *roomManager) remoteUsage() map[string]int {
 		for _, a := range j.Assignments {
 			if a.Device != "" && a.Phase != "archived" {
 				used[a.Device]++
+				if tasks != nil {
+					tasks[a.Device] = append(tasks[a.Device], entry.RoomID+" · "+a.Task.Scope+" #"+a.Task.NativeID+" · "+a.ID)
+				}
 			}
 		}
 	}
@@ -90,7 +99,11 @@ func (m *roomManager) remoteDevices(ref taskapi.TaskRef, allowed map[string]stri
 	for _, id := range slices.Sorted(maps.Keys(allowed)) {
 		d := remoteDevice{ID: id, Host: allowed[id], Model: codex.Model, Reason: "授权或仓库准入失效"}
 		if p := m.workers.get(id); p != nil && personalCodex(m.config.access) {
-			d.refresh(p.Status(), remoteRepo(ref), used)
+			s := p.Status()
+			if s.Revoked && d.Host == "" {
+				continue
+			}
+			d.refresh(s, remoteRepo(ref), used)
 		}
 		if d.Host != "" {
 			devices = append(devices, d)
@@ -103,7 +116,7 @@ func (d *remoteDevice) refresh(s server.Status, repo string, used map[string]int
 	if s.Device != d.ID || !s.Hello.Scope.Execution || s.Hello.Scope.Repository != repo || d.Host != "" && d.Host != s.Hello.Host {
 		return
 	}
-	d.Host, d.MaxWorkers = s.Hello.Host, s.Hello.MaxWorkers
+	d.Name, d.Host, d.MaxWorkers = s.Name, s.Hello.Host, s.Hello.MaxWorkers
 	switch {
 	case !s.Authorized:
 		return
@@ -115,6 +128,11 @@ func (d *remoteDevice) refresh(s server.Status, repo string, used map[string]int
 		d.Reason = "等待核对占用记录"
 	default:
 		d.Online = true
+		if s.Paused {
+			d.Paused = true
+			d.Reason = "已暂停派工"
+			return
+		}
 		d.occupied = used[d.ID]
 		d.Available = max(0, min(s.Capacity, d.MaxWorkers-d.occupied))
 		d.Reason = ""
@@ -125,7 +143,7 @@ func (d *remoteDevice) refresh(s server.Status, repo string, used map[string]int
 }
 
 var errRemoteFull = invalidField("worker_backend", "所选远程设备暂无可用名额，等待重新核对。")
-var errRemoteOffline = invalidField("worker_backend", "原远程 Codex 设备离线、授权失效或预检未通过，请恢复原设备连接。")
+var errRemoteOffline = invalidField("worker_backend", "请在「协作设备」核对原设备的连接、授权、预检和派工状态。")
 
 func chooseRemote(devices []remoteDevice) string {
 	var best remoteDevice
@@ -155,7 +173,7 @@ func (m *roomManager) checkWorker(ctx context.Context, c *managedCollaboration) 
 		return m.checkCodexRuntime(ctx)
 	}
 	for _, d := range m.remoteDevices(c.Definition.Root, c.deviceHosts()) {
-		if d.Online {
+		if d.Online && !d.Paused {
 			return nil
 		}
 	}

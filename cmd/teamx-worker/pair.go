@@ -61,7 +61,7 @@ type pendingPair struct {
 func promptPair(ctx context.Context, c *link.Connector, id identity) (pendingPair, string, error) {
 	var err error
 	in := bufio.NewReader(os.Stdin)
-	fmt.Printf("服务 %s\n请输入「设置 → Worker 管理」中的配对码：", c.Origin)
+	fmt.Printf("服务 %s\n请输入「设置 → 协作」中的配对码：", c.Origin)
 	var code string
 	if term.IsTerminal(int(os.Stdin.Fd())) {
 		b, e := term.ReadPassword(int(os.Stdin.Fd()))
