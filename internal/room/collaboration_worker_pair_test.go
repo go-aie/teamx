@@ -3,8 +3,6 @@ package room
 import (
 	"crypto/rand"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -12,7 +10,7 @@ import (
 )
 
 func TestWorkerPairing(t *testing.T) {
-	m, room, platform, dir := scionWorkspaceManager(t)
+	m := testManager(t, t.TempDir(), nil)
 	a := workerTestAccess(t.TempDir(), link.Scope{Account: "alice", Space: "private"})
 	r, _ := newWorkerRouter(nil)
 	w, err := r.attach(a, a.identity.Space.Roots.Data)
@@ -22,14 +20,18 @@ func TestWorkerPairing(t *testing.T) {
 	defer w.detach(t.Context())
 	m.workers = w
 	caller := Caller{Kind: "human", ID: "alice"}
-	q := workerRequest{ServiceInfo: ServiceInfo{RoomIdentity: room.RoomIdentity, ServiceEpoch: m.epoch}, Caller: caller, PlatformID: platform.ID, PlatformVersion: platform.Version, Project: "demo/teamx-demo"}
-	change := func(action string) error { q.Action = action; return m.changeWorker(t.Context(), a.subject(), q) }
+	q := workerRequest{ServiceInfo: ServiceInfo{ServiceEpoch: m.epoch}, Caller: caller}
+	change := func(action string) error { q.Action = action; return m.changeWorker(a.subject(), q) }
 	issue := func() link.PairRequest {
 		t.Helper()
+		before := time.Now()
 		if err := change("create"); err != nil {
 			t.Fatal(err)
 		}
 		p := w.pending
+		if p.Expires.Before(before.Add(time.Hour)) || p.Expires.After(time.Now().Add(time.Hour)) {
+			t.Fatal("pairing must expire one hour after creation")
+		}
 		q.ID = p.ID
 		return link.PairRequest{Action: "submit", Code: p.Code, ID: p.ID, Hello: link.Hello{Protocol: link.Protocol, Scope: p.Scope, Host: "owner@mac", OS: "darwin", Arch: "arm64", MaxWorkers: 1, Adapter: "codex/v1", Capability: link.Execute}}
 	}
@@ -82,26 +84,12 @@ func TestWorkerPairing(t *testing.T) {
 	q.Action = "confirm"
 	other := q
 	other.Caller.ID = "bob"
-	if m.changeWorker(t.Context(), userSubject{"bob", 1}, other) == nil {
+	if m.changeWorker(userSubject{"bob", 1}, other) == nil {
 		t.Fatal("other user confirmed")
-	}
-	if err := os.WriteFile(filepath.Join(dir, "mode"), []byte("permission"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if change("confirm") == nil || w.get(q.Device) != nil || w.pending != nil {
-		t.Fatal("permission change ignored")
-	}
-	if err := os.WriteFile(filepath.Join(dir, "mode"), []byte("ok"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	submit = issue()
-	if _, ok := r.exchange(submit, key); !ok {
-		t.Fatal("submit")
 	}
 	if err := change("confirm"); err != nil {
 		t.Fatal(err)
 	}
-	q.Project, q.PlatformID, q.PlatformVersion = "", "", 0
 	q.Name = "Studio"
 	q.Previous = w.get(q.Device).Status().Expires
 	q.Expires = time.Now().Add(48 * time.Hour)
@@ -109,11 +97,9 @@ func TestWorkerPairing(t *testing.T) {
 		t.Fatal("overlong renewal")
 	}
 	q.Expires = time.Now().Add(24 * time.Hour)
-	q.Project = "other/repo"
-	if change("renew") == nil {
-		t.Fatal("changed repository")
+	if !submit.Hello.Scope.PerCollaboration || submit.Hello.Scope.Repository != "" {
+		t.Fatal("pairing must leave repository selection to each collaboration")
 	}
-	q.Project = ""
 	for _, action := range []string{"renew", "rename", "pause"} {
 		if err := change(action); err != nil {
 			t.Fatal(action, err)
@@ -122,7 +108,6 @@ func TestWorkerPairing(t *testing.T) {
 	if change("renew") == nil || change("resume") == nil {
 		t.Fatal("renewal replay or offline resume")
 	}
-	q.Project, q.PlatformID, q.PlatformVersion = "demo/teamx-demo", platform.ID, platform.Version
 	status := link.PairRequest{Action: "status", ID: q.ID}
 	granted := w.get(q.Device).Status()
 	if change("confirm") == nil || !granted.Authorized {
@@ -171,7 +156,6 @@ func TestWorkerPairing(t *testing.T) {
 	if err := change("revoke"); err != nil {
 		t.Fatal(err)
 	}
-	q.Project, q.PlatformID, q.PlatformVersion = "", "", 0
 	q.Previous, q.Expires = s.Expires, time.Now().Add(24*time.Hour)
 	if change("renew") == nil || restored.get(q.Device).Status().Authorized {
 		t.Fatal("revoked grant renewed")

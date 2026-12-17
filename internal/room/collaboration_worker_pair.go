@@ -1,7 +1,6 @@
 package room
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/json"
 	"io"
@@ -13,7 +12,6 @@ import (
 	"unicode"
 
 	"github.com/go-aie/teamx/builtin/agents/codex"
-	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
 )
@@ -22,14 +20,10 @@ import (
 // detach/restart. Clearing Code consumes it even if approval later fails.
 type workerPair struct {
 	link.PairResult
-	Code                   string
-	Device                 string
-	Hello                  link.Hello
-	subject                userSubject
-	room                   RoomIdentity
-	root                   taskapi.TaskRef
-	platformID, generation string
-	version                uint64
+	Code    string
+	Device  string
+	Hello   link.Hello
+	subject userSubject
 }
 
 func (w *spaceWorkers) currentPair() *workerPair {
@@ -133,17 +127,14 @@ func (r *workerRouter) exchange(q link.PairRequest, key string) (link.PairResult
 
 type workerRequest struct {
 	ServiceInfo
-	Caller          Caller    `json:"caller"`
-	Name            string    `json:"name"`
-	Previous        time.Time `json:"previous"`
-	Expires         time.Time `json:"expires"`
-	Impact          string    `json:"impact"`
-	Action          string    `json:"action"`
-	ID              string    `json:"id"`
-	Device          string    `json:"device"`
-	PlatformID      string    `json:"platform_id"`
-	PlatformVersion uint64    `json:"platform_version"`
-	Project         string    `json:"project"`
+	Caller   Caller    `json:"caller"`
+	Name     string    `json:"name"`
+	Previous time.Time `json:"previous"`
+	Expires  time.Time `json:"expires"`
+	Impact   string    `json:"impact"`
+	Action   string    `json:"action"`
+	ID       string    `json:"id"`
+	Device   string    `json:"device"`
 }
 
 // LAN browser sessions must not carry device fingerprints or pairing codes
@@ -179,7 +170,7 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 			writeAPIError(out, ErrRequest)
 			return
 		}
-		if err := m.changeWorker(r.Context(), subject, q); err != nil {
+		if err := m.changeWorker(subject, q); err != nil {
 			writeAPIError(out, err)
 			return
 		}
@@ -232,105 +223,62 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 			Tasks: tasks[id], Impact: workerImpact(usage, tasks[id]), Online: s.Online, Authorized: s.Authorized, Ready: readyRemote(s),
 			Used: used, Limit: s.Hello.MaxWorkers, LastSync: s.LastSync})
 	}
-	_ = json.NewEncoder(out).Encode(map[string]any{"devices": devices, "pending": pending, "origin": router.origin})
+	_ = json.NewEncoder(out).Encode(map[string]any{"devices": devices, "pending": pending, "origin": router.origin, "now": time.Now()})
 }
 
-func (m *roomManager) changeWorker(ctx context.Context, subject userSubject, q workerRequest) error {
+func (m *roomManager) changeWorker(subject userSubject, q workerRequest) error {
 	w := m.workers
 	r := w.router
 	space := w.access.space.SpaceID
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	if err := m.checkCollaborationHuman(q.ServiceEpoch, q.Caller); err != nil {
-		m.mu.Unlock()
 		return err
 	}
 	if q.Caller.ID != subject.UserID {
-		m.mu.Unlock()
 		return ErrIdentity
 	}
 	switch q.Action {
 	case "rename", "renew", "pause", "resume", "revoke":
-		defer m.mu.Unlock()
 		return m.manageWorkerLocked(subject, q)
-	}
-	var p workerPair
-	if q.Action == "create" {
-		file, err := m.readPlatforms()
-		if err != nil {
-			m.mu.Unlock()
-			return err
-		}
-		for _, c := range file.Platforms {
-			if c.ID == q.PlatformID && c.Version == q.PlatformVersion {
-				p.root = taskapi.TaskRef{Provider: c.Provider, Instance: c.URL, Scope: q.Project}
-				p.platformID, p.version, p.generation = c.ID, c.Version, c.Generation
-			}
-		}
-		p.subject, p.room = subject, q.RoomIdentity
-		p.Scope = link.Scope{Account: subject.UserID, Space: space, Repository: remoteRepo(p.root), Execution: true}
-		if _, ok := m.platformCatalog.TaskSource(p.root.Provider); !ok || !p.Scope.Valid() || !workspaceProjectPath(q.Project) {
-			m.mu.Unlock()
-			return ErrRequest
-		}
-	}
-	m.mu.Unlock()
-	r.mu.Lock()
-	current := w.currentPair()
-	switch q.Action {
-	case "create":
-		if current != nil {
-			r.mu.Unlock()
-			return ErrConflict
-		}
-	case "cancel", "confirm":
-		if current == nil || current.ID != q.ID || current.subject != subject {
-			r.mu.Unlock()
-			return ErrIdentity
-		}
-		if q.Action == "cancel" {
-			w.pending = nil
-			r.mu.Unlock()
-			return nil
-		}
-		if current.Device == "" || current.Device != q.Device {
-			w.pending = nil
-			r.mu.Unlock()
-			return ErrIdentity
-		}
-		p = *current
-	default:
-		r.mu.Unlock()
-		return ErrRequest
-	}
-	r.mu.Unlock()
-
-	// Do not block routing during the provider read. Recheck both the account
-	// and the original application under their owning locks before committing.
-	_, resolved, err := m.collaborationRepositoryPreflight(ctx, p.room, p.root, p.platformID, p.version)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if err == nil {
-		err = m.checkProjectPlatformLocked(resolved)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if w.currentPair() != current || r.live[space] != w {
+	if r.live[space] != w {
 		return ErrConflict
 	}
-	if _, e := w.access.authorizeSpace(subject, space); e != nil {
+	if _, err := w.access.authorizeSpace(subject, space); err != nil {
 		return ErrIdentity
 	}
-	if err != nil || resolved.record.Generation != p.generation {
-		w.pending = nil
-		return invalidField("project", "无法核实仓库权限或基线，请检查平台连接和仓库后重新添加。")
-	}
-	if q.Action == "create" {
-		p.ID, p.Code, p.Expires = rand.Text(), rand.Text()[:12], time.Now().Add(5*time.Minute)
-		w.pending = &p
+	p := w.currentPair()
+	switch q.Action {
+	case "create":
+		if p != nil {
+			return ErrConflict
+		}
+		p = &workerPair{subject: subject, Code: rand.Text()[:12]}
+		p.Scope = link.Scope{Account: subject.UserID, Space: space, Execution: true, PerCollaboration: true}
+		if !p.Scope.Valid() {
+			return ErrRequest
+		}
+		p.ID, p.Expires = rand.Text(), time.Now().Add(time.Hour)
+		w.pending = p
 		return nil
+	case "cancel", "confirm":
+		if p == nil || p.ID != q.ID || p.subject != subject {
+			return ErrIdentity
+		}
+		w.pending = nil
+		if q.Action == "cancel" {
+			return nil
+		}
+		if p.Device == "" || p.Device != q.Device {
+			return ErrIdentity
+		}
+		return w.grantLocked(subject, p.Device, p.Scope, p.ID, p.Hello)
+	default:
+		return ErrRequest
 	}
-	w.pending = nil
-	return w.grantLocked(subject, p.Device, p.Scope, p.ID, p.Hello)
 }
 
 // Bind confirmation to the assignments shown to the owner, including the
@@ -380,9 +328,6 @@ func (m *roomManager) manageWorkerLocked(subject userSubject, q workerRequest) e
 		}
 		return p.Rename(name)
 	case "renew":
-		if q.Project != "" || q.PlatformID != "" || q.PlatformVersion != 0 {
-			return ErrRequest
-		}
 		err := p.Renew(q.Previous, q.Expires)
 		if err == link.ErrAuthorization {
 			return invalidField("expires", "授权时间已变化或确认已超时，请刷新后重新核对。")

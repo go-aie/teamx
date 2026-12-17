@@ -17,6 +17,9 @@ var ErrUnsettled = errors.New("original worker process settlement unknown")
 
 const Execute = "codex-turn/v1"
 
+// TurnTimeout bounds one remote Codex turn, including model and tool calls.
+const TurnTimeout = time.Hour
+
 type Job struct {
 	ID, Assignment, Instructions, Call, Body, Parent string
 	Binding                                          agent.ExecutionBinding

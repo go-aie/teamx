@@ -386,13 +386,33 @@
 
 #workers-settings { overflow-wrap:anywhere; line-height:1.6; }
 #workers-settings p { margin:10px 0; }
-#worker-setup, #worker-pair, #worker-list article { padding:16px 0; border-bottom:1px solid var(--line); }
-#worker-setup label { display:grid; gap:6px; margin-bottom:12px; }
-#worker-setup :is(input,select) { min-width:0; width:100%; }
-#worker-pair code { display:block; padding:10px; background:var(--surface-muted); user-select:all; }
-#worker-code { font:600 18px monospace; letter-spacing:.08em; user-select:all; }
-#worker-review { display:inline; }
-#worker-pair button { margin-top:12px; }
+#worker-setup, #worker-pair { padding:4px 0 16px; }
+#workers-settings details { margin:10px 0 16px; }
+#workers-settings summary { width:fit-content; cursor:pointer; }
+#workers-settings summary, #workers-settings .quiet, #workers-settings details p { font-size:var(--font-small); color:var(--muted); }
+#worker-scope { white-space:pre-line; }
+#worker-list article { padding:16px 0; border-bottom:1px solid var(--line); }
+#worker-fingerprint, .worker-value { padding:10px; background:var(--surface-muted); border-radius:var(--radius-control); }
+#worker-fingerprint { display:block; user-select:all; }
+.worker-value { display:flex; align-items:center; gap:8px; padding:4px 4px 4px 12px; }
+.worker-value code { min-width:0; user-select:all; }
+.worker-value button { flex:none; margin-left:auto; }
+.worker-value .copy-icon-button[data-copied="true"]:hover:not(:disabled) { color:var(--accent); }
+.worker-time { display:flex; align-items:center; flex-wrap:wrap; gap:4px 6px; }
+.worker-time svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.75; }
+#worker-expiry { font-variant-numeric:tabular-nums; }
+#worker-expired-message { color:var(--danger); }
+#worker-expiry[data-urgent="true"] { color:#b45309; }
+#worker-warning::before { content:"· "; }
+.worker-code-row { padding-left:0; background:transparent; }
+#worker-code { font:600 18px monospace; letter-spacing:.06em; user-select:all; white-space:nowrap; }
+#worker-code span { display:inline-block; padding:9px 12px; border:1px solid var(--line); border-radius:var(--radius-control); background:var(--surface-muted); }
+#worker-code span + span { margin-left:8px; }
+@media (max-width:420px) {
+  #worker-code { font-size:16px; }
+  #worker-code span { padding:9px 5px; }
+  #worker-code span + span { margin-left:4px; }
+}
 #worker-list small { display:block; color:var(--muted); }
 @media (max-width:760px) {
   .settings-navigation:has(#settings-tab-workers:not([hidden])) { overflow-x:auto; }

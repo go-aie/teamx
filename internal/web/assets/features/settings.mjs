@@ -14,7 +14,7 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
   const models = createModels({env, runtime, openSettings:() => openSettings("models"), onMemberStatus:status => membersUI.renderMemberModelStatus(status)});
   const access = createAccessSettings({env, runtime});
   const computer = createComputerSettings({env, runtime, onLocalChange:models.refreshComputer});
-  const workers = createWorkerSettings({env,runtime,roomsUI,formatDate});
+  const workers = createWorkerSettings({env,runtime,formatDate});
   const settingsTabs = ["general", "models", "platforms", "workers", "computer", "security"];
   const availableSettingsTabs = () => (state.managed ? settingsTabs : ["general", "computer", "security"]).filter(tab=>!state.deploymentManaged || tab!=="security" && tab!=="computer");
   const systemTime = createSystemTime();
@@ -176,7 +176,7 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
     }
   }
 
-  async function openSettings(tab = settingsTab, opener = document.activeElement, workerProject) {
+  async function openSettings(tab = settingsTab, opener = document.activeElement, addDevice) {
     notificationsUI.invalidateNavigation();
     if (state.managed ? !state.catalog : !state.info) return;
     if (!$("settings-dialog").open) {
@@ -187,7 +187,7 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
     connectionsUI.showPlatformList(); settingsTab = availableSettingsTabs().includes(tab) ? tab : "general";
     if (settingsTab === "security") void access.load();
     workers.clear();
-    if (settingsTab === "workers") void workers.load(undefined,workerProject);
+    if (settingsTab === "workers") void workers.load(undefined,addDevice);
     if (settingsTab === "computer") void computer.load();
     timezonePicker.open = false; renderTimeZone(); $("settings-dialog").showModal(); if (settingsTab === "models") void models.load(); runtime.navigationChanged(); if(state.managed) {await connectionsUI.loadPlatforms();await onboardingUI.restoreOnboarding();}
   }

@@ -83,7 +83,13 @@ func promptPair(ctx context.Context, c *link.Connector, id identity) (pendingPai
 	}
 	id.Scope = preview.Scope
 	h := c.Hello
-	fmt.Printf("账号 %q  Space %q\n仓库 %q\n允许远程 Codex 接收源码、任务文本并调用模型和协作工具，有效期 24 小时。\n设备 %q %s/%s 并发 %d\n指纹 %s\n确认提交申请？[y/N] ", id.Scope.Account, id.Scope.Space, id.Scope.Repository, h.Host, h.OS, h.Arch, h.MaxWorkers, link.Fingerprint(id.Key))
+	fmt.Printf("账号 %q  Space %q\n", id.Scope.Account, id.Scope.Space)
+	if id.Scope.PerCollaboration {
+		fmt.Println("每次开始协作时，由用户选择此设备并授权本次仓库。")
+	} else {
+		fmt.Printf("仅限仓库 %q\n", id.Scope.Repository)
+	}
+	fmt.Printf("设备授权有效期 24 小时。派工后远程 Codex 可接收源码、任务文本并调用模型和协作工具。\n设备 %q %s/%s 并发 %d\n指纹 %s\n确认提交申请？[y/N] ", h.Host, h.OS, h.Arch, h.MaxWorkers, link.Fingerprint(id.Key))
 	answer, e := in.ReadString('\n')
 	if e != nil || !strings.EqualFold(strings.TrimSpace(answer), "y") {
 		if _, err := pairCall(ctx, c, link.PairRequest{Action: "cancel", Code: code, ID: preview.ID}, ""); err != nil {

@@ -49,8 +49,14 @@ func TestRemoteStartupAndReservation(t *testing.T) {
 	m.workers.access, m.workers.router = access, r
 	r.live[access.space.SpaceID] = m.workers
 	card.Devices = m.offeredDevices(card.Selection.Root)
+	other := card.Selection.Root
+	other.Scope = "fixture/another"
+	candidates := m.offeredDevices(other)
 	err = m.saveCollaborationStartupLocked(card)
 	m.mu.Unlock()
+	if len(candidates) != 1 || candidates[0].ID != device || !candidates[0].Online {
+		t.Fatal("paired device unavailable for another repository")
+	}
 	if err != nil || len(card.Devices) != 1 {
 		t.Fatal(err)
 	}
@@ -293,7 +299,7 @@ func launchRemotePair(t *testing.T, m *roomManager, in collaborationCreateReques
 
 func controlledRemote(t *testing.T, card collaborationStartup, limit int) *server.Proxy {
 	t.Helper()
-	scope := link.Scope{Execution: true, Account: card.SourceAuthor.ID, Space: "space", Repository: remoteRepo(card.Selection.Root)}
+	scope := link.Scope{Execution: true, Account: card.SourceAuthor.ID, Space: "space", PerCollaboration: true}
 	p, err := server.Open(filepath.Join(t.TempDir(), "grant.json"), scope)
 	if err != nil {
 		t.Fatal(err)
@@ -709,6 +715,9 @@ func TestPrivateRemoteCollaboration(t *testing.T) {
 			if err != nil || j.Instructions != "task "+name || string(reply.Source["private"].Data) != name {
 				t.Errorf("wrong task/source for %s: %v", name, err)
 			}
+			if err == nil && j.Call != "" {
+				_, err = send(ctx, link.Event{Kind: "proof", Call: j.Call, Body: j.Body})
+			}
 			return agent.TurnResult{}, err
 		})
 	}
@@ -784,14 +793,26 @@ func TestPrivateRemoteCollaboration(t *testing.T) {
 			return runner
 		}
 		binding := agent.ExecutionBinding{UserID: in.Caller.ID, SpaceID: x.Definition.CodePolicy.Bindings.Repository.Access.SpaceID, MemberIdentity: a.Worker, Generation: rand.Text()}
-		launch := agent.Launch{ExecutionBinding: binding, StateDir: filepath.Join(t.TempDir(), binding.Generation), Workspace: dir, Instructions: "task " + in.Caller.ID, ExecutionToken: rand.Text(), ToolEnv: map[string]string{"TEAMX_ASSIGNMENT_ID": a.ID}}
+		launch := agent.Launch{ExecutionBinding: binding, TurnTimeout: 15 * time.Minute, StateDir: filepath.Join(t.TempDir(), binding.Generation), Workspace: dir, Instructions: "task " + in.Caller.ID, ExecutionToken: rand.Text(), ToolEnv: map[string]string{"TEAMX_ASSIGNMENT_ID": a.ID}}
 		var job link.Job
 		for _, resume := range []bool{false, true} {
 			component, err := f.Open(t.Context(), launch, resume)
 			if err != nil {
 				t.Fatal("open", err)
 			}
-			if _, err = component.RunPrompt(t.Context(), nil); err != nil {
+			if resume {
+				page := &agent.RoomPage{Call: "read", Body: "task", Confirm: func(ctx context.Context, _, _ string) error {
+					deadline, ok := ctx.Deadline()
+					if left := time.Until(deadline); !ok || left < time.Hour || left > time.Hour+time.Minute {
+						t.Errorf("remote deadline must cover one hour plus settlement, got %v", left)
+					}
+					return nil
+				}}
+				_, err = component.(agent.PageComponent).RunPage(t.Context(), nil, page)
+			} else {
+				_, err = component.RunPrompt(t.Context(), nil)
+			}
+			if err != nil {
 				t.Fatal("turn", err)
 			}
 			job = <-u.jobs

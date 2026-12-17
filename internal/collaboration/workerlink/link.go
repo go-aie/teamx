@@ -43,10 +43,24 @@ func ValidOrigin(origin string) bool {
 type Scope struct {
 	Account, Space, Repository string
 	Execution                  bool
+	// Existing grants retain their fixed repository, including on renewal.
+	PerCollaboration bool `json:",omitempty"`
 }
 
 func (s Scope) Valid() bool {
-	return s.Account != "" && s.Space != "" && s.Repository != "" && len(s.Account)+len(s.Space)+len(s.Repository) <= 512
+	if s.Account == "" || s.Space == "" || len(s.Account)+len(s.Space)+len(s.Repository) > 512 {
+		return false
+	}
+	if s.PerCollaboration {
+		return s.Execution && s.Repository == ""
+	}
+	return s.Repository != ""
+}
+
+// AllowsRepository checks the device restriction only. The accepted collaboration
+// separately binds the repository and the human-selected devices.
+func (s Scope) AllowsRepository(repo string) bool {
+	return s.Valid() && s.Execution && repo != "" && (s.PerCollaboration || s.Repository == repo)
 }
 
 type Hello struct {

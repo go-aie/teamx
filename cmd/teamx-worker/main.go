@@ -195,6 +195,12 @@ func run(ctx context.Context, args []string) error {
 	if id.Scope.Execution {
 		mode = "execute Codex (source, text and model access)"
 	}
-	fmt.Printf("%s %s account=%q space=%q repo=%q\nallow %s\n", mode, origin, id.Scope.Account, id.Scope.Space, id.Scope.Repository, workerlink.Fingerprint(id.Key))
+	fmt.Printf("%s %s account=%q space=%q", mode, origin, id.Scope.Account, id.Scope.Space)
+	if id.Scope.PerCollaboration {
+		fmt.Println(" repository selected per collaboration")
+	} else {
+		fmt.Printf(" repo=%q\n", id.Scope.Repository)
+	}
+	fmt.Printf("allow %s\n", workerlink.Fingerprint(id.Key))
 	return c.Run(ctx)
 }

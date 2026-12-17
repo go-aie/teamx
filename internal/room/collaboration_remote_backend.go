@@ -48,7 +48,7 @@ func (f remoteFactory) ready() bool {
 	}
 	s := f.proxy.Status()
 	_, err := f.access.authorizeSpace(f.access.subject(), s.Scope.Space)
-	return err == nil && s.Scope.Account == f.access.space.OwnerUserID && readyRemote(s) && s.Device == f.device && s.Hello.Host == f.host && s.Hello.Scope.Repository == f.repo
+	return err == nil && s.Scope.Account == f.access.space.OwnerUserID && readyRemote(s) && s.Device == f.device && s.Hello.Host == f.host && s.Hello.Scope.AllowsRepository(f.repo)
 }
 func (f remoteFactory) InspectRuntime(ctx context.Context, _ agent.Launch) (agent.RuntimeIdentity, error) {
 	if !f.ready() {
@@ -232,11 +232,9 @@ func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, p
 	if err = c.save(); err != nil {
 		return zero, err
 	}
-	timeout := c.l.TurnTimeout
-	if timeout <= 0 {
-		timeout = 5 * time.Minute
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout+time.Minute)
+	// The device owns the Codex turn limit. Allow an extra minute for
+	// transport and settlement, independent of the Room's DSH timeout.
+	ctx, cancel := context.WithTimeout(ctx, link.TurnTimeout+time.Minute)
 	defer cancel()
 	t := remoteTurn{remoteComponent: c, base: base, applied: applied, parent: changes.Parent, manifest: job.Parent, page: page, confirmed: page == nil}
 	result, err := c.proxy.Run(ctx, c.device, job, t.handle)

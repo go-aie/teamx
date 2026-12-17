@@ -33,3 +33,18 @@ func TestWorkerOrigin(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkerRepositoryRestriction(t *testing.T) {
+	s := Scope{Account: "owner", Space: "private", Execution: true, Repository: "a"}
+	if !s.AllowsRepository("a") || s.AllowsRepository("b") {
+		t.Fatal("fixed grant must remain restricted to its original repository")
+	}
+	s.PerCollaboration = true
+	if s.Valid() {
+		t.Fatal("ambiguous grant")
+	}
+	s.Repository, s.PerCollaboration = "", false
+	if s.Valid() {
+		t.Fatal("missing repository must not implicitly expand an existing grant")
+	}
+}

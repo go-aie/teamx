@@ -129,7 +129,7 @@ func (m *roomManager) remoteDevices(ref taskapi.TaskRef, allowed map[string]stri
 }
 
 func (d *remoteDevice) refresh(s server.Status, repo string, used map[string]int) {
-	if s.Device != d.ID || !s.Hello.Scope.Execution || s.Hello.Scope.Repository != repo || d.Host != "" && d.Host != s.Hello.Host {
+	if s.Device != d.ID || !s.Hello.Scope.AllowsRepository(repo) || d.Host != "" && d.Host != s.Hello.Host {
 		return
 	}
 	d.Name, d.Host, d.MaxWorkers = s.Name, s.Hello.Host, s.Hello.MaxWorkers

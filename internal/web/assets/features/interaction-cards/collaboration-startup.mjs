@@ -42,7 +42,7 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
  devices.className='collaboration-startup-merge';settings.append(devices);
  const add=node('button','添加设备'),availability=node('p');
  add.type='button';add.className='secondary-button';
- add.addEventListener('click',()=>actions.addWorker(add,op.selection));
+ add.addEventListener('click',()=>actions.addWorker(add));
  settings.append(availability,add);
  const selectedDevices=()=> (op.devices||[]).filter(d=>choices.get(d.id)?.input.checked);
  const deviceLabel=d=>(d.name?d.name+' · ':'')+d.host+' · '+d.id.slice(0,10);
@@ -65,7 +65,7 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   add.hidden=!remote()||!canAdd||op.status!=='waiting';
   add.disabled=scope.busy(op.operation_id);
   availability.hidden=add.hidden||op.devices?.some(d=>d.online&&!d.paused&&d.available>0);
-  availability.textContent=op.devices?.length?'当前没有空闲设备，请核对设备状态或添加设备。':'此仓库还没有可选设备。添加后请返回勾选。';
+  availability.textContent=op.devices?.length?'当前没有空闲设备，请核对设备状态或添加设备。':'还没有可选设备。添加后请返回勾选。';
   for(const d of op.devices||[]){
    const choice=choices.get(d.id);
    choice.label.textContent=deviceLabel(d);
@@ -97,7 +97,7 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   const granted=op.selection.code_policy?.authorization?.merge_final;
   const decision=finalInputs[1].checked?(granted?'合入已授权':'启动即授权自动合入'):'合入前由你确认';
   permission.textContent=code?`最终目标：${branch||'请填写目标分支'}；${decision}。最多同时执行 ${parallel.value||3} 项任务。不含部署。`:'交付范围由本次任务和保存的授权限定。';
-  if(remote())permission.textContent+=selected.length?` 仓库 ${op.selection.root.scope} 的源码和任务正文可发送至 ${selected.map(deviceLabel).join('、')}，由设备上登录的 Codex 使用受管模型 ${selected[0].model} 处理。Lead 使用 DSH。`:' 请勾选允许接收源码和任务正文的设备。';
+  if(remote())permission.textContent+=selected.length?` 点击「开始协作」即允许将 ${op.selection.root.instance} 上 ${op.selection.root.scope} 的源码和任务正文发送至 ${selected.map(deviceLabel).join('、')}，由设备上登录的 Codex 使用受管模型 ${selected[0].model} 处理，可调用协作工具。授权仅限本次协作。Lead 使用 DSH。`:' 请勾选允许接收源码和任务正文的设备。';
   else if(usingCodex())permission.textContent+=` 执行者使用本机 Codex（${op.codex_model} · ${op.codex_host||"待核对"}），Lead 使用 DSH。`;
   // Saved previews may predate automatic launch admission; confirmation checks current capabilities.
   const missing=(op.preflight?.missing||[]).filter(reason=>reason!=='automatic_subtask_merge_unavailable');
