@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/builtin/agents/codex"
@@ -110,8 +111,12 @@ func recoverTurn(root, id, assignment string) (agent.TurnResult, error) {
 	}
 	return r.Result, nil
 }
-func executor(root string) link.Executor {
+func executor(root string, current *atomic.Pointer[codex.CheckedRuntime]) link.Executor {
 	return func(ctx context.Context, j link.Job, send link.Send) (result agent.TurnResult, err error) {
+		checked := current.Load()
+		if checked == nil {
+			return result, codex.ErrRuntime
+		}
 		gen := j.Binding.Generation
 		if gen == "" || gen == "." || !filepath.IsLocal(gen) || gen != filepath.Base(gen) || strings.ContainsAny(gen, "\\:") || j.Assignment == "" || len(j.Parent) != 64 {
 			return result, link.ErrProtocol
@@ -186,7 +191,7 @@ func executor(root string) link.Executor {
 			return result, e
 		}
 		l := agent.Launch{ExecutionBinding: j.Binding, Workspace: t.dir, StateDir: filepath.Join(state, gen), Instructions: j.Instructions, TurnTimeout: link.TurnTimeout, ToolEnv: map[string]string{"TEAMX_ASSIGNMENT_ID": j.Assignment}}
-		f := codex.NewFactory(os.Getenv("TEAMX_CODEX_BINARY"), os.Getenv("TEAMX_CODEX_AUTH"), func(agent.Launch) codex.CLI { return t.cli })
+		f := checked.Factory(func(agent.Launch) codex.CLI { return t.cli })
 		info, e := os.Lstat(l.StateDir)
 		if e != nil && (!errors.Is(e, os.ErrNotExist) || j.Resume) || e == nil && !info.IsDir() {
 			return result, link.ErrSource

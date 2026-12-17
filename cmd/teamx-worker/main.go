@@ -14,6 +14,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -40,7 +41,8 @@ type identity struct {
 }
 
 func run(ctx context.Context, args []string) error {
-	if len(args) == 1 && (args[0] == "version" || args[0] == "doctor") {
+	full := len(args) == 2 && args[0] == "doctor" && args[1] == "--full"
+	if full || len(args) == 1 && (args[0] == "version" || args[0] == "doctor") {
 		fmt.Printf("teamx-worker %s %s/%s protocol=%d\n", version, runtime.GOOS, runtime.GOARCH, workerlink.Protocol)
 		if args[0] == "version" {
 			return nil
@@ -62,17 +64,28 @@ func run(ctx context.Context, args []string) error {
 		if err := tree.Materialize(dir); err != nil {
 			return err
 		}
-		if err := codex.Preflight(ctx, os.Getenv("TEAMX_CODEX_BINARY"), os.Getenv("TEAMX_CODEX_AUTH")); err != nil {
+		binary, auth := codex.Paths()
+		check := codex.Preflight
+		if full {
+			check = codex.FullPreflight
+		}
+		checked, err := check(ctx, binary, auth)
+		if err != nil {
 			return err
 		}
-		fmt.Printf("Codex 0.178.0 model=%s local preflight passed\n", codex.Model)
+		fmt.Printf("Codex %s model=%s local preflight passed\n", checked.Version(), codex.Model)
+		if full {
+			fmt.Println("模型调用和线程恢复检查通过。")
+		} else {
+			fmt.Println("未调用模型。如需验证模型访问和线程恢复，请运行 teamx-worker doctor --full。")
+		}
 		return nil
 	}
-	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") || len(args) == 2 && args[0] == "connect" && (args[1] == "--help" || args[1] == "-h") {
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") || len(args) == 2 && (args[0] == "connect" || args[0] == "doctor") && (args[1] == "--help" || args[1] == "-h") {
 		args = []string{"connect", "https://host", "-h"}
 	}
 	if len(args) < 2 || args[0] != "connect" {
-		return errors.New("usage: teamx-worker version | doctor | connect ORIGIN [--pair ID] [-h]")
+		return errors.New("usage: teamx-worker version | doctor [--full] | connect ORIGIN [--pair ID] [-h]")
 	}
 	origin := args[1]
 	if !workerlink.ValidOrigin(origin) {
@@ -81,7 +94,7 @@ func run(ctx context.Context, args []string) error {
 	var scope workerlink.Scope
 	flags := flag.NewFlagSet("connect", flag.ContinueOnError)
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "teamx-worker version | doctor | connect ORIGIN [options]\n使用 TeamX 主服务地址，例如 https://teamx.example.com 或同机 http://127.0.0.1:8088。\n首次连接或解除绑定后重新配对时，在「设置 → 协作」添加设备，复制带 --pair 的命令。将终端显示的配对码填回原网页并确认绑定。重连时沿用原服务地址和私有目录，无需 --pair。")
+		fmt.Fprintln(flags.Output(), "teamx-worker version | doctor [--full] | connect ORIGIN [options]\ndoctor 和 connect 预检不调用模型。doctor --full 会调用模型并验证线程恢复，消耗模型额度。\n使用 TeamX 主服务地址，例如 https://teamx.example.com 或同机 http://127.0.0.1:8088。\n首次连接或解除绑定后重新配对时，在「设置 → 协作」添加设备，复制带 --pair 的命令。将终端显示的配对码填回原网页并确认绑定。重连时沿用原服务地址和私有目录，无需 --pair。")
 		flags.PrintDefaults()
 	}
 	pairID := flags.String("pair", "", "网页生成的申请标识，用于首次绑定或解绑后重新配对")
@@ -130,25 +143,47 @@ func run(ctx context.Context, args []string) error {
 	if e := workerlink.PrivateDirectory(*dir); e != nil {
 		return e
 	}
-	factory := codex.NewFactory(os.Getenv("TEAMX_CODEX_BINARY"), os.Getenv("TEAMX_CODEX_AUTH"), nil)
+	var checked atomic.Pointer[codex.CheckedRuntime]
+	var loginChanged func() bool
 	c := workerlink.Connector{Origin: origin, Session: rand.Text(),
 		Client: &http.Client{
 			Timeout:       12 * time.Second,
 			Transport:     &http.Transport{TLSClientConfig: config},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		Hello: hello,
+		Hello:      hello,
+		NeedsProbe: func() bool { return loginChanged != nil && loginChanged() },
 		Probe: func(ctx context.Context) workerlink.Report {
 			r := workerlink.Report{Agent: "codex"}
-			info, err := factory.InspectRuntime(ctx, agent.Launch{})
+			binary, auth := codex.Paths()
+			var err error
+			if scope.Execution {
+				loginChanged = codex.LoginChanged(auth)
+				runtime, e := connectPreflight(ctx, binary, auth, codex.Preflight)
+				err = e
+				if err == nil {
+					checked.Store(&runtime)
+				} else {
+					checked.Store(nil)
+				}
+				r.Version = runtime.Version()
+			} else {
+				info, e := codex.NewFactory(binary, auth, nil).InspectRuntime(ctx, agent.Launch{})
+				r.Version, err = info.Version, e
+			}
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
 			switch {
+			case errors.Is(err, codex.ErrNetwork):
+				r.Failure = "network"
 			case errors.Is(err, codex.ErrLogin):
 				r.Failure = "login"
-			case err != nil:
-				fmt.Fprintln(os.Stderr, err)
+			case errors.Is(err, codex.ErrRuntime), errors.Is(err, codex.ErrCodeModeHost):
 				r.Failure = "runtime"
+			case err != nil:
+				r.Failure = "preflight"
 			default:
-				r.Version = info.Version
 				r.Model = codex.Model
 			}
 			fmt.Printf("inspection version=%q model=%q failure=%q\n", r.Version, r.Model, r.Failure)
@@ -175,17 +210,6 @@ func run(ctx context.Context, args []string) error {
 		defer slot.Close()
 		c.Hello.Host = account.Username + "@" + host
 		c.Hello.Capability = workerlink.Execute
-		probe := c.Probe
-		c.Probe = func(ctx context.Context) workerlink.Report {
-			r := probe(ctx)
-			if r.Failure == "" {
-				if err := codex.Preflight(ctx, os.Getenv("TEAMX_CODEX_BINARY"), os.Getenv("TEAMX_CODEX_AUTH")); err != nil {
-					r.Failure = "preflight"
-					fmt.Fprintln(os.Stderr, "Codex preflight failed", err)
-				}
-			}
-			return r
-		}
 	}
 	id, err := deviceIdentity(ctx, &c, *dir, interactive, *pairID)
 	if err != nil {
@@ -197,7 +221,7 @@ func run(ctx context.Context, args []string) error {
 		if err := workerlink.PrivateDirectory(root); err != nil {
 			return err
 		}
-		c.Execute = executor(root)
+		c.Execute = executor(root, &checked)
 		c.Recover = func(id, assignment string) (agent.TurnResult, error) { return recoverTurn(root, id, assignment) }
 	}
 	if interactive {
@@ -227,4 +251,22 @@ func run(ctx context.Context, args []string) error {
 	}
 	fmt.Printf("allow %s\n", workerlink.Fingerprint(id.Key))
 	return c.Run(ctx)
+}
+
+// Retry only preflight's disposable thread. A dispatched job must never
+// be replayed just because a model connection was interrupted.
+func connectPreflight(ctx context.Context, binary, auth string, check func(context.Context, string, string) (codex.CheckedRuntime, error)) (codex.CheckedRuntime, error) {
+	for attempt := 0; ; attempt++ {
+		result, err := check(ctx, binary, auth)
+		if ctx.Err() != nil || !errors.Is(err, codex.ErrNetwork) || attempt >= 2 {
+			return result, err
+		}
+		delay := 5 * time.Second << attempt
+		fmt.Fprintf(os.Stderr, "%v。%s 后自动重试（%d/2）。\n", err, delay, attempt+1)
+		select {
+		case <-ctx.Done():
+			return codex.CheckedRuntime{}, ctx.Err()
+		case <-time.After(delay):
+		}
+	}
 }

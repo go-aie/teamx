@@ -10,11 +10,12 @@ import (
 
 // The acceptance kit exercises the real sandbox before any model login.
 func TestLinuxSandbox(t *testing.T) {
-	binary := os.Getenv("TEAMX_CODEX_BINARY")
+	binary, _ := Paths()
 	if os.Getenv("TEAMX_TEST_LINUX_SANDBOX") != "1" {
-		t.Skip("requires pinned Linux Codex")
+		t.Skip("requires native Linux Codex")
 	}
-	if err := pinned.check(binary); err != nil {
+	id, err := inspect(t.Context(), binary)
+	if err != nil {
 		t.Fatal(err)
 	}
 	dir, ws := t.TempDir(), t.TempDir()
@@ -22,11 +23,11 @@ func TestLinuxSandbox(t *testing.T) {
 	if err := os.WriteFile(auth, []byte(`{"auth_mode":"chatgpt","tokens":{"account_id":"fixture","access_token":"fixture"}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	w := worker{dir: dir, factory: factory{binary: binary, auth: auth}, v: state{Account: hashText("fixture"), Workspace: ws}}
+	w := worker{dir: dir, factory: factory{binary: binary, auth: auth}, v: state{Runtime: id.Binary, HostDigest: id.Host, Version: id.Version, Account: hashText("fixture"), Workspace: ws}}
 	if err := os.Symlink(auth, filepath.Join(ws, "link")); err != nil {
 		t.Fatal(err)
 	}
-	err := w.withServer(t.Context(), func(s *server) error {
+	err = w.withServer(t.Context(), func(s *server) error {
 		for _, profile := range []string{"receive", "worker"} {
 			var result struct {
 				ExitCode *int

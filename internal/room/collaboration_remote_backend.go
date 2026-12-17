@@ -42,19 +42,24 @@ func (m *roomManager) remoteFactoryFor(x *managedCollaboration, id string) *remo
 	}
 	return &remoteFactory{access: m.config.access, proxy: m.workers.get(id), device: id, host: x.deviceHosts()[id], repo: remoteRepo(x.Definition.Root)}
 }
-func (f remoteFactory) ready() bool {
+func (f remoteFactory) ready() bool { return f.readyVersion() != "" }
+func (f remoteFactory) readyVersion() string {
 	if f.proxy == nil || f.access == nil {
-		return false
+		return ""
 	}
 	s := f.proxy.Status()
 	_, err := f.access.authorizeSpace(f.access.subject(), s.Scope.Space)
-	return err == nil && s.Scope.Account == f.access.space.OwnerUserID && readyRemote(s) && s.Device == f.device && s.Hello.Host == f.host && s.Hello.Scope.AllowsRepository(f.repo)
+	if err != nil || s.Scope.Account != f.access.space.OwnerUserID || !readyRemote(s) || s.Device != f.device || s.Hello.Host != f.host || !s.Hello.Scope.AllowsRepository(f.repo) {
+		return ""
+	}
+	return s.Report.Version
 }
 func (f remoteFactory) InspectRuntime(ctx context.Context, _ agent.Launch) (agent.RuntimeIdentity, error) {
-	if !f.ready() {
+	version := f.readyVersion()
+	if version == "" {
 		return agent.RuntimeIdentity{}, link.ErrAuthorization
 	}
-	return agent.RuntimeIdentity{Version: remoteCodexVersion}, ctx.Err()
+	return agent.RuntimeIdentity{Version: version}, ctx.Err()
 }
 func readRemote(dir string) (remoteSession, error) {
 	var v remoteSession

@@ -2,10 +2,12 @@ package codex
 
 import (
 	"bufio"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestReceiptRequiresExactNativeRecord(t *testing.T) {
@@ -34,6 +36,7 @@ func TestAttachAccountRead(t *testing.T) {
 	}{
 		{"recovered", timeout + "\n" + `{"id":2,"result":{"account":{"type":"chatgpt"}}}` + "\n" + `{"id":3,"error":{"code":-1}}`, "rejected thread/start", 2, true},
 		{"interrupted read", "", "account/read response", 1, false},
+		{"expired after timeout", timeout + "\n" + `{"id":2,"error":{"code":-32603,"message":"workspace routing discovery unauthorized (401)"}}`, ErrLogin.Error(), 2, false},
 		{"persistent", timeout + "\n" + strings.Replace(timeout, "1", "2", 1), errRoutingTimeout.Error(), 2, false},
 		{"other error", `{"id":1,"error":{"code":-32603,"message":"private","data":"private"}}`, "RPC code -32603", 1, false},
 		{"wrong code", strings.Replace(timeout, "-32603", "-32602", 1), "RPC code -32602", 1, false},
@@ -52,5 +55,48 @@ func TestAttachAccountRead(t *testing.T) {
 				t.Fatal(out.String())
 			}
 		})
+	}
+}
+
+func TestTurnNetworkFailure(t *testing.T) {
+	for _, tc := range []struct {
+		info  string
+		retry bool
+	}{
+		{`{"responseStreamDisconnected":{}}`, true},
+		{`{"httpConnectionFailed":{"httpStatusCode":503}}`, true},
+		{`{"httpConnectionFailed":{"httpStatusCode":403}}`, false},
+		{`"usageLimitExceeded"`, false},
+	} {
+		input := `{"id":1,"result":{"turn":{"id":"turn"}}}` + "\n" + `{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"turn","status":"failed","error":{"message":"private","codexErrorInfo":` + tc.info + `}}}}`
+		s := server{in: new(strings.Builder), lines: bufio.NewScanner(strings.NewReader(input))}
+		_, _, err := s.run(t.Context(), "thread", "receive", "call", "probe", nil)
+		if err == nil || errors.Is(err, errModelConnection) != tc.retry || strings.Contains(err.Error(), "private") {
+			t.Fatal(tc.info, err)
+		}
+	}
+}
+
+func TestProbeTimeout(t *testing.T) {
+	for _, method := range []string{"account/read", "thread/start", "thread/resume", "turn/start"} {
+		err := probeTimeout(method)
+		if !errors.Is(err, ErrNetwork) || !strings.Contains(err.Error(), "https_proxy") {
+			t.Fatal(method, err)
+		}
+	}
+	if probeTimeout("command/exec") != ErrCommand || errors.Is(probeTimeout("initialize"), ErrNetwork) {
+		t.Fatal("local phase marked retryable")
+	}
+}
+
+func TestAccessExpiry(t *testing.T) {
+	token := "header." + base64.RawURLEncoding.EncodeToString([]byte(`{"exp":123}`)) + ".signature"
+	if !accessExpired(token, time.Unix(123, 0)) || accessExpired(token, time.Unix(122, 0)) {
+		t.Fatal("expiration boundary")
+	}
+	for _, other := range []string{"opaque", "header.e30.signature", "header.invalid.signature"} {
+		if accessExpired(other, time.Now()) {
+			t.Fatal("Codex must verify credentials without an expiry")
+		}
 	}
 }

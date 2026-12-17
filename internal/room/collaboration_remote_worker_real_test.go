@@ -33,7 +33,7 @@ func TestRemoteMultiDeviceCodex(t *testing.T) {
 }
 func runParallelCodex(t *testing.T, binary string, multi bool) {
 	if binary == "" {
-		t.Skip("set the corresponding TEAMX_W3D_WORKER or TEAMX_W3E_WORKER, TEAMX_CODEX_BINARY and TEAMX_CODEX_AUTH")
+		t.Skip("set the corresponding TEAMX_W3D_WORKER or TEAMX_W3E_WORKER")
 	}
 	m, in, card := startupPolicyFixture(t)
 	enableCodeStartupFixture(t, m, &codeInputBackend{base: "original-target-head"})
@@ -56,7 +56,15 @@ func runParallelCodex(t *testing.T, binary string, multi bool) {
 		}
 		cmd := exec.Command(binary, "connect", ts.URL, "--max-workers", limit, "-execute", "-state", root, "-ca", ca, "-account", scope.Account, "-space", scope.Space, "-repo", scope.Repository)
 		cmd.Dir = root
-		cmd.Env = []string{"HOME=" + root}
+		home := os.Getenv("CODEX_HOME")
+		if home == "" {
+			userHome, err := os.UserHomeDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			home = filepath.Join(userHome, ".codex")
+		}
+		cmd.Env = []string{"HOME=" + root, "CODEX_HOME=" + home}
 		for _, k := range []string{"TEAMX_CODEX_BINARY", "TEAMX_CODEX_AUTH", "PATH", "TMPDIR", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
 			if v := os.Getenv(k); v != "" {
 				cmd.Env = append(cmd.Env, k+"="+v)

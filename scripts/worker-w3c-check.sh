@@ -11,7 +11,6 @@ case "$(uname -s)-$(uname -m)" in
     if [ "$(uname -m)" = aarch64 ]; then target=linux-arm64; else target=linux-amd64; fi
     uname -srmo
     test "$(id -u)" != 0 || { echo "Run as an ordinary user" >&2; exit 1; }
-    : "${TEAMX_CODEX_BINARY:?Set the absolute path to the native Codex 0.178.0 executable}"
     export TEAMX_TEST_LINUX_SANDBOX=1
     sha256sum -c "teamx-worker-$target.tar.gz.sha256"
     ;;
@@ -40,6 +39,4 @@ if [ "${1:-}" = --offline ]; then
   echo "Offline checks passed. Login and model preflight skipped."
   exit 0
 fi
-: "${TEAMX_CODEX_BINARY:?Set the absolute path to the native Codex 0.178.0 executable}"
-export TEAMX_CODEX_AUTH="${TEAMX_CODEX_AUTH:-$HOME/.codex/auth.json}"
-"./$name/teamx-worker" doctor
+"./$name/teamx-worker" doctor --full

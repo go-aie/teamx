@@ -129,7 +129,7 @@ func TestRemoteStartupAndReservation(t *testing.T) {
 	// Simulate a crash after dispatch, before the Session cleared its operation.
 	a := j.Assignments[0]
 	op := rand.Text()
-	if !m.remoteFactoryFor(config.Collaboration, device).ready() {
+	if info, e := m.remoteFactoryFor(config.Collaboration, device).InspectRuntime(ctx, agent.Launch{}); e != nil || info.Version != "0.179.0" {
 		t.Fatal("pause blocked original assignment")
 	}
 	if _, err = p.Run(ctx, device, link.Job{ID: op, Assignment: a.ID}, nil); err != nil {
@@ -323,7 +323,7 @@ func connectControlledExecutor(t *testing.T, ts *httptest.Server, p *server.Prox
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	c := link.Connector{Client: ts.Client(), Origin: ts.URL, Key: key, Session: session, Hello: link.Hello{Protocol: link.Protocol, MaxWorkers: limit, Scope: scope, OS: "darwin", Arch: "arm64", Capability: link.Execute, Adapter: "codex/v1", Host: "owner@mac"}, Probe: func(context.Context) link.Report {
-		return link.Report{Agent: "codex", Version: "0.178.0", Model: codex.Model}
+		return link.Report{Agent: "codex", Version: "0.179.0", Model: codex.Model}
 	}}
 	c.Execute = execute
 	done := make(chan struct{})

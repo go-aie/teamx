@@ -2,7 +2,9 @@ package codex
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -10,13 +12,70 @@ import (
 	"github.com/go-aie/teamx/agent"
 )
 
-// Preflight starts two independent app-servers. Both must read the account,
-// and the first also needs a real model turn before the second can resume it.
 const PreflightPhaseTimeout = 35 * time.Second
 
-// Preflight exercises a real, disposable thread without Room data, credentials
-// for TeamX or any callable business tools. Empty threads cannot be resumed.
-func Preflight(ctx context.Context, binary, auth string) (err error) {
+// Preflight checks both permission profiles without sending a model turn.
+func Preflight(ctx context.Context, binary, auth string) (CheckedRuntime, error) {
+	return checkRuntime(ctx, binary, auth, false)
+}
+
+// FullPreflight also verifies model access and resuming a nonempty thread.
+func FullPreflight(ctx context.Context, binary, auth string) (CheckedRuntime, error) {
+	return checkRuntime(ctx, binary, auth, true)
+}
+
+func checkRuntime(ctx context.Context, binary, auth string, full bool) (CheckedRuntime, error) {
+	var checked CheckedRuntime
+	err := checked.run(ctx, binary, auth, full)
+	if err == nil {
+		return checked, nil
+	}
+	switch {
+	case errors.Is(err, ErrPending):
+		return CheckedRuntime{}, ErrPending
+	case errors.Is(err, ErrWorkspace):
+		return CheckedRuntime{}, ErrWorkspace
+	case ctx.Err() == context.Canceled:
+		return CheckedRuntime{}, ctx.Err()
+	case errors.Is(err, errRoutingTimeout):
+		return CheckedRuntime{}, probeTimeout("account/read")
+	case errors.Is(err, errModelConnection):
+		return CheckedRuntime{}, fmt.Errorf("Codex 模型连接中断，%w", ErrNetwork)
+	}
+	return CheckedRuntime{}, err
+}
+
+// A deadline closes the app-server pipe. Report the interrupted phase instead
+// of treating its EOF as a second failure or retrying a local sandbox check.
+func probeTimeout(method string) error {
+	switch method {
+	case "account/read":
+		return fmt.Errorf("Codex 账号检查超时，%w", ErrNetwork)
+	case "thread/start":
+		return fmt.Errorf("Codex 线程初始化超时，%w", ErrNetwork)
+	case "thread/resume":
+		return fmt.Errorf("Codex 线程恢复超时，%w", ErrNetwork)
+	case "turn/start":
+		return fmt.Errorf("Codex 模型响应超时，%w", ErrNetwork)
+	case "command/exec":
+		return ErrCommand
+	default:
+		return fmt.Errorf("Codex 本地预检超时（%s）", method)
+	}
+}
+
+// CheckedRuntime keeps dispatch on the exact installation that passed preflight.
+type CheckedRuntime struct {
+	binary, auth, account string
+	id                    runtimeID
+}
+
+func (r CheckedRuntime) Version() string { return r.id.Version }
+func (r CheckedRuntime) Factory(bind func(agent.Launch) CLI) agent.Factory {
+	return factory{binary: r.binary, auth: r.auth, expected: r.id, checkedAccount: r.account, bind: bind}
+}
+
+func (r *CheckedRuntime) run(ctx context.Context, binary, auth string, full bool) (err error) {
 	root, e := os.MkdirTemp("", "teamx-codex-")
 	if e != nil {
 		return ErrWorkspace
@@ -30,11 +89,11 @@ func Preflight(ctx context.Context, binary, auth string) (err error) {
 	if os.Mkdir(ws, 0700) != nil {
 		return ErrWorkspace
 	}
-	f := factory{binary, auth, func(agent.Launch) CLI { return nil }}
+	f := factory{binary: binary, auth: auth, bind: func(agent.Launch) CLI { return nil }}
 	l := agent.Launch{Workspace: ws, StateDir: filepath.Join(root, "probe"), ExecutionBinding: agent.ExecutionBinding{Generation: "probe", Probe: true}, ToolEnv: map[string]string{"TEAMX_ASSIGNMENT_ID": "probe"}, Instructions: "Preflight only. Do not use tools."}
 	start, cancelStart := context.WithTimeout(ctx, PreflightPhaseTimeout)
+	defer cancelStart()
 	c, e := f.Open(start, l, false)
-	cancelStart()
 	if c != nil {
 		defer func() {
 			if c.Close(context.Background()) != nil {
@@ -46,25 +105,47 @@ func Preflight(ctx context.Context, binary, auth string) (err error) {
 		return e
 	}
 	w := c.(*worker)
-	resume, cancelResume := context.WithTimeout(ctx, PreflightPhaseTimeout)
-	defer cancelResume()
-	return w.withServer(resume, func(s *server) error {
+	*r = CheckedRuntime{binary, auth, w.v.Account, w.v.runtimeID()}
+	checkWorker := func(s *server) error {
 		if _, e := w.attach(s, "worker"); e != nil {
-			return errors.Join(ErrResume, e)
+			if full {
+				return errors.Join(ErrResume, e)
+			}
+			return e
 		}
 		var result struct{ ExitCode *int }
 		if e := s.call("command/exec", object{"command": []string{"/usr/bin/true"}, "permissionProfile": "worker", "timeoutMs": 5000}, &result); e != nil || result.ExitCode == nil || *result.ExitCode != 0 {
 			return errors.Join(ErrCommand, e)
 		}
 		return nil
+	}
+	err = w.withServer(start, func(s *server) error {
+		native, e := w.attach(s, "receive")
+		if e != nil {
+			return e
+		}
+		if !full {
+			// Use a separate empty thread. Resuming requires a real turn.
+			return checkWorker(s)
+		}
+		w.v.Thread = native.ID
+		_, _, e = s.run(start, native.ID, "receive", rand.Text(), "Reply READY only. Do not use tools.", nil)
+		return e
 	})
+	if err != nil || !full {
+		return err
+	}
+	resume, cancelResume := context.WithTimeout(ctx, PreflightPhaseTimeout)
+	defer cancelResume()
+	return w.withServer(resume, checkWorker)
 }
 
 var (
+	ErrNetwork      = errors.New("请检查模型服务的网络连接和代理设置（https_proxy）")
 	ErrWorkspace    = errors.New("Codex private probe directory unavailable")
 	ErrResume       = errors.New("Codex thread resume or worker permissions unavailable")
 	ErrCommand      = errors.New("Codex sandbox command unavailable")
-	ErrLogin        = errors.New("local Codex ChatGPT login unavailable")
-	ErrCodeModeHost = errors.New("expected executable codex-code-mode-host next to codex from the same 0.178.0 package; keep both files together")
-	ErrRuntime      = errors.New("expected executable pinned Codex 0.178.0 for this platform in TEAMX_CODEX_BINARY")
+	ErrLogin        = errors.New("请运行 codex login 登录 ChatGPT，如已设置 TEAMX_CODEX_AUTH，请核对登录文件路径")
+	ErrCodeModeHost = errors.New("expected executable codex-code-mode-host next to codex from the same trusted native package")
+	ErrRuntime      = errors.New("cannot verify native Codex, install Codex or set TEAMX_CODEX_BINARY to its trusted absolute executable path")
 )

@@ -294,7 +294,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     actions.className = "worker-actions";
     info.className = "worker-summary";
     const usage = d.Used<0 ? "名额使用情况未知" : `已用名额 ${d.Used}/${d.Limit || "—"}`;
-    info.append(node("small",systemLabel(d)+" · Codex · "+usage));
+    info.append(node("small",systemLabel(d)+(d.Ready ? " · Codex 已就绪 · " : " · Codex · ")+usage));
     const minutes = Math.ceil((Date.parse(d.Expires)-now)/60000);
     const renewSoon = !d.Authorized || minutes<=60;
     function warning(text) {
@@ -314,8 +314,17 @@ export function createWorkerSettings({env, runtime, formatDate}) {
       if (!d.Online) {
         const last = d.LastSync.startsWith("0001") ? "暂无在线记录" : "上次在线 "+formatDate(d.LastSync);
         info.append(node("small",last+"，请在设备上重新运行连接命令。"));
+      } else if (d.Checking) {
+        info.append(node("small","正在检查 Codex，请保持终端运行。"));
+      } else if (d.Authorized && d.Failure==="login") {
+        warning("请在设备上重新登录 ChatGPT，保持终端运行。");
+        info.append(node("small","登录文件更新后，Worker 会在空闲时自动检查。"));
       } else if (d.Authorized && !d.Ready) {
-        warning("Codex 尚未就绪，暂时无法接收新任务。");
+        const reason = {
+          network:"Codex 预检失败，请检查设备的网络和代理设置。",
+          runtime:"Codex 预检失败，请检查设备上的 Codex 安装。",
+        }[d.Failure];
+        warning(reason || "Codex 预检失败，暂时无法接收新任务。");
         const help = node("small","请在设备上运行 ");
         help.append(node("code","teamx-worker doctor"),node("span"," 后重新连接。"));
         info.append(help);

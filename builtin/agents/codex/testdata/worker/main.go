@@ -25,7 +25,8 @@ func main() {
 	must(os.Mkdir(work, 0700))
 	ctx := context.Background()
 	confirmed, called := false, false
-	f := codex.NewFactory(os.Getenv("TEAMX_CODEX_BINARY"), os.Getenv("TEAMX_CODEX_AUTH"), func(agent.Launch) codex.CLI {
+	binary, auth := codex.Paths()
+	f := codex.NewFactory(binary, auth, func(agent.Launch) codex.CLI {
 		return func(_ context.Context, args []string, _ string, check codex.Check) (string, error) {
 			if !confirmed || len(args) != 1 || args[0] != "status" {
 				panic("unexpected call")

@@ -38,15 +38,16 @@ for (const target of selection === 'all' ? targets : [selection]) {
     const binary = p.join(dir, windows ? 'teamx-worker.exe' : 'teamx-worker');
     run('go', ['build', '-trimpath', '-ldflags', '-X main.version=' + version, '-o', binary, pkg], { env });
     const codex = GOOS === 'darwin' || GOOS === 'linux';
-    const execution = codex ? 'Codex 0.178.0 / gpt-6.1-sol, single worker acceptance pending' : 'Inspection only. Codex execution disabled.';
+    const execution = codex ? 'Codex / gpt-6.1-sol, single worker acceptance pending' : 'Inspection only. Codex execution disabled.';
     writeJSON(p.join(dir, 'manifest.json'), { version, commit, dirty, target, protocol, binary_sha256: hash(fs.readFileSync(binary)),
       channel: 'candidate', verified_combinations: [], execution });
     fs.writeFileSync(p.join(dir, 'README.txt'), [
       'TeamX Worker ' + version + ' / ' + target + ' / protocol ' + protocol + ' only',
       'Acceptance candidate. No verified combinations for this archive.', execution,
       'Use the connect command from TeamX Settings > Collaboration. Use HTTPS across machines or HTTP on a personal server\'s numeric loopback address.',
-      ...(codex ? ['Set TEAMX_CODEX_BINARY (native executable) and TEAMX_CODEX_AUTH (local ChatGPT auth.json) to absolute paths.',
-        'Keep codex-code-mode-host beside codex from the same package. Run ./teamx-worker doctor before pairing. Use a fresh private -state directory. Never send credentials to the server.'] : []),
+      ...(codex ? ['Install Codex and sign in with ChatGPT. Optional absolute path overrides are TEAMX_CODEX_BINARY (native executable) and TEAMX_CODEX_AUTH (local auth.json).',
+        'Keep codex-code-mode-host beside codex from the same package. Connect and doctor check login and the sandbox without a model turn. Run ./teamx-worker doctor --full to test model access and thread resume using model quota. Keep the worker running when signing in again. Use a fresh private -state directory. Never send credentials to the server.'] : []),
+      ...(GOOS === 'darwin' ? ['Codex uses manual macOS HTTP/HTTPS proxies when no proxy environment variables are set. For PAC or SOCKS-only setups, set the proxy environment explicitly.'] : []),
       ...(GOOS === 'linux' ? ['Run as a non-root user with working bubblewrap and user namespaces. Keep the native package layout. Only -max-workers 1 is supported.'] : []),
       'Use -execute only for an approved repository and server. Stop with Ctrl-C after settlement.', ''
     ].join('\n'));

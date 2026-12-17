@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-aie/teamx/internal/collaboration/workerlink"
@@ -157,4 +158,114 @@ func TestWaitContract(t *testing.T) {
 	if _, code := p.handle(t.Context(), id, "report", req); code != 409 || p.Status().Report != nil {
 		t.Fatal(code)
 	}
+}
+
+type deviceTransport struct{ p *Proxy }
+
+func (d deviceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	defer req.Body.Close()
+	w := httptest.NewRecorder()
+	d.p.ServeDevice(w, req)
+	return w.Result(), nil
+}
+
+func TestPresenceDuringProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, c := paired(t)
+		c.Client = &http.Client{Transport: deviceTransport{p}}
+		c.Origin = "https://example.org"
+		calls := 0
+		c.Probe = func(ctx context.Context) workerlink.Report {
+			calls++
+			if calls == 1 {
+				time.Sleep(36 * time.Second)
+			} else {
+				<-ctx.Done()
+			}
+			return workerlink.Report{Agent: "test", Version: "1"}
+		}
+		done := make(chan error, 1)
+		go func() { done <- c.Run(t.Context()) }()
+		time.Sleep(25 * time.Second)
+		if s := p.Status(); !s.Online || s.Report != nil || s.Capacity != 0 {
+			t.Fatal(s)
+		}
+		time.Sleep(12 * time.Second)
+		if s := p.Status(); s.Capacity != 1 || calls != 1 {
+			t.Fatal(s, calls)
+		}
+		if _, err := p.Inspect(); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if calls != 2 {
+			t.Fatal(calls)
+		}
+		if err := p.Revoke(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; !errors.Is(err, workerlink.ErrAuthorization) || p.Status().Report != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// A new connection cancels the previous session's outstanding operation.
+// Its settlement advances the revision after connect, while the new probe runs.
+func TestRecheckAfterSettlement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, c := paired(t)
+		c.Hello.Scope.Execution = true
+		p.current.Scope = c.Hello.Scope
+		c.Hello.Adapter = "codex/v1"
+		c.Hello.Capability = workerlink.Execute
+		c.Hello.Host = "owner@mac"
+		id := workerlink.Fingerprint(c.Key)
+		s, code := p.handle(t.Context(), id, "connect", workerlink.Request{Session: c.Session, Hello: &c.Hello})
+		if code != 200 {
+			t.Fatal(code)
+		}
+		_, code = p.handle(t.Context(), id, "report", workerlink.Request{Session: c.Session, Revision: s.Revision, Report: &workerlink.Report{Agent: "codex", Version: "1"}})
+		if code != 200 {
+			t.Fatal(code)
+		}
+		go func() { _, _ = p.Run(t.Context(), id, workerlink.Job{ID: rand.Text(), Assignment: "a"}, nil) }()
+		synctest.Wait()
+		if p.Status().Capacity != 0 {
+			t.Fatal("missing job")
+		}
+		current := p.Status().Revision
+		if v, code := p.handle(t.Context(), id, "recheck", workerlink.Request{Session: c.Session, Revision: current}); code != 200 || !v.Recorded || v.Revision != current {
+			t.Fatal("invalidated a busy device")
+		}
+		c.Session = rand.Text()
+		c.Origin = "https://example.org"
+		c.Client = &http.Client{Transport: deviceTransport{p}}
+		var changed atomic.Bool
+		c.NeedsProbe = changed.Load
+		c.Probe = func(ctx context.Context) workerlink.Report {
+			if changed.Swap(false) {
+				return workerlink.Report{Agent: "codex", Version: "2"}
+			}
+			time.Sleep(7 * time.Second)
+			return workerlink.Report{Agent: "codex", Failure: "login"}
+		}
+		done := make(chan error, 1)
+		go func() { done <- c.Run(t.Context()) }()
+		time.Sleep(18 * time.Second)
+		if status := p.Status(); !status.Online || status.Report == nil || status.Report.Failure != "login" || status.Capacity != 0 {
+			t.Fatal(status)
+		}
+		changed.Store(true)
+		time.Sleep(10 * time.Second)
+		if status := p.Status(); status.Capacity != 1 || status.Report.Version != "2" {
+			t.Fatal(status)
+		}
+		if err := p.Revoke(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; !errors.Is(err, workerlink.ErrAuthorization) {
+			t.Fatal(err)
+		}
+	})
 }

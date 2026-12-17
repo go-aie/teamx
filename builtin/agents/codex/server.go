@@ -1,4 +1,4 @@
-// Package codex implements the pinned local app-server worker.
+// Package codex implements the local app-server worker.
 package codex
 
 import (
@@ -15,9 +15,10 @@ import (
 
 type object = map[string]any
 type server struct {
-	in    io.Writer
-	lines *bufio.Scanner
-	seq   int
+	in         io.Writer
+	lines      *bufio.Scanner
+	seq        int
+	lastMethod string
 }
 type packet struct {
 	ID                    json.RawMessage
@@ -34,9 +35,11 @@ func (s *server) next() (packet, error) {
 	return m, json.Unmarshal(s.lines.Bytes(), &m)
 }
 
+var errModelConnection = errors.New("Codex model connection failed")
 var errRoutingTimeout = errors.New("Codex account/read failed (RPC code -32603): workspace routing discovery timed out")
 
 func (s *server) call(method string, params object, dst any) error {
+	s.lastMethod = method
 	s.seq++
 	if err := s.send(object{"id": s.seq, "method": method, "params": params}); err != nil {
 		return err
@@ -64,8 +67,13 @@ func (s *server) call(method string, params object, dst any) error {
 			if json.Unmarshal(m.Error, &rpc) != nil || rpc.Code == nil {
 				return fmt.Errorf("Codex returned an invalid RPC error for %s", method)
 			}
-			if method == "account/read" && m.Result == nil && *rpc.Code == -32603 && rpc.Message == "workspace routing discovery timed out" {
-				return errRoutingTimeout
+			if method == "account/read" && m.Result == nil && *rpc.Code == -32603 {
+				switch rpc.Message {
+				case "workspace routing discovery timed out":
+					return errRoutingTimeout
+				case "workspace routing discovery unauthorized (401)":
+					return fmt.Errorf("Codex 账号认证失败（401），%w", ErrLogin)
+				}
 			}
 			return fmt.Errorf("Codex rejected %s (RPC code %d)", method, *rpc.Code)
 		}
@@ -191,13 +199,42 @@ func (s *server) run(ctx context.Context, id, profile, call, body string, cli CL
 		case "turn/completed":
 			var v struct {
 				ThreadID string
-				Turn     struct{ ID, Status string }
+				Turn     struct {
+					ID, Status string
+					Error      struct{ CodexErrorInfo json.RawMessage }
+				}
 			}
-			if json.Unmarshal(m.Params, &v) != nil || v.ThreadID != id || v.Turn.ID != turn || v.Turn.Status != "completed" {
+			if json.Unmarshal(m.Params, &v) != nil || v.ThreadID != id || v.Turn.ID != turn {
+				return turn, r, errors.New("Codex turn failed or interrupted")
+			}
+			if v.Turn.Status == "failed" && networkFailure(v.Turn.Error.CodexErrorInfo) {
+				return turn, r, errModelConnection
+			}
+			if v.Turn.Status != "completed" {
 				return turn, r, errors.New("Codex turn failed or interrupted")
 			}
 			r.StopReason = "end_turn"
 			return turn, r, nil
 		}
 	}
+}
+
+// Read only structured transport errors. Never forward upstream messages or
+// retry authentication, quota or permission failures based on their wording.
+func networkFailure(raw json.RawMessage) bool {
+	var info map[string]*struct{ HTTPStatusCode int }
+	if json.Unmarshal(raw, &info) != nil || len(info) != 1 {
+		return false
+	}
+	for kind, detail := range info {
+		if detail == nil {
+			return false
+		}
+		switch kind {
+		case "httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts":
+			code := detail.HTTPStatusCode
+			return code == 0 || code == 408 || code == 502 || code == 503 || code == 504
+		}
+	}
+	return false
 }

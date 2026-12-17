@@ -66,7 +66,7 @@ func TestCollaborationStartupCardBrowser(t *testing.T) {
 				r.origin = server.URL
 				data["worker"] = server.URL + link.Prefix
 				data["hello"] = link.Hello{Protocol: link.Protocol, MaxWorkers: 1, Adapter: "codex/v1", OS: "darwin", Arch: "arm64", Host: "user@mac", Capability: link.Execute}
-				data["report"] = link.Report{Agent: "codex", Version: remoteCodexVersion, Model: codex.Model}
+				data["report"] = link.Report{Agent: "codex", Version: "0.179.0", Model: codex.Model}
 			}
 			fixture, _ := json.Marshal(data)
 			cmd := exec.CommandContext(t.Context(), "node", "testdata/collaboration_startup_browser.cjs", server.URL, string(fixture))

@@ -28,7 +28,8 @@ func codexPreset(c *managedCollaboration) bool {
 	return c != nil && len(c.WorkerPresets) == 1 && c.WorkerPresets[0].Runner.Kind == "codex"
 }
 func codexProfile(workspace, role string) dshProfile {
-	return dshProfile{Workspace: workspace, Instructions: role, BinaryPath: os.Getenv("TEAMX_CODEX_BINARY"), Model: dsh.ModelConfig{ModelID: codex.Model}}
+	binary, _ := codex.Paths()
+	return dshProfile{Workspace: workspace, Instructions: role, BinaryPath: binary, Model: dsh.ModelConfig{ModelID: codex.Model}}
 }
 func personalCodex(a *serverAccess) bool {
 	return a != nil && a.users == nil && a.login == nil && (a.control == nil || a.control.users == nil && a.control.login == nil)
@@ -40,7 +41,8 @@ func localCodexFactory() agent.Factory {
 	if !localCodexRuntime() || os.Getenv("TEAMX_INTERNAL_WORKER") != "codex" {
 		return codex.NewFactory("", "", nil)
 	}
-	return codex.NewFactory(os.Getenv("TEAMX_CODEX_BINARY"), os.Getenv("TEAMX_CODEX_AUTH"), workerCLI)
+	binary, auth := codex.Paths()
+	return codex.NewFactory(binary, auth, workerCLI)
 }
 
 // The sandbox cannot reach the Room endpoint. Only the host parses these
@@ -138,22 +140,22 @@ func (m *roomManager) checkCodexRuntime(ctx context.Context) error {
 
 func codexBlocker(err error) string {
 	switch {
+	case errors.Is(err, codex.ErrNetwork):
+		return codex.ErrNetwork.Error()
 	case errors.Is(err, codex.ErrCodeModeHost):
 		return "请在服务机的 codex 同目录保留同一版本安装包中的 codex-code-mode-host 可执行文件。"
 	case errors.Is(err, codex.ErrRuntime):
-		return "请在 TeamX 服务机核对 TEAMX_CODEX_BINARY，需 macOS arm64 上批准的 Codex 0.178.0 可执行文件。"
+		return "请在 macOS arm64 服务机安装官方 Codex，或用 TEAMX_CODEX_BINARY 指定原生程序的绝对路径。"
 	case errors.Is(err, codex.ErrLogin):
-		return "请在服务机重新登录 ChatGPT，并核对 TEAMX_CODEX_AUTH 指向该账号的登录文件。"
+		return "请在服务机用 codex login 登录 ChatGPT。如已设置 TEAMX_CODEX_AUTH，请核对登录文件路径。"
 	case errors.Is(err, codex.ErrWorkspace):
 		return "请检查服务账号的临时目录权限和磁盘空间。"
-	case errors.Is(err, codex.ErrResume):
-		return "线程恢复或权限核验失败，请检查受管配置、沙箱和插件限制。"
 	case errors.Is(err, codex.ErrCommand):
 		return "沙箱无法执行检查命令，请核对本机执行权限。"
 	case errors.Is(err, codex.ErrPending):
 		return "预检进程尚未退出，请先在服务机核对并结清原进程。"
 	default:
-		return "无法完成只读初始化，请检查服务机的 ChatGPT 登录有效期、模型访问、网络和受管沙箱设置。"
+		return "请检查服务机的 ChatGPT 登录状态、网络和受管沙箱设置。"
 	}
 }
 
@@ -184,7 +186,8 @@ func (m *roomManager) preflightCodex(ctx context.Context, card collaborationStar
 	// Keep the existing overall limit on synchronous local startup.
 	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
-	if err := codex.Preflight(ctx, os.Getenv("TEAMX_CODEX_BINARY"), os.Getenv("TEAMX_CODEX_AUTH")); err != nil {
+	binary, auth := codex.Paths()
+	if _, err := codex.Preflight(ctx, binary, auth); err != nil {
 		return fail(codexBlocker(err))
 	}
 	return nil

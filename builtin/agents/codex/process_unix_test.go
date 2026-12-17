@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -31,7 +32,7 @@ func TestAppServerEnv(t *testing.T) {
 		if dir != "" {
 			want = append(want, "SSL_CERT_DIR="+dir)
 		}
-		got := appServerEnv("/worker", "/worker/native")
+		got := appServerEnv(t.Context(), "/worker", "/worker/native")
 		slices.Sort(got)
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
@@ -62,11 +63,17 @@ func TestCancellationJoinsGroup(t *testing.T) {
 func TestClosedSessionChecks(t *testing.T) {
 	dir := t.TempDir()
 	w := worker{dir: dir, writer: persistence.NewWriter(persistence.DefaultOperations())}
-	w.v = state{Thread: "original", Runtime: pinned.binary, Model: Model, ConfigDigest: hashText(config), Workspace: "approved", Assignment: "assignment", Binding: agent.ExecutionBinding{Generation: filepath.Base(dir)}}
+	w.v = state{Thread: "original", Runtime: hashText("binary"), HostDigest: hashText("host"), Version: "0.179.0", Model: Model, ConfigDigest: hashText(config), Workspace: "approved", Assignment: "assignment", Binding: agent.ExecutionBinding{Generation: filepath.Base(dir)}}
 	if err := w.save(); err != nil {
 		t.Fatal(err)
 	}
-	f := factory{}
+	binary := filepath.Join(dir, "codex")
+	for path, data := range map[string]string{binary: "binary", hostPath(binary): "host"} {
+		if err := os.WriteFile(path, []byte(data), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := factory{binary: binary}
 	owner, err := lock(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -90,6 +97,15 @@ func TestClosedSessionChecks(t *testing.T) {
 	l.ExecutionBinding.MembershipID = "another"
 	if f.CheckResumeConfig(l) == nil {
 		t.Fatal("resumed for a different member")
+	}
+	if err = os.WriteFile(binary, []byte("upgrade"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if f.CheckResume(dir) != ErrRuntime || f.CheckReset(dir) != nil {
+		t.Fatal("upgrade must block resume but allow settlement")
+	}
+	if err = os.WriteFile(binary, []byte("binary"), 0700); err != nil {
+		t.Fatal(err)
 	}
 	w.v.Active = true
 	if err = w.save(); err != nil {
@@ -115,7 +131,7 @@ func TestPauseAfterPageConfirmation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			w := worker{dir: dir, writer: persistence.NewWriter(persistence.DefaultOperations())}
-			w.v = state{Thread: "original", Runtime: pinned.binary, Model: Model, ConfigDigest: hashText(config), Assignment: "assignment", Binding: agent.ExecutionBinding{Generation: filepath.Base(dir)}, Active: true}
+			w.v = state{Thread: "original", Runtime: hashText("binary"), HostDigest: hashText("host"), Version: "0.179.0", Model: Model, ConfigDigest: hashText(config), Assignment: "assignment", Binding: agent.ExecutionBinding{Generation: filepath.Base(dir)}, Active: true}
 			page := &agent.RoomPage{Call: "call", Body: "answer", More: tc.more, Confirm: func(context.Context, string, string) error { return tc.rejection }}
 			if err := w.confirmPage(t.Context(), native, "receive", page); err != tc.rejection {
 				t.Fatal(err)
@@ -167,7 +183,7 @@ func TestRuntimeNeedsMatchingToolHost(t *testing.T) {
 	dir := t.TempDir()
 	binary := filepath.Join(dir, "codex")
 	host := filepath.Join(dir, "codex-code-mode-host")
-	pins := runtimePins{binary: hashText("binary"), host: hashText("host")}
+	pins := runtimeID{Binary: hashText("binary"), Host: hashText("host")}
 	if err := os.WriteFile(binary, []byte("binary"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -187,5 +203,147 @@ func TestRuntimeNeedsMatchingToolHost(t *testing.T) {
 	}
 	if err := pins.check(binary); err != ErrCodeModeHost {
 		t.Fatal("non-executable host", err)
+	}
+}
+
+func TestHostPaths(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("TEAMX_CODEX_BINARY", "")
+	t.Setenv("TEAMX_CODEX_AUTH", "")
+	t.Setenv("PATH", home)
+	path := filepath.Join(home, "codex")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\necho codex-cli 0.179.0"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if b, a := Paths(); b != path || a != filepath.Join(home, ".codex/auth.json") {
+		t.Fatal(b, a)
+	}
+	if _, err := inspect(t.Context(), path); err != ErrRuntime {
+		t.Fatal("accepted wrapper", err)
+	}
+	t.Setenv("CODEX_HOME", home)
+	current := filepath.Join(home, "packages/app-server-daemon/current/bin/codex")
+	if err := os.MkdirAll(filepath.Dir(current), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(current, []byte("native"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	real, _ := filepath.EvalSymlinks(current)
+	if b, a := Paths(); b != real || a != filepath.Join(home, "auth.json") {
+		t.Fatal(b, a)
+	}
+	t.Setenv("TEAMX_CODEX_BINARY", "missing")
+	t.Setenv("TEAMX_CODEX_AUTH", "invalid")
+	if b, a := Paths(); b != "missing" || a != "invalid" {
+		t.Fatal(b, a)
+	}
+}
+
+func TestNativeNPMDiscovery(t *testing.T) {
+	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
+		t.Skip("Apple Silicon package layout")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root)
+	t.Setenv("CODEX_HOME", root)
+	t.Setenv("TEAMX_CODEX_BINARY", "")
+	pkg := filepath.Join(root, "node_modules/@openai/codex")
+	js := filepath.Join(pkg, "bin/codex.js")
+	native := filepath.Join(pkg, "node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex")
+	for _, file := range []string{js, native} {
+		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, nil, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(js, filepath.Join(root, "codex")); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := Paths(); b != native {
+		t.Fatal(b)
+	}
+}
+
+func TestLoginChanged(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	changed := LoginChanged(path)
+	if changed() {
+		t.Fatal("unchanged missing login")
+	}
+	write := func(access string) {
+		if err := os.WriteFile(path, []byte(`{"auth_mode":"chatgpt","tokens":{"account_id":"fixture","access_token":"`+access+`"}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a")
+	if !changed() {
+		t.Fatal("initial login missed")
+	}
+	changed = LoginChanged(path)
+	write("a")
+	if changed() {
+		t.Fatal("same login triggered a new probe")
+	}
+	write("b")
+	if !changed() {
+		t.Fatal("replacement login missed")
+	}
+}
+
+func TestAwaitingFirstPage(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "generation")
+	binary, auth := filepath.Join(root, "codex"), filepath.Join(root, "auth.json")
+	// These files match the checked digests but cannot run an app-server.
+	// Opening and resuming must not launch one before the first real page.
+	for path, data := range map[string]string{binary: "binary", hostPath(binary): "host", auth: `{"auth_mode":"chatgpt","tokens":{"account_id":"fixture","access_token":"test"}}`} {
+		if err := os.WriteFile(path, []byte(data), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := factory{binary: binary, auth: auth, expected: runtimeID{Binary: hashText("binary"), Host: hashText("host"), Version: "0.179.0"}, bind: func(agent.Launch) CLI { return nil }}
+	l := agent.Launch{Workspace: t.TempDir(), StateDir: dir, ExecutionBinding: agent.ExecutionBinding{Generation: filepath.Base(dir)}, ToolEnv: map[string]string{"TEAMX_ASSIGNMENT_ID": "a"}}
+	var w *worker
+	for _, resume := range []bool{false, true} {
+		c, err := f.Open(t.Context(), l, resume)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w = c.(*worker)
+		if _, err = w.RunPrompt(t.Context(), nil); err != errProof {
+			t.Fatal("work before page confirmation", err)
+		}
+		if err = w.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, change := range []func(*state){
+		func(s *state) { s.AwaitingPage = false },
+		func(s *state) { s.Thread = "old" },
+		func(s *state) { s.Active = true },
+		func(s *state) { s.PendingWork = true },
+		func(s *state) { s.Ready = true },
+		func(s *state) { s.Call = "old" },
+	} {
+		original := w.v
+		change(&w.v)
+		if err := w.save(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := read(dir); err == nil {
+			t.Fatal("accepted inconsistent or unsettled session")
+		}
+		w.v = original
 	}
 }

@@ -19,7 +19,7 @@ def preflight(out, env, report):
         h = devices[d]['Hello']
         assert (h['OS'], h['Arch'], h['MaxWorkers']) == ('darwin', arch, limit)
         r = devices[d]['Report']
-        assert not r['Failure'] and r['Version'] == '0.178.0' and r['Model'] == 'gpt-6.1-sol'
+        assert not r['Failure'] and r['Version'] and r['Model'] == 'gpt-6.1-sol'
     report['gateway_workers'] = [dict(device=d[:12], arch=devices[d]['Hello']['Arch'],
                                       limit=devices[d]['Hello']['MaxWorkers']) for d in expected]
     return True

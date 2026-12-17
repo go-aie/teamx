@@ -292,7 +292,8 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 		Tasks                                   []string
 		Paused, Revoked                         bool
 		Expires, RenewUntil                     time.Time
-		Online, Authorized, Ready               bool
+		Online, Authorized, Ready, Checking     bool
+		Failure                                 string `json:",omitempty"`
 		Used, Limit                             int
 		LastSync                                time.Time
 	}
@@ -309,7 +310,15 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 		if s.Revoked && used == 0 {
 			continue
 		}
-		devices = append(devices, device{ID: id, Name: s.Name, Host: s.Hello.Host, OS: s.Hello.OS, Arch: s.Hello.Arch,
+		// Expose only known diagnostic categories from the device.
+		var failure string
+		if s.Report != nil {
+			switch s.Report.Failure {
+			case "login", "network", "runtime", "preflight":
+				failure = s.Report.Failure
+			}
+		}
+		devices = append(devices, device{Checking: s.Online && s.Report == nil, Failure: failure, ID: id, Name: s.Name, Host: s.Hello.Host, OS: s.Hello.OS, Arch: s.Hello.Arch,
 			Model: codex.Model, Scope: s.Scope, Expires: s.Expires, RenewUntil: until, Paused: s.Paused, Revoked: s.Revoked,
 			Tasks: tasks[id], Impact: workerImpact(usage, tasks[id]), Online: s.Online, Authorized: s.Authorized, Ready: readyRemote(s),
 			Used: used, Limit: s.Hello.MaxWorkers, LastSync: s.LastSync})

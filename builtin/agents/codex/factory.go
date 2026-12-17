@@ -6,10 +6,10 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,36 +26,35 @@ var config string
 
 const Model = "gpt-6.1-sol"
 
-// Codex launches the code mode host alongside its native executable when
-// the model calls a tool. A successful thread start alone cannot prove this.
-type runtimePins struct{ binary, host string }
-
-var pinned = map[string]runtimePins{
+// Older checkpoints stored only the main digest. Their companion was fixed by platform.
+var legacyRuntime = map[string]runtimeID{
 	"linux/arm64": {
-		binary: "fc56ff3620a5b77ec2514f989311e9fcfd5ecef297d2bd8586fa88fa39ee3511",
-		host:   "0773310dbad6a13077377004ce94bef1d9861ea27b4bb4b94cd9bb9c0fed6fa8",
+		Binary: "fc56ff3620a5b77ec2514f989311e9fcfd5ecef297d2bd8586fa88fa39ee3511",
+		Host:   "0773310dbad6a13077377004ce94bef1d9861ea27b4bb4b94cd9bb9c0fed6fa8",
 	},
 	"linux/amd64": {
-		binary: "fd1a66f8a2b9da897fab5da8918ed8fa34c821e16ab15c1ecf3dc82dce89d3f4",
-		host:   "306aa18f40b8c03bf9198300eba0bc9f19c59db4303c68a469dfe4fcf4541f31",
+		Binary: "fd1a66f8a2b9da897fab5da8918ed8fa34c821e16ab15c1ecf3dc82dce89d3f4",
+		Host:   "306aa18f40b8c03bf9198300eba0bc9f19c59db4303c68a469dfe4fcf4541f31",
 	},
 	"darwin/arm64": {
-		binary: "0c74a23811249746933bfb63fa345d14486cd88f199701b600ea503466e27532",
-		host:   "80f713bb5e37e794bc2bc9cb3cc33c0919925d76cd745f8911de59d99582d6ff",
+		Binary: "0c74a23811249746933bfb63fa345d14486cd88f199701b600ea503466e27532",
+		Host:   "80f713bb5e37e794bc2bc9cb3cc33c0919925d76cd745f8911de59d99582d6ff",
 	},
 	"darwin/amd64": {
-		binary: "d5bad4527864a89b5052b9e688d3ef58c0e06ac0e5f67059446a3836cd5fba7b",
-		host:   "94172f0e01acb246e85108651dbfc929f975a39e973a8bce18bb8790dfd3a952",
+		Binary: "d5bad4527864a89b5052b9e688d3ef58c0e06ac0e5f67059446a3836cd5fba7b",
+		Host:   "94172f0e01acb246e85108651dbfc929f975a39e973a8bce18bb8790dfd3a952",
 	},
 }[runtime.GOOS+"/"+runtime.GOARCH]
 
 type factory struct {
-	binary, auth string
-	bind         func(agent.Launch) CLI
+	binary, auth   string
+	expected       runtimeID
+	checkedAccount string
+	bind           func(agent.Launch) CLI
 }
 
 func NewFactory(binary, auth string, bind func(agent.Launch) CLI) agent.Factory {
-	return factory{binary, auth, bind}
+	return factory{binary: binary, auth: auth, bind: bind}
 }
 func (f factory) OpenSession(ctx context.Context, h agent.Host, resume bool) (*agent.Session, error) {
 	return agent.OpenSession(ctx, f, h, resume)
@@ -66,6 +65,7 @@ func (factory) Reference(h agent.Checkpoints, id agent.MemberIdentity, path stri
 
 type state struct {
 	Thread, Workspace, Account, Assignment, Instructions, Runtime string
+	Version, HostDigest                                           string
 	Model, ConfigDigest                                           string
 	// Receipt metadata never substitutes for the Room owner's confirmation.
 	Turn, Call, BodySHA256 string
@@ -73,8 +73,10 @@ type state struct {
 	// A pause may settle the receive process before the first work turn.
 	// Recheck the confirmed page on the original thread before enabling tools.
 	PendingWork bool
-	Binding     agent.ExecutionBinding
-	Active      bool
+	// A newly opened session has no native thread until the first formal page.
+	AwaitingPage bool `json:",omitempty"`
+	Binding      agent.ExecutionBinding
+	Active       bool
 }
 
 func read(dir string) (state, error) {
@@ -83,22 +85,36 @@ func read(dir string) (state, error) {
 	if err != nil {
 		return v, err
 	}
-	if pinned.binary == "" || v.Active || v.Thread == "" || v.Runtime != pinned.binary || v.Model != Model || v.ConfigDigest != hashText(config) || v.Binding.Generation != filepath.Base(dir) {
+	if v.AwaitingPage && (v.Thread != "" || v.Turn != "" || v.Call != "" || v.BodySHA256 != "" || v.Ready || v.PendingWork) {
+		return v, errors.New("inconsistent Codex session before first page")
+	}
+	if v.Active || (!v.AwaitingPage && v.Thread == "") || !v.runtimeID().valid() || v.Model != Model || v.ConfigDigest != hashText(config) || v.Binding.Generation != filepath.Base(dir) {
 		return v, errors.New("Codex session incomplete or execution unsettled; inspect original thread")
 	}
 	return v, nil
 }
 func hashText(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
-func (factory) CheckResume(dir string) error {
-	owner, e := lock(dir)
-	if e != nil {
-		return e
+func settledState(dir string) (state, error) {
+	owner, err := lock(dir)
+	if err != nil {
+		return state{}, err
 	}
 	defer owner.Close()
-	_, e = read(dir)
-	return e
+	return read(dir)
 }
-func (f factory) CheckReset(dir string) error { return f.CheckResume(dir) }
+func (f factory) CheckResume(dir string) error {
+	v, err := settledState(dir)
+	if err != nil {
+		return err
+	}
+	return v.runtimeID().check(f.binary)
+}
+
+// A settled generation can be retired after uninstalling its runtime.
+func (factory) CheckReset(dir string) error {
+	_, err := settledState(dir)
+	return err
+}
 func (f factory) CheckResumeConfig(l agent.Launch) error {
 	v, e := read(l.StateDir)
 	if e != nil {
@@ -109,42 +125,25 @@ func (f factory) CheckResumeConfig(l agent.Launch) error {
 	}
 	return nil
 }
-func matchesExecutable(path, want string) bool {
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-		return false
+func (v state) runtimeID() runtimeID {
+	if v.Version == "" && v.HostDigest == "" && v.Runtime == legacyRuntime.Binary {
+		return runtimeID{v.Runtime, legacyRuntime.Host, "0.178.0"}
 	}
-	file, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer file.Close()
-	h := sha256.New()
-	_, err = io.Copy(h, file)
-	return err == nil && fmt.Sprintf("%x", h.Sum(nil)) == want
+	return runtimeID{v.Runtime, v.HostDigest, v.Version}
 }
 
-func (pins runtimePins) check(binary string) error {
-	if pins.binary == "" || !filepath.IsAbs(binary) {
-		return ErrRuntime
+// LoginChanged compares only the credentials the isolated app-server can
+// use. Expiry invalidates the snapshot even if the file was never rewritten.
+func LoginChanged(path string) func() bool {
+	f := factory{auth: path}
+	digest := func() [sha256.Size]byte {
+		data, _, _ := f.login()
+		return sha256.Sum256(data)
 	}
-	real, err := filepath.EvalSymlinks(binary)
-	if err != nil || !matchesExecutable(real, pins.binary) {
-		return ErrRuntime
-	}
-	if !matchesExecutable(filepath.Join(filepath.Dir(real), "codex-code-mode-host"), pins.host) {
-		return ErrCodeModeHost
-	}
-	return nil
+	initial := digest()
+	return func() bool { return digest() != initial }
 }
 
-func (f factory) InspectRuntime(ctx context.Context, _ agent.Launch) (agent.RuntimeIdentity, error) {
-	if e := pinned.check(f.binary); e != nil {
-		return agent.RuntimeIdentity{}, e
-	}
-	_, _, e := f.login()
-	return agent.RuntimeIdentity{BinaryPath: f.binary, BinarySHA256: pinned.binary, Version: "0.178.0"}, errors.Join(e, ctx.Err())
-}
 func (f factory) login() ([]byte, string, error) {
 	if !filepath.IsAbs(f.auth) {
 		return nil, "", ErrLogin
@@ -165,9 +164,31 @@ func (f factory) login() ([]byte, string, error) {
 	if e != nil || json.Unmarshal(data, &login) != nil || login.Mode != "chatgpt" || login.Tokens.Account == "" || login.Tokens.Access == "" {
 		return nil, "", ErrLogin
 	}
+	if accessExpired(login.Tokens.Access, time.Now()) {
+		return nil, "", fmt.Errorf("Codex 登录凭据已过期，%w", ErrLogin)
+	}
 	login.Tokens.Refresh = ""
 	data, e = json.Marshal(login)
 	return data, fmt.Sprintf("%x", sha256.Sum256([]byte(login.Tokens.Account))), e
+}
+
+// The isolated app-server never receives a refresh token. Use exp only to
+// reject an expired credential, never to authorize one. Opaque tokens and
+// account identity are still verified by Codex.
+func accessExpired(token string, now time.Time) bool {
+	_, tail, ok := strings.Cut(token, ".")
+	if !ok {
+		return false
+	}
+	payload, signature, ok := strings.Cut(tail, ".")
+	if !ok || signature == "" || strings.Contains(signature, ".") {
+		return false
+	}
+	data, err := base64.RawURLEncoding.DecodeString(payload)
+	var claims struct {
+		Exp *int64 `json:"exp"`
+	}
+	return err == nil && json.Unmarshal(data, &claims) == nil && claims.Exp != nil && *claims.Exp <= now.Unix()
 }
 
 type worker struct {
@@ -183,7 +204,14 @@ type worker struct {
 
 func (w *worker) save() error { return w.writer.Save(filepath.Join(w.dir, "codex.json"), w.v, 128<<10) }
 func (f factory) Open(ctx context.Context, l agent.Launch, resume bool) (agent.Component, error) {
-	if _, e := f.InspectRuntime(ctx, l); e != nil {
+	id := f.expected
+	if id.Binary == "" {
+		var err error
+		id, err = inspect(ctx, f.binary)
+		if err != nil {
+			return nil, err
+		}
+	} else if e := id.check(f.binary); e != nil {
 		return nil, e
 	}
 	if !filepath.IsAbs(l.Workspace) || !filepath.IsAbs(l.StateDir) || l.ExecutionBinding.Generation != filepath.Base(l.StateDir) || l.ToolEnv["TEAMX_ASSIGNMENT_ID"] == "" || f.bind == nil {
@@ -203,6 +231,9 @@ func (f factory) Open(ctx context.Context, l agent.Launch, resume bool) (agent.C
 	_, account, e := f.login()
 	if e != nil {
 		return nil, e
+	}
+	if f.checkedAccount != "" && account != f.checkedAccount {
+		return nil, errors.New("Codex account changed since preflight")
 	}
 	w := &worker{factory: f, dir: l.StateDir, timeout: l.TurnTimeout, cli: f.bind(l), writer: persistence.NewWriter(persistence.DefaultOperations())}
 	if w.timeout <= 0 {
@@ -231,46 +262,28 @@ func (f factory) Open(ctx context.Context, l agent.Launch, resume bool) (agent.C
 		if e != nil {
 			return nil, e
 		}
+		if w.v.runtimeID() != id {
+			return nil, errors.New("Codex installation changed, restore the original package to resume")
+		}
 		if w.v.Account != account {
 			return nil, errors.New("Codex login changed")
 		}
 		retained = true
 		return w, nil
 	}
-	w.v = state{Workspace: l.Workspace, Assignment: l.ToolEnv["TEAMX_ASSIGNMENT_ID"], Binding: l.ExecutionBinding, Account: account, Instructions: l.Instructions, Runtime: pinned.binary, Model: Model, ConfigDigest: hashText(config), Active: true}
+	w.v = state{Workspace: l.Workspace, Assignment: l.ToolEnv["TEAMX_ASSIGNMENT_ID"], Binding: l.ExecutionBinding, Account: account, Instructions: l.Instructions, Runtime: id.Binary, HostDigest: id.Host, Version: id.Version, Model: Model, ConfigDigest: hashText(config), AwaitingPage: true}
 	if e = w.save(); e != nil {
 		return nil, e
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	e = w.withServer(ctx, func(s *server) error {
-		t, e := w.attach(s, "receive")
-		if e == nil {
-			w.v.Thread = t.ID
-			if e = w.save(); e != nil {
-				return e
-			}
-			// Native threads without a first turn are not resumable.
-			_, _, e = s.run(ctx, t.ID, "receive", rand.Text(), "Initialize this private workspace session. Reply READY only. Do not use tools.", nil)
-		}
-		return e
-	})
-	if e != nil {
-		if w.pending != 0 {
-			retained = true
-			return w, e
-		}
-		return nil, e
-	}
-	w.v.Active = false
 	retained = true
-	return w, w.save()
+	return w, nil
 }
 
 // Only the app-server inherits host network settings. Task commands use
 // the separate shell_environment_policy in config.toml.
-func appServerEnv(dir, home string) []string {
+func appServerEnv(ctx context.Context, dir, home string) []string {
 	env := []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "CODEX_HOME=" + home}
+	explicit, noProxy := false, false
 	for _, key := range []string{
 		"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
 		"http_proxy", "https_proxy", "all_proxy", "no_proxy",
@@ -278,14 +291,23 @@ func appServerEnv(dir, home string) []string {
 	} {
 		if value := os.Getenv(key); value != "" {
 			env = append(env, key+"="+value)
+			switch strings.ToUpper(key) {
+			case "NO_PROXY":
+				noProxy = true
+			case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY":
+				explicit = true
+			}
 		}
+	}
+	if !explicit {
+		env = append(env, systemProxy(ctx, noProxy)...)
 	}
 	return env
 }
 
-func (w *worker) appServerSettings(home string) (string, []string, error) {
+func (w *worker) appServerSettings(ctx context.Context, home string) (string, []string, error) {
 	settings := config
-	env := appServerEnv(w.dir, home)
+	env := appServerEnv(ctx, w.dir, home)
 	if runtime.GOOS == "linux" {
 		// bwrap re-execs the pinned executable via Codex's arg0 helper.
 		// Grant that file alone, never its parent or CODEX_HOME.
@@ -311,15 +333,21 @@ func (w *worker) appServerSettings(home string) (string, []string, error) {
 }
 
 func (w *worker) withServer(ctx context.Context, fn func(*server) error) (err error) {
+	if err := w.v.runtimeID().check(w.binary); err != nil {
+		return err
+	}
 	data, account, e := w.login()
-	if e != nil || account != w.v.Account {
+	if e != nil {
+		return e
+	}
+	if account != w.v.Account {
 		return errors.New("Codex account unavailable or changed")
 	}
 	home := filepath.Join(w.dir, "native")
 	if e = os.MkdirAll(home, 0700); e != nil {
 		return e
 	}
-	settings, env, e := w.appServerSettings(home)
+	settings, env, e := w.appServerSettings(ctx, home)
 	if e != nil {
 		return e
 	}
@@ -348,16 +376,20 @@ func (w *worker) withServer(ctx context.Context, fn func(*server) error) (err er
 	if e = cmd.Start(); e != nil {
 		return e
 	}
+	s := &server{in: in, lines: bufio.NewScanner(out)}
 	defer func() {
 		_ = cmd.Cancel()
 		_ = cmd.Wait()
-		err = errors.Join(err, ctx.Err())
+		if w.v.Binding.Probe && ctx.Err() == context.DeadlineExceeded {
+			err = probeTimeout(s.lastMethod)
+		} else {
+			err = errors.Join(err, ctx.Err())
+		}
 		if !settled(cmd.Process.Pid) {
 			w.pending = cmd.Process.Pid
 			err = errors.Join(err, ErrPending)
 		}
 	}()
-	s := &server{in: in, lines: bufio.NewScanner(out)}
 	s.lines.Buffer(nil, 16<<20)
 	var response object
 	if e = s.call("initialize", object{"clientInfo": object{"name": "teamx", "version": "1"}, "capabilities": object{"experimentalApi": true}}, &response); e != nil {
@@ -380,7 +412,7 @@ func (w *worker) attach(s *server, profile string) (thread, error) {
 		}
 	}
 	var account struct{ Account struct{ Type string } }
-	// Discovery can finish after the pinned server's first read times out.
+	// Discovery can finish after the server's first read times out.
 	// Retry only that read on the same process, before starting or resuming a thread.
 	readAccount := func() error { return s.call("account/read", object{"refreshToken": false}, &account) }
 	err := readAccount()
@@ -500,10 +532,19 @@ func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agen
 	if page != nil {
 		var turn string
 		err = w.withServer(ctx, func(s *server) error {
-			if _, e := w.attach(s, "receive"); e != nil {
+			native, e := w.attach(s, "receive")
+			if e != nil {
 				return e
 			}
-			var e error
+			if w.v.AwaitingPage {
+				// Persist the native identity before sending input. An interrupted
+				// turn may only be recovered against this exact thread.
+				id = native.ID
+				w.v.Thread, w.v.AwaitingPage = id, false
+				if e = w.save(); e != nil {
+					return e
+				}
+			}
 			turn, _, e = s.run(ctx, id, "receive", page.Call, page.Body, nil)
 			return e
 		})

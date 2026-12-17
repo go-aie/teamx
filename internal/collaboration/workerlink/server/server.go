@@ -231,6 +231,10 @@ func (p *Proxy) Revoke() error {
 func (p *Proxy) Inspect() (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.inspectLocked()
+}
+
+func (p *Proxy) inspectLocked() (string, error) {
 	next := p.current
 	if !next.active() {
 		return "", workerlink.ErrAuthorization
@@ -244,6 +248,18 @@ func (p *Proxy) Inspect() (string, error) {
 	}
 	return next.Revision, nil
 }
+func (s snapshot) canRecheck() bool {
+	if s.Report == nil {
+		return false
+	}
+	for _, t := range s.Turns {
+		if !t.Done {
+			return false
+		}
+	}
+	return true
+}
+
 func (s snapshot) active() bool { return !s.Revoked && time.Now().Before(s.Expires) }
 
 type Status struct {
@@ -397,6 +413,16 @@ func (p *Proxy) handle(ctx context.Context, id, action string, q workerlink.Requ
 				}
 			}
 			p.lastSync = time.Now()
+		case "recheck":
+			// A job may have been admitted since the device last synchronized.
+			// Never clear readiness while an operation still needs settlement.
+			if q.Revision == s.Revision && s.canRecheck() {
+				if _, err := p.inspectLocked(); err != nil {
+					return result, 503
+				}
+				s = p.current
+			}
+			p.lastSync = time.Now()
 		case "report":
 			p.lastSync = time.Now()
 			if q.Revision == s.Revision {
@@ -427,7 +453,7 @@ func (p *Proxy) handle(ctx context.Context, id, action string, q workerlink.Requ
 		default:
 			return result, 404
 		}
-		result = workerlink.State{Revision: s.Revision, Recorded: s.Report != nil}
+		result = workerlink.State{Revision: s.Revision, Recorded: s.Report != nil, CanRecheck: s.canRecheck()}
 		for id, t := range s.Turns {
 			if t.Done {
 				continue

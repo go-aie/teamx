@@ -32,7 +32,7 @@ def ready(proc, device):
         status = command(proc, "status")
         assert status["Device"] == device and status["Capacity"] <= 1
         if status["Capacity"] == 1:
-            assert status["Report"]["Version"] == "0.178.0"
+            assert status["Report"]["Version"]
             return status["Revision"]
         time.sleep(0.1)
     raise TimeoutError(status)
@@ -58,7 +58,7 @@ def run(root, processes):
     (deny file-read-data file-write* (subpath "{private}") (subpath "{Path.home()}"))
     (allow file-read-data (subpath "/System") (subpath "/usr") (subpath "/bin")
       (subpath "/dev") (subpath "/private/etc") (literal "{worker_bin}")
-      (literal "{binary}") (literal "{auth}"))
+      (literal "{binary}") (literal "{binary.with_name('codex-code-mode-host')}") (literal "{auth}"))
     (allow file-read-data file-write* (subpath "{local}"))'''
     sandbox = ["/usr/bin/sandbox-exec", "-p", profile]
     if sys.platform == 'linux':
@@ -74,7 +74,7 @@ def run(root, processes):
                    '--ro-bind', auth, auth, '--bind', local, local, '--chdir', local]
         host = binary.with_name('codex-code-mode-host')
         sandbox.extend(['--ro-bind', host, host])
-    env = dict(HOME=str(local), TEAMX_CODEX_BINARY=str(binary), TEAMX_CODEX_AUTH=str(auth))
+    env = dict(HOME=str(local), TMPDIR=str(local), TEAMX_CODEX_BINARY=str(binary), TEAMX_CODEX_AUTH=str(auth))
 
     def launch(args, cwd, environment):
         p = sp.Popen(args, cwd=cwd, env=environment, start_new_session=True, stdin=sp.PIPE, stdout=sp.PIPE, bufsize=0)

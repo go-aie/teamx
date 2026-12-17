@@ -86,9 +86,10 @@ type Turn struct {
 	Reconcile      bool
 }
 type State struct {
-	Turns    []Turn `json:",omitempty"`
-	Revision string
-	Recorded bool
+	Turns      []Turn `json:",omitempty"`
+	Revision   string
+	Recorded   bool
+	CanRecheck bool `json:",omitempty"`
 }
 
 func Fingerprint(key string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(key))) }
@@ -100,6 +101,7 @@ type Connector struct {
 	Origin, Key, Session string
 	Hello                Hello
 	Probe                func(context.Context) Report
+	NeedsProbe           func() bool
 }
 
 var (
@@ -172,6 +174,38 @@ func (c *Connector) Run(ctx context.Context) error {
 	return c.reconcile(ctx, c)
 }
 
+// A probe can outlast the presence window. Keep the same authenticated
+// session alive without accepting work or confirming a report prematurely.
+func (c *Connector) probe(ctx context.Context) (Report, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan Report, 1)
+	go func() { done <- c.Probe(ctx) }()
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	defer cancel()
+	for {
+		select {
+		case report := <-done:
+			return report, ctx.Err()
+		case <-ctx.Done():
+			<-done
+			return Report{}, ctx.Err()
+		case <-ticker.C:
+			beat, stop := context.WithTimeout(ctx, 4*time.Second)
+			// Only a session conflict (409) means replacement. A previous
+			// operation settling can advance the revision during a valid probe.
+			// The report acknowledgement below fences stale revisions.
+			_, err := c.call(beat, "sync", Request{Hello: &c.Hello})
+			stop()
+			if err != nil && err != errRetry && err != context.DeadlineExceeded {
+				cancel()
+				<-done
+				return Report{}, err
+			}
+		}
+	}
+}
+
 func (c *Connector) reconcile(ctx context.Context, notifications changeWaiter) error {
 	delay := time.Second
 	deadline := time.Now().Add(3 * time.Minute)
@@ -183,9 +217,15 @@ func (c *Connector) reconcile(ctx context.Context, notifications changeWaiter) e
 		s, err := c.call(ctx, action, Request{Hello: &c.Hello})
 		if err == nil {
 			action = "sync"
-			if !s.Recorded {
+			if s.CanRecheck && len(active) == 0 && c.NeedsProbe != nil && c.NeedsProbe() {
+				s, err = c.call(ctx, "recheck", Request{Revision: s.Revision})
+			}
+			if err == nil && !s.Recorded {
 				if receipt.Revision != s.Revision {
-					report := c.Probe(ctx)
+					report, probeErr := c.probe(ctx)
+					if probeErr != nil {
+						return probeErr
+					}
 					receipt = Request{Revision: s.Revision, Report: &report}
 				}
 				s, err = c.call(ctx, "report", receipt)

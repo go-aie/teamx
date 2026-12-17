@@ -78,10 +78,8 @@ func remoteLimit(devices []remoteDevice) int {
 	return n
 }
 
-const remoteCodexVersion = "0.178.0"
-
 func readyRemote(s server.Status) bool {
-	return s.Online && s.Hello.Scope.Execution && s.Report != nil && s.Report.Failure == "" && s.Report.Agent == "codex" && s.Report.Version == remoteCodexVersion && s.Report.Model == codex.Model
+	return s.Online && s.Hello.Scope.Execution && s.Report != nil && s.Report.Failure == "" && s.Report.Agent == "codex" && s.Report.Version != "" && s.Report.Model == codex.Model
 }
 
 func (m *roomManager) workerOwner(id string) bool {

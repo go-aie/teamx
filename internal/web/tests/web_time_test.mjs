@@ -461,7 +461,7 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
     if(path!=="/v1/collaboration/workers") return;
     if(body) {
       pending=null;
-      devices=[{ID:"fingerprint",Host:"owner@laptop",OS:"darwin",Arch:"arm64",Used:0,Limit:1,Scope:pair.Scope,Expires:pair.Expires,RenewUntil:"2026-11-09T16:00:00Z",LastSync:"2026-11-08T16:00:00Z",Online:true,Authorized:true,Ready:false}];
+      devices=[{ID:"fingerprint",Host:"owner@laptop",OS:"darwin",Arch:"arm64",Used:0,Limit:1,Scope:pair.Scope,Expires:pair.Expires,RenewUntil:"2026-11-09T16:00:00Z",LastSync:"2026-11-08T16:00:00Z",Online:true,Authorized:true,Checking:true,Ready:false}];
       throw Error("response lost");
     }
     return structuredClone({pending,devices,origin:"https://worker.example",now:"2026-11-08T15:55:00Z"});
@@ -488,10 +488,24 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
   await ui.el("worker-confirm").emit("click"); await settle();
   await ui.clock.advance(2000);
   assert.match(textOf(ui.el("worker-list")),/macOS \(arm64\) · Codex · 已用名额 0\/1/);
-  assert.match(textOf(ui.el("worker-list")),/Codex 尚未就绪/);
+  assert.match(textOf(ui.el("worker-list")),/正在检查 Codex/);
+  assert.doesNotMatch(textOf(ui.el("worker-list")),/doctor|重新连接/);
+  Object.assign(devices[0],{Checking:false,Failure:"network"});
   assert.equal(ui.el("worker-feedback").textContent,"设备已绑定。");
   await ui.clock.advance(3000);
   assert.equal(ui.el("worker-feedback").textContent,"");
+  await ui.clock.advance(2500);
+  assert.match(textOf(ui.el("worker-list")),/Codex 预检失败.*网络和代理/);
+  assert.match(textOf(ui.el("worker-list")),/teamx-worker doctor/);
+  devices[0].Failure="login";
+  await ui.clock.advance(5000);
+  assert.match(textOf(ui.el("worker-list")),/重新登录 ChatGPT/);
+  assert.match(textOf(ui.el("worker-list")),/空闲时自动检查/);
+  assert.doesNotMatch(textOf(ui.el("worker-list")),/网络和代理|重新连接/);
+  Object.assign(devices[0],{Ready:true,Failure:""});
+  await ui.clock.advance(5000);
+  assert.match(textOf(ui.el("worker-list")),/Codex 已就绪/);
+  assert.doesNotMatch(textOf(ui.el("worker-list")),/预检失败|doctor/);
   const renewButtons=()=>ui.el("worker-list").querySelectorAll("button").filter(b=>b.textContent==="续期");
   assert.equal(renewButtons().length,2); // menu and expiring grant shortcut
   const action=name=>ui.el("worker-list").querySelectorAll("button").find(b=>b.textContent===name).emit("click");
