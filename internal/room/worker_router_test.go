@@ -1,0 +1,185 @@
+package room
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	link "github.com/go-aie/teamx/internal/workerlink"
+	"github.com/go-aie/teamx/internal/workerlink/server"
+)
+
+func workerTestAccess(dir string, s link.Scope) *serverAccess {
+	record := SpaceRecord{ID: s.Space, OwnerUserID: s.Account, Status: "active", Roots: spaceRoots{Data: dir}}
+	return &serverAccess{space: SpaceContext{s.Space, s.Account, "epoch"}, identity: &personalRegistration{User: User{ID: s.Account, Status: "active", AuthVersion: 1}, Space: record}}
+}
+
+func TestPrivateWorkerRouting(t *testing.T) {
+	home := t.TempDir()
+	keyA, keyB := rand.Text(), rand.Text()
+	idA, idB := link.Fingerprint(keyA), link.Fingerprint(keyB)
+	var expires time.Time
+	for round := range 2 {
+		s := hostedFixture(t, home)
+		router, err := newWorkerRouter(s.directory.Spaces)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.workerRouter = router
+		for _, record := range append([]SpaceRecord(nil), s.directory.Spaces...) {
+			s.start(record, nil, spaceAddress("127.0.0.1:8088"))
+		}
+		ts := httptest.NewTLSServer(router)
+		t.Cleanup(ts.Close)
+		login := func(account string) (*spaceWorkers, userSubject, link.Scope) {
+			cookie, subject, space := hostedLogin(t, s, account)
+			if round == 0 {
+				waitSpaceState(t, s, space, "setup_required")
+				body := setupModelInput{RequestID: "worker-model", ExpectedVersion: 1, ModelParameters: modelTestEntry("worker-model").ModelParameters, APIKey: "fixture-key"}
+				if res := hostedRequest(s, spaceRoute(space)+"/v1/setup/model", body, cookie, ""); res.Code != 202 {
+					t.Fatal(res.Code, res.Body.String())
+				}
+			}
+			runtime := waitSpaceState(t, s, space, "ready")
+			if runtime.manager.workers != nil || personalCodex(runtime.config.access) || runtime.privateWorkers == nil {
+				t.Fatal("hosted execution admission changed")
+			}
+			return runtime.privateWorkers, subject, link.Scope{Account: subject.UserID, Space: space, Repository: "same", Execution: true}
+		}
+		a, alice, sa := login("alice")
+		b, bob, sb := login("bob")
+		if round == 0 {
+			readOnly := sa
+			readOnly.Execution = false
+			if a.grant(alice, idA, readOnly) == nil {
+				t.Fatal("read-only scope accepted for execution")
+			}
+			if err := a.grant(alice, idA, sa); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.grant(bob, idB, sb); err != nil {
+				t.Fatal(err)
+			}
+			expires = a.get(idA).Status().Expires
+		}
+		if a.get(idB) != nil || b.get(idA) != nil || a.get(idA) == nil || b.get(idB) == nil || !expires.Equal(a.get(idA).Status().Expires) {
+			t.Fatal("incorrect restored grant")
+		}
+		if b.grant(bob, idA, sb) == nil || a.revoke(bob, idA) == nil || b.revoke(bob, idA) == nil || b.grant(bob, link.Fingerprint(rand.Text()), sa) == nil {
+			t.Fatal("cross-owner access")
+		}
+		reject := func(key string, scope link.Scope) {
+			body, _ := json.Marshal(link.Request{Session: rand.Text(), Hello: &link.Hello{Scope: scope}})
+			req, _ := http.NewRequest("POST", ts.URL+link.Prefix+"connect", bytes.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+key)
+			res, err := ts.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			if res.StatusCode != 401 {
+				t.Fatal("unexpected status", res.StatusCode)
+			}
+		}
+		reject(keyA, sb)
+		wrong := sb
+		wrong.Repository = "other"
+		reject(keyB, wrong)
+		stopB := connectControlled(t, ts, b.get(idB), keyB, sb, 1)
+		if round == 0 {
+			stopA := connectControlled(t, ts, a.get(idA), keyA, sa, 1)
+			if err := a.revoke(alice, idA); err != nil {
+				t.Fatal(err)
+			}
+			stopA()
+		}
+		reject(keyA, sa)
+		if a.get(idA).Status().Authorized || !b.get(idB).Status().Online {
+			t.Fatal("revocation lost or leaked")
+		}
+		stopB()
+		if err := s.closeWithTimeout(); err != nil {
+			t.Fatal(err)
+		}
+		reject(keyB, sb)
+		if b.revoke(bob, idB) == nil {
+			t.Fatal("stopped Space modified a grant")
+		}
+		ts.Close()
+	}
+}
+
+func TestWorkerLegacyGrantRecovery(t *testing.T) {
+	dir := t.TempDir()
+	scope := link.Scope{Account: "owner", Space: "personal", Repository: "repo", Execution: true}
+	access := workerTestAccess(dir, scope)
+	id := link.Fingerprint(rand.Text())
+	other := link.Fingerprint(rand.Text())
+	path := filepath.Join(dir, "worker-grant.json")
+	expires := time.Now().Add(-time.Hour).UTC()
+	data, _ := json.Marshal(map[string]any{"Scope": scope, "Device": id, "Expires": expires, "Pending": "op", "Claimed": true})
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	open := func(allow string) *spaceWorkers {
+		r, err := newWorkerRouter([]SpaceRecord{access.identity.Space})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.legacySpace, r.repo, r.allow = scope.Space, scope.Repository, allow
+		w, err := r.attach(access, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	w := open(other)
+	private := link.Fingerprint(rand.Text())
+	if err := w.grant(access.subject(), private, scope); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.revoke(access.subject(), private); err != nil {
+		t.Fatal(err)
+	}
+	if w.get(id) != nil {
+		t.Fatal("removed grant still routed")
+	}
+	if err := w.revoke(access.subject(), other); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.detach(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	w = open(private + "," + other + "," + id)
+	if w.get(private).Status().Authorized {
+		t.Fatal("allow-list resurrected private grant")
+	}
+	status := w.get(id).Status()
+	if status.Authorized || !status.Expires.Equal(expires) || !status.Pending("op") || w.get(other).Status().Authorized {
+		t.Fatal("legacy grant renewed or pending claim lost")
+	}
+	if err := w.detach(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	foreign := scope
+	foreign.Account, foreign.Space = "someone", "else"
+	second := workerTestAccess(t.TempDir(), foreign).identity.Space
+	p, err := server.Open(filepath.Join(second.Roots.Data, "worker-private-"+id+".json"), foreign)
+	if err != nil || p.Allow(id) != nil {
+		t.Fatal("seed duplicate", err)
+	}
+	if _, err := newWorkerRouter([]SpaceRecord{access.identity.Space, second}); !errors.Is(err, ErrIdentity) {
+		t.Fatal("duplicate ownership accepted", err)
+	}
+	second.OwnerUserID = scope.Account
+	if _, err := newWorkerRouter([]SpaceRecord{second}); !errors.Is(err, ErrIdentity) {
+		t.Fatal("mismatched owner accepted", err)
+	}
+}

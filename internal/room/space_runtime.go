@@ -22,6 +22,8 @@ import (
 // the existing manager, rather than duplicating Room/notification state. A
 // stopped runtime is disposable; reopening requires a new object and epoch.
 type SpaceRuntime struct {
+	workerRouter   *workerRouter
+	privateWorkers *spaceWorkers
 	SpaceContext
 	roots         spaceRoots
 	startup       startupConfig // space settings; deployment access/listener settings remain at the server boundary
@@ -262,6 +264,11 @@ func (r *SpaceRuntime) Close(ctx context.Context) error {
 		return nil
 	}
 	r.state.Store("closing")
+	if r.privateWorkers != nil {
+		if err := r.privateWorkers.detach(ctx); err != nil {
+			return err
+		}
+	}
 	var err error
 	if r.manager != nil {
 		err = r.manager.shutdown(ctx)

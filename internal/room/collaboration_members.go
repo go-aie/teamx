@@ -753,7 +753,7 @@ func (m *roomManager) finishCollaborationMember(j *collaborationJournal) error {
 				a.Phase = "prepared"
 			} else {
 				if a.Device != "" {
-					proxy := m.workers[a.Device]
+					proxy := m.workers.get(a.Device)
 					if proxy == nil {
 						return errRemoteOffline
 					}

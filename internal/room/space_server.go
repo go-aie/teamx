@@ -30,6 +30,7 @@ type spaceRuntimeAssembly struct {
 }
 
 type spaceServer struct {
+	workerRouter           *workerRouter
 	applicationCatalogs    map[string]registry.OAuthApplicationCatalog
 	authorizationCallbacks authorizationCallbackRoutes
 	assembly               spaceRuntimeAssembly
@@ -495,6 +496,7 @@ func (s *spaceServer) startLocked(record SpaceRecord, initial *SpaceRuntime, add
 			listener := &spaceHTTPListener{addr: addr, done: make(chan struct{})}
 			s.mu.Lock()
 			entry.mu.Lock()
+			runtime.workerRouter = s.workerRouter
 			entry.runtime, entry.listener, entry.err = runtime, listener, nil
 			entry.mu.Unlock()
 			admitted := entry.ctx.Err() == nil && !s.closing
@@ -575,6 +577,11 @@ func (s *spaceServer) Serve(ctx context.Context, listener net.Listener, ready fu
 	s.mu.Lock()
 	records := append([]SpaceRecord{}, s.directory.Spaces...)
 	s.mu.Unlock()
+	stopWorkers, workerErr := s.serveWorkers(records)
+	if workerErr != nil {
+		return errors.Join(workerErr, s.closeWithTimeout())
+	}
+	defer stopWorkers()
 	for _, record := range records {
 		if record.resetting() {
 			if record.ID == s.access.space.SpaceID {

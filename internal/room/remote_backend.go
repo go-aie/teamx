@@ -36,7 +36,7 @@ func (f remoteFactory) OpenSession(ctx context.Context, h agent.Host, resume boo
 	return agent.OpenSession(ctx, f, h, resume)
 }
 func (m *roomManager) remoteFactoryFor(x *managedCollaboration, id string) *remoteFactory {
-	return &remoteFactory{proxy: m.workers[id], device: id, host: x.deviceHosts()[id], repo: remoteRepo(x.Definition.Root)}
+	return &remoteFactory{proxy: m.workers.get(id), device: id, host: x.deviceHosts()[id], repo: remoteRepo(x.Definition.Root)}
 }
 func (f remoteFactory) ready() bool {
 	if f.proxy == nil {
@@ -75,7 +75,7 @@ func (m *roomManager) reconcileClosedWorker(opts SessionOptions, generation stri
 	if v.Operation == "" {
 		return nil
 	}
-	p := m.workers[v.Device]
+	p := m.workers.get(v.Device)
 	if p == nil {
 		return codex.ErrPending
 	}

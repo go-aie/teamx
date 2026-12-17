@@ -138,11 +138,17 @@ func (r *SpaceRuntime) serveManager(ctx context.Context, listener net.Listener, 
 		return err
 	}
 	manager.config, manager.factory = config, create
-	closeWorker, err := r.serveWorker(manager)
-	if err != nil {
-		return err
+	if r.workerRouter != nil {
+		r.privateWorkers, err = r.workerRouter.attach(config.access, manager.store.dir)
+		if err != nil {
+			return err
+		}
+		manager.privateWorkers = r.privateWorkers
+		// Multi-user collaboration admission is still disabled.
+		if personalCodex(config.access) {
+			manager.workers = r.privateWorkers
+		}
 	}
-	defer closeWorker()
 	for _, source := range config.applicationSources {
 		if source != nil && source.Managed() {
 			manager.platforms.SetOAuthOwner(r.OwnerUserID, r.SpaceID)

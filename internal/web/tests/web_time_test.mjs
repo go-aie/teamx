@@ -442,3 +442,39 @@ test("managed computer deployment limits stay fixed after creation and switching
   ui.el("computer-credential").value="draft-private-key";ui.el("computer-runtime-mode").value="docker";await ui.el("computer-runtime-mode").emit("change");
   assert.equal(ui.el("computer-credential").value,"");assert.equal(ui.el("computer-endpoint").disabled,true);
 });
+
+test("Worker settings reconcile a lost confirmation without resubmitting or retaining the code", async () => {
+  const api=fixture();
+  const pair={ID:"request",Code:"temporary",Expires:"2026-11-08T16:00:00Z",
+    Scope:{Account:"tester",Space:"private",Repository:"provider|instance|repo"},Hello:{}};
+  let pending=pair, devices=[];
+  api.hook=(path,body)=>{
+    if(path==="/v1/ui") return {...api.settings,managed:true,worker_management:true};
+    if(path!=="/v1/workers") return;
+    if(body) {
+      pending=null;
+      devices=[{ID:"fingerprint",Host:"owner@laptop",LastSync:"2026-11-08T16:00:00Z",Online:true,Authorized:true,Ready:false}];
+      throw Error("response lost");
+    }
+    return structuredClone({pending,devices,origin:"https://worker.example"});
+  };
+  const ui=await launch(api);
+  await ui.el("open-settings").emit("click");
+  await ui.el("settings-tab-workers").emit("click"); await settle();
+  assert.equal(ui.el("worker-code").textContent,"temporary");
+  assert.equal(ui.el("worker-command").textContent,"teamx-worker connect https://worker.example");
+  pending={...pair,Code:"",Device:"fingerprint",Hello:{Host:"owner@laptop"}};
+  await ui.clock.advance(1500);
+  assert.equal(ui.el("worker-code").textContent,"");
+  assert.equal(ui.el("worker-fingerprint").textContent,"fingerprint");
+  await ui.el("worker-confirm").emit("click"); await settle();
+  await ui.clock.advance(2000);
+  assert.match(textOf(ui.el("worker-list")),/owner@laptop · 在线/);
+  assert.match(textOf(ui.el("worker-list")),/预检尚未通过/);
+  await ui.el("settings-tab-general").emit("click");
+  const requests=()=>api.calls.filter(c=>c.path==="/v1/workers");
+  const count=requests().length;
+  await ui.clock.advance(6000);
+  assert.equal(requests().length,count);
+  assert.deepEqual(requests().filter(c=>c.body).map(c=>[c.body.action,c.body.id,c.body.device]),[["confirm","request","fingerprint"]]);
+});

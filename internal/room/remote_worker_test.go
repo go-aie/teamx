@@ -40,7 +40,7 @@ func TestRemoteStartupAndReservation(t *testing.T) {
 	device := p.Status().Device
 	var err error
 	m.mu.Lock()
-	m.workers = map[string]*remoteWorker{p.Status().Device: p}
+	m.workers = &spaceWorkers{devices: map[string]*remoteWorker{p.Status().Device: p}}
 	card.Devices = m.offeredDevices(card.Selection.Root)
 	err = m.saveCollaborationStartupLocked(card)
 	m.mu.Unlock()
@@ -194,13 +194,13 @@ func launchRemotePair(t *testing.T, m *roomManager, in collaborationCreateReques
 	t.Helper()
 	m.mu.Lock()
 	if m.workers == nil {
-		m.workers = map[string]*remoteWorker{}
+		m.workers = &spaceWorkers{devices: map[string]*remoteWorker{}}
 	}
 	ids := []string{}
 	for _, w := range append([]*server.Proxy{p}, extra...) {
 		id := w.Status().Device
-		if m.workers[id] == nil {
-			m.workers[id] = w
+		if m.workers.devices[id] == nil {
+			m.workers.devices[id] = w
 		}
 		ids = append(ids, id)
 	}
@@ -456,16 +456,22 @@ func TestRemoteMultiDeviceRecovery(t *testing.T) {
 	slices.Sort(ids)
 	a, b, unselected := ids[0], ids[1], ids[2]
 	open := func(allow string) (map[string]*remoteWorker, *httptest.Server) {
-		workers, err := openRemoteWorkers(dir, scope, allow)
+		access := workerTestAccess(dir, scope)
+		router, err := newWorkerRouter([]SpaceRecord{access.identity.Space})
 		if err != nil {
 			t.Fatal(err)
 		}
-		ts := httptest.NewTLSServer(workerHandler(dir, workers))
+		router.legacySpace, router.allow, router.repo = scope.Space, allow, scope.Repository
+		workers, err := router.attach(access, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ts := httptest.NewTLSServer(router)
 		t.Cleanup(ts.Close)
 		m.mu.Lock()
 		m.workers = workers
 		m.mu.Unlock()
-		return workers, ts
+		return workers.devices, ts
 	}
 	workers, ts := open(strings.Join(ids, ","))
 	stopA := connectControlled(t, ts, workers[a], keys[a], scope, 1)

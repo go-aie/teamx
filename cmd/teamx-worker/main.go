@@ -20,7 +20,6 @@ import (
 
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/builtin/agents/codex"
-	"github.com/go-aie/teamx/internal/persistence"
 	"github.com/go-aie/teamx/internal/workerlink"
 )
 
@@ -69,8 +68,11 @@ func run(ctx context.Context, args []string) error {
 		fmt.Printf("Codex 0.178.0 model=%s local preflight passed\n", codex.Model)
 		return nil
 	}
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") || len(args) == 2 && args[0] == "connect" && (args[1] == "--help" || args[1] == "-h") {
+		args = []string{"connect", "https://host", "-h"}
+	}
 	if len(args) < 2 || args[0] != "connect" {
-		return errors.New("usage: teamx-worker version | doctor | connect https://host [-h]")
+		return errors.New("usage: teamx-worker version | doctor | connect https://host [-h] (enter the code from Settings → Worker 管理 when prompted, reconnect with the same command)")
 	}
 	origin := args[1]
 	u, e := url.Parse(origin)
@@ -79,18 +81,33 @@ func run(ctx context.Context, args []string) error {
 	}
 	var scope workerlink.Scope
 	flags := flag.NewFlagSet("connect", flag.ContinueOnError)
-	limit := flags.Int("max-workers", 1, "this device’s concurrent Codex assignments across all Rooms (1–31, requires -execute for multiple workers)")
-	dir := flags.String("state", "", "private device directory")
+	flags.Usage = func() {
+		fmt.Fprintln(flags.Output(), "teamx-worker version | doctor | connect https://host [options]\n首次连接时，在「设置 → Worker 管理」添加设备。按提示输入配对码，核对仓库和指纹后在网页确认。重连时使用原命令和私有目录。")
+		flags.PrintDefaults()
+	}
+	limit := flags.Int("max-workers", 1, "this device’s concurrent Codex assignments across all Rooms (1–31, multiple workers on Apple Silicon only)")
+	dir := flags.String("state", "", "private device directory (default ~/.teamx-worker/<server fingerprint>)")
 	ca := flags.String("ca", "", "trusted server CA PEM")
 	flags.StringVar(&scope.Account, "account", "", "approved account")
 	flags.StringVar(&scope.Space, "space", "", "approved Space")
 	flags.StringVar(&scope.Repository, "repo", "", "approved repository (execution requires provider|instance|scope)")
-	flags.BoolVar(&scope.Execution, "execute", false, "allow remote Codex text turns, workspace transfer and collaboration calls when selected; list approved fingerprints in TEAMX_WORKER_ALLOW separated by commas")
+	flags.BoolVar(&scope.Execution, "execute", false, "legacy whitelist only: execute Codex with explicit -account -space -repo -state")
 	if e = flags.Parse(args[2:]); e != nil {
 		return e
 	}
-	if flags.NArg() != 0 || *dir == "" || !scope.Valid() {
-		return errors.New("require -state -account -space -repo for pairing")
+	interactive := scope == (workerlink.Scope{})
+	if flags.NArg() != 0 || !interactive && (*dir == "" || !scope.Valid()) {
+		return errors.New("legacy mode requires -state -account -space -repo")
+	}
+	if interactive {
+		scope.Execution = true
+		if *dir == "" {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			*dir = filepath.Join(home, ".teamx-worker", workerlink.Fingerprint(origin))
+		}
 	}
 	hello := workerlink.Hello{Protocol: workerlink.Protocol, Scope: scope, MaxWorkers: *limit, OS: runtime.GOOS, Arch: runtime.GOARCH, Adapter: "codex/v1", Capability: workerlink.Inspect}
 	if !hello.ValidLimit() {
@@ -113,33 +130,8 @@ func run(ctx context.Context, args []string) error {
 	if e = workerlink.PrivateDirectory(*dir); e != nil {
 		return e
 	}
-	path := filepath.Join(*dir, "device.json")
-	id := identity{origin, rand.Text(), scope}
-	if f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600); e == nil {
-		if e = f.Close(); e != nil {
-			return e
-		}
-		if e = persistence.NewWriter(persistence.DefaultOperations()).Save(path, id, 4096); e != nil {
-			return e
-		}
-	} else if errors.Is(e, os.ErrExist) {
-		id = identity{}
-		if e = persistence.ReadJSON(path, &id, 4096); e != nil {
-			return e
-		}
-		if id.Origin != origin || id.Scope != scope || len(id.Key) < 26 {
-			return errors.New("device bound to another origin or scope, use a fresh private directory")
-		}
-	} else {
-		return e
-	}
-	mode := "inspect only"
-	if scope.Execution {
-		mode = "execute Codex (source, text and model access)"
-	}
-	fmt.Printf("%s %s account=%q space=%q repo=%q\nallow %s\n", mode, origin, scope.Account, scope.Space, scope.Repository, workerlink.Fingerprint(id.Key))
 	factory := codex.NewFactory(os.Getenv("TEAMX_CODEX_BINARY"), os.Getenv("TEAMX_CODEX_AUTH"), nil)
-	c := workerlink.Connector{Origin: origin, Key: id.Key, Session: rand.Text(),
+	c := workerlink.Connector{Origin: origin, Session: rand.Text(),
 		Client: &http.Client{
 			Timeout:       12 * time.Second,
 			Transport:     &http.Transport{TLSClientConfig: config},
@@ -196,5 +188,15 @@ func run(ctx context.Context, args []string) error {
 			return r
 		}
 	}
+	id, err := deviceIdentity(ctx, &c, *dir, interactive)
+	if err != nil {
+		return err
+	}
+	c.Key, c.Hello.Scope = id.Key, id.Scope
+	mode := "inspect only"
+	if id.Scope.Execution {
+		mode = "execute Codex (source, text and model access)"
+	}
+	fmt.Printf("%s %s account=%q space=%q repo=%q\nallow %s\n", mode, origin, id.Scope.Account, id.Scope.Space, id.Scope.Repository, workerlink.Fingerprint(id.Key))
 	return c.Run(ctx)
 }

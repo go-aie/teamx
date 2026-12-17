@@ -1,3 +1,4 @@
+import { createWorkerSettings } from "./worker-settings.mjs";
 import { createModels } from "./models.mjs";
 import { createAccessSettings } from "./access-settings.mjs";
 import { createComputerSettings } from "./computer-settings.mjs";
@@ -13,8 +14,9 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
   const models = createModels({env, runtime, openSettings:() => openSettings("models"), onMemberStatus:status => membersUI.renderMemberModelStatus(status)});
   const access = createAccessSettings({env, runtime});
   const computer = createComputerSettings({env, runtime, onLocalChange:models.refreshComputer});
-  const settingsTabs = ["general", "models", "platforms", "computer", "security"];
-  const availableSettingsTabs = () => (state.managed ? settingsTabs : ["general", "computer", "security"]).filter(tab=>!state.deploymentManaged || tab!=="security" && tab!=="computer");
+  const workers = createWorkerSettings({env,runtime,roomsUI,formatDate});
+  const settingsTabs = ["general", "models", "platforms", "workers", "computer", "security"];
+  const availableSettingsTabs = () => (state.managed ? settingsTabs : ["general", "computer", "security"]).filter(tab=>tab!=="workers" || state.workerManagement).filter(tab=>!state.deploymentManaged || tab!=="security" && tab!=="computer");
   const systemTime = createSystemTime();
 
   const timeInputs = new Map(["onboarding-backfill-start", "policy-expires"].map(id => [id, createTimeInput(systemTime)]));
@@ -113,6 +115,9 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
     $("model-settings").hidden = settingsTab !== "models";
     $("platform-settings").hidden = settingsTab !== "platforms";
     $("access-settings").hidden = settingsTab !== "security";
+    $("workers-settings").hidden = settingsTab !== "workers";
+    $("profile-workers").hidden = !state.workerManagement;
+    $("settings-tab-workers").hidden = !state.workerManagement;
     $("computer-settings").hidden = settingsTab !== "computer";
     $("settings-tab-models").hidden = !state.managed;
     $("settings-tab-platforms").hidden = !state.managed;
@@ -131,10 +136,11 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
 
   function selectSettingsTab(tab) {
     if (settingsNavigationBusy() || !availableSettingsTabs().includes(tab)) return;
-    models.clearKey(); access.clear(); computer.clear(); settingsTab = tab; timezonePicker.open = false; renderTimeZoneOptions(); renderSettingsNavigation();
+    workers.clear(); models.clearKey(); access.clear(); computer.clear(); settingsTab = tab; timezonePicker.open = false; renderTimeZoneOptions(); renderSettingsNavigation();
     $("settings-panels").scrollTop = 0;
     if (tab === "models") void models.load();
     if (tab === "security") void access.load();
+    if (tab === "workers") void workers.load();
     if (tab === "computer") void computer.load();
   }
 
@@ -181,6 +187,8 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
     }
     connectionsUI.showPlatformList(); settingsTab = availableSettingsTabs().includes(tab) ? tab : "general";
     if (settingsTab === "security") void access.load();
+    workers.clear();
+    if (settingsTab === "workers") void workers.load();
     if (settingsTab === "computer") void computer.load();
     timezonePicker.open = false; renderTimeZone(); $("settings-dialog").showModal(); if (settingsTab === "models") void models.load(); runtime.navigationChanged(); if(state.managed) {await connectionsUI.loadPlatforms();await onboardingUI.restoreOnboarding();}
   }
@@ -322,7 +330,7 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
       event.preventDefault(); void backSettings();
     });
 
-    $("settings-dialog").addEventListener("close", () => { access.clear(); computer.clear(); models.clearKey(); timezonePicker.open = false; renderTimeZoneOptions(); void connectionsUI.cancelPlatformAuth(); connectionsUI.clearSecrets(); connectionsUI.platforms.formVersion++; connectionsUI.platforms.generation++;
+    $("settings-dialog").addEventListener("close", () => { workers.clear(); access.clear(); computer.clear(); models.clearKey(); timezonePicker.open = false; renderTimeZoneOptions(); void connectionsUI.cancelPlatformAuth(); connectionsUI.clearSecrets(); connectionsUI.platforms.formVersion++; connectionsUI.platforms.generation++;
       let fallback = $(state.managed ? "user-menu-toggle" : "open-general-settings");
       if ($("notification-detail").open) { fallback = notificationsUI.platformManageButton(workspaceUI.workspaceView?.notificationChannel); void connectionsUI.refreshPlatformState(); }
       else if($("activity-dialog").open){fallback=$("member-notification-add-toggle");void connectionsUI.refreshPlatformState();}

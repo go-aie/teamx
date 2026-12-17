@@ -334,6 +334,7 @@ export async function createApp(overrides = {}) {
     state.operatorDisplayName = config.operator_display_name || "";
     serverIdentity = identity;
     state.managed = !!config.managed;
+    state.workerManagement = !!config.worker_management;
     applyPlatformGuidance(config.platform_guidance);
     state.isDirect = config.is_direct === true;
     settingsUI.applyTimeZone(config);

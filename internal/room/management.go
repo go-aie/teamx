@@ -186,7 +186,8 @@ type roomsIndex struct {
 // The root lock owns catalog mutations and live services. Catalog reads use
 // the published immutable view. Durable operations outlive their HTTP caller.
 type roomManager struct {
-	workers                  map[string]*remoteWorker
+	privateWorkers           *spaceWorkers
+	workers                  *spaceWorkers
 	codeMerges               collaboration.MergeCoordinator
 	codeMergesRestored       bool
 	collaborationDispatchers map[RoomIdentity]*collaborationDispatcher
@@ -811,9 +812,14 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.serveEnvironment(w, r)
 		return
 	}
+	if r.URL.Path == "/v1/workers" {
+		m.serveWorkers(w, r)
+		return
+	}
 	if r.URL.Path == "/v1/ui" && r.Method == http.MethodGet {
 		// Bootstrap remains available with an empty catalog and during switching.
 		_ = json.NewEncoder(w).Encode(struct {
+			WorkerManagement    bool   `json:"worker_management,omitempty"`
 			Managed             bool   `json:"managed"`
 			ResetRequestID      string `json:"reset_request_id"`
 			SpaceID             string `json:"space_id,omitempty"`
@@ -823,7 +829,7 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			settingsView
 			PlatformGuidance []platforms.GuidanceView `json:"platform_guidance"`
 			Storage          *storagePaths            `json:"storage,omitempty"`
-		}{true, requestResetID(r), requestSpaceID(r), requestInstallationID(r), m.epoch, requestOperatorDisplayName(r), m.settings.snapshot().settingsView, m.platformGuidanceSnapshot(), m.settings.storagePaths(m.store.dir)})
+		}{m.privateWorkers != nil, true, requestResetID(r), requestSpaceID(r), requestInstallationID(r), m.epoch, requestOperatorDisplayName(r), m.settings.snapshot().settingsView, m.platformGuidanceSnapshot(), m.settings.storagePaths(m.store.dir)})
 		return
 	}
 	if r.URL.Path == "/v1/settings" || r.URL.Path == "/v1/settings/save" {

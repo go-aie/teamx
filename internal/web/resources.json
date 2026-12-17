@@ -95,6 +95,7 @@
     "assets/features/scion-workspace.mjs",
     "assets/features/settings.mjs",
     "assets/features/user-menu.mjs",
+    "assets/features/worker-settings.mjs",
     "assets/features/workspace-selector.mjs",
     "assets/features/workspace.mjs",
     "assets/icons.mjs",

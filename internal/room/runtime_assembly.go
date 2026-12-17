@@ -105,7 +105,7 @@ func (m *roomManager) checkClosedWorkspaceSettledLocked(entry roomIndexEntry) er
 		} // A rotation commits only after old cleanup.
 		if exists {
 			dir := ref.Directory
-			if len(m.workers) != 0 {
+			if m.workers != nil {
 				if _, remote := savedFactory(filepath.Join(filepath.Dir(opts.StatePath), dir)).(remoteFactory); remote {
 					if err := m.reconcileClosedWorker(opts, dir); err != nil {
 						return fmt.Errorf("previous Room %s member %s remote settlement: %w", id, member.AgentID, err)

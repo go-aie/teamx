@@ -37,6 +37,7 @@ type snapshot struct {
 	Completed         string `json:",omitempty"`
 	Scope             workerlink.Scope
 	Device            string
+	PairID            string `json:",omitempty"`
 	Expires           time.Time
 	Revoked           bool
 	Session, Revision string
@@ -52,6 +53,19 @@ type Proxy struct {
 	changed  chan struct{}
 	lastSync time.Time
 	wait     time.Duration
+}
+
+// GrantIdentity reads the routing fields without recovering or changing turns.
+// Recovery belongs to the Space holding the data directory lock.
+func GrantIdentity(path string) (string, workerlink.Scope, error) {
+	var s snapshot
+	if err := persistence.ReadJSON(path, &s, grantBytes); err != nil {
+		return "", workerlink.Scope{}, err
+	}
+	if s.Hello != (workerlink.Hello{}) && s.Hello.Scope != s.Scope {
+		return "", workerlink.Scope{}, workerlink.ErrAuthorization
+	}
+	return s.Device, s.Scope, nil
 }
 
 func Open(path string, scope workerlink.Scope) (*Proxy, error) {
@@ -135,13 +149,24 @@ func (p *Proxy) save(next snapshot) error {
 }
 
 func (p *Proxy) Allow(device string) error {
+	return p.AllowPair(device, "", workerlink.Hello{})
+}
+
+func ValidHello(h workerlink.Hello) bool {
+	return len(h.Host)+len(h.Adapter)+len(h.OS)+len(h.Arch) <= 128 && h.Protocol == workerlink.Protocol && capability(h) && h.ValidLimit() && h.Adapter != "" && h.OS != "" && h.Arch != ""
+}
+
+func (p *Proxy) AllowPair(device, pairID string, hello workerlink.Hello) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if pairID == "" && hello != (workerlink.Hello{}) || pairID != "" && (!ValidHello(hello) || hello.Scope != p.current.Scope) {
+		return workerlink.ErrProtocol
+	}
 	b, e := hex.DecodeString(device)
 	if e != nil || len(b) != 32 || p.current.Device != "" {
 		return errors.New("expected a fresh grant and a SHA-256 device fingerprint")
 	}
-	return p.save(snapshot{Scope: p.current.Scope, Device: device, Expires: time.Now().Add(24 * time.Hour), Revision: rand.Text()})
+	return p.save(snapshot{Scope: p.current.Scope, Device: device, Hello: hello, PairID: pairID, Expires: time.Now().Add(24 * time.Hour), Revision: rand.Text()})
 }
 
 func (p *Proxy) Revoke() error {
@@ -175,6 +200,8 @@ func (p *Proxy) Inspect() (string, error) {
 func (s snapshot) active() bool { return !s.Revoked && time.Now().Before(s.Expires) }
 
 type Status struct {
+	PairID             string
+	LastSync           time.Time
 	turns              map[string]turn
 	Device             string
 	Expires            time.Time
@@ -219,7 +246,7 @@ func (p *Proxy) Status() Status {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := p.current
-	v := Status{turns: s.Turns, Device: s.Device, Expires: s.Expires, Authorized: s.active() && p.writer.Check(true) == nil, Revision: s.Revision, Hello: s.Hello}
+	v := Status{PairID: s.PairID, LastSync: p.lastSync, turns: s.Turns, Device: s.Device, Expires: s.Expires, Authorized: s.active() && p.writer.Check(true) == nil, Revision: s.Revision, Hello: s.Hello}
 	v.Online = v.Authorized && time.Since(p.lastSync) < 20*time.Second
 	if v.Online && s.Report != nil {
 		r := *s.Report
@@ -282,10 +309,10 @@ func (p *Proxy) handle(ctx context.Context, id, action string, q workerlink.Requ
 		switch action {
 		case "connect", "sync":
 			h := q.Hello
-			if h == nil || h.Scope != s.Scope {
+			if h == nil || h.Scope != s.Scope || s.PairID != "" && (h.Host != s.Hello.Host || h.OS != s.Hello.OS || h.Arch != s.Hello.Arch) {
 				return result, 401
 			}
-			if len(h.Host)+len(h.Adapter)+len(h.OS)+len(h.Arch) > 128 || h.Protocol != workerlink.Protocol || !capability(*h) || !h.ValidLimit() || h.Adapter == "" || h.OS == "" || h.Arch == "" {
+			if !ValidHello(*h) {
 				return result, 426
 			}
 			if s.Session != q.Session || s.Hello != *h {
