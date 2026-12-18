@@ -275,3 +275,41 @@ func TestFinalScopeRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestDeliveryScopeRecoveryAcrossHandoff(t *testing.T) {
+	h, authority, reviews := codeAcceptanceFixture(t)
+	r := h.r
+	for _, phase := range []string{"delivery_ready", "awaiting_review"} {
+		before := r.Snapshot()
+		writes, creates := authority.writes.Load(), reviews.creates.Load()
+		r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrUnavailable)
+		blocked := r.Snapshot()
+		now := time.Now()
+		if n := blocked.CodeReviewNext(r.definition, now); n == nil || n.Owner != "service" || n.Action != "inspect_authority" || blocked.codingRecoveryPhase(now) != "" {
+			t.Fatalf("%s: next=%+v failure=%+v", phase, n, blocked.ScopeFailure)
+		}
+		if blocked.checkingAuthority(blocked.ScopeFailure.ObservedAt.Add(deliveryRecoveryWindow)) {
+			t.Fatal("expired recovery still suppresses operator intervention")
+		}
+		scope, err := h.f.ReadScope(t.Context(), taskapi.Scope{})
+		if !blocked.LocalSettled {
+			r.RefreshObservation(t.Context(), scope, err)
+			if e := r.Snapshot(); e.Phase != "blocked" || !e.checkingAuthority(time.Now()) {
+				t.Fatal("scope refresh must wait for local settlement")
+			}
+			r.pauseBlockedCode(t.Context())
+		}
+		r.RefreshObservation(t.Context(), scope, err)
+		after := r.Snapshot()
+		if after.Phase != phase || after.ScopeFailure != nil || after.Error != "" || !after.LocalSettled || r.Admitted() ||
+			after.DeliveryID != before.DeliveryID || !reflect.DeepEqual(after.Delivery, before.Delivery) || !reflect.DeepEqual(after.Acceptances, before.Acceptances) ||
+			authority.writes.Load() != writes || reviews.creates.Load() != creates || h.started.Load() != 1 {
+			t.Fatalf("%s: failed to preserve settled delivery: %+v", phase, after.View())
+		}
+		if phase == "delivery_ready" {
+			acceptCodeFixture(t, h, "ready", "ready_for_review")
+			submitCodeFixture(t, h, "handoff", "ready")
+		}
+	}
+	acceptCodeFixture(t, h, "independent-acceptance", "accepted")
+}

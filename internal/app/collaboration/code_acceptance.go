@@ -103,6 +103,13 @@ func (r *Runner) codeInspection(ctx context.Context) (context.Context, func(), e
 	return use, func() { cancel(); stop(); r.preparationCancel, r.preparationDone = nil, nil; close(done) }, nil
 }
 
+func (e Execution) acceptanceAction() taskapi.AuthorityAction {
+	if e.reviewHandedOff() {
+		return taskapi.MergeReview
+	}
+	return taskapi.EditCode
+}
+
 // Read only. Never infer a transition from the current grant. Review identity,
 // token, author head and authorized target identity must still match; a target
 // tip change only invalidates conclusions explicitly dependent on that input.
@@ -281,10 +288,7 @@ recheck:
 		return err
 	}
 	defer finish()
-	action := taskapi.EditCode
-	if before.reviewHandedOff() {
-		action = taskapi.MergeReview
-	}
+	action := before.acceptanceAction()
 	r.mu.Unlock()
 	observed, grant, err := r.inspectCodeCandidate(use, before, action)
 	r.mu.Lock()
