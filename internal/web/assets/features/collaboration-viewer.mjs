@@ -14,7 +14,7 @@ export function safeReviewURL(value,ref) {
 // consumes saved public objects and display links, and owns no business state.
 export function renderCollaborationViewer({document,location,context,execution,memberAvailable=true,reviewLinks=[],target,onNavigate}) {
   const node=(tag,text,cls)=>{const el=document.createElement(tag);if(text!==undefined)el.textContent=text;if(cls)el.className=cls;return el;};
-  const root=node('section',undefined,'collaboration-viewer collaboration-detail-section');
+  const root=node('section',undefined,'collaboration-viewer');
   root.setAttribute('aria-label','Review、变更与核验');
   const link=(kind,id,label)=>{
     const t={...context,kind,object_id:id||''},a=node('a',label,'text-button');a.href=collaborationViewURL(location,t);a.id='collaboration-viewer-link-'+kind+'-'+encodeURIComponent(id||'task');
@@ -35,8 +35,7 @@ export function renderCollaborationViewer({document,location,context,execution,m
     try {await globalThis.navigator.clipboard.writeText(href);feedback.textContent='查看链接已复制';}
     catch {feedback.replaceChildren(node('span','可复制此查看链接：'));const input=node('input');input.id='collaboration-viewer-copy-value';input.type='text';input.readOnly=true;input.value=href;input.className='field-control';input.setAttribute('aria-label','查看链接');feedback.append(input);input.focus();input.select?.();}
   });
-  if(!memberAvailable)root.append(node('p','执行者已不在当前成员中；已保存的原执行记录仍可查看。','muted'));
-  if(!execution&&!target)root.append(node('p','原执行记录暂不可用。','muted'));
+  if(!memberAvailable&&target)root.append(node('p','执行者已不在当前成员中；已保存的原执行记录仍可查看。','muted'));
   function snapshot(s) {
     if(!s){root.append(node('p','尚无已保存的 Review 快照。'));return;}
     root.append(node('p',`Review #${s.review.native_id} · ${s.review.provider} · ${s.review.scope}`),node('p',`作者版本：${s.head.id}\n目标：${s.target.branch.name}\n目标输入版本：${s.target.version.id}\nReview 版本：${s.token}\n已保存状态：${s.state}`,'collaboration-text'));
@@ -67,7 +66,7 @@ export function renderCollaborationViewer({document,location,context,execution,m
     for(const r of execution.code_reviews||[])records.append(link('review',r.request_id,`Review #${r.snapshot?.review.native_id||'待确认'} · ${r.snapshot?.head.id||r.request_id}`));
     for(const d of execution.delivery_versions||[])records.append(link('delivery',d.id,`交付 ${d.id} · ${d.delivery.commit}`));
     for(const a of execution.acceptances||[])records.append(link('acceptance',a.id,`核验 ${a.id} · ${a.summary}`));
-    root.append(history);
+    if(records.children.length)root.append(history);
   }
   return root;
 }

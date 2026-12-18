@@ -12,6 +12,11 @@ import (
 	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
 )
 
+const (
+	remoteOffline    = "设备离线"
+	remoteAtCapacity = "名额已满"
+)
+
 type remoteDevice struct {
 	Paused     bool   `json:"paused,omitempty"`
 	Name       string `json:"name,omitempty"`
@@ -135,7 +140,7 @@ func (d *remoteDevice) refresh(s server.Status, repo string, used map[string]int
 	case !s.Authorized:
 		return
 	case !s.Online:
-		d.Reason = "设备离线"
+		d.Reason = remoteOffline
 	case !readyRemote(s):
 		d.Reason = "预检未通过"
 	case used == nil:
@@ -151,7 +156,7 @@ func (d *remoteDevice) refresh(s server.Status, repo string, used map[string]int
 		d.Available = max(0, min(s.Capacity, d.MaxWorkers-d.occupied))
 		d.Reason = ""
 		if d.Available == 0 {
-			d.Reason = "名额已满"
+			d.Reason = remoteAtCapacity
 		}
 	}
 }

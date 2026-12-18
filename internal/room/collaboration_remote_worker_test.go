@@ -510,6 +510,25 @@ func TestRemoteLastSlotAcrossRooms(t *testing.T) {
 	}
 }
 
+func TestRemoteWaitSummary(t *testing.T) {
+	offline := remoteDevice{Reason: "设备离线"}
+	full := remoteDevice{Reason: "名额已满"}
+	for _, tt := range []struct {
+		devices []remoteDevice
+		want    string
+	}{
+		{nil, "等待发起人核对设备授权"},
+		{[]remoteDevice{offline, offline}, "Worker 设备离线，等待重新连接"},
+		{[]remoteDevice{full}, "等待空闲 Worker"},
+		{[]remoteDevice{offline, full}, "等待 Worker 就绪"},
+		{[]remoteDevice{{Reason: "预检未通过"}}, "等待 Worker 就绪"},
+	} {
+		if got := remoteWaitSummary(tt.devices); got != tt.want {
+			t.Errorf("%v: got %q, want %q", tt.devices, got, tt.want)
+		}
+	}
+}
+
 func TestRemoteAllocation(t *testing.T) {
 	devices := []remoteDevice{
 		{ID: "a", Online: true, MaxWorkers: 2, Available: 1, occupied: 1},

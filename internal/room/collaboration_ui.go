@@ -85,6 +85,7 @@ type collaborationUIView struct {
 	Remote            bool                             `json:"remote,omitempty"`
 	CodexHost         string                           `json:"codex_host,omitempty"`
 	CodexModel        string                           `json:"codex_model,omitempty"`
+	WorkerWait        string                           `json:"worker_wait,omitempty"`
 	WorkerBlocker     string                           `json:"worker_blocker,omitempty"`
 	Operations        []collaborationOperationView     `json:"operations,omitempty"`
 	ReviewLinks       []platforms.ReviewLink           `json:"review_links,omitempty"`
@@ -253,6 +254,28 @@ func (m *roomManager) collaborationPreview(ctx context.Context, req collaboratio
 	return collaborationPreviewView{Root: req.Root, Tasks: tasks, ObservedAt: observation.ObservedAt, TaskReadiness: "ready", Repository: repository}, nil
 }
 
+// Keep private device labels in the existing detail. A specific summary
+// applies only when all selected devices report the same blocker.
+func remoteWaitSummary(devices []remoteDevice) string {
+	if len(devices) == 0 {
+		return "等待发起人核对设备授权"
+	}
+	reason := devices[0].Reason
+	for _, d := range devices[1:] {
+		if d.Reason != reason {
+			return "等待 Worker 就绪"
+		}
+	}
+	switch reason {
+	case remoteOffline:
+		return "Worker 设备离线，等待重新连接"
+	case remoteAtCapacity:
+		return "等待空闲 Worker"
+	default:
+		return "等待 Worker 就绪"
+	}
+}
+
 func (m *roomManager) collaborationHumanProjection(req collaborationUIRequest, base collaborationView, questions []collaborationQuestionView) (collaborationUIView, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -316,12 +339,15 @@ func (m *roomManager) collaborationHumanProjection(req collaborationUIRequest, b
 			if !private {
 				v.CodexHost = "私有设备"
 			}
-			if len(devices) == 0 {
-				v.WorkerBlocker = "等待发起人核对设备授权"
-			} else if chooseRemote(devices) == "" {
-				v.WorkerBlocker = "新任务等待派发，" + strings.Join(reasons, "、")
+			if chooseRemote(devices) == "" {
+				v.WorkerWait = remoteWaitSummary(devices)
+				v.WorkerBlocker = v.WorkerWait
+				if len(reasons) > 0 {
+					v.WorkerBlocker = strings.Join(reasons, "、")
+				}
 			}
 		} else if !m.offersCodex() {
+			v.WorkerWait = "本机 Codex 已停用"
 			v.WorkerBlocker = "本机 Codex 已停用。请在原个人部署恢复运行配置后继续，保留原任务和线程。"
 		}
 	}

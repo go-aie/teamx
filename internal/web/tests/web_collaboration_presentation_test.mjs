@@ -1,6 +1,18 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {sameTask,taskKey,stageLabel,matchesFilter,summaryLabel,nextLabel,reasonLabel,taskListSummary,taskVisual,taskWorker,deliveryOverview,codeBlockerLabel,codePolicySummary,codeReceiptRows} from '../assets/features/collaboration-presentation.mjs';
+import {sameTask,taskKey,withWorkerWait,stageLabel,matchesFilter,summaryLabel,nextLabel,reasonLabel,taskListSummary,taskVisual,taskWorker,deliveryOverview,codeBlockerLabel,codePolicySummary,codeReceiptRows} from '../assets/features/collaboration-presentation.mjs';
+
+test('room worker availability only explains unassigned work awaiting dispatch',()=>{
+ const view={worker_wait:'Worker 设备离线，等待重新连接'};
+ const p={stage:'not_started',reasons:[{code:'ready_unobserved'}],next:{action:'await_ready_observation'}};
+ const paused={...p,reasons:[...p.reasons,{code:'dispatch_paused'}],next:{action:'continue_dispatch'}};
+ assert.equal(withWorkerWait(paused,view),paused);
+ const assigned={...p,assignment_id:'existing'};
+ assert.equal(withWorkerWait(assigned,view),assigned);
+ const capacity={stage:'waiting_dispatch',reasons:[{code:'parallel_capacity'}],next:{action:'await_dispatch'}};
+ assert.equal(taskListSummary(withWorkerWait(capacity,view)),view.worker_wait);
+ assert.equal(taskListSummary(withWorkerWait(capacity,{})),'等待空闲 Worker');
+});
 
 test('a rejected automatic merge asks for handling instead of claiming another automatic merge',()=>{
  const p={code:{merge_mode:'auto'},stage:'awaiting_review',next:{owner:'lead',action:'request_changes'},reasons:[{code:'code_merge_rejected'}]};

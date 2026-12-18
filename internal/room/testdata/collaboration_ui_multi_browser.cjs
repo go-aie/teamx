@@ -77,7 +77,7 @@ const conversation=require('./collaboration_browser_launch.cjs');
   await page.waitForFunction(()=>document.querySelector('#collaboration-progress')?.textContent==='内部业务进展 99');
   assert.equal(await page.locator('#messages .message').count(),publicCount);
   await call('checkpoint',{assignment_id:original2.id,operation_id:'browser-no-approval',waiting:'缺少工具权限；当前后端没有可交互审批入口',checkpoint:{stage:'blocked',progress:'需要恢复原工具权限'}});
-  if(!await page.locator('#collaboration-evidence').isVisible())await page.locator('#collaboration-diagnostics summary').click();await page.locator('#collaboration-evidence').getByText('缺少工具权限',{exact:false}).waitFor();
+  if(!await page.locator('#collaboration-execution-details').evaluate(el=>el.open))await page.locator('#collaboration-details-toggle').click();await page.locator('#collaboration-evidence').getByText('缺少工具权限',{exact:false}).waitFor();
   assert.equal(await page.locator('#collaboration-detail button').filter({hasText:/批准|同意授权/}).count(),0);
   console.log('task drafts/targets, late-response fencing, private records and 100 quiet updates passed');
 

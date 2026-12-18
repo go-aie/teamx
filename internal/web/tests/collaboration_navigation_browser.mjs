@@ -191,8 +191,10 @@ try {
       if(path==='/v1/collaboration/control'&&body.action==='stop_task'){a.phase='archived';api.view.control.stopped=[a.task];api.view.control.revision++;return {};}
       if(path==='/v1/collaboration/control'&&body.action==='continue_task'){
         delete api.view.control.stopped;api.view.control.revision++;
-        api.view.worker_blocker='新任务等待派发，设备离线';
-        Object.assign(p,{stage:'waiting_dispatch',assignment_id:'',reasons:[],next:{owner:'none',action:'await_dispatch'}});
+        Object.assign(api.view.tasks[0],{url:'https://example.invalid/tasks/2',title:'diamondcode_diamond_20261217_07 T2',body:'创建并测试并行分支 A。修改 `left.py` 和 `test_left.py`，保持其他文件不变。',acceptance:'运行单元测试，确认 `value()` 返回 9。'});
+        api.view.worker_wait='Worker 设备离线，等待重新连接';
+        api.view.worker_blocker='mac-1 设备离线';
+        Object.assign(p,{stage:'not_started',assignment_id:'',reasons:[{code:'ready_unobserved'}],next:{owner:'external',action:'await_ready_observation'}});
         return {};
       }
       return originalHook(path,body);
@@ -219,7 +221,28 @@ try {
     await page.getByRole('button',{name:'重新安排此任务',exact:true}).click();
     await page.locator('#collaboration-reasons').filter({hasText:'设备离线'}).waitFor();
     assert.equal(await page.locator('#collaboration-restart-task').count(),0);
+    assert.equal(await page.locator('#collaboration-status').textContent(),'等待派发');
+    for(const id of ['delivery-section','progress-details','records','diagnostics'])assert.equal(await page.locator('#collaboration-'+id).isVisible(),false,id);
+    assert.equal(await page.locator('#collaboration-native').isVisible(),true);
+    assert.equal(await page.locator('#collaboration-criteria').isVisible(),true);
+    await page.getByRole('button',{name:'设备详情'}).click();
+    assert.match(await page.locator('#collaboration-execution-meta').innerText(),/mac-1 设备离线/);
+    assert.doesNotMatch(await page.locator('#collaboration-detail').innerText(),/回合状态未知|尚未交付|暂无业务进展|最近业务进展：未知/);
+    assert.ok(await page.locator('#collaboration-detail').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await page.screenshot({path:resolve(output,`${name}-task-wait.png`)});
+    await page.locator('#collaboration-back').click();
+    assert.equal(await page.locator('.collaboration-task-reason').textContent(),api.view.worker_wait);
+    await page.locator('#collaboration-topology-tab').click();
+    const note=page.locator('.collaboration-graph-reason');
+    assert.equal(await note.textContent(),api.view.worker_wait);
+    assert.ok(await note.evaluate(el=>el.parentElement.scrollWidth<=el.parentElement.clientWidth));
+    await page.screenshot({path:resolve(output,`${name}-worker-offline.png`)});
+    delete api.view.worker_wait;
     delete api.view.worker_blocker;
+    await refresh();
+    assert.equal(await note.textContent(),'正在确认任务是否可启动');
+    await page.locator('#collaboration-list-view').click();
+    await page.locator('#collaboration-task-2').click({position:{x:20,y:20}});
     console.log(`${name}: recovery, details, overflow and original-assignment continuation passed`);
     await checkCollaborationStates({page,api,refresh,name,output,width});
     await context.close();

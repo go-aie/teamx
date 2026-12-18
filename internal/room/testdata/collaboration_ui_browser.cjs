@@ -38,6 +38,7 @@ const conversation=require('./collaboration_browser_launch.cjs');
  await page.waitForFunction(()=>document.querySelector('#collaboration-toggle-task')?.textContent==='继续任务');
  if(!await page.locator('#collaboration-toggle-task').isVisible())await page.locator('#collaboration-task-controls summary').click();await page.locator('#collaboration-toggle-task').click();
  await page.waitForFunction(()=>document.querySelector('#collaboration-toggle-task')?.textContent==='暂停任务');
+ if(!await page.locator('#collaboration-activity').isVisible())await page.locator('#collaboration-details-toggle').click();
  await page.locator('#collaboration-activity').click();await page.locator('#activity-dialog').waitFor({state:'visible'});
  await page.locator('#close-activity').click();await page.locator('#collaboration-detail').waitFor({state:'visible'});
  assert.equal(await page.locator('#collaboration-input').inputValue(),'保留任务草稿');
