@@ -254,6 +254,23 @@ func TestTaskProgressCompletionAndSafety(t *testing.T) {
 	}
 }
 
+func TestTaskProgressDispatchAfterStop(t *testing.T) {
+	in := taskProgressFixture()
+	in.Assignments, in.Executions = in.Assignments[:1], in.Executions[:1]
+	in.Executions[0].Paused = true
+	ref := in.Assignments[0].Task
+	in.Dispatch = []DispatchDecision{{Task: ref, Code: "eligible", ObservedAt: in.Now}}
+	in.Stopped = []taskapi.TaskRef{ref}
+	if p := ProjectProgress(in).Tasks[1]; p.Stage != "stopped" || p.AssignmentID != "old" {
+		t.Fatal(p)
+	}
+	in.Stopped = nil
+	p := ProjectProgress(in).Tasks[1]
+	if p.Stage != "waiting_dispatch" || p.Next.Action != "await_dispatch" || p.AssignmentID != "" || p.Delivery != nil || len(p.History) != 1 || p.History[0].AssignmentID != "old" {
+		t.Fatal(p)
+	}
+}
+
 func TestTaskProgressDispatchUsesOnlyObservedDecisions(t *testing.T) {
 	for _, tc := range []struct {
 		name, code, stage, reason string

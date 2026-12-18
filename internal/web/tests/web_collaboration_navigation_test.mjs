@@ -160,8 +160,13 @@ test('lost execution rights lead through original execution archival before rear
   const ui=await setup(),{e,p}=renewalFailure(ui.api),oldHook=ui.api.hook;
   ui.api.hook=(path,body)=>{
     if(path==='/v1/collaboration/reconcile'){Object.assign(e,{phase:'released',paused:true,error:'',renewal_failure:null});Object.assign(p,{stage:'stopped',reasons:[{code:'execution_released'}],next:{owner:'operator',action:'inspect_execution'}});return {};}
-    if(path==='/v1/collaboration/control'&&body.action==='stop_task'){e.assignment.phase='archived';ui.api.view.control.revision++;return {};}
-    if(path==='/v1/collaboration/control'&&body.action==='continue_task')return {};
+    if(path==='/v1/collaboration/control'&&body.action==='stop_task'){e.assignment.phase='archived';ui.api.view.control.stopped=[e.assignment.task];ui.api.view.control.revision++;return {};}
+    if(path==='/v1/collaboration/control'&&body.action==='continue_task'){
+      delete ui.api.view.control.stopped;
+      ui.api.view.worker_blocker='新任务等待派发，设备离线';
+      Object.assign(p,{stage:'waiting_dispatch',assignment_id:'',reasons:[],next:{owner:'none',action:'await_dispatch'}});
+      return {};
+    }
     return oldHook(path,body);
   };
   await ui.open();await ui.click('collaboration-task-2');await ui.click('collaboration-reconcile');
@@ -169,6 +174,8 @@ test('lost execution rights lead through original execution archival before rear
   assert.ok(!ui.el('collaboration-task-controls').querySelectorAll('button').some(b=>b.textContent==='继续任务'));
   await ui.click('collaboration-stop-task');assert.equal(ui.el('collaboration-restart-task').textContent,'重新安排此任务');
   await ui.click('collaboration-restart-task');
+  assert.match(ui.el('collaboration-reasons').textContent,/设备离线/);
+  assert.ok(!ui.el('collaboration-task-controls').querySelectorAll('button').some(b=>b.textContent==='重新安排此任务'||b.textContent==='归档原执行'));
   assert.deepEqual(ui.api.calls.filter(c=>c.path==='/v1/collaboration/control').map(c=>[c.body.action,c.body.assignment_id,c.body.expected_revision]),[['stop_task',e.assignment.id,1],['continue_task',undefined,2]]);
 });
 

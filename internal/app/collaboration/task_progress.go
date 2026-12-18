@@ -256,6 +256,14 @@ func ProjectProgress(in ProgressInput) Progress {
 				p.Attempt = attempt
 			}
 		}
+		// Once the task stop is cleared, a released attempt belongs only to
+		// history. Project current readiness until dispatch binds a new worker.
+		if selected != nil && selected.Phase == "archived" && fact.State == taskapi.Open && !in.Ended && !slices.Contains(in.Stopped, ref) {
+			last := runs[selected.ID]
+			if last.Assignment.Task == ref && last.Assignment.Worker == selected.Worker && last.Phase == "released" && last.LocalSettled {
+				selected, p.Attempt = nil, 0
+			}
+		}
 		var e Execution
 		hasRun := false
 		if selected != nil {

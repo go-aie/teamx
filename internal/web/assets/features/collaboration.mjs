@@ -271,6 +271,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   const paused=e?.paused||member?.execution?.paused||e?.phase==='paused'||e?.phase==='blocked'&&!member?.active;
   const continuing=!historical&&e?.paused&&!needsReconcile&&!terminal(e)&&a?.phase!=='archived';
   const released=!historical&&e?.phase==='released';
+  const canRearrange=released&&a?.phase==='archived'&&!view.control.ended&&view.control.stopped?.some(ref=>sameTask(ref,a.task));
   const loss=needsReconcile&&!pendingReconcile&&p?.assignment_id===a?.id&&p?.next?.action==='reconcile'&&p?.reasons?.find(r=>['execution_authority_ended','execution_authority_lost'].includes(r.code));
   const archiveEnded=loss?.code==='execution_authority_ended'&&e.local_settled&&t?.state==='open'&&!p.native?.claimed&&!p.native?.handoff&&
     !view.control.ended&&!view.stale&&!p.freshness?.stale;
@@ -285,7 +286,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   }else if(continuing){
    recoveryTitle=confirmedPause?'执行权已确认，任务待继续':'任务已暂停';
    recoveryDescription='已有工作已保留，可以继续任务。';
-  }else if(released&&t?.state==='open'&&!view.control.ended){
+  }else if(released&&t?.state==='open'&&!view.control.ended&&(a?.phase!=='archived'||canRearrange)){
    recoveryTitle='原执行已结束';
    recoveryDescription=a?.phase==='archived'?'可以重新安排此任务。已有工作已保留。':'请先归档原执行，再重新安排任务。已有工作已保留。';
   }
@@ -296,7 +297,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   $('collaboration-status').replaceChildren(badge);$('collaboration-status').dataset.tone=historical?'neutral':detailVisual.tone;
   const finalPolicy=sameTask(t?.ref,view.scope.integration)?view.scope.code_policy:null;
   $('collaboration-execution-meta').textContent=[historical?'历史回合状态不适用于当前执行':runtimeLabel(p),!historical?codeHandlerLabel(p,finalPolicy):'',a?.phase==='archived'?'已归档':'',a?workerLabel(a):'尚未安排执行者',view.remote?(a?`设备 ${view.assignment_devices?.[a.id]||view.codex_host}（${a.phase==='archived'?'已释放名额':a.phase==='retiring'?'结清中':'保留名额'}）`:view.worker_blocker):'',a?'执行者：'+(member?agentName(member):a.worker.agent_id):''].filter(Boolean).join(' · ');
-  $('collaboration-reasons').textContent=historical?'本页为原执行记录，当前任务状态见总览。':recoveryDescription||[taskListSummary(p),p?.delivery?.repeats_assignment_id?'本次复核原交付，未产生新版本。':''].filter(Boolean).join('\n');
+  $('collaboration-reasons').textContent=historical?'本页为原执行记录，当前任务状态见总览。':recoveryDescription||[taskListSummary(p),!a&&p?.stage==='waiting_dispatch'&&view.worker_blocker||'',p?.delivery?.repeats_assignment_id?'本次复核原交付，未产生新版本。':''].filter(Boolean).join('\n');
   $('collaboration-full-reasons').textContent=historical?'':(p?.reasons||[]).map(reasonLabel).join('\n');
   $('collaboration-next').textContent=historical||recoveryTitle||!p?.next||p.next.owner==='none'||p.next.action==='none'?'':nextLabel(p);
   const nextActions=$('collaboration-next-actions');nextActions.replaceChildren();
@@ -336,9 +337,16 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
    }
    if(!paused)secondary.push(button('暂停任务',()=>write('pause',{assignment_id:a.id,expected_revision:e.control_revision}),'collaboration-toggle-task'));
    if(!archiveEnded)secondary.push(button('停止此任务',()=>write('control',{action:'stop_task',assignment_id:a.id,expected_revision:view.control.revision}),'collaboration-stop-task'));
-  }else if(a?.phase==='archived'&&e?.phase==='released'&&!view.control.ended){
-   primary(button('重新安排此任务',async()=>{if(await write('control',{action:'continue_task',task:a.task,expected_revision:view.control.revision}))if(!view.control.dispatch_enabled)await startTask(a.task);},'collaboration-restart-task'));
-  }else if(released&&!view.control.ended&&t?.state==='open'){
+  }else if(canRearrange){
+   primary(button('重新安排此任务',async()=>{
+    if(!await write('control',{action:'continue_task',task:a.task,expected_revision:view.control.revision}))return;
+    if(assignment()?.id!==a.id||view.control.stopped?.some(ref=>sameTask(ref,a.task)))return;
+    const current=currentAssignment(t);
+    if(current&&current.phase!=='archived')select(current.id);
+    else if(!view.control.dispatch_enabled)await startTask(a.task);
+    else select(taskSelection(a.task));
+   },'collaboration-restart-task'));
+  }else if(released&&a?.phase!=='archived'&&!view.control.ended&&t?.state==='open'){
    primary(button('归档原执行',()=>write('control',{action:'stop_task',assignment_id:a.id,expected_revision:view.control.revision}),'collaboration-stop-task'));
   }else if(!e&&a?.phase==='prepared')primary(button('启动执行',()=>write('start',{assignment_id:a.id,expected_revision:view.revision}),'collaboration-start-prepared'));
   else if(!a&&t?.state==='open'&&!view.control.dispatch_enabled){const b=primary(button('开始此任务',()=>startTask(t.ref),'collaboration-start-task'));b.disabled=view.stale||blocked(t).length>0||view.control.paused||view.control.dispatch_paused||view.control.ended||view.assignments.filter(a=>a.phase!=='archived').length>=view.max_parallel_workers;}

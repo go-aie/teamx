@@ -313,9 +313,13 @@ func (m *roomManager) controlCollaborationWithDeletion(ctx context.Context, req 
 					}
 				}
 			}
-			if !known || !slices.Contains(v.Stopped, req.Task) {
+			if !known {
 				m.mu.Unlock()
 				return v, ErrIdentity
+			}
+			if !slices.Contains(v.Stopped, req.Task) {
+				m.mu.Unlock()
+				return v, &requestDiagnostic{cause: ErrConflict, Reason: "task_not_stopped", Outcome: "not_applied", Message: "任务已不在停止列表中，无需重复安排。请查看当前派发状态。"}
 			}
 			v.Stopped = slices.DeleteFunc(v.Stopped, func(t taskapi.TaskRef) bool { return t == req.Task })
 		case "dispatch":

@@ -257,8 +257,18 @@ func TestCollaborationRecoveryControlStopArchivesAndExplicitTaskContinue(t *test
 	control.AssignmentID = ""
 	control.Task = first.Assignment.Task
 	control.Action = "continue_task"
-	if w := managerHTTP(m, "/v1/collaboration/control", control); w.Code != 200 {
+	var resumed collaborationControl
+	if w := managerHTTP(m, "/v1/collaboration/control", control); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &resumed) != nil || len(resumed.Stopped) != 0 {
 		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := managerHTTP(m, "/v1/collaboration/control", control); w.Code != 200 {
+		t.Fatal("continue receipt replay", w.Code, w.Body.String())
+	}
+	duplicate := control
+	duplicate.OperationID = "second-continue"
+	duplicate.ExpectedRevision = resumed.Revision
+	if w := managerHTTP(m, "/v1/collaboration/control", duplicate); w.Code != 409 || !strings.Contains(w.Body.String(), "task_not_stopped") {
+		t.Fatal("repeat continue", w.Code, w.Body.String())
 	}
 	prepare := collaborationMemberTestRequest(m, room, "prepare-after-continue")
 	prepare.ExpectedRevision = state.Revision

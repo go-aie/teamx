@@ -188,7 +188,13 @@ try {
       if(path==='/v1/collaboration/continue'){
         Object.assign(e,{phase:'running',paused:false});Object.assign(p,{stage:'executing',runtime_state:'running',reasons:[],next:{owner:'worker',action:'continue_execution'}});api.members[1].execution={active:true,paused:false};return {};
       }
-      if(path==='/v1/collaboration/control'&&body.action==='stop_task'){a.phase='archived';api.view.control.revision++;return {};}
+      if(path==='/v1/collaboration/control'&&body.action==='stop_task'){a.phase='archived';api.view.control.stopped=[a.task];api.view.control.revision++;return {};}
+      if(path==='/v1/collaboration/control'&&body.action==='continue_task'){
+        delete api.view.control.stopped;api.view.control.revision++;
+        api.view.worker_blocker='新任务等待派发，设备离线';
+        Object.assign(p,{stage:'waiting_dispatch',assignment_id:'',reasons:[],next:{owner:'none',action:'await_dispatch'}});
+        return {};
+      }
       return originalHook(path,body);
     };
     await page.locator('#collaboration-reconcile').click();
@@ -210,7 +216,10 @@ try {
     assert.equal(await page.getByRole('button',{name:'继续任务',exact:true}).count(),0);
     await page.screenshot({path:resolve(output,`${name}-recovery-released.png`)});
     await page.locator('#collaboration-stop-task').click();
-    await page.getByRole('button',{name:'重新安排此任务',exact:true}).waitFor();
+    await page.getByRole('button',{name:'重新安排此任务',exact:true}).click();
+    await page.locator('#collaboration-reasons').filter({hasText:'设备离线'}).waitFor();
+    assert.equal(await page.locator('#collaboration-restart-task').count(),0);
+    delete api.view.worker_blocker;
     console.log(`${name}: recovery, details, overflow and original-assignment continuation passed`);
     await checkCollaborationStates({page,api,refresh,name,output,width});
     await context.close();
