@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -193,14 +194,29 @@ func TestRemoteTransferBoundSubmission(t *testing.T) {
 	_, env := collaborationDiagnosticEndpoint(t, m, svc, req.Caller, nil)
 	env["TEAMX_ASSIGNMENT_ID"] = req.AssignmentID
 	run := svc.collaborationExecution(req.AssignmentID)
-	turn := remoteTurn{remoteComponent: &remoteComponent{writer: persistence.NewWriter(persistence.DefaultOperations()), l: agent.Launch{StateDir: t.TempDir(), Workspace: dir, ToolEnv: env, ExecutionToken: env["TEAMX_EXECUTION_TOKEN"]}, run: run}, base: link.Tree{}, parent: b.base, manifest: "bound"}
+	base, err := link.Scan(dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := remoteTurn{remoteComponent: &remoteComponent{writer: persistence.NewWriter(persistence.DefaultOperations()), l: agent.Launch{StateDir: t.TempDir(), Workspace: dir, ToolEnv: env, ExecutionToken: env["TEAMX_EXECUTION_TOKEN"]}, run: run}, base: base, parent: b.base, manifest: "bound"}
 	ctx := t.Context()
 	if _, err := turn.handle(ctx, link.Event{Kind: "cli", Args: []string{"status"}}); err == nil {
 		t.Fatal("unconfirmed page allowed tools")
 	}
 	turn.confirmed = true
 	target := link.Tree{"one.txt": {Data: []byte("one")}}
-	delta := turn.base.Diff(target)
+	device := t.TempDir()
+	if err := target.Materialize(device); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := link.Scan(device, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delta, err := turn.base.Files.Diff(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rev := run.Snapshot().Revision
 	if _, err := turn.handle(ctx, link.Event{Kind: "observe", Checked: delta.Target}); err != nil {
 		t.Fatal(err)
@@ -711,8 +727,13 @@ func TestPrivateRemoteCollaboration(t *testing.T) {
 					t.Errorf("foreign %s: %d", kind, res.StatusCode)
 				}
 			}
-			reply, err := send(ctx, link.Event{Kind: "source"})
-			if err != nil || j.Instructions != "task "+name || string(reply.Source["private"].Data) != name {
+			stage := t.TempDir()
+			_, err := send(ctx, link.Event{Kind: "source", Receive: func(r io.Reader) error {
+				_, err := link.ReceiveArchive(r, stage, j.SourceDigest)
+				return err
+			}})
+			data, _ := os.ReadFile(filepath.Join(stage, "private"))
+			if err != nil || j.Instructions != "task "+name || string(data) != name {
 				t.Errorf("wrong task/source for %s: %v", name, err)
 			}
 			if err == nil && j.Call != "" {

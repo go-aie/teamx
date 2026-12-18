@@ -17,7 +17,7 @@ import (
 )
 
 type deviceTurn struct {
-	base link.Tree
+	base link.Manifest
 	dir  string
 	send link.Send
 }
@@ -46,8 +46,11 @@ func (t deviceTurn) cli(ctx context.Context, args []string, input string, check 
 	if err != nil {
 		return "", err
 	}
-	delta := t.base.Diff(tree)
 	if args[0] == "submit_delivery" {
+		delta, err := t.base.Diff(tree)
+		if err != nil {
+			return "", err
+		}
 		if _, err = t.call(ctx, link.Event{Kind: "upload", Delta: &delta}); err != nil {
 			return "", err
 		}
@@ -55,7 +58,8 @@ func (t deviceTurn) cli(ctx context.Context, args []string, input string, check 
 		if len(args) < 4 || args[2] != "--" {
 			return "", errors.New("use status --check -- COMMAND [ARGS...]")
 		}
-		obs, e := t.call(ctx, link.Event{Kind: "observe", Checked: delta.Target})
+		digest := link.Digest(tree.Files)
+		obs, e := t.call(ctx, link.Event{Kind: "observe", Checked: digest})
 		if e != nil {
 			return "", e
 		}
@@ -64,22 +68,23 @@ func (t deviceTurn) cli(ctx context.Context, args []string, input string, check 
 			return "", e
 		}
 		after, e := link.Scan(t.dir, false)
-		if e != nil || link.Digest(after) != delta.Target {
+		if e != nil || link.Digest(after.Files) != digest {
 			return "", errors.New("workspace changed during check; repeat after isolating outputs")
 		}
-		event.Checked, event.Revision = delta.Target, obs.Revision
+		event.Checked, event.Revision = digest, obs.Revision
 	}
 	v, e := t.call(ctx, event)
 	if args[0] == "status" && event.Checked == "" && e == nil {
 		var changes []string
-		for p := range delta.Put {
+		put, remove := t.base.Changes(tree.Files)
+		for _, p := range put {
 			kind := "A"
 			if _, ok := t.base[p]; ok {
 				kind = "M"
 			}
 			changes = append(changes, fmt.Sprintf("%s %q", kind, p))
 		}
-		for _, p := range delta.Remove {
+		for _, p := range remove {
 			changes = append(changes, fmt.Sprintf("D %q", p))
 		}
 		slices.Sort(changes)
@@ -165,29 +170,7 @@ func executor(root string, current *atomic.Pointer[codex.CheckedRuntime]) link.E
 			}
 		}()
 		t := deviceTurn{dir: filepath.Join(dir, "workspace"), send: send}
-		v, e := t.call(ctx, link.Event{Kind: "source"})
-		if e != nil || v.Source == nil {
-			return result, link.ErrSource
-		}
-		t.base = v.Source
-		manifest := filepath.Join(dir, "baseline.json")
-		var prior string
-		if e = persistence.ReadJSON(manifest, &prior, 4096); errors.Is(e, os.ErrNotExist) {
-			if j.Resume {
-				return result, link.ErrSource
-			}
-			if e = os.Mkdir(t.dir, 0700); e != nil {
-				return result, e
-			}
-			if e = t.base.Materialize(t.dir); e != nil {
-				return result, e
-			}
-		} else if e != nil {
-			return result, e
-		} else if tree, e := link.Scan(t.dir, false); e != nil || prior != j.Parent && link.Digest(tree) != link.Digest(t.base) {
-			return result, link.ErrSource
-		}
-		if e = writer.Save(manifest, j.Parent, 4096); e != nil {
+		if e = t.prepare(ctx, j, writer); e != nil {
 			return result, e
 		}
 		l := agent.Launch{ExecutionBinding: j.Binding, Workspace: t.dir, StateDir: filepath.Join(state, gen), Instructions: j.Instructions, TurnTimeout: link.TurnTimeout, ToolEnv: map[string]string{"TEAMX_ASSIGNMENT_ID": j.Assignment}}

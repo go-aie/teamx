@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -19,7 +20,11 @@ func TestDeviceCheckAndUpload(t *testing.T) {
 		t.Fatal(e)
 	}
 	events := []link.Event{}
-	turn := deviceTurn{base: base, dir: root, send: func(_ context.Context, e link.Event) (link.Reply, error) {
+	snapshot, err := link.Scan(root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := deviceTurn{base: snapshot.Files, dir: root, send: func(_ context.Context, e link.Event) (link.Reply, error) {
 		events = append(events, e)
 		return link.Reply{Revision: 42}, nil
 	}}
@@ -55,5 +60,76 @@ func TestRecoverOnlyJoinedTurn(t *testing.T) {
 		if done && (err != nil || result.Text != "receipt") || !done && !errors.Is(err, link.ErrUnsettled) {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestAssignmentBaseline(t *testing.T) {
+	server := t.TempDir()
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	writer := persistence.NewWriter(persistence.DefaultOperations())
+	downloads := 0
+	prepare := func(content string, broken bool) (deviceTurn, error) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(server, "file"), []byte(content), 0700); err != nil {
+			t.Fatal(err)
+		}
+		snap, err := link.Scan(server, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := link.Digest(snap.Files)
+		turn := deviceTurn{dir: workspace, send: func(ctx context.Context, e link.Event) (link.Reply, error) {
+			downloads++
+			var b bytes.Buffer
+			if err := snap.WriteArchive(ctx, &b); err != nil {
+				t.Fatal(err)
+			}
+			if broken {
+				if err := e.Receive(bytes.NewReader(b.Bytes()[:b.Len()-1])); !errors.Is(err, link.ErrSource) {
+					t.Fatal("truncated archive accepted", err)
+				}
+				if paths, err := filepath.Glob(filepath.Join(filepath.Dir(workspace), "source-*")); err != nil || len(paths) != 0 {
+					t.Fatal("partial download left on disk", paths, err)
+				}
+				if data, err := os.ReadFile(filepath.Join(workspace, "file")); err != nil || string(data) != "local" {
+					t.Fatal("original lost", err)
+				}
+				downloads++
+			}
+			return link.Reply{}, e.Receive(&b)
+		}}
+		err = turn.prepare(t.Context(), link.Job{Parent: digest, SourceDigest: digest, Resume: downloads > 0}, writer)
+		return turn, err
+	}
+	if _, err := prepare("initial", false); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(workspace, "file")
+	if err := os.WriteFile(file, []byte("local"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	turn, err := prepare("initial", false)
+	if err != nil || downloads != 1 {
+		t.Fatal("duplicate download", err)
+	}
+	current, err := link.Scan(workspace, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delta, err := turn.base.Diff(current)
+	if err != nil || string(delta.Put["file"].Data) != "local" || !delta.Put["file"].Executable {
+		t.Fatal("lost local edit", err)
+	}
+	if _, err = prepare("other", false); !errors.Is(err, link.ErrSource) || downloads != 1 {
+		t.Fatal("dirty workspace replaced", err)
+	}
+	if _, err = prepare("local", false); err != nil || downloads != 1 {
+		t.Fatal("delivered version downloaded again", err)
+	}
+	if _, err = prepare("other", true); err != nil || downloads != 3 {
+		t.Fatal("retry failed", err)
+	}
+	if b, err := os.ReadFile(file); err != nil || string(b) != "other" {
+		t.Fatal("wrong version", err)
 	}
 }

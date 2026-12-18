@@ -1,10 +1,17 @@
 package workerlink
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"testing/iotest"
+	"testing/synctest"
 
 	"github.com/go-aie/teamx/agent"
 )
@@ -46,5 +53,95 @@ func TestWorkerRepositoryRestriction(t *testing.T) {
 	s.Repository, s.PerCollaboration = "", false
 	if s.Valid() {
 		t.Fatal("missing repository must not implicitly expand an existing grant")
+	}
+}
+
+type sourceTransport func(*http.Request) (*http.Response, error)
+
+func (f sourceTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestSourceRetry(t *testing.T) {
+	snap := Snapshot{Files: Manifest{}}
+	var data bytes.Buffer
+	if err := snap.WriteArchive(t.Context(), &data); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		want    int
+		failure bool
+	}{
+		{"recover", 2, false}, {"exhaust", 3, true}, {"revoked", 2, true}, {"wrong digest", 1, true}, {"invalid archive", 1, true}, {"canceled", 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				job := Job{ID: rand.Text(), SourceDigest: Digest(snap.Files)}
+				if tc.name == "wrong digest" {
+					job.SourceDigest = Fingerprint("other")
+				}
+				attempts, finished := 0, 0
+				var id string
+				c := Connector{Origin: "https://example.org", Client: &http.Client{Transport: sourceTransport(func(req *http.Request) (*http.Response, error) {
+					defer req.Body.Close()
+					var e Event
+					if err := json.NewDecoder(req.Body).Decode(&e); err != nil {
+						t.Fatal(err)
+					}
+					w := httptest.NewRecorder()
+					switch e.Kind {
+					case "claim":
+						json.NewEncoder(w).Encode(Reply{Job: &job})
+					case "source":
+						attempts++
+						if id == "" {
+							id = e.ID
+						}
+						if e.Operation != job.ID || id != e.ID || attempts > tc.want {
+							t.Fatal("unexpected retry", attempts)
+						}
+						if tc.name == "revoked" && attempts == 2 {
+							w.WriteHeader(401)
+							break
+						}
+						w.Header().Set("Content-Type", ArchiveType)
+						if tc.name == "invalid archive" {
+							w.Write(data.Bytes()[:data.Len()-1])
+							break
+						}
+						if tc.name == "exhaust" || attempts == 1 && tc.name != "wrong digest" {
+							if tc.name == "canceled" {
+								cancel()
+							}
+							res := w.Result()
+							res.Body = io.NopCloser(io.MultiReader(bytes.NewReader(data.Bytes()[:data.Len()-1]), iotest.ErrReader(io.ErrUnexpectedEOF)))
+							return res, nil
+						}
+						w.Write(data.Bytes())
+					case "finish":
+						finished++
+						if (e.Failure != "") != tc.failure {
+							t.Errorf("unexpected finish: %q", e.Failure)
+						}
+						json.NewEncoder(w).Encode(Reply{})
+					default:
+						t.Fatal(e.Kind)
+					}
+					return w.Result(), nil
+				})}}
+				c.Execute = func(ctx context.Context, j Job, send Send) (agent.TurnResult, error) {
+					_, err := send(ctx, Event{Kind: "source", Receive: func(r io.Reader) error {
+						_, err := ReceiveArchive(r, t.TempDir(), j.SourceDigest)
+						return err
+					}})
+					return agent.TurnResult{}, err
+				}
+				c.runJob(ctx, Turn{ID: job.ID})
+				if attempts != tc.want || finished != 1 {
+					t.Fatal(attempts, finished)
+				}
+			})
+		})
 	}
 }

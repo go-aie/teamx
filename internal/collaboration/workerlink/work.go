@@ -15,18 +15,23 @@ import (
 
 var ErrUnsettled = errors.New("original worker process settlement unknown")
 
+const SourceTimeout = 5 * time.Minute
+const sourceAttempts = 3
+
 const Execute = "codex-turn/v1"
 
 // TurnTimeout bounds one remote Codex turn, including model and tool calls.
 const TurnTimeout = time.Hour
 
 type Job struct {
-	ID, Assignment, Instructions, Call, Body, Parent string
-	Binding                                          agent.ExecutionBinding
-	Prompt                                           []agent.ContentBlock
-	More, Resume                                     bool
+	ID, Assignment, Instructions, Call, Body, Parent, SourceDigest string
+	Binding                                                        agent.ExecutionBinding
+	Prompt                                                         []agent.ContentBlock
+	More, Resume                                                   bool
 }
 type Event struct {
+	// Receive may be called again for a fresh response after a transport error.
+	Receive             func(io.Reader) error `json:"-"`
 	Revision            uint64
 	Operation, ID, Kind string
 	Call, Body          string
@@ -41,11 +46,26 @@ type Event struct {
 type Reply struct {
 	Revision        uint64
 	Job             *Job
-	Source          Tree
+	Source          *Snapshot `json:"-"`
 	Output, Failure string
 }
 type Send func(context.Context, Event) (Reply, error)
 type Executor func(context.Context, Job, Send) (agent.TurnResult, error)
+
+// Only an unsuccessful HTTP body read signals an interrupted transfer.
+// A clean EOF with invalid gzip, tar or digest is a source failure.
+type sourceBody struct {
+	io.Reader
+	interrupted bool
+}
+
+func (b *sourceBody) Read(p []byte) (int, error) {
+	n, err := b.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		b.interrupted = true
+	}
+	return n, err
+}
 
 func (c *Connector) send(ctx context.Context, e Event) (Reply, error) {
 	var v Reply
@@ -59,7 +79,14 @@ func (c *Connector) send(ctx context.Context, e Event) (Reply, error) {
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Key)
 	req.Header.Set("X-Worker-Session", c.Session)
-	resp, err := c.Client.Do(req)
+	client := c.Client
+	if e.Kind == "source" {
+		download := *client
+		download.Timeout = SourceTimeout
+		client = &download
+		req.Header.Set("Accept", ArchiveType)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return v, errRetry
 	}
@@ -69,6 +96,17 @@ func (c *Connector) send(ctx context.Context, e Event) (Reply, error) {
 			return v, errRetry
 		}
 		return v, ErrAuthorization
+	}
+	if e.Kind == "source" {
+		if e.Receive == nil || resp.Header.Get("Content-Type") != ArchiveType {
+			return v, ErrSource
+		}
+		body := sourceBody{Reader: resp.Body}
+		err = e.Receive(&body)
+		if body.interrupted && err == ErrSource {
+			return v, errRetry
+		}
+		return v, err
 	}
 	b, err = io.ReadAll(io.LimitReader(resp.Body, MaxTransfer+1))
 	if err != nil || len(b) > MaxTransfer || json.Unmarshal(b, &v) != nil {
@@ -93,9 +131,12 @@ func (c *Connector) runJob(ctx context.Context, t Turn) {
 	send := func(ctx context.Context, e Event) (Reply, error) {
 		e.Operation = id
 		e.ID = rand.Text()
-		for {
+		for attempt := 1; ; attempt++ {
+			if err := ctx.Err(); err != nil {
+				return Reply{}, err
+			}
 			v, err := c.send(ctx, e)
-			if err != errRetry {
+			if err != errRetry || e.Kind == "source" && attempt >= sourceAttempts {
 				return v, err
 			}
 			select {

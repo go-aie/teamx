@@ -242,6 +242,35 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 		w.WriteHeader(400)
 		return
 	}
+	if e.Kind == "source" && reply.Source != nil && reply.Failure == "" {
+		if r.Header.Get("Accept") != link.ArchiveType {
+			w.WriteHeader(http.StatusNotAcceptable)
+			return
+		}
+		// Extend only the authorized download. Release a blocked writer on
+		// revocation or Space shutdown before releasing the operation lock.
+		ctx, cancel := context.WithCancel(op.ctx)
+		defer cancel()
+		detach := context.AfterFunc(r.Context(), cancel)
+		defer detach()
+		controller := http.NewResponseController(w)
+		_ = controller.SetWriteDeadline(time.Now().Add(link.SourceTimeout))
+		done := make(chan struct{})
+		stop := context.AfterFunc(ctx, func() {
+			_ = controller.SetWriteDeadline(time.Now())
+			close(done)
+		})
+		defer func() {
+			if !stop() {
+				<-done
+			}
+		}()
+		w.Header().Set("Content-Type", link.ArchiveType)
+		// A failed stream has no gzip trailer. The receiver rejects it
+		// without retrying a changed source as a connection failure.
+		_ = reply.Source.WriteArchive(ctx, w)
+		return
+	}
 	json.NewEncoder(w).Encode(reply)
 }
 

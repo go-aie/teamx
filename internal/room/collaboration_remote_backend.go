@@ -190,7 +190,7 @@ func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, p
 	if c.state.Operation != "" {
 		return zero, codex.ErrPending
 	}
-	var base link.Tree
+	var base link.Snapshot
 	var applied string
 	var before codeapi.Changes
 	job := link.Job{Resume: c.state.Started, ID: rand.Text(), Assignment: c.state.Assignment, Binding: c.state.Binding, Instructions: c.l.Instructions, Prompt: p}
@@ -215,13 +215,14 @@ func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, p
 			if receipt.Parent != v.Parent || receipt.Assignment != job.Assignment || receipt.Generation != job.Binding.Generation || receipt.Device != c.device {
 				return link.ErrSource
 			}
-			applied = link.Digest(base)
+			applied = link.Digest(base.Files)
 			base, e = base.Target(receipt.Undo)
 			if e != nil {
 				return e
 			}
 		}
-		job.Parent = link.Digest([]any{c.repo, q.RequestID, q.Base, q.Required, v.Parent, job.Assignment, job.Binding, link.Digest(base)})
+		job.SourceDigest = link.Digest(base.Files)
+		job.Parent = link.Digest([]any{c.repo, q.RequestID, q.Base, q.Required, v.Parent, job.Assignment, job.Binding, job.SourceDigest})
 		return e
 	})
 	if err != nil {
@@ -272,7 +273,7 @@ func (c *remoteComponent) uploadPath() string {
 
 type remoteTurn struct {
 	*remoteComponent
-	base             link.Tree
+	base             link.Snapshot
 	parent, manifest string
 	page             *agent.RoomPage
 	confirmed        bool
@@ -292,7 +293,7 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 	}
 	switch e.Kind {
 	case "source":
-		v.Source = t.base
+		v.Source = &t.base
 		return v, nil
 	case "proof":
 		if t.page == nil || t.confirmed {
@@ -372,17 +373,21 @@ func (t *remoteTurn) apply(ctx context.Context, req *collaborationExecutionReque
 		if e != nil {
 			return e
 		}
-		if link.Digest(current) == d.Target && (d.Base == d.Target || t.applied == d.Target) {
+		if link.Digest(current.Files) == d.Target && (d.Base == d.Target || t.applied == d.Target) {
 			return nil
 		}
-		if len(v.Files) > 0 || link.Digest(current) != d.Base {
+		if len(v.Files) > 0 || link.Digest(current.Files) != d.Base {
 			return link.ErrSource
 		}
 		target, e := t.base.Target(*d)
 		if e != nil {
 			return e
 		}
-		record := uploadReceipt{Device: t.device, Assignment: t.state.Assignment, Generation: t.state.Binding.Generation, Parent: v.Parent, Operation: t.state.Operation, Delivery: req.OperationID, Revision: req.ExpectedRevision, Input: *in, Undo: target.Diff(t.base)}
+		undo, e := target.Files.Diff(t.base)
+		if e != nil {
+			return e
+		}
+		record := uploadReceipt{Device: t.device, Assignment: t.state.Assignment, Generation: t.state.Binding.Generation, Parent: v.Parent, Operation: t.state.Operation, Delivery: req.OperationID, Revision: req.ExpectedRevision, Input: *in, Undo: undo}
 		if err := t.writer.Save(t.uploadPath(), record, link.MaxTransfer); err != nil {
 			return err
 		}

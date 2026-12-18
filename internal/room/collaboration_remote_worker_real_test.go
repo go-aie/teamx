@@ -152,13 +152,13 @@ func runParallelCodex(t *testing.T, binary string, multi bool) {
 	release := make(chan struct{})
 	done := make(chan error, 2)
 	run := func(a collaborationMemberRecord, label string, resume, overlap bool) error {
-		j := link.Job{ID: rand.Text(), Binding: agent.ExecutionBinding{Generation: "test", MemberIdentity: a.Worker}, Assignment: a.ID, Parent: link.Fingerprint(a.ID), Resume: resume, Call: rand.Text(), Body: `{"entries":[{"text":"Acknowledge only."}]}`, Instructions: "Acknowledge JSON input only. Wait for explicit work instructions. Use collaboration for tool calls.", Prompt: []agent.ContentBlock{{Type: "text", Text: "Call collaboration with args [\"status\"] once. Write only its returned label into result.txt in this workspace. Reply OK."}}}
+		j := link.Job{ID: rand.Text(), Binding: agent.ExecutionBinding{Generation: "test", MemberIdentity: a.Worker}, Assignment: a.ID, Parent: link.Fingerprint(a.ID), SourceDigest: link.Digest(link.Manifest{}), Resume: resume, Call: rand.Text(), Body: `{"entries":[{"text":"Acknowledge only."}]}`, Instructions: "Acknowledge JSON input only. Wait for explicit work instructions. Use collaboration for tool calls.", Prompt: []agent.ContentBlock{{Type: "text", Text: "Call collaboration with args [\"status\"] once. Write only its returned label into result.txt in this workspace. Reply OK."}}}
 		proof, called := false, false
 		started := time.Now()
 		_, err := m.workers.get(a.Device).Run(ctx, a.Device, j, func(ctx context.Context, e link.Event) (link.Reply, error) {
 			switch e.Kind {
 			case "source":
-				return link.Reply{Source: link.Tree{}}, nil
+				return link.Reply{Source: &link.Snapshot{Files: link.Manifest{}}}, nil
 			case "proof":
 				proof = e.Call == j.Call && e.Body == j.Body
 				return link.Reply{}, nil
