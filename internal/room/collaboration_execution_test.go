@@ -724,3 +724,30 @@ func TestCollaborationExecutionLeadRunsWithoutWorkerClaim(t *testing.T) {
 		}
 	}
 }
+
+func TestCollaborationUnavailableBeforeAttachmentKeepsRoomOpen(t *testing.T) {
+	m, c, a, _ := prepareAssignmentRoomFixture(t)
+	id := c.RoomIdentity
+	svc := eventLiveService(t, &eventHarness{m: m, room: roomSummary{RoomIdentity: id}})
+	m.mu.Lock()
+	rt := m.reserveRuntimeLocked(id)
+	m.mu.Unlock()
+	s := collaborationStart{record: collaboration.Execution{Version: 5, Assignment: a, StartID: "original-start", Phase: "reserved", Revision: 1, ControlRevision: 1}}
+	pending := s
+	pending.record.PendingID, pending.record.PendingAction = s.record.StartID, "acquire"
+	if err := m.rejectUnavailableStart(rt, &pending, taskapi.ErrUnavailable); err == nil || pending.view.LocalSettled {
+		t.Fatal("pending claim treated as an unused reservation")
+	}
+	err := m.rejectUnavailableStart(rt, &s, taskapi.ErrUnavailable)
+	m.mu.Lock()
+	m.finishRuntimeLocked(rt, err)
+	op, openErr := m.startOpen(strings.Repeat("b", 32), id)
+	m.mu.Unlock()
+	if err != nil || openErr != nil || op.Service == nil || *op.Service != svc.info || op.Status != "completed" {
+		t.Fatal("source failure blocked existing Room", err, openErr, op)
+	}
+	saved, err := m.loadCollaborationExecution(id, a.ID)
+	if err != nil || !errors.Is(s.err, taskapi.ErrUnavailable) || s.view.Phase != "rejected" || !saved.CanArchive() || saved.StartID != s.record.StartID || saved.Error != taskapi.ErrUnavailable.Error() {
+		t.Fatal("reservation left unresolved", err, s.err, saved.View())
+	}
+}

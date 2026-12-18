@@ -89,7 +89,7 @@ func read(dir string) (state, error) {
 	if v.AwaitingPage && (v.Thread != "" || v.Turn != "" || v.Call != "" || v.BodySHA256 != "" || v.Ready || v.PendingWork) {
 		return v, errors.New("inconsistent Codex session before first page")
 	}
-	if v.Active || (!v.AwaitingPage && v.Thread == "") || !v.runtimeID().valid() || v.Model != Model || v.ConfigDigest != hashText(config) || v.Binding.Generation != filepath.Base(dir) {
+	if v.Active || (!v.AwaitingPage && v.Thread == "") || !v.runtimeID().valid() || v.Model != Model || !validConfigDigest(v.ConfigDigest) || v.Binding.Generation != filepath.Base(dir) {
 		return v, errors.New("Codex session incomplete or execution unsettled; inspect original thread")
 	}
 	return v, nil
@@ -274,7 +274,7 @@ func (f factory) Open(ctx context.Context, l agent.Launch, resume bool) (agent.C
 		retained = true
 		return w, nil
 	}
-	w.v = state{Workspace: l.Workspace, Assignment: l.ToolEnv["TEAMX_ASSIGNMENT_ID"], Binding: l.ExecutionBinding, Account: account, Instructions: l.Instructions, Runtime: id.Binary, HostDigest: id.Host, Version: id.Version, Model: Model, ConfigDigest: hashText(config), AwaitingPage: true}
+	w.v = state{Workspace: l.Workspace, Assignment: l.ToolEnv["TEAMX_ASSIGNMENT_ID"], Binding: l.ExecutionBinding, Account: account, Instructions: l.Instructions, Runtime: id.Binary, HostDigest: id.Host, Version: id.Version, Model: Model, ConfigDigest: hashText(newSessionConfig()), AwaitingPage: true}
 	if e = w.save(); e != nil {
 		return nil, e
 	}
@@ -310,6 +310,9 @@ func appServerEnv(ctx context.Context, dir, home string) []string {
 
 func (w *worker) appServerSettings(ctx context.Context, home string) (string, []string, error) {
 	settings := config
+	if w.usesFrameworkPython() {
+		settings = pythonConfig()
+	}
 	env := appServerEnv(ctx, w.dir, home)
 	if runtime.GOOS == "linux" {
 		// bwrap re-execs the pinned executable via Codex's arg0 helper.
@@ -322,7 +325,7 @@ func (w *worker) appServerSettings(ctx context.Context, home string) (string, []
 		if err != nil {
 			return "", nil, err
 		}
-		settings = strings.Replace(settings, `"/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework" = "read"`+"\n", "", 1)
+		settings = strings.Replace(settings, `"`+pythonFramework+`" = "read"`+"\n", "", 1)
 		settings = strings.ReplaceAll(settings, `":minimal" = "read"`, string(path)+` = "read"
 ":minimal" = "read"`)
 		// Codex refuses to create helpers when its home is under TMPDIR.
@@ -335,7 +338,35 @@ func (w *worker) appServerSettings(ctx context.Context, home string) (string, []
 	return settings, env, nil
 }
 
-func (w *worker) withServer(ctx context.Context, fn func(*server) error) (err error) {
+func (w *worker) withServer(ctx context.Context, fn func(*server) error) error {
+	if !w.v.AwaitingPage || w.v.Thread != "" || !w.usesFrameworkPython() {
+		return w.runServer(ctx, fn)
+	}
+	// Probe before creating a thread. Only a failed optional interpreter
+	// can select the original PATH, never a failed RPC or unsettled server.
+	fallback := false
+	err := w.runServer(ctx, func(s *server) error {
+		ok, err := probePython(s)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			fallback = true
+			return nil
+		}
+		return fn(s)
+	})
+	if err != nil || !fallback {
+		return err
+	}
+	w.v.ConfigDigest = hashText(config)
+	if err := w.save(); err != nil {
+		return err
+	}
+	return w.runServer(ctx, fn)
+}
+
+func (w *worker) runServer(ctx context.Context, fn func(*server) error) (err error) {
 	if err := w.v.runtimeID().check(w.binary); err != nil {
 		return err
 	}

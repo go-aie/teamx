@@ -41,7 +41,7 @@ Linux amd64 standard＋SRT 的新构建可为普通 Room 显式初始化 Scion W
 
 默认采用通用负责人和按任务创建的 DSH 执行者，无需准备团队、开发者／测试员等角色。名称自动取任务标题；Scion 新代码协作核对完整 Review 与合入流程，缺少能力时说明原因并保持原请求。仅需发布 `task/*` 分支或进行调查分析时，在对话中明确交付范围。需要调整名称、并发数或分支范围时也可直接说明；普通团队房间继续采用原模板方式。
 
-如需使用本机 Codex，在新卡片中打开「调整设置」，选择「代码开发」和「任务执行者 → 本机 Codex」。核对服务机、运行账号、受管模型和仓库，再点击「开始协作」。Lead 继续使用 DSH。Codex 每次执行一项任务，仅接收文本，沙箱禁网。工作阶段允许只读访问 macOS Command Line Tools 的 Python 框架。需要 Python 3 时可指定 `/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/Current/bin/python3`。启动前会检查登录和沙箱，不调用模型。预检失败时尚未派发，可按提示修复后在原卡片重试，或改选 DSH。启动后在协作 Room 查看执行进度、答复问题或暂停派发。
+如需使用本机 Codex，在新卡片中打开「调整设置」，选择「代码开发」和「任务执行者 → 本机 Codex」。核对服务机、运行账号、受管模型和仓库，再点击「开始协作」。Lead 继续使用 DSH。Codex 每次执行一项任务，仅接收文本，沙箱禁网。本机和远程 Codex Worker 在 macOS 上新建会话时，会在沙箱内检测 Command Line Tools 的 Python 框架。验证通过后，工作阶段可直接使用 `python3`，框架仍为只读。框架缺失或解释器检查未通过时保留默认 PATH，其他任务可继续。旧会话沿用原配置，需要 Python 3 时可指定 `/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/Current/bin/python3`。启动前会检查登录和沙箱，不调用模型。预检失败时尚未派发，可按提示修复后在原卡片重试，或改选 DSH。启动后在协作 Room 查看执行进度、答复问题或暂停派发。
 
 「本机」指运行 TeamX 服务的机器。仅个人部署的内置代码协作支持此选项。在 Apple Silicon Mac 上用服务账号安装 Codex 并登录 ChatGPT，设置 `TEAMX_INTERNAL_WORKER=codex`，重启服务后发起新协作。使用 TeamX 受管配置的 `gpt-6.1-sol`。不要在对话中粘贴登录文件或密钥。直接开始和未选择 Codex 的新协作使用 DSH，已有协作保留原后端。
 

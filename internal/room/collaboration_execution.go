@@ -339,6 +339,10 @@ func (m *roomManager) startCollaborationExecutions(requests []collaborationExecu
 		m.mu.Lock()
 		rt.resuming = false
 		m.mu.Unlock()
+		if svc == nil && runner == nil && errors.Is(err, taskapi.ErrUnavailable) {
+			runtimeErr = errors.Join(runtimeErr, m.rejectUnavailableStart(rt, s, err))
+			continue
+		}
 		runtimeErr = errors.Join(runtimeErr, err)
 		wg.Go(func() {
 			s.view, s.err = beginCollaborationExecution(rt.operationContext, s.record, svc, runner, err)
@@ -352,6 +356,31 @@ func (m *roomManager) startCollaborationExecutions(requests []collaborationExecu
 	m.finishRuntimeLocked(rt, runtimeErr)
 	m.mu.Unlock()
 	return starts
+}
+
+// A failed source read before attachment has no Runner to close. Reject
+// only this fresh reservation. Peers in a live Room remain accessible.
+func (m *roomManager) rejectUnavailableStart(rt *roomRuntime, start *collaborationStart, cause error) error {
+	start.err = cause
+	e := start.record
+	if e.Phase != "reserved" || e.Revision != 1 || e.Claim != "" || e.PendingID != "" || e.PendingAction != "" {
+		return cause
+	}
+	e.Phase, e.LocalSettled, e.Error = "rejected", true, taskapi.ErrUnavailable.Error()
+	e.Revision++
+	e.UpdatedAt = time.Now().UTC()
+	if err := m.saveCollaborationExecution(e.Assignment.Worker.RoomIdentity, e); err != nil {
+		start.err = errors.Join(cause, err)
+		return start.err
+	}
+	start.view = e.View()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(rt.startingWorkers, e.Assignment.Worker)
+	if rt.service == nil || rt.status != "ready" {
+		return cause
+	}
+	return nil
 }
 
 func (m *roomManager) reserveCollaborationStartLocked(req collaborationExecutionRequest, start *collaborationStart) (collaboration.ExecutionView, error) {

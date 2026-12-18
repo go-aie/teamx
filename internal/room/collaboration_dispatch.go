@@ -334,7 +334,8 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 		rejected := false
 		for _, e := range runs {
 			if e.Assignment.Task == task.Ref {
-				rejected = e.Phase == "rejected" && !task.UpdatedAt.After(e.ObservedAt) && time.Since(e.UpdatedAt) < time.Minute
+				// A source failure before Begin has no observation to compare.
+				rejected = e.Phase == "rejected" && (e.ObservedAt.IsZero() || !task.UpdatedAt.After(e.ObservedAt)) && time.Since(e.UpdatedAt) < time.Minute
 			}
 		}
 		if rejected {
