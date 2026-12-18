@@ -313,3 +313,89 @@ func TestDeliveryScopeRecoveryAcrossHandoff(t *testing.T) {
 	}
 	acceptCodeFixture(t, h, "independent-acceptance", "accepted")
 }
+
+func TestReviewHeartbeatRecovery(t *testing.T) {
+	for _, mode := range []string{"heartbeat", "scope-first", "changed"} {
+		t.Run(mode, func(t *testing.T) {
+			h, reviews, _ := mergeFixture(t)
+			r := h.r
+			r.definition.CodePolicy.Authorization.MergeFinal = false
+			ctx := t.Context()
+			if mode == "scope-first" {
+				r.RefreshObservation(ctx, taskapi.Observation{}, taskapi.ErrUnavailable)
+			}
+			before := r.Snapshot()
+			r.mu.Lock()
+			r.record.Authority.Maintenance.DueAt = time.Now()
+			a := &maintenanceRecoveryAuthority{observation: *r.record.Authority, writeErr: taskapi.ErrOutcomeUnknown, readErr: taskapi.ErrUnavailable}
+			r.host.Code.Authority = a
+			r.mu.Unlock()
+			r.maintainCode(ctx)
+			blocked := r.Snapshot()
+			if mode == "scope-first" && (blocked.DeliveryRecovery == nil || blocked.DeliveryRecovery.StartedAt != before.ScopeFailure.ObservedAt) {
+				t.Fatal("renewal reset the recovery window")
+			}
+			if n := blocked.CodeReviewNext(r.definition, time.Now()); n == nil || n.Action != "inspect_authority" || n.OperationID == "" {
+				t.Fatalf("heartbeat: %+v", n)
+			}
+			r.mu.Lock()
+			a.readErr = nil
+			a.observation.ObservedAt = time.Now()
+			a.observation.Maintenance.DueAt = time.Now().Add(20 * time.Second)
+			r.codeMaintenanceRetryAt = time.Time{}
+			r.mu.Unlock()
+			r.maintainCode(ctx)
+			if e := r.Snapshot(); e.PendingID != "" || e.Phase != "blocked" || e.Paused {
+				t.Fatal("grant alone changed review phase", e.Phase)
+			}
+			if mode == "changed" {
+				reviews.reviewService.mu.Lock()
+				reviews.current.Token = "changed"
+				reviews.reviewService.mu.Unlock()
+			}
+			o, err := h.f.ReadScope(ctx, taskapi.Scope{})
+			r.RefreshObservation(ctx, o, err)
+			after := r.Snapshot()
+			if a.writes != 1 || a.request.ClaimRef != before.Claim || reviews.writes.Load() != 0 || !after.LocalSettled || r.Admitted() || after.FinalAuthorization != nil || !reflect.DeepEqual(before.Acceptances, after.Acceptances) {
+				t.Fatal("replayed work or changed acceptance")
+			}
+			n := after.CodeReviewNext(r.definition, time.Now())
+			if mode == "changed" {
+				if after.Phase != "blocked" || n == nil || n.Action != "reconcile" {
+					t.Fatal("changed candidate", n)
+				}
+			} else if after.Phase != "awaiting_review" || after.DeliveryRecovery != nil || after.ScopeFailure != nil || n == nil || n.Action != "authorize_final_merge" {
+				t.Fatal(after.Phase, n)
+			}
+		})
+	}
+}
+
+func TestPausedScopeRefresh(t *testing.T) {
+	h, reviews, _ := mergeFixture(t)
+	r := h.r
+	ctx := t.Context()
+	if err := r.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, denied := range []bool{false, true} {
+		r.RefreshObservation(ctx, taskapi.Observation{}, taskapi.ErrUnavailable)
+		if denied {
+			r.RefreshObservation(ctx, taskapi.Observation{}, taskapi.ErrPermissionDenied)
+		}
+		r.RefreshObservation(ctx, taskapi.Observation{}, taskapi.ErrUnavailable)
+		o, err := h.f.ReadScope(ctx, taskapi.Scope{})
+		r.RefreshObservation(ctx, o, err)
+		e := r.Snapshot()
+		if !e.Paused || !e.LocalSettled || r.Admitted() || reviews.writes.Load() != 0 || e.FinalAuthorization != nil {
+			t.Fatal("lost pause")
+		}
+		if denied {
+			if e.Phase != "blocked" || e.ScopeFailure == nil {
+				t.Fatal("cleared denial")
+			}
+		} else if e.Phase != "paused" || e.Error != "" || e.ScopeFailure != nil {
+			t.Fatal(e.Phase, e.Error)
+		}
+	}
+}

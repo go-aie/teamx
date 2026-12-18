@@ -49,6 +49,12 @@ test('scope failures explain task state without claiming authority was lost',()=
  assert.equal(reasonLabel({code:'execution_authority_unavailable'}),'执行权不可用');
 });
 
+test('heartbeat uncertainty is distinct from an unknown business write',()=>{
+ const p={stage:'unknown',next:{owner:'operator',action:'reconcile'},reasons:['authority_renewal_unconfirmed','execution_error','execution_authority_unavailable'].map(code=>({code}))};
+ assert.equal(taskListSummary(p),'执行权续约未确认');
+ assert.equal(stageLabel(p),'执行权续约待核对');
+});
+
 test('confirmed handoff with unavailable authority does not advertise normal review or an uncertain write',()=>{
  const p={code:{merge_mode:'auto'},stage:'needs_check',next:{owner:'operator',action:'reconcile'},reasons:[{code:'execution_authority_unavailable'}]};
  assert.equal(stageLabel(p),'执行权待恢复');

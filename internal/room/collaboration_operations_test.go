@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -456,12 +457,15 @@ func TestCollaborationOperationsDeliveryRecoveryWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.CodeReviewObservation, e.CodeTransitions, e.FinishReceipts = nil, nil, nil
+	e.CodeReviewObservation = nil
 	e.Phase, e.Error = "blocked", "code_authority_requires_reconciliation"
 	e.PendingID, e.PendingAction = "original-heartbeat", "maintain"
 	e.RenewalFailure = &collaboration.RenewalFailure{Stage: "heartbeat", Reason: "outcome_unknown", OutcomeUnknown: true, ObservedAt: time.Now().UTC()}
 	e.RecoveryFailure = &codeapi.Failure{Stage: "authority_observe", Reason: "unavailable"}
-	for _, stage := range []string{"delivered", "worker", "expired"} {
+	for _, stage := range []string{"review", "delivered", "worker", "expired"} {
+		if stage == "delivered" {
+			e.CodeTransitions, e.FinishReceipts = nil, nil
+		}
 		if stage == "worker" {
 			e.CodeReviews, e.Delivery, e.DeliveryID = nil, nil, ""
 			e.DeliveryVersions, e.Acceptances = nil, nil
@@ -473,7 +477,7 @@ func TestCollaborationOperationsDeliveryRecoveryWindow(t *testing.T) {
 		if expired {
 			started = started.Add(-2 * time.Minute)
 		}
-		e.DeliveryRecovery = &collaboration.DeliveryRecovery{ControlRevision: e.ControlRevision, DeliveryID: e.DeliveryID, StartedAt: started}
+		e.DeliveryRecovery = &collaboration.DeliveryRecovery{ControlRevision: e.ControlRevision, DeliveryID: e.DeliveryID, AwaitingReview: stage == "review", StartedAt: started}
 		m.mu.Lock()
 		err = m.saveCollaborationExecution(room.RoomIdentity, e)
 		m.mu.Unlock()
@@ -486,7 +490,7 @@ func TestCollaborationOperationsDeliveryRecoveryWindow(t *testing.T) {
 		}
 		g := m.collaborationExecutionView(e).Guidance
 		if expired {
-			if len(v.Operations) != 1 || v.Operations[0].Kind != "operator_reconcile" || g == nil || g.Owner != "operator" {
+			if len(v.Operations) != 1 || v.Operations[0].Kind != "operator_reconcile" || g == nil || g.Owner != "operator" || !strings.Contains(g.Hint, "lease renewal") || g.OperationID != e.PendingID {
 				t.Fatal("missing escalation", v.Operations, g)
 			}
 		} else if len(v.Operations) != 0 || g == nil || g.Owner != "service" || g.Action != "inspect_authority" || g.OperationID != e.PendingID {

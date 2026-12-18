@@ -172,6 +172,15 @@ func (e Execution) unresolvedCodeWriteID() string {
 	return ""
 }
 
+// A heartbeat can coexist with a pending business write. Preserve the
+// business receipt and its stricter guidance whenever one is outstanding.
+func (e Execution) unresolvedWriteReason() string {
+	if e.PendingAction == "maintain" && e.PendingActionUnresolved() && !e.pendingCommit() && !e.publicationPending() && !e.reviewPending() && !e.codeTransitionPending() && e.unresolvedMerge() == nil && e.CodeCompletion == nil {
+		return "authority_renewal_unconfirmed"
+	}
+	return "write_outcome_unknown"
+}
+
 func (e Execution) CodeReviewNext(d Definition, now time.Time) *CodeNext {
 	n := e.codeReviewNext(d, now)
 	if n != nil && n.Action == "verify_delivery" && e.Delivery != nil && n.DeliveryID == e.DeliveryID && e.Delivery.ReviewSnapshot != nil {
@@ -257,7 +266,7 @@ func (e Execution) codeReviewNext(d Definition, now time.Time) *CodeNext {
 		if id == e.liveReviewID || id == e.reviewCheckID() {
 			return &CodeNext{Owner: "service", Action: "await_review_create", OperationID: id}
 		}
-		return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: id, Reasons: []string{"write_outcome_unknown"}}
+		return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: id, Reasons: []string{e.unresolvedWriteReason()}}
 	}
 	if e.CodingEnded() {
 		return nil

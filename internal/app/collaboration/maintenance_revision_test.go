@@ -362,6 +362,15 @@ func TestDeliveryRecoveryProgress(t *testing.T) {
 			}
 		} else if p.Next.Owner != "operator" || p.Next.Action != "reconcile" {
 			t.Fatal(mode, p)
+		} else {
+			n := v.CodeReviewNext(q.Definition, q.Now)
+			reason := "authority_renewal_unconfirmed"
+			if mode == "unknown-write" {
+				reason = "write_outcome_unknown"
+			}
+			if !hasProgressReason(p, reason) || n == nil || len(n.Reasons) != 1 || n.Reasons[0] != reason || hasProgressReason(p, "write_outcome_unknown") != (mode == "unknown-write") {
+				t.Fatal(mode, p.Reasons, n)
+			}
 		}
 	}
 }

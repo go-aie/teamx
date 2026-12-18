@@ -59,7 +59,10 @@ func freshCode(t time.Time) bool {
 	return !t.IsZero() && !now.Before(t) && now.Sub(t) < time.Minute
 }
 func (r *Runner) codeAllowed() bool {
-	return r.record.Authority != nil && r.record.Authority.Task == r.assignment.Task && r.record.Authority.ClaimRef == r.record.Claim && r.record.Authority.Allows(taskapi.EditCode, time.Now())
+	return r.hasCodeAuthority(taskapi.EditCode)
+}
+func (r *Runner) hasCodeAuthority(action taskapi.AuthorityAction) bool {
+	return r.record.Authority != nil && r.record.Authority.Task == r.assignment.Task && r.record.Authority.ClaimRef == r.record.Claim && r.record.Authority.Allows(action, time.Now())
 }
 func (r *Runner) publishCodeAdmission() {
 	a := &executionAdmission{code: true, reportable: r.record.canReport()}
@@ -631,7 +634,7 @@ func (r *Runner) inspectCodeMaintenance(ctx context.Context) error {
 		return err
 	}
 	recoverDelivery := r.record.checkingDeliveryAuthority(time.Now()) && !r.externallyPaused.Load() &&
-		r.codeAllowed() && o.ObservedAt.After(r.record.DeliveryRecovery.StartedAt)
+		r.hasCodeAuthority(r.record.acceptanceAction()) && o.ObservedAt.After(r.record.DeliveryRecovery.StartedAt)
 	r.record.PendingID, r.record.PendingAction = "", ""
 	r.record.RenewalFailure = nil
 	if r.record.RecoveryFailure != nil && r.record.RecoveryFailure.Stage == "authority_observe" {

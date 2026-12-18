@@ -44,6 +44,7 @@ func (e Execution) scopeRecoveryAllowed() bool {
 type DeliveryRecovery struct {
 	DeliveryID      string
 	SubmissionID    string
+	AwaitingReview  bool `json:",omitempty"`
 	ControlRevision uint64
 	StartedAt       time.Time
 }
@@ -52,11 +53,18 @@ func (e Execution) deliveryRecoveryOwner() (DeliveryRecovery, bool) {
 	d := DeliveryRecovery{DeliveryID: e.DeliveryID, ControlRevision: e.ControlRevision}
 	if e.Paused || e.StopRequested || e.ControlPending != "" || e.TechnicalID != "" || e.TechnicalPending != "" ||
 		e.FinishID != "" || e.publicationPending() || e.reviewPending() || e.codeTransitionPending() ||
-		e.unresolvedMerge() != nil || e.appliedMerge() != nil || e.CodeCompletion != nil || e.reviewHandedOff() {
+		e.unresolvedMerge() != nil || e.appliedMerge() != nil || e.CodeCompletion != nil || e.FinalAuthorization != nil {
+		return d, false
+	}
+	d.AwaitingReview = e.reviewHandedOff()
+	if d.AwaitingReview && (!e.LocalSettled || e.Delivery == nil) {
 		return d, false
 	}
 	if e.Delivery != nil {
-		return d, e.DeliveryID != "" && !e.HasActiveDeliverySubmission() && e.ScopeFailure == nil
+		if f := e.ScopeFailure; f != nil && (!d.AwaitingReview || f.ResumePhase != "awaiting_review" || f.ControlRevision != e.ControlRevision) {
+			return d, false
+		}
+		return d, e.DeliveryID != "" && !e.HasActiveDeliverySubmission()
 	}
 	if e.DeliveryID != "" || e.CodePreparation == nil || e.CodePreparation.State != "prepared" ||
 		e.CodePreparation.Receipt == nil || e.HandoffSeq == 0 || e.Claim == "" {
@@ -71,8 +79,8 @@ func (e Execution) deliveryRecoveryOwner() (DeliveryRecovery, bool) {
 	return d, true
 }
 
-// A scope timeout can win the race with the heartbeat. Retain only its
-// original running intent, never a waiting, stopped or user-paused turn.
+// A scope timeout can precede the heartbeat failure. Keep the original
+// deadline and owner when the two checks overlap.
 func (e Execution) beginDeliveryRecovery() *DeliveryRecovery {
 	if e.RenewalFailure == nil || !e.RenewalFailure.OutcomeUnknown || e.RecoveryFailure != nil ||
 		e.PendingAction != "maintain" || e.PendingID == "" {
@@ -82,15 +90,22 @@ func (e Execution) beginDeliveryRecovery() *DeliveryRecovery {
 	if !ok {
 		return nil
 	}
+	d.StartedAt = e.RenewalFailure.ObservedAt
 	if f := e.ScopeFailure; f != nil {
-		if e.Phase != "blocked" || e.Error != "task_facts_require_reconciliation" || f.ControlRevision != e.ControlRevision || f.ResumePhase != "running" {
+		if f.ObservedAt.Before(d.StartedAt) {
+			d.StartedAt = f.ObservedAt
+		}
+		if e.Phase != "blocked" || e.Error != "task_facts_require_reconciliation" || f.ControlRevision != e.ControlRevision || (!d.AwaitingReview && f.ResumePhase != "running") {
+			return nil
+		}
+	} else if d.AwaitingReview {
+		if e.Error != "" || e.Phase != "awaiting_review" {
 			return nil
 		}
 	} else if e.Error != "" || (e.Delivery != nil && e.Phase != "delivery_ready") ||
 		(e.Delivery == nil && (e.Phase != "running" || e.LocalSettled)) {
 		return nil
 	}
-	d.StartedAt = e.RenewalFailure.ObservedAt
 	return &d
 }
 
@@ -105,7 +120,7 @@ func (e Execution) checkingDeliveryAuthority(now time.Time) bool {
 	}
 	owner, ok := e.deliveryRecoveryOwner()
 	if !ok || owner.ControlRevision != d.ControlRevision ||
-		owner.DeliveryID != d.DeliveryID || owner.SubmissionID != d.SubmissionID {
+		owner.AwaitingReview != d.AwaitingReview || owner.DeliveryID != d.DeliveryID || owner.SubmissionID != d.SubmissionID {
 		return false
 	}
 	if e.PendingID == "" {
@@ -134,6 +149,15 @@ func (e Execution) checkingReviewScope(now time.Time) bool {
 		!now.Before(f.ObservedAt) && now.Sub(f.ObservedAt) < deliveryRecoveryWindow
 }
 
+// A recovered heartbeat only establishes the grant. Recheck the same
+// Review candidate before returning to the post-handoff phase.
+func (e Execution) reviewRecoveryReady(now, observed time.Time) bool {
+	if d := e.DeliveryRecovery; d != nil {
+		return d.AwaitingReview && e.PendingID == "" && observed.After(d.StartedAt) && e.checkingDeliveryAuthority(now)
+	}
+	return e.checkingReviewScope(now) && observed.After(e.ScopeFailure.ObservedAt)
+}
+
 func (e Execution) checkingAuthority(now time.Time) bool {
 	return e.checkingDeliveryAuthority(now) || e.checkingReviewScope(now)
 }
@@ -152,7 +176,7 @@ func (r *Runner) recoverReviewScope(ctx context.Context) {
 	review, grant, err := r.inspectCodeCandidate(use, before, action)
 	r.mu.Lock()
 	e := &r.record
-	if use.Err() != nil || r.externallyPaused.Load() || e.Revision != before.Revision || !e.LocalSettled || !e.checkingReviewScope(time.Now()) {
+	if use.Err() != nil || r.externallyPaused.Load() || e.Revision != before.Revision || !e.LocalSettled || !e.reviewRecoveryReady(time.Now(), before.ObservedAt) {
 		return
 	}
 	if err == nil {
@@ -166,13 +190,34 @@ func (r *Runner) recoverReviewScope(ctx context.Context) {
 		if transientCodeFailure(failure.Reason) {
 			return
 		}
-		e.ScopeFailure.Failure = *failure
-		e.ScopeFailure.ResumePhase = ""
+		if e.DeliveryRecovery != nil {
+			e.DeliveryRecovery = nil
+			e.RecoveryFailure = failure
+		} else {
+			e.ScopeFailure.Failure = *failure
+			e.ScopeFailure.ResumePhase = ""
+		}
 	} else {
 		e.CodeReviewObservation = &review
-		e.Phase, e.Error, e.ScopeFailure = e.ScopeFailure.ResumePhase, "", nil
+		if e.DeliveryRecovery != nil {
+			e.Phase, e.Error, e.DeliveryRecovery, e.ScopeFailure = "awaiting_review", "", nil, nil
+		} else {
+			e.Phase, e.Error, e.ScopeFailure = e.ScopeFailure.ResumePhase, "", nil
+		}
 	}
 	_ = r.save()
+}
+
+// A confirmed pause may shed a transient read error, never the pause itself.
+func (e Execution) pausedScopeOwner() bool {
+	if !e.Paused || e.ControlPending != "" || e.PendingID != "" || e.RenewalFailure != nil || e.RecoveryFailure != nil || e.DeliveryRecovery != nil || e.StopRequested {
+		return false
+	}
+	f := e.ScopeFailure
+	if f == nil {
+		return e.Phase == "paused" && e.Error == ""
+	}
+	return e.Phase == "blocked" && e.Error == "task_facts_require_reconciliation" && f.ResumePhase == "paused" && f.ControlRevision == e.ControlRevision
 }
 
 func (r *Runner) refreshCodeFacts(ctx context.Context, o taskapi.Observation, err error) {
@@ -211,7 +256,9 @@ func (r *Runner) refreshCodeFacts(ctx context.Context, o taskapi.Observation, er
 		// Only transport/read uncertainty is recoverable; an unavailable result
 		// from scope validation can also mean truncated or unresolved task facts.
 		if stage == "scope_read" && failure.Stage == stage && transientCodeFailure(failure.Reason) && ctx.Err() == nil {
-			if r.record.ScopeFailure != nil && r.record.scopeRecoveryAllowed() {
+			if r.record.pausedScopeOwner() {
+				resume = "paused"
+			} else if r.record.ScopeFailure != nil && r.record.scopeRecoveryAllowed() {
 				resume = r.record.ScopeFailure.ResumePhase
 			} else if r.record.Error == "" && !r.externallyPaused.Load() && r.record.reviewScopeOwner(r.record.Phase) {
 				resume = r.record.Phase
@@ -239,12 +286,18 @@ func (r *Runner) refreshCodeFacts(ctx context.Context, o taskapi.Observation, er
 		return
 	}
 	r.record.ObservedAt = o.ObservedAt
-	if r.record.LocalSettled && r.record.checkingReviewScope(time.Now()) && o.ObservedAt.After(r.record.ScopeFailure.ObservedAt) && !r.externallyPaused.Load() && ctx.Err() == nil {
+	if f := r.record.ScopeFailure; f != nil && r.record.pausedScopeOwner() && o.ObservedAt.After(f.ObservedAt) && ctx.Err() == nil {
+		r.record.Phase, r.record.Error, r.record.ScopeFailure = "paused", "", nil
+		_ = r.save()
+		r.mu.Unlock()
+		return
+	}
+	if r.record.LocalSettled && r.record.reviewRecoveryReady(time.Now(), o.ObservedAt) && !r.externallyPaused.Load() && ctx.Err() == nil {
 		r.recoverReviewScope(ctx)
 		r.mu.Unlock()
 		return
 	}
-	if r.record.Delivery != nil && r.record.checkingDeliveryAuthority(time.Now()) && r.record.PendingID == "" && r.record.LocalSettled &&
+	if r.record.Delivery != nil && r.record.checkingDeliveryAuthority(time.Now()) && !r.record.DeliveryRecovery.AwaitingReview && r.record.PendingID == "" && r.record.LocalSettled &&
 		o.ObservedAt.After(r.record.DeliveryRecovery.StartedAt) && !r.externallyPaused.Load() && ctx.Err() == nil && r.codeAllowed() {
 		r.record.Phase, r.record.Error = "delivery_ready", ""
 		r.record.DeliveryRecovery = nil

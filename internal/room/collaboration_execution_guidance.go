@@ -102,6 +102,9 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 		}
 	}
 	if e.PendingActionUnresolved() && e.Phase != "finalizing" && e.Phase != "stopping" && !e.CodingEnded() {
+		if e.PendingAction == "maintain" && !e.StopRequested {
+			return guide("operator", e.PendingID, "Task lease renewal is unconfirmed. Ask the operator to check the original execution authority read-only. Preserve the operation ID. Do not retry writes, resume the worker or infer a merge result.")
+		}
 		return uncertain(e.PendingID)
 	}
 	if c.Ended || slices.Contains(c.Stopped, e.Assignment.Task) || e.StopRequested || e.Phase == "stopping" {

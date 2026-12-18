@@ -635,7 +635,8 @@ func TestLiveCodeAuthorityProgress(t *testing.T) {
 			in := ProgressInput{Now: time.Now(), Definition: r.definition, Scope: scope, ReadyAt: scope.ObservedAt, Assignments: []Assignment{e.Assignment}, Executions: []Execution{s}}
 			for _, p := range ProjectProgress(in).Tasks {
 				if p.Task == e.Assignment.Task {
-					if hasProgressReason(p, "write_outcome_unknown") != unknown {
+					renewal := s.PendingAction == "maintain"
+					if hasProgressReason(p, "write_outcome_unknown") != (unknown && !renewal) || hasProgressReason(p, "authority_renewal_unconfirmed") != (unknown && renewal) {
 						t.Errorf("%s unknown=%v progress=%+v", action, unknown, p.Next)
 					}
 					return
