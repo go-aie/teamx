@@ -19,15 +19,17 @@ type ReviewInput struct {
 	Body          string `json:"body"`
 }
 type CodeReview struct {
-	Assignment Assignment
-	Bindings   codeapi.Bindings
-	BindingID  string
-	Revision   uint64
-	Input      ReviewInput
-	Request    codeapi.ReviewWrite
-	State      string
-	Snapshot   *codeapi.ReviewSnapshot
-	Failure    *codeapi.Failure
+	InspectionControl uint64 `json:",omitempty"`
+	Inspections       int    `json:",omitempty"`
+	Assignment        Assignment
+	Bindings          codeapi.Bindings
+	BindingID         string
+	Revision          uint64
+	Input             ReviewInput
+	Request           codeapi.ReviewWrite
+	State             string
+	Snapshot          *codeapi.ReviewSnapshot
+	Failure           *codeapi.Failure
 }
 type ReviewView struct {
 	RequestID     string                  `json:"request_id"`
@@ -86,7 +88,7 @@ func reviewRejection(id string) error {
 }
 
 func reviewUnknown(id string, cause error) error {
-	return &Diagnostic{Cause: errors.Join(codeapi.ErrOutcomeUnknown, cause), Reason: "code_review_unknown", Field: "review", OperationID: id, Outcome: "unknown", Hint: "Preserve the original Review ID/body/revision. Only the operator reconciles this original request through read-only inspection; do not create another Review, replace the intent or submit a delivery on an uncertain result."}
+	return &Diagnostic{Cause: errors.Join(codeapi.ErrOutcomeUnknown, cause), Reason: "code_review_unknown", Field: "review", OperationID: id, Outcome: "unknown", Hint: "Preserve the original Review ID/body/revision. Follow status for service or operator read-only inspection; do not create another Review, replace the intent or submit a delivery on an uncertain result."}
 }
 func (e Execution) pendingReviewID() string {
 	for _, v := range e.CodeReviews {
@@ -95,6 +97,28 @@ func (e Execution) pendingReviewID() string {
 		}
 	}
 	return ""
+}
+
+// Only a saved submission can hand a transient create failure to the
+// dispatcher. Manual recovery and old records never acquire this permission.
+func (e Execution) reviewCheckID() string {
+	if len(e.CodeReviews) == 0 || !e.codingPhaseAllowed() || !e.acceptsBusinessUpdates() || e.LocalSettled ||
+		e.Error != "" || e.RecoveryFailure != nil || e.RenewalFailure != nil || e.ScopeFailure != nil ||
+		e.publicationPending() || e.codeTransitionPending() {
+		return ""
+	}
+	v := e.CodeReviews[len(e.CodeReviews)-1]
+	if v.InspectionControl == 0 || v.InspectionControl != e.ControlRevision || v.Inspections >= 3 ||
+		v.State != "unknown" || v.Snapshot != nil || v.Request.Existing != nil || v.Failure == nil ||
+		(v.Failure.Reason != "timeout" && v.Failure.Reason != "unavailable") {
+		return ""
+	}
+	s := e.activeDeliverySubmission()
+	if s == nil || s.Author != e.Assignment.Worker || s.TechnicalID != e.TechnicalID || s.supersedes() != e.DeliveryID ||
+		s.ReviewRequestID != v.Request.RequestID || s.PublicationID != v.Input.PublicationID || s.report().Commit != v.Request.Publication.Head.Version.ID {
+		return ""
+	}
+	return s.ReviewRequestID
 }
 
 func (r *Runner) reviewTarget() codeapi.BranchRef {
@@ -203,13 +227,13 @@ func (r *Runner) Review(ctx context.Context, id string, worker identity.MemberId
 		r.mu.Unlock()
 		return err
 	}
-	return r.reviewIO(ctx, len(r.record.CodeReviews)-1, false) // consumes mu
+	return r.reviewIO(ctx, len(r.record.CodeReviews)-1, false, false) // consumes mu
 }
 
 // Shares the original Runner's cancellable I/O slot; no state/control lock is
 // held across account I/O. Intent recovery is inspection only, even after a
 // failed local save or an unknown native operation status.
-func (r *Runner) reviewIO(ctx context.Context, index int, inspect bool) error {
+func (r *Runner) reviewIO(ctx context.Context, index int, inspect, automatic bool) error {
 	if r.preparationDone != nil || !r.reviewMatches(r.record.CodeReviews[index]) {
 		r.mu.Unlock()
 		return codeapi.ErrConflict
@@ -287,6 +311,9 @@ func (r *Runner) reviewIO(ctx context.Context, index int, inspect bool) error {
 	if !r.reviewMatches(*current) || !reflect.DeepEqual(current.Request, v.Request) {
 		return codeapi.ErrConflict
 	}
+	if automatic {
+		current.Inspections++
+	}
 	if err == nil && !inspect {
 		err = r.acceptAuthority(grant)
 	}
@@ -325,6 +352,17 @@ func (r *Runner) reviewIO(ctx context.Context, index int, inspect bool) error {
 			return reviewRejection(v.Request.RequestID)
 		}
 		current.State = "unknown"
+		if !inspect && v.Request.Existing == nil && retryableRead(err) {
+			current.InspectionControl = control
+		}
+		// Leave the sealed submission in charge. The next turn only reads
+		// the original receipt. Delivery separately revalidates all gates.
+		if (!inspect || automatic) && retryableRead(err) && !r.externallyPaused.Load() && r.record.reviewCheckID() == v.Request.RequestID {
+			if saveErr := r.save(); saveErr != nil {
+				return saveErr
+			}
+			return reviewUnknown(v.Request.RequestID, err)
+		}
 		if errors.Is(err, codeapi.ErrConflict) {
 			current.State = "blocked"
 		}
@@ -363,7 +401,7 @@ func (r *Runner) reconcileReviews(ctx context.Context) error {
 			r.mu.Unlock()
 			continue
 		}
-		if err := r.reviewIO(ctx, i, true); err != nil {
+		if err := r.reviewIO(ctx, i, true, false); err != nil {
 			return err
 		}
 	}

@@ -323,3 +323,96 @@ func TestReviewedMergeWaitsForRefresh(t *testing.T) {
 		})
 	}
 }
+
+type timedReviewReceipt struct {
+	*reviewService
+	unavailable int
+}
+
+func (v *timedReviewReceipt) Create(ctx context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
+	if _, err := v.reviewService.Create(ctx, q); err != nil {
+		return codeapi.ReviewSnapshot{}, err
+	}
+	return codeapi.ReviewSnapshot{}, &codeapi.OperationError{Failure: codeapi.Failure{Stage: "op_status", Reason: "timeout"}, Cause: context.DeadlineExceeded}
+}
+
+func (v *timedReviewReceipt) InspectWrite(ctx context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
+	s, err := v.reviewService.InspectWrite(ctx, q)
+	if err == nil && v.unavailable > 0 {
+		v.unavailable--
+		return codeapi.ReviewSnapshot{}, codeapi.ErrUnavailable
+	}
+	return s, err
+}
+
+func TestCodeAdvanceReviewInspection(t *testing.T) {
+	for _, mode := range []string{"recover", "exhaust", "pause", "drift"} {
+		t.Run(mode, func(t *testing.T) {
+			h, v, g, in := submissionFixture(t)
+			reviews := &timedReviewReceipt{reviewService: v, unavailable: 1}
+			h.r.host.Code.Reviews = reviews
+			submitFixture(t, h, "delivery", in)
+			advanceSubmission(t, h)
+			if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatal(err)
+			}
+			e := h.r.Snapshot()
+			id := e.DeliverySubmissions[0].ReviewRequestID
+			n := e.CodeReviewNext(h.r.definition, time.Now())
+			if n == nil || n.Owner != "service" || n.OperationID != id || e.View().DeliverySubmissions[0].Owner != "service" || h.r.Admitted() || h.r.CodeStepBudget(e).Minimum != codeLongMinimum {
+				t.Fatal("missing service inspection", n, e.Error)
+			}
+			if p := automaticProgress(t, h); p.Stage != "submitting_delivery" || p.Next.Owner != "service" || p.Next.OperationID != id {
+				t.Fatal("projected premature operator action", p.Stage, p.Next)
+			}
+			switch mode {
+			case "recover":
+				if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, codeapi.ErrUnavailable) {
+					t.Fatal(err)
+				}
+				advanceSubmission(t, h)
+				if e := h.r.Snapshot(); e.CodeReviews[0].State != "saved" || e.Delivery != nil || v.inspects.Load() != 2 {
+					t.Fatal("inspection did not preserve separate delivery verification")
+				}
+				advanceSubmission(t, h)
+				if h.r.Snapshot().DeliveryID != "delivery" {
+					t.Fatal("original delivery lost")
+				}
+			case "drift":
+				reviews.unavailable = 0
+				v.mu.Lock()
+				snapshot := v.saved[id]
+				snapshot.Head.ID = "different-head"
+				v.saved[id] = snapshot
+				v.mu.Unlock()
+				if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, codeapi.ErrConflict) {
+					t.Fatal("accepted a different candidate", err)
+				}
+				advanceSubmission(t, h)
+				if e := h.r.Snapshot(); e.reviewCheckID() != "" || e.Delivery != nil || v.inspects.Load() != 1 || e.CodeReviews[0].State != "blocked" {
+					t.Fatal("candidate conflict retried or delivered")
+				}
+			case "exhaust":
+				reviews.unavailable = 4
+				for range 4 {
+					_ = h.r.AdvanceCode(t.Context())
+				}
+				e = h.r.Snapshot()
+				if n := e.CodeReviewNext(h.r.definition, time.Now()); n == nil || n.Owner != "operator" || n.OperationID != id || v.inspects.Load() != 3 || e.Phase != "blocked" || e.Delivery != nil {
+					t.Fatal("missing operator recovery", n, v.inspects.Load())
+				}
+			case "pause":
+				if err := h.r.Control(t.Context(), "pause", "pause", e.ControlRevision); err != nil {
+					t.Fatal(err)
+				}
+				advanceSubmission(t, h)
+				if e := h.r.Snapshot(); !e.Paused || v.inspects.Load() != 0 || e.reviewCheckID() != "" {
+					t.Fatal("pause bypassed")
+				}
+			}
+			if g.published.Load() != 1 || v.creates.Load() != 1 || v.updates.Load() != 0 || h.started.Load() != 1 {
+				t.Fatal("write or worker repeated")
+			}
+		})
+	}
+}

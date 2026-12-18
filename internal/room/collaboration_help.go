@@ -195,5 +195,5 @@ const deliveryRules = `Keep verification_refs (1 to 64 entries) and evidence for
 Use revision from the execution, never control_revision. TeamX supplies the repository, branch, baseline, dependencies and PR identity. Reuse valid tests. Report failed or pending checks and all unverified requirements. Author reports are not independent acceptance.
 state=processing confirms a saved submission. End the worker turn. TeamX publishes, updates the PR and records delivery. Do not poll or notify the Lead. Ordinary auto subtasks need no Lead approval.
 After admitted request_changes TeamX binds the earlier delivery for managed workers. Legacy workers include supersedes_delivery_id. Supplemental verification may retain the commit. Rework needs a new commit on the same PR.
-Lost response: reuse the same ID/body/revision. Only a definite not_applied rejection permits corrected input with a new ID. Unknown writes require operator read-only recovery. See status --detail for original receipts.
+Lost response: reuse the same ID/body/revision. Only a definite not_applied rejection permits corrected input with a new ID. For unknown writes, follow the recovery owner in status --detail. Leave service-owned checks to TeamX. Operator recovery only inspects the original receipt.
 `

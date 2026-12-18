@@ -254,7 +254,7 @@ func (e Execution) codeReviewNext(d Definition, now time.Time) *CodeNext {
 		if id == e.liveCommitID {
 			return &CodeNext{Owner: "service", Action: "submit_delivery", OperationID: id}
 		}
-		if id == e.liveReviewID {
+		if id == e.liveReviewID || id == e.reviewCheckID() {
 			return &CodeNext{Owner: "service", Action: "await_review_create", OperationID: id}
 		}
 		return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: id, Reasons: []string{"write_outcome_unknown"}}

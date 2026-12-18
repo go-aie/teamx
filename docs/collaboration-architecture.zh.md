@@ -119,7 +119,7 @@ worker 读取任务正文、验收要求、仓库指令、初始基线、依赖�
 
 普通子任务从专属任务分支合入本次 Epic，最终集成任务合入冻结的目标分支。新代码策略默认 `auto`；保存的旧策略保留原语义。最终集成始终使用独立验证。正常自动路径中，Lead 等最终 worker 正式交付后再验证最终候选及其合入结果，不逐项测试普通子任务，也不提前把 Epic 基线测试当最终验证。
 
-Execution v4 和 v5 使用相同的交付机制，将有界 `DeliverySubmission` 存在原 Execution 中，完成进度由原 publication／Review／DeliveryVersion 回执推导。每轮最多执行一个有副作用的子步骤；未知写入仍由原 operator 只读核对，不能换 ID 重发。旧执行、冻结角色和已恢复 Session 保留原路径，不自动迁移。详见 [P2 实施记录](implementation/collaboration-flow-simplification-p2.zh.md)。
+Execution v4 和 v5 使用相同的交付机制，将有界 `DeliverySubmission` 存在原 Execution 中，完成进度由原 publication／Review／DeliveryVersion 回执推导。每轮最多执行一个有副作用的子步骤。受管交付首次创建 Review 后遇到超时或服务暂不可用时，调度器最多再用三轮只读核对原请求。确认后沿用原交付，仍须验证工作区、远端版本、任务范围和执行权。暂停、控制变更或核对次数耗尽时停止自动核对，未决结果交由操作者处理，禁止重发写入。旧执行、冻结角色和已恢复 Session 保留原路径，不自动迁移。详见 [P2 实施记录](implementation/collaboration-flow-simplification-p2.zh.md)。
 
 Room dispatcher 轮转唤醒各 Assignment 的 [Runner.AdvanceCode](../internal/app/collaboration/code_advance.go)。Runner 先核对控制与未决回执，再推进已保存的交付或恢复原操作。两档都可以只读刷新已交接的 Review，只有普通自动子任务由服务发起合入。原合入结果沿独立只读预算观察，进度查询不触发平台操作。详见 [P1b 实施记录](implementation/collaboration-flow-simplification-p1b.zh.md)。
 

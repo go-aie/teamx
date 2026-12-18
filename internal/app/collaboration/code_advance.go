@@ -134,7 +134,7 @@ func (r *Runner) CodeStepBudget(e Execution) CodeBudget {
 	if e.technicalRecovery() {
 		return handoff
 	}
-	if e.publicationCheckIndex() >= 0 {
+	if e.publicationCheckIndex() >= 0 || e.reviewCheckID() != "" {
 		return long
 	}
 	if e.pendingCodeIO() {
@@ -222,6 +222,18 @@ func (r *Runner) AdvanceCode(ctx context.Context) error {
 			return r.host.Attention(ctx, after)
 		}
 		return nil
+	}
+	if id := e.reviewCheckID(); id != "" {
+		if !r.submissionMu.TryLock() {
+			return nil
+		}
+		defer r.submissionMu.Unlock()
+		r.mu.Lock()
+		if r.externallyPaused.Load() || r.record.reviewCheckID() != id || r.preparationDone != nil {
+			r.mu.Unlock()
+			return nil
+		}
+		return r.reviewIO(ctx, len(r.record.CodeReviews)-1, true, true)
 	}
 	// Unresolved merges have a separately budgeted, read-only observer.
 	if e.pendingCodeIO() {

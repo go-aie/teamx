@@ -174,10 +174,14 @@ func (e Execution) publishingSubmission() string {
 func (e Execution) submissionViews() []DeliverySubmissionView {
 	var out []DeliverySubmissionView
 	check := e.publicationCheckIndex()
+	review := e.reviewCheckID()
 	for _, s := range e.DeliverySubmissions {
 		v := e.submissionView(s)
 		if check >= 0 && e.CodePublications[check].Request.RequestID == s.PublicationID || e.publishingSubmission() == s.PublicationID {
 			v.State, v.Owner, v.OperationID = "processing", "service", s.PublicationID
+		}
+		if review != "" && review == s.ReviewRequestID {
+			v.State, v.Owner, v.OperationID = "processing", "service", review
 		}
 		out = append(out, v)
 	}
@@ -399,8 +403,8 @@ func (e Execution) submissionIDUsed(id string) bool {
 }
 
 // advanceDeliverySubmission owns at most ONE original side-effecting step per
-// dispatch. Existing pending requests are never invoked here again: only the
-// operator's original inspection owner can resolve an uncertain write.
+// dispatch. Existing pending requests are never invoked here again: only read-only
+// inspection of the original request can resolve an uncertain write.
 func (r *Runner) advanceDeliverySubmission(ctx context.Context) error {
 	if !r.submissionMu.TryLock() {
 		return nil
