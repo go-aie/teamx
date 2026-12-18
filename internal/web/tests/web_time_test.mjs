@@ -509,19 +509,19 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
   assert.match(textOf(ui.el("worker-list")),/Codex 已就绪/);
   assert.doesNotMatch(textOf(ui.el("worker-list")),/预检失败|doctor/);
   const renewButtons=()=>ui.el("worker-list").querySelectorAll("button").filter(b=>b.textContent==="续期");
-  assert.equal(renewButtons().length,2); // menu and expiring grant shortcut
+  assert.equal(renewButtons().length,1); // expiring grant shortcut
   const action=name=>ui.el("worker-list").querySelectorAll("button").find(b=>b.textContent===name).emit("click");
   await action("续期");
-  assert.match(textOf(ui.el("worker-list")),/provider\|instance\|repo/);
+  assert.match(textOf(ui.el("worker-review-actions")),/provider\|instance\|repo/);
   const reviewed=devices[0].RenewUntil;
   devices[0].RenewUntil="2026-11-09T16:05:00Z";
   await ui.clock.advance(6000);
-  await action("确认续期"); await settle();
+  await ui.el("worker-review-actions").querySelectorAll("button").find(b=>b.textContent==="确认续期").emit("click"); await settle();
   const renewal=api.calls.filter(c=>c.body?.action==="renew");
   assert.equal(renewal[0].body.expires,reviewed);
   devices[0].Expires=reviewed;
   await ui.clock.advance(6000);
-  assert.equal(renewButtons().length,1);
+  assert.equal(renewButtons().length,0);
   await ui.el("settings-tab-general").emit("click");
   const requests=()=>api.calls.filter(c=>c.path==="/v1/collaboration/workers");
   const count=requests().length;

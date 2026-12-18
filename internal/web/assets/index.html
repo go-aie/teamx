@@ -864,12 +864,12 @@
       </section>
     </section>
     <section id="workers-settings" class="platforms-content" role="tabpanel" aria-labelledby="settings-tab-workers" hidden>
-      <div class="platforms-heading">
+      <div id="worker-heading" class="platforms-heading">
         <div class="worker-heading detail-header">
           <button id="worker-back" class="back-button" type="button" aria-label="返回设备列表并取消配对" title="返回设备列表并取消配对" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg></button>
-          <h3 id="worker-title">协作设备</h3>
+          <h3 id="worker-title">已绑定的设备</h3>
         </div>
-        <button id="worker-add" class="primary" type="button">添加设备</button>
+        <button id="worker-add" class="add-button" type="button" aria-label="添加设备" title="添加设备"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
       <p id="worker-disabled" hidden>请通过 HTTPS 管理设备。个人版也可在运行 TeamX 的电脑上通过 127.0.0.1 访问。</p>
       <details id="worker-install" hidden>
@@ -922,8 +922,29 @@
         <button type="button" id="worker-regenerate" class="primary">重新申请</button>
         <button type="button" id="worker-dismiss" class="secondary-button">返回</button>
       </div>
+      <div id="worker-detail-heading" class="connection-form-heading detail-header" hidden>
+        <button id="worker-detail-back" class="back-button" type="button" aria-label="返回设备列表" title="返回设备列表"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg></button>
+        <h3>设备详情</h3>
+      </div>
       <p id="worker-feedback" role="status"></p>
       <div id="worker-list"></div>
+      <div id="worker-detail" hidden>
+        <div id="worker-name-row" class="agent-profile-name-row">
+          <button id="worker-rename" class="text-button" type="button" aria-label="修改设备名称" title="修改设备名称" aria-controls="worker-name-form"><span id="worker-name"></span><svg class="edit-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15Z"/></svg></button>
+        </div>
+        <form id="worker-name-form" class="room-rename" hidden>
+          <label for="worker-name-input">设备名称</label>
+          <input id="worker-name-input" required maxlength="48">
+          <div class="form-actions"><button class="primary" type="submit">保存</button><button id="worker-name-cancel" class="secondary-button" type="button">取消</button></div>
+        </form>
+        <div id="worker-status"></div>
+        <div id="worker-facts"></div>
+        <div id="worker-actions">
+          <button id="worker-pause" class="secondary-button" type="button"></button>
+          <button id="worker-revoke" class="text-button danger-button" type="button">解除绑定</button>
+        </div>
+        <div id="worker-review-actions" hidden></div>
+      </div>
     </section>
     <section id="computer-settings" class="platforms-content computer-settings" role="tabpanel" aria-labelledby="settings-tab-computer" hidden>
       <div class="platforms-heading" id="computer-heading"><h3>电脑</h3></div>

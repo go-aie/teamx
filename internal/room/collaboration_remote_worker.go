@@ -162,7 +162,7 @@ func (d *remoteDevice) refresh(s server.Status, repo string, used map[string]int
 }
 
 var errRemoteFull = invalidField("worker_backend", "所选远程设备暂无可用名额，等待重新核对。")
-var errRemoteOffline = invalidField("worker_backend", "请在「协作设备」核对原设备的连接、授权、预检和派工状态。")
+var errRemoteOffline = invalidField("worker_backend", "请在「协作」的「已绑定的设备」中核对原设备的连接、授权、预检和派工状态。")
 
 func chooseRemote(devices []remoteDevice) string {
 	var best remoteDevice

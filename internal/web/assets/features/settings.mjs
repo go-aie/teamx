@@ -204,6 +204,7 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
       timezonePicker.open = false; renderTimeZoneOptions(); $("timezone-picker-toggle").focus();
     } else if (settingsTab === "platforms" && !$("connection-form").hidden) await connectionsUI.returnFromPlatform();
     else if (settingsTab === "models" && !$("model-edit-form").hidden) models.returnFromEditor();
+    else if (settingsTab === "workers" && workers.inDetail()) workers.back();
     else if (settingsTab !== "computer" || !computer.back()) await closeSettings();
   }
 

@@ -215,7 +215,7 @@ func run(ctx context.Context, args []string) error {
 		}
 		slot, e := lockDevice(root)
 		if e != nil {
-			return fmt.Errorf("device execution slot unavailable: %w", e)
+			return e
 		}
 		defer slot.Close()
 		c.Hello.Host = account.Username + "@" + host
