@@ -173,7 +173,7 @@ func (s *service) restoreScheduling(member *recoveredMember, agent AgentSnapshot
 	member.used = state.Used
 	member.limit = max(s.maxTurns, state.Limit)
 	inputResume := agent.Turn != nil && agent.Turn.WorkID != "" && member.backendResume &&
-		(agent.Turn.EndKind == "max_tokens" || agent.Turn.EndKind == "max_turn_requests" || agent.Turn.EndKind == "cancelled")
+		(agent.Turn.canContinueSession() || agent.Turn.EndKind == "cancelled")
 	interrupted := agent.Turn != nil && agent.Turn.Status == "interrupted" &&
 		(agent.Turn.WorkID == "" || agent.Turn.EndKind == "cancelled" || agent.Turn.EndKind == "service_interrupted")
 	safe := agent.Turn == nil || member.contextReset || member.runtimeResume && state.UserStop == nil || inputResume || ((agent.Turn.Status == "completed" || interrupted) && member.backendResume)

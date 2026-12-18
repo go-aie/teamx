@@ -712,8 +712,11 @@ func TestPrivateRemoteCollaboration(t *testing.T) {
 		}
 		connectControlledExecutor(t, ts, w.get(u.id), u.key, u.session, scope, 2, func(ctx context.Context, j link.Job, send link.Send) (agent.TurnResult, error) {
 			u.jobs <- j
+			if j.Call == "before-input" {
+				return agent.TurnResult{}, link.ErrSnapshotDownload
+			}
 			peer := users[1-i]
-			for _, kind := range []string{"claim", "source"} {
+			for _, kind := range []string{"claim", "source", "page"} {
 				body, _ := json.Marshal(link.Event{Kind: kind, ID: rand.Text(), Operation: j.ID})
 				req, _ := http.NewRequestWithContext(ctx, "POST", ts.URL+link.Prefix+"operation", bytes.NewReader(body))
 				req.Header.Set("Authorization", "Bearer "+peer.key)
@@ -737,7 +740,22 @@ func TestPrivateRemoteCollaboration(t *testing.T) {
 				t.Errorf("wrong task/source for %s: %v", name, err)
 			}
 			if err == nil && j.Call != "" {
-				_, err = send(ctx, link.Event{Kind: "proof", Call: j.Call, Body: j.Body})
+				early, e := send(ctx, link.Event{Kind: "proof", Call: j.Call, Body: "task"})
+				if e == nil && early.Failure == "" {
+					t.Error("accepted proof before page request")
+				}
+				v, e := send(ctx, link.Event{Kind: "page", Call: j.Call})
+				if e != nil || v.Page == nil || v.Page.Body != "task" {
+					return agent.TurnResult{}, ErrIdentity
+				}
+				duplicate, e := send(ctx, link.Event{Kind: "page", Call: j.Call})
+				if e == nil && duplicate.Failure == "" {
+					t.Error("second event read original page again")
+				}
+				if j.Call == "no-proof" {
+					return agent.TurnResult{}, link.ErrSnapshotDownload
+				}
+				_, err = send(ctx, link.Event{Kind: "proof", Call: j.Call, Body: v.Page.Body})
 			}
 			return agent.TurnResult{}, err
 		})
@@ -822,14 +840,33 @@ func TestPrivateRemoteCollaboration(t *testing.T) {
 				t.Fatal("open", err)
 			}
 			if resume {
-				page := &agent.RoomPage{Call: "read", Body: "task", Confirm: func(ctx context.Context, _, _ string) error {
+				failed := &agent.RoomPage{Call: "before-input", Read: func(context.Context) (agent.PageContent, error) {
+					t.Error("snapshot failure read the Room page")
+					return agent.PageContent{}, ErrIdentity
+				}}
+				_, err = component.(agent.PageComponent).RunPage(t.Context(), nil, failed)
+				previous := <-u.jobs
+				if (dshBackend{}).workEndKind(dshFailure(err)) != "input_not_sent" || !f.proxy.Status().Completed(previous.ID, a.ID) {
+					t.Fatal("unsettled or unsafe retry", err)
+				}
+				page := &agent.RoomPage{Call: "read", Read: func(context.Context) (agent.PageContent, error) { return agent.PageContent{Body: "task"}, nil }, Confirm: func(ctx context.Context, _, _ string) error {
 					deadline, ok := ctx.Deadline()
 					if left := time.Until(deadline); !ok || left < time.Hour || left > time.Hour+time.Minute {
 						t.Errorf("remote deadline must cover one hour plus settlement, got %v", left)
 					}
 					return nil
 				}}
+				if i == 0 {
+					// Identical device diagnostics cannot turn a missing proof into non-delivery.
+					page.Call = "no-proof"
+				}
 				_, err = component.(agent.PageComponent).RunPage(t.Context(), nil, page)
+				if i == 0 {
+					if err == nil || (dshBackend{}).workEndKind(dshFailure(err)) != "" {
+						t.Fatal("missing proof admitted continuation", err)
+					}
+					err = nil
+				}
 			} else {
 				_, err = component.RunPrompt(t.Context(), nil)
 			}

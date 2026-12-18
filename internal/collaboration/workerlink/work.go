@@ -24,10 +24,10 @@ const Execute = "codex-turn/v1"
 const TurnTimeout = time.Hour
 
 type Job struct {
-	ID, Assignment, Instructions, Call, Body, Parent, SourceDigest string
-	Binding                                                        agent.ExecutionBinding
-	Prompt                                                         []agent.ContentBlock
-	More, Resume                                                   bool
+	ID, Assignment, Instructions, Call, Parent, SourceDigest string
+	Binding                                                  agent.ExecutionBinding
+	Prompt                                                   []agent.ContentBlock
+	Resume                                                   bool
 }
 type Event struct {
 	// Receive may be called again for a fresh response after a transport error.
@@ -44,6 +44,7 @@ type Event struct {
 	Failure             string
 }
 type Reply struct {
+	Page            *agent.PageContent `json:",omitempty"`
 	Revision        uint64
 	Job             *Job
 	Source          *Snapshot `json:"-"`
@@ -91,6 +92,9 @@ func (c *Connector) send(ctx context.Context, e Event) (Reply, error) {
 		return v, errRetry
 	}
 	defer resp.Body.Close()
+	if e.Kind == "source" && resp.StatusCode == http.StatusNotAcceptable {
+		return v, ErrSnapshotFormat
+	}
 	if resp.StatusCode != 200 {
 		if resp.StatusCode >= 500 {
 			return v, errRetry
@@ -122,7 +126,7 @@ func (c *Connector) runJob(ctx context.Context, t Turn) {
 		}
 		finish := Event{Operation: t.ID, ID: rand.Text(), Kind: "finish", Result: result}
 		if err != nil {
-			finish.Failure = "interrupted device turn"
+			finish.Failure = TurnFailure(err)
 		}
 		_, _ = c.send(ctx, finish)
 		return
@@ -156,7 +160,7 @@ func (c *Connector) runJob(ctx context.Context, t Turn) {
 	}
 	e := Event{Kind: "finish", Result: result}
 	if err != nil {
-		e.Failure = "remote Codex turn failed; inspect original device and operation"
+		e.Failure = TurnFailure(err)
 	}
 	// Cancellation stops execution, but the device still owes a join receipt.
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)

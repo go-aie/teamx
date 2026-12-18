@@ -406,7 +406,7 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 	r.mu.Unlock()
 	err = r.host.Settle(use)
 	if err == nil {
-		err = r.closeWork(use)
+		err = r.closeWork(use, false)
 	}
 	r.mu.Lock()
 	f := r.record.FinishReceipts[id]

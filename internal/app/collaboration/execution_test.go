@@ -113,6 +113,22 @@ func executionFixture(t *testing.T, s *executionSource, h ExecutionHost) *Runner
 	})
 	return r
 }
+func TestExecutionAttentionAfterInputRetries(t *testing.T) {
+	var notices atomic.Int32
+	r := executionFixture(t, &executionSource{}, ExecutionHost{Attention: func(context.Context, Execution) error { notices.Add(1); return nil }})
+	if err := r.Begin(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	r.TurnFinished(1, "work", true)
+	if v := r.Snapshot(); v.WorkID != "work" || v.Turn != 1 || v.Phase != "running" || notices.Load() != 0 {
+		t.Fatal(v.View())
+	}
+	r.TurnFinished(2, "work", false)
+	if v := r.Snapshot(); v.Phase != "needs_attention" || notices.Load() != 1 {
+		t.Fatal(v.View())
+	}
+}
+
 func TestExecutionUnknownAcquireAndTransitionNeverReplay(t *testing.T) {
 	t.Run("acquire", func(t *testing.T) {
 		s := &executionSource{acquireErr: taskapi.ErrOutcomeUnknown}
@@ -259,7 +275,7 @@ func TestExecutionClosePreservesRestoredTerminalSettlement(t *testing.T) {
 			t.Run(phase+fmt.Sprint("/settled=", settled), func(t *testing.T) {
 				var settlements, writes, closedWork atomic.Int32
 				source := &executionSource{}
-				r := executionFixture(t, source, ExecutionHost{CloseWork: func(context.Context) error { closedWork.Add(1); return nil }, Settle: func(context.Context) error { settlements.Add(1); return nil }, Save: func(Execution) error { writes.Add(1); return nil }})
+				r := executionFixture(t, source, ExecutionHost{CloseWork: func(context.Context, bool) error { closedWork.Add(1); return nil }, Settle: func(context.Context) error { settlements.Add(1); return nil }, Save: func(Execution) error { writes.Add(1); return nil }})
 				r.mu.Lock()
 				r.record.Phase = phase
 				r.record.LocalSettled = settled

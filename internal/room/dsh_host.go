@@ -419,10 +419,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 			return nil, errors.New("waiting for formal Assignment handoff")
 		}
 		if input.UnreadCount > 0 {
-			page, err = s.input.prepareWorkerPage(ctx)
-			if err != nil {
-				return nil, err
-			}
+			page = s.input.workerPage()
 		} else if workContext == nil {
 			return nil, errors.New("Codex requires formal Room input or a saved continuation")
 		}

@@ -320,7 +320,7 @@ func TestCodeCompletionUnknownReadOnlyRestartAndCleanup(t *testing.T) {
 			case "intent-save":
 				h.fail = func(e Execution) bool { return e.CodeCompletion != nil && e.CodeCompletion.State == "pending" }
 			case "cleanup":
-				h.r.host.CloseWork = func(context.Context) error { return errors.New("cleanup failed") }
+				h.r.host.CloseWork = func(context.Context, bool) error { return errors.New("cleanup failed") }
 			case "wrong-receipt":
 				a.bad = func(o *taskapi.CompletionObservation) { o.MergeRequestID = "other" }
 			case "reopen":

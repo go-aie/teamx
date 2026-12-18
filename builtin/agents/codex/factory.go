@@ -513,7 +513,7 @@ func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agen
 		return r, errProof
 	}
 	if page != nil {
-		if page.Confirm == nil || page.Call == "" || page.Body == "" {
+		if page.Confirm == nil || page.Call == "" || page.Read == nil {
 			return r, errProof
 		}
 		w.v.Ready, w.v.PendingWork = false, false
@@ -531,6 +531,7 @@ func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agen
 	id := w.v.Thread
 	if page != nil {
 		var turn string
+		var content agent.PageContent
 		err = w.withServer(ctx, func(s *server) error {
 			native, e := w.attach(s, "receive")
 			if e != nil {
@@ -545,7 +546,14 @@ func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agen
 					return e
 				}
 			}
-			turn, _, e = s.run(ctx, id, "receive", page.Call, page.Body, nil)
+			content, e = page.Read(ctx)
+			if e != nil {
+				return e
+			}
+			if content.Body == "" {
+				return errProof
+			}
+			turn, _, e = s.run(ctx, id, "receive", page.Call, content.Body, nil)
 			return e
 		})
 		if err != nil {
@@ -556,9 +564,9 @@ func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agen
 			if e := s.call("thread/read", object{"threadId": id, "includeTurns": true}, &read); e != nil {
 				return e
 			}
-			return w.confirmPage(ctx, read.Thread, turn, page)
+			return w.confirmPage(ctx, read.Thread, turn, page, content)
 		})
-		if err != nil || page.More {
+		if err != nil || content.More {
 			return r, err
 		}
 	}
@@ -580,18 +588,18 @@ func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agen
 	return r, err
 }
 
-func (w *worker) confirmPage(ctx context.Context, native thread, turn string, page *agent.RoomPage) error {
-	if err := native.verify(w.v.Thread, turn, page.Call, page.Body); err != nil {
+func (w *worker) confirmPage(ctx context.Context, native thread, turn string, page *agent.RoomPage, content agent.PageContent) error {
+	if err := native.verify(w.v.Thread, turn, page.Call, content.Body); err != nil {
 		return err
 	}
-	w.v.Turn, w.v.Call, w.v.BodySHA256 = turn, page.Call, hashText(page.Body)
+	w.v.Turn, w.v.Call, w.v.BodySHA256 = turn, page.Call, hashText(content.Body)
 	if err := w.save(); err != nil {
 		return err
 	}
-	if err := page.Confirm(ctx, page.Call, page.Body); err != nil {
+	if err := page.Confirm(ctx, page.Call, content.Body); err != nil {
 		return err
 	}
-	w.v.PendingWork = !page.More
+	w.v.PendingWork = !content.More
 	return nil
 }
 

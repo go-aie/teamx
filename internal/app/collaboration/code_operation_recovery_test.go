@@ -122,7 +122,7 @@ func TestCodeReviewedRecoveryCutPoints(t *testing.T) {
 			case "lost-close":
 				c.lose = true
 			case "cleanup":
-				h.r.host.CloseWork = func(context.Context) error { return taskapi.ErrUnavailable }
+				h.r.host.CloseWork = func(context.Context, bool) error { return taskapi.ErrUnavailable }
 			case "rejected":
 				c.taken.Store(true)
 			case "revoked":

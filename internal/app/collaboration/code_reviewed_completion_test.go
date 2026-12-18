@@ -106,7 +106,7 @@ func TestReviewedServiceCompletion(t *testing.T) {
 				return err
 			}
 			if cleanup {
-				r.host.CloseWork = func(context.Context) error { return taskapi.ErrUnavailable }
+				r.host.CloseWork = func(context.Context, bool) error { return taskapi.ErrUnavailable }
 				if err := r.AdvanceCode(t.Context()); !errors.Is(err, taskapi.ErrUnavailable) {
 					t.Fatal(err)
 				}

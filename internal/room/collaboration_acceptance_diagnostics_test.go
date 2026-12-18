@@ -31,7 +31,7 @@ func taskRunnerFixture(t *testing.T) (*roomManager, *service, *collaboration.Run
 		t.Fatal(err)
 	}
 	svc := startRunnerRoomFixture(t, m, c, runner)
-	runner.TurnFinished(1, "diagnostic-turn")
+	runner.TurnFinished(1, "diagnostic-turn", false)
 	return m, svc, runner
 }
 

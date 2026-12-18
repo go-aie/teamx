@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-aie/actorx"
+	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/inputstream"
 	"github.com/go-aie/teamx/internal/platform/notification"
 )
@@ -450,6 +451,63 @@ func TestWorkContinuationCandidateStopRetainsNativeBarrier(t *testing.T) {
 		t.Fatal("candidate proved consumption", w)
 	}
 	roomError[ClearReceipt](t, h, ClearMessages{RoomIdentity: h.id, Caller: humanCaller, ThroughSeq: 1}, ErrBusy)
+}
+
+func TestCollaborationStopRetiresUnconfirmedRoomInput(t *testing.T) {
+	parallelFixtureTest(t)
+	h, s := unifiedReaderFixture(t, 1)
+	const generation = "session.json.dsh"
+	s.execution.Generation = generation
+	s = nextHistoryTurn(t, h, s)
+	s = admitContinuationTest(t, h, s, false)
+	id := s.storage.id
+	dir := filepath.Join(h.store.dir, "agents", id.MembershipID)
+	if err := os.Mkdir(filepath.Join(dir, generation), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.save(filepath.Join(dir, "session.json"), sessionReference{Version: formatVersion, MemberIdentity: id, Directory: generation}, maxPrivateFileBytes); err != nil {
+		t.Fatal(err)
+	}
+	remote := remoteSession{Device: "worker", Assignment: "original", Operation: "pending", Binding: agent.ExecutionBinding{MemberIdentity: id, Generation: generation}}
+	save := func() {
+		t.Helper()
+		if err := h.store.save(filepath.Join(dir, generation, "remote.json"), remote, maxPrivateFileBytes); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save()
+	readInputStream(t, s, "unconfirmed", roomStreamRef(id), 1, false)
+	if err := finishContinuationTest(h, s, "failed"); err != nil {
+		t.Fatal(err)
+	}
+	continuationStopIntent(t, h, s)
+	s = reopenContinuation(t, h, s)
+	closeWork := func(stop bool) error { return s.service.closeCollaborationWork(h.ctx, id, humanCaller, stop) }
+	if err := closeWork(true); err == nil || inspectContinuation(t, s).Closure != nil {
+		t.Fatal("pending device operation allowed stop", err)
+	}
+	remote.Operation = ""
+	save()
+	if err := closeWork(false); !errors.Is(err, inputstream.ErrBusy) {
+		t.Fatal("completion bypassed missing receipt", err)
+	}
+	if err := closeWork(true); err != nil {
+		t.Fatal(err)
+	}
+	s = reopenContinuation(t, h, s)
+	if err := closeWork(true); err != nil {
+		t.Fatal(err)
+	}
+	state, err := s.storage.repository.State(s.execution)
+	if err != nil || !state.Closed || len(state.Attempts) != 1 || state.Attempts[0].Phase != "stopped_unconfirmed" || state.Attempts[0].Received || h.list(t).Members[0].ReadThrough != 0 || h.store.continuationStatus(id) != nil {
+		t.Fatal("stop lost or consumed input", err)
+	}
+	if err := s.storage.repository.Barrier(s.execution); !errors.Is(err, inputstream.ErrBusy) {
+		t.Fatal("stop became a delivery proof", err)
+	}
+	if err := s.storage.repository.Handoff(s.execution, state.Attempts[0].ID); err == nil {
+		t.Fatal("replayed stopped input")
+	}
 }
 
 func TestWorkContinuationSharedAckLossKeepsExactProofAcrossReopen(t *testing.T) {

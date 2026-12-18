@@ -84,7 +84,7 @@ func (t *deviceTurn) prepare(ctx context.Context, j link.Job, writer *persistenc
 		return nil
 	}})
 	if err != nil {
-		return err
+		return errors.Join(err, link.ErrSnapshotDownload)
 	}
 	if stage == "" {
 		return link.ErrSource

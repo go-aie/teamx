@@ -51,6 +51,50 @@ func TestWorkContinuationBlockedStatusPreservesSchedulingAndDiagnostics(t *testi
 	}
 }
 
+func TestWorkContinuationBeforeRoomInput(t *testing.T) {
+	parallelFixtureTest(t)
+	f := continuationSchedulerWith(t, continuationRecoveryConfig)
+	first := f.attempt(t)
+	original := inspectContinuation(t, first.input)
+	_ = first.input.workerPage()
+	failure := &inputNotSent{errors.New("worker_snapshot_download")}
+	f.finish <- failure
+	f.settled(t, 1)
+	// Let the first input-owner projection reach the member, still well
+	// inside the original 15-second backoff.
+	f.advance(time.Second)
+	saved := waitMember(t, f.h.ctx, f.addr, f.id, func(s MemberStatus) bool {
+		return s.WorkContinuation != nil && s.WorkContinuation.Reason != "input_owner_loading" && s.WorkContinuation.Reason != "input_projection_refresh"
+	})
+	if !saved.Agent.Turn.inputRetryPending(saved.WorkContinuation) || saved.Paused || f.h.list(t).Members[0].ReadThrough != 0 {
+		t.Fatalf("status=%s error=%s turn=%+v continuation=%+v", saved.Status, saved.Error, saved.Agent.Turn, saved.WorkContinuation)
+	}
+	f.advance(16 * time.Second)
+	next := f.attempt(t)
+	v := inspectContinuation(t, next.input)
+	if v.WorkID != original.WorkID || v.AutoResumeAttempts != 1 || len(v.Pages) != 0 || f.opens.Load() != 1 {
+		t.Fatal(v)
+	}
+	page := next.input.workerPage()
+	content, err := page.Read(f.h.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = page.Confirm(f.h.ctx, page.Call, content.Body); err != nil {
+		t.Fatal(err)
+	}
+	f.finish <- nil
+	done := f.settled(t, 2)
+	if done.WorkContinuation != nil || f.h.list(t).Members[0].UnreadCount != 0 {
+		t.Fatal(done)
+	}
+	for _, err := range []error{failure.error, errors.Join(failure, inputstream.ErrBusy), errors.Join(failure, ErrCommitUnknown)} {
+		if kind := (dshBackend{}).workEndKind(dshFailure(err)); kind != "" {
+			t.Fatal("unproven or mixed outcome", kind)
+		}
+	}
+}
+
 func TestWorkContinuationRecoveryEmptyInboxAndThreshold(t *testing.T) {
 	parallelFixtureTest(t)
 	for _, threshold := range []bool{false, true} {
@@ -208,12 +252,16 @@ func settledStartupTurn(t *testing.T, mode string) (*continuationSchedulerFixtur
 	t.Helper()
 	f := newContinuationSchedulerFixture(t)
 	a := f.attempt(t)
-	readInputStream(t, a.input, "read", roomStreamRef(f.id), 20, true)
-	reason := "max_tokens"
-	if mode == "configuration-request-limit-upgrade" {
-		reason = "max_turn_requests"
+	if mode == "before-input" {
+		f.finish <- &inputNotSent{errors.New("worker_snapshot_download")}
+	} else {
+		readInputStream(t, a.input, "read", roomStreamRef(f.id), 20, true)
+		reason := "max_tokens"
+		if mode == "configuration-request-limit-upgrade" {
+			reason = "max_turn_requests"
+		}
+		f.finish <- &dsh.StopError{Reason: reason}
 	}
-	f.finish <- &dsh.StopError{Reason: reason}
 	s := f.settled(t, 1)
 	if mode == "paused" {
 		controlMember(t, f.h, f.addr, f.id, "pause", *s.Notification, false, false)
@@ -238,12 +286,12 @@ func TestWorkContinuationRecoveryStartup(t *testing.T) {
 	if err := seed.h.store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"normal", "interrupted", "interrupted-reset", "configuration-upgrade", "configuration-limit-upgrade", "configuration-request-limit-upgrade", "prepared", "paused", "stop-intent", "unsettled", "hard-cancel", "hard-cancel-window", "workspace"} {
+	for _, mode := range []string{"normal", "before-input", "interrupted", "interrupted-reset", "configuration-upgrade", "configuration-limit-upgrade", "configuration-request-limit-upgrade", "prepared", "paused", "stop-intent", "unsettled", "hard-cancel", "hard-cancel-window", "workspace"} {
 		t.Run(mode, func(t *testing.T) {
 			var f *continuationSchedulerFixture
 			s := settled
 			switch mode {
-			case "paused", "configuration-request-limit-upgrade", "prepared":
+			case "before-input", "paused", "configuration-request-limit-upgrade", "prepared":
 				f, s = settledStartupTurn(t, mode)
 			default:
 				path := t.TempDir()
@@ -419,6 +467,12 @@ func TestWorkContinuationRecoveryStartup(t *testing.T) {
 			rotated := mode == "interrupted-reset" || strings.HasPrefix(mode, "configuration-")
 			if work.WorkID != root || work.AutoResumeAttempts != 1 || (next.input.execution.Generation == s.CurrentGeneration) == rotated {
 				t.Fatal(work)
+			}
+			if mode == "before-input" {
+				if len(work.Pages) != 0 || f.h.list(t).Members[0].ReadThrough != 0 {
+					t.Fatal("startup invented delivery")
+				}
+				readInputStream(t, next.input, "original", roomStreamRef(f.id), 20, true)
 			}
 			if strings.HasPrefix(mode, "configuration-") {
 				after, err := os.ReadFile(filepath.Join(dir, "backend.json"))

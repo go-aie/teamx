@@ -250,6 +250,10 @@ func (r *Repository) loadCoordinator() error {
 		switch a.Phase {
 		case "reserved", "prepared", "awaiting_confirmation":
 			active++
+		case "stopped_unconfirmed":
+			if !s.Closed || a.Kind != "room" || a.Received || !a.ReceiptRequired {
+				return ErrCorrupt
+			}
 		case "settled":
 		case "failed_before_output":
 		default:
@@ -407,7 +411,7 @@ func (r *Repository) State(e Execution) (CoordinatorState, error) {
 func activeAttempt(s CoordinatorState) *ReadAttempt {
 	for i := range s.Attempts {
 		a := &s.Attempts[i]
-		if a.Phase != "settled" && a.Phase != "failed_before_output" {
+		if a.Phase != "settled" && a.Phase != "failed_before_output" && a.Phase != "stopped_unconfirmed" {
 			return a
 		}
 	}
@@ -1026,18 +1030,22 @@ func (r *Repository) Seal(e Execution) error {
 	if err := r.execution(e); err != nil {
 		return err
 	}
-	s := r.stateCopy()
+	return r.seal(r.stateCopy(), "")
+}
+
+func (r *Repository) seal(s CoordinatorState, retired string) error {
 	if activeAttempt(s) != nil || s.SharedIntent != nil {
 		return ErrBusy
 	}
 	for _, a := range s.Attempts {
-		if a.ReceiptRequired && !a.Received {
+		if a.ReceiptRequired && !a.Received && (retired == "" || a.ID != retired) {
 			return ErrBusy
 		}
 	}
 	s.Closed = true
 	return r.saveCoordinator(s)
 }
+
 func (r *Repository) ChargeDiscovery(e Execution, n int) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

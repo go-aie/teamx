@@ -18,6 +18,10 @@ func (s *inputSession) readStream(ctx context.Context, call string, data []byte)
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	return s.readBoundStream(ctx, call, q, s.renderInputPage)
+}
+
+func (s *inputSession) readBoundStream(ctx context.Context, call string, q inputstream.StreamReadRequest, render inputPageRenderer) (*mcp.CallToolResult, func(context.Context) error, func(), error) {
 	if call == "" {
 		return nil, nil, nil, ErrIdentity
 	}
@@ -36,7 +40,7 @@ func (s *inputSession) readStream(ctx context.Context, call string, data []byte)
 	}); err != nil {
 		return nil, nil, release, err
 	}
-	result, _, err := s.readPage(ctx, request, s.renderInputPage)
+	result, _, err := s.readPage(ctx, request, render)
 	if err != nil {
 		return nil, nil, release, err
 	}

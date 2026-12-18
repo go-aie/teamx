@@ -25,6 +25,12 @@ test('merge retry and read-only observation remain service owned',()=>{
  assert.equal(stageLabel({...p,stage:'merge_pending',next:{owner:'service',action:'reconcile'}}),'正在核对原合入结果');
 });
 
+test('task summary distinguishes snapshot format rejection and validation',()=>{
+ const summary=code=>taskListSummary({stage:'needs_check',reasons:[{code}]});
+ assert.match(summary('worker_snapshot_invalid'),/快照校验失败/);
+ assert.match(summary('worker_snapshot_format'),/不接受.*快照格式/);
+});
+
 test('scope failures explain task state without claiming authority was lost',()=>{
  const p={stage:'unknown',reasons:[{code:'execution_blocked'},{code:'task_facts_require_reconciliation'}]};
  assert.equal(taskListSummary(p),'任务状态待核对');

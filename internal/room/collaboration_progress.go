@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
@@ -130,6 +131,7 @@ func (m *roomManager) readCollaborationProgress(ctx context.Context, id RoomIden
 		return v, err
 	}
 	in.Runtime = map[MemberIdentity]string{}
+	in.TurnFailures = map[MemberIdentity]collaboration.TurnFailure{}
 	if svc != nil {
 		for _, a := range in.Assignments {
 			if a.Phase == "archived" {
@@ -149,12 +151,18 @@ func (m *roomManager) readCollaborationProgress(ctx context.Context, id RoomIden
 			switch {
 			case status.Active:
 				state = "running"
-			case status.Status == "waiting":
+			case status.Status == "waiting" || status.Status == "idle" && status.Agent != nil && status.Agent.Turn.inputRetryPending(status.WorkContinuation):
 				state = "queued"
-			case status.Status == "idle" || status.Status == "paused" || status.Status == "budget_exhausted" || status.Status == "backend_blocked" || status.Status == "checkpoint_failed":
+			case status.Status == "idle" || status.Status == "work_blocked" || status.Status == "paused" || status.Status == "budget_exhausted" || status.Status == "backend_blocked" || status.Status == "checkpoint_failed":
 				state = "idle"
 			}
 			in.Runtime[a.Worker] = state
+			if status.Agent != nil && status.Agent.Turn != nil {
+				t := status.Agent.Turn
+				if code := workerlink.FailureCode(t.Error); t.Status == "failed" && code != "" {
+					in.TurnFailures[a.Worker] = collaboration.TurnFailure{Turn: t.Number, WorkID: t.WorkID, Code: code}
+				}
+			}
 		}
 	}
 	in.Now = time.Now().UTC()

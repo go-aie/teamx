@@ -61,6 +61,24 @@ func TestRecoverOnlyJoinedTurn(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	for _, tc := range []struct {
+		err  error
+		code string
+	}{
+		{errors.Join(link.ErrSnapshotDownload, errors.New("private/path")), "worker_snapshot_download"},
+		{errors.Join(link.ErrSnapshotDownload, link.ErrSource), "worker_snapshot_invalid"},
+		{errors.Join(link.ErrWorkspacePreparation, link.ErrSource), "worker_workspace_failed"},
+		{errors.New("private/path"), "worker_turn_failed"},
+	} {
+		r := receipt{Operation: "original", Done: true, Failed: true, Failure: link.TurnFailure(tc.err)}
+		if err := writer.Save(filepath.Join(dir, "receipt.json"), r, 4096); err != nil {
+			t.Fatal(err)
+		}
+		_, err := recoverTurn(root, "original", "author")
+		if err == nil || r.Failure != tc.code || link.TurnFailure(err) != tc.code {
+			t.Fatal(r.Failure, err)
+		}
+	}
 }
 
 func TestAssignmentBaseline(t *testing.T) {

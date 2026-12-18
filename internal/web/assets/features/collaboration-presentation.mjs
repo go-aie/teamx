@@ -95,6 +95,13 @@ export function createStageBadge(document,p,options={}) {
 }
 export const ownerLabel = value => ({lead:'负责人',worker:'执行者',operator:'操作员',service:'系统自动推进',external:'任务来源／外部',none:'无需操作'})[value] || '待核对';
 const reasons = {
+ worker_snapshot_format:'服务端不接受 Worker 请求的代码快照格式',
+ worker_snapshot_download:'代码快照下载失败，请检查 Worker 与服务端的连接',
+ worker_snapshot_invalid:'代码快照校验失败，请核对源文件和基线',
+ worker_workspace_failed:'Worker 工作区准备失败，请核对原工作区和基线',
+ worker_authorization_failed:'Worker 请求被拒绝，请核对设备授权和连接状态',
+ worker_turn_timeout:'Worker 执行超时，请核对原执行结果',
+ worker_turn_failed:'远程 Codex 回合失败，请核对原设备上的执行记录',
  code_merge_rejected:'原合入请求已被拒绝，请核对平台回执',
  merge_check_retry:'平台读取暂不可用，服务将重新检查原交付',merge_check_timeout:'合入前读取超时，服务将重新检查原交付',merge_observing:'原合入结果尚未确认，服务正在只读核对',
  execution_authority_ended:'平台已确认原任务租约结束',execution_authority_lost:'平台未确认原执行者仍持有任务，请核对当前归属和交接状态',

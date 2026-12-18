@@ -141,6 +141,10 @@ func (s *service) checkSessionRecovery(id MemberIdentity) error {
 			}
 		}
 	}
+	return s.checkSessionBusiness(id)
+}
+
+func (s *service) checkSessionBusiness(id MemberIdentity) error {
 	if _, err := s.store.LoadAgent(id); err != nil {
 		return err
 	}

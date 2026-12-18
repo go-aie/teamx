@@ -67,7 +67,7 @@ func TestCodeSubmissionOneIntentOriginalStepsAndRestart(t *testing.T) {
 			if g.published.Load() != 0 || v.creates.Load() != 0 || h.r.Admitted() {
 				t.Fatal("admission wrote or reopened coding")
 			}
-			h.r.TurnFinished(7, "original-work")
+			h.r.TurnFinished(7, "original-work", false)
 			if h.r.Snapshot().Phase != "running" {
 				t.Fatal("turn end treated submission as no progress")
 			}

@@ -98,6 +98,18 @@ type receipt struct {
 	Done               bool
 	Result             agent.TurnResult
 	Failed             bool
+	Failure            string `json:",omitempty"`
+}
+
+func (r receipt) outcome() (agent.TurnResult, error) {
+	if !r.Failed {
+		return r.Result, nil
+	}
+	// Older devices saved only Failed. Never infer a more specific cause.
+	if code := link.FailureCode(r.Failure); code != "" {
+		return r.Result, errors.New(code)
+	}
+	return r.Result, errors.New("worker_turn_failed")
 }
 
 // A server restart can discard the live callback, never the responsibility.
@@ -111,10 +123,7 @@ func recoverTurn(root, id, assignment string) (agent.TurnResult, error) {
 	if err != nil || r.Operation != id || !r.Done {
 		return agent.TurnResult{}, link.ErrUnsettled
 	}
-	if r.Failed {
-		return r.Result, errors.New("failed turn")
-	}
-	return r.Result, nil
+	return r.outcome()
 }
 func executor(root string, current *atomic.Pointer[codex.CheckedRuntime]) link.Executor {
 	return func(ctx context.Context, j link.Job, send link.Send) (result agent.TurnResult, err error) {
@@ -146,10 +155,10 @@ func executor(root string, current *atomic.Pointer[codex.CheckedRuntime]) link.E
 			if !old.Done {
 				return result, link.ErrUnsettled
 			}
-			if old.Request != current.Request || old.Failed {
+			if old.Request != current.Request {
 				return result, link.ErrProtocol
 			}
-			return old.Result, nil
+			return old.outcome()
 		}
 		if old.Operation != "" && !old.Done {
 			return result, link.ErrUnsettled
@@ -164,6 +173,9 @@ func executor(root string, current *atomic.Pointer[codex.CheckedRuntime]) link.E
 				current.Done = true
 				current.Result = result
 				current.Failed = err != nil
+				if err != nil {
+					current.Failure = link.TurnFailure(err)
+				}
 				if e := writer.Save(log, current, 4<<20); e != nil {
 					err = errors.Join(err, e, link.ErrUnsettled)
 				}
@@ -171,7 +183,7 @@ func executor(root string, current *atomic.Pointer[codex.CheckedRuntime]) link.E
 		}()
 		t := deviceTurn{dir: filepath.Join(dir, "workspace"), send: send}
 		if e = t.prepare(ctx, j, writer); e != nil {
-			return result, e
+			return result, errors.Join(e, link.ErrWorkspacePreparation)
 		}
 		l := agent.Launch{ExecutionBinding: j.Binding, Workspace: t.dir, StateDir: filepath.Join(state, gen), Instructions: j.Instructions, TurnTimeout: link.TurnTimeout, ToolEnv: map[string]string{"TEAMX_ASSIGNMENT_ID": j.Assignment}}
 		f := checked.Factory(func(agent.Launch) codex.CLI { return t.cli })
@@ -188,7 +200,16 @@ func executor(root string, current *atomic.Pointer[codex.CheckedRuntime]) link.E
 		}
 		var page *agent.RoomPage
 		if j.Call != "" {
-			page = &agent.RoomPage{Call: j.Call, Body: j.Body, More: j.More, Confirm: func(ctx context.Context, call, body string) error {
+			page = &agent.RoomPage{Call: j.Call, Read: func(ctx context.Context) (agent.PageContent, error) {
+				v, err := t.call(ctx, link.Event{Kind: "page", Call: j.Call})
+				if err != nil {
+					return agent.PageContent{}, err
+				}
+				if v.Page == nil {
+					return agent.PageContent{}, link.ErrProtocol
+				}
+				return *v.Page, nil
+			}, Confirm: func(ctx context.Context, call, body string) error {
 				_, err := t.call(ctx, link.Event{Kind: "proof", Call: call, Body: body})
 				return err
 			}}

@@ -720,7 +720,7 @@ func TestCollaborationDispatchLiveWorkerBeforeFirstTurn(t *testing.T) {
 	if err != nil || agent.Turn != nil || agent.TurnNumber != 0 {
 		t.Fatalf("expected initial checkpoint before first turn: %v", err)
 	}
-	if err := svc.closeCollaborationWork(t.Context(), id, humanCaller); err != nil {
+	if err := svc.closeCollaborationWork(t.Context(), id, humanCaller, false); err != nil {
 		t.Fatal(err)
 	}
 }

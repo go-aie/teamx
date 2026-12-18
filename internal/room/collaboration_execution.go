@@ -17,6 +17,7 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
+	"github.com/go-aie/teamx/internal/inputstream"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
@@ -957,14 +958,14 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 				}
 				return svc.checkSessionRecovery(selected.Worker)
 			},
-			CloseWork: func(ctx context.Context) error {
+			CloseWork: func(ctx context.Context, stopping bool) error {
 				if selected.Phase == "archived" && record.CanArchive() {
 					return nil // The original retirement already closed this work.
 				}
 				if svc == nil {
 					return ErrBusy
 				}
-				return svc.closeCollaborationWork(ctx, selected.Worker, req.Caller)
+				return svc.closeCollaborationWork(ctx, selected.Worker, req.Caller, stopping)
 			},
 			Settle: func(ctx context.Context) error {
 				if svc == nil {
@@ -1190,8 +1191,17 @@ func (s *service) pauseCollaborationWorker(ctx context.Context, id MemberIdentit
 	}
 }
 
-func (s *service) closeCollaborationWork(ctx context.Context, id MemberIdentity, caller Caller) error {
-	if e := s.checkSessionRecovery(id); e != nil {
+func (s *service) closeCollaborationWork(ctx context.Context, id MemberIdentity, caller Caller, stopping bool) error {
+	check := func() error {
+		err := s.checkSessionRecovery(id)
+		// Completion requires delivery proof. Only Stop may let the original
+		// input owner retire a pending Room page after joining worker and tools.
+		if !stopping || !errors.Is(err, inputstream.ErrBusy) {
+			return err
+		}
+		return s.checkSessionBusiness(id)
+	}
+	if e := check(); e != nil {
 		return e
 	}
 	v := s.store.continuationStatus(id)
@@ -1219,7 +1229,7 @@ func (s *service) closeCollaborationWork(ctx context.Context, id MemberIdentity,
 	if e != nil {
 		return e
 	}
-	return s.store.stopContinuation(ctx, id, stop, func() error { return s.checkSessionRecovery(id) })
+	return s.store.finishStoppedWork(ctx, id, stop, check, stopping)
 }
 
 func (m *roomManager) restoreCollaborationExecution(req collaborationExecutionRequest) error {

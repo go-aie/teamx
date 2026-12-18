@@ -52,6 +52,22 @@ func (m *MemberAgent) workReady() bool {
 	}
 	return m.roomReady() || m.inboxReady() || m.AdditionalWorkReady != nil && m.AdditionalWorkReady()
 }
+
+// An adapter may report this only after joining the original operation
+// and verifying that no formal input was handed off.
+type inputNotSent struct{ error }
+
+func (e *inputNotSent) Unwrap() error { return e.error }
+
+func (t *TurnRecord) canContinueSession() bool {
+	return t.EndKind == "max_tokens" || t.EndKind == "max_turn_requests" || t.EndKind == "input_not_sent"
+}
+
+func (t *TurnRecord) inputRetryPending(v *workContinuationView) bool {
+	return t != nil && t.EndKind == "input_not_sent" && t.Status == "failed" && t.StopIntent != stopIntentUser &&
+		v != nil && v.State == "pending" && v.WorkID == t.WorkID && v.Execution == workExecution(t)
+}
+
 func (m *MemberAgent) continuationReady(v *workContinuationView) bool {
 	if !m.continuationEligible(v) {
 		return false
@@ -63,7 +79,7 @@ func (m *MemberAgent) continuationReady(v *workContinuationView) bool {
 		return true
 	}
 	return v.Execution.Generation == m.currentGeneration &&
-		(m.session != nil && (t.EndKind == "max_tokens" || t.EndKind == "max_turn_requests" || t.EndKind == "cancelled") || m.ResumeContinuation)
+		(m.session != nil && (t.canContinueSession() || t.EndKind == "cancelled") || m.ResumeContinuation)
 }
 
 func (m *MemberAgent) continuationRotated(v *workContinuationView) bool {
@@ -87,7 +103,7 @@ func (m *MemberAgent) continuationEligible(v *workContinuationView) bool {
 func (m *MemberAgent) healthyContinuation(w *memberTurn) bool {
 	t := w.state.Turn
 	return !m.fault && w.session != nil && !w.stopRequested && !w.userStopped.Load() && t != nil && t.WorkID != "" &&
-		(t.EndKind == "max_tokens" || t.EndKind == "max_turn_requests")
+		t.canContinueSession()
 }
 func (m *MemberAgent) grantContinuation() error {
 	v := m.pendingContinuation()
@@ -182,7 +198,7 @@ func (s *Store) grantInputWork(ctx context.Context, id MemberIdentity, expected 
 	})
 }
 
-// Structured, pure budget/refusal stops only. A joined protocol, storage or
+// Only explicit adapter outcomes qualify. A joined protocol, storage or
 // cleanup error must never acquire the healthy Session continuation exemption.
 func workTurnEndKind(backend Backend, err error) string {
 	if err == nil {
@@ -198,6 +214,13 @@ func (b dshBackend) workEndKind(err error) string {
 	var walk func(error) bool
 	walk = func(e error) bool {
 		if e == errBackendPaused {
+			return true
+		}
+		if _, ok := e.(*inputNotSent); ok {
+			if reason != "" && reason != "input_not_sent" {
+				return false
+			}
+			reason = "input_not_sent"
 			return true
 		}
 		if stop, ok := e.(*dsh.StopError); ok {

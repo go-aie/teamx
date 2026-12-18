@@ -190,7 +190,7 @@ type ExecutionHost struct {
 	Pause                   func(context.Context) error
 	Resume                  func(context.Context) error // only the host-owned, physically settled system pause
 	CheckRecovery           func(context.Context) error
-	CloseWork               func(context.Context) error
+	CloseWork               func(ctx context.Context, stopping bool) error
 	Settle                  func(context.Context) error // joins original Session/tools; cancellation alone is insufficient
 	Attention               func(context.Context, Execution) error
 	DeliveryReady           func(context.Context, Execution) error
@@ -835,14 +835,16 @@ func (r *Runner) RefreshObservation(ctx context.Context, o taskapi.Observation, 
 	}
 }
 
-func (r *Runner) TurnFinished(turn uint64, workID string) {
+func (r *Runner) TurnFinished(turn uint64, workID string, retryPending bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if turn < r.record.Turn || r.record.CodingEnded() {
 		return
 	}
 	r.record.Turn, r.record.WorkID = turn, workID
-	if r.record.submissionOwnsCoding() || r.record.Phase != "running" && r.record.Phase != "waiting" {
+	// The input scheduler still owns the next attempt. Preserve its WorkID
+	// without asking the Lead to intervene during bounded backoff.
+	if retryPending || r.record.submissionOwnsCoding() || r.record.Phase != "running" && r.record.Phase != "waiting" {
 		_ = r.save()
 		return
 	}
@@ -1196,7 +1198,7 @@ func (r *Runner) Stop(ctx context.Context, ids ...string) error {
 		if e := r.host.Settle(ctx); e != nil {
 			return e
 		}
-		if e := r.closeWork(ctx); e != nil {
+		if e := r.closeWork(ctx, true); e != nil {
 			return e
 		}
 		r.mu.Lock()
@@ -1220,7 +1222,7 @@ func (r *Runner) Stop(ctx context.Context, ids ...string) error {
 	if e != nil || settleErr != nil {
 		return errors.Join(e, settleErr)
 	}
-	if e = r.closeWork(ctx); e != nil {
+	if e = r.closeWork(ctx, true); e != nil {
 		return e
 	}
 	r.mu.Lock()
@@ -1294,7 +1296,7 @@ func (r *Runner) Close(ctx context.Context) error {
 		// A durable terminal settlement may be restored after its member has
 		// retired. Do not settle that absent actor again or rewrite the
 		// business receipt. The original continuation owner still closes work.
-		e = r.closeWork(ctx)
+		e = r.closeWork(ctx, false)
 	} else if retain {
 		r.controlMu.Lock()
 		e = r.joinPreparation(ctx)

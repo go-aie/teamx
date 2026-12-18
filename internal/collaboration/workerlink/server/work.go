@@ -93,7 +93,11 @@ func (p *Proxy) Run(ctx context.Context, device string, job link.Job, handle Han
 		select {
 		case e := <-op.done:
 			if e.Failure != "" {
-				return e.Result, errors.New(e.Failure)
+				code := link.FailureCode(e.Failure)
+				if code == "" {
+					code = "worker_turn_failed"
+				}
+				return e.Result, errors.New(code)
 			}
 			return e.Result, nil
 		case <-use.Done():
@@ -216,7 +220,7 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 	switch e.Kind {
 	case "claim":
 		reply.Job = &op.job
-	case "observe", "source", "upload", "proof", "cli":
+	case "observe", "source", "upload", "page", "proof", "cli":
 		digest := link.Digest(e)
 		if old, ok := op.receipts[e.ID]; ok {
 			if old.digest != digest {
@@ -242,7 +246,11 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 		w.WriteHeader(400)
 		return
 	}
-	if e.Kind == "source" && reply.Source != nil && reply.Failure == "" {
+	if e.Kind == "source" {
+		if reply.Failure != "" || reply.Source == nil {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		if r.Header.Get("Accept") != link.ArchiveType {
 			w.WriteHeader(http.StatusNotAcceptable)
 			return

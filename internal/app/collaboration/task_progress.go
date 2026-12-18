@@ -137,7 +137,13 @@ type DispatchDecision struct {
 	Code       string          `json:"code"`
 	ObservedAt time.Time       `json:"observed_at"`
 }
+type TurnFailure struct {
+	Turn         uint64
+	WorkID, Code string
+}
+
 type ProgressInput struct {
+	TurnFailures                     map[identity.MemberIdentity]TurnFailure
 	DispatchDisabled                 bool
 	DispatchError                    string
 	Definition                       Definition
@@ -512,8 +518,14 @@ func ProjectProgress(in ProgressInput) Progress {
 				next("worker", "continue_execution")
 				if p.RuntimeState == "idle" && e.Waiting == "" || e.Phase == "needs_attention" {
 					p.Stage = "needs_check"
-					next("lead", "inspect_progress")
-					add("no_usable_delivery", "needs_attention", "lead")
+					failure := in.TurnFailures[selected.Worker]
+					if p.RuntimeState == "idle" && failure.Code != "" && failure.Turn == e.Turn && failure.WorkID == e.WorkID {
+						next("operator", "inspect_progress")
+						add(failure.Code, "needs_attention", "operator")
+					} else {
+						next("lead", "inspect_progress")
+						add("no_usable_delivery", "needs_attention", "lead")
+					}
 				}
 			default:
 				add("execution_blocked", "blocks_execution", "operator")

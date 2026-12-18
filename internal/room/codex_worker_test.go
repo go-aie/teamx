@@ -13,22 +13,34 @@ import (
 
 func TestCodexFormalPage(t *testing.T) {
 	h, s := newUnifiedReaderFixture(t, historyRoom(2, "重复🙂\n"), 10*time.Second)
-	p, err := s.prepareWorkerPage(h.ctx)
+	abandoned := s.workerPage()
+	if abandoned.Confirm(h.ctx, abandoned.Call, "") == nil || s.confirmationError() != nil || h.list(t).Members[0].ReadThrough != 0 {
+		t.Fatal("startup without native input left a pending receipt or consumed input")
+	}
+	p := s.workerPage()
+	content, err := p.Read(h.ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(p.Body, "重复") != 2 || p.More {
+	if strings.Count(content.Body, "重复") != 2 || content.More {
 		t.Fatal("incomplete page")
 	}
-	for _, bad := range [][2]string{{"another", p.Body}, {p.Call, p.Body[:len(p.Body)-1]}} {
+	for _, bad := range [][2]string{{"another", content.Body}, {p.Call, content.Body[:len(content.Body)-1]}} {
 		if p.Confirm(h.ctx, bad[0], bad[1]) == nil || s.confirmationError() == nil || h.list(t).Members[0].ReadThrough != 0 {
 			t.Fatal("invalid receipt advanced cursor")
 		}
 	}
 	for range 2 {
-		if err = p.Confirm(h.ctx, p.Call, p.Body); err != nil || s.confirmationError() != nil || h.list(t).Members[0].ReadThrough != 2 {
+		if err = p.Confirm(h.ctx, p.Call, content.Body); err != nil || s.confirmationError() != nil || h.list(t).Members[0].ReadThrough != 2 {
 			t.Fatal("receipt did not settle", err)
 		}
+	}
+}
+
+func TestWorkerRejectsEmptyPageBeforeHandoff(t *testing.T) {
+	h, s := unifiedReaderFixture(t, 0)
+	if _, err := s.workerPage().Read(h.ctx); err == nil || s.confirmationError() != nil {
+		t.Fatal("empty page left a pending receipt", err, s.confirmationError())
 	}
 }
 
@@ -146,9 +158,10 @@ func consumeWorkerPage(ctx context.Context, s *service, id MemberIdentity) (stri
 	if err != nil {
 		return "", err
 	}
-	page, err := input.prepareWorkerPage(ctx)
+	page := input.workerPage()
+	content, err := page.Read(ctx)
 	if err != nil {
 		return "", err
 	}
-	return page.Body, page.Confirm(ctx, page.Call, page.Body)
+	return content.Body, page.Confirm(ctx, page.Call, content.Body)
 }

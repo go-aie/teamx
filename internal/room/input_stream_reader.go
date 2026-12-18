@@ -157,6 +157,9 @@ func (s *inputSession) readPage(ctx context.Context, q inputstream.ReadRequest, 
 	if err != nil {
 		return fail(err)
 	}
+	if a.Phase == "stopped_unconfirmed" {
+		return fail(inputstream.ErrBlocked)
+	}
 	if a.Phase == "failed_before_output" {
 		return fail(fmt.Errorf("%w: %s", inputstream.ErrBlocked, a.Failure))
 	}

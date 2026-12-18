@@ -137,12 +137,18 @@ type PreparedTurn struct {
 	Close    func()
 }
 
-// RoomPage carries a private, single-turn receipt. Only a backend which has
-// independently read the native record may call Confirm.
+// Read hands off formal input. Call it once, immediately before sending
+// to the prepared native session. Only independent native evidence permits
+// Confirm. A failed Read or missing proof never authorizes work.
 type RoomPage struct {
-	Call, Body string
-	More       bool
-	Confirm    func(context.Context, string, string) error
+	Call    string
+	Read    func(context.Context) (PageContent, error)
+	Confirm func(context.Context, string, string) error
+}
+
+type PageContent struct {
+	Body string
+	More bool
 }
 
 type PageComponent interface {

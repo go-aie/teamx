@@ -195,7 +195,7 @@ func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, p
 	var before codeapi.Changes
 	job := link.Job{Resume: c.state.Started, ID: rand.Text(), Assignment: c.state.Assignment, Binding: c.state.Binding, Instructions: c.l.Instructions, Prompt: p}
 	if page != nil {
-		job.Call, job.Body, job.More = page.Call, page.Body, page.More
+		job.Call = page.Call
 	}
 	changes, err := c.run.WithWorkspace(ctx, func(_ context.Context, q codeapi.PrepareRequest, v codeapi.Changes) error {
 		before = v
@@ -249,6 +249,12 @@ func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, p
 	}
 	if s := c.proxy.Status(); !s.Pending(job.ID) {
 		c.state.Operation = ""
+		// Run has joined every operation handler. Only a settled job that
+		// never asked for this page can safely reuse the input continuation.
+		// A missing proof, Started=false or a diagnostic alone proves nothing.
+		if err != nil && page != nil && !t.requested && s.Completed(job.ID, job.Assignment) && ctx.Err() == nil {
+			err = &inputNotSent{err}
+		}
 		err = errors.Join(err, c.save())
 	}
 	if !t.confirmed && err == nil {
@@ -273,15 +279,15 @@ func (c *remoteComponent) uploadPath() string {
 
 type remoteTurn struct {
 	*remoteComponent
-	base             link.Snapshot
-	parent, manifest string
-	page             *agent.RoomPage
-	confirmed        bool
-	upload           *link.Delta
-	applied          string
-	checked          string
-	observed         string
-	revision         uint64
+	base                       link.Snapshot
+	parent, manifest           string
+	page                       *agent.RoomPage
+	requested, more, confirmed bool
+	upload                     *link.Delta
+	applied                    string
+	checked                    string
+	observed                   string
+	revision                   uint64
 }
 
 func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, err error) {
@@ -295,15 +301,29 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 	case "source":
 		v.Source = &t.base
 		return v, nil
+	case "page":
+		// Retransmissions with the same event ID reuse the operation receipt.
+		if t.page == nil || t.requested || e.Call != t.page.Call {
+			return v, ErrIdentity
+		}
+		t.requested = true
+		content, err := t.page.Read(ctx)
+		if err != nil {
+			t.page = nil // A rejected read cannot accept a later proof.
+			return v, err
+		}
+		t.more = content.More
+		v.Page = &content
+		return v, nil
 	case "proof":
-		if t.page == nil || t.confirmed {
+		if t.page == nil || !t.requested || t.confirmed || e.Call != t.page.Call {
 			return v, ErrIdentity
 		}
 		err = t.page.Confirm(ctx, e.Call, e.Body)
 		t.confirmed = err == nil
 		return v, err
 	}
-	if !t.confirmed || t.page != nil && t.page.More {
+	if !t.confirmed || t.more {
 		return v, ErrIdentity
 	}
 	switch e.Kind {

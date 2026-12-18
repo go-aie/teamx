@@ -167,7 +167,7 @@ func (s *service) newMember(id MemberIdentity, runner RunnerConfig, restored *Ag
 	member := &MemberAgent{CapabilityReady: func() bool { return s.computerReady(id) && s.collaborationAdmitted(id) }, AdditionalWorkReady: func() bool { return s.additionalWorkReady(id) }, ObserveTurnFinished: func(id MemberIdentity, b turnExecution, t TurnRecord, ok bool) {
 		s.calendarTurnFinished(id, b, t, ok)
 		if run := s.collaborationWorker(id); run != nil {
-			run.TurnFinished(t.Number, t.WorkID)
+			run.TurnFinished(t.Number, t.WorkID, t.inputRetryPending(s.store.continuationStatus(id)))
 		}
 	}, ExecutionBinding: func(turn uint64) (turnExecution, error) { return s.executionBindingForTurn(id, turn) }, ObserveEnabled: func() bool { return s.updates.observesRoom(s.info) }, Observe: func() { s.invalidate("members", id); s.invalidate("activity", id) }, ModelGate: gate, Options: opts, Store: s.store, Room: s.room, Restored: restored,
 		Inbox:   func(ctx context.Context) (InboxStatus, error) { return s.memberInboxStatus(ctx, id) },
@@ -190,7 +190,7 @@ func (s *service) newMember(id MemberIdentity, runner RunnerConfig, restored *Ag
 				// Assignment ownership and original input gates still precede enable.
 				if s.collaborationRun != nil && recovered.backendResume && recovered.state != nil && recovered.state.Turn != nil {
 					turn := recovered.state.Turn
-					member.ResumeContinuation = turn.WorkID != "" && (turn.EndKind == "cancelled" || turn.EndKind == "max_tokens" || turn.EndKind == "max_turn_requests")
+					member.ResumeContinuation = turn.WorkID != "" && (turn.EndKind == "cancelled" || turn.canContinueSession())
 				}
 			}
 		}

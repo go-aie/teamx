@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/builtin/agents/codex"
 	"github.com/go-aie/teamx/internal/agent/dsh"
+	"github.com/go-aie/teamx/internal/inputstream"
 	"github.com/mark3labs/mcp-go/mcp"
 )
 
@@ -75,44 +75,69 @@ func boundCLI(l agent.Launch, syncDelivery func(*collaborationExecutionRequest) 
 	}
 }
 
-func (s *inputSession) prepareWorkerPage(ctx context.Context) (*agent.RoomPage, error) {
+// Preparing the workspace or starting the backend may fail. Until Read
+// there is no input attempt to settle and the original message stays unread.
+func (s *inputSession) workerPage() *agent.RoomPage {
 	call := rand.Text()
-	result, _, release, err := s.readStream(ctx, call, []byte(fmt.Sprintf(`{"stream_ref":%q}`, roomStreamRef(s.storage.id))))
+	var sent string
+	var digest string
+	return &agent.RoomPage{Call: call, Read: func(ctx context.Context) (agent.PageContent, error) {
+		if sent != "" {
+			return agent.PageContent{}, ErrIdentity
+		}
+		content, err := s.readWorkerPage(ctx, call)
+		if err != nil {
+			return agent.PageContent{}, err
+		}
+		digest, err = inputBodyDigest([]byte(content.Body))
+		if err != nil {
+			return agent.PageContent{}, err
+		}
+		sent = content.Body
+		return content, nil
+	}, Confirm: func(ctx context.Context, id, body string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if id != call || sent == "" || body != sent {
+			return ErrIdentity
+		}
+		return s.receiveGroupBodies(ctx, call, []string{digest})
+	}}
+}
+
+func (s *inputSession) readWorkerPage(ctx context.Context, call string) (agent.PageContent, error) {
+	// Reject unsupported content while Abort can still release the reservation.
+	render := func(a inputstream.ReadAttempt, page inputPageContent) (json.RawMessage, error) {
+		if !page.room || len(page.roomEntries) == 0 {
+			return nil, &inputSourceUnavailable{Reason: "incomplete formal Room page"}
+		}
+		for _, entry := range page.roomEntries {
+			if len(entry.Attachments) > 0 {
+				return nil, &inputSourceUnavailable{Reason: "Codex worker requires text-only Room input"}
+			}
+		}
+		return s.renderInputPage(a, page)
+	}
+	q := inputstream.StreamReadRequest{Stream: roomStreamRef(s.storage.id)}
+	result, _, release, err := s.readBoundStream(ctx, call, q, render)
 	if release != nil {
 		defer release()
 	}
 	if err != nil {
-		return nil, err
+		return agent.PageContent{}, err
 	}
 	if result == nil || result.IsError || len(result.Content) != 1 {
-		return nil, errors.New("formal Room page unavailable or over budget")
+		return agent.PageContent{}, errors.New("formal Room page unavailable or over budget")
 	}
 	text, ok := result.Content[0].(mcp.TextContent)
 	var page struct {
-		Entries   []inputRoomBody
 		Remaining int `json:"remaining_entries"`
 	}
-	if !ok || json.Unmarshal([]byte(text.Text), &page) != nil || len(page.Entries) == 0 {
-		return nil, errors.New("incomplete formal Room page")
+	if !ok || json.Unmarshal([]byte(text.Text), &page) != nil {
+		return agent.PageContent{}, ErrInvalid
 	}
-	for _, entry := range page.Entries {
-		if len(entry.Attachments) > 0 {
-			return nil, errors.New("Codex worker requires text-only Room input")
-		}
-	}
-	digest, err := inputBodyDigest([]byte(text.Text))
-	if err != nil {
-		return nil, err
-	}
-	return &agent.RoomPage{Call: call, Body: text.Text, More: page.Remaining > 0, Confirm: func(ctx context.Context, id, body string) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if id != call || body != text.Text {
-			return ErrIdentity
-		}
-		return s.receiveGroupBodies(ctx, call, []string{digest})
-	}}, nil
+	return agent.PageContent{Body: text.Text, More: page.Remaining > 0}, nil
 }
 
 func (m *roomManager) offersCodex() bool {

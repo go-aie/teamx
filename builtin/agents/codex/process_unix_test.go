@@ -132,8 +132,8 @@ func TestPauseAfterPageConfirmation(t *testing.T) {
 			dir := t.TempDir()
 			w := worker{dir: dir, writer: persistence.NewWriter(persistence.DefaultOperations())}
 			w.v = state{Thread: "original", Runtime: hashText("binary"), HostDigest: hashText("host"), Version: "0.179.0", Model: Model, ConfigDigest: hashText(config), Assignment: "assignment", Binding: agent.ExecutionBinding{Generation: filepath.Base(dir)}, Active: true}
-			page := &agent.RoomPage{Call: "call", Body: "answer", More: tc.more, Confirm: func(context.Context, string, string) error { return tc.rejection }}
-			if err := w.confirmPage(t.Context(), native, "receive", page); err != tc.rejection {
+			page := &agent.RoomPage{Call: "call", Confirm: func(context.Context, string, string) error { return tc.rejection }}
+			if err := w.confirmPage(t.Context(), native, "receive", page, agent.PageContent{Body: "answer", More: tc.more}); err != tc.rejection {
 				t.Fatal(err)
 			}
 			// Same checkpoint as RunPage after the receive process has exited.
@@ -323,6 +323,15 @@ func TestAwaitingFirstPage(t *testing.T) {
 		w = c.(*worker)
 		if _, err = w.RunPrompt(t.Context(), nil); err != errProof {
 			t.Fatal("work before page confirmation", err)
+		}
+		if !resume {
+			page := &agent.RoomPage{Call: "original", Read: func(context.Context) (agent.PageContent, error) {
+				t.Fatal("failed app-server startup requested input")
+				return agent.PageContent{}, errProof
+			}, Confirm: func(context.Context, string, string) error { return errProof }}
+			if _, err = w.RunPage(t.Context(), nil, page); err == nil || !w.v.AwaitingPage || w.v.Active {
+				t.Fatal("startup failure did not settle", err)
+			}
 		}
 		if err = w.Close(t.Context()); err != nil {
 			t.Fatal(err)

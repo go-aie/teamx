@@ -78,3 +78,23 @@ func (r *Repository) SettleOwned(e Execution, id, proof string) error {
 	}
 	return r.stop("page_settled")
 }
+
+// SealStoppedRoom retires only the identified handoff after the assignment
+// has stopped. Preserve its missing receipt for Barrier and reject late proof.
+func (r *Repository) SealStoppedRoom(e Execution, id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, i, err := r.attempt(e, id)
+	if err != nil {
+		return err
+	}
+	a := &s.Attempts[i]
+	if s.Closed && a.Phase == "stopped_unconfirmed" {
+		return nil
+	}
+	if a.Kind != "room" || a.Phase != "awaiting_confirmation" || !a.ReceiptRequired || a.Received {
+		return ErrBusy
+	}
+	a.Phase = "stopped_unconfirmed"
+	return r.seal(s, id)
+}

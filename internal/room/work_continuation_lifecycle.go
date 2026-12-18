@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/go-aie/actorx"
@@ -237,6 +238,10 @@ func overlayContinuationProtection(f *inputstream.ReleaseSet, v workContinuation
 // settlement outside Store.mu and the input owner rechecks the exact identity
 // and native delivery barrier before releasing any continuation protection.
 func (s *Store) stopContinuation(ctx context.Context, id MemberIdentity, stop *userStop, settled func() error) error {
+	return s.finishStoppedWork(ctx, id, stop, settled, false)
+}
+
+func (s *Store) finishStoppedWork(ctx context.Context, id MemberIdentity, stop *userStop, settled func() error, retire bool) error {
 	p := s.continuationInputHandle(id)
 	if p == nil || stop == nil || stop.WorkID == "" || settled == nil {
 		return ErrIdentity
@@ -245,7 +250,7 @@ func (s *Store) stopContinuation(ctx context.Context, id MemberIdentity, stop *u
 		return err
 	}
 	pending, err := inputOwnerValue(ctx, p, "work_context", func(context.Context) ([]inputstream.ReadAttempt, error) {
-		drain, err := p.stopContinuationOwned(stop, false)
+		drain, err := p.stopContinuationOwned(stop, false, retire)
 		if err != nil || !drain {
 			return nil, err
 		}
@@ -291,10 +296,10 @@ func (s *Store) stopContinuation(ctx context.Context, id MemberIdentity, stop *u
 			return err
 		}
 	}
-	return p.run(ctx, "work_context", func(context.Context) error { _, err := p.stopContinuationOwned(stop, true); return err })
+	return p.run(ctx, "work_context", func(context.Context) error { _, err := p.stopContinuationOwned(stop, true, retire); return err })
 }
 
-func (p *platformInputStorage) stopContinuationOwned(stop *userStop, drained bool) (bool, error) {
+func (p *platformInputStorage) stopContinuationOwned(stop *userStop, drained, retire bool) (bool, error) {
 	p.store.mu.Lock()
 	defer p.store.mu.Unlock()
 	if err := p.checkLocked(); err != nil {
@@ -337,6 +342,18 @@ func (p *platformInputStorage) stopContinuationOwned(stop *userStop, drained boo
 	if err != nil {
 		return false, err
 	}
+	// A collaboration stop must not use the Room exception to cancel a
+	// different input owner's pending release or delivery.
+	if retire && hasExecution && !drained {
+		if state.SharedIntent != nil {
+			return false, inputstream.ErrBusy
+		}
+		for _, page := range state.Attempts {
+			if page.Kind != "room" && page.Phase != "settled" && page.Phase != "failed_before_output" {
+				return false, inputstream.ErrBusy
+			}
+		}
+	}
 	if state.SharedIntent != nil {
 		if !drained {
 			return true, nil
@@ -364,16 +381,57 @@ func (p *platformInputStorage) stopContinuationOwned(stop *userStop, drained boo
 	}
 
 	if hasExecution {
-		if err := p.repository.Barrier(v.CurrentExecution); err != nil {
-			return false, p.result(err)
+		err := p.repository.Seal(v.CurrentExecution)
+		if retire && errors.Is(err, inputstream.ErrBusy) && a.Turn != nil && a.Turn.Status == "failed" && a.Turn.WorkID == v.WorkID && workExecution(a.Turn) == v.CurrentExecution {
+			err = p.retireRoomInputLocked(state)
 		}
-		if err := p.repository.Seal(v.CurrentExecution); err != nil {
+		if err != nil {
 			return false, p.result(err)
 		}
 	}
 	v.Closure = &workContinuationClosure{Execution: v.CurrentExecution, EndKind: "user_stop", StopRevision: stop.ExpectedRevision}
 	v.Pages = nil
 	return false, p.saveContinuationLocked(v)
+}
+
+// Only a terminal assignment stop can relinquish a Room page without
+// claiming it was delivered. A pending device operation still fences stop.
+func (p *platformInputStorage) retireRoomInputLocked(state inputstream.CoordinatorState) error {
+	e := state.Execution
+	if !validSessionGeneration(e.Generation) {
+		return inputstream.ErrBusy
+	}
+	dir := filepath.Join(p.store.dir, "agents", p.id.MembershipID)
+	ref, exists, err := readSessionReference(filepath.Join(dir, "session.json"), p.id)
+	if err != nil {
+		return err
+	}
+	if !exists || ref.Pending || ref.Directory != e.Generation {
+		return ErrIdentity
+	}
+	if err := checkSessionGenerationSettled(filepath.Join(dir, e.Generation)); err != nil {
+		return err
+	}
+	for _, page := range state.Attempts {
+		if page.Kind != "room" || page.Phase != "awaiting_confirmation" && page.Phase != "stopped_unconfirmed" {
+			continue
+		}
+		if page.Stream != roomStreamRef(p.id) || page.Snapshot.Partition != roomPartitionRef(p.id.RoomIdentity) {
+			return ErrIdentity
+		}
+		room, err := p.store.loadRoom()
+		if err != nil {
+			return err
+		}
+		if proof, ok := room.ReadProofs[p.id.MembershipID]; ok && proof.Confirmation.ReadReceipt == page.Proof() {
+			if err := p.repository.SettleOwned(e, page.ID, page.Proof()); err != nil {
+				return err
+			}
+			return p.repository.Seal(e)
+		}
+		return p.repository.SealStoppedRoom(e, page.ID)
+	}
+	return inputstream.ErrBusy
 }
 
 // Use the existing owned Session close and retain member work ownership until

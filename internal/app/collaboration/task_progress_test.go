@@ -212,6 +212,16 @@ func TestTaskProgressCompletionAndSafety(t *testing.T) {
 		{"dual ownership", func(in *ProgressInput) { in.Assignments[0].Phase = "prepared" }, "unknown", "identity_conflict"},
 		{"wrong membership", func(in *ProgressInput) { in.Executions[1].Assignment.Worker.MembershipID = "replaced" }, "unknown", "identity_conflict"},
 		{"idle without delivery", func(in *ProgressInput) { in.Executions[1].Delivery = nil; in.Executions[1].Phase = "running" }, "needs_check", "no_usable_delivery"},
+		{"failed worker turn", func(in *ProgressInput) {
+			e := &in.Executions[1]
+			e.Delivery, e.Phase, e.Turn, e.WorkID = nil, "needs_attention", 1, "work"
+			in.TurnFailures = map[identity.MemberIdentity]TurnFailure{e.Assignment.Worker: {1, "work", "worker_snapshot_invalid"}}
+		}, "needs_check", "worker_snapshot_invalid"},
+		{"previous worker turn", func(in *ProgressInput) {
+			e := &in.Executions[1]
+			e.Delivery, e.Phase, e.Turn, e.WorkID = nil, "needs_attention", 2, "work"
+			in.TurnFailures = map[identity.MemberIdentity]TurnFailure{e.Assignment.Worker: {1, "work", "worker_snapshot_invalid"}}
+		}, "needs_check", "no_usable_delivery"},
 		{"queued", func(in *ProgressInput) {
 			in.Executions[1].Delivery = nil
 			in.Executions[1].Phase = "running"

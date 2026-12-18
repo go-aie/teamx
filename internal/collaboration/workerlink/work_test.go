@@ -60,6 +60,18 @@ type sourceTransport func(*http.Request) (*http.Response, error)
 
 func (f sourceTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func TestSavedWorkerFailure(t *testing.T) {
+	for diagnostic, want := range map[string]string{
+		"worker_snapshot_invalid": "worker_snapshot_invalid",
+		"remote Codex turn failed; inspect original device and operation": "worker_turn_failed",
+		"worker_snapshot_invalid: private/path":                           "",
+	} {
+		if got := FailureCode("DSH member paused; inspect backend failure before continuing\n" + diagnostic + "\ninput_page_pending"); got != want {
+			t.Fatal(got)
+		}
+	}
+}
+
 func TestSourceRetry(t *testing.T) {
 	snap := Snapshot{Files: Manifest{}}
 	var data bytes.Buffer
@@ -71,7 +83,7 @@ func TestSourceRetry(t *testing.T) {
 		want    int
 		failure bool
 	}{
-		{"recover", 2, false}, {"exhaust", 3, true}, {"revoked", 2, true}, {"wrong digest", 1, true}, {"invalid archive", 1, true}, {"canceled", 1, true},
+		{"format rejected", 1, true}, {"recover", 2, false}, {"exhaust", 3, true}, {"revoked", 2, true}, {"wrong digest", 1, true}, {"invalid archive", 1, true}, {"canceled", 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -101,6 +113,10 @@ func TestSourceRetry(t *testing.T) {
 						if e.Operation != job.ID || id != e.ID || attempts > tc.want {
 							t.Fatal("unexpected retry", attempts)
 						}
+						if tc.name == "format rejected" {
+							w.WriteHeader(http.StatusNotAcceptable)
+							break
+						}
 						if tc.name == "revoked" && attempts == 2 {
 							w.WriteHeader(401)
 							break
@@ -121,6 +137,9 @@ func TestSourceRetry(t *testing.T) {
 						w.Write(data.Bytes())
 					case "finish":
 						finished++
+						if tc.name == "format rejected" && e.Failure != "worker_snapshot_format" {
+							t.Fatal(e.Failure)
+						}
 						if (e.Failure != "") != tc.failure {
 							t.Errorf("unexpected finish: %q", e.Failure)
 						}

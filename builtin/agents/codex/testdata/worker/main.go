@@ -44,7 +44,9 @@ func main() {
 	must(c.Close(ctx))
 	c, e = f.Open(ctx, l, true)
 	must(e)
-	page := &agent.RoomPage{Call: rand.Text(), Body: `{"entries":[{"text":"中文🙂 test"}]}`, Confirm: func(context.Context, string, string) error { confirmed = true; return nil }}
+	page := &agent.RoomPage{Call: rand.Text(), Read: func(context.Context) (agent.PageContent, error) {
+		return agent.PageContent{Body: `{"entries":[{"text":"中文🙂 test"}]}`}, nil
+	}, Confirm: func(context.Context, string, string) error { confirmed = true; return nil }}
 	_, e = c.(agent.PageComponent).RunPage(ctx, []agent.ContentBlock{{Type: "text", Text: "Call the collaboration tool with args [\"status\"]. Then write OK to marker in this directory."}}, page)
 	must(e)
 	must(c.Close(ctx))

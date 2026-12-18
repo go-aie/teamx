@@ -1070,7 +1070,7 @@ func (r *Runner) stopCode(ctx context.Context, closing bool, ids ...string) erro
 	if err = r.host.Settle(ctx); err != nil {
 		return err
 	}
-	if err = r.closeWork(ctx); err != nil {
+	if err = r.closeWork(ctx, true); err != nil {
 		return err
 	}
 	r.mu.Lock()

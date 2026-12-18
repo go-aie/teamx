@@ -7,9 +7,9 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
-func (r *Runner) closeWork(ctx context.Context) error {
+func (r *Runner) closeWork(ctx context.Context, stopping bool) error {
 	if r.host.CloseWork != nil {
-		return r.host.CloseWork(ctx)
+		return r.host.CloseWork(ctx, stopping)
 	}
 	return nil
 }
@@ -229,7 +229,7 @@ func (r *Runner) reconcile(ctx context.Context) error {
 		r.mu.Unlock()
 		err := r.host.Settle(ctx)
 		if err == nil {
-			err = r.closeWork(ctx)
+			err = r.closeWork(ctx, false)
 		}
 		r.mu.Lock()
 		if err != nil {
