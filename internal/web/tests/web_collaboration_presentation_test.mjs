@@ -203,6 +203,9 @@ test('retained Scion review and uncertain close explain maintenance and operator
  const pending=codeReceiptRows({completion:{request_id:'original-close',state:'pending',source_completed:false,merge_request_id:'original-merge'}}).flat().join(' ');
  assert.match(pending,/人工核对/);assert.match(pending,/不重放或解锁依赖/);
  assert.doesNotMatch(pending,/已确认来源完成/);
+ const acknowledged=codeReceiptRows({completion:{request_id:'original-close',state:'acknowledged',source_completed:false,merge_request_id:'original-merge'}}).flat().join(' ');
+ assert.match(acknowledged,/已收到关闭回执，等待核对来源/);
+ assert.doesNotMatch(acknowledged,/人工核对|已确认来源完成/);
 });
 
 test('automatic handoff read failures do not imply a lost grant',()=>{

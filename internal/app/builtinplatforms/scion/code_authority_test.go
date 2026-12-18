@@ -45,6 +45,7 @@ type codeAuthorityFixture struct {
 	writes, renews, issueReads int
 	renewArgs                  []string
 	landed, lose               bool
+	forbidPostCloseRead        bool
 	renewError, inspectError   error
 }
 
@@ -84,6 +85,9 @@ func (f *codeAuthorityFixture) run(_ context.Context, args ...string) ([]byte, e
 	var out any
 	switch args[3] + " " + args[4] {
 	case "review show":
+		if f.issue.State == "closed" && f.forbidPostCloseRead {
+			f.t.Fatal("post-close read in write turn")
+		}
 		state, result := "open", ""
 		if f.landed {
 			state, result = "landed", f.q.Merge.Result.ID
@@ -262,12 +266,23 @@ func TestRetainedClaimCompletionReceiptSurvivesReconstruction(t *testing.T) {
 	f := codeAuthorityTest(t)
 	f.enter()
 	f.landed = true
-	o, err := f.a.Complete(t.Context(), f.q)
+	f.forbidPostCloseRead = true
+	start, err := taskapi.BeginCompletion(t.Context(), f.a, f.q)
+	if err != nil || !start.Acknowledged || start.Observation.RequestID != "" || f.writes != 1 {
+		t.Fatal(start, err, f.writes)
+	}
+	f.forbidPostCloseRead = false
+	copy := *f.a
+	f.a = &copy
+	f.a.execute = func(context.Context, ...string) ([]byte, error) { return nil, context.DeadlineExceeded }
+	if _, err := f.a.InspectCompletion(t.Context(), f.q); !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, taskapi.ErrOutcomeUnknown) {
+		t.Fatal("inspection timeout lost its classification", err)
+	}
+	f.a.execute = f.run
+	o, err := f.a.InspectCompletion(t.Context(), f.q)
 	if err != nil || o.RequestID != f.q.RequestID || o.Fact.State != taskapi.Completed || f.writes != 1 {
 		t.Fatal(o, err, f.writes)
 	}
-	copy := *f.a
-	f.a = &copy
 	for range 2 {
 		if _, err := f.a.Complete(t.Context(), f.q); err != nil {
 			t.Fatal(err)

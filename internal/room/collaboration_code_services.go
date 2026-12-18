@@ -246,6 +246,12 @@ func (b *collaborationCodeAuthority) InspectTransition(ctx context.Context, q ta
 	})
 }
 
+func (b *collaborationCodeAuthority) BeginCompletion(ctx context.Context, q taskapi.CompletionRequest) (taskapi.CompletionStart, error) {
+	return collaborationAuthorityCall(ctx, b.tasks, func(ctx context.Context, a taskapi.Authority) (taskapi.CompletionStart, error) {
+		return taskapi.BeginCompletion(ctx, a, q)
+	})
+}
+
 func (b *collaborationCodeAuthority) Complete(ctx context.Context, q taskapi.CompletionRequest) (taskapi.CompletionObservation, error) {
 	return collaborationAuthorityCall(ctx, b.tasks, func(ctx context.Context, a taskapi.Authority) (taskapi.CompletionObservation, error) {
 		return a.Complete(ctx, q)

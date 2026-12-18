@@ -11,6 +11,7 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/app/platformtools"
+	"github.com/go-aie/teamx/internal/codetiming"
 	"github.com/go-aie/teamx/internal/platform/scion"
 	scionsettings "github.com/go-aie/teamx/internal/platform/scion/settings"
 	"github.com/go-aie/teamx/internal/workspace"
@@ -132,7 +133,9 @@ func (a *TaskFacts) ReadScope(ctx context.Context, s taskapi.Scope) (taskapi.Obs
 	}
 	// The total bound includes the root. Even a one-task budget must report
 	// whether descendants were omitted; never silently call it complete.
+	started := time.Now()
 	root, err := a.native.Read(ctx, n)
+	codetiming.Record(ctx, "read", "scope_root", started, err)
 	if err != nil {
 		return taskapi.Observation{}, taskError(err)
 	}
@@ -140,7 +143,9 @@ func (a *TaskFacts) ReadScope(ctx context.Context, s taskapi.Scope) (taskapi.Obs
 	if limit == 0 {
 		limit = 1
 	}
+	started = time.Now()
 	page, err := a.native.Descendants(ctx, n, limit)
+	codetiming.Record(ctx, "read", "scope_descendants", started, err)
 	if err != nil {
 		return taskapi.Observation{}, taskError(err)
 	}

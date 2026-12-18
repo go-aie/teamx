@@ -161,6 +161,9 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 		if n.Action == "verify_delivery" {
 			return guide(n.Owner, n.OperationID, "The target input changed before handoff. Recheck affected checks against the current target and report a new ready_for_review conclusion on the same author candidate. Do not replay the original finish.")
 		}
+		if n.Owner == "service" && v.CodeCompletion != nil && v.CodeCompletion.State == "acknowledged" {
+			return guide(n.Owner, n.OperationID, "The service has the original close acknowledgement and will verify the task read-only. End the turn without polling or repeating the close.")
+		}
 		if n.Owner == "service" && v.CodeCompletion != nil && v.CodeCompletion.SourceCompleted {
 			return guide(n.Owner, n.OperationID, "Native completion is confirmed. The service must recheck the result and settle the original Session before archival. Do not repeat the close.")
 		}

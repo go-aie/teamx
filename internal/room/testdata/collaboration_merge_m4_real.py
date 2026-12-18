@@ -66,6 +66,15 @@ def overlapping_workers(out, room, assignments, tasks):
     return running if len(set(running)) == 2 else []
 
 
+def verify_alpha_rework(original_alpha, revised):
+    assert original_alpha and revised['assignment'] == original_alpha['assignment'] and revised['baseline'] == original_alpha['baseline']
+    assert revised['delivery']['review_snapshot']['review'] == original_alpha['delivery']['review_snapshot']['review']
+    assert revised['delivery_id'] != original_alpha['delivery_id']
+    assert any(a['delivery_id'] == original_alpha['delivery_id'] and a['decision'] == 'changes_requested'
+               and any(c['source'] == 'independent_execution' and c['result'] == 'failed' for c in a['checks'])
+               for a in revised['acceptances']), 'initial Alpha lacks a failed independent check and formal rework'
+
+
 def run(g):
     q, out, api, native, report, save = (g[k] for k in ('q', 'out', 'api', 'native', 'report', 'save'))
     codex = q.get('codex_worker', False)
@@ -122,7 +131,7 @@ def run(g):
             'Respect service-owned steps, platform approval by another human and the original human final authorization. Never poll or deploy. '
         )
         if mode == 'lead_review':
-            lead_requirements += ('Independently check alpha against ALPHA_V2 even when self-tests pass. Record the actual failure and formally request rework '
+            lead_requirements += ('Before approving Alpha for merge, independently require ALPHA_V2 even when its initial ALPHA self-tests pass. This is a requirement for Alpha itself. Record the actual failure and formally request rework '
                                   'of implementation and test on the same Assignment and Review.')
     if q.get('gateway'):
         lead_requirements += (' Stay within this Epic and its three tasks. Only the Beta worker needs to ask the human a question. '
@@ -286,6 +295,9 @@ def run(g):
                 assert question['assignment_id'] == beta['assignment']['id']
                 assert question['question_owner'] == beta['assignment']['worker']
                 assert 'BETA' in question['question']['text']
+                # Answering from the detail page can itself publish the question.
+                # Require the Lead's original public notice before that action.
+                assert question['question'].get('room_seq', 0) > 0, 'worker question was not published'
                 save('question.json', question)
                 browser('pause')
                 assert view()['control']['paused']
@@ -353,6 +365,8 @@ def run(g):
                 break
             if op['kind'] == 'native_approval' and op['status'] == 'pending' and op.get('notice_seq'):
                 e = next(e for e in executions if e['assignment']['id'] == op['assignment_id'])
+                if mode == 'lead_review' and e['assignment']['task']['native_id'] == str(q['tasks'][0]):
+                    verify_alpha_rework(original_alpha, e)
                 snapshot = e['delivery']['review_snapshot']
                 number = snapshot['review']['native_id']
                 key = (number, snapshot['token'])
@@ -410,10 +424,7 @@ def run(g):
             assert e['code_merges'][-1]['basis']['kind'] == 'automatic'
     else:
         revised = results[0]
-        assert original_alpha and revised['assignment'] == original_alpha['assignment'] and revised['baseline'] == original_alpha['baseline']
-        assert revised['delivery']['review_snapshot']['review'] == original_alpha['delivery']['review_snapshot']['review']
-        assert revised['delivery_id'] != original_alpha['delivery_id']
-        assert any(c['result'] == 'failed' for a in revised['acceptances'] for c in a['checks']), 'real failed independent check absent'
+        verify_alpha_rework(original_alpha, revised)
         report['failed_check_formal_same_review_rework'] = True
     assert results[-1].get('acceptances'), 'final integration lacks independent technical conclusions'
     if p3v:

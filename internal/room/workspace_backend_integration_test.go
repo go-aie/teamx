@@ -14,6 +14,15 @@ import (
 func TestWorkspaceOpaqueRepositoryAndLocalRevisit(t *testing.T) {
 	parallelFixtureTest(t)
 	f, r, _ := backendWorkspaceFixture(t)
+	f.config.Collaboration = &managedCollaboration{Device: "remote"}
+	f.config.Members[0].Runner.Kind = "codex"
+	f.config.Members[1].Runner.Kind = "dsh"
+	checkIgnores := func() {
+		t.Helper()
+		if len(r.ignorePaths[f.member(0)]) != 0 || !reflect.DeepEqual(r.ignorePaths[f.member(1)], []string{".bashrc"}) {
+			t.Fatal("sandbox mount exclusions must only reach the local member", r.ignorePaths)
+		}
+	}
 	before, _ := json.Marshal(f.config)
 	prepared, err := f.ensure(true)
 	if err != nil || prepared.ToolEnv["PUBLIC_REFERENCE"] != "reference" || prepared.Instructions != "backend instructions" {
@@ -22,6 +31,8 @@ func TestWorkspaceOpaqueRepositoryAndLocalRevisit(t *testing.T) {
 	if r.clones != len(f.config.Members) || r.configured != len(f.config.Members) {
 		t.Fatal("members were not independently prepared", r)
 	}
+	checkIgnores()
+	clear(r.ignorePaths)
 	file := filepath.Join(f.member(0), "task-state")
 	if err := os.WriteFile(file, []byte("member work"), 0600); err != nil {
 		t.Fatal(err)
@@ -32,6 +43,7 @@ func TestWorkspaceOpaqueRepositoryAndLocalRevisit(t *testing.T) {
 	if r.clones != len(f.config.Members) {
 		t.Fatal("revisit cloned again")
 	}
+	checkIgnores()
 	data, err := os.ReadFile(file)
 	if err != nil || string(data) != "member work" {
 		t.Fatal("revisit altered member files", err)

@@ -96,7 +96,9 @@ func (e Execution) savedCodeOperation() *CodeNext {
 	}
 	if e.Version == reviewedExecutionVersion && e.FinishReceipts[id].Basis.Actor == "service" {
 		reason := "completion_planned"
-		if c.State == "applied" {
+		if c.State == "acknowledged" {
+			reason = "completion_inspection_pending"
+		} else if c.State == "applied" {
 			reason = "settlement_pending"
 		}
 		return &CodeNext{Owner: "service", Action: "reviewed_finish", OperationID: id, Reasons: []string{reason}}

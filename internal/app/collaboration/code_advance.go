@@ -28,6 +28,7 @@ func (e Execution) codeActionID(parts ...string) string {
 func (e Execution) CodeAdvancedSince(before Execution) bool {
 	return before.Phase != e.Phase || before.FinishID != e.FinishID ||
 		len(before.CodeMerges) != len(e.CodeMerges) ||
+		e.CodeCompletion != nil && (before.CodeCompletion == nil || before.CodeCompletion.State != e.CodeCompletion.State) ||
 		before.HasActiveDeliverySubmission() && before.Revision != e.Revision
 }
 
@@ -76,6 +77,14 @@ func (e Execution) CodeStage() string {
 			return "review"
 		}
 		return "publish"
+	}
+	if c := e.CodeCompletion; c != nil {
+		switch c.State {
+		case "acknowledged":
+			return "inspect_completion"
+		case "applied":
+			return "settle_result"
+		}
 	}
 	if e.appliedMerge() != nil {
 		return "finish"
@@ -242,7 +251,7 @@ func (r *Runner) AdvanceCode(ctx context.Context) error {
 			return attention()
 		}
 		var noticeErr error
-		if saved.Action == "automatic_finish" && e.FinishReceipts[saved.OperationID].FailureStage != "" {
+		if stage := e.FinishReceipts[saved.OperationID].FailureStage; saved.Action == "automatic_finish" && stage != "" && stage != "completion_inspection" {
 			noticeErr = attention()
 		}
 		return errors.Join(noticeErr, r.advanceAutomaticAction(ctx, saved.Action, saved.OperationID))

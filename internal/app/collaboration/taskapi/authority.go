@@ -38,6 +38,27 @@ type Authority interface {
 	InspectCompletion(context.Context, CompletionRequest) (CompletionObservation, error)
 }
 
+// CompletionStart lets a scheduled caller yield after a durable acknowledgement.
+// Acknowledged alone never proves the task lifecycle. Only InspectCompletion
+// may produce the missing observation, using the same request.
+type CompletionStart struct {
+	Acknowledged bool
+	Observation  CompletionObservation
+}
+
+type CompletionStarter interface {
+	BeginCompletion(context.Context, CompletionRequest) (CompletionStart, error)
+}
+
+// Authorities with an atomic completion proof retain their synchronous path.
+func BeginCompletion(ctx context.Context, a Authority, q CompletionRequest) (CompletionStart, error) {
+	if starter, ok := a.(CompletionStarter); ok {
+		return starter.BeginCompletion(ctx, q)
+	}
+	o, err := a.Complete(ctx, q)
+	return CompletionStart{Observation: o}, err
+}
+
 type AuthorityAction string
 
 const (

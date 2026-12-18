@@ -156,7 +156,34 @@ func codeExecutionFailure(stage string, err error) *codeapi.OperationError {
 	}
 	return &codeapi.OperationError{Failure: codeapi.Failure{Stage: stage, Reason: reason}, Cause: cause}
 }
+
+// The context is local to one public Review call. Keep its private evidence
+// through the native fence and confirmation, never through a later recovery.
+type reviewVerificationKey struct{}
+
+func reviewCall(ctx context.Context) context.Context {
+	return context.WithValue(ctx, reviewVerificationKey{}, &operationVerification{})
+}
+
+func (a *scionReviews) branches(ctx context.Context, source *codeapi.BranchHead) (map[string]string, error) {
+	var list nativeBranchList
+	if err := a.read(ctx, &list, "branch", "ls"); err != nil {
+		return nil, err
+	}
+	tips, err := list.tips(a.binding.Scope)
+	if err != nil {
+		return nil, err
+	}
+	if source != nil && tips[source.Branch.Name] != source.Version.ID {
+		return nil, codeapi.ErrConflict
+	}
+	return tips, nil
+}
+
 func (a *scionReviews) Read(ctx context.Context, ref codeapi.ReviewRef) (codeapi.ReviewObservation, error) {
+	return a.readReview(reviewCall(ctx), ref, nil)
+}
+func (a *scionReviews) readReview(ctx context.Context, ref codeapi.ReviewRef, source *codeapi.BranchHead) (codeapi.ReviewObservation, error) {
 	if ref != a.ref(ref.NativeID) || !reviewNumber(ref.NativeID) {
 		return codeapi.ReviewObservation{}, codeapi.ErrInvalid
 	}
@@ -167,26 +194,11 @@ func (a *scionReviews) Read(ctx context.Context, ref codeapi.ReviewRef) (codeapi
 	if v.Schema != "scion.cli.review/v1" || v.Repo != a.binding.Scope || strconv.FormatInt(v.Number, 10) != ref.NativeID || v.Revision <= 0 || !scionCodeID(v.Head) || !validBindingProject(v.Target) || (v.State != "open" && v.State != "closed" && v.State != "landed") {
 		return codeapi.ReviewObservation{}, codeapi.ErrConflict
 	}
-	var branches struct {
-		Schema, Repo string
-		Branches     *[]struct{ Name, Changeset string }
-		Truncated    bool
-	}
-	if err := a.read(ctx, &branches, "branch", "ls"); err != nil {
+	branches, err := a.branches(ctx, source)
+	if err != nil {
 		return codeapi.ReviewObservation{}, err
 	}
-	if branches.Schema != "scion.cli.branches/v1" || branches.Repo != a.binding.Scope || branches.Truncated || branches.Branches == nil {
-		return codeapi.ReviewObservation{}, codeapi.ErrConflict
-	}
-	target := ""
-	for _, branch := range *branches.Branches {
-		if branch.Name == v.Target {
-			if target != "" || !scionCodeID(branch.Changeset) {
-				return codeapi.ReviewObservation{}, codeapi.ErrConflict
-			}
-			target = branch.Changeset
-		}
-	}
+	target := branches[v.Target]
 	if target == "" {
 		return codeapi.ReviewObservation{}, codeapi.ErrConflict
 	}
@@ -212,49 +224,30 @@ func (a *scionReviews) Create(ctx context.Context, q codeapi.ReviewWrite) (codea
 	if !a.valid(q) || q.Existing != nil {
 		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrInvalid)
 	}
-	return a.write(ctx, q)
+	return a.write(reviewCall(ctx), q)
 }
 func (a *scionReviews) Update(ctx context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
 	if !a.valid(q) || q.Existing == nil {
 		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrInvalid)
 	}
-	current, err := a.Read(ctx, q.Existing.Review)
-	if err != nil {
-		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, err)
-	}
-	if !current.Snapshot.SameCandidate(*q.Existing) {
-		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
-	}
-	return a.write(ctx, q)
+	return a.write(reviewCall(ctx), q)
 }
 func (a *scionReviews) write(ctx context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
 	if a.fence == nil {
 		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrUnsupported)
 	}
-	// Validate the actual source pointer independently of model input and the
-	// durable host receipt. No publish occurs through this Review adapter.
-	var branches struct {
-		Schema, Repo string
-		Branches     *[]struct{ Name, Changeset string }
-		Truncated    bool
-	}
-	if err := a.read(codetiming.Purpose(ctx, "write_source"), &branches, "branch", "ls"); err != nil {
-		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, err)
-	}
-	if branches.Schema != "scion.cli.branches/v1" || branches.Repo != a.binding.Scope || branches.Truncated || branches.Branches == nil {
-		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
-	}
-	matches := 0
-	for _, b := range *branches.Branches {
-		if b.Name == q.Publication.Head.Branch.Name {
-			if b.Changeset != q.Publication.Head.Version.ID {
-				return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
-			}
-			matches++
+	// One complete branch list proves both tips at the same instant. Never
+	// reuse this observation across the write or the host admission checks.
+	if q.Existing != nil {
+		current, err := a.readReview(ctx, q.Existing.Review, &q.Publication.Head)
+		if err != nil {
+			return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, err)
 		}
-	}
-	if matches != 1 {
-		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
+		if !current.Snapshot.SameCandidate(*q.Existing) {
+			return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
+		}
+	} else if _, err := a.branches(codetiming.Purpose(ctx, "write_source"), &q.Publication.Head); err != nil {
+		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, err)
 	}
 	l, err := a.fence(ctx)
 	if err != nil {
@@ -276,15 +269,18 @@ func (a *scionReviews) write(ctx context.Context, q codeapi.ReviewWrite) (codeap
 		// A lost create response may hide a committed PR. Stay within the
 		// original call budget and never repeat the write.
 		if q.Existing == nil && ctx.Err() == nil && (failure.Reason == "unavailable" || failure.Reason == "outcome_unknown" || failure.Reason == "timeout") {
-			if snapshot, inspectErr := a.InspectWrite(ctx, q); inspectErr == nil {
+			if snapshot, inspectErr := a.inspectWrite(ctx, q); inspectErr == nil {
 				return snapshot, nil
 			}
 		}
 		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrOutcomeUnknown, failure)
 	}
-	return a.InspectWrite(ctx, q)
+	return a.inspectWrite(ctx, q)
 }
 func (a *scionReviews) InspectWrite(ctx context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
+	return a.inspectWrite(reviewCall(ctx), q)
+}
+func (a *scionReviews) inspectWrite(ctx context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
 	ctx = codetiming.Verification(ctx)
 	if !a.valid(q) {
 		return codeapi.ReviewSnapshot{}, codeapi.ErrInvalid
@@ -308,7 +304,7 @@ func (a *scionReviews) InspectWrite(ctx context.Context, q codeapi.ReviewWrite) 
 	if q.Existing != nil && ref != q.Existing.Review {
 		return codeapi.ReviewSnapshot{}, codeapi.ErrConflict
 	}
-	current, err := a.Read(codetiming.Purpose(ctx, "write_receipt"), ref)
+	current, err := a.readReview(codetiming.Purpose(ctx, "write_receipt"), ref, nil)
 	if err != nil {
 		return codeapi.ReviewSnapshot{}, err
 	}

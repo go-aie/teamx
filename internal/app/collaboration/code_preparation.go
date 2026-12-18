@@ -507,7 +507,7 @@ func (r *Runner) observedAuthorityLoss(o taskapi.AuthorityObservation) bool {
 func (r *Runner) maintainCode(ctx context.Context) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.maintenanceReady.Load() || r.record.Authority == nil || r.record.CodingEnded() || r.record.CodeCompletion != nil && (r.record.CodeCompletion.State == "pending" || r.record.CodeCompletion.State == "applied") {
+	if !r.maintenanceReady.Load() || r.record.Authority == nil || r.record.CodingEnded() || r.record.CodeCompletion != nil && (r.record.CodeCompletion.State == "pending" || r.record.CodeCompletion.State == "acknowledged" || r.record.CodeCompletion.State == "applied") {
 		return
 	}
 	if r.record.PendingID != "" {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"sync"
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
@@ -79,25 +80,33 @@ func (r *Runner) inspectCodeResult(ctx context.Context, e Execution) error {
 	if m == nil || !r.mergeMatches(*m) {
 		return codeapi.ErrConflict
 	}
-	observed, err := r.host.Code.Reviews.InspectMerge(ctx, m.Request)
+	// Both reads describe an already applied merge. Join the scope read even
+	// on failure so no account call outlives verification. Keep the branch
+	// observation and all dependency checks after both proofs.
+	scopeCtx, cancel := context.WithCancel(ctx)
+	var scope taskapi.Observation
+	var scopeErr error
+	var reads sync.WaitGroup
+	reads.Go(func() {
+		scope, scopeErr = r.facts.ReadScope(scopeCtx, taskapi.Scope{Root: r.definition.Root, Limit: MaxTasks})
+	})
+	observed, err := r.inspectAppliedMerge(ctx, *m)
+	if err != nil {
+		cancel()
+	}
+	reads.Wait()
+	cancel()
 	if err != nil {
 		return err
 	}
-	if !freshCode(observed.ObservedAt) {
-		return codeapi.ErrUnavailable
+	if scopeErr != nil {
+		return scopeErr
 	}
-	if err = r.checkMergeResult(ctx, *m, observed); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
-	}
-	if observed.State != codeapi.MergeApplied || observed.Result == nil || *observed.Result != *m.Receipt.Result || observed.TargetBefore != m.Receipt.TargetBefore {
-		return codeapi.ErrConflict
 	}
 	// The final task must account for every required leaf from the original
 	// task source. Parentage identifies containers, never creates a task graph.
-	scope, err := r.facts.ReadScope(ctx, taskapi.Scope{Root: r.definition.Root, Limit: MaxTasks})
-	if err != nil {
-		return err
-	}
 	if e.CodeCompletion != nil && e.CodeCompletion.State == "applied" {
 		completed := false
 		for _, fact := range scope.Tasks {
@@ -142,6 +151,23 @@ func (r *Runner) inspectCodeResult(ctx context.Context, e Execution) error {
 		return nil
 	}
 	return r.checkContainment(ctx, "当前目标", branch.Head.Version, deps, observed.Result)
+}
+
+func (r *Runner) inspectAppliedMerge(ctx context.Context, m CodeMerge) (codeapi.MergeResult, error) {
+	observed, err := r.host.Code.Reviews.InspectMerge(ctx, m.Request)
+	if err != nil {
+		return codeapi.MergeResult{}, err
+	}
+	if !freshCode(observed.ObservedAt) {
+		return codeapi.MergeResult{}, codeapi.ErrUnavailable
+	}
+	if err = r.checkMergeResult(ctx, m, observed); err != nil {
+		return codeapi.MergeResult{}, err
+	}
+	if observed.State != codeapi.MergeApplied || observed.Result == nil || *observed.Result != *m.Receipt.Result || observed.TargetBefore != m.Receipt.TargetBefore {
+		return codeapi.MergeResult{}, codeapi.ErrConflict
+	}
+	return observed, nil
 }
 
 func (r *Runner) acceptCodeResult(ctx context.Context, id, by string, revision uint64, a AcceptanceInput) error {

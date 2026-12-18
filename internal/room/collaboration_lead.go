@@ -99,8 +99,8 @@ func (m *roomManager) prepareCollaborationLead(req collaborationExecutionRequest
 	if !m.collaborationEpicReady(c, v) || c.Workspace == nil || c.Workspace.Repository == nil || c.Workspace.Binding == nil {
 		return v, ErrConflict
 	}
-	if err := m.config.hostTools.checkRepository(c.Workspace); err != nil {
-		return v, err
+	if !m.collaborationProviderAvailable(d.Root.Provider) {
+		return v, hostToolUnavailable("managed_repository")
 	}
 	if _, err := m.normalizeWorkspaceDirectories(c, *c.Workspace, true); err != nil {
 		return v, err

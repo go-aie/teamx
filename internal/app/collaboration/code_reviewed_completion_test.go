@@ -9,6 +9,23 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
+type stagedAuthority struct {
+	taskapi.Authority
+	readErr error
+}
+
+func (a *stagedAuthority) BeginCompletion(ctx context.Context, q taskapi.CompletionRequest) (taskapi.CompletionStart, error) {
+	_, err := a.Authority.Complete(ctx, q)
+	return taskapi.CompletionStart{Acknowledged: err == nil}, err
+}
+
+func (a *stagedAuthority) InspectCompletion(ctx context.Context, q taskapi.CompletionRequest) (taskapi.CompletionObservation, error) {
+	if a.readErr != nil {
+		return taskapi.CompletionObservation{}, a.readErr
+	}
+	return a.Authority.InspectCompletion(ctx, q)
+}
+
 func TestReviewedServiceCompletion(t *testing.T) {
 	for _, scenario := range []string{"strict", "final", "target-changed", "strict-cleanup", "final-cleanup"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -105,6 +122,28 @@ func TestReviewedServiceCompletion(t *testing.T) {
 				_, err = CompletedCodeDependencies(r.definition, child, scope, []Execution{e})
 				return err
 			}
+			staged := &stagedAuthority{Authority: r.host.Code.Authority}
+			r.host.Code.Authority = staged
+			for _, state := range []string{"acknowledged", "applied"} {
+				before := r.Snapshot()
+				if r.CodeStepBudget(before).Limit != 20*time.Second {
+					t.Fatal("missing full completion window", state)
+				}
+				if err := r.AdvanceCode(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				after := r.Snapshot()
+				if !after.CodeAdvancedSince(before) || after.FinishID != id || after.CodeCompletion.State != state || after.completionView().SourceCompleted != (state == "applied") || after.CanArchive() || after.BusinessCompleted() || !final && deps(after) == nil || c.writes.Load() != 1 {
+					t.Fatal("premature completion or missed wake", after.completionView())
+				}
+				if state == "acknowledged" && scenario == "strict" {
+					staged.readErr = context.DeadlineExceeded
+					if err := r.AdvanceCode(t.Context()); !errors.Is(err, context.DeadlineExceeded) || r.Snapshot().CodeCompletion.State != "acknowledged" || r.ReviewedServiceNext(r.Snapshot()) == nil {
+						t.Fatal("lost read-only retry", err)
+					}
+					staged.readErr = nil
+				}
+			}
 			if cleanup {
 				r.host.CloseWork = func(context.Context, bool) error { return taskapi.ErrUnavailable }
 				if err := r.AdvanceCode(t.Context()); !errors.Is(err, taskapi.ErrUnavailable) {
@@ -135,7 +174,7 @@ func TestReviewedServiceCompletion(t *testing.T) {
 			}
 			e = r.Snapshot()
 			f := e.FinishReceipts[id]
-			if len(e.Acceptances) != 3 || len(e.FinishReceipts) != 2 || v.writes.Load() != 1 || c.writes.Load() != 1 || cleanup && c.reads.Load() == 0 {
+			if len(e.Acceptances) != 3 || len(e.FinishReceipts) != 2 || v.writes.Load() != 1 || c.writes.Load() != 1 || (!cleanup && c.reads.Load() != 1 || cleanup && c.reads.Load() != 2) {
 				t.Fatal("unexpected report, receipt or native call count", len(e.Acceptances), len(e.FinishReceipts), v.writes.Load(), c.writes.Load(), c.reads.Load())
 			}
 			if !e.CanArchive() || !e.completedCodeBasis(r.definition) || e.ValidateFormat() != nil || e.validateCodePolicyFormat(r.definition) != nil {

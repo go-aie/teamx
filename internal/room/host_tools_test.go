@@ -34,8 +34,8 @@ func TestSharedHostToolsKeepPlatformImplementationsAndDenyRepositories(t *testin
 			t.Fatal("Scion missing in", mode)
 		}
 	}
-	personal, _ := deploymentHostTools("personal")
-	if personal.checkRepository(&workspaceConfig{Repository: &workspaceRepository{}}) != nil {
+	personal := &roomManager{}
+	if personal.checkWorkspaceRepository(&workspaceConfig{Repository: &workspaceRepository{}}) != nil {
 		t.Fatal("personal repository behavior changed")
 	}
 	m := &roomManager{config: serviceConfig{hostTools: policy}}

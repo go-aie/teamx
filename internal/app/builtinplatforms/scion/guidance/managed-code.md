@@ -64,8 +64,11 @@ Lead may use switch --detach FULL_OBJECT_ID.
 For JSON output use tools run {{ENTRY}} --json switch --detach FULL_OBJECT_ID;
 --json goes before switch, with no additional switch options. Confirm the exact
 version using tools run {{ENTRY}} rev-parse HEAD before running the real checks.
-Run checks from this copy's project root. Start with the project's test
-instructions and the author's reported commands after inspecting them. Keep
+Run checks from this copy's project root. Derive expected behavior from the
+task and applicable Epic requirements. Test it independently even when the
+author's tests pass. A known unmet requirement blocks acceptance: record the
+failed check and request_changes on the original delivery before merge. If
+requirements conflict and the intended outcome is unclear, ask for clarification. Keep
 imports and fixtures in place. Reuse the working invocation on the merge result,
 running it afresh and recording separate evidence for each version.
 Read collaboration acceptance --help: author-only subject uses stage=author,

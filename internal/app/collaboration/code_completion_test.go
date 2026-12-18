@@ -411,6 +411,30 @@ func TestCodeFinalAuthorizationFrozenAndScoped(t *testing.T) {
 	}
 }
 
+// A failed merge inspection must cancel and join the concurrent scope read
+// before a retry can begin or the account can be released.
+type blockedResultReads struct {
+	taskapi.TaskFacts
+	codeapi.Reviews
+	started, stopped chan struct{}
+}
+
+func (b *blockedResultReads) ReadScope(ctx context.Context, _ taskapi.Scope) (taskapi.Observation, error) {
+	close(b.started)
+	<-ctx.Done()
+	close(b.stopped)
+	return taskapi.Observation{}, ctx.Err()
+}
+
+func (b *blockedResultReads) InspectMerge(ctx context.Context, _ codeapi.MergeRequest) (codeapi.MergeResult, error) {
+	select {
+	case <-b.started:
+		return codeapi.MergeResult{}, codeapi.ErrOutcomeUnknown
+	case <-ctx.Done():
+		return codeapi.MergeResult{}, ctx.Err()
+	}
+}
+
 func TestCodeCompletionPreflightRetryAndExternalReopen(t *testing.T) {
 	h, v, a := completionFixture(t)
 	acceptResult(t, h)
@@ -423,6 +447,22 @@ func TestCodeCompletionPreflightRetryAndExternalReopen(t *testing.T) {
 		t.Fatal(f)
 	}
 	h.r.host.CheckRecovery = nil
+	reads := &blockedResultReads{started: make(chan struct{}), stopped: make(chan struct{})}
+	// Use a separate runner without background claim maintenance.
+	probe := &Runner{assignment: h.r.assignment, definition: h.r.definition, facts: reads, host: h.r.host}
+	services := *h.r.host.Code
+	services.Reviews = reads
+	probe.host.Code = &services
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := probe.inspectCodeResult(ctx, h.r.Snapshot()); !errors.Is(err, codeapi.ErrOutcomeUnknown) {
+		t.Fatal("lost merge error", err)
+	}
+	select {
+	case <-reads.stopped:
+	default:
+		t.Fatal("scope read outlived verification")
+	}
 	if err := finishResult(h); err != nil {
 		t.Fatal(err)
 	}

@@ -160,7 +160,13 @@ Scion 是独立 provider，不注册 GitLab MR、通知或内部动作适配器�
 
 当前连接页面通过服务端自动检测已有受管 profile，以实际 `whoami` 结果展示账号；PAT 登录调用固定 CLI，经 stdin 传入秘密，成功后返回非秘密 profile 引用和账号。登录始终创建新 profile，不原地覆盖已有凭据；操作会话仅保存在服务内存，取消和服务退出等待进程结清。登录/检测只允许操作者，不向 Agent 工具开放；失败的新 profile 清理，PAT 不进入公共响应或连接快照。
 
-连接验证和每次业务调用均使用隔离的原生 `whoami`；执行前将当前 origin 的凭据复制到本次私有目录，校验实际 subject 等于已绑定账号，同一副本供业务命令使用。源文件被替换不会让已接纳调用换号。PAT 路径不写回业务进程中的凭据更新；refresh-token 认证另行交付。
+连接验证和每次业务调用均使用隔离的原生 `whoami` 核对绑定账号。每条命令只取得当前 origin 的私有凭据副本，源文件替换不会改变已接纳命令的身份。PAT 路径不写回业务进程中的凭据更新，refresh-token 认证另行交付。
+
+多用户托管环境中，Room 为[每次仓库或 Review 操作](../internal/room/collaboration_code_services.go)单独绑定 Scion 适配器。在使用受管程序的隔离环境里，同一次调用内的程序路径、账号、配置及凭据副本摘要一致时，适配器[复用成功的版本和身份核验](../internal/app/builtinplatforms/scion/command.go)。每条业务命令仍检查平台绑定，使用独立的私有副本和沙箱，执行后单独结清。失败或取消的核验不复用。其他调用、成员工具和普通工作副本命令不共享核验结果。
+
+[Review 更新](../internal/app/builtinplatforms/scion/code_review.go)在写入前用同一份完整分支列表核对源分支和目标分支。协作层的预读、适配器写前检查和写后确认分别读取最新事实。核对未决请求会重新验证身份，只查询原操作。
+
+[Scion 托管合入](../internal/app/builtinplatforms/scion/code_merge.go)保留派工内的操作 ID，供 Lead 和协作回执引用。Hub 按仓库、平台主体和请求 ID 去重，多个派工可能共用同一主体。适配器在首次签发合入凭据前生成独立的原生请求 ID，随原请求保存在私有授权记录中。发送和恢复查询使用同一个原生 ID，并核对原 Review 和候选版本。旧记录缺少该字段时按原操作 ID 查询，结果未知时不重发。
 
 工具准备回调在现有 platform call 生命周期内、manager 锁之外执行。连接替换、重新验证、停用、成员变更、关房和退出复用原有取消与等待。Endpoint/Hub 与仓库 URL 的接收 origin 必须匹配当前连接；登录、配置、daemon、自更新由操作者维护。无凭据帮助仍要求成员显式绑定。配置与安装见 [Scion 工具说明](../tools/scion/README.zh.md)，实际验证及未验项见 [Scion 验证与待验项](scion.zh.md#验证与待验项)。
 

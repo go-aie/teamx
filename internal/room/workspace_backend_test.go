@@ -14,12 +14,13 @@ import (
 // This backend deliberately has no Git metadata and cannot execute commands.
 // It exercises the real common preparation flow with opaque repository state.
 type workspaceTestRepository struct {
-	t          *testing.T
-	checks     int
-	clones     int
-	configured int
-	failClone  bool
-	wrongClone bool
+	t           *testing.T
+	checks      int
+	clones      int
+	configured  int
+	ignorePaths map[string][]string
+	failClone   bool
+	wrongClone  bool
 }
 
 func (r *workspaceTestRepository) Check(_ context.Context, target string, initial bool) (bool, error) {
@@ -53,8 +54,11 @@ func (r *workspaceTestRepository) Clone(_ context.Context, _, target string, _ m
 	return os.WriteFile(filepath.Join(target, "repository-id"), []byte(identity), 0600)
 }
 
-func (r *workspaceTestRepository) Configure(_ context.Context, target string, _ bool, _ workspace.Access) error {
+func (r *workspaceTestRepository) Configure(_ context.Context, target string, _ bool, access workspace.Access) error {
 	r.configured++
+	if r.ignorePaths != nil {
+		r.ignorePaths[target] = access.RootIgnorePaths
+	}
 	if _, err := os.Stat(target + ".clone-pending"); !errors.Is(err, os.ErrNotExist) {
 		r.t.Fatal("unverified clone reached configuration", err)
 	}
@@ -63,8 +67,8 @@ func (r *workspaceTestRepository) Configure(_ context.Context, target string, _ 
 
 func backendWorkspaceFixture(t *testing.T) (*workspaceFixture, *workspaceTestRepository, *int) {
 	t.Helper()
-	f := newWorkspaceFixture(t)
-	r := &workspaceTestRepository{t: t}
+	f := newWorkspacePreflightFixture(t)
+	r := &workspaceTestRepository{t: t, ignorePaths: make(map[string][]string)}
 	f.p.run = func(context.Context, string, map[string]string, string, ...string) ([]byte, error) {
 		t.Fatal("common preparation executed a command directly")
 		return nil, ErrInvalid
@@ -76,7 +80,7 @@ func backendWorkspaceFixture(t *testing.T) (*workspaceFixture, *workspaceTestRep
 		if r.checks < len(f.config.Members) {
 			t.Fatal("platform accessed before all local targets were checked")
 		}
-		return workspace.Access{Env: map[string]string{"PUBLIC_REFERENCE": "reference"}, Instructions: "backend instructions"}, nil
+		return workspace.Access{RootIgnorePaths: []string{".bashrc"}, Env: map[string]string{"PUBLIC_REFERENCE": "reference"}, Instructions: "backend instructions"}, nil
 	}
 	return f, r, accessCalls
 }

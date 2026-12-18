@@ -109,7 +109,7 @@ func TestCodePlannedOperationRestart(t *testing.T) {
 }
 
 func TestCodeReviewedRecoveryCutPoints(t *testing.T) {
-	for _, cut := range []string{"lost-handoff", "lost-close", "cleanup", "rejected", "revoked"} {
+	for _, cut := range []string{"lost-handoff", "lost-close", "acknowledged", "inspection-conflict", "cleanup", "rejected", "revoked"} {
 		t.Run(cut, func(t *testing.T) {
 			action := taskapi.CloseCompleted
 			if cut == "lost-handoff" {
@@ -121,6 +121,19 @@ func TestCodeReviewedRecoveryCutPoints(t *testing.T) {
 				a.lose = taskapi.EnterReview
 			case "lost-close":
 				c.lose = true
+			case "acknowledged", "inspection-conflict":
+				h.r.host.Code.Authority = &stagedAuthority{Authority: c}
+				if err := h.r.AdvanceCode(t.Context()); err != nil || h.r.Snapshot().CodeCompletion.State != "acknowledged" {
+					t.Fatal(err)
+				}
+				if cut == "acknowledged" {
+					automaticRestart(t, h)
+					if err := h.r.Recover(t.Context()); err != nil || !h.r.Snapshot().CanArchive() || c.writes.Load() != 1 || c.reads.Load() != 1 || v.writes.Load() != 1 {
+						t.Fatal("acknowledgement recovery", err)
+					}
+					return
+				}
+				c.reopened.Store(true)
 			case "cleanup":
 				h.r.host.CloseWork = func(context.Context, bool) error { return taskapi.ErrUnavailable }
 			case "rejected":
@@ -135,6 +148,12 @@ func TestCodeReviewedRecoveryCutPoints(t *testing.T) {
 			e := h.r.Snapshot()
 			if e.CanArchive() || e.BusinessCompleted() {
 				t.Fatal("premature completion")
+			}
+			if cut == "inspection-conflict" {
+				if e.CodeCompletion.State != "acknowledged" || e.RecoveryFailure == nil || e.CodeReviewNext(h.r.definition, time.Now()).Owner != "operator" || c.writes.Load() != 1 {
+					t.Fatal("conflict did not block", e.completionView())
+				}
+				return
 			}
 			if cut == "revoked" {
 				if c.writes.Load() != 0 || !errors.Is(err, taskapi.ErrPermissionDenied) {

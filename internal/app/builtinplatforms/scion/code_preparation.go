@@ -25,8 +25,14 @@ func preparationRepository(h platforms.WorkspaceHost, b codeapi.RepositoryBindin
 	if b.Kind != "scion" || b.Repository.Provider != "scion" || b.Repository.Instance != h.Account.URL || b.Access.PlatformID != h.Account.PlatformID || b.Access.PlatformVersion != h.Account.PlatformVersion || h.Check == nil || h.Run == nil || !validBindingProject(b.Repository.RepositoryID) {
 		return nil, codeapi.ErrInvalid
 	}
+	// Room binds a fresh repository for each account call. Only the managed
+	// sandbox pins both executables in the read-only deployment.
+	var verified *operationVerification
+	if h.Environment.RequireIsolation && h.Environment.ManagedProgram {
+		verified = &operationVerification{}
+	}
 	return &scionPreparation{binding: b, run: func(ctx context.Context, dir string, args ...string) ([]byte, error) {
-		return executeWorkspace(ctx, h, dir, nil, "scion", args...)
+		return runWorkspace(ctx, h, dir, verified, args...)
 	}}, nil
 }
 
@@ -149,26 +155,32 @@ func readPreparationJSON(path string, v any) error {
 	}
 	return nil
 }
-func (a *scionPreparation) branches(ctx context.Context) ([]struct{ Name, Changeset string }, error) {
-	var list struct {
-		Schema, Repo string
-		Branches     *[]struct{ Name, Changeset string }
-		Truncated    bool
+
+type nativeBranchList struct {
+	Schema, Repo string
+	Branches     *[]struct{ Name, Changeset string }
+	Truncated    bool
+}
+
+func (list nativeBranchList) tips(repo string) (map[string]string, error) {
+	if list.Schema != "scion.cli.branches/v1" || list.Repo != repo || list.Branches == nil || list.Truncated {
+		return nil, codeapi.ErrConflict
 	}
+	tips := make(map[string]string, len(*list.Branches))
+	for _, b := range *list.Branches {
+		if tips[b.Name] != "" || b.Name == "" || !scionCodeID(b.Changeset) {
+			return nil, codeapi.ErrConflict
+		}
+		tips[b.Name] = b.Changeset
+	}
+	return tips, nil
+}
+func (a *scionPreparation) branches(ctx context.Context) (map[string]string, error) {
+	var list nativeBranchList
 	if e := a.read(codetiming.Purpose(ctx, "repository"), "", &list, "branch", "ls"); e != nil {
 		return nil, e
 	}
-	if list.Schema != "scion.cli.branches/v1" || list.Repo != a.binding.Repository.RepositoryID || list.Branches == nil || list.Truncated {
-		return nil, codeapi.ErrConflict
-	}
-	seen := map[string]bool{}
-	for _, b := range *list.Branches {
-		if seen[b.Name] || b.Name == "" || !scionCodeID(b.Changeset) {
-			return nil, codeapi.ErrConflict
-		}
-		seen[b.Name] = true
-	}
-	return *list.Branches, nil
+	return list.tips(a.binding.Repository.RepositoryID)
 }
 func (a *scionPreparation) Prepare(ctx context.Context, q codeapi.PrepareRequest) (codeapi.Preparation, error) {
 	if !a.valid(q) {
@@ -181,7 +193,7 @@ func (a *scionPreparation) Prepare(ctx context.Context, q codeapi.PrepareRequest
 	if e != nil {
 		return codeapi.Preparation{}, e
 	}
-	if slices.ContainsFunc(branches, func(b struct{ Name, Changeset string }) bool { return b.Name == q.Branch.Name }) {
+	if branches[q.Branch.Name] != "" {
 		return codeapi.Preparation{}, codeapi.ErrConflict
 	}
 	if _, e = a.InspectVersion(ctx, q.Base); e != nil {
@@ -268,12 +280,11 @@ func (a *scionPreparation) ReadBranch(ctx context.Context, q codeapi.BranchRef) 
 	if e != nil {
 		return codeapi.BranchObservation{}, e
 	}
-	for _, b := range branches {
-		if b.Name == q.Name {
-			return codeapi.BranchObservation{Head: codeapi.BranchHead{Branch: q, Version: codeapi.VersionRef{Repository: q.Repository, ID: b.Changeset}}, ObservedAt: time.Now().UTC()}, nil
-		}
+	tip := branches[q.Name]
+	if tip == "" {
+		return codeapi.BranchObservation{}, codeapi.ErrConflict
 	}
-	return codeapi.BranchObservation{}, codeapi.ErrConflict
+	return codeapi.BranchObservation{Head: codeapi.BranchHead{Branch: q, Version: codeapi.VersionRef{Repository: q.Repository, ID: tip}}, ObservedAt: time.Now().UTC()}, nil
 }
 func (a *scionPreparation) InspectVersion(ctx context.Context, q codeapi.VersionRef) (codeapi.VersionObservation, error) {
 	if q.Repository != a.binding.Repository || !scionCodeID(q.ID) {

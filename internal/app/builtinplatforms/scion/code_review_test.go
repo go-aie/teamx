@@ -304,7 +304,7 @@ func TestCodeReviewNativeRecoveryRejectsAmbiguousOrDriftedFacts(t *testing.T) {
 	}
 }
 func TestCodeReviewNativePrewriteRejections(t *testing.T) {
-	for _, mode := range []string{"wrong-publication", "target", "foreign-repo", "missing-fence", "lost-fence", "stale-version"} {
+	for _, mode := range []string{"wrong-publication", "target", "foreign-repo", "missing-fence", "lost-fence", "invalid-token", "stale-version", "update-source", "update-truncated"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newNativeReviewFixture(t)
 			switch mode {
@@ -320,13 +320,22 @@ func TestCodeReviewNativePrewriteRejections(t *testing.T) {
 				f.a.fence = func(context.Context) (native.TaskLease, error) {
 					return native.TaskLease{}, errors.New("ownership rejected")
 				}
-			case "stale-version":
+			case "invalid-token", "stale-version", "update-source", "update-truncated":
 				s, err := f.a.Create(t.Context(), f.q)
 				if err != nil {
 					t.Fatal(err)
 				}
 				f.q.Existing = &s
-				f.q.Existing.Token = "old-token"
+				switch mode {
+				case "invalid-token":
+					f.q.Existing.Token = "old-token"
+				case "stale-version":
+					f.q.Existing.Token = "2"
+				case "update-source":
+					f.q.Publication.Head.Version.ID = "c1" + strings.Repeat("d", 64)
+				case "update-truncated":
+					f.truncated = true
+				}
 				f.writes = 0
 			}
 			var err error

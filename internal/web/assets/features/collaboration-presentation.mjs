@@ -235,7 +235,7 @@ export function codeReceiptRows(code,finalPolicy) {
   rows.push(['合入检查',`第${c.attempts} 次 · ${c.failure.stage} / ${c.failure.reason}${c.retry_at?' · 下次检查 '+new Date(c.retry_at).toLocaleString():' · 待操作员核对'}`]);
  }
  for(const v of code.merges||[]){const r=v.receipt;rows.push(['合入回执',`${v.request_id} · ${{merged:'已合入',pending:r?'排队或等待门禁':'等待核对原请求',unknown:'结果未知',not_applied:'未写入',rejected:'已拒绝'}[v.state]||v.state}${v.failure?` · ${v.failure.stage} / ${v.failure.reason}`:''}${r?.rejection?` · ${r.rejection}`:''}${r?`\n作者 ${r.author_head?.id||'尚未取得'}\n实际目标输入 ${r.target_before?.id||'尚未取得'}\n结果 ${r.result?.id||'尚未取得'}`:''}`]);}
- if(code.completion)rows.push(['任务收尾回执',`${code.completion.request_id} · ${code.completion.source_completed?'已确认来源完成':({planned:'已保存意图',pending:'结果待确认；缺少持久成功证据时等待人工核对，保留原请求，不重放或解锁依赖',not_applied:'未写入'})[code.completion.state]||code.completion.state} · 原合入 ${code.completion.merge_request_id}`]);
+ if(code.completion)rows.push(['任务收尾回执',`${code.completion.request_id} · ${code.completion.source_completed?'已确认来源完成':({planned:'已保存意图',acknowledged:'已收到关闭回执，等待核对来源',pending:'结果待确认；缺少持久成功证据时等待人工核对，保留原请求，不重放或解锁依赖',not_applied:'未写入'})[code.completion.state]||code.completion.state} · 原合入 ${code.completion.merge_request_id}`]);
  if(code.final_authorization)rows.push(['最终目标授权',`${code.final_authorization.target.name} · ${code.final_authorization.by} · 原人类消息 #${code.final_authorization.source_seq}`]);
  rows.push(['作者执行结清',code.local_settled?'已物理结清':'尚未确认物理结清']);
  rows.push(['核验与完成','作者版本结论、合入结果核验、任务来源完成分别确认；负责人报告不等于后端自动测试证明。']);

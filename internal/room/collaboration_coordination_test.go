@@ -102,6 +102,15 @@ func TestCollaborationCoordinationQuestionHumanReplyWhilePaused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var hint string
+	for _, msg := range state.Messages {
+		if msg.ClientMessageID == q.ClientMessageID+"-lead" && msg.Directed != nil {
+			hint = projectRoomMessage(msg).Directed.Hint
+		}
+	}
+	if !strings.Contains(hint, `{"question_ref":"`+q.Ref+`"}`) || !strings.Contains(hint, "publish_question --assignment "+assignment+" --input -") {
+		t.Fatal("missing original question publication command", hint)
+	}
 	proofs := state.ReadProofs
 	original := state.Messages[public.Seq-state.ClearedThrough-1]
 	if original.Author != agentCallerIdentity(saved.Worker).Author || original.AuthorMembershipID != saved.Worker.MembershipID || original.Text != q.Text {

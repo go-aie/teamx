@@ -12,7 +12,7 @@ Linux Worker 的 [amd64 主机](implementation/collaboration-external-worker-w3c
 
 [W3e 已通过双机严格验收](implementation/collaboration-external-worker-w3e.zh.md)。隔离 Linux amd64 个人服务连接 Intel Mac 和 Apple Silicon Mac，已验证并发、断线续派、原绑定恢复、独立验收和零占用。
 
-[W3f.1 已实施并通过双用户受控接入验证](implementation/collaboration-external-worker-w3f-1.zh.md)。[W3f.2 已通过两版浏览器和真实 Worker 自助配对验证](implementation/collaboration-external-worker-w3f-2.zh.md)。[W3f.3 已实施并验证两端设备管理](implementation/collaboration-external-worker-w3f-3.zh.md)。个人版和 Linux 多用户版共用「协作」入口，设备归配对用户私有。[W3f.4 已接通私有远程协作并通过同仓库双用户受控验证](implementation/collaboration-external-worker-w3f-4.zh.md)。[W3f.4a 已统一到 TeamX 主服务入口](implementation/collaboration-external-worker-w3f-4a.zh.md)。W3f.5 真实部署验收待进行。见[设计](#65-w3f-私有设备与-worker-管理)和[验收](#w3f-验证自助配对与用户隔离)。
+[W3f.1 已实施并通过双用户受控接入验证](implementation/collaboration-external-worker-w3f-1.zh.md)。[W3f.2 已通过两版浏览器和真实 Worker 自助配对验证](implementation/collaboration-external-worker-w3f-2.zh.md)。[W3f.3 已实施并验证两端设备管理](implementation/collaboration-external-worker-w3f-3.zh.md)。个人版和 Linux 多用户版共用「协作」入口，设备归配对用户私有。[W3f.4 已接通私有远程协作并通过同仓库双用户受控验证](implementation/collaboration-external-worker-w3f-4.zh.md)。[W3f.4a 已统一到 TeamX 主服务入口](implementation/collaboration-external-worker-w3f-4a.zh.md)。[W3f.5 双用户严格复验通过，六项自动结清，A 撤权后 B 沿原派工继续交付](implementation/collaboration-external-worker-w3f-5.zh.md)。见[设计](#65-w3f-私有设备与-worker-管理)和[验收](#w3f-验证自助配对与用户隔离)。
 
 ## 1. 先统一本地交付，再让多台设备并行执行 Codex 任务
 

@@ -95,6 +95,16 @@ func TestCollaborationCandidatePreparesOnlyPendingMember(t *testing.T) {
 	if op := awaitWorkspace(t, m); op.Status != "completed" {
 		t.Fatal(op.Status, op.ErrorCode)
 	}
+	req := collaborationExecutionRequest{ServiceInfo: ServiceInfo{ServiceEpoch: m.epoch, RoomIdentity: r.RoomIdentity}, Caller: create.Caller, OperationID: create.CreateID}
+	commands := m.config.workspaceCommands
+	m.config.workspaceCommands = nil
+	if control, err := m.prepareCollaborationLead(req); err == nil || control.LeadPreparation != nil {
+		t.Fatal("lead preparation admitted without isolated workspace commands", control, err)
+	}
+	m.config.workspaceCommands = commands
+	if control, err := m.prepareCollaborationLead(req); err != nil || control.LeadPreparation == nil {
+		t.Fatal("lead preparation failed with complete deployment", control, err)
+	}
 	saved, _ := readManagedRoom(t, m, r)
 	lead := filepath.Join(m.roomDir(r.RoomID), saved.Members[0].Workspace)
 	if err := os.WriteFile(filepath.Join(lead, "dirty-companion"), []byte("keep"), 0600); err != nil {

@@ -228,11 +228,14 @@ type Runner struct {
 	technicalMu       sync.Mutex
 	preparationDone   chan struct{}
 
-	deferredMergeID        string // A completed background refresh yielded to the next merge window.
-	handoffRetryID         string
-	handoffRetryAt         time.Time
-	codeReadFailures       int       // Consecutive failed observations in the retained dispatcher.
-	codeMaintenanceRetryAt time.Time // Original-owner inspection backoff; never a write retry.
+	deferredMergeID string // A completed background refresh yielded to the next merge window.
+	handoffRetryID  string
+	handoffRetryAt  time.Time
+	// Only the immediately following turn can reuse a fresh source inspection.
+	// Restored runners and retries always revalidate the original lifecycle.
+	inspectedCompletionRevision uint64
+	codeReadFailures            int       // Consecutive failed observations in the retained dispatcher.
+	codeMaintenanceRetryAt      time.Time // Original-owner inspection backoff; never a write retry.
 }
 
 func (r *Runner) Lead() identity.MemberIdentity { return r.definition.Lead }

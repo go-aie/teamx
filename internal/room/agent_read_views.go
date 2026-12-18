@@ -399,13 +399,25 @@ type agentRoomDirected struct {
 	Category     string   `json:"category"`
 	SourceRef    string   `json:"source_ref,omitempty"`
 	ArtifactRefs []string `json:"artifact_refs,omitempty"`
+	Hint         string   `json:"hint,omitempty"`
 }
 
 func projectRoomDirected(d *RoomDirected) *agentRoomDirected {
 	if d == nil {
 		return nil
 	}
-	return &agentRoomDirected{d.Category, d.SourceRef, slices.Clone(d.ArtifactRefs)}
+	out := &agentRoomDirected{Category: d.Category, SourceRef: d.SourceRef, ArtifactRefs: slices.Clone(d.ArtifactRefs)}
+	// The host sorts artifact refs. Identify the original worker question by
+	// its typed reference, including when replaying an older directed notice.
+	if id, ok := strings.CutPrefix(d.SourceRef, "assignment:"); ok && d.Category == "attention_required" && safeMembershipID(id) {
+		for _, ref := range d.ArtifactRefs {
+			if validOpaqueRef(ref, "question_") {
+				out.Hint = `If a human answer is still needed, publish this original worker question once. A chat summary cannot route the answer. Run: echo '{"question_ref":"` + ref + `"}' | "$TEAMX_CLI" collaboration publish_question --assignment ` + id + ` --input -`
+				break
+			}
+		}
+	}
+	return out
 }
 
 type agentRoomMessage struct {

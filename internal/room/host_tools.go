@@ -20,13 +20,6 @@ func deploymentHostTools(mode string) (hostToolPolicy, error) {
 	}
 }
 
-func (p hostToolPolicy) checkRepository(w *workspaceConfig) error {
-	if p.restricted && w != nil && (w.Repository != nil || w.Binding != nil) {
-		return hostToolUnavailable("managed_repository")
-	}
-	return nil
-}
-
 func hostToolUnavailable(capability string) error {
 	return invalidField("capability", capability+" is not available in this deployment")
 }

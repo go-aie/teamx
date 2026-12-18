@@ -240,15 +240,23 @@ func Prepare(ctx context.Context, root, origin string, profile platform.CLIProfi
 	if err != nil {
 		return nil, err
 	}
+	if err := VerifySnapshot(ctx, origin, profile, expected, path, execution); err != nil {
+		return nil, err
+	}
+	return ProgramValues(origin, path, execution), nil
+}
+
+// VerifySnapshot checks the selected account against a private Snapshot copy.
+func VerifySnapshot(ctx context.Context, origin string, profile platform.CLIProfile, expected platform.AccountIdentity, path string, execution tool.Definition) error {
 	actual := VerifyFile(ctx, origin, profile, path, execution)
 	if actual.Status != "valid" {
 		if actual.ErrorCode == "isolation_failed" {
-			return nil, tool.ErrIsolation
+			return tool.ErrIsolation
 		}
-		return nil, failure(actual.ErrorCode)
+		return failure(actual.ErrorCode)
 	}
 	if actual.Account != expected {
-		return nil, failure("identity_mismatch")
+		return failure("identity_mismatch")
 	}
-	return ProgramValues(origin, path, execution), nil
+	return nil
 }

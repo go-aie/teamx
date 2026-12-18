@@ -18,7 +18,20 @@ func (Accounts) ListRepositories(ctx context.Context, run scionsettings.NativeEx
 	return scion.ListRepositories(ctx, run, q, query, token)
 }
 func (Accounts) PrepareCredentials(ctx context.Context, e platforms.ConnectionEnvironment, a registry.Account, execution tool.Definition, private string) (map[string]string, error) {
-	return scion.Prepare(ctx, e.DataRoot, a.URL, *a.CLIProfile, a.Identity, private, execution)
+	verified, _ := ctx.Value(reviewVerificationKey{}).(*operationVerification)
+	if verified == nil || !e.RequireIsolation || !e.ManagedProgram || execution.Execute == nil {
+		return scion.Prepare(ctx, e.DataRoot, a.URL, *a.CLIProfile, a.Identity, private, execution)
+	}
+	path, err := scion.Snapshot(e.DataRoot, a.URL, *a.CLIProfile, private)
+	if err != nil {
+		return nil, err
+	}
+	if err := verified.check(ctx, a, execution, path, func() error {
+		return scion.VerifySnapshot(ctx, a.URL, *a.CLIProfile, a.Identity, path, execution)
+	}); err != nil {
+		return nil, err
+	}
+	return scion.ProgramValues(a.URL, path, execution), nil
 }
 func (Accounts) NativeErrorCode(code int, data []byte) string {
 	return scion.NativeErrorCode(code, data)

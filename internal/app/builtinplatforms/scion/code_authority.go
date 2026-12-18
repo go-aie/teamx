@@ -179,6 +179,11 @@ func (a *retainedClaimAuthority) read(ctx context.Context, repo string, out any,
 	startedCall := time.Now()
 	b, err := a.execute(ctx, append([]string{"--json", "--repo", repo}, args...)...)
 	recordScionRead(ctx, args, startedCall, err)
+	// Preserve the deadline classification for bounded read-only retries.
+	// The original operation remains unproven, including on write paths.
+	if errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded {
+		return errors.Join(taskapi.ErrOutcomeUnknown, context.DeadlineExceeded)
+	}
 	if err != nil || ctx.Err() != nil || len(b) > 1<<20 || json.Unmarshal(b, out) != nil {
 		return taskapi.ErrOutcomeUnknown
 	}
@@ -335,46 +340,55 @@ func sameCodeCompletion(a, b taskapi.CompletionRequest) bool {
 	return reflect.DeepEqual(a, b)
 }
 func (a *retainedClaimAuthority) Complete(ctx context.Context, q taskapi.CompletionRequest) (taskapi.CompletionObservation, error) {
+	start, err := a.BeginCompletion(ctx, q)
+	if err != nil || !start.Acknowledged {
+		return start.Observation, err
+	}
+	return a.InspectCompletion(ctx, q)
+}
+
+func (a *retainedClaimAuthority) BeginCompletion(ctx context.Context, q taskapi.CompletionRequest) (taskapi.CompletionStart, error) {
 	v, err := a.load(ctx, q.Task, q.ClaimRef)
 	if err != nil {
-		return taskapi.CompletionObservation{}, err
+		return taskapi.CompletionStart{}, err
 	}
 	if v.Code.Completion != nil {
-		return a.InspectCompletion(ctx, q) // Never issue the close twice.
+		o, err := a.InspectCompletion(ctx, q) // Never issue the close twice.
+		return taskapi.CompletionStart{Observation: o}, err
 	}
 	m := q.Merge
 	if q.RequestID == "" || v.Code.Stage != "review" || v.Code.Review == nil || !v.Code.Review.SameCandidate(m.Snapshot) || m.State != codeapi.MergeApplied || m.RequestID == "" || m.Result == nil || !scionCodeID(m.Result.ID) || m.Result.Repository != m.Snapshot.Review.Repository || m.AuthorHead != m.Snapshot.Head {
-		return taskapi.CompletionObservation{}, taskapi.ErrInvalid
+		return taskapi.CompletionStart{}, taskapi.ErrInvalid
 	}
 	if err := a.review(ctx, q.Task, m.Snapshot, "landed", m.Result.ID); err != nil {
-		return taskapi.CompletionObservation{}, err
+		return taskapi.CompletionStart{}, err
 	}
 	if err := a.clearMergeCredentials(ctx, q.ClaimRef, &v); err != nil {
-		return taskapi.CompletionObservation{}, err
+		return taskapi.CompletionStart{}, err
 	}
 	o, err := a.Observe(ctx, taskapi.InspectRequest{Task: q.Task, ClaimRef: q.ClaimRef})
 	if err != nil || !o.Allows(taskapi.MergeReview, time.Now()) {
-		return taskapi.CompletionObservation{}, errors.Join(taskapi.ErrOwnershipLost, err)
+		return taskapi.CompletionStart{}, errors.Join(taskapi.ErrOwnershipLost, err)
 	}
 	v.Code.Completion = &privateCodeCompletion{Request: q}
 	if err := a.save(ctx, q.ClaimRef, v); err != nil {
-		return taskapi.CompletionObservation{}, err
+		return taskapi.CompletionStart{}, err
 	}
 	startedCall := time.Now()
 	closed, err := a.claims.facts.native.Transition(ctx, v.Lease, native.TaskCloseCompleted, 0, "")
 	codetiming.Record(ctx, "write", "close_task", startedCall, err)
 	if err != nil {
-		return taskapi.CompletionObservation{}, taskError(err)
+		return taskapi.CompletionStart{}, taskError(err)
 	}
 	i := closed.Issue
 	if i == nil || i.Closed <= 0 || i.ClosedBy != a.subject || i.State != "closed" || i.CloseReason != "completed" || i.Claim != nil || i.Submission != nil {
-		return taskapi.CompletionObservation{}, taskapi.ErrOutcomeUnknown
+		return taskapi.CompletionStart{}, taskapi.ErrOutcomeUnknown
 	}
 	v.Code.Completion.Ack = i
 	if err := a.save(ctx, q.ClaimRef, v); err != nil {
-		return taskapi.CompletionObservation{}, err
+		return taskapi.CompletionStart{}, err
 	}
-	return a.InspectCompletion(ctx, q)
+	return taskapi.CompletionStart{Acknowledged: true}, nil
 }
 func (a *retainedClaimAuthority) InspectCompletion(ctx context.Context, q taskapi.CompletionRequest) (taskapi.CompletionObservation, error) {
 	ctx = codetiming.Verification(ctx)

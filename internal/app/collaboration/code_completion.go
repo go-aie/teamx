@@ -19,7 +19,7 @@ type CodeCompletion struct {
 	BindingID  string
 	Claim      taskapi.ClaimRef
 	Request    taskapi.CompletionRequest
-	State      string // planned, pending, applied, not_applied
+	State      string // planned, pending, acknowledged, applied, not_applied
 	Receipt    *taskapi.CompletionObservation
 	Failure    *codeapi.Failure `json:",omitempty"`
 }
@@ -201,6 +201,20 @@ func (r *Runner) planCodeCompletionLocked(id string, f FinishReceipt) error {
 	return err
 }
 
+// Called with mu held and the inspection slot reserved. Recovery and scheduled
+// verification must prove the same request and source lifecycle.
+func (r *Runner) inspectCompletionLocked(ctx context.Context, c *CodeCompletion) (taskapi.CompletionObservation, error) {
+	q := c.Request
+	q.ClaimRef = c.Claim
+	r.mu.Unlock()
+	o, err := r.host.Code.Authority.InspectCompletion(ctx, q)
+	r.mu.Lock()
+	if err == nil {
+		err = r.checkCompletion(c, o)
+	}
+	return o, err
+}
+
 func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -209,6 +223,8 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 		return codeapi.ErrConflict
 	}
 	id := string(c.Request.RequestID)
+	basis := r.record.FinishReceipts[id].Basis
+	scheduled := basis.Actor == "service" || basis.Kind == "automatic"
 	if c.State == "planned" && inspect {
 		return nil
 	}
@@ -223,7 +239,7 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 		if f := e.FinishReceipts[id]; f.Basis.Actor == "service" {
 			if e.FinishID != id || e.FinishAction != taskapi.CloseCompleted || f.Done || f.Superseded ||
 				e.RecoveryFailure != nil || e.RenewalFailure != nil || e.Error != "" ||
-				(c.State != "planned" && c.State != "applied") || f.NativeStarted != (c.State == "applied") ||
+				(c.State != "planned" && c.State != "acknowledged" && c.State != "applied") || f.NativeStarted != (c.State != "planned") ||
 				!e.validServiceReceipt(id, f) {
 				return codeapi.ErrConflict
 			}
@@ -250,7 +266,7 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 		failure := codeFailure(stage, err)
 		r.record.CodeCompletion.Failure = failure
 		if stage == "task_completion" || inspect || before.ControlRevision != r.record.ControlRevision ||
-			r.record.FinishReceipts[id].Basis.Actor != "service" {
+			(basis.Actor != "service" && (stage != "completion_inspection" || !scheduled)) {
 			return
 		}
 		if !r.retryCodeObservation(stage, err) {
@@ -297,28 +313,39 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 			c.Request.ClaimRef = c.Claim
 			r.activeFinish.Store(&nativeWriteCall{id, r.record.Revision, use})
 			r.mu.Unlock()
-			var o taskapi.CompletionObservation
-			o, err = r.host.Code.Authority.Complete(use, c.Request)
+			var start taskapi.CompletionStart
+			if scheduled {
+				start, err = taskapi.BeginCompletion(use, r.host.Code.Authority, c.Request)
+			} else {
+				start.Observation, err = r.host.Code.Authority.Complete(use, c.Request)
+			}
 			r.activeFinish.Store(nil)
 			r.mu.Lock()
+			if err == nil && start.Acknowledged {
+				// Only a saved acknowledgement permits automatic inspection. On
+				// persistence failure retain the original unknown write for recovery.
+				r.record.CodeCompletion.State = "acknowledged"
+				if err = r.save(); err != nil {
+					r.record.CodeCompletion.State = "pending"
+					return completionUnknown(id, err)
+				}
+				return nil
+			}
 			if err == nil {
-				err = r.checkCompletion(c, o)
+				err = r.checkCompletion(c, start.Observation)
 			}
 			if err == nil {
 				r.record.CodeCompletion.State = "applied"
-				r.record.CodeCompletion.Receipt = &o
+				r.record.CodeCompletion.Receipt = &start.Observation
 			}
 		}
-	} else if c.State == "pending" && inspect {
+	} else if c.State == "acknowledged" || c.State == "pending" && inspect {
 		stage = "task_completion"
-		c.Request.ClaimRef = c.Claim
-		r.mu.Unlock()
-		var o taskapi.CompletionObservation
-		o, err = r.host.Code.Authority.InspectCompletion(use, c.Request)
-		r.mu.Lock()
-		if err == nil {
-			err = r.checkCompletion(c, o)
+		if c.State == "acknowledged" {
+			stage = "completion_inspection"
 		}
+		var o taskapi.CompletionObservation
+		o, err = r.inspectCompletionLocked(use, c)
 		if err == nil {
 			r.record.CodeCompletion.State = "applied"
 			r.record.CodeCompletion.Receipt = &o
@@ -329,7 +356,7 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 		f.FailureStage = stage
 		recordFailure(stage, err)
 		r.record.FinishReceipts[id] = f
-		if f.NativeStarted && errors.Is(err, codeapi.ErrNotApplied) {
+		if stage == "task_completion" && f.NativeStarted && errors.Is(err, codeapi.ErrNotApplied) {
 			r.record.CodeCompletion.State = "not_applied"
 		}
 		if saveErr := r.save(); saveErr != nil {
@@ -343,28 +370,36 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 	if r.record.CodeCompletion.State != "applied" {
 		return codeapi.ErrConflict
 	}
+	reuseInspection := !inspect && c.State == "applied" && c.Receipt != nil &&
+		r.inspectedCompletionRevision != 0 && r.inspectedCompletionRevision == r.record.Revision && r.checkCompletion(c, *c.Receipt) == nil
+	r.inspectedCompletionRevision = 0
 	r.record.CodeCompletion.Failure = nil
 	// Persist proven remote completion before local cleanup; cleanup failure never
 	// repeats Complete. Recover re-inspects the exact remote generation before join.
-	if err = r.save(); err != nil {
-		r.record.CodeCompletion.State = "pending"
-		r.record.CodeCompletion.Receipt = nil
-		return completionUnknown(id, err)
-	}
-	if c.State == "applied" {
-		c.Request.ClaimRef = c.Claim
-		r.mu.Unlock()
-		var o taskapi.CompletionObservation
-		o, err = r.host.Code.Authority.InspectCompletion(use, c.Request)
-		r.mu.Lock()
-		if err == nil {
-			err = r.checkCompletion(c, o)
+	if c.State != "applied" {
+		f := r.record.FinishReceipts[id]
+		f.FailureStage = ""
+		r.record.FinishReceipts[id] = f
+		if err = r.save(); err != nil {
+			r.record.CodeCompletion.State = c.State
+			r.record.CodeCompletion.Receipt = nil
+			return completionUnknown(id, err)
 		}
+		if c.State == "acknowledged" && !inspect {
+			r.codeReadFailures = 0
+			if before.ControlRevision == r.record.ControlRevision && use.Err() == nil {
+				r.inspectedCompletionRevision = r.record.Revision
+			}
+			return nil
+		}
+	}
+	if c.State == "applied" && !reuseInspection {
+		_, err = r.inspectCompletionLocked(use, c)
 		if err != nil {
 			// A failed recheck cannot erase a confirmed native receipt or
 			// authorize another Complete. Block archival until revalidated.
 			recordFailure("completion_inspection", err)
-			if inspect || r.record.FinishReceipts[id].Basis.Actor != "service" || r.record.RecoveryFailure != nil {
+			if inspect || !scheduled || r.record.RecoveryFailure != nil {
 				r.record.Phase = "blocked"
 			}
 			r.record.AcceptedBy = ""

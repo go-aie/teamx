@@ -112,7 +112,14 @@ func (p workspacePreparer) ensure(ctx context.Context, dir string, saved managed
 				return result, err
 			}
 		}
-		if err := repository.Configure(ctx, target, initial, access); err != nil {
+		// Remote Codex runs on the device. Its server checkout never hosts
+		// an Agent sandbox, so adding local mount ignores here would itself
+		// create an excluded input and invalidate the source snapshot.
+		memberAccess := access
+		if saved.Collaboration != nil && saved.Collaboration.remote() && member.Runner.Kind == "codex" {
+			memberAccess.RootIgnorePaths = nil
+		}
+		if err := repository.Configure(ctx, target, initial, memberAccess); err != nil {
 			return result, err
 		}
 	}

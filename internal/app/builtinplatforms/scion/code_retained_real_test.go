@@ -343,7 +343,8 @@ func TestRetainedClaimManagedAdapterRealHub(t *testing.T) {
 			if e != nil || !observed.MergeAllowed {
 				t.Fatal("native readiness", observed.BlockReason, e)
 			}
-			q := codeapi.MergeRequest{RequestID: "merge-" + mode, Expected: observed.Snapshot, Strategy: codeapi.MergeCommit}
+			// Exercise the same local ID across Reviews under one Hub actor.
+			q := codeapi.MergeRequest{RequestID: "merge-shared", Expected: observed.Snapshot, Strategy: codeapi.MergeCommit}
 			beforeLands := lands
 			loseLand = mode == "land-response-lost" || mode == "queued-response-lost"
 			merged, e := reviews.Merge(t.Context(), q)
@@ -558,7 +559,7 @@ func retainedRunnerFinish(t *testing.T, access platforms.SelectionAccess, bindin
 			return err
 		},
 		Handoff: func(context.Context, collaboration.Execution) (uint64, error) { return 1, nil }, Start: func(context.Context) error { return errors.New("merged author must never restart") }, Settle: func(context.Context) error { return nil },
-		CloseWork: func(context.Context) error {
+		CloseWork: func(context.Context, bool) error {
 			if durable.CodeCompletion == nil || durable.CodeCompletion.State != "applied" || durable.CodeCompletion.Receipt == nil {
 				return errors.New("local cleanup before persisted native success")
 			}

@@ -113,8 +113,18 @@ func TestCodeAutomaticFullClosureAndDependencyBasis(t *testing.T) {
 	if p := automaticProgress(t, h); p.Next.Owner != "service" || p.Next.Action != "automatic_finish" {
 		t.Fatal(p)
 	}
+	h.r.host.Code.Authority = &stagedAuthority{Authority: h.r.host.Code.Authority}
 	if err := h.r.FinishAutomatic(t.Context(), "policy-complete"); err != nil {
 		t.Fatal(err)
+	}
+	for _, state := range []string{"acknowledged", "applied"} {
+		e = h.r.Snapshot()
+		if e.CodeCompletion.State != state || e.CanArchive() || e.BusinessCompleted() || h.r.CodeStepBudget(e).Limit != codeLongLimit {
+			t.Fatal(e.completionView())
+		}
+		if err := h.r.AdvanceCode(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	e = h.r.Snapshot()
 	if !e.BusinessCompleted() || !e.CanArchive() || e.AcceptedBy != "" || len(e.Acceptances) != 0 || e.View().DeliveryAccepted || e.View().CurrentAcceptanceID != "" || !e.completedCodeBasis(h.r.definition) || e.ValidateFormat() != nil {

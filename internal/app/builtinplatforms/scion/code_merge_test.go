@@ -134,6 +134,7 @@ func TestManagedMergeInspectionKeepsOriginalQueuedLifecycle(t *testing.T) {
 }
 
 func TestCodeMergePrivateBoundary(t *testing.T) {
+	sent := map[string]bool{}
 	for _, mode := range []string{"review", "authority", "issuer", "window", "lost-mint", "lost-land", "conflict", "permission"} {
 		t.Run(mode, func(t *testing.T) {
 			f := codeAuthorityTest(t)
@@ -149,6 +150,7 @@ func TestCodeMergePrivateBoundary(t *testing.T) {
 			r := &scionReviews{binding: codeapi.ReviewBinding{Provider: "scion", Instance: f.q.Task.Instance, Scope: f.q.Task.Scope, Repository: q.Expected.Head.Repository}}
 			a := &scionManagedReviews{r: r, a: f.a, task: f.q.Task, claim: f.q.ClaimRef}
 			r.managed = a
+			var nativeID string
 			r.execute = func(_ context.Context, args ...string) ([]byte, error) {
 				switch args[4] {
 				case "show":
@@ -159,6 +161,9 @@ func TestCodeMergePrivateBoundary(t *testing.T) {
 				case "ls":
 					return json.Marshal(map[string]any{"schema": "scion.cli.branches/v1", "repo": a.task.Scope, "branches": []any{map[string]string{"name": "epic", "changeset": q.Expected.Target.Version.ID}}})
 				case "op-status":
+					if nativeID == "" || args[5] != nativeID {
+						t.Fatal("recovery used a different land ID", args)
+					}
 					return nil, context.DeadlineExceeded
 				default:
 					t.Fatal("unexpected read", args)
@@ -182,6 +187,17 @@ func TestCodeMergePrivateBoundary(t *testing.T) {
 				}
 				return fn(ctx, platforms.PreparedAccount{Values: map[string]string{"instance": a.task.Instance}, Transport: mergeTestTransport(func(req *http.Request) (*http.Response, error) {
 					lands++
+					var body struct {
+						RequestID string `json:"requestId"`
+					}
+					if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+						t.Fatal(err)
+					}
+					nativeID = body.RequestID
+					if nativeID == "" || nativeID == q.RequestID || sent[nativeID] {
+						t.Fatal("missing or reused native land ID", nativeID)
+					}
+					sent[nativeID] = true
 					if mode == "lost-land" {
 						return nil, context.DeadlineExceeded
 					}

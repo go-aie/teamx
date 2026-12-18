@@ -51,7 +51,11 @@ func workspaceApplication() *platforms.WorkspaceApplication {
 	}
 }
 
-func executeWorkspace(ctx context.Context, host platforms.WorkspaceHost, dir string, _ map[string]string, _ string, args ...string) (out []byte, err error) {
+func executeWorkspace(ctx context.Context, host platforms.WorkspaceHost, dir string, _ map[string]string, _ string, args ...string) ([]byte, error) {
+	return runWorkspace(ctx, host, dir, nil, args...)
+}
+
+func runWorkspace(ctx context.Context, host platforms.WorkspaceHost, dir string, verified *operationVerification, args ...string) ([]byte, error) {
 	root := ""
 	if host.Environment.RequireIsolation {
 		root = host.Environment.TempRoot
@@ -109,26 +113,36 @@ func executeWorkspace(ctx context.Context, host platforms.WorkspaceHost, dir str
 			return host.RunCommand(ctx, execution, cwd, env, args...)
 		}
 	}
-	// Track version/identity processes as well as clone. All commands see the
-	// same pinned credentials; a profile replaced mid-call cannot switch users.
-	var verificationErr error
-	validation := scion.VerifyWithRun(ctx, host.Account.URL, *profile, path, execution, func(ctx context.Context, args ...string) ([]byte, error) {
-		out, err := run(ctx, dir, env, execution.Executable, args...)
-		if err != nil {
-			verificationErr = err
+	if err := verified.check(ctx, host.Account, execution, path, func() error {
+		// Track version/identity processes as well as clone. All commands see the
+		// same pinned credentials; a profile replaced mid-call cannot switch users.
+		var verificationErr error
+		validation := scion.VerifyWithRun(ctx, host.Account.URL, *host.Account.CLIProfile, path, execution, func(ctx context.Context, args ...string) ([]byte, error) {
+			out, err := run(ctx, dir, env, execution.Executable, args...)
+			if err != nil {
+				verificationErr = err
+			}
+			return out, err
+		})
+		if verificationErr != nil {
+			return verificationErr
 		}
-		return out, err
-	})
-	if verificationErr != nil {
-		return nil, verificationErr
+		if validation.Status != "valid" || validation.Account != host.Account.Identity {
+			return host.Identity
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-	if validation.Status != "valid" || validation.Account != host.Account.Identity {
-		return nil, host.Identity
+	if verified != nil {
+		if err := host.Check(); err != nil {
+			return nil, err
+		}
 	}
 	if err := scion.ValidateArguments(host.Account.URL, args); err != nil {
 		return nil, err
 	}
-	out, err = run(ctx, dir, env, execution.Executable, args...)
+	out, err := run(ctx, dir, env, execution.Executable, args...)
 	if checkErr := host.Check(); checkErr != nil {
 		return nil, checkErr
 	}
