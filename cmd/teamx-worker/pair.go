@@ -1,14 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,36 +16,7 @@ import (
 
 var errExpired = errors.New("设备授权已过期。请在「设置 → 协作」为原设备续期后重连，无需重新配对")
 
-var errDenied = errors.New("配对申请无效、已结束或已选择其他设备。请在「设置 → 协作」中重新添加设备")
-
-func pairCall(ctx context.Context, c *link.Connector, q link.PairRequest, key string) (link.PairResult, error) {
-	var result link.PairResult
-	body, err := json.Marshal(q)
-	if err != nil {
-		return result, err
-	}
-	req, err := http.NewRequestWithContext(ctx, "POST", c.Origin+link.Prefix+"pair", bytes.NewReader(body))
-	if err != nil {
-		return result, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+key)
-	res, err := c.Client.Do(req)
-	if err != nil {
-		return result, err
-	}
-	defer res.Body.Close()
-	if q.Action != "binding" && (res.StatusCode == http.StatusGone || res.StatusCode == http.StatusForbidden && q.Action != "status") {
-		return result, errDenied
-	}
-	if res.StatusCode != 200 {
-		return result, fmt.Errorf("Worker pairing HTTP %d", res.StatusCode)
-	}
-	if json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&result) != nil || result.ID == "" || !result.Scope.Valid() || !result.Scope.Execution || q.ID != result.ID {
-		return result, link.ErrProtocol
-	}
-	return result, nil
-}
+var errDenied = link.ErrPairDenied
 
 type pendingPair struct {
 	Identity identity
@@ -80,7 +47,7 @@ func pairDevice(ctx context.Context, c *link.Connector, id identity, pending, pa
 	if pairID == "" {
 		return id, errors.New("首次连接请在「设置 → 协作」添加设备，复制带 --pair 的完整命令")
 	}
-	preview, err := pairCall(ctx, c, link.PairRequest{Action: "preview", ID: pairID}, id.Key)
+	preview, err := c.Pair(ctx, link.PairRequest{Action: "preview", ID: pairID}, id.Key)
 	if err != nil {
 		return id, err
 	}
@@ -91,7 +58,7 @@ func pairDevice(ctx context.Context, c *link.Connector, id identity, pending, pa
 	if err = writer.Save(pending, p, 4096); err != nil {
 		return id, err
 	}
-	_, err = pairCall(ctx, c, link.PairRequest{Action: "submit", ID: p.ID, Hello: h}, id.Key)
+	_, err = c.Pair(ctx, link.PairRequest{Action: "submit", ID: p.ID, Hello: h}, id.Key)
 	if !errors.Is(err, errDenied) {
 		// A lost submit response can still have created the candidate.
 		id, err = waitForPair(ctx, c, p, pairID)
@@ -106,7 +73,7 @@ func waitForPair(ctx context.Context, c *link.Connector, p pendingPair, pairID s
 	id := p.Identity
 	shownCode, waiting := false, false
 	for {
-		result, e := pairCall(ctx, c, link.PairRequest{Action: "status", ID: p.ID}, id.Key)
+		result, e := c.Pair(ctx, link.PairRequest{Action: "status", ID: p.ID}, id.Key)
 		if e != nil {
 			return id, e
 		}
@@ -152,7 +119,7 @@ func (id identity) executionRoot(dir string) string {
 }
 
 func checkBinding(ctx context.Context, c *link.Connector, id identity) (link.BindingState, error) {
-	result, err := pairCall(ctx, c, link.PairRequest{Action: "binding", ID: link.Fingerprint(id.Key)}, id.Key)
+	result, err := c.Pair(ctx, link.PairRequest{Action: "binding", ID: link.Fingerprint(id.Key)}, id.Key)
 	if err != nil {
 		return "", err
 	}

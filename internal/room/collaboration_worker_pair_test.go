@@ -11,6 +11,12 @@ import (
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 )
 
+func (r *workerRouter) exchange(q link.PairRequest, key string) (link.PairResult, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.exchangeLocked(q, key)
+}
+
 func TestWorkerPairing(t *testing.T) {
 	m := testManager(t, t.TempDir(), nil)
 	a := workerTestAccess(t.TempDir(), link.Scope{Account: "alice", Space: "private"})

@@ -2,6 +2,7 @@ package room
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
@@ -97,7 +99,7 @@ func TestPrivateWorkerRouting(t *testing.T) {
 		if b.grant(bob, idA, sb) == nil || a.revoke(bob, idA) == nil || b.revoke(bob, idA) == nil || b.grant(bob, link.Fingerprint(rand.Text()), sa) == nil {
 			t.Fatal("cross-owner access")
 		}
-		reject := func(key string, scope link.Scope) {
+		reject := func(key string, scope link.Scope, want int) {
 			body, _ := json.Marshal(link.Request{Session: rand.Text(), Hello: &link.Hello{Scope: scope}})
 			req, _ := http.NewRequest("POST", ts.URL+link.Prefix+"connect", bytes.NewReader(body))
 			req.Header.Set("Authorization", "Bearer "+key)
@@ -106,14 +108,14 @@ func TestPrivateWorkerRouting(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer res.Body.Close()
-			if res.StatusCode != 401 {
+			if res.StatusCode != want {
 				t.Fatal("unexpected status", res.StatusCode)
 			}
 		}
-		reject(keyA, sb)
+		reject(keyA, sb, 401)
 		wrong := sb
 		wrong.Repository = "other"
-		reject(keyB, wrong)
+		reject(keyB, wrong, 401)
 		stopB := connectControlled(t, ts, b.get(idB), keyB, sb, 1)
 		if round == 0 {
 			stopA := connectControlled(t, ts, a.get(idA), keyA, sa, 1)
@@ -122,7 +124,7 @@ func TestPrivateWorkerRouting(t *testing.T) {
 			}
 			stopA()
 		}
-		reject(keyA, sa)
+		reject(keyA, sa, 401)
 		if a.get(idA).Status().Authorized || !b.get(idB).Status().Online {
 			t.Fatal("revocation lost or leaked")
 		}
@@ -130,7 +132,8 @@ func TestPrivateWorkerRouting(t *testing.T) {
 		if err := s.closeWithTimeout(); err != nil {
 			t.Fatal(err)
 		}
-		reject(keyB, sb)
+		reject(keyB, sb, 503)
+		reject(rand.Text(), sb, 401)
 		if b.revoke(bob, idB) == nil {
 			t.Fatal("stopped Space modified a grant")
 		}
@@ -253,4 +256,78 @@ func TestWorkerMainOrigin(t *testing.T) {
 	check("wrong.example", "127.0.0.1", "https", 403)
 	check("teamx.example", "127.0.0.1", "", 403)
 	check("127.0.0.1:8088", "127.0.0.1", "", 403)
+}
+
+func TestWorkerReconnectAfterSpaceRestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		scope := link.Scope{Account: "owner", Space: "personal", Repository: "repo", Execution: true}
+		access := workerTestAccess(dir, scope)
+		r, err := newWorkerRouter(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := r.attach(access, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := rand.Text()
+		id := link.Fingerprint(key)
+		if err := w.grant(access.subject(), id, scope); err != nil {
+			t.Fatal(err)
+		}
+		probes := 0
+		c := link.Connector{Key: key, Session: rand.Text(), Origin: "https://teamx.example",
+			Hello: link.Hello{Protocol: link.Protocol, Scope: scope, MaxWorkers: 4, OS: "linux", Arch: "amd64", Host: "user@host", Adapter: "codex/v1", Capability: link.Execute},
+			Probe: func(context.Context) link.Report { probes++; return link.Report{Agent: "codex", Version: "1"} },
+			Client: &http.Client{Transport: workspaceHTTPFunc(func(req *http.Request) (*http.Response, error) {
+				defer req.Body.Close()
+				out := httptest.NewRecorder()
+				r.serveDevice(out, req)
+				return out.Result(), nil
+			})},
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- c.Run(ctx) }()
+		synctest.Wait()
+		before := w.get(id).Status()
+		if before.Capacity != 4 {
+			t.Fatal(before)
+		}
+		if err := w.detach(ctx); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		// A restarted server knows the grant before its Space is ready.
+		r, err = newWorkerRouter([]SpaceRecord{access.identity.Space})
+		if err != nil {
+			t.Fatal(err)
+		}
+		binding := make(chan link.BindingState, 1)
+		go func() {
+			result, _ := c.Pair(ctx, link.PairRequest{Action: "binding", ID: id}, key)
+			binding <- result.Binding
+		}()
+		time.Sleep(4 * time.Minute)
+		w, err = r.attach(access, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer w.detach(t.Context())
+		time.Sleep(9 * time.Second)
+		if after := w.get(id).Status(); after.Capacity != 4 || after.Revision != before.Revision || !after.Expires.Equal(before.Expires) || probes != 1 {
+			t.Fatal("session did not recover", after, probes)
+		}
+		if got := <-binding; got != link.BindingActive {
+			t.Fatal(got)
+		}
+		if err := w.revoke(access.subject(), id); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; !errors.Is(err, link.ErrAuthorization) {
+			t.Fatal(err)
+		}
+	})
 }

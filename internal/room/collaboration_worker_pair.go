@@ -78,7 +78,15 @@ func (r *workerRouter) servePair(out http.ResponseWriter, req *http.Request) {
 		out.WriteHeader(403)
 		return
 	}
-	result, ok := r.exchange(q, key)
+	r.mu.Lock()
+	space := r.owners[link.Fingerprint(key)]
+	if space != "" && r.live[space] == nil && (q.Action == "binding" || q.Action == "status") {
+		r.mu.Unlock()
+		out.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	result, ok := r.exchangeLocked(q, key)
+	r.mu.Unlock()
 	if !ok {
 		// Distinguish a finished application from a gateway/origin refusal.
 		if q.Action == "status" {
@@ -92,9 +100,7 @@ func (r *workerRouter) servePair(out http.ResponseWriter, req *http.Request) {
 	_ = json.NewEncoder(out).Encode(result)
 }
 
-func (r *workerRouter) exchange(q link.PairRequest, key string) (link.PairResult, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+func (r *workerRouter) exchangeLocked(q link.PairRequest, key string) (link.PairResult, bool) {
 	deny := link.PairResult{}
 	id := link.Fingerprint(key)
 	if len(key) < 26 || q.ID == "" {

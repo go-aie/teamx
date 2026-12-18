@@ -99,7 +99,7 @@ func (c *Connector) send(ctx context.Context, e Event) (Reply, error) {
 		return v, ErrSnapshotFormat
 	}
 	if resp.StatusCode != 200 {
-		if resp.StatusCode >= 500 {
+		if retryableStatus(resp.StatusCode) {
 			return v, errRetry
 		}
 		return v, ErrAuthorization

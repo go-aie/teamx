@@ -98,7 +98,7 @@ func run(ctx context.Context, args []string) error {
 		flags.PrintDefaults()
 	}
 	pairID := flags.String("pair", "", "网页生成的申请标识，用于首次绑定或解绑后重新配对")
-	limit := flags.Int("max-workers", 1, "this device’s concurrent Codex assignments across all Rooms (1–31, multiple workers on Apple Silicon only)")
+	limit := flags.Int("max-workers", 4, "设备跨所有 Room 的 Codex 并发上限（1–31，旧白名单模式默认 1）")
 	dir := flags.String("state", "", "private device directory (default ~/.teamx-worker/<server fingerprint>)")
 	ca := flags.String("ca", "", "trusted server CA PEM")
 	flags.StringVar(&scope.Account, "account", "", "approved account")
@@ -112,7 +112,17 @@ func run(ctx context.Context, args []string) error {
 	if flags.NArg() != 0 || !interactive && (*pairID != "" || *dir == "" || !scope.Valid()) {
 		return errors.New("legacy mode requires -state -account -space -repo")
 	}
-	if interactive {
+	if !interactive {
+		explicit := false
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name == "max-workers" {
+				explicit = true
+			}
+		})
+		if !explicit {
+			*limit = 1
+		}
+	} else {
 		scope.Execution = true
 		if *dir == "" {
 			home, err := os.UserHomeDir()
@@ -124,10 +134,10 @@ func run(ctx context.Context, args []string) error {
 	}
 	hello := workerlink.Hello{Protocol: workerlink.Protocol, Scope: scope, MaxWorkers: *limit, OS: runtime.GOOS, Arch: runtime.GOARCH, Adapter: "codex/v1", Capability: workerlink.Inspect}
 	if !hello.ValidLimit() {
-		return workerlink.ErrProtocol
+		return errors.New("--max-workers must be 1–31 for execution or 1 for inspection")
 	}
 	if scope.Execution && !hello.SupportsCodex() {
-		return errors.New("Codex execution requires macOS or Linux (amd64 or arm64). Only macOS arm64 supports -max-workers above 1")
+		return errors.New("Codex execution requires macOS or Linux (amd64 or arm64)")
 	}
 	config := &tls.Config{MinVersion: tls.VersionTLS12}
 	if *ca != "" {
@@ -225,10 +235,13 @@ func run(ctx context.Context, args []string) error {
 		c.Recover = func(id, assignment string) (agent.TurnResult, error) { return recoverTurn(root, id, assignment) }
 	}
 	if interactive {
-		fmt.Println("正在连接服务，请保持终端运行。")
+		fmt.Printf("正在连接服务，设备并发上限为 %d。临时断线会自动重连，请保持终端运行。\n", *limit)
 		err := c.Run(ctx)
 		if errors.Is(err, workerlink.ErrAuthorization) {
-			state, _ := checkBinding(ctx, &c, id)
+			// A definitive refusal must still end the session if the diagnostic fails.
+			diagnostic, stop := context.WithTimeout(ctx, c.Client.Timeout)
+			defer stop()
+			state, _ := checkBinding(diagnostic, &c, id)
 			switch state {
 			case workerlink.BindingRevoked:
 				return errors.New("设备已解除绑定。请在「设置 → 协作」重新添加设备，运行带 --pair 的新命令")

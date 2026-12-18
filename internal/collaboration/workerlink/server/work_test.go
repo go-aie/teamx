@@ -382,19 +382,19 @@ func TestParallelCancellationAndRecovery(t *testing.T) {
 }
 
 func TestExecutionTargets(t *testing.T) {
-	h := link.Hello{Scope: link.Scope{Execution: true}, Host: "owner@mac", Capability: link.Execute, Adapter: "codex/v1"}
+	h := link.Hello{Protocol: link.Protocol, Scope: link.Scope{Execution: true}, Host: "owner@mac", Capability: link.Execute, Adapter: "codex/v1"}
 	for _, tc := range []struct {
 		os, arch string
 		limit    int
 		want     bool
 	}{
-		{"darwin", "amd64", 1, true}, {"darwin", "amd64", 2, false}, {"darwin", "arm64", 2, true},
-		{"linux", "amd64", 1, true}, {"linux", "amd64", 2, false},
-		{"linux", "arm64", 1, true}, {"linux", "arm64", 2, false}, {"linux", "other", 1, false},
-		{"windows", "arm64", 1, false}, {"darwin", "other", 1, false},
+		{"darwin", "amd64", 1, true}, {"darwin", "amd64", 2, true}, {"darwin", "arm64", link.MaxWorkers, true},
+		{"linux", "amd64", 1, true}, {"linux", "amd64", 2, true},
+		{"linux", "arm64", 1, true}, {"linux", "arm64", 2, true}, {"linux", "other", 1, false},
+		{"linux", "amd64", link.MaxWorkers+1, false}, {"windows", "arm64", 1, false}, {"darwin", "other", 1, false},
 	} {
 		h.OS, h.Arch, h.MaxWorkers = tc.os, tc.arch, tc.limit
-		if capability(h) != tc.want {
+		if ValidHello(h) != tc.want {
 			t.Errorf("unexpected admission for %+v", tc)
 		}
 	}

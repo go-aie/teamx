@@ -338,12 +338,19 @@ func (r *workerRouter) serveDevice(out http.ResponseWriter, req *http.Request) {
 	key, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
 	id := link.Fingerprint(key)
 	r.mu.Lock()
-	w := r.live[r.owners[id]]
+	space := r.owners[id]
+	w := r.live[space]
 	if w != nil {
 		w.requests.Add(1)
 	}
 	r.mu.Unlock()
 	if w == nil {
+		// Grants are indexed before their Spaces start and survive detach.
+		// Let the same session retry until the Space can authenticate it.
+		if ok && space != "" {
+			out.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		out.WriteHeader(http.StatusUnauthorized)
 		return
 	}

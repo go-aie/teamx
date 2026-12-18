@@ -112,29 +112,45 @@ var (
 	errPending       = errors.New("awaiting device approval")
 )
 
-func (c *Connector) call(ctx context.Context, action string, q Request) (State, error) {
-	var s State
-	q.Session = c.Session
+func retryableStatus(code int) bool {
+	return code == http.StatusRequestTimeout || code == http.StatusTooManyRequests || code >= 500
+}
+
+func (c *Connector) post(ctx context.Context, action, key string, q any) (*http.Response, error) {
 	b, err := json.Marshal(q)
 	if err != nil {
-		return s, err
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, "POST", c.Origin+Prefix+action, bytes.NewReader(b))
 	if err != nil {
-		return s, err
+		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.Key)
+	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.Client.Do(req)
 	if err != nil {
 		var cert *tls.CertificateVerificationError
 		if errors.As(err, &cert) {
-			return s, cert
+			return nil, cert
 		}
 		if ctx.Err() != nil {
-			return s, ctx.Err()
+			return nil, ctx.Err()
 		}
-		return s, errRetry
+		return nil, errRetry
+	}
+	if retryableStatus(resp.StatusCode) {
+		resp.Body.Close()
+		return nil, errRetry
+	}
+	return resp, nil
+}
+
+func (c *Connector) call(ctx context.Context, action string, q Request) (State, error) {
+	var s State
+	q.Session = c.Session
+	resp, err := c.post(ctx, action, c.Key, q)
+	if err != nil {
+		return s, err
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
@@ -153,9 +169,6 @@ func (c *Connector) call(ctx context.Context, action string, q Request) (State, 
 	case 426:
 		return s, ErrProtocol
 	default:
-		if resp.StatusCode >= 500 {
-			return s, errRetry
-		}
 		return s, fmt.Errorf("worker request rejected (%d)", resp.StatusCode)
 	}
 }
@@ -259,11 +272,5 @@ func (c *Connector) reconcile(ctx context.Context, notifications changeWaiter) e
 
 // SupportsCodex limits execution separately from read-only device inspection.
 func (h Hello) SupportsCodex() bool {
-	switch h.OS {
-	case "darwin":
-		return h.Arch == "arm64" || h.Arch == "amd64" && h.MaxWorkers == 1
-	case "linux":
-		return (h.Arch == "amd64" || h.Arch == "arm64") && h.MaxWorkers == 1
-	}
-	return false
+	return (h.OS == "darwin" || h.OS == "linux") && (h.Arch == "amd64" || h.Arch == "arm64")
 }

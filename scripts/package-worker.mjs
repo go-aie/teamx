@@ -45,7 +45,7 @@ for (const target of selection === 'all' ? targets : [selection]) {
     const binary = p.join(dir, windows ? 'teamx-worker.exe' : 'teamx-worker');
     run('go', ['build', '-trimpath', '-ldflags', '-X main.version=' + version, '-o', binary, pkg], { env });
     const codex = GOOS === 'darwin' || GOOS === 'linux';
-    const execution = releaseVersion ? 'Codex with ChatGPT login' : codex ? 'Codex / gpt-6.1-sol, single worker acceptance pending' : 'Inspection only. Codex execution disabled.';
+    const execution = releaseVersion ? 'Codex with ChatGPT login' : codex ? 'Codex / gpt-6.1-sol, acceptance pending' : 'Inspection only. Codex execution disabled.';
     writeJSON(p.join(dir, 'manifest.json'), { version, commit, dirty, target, protocol, binary_sha256: hash(fs.readFileSync(binary)),
       channel: releaseVersion ? 'release' : 'candidate', build: releaseVersion ? releaseBatch() : undefined,
       verified_combinations: [], execution });
@@ -53,10 +53,11 @@ for (const target of selection === 'all' ? targets : [selection]) {
       'TeamX Worker ' + version + ' / ' + target + ' / protocol ' + protocol + ' only',
       ...(releaseVersion ? [] : ['Acceptance candidate. No verified combinations for this archive.']), execution,
       'Use the connect command from TeamX Settings > Collaboration. Use HTTPS across machines or HTTP on a personal server\'s numeric loopback address.',
-      ...(codex ? ['Install Codex and sign in with ChatGPT. Optional absolute path overrides are TEAMX_CODEX_BINARY (native executable) and TEAMX_CODEX_AUTH (local auth.json).',
+      ...(codex ? ['Paired devices default to 4 concurrent assignments across all Rooms. Append --max-workers N (1–31) to connect to change the limit. Keep the worker running to reconnect automatically after temporary outages.',
+        'Install Codex and sign in with ChatGPT. Optional absolute path overrides are TEAMX_CODEX_BINARY (native executable) and TEAMX_CODEX_AUTH (local auth.json).',
         'Keep codex-code-mode-host beside codex from the same package. Connect and doctor check login and the sandbox without a model turn. Run ./teamx-worker doctor --full to test model access and thread resume using model quota. Keep the worker running when signing in again. Use a fresh private -state directory. Never send credentials to the server.'] : []),
       ...(GOOS === 'darwin' ? ['Codex uses manual macOS HTTP/HTTPS proxies when no proxy environment variables are set. For PAC or SOCKS-only setups, set the proxy environment explicitly.'] : []),
-      ...(GOOS === 'linux' ? ['Run as a non-root user with working bubblewrap and user namespaces. Keep the native package layout. Only -max-workers 1 is supported.'] : []),
+      ...(GOOS === 'linux' ? ['Run as a non-root user with working bubblewrap and user namespaces. Keep the native package layout.'] : []),
       'Confirm only your own pairing code and review the device before binding. Stop with Ctrl-C after settlement.', ''
     ].join('\n'));
     if (releaseVersion) fs.copyFileSync('LICENSE', p.join(dir, 'LICENSE'));
