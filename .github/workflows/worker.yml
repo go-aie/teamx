@@ -4,7 +4,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/worker.yml'
-      - 'scripts/package-worker.mjs'
+      - 'scripts/package-worker*.mjs'
+      - 'packaging/install-worker.sh'
       - 'scripts/worker-w3*'
       - 'cmd/teamx-worker/**'
       - 'internal/collaboration/workerlink/**'

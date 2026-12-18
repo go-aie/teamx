@@ -864,11 +864,22 @@
       </section>
     </section>
     <section id="workers-settings" class="platforms-content" role="tabpanel" aria-labelledby="settings-tab-workers" hidden>
-      <div class="platforms-heading"><h3>协作设备</h3><button id="worker-add" class="primary" type="button">添加设备</button></div>
+      <div class="platforms-heading">
+        <div class="worker-heading detail-header">
+          <button id="worker-back" class="back-button" type="button" aria-label="返回设备列表并取消配对" title="返回设备列表并取消配对" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg></button>
+          <h3 id="worker-title">协作设备</h3>
+        </div>
+        <button id="worker-add" class="primary" type="button">添加设备</button>
+      </div>
       <p id="worker-disabled" hidden>请通过 HTTPS 管理设备。个人版也可在运行 TeamX 的电脑上通过 127.0.0.1 访问。</p>
+      <details id="worker-install" hidden>
+        <summary>如何安装 TeamX Worker？</summary>
+        <p>请先在要添加的电脑上安装并登录 Codex。</p>
+        <p class="worker-value">安装命令将在 TeamX Worker 发布后提供。</p>
+      </details>
       <div id="worker-pair" hidden>
         <div id="worker-instructions">
-          <p id="worker-run"></p>
+          <p class="worker-step"><span>1</span><strong id="worker-run"></strong></p>
           <div class="worker-value">
             <code id="worker-command"></code>
             <button type="button" id="worker-copy-command" class="icon-button copy-icon-button" title="复制命令" aria-label="复制命令"></button>
@@ -877,9 +888,10 @@
             <summary>如何连接其他电脑？</summary>
             <p>请先为 TeamX 配置 HTTPS 代理，再通过 HTTPS 地址打开此页，复制新的连接命令。</p>
           </details>
-          <p><label for="worker-code">2. 输入这台设备终端显示的配对码</label></p>
+          <p class="worker-step"><span>2</span><label for="worker-code">输入配对码</label></p>
+          <p class="quiet" id="worker-code-hint">运行命令后，终端会显示 8 位配对码。</p>
           <div class="worker-code-field" dir="ltr">
-            <input id="worker-code" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="next" aria-describedby="worker-feedback">
+            <input id="worker-code" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="next" aria-describedby="worker-code-hint worker-feedback">
             <div id="worker-code-slots" aria-hidden="true"></div>
           </div>
         </div>
@@ -903,7 +915,7 @@
         </details>
         <button type="button" id="worker-match" class="primary">下一步</button>
         <button type="button" id="worker-confirm" class="primary" hidden>确认绑定</button>
-        <button type="button" id="worker-cancel" class="secondary-button">取消配对</button>
+        <button type="button" id="worker-cancel" class="secondary-button" hidden>拒绝</button>
       </div>
       <div id="worker-expired" hidden>
         <p id="worker-expired-message" role="status"></p>

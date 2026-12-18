@@ -23,7 +23,7 @@ const path=require('node:path');
    assert.equal(await page.locator('#worker-scope').isVisible(),false);
    await page.locator('#worker-identity summary').click();
    assert.match(await page.locator('#worker-scope').innerText(),/账号 .+\n空间 .+/);
-   await page.locator('#worker-cancel').click();
+   await page.locator('#worker-back').click();
    await page.locator('#worker-pair').waitFor({state:'hidden'});
    await page.locator('#close-settings').click();
   }

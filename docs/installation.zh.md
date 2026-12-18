@@ -9,6 +9,7 @@
 | 你要做什么 | 阅读位置 |
 | --- | --- |
 | 安装 TeamX | [一键安装](#一键安装) |
+| 在 Mac 上参与协作 | [安装 TeamX Worker](#安装-teamx-worker) |
 | 离线安装或使用开发快照 | [下载与校验](#下载与校验) |
 | 设置模型、登录和远程访问 | [首次使用与访问](#首次使用与访问) |
 | 查日志、启停或卸载 | [日常维护](#日常维护) |
@@ -52,6 +53,20 @@ curl -fsSL https://github.com/go-aie/teamx/releases/download/vX.Y.Z/install.sh |
 安装器在下载应用包前检查安装登记和当前程序；已有有效安装时显示当前版本、位置及升级命令后退出，不停服、不下载应用包。仅有 PATH 中的同名命令不算有效安装；登记损坏或不完整时显示检查提示。已有实例更换版本见[备份与升级](#备份与升级)。它不会自动导入其他 bundle 或开发目录的数据，不覆盖已有身份、模型或用户模板，也不覆盖命令目录中无关的同名文件。
 
 注销服务后重新登记原版本，可使用 `bash ./install.sh --repair --archive /absolute/original-standard.tar.gz`，保留同名 `.sha256`；这不用于更换版本。部署失败会显示失败信息和保留的日志路径，排查后再按提示重试。
+
+## 安装 TeamX Worker
+
+如果只想让自己的 Mac 参与协作，安装 Worker 即可。请先在这台 Mac 上安装 Codex 并用 ChatGPT 登录。确认与 Server 同版本的 Release 已提供 `install-worker.sh`，将下方的 `vX.Y.Z` 换成该版本号。没有此脚本的版本不适用。
+
+```sh
+curl -fsSL https://github.com/go-aie/teamx/releases/download/vX.Y.Z/install-worker.sh | bash
+```
+
+脚本选择 Apple Silicon 或 Intel 包，用脚本内的 SHA-256 校验归档，核对版本和架构后安装到 `~/.local/bin/teamx-worker`。重新安装会替换该文件，保留设备数据。无需 sudo。若终端找不到命令，按安装提示设置 PATH，再运行 `teamx-worker version`。
+
+离线安装时，从同一 Release 下载脚本和对应的 `teamx-worker-darwin-arm64.tar.gz` 或 `teamx-worker-darwin-amd64.tar.gz`，核对 `SHA256SUMS` 后运行 `bash install-worker.sh --archive 归档路径`。可追加 `--bin-dir 绝对目录` 指定安装位置。
+
+在网页「设置 → 协作 → 添加设备」复制连接命令，在 Mac 终端运行。将终端显示的配对码填回网页，核对设备并确认绑定。协作期间保持终端运行。
 
 ## 下载与校验
 
@@ -334,11 +349,11 @@ teamx service restore \
 
 归档保留 `manifest.json`、`checksums.txt`、`LICENSE`、`THIRD_PARTY_NOTICES/` 与运行时许可。`checksums.txt` 是包内不可变文件的 JSON 清单，包含权限和链接目标。full 的 Git 对应源码与构建材料在 `THIRD_PARTY_NOTICES/git-source/dugite/`。
 
-正式 Release 提供四个平台的 core／standard 共 8 个归档及同名 `.sha256`，另有固定到该版本的 `install.sh`、逐包 `*-verification.json`、`release.json`、全局 `SHA256SUMS`、`LICENSES.tar.gz`、本指南的 `README.zh.md` 和 `release-notes.md`。
+正式 Release 提供四个平台的 core／standard 共 8 个 Server 归档及同名 `.sha256`，另有固定到该版本的 `install.sh`、逐包 `*-verification.json`、`release.json`、全局 `SHA256SUMS`、`LICENSES.tar.gz`、本指南的 `README.zh.md` 和 `release-notes.md`。
 
 `*-verification.json` 记录对应归档已完成的 CI 身份、摘要与原生 smoke 检查。检查使用固定协议 fixture，不代表真实模型、浏览器、平台账号或用户设备测试通过。
 
-`release.json` 记录版本、源码、构建批次、完整矩阵、签名模式和资产摘要。安装脚本也纳入 `SHA256SUMS`，索引另记录其摘要；汇总与发布保持原始归档字节不变。开发快照的报告仅对应自身归档。
+`release.json` 记录版本、源码、构建批次、完整矩阵、签名模式和资产摘要。独立的 Mac Worker 归档、同名 `.sha256` 和 `install-worker.sh` 也列在资产清单中。安装脚本均纳入 `SHA256SUMS`，索引另记录其摘要；汇总与发布保持原始归档字节不变。开发快照的报告仅对应自身归档。
 
 
 安装和备份会保留发行组合身份。同组合可以更新版本，跨组合替换会明确拒绝；历史安装缺组合记录时按默认全集解释。自定义组合使用支持该合同的安装入口和同组合的精确离线归档，在线默认渠道不提供自定义组合更新。旧客户端需要时先升级至默认全集过渡版本；资源裁剪组合仍须通过对应发行验收。

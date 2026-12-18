@@ -142,7 +142,13 @@ test('all eight built archives and verification reports map to their same-run ar
     assert.equal(evaluate(withValue(action(jobs.verify, 'download-artifact'), 'name'), inputs), candidateName('v1.2.3', row, 2));
     assert.equal(evaluate(withValue(action(jobs.verify, 'upload-artifact'), 'name'), inputs), verificationName('v1.2.3', row, 2));
   }
-  assert.equal(withValue(action(jobs.verify, 'upload-artifact'), 'path'), '${{ runner.temp }}/verification.json');
+  const upload = field(field(action(jobs.verify, 'upload-artifact'), 8, 'with').body, 10, 'path');
+  assert.deepEqual(upload.body.trim().split(/\s*\n\s*/), [
+    '${{ runner.temp }}/verification.json', '${{ runner.temp }}/teamx-worker-*.tar.gz*'
+  ]);
+  const worker = steps(jobs.verify).find(step => step.includes('node scripts/package-worker.mjs'));
+  assert.equal(field(worker, 8, 'if').value, "${{ matrix.worker }}");
+  assert.match(runCode(worker), /install-worker.sh --archive/);
   const verify = steps(jobs.verify).find(step => /^        id: verify$/m.test(step));
   assert.ok(runCode(verify).includes('"$RUNNER_TEMP/verification.json"'));
   const downloads = steps(jobs.assemble).filter(step => step.includes('uses: actions/download-artifact@'));

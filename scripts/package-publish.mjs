@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { hash, json, must, run, writeJSON } from './package-lib.mjs';
 import { checkVerification, releasePlan, withInspectedCandidate } from './package-release.mjs';
 import { hasDependency } from './package-profiles.mjs';
+import { stageWorker, workerArchive, workerInstaller, workerTargets } from './package-worker-release.mjs';
 import { releaseBatch } from './package-release-source.mjs';
 
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
@@ -26,9 +27,9 @@ function releaseNotes(sourceRoot, version) {
   must(notes.trim().length > 0, `Release notes are empty: ${relative}. Write and commit the release notes before tagging.`);
   return notes;
 }
-function releaseInstaller(sourceRoot, context) {
+function releaseInstaller(sourceRoot, context, file = 'install.sh') {
   must(ownerRepo(context.repository) && /^v\d+\.\d+\.\d+$/.test(context.version), 'Invalid installer release identity');
-  return fs.readFileSync(p.join(sourceRoot, 'packaging/install.sh'), 'utf8')
+  return fs.readFileSync(p.join(sourceRoot, 'packaging', file), 'utf8')
     .replace('@TEAMX_VERSION@', context.version).replace('@TEAMX_REPOSITORY@', context.repository);
 }
 export const candidateName = (version, row, attempt) => `candidate-${version}-${row.target}-${row.profile}-${attempt}`;
@@ -59,6 +60,10 @@ async function list(repository, endpoint, field, api = githubRequest) {
   }
 }
 
+function buildsWorker(row) {
+  return row.profile === 'core' && workerTargets.includes(row.target);
+}
+
 // Use the active tag run. Upstream job success is enforced by workflow needs;
 // this running workflow cannot yet have a completed-success API result.
 export function releaseContext(sourceRoot = root, env = process.env) {
@@ -70,6 +75,7 @@ export function releaseContext(sourceRoot = root, env = process.env) {
     env.GITHUB_WORKFLOW_REF === `${env.GITHUB_REPOSITORY}/.github/workflows/release.yml@${env.GITHUB_REF}`,
     'Publication requires the current release tag workflow at the exact source commit');
   releaseNotes(sourceRoot, version);
+  for (const row of plan.matrix.include) row.worker = buildsWorker(row);
   return { ...plan, context: { repository: env.GITHUB_REPOSITORY, version, commit: plan.commit, workflow: '.github/workflows/release.yml', ...batch } };
 }
 
@@ -111,7 +117,11 @@ export function assembleRelease(candidates, verifications, context, output, sour
       withInspectedCandidate(dir, row.target, row.profile, context.commit, context.version, sourceRoot, (receipt, bundle) => {
         must(same(json(p.join(dir, 'candidate.json')), receipt), 'Candidate receipt differs at aggregation');
         const reportDir = p.join(verifications, verificationName(context.version, row, context.run_attempt));
-        must(same(fs.readdirSync(reportDir), ['verification.json']), 'Unexpected CI verification files');
+        const worker = buildsWorker(row);
+        const expected = ['verification.json'];
+        if (worker) expected.push(workerArchive(row.target), workerArchive(row.target) + '.sha256');
+        must(same(fs.readdirSync(reportDir).sort(), expected.sort()), 'Unexpected CI verification files');
+        if (worker) stageWorker(reportDir, stage, row.target, context, sourceRoot);
         const verification = checkVerification(receipt, json(p.join(reportDir, 'verification.json')),
           { run_id: context.run_id, run_attempt: context.run_attempt }, sourceRoot);
         const verificationFile = receipt.archive.replace('.tar.gz', '-verification.json');
@@ -143,6 +153,8 @@ export function assembleRelease(candidates, verifications, context, output, sour
     run('tar', ['-czf', p.join(stage, 'LICENSES.tar.gz'), '-C', temporary, 'licenses'], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
     fs.copyFileSync(p.join(sourceRoot, 'docs/installation.zh.md'), p.join(stage, 'README.zh.md'));
     fs.writeFileSync(p.join(stage, 'install.sh'), releaseInstaller(sourceRoot, context), { mode: 0o755 });
+    fs.writeFileSync(p.join(stage, 'install-worker.sh'),
+      workerInstaller(releaseInstaller(sourceRoot, context, 'install-worker.sh'), stagedDigest), { mode: 0o755 });
     fs.writeFileSync(p.join(stage, 'release-notes.md'), notes);
     writeJSON(p.join(stage, 'release.json'), { schema_version: 2, kind: 'github_release', context,
       installer: { file: 'install.sh', sha256: stagedDigest('install.sh') },
@@ -180,7 +192,12 @@ export function checkReleaseDirectory(directory, context, expectedSeal, sourceRo
     report.dependency_lock_sha256 === digest(p.join(sourceRoot, 'packaging/dependencies.lock.json')) &&
     same(report.bundles.map(r => `${r.target}/${r.profile}`).sort(), matrix.map(r => `${r.target}/${r.profile}`).sort()),
     'Release identity/matrix differs');
-  const expectedNames = ['install.sh', 'README.zh.md', 'LICENSES.tar.gz', 'release-notes.md', 'release.json',
+  must(fs.readFileSync(p.join(directory, 'install-worker.sh'), 'utf8') ===
+    workerInstaller(releaseInstaller(sourceRoot, context, 'install-worker.sh'), name => verified.get(name)),
+    'Worker installer differs from accepted source or archives');
+  const expectedNames = ['install.sh', 'install-worker.sh',
+    ...workerTargets.flatMap(target => [workerArchive(target), workerArchive(target) + '.sha256']),
+    'README.zh.md', 'LICENSES.tar.gz', 'release-notes.md', 'release.json',
     ...report.bundles.flatMap(r => [r.archive, r.archive + '.sha256', r.verification])].sort();
   must(same(names.slice().sort(), expectedNames), 'Release asset matrix differs');
   must(same(report.assets, entries.filter(e => e.name !== 'release.json').map(e => ({ file: e.name, sha256: e.sha256 }))),

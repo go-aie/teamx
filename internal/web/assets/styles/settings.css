@@ -386,7 +386,16 @@
 
 #workers-settings { overflow-wrap:anywhere; line-height:1.6; }
 #workers-settings p { margin:10px 0; }
-#worker-pair { padding:4px 0 16px; }
+.worker-heading { display:flex; align-items:center; }
+#worker-pair { padding-bottom:16px; }
+#workers-settings #worker-install { margin:16px 0; }
+#workers-settings #worker-install summary { color:var(--accent); }
+#worker-install .worker-value { padding:10px 12px; }
+.worker-step { display:flex; align-items:center; gap:8px; }
+.worker-step :is(strong,label) { font-weight:var(--weight-medium); }
+.worker-step span { display:grid; place-items:center; width:22px; height:22px; border-radius:50%; background:var(--soft); color:var(--accent); font-size:var(--font-small); font-weight:var(--weight-medium); }
+#worker-instructions p.worker-step:not(:first-child) { margin:24px 0 6px; }
+#worker-instructions #worker-code-hint { margin-top:0; }
 #workers-settings details { margin:10px 0 16px; }
 #workers-settings summary { width:fit-content; cursor:pointer; }
 #workers-settings summary, #workers-settings .quiet, #workers-settings details p { font-size:var(--font-small); color:var(--muted); }

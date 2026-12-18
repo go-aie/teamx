@@ -189,6 +189,19 @@ jobs:
           node scripts/package-release.mjs verify "$RUNNER_TEMP/downloaded"
           "$CANDIDATE_TARGET" "$CANDIDATE_PROFILE" "$CANDIDATE_COMMIT" "$CANDIDATE_VERSION"
           "$RUNNER_TEMP/verification.json"
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        if: ${{ matrix.worker }}
+        with:
+          go-version: ${{ needs.checks.outputs.go_version }}
+          cache-dependency-path: go.sum
+      - name: Build and smoke test the native Worker once per supported target
+        if: ${{ matrix.worker }}
+        env:
+          WORKER_TARGET: ${{ matrix.target }}
+          WORKER_VERSION: ${{ needs.checks.outputs.version }}
+        run: |
+          node scripts/package-worker.mjs "$WORKER_TARGET" "$RUNNER_TEMP" "$WORKER_VERSION"
+          bash packaging/install-worker.sh --archive "$RUNNER_TEMP/teamx-worker-$WORKER_TARGET.tar.gz" --bin-dir "$RUNNER_TEMP/worker-bin"
       # The DNS probe is advisory; upload, verification and attempt seals remain required.
       - name: Prepare artifact DNS
         if: ${{ startsWith(matrix.target, 'darwin-') }}
@@ -198,7 +211,9 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: candidate-verification-${{ needs.checks.outputs.version }}-${{ matrix.target }}-${{ matrix.profile }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/verification.json
+          path: |
+            ${{ runner.temp }}/verification.json
+            ${{ runner.temp }}/teamx-worker-*.tar.gz*
           if-no-files-found: error
           retention-days: 30
 

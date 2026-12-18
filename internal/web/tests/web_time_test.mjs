@@ -485,6 +485,8 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
   assert.equal(ui.el("worker-code").value,"");
   assert.equal(ui.el("worker-fingerprint").textContent,"fingerprint");
   assert.equal(ui.el("worker-warning").hidden,true);
+  assert.equal(ui.el("worker-install").hidden,true);
+  assert.equal(ui.el("worker-cancel").hidden,false);
   await ui.el("worker-confirm").emit("click"); await settle();
   await ui.clock.advance(2000);
   assert.match(textOf(ui.el("worker-list")),/macOS \(arm64\) · Codex · 已用名额 0\/1/);
@@ -536,6 +538,7 @@ test("Expired pairing stays available for regeneration after the server drops th
   api.hook=(path,body)=>{
     if(path==="/v1/ui") return {...api.settings,managed:true,worker_management:true};
     if(path!=="/v1/collaboration/workers") return;
+    if(body?.action==="cancel" && body.id===pending?.ID) pending=null;
     if(body?.action==="create") pending={...first,ID:"new",Expires:"2026-11-08T16:04:59Z"};
     return {devices:[],origin:"http://127.0.0.1:8088",now:"2026-11-08T15:59:59Z",pending};
   };
@@ -553,4 +556,12 @@ test("Expired pairing stays available for regeneration after the server drops th
   assert.equal(ui.el("worker-expired").hidden,true);
   assert.equal(ui.el("worker-expiry").textContent,"05:00 后失效");
   assert.match(ui.el("worker-command").textContent,/ --pair new$/);
+  assert.equal(ui.el("worker-back").hidden,false);
+  assert.equal(ui.el("worker-cancel").hidden,true);
+  assert.equal(ui.el("worker-install").hidden,false);
+  await ui.el("worker-back").emit("click"); await settle();
+  assert.equal(pending,null);
+  assert.equal(ui.el("worker-back").hidden,true);
+  assert.equal(ui.el("worker-list").hidden,false);
+  assert.equal(ui.el("worker-install").hidden,false);
 });

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { extract, hash, inventory, json, run, writeJSON } from './package-lib.mjs';
 import { inspectCandidate, releasePlan, verificationReport } from './package-release.mjs';
+import { workerProtocol } from './package-worker-release.mjs';
 import { signingPolicy } from './package-signing.mjs';
 import { profileDependencies } from './package-profiles.mjs';
 import { assembleRelease, verificationName, candidateName, checkReleaseDirectory, publishRelease, releaseContext, githubRequest } from './package-publish.mjs';
@@ -26,7 +27,7 @@ function fixture(t, { omit, notes = "## What's Changed\n\nA synthetic release.\n
     'scripts/package-publish.mjs', 'scripts/package-release-source.mjs', 'scripts/package-profiles.mjs', 'scripts/package-signing.mjs', 'scripts/package-platform.mjs', 'scripts/fixtures/models.mjs',
     'scripts/package-smoke.mjs', 'scripts/package-srt.mjs', 'scripts/check-dsh-native.mjs', 'scripts/fixtures/acp.mjs',
     'build/recipe/platform-delivery.json', 'packaging/glab-launcher', 'packaging/git-launcher', 'scripts/package-dependencies.mjs', 'scripts/package-cache.mjs', 'scripts/package-delivery.mjs', 'scripts/package-lib.mjs', 'scripts/package-platform.mjs', 'scripts/package-profiles.mjs', 'scripts/package-srt.mjs', 'packaging/dependencies.lock.json', 'packaging/srt/package.json', 'packaging/srt/package-lock.json', 'packaging/srt/runtime.lock.json', 'packaging/dsh/package.json', 'packaging/dsh/package-lock.json',
-    'tools/gitlab/glab.lock.json', 'tools/scion/scn.lock.json', 'docs/installation.zh.md', 'packaging/install.sh', 'LICENSE'])) {
+    'tools/gitlab/glab.lock.json', 'tools/scion/scn.lock.json', 'docs/installation.zh.md', 'packaging/install.sh', 'packaging/install-worker.sh', 'scripts/package-worker-release.mjs', 'internal/collaboration/workerlink/link.go', 'LICENSE'])) {
     fs.mkdirSync(p.dirname(p.join(source, file)), { recursive: true });
     fs.copyFileSync(p.join(root, file), p.join(source, file));
   }
@@ -84,6 +85,19 @@ function fixture(t, { omit, notes = "## What's Changed\n\nA synthetic release.\n
     const verification = verificationReport(receipt, smoke, { run_id: 101, run_attempt: 2 }, source);
     const verificationDir = p.join(verifications, verificationName(version, row, 2)); fs.mkdirSync(verificationDir);
     const verificationFile = p.join(verificationDir, 'verification.json'); writeJSON(verificationFile, verification);
+    if (row.profile === 'core' && row.target.startsWith('darwin-')) {
+      const stem = 'teamx-worker-' + row.target, dir = p.join(temp, stem);
+      fs.mkdirSync(dir);
+      fs.copyFileSync(p.join(source, 'LICENSE'), p.join(dir, 'LICENSE'));
+      fs.writeFileSync(p.join(dir, 'README.txt'), 'test');
+      const binary = p.join(dir, 'teamx-worker');
+      fs.writeFileSync(binary, `#!/bin/sh\necho teamx-worker ${version} ${row.target.replace('-', '/')} protocol=${workerProtocol(source)}\n`, { mode: 0o755 });
+      writeJSON(p.join(dir, 'manifest.json'), { version, target: row.target, channel: 'release', commit, dirty: false,
+        protocol: workerProtocol(source), build: { run_id: 101, run_attempt: 2 }, binary_sha256: digest(binary) });
+      const file = p.join(verificationDir, stem + '.tar.gz');
+      run('tar', ['-czf', file, '-C', temp, stem], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
+      fs.writeFileSync(file + '.sha256', `${digest(file)}  ${p.basename(file)}\n`);
+    }
     rows.push({ row, directory, receipt, verification, verificationDir, verificationFile });
   }
   const output = p.join(temp, 'release');
@@ -132,7 +146,8 @@ function remote(f) {
 test('full matrix assembles original bytes, installer, notices and CI reports without private acceptance', t => {
   const f = fixture(t), seal = f.assemble();
   assert.equal(seal.bundles, 8);
-  assert.deepEqual(fs.readdirSync(f.output).sort(), ['install.sh', 'README.zh.md', 'LICENSES.tar.gz',
+  assert.deepEqual(fs.readdirSync(f.output).sort(), ['install.sh', 'install-worker.sh', 'README.zh.md', 'LICENSES.tar.gz',
+    ...['arm64','amd64'].flatMap(arch => [`teamx-worker-darwin-${arch}.tar.gz`, `teamx-worker-darwin-${arch}.tar.gz.sha256`]),
     'release-notes.md', 'release.json', 'SHA256SUMS', ...f.rows.flatMap(({ receipt }) =>
       [receipt.archive, receipt.archive + '.sha256', receipt.archive.replace('.tar.gz', '-verification.json')])].sort());
   const installer = fs.readFileSync(p.join(f.output, 'install.sh'), 'utf8');
@@ -160,6 +175,42 @@ test('full matrix assembles original bytes, installer, notices and CI reports wi
   const notices = run('tar', ['-tf', p.join(f.output, 'LICENSES.tar.gz')]);
   assert.ok(notices.includes('linux-arm64-standard/THIRD_PARTY_NOTICES/NOTICE'));
   assert.ok(!notices.includes('git-source'));
+});
+
+test('Worker installer pins the release and preserves an existing installation on digest failure', t => {
+  const f = fixture(t);
+  f.assemble();
+  const bin = p.join(f.temp, 'test bin'), script = p.join(f.output, 'install-worker.sh');
+  const archive = p.join(f.output, 'teamx-worker-darwin-arm64.tar.gz');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(p.join(bin, 'uname'), '#!/bin/sh\nif [ "$1" = -s ]; then echo Darwin; else echo arm64; fi\n', { mode: 0o755 });
+  fs.writeFileSync(p.join(bin, 'curl'), `#!/bin/bash
+[[ "$*" == *"https://github.com/example/teamx/releases/download/v0.0.0/teamx-worker-darwin-arm64.tar.gz -o "* ]] || exit 1
+cp "$ARCHIVE" "\${!#}"
+`, { mode: 0o755 });
+  const install = () => spawnSync('bash', [script, '--bin-dir', bin], {
+    encoding: 'utf8', env: { ...process.env, PATH: bin + ':' + process.env.PATH, ARCHIVE: archive }
+  });
+  const result = install();
+  assert.equal(result.status, 0, result.stderr);
+  const installed = p.join(bin, 'teamx-worker'), before = digest(installed);
+  fs.appendFileSync(archive, 'tampered');
+  const failed = install();
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stderr, /SHA-256/);
+  assert.equal(digest(installed), before);
+});
+
+test('Worker assets from another build attempt fail even with matching checksums', t => {
+  const f = fixture(t), stem = 'teamx-worker-darwin-arm64';
+  const dir = f.rows.find(r => r.row.target === 'darwin-arm64' && r.row.profile === 'core').verificationDir;
+  const file = p.join(dir, stem + '.tar.gz'), manifest = p.join(f.temp, stem, 'manifest.json');
+  const m = json(manifest);
+  m.build.run_attempt--;
+  writeJSON(manifest, m);
+  run('tar', ['-czf', file, '-C', f.temp, stem]);
+  fs.writeFileSync(file + '.sha256', `${digest(file)}  ${p.basename(file)}\n`);
+  assert.throws(f.assemble, /Worker release identity mismatch/);
 });
 
 test('valid candidates missing release materials cannot produce assets', t => {
@@ -592,7 +643,9 @@ test('the standalone plan CLI exports the exact annotated-tag source and batch f
   assert.equal(values.version, version);
   assert.equal(values.commit, f.context.commit);
   assert.deepEqual(JSON.parse(values.context), f.context);
-  assert.deepEqual(JSON.parse(values.matrix).include, f.matrix);
+  assert.deepEqual(JSON.parse(values.matrix).include, f.matrix.map(row => ({
+    ...row, worker: row.profile === 'core' && row.target.startsWith('darwin-')
+  })));
   assert.ok(values.node_version && values.go_version && values.dependency_key);
 });
 

@@ -2,11 +2,14 @@ import * as fs from 'node:fs';
 import * as p from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hash, json, must, run, writeJSON } from './package-lib.mjs';
+import { assertNative } from './package-ci.mjs';
+import { assertReleaseSource, releaseBatch } from './package-release-source.mjs';
+import { workerTargets, workerProtocol } from './package-worker-release.mjs';
 import { compressArchive } from './package-archive.mjs';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 const targets = ['darwin-arm64', 'linux-amd64', 'linux-arm64', 'windows-amd64', 'darwin-amd64', 'windows-arm64'];
-const [selection = 'all', output = 'dist/worker'] = process.argv.slice(2);
+const [selection = 'all', output = 'dist/worker', releaseVersion] = process.argv.slice(2);
 if (selection === 'matrix') {
   const tools = json('packaging/dependencies.lock.json').build_tools;
   console.log('targets=' + JSON.stringify(targets));
@@ -15,11 +18,15 @@ if (selection === 'matrix') {
   process.exit(0);
 }
 must(selection === 'all' || targets.includes(selection), 'Expected all, matrix or a Worker target');
+if (releaseVersion) {
+  must(workerTargets.includes(selection), 'Unsupported Worker release target');
+  assertNative(selection);
+  assertReleaseSource(process.cwd(), releaseVersion);
+}
 const commit = run('git', ['rev-parse', 'HEAD']).trim();
 const dirty = !!run('git', ['status', '--porcelain']).trim();
-const version = 'dev-' + commit.slice(0, 12) + (dirty ? '-dirty' : '');
-const protocol = Number(fs.readFileSync('internal/collaboration/workerlink/link.go', 'utf8').match(/^const Protocol = (\d+)$/m)?.[1]);
-must(protocol > 0, 'Missing Worker protocol');
+const version = releaseVersion || 'dev-' + commit.slice(0, 12) + (dirty ? '-dirty' : '');
+const protocol = workerProtocol(process.cwd());
 const dest = p.resolve(output);
 fs.mkdirSync(dest, { recursive: true });
 for (const target of selection === 'all' ? targets : [selection]) {
@@ -38,19 +45,21 @@ for (const target of selection === 'all' ? targets : [selection]) {
     const binary = p.join(dir, windows ? 'teamx-worker.exe' : 'teamx-worker');
     run('go', ['build', '-trimpath', '-ldflags', '-X main.version=' + version, '-o', binary, pkg], { env });
     const codex = GOOS === 'darwin' || GOOS === 'linux';
-    const execution = codex ? 'Codex / gpt-6.1-sol, single worker acceptance pending' : 'Inspection only. Codex execution disabled.';
+    const execution = releaseVersion ? 'Codex with ChatGPT login' : codex ? 'Codex / gpt-6.1-sol, single worker acceptance pending' : 'Inspection only. Codex execution disabled.';
     writeJSON(p.join(dir, 'manifest.json'), { version, commit, dirty, target, protocol, binary_sha256: hash(fs.readFileSync(binary)),
-      channel: 'candidate', verified_combinations: [], execution });
+      channel: releaseVersion ? 'release' : 'candidate', build: releaseVersion ? releaseBatch() : undefined,
+      verified_combinations: [], execution });
     fs.writeFileSync(p.join(dir, 'README.txt'), [
       'TeamX Worker ' + version + ' / ' + target + ' / protocol ' + protocol + ' only',
-      'Acceptance candidate. No verified combinations for this archive.', execution,
+      ...(releaseVersion ? [] : ['Acceptance candidate. No verified combinations for this archive.']), execution,
       'Use the connect command from TeamX Settings > Collaboration. Use HTTPS across machines or HTTP on a personal server\'s numeric loopback address.',
       ...(codex ? ['Install Codex and sign in with ChatGPT. Optional absolute path overrides are TEAMX_CODEX_BINARY (native executable) and TEAMX_CODEX_AUTH (local auth.json).',
         'Keep codex-code-mode-host beside codex from the same package. Connect and doctor check login and the sandbox without a model turn. Run ./teamx-worker doctor --full to test model access and thread resume using model quota. Keep the worker running when signing in again. Use a fresh private -state directory. Never send credentials to the server.'] : []),
       ...(GOOS === 'darwin' ? ['Codex uses manual macOS HTTP/HTTPS proxies when no proxy environment variables are set. For PAC or SOCKS-only setups, set the proxy environment explicitly.'] : []),
       ...(GOOS === 'linux' ? ['Run as a non-root user with working bubblewrap and user namespaces. Keep the native package layout. Only -max-workers 1 is supported.'] : []),
-      'Use -execute only for an approved repository and server. Stop with Ctrl-C after settlement.', ''
+      'Confirm only your own pairing code and review the device before binding. Stop with Ctrl-C after settlement.', ''
     ].join('\n'));
+    if (releaseVersion) fs.copyFileSync('LICENSE', p.join(dir, 'LICENSE'));
     if (windows) run('zip', ['-qr', archive, stem], { cwd: tmp });
     else await compressArchive(archive, tmp, stem);
     const check = p.join(tmp, 'unpacked');
@@ -58,12 +67,16 @@ for (const target of selection === 'all' ? targets : [selection]) {
     if (windows) run('unzip', ['-q', archive, '-d', check]);
     else run('tar', ['-xzf', archive, '-C', check]);
     const unpacked = p.join(check, stem);
-    must(fs.readdirSync(unpacked).sort().join() === ['README.txt', 'manifest.json', p.basename(binary)].join(),
+    must(fs.readdirSync(unpacked).sort().join() === [...(releaseVersion ? ['LICENSE'] : []), 'README.txt', 'manifest.json', p.basename(binary)].join(),
       'Unexpected Worker contents');
     const executable = p.join(unpacked, p.basename(binary));
     must(hash(fs.readFileSync(executable)) === json(p.join(unpacked, 'manifest.json')).binary_sha256,
       'Worker archive digest mismatch');
     if (!windows) fs.accessSync(executable, fs.constants.X_OK);
+    if (releaseVersion) {
+      const info = run(executable, ['version']).trim();
+      must(info === `teamx-worker ${version} ${GOOS}/${GOARCH} protocol=${protocol}`, 'Worker version mismatch');
+    }
     const sha = hash(fs.readFileSync(archive));
     fs.renameSync(archive, p.join(dest, name));
     fs.writeFileSync(p.join(dest, name + '.sha256'), sha + '  ' + name + '\n');

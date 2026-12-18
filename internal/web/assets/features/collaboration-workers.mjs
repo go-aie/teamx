@@ -84,9 +84,15 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     }
   });
 
+  function showPairing(active) {
+    $("worker-pair").hidden = $("worker-back").hidden = !active;
+    $("worker-title").textContent = active ? "添加协作设备" : "协作设备";
+  }
+
   function showExpired() {
     clearCode();
-    $("worker-pair").hidden = true;
+    showPairing(false);
+    $("worker-install").hidden = true;
     $("worker-expired-message").textContent = "配对申请已过期";
     $("worker-expired").hidden = false;
   }
@@ -108,14 +114,16 @@ export function createWorkerSettings({env, runtime, formatDate}) {
 
   function busy(value) {
     $("worker-list").inert = value;
-    for (const name of ["add","match","confirm","cancel","regenerate","dismiss"]) $("worker-"+name).disabled = value;
+    for (const name of ["add","back","match","confirm","cancel","regenerate","dismiss"]) $("worker-"+name).disabled = value;
   }
 
   function clear() {
     expanded.clear(); identities.clear(); busy(false); clearTimeout(feedbackTimer);
     clearTimeout(countdown); resetCommand();
     generation++; clearTimeout(timer); pending = null;
-    $("worker-pair").hidden = $("worker-expired").hidden = true;
+    showPairing(false);
+    $("worker-install").open = false;
+    $("worker-install").hidden = $("worker-expired").hidden = true;
     clearCode();
     $("worker-add").hidden = !state.workerManagement;
     $("worker-disabled").hidden = state.workerManagement;
@@ -139,6 +147,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     if (pending?.ID === pair?.ID && !pending?.Device && pair?.Device) feedback("");
     clearTimeout(countdown);
     if (pending?.ID !== pair?.ID) {
+      $("worker-install").open = false;
       $("worker-local").open = $("worker-identity").open = $("worker-device-details").open = false;
       resetCommand();
     }
@@ -146,19 +155,20 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     const address = origin || window.location.origin;
     const local = address.startsWith("http://");
     $("worker-local").hidden = !local;
-    $("worker-pair").hidden = !pair;
+    showPairing(!!pair);
+    $("worker-install").hidden = pair ? !!pair.Device : devices.length > 0 || !$("worker-expired").hidden;
     $("worker-add").hidden = !!pair || !$("worker-expired").hidden;
     if (pair) {
       const {Scope:s, Hello:h} = pair;
       $("worker-scope").textContent = `账号 ${s.Account}\n空间 ${s.Space}`;
       $("worker-expiry").title = formatDate(pair.Expires);
       $("worker-instructions").hidden = $("worker-warning").hidden = $("worker-match").hidden = !!pair.Device;
-      $("worker-run").textContent = local ? "1. 在本机终端运行" : "1. 在要添加的电脑上运行";
+      $("worker-run").textContent = local ? "在本机终端运行命令" : "在要添加的电脑上运行命令";
       $("worker-command").textContent = "teamx-worker connect " + address + " --pair " + pair.ID;
       $("worker-review").hidden = $("worker-device-details").hidden = $("worker-confirm").hidden = !pair.Device;
       $("worker-host").textContent = `${h.Host} · ${systemLabel(h)} · 并发 ${h.MaxWorkers}`;
       $("worker-fingerprint").textContent = pair.Device;
-      $("worker-cancel").textContent = pair.Device ? "拒绝" : "取消配对";
+      $("worker-cancel").hidden = !pair.Device;
       // Use the server clock for expiry and local elapsed time between polls.
       deadline = env.performance.now() + (Date.parse(pair.Expires) - (now ? Date.parse(now) : Date.now()));
       tick();
@@ -431,6 +441,6 @@ export function createWorkerSettings({env, runtime, formatDate}) {
   $("worker-dismiss").addEventListener("click",()=>{clear();void load();});
   for (const id of ["worker-add","worker-regenerate"]) $(id).addEventListener("click",()=>void load({action:"create"}));
   $("worker-confirm").addEventListener("click",()=>void load({action:"confirm",id:pending.ID,device:pending.Device}));
-  $("worker-cancel").addEventListener("click",()=>void load({action:"cancel",id:pending.ID}));
+  for (const id of ["worker-back","worker-cancel"]) $(id).addEventListener("click",()=>void load({action:"cancel",id:pending.ID}));
   return {load,clear};
 }
