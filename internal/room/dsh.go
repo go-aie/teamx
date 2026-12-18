@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-aie/teamx/agent"
@@ -398,6 +399,7 @@ func dshNotification(input UnreadChanged) string {
 }
 
 type dshSession struct {
+	activityStart      atomic.Pointer[time.Time]
 	runningInput       bool // Fixed from the verified launch configuration, never a per-turn probe.
 	releaseResources   func()
 	computerCapability computerCapability
@@ -433,8 +435,10 @@ func dshTimeContext(settings settingsSnapshot, now time.Time, previous string) s
 }
 
 type backendDiagnostic struct {
-	Result dsh.TurnResult `json:"result"`
-	Error  string         `json:"error,omitempty"`
+	TurnNumber uint64         `json:"turn_number,omitempty"`
+	ElapsedMS  int64          `json:"elapsed_ms,omitempty"`
+	Result     dsh.TurnResult `json:"result"`
+	Error      string         `json:"error,omitempty"`
 }
 
 func (s *dshSession) Run(ctx context.Context, input UnreadChanged) error {

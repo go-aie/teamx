@@ -220,6 +220,16 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 	switch e.Kind {
 	case "claim":
 		reply.Job = &op.job
+	case "activity":
+		// Ephemeral diagnostics never consume the 256 business receipts.
+		if r.Context().Err() != nil || len(e.Result.Events) > link.MaxActivityEvents {
+			w.WriteHeader(400)
+			return
+		}
+		if _, err := op.handle(op.ctx, e); err != nil {
+			w.WriteHeader(409)
+			return
+		}
 	case "observe", "source", "upload", "page", "proof", "cli":
 		digest := link.Digest(e)
 		if old, ok := op.receipts[e.ID]; ok {

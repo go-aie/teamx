@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -203,7 +204,23 @@ func TestRemoteTransferBoundSubmission(t *testing.T) {
 	if _, err := turn.handle(ctx, link.Event{Kind: "cli", Args: []string{"status"}}); err == nil {
 		t.Fatal("unconfirmed page allowed tools")
 	}
+	activity := link.Event{Kind: "activity", Result: agent.TurnResult{Events: []agent.ActivityEvent{{Seq: 1, Kind: "tool", Tool: &agent.ToolUpdate{Title: "go test", Status: "in_progress", Input: "private", ElapsedMS: 3200}}}}}
+	if _, err := turn.handle(ctx, activity); err == nil {
+		t.Fatal("unconfirmed activity accepted")
+	}
 	turn.confirmed = true
+	var updates int
+	turn.l.ObserveActivity = func() { updates++ }
+	for _, status := range []string{"in_progress", "completed", "in_progress"} {
+		activity.Result.Events[0].Tool.Status = status
+		if _, err := turn.handle(ctx, activity); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r, ok := turn.Activity(); !ok || !r.ActivitySummary || len(r.Events) != 1 || r.Events[0].Tool.Status != "completed" || r.Events[0].Tool.ElapsedMS != 3200 || r.Events[0].Tool.Input != "" || updates == 0 {
+		t.Fatal(r)
+	}
+
 	target := link.Tree{"one.txt": {Data: []byte("one")}}
 	device := t.TempDir()
 	if err := target.Materialize(device); err != nil {
@@ -716,7 +733,7 @@ func TestPrivateRemoteCollaboration(t *testing.T) {
 				return agent.TurnResult{}, link.ErrSnapshotDownload
 			}
 			peer := users[1-i]
-			for _, kind := range []string{"claim", "source", "page"} {
+			for _, kind := range []string{"claim", "source", "page", "activity"} {
 				body, _ := json.Marshal(link.Event{Kind: kind, ID: rand.Text(), Operation: j.ID})
 				req, _ := http.NewRequestWithContext(ctx, "POST", ts.URL+link.Prefix+"operation", bytes.NewReader(body))
 				req.Header.Set("Authorization", "Bearer "+peer.key)
@@ -757,7 +774,19 @@ func TestPrivateRemoteCollaboration(t *testing.T) {
 				}
 				_, err = send(ctx, link.Event{Kind: "proof", Call: j.Call, Body: v.Page.Body})
 			}
-			return agent.TurnResult{}, err
+			if err != nil {
+				return agent.TurnResult{}, err
+			}
+			if !j.ToolTiming {
+				t.Error("missing timing negotiation")
+			}
+			summary := agent.TurnResult{Events: []agent.ActivityEvent{{Seq: 1, Kind: "tool", Tool: &agent.ToolUpdate{Title: "go test", Status: "in_progress"}}}}
+			if _, err = send(ctx, link.Event{Kind: "activity", Result: summary}); err != nil {
+				return agent.TurnResult{}, err
+			}
+			summary.Events[0].Tool.Status = "completed"
+			summary.Text = "finished"
+			return summary, nil
 		})
 	}
 	for i, u := range users {
@@ -835,10 +864,18 @@ func TestPrivateRemoteCollaboration(t *testing.T) {
 		launch := agent.Launch{ExecutionBinding: binding, TurnTimeout: 15 * time.Minute, StateDir: filepath.Join(t.TempDir(), binding.Generation), Workspace: dir, Instructions: "task " + in.Caller.ID, ExecutionToken: rand.Text(), ToolEnv: map[string]string{"TEAMX_ASSIGNMENT_ID": a.ID}}
 		var job link.Job
 		for _, resume := range []bool{false, true} {
+			var reader agent.ActivityReader
+			var observed atomic.Bool
+			launch.ObserveActivity = func() {
+				if r, ok := reader.Activity(); ok && r.ActivitySummary && len(r.Events) == 1 && r.Events[0].Tool.Status == "in_progress" {
+					observed.Store(true)
+				}
+			}
 			component, err := f.Open(t.Context(), launch, resume)
 			if err != nil {
 				t.Fatal("open", err)
 			}
+			reader = component.(agent.ActivityReader)
 			if resume {
 				failed := &agent.RoomPage{Call: "before-input", Read: func(context.Context) (agent.PageContent, error) {
 					t.Error("snapshot failure read the Room page")
@@ -868,7 +905,11 @@ func TestPrivateRemoteCollaboration(t *testing.T) {
 					err = nil
 				}
 			} else {
-				_, err = component.RunPrompt(t.Context(), nil)
+				var result agent.TurnResult
+				result, err = component.RunPrompt(t.Context(), nil)
+				if _, live := reader.Activity(); err != nil || live || !observed.Load() || !result.ActivitySummary || result.Text != "finished" || len(result.Events) != 1 || result.Events[0].Tool.Status != "completed" {
+					t.Fatal("remote activity", err, result)
+				}
 			}
 			if err != nil {
 				t.Fatal("turn", err)

@@ -7,8 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
 
+	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/builtin/agents/codex"
 	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/app/collaboration"
@@ -460,7 +463,7 @@ func (s *service) limitedInputWork(a AgentSnapshot) bool {
 		v.WorkID == t.WorkID && v.Execution == workExecution(t)
 }
 
-func (b dshBackend) activity(id MemberIdentity, active bool) (backendActivity, error) {
+func (b dshBackend) activity(id MemberIdentity, query activityRead) (backendActivity, error) {
 	// Only membership validation belongs under the business lock. Model
 	// snapshot/redaction and bounded diagnostic I/O are independent observations.
 	b.store.mu.Lock()
@@ -474,7 +477,7 @@ func (b dshBackend) activity(id MemberIdentity, active bool) (backendActivity, e
 	if wasLive {
 		reader = live.(activeSessionOutput)
 	}
-	result := readBackendActivity(path, reader, active)
+	result := readBackendActivity(path, reader, query)
 
 	// Removal, replacement, shutdown or a live-turn change during the read
 	// cannot publish an orphaned or mislabeled private snapshot.
@@ -491,24 +494,41 @@ func (b dshBackend) activity(id MemberIdentity, active bool) (backendActivity, e
 	return result, nil
 }
 
-func readBackendActivity(path string, live activeSessionOutput, active bool) backendActivity {
+func readBackendActivity(path string, live activeSessionOutput, query activityRead) backendActivity {
 	var result backendActivity
 	if live != nil {
 		result.current = live.currentActivity()
-		return result
 	}
-	if active {
-		// Opening a backend can take time before a component is available.
-		// Do not mislabel the prior completed turn as the current activity.
-		result.current = &backendDiagnostic{}
-		return result
+	if live != nil || query.active {
+		if result.current == nil {
+			result.current = &backendDiagnostic{}
+		}
+		if result.current.Result.Events == nil {
+			result.current.Result.Events = []dsh.ActivityEvent{}
+		}
+		if query.omitPrevious {
+			return result
+		}
 	}
 	var output backendDiagnostic
 	if err := readSnapshot(path, &output, maxPrivateFileBytes); err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
+		if result.current == nil && !errors.Is(err, os.ErrNotExist) {
 			result.error = "私有输出暂不可读：" + err.Error()
 		}
 		return result
+	}
+	r := &output.Result
+	if result.current != nil {
+		// Only the previous reply belongs beside a live turn. Never replay
+		// its timeline, tool payloads or errors as current diagnostics.
+		if r.Text == "" || output.TurnNumber != 0 && output.TurnNumber != query.previousTurn {
+			return result
+		}
+		result.last = &backendDiagnostic{Result: dsh.TurnResult{Text: r.Text, TextTruncated: r.TextTruncated, Events: []dsh.ActivityEvent{}}}
+		return result
+	}
+	if r.Events == nil {
+		r.Events = []dsh.ActivityEvent{}
 	}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -521,16 +541,32 @@ func readBackendActivity(path string, live activeSessionOutput, active bool) bac
 }
 
 func (s *dshSession) currentActivity() *backendDiagnostic {
-	output := &backendDiagnostic{}
+	var result dsh.TurnResult
+	var active bool
 	if s.runtime != nil {
-		if result, active := s.runtime.Activity(); active {
-			output.Result = result
-		}
-		return output
+		result, active = s.runtime.Activity()
+	} else if reader, ok := s.component.(agent.ActivityReader); ok {
+		result, active = reader.Activity()
 	}
-	if reader, ok := s.component.(interface{ Activity() (dsh.TurnResult, bool) }); ok {
-		if result, active := reader.Activity(); active {
-			output.Result = result
+	if !active {
+		result = dsh.TurnResult{}
+	}
+	output := &backendDiagnostic{Result: result}
+	now := time.Now()
+	if started := s.activityStart.Load(); started != nil {
+		output.ElapsedMS = max(1, now.Sub(*started).Milliseconds())
+	}
+	// Snapshot tool pointers can be shared with later readers.
+	cloned := false
+	for i, event := range result.Events {
+		if event.Tool != nil && !event.Tool.Started.IsZero() {
+			if !cloned {
+				output.Result.Events = slices.Clone(result.Events)
+				cloned = true
+			}
+			tool := *event.Tool
+			tool.TrackTime(tool.Started, now)
+			output.Result.Events[i].Tool = &tool
 		}
 	}
 	return output

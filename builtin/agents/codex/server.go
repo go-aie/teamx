@@ -15,6 +15,7 @@ import (
 
 type object = map[string]any
 type server struct {
+	activity   *turnActivity
 	in         io.Writer
 	lines      *bufio.Scanner
 	seq        int
@@ -158,6 +159,8 @@ func (s *server) run(ctx context.Context, id, profile, call, body string, cli CL
 				return turn, r, errors.New("unauthorized Codex tool request")
 			}
 			seen[q.CallID] = true
+			title := collaborationTitle(q.Arguments.Args)
+			s.activity.tool(q.CallID, title, "in_progress", "")
 			text, e := cli(ctx, q.Arguments.Args, q.Arguments.Stdin, func(args []string) (string, int, error) {
 				var out struct {
 					Stdout, Stderr string
@@ -178,24 +181,19 @@ func (s *server) run(ctx context.Context, id, profile, call, body string, cli CL
 				text = "Result exceeds limit. Check status before retrying any write."
 				e = errProof
 			}
+			status := "completed"
+			if e != nil {
+				status = "failed"
+			}
+			s.activity.tool(q.CallID, title, status, "")
 			if err = s.send(object{"id": m.ID, "result": object{"success": e == nil, "contentItems": []object{{"type": "inputText", "text": text}}}}); err != nil {
 				return turn, r, err
 			}
 			continue
 		}
 		switch m.Method {
-		case "item/completed":
-			var v struct {
-				ThreadID, TurnID string
-				Item             struct{ Type, Text string }
-			}
-			if json.Unmarshal(m.Params, &v) == nil && v.ThreadID == id && v.TurnID == turn && v.Item.Type == "agentMessage" {
-				r.Text = v.Item.Text
-				if len(r.Text) > 65536 {
-					r.Text = r.Text[:65536]
-					r.TextTruncated = true
-				}
-			}
+		case "item/started", "item/completed", "item/agentMessage/delta":
+			s.activity.item(m, id, turn, &r)
 		case "turn/completed":
 			var v struct {
 				ThreadID string

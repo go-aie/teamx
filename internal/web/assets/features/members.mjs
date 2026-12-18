@@ -10,7 +10,7 @@ import { isSessionRecovering as recovering, isExecutionPending, isWorkBlocked, m
 
 // Member inspection, private activity, CLI tools and platform summaries.
 export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, env, runtime, notificationsUI, workspaceUI, onboardingUI, inboxUI, roomsUI, layoutUI, policyUI, conversationUI, connectionsUI, settingsUI, userMenuUI, profileUI }) {
-  const { document, window, Option, ResizeObserver, request } = env;
+  const { document, window, Option, ResizeObserver, request, setTimeout, clearTimeout } = env;
   const { state, $, notice, rpc, currentView, refresh, discussionBusy, storage } = runtime;
 
   const executionMessage = member => memberExecutionMessage(member, settingsUI.formatDate);
@@ -429,8 +429,20 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
 
   let agentTab = "profile";
 
+  let activityTimer;
+  function stopClock() {
+    if (activityTimer !== undefined) clearTimeout(activityTimer);
+    activityTimer = undefined;
+  }
+
+  function clearPrevious() {
+    $("activity-previous").hidden = true;
+    $("activity-previous").open = false;
+    $("activity-previous-text").textContent = "";
+  }
+
   const activity = createActivityReader((member) => rpc("/v1/member/activity", {
-    agent_id: member.agent_id, membership_id: member.membership_id,
+    agent_id: member.agent_id, membership_id: member.membership_id, execution_id: member.previousExecution,
   }, member.info), renderActivity, () => runtime.observe("activity"));
 
   const statusNames = { inbox_waiting: "等待读取恢复", inbox_stalled: "收件箱读取已停止", paused: "已暂停", idle: "等待消息", waiting: "等待执行", running: "运行中", completed: "已完成",
@@ -576,6 +588,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     $("platforms-member-view").hidden = agentTab !== "platforms";
     $("inbox-member-view").hidden = agentTab !== "inbox";
     $("policy-member-view").hidden = agentTab !== "policy";
+    if (agentTab !== "activity") { stopClock(); clearPrevious(); }
     if (agentTab === "activity") await activity.select({ ...member, info: state.info });
     else if (agentTab === "inbox") {
       activity.close();notificationsUI.renderNotificationPlatforms();
@@ -762,6 +775,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     const signature = JSON.stringify({ loading, data, error: error?.message, selected: selected.membership_id });
     if (signature === activitySignature) return;
     activitySignature = signature;
+    stopClock();
     const scrollMember = JSON.stringify([selected.info, selected.membership_id]);
     if (activityScrollMember !== scrollMember) {
       activityFollowing = true; activityScrollTop = 0;
@@ -775,6 +789,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     $("activity-timeline-empty").hidden = true;
     $("activity-timeline-truncated").hidden = true;
     if (loading || error) {
+      clearPrevious(); selected.previousExecution = undefined;
       $("activity-output").hidden = true;
       $("activity-jump-latest").hidden = true;
       notice("activity-notice", loading ? "正在读取私有活动…" : `私有活动读取失败，将自动重试。${error.message}`);
@@ -792,11 +807,23 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     const phases = {prepared:"等待旧执行结束",old_closed:"正在准备新会话",completed:"已完成"};
     notice("activity-rotation", rotation ? `${rotationReasons[rotation.reason] || "会话切换"} · ${rotation.status === "failed" ? "暂未完成" : rotation.reason === "model_change" ? ({prepared:"等待当前回合结束",old_closed:"正在安装新模型",completed:"已完成"}[rotation.phase] || "等待处理") : phases[rotation.phase] || "处理中"}` : "");
     const turn = execution?.agent?.turn;
-    $("activity-turn").textContent = execution?.agent ? `${execution.agent.turn_number}` +
-      (turn ? ` · ${statusNames[turn.status] || turn.status}` : " · 尚未运行") : "暂不可用";
+    // Admission counts the live attempt before the agent checkpoint advances.
+    const total = session?.total ?? budget?.used ?? execution?.agent?.turn_number;
+    const turnStatus = stopping ? "正在停止" : execution?.active ? "运行中" :
+      turn ? statusNames[turn.status] || turn.status : total === 0 ? "尚未运行" : "";
+    $("activity-turn").textContent = total == null ? "暂不可用" : String(total) + (turnStatus ? ` · ${turnStatus}` : "");
     notice("activity-execution-error", executionMessage(member));
     $("activity-execution-error").classList.toggle("form-error", !isExecutionPending(member) && !(execution?.inbox_recovery || execution?.input_recovery));
     const live = !!data.current_output, output = data.current_output || data.last_output;
+    const executionID = live && execution?.execution_id;
+    if (!executionID || selected.previousExecution !== executionID) clearPrevious();
+    const previous = live && data.last_output?.result;
+    if (previous?.text) {
+      $("activity-previous-text").textContent = previous.text;
+      $("activity-previous-truncated").hidden = !previous.textTruncated;
+      $("activity-previous").hidden = false;
+    }
+    selected.previousExecution = executionID || undefined;
     renderDiagnostics("activity", [...new Set([memberExecutionDiagnostic(member), output?.error, rotation?.error].filter(Boolean))].join("\n"));
     if (!output) {
       $("activity-output").hidden = true;
@@ -807,29 +834,53 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     notice("activity-notice", "");
     $("activity-output").hidden = false;
     const result = output.result;
+    $("activity-summary").hidden = !result.activitySummary;
+    let events = result.events === null ? [] : result.events;
+    if (!live && Array.isArray(events) && result.text &&
+        (result.activitySummary || (!events.length && !result.thought && !result.tools?.length))) {
+      events = [...events, { seq: (events.at(-1)?.seq ?? 0) + 1, kind: "text", text: result.text, textTruncated: result.textTruncated }];
+    }
     // The scheduler clears its error only after a requested cancellation has
     // settled cleanly. The saved diagnostic still retains the raw error.
     const stopped = !live && !execution?.active && turn?.status === "interrupted" &&
       !execution?.error && !execution?.session_reset_required && !/failed|blocked|unavailable/.test(member.status);
-    const outputError = stopped || recovering(member) ? "" : output.error || "";
+    const restoring = recovering(member);
+    const outputError = stopped || restoring ? "" : output.error || "";
     const reasons = { end_turn: "已完成", cancelled: "已停止", max_tokens: "达到 token 上限", refusal: "拒绝执行" };
-    const failed = !!(runtimeFailed(member) || outputError || turn?.status === "failed");
-    const outcome = recovering(member) ? "正在恢复" : stopped ? "已停止" : failed ? "执行失败" : reasons[result.stopReason] || "已结束";
+    const failed = !!(outputError || runtimeFailed(member) || turn?.status === "failed");
+    const outcome = restoring ? "正在恢复" : stopped ? "已停止" : failed ? "执行失败" : reasons[result.stopReason] || "已结束";
     $("activity-output-title").textContent = live ? `当前回合 · ${stopping ? "正在停止" : "运行中"}` : `最近回合 · ${outcome}`;
     const settling = live && !stopping && !!result.stopReason;
     $("activity-stop").textContent = settling ? "正在结清" : "";
     $("activity-stop").hidden = !settling;
-    if (stopped) $("activity-turn").textContent = `${execution.agent.turn_number} · 已停止`;
+    if (stopped) $("activity-turn").textContent = `${total} · 已停止`;
     notice("activity-output-error", outputError ? "该回合未能完成，可查看诊断详情。" : "");
-    if (!Array.isArray(result.events)) {
+    if (!Array.isArray(events)) {
       $("activity-output").hidden = true;
       $("activity-jump-latest").hidden = true;
       notice("activity-notice", "活动记录格式无效，无法显示。");
       return;
     }
-    renderActivityTimeline(result, JSON.stringify([selected.info, selected.membership_id, execution?.agent?.turn_number]));
+    const running = [];
+    function duration(element, ms, active) {
+      element.hidden = !(ms > 0);
+      if (element.hidden) return;
+      element.textContent = formatElapsed(ms);
+      if (active) running.push({element, ms});
+    }
+    duration($("activity-elapsed"), output.elapsed_ms, live);
+    renderActivityTimeline(events, JSON.stringify([selected.info, selected.membership_id, total]), live, duration);
+    if (running.length) {
+      const sampled = env.performance.now();
+      function tick() {
+        const elapsed = env.performance.now() - sampled;
+        for (const {element, ms} of running) element.textContent = formatElapsed(ms + elapsed);
+        activityTimer = setTimeout(tick, 1000);
+      }
+      activityTimer = setTimeout(tick, 1000);
+    }
     $("activity-timeline").hidden = false;
-    notice("activity-timeline-empty", result.events.length ? "" : live ? stopping ? "等待当前执行结束…" : "等待模型或工具活动…" : "该回合没有活动记录。");
+    notice("activity-timeline-empty", events.length ? "" : live ? stopping ? "等待当前执行结束…" : "等待模型或工具活动…" : "该回合没有活动记录。");
     $("activity-timeline-truncated").hidden = !result.eventsTruncated;
     restoreActivityScroll(follow, scrollTop);
   }
@@ -846,40 +897,58 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     $("activity-jump-latest").hidden = activityFollowing;
   }
 
-  function renderActivityTimeline(result, context) {
+  function formatElapsed(ms) {
+    const seconds = Math.floor(ms / 1000);
+    if (!seconds) return "不足1秒";
+    return (seconds >= 60 ? Math.floor(seconds / 60) + "分" : "") + seconds % 60 + "秒";
+  }
+
+  function renderActivityTimeline(events, context, live, duration) {
     const timeline = $("activity-timeline");
     if (activityTimelineContext !== context) {
       activityTimelineContext = context;
       activityTimelineRows.clear(); timeline.replaceChildren();
     }
-    const retained = new Set(result.events.map(event => event.seq));
-    // Only retention eviction removes existing nodes. Ordinary refreshes update
-    // content in place, preserving focus, scroll and both open and closed rows.
-    if ([...activityTimelineRows.keys()].some(seq => !retained.has(seq))) {
-      for (const seq of activityTimelineRows.keys()) if (!retained.has(seq)) activityTimelineRows.delete(seq);
-      timeline.replaceChildren(...[...activityTimelineRows.values()].map(row => row.details));
+    const retained = new Set(events.map(event => event.seq));
+    // A final receipt can fill gaps left by lost live updates. Insert those
+    // rows in sequence without resetting disclosure or focus on other rows.
+    for (const [seq, row] of activityTimelineRows) {
+      if (!retained.has(seq)) { row.details.remove(); activityTimelineRows.delete(seq); }
     }
-    const statuses = { pending: "等待中", in_progress: "执行中", completed: "已完成", failed: "失败" };
-    for (const event of result.events) {
+    const statuses = { pending: live ? "等待中" : "结果未知", in_progress: live ? "执行中" : "结果未知", completed: "已完成", failed: "失败" };
+    // DSH may retain several spans for the same tool. Only its latest
+    // span can still be running.
+    const latest = new Map();
+    for (const {seq, tool} of events) if (tool?.id) latest.set(tool.id, seq);
+    for (const [index, event] of events.entries()) {
+      const tool = event.tool;
+      const compact = !!tool && !tool.input && !tool.output && !tool.detailsTruncated;
       let row = activityTimelineRows.get(event.seq);
-      if (!row) {
-        const details = document.createElement("details"), summary = document.createElement("summary");
+      if (!row || row.compact !== compact) {
+        row?.details.remove();
+        const details = document.createElement(compact ? "div" : "details"), summary = document.createElement(compact ? "div" : "summary");
+        if (compact) summary.className = "activity-tool-summary";
         const title = document.createElement("span"), status = document.createElement("span"), body = document.createElement("div");
         details.className = "activity-group"; details.dataset.seq = String(event.seq); details.open = event.kind === "text";
         status.className = "activity-event-status"; body.className = "activity-group-content";
-        summary.append(title, status); details.append(summary, body);
+        const elapsed = document.createElement("span");
+        elapsed.className = "activity-event-elapsed";
+        summary.append(title, status, elapsed); details.append(summary, body);
         const text = document.createElement("div"), inputLabel = document.createElement("p"), input = document.createElement("pre");
         const outputLabel = document.createElement("p"), output = document.createElement("pre"), truncated = document.createElement("p");
         text.className = "activity-text"; inputLabel.className = outputLabel.className = truncated.className = "activity-caption";
         inputLabel.textContent = "参数"; outputLabel.textContent = "结果";
         body.append(text, inputLabel, input, outputLabel, output, truncated);
-        row = { details, title, status, text, inputLabel, input, outputLabel, output, truncated };
-        activityTimelineRows.set(event.seq, row); timeline.append(details);
+        body.hidden = compact;
+        row = { details, title, status, elapsed, text, inputLabel, input, outputLabel, output, truncated, compact };
+        activityTimelineRows.set(event.seq, row);
+        timeline.insertBefore(details, timeline.children[index] ?? null);
       }
-      const tool = event.tool;
       row.title.textContent = tool ? `工具 · ${tool.title || tool.id || "未知调用"}` : event.kind === "thought" ? "思考" : "内部回复";
       row.status.textContent = tool ? statuses[tool.status] || tool.status || "状态未记录" : "";
       row.status.hidden = !tool;
+      const newest = !tool?.id || latest.get(tool.id) === event.seq;
+      duration(row.elapsed, newest ? tool?.elapsedMs : 0, live && tool?.status === "in_progress");
       row.text.textContent = event.text || ""; row.text.hidden = !!tool;
       row.inputLabel.hidden = row.input.hidden = !tool?.input;
       row.outputLabel.hidden = row.output.hidden = !tool?.output;
@@ -941,6 +1010,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     $("browser-confirmation").hidden = true;
     $("browser-extension-help").open = false;
     $("execution-hint").dataset.signature = "";
+    stopClock(); clearPrevious();
     activity.close(); $("activity-dialog").close();
     activitySignature = ""; activityMember = null;
     memberModelStatus = {}; renderMemberProfile();
@@ -1023,6 +1093,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
       if ($("activity-dialog").open) return;
       const back = returningActivity; returningActivity = null; activityReturn = null;
       activityNavigation++;
+      stopClock(); clearPrevious();
       activity.close(); memberToolsView = null; activityMember = null; agentTab = "profile"; activitySignature = "";
       inboxUI.reset();
       activityScrollMember = ""; activityFollowing = true; activityScrollTop = 0; $("activity-jump-latest").hidden = true;

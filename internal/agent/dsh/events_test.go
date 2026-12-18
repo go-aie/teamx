@@ -5,27 +5,34 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func TestSessionUpdateContentVariants(t *testing.T) {
-	s := &Session{id: "test", opts: Options{Limits: Limits{TextBytes: 1024}}, active: &turn{}}
-	// The fixed DSH emits an array for completed tool output, followed by
-	// ordinary text. Both must be consumed without ending the prompt early.
-	for _, update := range []string{
-		`{"sessionUpdate":"tool_call","toolCallId":"shell","status":"in_progress"}`,
-		`{"sessionUpdate":"tool_call_update","toolCallId":"shell","status":"completed","content":[{"type":"content","content":{"type":"text","text":"private tool output"}}]}`,
-		`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"answer"}}`,
-		`{"sessionUpdate":"agent_message_chunk","content":{"type":"image","data":"opaque","mimeType":"image/png"}}`,
-	} {
-		params := json.RawMessage(`{"sessionId":"test","update":` + update + `}`)
-		if err := s.notification("session/update", params); err != nil {
-			t.Fatal(err)
+	synctest.Test(t, func(t *testing.T) {
+		s := &Session{id: "test", opts: Options{Limits: Limits{TextBytes: 1024}}, active: &turn{}}
+		// The fixed DSH emits an array for completed tool output, followed by
+		// ordinary text. Both must be consumed without ending the prompt early.
+		for i, update := range []string{
+			`{"sessionUpdate":"tool_call","toolCallId":"shell","status":"in_progress"}`,
+			`{"sessionUpdate":"tool_call_update","toolCallId":"shell","status":"completed","content":[{"type":"content","content":{"type":"text","text":"private tool output"}}]}`,
+			`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"answer"}}`,
+			`{"sessionUpdate":"agent_message_chunk","content":{"type":"image","data":"opaque","mimeType":"image/png"}}`,
+		} {
+			if i == 1 {
+				time.Sleep(1500 * time.Millisecond)
+			}
+			params := json.RawMessage(`{"sessionId":"test","update":` + update + `}`)
+			if err := s.notification("session/update", params); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	result := s.active.result
-	if result.Text != "answer" || len(result.Tools) != 2 || result.Tools[1] != (ToolUpdate{ID: "shell", Status: "completed", Output: "private tool output"}) {
-		t.Fatal(result)
-	}
+		result := s.active.result
+		if result.Text != "answer" || len(result.Tools) != 2 || result.Tools[1] != (ToolUpdate{ID: "shell", Status: "completed", Output: "private tool output", ElapsedMS: 1500}) {
+			t.Fatal(result)
+		}
+	})
 }
 
 func TestActivityObserverSignalsSameSegmentAppendOutsideSessionLock(t *testing.T) {
@@ -172,6 +179,9 @@ func TestActivityPreservesInterleavingAndCoalescesOnlyAdjacentSpans(t *testing.T
 		if result.Events[i].Seq != uint64(i+1) || result.Events[i].Kind != kind {
 			t.Fatal(i, result.Events[i])
 		}
+	}
+	if result.Events[1].Tool.ElapsedMS <= 0 || result.Events[5].Tool.ElapsedMS <= 0 {
+		t.Fatal("missing tool duration")
 	}
 	if result.Events[0].Text != "check files" || result.Events[1].Tool.Status != "completed" || result.Events[3].Tool.Status != "in_progress" || result.Events[5].Tool.Status != "completed" || result.Events[6].Text != "done" {
 		t.Fatal(result.Events)

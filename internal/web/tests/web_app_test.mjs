@@ -1662,8 +1662,10 @@ test("activity flow keeps interleaved order, row identity and disclosure choices
   assert.equal(rows()[5].children[1].children[0].textContent, "<script>literal reply</script>");
   member.execution.active = false;
   result.stopReason = "end_turn";
+  result.text = "处理中<script>literal reply</script>";
   output = { member, last_output: { result } };
   await ui.refresh(); await settle();
+  assert.equal(rows().length, 6);
   assert.equal(rows()[0], thought); assert.equal(rows()[3].open, false);
   assert.equal(ui.el("activity-output-title").textContent, "最近回合 · 已完成");
   result.events = result.events.slice(2); result.eventsTruncated = true;
@@ -1680,6 +1682,73 @@ test("activity flow keeps interleaved order, row identity and disclosure choices
   assert.equal(rows().length, 1); assert.notEqual(rows()[0], thought); assert.equal(rows()[0].open, true);
   await ui.el("close-activity").emit("click"); await settle();
   assert.equal(rows().length, 0);
+});
+
+test("activity keeps the previous reply separate and advances live timers without polling", async () => {
+  const api = server([makeRoom("A")]);
+  const member = { agent_id: "worker", membership_id: "generation-1", status: "running", read_through: 1,
+    unread_count: 0, runner: { profile: "runtime" }, execution: { active: true, execution_id: 2, turn_budget: { used: 2, limit: 10 },
+      agent: { turn_number: 1, turn: { status: "completed" } } } };
+  const output = { member, current_output: { elapsed_ms: 59000, result: { events: null } },
+    last_output: { result: { text: "第一回合回复", textTruncated: true } } };
+  api.hook = path => path === "/v1/member/list" ? { members: [member] }
+    : path === "/v1/member/activity" ? structuredClone(output) : undefined;
+  const ui = await launch(api);
+  await ui.el("members").children[0].querySelector(".member-summary").emit("click");
+  await ui.el("agent-tab-activity").emit("click"); await settle();
+  assert.equal(ui.el("activity-turn").textContent, "2 · 运行中");
+  assert.equal(ui.el("activity-timeline-empty").textContent, "等待模型或工具活动…");
+  const previous = ui.el("activity-previous");
+  assert.equal(previous.hidden, false);
+  assert.equal(previous.open, false);
+  previous.open = true;
+  assert.equal(ui.el("activity-previous-text").textContent, "第一回合回复");
+  assert.equal(ui.el("activity-previous-truncated").hidden, false);
+  const rows = () => ui.el("activity-timeline").children;
+  assert.equal(rows().length, 0);
+  delete output.last_output;
+  const tool = { seq: 2, kind: "tool", tool: { title: "go test", status: "in_progress", elapsedMs: 3000 } };
+  output.current_output.result = { activitySummary: true, events: [tool] };
+  await ui.refresh(); await settle();
+  assert.equal(ui.el("activity-summary").hidden, false);
+  assert.equal(ui.el("activity-output-title").textContent, "当前回合 · 运行中");
+  assert.equal(rows()[0].tag, "div");
+  assert.match(elementText(rows()[0]), /go test\s+执行中/);
+  assert.equal(previous.open, true);
+  assert.equal(ui.el("activity-previous-text").textContent, "第一回合回复");
+  const requests = () => api.calls.filter(c => c.path === "/v1/member/activity");
+  assert.equal(requests().at(-1).data.execution_id, 2);
+  const count = requests().length;
+  const running = rows()[0];
+  assert.equal(ui.el("activity-elapsed").textContent, "59秒");
+  await ui.clock.advance(1000);
+  assert.equal(ui.el("activity-elapsed").textContent, "1分0秒");
+  assert.equal(running.children[0].children[2].textContent, "4秒");
+  assert.equal(requests().length, count);
+  tool.tool.status = "completed"; tool.tool.elapsedMs = 4600;
+  const missed = { seq: 1, kind: "tool", tool: { title: "git diff", status: "completed" } };
+  output.last_output = { elapsed_ms: 61000, result: { activitySummary: true, events: [missed, tool], text: "第二回合回复", stopReason: "end_turn" } };
+  delete output.current_output;
+  member.execution.active = false;
+  await ui.refresh(); await settle();
+  assert.match(elementText(rows()[0]), /git diff/);
+  assert.equal(rows()[1], running);
+  assert.equal(previous.hidden, true);
+  assert.equal(ui.el("activity-previous-text").textContent, "");
+  await ui.clock.advance(1000);
+  assert.equal(ui.el("activity-elapsed").textContent, "1分1秒");
+  assert.equal(running.children[0].children[2].textContent, "4秒");
+  assert.match(elementText(rows()[1]), /已完成/);
+  assert.equal(rows().length, 3);
+  assert.match(elementText(rows()[2]), /第二回合回复/);
+  assert.equal(ui.el("activity-turn").textContent, "2 · 已完成");
+  output.last_output.result = { events: null, text: "第二回合回复", stopReason: "end_turn" };
+  await ui.refresh(); await settle();
+  assert.equal(ui.el("activity-summary").hidden, true);
+  assert.match(elementText(rows()[0]), /第二回合回复/);
+  output.last_output.result.events = "invalid";
+  await ui.refresh(); await settle();
+  assert.equal(ui.el("activity-notice").textContent, "活动记录格式无效，无法显示。");
 });
 
 test("activity distinguishes running, stopping and stopped while preserving real failures", async () => {
@@ -3978,7 +4047,7 @@ test("GitLab invalid custom times block saves and returning to the default clear
 test("DSH threshold shows Session counts and keeps pause available during automatic rotation", async () => {
   const api = server([makeRoom("A")]);
   const member = {agent_id:"reviewer",membership_id:"generation-reviewer",status:"rotating",runner:{profile:"runtime"},unread_count:1,read_through:6,
-    execution:{paused:false,active:false,session_turns:{used:2,limit:2,total:6,baseline_known:true},agent:{turn_number:6},rotation:{reason:"session_max_turns",phase:"old_closed",status:"closing"}}};
+    execution:{paused:false,active:false,session_turns:{used:2,limit:2,total:6,baseline_known:true},agent:{turn_number:5},rotation:{reason:"session_max_turns",phase:"old_closed",status:"closing"}}};
   api.hook = path => {
     if(path==="/v1/member/list")return {members:[structuredClone(member)]};
     if(path==="/v1/member/activity")return {member:structuredClone(member)};
@@ -3987,6 +4056,7 @@ test("DSH threshold shows Session counts and keeps pause available during automa
   const ui=await launch(api);
   await ui.el("members").children[0].querySelector(".member-summary").emit("click"); await ui.el("agent-tab-activity").emit("click");await settle();
   assert.equal(ui.el("activity-budget").textContent,"2 / 2 · 累计 6");
+  assert.equal(ui.el("activity-turn").textContent,"6");
   assert.match(ui.el("activity-rotation").textContent,/达到会话回合阈值 · 正在准备新会话/);
   assert.equal(ui.el("agent-enable-hint").hidden,true);
   const pause=ui.el("agent-actions").children[0];

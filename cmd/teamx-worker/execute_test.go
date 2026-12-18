@@ -3,10 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/go-aie/teamx/agent"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
@@ -150,4 +153,74 @@ func TestAssignmentBaseline(t *testing.T) {
 	if b, err := os.ReadFile(file); err != nil || string(b) != "other" {
 		t.Fatal("wrong version", err)
 	}
+}
+
+type activityFixture chan agent.TurnResult
+
+func (f activityFixture) Activity() (agent.TurnResult, bool) { return <-f, true }
+
+func TestActivityReporting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		f := make(activityFixture, 1)
+		snapshot := func(status, second string) agent.TurnResult {
+			r := agent.TurnResult{Text: "private", Thought: "private", Events: []agent.ActivityEvent{
+				{Seq: 1, Kind: "text", Text: "private"},
+				{Seq: 2, Kind: "tool", Tool: &agent.ToolUpdate{ID: "private", Title: "go test", Input: "private", Output: "private", Status: status, ElapsedMS: 1234}},
+			}}
+			if second != "" {
+				r.Events = append(r.Events, agent.ActivityEvent{Seq: 3, Kind: "tool", Tool: &agent.ToolUpdate{Title: "git diff", Status: second}})
+			}
+			return r
+		}
+		var sent []link.Event
+		go reportActivity(ctx, f, true, func(ctx context.Context, e link.Event) (link.Reply, error) {
+			sent = append(sent, e)
+			if len(sent) == 2 || len(sent) == 4 {
+				return link.Reply{}, nil
+			}
+			return link.Reply{}, errors.New("offline")
+		})
+		synctest.Wait()
+		advance := func(r agent.TurnResult) { f <- r; time.Sleep(3 * time.Second); synctest.Wait() }
+		advance(snapshot("in_progress", ""))
+		advance(snapshot("in_progress", ""))
+		advance(snapshot("in_progress", ""))
+		if len(sent) != 2 || sent[0].Kind != "activity" || len(sent[1].Result.Events) != 1 {
+			t.Fatal(sent)
+		}
+		advance(snapshot("completed", "in_progress"))
+		advance(snapshot("completed", "completed"))
+		advance(snapshot("completed", "completed"))
+		if len(sent) != 4 || len(sent[3].Result.Events) != 2 || sent[3].Result.Events[1].Tool.Status != "completed" {
+			t.Fatal(sent)
+		}
+		for range 5 {
+			advance(snapshot("failed", "completed"))
+		}
+		if len(sent) != 7 || len(sent[6].Result.Events) != 1 || sent[6].Result.Events[0].Seq != 2 {
+			t.Fatal(sent)
+		}
+		b, _ := json.Marshal(sent)
+		if bytes.Contains(b, []byte("private")) {
+			t.Fatal("private activity crossed the wire")
+		}
+		final := link.FinishActivity(snapshot("completed", "completed"), true)
+		if final.Text != "private" || final.Thought != "" || len(final.Events) != 2 || final.Events[0].Tool.Output != "" || final.Events[0].Tool.ElapsedMS != 1234 {
+			t.Fatal(final)
+		}
+		for _, legacy := range []agent.TurnResult{link.ToolActivity(final, false), link.FinishActivity(final, false)} {
+			encoded, err := json.Marshal(legacy)
+			if err != nil || len(legacy.Events) != 2 || bytes.Contains(encoded, []byte("elapsedMs")) {
+				t.Fatal("timing in legacy payload", err)
+			}
+		}
+		for seq := uint64(4); seq <= link.MaxActivityEvents+4; seq++ {
+			final.Events = append(final.Events, agent.ActivityEvent{Seq: seq, Kind: "tool", Tool: &agent.ToolUpdate{Title: "go test", Status: "completed"}})
+		}
+		if capped := link.FinishActivity(final, true); !capped.EventsTruncated || len(capped.Events) != link.MaxActivityEvents || capped.Events[0].Seq != 5 {
+			t.Fatal("activity retention failed")
+		}
+	})
 }

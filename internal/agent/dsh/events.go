@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -89,6 +90,7 @@ func (s *Session) notification(method string, params json.RawMessage) error {
 				break
 			}
 		}
+		tool.TrackTime(tool.Started, time.Now())
 		if event.Update.Title != "" {
 			tool.Title = ""
 		}

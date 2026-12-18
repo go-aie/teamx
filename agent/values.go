@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 )
 
 // Artifact optionally labels a build verified by the caller. When omitted,
@@ -85,6 +86,7 @@ type TurnResult struct {
 	// Events records activity in arrival order, including an empty list for no activity.
 	Events          []ActivityEvent `json:"events"`
 	EventsTruncated bool            `json:"eventsTruncated,omitempty"`
+	ActivitySummary bool            `json:"activitySummary,omitempty"`
 }
 
 // ActivityEvent is one ordered diagnostic span. Consecutive text chunks of the
@@ -100,10 +102,30 @@ type ActivityEvent struct {
 
 // ToolUpdate contains bounded operator diagnostics, never execution authority.
 type ToolUpdate struct {
-	ID               string `json:"id"`
-	Status           string `json:"status"`
-	Title            string `json:"title,omitempty"`
-	Input            string `json:"input,omitempty"`
-	Output           string `json:"output,omitempty"`
-	DetailsTruncated bool   `json:"detailsTruncated,omitempty"`
+	// Only elapsed time crosses machines. Started is a process-local clock
+	// anchor for running tools and is never persisted.
+	Started          time.Time `json:"-"`
+	ElapsedMS        int64     `json:"elapsedMs,omitempty"`
+	ID               string    `json:"id"`
+	Status           string    `json:"status"`
+	Title            string    `json:"title,omitempty"`
+	Input            string    `json:"input,omitempty"`
+	Output           string    `json:"output,omitempty"`
+	DetailsTruncated bool      `json:"detailsTruncated,omitempty"`
+}
+
+// TrackTime carries a start across status updates. A completion without a
+// start has unknown duration. Reserve zero for missing timing information.
+func (t *ToolUpdate) TrackTime(start, now time.Time) {
+	if start.IsZero() && t.Status == "in_progress" {
+		start = now
+	}
+	if start.IsZero() {
+		return
+	}
+	t.Started = start
+	t.ElapsedMS = max(1, now.Sub(start).Milliseconds())
+	if t.Status != "in_progress" {
+		t.Started = time.Time{}
+	}
 }

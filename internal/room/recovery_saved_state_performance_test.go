@@ -55,7 +55,7 @@ func TestRecoverySavedStateReadPerformance(t *testing.T) {
 	t.Logf("recovery admission: %s", time.Since(start))
 	start = time.Now()
 	for range 20 {
-		if _, err := (dshBackend{store: s}).activity(id, false); err != nil {
+		if _, err := (dshBackend{store: s}).activity(id, activityRead{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -75,7 +75,7 @@ func TestRecoverySavedStateReadPerformance(t *testing.T) {
 	var maximum time.Duration
 	for range 20 {
 		start := time.Now()
-		if _, err := (dshBackend{store: s}).activity(id, false); err != nil {
+		if _, err := (dshBackend{store: s}).activity(id, activityRead{}); err != nil {
 			t.Error(err)
 			break
 		}

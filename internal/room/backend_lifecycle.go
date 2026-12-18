@@ -27,7 +27,7 @@ type storedBackend interface {
 	rotatingBackend
 	checkResume(SessionOptions, string) error
 	checkReset(SessionOptions, string) error
-	activity(MemberIdentity, bool) (backendActivity, error)
+	activity(MemberIdentity, activityRead) (backendActivity, error)
 	switchPreparedSession(SessionOptions, string, string, *modelSessionSnapshot) (Backend, error)
 }
 
@@ -141,6 +141,11 @@ type backendRecovery struct {
 }
 
 type activeSessionOutput interface{ currentActivity() *backendDiagnostic }
+type activityRead struct {
+	active       bool
+	previousTurn uint64
+	omitPrevious bool
+}
 type backendActivity struct {
 	last, current *backendDiagnostic
 	updated       *time.Time

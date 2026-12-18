@@ -79,6 +79,11 @@ type RuntimeIdentity struct {
 	Agent        Artifact           `json:"agent,omitzero"`
 }
 
+// ActivityReader provides an immutable snapshot during an active turn.
+type ActivityReader interface {
+	Activity() (TurnResult, bool)
+}
+
 type Component interface {
 	RunPrompt(context.Context, []ContentBlock) (TurnResult, error)
 	SupportsImages() bool
@@ -215,7 +220,7 @@ func (s *Session) Close(ctx context.Context) error {
 }
 
 func (s *Session) Activity() (TurnResult, bool) {
-	if reader, ok := s.component.(interface{ Activity() (TurnResult, bool) }); ok {
+	if reader, ok := s.component.(ActivityReader); ok {
 		return reader.Activity()
 	}
 	return TurnResult{}, false

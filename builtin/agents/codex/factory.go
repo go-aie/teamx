@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-aie/teamx/agent"
@@ -192,6 +193,8 @@ func accessExpired(token string, now time.Time) bool {
 }
 
 type worker struct {
+	activity atomic.Pointer[turnActivity]
+	observe  func()
 	factory
 	v       state
 	dir     string
@@ -235,7 +238,7 @@ func (f factory) Open(ctx context.Context, l agent.Launch, resume bool) (agent.C
 	if f.checkedAccount != "" && account != f.checkedAccount {
 		return nil, errors.New("Codex account changed since preflight")
 	}
-	w := &worker{factory: f, dir: l.StateDir, timeout: l.TurnTimeout, cli: f.bind(l), writer: persistence.NewWriter(persistence.DefaultOperations())}
+	w := &worker{factory: f, observe: l.ObserveActivity, dir: l.StateDir, timeout: l.TurnTimeout, cli: f.bind(l), writer: persistence.NewWriter(persistence.DefaultOperations())}
 	if w.timeout <= 0 {
 		w.timeout = 5 * time.Minute
 	}
@@ -499,6 +502,9 @@ func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agen
 	if w.owner == nil || w.pending != 0 || w.v.Active {
 		return r, errors.New("Codex session unavailable")
 	}
+	a := &turnActivity{observe: w.observe}
+	w.activity.Store(a)
+	defer w.activity.Store(nil)
 	ctx, cancel := context.WithTimeout(ctx, w.timeout)
 	defer cancel()
 	var prompt strings.Builder
@@ -581,8 +587,11 @@ func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agen
 		if e := w.save(); e != nil {
 			return e
 		}
+		s.activity = a
 		_, result, e := s.run(ctx, id, "worker", rand.Text(), "Host confirmed input. Work is now enabled.\n"+prompt.String(), w.cli)
 		r = result
+		snapshot := a.snapshot()
+		r.Events, r.EventsTruncated = snapshot.Events, snapshot.EventsTruncated
 		return e
 	})
 	return r, err

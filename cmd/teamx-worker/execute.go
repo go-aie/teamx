@@ -214,6 +214,13 @@ func executor(root string, current *atomic.Pointer[codex.CheckedRuntime]) link.E
 				return err
 			}}
 		}
-		return c.(agent.PageComponent).RunPage(ctx, j.Prompt, page)
+		if reader, ok := c.(agent.ActivityReader); ok {
+			reporting, cancel := context.WithCancel(ctx)
+			done := make(chan struct{})
+			go func() { defer close(done); reportActivity(reporting, reader, j.ToolTiming, send) }()
+			defer func() { cancel(); <-done }()
+		}
+		r, err := c.(agent.PageComponent).RunPage(ctx, j.Prompt, page)
+		return link.FinishActivity(r, j.ToolTiming), err
 	}
 }

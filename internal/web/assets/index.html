@@ -615,11 +615,19 @@
             <details id="activity-diagnostics" class="execution-diagnostics" hidden><summary>诊断详情</summary><pre id="activity-diagnostic-error"></pre></details>
           </section>
           <section id="activity-output" class="activity-section" hidden>
-            <div class="activity-section-heading"><h3 id="activity-output-title">当前回合</h3><span id="activity-stop" class="activity-stop"></span></div>
+            <div class="activity-section-heading"><h3 id="activity-output-title">当前回合</h3><span id="activity-elapsed" class="activity-caption" hidden></span><span id="activity-stop" class="activity-stop"></span></div>
+            <p id="activity-summary" class="activity-caption" hidden>简要活动 · 同步工具名称、状态和耗时，回合结束后显示回复。</p>
             <div id="activity-timeline" hidden></div>
             <p id="activity-timeline-empty" class="activity-caption" hidden></p>
             <p id="activity-timeline-truncated" class="activity-caption" hidden>较早的活动超出保留上限，仅展示最近部分。</p>
             <p id="activity-output-error" class="form-error" hidden></p>
+            <details id="activity-previous" class="activity-group" hidden>
+              <summary>上一回合回复</summary>
+              <div class="activity-group-content">
+                <div id="activity-previous-text" class="activity-text"></div>
+                <p id="activity-previous-truncated" class="activity-caption" hidden>内容超出保留上限，文本已截断。</p>
+              </div>
+            </details>
           </section>
         </div>
         <div id="inbox-member-view" class="activity-body" role="tabpanel" aria-labelledby="agent-tab-inbox" hidden>

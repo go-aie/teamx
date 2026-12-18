@@ -252,6 +252,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 	if err != nil {
 		return nil, dshFailure(err)
 	}
+	s.activityStart.Store(&started)
 	s.backend.store.activeSessions.Store(s.opts.MemberIdentity, s)
 	s.backend.store.changed("activity", s.opts.MemberIdentity)
 	releases = append(releases, func() {
@@ -487,7 +488,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		if result.Events == nil {
 			result.Events = []dsh.ActivityEvent{}
 		}
-		private := backendDiagnostic{Result: result}
+		private := backendDiagnostic{TurnNumber: policy.CurrentTurn, ElapsedMS: max(1, time.Since(started).Milliseconds()), Result: result}
 		if runErr != nil {
 			private.Error = runErr.Error()
 		}

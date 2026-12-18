@@ -43,7 +43,7 @@ func executing(t *testing.T, limit int, exec link.Executor) (*Proxy, *link.Conne
 		}
 		return nil
 	}
-	var dropped atomic.Bool
+	var dropped, droppedActivity atomic.Bool
 	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == link.Prefix+"operation" {
 			raw, _ := io.ReadAll(r.Body)
@@ -51,7 +51,7 @@ func executing(t *testing.T, limit int, exec link.Executor) (*Proxy, *link.Conne
 			r.Body = io.NopCloser(bytes.NewReader(raw))
 			var e link.Event
 			_ = json.Unmarshal(raw, &e)
-			if e.Kind == "cli" && dropped.CompareAndSwap(false, true) {
+			if e.Kind == "cli" && dropped.CompareAndSwap(false, true) || e.Kind == "activity" && droppedActivity.CompareAndSwap(false, true) {
 				r.Header.Set("Drop", "once")
 			}
 		}
@@ -76,6 +76,9 @@ func executing(t *testing.T, limit int, exec link.Executor) (*Proxy, *link.Conne
 func TestExecuteLostResponse(t *testing.T) {
 	var calls atomic.Int32
 	p, _ := executing(t, 1, func(ctx context.Context, j link.Job, send link.Send) (agent.TurnResult, error) {
+		if _, err := send(ctx, link.Event{Kind: "activity"}); err == nil {
+			return agent.TurnResult{}, errors.New("lost activity response was retried")
+		}
 		v, e := send(ctx, link.Event{Kind: "cli", Args: []string{"message"}})
 		return agent.TurnResult{Text: v.Output}, e
 	})
@@ -83,6 +86,10 @@ func TestExecuteLostResponse(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	result, e := p.Run(ctx, p.Status().Device, link.Job{ID: id}, func(ctx context.Context, e link.Event) (link.Reply, error) {
+		if e.Kind == "activity" {
+			return link.Reply{}, nil
+		}
+		// A lost response must still replay the business receipt.
 		if calls.Add(1) == 1 {
 			return link.Reply{Output: "saved"}, nil
 		}

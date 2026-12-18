@@ -2,12 +2,16 @@ package codex
 
 import (
 	"bufio"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-aie/teamx/agent"
 )
 
 func TestReceiptRequiresExactNativeRecord(t *testing.T) {
@@ -98,5 +102,50 @@ func TestAccessExpiry(t *testing.T) {
 		if accessExpired(other, time.Now()) {
 			t.Fatal("Codex must verify credentials without an expiry")
 		}
+	}
+}
+
+func TestWorkerActivity(t *testing.T) {
+	const input = `{"id":1,"result":{"turn":{"id":"t"}}}
+{"method":"item/started","params":{"threadId":"thread","turnId":"other","item":{"type":"fileChange","id":"ignored"}}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thread","turnId":"t","itemId":"a","delta":"测试"}}
+{"method":"item/completed","params":{"threadId":"thread","turnId":"t","item":{"type":"agentMessage","id":"a","text":"测试中"}}}
+{"method":"item/started","params":{"threadId":"thread","turnId":"t","item":{"type":"commandExecution","id":"secret-id","command":"/bin/zsh -lc 'go test -token secret'"}}}
+{"method":"item/completed","params":{"threadId":"thread","turnId":"t","item":{"type":"commandExecution","id":"secret-id","command":"go test secret","status":"failed","exitCode":1,"aggregatedOutput":"secret"}}}
+{"id":22,"method":"item/tool/call","params":{"threadId":"thread","turnId":"t","callId":"secret-call","tool":"collaboration","arguments":{"args":["status"],"stdin":"secret"}}}
+{"method":"item/completed","params":{"threadId":"thread","turnId":"t","item":{"type":"agentMessage","id":"b","text":"完成"}}}
+{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"t","status":"completed"}}}`
+	var w worker
+	var updates []agent.TurnResult
+	a := &turnActivity{observe: func() {
+		r, ok := w.Activity()
+		if !ok {
+			t.Fatal("missing snapshot")
+		}
+		updates = append(updates, r)
+	}}
+	w.activity.Store(a)
+	s := server{activity: a, in: new(strings.Builder), lines: bufio.NewScanner(strings.NewReader(input))}
+	_, r, err := s.run(t.Context(), "thread", "worker", "call", "work", func(context.Context, []string, string, Check) (string, error) { return "secret", nil })
+	if err != nil || r.Text != "完成" || len(updates) != 7 {
+		t.Fatal(err, r, len(updates))
+	}
+	events := a.snapshot().Events
+	if len(events) != 4 || updates[0].Events[0].Text != "测试" || events[0].Text != "测试中" || updates[2].Events[1].Tool.Status != "in_progress" || events[1].Tool.Title != "go test" || events[1].Tool.Status != "failed" || events[1].Tool.Output != "退出码 1" || events[2].Tool.Status != "completed" || events[3].Text != "完成" {
+		t.Fatal(events)
+	}
+	if updates[2].Events[1].Tool.Started.IsZero() || !events[1].Tool.Started.IsZero() || events[1].Tool.ElapsedMS <= 0 || events[2].Tool.ElapsedMS <= 0 {
+		t.Fatal("missing or still running tool timing")
+	}
+	b, _ := json.Marshal(updates)
+	if strings.Contains(string(b), "secret") {
+		t.Fatal("raw tool details leaked")
+	}
+	a.observe = nil
+	for i := range maxActivityEvents {
+		a.tool(strconv.Itoa(i), "执行命令", "completed", "")
+	}
+	if v := a.snapshot(); !v.EventsTruncated || len(v.Events) != maxActivityEvents || v.Events[0].Seq != 5 {
+		t.Fatal("unbounded events")
 	}
 }

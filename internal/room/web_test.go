@@ -112,7 +112,7 @@ func TestMemberActivityIsOperatorOnlyAndGenerationBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Member.AgentID != "A" || got.LastOutput == nil || got.LastOutput.Result.Text != "private-A" || got.UpdatedAt == nil ||
-		!got.LastOutput.Result.TextTruncated || !got.LastOutput.Result.ToolsTruncated || got.Member.Execution.Agent.TurnNumber != 0 {
+		got.LastOutput.Result.Events == nil || !got.LastOutput.Result.TextTruncated || !got.LastOutput.Result.ToolsTruncated || got.Member.Execution.Agent.TurnNumber != 0 {
 		t.Fatal(got)
 	}
 	// Even the member itself cannot use this operator endpoint.
@@ -182,6 +182,34 @@ func TestMemberActivityMissingOrInvalidOutputDoesNotAffectRoom(t *testing.T) {
 	}
 }
 
+func TestActivityWithoutLiveSnapshotKeepsSavedReplySeparate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dsh-turn.json")
+	session := &dshSession{}
+	check := func() *backendDiagnostic {
+		t.Helper()
+		got := readBackendActivity(path, session, activityRead{active: true, previousTurn: 1})
+		if got.current == nil || got.current.Result.Events == nil || got.current.Result.Text != "" || got.error != "" {
+			t.Fatalf("expected empty live activity, got %+v", got)
+		}
+		return got.last
+	}
+	if check() != nil {
+		t.Fatal("unexpected saved output before first turn")
+	}
+	saved := backendDiagnostic{TurnNumber: 1, Error: "previous error", Result: dsh.TurnResult{Text: "previous reply", TextTruncated: true, StopReason: "end_turn", Events: []dsh.ActivityEvent{{Seq: 1, Kind: "thought", Text: "previous diagnostic"}}}}
+	if err := saveDSHDiagnostic(path, saved); err != nil {
+		t.Fatal(err)
+	}
+	if last := check(); last == nil || last.Result.Text != saved.Result.Text || !last.Result.TextTruncated || last.Error != "" || last.Result.Events == nil || len(last.Result.Events) != 0 {
+		t.Fatalf("missing saved reply: %+v", last)
+	}
+	for _, query := range []activityRead{{active: true, previousTurn: 1, omitPrevious: true}, {active: true, previousTurn: 2}} {
+		if got := readBackendActivity(path, session, query); got.last != nil {
+			t.Fatal("returned a cached or stale previous reply", got)
+		}
+	}
+}
+
 func TestMemberActivityLiveRunWithoutListener(t *testing.T) {
 	svc, err := newFixtureService(t.TempDir(), "live-activity", serviceConfig{})
 	if err != nil {
@@ -214,6 +242,7 @@ func TestMemberActivityLiveRunWithoutListener(t *testing.T) {
 	release := func() { once.Do(func() { close(finish) }) }
 	defer release()
 	current := dsh.TurnResult{Text: "partial", Thought: "checking files", Tools: []dsh.ToolUpdate{{ID: "tool", Title: "shell", Input: `{"command":"go test"}`, Status: "in_progress"}}}
+	current.Tools[0].Started = time.Now().Add(-3 * time.Second)
 	current.Events = []dsh.ActivityEvent{{Seq: 1, Kind: "thought", Text: "checking files"}, {Seq: 2, Kind: "tool", Tool: &current.Tools[0]}, {Seq: 3, Kind: "text", Text: "partial"}}
 	finished := current
 	finished.Text, finished.StopReason = "finished", "end_turn"
@@ -240,7 +269,7 @@ func TestMemberActivityLiveRunWithoutListener(t *testing.T) {
 	if response.Code != 200 || response.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(response.Body.Bytes(), &got) != nil || got.CurrentOutput == nil || got.CurrentOutput.Result.Thought != "checking files" || got.CurrentOutput.Result.Tools[0].Input == "" || got.LastOutput != nil || got.OutputError != "" {
 		t.Fatal(response.Code, response.Body.String())
 	}
-	if len(got.CurrentOutput.Result.Events) != 3 || got.CurrentOutput.Result.Events[1].Tool.Input != `{"command":"go test"}` {
+	if got.CurrentOutput.ElapsedMS <= 0 || len(got.CurrentOutput.Result.Events) != 3 || got.CurrentOutput.Result.Events[1].Tool.ElapsedMS < 3000 || current.Tools[0].ElapsedMS != 0 || got.CurrentOutput.Result.Events[1].Tool.Input != `{"command":"go test"}` {
 		t.Fatal("live event order lost", got.CurrentOutput)
 	}
 	denied := req
@@ -269,7 +298,7 @@ func TestMemberActivityLiveRunWithoutListener(t *testing.T) {
 	if json.Unmarshal(response.Body.Bytes(), &got) != nil || got.CurrentOutput != nil || got.LastOutput == nil || got.LastOutput.Result.Text != "finished" {
 		t.Fatal(response.Body.String())
 	}
-	if len(got.LastOutput.Result.Events) != 4 || got.LastOutput.Result.Events[3].Seq != 4 {
+	if got.LastOutput.ElapsedMS <= 0 || len(got.LastOutput.Result.Events) != 4 || got.LastOutput.Result.Events[3].Seq != 4 {
 		t.Fatal("saved event order lost", got.LastOutput)
 	}
 	if _, err := svc.remove(req); err != nil {

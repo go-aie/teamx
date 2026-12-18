@@ -41,8 +41,17 @@ func (s *service) memberActivity(ctx context.Context, req apiRequest) (memberAct
 		return memberActivity{}, ErrIdentity
 	}
 	id := MemberIdentity{RoomIdentity: s.info.RoomIdentity, AgentID: req.AgentID, MembershipID: req.MembershipID}
-	active := result.Member.Execution != nil && result.Member.Execution.Active
-	output, err := storedSessionBackend(s.store).activity(id, active)
+	var query activityRead
+	if exec := result.Member.Execution; exec != nil && exec.Active {
+		query.active = true
+		// A viewer that already received this execution's previous reply
+		// needs only the current snapshot on subsequent activity changes.
+		query.omitPrevious = exec.ExecutionID != 0 && req.ExecutionID == exec.ExecutionID
+		if exec.Agent != nil {
+			query.previousTurn = exec.Agent.TurnNumber
+		}
+	}
+	output, err := storedSessionBackend(s.store).activity(id, query)
 	if err != nil {
 		return memberActivity{}, err
 	}

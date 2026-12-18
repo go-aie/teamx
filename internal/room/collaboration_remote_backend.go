@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-aie/teamx/agent"
@@ -132,6 +133,7 @@ func (f remoteFactory) CheckResumeConfig(l agent.Launch) error {
 }
 
 type remoteComponent struct {
+	activity atomic.Pointer[agent.TurnResult]
 	remoteFactory
 	l      agent.Launch
 	run    *collaboration.Runner
@@ -182,6 +184,13 @@ func (c *remoteComponent) Close(ctx context.Context) error {
 	}
 	return nil
 }
+func (c *remoteComponent) Activity() (agent.TurnResult, bool) {
+	if r := c.activity.Load(); r != nil {
+		return *r, true
+	}
+	return agent.TurnResult{}, false
+}
+
 func (c *remoteComponent) RunPrompt(ctx context.Context, p []agent.ContentBlock) (agent.TurnResult, error) {
 	return c.RunPage(ctx, p, nil)
 }
@@ -193,7 +202,7 @@ func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, p
 	var base link.Snapshot
 	var applied string
 	var before codeapi.Changes
-	job := link.Job{Resume: c.state.Started, ID: rand.Text(), Assignment: c.state.Assignment, Binding: c.state.Binding, Instructions: c.l.Instructions, Prompt: p}
+	job := link.Job{ToolTiming: true, Resume: c.state.Started, ID: rand.Text(), Assignment: c.state.Assignment, Binding: c.state.Binding, Instructions: c.l.Instructions, Prompt: p}
 	if page != nil {
 		job.Call = page.Call
 	}
@@ -243,7 +252,10 @@ func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, p
 	ctx, cancel := context.WithTimeout(ctx, link.TurnTimeout+time.Minute)
 	defer cancel()
 	t := remoteTurn{remoteComponent: c, base: base, applied: applied, parent: changes.Parent, manifest: job.Parent, page: page, confirmed: page == nil}
+	defer c.activity.Store(nil)
 	result, err := c.proxy.Run(ctx, c.device, job, t.handle)
+	result = link.FinishActivity(result, job.ToolTiming)
+	result.ActivitySummary = true
 	if t.confirmed && page != nil {
 		c.state.Started = true
 	}
@@ -291,6 +303,24 @@ type remoteTurn struct {
 }
 
 func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, err error) {
+	if e.Kind == "activity" {
+		// Diagnostics may be dropped during maintenance. Never wait for a
+		// heartbeat while holding the operation lock for a status update.
+		if !t.confirmed || t.more || ctx.Err() != nil || !t.run.Admitted() {
+			return v, ErrIdentity
+		}
+		previous, _ := t.Activity()
+		next := link.MergeActivity(previous, e.Result)
+		if len(next.Events) == 0 {
+			return v, ErrRequest
+		}
+		next.ActivitySummary = true
+		t.activity.Store(&next)
+		if t.l.ObserveActivity != nil {
+			t.l.ObserveActivity()
+		}
+		return v, nil
+	}
 	if !t.run.WorkerAdmitted(ctx) {
 		return v, errors.New("worker operation not applied: execution authorization unavailable")
 	}

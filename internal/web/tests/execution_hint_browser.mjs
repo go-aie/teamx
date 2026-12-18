@@ -52,6 +52,9 @@ try {
     api.view.assignments[0].worker={agent_id:api.members[1].agent_id,membership_id:api.members[1].membership_id};
     const original=api.hook;
     api.hook=(path,body)=>{
+      if(path==='/v1/member/activity')return {member:api.members.find(m=>m.membership_id===body.membership_id),
+        last_output:{result:{text:'此前的工作已完成'}},
+        current_output:{elapsed_ms:660000,result:{activitySummary:true,events:[{seq:1,kind:'tool',tool:{title:'go test',status:'in_progress',elapsedMs:124000}}]}}};
       if(path==='/v1/member/cancel'){
         const m=api.members.find(m=>m.membership_id===body.membership_id);
         assert.equal(body.execution_id,m.execution.execution_id);m.execution.stopping=true;
@@ -113,6 +116,16 @@ try {
     await person.focus();await page.locator('#execution-list').evaluate(el=>el.scrollTop=30);
     const top=await page.locator('#execution-list').evaluate(el=>el.scrollTop);
     await person.press('Enter');await page.locator('#activity-dialog').waitFor({state:'visible'});
+    await page.locator('#activity-summary').waitFor({state:'visible'});
+    const tool=page.locator('#activity-timeline .activity-tool-summary');
+    assert.match(await tool.innerText(),/go test\s*执行中/);
+    assert.equal(await page.locator('#activity-timeline summary').count(),0);
+    assert.ok(await tool.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    assert.match(await tool.innerText(),/2分/);
+    assert.match(await page.locator('#activity-elapsed').innerText(),/11分/);
+    await page.locator('#activity-previous summary').click();
+    assert.equal(await page.locator('#activity-previous-text').innerText(),'此前的工作已完成');
+    assert.ok(await page.locator('#activity-body').evaluate(el=>el.scrollWidth<=el.clientWidth));
     assert.equal(await page.locator('#close-activity').getAttribute('aria-label'),'返回 Agent 活动');
     await page.locator('#close-activity').click();await panel.waitFor({state:'visible'});
     assert.equal(await page.locator('#execution-list').evaluate(el=>el.scrollTop),top);

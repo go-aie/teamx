@@ -252,17 +252,20 @@ button.member-summary:hover:not(:disabled) { background:var(--surface-hover); }
 }
 .activity-section-heading h3 {
   margin-bottom:0;
+  margin-right:auto;
 }
 .activity-group {
   border-bottom:1px solid var(--line);
 }
-.activity-group>summary {
+.activity-group>summary, .activity-tool-summary {
   display:flex;
   align-items:center;
   gap:10px;
   padding:16px 0;
   font-size:var(--font-small);
   font-weight:600;
+}
+.activity-group>summary {
   list-style:none;
   cursor:pointer;
 }
@@ -294,14 +297,15 @@ button.member-summary:hover:not(:disabled) { background:var(--surface-hover); }
 .activity-group .activity-text {
   margin:0;
 }
-.activity-event-status {
-  margin-left:auto;
+.activity-event-status { margin-left:auto; }
+.activity-event-elapsed { font-variant-numeric:tabular-nums; }
+.activity-event-status, .activity-event-elapsed {
   flex-shrink:0;
   color:var(--muted);
   font-size:var(--font-small);
   font-weight:400;
 }
-.activity-group>summary>span:first-of-type {
+.activity-group>summary>span:first-of-type, .activity-tool-summary>span:first-of-type {
   min-width:0;
   overflow-wrap:anywhere;
 }

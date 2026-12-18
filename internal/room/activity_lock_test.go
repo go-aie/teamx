@@ -25,7 +25,7 @@ func TestActivityReleasesBusinessLockAndRejectsReplacedTurn(t *testing.T) {
 	live := &blockedActivity{make(chan struct{}), make(chan struct{})}
 	h.store.activeSessions.Store(id, live)
 	done := make(chan error, 1)
-	go func() { _, err := (dshBackend{store: h.store}).activity(id, true); done <- err }()
+	go func() { _, err := (dshBackend{store: h.store}).activity(id, activityRead{active: true}); done <- err }()
 	<-live.entered
 	// Independent business work must progress while the model snapshot blocks.
 	business := make(chan error, 1)

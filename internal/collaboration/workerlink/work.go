@@ -24,6 +24,9 @@ const Execute = "codex-turn/v1"
 const TurnTimeout = time.Hour
 
 type Job struct {
+	// Older servers strictly decode finish receipts. Send timing only
+	// when the server advertised support on this job.
+	ToolTiming                                               bool `json:",omitempty"`
 	ID, Assignment, Instructions, Call, Parent, SourceDigest string
 	Binding                                                  agent.ExecutionBinding
 	Prompt                                                   []agent.ContentBlock
@@ -140,7 +143,7 @@ func (c *Connector) runJob(ctx context.Context, t Turn) {
 				return Reply{}, err
 			}
 			v, err := c.send(ctx, e)
-			if err != errRetry || e.Kind == "source" && attempt >= sourceAttempts {
+			if e.Kind == "activity" || err != errRetry || e.Kind == "source" && attempt >= sourceAttempts {
 				return v, err
 			}
 			select {
