@@ -186,8 +186,15 @@ func TestScionCodePublicationUnknownAndIdentityNeverRepublish(t *testing.T) {
 				n.scionPreparationFixture.q.RequestID = "replacement"
 				n.write("teamx-preparation.json", preparationMarker{Version: 1, Binding: n.a.binding, Request: n.scionPreparationFixture.q})
 			}
-			if _, err := n.a.InspectPublication(t.Context(), n.q); err == nil || n.publicationWrites != 1 {
+			_, err := n.a.InspectPublication(t.Context(), n.q)
+			if err == nil || n.publicationWrites != 1 {
 				t.Fatal("adopted unknown or different intent", err)
+			}
+			if mode == "unknown" || mode == "queued" || mode == "verifying" {
+				var op *codeapi.OperationError
+				if !errors.Is(err, codeapi.ErrOutcomeUnknown) || !errors.As(err, &op) || op.Stage != "publication_status" {
+					t.Fatal("missing status diagnostic", err)
+				}
 			}
 		})
 	}

@@ -442,19 +442,41 @@ func (r *Runner) CanReport() bool {
 }
 func (r *Runner) Freeze(v bool) { r.externallyPaused.Store(v) }
 
-// WorkerAdmitted waits only for the in-flight heartbeat whose durable intent
-// temporarily closed admission. Never replay a request or trust the old grant.
-func (r *Runner) WorkerAdmitted(ctx context.Context) bool {
-	a := r.admission.Load()
-	if a != nil && a.maintenanceDone != nil && !r.externallyPaused.Load() {
-		select {
-		case <-a.maintenanceDone:
-			a = r.admission.Load()
-		case <-ctx.Done():
-			return false
+// CheckWorkerAdmission waits only for live heartbeats. Another heartbeat
+// may have started before the waiter runs. A completed intent still present
+// after its handler returned is unresolved and must never grant execution.
+func (r *Runner) CheckWorkerAdmission(ctx context.Context) error {
+	var waited <-chan struct{}
+	for {
+		a := r.admission.Load()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if r.externallyPaused.Load() {
+			return errors.New("collaboration paused")
+		}
+		if a != nil && a.maintenanceDone != nil && a.maintenanceDone != waited {
+			waited = a.maintenanceDone
+			select {
+			case <-waited:
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		now := time.Now()
+		if a.allowsCoding(now) {
+			return nil
+		}
+		switch {
+		case a != nil && a.maintenanceDone != nil:
+			return errors.New("heartbeat unresolved")
+		case a != nil && a.code && !a.grantUntil.IsZero() && !now.Before(a.grantUntil):
+			return errors.New("execution grant expired")
+		default:
+			return errors.New("execution authorization unavailable")
 		}
 	}
-	return ctx.Err() == nil && !r.externallyPaused.Load() && a.allowsCoding(time.Now())
 }
 
 func (r *Runner) Admitted() bool {

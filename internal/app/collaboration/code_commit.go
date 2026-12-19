@@ -56,7 +56,7 @@ func (r *Runner) WorkspaceChanges(ctx context.Context) (codeapi.Changes, error) 
 // WithWorkspace holds the same cancellable slot across baseline inspection,
 // workspace synchronization and independent native verification.
 func (r *Runner) WithWorkspace(ctx context.Context, syncFiles func(context.Context, codeapi.PrepareRequest, codeapi.Changes) error) (codeapi.Changes, error) {
-	if !r.ManagedCommit() || !r.Admitted() {
+	if !r.ManagedCommit() || r.CheckWorkerAdmission(ctx) != nil {
 		return codeapi.Changes{}, codeapi.ErrConflict
 	}
 	repo, ok := r.host.Code.Repository.(codeapi.Committer)

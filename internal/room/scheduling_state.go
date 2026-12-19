@@ -59,9 +59,14 @@ func (s *Store) loadSchedulingLocked(id MemberIdentity) (memberScheduling, error
 	if r := state.InboxRecovery; r != nil && (r.SnapshotSeq <= r.Start || r.SnapshotSeq-r.Start > inboxBatchSize || r.Attempts < 0 || r.Attempts > 3 || r.Since.IsZero() || r.ConsumedThrough > r.Start) {
 		return state, fmt.Errorf("%w: Inbox recovery", ErrInvalid)
 	}
-	if r := state.SessionRecovery; r != nil &&
-		(r.Stage != "backend" && r.Stage != "admission" && r.Stage != "rotation" || r.Attempts < 0 || r.Attempts > 64 || !r.Blocked && r.NextAt.IsZero() || len(r.Error) > 64<<10) {
-		return state, fmt.Errorf("%w: Session recovery", ErrInvalid)
+	if r := state.SessionRecovery; r != nil {
+		validStage := func(stage string) bool {
+			return stage == "backend" || stage == "admission" || stage == "rotation"
+		}
+		if !validStage(r.Stage) || r.Attempts < 0 || r.Attempts > 64 || !r.Blocked && r.NextAt.IsZero() ||
+			len(r.Error) > 64<<10 || len(r.FirstError) > 64<<10 || r.FirstStage != "" && !validStage(r.FirstStage) {
+			return state, fmt.Errorf("%w: Session recovery", ErrInvalid)
+		}
 	}
 	if state.Version == schedulingVersion {
 		var fields map[string]json.RawMessage

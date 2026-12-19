@@ -14,11 +14,30 @@ import (
 // Backoff survives restart; successful work clears it. Attempts saturate so a
 // long provider outage cannot overflow or produce increasingly frequent calls.
 type sessionRecovery struct {
-	Stage    string    `json:"stage"`
-	Attempts int       `json:"attempts"`
-	NextAt   time.Time `json:"next_at"`
-	Error    string    `json:"error,omitempty"`
-	Blocked  bool      `json:"blocked,omitempty"`
+	Stage      string    `json:"stage"`
+	Attempts   int       `json:"attempts"`
+	NextAt     time.Time `json:"next_at"`
+	Error      string    `json:"error,omitempty"`
+	FirstError string    `json:"first_error,omitempty"`
+	FirstStage string    `json:"first_stage,omitempty"`
+	Blocked    bool      `json:"blocked,omitempty"`
+}
+
+// Preserve the cause across admission, rotation and backend failures.
+// Retry eligibility always comes from the latest result, never this history.
+func (m *MemberAgent) recordSessionFailure(stage, diagnostic string) *sessionRecovery {
+	if m.sessionRecovery == nil {
+		m.sessionRecovery = &sessionRecovery{}
+	}
+	r := m.sessionRecovery
+	if r.FirstError == "" {
+		r.FirstStage, r.FirstError = r.Stage, r.Error
+		if r.FirstError == "" {
+			r.FirstStage, r.FirstError = stage, diagnostic
+		}
+	}
+	r.Stage, r.Error = stage, diagnostic
+	return r
 }
 
 func recoveryDelay(attempts int) time.Duration {
@@ -37,11 +56,8 @@ func transientSessionError(err error) bool {
 }
 
 func (m *MemberAgent) deferSessionChange(stage, diagnostic string, retry bool) {
-	if m.sessionRecovery == nil {
-		m.sessionRecovery = &sessionRecovery{}
-	}
-	r := m.sessionRecovery
-	r.Stage, r.Error, r.Blocked = stage, diagnostic, !retry
+	r := m.recordSessionFailure(stage, diagnostic)
+	r.Blocked = !retry
 	r.Attempts = min(r.Attempts+1, 64)
 	r.NextAt = m.now().Add(recoveryDelay(r.Attempts - 1))
 	m.rotationNext = r.NextAt
@@ -66,11 +82,8 @@ func (m *MemberAgent) backendRecoveryResult(err error, settled bool, stopped boo
 	if !retry && m.sessionRecovery == nil {
 		return
 	}
-	if m.sessionRecovery == nil {
-		m.sessionRecovery = &sessionRecovery{}
-	}
-	r := m.sessionRecovery
-	r.Stage, r.Error, r.Blocked = "backend", err.Error(), !retry
+	r := m.recordSessionFailure("backend", err.Error())
+	r.Blocked = !retry
 	r.NextAt, m.rotationNext = time.Time{}, time.Time{}
 	if retry {
 		r.NextAt = m.now().Add(recoveryDelay(r.Attempts))

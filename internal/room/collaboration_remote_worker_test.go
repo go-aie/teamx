@@ -22,6 +22,7 @@ import (
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/builtin/agents/codex"
 	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
@@ -189,6 +190,28 @@ func TestRemoteStartupAndReservation(t *testing.T) {
 	}
 }
 
+func TestRemoteWorkspaceAcrossSessionRotation(t *testing.T) {
+	q := codeapi.PrepareRequest{RequestID: "prepare", Required: []codeapi.VersionRef{{ID: "merged"}}}
+	j := link.Job{Assignment: "assignment", SourceDigest: link.Fingerprint("source")}
+	j.Binding.Generation = "session.json.dsh"
+	j.Binding.MembershipID = "author"
+	// Existing devices may have unsubmitted edits from before the upgrade.
+	original := link.Digest([]any{"repo", q.RequestID, q.Base, q.Required, "head", j.Assignment, j.Binding, j.SourceDigest})
+	j.Binding.Generation = sessionGenerationForOperation("replacement")
+	if remoteWorkspaceParent("repo", q, "head", j) != original {
+		t.Fatal("session rotation invalidated the original workspace")
+	}
+	other := j
+	other.Binding.MembershipID = "peer"
+	if remoteWorkspaceParent("repo", q, "head", other) == original || remoteWorkspaceParent("repo", q, "new-head", j) == original {
+		t.Fatal("reused another author or commit's workspace")
+	}
+	q.Required[0].ID = "different"
+	if remoteWorkspaceParent("repo", q, "head", j) == original {
+		t.Fatal("changed dependency accepted with identical source files")
+	}
+}
+
 func TestRemoteTransferBoundSubmission(t *testing.T) {
 	dir := t.TempDir()
 	m, svc, req, b := submissionRoomFixture(t, 5, dir)
@@ -235,6 +258,11 @@ func TestRemoteTransferBoundSubmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	rev := run.Snapshot().Revision
+	run.Freeze(true)
+	if _, err := turn.handle(ctx, link.Event{Kind: "observe", Checked: delta.Target}); err == nil || turn.firstDenial != err.Error() || turn.observed != "" {
+		t.Fatal("paused check admitted or refusal lost", err)
+	}
+	run.Freeze(false)
 	if _, err := turn.handle(ctx, link.Event{Kind: "observe", Checked: delta.Target}); err != nil {
 		t.Fatal(err)
 	}

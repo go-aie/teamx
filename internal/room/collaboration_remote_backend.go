@@ -194,6 +194,16 @@ func (c *remoteComponent) Activity() (agent.TurnResult, bool) {
 func (c *remoteComponent) RunPrompt(ctx context.Context, p []agent.ContentBlock) (agent.TurnResult, error) {
 	return c.RunPage(ctx, p, nil)
 }
+
+// The assignment owns the workspace across session rotations. Use the
+// original generation's encoding so existing first-turn edits survive an
+// upgrade. The actual job, check proofs and upload receipts remain session-bound.
+func remoteWorkspaceParent(repo string, q codeapi.PrepareRequest, parent string, job link.Job) string {
+	binding := job.Binding
+	binding.Generation = dshStateDir("session.json")
+	return link.Digest([]any{repo, q.RequestID, q.Base, q.Required, parent, job.Assignment, binding, job.SourceDigest})
+}
+
 func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, page *agent.RoomPage) (agent.TurnResult, error) {
 	var zero agent.TurnResult
 	if c.state.Operation != "" {
@@ -231,7 +241,7 @@ func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, p
 			}
 		}
 		job.SourceDigest = link.Digest(base.Files)
-		job.Parent = link.Digest([]any{c.repo, q.RequestID, q.Base, q.Required, v.Parent, job.Assignment, job.Binding, job.SourceDigest})
+		job.Parent = remoteWorkspaceParent(c.repo, q, v.Parent, job)
 		return e
 	})
 	if err != nil {
@@ -251,9 +261,14 @@ func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, p
 	// transport and settlement, independent of the Room's DSH timeout.
 	ctx, cancel := context.WithTimeout(ctx, link.TurnTimeout+time.Minute)
 	defer cancel()
-	t := remoteTurn{remoteComponent: c, base: base, applied: applied, parent: changes.Parent, manifest: job.Parent, page: page, confirmed: page == nil}
+	t := remoteTurn{remoteComponent: c, base: base, applied: applied, parent: changes.Parent, manifest: link.Digest([]string{job.Parent, job.Binding.Generation}), page: page, confirmed: page == nil}
 	defer c.activity.Store(nil)
 	result, err := c.proxy.Run(ctx, c.device, job, t.handle)
+	// Run has joined the event handlers. A failed turn can otherwise hide
+	// the first server-side refusal behind the device's generic failure code.
+	if err != nil && t.firstDenial != "" {
+		err = fmt.Errorf("%w\n%s", err, t.firstDenial)
+	}
 	result = link.FinishActivity(result, job.ToolTiming)
 	result.ActivitySummary = true
 	if t.confirmed && page != nil {
@@ -299,6 +314,7 @@ type remoteTurn struct {
 	applied                    string
 	checked                    string
 	observed                   string
+	firstDenial                string
 	revision                   uint64
 }
 
@@ -321,8 +337,12 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 		}
 		return v, nil
 	}
-	if !t.run.WorkerAdmitted(ctx) {
-		return v, errors.New("worker operation not applied: execution authorization unavailable")
+	if err := t.run.CheckWorkerAdmission(ctx); err != nil {
+		denial := fmt.Errorf("worker operation not applied: %w", err)
+		if t.firstDenial == "" {
+			t.firstDenial = denial.Error()
+		}
+		return v, denial
 	}
 	if t.l.ObserveActivity != nil {
 		t.l.ObserveActivity()

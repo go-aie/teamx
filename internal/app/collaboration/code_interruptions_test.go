@@ -19,6 +19,9 @@ type timedPublication struct {
 
 func (g *timedPublication) InspectPublication(ctx context.Context, q codeapi.PublishRequest) (codeapi.Publication, error) {
 	g.inspections++
+	if g.inspections == 1 {
+		return codeapi.Publication{}, codeapi.ErrOutcomeUnknown
+	}
 	return g.reviewGit.InspectPublication(ctx, q)
 }
 
@@ -58,6 +61,13 @@ func TestCodeAdvancePublicationInspection(t *testing.T) {
 			t.Fatal("unsafe inspection")
 		}
 	}
+	if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, codeapi.ErrOutcomeUnknown) {
+		t.Fatal("expected an unresolved first inspection", err)
+	}
+	p := h.r.Snapshot().View().Publications[0]
+	if p.FirstFailure == nil || p.FirstFailure.Stage != "publication_write" || p.FirstFailure.Reason != "timeout" || p.Failure == nil || p.Failure.Stage != "publication_inspect" || p.Inspections != 1 {
+		t.Fatal("lost publication history", p)
+	}
 	h.r.mu.Lock()
 	authority := h.r.host.Code.Authority
 	h.r.host.Code.Authority = unavailablePublicationAuthority{authority}
@@ -72,10 +82,10 @@ func TestCodeAdvancePublicationInspection(t *testing.T) {
 	h.r.host.Code.Authority = authority
 	h.r.mu.Unlock()
 	advanceSubmission(t, h)
-	if repo.inspections != 1 {
+	if repo.inspections != 2 {
 		t.Fatal("repeated inspection of confirmed publication")
 	}
-	if e = h.r.Snapshot(); e.Phase != "running" || v.creates.Load() != 0 || e.CodePublications[0].State != "published" {
+	if e = h.r.Snapshot(); e.Phase != "running" || v.creates.Load() != 0 || e.CodePublications[0].State != "published" || e.CodePublications[0].Failure != nil || e.CodePublications[0].FirstFailure == nil {
 		t.Fatal(e.Phase, e.Error)
 	}
 	advanceSubmission(t, h)

@@ -221,14 +221,14 @@ func (a *scionPreparation) Publish(ctx context.Context, q codeapi.PublishRequest
 	_, err = a.run(ctx, q.Directory, "--json", "--repo", a.binding.Repository.RepositoryID, "land", "--fast-forward-only", "--request-id", q.RequestID)
 	codetiming.Record(ctx, "write", "publish", startedCall, err)
 	if err != nil {
-		reason := "unavailable"
-		if errors.Is(ctx.Err(), context.Canceled) {
-			return codeapi.Publication{}, codeapi.ErrOutcomeUnknown
-		}
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		reason := "outcome_unknown"
+		switch {
+		case errors.Is(ctx.Err(), context.Canceled), errors.Is(err, context.Canceled):
+			reason = "cancelled"
+		case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
 			reason = "timeout"
-		} else if !errors.Is(err, codeapi.ErrUnavailable) {
-			return codeapi.Publication{}, codeapi.ErrOutcomeUnknown
+		case errors.Is(err, codeapi.ErrUnavailable):
+			reason = "unavailable"
 		}
 		return codeapi.Publication{}, &codeapi.OperationError{Failure: codeapi.Failure{Stage: "publication_land", Reason: reason}, Cause: codeapi.ErrOutcomeUnknown}
 	}
@@ -264,7 +264,7 @@ func (a *scionPreparation) InspectPublication(ctx context.Context, q codeapi.Pub
 		return codeapi.Publication{}, codeapi.ErrNotApplied
 	}
 	if status.State != "landed" {
-		return codeapi.Publication{}, codeapi.ErrOutcomeUnknown
+		return codeapi.Publication{}, &codeapi.OperationError{Failure: codeapi.Failure{Stage: "publication_status", Reason: "outcome_unknown"}, Cause: codeapi.ErrOutcomeUnknown}
 	}
 	if status.Tip == nil || !scionCodeID(*status.Tip) || status.Version == nil || *status.Version == 0 || status.Rebased == nil || *status.Rebased || *status.Tip != q.ExpectedHead.ID {
 		return codeapi.Publication{}, codeapi.ErrConflict

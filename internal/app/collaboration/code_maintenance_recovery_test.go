@@ -241,7 +241,7 @@ func TestCodeMaintenanceRecoveryClock(t *testing.T) {
 }
 
 func TestWorkerAdmissionDuringHeartbeat(t *testing.T) {
-	for _, mode := range []string{"renew", "revoke", "cancel", "pause"} {
+	for _, mode := range []string{"renew", "inspected", "unresolved", "revoke", "cancel", "pause", "expired", "save-failed"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				r, _, a, _ := scopeRecoveryFixture()
@@ -252,10 +252,19 @@ func TestWorkerAdmissionDuringHeartbeat(t *testing.T) {
 					next.next.Allowed = []taskapi.AuthorityAction{taskapi.ReleaseResponsibility}
 				}
 				r.host.Code.Authority = next
+				if mode == "inspected" {
+					r.host.Code.Authority = &maintenanceRecoveryAuthority{observation: next.next, writeErr: taskapi.ErrOutcomeUnknown}
+				}
+				if mode == "unresolved" {
+					next.err = taskapi.ErrOutcomeUnknown
+				}
 				release := make(chan struct{})
 				r.host.Save = func(e Execution) error {
-					if e.PendingID == "" {
+					if e.PendingID == "" || e.RenewalFailure != nil {
 						<-release
+						if mode == "save-failed" {
+							return errors.New("storage unavailable")
+						}
 					}
 					return nil
 				}
@@ -263,8 +272,8 @@ func TestWorkerAdmissionDuringHeartbeat(t *testing.T) {
 				synctest.Wait()
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				result := make(chan bool, 1)
-				go func() { result <- r.WorkerAdmitted(ctx) }()
+				result := make(chan error, 1)
+				go func() { result <- r.CheckWorkerAdmission(ctx) }()
 				synctest.Wait()
 				if r.Admitted() || len(result) != 0 {
 					t.Fatal("worker decided before heartbeat persisted")
@@ -278,12 +287,40 @@ func TestWorkerAdmissionDuringHeartbeat(t *testing.T) {
 					}
 				case "pause":
 					r.Freeze(true)
+				case "expired":
+					time.Sleep(time.Until(next.next.ValidUntil))
 				}
 				close(release)
-				if got := <-result; got != (mode == "renew") {
-					t.Fatal("worker admission", got)
+				err := <-result
+				if (err == nil) != (mode == "renew" || mode == "inspected") || mode == "cancel" && !errors.Is(err, context.Canceled) {
+					t.Fatal("worker admission", err)
 				}
 			})
 		})
 	}
+}
+
+// The next heartbeat can publish its intent before the waiting tool is
+// scheduled again. Only the last persisted grant may admit the operation.
+func TestWorkerAdmissionSuccessiveHeartbeats(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, _, _, _ := scopeRecoveryFixture()
+		grant := r.admission.Load()
+		first, second := make(chan struct{}), make(chan struct{})
+		r.admission.Store(&executionAdmission{maintenanceDone: first})
+		result := make(chan error, 1)
+		go func() { result <- r.CheckWorkerAdmission(t.Context()) }()
+		synctest.Wait()
+		r.admission.Store(&executionAdmission{maintenanceDone: second})
+		close(first)
+		synctest.Wait()
+		if len(result) != 0 {
+			t.Fatal("decided while next heartbeat still pending")
+		}
+		r.admission.Store(grant)
+		close(second)
+		if err := <-result; err != nil {
+			t.Fatal("missed renewed grant", err)
+		}
+	})
 }

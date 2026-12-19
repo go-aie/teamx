@@ -147,6 +147,9 @@ func TestSessionRecoveryOutageBackoffAndEventualSuccess(t *testing.T) {
 		t.Run(failure.Error(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h, _, addr, id, opens := recoveryHarnessWithFailures(t, func(attempt int32) error {
+					if attempt == 2 {
+						return dsh.ErrUnavailable
+					}
 					if attempt <= 3 {
 						return failure
 					}
@@ -154,6 +157,7 @@ func TestSessionRecoveryOutageBackoffAndEventualSuccess(t *testing.T) {
 				}, nil, 5*time.Minute)
 				controlMember(t, h, addr, id, "run", UnreadChanged{MemberIdentity: id}, false, false)
 				automaticPost(t, h, addr, id, 1)
+				var first string
 				for attempt := uint64(1); attempt <= 3; attempt++ {
 					s := waitMember(t, h.ctx, addr, id, func(s MemberStatus) bool { return !s.Active && s.Agent.TurnNumber == attempt })
 					if s.Status != "recovering" || s.SessionRecovery == nil || s.SessionRecovery.Attempts != int(attempt-1) {
@@ -162,6 +166,12 @@ func TestSessionRecoveryOutageBackoffAndEventualSuccess(t *testing.T) {
 					saved, err := h.store.loadScheduling(id)
 					if err != nil || !saved.Enabled || saved.SessionRecovery == nil || !saved.SessionRecovery.NextAt.Equal(s.SessionRecovery.NextAt) {
 						t.Fatal(saved, err)
+					}
+					if attempt == 1 {
+						first = saved.SessionRecovery.Error
+					}
+					if first == "" || saved.SessionRecovery.FirstStage != "backend" || saved.SessionRecovery.FirstError != first || attempt == 2 && saved.SessionRecovery.Error == first {
+						t.Fatal("first and latest failures not retained", saved.SessionRecovery)
 					}
 					// Reconstruct scheduling from disk as on restart. A restart must
 					// neither renew the allowance nor move the retry deadline sooner.

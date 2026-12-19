@@ -1,6 +1,7 @@
 package collaboration
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"reflect"
@@ -18,30 +19,45 @@ type PublishInput struct {
 // Publications retain each original author request, including uncertain writes.
 // Their private host evidence never enters ExecutionView.
 type CodePublication struct {
-	ResumePhase string `json:",omitempty"`
-	Control     uint64 `json:",omitempty"`
-	Inspections int    `json:",omitempty"`
-	Assignment  Assignment
-	Bindings    codeapi.Bindings
-	BindingID   string
-	Revision    uint64
-	Request     codeapi.PublishRequest
-	State       string
-	Receipt     *codeapi.Publication
-	Failure     *codeapi.Failure
+	ResumePhase  string `json:",omitempty"`
+	Control      uint64 `json:",omitempty"`
+	Inspections  int    `json:",omitempty"`
+	Assignment   Assignment
+	Bindings     codeapi.Bindings
+	BindingID    string
+	Revision     uint64
+	Request      codeapi.PublishRequest
+	State        string
+	Receipt      *codeapi.Publication
+	Failure      *codeapi.Failure
+	FirstFailure *codeapi.Failure `json:",omitempty"`
 }
+
+// Keep the original diagnostic after later inspections replace or clear
+// Failure. Only Failure participates in current recovery decisions.
+func (p *CodePublication) recordFailure(stage string, err error) {
+	next := codeFailure(stage, err)
+	p.FirstFailure = cmp.Or(p.FirstFailure, p.Failure, next)
+	p.Failure = next
+}
+
 type PublicationView struct {
 	RequestID    string               `json:"request_id"`
 	ExpectedHead codeapi.VersionRef   `json:"expected_head"`
 	State        string               `json:"state"`
 	Receipt      *codeapi.Publication `json:"receipt,omitempty"`
 	Failure      *codeapi.Failure     `json:"failure,omitempty"`
+	FirstFailure *codeapi.Failure     `json:"first_failure,omitempty"`
+	Inspections  int                  `json:"inspections,omitempty"`
 }
 
 func (e Execution) publicationViews() []PublicationView {
 	var out []PublicationView
 	for _, p := range e.CodePublications {
-		out = append(out, PublicationView{p.Request.RequestID, p.Request.ExpectedHead, p.State, p.Receipt, p.Failure})
+		out = append(out, PublicationView{
+			RequestID: p.Request.RequestID, ExpectedHead: p.Request.ExpectedHead, State: p.State, Receipt: p.Receipt,
+			Failure: p.Failure, FirstFailure: p.FirstFailure, Inspections: p.Inspections,
+		})
 	}
 	return out
 }
@@ -166,6 +182,7 @@ func (r *Runner) publicationIO(ctx context.Context, index int, inspect, automati
 		} else if inspect {
 			receipt, err = r.host.Code.Repository.InspectPublication(use, p.Request)
 		} else {
+			stage = "publication_write"
 			receipt, err = r.host.Code.Repository.Publish(use, p.Request)
 		}
 	}
@@ -205,7 +222,7 @@ func (r *Runner) publicationIO(ctx context.Context, index int, inspect, automati
 	if confirmed {
 		current.Receipt, current.State = &receipt, "published"
 	}
-	current.Failure = codeFailure(stage, err)
+	current.recordFailure(stage, err)
 	if err != nil {
 		if confirmed {
 			if !retryablePublication(err) || r.record.Phase == "blocked" || r.record.Error != "" {
@@ -217,7 +234,7 @@ func (r *Runner) publicationIO(ctx context.Context, index int, inspect, automati
 			r.record.Error = "code_execution_requires_reconciliation"
 			if saveErr := r.save(); saveErr != nil {
 				current.Receipt, current.State = nil, "unknown"
-				current.Failure = codeFailure("receipt_save", saveErr)
+				current.recordFailure("receipt_save", saveErr)
 				return saveErr
 			}
 			return confirmedCodeWrite(p.Request.RequestID, err)
@@ -236,7 +253,7 @@ func (r *Runner) publicationIO(ctx context.Context, index int, inspect, automati
 		if errors.Is(err, codeapi.ErrConflict) {
 			current.State = "blocked"
 		}
-		if !retryablePublication(err) || r.record.Phase == "blocked" || r.record.Error != "" {
+		if !inspectablePublication(err) || r.record.Phase == "blocked" || r.record.Error != "" {
 			current.ResumePhase = ""
 		}
 		r.record.Error = "code_publication_requires_reconciliation"
@@ -251,7 +268,7 @@ func (r *Runner) publicationIO(ctx context.Context, index int, inspect, automati
 	}
 	if err = r.save(); err != nil {
 		current.Receipt, current.State = nil, "unknown"
-		current.Failure = codeFailure("receipt_save", err)
+		current.recordFailure("receipt_save", err)
 		return publicationUnknown(p.Request.RequestID, err)
 	}
 	return nil
@@ -343,6 +360,12 @@ func retryablePublication(err error) bool {
 	return retryableRead(err) || errors.As(err, &op) && (op.Reason == "timeout" || op.Reason == "unavailable")
 }
 
+// Unknown is eligible for a read of the original write only, never for
+// resuming a confirmed publication after an inconclusive authority check.
+func inspectablePublication(err error) bool {
+	return retryablePublication(err) || errors.Is(err, codeapi.ErrOutcomeUnknown)
+}
+
 // Only the service's original submission may undo its own publication block.
 func (e Execution) publicationCheckIndex() int {
 	if e.Phase != "blocked" || e.Paused || e.StopRequested || e.ControlPending != "" || e.PendingID != "" || e.LocalSettled || e.RecoveryFailure != nil || e.RenewalFailure != nil || e.reviewPending() || e.codeTransitionPending() {
@@ -353,13 +376,19 @@ func (e Execution) publicationCheckIndex() int {
 		return -1
 	}
 	for i, p := range e.CodePublications {
-		if p.Request.RequestID != s.PublicationID || p.Request.ExpectedHead.ID != s.report().Commit || p.Control != e.ControlRevision || p.Inspections >= 3 || p.Failure == nil || (p.Failure.Reason != "timeout" && p.Failure.Reason != "unavailable") {
+		if p.Request.RequestID != s.PublicationID || p.Request.ExpectedHead.ID != s.report().Commit || p.Control != e.ControlRevision || p.Inspections >= 3 || p.Failure == nil {
 			continue
 		}
 		if p.ResumePhase != "running" && p.ResumePhase != "waiting" && p.ResumePhase != "needs_attention" {
 			continue
 		}
-		if p.State == "unknown" && p.Receipt == nil && e.Error == "code_publication_requires_reconciliation" || p.State == "published" && p.Receipt != nil && e.Error == "code_execution_requires_reconciliation" && p.Failure.Stage == "authority_observe" {
+		// An unknown write may only trigger inspection of this exact intent.
+		// It never substitutes for a positive receipt or a fresh grant.
+		transient := p.Failure.Reason == "timeout" || p.Failure.Reason == "unavailable"
+		if p.State == "unknown" && p.Receipt == nil && e.Error == "code_publication_requires_reconciliation" && (transient || p.Failure.Reason == "outcome_unknown") {
+			return i
+		}
+		if transient && p.State == "published" && p.Receipt != nil && e.Error == "code_execution_requires_reconciliation" && p.Failure.Stage == "authority_observe" {
 			return i
 		}
 	}
@@ -372,8 +401,8 @@ func (r *Runner) finishPublicationCheck(ctx context.Context, i int, receipt code
 	p := &r.record.CodePublications[i]
 	p.Inspections++
 	if err != nil && !errors.Is(err, codeapi.ErrNotApplied) {
-		p.Failure = codeFailure("publication_inspect", err)
-		if !retryablePublication(err) {
+		p.recordFailure("publication_inspect", err)
+		if !inspectablePublication(err) {
 			p.ResumePhase = ""
 		}
 		return errors.Join(err, r.save())
@@ -425,7 +454,7 @@ func (r *Runner) finishPublicationCheck(ctx context.Context, i int, receipt code
 		err = taskapi.ErrOwnershipLost
 	}
 	if err != nil {
-		p.Failure = codeFailure("authority_observe", err)
+		p.recordFailure("authority_observe", err)
 		if !retryablePublication(err) {
 			p.ResumePhase = ""
 		}

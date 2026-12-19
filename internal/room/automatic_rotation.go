@@ -50,10 +50,7 @@ func (m *MemberAgent) requestSessionChange(request func(context.Context, MemberI
 			if m.sessionRecovery != nil && m.sessionRecovery.Stage == "admission" {
 				m.deferSessionChange("admission", m.lastError, true)
 			} else {
-				if m.sessionRecovery == nil {
-					m.sessionRecovery = &sessionRecovery{}
-				}
-				m.sessionRecovery.Stage, m.sessionRecovery.Error = "admission", m.lastError
+				m.recordSessionFailure("admission", m.lastError)
 				m.rotationNext = m.now().Add(100 * time.Millisecond)
 				m.sessionRecovery.NextAt = m.rotationNext
 				_ = m.persistScheduling(m.enabled, m.turnsUsed)

@@ -412,7 +412,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 			return nil, ErrIdentity
 		}
 		run := s.backend.inputService.collaborationWorker(input.MemberIdentity)
-		if run == nil || !run.Admitted() || run.AssignmentID() != s.backend.managedAssignment {
+		if run == nil || run.AssignmentID() != s.backend.managedAssignment || run.CheckWorkerAdmission(ctx) != nil {
 			return nil, ErrIdentity
 		}
 		handoff := run.Snapshot().HandoffSeq

@@ -465,13 +465,29 @@ func TestCodeSubmissionUnknownPublicationUsesOriginalInspection(t *testing.T) {
 	if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, codeapi.ErrOutcomeUnknown) {
 		t.Fatal(err)
 	}
-	for range 2 {
-		_ = h.r.AdvanceCode(t.Context())
+	intent := h.r.Snapshot().CodePublications[0].Request
+	g.unavailable.Store(true)
+	for range 3 {
+		next := h.r.Snapshot().CodeReviewNext(h.r.definition, time.Now())
+		if next == nil || next.Owner != "service" || next.Action != "inspect_publication" || next.OperationID != intent.RequestID {
+			t.Fatal("wrong inspection owner or request", next)
+		}
+		if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, codeapi.ErrOutcomeUnknown) {
+			t.Fatal("missing read-only publication inspection", err)
+		}
 	}
-	if g.publications.Load() != 1 || v.creates.Load() != 0 {
+	_ = h.r.AdvanceCode(t.Context())
+	if g.reads.Load() != 3 || h.r.Snapshot().publicationCheckIndex() >= 0 || g.publications.Load() != 1 || v.creates.Load() != 0 {
 		t.Fatal("unknown publication replayed")
 	}
+	g.unavailable.Store(false)
 	restartSubmission(t, h)
+	saved := h.r.Snapshot()
+	p := saved.CodePublications[0]
+	next := saved.CodeReviewNext(h.r.definition, time.Now())
+	if p.Request != intent || p.Inspections != 3 || p.FirstFailure == nil || p.FirstFailure.Stage != "publication_write" || next == nil || next.Owner != "operator" || next.OperationID != intent.RequestID {
+		t.Fatal("restart lost original intent or reset inspection budget", next, p.Inspections)
+	}
 	if err := h.r.Control(t.Context(), "continue", "continue", 0); err != nil {
 		t.Fatal(err)
 	}
