@@ -36,7 +36,7 @@ func remoteRepo(ref taskapi.TaskRef) string {
 }
 
 // Caller holds the manager lock through the existing journal reservation.
-// Include preparing and retiring records even when their Room is offline.
+// A device binding survives a settled pause, including across service restarts.
 func (m *roomManager) remoteUsage() map[string]int {
 	return m.remoteOccupancy(nil)
 }
@@ -56,7 +56,9 @@ func (m *roomManager) remoteOccupancy(tasks map[string][]string) map[string]int 
 		}
 		for _, a := range j.Assignments {
 			if a.Device != "" && a.Phase != "archived" {
-				used[a.Device]++
+				if m.remoteSlotOccupied(entry.RoomIdentity, a) {
+					used[a.Device]++
+				}
 				if tasks != nil {
 					tasks[a.Device] = append(tasks[a.Device], entry.RoomID+" · "+a.Task.Scope+" #"+a.Task.NativeID+" · "+a.ID)
 				}
@@ -64,6 +66,90 @@ func (m *roomManager) remoteOccupancy(tasks map[string][]string) map[string]int 
 		}
 	}
 	return used
+}
+
+// Missing execution records include new reservations. Release capacity only
+// with positive evidence from the original assignment, even in a closed Room.
+func (m *roomManager) remoteSlotOccupied(id RoomIdentity, a collaborationMemberRecord) bool {
+	if m.remoteResuming[a.Worker] {
+		return true
+	}
+	e, err := m.loadCollaborationExecution(id, a.ID)
+	return err != nil || e.Assignment.Worker != a.Worker || e.Assignment.Task != a.Task || !e.SettledPause()
+}
+
+// Called under m.mu, before committing a Room continue or starting a single
+// continuation. Reserve the entire batch on its original devices or none.
+// The runner may persist a temporary settled pause during reconciliation.
+// Bridge that interval without holding the catalog lock across platform I/O.
+func (m *roomManager) reserveRemoteResumeLocked(id RoomIdentity, assignment string, stopped []taskapi.TaskRef) (func(), error) {
+	if m.workers == nil {
+		return nil, nil
+	}
+	j, err := m.loadCollaborationJournal(id)
+	if err != nil {
+		return nil, err
+	}
+	var members []MemberIdentity
+	needed := map[string]int{}
+	for _, a := range j.Assignments {
+		if a.Device == "" || a.Phase == "archived" || assignment != "" && a.ID != assignment || slices.Contains(stopped, a.Task) {
+			continue
+		}
+		e, err := m.loadCollaborationExecution(id, a.ID)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if e.Assignment.Worker != a.Worker || e.Assignment.Task != a.Task {
+			return nil, ErrIdentity
+		}
+		if e.CodingEnded() {
+			continue
+		}
+		if m.remoteResuming[a.Worker] {
+			return nil, ErrBusy
+		}
+		members = append(members, a.Worker)
+		if e.SettledPause() {
+			needed[a.Device]++
+		}
+	}
+	if len(members) == 0 {
+		return nil, nil
+	}
+	if len(needed) != 0 {
+		used := m.remoteUsage()
+		for device, n := range needed {
+			p := m.workers.get(device)
+			if p == nil {
+				return nil, errRemoteOffline
+			}
+			s := p.Status()
+			if !readyRemote(s) {
+				return nil, errRemoteOffline
+			}
+			if used == nil || n > s.Capacity || used[device]+n > s.Hello.MaxWorkers {
+				return nil, errRemoteFull
+			}
+		}
+	}
+	if m.remoteResuming == nil {
+		m.remoteResuming = make(map[MemberIdentity]bool)
+	}
+	for _, member := range members {
+		m.remoteResuming[member] = true
+	}
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		for _, member := range members {
+			delete(m.remoteResuming, member)
+		}
+		m.wakeRemoteDispatchers(id)
+	}, nil
 }
 
 func deviceHosts(devices []remoteDevice) map[string]string {

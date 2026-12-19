@@ -306,7 +306,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
    historical?'历史执行':p?.runtime_state&&p.runtime_state!=='unknown'?runtimeLabel(p):'',
    !historical?codeHandlerLabel(p,finalPolicy):'',a.phase==='archived'?'已归档':'',
    workerLabel(a),member?agentName(member):a.worker.agent_id,
-   device?`设备 ${device}（${a.phase==='archived'?'已释放名额':a.phase==='retiring'?'结清中':'保留名额'}）`:''
+   device?`设备 ${device}`:''
   ].filter(Boolean).join(' · '):deviceInfo||'';
   $('collaboration-reasons').textContent=historical?'历史执行，当前状态见任务列表':recoveryDescription||[summary,p?.delivery?.repeats_assignment_id?'复核原交付，未产生新版本':''].filter(Boolean).join('\n');
   const extraReasons=historical?[]:(p?.reasons||[]).filter(r=>a||r.code!=='ready_unobserved').map(reasonLabel).filter(label=>recoveryDescription||!summary.split('；').includes(label));

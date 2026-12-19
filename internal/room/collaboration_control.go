@@ -288,6 +288,18 @@ func (m *roomManager) controlCollaborationWithDeletion(ctx context.Context, req 
 			m.mu.Unlock()
 			return v, ErrConflict
 		}
+	}
+	if req.Action == "continue" && (v.Paused || receipt.ResumeWorkers) {
+		release, err := m.reserveRemoteResumeLocked(req.RoomIdentity, "", v.Stopped)
+		if err != nil {
+			m.mu.Unlock()
+			return v, err
+		}
+		if release != nil {
+			defer release()
+		}
+	}
+	if !exists {
 		wasPaused := v.Paused
 		switch req.Action {
 		case "stop_task":

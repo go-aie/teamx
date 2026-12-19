@@ -43,7 +43,7 @@ flowchart TD
 
 一个协作 Room 恰有一个 `lead`，执行成员为 `worker`；普通成员为 `conversation`，类别来自保存的配置。默认工作并发为 3，可配置 1—31；Lead 不占工作名额，但占 Room 成员总额度。并发上限之外仍受成员容量、平台 WIP 和执行资源限制。
 
-未归档的 Assignment 占用名额，包括准备、等待答复、交付后评审、停止结清和结果未知。`submitted` 仅表示作者本轮编码结束，责任及名额仍保留。只有责任已结束并确认 `LocalSettled`，才能归档、移出活动成员并释放名额；历史身份、交付和消息仍保留。[生命周期判断](../internal/app/collaboration/lifecycle.go)分别表达 `CodingEnded`、`BusinessCompleted`、`CanArchive`，不能统一当作“任务完成”。
+未归档的 Assignment 占用 Room 并发名额，包括准备、等待答复、交付后评审、停止结清和结果未知。`submitted` 仅表示作者本轮编码结束，责任及名额仍保留。只有责任已结束并确认 `LocalSettled`，才能归档、移出活动成员并释放名额；历史身份、交付和消息仍保留。远程设备的跨 Room 名额单独计算。任务暂停且本地执行已结清时释放设备名额，继续时在原设备重新预留，绑定和任务责任不变。[生命周期判断](../internal/app/collaboration/lifecycle.go)分别表达 `CodingEnded`、`BusinessCompleted`、`CanArchive`，不能统一当作“任务完成”。
 
 主要记录由 Room Store 保存：
 

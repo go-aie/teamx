@@ -187,6 +187,7 @@ type roomsIndex struct {
 // the published immutable view. Durable operations outlive their HTTP caller.
 type roomManager struct {
 	workers                  *spaceWorkers
+	remoteResuming           map[MemberIdentity]bool // held under mu until the continuation returns
 	codeMerges               collaboration.MergeCoordinator
 	codeMergesRestored       bool
 	collaborationDispatchers map[RoomIdentity]*collaborationDispatcher

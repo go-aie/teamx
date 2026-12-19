@@ -13,6 +13,22 @@ func (e Execution) CodingEnded() bool {
 // physical settlement and fresh source/version verification by consumers.
 func (e Execution) BusinessCompleted() bool { return e.Phase == "completed" }
 
+// SettledPause reports whether the worker has joined and will stay paused
+// until an explicit continuation. The task can still hold responsibility.
+func (e Execution) SettledPause() bool {
+	if !e.Paused || !e.LocalSettled {
+		return false
+	}
+	// A review inspection can undo its own temporary pause without an
+	// explicit continue. Keep its reservation until that action completes.
+	for _, a := range e.NoticeActions {
+		if a.ResumeReview && !a.Done && e.ControlRevision == a.ControlRevision+1 && !e.ControlReceipts[a.ID].Cancelled {
+			return false
+		}
+	}
+	return true
+}
+
 // CanArchive requires both an ended responsibility and physical settlement.
 // A submitted legacy attempt still owns a submission and occupies its slot.
 // Released/rejected attempts can retire without claiming business success.

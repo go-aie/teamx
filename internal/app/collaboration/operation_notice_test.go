@@ -101,6 +101,9 @@ func TestOperationNoticeReconcileRestoresOnlyItsReviewPause(t *testing.T) {
 			if err := h.r.Control(t.Context(), a.ID, "reconcile", a.ControlRevision); err != nil {
 				t.Fatal(err)
 			}
+			if h.r.Snapshot().SettledPause() {
+				t.Fatal("temporary review inspection released worker capacity")
+			}
 			if pause {
 				e = h.r.Snapshot()
 				if err := h.r.Control(t.Context(), "later-human-pause", "pause", e.ControlRevision); err != nil {
@@ -111,7 +114,7 @@ func TestOperationNoticeReconcileRestoresOnlyItsReviewPause(t *testing.T) {
 				t.Fatal(err)
 			}
 			e = h.r.Snapshot()
-			if e.Paused != pause || v.writes.Load() != 1 || e.appliedMerge() == nil {
+			if e.Paused != pause || e.SettledPause() != pause || v.writes.Load() != 1 || e.appliedMerge() == nil {
 				t.Fatal("wrong recovery owner or replay", e.View(), v.writes.Load())
 			}
 			if err := h.r.ResumeNoticeReview(t.Context(), a.ID); err != nil {

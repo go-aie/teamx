@@ -39,16 +39,19 @@ func (m *Manager) BeginVerification(id string, version uint64) (Verification, er
 // Query performs the bounded verification of a CLI-owned profile.
 func (m *Manager) Query(ctx context.Context, v Verification) platform.Validation {
 	result := platform.Validation{Status: "failed", CheckedAt: time.Now().UTC(), ErrorCode: "credential_unavailable"}
-	if v.credentialErr != nil {
+	if v.credentialErr != nil || v.record.CredentialKind != "cli_profile" || m.verifyProfile == nil || v.record.CLIProfile == nil {
 		return result
 	}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	if v.record.CredentialKind == "cli_profile" {
-		if m.verifyProfile == nil || v.record.CLIProfile == nil {
-			return result
-		}
-		return m.verifyProfile(ctx, v.record.Provider, v.record.URL, *v.record.CLIProfile)
+	// Retry only the read against the same verification ticket. The caller
+	// still owns cancellation and commits just the final validation.
+	query := func() platform.Validation {
+		attempt, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		return m.verifyProfile(attempt, v.record.Provider, v.record.URL, *v.record.CLIProfile)
+	}
+	result = query()
+	if result.Status == "failed" && result.ErrorCode == "timeout" && ctx.Err() == nil {
+		return query()
 	}
 	return result
 }

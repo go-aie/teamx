@@ -166,11 +166,13 @@ test('reconciliation shows progress then requires an explicit continue of the or
   assert.equal(ui.el('collaboration-reconcile').disabled,true);
   await ui.el('collaboration-reconcile').emit('click');
   assert.equal(ui.api.calls.filter(c=>c.path==='/v1/collaboration/reconcile').length,1);
+  Object.assign(ui.api.view,{remote:true,assignment_devices:{[e.assignment.id]:'Mac（已释放名额，继续时需原设备有空位）'}});
   Object.assign(e,{phase:'paused',paused:true,error:'',renewal_failure:null,control_revision:2});
   Object.assign(p,{stage:'unknown',reasons:[{code:'execution_blocked'},{code:'execution_paused'}],next:{owner:'operator',action:'reconcile'}});
   resolve({});await pending;await settle();
   assert.equal(ui.el('collaboration-toggle-task').textContent,'继续任务');
   assert.equal(ui.el('collaboration-toggle-task').parentElement,ui.el('collaboration-task-controls'));
+  assert.match(ui.el('collaboration-execution-meta').textContent,/设备 Mac（已释放名额，继续时需原设备有空位）$/);
   assert.match(ui.el('collaboration-status').children[0].children[1].textContent,/执行权已确认/);
   assert.equal(ui.el('collaboration-status').dataset.tone,'neutral');
   assert.equal(ui.api.calls.filter(c=>c.path==='/v1/collaboration/continue').length,0);

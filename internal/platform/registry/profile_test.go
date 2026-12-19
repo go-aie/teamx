@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
@@ -176,5 +177,46 @@ func TestSnapshotRequiresExplicitVersion(t *testing.T) {
 	after, _ := os.ReadFile(m.store.Path)
 	if string(after) != string(data) {
 		t.Fatal("preflight changed unversioned data")
+	}
+}
+
+func TestProfileQueryTimeoutRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		deadline time.Duration
+		results  []string
+	}{
+		{"recovered", time.Minute, []string{"timeout", ""}},
+		{"persistent", time.Minute, []string{"timeout", "timeout"}},
+		{"caller deadline", time.Second, []string{"timeout"}},
+		{"rejected", time.Minute, []string{"credential_rejected"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), tc.deadline)
+				defer cancel()
+				ticket := Verification{record: Record{CredentialKind: "cli_profile", CLIProfile: &platform.CLIProfile{Profile: "fixture"}}}
+				calls := 0
+				m := &Manager{}
+				m.verifyProfile = func(attempt context.Context, _, _ string, profile platform.CLIProfile) platform.Validation {
+					if profile.Profile != "fixture" || attempt.Err() != nil || calls >= len(tc.results) {
+						t.Fatalf("unexpected attempt %d, context error %v", calls+1, attempt.Err())
+					}
+					code := tc.results[calls]
+					calls++
+					switch code {
+					case "":
+						return platform.Validation{Status: "valid"}
+					case "timeout":
+						<-attempt.Done()
+					}
+					return platform.Validation{Status: "failed", ErrorCode: code}
+				}
+				want := tc.results[len(tc.results)-1]
+				if got := m.Query(ctx, ticket); got.ErrorCode != want || calls != len(tc.results) || (got.Status == "valid") != (want == "") {
+					t.Fatalf("calls=%d validation=%+v", calls, got)
+				}
+			})
+		})
 	}
 }

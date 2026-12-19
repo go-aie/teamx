@@ -362,8 +362,18 @@ func (m *roomManager) collaborationHumanProjection(req collaborationUIRequest, b
 		v.AssignmentDevices = map[string]string{}
 		for _, a := range j.Assignments {
 			label := labels[a.Device]
-			if a.Phase != "archived" && a.Phase != "retiring" {
+			switch a.Phase {
+			case "archived":
+				label += "（已释放名额）"
+			case "retiring":
+				label += "（结清中）"
+			default:
 				label += waiting[a.Device]
+				if m.remoteSlotOccupied(req.RoomIdentity, a) {
+					label += "（保留名额）"
+				} else {
+					label += "（已释放名额，继续时需原设备有空位）"
+				}
 			}
 			v.AssignmentDevices[a.ID] = label
 		}

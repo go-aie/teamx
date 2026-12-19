@@ -386,7 +386,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
       hint.className = "worker-warning";
       info.append(hint);
     }
-    if (d.Revoked) warning("已解除绑定。请在原设备核对进程和执行结果，结清前保留占用。");
+    if (d.Revoked) warning("已解除绑定。请在原设备核对进程和执行结果，确认本地执行已结束。");
     else {
       if (!d.Authorized) warning("设备授权已失效，请续期。");
       else if (Number.isFinite(minutes)) {
@@ -519,7 +519,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
       confirm.className = "primary";
       panel.append(confirm);
     } else {
-      const impact = d.Used<0 ? "无法核对全部任务。" : d.Used ? "以上 "+d.Used+" 项任务仍需核对，结清前保留占用。" : "当前没有已绑定任务。";
+      const impact = d.Used<0 ? "无法核对全部任务。" : d.Tasks?.length ? "以上 "+d.Tasks.length+" 项任务仍绑定此设备，解除后将无法在原设备上继续。" : "当前没有已绑定任务。";
       const confirm = button("确认解除绑定",()=>void submit(action,{impact:d.Impact}));
       confirm.className = "primary danger-button";
       panel.append(node("p",impact+"解除后旧凭据立即失效，设备上的进程可能仍在运行。"),confirm);

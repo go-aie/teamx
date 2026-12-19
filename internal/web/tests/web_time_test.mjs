@@ -556,6 +556,10 @@ test("Worker concurrency help uses the device address and current limit without 
   assert.equal(toggle.getAttribute("aria-expanded"),"true");
   await button("worker-limit-copy").emit("click");
   assert.deepEqual(copied,["teamx-worker connect "+device.Origin+" --max-workers 2"]);
+  device.Tasks=["Room A · repo #300 · assignment"];
+  await ui.clock.advance(5000);
+  await ui.el("worker-revoke").emit("click");
+  assert.match(textOf(ui.el("worker-review-actions")),/#300.*1 项任务仍绑定此设备/s);
 });
 
 test("LAN pairing shows the private address and copies without the secure Clipboard API", async () => {

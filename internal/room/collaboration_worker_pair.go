@@ -319,7 +319,7 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 		if usage == nil {
 			used = -1
 		}
-		if s.Revoked && used == 0 {
+		if s.Revoked && usage != nil && len(tasks[id]) == 0 {
 			continue
 		}
 		// Expose only known diagnostic categories from the device.

@@ -982,3 +982,78 @@ func TestPrivateRemoteCollaboration(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoteSettledPauseSharesSlotAcrossRooms(t *testing.T) {
+	m := activationTestManager(t)
+	var card collaborationStartup
+	card.SourceAuthor.ID = "owner"
+	p := controlledRemote(t, card, 1)
+	device := p.Status().Device
+	m.workers = &spaceWorkers{devices: map[string]*remoteWorker{device: p}}
+	prepare := func(n string) collaboration.Execution {
+		id := RoomIdentity{RoomID: rand.Text(), RoomInstance: rand.Text()}
+		a := collaboration.Assignment{ID: rand.Text(), Worker: MemberIdentity{RoomIdentity: id, AgentID: rand.Text(), MembershipID: rand.Text()}, Task: taskapi.TaskRef{NativeID: n}, Phase: "prepared"}
+		m.index.Rooms = append(m.index.Rooms, roomIndexEntry{roomSummary: roomSummary{RoomIdentity: id, Status: "ready"}, Selection: roomSelection{Collaboration: true}})
+		if err := m.saveCollaborationJournal(collaborationJournal{RoomIdentity: id, ID: rand.Text(), Version: collaborationJournalVersion, Revision: 1, Assignments: []collaborationMemberRecord{{Assignment: a, Device: device}}}); err != nil {
+			t.Fatal(err)
+		}
+		return collaboration.Execution{Assignment: a, Version: 1, Revision: 1, StartID: rand.Text(), Initiator: "owner", Phase: "paused", Paused: true}
+	}
+	save := func(e collaboration.Execution) {
+		if err := m.saveCollaborationExecution(e.Assignment.Worker.RoomIdentity, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := prepare("300")
+	save(a)
+	if m.remoteAvailable(device, 1) != 0 {
+		t.Fatal("unsettled pause released slot")
+	}
+	a.LocalSettled = true
+	save(a)
+	tasks := map[string][]string{}
+	used := m.remoteOccupancy(tasks)
+	if used == nil || used[device] != 0 || len(tasks[device]) != 1 || !strings.Contains(tasks[device][0], a.Assignment.ID) {
+		t.Fatal("settled pause must release capacity but retain revocation impact", used, tasks)
+	}
+	b := prepare("301")
+	resume := func(e collaboration.Execution, assignment string) (func(), error) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.reserveRemoteResumeLocked(e.Assignment.Worker.RoomIdentity, assignment, nil)
+	}
+	if _, err := resume(a, a.Assignment.ID); !errors.Is(err, errRemoteFull) {
+		t.Fatal("resume displaced peer reservation", err)
+	}
+	id := a.Assignment.Worker.RoomIdentity
+	if err := m.saveCollaborationControl(collaborationControl{RoomIdentity: id, Version: 1, Revision: 1, Paused: true, DispatchPaused: true}); err != nil {
+		t.Fatal(err)
+	}
+	req := collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: id, ServiceEpoch: m.epoch}, Caller: humanCaller, Action: "continue", OperationID: rand.Text(), ExpectedRevision: 1}
+	if _, err := m.controlCollaboration(req); !errors.Is(err, errRemoteFull) {
+		t.Fatal("global continue displaced peer reservation", err)
+	}
+	if v, err := m.loadCollaborationControl(id); err != nil || !v.Paused || v.Pending != "" || v.Revision != 1 {
+		t.Fatal("failed admission changed the pause", v, err)
+	}
+	b.LocalSettled = true
+	save(b)
+	release, err := resume(a, a.Assignment.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resume(b, ""); !errors.Is(err, errRemoteFull) || m.remoteAvailable(device, 1) != 0 {
+		t.Fatal("concurrent resume overbooked device", err)
+	}
+	release() // Failed before the execution changed.
+	release, err = resume(b, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Paused, b.LocalSettled, b.Phase = false, false, "running"
+	save(b)
+	release()
+	if got := m.remoteUsage()[device]; got != 1 {
+		t.Fatal("running assignment lost its slot", got)
+	}
+}

@@ -708,12 +708,21 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 		}
 		if req.Caller.Kind != "human" {
 			e = ErrIdentity
+		} else if req.ExpectedRevision == 0 {
+			e = ErrRequest
 		} else {
-			if req.ExpectedRevision == 0 {
-				e = ErrRequest
-			} else {
-				e = runner.Control(use, req.OperationID, action, req.ExpectedRevision)
+			if action == "continue" && !snapshot.ControlReceipts[req.OperationID].Done {
+				m.mu.Lock()
+				release, err := m.reserveRemoteResumeLocked(req.RoomIdentity, req.AssignmentID, nil)
+				m.mu.Unlock()
+				if err != nil {
+					return snapshot.View(), err
+				}
+				if release != nil {
+					defer release()
+				}
 			}
+			e = runner.Control(use, req.OperationID, action, req.ExpectedRevision)
 		}
 	case "checkpoint":
 		e = runner.Progress(use, req.OperationID, req.Checkpoint, req.Waiting)
