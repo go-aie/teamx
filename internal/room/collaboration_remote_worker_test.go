@@ -1030,12 +1030,20 @@ func TestRemoteSettledPauseSharesSlotAcrossRooms(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: id, ServiceEpoch: m.epoch}, Caller: humanCaller, Action: "continue", OperationID: rand.Text(), ExpectedRevision: 1}
-	if _, err := m.controlCollaboration(req); !errors.Is(err, errRemoteFull) {
-		t.Fatal("global continue displaced peer reservation", err)
+	checkRejected := func(want error) {
+		t.Helper()
+		if _, err := m.controlCollaboration(req); !errors.Is(err, want) {
+			t.Errorf("global continue: got %v, want %v", err, want)
+		}
+		if v, err := m.loadCollaborationControl(id); err != nil || !v.Paused || !v.DispatchPaused || v.Pending != "" || v.Revision != 1 || len(v.Receipts) != 0 {
+			t.Fatal("failed admission changed the pause", v, err)
+		}
 	}
-	if v, err := m.loadCollaborationControl(id); err != nil || !v.Paused || v.Pending != "" || v.Revision != 1 {
-		t.Fatal("failed admission changed the pause", v, err)
-	}
+	checkRejected(errRemoteFull)
+	workers := m.workers
+	m.workers = nil
+	checkRejected(errRemoteOffline)
+	m.workers = workers
 	b.LocalSettled = true
 	save(b)
 	release, err := resume(a, a.Assignment.ID)

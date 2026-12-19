@@ -83,9 +83,7 @@ func (m *roomManager) remoteSlotOccupied(id RoomIdentity, a collaborationMemberR
 // The runner may persist a temporary settled pause during reconciliation.
 // Bridge that interval without holding the catalog lock across platform I/O.
 func (m *roomManager) reserveRemoteResumeLocked(id RoomIdentity, assignment string, stopped []taskapi.TaskRef) (func(), error) {
-	if m.workers == nil {
-		return nil, nil
-	}
+	// A restart without a Worker listener must still honor saved device bindings.
 	j, err := m.loadCollaborationJournal(id)
 	if err != nil {
 		return nil, err
