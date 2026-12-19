@@ -23,6 +23,34 @@ test("managed background service explains its required login boundary",async()=>
   assert.equal(view.writes.length,0);
 });
 
+test("managed restart guidance survives reopening and copying until settings take effect",async()=>{
+  const command="sudo teamx service restart";
+  let data={...active,login_required:true};
+  const view=await launch(async(_,body)=>{
+    if(body) data={...data,access_mode:"lan",port:body.port,restart_required:true,restart_command:command};
+    return data;
+  });
+  assert.equal(view.el("access-restart").hidden,true);
+  await view.el("access-mode-lan").emit("change");
+  await view.el("access-settings-form").emit("submit");
+  view.el("access-current-token").value="current-token";
+  await view.el("access-confirm-form").emit("submit");
+  assert.equal(view.el("access-restart").hidden,false);
+  assert.equal(view.el("access-restart-actions").hidden,false);
+  assert.equal(view.el("access-restart-command").textContent,command);
+  await view.el("access-restart-copy").emit("click");
+  assert.deepEqual(view.copied,[command]);
+  assert.match(view.el("access-settings-feedback").textContent,/重新登录/);
+  await view.ui.load();
+  assert.equal(view.el("access-restart").hidden,false);
+  assert.equal(view.el("access-restart-command").textContent,command);
+  assert.equal(view.el("access-restart-result").textContent,"");
+  data={...data,restart_required:false,restart_command:undefined};
+  await view.ui.load();
+  assert.equal(view.el("access-restart").hidden,true);
+  assert.equal(view.writes.length,1);
+});
+
 test("first-use generates a copyable candidate and saves without an old-token confirmation",async()=>{
   const token="random-token-with-enough-length";
   const view=await launch(async(path,body)=>path.endsWith("generate")?{token}:body?{...active,version:2}:initial);
@@ -95,7 +123,10 @@ test("remote access forces login and its initial save does not request a nonexis
   view.el("access-public-url").value="https://assistant.example.com";
   await view.el("access-settings-form").emit("submit");
   assert.equal(view.writes.at(-1).body.public_base_url,"https://assistant.example.com");assert.equal(view.el("access-confirm-dialog").open,false);
-  assert.match(view.el("access-settings-feedback").textContent,/重启/);
+  assert.equal(view.el("access-restart").hidden,false);
+  assert.match(view.el("access-restart-hint").textContent,/手动重启/);
+  assert.equal(view.el("access-restart-actions").hidden,true);
+  assert.match(view.el("access-settings-feedback").textContent,/重新登录/);
 });
 
 test("LAN draft locks login, shows pending addresses and never submits hidden proxy settings",async()=>{

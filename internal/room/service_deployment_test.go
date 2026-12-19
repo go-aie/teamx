@@ -572,6 +572,11 @@ func TestServiceManagedAccessSettingsKeepLoginAndLoopbackProxyBoundary(t *testin
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"login_required":true`) {
 		t.Fatal(w.Code, w.Body.String())
 	}
+	want := map[string]string{"darwin": "teamx service restart", "linux": "sudo teamx service restart"}[runtime.GOOS]
+	var view accessSettingsView
+	if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil || !view.RestartRequired || view.RestartCommand != want {
+		t.Fatal(w.Body.String(), err)
+	}
 	loaded, err := readStartupConfig(c.path, true, false)
 	if err != nil {
 		t.Fatal(err)

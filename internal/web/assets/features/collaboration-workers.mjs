@@ -60,38 +60,44 @@ export function createWorkerSettings({env, runtime, formatDate}) {
   code.addEventListener("compositionend",updateCode);
   for (const event of ["focus","selectionchange","keyup","click"]) code.addEventListener(event,drawCode);
 
-  copy.append(createCopyIcon(document));
-  let resetTimer;
-  function resetCommand() {
-    clearTimeout(resetTimer);
-    copy.dataset.copied = "false";
-    copy.title = "复制命令";
-    copy.setAttribute("aria-label",copy.title);
-  }
-  copy.addEventListener("click",async()=>{
-    const id = pending?.ID;
-    if (!id || pending.Device || env.performance.now() >= deadline) return;
-    const command = $("worker-command"), text = command.textContent;
-    try {
-      if (window.navigator.clipboard?.writeText) {
-        await window.navigator.clipboard.writeText(text);
-      } else {
-        // LAN HTTP pages may lack the secure-context Clipboard API.
-        const selection = window.getSelection();
-        selection.selectAllChildren(command);
-        if (!document.execCommand("copy")) throw new Error("Copy unavailable");
-        selection.removeAllRanges();
-      }
-      if (pending?.ID !== id || pending.Device || command.textContent !== text) return;
+  function bindCopy(copy, command, available) {
+    copy.append(createCopyIcon(document));
+    let resetTimer, revision = 0;
+    function resetCommand() {
+      revision++;
       clearTimeout(resetTimer);
-      copy.dataset.copied = "true";
-      copy.title = "已复制";
-      copy.setAttribute("aria-label","命令已复制");
-      resetTimer = setTimeout(resetCommand,1500);
-    } catch {
-      if (pending?.ID === id && !pending.Device && command.textContent === text) feedback("复制失败，请手动复制命令。");
+      copy.dataset.copied = "false";
+      copy.title = "复制命令";
+      copy.setAttribute("aria-label",copy.title);
     }
-  });
+    copy.addEventListener("click",async()=>{
+      if (!available()) return;
+      const version = revision, text = command.textContent;
+      try {
+        if (window.navigator.clipboard?.writeText) {
+          await window.navigator.clipboard.writeText(text);
+        } else {
+          // LAN HTTP pages may lack the secure-context Clipboard API.
+          const selection = window.getSelection();
+          selection.selectAllChildren(command);
+          if (!document.execCommand("copy")) throw new Error("Copy unavailable");
+          selection.removeAllRanges();
+        }
+        if (version !== revision || !available()) return;
+        clearTimeout(resetTimer);
+        copy.dataset.copied = "true";
+        copy.title = "已复制";
+        copy.setAttribute("aria-label","命令已复制");
+        resetTimer = setTimeout(resetCommand,1500);
+      } catch {
+        if (version === revision && available()) feedback("复制失败，请手动复制命令。");
+      }
+    });
+    resetCommand();
+    return resetCommand;
+  }
+  const resetCommand = bindCopy(copy, $("worker-command"), () =>
+    pending?.ID && !pending.Device && env.performance.now() < deadline);
 
   const address = $("worker-address"), options = $("worker-address-options");
   let active = -1;
@@ -284,6 +290,37 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     return el;
   }
 
+  function concurrencyFields(fields, d) {
+    const value = node("dd",String(d.Limit));
+    const help = node("dd");
+    help.id = "worker-limit-help";
+    help.className = "worker-limit-help";
+    const toggle = button("如何调整？",()=>setOpen(help.hidden));
+    toggle.id = "worker-limit-toggle";
+    toggle.className = "text-button";
+    toggle.setAttribute("aria-controls",help.id);
+    function setOpen(open) {
+      help.hidden = !open;
+      toggle.setAttribute("aria-expanded",String(open));
+    }
+    setOpen($("worker-facts").querySelector("#worker-limit-toggle")?.getAttribute("aria-expanded")==="true");
+    value.append(toggle);
+    help.append(node("div","所有 Room 共享此上限。先暂停接收任务，等任务结束后，在这台电脑上停止 Worker。"));
+    if (d.Origin) {
+      const row = node("div"), command = node("code",`teamx-worker connect ${d.Origin} --max-workers ${d.Limit}`);
+      const copy = button("");
+      copy.id = "worker-limit-copy";
+      copy.className = "icon-button copy-icon-button";
+      row.className = "worker-value";
+      row.append(command,copy);
+      bindCopy(copy,command,()=>selected===d && !help.hidden);
+      help.append(row,node("div",`将末尾的 ${d.Limit} 改为所需并发数（1–31），运行命令后恢复接收任务。无需重新配对。`));
+    } else {
+      help.append(node("div","请沿用原连接地址，去掉 --pair 及配对标识，使用 --max-workers 指定并发数（1–31）。重连后恢复接收任务，无需重新配对。"));
+    }
+    fields.append(node("dt","并发上限"),value,help);
+  }
+
   function deviceFacts(d, mode) {
     const facts = node("div"), fields = node("dl");
     facts.className = "worker-facts";
@@ -298,12 +335,14 @@ export function createWorkerSettings({env, runtime, formatDate}) {
       field("系统",systemLabel(d));
       field("执行模型",d.Model+"（TeamX 指定）");
       field("Codex 账号","使用设备上已登录的账号");
-      field("并发上限",String(d.Limit || "待核对"));
+      if (mode==="details" && !d.Revoked && d.Limit && scope.Execution) concurrencyFields(fields,d);
+      else field("并发上限",String(d.Limit || "待核对"));
       if (d.Used>=0) field("已用名额",String(d.Used));
       const expires = node("dd",formatDate(d.Expires));
       if (mode==="details" && !d.Revoked) {
         const renew = button("续期",()=>review("renew"));
         renew.className = "text-button";
+        renew.id = "worker-detail-renew";
         expires.append(renew);
       }
       fields.append(node("dt","授权到期"),expires);
@@ -409,6 +448,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
 
   function closeDetail() {
     selected = undefined;
+    $("worker-facts").replaceChildren();
     $("worker-detail").hidden = $("worker-detail-heading").hidden = true;
     $("worker-list").hidden = $("worker-heading").hidden = false;
     $("worker-name-input").value = $("worker-name").textContent = "";
@@ -442,7 +482,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     const facts = $("worker-facts");
     const expanded = facts.querySelector("details")?.open;
     const focused = document.activeElement;
-    const restore = facts.contains(focused) ? focused.tagName : null;
+    const restore = facts.contains(focused) ? (focused.id ? "#"+focused.id : focused.tagName) : null;
     facts.replaceChildren(deviceFacts(d,"details"));
     if (expanded) facts.querySelector("details").open = true;
     if (restore) facts.querySelector(restore)?.focus({preventScroll:true});

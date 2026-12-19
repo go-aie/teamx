@@ -110,8 +110,20 @@ export function createAccessSettings({env, runtime}) {
     showToken(false); resetCopied();
   }
 
+  function showRestart(data) {
+    const command = data.restart_command || "";
+    $("access-restart").hidden = !data.restart_required;
+    $("access-restart-hint").textContent = command
+      ? "访问设置将在重启 TeamX 后生效。请在运行 TeamX 的主机上执行以下命令。"
+      : "请手动重启 TeamX，使已保存的访问设置生效。";
+    $("access-restart-actions").hidden = !command;
+    $("access-restart-command").textContent = command;
+    $("access-restart-result").textContent = "";
+  }
+
   async function load() {
     clear(); const version = generation;
+    $("access-restart").hidden = true;
     try {
       const data = await request("/v1/access/settings");
       if (version !== generation) return;
@@ -122,7 +134,8 @@ export function createAccessSettings({env, runtime}) {
       $("access-port").value = data.port || "8088";
       $("access-public-url").value = data.public_base_url || "";
       $("access-settings-login").hidden = true;
-      feedback(data.restart_required ? "已保存，重启 TeamX 后生效。" : "");
+      feedback("");
+      showRestart(data);
       render();
     } catch { if(version === generation) feedback("读取失败，请重新打开设置。"); }
   }
@@ -164,7 +177,8 @@ export function createAccessSettings({env, runtime}) {
       selectMode(modeFrom(data));
       $("access-port").value = data.port || "8088";
       $("access-public-url").value = data.public_base_url || "";
-      feedback(`${data.login_enabled ? "已保存，请重新登录。" : "已保存，本机访问免登录。"}${data.restart_required ? "访问方式和连接设置重启后生效。" : ""}`);
+      feedback(data.login_enabled ? "已保存，请重新登录。" : "已保存，本机访问免登录。");
+      showRestart(data);
       $("access-settings-login").hidden = !data.login_enabled;
       $("access-logout").hidden = !data.login_enabled;
       $("user-menu-divider").hidden = !data.login_enabled;
@@ -218,6 +232,18 @@ export function createAccessSettings({env, runtime}) {
       } catch {
         if (version !== generation || token !== $("access-new-token").value) return;
         showToken(true); $("access-new-token").focus(); $("access-new-token").select?.(); feedback("请手动复制选中的令牌。");
+      }
+    });
+    $("access-restart-copy").addEventListener("click", async () => {
+      const command = current?.restart_command, version = generation;
+      if (!command) return;
+      const result = $("access-restart-result");
+      result.textContent = "";
+      try {
+        await window.navigator.clipboard.writeText(command);
+        if (version === generation) result.textContent = "命令已复制。";
+      } catch {
+        if (version === generation) result.textContent = "请手动复制命令。";
       }
     });
     $("access-lan-copy").addEventListener("click", async () => {

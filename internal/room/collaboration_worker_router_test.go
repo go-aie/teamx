@@ -24,6 +24,10 @@ func workerTestAccess(dir string, s link.Scope) *serverAccess {
 	return &serverAccess{space: SpaceContext{s.Space, s.Account, "epoch"}, identity: &personalRegistration{User: User{ID: s.Account, Status: "active", AuthVersion: 1}, Space: record}}
 }
 
+func (r *workerRouter) serveDevice(out http.ResponseWriter, req *http.Request) {
+	r.serveDeviceAt(out, req, r.origin)
+}
+
 func TestPrivateWorkerRouting(t *testing.T) {
 	home := t.TempDir()
 	keyA, keyB := rand.Text(), rand.Text()

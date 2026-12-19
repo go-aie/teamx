@@ -90,7 +90,7 @@ func (s *spaceServer) serveWorker(out http.ResponseWriter, req *http.Request) {
 	now := time.Now()
 	_ = controller.SetReadDeadline(now.Add(30 * time.Second))
 	_ = controller.SetWriteDeadline(now.Add(45 * time.Second))
-	r.serveDevice(out, req)
+	r.serveDeviceAt(out, req, origin)
 }
 
 func validWorkerID(id string) bool {
@@ -336,7 +336,7 @@ func (w *spaceWorkers) checkMarker(id string, p *remoteWorker) bool {
 	return true
 }
 
-func (r *workerRouter) serveDevice(out http.ResponseWriter, req *http.Request) {
+func (r *workerRouter) serveDeviceAt(out http.ResponseWriter, req *http.Request, origin string) {
 	if req.URL.Path == link.Prefix+"pair" {
 		r.servePair(out, req)
 		return
@@ -370,7 +370,7 @@ func (r *workerRouter) serveDevice(out http.ResponseWriter, req *http.Request) {
 	defer cancel()
 	stop := context.AfterFunc(w.ctx, cancel)
 	defer stop()
-	p.ServeDevice(out, req.WithContext(ctx))
+	p.ServeDevice(out, req.WithContext(ctx), origin)
 }
 
 func (w *spaceWorkers) detach(ctx context.Context) error {

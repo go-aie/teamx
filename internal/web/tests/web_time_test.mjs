@@ -533,6 +533,31 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
   assert.deepEqual(requests().filter(c=>c.body).map(c=>[c.body.action,c.body.id,c.body.device]),[["confirm","request","fingerprint"],["renew",undefined,"fingerprint"]]);
 });
 
+test("Worker concurrency help uses the device address and current limit without pairing again", async () => {
+  const api=fixture(), device={ID:"fingerprint",Scope:{Execution:true,PerCollaboration:true},Host:"owner@laptop",
+    Used:0,Limit:2,Online:true,Authorized:true,Ready:true,Expires:"2026-11-09T15:55:00Z"};
+  api.hook=path=>{
+    if(path==="/v1/ui") return {...api.settings,managed:true,worker_management:true};
+    if(path==="/v1/collaboration/workers") return {devices:[{...device}],origin:"http://127.0.0.1:8088",now:"2026-11-08T15:55:00Z"};
+  };
+  const ui=await launch(api), copied=[];
+  ui.window.navigator={clipboard:{writeText:async value=>copied.push(value)}};
+  await ui.el("open-settings").emit("click");
+  await ui.el("settings-tab-workers").emit("click"); await settle();
+  await ui.el("worker-list").querySelectorAll("button")[0].emit("click");
+  const facts=ui.el("worker-facts"), button=id=>facts.querySelectorAll("button").find(b=>b.id===id);
+  assert.equal(button("worker-limit-copy"),undefined);
+  assert.match(textOf(facts),/原连接地址/);
+  device.Origin="http://192.168.1.6:8088";
+  await ui.clock.advance(5000);
+  const toggle=button("worker-limit-toggle");
+  assert.equal(toggle.getAttribute("aria-expanded"),"false");
+  await toggle.emit("click");
+  assert.equal(toggle.getAttribute("aria-expanded"),"true");
+  await button("worker-limit-copy").emit("click");
+  assert.deepEqual(copied,["teamx-worker connect "+device.Origin+" --max-workers 2"]);
+});
+
 test("LAN pairing shows the private address and copies without the secure Clipboard API", async () => {
   const api=fixture();
   const origin="http://192.168.1.5:8088";

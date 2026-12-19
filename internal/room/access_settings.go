@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -157,6 +158,7 @@ type accessSettingsView struct {
 	RemoteEnabled   bool                `json:"remote_enabled"`
 	PublicBaseURL   string              `json:"public_base_url"`
 	RestartRequired bool                `json:"restart_required"`
+	RestartCommand  string              `json:"restart_command,omitempty"`
 	RemoteActive    bool                `json:"remote_active"`
 	Writable        bool                `json:"writable"`
 	LoginRequired   bool                `json:"login_required"`
@@ -179,8 +181,17 @@ func (a *serverAccess) settingsView() accessSettingsView {
 	if a.config.Server.Listen != nil {
 		port = portFromAddress(*a.config.Server.Listen)
 	}
+	var command string
+	if restart && a.managed {
+		switch runtime.GOOS {
+		case "darwin":
+			command = "teamx service restart"
+		case "linux":
+			command = "sudo teamx service restart"
+		}
+	}
 	return accessSettingsView{Version: a.version, LoginEnabled: !a.disabled, RemoteEnabled: remoteAccessEnabled(a.config), PublicBaseURL: a.config.Server.PublicBaseURL,
-		RestartRequired: restart, RemoteActive: a.activeMode != accessLocal, Writable: a.document != nil, LoginRequired: a.managed,
+		RestartRequired: restart, RestartCommand: command, RemoteActive: a.activeMode != accessLocal, Writable: a.document != nil, LoginRequired: a.managed,
 		AccessMode: configuredAccessMode(a.config), ActiveMode: a.activeMode, Port: port, LANHosts: append([]string{}, a.lanHosts...), PasswordPolicy: accessPasswordPolicy}
 }
 

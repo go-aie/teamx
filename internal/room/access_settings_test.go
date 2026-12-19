@@ -367,7 +367,7 @@ func TestLANSettingsPersistPortAndRequireRestartBeforeDisablingLogin(t *testing.
 		t.Fatal(w.Code, w.Body.String())
 	}
 	var view accessSettingsView
-	if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil || view.AccessMode != accessLAN || view.ActiveMode != accessLocal || !view.RestartRequired || view.RemoteActive || view.Port != "8090" {
+	if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil || view.AccessMode != accessLAN || view.ActiveMode != accessLocal || !view.RestartRequired || view.RestartCommand != "" || view.RemoteActive || view.Port != "8090" {
 		t.Fatal("pending state incorrect", view, err)
 	}
 	c := freshAccessConfig(t, filepath.Dir(a.config.path))

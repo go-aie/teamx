@@ -303,12 +303,14 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 		Paused, Revoked                         bool
 		Expires, RenewUntil                     time.Time
 		Online, Authorized, Ready, Checking     bool
+		Origin                                  string `json:",omitempty"`
 		Failure                                 string `json:",omitempty"`
 		Used, Limit                             int
 		LastSync                                time.Time
 	}
 	devices := []device{}
 	until := time.Now().Add(server.GrantDuration)
+	a := w.access.authority()
 	for _, id := range slices.Sorted(maps.Keys(w.hosts())) {
 		p := w.get(id)
 		w.checkMarker(id, p)
@@ -328,7 +330,12 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 				failure = s.Report.Failure
 			}
 		}
-		devices = append(devices, device{Checking: s.Online && s.Report == nil, Failure: failure, ID: id, Name: s.Name, Host: s.Hello.Host, OS: s.Hello.OS, Arch: s.Hello.Arch,
+		var reconnect string
+		// Never substitute the browser address or offer a LAN address the server no longer accepts.
+		if s.PairID != "" && (s.Origin == router.origin || (a.activeMode == accessLAN && link.LANOrigin(s.Origin) && a.lanHost(strings.TrimPrefix(s.Origin, "http://")))) {
+			reconnect = s.Origin
+		}
+		devices = append(devices, device{Origin: reconnect, Checking: s.Online && s.Report == nil, Failure: failure, ID: id, Name: s.Name, Host: s.Hello.Host, OS: s.Hello.OS, Arch: s.Hello.Arch,
 			Model: codex.Model, Scope: s.Scope, Expires: s.Expires, RenewUntil: until, Paused: s.Paused, Revoked: s.Revoked,
 			Tasks: tasks[id], Impact: workerImpact(usage, tasks[id]), Online: s.Online, Authorized: s.Authorized, Ready: readyRemote(s),
 			Used: used, Limit: s.Hello.MaxWorkers, LastSync: s.LastSync})
@@ -338,7 +345,6 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 		view["lan_origin"] = origin
 	}
 	if pending != nil && pending.Device == "" {
-		a := w.access.authority()
 		a.mu.Lock()
 		view["restart_required"] = a.settingsView().RestartRequired
 		a.mu.Unlock()

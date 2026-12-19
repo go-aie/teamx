@@ -238,6 +238,9 @@ func TestWorkerPairing(t *testing.T) {
 	defer ts.Close()
 	stop := connectControlled(t, ts, restored.get(q.Device), key, s.Scope, 1)
 	defer stop()
+	if got := restored.get(q.Device).Status().Origin; got != ts.URL {
+		t.Fatalf("reconnect origin = %q, want %q", got, ts.URL)
+	}
 	if !restored.get(q.Device).Status().Paused || change("resume") != nil || restored.get(q.Device).Status().Paused {
 		t.Fatal("resume after reconnect")
 	}

@@ -32,6 +32,10 @@ func paired(t *testing.T) (*Proxy, workerlink.Connector) {
 	return p, c
 }
 
+func (p *Proxy) handle(ctx context.Context, id, action string, q workerlink.Request) (workerlink.State, int) {
+	return p.handleAt(ctx, "", id, action, q)
+}
+
 func TestNegotiation(t *testing.T) {
 	p, c := paired(t)
 	ts := httptest.NewTLSServer(p)
@@ -165,7 +169,7 @@ type deviceTransport struct{ p *Proxy }
 func (d deviceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	defer req.Body.Close()
 	w := httptest.NewRecorder()
-	d.p.ServeDevice(w, req)
+	d.p.ServeDevice(w, req, "")
 	return w.Result(), nil
 }
 

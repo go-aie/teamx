@@ -40,6 +40,7 @@ type snapshot struct {
 	Completed         string `json:",omitempty"`
 	Scope             workerlink.Scope
 	Device            string
+	Origin            string `json:",omitempty"`
 	PairID            string `json:",omitempty"`
 	Expires           time.Time
 	Name              string `json:",omitempty"`
@@ -266,6 +267,7 @@ type Status struct {
 	Scope              workerlink.Scope
 	Name               string
 	Paused, Revoked    bool
+	Origin             string
 	PairID             string
 	LastSync           time.Time
 	turns              map[string]turn
@@ -313,7 +315,7 @@ func (p *Proxy) Status() Status {
 	defer p.mu.Unlock()
 	s := p.current
 	v := Status{
-		Scope: s.Scope, Name: s.Name, Paused: s.Paused, Revoked: s.Revoked, PairID: s.PairID,
+		Scope: s.Scope, Name: s.Name, Paused: s.Paused, Revoked: s.Revoked, PairID: s.PairID, Origin: s.Origin,
 		LastSync: p.lastSync, turns: s.Turns, Device: s.Device, Expires: s.Expires,
 		Authorized: s.active() && p.writer.Check(true) == nil, Revision: s.Revision, Hello: s.Hello,
 	}
@@ -336,12 +338,12 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	p.ServeDevice(w, r)
+	p.ServeDevice(w, r, "")
 }
 
 // ServeDevice is called after the main server validates the transport and
 // origin. Standalone listeners use ServeHTTP, which requires direct TLS.
-func (p *Proxy) ServeDevice(w http.ResponseWriter, r *http.Request) {
+func (p *Proxy) ServeDevice(w http.ResponseWriter, r *http.Request, origin string) {
 	if r.Method != "POST" || !strings.HasPrefix(r.URL.Path, workerlink.Prefix) {
 		w.WriteHeader(404)
 		return
@@ -362,7 +364,7 @@ func (p *Proxy) ServeDevice(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
-	state, status := p.handle(r.Context(), workerlink.Fingerprint(key), strings.TrimPrefix(r.URL.Path, workerlink.Prefix), q)
+	state, status := p.handleAt(r.Context(), origin, workerlink.Fingerprint(key), strings.TrimPrefix(r.URL.Path, workerlink.Prefix), q)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	if status == 200 {
@@ -370,7 +372,7 @@ func (p *Proxy) ServeDevice(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (p *Proxy) handle(ctx context.Context, id, action string, q workerlink.Request) (workerlink.State, int) {
+func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q workerlink.Request) (workerlink.State, int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var result workerlink.State
@@ -408,6 +410,8 @@ func (p *Proxy) handle(ctx context.Context, id, action string, q workerlink.Requ
 				}
 				s.Session = q.Session
 				s.Hello = *h
+				// Reconnecting requires the original address, which also keys the local device directory.
+				s.Origin = origin
 				if err := p.save(s); err != nil {
 					return result, 503
 				}

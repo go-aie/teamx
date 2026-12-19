@@ -901,6 +901,7 @@
             <code id="worker-command"></code>
             <button type="button" id="worker-copy-command" class="icon-button copy-icon-button" title="复制命令" aria-label="复制命令"></button>
           </div>
+          <p class="quiet">默认最多同时执行 4 个任务。</p>
           <details id="worker-local" hidden>
             <summary>如何连接其他电脑？</summary>
             <p>当前仅限本机访问。请在<button id="worker-access" type="button" aria-controls="access-settings">访问与安全</button>中启用局域网或 HTTPS 代理，保存并重启 TeamX。</p>
@@ -1118,6 +1119,14 @@
         </div>
       </form>
       <footer class="access-settings-footer">
+        <div id="access-restart" class="quiet" role="status" hidden>
+          <span id="access-restart-hint"></span>
+          <div id="access-restart-actions" hidden>
+            <code id="access-restart-command"></code>
+            <button id="access-restart-copy" class="text-button" type="button">复制命令</button>
+            <span id="access-restart-result"></span>
+          </div>
+        </div>
         <p id="access-settings-feedback" class="quiet" role="status" aria-live="polite"></p>
         <div class="access-save-actions"><span id="access-draft-hint" class="quiet" hidden>有未保存的更改</span><button id="access-settings-login" class="text-button" type="button" hidden>前往登录</button><button id="access-settings-save" class="primary" type="submit" form="access-settings-form" disabled>保存更改</button></div>
       </footer>
