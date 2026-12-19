@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
@@ -863,56 +864,60 @@ func TestCodeSubmissionConfirmedAuthority(t *testing.T) {
 func TestCodeSubmissionReviewAuthorityBoundaries(t *testing.T) {
 	for _, mode := range []string{"save", "lost", "workspace", "control"} {
 		t.Run(mode, func(t *testing.T) {
-			h, v, g, in := submissionFixture(t)
-			submitFixture(t, h, "original", in)
-			advanceSubmission(t, h)
-			fault := &submissionAuthorityFault{Authority: h.a, failures: 1, written: func() bool { return v.creates.Load() > 0 }}
-			h.r.host.Code.Authority = fault
-			if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, taskapi.ErrUnavailable) {
-				t.Fatal(err)
-			}
-			before := h.r.Snapshot()
-			switch mode {
-			case "save":
-				h.fail = func(e Execution) bool { return e.Error == "" && e.CodeReviews[0].Inspections == 1 }
-			case "lost":
-				h.a.lost.Store(true)
-			case "workspace":
-				if err := os.WriteFile(filepath.Join(g.dir, "one.txt"), []byte("changed"), 0600); err != nil {
+			// Reserve the injected loss for the original Review inspection.
+			// An unrelated heartbeat must not observe it first on slow hosts.
+			synctest.Test(t, func(t *testing.T) {
+				h, v, g, in := submissionFixture(t)
+				submitFixture(t, h, "original", in)
+				advanceSubmission(t, h)
+				fault := &submissionAuthorityFault{Authority: h.a, failures: 1, written: func() bool { return v.creates.Load() > 0 }}
+				h.r.host.Code.Authority = fault
+				if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, taskapi.ErrUnavailable) {
 					t.Fatal(err)
 				}
-			case "control":
-				h.r.host.CheckDeliverySubmission = func(context.Context, Execution) error {
-					h.r.mu.Lock()
-					defer h.r.mu.Unlock()
-					h.r.record.ControlRevision++
-					h.r.record.Paused = true
-					return nil
+				before := h.r.Snapshot()
+				switch mode {
+				case "save":
+					h.fail = func(e Execution) bool { return e.Error == "" && e.CodeReviews[0].Inspections == 1 }
+				case "lost":
+					h.a.lost.Store(true)
+				case "workspace":
+					if err := os.WriteFile(filepath.Join(g.dir, "one.txt"), []byte("changed"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				case "control":
+					h.r.host.CheckDeliverySubmission = func(context.Context, Execution) error {
+						h.r.mu.Lock()
+						defer h.r.mu.Unlock()
+						h.r.record.ControlRevision++
+						h.r.record.Paused = true
+						return nil
+					}
 				}
-			}
-			if err := h.r.AdvanceCode(t.Context()); err == nil {
-				t.Fatal("recovery bypassed guard")
-			}
-			if mode == "save" {
-				h.fail = nil
-				restartSubmission(t, h)
-				if e := h.r.Snapshot(); e.CodeReviews[0].Inspections != 1 || e.reviewCheckID() == "" {
-					t.Fatal("lost reserved attempt")
+				if err := h.r.AdvanceCode(t.Context()); err == nil {
+					t.Fatal("recovery bypassed guard")
 				}
-				advanceSubmission(t, h)
-				if h.r.Snapshot().Phase != "running" {
-					t.Fatal("could not resume")
+				if mode == "save" {
+					h.fail = nil
+					restartSubmission(t, h)
+					if e := h.r.Snapshot(); e.CodeReviews[0].Inspections != 1 || e.reviewCheckID() == "" {
+						t.Fatal("lost reserved attempt")
+					}
+					advanceSubmission(t, h)
+					if h.r.Snapshot().Phase != "running" {
+						t.Fatal("could not resume")
+					}
+				} else {
+					e := h.r.Snapshot()
+					if e.reviewCheckID() != "" || e.Phase != "blocked" || h.r.Admitted() {
+						t.Fatal(e.View())
+					}
 				}
-			} else {
 				e := h.r.Snapshot()
-				if e.reviewCheckID() != "" || e.Phase != "blocked" || h.r.Admitted() {
-					t.Fatal(e.View())
+				if e.Delivery != nil || !reflect.DeepEqual(e.currentCodeReview(), before.currentCodeReview()) || v.inspects.Load() != 0 || v.creates.Load() != 1 || g.published.Load() != 1 {
+					t.Fatal("saved review changed")
 				}
-			}
-			e := h.r.Snapshot()
-			if e.Delivery != nil || !reflect.DeepEqual(e.currentCodeReview(), before.currentCodeReview()) || v.inspects.Load() != 0 || v.creates.Load() != 1 || g.published.Load() != 1 {
-				t.Fatal("saved review changed")
-			}
+			})
 		})
 	}
 }

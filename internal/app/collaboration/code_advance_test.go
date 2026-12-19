@@ -66,7 +66,7 @@ func TestCodeAdvanceAutomaticControlsAndWaiting(t *testing.T) {
 	// Stop still exercise their own native writes and resource lifecycle.
 	h, a, v, c, original := automaticFixture(t)
 	before, definition := h.r.Snapshot(), h.r.definition
-	policy := *definition.CodePolicy
+	mode := definition.CodePolicy.SubtaskMergeMode
 	for _, kind := range []string{"no-delivery", "strict", "final", "paused", "frozen", "stopped", "failed-report", "native-wait", "native-approval", "native-failure"} {
 		t.Run(kind, func(t *testing.T) {
 			h, a, v, c := h, a, v, c
@@ -78,9 +78,10 @@ func TestCodeAdvanceAutomaticControlsAndWaiting(t *testing.T) {
 				t.Cleanup(func() {
 					h.r.Freeze(false)
 					h.r.mu.Lock()
-					p := policy
-					h.r.definition = definition
-					h.r.definition.CodePolicy = &p
+					// The maintenance loop reads the policy pointer for the
+					// runner's lifetime. Restore only the two fixture overrides.
+					h.r.definition.Integration = definition.Integration
+					h.r.definition.CodePolicy.SubtaskMergeMode = mode
 					h.r.record = cloneExecution(before)
 					h.r.host.Code.Reviews = v
 					h.r.host.Attention = nil
@@ -99,10 +100,14 @@ func TestCodeAdvanceAutomaticControlsAndWaiting(t *testing.T) {
 				deliverAutomatic(t, h, d)
 			}
 			switch kind {
-			case "strict":
-				h.r.definition.CodePolicy.SubtaskMergeMode = SubtaskMergeLeadReview
-			case "final":
-				h.r.definition.Integration = h.r.assignment.Task
+			case "strict", "final":
+				h.r.mu.Lock()
+				if kind == "strict" {
+					h.r.definition.CodePolicy.SubtaskMergeMode = SubtaskMergeLeadReview
+				} else {
+					h.r.definition.Integration = h.r.assignment.Task
+				}
+				h.r.mu.Unlock()
 			case "paused":
 				if err := h.r.Control(t.Context(), "operator-pause", "pause", 0); err != nil {
 					t.Fatal(err)

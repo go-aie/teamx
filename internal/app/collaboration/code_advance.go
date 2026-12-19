@@ -53,6 +53,27 @@ func (b CodeBudget) NeedsLongerTurn(r *Runner, after Execution) bool {
 	return b.Limit == codeRefreshLimit && r.CodeStepBudget(after).Minimum > b.Limit
 }
 
+// CanContinueSubmission only follows a confirmed receipt of the same first
+// submission. Recovery, rework and Lead decisions keep their own turns.
+func (r *Runner) CanContinueSubmission(before, after Execution) bool {
+	if !before.InitialCodeSubmission() || before.ControlRevision != after.ControlRevision {
+		return false
+	}
+	s := before.DeliverySubmissions[0]
+	if s.Proof != nil || len(after.DeliverySubmissions) != 1 || after.DeliverySubmissions[0].ID != s.ID {
+		return false
+	}
+	if after.InitialCodeSubmission() {
+		next := after.submissionView(after.DeliverySubmissions[0])
+		return next.State == "processing" && next.OperationID != before.submissionView(s).OperationID
+	}
+	if after.DeliveryID != s.ID || after.Phase != "delivery_ready" {
+		return false
+	}
+	n := after.CodeReviewNext(r.definition, time.Now())
+	return n != nil && n.Owner == "service" && (n.Action == "automatic_submit" || n.Action == "reviewed_submit")
+}
+
 // InitialCodeSubmission limits parallel work to the first ordinary submission.
 // Rework, uncertain writes, handoff and merge keep their existing serial owner.
 func (e Execution) InitialCodeSubmission() bool {

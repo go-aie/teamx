@@ -41,6 +41,9 @@ type collaborationDispatcher struct {
 	codeAfter   string    // round-robin cursor; never durable business state
 	mergeAfter  string    // read-only observations rotate separately, including while paused
 	slowMerges  map[string]bool
+	// Only the iteration owner can defer its own final wake. External signals
+	// and the fallback ticker are never drained by scope observation.
+	completionWake bool
 }
 
 type collaborationScopeRead struct {
@@ -244,6 +247,14 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 	// user has disabled new reservations. The owner rechecks durable controls
 	// between steps and Runner repeats them before every actual write.
 	advanceErr := m.advanceCollaborationCode(ctx, id, loop)
+	if loop != nil && loop.completionWake {
+		defer func() {
+			if loop.completionWake {
+				loop.completionWake = false
+				signalDispatch(loop.wake)
+			}
+		}()
+	}
 	// Retire only confirmed terminal responsibilities. Submitted, unknown,
 	// waiting and cancelling work continues to occupy its original slot.
 	runs := []collaboration.Execution{}
@@ -298,6 +309,18 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 	}
 	if err != nil {
 		return err
+	}
+	// The last settled runner has no more facts to maintain. Only a complete
+	// post-write observation can consume its wake, never a failed or older
+	// in-flight read. With reservations enabled keep the normal dispatch pass.
+	if loop != nil && loop.completionWake && !control.DispatchEnabled && ctx.Err() == nil &&
+		!scope.ObservedAt.Before(startedRead) && definition.CompleteScope(scope) {
+		m.mu.Lock()
+		current, check := m.loadCollaborationControl(id)
+		m.mu.Unlock()
+		if check == nil && current.Revision == control.Revision {
+			loop.completionWake = false
+		}
 	}
 	if !control.DispatchEnabled || control.DispatchPaused || control.Paused || control.Pending != "" {
 		return advanceErr
@@ -528,37 +551,62 @@ func (m *roomManager) advanceCollaborationCode(ctx context.Context, id RoomIdent
 	}
 	use, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	admission := func(task taskapi.TaskRef) (collaborationControl, bool, error) {
+		m.mu.Lock()
+		control, err := m.loadCollaborationControl(id)
+		allowed := err == nil && !m.closing && !control.Paused && !control.Ended && control.Pending == "" && !slices.Contains(control.Stopped, task)
+		m.mu.Unlock()
+		return control, allowed, err
+	}
 	advance := func(parent context.Context, r *collaboration.Runner, before collaboration.Execution, budget collaboration.CodeBudget, roomRevision uint64) error {
-		step, stop := context.WithTimeout(parent, budget.Limit)
-		if codetiming.Enabled() {
-			wake, _ := step.Value(dispatchWakeKey{}).(string)
-			if wake == "" {
-				wake = "direct"
+		for {
+			step, stop := context.WithTimeout(parent, budget.Limit)
+			if codetiming.Enabled() {
+				wake, _ := step.Value(dispatchWakeKey{}).(string)
+				if wake == "" {
+					wake = "direct"
+				}
+				step = codetiming.Start(step, before.Assignment.ID, before.Revision, before.CodeStage(),
+					"room", id.RoomInstance, "room_revision", roomRevision, "control_revision", before.ControlRevision, "wake", wake)
 			}
-			step = codetiming.Start(step, before.Assignment.ID, before.Revision, before.CodeStage(),
-				"room", id.RoomInstance, "room_revision", roomRevision, "control_revision", before.ControlRevision, "wake", wake)
+			err := r.AdvanceCode(step)
+			end := time.Now()
+			waiting := err == errSubmissionWaiting
+			if waiting {
+				err = nil
+			}
+			stop()
+			after := r.Snapshot()
+			advanced := after.CodeAdvancedSince(before)
+			if codetiming.Enabled() {
+				operation, owner, action, retry := r.CodeTiming(before, after)
+				codetiming.EndAt(step, end, err, "after_revision", after.Revision, "after_phase", after.Phase,
+					"operation_id", timingOperation(operation, before.Assignment.ID),
+					"advanced", advanced, "waiting_worker", waiting, "next_owner", owner, "next_action", action, "retry_ms", retry, "error_class", dispatchErrorClass(err))
+			}
+			if loop != nil && len(runners) == 1 && err == nil && !waiting && advanced && after.BusinessCompleted() && after.LocalSettled {
+				loop.completionWake = true
+			} else if !waiting && err == nil && (advanced || budget.NeedsLongerTurn(r, after)) {
+				m.mu.Lock()
+				m.wakeCollaborationDispatchLocked(id)
+				m.mu.Unlock()
+			}
+			// Keep the wake above even if we can use the rest of this turn.
+			// A second runner always gets the original rotation and pairing.
+			if err != nil || waiting || !advanced || len(runners) != 1 || parent.Err() != nil || !r.CanContinueSubmission(before, after) {
+				return err
+			}
+			budget = r.CodeStepBudget(after)
+			if budget.Limit == 0 || !budget.Fits(parent) {
+				return nil
+			}
+			control, allowed, err := admission(after.Assignment.Task)
+			current := svc.collaborationExecutions()
+			if err != nil || !allowed || control.Revision != roomRevision || len(current) != 1 || current[0] != r || !budget.Fits(parent) {
+				return err
+			}
+			before = after
 		}
-		err := r.AdvanceCode(step)
-		end := time.Now()
-		waiting := err == errSubmissionWaiting
-		if waiting {
-			err = nil
-		}
-		stop()
-		after := r.Snapshot()
-		advanced := after.CodeAdvancedSince(before)
-		if codetiming.Enabled() {
-			operation, owner, action, retry := r.CodeTiming(before, after)
-			codetiming.EndAt(step, end, err, "after_revision", after.Revision, "after_phase", after.Phase,
-				"operation_id", timingOperation(operation, before.Assignment.ID),
-				"advanced", advanced, "waiting_worker", waiting, "next_owner", owner, "next_action", action, "retry_ms", retry, "error_class", dispatchErrorClass(err))
-		}
-		if !waiting && err == nil && (advanced || budget.NeedsLongerTurn(r, after)) {
-			m.mu.Lock()
-			m.wakeCollaborationDispatchLocked(id)
-			m.mu.Unlock()
-		}
-		return err
 	}
 	var result error
 	for i := 0; i < len(runners); i++ {
@@ -567,10 +615,7 @@ func (m *roomManager) advanceCollaborationCode(ctx context.Context, id RoomIdent
 		}
 		r := runners[(start+i)%len(runners)]
 		before := r.Snapshot()
-		m.mu.Lock()
-		control, err := m.loadCollaborationControl(id)
-		allowed := err == nil && !m.closing && !control.Paused && !control.Ended && control.Pending == "" && !slices.Contains(control.Stopped, before.Assignment.Task)
-		m.mu.Unlock()
+		control, allowed, err := admission(before.Assignment.Task)
 		if err != nil {
 			return errors.Join(result, err)
 		}

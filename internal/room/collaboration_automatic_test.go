@@ -635,6 +635,63 @@ func (b *automaticRoomBackend) Publish(ctx context.Context, q codeapi.PublishReq
 	return b.codeInputBackend.Publish(ctx, q)
 }
 
+func submitAutomaticChange(t *testing.T, r *collaboration.Runner, commit string) {
+	t.Helper()
+	input := collaboration.DeliverySubmissionInput{Commit: commit, Changes: []string{"one.txt"}, VerificationRefs: []string{"author check"}, AuthorChecks: []taskapi.AuthorCheck{{Commit: commit, Description: "Check actual change", Result: "passed", Required: true, Evidence: []string{"author test output"}}}}
+	input.Review.Title, input.Review.Body = "Actual change", "Author evidence"
+	if err := r.SubmitDelivery(t.Context(), "submission", r.Worker(), r.Snapshot().Revision, input); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCollaborationSubmissionContinuation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _, req, r, _, b := codeRoomWorkflowStart(t, collaboration.SubtaskMergeAuto, true)
+		submitAutomaticChange(t, r, b.commit)
+		advance := func() {
+			t.Helper()
+			if err := m.advanceCollaborationCode(t.Context(), req.RoomIdentity, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// A successful but slow publish leaves less than the next minimum.
+		b.publicationDelay = 3 * time.Second
+		advance()
+		if b.published != 1 || b.created != 0 {
+			t.Fatal("borrowed time from the next turn")
+		}
+		// Pause while the Review write is in flight. Keep its receipt, then
+		// yield before delivery even though the time budget is sufficient.
+		setPause := func(paused bool) {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			c, err := m.loadCollaborationControl(req.RoomIdentity)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Paused = paused
+			c.Revision++
+			if err := m.saveCollaborationControl(c); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b.onWrite = func(action string, _ taskapi.RequestID) {
+			if action == "await_review_create" {
+				setPause(true)
+			}
+		}
+		advance()
+		if b.created != 1 || len(r.Snapshot().CodeReviews) != 1 || r.Snapshot().Delivery != nil {
+			t.Fatal("lost Review receipt or ignored pause")
+		}
+		setPause(false)
+		advance()
+		if r.Snapshot().DeliveryID != "submission" || b.transitions.Load() != 1 || b.merges.Load() != 0 || b.published != 1 || b.created != 1 {
+			t.Fatal("expected only delivery and its automatic handoff", r.Snapshot().Phase)
+		}
+	})
+}
+
 func TestCollaborationParallelInitialSubmissions(t *testing.T) {
 	t.Run("healthy", func(t *testing.T) { testParallelSubmissions(t, false) })
 	t.Run("workspace conflict", func(t *testing.T) { testParallelSubmissions(t, true) })
@@ -645,11 +702,7 @@ func testParallelSubmissions(t *testing.T, blocked bool) {
 		second, b := automaticParallelRunner(t, m, svc, req, first, d, a)
 		a.publicationDelay, b.publicationDelay = 12*time.Second, 10*time.Second
 		for _, r := range []*collaboration.Runner{first, second} {
-			input := collaboration.DeliverySubmissionInput{Commit: a.commit, Changes: []string{"one.txt"}, VerificationRefs: []string{"author check"}, AuthorChecks: []taskapi.AuthorCheck{{Commit: a.commit, Description: "Check actual change", Result: "passed", Required: true, Evidence: []string{"author test output"}}}}
-			input.Review.Title, input.Review.Body = "Actual change", "Author evidence"
-			if err := r.SubmitDelivery(t.Context(), "submission", r.Worker(), r.Snapshot().Revision, input); err != nil {
-				t.Fatal(err)
-			}
+			submitAutomaticChange(t, r, a.commit)
 		}
 		for _, change := range []func(*collaboration.Execution, collaboration.Execution){
 			func(b *collaboration.Execution, a collaboration.Execution) {
@@ -702,22 +755,49 @@ func testParallelSubmissions(t *testing.T, blocked bool) {
 }
 
 func TestCollaborationMissedDeliveryWake(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		m, _, req, r, _, b := automaticRoomFixture(t)
-		m.mu.Lock()
-		m.startCollaborationDispatchLocked(req.RoomIdentity)
-		m.mu.Unlock()
-		synctest.Wait()
-		// Persist the delivery outside the notifying request path.
-		deliverAutomaticRoom(t, r, b, false)
-		synctest.Wait()
-		if b.transitions.Load() != 0 {
-			t.Fatal("unexpected delivery signal")
-		}
-		time.Sleep(10 * time.Second)
-		synctest.Wait()
-		if !r.Snapshot().BusinessCompleted() || b.transitions.Load() != 1 || b.merges.Load() != 1 || b.completions.Load() != 1 {
-			t.Fatal("ticker did not recover original delivery", r.Snapshot().Phase)
-		}
-	})
+	for _, fail := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			m, _, req, r, _, b := automaticRoomFixture(t)
+			facts := countRoomScopeReads(t, m, b.facts)
+			b.onWrite = func(action string, _ taskapi.RequestID) {
+				if action == "await_completion" {
+					facts.fail = fail
+				}
+			}
+			m.mu.Lock()
+			m.startCollaborationDispatchLocked(req.RoomIdentity)
+			loop := m.collaborationDispatchers[req.RoomIdentity]
+			m.mu.Unlock()
+			synctest.Wait()
+			// Persist the delivery outside the notifying request path.
+			deliverAutomaticRoom(t, r, b, false)
+			synctest.Wait()
+			if b.transitions.Load() != 0 {
+				t.Fatal("unexpected delivery signal")
+			}
+			time.Sleep(10 * time.Second)
+			synctest.Wait()
+			if !r.Snapshot().BusinessCompleted() || b.transitions.Load() != 1 || b.merges.Load() != 1 || b.completions.Load() != 1 {
+				t.Fatal("ticker did not recover original delivery", r.Snapshot().Phase)
+			}
+			// Startup, handoff, merge and finish each read the full scope.
+			// Only a failed final observation needs the pending wake.
+			want := int32(4)
+			if fail {
+				want++
+			}
+			if facts.reads.Load() != want || (loop.scopeError != "") != fail {
+				t.Fatal("unexpected final refresh", facts.reads.Load(), loop.scopeError)
+			}
+			facts.fail = false
+			b.facts.mu.Lock()
+			b.facts.tasks[0].Title = "external update"
+			b.facts.mu.Unlock()
+			time.Sleep(10 * time.Second)
+			synctest.Wait()
+			if facts.reads.Load() != want+1 || loop.scopeError != "" || loop.observation.Tasks[0].Title != "external update" || b.completions.Load() != 1 {
+				t.Fatal("missed external update or repeated completion")
+			}
+		})
+	}
 }

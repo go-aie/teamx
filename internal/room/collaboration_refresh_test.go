@@ -41,8 +41,8 @@ func (f *refreshTestFacts) ReadScope(ctx context.Context, q taskapi.Scope) (task
 	return o, err
 }
 
-func TestCollaborationRefreshSourceIsReadOnlyAndShared(t *testing.T) {
-	m, req, source, _ := dispatchFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
+func countRoomScopeReads(t *testing.T, m *roomManager, source *dispatchTestSource) *refreshTestFacts {
+	t.Helper()
 	facts := &refreshTestFacts{TaskFacts: source}
 	factories := []platforms.Factory{}
 	for _, def := range m.platformCatalog.Definitions() {
@@ -58,6 +58,12 @@ func TestCollaborationRefreshSourceIsReadOnlyAndShared(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.platformCatalog = catalog
+	return facts
+}
+
+func TestCollaborationRefreshSourceIsReadOnlyAndShared(t *testing.T) {
+	m, req, source, _ := dispatchFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
+	facts := countRoomScopeReads(t, m, source)
 	done := make(chan struct{})
 	close(done)
 	loop := &collaborationDispatcher{cancel: func() {}, done: done}
