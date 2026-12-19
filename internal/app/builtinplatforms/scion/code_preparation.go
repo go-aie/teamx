@@ -74,14 +74,14 @@ func (a *scionPreparation) read(ctx context.Context, dir string, v any, args ...
 	b, e := a.run(ctx, dir, append([]string{"--json", "--repo", a.binding.Repository.RepositoryID}, args...)...)
 	op := recordScionRead(ctx, args, startedCall, e)
 	if e != nil {
-		reason := "unavailable"
+		failure := codeExecutionFailure("scion_"+op, e)
 		switch {
 		case errors.Is(e, context.DeadlineExceeded), errors.Is(ctx.Err(), context.DeadlineExceeded):
-			reason = "timeout"
+			failure.Reason, failure.Cause = "timeout", codeapi.ErrUnavailable
 		case errors.Is(e, context.Canceled), errors.Is(ctx.Err(), context.Canceled):
-			reason = "cancelled"
+			failure.Reason, failure.Cause = "cancelled", context.Canceled
 		}
-		return &codeapi.OperationError{Failure: codeapi.Failure{Stage: "scion_" + op, Reason: reason}, Cause: codeapi.ErrUnavailable}
+		return failure
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()

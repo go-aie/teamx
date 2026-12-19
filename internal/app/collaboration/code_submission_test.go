@@ -390,7 +390,7 @@ func TestCodeSubmissionFormatAndReservedIDs(t *testing.T) {
 func TestCodeSubmissionReworkAndSupplementKeepOriginalReview(t *testing.T) {
 	for _, kind := range []string{"verification", "rework"} {
 		t.Run(kind, func(t *testing.T) {
-			h, v, _, first := submissionFixture(t)
+			h, v, g, first := submissionFixture(t)
 			h.r.host.Code.Authority = &codeReviewAuthority{preparationAuthority: h.a}
 			independent := &independentReviews{reviewService: v}
 			independent.allowed.Store(true)
@@ -436,10 +436,18 @@ func TestCodeSubmissionReworkAndSupplementKeepOriginalReview(t *testing.T) {
 			if err := h.r.RequestChanges(t.Context(), "interleaved", codeReviewer(h), h.r.Snapshot().Revision, technical.TechnicalInput); err == nil {
 				t.Fatal("technical request interleaved")
 			}
-			for range 3 {
-				advanceSubmission(t, h)
+			advanceSubmission(t, h)
+			if kind == "rework" {
+				h.r.host.Code.Repository = &submissionBranchFault{reviewGit: g, fail: failFirstBranchRead}
 			}
+			advanceSubmission(t, h)
+			h.r.host.Code.Repository = g
+			advanceSubmission(t, h)
 			e := h.r.Snapshot()
+			update := e.CodeReviews[1].Request
+			if v.creates.Load() != 1 || v.updates.Load() != 1 || update.RequestID != e.DeliverySubmissions[1].ReviewRequestID || update.Existing == nil || !update.Existing.SameCandidate(*initial.CodeReviews[0].Snapshot) || update.Publication.Head.Version.ID != commit {
+				t.Fatal(update)
+			}
 			if e.Assignment != initial.Assignment || e.Baseline != initial.Baseline || e.Claim != initial.Claim || e.DeliveryID != "revised-delivery" || e.TechnicalID != "" || e.CodeReviews[0].Snapshot.Review != e.CodeReviews[1].Snapshot.Review || len(e.deliveryVersions()) != 2 {
 				t.Fatal(e.View())
 			}
@@ -622,4 +630,118 @@ func TestCodeSubmissionEvidenceCorrections(t *testing.T) {
 	check("missing-refs", "delivery.verification_refs")
 	in.VerificationRefs = []string{"test passed"}
 	submitFixture(t, h, "corrected", in)
+}
+
+type submissionBranchFault struct {
+	*reviewGit
+	reads int
+	fail  func(int) error
+}
+
+func (f *submissionBranchFault) ReadBranch(ctx context.Context, q codeapi.BranchRef) (codeapi.BranchObservation, error) {
+	f.reads++
+	if err := f.fail(f.reads); err != nil {
+		return codeapi.BranchObservation{}, err
+	}
+	return f.reviewGit.ReadBranch(ctx, q)
+}
+
+func failFirstBranchRead(i int) error {
+	if i == 1 {
+		return codeapi.ErrUnavailable
+	}
+	return nil
+}
+
+func TestCodeSubmissionReviewReadBudget(t *testing.T) {
+	for _, err := range []error{
+		&codeapi.OperationError{Failure: codeapi.Failure{Reason: "unavailable"}, Cause: codeapi.ErrUnavailable, ReadRetriesExhausted: true},
+		errors.Join(taskapi.ErrUnavailable, taskapi.ErrInvalidResponse),
+		errors.Join(codeapi.ErrNotApplied, codeapi.ErrUnavailable),
+		errors.Join(taskapi.ErrPermissionDenied, context.DeadlineExceeded),
+		context.Canceled,
+	} {
+		if retryReviewRead(err) {
+			t.Fatal("unexpected retry", err)
+		}
+	}
+	if !retryReviewRead(errors.Join(taskapi.ErrUnavailable, context.DeadlineExceeded)) {
+		t.Fatal("lost transient task read")
+	}
+}
+
+func TestCodeSubmissionReviewPreflight(t *testing.T) {
+	for _, kind := range []string{"once", "persistent", "denied", "revoked", "drift", "paused"} {
+		t.Run(kind, func(t *testing.T) {
+			h, v, g, in := submissionFixture(t)
+			submitFixture(t, h, "delivery", in)
+			advanceSubmission(t, h)
+			before := h.r.Snapshot()
+			original := before.DeliverySubmissions[0]
+			notices := 0
+			h.r.host.Attention = func(context.Context, Execution) error { notices++; return nil }
+			fault := &submissionBranchFault{reviewGit: g, fail: func(i int) error {
+				switch kind {
+				case "persistent":
+					return codeapi.ErrUnavailable
+				case "denied":
+					return taskapi.ErrPermissionDenied
+				case "revoked":
+					grant := h.a.observation()
+					grant.Allowed = []taskapi.AuthorityAction{taskapi.ReleaseResponsibility}
+					h.r.host.Code.Authority = &revisionAuthority{next: grant}
+				case "paused":
+					h.r.externallyPaused.Store(true)
+				case "drift":
+					if i == 2 {
+						return codeapi.ErrConflict
+					}
+				}
+				return failFirstBranchRead(i)
+			}}
+			h.r.host.Code.Repository = fault
+			err := h.r.AdvanceCode(t.Context())
+			h.r.host.Code.Repository = g
+			e := h.r.Snapshot()
+			if len(e.CodeReviews) != 1 || e.CodeReviews[0].Request.RequestID != original.ReviewRequestID || !reflect.DeepEqual(e.CodePublications, before.CodePublications) || g.published.Load() != 1 || v.inspects.Load() != 0 {
+				t.Fatal(e.View())
+			}
+			reads := 2
+			if kind == "denied" || kind == "paused" {
+				reads = 1
+			}
+			if fault.reads != reads {
+				t.Fatalf("reads %d want %d: %v", fault.reads, reads, err)
+			}
+			if kind == "once" {
+				if err != nil || e.CodeReviews[0].State != "saved" || v.creates.Load() != 1 || notices != 0 {
+					t.Fatal(err, e.View())
+				}
+				advanceSubmission(t, h)
+				e = h.r.Snapshot()
+				if len(e.DeliveryVersions) != 1 || e.DeliveryID != original.ID || e.Delivery.Commit != in.Commit || e.DeliveryVersions[0].Author != original.Author || e.submissionView(original).Owner != "lead" || notices != 0 {
+					t.Fatal(e.View())
+				}
+				return
+			}
+			if err == nil || e.CodeReviews[0].State != "not_applied" || e.submissionView(original).Owner != "worker" || len(e.DeliveryVersions) != 0 || v.creates.Load() != 0 || notices != 1 {
+				t.Fatal(err, e.View(), notices)
+			}
+			if kind == "revoked" && e.CodeReviews[0].Failure.Reason != "permission_denied" {
+				t.Fatal(e.CodeReviews[0].Failure)
+			}
+			if kind == "persistent" {
+				if e.CodeReviews[0].Failure.Reason != "unavailable" || e.CodeReviews[0].Failure.Stage != "review_source" || e.submissionView(original).OperationID != original.ReviewRequestID {
+					t.Fatal(e.submissionView(original))
+				}
+				restartSubmission(t, h)
+				for range 3 {
+					advanceSubmission(t, h)
+				}
+				if h.r.Snapshot().CodeReviews[0].State != "not_applied" || v.creates.Load() != 0 || g.published.Load() != 1 || notices != 1 {
+					t.Fatal(h.r.Snapshot().View(), notices)
+				}
+			}
+		})
+	}
 }

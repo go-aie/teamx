@@ -12,6 +12,8 @@ type Failure struct {
 type OperationError struct {
 	Failure
 	Cause error
+	// The adapter already spent its read retries within this call.
+	ReadRetriesExhausted bool
 }
 
 func (e *OperationError) Error() string { return e.Stage + ": " + e.Reason }

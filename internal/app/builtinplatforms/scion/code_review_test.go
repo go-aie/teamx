@@ -273,8 +273,13 @@ func TestCodeReviewNativeCreateUpdateAndReadonlyRecovery(t *testing.T) {
 	// Review head remains old until push; native branch read observes the new
 	// publication, while show still names the old Review head.
 	original := f.a.execute
+	shows := 0
 	f.a.execute = func(ctx context.Context, args ...string) ([]byte, error) {
 		if len(args) > 4 && args[3] == "review" && args[4] == "show" && f.revision == 1 {
+			shows++
+			if shows == 1 {
+				return nil, context.DeadlineExceeded
+			}
 			b, e := original(ctx, args...)
 			var v map[string]any
 			_ = json.Unmarshal(b, &v)
@@ -289,7 +294,7 @@ func TestCodeReviewNativeCreateUpdateAndReadonlyRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	expected = []string{"review", "push", "23", f.q.Publication.Head.Version.ID, "--expected-revision", "1", "--expected-head", s.Head.ID, "--request-id", "original-update", "--issue", "7", "--run-id=private-run", "--fencing-token=11"}
-	if f.writes != 2 || !reflect.DeepEqual(expected, f.args) || updated.Review != s.Review || updated.Token != "2" {
+	if shows != 2 || f.writes != 2 || !reflect.DeepEqual(expected, f.args) || updated.Review != s.Review || updated.Token != "2" {
 		t.Fatal(f.args, updated)
 	}
 	if _, err = f.a.InspectWrite(t.Context(), f.q); err != nil || f.writes != 2 {
@@ -414,6 +419,51 @@ func TestCodeReviewNativePrewriteRejections(t *testing.T) {
 			}
 			if err == nil || !errors.Is(err, codeapi.ErrNotApplied) || f.writes != 0 {
 				t.Fatal(err, f.writes)
+			}
+		})
+	}
+}
+
+func TestCodeReviewNativePrewriteReads(t *testing.T) {
+	for _, mode := range []string{"timeout", "unavailable", "fence-drift"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newNativeReviewFixture(t)
+			run, fence := f.a.execute, f.a.fence
+			reads := 0
+			f.a.execute = func(ctx context.Context, args ...string) ([]byte, error) {
+				if f.writes == 0 && args[3] == "branch" {
+					reads++
+					if mode == "timeout" && reads == 1 {
+						return nil, context.DeadlineExceeded
+					}
+					if mode == "unavailable" {
+						return nil, taskapi.ErrUnavailable
+					}
+				}
+				return run(ctx, args...)
+			}
+			f.a.fence = func(ctx context.Context) (native.TaskLease, error) {
+				if mode == "fence-drift" && reads == 1 {
+					f.head = "c1" + strings.Repeat("d", 64)
+					return native.TaskLease{}, taskapi.ErrUnavailable
+				}
+				return fence(ctx)
+			}
+			s, err := f.a.Create(t.Context(), f.q)
+			switch mode {
+			case "timeout":
+				if err != nil || reads != 2 || f.writes != 1 || s.Head != f.q.Publication.Head.Version {
+					t.Fatal(err, reads, f.writes)
+				}
+			case "unavailable":
+				var op *codeapi.OperationError
+				if !errors.Is(err, codeapi.ErrNotApplied) || !errors.As(err, &op) || !op.ReadRetriesExhausted || reads != 3 || f.writes != 0 {
+					t.Fatal(err, reads, f.writes)
+				}
+			case "fence-drift":
+				if !errors.Is(err, codeapi.ErrNotApplied) || !errors.Is(err, codeapi.ErrConflict) || reads != 2 || f.writes != 0 {
+					t.Fatal(err, reads, f.writes)
+				}
 			}
 		})
 	}

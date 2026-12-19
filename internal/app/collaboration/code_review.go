@@ -110,7 +110,7 @@ func (e Execution) reviewCheckID() string {
 	v := e.CodeReviews[len(e.CodeReviews)-1]
 	if v.InspectionControl == 0 || v.InspectionControl != e.ControlRevision || v.Inspections >= 3 ||
 		v.State != "unknown" || v.Snapshot != nil || v.Request.Existing != nil || v.Failure == nil ||
-		(v.Failure.Reason != "timeout" && v.Failure.Reason != "unavailable") {
+		!transientReviewReason(v.Failure.Reason) {
 		return ""
 	}
 	s := e.activeDeliverySubmission()
@@ -230,6 +230,58 @@ func (r *Runner) Review(ctx context.Context, id string, worker identity.MemberId
 	return r.reviewIO(ctx, len(r.record.CodeReviews)-1, false, false) // consumes mu
 }
 
+// Only the live caller knows that Create/Update has never been entered.
+// A recovered pending intent must go directly to InspectWrite.
+func (r *Runner) reviewPreflight(ctx context.Context, q codeapi.ReviewWrite, control uint64) (string, error) {
+	if r.host.CheckTechnical != nil {
+		if err := r.host.CheckTechnical(); err != nil {
+			return "technical", err
+		}
+	}
+	head := q.Publication.Head
+	if q.Existing != nil {
+		observed, err := r.readPublishedReview(ctx, q.Existing.Review, head, codeapi.ErrConflict, codeapi.ErrConflict)
+		if err != nil {
+			return "review_candidate", err
+		}
+		if !observed.Snapshot.SameCandidate(*q.Existing) || !freshCode(observed.Snapshot.ObservedAt) {
+			return "review_candidate", codeapi.ErrConflict
+		}
+	} else {
+		branch, err := r.host.Code.Repository.ReadBranch(ctx, head.Branch)
+		if err != nil {
+			return "review_source", err
+		}
+		if branch.Head != head || !freshCode(branch.ObservedAt) {
+			return "review_source", codeapi.ErrConflict
+		}
+	}
+	return r.codeWriteAdmission(ctx, control)
+}
+
+// A joined denial, invalid response or ambiguous outcome overrides a
+// transient cause. Only explicitly transient reads get another attempt.
+func retryReviewRead(err error) bool {
+	switch e := err.(type) {
+	case *codeapi.OperationError:
+		return !e.ReadRetriesExhausted && transientReviewReason(e.Reason) && retryReviewRead(e.Cause)
+	case interface{ Unwrap() []error }:
+		causes := e.Unwrap()
+		for _, cause := range causes {
+			if !retryReviewRead(cause) {
+				return false
+			}
+		}
+		return len(causes) > 0
+	case interface{ Unwrap() error }:
+		return retryReviewRead(e.Unwrap())
+	default:
+		return err == codeapi.ErrUnavailable || err == taskapi.ErrUnavailable || err == context.DeadlineExceeded
+	}
+}
+
+func transientReviewReason(reason string) bool { return reason == "timeout" || reason == "unavailable" }
+
 // Shares the original Runner's cancellable I/O slot; no state/control lock is
 // held across account I/O. Intent recovery is inspection only, even after a
 // failed local save or an unknown native operation status.
@@ -239,7 +291,7 @@ func (r *Runner) reviewIO(ctx context.Context, index int, inspect, automatic boo
 		return codeapi.ErrConflict
 	}
 	v := r.record.CodeReviews[index]
-	control := r.record.ControlRevision
+	control, revision := r.record.ControlRevision, r.record.Revision
 	use, cancel := context.WithTimeout(ctx, 45*time.Second)
 	stop := context.AfterFunc(r.ctx, cancel)
 	done := make(chan struct{})
@@ -260,29 +312,24 @@ func (r *Runner) reviewIO(ctx context.Context, index int, inspect, automatic boo
 	}()
 	var s codeapi.ReviewSnapshot
 	var err error
+	stage := "review_inspect"
 	if !inspect {
-		if r.host.CheckTechnical != nil {
-			err = r.host.CheckTechnical()
-		}
-		if err == nil && v.Request.Existing != nil {
-			var observed codeapi.ReviewObservation
-			observed, err = r.readPublishedReview(use, v.Request.Existing.Review, v.Request.Publication.Head, codeapi.ErrConflict, codeapi.ErrConflict)
-			if err == nil && (!observed.Snapshot.SameCandidate(*v.Request.Existing) || !freshCode(observed.Snapshot.ObservedAt)) {
-				err = codeapi.ErrConflict
-			}
-		} else if err == nil {
-			var branch codeapi.BranchObservation
-			branch, err = r.host.Code.Repository.ReadBranch(use, v.Request.Publication.Head.Branch)
-			if err == nil && (branch.Head != v.Request.Publication.Head || !freshCode(branch.ObservedAt)) {
-				err = codeapi.ErrConflict
+		stage, err = r.reviewPreflight(use, v.Request, control)
+		if stage != "technical" && use.Err() == nil && retryReviewRead(err) {
+			r.mu.Lock()
+			recheck := r.record.Revision == revision && r.record.ControlRevision == control &&
+				r.active() && r.codeAllowed() && r.reviewMatches(v) &&
+				r.deliveryStepAllowed(use, v.Request.RequestID, "review")
+			r.mu.Unlock()
+			if recheck {
+				stage, err = r.reviewPreflight(use, v.Request, control)
 			}
 		}
-	}
-	if err == nil && !inspect {
-		err = r.checkCodeWriteAdmission(use, control)
-	}
-	if err != nil && !inspect {
-		err = errors.Join(codeapi.ErrNotApplied, err)
+		if err != nil {
+			err = errors.Join(codeapi.ErrNotApplied, err)
+		} else {
+			stage = "review_write"
+		}
 	}
 	if err == nil {
 		switch {
@@ -298,7 +345,6 @@ func (r *Runner) reviewIO(ctx context.Context, index int, inspect, automatic boo
 		err = codeapi.ErrConflict
 	}
 	confirmed := err == nil
-	stage := "review_inspect"
 	var grant taskapi.AuthorityObservation
 	if confirmed && !inspect {
 		stage = "authority_observe"

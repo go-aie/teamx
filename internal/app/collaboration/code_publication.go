@@ -314,6 +314,9 @@ func (r *Runner) codeWriteAdmission(ctx context.Context, control uint64) (string
 		step = "control"
 		err = codeapi.ErrConflict
 	}
+	if err == nil && !r.codeAllowed() {
+		return "authority", taskapi.ErrPermissionDenied
+	}
 	return step, err
 }
 

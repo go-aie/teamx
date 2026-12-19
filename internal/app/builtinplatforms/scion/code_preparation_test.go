@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
 type scionPreparationFixture struct {
@@ -215,6 +216,10 @@ func TestScionPreparationReadFailure(t *testing.T) {
 	err := a.read(context.Background(), "", nil, "branch", "ls", "private")
 	var op *codeapi.OperationError
 	if !errors.Is(err, codeapi.ErrUnavailable) || !errors.As(err, &op) || op.Stage != "scion_branch" || op.Reason != "timeout" || strings.Contains(err.Error(), "private") {
+		t.Fatal(err)
+	}
+	a.run = func(context.Context, string, ...string) ([]byte, error) { return nil, taskapi.ErrPermissionDenied }
+	if err := a.read(t.Context(), "", nil, "branch", "ls"); !errors.Is(err, taskapi.ErrPermissionDenied) || errors.Is(err, codeapi.ErrUnavailable) {
 		t.Fatal(err)
 	}
 }

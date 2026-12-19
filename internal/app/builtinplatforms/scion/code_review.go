@@ -105,6 +105,7 @@ func (a *scionReviews) read(ctx context.Context, out any, args ...string) error 
 		}
 		failure := codeExecutionFailure(stage, err)
 		if failure.Reason != "unavailable" || attempt == 2 {
+			failure.ReadRetriesExhausted = attempt > 0
 			return failure
 		}
 		timer := time.NewTimer(time.Duration(attempt+1) * 100 * time.Millisecond)
@@ -248,32 +249,52 @@ func (a *scionReviews) Update(ctx context.Context, q codeapi.ReviewWrite) (codea
 	}
 	return a.write(reviewCall(ctx), q)
 }
-func (a *scionReviews) write(ctx context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
-	if a.fence == nil {
-		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrUnsupported)
-	}
+func (a *scionReviews) writePreflight(ctx context.Context, q codeapi.ReviewWrite) (native.TaskLease, error) {
 	// One complete branch list proves both tips at the same instant. Never
 	// reuse this observation across the write or the host admission checks.
 	if q.Existing != nil {
 		source := codeapi.BranchObservation{Head: codeapi.BranchHead{Branch: q.Publication.Head.Branch}}
 		current, err := a.readReview(ctx, q.Existing.Review, &source)
 		if err != nil {
-			return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, err)
+			return native.TaskLease{}, err
 		}
 		if source.Head != q.Publication.Head || !current.Snapshot.SameCandidate(*q.Existing) {
-			return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
+			return native.TaskLease{}, codeapi.ErrConflict
 		}
 	} else {
 		tips, err := a.branches(codetiming.Purpose(ctx, "write_source"))
 		if err != nil {
-			return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, err)
+			return native.TaskLease{}, err
 		}
 		if tips[q.Publication.Head.Branch.Name] != q.Publication.Head.Version.ID {
-			return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
+			return native.TaskLease{}, codeapi.ErrConflict
 		}
 	}
-	l, err := a.fence(ctx)
+	return a.fence(ctx)
+}
+
+func (a *scionReviews) write(ctx context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
+	if a.fence == nil {
+		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrUnsupported)
+	}
+	// read already retries unavailable native reads. Only a local timeout
+	// or a transient lease lookup can restart the checks before execute.
+	l, err := a.writePreflight(ctx, q)
+	var op *codeapi.OperationError
+	retry := err == taskapi.ErrUnavailable || err == context.DeadlineExceeded
+	if errors.As(err, &op) {
+		retry = op.Reason == "timeout" && !op.ReadRetriesExhausted
+	} else if errors.Is(err, taskapi.ErrUnavailable) && errors.Is(err, context.DeadlineExceeded) {
+		// taskError preserves both the task classification and the local deadline.
+		retry = true
+	}
+	if retry && ctx.Err() == nil {
+		l, err = a.writePreflight(ctx, q)
+	}
 	if err != nil {
+		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, err)
+	}
+	if err := ctx.Err(); err != nil {
 		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, err)
 	}
 	if l.Repo != a.binding.Scope || l.Number <= 0 || l.RunID == "" || l.FencingToken == 0 {
