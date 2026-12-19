@@ -140,7 +140,9 @@ func commitMessage(q codeapi.CommitRequest) string {
 	return q.Message + "\n\nAgent: " + q.AgentID + "\nTeamX-Operation: " + q.ID
 }
 func (a *scionPreparation) Commit(ctx context.Context, q codeapi.CommitRequest) (string, error) {
-	got, err := a.Changes(ctx, q.Preparation)
+	got, err := readBeforeWrite(ctx, func() (codeapi.Changes, error) {
+		return a.Changes(ctx, q.Preparation)
+	})
 	if err != nil || !reflect.DeepEqual(got, q.Changes) || len(got.Files) == 0 {
 		return "", errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict, err)
 	}

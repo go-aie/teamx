@@ -115,6 +115,49 @@ func TestScionCodePublicationCommittedHeadAndReadonlyRecovery(t *testing.T) {
 		})
 	}
 }
+func TestScionPublicationWorkspaceTimeout(t *testing.T) {
+	for _, mode := range []string{"recovered", "persistent", "changed", "cancelled"} {
+		t.Run(mode, func(t *testing.T) {
+			n := nativePublicationFixture(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			reads := 0
+			n.a.run = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+				if args[3] == "rev-parse" && args[4] == "HEAD" {
+					reads++
+					if mode == "changed" {
+						n.dirty = true
+					}
+					if mode == "cancelled" {
+						cancel()
+					}
+					if reads == 1 || mode == "persistent" {
+						return nil, context.DeadlineExceeded
+					}
+				}
+				return n.run(ctx, dir, args...)
+			}
+			p, err := n.a.Publish(ctx, n.q)
+			if mode == "recovered" {
+				if err != nil || p.RequestID != n.q.RequestID || n.publicationWrites != 1 {
+					t.Fatal("original publication", p, err, n.publicationWrites)
+				}
+				return
+			}
+			want := 1
+			if mode == "persistent" {
+				want = 2
+			}
+			if reads != want || !errors.Is(err, codeapi.ErrNotApplied) || n.publicationWrites != 0 || mode == "changed" && !errors.Is(err, codeapi.ErrConflict) {
+				t.Fatal("unsafe retry", reads, n.publicationWrites, err)
+			}
+			if _, err := os.Stat(publicationPath(n.q)); !os.IsNotExist(err) {
+				t.Fatal("publication marker before verification", err)
+			}
+		})
+	}
+}
+
 func TestScionCodePublicationPrewritePreservesCopy(t *testing.T) {
 	for _, mode := range []string{"dirty", "wrong-head", "short-id", "branch-as-version", "tag-as-version", "wrong-branch", "wrong-repository", "sparse", "conflict", "metadata-symlink"} {
 		t.Run(mode, func(t *testing.T) {
@@ -271,7 +314,12 @@ func TestScionManagedCommit(t *testing.T) {
 	parent := n.base
 	author := "worker"
 	writes := 0
+	timeout := false
 	n.a.run = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		if timeout && args[3] == "rev-parse" && args[4] == "HEAD" {
+			timeout = false
+			return nil, context.DeadlineExceeded
+		}
 		files := []scionDeltaFile{{Path: "keep.txt", Status: "A", NewID: blob, NewMode: "file"}}
 		switch args[3] {
 		case "clean":
@@ -304,7 +352,8 @@ func TestScionManagedCommit(t *testing.T) {
 		t.Fatal("changed blob committed", err)
 	}
 	blob = "b1" + strings.Repeat("a", 64)
-	if id, err := n.a.Commit(t.Context(), q); err != nil || id != n.local {
+	timeout = true
+	if id, err := n.a.Commit(t.Context(), q); err != nil || id != n.local || timeout || writes != 1 {
 		t.Fatal("lost response", id, err)
 	}
 	if id, err := n.a.InspectCommit(t.Context(), q); err != nil || id != n.local {

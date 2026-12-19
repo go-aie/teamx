@@ -170,8 +170,23 @@ func (a *scionPreparation) publicationWorkspace(ctx context.Context, q codeapi.P
 	}
 	return p.Request, nil
 }
+
+// Only retry the read-only workspace preflight, before any commit or
+// publication marker. Rebuild the observation from scratch under the original
+// deadline so a changed copy cannot pass on evidence from the first attempt.
+func readBeforeWrite[T any](ctx context.Context, read func() (T, error)) (T, error) {
+	v, err := read()
+	var op *codeapi.OperationError
+	if ctx.Err() == nil && errors.As(err, &op) && op.Reason == "timeout" && errors.Is(op, codeapi.ErrUnavailable) {
+		return read()
+	}
+	return v, err
+}
+
 func (a *scionPreparation) Publish(ctx context.Context, q codeapi.PublishRequest) (codeapi.Publication, error) {
-	prep, err := a.publicationWorkspace(ctx, q, true)
+	prep, err := readBeforeWrite(ctx, func() (codeapi.PrepareRequest, error) {
+		return a.publicationWorkspace(ctx, q, true)
+	})
 	if err != nil {
 		return codeapi.Publication{}, errors.Join(codeapi.ErrNotApplied, err)
 	}
