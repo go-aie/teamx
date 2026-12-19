@@ -147,6 +147,37 @@ func TestFinalScopeContainmentBatches(t *testing.T) {
 	}
 }
 
+func TestResultAncestryReusesOnlyProvenVersions(t *testing.T) {
+	repo := &finalProofRepository{}
+	r := &Runner{host: ExecutionHost{Code: &CodeServices{Repository: repo}}}
+	version := func(id string) codeapi.VersionRef {
+		return codeapi.VersionRef{Repository: codeapi.RepositoryRef{RepositoryID: "repo"}, ID: id}
+	}
+	result, target := version("result"), version("advanced")
+	m := codeapi.MergeResult{Result: &result, TargetBefore: version("parent"), AuthorHead: version("author")}
+	deps := []CodeDependency{{Result: m.TargetBefore}, {Result: m.AuthorHead}, {Result: version("other")}}
+	deps[2].Delivery.Task.NativeID = "17"
+	check := func() error {
+		repo.calls = nil
+		return r.checkResultAncestry(t.Context(), m, target, deps)
+	}
+	if err := check(); err != nil || len(repo.calls) != 2 ||
+		repo.calls[0].Version != result || !slices.Equal(repo.calls[0].Required, []codeapi.VersionRef{deps[2].Result}) ||
+		repo.calls[1].Version != target || !slices.Equal(repo.calls[1].Required, []codeapi.VersionRef{result}) {
+		t.Fatal(err, repo.calls)
+	}
+	repo.alter = func(p *codeapi.Containment) { p.Contains = false }
+	if err := check(); !errors.Is(err, codeapi.ErrConflict) || !strings.Contains(err.Error(), "#17") || len(repo.calls) != 1 {
+		t.Fatal("missing dependency", err, repo.calls)
+	}
+	repo.alter = nil
+	deps[2].Result = m.TargetBefore
+	deps[2].Result.Repository.Instance = "foreign"
+	if err := check(); !errors.Is(err, codeapi.ErrConflict) || len(repo.calls) != 0 {
+		t.Fatal("same ID in different repository", err, repo.calls)
+	}
+}
+
 func setFinalScopeInputs(e *Execution, deps ...CodeDependency) {
 	p := e.CodePreparation
 	p.Dependencies = deps
@@ -297,9 +328,9 @@ func TestFinalScopeDiamondRecovery(t *testing.T) {
 	completionRestart(t, h)
 	r = h.r
 	merged := r.Snapshot().resultSubject().Version
-	required := append([]codeapi.VersionRef{merged}, want...)
+	targetRequired := []codeapi.VersionRef{merged}
 	// The old receipt has no proof. Supply one from the merger clone
-	// on inspection and verify only the parent queries disappear.
+	// on inspection. The merged result still needs all graph dependencies.
 	id := r.Snapshot().appliedMerge().Request.RequestID
 	parents := strings.Fields(reviews.git.git("show", "-s", "--format=%P", merged.ID))
 	if len(parents) != 2 {
@@ -331,17 +362,22 @@ func TestFinalScopeDiamondRecovery(t *testing.T) {
 	if !errors.As(err, &diagnostic) || diagnostic.Outcome != "not_applied" || !strings.Contains(diagnostic.Hint, "当前目标") || authority.writes.Load() != 0 {
 		t.Fatal(err)
 	}
-	if len(repo.calls) != 2 || repo.calls[1].Version.ID != repo.targetOverride || !slices.Equal(repo.calls[1].Required, required) {
+	if len(repo.calls) != 2 || repo.calls[0].Version != merged || !slices.Equal(repo.calls[0].Required, want) ||
+		repo.calls[1].Version.ID != repo.targetOverride || !slices.Equal(repo.calls[1].Required, targetRequired) {
 		t.Fatal(repo.calls)
 	}
-	repo.targetOverride = ""
 	repo.alter = nil
 	repo.calls = nil
 	acceptResult(t, h)
+	if len(repo.calls) != 2 || !slices.Equal(repo.calls[0].Required, want) || !slices.Equal(repo.calls[1].Required, targetRequired) {
+		t.Fatal("advanced target", repo.calls)
+	}
+	repo.targetOverride = ""
+	repo.calls = nil
 	if err := finishResult(h); err != nil {
 		t.Fatal(err)
 	}
-	if len(repo.calls) != 3 || reviews.writes.Load() != 1 || authority.writes.Load() != 1 || !r.Snapshot().BusinessCompleted() {
+	if len(repo.calls) != 2 || reviews.writes.Load() != 1 || authority.writes.Load() != 1 || !r.Snapshot().BusinessCompleted() {
 		t.Fatal(len(repo.calls), r.Snapshot().Phase)
 	}
 	for _, q := range repo.calls {

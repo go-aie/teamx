@@ -177,18 +177,28 @@ func (r *Runner) inspectCodeResult(ctx context.Context, e Execution) error {
 	if branch.Head.Branch != m.Request.Expected.Target.Branch || branch.Head.Version.Repository != m.Bindings.Repository.Repository || !codeText(branch.Head.Version.ID) {
 		return codeapi.ErrConflict
 	}
-	// checkMergeResult already proved both parents against this exact result.
-	// Only dependencies remain to prove here. A different target below must
-	// also contain the result itself.
-	if err := r.checkContainment(ctx, "不可变合入结果", *observed.Result, deps, nil); err != nil {
+	return r.checkResultAncestry(ctx, observed, branch.Head.Version, deps)
+}
+
+// inspectAppliedMerge has just proved both inputs against this exact result.
+// Compare full version identities only after resolving every task in the graph.
+func (r *Runner) checkResultAncestry(ctx context.Context, merge codeapi.MergeResult, target codeapi.VersionRef, deps []CodeDependency) error {
+	result := *merge.Result
+	var remaining []CodeDependency
+	for _, dep := range deps {
+		if dep.Result != merge.TargetBefore && dep.Result != merge.AuthorHead {
+			remaining = append(remaining, dep)
+		}
+	}
+	if err := r.checkContainment(ctx, "不可变合入结果", result, remaining, nil); err != nil {
 		return err
 	}
-	// The fresh target observation may name the very same immutable object.
-	// Its proof above then covers the identical required set for this check.
-	if branch.Head.Version == *observed.Result {
+	if target == result {
 		return nil
 	}
-	return r.checkContainment(ctx, "当前目标", branch.Head.Version, deps, observed.Result)
+	// Ancestry is transitive within one repository. The fresh target
+	// must contain the result even if it contains every dependency.
+	return r.checkContainment(ctx, "当前目标", target, nil, &result)
 }
 
 func (r *Runner) inspectAppliedMerge(ctx context.Context, m CodeMerge) (codeapi.MergeResult, error) {

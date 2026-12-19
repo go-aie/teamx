@@ -226,6 +226,11 @@ func (r *Runner) checkContainment(ctx context.Context, label string, head codeap
 	for _, dep := range deps {
 		add(dep.Result, dep.Delivery.Task.NativeID)
 	}
+	for _, v := range required {
+		if v.Repository != head.Repository {
+			return graphConflict("%s 与 %s 的合入结果不在同一仓库", label, names[v])
+		}
+	}
 	for batch := range slices.Chunk(required, 32) {
 		proof, err := r.host.Code.Repository.Contains(ctx, codeapi.ContainmentRequest{Version: head, Required: slices.Clone(batch)})
 		if err != nil {

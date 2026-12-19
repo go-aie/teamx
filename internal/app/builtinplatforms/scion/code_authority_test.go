@@ -271,6 +271,12 @@ func TestRetainedClaimCompletionReceiptSurvivesReconstruction(t *testing.T) {
 	if err != nil || !start.Acknowledged || start.Observation.RequestID != "" || f.writes != 1 {
 		t.Fatal(start, err, f.writes)
 	}
+	// A replacement account cannot consume the old acknowledgement.
+	replaced := *f.a
+	replaced.account.Generation = "changed-generation"
+	if _, err := replaced.InspectCompletion(t.Context(), f.q); !errors.Is(err, taskapi.ErrUnsupported) || f.writes != 1 {
+		t.Fatal("old completion crossed account generations", err, f.writes)
+	}
 	f.forbidPostCloseRead = false
 	copy := *f.a
 	f.a = &copy
