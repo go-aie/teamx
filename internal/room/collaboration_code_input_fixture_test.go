@@ -248,7 +248,7 @@ func submissionRunner(t *testing.T, m *roomManager, d collaboration.Definition, 
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		if !b.submissionReady {
-			return ErrBusy
+			return errSubmissionWaiting
 		}
 		return nil
 	}

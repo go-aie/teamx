@@ -3,6 +3,7 @@ package room
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"slices"
@@ -15,6 +16,10 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/codetiming"
 )
+
+// Only the original member and its outstanding calls are expected waits.
+// Keep other busy errors (including session recovery) visible.
+var errSubmissionWaiting = fmt.Errorf("delivery waiting for worker: %w", ErrBusy)
 
 type dispatchWakeKey struct{}
 
@@ -527,15 +532,19 @@ func (m *roomManager) advanceCollaborationCode(ctx context.Context, id RoomIdent
 		}
 		err := r.AdvanceCode(step)
 		end := time.Now()
+		waiting := err == errSubmissionWaiting
+		if waiting {
+			err = nil
+		}
 		stop()
 		after := r.Snapshot()
 		if codetiming.Enabled() {
 			operation, owner, action, retry := r.CodeTiming(before, after)
 			codetiming.EndAt(step, end, err, "after_revision", after.Revision, "after_phase", after.Phase,
 				"operation_id", timingOperation(operation, before.Assignment.ID),
-				"next_owner", owner, "next_action", action, "retry_ms", retry, "error_class", dispatchErrorClass(err))
+				"waiting_worker", waiting, "next_owner", owner, "next_action", action, "retry_ms", retry, "error_class", dispatchErrorClass(err))
 		}
-		if err == nil && (after.CodeAdvancedSince(before) || budget.NeedsLongerTurn(r, after)) {
+		if !waiting && err == nil && (after.CodeAdvancedSince(before) || budget.NeedsLongerTurn(r, after)) {
 			m.mu.Lock()
 			m.wakeCollaborationDispatchLocked(id)
 			m.mu.Unlock()

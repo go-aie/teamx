@@ -977,7 +977,7 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 				}
 				if status.Active || status.Stopping {
 					codetiming.Gate(ctx, "member_busy")
-					return ErrBusy
+					return errSubmissionWaiting
 				}
 				if err = svc.checkSessionRecovery(selected.Worker); err != nil {
 					codetiming.Gate(ctx, "session_recovery")
@@ -990,7 +990,7 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 				m.mu.Unlock()
 				if len(pending) != 0 {
 					codetiming.Gate(ctx, "platform_pending")
-					return ErrBusy
+					return errSubmissionWaiting
 				}
 				return nil
 			},

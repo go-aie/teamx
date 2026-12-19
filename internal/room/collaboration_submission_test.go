@@ -84,6 +84,12 @@ func testSubmissionBackground(t *testing.T, version int) {
 	if err := m.advanceCollaborationCode(short, req.RoomIdentity, loop); err != nil || loop.codeAfter != previous || len(r.Snapshot().CodePublications) != 0 {
 		t.Fatal("short iteration attempted submission or skipped its turn", err)
 	}
+	before := r.Snapshot()
+	for range 2 {
+		if err := m.advanceCollaborationCode(t.Context(), req.RoomIdentity, loop); err != nil || r.Snapshot().Revision != before.Revision {
+			t.Fatal("waiting for original worker failed or changed the submission", err)
+		}
+	}
 	backend.mu.Lock()
 	backend.submissionReady = true
 	backend.mu.Unlock()
