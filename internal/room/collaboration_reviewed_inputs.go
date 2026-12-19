@@ -55,6 +55,15 @@ func (s *service) syncReviewedInputs(ctx context.Context, in collaboration.Progr
 			continue
 		}
 		key := fmt.Sprintf("%q", []string{n.Action, n.DeliveryID, n.AcceptanceID, n.MergeRequestID, n.OperationID, input, previous})
+		// An invalidated verdict can require another review of the same PR
+		// even if the Lead already consumed a recheck for that verdict.
+		// Keep existing receipt IDs for unchanged acceptance rounds.
+		if n.Action == "verify_delivery" && len(e.Acceptances) > 0 {
+			last := e.Acceptances[len(e.Acceptances)-1]
+			if last.DeliveryID == e.DeliveryID && last.Epoch != e.AcceptanceEpoch {
+				key += fmt.Sprintf(" epoch=%d", e.AcceptanceEpoch)
+			}
+		}
 		if retry := e.AcceptanceRetryID(); retry != "" && n.Action == "verify_delivery" {
 			target := s.target(in.Definition.Lead.MembershipID)
 			if target.IsZero() {

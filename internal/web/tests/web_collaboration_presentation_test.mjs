@@ -113,6 +113,13 @@ test('saved delivery, idle runtime and operator configuration remain distinct',(
  assert.equal(matchesFilter(p,'acceptance'),true);assert.equal(matchesFilter(p,'executing'),false);
  assert.equal(matchesFilter(p,'questions'),false);assert.equal(matchesFilter(p,'attention'),true);
  assert.match(reasonLabel(p.reasons[0]),/工具未配置/);
+ const paused={...p,reasons:[{code:'execution_paused'}],next:{owner:'operator',action:'continue_execution'}};
+ assert.equal(matchesFilter(paused,'acceptance'),false);
+ assert.equal(matchesFilter(paused,'attention'),true);
+ assert.equal(matchesFilter({...paused,stage:'executing'},'executing'),false);
+ const resumed={...paused,stage:'executing',reasons:[],next:{owner:'worker',action:'continue_execution'}};
+ assert.equal(matchesFilter(resumed,'executing'),true);
+ assert.equal(stageLabel(resumed),'执行中');
  const answered={...p,questions:[{answered:true}]};assert.equal(matchesFilter(answered,'questions'),false);
  assert.equal(matchesFilter({...answered,questions:[{answered:false}]},'questions'),true);
 });

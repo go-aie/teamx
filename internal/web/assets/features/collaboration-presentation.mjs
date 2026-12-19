@@ -36,7 +36,9 @@ export function withWorkerWait(p,view) {
  const checking=p?.stage==='not_started'&&p.next?.action==='await_ready_observation'&&p.reasons?.some(r=>r.code==='ready_unobserved');
  return waiting||checking?{...p,workerWait:view.worker_wait}:p;
 }
+const awaitingContinue=p=>p?.next?.owner==='operator'&&p.next.action==='continue_execution';
 export const stageLabel = p => {
+ if(awaitingContinue(p))return '已暂停，待继续';
  if(p?.workerWait)return stageLabels.waiting_dispatch;
  if(p?.next?.action==='reconcile'&&p.reasons?.some(r=>r.code==='authority_renewal_unconfirmed'))return '执行权续约待核对';
  if(p?.code) {
@@ -78,7 +80,8 @@ export function taskVisual(p) {
  const stage=p?.stage, codes=new Set((p?.reasons||[]).map(r=>r.code));
  const pending=p?.questions?.some(q=>!q.answered)||codes.has('human_answer_pending');
  let tone='neutral',mark='wait';
- if(p?.code&&p.next?.owner==='service'&&!p?.freshness?.stale){tone='active';mark='wait';}
+ if(awaitingContinue(p)){mark='pause';}
+ else if(p?.code&&p.next?.owner==='service'&&!p?.freshness?.stale){tone='active';mark='wait';}
  else if(p?.code&&p.next?.action==='await_native_checks'){mark='wait';}
  else if(['completed','native_completed'].includes(stage)){tone='success';mark='check';}
  else if(stage==='unknown'||['needs_check'].includes(stage)||codes.has('execution_error')){tone='danger';mark='alert';}
@@ -160,8 +163,10 @@ export function taskListSummary(p,visiblePredecessors) {
   (r.task_ref?!visiblePredecessors.includes(taskKey(r.task_ref)):p.stage!=='waiting_dependencies')):reasons;
  for(const r of shown)if(r.code==='dependency_incomplete'&&r.task_ref)dependencies.set(taskKey(r.task_ref),r.task_ref);
  const parts=[];
+ if(awaitingContinue(p)&&stageLabels[p.stage])parts.push('任务阶段：'+stageLabels[p.stage]);
  if(p?.stage==='waiting_dependencies'&&dependencies.size)parts.push(`等待 ${[...dependencies.values()].map(ref=>taskRefLabel(ref,p.task_ref)).join('、')} 完成`);
  for(const r of shown){
+  if(awaitingContinue(p)&&r.code==='execution_paused')continue;
   if(r.code==='dependency_incomplete'&&r.task_ref&&p?.stage==='waiting_dependencies'&&dependencies.size)continue;
   if(['execution_error','execution_blocked','execution_authority_unavailable'].includes(r.code)&&reasons.some(other=>other.code==='authority_renewal_unconfirmed'&&taskKey(other.task_ref)===taskKey(r.task_ref)))continue;
   if(r.code==='execution_blocked'&&reasons.some(other=>['execution_error','task_facts_require_reconciliation'].includes(other.code)&&taskKey(other.task_ref)===taskKey(r.task_ref)))continue;
@@ -194,6 +199,7 @@ export function matchesFilter(p,filter,{operator,operations=[]}={}) {
  if(filter==='active')return p?.stage!=='cancelled';
  if(filter==='cancelled')return p?.stage==='cancelled';
  if(filter==='mine')return operations.some(o=>o.assignment_id===p?.assignment_id&&o.needs_human&&o.human_id===operator) || !!p?.questions?.some(q=>!q.answered);
+ if(awaitingContinue(p)&&['executing','acceptance'].includes(filter))return false;
  if(filter==='executing')return ['checking_authority','checking_publication','rework_pending','executing','preparing','reworking','supplemental_verification'].includes(p?.stage);
  if(filter==='acceptance')return ['awaiting_automatic_handoff','awaiting_acceptance','accepted','needs_verification','changes_requested','ready_for_review','awaiting_review','merge_pending','merged_awaiting_verification','merged_awaiting_task_completion','source_completed_awaiting_settlement'].includes(p?.stage);
  if(filter==='dependencies')return ['waiting_dependencies','waiting_dependency_verification'].includes(p?.stage);

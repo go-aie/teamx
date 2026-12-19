@@ -288,7 +288,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
    recoveryDescription=pendingReconcile&&!busy?'核对请求尚未确认，请重试原核对。已有工作已保留。':renewal?'执行权续约未确认，请先核对执行权。已有工作已保留。':e.error==='task_facts_require_reconciliation'?'任务状态检查未通过，执行已暂停。已有代码和评审记录已保留。':e.renewal_failure?.reason==='ownership_lost'?'续约未获确认，请核对原执行权。已有工作已保留。':e.renewal_failure?.outcome_unknown?'续约结果未确认，已暂停执行。已有工作已保留。':e.renewal_failure?'续约失败，请先核对执行权。已有工作已保留。':'原执行权或写入结果尚未确认，请先核对。已有工作已保留。';
   }else if(continuing){
    recoveryTitle=confirmedPause?'执行权已确认，任务待继续':'任务已暂停';
-   recoveryDescription='已有工作已保留，可以继续任务。';
+   recoveryDescription=p?.stage==='awaiting_review'?'任务已交接评审，继续后将重新核对评审条件。':'已有工作已保留，可以继续任务。';
   }else if(released&&t?.state==='open'&&!view.control.ended&&(a?.phase!=='archived'||canRearrange)){
    recoveryTitle='原执行已结束';
    recoveryDescription=a?.phase==='archived'?'可以重新安排此任务。已有工作已保留。':'请先归档原执行，再重新安排任务。已有工作已保留。';
@@ -317,7 +317,13 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
    const lead=state.members.find(m=>m.membership_id===p.next.member?.membership_id);
    const b=button('配置负责人工具',event=>openActivity(lead,'profile',event.currentTarget||event.target),'collaboration-configure-lead');b.disabled=!lead||!state.connected;nextActions.append(b);
   }
-  for(const op of view.operations||[])if(!historical&&op.assignment_id===a?.id)nextActions.append(createCollaborationOperationCard({env,runtime,scope:{generation:()=>JSON.stringify([key(),generation]),current:g=>g===JSON.stringify([key(),generation]),observationFailed:()=>!!view?.stale},actions:{reconcile:()=>refresh()}},op).element);
+  const records=$('collaboration-operation-records');records.replaceChildren();
+  for(const op of view.operations||[]){
+   if(!a||op.assignment_id!==a.id)continue;
+   const current=!historical&&op.status==='pending'&&op.needs_human&&(op.kind!=='operator_reconcile'||op.write_available);
+   const card=createCollaborationOperationCard({env,runtime,readOnly:!current,scope:{generation:()=>JSON.stringify([key(),generation]),current:g=>g===JSON.stringify([key(),generation]),observationFailed:()=>!!view?.stale},actions:{reconcile:()=>refresh()}},op).element;
+   (current?nextActions:records).append(card);
+  }
   const criteria=t?.acceptance?.trim();
   $('collaboration-requirement-heading').textContent=!t?.body?.trim()&&criteria?'验收标准':'任务要求';
   $('collaboration-criteria').hidden=!criteria||criteria===t?.body?.trim()||!t?.body?.trim();

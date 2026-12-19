@@ -130,6 +130,29 @@ test('renewal recovery is directly actionable and diagnostics expand without wri
   assert.equal(ui.api.calls.filter(c=>c.path.startsWith('/v1/collaboration/')&&c.path!=='/v1/collaboration/view').length,0);
 });
 
+test('paused review keeps past notices read-only under execution details until a current grant is requested',async()=>{
+  const ui=await setup(),{e,p}=renewalFailure(ui.api);
+  Object.assign(e,{phase:'paused',paused:true,error:'',renewal_failure:null});
+  Object.assign(p,{stage:'awaiting_review',code:{},reasons:[{code:'execution_paused'}],next:{owner:'operator',action:'continue_execution'}});
+  const grant={assignment_id:e.assignment.id,task_ref:e.assignment.task,operation_id:'grant',kind:'final_authorization',target:{name:'main'},status:'stale',progress:p};
+  ui.api.view.operations=[grant,{...grant,operation_id:'check',kind:'operator_reconcile'}];
+  await ui.open();await ui.click('collaboration-task-2');
+  const active=ui.el('collaboration-next-actions'),records=ui.el('collaboration-operation-records');
+  assert.match(ui.el('collaboration-task-2').getAttribute('aria-label'),/已暂停，待继续.*待评审/);
+  assert.equal(active.children.length,0);
+  assert.equal(records.children.length,2);
+  assert.equal(records.querySelectorAll('button').length,0);
+  assert.equal(ui.el('collaboration-execution-details').open,false);
+  assert.equal(ui.el('collaboration-toggle-task').textContent,'继续任务');
+  Object.assign(e,{phase:'awaiting_review',paused:false});
+  Object.assign(p,{stage:'accepted',reasons:[],next:{owner:'operator',action:'authorize_final_merge'}});
+  Object.assign(grant,{status:'pending',needs_human:true,write_available:true});
+  await ui.reads.details();
+  assert.equal(active.children.length,1);
+  assert.equal(active.children[0].dataset.kind,'final_authorization');
+  assert.equal(records.children.length,1);
+});
+
 test('reconciliation shows progress then requires an explicit continue of the original assignment',async()=>{
   const ui=await setup(),{e,p}=renewalFailure(ui.api),oldHook=ui.api.hook;let resolve;
   ui.api.hook=(path,body)=>{

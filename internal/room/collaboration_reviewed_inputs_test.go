@@ -170,11 +170,34 @@ func checkReviewedInputs(t *testing.T, final bool) {
 	e.CodeReviewObservation.Snapshot.Target.Version.ID = "advanced"
 	check("verify_delivery", 6)
 	read("reverify", "prior verdict", `ready="ready"`, "reusable=[0]")
-	changes := *accepted
-	changes.ID, changes.Decision = "rework", "changes_requested"
-	changes.Checks = nil
-	e.Acceptances = append(e.Acceptances, changes)
-	check("request_changes", 7)
+	if final {
+		// A confirmed pause can invalidate acceptance without changing the PR.
+		// The old verification receipt must not suppress the resumed review.
+		e.AcceptanceEpoch++
+		e.FinalAuthorization = nil
+		e.Phase, e.Paused = "paused", true
+		in.Executions = []collaboration.Execution{e}
+		if err := svc.syncReviewedInputs(h.ctx, in, collaboration.ProjectProgress(in)); err != nil {
+			t.Fatal(err)
+		}
+		if h.list(t).LatestSeq != 6 {
+			t.Fatal("review dispatched during pause")
+		}
+		e.Phase, e.Paused = "awaiting_review", false
+		check("verify_delivery", 7)
+		renewed := *accepted
+		renewed.Checks = append([]collaboration.AcceptanceCheck(nil), renewed.Checks...)
+		renewed.Checks[0].TargetInput = false
+		renewed.ID, renewed.Epoch = "renewed", e.AcceptanceEpoch
+		e.Acceptances = append(e.Acceptances, renewed)
+		check("authorize_final_merge", 7)
+	} else {
+		changes := *accepted
+		changes.ID, changes.Decision = "rework", "changes_requested"
+		changes.Checks = nil
+		e.Acceptances = append(e.Acceptances, changes)
+		check("request_changes", 7)
+	}
 }
 
 // ProjectProgress owns the complete native and local evidence checks. Exercise

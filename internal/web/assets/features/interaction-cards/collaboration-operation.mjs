@@ -5,7 +5,7 @@ import {stageLabel,reasonLabel,taskListSummary,nextLabel,mergeModeLabel,completi
 
 // Cards project original facts; writes recheck identity, object basis and controls.
 // Actions preserve original intent and refresh facts through the existing owners.
-export function createCollaborationOperationCard({env,runtime,scope,actions,timeline=false},initial) {
+export function createCollaborationOperationCard({env,runtime,scope,actions,timeline=false,readOnly=false},initial) {
  const {document,window,request}=env;
  const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
  const element=node('section',undefined,'collaboration-operation-card');
@@ -103,7 +103,7 @@ export function createCollaborationOperationCard({env,runtime,scope,actions,time
   }
   if(platformURL){const a=node('a','打开平台 Review','text-button');a.href=platformURL;a.target='_blank';a.rel='noopener noreferrer';links.append(a);}
   else if(op.kind==='native_approval')details.append(node('p','此评审来源没有可用网页；请查看 Review 详情并沿原平台入口处理。','muted'));
-  if(op.kind!=='native_approval') {
+  if(!readOnly&&op.kind!=='native_approval') {
    const buttons=authorization?node('div',undefined,'platform-connect-actions'):links;
    if(authorization)element.append(buttons);
    const controls=op.kind==='final_authorization'?[[`授权本次协作合入 ${op.target.name}`,'authorize_final'],['暂不授权','defer']]:[[loss?'核对执行权':'核对原操作','reconcile']];
