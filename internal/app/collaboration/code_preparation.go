@@ -156,6 +156,7 @@ func (r *Runner) beginCode(ctx context.Context) error {
 	}
 	if err != nil {
 		r.record.Phase = "claim_unknown"
+		r.record.AcquireFailure = codeFailure("authority_acquire", err)
 		r.record.Error = "code_authority_requires_reconciliation"
 		_ = r.save()
 		r.mu.Unlock()
@@ -733,7 +734,7 @@ func (r *Runner) reconcileCode(ctx context.Context, controlID string) (err error
 		return err
 	}
 	if r.Snapshot().StopRequested {
-		return r.inspectCodeStop(ctx)
+		return r.inspectCodeStop(ctx, false)
 	}
 	r.mu.Lock()
 	ref, start, pending := r.record.Claim, r.record.StartID, r.record.PendingAction
@@ -1027,20 +1028,47 @@ func (r *Runner) recoverCode(ctx context.Context) error {
 	return r.reconcileCode(ctx, "")
 }
 
+// A failed start has no worker or later business operation to resume.
+// Only the original acquire intent can be settled without a private receipt.
+func (e Execution) stoppingAcquire() bool {
+	return e.StopRequested && e.Phase == "stopping" && e.PendingAction == "acquire" &&
+		e.StartID != "" && e.PendingID == e.StartID && e.Claim == "" && e.Authority == nil &&
+		e.CodePreparation == nil && e.HandoffSeq == 0 && e.Turn == 0 && e.Delivery == nil
+}
+
 // Recovery of an existing stop remains read-only: no release, reacquire or
 // model turn. The original Stop owner performs any remaining transition.
-func (r *Runner) inspectCodeStop(ctx context.Context) error {
+func (r *Runner) inspectCodeStop(ctx context.Context, automatic bool) error {
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.record.StopRequested || !r.record.LocalSettled || r.record.publicationPending() || r.record.reviewPending() || r.record.codeTransitionPending() || r.record.unresolvedMerge() != nil {
+	if automatic && (!r.record.stoppingAcquire() || r.record.ControlPending != "" || r.externallyPaused.Load()) {
+		return nil
+	}
+	if r.record.stoppingAcquire() && !r.record.LocalSettled {
+		// Older stops could lose the local receipt when inspection failed.
+		r.mu.Unlock()
+		err := r.host.Settle(ctx)
+		if err == nil {
+			err = r.closeWork(ctx, true)
+		}
+		r.mu.Lock()
+		if err != nil {
+			return err
+		}
+		r.record.LocalSettled = true
+		if err := r.save(); err != nil {
+			return err
+		}
+	}
+	if !r.record.StopRequested || !r.record.LocalSettled || r.record.pendingCommit() || r.record.publicationPending() || r.record.reviewPending() || r.record.codeTransitionPending() || r.record.unresolvedMerge() != nil {
 		return taskapi.ErrOutcomeUnknown
 	}
 	if r.record.Claim == "" && r.record.PendingID == "" {
 		return nil
 	}
-	return r.settleCodeStopAuthority(ctx)
+	return r.settleCodeStopAuthority(ctx, true)
 }
 func (r *Runner) stopCode(ctx context.Context, closing bool, ids ...string) error {
 	r.controlMu.Lock()
@@ -1127,7 +1155,12 @@ func (r *Runner) stopCode(ctx context.Context, closing bool, ids ...string) erro
 	// cannot reopen this execution. Inspect the original authority without
 	// replaying an acquire, heartbeat or uncertain release.
 	if r.record.Claim != "" || r.record.PendingID != "" {
-		if err := r.settleCodeStopAuthority(ctx); err != nil {
+		if r.record.stoppingAcquire() {
+			if err := r.save(); err != nil {
+				return err
+			}
+		}
+		if err := r.settleCodeStopAuthority(ctx, false); err != nil {
 			return err
 		}
 		if r.record.Phase == "released" {
@@ -1167,7 +1200,7 @@ func (r *Runner) stopCode(ctx context.Context, closing bool, ids ...string) erro
 // Called with mu and controlMu held, after physical settlement and inspection
 // of outstanding code writes. Ended is responsibility settlement, not success
 // of a release request or task completion.
-func (r *Runner) settleCodeStopAuthority(ctx context.Context) error {
+func (r *Runner) settleCodeStopAuthority(ctx context.Context, inspectOnly bool) error {
 	pending := r.record.PendingAction
 	if pending != "" && pending != "acquire" && pending != "maintain" && pending != "release_responsibility" || r.record.PendingID != "" && pending == "" {
 		return taskapi.ErrOutcomeUnknown
@@ -1178,7 +1211,14 @@ func (r *Runner) settleCodeStopAuthority(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if o.Task != r.assignment.Task || o.ClaimRef == "" || r.record.Claim != "" && o.ClaimRef != r.record.Claim || !freshCode(o.ObservedAt) {
+	if o.ClaimRef == "" {
+		if !r.record.stoppingAcquire() || o.Responsibility != taskapi.ResponsibilityEnded ||
+			o.Fact == nil || o.Fact.Ref != r.assignment.Task || o.Fact.Claimed || o.Fact.Handoff != nil ||
+			o.Fact.AwaitingIndependentReview || len(o.Allowed) != 0 || !time.Now().Before(o.ValidUntil) {
+			return taskapi.ErrOutcomeUnknown
+		}
+	}
+	if o.Task != r.assignment.Task || r.record.Claim != "" && o.ClaimRef != r.record.Claim || !freshCode(o.ObservedAt) {
 		return taskapi.ErrOutcomeUnknown
 	}
 	if o.Responsibility == taskapi.ResponsibilityEnded {
@@ -1186,7 +1226,15 @@ func (r *Runner) settleCodeStopAuthority(ctx context.Context) error {
 		r.record.Claim = o.ClaimRef
 		r.record.PendingID, r.record.PendingAction = "", ""
 		r.record.Phase, r.record.Error = "released", ""
+		if pending == "acquire" {
+			r.record.RecoveryFailure = nil
+		}
 		return r.save()
+	}
+	// A read-only check must not enable heartbeats for a recovered grant.
+	// The Stop owner can use the exact receipt to release it.
+	if inspectOnly && pending == "acquire" {
+		return taskapi.ErrOutcomeUnknown
 	}
 	// An uncertain release must never be issued a second time. A held grant
 	// does not establish that the original request was not applied.

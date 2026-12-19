@@ -63,6 +63,9 @@ func (e Execution) InitialCodeSubmission() bool {
 
 // CodeStage labels service timings only. It never admits an action.
 func (e Execution) CodeStage() string {
+	if e.stoppingAcquire() {
+		return "inspect_acquire"
+	}
 	if e.publicationCheckIndex() >= 0 {
 		return "inspect_publication"
 	}
@@ -120,6 +123,9 @@ func (r *Runner) CodeStepBudget(e Execution) CodeBudget {
 	short := CodeBudget{Limit: codeRefreshLimit}
 	long := CodeBudget{Limit: codeLongLimit, Minimum: codeLongMinimum}
 	handoff := CodeBudget{Limit: codeHandoffLimit, Minimum: codeHandoffMinimum}
+	if r.definition.CodePolicy != nil && !r.externallyPaused.Load() && e.ControlPending == "" && e.stoppingAcquire() {
+		return handoff
+	}
 	if r.definition.CodePolicy == nil || r.externallyPaused.Load() || e.Paused || e.ControlPending != "" || e.StopRequested || e.CodingEnded() || e.Delivery == nil && !e.HasActiveDeliverySubmission() {
 		return CodeBudget{}
 	}
@@ -194,6 +200,14 @@ func (r *Runner) AdvanceCode(ctx context.Context) error {
 	ctx, cancelStep := context.WithTimeout(ctx, limit)
 	defer cancelStep()
 
+	if e.stoppingAcquire() {
+		if r.host.CheckRecovery != nil {
+			if err := r.host.CheckRecovery(ctx); err != nil {
+				return err
+			}
+		}
+		return r.inspectCodeStop(ctx, true)
+	}
 	automatic := automaticTask(r.definition, e)
 	attention := func() error {
 		if e.Delivery != nil && e.TechnicalID == "" && r.host.Attention != nil && (automatic || e.RecoveryFailure != nil || e.SavedCodeNext() != nil || e.reviewHandedOff()) {

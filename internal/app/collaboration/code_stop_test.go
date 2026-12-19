@@ -186,3 +186,71 @@ func TestCodeStopRecoversLostReleaseAfterRestart(t *testing.T) {
 		t.Fatal("restart replayed original release or business")
 	}
 }
+
+type lostAcquireAuthority struct{ *stopAuthority }
+
+func (a lostAcquireAuthority) Acquire(context.Context, taskapi.AcquireRequest) (taskapi.AuthorityObservation, error) {
+	a.acquired.Add(1)
+	return taskapi.AuthorityObservation{}, errors.Join(taskapi.ErrOutcomeUnknown, context.DeadlineExceeded)
+}
+
+func TestCodeStopLostAcquire(t *testing.T) {
+	h := preparationFixture(t)
+	a := lostAcquireAuthority{&stopAuthority{preparationAuthority: h.a}}
+	h.r.host.Code.Authority = a
+	a.inspect = func(o taskapi.AuthorityObservation) (taskapi.AuthorityObservation, error) {
+		switch a.reads.Load() {
+		case 1:
+			return o, taskapi.ErrUnavailable
+		case 3:
+			return o, nil // A late private grant must not start maintenance.
+		}
+		o.ClaimRef, o.Responsibility, o.Allowed = "", taskapi.ResponsibilityEnded, nil
+		o.Fact = &taskapi.Task{Ref: o.Task, State: taskapi.Open, Claimed: a.reads.Load() == 2}
+		return o, nil
+	}
+	ctx := t.Context()
+	if err := h.r.Begin(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if err := h.r.Close(ctx); !errors.Is(err, taskapi.ErrUnavailable) {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(h.journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved Execution
+	if err := json.Unmarshal(b, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if !saved.stoppingAcquire() || !saved.LocalSettled || saved.AcquireFailure == nil || saved.AcquireFailure.Stage != "authority_acquire" || saved.AcquireFailure.Reason != "timeout" {
+		t.Fatal(saved.View())
+	}
+	if err := h.r.AdvanceCode(ctx); !errors.Is(err, taskapi.ErrOutcomeUnknown) || h.r.Snapshot().CanArchive() {
+		t.Fatal("conflicting fact retired", err)
+	}
+	if err := h.r.AdvanceCode(ctx); !errors.Is(err, taskapi.ErrOutcomeUnknown) || !h.r.Snapshot().stoppingAcquire() || h.r.maintenanceReady.Load() {
+		t.Fatal("inspection enabled grant", err)
+	}
+	if err := h.r.AdvanceCode(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e := h.r.Snapshot()
+	if !e.CanArchive() || e.BusinessCompleted() || e.Claim != "" || e.PendingID != "" || e.PendingAction != "" || e.View().AcquireFailure.Reason != "timeout" || h.r.CodeStepBudget(e).Limit != 0 {
+		t.Fatal(e.View())
+	}
+	crashMergeRunner(h.r)
+	// Reopen a pre-fix stopping snapshot without a saved local receipt.
+	saved.LocalSettled, saved.AcquireFailure = false, nil
+	settled := false
+	host := h.r.host
+	host.Settle = func(context.Context) error { settled = true; return nil }
+	h.r, err = newRunner(h.r.definition, saved, h.f, nil, nil, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.r.Recover(ctx); err != nil || !settled || !h.r.Snapshot().CanArchive() || a.acquired.Load() != 1 || a.releases.Load() != 0 || a.reads.Load() != 5 || h.started.Load() != 0 || h.g.writes.Load() != 0 {
+		t.Fatal("restart did not settle read-only", err, h.r.Snapshot().View())
+	}
+}

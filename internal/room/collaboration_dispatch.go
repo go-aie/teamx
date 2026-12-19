@@ -335,7 +335,10 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 		for _, e := range runs {
 			if e.Assignment.Task == task.Ref {
 				// A source failure before Begin has no observation to compare.
-				rejected = e.Phase == "rejected" && (e.ObservedAt.IsZero() || !task.UpdatedAt.After(e.ObservedAt)) && time.Since(e.UpdatedAt) < time.Minute
+				// A failed acquisition settled by inspection also needs a
+				// cooldown before a new reservation under fresh ready facts.
+				rejected = time.Since(e.UpdatedAt) < time.Minute && (e.Phase == "released" && e.AcquireFailure != nil ||
+					e.Phase == "rejected" && (e.ObservedAt.IsZero() || !task.UpdatedAt.After(e.ObservedAt)))
 			}
 		}
 		if rejected {

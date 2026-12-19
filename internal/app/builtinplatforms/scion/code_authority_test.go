@@ -462,3 +462,33 @@ func TestRetainedClaimAbsentEnterReview(t *testing.T) {
 		t.Fatal("unexpected native mutation")
 	}
 }
+
+func TestRetainedClaimMissingAcquireReceipt(t *testing.T) {
+	f := codeAuthorityTest(t)
+	q := taskapi.InspectRequest{Task: f.q.Task, AcquireRequestID: "lost-start"}
+	if _, err := f.a.Observe(t.Context(), q); !errors.Is(err, taskapi.ErrOutcomeUnknown) {
+		t.Fatal("live claim without original receipt", err)
+	}
+	f.issue.Claim = nil
+	f.inspectError = context.DeadlineExceeded
+	if _, err := f.a.Observe(t.Context(), q); err == nil {
+		t.Fatal("failed read proved absence")
+	}
+	f.inspectError = nil
+	o, err := f.a.Observe(t.Context(), q)
+	if err != nil || o.Responsibility != taskapi.ResponsibilityEnded || o.ClaimRef != "" || len(o.Allowed) != 0 || o.Fact == nil || o.Fact.Ref != q.Task || o.Fact.Claimed || f.writes != 0 || f.renews != 0 {
+		t.Fatal(o, err)
+	}
+	reads := f.issueReads
+	q.ClaimRef = "lost-start"
+	if _, err := f.a.Observe(t.Context(), q); err == nil {
+		t.Fatal("missing known lease treated as lost acquire response")
+	}
+	q.ClaimRef = ""
+	if err := f.store.Save(t.Context(), "lost-start", []byte("corrupt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.a.Observe(t.Context(), q); err == nil || f.issueReads != reads {
+		t.Fatal("invalid receipt bypassed", err)
+	}
+}

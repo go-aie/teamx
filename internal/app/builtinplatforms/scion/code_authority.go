@@ -94,11 +94,36 @@ func (a *retainedClaimAuthority) Acquire(ctx context.Context, q taskapi.AcquireR
 	if err := a.save(ctx, got.ClaimRef, v); err != nil {
 		return taskapi.AuthorityObservation{}, err
 	}
-	return a.Observe(ctx, taskapi.InspectRequest{Task: q.Task, ClaimRef: got.ClaimRef})
+	o, err := a.Observe(ctx, taskapi.InspectRequest{Task: q.Task, ClaimRef: got.ClaimRef})
+	if err != nil {
+		return o, codeExecutionFailure("authority_acquire_observe", err)
+	}
+	return o, nil
 }
 func (a *retainedClaimAuthority) Observe(ctx context.Context, q taskapi.InspectRequest) (taskapi.AuthorityObservation, error) {
-	if q.ClaimRef == "" {
-		q.ClaimRef = taskapi.ClaimRef(q.AcquireRequestID)
+	if q.ClaimRef == "" && q.AcquireRequestID != "" {
+		ref := taskapi.ClaimRef(q.AcquireRequestID)
+		if _, err := a.claims.store.Load(ctx, ref); errors.Is(err, os.ErrNotExist) {
+			// Without the receipt we can prove absence, never identify a holder
+			// by account or agent label. Do not invent a private reference.
+			n, err := a.claims.facts.number(q.Task)
+			if err != nil {
+				return taskapi.AuthorityObservation{}, err
+			}
+			got, err := a.claims.facts.native.Inspect(ctx, n, nil)
+			if err != nil {
+				return taskapi.AuthorityObservation{}, taskError(err)
+			}
+			fact := a.claims.facts.fact(got.Issue)
+			if fact.Claimed || fact.Handoff != nil || fact.AwaitingIndependentReview {
+				return taskapi.AuthorityObservation{}, taskapi.ErrOutcomeUnknown
+			}
+			now := time.Now().UTC()
+			return taskapi.AuthorityObservation{Task: q.Task, Fact: &fact, Responsibility: taskapi.ResponsibilityEnded, ObservedAt: now, ValidUntil: now.Add(10 * time.Second)}, nil
+		} else if err != nil {
+			return taskapi.AuthorityObservation{}, taskapi.ErrUnavailable
+		}
+		q.ClaimRef = ref
 	}
 	v, err := a.load(ctx, q.Task, q.ClaimRef)
 	if err != nil {

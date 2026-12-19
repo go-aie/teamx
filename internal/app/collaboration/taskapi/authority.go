@@ -13,6 +13,8 @@ import (
 // by adding this interface.
 type Authority interface {
 	Acquire(context.Context, AcquireRequest) (AuthorityObservation, error)
+	// Without a private receipt, Observe may prove only ended responsibility
+	// with a fresh, unclaimed task fact and no handoff. Keep ClaimRef empty.
 	Observe(context.Context, InspectRequest) (AuthorityObservation, error)
 	// A lost maintenance response may be reconciled by Observe of this same
 	// private responsibility after the original Call settles. A live matching
