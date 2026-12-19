@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -27,7 +29,8 @@ func TestDeviceCheckAndUpload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	turn := deviceTurn{base: snapshot.Files, dir: root, send: func(_ context.Context, e link.Event) (link.Reply, error) {
+	var lines bytes.Buffer
+	turn := deviceTurn{progress: progress{emit: func(s string) { lines.WriteString(s + "\n") }}.begin("original"), base: snapshot.Files, dir: root, send: func(_ context.Context, e link.Event) (link.Reply, error) {
 		events = append(events, e)
 		return link.Reply{Revision: 42}, nil
 	}}
@@ -39,6 +42,9 @@ func TestDeviceCheckAndUpload(t *testing.T) {
 	}
 	if _, err := turn.cli(t.Context(), []string{"submit_delivery", "--id", "original"}, "{}", nil); err != nil || len(events) != 3 || events[1].Kind != "upload" || events[2].Kind != "cli" || string(events[1].Delta.Put["file"].Data) != "after" {
 		t.Fatal("upload not bound", err)
+	}
+	if !strings.Contains(lines.String(), "已提交交付物，涉及 1 个文件") || strings.Count(lines.String(), "\n") != 3 || strings.Contains(lines.String(), "检查通过") || strings.Contains(lines.String(), "original") {
+		t.Fatal(lines.String())
 	}
 }
 func TestRecoverOnlyJoinedTurn(t *testing.T) {
@@ -222,5 +228,58 @@ func TestActivityReporting(t *testing.T) {
 		if capped := link.FinishActivity(final, true); !capped.EventsTruncated || len(capped.Events) != link.MaxActivityEvents || capped.Events[0].Seq != 5 {
 			t.Fatal("activity retention failed")
 		}
+	})
+}
+
+func TestTerminalProgress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var lines bytes.Buffer
+		display, flush := terminalProgress(&lines, false)
+		ctx, cancel := context.WithCancel(t.Context())
+		a, b := display.begin("private-one"), display.begin("private-two")
+		go a.remind(ctx)
+		go b.remind(ctx)
+		time.Sleep(time.Minute)
+		b.line("执行检查", false)
+		time.Sleep(90 * time.Second)
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		a.end(context.Canceled)
+		b.end(nil)
+		display.receipt(link.Turn{ID: b.id}, true)
+		display.receipt(link.Turn{ID: a.id, Reconcile: true}, true)
+		flush()
+		text := lines.String()
+		first, second := link.Fingerprint(a.id)[:6], link.Fingerprint(b.id)[:6]
+		if strings.Count(text, first) != 3 || !strings.Contains(text, "已收到补传的回执") || strings.Count(text, second) != 2 || strings.Count(text, "仍在执行") != 1 || !strings.Contains(text, "已取消") || strings.Contains(text, "private") {
+			t.Fatal(text)
+		}
+	})
+	var lines bytes.Buffer
+	display, flush := terminalProgress(&lines, true)
+	a := display.begin("private")
+	a.line("执行检查", false)
+	a.end(nil)
+	display.receipt(link.Turn{ID: a.id}, true)
+	a.end(errors.Join(link.ErrSnapshotDownload, errors.New("private")))
+	display.receipt(link.Turn{ID: a.id}, false)
+	flush()
+	text := lines.String()
+	if strings.Count(text, "\n") != 2 || !strings.Contains(text, "源码下载失败") || !strings.Contains(text, "未获服务端确认") || strings.Contains(text, "private") {
+		t.Fatal(text)
+	}
+}
+
+func TestSlowTerminalDoesNotBlockWorker(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reader, writer := io.Pipe()
+		defer reader.Close()
+		defer writer.Close()
+		display, flush := terminalProgress(writer, false)
+		for range 512 {
+			display.print("", "执行检查", false)
+		}
+		flush()
 	})
 }

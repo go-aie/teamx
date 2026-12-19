@@ -105,6 +105,8 @@ type State struct {
 func Fingerprint(key string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(key))) }
 
 type Connector struct {
+	OnConnection         func(online bool)
+	OnReceipt            func(Turn, bool)
 	Execute              Executor
 	Recover              func(string, string) (agent.TurnResult, error)
 	Client               *http.Client
@@ -233,6 +235,13 @@ func (c *Connector) reconcile(ctx context.Context, notifications changeWaiter) e
 	delay := time.Second
 	deadline := time.Now().Add(3 * time.Minute)
 	action := "connect"
+	var online, reported bool
+	connection := func(ok bool) {
+		if c.OnConnection != nil && (!reported || online != ok) {
+			c.OnConnection(ok)
+			online, reported = ok, true
+		}
+	}
 	active := make(activeJobs)
 	defer active.stop()
 	var receipt Request
@@ -257,6 +266,7 @@ func (c *Connector) reconcile(ctx context.Context, notifications changeWaiter) e
 				}
 			}
 			if err == nil {
+				connection(true)
 				if err = active.update(ctx, c, s.Turns); err != nil {
 					return err
 				}
@@ -266,6 +276,9 @@ func (c *Connector) reconcile(ctx context.Context, notifications changeWaiter) e
 					continue
 				}
 			}
+		}
+		if err == errRetry && ctx.Err() == nil {
+			connection(false)
 		}
 		if err != errRetry && !(err == errPending && time.Now().Before(deadline)) {
 			return err

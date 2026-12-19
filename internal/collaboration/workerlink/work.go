@@ -122,6 +122,11 @@ func (c *Connector) send(ctx context.Context, e Event) (Reply, error) {
 	return v, nil
 }
 func (c *Connector) runJob(ctx context.Context, t Turn) {
+	receipt := func(v Reply, err error) {
+		if c.OnReceipt != nil {
+			c.OnReceipt(t, err == nil && v.Failure == "")
+		}
+	}
 	if t.Reconcile {
 		result, err := c.Recover(t.ID, t.Assignment)
 		if errors.Is(err, ErrUnsettled) {
@@ -131,7 +136,7 @@ func (c *Connector) runJob(ctx context.Context, t Turn) {
 		if err != nil {
 			finish.Failure = TurnFailure(err)
 		}
-		_, _ = c.send(ctx, finish)
+		receipt(c.send(ctx, finish))
 		return
 	}
 	id := t.ID
@@ -168,7 +173,7 @@ func (c *Connector) runJob(ctx context.Context, t Turn) {
 	// Cancellation stops execution, but the device still owes a join receipt.
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
-	_, _ = send(finish, e)
+	receipt(send(finish, e))
 }
 
 type activeJob struct {

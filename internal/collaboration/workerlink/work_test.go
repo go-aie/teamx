@@ -94,6 +94,8 @@ func TestSourceRetry(t *testing.T) {
 					job.SourceDigest = Fingerprint("other")
 				}
 				attempts, finished := 0, 0
+				lostFinish := tc.name == "recover"
+				rejectedFinish := tc.name == "revoked"
 				var id string
 				c := Connector{Origin: "https://example.org", Client: &http.Client{Transport: sourceTransport(func(req *http.Request) (*http.Response, error) {
 					defer req.Body.Close()
@@ -143,6 +145,14 @@ func TestSourceRetry(t *testing.T) {
 						if (e.Failure != "") != tc.failure {
 							t.Errorf("unexpected finish: %q", e.Failure)
 						}
+						if lostFinish && finished == 1 {
+							w.WriteHeader(http.StatusServiceUnavailable)
+							break
+						}
+						if rejectedFinish {
+							w.WriteHeader(http.StatusUnauthorized)
+							break
+						}
 						json.NewEncoder(w).Encode(Reply{})
 					default:
 						t.Fatal(e.Kind)
@@ -156,11 +166,46 @@ func TestSourceRetry(t *testing.T) {
 					}})
 					return agent.TurnResult{}, err
 				}
+				receipts := 0
+				c.OnReceipt = func(turn Turn, confirmed bool) {
+					receipts++
+					if turn.ID != job.ID || confirmed == rejectedFinish {
+						t.Fatal(turn, confirmed)
+					}
+				}
 				c.runJob(ctx, Turn{ID: job.ID})
-				if attempts != tc.want || finished != 1 {
-					t.Fatal(attempts, finished)
+				wantFinish := 1
+				if lostFinish {
+					wantFinish++
+				}
+				if attempts != tc.want || finished != wantFinish || receipts != 1 {
+					t.Fatal(attempts, finished, receipts)
 				}
 			})
 		})
 	}
+}
+
+func TestConnectionTransitions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var states []bool
+		calls := 0
+		c := Connector{Origin: "https://example.org", OnConnection: func(online bool) { states = append(states, online) }, Client: &http.Client{Transport: sourceTransport(func(req *http.Request) (*http.Response, error) {
+			defer req.Body.Close()
+			calls++
+			w := httptest.NewRecorder()
+			switch calls {
+			case 3, 4:
+				w.WriteHeader(http.StatusServiceUnavailable)
+			case 7:
+				w.WriteHeader(http.StatusUnauthorized)
+			default:
+				json.NewEncoder(w).Encode(State{Revision: "1", Recorded: true})
+			}
+			return w.Result(), nil
+		})}}
+		if err := c.Run(t.Context()); !errors.Is(err, ErrAuthorization) || len(states) != 3 || !states[0] || states[1] || !states[2] {
+			t.Fatal(states, err)
+		}
+	})
 }

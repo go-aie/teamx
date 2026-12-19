@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+
 	"net/http"
 	"os"
 	"os/signal"
@@ -85,7 +86,7 @@ func run(ctx context.Context, args []string) error {
 		args = []string{"connect", "https://host", "-h"}
 	}
 	if len(args) < 2 || args[0] != "connect" {
-		return errors.New("usage: teamx-worker version | doctor [--full] | connect ORIGIN [--pair ID] [-h]")
+		return errors.New("usage: teamx-worker version | doctor [--full] | connect ORIGIN [--pair ID] [--quiet] [-h]")
 	}
 	origin := args[1]
 	if !workerlink.ValidOrigin(origin) {
@@ -97,6 +98,7 @@ func run(ctx context.Context, args []string) error {
 		fmt.Fprintln(flags.Output(), "teamx-worker version | doctor [--full] | connect ORIGIN [options]\ndoctor 和 connect 预检不调用模型。doctor --full 会调用模型并验证线程恢复，消耗模型额度。\n使用 TeamX 主服务地址，例如 https://teamx.example.com 或同机 http://127.0.0.1:8088。个人版开启局域网访问后，可在可信网络使用面板列出的私有 IP 和端口（HTTP 明文）。\n首次连接或解除绑定后重新配对时，在「设置 → 协作」添加设备，复制带 --pair 的命令。将终端显示的配对码填回原网页并确认绑定。重连时沿用原服务地址和私有目录，无需 --pair。")
 		flags.PrintDefaults()
 	}
+	quiet := flags.Bool("quiet", false, "隐藏日常连接和任务进度，保留必要提示与异常")
 	pairID := flags.String("pair", "", "网页生成的申请标识，用于首次绑定或解绑后重新配对")
 	limit := flags.Int("max-workers", 4, "设备跨所有 Room 的 Codex 并发上限（1–31，旧白名单模式默认 1）")
 	dir := flags.String("state", "", "private device directory (default ~/.teamx-worker/<server fingerprint>)")
@@ -156,6 +158,8 @@ func run(ctx context.Context, args []string) error {
 	if e := workerlink.PrivateDirectory(*dir); e != nil {
 		return e
 	}
+	display, flush := terminalProgress(os.Stderr, *quiet)
+	defer flush()
 	var checked atomic.Pointer[codex.CheckedRuntime]
 	var loginChanged func() bool
 	c := workerlink.Connector{Origin: origin, Session: rand.Text(),
@@ -199,7 +203,9 @@ func run(ctx context.Context, args []string) error {
 			default:
 				r.Model = codex.Model
 			}
-			fmt.Printf("inspection version=%q model=%q failure=%q\n", r.Version, r.Model, r.Failure)
+			if !*quiet || r.Failure != "" {
+				fmt.Printf("inspection version=%q model=%q failure=%q\n", r.Version, r.Model, r.Failure)
+			}
 			return r
 		}}
 	var root string
@@ -234,11 +240,32 @@ func run(ctx context.Context, args []string) error {
 		if err := workerlink.PrivateDirectory(root); err != nil {
 			return err
 		}
-		c.Execute = executor(root, &checked)
-		c.Recover = func(id, assignment string) (agent.TurnResult, error) { return recoverTurn(root, id, assignment) }
+		c.Execute = executor(root, &checked, display)
+		c.OnReceipt = display.receipt
+		c.Recover = func(id, assignment string) (agent.TurnResult, error) {
+			r, err := recoverTurn(root, id, assignment)
+			if errors.Is(err, workerlink.ErrUnsettled) {
+				display.print(id, "未找到可补传的完整回执，本轮结果待核对", true)
+			}
+			return r, err
+		}
+	}
+	var retrying bool
+	c.OnConnection = func(online bool) {
+		switch {
+		case !online:
+			display.print("", "暂时无法连接服务，正在自动重连", true)
+		case retrying:
+			display.print("", "连接已恢复", true)
+		default:
+			display.print("", "已连接 TeamX", false)
+		}
+		retrying = !online
 	}
 	if interactive {
-		fmt.Printf("正在连接服务，设备并发上限为 %d。临时断线会自动重连，请保持终端运行。\n", *limit)
+		if !*quiet {
+			fmt.Printf("正在连接服务，设备并发上限为 %d。临时断线会自动重连，请保持终端运行。\n", *limit)
+		}
 		err := c.Run(ctx)
 		if errors.Is(err, workerlink.ErrAuthorization) {
 			// A definitive refusal must still end the session if the diagnostic fails.

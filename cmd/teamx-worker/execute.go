@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/builtin/agents/codex"
@@ -17,9 +18,10 @@ import (
 )
 
 type deviceTurn struct {
-	base link.Manifest
-	dir  string
-	send link.Send
+	progress *turnProgress
+	base     link.Manifest
+	dir      string
+	send     link.Send
 }
 
 func (t deviceTurn) call(ctx context.Context, e link.Event) (link.Reply, error) {
@@ -29,7 +31,7 @@ func (t deviceTurn) call(ctx context.Context, e link.Event) (link.Reply, error) 
 	}
 	return v, err
 }
-func (t deviceTurn) cli(ctx context.Context, args []string, input string, check codex.Check) (string, error) {
+func (t deviceTurn) cli(ctx context.Context, args []string, input string, check codex.Check) (output string, err error) {
 	if len(args) == 0 || len(args) > 128 || len(input) > 128<<10 {
 		return "", link.ErrProtocol
 	}
@@ -42,19 +44,38 @@ func (t deviceTurn) cli(ctx context.Context, args []string, input string, check 
 		v, e := t.call(ctx, event)
 		return v.Output, e
 	}
+	submitting := args[0] == "submit_delivery"
+	checking := args[0] == "status" && len(args) > 1 && args[1] == "--check"
+	var changedFiles int
+	if submitting || checking {
+		start := time.Now()
+		defer func() {
+			switch {
+			case submitting && err != nil:
+				t.progress.line("交付未获确认", true)
+			case submitting:
+				t.progress.line(fmt.Sprintf("已提交交付物，涉及 %d 个文件", changedFiles), false)
+			case err != nil || event.Exit != 0:
+				t.progress.line("检查未通过或结果未获确认", true)
+			default:
+				t.progress.line(fmt.Sprintf("检查通过，耗时 %s", time.Since(start).Round(time.Millisecond)), false)
+			}
+		}()
+	}
 	tree, err := link.Scan(t.dir, false)
 	if err != nil {
 		return "", err
 	}
-	if args[0] == "submit_delivery" {
+	if submitting {
 		delta, err := t.base.Diff(tree)
 		if err != nil {
 			return "", err
 		}
+		changedFiles = len(delta.Put) + len(delta.Remove)
 		if _, err = t.call(ctx, link.Event{Kind: "upload", Delta: &delta}); err != nil {
 			return "", err
 		}
-	} else if len(args) > 1 && args[1] == "--check" {
+	} else if checking {
 		if len(args) < 4 || args[2] != "--" {
 			return "", errors.New("use status --check -- COMMAND [ARGS...]")
 		}
@@ -63,6 +84,7 @@ func (t deviceTurn) cli(ctx context.Context, args []string, input string, check 
 		if e != nil {
 			return "", e
 		}
+		t.progress.line("执行检查", false)
 		event.Output, event.Exit, e = check(args[3:])
 		if e != nil {
 			return "", e
@@ -125,8 +147,10 @@ func recoverTurn(root, id, assignment string) (agent.TurnResult, error) {
 	}
 	return r.outcome()
 }
-func executor(root string, current *atomic.Pointer[codex.CheckedRuntime]) link.Executor {
+func executor(root string, current *atomic.Pointer[codex.CheckedRuntime], display progress) link.Executor {
 	return func(ctx context.Context, j link.Job, send link.Send) (result agent.TurnResult, err error) {
+		progress := display.begin(j.ID)
+		defer func() { progress.end(err) }()
 		checked := current.Load()
 		if checked == nil {
 			return result, codex.ErrRuntime
@@ -158,6 +182,7 @@ func executor(root string, current *atomic.Pointer[codex.CheckedRuntime]) link.E
 			if old.Request != current.Request {
 				return result, link.ErrProtocol
 			}
+			progress.line("复用已保存的本轮回执", false)
 			return old.outcome()
 		}
 		if old.Operation != "" && !old.Done {
@@ -181,7 +206,14 @@ func executor(root string, current *atomic.Pointer[codex.CheckedRuntime]) link.E
 				}
 			}
 		}()
-		t := deviceTurn{dir: filepath.Join(dir, "workspace"), send: send}
+		progress.line("收到任务，准备工作区", false)
+		if !display.quiet {
+			watching, cancel := context.WithCancel(ctx)
+			done := make(chan struct{})
+			go func() { defer close(done); progress.remind(watching) }()
+			defer func() { cancel(); <-done }()
+		}
+		t := deviceTurn{progress: progress, dir: filepath.Join(dir, "workspace"), send: send}
 		if e = t.prepare(ctx, j, writer); e != nil {
 			return result, errors.Join(e, link.ErrWorkspacePreparation)
 		}
@@ -190,6 +222,11 @@ func executor(root string, current *atomic.Pointer[codex.CheckedRuntime]) link.E
 		info, e := os.Lstat(l.StateDir)
 		if e != nil && (!errors.Is(e, os.ErrNotExist) || j.Resume) || e == nil && !info.IsDir() {
 			return result, link.ErrSource
+		}
+		if e == nil {
+			progress.line("恢复 Codex 会话", false)
+		} else {
+			progress.line("启动 Codex", false)
 		}
 		c, e := f.Open(ctx, l, e == nil)
 		if c != nil {
