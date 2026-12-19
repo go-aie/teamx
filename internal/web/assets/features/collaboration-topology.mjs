@@ -6,6 +6,14 @@ export function createTopology({document,window,onSelect,onOpenWorker,nodeID}) {
  let host,signature='',graph,layout,viewport,canvas,status,zoom=1,position={left:0,top:0},selected='',structureSignature='',headingTitle;
  let assignments=[],members=[],connected=false,filterContext={};
  let hovered='',focused='';
+ // CSS reserves the same three rows for every status. Measure one card without
+ // canvas zoom so a font change moves cards and their edges together.
+ const cardSize=window.ResizeObserver&&new window.ResizeObserver(([entry])=>{
+  const card=entry.target;
+  if(!canvas?.contains(card)||!card.offsetHeight||card.offsetHeight===layout.nodes[0].height)return;
+  layout=layoutGraph(graph,{height:card.offsetHeight,gapY:32});
+  draw();apply();
+ });
  const pointers=new Map();let gesture,moved=false,deferred;
  const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
  function remember(){if(viewport?.getClientRects().length)position={left:viewport.scrollLeft,top:viewport.scrollTop};}
@@ -46,7 +54,7 @@ export function createTopology({document,window,onSelect,onOpenWorker,nodeID}) {
     b.addEventListener('keydown',()=>{moved=false;});open.addEventListener('click',e=>{if(moved){e.preventDefault();return;}selected=b.dataset.taskKey;remember();onSelect(b.taskRef);});content.append(b);
    }
    b.taskRef=n.task.ref;b.dataset.stage=n.progress?.stage||'unknown';b.dataset.dimmed=String(!matchesFilter(n.progress,host.dataset.filter,filterContext));b.dataset.selected=String(selected===n.key);b.dataset.tone=taskVisual(n.progress).tone;
-   b.style.cssText=`left:${n.x}px;top:${n.y}px;width:${n.width}px;height:${n.height}px`;
+   b.style.cssText=`left:${n.x}px;top:${n.y}px;width:${n.width}px`;
    const {open,name,meta,notes}=b.card;
    open.setAttribute('aria-pressed',String(selected===n.key));
    const fullTitle=`#${n.task.ref.native_id}\u00a0${n.task.title||`任务 #${n.task.ref.native_id}`}`;name.textContent=fullTitle;name.title=fullTitle;
@@ -93,6 +101,7 @@ export function createTopology({document,window,onSelect,onOpenWorker,nodeID}) {
    headingTitle.textContent=graph.root?.title||'任务依赖';
    draw();apply();return;
   }
+  cardSize?.disconnect();
   structureSignature=nextStructure;pointers.clear();gesture={};graph=nextGraph;layout=layoutGraph(graph,{height:108,gapY:32});host.replaceChildren();canvas=null;
 
   const heading=el('div',undefined,'collaboration-graph-heading'),title=el('h3',graph.root?.title||'任务依赖');
@@ -107,6 +116,8 @@ export function createTopology({document,window,onSelect,onOpenWorker,nodeID}) {
   const workspace=el('div',undefined,'collaboration-graph-workspace');host.append(workspace);
   viewport=el('div',undefined,'collaboration-graph-viewport');viewport.id='collaboration-graph-viewport';viewport.tabIndex=0;viewport.setAttribute('aria-label','任务依赖画布，可滚动、拖动或用方向键平移；按 Tab 访问任务');
   canvas=el('div',undefined,'collaboration-graph-canvas');viewport.append(canvas);workspace.append(viewport,controls);draw();apply();
+  const first=canvas.querySelector('.collaboration-graph-node');
+  if(first)cardSize?.observe(first);
   workspace.addEventListener('pointerdown',e=>{if(!zoomMenu.contains(e.target))zoomMenu.open=false;if(!help.contains(e.target))help.open=false;});
   heading.addEventListener('keydown',e=>{if(e.key==='Escape'&&help.open){e.preventDefault();e.stopPropagation();help.open=false;helpSummary.focus();}});
   controls.addEventListener('keydown',e=>{if(e.key==='Escape'&&zoomMenu.open){e.preventDefault();e.stopPropagation();zoomMenu.open=false;zoomSummary.focus();}});
@@ -123,5 +134,5 @@ export function createTopology({document,window,onSelect,onOpenWorker,nodeID}) {
   viewport.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId))return;pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pointers.size===2&&gesture.distance){const [a,b]=[...pointers.values()];scale(gesture.zoom*Math.hypot(a.x-b.x,a.y-b.y)/gesture.distance);moved=true;}else if(pointers.size===1&&gesture.x!==undefined){const dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;if(Math.abs(dx)+Math.abs(dy)>6){moved=true;viewport.scrollLeft=gesture.left-dx;viewport.scrollTop=gesture.top-dy;}}});
   for(const type of ['pointerup','pointercancel','lostpointercapture'])viewport.addEventListener(type,e=>{pointers.delete(e.pointerId);gesture={};if(!pointers.size&&deferred)window.requestAnimationFrame(()=>{const next=deferred;if(next)render(next.container,next.data);});});
  }
- return {render,resetRoom(){remember();pointers.clear();deferred=null;viewport=null;canvas=null;signature='';structureSignature='';position={left:0,top:0};zoom=1;selected='';},snapshot(){remember();return {zoom,position:{...position},selected};},restore(saved){pointers.clear();deferred=null;viewport=null;canvas=null;signature='';structureSignature='';zoom=saved?.zoom||1;position=saved?.position||{left:0,top:0};selected=saved?.selected||'';}};
+ return {render,resetRoom(){cardSize?.disconnect();remember();pointers.clear();deferred=null;viewport=null;canvas=null;signature='';structureSignature='';position={left:0,top:0};zoom=1;selected='';},snapshot(){remember();return {zoom,position:{...position},selected};},restore(saved){cardSize?.disconnect();pointers.clear();deferred=null;viewport=null;canvas=null;signature='';structureSignature='';zoom=saved?.zoom||1;position=saved?.position||{left:0,top:0};selected=saved?.selected||'';}};
 }

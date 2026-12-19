@@ -7,7 +7,7 @@ const fs=require('node:fs');
  const context=await browser.newContext({viewport:{width:1440,height:1000},hasTouch:true}),page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(15000);
  const output=process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR;
  async function shot(name){if(output){fs.mkdirSync(output,{recursive:true});await page.screenshot({animations:'disabled',path:output+'/p4-'+name+'.png'});}}
- await page.goto(endpoint);await page.locator(`[data-room-key*='${room.room_instance}'] .room-choice`).click();await page.locator('#collaboration-open').click();
+ await page.goto(endpoint);await page.locator(`[data-room-key*='${room.room_instance}'] .room-choice`).click();await page.locator('#collaboration-open[aria-controls=collaboration-page]').click();
  await page.locator('#collaboration-task-2').waitFor().catch(async e=>{console.log(await page.locator('#collaboration-page').innerText(),errors);throw e;});const stage=await page.locator('#collaboration-task-2-row .collaboration-stage').textContent();
  await page.locator('#collaboration-topology-tab').click();await page.locator('#graph-collaboration-task-2').waitFor();
  assert.equal(await page.locator('#collaboration-tasks-tab').getAttribute('aria-selected'),'true');
@@ -87,7 +87,7 @@ const fs=require('node:fs');
  const roomZoom=await page.locator('.collaboration-graph-scale').textContent();
  await page.locator('#collaboration-close').click();
  await page.locator(`[data-room-key]:not([data-room-key*='${room.room_instance}']) .room-choice`).first().click();
- await page.locator(`[data-room-key*='${room.room_instance}'] .room-choice`).click();await page.locator('#collaboration-open').click();
+ await page.locator(`[data-room-key*='${room.room_instance}'] .room-choice`).click();await page.locator('#collaboration-open[aria-controls=collaboration-page]').click();
  assert.equal(await page.locator('#collaboration-topology-tab').getAttribute('aria-checked'),'true');assert.equal(await page.locator('.collaboration-graph-scale').textContent(),roomZoom);
  // Additional read-only observation fixtures cover malformed and capacity graphs;
  // no source/execution writes are made by these samples.
@@ -102,7 +102,7 @@ const fs=require('node:fs');
   if(sample==='states')body.progress.tasks[3].reasons=[{code:'dependency_incomplete',task_ref:ref(10)},{code:'dependency_incomplete',task_ref:ref(11)}];
   await route.fulfill({response,json:body});
  });
- async function reloadGraph(){await page.locator('#collaboration-close').click();await page.locator('#collaboration-open').click();await page.locator('.collaboration-graph-node').first().waitFor();}
+ async function reloadGraph(){await page.locator('#collaboration-close').click();await page.locator('#collaboration-open[aria-controls=collaboration-page]').click();await page.locator('.collaboration-graph-node').first().waitFor();}
  sample='states';await reloadGraph();await page.waitForFunction(()=>document.querySelector('[data-stage=finalizing]'));
  const active=page.locator('.collaboration-graph-node[data-stage=executing]').first(),queued=page.locator('.collaboration-graph-node[data-stage=executing]').nth(1);
  assert.equal(await active.locator('[data-moving=true]').count(),1);assert.equal(await queued.locator('[data-moving=true]').count(),0);
@@ -120,8 +120,9 @@ const fs=require('node:fs');
   const title=n.querySelector('.collaboration-graph-title'),badge=n.querySelector('.collaboration-stage'),notes=n.querySelector('.collaboration-graph-notes'),top=n.getBoundingClientRect().top;
   return {height:n.offsetHeight,titleHeight:title.offsetHeight,lineHeight:parseFloat(getComputedStyle(title).lineHeight),badgeTop:badge.getBoundingClientRect().top-top,notesTop:notes.offsetHeight?notes.getBoundingClientRect().top-top:null,fullTitle:title.title,text:title.textContent,accessible:n.querySelector('.collaboration-graph-open').getAttribute('aria-label'),titleEnd:title.getBoundingClientRect().bottom-top,badgeEnd:badge.getBoundingClientRect().bottom-top};
  }));
- assert.ok(cardGeometry.some(n=>n.notesTop===null&&n.height<=96));
- assert.ok(cardGeometry.some(n=>n.notesTop!==null&&n.height>96));
+ assert.ok(cardGeometry.some(n=>n.notesTop===null));
+ assert.ok(cardGeometry.some(n=>n.notesTop!==null));
+ assert.equal(new Set(cardGeometry.map(n=>n.height)).size,1,'notes must not shift cards or dependency edges');
  assert.equal(new Set(cardGeometry.map(n=>Math.round(n.badgeTop))).size,1,'all node statuses align below the reserved two-line title');
  for(const n of cardGeometry){assert.ok(n.titleHeight<=n.lineHeight*2+1);assert.equal(n.fullTitle,n.text);assert.ok(n.accessible.includes(n.text));assert.ok(n.badgeTop>=n.titleEnd);assert.ok(n.notesTop===null||n.notesTop>=n.badgeEnd);}
  const prefixLines=n=>{const range=document.createRange();range.setStart(n.firstChild,0);range.setEnd(n.firstChild,8);return range.getClientRects().length;};
@@ -132,9 +133,15 @@ const fs=require('node:fs');
  await page.route('**/ui/styles/collaboration-text-size-test.css',route=>route.fulfill({contentType:'text/css',body:'.collaboration-graph-node{font-size:18px}.collaboration-graph-node .collaboration-stage{font-size:18px}.collaboration-graph-notes{font-size:16px}'}));
  const fontStyle=await page.addStyleTag({url:fontURL});
  await page.setViewportSize({width:1438,height:1000});
- await page.waitForFunction(()=>[...document.querySelectorAll('.collaboration-graph-node')].every(n=>n.offsetHeight>100&&n.scrollHeight<=n.clientHeight));await shot('larger-text');
+ const cardsResized=({height,grow})=>{
+  const nodes=[...document.querySelectorAll('.collaboration-graph-node')],edge=document.querySelector('.collaboration-graph-content > svg > path');
+  const source=nodes.find(n=>n.dataset.taskKey===edge?.dataset.from);
+  return source&&nodes.every(n=>(grow?n.offsetHeight>height:n.offsetHeight===height)&&n.scrollHeight<=n.clientHeight)&&
+   Math.abs(edge.getPointAtLength(0).y-source.offsetTop-source.offsetHeight/2)<1;
+ };
+ await page.waitForFunction(cardsResized,{height:cardGeometry[0].height,grow:true});await shot('larger-text');
  await fontStyle.evaluate(n=>n.remove());await page.unroute('**/ui/styles/collaboration-text-size-test.css');await page.setViewportSize({width:1440,height:1000});
- await page.waitForFunction(heights=>[...document.querySelectorAll('.collaboration-graph-node')].every((n,i)=>n.offsetHeight===heights[i]),cardGeometry.map(n=>n.height));
+ await page.waitForFunction(cardsResized,{height:cardGeometry[0].height,grow:false});
  await page.locator('#collaboration-list-view').click();assert.equal(await page.locator('.collaboration-task[data-stage=completed][data-tone=success]').count(),1);assert.equal(await page.locator('.collaboration-task-row .collaboration-state-icon[data-moving=true]').count(),2);await shot('states-list');
  assert.equal(await page.locator('.collaboration-task-title').first().getAttribute('title'),await page.locator('.collaboration-task-title').first().textContent());
  assert.equal(await page.locator('.collaboration-task-title').first().evaluate(prefixLines),1);
