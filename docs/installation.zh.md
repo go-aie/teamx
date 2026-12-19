@@ -200,6 +200,8 @@ API Key 保存在服务端私有凭据库，不回显，后续无需 export；�
 | 局域网 | 必须登录，通过面板列出的本机私有 IP 和端口访问；HTTP 未加密，仅用于可信网络 |
 | HTTPS 代理 | 必须登录；独立配置域名、证书和反向代理，填写唯一 HTTPS 根地址，受管服务保持 loopback |
 
+个人版跨机测试时，在「访问与安全」选择「局域网」，保存并重启。打开「设置 → 协作」添加设备，复制自动生成的局域网命令到另一台电脑上运行。有多个局域网地址时，优先使用当前页面的局域网地址，也可在「连接地址」中切换，无需重新申请配对。使用 HTTPS 代理时，命令会自动使用已生效的 HTTPS 地址。局域网 HTTP 无法验证服务器身份，设备密钥、源码和任务数据可能被截获或篡改。仅在可信网络中测试，测试结束后解除设备绑定。多用户部署要求 HTTPS。
+
 Linux 远程初次配置可使用 SSH 隧道：`ssh -L 8088:127.0.0.1:8088 HOST`，再访问本机 8088 端口。手机上的 localhost 指手机自身，手机远程使用设备可达的 HTTPS 地址。
 
 HTTPS 代理可参考包内 `share/teamx/service/Caddyfile.example`。配置 `server.public_base_url` 和明确的 `server.trusted_proxies` IP，保留规范 Host，向 loopback 转发单值 `X-Forwarded-Proto: https`。不支持子路径、别名 origin 或转发 Host。证书续期、防火墙和代理由部署者管理，安装命令不修改它们。

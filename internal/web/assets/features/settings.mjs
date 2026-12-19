@@ -237,6 +237,10 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
     models.mount();
     computer.mount();
     access.mount();
+    $("worker-access").addEventListener("click", () => {
+      selectSettingsTab("security");
+      if (settingsTab === "security") $("settings-tab-security").focus();
+    });
     $("storage-copy").addEventListener("click", async () => {
       notice("storage-feedback", "");
       try {

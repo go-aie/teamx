@@ -1,9 +1,11 @@
 package room
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -51,9 +53,48 @@ func TestWorkerPairing(t *testing.T) {
 		t.Fatal("wrong application")
 	}
 	preview := link.PairRequest{Action: "preview", ID: q.ID}
-	if got, ok := r.exchange(preview, key); !ok || got.Scope != submit.Hello.Scope || got.Approved || got.Code != "" {
-		t.Fatal("preview")
-	}
+	t.Run("LAN pairing page and device preview", func(t *testing.T) {
+		const lan = "http://192.168.1.5:8088"
+		a.internal, a.activeMode, a.lanHosts = "http://127.0.0.1:8088", accessLAN, []string{"192.168.1.5"}
+		a.public, r.origin = a.internal, a.internal
+		a.lanHosts = append(a.lanHosts, "fd00::5")
+		a.config.Server.AccessMode = accessLAN
+		saved := "0.0.0.0:9090"
+		a.config.Server.Listen = &saved
+		for _, entry := range []string{a.internal, lan} {
+			page := httptest.NewRequest("GET", entry+"/v1/collaboration/workers", nil)
+			page.RemoteAddr = "127.0.0.1:1234"
+			if entry == lan {
+				page.RemoteAddr = "192.168.1.6:1234"
+			}
+			page = page.WithContext(context.WithValue(page.Context(), spaceContextKey{}, authorizedSpace{Subject: a.subject(), SpaceContext: a.space}))
+			out := httptest.NewRecorder()
+			m.serveWorkers(out, page)
+			var view struct {
+				Origin     string
+				LANOrigin  string   `json:"lan_origin"`
+				LANOrigins []string `json:"lan_origins"`
+				Restart    bool     `json:"restart_required"`
+				Pending    *workerPair
+			}
+			if err := json.Unmarshal(out.Body.Bytes(), &view); err != nil || view.Origin != a.internal || !view.Restart || view.Pending == nil || view.Pending.ID != preview.ID {
+				t.Fatalf("pairing page: status %d, origin %q, err %v", out.Code, view.Origin, err)
+			}
+			if !slices.Equal(view.LANOrigins, []string{lan, "http://[fd00::5]:8088"}) || (entry == lan && view.LANOrigin != lan) || (entry == a.internal && view.LANOrigin != "") {
+				t.Fatalf("unexpected LAN choices for %s: %q, default %q", entry, view.LANOrigins, view.LANOrigin)
+			}
+		}
+		body, _ := json.Marshal(preview)
+		device := httptest.NewRequest("POST", lan+link.Prefix+"pair", strings.NewReader(string(body)))
+		device.RemoteAddr = "192.168.1.7:1234"
+		device.Header.Set("Authorization", "Bearer "+key)
+		out := httptest.NewRecorder()
+		(&spaceServer{access: a, workerRouter: r}).ServeHTTP(out, device)
+		var got link.PairResult
+		if err := json.Unmarshal(out.Body.Bytes(), &got); err != nil || got.Scope != submit.Hello.Scope || got.Approved || got.Code != "" {
+			t.Fatalf("LAN preview: status %d, err %v", out.Code, err)
+		}
+	})
 	r.attempts = 60
 	if _, ok := r.exchange(preview, key); ok {
 		t.Fatal("rate limit")

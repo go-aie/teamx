@@ -89,12 +89,12 @@ func run(ctx context.Context, args []string) error {
 	}
 	origin := args[1]
 	if !workerlink.ValidOrigin(origin) {
-		return errors.New("expected a TeamX HTTPS origin or a numeric HTTP loopback origin, without a path")
+		return errors.New("expected a TeamX HTTPS origin or numeric HTTP loopback or private LAN address with port, without a path")
 	}
 	var scope workerlink.Scope
 	flags := flag.NewFlagSet("connect", flag.ContinueOnError)
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "teamx-worker version | doctor [--full] | connect ORIGIN [options]\ndoctor 和 connect 预检不调用模型。doctor --full 会调用模型并验证线程恢复，消耗模型额度。\n使用 TeamX 主服务地址，例如 https://teamx.example.com 或同机 http://127.0.0.1:8088。\n首次连接或解除绑定后重新配对时，在「设置 → 协作」添加设备，复制带 --pair 的命令。将终端显示的配对码填回原网页并确认绑定。重连时沿用原服务地址和私有目录，无需 --pair。")
+		fmt.Fprintln(flags.Output(), "teamx-worker version | doctor [--full] | connect ORIGIN [options]\ndoctor 和 connect 预检不调用模型。doctor --full 会调用模型并验证线程恢复，消耗模型额度。\n使用 TeamX 主服务地址，例如 https://teamx.example.com 或同机 http://127.0.0.1:8088。个人版开启局域网访问后，可在可信网络使用面板列出的私有 IP 和端口（HTTP 明文）。\n首次连接或解除绑定后重新配对时，在「设置 → 协作」添加设备，复制带 --pair 的命令。将终端显示的配对码填回原网页并确认绑定。重连时沿用原服务地址和私有目录，无需 --pair。")
 		flags.PrintDefaults()
 	}
 	pairID := flags.String("pair", "", "网页生成的申请标识，用于首次绑定或解绑后重新配对")
@@ -107,6 +107,9 @@ func run(ctx context.Context, args []string) error {
 	flags.BoolVar(&scope.Execution, "execute", false, "legacy whitelist only: execute Codex with explicit -account -space -repo -state")
 	if e := flags.Parse(args[2:]); e != nil {
 		return e
+	}
+	if workerlink.LANOrigin(origin) {
+		fmt.Fprintln(os.Stderr, "警告：局域网 HTTP 不验证服务器身份，设备密钥、源码和任务数据会明文传输。仅在可信网络中测试。")
 	}
 	interactive := scope == (workerlink.Scope{})
 	if flags.NArg() != 0 || !interactive && (*pairID != "" || *dir == "" || !scope.Valid()) {

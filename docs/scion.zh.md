@@ -74,7 +74,7 @@ Codex 优先使用启动环境中的 `https_proxy`、`http_proxy` 或 `all_proxy
 
 保持 Worker 运行。TeamX 服务重启、空间暂未就绪或网络暂时中断时，Worker 会自动重试，间隔从 1 秒逐步增加到 8 秒。设备重新上线后会核对原任务回执。长时间断线可能中断当前回合，恢复连接不会自动重跑已领取的任务。授权过期、解绑或连接被替换时，原 Worker 会退出。
 
-Worker 直接连接 TeamX 主服务。个人版同机可使用网页给出的回环地址，例如已绑定设备可运行 `teamx-worker connect http://127.0.0.1:8088`。跨电脑或多用户部署请使用 [TeamX 的 HTTPS 站点](linux-deployment.zh.md)，局域网 HTTP 地址不能用于配对。证书和私钥只配置在站点网关。私有 CA 可在连接命令后加 `-ca /path/to/ca.pem`。
+Worker 直接连接 TeamX 主服务。个人版同机可使用网页给出的回环地址，例如已绑定设备可运行 `teamx-worker connect http://127.0.0.1:8088`。个人版可在[可信局域网](installation.zh.md)中通过私有 IP 和端口测试跨机连接。日常跨机建议使用 [TeamX 的 HTTPS 站点](linux-deployment.zh.md)，多用户部署必须使用 HTTPS。证书和私钥只配置在站点网关。私有 CA 可在连接命令后加 `-ca /path/to/ca.pem`。
 
 从旧入口切换前，先核对并结清未决操作，保留原授权和回执。Server 和 Worker 从同一版源码重新构建。服务地址不变时沿用原设备目录。地址变更后按网页命令重新配对，若显式指定 `-state`，使用新的私有目录。
 

@@ -399,6 +399,13 @@
 #workers-settings details { margin:10px 0 16px; }
 #workers-settings summary { width:fit-content; cursor:pointer; }
 #workers-settings summary, #workers-settings .quiet, #workers-settings details p { font-size:var(--font-small); color:var(--muted); }
+#worker-address-field:not([hidden]) { display:flex; align-items:center; gap:8px; margin:8px 0; }
+#worker-address-label { flex:none; }
+#worker-address-field .settings-picker { min-width:0; flex:1; }
+#worker-address { position:relative; width:100%; padding-right:36px; text-align:left; }
+#worker-address-value { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+#worker-address[aria-expanded="true"] svg { transform:rotate(180deg); }
+#worker-access { background:transparent; color:var(--accent); font:inherit; padding:0; text-decoration:underline; text-underline-offset:3px; }
 #worker-scope { white-space:pre-line; }
 #worker-feedback:empty { display:none; }
 #worker-list article { display:flex; align-items:center; gap:12px; border-bottom:1px solid var(--line); }

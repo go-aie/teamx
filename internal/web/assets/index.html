@@ -881,16 +881,29 @@
         <p>请先在要添加的电脑上安装并登录 Codex。</p>
         <p class="worker-value">安装命令将在 TeamX Worker 发布后提供。</p>
       </details>
+      <small id="worker-lan" class="worker-warning" hidden>局域网 HTTP 会明文传输设备密钥、源码和任务数据，仅限可信网络测试。</small>
       <div id="worker-pair" hidden>
         <div id="worker-instructions">
+          <p id="worker-restart" class="quiet" hidden>访问设置将在重启 TeamX 后生效。下方命令使用当前地址。</p>
+          <p id="worker-no-lan" class="quiet" hidden>未检测到局域网地址。请连接局域网后重启 TeamX。</p>
           <p class="worker-step"><span>1</span><strong id="worker-run"></strong></p>
+          <div id="worker-address-field" class="quiet" hidden>
+            <span id="worker-address-label">连接地址</span>
+            <div class="settings-picker">
+              <button id="worker-address" class="field-control" type="button" role="combobox" aria-labelledby="worker-address-label" aria-expanded="false" aria-controls="worker-address-options">
+                <span id="worker-address-value"></span>
+                <span class="settings-picker-toggle" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></span>
+              </button>
+              <div id="worker-address-options" class="settings-picker-options menu-surface" role="listbox" aria-labelledby="worker-address-label" hidden></div>
+            </div>
+          </div>
           <div class="worker-value">
             <code id="worker-command"></code>
             <button type="button" id="worker-copy-command" class="icon-button copy-icon-button" title="复制命令" aria-label="复制命令"></button>
           </div>
           <details id="worker-local" hidden>
             <summary>如何连接其他电脑？</summary>
-            <p>请先为 TeamX 配置 HTTPS 代理，再通过 HTTPS 地址打开此页，复制新的连接命令。</p>
+            <p>当前仅限本机访问。请在<button id="worker-access" type="button" aria-controls="access-settings">访问与安全</button>中启用局域网或 HTTPS 代理，保存并重启 TeamX。</p>
           </details>
           <p class="worker-step"><span>2</span><label for="worker-code">输入配对码</label></p>
           <p class="quiet" id="worker-code-hint">运行命令后，终端会显示 8 位配对码。</p>
@@ -1095,7 +1108,7 @@
             <div class="access-field-heading access-fields"><label id="access-lan-address-label" for="access-lan-addresses">访问地址（待生效）</label><button id="access-lan-copy" class="text-button" type="button">复制地址</button></div>
             <textarea id="access-lan-addresses" class="field-control access-lan-addresses" readonly rows="1" aria-describedby="access-lan-status"></textarea>
             <p id="access-lan-status" class="quiet"></p>
-            <p class="quiet">HTTP 连接未加密，请仅在可信的局域网中使用。</p>
+            <p class="quiet">HTTP 连接未加密，协作设备的密钥、源码和任务数据也会明文传输。请仅在可信的局域网中使用。</p>
           </div>
           <div id="access-proxy-fields" hidden>
             <label for="access-public-url">HTTPS 地址</label>

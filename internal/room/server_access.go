@@ -317,6 +317,12 @@ func (a *serverAccess) cookie(value string, age int) *http.Cookie {
 	return &http.Cookie{Name: a.cookieName(), Value: value, Path: "/", MaxAge: age, Secure: strings.HasPrefix(a.public, "https:"), HttpOnly: true, SameSite: http.SameSiteLaxMode}
 }
 
+func (a *serverAccess) lanHost(authority string) bool {
+	host, port, err := net.SplitHostPort(authority)
+	ip, parseErr := netip.ParseAddr(host)
+	return err == nil && parseErr == nil && port == portFromAddress(strings.TrimPrefix(a.internal, "http://")) && slices.Contains(a.lanHosts, ip.Unmap().String()) && authority == net.JoinHostPort(ip.Unmap().String(), port)
+}
+
 // Internal Agent requests remain loopback; browsers use exactly the configured origin.
 func (a *serverAccess) requestOrigin(r *http.Request) (string, bool) {
 	a = a.authority()
@@ -353,12 +359,8 @@ func (a *serverAccess) requestOrigin(r *http.Request) (string, bool) {
 	if a.activeMode != accessProxy && addr.IsLoopback() && len(forwarded) == 0 && a.localOrigin(origin) {
 		return origin, true
 	}
-	if a.activeMode == accessLAN && len(forwarded) == 0 && scheme == "http" && (addr.IsPrivate() || addr.IsLoopback()) {
-		host, port, err := net.SplitHostPort(r.Host)
-		ip, parseErr := netip.ParseAddr(host)
-		if err == nil && parseErr == nil && port == portFromAddress(strings.TrimPrefix(a.internal, "http://")) && slices.Contains(a.lanHosts, ip.Unmap().String()) && r.Host == net.JoinHostPort(ip.Unmap().String(), port) {
-			return origin, true
-		}
+	if a.activeMode == accessLAN && len(forwarded) == 0 && scheme == "http" && (addr.IsPrivate() || addr.IsLoopback()) && a.lanHost(r.Host) {
+		return origin, true
 	}
 	if origin == a.public && (a.activeMode == accessProxy || addr.IsLoopback()) {
 		return origin, true

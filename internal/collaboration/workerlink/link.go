@@ -37,7 +37,17 @@ func ValidOrigin(origin string) bool {
 		return true
 	}
 	addr, err := netip.ParseAddr(u.Hostname())
-	return u.Scheme == "http" && err == nil && addr.IsLoopback()
+	return u.Scheme == "http" && err == nil && addr.IsLoopback() || LANOrigin(origin)
+}
+
+// LANOrigin accepts only a canonical private IP and explicit port, as listed by TeamX.
+func LANOrigin(origin string) bool {
+	host, ok := strings.CutPrefix(origin, "http://")
+	if !ok {
+		return false
+	}
+	ap, err := netip.ParseAddrPort(host)
+	return err == nil && ap.Port() != 0 && ap.Addr().IsPrivate() && ap.Addr().Zone() == "" && ap.String() == host
 }
 
 type Scope struct {

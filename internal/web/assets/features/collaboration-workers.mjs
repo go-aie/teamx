@@ -71,20 +71,92 @@ export function createWorkerSettings({env, runtime, formatDate}) {
   copy.addEventListener("click",async()=>{
     const id = pending?.ID;
     if (!id || pending.Device || env.performance.now() >= deadline) return;
+    const command = $("worker-command"), text = command.textContent;
     try {
-      await window.navigator.clipboard.writeText($("worker-command").textContent);
-      if (pending?.ID !== id || pending.Device) return;
+      if (window.navigator.clipboard?.writeText) {
+        await window.navigator.clipboard.writeText(text);
+      } else {
+        // LAN HTTP pages may lack the secure-context Clipboard API.
+        const selection = window.getSelection();
+        selection.selectAllChildren(command);
+        if (!document.execCommand("copy")) throw new Error("Copy unavailable");
+        selection.removeAllRanges();
+      }
+      if (pending?.ID !== id || pending.Device || command.textContent !== text) return;
       clearTimeout(resetTimer);
       copy.dataset.copied = "true";
       copy.title = "已复制";
       copy.setAttribute("aria-label","命令已复制");
       resetTimer = setTimeout(resetCommand,1500);
     } catch {
-      if (pending?.ID === id && !pending.Device) feedback("复制失败，请手动复制命令。");
+      if (pending?.ID === id && !pending.Device && command.textContent === text) feedback("复制失败，请手动复制命令。");
     }
   });
 
+  const address = $("worker-address"), options = $("worker-address-options");
+  let active = -1;
+  function closeAddresses() {
+    options.hidden = true;
+    address.setAttribute("aria-expanded","false");
+    address.removeAttribute("aria-activedescendant");
+    active = -1;
+  }
+  function highlightAddress(index) {
+    options.hidden = false;
+    address.setAttribute("aria-expanded","true");
+    active = index;
+    const option = options.children[index];
+    for (const item of options.children) item.dataset.active = String(item === option);
+    address.setAttribute("aria-activedescendant",option.id);
+    option.scrollIntoView({block:"nearest"});
+  }
+  function chooseAddress(value) {
+    closeAddresses();
+    $("worker-address-value").textContent = value;
+    for (const item of options.children) item.setAttribute("aria-selected",String(item.value === value));
+    $("worker-command").textContent = "teamx-worker connect " + value + " --pair " + pending.ID;
+    resetCommand();
+  }
+  const selectedIndex = () => Array.from(options.children).findIndex(item=>item.value === $("worker-address-value").textContent);
+  address.addEventListener("click",()=>{
+    address.focus();
+    if (options.hidden) highlightAddress(selectedIndex());
+    else closeAddresses();
+  });
+  address.addEventListener("keydown",event=>{
+    const key = event.key;
+    if (key === "Tab") return closeAddresses();
+    if (options.hidden && !["ArrowDown","ArrowUp","Home","End"].includes(key)) return;
+    if (!["Escape","Enter"," ","ArrowDown","ArrowUp","Home","End"].includes(key)) return;
+    event.preventDefault(); event.stopPropagation();
+    if (key === "Escape") return closeAddresses();
+    if (key === "Enter" || key === " ") return chooseAddress(options.children[active].value);
+    const last = options.children.length - 1;
+    const index = options.hidden ? selectedIndex() : active;
+    highlightAddress(key === "Home" ? 0 : key === "End" ? last : Math.max(0,Math.min(last,index+(key === "ArrowDown" ? 1 : -1))));
+  });
+  document.addEventListener("pointerdown",event=>{
+    if (!options.hidden && !$("worker-address-field").contains(event.target)) closeAddresses();
+  });
+
+  // A settings poll must not replace an open menu or reset the chosen address.
+  function setupAddresses(origin, lanOrigins = [], currentLAN) {
+    $("worker-address-field").hidden = lanOrigins.length < 2;
+    $("worker-lan").hidden = !lanOrigins.length;
+    $("worker-run").textContent = lanOrigins.length || origin.startsWith("https://") ? "在要添加的电脑上运行命令" : "在本机终端运行命令";
+    options.replaceChildren(...lanOrigins.map((value,index)=>{
+      const item = node("button",value);
+      item.type = "button"; item.tabIndex = -1; item.value = value;
+      item.id = "worker-address-option-" + index;
+      item.setAttribute("role","option");
+      item.addEventListener("click",()=>{ chooseAddress(value); address.focus(); });
+      return item;
+    }));
+    chooseAddress(lanOrigins.includes(currentLAN) ? currentLAN : lanOrigins[0] || origin);
+  }
+
   function showPairing(active) {
+    if (!active || pending?.Device) closeAddresses();
     $("worker-pair").hidden = $("worker-back").hidden = !active;
     $("worker-title").textContent = active ? "添加协作设备" : "已绑定的设备";
   }
@@ -130,13 +202,13 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     clearCode();
     $("worker-add").hidden = !state.workerManagement;
     $("worker-disabled").hidden = state.workerManagement;
-    $("worker-local").hidden = true;
+    $("worker-lan").hidden = $("worker-local").hidden = true;
     $("worker-local").open = $("worker-identity").open = $("worker-device-details").open = false;
     $("worker-list").hidden = false;
     for (const key of ["list","scope","host","fingerprint","feedback"]) $("worker-"+key).textContent = "";
   }
 
-  function render({devices, pending:pair, origin, now}) {
+  function render({devices, pending:pair, origin, lan_origins, lan_origin, restart_required, now}) {
     if (pair) $("worker-expired").hidden = true;
     if (pending && !pair) {
       if (devices.some(d=>d.ID===pending.Device)) {
@@ -146,18 +218,21 @@ export function createWorkerSettings({env, runtime, formatDate}) {
         showExpired();
       } else feedback("配对已结束。如需重试，请重新添加设备。");
     }
-    if (pending?.ID !== pair?.ID || pair?.Device) clearCode();
+    const changed = pending?.ID !== pair?.ID;
+    if (changed || pair?.Device) clearCode();
     if (pending?.ID === pair?.ID && !pending?.Device && pair?.Device) feedback("");
     clearTimeout(countdown);
-    if (pending?.ID !== pair?.ID) {
+    if (changed) {
       $("worker-install").open = false;
       $("worker-local").open = $("worker-identity").open = $("worker-device-details").open = false;
       resetCommand();
     }
     pending = pair;
-    const address = origin || window.location.origin;
-    const local = address.startsWith("http://");
-    $("worker-local").hidden = !local;
+    if (changed && pair && !pair.Device) setupAddresses(origin || window.location.origin, lan_origins, lan_origin);
+    if (!pair || pair.Device) $("worker-lan").hidden = !lan_origin;
+    $("worker-no-lan").hidden = lan_origins?.length !== 0;
+    $("worker-restart").hidden = !restart_required;
+    $("worker-local").hidden = !!restart_required || !!lan_origins || !(origin || window.location.origin).startsWith("http://") || !!state.deploymentManaged;
     showPairing(!!pair);
     $("worker-install").hidden = pair ? !!pair.Device : devices.length > 0 || !$("worker-expired").hidden;
     $("worker-add").hidden = !!pair || !$("worker-expired").hidden;
@@ -166,8 +241,6 @@ export function createWorkerSettings({env, runtime, formatDate}) {
       $("worker-scope").textContent = `账号 ${s.Account}\n空间 ${s.Space}`;
       $("worker-expiry").title = formatDate(pair.Expires);
       $("worker-instructions").hidden = $("worker-warning").hidden = $("worker-match").hidden = !!pair.Device;
-      $("worker-run").textContent = local ? "在本机终端运行命令" : "在要添加的电脑上运行命令";
-      $("worker-command").textContent = "teamx-worker connect " + address + " --pair " + pair.ID;
       $("worker-review").hidden = $("worker-device-details").hidden = $("worker-confirm").hidden = !pair.Device;
       $("worker-host").textContent = `${h.Host} · ${systemLabel(h)} · 并发 ${h.MaxWorkers}`;
       $("worker-fingerprint").textContent = pair.Device;

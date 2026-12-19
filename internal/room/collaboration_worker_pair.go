@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -234,23 +235,26 @@ type workerRequest struct {
 	Device   string    `json:"device"`
 }
 
-// LAN browser sessions must not carry device fingerprints or pairing codes
-// over the network. The local user can still manage grants via loopback.
-func (m *roomManager) workerManagement(req *http.Request) bool {
+func (m *roomManager) workerManagementOrigin(req *http.Request) (string, bool) {
 	if m.workers == nil {
-		return false
+		return "", false
 	}
 	a := m.workers.access.authority()
 	if a.activeMode != accessLAN {
-		return true
+		return a.public, true
 	}
 	origin, ok := a.requestOrigin(req)
-	return ok && a.localOrigin(origin)
+	if ok && a.workerLAN(req, origin) {
+		return origin, true
+	}
+	// Normalize localhost to the numeric loopback endpoint used by the CLI.
+	return a.public, ok && a.localOrigin(origin)
 }
 
 func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 	w := m.workers
-	if !m.workerManagement(r) {
+	origin, ok := m.workerManagementOrigin(r)
+	if !ok {
 		http.NotFound(out, r)
 		return
 	}
@@ -329,7 +333,29 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 			Tasks: tasks[id], Impact: workerImpact(usage, tasks[id]), Online: s.Online, Authorized: s.Authorized, Ready: readyRemote(s),
 			Used: used, Limit: s.Hello.MaxWorkers, LastSync: s.LastSync})
 	}
-	_ = json.NewEncoder(out).Encode(map[string]any{"devices": devices, "pending": pending, "origin": router.origin, "now": time.Now()})
+	view := map[string]any{"devices": devices, "pending": pending, "origin": router.origin, "now": time.Now()}
+	if origin != router.origin {
+		view["lan_origin"] = origin
+	}
+	if pending != nil && pending.Device == "" {
+		a := w.access.authority()
+		a.mu.Lock()
+		view["restart_required"] = a.settingsView().RestartRequired
+		a.mu.Unlock()
+		// The saved port can differ from the running listener until restart.
+		if a.activeMode == accessLAN && personalCodex(a) {
+			port := portFromAddress(strings.TrimPrefix(a.internal, "http://"))
+			origins := make([]string, 0, len(a.lanHosts))
+			for _, host := range a.lanHosts {
+				address := "http://" + net.JoinHostPort(host, port)
+				if link.LANOrigin(address) {
+					origins = append(origins, address)
+				}
+			}
+			view["lan_origins"] = origins
+		}
+	}
+	_ = json.NewEncoder(out).Encode(view)
 }
 
 func (m *roomManager) changeWorker(subject userSubject, q workerRequest) error {

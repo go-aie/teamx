@@ -472,10 +472,13 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
   assert.equal(ui.el("worker-disabled").hidden,true);
   const command="teamx-worker connect https://worker.example --pair request";
   assert.equal(ui.el("worker-command").textContent,command);
+  assert.equal(ui.el("worker-address-field").hidden,true);
+  assert.equal(ui.el("worker-local").hidden,true);
   const copied=[];
   ui.window.navigator={clipboard:{writeText:async value=>copied.push(value)}};
   await ui.el("worker-copy-command").emit("click");
   assert.deepEqual(copied,[command]);
+  assert.equal(ui.el("worker-lan").hidden,true);
   assert.equal(ui.el("worker-expiry").dataset.urgent,"false");
   await ui.clock.advance(1000);
   assert.equal(ui.el("worker-expiry").textContent,"04:59 后失效");
@@ -528,6 +531,71 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
   await ui.clock.advance(6000);
   assert.equal(requests().length,count);
   assert.deepEqual(requests().filter(c=>c.body).map(c=>[c.body.action,c.body.id,c.body.device]),[["confirm","request","fingerprint"],["renew",undefined,"fingerprint"]]);
+});
+
+test("LAN pairing shows the private address and copies without the secure Clipboard API", async () => {
+  const api=fixture();
+  const origin="http://192.168.1.5:8088";
+  api.hook=path=>{
+    if(path==="/v1/ui") return {...api.settings,managed:true,worker_management:true};
+    if(path==="/v1/collaboration/workers") return {devices:[],origin:"http://127.0.0.1:8088",lan_origins:[origin],now:"2026-11-08T15:59:00Z",
+      pending:{ID:"request",Expires:"2026-11-08T16:00:00Z",Scope:{},Hello:{}}};
+  };
+  const ui=await launch(api);
+  await ui.el("open-settings").emit("click");
+  await ui.el("settings-tab-workers").emit("click"); await settle();
+  assert.equal(ui.el("worker-local").hidden,true);
+  assert.equal(ui.el("worker-lan").hidden,false);
+  assert.equal(ui.el("worker-address-field").hidden,true);
+  assert.equal(ui.el("worker-run").textContent,"在要添加的电脑上运行命令");
+  let selected, copied;
+  ui.window.navigator={};
+  ui.window.getSelection=()=>({selectAllChildren:node=>selected=node.textContent, removeAllRanges:()=>{}});
+  ui.document.execCommand=action=>{copied=selected; return action==="copy";};
+  await ui.el("worker-copy-command").emit("click");
+  assert.equal(copied,"teamx-worker connect "+origin+" --pair request");
+  assert.equal(ui.el("worker-copy-command").dataset.copied,"true");
+});
+
+test("Switching Worker addresses preserves the same pairing across polling and copies the selected command", async () => {
+  const api=fixture(), origin="http://127.0.0.1:8088", lan=["http://192.168.1.5:8088","http://[fd00::5]:8088"];
+  let now="2026-11-08T15:59:00Z";
+  api.hook=path=>{
+    if(path==="/v1/ui") return {...api.settings,managed:true,worker_management:true};
+    if(path==="/v1/collaboration/workers") return {devices:[],origin,lan_origin:lan[1],lan_origins:lan,restart_required:true,now,
+      pending:{ID:"request",Expires:"2026-11-08T16:00:00Z",Scope:{},Hello:{}}};
+  };
+  const ui=await launch(api);
+  await ui.el("open-settings").emit("click");
+  await ui.el("settings-tab-workers").emit("click"); await settle();
+  const address=ui.el("worker-address"),copy=ui.el("worker-copy-command"),copied=[];
+  ui.window.navigator={clipboard:{writeText:async text=>copied.push(text)}};
+  assert.equal(ui.el("worker-restart").hidden,false);
+  assert.equal(ui.el("worker-local").hidden,true);
+  assert.equal(ui.el("worker-address-field").hidden,false);
+  const options=ui.el("worker-address-options");
+  assert.deepEqual(Array.from(options.children,o=>o.value),lan);
+  assert.equal(ui.el("worker-address-value").textContent,lan[1]);
+  await copy.emit("click");
+  ui.el("worker-code").value="K7PM";
+  const expiry=ui.el("worker-expiry").textContent;
+  await address.emit("click");
+  await options.children[0].emit("click");
+  assert.equal(options.hidden,true);
+  assert.equal(ui.el("worker-expiry").textContent,expiry);
+  assert.equal(copy.dataset.copied,"false");
+  assert.equal(ui.el("worker-lan").hidden,false);
+  await address.emit("click");
+  now="2026-11-08T15:59:01.500Z";
+  await ui.clock.advance(1500);
+  assert.equal(options.hidden,false);
+  await address.emit("keydown",{key:"Escape"});
+  assert.equal(ui.el("worker-code").value,"K7PM");
+  assert.equal(ui.el("worker-address-value").textContent,lan[0]);
+  await copy.emit("click");
+  assert.deepEqual(copied,[lan[1],lan[0]].map(a=>"teamx-worker connect "+a+" --pair request"));
+
+  assert.equal(api.calls.some(c=>c.path==="/v1/collaboration/workers" && c.body),false);
 });
 
 test("Expired pairing stays available for regeneration after the server drops the request", async () => {

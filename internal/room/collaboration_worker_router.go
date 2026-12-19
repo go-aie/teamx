@@ -47,7 +47,7 @@ func (s *spaceServer) initWorkers(records []SpaceRecord) error {
 	if a.activeMode != accessProxy && !personalCodex(a) {
 		return nil
 	}
-	if !link.ValidOrigin(a.public) {
+	if !link.ValidOrigin(a.public) || link.LANOrigin(a.public) {
 		return errors.New("invalid TeamX Worker origin")
 	}
 	router, err := newWorkerRouter(records)
@@ -66,12 +66,18 @@ func (s *spaceServer) initWorkers(records []SpaceRecord) error {
 	return nil
 }
 
-// Device requests use the canonical service origin and their own credentials.
+// requestOrigin also admits internal Agent aliases. Only advertise and
+// accept private addresses listed in the active personal LAN settings.
+func (a *serverAccess) workerLAN(req *http.Request, origin string) bool {
+	return a.activeMode == accessLAN && personalCodex(a) && origin == "http://"+req.Host && a.lanHost(req.Host)
+}
+
+// Device requests use the service origin and their own credentials.
 // Never use a browser's selected Space, cookies or an Agent endpoint alias.
 func (s *spaceServer) serveWorker(out http.ResponseWriter, req *http.Request) {
 	r := s.workerRouter
 	origin, ok := s.access.requestOrigin(req)
-	if r == nil || !ok || origin != r.origin || req.Header.Get("Origin") != "" || req.Header.Get("Cookie") != "" {
+	if r == nil || !ok || (origin != r.origin && !s.access.authority().workerLAN(req, origin)) || req.Header.Get("Origin") != "" || req.Header.Get("Cookie") != "" {
 		accessError(out, http.StatusForbidden, "invalid_origin")
 		return
 	}

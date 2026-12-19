@@ -224,7 +224,7 @@ func TestWorkerMainOrigin(t *testing.T) {
 		if forwarded != "" {
 			req.Header.Set("X-Forwarded-Proto", forwarded)
 		}
-		if a.activeMode == accessLAN && m.workerManagement(req) != (want == 401) {
+		if origin, ok := m.workerManagementOrigin(req); a.activeMode == accessLAN && (ok != (want == 401) || ok && origin != "http://"+host) {
 			t.Fatal("LAN device management", host, peer)
 		}
 		out := httptest.NewRecorder()
@@ -236,6 +236,12 @@ func TestWorkerMainOrigin(t *testing.T) {
 	}
 	check("127.0.0.1:8088", "127.0.0.1", "", 401)
 	check("127.0.0.1:8088", "192.168.1.6", "", 403)
+	check("192.168.1.5:8088", "192.168.1.6", "", 401)
+	check("192.168.1.5:8088", "203.0.113.1", "", 403)
+	check("192.168.1.5:8088", "192.168.1.6", "https", 403)
+	check("192.168.1.5:9999", "192.168.1.6", "", 403)
+	check("192.168.1.7:8088", "192.168.1.6", "", 403)
+	a.activeMode = accessLocal
 	check("192.168.1.5:8088", "192.168.1.6", "", 403)
 	a.activeMode, a.public = accessProxy, "https://teamx.example"
 	a.proxies[netip.MustParseAddr("127.0.0.1")] = true
