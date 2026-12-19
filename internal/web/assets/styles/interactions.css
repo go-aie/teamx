@@ -27,7 +27,7 @@
 .collaboration-startup-card details[open] + .collaboration-startup-recipients,
 .collaboration-startup-card details[open] summary span { display:none; }
 .collaboration-startup-card summary { cursor:pointer; color:var(--accent); padding-block:6px; }
-.collaboration-startup-card details > label {
+.collaboration-startup-card details > label, .collaboration-startup-card .startup-parallel {
   display:grid; grid-template-columns:var(--startup-label) minmax(0,1fr); align-items:center; row-gap:4px; margin-top:8px;
 }
 .collaboration-startup-card .field-control { width:100%; min-width:0; box-sizing:border-box; }
@@ -42,6 +42,15 @@
 .collaboration-startup-card .collaboration-startup-merge label { display:inline-flex; vertical-align:top; margin-right:16px; }
 .collaboration-startup-merge p { margin:0 0 4px var(--startup-label); color:var(--muted); font-size:var(--font-small); }
 .collaboration-startup-merge label[hidden] ~ p { line-height:36px; margin-bottom:0; color:inherit; font-size:inherit; }
+.startup-parallel-controls {
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto 3.5rem; gap:8px; align-items:center;
+  color:var(--muted); font-size:var(--font-small); font-variant-numeric:tabular-nums;
+}
+.startup-parallel-controls input[type=range] { width:100%; min-width:0; height:var(--control-height); margin:0; accent-color:var(--accent); }
+.startup-parallel-controls input[type=range]:not(:disabled) { cursor:pointer; }
+.startup-parallel-controls:has(input[max="1"]) span { visibility:hidden; }
+.startup-parallel-controls input[type=number] { appearance:textfield; text-align:center; padding-inline:4px; }
+.startup-parallel-controls input::-webkit-inner-spin-button { appearance:none; }
 .collaboration-startup-devices legend { width:100%; }
 .collaboration-startup-devices legend > span { line-height:36px; }
 .collaboration-startup-devices button { float:right; color:var(--accent); }
@@ -49,7 +58,7 @@
 .collaboration-startup-devices input { margin-top:4px; }
 .collaboration-startup-devices small, .collaboration-startup-card details p { display:block; color:var(--muted); font-size:var(--font-small); line-height:1.5; }
 @container (max-width: 355px) {
-  .collaboration-startup-card details > label { grid-template-columns:minmax(0,1fr); }
+  .collaboration-startup-card details > label, .collaboration-startup-card .startup-parallel { grid-template-columns:minmax(0,1fr); }
   .collaboration-startup-merge legend { float:none; width:auto; line-height:1.6; }
   .collaboration-startup-merge p { margin-left:0; }
 }

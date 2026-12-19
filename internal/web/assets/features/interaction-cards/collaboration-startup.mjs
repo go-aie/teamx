@@ -36,8 +36,6 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
  const target=field('目标分支',node('input'),'最终目标分支');target.type='text';target.maxLength=256;
  const integration=field('集成验证',node('select'),'最终集成和验证任务');
  const backend=field('执行者',node('select'),'任务执行者');
- const parallel=field('并发上限',node('input'));parallel.type='number';parallel.min='1';parallel.max='31';
- const fixedParallel=node('span','1 项');parallel.parentElement.append(fixedParallel);
  const options=initial.data||initial;
  const canAdd=state.workerManagement&&options.schema===2&&!options.selection.team_id;
  const hasRemote=canAdd||options.devices?.length;
@@ -49,6 +47,14 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
  add.type='button';add.className='text-button';legend.append(add);
  add.addEventListener('click',()=>actions.addWorker(add));
 
+ const parallelRow=node('div'),parallelControls=node('div'),parallelHint=node('span','请先选择执行设备');
+ parallelRow.className='startup-parallel';parallelControls.className='startup-parallel-controls';
+ const slider=node('input'),parallel=node('input'),maximum=node('span');
+ slider.type='range';slider.setAttribute('aria-label','调整并发上限');
+ parallel.type='number';parallel.inputMode='numeric';parallel.required=true;parallel.className='field-control';parallel.setAttribute('aria-label','并发上限');
+ parallel.min=slider.min='1';parallel.max=slider.max='31';
+ parallelControls.append(node('span','1'),slider,maximum,parallel);
+ parallelRow.append(node('span','并发上限'),parallelControls,parallelHint);settings.append(parallelRow);
  const recipients=node('p');recipients.className='collaboration-startup-recipients';
  const selectedDevices=()=> (op.devices||[]).filter(d=>choices.get(d.id)?.input.checked);
  const deviceLabel=d=>(d.name?d.name+' · ':'')+d.host+' · '+d.id.slice(0,10);
@@ -90,17 +96,21 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   }
   if(usingCodex()){
    const limit=remote()?Math.min(31,selected.reduce((n,d)=>n+(d.max_workers||1),0)||1):1;
+   const reduced=limit<Number(parallel.max);
    parallel.max=String(limit);
    if(previousParallel===undefined){
     previousParallel=parallel.value;
     if(op.status==='waiting')parallel.value='1';
    }
-   if(limit===1||Number(parallel.value)>limit)parallel.value=String(limit);
+   if(limit===1||(reduced&&Number(parallel.value)>limit))parallel.value=String(limit);
   }else if(previousParallel!==undefined){parallel.value=previousParallel;previousParallel=undefined;parallel.max='31';}
-  parallel.disabled=parallel.max==='1'||op.status!=='waiting'||scope.busy(op.operation_id);
-  parallel.hidden=parallel.max==='1';fixedParallel.hidden=!parallel.hidden;
+  const needsDevice=remote()&&!selected.length;
+  parallelControls.hidden=needsDevice;parallelHint.hidden=!needsDevice;
+  slider.disabled=parallel.disabled=parallel.max==='1'||op.status!=='waiting'||scope.busy(op.operation_id);
+  slider.max=maximum.textContent=parallel.max;
+  if(parallel.value)slider.value=parallel.value;
   const executor=remote()?`远程 Codex · ${selected.length} 台设备`:usingCodex()?'本机 Codex':code&&hasRemote?'DSH（可选远程 Codex）':code&&op.codex_model?'DSH（可选本机 Codex）':'DSH';
-  overview.textContent=` · ${executor} · 并发 ${parallel.value||'待填写'}`;
+  overview.textContent=needsDevice?' · 远程 Codex · 待选择执行设备':` · ${executor} · 并发 ${parallel.value||'待填写'}`;
   environment.hidden=!usingCodex();
   recipients.textContent=remote()&&selected.length?'接收设备 · '+selected.map(deviceLabel).join('、'):'';
   environment.textContent=remote()?'名额跨 Room 共享 · 仅文本 · 沙箱禁网。未交付修改仅保存在原设备。'
@@ -126,7 +136,10 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   blocker.textContent=progress+(op.blocker||(op.status==='waiting'&&code&&missing.length?'完整代码流程暂不可启动：'+missing.map(codeBlockerLabel).join('；'):''));
  }
  for(const control of [mode,target])control.addEventListener('input',()=>selectFinal(false));
- for(const control of [mode,target,parallel,backend,...mergeInputs,...finalInputs])control.addEventListener('input',()=>{scope.clearError?.(op.operation_id);feedback.textContent='';describe();});
+ for(const control of [mode,target,parallel,slider,backend,...mergeInputs,...finalInputs])control.addEventListener('input',()=>{
+  if(control===slider)parallel.value=slider.value;
+  scope.clearError?.(op.operation_id);feedback.textContent='';describe();
+ });
  function update(view){
   op=view.data||view;
   const changed=version!==op.version;
@@ -154,7 +167,7 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   title.textContent=op.status==='completed'?'协作已启动':op.status==='cancelled'?'已取消协作启动':waiting?'开始协作开发':'协作启动待核对';
   const root=(op.tasks||[]).find(t=>t.ref.native_id===op.selection.root.native_id);
   summary.textContent=`${op.selection.root.scope} · #${op.selection.root.native_id}${root?' · '+root.title:''}`;
-  for(const control of [mode,target,integration,parallel,backend])control.disabled=!waiting||busy;
+  for(const control of [mode,target,integration,backend])control.disabled=!waiting||busy;
   for(const input of finalInputs)input.disabled=!waiting||busy||op.schema!==2||!!op.initial.code_policy;
   if(op.initial.code_policy){mode.disabled=true;target.disabled=true;}
   settings.hidden=terminal;start.hidden=terminal;cancel.hidden=!waiting;open.hidden=!op.launch?.room;

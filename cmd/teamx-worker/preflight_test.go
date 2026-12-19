@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 func TestConnectPreflightRetries(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		timeout := fmt.Errorf("%w（codex --version）", codex.ErrRuntimeTimeout)
 		for _, tc := range []struct {
 			first, last error
 			calls       int
@@ -18,6 +20,10 @@ func TestConnectPreflightRetries(t *testing.T) {
 		}{
 			{codex.ErrNetwork, nil, 2, 5 * time.Second},
 			{codex.ErrNetwork, codex.ErrNetwork, 3, 15 * time.Second},
+			{timeout, nil, 2, 5 * time.Second},
+			{timeout, timeout, 3, 15 * time.Second},
+			{timeout, codex.ErrCodeModeHost, 2, 5 * time.Second},
+			{codex.ErrRuntime, codex.ErrRuntime, 1, 0},
 			{codex.ErrLogin, codex.ErrLogin, 1, 0},
 			{codex.ErrPending, codex.ErrPending, 1, 0},
 		} {

@@ -192,7 +192,7 @@ func run(ctx context.Context, args []string) error {
 				r.Failure = "network"
 			case errors.Is(err, codex.ErrLogin):
 				r.Failure = "login"
-			case errors.Is(err, codex.ErrRuntime), errors.Is(err, codex.ErrCodeModeHost):
+			case errors.Is(err, codex.ErrRuntimeTimeout), errors.Is(err, codex.ErrRuntime), errors.Is(err, codex.ErrCodeModeHost):
 				r.Failure = "runtime"
 			case err != nil:
 				r.Failure = "preflight"
@@ -274,7 +274,8 @@ func run(ctx context.Context, args []string) error {
 func connectPreflight(ctx context.Context, binary, auth string, check func(context.Context, string, string) (codex.CheckedRuntime, error)) (codex.CheckedRuntime, error) {
 	for attempt := 0; ; attempt++ {
 		result, err := check(ctx, binary, auth)
-		if ctx.Err() != nil || !errors.Is(err, codex.ErrNetwork) || attempt >= 2 {
+		retryable := errors.Is(err, codex.ErrNetwork) || errors.Is(err, codex.ErrRuntimeTimeout)
+		if ctx.Err() != nil || !retryable || attempt >= 2 {
 			return result, err
 		}
 		delay := 5 * time.Second << attempt

@@ -6,11 +6,13 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -223,7 +225,15 @@ func TestHostPaths(t *testing.T) {
 	if b, a := Paths(); b != path || a != filepath.Join(home, ".codex/auth.json") {
 		t.Fatal(b, a)
 	}
-	if _, err := inspect(t.Context(), path); err != ErrRuntime {
+	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	if _, err := Preflight(expired, path, ""); !errors.Is(err, ErrRuntimeTimeout) || !strings.Contains(err.Error(), "codex ") {
+		t.Fatal("runtime timeout", err)
+	}
+	if err := verifyNative(t.Context(), hostPath(path), "codex-code-mode-host", ErrCodeModeHost); !errors.Is(err, ErrCodeModeHost) || !strings.Contains(err.Error(), "文件不存在") {
+		t.Fatal("missing companion", err)
+	}
+	if _, err := inspect(t.Context(), path); !errors.Is(err, ErrRuntime) || errors.Is(err, ErrRuntimeTimeout) {
 		t.Fatal("accepted wrapper", err)
 	}
 	t.Setenv("CODEX_HOME", home)

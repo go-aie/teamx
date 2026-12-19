@@ -16,12 +16,15 @@ async function harness(request,op=operation()){
  const context={env:{document:ui.document,request},runtime:{state:{catalog:{service_epoch:'manager'}},refresh:async()=>{}},scope,actions:{identity:op=>({room_id:op.room_id,room_instance:op.room_instance,service_epoch:'runtime',caller:{kind:'human',id:'tester'},operation_id:op.operation_id}),accept:receipt=>accepted.push(receipt),reconcile:async()=>{},openCollaboration:r=>opened.push(r)}};
  const card=createCollaborationStartupCard(context,op),element=card.element;
  const settings=element.children.find(n=>n.tag==='details'),controls=element.children.find(n=>n.className==='platform-connect-actions');
- const fields=settings.children.filter(n=>n.tag==='label').map(n=>n.children[0]);fields[4].reportValidity=()=>true;
+ const fields=settings.children.filter(n=>n.tag==='label').map(n=>n.children[0]);
+ const [,controlsRow,hint]=settings.children.find(n=>n.className==='startup-parallel').children;
+ const [,slider,maximum,parallel]=controlsRow.children;
+ fields.push(parallel);parallel.reportValidity=()=>true;
  const mergeOptions=element.children.find(n=>n.tag==='fieldset'),radios=mergeOptions.children.filter(n=>n.tag==='label').map(n=>n.children[0]);
  const choose=async value=>{for(const input of radios)input.checked=input.value===value;await radios.find(input=>input.checked).emit('input');};
  const finalHint=element.children.filter(n=>n.tag==='fieldset')[1].children.at(-1);
  const [recipients,permission,availability,blocker]=element.children.slice(element.children.indexOf(settings)+1);
- return {card,element,settings,fields,mergeOptions,finalHint,recipients,permission,availability,blocker,radios,choose,start:controls.children[0],cancel:controls.children[1],open:controls.children[2],accepted,opened,errors,leave:()=>generation++};
+ return {card,element,settings,fields,slider,maximum,hint,controlsRow,mergeOptions,finalHint,recipients,permission,availability,blocker,radios,choose,start:controls.children[0],cancel:controls.children[1],open:controls.children[2],accepted,opened,errors,leave:()=>generation++};
 }
 
 test('startup card shows delivery decisions and submits the original version under human manager identity',async()=>{
@@ -179,15 +182,20 @@ test('remote Codex freezes explicit destinations and Lead review, DSH sends no d
  const [,,,backend,parallel]=h.fields;
  const [a,b,c]=h.settings.children.find(n=>n.tag==='fieldset').children.slice(1).map(n=>n.children[0]);
  backend.value='remote';await backend.emit('input');
+ const {hint,controlsRow,slider,maximum}=h;
+ assert.equal(hint.textContent,'请先选择执行设备');
+ assert.ok(!hint.hidden&&controlsRow.hidden);
  await h.start.emit('click');assert.equal(calls.length,0);
  a.checked=true;await a.emit('input');
+ assert.ok(hint.hidden&&!controlsRow.hidden&&slider.disabled);
  assert.equal(parallel.value,'1');assert.equal(parallel.disabled,true);
- assert.ok(parallel.hidden&&h.radios.every(input=>input.parentElement.hidden));
+ assert.ok(h.radios.every(input=>input.parentElement.hidden));
  devices[0].online=false;h.card.update(op);assert.equal(h.availability.hidden,false);
  devices[0].online=true;h.card.update(op);assert.equal(h.availability.hidden,true);
- b.checked=true;await b.emit('input');assert.equal(parallel.hidden,false);
+ b.checked=true;await b.emit('input');assert.equal(slider.disabled,false);
  assert.equal(parallel.disabled,false);assert.equal(parallel.max,'2');
- parallel.value='2';await parallel.emit('input');
+ assert.equal(maximum.textContent,'2');assert.equal(slider.max,'2');
+ slider.value='2';await slider.emit('input');assert.equal(parallel.value,'2');
  devices[2].online=false;h.card.update(op);
  assert.ok(c.disabled);assert.equal(parallel.value,'2');
  assert.match(h.recipients.textContent,/owner@mac-a.*owner@mac-b/);
@@ -197,7 +205,11 @@ test('remote Codex freezes explicit destinations and Lead review, DSH sends no d
  await h.start.emit('click');await settle();
  assert.equal(calls[0].max_parallel_workers,2);assert.equal(calls[0].worker_backend,'remote');assert.deepEqual(calls[0].devices,['a','b']);
  assert.equal(calls[0].subtask_merge_mode,'lead_review');
- backend.value='dsh';await backend.emit('input');await h.start.emit('click');await settle();
+ b.checked=false;await b.emit('input');assert.equal(parallel.value,'1');assert.ok(slider.disabled);
+ a.checked=false;await a.emit('input');assert.ok(!hint.hidden&&controlsRow.hidden);
+ backend.value='dsh';await backend.emit('input');
+ assert.ok(hint.hidden);assert.equal(maximum.textContent,'31');assert.equal(slider.value,'3');
+ await h.start.emit('click');await settle();
  assert.equal(h.recipients.textContent,'');assert.equal(h.permission.textContent,'本次授权不含部署。');
  assert.equal(calls[1].devices,undefined);assert.equal(calls[1].max_parallel_workers,3);
 });

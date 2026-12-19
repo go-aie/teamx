@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -113,27 +114,67 @@ func (id runtimeID) check(binary string) error {
 
 var cliVersion = regexp.MustCompile(`^codex-cli ([0-9]+\.[0-9]+\.[0-9]+[-+.a-zA-Z0-9]{0,48})$`)
 
+func inspectionDeadline(ctx context.Context, phase string) error {
+	if ctx.Err() == context.DeadlineExceeded {
+		return fmt.Errorf("%w（%s）", ErrRuntimeTimeout, phase)
+	}
+	return ctx.Err()
+}
+
+func verifyNative(ctx context.Context, path, name string, failure error) error {
+	info, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("%s 文件不存在。%w", name, failure)
+	case err != nil:
+		return fmt.Errorf("无法读取 %s 文件信息。%w", name, failure)
+	case !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0:
+		return fmt.Errorf("%s 不是可执行的普通文件。%w", name, failure)
+	}
+	phase := name + " 原生程序信任校验"
+	if runtime.GOOS == "darwin" {
+		phase = name + " 代码签名校验"
+	}
+	ok := trustedExecutable(ctx, path, name)
+	if err := inspectionDeadline(ctx, phase); err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%s失败。%w", phase, failure)
+	}
+	return nil
+}
+
 func inspect(ctx context.Context, binary string) (runtimeID, error) {
 	var id runtimeID
+	if binary == "" {
+		return id, fmt.Errorf("未找到原生 codex。%w", ErrRuntime)
+	}
 	if !filepath.IsAbs(binary) {
-		return id, ErrRuntime
+		return id, fmt.Errorf("codex 路径必须为绝对路径。%w", ErrRuntime)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	host := hostPath(binary)
-	if !trustedExecutable(ctx, binary, "codex") {
-		return id, ErrRuntime
+	if err := verifyNative(ctx, binary, "codex", ErrRuntime); err != nil {
+		return id, err
 	}
-	if !trustedExecutable(ctx, host, "codex-code-mode-host") {
-		return id, ErrCodeModeHost
+	if err := verifyNative(ctx, host, "codex-code-mode-host", ErrCodeModeHost); err != nil {
+		return id, err
 	}
 	id.Binary = executableDigest(binary)
-	id.Host = executableDigest(host)
 	if id.Binary == "" {
-		return id, ErrRuntime
+		return id, fmt.Errorf("无法读取 codex 计算 SHA-256。%w", ErrRuntime)
 	}
+	if err := inspectionDeadline(ctx, "计算 codex SHA-256"); err != nil {
+		return id, err
+	}
+	id.Host = executableDigest(host)
 	if id.Host == "" {
-		return id, ErrCodeModeHost
+		return id, fmt.Errorf("无法读取 codex-code-mode-host 计算 SHA-256。%w", ErrCodeModeHost)
+	}
+	if err := inspectionDeadline(ctx, "计算 codex-code-mode-host SHA-256"); err != nil {
+		return id, err
 	}
 	dir, err := os.MkdirTemp("", "teamx-version-")
 	if err != nil {
@@ -144,9 +185,15 @@ func inspect(ctx context.Context, binary string) (runtimeID, error) {
 	cmd.Dir = dir
 	cmd.Env = []string{"HOME=" + dir, "CODEX_HOME=" + dir, "PATH=/usr/bin:/bin"}
 	out, err := cmd.Output()
+	if deadline := inspectionDeadline(ctx, "codex --version"); deadline != nil {
+		return id, deadline
+	}
+	if err != nil {
+		return id, fmt.Errorf("执行 codex --version 失败。%w", ErrRuntime)
+	}
 	match := cliVersion.FindStringSubmatch(strings.TrimSpace(string(out)))
-	if err != nil || match == nil {
-		return id, ErrRuntime
+	if match == nil {
+		return id, fmt.Errorf("codex --version 输出格式不支持。%w", ErrRuntime)
 	}
 	id.Version = match[1]
 	return id, nil

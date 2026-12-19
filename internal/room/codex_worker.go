@@ -167,6 +167,8 @@ func codexBlocker(err error) string {
 	switch {
 	case errors.Is(err, codex.ErrNetwork):
 		return codex.ErrNetwork.Error()
+	case errors.Is(err, codex.ErrRuntimeTimeout):
+		return "服务机的 Codex 运行环境检查超时，请重试。"
 	case errors.Is(err, codex.ErrCodeModeHost):
 		return "请在服务机的 codex 同目录保留同一版本安装包中的 codex-code-mode-host 可执行文件。"
 	case errors.Is(err, codex.ErrRuntime):

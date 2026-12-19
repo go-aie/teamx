@@ -141,11 +141,12 @@ func (r *CheckedRuntime) run(ctx context.Context, binary, auth string, full bool
 }
 
 var (
-	ErrNetwork      = errors.New("请检查模型服务的网络连接和代理设置（https_proxy）")
-	ErrWorkspace    = errors.New("Codex private probe directory unavailable")
-	ErrResume       = errors.New("Codex thread resume or worker permissions unavailable")
-	ErrCommand      = errors.New("Codex sandbox command unavailable")
-	ErrLogin        = errors.New("请运行 codex login 登录 ChatGPT，如已设置 TEAMX_CODEX_AUTH，请核对登录文件路径")
-	ErrCodeModeHost = errors.New("expected executable codex-code-mode-host next to codex from the same trusted native package")
-	ErrRuntime      = errors.New("cannot verify native Codex, install Codex or set TEAMX_CODEX_BINARY to its trusted absolute executable path")
+	ErrNetwork        = errors.New("请检查模型服务的网络连接和代理设置（https_proxy）")
+	ErrWorkspace      = errors.New("Codex private probe directory unavailable")
+	ErrResume         = errors.New("Codex thread resume or worker permissions unavailable")
+	ErrCommand        = errors.New("Codex sandbox command unavailable")
+	ErrLogin          = errors.New("请运行 codex login 登录 ChatGPT，如已设置 TEAMX_CODEX_AUTH，请核对登录文件路径")
+	ErrCodeModeHost   = errors.New("请确认 codex-code-mode-host 与 codex 来自同一官方安装包，且在同一目录中可执行")
+	ErrRuntimeTimeout = errors.New("Codex 本地运行环境检查超时")
+	ErrRuntime        = errors.New("请检查 Codex 安装，或用 TEAMX_CODEX_BINARY 指定可信原生程序的绝对路径")
 )

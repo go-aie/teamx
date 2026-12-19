@@ -119,6 +119,17 @@ const path=require('node:path');
   }
   if(fixture.worker){
    const backend=card.getByLabel('任务执行者');
+   const slider=card.getByRole('slider',{name:'调整并发上限'}),parallel=card.getByRole('spinbutton',{name:'并发上限'});
+   for(const width of [1440,390]){
+    await page.setViewportSize({width,height:width<640?844:1000});
+    await parallel.fill('17');assert.equal(await slider.inputValue(),'17');
+    await slider.press('End');assert.equal(await parallel.inputValue(),'31');
+    await slider.press('Home');assert.equal(await parallel.inputValue(),'1');
+    assert.ok(await card.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+   }
+   await parallel.fill('32');
+   assert.equal(await parallel.evaluate(n=>n.validity.rangeOverflow),true);
+   await parallel.fill('3');
    await backend.selectOption('remote');
    assert.match(await card.innerText(),/没有可选设备/);
    await card.getByRole('button',{name:'添加设备'}).click();
@@ -208,11 +219,16 @@ const path=require('node:path');
    const device=card.getByRole('checkbox');
    await device.waitFor({state:'visible'});
    assert.equal(await device.isChecked(),false);
+   const prompt=card.getByText('请先选择执行设备',{exact:true});
+   assert.ok(await prompt.isVisible());
+   assert.ok((await prompt.boundingBox()).y>(await device.boundingBox()).y);
    assert.equal(await backend.inputValue(),'remote');
    assert.equal(await card.getByLabel('最终目标分支').inputValue(),'release');
    await card.getByRole('button',{name:'开始协作',exact:true}).click();
    assert.equal(writes.length,2);
    await device.check();
+   assert.ok(await slider.isDisabled()&&await parallel.isDisabled());
+   assert.equal(await parallel.inputValue(),'1');
    assert.equal(await choices.getByRole('radio').count(),0);
    assert.match(await choices.innerText(),/Lead 评审通过后合入 Epic/);
    assert.ok(await card.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
