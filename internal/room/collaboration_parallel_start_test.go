@@ -2,6 +2,7 @@ package room
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -127,6 +128,11 @@ func TestCollaborationDispatchParallelCodePreparation(t *testing.T) {
 	m.mu.Unlock()
 	if err != nil || len(j.Assignments) != 2 || count != 2 {
 		t.Fatal("expected two independent starts", count, err)
+	}
+	for _, a := range j.Assignments {
+		if !strings.Contains(a.Member.Instructions, managedWorkerInstructions) || strings.Contains(a.Member.Instructions, "tools list") || strings.Contains(a.Member.Instructions, "tools skill") || a.WorkspacePreparation == nil || len(a.WorkspacePreparation.ToolEnv) != 0 {
+			t.Fatal("managed worker received conflicting platform access or lost its delivery instructions")
+		}
 	}
 	release()
 	select {

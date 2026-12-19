@@ -114,7 +114,7 @@ func (m *roomManager) serveTools(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if m.managedWorkerLocked(req) {
-			writeAPIError(w, ErrIdentity)
+			writeAPIError(w, managedWorkerToolDenied())
 			return
 		}
 		if err := m.checkToolMemberAdmissionLocked(r.Context(), req, toolDiscoveryRead); err != nil {

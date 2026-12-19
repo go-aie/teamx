@@ -16,9 +16,15 @@ import (
 type commitGit struct {
 	*reviewGit
 	writes, reads int
+	changeErrors  []error
 }
 
 func (g *commitGit) Changes(_ context.Context, q codeapi.PrepareRequest) (codeapi.Changes, error) {
+	if len(g.changeErrors) > 0 {
+		err := g.changeErrors[0]
+		g.changeErrors = g.changeErrors[1:]
+		return codeapi.Changes{}, err
+	}
 	d := codeapi.Changes{Parent: g.git("rev-parse", "HEAD")}
 	if g.git("status", "--porcelain") != "" {
 		d.Files = []codeapi.FileChange{{Path: "one.txt", Kind: "M"}}
@@ -95,6 +101,16 @@ func TestCodeSubmissionManagedCommit(t *testing.T) {
 				return in
 			}
 			write("one")
+			if scenario == "verification" {
+				g.changeErrors = []error{codeapi.ErrConflict, codeapi.ErrUnavailable, codeapi.ErrUnavailable, codeapi.ErrUnavailable}
+				if _, err := r.WorkspaceChanges(t.Context()); !errors.Is(err, codeapi.ErrConflict) || len(g.changeErrors) != 3 {
+					t.Fatal("retried a conflicting workspace", err)
+				}
+				if _, err := r.WorkspaceChanges(t.Context()); !errors.Is(err, codeapi.ErrUnavailable) || len(g.changeErrors) != 1 {
+					t.Fatal("expected one retry for an unavailable workspace", err)
+				}
+				// The remaining transient failure must recover before submission.
+			}
 			in := input()
 			rev := r.Snapshot().Revision
 			if err := r.PublishCommit(t.Context(), "bypass", r.Worker(), rev, g.base); err == nil {

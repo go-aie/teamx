@@ -1,6 +1,11 @@
 package scion
 
-import "strings"
+import (
+	"context"
+	"errors"
+	"os/exec"
+	"strings"
+)
 
 // RepositoryError retains verification evidence without exposing native output.
 // Its cause remains available to errors.Is/As; diagnostic text is always local.
@@ -8,6 +13,26 @@ type RepositoryError struct {
 	Reason string
 	cause  error
 	branch string
+	stage  string
+}
+
+func repositoryReadFailure(stage string, err error) *RepositoryError {
+	reason := "repository_read_failed"
+	var exit interface {
+		ExitCode() int
+		ExitOutput() []byte
+	}
+	switch {
+	case errors.Is(err, context.Canceled):
+		reason = "repository_read_cancelled"
+	case errors.Is(err, exec.ErrNotFound):
+		reason = "cli_unavailable"
+	case errors.As(err, &exit) && NativeErrorCode(exit.ExitCode(), exit.ExitOutput()) == "permission_denied":
+		reason = "permission_denied"
+	case errors.Is(err, context.DeadlineExceeded):
+		reason = "repository_read_timeout"
+	}
+	return &RepositoryError{Reason: reason, cause: err, stage: stage}
 }
 
 func (e *RepositoryError) Error() string { return "Scion repository verification: " + e.Reason }
@@ -40,7 +65,8 @@ func (e *RepositoryError) WorkspaceDiagnostic() (field, message, hint, kind, rea
 	case "repository_read_incomplete":
 		message = "The branch list is incomplete; a Workspace baseline cannot be verified."
 	case "repository_read_timeout":
-		message = "Repository verification timed out."
+		message = "Repository verification timed out during " + e.stage + " (including account verification)."
+		hint = "Check Scion connectivity and the selected account before retrying verification."
 	case "repository_read_cancelled":
 		message = "Repository verification was cancelled."
 	case "cli_unavailable":

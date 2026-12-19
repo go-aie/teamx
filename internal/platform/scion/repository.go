@@ -3,8 +3,7 @@ package scion
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"os/exec"
+	"log/slog"
 	"strings"
 
 	"github.com/go-aie/teamx/internal/platform"
@@ -25,33 +24,35 @@ type RepositoryBaseline struct {
 
 // InspectRepository is the bounded read shared by planning and Workspace checks.
 func InspectRepository(ctx context.Context, run platform.Execute, name, branch string) (RepositoryBaseline, error) {
-	ctx, cancel := context.WithTimeout(ctx, TaskQueryTimeout)
-	defer cancel()
+	// Each pinned read includes account verification. Allow one extra read
+	// across both stages, within the caller's original deadline.
+	retried := false
 	fail := func(reason string) (RepositoryBaseline, error) {
 		return RepositoryBaseline{}, &RepositoryError{Reason: reason, branch: branch}
 	}
-	readFailure := func(err error) (RepositoryBaseline, error) {
-		reason := "repository_read_failed"
-		var exit interface {
-			ExitCode() int
-			ExitOutput() []byte
+	read := func(stage string, args ...string) ([]byte, error) {
+		for {
+			if err := ctx.Err(); err != nil {
+				return nil, repositoryReadFailure(stage, err)
+			}
+			attempt, cancel := context.WithTimeout(ctx, TaskQueryTimeout)
+			out, err := run(attempt, "", nil, "scion", args...)
+			if err == nil {
+				err = attempt.Err()
+			}
+			cancel()
+			if err == nil {
+				return out, nil
+			}
+			failure := repositoryReadFailure(stage, err)
+			if failure.Reason != "repository_read_timeout" || ctx.Err() != nil || retried {
+				return nil, failure
+			}
+			retried = true
+			slog.InfoContext(ctx, "retrying Scion repository read after timeout", "stage", stage)
 		}
-		switch {
-		case errors.Is(err, context.Canceled), errors.Is(ctx.Err(), context.Canceled):
-			reason = "repository_read_cancelled"
-		case errors.Is(err, context.DeadlineExceeded), errors.Is(ctx.Err(), context.DeadlineExceeded):
-			reason = "repository_read_timeout"
-		case errors.Is(err, exec.ErrNotFound):
-			reason = "cli_unavailable"
-		case errors.As(err, &exit) && NativeErrorCode(exit.ExitCode(), exit.ExitOutput()) == "permission_denied":
-			reason = "permission_denied"
-		}
-		return RepositoryBaseline{}, &RepositoryError{Reason: reason, cause: err}
 	}
-	if err := ctx.Err(); err != nil {
-		return readFailure(err)
-	}
-	out, err := run(ctx, "", nil, "scion", "--json", "repo", "info", name)
+	out, err := read("repo info", "--json", "repo", "info", name)
 	var repo struct {
 		Schema, Name  string
 		DefaultBranch string `json:"default_branch"`
@@ -59,10 +60,7 @@ func InspectRepository(ctx context.Context, run platform.Execute, name, branch s
 		Archived      bool
 	}
 	if err != nil {
-		return readFailure(err)
-	}
-	if err := ctx.Err(); err != nil {
-		return readFailure(err)
+		return RepositoryBaseline{}, err
 	}
 	if len(out) > 64<<10 || json.Unmarshal(out, &repo) != nil || repo.Schema != "scion.cli.repo/v1" {
 		return fail("repository_invalid_response")
@@ -76,12 +74,9 @@ func InspectRepository(ctx context.Context, run platform.Execute, name, branch s
 	if branch == "" {
 		branch = repo.DefaultBranch
 	}
-	out, err = run(ctx, "", nil, "scion", "--json", "--repo", name, "branch", "ls")
+	out, err = read("branch ls", "--json", "--repo", name, "branch", "ls")
 	if err != nil {
-		return readFailure(err)
-	}
-	if err := ctx.Err(); err != nil {
-		return readFailure(err)
+		return RepositoryBaseline{}, err
 	}
 	var list struct {
 		Schema, Repo string

@@ -133,8 +133,10 @@ func (f *nativeReviewFixture) run(_ context.Context, args ...string) ([]byte, er
 				operation = "push_revision"
 				f.head = command[3]
 			}
-			f.revision++
-			f.requests[value("--request-id")] = map[string]any{"schema": "scion.cli.review-write-status/v1", "repo": f.a.binding.Scope, "request_id": value("--request-id"), "operation": operation, "state": "succeeded", "head": f.head, "review_number": 23}
+			if command[1] == "create" || command[3] != value("--expected-head") {
+				f.revision++
+			}
+			f.requests[value("--request-id")] = map[string]any{"schema": "scion.cli.review-write-status/v1", "repo": f.a.binding.Scope, "request_id": value("--request-id"), "operation": operation, "state": "succeeded", "head": f.head, "review_number": 23, "revision": f.revision}
 			if f.lost {
 				return nil, errors.New("private native error must not escape")
 			}
@@ -261,6 +263,33 @@ func TestCodeReviewNativeCreateUpdateAndReadonlyRecovery(t *testing.T) {
 		t.Fatal("unproven native merge recovery/write enabled", err)
 	}
 }
+func TestCodeReviewNativeSupplementalVerification(t *testing.T) {
+	f := newNativeReviewFixture(t)
+	s, err := f.a.Create(t.Context(), f.q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.q.Existing = &s
+	f.q.RequestID = "supplemental-check"
+	f.q.Publication.RequestID = "publication-two"
+	got, err := f.a.Update(t.Context(), f.q)
+	if err != nil || !got.SameCandidate(s) {
+		t.Fatal(got, err)
+	}
+	if got, err = f.a.InspectWrite(t.Context(), f.q); err != nil || !got.SameCandidate(s) {
+		t.Fatal(got, err)
+	}
+	f.mutateStatus = func(v map[string]any) { delete(v, "revision") }
+	if _, err = f.a.InspectWrite(t.Context(), f.q); err == nil {
+		t.Fatal("accepted unchanged revision without a matching receipt")
+	}
+	f.mutateStatus = nil
+	f.revision++
+	if _, err = f.a.InspectWrite(t.Context(), f.q); err == nil || f.writes != 2 {
+		t.Fatal("accepted later revision or repeated a write", err, f.writes)
+	}
+}
+
 func TestCodeReviewNativeRecoveryRejectsAmbiguousOrDriftedFacts(t *testing.T) {
 	for _, mode := range []string{"unknown", "request", "operation", "repo", "head", "review", "target", "later-revision", "truncated"} {
 		t.Run(mode, func(t *testing.T) {

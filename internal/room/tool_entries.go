@@ -15,7 +15,7 @@ import (
 // for connections only when lookup reaches a binding that needs them.
 func (m *roomManager) resolveToolBindingLocked(f toolBindingsFile, req toolsRequest) (tool.Binding, tool.Definition, error) {
 	if m.managedWorkerLocked(req) {
-		return tool.Binding{}, tool.Definition{}, ErrIdentity
+		return tool.Binding{}, tool.Definition{}, managedWorkerToolDenied()
 	}
 	query := platforms.ToolQuery{AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID, Tool: req.Tool, PlatformID: req.platformID}
 	definitions := m.toolDefinitions()
@@ -158,7 +158,7 @@ func (m *roomManager) withToolEntry(ctx context.Context, req toolsRequest) (cont
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.managedWorkerLocked(req) {
-		return ctx, ErrIdentity
+		return ctx, managedWorkerToolDenied()
 	}
 	if err := m.checkToolMemberLocked(ctx, req); err != nil {
 		return ctx, err
@@ -240,4 +240,12 @@ func (m *roomManager) managedWorkerLocked(req toolsRequest) bool {
 	}
 	run := svc.collaborationWorker(MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID})
 	return run != nil && run.ManagedCommit()
+}
+
+func managedWorkerToolDenied() error {
+	return &requestDiagnostic{
+		cause: ErrIdentity, Reason: "managed_worker", Outcome: "not_applied",
+		Message: "TeamX handles platform access for this assignment. No tool binding change is needed.",
+		Hint:    `Work in the assigned directory. Use "$TEAMX_CLI" collaboration status --check -- COMMAND and collaboration submit_delivery --help. Ask the Lead for missing platform information via collaboration message.`,
+	}
 }

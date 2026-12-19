@@ -569,10 +569,10 @@ func (m *roomManager) runCollaborationMember(e roomIndexEntry, j *collaborationJ
 			}
 			for i, a := range j.Assignments {
 				if a.ID == p.AssignmentID {
-					// Codex has a bound collaboration tool only. Keep platform
-					// CLI access and instructions out of new member snapshots.
-					// Replay still uses the preparation frozen in the journal.
-					if a.Member.Runner.Kind == "codex" {
+					// TeamX owns platform operations for every managed author.
+					// Keep the checkout, but omit direct CLI instructions and
+					// environment. Replay uses the original journal receipt.
+					if preparation.Collaboration.Definition.ManagedCommit || a.Member.Runner.Kind == "codex" {
 						prepared = preparedWorkspaces{}
 					}
 					j.Assignments[i].WorkspacePreparation = &prepared

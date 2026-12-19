@@ -289,6 +289,7 @@ func (a *scionReviews) inspectWrite(ctx context.Context, q codeapi.ReviewWrite) 
 		Schema, Repo, Operation, State, Head string
 		RequestID                            string `json:"request_id"`
 		ReviewNumber                         int64  `json:"review_number"`
+		Revision                             int64  `json:"revision"`
 	}
 	if err := a.read(ctx, &v, "review", "op-status", q.RequestID); err != nil {
 		return codeapi.ReviewSnapshot{}, err
@@ -314,6 +315,14 @@ func (a *scionReviews) inspectWrite(ctx context.Context, q codeapi.ReviewWrite) 
 	}
 	expectedRevision := int64(1)
 	if q.Existing != nil {
+		// Scion acknowledges a push of the same commit without creating
+		// a revision. Only the original operation can prove this no-op.
+		if s.Head == q.Existing.Head {
+			if !s.SameCandidate(*q.Existing) || strconv.FormatInt(v.Revision, 10) != s.Token {
+				return codeapi.ReviewSnapshot{}, codeapi.ErrConflict
+			}
+			return s, nil
+		}
 		previous, e := strconv.ParseInt(q.Existing.Token, 10, 64)
 		if e != nil || previous == 1<<63-1 {
 			return codeapi.ReviewSnapshot{}, codeapi.ErrConflict

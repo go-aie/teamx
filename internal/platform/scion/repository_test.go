@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func TestRepositoryCanonicalBranchEvidence(t *testing.T) {
@@ -101,14 +104,13 @@ func TestRepositoryVerificationReasonsAndCauses(t *testing.T) {
 		{name: "unknown exit", cause: &repositoryReadExit{5, []byte(`{"reason":"PERMISSION_DENIED","exit_code":5}`)}, at: 1, reason: "repository_read_failed"},
 		{name: "mismatched exit", cause: &repositoryReadExit{4, permission.output}, at: 1, reason: "repository_read_failed"},
 		{name: "unavailable", cause: exec.ErrNotFound, at: 1, reason: "cli_unavailable"},
-		{name: "timeout", cause: context.DeadlineExceeded, at: 1, reason: "repository_read_timeout"},
 		{name: "cancelled", cause: context.Canceled, at: 2, reason: "repository_read_cancelled"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
 			_, err := VerifyRepository(t.Context(), func(_ context.Context, _ string, _ map[string]string, _ string, _ ...string) ([]byte, error) {
 				calls++
-				if tc.at == calls {
+				if tc.cause != nil && calls >= tc.at {
 					return nil, fmt.Errorf("wrapped: %w", tc.cause)
 				}
 				if calls == 1 {
@@ -122,6 +124,9 @@ func TestRepositoryVerificationReasonsAndCauses(t *testing.T) {
 			var failure *RepositoryError
 			if !errors.As(err, &failure) || failure.Reason != tc.reason || strings.Contains(err.Error(), "PRIVATE") {
 				t.Fatal(err)
+			}
+			if tc.cause != nil && calls != tc.at {
+				t.Fatal("unexpected retry", calls)
 			}
 			if tc.cause != nil && !errors.Is(err, tc.cause) {
 				t.Fatal("lost cause", err)
@@ -146,5 +151,65 @@ func TestRepositoryVerificationCancelledBeforeRead(t *testing.T) {
 	}, "Org/repo", "")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+func TestRepositoryReadTimeoutRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		timeoutAt   []int
+		want        string
+		failedStage string
+	}{
+		{"independent deadlines", nil, "IB", ""},
+		{"info", []int{1}, "IIB", ""},
+		{"branches", []int{2}, "IBB", ""},
+		{"info still unavailable", []int{1, 2}, "II", "repo info"},
+		{"shared retry exhausted", []int{1, 3}, "IIB", "branch ls"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var calls string
+				run := func(ctx context.Context, _ string, _ map[string]string, _ string, args ...string) ([]byte, error) {
+					var result string
+					switch strings.Join(args, " ") {
+					case "--json repo info Org/repo":
+						calls += "I"
+						result = `{"schema":"scion.cli.repo/v1","name":"Org/repo","default_branch":"main"}`
+					case "--json --repo Org/repo branch ls":
+						calls += "B"
+						result = `{"schema":"scion.cli.branches/v1","repo":"Org/repo","branches":[{"name":"main","changeset":"c1` + strings.Repeat("a", 64) + `"}]}`
+					default:
+						t.Fatal(args)
+					}
+					if slices.Contains(tc.timeoutAt, len(calls)) {
+						<-ctx.Done()
+						if calls == "IB" {
+							// A late success cannot establish a baseline.
+							return []byte(result), nil
+						}
+						return nil, fmt.Errorf("read: %w", ctx.Err())
+					}
+					time.Sleep(10 * time.Second)
+					return []byte(result), ctx.Err()
+				}
+				facts, err := InspectRepository(t.Context(), run, "Org/repo", "")
+				if calls != tc.want {
+					t.Fatal(calls, err)
+				}
+				if tc.failedStage != "" {
+					var failure *RepositoryError
+					if !errors.As(err, &failure) || !errors.Is(err, context.DeadlineExceeded) || facts != (RepositoryBaseline{}) {
+						t.Fatal(facts, err)
+					}
+					_, msg, _, _, reason := failure.WorkspaceDiagnostic()
+					if reason != "repository_read_timeout" || !strings.Contains(msg, tc.failedStage) {
+						t.Fatal(reason, msg)
+					}
+				} else if err != nil || facts.Branch != "main" {
+					t.Fatal(facts, err)
+				}
+			})
+		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -229,8 +230,15 @@ func TestCollaborationSubmissionManagedWorker(t *testing.T) {
 	_, env := collaborationDiagnosticEndpoint(t, m, svc, req.Caller, nil)
 	env["TEAMX_ASSIGNMENT_ID"] = req.AssignmentID
 	worker := toolsRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller, Tool: "workspace-git"}
-	if _, err := m.withToolEntry(t.Context(), worker); err != ErrIdentity {
+	if _, err := m.withToolEntry(t.Context(), worker); !errors.Is(err, ErrIdentity) {
 		t.Fatal("platform execution admitted", err)
+	}
+	for _, args := range [][]string{{"list"}, {"skill", "scion"}, {"run", "scion", "status"}} {
+		var output bytes.Buffer
+		err := runToolsCLI(t.Context(), args, strings.NewReader(""), &output, io.Discard, func(k string) string { return env[k] })
+		if err == nil || !strings.Contains(err.Error(), "managed_worker") || !strings.Contains(err.Error(), "collaboration status") || strings.Contains(err.Error(), "snapshot identity mismatch") || output.Len() != 0 {
+			t.Fatalf("managed worker %v: %v", args, err)
+		}
 	}
 	lead := worker
 	lead.Caller = agentCallerIdentity(svc.collaborationRun.Lead())
