@@ -1,5 +1,6 @@
 """Summarize one isolated TEAMX_COLLABORATION_TIMING=1 server log."""
 import argparse
+import json
 from collections import defaultdict
 from math import ceil
 from pathlib import Path
@@ -44,6 +45,65 @@ def review_sequences(groups, stage, calls):
         return
     for label, (_, _, _, sample) in zip(labels, calls):
         groups["sequence", "review_or_merge/" + label].append(sample)
+
+
+def trace(lines):
+    """Keep partial steps visible, including a dispatch that never returned."""
+    steps = {}
+    calls = defaultdict(list)
+    events = []
+    for line in lines:
+        _, marker, tail = line.partition("INFO collaboration ")
+        if not marker:
+            continue
+        event, *fields = tail.split()
+        if event not in ("begin", "dispatch", "gate", "platform", "cleanup", "wake", "scope", "scope_result", "deferred"):
+            continue
+        f = dict(field.split("=", 1) for field in fields if "=" in field)
+        if event in ("wake", "scope", "scope_result", "deferred"):
+            stamp = f.get("start_ms") or f.get("wake_ms") or f.get("deferred_ms")
+            if stamp:  # Older scope records have no timestamp.
+                row = {"event": event, "start_ms": int(stamp)}
+                for name in ("room", "source", "assignment", "revision", "control_revision",
+                             "remaining", "minimum", "failed", "error_class", "operation_id",
+                             "after_phase", "next_owner", "next_action", "retry_ms"):
+                    if name in f:
+                        row[name] = f[name]
+                if "elapsed" in f:
+                    row["end_ms"] = row["start_ms"] + seconds(f["elapsed"]) * 1000
+                events.append(row)
+            continue
+        key = f["assignment"], f["revision"], int(f["start_ms"]), f["stage"]
+        step = steps.setdefault(key, {"event": "dispatch", "assignment": key[0],
+                                      "revision": key[1], "start_ms": key[2], "stage": key[3]})
+        if event == "begin":
+            for name in ("room", "room_revision", "control_revision", "wake"):
+                if name in f:
+                    step[name] = f[name]
+        elif event == "cleanup":
+            step.setdefault("cleanup", []).append(dict(
+                offset_ms=seconds(f["offset"]) * 1000,
+                elapsed_ms=seconds(f["elapsed"]) * 1000, failed=f["failed"]))
+        elif event == "gate":
+            step["gate"] = f["reason"]
+        elif event == "platform":
+            start = 1000 * seconds(f["offset"])
+            calls[key].append(dict(kind=f["kind"], operation=f["operation"],
+                                   purpose=f.get("purpose"), failed=f["failed"],
+                                   offset_ms=start, elapsed_ms=seconds(f["elapsed"]) * 1000))
+        else:
+            if "end_ms" in step:
+                raise ValueError("duplicate dispatch")
+            step["end_ms"] = key[2] + seconds(f["elapsed"]) * 1000
+            for name in ("room", "room_revision", "control_revision", "operation_id",
+                         "after_revision", "after_phase", "next_owner", "next_action",
+                         "retry_ms", "wake", "failed", "error_class"):
+                if name in f and f[name] != '""':
+                    step[name] = f[name]
+    for key, step in steps.items():
+        step["calls"] = sorted(calls[key], key=lambda c: c["offset_ms"])
+        events.append(step)
+    return sorted(events, key=lambda e: e["start_ms"])
 
 
 def summarize(lines):
@@ -144,6 +204,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
     parser.add_argument("--detail", action="store_true", help="include stage/kind/operation")
+    parser.add_argument("--trace", action="store_true", help="emit chronological JSON lines including partial steps")
     args = parser.parse_args()
     with args.log.open(encoding="utf-8") as lines:
-        report(lines, args.detail)
+        if args.trace:
+            for row in trace(lines):
+                print(json.dumps(row))
+        else:
+            report(lines, args.detail)

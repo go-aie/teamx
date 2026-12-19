@@ -17,6 +17,7 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
+	"github.com/go-aie/teamx/internal/codetiming"
 	"github.com/go-aie/teamx/internal/inputstream"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/tool"
@@ -975,9 +976,11 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 					}
 				}
 				if status.Active || status.Stopping {
+					codetiming.Gate(ctx, "member_busy")
 					return ErrBusy
 				}
 				if err = svc.checkSessionRecovery(selected.Worker); err != nil {
+					codetiming.Gate(ctx, "session_recovery")
 					return err
 				}
 				m.mu.Lock()
@@ -986,6 +989,7 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 				})
 				m.mu.Unlock()
 				if len(pending) != 0 {
+					codetiming.Gate(ctx, "platform_pending")
 					return ErrBusy
 				}
 				return nil

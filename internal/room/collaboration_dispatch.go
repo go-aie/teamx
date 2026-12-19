@@ -11,9 +11,12 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/codetiming"
 )
+
+type dispatchWakeKey struct{}
 
 type collaborationDispatcher struct {
 	scopeError string
@@ -102,8 +105,13 @@ func (m *roomManager) startCollaborationDispatchLocked(id RoomIdentity) {
 		defer close(d.done)
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
+		wake := "start"
 		for {
 			use, stop := context.WithTimeout(ctx, 45*time.Second)
+			if codetiming.Enabled() {
+				use = context.WithValue(use, dispatchWakeKey{}, wake)
+				slog.InfoContext(use, "collaboration wake", "room", id.RoomInstance, "wake_ms", time.Now().UnixMilli(), "source", wake)
+			}
 			err := m.dispatchCollaboration(use, id)
 			m.mu.Lock()
 			svc, _ := m.runtimeServiceLocked(id)
@@ -133,7 +141,9 @@ func (m *roomManager) startCollaborationDispatchLocked(id RoomIdentity) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				wake = "ticker"
 			case <-d.wake:
+				wake = "signal"
 			}
 		}
 	}()
@@ -255,7 +265,7 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 		scope, err = binding.ReadScope(ctx, taskapi.Scope{Root: definition.Root, Limit: collaboration.MaxTasks})
 	}
 	if codetiming.Enabled() {
-		slog.InfoContext(ctx, "collaboration scope", "elapsed", time.Since(startedRead), "failed", err != nil)
+		slog.InfoContext(ctx, "collaboration scope", "error_class", dispatchErrorClass(err), "room", id.RoomInstance, "start_ms", startedRead.UnixMilli(), "elapsed", time.Since(startedRead), "failed", err != nil)
 	}
 	m.mu.Lock()
 	svc, _ := m.runtimeServiceLocked(id)
@@ -263,6 +273,14 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 	if svc != nil {
 		for _, r := range svc.collaborationExecutions() {
 			r.RefreshObservation(ctx, scope, err)
+			if err != nil && codetiming.Enabled() {
+				e := r.Snapshot()
+				operation, owner, action, retry := r.CodeTiming(e, e)
+				slog.InfoContext(ctx, "collaboration scope_result", "room", id.RoomInstance, "start_ms", startedRead.UnixMilli(),
+					"assignment", e.Assignment.ID, "revision", e.Revision, "control_revision", e.ControlRevision,
+					"operation_id", timingOperation(operation, e.Assignment.ID), "after_phase", e.Phase,
+					"next_owner", owner, "next_action", action, "retry_ms", retry)
+			}
 		}
 	}
 	if err != nil {
@@ -497,15 +515,26 @@ func (m *roomManager) advanceCollaborationCode(ctx context.Context, id RoomIdent
 	}
 	use, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	advance := func(r *collaboration.Runner, before collaboration.Execution, budget collaboration.CodeBudget) error {
+	advance := func(r *collaboration.Runner, before collaboration.Execution, budget collaboration.CodeBudget, roomRevision uint64) error {
 		step, stop := context.WithTimeout(use, budget.Limit)
 		if codetiming.Enabled() {
-			step = codetiming.Start(step, before.Assignment.ID, before.Revision, before.CodeStage())
+			wake, _ := step.Value(dispatchWakeKey{}).(string)
+			if wake == "" {
+				wake = "direct"
+			}
+			step = codetiming.Start(step, before.Assignment.ID, before.Revision, before.CodeStage(),
+				"room", id.RoomInstance, "room_revision", roomRevision, "control_revision", before.ControlRevision, "wake", wake)
 		}
 		err := r.AdvanceCode(step)
-		codetiming.End(step, err)
+		end := time.Now()
 		stop()
 		after := r.Snapshot()
+		if codetiming.Enabled() {
+			operation, owner, action, retry := r.CodeTiming(before, after)
+			codetiming.EndAt(step, end, err, "after_revision", after.Revision, "after_phase", after.Phase,
+				"operation_id", timingOperation(operation, before.Assignment.ID),
+				"next_owner", owner, "next_action", action, "retry_ms", retry, "error_class", dispatchErrorClass(err))
+		}
 		if err == nil && (after.CodeAdvancedSince(before) || budget.NeedsLongerTurn(r, after)) {
 			m.mu.Lock()
 			m.wakeCollaborationDispatchLocked(id)
@@ -539,7 +568,7 @@ func (m *roomManager) advanceCollaborationCode(ctx context.Context, id RoomIdent
 		if !budget.Fits(use) {
 			if codetiming.Enabled() {
 				deadline, _ := use.Deadline()
-				slog.InfoContext(ctx, "collaboration deferred", "deferred_ms", time.Now().UnixMilli(), "assignment", before.Assignment.ID, "revision", before.Revision, "remaining", time.Until(deadline), "minimum", budget.Minimum)
+				slog.InfoContext(ctx, "collaboration deferred", "room", id.RoomInstance, "control_revision", before.ControlRevision, "deferred_ms", time.Now().UnixMilli(), "assignment", before.Assignment.ID, "revision", before.Revision, "remaining", time.Until(deadline), "minimum", budget.Minimum)
 			}
 			break
 		}
@@ -558,16 +587,43 @@ func (m *roomManager) advanceCollaborationCode(ctx context.Context, id RoomIdent
 					loop.codeAfter = peer.AssignmentID()
 				}
 				done := make(chan error, 1)
-				go func() { done <- advance(r, before, budget) }()
-				peerErr := advance(peer, other, next)
+				go func() { done <- advance(r, before, budget, control.Revision) }()
+				peerErr := advance(peer, other, next, control.Revision)
 				result = errors.Join(result, <-done, peerErr)
 				i++
 				continue
 			}
 		}
-		result = errors.Join(result, advance(r, before, budget))
+		result = errors.Join(result, advance(r, before, budget, control.Revision))
 	}
 	return result
+}
+
+func timingOperation(operation, assignment string) string {
+	if operation == "" {
+		return ""
+	}
+	return collaborationDerivedID("op", operation, assignment)
+}
+
+func dispatchErrorClass(err error) string {
+	switch {
+	case err == nil:
+		return "none"
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, ErrBusy):
+		return "busy"
+	case errors.Is(err, taskapi.ErrUnavailable), errors.Is(err, codeapi.ErrUnavailable):
+		return "unavailable"
+	case errors.Is(err, taskapi.ErrConflict), errors.Is(err, codeapi.ErrConflict):
+		return "conflict"
+	case errors.Is(err, taskapi.ErrOutcomeUnknown), errors.Is(err, codeapi.ErrOutcomeUnknown):
+		return "outcome_unknown"
+	}
+	return "other"
 }
 
 func independentSubmissions(a, b collaboration.Execution) bool {

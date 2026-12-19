@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/codetiming"
 	"github.com/go-aie/teamx/internal/identity"
 )
 
@@ -287,7 +288,9 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 	stage := "settlement"
 	if c.State == "planned" {
 		r.mu.Unlock()
+		started := time.Now()
 		err = r.host.Settle(use)
+		codetiming.Cleanup(use, started, err)
 		r.mu.Lock()
 		if err == nil {
 			r.record.LocalSettled = true
@@ -450,10 +453,12 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 		return err
 	}
 	r.mu.Unlock()
+	started := time.Now()
 	err = r.host.Settle(use)
 	if err == nil {
 		err = r.closeWork(use, false)
 	}
+	codetiming.Cleanup(use, started, err)
 	r.mu.Lock()
 	f := r.record.FinishReceipts[id]
 	if err != nil {

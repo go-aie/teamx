@@ -1,6 +1,6 @@
 import unittest
 
-from scion_read_cost import seconds, summarize
+from scion_read_cost import seconds, summarize, trace
 
 
 def event(name, fields, assignment="a"):
@@ -78,6 +78,22 @@ class ReadCostTest(unittest.TestCase):
         for unexpected in (ops[:-1], ["review_show"] + ops):
             groups, _ = summarize(review_log(unexpected))
             self.assertFalse(any(k[0] == "sequence" for k in groups))
+
+    def test_trace_keeps_untimed_refusals_and_incomplete_calls(self):
+        refusal, pending, wake = trace([
+            event("begin", "wake=signal room=r control_revision=2"),
+            event("gate", "reason=member_busy"),
+            event("cleanup", "offset=1ms elapsed=1ms failed=false"),
+            event("platform", "kind=read operation=branch offset=1ms elapsed=1s failed=true", "b"),
+            event("dispatch", "elapsed=2ms failed=true wake=signal error_class=busy private=hidden"),
+            "INFO collaboration wake room=r wake_ms=3000 source=ticker",
+        ])
+        self.assertEqual((refusal["gate"], refusal["end_ms"], refusal["calls"]), ("member_busy", 1002, []))
+        self.assertEqual((refusal["room"], refusal["cleanup"][0]["elapsed_ms"]), ("r", 1))
+        self.assertNotIn("private", refusal)
+        self.assertNotIn("end_ms", pending)
+        self.assertEqual(pending["calls"][0]["operation"], "branch")
+        self.assertEqual(wake["source"], "ticker")
 
     def test_missing_dispatch(self):
         with self.assertRaisesRegex(ValueError, "incomplete"):

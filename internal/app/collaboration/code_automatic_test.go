@@ -200,7 +200,8 @@ func TestCodeAutomaticFullClosureAndDependencyBasis(t *testing.T) {
 	}
 }
 
-func TestCodeAutomaticCompletionReadLimit(t *testing.T) {
+func mergedAutomaticFixture(t *testing.T) (*preparationHarness, *mergeReviews, *completionAuthority) {
+	t.Helper()
 	h, _, v, c, d := automaticFixture(t)
 	r := h.r
 	deliverAutomatic(t, h, d)
@@ -210,6 +211,49 @@ func TestCodeAutomaticCompletionReadLimit(t *testing.T) {
 	if err := r.MergeAutomatic(t.Context(), "merge"); err != nil {
 		t.Fatal(err)
 	}
+	return h, v, c
+}
+
+func TestCodeAutomaticBlockedCompletionRecovery(t *testing.T) {
+	h, v, c := mergedAutomaticFixture(t)
+	r := h.r
+	r.host.CheckRecovery = func(context.Context) error {
+		if c.completed.Load() {
+			return context.DeadlineExceeded
+		}
+		return nil
+	}
+	if err := r.AdvanceCode(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	// Reproduce the persisted pre-fix record without a scope resume phase.
+	r.mu.Lock()
+	id := r.record.FinishID
+	r.record.Phase, r.record.Error = "blocked", "task_facts_require_reconciliation"
+	r.record.ScopeFailure = &ScopeFailure{Failure: *codeFailure("scope_read", taskapi.ErrUnavailable), ObservedAt: time.Now().UTC(), ControlRevision: r.record.ControlRevision}
+	err := r.save()
+	r.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	automaticRestart(t, h)
+	r = h.r
+	if err := r.Recover(t.Context()); !errors.Is(err, context.DeadlineExceeded) || r.Snapshot().BusinessCompleted() {
+		t.Fatal("failed recovery must not complete", err)
+	}
+	r.host.CheckRecovery = nil
+	if err := r.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e := r.Snapshot()
+	if !e.Paused || !e.BusinessCompleted() || !e.FinishReceipts[id].Done || c.reads.Load() == 0 || c.writes.Load() != 1 || v.writes.Load() != 1 {
+		t.Fatal(e.Phase, e.Error, c.reads.Load())
+	}
+}
+
+func TestCodeAutomaticCompletionReadLimit(t *testing.T) {
+	h, v, c := mergedAutomaticFixture(t)
+	r := h.r
 	r.host.CheckRecovery = func(context.Context) error {
 		if c.completed.Load() {
 			return taskapi.ErrUnavailable

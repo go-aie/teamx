@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/codetiming"
 )
 
 func (e Execution) resultSubject() *codeapi.VerificationSubject {
@@ -66,6 +67,7 @@ func (r *Runner) resultSafety(id string) error {
 // Inspect the original applied merge and real target ancestry. Neither an open
 // task/Review nor a live editing claim is a prerequisite for result validation.
 func (r *Runner) inspectCodeResult(ctx context.Context, e Execution) error {
+	ctx = codetiming.Purpose(ctx, "result_verification")
 	if r.host.CheckTechnical != nil {
 		if err := r.host.CheckTechnical(); err != nil {
 			return err

@@ -18,18 +18,38 @@ type step struct {
 
 func Enabled() bool { return os.Getenv("TEAMX_COLLABORATION_TIMING") == "1" }
 
-func Start(ctx context.Context, assignment string, revision uint64, stage string) context.Context {
+func Start(ctx context.Context, assignment string, revision uint64, stage string, fields ...any) context.Context {
 	if !Enabled() {
 		return ctx
 	}
 	now := time.Now()
 	s := step{logger: slog.With("start_ms", now.UnixMilli(), "assignment", assignment, "revision", revision, "stage", stage), start: now}
+	s.logger.With(fields...).InfoContext(ctx, "collaboration begin")
 	return context.WithValue(ctx, key{}, s)
 }
 
-func End(ctx context.Context, err error) {
+// Cleanup measures local settlement separately from native calls.
+func Cleanup(ctx context.Context, start time.Time, err error) {
 	if s, ok := ctx.Value(key{}).(step); ok {
-		s.logger.InfoContext(ctx, "collaboration dispatch", "elapsed", time.Since(s.start), "failed", err != nil)
+		s.logger.InfoContext(ctx, "collaboration cleanup", "offset", start.Sub(s.start), "elapsed", time.Since(start), "failed", err != nil)
+	}
+}
+
+// Gate identifies a local refusal before platform I/O. Use fixed labels only.
+func Gate(ctx context.Context, reason string) {
+	if s, ok := ctx.Value(key{}).(step); ok {
+		s.logger.InfoContext(ctx, "collaboration gate", "reason", reason)
+	}
+}
+
+func End(ctx context.Context, err error) {
+	EndAt(ctx, time.Now(), err)
+}
+
+// EndAt excludes post-step snapshots and diagnostic formatting from elapsed.
+func EndAt(ctx context.Context, end time.Time, err error, fields ...any) {
+	if s, ok := ctx.Value(key{}).(step); ok {
+		s.logger.With(fields...).InfoContext(ctx, "collaboration dispatch", "elapsed", end.Sub(s.start), "failed", err != nil)
 	}
 }
 

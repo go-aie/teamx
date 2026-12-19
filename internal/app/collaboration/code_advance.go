@@ -61,6 +61,41 @@ func (e Execution) InitialCodeSubmission() bool {
 		!e.pendingCodeIO() && !e.technicalRecovery()
 }
 
+// CodeTiming links the original operation (including a newly saved intent)
+// to the next owner. A zero retry time does not imply admission.
+func (r *Runner) CodeTiming(before, after Execution) (operation, owner, action string, retryMS int64) {
+	switch {
+	case before.HasActiveDeliverySubmission():
+		operation = before.submissionView(*before.activeDeliverySubmission()).OperationID
+	case len(after.CodeTransitions) > len(before.CodeTransitions):
+		operation = string(after.CodeTransitions[len(after.CodeTransitions)-1].Request.RequestID)
+	case len(after.CodeMerges) > len(before.CodeMerges):
+		operation = after.CodeMerges[len(after.CodeMerges)-1].Request.RequestID
+	case after.CodeCompletion != nil:
+		operation = string(after.CodeCompletion.Request.RequestID)
+	case before.FinishID != "":
+		operation = before.FinishID
+	}
+	if after.BusinessCompleted() {
+		return operation, "", "completed", 0
+	}
+	if s := after.activeDeliverySubmission(); s != nil {
+		return operation, after.submissionView(*s).Owner, after.CodeStage(), 0
+	}
+	if n, _ := r.dispatchCodeNext(after); n != nil {
+		owner, action = n.Owner, n.Action
+	}
+	if c := after.currentMergeCheck(); c != nil && !c.RetryAt.IsZero() {
+		retryMS = c.RetryAt.UnixMilli()
+	}
+	r.mu.Lock()
+	if r.handoffRetryID == after.FinishID && !r.handoffRetryAt.IsZero() {
+		retryMS = r.handoffRetryAt.UnixMilli()
+	}
+	r.mu.Unlock()
+	return
+}
+
 // CodeStage labels service timings only. It never admits an action.
 func (e Execution) CodeStage() string {
 	if e.stoppingAcquire() {
