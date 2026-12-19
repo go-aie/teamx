@@ -119,6 +119,10 @@ func TestCodeAutomaticFullClosureAndDependencyBasis(t *testing.T) {
 	}
 	for _, state := range []string{"acknowledged", "applied"} {
 		e = h.r.Snapshot()
+		h.r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrUnavailable)
+		if next := automaticProgress(t, h).Next; next.Action != "automatic_finish" || next.OperationID != "policy-complete" {
+			t.Fatal(state, next)
+		}
 		if e.CodeCompletion.State != state || e.CanArchive() || e.BusinessCompleted() || h.r.CodeStepBudget(e).Limit != codeLongLimit {
 			t.Fatal(e.completionView())
 		}
@@ -246,8 +250,63 @@ func TestCodeAutomaticBlockedCompletionRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := r.Snapshot()
-	if !e.Paused || !e.BusinessCompleted() || !e.FinishReceipts[id].Done || c.reads.Load() == 0 || c.writes.Load() != 1 || v.writes.Load() != 1 {
+	if e.ScopeFailure != nil || !e.Paused || !e.BusinessCompleted() || !e.FinishReceipts[id].Done || c.reads.Load() == 0 || c.writes.Load() != 1 || v.writes.Load() != 1 {
 		t.Fatal(e.Phase, e.Error, c.reads.Load())
+	}
+}
+
+func TestCodeAutomaticReopenDuringSettlement(t *testing.T) {
+	h, v, c := mergedAutomaticFixture(t)
+	r := h.r
+	r.host.CloseWork = func(ctx context.Context, _ bool) error {
+		// The original result was valid, but the source reopened before
+		// the local join returned. A late success cannot clear that fact.
+		c.reopened.Store(true)
+		scope, err := r.facts.ReadScope(ctx, taskapi.Scope{})
+		r.RefreshObservation(ctx, scope, err)
+		return nil
+	}
+	if err := r.AdvanceCode(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e := r.Snapshot()
+	if e.Phase != "blocked" || !e.LocalSettled || e.CanArchive() || e.FinishReceipts[e.FinishID].Done || e.ScopeFailure == nil || e.ScopeFailure.Failure.Stage != "scope_validation" {
+		t.Fatal(e.Phase, e.Error, e.ScopeFailure)
+	}
+	if err := r.AdvanceCode(t.Context()); err != nil || c.reads.Load() != 0 || c.writes.Load() != 1 || v.writes.Load() != 1 {
+		t.Fatal(err, c.reads.Load())
+	}
+}
+
+func TestCodeAutomaticCleanupRecovery(t *testing.T) {
+	h, v, c := mergedAutomaticFixture(t)
+	r := h.r
+	attempts := 0
+	r.host.CloseWork = func(context.Context, bool) error {
+		attempts++
+		return taskapi.ErrUnavailable
+	}
+	for i := 1; i <= 3; i++ {
+		if err := r.AdvanceCode(t.Context()); !errors.Is(err, taskapi.ErrUnavailable) {
+			t.Fatal(i, err)
+		}
+		if e := r.Snapshot(); e.CanArchive() || e.LocalSettled || e.BusinessCompleted() {
+			t.Fatal("cleanup still pending")
+		}
+	}
+	p := automaticProgress(t, h)
+	if p.Next.Action != "reconcile" || !hasProgressReason(p, "local_cleanup_failed") || hasProgressReason(p, "execution_authority_unavailable") {
+		t.Fatal(p.Next, p.Reasons)
+	}
+	if err := r.AdvanceCode(t.Context()); err != nil || attempts != 3 {
+		t.Fatal(err, attempts)
+	}
+	r.host.CloseWork = nil
+	if err := r.Control(t.Context(), "verify-cleanup", "reconcile", r.Snapshot().ControlRevision); err != nil {
+		t.Fatal(err)
+	}
+	if e := r.Snapshot(); !e.CanArchive() || !e.FinishReceipts[p.Next.OperationID].Done || v.writes.Load() != 1 || c.writes.Load() != 1 {
+		t.Fatal(e.Phase)
 	}
 }
 
@@ -260,9 +319,17 @@ func TestCodeAutomaticCompletionReadLimit(t *testing.T) {
 		}
 		return nil
 	}
+	var finishID string
 	for i := 1; i <= 3; i++ {
 		if err := r.AdvanceCode(t.Context()); !errors.Is(err, taskapi.ErrUnavailable) {
 			t.Fatal(i, err)
+		}
+		if i == 1 {
+			finishID = r.Snapshot().FinishID
+			r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrUnavailable)
+		}
+		if e := r.Snapshot(); finishID == "" || e.FinishID != finishID || e.FinishReceipts[finishID].Done {
+			t.Fatal("lost unfinished operation", i)
 		}
 		p := automaticProgress(t, h)
 		if i < 3 && p.Next.Action != "automatic_finish" {

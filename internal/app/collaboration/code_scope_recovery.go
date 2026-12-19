@@ -143,10 +143,13 @@ func (e Execution) reviewScopeOwner(phase string) bool {
 	return phase == "delivery_ready" && e.FinishID == ""
 }
 
-func (e Execution) checkingReviewScope(now time.Time) bool {
+func (e Execution) withinScopeWindow(now time.Time) bool {
 	f := e.ScopeFailure
-	return e.scopeRecoveryAllowed() && e.reviewScopeOwner(f.ResumePhase) &&
-		!now.Before(f.ObservedAt) && now.Sub(f.ObservedAt) < deliveryRecoveryWindow
+	return e.scopeRecoveryAllowed() && !now.Before(f.ObservedAt) && now.Sub(f.ObservedAt) < deliveryRecoveryWindow
+}
+
+func (e Execution) checkingReviewScope(now time.Time) bool {
+	return e.withinScopeWindow(now) && e.reviewScopeOwner(e.ScopeFailure.ResumePhase)
 }
 
 // A recovered heartbeat only establishes the grant. Recheck the same
@@ -158,8 +161,40 @@ func (e Execution) reviewRecoveryReady(now, observed time.Time) bool {
 	return e.checkingReviewScope(now) && observed.After(e.ScopeFailure.ObservedAt)
 }
 
+func (e Execution) checkingCodingScope(now time.Time) bool {
+	if !e.withinScopeWindow(now) {
+		return false
+	}
+	switch e.ScopeFailure.ResumePhase {
+	case "running", "waiting", "needs_attention":
+		return true
+	}
+	return false
+}
+
 func (e Execution) checkingAuthority(now time.Time) bool {
-	return e.checkingDeliveryAuthority(now) || e.checkingReviewScope(now)
+	return e.checkingDeliveryAuthority(now) || e.checkingReviewScope(now) || e.checkingCodingScope(now)
+}
+
+// Only these owners inspect an existing request or independently re-read
+// scope and authority before writing. A validation error still fences them.
+func (r *Runner) independentScopeCheck() bool {
+	e := r.record
+	if e.unresolvedMerge() != nil || e.publicationCheckIndex() >= 0 || e.reviewCheckID() != "" {
+		return true
+	}
+	if e.FinishID == "" && e.appliedMerge() == nil {
+		return false
+	}
+	n := e.CodeReviewNext(r.definition, time.Now())
+	if n == nil || n.Owner != "service" {
+		return false
+	}
+	switch n.Action {
+	case "automatic_submit", "reviewed_submit", "automatic_finish", "reviewed_finish", "await_transition", "await_completion":
+		return true
+	}
+	return false
 }
 
 // Called with mu held. Join the normal cancellable inspection so an explicit
@@ -234,19 +269,19 @@ func (r *Runner) refreshCodeFacts(ctx context.Context, o taskapi.Observation, er
 		if err == nil && !freshCode(o.ObservedAt) {
 			err = taskapi.ErrInvalidResponse
 		}
+		if err == nil && r.record.appliedCompletion() && !o.ObservedAt.Before(r.record.CodeCompletion.Receipt.ObservedAt) && !r.record.closedInScope(o) {
+			err = codeapi.ErrConflict
+		}
 		if err == nil && !dependencySetMatches(task, r.record.Dependencies) {
 			err = taskapi.ErrConflict
 		}
 	}
 	if err != nil {
-		// After confirmed closure, the original service finish reads its own
-		// scope in inspectCodeResult. A failed background read must not take
-		// that retry away. A conflicting observation still blocks immediately.
-		if stage == "scope_read" && retryableRead(err) && r.record.appliedCompletion() {
-			if n := r.record.SavedCodeNext(); n != nil && n.Owner == "service" && n.OperationID == r.record.FinishID {
-				r.mu.Unlock()
-				return
-			}
+		// Room records the unavailable observation. Do not transfer the
+		// original operation's retry budget to the background scope reader.
+		if stage == "scope_read" && retryableRead(err) && r.independentScopeCheck() {
+			r.mu.Unlock()
+			return
 		}
 		// An unresolved write or another failure keeps its original recovery
 		// owner. Repeated scope errors must not replace that diagnostic/intent.
@@ -326,11 +361,8 @@ func (e Execution) codingRecoveryPhase(observedAt time.Time) string {
 	if !e.LocalSettled || e.PendingID != "" {
 		return ""
 	}
-	if e.scopeRecoveryAllowed() {
-		switch e.ScopeFailure.ResumePhase {
-		case "running", "waiting", "needs_attention":
-			return e.ScopeFailure.ResumePhase
-		}
+	if e.checkingCodingScope(time.Now()) && observedAt.After(e.ScopeFailure.ObservedAt) {
+		return e.ScopeFailure.ResumePhase
 	}
 	if e.Delivery == nil && e.checkingDeliveryAuthority(time.Now()) && observedAt.After(e.DeliveryRecovery.StartedAt) {
 		return "running"

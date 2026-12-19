@@ -220,8 +220,14 @@ func (m *roomManager) syncCollaborationExecutionOperations(ctx context.Context, 
 					reason = "原任务租约已结束，已有工作已保留。请查看任务，确认是否归档原执行。"
 				case "execution_authority_lost":
 					reason = "原执行者已失去任务执行权，请核对当前归属和交接状态。"
+				case "completion_preflight_failed":
+					reason = "代码已合入，关单前检查失败，尚未发出关单请求。请核对收尾条件。"
+				case "completion_inspection_failed":
+					reason = "已收到关单确认，仍需核对原关单回执。请勿重复关单。"
+				case "local_cleanup_failed":
+					reason = "平台已确认关单，原 Worker 尚未结清。请核对原执行，暂不释放名额。"
 				case "post_merge_verification_failed":
-					reason = "代码已合入，平台任务已完成。请打开任务并点击「核对合入结果」。"
+					reason = "平台曾确认关单，请核对关闭状态和合入结果。"
 				case "merge_check_failed":
 					reason = "合入前检查失败，尚未发出合入请求。请核对原操作的检查记录。"
 				case "code_merge_rejected":

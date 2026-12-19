@@ -295,8 +295,17 @@ func (e Execution) codeReviewNext(d Definition, now time.Time) *CodeNext {
 	}
 	if e.Phase == "blocked" || e.Phase == "outcome_unknown" || e.Phase == "claim_unknown" || e.RecoveryFailure != nil || e.RenewalFailure != nil {
 		reason := "execution_authority_unavailable"
-		if e.appliedCompletion() && e.RenewalFailure == nil && e.FinishReceipts[e.FinishID].FailureStage != "local_cleanup" {
-			reason = "post_merge_verification_failed"
+		if c := e.CodeCompletion; c != nil && e.RenewalFailure == nil && string(c.Request.RequestID) == e.FinishID {
+			switch {
+			case e.appliedCompletion() && e.FinishReceipts[e.FinishID].FailureStage == "local_cleanup":
+				reason = "local_cleanup_failed"
+			case e.appliedCompletion():
+				reason = "post_merge_verification_failed"
+			case c.State == "acknowledged":
+				reason = "completion_inspection_failed"
+			case c.State == "planned":
+				reason = "completion_preflight_failed"
+			}
 		}
 		return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: e.FinishID, Reasons: []string{reason}}
 	}

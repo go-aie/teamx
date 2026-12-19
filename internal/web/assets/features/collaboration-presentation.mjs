@@ -37,6 +37,17 @@ export function withWorkerWait(p,view) {
  return waiting||checking?{...p,workerWait:view.worker_wait}:p;
 }
 const awaitingContinue=p=>p?.next?.owner==='operator'&&p.next.action==='continue_execution';
+const finishChecks={
+ completion_preflight_failed:{stage:'关单前检查待核对',button:'核对收尾条件',message:'代码已合入，关单前检查失败，尚未发出关单请求'},
+ completion_inspection_failed:{stage:'关单回执待核对',button:'核对关单回执',message:'已收到关单确认，仍需核对原关单回执'},
+ post_merge_verification_failed:{stage:'合入后核验待恢复',button:'核对合入结果',message:'平台曾确认关单，仍需核对关闭状态和合入结果'},
+ local_cleanup_failed:{stage:'本地结清待核对',button:'核对本地结清',message:'平台已确认关单，原 Worker 尚未结清，仍保留占用'}
+};
+export function finishCheck(p) {
+ if(p?.next?.action!=='reconcile'||p.next.owner!=='operator')return;
+ const reason=p.reasons?.find(r=>Object.hasOwn(finishChecks,r.code));
+ return reason&&finishChecks[reason.code];
+}
 export const stageLabel = p => {
  if(awaitingContinue(p))return '已暂停，待继续';
  if(p?.workerWait)return stageLabels.waiting_dispatch;
@@ -55,7 +66,7 @@ export const stageLabel = p => {
   if(p.next?.action==='reconcile'&&reasons.has('merge_candidate_changed'))return '合入版本待核对';
   if(p.next?.action==='request_changes'&&reasons.has('merge_conflict'))return '合入冲突待处理';
   if(p.next?.action==='reconcile'&&reasons.has('handoff_check_failed'))return '自动交接待核对';
-  if(p.next?.action==='reconcile'&&reasons.has('post_merge_verification_failed'))return '合入后核验待恢复';
+  const check=finishCheck(p);if(check)return check.stage;
   if(p.next?.action==='reconcile'&&reasons.has('execution_authority_unavailable')&&!reasons.has('write_outcome_unknown'))return '执行权待恢复';
   if(p.stage==='completed'&&p.delivery?.acceptance==='automatic_completed')return '按策略完成';
   if(!['completed','stopped','stopping','unknown'].includes(p.stage)) {
@@ -122,7 +133,7 @@ const reasons = {
  saved_review_unchanged:'核对时，原 Review 和交付版本一致',saved_review_changed:'原 Review 的版本或状态已变化，请重新核对',saved_review_unverified:'保留了原 Review，尚未确认最新版本',
  merge_conflict:'平台已确认合入冲突，请根据冲突记录处理',merge_check_failed:'合入前检查失败，尚未发出合入请求',merge_permission_denied:'平台拒绝合入权限，请核对原账号',merge_ownership_lost:'原任务执行权已失效',merge_candidate_changed:'原合入版本已变化，请核对交付与目标',
  automatic_basis_invalid:'作者交付或策略依据不满足，需要正式返工补齐',
- post_merge_verification_failed:'代码已合入，平台任务已完成，仍需核对合入结果',
+ ...Object.fromEntries(Object.entries(finishChecks).map(([code,check])=>[code,check.message])),
  task_completion_pending:'代码已合入，任务收尾与本地结清尚待确认',merge_result_verification_failed_or_pending:'结果核验存在失败或待验项，不能完成任务',merge_pending:'原合入请求排队或等待门禁，尚未确认合入',merge_result_verification_pending:'准确合入结果尚待独立核验',managed_merge_unavailable:'来源缺少受管合入所需的目标保护能力',
  review_draft:'原生 Review 为草稿，尚不可合入',native_checks_pending:'等待平台检查',native_checks_failed:'必需的平台检查失败，需要正式返工',native_approval_required:'等待有权平台账号批准，批准者以平台事实为准',native_gate_unknown:'平台门禁事实不足，需要补充只读观察',author_settlement_pending:'等待作者执行物理结清',final_authorization_required:'等待原用户授权最终目标合入',merge_not_authorized:'冻结授权未允许合入此目标',
  identity_conflict:'同一任务存在多个未归档责任，需要核对身份',task_observation_missing:'任务来源尚未取得',authority_renewal_unconfirmed:'执行权续约未确认',write_outcome_unknown:'原写入结果不确定，仅可核对原意图',finish_prewrite_failed:'完成前检查失败，可重试原完成或发起技术处理',completion_needs_reconciliation:'本地完成与原生状态需要核对',native_state_conflict:'原生状态与本地记录冲突',native_local_mismatch:'原生完成与本地执行记录不一致',native_not_completed:'原生任务尚未完成',no_usable_delivery:'回合已结束，尚无可用交付或明确后续',execution_blocked:'执行受阻',dependency_unresolved:'依赖未解析',dependency_outside_scope:'依赖在当前范围之外',dependency_incomplete:'依赖尚未完成',parallel_capacity:'等待空闲 Worker',ready_unobserved:'正在确认任务是否可启动',execution_error:'当前执行出现错误',execution_paused:'执行已暂停',dispatch_disabled:'尚未启用自动派发',dispatch_paused:'派发已暂停',collaboration_ended:'协作已结束',task_stopped:'本任务已显式停止',lead_tool_missing:'负责人平台工具未配置',lead_tool_disabled:'负责人平台工具已停用',lead_tool_unknown:'负责人工具配置待核对',lead_tool_unsupported:'当前平台能力不可用',lead_tool_account_mismatch:'负责人工具账号或版本不匹配',lead_tool_account_unavailable:'负责人工具账号不可用',task_facts_require_reconciliation:'任务状态待核对',handoff_check_failed:'自动交接检查多次失败，尚未执行交接写入',execution_authority_unavailable:'执行权不可用',human_answer_pending:'正式问题等待你答复',source_stale:'来源状态已陈旧',dependency_version_missing:'依赖缺少准确交付版本',dependency_version_unverified:'依赖版本尚未核验',execution_released:'原执行已停止',execution_rejected:'原执行未启动',
@@ -155,7 +166,7 @@ export function completionBasisLabel(code) {
 export const nextLabel = p => {
  const target=p?.next?.task_ref,other=target?.native_id && p?.task_ref && !sameTask(target,p.task_ref);
  const subject=other?`下一步（前置任务 ${taskRefLabel(target,p.task_ref)}）`:'下一步';
- return `${subject}：${handlerLabel(p)} · ${actions[p?.next?.action] || '核对当前状态'}`;
+ return `${subject}：${handlerLabel(p)} · ${finishCheck(p)?.button || actions[p?.next?.action] || '核对当前状态'}`;
 };
 export function taskListSummary(p,visiblePredecessors) {
  if(p?.workerWait)return p.workerWait;

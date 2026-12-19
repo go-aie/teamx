@@ -60,7 +60,13 @@ test('confirmed handoff with unavailable authority does not advertise normal rev
  assert.equal(stageLabel(p),'执行权待恢复');
  const merged={...p,reasons:[{code:'post_merge_verification_failed'}]};
  assert.equal(stageLabel(merged),'合入后核验待恢复');
- assert.match(taskListSummary(merged),/平台任务已完成/);
+ assert.match(taskListSummary(merged),/平台曾确认关单/);
+ for(const [code,button] of [['completion_preflight_failed','核对收尾条件'],['completion_inspection_failed','核对关单回执'],['post_merge_verification_failed','核对合入结果'],['local_cleanup_failed','核对本地结清']]){
+  const task={...p,reasons:[{code}]};
+  assert.ok(nextLabel(task).endsWith(button));
+  assert.doesNotMatch(stageLabel(task),/执行权/);
+  assert.doesNotMatch(taskListSummary(task),/状态需要核对/);
+ }
  assert.equal(stageLabel({...p,stage:'unknown',reasons:[...p.reasons,{code:'write_outcome_unknown'}]}),'状态待核实');
 });
 

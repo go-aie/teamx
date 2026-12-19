@@ -59,6 +59,11 @@ func TestCodeScopeTransientFailureRecoversOriginalExecution(t *testing.T) {
 	}
 	r.pauseBlockedCode(t.Context())
 	r.RefreshObservation(t.Context(), scope, nil)
+	if r.Admitted() || *starts != 0 || a.reads != 0 {
+		t.Fatal("scope predating the failure resumed the worker")
+	}
+	scope.ObservedAt = time.Now().UTC()
+	r.RefreshObservation(t.Context(), scope, nil)
 	after := r.Snapshot()
 	if !r.Admitted() || after.Phase != before.Phase || after.Error != "" || after.ScopeFailure != nil || after.RecoveryFailure != nil || after.LocalSettled || *starts != 1 || a.reads != 1 {
 		t.Fatal("successful read left the original worker stuck", after.View(), *starts, a.reads)
@@ -76,7 +81,7 @@ func TestCodeScopeTransientFailureRecoversOriginalExecution(t *testing.T) {
 }
 
 func TestCodeScopeFailureCannotBypassGates(t *testing.T) {
-	for _, mode := range []string{"permission", "conflict", "invalid-response", "truncated", "future", "changed-dependency", "human-pause", "human-control", "global-pause", "stop", "pending-control", "pending-write", "pending-publication", "pending-review", "other-error", "other-recovery", "renewal-failure", "missing-preparation", "unsettled", "legacy", "restored", "later-permission"} {
+	for _, mode := range []string{"permission", "conflict", "invalid-response", "truncated", "future", "changed-dependency", "human-pause", "human-control", "global-pause", "stop", "pending-control", "pending-write", "pending-publication", "pending-review", "other-error", "other-recovery", "renewal-failure", "missing-preparation", "unsettled", "legacy", "restored", "later-permission", "expired-window"} {
 		t.Run(mode, func(t *testing.T) {
 			r, scope, a, starts := scopeRecoveryFixture()
 			err := error(taskapi.ErrUnavailable)
@@ -90,6 +95,7 @@ func TestCodeScopeFailureCannotBypassGates(t *testing.T) {
 			}
 			r.RefreshObservation(t.Context(), taskapi.Observation{}, err)
 			r.pauseBlockedCode(t.Context())
+			scope.ObservedAt = time.Now().UTC()
 			switch mode {
 			case "truncated":
 				bad := scope
@@ -135,6 +141,9 @@ func TestCodeScopeFailureCannotBypassGates(t *testing.T) {
 			case "restored":
 				r.record.Paused = true
 				r.record.ControlRevision++
+			case "expired-window":
+				r.record.ScopeFailure.ObservedAt = time.Now().Add(-deliveryRecoveryWindow)
+				r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrUnavailable)
 			case "later-permission":
 				r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrPermissionDenied)
 			}
@@ -152,6 +161,7 @@ func TestCodeScopeRecoveryChecksOriginalAuthorityAndSession(t *testing.T) {
 			r, scope, a, starts := scopeRecoveryFixture()
 			r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrUnavailable)
 			r.pauseBlockedCode(t.Context())
+			scope.ObservedAt = time.Now().UTC()
 			switch mode {
 			case "temporary-read":
 				a.err = taskapi.ErrUnavailable

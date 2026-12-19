@@ -269,16 +269,29 @@ func TestCodeAdvanceAutomaticResultFailureNotifiesWithoutCompleting(t *testing.T
 	}
 	repository := h.r.host.Code.Repository.(*mergeRepository)
 	repository.badProof = true
-	for range 2 {
-		if err := h.r.AdvanceCode(t.Context()); err == nil {
-			t.Fatal("invalid result accepted")
-		}
+	if err := h.r.AdvanceCode(t.Context()); err == nil {
+		t.Fatal("invalid result accepted")
 	}
 	before := h.r.Snapshot()
-	if attention != 1 || c.writes.Load() != 0 || before.BusinessCompleted() || before.CodeCompletion.State != "planned" {
-		t.Fatal("result failure hidden or completed", before.View())
+	if p := automaticProgress(t, h); p.Next.Action != "reconcile" || p.Next.OperationID != before.FinishID || !hasProgressReason(p, "completion_preflight_failed") {
+		t.Fatal(p.Next, p.Reasons)
+	}
+	if err := h.r.AdvanceCode(t.Context()); err != nil || attention != 1 || c.writes.Load() != 0 {
+		t.Fatal("conflict must wait for operator", err, attention)
+	}
+	if err := h.r.Control(t.Context(), "recheck-invalid", "reconcile", before.ControlRevision); err == nil || c.writes.Load() != 0 {
+		t.Fatal("unresolved conflict reported as recovered", err)
 	}
 	repository.badProof = false
+	if err := h.r.Control(t.Context(), "recheck-invalid", "reconcile", before.ControlRevision); err != nil || c.writes.Load() != 0 {
+		t.Fatal("reconciliation must be read-only", err)
+	}
+	if err := h.r.AdvanceCode(t.Context()); err != nil || c.writes.Load() != 0 || before.BusinessCompleted() || before.CodeCompletion.State != "planned" || attention != 1 {
+		t.Fatal("conflict must wait for explicit recovery", err, attention)
+	}
+	if err := h.r.Control(t.Context(), "continue-verified", "continue", h.r.Snapshot().ControlRevision); err != nil {
+		t.Fatal(err)
+	}
 	if err := h.r.AdvanceCode(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -439,6 +452,7 @@ func TestCodeHandoffProvenAbsent(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "backoff":
+				h.r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrUnavailable)
 				for range 3 {
 					_ = h.r.AdvanceCode(t.Context())
 				}

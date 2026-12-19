@@ -722,8 +722,14 @@ func (r *Runner) reconcileCode(ctx context.Context, controlID string) (err error
 		if err := r.reconcileMergedAuthority(ctx); err != nil {
 			return err
 		}
-		if c := r.Snapshot().CodeCompletion; c != nil && c.State != "planned" {
+		e := r.Snapshot()
+		if c := e.CodeCompletion; c != nil && c.State != "planned" {
 			return r.runCodeCompletion(ctx, true)
+		}
+		// Before the close intent reaches the platform, reconcile can
+		// verify the merged result but must never start the write.
+		if e.ScopeFailure != nil || e.CodeCompletion != nil && e.RecoveryFailure != nil {
+			return r.recheckMergedResult(ctx)
 		}
 		return nil
 	}
@@ -944,6 +950,11 @@ func (r *Runner) controlCode(ctx context.Context, id, action string, revision ui
 		if r.record.StopRequested || r.record.ControlPending != id {
 			r.mu.Unlock()
 			return codeapi.ErrConflict
+		}
+		// An exact maintenance inspection may have consumed the last
+		// blocker after landing. Only explicit continuation restores review.
+		if r.record.Phase == "blocked" && r.record.Error == "" && r.record.RenewalFailure == nil && r.record.RecoveryFailure == nil && r.record.ScopeFailure == nil && r.record.PendingID == "" {
+			r.record.Phase = "awaiting_review"
 		}
 		r.record.Paused = false
 		receipt := r.record.ControlReceipts[id]

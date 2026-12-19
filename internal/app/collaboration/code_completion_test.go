@@ -526,6 +526,8 @@ func TestCodeCompletionRecoversEndedAuthorityMaintenanceWithoutReplay(t *testing
 	h.a.ended.Store(true)
 	h.r.mu.Lock()
 	h.r.record.PendingID = "original-maintenance"
+	h.r.record.RenewalFailure = &RenewalFailure{Stage: "authority_observe", Reason: "unavailable", OutcomeUnknown: true, ObservedAt: time.Now().UTC()}
+	h.r.record.Error = "code_authority_requires_reconciliation"
 	h.r.record.PendingAction = "maintain"
 	h.r.record.Phase = "blocked"
 	if err := h.r.save(); err != nil {
@@ -550,7 +552,7 @@ func TestCodeCompletionRecoversEndedAuthorityMaintenanceWithoutReplay(t *testing
 	if err := h.r.Recover(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if e := h.r.Snapshot(); e.PendingID != "" || !e.Paused || e.Authority.Responsibility != taskapi.ResponsibilityEnded || h.a.maintained.Load() != count || a.writes.Load() != 0 {
+	if e := h.r.Snapshot(); e.PendingID != "" || e.RenewalFailure != nil || e.Error != "" || !e.Paused || e.Authority.Responsibility != taskapi.ResponsibilityEnded || h.a.maintained.Load() != count || a.writes.Load() != 0 {
 		t.Fatal(e.View())
 	}
 	if err := h.r.Control(t.Context(), "continue-ended", "continue", 0); err != nil {

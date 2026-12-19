@@ -143,6 +143,11 @@ func (m *roomManager) collaborationOperationViews(base collaborationView, progre
 					v.Basis.OriginalOperationID = r.RequestID
 				}
 			}
+			// The saved finish owns verification and cleanup too. Bind only
+			// to an actual receipt, never an arbitrary progress reference.
+			if _, ok := e.FinishReceipts[p.Next.OperationID]; ok && p.Next.OperationID != "" {
+				v.Basis.OriginalOperationID = p.Next.OperationID
+			}
 			if e.CodeCompletion != nil && e.CodeCompletion.State == "pending" {
 				v.Basis.OriginalOperationID = e.CodeCompletion.RequestID
 			}

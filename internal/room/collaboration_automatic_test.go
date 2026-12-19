@@ -2,6 +2,7 @@ package room
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -23,6 +24,8 @@ type automaticRoomBackend struct {
 	merge                            *codeapi.MergeResult
 	transitions, merges, completions atomic.Int32
 	readWait                         atomic.Bool
+	failVerification                 atomic.Bool
+	closeRequest                     taskapi.CompletionRequest
 	publicationDelay                 time.Duration
 	workspace                        string
 	updates                          int
@@ -132,6 +135,9 @@ func (b *automaticRoomBackend) ReadBranch(ctx context.Context, q codeapi.BranchR
 	o, err := b.codeInputBackend.ReadBranch(ctx, q)
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.completed && b.failVerification.Load() {
+		return o, taskapi.ErrUnavailable
+	}
 	if b.merge != nil && b.merge.Snapshot.Target.Branch == q {
 		o.Head.Version = *b.merge.Result
 	}
@@ -147,6 +153,7 @@ func (b *automaticRoomBackend) Complete(_ context.Context, q taskapi.CompletionR
 	b.completions.Add(1)
 	b.mu.Lock()
 	b.completed = true
+	b.closeRequest = q
 	b.mu.Unlock()
 	b.facts.mu.Lock()
 	for i := range b.facts.tasks {
@@ -155,6 +162,15 @@ func (b *automaticRoomBackend) Complete(_ context.Context, q taskapi.CompletionR
 		}
 	}
 	b.facts.mu.Unlock()
+	return taskapi.CompletionObservation{RequestID: q.RequestID, Task: q.Task, MergeRequestID: q.Merge.RequestID, Fact: taskapi.Task{Ref: q.Task, Kind: "code", State: taskapi.Completed}, ObservedAt: time.Now().UTC()}, nil
+}
+
+func (b *automaticRoomBackend) InspectCompletion(_ context.Context, q taskapi.CompletionRequest) (taskapi.CompletionObservation, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.completed || !reflect.DeepEqual(b.closeRequest, q) {
+		return taskapi.CompletionObservation{}, taskapi.ErrConflict
+	}
 	return taskapi.CompletionObservation{RequestID: q.RequestID, Task: q.Task, MergeRequestID: q.Merge.RequestID, Fact: taskapi.Task{Ref: q.Task, Kind: "code", State: taskapi.Completed}, ObservedAt: time.Now().UTC()}, nil
 }
 
@@ -299,6 +315,60 @@ func TestCollaborationAutomaticDispatchWithoutNewReservations(t *testing.T) {
 		if msg.Event != nil && msg.Event.ResultRef == "assignment:"+req.AssignmentID && (msg.Event.Kind == "delivery_ready" || msg.Event.Kind == "attention_required") {
 			t.Fatal("normal auto subtask woke Lead", msg)
 		}
+	}
+}
+
+func TestCollaborationAutomaticFinishNotice(t *testing.T) {
+	m, _, req, r, d, b := automaticRoomFixture(t)
+	deliverAutomaticRoom(t, r, b, false)
+	for range 2 {
+		if err := r.AdvanceCode(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.failVerification.Store(true)
+	q := collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: req.RoomIdentity, ServiceEpoch: m.epoch, Caller: humanCaller}}
+	// Drive the real dispatch and notification owners one turn at a time.
+	m.mu.Lock()
+	if m.collaborationDispatchers == nil {
+		m.collaborationDispatchers = map[RoomIdentity]*collaborationDispatcher{}
+	}
+	if m.collaborationDispatchers[req.RoomIdentity] == nil {
+		loop := &collaborationDispatcher{cancel: func() {}, done: make(chan struct{}), wake: make(chan struct{}, 1)}
+		close(loop.done)
+		m.collaborationDispatchers[req.RoomIdentity] = loop
+	}
+	m.mu.Unlock()
+	for i := 1; i <= 4; i++ {
+		if err := m.dispatchCollaboration(t.Context(), req.RoomIdentity); (err != nil) != (i <= 3) {
+			t.Fatal(i, err)
+		}
+		if err := m.syncCollaborationOperations(t.Context(), req.RoomIdentity); err != nil {
+			t.Fatal(err)
+		}
+		e := r.Snapshot()
+		g := localCollaborationExecutionGuidance(e, e.View(), collaborationControl{}, d)
+		if i < 3 {
+			if len(e.OperationNotices) != 0 || g.Owner != "service" {
+				t.Fatal(i, g, e.OperationNotices)
+			}
+		} else if len(e.OperationNotices) != 1 || e.OperationNotices[0].Seq == 0 || g.Owner != "operator" || g.OperationID != e.FinishID || !slices.Contains(g.Reasons, "post_merge_verification_failed") {
+			t.Fatal(i, g, e.OperationNotices)
+		}
+	}
+	action := operationRequest(t, m, q, "reconcile")
+	if action.Basis.OriginalOperationID != r.Snapshot().FinishID {
+		t.Fatal("notice lost original finish", action.Basis.OriginalOperationID)
+	}
+	b.failVerification.Store(false)
+	for range 2 {
+		if w := managerHTTP(m, "/v1/collaboration/operation", action); w.Code != 200 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	view, err := m.collaborationProjection(q)
+	if err != nil || len(view.Operations) != 1 || view.Operations[0].Status != "resolved" || !r.Snapshot().BusinessCompleted() || b.merges.Load() != 1 || b.completions.Load() != 1 {
+		t.Fatal(err, len(view.Operations), r.Snapshot().Phase)
 	}
 }
 

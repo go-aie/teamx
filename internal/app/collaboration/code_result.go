@@ -55,6 +55,9 @@ func (r *Runner) resultSafety(id string) error {
 	if r.record.Paused || r.externallyPaused.Load() {
 		return r.controlRejection(ReasonExecutionPaused, "assignment_id", "Use the original operator continue path before advancing completion.", id)
 	}
+	if r.record.Phase == "blocked" || r.record.Error != "" || r.record.RenewalFailure != nil || r.record.RecoveryFailure != nil {
+		return codeapi.ErrConflict
+	}
 	if r.record.ControlPending != "" || r.record.PendingID != "" || r.record.unresolvedMerge() != nil || r.record.codeTransitionPending() || r.record.publicationPending() || r.record.reviewPending() || r.record.CodingEnded() {
 		return codeapi.ErrConflict
 	}
@@ -62,6 +65,44 @@ func (r *Runner) resultSafety(id string) error {
 		return codeapi.ErrUnsupported
 	}
 	return nil
+}
+
+// Reuse the normal verification and cancellation boundary. A newer scope
+// conflict or a superseding control cannot be cleared by this older read.
+func (r *Runner) recheckMergedResult(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	before := cloneExecution(r.record)
+	use, finish, err := r.codeInspection(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	r.mu.Unlock()
+	err = r.inspectCodeResult(use, before)
+	r.mu.Lock()
+	if err != nil {
+		return err
+	}
+	if use.Err() != nil || before.ControlRevision != r.record.ControlRevision ||
+		r.record.StopRequested || !reflect.DeepEqual(before.ScopeFailure, r.record.ScopeFailure) {
+		return codeapi.ErrConflict
+	}
+	if before.ScopeFailure != nil && r.record.Error == "task_facts_require_reconciliation" {
+		r.record.ScopeFailure, r.record.Error = nil, ""
+		return r.save()
+	}
+	return nil
+}
+
+// Check the original source facts before scopeCheckCode normalizes closed tasks.
+func (e Execution) closedInScope(scope taskapi.Observation) bool {
+	for _, fact := range scope.Tasks {
+		if fact.Ref == e.Assignment.Task {
+			return fact.State == taskapi.Completed && !fact.Claimed && fact.Handoff == nil
+		}
+	}
+	return false
 }
 
 // Inspect the original applied merge and real target ancestry. Neither an open
@@ -107,18 +148,13 @@ func (r *Runner) inspectCodeResult(ctx context.Context, e Execution) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if !freshCode(scope.ObservedAt) {
+		return taskapi.ErrInvalidResponse
+	}
 	// The final task must account for every required leaf from the original
 	// task source. Parentage identifies containers, never creates a task graph.
-	if e.CodeCompletion != nil && e.CodeCompletion.State == "applied" {
-		completed := false
-		for _, fact := range scope.Tasks {
-			if fact.Ref == r.assignment.Task {
-				completed = fact.State == taskapi.Completed && !fact.Claimed && fact.Handoff == nil
-			}
-		}
-		if !completed {
-			return codeapi.ErrConflict
-		}
+	if e.CodeCompletion != nil && e.CodeCompletion.State == "applied" && !e.closedInScope(scope) {
+		return codeapi.ErrConflict
 	}
 	task, err := scopeCheckCode(r.definition, e, scope)
 	if err != nil {

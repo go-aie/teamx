@@ -1,7 +1,7 @@
 import {spaceURL} from '../../space-context.mjs';
 import {collaborationViewURL} from '../../collaboration-links.mjs';
 import {safeReviewURL} from '../collaboration-viewer.mjs';
-import {stageLabel,reasonLabel,taskListSummary,nextLabel,mergeModeLabel,completionBasisLabel,acceptanceLabel,nativeApproverLabel} from '../collaboration-presentation.mjs';
+import {finishCheck,stageLabel,reasonLabel,taskListSummary,nextLabel,mergeModeLabel,completionBasisLabel,acceptanceLabel,nativeApproverLabel} from '../collaboration-presentation.mjs';
 
 // Cards project original facts; writes recheck identity, object basis and controls.
 // Actions preserve original intent and refresh facts through the existing owners.
@@ -53,8 +53,8 @@ export function createCollaborationOperationCard({env,runtime,scope,actions,time
   const loss=op.kind==='operator_reconcile'&&p?.reasons?.find(r=>['execution_authority_ended','execution_authority_lost'].includes(r.code));
   const checking=authorization&&op.status==='stale'&&p?.stage==='checking_authority';
   const scopeFailure=op.kind==='operator_reconcile'&&!op.basis?.original_operation_id&&p?.reasons?.some(r=>r.code==='task_facts_require_reconciliation');
-  const postMergeCheck=op.kind==='operator_reconcile'&&p?.reasons?.find(r=>r.code==='post_merge_verification_failed');
-  const title=postMergeCheck?'核对合入结果':scopeFailure?'核对任务状态':loss?'任务执行权':{final_authorization:'最终合入授权',native_approval:'平台批准',operator_reconcile:'核对原操作'}[op.kind]||'协作处理事项';
+  const check=op.kind==='operator_reconcile'&&finishCheck(p);
+  const title=check?check.button:scopeFailure?'核对任务状态':loss?'任务执行权':{final_authorization:'最终合入授权',native_approval:'平台批准',operator_reconcile:'核对原操作'}[op.kind]||'协作处理事项';
   const status=checking?'正在自动核对任务状态，暂不可授权':({pending:'待处理',resolved:op.kind==='final_authorization'?'已授权':'已解决',stale:'版本或观察已变化，请核对当前事实',stopped:'已停止',paused:'已暂停'}[op.status]||'状态待核对');
   const heading=node('h3',title);heading.id=op.operation_id+'-heading';heading.tabIndex=-1;
   const review=op.basis?.review,commit=review?.head?.id||p?.delivery?.commit;
@@ -83,7 +83,7 @@ export function createCollaborationOperationCard({env,runtime,scope,actions,time
    details.append(node('p','处理人：'+handler),node('p','目标：'+op.target.name),node('p',taskListSummary(p)),node('p',nextLabel(p)));
    if(op.kind==='native_approval' && op.status==='pending')element.append(node('p','需要平台有权账号批准；请在原平台处理，或协调有权限的人。'));
    if(loss)element.append(node('p',reasonLabel(loss)+'。已有工作已保留。'));
-   else if(postMergeCheck&&op.status==='pending')element.append(node('p',reasonLabel(postMergeCheck)+'。请打开任务并点击「核对合入结果」。'));
+   else if(check&&op.status==='pending')element.append(node('p',check.message+'。核对不会重复合入或关单。'));
    else if(scopeFailure&&op.status==='pending')element.append(node('p','任务状态未能确认，请打开任务并点击「核对执行权」。'));
    else if(op.kind==='operator_reconcile' && op.status==='pending'){
     const cause=p?.reasons?.find(r=>['merge_check_failed','merge_permission_denied','merge_ownership_lost','merge_candidate_changed','code_merge_rejected'].includes(r.code));
@@ -108,7 +108,7 @@ export function createCollaborationOperationCard({env,runtime,scope,actions,time
   if(!readOnly&&op.kind!=='native_approval') {
    const buttons=authorization?node('div',undefined,'platform-connect-actions'):links;
    if(authorization)element.append(buttons);
-   const controls=op.kind==='final_authorization'?[[`授权本次协作合入 ${op.target.name}`,'authorize_final'],['暂不授权','defer']]:[[loss?'核对执行权':'核对原操作','reconcile']];
+   const controls=op.kind==='final_authorization'?[[`授权本次协作合入 ${op.target.name}`,'authorize_final'],['暂不授权','defer']]:[[loss?'核对执行权':check?.button||'核对原操作','reconcile']];
    for(const [label,action] of controls){const button=node('button',busy?'正在处理…':pending?.action===action?'重试原操作':label,action==='authorize_final'?'primary':action==='defer'?'text-button':'secondary-button');button.type='button';button.id=op.operation_id+'-'+action;button.disabled=busy||!op.write_available||op.status!=='pending'||!!scope?.observationFailed?.()||!!pending&&pending.action!==action;button.title=op.unavailable;button.addEventListener('click',()=>void submit(action));buttons.append(button);}
    if(op.deferred&&op.status==='pending')element.append(node('p','已选择暂不授权；本次协作继续等待授权。'));
 

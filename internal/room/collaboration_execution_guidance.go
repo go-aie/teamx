@@ -136,6 +136,18 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 	if next != nil && slices.Contains(next.Reasons, "handoff_check_failed") {
 		return guide("operator", e.FinishID, "Automatic PR handoff checks failed before the write. The delivery is saved. Ask the operator to check execution authority on this task. Do not request Lead review or resubmit.")
 	}
+	if next != nil && next.Action == "reconcile" && e.CodeCompletion != nil && next.OperationID == e.FinishID {
+		switch {
+		case slices.Contains(next.Reasons, "local_cleanup_failed"):
+			return guide("operator", next.OperationID, "The original close was confirmed. The operator must check settlement on the original Worker. Keep the slot reserved and do not repeat the close.")
+		case slices.Contains(next.Reasons, "completion_preflight_failed"):
+			return guide("operator", next.OperationID, "Pre-close verification failed before the close request. Preserve the original finish for operator inspection. Do not resubmit.")
+		case slices.Contains(next.Reasons, "completion_inspection_failed"):
+			return guide("operator", next.OperationID, "Close was acknowledged. The operator must inspect the original receipt before settlement. Do not repeat the close.")
+		case slices.Contains(next.Reasons, "post_merge_verification_failed"):
+			return guide("operator", next.OperationID, "The original close was confirmed. The operator must recheck its lifecycle and the merged result. Do not repeat merge or close.")
+		}
+	}
 	if e.Phase != "finalizing" && (e.RecoveryFailure != nil || e.RenewalFailure != nil || e.Phase == "blocked" || e.Phase == "claim_unknown" || e.Phase == "outcome_unknown") {
 		return guide("operator", e.FinishID, "The original execution needs inspection. Preserve confirmed results and all unresolved receipts; the operator must inspect original responsibility and controls before continuation. Do not infer a write outcome or replay a write from this blocked state.")
 	}
@@ -169,6 +181,9 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 		}
 		if n.Owner == "service" && v.CodeCompletion != nil && v.CodeCompletion.SourceCompleted {
 			return guide(n.Owner, n.OperationID, "Native completion is confirmed. The service must recheck the result and settle the original Session before archival. Do not repeat the close.")
+		}
+		if n.Owner == "service" && n.Action == "automatic_finish" {
+			return guide(n.Owner, n.OperationID, "TeamX owns the saved finish and checks the merged result before closing. End the turn without polling or resubmitting.")
 		}
 		if n.Owner == "service" && (n.Action == "reviewed_submit" || n.Action == "reviewed_finish") {
 			return guide(n.Owner, n.OperationID, "The service owns this original reviewed operation. Preserve its receipt and wait for settlement. Do not call finish or repeat the native write.")

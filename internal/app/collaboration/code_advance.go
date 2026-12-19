@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
@@ -211,7 +212,7 @@ func (e Execution) pendingCodeIO() bool {
 
 // AdvanceCode owns one dispatch turn. Each write re-enters its original
 // admission and receipt path. No caller supplies a step, mode or write ID.
-func (r *Runner) AdvanceCode(ctx context.Context) error {
+func (r *Runner) AdvanceCode(ctx context.Context) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -225,6 +226,9 @@ func (r *Runner) AdvanceCode(ctx context.Context) error {
 	budget := r.CodeStepBudget(e)
 	if budget.Limit == 0 || !budget.Fits(ctx) {
 		return nil
+	}
+	if budget.Minimum > 0 {
+		defer func(parent context.Context) { r.checkIdleCodeTurn(parent, e, err) }(ctx)
 	}
 	limit := budget.Limit
 	// A standalone turn (without a Room deadline) may refresh a gate
@@ -304,23 +308,22 @@ func (r *Runner) AdvanceCode(ctx context.Context) error {
 		return attention()
 	}
 
-	if n := r.ReviewedServiceNext(e); n != nil {
-		return r.advanceReviewed(ctx, n)
-	}
-	if saved := e.SavedCodeNext(); saved != nil {
-		if !automatic || saved.Owner != "service" {
-			return attention()
+	n, deferred := r.dispatchCodeNext(e)
+	if n != nil && n.Owner == "service" {
+		switch n.Action {
+		case "reviewed_submit", "reviewed_finish":
+			if e.ServiceReviewed(r.definition) {
+				return r.advanceReviewed(ctx, n)
+			}
+		case "automatic_submit", "automatic_finish":
+			if automatic && n.OperationID != "" {
+				return r.advanceAutomaticAction(ctx, n.Action, n.OperationID)
+			}
 		}
-		var noticeErr error
-		if stage := e.FinishReceipts[saved.OperationID].FailureStage; saved.Action == "automatic_finish" && stage != "" && !e.completionRead(stage) {
-			noticeErr = attention()
-		}
-		return errors.Join(noticeErr, r.advanceAutomaticAction(ctx, saved.Action, saved.OperationID))
 	}
 	if e.FinishID != "" {
 		return attention()
 	}
-	n, deferred := r.dispatchCodeNext(e)
 	if n != nil && n.Action == "reconcile" {
 		return nil
 	}
@@ -375,6 +378,35 @@ func (r *Runner) AdvanceCode(ctx context.Context) error {
 		}
 	}
 	return r.advanceAutomaticAction(ctx, n.Action, e.automaticActionID(n.Action))
+}
+
+// A fully budgeted service step normally changes the execution revision
+// or returns an error. A refresh alone can legitimately leave a gate waiting.
+// Count only idle turns on the same runnable revision, never short polls.
+func (r *Runner) checkIdleCodeTurn(ctx context.Context, before Execution, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.idleCodeRevision != before.Revision {
+		r.idleCodeRevision, r.idleCodeTurns = before.Revision, 0
+	}
+	if err != nil || ctx.Err() != nil || before.Revision != r.record.Revision || r.preparationDone != nil ||
+		r.externallyPaused.Load() || r.deferredMergeID != "" {
+		r.idleCodeTurns = 0
+		return
+	}
+	n := r.record.CodeReviewNext(r.definition, time.Now())
+	if n == nil || n.Owner != "service" || n.Action == "await_native_checks" || n.Action == "await_native_approval" {
+		r.idleCodeTurns = 0
+		return
+	}
+	if r.idleCodeTurns >= 3 {
+		return
+	}
+	r.idleCodeTurns++
+	if r.idleCodeTurns == 3 {
+		slog.WarnContext(ctx, "collaboration service step did not advance", "room", r.assignment.Worker.RoomInstance,
+			"assignment", r.assignment.ID, "revision", before.Revision, "control_revision", before.ControlRevision, "action", n.Action)
+	}
 }
 
 func (r *Runner) advanceAutomaticAction(ctx context.Context, action, id string) error {

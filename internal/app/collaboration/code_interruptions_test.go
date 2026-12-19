@@ -1,8 +1,11 @@
 package collaboration
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -44,10 +47,29 @@ func TestCodeAdvancePublicationInspection(t *testing.T) {
 	if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
+	h.r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrUnavailable)
 	e := h.r.Snapshot()
 	if e.publicationCheckIndex() != 0 {
 		t.Fatal(e.Error, e.CodePublications)
 	}
+	// Hold the submission lock through four otherwise eligible turns.
+	// The diagnostic must not consume an inspection or manufacture a wake.
+	var out bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	func() {
+		defer slog.SetDefault(old)
+		h.r.submissionMu.Lock()
+		defer h.r.submissionMu.Unlock()
+		for i := 1; i <= 4; i++ {
+			if err := h.r.AdvanceCode(t.Context()); err != nil || repo.inspections != 0 {
+				t.Fatal(err, repo.inspections)
+			}
+			if count := strings.Count(out.String(), "collaboration service step did not advance"); (i < 3 && count != 0) || (i >= 3 && count != 1) {
+				t.Fatal(i, count)
+			}
+		}
+	}()
 	for _, change := range []func(*Execution){
 		func(e *Execution) { e.Paused = true },
 		func(e *Execution) { e.ControlRevision++ },
@@ -366,6 +388,7 @@ func TestCodeAdvanceReviewInspection(t *testing.T) {
 			if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatal(err)
 			}
+			h.r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrUnavailable)
 			e := h.r.Snapshot()
 			id := e.DeliverySubmissions[0].ReviewRequestID
 			n := e.CodeReviewNext(h.r.definition, time.Now())

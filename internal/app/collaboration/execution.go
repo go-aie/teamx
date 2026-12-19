@@ -230,9 +230,12 @@ type Runner struct {
 	technicalMu       sync.Mutex
 	preparationDone   chan struct{}
 
-	deferredMergeID string // A completed background refresh yielded to the next merge window.
-	handoffRetryID  string
-	handoffRetryAt  time.Time
+	// Diagnostics only. Never authorizes a retry or extends a deadline.
+	idleCodeRevision uint64
+	idleCodeTurns    uint8
+	deferredMergeID  string // A completed background refresh yielded to the next merge window.
+	handoffRetryID   string
+	handoffRetryAt   time.Time
 	// Only the immediately following turn can reuse a fresh source inspection.
 	// Restored runners and retries always revalidate the original lifecycle.
 	inspectedCompletionRevision uint64

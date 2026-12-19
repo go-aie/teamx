@@ -3,6 +3,7 @@ package collaboration
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"reflect"
 	"time"
 
@@ -125,11 +126,6 @@ func (e Execution) appliedCompletion() bool {
 	return c != nil && c.State == "applied" && c.Receipt != nil && e.appliedMerge() != nil
 }
 
-// Once the platform confirms closure, only read-only checks remain before cleanup.
-func (e Execution) completionRead(stage string) bool {
-	return stage == "completion_inspection" || stage == "result_verification" && e.appliedCompletion()
-}
-
 func (r *Runner) checkCompletion(c *CodeCompletion, o taskapi.CompletionObservation) error {
 	if o.RequestID != c.Request.RequestID || o.Task != c.Request.Task || o.MergeRequestID != c.Request.Merge.RequestID || o.Fact.Ref != o.Task || o.Fact.State != taskapi.Completed || o.Fact.Claimed || o.Fact.Handoff != nil || !freshCode(o.ObservedAt) {
 		return codeapi.ErrConflict
@@ -250,7 +246,6 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 		e := r.record
 		if f := e.FinishReceipts[id]; f.Basis.Actor == "service" {
 			if e.FinishID != id || e.FinishAction != taskapi.CloseCompleted || f.Done || f.Superseded ||
-				e.RecoveryFailure != nil || e.RenewalFailure != nil || e.Error != "" ||
 				(c.State != "planned" && c.State != "acknowledged" && c.State != "applied") || f.NativeStarted != (c.State != "planned") ||
 				!e.validServiceReceipt(id, f) {
 				return codeapi.ErrConflict
@@ -276,9 +271,13 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 	// settlement. A native attempt always keeps its own receipt owner.
 	recordFailure := func(stage string, err error) {
 		failure := codeFailure(stage, err)
+		if before.CodeCompletion.Failure == nil {
+			slog.InfoContext(ctx, "collaboration first finish failure", "assignment", r.assignment.ID,
+				"revision", before.Revision, "control_revision", before.ControlRevision, "stage", stage, "reason", failure.Reason)
+		}
 		r.record.CodeCompletion.Failure = failure
 		if stage == "task_completion" || inspect || before.ControlRevision != r.record.ControlRevision ||
-			!scheduled || basis.Actor != "service" && !r.record.completionRead(stage) {
+			!scheduled || r.record.RecoveryFailure != nil {
 			return
 		}
 		if !r.retryCodeObservation(stage, err) {
@@ -419,7 +418,7 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 			r.record.AcceptedBy = ""
 			f := r.record.FinishReceipts[id]
 			f.Done = false
-			f.FailureStage = "task_completion"
+			f.FailureStage = "completion_inspection"
 			r.record.FinishReceipts[id] = f
 			if saveErr := r.save(); saveErr != nil {
 				return saveErr
@@ -471,11 +470,19 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 	r.codeReadFailures = 0
 	r.record.LocalSettled = true
 	// Late facts survive pause/stop, but do not advance business under its control.
-	if use.Err() != nil || r.record.StopRequested || (!inspect && (r.record.ControlRevision != before.ControlRevision || r.record.Paused || r.externallyPaused.Load())) {
+	if use.Err() != nil || r.record.StopRequested || r.record.ControlRevision != before.ControlRevision ||
+		!inspect && (r.record.Paused || r.externallyPaused.Load() || r.record.Error != "" || r.record.RecoveryFailure != nil || r.record.RenewalFailure != nil) {
 		return r.save()
+	}
+	// A successful recheck supersedes the old scope error, never a newer
+	// conflicting observation that arrived while the lock was released.
+	if !reflect.DeepEqual(before.ScopeFailure, r.record.ScopeFailure) || r.record.RenewalFailure != nil ||
+		(r.record.Error != "" && r.record.Error != "task_facts_require_reconciliation" && r.record.Error != "code_recovery_requires_reconciliation") {
+		return errors.Join(codeapi.ErrConflict, r.save())
 	}
 	previous := cloneExecution(r.record)
 	r.record.Verification = &taskapi.DeliveryVerification{Base: r.record.Delivery.Base, Commit: r.record.Delivery.Commit, ObservedAt: r.record.CodeCompletion.Receipt.ObservedAt}
+	r.record.ScopeFailure = nil
 	r.record.Phase = "completed"
 	r.record.AcceptedBy = f.By
 	r.record.Error = ""
@@ -526,5 +533,9 @@ func (r *Runner) reconcileMergedAuthority(ctx context.Context) error {
 	}
 	r.record.PendingID = ""
 	r.record.PendingAction = ""
+	r.record.RenewalFailure = nil
+	if r.record.Error == "code_authority_requires_reconciliation" {
+		r.record.Error = ""
+	}
 	return r.save()
 }
