@@ -12,6 +12,7 @@ go test -count=1 ./internal/app/builtinplatforms/scion -run '^TestCodeTimingNati
 | 记录 | 解读 |
 | --- | --- |
 | collaboration dispatch | 按 assignment、revision、start_ms 关联一次推进。elapsed 包含下方平台调用。stage 表示进入时的阶段，一次 review_or_merge 可能只刷新 PR。 |
+| collaboration gate | `member_busy`、`platform_pending` 表示原成员或调用尚未结束，普通交付调度标记 `waiting_worker=true`。会话恢复错误仍单报。`code_io_busy`、`submission_busy` 表示操作已占用执行位置，`submission_inactive` 表示检查时已没有活动交付请求，`handoff_backoff` 表示尚在退避。相同版本的重复唤醒仍计入空推进，不能从唤醒次数推断重复写入。 |
 | collaboration platform | offset 为相对步骤起点的时间，elapsed 为客户端调用耗时。read、write、verify 分别标记读取、写入尝试和回执核验。按 operation 计数，重试分开记录。failed 只反映该调用返回的错误，业务结论看正式回执。 |
 | collaboration deferred | 当前剩余预算不足。下次同一任务同一版本的 start_ms 减去首次 deferred_ms 得到从首次观测到让步起的等待毫秒数。控制或版本已变时单独分析。 |
 | collaboration scope / ready | 每轮任务范围和可领取任务的读取耗时。可与其他任务的步骤共同解释轮次间隔。 |

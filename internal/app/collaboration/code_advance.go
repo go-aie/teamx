@@ -217,8 +217,14 @@ func (r *Runner) AdvanceCode(ctx context.Context) (err error) {
 		return err
 	}
 	r.mu.Lock()
-	if r.preparationDone != nil || r.record.FinishID == r.handoffRetryID && time.Now().Before(r.handoffRetryAt) {
+	if r.preparationDone != nil {
 		r.mu.Unlock()
+		codetiming.Gate(ctx, "code_io_busy")
+		return nil
+	}
+	if r.record.FinishID == r.handoffRetryID && time.Now().Before(r.handoffRetryAt) {
+		r.mu.Unlock()
+		codetiming.Gate(ctx, "handoff_backoff")
 		return nil
 	}
 	e := cloneExecution(r.record)

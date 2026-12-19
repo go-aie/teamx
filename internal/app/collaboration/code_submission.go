@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/codetiming"
 	"github.com/go-aie/teamx/internal/identity"
 )
 
@@ -407,6 +408,7 @@ func (e Execution) submissionIDUsed(id string) bool {
 // inspection of the original request can resolve an uncertain write.
 func (r *Runner) advanceDeliverySubmission(ctx context.Context) error {
 	if !r.submissionMu.TryLock() {
+		codetiming.Gate(ctx, "submission_busy")
 		return nil
 	}
 	defer r.submissionMu.Unlock()
@@ -424,6 +426,7 @@ func (r *Runner) advanceDeliverySubmission(ctx context.Context) error {
 	current := r.record.activeDeliverySubmission()
 	if current == nil {
 		r.mu.Unlock()
+		codetiming.Gate(ctx, "submission_inactive")
 		return nil
 	}
 	if !r.active() || !r.record.codingPhaseAllowed() || !r.codeAllowed() || r.record.LocalSettled || r.record.TechnicalID != current.TechnicalID || r.record.DeliveryID != current.supersedes() || r.preparationDone != nil {
