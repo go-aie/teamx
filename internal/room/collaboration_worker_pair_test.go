@@ -71,13 +71,14 @@ func TestWorkerPairing(t *testing.T) {
 			out := httptest.NewRecorder()
 			m.serveWorkers(out, page)
 			var view struct {
-				Origin     string
-				LANOrigin  string   `json:"lan_origin"`
-				LANOrigins []string `json:"lan_origins"`
-				Restart    bool     `json:"restart_required"`
-				Pending    *workerPair
+				ServerVersion string `json:"server_version"`
+				Origin        string
+				LANOrigin     string   `json:"lan_origin"`
+				LANOrigins    []string `json:"lan_origins"`
+				Restart       bool     `json:"restart_required"`
+				Pending       *workerPair
 			}
-			if err := json.Unmarshal(out.Body.Bytes(), &view); err != nil || view.Origin != a.internal || !view.Restart || view.Pending == nil || view.Pending.ID != preview.ID {
+			if err := json.Unmarshal(out.Body.Bytes(), &view); err != nil || view.ServerVersion != distributionVersion || view.Origin != a.internal || !view.Restart || view.Pending == nil || view.Pending.ID != preview.ID {
 				t.Fatalf("pairing page: status %d, origin %q, err %v", out.Code, view.Origin, err)
 			}
 			if !slices.Equal(view.LANOrigins, []string{lan, "http://[fd00::5]:8088"}) || (entry == lan && view.LANOrigin != lan) || (entry == a.internal && view.LANOrigin != "") {

@@ -9,7 +9,7 @@
 | 你要做什么 | 阅读位置 |
 | --- | --- |
 | 安装 TeamX | [一键安装](#一键安装) |
-| 在 Mac 上参与协作 | [安装 TeamX Worker](#安装-teamx-worker) |
+| 在 macOS 或 Linux 上参与协作 | [安装 TeamX Worker](#安装-teamx-worker) |
 | 离线安装或使用开发快照 | [下载与校验](#下载与校验) |
 | 设置模型、登录和远程访问 | [首次使用与访问](#首次使用与访问) |
 | 查日志、启停或卸载 | [日常维护](#日常维护) |
@@ -56,17 +56,25 @@ curl -fsSL https://github.com/go-aie/teamx/releases/download/vX.Y.Z/install.sh |
 
 ## 安装 TeamX Worker
 
-如果只想让自己的 Mac 参与协作，安装 Worker 即可。请先在这台 Mac 上安装 Codex 并用 ChatGPT 登录。确认与 Server 同版本的 Release 已提供 `install-worker.sh`，将下方的 `vX.Y.Z` 换成该版本号。没有此脚本的版本不适用。
+已有 TeamX Server 时，参与协作的电脑只需安装 Codex 和 Worker。支持 macOS（Apple Silicon、Intel）和 Linux（arm64、amd64，预览）。Windows 暂未提供安装包。
+
+**Linux 预览**请使用普通用户，确保 bubblewrap 和用户命名空间可用。两种架构的候选包已验证进程、沙箱和回环 HTTPS 恢复，真实 Codex 登录、模型线程恢复与完整跨机协作仍待验证。
+
+1. 在目标电脑上安装 Codex 并用 ChatGPT 登录。
+2. 打开 TeamX 网页「设置 → 协作 → 如何安装 TeamX Worker？」，复制安装命令，在目标电脑的终端运行。已有绑定设备时，先点「添加设备」。
+3. 在「添加设备」复制连接命令，在同一终端运行。把终端显示的配对码填回网页，核对设备并确认绑定。协作期间保持终端运行。
+
+安装脚本自动选择系统和架构，用脚本内的 SHA-256 校验归档，核对版本和架构后安装到 `~/.local/bin/teamx-worker`。无需 sudo。重新安装会替换该文件，保留设备数据。若终端找不到命令，按安装提示设置 PATH，再运行 `teamx-worker version`。
+
+也可以手动安装。将下方的 `vX.Y.Z` 换成 Server 的正式版本号，该版本的 GitHub Release 需要提供 `install-worker.sh` 和对应平台的归档。
 
 ```sh
 curl -fsSL https://github.com/go-aie/teamx/releases/download/vX.Y.Z/install-worker.sh | bash
 ```
 
-脚本选择 Apple Silicon 或 Intel 包，用脚本内的 SHA-256 校验归档，核对版本和架构后安装到 `~/.local/bin/teamx-worker`。重新安装会替换该文件，保留设备数据。无需 sudo。若终端找不到命令，按安装提示设置 PATH，再运行 `teamx-worker version`。
+离线安装时，从同一 Release 下载脚本和 `teamx-worker-<系统>-<架构>.tar.gz`（系统为 `darwin` 或 `linux`，架构为 `arm64` 或 `amd64`），核对 `SHA256SUMS` 后运行 `bash install-worker.sh --archive 归档路径`。可追加 `--bin-dir 绝对目录` 指定安装位置。
 
-离线安装时，从同一 Release 下载脚本和对应的 `teamx-worker-darwin-arm64.tar.gz` 或 `teamx-worker-darwin-amd64.tar.gz`，核对 `SHA256SUMS` 后运行 `bash install-worker.sh --archive 归档路径`。可追加 `--bin-dir 绝对目录` 指定安装位置。
-
-在网页「设置 → 协作 → 添加设备」复制连接命令，在 Mac 终端运行。将终端显示的配对码填回网页，核对设备并确认绑定。协作期间保持终端运行。
+开发版 Server 不显示正式版安装命令。部署者可在同一源码目录运行 `node scripts/package-worker.mjs linux-amd64`（按需替换目标），将 `dist/worker/` 下生成的归档、同名 `.sha256` 和源码中的 `packaging/install-worker.sh` 一并提供给目标设备，按上述离线方式安装。
 
 终端默认显示连接状态、工作区准备、Codex 启动或恢复、检查结果、交付文件数和本轮耗时。方括号内的短标识用于区分并发执行的各轮任务。终端不逐条显示工具操作，也不显示完整命令、任务正文或模型回复。执行期间约两分钟没有新进度时会显示已用时间。本轮执行结束后，若回执未获服务端确认，终端会单独提示。交付物仍需按协作流程验收。
 
@@ -359,7 +367,7 @@ teamx service restore \
 
 `*-verification.json` 记录对应归档已完成的 CI 身份、摘要与原生 smoke 检查。检查使用固定协议 fixture，不代表真实模型、浏览器、平台账号或用户设备测试通过。
 
-`release.json` 记录版本、源码、构建批次、完整矩阵、签名模式和资产摘要。独立的 Mac Worker 归档、同名 `.sha256` 和 `install-worker.sh` 也列在资产清单中。安装脚本均纳入 `SHA256SUMS`，索引另记录其摘要；汇总与发布保持原始归档字节不变。开发快照的报告仅对应自身归档。
+`release.json` 记录版本、源码、构建批次、完整矩阵、签名模式和资产摘要。独立的 macOS 和 Linux Worker 归档、同名 `.sha256` 和 `install-worker.sh` 也列在资产清单中。安装脚本均纳入 `SHA256SUMS`，索引另记录其摘要；汇总与发布保持原始归档字节不变。开发快照的报告仅对应自身归档。
 
 
 安装和备份会保留发行组合身份。同组合可以更新版本，跨组合替换会明确拒绝；历史安装缺组合记录时按默认全集解释。自定义组合使用支持该合同的安装入口和同组合的精确离线归档，在线默认渠道不提供自定义组合更新。旧客户端需要时先升级至默认全集过渡版本；资源裁剪组合仍须通过对应发行验收。

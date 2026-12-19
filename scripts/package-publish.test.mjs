@@ -85,7 +85,7 @@ function fixture(t, { omit, notes = "## What's Changed\n\nA synthetic release.\n
     const verification = verificationReport(receipt, smoke, { run_id: 101, run_attempt: 2 }, source);
     const verificationDir = p.join(verifications, verificationName(version, row, 2)); fs.mkdirSync(verificationDir);
     const verificationFile = p.join(verificationDir, 'verification.json'); writeJSON(verificationFile, verification);
-    if (row.profile === 'core' && row.target.startsWith('darwin-')) {
+    if (row.profile === 'core') {
       const stem = 'teamx-worker-' + row.target, dir = p.join(temp, stem);
       fs.mkdirSync(dir);
       fs.copyFileSync(p.join(source, 'LICENSE'), p.join(dir, 'LICENSE'));
@@ -147,7 +147,8 @@ test('full matrix assembles original bytes, installer, notices and CI reports wi
   const f = fixture(t), seal = f.assemble();
   assert.equal(seal.bundles, 8);
   assert.deepEqual(fs.readdirSync(f.output).sort(), ['install.sh', 'install-worker.sh', 'README.zh.md', 'LICENSES.tar.gz',
-    ...['arm64','amd64'].flatMap(arch => [`teamx-worker-darwin-${arch}.tar.gz`, `teamx-worker-darwin-${arch}.tar.gz.sha256`]),
+    ...['darwin-arm64','darwin-amd64','linux-arm64','linux-amd64'].flatMap(target =>
+      [`teamx-worker-${target}.tar.gz`, `teamx-worker-${target}.tar.gz.sha256`]),
     'release-notes.md', 'release.json', 'SHA256SUMS', ...f.rows.flatMap(({ receipt }) =>
       [receipt.archive, receipt.archive + '.sha256', receipt.archive.replace('.tar.gz', '-verification.json')])].sort());
   const installer = fs.readFileSync(p.join(f.output, 'install.sh'), 'utf8');
@@ -181,21 +182,27 @@ test('Worker installer pins the release and preserves an existing installation o
   const f = fixture(t);
   f.assemble();
   const bin = p.join(f.temp, 'test bin'), script = p.join(f.output, 'install-worker.sh');
-  const archive = p.join(f.output, 'teamx-worker-darwin-arm64.tar.gz');
   fs.mkdirSync(bin);
-  fs.writeFileSync(p.join(bin, 'uname'), '#!/bin/sh\nif [ "$1" = -s ]; then echo Darwin; else echo arm64; fi\n', { mode: 0o755 });
+  fs.writeFileSync(p.join(bin, 'uname'), '#!/bin/sh\nif [ "$1" = -s ]; then echo "$SYSTEM"; else echo "$MACHINE"; fi\n', { mode: 0o755 });
   fs.writeFileSync(p.join(bin, 'curl'), `#!/bin/bash
-[[ "$*" == *"https://github.com/example/teamx/releases/download/v0.0.0/teamx-worker-darwin-arm64.tar.gz -o "* ]] || exit 1
+[[ "$*" == *"https://github.com/example/teamx/releases/download/v0.0.0/\${ARCHIVE##*/} -o "* ]] || exit 1
 cp "$ARCHIVE" "\${!#}"
 `, { mode: 0o755 });
-  const install = () => spawnSync('bash', [script, '--bin-dir', bin], {
-    encoding: 'utf8', env: { ...process.env, PATH: bin + ':' + process.env.PATH, ARCHIVE: archive }
+  const install = (archive, system, machine) => spawnSync('bash', [script, '--bin-dir', bin], {
+    encoding: 'utf8', env: { ...process.env, PATH: bin + ':' + process.env.PATH, ARCHIVE: archive, SYSTEM: system, MACHINE: machine }
   });
-  const result = install();
-  assert.equal(result.status, 0, result.stderr);
+  for (const [system, machine, target] of [
+    ['Darwin', 'arm64', 'darwin-arm64'], ['Darwin', 'x86_64', 'darwin-amd64'],
+    ['Linux', 'aarch64', 'linux-arm64'], ['Linux', 'x86_64', 'linux-amd64']
+  ]) {
+    const result = install(p.join(f.output, `teamx-worker-${target}.tar.gz`), system, machine);
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.stdout.includes(target.replace('-', '/')));
+  }
+  const archive = p.join(f.output, 'teamx-worker-linux-amd64.tar.gz');
   const installed = p.join(bin, 'teamx-worker'), before = digest(installed);
   fs.appendFileSync(archive, 'tampered');
-  const failed = install();
+  const failed = install(archive, 'Linux', 'x86_64');
   assert.notEqual(failed.status, 0);
   assert.match(failed.stderr, /SHA-256/);
   assert.equal(digest(installed), before);
@@ -644,7 +651,7 @@ test('the standalone plan CLI exports the exact annotated-tag source and batch f
   assert.equal(values.commit, f.context.commit);
   assert.deepEqual(JSON.parse(values.context), f.context);
   assert.deepEqual(JSON.parse(values.matrix).include, f.matrix.map(row => ({
-    ...row, worker: row.profile === 'core' && row.target.startsWith('darwin-')
+    ...row, worker: row.profile === 'core'
   })));
   assert.ok(values.node_version && values.go_version && values.dependency_key);
 });

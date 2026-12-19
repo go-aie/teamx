@@ -99,6 +99,20 @@ export function createWorkerSettings({env, runtime, formatDate}) {
   const resetCommand = bindCopy(copy, $("worker-command"), () =>
     pending?.ID && !pending.Device && env.performance.now() < deadline);
 
+  const installCommand = $("worker-install-command");
+  const resetInstall = bindCopy($("worker-copy-install"), installCommand, () => !!installCommand.textContent);
+  function showInstaller(version) {
+    const command = /^v\d+\.\d+\.\d+$/.test(version)
+      ? `curl -fsSL https://github.com/go-aie/teamx/releases/download/${version}/install-worker.sh | bash`
+      : "";
+    $("worker-install-release").hidden = !command;
+    $("worker-install-local").hidden = !!command;
+    if (installCommand.textContent !== command) {
+      resetInstall();
+      installCommand.textContent = command;
+    }
+  }
+
   const address = $("worker-address"), options = $("worker-address-options");
   let active = -1;
   function closeAddresses() {
@@ -214,7 +228,8 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     for (const key of ["list","scope","host","fingerprint","feedback"]) $("worker-"+key).textContent = "";
   }
 
-  function render({devices, pending:pair, origin, lan_origins, lan_origin, restart_required, now}) {
+  function render({devices, pending:pair, origin, lan_origins, lan_origin, restart_required, now, server_version}) {
+    showInstaller(server_version);
     if (pair) $("worker-expired").hidden = true;
     if (pending && !pair) {
       if (devices.some(d=>d.ID===pending.Device)) {

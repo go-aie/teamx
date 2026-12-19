@@ -45,7 +45,9 @@ for (const target of selection === 'all' ? targets : [selection]) {
     const binary = p.join(dir, windows ? 'teamx-worker.exe' : 'teamx-worker');
     run('go', ['build', '-trimpath', '-ldflags', '-X main.version=' + version, '-o', binary, pkg], { env });
     const codex = GOOS === 'darwin' || GOOS === 'linux';
-    const execution = releaseVersion ? 'Codex with ChatGPT login' : codex ? 'Codex / gpt-6.1-sol, acceptance pending' : 'Inspection only. Codex execution disabled.';
+    const execution = releaseVersion
+      ? 'Codex with ChatGPT login' + (GOOS === 'linux' ? ' (Linux preview, end-to-end acceptance pending)' : '')
+      : codex ? 'Codex / gpt-6.1-sol, acceptance pending' : 'Inspection only. Codex execution disabled.';
     writeJSON(p.join(dir, 'manifest.json'), { version, commit, dirty, target, protocol, binary_sha256: hash(fs.readFileSync(binary)),
       channel: releaseVersion ? 'release' : 'candidate', build: releaseVersion ? releaseBatch() : undefined,
       verified_combinations: [], execution });

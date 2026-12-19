@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import { extract, hash, json, must } from './package-lib.mjs';
 
 // Only these native combinations have completed cross-machine collaboration.
-export const workerTargets = ['darwin-arm64', 'darwin-amd64'];
+export const workerTargets = ['darwin-arm64', 'darwin-amd64', 'linux-amd64', 'linux-arm64'];
 export const workerArchive = target => 'teamx-worker-' + target + '.tar.gz';
 
 export function workerProtocol(root) {

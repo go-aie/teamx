@@ -878,8 +878,16 @@
       <p id="worker-disabled" hidden>请通过 HTTPS 管理设备。个人版也可在运行 TeamX 的电脑上通过 127.0.0.1 访问。</p>
       <details id="worker-install" hidden>
         <summary>如何安装 TeamX Worker？</summary>
-        <p>请先在要添加的电脑上安装并登录 Codex。</p>
-        <p class="worker-value">安装命令将在 TeamX Worker 发布后提供。</p>
+        <p>请先在目标电脑上安装 Codex 并用 ChatGPT 登录。支持 macOS 和 Linux（预览）的 arm64、amd64 架构。</p>
+        <p>Linux 请使用普通用户，确保 bubblewrap 和用户命名空间可用。</p>
+        <div id="worker-install-release" hidden>
+          <div class="worker-value">
+            <code id="worker-install-command"></code>
+            <button type="button" id="worker-copy-install" class="icon-button copy-icon-button" title="复制命令" aria-label="复制命令"></button>
+          </div>
+          <p>安装后若找不到 teamx-worker，请按终端提示设置 PATH。</p>
+        </div>
+        <p id="worker-install-local" hidden>当前 Server 没有正式版本号。请向部署者获取同一构建的 Worker 离线包。</p>
       </details>
       <small id="worker-lan" class="worker-warning" hidden>局域网 HTTP 会明文传输设备密钥、源码和任务数据，仅限可信网络测试。</small>
       <div id="worker-pair" hidden>

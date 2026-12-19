@@ -448,7 +448,7 @@
 #worker-fingerprint, .worker-value { padding:10px; background:var(--surface-muted); border-radius:var(--radius-control); }
 #worker-fingerprint { display:block; user-select:all; }
 .worker-value { display:flex; align-items:center; gap:8px; padding:4px 4px 4px 12px; }
-.worker-value code { min-width:0; user-select:all; }
+.worker-value code { min-width:0; overflow-wrap:anywhere; user-select:all; }
 .worker-value button { flex:none; margin-left:auto; }
 .worker-value .copy-icon-button[data-copied="true"]:hover:not(:disabled) { color:var(--accent); }
 .worker-time { display:flex; align-items:center; flex-wrap:wrap; gap:4px 6px; }

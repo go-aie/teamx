@@ -464,7 +464,7 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
       devices=[{ID:"fingerprint",Host:"owner@laptop",OS:"darwin",Arch:"arm64",Used:0,Limit:1,Scope:pair.Scope,Expires:pair.Expires,RenewUntil:"2026-11-09T16:00:00Z",LastSync:"2026-11-08T16:00:00Z",Online:true,Authorized:true,Checking:true,Ready:false}];
       throw Error("response lost");
     }
-    return structuredClone({pending,devices,origin:"https://worker.example",now:"2026-11-08T15:55:00Z"});
+    return structuredClone({pending,devices,server_version:"v1.2.3",origin:"https://worker.example",now:"2026-11-08T15:55:00Z"});
   };
   const ui=await launch(api);
   await ui.el("open-settings").emit("click");
@@ -477,7 +477,9 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
   const copied=[];
   ui.window.navigator={clipboard:{writeText:async value=>copied.push(value)}};
   await ui.el("worker-copy-command").emit("click");
-  assert.deepEqual(copied,[command]);
+  assert.equal(ui.el("worker-install-release").hidden,false);
+  await ui.el("worker-copy-install").emit("click");
+  assert.deepEqual(copied,[command,"curl -fsSL https://github.com/go-aie/teamx/releases/download/v1.2.3/install-worker.sh | bash"]);
   assert.equal(ui.el("worker-lan").hidden,true);
   assert.equal(ui.el("worker-expiry").dataset.urgent,"false");
   await ui.clock.advance(1000);
@@ -656,6 +658,8 @@ test("Expired pairing stays available for regeneration after the server drops th
   assert.equal(ui.el("worker-back").hidden,false);
   assert.equal(ui.el("worker-cancel").hidden,true);
   assert.equal(ui.el("worker-install").hidden,false);
+  assert.equal(ui.el("worker-install-local").hidden,false);
+  assert.equal(ui.el("worker-install-release").hidden,true);
   await ui.el("worker-back").emit("click"); await settle();
   assert.equal(pending,null);
   assert.equal(ui.el("worker-back").hidden,true);

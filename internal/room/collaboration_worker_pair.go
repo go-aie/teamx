@@ -340,7 +340,7 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 			Tasks: tasks[id], Impact: workerImpact(usage, tasks[id]), Online: s.Online, Authorized: s.Authorized, Ready: readyRemote(s),
 			Used: used, Limit: s.Hello.MaxWorkers, LastSync: s.LastSync})
 	}
-	view := map[string]any{"devices": devices, "pending": pending, "origin": router.origin, "now": time.Now()}
+	view := map[string]any{"server_version": distributionVersion, "devices": devices, "pending": pending, "origin": router.origin, "now": time.Now()}
 	if origin != router.origin {
 		view["lan_origin"] = origin
 	}
