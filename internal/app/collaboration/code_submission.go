@@ -33,6 +33,7 @@ type DeliverySubmissionInput struct {
 }
 
 type DeliverySubmission struct {
+	Proof           *DeliveryProofFailure   `json:"proof_failure,omitempty"`
 	Managed         *CommitIntent           `json:"managed,omitempty"`
 	ID              string                  `json:"id"`
 	Author          identity.MemberIdentity `json:"author"`
@@ -161,6 +162,14 @@ func (e Execution) submissionView(s DeliverySubmission) DeliverySubmissionView {
 				return v
 			}
 			v.OperationID = s.ID
+			if c := s.Proof; c != nil {
+				v.Failure = &c.Failure
+				if c.RetryAt.IsZero() {
+					v.State, v.Owner = "blocked", "operator"
+				} else {
+					v.State = "retrying"
+				}
+			}
 		}
 	}
 	return v
@@ -587,6 +596,9 @@ func (e Execution) validateSubmissions() error {
 				return taskapi.ErrInvalid
 			}
 		}
+		if c := s.Proof; c != nil && (reviews != 1 || deliveries != 0 || e.submissionView(s).OperationID != s.ID || !c.valid()) {
+			return taskapi.ErrInvalid
+		}
 		if reuse && publications != 1 || publications > 1 || reviews > 1 || deliveries > 1 {
 			return taskapi.ErrInvalid
 		}
@@ -667,6 +679,20 @@ func (e Execution) ownedSubmission() *DeliverySubmission {
 		return nil
 	}
 	return s
+}
+
+// Only a saved pair on this submission can use live candidate inspection.
+// Unknown writes and failed post-write checks keep their original owners.
+func (e Execution) sealedReview() *CodeReview {
+	s := e.ownedSubmission()
+	if s == nil || e.pendingCommit() || e.publicationPending() {
+		return nil
+	}
+	v, p := e.currentCodeReviewRecord(), e.currentCodePublication()
+	if v == nil || v.Failure != nil || v.Request.RequestID != s.ReviewRequestID || p == nil || p.Failure != nil || p.Request.RequestID != s.PublicationID || v.Input.PublicationID != s.PublicationID {
+		return nil
+	}
+	return v
 }
 
 func (e Execution) checkingSubmission() bool {

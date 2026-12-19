@@ -286,6 +286,9 @@ func (e Execution) codeReviewNext(d Definition, now time.Time) *CodeNext {
 	if reason := e.authorityLoss(); reason != "" {
 		return e.lostAuthorityNext(reason)
 	}
+	if s := e.ownedSubmission(); s != nil && s.Proof != nil && s.Proof.RetryAt.IsZero() {
+		return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: s.ID, Reasons: []string{s.Proof.reason()}}
+	}
 	if e.Paused {
 		return &CodeNext{Owner: "operator", Action: "continue_execution", Reasons: []string{"execution_paused"}}
 	}

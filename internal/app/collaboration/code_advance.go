@@ -30,7 +30,7 @@ func (e Execution) CodeAdvancedSince(before Execution) bool {
 	return before.Phase != e.Phase || before.FinishID != e.FinishID ||
 		len(before.CodeMerges) != len(e.CodeMerges) ||
 		e.CodeCompletion != nil && (before.CodeCompletion == nil || before.CodeCompletion.State != e.CodeCompletion.State) ||
-		before.HasActiveDeliverySubmission() && before.Revision != e.Revision
+		before.HasActiveDeliverySubmission() && (before.CodeStage() != e.CodeStage() || !e.HasActiveDeliverySubmission() || before.ControlRevision != e.ControlRevision)
 }
 
 const (
@@ -86,6 +86,12 @@ func (r *Runner) CodeTiming(before, after Execution) (operation, owner, action s
 		}
 	}
 	if s := after.activeDeliverySubmission(); s != nil {
+		if c := s.Proof; c != nil {
+			if c.RetryAt.IsZero() {
+				return operation, "operator", "reconcile", 0
+			}
+			return operation, "service", "submit_delivery", c.RetryAt.UnixMilli()
+		}
 		return operation, after.submissionView(*s).Owner, after.CodeStage(), 0
 	}
 	if n, _ := r.dispatchCodeNext(after); n != nil {
@@ -196,7 +202,10 @@ func (r *Runner) CodeStepBudget(e Execution) CodeBudget {
 	if c := e.currentMergeCheck(); c != nil && time.Now().Before(c.RetryAt) {
 		return CodeBudget{}
 	}
-	if e.activeDeliverySubmission() != nil {
+	if s := e.activeDeliverySubmission(); s != nil {
+		if c := s.Proof; c != nil && (c.RetryAt.IsZero() || time.Now().Before(c.RetryAt) || !e.acceptsBusinessUpdates()) {
+			return CodeBudget{}
+		}
 		// Final delivery assembly still checks the workspace, remote branch,
 		// Review, task scope and authority. It needs the same complete window
 		// as publication; saved references do not make these checks local.
@@ -397,17 +406,26 @@ func (r *Runner) AdvanceCode(ctx context.Context) (err error) {
 	return r.advanceAutomaticAction(ctx, n.Action, e.automaticActionID(n.Action))
 }
 
-// A fully budgeted service step normally changes the execution revision
-// or returns an error. A refresh alone can legitimately leave a gate waiting.
-// Count only idle turns on the same runnable revision, never short polls.
+// ErrSubmissionWaiting identifies a live member or outstanding tool call.
+var ErrSubmissionWaiting = errors.New("delivery waiting for worker")
+
+type idleCodeStep struct {
+	control                          uint64
+	operation, stage, action, reason string
+}
+
+// A revision alone can be a duplicate failure save. Diagnose only the
+// same runnable step, without inferring a business outcome from the count.
 func (r *Runner) checkIdleCodeTurn(ctx context.Context, before Execution, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.idleCodeRevision != before.Revision {
-		r.idleCodeRevision, r.idleCodeTurns = before.Revision, 0
-	}
-	if err != nil || ctx.Err() != nil || before.Revision != r.record.Revision || r.preparationDone != nil ||
+	var d *Diagnostic
+	if errors.Is(err, ErrSubmissionWaiting) || errors.As(err, &d) && d.Reason == ReasonOperationPending || ctx.Err() != nil || before.ControlRevision != r.record.ControlRevision || r.preparationDone != nil ||
 		r.externallyPaused.Load() || r.deferredMergeID != "" {
+		r.idleCodeTurns = 0
+		return
+	}
+	if s := r.record.ownedSubmission(); s != nil && s.Proof != nil {
 		r.idleCodeTurns = 0
 		return
 	}
@@ -416,13 +434,25 @@ func (r *Runner) checkIdleCodeTurn(ctx context.Context, before Execution, err er
 		r.idleCodeTurns = 0
 		return
 	}
+	previous := before.CodeReviewNext(r.definition, time.Now())
+	if previous == nil || previous.Owner != n.Owner || previous.Action != n.Action || previous.OperationID != n.OperationID || before.CodeStage() != r.record.CodeStage() || before.Phase != r.record.Phase || before.DeliveryID != r.record.DeliveryID {
+		r.idleCodeTurns = 0
+		return
+	}
+	key := idleCodeStep{control: before.ControlRevision, operation: n.OperationID, stage: before.CodeStage(), action: n.Action}
+	if err != nil {
+		key.reason = codeFailure(key.stage, err).Reason
+	}
+	if key != r.idleCodeStep {
+		r.idleCodeStep, r.idleCodeTurns = key, 0
+	}
 	if r.idleCodeTurns >= 3 {
 		return
 	}
 	r.idleCodeTurns++
 	if r.idleCodeTurns == 3 {
 		slog.WarnContext(ctx, "collaboration service step did not advance", "room", r.assignment.Worker.RoomInstance,
-			"assignment", r.assignment.ID, "revision", before.Revision, "control_revision", before.ControlRevision, "action", n.Action)
+			"assignment", r.assignment.ID, "revision", before.Revision, "control_revision", before.ControlRevision, "action", n.Action, "stage", key.stage, "reason", key.reason)
 	}
 }
 

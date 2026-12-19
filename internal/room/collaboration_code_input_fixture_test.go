@@ -227,7 +227,7 @@ func startRunnerRoomFixture(t *testing.T, m *roomManager, c managedRoomConfig, r
 func (b *codeInputBackend) InspectWorkspace(_ context.Context, q codeapi.PrepareRequest) (codeapi.VersionObservation, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if q.Branch != b.branch {
+	if q.Branch != b.branch || b.failAfter == "delivery" && b.created > 0 {
 		return codeapi.VersionObservation{}, codeapi.ErrConflict
 	}
 	return codeapi.VersionObservation{Version: codeapi.VersionRef{Repository: q.Branch.Repository, ID: b.commit}, ObservedAt: time.Now().UTC()}, nil

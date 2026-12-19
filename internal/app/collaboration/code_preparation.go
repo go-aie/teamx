@@ -320,7 +320,8 @@ func (r *Runner) prepareCode(ctx context.Context, inspect bool) error {
 	var receipt codeapi.Preparation
 	var err error
 	if (existing || inspect) && r.Snapshot().HandoffSeq != 0 {
-		submission := r.Snapshot().activeDeliverySubmission()
+		e := r.Snapshot()
+		submission := e.activeDeliverySubmission()
 		if repo, ok := c.Repository.(codeapi.Committer); ok && r.ManagedCommit() && submission != nil && submission.Managed.State == "ready" && p.Receipt != nil {
 			var delta codeapi.Changes
 			delta, err = repo.Changes(use, p.Request)
@@ -334,7 +335,22 @@ func (r *Runner) prepareCode(ctx context.Context, inspect bool) error {
 			if err == nil && (observation.Version.Repository != p.Request.Branch.Repository || !codeText(observation.Version.ID) || !freshCode(observation.ObservedAt)) {
 				err = codeapi.ErrConflict
 			}
+			if review := e.sealedReview(); review != nil {
+				if err != nil {
+					return err
+				}
+				if observation.Version.ID != submission.report().Commit {
+					return codeapi.ErrConflict
+				}
+				if e.ControlPending != "" {
+					if _, err = r.deliveryCandidate(use, *review.Snapshot, p.Request.Branch); err != nil {
+						return err
+					}
+				}
+			}
 			receipt = codeapi.Preparation{RequestID: p.Request.RequestID, Branch: p.Request.Branch, Base: p.Request.Base, Required: p.Request.Required, ObservedAt: observation.ObservedAt}
+		} else if e.sealedReview() != nil {
+			return codeapi.ErrUnsupported
 		} else {
 			receipt, err = c.Repository.InspectPreparation(use, p.Request)
 		}
@@ -735,11 +751,22 @@ func (r *Runner) reconcileCode(ctx context.Context, controlID string) (err error
 	}
 	// Resolve original remote results before requiring a live editing grant.
 	// A lost/expired responsibility must not make confirmed writes unknowable.
-	if err := r.reconcilePublications(ctx); err != nil {
-		return err
+	// Recheck the live candidate of a sealed delivery in the preparation
+	// slot. A changed candidate cannot invalidate confirmed write receipts.
+	r.mu.Lock()
+	review := r.record.sealedReview()
+	if review != nil && (!r.reviewMatches(*review) || !review.matchesSnapshot(*review.Snapshot) || r.host.Code.Reviews == nil || r.record.HandoffSeq == 0 || r.record.reviewHandedOff()) {
+		r.mu.Unlock()
+		return codeapi.ErrConflict
 	}
-	if err := r.reconcileReviews(ctx); err != nil {
-		return err
+	r.mu.Unlock()
+	if review == nil {
+		if err := r.reconcilePublications(ctx); err != nil {
+			return err
+		}
+		if err := r.reconcileReviews(ctx); err != nil {
+			return err
+		}
 	}
 	if err := r.reconcileCodeTransitions(ctx); err != nil {
 		return err
@@ -833,6 +860,14 @@ func (r *Runner) reconcileCode(ctx context.Context, controlID string) (err error
 	if r.record.ControlRevision != controlRevision || r.record.StopRequested {
 		r.mu.Unlock()
 		return taskapi.ErrConflict
+	}
+	if review != nil && controlID != "" {
+		s := r.record.ownedSubmission()
+		if s == nil || s.ReviewRequestID != review.Request.RequestID || !r.codeAllowed() || r.record.ControlPending != controlID {
+			r.mu.Unlock()
+			return codeapi.ErrConflict
+		}
+		s.Proof = nil
 	}
 	r.record.ScopeFailure = nil
 	r.record.DeliveryRecovery = nil

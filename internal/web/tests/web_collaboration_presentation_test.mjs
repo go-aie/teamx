@@ -279,3 +279,10 @@ test('delivery authority inspection stays with the service',()=>{
  assert.equal(matchesFilter(p,'mine',{}),false);
  assert.equal(matchesFilter(p,'executing',{}),true);
 });
+
+test('delivery conflict keeps the original inspection and confirmed writes visible',()=>{
+ const p={stage:'needs_check',code:{},next:{owner:'operator',action:'reconcile',operation_id:'delivery'},reasons:[{code:'delivery_workspace'}]};
+ assert.equal(stageLabel(p),'交付工作区待核对');
+ assert.match(nextLabel(p),/核对原交付/);
+ assert.match(reasonLabel(p.reasons[0]),/恢复原提交和干净工作区/);
+});

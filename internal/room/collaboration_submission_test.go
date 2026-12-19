@@ -85,7 +85,7 @@ func testSubmissionBackground(t *testing.T, version int) {
 		t.Fatal("short iteration attempted submission or skipped its turn", err)
 	}
 	before := r.Snapshot()
-	for range 2 {
+	for range 8 {
 		if err := m.advanceCollaborationCode(t.Context(), req.RoomIdentity, loop); err != nil || r.Snapshot().Revision != before.Revision {
 			t.Fatal("waiting for original worker failed or changed the submission", err)
 		}
@@ -275,7 +275,7 @@ func TestCollaborationSubmissionManagedWorker(t *testing.T) {
 }
 
 func TestCollaborationSubmissionConfirmedNotice(t *testing.T) {
-	for _, step := range []string{"publication", "review"} {
+	for _, step := range []string{"publication", "review", "delivery"} {
 		t.Run(step, func(t *testing.T) {
 			m, svc, q, b := collaborationCodeInputFixtureVersion(t, 5)
 			r := svc.collaborationExecution(q.AssignmentID)
@@ -299,15 +299,21 @@ func TestCollaborationSubmissionConfirmedNotice(t *testing.T) {
 			}
 			s := r.Snapshot().DeliverySubmissions[0]
 			id, action := s.PublicationID, "inspect_publication"
-			if step == "review" {
+			if step != "publication" {
 				if err := r.AdvanceCode(t.Context()); err != nil {
 					t.Fatal(err)
 				}
 				id, action = s.ReviewRequestID, "inspect_authority"
 			}
+			if step == "delivery" {
+				if err := r.AdvanceCode(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				id = s.ID
+			}
 			for i := range 4 {
-				if err := r.AdvanceCode(t.Context()); err == nil {
-					t.Fatal("expected authority failure", i)
+				if err := m.advanceCollaborationCode(t.Context(), q.RoomIdentity, nil); (err == nil) != (step == "delivery" && i > 0) {
+					t.Fatal("unexpected dispatch result", i, err)
 				}
 				if err := m.syncCollaborationOperations(t.Context(), q.RoomIdentity); err != nil {
 					t.Fatal(err)
@@ -317,7 +323,10 @@ func TestCollaborationSubmissionConfirmedNotice(t *testing.T) {
 				if g == nil || g.OperationID != id {
 					t.Fatal(i, g, id)
 				}
-				if i < 3 && (len(e.OperationNotices) != 0 || g.Owner != "service" || g.Action != action) {
+				if step == "delivery" && (g.Action != "reconcile" || !strings.Contains(g.Hint, "delivery_workspace") || len(e.OperationNotices) != 1 || !strings.Contains(e.OperationNotices[0].Text, "工作区")) {
+					t.Fatal(g, e.OperationNotices)
+				}
+				if step != "delivery" && i < 3 && (len(e.OperationNotices) != 0 || g.Owner != "service" || g.Action != action) {
 					t.Fatal("premature escalation", i, g, e.OperationNotices)
 				}
 			}
@@ -346,6 +355,34 @@ func TestCollaborationSubmissionConfirmedNotice(t *testing.T) {
 			}
 			if count != 1 {
 				t.Fatal("published reminders", count)
+			}
+			if step == "delivery" {
+				ui := collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: q.RoomIdentity, ServiceEpoch: m.epoch, Caller: humanCaller}}
+				req := operationRequest(t, m, ui, "reconcile")
+				b.mu.Lock()
+				b.failAfter = ""
+				b.mu.Unlock()
+				if w := managerHTTP(m, "/v1/collaboration/operation", req); w.Code != 200 {
+					t.Fatal(w.Code, w.Body.String())
+				}
+				view, err := m.collaborationProjection(ui)
+				if err != nil || len(view.Operations) != 1 || view.Operations[0].Status != "resolved" || !r.Snapshot().Paused {
+					t.Fatal("inspection did not resolve original notice", err, view.Operations)
+				}
+				if err := r.Control(t.Context(), "resume", "continue", 0); err != nil {
+					t.Fatal(err)
+				}
+				if err := m.advanceCollaborationCode(t.Context(), q.RoomIdentity, nil); err != nil {
+					t.Fatal(err)
+				}
+				if after := r.Snapshot(); after.DeliveryID != s.ID || len(after.OperationNotices) != 1 {
+					t.Fatal(after.Phase)
+				}
+				b.mu.Lock()
+				defer b.mu.Unlock()
+				if b.published != 1 || b.created != 1 {
+					t.Fatal("replayed native writes")
+				}
 			}
 		})
 	}

@@ -2,6 +2,7 @@ package room
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -635,6 +636,10 @@ func (b *automaticRoomBackend) Publish(ctx context.Context, q codeapi.PublishReq
 }
 
 func TestCollaborationParallelInitialSubmissions(t *testing.T) {
+	t.Run("healthy", func(t *testing.T) { testParallelSubmissions(t, false) })
+	t.Run("workspace conflict", func(t *testing.T) { testParallelSubmissions(t, true) })
+}
+func testParallelSubmissions(t *testing.T, blocked bool) {
 	synctest.Test(t, func(t *testing.T) {
 		m, svc, req, first, d, a := codeRoomWorkflowStart(t, collaboration.SubtaskMergeAuto, true)
 		second, b := automaticParallelRunner(t, m, svc, req, first, d, a)
@@ -666,11 +671,25 @@ func TestCollaborationParallelInitialSubmissions(t *testing.T) {
 		loop := &collaborationDispatcher{}
 		start := time.Now()
 		for i := range 3 {
-			if err := m.advanceCollaborationCode(t.Context(), req.RoomIdentity, loop); err != nil {
+			if blocked && i == 2 {
+				a.failAfter = "delivery"
+			}
+			err := m.advanceCollaborationCode(t.Context(), req.RoomIdentity, loop)
+			if blocked && i == 2 {
+				if !errors.Is(err, codeapi.ErrConflict) {
+					t.Fatal(err)
+				}
+			} else if err != nil {
 				t.Fatal(i, err)
 			}
 			for _, r := range []*collaboration.Runner{first, second} {
 				e := r.Snapshot()
+				if blocked && i == 2 && r == first {
+					if e.Phase != "blocked" || e.Delivery != nil || r.CodeStepBudget(e).Limit != 0 {
+						t.Fatal(e.Phase)
+					}
+					continue
+				}
 				if len(e.CodePublications) != 1 || (len(e.CodeReviews) == 1) != (i >= 1) || (e.Delivery != nil) != (i == 2) {
 					t.Fatal(i, e.Phase, e.Assignment.ID)
 				}

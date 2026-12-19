@@ -130,6 +130,13 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 	if next != nil && slices.Contains(next.Reasons, "execution_authority_lost") {
 		return guide("operator", "", "The original responsibility is no longer held. Inspect the native owner and handoff before any further action. Do not resume, reacquire or repeat writes.")
 	}
+	if next != nil && next.Action == "reconcile" && len(next.Reasons) == 1 {
+		for _, s := range v.DeliverySubmissions {
+			if s.ID == next.OperationID && s.State == "blocked" {
+				return guide("operator", s.ID, "Publication and Review are saved. Check the failed delivery prerequisite ("+next.Reasons[0]+"). Preserve local changes and verify the original clean workspace and exact candidate before reconciling the original delivery. Do not resubmit or repeat writes.")
+			}
+		}
+	}
 	if c.Paused || c.Pending != "" || e.Paused || e.ControlPending != "" {
 		return guide("operator", e.ControlPending, "Original controls block continuation. Stop this attempt's work and preserve saved receipts. The operator must inspect the original pause/control and responsibility through existing controls; technical acceptance or messages cannot lift controls or restore revoked tools.")
 	}

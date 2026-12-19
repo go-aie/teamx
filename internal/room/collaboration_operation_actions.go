@@ -208,6 +208,10 @@ func (m *roomManager) syncCollaborationExecutionOperations(ctx context.Context, 
 		for _, block := range v.Progress.Reasons {
 			if v.Kind == "operator_reconcile" {
 				switch block.Code {
+				case "delivery_workspace":
+					reason = "发布和 Review 回执已保存，工作区与原交付不符。请保留现场，确认并恢复原提交和干净工作区，再点击「核对原交付」。"
+				case "delivery_candidate", "delivery_dependencies", "delivery_scope", "delivery_read_failed", "delivery_authority":
+					reason = "发布和 Review 回执已保存，正式交付检查未通过。请查看任务原因，处理后点击「核对原交付」。"
 				case "execution_authority_unavailable":
 					if v.Basis.OriginalOperationID != "" && v.Basis.OriginalOperationID == v.Progress.Next.OperationID && e.Error == "code_execution_requires_reconciliation" {
 						reason = "交付步骤的回执已保存，请核对原执行权和工作区，不要重复发布或写入 Review。"

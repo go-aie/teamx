@@ -2,6 +2,7 @@ package collaboration
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
@@ -46,7 +47,7 @@ func (r *Runner) checkCodeDelivery(d taskapi.Delivery, proof *codeDeliveryProof)
 // This read-only inspection reserves/releases that slot itself. Its proof is
 // bound to the observed candidate and control generation, not write permission;
 // saveDeliveryRevision rechecks it after acquiring the local commit locks.
-func (r *Runner) inspectCodeDelivery(ctx context.Context, d taskapi.Delivery) (*codeDeliveryProof, error) {
+func (r *Runner) inspectCodeDelivery(ctx context.Context, d taskapi.Delivery) (result *codeDeliveryProof, failure error) {
 	r.mu.Lock()
 	if err := r.technicalSafety(""); err != nil {
 		r.mu.Unlock()
@@ -68,12 +69,19 @@ func (r *Runner) inspectCodeDelivery(ctx context.Context, d taskapi.Delivery) (*
 	done := make(chan struct{})
 	r.preparationCancel, r.preparationDone = cancel, done
 	r.mu.Unlock()
+	step, managed := ctx.Value(deliveryStepKey{}).(deliveryStep)
+	stage := "delivery_authority"
 	defer func() {
 		cancel()
 		stop()
 		r.mu.Lock()
 		r.preparationCancel, r.preparationDone = nil, nil
 		close(done)
+		if managed && failure != nil && !errors.Is(failure, context.Canceled) {
+			if err := r.failDeliveryProof(step.id, control, stage, failure); err != nil {
+				failure = errors.Join(failure, err)
+			}
+		}
 		r.mu.Unlock()
 	}()
 	if r.host.CheckTechnical != nil {
@@ -81,18 +89,18 @@ func (r *Runner) inspectCodeDelivery(ctx context.Context, d taskapi.Delivery) (*
 			return nil, err
 		}
 	}
-	if _, ok := ctx.Value(deliveryStepKey{}).(deliveryStep); ok {
+	if managed {
+		stage = "delivery_workspace"
 		if err := r.checkSubmissionWorkspace(use); err != nil {
 			return nil, err
 		}
 	}
-	observed, err := r.readPublishedReview(use, current.Review, codeapi.BranchHead{Branch: branch, Version: current.Head}, codeapi.ErrConflict, codeapi.ErrConflict)
+	stage = "delivery_candidate"
+	observed, err := r.deliveryCandidate(use, current, branch)
 	if err != nil {
 		return nil, err
 	}
-	if !observed.Snapshot.SameCandidate(current) || !r.validReview(observed.Snapshot, current.Head) {
-		return nil, codeapi.ErrConflict
-	}
+	stage = "delivery_scope"
 	facts, err := r.facts.ReadScope(use, taskapi.Scope{Root: r.definition.Root, Limit: MaxTasks})
 	if err != nil {
 		return nil, err
@@ -101,9 +109,11 @@ func (r *Runner) inspectCodeDelivery(ctx context.Context, d taskapi.Delivery) (*
 	if err != nil {
 		return nil, err
 	}
+	stage = "delivery_dependencies"
 	if err = r.checkCodeDependencies(task); err != nil {
 		return nil, err
 	}
+	stage = "delivery_authority"
 	grant, err := r.host.Code.Authority.Observe(use, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: r.Snapshot().Claim})
 	if err != nil {
 		return nil, err
@@ -113,14 +123,29 @@ func (r *Runner) inspectCodeDelivery(ctx context.Context, d taskapi.Delivery) (*
 	if err = r.acceptAuthority(grant); err != nil {
 		return nil, err
 	}
-	proof := &codeDeliveryProof{Control: control, Snapshot: observed.Snapshot}
-	if use.Err() != nil || !r.active() || r.record.ControlRevision != control {
+	if managed && !r.codeAllowed() {
+		return nil, taskapi.ErrOwnershipLost
+	}
+	proof := &codeDeliveryProof{Control: control, Snapshot: observed}
+	if use.Err() != nil {
+		return nil, use.Err()
+	}
+	if !r.active() || r.record.ControlRevision != control {
 		return nil, codeapi.ErrConflict
 	}
+	stage = "delivery_candidate"
 	if err = r.checkCodeDelivery(d, proof); err != nil {
 		return nil, err
 	}
 	return proof, nil
+}
+
+func (r *Runner) deliveryCandidate(ctx context.Context, current codeapi.ReviewSnapshot, branch codeapi.BranchRef) (codeapi.ReviewSnapshot, error) {
+	observed, err := r.readPublishedReview(ctx, current.Review, codeapi.BranchHead{Branch: branch, Version: current.Head}, codeapi.ErrConflict, codeapi.ErrConflict)
+	if err == nil && (!observed.Snapshot.SameCandidate(current) || !r.validReview(observed.Snapshot, current.Head)) {
+		err = codeapi.ErrConflict
+	}
+	return observed.Snapshot, err
 }
 
 // Keep source drift distinct from a changed Review. Adapters with a shared
@@ -157,4 +182,56 @@ func (r *Runner) readPublishedReview(ctx context.Context, ref codeapi.ReviewRef,
 		return codeapi.ReviewObservation{}, err
 	}
 	return c.Reviews.Read(use, ref)
+}
+
+// DeliveryProofFailure belongs to the original submission after both native
+// writes succeeded. A zero RetryAt reserves recovery for explicit inspection.
+type DeliveryProofFailure struct {
+	Failure  codeapi.Failure `json:"failure"`
+	FirstAt  time.Time       `json:"first_at"`
+	Attempts int             `json:"attempts"`
+	RetryAt  time.Time       `json:"retry_at,omitzero"`
+}
+
+const maxDeliveryChecks = 4
+
+func (c DeliveryProofFailure) valid() bool {
+	switch c.Failure.Stage {
+	case "delivery_workspace", "delivery_candidate", "delivery_scope", "delivery_dependencies", "delivery_authority":
+	default:
+		return false
+	}
+	return c.Failure.Reason != "" && !c.FirstAt.IsZero() && c.Attempts > 0 && c.Attempts <= maxDeliveryChecks && (c.RetryAt.IsZero() || c.RetryAt.After(c.FirstAt) && c.Attempts < maxDeliveryChecks && (c.Failure.Reason == "timeout" || c.Failure.Reason == "unavailable"))
+}
+
+func (c DeliveryProofFailure) reason() string {
+	switch c.Failure.Reason {
+	case "permission_denied", "ownership_lost":
+		return "delivery_authority"
+	case "timeout", "unavailable":
+		return "delivery_read_failed"
+	}
+	return c.Failure.Stage
+}
+
+// Caller holds mu while releasing the proof slot. Never replace a concurrent
+// control, maintenance failure or another submission's result.
+func (r *Runner) failDeliveryProof(id string, control uint64, stage string, err error) error {
+	s := r.record.ownedSubmission()
+	if s == nil || s.ID != id || !r.active() || r.record.ControlRevision != control || r.record.Error != "" || r.record.submissionView(*s).OperationID != id {
+		return nil
+	}
+	now := time.Now().UTC()
+	c := &DeliveryProofFailure{Failure: codeapi.Failure{Stage: stage, Reason: codeFailure(stage, err).Reason}, FirstAt: now, Attempts: 1}
+	if prior := s.Proof; prior != nil {
+		c.FirstAt = prior.FirstAt
+		c.Attempts += prior.Attempts
+	}
+	if retryableRead(err) && (c.Failure.Reason == "timeout" || c.Failure.Reason == "unavailable") && c.Attempts < maxDeliveryChecks {
+		c.RetryAt = now.Add(10 * time.Second << (c.Attempts - 1))
+	} else {
+		r.record.Phase, r.record.Error = "blocked", "delivery_proof_requires_reconciliation"
+	}
+	s.Proof = c
+	return r.save()
 }

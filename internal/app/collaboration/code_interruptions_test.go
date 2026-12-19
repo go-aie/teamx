@@ -69,6 +69,28 @@ func TestCodeAdvancePublicationInspection(t *testing.T) {
 				t.Fatal(i, count)
 			}
 		}
+		// A known wait is not an idle error. Repeated unowned errors remain
+		// diagnostic even when saving the same facts changed the revision.
+		out.Reset()
+		for range 5 {
+			h.r.checkIdleCodeTurn(t.Context(), e, ErrSubmissionWaiting)
+		}
+		if out.Len() != 0 {
+			t.Fatal(out.String())
+		}
+		for range 4 {
+			before := h.r.Snapshot()
+			h.r.mu.Lock()
+			err := h.r.save()
+			h.r.mu.Unlock()
+			if err != nil || h.r.Snapshot().CodeAdvancedSince(before) {
+				t.Fatal("revision-only save counted as progress", err)
+			}
+			h.r.checkIdleCodeTurn(t.Context(), before, codeapi.ErrConflict)
+		}
+		if strings.Count(out.String(), "collaboration service step did not advance") != 1 || !strings.Contains(out.String(), "reason=conflict") {
+			t.Fatal(out.String())
+		}
 	}()
 	for _, change := range []func(*Execution){
 		func(e *Execution) { e.Paused = true },

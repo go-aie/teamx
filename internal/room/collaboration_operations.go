@@ -120,6 +120,11 @@ func (m *roomManager) collaborationOperationViews(base collaborationView, progre
 		}
 		if kind == "operator_reconcile" {
 			v.Basis.OriginalOperationID = p.Next.MergeRequestID
+			for _, s := range e.DeliverySubmissions {
+				if s.ID == p.Next.OperationID && s.State == "blocked" {
+					v.Basis.OriginalOperationID = s.ID
+				}
+			}
 			if r := e.CodePreparation; r != nil && (r.State == "pending" || r.State == "unknown") {
 				v.Basis.OriginalOperationID = r.RequestID
 			}
@@ -350,6 +355,11 @@ func (m *roomManager) markCollaborationViewsChanged(id RoomIdentity) {
 func collaborationOriginalOperationResolved(e collaboration.ExecutionView, id string) bool {
 	if id == "" {
 		return false
+	}
+	for _, s := range e.DeliverySubmissions {
+		if s.ID == id {
+			return s.State == "delivered" || s.Proof == nil
+		}
 	}
 	for _, r := range e.CodeMerges {
 		if r.RequestID == id {

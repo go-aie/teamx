@@ -606,7 +606,9 @@ func ProjectProgress(in ProgressInput) Progress {
 				}
 			}
 		}
-		if hasRun && !checkingAuthority && !e.checkingSubmission() && e.Error != "" && e.Error != "task_facts_require_reconciliation" && selected.Phase != "archived" {
+		s := e.ownedSubmission()
+		proofBlocked := hasRun && s != nil && s.Proof != nil && s.Proof.RetryAt.IsZero() && !e.StopRequested && !e.CodingEnded() && e.authorityLoss() == ""
+		if hasRun && !proofBlocked && !checkingAuthority && !e.checkingSubmission() && e.Error != "" && e.Error != "task_facts_require_reconciliation" && selected.Phase != "archived" {
 			add("execution_error", "needs_attention", "operator")
 		}
 		if hasRun && e.Paused || in.Paused {
@@ -630,7 +632,10 @@ func ProjectProgress(in ProgressInput) Progress {
 			p.Next.Member = &in.Definition.Lead
 			p.Next.PlatformID = in.Definition.PlatformID
 		}
-		if hasRun && !checkingAuthority && e.Phase == "blocked" && !e.checkingSubmission() {
+		if proofBlocked {
+			p.Stage = "needs_check"
+			reviewNext(now)
+		} else if hasRun && !checkingAuthority && e.Phase == "blocked" && !e.checkingSubmission() {
 			if p.Code != nil && p.Stage != "unknown" {
 				p.Stage = "needs_check"
 			}

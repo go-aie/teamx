@@ -20,7 +20,7 @@ import (
 
 // Only the original member and its outstanding calls are expected waits.
 // Keep other busy errors (including session recovery) visible.
-var errSubmissionWaiting = fmt.Errorf("delivery waiting for worker: %w", ErrBusy)
+var errSubmissionWaiting = fmt.Errorf("%w: %w", collaboration.ErrSubmissionWaiting, ErrBusy)
 
 type dispatchWakeKey struct{}
 

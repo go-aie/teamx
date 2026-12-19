@@ -916,3 +916,147 @@ func TestCodeSubmissionReviewAuthorityBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestCodeSubmissionDeliveryWorkspaceConflict(t *testing.T) {
+	h, v, g, in := submissionFixture(t)
+	submitFixture(t, h, "delivery", in)
+	advanceSubmission(t, h)
+	advanceSubmission(t, h)
+	if err := os.WriteFile(filepath.Join(g.dir, "one.txt"), []byte("changed after review"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 8; i++ {
+		err := h.r.AdvanceCode(t.Context())
+		e := h.r.Snapshot()
+		s := e.submissionViews()[0]
+		if i > 0 && err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 && !errors.Is(err, codeapi.ErrConflict) {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			bad := cloneExecution(e)
+			bad.DeliverySubmissions[0].Proof.Failure.Stage = "future"
+			if bad.ValidateFormat() == nil {
+				t.Fatal("unknown proof stage accepted")
+			}
+		}
+		if s.State != "blocked" || s.Owner != "operator" || s.Failure == nil || s.Failure.Stage != "delivery_workspace" || h.r.CodeStepBudget(e).Limit != 0 {
+			t.Error("expected original workspace block")
+		}
+	}
+	restartSubmission(t, h)
+	if err := h.r.Recover(t.Context()); !errors.Is(err, codeapi.ErrConflict) {
+		t.Fatal(err)
+	}
+	if h.r.Snapshot().submissionViews()[0].State != "blocked" {
+		t.Fatal("restart lost conflict")
+	}
+	if err := h.r.Control(t.Context(), "inspect", "reconcile", 0); err == nil {
+		t.Fatal("dirty workspace accepted")
+	}
+	g.git("restore", "one.txt")
+	v.mu.Lock()
+	original := v.current
+	v.current.Target.Branch.Name = "other-target"
+	v.mu.Unlock()
+	if err := h.r.Control(t.Context(), "inspect", "reconcile", 0); !errors.Is(err, codeapi.ErrConflict) {
+		t.Fatal("changed candidate accepted", err)
+	}
+	if e := h.r.Snapshot(); e.CodeReviews[0].State != "saved" || e.CodePublications[0].State != "published" || e.DeliverySubmissions[0].Proof == nil {
+		t.Fatal("lost evidence")
+	}
+	v.mu.Lock()
+	v.current = original
+	// The authorized branch may advance while keeping the same candidate.
+	v.current.Target.Version.ID = "advanced"
+	v.mu.Unlock()
+	if err := h.r.Control(t.Context(), "inspect", "reconcile", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.r.Control(t.Context(), "resume", "continue", 0); err != nil {
+		t.Fatal(err)
+	}
+	advanceSubmission(t, h)
+	if h.r.Snapshot().DeliveryID != "delivery" || g.published.Load() != 1 || v.creates.Load() != 1 || v.updates.Load() != 0 || v.inspects.Load() != 0 {
+		t.Fatal("lost intent or replayed write")
+	}
+}
+
+func TestCodeSubmissionDeliveryReadBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		fail     func(int) error
+		attempts int
+	}{
+		{"temporary", failFirstBranchRead, 1},
+		{"persistent", func(int) error { return context.DeadlineExceeded }, 4},
+		{"denied", func(int) error { return taskapi.ErrPermissionDenied }, 1},
+		{"changed", func(int) error { return codeapi.ErrConflict }, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, v, g, in := submissionFixture(t)
+			submitFixture(t, h, "delivery", in)
+			for range 2 {
+				advanceSubmission(t, h)
+			}
+			probe := &submissionBranchFault{reviewGit: g, fail: tc.fail}
+			h.r.host.Code.Repository = probe
+			var first time.Time
+			for i := 1; i <= tc.attempts; i++ {
+				start := time.Now()
+				if err := h.r.AdvanceCode(t.Context()); err == nil {
+					t.Fatal("expected proof failure")
+				}
+				e := h.r.Snapshot()
+				c := e.DeliverySubmissions[0].Proof
+				if c == nil || c.Attempts != i || c.Failure.Stage != "delivery_candidate" || h.r.CodeStepBudget(e).Limit != 0 {
+					t.Fatal(c)
+				}
+				if i == 1 {
+					first = c.FirstAt
+				}
+				if !first.Equal(c.FirstAt) {
+					t.Fatal("reset failure window")
+				}
+				advanceSubmission(t, h)
+				if probe.reads != i {
+					t.Fatal("early retry")
+				}
+				if c.RetryAt.IsZero() {
+					n := e.CodeReviewNext(h.r.definition, time.Now())
+					if i != tc.attempts || n == nil || n.Owner != "operator" || n.OperationID != "delivery" || n.Action != "reconcile" {
+						t.Fatal(n)
+					}
+					break
+				}
+				if c.RetryAt.Before(start.Add(10 * time.Second << (i - 1))) {
+					t.Fatal(c)
+				}
+				if i == 1 {
+					raw, err := os.ReadFile(h.journal)
+					var restored Execution
+					if err != nil || json.Unmarshal(raw, &restored) != nil || restored.ValidateFormat() != nil || !reflect.DeepEqual(restored.DeliverySubmissions[0].Proof, c) || h.r.CodeStepBudget(restored).Limit != 0 {
+						t.Fatal("restart reset retry")
+					}
+				}
+				h.r.mu.Lock()
+				check := h.r.record.DeliverySubmissions[0].Proof
+				check.RetryAt = time.Now().UTC().Add(-time.Nanosecond)
+				h.r.mu.Unlock()
+			}
+			if tc.name == "temporary" {
+				advanceSubmission(t, h)
+				if e := h.r.Snapshot(); e.DeliveryID != "delivery" || e.DeliverySubmissions[0].Proof != nil {
+					t.Fatal(e.Phase)
+				}
+			} else if h.r.Snapshot().Phase != "blocked" {
+				t.Fatal("did not stop")
+			}
+			if g.published.Load() != 1 || v.creates.Load() != 1 || v.updates.Load() != 0 {
+				t.Fatal("repeated native writes")
+			}
+		})
+	}
+}

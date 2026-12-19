@@ -533,6 +533,9 @@ func (r *Runner) saveDeliveryRevision(ctx context.Context, id, by string, revisi
 	if len(next.DeliveryVersions) >= 32 {
 		return ErrCapacity
 	}
+	if s := next.activeDeliverySubmission(); s != nil && s.ID == id {
+		s.Proof = nil
+	}
 	next.DeliveryAt = time.Now().UTC()
 	next.DeliveryVersions = append(next.DeliveryVersions, DeliveryVersion{ID: id, Delivery: d, Author: next.Assignment.Worker, Supersedes: supersedes, RecordedBy: by, Revision: revision, CreatedAt: next.DeliveryAt})
 	next.DeliveryID = id
