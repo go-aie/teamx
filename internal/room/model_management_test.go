@@ -682,3 +682,61 @@ func TestOnlineModelsCancelBeforePublicationKeepsOriginalConfig(t *testing.T) {
 		t.Fatal("cancelled request was replayed")
 	}
 }
+
+func TestOnlineModelsCollaborationWorker(t *testing.T) {
+	parallelFixtureTest(t)
+	m, c, _ := onlineModelManagerWithEntries(t, "A", "B")
+	team := testTeamDefinition(t)
+	team.Runtime = m.defaultRuntime
+	team.Members = append(team.Members, teamMember{ID: "writer", Name: "Writer", Instructions: "write"})
+	m.teams[team.ID] = team
+	room := createTeamRoom(t, m, "worker-model")
+	saved, state := readManagedRoom(t, m, room)
+	saved.Version, state.Version = collaborationConfigVersion, collaborationRoomVersion
+	state.InputLog = &roomLogRoot{Version: 1, Segments: []roomLogSegment{}}
+	saved.Collaboration = &managedCollaboration{}
+	saved.Members[0].Participation, state.Members[0].Participation = ParticipationLead, ParticipationLead
+	saved.Members[1].Participation, state.Members[1].Participation = ParticipationWorker, ParticipationWorker
+	dir := m.roomDir(room.RoomID)
+	if err := m.store.save(filepath.Join(dir, "room-config.json"), saved, maxPrivateFileBytes); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.store.save(filepath.Join(dir, "room.json"), state, maxRoomFileBytes); err != nil {
+		t.Fatal(err)
+	}
+	other, _ := c.service.snapshot().resolve(modelSelection{Mode: "explicit", EntryID: "B"})
+	other.BaseURL = "https://other.example.invalid/v1"
+	unrelated := modelChange(t, c, modelChangeInput{Kind: "save", Entry: other})
+	requireModelComplete(t, unrelated)
+	if len(unrelated.Members) != 0 {
+		t.Fatal("unrelated model edit affected collaboration members")
+	}
+
+	entry, _ := c.service.snapshot().resolve(modelSelection{Mode: "default"})
+	entry.BaseURL = "https://new.example.invalid/v1"
+	op := modelChange(t, c, modelChangeInput{Kind: "save", Entry: entry, APIKey: "new-key"})
+	requireModelComplete(t, op)
+	if len(op.Members) != 2 {
+		t.Fatal("expected both lead and worker to follow the updated model")
+	}
+	for _, member := range op.Members {
+		if !member.Rotate || !c.memberCompleted(member) || member.Target.Profile.Model.BaseURL != entry.BaseURL {
+			t.Fatalf("model update missing for %s", member.AgentID)
+		}
+		key, err := c.service.credentials.get(member.Target.CredentialRef)
+		if err != nil || key.Value != "new-key" {
+			t.Fatalf("credential update missing for %s", member.AgentID)
+		}
+	}
+	worker := saved.Members[1]
+	id := MemberIdentity{room.RoomIdentity, worker.AgentID, worker.MembershipID}
+	for _, input := range []modelChangeInput{
+		{Kind: "selection", MemberIdentity: id, ExpectedSelectionVersion: worker.ModelSelectionVersion, Selection: modelSelection{Mode: "explicit", EntryID: "A"}},
+		{Kind: "default", EntryID: "B"},
+	} {
+		change := modelChange(t, c, input)
+		if change.Status != "failed" || change.Committed || !strings.Contains(change.Message, "Worker") {
+			t.Fatalf("%s: expected a frozen worker selection, got %s %s", input.Kind, change.Status, change.Message)
+		}
+	}
+}

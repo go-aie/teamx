@@ -31,7 +31,7 @@ func TestWorkContinuationMetadataDoesNotRefreshInputProjection(t *testing.T) {
 	before = historyTree(t, h.store.dir)
 	projection = s.storage.projection.Load()
 	old := s.storage.continuation.Load()
-	if err := h.store.grantInputWork(h.ctx, s.storage.id, old, time.Now()); err != nil {
+	if err := h.store.grantInputWork(h.ctx, s.storage.id, old, time.Now(), false); err != nil {
 		t.Fatal(err)
 	}
 	if projection != s.storage.projection.Load() || old == s.storage.continuation.Load() {

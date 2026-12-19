@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"sync"
 	"time"
@@ -340,10 +341,13 @@ func (m *MemberAgent) rotate() {
 	record := *m.rotationRecord
 	lease := m.rotationLease
 	work := &memberRotation{session: m.session}
+	failed := m.state.Turn
+	pending := m.pendingContinuation()
 	type result struct {
 		backend Backend
 		record  rotationRecord
 		step    string
+		repair  bool
 	}
 	_, err := actorx.StartTask(m.owner, func(ctx context.Context) (result, error) {
 		r := result{record: record, step: "platform_settlement"}
@@ -378,6 +382,9 @@ func (m *MemberAgent) rotate() {
 			next, err = backend.switchSession(opts, record.From, record.To)
 		}
 		r.backend = next
+		if err == nil && record.ModelTarget != nil && modelWorkMatches(failed, pending) {
+			r.repair = modelRejection(filepath.Dir(opts.StatePath), failed, &record) != ""
+		}
 		return r, err
 	}, func(r result, err error) bool {
 		defer m.observeStatus()
@@ -429,6 +436,9 @@ func (m *MemberAgent) rotate() {
 			m.ModelGate = ""
 		}
 		m.BackendBlocked, m.lastError = "", ""
+		if r.repair {
+			m.resumeAfterModelRepair(pending)
+		}
 		lease.close()
 		m.rotationLease = nil
 		if !m.paused && m.rotationEnable {

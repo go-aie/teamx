@@ -331,7 +331,7 @@ func (c *modelController) prepareRuntimeProfiles(ctx context.Context) error {
 	profiles := []dshProfile{{BinaryPath: c.service.launcher.BinaryPath, BinaryArgs: c.service.launcher.BinaryArgs, Artifact: c.service.launcher.Artifact}}
 	if err == nil {
 		for _, ref := range refs {
-			p, profileErr := c.memberProfileLocked(ref.MemberIdentity)
+			p, _, profileErr := c.memberProfileLocked(ref.MemberIdentity)
 			if profileErr != nil {
 				err = profileErr
 				break
@@ -348,11 +348,15 @@ func (c *modelController) prepareRuntimeProfiles(ctx context.Context) error {
 
 var errModelRuntimeIdentity = errors.New("member DSH installation differs from validated installation")
 var errModelApplication = errors.New("member model rotation failed")
+var errWorkerModelSwitch = errors.New("collaboration worker model is fixed")
 var errModelTemplateReference = errors.New("model is referenced by a template")
 
 func modelChangeError(err error) string {
 	if errors.Is(err, errModelExecutionUnavailable) {
 		return "模型运行环境不可用；请检查安装和环境兼容性，旧空间可能需要维护适配。"
+	}
+	if errors.Is(err, errWorkerModelSwitch) {
+		return "协作 Worker 的模型已固定，无法切换。请在相关 Worker 归档后重试。"
 	}
 	if errors.Is(err, errModelTemplateReference) {
 		return "模板仍固定引用此模型，请先修正模板再删除。"

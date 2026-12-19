@@ -401,7 +401,7 @@ func TestWorkspaceDirectoryModelProfileAndDeletionKeepExternalFiles(t *testing.T
 	os.WriteFile(marker, []byte("outside managed lifecycle"), 0600)
 	applyMemberDirectories(t, m, room, map[string]string{member.MembershipID: root})
 	m.mu.Lock()
-	profile, err := (&modelController{manager: m}).memberProfileLocked(MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID})
+	profile, _, err := (&modelController{manager: m}).memberProfileLocked(MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID})
 	m.mu.Unlock()
 	if err != nil || profile.Workspace != root {
 		t.Fatal("model profile cwd", profile.Workspace, err)
@@ -451,7 +451,7 @@ func TestWorkspaceDirectoryModelChangeUsesEffectiveProfile(t *testing.T) {
 	applyMemberDirectories(t, m, room, map[string]string{member.MembershipID: root})
 	id := MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID}
 	m.mu.Lock()
-	profile, err := controller.memberProfileLocked(id)
+	profile, _, err := controller.memberProfileLocked(id)
 	m.mu.Unlock()
 	if err != nil || profile.Workspace != root {
 		t.Fatal("current model profile", profile.Workspace, err)
@@ -477,7 +477,7 @@ func TestWorkspaceDirectoryRotationFreezesManagedModelBeforeNextTurn(t *testing.
 	id := MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID}
 	opts := adapterOptions(svc.store, id)
 	m.mu.Lock()
-	profile, err := controller.memberProfileLocked(id)
+	profile, _, err := controller.memberProfileLocked(id)
 	m.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)

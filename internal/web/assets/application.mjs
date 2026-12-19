@@ -365,6 +365,7 @@ export async function createApp(overrides = {}) {
     collaborationUI.syncEntry?.();
     const room = roomsUI.selectedEntry(catalog);
     if (room?.service) selectView(room.service, catalog.operator);
+    else if (roomsUI.failedDirect(room)) selectView(workspaceUI.workspaceObservation(), catalog.operator);
     else if (state.info && !workspaceUI.workspaceObservation()) selectView(null, catalog.operator);
     roomsUI.renderTeams(catalog.teams || []); roomsUI.renderRooms();
     if (!state.info) state.operator = catalog.operator;
@@ -474,7 +475,7 @@ export async function createApp(overrides = {}) {
           await resources.messages.refresh();
           if (!currentView(version)) return;
           syncFailureSince = null; state.connected = false;
-          $("connection").textContent = workspaceUI.workspaceView?.data?.directory_error
+          $("connection").textContent = roomsUI.failedDirect(room) ? "私信运行受阻 · 仅可查看历史" : workspaceUI.workspaceView?.data?.directory_error
             ? "工作目录不可用 · 可查看历史并修复目录" : "Workspace 设置待完成 · 可查看历史";
           membersUI.activity.close(); $("activity-dialog").close(); membersUI.renderMembers();
           round.viewReady = true;
@@ -725,6 +726,7 @@ export async function createApp(overrides = {}) {
       onError: error => readError(topic, error) });
   }
   const observeChat = () => {
+    if (roomsUI.failedDirect() && state.info) resources.messages.invalidate();
     if (chatReadable()) {
       for (const topic of ["members", "messages", "human_read", "interactions", "collaboration"]) resources[topic].invalidate();
     }
@@ -819,7 +821,7 @@ export async function createApp(overrides = {}) {
   }
   const streamIdentity = () => ({ installation_id: state.installationID,
     service_epoch: state.managed ? state.catalog?.service_epoch : serverIdentity?.[1],
-    ...(state.info ? {room_id:state.info.room_id, room_instance:state.info.room_instance, room_service_epoch:state.info.service_epoch} : {}) });
+    ...(state.info && !roomsUI.failedDirect() ? {room_id:state.info.room_id, room_instance:state.info.room_instance, room_service_epoch:state.info.service_epoch} : {}) });
   function streamStatus(connected) {
     if (state.authenticationUnavailable) { $("connection").textContent = authenticationMessage; return; }
     state.recovering = !connected;

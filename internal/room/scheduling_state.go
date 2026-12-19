@@ -195,6 +195,11 @@ func (s *service) restoreScheduling(member *recoveredMember, agent AgentSnapshot
 			member.recovery = member.recovery || rotation != nil && rotation.Automatic
 		}
 	}
+	if member.contextReset && s.unifiedInputs && member.blocked == "" {
+		if err := s.restoreModelWork(agent, &state); err != nil {
+			return err
+		}
+	}
 	member.resume = state.Enabled && safe && member.blocked == "" && (member.automatic || state.Used < member.limit) && (state.SessionRecovery == nil || !state.SessionRecovery.Blocked)
 	member.recovery = member.recovery && state.Enabled && (state.SessionRecovery == nil || !state.SessionRecovery.Blocked)
 	return nil

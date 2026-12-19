@@ -86,7 +86,11 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
   function workspaceObservation() {
     const ws = workspaceView;
     if (ws?.data?.observation && workspaceBusy()) return ws.data.observation;
-    if (ws?.data?.directory_error && !roomsUI.selectedEntry()?.service) {
+    const room = roomsUI.selectedEntry();
+    if (roomsUI.failedDirect(room)) {
+      return {room_id:room.room_id, room_instance:room.room_instance, service_epoch:state.catalog.service_epoch};
+    }
+    if (ws?.data?.directory_error && !room?.service) {
       return { ...ws.room, service_epoch: state.catalog.service_epoch };
     }
     return null;

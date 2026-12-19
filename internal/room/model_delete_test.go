@@ -184,7 +184,7 @@ func TestModelDeletionEquivalentTargetOnlyReplacesReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	receipt.EntryID, receipt.Revision = before.ID, before.Revision
-	profile, err := c.memberProfileLocked(id)
+	profile, _, err := c.memberProfileLocked(id)
 	if err != nil {
 		t.Fatal(err)
 	}

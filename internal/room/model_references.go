@@ -92,9 +92,15 @@ func (c *modelController) prepareLocked(ctx context.Context, op *modelChangeOper
 				return ErrBusy
 			}
 		}
-		profile, err := c.memberProfileLocked(ref.MemberIdentity)
+		// A worker keeps its assigned model and selection. Refreshing the
+		// same model's endpoint or credentials still requires normal rotation.
+		switching := selection != ref.Selection || old.ID != entry.ID || old.ModelID != entry.ModelID
+		profile, participation, err := c.memberProfileLocked(ref.MemberIdentity)
 		if err != nil {
 			return err
+		}
+		if switching && participation == ParticipationWorker {
+			return errWorkerModelSwitch
 		}
 		// Freeze validation facts here; each installation is checked independently
 		// before application, so one unsupported DSH cannot block other members.
@@ -206,19 +212,16 @@ func (c *modelController) referencesLocked() ([]memberModelReference, error) {
 	}
 	return refs, nil
 }
-func (c *modelController) memberProfileLocked(id MemberIdentity) (dshProfile, error) {
+func (c *modelController) memberProfileLocked(id MemberIdentity) (dshProfile, Participation, error) {
 	var saved managedRoomConfig
 	if err := readSnapshot(filepath.Join(c.manager.roomDir(id.RoomID), "room-config.json"), &saved, maxPrivateFileBytes); err != nil {
-		return dshProfile{}, err
+		return dshProfile{}, "", err
 	}
 	if saved.RoomIdentity != id.RoomIdentity || saved.Runtime == nil {
-		return dshProfile{}, ErrIdentity
+		return dshProfile{}, "", ErrIdentity
 	}
 	for _, member := range saved.Members {
 		if member.AgentID == id.AgentID && member.MembershipID == id.MembershipID {
-			if saved.Collaboration != nil && member.Participation == ParticipationWorker {
-				return dshProfile{}, ErrConflict
-			}
 			p := saved.Runtime.profile()
 			p.Instructions = memberWorkspaceInstructions(*saved.Workspace, member, c.manager.platformCatalog)
 			p.Workspace = resolveMemberWorkspace(c.manager.roomDir(id.RoomID), *saved.Workspace, member).Directory
@@ -229,10 +232,10 @@ func (c *modelController) memberProfileLocked(id MemberIdentity) (dshProfile, er
 			for k, v := range memberWorkspaceToolEnv(*saved.Workspace, member, c.manager.platformCatalog) {
 				p.ToolEnv[k] = resolveTeamResource(c.manager.roomDir(id.RoomID), v)
 			}
-			return p, nil
+			return p, member.Participation, nil
 		}
 	}
-	return dshProfile{}, ErrIdentity
+	return dshProfile{}, "", ErrIdentity
 }
 func (c *modelController) changeSelection(ctx context.Context, op *modelChangeOperation) error {
 	input := op.Input

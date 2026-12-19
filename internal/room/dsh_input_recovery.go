@@ -112,11 +112,15 @@ func (p *platformInputStorage) recoverInputReceipt(_ context.Context) error {
 	return p.repository.Barrier(e)
 }
 
-func matchesSavedInput(h dsh.SavedToolResult, diagnostic backendDiagnostic, id MemberIdentity, a inputstream.ReadAttempt, body []byte) bool {
-	prompt, ok := strings.CutPrefix(h.Prompt, "Member policy context (JSON):\n")
+func matchesSavedTurn(text string, id MemberIdentity, turn uint64) bool {
+	prompt, ok := strings.CutPrefix(text, "Member policy context (JSON):\n")
 	line, _, found := strings.Cut(prompt, "\n")
 	var policy policyContext
-	if !ok || !found || json.Unmarshal([]byte(line), &policy) != nil || policy.MemberIdentity != id || policy.CurrentTurn != a.Execution.Turn || h.Name != "mcp__teamx__inbox_read" {
+	return ok && found && json.Unmarshal([]byte(line), &policy) == nil && policy.MemberIdentity == id && policy.CurrentTurn == turn
+}
+
+func matchesSavedInput(h dsh.SavedToolResult, diagnostic backendDiagnostic, id MemberIdentity, a inputstream.ReadAttempt, body []byte) bool {
+	if !matchesSavedTurn(h.Prompt, id, a.Execution.Turn) || h.Name != "mcp__teamx__inbox_read" {
 		return false
 	}
 	q, err := inputstream.DecodeStreamRead([]byte(h.Arguments))
@@ -137,4 +141,21 @@ func matchesSavedInput(h dsh.SavedToolResult, diagnostic backendDiagnostic, id M
 		}
 	}
 	return false
+}
+
+// Require the precise shutdown diagnostic as well as the original member,
+// turn and structured provider rejection in the closed DSH history.
+func rejectedModelShutdown(dir string, id MemberIdentity, t *TurnRecord) string {
+	const rpc = "ACP request failed (code -32603)"
+	prefix := errBackendPaused.Error() + "\n" + errBackendDisabled.Error() + "\n" + dsh.ErrUncertain.Error() + "\n"
+	request, closeErr, ok := strings.Cut(strings.TrimPrefix(t.Error, prefix), "\n")
+	if !strings.HasPrefix(t.Error, prefix) || !ok || !(request == rpc || strings.HasPrefix(request, rpc+": ")) ||
+		closeErr != dsh.ErrRecoveryUnsupported.Error()+": "+request {
+		return ""
+	}
+	prompt, rejected := dsh.LastModelRejection(dir)
+	if !rejected || !matchesSavedTurn(prompt, id, t.Number) {
+		return ""
+	}
+	return closeErr
 }

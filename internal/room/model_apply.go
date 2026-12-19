@@ -51,7 +51,11 @@ func (c *modelController) apply(op *modelChangeOperation) {
 			} else {
 				op.Members[i].Error = ""
 				if c.manager.config.models.gate(op.Members[i].MemberIdentity) == op.ID {
-					c.manager.config.models.setGate(op.Members[i].MemberIdentity, "")
+					member := op.Members[i]
+					c.manager.config.models.setGate(member.MemberIdentity, "")
+					if member.Rotate {
+						c.manager.restoreAfterModelChangeLocked(member.RoomIdentity)
+					}
 				}
 			}
 			_ = c.persist(op)

@@ -817,11 +817,18 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
   function renderEmptyConversation(direct) {
     const availability = roomsUI.conversationAvailability();
     $("retry-room-open").hidden = !availability?.retry;
+    const history = roomsUI.failedDirect() && state.messages.size > 0;
+    $("room-recovery").hidden = !availability || !history && !availability.retry;
+    const detail = $("room-recovery-detail");
+    const previousShutdown = availability?.message?.startsWith("previous Room shutdown requires inspection");
+    detail.textContent = history && availability ? previousShutdown
+      ? "上次会话未正常关闭，已保留消息。请重试打开。" : availability.title + " · " + availability.message : "";
+    detail.title = history && previousShutdown ? availability.message : "";
     const suggestions = $("direct-suggestions");
-    const hidden = !direct || !state.info || state.messages.size > 0;
+    const hidden = !!availability || !direct || !state.info || state.messages.size > 0;
     if (suggestions.hidden !== hidden) suggestions.hidden = hidden;
     const providers = (state.platformGuidance || []).filter(p=>p.allowed && p.onboarding);
-    $("platform-suggestions").hidden = !state.managed || !state.info || state.messages.size > 0 || !providers.length;
+    $("platform-suggestions").hidden = !!availability || !state.managed || !state.info || state.messages.size > 0 || !providers.length;
     const capabilityKey=JSON.stringify(providers);
     if (platformSuggestionKey!==capabilityKey) {
       platformSuggestionKey=capabilityKey;
@@ -884,7 +891,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     $("rename-room-name").disabled = roomsUI.renameSending;
     $("save-room-name").textContent = roomsUI.renameSending ? "保存中…" : "保存";
     membersUI.renderExecutionHint();
-    $("message-input").disabled = !state.info;
+    $("message-input").disabled = !state.info || roomsUI.failedDirect();
     $("message-input").readOnly = !!state.draft.pending || discussionBusy();
     mentionPicker.refresh();
     const emptyDraft = !$("message-input").value.trim() && !state.draft.attachments?.length;

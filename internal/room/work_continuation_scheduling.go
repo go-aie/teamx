@@ -16,7 +16,7 @@ func workContinuationDelay(attempt int) time.Duration {
 type continuationSchedulingStore interface {
 	prepareInputWork(context.Context, MemberIdentity, inputstream.Execution, *workContinuationView) (workContinuation, error)
 	reserveInputWork(context.Context, MemberIdentity, inputstream.Execution, string) error
-	grantInputWork(context.Context, MemberIdentity, *workContinuationView, time.Time) error
+	grantInputWork(context.Context, MemberIdentity, *workContinuationView, time.Time, bool) error
 }
 
 // Calendar keeps its own run state; this only limits new work during input
@@ -114,7 +114,7 @@ func (m *MemberAgent) grantContinuation() error {
 	if !ok {
 		return ErrIdentity
 	}
-	return store.grantInputWork(m.owner, m.Options.MemberIdentity, v, m.now())
+	return store.grantInputWork(m.owner, m.Options.MemberIdentity, v, m.now(), false)
 }
 
 func (s *Store) prepareInputWork(ctx context.Context, id MemberIdentity, e inputstream.Execution, expected *workContinuationView) (workContinuation, error) {
@@ -159,7 +159,7 @@ func (s *Store) reserveInputWork(ctx context.Context, id MemberIdentity, e input
 		return p.saveContinuationLocked(v)
 	})
 }
-func (s *Store) grantInputWork(ctx context.Context, id MemberIdentity, expected *workContinuationView, now time.Time) error {
+func (s *Store) grantInputWork(ctx context.Context, id MemberIdentity, expected *workContinuationView, now time.Time, modelRepair bool) error {
 	p := s.continuationInputHandle(id)
 	if p == nil {
 		return ErrIdentity
@@ -191,7 +191,17 @@ func (s *Store) grantInputWork(ctx context.Context, id MemberIdentity, expected 
 		if control.UserStop != nil && control.UserStop.WorkID == v.WorkID {
 			return ErrBusy
 		}
-		v.AutoResumeAttempts, v.NextAt = 0, now
+		if modelRepair {
+			if !control.Enabled || control.UserStop != nil || v.AutoResumeAttempts != 3 || a.Turn.StopIntent == stopIntentUser {
+				return ErrBusy
+			}
+			// One additional attempt, consumed through the normal reservation.
+			// A restart before reservation observes the already renewed budget.
+			v.AutoResumeAttempts--
+		} else {
+			v.AutoResumeAttempts = 0
+		}
+		v.NextAt = now
 		v.RetryGrants++
 		v.LastRetryAt = now
 		return p.saveContinuationLocked(v)

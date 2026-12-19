@@ -54,12 +54,39 @@ func (m *roomManager) restoreRuntimes() error {
 		if entry.Status == "creating" || m.runtimes[entry.RoomIdentity] != nil {
 			continue
 		}
-		rt := m.reserveRuntimeLocked(entry.RoomIdentity)
-		rt.status = "opening"
-		m.catalogChangedLocked()
-		go m.restoreRuntime(entry, rt)
+		m.beginRestoreLocked(entry)
 	}
 	return nil
+}
+
+func (m *roomManager) beginRestoreLocked(entry roomIndexEntry) {
+	rt := m.reserveRuntimeLocked(entry.RoomIdentity)
+	rt.status = "opening"
+	m.catalogChangedLocked()
+	go m.restoreRuntime(entry, rt)
+}
+
+func (index *roomsIndex) shutdownError(id RoomIdentity) string {
+	for _, record := range index.Shutdowns {
+		if record.RoomIdentity == id {
+			return record.Error
+		}
+	}
+	return ""
+}
+
+// Recheck only failed direct conversations. Ordinary closed rooms stay lazy.
+func (m *roomManager) restoreAfterModelChangeLocked(id RoomIdentity) {
+	rt := m.runtimes[id]
+	if m.closing || m.roomBusyLocked(id) || rt == nil || rt.service != nil || rt.status != "failed" || m.index.shutdownError(id) == "" {
+		return
+	}
+	for _, entry := range m.index.Rooms {
+		if entry.RoomIdentity == id && entry.IsDirect && entry.Status == "ready" {
+			m.beginRestoreLocked(entry)
+			return
+		}
+	}
 }
 
 func (m *roomManager) recoveryOperationErrorLocked(entry roomIndexEntry) error {
@@ -80,21 +107,17 @@ func (m *roomManager) recoveryOperationErrorLocked(entry roomIndexEntry) error {
 	if open != nil && open.Status != "completed" {
 		return fmt.Errorf("open %s requires explicit retry: %s", open.OpenID, open.Error)
 	}
-	for _, record := range m.index.Shutdowns {
-		if record.RoomIdentity == entry.RoomIdentity && record.Error != "" {
-			return fmt.Errorf("previous Room shutdown requires inspection: %s", record.Error)
-		}
-	}
 	return nil
 }
 
 func (m *roomManager) restoreRuntime(entry roomIndexEntry, rt *roomRuntime) {
 	m.mu.Lock()
 	err := m.recoveryOperationErrorLocked(entry)
+	shutdown := m.index.shutdownError(entry.RoomIdentity)
 	m.mu.Unlock()
 	needed := false
 	if err == nil {
-		needed, err = m.runtimeRecoveryNeeded(entry.RoomIdentity)
+		needed, err = m.runtimeRecoveryNeeded(entry.RoomIdentity, shutdown)
 	}
 	m.mu.Lock()
 	if err == nil && m.closing {
@@ -121,7 +144,7 @@ func (m *roomManager) restoreRuntime(entry roomIndexEntry, rt *roomRuntime) {
 // An untouched or wholly paused, settled team stays lazy. Inspect only the
 // authoritative roster, including enable intent even if ownership was absent in
 // an old index. Actual execution eligibility remains loadMembers' responsibility.
-func (m *roomManager) runtimeRecoveryNeeded(owner RoomIdentity) (bool, error) {
+func (m *roomManager) runtimeRecoveryNeeded(owner RoomIdentity, shutdown string) (bool, error) {
 	store, err := openStoreWithCatalog(m.roomDir(owner.RoomID), owner.RoomID, nil, m.platformCatalog)
 	if err != nil {
 		return false, err
@@ -133,6 +156,9 @@ func (m *roomManager) runtimeRecoveryNeeded(owner RoomIdentity) (bool, error) {
 	}
 	if state.RoomIdentity != owner {
 		return false, ErrIdentity
+	}
+	if shutdown != "" && !store.repairedDirectShutdown(state, shutdown) {
+		return false, fmt.Errorf("previous Room shutdown requires inspection: %s", shutdown)
 	}
 	_, calendarErr := os.Stat(filepath.Join(store.dir, "calendar", "state.json"))
 	if calendarErr != nil && !errors.Is(calendarErr, os.ErrNotExist) {

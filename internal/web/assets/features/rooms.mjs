@@ -46,9 +46,14 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
   const roomKey = room => JSON.stringify([room.room_id, room.room_instance]);
   const recoveryKey = room => JSON.stringify([state.installationID, state.catalog?.service_epoch, state.catalog?.operator, roomKey(room)]);
 
+  // A failed direct conversation still has a committed, human-readable timeline.
+  function failedDirect(room = selectedEntry()) {
+    return !!room?.is_direct && room.status === "ready" && !room.service && room.runtime_status === "failed" && !hasDeletion(room);
+  }
+
   function conversationAvailability() {
     const room = selectedEntry();
-    if (!state.managed || !room || state.info) return null;
+    if (!state.managed || !room || state.info && !failedDirect(room)) return null;
     const operation = state.management;
     const opening = operation?.kind === "open" && roomKey(operation.payload) === roomKey(room);
     const retry = state.catalogConnected && !state.catalog.busy && !state.catalog.write_error && !room.busy &&
@@ -79,7 +84,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
   function retrySelectedRoom() {
     if (!conversationAvailability()?.retry) return;
     if (state.management?.kind === "open") void runManagement();
-    else startSelection(selectedEntry());
+    else startSelection(selectedEntry(), true);
   }
 
   function cancelRoomPress() {
@@ -441,7 +446,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
           button.title += "\n" + labels.join("，");
           button.setAttribute("aria-label", button.getAttribute("aria-label") + "，" + labels.join("，"));
         }
-        button.disabled = !state.catalogConnected || !hasDeletion(room) && (room.status !== "ready" || !!catalog.busy);
+        button.disabled = !state.catalogConnected || !failedDirect(room) && !hasDeletion(room) && (room.status !== "ready" || !!catalog.busy);
         if (hasDeletion(room)) button.setAttribute("aria-haspopup", "dialog");
         button.addEventListener("click", event => {
           if (suppressedRoomClick === key) { event.preventDefault(); suppressedRoomClick = ""; return; }
@@ -531,12 +536,16 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
   }
 
   function canStartSelection(room) {
+    if (state.catalogConnected && failedDirect(room)) return true;
     if (!state.catalogConnected || state.catalog.busy) return false;
     return !!room.service && room.runtime_status === "ready" || !(state.management || state.managementSending || room.busy);
   }
 
-  function startSelection(room) {
+  function startSelection(room, retry = false) {
     if (!canStartSelection(room)) return false;
+    if (!retry && failedDirect(room)) {
+      selectRoom(room); runtime.enterRoom(); void refresh(); return true;
+    }
     if (room.service && room.runtime_status === "ready") {
       if (state.management && state.management.kind !== "delete") {
         state.management.selectOnComplete = false; saveManagement();
@@ -935,7 +944,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     acceptCatalog,
     initializeSelection,
     recoverSelection,
-    conversationAvailability,
+    failedDirect, conversationAvailability,
     restoreManagement,
     renderRooms,
     renderConversationFilter,

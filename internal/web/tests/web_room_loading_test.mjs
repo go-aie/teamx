@@ -537,3 +537,31 @@ for (const closeWhileLoading of [false,true]) test(`direct settings wait for rea
  assert.equal(ui.el("activity-title").textContent,"设置");
  assert.equal(api.calls.some(c=>c.path==="/v1/send" || c.path==="/v1/member/run"),false);
 });
+
+test("failed direct room opens committed history even while a different opening is pending", async () => {
+  const api = roomFixture(), room = api.rooms[1];
+  room.is_direct = true; room.runtime_status = "failed"; delete room.service;
+  room.runtime_error = "previous Room shutdown requires inspection";
+  api.rooms[2].runtime_status = "closed"; delete api.rooms[2].service;
+  let pending;
+  api.roomHook = (path, body) => {
+    if (path === "/v1/rooms/open") return pending = { ...body, status: "running" };
+    if (path.startsWith("/v1/rooms/open?")) return pending;
+  };
+  const ui = await launch(api);
+  await ui.select("T"); await ui.select("S"); await settle();
+  assert.equal(messageText(ui, 1), "Message S");
+  assert.equal(api.calls.filter(c => c.path === "/v1/read").at(-1).body.service_epoch, api.epoch);
+  assert.doesNotMatch(ui.sources.at(-1).url, /room_service_epoch/);
+  assert.equal(ui.el("message-input").disabled, true);
+  assert.equal(ui.el("room-recovery").hidden, false);
+  assert.equal(ui.el("retry-room-open").hidden, true);
+  pending.status = "failed"; await ui.refresh();
+  assert.equal(ui.el("retry-room-open").hidden, false);
+  assert.equal(openCount(api), 1);
+  api.roomHook = (path, body) => path === "/v1/rooms/open" ? completeOpen(api, room, body) : undefined;
+  await ui.el("retry-room-open").emit("click"); await settle();
+  assert.equal(openCount(api), 2);
+  assert.equal(ui.el("room-recovery").hidden, true);
+  assert.equal(ui.el("message-input").disabled, false);
+});

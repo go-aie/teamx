@@ -20,18 +20,28 @@ type SavedToolResult struct {
 // The bridge's random HTTP call ID is not a DSH tool ID. The caller must
 // independently bind the prompt, arguments and final body to one saved page.
 func LastSingleToolResult(dir string) (SavedToolResult, bool) {
+	var out SavedToolResult
+	ok := readSessionHistory(dir, func(lines *bufio.Scanner) bool {
+		var ok bool
+		out, ok = singleToolResult(lines)
+		return ok
+	})
+	return out, ok
+}
+
+func readSessionHistory(dir string, inspect func(*bufio.Scanner) bool) bool {
 	ref, err := readReference(dir)
 	if err != nil || ref.Workspace == "" || !filepath.IsLocal(ref.SessionID) || filepath.Base(ref.SessionID) != ref.SessionID || ref.SessionID == "." {
-		return SavedToolResult{}, false
+		return false
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return SavedToolResult{}, false
+		return false
 	}
 	defer root.Close()
 	matches, err := fs.Glob(root.FS(), "home/sessions/*/*/session.v4.jsonl.zstd")
 	if err != nil {
-		return SavedToolResult{}, false
+		return false
 	}
 	var path string
 	for _, name := range matches {
@@ -39,42 +49,98 @@ func LastSingleToolResult(dir string) (SavedToolResult, bool) {
 			continue
 		}
 		if path != "" {
-			return SavedToolResult{}, false
+			return false
 		}
 		path = filepath.FromSlash(name)
 	}
 	if path == "" {
-		return SavedToolResult{}, false
+		return false
 	}
 	f, err := root.Open(path)
 	if err != nil {
-		return SavedToolResult{}, false
+		return false
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 32<<20 {
-		return SavedToolResult{}, false
+		return false
 	}
 	decoder, err := zstd.NewReader(f, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(64<<20))
 	if err != nil {
-		return SavedToolResult{}, false
+		return false
 	}
 	defer decoder.Close()
-	return singleToolResult(decoder, ref)
-}
-
-func singleToolResult(r io.Reader, ref reference) (SavedToolResult, bool) {
-	limited := &io.LimitedReader{R: r, N: 64 << 20}
+	limited := &io.LimitedReader{R: decoder, N: 64 << 20}
 	lines := bufio.NewScanner(limited)
 	lines.Buffer(nil, 4<<20)
 	var header struct {
 		Type, ID, Cwd string
 		Version       int
 	}
-	var out SavedToolResult
 	if !lines.Scan() || json.Unmarshal(lines.Bytes(), &header) != nil || header.Type != "session" || header.Version != 4 || header.ID != ref.SessionID || header.Cwd != ref.Workspace {
-		return out, false
+		return false
 	}
+	return inspect(lines) && lines.Err() == nil && limited.N > 0
+}
+
+// LastModelRejection checks only structured provider status in the final
+// completed turn. ACP -32603 alone does not identify a model failure.
+func LastModelRejection(dir string) (string, bool) {
+	var prompt string
+	ok := readSessionHistory(dir, func(lines *bufio.Scanner) bool {
+		turn, rejected := 0, false
+		for seq := 0; lines.Scan(); seq++ {
+			var event struct {
+				Type string
+				Seq  *int
+				Data json.RawMessage
+			}
+			if json.Unmarshal(lines.Bytes(), &event) != nil || event.Seq == nil || *event.Seq != seq {
+				return false
+			}
+			switch event.Type {
+			case "turn/start", "turn/end":
+				var data struct {
+					Turn   int
+					Reason struct {
+						Kind  string
+						Error struct{ Status int }
+					}
+				}
+				if json.Unmarshal(event.Data, &data) != nil || data.Turn <= 0 {
+					return false
+				}
+				if event.Type == "turn/start" {
+					turn, rejected, prompt = data.Turn, false, ""
+					continue
+				}
+				status := data.Reason.Error.Status
+				rejected = turn == data.Turn && data.Reason.Kind == "error" &&
+					(status == 401 || status == 403 || status == 404 || status == 429 || status >= 500 && status < 600)
+				turn = 0
+			case "user/message":
+				if turn != 0 && prompt == "" {
+					var message struct {
+						Role    string
+						Content []struct{ Type, Text string }
+					}
+					if json.Unmarshal(event.Data, &message) != nil || message.Role != "user" || len(message.Content) == 0 || message.Content[0].Type != "text" || message.Content[0].Text == "" {
+						return false
+					}
+					prompt = message.Content[0].Text
+				}
+			case "tool/call", "tool/result":
+				// Never infer safe replay of a tool from a later model failure.
+				turn, rejected = 0, false
+			}
+		}
+		return rejected && prompt != ""
+	})
+	return prompt, ok
+}
+
+func singleToolResult(lines *bufio.Scanner) (SavedToolResult, bool) {
+	var out SavedToolResult
 	var turn, step int
 	var valid, ended bool
 	type block struct{ Type, Text string }
@@ -134,5 +200,5 @@ func singleToolResult(r io.Reader, ref reference) (SavedToolResult, bool) {
 			ended = true
 		}
 	}
-	return out, valid && ended && lines.Err() == nil && limited.N > 0
+	return out, valid && ended
 }
