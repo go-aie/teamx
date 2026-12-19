@@ -196,6 +196,19 @@ func TestCodeReviewRealPublicationAndDeliveryBinding(t *testing.T) {
 		}
 	}
 }
+
+type pairedReviews struct {
+	*reviewService
+	source codeapi.BranchHead
+	reads  int
+}
+
+func (v *pairedReviews) ReadCandidate(ctx context.Context, ref codeapi.ReviewRef, branch codeapi.BranchRef) (codeapi.ReviewCandidate, error) {
+	v.reads++
+	review, err := v.Read(ctx, ref)
+	return codeapi.ReviewCandidate{Source: codeapi.BranchObservation{Head: v.source, ObservedAt: time.Now()}, Review: review}, err
+}
+
 func TestCodeReviewUpdatesOriginalAndRejectsOldDelivery(t *testing.T) {
 	h, v, _ := reviewFixture(t)
 	one := reviewPublish(t, h, "one")
@@ -205,6 +218,8 @@ func TestCodeReviewUpdatesOriginalAndRejectsOldDelivery(t *testing.T) {
 	old := reviewDelivery(h)
 	baseline := h.r.Snapshot().Baseline
 	two := reviewPublish(t, h, "two")
+	paired := &pairedReviews{reviewService: v, source: h.r.Snapshot().currentCodePublication().Receipt.Head}
+	h.r.host.Code.Reviews = paired
 	if err := h.r.Review(t.Context(), "review-two", h.r.Worker(), h.r.Snapshot().Revision, two); err != nil {
 		t.Fatal(err)
 	}
@@ -219,8 +234,13 @@ func TestCodeReviewUpdatesOriginalAndRejectsOldDelivery(t *testing.T) {
 	if DeliveryDigest(e.Assignment.Task, &old) == DeliveryDigest(e.Assignment.Task, &current) {
 		t.Fatal("digest ignored snapshot")
 	}
-	if err := h.r.Deliver(t.Context(), "current-delivery", current); err != nil {
-		t.Fatal(err)
+	paired.source.Version = old.ReviewSnapshot.Head
+	if err := h.r.Deliver(t.Context(), "drifted", current); !errors.Is(err, codeapi.ErrConflict) {
+		t.Fatal("stale source accepted", err)
+	}
+	paired.source.Version = current.ReviewSnapshot.Head
+	if err := h.r.Deliver(t.Context(), "current-delivery", current); err != nil || paired.reads != 3 {
+		t.Fatal(err, paired.reads)
 	}
 }
 func TestCodeReviewLostResponseAndSaveFailureInspectOnly(t *testing.T) {

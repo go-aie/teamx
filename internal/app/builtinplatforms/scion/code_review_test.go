@@ -211,6 +211,45 @@ func TestCodeReviewLostCreateResponse(t *testing.T) {
 	}
 }
 
+func TestCodeReviewCandidateBranchTips(t *testing.T) {
+	f := newNativeReviewFixture(t)
+	f.revision = 1
+	lists := 0
+	f.a.execute = func(ctx context.Context, args ...string) ([]byte, error) {
+		if args[3] == "branch" {
+			lists++
+			// A new publication can precede the corresponding Review update.
+			return f.run(ctx, args...)
+		}
+		old := f.head
+		f.head = "c1" + strings.Repeat("c", 64)
+		defer func() { f.head = old }()
+		return f.run(ctx, args...)
+	}
+	source := f.q.Publication.Head.Branch
+	read := func() (codeapi.ReviewCandidate, error) {
+		return f.a.ReadCandidate(t.Context(), f.a.ref("23"), source)
+	}
+	pair, err := read()
+	if err != nil || lists != 1 || pair.Source.Head != f.q.Publication.Head || pair.Review.Snapshot.Head.ID != "c1"+strings.Repeat("c", 64) || pair.Review.Snapshot.Target.Branch != f.q.Target || pair.Source.ObservedAt.IsZero() {
+		t.Fatal(pair, lists, err)
+	}
+	f.truncated = true
+	if _, err := read(); !errors.Is(err, codeapi.ErrConflict) {
+		t.Fatal("accepted partial list", err)
+	}
+	f.truncated = false
+	source.Name = "missing"
+	if _, err := read(); !errors.Is(err, codeapi.ErrConflict) {
+		t.Fatal("accepted missing source", err)
+	}
+	source = f.q.Publication.Head.Branch
+	source.Repository.RepositoryID = "other/repo"
+	if _, err := read(); !errors.Is(err, codeapi.ErrInvalid) || lists != 3 {
+		t.Fatal("read unrelated repository", err, lists)
+	}
+}
+
 func TestCodeReviewNativeCreateUpdateAndReadonlyRecovery(t *testing.T) {
 	f := newNativeReviewFixture(t)
 	f.lost, f.unknown = true, true

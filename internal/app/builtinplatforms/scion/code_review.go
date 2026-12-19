@@ -165,25 +165,33 @@ func reviewCall(ctx context.Context) context.Context {
 	return context.WithValue(ctx, reviewVerificationKey{}, &operationVerification{})
 }
 
-func (a *scionReviews) branches(ctx context.Context, source *codeapi.BranchHead) (map[string]string, error) {
+func (a *scionReviews) branches(ctx context.Context) (map[string]string, error) {
 	var list nativeBranchList
 	if err := a.read(ctx, &list, "branch", "ls"); err != nil {
 		return nil, err
 	}
-	tips, err := list.tips(a.binding.Scope)
-	if err != nil {
-		return nil, err
-	}
-	if source != nil && tips[source.Branch.Name] != source.Version.ID {
-		return nil, codeapi.ErrConflict
-	}
-	return tips, nil
+	return list.tips(a.binding.Scope)
 }
 
 func (a *scionReviews) Read(ctx context.Context, ref codeapi.ReviewRef) (codeapi.ReviewObservation, error) {
 	return a.readReview(reviewCall(ctx), ref, nil)
 }
-func (a *scionReviews) readReview(ctx context.Context, ref codeapi.ReviewRef, source *codeapi.BranchHead) (codeapi.ReviewObservation, error) {
+
+func (a *scionReviews) ReadCandidate(ctx context.Context, ref codeapi.ReviewRef, source codeapi.BranchRef) (codeapi.ReviewCandidate, error) {
+	if source.Repository != a.binding.Repository || !validBindingProject(source.Name) {
+		return codeapi.ReviewCandidate{}, codeapi.ErrInvalid
+	}
+	var c codeapi.ReviewCandidate
+	c.Source.Head.Branch = source
+	review, err := a.readReview(reviewCall(ctx), ref, &c.Source)
+	if err != nil {
+		return codeapi.ReviewCandidate{}, err
+	}
+	c.Review = review
+	return c, nil
+}
+
+func (a *scionReviews) readReview(ctx context.Context, ref codeapi.ReviewRef, source *codeapi.BranchObservation) (codeapi.ReviewObservation, error) {
 	if ref != a.ref(ref.NativeID) || !reviewNumber(ref.NativeID) {
 		return codeapi.ReviewObservation{}, codeapi.ErrInvalid
 	}
@@ -194,7 +202,7 @@ func (a *scionReviews) readReview(ctx context.Context, ref codeapi.ReviewRef, so
 	if v.Schema != "scion.cli.review/v1" || v.Repo != a.binding.Scope || strconv.FormatInt(v.Number, 10) != ref.NativeID || v.Revision <= 0 || !scionCodeID(v.Head) || !validBindingProject(v.Target) || (v.State != "open" && v.State != "closed" && v.State != "landed") {
 		return codeapi.ReviewObservation{}, codeapi.ErrConflict
 	}
-	branches, err := a.branches(ctx, source)
+	branches, err := a.branches(ctx)
 	if err != nil {
 		return codeapi.ReviewObservation{}, err
 	}
@@ -208,6 +216,14 @@ func (a *scionReviews) readReview(ctx context.Context, ref codeapi.ReviewRef, so
 		state = codeapi.ReviewMerged
 	}
 	s := codeapi.ReviewSnapshot{Review: ref, Head: codeapi.VersionRef{Repository: repo, ID: v.Head}, Target: codeapi.BranchHead{Branch: codeapi.BranchRef{Repository: repo, Name: v.Target}, Version: codeapi.VersionRef{Repository: repo, ID: target}}, Token: strconv.FormatInt(v.Revision, 10), State: state, ObservedAt: time.Now().UTC()}
+	if source != nil {
+		tip := branches[source.Head.Branch.Name]
+		if tip == "" {
+			return codeapi.ReviewObservation{}, codeapi.ErrConflict
+		}
+		source.Head.Version = codeapi.VersionRef{Repository: repo, ID: tip}
+		source.ObservedAt = s.ObservedAt
+	}
 	if a.managed != nil {
 		gates := nativeReviewGates(v)
 		allowed := len(gates) == 0
@@ -239,15 +255,22 @@ func (a *scionReviews) write(ctx context.Context, q codeapi.ReviewWrite) (codeap
 	// One complete branch list proves both tips at the same instant. Never
 	// reuse this observation across the write or the host admission checks.
 	if q.Existing != nil {
-		current, err := a.readReview(ctx, q.Existing.Review, &q.Publication.Head)
+		source := codeapi.BranchObservation{Head: codeapi.BranchHead{Branch: q.Publication.Head.Branch}}
+		current, err := a.readReview(ctx, q.Existing.Review, &source)
 		if err != nil {
 			return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, err)
 		}
-		if !current.Snapshot.SameCandidate(*q.Existing) {
+		if source.Head != q.Publication.Head || !current.Snapshot.SameCandidate(*q.Existing) {
 			return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
 		}
-	} else if _, err := a.branches(codetiming.Purpose(ctx, "write_source"), &q.Publication.Head); err != nil {
-		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, err)
+	} else {
+		tips, err := a.branches(codetiming.Purpose(ctx, "write_source"))
+		if err != nil {
+			return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, err)
+		}
+		if tips[q.Publication.Head.Branch.Name] != q.Publication.Head.Version.ID {
+			return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
+		}
 	}
 	l, err := a.fence(ctx)
 	if err != nil {

@@ -86,14 +86,7 @@ func (r *Runner) inspectCodeDelivery(ctx context.Context, d taskapi.Delivery) (*
 			return nil, err
 		}
 	}
-	remote, err := r.host.Code.Repository.ReadBranch(use, branch)
-	if err != nil {
-		return nil, err
-	}
-	if remote.Head.Branch != branch || remote.Head.Version != current.Head || !freshCode(remote.ObservedAt) {
-		return nil, codeapi.ErrConflict
-	}
-	observed, err := r.host.Code.Reviews.Read(codetiming.Purpose(use, "candidate"), current.Review)
+	observed, err := r.readPublishedReview(use, current.Review, codeapi.BranchHead{Branch: branch, Version: current.Head}, codeapi.ErrConflict, codeapi.ErrConflict)
 	if err != nil {
 		return nil, err
 	}
@@ -128,4 +121,40 @@ func (r *Runner) inspectCodeDelivery(ctx context.Context, d taskapi.Delivery) (*
 		return nil, err
 	}
 	return proof, nil
+}
+
+// Keep source drift distinct from a changed Review. Adapters with a shared
+// account may prove both tips in one read. Others still check the source first.
+func (r *Runner) readPublishedReview(ctx context.Context, ref codeapi.ReviewRef, expected codeapi.BranchHead, stale, changed error) (codeapi.ReviewObservation, error) {
+	c := r.host.Code
+	check := func(remote codeapi.BranchObservation) error {
+		if !freshCode(remote.ObservedAt) {
+			return stale
+		}
+		if remote.Head.Branch != expected.Branch {
+			return codeapi.ErrConflict
+		}
+		if remote.Head.Version != expected.Version {
+			return changed
+		}
+		return nil
+	}
+	use := codetiming.Purpose(ctx, "candidate")
+	if reader, ok := c.Reviews.(codeapi.CandidateReader); ok && c.Bindings.Repository.Access == c.Bindings.Review.Access && c.Bindings.Repository.Repository == c.Bindings.Review.Repository {
+		pair, err := reader.ReadCandidate(use, ref, expected.Branch)
+		if err == nil {
+			return pair.Review, check(pair.Source)
+		}
+		if err != codeapi.ErrUnsupported {
+			return codeapi.ReviewObservation{}, err
+		}
+	}
+	remote, err := c.Repository.ReadBranch(ctx, expected.Branch)
+	if err == nil {
+		err = check(remote)
+	}
+	if err != nil {
+		return codeapi.ReviewObservation{}, err
+	}
+	return c.Reviews.Read(use, ref)
 }

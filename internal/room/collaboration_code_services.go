@@ -282,6 +282,16 @@ func (b *collaborationCodeReviews) Read(ctx context.Context, q codeapi.ReviewRef
 	return collaborationReviewCall(ctx, b, func(ctx context.Context, a codeapi.Reviews) (codeapi.ReviewObservation, error) { return a.Read(ctx, q) })
 }
 
+func (b *collaborationCodeReviews) ReadCandidate(ctx context.Context, ref codeapi.ReviewRef, source codeapi.BranchRef) (codeapi.ReviewCandidate, error) {
+	return collaborationReviewCall(ctx, b, func(ctx context.Context, a codeapi.Reviews) (codeapi.ReviewCandidate, error) {
+		reader, ok := a.(codeapi.CandidateReader)
+		if !ok {
+			return codeapi.ReviewCandidate{}, codeapi.ErrUnsupported
+		}
+		return reader.ReadCandidate(ctx, ref, source)
+	})
+}
+
 func (b *collaborationCodeReviews) Merge(ctx context.Context, q codeapi.MergeRequest) (codeapi.MergeResult, error) {
 	return collaborationReviewCall(ctx, b, func(ctx context.Context, a codeapi.Reviews) (codeapi.MergeResult, error) { return a.Merge(ctx, q) })
 }

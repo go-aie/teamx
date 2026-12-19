@@ -264,17 +264,16 @@ func (r *Runner) reviewIO(ctx context.Context, index int, inspect, automatic boo
 		if r.host.CheckTechnical != nil {
 			err = r.host.CheckTechnical()
 		}
-		if err == nil {
+		if err == nil && v.Request.Existing != nil {
+			var observed codeapi.ReviewObservation
+			observed, err = r.readPublishedReview(use, v.Request.Existing.Review, v.Request.Publication.Head, codeapi.ErrConflict, codeapi.ErrConflict)
+			if err == nil && (!observed.Snapshot.SameCandidate(*v.Request.Existing) || !freshCode(observed.Snapshot.ObservedAt)) {
+				err = codeapi.ErrConflict
+			}
+		} else if err == nil {
 			var branch codeapi.BranchObservation
 			branch, err = r.host.Code.Repository.ReadBranch(use, v.Request.Publication.Head.Branch)
 			if err == nil && (branch.Head != v.Request.Publication.Head || !freshCode(branch.ObservedAt)) {
-				err = codeapi.ErrConflict
-			}
-		}
-		if err == nil && v.Request.Existing != nil {
-			var observed codeapi.ReviewObservation
-			observed, err = r.host.Code.Reviews.Read(use, v.Request.Existing.Review)
-			if err == nil && (!observed.Snapshot.SameCandidate(*v.Request.Existing) || !freshCode(observed.Snapshot.ObservedAt)) {
 				err = codeapi.ErrConflict
 			}
 		}

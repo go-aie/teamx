@@ -16,6 +16,17 @@ type ReviewWrite struct {
 	Title, Body string
 }
 
+// CandidateReader is optional for adapters that observe both branch tips
+// from the same complete response under the frozen repository account.
+type CandidateReader interface {
+	ReadCandidate(context.Context, ReviewRef, BranchRef) (ReviewCandidate, error)
+}
+
+type ReviewCandidate struct {
+	Source BranchObservation
+	Review ReviewObservation
+}
+
 // ReviewObservation reports native checks/approval gates for this snapshot.
 // It cannot replace the host's independent, membership-bound technical verdict.
 type ReviewObservation struct {
