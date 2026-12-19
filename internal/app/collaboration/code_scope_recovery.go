@@ -180,7 +180,7 @@ func (e Execution) checkingAuthority(now time.Time) bool {
 // scope and authority before writing. A validation error still fences them.
 func (r *Runner) independentScopeCheck() bool {
 	e := r.record
-	if e.unresolvedMerge() != nil || e.publicationCheckIndex() >= 0 || e.reviewCheckID() != "" {
+	if e.unresolvedMerge() != nil || e.checkingSubmission() {
 		return true
 	}
 	if e.FinishID == "" && e.appliedMerge() == nil {

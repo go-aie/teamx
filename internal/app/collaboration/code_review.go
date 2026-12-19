@@ -99,23 +99,36 @@ func (e Execution) pendingReviewID() string {
 	return ""
 }
 
-// Only a saved submission can hand a transient create failure to the
-// dispatcher. Manual recovery and old records never acquire this permission.
+// A failed create may need a read of the original receipt. A confirmed
+// create or update needs only the missing authority observation.
 func (e Execution) reviewCheckID() string {
-	if len(e.CodeReviews) == 0 || !e.codingPhaseAllowed() || !e.acceptsBusinessUpdates() || e.LocalSettled ||
-		e.Error != "" || e.RecoveryFailure != nil || e.RenewalFailure != nil || e.ScopeFailure != nil ||
-		e.publicationPending() || e.codeTransitionPending() {
+	if len(e.CodeReviews) == 0 {
 		return ""
 	}
 	v := e.CodeReviews[len(e.CodeReviews)-1]
 	if v.InspectionControl == 0 || v.InspectionControl != e.ControlRevision || v.Inspections >= 3 ||
-		v.State != "unknown" || v.Snapshot != nil || v.Request.Existing != nil || v.Failure == nil ||
-		!transientReviewReason(v.Failure.Reason) {
+		v.Failure == nil || !transientReviewReason(v.Failure.Reason) {
 		return ""
 	}
-	s := e.activeDeliverySubmission()
-	if s == nil || s.Author != e.Assignment.Worker || s.TechnicalID != e.TechnicalID || s.supersedes() != e.DeliveryID ||
-		s.ReviewRequestID != v.Request.RequestID || s.PublicationID != v.Input.PublicationID || s.report().Commit != v.Request.Publication.Head.Version.ID {
+	switch v.State {
+	case "saved":
+		p := e.currentCodePublication()
+		if p == nil || p.Failure != nil || p.Request.RequestID != v.Input.PublicationID || p.Receipt.RequestID != v.Request.Publication.RequestID ||
+			p.Receipt.Head != v.Request.Publication.Head || p.BindingID != v.BindingID || p.Bindings != v.Bindings || p.Assignment != e.Assignment ||
+			!e.canCheckSubmission() || e.Error != "code_execution_requires_reconciliation" || v.Failure.Stage != "authority_observe" ||
+			v.Assignment != e.Assignment || v.Snapshot == nil || !v.matchesSnapshot(*v.Snapshot) {
+			return ""
+		}
+	case "unknown":
+		if v.Snapshot != nil || v.Request.Existing != nil || e.publicationPending() || !e.codingPhaseAllowed() || !e.acceptsBusinessUpdates() || e.LocalSettled ||
+			e.Error != "" || e.RecoveryFailure != nil || e.RenewalFailure != nil || e.ScopeFailure != nil || e.codeTransitionPending() {
+			return ""
+		}
+	default:
+		return ""
+	}
+	s := e.ownedSubmission()
+	if s == nil || s.ReviewRequestID != v.Request.RequestID || s.PublicationID != v.Input.PublicationID || s.report().Commit != v.Request.Publication.Head.Version.ID {
 		return ""
 	}
 	return s.ReviewRequestID
@@ -127,9 +140,14 @@ func (r *Runner) reviewTarget() codeapi.BranchRef {
 	}
 	return r.definition.CodePolicy.Epic
 }
+func matchesReview(s codeapi.ReviewSnapshot, b codeapi.ReviewBinding, target codeapi.BranchRef, head codeapi.VersionRef) bool {
+	return s.Review.Provider == b.Provider && s.Review.Instance == b.Instance && s.Review.Scope == b.Scope && s.Review.Repository == b.Repository && codeText(s.Review.NativeID) && s.Head == head && s.Target.Branch == target && s.Target.Version.Repository == b.Repository && codeText(s.Target.Version.ID) && codeText(s.Token) && s.State == codeapi.ReviewOpen
+}
 func (r *Runner) validReview(s codeapi.ReviewSnapshot, head codeapi.VersionRef) bool {
-	b := r.host.Code.Bindings.Review
-	return s.Review.Provider == b.Provider && s.Review.Instance == b.Instance && s.Review.Scope == b.Scope && s.Review.Repository == b.Repository && codeText(s.Review.NativeID) && s.Head == head && s.Target.Branch == r.reviewTarget() && s.Target.Version.Repository == b.Repository && codeText(s.Target.Version.ID) && codeText(s.Token) && s.State == codeapi.ReviewOpen && freshCode(s.ObservedAt)
+	return matchesReview(s, r.host.Code.Bindings.Review, r.reviewTarget(), head) && freshCode(s.ObservedAt)
+}
+func (v CodeReview) matchesSnapshot(s codeapi.ReviewSnapshot) bool {
+	return matchesReview(s, v.Bindings.Review, v.Request.Target, v.Request.Publication.Head.Version) && !s.ObservedAt.IsZero() && (v.Request.Existing == nil || s.Review == v.Request.Existing.Review)
 }
 func (r *Runner) reviewMatches(v CodeReview) bool {
 	if v.Assignment != r.assignment || v.Bindings != r.host.Code.Bindings || v.BindingID != r.host.Code.BindingID || v.Request.Target != r.reviewTarget() {
@@ -291,6 +309,10 @@ func (r *Runner) reviewIO(ctx context.Context, index int, inspect, automatic boo
 		return codeapi.ErrConflict
 	}
 	v := r.record.CodeReviews[index]
+	if automatic && v.State == "saved" {
+		defer r.mu.Unlock()
+		return r.recoverReviewAuthority(ctx, index)
+	}
 	control, revision := r.record.ControlRevision, r.record.Revision
 	use, cancel := context.WithTimeout(ctx, 45*time.Second)
 	stop := context.AfterFunc(r.ctx, cancel)
@@ -341,7 +363,7 @@ func (r *Runner) reviewIO(ctx context.Context, index int, inspect, automatic boo
 			s, err = r.host.Code.Reviews.Update(use, v.Request)
 		}
 	}
-	if err == nil && (!r.validReview(s, v.Request.Publication.Head.Version) || v.Request.Existing != nil && s.Review != v.Request.Existing.Review) {
+	if err == nil && (!v.matchesSnapshot(s) || !freshCode(s.ObservedAt)) {
 		err = codeapi.ErrConflict
 	}
 	confirmed := err == nil
@@ -377,6 +399,10 @@ func (r *Runner) reviewIO(ctx context.Context, index int, inspect, automatic boo
 	current.Failure = codeFailure(stage, err)
 	if err != nil {
 		if confirmed {
+			if stage == "authority_observe" && retryReviewRead(err) && r.active() && r.record.Error == "" &&
+				r.record.ControlRevision == control && r.record.ownedSubmission() != nil && r.deliveryStepAllowed(use, v.Request.RequestID, "review") {
+				current.InspectionControl = control
+			}
 			if !r.record.StopRequested && !r.record.Paused {
 				r.record.Phase = "blocked"
 			}
@@ -451,4 +477,36 @@ func (r *Runner) reconcileReviews(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// Called with mu and submissionMu held. Spend the attempt durably before
+// dropping mu. No Review API call is needed for a saved native receipt.
+func (r *Runner) recoverReviewAuthority(ctx context.Context, index int) error {
+	use, finish, err := r.codeInspection(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	r.record.CodeReviews[index].Inspections++
+	v := r.record.CodeReviews[index]
+	if err = r.save(); err != nil {
+		return err
+	}
+	unchanged, err := r.checkSubmissionAuthority(use, true)
+	current := &r.record.CodeReviews[index]
+	if !unchanged || !r.reviewMatches(*current) || !reflect.DeepEqual(*current, v) {
+		return codeapi.ErrConflict
+	}
+	if err != nil {
+		current.Failure = codeFailure("authority_observe", err)
+		if !retryReviewRead(err) {
+			current.InspectionControl = 0
+		}
+		return errors.Join(err, r.save())
+	}
+	// The sealed submission owns the next dispatch. This never starts a
+	// worker or admits a delivery without the normal proof checks.
+	current.Failure, current.InspectionControl = nil, 0
+	r.record.Phase, r.record.Error = "running", ""
+	return r.save()
 }

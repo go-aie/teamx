@@ -235,7 +235,7 @@ func ProjectProgress(in ProgressInput) Progress {
 			h := ProgressAttempt{AssignmentID: a.ID, Attempt: attempt, Worker: a.Worker, Archived: a.Phase == "archived", Phase: a.Phase}
 			if has && e.Assignment.Task == a.Task && e.Assignment.Worker == a.Worker {
 				h.Phase = e.Phase
-				if e.Error != "" && e.publicationCheckIndex() < 0 {
+				if e.Error != "" && !e.checkingSubmission() {
 					h.Error = "execution_error"
 				}
 				if e.RenewalFailure != nil {
@@ -341,7 +341,7 @@ func ProjectProgress(in ProgressInput) Progress {
 				}
 			}
 		}
-		checkingAuthority := hasRun && in.Definition.CodePolicy != nil && e.checkingAuthority(now)
+		checkingAuthority := hasRun && in.Definition.CodePolicy != nil && (e.checkingAuthority(now) || e.submissionAuthorityID() != "" && e.reviewCheckID() != "")
 		switch {
 		case active > 1:
 			add("identity_conflict", "blocks_execution", "operator")
@@ -606,7 +606,7 @@ func ProjectProgress(in ProgressInput) Progress {
 				}
 			}
 		}
-		if hasRun && !checkingAuthority && e.publicationCheckIndex() < 0 && e.Error != "" && e.Error != "task_facts_require_reconciliation" && selected.Phase != "archived" {
+		if hasRun && !checkingAuthority && !e.checkingSubmission() && e.Error != "" && e.Error != "task_facts_require_reconciliation" && selected.Phase != "archived" {
 			add("execution_error", "needs_attention", "operator")
 		}
 		if hasRun && e.Paused || in.Paused {
@@ -630,7 +630,7 @@ func ProjectProgress(in ProgressInput) Progress {
 			p.Next.Member = &in.Definition.Lead
 			p.Next.PlatformID = in.Definition.PlatformID
 		}
-		if hasRun && !checkingAuthority && e.Phase == "blocked" && e.publicationCheckIndex() < 0 {
+		if hasRun && !checkingAuthority && e.Phase == "blocked" && !e.checkingSubmission() {
 			if p.Code != nil && p.Stage != "unknown" {
 				p.Stage = "needs_check"
 			}
@@ -642,6 +642,9 @@ func ProjectProgress(in ProgressInput) Progress {
 				add(reason, "blocks_execution", "operator")
 			}
 			next("operator", "reconcile")
+			if id := e.submissionAuthorityID(); id != "" {
+				p.Next.OperationID = id
+			}
 		}
 		for _, q := range in.Questions {
 			belongs := false

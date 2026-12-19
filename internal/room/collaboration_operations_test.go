@@ -40,10 +40,15 @@ func collaborationOperationsFixture(t *testing.T) (*roomManager, roomSummary, co
 	if err != nil {
 		t.Fatal(err)
 	}
+	seedOperationScope(m, room.RoomIdentity, *base.Scope)
+	return m, room, q, dir
+}
+
+func seedOperationScope(m *roomManager, id RoomIdentity, d collaboration.Definition) {
 	tasks := []taskapi.Task{}
-	for _, ref := range base.Scope.Tasks {
+	for _, ref := range d.Tasks {
 		kind := "task"
-		if ref == base.Scope.Root {
+		if ref == d.Root {
 			kind = "epic"
 		}
 		tasks = append(tasks, taskapi.Task{Ref: ref, Kind: kind, State: taskapi.Open})
@@ -51,14 +56,13 @@ func collaborationOperationsFixture(t *testing.T) (*roomManager, roomSummary, co
 	if m.collaborationDispatchers == nil {
 		m.collaborationDispatchers = map[RoomIdentity]*collaborationDispatcher{}
 	}
-	loop := m.collaborationDispatchers[room.RoomIdentity]
+	loop := m.collaborationDispatchers[id]
 	if loop == nil {
 		loop = &collaborationDispatcher{cancel: func() {}, done: make(chan struct{}), wake: make(chan struct{}, 1)}
 		close(loop.done)
-		m.collaborationDispatchers[room.RoomIdentity] = loop
+		m.collaborationDispatchers[id] = loop
 	}
-	loop.observation = taskapi.Observation{Root: base.Scope.Root, ObservedAt: time.Now().UTC(), Tasks: tasks}
-	return m, room, q, dir
+	loop.observation = taskapi.Observation{Root: d.Root, ObservedAt: time.Now().UTC(), Tasks: tasks}
 }
 
 func TestCollaborationOperationsActualProjectionReadOnly(t *testing.T) {

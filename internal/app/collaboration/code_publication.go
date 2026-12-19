@@ -371,11 +371,11 @@ func inspectablePublication(err error) bool {
 
 // Only the service's original submission may undo its own publication block.
 func (e Execution) publicationCheckIndex() int {
-	if e.Phase != "blocked" || e.Paused || e.StopRequested || e.ControlPending != "" || e.PendingID != "" || e.LocalSettled || e.RecoveryFailure != nil || e.RenewalFailure != nil || e.reviewPending() || e.codeTransitionPending() {
+	if !e.canCheckSubmission() {
 		return -1
 	}
-	s := e.activeDeliverySubmission()
-	if s == nil || s.TechnicalID != e.TechnicalID || s.supersedes() != e.DeliveryID || s.Author != e.Assignment.Worker {
+	s := e.ownedSubmission()
+	if s == nil {
 		return -1
 	}
 	for i, p := range e.CodePublications {
@@ -415,8 +415,7 @@ func (r *Runner) finishPublicationCheck(ctx context.Context, i int, receipt code
 	} else {
 		p.State = "not_applied"
 	}
-	if r.record.ControlRevision != p.Control || r.record.Paused || r.record.StopRequested || r.externallyPaused.Load() || r.record.ControlPending != "" ||
-		r.record.Phase != "blocked" || r.record.LocalSettled || r.record.RecoveryFailure != nil || r.record.RenewalFailure != nil ||
+	if r.record.ControlRevision != p.Control || r.externallyPaused.Load() || !r.record.canCheckSubmission() ||
 		(r.record.Error != "code_publication_requires_reconciliation" && r.record.Error != "code_execution_requires_reconciliation") {
 		p.ResumePhase = ""
 		return r.save()
@@ -426,35 +425,10 @@ func (r *Runner) finishPublicationCheck(ctx context.Context, i int, receipt code
 	if err = r.save(); err != nil {
 		return err
 	}
-	before := cloneExecution(r.record)
-	r.mu.Unlock()
-	if r.host.CheckTechnical != nil {
-		err = r.host.CheckTechnical()
-	}
-	if err == nil && r.host.CheckDeliverySubmission != nil {
-		err = r.host.CheckDeliverySubmission(ctx, before)
-	}
-	if err == nil && before.CodePublications[i].State == "published" {
-		err = r.checkSubmissionWorkspace(ctx)
-	}
-	var grant taskapi.AuthorityObservation
-	if err == nil {
-		grant, err = r.host.Code.Authority.Observe(ctx, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: before.Claim})
-	}
-	r.mu.Lock()
+	unchanged, err := r.checkSubmissionAuthority(ctx, p.State == "published")
 	p = &r.record.CodePublications[i]
-	e := r.record
-	if e.ControlRevision != before.ControlRevision || e.ControlPending != "" || e.Paused || e.StopRequested || r.externallyPaused.Load() || e.Error != before.Error || e.Phase != "blocked" || e.PendingID != "" || e.RecoveryFailure != nil || e.RenewalFailure != nil || e.LocalSettled || e.DeliveryID != before.DeliveryID || e.TechnicalID != before.TechnicalID || !r.publicationMatches(*p) {
+	if !unchanged || !r.publicationMatches(*p) || p.Control != r.record.ControlRevision {
 		return codeapi.ErrConflict
-	}
-	if err == nil {
-		err = ctx.Err()
-	}
-	if err == nil {
-		err = r.acceptAuthority(grant)
-	}
-	if err == nil && !r.codeAllowed() {
-		err = taskapi.ErrOwnershipLost
 	}
 	if err != nil {
 		p.recordFailure("authority_observe", err)

@@ -80,6 +80,11 @@ func (r *Runner) CodeTiming(before, after Execution) (operation, owner, action s
 	if after.BusinessCompleted() {
 		return operation, "", "completed", 0
 	}
+	if after.submissionAuthorityID() != "" {
+		if n, _ := r.dispatchCodeNext(after); n != nil {
+			return operation, n.Owner, n.Action, 0
+		}
+	}
 	if s := after.activeDeliverySubmission(); s != nil {
 		return operation, after.submissionView(*s).Owner, after.CodeStage(), 0
 	}
@@ -104,6 +109,9 @@ func (e Execution) CodeStage() string {
 	}
 	if e.publicationCheckIndex() >= 0 {
 		return "inspect_publication"
+	}
+	if e.submissionAuthorityID() != "" {
+		return "inspect_authority"
 	}
 	if s := e.activeDeliverySubmission(); s != nil {
 		if s.Managed != nil && s.Managed.Result == "" {
@@ -176,8 +184,11 @@ func (r *Runner) CodeStepBudget(e Execution) CodeBudget {
 	if e.technicalRecovery() {
 		return handoff
 	}
-	if e.publicationCheckIndex() >= 0 || e.reviewCheckID() != "" {
+	if e.checkingSubmission() {
 		return long
+	}
+	if e.submissionAuthorityID() != "" {
+		return CodeBudget{}
 	}
 	if e.pendingCodeIO() {
 		return short

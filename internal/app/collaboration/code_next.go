@@ -246,6 +246,12 @@ func (e Execution) codeReviewNext(d Definition, now time.Time) *CodeNext {
 	if i := e.publicationCheckIndex(); i >= 0 {
 		return &CodeNext{Owner: "service", Action: "inspect_publication", OperationID: e.CodePublications[i].Request.RequestID}
 	}
+	if id := e.submissionAuthorityID(); id != "" {
+		if e.reviewCheckID() == id {
+			return &CodeNext{Owner: "service", Action: "inspect_authority", OperationID: id}
+		}
+		return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: id, Reasons: []string{"execution_authority_unavailable"}}
+	}
 	if e.technicalRecovery() {
 		return &CodeNext{Owner: "service", Action: "deliver_rework", OperationID: e.TechnicalPending, DeliveryID: e.DeliveryID}
 	}

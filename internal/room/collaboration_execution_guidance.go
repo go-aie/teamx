@@ -16,7 +16,7 @@ func (m *roomManager) collaborationExecutionView(e collaboration.Execution) coll
 	m.mu.Lock()
 	c, err := m.loadCollaborationControl(e.Assignment.Worker.RoomIdentity)
 	var d collaboration.Definition
-	if err == nil && (len(e.CodeReviews) != 0 || e.DeliveryRecovery != nil) {
+	if err == nil && (len(e.CodeReviews) != 0 || len(e.CodePublications) != 0 || e.DeliveryRecovery != nil) {
 		var config managedRoomConfig
 		err = readSnapshot(filepath.Join(m.roomDir(e.Assignment.Worker.RoomID), "room-config.json"), &config, maxPrivateFileBytes)
 		if err == nil && config.Collaboration != nil {
@@ -149,6 +149,9 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 		}
 	}
 	if e.Phase != "finalizing" && (e.RecoveryFailure != nil || e.RenewalFailure != nil || e.Phase == "blocked" || e.Phase == "claim_unknown" || e.Phase == "outcome_unknown") {
+		if e.Error == "code_execution_requires_reconciliation" && next != nil && next.Action == "reconcile" && next.OperationID != "" && slices.Contains(next.Reasons, "execution_authority_unavailable") {
+			return guide("operator", next.OperationID, "The original delivery step is confirmed. Check execution authority and controls before continuing. Do not repeat publication or Review writes.")
+		}
 		return guide("operator", e.FinishID, "The original execution needs inspection. Preserve confirmed results and all unresolved receipts; the operator must inspect original responsibility and controls before continuation. Do not infer a write outcome or replay a write from this blocked state.")
 	}
 	if n := len(v.DeliverySubmissions); n > 0 {

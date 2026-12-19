@@ -138,6 +138,10 @@ func (e Execution) submissionView(s DeliverySubmission) DeliverySubmissionView {
 				v.State, v.Owner = "unknown", "operator"
 				return v
 			}
+			if p.Failure != nil && e.Error == "code_execution_requires_reconciliation" {
+				v.Owner = "operator"
+				return v
+			}
 			v.OperationID = s.ReviewRequestID
 		}
 	}
@@ -150,6 +154,10 @@ func (e Execution) submissionView(s DeliverySubmission) DeliverySubmissionView {
 			}
 			if r.State != "saved" || r.Snapshot == nil {
 				v.State, v.Owner = "unknown", "operator"
+				return v
+			}
+			if r.Failure != nil && e.Error == "code_execution_requires_reconciliation" {
+				v.Owner = "operator"
 				return v
 			}
 			v.OperationID = s.ID
@@ -644,4 +652,76 @@ func (r *Runner) notifyDeliverySubmission(ctx context.Context, e Execution) erro
 		}
 	}
 	return nil
+}
+
+// Only the original service submission may clear a post-write block.
+func (e Execution) canCheckSubmission() bool {
+	return e.Phase == "blocked" && !e.Paused && !e.StopRequested && e.ControlPending == "" && e.PendingID == "" &&
+		!e.LocalSettled && e.RecoveryFailure == nil && e.RenewalFailure == nil && e.ScopeFailure == nil &&
+		!e.reviewPending() && !e.codeTransitionPending() && e.unresolvedMerge() == nil && e.TechnicalPending == "" && e.Claim != ""
+}
+
+func (e Execution) ownedSubmission() *DeliverySubmission {
+	s := e.activeDeliverySubmission()
+	if s == nil || s.Author != e.Assignment.Worker || s.TechnicalID != e.TechnicalID || s.supersedes() != e.DeliveryID {
+		return nil
+	}
+	return s
+}
+
+func (e Execution) checkingSubmission() bool {
+	return e.publicationCheckIndex() >= 0 || e.reviewCheckID() != ""
+}
+
+// Caller holds mu and the cancellable I/O slot. Drop mu only for the
+// external checks. A concurrent control or another block always wins.
+func (r *Runner) checkSubmissionAuthority(ctx context.Context, workspace bool) (unchanged bool, err error) {
+	before := cloneExecution(r.record)
+	r.mu.Unlock()
+	if r.host.CheckTechnical != nil {
+		err = r.host.CheckTechnical()
+	}
+	if err == nil && r.host.CheckDeliverySubmission != nil {
+		err = r.host.CheckDeliverySubmission(ctx, before)
+	}
+	if err == nil && workspace {
+		err = r.checkSubmissionWorkspace(ctx)
+	}
+	var grant taskapi.AuthorityObservation
+	if err == nil {
+		grant, err = r.host.Code.Authority.Observe(ctx, taskapi.InspectRequest{Task: r.assignment.Task, ClaimRef: before.Claim})
+	}
+	r.mu.Lock()
+	e := r.record
+	if !e.canCheckSubmission() || r.externallyPaused.Load() || e.Error != before.Error || e.ControlRevision != before.ControlRevision ||
+		e.DeliveryID != before.DeliveryID || e.TechnicalID != before.TechnicalID || e.Assignment != before.Assignment || e.Claim != before.Claim ||
+		workspace && !reflect.DeepEqual(e.ownedSubmission(), before.ownedSubmission()) {
+		return false, codeapi.ErrConflict
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err == nil {
+		err = r.acceptAuthority(grant)
+	}
+	if err == nil && !r.codeAllowed() {
+		err = taskapi.ErrOwnershipLost
+	}
+	return true, err
+}
+
+// Keep the original operation visible even after automatic checks stop.
+func (e Execution) submissionAuthorityID() string {
+	if e.Phase != "blocked" || e.Error != "code_execution_requires_reconciliation" {
+		return ""
+	}
+	s := e.activeDeliverySubmission()
+	if s == nil {
+		return ""
+	}
+	v := e.submissionView(*s)
+	if v.Owner == "operator" && v.State == "processing" {
+		return v.OperationID
+	}
+	return ""
 }

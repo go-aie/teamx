@@ -27,6 +27,7 @@ type codeInputBackend struct {
 	review             codeapi.ReviewSnapshot
 	published, created int
 	submissionReady    bool
+	failAfter          string
 }
 
 func (b *codeInputBackend) grant() taskapi.AuthorityObservation {
@@ -37,6 +38,11 @@ func (b *codeInputBackend) Acquire(context.Context, taskapi.AcquireRequest) (tas
 	return b.grant(), nil
 }
 func (b *codeInputBackend) Observe(context.Context, taskapi.InspectRequest) (taskapi.AuthorityObservation, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.failAfter == "review" && b.created > 0 || b.failAfter == "publication" && b.published > 0 {
+		return taskapi.AuthorityObservation{}, taskapi.ErrUnavailable
+	}
 	return b.grant(), nil
 }
 func (b *codeInputBackend) Transition(context.Context, taskapi.AuthorityTransition) (taskapi.AuthorityObservation, error) {

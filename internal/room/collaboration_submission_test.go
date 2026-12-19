@@ -273,3 +273,80 @@ func TestCollaborationSubmissionManagedWorker(t *testing.T) {
 		t.Fatal("check submitted work")
 	}
 }
+
+func TestCollaborationSubmissionConfirmedNotice(t *testing.T) {
+	for _, step := range []string{"publication", "review"} {
+		t.Run(step, func(t *testing.T) {
+			m, svc, q, b := collaborationCodeInputFixtureVersion(t, 5)
+			r := svc.collaborationExecution(q.AssignmentID)
+			m.mu.Lock()
+			base, err := m.readCollaborationLocked(q.RoomIdentity)
+			if err == nil {
+				seedOperationScope(m, q.RoomIdentity, *base.Scope)
+			}
+			m.mu.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.mu.Lock()
+			b.submissionReady, b.failAfter = true, step
+			b.mu.Unlock()
+			defer func() { b.mu.Lock(); b.failAfter = ""; b.mu.Unlock() }()
+			in := collaboration.DeliverySubmissionInput{Commit: b.commit, Changes: []string{"one.txt"}, VerificationRefs: []string{"original evidence"}}
+			in.Review.Title, in.Review.Body = "Review", "Evidence"
+			if err := r.SubmitDelivery(t.Context(), "original", r.Worker(), r.Snapshot().Revision, in); err != nil {
+				t.Fatal(err)
+			}
+			s := r.Snapshot().DeliverySubmissions[0]
+			id, action := s.PublicationID, "inspect_publication"
+			if step == "review" {
+				if err := r.AdvanceCode(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				id, action = s.ReviewRequestID, "inspect_authority"
+			}
+			for i := range 4 {
+				if err := r.AdvanceCode(t.Context()); err == nil {
+					t.Fatal("expected authority failure", i)
+				}
+				if err := m.syncCollaborationOperations(t.Context(), q.RoomIdentity); err != nil {
+					t.Fatal(err)
+				}
+				e := r.Snapshot()
+				g := m.collaborationExecutionView(e).Guidance
+				if g == nil || g.OperationID != id {
+					t.Fatal(i, g, id)
+				}
+				if i < 3 && (len(e.OperationNotices) != 0 || g.Owner != "service" || g.Action != action) {
+					t.Fatal("premature escalation", i, g, e.OperationNotices)
+				}
+			}
+			if err := m.syncCollaborationOperations(t.Context(), q.RoomIdentity); err != nil {
+				t.Fatal(err)
+			}
+			e := r.Snapshot()
+			g := m.collaborationExecutionView(e).Guidance
+			if len(e.OperationNotices) != 1 || e.OperationNotices[0].Seq == 0 || g.Owner != "operator" || g.Action != "reconcile" {
+				t.Fatal(g, e.OperationNotices)
+			}
+			var basis collaborationOperationBasis
+			n := e.OperationNotices[0]
+			if json.Unmarshal([]byte(n.Basis), &basis) != nil || basis.OriginalOperationID != id || !strings.Contains(n.Text, "回执已保存") {
+				t.Fatal(n)
+			}
+			state, err := svc.store.LoadRoom()
+			if err != nil {
+				t.Fatal(err)
+			}
+			count := 0
+			for _, msg := range state.Messages {
+				if msg.Event != nil && msg.Event.ID == n.Key {
+					count++
+				}
+			}
+			if count != 1 {
+				t.Fatal("published reminders", count)
+			}
+		})
+	}
+}

@@ -124,12 +124,12 @@ func (m *roomManager) collaborationOperationViews(base collaborationView, progre
 				v.Basis.OriginalOperationID = r.RequestID
 			}
 			for _, r := range e.Publications {
-				if r.State == "pending" || r.State == "unknown" {
+				if r.State == "pending" || r.State == "unknown" || r.State == "published" && r.Receipt != nil && r.RequestID == p.Next.OperationID && r.Failure != nil {
 					v.Basis.OriginalOperationID = r.RequestID
 				}
 			}
 			for _, r := range e.CodeReviews {
-				if r.State == "pending" || r.State == "unknown" {
+				if r.State == "pending" || r.State == "unknown" || r.State == "saved" && r.Snapshot != nil && r.RequestID == p.Next.OperationID && r.Failure != nil {
 					v.Basis.OriginalOperationID = r.RequestID
 				}
 			}

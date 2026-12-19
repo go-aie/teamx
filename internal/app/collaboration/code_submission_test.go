@@ -439,6 +439,14 @@ func TestCodeSubmissionReworkAndSupplementKeepOriginalReview(t *testing.T) {
 			advanceSubmission(t, h)
 			if kind == "rework" {
 				h.r.host.Code.Repository = &submissionBranchFault{reviewGit: g, fail: failFirstBranchRead}
+				h.r.host.Code.Authority = &submissionAuthorityFault{Authority: h.r.host.Code.Authority, failures: 1, written: func() bool { return v.updates.Load() > 0 }}
+				if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, taskapi.ErrUnavailable) {
+					t.Fatal(err)
+				}
+				blocked := h.r.Snapshot()
+				if blocked.reviewCheckID() != blocked.DeliverySubmissions[1].ReviewRequestID || blocked.DeliveryID != initial.DeliveryID || blocked.TechnicalID != technical.ID {
+					t.Fatal(blocked.View())
+				}
 			}
 			advanceSubmission(t, h)
 			h.r.host.Code.Repository = g
@@ -741,6 +749,169 @@ func TestCodeSubmissionReviewPreflight(t *testing.T) {
 				if h.r.Snapshot().CodeReviews[0].State != "not_applied" || v.creates.Load() != 0 || g.published.Load() != 1 || notices != 1 {
 					t.Fatal(h.r.Snapshot().View(), notices)
 				}
+			}
+		})
+	}
+}
+
+// Fail only after a native receipt exists. The pre-write grant must succeed.
+type submissionAuthorityFault struct {
+	taskapi.Authority
+	written  func() bool
+	failures int
+	calls    int
+}
+
+func (a *submissionAuthorityFault) Observe(ctx context.Context, q taskapi.InspectRequest) (taskapi.AuthorityObservation, error) {
+	if a.written() {
+		a.calls++
+		if a.calls <= a.failures {
+			return taskapi.AuthorityObservation{}, taskapi.ErrUnavailable
+		}
+	}
+	return a.Authority.Observe(ctx, q)
+}
+
+func TestCodeSubmissionConfirmedAuthority(t *testing.T) {
+	for _, step := range []string{"publication", "review"} {
+		for _, mode := range []string{"once", "persistent"} {
+			t.Run(step+"/"+mode, func(t *testing.T) {
+				h, v, g, in := submissionFixture(t)
+				submitFixture(t, h, "delivery", in)
+				s := h.r.Snapshot().DeliverySubmissions[0]
+				id, action := s.PublicationID, "inspect_publication"
+				fault := &submissionAuthorityFault{Authority: h.a, failures: 1, written: func() bool { return g.published.Load() > 0 }}
+				if step == "review" {
+					advanceSubmission(t, h)
+					id, action = s.ReviewRequestID, "inspect_authority"
+					fault.written = func() bool { return v.creates.Load() > 0 }
+				}
+				if mode == "persistent" {
+					fault.failures = 10
+				}
+				notices := 0
+				h.r.host.Attention = func(context.Context, Execution) error { notices++; return nil }
+				h.r.host.Code.Authority = fault
+				if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, taskapi.ErrUnavailable) {
+					t.Fatal(err)
+				}
+				before := h.r.Snapshot()
+				if before.CodePublications[0].Receipt == nil || step == "review" && before.currentCodeReview() == nil {
+					t.Fatal("missing receipt")
+				}
+				p := automaticProgress(t, h)
+				if p.Next.Owner != "service" || p.Next.Action != action || p.Next.OperationID != id || before.View().DeliverySubmissions[0].OperationID != id || notices != 0 || h.r.Admitted() {
+					t.Fatal(p.Stage, p.Next, before.View().DeliverySubmissions, notices)
+				}
+				if step == "review" && mode == "once" {
+					for _, change := range []func(*Execution){
+						func(e *Execution) { e.Paused = true }, func(e *Execution) { e.StopRequested = true },
+						func(e *Execution) { e.ControlRevision++ }, func(e *Execution) { e.CodeReviews[0].InspectionControl = 0 },
+						func(e *Execution) { e.TechnicalID = "other" }, func(e *Execution) { e.DeliverySubmissions[0].Author.MembershipID = "replacement" },
+						func(e *Execution) { e.CodeReviews[0].Snapshot.Head.ID = "drift" }, func(e *Execution) { e.ScopeFailure = &ScopeFailure{} },
+						func(e *Execution) { e.RenewalFailure = &RenewalFailure{} }, func(e *Execution) { e.RecoveryFailure = &codeapi.Failure{} },
+					} {
+						other := cloneExecution(before)
+						change(&other)
+						if other.reviewCheckID() != "" {
+							t.Fatal("unsafe authority recovery")
+						}
+					}
+					h.r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrUnavailable)
+				}
+				if mode == "once" {
+					advanceSubmission(t, h)
+					e := h.r.Snapshot()
+					if e.Phase != "running" || e.Error != "" || e.Delivery != nil || fault.calls != 2 || e.submissionView(s).Failure != nil || notices != 0 {
+						t.Fatal(e.View(), fault.calls, notices)
+					}
+					if step == "publication" {
+						advanceSubmission(t, h)
+					}
+					advanceSubmission(t, h)
+					e = h.r.Snapshot()
+					if len(e.DeliveryVersions) != 1 || e.DeliveryID != s.ID || e.Delivery.Commit != in.Commit || e.DeliveryVersions[0].Author != s.Author || v.creates.Load() != 1 || notices != 0 {
+						t.Fatal(e.View())
+					}
+				} else {
+					for i := range 3 {
+						if i == 1 {
+							restartSubmission(t, h)
+						}
+						if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, taskapi.ErrUnavailable) {
+							t.Fatal(i, err)
+						}
+					}
+					for range 2 {
+						_ = h.r.AdvanceCode(t.Context())
+					}
+					e := h.r.Snapshot()
+					n := e.CodeReviewNext(h.r.definition, time.Now())
+					if n == nil || n.Owner != "operator" || n.Action != "reconcile" || n.OperationID != id || e.Delivery != nil || fault.calls != 4 || notices != 0 || e.Phase != "blocked" {
+						t.Fatal(n, e.Phase, fault.calls, notices)
+					}
+				}
+				after := h.r.Snapshot()
+				if !reflect.DeepEqual(before.CodePublications[0].Receipt, after.CodePublications[0].Receipt) || step == "review" && !reflect.DeepEqual(before.currentCodeReview(), after.currentCodeReview()) || g.published.Load() != 1 || v.inspects.Load() != 0 || v.updates.Load() != 0 || h.started.Load() != 1 {
+					t.Fatal("receipt changed or repeated work")
+				}
+			})
+		}
+	}
+}
+
+func TestCodeSubmissionReviewAuthorityBoundaries(t *testing.T) {
+	for _, mode := range []string{"save", "lost", "workspace", "control"} {
+		t.Run(mode, func(t *testing.T) {
+			h, v, g, in := submissionFixture(t)
+			submitFixture(t, h, "original", in)
+			advanceSubmission(t, h)
+			fault := &submissionAuthorityFault{Authority: h.a, failures: 1, written: func() bool { return v.creates.Load() > 0 }}
+			h.r.host.Code.Authority = fault
+			if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, taskapi.ErrUnavailable) {
+				t.Fatal(err)
+			}
+			before := h.r.Snapshot()
+			switch mode {
+			case "save":
+				h.fail = func(e Execution) bool { return e.Error == "" && e.CodeReviews[0].Inspections == 1 }
+			case "lost":
+				h.a.lost.Store(true)
+			case "workspace":
+				if err := os.WriteFile(filepath.Join(g.dir, "one.txt"), []byte("changed"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "control":
+				h.r.host.CheckDeliverySubmission = func(context.Context, Execution) error {
+					h.r.mu.Lock()
+					defer h.r.mu.Unlock()
+					h.r.record.ControlRevision++
+					h.r.record.Paused = true
+					return nil
+				}
+			}
+			if err := h.r.AdvanceCode(t.Context()); err == nil {
+				t.Fatal("recovery bypassed guard")
+			}
+			if mode == "save" {
+				h.fail = nil
+				restartSubmission(t, h)
+				if e := h.r.Snapshot(); e.CodeReviews[0].Inspections != 1 || e.reviewCheckID() == "" {
+					t.Fatal("lost reserved attempt")
+				}
+				advanceSubmission(t, h)
+				if h.r.Snapshot().Phase != "running" {
+					t.Fatal("could not resume")
+				}
+			} else {
+				e := h.r.Snapshot()
+				if e.reviewCheckID() != "" || e.Phase != "blocked" || h.r.Admitted() {
+					t.Fatal(e.View())
+				}
+			}
+			e := h.r.Snapshot()
+			if e.Delivery != nil || !reflect.DeepEqual(e.currentCodeReview(), before.currentCodeReview()) || v.inspects.Load() != 0 || v.creates.Load() != 1 || g.published.Load() != 1 {
+				t.Fatal("saved review changed")
 			}
 		})
 	}

@@ -1271,7 +1271,7 @@ func (r *Runner) pauseBlockedCode(ctx context.Context) {
 		if r.record.LocalSettled {
 			return false
 		}
-		return r.maintenanceReady.Load() && !r.record.CodingEnded() && !r.record.StopRequested && (r.record.Phase == "blocked" && r.record.publicationCheckIndex() < 0 || r.record.Authority == nil || r.record.Authority.Responsibility != taskapi.ResponsibilityHeld || !time.Now().Before(r.record.Authority.ValidUntil))
+		return r.maintenanceReady.Load() && !r.record.CodingEnded() && !r.record.StopRequested && (r.record.Phase == "blocked" && !r.record.checkingSubmission() || r.record.Authority == nil || r.record.Authority.Responsibility != taskapi.ResponsibilityHeld || !time.Now().Before(r.record.Authority.ValidUntil))
 	}
 	r.mu.Lock()
 	needsPause := blocked()

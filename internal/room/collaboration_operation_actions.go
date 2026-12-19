@@ -208,6 +208,10 @@ func (m *roomManager) syncCollaborationExecutionOperations(ctx context.Context, 
 		for _, block := range v.Progress.Reasons {
 			if v.Kind == "operator_reconcile" {
 				switch block.Code {
+				case "execution_authority_unavailable":
+					if v.Basis.OriginalOperationID != "" && v.Basis.OriginalOperationID == v.Progress.Next.OperationID && e.Error == "code_execution_requires_reconciliation" {
+						reason = "交付步骤的回执已保存，请核对原执行权和工作区，不要重复发布或写入 Review。"
+					}
 				case "authority_renewal_unconfirmed":
 					if v.Basis.OriginalOperationID == "" {
 						reason = "执行权续约未确认，请打开任务并点击「核对执行权」。"
