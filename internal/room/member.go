@@ -540,8 +540,9 @@ func waitMemberMaintenance(ctx context.Context) error {
 }
 
 type memberTurn struct {
-	stopRequested bool        // Actor-owned; inspected only after the worker has settled.
-	userStopped   atomic.Bool // Worker reads only when writing the terminal checkpoint.
+	wake          chan<- struct{} // Actor-owned, for an accepted delivery only.
+	stopRequested bool            // Actor-owned; inspected only after the worker has settled.
+	userStopped   atomic.Bool     // Worker reads only when writing the terminal checkpoint.
 	session       *ownedSession
 	state         AgentSnapshot
 	started       bool
@@ -1075,6 +1076,9 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 		defer m.observeStatus()
 		m.active, m.cancel = false, nil
 		m.work = nil
+		if work.wake != nil {
+			defer signalDispatch(work.wake)
+		}
 		m.session = work.session
 		m.state = work.state
 		if work.userStopped.Load() && m.state.Turn != nil && m.state.Turn.StopIntent != stopIntentUser {

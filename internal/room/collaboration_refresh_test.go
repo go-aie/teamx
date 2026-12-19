@@ -6,8 +6,10 @@ import (
 	"reflect"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
 )
@@ -16,7 +18,7 @@ type refreshTestFacts struct {
 	taskapi.TaskFacts
 	reads            atomic.Int32
 	entered, release chan struct{}
-	fail             bool
+	fail, truncated  bool
 }
 
 func (f *refreshTestFacts) ReadScope(ctx context.Context, q taskapi.Scope) (taskapi.Observation, error) {
@@ -32,7 +34,11 @@ func (f *refreshTestFacts) ReadScope(ctx context.Context, q taskapi.Scope) (task
 	if f.fail {
 		return taskapi.Observation{}, taskapi.ErrUnavailable
 	}
-	return f.TaskFacts.ReadScope(ctx, q)
+	o, err := f.TaskFacts.ReadScope(ctx, q)
+	if f.truncated {
+		o.Truncated = true
+	}
+	return o, err
 }
 
 func TestCollaborationRefreshSourceIsReadOnlyAndShared(t *testing.T) {
@@ -130,4 +136,94 @@ func TestCollaborationRefreshSourceIsReadOnlyAndShared(t *testing.T) {
 	if err := <-readDone; err != nil {
 		t.Fatal(err)
 	}
+}
+
+// The two account calls overlap, but only a complete observation of the
+// original scope can satisfy the second caller. A later read is independent.
+func TestCollaborationPairedSubmissionScope(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, c, _, facts := prepareAssignmentRoomFixture(t)
+		d := c.Collaboration.Definition
+		account, _, err := m.resolvePlatformAccountLocked(c.RoomIdentity, d.PlatformID, d.Root.Provider)
+		if err != nil {
+			t.Fatal(err)
+		}
+		control, err := m.loadCollaborationControl(c.RoomIdentity)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := taskapi.Scope{Root: d.Root, Limit: collaboration.MaxTasks}
+		for _, mode := range []string{"shared", "failed", "truncated", "control", "cancelled", "different-limit", "generation", "source", "room"} {
+			t.Log(mode)
+			first := &refreshTestFacts{TaskFacts: facts, entered: make(chan struct{}), release: make(chan struct{}), fail: mode == "failed"}
+			second := &refreshTestFacts{TaskFacts: facts}
+			a := collaborationTaskBinding{m: m, definition: d, account: account, catalog: m.platformCatalog}
+			b := a
+			a.source.Facts = func(platforms.SelectionAccess, taskapi.TaskRef) (taskapi.TaskFacts, error) { return first, nil }
+			b.source.Facts = func(platforms.SelectionAccess, taskapi.TaskRef) (taskapi.TaskFacts, error) { return second, nil }
+			pair := &submissionScope{room: c.RoomIdentity, revision: control.Revision}
+			ctx := context.WithValue(t.Context(), submissionScopeKey{}, pair)
+			if mode == "control" {
+				pair.revision++
+			}
+			if mode == "room" {
+				pair.room.RoomInstance = "other"
+			}
+			if mode == "source" {
+				b.catalog = &platforms.Catalog{}
+			}
+			if mode == "truncated" {
+				first.truncated = true
+			}
+			done := make(chan error, 1)
+			go func() { _, err := a.ReadScope(ctx, q); done <- err }()
+			synctest.Wait()
+			if first.reads.Load() != 1 {
+				t.Fatal("missing original scope read")
+			}
+			other := q
+			if mode == "different-limit" {
+				other.Limit--
+			}
+			if mode == "generation" {
+				b.account.Generation += "new"
+			}
+			wait, cancel := context.WithCancel(ctx)
+
+			joined := make(chan error, 1)
+			go func() { _, err := b.ReadScope(wait, other); joined <- err }()
+			synctest.Wait()
+			if mode == "cancelled" {
+				cancel()
+				synctest.Wait()
+			}
+			close(first.release)
+			if err := <-done; (err != nil) != (mode == "failed") {
+				t.Fatal(err)
+			}
+			err := <-joined
+			cancel()
+			want := int32(1)
+			switch mode {
+			case "shared":
+				want = 0
+			case "cancelled":
+				if !errors.Is(err, context.Canceled) || second.reads.Load() != 0 {
+					t.Fatal(err)
+				}
+				continue
+			case "generation":
+				if !errors.Is(err, ErrConflict) || second.reads.Load() != 0 {
+					t.Fatal(err)
+				}
+				continue
+			}
+			if err != nil || second.reads.Load() != want {
+				t.Fatal(err, second.reads.Load())
+			}
+			if _, err := b.ReadScope(ctx, q); err != nil || second.reads.Load() != want+1 {
+				t.Fatal("reused a finished read", err)
+			}
+		}
+	})
 }

@@ -45,6 +45,7 @@ func (a *MemberAgent) Bindings() []actorx.Binding {
 		actorx.HandleMessage(a.StartGranted),
 		actorx.HandleMessage(a.Started),
 		actorx.HandleMessage(a.Stopped),
+		actorx.HandleMessage(a.WakeAfterTurn),
 	}
 }
 

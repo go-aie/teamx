@@ -30,6 +30,13 @@ func dispatchScope(d Definition, scope taskapi.Observation) (map[taskapi.TaskRef
 	return states, nil
 }
 
+// CompleteScope checks the frozen task set and freshness only. Each caller
+// must still validate its own task, dependencies and authority.
+func (d Definition) CompleteScope(scope taskapi.Observation) bool {
+	_, err := dispatchScope(d, scope)
+	return err == nil && !scope.ObservedAt.After(time.Now())
+}
+
 // NeedsReady only rules out dispatch. A positive answer still requires the
 // provider's order and all admission checks, even when capacity is exhausted.
 func NeedsReady(d Definition, scope taskapi.Observation, assignments []Assignment, runs []Execution) (bool, error) {

@@ -681,3 +681,24 @@ func TestCollaborationParallelInitialSubmissions(t *testing.T) {
 		}
 	})
 }
+
+func TestCollaborationMissedDeliveryWake(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _, req, r, _, b := automaticRoomFixture(t)
+		m.mu.Lock()
+		m.startCollaborationDispatchLocked(req.RoomIdentity)
+		m.mu.Unlock()
+		synctest.Wait()
+		// Persist the delivery outside the notifying request path.
+		deliverAutomaticRoom(t, r, b, false)
+		synctest.Wait()
+		if b.transitions.Load() != 0 {
+			t.Fatal("unexpected delivery signal")
+		}
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		if !r.Snapshot().BusinessCompleted() || b.transitions.Load() != 1 || b.merges.Load() != 1 || b.completions.Load() != 1 {
+			t.Fatal("ticker did not recover original delivery", r.Snapshot().Phase)
+		}
+	})
+}

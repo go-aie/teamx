@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-aie/actorx"
@@ -147,6 +148,7 @@ type collaborationTaskBinding struct {
 	account    registry.Account
 	private    taskapi.PrivateClaims
 	source     platforms.TaskSource
+	catalog    *platforms.Catalog // Frozen source registration for paired submissions.
 }
 
 func (b *collaborationTaskBinding) call(ctx context.Context, fn func(context.Context, platforms.SelectionAccess) error) error {
@@ -187,11 +189,65 @@ func (b *collaborationTaskBinding) ReadScope(ctx context.Context, s taskapi.Scop
 		if x != nil {
 			return x
 		}
-		v, x = f.ReadScope(ctx, s)
+		if pair, ok := ctx.Value(submissionScopeKey{}).(*submissionScope); ok && b.catalog != nil && b.catalog == b.m.platformCatalog && pair.room == b.definition.Lead.RoomIdentity && s.Root == b.definition.Root && s.Limit == collaboration.MaxTasks {
+			v, x = pair.read(ctx, b, f, s)
+		} else {
+			v, x = f.ReadScope(ctx, s)
+		}
 		return x
 	})
 	return
 }
+
+// Only the two independent initial submissions share this context. Each keeps
+// its own account Call, control and task checks. No completed read is cached,
+// and the later Room dispatch observation always starts after both steps.
+type submissionScopeKey struct{}
+type submissionScope struct {
+	room     RoomIdentity
+	revision uint64
+	pending  atomic.Pointer[submissionScopeRead]
+}
+type submissionScopeRead struct {
+	scope       taskapi.Scope
+	account     registry.Account
+	catalog     *platforms.Catalog
+	done        chan struct{}
+	observation taskapi.Observation
+	err         error
+}
+
+func (p *submissionScope) read(ctx context.Context, b *collaborationTaskBinding, f taskapi.TaskFacts, scope taskapi.Scope) (taskapi.Observation, error) {
+	own := &submissionScopeRead{scope: scope, account: b.account, catalog: b.catalog, done: make(chan struct{})}
+	if p.pending.CompareAndSwap(nil, own) {
+		own.observation, own.err = f.ReadScope(ctx, scope)
+		if own.err == nil {
+			own.err = ctx.Err()
+		}
+		p.pending.Store(nil)
+		close(own.done)
+		return own.observation, own.err
+	}
+	other := p.pending.Load()
+	if other != nil && other.scope == scope && other.catalog == b.catalog && reflect.DeepEqual(other.account, b.account) {
+		select {
+		case <-ctx.Done():
+			return taskapi.Observation{}, ctx.Err()
+		case <-other.done:
+		}
+		o := other.observation
+		if other.err == nil && b.definition.CompleteScope(o) {
+			b.m.mu.Lock()
+			control, err := b.m.loadCollaborationControl(p.room)
+			b.m.mu.Unlock()
+			if err == nil && control.Revision == p.revision && !control.Paused && !control.Ended && control.Pending == "" {
+				return o, ctx.Err()
+			}
+		}
+	}
+	return f.ReadScope(ctx, scope)
+}
+
 func (b *collaborationTaskBinding) Ready(ctx context.Context, s taskapi.Scope) (v taskapi.Observation, e error) {
 	e = b.call(ctx, func(ctx context.Context, a platforms.SelectionAccess) error {
 		f, x := b.source.Facts(a, b.definition.Root)
@@ -813,7 +869,10 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 	}
 	record := runner.Snapshot()
 	wakeReviewed := action == "acceptance" && e == nil && runner.ReviewedServiceNext(record) != nil
-	if wakeReviewed || action == "submit_delivery" || action == "delivery" || action == "finish" || action == "stop" || action == "reconcile" || action == "continue" || action == "pause" || action == "authorize_final" {
+	if action == "submit_delivery" && e == nil && len(record.DeliverySubmissions) > len(snapshot.DeliverySubmissions) {
+		m.wakeSubmittedDelivery(ctx, svc, runner.Worker())
+	}
+	if wakeReviewed || action == "delivery" || action == "finish" || action == "stop" || action == "reconcile" || action == "continue" || action == "pause" || action == "authorize_final" {
 		m.mu.Lock()
 		m.startCollaborationDispatchLocked(req.RoomIdentity)
 		m.mu.Unlock()
@@ -866,7 +925,7 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 	if e != nil || account.PlatformVersion != platformVersion || account.Identity.Instance != d.Root.Instance {
 		return nil, nil, ErrConflict
 	}
-	binding := &collaborationTaskBinding{m: m, definition: d, account: account, private: collaborationPrivateClaims{m, req.RoomIdentity, selected.ID}, source: source}
+	binding := &collaborationTaskBinding{m: m, definition: d, account: account, private: collaborationPrivateClaims{m, req.RoomIdentity, selected.ID}, source: source, catalog: m.platformCatalog}
 	var code *collaboration.CodeServices
 	if d.CodePolicy != nil {
 		ctx := rt.operationContext

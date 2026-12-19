@@ -11,11 +11,12 @@ go test -count=1 ./internal/app/builtinplatforms/scion -run '^TestCodeTimingNati
 
 | 记录 | 解读 |
 | --- | --- |
-| collaboration dispatch | 按 assignment、revision、start_ms 关联一次推进。elapsed 包含下方平台调用。stage 表示进入时的阶段，一次 review_or_merge 可能只刷新 PR。 |
+| collaboration wake | 每轮记录 start、signal 或 ticker。成员在提交后结束回合时发信号。信号与已到期的定时唤醒可合并为一轮。 |
+| collaboration dispatch | 按 assignment、revision、start_ms 关联一次推进。advanced 使用 CodeAdvancedSince 的状态变化判断，结合 failed、waiting_worker、after_revision 和下一步判断实际结果。elapsed 包含下方平台调用。stage 表示进入时的阶段，一次 review_or_merge 可能只刷新 PR。 |
 | collaboration gate | `member_busy`、`platform_pending` 表示原成员或调用尚未结束，普通交付调度标记 `waiting_worker=true`。会话恢复错误仍单报。`code_io_busy`、`submission_busy` 表示操作已占用执行位置，`submission_inactive` 表示检查时已没有活动交付请求，`handoff_backoff` 表示尚在退避。相同版本的重复唤醒仍计入空推进，不能从唤醒次数推断重复写入。 |
 | collaboration platform | offset 为相对步骤起点的时间，elapsed 为客户端调用耗时。read、write、verify 分别标记读取、写入尝试和回执核验。按 operation 计数，重试分开记录。failed 只反映该调用返回的错误，业务结论看正式回执。 |
 | collaboration deferred | 当前剩余预算不足。下次同一任务同一版本的 start_ms 减去首次 deferred_ms 得到从首次观测到让步起的等待毫秒数。控制或版本已变时单独分析。 |
-| collaboration scope / ready | 每轮任务范围和可领取任务的读取耗时。可与其他任务的步骤共同解释轮次间隔。 |
+| collaboration scope / ready | 每轮任务范围和可领取任务的读取耗时。独立初次提交仅共享同一对步骤内仍在进行的等价范围查询。两步退出后 Room 另读新范围。可与其他任务的步骤共同解释轮次间隔。 |
 
 同一任务相邻步骤的开始时间差扣除上一步耗时为步骤间隔，可能包括等待外部条件、其他任务、控制操作和调度。只对连续可推进的步骤估算调度开销。平台计时覆盖自动推进中的主要 Scion 调用，含本地进程和网络开销。未覆盖的调用与本地工作均留在步骤余量中。相同操作名可能对应不同版本、不同目标或写入前后的必要核验，不能据此直接删除读取。
 

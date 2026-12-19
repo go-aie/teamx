@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-aie/actorx"
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
@@ -97,10 +98,7 @@ func (m *roomManager) startCollaborationDispatchLocked(id RoomIdentity) {
 		m.collaborationDispatchers = map[RoomIdentity]*collaborationDispatcher{}
 	}
 	if d := m.collaborationDispatchers[id]; d != nil {
-		select {
-		case d.wake <- struct{}{}:
-		default:
-		}
+		signalDispatch(d.wake)
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -147,8 +145,18 @@ func (m *roomManager) startCollaborationDispatchLocked(id RoomIdentity) {
 				return
 			case <-ticker.C:
 				wake = "ticker"
+				select {
+				case <-d.wake:
+					wake = "signal"
+				default:
+				}
 			case <-d.wake:
 				wake = "signal"
+				// A tick already due is covered by the same full iteration.
+				select {
+				case <-ticker.C:
+				default:
+				}
 			}
 		}
 	}()
@@ -520,8 +528,8 @@ func (m *roomManager) advanceCollaborationCode(ctx context.Context, id RoomIdent
 	}
 	use, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	advance := func(r *collaboration.Runner, before collaboration.Execution, budget collaboration.CodeBudget, roomRevision uint64) error {
-		step, stop := context.WithTimeout(use, budget.Limit)
+	advance := func(parent context.Context, r *collaboration.Runner, before collaboration.Execution, budget collaboration.CodeBudget, roomRevision uint64) error {
+		step, stop := context.WithTimeout(parent, budget.Limit)
 		if codetiming.Enabled() {
 			wake, _ := step.Value(dispatchWakeKey{}).(string)
 			if wake == "" {
@@ -538,13 +546,14 @@ func (m *roomManager) advanceCollaborationCode(ctx context.Context, id RoomIdent
 		}
 		stop()
 		after := r.Snapshot()
+		advanced := after.CodeAdvancedSince(before)
 		if codetiming.Enabled() {
 			operation, owner, action, retry := r.CodeTiming(before, after)
 			codetiming.EndAt(step, end, err, "after_revision", after.Revision, "after_phase", after.Phase,
 				"operation_id", timingOperation(operation, before.Assignment.ID),
-				"waiting_worker", waiting, "next_owner", owner, "next_action", action, "retry_ms", retry, "error_class", dispatchErrorClass(err))
+				"advanced", advanced, "waiting_worker", waiting, "next_owner", owner, "next_action", action, "retry_ms", retry, "error_class", dispatchErrorClass(err))
 		}
-		if !waiting && err == nil && (after.CodeAdvancedSince(before) || budget.NeedsLongerTurn(r, after)) {
+		if !waiting && err == nil && (advanced || budget.NeedsLongerTurn(r, after)) {
 			m.mu.Lock()
 			m.wakeCollaborationDispatchLocked(id)
 			m.mu.Unlock()
@@ -577,7 +586,7 @@ func (m *roomManager) advanceCollaborationCode(ctx context.Context, id RoomIdent
 		if !budget.Fits(use) {
 			if codetiming.Enabled() {
 				deadline, _ := use.Deadline()
-				slog.InfoContext(ctx, "collaboration deferred", "room", id.RoomInstance, "control_revision", before.ControlRevision, "deferred_ms", time.Now().UnixMilli(), "assignment", before.Assignment.ID, "revision", before.Revision, "remaining", time.Until(deadline), "minimum", budget.Minimum)
+				slog.InfoContext(ctx, "collaboration deferred", "room", id.RoomInstance, "stage", before.CodeStage(), "control_revision", before.ControlRevision, "deferred_ms", time.Now().UnixMilli(), "assignment", before.Assignment.ID, "revision", before.Revision, "remaining", time.Until(deadline), "minimum", budget.Minimum)
 			}
 			break
 		}
@@ -595,15 +604,16 @@ func (m *roomManager) advanceCollaborationCode(ctx context.Context, id RoomIdent
 				if loop != nil {
 					loop.codeAfter = peer.AssignmentID()
 				}
+				pair := context.WithValue(use, submissionScopeKey{}, &submissionScope{room: id, revision: control.Revision})
 				done := make(chan error, 1)
-				go func() { done <- advance(r, before, budget, control.Revision) }()
-				peerErr := advance(peer, other, next, control.Revision)
+				go func() { done <- advance(pair, r, before, budget, control.Revision) }()
+				peerErr := advance(pair, peer, other, next, control.Revision)
 				result = errors.Join(result, <-done, peerErr)
 				i++
 				continue
 			}
 		}
-		result = errors.Join(result, advance(r, before, budget, control.Revision))
+		result = errors.Join(result, advance(use, r, before, budget, control.Revision))
 	}
 	return result
 }
@@ -648,9 +658,48 @@ func independentSubmissions(a, b collaboration.Execution) bool {
 // and must never construct a dispatcher or acquire manager.mu themselves.
 func (m *roomManager) wakeCollaborationDispatchLocked(id RoomIdentity) {
 	if d := m.collaborationDispatchers[id]; d != nil {
-		select {
-		case d.wake <- struct{}{}:
-		default:
-		}
+		signalDispatch(d.wake)
+	}
+}
+
+func signalDispatch(wake chan<- struct{}) {
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
+}
+
+// Register on the actor that owns the active flag. A checkpoint can already
+// be durable while InspectMember still reports the original turn as active.
+type wakeAfterTurn struct {
+	MemberIdentity
+	wake chan<- struct{}
+}
+
+func (a *MemberAgent) WakeAfterTurn(_ actorx.Context, msg wakeAfterTurn) error {
+	if msg.MemberIdentity != a.Options.MemberIdentity {
+		return ErrIdentity
+	}
+	if a.work != nil {
+		a.work.wake = msg.wake
+	} else {
+		signalDispatch(msg.wake)
+	}
+	return nil
+}
+
+func (m *roomManager) wakeSubmittedDelivery(ctx context.Context, svc *service, worker MemberIdentity) {
+	m.mu.Lock()
+	d := m.collaborationDispatchers[worker.RoomIdentity]
+	if d == nil {
+		m.startCollaborationDispatchLocked(worker.RoomIdentity)
+		d = m.collaborationDispatchers[worker.RoomIdentity]
+	}
+	m.mu.Unlock()
+	if d == nil {
+		return
+	}
+	if err := svc.target(worker.MembershipID).Send(ctx, wakeAfterTurn{worker, d.wake}); err != nil {
+		signalDispatch(d.wake)
 	}
 }

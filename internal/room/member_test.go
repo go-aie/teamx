@@ -176,17 +176,24 @@ func TestMemberAgentMergesBusyInputAndReusesSession(t *testing.T) {
 	if err := addr.Send(h.ctx, old); err != nil {
 		t.Fatal(err)
 	}
+	wake := make(chan struct{}, 1)
+	for range 2 {
+		if err := addr.Send(h.ctx, wakeAfterTurn{id, wake}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	busy := inspectMember(t, h.ctx, addr, id)
-	if !busy.Active || busy.Notification.NewestUnreadSeq != 8 || b.opens.Load() != 1 {
+	if len(wake) != 0 || !busy.Active || busy.Notification.NewestUnreadSeq != 8 || b.opens.Load() != 1 {
 		t.Fatal(busy)
 	}
 	b.finish <- nil
-	if input := awaitTurn(t, h, b); input.NewestUnreadSeq != 8 || input.UnreadCount != 8 {
+	if input := awaitTurn(t, h, b); input.NewestUnreadSeq != 8 || input.UnreadCount != 8 || len(wake) != 1 {
 		t.Fatal(input)
 	}
+	<-wake
 	b.finish <- nil
 	finished := waitMember(t, h.ctx, addr, id, func(s MemberStatus) bool { return !s.Active && s.Agent.TurnNumber == 2 })
-	if finished.Agent.LastOfferedUnreadSeq != 8 || b.opens.Load() != 1 {
+	if len(wake) != 0 || finished.Agent.LastOfferedUnreadSeq != 8 || b.opens.Load() != 1 {
 		t.Fatal(finished, b.opens.Load())
 	}
 	// Resends, old versions and a cursor-only update cannot create work.
